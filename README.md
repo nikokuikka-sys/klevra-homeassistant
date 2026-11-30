@@ -57,6 +57,7 @@ Versiosta 1.2.0 alkaen laitteita voi lisätä ja hallita Klevra-sovelluksesta
 - **Lisää integraatio** — tarkistetusta luettelosta (Shelly, Zigbee, Matter, Vallox, ViCare …);
   Home Assistantin kysymät kentät täytetään Klevrassa
 - **Zigbee-pariliitos** (vaatii Zigbee-radion) ja **Matter-laite jakokoodilla**
+- **Zigbee-radion ohjattu asennus (1.14.0):** lähiverkon SLZB-radio löytyy, kummaltakin radiolta kysytään onko se Zigbee, ja Zigbee (ZHA) otetaan käyttöön ilman Home Assistantin näkymää
 - **Laitteiden nimet ja huoneet**
 
 **1.3.0** lisää: **HACS-lataus** tarkistetusta listasta (Hisense/ConnectLife-kodinkoneet),

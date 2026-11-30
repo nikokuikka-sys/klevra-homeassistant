@@ -1538,6 +1538,212 @@ class Hallinta:
             "syy": None if loydot or odottaa else "ei_verkkoradiota",
         }
 
+    # ═══ ZIGBEE-RADION OHJATTU ASENNUS (1.14.0, HALLINTA_VERSIO 8) ═══════════
+    #
+    # Niko 30.11.2026 klo 16.04–16.05: SLZB-MR2 on lähiverkossa, mutta Zigbee ei
+    # tunnista laitteita — «rakentaa Klevra Home asetuksiin ohjatun asennuksen
+    # jotta se tunnistaa lähiverkossa tämän laitteen Home Assistant kautta ja tekee
+    # sille tarvittavat asetukset automaattisesti».
+    #
+    # 🔴 MIKSI KAKSI PORTTIA JA TUNNISTUS, EI OLETUS. Kaksiradioisessa SLZB-MR:ssä
+    # radio 1 (EFR32, EZSP) on portissa 6638 ja radio 2 (CC26xx, ZNP) portissa 7638,
+    # ja kumpi tahansa voi olla Zigbee tai Thread laitteen asetuksista riippuen.
+    # Yllä oleva `etsi_radio` ehdotti aina 6638 + EZSP — juuri se yhdistelmä, joka
+    # Nikon laitteella ei löydä yhtään Zigbee-laitetta, jos Zigbee on radiossa 2.
+    # Siksi jokainen avoin portti KYSYTÄÄN radiolta itseltään samalla tavalla kuin
+    # ZHA tekee (`controller.probe`): ZNP- tai EZSP-vastaus = Zigbee-koordinaattori,
+    # ei kumpaakaan = Thread tai muu (ei tarjota Zigbeeksi).
+    #
+    # 🔴 Käytössä olevaa porttia ei koeta: SLZB:n soketti palvelee yhtä asiakasta,
+    # ja koe katkaisisi ZHA:n yhteyden kesken toiminnan.
+
+    RADIO_PORTIT = (6638, 7638)
+    RADIO_TUNNISTUS = ("znp", "ezsp")
+    RADIO_NOPEUDET = (57600, 115200, 230400, 460800)
+
+    @staticmethod
+    def _host_kelpaa(host):
+        """Lähiverkon osoite tai .local-nimi. Ei julkisia osoitteita: radio on kotona."""
+        import ipaddress
+
+        host = str(host or "").strip()
+        if not host or len(host) > 80:
+            return None
+        try:
+            ip = ipaddress.ip_address(host)
+            return host if (ip.is_private and not ip.is_unspecified) else None
+        except ValueError:
+            return host if re.fullmatch(r"[A-Za-z0-9-]{1,63}(\.[A-Za-z0-9-]{1,63})*\.local", host) else None
+
+    def _zha_polut(self):
+        polut = []
+        for e in self.hass.config_entries.async_entries("zha"):
+            laite = dict(dict(getattr(e, "data", None) or {}).get("device") or {})
+            if laite.get("path"):
+                polut.append(str(laite["path"]))
+        return polut
+
+    def _radiohostit(self, annettu):
+        """Ehdokkaat: käyttäjän antama osoite, SMLIGHT-integraatiot ja HA:n löytämät SMLIGHT-laitteet."""
+        hostit = []
+        if annettu:
+            hostit.append(annettu)
+        for e in self.hass.config_entries.async_entries():
+            if e.domain in self.RADIO_DOMAINIT:
+                h = self._host_kelpaa(self._host_merkinnasta(e))
+                if h:
+                    hostit.append(h)
+        try:
+            # HA:n löytämä mutta lisäämätön SMLIGHT (zeroconf): osoite on flow'n tilassa.
+            for flow in list(getattr(self.hass.config_entries.flow, "_progress", {}).values()):
+                if getattr(flow, "handler", None) in self.RADIO_DOMAINIT:
+                    h = self._host_kelpaa(getattr(flow, "_host", None))
+                    if h:
+                        hostit.append(h)
+        except Exception:  # noqa: BLE001  löydöt ovat lisätieto; osoitteen voi antaa itse
+            pass
+        return list(dict.fromkeys(hostit))[:4]
+
+    @staticmethod
+    async def _portti_auki(host, portti, aika=2.5):
+        import asyncio
+
+        try:
+            _lukija, kirjoittaja = await asyncio.wait_for(asyncio.open_connection(host, portti), aika)
+        except Exception:  # noqa: BLE001  kiinni tai ei vastaa = ei radiota tässä portissa
+            return False
+        kirjoittaja.close()
+        try:
+            await kirjoittaja.wait_closed()
+        except Exception:  # noqa: BLE001  sulkeminen ei muuta tulosta
+            pass
+        return True
+
+    @staticmethod
+    def _radiotyypit():
+        from zha.application.const import RadioType
+
+        return RadioType
+
+    async def _tunnista_radio(self, polku):
+        """Kysyy radiolta itseltään, kuten ZHA:n automaattinen tunnistus. Palauttaa (tyyppi, nopeus) tai None."""
+        import asyncio
+
+        tyypit = self._radiotyypit()
+        for nimi in self.RADIO_TUNNISTUS:
+            radio = tyypit[nimi]
+            try:
+                tulos = await asyncio.wait_for(radio.controller.probe({"path": polku, "baudrate": 115200}), 25)
+            except Exception:  # noqa: BLE001  koe epäonnistui = ei tätä tyyppiä
+                tulos = False
+            if tulos:
+                nopeus = tulos.get("baudrate", 115200) if isinstance(tulos, dict) else 115200
+                return nimi, int(nopeus or 115200)
+        return None
+
+    async def _radio_kartoita(self, tiedot):
+        annettu = None
+        if tiedot.get("host"):
+            annettu = self._host_kelpaa(tiedot.get("host"))
+            if not annettu:
+                raise Hylatty("radio_osoite_ei_kelpaa")
+        kaytossa = self._zha_polut()
+        hostit = self._radiohostit(annettu)
+        radiot = []
+        for host in hostit:
+            for portti in self.RADIO_PORTIT:
+                polku = "socket://%s:%d" % (host, portti)
+                rivi = {"host": host, "portti": portti, "polku": polku, "radio": 1 if portti == 6638 else 2}
+                if polku in kaytossa:
+                    rivi.update(tila="zha_kayttaa", zigbee=True)
+                elif not await self._portti_auki(host, portti):
+                    rivi.update(tila="ei_vastaa", zigbee=False)
+                else:
+                    t = await self._tunnista_radio(polku)
+                    if t:
+                        rivi.update(tila="zigbee", zigbee=True, radiotyyppi=t[0], nopeus=t[1])
+                    else:
+                        rivi.update(tila="ei_zigbee", zigbee=False)
+                radiot.append(rivi)
+        zigbee = [r for r in radiot if r.get("tila") == "zigbee"]
+        return {
+            "hostit": hostit,
+            "radiot": radiot,
+            "zha_kaytossa": bool(kaytossa),
+            "zha_polut": kaytossa,
+            # Yksi selvä ehdotus, jos sellainen on. Monta = käyttäjä valitsee.
+            "ehdotus": zigbee[0] if len(zigbee) == 1 and not kaytossa else None,
+            "syy": None if radiot else ("radio_anna_osoite" if not hostit else None),
+        }
+
+    async def _zha_asenna(self, tiedot):
+        """Ajaa ZHA:n lisäyksen läpi annetulle radiolle: käsin syötetty polku, tyyppi, nopeus,
+        suositeltu verkko. Palauttaa valmiin merkinnän tai vaiheen, jota ei osattu."""
+        import asyncio
+
+        host = self._host_kelpaa(str(tiedot.get("host") or ""))
+        portti = int(tiedot.get("portti") or 0)
+        tyyppi = str(tiedot.get("radiotyyppi") or "")
+        nopeus = int(tiedot.get("nopeus") or 115200)
+        if not host or portti not in self.RADIO_PORTIT or tyyppi not in self.RADIO_TUNNISTUS or nopeus not in self.RADIO_NOPEUDET:
+            raise Hylatty("radio_tiedot_ei_kelpaa")
+        polku = "socket://%s:%d" % (host, portti)
+        kaytossa = self._zha_polut()
+        if polku in kaytossa:
+            return {"tila": "valmiina", "polku": polku}
+        if kaytossa:
+            # 🔴 Ei siirretä toisen radion verkkoa automaattisesti: siirto voi
+            # pudottaa jo liitetyt laitteet. Päätös kuuluu käyttäjälle.
+            raise Hylatty("zha_toinen_radio")
+        kuvaus = self._radiotyypit()[tyyppi].description
+        hallinta = self.hass.config_entries.flow
+        tulos = await hallinta.async_init("zha", context={"source": "user"})
+        vaiheet = []
+        for _ in range(16):
+            laji = str(_arvo(tulos.get("type")))
+            vaihe = tulos.get("step_id")
+            vaiheet.append(vaihe or laji)
+            if laji == "create_entry":
+                return {"tila": "asennettu", "polku": polku, "radiotyyppi": tyyppi, "vaiheet": vaiheet}
+            if laji == "abort":
+                raise Hylatty("zha_" + str(tulos.get("reason") or "keskeytyi")[:40])
+            fid = tulos["flow_id"]
+            if laji == "progress" or laji == "show_progress":
+                await asyncio.sleep(1)
+                tulos = await hallinta.async_configure(fid)
+                continue
+            if laji == "progress_done" or laji == "show_progress_done":
+                tulos = await hallinta.async_configure(fid)
+                continue
+            if laji == "menu":
+                valinnat = list(tulos.get("menu_options") or [])
+                for toive in ("setup_strategy_recommended", "reuse_settings", "form_initial_network", "form_new_network"):
+                    if toive in valinnat:
+                        tulos = await hallinta.async_configure(fid, {"next_step_id": toive})
+                        break
+                else:
+                    hallinta.async_abort(fid)
+                    raise Hylatty("zha_tuntematon_vaihe")
+                continue
+            if laji == "form":
+                if tulos.get("errors"):
+                    hallinta.async_abort(fid)
+                    raise Hylatty("radio_ei_vastaa" if vaihe == "manual_port_config" else "zha_virhe")
+                if vaihe == "choose_serial_port":
+                    tulos = await hallinta.async_configure(fid, {"path": "Enter Manually"})
+                elif vaihe == "manual_pick_radio_type":
+                    tulos = await hallinta.async_configure(fid, {"radio_type": kuvaus})
+                elif vaihe == "manual_port_config":
+                    tulos = await hallinta.async_configure(fid, {"path": polku, "baudrate": nopeus, "flow_control": "none"})
+                elif vaihe in ("verify_radio", "confirm"):
+                    tulos = await hallinta.async_configure(fid, {})
+                else:
+                    hallinta.async_abort(fid)
+                    raise Hylatty("zha_tuntematon_vaihe")
+                continue
+            raise Hylatty("zha_tuntematon_vaihe")
+        raise Hylatty("zha_tuntematon_vaihe")
+
     # ═══ VAIHE 2: HACS ═══════════════════════════════════════════════════════
     #
     # 🔴 HACS:llä ei ole palvelukutsuja, vain websocket-komennot, joita sen oma
