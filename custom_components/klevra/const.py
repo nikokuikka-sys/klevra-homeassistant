@@ -65,6 +65,14 @@ KIINNOSTAVAT = (
     "humidifier.",
     "siren.",
     "lawn_mower.",
+    # ── 1.20.0 (Niko 14.12.2026, HA-aukkojen kohta 3): henkilöt, apurit, ajastimet, HA:n omat automaatiot, painikkeet ──
+    "person.",
+    "input_number.",
+    "input_select.",
+    "input_button.",
+    "timer.",
+    "automation.",
+    "event.",
 )
 
 # 🔴 KOMENTOJEN SALLITUT PALVELUT, domainkohtaisesti.
@@ -108,7 +116,17 @@ SALLITUT = {
     "humidifier": {"turn_on", "turn_off", "toggle", "set_humidity", "set_mode"},
     "siren": {"turn_on", "turn_off", "toggle"},
     "lawn_mower": {"start_mowing", "pause", "dock"},
+    # ── 1.20.0: käyttäjän omat apurit ja HA:n omat automaatiot (käytössä/pois ja ajo käsin) ──
+    "input_number": {"set_value"},
+    "input_select": {"select_option"},
+    "input_button": {"press"},
+    "timer": {"start", "pause", "cancel"},
+    "automation": {"turn_on", "turn_off", "trigger"},
 }
+
+# 🔴 SIJAINTI EI LÄHDE KOTOA. [1.20.0] Henkilön ja laitteen GPS-koordinaatit ovat Home Assistantin attribuutteja; Klevra
+# tarvitsee vain tiedon «kotona/poissa» (tila). Nämä riisutaan jokaiselta entiteetiltä ennen lähetystä.
+SIJAINTI_ATTR = frozenset({"latitude", "longitude", "gps_accuracy", "altitude", "course", "speed", "vertical_accuracy"})
 
 # 🔴 Nämä kenttänimet EI koskaan välitetä palvelukutsuun, vaikka palvelin ne
 # lähettäisi. `entity_id` asetetaan aina paikallisesti komennon entiteetistä,
@@ -129,8 +147,8 @@ KIELLETYT_KENTAT = {"entity_id", "device_id", "area_id", "label_id"}
 #
 # 🔴 NIMETYT TOIMINNOT, EI VAPAATA KUTSUA. Jokainen alla oleva on yksi
 # Python-funktio `hallinta.py`:ssa. Palvelin ei voi pyytää mitään muuta.
-HALLINTA_VERSIO = 10
-LISAOSA_VERSIO = "1.19.0"
+HALLINTA_VERSIO = 11
+LISAOSA_VERSIO = "1.20.0"
 HALLINTA_TOIMINNOT = (
     "tila",            # HA-versio, integraatiot, Zigbee/Matter valmiina?
     "loydetyt",        # HA:n itse löytämät laitteet (zeroconf, dhcp, ssdp…)
@@ -171,6 +189,11 @@ HALLINTA_TOIMINNOT = (
     "sidonnat",        # Klevrasta tehdyt sidonnat (valinnaisesti yhden kohteen)
     "sido",            # kytkimen kanava → valo (Zigbee Bind_req, toimii ilman HA:ta)
     "pura",            # sidonta pois (Unbind_req)
+    # ── 1.20.0 (HALLINTA_VERSIO 11): laitehallinta ja huoneet [Niko 14.12.2026, HA-aukkojen kohta 2] ──
+    "poista_laite",    # laite pois Home Assistantista (integraation oma poisto, esim. Zigbee-verkosta)
+    "alueet",          # alueet (huoneet) ja kerrokset
+    "alue_tallenna",   # uusi alue tai nimen/kerroksen muutos
+    "alue_poista",     # alue pois (laitteet jäävät ilman aluetta)
 )
 
 # ══ 1.11.0 (HALLINTA_VERSIO 7): LAUKAISIMET, EHDOT JA SÄÄENNUSTE ══════════
@@ -191,6 +214,7 @@ LAUKAISIN_LAJIT = (
     "kello",      # time — kellonaika
     "aurinko",    # sun — auringonnousu/lasku ± siirto
     "tila",       # state — laitteen tila vaihtui (ovi auki, läsnäolo)
+    "painallus",  # 1.20.0: event-entiteetti (painike, kaukosäädin): jokainen painallus, valinnaisesti tietty tyyppi
     "lukuarvo",   # numeric_state — mittari ylitti/alitti rajan
     "aikakuvio",  # time_pattern — joka N minuutti (sääennusteen tarkistus)
 )

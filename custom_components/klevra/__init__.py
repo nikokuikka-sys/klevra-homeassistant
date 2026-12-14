@@ -37,6 +37,7 @@ from homeassistant.const import EVENT_HOMEASSISTANT_STARTED
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 
 from .const import (
+    SIJAINTI_ATTR,
     ATTR_MAARA_KATTO,
     ATTR_MERKKI_KATTO,
     DOMAIN,
@@ -289,7 +290,7 @@ class Klevrasilta:
         """Attribuutit katkaistuina. Ei kuvia, ei soittolistoja, ei tokeneita."""
         ulos = {}
         for avain, arvo in list(tila.attributes.items())[:ATTR_MAARA_KATTO]:
-            if avain in ("entity_picture", "access_token", "friendly_name"):
+            if avain in ("entity_picture", "access_token", "friendly_name") or avain in SIJAINTI_ATTR:
                 continue
             if isinstance(arvo, (int, float, bool)) or arvo is None:
                 ulos[avain] = arvo

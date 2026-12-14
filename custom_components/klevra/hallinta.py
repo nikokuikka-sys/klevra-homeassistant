@@ -727,9 +727,7 @@ class Hallinta:
         from homeassistant.helpers import area_registry, device_registry
 
         dr = device_registry.async_get(self.hass)
-        laite = dr.async_get(str(tiedot.get("laite_id") or ""))
-        if laite is None:
-            raise Hylatty("laitetta_ei_loydy")
+        laite = self._laite_tunnisteesta(tiedot.get("laite_id"))
         muutos = {}
         if "nimi" in tiedot:
             nimi = str(tiedot.get("nimi") or "").strip()[:80]
@@ -747,6 +745,116 @@ class Hallinta:
             raise Hylatty("ei_muutoksia")
         dr.async_update_device(laite.id, **muutos)
         return {"laite_id": laite.id, "muutettu": sorted(muutos)}
+
+    # ── 🏠 Laitehallinta ja alueet (1.20.0, Niko 14.12.2026, HA-aukkojen kohta 2) ──────────
+
+    def _laite_tunnisteesta(self, tunniste):
+        """HA:n laitetunnus TAI entiteettitunnus → laiterekisterin rivi. Klevra tuntee laitteet entiteetteinä,
+        joten sovelluksen ei tarvitse tietää HA:n laitetunnusta."""
+        from homeassistant.helpers import device_registry, entity_registry
+
+        t = str(tunniste or "").strip()
+        dr = device_registry.async_get(self.hass)
+        laite = dr.async_get(t) if t else None
+        if laite is None and re.fullmatch(r"[a-z_]+\.[a-z0-9_]+", t):
+            m = entity_registry.async_get(self.hass).async_get(t)
+            laite = dr.async_get(m.device_id) if m is not None and m.device_id else None
+        if laite is None:
+            raise Hylatty("laitetta_ei_loydy")
+        return laite
+
+    async def _poista_laite(self, tiedot):
+        """Laite pois Home Assistantista sen integraation omalla poistolla (sama kuin HA:n «Poista laite»).
+
+        🔴 Vain integraatio päättää, voiko laitteen poistaa: Zigbee (ZHA) poistaa sen verkosta, moni pilvi-integraatio
+        kieltäytyy. Jos yksikään integraatio ei salli, mitään ei poisteta ja syy kerrotaan."""
+        from homeassistant.helpers import device_registry
+        from homeassistant.loader import async_get_integration
+
+        laite = self._laite_tunnisteesta(tiedot.get("laite_id"))
+        dr = device_registry.async_get(self.hass)
+        domainit = []
+        poistettu = False
+        for entry_id in list(laite.config_entries or ()):
+            entry = self.hass.config_entries.async_get_entry(entry_id)
+            if entry is None:
+                continue
+            domainit.append(entry.domain)
+            if entry.domain in HALLINTA_KIELLETYT:
+                raise Hylatty("laitetta_ei_voi_poistaa")
+            try:
+                komponentti = (await async_get_integration(self.hass, entry.domain)).get_component()
+            except Exception:  # noqa: BLE001
+                continue
+            poista = getattr(komponentti, "async_remove_config_entry_device", None)
+            if poista is None or not await poista(self.hass, entry, laite):
+                continue
+            dr.async_update_device(laite.id, remove_config_entry_id=entry_id)
+            poistettu = True
+        if not poistettu:
+            raise Hylatty("laitetta_ei_voi_poistaa")
+        return {"poistettu": laite.id, "integraatiot": sorted(set(domainit))}
+
+    async def _alueet(self, _tiedot):
+        from homeassistant.helpers import area_registry, device_registry, floor_registry
+
+        ar = area_registry.async_get(self.hass)
+        fr = floor_registry.async_get(self.hass)
+        dr = device_registry.async_get(self.hass)
+        maarat = {}
+        for d in dr.devices.values():
+            if d.area_id:
+                maarat[d.area_id] = maarat.get(d.area_id, 0) + 1
+        kerrokset = {f.floor_id: f for f in fr.async_list_floors()}
+        return {
+            "alueet": sorted(({"id": a.id, "nimi": str(a.name)[:60],
+                               "kerros": kerrokset[a.floor_id].name if a.floor_id in kerrokset else None,
+                               "laitteita": maarat.get(a.id, 0)} for a in ar.async_list_areas()),
+                             key=lambda x: x["nimi"].lower()),
+            "kerrokset": [{"id": f.floor_id, "nimi": str(f.name)[:60], "taso": f.level}
+                          for f in sorted(kerrokset.values(), key=lambda f: (f.level is None, f.level or 0, f.name))],
+        }
+
+    async def _alue_tallenna(self, tiedot):
+        """Uusi alue (ei `id`) tai olemassa olevan nimen ja kerroksen muutos. Kerros luodaan nimellä tarvittaessa."""
+        from homeassistant.helpers import area_registry, floor_registry
+
+        ar = area_registry.async_get(self.hass)
+        nimi = str(tiedot.get("nimi") or "").strip()[:60]
+        if not nimi:
+            raise Hylatty("alueen_nimi_puuttuu")
+        muutos = {}
+        if "kerros" in tiedot:
+            k = str(tiedot.get("kerros") or "").strip()[:60]
+            if k:
+                fr = floor_registry.async_get(self.hass)
+                kerros = fr.async_get_floor_by_name(k) or fr.async_create(k)
+                muutos["floor_id"] = kerros.floor_id
+            else:
+                muutos["floor_id"] = None
+        aid = str(tiedot.get("id") or "")
+        if aid:
+            if ar.async_get_area(aid) is None:
+                raise Hylatty("aluetta_ei_loydy")
+            muu = ar.async_get_area_by_name(nimi)
+            if muu is not None and muu.id != aid:
+                raise Hylatty("alue_on_jo")
+            alue = ar.async_update(aid, name=nimi, **muutos)
+        else:
+            if ar.async_get_area_by_name(nimi) is not None:
+                raise Hylatty("alue_on_jo")
+            alue = ar.async_create(nimi, **muutos)
+        return {"alue": {"id": alue.id, "nimi": alue.name}}
+
+    async def _alue_poista(self, tiedot):
+        from homeassistant.helpers import area_registry
+
+        ar = area_registry.async_get(self.hass)
+        aid = str(tiedot.get("id") or "")
+        if not aid or ar.async_get_area(aid) is None:
+            raise Hylatty("aluetta_ei_loydy")
+        ar.async_delete(aid)
+        return {"poistettu": aid}
 
     # ── Radiot ja signaali ───────────────────────────────────────────────────
     #
@@ -1141,6 +1249,23 @@ class Hallinta:
                 ulos["for"] = kesto
             return ulos
 
+        if laji == "painallus":
+            # 🔘 1.20.0: event-entiteetin tila on viimeisen painalluksen aikaleima, joten jokainen painallus on uusi
+            # tila. Tyyppi (`event_type`, esim. «double_press») tarkistetaan ehtona: `_ehto` siirretään condition-
+            # lohkoon (`_automaatio_kirjoita`), ja se sallitaan vain yksinään olevalle laukaisimelle.
+            e = self._entiteetti(l.get("id"))
+            if not e.startswith("event."):
+                raise Hylatty("painallus_vain_eventille")
+            ulos = {"platform": "state", "entity_id": e, "not_from": ["unavailable", "unknown"],
+                    "not_to": ["unavailable", "unknown"]}
+            tyyppi = l.get("tyyppi")
+            if tyyppi is not None:
+                tyyppi = str(tyyppi).strip()
+                if not re.fullmatch(r"[A-Za-z0-9_.\- ]{1,60}", tyyppi):
+                    raise Hylatty("painallus_ei_kelpaa")
+                ulos["_ehto"] = {"condition": "state", "entity_id": e, "attribute": "event_type", "state": tyyppi}
+            return ulos
+
         if laji == "lukuarvo":
             yli = self._desimaali(l.get("yli"), "yli")
             alle = self._desimaali(l.get("alle"), "alle")
@@ -1434,7 +1559,12 @@ class Hallinta:
             if len(laukaisimet_raaka) > LAUKAISIN_KATTO:
                 raise Hylatty("liikaa_laukaisimia")
             laukaisut = [self._laukaisin_yksi(l) for l in laukaisimet_raaka]
+            painallusehdot = [t.pop("_ehto") for t in laukaisut if "_ehto" in t]
+            if painallusehdot and len(laukaisut) > 1:
+                # Ehto koskisi kaikkia laukaisimia: toinen laukaisin ei laukeaisi koskaan.
+                raise Hylatty("painallustyyppi_vain_yksin")
         else:
+            painallusehdot = []
             aurinko = str(tiedot.get("aurinko") or "")
             if aurinko in ("nousu", "lasku"):
                 laukaisut = [self._laukaisin_yksi(
@@ -1464,6 +1594,8 @@ class Hallinta:
                     esiaskeleet.extend(tulos)
                 else:
                     ehdot.append(tulos)
+
+        ehdot.extend(painallusehdot)
 
         # Kerta-ajastus ja viikonpäivät ovat ehtoja siinä missä muutkin.
         if kertaehto is not None:
