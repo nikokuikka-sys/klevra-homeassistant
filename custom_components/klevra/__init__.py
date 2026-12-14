@@ -55,6 +55,9 @@ from .liitos import vahdi
 
 _LOGGER = logging.getLogger(__name__)
 
+# ⚡ 1.16.0: arvioidun tehon ja energian anturit (sensor.py).
+PLATFORMS = ["sensor"]
+
 CONFIG_SCHEMA = vol.Schema(
     {
         DOMAIN: vol.Schema(
@@ -104,6 +107,8 @@ async def async_setup_entry(hass, entry):
     # 🏠 Erä 1: «Jaettavat laitteet» (asetukset, config_flow.KlevraOptionsFlow). Muutos käynnistää
     # sillan uudelleen uudella suodattimella. Tyhjä valinta = kaikki tuetut laitteet (kuten ennen).
     entry.async_on_unload(entry.add_update_listener(_asetukset_muuttuivat))
+    # ⚡ 1.16.0: arvioitu teho ja energia laitteille ilman omaa mittausta (sensor.py, asetus «Laitteiden tehot»).
+    await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
     return True
 
 
@@ -116,7 +121,7 @@ async def async_unload_entry(hass, entry):
     silta = hass.data.get(DOMAIN, {}).pop(entry.entry_id, None)
     if silta and getattr(silta, "_tehtava", None):
         silta._tehtava.cancel()
-    return True
+    return await hass.config_entries.async_unload_platforms(entry, PLATFORMS)
 
 
 async def async_setup(hass, config):

@@ -22,10 +22,25 @@
   "options": {
     "step": {
       "init": {
+        "title": "Settings",
+        "menu_options": {
+          "laitteet": "Shared devices",
+          "tehot": "Device power (consumption estimate)"
+        }
+      },
+      "laitteet": {
         "title": "Shared devices",
         "description": "Choose which devices are shown in Klevra Home and can be controlled from it. Leave empty to share all supported devices.",
         "data": {
           "entiteetit": "Devices"
+        }
+      },
+      "tehot": {
+        "title": "Device power",
+        "description": "Give a power rating to a device that has no energy meter of its own. Klevra estimates consumption from the time it is on (a dimmed light by its brightness), shown in Klevra Home and in the Home Assistant energy dashboard. Power 0 removes the estimate. Now: {nykyiset}",
+        "data": {
+          "laite": "Device",
+          "teho_w": "Power (W)"
         }
       }
     }

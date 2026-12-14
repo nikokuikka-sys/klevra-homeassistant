@@ -22,10 +22,25 @@
   "options": {
     "step": {
       "init": {
+        "title": "Asetukset",
+        "menu_options": {
+          "laitteet": "Jaettavat laitteet",
+          "tehot": "Laitteiden tehot (kulutusarvio)"
+        }
+      },
+      "laitteet": {
         "title": "Jaettavat laitteet",
         "description": "Valitse, mitkä laitteet näkyvät Klevra Homessa ja joita sitä kautta voi ohjata. Jätä tyhjäksi, niin kaikki tuetut laitteet jaetaan.",
         "data": {
           "entiteetit": "Laitteet"
+        }
+      },
+      "tehot": {
+        "title": "Laitteen teho",
+        "description": "Laitteelle, jolla ei ole omaa energiamittausta, voi antaa tehon. Klevra laskee kulutuksen päälläoloajasta (himmennetty valo kirkkauden mukaan), ja arvio näkyy Klevra Homessa ja Home Assistantin energiapaneelissa. Teho 0 poistaa arvion. Nyt: {nykyiset}",
+        "data": {
+          "laite": "Laite",
+          "teho_w": "Teho (W)"
         }
       }
     }

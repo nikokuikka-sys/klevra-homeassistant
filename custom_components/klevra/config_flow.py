@@ -17,6 +17,7 @@ from homeassistant.helpers import selector
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 
 from .const import DOMAIN, KIINNOSTAVAT, OLETUS_PALVELIN, OTSAKE, POLKU_TILA
+from .laskenta import kelpo_teho
 
 
 class KlevraConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
@@ -115,12 +116,22 @@ class KlevraOptionsFlow(config_entries.OptionsFlow):
         self._entry = config_entry
 
     async def async_step_init(self, user_input=None):
+        """⚡ 1.16.0: valikko «Jaettavat laitteet» tai «Laitteiden tehot»."""
+        return self.async_show_menu(step_id="init", menu_options=["laitteet", "tehot"])
+
+    def _tallenna(self, **muutos):
+        """Säilytä toisen valikon asetukset: jaettavat laitteet ja tehot ovat samassa options-oliossa."""
+        uusi = dict(self._entry.options)
+        uusi.update(muutos)
+        return self.async_create_entry(title="", data=uusi)
+
+    async def async_step_laitteet(self, user_input=None):
         if user_input is not None:
-            return self.async_create_entry(title="", data={"entiteetit": list(user_input.get("entiteetit") or [])})
+            return self._tallenna(entiteetit=list(user_input.get("entiteetit") or []))
         lajit = sorted({k.rstrip(".") for k in KIINNOSTAVAT})
         nykyiset = list(self._entry.options.get("entiteetit") or [])
         return self.async_show_form(
-            step_id="init",
+            step_id="laitteet",
             data_schema=vol.Schema(
                 {
                     vol.Optional("entiteetit", default=nykyiset): selector.EntitySelector(
@@ -128,4 +139,32 @@ class KlevraOptionsFlow(config_entries.OptionsFlow):
                     ),
                 }
             ),
+        )
+
+    async def async_step_tehot(self, user_input=None):
+        """⚡ Laitteen teho (W). Arvo 0 poistaa laitteen arvioinnin. Yksi laite kerrallaan, muut säilyvät."""
+        tehot = dict(self._entry.options.get("tehot") or {})
+        if user_input is not None:
+            eid = str(user_input.get("laite") or "")
+            w = kelpo_teho(user_input.get("teho_w"))
+            if eid:
+                if w is None:
+                    tehot.pop(eid, None)
+                else:
+                    tehot[eid] = w
+            return self._tallenna(tehot=tehot)
+        nykyiset = ", ".join(f"{e}: {w:g} W" for e, w in sorted(tehot.items())) or "ei vielä yhtään"
+        return self.async_show_form(
+            step_id="tehot",
+            data_schema=vol.Schema(
+                {
+                    vol.Required("laite"): selector.EntitySelector(
+                        selector.EntitySelectorConfig(domain=["light", "switch", "fan", "input_boolean", "media_player", "climate", "humidifier"])
+                    ),
+                    vol.Required("teho_w", default=0): selector.NumberSelector(
+                        selector.NumberSelectorConfig(min=0, max=20000, step=0.5, unit_of_measurement="W", mode="box")
+                    ),
+                }
+            ),
+            description_placeholders={"nykyiset": nykyiset},
         )
