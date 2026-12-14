@@ -120,7 +120,11 @@ TEHO_VIIVE_S = 10
 
 
 class Hylatty(Exception):
-    """Toiminto hylättiin säännön takia. Viesti on käyttäjälle näytettävä syy."""
+    """Toiminto hylättiin säännön takia. Viesti on käyttäjälle näytettävä syy. `tiedot` kulkee tulokseen (1.24.0)."""
+
+    def __init__(self, syy, tiedot=None):
+        super().__init__(syy)
+        self.tiedot = tiedot or {}
 
 
 def _arvo(x):
@@ -283,7 +287,7 @@ class Hallinta:
             f = getattr(self, "_" + toiminto)
             return True, _json_turvallinen(await f(tiedot))
         except Hylatty as e:
-            return False, {"syy": str(e)}
+            return False, {**_json_turvallinen(getattr(e, "tiedot", {}) or {}), "syy": str(e)}
         except Exception as e:  # noqa: BLE001
             # 🔴 Syy palautetaan käyttäjälle, ei nielaista: «ei onnistunut» ilman
             # syytä jättäisi hänet arvaamaan, ja juuri siksi hän ei mene HA:han.
@@ -983,6 +987,50 @@ class Hallinta:
             return {"poistettu": pid}
         except PuhallinVirhe as e:
             raise Hylatty(str(e)) from None
+
+    # ── 🚨 Klevran oma hälytin (1.24.0, Niko 14.12.2026) ─────────────────────
+    #
+    # 🔴 Koodit kulkevat tehtävän kentässä `koodi`, jonka palvelin poistaa tehtävästä heti noudon jälkeen. Tulokseen
+    # ei koskaan palauteta koodia eikä tiivistettä.
+
+    def _halytin_olio(self):
+        h = self.hass.data.get("klevra_halytin")
+        if h is None:
+            raise Hylatty("halytin_ei_kaytossa")
+        return h
+
+    async def _halytin_tee(self, teko):
+        from .halytinsaannot import HalytinVirhe
+
+        h = self._halytin_olio()
+        try:
+            await teko(h)
+        except HalytinVirhe as e:
+            raise Hylatty(str(e), e.tiedot) from None
+        return {"halytin": h.kuvaus()}
+
+    async def _halytin(self, _tiedot):
+        return {"halytin": self._halytin_olio().kuvaus()}
+
+    async def _halytin_viritys(self, tiedot):
+        tila = str(tiedot.get("tila") or "")
+        koodi = tiedot.get("koodi") if isinstance(tiedot.get("koodi"), str) else None
+        if tila == "kotona":
+            return await self._halytin_tee(lambda h: h.pura(koodi))
+        return await self._halytin_tee(lambda h: h.virita(tila, koodi=koodi, ohita=bool(tiedot.get("ohita"))))
+
+    async def _halytin_kayttaja(self, tiedot):
+        k = tiedot.get("koodi") if isinstance(tiedot.get("koodi"), dict) else {}
+        return await self._halytin_tee(lambda h: h.kayttaja(tiedot.get("nimi"), k.get("uusi"), koodi=k.get("vahvistus"), kid=tiedot.get("id")))
+
+    async def _halytin_kayttaja_poista(self, tiedot):
+        koodi = tiedot.get("koodi") if isinstance(tiedot.get("koodi"), str) else None
+        return await self._halytin_tee(lambda h: h.poista_kayttaja(str(tiedot.get("id") or ""), koodi=koodi))
+
+    async def _halytin_asetukset(self, tiedot):
+        koodi = tiedot.get("koodi") if isinstance(tiedot.get("koodi"), str) else None
+        return await self._halytin_tee(lambda h: h.aseta(koodi=koodi, anturit=tiedot.get("anturit"),
+                                                         sireeni=tiedot.get("sireeni"), asetukset=tiedot.get("asetukset")))
 
     # ── Radiot ja signaali ───────────────────────────────────────────────────
     #

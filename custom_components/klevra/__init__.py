@@ -58,7 +58,7 @@ _LOGGER = logging.getLogger(__name__)
 
 # ⚡ 1.16.0: arvioidun tehon ja energian anturit (sensor.py).
 # 🧩 1.17.0: laiteryhmät kytkiminä (switch.py).
-PLATFORMS = ["sensor", "switch"]
+PLATFORMS = ["sensor", "switch", "alarm_control_panel"]
 
 CONFIG_SCHEMA = vol.Schema(
     {
@@ -111,6 +111,12 @@ async def async_setup_entry(hass, entry):
     # 🏠 Erä 1: «Jaettavat laitteet» (asetukset, config_flow.KlevraOptionsFlow). Muutos käynnistää
     # sillan uudelleen uudella suodattimella. Tyhjä valinta = kaikki tuetut laitteet (kuten ennen).
     entry.async_on_unload(entry.add_update_listener(_asetukset_muuttuivat))
+    # 🚨 1.24.0: Klevran oma hälytin (halytin.py). Ladataan ENNEN alustoja: hälytinpaneeli tarvitsee sen.
+    from .halytin import HALYTIN_AVAIN, HalytinHallinta
+
+    halytin = HalytinHallinta(hass)
+    await halytin.lataa()
+    hass.data[HALYTIN_AVAIN] = halytin
     # ⚡ 1.16.0: arvioitu teho ja energia laitteille ilman omaa mittausta (sensor.py, asetus «Laitteiden tehot»).
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
     # 🌀 1.23.0: oppiva kylpyhuoneen puhallin kotona (puhallin.py, oppiva.py).
@@ -132,6 +138,10 @@ async def async_unload_entry(hass, entry):
     if silta and getattr(silta, "_tehtava", None):
         silta._tehtava.cancel()
     hass.data.pop("klevra_ryhmat", None)
+    halytin = hass.data.pop("klevra_halytin", None)
+    if halytin is not None:
+        await halytin.tallenna()
+        halytin.lopeta()
     puhaltimet = hass.data.pop("klevra_puhaltimet", None)
     if puhaltimet is not None:
         await puhaltimet.tallenna()
@@ -416,6 +426,9 @@ class Klevrasilta:
         while True:
             try:
                 lahtevat = self._tulokset[:20]
+                # 🚨 1.24.0: hälytysilmoitukset Klevraan (push puhelimiin). Poistetaan vasta, kun palvelin vastasi.
+                halytin = self.hass.data.get("klevra_halytin")
+                ilmoitukset = list(halytin.ilmoitukset[:5]) if halytin is not None else []
                 vastaus = await istunto.post(
                     f"{self.palvelin}{POLKU_HAVAINNOT}",
                     json={
@@ -425,6 +438,7 @@ class Klevrasilta:
                         "odota_s": 0 if self._tulokset else ODOTUS_S,
                         "lisaosa": {"versio": LISAOSA_VERSIO, "hallinta": HALLINTA_VERSIO},
                         "hallinta_tulokset": lahtevat,
+                        **({"ilmoitukset": ilmoitukset} if ilmoitukset else {}),
                     },
                     headers={OTSAKE: self.tunnus},
                     timeout=ODOTUS_S + 15,
@@ -440,6 +454,8 @@ class Klevrasilta:
                 data = await vastaus.json()
                 # Lähteneet tulokset pois vasta kun palvelin vastasi.
                 del self._tulokset[: len(lahtevat)]
+                if ilmoitukset and halytin is not None:
+                    del halytin.ilmoitukset[: len(ilmoitukset)]
                 for komento in data.get("komennot", []):
                     await self._aja_komento(komento)
                 for tehtava in (data.get("hallinta") or [])[:10]:

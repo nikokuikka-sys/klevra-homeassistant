@@ -70,6 +70,18 @@ Rajat ovat tässä lisäosassa, eivät palvelimella: vain nimetyt toiminnot
 Klevra koske lisäykseen, joka aloitettiin Home Assistantin omassa näkymässä.
 Valmistajan tunnukset kulkevat suoraan Home Assistantiin — Klevra ei tallenna niitä.
 
+## Uutta 1.24.0: Klevran oma hälytin
+
+- **Tilat:** Kotona (pois päältä), Kuorisuoja (ovi- ja ikkuna-anturit) ja Poissa (kaikki anturit, myös liike).
+- **Käyttäjät ja koodit:** jokaisella oma 4–8-numeroinen koodi. Koodi tallennetaan kotiin vain tiivisteenä.
+  - Purku vaatii koodin, ja loki kertoo, kuka viritti tai purki.
+  - Viisi väärää koodia lukitsee hälyttimen viideksi minuutiksi.
+- **Viiveet:** poistumisviive ja ovien sisääntuloviive (oletus 30 s). Liike hälyttää heti.
+- **Hälytys:** sireeni (enintään asetettu aika), Home Assistantin ilmoitus ja ilmoitus Klevra Home -sovellukseen.
+- Näkyy Home Assistantissa hälytinpaneelina «Klevra hälytin».
+- Asetukset tehdään Klevra Home -sovelluksessa. Toimii kotona myös nettikatkossa.
+- Ei sertifioitu murtohälytin.
+
 ## Uutta 1.23.0: oppiva kylpyhuoneen puhallin
 
 - Puhallin oppii kylpyhuoneen tavallisen kosteuden (perustaso) ja käynnistyy, kun:
