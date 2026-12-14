@@ -58,6 +58,35 @@ _LOGGER = logging.getLogger(__name__)
 _MATTER_KOODI = re.compile(r"^(MT:[0-9A-Z.\-]{10,40}|[0-9]{11}|[0-9]{21})$")
 
 
+# ✏️ 1.21.0 (Niko 14.12.2026, HA-aukkojen kohta 4: automaation muokkaus). Klevran lomakkeen asetukset kulkevat
+# automaation KUVAUKSESSA (ei `variables`: HA tulkitsisi sen templaatiksi). Kuvaus on vapaata tekstiä, eikä Home
+# Assistant tee sille mitään; Klevra lukee sen takaisin `automaatiot`-toiminnossa.
+ASETUS_MERKKI = "\n\nklevra-asetukset: "
+ASETUS_KATTO = 4000
+
+
+def asetukset_kuvaukseen(asetukset):
+    if not isinstance(asetukset, dict) or not asetukset:
+        return ""
+    try:
+        j = json.dumps(asetukset, ensure_ascii=False, separators=(",", ":"))
+    except (TypeError, ValueError):
+        return ""
+    return ASETUS_MERKKI + j if len(j) <= ASETUS_KATTO and "\n" not in j else ""
+
+
+def asetukset_kuvauksesta(kuvaus):
+    k = str(kuvaus or "")
+    i = k.find(ASETUS_MERKKI)
+    if i < 0:
+        return None
+    try:
+        d = json.loads(k[i + len(ASETUS_MERKKI):].strip())
+    except ValueError:
+        return None
+    return d if isinstance(d, dict) else None
+
+
 _ENTITEETTI = re.compile(r"^[a-z_]+\.[a-z0-9_]+$")
 
 
@@ -1634,7 +1663,8 @@ class Hallinta:
             # mikä hänen omansa.
             "description": ("Klevran kirjoittama kerta-ajastus %s. Muokkaa Klevrassa — tämä rivi korvataan." % paiva
                             if kertaehto is not None
-                            else "Klevran kirjoittama. Muokkaa Klevrassa — tämä rivi korvataan."),
+                            else "Klevran kirjoittama. Muokkaa Klevrassa — tämä rivi korvataan.")
+                           + asetukset_kuvaukseen(tiedot.get("asetukset")),
             "mode": mode,
             "trigger": laukaisut,
             "condition": ehdot,
@@ -1783,6 +1813,8 @@ class Hallinta:
                     # 🏠 1.19.0: automaation laitteet (laukaisimet, ehdot, toiminnot), jotta Klevra Home näyttää
                     # automaation huoneessa, jonka laitteita se koskee (Niko 14.12.2026).
                     "entiteetit": automaation_entiteetit(r),
+                    # ✏️ 1.21.0: Klevran lomakkeen asetukset, jotta automaation voi avata muokattavaksi (kohta 4).
+                    "asetukset": asetukset_kuvauksesta(r.get("description")),
                 })
             else:
                 muut += 1
