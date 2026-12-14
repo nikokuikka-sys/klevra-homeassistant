@@ -70,6 +70,10 @@ Rajat ovat tässä lisäosassa, eivät palvelimella: vain nimetyt toiminnot
 Klevra koske lisäykseen, joka aloitettiin Home Assistantin omassa näkymässä.
 Valmistajan tunnukset kulkevat suoraan Home Assistantiin — Klevra ei tallenna niitä.
 
+## Uutta 1.21.0: automaatioiden muokkaus
+
+- Klevran kirjoittamat automaatiot voi avata Klevra Homessa muokattavaksi: lomakkeen asetukset tallennetaan automaation kuvaukseen (`klevra-asetukset:`), ja Klevra lukee ne takaisin. Home Assistant ei tee kuvaukselle mitään.
+
 ## Uutta 1.20.0: laitehallinta, huoneet, henkilöt ja painikkeet
 
 - **Laitteen nimi, huone ja poisto Klevra Homesta** kaikille laitteille. Poisto tehdään laitteen integraation omalla poistolla (esim. Zigbee-laite poistuu verkosta); jos integraatio ei salli poistoa, mitään ei poisteta.

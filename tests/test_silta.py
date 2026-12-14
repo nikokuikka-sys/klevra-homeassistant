@@ -119,3 +119,14 @@ def test_painallus_laukaisin():
             assert False, huono
         except hallinta.Hylatty:
             pass
+
+
+def test_asetukset_kuvauksessa():
+    """1.21.0: lomakkeen asetukset kulkevat automaation kuvauksessa ja palaavat samoina (muokkaus)."""
+    a = {"pohja": "ulkovalot", "nimi": "Ilta", "laitteet": ["light.terassi"], "alku": {"aurinko": "lasku", "siirto_min": -15}}
+    k = "Klevran kirjoittama." + hallinta.asetukset_kuvaukseen(a)
+    assert hallinta.asetukset_kuvauksesta(k) == a
+    assert hallinta.asetukset_kuvaukseen({"x": "y" * 5000}) == ""  # liian suuri jätetään pois, ei katkaista
+    assert hallinta.asetukset_kuvaukseen("ei sanakirja") == ""
+    assert hallinta.asetukset_kuvauksesta("Klevran kirjoittama.") is None
+    assert hallinta.asetukset_kuvauksesta("x" + hallinta.ASETUS_MERKKI + "{rikki") is None
