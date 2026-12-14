@@ -70,6 +70,12 @@ Rajat ovat tässä lisäosassa, eivät palvelimella: vain nimetyt toiminnot
 Klevra koske lisäykseen, joka aloitettiin Home Assistantin omassa näkymässä.
 Valmistajan tunnukset kulkevat suoraan Home Assistantiin — Klevra ei tallenna niitä.
 
+## Uutta 1.16.0: kulutusarvio laitteille ilman energiamittausta
+
+- **Laitteiden tehot:** Asetukset → Laitteet ja palvelut → Klevra Home → **Määritä → Laitteiden tehot**. Valitse laite (valo, pistorasia, puhallin…) ja anna sen teho watteina. Teho 0 poistaa arvion.
+- Silta luo laitteelle kaksi anturia: **arvioitu teho** (W; himmennetty valo kirkkauden suhteessa, pois = 0) ja **arvioitu energia** (kWh, kertyy päälläoloajasta ja säilyy uudelleenkäynnistyksen yli). Ne näkyvät Home Assistantin energiapaneelissa ja Klevra Homessa laitteen ja huoneen kulutuksena.
+- Tuntematon tila (ei tavoitettavissa) lasketaan 0 W:ksi: kulutusta ei keksitä.
+
 ## Uutta 1.15.0 (sillan uusi versio, erä 1)
 
 - **Uudet laitelajit:** skenet ja skriptit (käynnistys), robotti-imurit, venttiilit, ilmankostuttimet, sireenit ja ruohonleikkurit. Klevra Home näyttää ne, kun palvelin tukee niitä. Vanha palvelin ohittaa ne.

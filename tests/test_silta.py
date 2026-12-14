@@ -74,4 +74,5 @@ def test_kaannokset_samat_avaimet():
         return {p + k for k, v in d.items() for k in ([k] if not isinstance(v, dict) else [k + "/" + x for x in avaimet(v)])}
 
     assert avaimet(fi) == avaimet(en) == avaimet(st)
-    assert st["options"]["step"]["init"]["data"]["entiteetit"]
+    assert st["options"]["step"]["laitteet"]["data"]["entiteetit"]
+    assert set(st["options"]["step"]["init"]["menu_options"]) == {"laitteet", "tehot"}
