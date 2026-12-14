@@ -101,7 +101,14 @@ async def async_setup_entry(hass, entry):
     silta._tehtava = entry.async_create_background_task(
         hass, silta.aja(), name="klevra-silta"
     )
+    # 🏠 Erä 1: «Jaettavat laitteet» (asetukset, config_flow.KlevraOptionsFlow). Muutos käynnistää
+    # sillan uudelleen uudella suodattimella. Tyhjä valinta = kaikki tuetut laitteet (kuten ennen).
+    entry.async_on_unload(entry.add_update_listener(_asetukset_muuttuivat))
     return True
+
+
+async def _asetukset_muuttuivat(hass, entry):
+    await hass.config_entries.async_reload(entry.entry_id)
 
 
 async def async_unload_entry(hass, entry):
@@ -185,9 +192,13 @@ class Klevrasilta:
         funktiossa jo käsillä: sitä käytettiin vain alueen hakuun ja
         heitettiin sen jälkeen pois.
 
-        Palauttaa (huone, luokka, laite_id, laite_nimi, valmistaja, malli).
+        Palauttaa (huone, luokka, laite_id, laite_nimi, valmistaja, malli, kerros, tunnisteet).
+
+        🏠 KERROS JA TUNNISTEET [erä 1, 14.12.2026]: alueen kerros (floor, HA 2024.4+) ja
+        entiteetin sekä laitteen tunnisteet (labels) nimillä. Vanhemmassa HA:ssa ne ovat
+        None ja [] eivätkä kaada huoneen hakua.
         """
-        tyhja = (None, None, None, None, None, None)
+        tyhja = (None, None, None, None, None, None, None, [])
         try:
             from homeassistant.helpers import area_registry, device_registry, entity_registry
 
@@ -203,10 +214,12 @@ class Klevrasilta:
                 if alue_id is None:
                     alue_id = laite.area_id if laite else None
             nimi = None
+            alue = None
             if alue_id:
                 ar = area_registry.async_get(self.hass)
                 alue = ar.async_get_area(alue_id)
                 nimi = alue.name if alue else None
+            kerros, tunnisteet = self._kerros_ja_tunnisteet(alue, merkinta, laite)
             # entity_category: 'config' tai 'diagnostic' = ei käyttäjän ohjain.
             luokka = merkinta.entity_category
             # 🔴 name_by_user ENSIN: jos asukas on nimennyt laitteen HA:ssa,
@@ -221,6 +234,8 @@ class Klevrasilta:
                 (str(laite_nimi)[:80] if laite_nimi else None),
                 (str(laite.manufacturer)[:60] if laite is not None and laite.manufacturer else None),
                 (str(laite.model)[:60] if laite is not None and laite.model else None),
+                kerros,
+                tunnisteet,
             )
         except Exception as e:  # noqa: BLE001
             # Rekisterin rakenne on vaihtunut Home Assistantin versioiden välillä.
@@ -228,6 +243,33 @@ class Klevrasilta:
             if self._virheita == 0:
                 _LOGGER.debug("Klevra: rekisteritietoa ei saatu (%s)", e)
             return tyhja
+
+    def _kerros_ja_tunnisteet(self, alue, merkinta, laite):
+        """(kerroksen nimi | None, [tunnisteiden nimet]). Ei koskaan heitä: rekisterit puuttuvat vanhasta HA:sta."""
+        kerros = None
+        try:
+            kid = getattr(alue, "floor_id", None) if alue is not None else None
+            if kid:
+                from homeassistant.helpers import floor_registry
+
+                k = floor_registry.async_get(self.hass).async_get_floor(kid)
+                kerros = str(k.name)[:60] if k and k.name else None
+        except Exception:  # noqa: BLE001
+            kerros = None
+        tunnisteet = []
+        try:
+            ids = set(getattr(merkinta, "labels", None) or ()) | set(getattr(laite, "labels", None) or ())
+            if ids:
+                from homeassistant.helpers import label_registry
+
+                lr = label_registry.async_get(self.hass)
+                for lid in sorted(ids)[:10]:
+                    t = lr.async_get_label(lid)
+                    if t and t.name:
+                        tunnisteet.append(str(t.name)[:40])
+        except Exception:  # noqa: BLE001
+            tunnisteet = []
+        return kerros, tunnisteet
 
     def _attribuutit(self, tila):
         """Attribuutit katkaistuina. Ei kuvia, ei soittolistoja, ei tokeneita."""
@@ -257,7 +299,7 @@ class Klevrasilta:
                     continue
             elif not eid.startswith(KIINNOSTAVAT):
                 continue
-            huone, luokka, laite_id, laite_nimi, valmistaja, malli = self._rekisteri(eid)
+            huone, luokka, laite_id, laite_nimi, valmistaja, malli, kerros, tunnisteet = self._rekisteri(eid)
             ulos.append(
                 {
                     "entiteetti": eid,
@@ -265,6 +307,9 @@ class Klevrasilta:
                     "yksikko": tila.attributes.get("unit_of_measurement"),
                     "nimi": tila.attributes.get("friendly_name"),
                     "huone": huone,
+                    # 🏠 Erä 1: kerros ja tunnisteet (palvelin ohittaa tuntemattomat kentät).
+                    "kerros": kerros,
+                    "tunnisteet": tunnisteet,
                     # 🔴 LAITE, EI ENTITEETTI. Nämä neljä kenttää ovat se tieto,
                     # jolla palvelin yhdistää kahdeksan entiteettiä yhdeksi
                     # latauslaitteeksi (src/services/laiteryhmat.js). Ilman
@@ -307,6 +352,11 @@ class Klevrasilta:
             # kolme kutsujaa: suora komento (tämä), automaation kirjoitus ja
             # tuleva paikallinen ohjaus. Kolme kopiota ajautuu erilleen; kolmas
             # kopio ajautuu ensimmäisenä. [SALMI 19.11.2026]
+            # 🏠 Erä 1: jaettavien laitteiden rajaus koskee myös komentoja. Laitetta, jota
+            # käyttäjä ei jakanut, ei ohjata, vaikka palvelin pyytäisi.
+            if self.suodatin and entiteetti not in self.suodatin:
+                _LOGGER.warning("Klevra: %s ei ole jaettu Klevraan, komento ohitetaan", entiteetti)
+                return
             pari, syy = tarkista_palvelu(entiteetti, palvelu)
             if pari is None:
                 _LOGGER.warning(

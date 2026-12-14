@@ -70,6 +70,13 @@ Rajat ovat tässä lisäosassa, eivät palvelimella: vain nimetyt toiminnot
 Klevra koske lisäykseen, joka aloitettiin Home Assistantin omassa näkymässä.
 Valmistajan tunnukset kulkevat suoraan Home Assistantiin — Klevra ei tallenna niitä.
 
+## Uutta 1.15.0 (sillan uusi versio, erä 1)
+
+- **Uudet laitelajit:** skenet ja skriptit (käynnistys), robotti-imurit, venttiilit, ilmankostuttimet, sireenit ja ruohonleikkurit. Klevra Home näyttää ne, kun palvelin tukee niitä. Vanha palvelin ohittaa ne.
+- **Kerrokset ja tunnisteet:** huoneen kerros ja laitteen tunnisteet (labels) kulkevat Klevraan, joten näkymän voi ryhmitellä kerroksittain.
+- **Jaettavat laitteet:** Asetukset → Laitteet ja palvelut → Klevra Home → **Määritä**. Valitse laitteet, jotka näkyvät Klevrassa. Tyhjä valinta = kaikki tuetut laitteet, kuten ennen. Valitsematonta laitetta ei lähetetä eikä ohjata.
+- **Yksikkötestit** (`tests/`, GitHub Actions «Testit»).
+
 ## Asennus
 
 ### 1. Lisää tietovarasto HACSiin
