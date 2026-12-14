@@ -70,6 +70,12 @@ Rajat ovat tässä lisäosassa, eivät palvelimella: vain nimetyt toiminnot
 Klevra koske lisäykseen, joka aloitettiin Home Assistantin omassa näkymässä.
 Valmistajan tunnukset kulkevat suoraan Home Assistantiin — Klevra ei tallenna niitä.
 
+## Uutta 1.18.0: kytkimen kanava suoraan valoon
+
+- **Kytkin valon alle Klevra Homesta:** valitse valo (esim. kattovalaisin), sitten Zigbee-kytkin ja sen kanava (4-kanavaisessa painikkeessa 1–4). Klevra tekee Zigbeen suoran sidonnan (Bind): kanavan päälle/pois ja himmennys menevät suoraan valolle.
+- Sidonta toimii myös, kun Home Assistant on pois päältä, ja molemmat laitteet pysyvät Home Assistantissa (ei Touchlinkiä). Muut kanavat jäävät vapaiksi automaatioille.
+- Vaatii ZHA:n (Zigbee Home Automation). Paristokytkin nukkuu: paina sen painiketta juuri ennen sidontaa.
+
 ## Uutta 1.17.0: laiteryhmät
 
 - **Ryhmät Klevra Homesta:** esimerkiksi «Ilta» = terassin, pihan ja pihatien valot. Ryhmä näkyy Home Assistantissa kytkimenä (`switch.ilta`): päälle/pois ohjaa kaikkia jäseniä, ja tila on «päällä», kun yksikin jäsen on päällä.

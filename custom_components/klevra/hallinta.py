@@ -487,6 +487,150 @@ class Hallinta:
                 kentta["ohje"] = ohje
         return kentat
 
+    # ── 🔗 Kytkimen kanavan sidonta valoon (1.18.0, Niko 14.12.2026) ────────────
+    #
+    # «laitteen alla … pystyisin parittamaan sille kytkimen … neljä kanavainen painike voisi valita mikä kanava
+    # ohjaa». Zigbeen suora sidonta (ZDO Bind_req) valitulta kanavalta valolle: toimii myös ilman Home
+    # Assistantia, eikä vie laitteita pois verkosta (ei Touchlinkiä). Säännöt: sidonta.py.
+
+    def _zha(self):
+        try:
+            from homeassistant.components.zha.helpers import get_zha_gateway
+
+            return get_zha_gateway(self.hass)
+        except Exception:  # noqa: BLE001  ZHA puuttuu tai ei ole käynnissä
+            raise Hylatty("zigbee_ei_kaytossa") from None
+
+    @staticmethod
+    def _zdo_tyypit():
+        import zigpy.zdo.types as zdo_types
+
+        return zdo_types
+
+    def _zha_laite(self, gw, tunniste):
+        """HA:n laite- tai entiteettitunniste → (HA-laite, ZHA-laite)."""
+        from homeassistant.helpers import device_registry, entity_registry
+
+        t = str(tunniste or "")
+        dr = device_registry.async_get(self.hass)
+        laite = dr.async_get(t)
+        if laite is None and "." in t:
+            m = entity_registry.async_get(self.hass).async_get(t)
+            laite = dr.async_get(m.device_id) if m is not None and m.device_id else None
+        if laite is None:
+            raise Hylatty("laitetta_ei_loydy")
+        ieee = next((str(i[1]) for i in laite.identifiers if i[0] == "zha"), None)
+        if not ieee:
+            raise Hylatty("ei_zigbee_laite")
+        z = next((d for k, d in gw.devices.items() if str(k).lower() == ieee.lower()), None)
+        if z is None:
+            raise Hylatty("laitetta_ei_loydy")
+        return laite, z
+
+    @staticmethod
+    def _klusterit(z):
+        return {int(ep): {"in": list(k["in"].keys()), "out": list(k["out"].keys())}
+                for ep, k in z.async_get_std_clusters().items()}
+
+    def _sidontavarasto(self):
+        if getattr(self, "_sv", None) is None:
+            from homeassistant.helpers.storage import Store
+
+            self._sv = Store(self.hass, 1, "klevra.sidonnat")
+        return self._sv
+
+    async def _sidontalista(self):
+        d = await self._sidontavarasto().async_load()
+        rivit = d.get("sidonnat") if isinstance(d, dict) else None
+        return [r for r in (rivit or []) if isinstance(r, dict)]
+
+    async def _kytkimet(self, _tiedot):
+        """Zigbee-laitteet, joilta lähtee päälle/pois-käsky (kytkimet ja painikkeet), kanavineen."""
+        from homeassistant.helpers import area_registry, device_registry
+
+        from .sidonta import kanavat
+
+        gw = self._zha()
+        dr = device_registry.async_get(self.hass)
+        alueet = {a.id: a.name for a in area_registry.async_get(self.hass).async_list_areas()}
+        ulos = []
+        for ieee, z in list(gw.devices.items()):
+            if getattr(z, "is_coordinator", False):
+                continue
+            try:
+                k = kanavat(self._klusterit(z))
+            except Exception:  # noqa: BLE001  yksi outo laite ei kaada listaa
+                continue
+            if not k:
+                continue
+            laite = dr.async_get_device(identifiers={("zha", str(ieee))})
+            if laite is None:
+                continue
+            ulos.append({
+                "laite_id": laite.id,
+                "nimi": str(laite.name_by_user or laite.name or "")[:80],
+                "valmistaja": str(laite.manufacturer or "")[:60] or None,
+                "malli": str(laite.model or "")[:60] or None,
+                "huone": alueet.get(laite.area_id),
+                "kanavat": k,
+            })
+        ulos.sort(key=lambda x: x["nimi"].lower())
+        return {"kytkimet": ulos[:HALLINTA_LAITE_KATTO]}
+
+    async def _sidonnat(self, tiedot):
+        rivit = await self._sidontalista()
+        kohde = tiedot.get("kohde")
+        if kohde:
+            try:
+                laite, _z = self._zha_laite(self._zha(), kohde)
+                rivit = [r for r in rivit if r.get("kohde") == laite.id]
+            except Hylatty:
+                rivit = []
+        return {"sidonnat": rivit}
+
+    async def _sido_tai_pura(self, tiedot, purku):
+        from .sidonta import SidontaVirhe, onnistui, parit
+
+        gw = self._zha()
+        kytkin, zk = self._zha_laite(gw, tiedot.get("kytkin"))
+        kohde, zt = self._zha_laite(gw, tiedot.get("kohde"))
+        if kytkin.id == kohde.id:
+            raise Hylatty("sama_laite")
+        try:
+            kanava = int(tiedot.get("kanava"))
+            pp = parit(self._klusterit(zk), self._klusterit(zt), kanava)
+        except (SidontaVirhe, TypeError, ValueError) as e:
+            raise Hylatty(str(e) if isinstance(e, SidontaVirhe) else "kanava_ei_kelpaa") from None
+        zdo_types = self._zdo_tyypit()
+        komento = zdo_types.ZDOCmd.Unbind_req if purku else zdo_types.ZDOCmd.Bind_req
+        tulokset = []
+        for lahde_ep, klusteri, kohde_ep in pp:
+            osoite = zdo_types.MultiAddress(addrmode=3, ieee=zt.ieee, endpoint=kohde_ep)
+            try:
+                v = await zk.device.zdo.request(komento, zk.ieee, lahde_ep, klusteri, osoite)
+            except Exception as e:  # noqa: BLE001  nukkuva paristokytkin ei vastaa
+                v = e
+            tulokset.append({"klusteri": klusteri, "ok": onnistui(v, purku=purku)})
+        if not any(t["ok"] for t in tulokset):
+            # Paristokytkin nukkuu: käsky ei mennyt perille. Herätys napin painalluksella juuri ennen.
+            raise Hylatty("kytkin_ei_vastaa")
+        rivit = [r for r in await self._sidontalista()
+                 if not (r.get("kytkin") == kytkin.id and r.get("kanava") == kanava and r.get("kohde") == kohde.id)]
+        if not purku:
+            rivit.append({"kytkin": kytkin.id, "kanava": kanava, "kohde": kohde.id,
+                          "kytkin_nimi": str(kytkin.name_by_user or kytkin.name or "")[:80],
+                          "kohde_nimi": str(kohde.name_by_user or kohde.name or "")[:80],
+                          "klusterit": [t["klusteri"] for t in tulokset if t["ok"]]})
+        await self._sidontavarasto().async_save({"sidonnat": rivit[-200:]})
+        return {"kytkin": kytkin.id, "kanava": kanava, "kohde": kohde.id, "tulokset": tulokset,
+                "osittain": not all(t["ok"] for t in tulokset)}
+
+    async def _sido(self, tiedot):
+        return await self._sido_tai_pura(tiedot, purku=False)
+
+    async def _pura(self, tiedot):
+        return await self._sido_tai_pura(tiedot, purku=True)
+
     # ── Zigbee ja Matter ─────────────────────────────────────────────────────
 
     async def _zigbee_liitos(self, tiedot):
