@@ -130,3 +130,20 @@ def test_asetukset_kuvauksessa():
     assert hallinta.asetukset_kuvaukseen("ei sanakirja") == ""
     assert hallinta.asetukset_kuvauksesta("Klevran kirjoittama.") is None
     assert hallinta.asetukset_kuvauksesta("x" + hallinta.ASETUS_MERKKI + "{rikki") is None
+
+
+def test_teho_sovelluksesta():
+    """1.22.0: tehot ja teho_aseta hallinnassa; lajit samat kuin asetusten valitsimessa, tallennus viiveellä."""
+    import re
+
+    assert {"tehot", "teho_aseta"} <= set(const.HALLINTA_TOIMINNOT) and const.HALLINTA_VERSIO >= 12
+    assert all(hasattr(hallinta.Hallinta, "_" + t) for t in const.HALLINTA_TOIMINNOT)
+    with open("custom_components/klevra/config_flow.py", encoding="utf-8") as f:
+        valitsin = re.search(r'domain=\[([^\]]+)\]', f.read()).group(1)
+    assert tuple(re.findall(r'"(\w+)"', valitsin)) == hallinta.TEHO_DOMAINIT
+    # 🔴 Viive: asetusten muutos lataa sillan uudelleen, joten tulos ehtii palvelimelle ensin.
+    assert hallinta.TEHO_VIIVE_S >= 5
+    with open("custom_components/klevra/hallinta.py", encoding="utf-8") as f:
+        lahde = f.read()
+    osa = lahde[lahde.index("async def _teho_aseta"):lahde.index("def _kirjoita_tehot")]
+    assert "async_update_entry" not in osa and "call_later(TEHO_VIIVE_S" in osa

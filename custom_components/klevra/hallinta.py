@@ -113,6 +113,12 @@ def automaation_entiteetit(rivi, katto=40):
     return sorted(loydetyt)[:katto]
 
 
+#: ⚡ 1.22.0: lajit, joille tehon saa antaa (sama kuin asetusten «Laitteiden tehot» -valitsin).
+TEHO_DOMAINIT = ("light", "switch", "fan", "input_boolean", "media_player", "climate", "humidifier")
+#: Tehomuutosten kirjoitusviive: tulos lähtee palvelimelle ennen sillan uudelleenlatausta.
+TEHO_VIIVE_S = 10
+
+
 class Hylatty(Exception):
     """Toiminto hylättiin säännön takia. Viesti on käyttäjälle näytettävä syy."""
 
@@ -261,6 +267,10 @@ class Hallinta:
         self.jaettu = jaettu
         # Flow't, jotka Klevra aloitti. Vain näitä (ja HA:n löytämiä) saa jatkaa.
         self.omat_flowt = set()
+        # ⚡ 1.22.0: config entry (asetetaan __init__.py:ssä; YAML-asennuksessa None) ja odottavat tehot.
+        self.entry = None
+        self._tehomuutokset = {}
+        self._tehoajastin = None
 
     # ── Pääportti ────────────────────────────────────────────────────────────
 
@@ -884,6 +894,64 @@ class Hallinta:
             raise Hylatty("aluetta_ei_loydy")
         ar.async_delete(aid)
         return {"poistettu": aid}
+
+    # ── ⚡ Laitteen arvioitu teho (1.22.0, Niko 14.12.2026) ─────────────────────
+    #
+    # «jos ei ole energian mittausta se laskisi lampun tehosta energiankulutuksen». Laskenta on ollut sillassa
+    # 1.16.0:sta (sensor.py), mutta tehon sai antaa vain Home Assistantin asetuksista. Nyt sen voi antaa sovelluksessa.
+    #
+    # 🔴 TALLENNUS VIIVEELLÄ. Tehot ovat integraation asetuksissa, ja asetusten muutos lataa sillan uudelleen
+    # (update listener). Heti tehty muutos katkaisisi sillan ennen kuin tämän toiminnon tulos ehtii palvelimelle,
+    # ja sovellus näkisi aikakatkaisun onnistuneesta tallennuksesta. Siksi muutokset kerätään ja kirjoitetaan
+    # TEHO_VIIVE_S sekunnin päästä yhdellä kertaa: peräkkäiset tallennukset eivät myöskään kumoa toisiaan.
+
+    def _entry_olio(self):
+        if self.entry is None:
+            raise Hylatty("tehot_ei_kaytossa")
+        return self.entry
+
+    async def _tehot(self, _tiedot):
+        e = self._entry_olio()
+        tehot = dict(e.options.get("tehot") or {})
+        tehot.update(self._tehomuutokset)
+        return {"tehot": {k: v for k, v in sorted(tehot.items()) if v is not None}}
+
+    async def _teho_aseta(self, tiedot):
+        from .laskenta import kelpo_teho
+
+        e = self._entry_olio()
+        eid = str(tiedot.get("entity_id") or "").strip()
+        if eid.split(".", 1)[0] not in TEHO_DOMAINIT:
+            raise Hylatty("teho_laji_ei_kelpaa")
+        if self.hass.states.get(eid) is None:
+            raise Hylatty("laitetta_ei_loydy")
+        if self.jaettu is not None and not self.jaettu(eid):
+            raise Hylatty("laite_ei_jaettu")
+        raaka = tiedot.get("teho_w")
+        w = kelpo_teho(raaka)
+        if w is None and raaka not in (None, 0, 0.0, "", "0"):
+            # 🔴 Kelvoton luku (negatiivinen, yli 20 kW, teksti) ei poista arviota hiljaa: se on virhe.
+            raise Hylatty("teho_ei_kelpaa")
+        self._tehomuutokset[eid] = w
+        if self._tehoajastin is None:
+            self._tehoajastin = self.hass.loop.call_later(TEHO_VIIVE_S, self._kirjoita_tehot)
+        return {"entity_id": eid, "teho_w": w, "voimassa_s": TEHO_VIIVE_S}
+
+    def _kirjoita_tehot(self):
+        self._tehoajastin = None
+        muutokset, self._tehomuutokset = self._tehomuutokset, {}
+        e = self.entry
+        if e is None or not muutokset:
+            return
+        tehot = dict(e.options.get("tehot") or {})
+        for eid, w in muutokset.items():
+            if w is None:
+                tehot.pop(eid, None)
+            else:
+                tehot[eid] = w
+        uusi = dict(e.options)
+        uusi["tehot"] = tehot
+        self.hass.config_entries.async_update_entry(e, options=uusi)
 
     # ── Radiot ja signaali ───────────────────────────────────────────────────
     #

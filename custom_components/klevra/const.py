@@ -147,8 +147,8 @@ KIELLETYT_KENTAT = {"entity_id", "device_id", "area_id", "label_id"}
 #
 # 🔴 NIMETYT TOIMINNOT, EI VAPAATA KUTSUA. Jokainen alla oleva on yksi
 # Python-funktio `hallinta.py`:ssa. Palvelin ei voi pyytää mitään muuta.
-HALLINTA_VERSIO = 11
-LISAOSA_VERSIO = "1.21.0"
+HALLINTA_VERSIO = 12
+LISAOSA_VERSIO = "1.22.0"
 HALLINTA_TOIMINNOT = (
     "tila",            # HA-versio, integraatiot, Zigbee/Matter valmiina?
     "loydetyt",        # HA:n itse löytämät laitteet (zeroconf, dhcp, ssdp…)
@@ -194,6 +194,9 @@ HALLINTA_TOIMINNOT = (
     "alueet",          # alueet (huoneet) ja kerrokset
     "alue_tallenna",   # uusi alue tai nimen/kerroksen muutos
     "alue_poista",     # alue pois (laitteet jäävät ilman aluetta)
+    # ── 1.22.0 (HALLINTA_VERSIO 12): laitteen arvioitu teho sovelluksesta [Niko 14.12.2026] ──
+    "tehot",           # laitteet, joille on annettu teho (arvioitu energia, sensor.py)
+    "teho_aseta",      # yhden laitteen teho W; 0 poistaa arvioinnin
 )
 
 # ══ 1.11.0 (HALLINTA_VERSIO 7): LAUKAISIMET, EHDOT JA SÄÄENNUSTE ══════════

@@ -87,6 +87,8 @@ async def async_setup_entry(hass, entry):
         entiteetit=entry.options.get("entiteetit") or [],
     )
     hass.data.setdefault(DOMAIN, {})[entry.entry_id] = silta
+    # ⚡ 1.22.0: laitteen teho sovelluksesta (`teho_aseta`) kirjoittaa samaan asetukseen kuin «Laitteiden tehot».
+    silta.hallinta.entry = entry
     # 🔴 TAUSTATEHTÄVÄ, EI TAVALLINEN TEHTÄVÄ. [SALMI 21.11.2026, Nikon loki]
     #
     # Tässä luki `hass.async_create_task(silta.aja())`, ja Home Assistant
