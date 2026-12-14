@@ -127,3 +127,35 @@ def test_liike_ei_koskaan_viiveellinen():
     h = valmis()
     h.aseta(T, koodi="1234", anturit=[{"entity": "binary_sensor.l", "laji": "liike", "viive": True}])
     assert h.anturit[0]["viive"] is False
+
+
+def test_lukko_ja_laskuri_sailyvat_uudelleenkaynnistyksen_yli():
+    """1.24.1: HA:n uudelleenkäynnistys = Halytin(talteen()). Lukkoa eikä väärien yritysten laskuria saa nollata."""
+    h = valmis()
+    h.virita("poissa", T)
+    for _ in range(3):
+        with pytest.raises(H.HalytinVirhe, match="koodi_vaara"):
+            h.pura("0000", T + 1)
+    h2 = H.Halytin(h.talteen())
+    assert h2.yrityksia == 3
+    for _ in range(1):
+        with pytest.raises(H.HalytinVirhe, match="koodi_vaara"):
+            h2.pura("0000", T + 2)
+    with pytest.raises(H.HalytinVirhe, match="halytin_lukittu"):
+        h2.pura("0000", T + 2)                                               # viides kaikkiaan, yli käynnistyksen
+    h3 = H.Halytin(h2.talteen())
+    with pytest.raises(H.HalytinVirhe, match="halytin_lukittu"):
+        h3.pura("1234", T + 100)                                             # lukko säilyi
+    assert h3.pura("1234", T + 2 + 301) == []
+
+
+def test_vaara_koodi_virittaessa_tallennetaan_heti():
+    """1.24.1: HA-kerros tallentaa myös virityksen hylkäyksen (laskuri muuttui), kuten purun."""
+    import ast
+    from pathlib import Path
+    puu = ast.parse((Path(__file__).parent.parent / "custom_components/klevra/halytin.py").read_text())
+    for nimi in ("virita", "pura"):
+        f = next(n for n in ast.walk(puu) if isinstance(n, ast.AsyncFunctionDef) and n.name == nimi)
+        kasittelijat = [k for n in ast.walk(f) if isinstance(n, ast.Try) for k in n.handlers]
+        assert any(isinstance(k.type, ast.Name) and k.type.id == "HalytinVirhe"
+                   and "self.tallenna()" in ast.unparse(k) for k in kasittelijat), nimi

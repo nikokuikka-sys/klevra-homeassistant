@@ -70,6 +70,10 @@ Rajat ovat tässä lisäosassa, eivät palvelimella: vain nimetyt toiminnot
 Klevra koske lisäykseen, joka aloitettiin Home Assistantin omassa näkymässä.
 Valmistajan tunnukset kulkevat suoraan Home Assistantiin — Klevra ei tallenna niitä.
 
+## Uutta 1.24.1
+
+- Hälytin: väärä koodi virittäessä tallennetaan heti, joten Home Assistantin uudelleenkäynnistys ei nollaa väärien yritysten laskuria.
+
 ## Uutta 1.24.0: Klevran oma hälytin
 
 - **Tilat:** Kotona (pois päältä), Kuorisuoja (ovi- ja ikkuna-anturit) ja Poissa (kaikki anturit, myös liike).
