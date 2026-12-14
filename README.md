@@ -70,6 +70,12 @@ Rajat ovat tässä lisäosassa, eivät palvelimella: vain nimetyt toiminnot
 Klevra koske lisäykseen, joka aloitettiin Home Assistantin omassa näkymässä.
 Valmistajan tunnukset kulkevat suoraan Home Assistantiin — Klevra ei tallenna niitä.
 
+## Uutta 1.22.0
+
+- **Lampun teho sovelluksesta.** Laitteelle, jolla ei ole omaa energiamittausta, voi antaa tehon (W) Klevra Home -sovelluksessa. Silta laskee arvioidun tehon ja energian päälläoloajasta, kuten 1.16.0:sta lähtien. Ennen tämä onnistui vain Home Assistantin asetuksista (Määritä → Laitteiden tehot).
+  - Teho 0 poistaa arvion.
+  - Tallennus tulee voimaan noin 10 sekunnissa, kun silta latautuu uudelleen.
+
 ## Uutta 1.21.0: automaatioiden muokkaus
 
 - Klevran kirjoittamat automaatiot voi avata Klevra Homessa muokattavaksi: lomakkeen asetukset tallennetaan automaation kuvaukseen (`klevra-asetukset:`), ja Klevra lukee ne takaisin. Home Assistant ei tee kuvaukselle mitään.
