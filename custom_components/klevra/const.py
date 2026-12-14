@@ -147,8 +147,8 @@ KIELLETYT_KENTAT = {"entity_id", "device_id", "area_id", "label_id"}
 #
 # 🔴 NIMETYT TOIMINNOT, EI VAPAATA KUTSUA. Jokainen alla oleva on yksi
 # Python-funktio `hallinta.py`:ssa. Palvelin ei voi pyytää mitään muuta.
-HALLINTA_VERSIO = 13
-LISAOSA_VERSIO = "1.23.0"
+HALLINTA_VERSIO = 14
+LISAOSA_VERSIO = "1.24.0"
 HALLINTA_TOIMINNOT = (
     "tila",            # HA-versio, integraatiot, Zigbee/Matter valmiina?
     "loydetyt",        # HA:n itse löytämät laitteet (zeroconf, dhcp, ssdp…)
@@ -201,6 +201,12 @@ HALLINTA_TOIMINNOT = (
     "puhaltimet",        # oppivat puhaltimet: tila, perustaso, opitut piikit, tapahtumat
     "puhallin_tallenna", # uusi tai muutettu (puhallin, kosteusanturi, saunan lämpöanturi, asetukset)
     "puhallin_poista",   # pois (Klevran käynnistämä puhallin sammutetaan)
+    # ── 1.24.0 (HALLINTA_VERSIO 14): Klevran oma hälytin [Niko 14.12.2026] ──
+    "halytin",                 # tila, anturit, sireeni, käyttäjien nimet, loki (ei koodeja)
+    "halytin_viritys",         # Kotona (purku, koodi) / Kuorisuoja / Poissa; auki oleva anturi ohitetaan vain pyynnöstä
+    "halytin_kayttaja",        # käyttäjä ja koodi (tiivisteenä); muutos vaatii olemassa olevan koodin
+    "halytin_kayttaja_poista", # käyttäjä pois (koodilla)
+    "halytin_asetukset",       # anturit (ovi/ikkuna/liike), sireeni, viiveet (koodilla)
 )
 
 # ══ 1.11.0 (HALLINTA_VERSIO 7): LAUKAISIMET, EHDOT JA SÄÄENNUSTE ══════════
