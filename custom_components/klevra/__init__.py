@@ -113,6 +113,12 @@ async def async_setup_entry(hass, entry):
     entry.async_on_unload(entry.add_update_listener(_asetukset_muuttuivat))
     # ⚡ 1.16.0: arvioitu teho ja energia laitteille ilman omaa mittausta (sensor.py, asetus «Laitteiden tehot»).
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
+    # 🌀 1.23.0: oppiva kylpyhuoneen puhallin kotona (puhallin.py, oppiva.py).
+    from .puhallin import PUHALLIN_AVAIN, OppivatPuhaltimet
+
+    puhaltimet = OppivatPuhaltimet(hass)
+    await puhaltimet.lataa()
+    hass.data[PUHALLIN_AVAIN] = puhaltimet
     return True
 
 
@@ -126,6 +132,10 @@ async def async_unload_entry(hass, entry):
     if silta and getattr(silta, "_tehtava", None):
         silta._tehtava.cancel()
     hass.data.pop("klevra_ryhmat", None)
+    puhaltimet = hass.data.pop("klevra_puhaltimet", None)
+    if puhaltimet is not None:
+        await puhaltimet.tallenna()
+        puhaltimet.lopeta()
     return await hass.config_entries.async_unload_platforms(entry, PLATFORMS)
 
 

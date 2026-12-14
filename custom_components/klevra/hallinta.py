@@ -953,6 +953,37 @@ class Hallinta:
         uusi["tehot"] = tehot
         self.hass.config_entries.async_update_entry(e, options=uusi)
 
+    # ── 🌀 Oppiva kylpyhuoneen puhallin (1.23.0, Niko 14.12.2026) ─────────────
+    #
+    # Ohjaus ja oppiminen ovat puhallin.py:ssä ja oppiva.py:ssä; tämä on vain hallintakanavan portti.
+
+    def _puhallin_olio(self):
+        p = self.hass.data.get("klevra_puhaltimet")
+        if p is None:
+            raise Hylatty("puhaltimet_ei_kaytossa")
+        return p
+
+    async def _puhaltimet(self, _tiedot):
+        return {"puhaltimet": self._puhallin_olio().lista()}
+
+    async def _puhallin_tallenna(self, tiedot):
+        from .puhallin import PuhallinVirhe
+
+        try:
+            return {"puhallin": await self._puhallin_olio().aseta(tiedot, self.jaettu)}
+        except PuhallinVirhe as e:
+            raise Hylatty(str(e)) from None
+
+    async def _puhallin_poista(self, tiedot):
+        from .puhallin import PuhallinVirhe, puhallin_id
+
+        try:
+            pid = puhallin_id(tiedot.get("id"))
+            await self._puhallin_olio().poista(pid)
+            return {"poistettu": pid}
+        except PuhallinVirhe as e:
+            raise Hylatty(str(e)) from None
+
     # ── Radiot ja signaali ───────────────────────────────────────────────────
     #
     # 📡 [Niko 19.11.2026 klo 06.06: «Mistä tiedän että tuo radio antenni toimii

@@ -147,8 +147,8 @@ KIELLETYT_KENTAT = {"entity_id", "device_id", "area_id", "label_id"}
 #
 # 🔴 NIMETYT TOIMINNOT, EI VAPAATA KUTSUA. Jokainen alla oleva on yksi
 # Python-funktio `hallinta.py`:ssa. Palvelin ei voi pyytää mitään muuta.
-HALLINTA_VERSIO = 12
-LISAOSA_VERSIO = "1.22.0"
+HALLINTA_VERSIO = 13
+LISAOSA_VERSIO = "1.23.0"
 HALLINTA_TOIMINNOT = (
     "tila",            # HA-versio, integraatiot, Zigbee/Matter valmiina?
     "loydetyt",        # HA:n itse löytämät laitteet (zeroconf, dhcp, ssdp…)
@@ -197,6 +197,10 @@ HALLINTA_TOIMINNOT = (
     # ── 1.22.0 (HALLINTA_VERSIO 12): laitteen arvioitu teho sovelluksesta [Niko 14.12.2026] ──
     "tehot",           # laitteet, joille on annettu teho (arvioitu energia, sensor.py)
     "teho_aseta",      # yhden laitteen teho W; 0 poistaa arvioinnin
+    # ── 1.23.0 (HALLINTA_VERSIO 13): oppiva kylpyhuoneen puhallin kotona [Niko 14.12.2026] ──
+    "puhaltimet",        # oppivat puhaltimet: tila, perustaso, opitut piikit, tapahtumat
+    "puhallin_tallenna", # uusi tai muutettu (puhallin, kosteusanturi, saunan lämpöanturi, asetukset)
+    "puhallin_poista",   # pois (Klevran käynnistämä puhallin sammutetaan)
 )
 
 # ══ 1.11.0 (HALLINTA_VERSIO 7): LAUKAISIMET, EHDOT JA SÄÄENNUSTE ══════════
