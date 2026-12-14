@@ -76,3 +76,23 @@ def test_kaannokset_samat_avaimet():
     assert avaimet(fi) == avaimet(en) == avaimet(st)
     assert st["options"]["step"]["laitteet"]["data"]["entiteetit"]
     assert set(st["options"]["step"]["init"]["menu_options"]) == {"laitteet", "tehot"}
+
+
+def test_automaation_entiteetit():
+    """1.19.0: automaation laitteet huonetta varten. Laukaisin, ehto ja toiminto (myös target ja lista)."""
+    rivi = {
+        "id": "klevra_pliikevaloliike",
+        "alias": "Liike · Eteinen",
+        "trigger": [{"platform": "state", "entity_id": "binary_sensor.eteinen_liike", "to": "on"}],
+        "condition": [{"condition": "state", "entity_id": ["sun.sun"], "state": "below_horizon"}],
+        "action": [
+            {"service": "light.turn_on", "target": {"entity_id": ["light.katto", "light.seina"]}},
+            {"delay": {"seconds": 180}},
+            {"service": "light.turn_off", "target": {"entity_id": "light.katto"}},
+            {"service": "notify.x", "data": {"message": "entity_id: light.huijaus"}},
+        ],
+    }
+    assert hallinta.automaation_entiteetit(rivi) == [
+        "binary_sensor.eteinen_liike", "light.katto", "light.seina", "sun.sun"]
+    assert hallinta.automaation_entiteetit({"entity_id": "ei kelpaa"}) == []
+    assert len(hallinta.automaation_entiteetit({"action": [{"entity_id": f"light.v{i}"} for i in range(99)]})) == 40

@@ -70,6 +70,10 @@ Rajat ovat tässä lisäosassa, eivät palvelimella: vain nimetyt toiminnot
 Klevra koske lisäykseen, joka aloitettiin Home Assistantin omassa näkymässä.
 Valmistajan tunnukset kulkevat suoraan Home Assistantiin — Klevra ei tallenna niitä.
 
+## Uutta 1.19.0: automaatiot huoneittain
+
+- Klevran automaatioiden luettelo kertoo nyt myös, mitä laitteita kukin automaatio koskee. Klevra Home näyttää automaation Automaatiot-välilehdellä ja jokaisessa huoneessa, jonka laitteita se ohjaa tai jonka anturista se käynnistyy.
+
 ## Uutta 1.18.0: kytkimen kanava suoraan valoon
 
 - **Kytkin valon alle Klevra Homesta:** valitse valo (esim. kattovalaisin), sitten Zigbee-kytkin ja sen kanava (4-kanavaisessa painikkeessa 1–4). Klevra tekee Zigbeen suoran sidonnan (Bind): kanavan päälle/pois ja himmennys menevät suoraan valolle.

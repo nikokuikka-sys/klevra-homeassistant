@@ -58,6 +58,32 @@ _LOGGER = logging.getLogger(__name__)
 _MATTER_KOODI = re.compile(r"^(MT:[0-9A-Z.\-]{10,40}|[0-9]{11}|[0-9]{21})$")
 
 
+_ENTITEETTI = re.compile(r"^[a-z_]+\.[a-z0-9_]+$")
+
+
+def automaation_entiteetit(rivi, katto=40):
+    """Kaikki `entity_id`-arvot automaatiosta (myös `target`-, `trigger`- ja `condition`-osista), järjestettynä."""
+    loydetyt = set()
+
+    def kay(x, syvyys=0):
+        if syvyys > 12 or len(loydetyt) >= katto:
+            return
+        if isinstance(x, dict):
+            for k, v in x.items():
+                if k == "entity_id":
+                    for e in (v if isinstance(v, list) else [v]):
+                        if isinstance(e, str) and _ENTITEETTI.match(e):
+                            loydetyt.add(e)
+                else:
+                    kay(v, syvyys + 1)
+        elif isinstance(x, list):
+            for v in x:
+                kay(v, syvyys + 1)
+
+    kay(rivi)
+    return sorted(loydetyt)[:katto]
+
+
 class Hylatty(Exception):
     """Toiminto hylättiin säännön takia. Viesti on käyttäjälle näytettävä syy."""
 
@@ -1622,6 +1648,9 @@ class Hallinta:
                     "kerta_paiva": kerta,
                     "vanhentunut": (kerta is not None
                                     and kerta < self._paikallinen_paiva()),
+                    # 🏠 1.19.0: automaation laitteet (laukaisimet, ehdot, toiminnot), jotta Klevra Home näyttää
+                    # automaation huoneessa, jonka laitteita se koskee (Niko 14.12.2026).
+                    "entiteetit": automaation_entiteetit(r),
                 })
             else:
                 muut += 1
