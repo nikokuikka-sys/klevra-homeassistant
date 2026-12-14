@@ -70,6 +70,14 @@ Rajat ovat tässä lisäosassa, eivät palvelimella: vain nimetyt toiminnot
 Klevra koske lisäykseen, joka aloitettiin Home Assistantin omassa näkymässä.
 Valmistajan tunnukset kulkevat suoraan Home Assistantiin — Klevra ei tallenna niitä.
 
+## Uutta 1.20.0: laitehallinta, huoneet, henkilöt ja painikkeet
+
+- **Laitteen nimi, huone ja poisto Klevra Homesta** kaikille laitteille. Poisto tehdään laitteen integraation omalla poistolla (esim. Zigbee-laite poistuu verkosta); jos integraatio ei salli poistoa, mitään ei poisteta.
+- **Huoneet ja kerrokset:** luonti, nimen ja kerroksen muutos sekä poisto (Home Assistantin alueet).
+- **Lähetetään myös:** henkilöt (kotona/poissa), apurit (input_number, input_select, input_button), ajastimet, Home Assistantin omat automaatiot (käytössä/pois ja ajo) ja painikkeiden event-entiteetit.
+- 🔒 **Sijainti ei lähde kotoa:** GPS-koordinaatit (latitude, longitude, tarkkuus, korkeus, suunta, nopeus) riisutaan kaikilta entiteeteiltä ennen lähetystä. Klevra näkee vain «kotona/poissa».
+- **Laukaisin «painallus»:** automaatio käynnistyy painikkeen painalluksesta, valinnaisesti tietystä tyypistä (esim. tuplapainallus).
+
 ## Uutta 1.19.0: automaatiot huoneittain
 
 - Klevran automaatioiden luettelo kertoo nyt myös, mitä laitteita kukin automaatio koskee. Klevra Home näyttää automaation Automaatiot-välilehdellä ja jokaisessa huoneessa, jonka laitteita se ohjaa tai jonka anturista se käynnistyy.

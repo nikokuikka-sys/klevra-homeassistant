@@ -96,3 +96,26 @@ def test_automaation_entiteetit():
         "binary_sensor.eteinen_liike", "light.katto", "light.seina", "sun.sun"]
     assert hallinta.automaation_entiteetit({"entity_id": "ei kelpaa"}) == []
     assert len(hallinta.automaation_entiteetit({"action": [{"entity_id": f"light.v{i}"} for i in range(99)]})) == 40
+
+
+def test_120_lajit_ja_palvelut():
+    """1.20.0: henkilöt, apurit, ajastimet, HA:n automaatiot ja painikkeet lähetetään; vain turvalliset palvelut."""
+    for d in ("person", "input_number", "input_select", "input_button", "timer", "automation", "event"):
+        assert f"{d}." in const.KIINNOSTAVAT, d
+    assert const.SALLITUT["automation"] == {"turn_on", "turn_off", "trigger"}
+    assert "person" not in const.SALLITUT and "event" not in const.SALLITUT  # vain luettavia
+    assert {"latitude", "longitude", "gps_accuracy"} <= const.SIJAINTI_ATTR
+
+
+def test_painallus_laukaisin():
+    h = hallinta.Hallinta(None)
+    t = h._laukaisin_yksi({"laji": "painallus", "id": "event.eteisen_painike", "tyyppi": "double_press"})
+    assert t["platform"] == "state" and t["entity_id"] == "event.eteisen_painike"
+    assert t["_ehto"] == {"condition": "state", "entity_id": "event.eteisen_painike", "attribute": "event_type", "state": "double_press"}
+    assert "_ehto" not in h._laukaisin_yksi({"laji": "painallus", "id": "event.x"})
+    for huono in ({"laji": "painallus", "id": "switch.x"}, {"laji": "painallus", "id": "event.x", "tyyppi": "a;b"}):
+        try:
+            h._laukaisin_yksi(huono)
+            assert False, huono
+        except hallinta.Hylatty:
+            pass
