@@ -70,6 +70,13 @@ Rajat ovat tässä lisäosassa, eivät palvelimella: vain nimetyt toiminnot
 Klevra koske lisäykseen, joka aloitettiin Home Assistantin omassa näkymässä.
 Valmistajan tunnukset kulkevat suoraan Home Assistantiin — Klevra ei tallenna niitä.
 
+## Uutta 1.17.0: laiteryhmät
+
+- **Ryhmät Klevra Homesta:** esimerkiksi «Ilta» = terassin, pihan ja pihatien valot. Ryhmä näkyy Home Assistantissa kytkimenä (`switch.ilta`): päälle/pois ohjaa kaikkia jäseniä, ja tila on «päällä», kun yksikin jäsen on päällä.
+- Ryhmän voi valita mihin tahansa Klevran ajastukseen tai vahtiin kuten yksittäisen laitteen. Ajastus ajetaan kotona myös nettikatkossa, ja jäsenten muutos ei vaadi ajastusten uudelleentekoa.
+- Jäseniksi kelpaavat valot, kytkimet, puhaltimet ja input_boolean-apurit (enintään 20, ryhmiä enintään 30). Jos olet rajannut jaettavat laitteet, ryhmään voi valita vain jaettuja laitteita; ryhmä itse jaetaan aina.
+- Ryhmät tallentuvat Home Assistantiin (`.storage/klevra.ryhmat`) ja säilyvät uudelleenkäynnistyksen yli.
+
 ## Uutta 1.16.0: kulutusarvio laitteille ilman energiamittausta
 
 - **Laitteiden tehot:** Asetukset → Laitteet ja palvelut → Klevra Home → **Määritä → Laitteiden tehot**. Valitse laite (valo, pistorasia, puhallin…) ja anna sen teho watteina. Teho 0 poistaa arvion.

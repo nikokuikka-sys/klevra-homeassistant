@@ -129,8 +129,8 @@ KIELLETYT_KENTAT = {"entity_id", "device_id", "area_id", "label_id"}
 #
 # 🔴 NIMETYT TOIMINNOT, EI VAPAATA KUTSUA. Jokainen alla oleva on yksi
 # Python-funktio `hallinta.py`:ssa. Palvelin ei voi pyytää mitään muuta.
-HALLINTA_VERSIO = 8
-LISAOSA_VERSIO = "1.16.0"
+HALLINTA_VERSIO = 9
+LISAOSA_VERSIO = "1.17.0"
 HALLINTA_TOIMINNOT = (
     "tila",            # HA-versio, integraatiot, Zigbee/Matter valmiina?
     "loydetyt",        # HA:n itse löytämät laitteet (zeroconf, dhcp, ssdp…)
@@ -162,6 +162,10 @@ HALLINTA_TOIMINNOT = (
     # ── 1.14.0 (HALLINTA_VERSIO 8): Zigbee-radion ohjattu asennus [Niko 30.11.2026] ──
     "radio_kartoita",  # lähiverkon SLZB: kumpi radio on Zigbee (kysytään radiolta)
     "zha_asenna",      # ZHA tunnistetulle radiolle ilman HA:n näkymää
+    # ── 1.17.0 (HALLINTA_VERSIO 9): laiteryhmät [Niko 14.12.2026] ──
+    "ryhmat",          # kodin ryhmät jäsenineen
+    "ryhma_tallenna",  # uusi ryhmä tai nimen/jäsenten muutos (switch.<nimi>)
+    "ryhma_poista",    # ryhmä pois (jäsenet jäävät)
 )
 
 # ══ 1.11.0 (HALLINTA_VERSIO 7): LAUKAISIMET, EHDOT JA SÄÄENNUSTE ══════════
