@@ -54,6 +54,17 @@ KIINNOSTAVAT = (
     # vaihtoehtoa — nappi, joka ei tee mitä lupaa. Mitattu lukemalla
     # `valvontaAnturit`, ei oletettu.
     "weather.",
+    # 🏠 SILLAN UUSI VERSIO, ERÄ 1 [Klevra Home -koodari 14.12.2026, Niko: «Klevra Home on Home
+    # Assistantin etäohjauspaneeli … pystyy ohjaamaan kaikkia liitettyjä laitteita»]. Uudet lajit
+    # (`docs/JARJESTELMAKUVAUS.md` klevra-home). Palvelin ohittaa lajit, joita se ei vielä tunne
+    # (`alykoti.js` TUETUT_DOMAINIT), joten vanha palvelin ei rikkoudu.
+    "scene.",
+    "script.",
+    "vacuum.",
+    "valve.",
+    "humidifier.",
+    "siren.",
+    "lawn_mower.",
 )
 
 # 🔴 KOMENTOJEN SALLITUT PALVELUT, domainkohtaisesti.
@@ -88,6 +99,15 @@ SALLITUT = {
     },
     # Kaukosäädin: Elisa Viihde, Apple TV, Android TV. Vain napin painallus.
     "remote": {"send_command", "turn_on", "turn_off"},
+    # ── Erä 1 (14.12.2026): skenet, skriptit, imurit, venttiilit, kostuttimet, sireenit, leikkurit ──
+    # Skripti ja skene ovat käyttäjän omia HA:ssa: Klevra vain käynnistää ne, ei kirjoita niitä.
+    "scene": {"turn_on"},
+    "script": {"turn_on", "turn_off"},
+    "vacuum": {"start", "pause", "stop", "return_to_base", "locate", "clean_spot", "set_fan_speed"},
+    "valve": {"open_valve", "close_valve", "stop_valve", "set_valve_position"},
+    "humidifier": {"turn_on", "turn_off", "toggle", "set_humidity", "set_mode"},
+    "siren": {"turn_on", "turn_off", "toggle"},
+    "lawn_mower": {"start_mowing", "pause", "dock"},
 }
 
 # 🔴 Nämä kenttänimet EI koskaan välitetä palvelukutsuun, vaikka palvelin ne
@@ -110,7 +130,7 @@ KIELLETYT_KENTAT = {"entity_id", "device_id", "area_id", "label_id"}
 # 🔴 NIMETYT TOIMINNOT, EI VAPAATA KUTSUA. Jokainen alla oleva on yksi
 # Python-funktio `hallinta.py`:ssa. Palvelin ei voi pyytää mitään muuta.
 HALLINTA_VERSIO = 8
-LISAOSA_VERSIO = "1.14.0"
+LISAOSA_VERSIO = "1.15.0"
 HALLINTA_TOIMINNOT = (
     "tila",            # HA-versio, integraatiot, Zigbee/Matter valmiina?
     "loydetyt",        # HA:n itse löytämät laitteet (zeroconf, dhcp, ssdp…)

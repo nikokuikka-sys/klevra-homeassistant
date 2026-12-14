@@ -18,5 +18,16 @@
     "abort": {
       "already_configured": "This bridge is already connected."
     }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "title": "Shared devices",
+        "description": "Choose which devices are shown in Klevra Home and can be controlled from it. Leave empty to share all supported devices.",
+        "data": {
+          "entiteetit": "Devices"
+        }
+      }
+    }
   }
 }

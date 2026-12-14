@@ -12,15 +12,22 @@ rikkoutuvaa pintaa.
 import voluptuous as vol
 
 from homeassistant import config_entries
+from homeassistant.core import callback
+from homeassistant.helpers import selector
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 
-from .const import DOMAIN, OLETUS_PALVELIN, OTSAKE, POLKU_TILA
+from .const import DOMAIN, KIINNOSTAVAT, OLETUS_PALVELIN, OTSAKE, POLKU_TILA
 
 
 class KlevraConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
     """Asennus käyttöliittymästä."""
 
     VERSION = 1
+
+    @staticmethod
+    @callback
+    def async_get_options_flow(config_entry):
+        return KlevraOptionsFlow(config_entry)
 
     async def async_step_user(self, user_input=None):
         virheet = {}
@@ -93,3 +100,32 @@ class KlevraConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
             return await vastaus.json()
         except Exception:  # noqa: BLE001
             return {"ok": False, "syy": "yhteysvirhe"}
+
+
+class KlevraOptionsFlow(config_entries.OptionsFlow):
+    """🏠 «Jaettavat laitteet» [erä 1, 14.12.2026]: käyttäjä valitsee HA:ssa, mitkä laitteet
+    lähtevät Klevra Homeen. Tyhjä valinta = kaikki tuetut laitteet (kuten ennen).
+
+    🔴 RAJAUS TEHDÄÄN KOTONA. Palvelin ei näe valitsematonta laitetta lainkaan, eikä sitä voi
+    ohjata Klevrasta (komento hylätään, jos entiteetti ei ole valittujen joukossa).
+    """
+
+    def __init__(self, config_entry):
+        # Oma kenttä: `self.config_entry`-asetus on vanhentunut uusissa HA-versioissa, mutta vanhat tarvitsevat argumentin.
+        self._entry = config_entry
+
+    async def async_step_init(self, user_input=None):
+        if user_input is not None:
+            return self.async_create_entry(title="", data={"entiteetit": list(user_input.get("entiteetit") or [])})
+        lajit = sorted({k.rstrip(".") for k in KIINNOSTAVAT})
+        nykyiset = list(self._entry.options.get("entiteetit") or [])
+        return self.async_show_form(
+            step_id="init",
+            data_schema=vol.Schema(
+                {
+                    vol.Optional("entiteetit", default=nykyiset): selector.EntitySelector(
+                        selector.EntitySelectorConfig(domain=lajit, multiple=True)
+                    ),
+                }
+            ),
+        )

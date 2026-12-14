@@ -1,0 +1,16 @@
+# 🧪 Sillan yksikkötestit (ei Home Assistantia). Julkinen repo → Actions-minuutit ilmaisia.
+name: Testit
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+jobs:
+  testit:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: pip install pytest
+      - run: python -m pytest tests/ -q

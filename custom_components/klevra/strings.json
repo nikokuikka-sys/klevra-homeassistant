@@ -18,5 +18,16 @@
     "abort": {
       "already_configured": "Tämä silta on jo yhdistetty."
     }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "title": "Jaettavat laitteet",
+        "description": "Valitse, mitkä laitteet näkyvät Klevra Homessa ja joita sitä kautta voi ohjata. Jätä tyhjäksi, niin kaikki tuetut laitteet jaetaan.",
+        "data": {
+          "entiteetit": "Laitteet"
+        }
+      }
+    }
   }
 }
