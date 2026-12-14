@@ -200,8 +200,10 @@ def puhdista_tiedot(tiedot, entiteetti):
 class Hallinta:
     """Nimetyt hallintatoiminnot. Yksi instanssi per silta."""
 
-    def __init__(self, hass):
+    def __init__(self, hass, jaettu=None):
         self.hass = hass
+        # 🧩 1.17.0: «Jaettavat laitteet» -rajaus. Ryhmään saa vain jaettuja laitteita.
+        self.jaettu = jaettu
         # Flow't, jotka Klevra aloitti. Vain näitä (ja HA:n löytämiä) saa jatkaa.
         self.omat_flowt = set()
 
@@ -222,6 +224,60 @@ class Hallinta:
             # syytä jättäisi hänet arvaamaan, ja juuri siksi hän ei mene HA:han.
             _LOGGER.warning("Klevra-hallinta: %s epäonnistui: %s", toiminto, e)
             return False, {"syy": "virhe", "viesti": str(e)[:300]}
+
+    # ── 🧩 Laiteryhmät (1.17.0, Niko 14.12.2026) ─────────────────────────────
+    #
+    # «tietyn ryhmän voi myös liittää ajastukseen … ryhmä ilta jossa on tietyt laitteet». Ryhmä on kodin oma kytkin
+    # (switch.py), joten ajastukset ja vahdit ohjaavat sitä kuin mitä tahansa laitetta, myös nettikatkossa.
+
+    def _ryhmat_olio(self):
+        r = self.hass.data.get("klevra_ryhmat")
+        if r is None:
+            # YAML-asennuksessa ei ole config entryä eikä siis kytkinalustaa.
+            raise Hylatty("ryhmat_ei_kaytossa")
+        return r
+
+    async def _ryhmat(self, _tiedot):
+        return {"ryhmat": self._ryhmat_olio().lista()}
+
+    async def _ryhma_tallenna(self, tiedot):
+        from .ryhmat import RYHMA_KATTO, RyhmaVirhe, ryhma_id, tarkista
+
+        r = self._ryhmat_olio()
+        rid = ryhma_id(tiedot.get("id") or tiedot.get("nimi"))
+        if not rid:
+            raise Hylatty("ryhman_nimi_puuttuu")
+        if rid not in r.data and len(r.data) >= RYHMA_KATTO:
+            raise Hylatty("liikaa_ryhmia")
+        olemassa = {s.entity_id for s in self.hass.states.async_all()}
+        omat = {e.entity_id for e in r.entiteetit.values() if e.entity_id}
+        try:
+            nimi, jasenet = tarkista(tiedot.get("nimi"), tiedot.get("jasenet"), olemassa, omat, self.jaettu)
+        except RyhmaVirhe as e:
+            raise Hylatty(str(e)) from None
+        e = await r.aseta(rid, nimi, jasenet)
+        if "huone" in tiedot and e.entity_id:
+            from homeassistant.helpers import area_registry, entity_registry
+
+            er = entity_registry.async_get(self.hass)
+            if er.async_get(e.entity_id):
+                huone = str(tiedot.get("huone") or "").strip()[:60]
+                alue = None
+                if huone:
+                    ar = area_registry.async_get(self.hass)
+                    alue = (ar.async_get_area_by_name(huone) or ar.async_create(huone)).id
+                er.async_update_entity(e.entity_id, area_id=alue)
+        return {"ryhma": r.kuvaus(rid)}
+
+    async def _ryhma_poista(self, tiedot):
+        from .ryhmat import ryhma_id
+
+        r = self._ryhmat_olio()
+        rid = ryhma_id(tiedot.get("id"))
+        if not rid or rid not in r.data:
+            raise Hylatty("ryhmaa_ei_loydy")
+        await r.poista(rid)
+        return {"poistettu": rid}
 
     # ── Tila ─────────────────────────────────────────────────────────────────
 

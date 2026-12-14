@@ -56,7 +56,8 @@ from .liitos import vahdi
 _LOGGER = logging.getLogger(__name__)
 
 # ⚡ 1.16.0: arvioidun tehon ja energian anturit (sensor.py).
-PLATFORMS = ["sensor"]
+# 🧩 1.17.0: laiteryhmät kytkiminä (switch.py).
+PLATFORMS = ["sensor", "switch"]
 
 CONFIG_SCHEMA = vol.Schema(
     {
@@ -121,6 +122,7 @@ async def async_unload_entry(hass, entry):
     silta = hass.data.get(DOMAIN, {}).pop(entry.entry_id, None)
     if silta and getattr(silta, "_tehtava", None):
         silta._tehtava.cancel()
+    hass.data.pop("klevra_ryhmat", None)
     return await hass.config_entries.async_unload_platforms(entry, PLATFORMS)
 
 
@@ -176,8 +178,15 @@ class Klevrasilta:
         self._huoneet = {}
         # 🛠 Hallintakanava [RANTA 17.11.2026]. Tulokset lähtevät SEURAAVALLA
         # havaintokutsulla — ei omaa reittiä, ei omaa yhteyttä.
-        self.hallinta = Hallinta(hass)
+        self.hallinta = Hallinta(hass, jaettu=self._jaettu)
         self._tulokset = []
+
+    def _jaettu(self, eid, tila=None):
+        """Onko entiteetti jaettu Klevraan. Klevran omat ryhmät ovat aina jaettuja (1.17.0)."""
+        if not self.suodatin or eid in self.suodatin:
+            return True
+        tila = tila if tila is not None else self.hass.states.get(eid)
+        return bool(tila is not None and tila.attributes.get("klevra_ryhma"))
 
     # ── Havainnot ────────────────────────────────────────────────────────────
 
@@ -300,7 +309,7 @@ class Klevrasilta:
         for tila in self.hass.states.async_all():
             eid = tila.entity_id
             if self.suodatin:
-                if eid not in self.suodatin:
+                if not self._jaettu(eid, tila):
                     continue
             elif not eid.startswith(KIINNOSTAVAT):
                 continue
@@ -359,7 +368,7 @@ class Klevrasilta:
             # kopio ajautuu ensimmäisenä. [SALMI 19.11.2026]
             # 🏠 Erä 1: jaettavien laitteiden rajaus koskee myös komentoja. Laitetta, jota
             # käyttäjä ei jakanut, ei ohjata, vaikka palvelin pyytäisi.
-            if self.suodatin and entiteetti not in self.suodatin:
+            if self.suodatin and not self._jaettu(entiteetti):
                 _LOGGER.warning("Klevra: %s ei ole jaettu Klevraan, komento ohitetaan", entiteetti)
                 return
             pari, syy = tarkista_palvelu(entiteetti, palvelu)
