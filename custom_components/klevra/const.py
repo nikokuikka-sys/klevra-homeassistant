@@ -129,8 +129,8 @@ KIELLETYT_KENTAT = {"entity_id", "device_id", "area_id", "label_id"}
 #
 # 🔴 NIMETYT TOIMINNOT, EI VAPAATA KUTSUA. Jokainen alla oleva on yksi
 # Python-funktio `hallinta.py`:ssa. Palvelin ei voi pyytää mitään muuta.
-HALLINTA_VERSIO = 9
-LISAOSA_VERSIO = "1.17.0"
+HALLINTA_VERSIO = 10
+LISAOSA_VERSIO = "1.18.0"
 HALLINTA_TOIMINNOT = (
     "tila",            # HA-versio, integraatiot, Zigbee/Matter valmiina?
     "loydetyt",        # HA:n itse löytämät laitteet (zeroconf, dhcp, ssdp…)
@@ -166,6 +166,11 @@ HALLINTA_TOIMINNOT = (
     "ryhmat",          # kodin ryhmät jäsenineen
     "ryhma_tallenna",  # uusi ryhmä tai nimen/jäsenten muutos (switch.<nimi>)
     "ryhma_poista",    # ryhmä pois (jäsenet jäävät)
+    # ── 1.18.0 (HALLINTA_VERSIO 10): kytkimen kanavan sidonta valoon [Niko 14.12.2026] ──
+    "kytkimet",        # Zigbee-kytkimet ja -painikkeet kanavineen
+    "sidonnat",        # Klevrasta tehdyt sidonnat (valinnaisesti yhden kohteen)
+    "sido",            # kytkimen kanava → valo (Zigbee Bind_req, toimii ilman HA:ta)
+    "pura",            # sidonta pois (Unbind_req)
 )
 
 # ══ 1.11.0 (HALLINTA_VERSIO 7): LAUKAISIMET, EHDOT JA SÄÄENNUSTE ══════════
