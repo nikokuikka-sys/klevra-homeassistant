@@ -1,0 +1,135 @@
+"""Oppiva kylpyhuoneen puhallin (1.23.0). Ilman Home Assistantia: simuloidut päivät minuutin välein."""
+import importlib.util
+import pathlib
+from datetime import datetime
+
+import pytest
+
+POLKU = pathlib.Path(__file__).resolve().parents[1] / "custom_components" / "klevra" / "oppiva.py"
+spec = importlib.util.spec_from_file_location("oppiva", POLKU)
+O = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(O)
+
+ALKU = 1_765_000_000 - (1_765_000_000 % 86400)   # vuorokauden alku (UTC)
+
+
+def aja(o, alku, minuutit, kosteus, lampo=None):
+    """Syötä minuutin välein; palauttaa [(minuutti, toimi)]."""
+    toimet = []
+    for m in range(minuutit):
+        k = kosteus(m) if callable(kosteus) else kosteus
+        lp = lampo(m) if callable(lampo) else lampo
+        t = o.havainto(alku + m * 60, k, lp)
+        if t:
+            toimet.append((m, t))
+    return toimet
+
+
+def opetettu(h=50.0, tunteja=6):
+    o = O.Oppiva()
+    assert aja(o, ALKU, tunteja * 60, h) == []
+    return o, ALKU + tunteja * 3600
+
+
+def test_perustaso_opitaan_ja_alustava_alussa():
+    o = O.Oppiva()
+    aja(o, ALKU, 60, 48.0)
+    p, alustava = o.perustaso(ALKU + 3600)
+    assert p == 48.0 and alustava is True
+    o, nyt = opetettu(50.0, 4)
+    p, alustava = o.perustaso(nyt)
+    assert p == 50.0 and alustava is False
+
+
+def test_suihku_akillinen_nousu_paalle_ja_pois_kun_tasaantuu_lahtotasolle():
+    o, nyt = opetettu(50.0)
+
+    def k(m):
+        if m < 3: return 50 + m * 3          # 50 → 56 kolmessa minuutissa
+        if m < 15: return min(85, 56 + (m - 3) * 4)
+        if m < 60: return max(51, 85 - (m - 15) * 1.2)
+        return 51.0
+    toimet = aja(o, nyt, 120, k)
+    assert toimet[0][1] == "paalle" and toimet[0][0] <= 3
+    assert [t for _, t in toimet] == ["paalle", "pois"]
+    pois_min = toimet[1][0]
+    # Kosteus palaa 51 %:iin minuutilla 44; pois vasta, kun se on pysynyt tasaisena (10 min ikkuna).
+    assert 50 <= pois_min <= 56
+    e = o.tapahtumat[-1]
+    assert e["laji"] == "suihku" and e["syy"] == "akillinen_nousu" and e["lopetus"] == "kuiva" and e["huippu"] == 85
+
+
+def test_ei_sammu_kesken_laskun_vaikka_alle_rajan():
+    o, nyt = opetettu(50.0)
+    toimet = aja(o, nyt, 40, lambda m: 50 + min(m, 4) * 3 if m < 5 else max(52.5, 62 - (m - 5) * 2))
+    # 62 → 52,5: tavoite 53 (50 + 3), mutta lasku jatkuu 2 %/min → ei vielä pois ennen tasaantumista
+    tasaantui = next(m for m in range(40) if (62 - (m - 5) * 2) <= 52.5)
+    assert toimet[0][1] == "paalle"
+    assert all(m >= tasaantui + 5 for m, t in toimet if t == "pois")
+
+
+def test_yli_perustason_ja_maksimiaika_ja_tauko():
+    o, nyt = opetettu(50.0)
+    toimet = aja(o, nyt, 240, 62.0)                       # hidas nousu → yli perustason + 10
+    lajit = [t for _, t in toimet]
+    assert lajit[0] == "paalle" and o.tapahtumat[-1]["lopetus"] == "maksimiajan_tauko"
+    pois = [m for m, t in toimet if t == "pois"][0]
+    assert 118 <= pois - toimet[0][0] <= 121
+    uudelleen = [m for m, t in toimet if t == "paalle"][1]
+    assert uudelleen - pois >= 30                         # tauko pidetään
+
+
+def test_sauna_odottaa_ja_kuivaa_jalkeen():
+    o, nyt = opetettu(50.0)
+    lampo = lambda m: 22 if m < 10 else (85 if m < 70 else 40)
+    kosteus = lambda m: 50 if m < 10 else (30 if m < 70 else (75 if m < 80 else max(51, 75 - (m - 80))))
+    toimet = aja(o, nyt, 200, kosteus, lampo)
+    assert [t for _, t in toimet][:1] == ["paalle"]
+    assert toimet[0][0] >= 70                              # ei saunan aikana
+    assert o.tapahtumat[-1]["laji"] == "sauna" and [t for _, t in toimet][1] == "pois"
+
+
+def test_sauna_keskeyttaa_kaynnissa_olevan():
+    o, nyt = opetettu(50.0)
+    toimet = aja(o, nyt, 20, lambda m: 50 + m * 3, lambda m: 22 if m < 8 else 80)
+    assert [t for _, t in toimet] == ["paalle", "pois"] and o.tila == "sauna"
+
+
+def test_perustaso_ei_nouse_toistuvista_piikeista_ja_piikit_opitaan():
+    o, nyt = opetettu(50.0, 2)
+    for paiva in range(4):
+        alku = ALKU + (paiva + 1) * 86400
+        aja(o, alku, 24 * 60, lambda m: 50 + (3 * (m - 420) if 420 <= m < 425 else 0) + (35 if 425 <= m < 440 else 0)
+            - (0 if m < 440 else 0))
+    p, alustava = o.perustaso(ALKU + 5 * 86400)
+    assert p == 50.0 and alustava is False
+    piikit = o.piikit(ALKU + 5 * 86400)
+    tunti = datetime.fromtimestamp(ALKU + 86400 + 420 * 60).astimezone().hour
+    assert any(x["klo"] == f"{tunti:02d}:00" and x["paivia"] >= 3 and x["tyyppi"] == "suihku" for x in piikit)
+
+
+def test_tila_sailyy_talteen():
+    o, nyt = opetettu(50.0)
+    aja(o, nyt, 5, lambda m: 50 + m * 3)
+    o2 = O.Oppiva(o.aset, o.talteen())
+    assert o2.tila == "kay" and o2.perustaso(nyt + 300) == o.perustaso(nyt + 300)
+
+
+@pytest.mark.parametrize("syote", [{"nousu": 1}, {"nousu": "x"}, {"max_kaynti_min": 5, "min_kaynti_min": 10}, {"sauna_raja": 200}])
+def test_kelvoton_asetus_hylataan(syote):
+    with pytest.raises(O.AsetusVirhe):
+        O.asetukset(syote)
+
+
+def test_asetukset_oletukset_ja_tuntematon_ohitetaan():
+    a = O.asetukset({"nousu": "12", "outo": 5, "yla": ""})
+    assert a["nousu"] == 12.0 and "outo" not in a and a["yla"] is None
+
+
+def test_kaynnin_aikaiset_lukemat_eivat_nosta_perustasoa():
+    """🔴 Puhaltimen käydessä mitattu kosteus ei ole tavallinen taso: lokeroita ei kirjata käynnin aikana."""
+    o, nyt = opetettu(50.0, 3)
+    ennen = len(o.lokerot)
+    aja(o, nyt, 100, lambda m: 50 + m * 3 if m < 10 else 80.0)   # käy 100 min 80 %:ssa
+    assert o.tila == "kay" and len(o.lokerot) <= ennen + 1 and max(x[1] for x in o.lokerot) < 60
+    assert o.perustaso(nyt + 6000)[0] == 50.0

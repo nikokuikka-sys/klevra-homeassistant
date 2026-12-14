@@ -70,6 +70,18 @@ Rajat ovat tässä lisäosassa, eivät palvelimella: vain nimetyt toiminnot
 Klevra koske lisäykseen, joka aloitettiin Home Assistantin omassa näkymässä.
 Valmistajan tunnukset kulkevat suoraan Home Assistantiin — Klevra ei tallenna niitä.
 
+## Uutta 1.23.0: oppiva kylpyhuoneen puhallin
+
+- Puhallin oppii kylpyhuoneen tavallisen kosteuden (perustaso) ja käynnistyy, kun:
+  - kosteus nousee selvästi sen yli, tai
+  - kosteus nousee äkillisesti (esim. suihku alkaa).
+- Puhallin sammuu, kun kosteus on laskenut lähtötasolle ja lasku on tasaantunut. Enimmäisajan jälkeen se pitää tauon.
+- Sauna: valinnainen lämpöanturi. Saunan aikana puhallin odottaa, ja sen jälkeen se kuivaa tilan.
+- Toistuvat suihku- ja saunahetket opitaan vuorokaudenajan mukaan.
+- Kaikki toimii kotona, myös nettikatkossa. Jokainen anturin muutos arvioidaan heti.
+- Home Assistantiin päivittyvät `sensor.klevra_puhallin_<id>_perustaso` ja `_tila`.
+- Puhaltimen asetukset tehdään Klevra Home -sovelluksessa (Ulkovalaistus → Puhaltimet).
+
 ## Uutta 1.22.0
 
 - **Lampun teho sovelluksesta.** Laitteelle, jolla ei ole omaa energiamittausta, voi antaa tehon (W) Klevra Home -sovelluksessa. Silta laskee arvioidun tehon ja energian päälläoloajasta, kuten 1.16.0:sta lähtien. Ennen tämä onnistui vain Home Assistantin asetuksista (Määritä → Laitteiden tehot).
