@@ -148,7 +148,7 @@ KIELLETYT_KENTAT = {"entity_id", "device_id", "area_id", "label_id"}
 # 🔴 NIMETYT TOIMINNOT, EI VAPAATA KUTSUA. Jokainen alla oleva on yksi
 # Python-funktio `hallinta.py`:ssa. Palvelin ei voi pyytää mitään muuta.
 HALLINTA_VERSIO = 23
-LISAOSA_VERSIO = "1.35.0"
+LISAOSA_VERSIO = "1.36.0"
 HALLINTA_TOIMINNOT = (
     "tila",            # HA-versio, integraatiot, Zigbee/Matter valmiina?
     "loydetyt",        # HA:n itse löytämät laitteet (zeroconf, dhcp, ssdp…)
@@ -308,8 +308,12 @@ HALLINTA_KATALOGI = (
     "vallox", "vicare", "mill", "nibe_heatpump",
     "hue", "tuya", "sonos", "cast", "apple_tv", "androidtv_remote",
     "samsungtv", "webostv", "met", "nordpool", "easee", "zaptec",
+    # ☀️⚡ 1.36.0 [Niko 15.12.2026: «aurinko invertterit sekä muut sähköauton lataus sekä sensibo»]: HA:n omat.
+    "sensibo",
+    "fronius", "solaredge", "sma", "enphase_envoy", "goodwe", "growatt_server", "solax",
+    "wallbox", "tesla_wall_connector", "ohme",
     # HACSista ladattavat (HACS_KATALOGI): lisättävissä vasta latauksen jälkeen.
-    "connectlife", "hisense_ac_plugin",
+    "connectlife", "hisense_ac_plugin", "huawei_solar", "ocpp",
 )
 
 # 🔴 HACS: VAIN NÄMÄ REPOT. HACS-integraatiot ovat yhteisön koodia, jota Home
@@ -323,6 +327,10 @@ HACS_OMA = ("nikokuikka-sys/klevra-homeassistant", "klevra")
 HACS_KATALOGI = {
     "oyvindwe/connectlife-ha": "connectlife",
     "Connectlife-LLC/HomeAssistantPlugin": "hisense_ac_plugin",
+    # ☀️ 1.36.0: Huawei SUN2000 -invertterit ja LUNA-akut (Modbus, paikallinen). Laajasti käytetty yhteisöintegraatio.
+    "wlcrs/huawei_solar": "huawei_solar",
+    # ⚡ 1.36.0: OCPP — useimmat latauslaitteet (ABB, Alfen, Wallbox, Etrel …) paikallisesti ilman valmistajan pilveä.
+    "lbbrhzn/ocpp": "ocpp",
 }
 
 # 🔴 SOVELLUKSET (Supervisor-lisäosat): vain Home Assistantin omat (core_*).
