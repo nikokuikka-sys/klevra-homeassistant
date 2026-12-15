@@ -1,0 +1,155 @@
+"""Kotona/Poissa ja läsnäolo kotona (1.25.0, Niko 15.12.2026). Säännöt: kotipoissasaannot.py.
+
+Puhelin (Klevra Home) ilmoittaa saapumisen ja lähdön hallintakanavan `lasnaolo`-toiminnolla. Jokaisesta puhelimesta
+tulee `device_tracker.klevra_<id>` (home/not_home), joten HA:n omat henkilöt ja automaatiot voivat käyttää sitä.
+Paikan tila on `select.klevra_kotona_poissa`. Siirtymät tehdään täällä, kotona (toimii palvelinkatkossa):
+  · Poissa: valot pois · termostaatit poissaololämpöön (vanhat tavoitteet muistiin) · hälytin Poissa-tilaan
+  · Kotona: muistetut tavoitteet takaisin · esilämmitys ennen paluuaikaa
+Tila tallennetaan `.storage/klevra.kotipoissa`-varastoon. Tapahtuma `klevra_kotipoissa` jokaisesta tilan muutoksesta.
+"""
+from datetime import timedelta
+import re
+import time
+
+from homeassistant.core import callback
+from homeassistant.helpers.event import async_track_time_interval
+from homeassistant.helpers.storage import Store
+
+from .kotipoissasaannot import KotiPoissa, KotiPoissaVirhe
+
+KOTIPOISSA_AVAIN = "klevra_kotipoissa"
+TILA_SANA = {"kotona": "Kotona", "poissa": "Poissa"}
+
+
+def seuraaja_id(laite_id):
+    """device_tracker.klevra_<laite_id:n 8 ensimmäistä merkkiä, pienet kirjaimet> (vain a–z, 0–9)."""
+    return "klevra_" + re.sub(r"[^a-z0-9]", "", str(laite_id).lower())[:8]
+
+
+class KotiPoissaHallinta:
+    def __init__(self, hass):
+        self.hass = hass
+        self._varasto = Store(hass, 1, "klevra.kotipoissa")
+        self.k = KotiPoissa()
+        self.valinta = None             # select-entiteetti
+        self.seuraajat = {}             # laite_id → device_tracker-entiteetti
+        self.lisaa_seuraajat = None     # device_tracker-alustan async_add_entities
+        self._purut = []
+
+    async def lataa(self):
+        self.k = KotiPoissa(await self._varasto.async_load())
+        self._purut.append(async_track_time_interval(self.hass, self._tick, timedelta(seconds=30)))
+
+    async def tallenna(self):
+        await self._varasto.async_save(self.k.talteen())
+
+    def lopeta(self):
+        for p in self._purut:
+            p()
+        self._purut = []
+
+    def kuvaus(self):
+        return self.k.kuvaus(time.time())
+
+    # ── Pyynnöt ──────────────────────────────────────────────────────────────
+
+    async def kasin(self, tila, paluu_aika=None):
+        await self._tee(self.k.kasin(tila, paluu_aika, time.time()))
+        return self.kuvaus()
+
+    async def aseta(self, asetukset):
+        self.k.aseta(asetukset)
+        await self.tallenna()
+        return self.kuvaus()
+
+    async def lasnaolo(self, laite_id, nimi, tila):
+        toimet, uusi = self.k.jasen(laite_id, nimi, tila, time.time())
+        self._seuraaja(laite_id, uusi)
+        await self._tee(toimet)
+        return self.kuvaus()
+
+    # ── Sisäiset ─────────────────────────────────────────────────────────────
+
+    def _seuraaja(self, laite_id, uusi):
+        e = self.seuraajat.get(laite_id)
+        if e is None and self.lisaa_seuraajat is not None:
+            from .device_tracker import KlevraLasnaolo
+
+            e = KlevraLasnaolo(self, laite_id)
+            self.seuraajat[laite_id] = e
+            self.lisaa_seuraajat([e])
+        elif e is not None and e.hass is not None:
+            e.async_write_ha_state()
+
+    async def _tee(self, toimet):
+        oli = self.k.tila
+        tekstit, ok = [], True
+        for laji, arvo in toimet or []:
+            try:
+                teksti, onnistui = await self._toimi(laji, arvo)
+            except Exception as e:  # noqa: BLE001  yksi epäonnistunut toimi ei estä muita
+                teksti, onnistui = f"{laji}: {type(e).__name__}", False
+            tekstit.append(teksti)
+            ok = ok and onnistui
+        if toimet:
+            self.k.kirjaa(time.time(), TILA_SANA.get(self.k.tila, self.k.tila) + ": " + ", ".join(tekstit), "ok" if ok else "osittain")
+        await self.tallenna()
+        if self.k.tila != oli:
+            self.hass.bus.async_fire(KOTIPOISSA_AVAIN, {"tila": self.k.tila, "lahde": self.k.lahde})
+        self._paivita()
+
+    async def _toimi(self, laji, arvo):
+        h = self.hass
+        a = self.k.asetukset
+        if laji == "valot_pois":
+            kohteet = a["valot"] or [s.entity_id for s in h.states.async_all("light")]
+            for domain in ("light", "switch"):
+                osa = [e for e in kohteet if e.startswith(domain + ".")]
+                if osa:
+                    await h.services.async_call(domain, "turn_off", {"entity_id": osa}, blocking=False)
+            return f"valot pois ({len(kohteet)})", True
+        if laji == "lampo_alas":
+            for eid in a["termostaatit"]:
+                s = h.states.get(eid)
+                if s is None:
+                    continue
+                self.k.muista(eid, s.attributes.get("temperature"))
+                await h.services.async_call("climate", "set_temperature", {"entity_id": eid, "temperature": arvo}, blocking=False)
+            return f"lämpö {arvo:g} °C", True
+        if laji == "lampo_palauta":
+            muistetut = self.k.unohda()
+            for eid, t in muistetut.items():
+                if h.states.get(eid) is not None:
+                    await h.services.async_call("climate", "set_temperature", {"entity_id": eid, "temperature": t}, blocking=False)
+            return f"lämpö palautettu ({len(muistetut)})", True
+        if laji == "halytin_poissa":
+            from .halytinsaannot import HalytinVirhe
+
+            halytin = h.data.get("klevra_halytin")
+            if halytin is None:
+                return "hälytin ei käytössä", False
+            if halytin.h.tila == "poissa":
+                return "hälytin jo Poissa", True
+            try:
+                await halytin.virita("poissa", kuka="Poissa-tila")
+            except HalytinVirhe as e:
+                return f"hälytin: {e}", False
+            return "hälytin Poissa", True
+        return laji, True
+
+    @callback
+    def _tick(self, _nyt):
+        toimet = self.k.aika(time.time())
+        if toimet or (self.valinta is not None and self.valinta.current_option != TILA_SANA[self.k.tila]):
+            self.hass.async_create_task(self._tee(toimet))
+
+    @callback
+    def _paivita(self):
+        if self.valinta is not None and self.valinta.hass is not None:
+            self.valinta.async_write_ha_state()
+        for e in self.seuraajat.values():
+            if e.hass is not None:
+                e.async_write_ha_state()
+
+
+__all__ = ["KOTIPOISSA_AVAIN", "KotiPoissaHallinta", "KotiPoissaVirhe", "seuraaja_id"]

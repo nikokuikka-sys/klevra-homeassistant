@@ -1,0 +1,151 @@
+"""Kotona/Poissa ja läsnäolo (1.25.0). Ilman Home Assistantia."""
+import importlib.util
+import pathlib
+
+import pytest
+
+POLKU = pathlib.Path(__file__).resolve().parents[1] / "custom_components" / "klevra" / "kotipoissasaannot.py"
+spec = importlib.util.spec_from_file_location("kotipoissasaannot", POLKU)
+K = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(K)
+
+T = 1_765_000_000
+MIN = 60
+
+
+def valmis(**aset):
+    k = K.KotiPoissa()
+    k.aseta({"lampo_poissa_c": 17, "termostaatit": ["climate.olohuone"], **aset})
+    return k
+
+
+def test_oletus_kotona_ilman_jasenia_ei_automaatiota():
+    k = K.KotiPoissa()
+    assert k.tila == "kotona" and k.lahde == "oletus" and k.aika(T + 10_000) == []
+    assert k.kuvaus()["automaattinen"] is False
+
+
+def test_joku_kotona_pitaa_kotona_ja_viimeisen_lahto_viiveella():
+    k = valmis()
+    k.jasen("puhelin-a", "Niko", "kotona", T)
+    k.jasen("puhelin-b", "Teemu", "kotona", T)
+    assert k.jasen("puhelin-a", "Niko", "poissa", T + 1)[0] == [] and k.tila == "kotona"
+    assert k.jasen("puhelin-b", "Teemu", "poissa", T + 2)[0] == []                # viive kesken
+    assert k.aika(T + 2 + 9 * MIN) == [] and k.tila == "kotona"
+    toimet = k.aika(T + 2 + 10 * MIN)
+    assert k.tila == "poissa" and k.lahde == "lasnaolo"
+    assert ("valot_pois", None) in toimet and ("lampo_alas", 17.0) in toimet and ("halytin_poissa", None) not in toimet
+
+
+def test_viive_nolla_siirtyy_heti_ja_paluu_palauttaa_lammon():
+    k = valmis(lahtoviive_min=0)
+    k.jasen("a", "Niko", "kotona", T)
+    toimet, _ = k.jasen("a", "Niko", "poissa", T + 5)
+    assert k.tila == "poissa" and ("lampo_alas", 17.0) in toimet
+    k.muista("climate.olohuone", 21.5)
+    toimet, _ = k.jasen("a", "Niko", "kotona", T + 100)
+    assert k.tila == "kotona" and toimet == [("lampo_palauta", None)]
+    assert k.unohda() == {"climate.olohuone": 21.5} and k.muistetut == {}
+
+
+def test_lampo_muistetaan_vain_kerran():
+    k = valmis()
+    k.muista("climate.olohuone", 21)
+    k.muista("climate.olohuone", 17)                                            # poissaololämpöä ei tallenneta päälle
+    assert k.muistetut == {"climate.olohuone": 21.0}
+
+
+def test_kasin_pysyy_kunnes_jasen_muuttuu():
+    k = valmis(lahtoviive_min=0)
+    k.jasen("a", "Niko", "kotona", T)
+    k.kasin("poissa", None, T + 1)
+    assert k.tila == "poissa" and k.lahde == "kasin"
+    assert k.aika(T + 5000) == [] and k.tila == "poissa"                        # Niko yhä kotona, käsin voittaa
+    k.jasen("a", "Niko", "kotona", T + 6000)                                    # sama tila: ei muutosta
+    assert k.tila == "poissa" and k.lahde == "kasin"
+    k.jasen("a", "Niko", "poissa", T + 7000)
+    k.jasen("a", "Niko", "kotona", T + 8000)                                    # muutos → automaattinen
+    assert k.tila == "kotona" and k.lahde == "lasnaolo"
+
+
+def test_kasin_kotona_tyhjentaa_paluuajan():
+    k = valmis()
+    k.kasin("poissa", "2026-12-20T16:00:00+02:00", T)
+    assert k.kuvaus()["paluu_aika"] == "2026-12-20T14:00:00+00:00"
+    k.kasin("kotona", "2026-12-21T16:00:00Z", T + 1)
+    assert k.paluu_aika is None and k.tila == "kotona"
+
+
+def test_esilammitys_kerran_ennen_paluuta():
+    k = valmis(esilammitys_min=120)
+    paluu = T + 10 * 3600
+    k.kasin("poissa", K.iso(paluu), T)
+    k.muista("climate.olohuone", 21)
+    assert k.aika(paluu - 121 * MIN) == []
+    assert k.aika(paluu - 120 * MIN) == [("lampo_palauta", None)]
+    k.unohda()
+    assert k.aika(paluu - 60 * MIN) == [] and k.esilammitetty
+
+
+def test_halytin_ja_valot_asetuksista():
+    k = valmis(halytin_poissa=True, valot_pois=False, lampo_poissa_c=None)
+    toimet = k.kasin("poissa", None, T)
+    assert toimet == [("halytin_poissa", None)]
+
+
+@pytest.mark.parametrize("aset", [
+    {"tuntematon": 1}, {"lahtoviive_min": 121}, {"lahtoviive_min": -1}, {"lahtoviive_min": 1.5}, {"lahtoviive_min": True},
+    {"esilammitys_min": 721}, {"lampo_poissa_c": 4}, {"lampo_poissa_c": 26}, {"lampo_poissa_c": "17"},
+    {"valot": ["climate.x"]}, {"valot": "light.x"}, {"termostaatit": ["light.x"]}, {"valot_pois": "kyllä"},
+    {"valot": ["light.a b"]},
+])
+def test_kelvottomat_asetukset_hylataan(aset):
+    k = valmis()
+    ennen = dict(k.asetukset)
+    with pytest.raises(K.KotiPoissaVirhe, match="asetus_ei_kelpaa"):
+        k.aseta(aset)
+    assert k.asetukset == ennen
+
+
+@pytest.mark.parametrize("laite", ["", "a" * 65, "a b", "ä", "../x", None, 5])
+def test_kelvoton_laite_id_hylataan(laite):
+    with pytest.raises(K.KotiPoissaVirhe, match="laite_ei_kelpaa"):
+        K.KotiPoissa().jasen(laite, "Niko", "kotona", T)
+
+
+def test_kelvoton_tila_ja_paluu_hylataan():
+    k = valmis()
+    with pytest.raises(K.KotiPoissaVirhe, match="tila_ei_kelpaa"):
+        k.jasen("a", "Niko", "ulkona", T)
+    with pytest.raises(K.KotiPoissaVirhe, match="tila_ei_kelpaa"):
+        k.kasin("lomalla", None, T)
+    with pytest.raises(K.KotiPoissaVirhe, match="paluu_aika_ei_kelpaa"):
+        k.kasin("poissa", "huomenna", T)
+
+
+def test_ei_sijaintia_kuvauksessa_eika_talteen():
+    k = valmis()
+    k.jasen("a", "Niko" * 20, "kotona", T)
+    d = k.talteen()
+    kuvaus = k.kuvaus()
+    assert set(kuvaus) == {"tila", "lahde", "muutettu", "paluu_aika", "automaattinen", "jasenet", "asetukset", "viimeisin"}
+    assert set(kuvaus["jasenet"][0]) == {"id", "nimi", "tila", "muutettu"} and len(kuvaus["jasenet"][0]["nimi"]) == 40
+    assert set(d["jasenet"]["a"]) == {"nimi", "tila", "muutettu"}
+
+
+def test_talteen_ja_lataus():
+    k = valmis(lahtoviive_min=0)
+    k.jasen("a", "Niko", "kotona", T)
+    k.jasen("a", "Niko", "poissa", T + 1)
+    k.muista("climate.olohuone", 20)
+    k2 = K.KotiPoissa(k.talteen())
+    assert k2.tila == "poissa" and k2.muistetut == {"climate.olohuone": 20.0} and k2.asetukset["lampo_poissa_c"] == 17.0
+    assert k2.jasen("a", "Niko", "kotona", T + 2)[0] == [("lampo_palauta", None)]
+
+
+def test_jasenia_enintaan_20():
+    k = K.KotiPoissa()
+    for i in range(20):
+        k.jasen(f"p{i}", "x", "kotona", T)
+    with pytest.raises(K.KotiPoissaVirhe, match="liikaa_jasenia"):
+        k.jasen("p20", "x", "kotona", T)

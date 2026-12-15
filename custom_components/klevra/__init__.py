@@ -58,7 +58,7 @@ _LOGGER = logging.getLogger(__name__)
 
 # ⚡ 1.16.0: arvioidun tehon ja energian anturit (sensor.py).
 # 🧩 1.17.0: laiteryhmät kytkiminä (switch.py).
-PLATFORMS = ["sensor", "switch", "alarm_control_panel"]
+PLATFORMS = ["sensor", "switch", "alarm_control_panel", "select", "device_tracker"]
 
 CONFIG_SCHEMA = vol.Schema(
     {
@@ -117,6 +117,12 @@ async def async_setup_entry(hass, entry):
     halytin = HalytinHallinta(hass)
     await halytin.lataa()
     hass.data[HALYTIN_AVAIN] = halytin
+    # 🏠 1.25.0: Kotona/Poissa ja läsnäolo (kotipoissa.py). Ennen alustoja: valinta ja seuraajat tarvitsevat sen.
+    from .kotipoissa import KOTIPOISSA_AVAIN, KotiPoissaHallinta
+
+    kotipoissa = KotiPoissaHallinta(hass)
+    await kotipoissa.lataa()
+    hass.data[KOTIPOISSA_AVAIN] = kotipoissa
     # ⚡ 1.16.0: arvioitu teho ja energia laitteille ilman omaa mittausta (sensor.py, asetus «Laitteiden tehot»).
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
     # 🌀 1.23.0: oppiva kylpyhuoneen puhallin kotona (puhallin.py, oppiva.py).
@@ -142,6 +148,10 @@ async def async_unload_entry(hass, entry):
     if halytin is not None:
         await halytin.tallenna()
         halytin.lopeta()
+    kotipoissa = hass.data.pop("klevra_kotipoissa", None)
+    if kotipoissa is not None:
+        await kotipoissa.tallenna()
+        kotipoissa.lopeta()
     puhaltimet = hass.data.pop("klevra_puhaltimet", None)
     if puhaltimet is not None:
         await puhaltimet.tallenna()

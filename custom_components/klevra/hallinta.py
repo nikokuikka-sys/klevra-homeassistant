@@ -1032,6 +1032,37 @@ class Hallinta:
         return await self._halytin_tee(lambda h: h.aseta(koodi=koodi, anturit=tiedot.get("anturit"),
                                                          sireeni=tiedot.get("sireeni"), asetukset=tiedot.get("asetukset")))
 
+    # ── 🏠 Kotona/Poissa ja läsnäolo (1.25.0, Niko 15.12.2026) ───────────────
+    #
+    # 🔴 Puhelin lähettää vain laite_id:n, nimen ja tilan (kotona/poissa). Ei koordinaatteja eikä sijaintia.
+
+    def _kotipoissa_olio(self):
+        k = self.hass.data.get("klevra_kotipoissa")
+        if k is None:
+            raise Hylatty("kotipoissa_ei_kaytossa")
+        return k
+
+    async def _kotipoissa_tee(self, teko):
+        from .kotipoissasaannot import KotiPoissaVirhe
+
+        k = self._kotipoissa_olio()
+        try:
+            return {"kotipoissa": await teko(k)}
+        except KotiPoissaVirhe as e:
+            raise Hylatty(str(e)) from None
+
+    async def _kotipoissa(self, _tiedot):
+        return {"kotipoissa": self._kotipoissa_olio().kuvaus()}
+
+    async def _kotipoissa_aseta(self, tiedot):
+        return await self._kotipoissa_tee(lambda k: k.kasin(tiedot.get("tila"), tiedot.get("paluu_aika")))
+
+    async def _kotipoissa_asetukset(self, tiedot):
+        return await self._kotipoissa_tee(lambda k: k.aseta(tiedot.get("asetukset")))
+
+    async def _lasnaolo(self, tiedot):
+        return await self._kotipoissa_tee(lambda k: k.lasnaolo(tiedot.get("laite_id"), tiedot.get("nimi"), tiedot.get("tila")))
+
     # ── Radiot ja signaali ───────────────────────────────────────────────────
     #
     # 📡 [Niko 19.11.2026 klo 06.06: «Mistä tiedän että tuo radio antenni toimii

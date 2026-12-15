@@ -70,9 +70,9 @@ class HalytinHallinta:
         await self.tallenna()
         self._paivita()
 
-    async def virita(self, tila, koodi=None, ohita=False):
+    async def virita(self, tila, koodi=None, ohita=False, kuka=None):
         try:
-            toimet = self.h.virita(tila, time.time(), auki=self.auki(), koodi=koodi, ohita=ohita)
+            toimet = self.h.virita(tila, time.time(), auki=self.auki(), koodi=koodi, ohita=ohita, kuka=kuka)
         except HalytinVirhe:
             # 1.24.1: väärä koodi virittäessä kasvattaa laskuria → talteen heti, ettei uudelleenkäynnistys nollaa sitä.
             await self.tallenna()

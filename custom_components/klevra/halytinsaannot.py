@@ -155,7 +155,7 @@ class Halytin:
             return [a for a in self.anturit if a["laji"] in KUORI and a["entity"] not in self.ohitetut]
         return []
 
-    def virita(self, tila, nyt, auki=(), koodi=None, ohita=False):
+    def virita(self, tila, nyt, auki=(), koodi=None, ohita=False, kuka=None):
         """Kuorisuoja tai Poissa. Auki oleva anturi estää virityksen, ellei sitä ohiteta (ohitus purkuun asti)."""
         if tila not in ("kuorisuoja", "poissa"):
             raise HalytinVirhe("tila_ei_kelpaa")
@@ -163,7 +163,8 @@ class Halytin:
             raise HalytinVirhe("ei_kayttajia")
         if not self.anturit:
             raise HalytinVirhe("ei_antureita")
-        kuka = self.tunnista(koodi, nyt)[1] if koodi else "sovellus"
+        # 1.25.0: Kotona/Poissa-tila virittää ilman koodia omalla nimellään («Poissa-tila»).
+        kuka = self.tunnista(koodi, nyt)[1] if koodi else (kuka or "sovellus")
         relevantit = {a["entity"] for a in self.anturit if tila == "poissa" or a["laji"] in KUORI}
         auki_nyt = sorted(set(auki) & relevantit)
         if auki_nyt and not ohita:
