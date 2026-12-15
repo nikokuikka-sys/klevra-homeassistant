@@ -25,9 +25,10 @@ OLETUKSET = {
     "sauna_raja": 70.0,       # °C: sauna käynnissä
     "kuivaus_max_min": 90.0,  # saunan jälkeinen kuivaus enintään
     "lampo_min": None,        # °C: jäätymisraja (1.38.0), alle → ei käynnistetä, käynti lopetetaan
+    "lampo_nousu": 3.0,       # °C 20 minuutissa (1.41.0): huoneen lämpö nousee äkillisesti → sauna lämpenee
 }
 RAJAT = {
-    "nousu": (3.0, 40.0), "akillinen": (1.0, 20.0), "pois_marginaali": (0.0, 15.0), "tasaantuminen": (0.2, 5.0),
+    "lampo_nousu": (1.0, 15.0), "nousu": (3.0, 40.0), "akillinen": (1.0, 20.0), "pois_marginaali": (0.0, 15.0), "tasaantuminen": (0.2, 5.0),
     "min_kaynti_min": (1.0, 60.0), "max_kaynti_min": (10.0, 360.0), "tauko_min": (0.0, 240.0), "yla": (40.0, 100.0),
     "sauna_raja": (40.0, 110.0), "kuivaus_max_min": (10.0, 240.0), "lampo_min": (-30.0, 30.0),
 }
@@ -80,6 +81,8 @@ LOKERO_S = 300               # perustason lokero 5 min
 LOKEROITA = 7 * 24 * 12      # 7 vrk
 PERUSTASO_IKKUNA = 72 * 12   # 72 h
 LYHYT_S = 20 * 60            # raakanäytteet 20 min
+KAYRA_S = 600                # käyrän piste 10 min
+KAYRA_PISTEITA = 48 * 6      # 48 h
 TAPAHTUMIA = 120
 
 
@@ -147,6 +150,10 @@ class Oppiva:
         self.viimeisin = t.get("viimeisin")
         self.lampo = t.get("lampo")
         self.alkuanalyysi = t.get("alkuanalyysi") if isinstance(t.get("alkuanalyysi"), dict) else None
+        # 📈 1.41.0: käyrä 10 min välein [aika, kosteus, lämpö, käy 0/1] 48 h ja huoneen lämmön lyhyt ikkuna (saunan tunnistus).
+        self.kayra = [list(x) for x in (t.get("kayra") or []) if isinstance(x, (list, tuple)) and len(x) == 4][-KAYRA_PISTEITA:]
+        self.lyhyt_l = [list(x) for x in (t.get("lyhyt_l") or []) if isinstance(x, (list, tuple)) and len(x) == 2]
+        self.sauna_huippu_l = t.get("sauna_huippu_l")
 
     # ── Tila talteen ──────────────────────────────────────────────────────────
 
@@ -156,6 +163,7 @@ class Oppiva:
             "lahto": self.lahto, "tauko_asti": self.tauko_asti, "sauna_alkoi": self.sauna_alkoi,
             "kuivaus_asti": self.kuivaus_asti, "huippu": self.huippu, "tapahtumat": self.tapahtumat,
             "viimeisin": self.viimeisin, "lampo": self.lampo, "alkuanalyysi": self.alkuanalyysi,
+            "kayra": self.kayra, "lyhyt_l": self.lyhyt_l, "sauna_huippu_l": self.sauna_huippu_l,
         }
 
     # ── Oppiminen ─────────────────────────────────────────────────────────────
@@ -247,9 +255,33 @@ class Oppiva:
 
     def havainto(self, nyt, kosteus=None, lampo=None):
         """Uusi lukema tai ajastettu tarkistus (kosteus None). Palauttaa 'paalle', 'pois' tai None."""
+        r = self._havainto(nyt, kosteus, lampo)
+        self._kayraan(nyt)
+        return r
+
+    def _kayraan(self, nyt):
+        """📈 1.41.0: käyrän piste (10 min lokeron viimeisin): kosteus, lämpö ja käykö puhallin."""
+        if self.viimeisin is None and self.lampo is None:
+            return
+        lokero = int(nyt // KAYRA_S) * KAYRA_S
+        piste = [lokero, self.viimeisin, self.lampo, 1 if self.tila in ("kay", "kuivaus") else 0]
+        if self.kayra and self.kayra[-1][0] == lokero:
+            piste[3] = max(piste[3], self.kayra[-1][3])
+            self.kayra[-1] = piste
+        else:
+            self.kayra.append(piste)
+            self.kayra = self.kayra[-KAYRA_PISTEITA:]
+
+    def _lampo_nousu(self, nyt, lampo, ikkuna_s):
+        vanhat = [x[1] for x in self.lyhyt_l if x[0] >= nyt - ikkuna_s]
+        return lampo - min(vanhat) if vanhat else 0.0
+
+    def _havainto(self, nyt, kosteus=None, lampo=None):
         a = self.aset
         if lampo is not None:
             self.lampo = lampo
+            self.lyhyt_l.append([nyt, lampo])
+            self.lyhyt_l = [x for x in self.lyhyt_l if x[0] >= nyt - 30 * 60]
         if kosteus is None:
             kosteus = self.viimeisin
         else:
@@ -287,7 +319,29 @@ class Oppiva:
                 self.tila, self.syy, self.sauna_alkoi = "sauna", "sauna_kaynnissa", nyt
                 self.alkoi = None
                 return "pois" if edellinen in ("kay", "kuivaus") else None
+            self.sauna_huippu_l = max(self.sauna_huippu_l or lampo, lampo)
             return None
+        # 🔥 1.41.0 [Niko 15.12.2026 «äkillinen lämmönnousu tilassa»]: kylpyhuoneen anturi mittaa huoneen lämpöä, ei
+        # löylyhuoneen. Äkillinen nousu (oletus 3 °C / 20 min) = sauna lämpenee → odotetaan; lämmön kääntyessä laskuun
+        # (1,5 °C huipusta) tai 4 h jälkeen kuivataan.
+        if lampo is not None and a.get("lampo_nousu"):
+            if self.tila in ("odottaa", "kay") and self._lampo_nousu(nyt, lampo, 20 * 60) >= a["lampo_nousu"]:
+                edellinen = self.tila
+                if edellinen == "kay":
+                    self._lopeta(nyt, "sauna_lampenee")
+                self.tila, self.syy, self.sauna_alkoi, self.alkoi = "sauna", "sauna_lampo", nyt, None
+                self.sauna_huippu_l = lampo
+                return "pois" if edellinen == "kay" else None
+            if self.tila == "sauna" and self.syy == "sauna_lampo":
+                self.sauna_huippu_l = max(self.sauna_huippu_l or lampo, lampo)
+                # Löylyhuoneen anturi (≥ sauna_raja − 10) käyttää vanhaa sääntöä: oven avaus ei lopeta saunaa.
+                jaahtyy = lampo <= self.sauna_huippu_l - 1.5 and lampo < a["sauna_raja"] - 10
+                if jaahtyy or nyt - (self.sauna_alkoi or nyt) >= 4 * 3600:
+                    self.kuivaus_asti = nyt + a["kuivaus_max_min"] * 60
+                    r = self._aloita(nyt, "kuivaus", "saunan_jalkeen", kosteus)
+                    self.lahto = perus if perus is not None else self.lahto
+                    return r
+                return None
         if self.tila == "sauna":
             if lampo is None or lampo < a["sauna_raja"] - 10:
                 self.kuivaus_asti = nyt + a["kuivaus_max_min"] * 60
@@ -343,6 +397,7 @@ class Oppiva:
             "asetukset": {k: v for k, v in self.aset.items() if k != "profiili"},
             "profiili": self.aset.get("profiili"), "opittu_ehdotus": self.opittu_ehdotus(nyt),
             "alkuanalyysi": self.alkuanalyysi,
+            "kayra": self.kayra[-144:],   # 24 h sovellukselle
         }
 
     # ── 1.40.0: alkuanalyysi anturin historiasta ─────────────────────────────
