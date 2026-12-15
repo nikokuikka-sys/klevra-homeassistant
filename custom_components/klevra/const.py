@@ -147,8 +147,8 @@ KIELLETYT_KENTAT = {"entity_id", "device_id", "area_id", "label_id"}
 #
 # 🔴 NIMETYT TOIMINNOT, EI VAPAATA KUTSUA. Jokainen alla oleva on yksi
 # Python-funktio `hallinta.py`:ssa. Palvelin ei voi pyytää mitään muuta.
-HALLINTA_VERSIO = 17
-LISAOSA_VERSIO = "1.27.0"
+HALLINTA_VERSIO = 18
+LISAOSA_VERSIO = "1.28.0"
 HALLINTA_TOIMINNOT = (
     "tila",            # HA-versio, integraatiot, Zigbee/Matter valmiina?
     "loydetyt",        # HA:n itse löytämät laitteet (zeroconf, dhcp, ssdp…)
@@ -218,6 +218,10 @@ HALLINTA_TOIMINNOT = (
     "poistettu_poista",        # rivi roskakorista pysyvästi
     # ── 1.27.0 (HALLINTA_VERSIO 17): Home Assistantin automaation tiedot luettavina [Niko 15.12.2026] ──
     "automaatio_tiedot",       # laukaisimet, ehdot ja toiminnot suomeksi (automaatioselite.py); vain luku
+    # ── 1.28.0 (HALLINTA_VERSIO 18): etäyhteys Cloudflaren tunnelilla [Niko 15.12.2026] ──
+    "etayhteys_kaynnista",     # http-asetus (varmuuskopio + tarkistus), token Aulalta koodilla, lisäosa käyntiin
+    "etayhteys_pura",          # lisäosa seis ja token pois (tunnelin poistaa Aula)
+    "etayhteys_tila",          # http-asetus kunnossa?, lisäosan tila; ei tokenia
 )
 
 # ══ 1.11.0 (HALLINTA_VERSIO 7): LAUKAISIMET, EHDOT JA SÄÄENNUSTE ══════════
