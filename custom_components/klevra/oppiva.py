@@ -146,6 +146,7 @@ class Oppiva:
         self.tapahtumat = [x for x in (t.get("tapahtumat") or []) if isinstance(x, dict)][-TAPAHTUMIA:]
         self.viimeisin = t.get("viimeisin")
         self.lampo = t.get("lampo")
+        self.alkuanalyysi = t.get("alkuanalyysi") if isinstance(t.get("alkuanalyysi"), dict) else None
 
     # ── Tila talteen ──────────────────────────────────────────────────────────
 
@@ -154,7 +155,7 @@ class Oppiva:
             "lokerot": self.lokerot, "lyhyt": self.lyhyt, "tila": self.tila, "syy": self.syy, "alkoi": self.alkoi,
             "lahto": self.lahto, "tauko_asti": self.tauko_asti, "sauna_alkoi": self.sauna_alkoi,
             "kuivaus_asti": self.kuivaus_asti, "huippu": self.huippu, "tapahtumat": self.tapahtumat,
-            "viimeisin": self.viimeisin, "lampo": self.lampo,
+            "viimeisin": self.viimeisin, "lampo": self.lampo, "alkuanalyysi": self.alkuanalyysi,
         }
 
     # ── Oppiminen ─────────────────────────────────────────────────────────────
@@ -341,7 +342,55 @@ class Oppiva:
             "piikit": self.piikit(nyt), "tapahtumat": self.tapahtumat[-10:],
             "asetukset": {k: v for k, v in self.aset.items() if k != "profiili"},
             "profiili": self.aset.get("profiili"), "opittu_ehdotus": self.opittu_ehdotus(nyt),
+            "alkuanalyysi": self.alkuanalyysi,
         }
+
+    # ── 1.40.0: alkuanalyysi anturin historiasta ─────────────────────────────
+    # [Niko 15.12.2026: «analysoida kosteus anturin datan jotta se pystyisi rakentamaan jo alkuun profiilin että laite ei
+    # jää toimimattomaksi»]. Uusi puhallin ei odota kolmea tuntia perustasoa: Home Assistantin tallentamat 72 h lukemat
+    # kirjataan lokeroihin heti, ja niistä lasketaan tavallinen taso ja kodin omat suihkupiikit.
+
+    def alusta_historiasta(self, naytteet, nyt):
+        """naytteet = [(epoch, kosteus)], vanhin ensin. Täyttää vain tyhjän historian (opittua ei korvata).
+        Palauttaa analyysin tai None, jos dataa on alle 3 h."""
+        rivit = sorted((float(t), float(k)) for t, k in naytteet
+                       if isinstance(k, (int, float)) and 0 <= k <= 100 and nyt - PERUSTASO_IKKUNA * LOKERO_S <= t <= nyt)
+        if not rivit or rivit[-1][0] - rivit[0][0] < 3 * 3600:
+            return None
+        # Lokero = viimeisin arvo; väliin jäävät lokerot täytetään edellisellä (anturi lähettää vain muutokset).
+        lokerot = {}
+        for t, k in rivit:
+            lokerot[int(t // LOKERO_S) * LOKERO_S] = k
+        alku, loppu = min(lokerot), int(nyt // LOKERO_S) * LOKERO_S
+        tayte, edellinen = [], None
+        for l in range(alku, loppu + 1, LOKERO_S):
+            edellinen = lokerot.get(l, edellinen)
+            if edellinen is not None:
+                tayte.append([l, edellinen])
+        if not self.lokerot:
+            self.lokerot = tayte[-LOKEROITA:]
+        perus, _ = self.perustaso(nyt)
+        arvot = [x[1] for x in tayte]
+        # Piikki = nousu ≥ 3 %-yks. 15 minuutissa; huippu = suurin arvo tunnin sisällä alusta.
+        piikit, i = [], 3
+        while i < len(tayte):
+            nousu = tayte[i][1] - tayte[i - 3][1]
+            if nousu >= 3.0:
+                huippu = max(x[1] for x in tayte[i:i + 12])
+                piikit.append({"alku": tayte[i - 3][0], "nousu_15min": round(nousu, 1), "huippu": round(huippu, 1)})
+                i += 12
+            else:
+                i += 1
+        ehdotus = {}
+        if perus is not None and piikit:
+            yli = sorted(p["huippu"] - perus for p in piikit)
+            # Käynnistys puolessa välissä tavallista piikkiä, ei koskaan yli 10 %-yks. perustason yli.
+            ehdotus["nousu"] = round(min(10.0, max(RAJAT["nousu"][0], _kvantiili(yli, 0.5) * 0.5)), 1)
+            ehdotus["akillinen"] = round(min(4.0, max(RAJAT["akillinen"][0], _kvantiili([p["nousu_15min"] for p in piikit], 0.5) / 3)), 1)
+        self.alkuanalyysi = {"tunteja": round((rivit[-1][0] - rivit[0][0]) / 3600, 1), "perustaso": perus,
+                             "min": round(min(arvot), 1), "max": round(max(arvot), 1), "piikkeja": len(piikit),
+                             "piikit": piikit[-10:], "ehdotus": ehdotus, "aika": int(nyt)}
+        return self.alkuanalyysi
 
     def opittu_ehdotus(self, nyt):
         """1.38.0: profiili opitusta käytöstä (14 vrk tapahtumat). Sauna-kerrat → kylpyhuone (sauna mukana),

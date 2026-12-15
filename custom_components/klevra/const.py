@@ -147,8 +147,8 @@ KIELLETYT_KENTAT = {"entity_id", "device_id", "area_id", "label_id"}
 #
 # 🔴 NIMETYT TOIMINNOT, EI VAPAATA KUTSUA. Jokainen alla oleva on yksi
 # Python-funktio `hallinta.py`:ssa. Palvelin ei voi pyytää mitään muuta.
-HALLINTA_VERSIO = 25
-LISAOSA_VERSIO = "1.39.0"
+HALLINTA_VERSIO = 26
+LISAOSA_VERSIO = "1.40.0"
 HALLINTA_TOIMINNOT = (
     "tila",            # HA-versio, integraatiot, Zigbee/Matter valmiina?
     "loydetyt",        # HA:n itse löytämät laitteet (zeroconf, dhcp, ssdp…)
@@ -242,6 +242,8 @@ HALLINTA_TOIMINNOT = (
     # ── 1.35.0 (HALLINTA_VERSIO 23): suoraan paritetun kytkimen irrotus valosta [Niko 15.12.2026] (zigbee.py) ──
     "zigbee_valon_ryhmat",     # valon Zigbee-ryhmät (Groups-klusteri), HA:n omat merkitty
     "zigbee_valon_ryhma_poista",
+    # ── 1.40.0 (HALLINTA_VERSIO 26): `jaa` hyväksyy {kaikki: true} (rajaus pois); uusi oppiva puhallin alustetaan anturin 72 h historiasta
+    #    (perustaso heti, suihkupiikit, ehdotus `alkuanalyysi`) [Niko 15.12.2026 «rakentaa jo alkuun profiilin»] ──
     # ── 1.39.0 (HALLINTA_VERSIO 25): «Jaettavat laitteet» sovelluksesta [Niko 15.12.2026: «miksi joulukuusi ei näy»] ──
     "jaetut",          # rajaus päällä? jaetut ja ehdokkaat (laitteet, joita Klevra ei näe)
     "jaa",             # lisää (tai poista) laitteita jaettaviin; silta latautuu uudelleen  # valo pois yhdestä ryhmästä; HA:n omaa ryhmää ei
