@@ -6,7 +6,11 @@ jolloin se pystyisi laskemaan kulutuksen päälläoloajasta.»
 Puhtaat funktiot ilman Home Assistantia, jotta ne voi testata (`tests/test_laskenta.py`).
 """
 
-PAALLA_TILAT = frozenset({"on", "heat", "cool", "heat_cool", "auto", "dry", "fan_only", "playing", "open", "opening"})
+# 1.37.0 (Niko 15.12.2026 «television ja muut laitteet … käyntiajan mukaan»): televisio ja soitin myös tauolla ja puskuroidessa
+# (ruutu päällä), imuri siivotessa ja palatessa, varaaja lämmitystiloissa. Valmiustila (standby, idle) ei ole päällä.
+PAALLA_TILAT = frozenset({"on", "heat", "cool", "heat_cool", "auto", "dry", "fan_only", "playing", "open", "opening",
+                          "paused", "buffering", "cleaning", "returning",
+                          "eco", "electric", "performance", "high_demand", "heat_pump", "gas"})
 TEHO_MAX_W = 20000.0
 
 

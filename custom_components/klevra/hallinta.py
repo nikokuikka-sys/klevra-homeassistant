@@ -115,7 +115,7 @@ def automaation_entiteetit(rivi, katto=40):
 
 
 #: ⚡ 1.22.0: lajit, joille tehon saa antaa (sama kuin asetusten «Laitteiden tehot» -valitsin).
-TEHO_DOMAINIT = ("light", "switch", "fan", "input_boolean", "media_player", "climate", "humidifier")
+TEHO_DOMAINIT = ("light", "switch", "fan", "input_boolean", "media_player", "climate", "humidifier", "remote", "vacuum", "water_heater")
 #: Tehomuutosten kirjoitusviive: tulos lähtee palvelimelle ennen sillan uudelleenlatausta.
 TEHO_VIIVE_S = 10
 
