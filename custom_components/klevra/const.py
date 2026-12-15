@@ -147,8 +147,8 @@ KIELLETYT_KENTAT = {"entity_id", "device_id", "area_id", "label_id"}
 #
 # 🔴 NIMETYT TOIMINNOT, EI VAPAATA KUTSUA. Jokainen alla oleva on yksi
 # Python-funktio `hallinta.py`:ssa. Palvelin ei voi pyytää mitään muuta.
-HALLINTA_VERSIO = 14
-LISAOSA_VERSIO = "1.24.1"
+HALLINTA_VERSIO = 15
+LISAOSA_VERSIO = "1.25.0"
 HALLINTA_TOIMINNOT = (
     "tila",            # HA-versio, integraatiot, Zigbee/Matter valmiina?
     "loydetyt",        # HA:n itse löytämät laitteet (zeroconf, dhcp, ssdp…)
@@ -207,6 +207,11 @@ HALLINTA_TOIMINNOT = (
     "halytin_kayttaja",        # käyttäjä ja koodi (tiivisteenä); muutos vaatii olemassa olevan koodin
     "halytin_kayttaja_poista", # käyttäjä pois (koodilla)
     "halytin_asetukset",       # anturit (ovi/ikkuna/liike), sireeni, viiveet (koodilla)
+    # ── 1.25.0 (HALLINTA_VERSIO 15): Kotona/Poissa ja läsnäolo [Niko 15.12.2026] ──
+    "kotipoissa",              # paikan tila, jäsenet (puhelimet), asetukset, viimeisin toimenpide
+    "kotipoissa_aseta",        # käsin Kotona/Poissa (+ paluuaika); väistyy jäsenen seuraavasta muutoksesta
+    "kotipoissa_asetukset",    # lähtöviive, valot, poissaololämpö, termostaatit, hälytin, esilämmitys
+    "lasnaolo",                # puhelimen ilmoitus kotona/poissa (laite_id, nimi; ei sijaintia)
 )
 
 # ══ 1.11.0 (HALLINTA_VERSIO 7): LAUKAISIMET, EHDOT JA SÄÄENNUSTE ══════════

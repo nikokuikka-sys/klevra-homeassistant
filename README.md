@@ -70,6 +70,17 @@ Rajat ovat tässä lisäosassa, eivät palvelimella: vain nimetyt toiminnot
 Klevra koske lisäykseen, joka aloitettiin Home Assistantin omassa näkymässä.
 Valmistajan tunnukset kulkevat suoraan Home Assistantiin — Klevra ei tallenna niitä.
 
+## Uutta 1.25.0: Kotona/Poissa ja läsnäolo
+
+- Klevra Home -puhelin ilmoittaa saapumisen ja lähdön paikkaan. Puhelin valvoo paikan ympärille piirrettyä aluetta, eikä sijaintia lähetetä eikä tallenneta: kotiin tulee vain «kotona» tai «poissa».
+- Jokaisesta puhelimesta tulee `device_tracker.klevra_<id>` (home/not_home). Sen voi liittää Home Assistantin henkilöön ja käyttää omissa automaatioissa.
+- Paikan tila näkyy valintana `select.klevra_kotona_poissa`:
+  - Kotona, kun joku on paikalla.
+  - Poissa, kun viimeinenkin on lähtenyt ja lähtöviive on kulunut.
+  - Tilan voi asettaa myös käsin, ja käsin asetettu tila pysyy, kunnes jonkun tila seuraavan kerran vaihtuu.
+- Poissa-tilassa koti tekee valintojen mukaan seuraavat asiat: sammuttaa valot, laskee termostaatit poissaololämpöön, virittää Klevran hälyttimen Poissa-tilaan ja esilämmittää ennen paluuaikaa. Kotona-tilaan palatessa lämmitys palautuu.
+- Toiminta tapahtuu kotona, joten se toimii myös palvelinkatkon aikana. Jokaisesta tilan muutoksesta tulee tapahtuma `klevra_kotipoissa`.
+
 ## Uutta 1.24.1
 
 - Hälytin: väärä koodi virittäessä tallennetaan heti, joten Home Assistantin uudelleenkäynnistys ei nollaa väärien yritysten laskuria.
