@@ -28,9 +28,13 @@ OLETUKSET = {
     "lampo_nousu": 3.0,       # °C 20 minuutissa (1.41.0): huoneen lämpö nousee äkillisesti → sauna lämpenee
     "kasin_sammutus": 1.0,    # 1.43.0: käsin (tai muun ohjauksen) käynnistämä puhallin sammutetaan, kun tila on kuiva
     "kasin_min_min": 30.0,    # … aikaisintaan näin monen minuutin käynnin jälkeen
+    # 🌙 1.47.0 (korjausehdotus #179 «kellon aika välin kun puhallin ei käy ns yö»): hiljainen aika minuutteina
+    # vuorokauden alusta (paikallista aikaa). Molemmat None = ei hiljaista aikaa. Yli keskiyön toimii (22.00–07.00).
+    "hiljainen_alku": None,
+    "hiljainen_loppu": None,
 }
 RAJAT = {
-    "lampo_nousu": (1.0, 15.0), "kasin_sammutus": (0.0, 1.0), "kasin_min_min": (5.0, 240.0), "nousu": (3.0, 40.0), "akillinen": (1.0, 20.0), "pois_marginaali": (0.0, 15.0), "tasaantuminen": (0.2, 5.0),
+    "hiljainen_alku": (0.0, 1439.0), "hiljainen_loppu": (0.0, 1439.0), "lampo_nousu": (1.0, 15.0), "kasin_sammutus": (0.0, 1.0), "kasin_min_min": (5.0, 240.0), "nousu": (3.0, 40.0), "akillinen": (1.0, 20.0), "pois_marginaali": (0.0, 15.0), "tasaantuminen": (0.2, 5.0),
     "min_kaynti_min": (1.0, 60.0), "max_kaynti_min": (10.0, 360.0), "tauko_min": (0.0, 240.0), "yla": (40.0, 100.0),
     "sauna_raja": (40.0, 110.0), "kuivaus_max_min": (10.0, 240.0), "lampo_min": (-30.0, 30.0),
 }
@@ -204,6 +208,15 @@ class Oppiva:
         vanhat = [x[1] for x in self.lyhyt if x[0] >= nyt - ikkuna_s]
         return kosteus - min(vanhat) if vanhat else 0.0
 
+    def hiljaista(self, nyt):
+        """🌙 1.47.0: onko nyt hiljainen aika (asukkaan asettama yö)."""
+        a, b = self.aset.get("hiljainen_alku"), self.aset.get("hiljainen_loppu")
+        if a is None or b is None or a == b:
+            return False
+        d = datetime.fromtimestamp(nyt, tz=timezone.utc).astimezone()
+        m = d.hour * 60 + d.minute
+        return a <= m < b if a < b else (m >= a or m < b)
+
     def _vaihtelu(self, nyt, ikkuna_s):
         """1.45.0: suurimman ja pienimmän lukeman ero koko ikkunassa. None, jos lukemia ei ole ikkunan alusta asti."""
         rivit = [x for x in self.lyhyt if x[0] >= nyt - ikkuna_s]
@@ -329,6 +342,15 @@ class Oppiva:
         if kosteus is None:
             return None
         perus, _ = self.perustaso(nyt)
+
+        # 🌙 1.47.0: hiljaisena aikana ei käynnistetä, ja käynti (myös käsin käynnistetty) lopetetaan. Sauna ja sen
+        # jälkeinen kuivaus jatkuvat, koska saunominen on asukkaan oma valinta myös yöllä.
+        if self.hiljaista(nyt) and self.tila not in ("sauna", "kuivaus"):
+            if self.tila == "kay":
+                return self._lopeta(nyt, "hiljainen_aika")
+            if self.tila == "odottaa":
+                self.syy = "hiljainen_aika"
+            return None
 
         # ❄️ Jäätymisraja (1.38.0): kylmää ilmaa ei puhalleta jäätyvään tilaan.
         if a.get("lampo_min") is not None and lampo is not None and lampo < a["lampo_min"]:
