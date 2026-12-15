@@ -658,6 +658,64 @@ class Hallinta:
                 rivit = []
         return {"sidonnat": rivit}
 
+    # ── 1.35.0: valon Zigbee-ryhmät (suoraan paritetut kytkimet) ─────────────
+
+    def _valon_endpointit(self, kohde):
+        from . import zigbee
+
+        gw = self._zha()
+        laite, z = self._zha_laite(gw, kohde)
+        zd = zigbee.zigpy_laite(z)
+        if zd is None:
+            raise Hylatty("ryhmia_ei_voi_lukea")
+        eps = {}
+        for ep_id, ep in getattr(zd, "endpoints", {}).items():
+            if not isinstance(ep_id, int) or ep_id == 0:
+                continue
+            kl = getattr(ep, "in_clusters", {}).get(zigbee.RYHMAT_KLUSTERI)
+            if kl is not None:
+                eps[ep_id] = kl
+        if not eps:
+            raise Hylatty("ei_ryhmatukea")
+        ha = set()
+        for g in (getattr(gw, "groups", None) or {}).keys():
+            n = zigbee.kelpo_ryhma(g)
+            if n is not None:
+                ha.add(n)
+        return laite, eps, ha
+
+    async def _zigbee_valon_ryhmat(self, tiedot):
+        """Ryhmät, joita valo kuuntelee. 🔴 Tulos avaimen `valon_ryhmat` alla (`ryhmat` on jo laiteryhmien)."""
+        from . import zigbee
+
+        laite, eps, ha = self._valon_endpointit(tiedot.get("kohde"))
+        per = {}
+        for ep_id, kl in eps.items():
+            try:
+                per[ep_id] = zigbee.jasenyydet(await kl.get_membership([]))
+            except Exception as e:  # noqa: BLE001
+                raise Hylatty("valo_ei_vastaa") from e
+        return {"valon_ryhmat": {"laite_id": laite.id, "ryhmat": zigbee.ryhmarivit(per, ha)}}
+
+    async def _zigbee_valon_ryhma_poista(self, tiedot):
+        """Poistaa valon yhdestä Zigbee-ryhmästä (valo ei enää tottele sen ryhmän kytkintä). HA:n omaa ryhmää ei poisteta."""
+        from . import zigbee
+
+        g = zigbee.kelpo_ryhma(tiedot.get("ryhma"))
+        if g is None:
+            raise Hylatty("ryhma_ei_kelpaa")
+        laite, eps, ha = self._valon_endpointit(tiedot.get("kohde"))
+        if g in ha:
+            raise Hylatty("ha_ryhma_poistetaan_ryhmista")
+        ep = tiedot.get("endpoint")
+        kohteet = [eps[ep]] if isinstance(ep, int) and ep in eps else list(eps.values())
+        try:
+            for kl in kohteet:
+                await kl.remove(g)
+        except Exception as e:  # noqa: BLE001
+            raise Hylatty("valo_ei_vastaa") from e
+        return {"valon_ryhmat": {"laite_id": laite.id, "poistettu": g}}
+
     async def _sido_tai_pura(self, tiedot, purku):
         from .sidonta import SidontaVirhe, onnistui, parit
 
