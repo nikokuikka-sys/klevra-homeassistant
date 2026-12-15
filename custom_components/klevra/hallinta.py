@@ -904,7 +904,7 @@ class Hallinta:
         e = self._entry_olio()
         suodatin = list(e.options.get("entiteetit") or [])
         if not suodatin:
-            return {"rajattu": False, "jaetut": 0, "ehdokkaat": []}
+            return {"jaettavat": {"rajattu": False, "jaetut": 0, "ehdokkaat": []}}
         from homeassistant.helpers import area_registry, device_registry, entity_registry
         er = entity_registry.async_get(self.hass)
         dr = device_registry.async_get(self.hass)
@@ -924,8 +924,9 @@ class Hallinta:
                               "domain": t.entity_id.split(".", 1)[0], "huone": alueet.get(alue),
                               "luokka": t.attributes.get("device_class")})
         ehdokkaat.sort(key=lambda x: (x["domain"] not in self.JAA_OHJATTAVAT, x["huone"] or "~", x["nimi"].lower()))
-        return {"rajattu": True, "jaetut": len(jaetut), "ehdokkaat": ehdokkaat[:self.JAA_KATTO],
-                "katkaistu": len(ehdokkaat) > self.JAA_KATTO}
+        # Tulos omalla avaimellaan (sovelluksen HaTehtavaTulos: avaimet eivät saa törmätä).
+        return {"jaettavat": {"rajattu": True, "jaetut": len(jaetut), "ehdokkaat": ehdokkaat[:self.JAA_KATTO],
+                              "katkaistu": len(ehdokkaat) > self.JAA_KATTO}}
 
     async def _jaa(self, tiedot):
         e = self._entry_olio()
@@ -941,7 +942,7 @@ class Hallinta:
                 raise Hylatty("laite_ei_jaettavissa")
         nykyiset = list(e.options.get("entiteetit") or [])
         if not nykyiset:
-            return {"rajattu": False, "lisatty": 0}          # kaikki on jo jaettu
+            return {"jaettavat": {"rajattu": False, "lisatty": 0}}          # kaikki on jo jaettu
         uusi_lista = [x for x in nykyiset if x not in poista] + [x for x in lisaa if x not in nykyiset]
         if not uusi_lista:
             raise Hylatty("viimeista_ei_voi_poistaa")          # tyhjä lista tarkoittaisi «kaikki»
@@ -949,8 +950,8 @@ class Hallinta:
         uusi["entiteetit"] = uusi_lista
         # Tallennus hetken päästä: vastaus ehtii Klevraan ennen kuin silta latautuu uudelleen (kuten tehot).
         self.hass.loop.call_later(TEHO_VIIVE_S, lambda: self.hass.config_entries.async_update_entry(e, options=uusi))
-        return {"rajattu": True, "lisatty": len([x for x in lisaa if x not in nykyiset]), "poistettu": len(poista),
-                "jaetut": len(uusi_lista), "voimassa_s": TEHO_VIIVE_S}
+        return {"jaettavat": {"rajattu": True, "lisatty": len([x for x in lisaa if x not in nykyiset]), "poistettu": len(poista),
+                              "jaetut": len(uusi_lista), "voimassa_s": TEHO_VIIVE_S}}
 
     async def _nimea_laite(self, tiedot):
         from homeassistant.helpers import area_registry, device_registry

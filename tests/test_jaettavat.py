@@ -34,7 +34,7 @@ def test_ehdokas_pistorasia_kylla_klevran_oma_ja_tavallinen_sensori_ei():
 
 def test_jaa_lisaa_listaan_ja_sailyttaa_muut_asetukset():
     h, paiv = _h(["light.a"], [Tila("switch.joulukuusi"), Tila("light.a")])
-    r = asyncio.run(h._jaa({"entiteetit": ["switch.joulukuusi"]}))
+    r = asyncio.run(h._jaa({"entiteetit": ["switch.joulukuusi"]}))["jaettavat"]
     assert r["lisatty"] == 1 and r["jaetut"] == 2
     assert paiv[-1]["entiteetit"] == ["light.a", "switch.joulukuusi"] and paiv[-1]["tehot"] == {"light.a": 9}
 
@@ -54,5 +54,5 @@ def test_jaa_ei_tyhjenna_listaa_eika_ota_kelvotonta():
 
 def test_ilman_rajausta_kaikki_jo_jaettu():
     h, paiv = _h([], [Tila("switch.joulukuusi")])
-    assert asyncio.run(h._jaetut({}))["rajattu"] is False
-    assert asyncio.run(h._jaa({"entiteetit": ["switch.joulukuusi"]}))["lisatty"] == 0 and not paiv
+    assert asyncio.run(h._jaetut({}))["jaettavat"]["rajattu"] is False
+    assert asyncio.run(h._jaa({"entiteetit": ["switch.joulukuusi"]}))["jaettavat"]["lisatty"] == 0 and not paiv
