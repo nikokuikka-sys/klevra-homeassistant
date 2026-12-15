@@ -336,7 +336,10 @@ class Oppiva:
             "nousu_5min": round(self._nousu(nyt, self.viimeisin, 5 * 60), 1) if self.viimeisin is not None else None,
             "alkoi": self.alkoi, "lahto": self.lahto, "tauko_asti": self.tauko_asti, "kuivaus_asti": self.kuivaus_asti,
             "historia_h": round(len([x for x in self.lokerot if x[0] >= nyt - PERUSTASO_IKKUNA * LOKERO_S]) * LOKERO_S / 3600, 1),
-            "piikit": self.piikit(nyt), "tapahtumat": self.tapahtumat[-10:], "asetukset": self.aset,
+            # 🔴 Asetuksissa vain luvut: vanha sovellus purkaa ne [String: Double?]-sanakirjaksi, ja teksti kaataisi koko
+            # puhallinlistan. Profiili on oma kenttänsä.
+            "piikit": self.piikit(nyt), "tapahtumat": self.tapahtumat[-10:],
+            "asetukset": {k: v for k, v in self.aset.items() if k != "profiili"},
             "profiili": self.aset.get("profiili"), "opittu_ehdotus": self.opittu_ehdotus(nyt),
         }
 

@@ -186,3 +186,10 @@ def test_profiili_nimesta_ja_opitusta():
     assert o.opittu_ehdotus(nyt) == "kylpyhuone"
     assert O.Oppiva().opittu_ehdotus(nyt) is None
     assert {p["id"] for p in O.profiilit_sovellukselle()} == {"kylpyhuone", "sauna", "huippuimuri", "autotalli", "radon", "muu"}
+
+
+def test_kuvauksen_asetuksissa_vain_luvut():
+    """Vanha sovellus purkaa asetukset lukuina: profiili omana kenttänään (1.38.0)."""
+    k = O.Oppiva({"profiili": "kylpyhuone"}).kuvaus(1_000_000.0)
+    assert k["profiili"] == "kylpyhuone"
+    assert all(v is None or isinstance(v, (int, float)) for v in k["asetukset"].values())
