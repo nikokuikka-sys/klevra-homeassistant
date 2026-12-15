@@ -712,7 +712,64 @@ class Hallinta:
             s = 120
         s = max(30, min(254, s))
         await self.hass.services.async_call("zha", "permit", {"duration": s}, blocking=True)
+        # 📡 1.34.0: ohjattu liitos — ZHA:n vaiheet talteen, sovellus lukee ne `zigbee_seuranta`:lla.
+        try:
+            self._zigbee_kuuntele(s, jatka=bool(tiedot.get("jatka")))
+        except Exception as e:  # noqa: BLE001 — seuranta on lisä: verkko on jo auki, liitos toimii ilman sitä
+            _LOGGER.warning("Klevra: Zigbee-liitoksen seuranta ei käynnistynyt: %s", e)
         return {"auki_s": s}
+
+    def _zigbee_seuranta_tila(self):
+        from . import zigbee
+
+        t = self.hass.data.get("klevra_zigbee")
+        if t is None:
+            t = self.hass.data["klevra_zigbee"] = {"seuranta": zigbee.ZigbeeSeuranta(), "irrota": None}
+        return t
+
+    def _zigbee_kuuntele(self, sekunnit, jatka=False):
+        import time
+
+        from homeassistant.helpers.dispatcher import async_dispatcher_connect
+        from homeassistant.helpers.event import async_call_later
+
+        from . import zigbee
+
+        t = self._zigbee_seuranta_tila()
+        seuranta = t["seuranta"]
+        seuranta.aloita(sekunnit, time.time(), jatka=jatka)
+        if t["irrota"]:
+            t["irrota"]()
+        signaali, *tyypit = zigbee.vakiot()
+
+        def _viesti(data):
+            seuranta.viesti(data, time.time(), tuple(tyypit))
+
+        irrota_viestit = async_dispatcher_connect(self.hass, signaali, _viesti)
+        irrota_ajastin = async_call_later(self.hass, sekunnit + zigbee.JALKIAIKA_S, lambda _now: _lopeta())
+
+        def _lopeta():
+            irrota_viestit()
+            irrota_ajastin()
+            if t["irrota"] is _lopeta:
+                t["irrota"] = None
+
+        t["irrota"] = _lopeta
+
+    async def _zigbee_seuranta(self, _tiedot):
+        """Liittyvät laitteet vaiheineen (1.34.0). Ei avaa verkkoa eikä muuta mitään."""
+        import time
+
+        from homeassistant.helpers import device_registry as dr
+
+        rekisteri = dr.async_get(self.hass)
+
+        def _laite_id(ieee):
+            laite = rekisteri.async_get_device(identifiers={("zha", ieee)})
+            return laite.id if laite else None
+
+        # 🔴 Oman avaimen alla: sovelluksen tulosrakenteessa `auki` ja `zigbee` ovat jo muun tyyppisiä.
+        return {"liitos_zigbee": self._zigbee_seuranta_tila()["seuranta"].julkinen(time.time(), _laite_id)}
 
     async def _matter_koodi(self, tiedot):
         koodi = re.sub(r"[\s\-]", "", str(tiedot.get("koodi") or "")).upper()
