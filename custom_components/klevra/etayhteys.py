@@ -83,11 +83,41 @@ def _palauta(polku: Path, varmuus: Path | None) -> None:
         shutil.copy2(varmuus, polku)
 
 
+def _poista_oma_lohko(polku: Path) -> bool:
+    """Levytyö: Klevran oma, muuttamaton YAML-lohko pois (HA:n uusi malli ohittaa sen ja näyttää korjausilmoituksen)."""
+    if not polku.exists():
+        return False
+    uusi = asetus.poista_oma(polku.read_text(encoding="utf-8"))
+    if uusi is None:
+        return False
+    leima = datetime.now(timezone.utc).strftime("%Y%m%d%H%M%S")
+    shutil.copy2(polku, polku.with_name(f"{polku.name}.klevra-{leima}.bak"))
+    polku.write_text(uusi, encoding="utf-8")
+    return True
+
+
 async def varmista_http(hass) -> bool:
-    """Täydentää http-asetuksen. Palauttaa True, jos tiedostoa muutettiin (uudelleenkäynnistys tarvitaan)."""
+    """Täydentää http-asetuksen. Palauttaa True, jos uudelleenkäynnistys tarvitaan.
+
+    1.33.0: HA 2026.12 ja uudemmat pitävät asetuksen omassa tallennuksessaan (http_tallennus.py); YAML-lohko
+    ohitettaisiin. Vanhemmissa HA-versioissa jatketaan YAML-polulla."""
     from homeassistant.config import async_check_ha_config_file
 
+    from . import http_tallennus
+
     polku = Path(hass.config.path("configuration.yaml"))
+    try:
+        uusi_malli = await http_tallennus.varmista(hass)
+    except http_tallennus.Ristiriita as e:
+        raise EtayhteysVirhe("ha_asetus_puuttuu") from e
+    if uusi_malli is not None:
+        try:
+            if await hass.async_add_executor_job(_poista_oma_lohko, polku):
+                _LOGGER.info("Klevra-etäyhteys: vanha http-lohko poistettu configuration.yaml:sta (varmuuskopio jäi)")
+        except Exception as e:  # noqa: BLE001  siivous ei estä etäyhteyttä
+            _LOGGER.warning("Klevra-etäyhteys: vanhan http-lohkon poisto ohitettiin: %s", e)
+        return uusi_malli == "odottaa"
+
     try:
         muutettu, varmuus = await hass.async_add_executor_job(_kirjoita_asetus, polku)
     except asetus.Ristiriita as e:
@@ -106,6 +136,11 @@ async def varmista_http(hass) -> bool:
 
 
 async def http_kunnossa(hass) -> bool:
+    from . import http_tallennus
+
+    uusi = await http_tallennus.kunnossa(hass)
+    if uusi is not None:
+        return uusi
     polku = Path(hass.config.path("configuration.yaml"))
 
     def _lue():

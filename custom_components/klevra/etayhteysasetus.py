@@ -51,6 +51,21 @@ def _uusi_lohko() -> list[str]:
             "  ip_ban_enabled: true", "  login_attempts_threshold: 5"]
 
 
+def poista_oma(teksti: str) -> str | None:
+    """1.33.0: poistaa Klevran oman http-lohkon, jos se on täsmälleen sellaisena kuin Klevra sen kirjoitti.
+    Käyttäjän muokkaamaa tai täydennettyä lohkoa ei kosketa (None)."""
+    rivit = teksti.split("\n")
+    lohko = _uusi_lohko()
+    for i in range(len(rivit) - len(lohko) + 1):
+        if [r.rstrip() for r in rivit[i:i + len(lohko)]] == lohko:
+            seuraava = rivit[i + len(lohko)] if i + len(lohko) < len(rivit) else ""
+            if seuraava.startswith((" ", "\t")) and seuraava.strip():
+                return None  # lohkoon on lisätty rivejä: ei Klevran oma enää
+            alku = i - 1 if i > 0 and rivit[i - 1].strip() == "" else i
+            return "\n".join(rivit[:alku] + rivit[i + len(lohko):])
+    return None
+
+
 def suunnittele(teksti: str) -> str | None:
     """Palauttaa uuden configuration.yaml-tekstin tai None, jos asetus on jo kunnossa.
 

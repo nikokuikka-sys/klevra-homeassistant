@@ -253,3 +253,24 @@ def test_supervisorin_virhe_palautuu_syyna_ja_koodi_sailyy_ja_http_kaynnistys_si
     assert str(e.value) == "lisaosa_ei_kaynnisty" and "Supervisor build failed" in e.value.tiedot["viesti"]
     assert not any(x[0] == "aula" for x in Tila.loki)
     assert h.ajastetut == [8]
+
+
+def test_uusi_ha_malli_ei_kirjoita_yamlia_ja_poistaa_vanhan_lohkon(tmp_path, monkeypatch):
+    """1.33.0 [Rukotie, HA 2026.12.2]: uusi malli → asetus koekäyttöön tallennukseen, YAML-lohko pois, uudelleenkäynnistys."""
+    import klevra.http_tallennus as HT
+
+    async def varmista(hass):
+        return "odottaa"
+
+    async def kunnossa(hass):
+        return True
+    monkeypatch.setattr(HT, "varmista", varmista)
+    monkeypatch.setattr(HT, "kunnossa", kunnossa)
+    vanha = "default_config:\n\n" + "\n".join(E.asetus._uusi_lohko()) + "\n"
+    (tmp_path / "configuration.yaml").write_text(vanha)
+    h = _Hass(tmp_path)
+    tulos = _aja(E.kaynnista(h, dict(PYYNTO)))
+    assert tulos["http_muutettu"] is True and tulos["uudelleenkaynnistys"] is True and h.ajastetut == [8]
+    assert "http:" not in (tmp_path / "configuration.yaml").read_text()
+    assert ("check",) not in Tila.loki  # YAML-tarkistusta ei tarvita
+    assert len(list(tmp_path.glob("configuration.yaml.klevra-*.bak"))) == 1
