@@ -312,7 +312,7 @@ def toiminto(a, nimi=None):
     if palvelu and isinstance(palvelu, str) and "." in palvelu:
         d, p = palvelu.split(".", 1)
         if d == "light" and p == "turn_off" and ((a.get("target") or {}).get("entity_id") == "all"):
-            return "Sammuta kaikki valot"      # 1.46.0
+            return "Sammuta kaikki valot"      # 1.46.0 (vanha muoto)
         kohde = _kohteet(a, nimi)
         data = a.get("data") or {}
         if d == "notify" or d == "persistent_notification":
