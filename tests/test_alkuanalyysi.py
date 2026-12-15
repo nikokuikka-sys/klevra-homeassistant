@@ -57,3 +57,12 @@ def test_kelvottomat_naytteet_ohitetaan():
     rivit = _historia(suihkut=()) + [(NYT - 100, 150.0), (NYT - 50, None)]
     a = Oppiva().alusta_historiasta(rivit, NYT)
     assert a["max"] <= 100
+
+
+def test_tallennus_ei_odota_historiaa():
+    """1.40.1: historia luetaan taustalla (Niko: «tallentaa todella hitaasti»)."""
+    lahde = (pathlib.Path(__file__).resolve().parents[1] / "custom_components" / "klevra" / "puhallin.py").read_text()
+    aseta = lahde[lahde.index("    async def aseta("):lahde.index("    async def poista(")]
+    assert "self.hass.async_create_task(self._alusta_historiasta(pid, kos))" in aseta
+    assert "await self._alusta_historiasta" not in aseta
+    assert aseta.index("await self.tallenna()") < aseta.index("async_create_task(self._alusta_historiasta")
