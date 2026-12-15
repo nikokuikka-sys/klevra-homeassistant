@@ -117,7 +117,8 @@ class KlevraOptionsFlow(config_entries.OptionsFlow):
 
     async def async_step_init(self, user_input=None):
         """⚡ 1.16.0: valikko «Jaettavat laitteet» tai «Laitteiden tehot»."""
-        return self.async_show_menu(step_id="init", menu_options=["laitteet", "tehot"])
+        # 🔓 1.44.0: «Jaettavat laitteet» poistettu valikosta: kaikki laitteet jaetaan aina.
+        return self.async_show_menu(step_id="init", menu_options=["tehot"])
 
     def _tallenna(self, **muutos):
         """Säilytä toisen valikon asetukset: jaettavat laitteet ja tehot ovat samassa options-oliossa."""

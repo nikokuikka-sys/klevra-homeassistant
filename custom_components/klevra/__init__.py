@@ -84,7 +84,9 @@ async def async_setup_entry(hass, entry):
         hass,
         tunnus=entry.data["tunnus"],
         palvelin=entry.data.get("palvelin", OLETUS_PALVELIN).rstrip("/"),
-        entiteetit=entry.options.get("entiteetit") or [],
+        # 🔓 1.44.0 [Niko 15.12.2026: «Ota tuo ominaisuus pois joka rajoittaa!!!!»]: «Jaettavat laitteet» -rajaus ei
+        # enää rajaa mitään. Kaikki tuetut laitteet jaetaan Klevraan aina; vanha tallennettu valinta ohitetaan.
+        entiteetit=[],
     )
     hass.data.setdefault(DOMAIN, {})[entry.entry_id] = silta
     # ⚡ 1.22.0: laitteen teho sovelluksesta (`teho_aseta`) kirjoittaa samaan asetukseen kuin «Laitteiden tehot».
@@ -201,7 +203,7 @@ async def async_setup(hass, config):
         hass,
         tunnus=asetukset["tunnus"],
         palvelin=asetukset.get("palvelin", OLETUS_PALVELIN).rstrip("/"),
-        entiteetit=asetukset.get("entiteetit") or [],
+        entiteetit=[],   # 🔓 1.44.0: ei rajausta (kuten käyttöliittymäasennuksessa)
     )
 
     async def kaynnista(_event):
