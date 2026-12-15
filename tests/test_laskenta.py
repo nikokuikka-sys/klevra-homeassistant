@@ -39,3 +39,15 @@ def test_kertyma():
     assert L.kertyma_kwh(60, -5) == 0.0
     assert L.kertyma_kwh(60, 90000) == 0.0  # kellon hyppy ei kerrytä vuorokautta enempää
     assert L.kertyma_kwh(0, 3600) == 0.0
+
+
+def test_tv_tauolla_ja_muut_laitteet_paalla_1_37():
+    """1.37.0: televisio tauolla kuluttaa (ruutu päällä); valmiustila ei. Imuri ja varaaja omilla tiloillaan."""
+    assert L.arvioi_teho("paused", 90) == 90.0
+    assert L.arvioi_teho("buffering", 90) == 90.0
+    assert L.arvioi_teho("standby", 90) == 0.0
+    assert L.arvioi_teho("idle", 90) == 0.0
+    assert L.arvioi_teho("cleaning", 40) == 40.0
+    assert L.arvioi_teho("docked", 40) == 0.0
+    assert L.arvioi_teho("eco", 2000) == 2000.0
+    assert L.arvioi_teho("off", 2000) == 0.0

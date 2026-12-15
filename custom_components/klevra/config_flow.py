@@ -159,7 +159,7 @@ class KlevraOptionsFlow(config_entries.OptionsFlow):
             data_schema=vol.Schema(
                 {
                     vol.Required("laite"): selector.EntitySelector(
-                        selector.EntitySelectorConfig(domain=["light", "switch", "fan", "input_boolean", "media_player", "climate", "humidifier"])
+                        selector.EntitySelectorConfig(domain=["light", "switch", "fan", "input_boolean", "media_player", "climate", "humidifier", "remote", "vacuum", "water_heater"])
                     ),
                     vol.Required("teho_w", default=0): selector.NumberSelector(
                         selector.NumberSelectorConfig(min=0, max=20000, step=0.5, unit_of_measurement="W", mode="box")
