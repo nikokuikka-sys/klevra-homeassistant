@@ -105,7 +105,12 @@ class OppivatPuhaltimet:
                 k = _luku(st)
                 if k is not None:
                     naytteet.append((st.last_changed.timestamp(), k))
-            self.oppivat[pid].alusta_historiasta(naytteet, time.time())
+            o = self.oppivat.get(pid)
+            if o is None or o.lokerot:      # poistettu tai ehti jo oppia omista lukemista
+                return
+            if o.alusta_historiasta(naytteet, time.time()) is not None:
+                await self.tallenna()
+                self._arvioi(pid)
         except Exception:  # noqa: BLE001 — historia on lisä, ei ehto
             return
 
@@ -147,13 +152,14 @@ class OppivatPuhaltimet:
         sama_anturi = pid in self.data and (self.data[pid].get("kosteus") or "") == kos
         self.data[pid] = {"nimi": nimi, "puhallin": puh, "kosteus": kos or None, "lampo": lam or None, "asetukset": aset}
         self.oppivat[pid] = Oppiva(aset, vanha.talteen() if (vanha and sama_anturi) else None)
-        # 🧠 1.40.0: uusi anturi → perustaso ja piikit heti Home Assistantin historiasta, ei kolmen tunnin odotusta.
-        if kos and not self.oppivat[pid].lokerot:
-            await self._alusta_historiasta(pid, kos)
         self.omat.setdefault(pid, False)
         self._kuuntele()
         await self.tallenna()
         self._arvioi(pid)
+        # 🧠 1.40.0: uusi anturi → perustaso ja piikit Home Assistantin historiasta. ⏱ 1.40.1 (Niko 15.12.2026
+        # «tallentaa todella hitaasti»): historian luku taustalla, jotta tallennus kuittautuu heti eikä odota recorderia.
+        if kos and not self.oppivat[pid].lokerot:
+            self.hass.async_create_task(self._alusta_historiasta(pid, kos))
         return self.kuvaus(pid)
 
     async def poista(self, pid):
