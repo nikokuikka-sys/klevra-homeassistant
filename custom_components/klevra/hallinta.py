@@ -1836,9 +1836,14 @@ class Hallinta:
             return {"delay": {"hours": s // 3600, "minutes": (s % 3600) // 60,
                               "seconds": s % 60}}
         if str(t.get("laji") or "") == "kaikki_valot_pois":
-            # 💡 1.46.0 [Niko 15.12.2026: «kaikki valot pitää pystyä sammuttamaan ja aika määrittelemään»]: HA:n oma
-            # «all»-kohde sammuttaa myös myöhemmin lisätyt valot ilman, että automaatiota tarvitsee muokata.
-            return {"service": "light.turn_off", "target": {"entity_id": "all"}, "data": {}}
+            # 💡 1.46.1 [Niko 15.12.2026: «erottele tekniikan valoista ettei mikään laite sammu»]: EI HA:n «all»-kohdetta,
+            # koska se sammuttaisi myös laitteiden merkki- ja tilavalot (Shellyn LED-rengas, radioiden valot). Kohteena
+            # ovat kirjoitushetken oikeat valot: light-entiteetit ilman entity_categorya (config/diagnostic = tekniikkaa),
+            # piilottamattomat ja käytössä olevat. Uusi valo tulee mukaan, kun ajastus tallennetaan uudelleen.
+            valot = self._oikeat_valot()
+            if not valot:
+                raise Hylatty("ei_valoja")
+            return {"service": "light.turn_off", "target": {"entity_id": valot}, "data": {}}
         entiteetti = str(t.get("entity_id") or "")
         palvelu = str(t.get("palvelu") or "")
         # 🔴 SAMA PORTTI KUIN SUORALLA KOMENNOLLA. Automaatio on komento joka
@@ -1853,6 +1858,23 @@ class Hallinta:
             "data": {k: v for k, v in (t.get("data") or {}).items()
                      if k not in KIELLETYT_KENTAT},
         }
+
+    def _oikeat_valot(self):
+        """Kodin oikeat valot: light.*, ei entity_categorya, ei piilotettu eikä pois käytöstä."""
+        try:
+            from homeassistant.helpers import entity_registry
+            er = entity_registry.async_get(self.hass)
+        except Exception:  # noqa: BLE001 — testit ja vanha HA: pelkät tilat
+            er = None
+        ulos = []
+        for t in self.hass.states.async_all("light"):
+            r = er.async_get(t.entity_id) if er is not None else None
+            if r is not None and (r.entity_category or r.hidden_by or r.disabled_by):
+                continue
+            if t.attributes.get("entity_id"):      # HA:n valoryhmä: sen jäsenet ovat jo listalla
+                continue
+            ulos.append(t.entity_id)
+        return sorted(ulos)
 
     def _automaatiotiedosto(self):
         return self.hass.config.path("automations.yaml")
