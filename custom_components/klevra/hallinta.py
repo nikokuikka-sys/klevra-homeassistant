@@ -2609,6 +2609,26 @@ class Hallinta:
             await m.async_start_addon()
         return {"slug": slug, "oli": tila, "kaynnissa": True}
 
+    # ── 🌐 Etäyhteys (1.28.0, Niko 15.12.2026) ─────────────────────────────
+    # Logiikka etayhteys.py:ssä; tässä vain syykoodin muunto. Token ei koskaan paluuarvoon.
+
+    async def _etayhteys(self, nimi, tiedot):
+        from . import etayhteys
+
+        try:
+            return await getattr(etayhteys, nimi)(self.hass, tiedot)
+        except etayhteys.EtayhteysVirhe as e:
+            raise Hylatty(str(e)) from e
+
+    async def _etayhteys_kaynnista(self, tiedot):
+        return await self._etayhteys("kaynnista", tiedot)
+
+    async def _etayhteys_pura(self, tiedot):
+        return await self._etayhteys("pura", tiedot)
+
+    async def _etayhteys_tila(self, tiedot):
+        return await self._etayhteys("tila", tiedot)
+
     async def _varmuuskopio(self, _tiedot):
         if self.hass.services.has_service("backup", "create_automatic"):
             await self.hass.services.async_call("backup", "create_automatic", {}, blocking=False)

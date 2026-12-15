@@ -1,0 +1,19 @@
+# 🌐 Klevra Home -etäyhteys [Niko 15.12.2026]: Cloudflaren virallinen cloudflared, vain «tunnel run».
+# Klevra-silta asentaa, asettaa tokenin ja käynnistää tämän. Käsin ei tarvitse tehdä mitään.
+name: Klevra Home etäyhteys
+version: "1.0.0"
+slug: klevra_etayhteys
+description: Etäyhteys Home Assistantiin Cloudflaren tunnelilla (Klevra Home). Ei avattuja portteja.
+url: https://github.com/nikokuikka-sys/klevra-homeassistant
+arch:
+  - aarch64
+  - amd64
+init: false
+startup: services
+boot: auto
+hassio_api: false
+homeassistant_api: false
+options:
+  tunnel_token: ""
+schema:
+  tunnel_token: password

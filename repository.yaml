@@ -1,0 +1,5 @@
+# Klevra Home -lisäosavarasto Home Assistantin Supervisorille.
+# Sama repo on myös HACS-integraatio (custom_components/klevra); Supervisor lukee vain tämän tiedoston ja lisäosakansiot.
+name: Klevra Home
+url: https://github.com/nikokuikka-sys/klevra-homeassistant
+maintainer: Owella

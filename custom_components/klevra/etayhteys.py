@@ -1,0 +1,239 @@
+"""🌐 ETÄYHTEYS HOME ASSISTANTIIN (1.28.0, hallinta 18) [Niko 15.12.2026].
+
+Kulku (sopimus K-20261215-klevra-home-etayhteys, owella-io docs/kanava/):
+1. Klevran palvelin pyytää Aulalta tunnelin ja välittää sillalle kertakäyttöisen `nouto_koodi`n ja osoitteen.
+2. Silta tarkistaa ja tarvittaessa täydentää HA:n `http:`-asetuksen (etayhteysasetus.py): varmuuskopio →
+   muutos → `async_check_ha_config_file` → virheessä varmuuskopio takaisin.
+3. Silta noutaa tunnelin tokenin suoraan Aulalta koodilla (token ei kulje Klevran palvelimen kautta).
+4. Silta lisää Owellan lisäosavaraston, asentaa `klevra_etayhteys`-lisäosan, asettaa tokenin ja käynnistää sen.
+5. Jos http-asetusta muutettiin, Home Assistant käynnistetään kerran uudelleen vasta, kun kuittaus on lähtenyt.
+
+🔴 Token ei koskaan lokiin eikä paluuarvoon. Purku pysäyttää lisäosan ja tyhjentää tokenin; tunnelin poistaa Aula.
+"""
+from __future__ import annotations
+
+import logging
+import re
+import shutil
+from datetime import datetime, timezone
+from pathlib import Path
+
+from . import etayhteysasetus as asetus
+
+_LOGGER = logging.getLogger(__name__)
+
+# 🔴 Aulan osoite on kiinteä sillassa: palvelin ei voi ohjata koodia eikä tokenia muualle.
+AULA_PALVELIN = "https://owella-hub-api-ps4a.onrender.com"
+SOVELLUKSET = ("klevra", "klevra-home")
+VARASTO = "https://github.com/nikokuikka-sys/klevra-homeassistant"
+LISAOSA = "klevra_etayhteys"
+OSOITE = re.compile(r"^https://[a-z0-9]{4,32}-koti\.owella\.io$")
+KOODI = re.compile(r"^[A-Za-z0-9_-]{20,128}$")
+TOKEN = re.compile(r"^[A-Za-z0-9_=+/.-]{40,4096}$")
+UUDELLEENKAYNNISTYS_VIIVE_S = 8
+
+
+class EtayhteysVirhe(Exception):
+    """Syykoodi hallinnalle (sama tapa kuin Hylatty)."""
+
+
+def tarkista_pyynto(tiedot: dict) -> tuple[str, str, str]:
+    koodi = str(tiedot.get("nouto_koodi") or "")
+    osoite = str(tiedot.get("osoite") or "")
+    sovellus = str(tiedot.get("sovellus") or "klevra-home")
+    if not KOODI.match(koodi):
+        raise EtayhteysVirhe("koodi_vanhentunut")
+    if not OSOITE.match(osoite):
+        raise EtayhteysVirhe("osoite_ei_kelpaa")
+    if sovellus not in SOVELLUKSET:
+        raise EtayhteysVirhe("sovellus_ei_kelpaa")
+    return koodi, osoite, sovellus
+
+
+def nouto_url(sovellus: str) -> str:
+    return f"{AULA_PALVELIN}/alusta/v1/{sovellus}/etayhteys/nouto"
+
+
+# ── http-asetus ─────────────────────────────────────────────────────────────
+
+def _kirjoita_asetus(polku: Path) -> tuple[bool, Path | None]:
+    """Levytyö (executorissa). Palauttaa (muutettiin, varmuuskopio)."""
+    teksti = polku.read_text(encoding="utf-8") if polku.exists() else ""
+    uusi = asetus.suunnittele(teksti)  # nostaa Ristiriita
+    if uusi is None:
+        return False, None
+    leima = datetime.now(timezone.utc).strftime("%Y%m%d%H%M%S")
+    varmuus = polku.with_name(f"{polku.name}.klevra-{leima}.bak")
+    if polku.exists():
+        shutil.copy2(polku, varmuus)
+    polku.write_text(uusi, encoding="utf-8")
+    return True, varmuus
+
+
+def _palauta(polku: Path, varmuus: Path | None) -> None:
+    if varmuus and varmuus.exists():
+        shutil.copy2(varmuus, polku)
+
+
+async def varmista_http(hass) -> bool:
+    """Täydentää http-asetuksen. Palauttaa True, jos tiedostoa muutettiin (uudelleenkäynnistys tarvitaan)."""
+    from homeassistant.config import async_check_ha_config_file
+
+    polku = Path(hass.config.path("configuration.yaml"))
+    try:
+        muutettu, varmuus = await hass.async_add_executor_job(_kirjoita_asetus, polku)
+    except asetus.Ristiriita as e:
+        raise EtayhteysVirhe("ha_asetus_puuttuu") from e
+    if not muutettu:
+        return False
+    virhe = await async_check_ha_config_file(hass)
+    # HA:n tarkistus ei aina validoi http:-lohkon arvoja (mitattu HA 2026.2), joten luetaan tiedosto myös itse.
+    if not virhe and not await http_kunnossa(hass):
+        virhe = "http-asetus ei lukeutunut takaisin"
+    if virhe:
+        await hass.async_add_executor_job(_palauta, polku, varmuus)
+        _LOGGER.warning("Klevra-etäyhteys: http-asetus palautettiin, tarkistus epäonnistui: %s", str(virhe)[:300])
+        raise EtayhteysVirhe("ha_asetus_puuttuu")
+    return True
+
+
+async def http_kunnossa(hass) -> bool:
+    polku = Path(hass.config.path("configuration.yaml"))
+
+    def _lue():
+        return polku.read_text(encoding="utf-8") if polku.exists() else ""
+
+    return asetus.kunnossa(await hass.async_add_executor_job(_lue))
+
+
+# ── Aula ────────────────────────────────────────────────────────────────────
+
+async def nouda_token(hass, koodi: str, sovellus: str) -> str:
+    import aiohttp
+    from homeassistant.helpers.aiohttp_client import async_get_clientsession
+
+    istunto = async_get_clientsession(hass)
+    try:
+        async with istunto.post(nouto_url(sovellus), json={"nouto_koodi": koodi},
+                                timeout=aiohttp.ClientTimeout(total=20)) as v:
+            if v.status in (400, 404, 410):
+                raise EtayhteysVirhe("koodi_vanhentunut")
+            if v.status != 200:
+                raise EtayhteysVirhe("cloudflare_virhe")
+            data = await v.json(content_type=None)
+    except aiohttp.ClientError as e:
+        raise EtayhteysVirhe("cloudflare_virhe") from e
+    token = str((data or {}).get("tunnel_token") or "")
+    if not TOKEN.match(token):
+        raise EtayhteysVirhe("cloudflare_virhe")
+    return token
+
+
+# ── Supervisor ──────────────────────────────────────────────────────────────
+
+def _supervisor(hass):
+    if "hassio" not in set(getattr(hass.config, "components", set()) or set()):
+        raise EtayhteysVirhe("ei_supervisoria")
+    from homeassistant.components.hassio.handler import get_supervisor_client
+
+    return get_supervisor_client(hass)
+
+
+async def lisaosan_slug(hass, lisaa_varasto: bool) -> str | None:
+    """Etsii lisäosan Supervisorin kaupasta; lisää varaston tarvittaessa."""
+    asiakas = _supervisor(hass)
+
+    async def _etsi():
+        for a in await asiakas.store.addons_list():
+            if str(a.slug).endswith("_" + LISAOSA) or a.slug == LISAOSA:
+                return a.slug
+        return None
+
+    slug = await _etsi()
+    if slug or not lisaa_varasto:
+        return slug
+    from aiohasupervisor.models import StoreAddRepository
+
+    varastot = [str(getattr(r, "source", "")).rstrip("/") for r in await asiakas.store.repositories_list()]
+    if VARASTO not in varastot:
+        await asiakas.store.add_repository(StoreAddRepository(repository=VARASTO))
+    else:
+        await asiakas.store.reload()
+    return await _etsi()
+
+
+def _hallinta(hass, slug):
+    from homeassistant.components.hassio import AddonManager
+
+    return AddonManager(hass, _LOGGER, "Klevra Home etäyhteys", slug)
+
+
+def _tila(info) -> str:
+    s = getattr(info, "state", None)
+    return str(getattr(s, "value", s) or "tuntematon")
+
+
+async def kaynnista(hass, tiedot: dict) -> dict:
+    koodi, osoite, sovellus = tarkista_pyynto(tiedot)
+    _supervisor(hass)
+    http_muutettu = await varmista_http(hass)
+    slug = await lisaosan_slug(hass, lisaa_varasto=True)
+    if not slug:
+        raise EtayhteysVirhe("lisaosa_ei_kaynnisty")
+    # Koodi käytetään vasta, kun asetus ja lisäosa ovat valmiina: virhe aiemmin ei polta koodia.
+    token = await nouda_token(hass, koodi, sovellus)
+    m = _hallinta(hass, slug)
+    info = await m.async_get_addon_info()
+    if _tila(info) == "not_installed":
+        await m.async_install_addon()
+    await m.async_set_addon_options({"tunnel_token": token})
+    del token
+    if _tila(await m.async_get_addon_info()) == "running":
+        await m.async_restart_addon()
+    else:
+        await m.async_start_addon()
+    import asyncio
+
+    for _ in range(30):
+        if _tila(await m.async_get_addon_info()) == "running":
+            break
+        await asyncio.sleep(2)
+    else:
+        raise EtayhteysVirhe("lisaosa_ei_kaynnisty")
+    if http_muutettu:
+        ajastaa_uudelleenkaynnistys(hass)
+    return {"osoite": osoite, "lisaosa": slug, "http_muutettu": http_muutettu,
+            "uudelleenkaynnistys": http_muutettu}
+
+
+def ajastaa_uudelleenkaynnistys(hass) -> None:
+    """Yksi uudelleenkäynnistys vasta, kun hallinnan kuittaus on ehtinyt lähteä."""
+    def _kaynnista():
+        hass.async_create_task(hass.services.async_call("homeassistant", "restart", {}, blocking=False))
+
+    hass.loop.call_later(UUDELLEENKAYNNISTYS_VIIVE_S, _kaynnista)
+
+
+async def pura(hass, _tiedot: dict) -> dict:
+    slug = await lisaosan_slug(hass, lisaa_varasto=False)
+    if not slug:
+        return {"purettu": True, "lisaosa": None}
+    m = _hallinta(hass, slug)
+    tila = _tila(await m.async_get_addon_info())
+    if tila != "not_installed":
+        if tila == "running":
+            await m.async_stop_addon()
+        await m.async_set_addon_options({"tunnel_token": ""})
+    return {"purettu": True, "lisaosa": slug}
+
+
+async def tila(hass, _tiedot: dict) -> dict:
+    ulos = {"http_kunnossa": await http_kunnossa(hass), "lisaosa": None, "lisaosa_tila": "ei_asennettu"}
+    try:
+        slug = await lisaosan_slug(hass, lisaa_varasto=False)
+    except EtayhteysVirhe:
+        return {**ulos, "supervisor": False}
+    if slug:
+        info = await _hallinta(hass, slug).async_get_addon_info()
+        ulos.update(lisaosa=slug, lisaosa_tila=_tila(info), lisaosa_versio=getattr(info, "version", None))
+    return {**ulos, "supervisor": True}
