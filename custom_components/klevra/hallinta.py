@@ -36,6 +36,7 @@ from .const import (
     EHTO_LAJIT,
     ENNUSTE_TUNNIT_MAX,
     HACS_KATALOGI,
+    HACS_OMA,
     HALLINTA_KATALOGI,
     LAUKAISIN_KATTO,
     LAUKAISIN_LAJIT,
@@ -2495,7 +2496,7 @@ class Hallinta:
     async def _hacs_tila(self, _tiedot):
         hacs = (getattr(self.hass, "data", None) or {}).get("hacs")
         repot = []
-        for nimi, domain in HACS_KATALOGI.items():
+        for nimi, domain in [*HACS_KATALOGI.items(), HACS_OMA]:
             r = self._hacs_repo(hacs, nimi) if hacs is not None else None
             d = getattr(r, "data", None)
             repot.append({
@@ -2512,7 +2513,8 @@ class Hallinta:
 
     async def _hacs_lataa(self, tiedot):
         nimi = str(tiedot.get("repo") or "")
-        if nimi not in HACS_KATALOGI:
+        oma = nimi == HACS_OMA[0]
+        if nimi not in HACS_KATALOGI and not oma:
             raise Hylatty("repo_ei_luettelossa")
         hacs = self._hacs()
         r = self._hacs_repo(hacs, nimi)
@@ -2521,6 +2523,13 @@ class Hallinta:
             r = self._hacs_repo(hacs, nimi)
         if r is None:
             raise Hylatty("hacs_ei_loytanyt")
+        # 🔄 1.30.1: HACSin välimuisti voi olla tuntien vanha. Haetaan julkaisut ensin, jotta latautuu uusin.
+        paivita = getattr(r, "update_repository", None)
+        if paivita is not None:
+            try:
+                await paivita(ignore_issues=True, force=True)
+            except Exception:  # noqa: BLE001  lataus yrittää silti; HACS hakee itse tarvittaessa
+                pass
         lataa = getattr(r, "async_download_repository", None) or getattr(r, "async_install", None)
         if lataa is None:
             raise Hylatty("hacs_versio_ei_tuettu")
@@ -2529,7 +2538,9 @@ class Hallinta:
             await hacs.data.async_write()
         except Exception:  # noqa: BLE001  HACSin oma tallennus; lataus on jo levyllä
             pass
-        return {"ladattu": nimi, "domain": HACS_KATALOGI[nimi], "vaatii_uudelleenkaynnistyksen": True}
+        d = getattr(r, "data", None)
+        return {"ladattu": nimi, "domain": HACS_OMA[1] if oma else HACS_KATALOGI[nimi], "vaatii_uudelleenkaynnistyksen": True,
+                "versio": getattr(d, "installed_version", None), "uusin": getattr(d, "last_version", None)}
 
     async def _kaynnista_uudelleen(self, _tiedot):
         """🔴 VIIVEELLÄ. Tulos lähtee Klevraan ennen kuin Home Assistant sammuu;

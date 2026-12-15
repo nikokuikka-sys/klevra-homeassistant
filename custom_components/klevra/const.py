@@ -148,7 +148,7 @@ KIELLETYT_KENTAT = {"entity_id", "device_id", "area_id", "label_id"}
 # 🔴 NIMETYT TOIMINNOT, EI VAPAATA KUTSUA. Jokainen alla oleva on yksi
 # Python-funktio `hallinta.py`:ssa. Palvelin ei voi pyytää mitään muuta.
 HALLINTA_VERSIO = 19
-LISAOSA_VERSIO = "1.30.0"
+LISAOSA_VERSIO = "1.30.1"
 HALLINTA_TOIMINNOT = (
     "tila",            # HA-versio, integraatiot, Zigbee/Matter valmiina?
     "loydetyt",        # HA:n itse löytämät laitteet (zeroconf, dhcp, ssdp…)
@@ -303,6 +303,11 @@ HALLINTA_KATALOGI = (
 # 🔴 HACS: VAIN NÄMÄ REPOT. HACS-integraatiot ovat yhteisön koodia, jota Home
 # Assistant -projekti ei tarkista. Siksi luettelo on lyhyt ja jokainen rivi on
 # valittu käsin: repo → integraation domain. [Niko 17.11.2026: Hisense-koneet]
+# 🔄 1.30.1: Klevran oma lisäosa etäpäivitykseen (Niko 15.12.2026: Rukotien etäpäivitys jäi «Repo ei ole Klevran
+# tarkistetussa luettelossa» -virheeseen). Ei HACS_KATALOGIssa, jottei se näy «Lisää integraatio» -listassa:
+# vain `hacs_lataa` ja `hacs_tila` hyväksyvät sen.
+HACS_OMA = ("nikokuikka-sys/klevra-homeassistant", "klevra")
+
 HACS_KATALOGI = {
     "oyvindwe/connectlife-ha": "connectlife",
     "Connectlife-LLC/HomeAssistantPlugin": "hisense_ac_plugin",
