@@ -149,3 +149,23 @@ def test_jasenia_enintaan_20():
         k.jasen(f"p{i}", "x", "kotona", T)
     with pytest.raises(K.KotiPoissaVirhe, match="liikaa_jasenia"):
         k.jasen("p20", "x", "kotona", T)
+
+
+def test_paluu_kotiin_ei_pura_halytinta():
+    """🔴 Tietoturva (pääkoodarin kysymys 15.12.): puhelimen sijainti ei ole avain. Paluu kotiin (läsnäolo tai käsin
+    Kotona) ei koskaan tuota hälyttimen toimintoa; ainoa hälytintoimi on viritys Poissa-tilaan."""
+    k = valmis(halytin_poissa=True, lahtoviive_min=0)
+    k.jasen("a", "Niko", "kotona", T)
+    lahto, _ = k.jasen("a", "Niko", "poissa", T + 5)
+    assert ("halytin_poissa", None) in lahto + k.aika(T + 10)
+    paluu, _ = k.jasen("a", "Niko", "kotona", T + 3600)
+    kasin = k.kasin("kotona", None, T + 3700)
+    kaikki = paluu + kasin + k.aika(T + 3800)
+    assert k.tila == "kotona" and not any(t[0].startswith("halytin") for t in kaikki)
+
+
+def test_ha_kerros_ei_pura_halytinta():
+    """Lähdetarkistus: kotipoissa.py ei kutsu hälyttimen purkua missään."""
+    from pathlib import Path
+    lahde = (Path(__file__).parent.parent / "custom_components/klevra/kotipoissa.py").read_text()
+    assert ".pura(" not in lahde and "disarm" not in lahde and "alarm_disarm" not in lahde
