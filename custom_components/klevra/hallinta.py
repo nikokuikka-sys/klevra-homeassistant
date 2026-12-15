@@ -882,6 +882,76 @@ class Hallinta:
         return {"laitteet": laitteet, "huoneet": sorted(alueet.values()),
                 "katkaistu": len(dr.devices) > len(laitteet) and len(laitteet) >= HALLINTA_LAITE_KATTO}
 
+    # ── 🔗 1.39.0: «Jaettavat laitteet» sovelluksesta ───────────────────────────
+    # [Niko 15.12.2026: «miksi kaikki ei ole valittavissa … joulukuusi joka on pistorasia plugi ei näy»] Kun lisäosan
+    # asetuksissa on valittu jaettavat laitteet, uusi laite ei näy Klevrassa ennen kuin se lisätään listaan
+    # Home Assistantissa. Nyt lista näkyy ja sitä voi täydentää sovelluksesta. Tyhjä lista = kaikki jaetaan (ennallaan).
+    JAA_OHJATTAVAT = ("switch", "light", "fan", "climate", "water_heater", "cover", "lock", "media_player", "remote",
+                      "humidifier", "vacuum", "input_boolean", "alarm_control_panel", "valve")
+    JAA_ANTURILUOKAT = ("temperature", "humidity", "power", "energy", "motion", "occupancy", "presence", "door", "window",
+                        "opening", "moisture", "smoke", "illuminance", "battery")
+    JAA_KATTO = 300
+
+    def _jaettava_ehdokas(self, tila):
+        domain = tila.entity_id.split(".", 1)[0]
+        if tila.entity_id.startswith(("sensor.klevra_", "switch.klevra_")) or tila.attributes.get("arvio"):
+            return False      # Klevran omat jaetaan lähdelaitteen mukana (1.37.1)
+        if domain in self.JAA_OHJATTAVAT:
+            return True
+        return domain in ("sensor", "binary_sensor") and tila.attributes.get("device_class") in self.JAA_ANTURILUOKAT
+
+    async def _jaetut(self, _tiedot):
+        e = self._entry_olio()
+        suodatin = list(e.options.get("entiteetit") or [])
+        if not suodatin:
+            return {"rajattu": False, "jaetut": 0, "ehdokkaat": []}
+        from homeassistant.helpers import area_registry, device_registry, entity_registry
+        er = entity_registry.async_get(self.hass)
+        dr = device_registry.async_get(self.hass)
+        ar = area_registry.async_get(self.hass)
+        alueet = {a.id: a.name for a in ar.async_list_areas()}
+        jaetut = set(suodatin)
+        ehdokkaat = []
+        for t in self.hass.states.async_all():
+            if t.entity_id in jaetut or not self._jaettava_ehdokas(t):
+                continue
+            ent = er.async_get(t.entity_id)
+            alue = ent.area_id if ent else None
+            if alue is None and ent and ent.device_id:
+                d = dr.async_get(ent.device_id)
+                alue = d.area_id if d else None
+            ehdokkaat.append({"id": t.entity_id, "nimi": str(t.attributes.get("friendly_name") or t.entity_id)[:80],
+                              "domain": t.entity_id.split(".", 1)[0], "huone": alueet.get(alue),
+                              "luokka": t.attributes.get("device_class")})
+        ehdokkaat.sort(key=lambda x: (x["domain"] not in self.JAA_OHJATTAVAT, x["huone"] or "~", x["nimi"].lower()))
+        return {"rajattu": True, "jaetut": len(jaetut), "ehdokkaat": ehdokkaat[:self.JAA_KATTO],
+                "katkaistu": len(ehdokkaat) > self.JAA_KATTO}
+
+    async def _jaa(self, tiedot):
+        e = self._entry_olio()
+        lisaa = [str(x) for x in (tiedot.get("entiteetit") or []) if isinstance(x, str)][:50]
+        poista = [str(x) for x in (tiedot.get("poista") or []) if isinstance(x, str)][:50]
+        if not lisaa and not poista:
+            raise Hylatty("jaettavia_ei_valittu")
+        for eid in lisaa:
+            t = self.hass.states.get(eid)
+            if t is None:
+                raise Hylatty("laitetta_ei_loydy")
+            if not self._jaettava_ehdokas(t):
+                raise Hylatty("laite_ei_jaettavissa")
+        nykyiset = list(e.options.get("entiteetit") or [])
+        if not nykyiset:
+            return {"rajattu": False, "lisatty": 0}          # kaikki on jo jaettu
+        uusi_lista = [x for x in nykyiset if x not in poista] + [x for x in lisaa if x not in nykyiset]
+        if not uusi_lista:
+            raise Hylatty("viimeista_ei_voi_poistaa")          # tyhjä lista tarkoittaisi «kaikki»
+        uusi = dict(e.options)
+        uusi["entiteetit"] = uusi_lista
+        # Tallennus hetken päästä: vastaus ehtii Klevraan ennen kuin silta latautuu uudelleen (kuten tehot).
+        self.hass.loop.call_later(TEHO_VIIVE_S, lambda: self.hass.config_entries.async_update_entry(e, options=uusi))
+        return {"rajattu": True, "lisatty": len([x for x in lisaa if x not in nykyiset]), "poistettu": len(poista),
+                "jaetut": len(uusi_lista), "voimassa_s": TEHO_VIIVE_S}
+
     async def _nimea_laite(self, tiedot):
         from homeassistant.helpers import area_registry, device_registry
 
