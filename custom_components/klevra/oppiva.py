@@ -319,6 +319,7 @@ class Oppiva:
                 self.tila, self.syy, self.sauna_alkoi = "sauna", "sauna_kaynnissa", nyt
                 self.alkoi = None
                 return "pois" if edellinen in ("kay", "kuivaus") else None
+            self.sauna_huippu_l = max(self.sauna_huippu_l or lampo, lampo)
             return None
         # 🔥 1.41.0 [Niko 15.12.2026 «äkillinen lämmönnousu tilassa»]: kylpyhuoneen anturi mittaa huoneen lämpöä, ei
         # löylyhuoneen. Äkillinen nousu (oletus 3 °C / 20 min) = sauna lämpenee → odotetaan; lämmön kääntyessä laskuun
