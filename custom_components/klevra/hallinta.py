@@ -930,6 +930,14 @@ class Hallinta:
 
     async def _jaa(self, tiedot):
         e = self._entry_olio()
+        # 1.40.0 (hallinta 26): «Jaa kaikki laitteet» [Niko 15.12.2026 hyväksyi] — rajaus pois, kaikki nykyiset ja tulevat näkyvät.
+        if tiedot.get("kaikki") is True:
+            if not (e.options.get("entiteetit") or []):
+                return {"jaettavat": {"rajattu": False, "lisatty": 0}}
+            uusi = dict(e.options)
+            uusi["entiteetit"] = []
+            self.hass.loop.call_later(TEHO_VIIVE_S, lambda: self.hass.config_entries.async_update_entry(e, options=uusi))
+            return {"jaettavat": {"rajattu": False, "kaikki": True, "voimassa_s": TEHO_VIIVE_S}}
         lisaa = [str(x) for x in (tiedot.get("entiteetit") or []) if isinstance(x, str)][:50]
         poista = [str(x) for x in (tiedot.get("poista") or []) if isinstance(x, str)][:50]
         if not lisaa and not poista:

@@ -56,3 +56,12 @@ def test_ilman_rajausta_kaikki_jo_jaettu():
     h, paiv = _h([], [Tila("switch.joulukuusi")])
     assert asyncio.run(h._jaetut({}))["jaettavat"]["rajattu"] is False
     assert asyncio.run(h._jaa({"entiteetit": ["switch.joulukuusi"]}))["jaettavat"]["lisatty"] == 0 and not paiv
+
+
+def test_jaa_kaikki_poistaa_rajauksen_ja_sailyttaa_muut():
+    h, paiv = _h(["light.a"], [Tila("light.a")])
+    r = asyncio.run(h._jaa({"kaikki": True}))["jaettavat"]
+    assert r["rajattu"] is False and r["kaikki"] is True
+    assert paiv[-1]["entiteetit"] == [] and paiv[-1]["tehot"] == {"light.a": 9}
+    h2, paiv2 = _h([], [])
+    assert asyncio.run(h2._jaa({"kaikki": True}))["jaettavat"]["rajattu"] is False and not paiv2
