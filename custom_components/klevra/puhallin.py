@@ -222,10 +222,17 @@ class OppivatPuhaltimet:
 
     @callback
     def _kasin(self, pid, vanha, uusi):
-        """Asukas sammutti Klevran käynnistämän puhaltimen → tauko, ei heti uudelleen."""
+        """Asukas sammutti Klevran käynnistämän puhaltimen → tauko, ei heti uudelleen.
+        1.43.0: asukas (tai toinen ohjaus) käynnisti puhaltimen → Klevra ottaa käynnin hoitoon ja sammuttaa kuivana."""
         if vanha is None or uusi is None or vanha.state == uusi.state:
             return
         o = self.oppivat[pid]
+        if uusi.state == "on" and not getattr(self, "_oma_ohjaus", False) and not self.omat.get(pid):
+            if o.kasin_kaynnissa(time.time()):
+                self.omat[pid] = True
+                self._kirjaa(pid, True, "kasin_paalle", "havaittu", "Puhallin käynnistettiin muualta; Klevra sammuttaa sen, kun tila on kuiva.")
+                self._paivita_anturit(pid)
+            return
         if uusi.state == "off" and self.omat.get(pid) and o.tila in ("kay", "kuivaus") and not getattr(self, "_oma_ohjaus", False):
             o._lopeta(time.time(), "kasin_pois")
             o.tila, o.tauko_asti = "tauko", time.time() + o.aset["tauko_min"] * 60
@@ -247,9 +254,19 @@ class OppivatPuhaltimet:
             if p is not None and p.state != "on":
                 self.omat[pid] = True
                 self.hass.async_create_task(self._ohjaa(pid, True))
+            elif p is not None and o.aset.get("kasin_sammutus"):
+                # 🔴 1.43.0 [Niko 15.12.2026 «se käy aika pitkään»]: puhallin oli jo päällä (edellinen ohjaus tai käsin),
+                # kun Klevran sääntö käynnisti käynnin. Ennen omistus jäi muualle, eikä Klevra koskaan sammuttanut sitä.
+                self.omat[pid] = True
         elif toimi == "pois" and self.omat.get(pid):
             self.omat[pid] = False
             self.hass.async_create_task(self._ohjaa(pid, False))
+        elif toimi is None and o.tila == "odottaa" and not self.omat.get(pid):
+            # 1.43.0: puhallin käy jo (esim. edellinen ohjaus jätti sen päälle) → hoitoon kuten käsin käynnistetty.
+            p = self.hass.states.get(r["puhallin"])
+            if p is not None and p.state == "on" and o.kasin_kaynnissa(time.time()):
+                self.omat[pid] = True
+                self._kirjaa(pid, True, "kasin_paalle", "havaittu", "Puhallin kävi jo; Klevra sammuttaa sen, kun tila on kuiva.")
         elif toimi is None and o.tila in ("kay", "kuivaus") and self.omat.get(pid):
             # 🔴 1.41.0 [Niko 15.12.2026 «ei tunnu menevän päälle kun kosteus nousee»]: jos päällekytkentä epäonnistui
             # (laite ei vastannut tai oli tavoittamattomissa), Klevra jäi tilaan «käy» eikä yrittänyt uudelleen.
