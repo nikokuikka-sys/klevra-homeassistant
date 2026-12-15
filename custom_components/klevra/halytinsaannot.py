@@ -27,6 +27,12 @@ YRITYKSET = 5
 LUKKO_S = 300
 KIERROKSET = 120_000
 KOODI = re.compile(r"^\d{4,8}$")
+# 🔐 1.30.0: Face ID -purku (sopimus owella-io docs/kanava/K-20261215-faceid-purku.md)
+AVAIMIA = 10
+HAASTE_S = 60
+HAASTEITA = 20
+LAITE_ID = re.compile(r"^[A-Za-z0-9-]{8,64}$")
+VIESTI_ETULIITE = "klevra-halytin-v1"
 
 
 class HalytinVirhe(ValueError):
@@ -61,11 +67,15 @@ class Halytin:
         self.loki = list(d.get("loki") or [])[-LOKI:]
         self.yrityksia = int(d.get("yrityksia") or 0)
         self.lukittu_asti = d.get("lukittu_asti")
+        # 🔐 Laitekohtaiset julkiset avaimet (Face ID). Haasteet vain muistissa: uudelleenkäynnistys mitätöi ne.
+        self.avaimet = {k: v for k, v in (d.get("avaimet") or {}).items() if isinstance(v, dict) and v.get("julkinen")}
+        self.haasteet = {}
 
     def talteen(self):
         return {"asetukset": self.asetukset, "anturit": self.anturit, "sireeni": self.sireeni, "kayttajat": self.kayttajat,
                 "tila": self.tila, "vaihe": self.vaihe, "vaihe_asti": self.vaihe_asti, "laukaisija": self.laukaisija,
-                "ohitetut": self.ohitetut, "loki": self.loki, "yrityksia": self.yrityksia, "lukittu_asti": self.lukittu_asti}
+                "ohitetut": self.ohitetut, "loki": self.loki, "yrityksia": self.yrityksia, "lukittu_asti": self.lukittu_asti,
+                "avaimet": self.avaimet}
 
     def _kirjaa(self, nyt, teko, kuka=None, tieto=None):
         self.loki.append({"aika": nyt, "teko": teko, **({"kuka": kuka} if kuka else {}), **({"tieto": tieto} if tieto else {})})
@@ -83,12 +93,115 @@ class Halytin:
                 if hmac.compare_digest(tiiviste(k, u["suola"]), u["tiiviste"]):
                     self.yrityksia, self.lukittu_asti = 0, None
                     return kid, u["nimi"]
+        self._vaara(nyt, "väärä koodi viidesti")
+        raise HalytinVirhe("koodi_vaara")
+
+    def _lukossa(self, nyt):
+        if self.lukittu_asti and nyt < self.lukittu_asti:
+            raise HalytinVirhe("halytin_lukittu", {"lukittu_asti": self.lukittu_asti})
+
+    def _vaara(self, nyt, syy):
+        """Yksi yhteinen laskuri koodeille ja allekirjoituksille (sopimus (d)): viides virhe lukitsee."""
         self.yrityksia += 1
         if self.yrityksia >= YRITYKSET:
             self.yrityksia, self.lukittu_asti = 0, nyt + LUKKO_S
-            self._kirjaa(nyt, "lukittu", tieto="väärä koodi viidesti")
+            self._kirjaa(nyt, "lukittu", tieto=syy)
             raise HalytinVirhe("halytin_lukittu", {"lukittu_asti": self.lukittu_asti})
-        raise HalytinVirhe("koodi_vaara")
+
+    # ── 🔐 Face ID -purku (1.30.0) ───────────────────────────────────────────
+
+    @staticmethod
+    def viesti(koti, toiminto, nonce, aika):
+        return f"{VIESTI_ETULIITE}|{koti}|{toiminto}|{nonce}|{int(aika)}".encode()
+
+    @staticmethod
+    def _julkinen(b64):
+        import base64
+
+        from cryptography.hazmat.primitives.asymmetric import ec
+        raaka = base64.b64decode(str(b64), validate=True)
+        if len(raaka) != 65 or raaka[0] != 4:
+            raise HalytinVirhe("avain_ei_kelpaa")
+        return ec.EllipticCurvePublicKey.from_encoded_point(ec.SECP256R1(), raaka)
+
+    def lisaa_avain(self, laite_id, nimi, julkinen, koodi, nyt):
+        """(a) Vain oikealla hälytinkoodilla, samassa pyynnössä. Saman laitteen lisäys korvaa."""
+        kuka = self.tunnista(koodi, nyt)[1]
+        lid, n = str(laite_id or ""), str(nimi or "").strip()[:40] or "iPhone"
+        if not LAITE_ID.match(lid):
+            raise HalytinVirhe("laite_ei_kelpaa")
+        try:
+            self._julkinen(julkinen)
+        except HalytinVirhe:
+            raise
+        except Exception:  # noqa: BLE001  kelvoton base64 tai piste
+            raise HalytinVirhe("avain_ei_kelpaa") from None
+        if lid not in self.avaimet and len(self.avaimet) >= AVAIMIA:
+            raise HalytinVirhe("liikaa_avaimia")
+        self.avaimet[lid] = {"nimi": n, "julkinen": str(julkinen), "lisatty": nyt, "kuka": kuka}
+        self._kirjaa(nyt, "avain_lisatty", kuka, n)
+        return lid
+
+    def poista_avain(self, laite_id, nyt, koodi=None):
+        kuka = self.tunnista(koodi, nyt)[1]
+        a = self.avaimet.pop(str(laite_id or ""), None)
+        if a is None:
+            raise HalytinVirhe("avainta_ei_loydy")
+        self._kirjaa(nyt, "avain_poistettu", kuka, a["nimi"])
+
+    def avainluettelo(self):
+        """Ei julkisia avaimia: vain laite, nimi ja aika."""
+        return [{"laite_id": k, "nimi": v["nimi"], "lisatty": v.get("lisatty")} for k, v in sorted(self.avaimet.items())]
+
+    def haaste(self, laite_id, nyt):
+        """(b) Kertakäyttöinen, laitekohtainen, 60 s."""
+        self._lukossa(nyt)
+        lid = str(laite_id or "")
+        if lid not in self.avaimet:
+            raise HalytinVirhe("avainta_ei_loydy")
+        self.haasteet = {n: h for n, h in self.haasteet.items() if h["asti"] > nyt}
+        if len(self.haasteet) >= HAASTEITA:
+            raise HalytinVirhe("liikaa_haasteita")
+        nonce = os.urandom(32).hex()
+        self.haasteet[nonce] = {"laite_id": lid, "asti": nyt + HAASTE_S}
+        return {"nonce": nonce, "voimassa": HAASTE_S}
+
+    def pura_faceid(self, laite_id, nonce, aika, allekirjoitus, koti, nyt):
+        """Tarkistus sopimuksen järjestyksessä. Jokainen hylkäys lasketaan samaan lukkoon (d)."""
+        import base64
+
+        from cryptography.exceptions import InvalidSignature
+        from cryptography.hazmat.primitives import hashes
+        from cryptography.hazmat.primitives.asymmetric import ec
+
+        self._lukossa(nyt)
+        lid = str(laite_id or "")
+        avain = self.avaimet.get(lid)
+        h = self.haasteet.pop(str(nonce or ""), None)       # (b) kertakäyttö: poistetaan aina
+        syy = None
+        if avain is None:
+            syy = "avainta_ei_loydy"
+        elif h is None or h["laite_id"] != lid or h["asti"] < nyt:
+            syy = "haaste_vanhentunut"
+        else:
+            try:
+                a = int(aika)
+            except (TypeError, ValueError):
+                a = None
+            if a is None or abs(a - nyt) > HAASTE_S:
+                syy = "haaste_vanhentunut"
+            else:
+                try:
+                    self._julkinen(avain["julkinen"]).verify(
+                        base64.b64decode(str(allekirjoitus or ""), validate=True),
+                        self.viesti(koti, "pura", nonce, a), ec.ECDSA(hashes.SHA256()))
+                except (InvalidSignature, ValueError, HalytinVirhe):
+                    syy = "allekirjoitus_vaara"
+        if syy:
+            self._vaara(nyt, "Face ID -purku hylätty viidesti")
+            raise HalytinVirhe(syy)
+        self.yrityksia, self.lukittu_asti = 0, None
+        return self._purku(nyt, "Face ID: " + avain["nimi"])
 
     def _vaadi_hallinta(self, koodi, nyt):
         """Käyttäjien ja asetusten muutos: ensimmäinen käyttäjä ilman koodia, sen jälkeen olemassa olevalla koodilla."""
@@ -179,7 +292,9 @@ class Halytin:
         return []
 
     def pura(self, koodi, nyt):
-        kuka = self.tunnista(koodi, nyt)[1]
+        return self._purku(nyt, self.tunnista(koodi, nyt)[1])
+
+    def _purku(self, nyt, kuka):
         oli_halytys = self.vaihe == "halytys"
         self.tila, self.vaihe, self.vaihe_asti, self.laukaisija, self.ohitetut = "kotona", None, None, None, []
         self._kirjaa(nyt, "purku", kuka)
@@ -239,4 +354,4 @@ class Halytin:
                 "ha_tila": self.ha_tila(), "ohitetut": self.ohitetut, "anturit": self.anturit, "sireeni": self.sireeni,
                 "asetukset": self.asetukset, "kayttajat": [{"id": k, "nimi": v["nimi"]} for k, v in sorted(self.kayttajat.items())],
                 "lukittu_asti": self.lukittu_asti if self.lukittu_asti and self.lukittu_asti > nyt else None,
-                "loki": self.loki[-30:]}
+                "loki": self.loki[-30:], "avaimet": self.avainluettelo()}

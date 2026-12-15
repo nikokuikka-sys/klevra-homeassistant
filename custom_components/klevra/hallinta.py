@@ -1032,6 +1032,37 @@ class Hallinta:
         return await self._halytin_tee(lambda h: h.aseta(koodi=koodi, anturit=tiedot.get("anturit"),
                                                          sireeni=tiedot.get("sireeni"), asetukset=tiedot.get("asetukset")))
 
+    # ── 🔐 Face ID -purku (1.30.0, Niko 15.12.2026; sopimus K-20261215-faceid-purku) ──
+    # Ainoa poikkeus «purku vaatii koodin» -sääntöön. Avain rekisteröidään koodilla; purku vaatii sillan antaman
+    # kertakäyttöisen haasteen allekirjoituksen. Kodin tunnus allekirjoitettavassa viestissä = config entry id.
+
+    def _koti_tunnus(self):
+        return str(getattr(self.entry, "entry_id", None) or "klevra")
+
+    async def _halytin_avain_lisaa(self, tiedot):
+        koodi = tiedot.get("koodi") if isinstance(tiedot.get("koodi"), str) else None
+        return await self._halytin_tee(lambda h: h.avain_lisaa(tiedot.get("laite_id"), tiedot.get("laite_nimi"),
+                                                               tiedot.get("julkinen"), koodi))
+
+    async def _halytin_avain_poista(self, tiedot):
+        koodi = tiedot.get("koodi") if isinstance(tiedot.get("koodi"), str) else None
+        return await self._halytin_tee(lambda h: h.avain_poista(tiedot.get("laite_id"), koodi))
+
+    async def _halytin_avaimet(self, _tiedot):
+        return {"avaimet": self._halytin_olio().h.avainluettelo()}
+
+    async def _halytin_haaste(self, tiedot):
+        from .halytinsaannot import HalytinVirhe
+
+        try:
+            return {**self._halytin_olio().haaste(tiedot.get("laite_id")), "koti": self._koti_tunnus()}
+        except HalytinVirhe as e:
+            raise Hylatty(str(e), e.tiedot) from None
+
+    async def _halytin_pura_faceid(self, tiedot):
+        return await self._halytin_tee(lambda h: h.pura_faceid(tiedot.get("laite_id"), tiedot.get("nonce"), tiedot.get("aika"),
+                                                               tiedot.get("allekirjoitus"), self._koti_tunnus()))
+
     # ── 🏠 Kotona/Poissa ja läsnäolo (1.25.0, Niko 15.12.2026) ───────────────
     #
     # 🔴 Puhelin lähettää vain laite_id:n, nimen ja tilan (kotona/poissa). Ei koordinaatteja eikä sijaintia.

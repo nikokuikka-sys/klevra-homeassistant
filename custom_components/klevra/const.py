@@ -147,8 +147,8 @@ KIELLETYT_KENTAT = {"entity_id", "device_id", "area_id", "label_id"}
 #
 # 🔴 NIMETYT TOIMINNOT, EI VAPAATA KUTSUA. Jokainen alla oleva on yksi
 # Python-funktio `hallinta.py`:ssa. Palvelin ei voi pyytää mitään muuta.
-HALLINTA_VERSIO = 18
-LISAOSA_VERSIO = "1.29.0"
+HALLINTA_VERSIO = 19
+LISAOSA_VERSIO = "1.30.0"
 HALLINTA_TOIMINNOT = (
     "tila",            # HA-versio, integraatiot, Zigbee/Matter valmiina?
     "loydetyt",        # HA:n itse löytämät laitteet (zeroconf, dhcp, ssdp…)
@@ -222,6 +222,12 @@ HALLINTA_TOIMINNOT = (
     "etayhteys_kaynnista",     # http-asetus (varmuuskopio + tarkistus), token Aulalta koodilla, lisäosa käyntiin
     "etayhteys_pura",          # lisäosa seis ja token pois (tunnelin poistaa Aula)
     "etayhteys_tila",          # http-asetus kunnossa?, lisäosan tila; ei tokenia
+    # ── 1.30.0 (HALLINTA_VERSIO 19): hälyttimen purku iPhonen Face ID:llä [Niko 15.12.2026] ──
+    "halytin_avain_lisaa",     # laitteen julkinen avain, vain oikealla hälytinkoodilla
+    "halytin_avain_poista",    # avaimen poisto koodilla
+    "halytin_avaimet",         # luettelo (laite, nimi, aika), ei avaimia
+    "halytin_haaste",          # kertakäyttöinen nonce 60 s
+    "halytin_pura_faceid",     # allekirjoitettu haaste → purku; virheet samaan 5 yrityksen lukkoon
 )
 
 # ══ 1.11.0 (HALLINTA_VERSIO 7): LAUKAISIMET, EHDOT JA SÄÄENNUSTE ══════════
