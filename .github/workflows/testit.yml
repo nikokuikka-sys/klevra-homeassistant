@@ -12,5 +12,5 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
-      - run: pip install pytest cryptography pyyaml   # test_faceid ja etäyhteysasetus: Home Assistantissa mukana, CI:ssä ei
+      - run: pip install pytest cryptography pyyaml pillow   # test_faceid ja etäyhteysasetus: Home Assistantissa mukana, CI:ssä ei
       - run: python -m pytest tests/ -q
