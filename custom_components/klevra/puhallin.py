@@ -16,15 +16,18 @@ import re
 import time
 
 from homeassistant.core import callback
-from homeassistant.helpers.event import async_track_state_change_event, async_track_time_interval
+from homeassistant.helpers.event import async_call_later, async_track_state_change_event, async_track_time_interval
 from homeassistant.helpers.storage import Store
 
 from .oppiva import AsetusVirhe, Oppiva, asetukset, profiili_nimesta, profiilit_sovellukselle
+from . import puhallinhistoria
 
 PUHALLIN_AVAIN = "klevra_puhaltimet"
 PUHALLIN_DOMAINIT = ("switch", "fan", "light", "input_boolean")
 PUHALLIN_KATTO = 10
 TALLENNUS_S = 300
+LOKI_MAX = 60
+TARKISTUS_S = 120   # 1.42.0: näin kauan käynnistyksestä tarkistetaan, että laite oikeasti käy
 
 
 class PuhallinVirhe(ValueError):
@@ -54,6 +57,7 @@ class OppivatPuhaltimet:
         self._tallennettu = 0.0
         self._yritetty = {}       # id → viimeisin päällekytkentäyritys (1.41.0)
         self.ohjausvirheet = {}   # id → {aika, viesti}
+        self.loki = {}            # id → ohjausloki [{aika, teko, syy, tulos, viesti}] (1.42.0)
 
     # ── Varasto ──────────────────────────────────────────────────────────────
 
@@ -69,6 +73,7 @@ class OppivatPuhaltimet:
             except AsetusVirhe:
                 self.oppivat[pid] = Oppiva(None, r.get("tila"))
             self.omat[pid] = bool(r.get("oma"))
+            self.loki[pid] = [x for x in (r.get("loki") or []) if isinstance(x, dict)][-LOKI_MAX:]
         self._kuuntele()
 
     async def tallenna(self, pakota=True):
@@ -77,7 +82,8 @@ class OppivatPuhaltimet:
             return
         self._tallennettu = nyt
         await self._varasto.async_save({"puhaltimet": {
-            pid: {**r, "tila": self.oppivat[pid].talteen(), "oma": self.omat.get(pid, False)} for pid, r in self.data.items()}})
+            pid: {**r, "tila": self.oppivat[pid].talteen(), "oma": self.omat.get(pid, False), "loki": self.loki.get(pid, [])}
+            for pid, r in self.data.items()}})
 
     # ── Hallinta ─────────────────────────────────────────────────────────────
 
@@ -92,7 +98,7 @@ class OppivatPuhaltimet:
         return {"id": pid, "nimi": r["nimi"], "puhallin": r["puhallin"], "kosteus_anturi": r["kosteus"],
                 "lampo_anturi": r.get("lampo"), "puhallin_paalla": (t.state == "on") if t is not None else None,
                 "puhallin_tila": t.state if t is not None else "puuttuu", "ohjausvirhe": self.ohjausvirheet.get(pid),
-                "klevra_kaynnisti": bool(self.omat.get(pid)),
+                "klevra_kaynnisti": bool(self.omat.get(pid)), "loki": list(reversed(self.loki.get(pid, [])[-30:])),
                 **k, "profiili_ehdotus": ehdotus if ehdotus != k.get("profiili") else None}
 
     async def _alusta_historiasta(self, pid, kos):
@@ -263,13 +269,114 @@ class OppivatPuhaltimet:
         self._oma_ohjaus = True
         if paalle:
             self._yritetty[pid] = time.time()
+        o = self.oppivat.get(pid)
+        syy = o.syy if o else None
         try:
             await self.hass.services.async_call(domain, "turn_on" if paalle else "turn_off", {"entity_id": r["puhallin"]}, blocking=True)
             self.ohjausvirheet.pop(pid, None)
+            self._kirjaa(pid, paalle, syy, "ok")
+            if paalle:
+                # 🔔 1.42.0 (kuten Varttivahdin hälytys «ei käy, vaikka käynnisti sen»): tarkistus kahden minuutin päästä.
+                async_call_later(self.hass, TARKISTUS_S, lambda _n, pid=pid: self._tarkista_kay(pid))
         except Exception as e:  # noqa: BLE001 — näytetään sovelluksessa, uusitaan _arvioi:ssa
-            self.ohjausvirheet[pid] = {"aika": int(time.time()), "viesti": str(e)[:160] or type(e).__name__}
+            viesti = str(e)[:160] or type(e).__name__
+            self.ohjausvirheet[pid] = {"aika": int(time.time()), "viesti": viesti}
+            self._kirjaa(pid, paalle, syy, "virhe", viesti)
         finally:
             self._oma_ohjaus = False
+
+    def _kirjaa(self, pid, paalle, syy, tulos, viesti=None):
+        rivi = {"aika": int(time.time()), "teko": "paalle" if paalle else "pois", "syy": syy, "tulos": tulos}
+        if viesti:
+            rivi["viesti"] = viesti
+        loki = self.loki.setdefault(pid, [])
+        # Toistuva sama virhe (uusinta minuutin välein) kirjataan kerran: viimeisin rivi päivittyy.
+        if loki and tulos != "ok" and loki[-1].get("tulos") == tulos and loki[-1].get("viesti") == viesti \
+                and loki[-1].get("teko") == rivi["teko"]:
+            loki[-1]["aika"], loki[-1]["toistoja"] = rivi["aika"], loki[-1].get("toistoja", 1) + 1
+        else:
+            loki.append(rivi)
+        self.loki[pid] = loki[-LOKI_MAX:]
+
+    @callback
+    def _tarkista_kay(self, pid):
+        o, r = self.oppivat.get(pid), self.data.get(pid)
+        if not o or not r or o.tila not in ("kay", "kuivaus"):
+            return
+        t = self.hass.states.get(r["puhallin"])
+        if t is None or t.state != "on":
+            self._kirjaa(pid, True, o.syy, "ei_kay",
+                         f"Puhallin ei käy, vaikka Klevra käynnisti sen (tila {t.state if t else 'puuttuu'}). Tarkista laite ja sulake.")
+
+    # ── 1.42.0: historia ja tapahtumien korjaus ─────────────────────────────
+
+    async def historia(self, pid, jakso, teho_w=None):
+        if pid not in self.data:
+            raise PuhallinVirhe("puhallinta_ei_loydy")
+        r, o = self.data[pid], self.oppivat[pid]
+        nyt = time.time()
+        try:
+            alku = puhallinhistoria.jakson_alku(jakso, nyt)
+        except ValueError:
+            raise PuhallinVirhe("jakso_ei_kelpaa") from None
+        try:
+            from homeassistant.components.recorder import get_instance, history
+            from homeassistant.util import dt as dt_util
+        except ImportError:
+            raise PuhallinVirhe("historia_ei_kaytossa") from None
+        rec = get_instance(self.hass)
+        alku_dt, loppu_dt = dt_util.utc_from_timestamp(alku), dt_util.utc_from_timestamp(nyt)
+        lyhyt = nyt - alku <= puhallinhistoria.LYHYT_HISTORIA_S
+
+        async def muutokset(eid):
+            if not eid:
+                return []
+            if lyhyt:
+                d = await rec.async_add_executor_job(history.state_changes_during_period, self.hass, alku_dt, loppu_dt, eid,
+                                                     False, None, True)
+                return [(st.last_changed.timestamp(), st.state) for st in (d or {}).get(eid, [])]
+            from homeassistant.components.recorder.statistics import statistics_during_period
+            jakso_ha = "day" if jakso == "vuosi" else "hour"
+            d = await rec.async_add_executor_job(statistics_during_period, self.hass, alku_dt, loppu_dt, {eid}, jakso_ha,
+                                                 None, {"mean"})
+            ulos = []
+            for rivi in (d or {}).get(eid, []):
+                t = rivi.get("start")
+                t = t.timestamp() if hasattr(t, "timestamp") else float(t or 0)
+                ulos.append((t, rivi.get("mean")))
+            return ulos
+
+        def luvut(rivit):
+            ulos = []
+            for t, v in rivit:
+                try:
+                    ulos.append((t, float(v)))
+                except (TypeError, ValueError):
+                    continue
+            return ulos
+
+        try:
+            kos = luvut(await muutokset(r.get("kosteus")))
+            lam = luvut(await muutokset(r.get("lampo")))
+            tilat = await muutokset(r["puhallin"]) if lyhyt else None
+        except Exception:  # noqa: BLE001
+            raise PuhallinVirhe("historia_ei_kaytossa") from None
+        k = puhallinhistoria.koosta(jakso, nyt, kos, lam, tilat, teho_w, o.tapahtumat)
+        kuv = o.kuvaus(nyt)
+        return {**k, "perustaso": kuv["perustaso"], "kaynnistysraja": kuv["kaynnistysraja"],
+                "yla": o.aset.get("yla"), "pois_marginaali": o.aset.get("pois_marginaali")}
+
+    async def korjaa(self, pid, alku, laji):
+        if pid not in self.data:
+            raise PuhallinVirhe("puhallinta_ei_loydy")
+        try:
+            e = self.oppivat[pid].korjaa(float(alku), str(laji))
+        except (AsetusVirhe, TypeError, ValueError) as v:
+            raise PuhallinVirhe(str(v) if isinstance(v, AsetusVirhe) else "laji_ei_kelpaa") from None
+        if e is None:
+            raise PuhallinVirhe("tapahtumaa_ei_loydy")
+        await self.tallenna()
+        return e
 
     @callback
     def _paivita_anturit(self, pid):

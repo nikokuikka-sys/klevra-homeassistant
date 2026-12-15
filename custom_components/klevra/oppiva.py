@@ -83,7 +83,7 @@ PERUSTASO_IKKUNA = 72 * 12   # 72 h
 LYHYT_S = 20 * 60            # raakanäytteet 20 min
 KAYRA_S = 600                # käyrän piste 10 min
 KAYRA_PISTEITA = 48 * 6      # 48 h
-TAPAHTUMIA = 120
+TAPAHTUMIA = 500             # 1.42.0: pitkän historian käynnit ja lajikorjaukset
 
 
 class AsetusVirhe(ValueError):
@@ -210,7 +210,8 @@ class Oppiva:
         raja = nyt - 14 * 86400
         tunnit = {}
         for e in self.tapahtumat:
-            if (e.get("alku") or 0) < raja:
+            # 1.42.0: asukkaan «Ei tapahtuma» -korjaus jätetään pois opituista piikeistä (kuten Varttivahdissa).
+            if (e.get("alku") or 0) < raja or e.get("laji") == "ei":
                 continue
             d = datetime.fromtimestamp(e["alku"], tz=timezone.utc).astimezone()
             r = tunnit.setdefault(d.hour, {"paivat": set(), "kestot": [], "lajit": {}})
@@ -446,6 +447,16 @@ class Oppiva:
                              "min": round(min(arvot), 1), "max": round(max(arvot), 1), "piikkeja": len(piikit),
                              "piikit": piikit[-10:], "ehdotus": ehdotus, "aika": int(nyt)}
         return self.alkuanalyysi
+
+    def korjaa(self, alku, laji):
+        """1.42.0: asukas korjaa tapahtuman lajin (suihku, sauna, muu, ei). Palauttaa korjatun tai None."""
+        if laji not in ("suihku", "sauna", "muu", "ei"):
+            raise AsetusVirhe("laji_ei_kelpaa")
+        for e in self.tapahtumat:
+            if abs((e.get("alku") or 0) - alku) < 1:
+                e["laji"], e["korjattu"] = laji, True
+                return e
+        return None
 
     def opittu_ehdotus(self, nyt):
         """1.38.0: profiili opitusta käytöstä (14 vrk tapahtumat). Sauna-kerrat → kylpyhuone (sauna mukana),

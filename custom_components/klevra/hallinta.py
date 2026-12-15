@@ -1174,6 +1174,29 @@ class Hallinta:
         except PuhallinVirhe as e:
             raise Hylatty(str(e)) from None
 
+    async def _puhallin_historia(self, tiedot):
+        """1.42.0: käyrä, käynnit ja yhteenveto jaksolle (24h, 7pv, 30pv, kk, vuosi) Home Assistantin historiasta."""
+        from .puhallin import PuhallinVirhe, puhallin_id
+
+        p = self._puhallin_olio()
+        pid = puhallin_id(tiedot.get("id"))
+        puh = (p.data.get(pid) or {}).get("puhallin")
+        teho = (self._entry_olio().options.get("tehot") or {}).get(puh) if puh else None
+        try:
+            return {"puhallin_historia": await p.historia(pid, str(tiedot.get("jakso") or "24h"), teho)}
+        except PuhallinVirhe as e:
+            raise Hylatty(str(e)) from None
+
+    async def _puhallin_tapahtuma(self, tiedot):
+        """1.42.0: tapahtuman lajin korjaus (suihku, sauna, muu, ei); «ei» jää pois opituista piikeistä."""
+        from .puhallin import PuhallinVirhe, puhallin_id
+
+        try:
+            e = await self._puhallin_olio().korjaa(puhallin_id(tiedot.get("id")), tiedot.get("alku"), tiedot.get("laji"))
+            return {"puhallin_tapahtuma": e}
+        except PuhallinVirhe as v:
+            raise Hylatty(str(v)) from None
+
     async def _puhallin_poista(self, tiedot):
         from .puhallin import PuhallinVirhe, puhallin_id
 
