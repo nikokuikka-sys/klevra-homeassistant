@@ -108,3 +108,54 @@ class ZigbeeSeuranta:
             ulos["sekuntia"] = max(0, int(nyt - r.get("nahty", nyt)))
             rivit.append(ulos)
         return {"auki": nyt < self.asti, "jaljella_s": max(0, int(self.asti - nyt)), "liittyvat": rivit}
+
+
+# ── Valon Zigbee-ryhmät (1.35.0, Niko 15.12.2026: kytkin paritettu suoraan valoon, «en saa irrotettua valaisinta napista») ──
+#
+# Suoraan valoon paritettu kytkin (esim. IKEA-kauko-ohjain «pair to bulb») ei tee Home Assistantiin sidontaa: se lisää
+# valon omaan Zigbee-ryhmäänsä (Groups-klusteri 0x0004) ja lähettää käskynsä ryhmälle. Valon voi irrottaa kytkimestä
+# poistamalla valon siitä ryhmästä — valo pysyy verkossa ja Home Assistantissa.
+
+RYHMAT_KLUSTERI = 0x0004
+RYHMA_MAX = 0xFFF7          # 0xFFF8–0xFFFF ovat varattuja
+
+
+def kelpo_ryhma(arvo) -> int | None:
+    if isinstance(arvo, bool):
+        return None
+    try:
+        n = int(arvo)
+    except (TypeError, ValueError):
+        return None
+    return n if 1 <= n <= RYHMA_MAX else None
+
+
+def jasenyydet(vastaus) -> list[int]:
+    """Groups-klusterin get_membership-vastaus → ryhmätunnukset (zigpy: (capacity, groups) tai olio .groups)."""
+    ryhmat = getattr(vastaus, "groups", None)
+    if ryhmat is None and isinstance(vastaus, (list, tuple)) and len(vastaus) >= 2:
+        ryhmat = vastaus[1]
+    ulos = []
+    for g in ryhmat or []:
+        n = kelpo_ryhma(g)
+        if n is not None and n not in ulos:
+            ulos.append(n)
+    return sorted(ulos)
+
+
+def ryhmarivit(per_endpoint: dict, ha_ryhmat: set) -> list[dict]:
+    """{endpoint: [ryhmät]} → rivit sovellukselle. `oma` = Home Assistantin (ZHA) ryhmä, `kytkin` = muu (suora paritus)."""
+    rivit = []
+    for ep, ryhmat in sorted(per_endpoint.items()):
+        for g in ryhmat:
+            rivit.append({"ryhma": g, "heksa": "0x%04X" % g, "endpoint": int(ep), "ha_ryhma": g in ha_ryhmat})
+    return rivit
+
+
+def zigpy_laite(z):
+    """ZHA-kirjaston laite → zigpy-laite (versioiden välillä eri nimellä)."""
+    for nimi in ("device", "_zigpy_device", "zigpy_device"):
+        d = getattr(z, nimi, None)
+        if d is not None and hasattr(d, "endpoints"):
+            return d
+    return None
