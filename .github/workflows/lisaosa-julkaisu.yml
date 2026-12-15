@@ -1,0 +1,38 @@
+# 🌐 Etäyhteyslisäosan valmis kuva GitHubin rekisteriin (ghcr.io). [Rukotie 15.12.2026: rakennus Raspberryssä kaatui]
+# Supervisor lataa valmiin kuvan kuten virallisetkin lisäosat (config.yaml: image), eikä kotona rakenneta mitään.
+# Tunniste = config.yaml:n versio, joten jokainen julkaistu versio on pysyvästi ladattavissa.
+name: Lisäosan julkaisu
+on:
+  push:
+    branches: [main, claude/etayhteys-valmis]
+    paths: ["klevra_etayhteys/**", ".github/workflows/lisaosa-julkaisu.yml"]
+  workflow_dispatch:
+permissions:
+  contents: read
+  packages: write
+jobs:
+  julkaise:
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        arch: [amd64, aarch64]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: docker/setup-qemu-action@v3
+      - uses: docker/setup-buildx-action@v3
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Rakenna ja julkaise
+        run: |
+          VERSIO=$(grep '^version:' klevra_etayhteys/config.yaml | sed 's/version: *"\{0,1\}\([^"]*\)"\{0,1\}/\1/')
+          POHJA=$(grep "^  ${{ matrix.arch }}:" klevra_etayhteys/build.yaml | awk '{print $2}')
+          ALUSTA=$([ "${{ matrix.arch }}" = aarch64 ] && echo linux/arm64 || echo linux/amd64)
+          KUVA=ghcr.io/nikokuikka-sys/klevra-etayhteys-${{ matrix.arch }}
+          docker buildx build --platform "$ALUSTA" --push \
+            --label org.opencontainers.image.source=https://github.com/nikokuikka-sys/klevra-homeassistant \
+            --label io.hass.version="$VERSIO" --label io.hass.type=addon --label io.hass.arch=${{ matrix.arch }} \
+            --build-arg BUILD_FROM="$POHJA" --build-arg BUILD_ARCH=${{ matrix.arch }} \
+            -t "$KUVA:$VERSIO" klevra_etayhteys
