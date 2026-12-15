@@ -82,7 +82,9 @@ def profiilit_sovellukselle():
 LOKERO_S = 300               # perustason lokero 5 min
 LOKEROITA = 7 * 24 * 12      # 7 vrk
 PERUSTASO_IKKUNA = 72 * 12   # 72 h
-LYHYT_S = 20 * 60            # raakanäytteet 20 min
+LYHYT_S = 60 * 60            # raakanäytteet 60 min (1.45.0: hidas nousu vs. suihku)
+TASANNE_S = 20 * 60          # 1.45.0: näin kauan tasaisena käydessä = poistettava kosteus on poistettu
+NOUSU_IKKUNA_S = 45 * 60     # 1.45.0: käynnistys perustason yli vaatii näin tuoreen nousun
 KAYRA_S = 600                # käyrän piste 10 min
 KAYRA_PISTEITA = 48 * 6      # 48 h
 TAPAHTUMIA = 500             # 1.42.0: pitkän historian käynnit ja lajikorjaukset
@@ -156,6 +158,8 @@ class Oppiva:
         self.kayra = [list(x) for x in (t.get("kayra") or []) if isinstance(x, (list, tuple)) and len(x) == 4][-KAYRA_PISTEITA:]
         self.lyhyt_l = [list(x) for x in (t.get("lyhyt_l") or []) if isinstance(x, (list, tuple)) and len(x) == 2]
         self.sauna_huippu_l = t.get("sauna_huippu_l")
+        # 🧠 1.45.0: taso, johon puhallin ei enää saanut kosteutta laskemaan (tilan yleinen kosteus, ei suihkua).
+        self.este_taso = t.get("este_taso")
 
     # ── Tila talteen ──────────────────────────────────────────────────────────
 
@@ -165,7 +169,7 @@ class Oppiva:
             "lahto": self.lahto, "tauko_asti": self.tauko_asti, "sauna_alkoi": self.sauna_alkoi,
             "kuivaus_asti": self.kuivaus_asti, "huippu": self.huippu, "tapahtumat": self.tapahtumat,
             "viimeisin": self.viimeisin, "lampo": self.lampo, "alkuanalyysi": self.alkuanalyysi,
-            "kayra": self.kayra, "lyhyt_l": self.lyhyt_l, "sauna_huippu_l": self.sauna_huippu_l,
+            "kayra": self.kayra, "lyhyt_l": self.lyhyt_l, "sauna_huippu_l": self.sauna_huippu_l, "este_taso": self.este_taso,
         }
 
     # ── Oppiminen ─────────────────────────────────────────────────────────────
@@ -199,6 +203,14 @@ class Oppiva:
     def _nousu(self, nyt, kosteus, ikkuna_s):
         vanhat = [x[1] for x in self.lyhyt if x[0] >= nyt - ikkuna_s]
         return kosteus - min(vanhat) if vanhat else 0.0
+
+    def _vaihtelu(self, nyt, ikkuna_s):
+        """1.45.0: suurimman ja pienimmän lukeman ero koko ikkunassa. None, jos lukemia ei ole ikkunan alusta asti."""
+        rivit = [x for x in self.lyhyt if x[0] >= nyt - ikkuna_s]
+        if not rivit or not any(x[0] <= nyt - ikkuna_s * 0.8 for x in self.lyhyt):
+            return None
+        arvot = [x[1] for x in rivit]
+        return max(arvot) - min(arvot)
 
     def _muutos(self, nyt, kosteus, ikkuna_s):
         """Muutos ikkunan alusta (negatiivinen = laskee). None, jos ikkunassa ei ole tarpeeksi vanhaa näytettä."""
@@ -377,7 +389,18 @@ class Oppiva:
             if self._nousu(nyt, kosteus, 5 * 60) >= a["akillinen"]:
                 return self._aloita(nyt, "kay", "akillinen_nousu", kosteus)
             if perus is not None and kosteus >= perus + a["nousu"]:
-                return self._aloita(nyt, "kay", "yli_perustason", kosteus)
+                # 🧠 1.45.0 [Niko 15.12.2026: «puhallin huutaa kokoajan … ymmärtää paremmin mikä on suihkusta tullutta
+                # kosteutta ja mitä ei saada imemällä pois»]. Tilan yleinen kosteus nousee hitaasti (sää, ilmanvaihto,
+                # muut huoneet); suihku nostaa sen nopeasti. Käynnistys vaatii, että kosteus on NOUSSUT vähintään
+                # `nousu`-rajan puolikkaan viimeisen 45 minuutin aikana, ja jos edellinen käynti ei saanut kosteutta alas,
+                # sen tason yli äkillisen nousun verran.
+                nousu45 = self._nousu(nyt, kosteus, NOUSU_IKKUNA_S)
+                yli_esteen = self.este_taso is None or kosteus >= self.este_taso + a["akillinen"]
+                if nousu45 >= a["nousu"] / 2 and yli_esteen:
+                    return self._aloita(nyt, "kay", "yli_perustason", kosteus)
+            # Este purkautuu, kun kosteus palaa lähelle tavallista (tila on taas tavallinen).
+            if self.este_taso is not None and perus is not None and kosteus <= perus + a["pois_marginaali"]:
+                self.este_taso = None
             return None
 
         # kay / kuivaus
@@ -396,6 +419,12 @@ class Oppiva:
         tasaantunut = muutos is not None and abs(muutos) <= a["tasaantuminen"]
         if kosteus <= tavoite and tasaantunut:
             return self._lopeta(nyt, "kuiva")
+        # 🧠 1.45.0: kosteus ei enää laske, vaikka puhallin käy → suihkun kosteus on poistettu ja loput on tilan yleistä
+        # kosteutta, jota imemällä ei saa pois. Sammutetaan ja muistetaan taso, ettei sama käynnistä uudelleen.
+        tasanne = self._vaihtelu(nyt, TASANNE_S)
+        if self.tila == "kay" and tasanne is not None and tasanne <= a["tasaantuminen"] and kesto_min >= max(minimi, 20):
+            self.este_taso = round(kosteus, 1)
+            return self._lopeta(nyt, "ei_laske")
         return None
 
     def kuvaus(self, nyt):
