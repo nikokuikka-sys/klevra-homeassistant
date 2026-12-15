@@ -70,6 +70,11 @@ Rajat ovat tässä lisäosassa, eivät palvelimella: vain nimetyt toiminnot
 Klevra koske lisäykseen, joka aloitettiin Home Assistantin omassa näkymässä.
 Valmistajan tunnukset kulkevat suoraan Home Assistantiin — Klevra ei tallenna niitä.
 
+## Uutta 1.26.0: poistettujen automaatioiden roskakori
+
+- Klevrasta poistettu automaatio menee roskakoriin (`klevra.roskakori`, 30 vrk, enintään 50), ja sen voi palauttaa samalla tunnuksella.
+- Uudet hallintatoiminnot: `poistetut`, `automaatio_palauta` ja `poistettu_poista` (HALLINTA_VERSIO 16). Automaation YAML ei lähde kodista, vaan listaan tulee vain nimi ja poistoaika.
+
 ## Uutta 1.25.0: Kotona/Poissa ja läsnäolo
 
 - Klevra Home -puhelin ilmoittaa saapumisen ja lähdön paikkaan. Puhelin valvoo paikan ympärille piirrettyä aluetta, eikä sijaintia lähetetä eikä tallenneta: kotiin tulee vain «kotona» tai «poissa».
