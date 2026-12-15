@@ -131,7 +131,9 @@ class Halytin:
                 e, laji = str((a or {}).get("entity") or ""), (a or {}).get("laji")
                 if not e.startswith("binary_sensor.") or laji not in LAJIT:
                     raise HalytinVirhe("anturi_ei_kelpaa")
-                uudet.append({"entity": e, "laji": laji, "viive": bool(a.get("viive", laji == "ovi")) and laji != "liike"})
+                # 🚶 1.29.0 [Niko 15.12.2026 «Hyväksyn»]: liiketunnistimelle saa sisääntuloviiveen (esim. eteinen), jotta
+                # koodin ehtii syöttää paneeliin. Oletus edelleen: liike hälyttää heti, ovi viiveellä.
+                uudet.append({"entity": e, "laji": laji, "viive": bool(a.get("viive", laji == "ovi"))})
             self.anturit = uudet
         if sireeni is not None:
             self.sireeni = str(sireeni) or None

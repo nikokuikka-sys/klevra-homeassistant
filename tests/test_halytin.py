@@ -123,10 +123,17 @@ def test_kelvottomat_asetukset_hylataan(anturit, asetukset):
         h.aseta(T, koodi="1234", anturit=anturit, asetukset=asetukset)
 
 
-def test_liike_ei_koskaan_viiveellinen():
+def test_liike_oletuksena_ilman_viivetta_mutta_viive_valittavissa():
+    """1.29.0: eteisen liiketunnistimelle saa sisääntuloviiveen; ilman valintaa liike hälyttää heti."""
     h = valmis()
-    h.aseta(T, koodi="1234", anturit=[{"entity": "binary_sensor.l", "laji": "liike", "viive": True}])
-    assert h.anturit[0]["viive"] is False
+    h.aseta(T, koodi="1234", anturit=[{"entity": "binary_sensor.l", "laji": "liike"},
+                                      {"entity": "binary_sensor.eteinen", "laji": "liike", "viive": True}])
+    assert h.anturit[0]["viive"] is False and h.anturit[1]["viive"] is True
+    h.virita("poissa", T); h.aika(T + 31)
+    assert h.anturi("binary_sensor.eteinen", True, T + 50) == [] and h.vaihe == "sisaantulo"
+    assert h.pura("1234", T + 60) == []
+    h.virita("poissa", T + 100); h.aika(T + 131)
+    assert h.anturi("binary_sensor.l", True, T + 150)[0] == ("sireeni", True)
 
 
 def test_lukko_ja_laskuri_sailyvat_uudelleenkaynnistyksen_yli():
