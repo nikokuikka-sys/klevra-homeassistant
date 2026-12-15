@@ -2009,13 +2009,88 @@ class Hallinta:
             raise Hylatty("tunnus_ei_kelpaa")
         kohde = self.AUTOMAATIO_ETULIITE + tunnus
         rivit = await self.hass.async_add_executor_job(self._lue_automaatiot)
+        poistetut = [r for r in rivit if isinstance(r, dict) and r.get("id") == kohde]
         jaljelle = [r for r in rivit
                     if not (isinstance(r, dict) and r.get("id") == kohde)]
         if len(jaljelle) == len(rivit):
             raise Hylatty("automaatiota_ei_loydy")
+        # 🗑 1.26.0: poistettu rivi roskakoriin ENNEN poistoa, jotta sen voi palauttaa (30 vrk, enintään 50).
+        await self._roskakoriin(tunnus, poistetut[0])
         await self.hass.async_add_executor_job(self._kirjoita_automaatiot, jaljelle)
         await self._lataa_automaatiot()
-        return {"id": kohde, "poistettu": True, "yhteensa": len(jaljelle)}
+        return {"id": kohde, "poistettu": True, "yhteensa": len(jaljelle), "roskakoriin": True}
+
+    # ── 🗑 Roskakori (1.26.0, Niko 15.12.2026) ────────────────────────────────
+
+    def _roskakorivarasto(self):
+        if getattr(self, "_rk", None) is None:
+            from homeassistant.helpers.storage import Store
+
+            self._rk = Store(self.hass, 1, "klevra.roskakori")
+        return self._rk
+
+    async def _roskakori(self):
+        d = await self._roskakorivarasto().async_load()
+        return list(d.get("rivit") or []) if isinstance(d, dict) else []
+
+    async def _roskakoriin(self, tunnus, rivi):
+        from datetime import datetime, timezone
+
+        from . import roskakori as R
+
+        rivit = R.lisaa(await self._roskakori(), tunnus, rivi, datetime.now(timezone.utc))
+        await self._roskakorivarasto().async_save({"rivit": rivit})
+
+    @staticmethod
+    def _rk_tunnus(tiedot):
+        tunnus = str((tiedot or {}).get("tunnus") or "").strip()
+        if not re.fullmatch(r"[A-Za-z0-9_-]{1,40}", tunnus):
+            raise Hylatty("tunnus_ei_kelpaa")
+        return tunnus
+
+    async def _poistetut(self, _tiedot):
+        from datetime import datetime, timezone
+
+        from . import roskakori as R
+
+        return {"poistetut": R.listaus(await self._roskakori(), datetime.now(timezone.utc))}
+
+    async def _automaatio_palauta(self, tiedot):
+        from datetime import datetime, timezone
+
+        from . import roskakori as R
+
+        tunnus = self._rk_tunnus(tiedot)
+        nyt = datetime.now(timezone.utc)
+        rivi, jaljelle = R.ota(await self._roskakori(), tunnus, nyt)
+        if rivi is None:
+            raise Hylatty("ei_roskakorissa")
+        kohde = self.AUTOMAATIO_ETULIITE + tunnus
+        rivi["id"] = kohde
+        rivit = await self.hass.async_add_executor_job(self._lue_automaatiot)
+        if any(isinstance(r, dict) and r.get("id") == kohde for r in rivit):
+            raise Hylatty("automaatio_on_jo")
+        rivit, _siivotut = self._siivoa_vanhentuneet(rivit)
+        omat = [r for r in rivit if isinstance(r, dict)
+                and str(r.get("id") or "").startswith(self.AUTOMAATIO_ETULIITE)]
+        if len(omat) >= self.AUTOMAATIO_KATTO:
+            raise Hylatty("liikaa_automaatioita")
+        await self.hass.async_add_executor_job(self._kirjoita_automaatiot, rivit + [rivi])
+        await self._lataa_automaatiot()
+        await self._roskakorivarasto().async_save({"rivit": jaljelle})
+        return {"id": kohde, "palautettu": True}
+
+    async def _poistettu_poista(self, tiedot):
+        from datetime import datetime, timezone
+
+        from . import roskakori as R
+
+        tunnus = self._rk_tunnus(tiedot)
+        rivi, jaljelle = R.ota(await self._roskakori(), tunnus, datetime.now(timezone.utc))
+        if rivi is None:
+            raise Hylatty("ei_roskakorissa")
+        await self._roskakorivarasto().async_save({"rivit": jaljelle})
+        return {"poistettu": True}
 
     # ── Verkkoon kytketyn radion etsintä ─────────────────────────────────────
     #
