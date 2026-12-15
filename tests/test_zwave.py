@@ -4,6 +4,7 @@ ettei PIN jää mihinkään, ja että lisäys/poisto pysähtyy."""
 import asyncio
 import importlib.util
 import pathlib
+import re
 import sys
 import types
 
@@ -351,7 +352,7 @@ def test_toiminnot_listalla():
     for n in ("zwave_tila", "zwave_asenna", "zwave_liitos", "zwave_pin", "zwave_lopeta"):
         assert '"%s"' % n in src
         assert "async def _%s(" % n in (POLKU / "hallinta.py").read_text()
-    assert "HALLINTA_VERSIO = 21" in src
+    assert re.search(r"HALLINTA_VERSIO = (2[1-9]|[3-9]\d)", src)  # Z-Wave 20+, verkkoradio 21+
     h = (POLKU / "hallinta.py").read_text()
     assert 'return {"zwave": await getattr(zwave, nimi)(self.hass, *args)}' in h
 
