@@ -70,13 +70,32 @@ def test_ei_sammu_kesken_laskun_vaikka_alle_rajan():
 
 def test_yli_perustason_ja_maksimiaika_ja_tauko():
     o, nyt = opetettu(50.0)
-    toimet = aja(o, nyt, 240, 62.0)                       # hidas nousu → yli perustason + 10
+    # Kosteus nousee ja laskee hyvin hitaasti (ei tasannetta): käy enimmäisajan, sitten tauko.
+    toimet = aja(o, nyt, 240, lambda m: 62.0 + (m % 30) * 0.2 if m < 200 else 62.0)
     lajit = [t for _, t in toimet]
-    assert lajit[0] == "paalle" and o.tapahtumat[-1]["lopetus"] == "maksimiajan_tauko"
+    assert lajit[0] == "paalle" and o.tapahtumat[0]["lopetus"] == "maksimiajan_tauko"
     pois = [m for m, t in toimet if t == "pois"][0]
     assert 118 <= pois - toimet[0][0] <= 121
-    uudelleen = [m for m, t in toimet if t == "paalle"][1]
-    assert uudelleen - pois >= 30                         # tauko pidetään
+    uudelleen = [m for m, t in toimet if t == "paalle"]
+    assert len(uudelleen) < 2 or uudelleen[1] - pois >= 30   # tauko pidetään
+
+
+def test_tasanne_sammuttaa_eika_kaynnista_uudelleen():
+    """1.45.0 (Niko 15.12.2026 «huutaa kokoajan … mitä ei saada imemällä pois»): tasainen korkea kosteus = tilan
+    yleinen taso. Puhallin sammuu tasanteella eikä käynnisty samalle tasolle uudelleen."""
+    o, nyt = opetettu(50.0)
+    toimet = aja(o, nyt, 240, 62.0)
+    lajit = [t for _, t in toimet]
+    assert lajit == ["paalle", "pois"] and o.tapahtumat[-1]["lopetus"] == "ei_laske" and o.este_taso == 62.0
+    assert 20 <= toimet[1][0] - toimet[0][0] <= 40
+
+
+def test_hidas_nousu_ei_kaynnista_mutta_suihku_kaynnistaa():
+    o, nyt = opetettu(50.0)
+    toimet = aja(o, nyt, 300, lambda m: 50.0 + m * 0.05)     # +15 %-yks. viidessä tunnissa (sää, ilmanvaihto)
+    assert toimet == []
+    toimet2 = aja(o, nyt + 300 * 60, 10, lambda m: 65.0 + m * 2)   # suihku: nopea nousu
+    assert toimet2 and toimet2[0][1] == "paalle"
 
 
 def test_sauna_odottaa_ja_kuivaa_jalkeen():
@@ -130,7 +149,7 @@ def test_kaynnin_aikaiset_lukemat_eivat_nosta_perustasoa():
     """🔴 Puhaltimen käydessä mitattu kosteus ei ole tavallinen taso: lokeroita ei kirjata käynnin aikana."""
     o, nyt = opetettu(50.0, 3)
     ennen = len(o.lokerot)
-    aja(o, nyt, 100, lambda m: 50 + m * 3 if m < 10 else 80.0)   # käy 100 min 80 %:ssa
+    aja(o, nyt, 60, lambda m: 50 + m * 3 if m < 10 else 80.0 - (m - 10) * 0.15)   # käy, kosteus laskee hitaasti
     assert o.tila == "kay" and len(o.lokerot) <= ennen + 1 and max(x[1] for x in o.lokerot) < 60
     assert o.perustaso(nyt + 6000)[0] == 50.0
 

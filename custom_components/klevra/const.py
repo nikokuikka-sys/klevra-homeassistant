@@ -148,7 +148,7 @@ KIELLETYT_KENTAT = {"entity_id", "device_id", "area_id", "label_id"}
 # 🔴 NIMETYT TOIMINNOT, EI VAPAATA KUTSUA. Jokainen alla oleva on yksi
 # Python-funktio `hallinta.py`:ssa. Palvelin ei voi pyytää mitään muuta.
 HALLINTA_VERSIO = 27
-LISAOSA_VERSIO = "1.44.0"
+LISAOSA_VERSIO = "1.45.0"
 HALLINTA_TOIMINNOT = (
     "tila",            # HA-versio, integraatiot, Zigbee/Matter valmiina?
     "loydetyt",        # HA:n itse löytämät laitteet (zeroconf, dhcp, ssdp…)
@@ -242,6 +242,8 @@ HALLINTA_TOIMINNOT = (
     # ── 1.35.0 (HALLINTA_VERSIO 23): suoraan paritetun kytkimen irrotus valosta [Niko 15.12.2026] (zigbee.py) ──
     "zigbee_valon_ryhmat",     # valon Zigbee-ryhmät (Groups-klusteri), HA:n omat merkitty
     "zigbee_valon_ryhma_poista",
+    # ── 1.45.0 (HALLINTA_VERSIO 27): puhallin erottaa suihkun tilan yleisestä kosteudesta: käynnistys perustason yli vain
+    #    tuoreesta noususta (45 min), tasanteella sammutus «ei_laske» ja este-taso, ettei sama taso käynnistä uudelleen ──
     # ── 1.44.0 (HALLINTA_VERSIO 27): «Jaettavat laitteet» -rajaus poistettu [Niko 15.12.2026 «Ota tuo ominaisuus pois joka
     #    rajoittaa»]: kaikki tuetut laitteet jaetaan aina; `jaetut` = kaikki jaettu, `jaa` tyhjentää vanhan valinnan ──
     # ── 1.43.0 (HALLINTA_VERSIO 27): ei uusia toimintoja; käsin tai muualta käynnistetty puhallin otetaan hoitoon ja

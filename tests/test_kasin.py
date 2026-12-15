@@ -32,7 +32,7 @@ def test_kasin_kaynnistetty_kosteana_kay_kunnes_kuiva():
     o, t = _tasainen()
     o.kasin_kaynnissa(t)
     for m in range(1, 45):
-        assert o.havainto(t + m * 60, 65.0) is None      # kostea: jatkuu
+        assert o.havainto(t + m * 60, 65.0 - m * 0.2) is None      # kostea ja laskee yhä: jatkuu
 
 
 def test_kasin_sammutus_pois_paalta_ja_ei_kesken_oman_kaynnin():
