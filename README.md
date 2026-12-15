@@ -70,6 +70,12 @@ Rajat ovat tässä lisäosassa, eivät palvelimella: vain nimetyt toiminnot
 Klevra koske lisäykseen, joka aloitettiin Home Assistantin omassa näkymässä.
 Valmistajan tunnukset kulkevat suoraan Home Assistantiin — Klevra ei tallenna niitä.
 
+## Uutta 1.27.0: Home Assistantin automaatiot luettavina
+
+- Klevra Home avaa Home Assistantissa tehdyn automaation ja näyttää sen laukaisimet, ehdot ja toiminnot suomeksi
+  (esim. «Kun Eteisen liike muuttuu tilaan päällä», «Sytytä Eteisen katto»). Vain luku: automaatiota ei muuteta,
+  eikä sen raakakonfiguraatio lähde Klevraan.
+
 ## Uutta 1.26.0: poistettujen automaatioiden roskakori
 
 - Klevrasta poistettu automaatio menee roskakoriin (`klevra.roskakori`, 30 vrk, enintään 50), ja sen voi palauttaa samalla tunnuksella.

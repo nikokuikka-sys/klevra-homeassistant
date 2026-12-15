@@ -2048,6 +2048,57 @@ class Hallinta:
             raise Hylatty("tunnus_ei_kelpaa")
         return tunnus
 
+    # ── 🔍 HA:n automaation tiedot (1.27.0) ────────────────────────────────────
+    # Niko 15.12.2026 klo 8.45: «Assistentin automaatiot ei pääse avaamaan ja näkemään mikä automaatio on kyseessä».
+    # 🔴 VAIN LUKU. Konfiguraatio luetaan automaatiokomponentin entiteetistä (`raw_config`, sama lähde kuin HA:n oma
+    # `automation/config`-websocket), varalla automations.yaml entiteetin tunnisteella. Raakakonfiguraatio EI lähde
+    # Klevraan: vain suomenkieliset lauseet (automaatioselite.py), nimi, kuvaus ja tila.
+    async def _automaatio_tiedot(self, tiedot):
+        from . import automaatioselite as S
+
+        eid = str((tiedot or {}).get("entity_id") or "")
+        if not re.fullmatch(r"automation\.[a-z0-9_]{1,200}", eid):
+            raise Hylatty("automaatiota_ei_loydy")
+        tila = self.hass.states.get(eid)
+        if tila is None:
+            raise Hylatty("automaatiota_ei_loydy")
+        entiteetti = None
+        try:
+            from homeassistant.components.automation import DATA_COMPONENT
+            komponentti = self.hass.data.get(DATA_COMPONENT)
+            entiteetti = komponentti.get_entity(eid) if komponentti is not None else None
+        except Exception:  # noqa: BLE001 — vanha HA ilman DATA_COMPONENTia: käytetään tiedostoa
+            entiteetti = None
+        tunniste = getattr(entiteetti, "unique_id", None) or tila.attributes.get("id")
+        try:
+            rivit = await self.hass.async_add_executor_job(self._lue_automaatiot)
+        except Hylatty:
+            rivit = []
+        tiedostossa = None
+        if tunniste:
+            tiedostossa = next((r for r in rivit if isinstance(r, dict) and str(r.get("id")) == str(tunniste)), None)
+        config = getattr(entiteetti, "raw_config", None) or tiedostossa or {}
+
+        def nimi(e):
+            t = self.hass.states.get(str(e))
+            return t.attributes.get("friendly_name") if t is not None else None
+
+        selite = S.selita(config, nimi)
+        viimeksi = tila.attributes.get("last_triggered")
+        return {"automaatio": {
+            "entity_id": eid,
+            "nimi": str(config.get("alias") or tila.attributes.get("friendly_name") or eid)[:80],
+            "kuvaus": str(config.get("description") or "")[:300],
+            "tila": "on" if tila.state == "on" else "off",
+            "viimeksi": viimeksi.isoformat() if hasattr(viimeksi, "isoformat") else (str(viimeksi) if viimeksi else None),
+            "tapa": str(config.get("mode") or tila.attributes.get("mode") or "single"),
+            "klevran": str(tunniste or "").startswith(self.AUTOMAATIO_ETULIITE),
+            "laukaisimet": selite["laukaisimet"],
+            "ehdot": selite["ehdot"],
+            "toiminnot": selite["toiminnot"],
+            "muokattavissa_ha:ssa": tiedostossa is not None,
+        }}
+
     async def _poistetut(self, _tiedot):
         from datetime import datetime, timezone
 
