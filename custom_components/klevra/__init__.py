@@ -233,7 +233,15 @@ class Klevrasilta:
         if not self.suodatin or eid in self.suodatin:
             return True
         tila = tila if tila is not None else self.hass.states.get(eid)
-        return bool(tila is not None and tila.attributes.get("klevra_ryhma"))
+        if tila is None:
+            return False
+        if tila.attributes.get("klevra_ryhma"):
+            return True
+        # ⚡ 1.37.1 (Niko 15.12.2026 «miksi laitteille syötetty energian kulutus ei näy»): Klevran oma arvioitu teho/energia
+        # jaetaan, kun sen lähdelaite on jaettu. Ennen ne jäivät «Jaettavat laitteet» -rajauksen ulkopuolelle, eikä
+        # sovelluksessa annettu teho näkynyt Energiassa koskaan.
+        lahde = tila.attributes.get("lahde")
+        return bool(tila.attributes.get("arvio") and isinstance(lahde, str) and lahde in self.suodatin)
 
     # ── Havainnot ────────────────────────────────────────────────────────────
 
