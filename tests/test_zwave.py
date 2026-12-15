@@ -351,6 +351,32 @@ def test_toiminnot_listalla():
     for n in ("zwave_tila", "zwave_asenna", "zwave_liitos", "zwave_pin", "zwave_lopeta"):
         assert '"%s"' % n in src
         assert "async def _%s(" % n in (POLKU / "hallinta.py").read_text()
-    assert "HALLINTA_VERSIO = 20" in src
+    assert "HALLINTA_VERSIO = 21" in src
     h = (POLKU / "hallinta.py").read_text()
     assert 'return {"zwave": await getattr(zwave, nimi)(self.hass, *args)}' in h
+
+
+# ── 1.32.0: verkkoradio ──
+
+def test_verkkoradio_vain_kotiverkosta():
+    assert Z.verkkoradio("tcp://192.168.32.50:6638") == "tcp://192.168.32.50:6638"
+    assert Z.verkkoradio(" tcp://slzb-mrw10u.local:7638 ") == "tcp://slzb-mrw10u.local:7638"
+    for huono in ("tcp://8.8.8.8:6638", "tcp://127.0.0.1:6638", "tcp://0.0.0.0:6638", "tcp://192.168.1.2:70000",
+                  "tcp://192.168.1.2", "http://192.168.1.2:80", "tcp://esimerkki.fi:6638", "/dev/ttyUSB0", "", None):
+        assert Z.verkkoradio(huono) is None, huono
+
+
+def test_verkkoradion_asennus_socket_kenttaan(monkeypatch):
+    async def auki(host, portti, aika=3.0):
+        return (host, portti) == ("192.168.32.50", 6638)
+    monkeypatch.setattr(Z, "_portti_auki", auki)
+    hass = _Hass()
+    tulos, flow = _asenna(hass, list(VAIHEET_OK), "tcp://192.168.32.50:6638")
+    assert tulos["polku"] == "tcp://192.168.32.50:6638"
+    syotteet = [x[1] for x in flow.syotteet[1:]]
+    assert {"socket_path": "tcp://192.168.32.50:6638"} in syotteet and not any("usb_path" in (x or {}) for x in syotteet)
+    assert Z.tila_olio(hass).asennus["vaihe"] == "valmis"
+    with pytest.raises(Z.ZwaveVirhe, match="zwave_verkkoradio_ei_vastaa"):
+        _asenna(_Hass(), list(VAIHEET_OK), "tcp://192.168.32.51:6638")
+    with pytest.raises(Z.ZwaveVirhe, match="zwave_verkkoradio_ei_kelpaa"):
+        _asenna(_Hass(), list(VAIHEET_OK), "tcp://8.8.8.8:6638")

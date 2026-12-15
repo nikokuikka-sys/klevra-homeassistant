@@ -49,6 +49,36 @@ def kelpo_qr(koodi):
     return q if _QR.match(q) else None
 
 
+def verkkoradio(polku):
+    """1.32.0: verkkoon kytketty Z-Wave-radio (esim. SMLIGHT SLZB-MRW10U). Vain `tcp://` + kotiverkon osoite tai
+    .local-nimi + portti 1–65535. Julkista osoitetta ei hyväksytä: radio on kotona. Palauttaa normalisoidun polun tai None."""
+    import ipaddress
+
+    m = re.fullmatch(r"tcp://([A-Za-z0-9.-]{1,80}):(\d{1,5})", str(polku or "").strip())
+    if not m:
+        return None
+    host, portti = m.group(1), int(m.group(2))
+    if not 1 <= portti <= 65535:
+        return None
+    try:
+        ip = ipaddress.ip_address(host)
+        if not ip.is_private or ip.is_unspecified or ip.is_loopback:
+            return None
+    except ValueError:
+        if not re.fullmatch(r"[A-Za-z0-9-]{1,63}(\.[A-Za-z0-9-]{1,63})*\.local", host):
+            return None
+    return "tcp://%s:%d" % (host, portti)
+
+
+async def _portti_auki(host, portti, aika=3.0):
+    try:
+        _l, k = await asyncio.wait_for(asyncio.open_connection(host, portti), aika)
+    except Exception:  # noqa: BLE001  kiinni tai ei vastaa
+        return False
+    k.close()
+    return True
+
+
 def tikku_todennakoinen(polku, kuvaus):
     s = (str(polku or "") + " " + str(kuvaus or "")).lower()
     return any(x in s for x in _TIKKU_SANAT)
@@ -197,10 +227,20 @@ async def asenna(hass, polku):
         return {"tila": "kaynnissa"}
     if "hassio" not in set(getattr(hass.config, "components", set()) or set()):
         raise ZwaveVirhe("ei_supervisoria")
-    portit = await _usb_portit(hass)
-    polku = str(polku or "")
-    if polku not in portit:
-        raise ZwaveVirhe("zwave_tikkua_ei_loydy")
+    verkko = verkkoradio(polku)
+    if verkko:
+        # 🔴 Radio tarkistetaan ennen asennusta: väärä osoite jättäisi Z-Wave JS -sovelluksen käynnistymättä.
+        host, portti = verkko[len("tcp://"):].rsplit(":", 1)
+        if not await _portti_auki(host, int(portti)):
+            raise ZwaveVirhe("zwave_verkkoradio_ei_vastaa")
+        polku = verkko
+    elif str(polku or "").startswith("tcp://"):
+        raise ZwaveVirhe("zwave_verkkoradio_ei_kelpaa")
+    else:
+        portit = await _usb_portit(hass)
+        polku = str(polku or "")
+        if polku not in portit:
+            raise ZwaveVirhe("zwave_tikkua_ei_loydy")
     zt.asennus = {"vaihe": "aloitetaan", "virhe": None, "alkoi": int(time.time()), "polku": polku}
     zt._asennustehtava = hass.async_create_task(_aja_asennus(hass, zt, polku))
     return {"tila": "aloitettu", "polku": polku}
@@ -245,7 +285,9 @@ async def _aja_asennus(hass, zt, polku):
                     raise ZwaveVirhe("zwave_" + str(next(iter(tulos["errors"].values())))[:40])
                 kentat = _kentat(tulos)
                 if vaihe in ("configure_addon_user", "choose_serial_port") or "usb_path" in kentat:
-                    tulos = await hallinta.async_configure(fid, {"usb_path": polku})
+                    # Verkkoradio menee HA:n omaan `socket_path`-kenttään (sama kuin HA:n näkymässä «Socket»).
+                    syote = {"socket_path": polku} if polku.startswith("tcp://") else {"usb_path": polku}
+                    tulos = await hallinta.async_configure(fid, syote)
                 elif vaihe == "rf_region" or "rf_region" in kentat:
                     tulos = await hallinta.async_configure(fid, {"rf_region": ALUE})
                 elif vaihe == "on_supervisor" or "use_addon" in kentat:

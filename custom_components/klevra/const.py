@@ -147,8 +147,8 @@ KIELLETYT_KENTAT = {"entity_id", "device_id", "area_id", "label_id"}
 #
 # 🔴 NIMETYT TOIMINNOT, EI VAPAATA KUTSUA. Jokainen alla oleva on yksi
 # Python-funktio `hallinta.py`:ssa. Palvelin ei voi pyytää mitään muuta.
-HALLINTA_VERSIO = 20
-LISAOSA_VERSIO = "1.31.0"
+HALLINTA_VERSIO = 21
+LISAOSA_VERSIO = "1.32.0"
 HALLINTA_TOIMINNOT = (
     "tila",            # HA-versio, integraatiot, Zigbee/Matter valmiina?
     "loydetyt",        # HA:n itse löytämät laitteet (zeroconf, dhcp, ssdp…)
@@ -234,6 +234,7 @@ HALLINTA_TOIMINNOT = (
     "zwave_liitos",            # lisäys (valinnainen QR) tai poisto; pysähtyy 240 s jälkeen
     "zwave_pin",               # S2-laitteen PIN (5 numeroa); ei tallenneta
     "zwave_lopeta",            # lisäys tai poisto seis
+    # ── 1.32.0 (HALLINTA_VERSIO 21): ei uusia toimintoja; `zwave_asenna` hyväksyy verkkoradion tcp://osoite:portti ──
 )
 
 # ══ 1.11.0 (HALLINTA_VERSIO 7): LAUKAISIMET, EHDOT JA SÄÄENNUSTE ══════════
