@@ -52,6 +52,8 @@ class OppivatPuhaltimet:
         self.omat = {}            # id → Klevra käynnisti (True) vai ei
         self._purut = []
         self._tallennettu = 0.0
+        self._yritetty = {}       # id → viimeisin päällekytkentäyritys (1.41.0)
+        self.ohjausvirheet = {}   # id → {aika, viesti}
 
     # ── Varasto ──────────────────────────────────────────────────────────────
 
@@ -89,6 +91,8 @@ class OppivatPuhaltimet:
         ehdotus = profiili_nimesta(r["nimi"], laite, r["puhallin"]) or k.get("opittu_ehdotus")
         return {"id": pid, "nimi": r["nimi"], "puhallin": r["puhallin"], "kosteus_anturi": r["kosteus"],
                 "lampo_anturi": r.get("lampo"), "puhallin_paalla": (t.state == "on") if t is not None else None,
+                "puhallin_tila": t.state if t is not None else "puuttuu", "ohjausvirhe": self.ohjausvirheet.get(pid),
+                "klevra_kaynnisti": bool(self.omat.get(pid)),
                 **k, "profiili_ehdotus": ehdotus if ehdotus != k.get("profiili") else None}
 
     async def _alusta_historiasta(self, pid, kos):
@@ -240,6 +244,13 @@ class OppivatPuhaltimet:
         elif toimi == "pois" and self.omat.get(pid):
             self.omat[pid] = False
             self.hass.async_create_task(self._ohjaa(pid, False))
+        elif toimi is None and o.tila in ("kay", "kuivaus") and self.omat.get(pid):
+            # 🔴 1.41.0 [Niko 15.12.2026 «ei tunnu menevän päälle kun kosteus nousee»]: jos päällekytkentä epäonnistui
+            # (laite ei vastannut tai oli tavoittamattomissa), Klevra jäi tilaan «käy» eikä yrittänyt uudelleen.
+            # Nyt yritetään minuutin välein niin kauan kuin käynnin pitäisi jatkua.
+            p = self.hass.states.get(r["puhallin"])
+            if p is not None and p.state != "on" and time.time() - self._yritetty.get(pid, 0) >= 60:
+                self.hass.async_create_task(self._ohjaa(pid, True))
         self._paivita_anturit(pid)
         if toimi:
             self.hass.async_create_task(self.tallenna())
@@ -250,8 +261,13 @@ class OppivatPuhaltimet:
             return
         domain = r["puhallin"].split(".", 1)[0]
         self._oma_ohjaus = True
+        if paalle:
+            self._yritetty[pid] = time.time()
         try:
             await self.hass.services.async_call(domain, "turn_on" if paalle else "turn_off", {"entity_id": r["puhallin"]}, blocking=True)
+            self.ohjausvirheet.pop(pid, None)
+        except Exception as e:  # noqa: BLE001 — näytetään sovelluksessa, uusitaan _arvioi:ssa
+            self.ohjausvirheet[pid] = {"aika": int(time.time()), "viesti": str(e)[:160] or type(e).__name__}
         finally:
             self._oma_ohjaus = False
 
