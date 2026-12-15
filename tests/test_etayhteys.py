@@ -155,8 +155,8 @@ def test_koko_kulku_jarjestyksessa_eika_token_vuoda(tmp_path):
                      "uudelleenkaynnistys": True}
     assert TOKEN not in repr(tulos) and TOKEN not in repr(Tila.loki)
     vaiheet = [x[0] for x in Tila.loki]
-    assert vaiheet == ["check", "varasto", "aula", "asenna", "asetukset", "kaynnista"]
-    assert Tila.loki[2][1] == "https://owella-hub-api-ps4a.onrender.com/alusta/v1/klevra-home/etayhteys/nouto"
+    assert vaiheet == ["check", "varasto", "asenna", "aula", "asetukset", "kaynnista"]
+    assert Tila.loki[3][1] == "https://owella-hub-api-ps4a.onrender.com/alusta/v1/klevra-home/etayhteys/nouto"
     assert h.ajastetut == [8]  # yksi uudelleenkäynnistys, kuittauksen jälkeen
     assert "ip_ban_enabled: true" in (tmp_path / "configuration.yaml").read_text()
     assert len(list(tmp_path.glob("configuration.yaml.klevra-*.bak"))) == 1
@@ -234,3 +234,22 @@ def test_tila_ei_sisalla_tokenia(tmp_path):
     t = _aja(E.tila(_Hass(tmp_path), {}))
     assert t == {"http_kunnossa": False, "lisaosa": "a1b2c3_klevra_etayhteys", "lisaosa_tila": "running",
                  "lisaosa_versio": "1.0.0", "supervisor": True}
+
+
+def test_supervisorin_virhe_palautuu_syyna_ja_koodi_sailyy_ja_http_kaynnistys_silti(tmp_path):
+    """1.30.2: asennus epäonnistuu → syy + teksti, noutokoodia ei käytetä, ja muutettu http-asetus otetaan käyttöön."""
+    (tmp_path / "configuration.yaml").write_text("default_config:\n")
+
+    async def kaatuu(self):
+        raise RuntimeError("Supervisor build failed")
+    alkup = _AddonManager.async_install_addon
+    _AddonManager.async_install_addon = kaatuu
+    try:
+        h = _Hass(tmp_path)
+        with pytest.raises(E.EtayhteysVirhe) as e:
+            _aja(E.kaynnista(h, dict(PYYNTO)))
+    finally:
+        _AddonManager.async_install_addon = alkup
+    assert str(e.value) == "lisaosa_ei_kaynnisty" and "Supervisor build failed" in e.value.tiedot["viesti"]
+    assert not any(x[0] == "aula" for x in Tila.loki)
+    assert h.ajastetut == [8]
