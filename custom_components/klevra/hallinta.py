@@ -2671,6 +2671,34 @@ class Hallinta:
     async def _etayhteys_tila(self, tiedot):
         return await self._etayhteys("tila", tiedot)
 
+    # ── 📡 Z-Wave (1.31.0, Niko 15.12.2026) ──────────────────────────────────
+    # Logiikka zwave.py:ssä; tässä vain syykoodin muunto. PIN ei koskaan paluuarvoon.
+    # 🔴 Tulos aina avaimen `zwave` alla: sovelluksen tulosrakenteessa on jo `aloitettu`/`ladattu` eri tyyppisinä,
+    # ja yksikin ristiriitainen kenttä kaataisi koko vastauksen lukemisen.
+
+    async def _zwave(self, nimi, *args):
+        from . import zwave
+
+        try:
+            return {"zwave": await getattr(zwave, nimi)(self.hass, *args)}
+        except zwave.ZwaveVirhe as e:
+            raise Hylatty(str(e)) from None
+
+    async def _zwave_tila(self, _tiedot):
+        return await self._zwave("tila", self._zha_polut())
+
+    async def _zwave_asenna(self, tiedot):
+        return await self._zwave("asenna", tiedot.get("polku"))
+
+    async def _zwave_liitos(self, tiedot):
+        return await self._zwave("liitos", str(tiedot.get("tapa") or "lisaa"), tiedot.get("qr"))
+
+    async def _zwave_pin(self, tiedot):
+        return await self._zwave("pin", tiedot.get("pin"))
+
+    async def _zwave_lopeta(self, _tiedot):
+        return await self._zwave("lopeta")
+
     async def _varmuuskopio(self, _tiedot):
         if self.hass.services.has_service("backup", "create_automatic"):
             await self.hass.services.async_call("backup", "create_automatic", {}, blocking=False)

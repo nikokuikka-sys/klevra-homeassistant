@@ -147,8 +147,8 @@ KIELLETYT_KENTAT = {"entity_id", "device_id", "area_id", "label_id"}
 #
 # 🔴 NIMETYT TOIMINNOT, EI VAPAATA KUTSUA. Jokainen alla oleva on yksi
 # Python-funktio `hallinta.py`:ssa. Palvelin ei voi pyytää mitään muuta.
-HALLINTA_VERSIO = 19
-LISAOSA_VERSIO = "1.30.2"
+HALLINTA_VERSIO = 20
+LISAOSA_VERSIO = "1.31.0"
 HALLINTA_TOIMINNOT = (
     "tila",            # HA-versio, integraatiot, Zigbee/Matter valmiina?
     "loydetyt",        # HA:n itse löytämät laitteet (zeroconf, dhcp, ssdp…)
@@ -228,6 +228,12 @@ HALLINTA_TOIMINNOT = (
     "halytin_avaimet",         # luettelo (laite, nimi, aika), ei avaimia
     "halytin_haaste",          # kertakäyttöinen nonce 60 s
     "halytin_pura_faceid",     # allekirjoitettu haaste → purku; virheet samaan 5 yrityksen lukkoon
+    # ── 1.31.0 (HALLINTA_VERSIO 20): Z-Wave [Niko 15.12.2026] (zwave.py) ──
+    "zwave_tila",              # tikut, Z-Wave JS -sovellus, ohjain, asennuksen ja liitoksen vaihe
+    "zwave_asenna",            # valittu USB-tikku → HA:n oma Z-Wave JS -lisäys (taustalla)
+    "zwave_liitos",            # lisäys (valinnainen QR) tai poisto; pysähtyy 240 s jälkeen
+    "zwave_pin",               # S2-laitteen PIN (5 numeroa); ei tallenneta
+    "zwave_lopeta",            # lisäys tai poisto seis
 )
 
 # ══ 1.11.0 (HALLINTA_VERSIO 7): LAUKAISIMET, EHDOT JA SÄÄENNUSTE ══════════
