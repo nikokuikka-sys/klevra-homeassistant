@@ -34,7 +34,15 @@ UUDELLEENKAYNNISTYS_VIIVE_S = 8
 
 
 class EtayhteysVirhe(Exception):
-    """Syykoodi hallinnalle (sama tapa kuin Hylatty)."""
+    """Syykoodi hallinnalle (sama tapa kuin Hylatty). `tiedot` kulkee tulokseen (esim. Supervisorin virheteksti)."""
+
+    def __init__(self, syy, tiedot=None):
+        super().__init__(syy)
+        self.tiedot = tiedot or {}
+
+
+def _syy(e: Exception) -> dict:
+    return {"viesti": (type(e).__name__ + ": " + str(e))[:240]}
 
 
 def tarkista_pyynto(tiedot: dict) -> tuple[str, str, str]:
@@ -174,34 +182,51 @@ def _tila(info) -> str:
 
 
 async def kaynnista(hass, tiedot: dict) -> dict:
+    """1.30.2 [Rukotie 15.12.2026: tunneli luotiin, mutta lisäosa ei käynnistynyt ja sovellus näki vain «virhe»]:
+    lisäosa asennetaan ENNEN noutokoodin käyttöä (Supervisor rakentaa sen kotona, mikä voi kestää minuutteja),
+    Supervisorin virheet palautetaan syykoodina tekstin kera, ja muutettu http-asetus otetaan käyttöön
+    uudelleenkäynnistyksellä myös silloin, kun jokin myöhempi vaihe epäonnistuu."""
+    import asyncio
+
     koodi, osoite, sovellus = tarkista_pyynto(tiedot)
     _supervisor(hass)
     http_muutettu = await varmista_http(hass)
-    slug = await lisaosan_slug(hass, lisaa_varasto=True)
-    if not slug:
-        raise EtayhteysVirhe("lisaosa_ei_kaynnisty")
-    # Koodi käytetään vasta, kun asetus ja lisäosa ovat valmiina: virhe aiemmin ei polta koodia.
-    token = await nouda_token(hass, koodi, sovellus)
-    m = _hallinta(hass, slug)
-    info = await m.async_get_addon_info()
-    if _tila(info) == "not_installed":
-        await m.async_install_addon()
-    await m.async_set_addon_options({"tunnel_token": token})
-    del token
-    if _tila(await m.async_get_addon_info()) == "running":
-        await m.async_restart_addon()
-    else:
-        await m.async_start_addon()
-    import asyncio
-
-    for _ in range(30):
-        if _tila(await m.async_get_addon_info()) == "running":
-            break
-        await asyncio.sleep(2)
-    else:
-        raise EtayhteysVirhe("lisaosa_ei_kaynnisty")
-    if http_muutettu:
-        ajastaa_uudelleenkaynnistys(hass)
+    try:
+        try:
+            slug = await lisaosan_slug(hass, lisaa_varasto=True)
+        except EtayhteysVirhe:
+            raise
+        except Exception as e:  # noqa: BLE001  varaston lisäys Supervisoriin
+            raise EtayhteysVirhe("lisaosa_ei_kaynnisty", _syy(e)) from e
+        if not slug:
+            raise EtayhteysVirhe("lisaosa_ei_kaynnisty", {"viesti": "Lisäosaa ei löytynyt Supervisorin kaupasta."})
+        m = _hallinta(hass, slug)
+        try:
+            if _tila(await m.async_get_addon_info()) == "not_installed":
+                await m.async_install_addon()
+        except Exception as e:  # noqa: BLE001
+            raise EtayhteysVirhe("lisaosa_ei_kaynnisty", _syy(e)) from e
+        # Koodi käytetään vasta, kun asetus ja asennettu lisäosa ovat valmiina: virhe aiemmin ei polta koodia.
+        token = await nouda_token(hass, koodi, sovellus)
+        try:
+            await m.async_set_addon_options({"tunnel_token": token})
+            del token
+            if _tila(await m.async_get_addon_info()) == "running":
+                await m.async_restart_addon()
+            else:
+                await m.async_start_addon()
+        except Exception as e:  # noqa: BLE001
+            raise EtayhteysVirhe("lisaosa_ei_kaynnisty", _syy(e)) from e
+        for _ in range(60):
+            if _tila(await m.async_get_addon_info()) == "running":
+                break
+            await asyncio.sleep(2)
+        else:
+            raise EtayhteysVirhe("lisaosa_ei_kaynnisty", {"viesti": "Lisäosa ei käynnistynyt kahdessa minuutissa."})
+    finally:
+        # 🔴 Muutettu http-asetus ei ole voimassa ennen uudelleenkäynnistystä: ilman sitä tunnelin pyynnöt hylätään.
+        if http_muutettu:
+            ajastaa_uudelleenkaynnistys(hass)
     return {"osoite": osoite, "lisaosa": slug, "http_muutettu": http_muutettu,
             "uudelleenkaynnistys": http_muutettu}
 

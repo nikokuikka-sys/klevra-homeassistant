@@ -2660,7 +2660,7 @@ class Hallinta:
         try:
             return await getattr(etayhteys, nimi)(self.hass, tiedot)
         except etayhteys.EtayhteysVirhe as e:
-            raise Hylatty(str(e)) from e
+            raise Hylatty(str(e), getattr(e, "tiedot", None)) from e
 
     async def _etayhteys_kaynnista(self, tiedot):
         return await self._etayhteys("kaynnista", tiedot)
