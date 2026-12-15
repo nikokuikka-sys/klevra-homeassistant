@@ -1835,6 +1835,10 @@ class Hallinta:
                 raise Hylatty("odotus_ei_kelpaa")
             return {"delay": {"hours": s // 3600, "minutes": (s % 3600) // 60,
                               "seconds": s % 60}}
+        if str(t.get("laji") or "") == "kaikki_valot_pois":
+            # 💡 1.46.0 [Niko 15.12.2026: «kaikki valot pitää pystyä sammuttamaan ja aika määrittelemään»]: HA:n oma
+            # «all»-kohde sammuttaa myös myöhemmin lisätyt valot ilman, että automaatiota tarvitsee muokata.
+            return {"service": "light.turn_off", "target": {"entity_id": "all"}, "data": {}}
         entiteetti = str(t.get("entity_id") or "")
         palvelu = str(t.get("palvelu") or "")
         # 🔴 SAMA PORTTI KUIN SUORALLA KOMENNOLLA. Automaatio on komento joka
