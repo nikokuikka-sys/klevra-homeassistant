@@ -26,9 +26,11 @@ OLETUKSET = {
     "kuivaus_max_min": 90.0,  # saunan jälkeinen kuivaus enintään
     "lampo_min": None,        # °C: jäätymisraja (1.38.0), alle → ei käynnistetä, käynti lopetetaan
     "lampo_nousu": 3.0,       # °C 20 minuutissa (1.41.0): huoneen lämpö nousee äkillisesti → sauna lämpenee
+    "kasin_sammutus": 1.0,    # 1.43.0: käsin (tai muun ohjauksen) käynnistämä puhallin sammutetaan, kun tila on kuiva
+    "kasin_min_min": 30.0,    # … aikaisintaan näin monen minuutin käynnin jälkeen
 }
 RAJAT = {
-    "lampo_nousu": (1.0, 15.0), "nousu": (3.0, 40.0), "akillinen": (1.0, 20.0), "pois_marginaali": (0.0, 15.0), "tasaantuminen": (0.2, 5.0),
+    "lampo_nousu": (1.0, 15.0), "kasin_sammutus": (0.0, 1.0), "kasin_min_min": (5.0, 240.0), "nousu": (3.0, 40.0), "akillinen": (1.0, 20.0), "pois_marginaali": (0.0, 15.0), "tasaantuminen": (0.2, 5.0),
     "min_kaynti_min": (1.0, 60.0), "max_kaynti_min": (10.0, 360.0), "tauko_min": (0.0, 240.0), "yla": (40.0, 100.0),
     "sauna_raja": (40.0, 110.0), "kuivaus_max_min": (10.0, 240.0), "lampo_min": (-30.0, 30.0),
 }
@@ -236,6 +238,19 @@ class Oppiva:
         self.huippu = kosteus
         return "paalle"
 
+    def kasin_kaynnissa(self, nyt):
+        """1.43.0 [Niko 15.12.2026: «tunnistaako jos puhallin on laitettu manuaalisesti päälle älykäs ohjaus sen
+        sammuttamisen?»]. Puhallin käy, mutta Klevra ei käynnistänyt sitä (käsin, toinen automaatio tai Varttivahti):
+        otetaan käynti hoitoon, jolloin se sammutetaan kuten oma käynti, kun tila on kuiva ja lasku tasaantunut
+        (aikaisintaan `kasin_min_min`), tai enimmäisajan jälkeen. True, jos otettiin hoitoon."""
+        if not self.aset.get("kasin_sammutus") or self.tila != "odottaa" or self.profiili["jatkuva"]:
+            return False
+        self._aloita(nyt, "kay", "kasin_paalle", self.viimeisin if self.viimeisin is not None else 0.0)
+        perus, _ = self.perustaso(nyt)
+        if perus is not None:
+            self.lahto = min(self.lahto, perus)
+        return True
+
     def _lopeta(self, nyt, syy):
         if self.alkoi is not None:
             laji = "sauna" if self.tila == "kuivaus" else ("suihku" if self.syy == "akillinen_nousu" else "muu")
@@ -372,7 +387,8 @@ class Oppiva:
             return self._lopeta(nyt, "kuivaus_valmis")
         if kesto_min >= a["max_kaynti_min"]:
             return self._lopeta(nyt, "maksimiajan_tauko")
-        if kesto_min < a["min_kaynti_min"]:
+        minimi = max(a["min_kaynti_min"], a.get("kasin_min_min") or 0) if self.syy == "kasin_paalle" else a["min_kaynti_min"]
+        if kesto_min < minimi:
             return None
         tavoitteet = [x for x in (self.lahto, perus) if x is not None]
         tavoite = (min(tavoitteet) if tavoitteet else kosteus) + a["pois_marginaali"]
