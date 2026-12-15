@@ -155,8 +155,8 @@ def test_koko_kulku_jarjestyksessa_eika_token_vuoda(tmp_path):
                      "uudelleenkaynnistys": True}
     assert TOKEN not in repr(tulos) and TOKEN not in repr(Tila.loki)
     vaiheet = [x[0] for x in Tila.loki]
-    assert vaiheet == ["check", "varasto", "asenna", "aula", "asetukset", "kaynnista"]
-    assert Tila.loki[3][1] == "https://owella-hub-api-ps4a.onrender.com/alusta/v1/klevra-home/etayhteys/nouto"
+    assert vaiheet == ["check", "varasto", "reload", "asenna", "aula", "asetukset", "kaynnista"]
+    assert Tila.loki[4][1] == "https://owella-hub-api-ps4a.onrender.com/alusta/v1/klevra-home/etayhteys/nouto"
     assert h.ajastetut == [8]  # yksi uudelleenkäynnistys, kuittauksen jälkeen
     assert "ip_ban_enabled: true" in (tmp_path / "configuration.yaml").read_text()
     assert len(list(tmp_path.glob("configuration.yaml.klevra-*.bak"))) == 1
@@ -274,3 +274,13 @@ def test_uusi_ha_malli_ei_kirjoita_yamlia_ja_poistaa_vanhan_lohkon(tmp_path, mon
     assert "http:" not in (tmp_path / "configuration.yaml").read_text()
     assert ("check",) not in Tila.loki  # YAML-tarkistusta ei tarvita
     assert len(list(tmp_path.glob("configuration.yaml.klevra-*.bak"))) == 1
+
+
+def test_kauppa_paivitetaan_ennen_asennusta(tmp_path):
+    """1.33.2 [Rukotie]: asennus rakensi Supervisorin muistissa olleen vanhan version. Kauppa päivitetään ensin."""
+    (tmp_path / "configuration.yaml").write_text("default_config:\n")
+    Tila.kauppa = ["a1b2c3_klevra_etayhteys"]
+    Tila.varastot = ["https://github.com/nikokuikka-sys/klevra-homeassistant"]
+    _aja(E.kaynnista(_Hass(tmp_path), dict(PYYNTO)))
+    vaiheet = [x[0] for x in Tila.loki]
+    assert "reload" in vaiheet and vaiheet.index("reload") < vaiheet.index("asenna")

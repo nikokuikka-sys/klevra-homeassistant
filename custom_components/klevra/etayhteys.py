@@ -238,6 +238,12 @@ async def kaynnista(hass, tiedot: dict) -> dict:
         m = _hallinta(hass, slug)
         try:
             if _tila(await m.async_get_addon_info()) == "not_installed":
+                # 1.33.2 [Rukotie 15.12.2026]: kauppa päivitetään ennen asennusta. Supervisor muistaa varaston vanhan
+                # version, ja asennus rakensi sen (rikkinäisen) rakennusohjeen, vaikka korjaus oli jo julkaistu.
+                try:
+                    await _supervisor(hass).store.reload()
+                except Exception as e:  # noqa: BLE001  päivitys on varmistus, ei este
+                    _LOGGER.warning("Klevra-etäyhteys: lisäosakaupan päivitys ohitettiin: %s", e)
                 await m.async_install_addon()
         except Exception as e:  # noqa: BLE001
             raise EtayhteysVirhe("lisaosa_ei_kaynnisty", _syy(e)) from e
