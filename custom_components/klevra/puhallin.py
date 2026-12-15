@@ -19,7 +19,7 @@ from homeassistant.core import callback
 from homeassistant.helpers.event import async_track_state_change_event, async_track_time_interval
 from homeassistant.helpers.storage import Store
 
-from .oppiva import AsetusVirhe, Oppiva, asetukset
+from .oppiva import AsetusVirhe, Oppiva, asetukset, profiili_nimesta, profiilit_sovellukselle
 
 PUHALLIN_AVAIN = "klevra_puhaltimet"
 PUHALLIN_DOMAINIT = ("switch", "fan", "light", "input_boolean")
@@ -58,7 +58,8 @@ class OppivatPuhaltimet:
     async def lataa(self):
         d = await self._varasto.async_load()
         for pid, r in ((d or {}).get("puhaltimet") or {}).items():
-            if not isinstance(r, dict) or not r.get("puhallin") or not r.get("kosteus"):
+            radon = ((r.get("asetukset") or {}) if isinstance(r, dict) else {}).get("profiili") == "radon"
+            if not isinstance(r, dict) or not r.get("puhallin") or not (r.get("kosteus") or radon):
                 continue
             self.data[pid] = {k: r.get(k) for k in ("nimi", "puhallin", "kosteus", "lampo", "asetukset")}
             try:
@@ -82,12 +83,20 @@ class OppivatPuhaltimet:
         r = self.data[pid]
         nyt = time.time()
         t = self.hass.states.get(r["puhallin"])
+        k = self.oppivat[pid].kuvaus(nyt)
+        # 🧠 1.38.0 profiiliehdotus: nimestä (puhallin, laite, huone) kuten Varttivahdissa, muuten opitusta käytöstä.
+        laite = (t.attributes.get("friendly_name") if t is not None else None) or ""
+        ehdotus = profiili_nimesta(r["nimi"], laite, r["puhallin"]) or k.get("opittu_ehdotus")
         return {"id": pid, "nimi": r["nimi"], "puhallin": r["puhallin"], "kosteus_anturi": r["kosteus"],
                 "lampo_anturi": r.get("lampo"), "puhallin_paalla": (t.state == "on") if t is not None else None,
-                **self.oppivat[pid].kuvaus(nyt)}
+                **k, "profiili_ehdotus": ehdotus if ehdotus != k.get("profiili") else None}
 
     def lista(self):
         return [self.kuvaus(pid) for pid in sorted(self.data, key=lambda x: self.data[x]["nimi"].lower())]
+
+    @staticmethod
+    def profiilit():
+        return profiilit_sovellukselle()
 
     async def aseta(self, tiedot, jaettu=None):
         nimi = str(tiedot.get("nimi") or "").strip()[:40]
@@ -99,9 +108,12 @@ class OppivatPuhaltimet:
         puh, kos, lam = (str(tiedot.get(k) or "").strip() for k in ("puhallin", "kosteus", "lampo"))
         if puh.split(".", 1)[0] not in PUHALLIN_DOMAINIT or self.hass.states.get(puh) is None:
             raise PuhallinVirhe("puhallin_ei_kelpaa")
-        kt = self.hass.states.get(kos)
-        if not kos.startswith("sensor.") or kt is None or (kt.attributes.get("device_class") not in ("humidity", None)
-                                                            and kt.attributes.get("unit_of_measurement") != "%"):
+        kt = self.hass.states.get(kos) if kos else None
+        radon = str((tiedot.get("asetukset") or {}).get("profiili") or "") == "radon"
+        # 🌀 1.38.0: radon käy jatkuvasti eikä tarvitse kosteusanturia (Varttivahdin profiili).
+        if not (radon and not kos) and (not kos.startswith("sensor.") or kt is None
+                                        or (kt.attributes.get("device_class") not in ("humidity", None)
+                                            and kt.attributes.get("unit_of_measurement") != "%")):
             raise PuhallinVirhe("kosteusanturi_ei_kelpaa")
         if lam and (not lam.startswith("sensor.") or self.hass.states.get(lam) is None):
             raise PuhallinVirhe("lampoanturi_ei_kelpaa")
@@ -114,8 +126,8 @@ class OppivatPuhaltimet:
             raise PuhallinVirhe(str(e)) from None
         vanha = self.oppivat.get(pid)
         # 🔴 Opittu historia säilyy, kun asetuksia muutetaan samalle anturille: perustaso ei ala alusta.
-        sama_anturi = pid in self.data and self.data[pid]["kosteus"] == kos
-        self.data[pid] = {"nimi": nimi, "puhallin": puh, "kosteus": kos, "lampo": lam or None, "asetukset": aset}
+        sama_anturi = pid in self.data and (self.data[pid].get("kosteus") or "") == kos
+        self.data[pid] = {"nimi": nimi, "puhallin": puh, "kosteus": kos or None, "lampo": lam or None, "asetukset": aset}
         self.oppivat[pid] = Oppiva(aset, vanha.talteen() if (vanha and sama_anturi) else None)
         self.omat.setdefault(pid, False)
         self._kuuntele()
@@ -145,7 +157,7 @@ class OppivatPuhaltimet:
         self.lopeta()
         anturit = {}
         for pid, r in self.data.items():
-            for e in (r["kosteus"], r.get("lampo"), r["puhallin"]):
+            for e in (r.get("kosteus"), r.get("lampo"), r["puhallin"]):
                 if e:
                     anturit.setdefault(e, []).append(pid)
         if anturit:
@@ -187,10 +199,11 @@ class OppivatPuhaltimet:
     def _arvioi(self, pid, ajastettu=False):
         r = self.data[pid]
         o = self.oppivat[pid]
-        kosteus = None if ajastettu else _luku(self.hass.states.get(r["kosteus"]))
+        kos = r.get("kosteus")
+        kosteus = None if (ajastettu or not kos) else _luku(self.hass.states.get(kos))
         lampo = _luku(self.hass.states.get(r["lampo"])) if r.get("lampo") else None
-        if ajastettu and o.viimeisin is None:
-            kosteus = _luku(self.hass.states.get(r["kosteus"]))
+        if ajastettu and o.viimeisin is None and kos:
+            kosteus = _luku(self.hass.states.get(kos))
         toimi = o.havainto(time.time(), kosteus, lampo)
         if toimi == "paalle":
             p = self.hass.states.get(r["puhallin"])
