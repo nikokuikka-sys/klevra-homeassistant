@@ -151,13 +151,32 @@ async def http_kunnossa(hass) -> bool:
 
 # ── Aula ────────────────────────────────────────────────────────────────────
 
+def ha_kohde(hass) -> dict:
+    """Home Assistantin oma portti ja SSL tunnelin kohteeksi (1.33.3, Niko 15.12.2026).
+
+    🔴 Tunneli osoitti aina `homeassistant:8123`:een, mutta Rukotien HA kuuntelee porttia 80 → Cloudflare 502,
+    vaikka tunneli oli ylhäällä. Silta kertoo noudossa todellisen portin, ja Aula asettaa tunnelin kohteen sen mukaan.
+    Tuntematon arvo jätetään pois (Aula käyttää silloin oletusta 8123)."""
+    api = getattr(getattr(hass, "config", None), "api", None)
+    portti = getattr(api, "port", None)
+    if not isinstance(portti, int) or isinstance(portti, bool):
+        portti = getattr(getattr(hass, "http", None), "server_port", None)
+    ulos: dict = {}
+    if isinstance(portti, int) and not isinstance(portti, bool) and 1 <= portti <= 65535:
+        ulos["portti"] = portti
+    ssl = getattr(api, "use_ssl", None)
+    if isinstance(ssl, bool):
+        ulos["ssl"] = ssl
+    return ulos
+
+
 async def nouda_token(hass, koodi: str, sovellus: str) -> str:
     import aiohttp
     from homeassistant.helpers.aiohttp_client import async_get_clientsession
 
     istunto = async_get_clientsession(hass)
     try:
-        async with istunto.post(nouto_url(sovellus), json={"nouto_koodi": koodi},
+        async with istunto.post(nouto_url(sovellus), json={"nouto_koodi": koodi, **ha_kohde(hass)},
                                 timeout=aiohttp.ClientTimeout(total=20)) as v:
             if v.status in (400, 404, 410):
                 raise EtayhteysVirhe("koodi_vanhentunut")
@@ -294,7 +313,7 @@ async def pura(hass, _tiedot: dict) -> dict:
 
 
 async def tila(hass, _tiedot: dict) -> dict:
-    ulos = {"http_kunnossa": await http_kunnossa(hass), "lisaosa": None, "lisaosa_tila": "ei_asennettu"}
+    ulos = {"http_kunnossa": await http_kunnossa(hass), "lisaosa": None, "lisaosa_tila": "ei_asennettu", **ha_kohde(hass)}
     try:
         slug = await lisaosan_slug(hass, lisaa_varasto=False)
     except EtayhteysVirhe:

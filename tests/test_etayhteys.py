@@ -284,3 +284,49 @@ def test_kauppa_paivitetaan_ennen_asennusta(tmp_path):
     _aja(E.kaynnista(_Hass(tmp_path), dict(PYYNTO)))
     vaiheet = [x[0] for x in Tila.loki]
     assert "reload" in vaiheet and vaiheet.index("reload") < vaiheet.index("asenna")
+
+
+# ── 1.33.3: tunnelin kohde = HA:n todellinen portti [Rukotie 15.12.2026: HA portissa 80 → Cloudflare 502] ──
+
+def _api_hass(port=None, use_ssl=None, http_port=None):
+    h = types.SimpleNamespace(config=types.SimpleNamespace(api=types.SimpleNamespace(port=port, use_ssl=use_ssl)))
+    if http_port is not None:
+        h.http = types.SimpleNamespace(server_port=http_port)
+    return h
+
+
+def test_kohde_lukee_portin_ja_ssl_n():
+    assert E.ha_kohde(_api_hass(80, False)) == {"portti": 80, "ssl": False}
+    assert E.ha_kohde(_api_hass(8443, True)) == {"portti": 8443, "ssl": True}
+
+
+def test_kohde_varalla_http_portti_ja_tuntematon_jaa_pois():
+    assert E.ha_kohde(_api_hass(None, None, http_port=8123)) == {"portti": 8123}
+    assert E.ha_kohde(types.SimpleNamespace()) == {}
+    assert E.ha_kohde(_api_hass(0, "kylla")) == {}
+    assert E.ha_kohde(_api_hass(True, None)) == {}
+    assert E.ha_kohde(_api_hass(70000, None)) == {}
+
+
+def test_nouto_lahettaa_portin(monkeypatch):
+    lahetetty = {}
+
+    class _V:
+        status = 200
+        async def json(self, content_type=None):
+            return {"tunnel_token": "eyJ" + "a" * 60}
+        async def __aenter__(self):
+            return self
+        async def __aexit__(self, *a):
+            return False
+
+    class _Istunto:
+        def post(self, url, json=None, timeout=None):
+            lahetetty.update(json)
+            return _V()
+
+    aio = sys.modules.get("homeassistant.helpers.aiohttp_client")
+    monkeypatch.setattr(aio, "async_get_clientsession", lambda hass: _Istunto(), raising=False)
+    token = asyncio.run(E.nouda_token(_api_hass(80, False), "k" * 43, "klevra-home"))
+    assert token.startswith("eyJ")
+    assert lahetetty == {"nouto_koodi": "k" * 43, "portti": 80, "ssl": False}
