@@ -147,8 +147,8 @@ KIELLETYT_KENTAT = {"entity_id", "device_id", "area_id", "label_id"}
 #
 # 🔴 NIMETYT TOIMINNOT, EI VAPAATA KUTSUA. Jokainen alla oleva on yksi
 # Python-funktio `hallinta.py`:ssa. Palvelin ei voi pyytää mitään muuta.
-HALLINTA_VERSIO = 26
-LISAOSA_VERSIO = "1.41.0"
+HALLINTA_VERSIO = 27
+LISAOSA_VERSIO = "1.42.0"
 HALLINTA_TOIMINNOT = (
     "tila",            # HA-versio, integraatiot, Zigbee/Matter valmiina?
     "loydetyt",        # HA:n itse löytämät laitteet (zeroconf, dhcp, ssdp…)
@@ -242,6 +242,10 @@ HALLINTA_TOIMINNOT = (
     # ── 1.35.0 (HALLINTA_VERSIO 23): suoraan paritetun kytkimen irrotus valosta [Niko 15.12.2026] (zigbee.py) ──
     "zigbee_valon_ryhmat",     # valon Zigbee-ryhmät (Groups-klusteri), HA:n omat merkitty
     "zigbee_valon_ryhma_poista",
+    # ── 1.42.0 (HALLINTA_VERSIO 27): puhaltimen historia ja tapahtumien korjaus [Niko 15.12.2026 «Varttivahti näyttää hyvin
+    #    historia tiedon … pitemmältäkin ajalta»]; kuvaukseen ohjausloki (ok / virhe / ei_kay -hälytys) ──
+    "puhallin_historia",   # {id, jakso: 24h|7pv|30pv|kk|vuosi} → pisteet, käynnit, yhteenveto, tapahtumat
+    "puhallin_tapahtuma",  # {id, alku, laji: suihku|sauna|muu|ei} → lajin korjaus (oppiminen)
     # ── 1.41.0 (HALLINTA_VERSIO 26): ei uusia toimintoja; puhaltimen kuvaukseen käyrä (24 h), puhallin_tila, ohjausvirhe;
     #    epäonnistunut päällekytkentä uusitaan minuutin välein; sauna tunnistetaan huoneen lämmönnoususta (lampo_nousu) ──
     # ── 1.40.1 (HALLINTA_VERSIO 26): ei uusia toimintoja; puhaltimen historia luetaan taustalla (tallennus nopea) ──
