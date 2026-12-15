@@ -88,6 +88,31 @@ class HalytinHallinta:
             self._paivita()
             raise
 
+    # ── 🔐 Face ID -purku (1.30.0) ───────────────────────────────────────────
+
+    async def avain_lisaa(self, laite_id, nimi, julkinen, koodi):
+        try:
+            return self.h.lisaa_avain(laite_id, nimi, julkinen, koodi, time.time())
+        finally:
+            await self.tallenna()          # väärä koodi kasvattaa laskuria → talteen
+
+    async def avain_poista(self, laite_id, koodi):
+        try:
+            self.h.poista_avain(laite_id, time.time(), koodi=koodi)
+        finally:
+            await self.tallenna()
+
+    def haaste(self, laite_id):
+        return self.h.haaste(laite_id, time.time())
+
+    async def pura_faceid(self, laite_id, nonce, aika, allekirjoitus, koti):
+        try:
+            await self._muutos(self.h.pura_faceid(laite_id, nonce, aika, allekirjoitus, koti, time.time()))
+        except HalytinVirhe:
+            await self.tallenna()
+            self._paivita()
+            raise
+
     async def kayttaja(self, nimi, uusi, koodi=None, kid=None):
         try:
             kid = self.h.lisaa_kayttaja(nimi, uusi, time.time(), koodi=koodi, kid=kid)
