@@ -768,7 +768,8 @@ class Hallinta:
             laite = rekisteri.async_get_device(identifiers={("zha", ieee)})
             return laite.id if laite else None
 
-        return self._zigbee_seuranta_tila()["seuranta"].julkinen(time.time(), _laite_id)
+        # 🔴 Oman avaimen alla: sovelluksen tulosrakenteessa `auki` ja `zigbee` ovat jo muun tyyppisiä.
+        return {"liitos_zigbee": self._zigbee_seuranta_tila()["seuranta"].julkinen(time.time(), _laite_id)}
 
     async def _matter_koodi(self, tiedot):
         koodi = re.sub(r"[\s\-]", "", str(tiedot.get("koodi") or "")).upper()

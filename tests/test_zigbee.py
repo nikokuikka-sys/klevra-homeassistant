@@ -84,4 +84,5 @@ def test_toiminto_listassa_ja_metodi_olemassa():
     assert '"zigbee_seuranta"' in teksti and "HALLINTA_VERSIO = 22" in teksti
     h = (POLKU / "hallinta.py").read_text()
     assert "async def _zigbee_seuranta(self, _tiedot)" in h
+    assert 'return {"liitos_zigbee": self._zigbee_seuranta_tila()["seuranta"].julkinen(time.time(), _laite_id)}' in h
     assert "self._zigbee_kuuntele(s, jatka=bool(tiedot.get(\"jatka\")))" in h
