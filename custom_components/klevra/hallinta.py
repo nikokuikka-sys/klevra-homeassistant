@@ -1084,7 +1084,8 @@ class Hallinta:
         return p
 
     async def _puhaltimet(self, _tiedot):
-        return {"puhaltimet": self._puhallin_olio().lista()}
+        # 1.38.0: profiilit (Varttivahdin kylpyhuone, sauna, huippuimuri, autotalli, radon, muu) sovellukselle.
+        return {"puhaltimet": self._puhallin_olio().lista(), "profiilit": self._puhallin_olio().profiilit()}
 
     async def _puhallin_tallenna(self, tiedot):
         from .puhallin import PuhallinVirhe

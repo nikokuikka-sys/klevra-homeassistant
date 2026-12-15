@@ -147,8 +147,8 @@ KIELLETYT_KENTAT = {"entity_id", "device_id", "area_id", "label_id"}
 #
 # 🔴 NIMETYT TOIMINNOT, EI VAPAATA KUTSUA. Jokainen alla oleva on yksi
 # Python-funktio `hallinta.py`:ssa. Palvelin ei voi pyytää mitään muuta.
-HALLINTA_VERSIO = 23
-LISAOSA_VERSIO = "1.37.1"
+HALLINTA_VERSIO = 24
+LISAOSA_VERSIO = "1.38.0"
 HALLINTA_TOIMINNOT = (
     "tila",            # HA-versio, integraatiot, Zigbee/Matter valmiina?
     "loydetyt",        # HA:n itse löytämät laitteet (zeroconf, dhcp, ssdp…)
@@ -237,6 +237,8 @@ HALLINTA_TOIMINNOT = (
     # ── 1.32.0 (HALLINTA_VERSIO 21): ei uusia toimintoja; `zwave_asenna` hyväksyy verkkoradion tcp://osoite:portti ──
     # ── 1.34.0 (HALLINTA_VERSIO 22): ohjattu Zigbee-liitos [Niko 15.12.2026] (zigbee.py) ──
     "zigbee_seuranta",         # liittyvät laitteet vaiheittain: liittyi → haastatellaan → valmis
+    # ── 1.38.0 (HALLINTA_VERSIO 24): puhaltimen profiilit [Niko 15.12.2026] — ei uusia toimintoja: `puhallin_tallenna`
+    #    hyväksyy asetuksissa `profiili` ja radonille tyhjän kosteusanturin; `puhaltimet` palauttaa myös `profiilit`. ──
     # ── 1.35.0 (HALLINTA_VERSIO 23): suoraan paritetun kytkimen irrotus valosta [Niko 15.12.2026] (zigbee.py) ──
     "zigbee_valon_ryhmat",     # valon Zigbee-ryhmät (Groups-klusteri), HA:n omat merkitty
     "zigbee_valon_ryhma_poista",  # valo pois yhdestä ryhmästä; HA:n omaa ryhmää ei

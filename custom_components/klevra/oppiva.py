@@ -24,12 +24,58 @@ OLETUKSET = {
     "yla": None,              # ehdoton yläraja (%), None = ei
     "sauna_raja": 70.0,       # °C: sauna käynnissä
     "kuivaus_max_min": 90.0,  # saunan jälkeinen kuivaus enintään
+    "lampo_min": None,        # °C: jäätymisraja (1.38.0), alle → ei käynnistetä, käynti lopetetaan
 }
 RAJAT = {
     "nousu": (3.0, 40.0), "akillinen": (1.0, 20.0), "pois_marginaali": (0.0, 15.0), "tasaantuminen": (0.2, 5.0),
     "min_kaynti_min": (1.0, 60.0), "max_kaynti_min": (10.0, 360.0), "tauko_min": (0.0, 240.0), "yla": (40.0, 100.0),
-    "sauna_raja": (40.0, 110.0), "kuivaus_max_min": (10.0, 240.0),
+    "sauna_raja": (40.0, 110.0), "kuivaus_max_min": (10.0, 240.0), "lampo_min": (-30.0, 30.0),
 }
+
+# 🌀 1.38.0 PROFIILIT (Niko 15.12.2026: «puhaltimen osio jossa tekoäly tekee profiilin kuten Varttivahdissa»).
+# Varttivahdin profiilit (Aula `puhallin-suunnitelma.cjs` PROFIILIT ja `sahko-puhallin-automaatio.js` SUOSITUKSET):
+# oletusrajat ja käytös profiilin mukaan. Profiili antaa vain oletukset: käyttäjän omat arvot voittavat.
+#   sauna      = saunan tunnistus lämpöanturista (odotus ja kuivaus)
+#   jatkuva    = radon: käy koko ajan, ei sammuteta (paitsi asukas käsin → tauko)
+#   lampo_min  = jäätymisraja: kylmää ilmaa ei puhalleta jäätyvään tilaan (lämpöanturi)
+PROFIILIT = {
+    "kylpyhuone": {"nimi": "Kylpyhuone", "oletukset": {"yla": 70.0, "nousu": 5.0, "min_kaynti_min": 15.0, "max_kaynti_min": 90.0},
+                   "sauna": True, "jatkuva": False,
+                   "kuvaus": "Suihku ja sauna: käynnistyy kosteuden noustessa, kuivaa saunan jälkeen."},
+    "sauna": {"nimi": "Sauna", "oletukset": {"yla": 60.0, "nousu": 5.0, "min_kaynti_min": 30.0, "max_kaynti_min": 180.0},
+              "sauna": True, "jatkuva": False,
+              "kuvaus": "Odottaa saunan ajan ja kuivaa löylyhuoneen sen jälkeen."},
+    "huippuimuri": {"nimi": "Huippuimuri", "oletukset": {"yla": 70.0, "nousu": 5.0, "min_kaynti_min": 15.0, "max_kaynti_min": 120.0,
+                                                         "lampo_min": 5.0},
+                    "sauna": False, "jatkuva": False,
+                    "kuvaus": "Kosteusraja ja jäätymisraja +5 °C: kylmää ilmaa ei puhalleta jäätyvään tilaan."},
+    "autotalli": {"nimi": "Autotalli", "oletukset": {"yla": 75.0, "nousu": 8.0, "min_kaynti_min": 30.0, "max_kaynti_min": 180.0,
+                                                     "lampo_min": 5.0},
+                  "sauna": False, "jatkuva": False,
+                  "kuvaus": "Kosteusraja 75 %, jäätymisraja +5 °C. Märkä auto kuivuu ilman, että talli jäätyy."},
+    "radon": {"nimi": "Radon", "oletukset": {"min_kaynti_min": 60.0},
+              "sauna": False, "jatkuva": True,
+              "kuvaus": "Jatkuva käynti, ei sammuteta. Ei tarvitse kosteusanturia."},
+    "muu": {"nimi": "Muu", "oletukset": {}, "sauna": True, "jatkuva": False,
+            "kuvaus": "Oletusrajat: opittu perustaso, äkillinen nousu ja saunan tunnistus."},
+}
+NIMI_PROFIILI = (("radon", "radon"), ("huippuimuri", "huippuimuri"), ("autotalli", "autotalli"), ("talli", "autotalli"),
+                 ("sauna", "sauna"), ("kylpy", "kylpyhuone"), ("suihku", "kylpyhuone"), ("pesu", "kylpyhuone"),
+                 ("wc", "kylpyhuone"), ("vessa", "kylpyhuone"))
+
+
+def profiili_nimesta(*tekstit):
+    """Varttivahdin `profiiliNimesta`: ensimmäinen osuma puhaltimen nimestä, laitteen nimestä tai huoneesta."""
+    t = " ".join(str(x or "") for x in tekstit).lower()
+    for sana, p in NIMI_PROFIILI:
+        if sana in t:
+            return p
+    return None
+
+
+def profiilit_sovellukselle():
+    return [{"id": k, "nimi": v["nimi"], "kuvaus": v["kuvaus"], "oletukset": {**v["oletukset"]},
+             "sauna": v["sauna"], "jatkuva": v["jatkuva"]} for k, v in PROFIILIT.items()]
 LOKERO_S = 300               # perustason lokero 5 min
 LOKEROITA = 7 * 24 * 12      # 7 vrk
 PERUSTASO_IKKUNA = 72 * 12   # 72 h
@@ -42,9 +88,17 @@ class AsetusVirhe(ValueError):
 
 
 def asetukset(syote):
-    """Käyttäjän asetukset rajattuina. Tuntematon avain ohitetaan, kelvoton arvo = virhe (ei hiljaa oletukseen)."""
+    """Käyttäjän asetukset rajattuina. Tuntematon avain ohitetaan, kelvoton arvo = virhe (ei hiljaa oletukseen).
+    1.38.0: `profiili` antaa oletukset (käyttäjän arvo voittaa); tuntematon profiili = virhe."""
+    syote = dict(syote or {})
+    profiili = syote.pop("profiili", None) or None
+    if profiili is not None and profiili not in PROFIILIT:
+        raise AsetusVirhe("puhallin_profiili_ei_kelpaa")
     ulos = dict(OLETUKSET)
-    for k, v in (syote or {}).items():
+    if profiili:
+        ulos.update(PROFIILIT[profiili]["oletukset"])
+    ulos["profiili"] = profiili
+    for k, v in syote.items():
         if k not in OLETUKSET:
             continue
         if v is None or v == "":
@@ -186,6 +240,10 @@ class Oppiva:
             self.tila = "odottaa"
         return "pois"
 
+    @property
+    def profiili(self):
+        return PROFIILIT.get(self.aset.get("profiili") or "muu", PROFIILIT["muu"])
+
     def havainto(self, nyt, kosteus=None, lampo=None):
         """Uusi lukema tai ajastettu tarkistus (kosteus None). Palauttaa 'paalle', 'pois' tai None."""
         a = self.aset
@@ -196,12 +254,32 @@ class Oppiva:
         else:
             self.viimeisin = kosteus
             self._kirjaa(nyt, kosteus)
+        lampo = self.lampo
+
+        # 🌀 Radon (1.38.0): jatkuva käynti ilman kosteusanturia. Asukkaan käsin sammutus → tauko, sitten taas päälle.
+        if self.profiili["jatkuva"]:
+            if self.tila == "tauko" and self.tauko_asti and nyt < self.tauko_asti:
+                return None
+            if self.tila != "kay":
+                self.tila, self.syy, self.alkoi, self.tauko_asti = "kay", "radon_jatkuva", nyt, None
+                return "paalle"
+            return None
+
         if kosteus is None:
             return None
         perus, _ = self.perustaso(nyt)
 
-        # Sauna: puhallin odottaa saunan ajan ja kuivaa sen jälkeen (kuten Varttivahti).
-        lampo = self.lampo
+        # ❄️ Jäätymisraja (1.38.0): kylmää ilmaa ei puhalleta jäätyvään tilaan.
+        if a.get("lampo_min") is not None and lampo is not None and lampo < a["lampo_min"]:
+            if self.tila in ("kay", "kuivaus"):
+                return self._lopeta(nyt, "jaatymisraja")
+            if self.tila == "odottaa":
+                self.syy = "jaatymisraja"
+            return None
+
+        # Sauna: puhallin odottaa saunan ajan ja kuivaa sen jälkeen (kuten Varttivahti). Profiili voi ohittaa (1.38.0).
+        if not self.profiili["sauna"]:
+            lampo = None
         if lampo is not None and lampo >= a["sauna_raja"]:
             if self.tila != "sauna":
                 edellinen = self.tila
@@ -210,7 +288,7 @@ class Oppiva:
                 return "pois" if edellinen in ("kay", "kuivaus") else None
             return None
         if self.tila == "sauna":
-            if lampo is not None and lampo < a["sauna_raja"] - 10:
+            if lampo is None or lampo < a["sauna_raja"] - 10:
                 self.kuivaus_asti = nyt + a["kuivaus_max_min"] * 60
                 r = self._aloita(nyt, "kuivaus", "saunan_jalkeen", kosteus)
                 self.lahto = perus if perus is not None else self.lahto
@@ -258,5 +336,18 @@ class Oppiva:
             "nousu_5min": round(self._nousu(nyt, self.viimeisin, 5 * 60), 1) if self.viimeisin is not None else None,
             "alkoi": self.alkoi, "lahto": self.lahto, "tauko_asti": self.tauko_asti, "kuivaus_asti": self.kuivaus_asti,
             "historia_h": round(len([x for x in self.lokerot if x[0] >= nyt - PERUSTASO_IKKUNA * LOKERO_S]) * LOKERO_S / 3600, 1),
-            "piikit": self.piikit(nyt), "tapahtumat": self.tapahtumat[-10:], "asetukset": self.aset,
+            # 🔴 Asetuksissa vain luvut: vanha sovellus purkaa ne [String: Double?]-sanakirjaksi, ja teksti kaataisi koko
+            # puhallinlistan. Profiili on oma kenttänsä.
+            "piikit": self.piikit(nyt), "tapahtumat": self.tapahtumat[-10:],
+            "asetukset": {k: v for k, v in self.aset.items() if k != "profiili"},
+            "profiili": self.aset.get("profiili"), "opittu_ehdotus": self.opittu_ehdotus(nyt),
         }
+
+    def opittu_ehdotus(self, nyt):
+        """1.38.0: profiili opitusta käytöstä (14 vrk tapahtumat). Sauna-kerrat → kylpyhuone (sauna mukana),
+        toistuvat suihkut → kylpyhuone. None, jos tapahtumia ei ole tarpeeksi (ei arvata)."""
+        raja = nyt - 14 * 86400
+        lajit = [e.get("laji") for e in self.tapahtumat if (e.get("alku") or 0) >= raja]
+        if lajit.count("sauna") >= 2 or lajit.count("suihku") >= 3:
+            return "kylpyhuone"
+        return None

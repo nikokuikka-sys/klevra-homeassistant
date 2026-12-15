@@ -133,3 +133,63 @@ def test_kaynnin_aikaiset_lukemat_eivat_nosta_perustasoa():
     aja(o, nyt, 100, lambda m: 50 + m * 3 if m < 10 else 80.0)   # käy 100 min 80 %:ssa
     assert o.tila == "kay" and len(o.lokerot) <= ennen + 1 and max(x[1] for x in o.lokerot) < 60
     assert o.perustaso(nyt + 6000)[0] == 50.0
+
+
+# ── 1.38.0: profiilit (Niko 15.12.2026 «tekoäly tekee profiilin kuten Varttivahdissa») ──
+
+def test_profiili_antaa_oletukset_kayttajan_arvo_voittaa():
+    a = O.asetukset({"profiili": "autotalli"})
+    assert a["profiili"] == "autotalli" and a["yla"] == 75.0 and a["nousu"] == 8.0 and a["lampo_min"] == 5.0
+    b = O.asetukset({"profiili": "autotalli", "yla": 80})
+    assert b["yla"] == 80.0
+    c = O.asetukset({})
+    assert c["profiili"] is None and c["yla"] is None and c["nousu"] == O.OLETUKSET["nousu"]   # vanhat puhaltimet ennallaan
+    with pytest.raises(O.AsetusVirhe):
+        O.asetukset({"profiili": "keksitty"})
+
+
+def test_radon_kay_jatkuvasti_ilman_kosteutta():
+    o = O.Oppiva({"profiili": "radon"})
+    assert o.havainto(1000.0) == "paalle" and o.tila == "kay" and o.syy == "radon_jatkuva"
+    assert o.havainto(2000.0) is None                       # ei sammuteta
+    o.tila, o.tauko_asti = "tauko", 5000.0                   # asukas sammutti käsin → tauko
+    assert o.havainto(3000.0) is None
+    assert o.havainto(6000.0) == "paalle"
+
+
+def test_jaatymisraja_estaa_ja_lopettaa():
+    o = O.Oppiva({"profiili": "huippuimuri"})
+    t = 1_000_000.0
+    assert o.havainto(t, 50.0, lampo=2.0) is None and o.syy == "jaatymisraja"
+    assert o.havainto(t + 60, 90.0, lampo=2.0) is None       # yli rajan, mutta pakkasella ei käynnistetä
+    assert o.havainto(t + 120, 90.0, lampo=8.0) == "paalle"
+    assert o.havainto(t + 180, 90.0, lampo=3.0) == "pois" and o.syy == "jaatymisraja"
+
+
+def test_huippuimurilla_ei_saunaa_lampoanturista():
+    o = O.Oppiva({"profiili": "huippuimuri"})
+    assert o.havainto(1_000_000.0, 50.0, lampo=80.0) is None
+    assert o.tila == "odottaa"                                # 80 °C ei ole sauna huippuimurille
+    k = O.Oppiva({"profiili": "kylpyhuone"})
+    k.havainto(1_000_000.0, 50.0, lampo=80.0)
+    assert k.tila == "sauna"
+
+
+def test_profiili_nimesta_ja_opitusta():
+    assert O.profiili_nimesta("Autotallin huippuimuri") == "huippuimuri"
+    assert O.profiili_nimesta("Radon imuri") == "radon"
+    assert O.profiili_nimesta("Puhallin", "", "Kylpyhuone") == "kylpyhuone"
+    assert O.profiili_nimesta("Puhallin") is None
+    o = O.Oppiva()
+    nyt = 2_000_000.0
+    o.tapahtumat = [{"alku": nyt - 3600 * i, "laji": "suihku"} for i in (1, 25, 49)]
+    assert o.opittu_ehdotus(nyt) == "kylpyhuone"
+    assert O.Oppiva().opittu_ehdotus(nyt) is None
+    assert {p["id"] for p in O.profiilit_sovellukselle()} == {"kylpyhuone", "sauna", "huippuimuri", "autotalli", "radon", "muu"}
+
+
+def test_kuvauksen_asetuksissa_vain_luvut():
+    """Vanha sovellus purkaa asetukset lukuina: profiili omana kenttänään (1.38.0)."""
+    k = O.Oppiva({"profiili": "kylpyhuone"}).kuvaus(1_000_000.0)
+    assert k["profiili"] == "kylpyhuone"
+    assert all(v is None or isinstance(v, (int, float)) for v in k["asetukset"].values())

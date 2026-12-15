@@ -116,4 +116,4 @@ def test_hallinta_ei_poista_ha_ryhmaa_ja_tulos_omalla_avaimella():
     assert 'if g in ha:\n            raise Hylatty("ha_ryhma_poistetaan_ryhmista")' in h
     assert 'return {"valon_ryhmat": {"laite_id": laite.id, "ryhmat": zigbee.ryhmarivit(per, ha)}}' in h
     c = (POLKU / "const.py").read_text()
-    assert '"zigbee_valon_ryhmat"' in c and '"zigbee_valon_ryhma_poista"' in c and "HALLINTA_VERSIO = 23" in c
+    assert '"zigbee_valon_ryhmat"' in c and '"zigbee_valon_ryhma_poista"' in c and re.search(r"HALLINTA_VERSIO = (2[3-9]|[3-9]\d)", c)
