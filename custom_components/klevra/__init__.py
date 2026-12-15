@@ -131,6 +131,20 @@ async def async_setup_entry(hass, entry):
     puhaltimet = OppivatPuhaltimet(hass)
     await puhaltimet.lataa()
     hass.data[PUHALLIN_AVAIN] = puhaltimet
+    # 🌐 1.33.0: etäyhteyden http-asetus on HA:n uudessa mallissa koekäytössä viisi minuuttia. Vahvistetaan Klevran
+    # oma muutos heti, kun HA on käynnistynyt (silta toimii = HA toimii). Käyttäjän omaan koekäyttöön ei kosketa.
+    async def _vahvista_http(_e=None):
+        from . import http_tallennus
+
+        try:
+            await http_tallennus.vahvista(hass)
+        except Exception as e:  # noqa: BLE001  vahvistus ei saa kaataa siltaa
+            _LOGGER.warning("Klevra-etäyhteys: http-asetuksen vahvistus epäonnistui: %s", e)
+
+    if getattr(hass, "is_running", False):
+        hass.async_create_task(_vahvista_http())
+    else:
+        entry.async_on_unload(hass.bus.async_listen_once("homeassistant_started", _vahvista_http))
     return True
 
 
