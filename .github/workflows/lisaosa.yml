@@ -1,0 +1,30 @@
+# 🌐 Etäyhteyslisäosan rakennus samoin kuin Supervisor sen tekee (BUILD_FROM build.yaml:sta), kummallekin arkkitehtuurille.
+# [Rukotie 15.12.2026: «An unknown error occurred while trying to build the image»] Rakennusvirhe näkyi vasta kotona,
+# koska mikään ei rakentanut lisäosaa ennen julkaisua.
+name: Lisäosan rakennus
+on:
+  push:
+    paths: ["klevra_etayhteys/**", ".github/workflows/lisaosa.yml"]
+  pull_request:
+    paths: ["klevra_etayhteys/**", ".github/workflows/lisaosa.yml"]
+jobs:
+  rakenna:
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        arch: [amd64, aarch64]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: docker/setup-qemu-action@v3
+      - uses: docker/setup-buildx-action@v3
+      - name: Rakenna
+        run: |
+          POHJA=$(grep "^  ${{ matrix.arch }}:" klevra_etayhteys/build.yaml | awk '{print $2}')
+          ALUSTA=$([ "${{ matrix.arch }}" = aarch64 ] && echo linux/arm64 || echo linux/amd64)
+          docker buildx build --platform "$ALUSTA" --load -t etayhteys-testi \
+            --build-arg BUILD_FROM="$POHJA" --build-arg BUILD_ARCH=${{ matrix.arch }} klevra_etayhteys
+      - name: cloudflared toimii kuvassa
+        run: |
+          ALUSTA=$([ "${{ matrix.arch }}" = aarch64 ] && echo linux/arm64 || echo linux/amd64)
+          docker run --rm --platform "$ALUSTA" --entrypoint /usr/bin/cloudflared etayhteys-testi --version
+          docker run --rm --platform "$ALUSTA" --entrypoint test etayhteys-testi -x /run.sh
