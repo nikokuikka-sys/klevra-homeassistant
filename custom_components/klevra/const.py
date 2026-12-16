@@ -157,7 +157,7 @@ KIELLETYT_KENTAT = {"entity_id", "device_id", "area_id", "label_id"}
 # ── 1.71.0 (HALLINTA 49, Niko 16.12.2026 klo 22.40 «sallia automaattiset päivitykset … käynnistyisi uudelleen»):
 #    autopaivitys.py: ryhmät (Klevra, laitteet, sovellukset, HA), yöikkuna, esteet, odotus, yksi kerrallaan, loki.
 HALLINTA_VERSIO = 50
-LISAOSA_VERSIO = "1.72.1"
+LISAOSA_VERSIO = "1.72.2"
 HALLINTA_TOIMINNOT = (
     "tila",            # HA-versio, integraatiot, Zigbee/Matter valmiina?
     "loydetyt",        # HA:n itse löytämät laitteet (zeroconf, dhcp, ssdp…)
@@ -213,6 +213,7 @@ HALLINTA_TOIMINNOT = (
     "kiukaat",         # 🧖 saunan kiukaat (lämpöanturin mukaan arvioitu kulutus): asetukset, tila, tänään kWh
     "kiuas_aseta",     # {anturi, nimi, teho_w, asetukset}; teho 0 poistaa
     "kiuas_laske_takautuvasti",  # {anturi, alkaen?} → kulutus lämpöhistoriasta energia-anturin tilastoihin (HALLINTA 47)
+    # ── 1.72.2 (HALLINTA_VERSIO 50): ei uusia toimintoja; kiukaan tila alustetaan lämpöhistoriasta käynnistyksessä (saunatila ei pääty uudelleenkäynnistykseen) ──
     # ── 1.72.1 (HALLINTA_VERSIO 50): ei uusia toimintoja; historiahaun argumentit HA:n järjestyksessä (limit=True → yksi rivi: suorat käyrät, sulkematon käynti, tyhjä liikehistoria) ──
     # ── 1.72.0 (HALLINTA_VERSIO 50): ei uusia toimintoja; kiukaan tila omana anturina `sensor.<kiuas>_tila` (pois/lampenee/yllapito) ja `kiukaat` → tila_anturi [Niko 16.12.2026, saunatila kiukaan mukaan] ──
     # ── 1.23.0 (HALLINTA_VERSIO 13): oppiva kylpyhuoneen puhallin kotona [Niko 14.12.2026] ──
