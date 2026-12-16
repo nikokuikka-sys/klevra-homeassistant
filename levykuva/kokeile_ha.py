@@ -54,14 +54,30 @@ def pyynto(metodi, polku, data=None, token=None, lomake=False, aika=15):
             otsakkeet["Content-Type"] = "application/json"
     if token:
         otsakkeet["Authorization"] = f"Bearer {token}"
-    req = urllib.request.Request(OSOITE + polku, data=runko, headers=otsakkeet, method=metodi)
-    try:
-        with _AVAAJA.open(req, timeout=aika) as vastaus:
-            sisalto = vastaus.read()
-            tila = vastaus.status
-    except urllib.error.HTTPError as virhe:
-        sisalto = virhe.read()
-        tila = virhe.code
+    url = OSOITE + polku
+    for _ in range(3):
+        req = urllib.request.Request(url, data=runko, headers=otsakkeet, method=metodi)
+        try:
+            with _AVAAJA.open(req, timeout=aika) as vastaus:
+                sisalto = vastaus.read()
+                tila = vastaus.status
+            break
+        except urllib.error.HTTPError as virhe:
+            sisalto = virhe.read()
+            tila = virhe.code
+            kohde = virhe.headers.get("Location") or ""
+            if 300 <= tila < 400:
+                # Ohjausta seurataan vain samaan isäntään ja porttiin. Muuten
+                # palautetaan ohjauksen kohde lokia varten.
+                uusi = urllib.parse.urljoin(url, kohde)
+                if (tila in (307, 308) and kohde
+                        and urllib.parse.urlsplit(uusi).netloc == urllib.parse.urlsplit(OSOITE).netloc):
+                    url = uusi
+                    continue
+                return tila, f"Location: {kohde}"
+            break
+    else:
+        return tila, f"ohjauskierre, viimeisin Location: {url}"
     try:
         return tila, json.loads(sisalto or b"null")
     except ValueError:
