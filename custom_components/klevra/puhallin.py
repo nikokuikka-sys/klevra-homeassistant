@@ -347,7 +347,7 @@ class OppivatPuhaltimet:
 
     # ── 1.42.0: historia ja tapahtumien korjaus ─────────────────────────────
 
-    async def historia(self, pid, jakso, teho_w=None, kuukausi=None, vuosi=None):
+    async def historia(self, pid, jakso, teho_w=None, kuukausi=None, vuosi=None, jalkeen=None):
         if pid not in self.data:
             raise PuhallinVirhe("puhallinta_ei_loydy")
         r, o = self.data[pid], self.oppivat[pid]
@@ -406,6 +406,7 @@ class OppivatPuhaltimet:
             except Exception:  # noqa: BLE001
                 sau = []
             k["sauna_pisteet"] = [[t, v] for t, v in puhallinhistoria.lokeroi(sau, k["alku"], k["loppu"], k["lokero_s"])] if sau else []
+        k = puhallinhistoria.rajaa_jalkeen(k, jalkeen) if jalkeen is not None else k   # klevra-home #416
         kuv = o.kuvaus(nyt)
         return {**k, "perustaso": kuv["perustaso"], "kaynnistysraja": kuv["kaynnistysraja"],
                 "yla": o.aset.get("yla"), "pois_marginaali": o.aset.get("pois_marginaali")}
