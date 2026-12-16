@@ -198,6 +198,8 @@ HALLINTA_TOIMINNOT = (
     # ── 1.22.0 (HALLINTA_VERSIO 12): laitteen arvioitu teho sovelluksesta [Niko 14.12.2026] ──
     "tehot",           # laitteet, joille on annettu teho (arvioitu energia, sensor.py)
     "teho_aseta",      # yhden laitteen teho W; 0 poistaa arvioinnin
+    "kiukaat",         # 🧖 saunan kiukaat (lämpöanturin mukaan arvioitu kulutus): asetukset, tila, tänään kWh
+    "kiuas_aseta",     # {anturi, nimi, teho_w, asetukset}; teho 0 poistaa
     # ── 1.23.0 (HALLINTA_VERSIO 13): oppiva kylpyhuoneen puhallin kotona [Niko 14.12.2026] ──
     "puhaltimet",        # oppivat puhaltimet: tila, perustaso, opitut piikit, tapahtumat
     "puhallin_tallenna", # uusi tai muutettu (puhallin, kosteusanturi, saunan lämpöanturi, asetukset)

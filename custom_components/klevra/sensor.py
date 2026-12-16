@@ -16,7 +16,7 @@ from homeassistant.core import callback
 from homeassistant.helpers import device_registry, entity_registry
 from homeassistant.helpers.event import async_track_state_change_event, async_track_time_interval
 
-from .laskenta import arvioi_teho, kelpo_liitetyt, kelpo_teho, kertyma_kwh, liitetty_tunnus
+from .laskenta import Kiuas, arvioi_teho, kelpo_kiuas, kelpo_liitetyt, kelpo_teho, kertyma_kwh, liitetty_tunnus
 
 PAIVITYS = timedelta(seconds=60)
 
@@ -61,6 +61,14 @@ async def async_setup_entry(hass, entry, async_add_entities):
         for k in kelpo_liitetyt(lista) or []:
             uudet.append(ArvioituTeho(hass, entry, eid, k["teho_w"], liitetty=k["nimi"]))
             uudet.append(ArvioituEnergia(hass, entry, eid, k["teho_w"], liitetty=k["nimi"]))
+    # 🧖 Saunan kiuas löylyhuoneen lämpöanturin mukaan (Niko 16.12.2026): yksi tilakone, teho- ja energia-anturi.
+    for eid, raaka in list((entry.options.get("kiukaat") or {}).items())[:2]:
+        k = kelpo_kiuas(raaka) if isinstance(eid, str) and eid.startswith("sensor.") else None
+        if k is None:
+            continue
+        kiuas = Kiuas(k["teho_w"], k["asetukset"])
+        uudet.append(KiuasTeho(hass, eid, k, kiuas))
+        uudet.append(KiuasEnergia(hass, eid, k, kiuas))
     async_add_entities(uudet)
 
 
@@ -166,3 +174,91 @@ class ArvioituEnergia(_Pohja, RestoreSensor):
 
         self.async_on_remove(async_track_state_change_event(self.hass, [self._lahde], muuttui))
         self.async_on_remove(async_track_time_interval(self.hass, ajastin, PAIVITYS))
+
+
+
+class _KiuasPohja:
+    """🧖 Kiukaan arvio: lähde on löylyhuoneen lämpöanturi, rivi näkyy omana laitteenaan («liitetty»), ryhmä Lämmitys."""
+    _attr_has_entity_name = False
+    _attr_should_poll = False
+
+    def __init__(self, hass, eid, tieto, kiuas):
+        self.hass = hass
+        self._lahde = eid
+        self._k = kiuas
+        self._nimi = tieto["nimi"]
+        self._tunnus = eid + "_kiuas"
+        self._tanaan = (time.strftime("%Y-%m-%d"), 0.0)
+        self._perus = {"lahde": eid, "nimellisteho_w": tieto["teho_w"], "arvio": True, "liitetty": tieto["nimi"],
+                       "kiuas": True, "kiuas_asetukset": tieto["asetukset"]}
+
+    @property
+    def extra_state_attributes(self):
+        return {**self._perus, "kiuas_tila": self._k.tila, "tanaan_kwh": round(self._tanaan[1], 3)}
+
+
+class KiuasTeho(_KiuasPohja, SensorEntity):
+    _attr_device_class = SensorDeviceClass.POWER
+    _attr_state_class = SensorStateClass.MEASUREMENT
+    _attr_native_unit_of_measurement = UnitOfPower.WATT
+
+    def __init__(self, hass, eid, tieto, kiuas):
+        super().__init__(hass, eid, tieto, kiuas)
+        self._attr_unique_id = f"klevra_kiuas_teho_{self._tunnus}"
+        self._attr_name = f"{self._nimi} arvioitu teho"
+
+    @property
+    def native_value(self):
+        return self._k.teho()
+
+    async def async_added_to_hass(self):
+        @callback
+        def paivita(_e):
+            self.async_write_ha_state()
+
+        self.async_on_remove(async_track_state_change_event(self.hass, [self._lahde], paivita))
+        self.async_on_remove(async_track_time_interval(self.hass, paivita, PAIVITYS))
+
+
+class KiuasEnergia(_KiuasPohja, RestoreSensor):
+    """Energia kertyy varmistuneelta ajalta (Kiuas.kertyma, viive ~12 min): total_increasing ei koskaan laske."""
+    _attr_device_class = SensorDeviceClass.ENERGY
+    _attr_state_class = SensorStateClass.TOTAL_INCREASING
+    _attr_native_unit_of_measurement = UnitOfEnergy.KILO_WATT_HOUR
+    _attr_suggested_display_precision = 3
+
+    def __init__(self, hass, eid, tieto, kiuas):
+        super().__init__(hass, eid, tieto, kiuas)
+        self._attr_unique_id = f"klevra_kiuas_energia_{self._tunnus}"
+        self._attr_name = f"{self._nimi} arvioitu energia"
+        self._kwh = 0.0
+
+    @property
+    def native_value(self):
+        return round(self._kwh, 4)
+
+    def _lue(self):
+        t = self.hass.states.get(self._lahde)
+        nyt = time.time()
+        if t is not None:
+            self._k.havainto(nyt, t.state)
+        lisa = self._k.kertyma(nyt)
+        self._kwh += lisa
+        paiva = time.strftime("%Y-%m-%d")
+        self._tanaan = (paiva, (self._tanaan[1] if self._tanaan[0] == paiva else 0.0) + lisa)
+
+    async def async_added_to_hass(self):
+        edellinen = await self.async_get_last_sensor_data()
+        if edellinen is not None and edellinen.native_value is not None:
+            try:
+                self._kwh = max(0.0, float(edellinen.native_value))
+            except (TypeError, ValueError):
+                self._kwh = 0.0
+
+        @callback
+        def paivita(_e):
+            self._lue()
+            self.async_write_ha_state()
+
+        self.async_on_remove(async_track_state_change_event(self.hass, [self._lahde], paivita))
+        self.async_on_remove(async_track_time_interval(self.hass, paivita, PAIVITYS))
