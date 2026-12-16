@@ -12,6 +12,8 @@ Periaatteet:
   · 🔴 Palautus talteen otettuun tilaan (hvac_mode, temperature, preset_mode) vanhenemisessa ja poistossa. Talteen otto vain kerran
     (ensimmäisen komennon alla), jotta uusi aikataulu ei ylikirjoita alkuperäistä tilaa oman komentonsa tilalla.
   · Lokiin vain entiteetti, tila ja tavoite. Tunnisteita ei koskaan.
+  · Tilat: lammitys | valmius | pois (piiri, `climate`) ja kayttovesi | pois (käyttövesi, `water_heater`; Aulan `vicare_kv`).
+    `kayttovesi` water_heaterille = aseta käyttöveden tavoite; `climate`-entiteetille se ohitetaan (virhe kayttovesi_ei_climatelle).
 Säännöt palauttavat toimet; HA-kerros (lammitysaikataulu_ha.py) tekee ne:
   ("hvac", entity, mode) · ("lampo", entity, °C) · ("preset", entity, nimi) · ("wh_tila", entity, tila) · ("wh_lampo", entity, °C)
 """
@@ -19,7 +21,7 @@ from datetime import datetime, timezone
 import re
 
 DOMAINIT = ("climate", "water_heater")
-TILAT = ("lammitys", "valmius", "pois")
+TILAT = ("lammitys", "valmius", "pois", "kayttovesi")
 MAX_JAKSOJA = 24
 MAX_KESTO_S = 6 * 3600
 KH = re.compile(r"^[A-Za-z0-9_-]{1,80}$")
@@ -161,6 +163,8 @@ class LammitysAikataulut:
         tila, tavoite = j["tila"], j["tavoite"]
         min_t = laite.get("min_temp")
         if dom == "climate":
+            if tila == "kayttovesi":   # käyttövesi kuuluu water_heater-entiteetille; climatelle ei komentoa
+                return [], "kayttovesi_ei_climatelle"
             modes = laite.get("hvac_modes") or []
             if tila == "lammitys":
                 toimet = [("hvac", eid, "heat")] if "heat" in modes else ([("hvac", eid, "auto")] if "auto" in modes else [])
@@ -174,11 +178,14 @@ class LammitysAikataulut:
                     else ([], "valmiutta_ei_tueta")
             return ([("hvac", eid, "off")], None) if "off" in modes else ([], "pois_ei_tueta")
         ops = laite.get("hvac_modes") or []   # water_heater: operation_list
-        if tila == "lammitys":
+        if tila in ("lammitys", "kayttovesi"):   # kayttovesi: tavoite = käyttöveden lämpö (Aulan vicare_kv-rivi)
             return ([("wh_lampo", eid, tavoite)], None) if tavoite is not None else ([], "tavoite_puuttuu")
         if tila == "valmius":
             return ([("wh_lampo", eid, min_t)], None) if min_t is not None else ([], "valmiutta_ei_tueta")
-        return ([("wh_tila", eid, "off")], None) if "off" in ops else ([], "pois_ei_tueta")
+        # pois: off, jos varaaja tukee sitä; muuten pienin sallittu tavoite
+        if "off" in ops:
+            return [("wh_tila", eid, "off")], None
+        return ([("wh_lampo", eid, min_t)], None) if min_t is not None else ([], "pois_ei_tueta")
 
     def tick(self, nyt, laite_fn):
         """Aja aikataulut. `laite_fn(entity_id)` → laitekuvaus tai None. Palauttaa toimet (ja päivittää talteen/ajettu/virhe)."""

@@ -258,7 +258,7 @@ HALLINTA_TOIMINNOT = (
     #    `polku`-kentän HA:n sarjaporttiluettelosta ──
     "zha_vaihto_tila",     # {siirto: {...}} siirron eteneminen: vaihe, vaiheet, valmis, virhe, vanha_nollaamatta
     # ── 1.55.0 (HALLINTA_VERSIO 33): lämmityksen aikataulu kotona [Niko 16.12.2026, klevra-home docs/suunnitelmat/LAMMITYS-OHJAUS.md erä B] ──
-    "lammitys_aikataulu",         # {entity_id, kh, versio, voimassa_asti, jaksot[≤24]}: ajetaan kotona voimassa_asti (≤ 6 h) asti, sitten palautus
+    "lammitys_aikataulu",         # {entity_id, kh, versio, voimassa_asti, jaksot[≤24]}: tilat lammitys/valmius/pois (climate), kayttovesi/pois (water_heater); ajetaan voimassa_asti (≤ 6 h) asti, sitten palautus
     "lammitys_aikataulu_poista",  # {entity_id?}: aikataulu pois ja laite takaisin talteen otettuun tilaan
     "lammitys_aikataulu_tila",    # {aikataulut: [{entity_id, kh, versio, voimassa_asti, nyt, viimeisin_virhe?}]}
     # ── 1.49.0 (HALLINTA_VERSIO 29): ei uusia toimintoja; puhaltimen perustaso 7 vrk:n mediaani ja sammutus heti perustason +

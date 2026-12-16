@@ -152,6 +152,21 @@ def test_varaaja_water_heater():
     assert a.tick(T + 2 * H, lambda e: wh) == [("wh_tila", "water_heater.vv", "eco"), ("wh_lampo", "water_heater.vv", 50.0)]
 
 
+def test_kayttovesi_water_heaterille_asettaa_kayttoveden_lampotilan_ja_climatelle_ohitetaan():
+    wh = {"domain": "water_heater", "tila": "eco", "temperature": 50.0, "min_temp": 35, "max_temp": 65, "hvac_modes": ["eco"], "preset_modes": []}
+    a, _ = uusi()
+    a.aseta("water_heater.vv", "kh-kv", 1, aika(2 * H), jaksot((0, "kayttovesi", 58), (H, "pois", None)), wh, T)
+    assert a.tick(T + 1, lambda e: wh) == [("wh_lampo", "water_heater.vv", 58.0)]
+    # pois ilman off-tilaa → pienin sallittu tavoite
+    assert a.tick(T + H, lambda e: wh) == [("wh_lampo", "water_heater.vv", 35)]
+    b, laite = uusi()
+    aseta(b, jakso=jaksot((0, "kayttovesi", 22)))
+    assert b.tick(T + 1, laite) == [] and b.a[EID]["virhe"] == "kayttovesi_ei_climatelle"
+    c, _ = uusi()
+    c.aseta("water_heater.vv", "kh-kv", 1, aika(H), jaksot((0, "kayttovesi", None)), wh, T)
+    assert c.tick(T + 1, lambda e: wh) == [] and c.a["water_heater.vv"]["virhe"] == "tavoite_puuttuu"
+
+
 def test_uudelleenkaynnistys_aikataulu_ja_talteen_sailyvat_ja_vanhentunut_palautetaan():
     a, laite = uusi()
     aseta(a, asti=2 * H)
