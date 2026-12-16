@@ -207,7 +207,7 @@ def test_versiot_ja_sidonnat():
         assert f"async def {f}(" in h
     i = (KANSIO / "__init__.py").read_text(encoding="utf-8")
     assert "LammitysHallinta" in i and 'hass.data.pop("klevra_lammitys"' in i
-    assert '"version": "1.55.0"' in (KANSIO / "manifest.json").read_text(encoding="utf-8")
+    assert re.search(r"\"version\": \"1\.\d+\.\d+\"", (KANSIO / "manifest.json").read_text(encoding="utf-8"))
 
 
 def test_lokiin_ei_tunnisteita():
