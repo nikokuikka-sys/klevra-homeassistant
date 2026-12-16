@@ -151,8 +151,8 @@ KIELLETYT_KENTAT = {"entity_id", "device_id", "area_id", "label_id"}
 #    hyväksyvät `jalkeen` (epoch s) → vain sen jälkeiset; vastaus kertoo käytetyn rajan (`jalkeen` / `alkaen_tunti`).
 #    Vanha lisäosa ohittaa kentän ja palauttaa koko jakson, joten sovellus yhdistää vain rajan saatuaan.
 #    🔴 VERSIONUMERO (LISAOSA_VERSIO / HALLINTA_VERSIO) ANNETAAN HOME 1:LTÄ ENNEN YHDISTÄMISTÄ.
-HALLINTA_VERSIO = 46
-LISAOSA_VERSIO = "1.69.0"
+HALLINTA_VERSIO = 47
+LISAOSA_VERSIO = "1.70.0"
 HALLINTA_TOIMINNOT = (
     "tila",            # HA-versio, integraatiot, Zigbee/Matter valmiina?
     "loydetyt",        # HA:n itse löytämät laitteet (zeroconf, dhcp, ssdp…)
@@ -204,6 +204,7 @@ HALLINTA_TOIMINNOT = (
     "teho_aseta",      # yhden laitteen teho W; 0 poistaa arvioinnin
     "kiukaat",         # 🧖 saunan kiukaat (lämpöanturin mukaan arvioitu kulutus): asetukset, tila, tänään kWh
     "kiuas_aseta",     # {anturi, nimi, teho_w, asetukset}; teho 0 poistaa
+    "kiuas_laske_takautuvasti",  # {anturi, alkaen?} → kulutus lämpöhistoriasta energia-anturin tilastoihin (HALLINTA 47)
     # ── 1.23.0 (HALLINTA_VERSIO 13): oppiva kylpyhuoneen puhallin kotona [Niko 14.12.2026] ──
     "puhaltimet",        # oppivat puhaltimet: tila, perustaso, opitut piikit, tapahtumat
     "puhallin_tallenna", # uusi tai muutettu (puhallin, kosteusanturi, saunan lämpöanturi, asetukset)
@@ -293,6 +294,7 @@ HALLINTA_TOIMINNOT = (
     "energia_tunnit",      # {entiteetti, jalkeen?} energia- (kWh/Wh) tai teho-anturi (W/kW) → tunnit [{tunti, kwh}], yhteensa, laji (HA:n tilastot)
     # ── 1.69.0 (HALLINTA_VERSIO 46): kodin energiavirrat Lasku- ja Analyysi-osioon [Niko 16.12.2026] (energiajakso.py) ──
     "energia_jakso",       # {alku, loppu} ISO, ≤ 62 vrk → lahteet {rooli: [tilasto]}, tunnit [{tunti, verkosta, verkkoon, aurinko, akku_purku, akku_lataus}] (HA:n energiapaneeli)
+    # ── 1.70.0 (HALLINTA_VERSIO 47): kiukaan kulutus takautuvasti lämpöhistoriasta [Niko 16.12.2026] (kiuas_laske_takautuvasti; kiukaat → takautuva) ──
     # ── 1.57.0 (HALLINTA_VERSIO 35): ei uusia toimintoja; `automaatiot` kertoo myös HA:n omien automaatioiden kohde-entiteetit (`ha_omat`), jotta sovellus ryhmittelee ne ──
     # ── 1.56.0 (HALLINTA_VERSIO 34): ei uusia toimintoja; halytin_asetukset hyväksyy anturilajit lasirikko (kuoren anturi) ja vuoto (24 h -vahti: kriittinen ilmoitus kaikissa tiloissa, sireeni vain viritettynä) ──
     # ── 1.55.0 (HALLINTA_VERSIO 33): lämmityksen aikataulu kotona [Niko 16.12.2026, klevra-home docs/suunnitelmat/LAMMITYS-OHJAUS.md erä B] ──

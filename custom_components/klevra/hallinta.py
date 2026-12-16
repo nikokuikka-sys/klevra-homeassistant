@@ -1246,6 +1246,8 @@ class Hallinta:
 
     # ── 🧖 Saunan kiuas lämpöanturin mukaan (Niko 16.12.2026) ─────────────────
     async def _kiukaat(self, _tiedot):
+        from . import kiuastakautuva_ha
+
         e = self._entry_olio()
         kiukaat = dict(e.options.get("kiukaat") or {})
         ulos = []
@@ -1256,7 +1258,7 @@ class Hallinta:
                     tila = {"tila": t.attributes.get("kiuas_tila"), "tanaan_kwh": t.attributes.get("tanaan_kwh")}
                     if "energia" in t.entity_id:
                         break
-            ulos.append({"anturi": eid, **k, **tila})
+            ulos.append({"anturi": eid, **k, **tila, "takautuva": await kiuastakautuva_ha.tulos(self.hass, eid)})
         return {"kiukaat": ulos}
 
     async def _kiuas_aseta(self, tiedot):
@@ -1274,6 +1276,9 @@ class Hallinta:
         if tiedot.get("teho_w") in (0, 0.0, "0", None, ""):
             kiukaat.pop(eid, None)
             k = None
+            from . import kiuastakautuva_ha
+
+            await kiuastakautuva_ha.unohda(self.hass, eid)
         else:
             k = kelpo_kiuas({"nimi": tiedot.get("nimi"), "teho_w": tiedot.get("teho_w"), "asetukset": tiedot.get("asetukset") or {}})
             if k is None:
@@ -1283,6 +1288,31 @@ class Hallinta:
             kiukaat[eid] = k
         self.hass.config_entries.async_update_entry(e, options={**e.options, "kiukaat": kiukaat})
         return {"anturi": eid, "kiuas": k}
+
+    async def _kiuas_laske_takautuvasti(self, tiedot):
+        """{anturi, alkaen?} → kulutus lämpöhistoriasta kiukaan energia-anturin tilastoihin (vain ennen anturin omaa
+        ensimmäistä tilastotuntia; uusintaajo kirjoittaa samat tunnit). `alkaen` = epoch-sekunnit, oletus «julkaisusta»."""
+        from . import kiuastakautuva_ha
+
+        e = self._entry_olio()
+        eid = str(tiedot.get("anturi") or "").strip()
+        k = (e.options.get("kiukaat") or {}).get(eid)
+        if k is None:
+            raise Hylatty("kiuas_ei_kelpaa")
+        alkaen = tiedot.get("alkaen")
+        if alkaen not in (None, ""):
+            try:
+                alkaen = float(alkaen)
+            except (TypeError, ValueError):
+                raise Hylatty("alkaen_ei_kelpaa") from None
+            if not alkaen > 0:
+                raise Hylatty("alkaen_ei_kelpaa")
+        else:
+            alkaen = None
+        try:
+            return {"anturi": eid, "takautuva": await kiuastakautuva_ha.aja(self.hass, eid, k, alkaen)}
+        except kiuastakautuva_ha.TakautuvaVirhe as v:
+            raise Hylatty(str(v)) from None
 
     # ── 🌀 Oppiva kylpyhuoneen puhallin (1.23.0, Niko 14.12.2026) ─────────────
     #

@@ -201,7 +201,8 @@ class Kiuas:
         a = self.a
         if self.tila == "pois":
             ikkuna = [x for x in self.naytteet if x[0] >= nyt - a["nousu_min"] * 60]
-            alin = min(ikkuna, key=lambda x: x[1]) if ikkuna else None
+            # samanarvoisista viimeisin: nousu alkoi vasta tasaisen jakson lopussa (ei ikkunan alusta)
+            alin = min(ikkuna, key=lambda x: (x[1], -x[0])) if ikkuna else None
             if alin is not None and lampo - alin[1] >= a["nousu_c"]:
                 self._siirry("lampenee", alin[0], nyt)      # kiuas lähti päälle nousun alussa
                 self.huippu, self.korkea_aika, self.nousu_aika = lampo, nyt, nyt

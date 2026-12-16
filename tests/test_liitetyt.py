@@ -114,7 +114,7 @@ def _lataa_sensor(monkeypatch):
                                 "UnitOfPower": types.SimpleNamespace(WATT="W")},
         "homeassistant.core": {"callback": lambda f: f},
         "homeassistant.helpers": {"device_registry": None, "entity_registry": None},
-        "homeassistant.helpers.event": {"async_track_state_change_event": None, "async_track_time_interval": None},
+        "homeassistant.helpers.event": {"async_call_later": None, "async_track_state_change_event": None, "async_track_time_interval": None},
     }
     for nimi, sisalto in tyngat.items():
         m = types.ModuleType(nimi)
