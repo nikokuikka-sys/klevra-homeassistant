@@ -2,6 +2,7 @@
 Home Assistantissa tehty automaatio pois automations.yaml:sta roskakoriin ja takaisin alkuperäisellä id:llä.
 Simulaatio: automations.yaml, roskakorin Store ja `automation.reload` muistissa, tapahtumien järjestys kirjattuna."""
 import asyncio
+import re
 import types
 
 import pytest
@@ -66,7 +67,7 @@ def test_versio_ja_toiminto_luettelossa():
 def test_poisto_roskakoriin_ennen_kirjoitusta_ja_reload_viimeisena():
     h, tila, store, loki = _koti([OMA, HA, MUU])
     v = asyncio.run(h._ha_automaatio_poista({"automaatio_id": HA["id"]}))
-    assert v["poistettu"] and v["roskakoriin"] and v["tunnus"] == "ha-1702934823456" and v["yhteensa"] == 2
+    assert v["poistettu"] and v["roskakoriin"] and v["tunnus"] == "ha_1702934823456" and v["yhteensa"] == 2
     assert [r["id"] for r in tila["rivit"]] == [OMA["id"], MUU["id"]]
     lajit = [x[0] for x in loki]
     assert lajit.index("roskakori") < lajit.index("kirjoitus") < lajit.index("reload")
@@ -83,12 +84,12 @@ def test_kirjoitus_kaatuu_roskakori_ennalleen_eika_reloadia():
 def test_palautus_alkuperaisella_idlla():
     h, tila, store, loki = _koti([OMA, HA])
     asyncio.run(h._ha_automaatio_poista({"automaatio_id": HA["id"]}))
-    v = asyncio.run(h._automaatio_palauta({"tunnus": "ha-1702934823456"}))
+    v = asyncio.run(h._automaatio_palauta({"tunnus": "ha_1702934823456"}))
     assert v["palautettu"] and v["id"] == HA["id"]
     assert [r["id"] for r in tila["rivit"]] == [OMA["id"], HA["id"]]
     assert not (store.d or {}).get("rivit")
     with pytest.raises(hallinta.Hylatty, match="ei_roskakorissa"):
-        asyncio.run(h._automaatio_palauta({"tunnus": "ha-1702934823456"}))
+        asyncio.run(h._automaatio_palauta({"tunnus": "ha_1702934823456"}))
 
 
 def test_klevran_palautus_ennallaan():
@@ -102,7 +103,7 @@ def test_pitka_id_tiivisteena_ja_palautuu():
     pitka = {"id": "a.b:" + "x" * 60, "alias": "Pitkä"}
     h, tila, store, loki = _koti([pitka])
     v = asyncio.run(h._ha_automaatio_poista({"automaatio_id": pitka["id"]}))
-    assert v["tunnus"].startswith("ha-") and len(v["tunnus"]) <= 40
+    assert v["tunnus"].startswith("ha_") and len(v["tunnus"]) <= 40
     asyncio.run(h._automaatio_palauta({"tunnus": v["tunnus"]}))
     assert tila["rivit"][0]["id"] == pitka["id"]
 
@@ -125,4 +126,10 @@ def test_palautus_ei_ylikirjoita_samaa_idta():
     asyncio.run(h._ha_automaatio_poista({"automaatio_id": HA["id"]}))
     tila["rivit"].append(dict(HA))     # käyttäjä teki HA:ssa saman id:n uudelleen
     with pytest.raises(hallinta.Hylatty, match="automaatio_on_jo"):
-        asyncio.run(h._automaatio_palauta({"tunnus": "ha-1702934823456"}))
+        asyncio.run(h._automaatio_palauta({"tunnus": "ha_1702934823456"}))
+
+
+@pytest.mark.parametrize("tid", ["1702934823456", "a-b-c", "a.b:" + "x" * 60, "x" * 37, "x" * 38])
+def test_tunnus_kelpaa_palvelimen_tunnusmuotoon(tid):
+    """🔴 Palautus kulkee palvelimen kautta (`TUNNUS_MUOTO` = [A-Za-z0-9_]{1,40}): väliviiva tai pituus hylättäisiin siellä."""
+    assert re.fullmatch(r"[A-Za-z0-9_]{1,40}", hallinta.Hallinta._ha_rk_tunnus(tid))

@@ -2747,12 +2747,13 @@ class Hallinta:
 
     @staticmethod
     def _ha_rk_tunnus(tid):
-        """Roskakorin tunnus HA:n automaatiolle: «ha-<id>», tai tiiviste, jos id ei mahdu roskakorin tunnusmuotoon."""
-        if re.fullmatch(r"[A-Za-z0-9_-]{1,37}", tid):
-            return "ha-" + tid
+        """Roskakorin tunnus HA:n automaatiolle: «ha_<id>», tai tiiviste, jos id ei mahdu tunnusmuotoon.
+        🔴 Ei väliviivaa: palvelimen tunnusmuoto (`TUNNUS_MUOTO`) on [A-Za-z0-9_]{1,40}, ja palautus kulkee sen kautta."""
+        if re.fullmatch(r"[A-Za-z0-9_]{1,37}", tid):
+            return "ha_" + tid
         import hashlib
 
-        return "ha-" + hashlib.sha256(tid.encode("utf-8")).hexdigest()[:32]
+        return "ha_" + hashlib.sha256(tid.encode("utf-8")).hexdigest()[:32]
 
     async def _ha_automaatio_poista(self, tiedot):
         """{automaatio_id} → rivi pois automations.yaml:sta, roskakoriin (palautus `automaatio_palauta` {tunnus})."""
@@ -2871,8 +2872,8 @@ class Hallinta:
         rivi, jaljelle = R.ota(await self._roskakori(), tunnus, nyt)
         if rivi is None:
             raise Hylatty("ei_roskakorissa")
-        # 🗑 HALLINTA 53: HA:n oma automaatio («ha-…») palaa omalla alkuperäisellä id:llään, eikä Klevran katto koske sitä.
-        ha_oma = tunnus.startswith("ha-") and not str(rivi.get("id") or "").startswith(self.AUTOMAATIO_ETULIITE)
+        # 🗑 HALLINTA 53: HA:n oma automaatio («ha_…») palaa omalla alkuperäisellä id:llään, eikä Klevran katto koske sitä.
+        ha_oma = tunnus.startswith("ha_") and not str(rivi.get("id") or "").startswith(self.AUTOMAATIO_ETULIITE)
         if ha_oma:
             kohde = str(rivi.get("id") or "")
             if not re.fullmatch(r"[A-Za-z0-9_.:-]{1,80}", kohde):
