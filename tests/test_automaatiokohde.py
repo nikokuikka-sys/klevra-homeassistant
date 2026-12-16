@@ -94,7 +94,7 @@ def test_hallinta_sidonnat_versiot_ja_toiminto():
     lv = tuple(int(x) for x in _re.search(r'^LISAOSA_VERSIO = "([\d.]+)"', c, _re.M).group(1).split("."))
     # Versio vähintään (Home 1 numeroi julkaisussa; tarkka arvo rikkoisi testin joka julkaisussa).
     assert '"ha_automaatio_kohde"' in c and hv >= 42 and lv >= (1, 64, 0)
-    assert json.loads((KANSIO / "manifest.json").read_text(encoding="utf-8"))["version"] == "1.64.0"
+    assert tuple(int(x) for x in json.loads((KANSIO / "manifest.json").read_text(encoding="utf-8"))["version"].split(".")) == lv
     rungo = h[h.index("async def _ha_automaatio_kohde"):h.index("async def _automaatio_poista")]
     assert "tid.startswith(self.AUTOMAATIO_ETULIITE)" in rungo and "ha_automaatio_ei_muokattava" in rungo and "ha_automaatio_tyhjenisi" in rungo
     assert '"edellinen": edellinen' in rungo and 'tiedot.get("palauta")' in rungo and "_lataa_automaatiot" in rungo
