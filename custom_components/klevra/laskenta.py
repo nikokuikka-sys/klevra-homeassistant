@@ -115,6 +115,8 @@ KIUAS_RAJAT = {"nousu_c": (0.2, 10.0), "nousu_min": (1.0, 30.0), "lasku_c": (0.5
 TASANNE_S = 5 * 60         # lämpenee → ylläpito, kun huippu ei ole noussut näin pitkään (≥ 0,5 °C)
 LASKU_PYSYY_S = 3 * 60     # oven avaus: lyhyt pudotus palaa, kiuas ei sammu
 IKKUNA_S = 30 * 60
+KIUAS_ALUSTUS_C = 50.0     # uudelleenkäynnistys: löylyhuone vähintään tämän ja huipun tuntumassa → ylläpito (ei «pois»)
+ALUSTUS_HISTORIA_S = 60 * 60
 
 
 def kelpo_kiuas(arvo):
@@ -230,6 +232,32 @@ class Kiuas:
         elif self.tila == "yllapito" and self.yllapito_alkoi is not None and nyt - self.yllapito_alkoi >= a["yllapito_max_h"] * 3600:
             self._siirry("pois", self.yllapito_alkoi + a["yllapito_max_h"] * 3600, nyt)
             self.huippu = self.korkea_aika = self.nousu_aika = self.yllapito_alkoi = None
+        return self.tila
+
+    def alusta(self, naytteet, nyt, raja_c=None):
+        """Home Assistantin uudelleenkäynnistys (Home 1 16.12.2026: saunatila ei saa päättyä kesken saunan): lyhyt historia
+        [(aika, °C)] minuutin välein tilakoneen läpi ILMAN energiaa. Jos kiuas jäi silti «pois», mutta löylyhuone on vähintään
+        `raja_c` ja lähellä historian huippua, tila on ylläpito. Energia kertyy vasta hetkestä `nyt`."""
+        raja_c = KIUAS_ALUSTUS_C if raja_c is None else raja_c
+        rivit = []
+        for t, c in naytteet or []:
+            try:
+                rivit.append((float(t), float(c)))
+            except (TypeError, ValueError):
+                continue
+        rivit.sort()
+        for t, c in rivit:
+            self.havainto(t, c)
+        if self.tila == "pois" and rivit:
+            viim = rivit[-1][1]
+            huippu = max(c for _, c in rivit)
+            if viim >= raja_c and viim >= huippu - self.a["lasku_c"]:
+                self.tila, self.huippu = "yllapito", max(huippu, viim)
+                self.korkea_aika = self.nousu_aika = self.yllapito_alkoi = nyt
+        w = self._teho(self.tila)
+        self.jaksot = [[nyt, w]] if w else []
+        self.laskettu = nyt
+        self.alustettu = True
         return self.tila
 
     def kertyma(self, nyt, viive=True):
