@@ -1,0 +1,15 @@
+palo_kuittaa:
+  name: Kuittaa palohälytys
+  description: Klevran palohälytys seis (kuulutus ja sireeni) ja varoittimen oma hiljennys, jos laitteessa on sellainen.
+  fields:
+    kuka:
+      name: Kuka
+      description: Kuittaajan nimi lokiin.
+      example: Niko
+      selector:
+        text:
+    vaara:
+      name: Väärä hälytys
+      description: Merkitse väärä hälytys.
+      selector:
+        boolean:

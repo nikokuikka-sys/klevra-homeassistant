@@ -119,6 +119,23 @@ async def async_setup_entry(hass, entry):
     halytin = HalytinHallinta(hass)
     await halytin.lataa()
     hass.data[HALYTIN_AVAIN] = halytin
+    # 🔥 1.57.0: paloturva ja vesivuoto (paloturva.py). Toimii kotona myös nettikatkossa.
+    from .paloturva import PALOTURVA_AVAIN, PaloturvaHallinta
+
+    paloturva = PaloturvaHallinta(hass)
+    await paloturva.lataa()
+    hass.data[PALOTURVA_AVAIN] = paloturva
+    if getattr(hass, "is_running", False):
+        paloturva.aloita()
+    else:
+        entry.async_on_unload(hass.bus.async_listen_once("homeassistant_started", paloturva.aloita))
+    if not hass.services.has_service(DOMAIN, "palo_kuittaa"):
+        async def _palo_kuittaa(kutsu):
+            pt = hass.data.get(PALOTURVA_AVAIN)
+            if pt is not None:
+                await pt.kuittaa(kuka=str(kutsu.data.get("kuka") or "Home Assistant"), vaara=bool(kutsu.data.get("vaara")))
+
+        hass.services.async_register(DOMAIN, "palo_kuittaa", _palo_kuittaa)
     # 🏠 1.25.0: Kotona/Poissa ja läsnäolo (kotipoissa.py). Ennen alustoja: valinta ja seuraajat tarvitsevat sen.
     from .kotipoissa import KOTIPOISSA_AVAIN, KotiPoissaHallinta
 
@@ -179,6 +196,10 @@ async def async_unload_entry(hass, entry):
     if halytin is not None:
         await halytin.tallenna()
         halytin.lopeta()
+    paloturva = hass.data.pop("klevra_paloturva", None)
+    if paloturva is not None:
+        await paloturva.tallenna()
+        paloturva.lopeta()
     kotipoissa = hass.data.pop("klevra_kotipoissa", None)
     if kotipoissa is not None:
         await kotipoissa.tallenna()
@@ -495,17 +516,59 @@ class Klevrasilta:
         except Exception as e:  # noqa: BLE001 — pääsilmukka lähettää tilan joka tapauksessa
             _LOGGER.debug("Klevra: heti-päivitys ei onnistunut: %s", e)
 
+    # 🚨 Ilmoitusjonot: hälytin (1.24.0) ja paloturva (1.57.0). Rivi poistetaan lähteestä vasta, kun palvelin vastasi;
+    # matkalla oleva rivi ei lähde toista kertaa rinnakkaisessa kutsussa.
+    def _ilmoitukset_ulos(self):
+        if not hasattr(self, "_matkalla"):
+            self._matkalla = set()
+        ulos = []
+        for avain in ("klevra_paloturva", "klevra_halytin"):
+            lahde = self.hass.data.get(avain)
+            for i in list(getattr(lahde, "ilmoitukset", None) or []):
+                if id(i) not in self._matkalla and len(ulos) < 5:
+                    ulos.append(i)
+        self._matkalla |= {id(i) for i in ulos}
+        return ulos
+
+    def _ilmoitukset_valmis(self, lahteneet, ok):
+        self._matkalla = getattr(self, "_matkalla", set()) - {id(i) for i in lahteneet}
+        if not ok or not lahteneet:
+            return
+        for avain in ("klevra_paloturva", "klevra_halytin"):
+            lahde = self.hass.data.get(avain)
+            if lahde is not None:
+                lahde.ilmoitukset = [i for i in lahde.ilmoitukset if not any(i is l for l in lahteneet)]
+
+    async def laheta_ilmoitukset_heti(self):
+        """🔥 1.57.0: palohälytys ja vesisulku puhelimiin heti, ei pääsilmukan seuraavalla kierroksella."""
+        lahtevat = self._ilmoitukset_ulos()
+        if not lahtevat:
+            return
+        ok = False
+        try:
+            istunto = async_get_clientsession(self.hass)
+            vastaus = await istunto.post(
+                f"{self.palvelin}{POLKU_HAVAINNOT}",
+                json={"havainnot": [], "odota_s": 0, "osittainen": True, "hallinta_tulokset": [],
+                      "lisaosa": {"versio": LISAOSA_VERSIO, "hallinta": HALLINTA_VERSIO}, "ilmoitukset": lahtevat},
+                headers={OTSAKE: self.tunnus}, timeout=15)
+            ok = vastaus.status == 200
+        except Exception as e:  # noqa: BLE001 — pääsilmukka yrittää uudelleen
+            _LOGGER.debug("Klevra: ilmoitus ei lähtenyt heti: %s", e)
+        finally:
+            self._ilmoitukset_valmis(lahtevat, ok)
+
     async def aja(self):
         """Lähetä tilat, odota komentoja samassa kutsussa, suorita, toista."""
         istunto = async_get_clientsession(self.hass)
         _LOGGER.info("Klevra-silta kaynnistyi, palvelin %s", self.palvelin)
 
         while True:
+            ilmoitukset = []
             try:
                 lahtevat = self._tulokset[:20]
                 # 🚨 1.24.0: hälytysilmoitukset Klevraan (push puhelimiin). Poistetaan vasta, kun palvelin vastasi.
-                halytin = self.hass.data.get("klevra_halytin")
-                ilmoitukset = list(halytin.ilmoitukset[:5]) if halytin is not None else []
+                ilmoitukset = self._ilmoitukset_ulos()
                 vastaus = await istunto.post(
                     f"{self.palvelin}{POLKU_HAVAINNOT}",
                     json={
@@ -525,14 +588,15 @@ class Klevrasilta:
                         "Klevra: tunnus ei kelpaa. Luo uusi: Klevra Home -> "
                         "Kodin asetukset -> Home Assistant."
                     )
+                    self._ilmoitukset_valmis(ilmoitukset, False)
                     await asyncio.sleep(VIRHE_KATTO_S)
                     continue
 
                 data = await vastaus.json()
                 # Lähteneet tulokset pois vasta kun palvelin vastasi.
                 del self._tulokset[: len(lahtevat)]
-                if ilmoitukset and halytin is not None:
-                    del halytin.ilmoitukset[: len(ilmoitukset)]
+                self._ilmoitukset_valmis(ilmoitukset, True)
+                ilmoitukset = []
                 for komento in data.get("komennot", []):
                     await self._aja_komento(komento)
                 for tehtava in (data.get("hallinta") or [])[:10]:
@@ -542,6 +606,7 @@ class Klevrasilta:
                 self._virheita = 0
 
             except Exception as e:  # noqa: BLE001
+                self._ilmoitukset_valmis(ilmoitukset, False)
                 self._virheita += 1
                 self.vali = min(VIRHE_KATTO_S, OLETUS_VALI * (2 ** min(self._virheita, 6)))
                 if self._virheita in (1, 5, 20):

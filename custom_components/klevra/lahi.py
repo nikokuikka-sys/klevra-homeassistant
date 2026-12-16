@@ -28,6 +28,7 @@ SALLITUT = {
     "varilampo": ("light",),
     "kaukokomento": ("remote",),
 }
+LISALAJIT = ("palo_kuittaa",)   # 1.57.0: ei entiteettiä, ks. post()
 KAUKO_KOMENTO = set("ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_")
 VIRHEITA_KATTO = 10
 LUKKO_S = 60
@@ -169,6 +170,14 @@ def rekisteroi(hass, avain: LahiAvain):
                 return self.json({"ok": False, "syy": "runko"}, status_code=400)
             if not isinstance(d, dict):
                 return self.json({"ok": False, "syy": "runko"}, status_code=400)
+            if d.get("kyky") == "palo_kuittaa":
+                # 🔥 1.57.0: palohälytyksen kuittaus kotiverkossa toimii myös nettikatkossa. Kuittaus vain hiljentää
+                # (kuulutus ja Klevran hälytys seis); se ei poista paloturvaa käytöstä eikä avaa mitään.
+                pt = h.data.get("klevra_paloturva")
+                if pt is None:
+                    return self.json({"ok": False, "syy": "paloturva_ei_kaytossa"}, status_code=404)
+                tulos = await pt.kuittaa(kuka=str(d.get("kuka") or "Klevra Home (kotiverkko)")[:40], vaara=d.get("vaara") is True)
+                return self.json({"ok": True, **tulos})
             eid = str(d.get("entity_id") or "")
             try:
                 dom, pal, data = palvelu(eid, str(d.get("kyky") or ""), d.get("arvo"))

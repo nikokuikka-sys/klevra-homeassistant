@@ -1,0 +1,460 @@
+"""🔥 Paloturva ja vesivuoto kotona (1.57.0). Säännöt: paloturvasaannot.py.
+
+Kuuntelee kaikkia binary_sensor-muutoksia (myös myöhemmin lisättyjä varoittimia) ja toteuttaa sääntöjen toimet:
+kuulutus kaiuttimiin (tts), valot 100 %, ilmanvaihto ja puhaltimet pois, ilmoitukset, varoittimen oma hiljennys
+ja vesiventtiili. Tila tallennetaan `.storage/klevra.paloturva`-varastoon, joten uudelleenkäynnistys kesken hälytyksen
+jatkaa siitä. Kaikki ajetaan kodissa: toimii nettikatkossa (vain puhelinilmoitus tarvitsee internetin).
+
+Tapahtumat Home Assistantiin (omat automaatiot): `klevra_palohalytys`, `klevra_palohalytys_kuitattu`,
+`klevra_palohalytys_ohi`, `klevra_vesi_suljettu`. Paikallinen kuittaus: palvelu `klevra.palo_kuittaa`,
+tapahtuma `klevra_palo_kuittaa` tai lähiverkon `palo_kuittaa` (lahi.py).
+"""
+from datetime import timedelta
+import itertools
+import logging
+import time
+
+from homeassistant.core import callback
+from homeassistant.helpers.event import async_track_time_interval
+from homeassistant.helpers.storage import Store
+
+from .paloturvasaannot import (
+    PALO_LUOKAT, VUOTO_LUOKAT, Paloturva, PaloVirhe, hiljennys, testikuulutus, valitse_kaiuttimet, valitse_puhe,
+    valitse_venttiili,
+)
+
+_LOGGER = logging.getLogger(__name__)
+PALOTURVA_AVAIN = "klevra_paloturva"
+ILMANVAIHTO_DOMAINIT = ("fan",)
+_juokseva = itertools.count(1)
+
+
+class PaloturvaHallinta:
+    def __init__(self, hass):
+        self.hass = hass
+        self._varasto = Store(hass, 1, "klevra.paloturva")
+        self.p = Paloturva()
+        self.ilmoitukset = []          # Klevraan lähtevät (silta poimii havaintokutsuun tai lähettää heti)
+        self._purut = []
+        self._ennen = {}               # ilmanvaihdon tilat ennen hälytystä (palautus)
+        self._volyymit = {}            # kaiuttimien äänenvoimakkuudet ennen kuulutusta
+        self.viimeisin_virhe = None
+
+    # ── Varasto ja kuuntelu ──────────────────────────────────────────────────
+
+    async def lataa(self):
+        d = await self._varasto.async_load() or {}
+        self.p = Paloturva(d)
+        self._ennen = d.get("ennen") if isinstance(d.get("ennen"), dict) else {}
+        self._kuuntele()
+
+    async def tallenna(self):
+        await self._varasto.async_save({**self.p.talteen(), "ennen": self._ennen})
+
+    def lopeta(self):
+        for p in self._purut:
+            p()
+        self._purut = []
+
+    def _kuuntele(self):
+        self.lopeta()
+        self._purut.append(self.hass.bus.async_listen("state_changed", self._muuttui))
+        self._purut.append(self.hass.bus.async_listen("klevra_palo_kuittaa", self._kuittaa_tapahtumasta))
+        self._purut.append(async_track_time_interval(self.hass, self._sekunti, timedelta(seconds=1)))
+
+    @callback
+    def aloita(self, _e=None):
+        """Kun HA on käynnissä: tarkista nykytilat (uudelleenkäynnistys kesken hälytyksen tai savua jo nyt)."""
+        nyt = time.time()
+        paalla = {t.entity_id for t in self.varoittimet_tilat() if t.state == "on"}
+        toimet = []
+        for eid in list(self.p.laukaisijat) + sorted(self.p.kuitatut):
+            t = self.hass.states.get(eid)
+            if t is not None and t.state == "off":
+                toimet += self.p.savu(eid, False, nyt)
+        for eid in sorted(paalla):
+            toimet += self.p.savu(eid, True, nyt, self.huone(eid), self.laji(eid))
+        if toimet:
+            self._toimi(toimet)
+            self.hass.async_create_task(self.tallenna())
+
+    # ── Laitteet ─────────────────────────────────────────────────────────────
+
+    def _rek(self):
+        try:
+            from homeassistant.helpers import area_registry, device_registry, entity_registry
+
+            return entity_registry.async_get(self.hass), device_registry.async_get(self.hass), area_registry.async_get(self.hass)
+        except Exception:  # noqa: BLE001 — testit ja vanha HA: ilman rekistereitä
+            return None, None, None
+
+    def nimi(self, eid):
+        t = self.hass.states.get(eid) if eid else None
+        return (t.attributes.get("friendly_name") if t else None) or eid or "anturi"
+
+    def huone(self, eid):
+        er, dr, ar = self._rek()
+        try:
+            r = er.async_get(eid) if er is not None else None
+            alue = r.area_id if r is not None else None
+            if not alue and r is not None and r.device_id and dr is not None:
+                laite = dr.async_get(r.device_id)
+                alue = laite.area_id if laite is not None else None
+            a = ar.async_get_area(alue) if alue and ar is not None else None
+            if a is not None:
+                return a.name
+        except Exception:  # noqa: BLE001
+            pass
+        return None
+
+    def _laitteen_entiteetit(self, eid):
+        er, _dr, _ar = self._rek()
+        try:
+            r = er.async_get(eid) if er is not None else None
+            if r is None or not r.device_id:
+                return []
+            from homeassistant.helpers import entity_registry
+
+            ulos = []
+            for m in entity_registry.async_entries_for_device(er, r.device_id):
+                t = self.hass.states.get(m.entity_id)
+                ulos.append({"entity_id": m.entity_id, "nimi": (t.attributes.get("friendly_name") if t else None) or m.original_name or "",
+                             "options": (t.attributes.get("options") if t else None) or [],
+                             "device_class": (t.attributes.get("device_class") if t else None)})
+            return ulos
+        except Exception:  # noqa: BLE001
+            return []
+
+    def laji(self, eid):
+        t = self.hass.states.get(eid)
+        return PALO_LUOKAT.get(str(t.attributes.get("device_class") or "")) if t is not None else None
+
+    def varoittimet_tilat(self):
+        return [t for t in self.hass.states.async_all("binary_sensor")
+                if str(t.attributes.get("device_class") or "") in PALO_LUOKAT]
+
+    def vuotoanturit_tilat(self):
+        return [t for t in self.hass.states.async_all("binary_sensor")
+                if str(t.attributes.get("device_class") or "") in VUOTO_LUOKAT]
+
+    def paristo(self, eid):
+        t = self.hass.states.get(eid)
+        if t is not None:
+            for k in ("battery_level", "battery"):
+                if isinstance(t.attributes.get(k), (int, float)):
+                    return round(t.attributes[k])
+        for e in self._laitteen_entiteetit(eid):
+            if e["entity_id"].startswith("sensor.") and e.get("device_class") == "battery":
+                s = self.hass.states.get(e["entity_id"])
+                try:
+                    return round(float(s.state))
+                except (TypeError, ValueError, AttributeError):
+                    return None
+        return None
+
+    def hiljennys_toimet(self, eid):
+        return hiljennys(self._laitteen_entiteetit(eid), varoitin=eid)
+
+    def venttiili(self):
+        ehdokkaat = [{"entity_id": t.entity_id, "device_class": t.attributes.get("device_class"),
+                      "nimi": t.attributes.get("friendly_name") or ""}
+                     for dom in ("valve", "switch") for t in self.hass.states.async_all(dom)]
+        return valitse_venttiili(ehdokkaat, self.p.asetukset.get("venttiili") or "")
+
+    def venttiilin_tila(self, eid):
+        t = self.hass.states.get(eid) if eid else None
+        if t is None:
+            return None
+        if eid.startswith("valve."):
+            return {"open": "auki", "opening": "aukeaa", "closed": "kiinni", "closing": "sulkeutuu"}.get(t.state, t.state)
+        return {"on": "auki", "off": "kiinni"}.get(t.state, t.state)   # kytkin: päällä = vesi virtaa
+
+    def kaiuttimet(self):
+        kaikki = [{"entity_id": t.entity_id, "tila": t.state, "nimi": t.attributes.get("friendly_name") or t.entity_id}
+                  for t in self.hass.states.async_all("media_player")]
+        return kaikki, valitse_kaiuttimet(kaikki, self.p.asetukset.get("kaiuttimet") or [])
+
+    def puhe(self):
+        palvelut = (self.hass.services.async_services() or {}).get("tts", {})
+        return valitse_puhe([t.entity_id for t in self.hass.states.async_all("tts")], palvelut)
+
+    def _valot(self):
+        er, _dr, _ar = self._rek()
+        ulos = []
+        for t in self.hass.states.async_all("light"):
+            r = er.async_get(t.entity_id) if er is not None else None
+            if r is not None and (r.entity_category or r.hidden_by or r.disabled_by):
+                continue
+            if t.attributes.get("entity_id"):
+                continue
+            ulos.append(t.entity_id)
+        return sorted(ulos)
+
+    def _puhaltimet(self):
+        return self.hass.data.get("klevra_puhaltimet")
+
+    def kuvaus(self):
+        k = self.p.kuvaus()
+        _kaikki_k, valitut = self.kaiuttimet()
+        puhe = self.puhe()
+        v = self.venttiili()
+        k["varoittimet"] = [{
+            "entity": t.entity_id, "nimi": t.attributes.get("friendly_name") or t.entity_id, "huone": self.huone(t.entity_id),
+            "laji": PALO_LUOKAT.get(str(t.attributes.get("device_class") or "")), "tila": t.state,
+            "paristo": self.paristo(t.entity_id), "viimeksi": self.p.viimeksi.get(t.entity_id),
+            "hiljennys": bool(self.hiljennys_toimet(t.entity_id)), "ohitettu": t.entity_id in self.p.asetukset["ohitetut"],
+        } for t in sorted(self.varoittimet_tilat(), key=lambda t: t.entity_id)]
+        k["vuotoanturit"] = [{
+            "entity": t.entity_id, "nimi": t.attributes.get("friendly_name") or t.entity_id, "huone": self.huone(t.entity_id),
+            "tila": {"on": "marka", "off": "kuiva"}.get(t.state, t.state), "paristo": self.paristo(t.entity_id),
+            "viimeksi": self.p.viimeksi.get(t.entity_id), "ohitettu": t.entity_id in self.p.asetukset["ohitetut"],
+        } for t in sorted(self.vuotoanturit_tilat(), key=lambda t: t.entity_id)]
+        k["venttiili"] = {"entity": v, "nimi": self.nimi(v), "tila": self.venttiilin_tila(v)} if v else None
+        k["kaiuttimet"] = [{"entity": x["entity_id"], "nimi": x["nimi"], "tila": x["tila"], "valittu": x["entity_id"] in valitut}
+                           for x in _kaikki_k]
+        k["kuulutus_mahdollinen"] = bool(valitut and puhe)
+        k["kuulutus_syy"] = None if valitut and puhe else ("ei_kaiuttimia" if not valitut else "ei_puhetta")
+        k["lukot"] = [{"entity": t.entity_id, "nimi": t.attributes.get("friendly_name") or t.entity_id, "tila": t.state}
+                      for t in self.hass.states.async_all("lock")]
+        k["hiljennys_kaikki"] = bool(k["varoittimet"]) and all(x["hiljennys"] for x in k["varoittimet"])
+        k["viimeisin_virhe"] = self.viimeisin_virhe
+        return k
+
+    # ── Teot (hallintakanava, lähiverkko, HA-palvelu) ────────────────────────
+
+    async def kuittaa(self, kuka=None, vaara=False):
+        toimet = self.p.kuittaa(time.time(), kuka=kuka, vaara=vaara)
+        hiljennetyt = self._toimi(toimet)
+        await self.tallenna()
+        return {"hiljennetyt": hiljennetyt or [], "kuitattu": bool(toimet)}
+
+    async def aseta(self, asetukset):
+        for e in (asetukset or {}).get("kaiuttimet") or []:
+            if self.hass.states.get(str(e)) is None:
+                raise PaloVirhe("kaiutin_ei_kelpaa")
+        v = (asetukset or {}).get("venttiili")
+        if v and self.hass.states.get(str(v)) is None:
+            raise PaloVirhe("venttiili_ei_kelpaa")
+        self.p.aseta(asetukset or {})
+        await self.tallenna()
+
+    async def testaa(self, huone=None):
+        if self.p.aktiivinen:
+            raise PaloVirhe("halytys_kaynnissa")
+        _k, valitut = self.kaiuttimet()
+        if not valitut:
+            raise PaloVirhe("ei_kaiuttimia")
+        if not self.puhe():
+            raise PaloVirhe("ei_puhetta")
+        await self._kuuluta(testikuulutus(str(huone)[:40] if huone else None), testi=True)
+        self.p._kirjaa(time.time(), "testi")
+        await self.tallenna()
+        return {"kaiuttimet": valitut}
+
+    async def vesi(self, auki, kuka=None):
+        v = self.venttiili()
+        nyt = time.time()
+        toimet = self.p.vesi_avaa(nyt, v, kuka) if auki else self.p.vesi_sulje(nyt, v, kuka)
+        self._toimi(toimet)
+        await self.tallenna()
+        marat = [t.entity_id for t in self.vuotoanturit_tilat() if t.state == "on"]
+        return {"venttiili": v, "vuoto_yha": marat if auki else []}
+
+    # ── Tapahtumat ───────────────────────────────────────────────────────────
+
+    @callback
+    def _muuttui(self, tapahtuma):
+        eid = str(tapahtuma.data.get("entity_id") or "")
+        if not eid.startswith("binary_sensor."):
+            return
+        uusi, vanha = tapahtuma.data.get("new_state"), tapahtuma.data.get("old_state")
+        if uusi is None or uusi.state not in ("on", "off") or (vanha is not None and vanha.state == uusi.state):
+            return
+        luokka = str(uusi.attributes.get("device_class") or "")
+        nyt = time.time()
+        if luokka in PALO_LUOKAT:
+            if uusi.state == "off" and eid not in self.p.laukaisijat and eid not in self.p.kuitatut:
+                return
+            toimet = self.p.savu(eid, uusi.state == "on", nyt, self.huone(eid), PALO_LUOKAT[luokka])
+        elif luokka in VUOTO_LUOKAT:
+            toimet = self.p.vuoto(eid, uusi.state == "on", nyt, self.venttiili())
+        else:
+            return
+        self._toimi(toimet)
+        self.hass.async_create_task(self.tallenna())
+
+    @callback
+    def _kuittaa_tapahtumasta(self, tapahtuma):
+        self.hass.async_create_task(self.kuittaa(kuka=str((tapahtuma.data or {}).get("kuka") or "Home Assistant")))
+
+    @callback
+    def _sekunti(self, _nyt):
+        if self.p.aktiivinen:
+            self._toimi(self.p.aika(time.time()))
+
+    # ── Toimien toteutus ─────────────────────────────────────────────────────
+
+    def _kutsu(self, domain, palvelu, data):
+        async def aja():
+            try:
+                await self.hass.services.async_call(domain, palvelu, data, blocking=True)
+            except Exception as e:  # noqa: BLE001 — yksi rikkinäinen laite ei saa estää muita toimia
+                self.viimeisin_virhe = {"aika": int(time.time()), "palvelu": f"{domain}.{palvelu}", "viesti": str(e)[:160]}
+                _LOGGER.warning("Klevra-paloturva: %s.%s epäonnistui: %s", domain, palvelu, e)
+        self.hass.async_create_task(aja())
+
+    @callback
+    def _toimi(self, toimet):
+        """Toteuta toimet. Palauttaa kuittauksessa hiljennetyt varoittimet [{entity, keinot}]."""
+        a = self.p.asetukset
+        hiljennetyt = None
+        for laji, arvo in toimet or []:
+            if laji == "alku":
+                self._alku(a)
+            elif laji == "kuulutus":
+                self.hass.async_create_task(self._kuuluta(arvo))
+            elif laji == "ilmoitus":
+                self._ilmoita(arvo, a)
+            elif laji == "hiljaisuus":
+                self._hiljaisuus(arvo)
+            elif laji == "hiljenna":
+                hiljennetyt = []
+                for eid in arvo:
+                    t = self.hass.states.get(eid)
+                    if t is None or t.state != "on":
+                        continue
+                    keinot = self.hiljennys_toimet(eid)
+                    for dom, pal, data in keinot:
+                        self._kutsu(dom, pal, data)
+                    hiljennetyt.append({"entity": eid, "nimi": self.nimi(eid), "etana": bool(keinot)})
+            elif laji == "palauta":
+                self._palauta()
+            elif laji in ("vesi_sulje", "vesi_avaa"):
+                self._venttiili(laji == "vesi_avaa", arvo)
+            elif laji == "vuoto":
+                self._vuoto_ilmoitus(arvo)
+        return hiljennetyt
+
+    def _alku(self, a):
+        nimet = self.p.huoneet()
+        self.hass.bus.async_fire("klevra_palohalytys", {"huoneet": nimet, "laji": self.p.laji(),
+                                                        "anturit": list(self.p.laukaisijat)})
+        self._kutsu("persistent_notification", "create", {"title": "🔥 Palohälytys", "message": self.p.teksti(),
+                                                         "notification_id": "klevra_palohalytys"})
+        if a["valot"]:
+            valot = self._valot()
+            if valot:
+                self._kutsu("light", "turn_on", {"entity_id": valot, "brightness_pct": 100})
+        if a["ilmanvaihto"]:
+            for t in self.hass.states.async_all(ILMANVAIHTO_DOMAINIT[0]):
+                if t.entity_id not in self._ennen:
+                    self._ennen[t.entity_id] = t.state
+                if t.state == "on":
+                    self._kutsu("fan", "turn_off", {"entity_id": t.entity_id})
+            puh = self._puhaltimet()
+            if puh is not None and hasattr(puh, "aseta_palotauko"):
+                self.hass.async_create_task(puh.aseta_palotauko(True))
+        if a["sireeni"]:
+            s = getattr(self.hass.data.get("klevra_halytin"), "h", None)
+            s = getattr(s, "sireeni", None)
+            if s:
+                self._ennen["_sireeni"] = s
+                self._kutsu(s.split(".", 1)[0], "turn_on", {"entity_id": s})
+
+    async def _kuuluta(self, teksti, testi=False):
+        _k, valitut = self.kaiuttimet()
+        puhe = self.puhe()
+        if not valitut or not puhe:
+            return
+        taso = self.p.asetukset["aanenvoimakkuus"] / 100
+        for e in valitut:
+            t = self.hass.states.get(e)
+            if not testi and e not in self._volyymit and t is not None and isinstance(t.attributes.get("volume_level"), (int, float)):
+                self._volyymit[e] = t.attributes["volume_level"]
+        if not testi:
+            self._kutsu("media_player", "volume_set", {"entity_id": valitut, "volume_level": taso})
+        if puhe[0] == "speak":
+            self._kutsu("tts", "speak", {"entity_id": puhe[1], "media_player_entity_id": valitut, "message": teksti,
+                                         "language": "fi", "cache": True})
+        else:
+            self._kutsu("tts", puhe[1], {"entity_id": valitut, "message": teksti, "language": "fi"})
+
+    def _hiljaisuus(self, syy):
+        _k, valitut = self.kaiuttimet()
+        if valitut:
+            self._kutsu("media_player", "media_stop", {"entity_id": valitut})
+        for e, taso in list(self._volyymit.items()):
+            self._kutsu("media_player", "volume_set", {"entity_id": e, "volume_level": taso})
+        self._volyymit = {}
+        s = self._ennen.pop("_sireeni", None)
+        if s:
+            self._kutsu(s.split(".", 1)[0], "turn_off", {"entity_id": s})
+        self._kutsu("persistent_notification", "dismiss", {"notification_id": "klevra_palohalytys"})
+        self.hass.bus.async_fire("klevra_palohalytys_kuitattu" if syy == "kuitattu" else "klevra_palohalytys_ohi",
+                                 {"kuka": self.p.kuittaaja, "vaara": self.p.vaara})
+
+    def _palauta(self):
+        for eid, tila in list(self._ennen.items()):
+            if eid.startswith("fan.") and tila == "on":
+                self._kutsu("fan", "turn_on", {"entity_id": eid})
+        self._ennen = {k: v for k, v in self._ennen.items() if k == "_sireeni"}
+        puh = self._puhaltimet()
+        if puh is not None and hasattr(puh, "aseta_palotauko"):
+            self.hass.async_create_task(puh.aseta_palotauko(False))
+        self.hass.bus.async_fire("klevra_palohalytys_ohi", {})
+
+    def _venttiili(self, auki, anturi):
+        v = self.venttiili()
+        if not v:
+            return
+        if v.startswith("valve."):
+            self._kutsu("valve", "open_valve" if auki else "close_valve", {"entity_id": v})
+        else:
+            self._kutsu("switch", "turn_on" if auki else "turn_off", {"entity_id": v})
+        if not auki:
+            self.hass.bus.async_fire("klevra_vesi_suljettu", {"venttiili": v, "anturi": anturi})
+
+    def _vuoto_ilmoitus(self, eid):
+        """Hälytin (1.56.0) ilmoittaa jo vuodosta, jos anturi on sen vuotoanturi → ei toista ilmoitusta.
+        Vesisulusta kerrotaan aina."""
+        h = getattr(self.hass.data.get("klevra_halytin"), "h", None)
+        halytin_hoitaa = any(x.get("entity") == eid and x.get("laji") == "vuoto" for x in (getattr(h, "anturit", None) or []))
+        suljettu = self.p.vesi.get("suljettu") and self.p.vesi.get("anturi") == eid
+        nimi = self.nimi(eid)
+        huone = self.huone(eid)
+        paikka = f"{huone}: {nimi}" if huone and huone not in nimi else nimi
+        if halytin_hoitaa and not suljettu:
+            return
+        if halytin_hoitaa:
+            otsikko, teksti = "🚰 Vesi suljettu", f"Vuoto: {paikka}. Vesi suljettiin automaattisesti. Avaa vesi Klevra Homesta."
+        else:
+            otsikko = "💧 Vesivuoto: " + paikka
+            teksti = ("Vesi suljettiin automaattisesti. Tarkista paikka ja avaa vesi Klevra Homesta." if suljettu
+                      else "Vuotoanturi havaitsi kosteutta. Tarkista paikka heti.")
+        self._ilmoita({"aihe": "vuoto", "otsikko": otsikko, "teksti": teksti, "aika": int(time.time()),
+                       "kriittinen": True, "huoneet": [huone] if huone else []}, self.p.asetukset)
+
+    def _ilmoita(self, ilm, a):
+        if not a["ilmoitus"] and ilm.get("aihe") != "vuoto":
+            return
+        rivi = {"laji": "halytin", "id": next(_juokseva), **ilm}
+        self.ilmoitukset.append(rivi)
+        self.ilmoitukset = self.ilmoitukset[-10:]
+        if a.get("ha_ilmoitus") and ilm.get("kriittinen"):
+            self._companion(ilm["otsikko"], ilm["teksti"])
+        # Palohälytys ei odota sillan seuraavaa kierrosta (pitkä kysely voi olla auki ~30 s).
+        from .const import DOMAIN
+
+        for silta in list((self.hass.data.get(DOMAIN) or {}).values()):
+            if hasattr(silta, "laheta_ilmoitukset_heti"):
+                self.hass.async_create_task(silta.laheta_ilmoitukset_heti())
+
+    def _companion(self, otsikko, teksti):
+        """Varakanava: Home Assistantin Companion-sovellusten kriittinen ilmoitus (soi myös äänettömällä)."""
+        palvelut = (self.hass.services.async_services() or {}).get("notify", {})
+        for p in sorted(palvelut):
+            if not p.startswith("mobile_app_"):
+                continue
+            self._kutsu("notify", p, {"title": otsikko, "message": teksti, "data": {
+                "push": {"sound": {"name": "default", "critical": 1, "volume": 1.0}, "interruption-level": "critical"},
+                "ttl": 0, "priority": "high", "channel": "alarm_stream"}})
