@@ -51,3 +51,12 @@ def test_tv_tauolla_ja_muut_laitteet_paalla_1_37():
     assert L.arvioi_teho("docked", 40) == 0.0
     assert L.arvioi_teho("eco", 2000) == 2000.0
     assert L.arvioi_teho("off", 2000) == 0.0
+
+
+def test_mediasoittimen_idle_on_paalla_mutta_ei_muilla():
+    """#406: Elisa Viihde valikossa (idle) kuluttaa; standby ja off eivät. Imuri telakassa (idle) ei kuluta."""
+    assert L.arvioi_teho("idle", 155, domain="media_player") == 155.0
+    assert L.arvioi_teho("standby", 155, domain="media_player") == 0.0
+    assert L.arvioi_teho("off", 155, domain="media_player") == 0.0
+    assert L.arvioi_teho("idle", 40, domain="vacuum") == 0.0
+    assert L.arvioi_teho("idle", 40) == 0.0

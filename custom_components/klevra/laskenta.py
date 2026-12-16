@@ -59,14 +59,21 @@ def liitetty_tunnus(nimi):
     return re.sub(r"[^a-z0-9]+", "_", s).strip("_")[:40] or "kuorma"
 
 
-def arvioi_teho(tila, nimellis_w, kirkkaus=None):
+# 📺 Mediasoittimen «idle» = laite päällä, mutta mikään ei toista (Elisa Viihde valikossa, TV auki). Palvelin pitää sitä
+# päällä-tilana (alykoti.js: vain off/standby ovat pois), joten arviokin laskee sen [korjausehdotus #406, Niko 16.12.2026:
+# «miksi Elisa Viihteen kulutus ei näy»]. Muilla domaineilla idle ei ole päällä (esim. imuri telakassa).
+MEDIA_PAALLA = frozenset({"idle"})
+
+
+def arvioi_teho(tila, nimellis_w, kirkkaus=None, domain=None):
     """Hetkellinen teho: pois/ei tavoitettavissa = 0, päällä = nimellisteho, himmennetty valo kirkkauden suhteessa.
 
     🔴 Tuntematon tila (unavailable, unknown) on 0 W eikä nimellisteho: kulutusta ei keksitä laitteelle,
     josta ei tiedetä, onko se päällä.
     """
     w = kelpo_teho(nimellis_w)
-    if w is None or str(tila) not in PAALLA_TILAT:
+    paalla = str(tila) in PAALLA_TILAT or (domain == "media_player" and str(tila) in MEDIA_PAALLA)
+    if w is None or not paalla:
         return 0.0
     if kirkkaus is not None:
         try:
