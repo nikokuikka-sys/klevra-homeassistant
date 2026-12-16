@@ -6,8 +6,10 @@ satunnaisen salasanan, kun otat laitteen käyttöön.
 
 ## Tarvitset
 
-- Raspberry Pi 5 tai Raspberry Pi 4 ja sen virtalähde.
-- Muistikortin, vähintään 32 Gt (suositus A2-luokka). Kortin aiempi sisältö häviää.
+- Raspberry Pi 5 tai Raspberry Pi 4, jossa on vähintään 4 Gt muistia, ja sen virtalähde.
+- Muistikortin: A2-luokka ja vähintään 32 Gt. Kortin aiempi sisältö häviää.
+  Pitkäaikaiseen käyttöön suositellaan USB-SSD:tä. Sen voi ottaa käyttöön myöhemmin
+  Home Assistantissa (*Asetukset → Järjestelmä → Tallennustila → Siirrä datalevy*).
 - Verkkopiuhan reitittimeen. Ensimmäinen käynnistys ei toimi WLANilla.
 - Tietokoneen, jossa on kortinlukija.
 - Puhelimen, jossa on Klevra-sovellus, samassa kotiverkossa.
@@ -66,6 +68,12 @@ HACS on asennettu valmiiksi, mutta sitä ei ole otettu käyttöön, koska se vaa
 GitHub-tunnuksesi. Klevra-integraatio päivittää itsensä ilman HACSia. Jos haluat HACSin,
 valitse Home Assistantissa *Asetukset → Laitteet ja palvelut → Lisää integraatio → HACS*
 ja seuraa GitHub-kirjautumisen ohjetta.
+
+## Päivitykset
+
+Kuvaa ei tarvitse kirjoittaa uudelleen päivityksiä varten. Home Assistant OS ja
+Home Assistant päivittyvät HA:n omalla päivityksellä (*Asetukset → Päivitykset*).
+Klevra-integraatio päivittää itsensä. Uusi levykuva tarvitaan vain uusiin laitteisiin.
 
 ## Ongelmia
 

@@ -17,6 +17,10 @@
 #              levykuva-v<LEVYKUVA_VERSIO> ei vielä ole. Istunto ei luo tageja
 #              eikä julkaisuja itse, vaan tämä työnkulku tekee sen.
 #
+# Päivitykset tulevat laitteille HAOS:n omalla OTA:lla. Uudelle HAOS-versiolle
+# kuva rakennetaan päivittämällä levykuva/versiot.env (versio ja SHA256) ja
+# nostamalla LEVYKUVA_VERSIOta. Julkaisu tehdään vasta, kun muutos on mainissa.
+#
 # Repo on julkinen, joten Actions-minuutit ovat ilmaisia.
 name: Levykuva
 
@@ -197,7 +201,9 @@ jobs:
           sha256sum *.zip > SHA256SUMS
           cat SHA256SUMS
           cp ../levykuva/LISENSSIT.md ../levykuva/OHJE.md .
-          gh release create "$TAG" *.zip SHA256SUMS LISENSSIT.md OHJE.md \
+          # HAOS:n Apache 2.0 -lisenssi samasta tagista (repossa ei ole NOTICE-tiedostoa).
+          ../levykuva/lataa.sh "https://raw.githubusercontent.com/home-assistant/operating-system/$HAOS_VERSIO/LICENSE" LICENSE-HAOS.txt "$HAOS_LICENSE_SHA256"
+          gh release create "$TAG" *.zip SHA256SUMS LISENSSIT.md OHJE.md LICENSE-HAOS.txt \
             --target "$GITHUB_SHA" \
             --title "Klevra Home OS ${{ needs.valmistele.outputs.levykuva }} (pohjana Home Assistant OS $HAOS_VERSIO)" \
             --notes "Levykuva Raspberry Pi 5:lle ja 4:lle. Pohjana Home Assistant OS $HAOS_VERSIO (Apache 2.0).

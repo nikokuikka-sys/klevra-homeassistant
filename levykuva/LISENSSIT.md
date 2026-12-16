@@ -28,4 +28,7 @@ Niiden lisenssi- ja NOTICE-tiedostot säilyvät sellaisinaan. Lähdekoodi on saa
 yllä olevista lähteistä samalla versionumerolla. Muutokset tekevä skripti on
 `levykuva/esitayta.sh`.
 
+Julkaisun liitteenä on HAOS:n lisenssiteksti `LICENSE-HAOS.txt`. HAOS-repossa ei ole
+NOTICE-tiedostoa, joten sitä ei voi liittää.
+
 Apache License 2.0: https://www.apache.org/licenses/LICENSE-2.0

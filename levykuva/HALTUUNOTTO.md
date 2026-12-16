@@ -87,3 +87,39 @@ Rajapinnat on tarkistettu HA Coren lähdekoodista (`components/onboarding/views.
 - Jatkokehitys (ei tässä versiossa): laitekohtainen kertakoodi voidaan tuoda, jos kortit
   kirjoitetaan tehtaalla laitekohtaisesti. Tällöin boot-osiolle kirjoitetaan
   `klevra-koodi.txt` ja tarra, ja pieni integraatio estää onboardingin ilman koodia.
+
+## Vaihe 2: kovennettu haltuunotto esiasennetulla lisäosalla? (selvitys 16.12.2026)
+
+Pääkoodarin ehdotuksessa laite arpoo itse salasanan ja kertakoodin, ikkuna on 30 min
+ja vain lähiverkosta, yrityksille on katto, ja itse allekirjoitetun TLS:n sormenjälki on
+QR:ssä. Kysymys: voiko paikallinen lisäosa (`/mnt/data/supervisor/addons/local`)
+käynnistyä ennen onboardingia ilman käyttäjää?
+
+Lähde: home-assistant/supervisor, main 16.12.2026 (`supervisor/apps/manager.py`).
+Supervisor kutsuu lisäosia nyt nimellä «apps», ja `addons.json` siirretään nimelle
+`apps.json`.
+
+**Tekninen vastaus: periaatteessa kyllä, mutta vain Supervisorin sisäisiä tiedostoja
+väärentämällä. Sitä ei suositella.**
+- Kansioon `addons/local` laitettu lisäosa näkyy vain kaupassa («Local add-ons»).
+  Supervisor ei asenna sitä itse. Asennus vaatii API-kutsun (`/store/apps/<slug>/install`)
+  Supervisor-tokenilla, ja tokenia saa vain HA Core tai kirjautunut käyttäjä.
+- `AppManager.boot()` käynnistää vain asennetut lisäosat (`boot: auto`). Vaiheet ovat
+  initialize, system ja services, ja ne ajetaan ennen Corea. Esiasennus vaatisi kaksi asiaa:
+  1. `apps.json`-tiedoston, jossa lisäosan koko sisäinen konfiguraatio on valmiina.
+     Muoto on dokumentoimaton ja muuttuu, kuten addons → apps -nimeäminen tänä
+     vuonna osoittaa.
+  2. Kontin levykuvan valmiiksi ladattuna Dockerin data-hakemistoon (dind ja containerd
+     snapshotter, samoin kuin HAOS:n `create-data-partition.sh` tekee). Puuttuvaa kuvaa
+     ei rakenneta automaattisesti: `repair()` ajetaan vain käskystä (`ha supervisor repair`).
+- Kovennuksen varsinainen este ei ole tekninen. **Kaikki kuvat ovat identtisiä, eikä
+  Raspberryssä ole näyttöä.** Laitteen arpoma kertakoodi tai TLS-sormenjälki ei voi
+  kulkea omistajalle laitteen kautta. Ilman laitekohtaista tarraa tai tehtaalla
+  kirjoitettua korttia omistaja ei näe koodia. Siksi «30 min, vain lähiverkko,
+  yrityskatto» on yhä «ensimmäinen lähiverkossa voittaa», vain monimutkaisemmin.
+
+**Päätösehdotus:** voimaan jää malli, jossa sovellus ottaa laitteen heti, ja 403 ilman
+omaa onnistumista tarkoittaa, että laitteeseen ei luoteta (vaiheet 1–6 yllä).
+Kovennettu malli otetaan esiin, jos kortit kirjoitetaan laitekohtaisesti, jolloin
+koodi ja sormenjälki menevät boot-osiolle ja tarraan. Silloinkin kevyempi tapa on
+`configuration.yaml`-tiedostossa ladattava pieni integraatio, ei Supervisor-lisäosa.
