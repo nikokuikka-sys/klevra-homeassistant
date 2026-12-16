@@ -124,7 +124,9 @@ async def hae(hass, eid: str, tunnit: int = 48, jalkeen=None) -> dict:
         from homeassistant.components.recorder import history
 
         # Alkutila vain koko jaksolle: «jälkeen»-haussa se näkyisi uutena muutoksena.
-        tilat = await rec.async_add_executor_job(history.state_changes_during_period, hass, alku, loppu, eid, False, None,
+        # 🔴 HA:n järjestys: no_attributes, descending, limit, include_start_time_state. Aiempi (eid, False, None, kaytetty is None) asetti
+        # limit = True (= LIMIT 1) koko jaksolle: historiassa oli yksi rivi.
+        tilat = await rec.async_add_executor_job(history.state_changes_during_period, hass, alku, loppu, eid, True, False, None,
                                                  kaytetty is None)
         rivit = [{"entity_id": eid, "state": s.state, "when": s.last_changed} for s in (tilat or {}).get(eid, [])]
         lahde = "tallennin"

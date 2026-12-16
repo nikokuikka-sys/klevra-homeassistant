@@ -369,8 +369,10 @@ class OppivatPuhaltimet:
             if not eid:
                 return []
             if lyhyt:
+                # 🔴 Argumentit HA:n järjestyksessä: no_attributes, descending, limit, include_start_time_state. Aiempi (eid, False, None, True)
+                # meni descending=None, limit=True (= LIMIT 1): historia palautti yhden tilan, joten käyrät olivat suoria ja käynti sulkematon.
                 d = await rec.async_add_executor_job(history.state_changes_during_period, self.hass, alku_dt, loppu_dt, eid,
-                                                     False, None, True)
+                                                     True, False, None, True)
                 return [(st.last_changed.timestamp(), st.state) for st in (d or {}).get(eid, [])]
             from homeassistant.components.recorder.statistics import statistics_during_period
             jakso_ha = "day" if jakso == "vuosi" else "hour"
