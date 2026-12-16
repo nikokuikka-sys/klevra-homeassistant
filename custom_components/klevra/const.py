@@ -286,6 +286,8 @@ HALLINTA_TOIMINNOT = (
     "vesi_sulje",      # vesiventtiili kiinni käsin
     # ── 1.58.0 (HALLINTA_VERSIO 36): laitteen päivän kulutus tunneittain [Niko 16.12.2026: lattialämmityksen laitenäkymä] ──
     "energia_tunnit",      # {entiteetti} energia- (kWh/Wh) tai teho-anturi (W/kW) → tunnit [{tunti, kwh}], yhteensa, laji (HA:n tilastot)
+    # ── seuraava (HALLINTA_VERSIO: Home 1 nostaa julkaisussa): kodin energiavirrat Lasku- ja Analyysi-osioon [Niko 16.12.2026] (energiajakso.py) ──
+    "energia_jakso",       # {alku, loppu} ISO, ≤ 62 vrk → lahteet {rooli: [tilasto]}, tunnit [{tunti, verkosta, verkkoon, aurinko, akku_purku, akku_lataus}] (HA:n energiapaneeli)
     # ── 1.57.0 (HALLINTA_VERSIO 35): ei uusia toimintoja; `automaatiot` kertoo myös HA:n omien automaatioiden kohde-entiteetit (`ha_omat`), jotta sovellus ryhmittelee ne ──
     # ── 1.56.0 (HALLINTA_VERSIO 34): ei uusia toimintoja; halytin_asetukset hyväksyy anturilajit lasirikko (kuoren anturi) ja vuoto (24 h -vahti: kriittinen ilmoitus kaikissa tiloissa, sireeni vain viritettynä) ──
     # ── 1.55.0 (HALLINTA_VERSIO 33): lämmityksen aikataulu kotona [Niko 16.12.2026, klevra-home docs/suunnitelmat/LAMMITYS-OHJAUS.md erä B] ──

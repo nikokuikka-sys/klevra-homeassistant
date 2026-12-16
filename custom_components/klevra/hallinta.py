@@ -1345,6 +1345,25 @@ class Hallinta:
         except ValueError as e:
             raise Hylatty(str(e)) from None
 
+    async def _energia_jakso(self, tiedot):
+        """Kodin energiavirrat tunneittain HA:n energiapaneelin lähteistä (verkosta, verkkoon, aurinko, akku).
+        Energian Lasku ja Analyysi (Niko 16.12.2026). {alku, loppu} ISO-aikoina, enintään 62 vrk. Ei hintoja (ne tulevat Aulasta)."""
+        from datetime import datetime
+
+        from . import energiajakso
+
+        try:
+            alku = datetime.fromisoformat(str(tiedot.get("alku") or ""))
+            loppu = datetime.fromisoformat(str(tiedot.get("loppu") or ""))
+        except ValueError:
+            raise Hylatty("jakso_ei_kelpaa") from None
+        if alku.tzinfo is None or loppu.tzinfo is None:
+            raise Hylatty("jakso_ei_kelpaa")
+        try:
+            return {"energia_jakso": await energiajakso.hae(self.hass, alku, loppu)}
+        except ValueError as e:
+            raise Hylatty(str(e)) from None
+
     async def _puhallin_historia(self, tiedot):
         """1.42.0: käyrä, käynnit ja yhteenveto jaksolle (24h, 7pv, 30pv, kk, vuosi) Home Assistantin historiasta."""
         from .puhallin import PuhallinVirhe, puhallin_id
