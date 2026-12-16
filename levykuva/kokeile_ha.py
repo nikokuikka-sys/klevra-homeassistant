@@ -29,6 +29,8 @@ import urllib.request
 OSOITE = (sys.argv[1] if len(sys.argv) > 1 else "http://127.0.0.1:8123").rstrip("/")
 AIKARAJA = int(sys.argv[2]) if len(sys.argv) > 2 else 2700
 CLIENT_ID = OSOITE + "/"
+# Pyyntöjen pohjaosoite. Vaihtuu, jos Core ohjaa 307:llä toiseen porttiin.
+PERUS = OSOITE
 
 
 class _EiOhjauksia(urllib.request.HTTPRedirectHandler):
@@ -42,7 +44,20 @@ class _EiOhjauksia(urllib.request.HTTPRedirectHandler):
 _AVAAJA = urllib.request.build_opener(_EiOhjauksia)
 
 
-def pyynto(metodi, polku, data=None, token=None, lomake=False, aika=15):
+def pyynto(metodi, polku, data=None, token=None, lomake=False, aika=15, yrityksia=1):
+    """Yhteysvirheet yritetään uudelleen yrityksia kertaa 10 s välein."""
+    for kerta in range(yrityksia):
+        try:
+            return _pyynto(metodi, polku, data, token, lomake, aika)
+        except (urllib.error.URLError, OSError) as virhe:
+            if kerta + 1 >= yrityksia:
+                raise
+            print(f"  {polku}: {type(virhe).__name__}, yritetään uudelleen", flush=True)
+            time.sleep(10)
+
+
+def _pyynto(metodi, polku, data, token, lomake, aika):
+    global PERUS
     otsakkeet = {}
     runko = None
     if data is not None:
@@ -54,7 +69,7 @@ def pyynto(metodi, polku, data=None, token=None, lomake=False, aika=15):
             otsakkeet["Content-Type"] = "application/json"
     if token:
         otsakkeet["Authorization"] = f"Bearer {token}"
-    url = OSOITE + polku
+    url = PERUS + polku
     for _ in range(3):
         req = urllib.request.Request(url, data=runko, headers=otsakkeet, method=metodi)
         try:
@@ -75,6 +90,8 @@ def pyynto(metodi, polku, data=None, token=None, lomake=False, aika=15):
                     # Sama isäntä, portti voi vaihtua (koe ohjaa myös portin 80).
                     if urllib.parse.urlsplit(uusi).netloc != urllib.parse.urlsplit(url).netloc:
                         print(f"  seurataan {tila} → {uusi}", flush=True)
+                        osat = urllib.parse.urlsplit(uusi)
+                        PERUS = f"{osat.scheme}://{osat.netloc}"
                     url = uusi
                     continue
                 return tila, f"Location: {kohde}"
@@ -112,7 +129,7 @@ def odota_onboarding():
 
 
 def tarkista_flow(handler):
-    tila, data = pyynto("POST", "/api/config/config_entries/flow", {"handler": handler}, token=TOKEN, aika=60)
+    tila, data = pyynto("POST", "/api/config/config_entries/flow", {"handler": handler}, token=TOKEN, aika=60, yrityksia=6)
     print(f"config flow {handler}: {tila} type={data.get('type') if isinstance(data, dict) else data}"
           f" step={data.get('step_id') if isinstance(data, dict) else '-'}", flush=True)
     if tila != 200 or not isinstance(data, dict) or data.get("type") != "form":
@@ -152,19 +169,20 @@ for polku, runko in (("/api/onboarding/core_config", {}),
     if tila != 200:
         sys.exit(f"VIRHE: {polku}: {tila} {data}")
 
-tila, data = pyynto("GET", "/api/onboarding")
+tila, data = pyynto("GET", "/api/onboarding", yrityksia=12)
 print(f"/api/onboarding lopuksi: {data}")
 
-tila, data = pyynto("GET", "/api/config", token=TOKEN)
+tila, data = pyynto("GET", "/api/config", token=TOKEN, yrityksia=12)
 print(f"HA Core {data.get('version') if isinstance(data, dict) else data}")
 
 tarkista_flow("klevra")
 tarkista_flow("hacs")
 
-tila, loki = pyynto("GET", "/api/error_log", token=TOKEN, aika=30)
+tila, loki = pyynto("GET", "/api/error_log", token=TOKEN, aika=30, yrityksia=6)
 if isinstance(loki, str):
     for rivi in loki.splitlines():
         if "klevra" in rivi.lower() or "hacs" in rivi.lower():
             print("loki:", rivi[:300])
 
+print(f"Pyynnöt lopuksi osoitteeseen {PERUS}")
 print(f"KOE OK: HA nousi ({kesto:.0f} s), klevra ja HACS latautuivat esitäytetystä kuvasta.")
