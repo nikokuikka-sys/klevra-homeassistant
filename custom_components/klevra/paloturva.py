@@ -19,7 +19,8 @@ from homeassistant.helpers.event import async_track_time_interval
 from homeassistant.helpers.storage import Store
 
 from .paloturvasaannot import (
-    PALO_LUOKAT, VUOTO_LUOKAT, Paloturva, PaloVirhe, hiljennys, testikuulutus, valitse_kaiuttimet, valitse_puhe,
+    PALO_LUOKAT, VUOTO_LUOKAT, Paloturva, PaloVirhe, hiljennys, onko_testi, testikuulutus, valitse_kaiuttimet, valitse_puhe,
+    zwave_luokitus,
     valitse_venttiili,
 )
 
@@ -60,6 +61,8 @@ class PaloturvaHallinta:
         self.lopeta()
         self._purut.append(self.hass.bus.async_listen("state_changed", self._muuttui))
         self._purut.append(self.hass.bus.async_listen("klevra_palo_kuittaa", self._kuittaa_tapahtumasta))
+        # 🔔 Z-Wave-varoittimen Notification CC -tapahtumat (testi, savu ilman smoke-anturia, idle) [Fibaro FGSD-002, 16.12.2026]
+        self._purut.append(self.hass.bus.async_listen("zwave_js_notification", self._zwave))
         self._purut.append(async_track_time_interval(self.hass, self._sekunti, timedelta(seconds=1)))
 
     @callback
@@ -113,10 +116,19 @@ class PaloturvaHallinta:
             r = er.async_get(eid) if er is not None else None
             if r is None or not r.device_id:
                 return []
+        except Exception:  # noqa: BLE001
+            return []
+        return self._laite_entiteetit(r.device_id)
+
+    def _laite_entiteetit(self, device_id):
+        er, _dr, _ar = self._rek()
+        try:
+            if er is None or not device_id:
+                return []
             from homeassistant.helpers import entity_registry
 
             ulos = []
-            for m in entity_registry.async_entries_for_device(er, r.device_id):
+            for m in entity_registry.async_entries_for_device(er, device_id):
                 t = self.hass.states.get(m.entity_id)
                 ulos.append({"entity_id": m.entity_id, "nimi": (t.attributes.get("friendly_name") if t else None) or m.original_name or "",
                              "options": (t.attributes.get("options") if t else None) or [],
@@ -124,6 +136,26 @@ class PaloturvaHallinta:
             return ulos
         except Exception:  # noqa: BLE001
             return []
+
+    def _laite_kuvaus(self, device_id):
+        """(nimi, huone) laitteelle (Z-Wave-tapahtuma tuo vain device_id:n)."""
+        _er, dr, ar = self._rek()
+        try:
+            d = dr.async_get(device_id) if dr is not None and device_id else None
+            if d is None:
+                return None, None
+            a = ar.async_get_area(d.area_id) if d.area_id and ar is not None else None
+            return (d.name_by_user or d.name), (a.name if a is not None else None)
+        except Exception:  # noqa: BLE001
+            return None, None
+
+    def _varoitin(self, entiteetit):
+        """Laitteen palovaroitin-anturi (binary_sensor, luokka smoke/gas/carbon_monoxide) tai None."""
+        for e in entiteetit:
+            t = self.hass.states.get(e.get("entity_id"))
+            if t is not None and t.entity_id.startswith("binary_sensor.") and str(t.attributes.get("device_class") or "") in PALO_LUOKAT:
+                return t.entity_id
+        return None
 
     def laji(self, eid):
         t = self.hass.states.get(eid)
@@ -203,7 +235,10 @@ class PaloturvaHallinta:
             "laji": PALO_LUOKAT.get(str(t.attributes.get("device_class") or "")), "tila": t.state,
             "paristo": self.paristo(t.entity_id), "viimeksi": self.p.viimeksi.get(t.entity_id),
             "hiljennys": bool(self.hiljennys_toimet(t.entity_id)), "ohitettu": t.entity_id in self.p.asetukset["ohitetut"],
+            "testattu": self.p.testit.get(t.entity_id),
         } for t in sorted(self.varoittimet_tilat(), key=lambda t: t.entity_id)]
+        if k.get("viimeisin_testi") and not k["viimeisin_testi"].get("nimi"):
+            k["viimeisin_testi"]["nimi"] = self.nimi(k["viimeisin_testi"]["entity"])
         k["vuotoanturit"] = [{
             "entity": t.entity_id, "nimi": t.attributes.get("friendly_name") or t.entity_id, "huone": self.huone(t.entity_id),
             "tila": {"on": "marka", "off": "kuiva"}.get(t.state, t.state), "paristo": self.paristo(t.entity_id),
@@ -272,9 +307,19 @@ class PaloturvaHallinta:
     @callback
     def _muuttui(self, tapahtuma):
         eid = str(tapahtuma.data.get("entity_id") or "")
-        if not eid.startswith("binary_sensor."):
+        if not eid.startswith(("binary_sensor.", "sensor.")):
             return
         uusi, vanha = tapahtuma.data.get("new_state"), tapahtuma.data.get("old_state")
+        # 🧪 Varoittimen testi (Z-Wave «Smoke alarm test», Zigbee2MQTT «… test»): kirjaus ja ilmoitus, ei hälytysketjua.
+        if uusi is not None and (vanha is None or vanha.state != uusi.state) \
+                and str(uusi.attributes.get("device_class") or "") not in (*PALO_LUOKAT, *VUOTO_LUOKAT) \
+                and onko_testi(eid, uusi.attributes.get("friendly_name"), uusi.state):
+            v = self._varoitin(self._laitteen_entiteetit(eid))
+            if v is not None:
+                self._testi(v)
+                return
+        if not eid.startswith("binary_sensor."):
+            return
         if uusi is None or uusi.state not in ("on", "off") or (vanha is not None and vanha.state == uusi.state):
             return
         luokka = str(uusi.attributes.get("device_class") or "")
@@ -288,6 +333,33 @@ class PaloturvaHallinta:
         else:
             return
         self._toimi(toimet)
+        self.hass.async_create_task(self.tallenna())
+
+    def _testi(self, eid, nimi=None, huone=None):
+        self._toimi(self.p.testi(eid, time.time(), huone or self.huone(eid), nimi or self.nimi(eid)))
+        self.hass.async_create_task(self.tallenna())
+
+    @callback
+    def _zwave(self, tapahtuma):
+        """Z-Wave JS:n Notification CC: testi kirjataan aina. Savu ja idle vain laitteelle, jolla EI ole smoke-anturia
+        (muuten anturin tila hoitaa hälytyksen, eikä samaa savua lasketa kahdesti)."""
+        d = tapahtuma.data or {}
+        luokitus = zwave_luokitus(d)
+        if luokitus is None:
+            return
+        teko, laji = luokitus
+        laite = d.get("device_id")
+        v = self._varoitin(self._laite_entiteetit(laite))
+        nimi, huone = self._laite_kuvaus(laite)
+        if teko == "testi":
+            self._testi(v or f"zwave_js.{laite or d.get('node_id')}", nimi=None if v else nimi, huone=None if v else huone)
+            return
+        if v is not None:
+            return
+        tunnus = f"zwave_js.{laite or d.get('node_id')}"
+        if teko == "ohi" and tunnus not in self.p.laukaisijat and tunnus not in self.p.kuitatut:
+            return
+        self._toimi(self.p.savu(tunnus, teko == "savu", time.time(), huone, laji))
         self.hass.async_create_task(self.tallenna())
 
     @callback

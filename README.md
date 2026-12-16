@@ -78,6 +78,11 @@ Valmistajan tunnukset kulkevat suoraan Home Assistantiin — Klevra ei tallenna 
   tauolla, valmiustilassa ei.
 - `teho_aseta` hyväksyy kentän `liitetyt: [{nimi, teho_w}]`, ja `tehot` palauttaa myös liitetyt.
 
+## Uutta 1.64.4: palovaroittimen testi kuuluu
+
+- Z-Wave- ja Zigbee-palovaroittimen testinappi («Smoke alarm test») tunnistetaan: Paloturva kirjaa «testi vastaanotettu», päivittää «viimeksi kuultu» -tiedon ja lähettää tavallisen ilmoituksen, mutta ei käynnistä hälytysketjua. Oikea savu hälyttää aina.
+- `zwave_js_notification` (Notification CC, savu/häkä/lämpö) kuunnellaan myös laitteille, joilla ei ole smoke-anturia.
+
 ## Uutta 1.64.3: Z-Wave-ohjaimen tila ja jumiutuneen liitoksen pysäytys
 
 - `zwave_tila` kertoo ohjaimen taajuusalueen (oltava Europe), tilan (valmis / ei vastaa / jumissa), firmwaren ja SDK:n.
