@@ -263,7 +263,7 @@ HALLINTA_TOIMINNOT = (
     # ── 1.60.0 (HALLINTA_VERSIO 38): radion osoite pysyy, vaikka IP muuttuu [Niko 16.12.2026] (mDNS-nimi, saman laitteen korjaus) ──
     "radio_osoite",        # ZHA- ja Z-Wave-polut: IP vai nimi, toimiiko, laite, varmistettu mDNS-nimi
     "radio_osoite_korjaa", # {nimeen?} katkennut polku saman laitteen uuteen osoitteeseen; nimeen: toimiva IP → nimi
-    # ── HALLINTA_VERSIO 39 (versio sovitaan julkaisussa): Z-Wave-radion vaihto [Niko 16.12.2026] (zwave.py) ──
+    # ── 1.61.0 (HALLINTA_VERSIO 39): Z-Wave-radion vaihto [Niko 16.12.2026] (zwave.py) ──
     "zwave_vaihda_radio",  # {polku} HA:n «Migrate controller»: NVM-varmuuskopio vanhalta → palautus uudelle (taustalla)
     # ── 1.59.0 (HALLINTA_VERSIO 37): paloturva ja vesivuoto [Niko 16.12.2026, hyväksytyt oletukset] (paloturva.py) ──
     "palo_tila",       # hälytyksen tila, varoittimet (tila, paristo, hiljennyskyky), vuotoanturit, venttiili, kaiuttimet, lukot
