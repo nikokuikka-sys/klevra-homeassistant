@@ -114,6 +114,118 @@ def automaation_entiteetit(rivi, katto=40):
     return sorted(loydetyt)[:katto]
 
 
+# ══ 🌅 «JÄTÄ PÄÄLLE» -IKKUNAT (1.54.1, korjausehdotus #278) ══════════════════════════════════════════════════
+# Niko 16.12.2026: aamun 6–8 «Jätä päälle (ei sammuteta)» -valot sammuivat silti liiketunnistimen takia.
+# Simulaatio (tests/test_liike_simulaatio.py) löysi kaksi polkua, joita sovelluksen ehdot eivät estä:
+#   1. TOINEN AUTOMAATIO SAMOILLE VALOILLE: saman huoneen toisen tunnistimen läsnäolo tai normaali liikeohjaus
+#      ei tiedä toisen tunnistimen ikkunasta mitään.
+#   2. ODOTUS LOPPUU IKKUNAN SISÄLLÄ: liike klo 5.58 → normaali sytyttää, odottaa 3 min ja sammuttaa klo 6.01.
+#      Home Assistant tarkistaa ehdot vain laukaisuhetkellä, ei odotuksen jälkeen.
+# 🔴 KORJAUS AJOHETKELLÄ, EI LAUKAISUHETKELLÄ: jokaisen Klevran LIIKEautomaation sammutusaskel ikkunan laitteelle
+#    kääritään `if: not time`-askeleeseen, jonka HA arvioi juuri ennen sammutusta. Käsin sammutus, käyttäjän omat
+#    HA-automaatiot ja Klevran muut ajastukset («Lähden kotoa») eivät muutu.
+# 🔴 IKKUNA KULKEE AUTOMAATION MUKANA (`variables.klevra_pida_paalla`), joten suojaus lasketaan joka kirjoituksessa
+#    koko tiedostosta uudelleen: ikkunan poisto tai muutos purkaa vanhat suojat itsestään.
+PIDA_PAALLA_MUUTTUJA = "klevra_pida_paalla"
+PIDA_PAALLA_ALIAS = "klevra_pida_paalla"
+#: Klevra Homen liiketunnistimen tunnukset (LiikeAsetus.swift: lv normaali, ly yö, lp läsnäolo, la aikaväli) ja
+#: vanha liikevalopohja (automaatiopohjat.js: `p` + `liikevalo`).
+LIIKE_ETULIITTEET = ("klevra_lv", "klevra_ly", "klevra_lp", "klevra_la", "klevra_pliikevalo")
+
+
+def _liike_rivi(rivi):
+    """Klevran kirjoittama liikeautomaatio: tunnuksen etuliite tai lomakkeen asetus `liike`."""
+    if not isinstance(rivi, dict):
+        return False
+    tid = str(rivi.get("id") or "")
+    if not tid.startswith("klevra_"):
+        return False
+    if tid.startswith(LIIKE_ETULIITTEET):
+        return True
+    a = asetukset_kuvauksesta(rivi.get("description"))
+    return bool(a and a.get("liike") is True)
+
+
+def pida_paalla_ikkunat(rivit):
+    """{entiteetti: [(alku, loppu), …]} Klevran riveistä, joilla on «jätä päälle» -ikkuna."""
+    ikkunat = {}
+    for r in rivit or []:
+        if not isinstance(r, dict) or not str(r.get("id") or "").startswith("klevra_"):
+            continue
+        v = (r.get("variables") or {}).get(PIDA_PAALLA_MUUTTUJA) if isinstance(r.get("variables"), dict) else None
+        if not isinstance(v, dict):
+            continue
+        alku, loppu = str(v.get("alku") or ""), str(v.get("loppu") or "")
+        if not alku or not loppu or alku == loppu:
+            continue
+        for e in v.get("entiteetit") or []:
+            if isinstance(e, str) and _ENTITEETTI.match(e) and (alku, loppu) not in ikkunat.setdefault(e, []):
+                ikkunat[e].append((alku, loppu))
+    return ikkunat
+
+
+def _pura_suojat(askeleet):
+    """Aiemmin kääritty sammutus takaisin tavalliseksi askeleeksi (suojaus lasketaan aina alusta)."""
+    ulos = []
+    for a in askeleet or []:
+        if isinstance(a, dict) and a.get("alias") == PIDA_PAALLA_ALIAS and isinstance(a.get("then"), list):
+            ulos.extend(a["then"])
+        else:
+            ulos.append(a)
+    return ulos
+
+
+def _sammutuksen_kohteet(a):
+    """Sammutusaskeleen entiteetit listana, tai None jos askel ei ole sammutus."""
+    if not isinstance(a, dict):
+        return None
+    palvelu = a.get("service") or a.get("action")
+    if not isinstance(palvelu, str) or not palvelu.endswith(".turn_off"):
+        return None
+    e = (a.get("target") or {}).get("entity_id") if isinstance(a.get("target"), dict) else None
+    if isinstance(e, str):
+        return [e]
+    if isinstance(e, list) and all(isinstance(x, str) for x in e):
+        return list(e)
+    return None
+
+
+def _suojaa_askeleet(askeleet, ikkunat):
+    ulos = []
+    for a in _pura_suojat(askeleet):
+        kohteet = _sammutuksen_kohteet(a)
+        suojattavat = [e for e in (kohteet or []) if e in ikkunat]
+        if not suojattavat:
+            ulos.append(a)
+            continue
+        vapaat = [e for e in kohteet if e not in ikkunat]
+        if vapaat:
+            ulos.append({**a, "target": {**a["target"], "entity_id": vapaat if len(vapaat) > 1 else vapaat[0]}})
+        for e in suojattavat:
+            ulos.append({
+                "alias": PIDA_PAALLA_ALIAS,
+                # 🔴 `not` = ei yksikään ehdoista (HA:n NOR): sammutetaan vain, kun mikään ikkuna ei ole käynnissä.
+                # Aikaehto ylittää keskiyön itse, jos alku > loppu.
+                "if": [{"condition": "not", "conditions": [
+                    {"condition": "time", "after": al, "before": lo} for al, lo in ikkunat[e]]}],
+                "then": [{**a, "target": {**a["target"], "entity_id": e}}],
+            })
+    return ulos
+
+
+def suojaa_pida_paalla(rivit):
+    """Koko automations.yaml: Klevran liikeautomaatioiden sammutukset eivät koske ikkunan laitteita ikkunan aikana.
+
+    Käyttäjän omia rivejä ei kosketa. Idempotentti: kahdesti ajettu = kerran ajettu."""
+    ikkunat = pida_paalla_ikkunat(rivit)
+    ulos = []
+    for r in rivit or []:
+        if _liike_rivi(r) and isinstance(r.get("action"), list):
+            r = {**r, "action": _suojaa_askeleet(r["action"], ikkunat)}
+        ulos.append(r)
+    return ulos
+
+
 #: ⚡ 1.22.0: lajit, joille tehon saa antaa (sama kuin asetusten «Laitteiden tehot» -valitsin).
 TEHO_DOMAINIT = ("light", "switch", "fan", "input_boolean", "media_player", "climate", "humidifier", "remote", "vacuum", "water_heater")
 #: Tehomuutosten kirjoitusviive: tulos lähtee palvelimelle ennen sillan uudelleenlatausta.
@@ -1963,6 +2075,8 @@ class Hallinta:
         if os.path.exists(polku):
             import shutil
             shutil.copyfile(polku, vara)
+        # 🌅 1.54.1 (#278): «jätä päälle» -ikkunat lasketaan jokaisessa kirjoituksessa (kirjoitus, poisto, palautus).
+        rivit = suojaa_pida_paalla(rivit)
         tmp = polku + ".klevra-tmp"
         with open(tmp, "w", encoding="utf-8") as f:
             yaml.safe_dump(rivit, f, allow_unicode=True, sort_keys=False, default_flow_style=False)
@@ -2104,7 +2218,22 @@ class Hallinta:
         if str(tiedot.get("uudelleen") or "") == "alusta" and odottaa:
             mode = "restart"
 
-        return {
+        # 🌅 1.54.1 (#278): «Jätä päälle» -ikkuna. Ikkuna on automaation oma aikaehto, laitteet sen sytytettävät.
+        # Muiden Klevran liikeautomaatioiden sammutukset kääritään näille laitteille (`suojaa_pida_paalla`).
+        muuttujat = None
+        if tiedot.get("pida_paalla") is True:
+            ajat = [c for c in ehdot if c.get("condition") == "time" and c.get("after") and c.get("before")]
+            paalle = sorted({a["target"]["entity_id"] for a in askeleet
+                             if str(a.get("service") or "").endswith(".turn_on")
+                             and isinstance((a.get("target") or {}).get("entity_id"), str)})
+            if len(ajat) != 1 or not paalle:
+                raise Hylatty("pida_paalla_ilman_aikavalia")
+            if any(str(a.get("service") or "").endswith(".turn_off") for a in askeleet):
+                raise Hylatty("pida_paalla_sammuttaa_itse")
+            muuttujat = {PIDA_PAALLA_MUUTTUJA: {"alku": ajat[0]["after"], "loppu": ajat[0]["before"],
+                                                "entiteetit": paalle}}
+
+        rivi = {
             "id": self.AUTOMAATIO_ETULIITE + tunnus,
             "alias": nimi,
             # 🔴 KUVAUS KERTOO OMISTAJAN. Käyttäjä, joka avaa Home Assistantin
@@ -2119,6 +2248,9 @@ class Hallinta:
             "condition": ehdot,
             "action": askeleet,
         }
+        if muuttujat:
+            rivi["variables"] = muuttujat
+        return rivi
 
     async def _lataa_automaatiot(self):
         await self.hass.services.async_call("automation", "reload", blocking=True)
