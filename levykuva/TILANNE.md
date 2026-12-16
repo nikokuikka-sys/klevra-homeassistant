@@ -13,8 +13,13 @@ eikä salasanaa. Klevra-sovellus ottaa laitteen haltuun lähiverkossa.
 |---|---|
 | 1. Selvitys | ✅ tehty 16.12.2026, raportoitu Home 1:lle |
 | Esitäyttöskripti `esitayta.sh` | ✅ kokeiltu paikallisesti rpi5-64- ja rpi4-64 18.5 -kuviin |
-| 2. Työnkulku `.github/workflows/levykuva.yml` | rakennettu; QEMU-koe ajetaan Actionsissa |
-| Julkaisu `levykuva-v<versio>` | ⏸ odottaa Home 1:n kuittausta selvitykselle |
+| 2. Työnkulku `.github/workflows/levykuva.yml` | ✅ QEMU-koe vihreä 16.12. (ajo 49843426722): HAOS 18.4 (ova) + HA Core 2026.12.2, onboarding valmis 110 s, 403-lukko toimii, klevran flow → lomake, Marketplace-merkintä `loaded` |
+| Julkaisu `levykuva-v<versio>` | ⏸ Home 1 kuittasi selvityksen; odottaa kuittausta HACS → Marketplace -muutokselle |
+
+Koeajoista opittua (16.12.): generic-x86-64-ytimessä ei ole virtio-ajureita (→ ova);
+landingpage vastaa 302 ilman porttia; Core vastaa portissa 8123 ohjauksella 307 porttiin 80
+(ks. HALTUUNOTTO.md, varmistettava oikealla Raspberryllä); HACS on HA 2026.11:stä alkaen
+sisäänrakennettu Marketplace, joten sitä ei esitäytetä.
 | 3. Ohje `OHJE.md` | ✅ |
 | 4. Haltuunottoehdotus `HALTUUNOTTO.md` | ✅ ehdotus Home 1:lle, iOS-toteutus myöhemmin |
 
