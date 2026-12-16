@@ -1,4 +1,4 @@
-"""🛍 SOVELLUSKAUPPA (klevra-home, Niko 17.12.2026 klo 00.05: «Löysin Home Assistantista tällaisen lisäosan (Spotify Connect,
+"""🛍 SOVELLUSKAUPPA (klevra-home, Niko 16.12.2026 ~22.20: «Löysin Home Assistantista tällaisen lisäosan (Spotify Connect,
 Community App). Pystyykö näitä sovelluksia selaamaan myös Klevra-sovelluksen kautta?»).
 
 Home Assistantin Supervisorin kauppa (store/addons) Klevran kautta: selaus haulla ja ryhmittäin, sovelluksen tiedot (README

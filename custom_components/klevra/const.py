@@ -166,15 +166,18 @@ RYHMA_MAX = 10
 #    ilmoitus uudesta päivityksestä kerran per versio (paivitysvahti.py, silta: laji «paivitys»).
 # ── 1.71.0 (HALLINTA 49, Niko 16.12.2026 klo 22.40 «sallia automaattiset päivitykset … käynnistyisi uudelleen»):
 #    autopaivitys.py: ryhmät (Klevra, laitteet, sovellukset, HA), yöikkuna, esteet, odotus, yksi kerrallaan, loki.
-# ── 🛍 1.73.0 (HALLINTA 51): sovelluskauppa (kauppa.py) [Niko 17.12.2026 klo 00.05, Spotify Connect]:
+# ── 🛍 1.73.0 (HALLINTA 51): sovelluskauppa (kauppa.py) [Niko 16.12.2026 ~22.20, Spotify Connect]:
 #    kauppa, sovellus_tiedot, sovellus_kuvake, sovellus_asenna (yhteisö vain vahvistettuna), sovellus_kaynnista/_pysayta/_kaynnistys_auto.
 # ── 🎵 1.74.0, HALLINTA 52 (Niko 16.12.2026, hyväksytty kysymyksestä: «Spotify-soittolista Elisa Viihde -soundbarissa»): Music Assistant
 #    kaupan suosittelemana (kauppa.SUOSITELLUT + SUOSITELLUT_VARASTOT), integraatio `music_assistant` katalogiin,
 #    media_player.play_media (vain Spotify- ja MA-kirjaston URIt), join/unjoin ja `musiikki_soittolistat`.
 #    🔴 Numero Home 1:ltä ennen yhdistämistä (51 = sovelluskauppa).
 # ── 1.75.0 (HALLINTA_VERSIO 54): teho_aseta hyväksyy kodinkoneen tila-anturin (sensor.*, #475) ──
-HALLINTA_VERSIO = 54
-LISAOSA_VERSIO = "1.75.0"
+# ── 🗑 HALLINTA 55 (klevra-home #464/#465, Niko 16.12.2026: «Minkä takia kaksi viimeistä ei voi poistaa»): `ha_automaatio_poista`
+#    {automaatio_id} → Home Assistantissa tehty automaatio pois automations.yaml:sta roskakoriin («ha_<id>»); `automaatio_palauta`
+#    palauttaa sen alkuperäisellä id:llä. Numero Home 1:ltä (55, koska 54 julkaistiin ensin versiossa 1.75.0).
+HALLINTA_VERSIO = 55
+LISAOSA_VERSIO = "1.76.0"
 HALLINTA_TOIMINNOT = (
     "tila",            # HA-versio, integraatiot, Zigbee/Matter valmiina?
     "loydetyt",        # HA:n itse löytämät laitteet (zeroconf, dhcp, ssdp…)
@@ -255,6 +258,7 @@ HALLINTA_TOIMINNOT = (
     "poistetut",               # roskakorin rivit (tunnus, nimi, poistoaika; ei YAML:ia)
     "automaatio_palauta",      # poistettu automaatio takaisin samalla tunnuksella
     "poistettu_poista",        # rivi roskakorista pysyvästi
+    "ha_automaatio_poista",    # HALLINTA 55: HA:n oma automaatio (automations.yaml, id) roskakoriin; palautus automaatio_palauta
     # ── 1.27.0 (HALLINTA_VERSIO 17): Home Assistantin automaation tiedot luettavina [Niko 15.12.2026] ──
     "automaatio_tiedot",       # laukaisimet, ehdot ja toiminnot suomeksi (automaatioselite.py); vain luku
     # ── 1.28.0 (HALLINTA_VERSIO 18): etäyhteys Cloudflaren tunnelilla [Niko 15.12.2026] ──
@@ -359,7 +363,7 @@ HALLINTA_TOIMINNOT = (
     # ── 1.39.0 (HALLINTA_VERSIO 25): «Jaettavat laitteet» sovelluksesta [Niko 15.12.2026: «miksi joulukuusi ei näy»] ──
     "jaetut",          # rajaus päällä? jaetut ja ehdokkaat (laitteet, joita Klevra ei näe)
     "jaa",             # lisää (tai poista) laitteita jaettaviin; silta latautuu uudelleen  # valo pois yhdestä ryhmästä; HA:n omaa ryhmää ei
-    # ── 🛍 Sovelluskauppa (HALLINTA 51) [Niko 17.12.2026 klo 00.05] ──
+    # ── 🛍 Sovelluskauppa (HALLINTA 51) [Niko 16.12.2026 ~22.20] ──
     "kauppa",                    # Supervisorin kaupan sovellukset {haku?, ryhma?}
     "sovellus_tiedot",           # {slug}: README tiivistettynä, luokitus, tila, automaattinen käynnistys
     "sovellus_kuvake",           # {slug}: kuvake base64 (≤ 60 kt)

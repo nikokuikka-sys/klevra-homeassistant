@@ -2739,6 +2739,43 @@ class Hallinta:
         await self._lataa_automaatiot()
         return {"id": kohde, "poistettu": True, "yhteensa": len(jaljelle), "roskakoriin": True}
 
+    # ── 🗑 HA:n oman automaation poisto (HALLINTA 55, klevra-home #464/#465) ─────────────────────────────────────
+    # Niko 16.12.2026: «Minkä takia kaksi viimeistä ei voi poistaa» (Home Assistantissa tehdyt «Kytkin ala – nappi 1» ja
+    # «Uusi automaatio»). Vain automations.yaml:n rivit, joilla on `id` (UI:ssa tehdyt); YAML-paketit eivät ole tiedostossa.
+    # 🔴 JÄRJESTYS: rivi roskakoriin ENNEN kuin automations.yaml kirjoitetaan, ja `automation.reload` vasta onnistuneen
+    # kirjoituksen jälkeen. Jos kirjoitus kaatuu, roskakori palautetaan ennalleen eikä HA:ta ladata uudelleen.
+
+    @staticmethod
+    def _ha_rk_tunnus(tid):
+        """Roskakorin tunnus HA:n automaatiolle: «ha_<id>», tai tiiviste, jos id ei mahdu tunnusmuotoon.
+        🔴 Ei väliviivaa: palvelimen tunnusmuoto (`TUNNUS_MUOTO`) on [A-Za-z0-9_]{1,40}, ja palautus kulkee sen kautta."""
+        if re.fullmatch(r"[A-Za-z0-9_]{1,37}", tid):
+            return "ha_" + tid
+        import hashlib
+
+        return "ha_" + hashlib.sha256(tid.encode("utf-8")).hexdigest()[:32]
+
+    async def _ha_automaatio_poista(self, tiedot):
+        """{automaatio_id} → rivi pois automations.yaml:sta, roskakoriin (palautus `automaatio_palauta` {tunnus})."""
+        tid = str((tiedot or {}).get("automaatio_id") or "").strip()
+        if not re.fullmatch(r"[A-Za-z0-9_.:-]{1,80}", tid) or tid.startswith(self.AUTOMAATIO_ETULIITE):
+            raise Hylatty("ha_automaatio_ei_muokattava")
+        rivit = await self.hass.async_add_executor_job(self._lue_automaatiot)
+        osumat = [r for r in rivit if isinstance(r, dict) and str(r.get("id")) == tid]
+        if not osumat:
+            raise Hylatty("automaatiota_ei_loydy")
+        jaljelle = [r for r in rivit if not (isinstance(r, dict) and str(r.get("id")) == tid)]
+        tunnus = self._ha_rk_tunnus(tid)
+        ennen = await self._roskakori()
+        await self._roskakoriin(tunnus, _json_turvallinen(osumat[0]))
+        try:
+            await self.hass.async_add_executor_job(self._kirjoita_automaatiot, jaljelle)
+        except Exception:
+            await self._roskakorivarasto().async_save({"rivit": ennen})
+            raise
+        await self._lataa_automaatiot()
+        return {"automaatio_id": tid, "poistettu": True, "roskakoriin": True, "tunnus": tunnus, "yhteensa": len(jaljelle)}
+
     # ── 🗑 Roskakori (1.26.0, Niko 15.12.2026) ────────────────────────────────
 
     def _roskakorivarasto(self):
@@ -2835,15 +2872,22 @@ class Hallinta:
         rivi, jaljelle = R.ota(await self._roskakori(), tunnus, nyt)
         if rivi is None:
             raise Hylatty("ei_roskakorissa")
-        kohde = self.AUTOMAATIO_ETULIITE + tunnus
-        rivi["id"] = kohde
+        # 🗑 HALLINTA 55: HA:n oma automaatio («ha_…») palaa omalla alkuperäisellä id:llään, eikä Klevran katto koske sitä.
+        ha_oma = tunnus.startswith("ha_") and not str(rivi.get("id") or "").startswith(self.AUTOMAATIO_ETULIITE)
+        if ha_oma:
+            kohde = str(rivi.get("id") or "")
+            if not re.fullmatch(r"[A-Za-z0-9_.:-]{1,80}", kohde):
+                raise Hylatty("ei_roskakorissa")
+        else:
+            kohde = self.AUTOMAATIO_ETULIITE + tunnus
+            rivi["id"] = kohde
         rivit = await self.hass.async_add_executor_job(self._lue_automaatiot)
-        if any(isinstance(r, dict) and r.get("id") == kohde for r in rivit):
+        if any(isinstance(r, dict) and str(r.get("id")) == kohde for r in rivit):
             raise Hylatty("automaatio_on_jo")
         rivit, _siivotut = self._siivoa_vanhentuneet(rivit)
         omat = [r for r in rivit if isinstance(r, dict)
                 and str(r.get("id") or "").startswith(self.AUTOMAATIO_ETULIITE)]
-        if len(omat) >= self.AUTOMAATIO_KATTO:
+        if not ha_oma and len(omat) >= self.AUTOMAATIO_KATTO:
             raise Hylatty("liikaa_automaatioita")
         await self.hass.async_add_executor_job(self._kirjoita_automaatiot, rivit + [rivi])
         await self._lataa_automaatiot()
@@ -3486,7 +3530,7 @@ class Hallinta:
 
         return AddonManager(self.hass, _LOGGER, slug, slug)
 
-    # ── 🎵 Musiikki (HALLINTA 52, Niko 17.12.2026: Spotify-soittolista Elisa Viihde -soundbareissa) ──────────────
+    # ── 🎵 Musiikki (HALLINTA 52, Niko 16.12.2026: Spotify-soittolista Elisa Viihde -soundbareissa) ──────────────
     async def _musiikki_soittolistat(self, _tiedot):
         """Music Assistantin soittolistat (Spotify mukaan lukien) ja MA-soittimet. Ei MA:ta → {ma: false}."""
         merkinnat = [e for e in self.hass.config_entries.async_entries("music_assistant")
@@ -3537,7 +3581,7 @@ class Hallinta:
             await m.async_start_addon()
         return {"slug": slug, "oli": tila, "kaynnissa": True}
 
-    # ── 🛍 Sovelluskauppa (Niko 17.12.2026 klo 00.05, Spotify Connect) ─────────
+    # ── 🛍 Sovelluskauppa (Niko 16.12.2026 ~22.20, Spotify Connect) ─────────
     # Logiikka kauppa.py:ssä; tässä vain syykoodin muunto. Asetuksia (options) ei kirjoiteta.
 
     async def _kauppa_tee(self, nimi, tiedot):

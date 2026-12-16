@@ -1,4 +1,4 @@
-"""🛍 Sovelluskauppa (Niko 17.12.2026 klo 00.05: «Pystyykö näitä sovelluksia selaamaan myös Klevra-sovelluksen kautta?»).
+"""🛍 Sovelluskauppa (Niko 16.12.2026 ~22.20: «Pystyykö näitä sovelluksia selaamaan myös Klevra-sovelluksen kautta?»).
 Supervisor korvataan testiasiakkaalla; aiohasupervisorin mallit kevyillä kopioilla."""
 import asyncio
 import sys
