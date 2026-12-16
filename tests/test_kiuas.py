@@ -72,3 +72,10 @@ def test_kelpo_kiuas():
     assert L.kelpo_kiuas({"teho_w": 0}) is None
     assert L.kelpo_kiuas({"teho_w": 9000, "asetukset": {"yllapito_pros": 150}}) is None
     assert L.kelpo_kiuas({"teho_w": 9000, "asetukset": {"tuntematon": 1}}) is None
+
+
+def test_nikon_kiuas_6_kw_7_5_kwh():
+    """Niko 16.12.2026: «Luulen, että kiukaan teho on 6 kW» → 6 × 0,75 + 6 × 0,5 × 1 = 7,5 kWh."""
+    k = L.Kiuas(6000)
+    kwh, _ = aja(k, saunavuoro, 200)
+    assert abs(kwh - 7.5) <= 7.5 * 0.03, kwh
