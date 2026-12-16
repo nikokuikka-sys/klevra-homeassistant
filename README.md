@@ -78,10 +78,15 @@ Valmistajan tunnukset kulkevat suoraan Home Assistantiin — Klevra ei tallenna 
   tauolla, valmiustilassa ei.
 - `teho_aseta` hyväksyy kentän `liitetyt: [{nimi, teho_w}]`, ja `tehot` palauttaa myös liitetyt.
 
+## Uutta 1.65.1: kulutus näkyy jo kuluvalta tunnilta
+
+- `energia_tunnit` lisää kuluvan tunnin Home Assistantin 5 minuutin tilastoista, kun tuntitilastoa ei vielä ole (korjausehdotus #392: lattialämmitys lämmitti, mutta kulutus näytti nollaa).
+
 ## Uutta 1.65.0: muutokset Klevraan heti
 
 - Ohjattavan laitteen (termostaatti, valo, kytkin, kaihdin, lukko…) tila tai tavoite lähtee Klevraan heti, kun se muuttuu Home Assistantissa. Ennen muutos näkyi sovelluksessa 5–10 s viiveellä.
 - Rajattu: anturit eivät työnnä, muutokset kootaan 0,5 s, enintään yksi työntö kahdessa sekunnissa ja 20 laitetta kerralla.
+- Laitteen päivän kulutus (`energia_tunnit`) sisältää kuluvan tunnin 5 minuutin tilastoista, joten lämmityksen alkaessa kulutus näkyy heti eikä vasta tasatunnin jälkeen (korjausehdotus #392).
 
 ## Uutta 1.64.4: palovaroittimen testi kuuluu
 
