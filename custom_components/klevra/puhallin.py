@@ -28,6 +28,7 @@ PUHALLIN_KATTO = 10
 TALLENNUS_S = 300
 LOKI_MAX = 60
 TARKISTUS_S = 120   # 1.42.0: näin kauan käynnistyksestä tarkistetaan, että laite oikeasti käy
+PYSAYTYS_YRITYKSIA = 2   # Home 1 / Niko 16.12.2026: sammutus tarkistetaan; yksi uusintayritys, sitten ilmoitus
 
 
 class PuhallinVirhe(ValueError):
@@ -298,7 +299,7 @@ class OppivatPuhaltimet:
         if toimi:
             self.hass.async_create_task(self.tallenna())
 
-    async def _ohjaa(self, pid, paalle):
+    async def _ohjaa(self, pid, paalle, pysaytys_yritys=1):
         r = self.data.get(pid)
         if not r:
             return
@@ -315,6 +316,10 @@ class OppivatPuhaltimet:
             if paalle:
                 # 🔔 1.42.0 (kuten Varttivahdin hälytys «ei käy, vaikka käynnisti sen»): tarkistus kahden minuutin päästä.
                 async_call_later(self.hass, TARKISTUS_S, lambda _n, pid=pid: self._tarkista_kay(pid))
+            else:
+                # 🔔 Sammutuskin tarkistetaan: lokin «ok» kertoo vain, ettei palvelukutsu heittänyt poikkeusta. Jos laite pysyy päällä
+                # (assumed_state, väärä entiteetti, toinen kytkin), se kirjataan, yritetään kerran uudelleen ja sitten ilmoitetaan.
+                async_call_later(self.hass, TARKISTUS_S, lambda _n, pid=pid, y=pysaytys_yritys: self._tarkista_pysahtyi(pid, y))
         except Exception as e:  # noqa: BLE001 — näytetään sovelluksessa, uusitaan _arvioi:ssa
             viesti = str(e)[:160] or type(e).__name__
             self.ohjausvirheet[pid] = {"aika": int(time.time()), "viesti": viesti}
@@ -344,6 +349,26 @@ class OppivatPuhaltimet:
         if t is None or t.state != "on":
             self._kirjaa(pid, True, o.syy, "ei_kay",
                          f"Puhallin ei käy, vaikka Klevra käynnisti sen (tila {t.state if t else 'puuttuu'}). Tarkista laite ja sulake.")
+
+    @callback
+    def _tarkista_pysahtyi(self, pid, yritys):
+        o, r = self.oppivat.get(pid), self.data.get(pid)
+        if not o or not r:
+            return
+        if o.tila in ("kay", "kuivaus"):
+            return   # Klevra haluaa puhaltimen nyt käyntiin (uusi käynti alkoi): ei ristiriitaa
+        t = self.hass.states.get(r["puhallin"])
+        if t is None or t.state != "on":
+            return   # pysähtyi (tai ei tavoitettavissa): ei jatkotoimia
+        if yritys < PYSAYTYS_YRITYKSIA:
+            self._kirjaa(pid, False, o.syy, "ei_pysahtynyt",
+                         f"Puhallin on yhä päällä {TARKISTUS_S // 60} min sammutuksen jälkeen (tila {t.state}). Yritetään sammuttaa uudelleen.")
+            self.hass.async_create_task(self._ohjaa(pid, False, yritys + 1))
+            return
+        viesti = (f"Puhallin ei sammu, vaikka Klevra yritti {PYSAYTYS_YRITYKSIA} kertaa (tila {t.state}). "
+                  "Tarkista laite: ohjattava entiteetti, assumed_state tai toinen kytkin.")
+        self._kirjaa(pid, False, o.syy, "ei_pysahtynyt", viesti)
+        self.ohjausvirheet[pid] = {"aika": int(time.time()), "viesti": viesti}
 
     # ── 1.42.0: historia ja tapahtumien korjaus ─────────────────────────────
 
