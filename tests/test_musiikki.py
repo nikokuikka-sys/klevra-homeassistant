@@ -76,10 +76,12 @@ def test_music_assistant_kaupan_suosittelemana():
     _, K, _ = _kauppa()
     slug = "d5369777_music_assistant"
     v = K.SUOSITELLUT_VARASTOT[slug]
-    assert slug in K.SUOSITELLUT and K.ryhma(slug, "d5369777") == "suositellut"
+    assert slug not in K.SUOSITELLUT   # pelkkä nimi ei riitä (Home 5, #96)
+    assert K.ryhma(slug, "d5369777", v["varasto"] + ".git/") == "suositellut"
+    for vaara in (None, "", "https://github.com/pahis/home-assistant-addon", "https://github.com/music-assistant/home-assistant-addon-x"):
+        assert K.ryhma(slug, "d5369777", vaara) == "yhteiso", vaara
     assert v["varasto"] == "https://github.com/music-assistant/home-assistant-addon"
     assert hashlib.sha1(v["varasto"].lower().encode()).hexdigest()[:8] == slug.split("_", 1)[0]   # Supervisorin slug
-    assert set(K.SUOSITELLUT_VARASTOT) <= set(K.SUOSITELLUT)
     assert "music_assistant" not in const.SOVELLUS_KATALOGI and not hasattr(const, "SUOSITELLUT_SOVELLUKSET")   # yksi lista
 
 
@@ -94,11 +96,14 @@ def test_kauppa_nayttaa_ennen_varastoa_ja_asennus_lisaa_vain_sen():
     assert aja("kauppa", {"ryhma": "suositellut"}, c)["kauppa"][-1]["slug"] in r
     lisatyt = []
 
+    repot = [{"slug": "core", "source": "core"}]
+
     async def repositories_list():
-        return [{"slug": "core", "source": "core"}]
+        return list(repot)
 
     async def add_repository(o):
         lisatyt.append(o)
+        repot.append({"slug": "d5369777", "source": "https://github.com/music-assistant/home-assistant-addon"})
         from test_kauppa import KAUPPA, lisa
         KAUPPA.append(lisa("d5369777_music_assistant", "d5369777", "Music Assistant Server"))
 
@@ -188,3 +193,28 @@ def test_kasittelija(monkeypatch):
     d, p, data, blocking, resp = kutsut[0]
     assert (d, p, blocking, resp) == ("music_assistant", "get_library", True, True)
     assert data["config_entry_id"] == "ma1" and data["media_type"] == "playlist"
+
+
+def test_vaarennetty_music_assistant_vaatii_vahvistuksen():
+    """Sama slug väärästä varastosta (32-bittinen etuliite voi törmätä, paikallinen voi nimetä itsensä) → yhteisö."""
+    Asiakas, K, aja = _kauppa()
+    from test_kauppa import KAUPPA, lisa
+    c = Asiakas()
+
+    async def repositories_list():
+        return [{"slug": "core", "source": "core"}, {"slug": "d5369777", "source": "https://github.com/pahis/ma-kopio"}]
+
+    c.store.repositories_list = repositories_list
+    KAUPPA.append(lisa("d5369777_music_assistant", "d5369777", "Music Assistant Server"))
+    try:
+        r = {x["slug"]: x for x in aja("kauppa", {}, c)["kauppa"]}
+        assert r["d5369777_music_assistant"]["ryhma"] == "yhteiso" and "varasto_puuttuu" not in r["d5369777_music_assistant"]
+        assert aja("tiedot", {"slug": "d5369777_music_assistant"}, c)["sovellus"]["ryhma"] == "yhteiso"
+        try:
+            aja("asenna", {"slug": "d5369777_music_assistant"}, c)
+            assert False
+        except K.KauppaVirhe as e:
+            assert str(e) == "vahvistus_tarvitaan"
+        assert ("asenna", "d5369777_music_assistant") not in c.kutsut
+    finally:
+        KAUPPA[:] = [x for x in KAUPPA if x["slug"] != "d5369777_music_assistant"]

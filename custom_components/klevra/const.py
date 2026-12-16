@@ -173,7 +173,7 @@ RYHMA_MAX = 10
 #    media_player.play_media (vain Spotify- ja MA-kirjaston URIt), join/unjoin ja `musiikki_soittolistat`.
 #    🔴 Numero Home 1:ltä ennen yhdistämistä (51 = sovelluskauppa).
 HALLINTA_VERSIO = 52
-LISAOSA_VERSIO = "1.74.0"
+LISAOSA_VERSIO = "1.74.1"
 HALLINTA_TOIMINNOT = (
     "tila",            # HA-versio, integraatiot, Zigbee/Matter valmiina?
     "loydetyt",        # HA:n itse löytämät laitteet (zeroconf, dhcp, ssdp…)
