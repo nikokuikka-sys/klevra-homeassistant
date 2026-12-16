@@ -29,7 +29,8 @@ Rajapinnat on tarkistettu HA Coren lähdekoodista (`components/onboarding/views.
 - `user` on `done:true` → laitteella on jo omistaja. Sovellus ei yritä mitään vaan
   näyttää «Laite on jo otettu käyttöön». Jos omistaja ei ollut sovellus itse, ohje
   kehottaa kirjoittamaan kortin uudelleen.
-- Muu vastaus, 404 tai yhteysvirhe → HA Core ei ole vielä valmis, odota.
+- **302** (landingpage ohjaa osoitteeseen ilman porttia; ohjausta ei seurata), muu vastaus,
+  404 tai yhteysvirhe → HA Core ei ole vielä valmis, odota.
 
 ### 3. Omistajan luonti
 - Salasana: 32 satunnaista tavua (`SecRandomCopyBytes`), base64url. Se tallennetaan

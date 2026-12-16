@@ -31,6 +31,17 @@ AIKARAJA = int(sys.argv[2]) if len(sys.argv) > 2 else 2700
 CLIENT_ID = OSOITE + "/"
 
 
+class _EiOhjauksia(urllib.request.HTTPRedirectHandler):
+    """Landingpage vastaa 302 ja ohjaa osoitteeseen ilman porttia. Ohjausta ei
+    seurata, vaan 302 tarkoittaa, että HA Core on vielä asentumassa."""
+
+    def redirect_request(self, *args, **kwargs):
+        return None
+
+
+_AVAAJA = urllib.request.build_opener(_EiOhjauksia)
+
+
 def pyynto(metodi, polku, data=None, token=None, lomake=False, aika=15):
     otsakkeet = {}
     runko = None
@@ -45,7 +56,7 @@ def pyynto(metodi, polku, data=None, token=None, lomake=False, aika=15):
         otsakkeet["Authorization"] = f"Bearer {token}"
     req = urllib.request.Request(OSOITE + polku, data=runko, headers=otsakkeet, method=metodi)
     try:
-        with urllib.request.urlopen(req, timeout=aika) as vastaus:
+        with _AVAAJA.open(req, timeout=aika) as vastaus:
             sisalto = vastaus.read()
             tila = vastaus.status
     except urllib.error.HTTPError as virhe:
@@ -64,8 +75,8 @@ def odota_onboarding():
         try:
             tila, data = pyynto("GET", "/api/onboarding", aika=5)
         except Exception as virhe:  # yhteys ei vielä auki
-            tila, data = None, type(virhe).__name__
-        kuvaus = f"{tila} {str(data)[:120]}"
+            tila, data = None, f"{type(virhe).__name__}: {virhe}"
+        kuvaus = "302 (landingpage, HA Core asentuu)" if tila == 302 else f"{tila} {str(data)[:120]}"
         if kuvaus != viimeisin:
             print(f"[{time.monotonic() - alku:6.0f} s] /api/onboarding → {kuvaus}", flush=True)
             viimeisin = kuvaus

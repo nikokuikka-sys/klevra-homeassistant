@@ -111,6 +111,13 @@ jobs:
           qemu-img convert -O raw koe.qcow2 koe.img && rm koe.qcow2
       - name: Esitäytä (sama skripti kuin Raspberry-kuvissa)
         run: sudo levykuva/esitayta.sh koe.img tyo/custom_components/klevra tyo/hacs
+      - name: Ohjaa journal sarjakonsoliin (vain koekuvassa)
+        run: |
+          # Viimeinen console= on /dev/console. Journal näkyy sarjalokissa, jos koe epäonnistuu.
+          sudo apt-get install -y -q mtools
+          printf 'console=tty0 console=ttyS0 systemd.journald.forward_to_console=1\n' > cmdline.txt
+          ALKU=$(sfdisk -J koe.img | python3 -c "import json,sys;print([p for p in json.load(sys.stdin)['partitiontable']['partitions'] if p.get('name')=='hassos-boot'][0]['start']*512)")
+          sudo mcopy -o -i "koe.img@@$ALKU" cmdline.txt ::/cmdline.txt
       - name: Käynnistä QEMU:lla
         run: |
           # Levylle tilaa HA Corelle. haos-expand venyttää data-osion, kuten kortilla.
@@ -129,12 +136,15 @@ jobs:
         run: python3 levykuva/kokeile_ha.py http://127.0.0.1:8123 3600
       - name: Sarjakonsolin loki
         if: always()
-        run: tail -n 150 sarja.log || true
+        run: |
+          sed 's/\x1b\[[0-9;=]*[a-zA-Z]//g' sarja.log > sarja.txt || true
+          echo "== Supervisor ja HA Core =="
+          grep -E "hassio_supervisor|homeassistant\[|haos-|Failed|ERROR" sarja.txt | grep -v "resolution.checks" | tail -n 120 || true
       - uses: actions/upload-artifact@v4
         if: always()
         with:
           name: koe-loki
-          path: sarja.log
+          path: sarja.txt
           retention-days: 7
 
   kuvat:
