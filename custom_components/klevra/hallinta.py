@@ -2613,8 +2613,38 @@ class Hallinta:
             "zha_polut": kaytossa,
             # Yksi selvä ehdotus, jos sellainen on. Monta = käyttäjä valitsee.
             "ehdotus": zigbee[0] if len(zigbee) == 1 and not kaytossa else None,
+            # 🔁 1.53.0: ZHA käyttää vanhaa radiota, ja toisella laitteella on yksi vapaa Zigbee-radio → vaihtoehdotus.
+            "vaihto": self._radiovaihto_ehdotus(radiot, kaytossa),
             "syy": None if radiot else ("radio_anna_osoite" if not hostit else None),
         }
+
+    @staticmethod
+    def _radiovaihto_ehdotus(radiot, kaytossa):
+        from . import radiovaihto
+
+        return radiovaihto.ehdotus(radiot, kaytossa)
+
+    # ═══ ZIGBEE-RADION VAIHTO (1.53.0, HALLINTA_VERSIO 31) — logiikka radiovaihto.py:ssä ═══
+
+    async def _zha_vaihda_radio(self, tiedot):
+        from . import radiovaihto
+
+        host = self._host_kelpaa(str(tiedot.get("host") or ""))
+        portti = int(tiedot.get("portti") or 0)
+        tyyppi = str(tiedot.get("radiotyyppi") or "")
+        nopeus = int(tiedot.get("nopeus") or 115200)
+        if not host or portti not in self.RADIO_PORTIT or tyyppi not in self.RADIO_TUNNISTUS or nopeus not in self.RADIO_NOPEUDET:
+            raise Hylatty("radio_tiedot_ei_kelpaa")
+        kuvaus = self._radiotyypit()[tyyppi].description
+        try:
+            return await radiovaihto.aloita(self.hass, "socket://%s:%d" % (host, portti), kuvaus, nopeus, self._zha_polut())
+        except radiovaihto.RadioVirhe as e:
+            raise Hylatty(str(e)) from None
+
+    async def _zha_vaihto_tila(self, _tiedot):
+        from . import radiovaihto
+
+        return {"siirto": radiovaihto.tila(), "zha_polut": self._zha_polut()}
 
     async def _zha_asenna(self, tiedot):
         """Ajaa ZHA:n lisäyksen läpi annetulle radiolle: käsin syötetty polku, tyyppi, nopeus,

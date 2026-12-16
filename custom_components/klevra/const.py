@@ -147,8 +147,8 @@ KIELLETYT_KENTAT = {"entity_id", "device_id", "area_id", "label_id"}
 #
 # 🔴 NIMETYT TOIMINNOT, EI VAPAATA KUTSUA. Jokainen alla oleva on yksi
 # Python-funktio `hallinta.py`:ssa. Palvelin ei voi pyytää mitään muuta.
-HALLINTA_VERSIO = 30
-LISAOSA_VERSIO = "1.52.0"
+HALLINTA_VERSIO = 31
+LISAOSA_VERSIO = "1.53.0"
 HALLINTA_TOIMINNOT = (
     "tila",            # HA-versio, integraatiot, Zigbee/Matter valmiina?
     "loydetyt",        # HA:n itse löytämät laitteet (zeroconf, dhcp, ssdp…)
@@ -250,6 +250,10 @@ HALLINTA_TOIMINNOT = (
     # ── 1.50.0 (HALLINTA_VERSIO 30): lähiverkko-ohjaus [Niko 16.12.2026, hyväksytty] — kotiverkossa sovellus ohjaa
     #    suoraan /api/klevra/lahi (oma avain); pilvi jää varalle ja kaikelle muulle ──
     "lahi_yhteys",         # {uusi?: bool} → {avain, osoitteet, polku, otsake, lajit}
+    # ── 1.53.0 (HALLINTA_VERSIO 31): Zigbee-radion vaihto [Niko 16.12.2026: SLZB-MR2 → SLZB-MRW10U] (radiovaihto.py) ──
+    #    `radio_kartoita` palauttaa myös `vaihto` (toisen laitteen vapaa Zigbee-radio, kun ZHA käyttää vanhaa) ──
+    "zha_vaihda_radio",    # {host, portti, radiotyyppi, nopeus} → HA:n oma siirto taustalla (varmuuskopio → uusi, vanha nollataan)
+    "zha_vaihto_tila",     # {siirto: {...}} siirron eteneminen: vaihe, vaiheet, valmis, virhe, vanha_nollaamatta
     # ── 1.49.0 (HALLINTA_VERSIO 29): ei uusia toimintoja; puhaltimen perustaso 7 vrk:n mediaani ja sammutus heti perustason +
     #    marginaalin alla (Varttivahdin tapa, korjausehdotus #197 «yrittää liian kuivaksi»); tasanne 15 min ──
     # ── 1.48.0 (HALLINTA_VERSIO 29): laitteen historia, korjausehdotus #187 [Niko 16.12.2026 «milloin se on syttynyt ja
