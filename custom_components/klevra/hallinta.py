@@ -2155,12 +2155,18 @@ class Hallinta:
         if pari is None:
             raise Hylatty(syy)
         domain, nimi_p = pari
-        return {
+        askel = {
             "service": "%s.%s" % (domain, nimi_p),
             "target": {"entity_id": entiteetti},
             "data": {k: v for k, v in (t.get("data") or {}).items()
                      if k not in KIELLETYT_KENTAT},
         }
+        # 👤 SAMMUTUS EI JÄÄ KESKEN YHDEN LAITTEEN TAKIA (klevra-home #417, vaatehuoneen läsnäolo). HA lopettaa ajon
+        # ensimmäiseen virheeseen: nukkuvan paristolaitteen kirjoitus (tunnistimen LED-asetus) kaatui, ja sen jälkeen
+        # järjestyksessä olleet valot jäivät päälle. Sytytykseen ei lisätä: epäonnistunut sytytys saa näkyä virheenä.
+        if nimi_p == "turn_off":
+            askel["continue_on_error"] = True
+        return askel
 
     def _oikeat_valot(self):
         """Kodin oikeat valot: light.*, ei entity_categorya, ei piilotettu eikä pois käytöstä."""
