@@ -89,7 +89,7 @@ class _Pohja:
             return 0.0
         # Liitetty kuorma ei himmene valon mukana: vain päällä / pois.
         kirkkaus = tila.attributes.get("brightness") if self._lahde.startswith("light.") and not self._liitetty else None
-        return arvioi_teho(tila.state, self._w, kirkkaus)
+        return arvioi_teho(tila.state, self._w, kirkkaus, domain=self._lahde.split(".", 1)[0])
 
     @property
     def _liitetty(self):

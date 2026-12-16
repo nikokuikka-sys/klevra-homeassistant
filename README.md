@@ -78,6 +78,10 @@ Valmistajan tunnukset kulkevat suoraan Home Assistantiin — Klevra ei tallenna 
   tauolla, valmiustilassa ei.
 - `teho_aseta` hyväksyy kentän `liitetyt: [{nimi, teho_w}]`, ja `tehot` palauttaa myös liitetyt.
 
+## Uutta 1.65.2: mediasoittimen arvio myös valikossa (idle)
+
+- Arvioitu teho laskee media_playerin idle-tilan päällä olevaksi (esim. Elisa Viihde valikossa), kuten palvelin (korjausehdotus #404).
+
 ## Uutta 1.65.1: kulutus näkyy jo kuluvalta tunnilta
 
 - `energia_tunnit` lisää kuluvan tunnin Home Assistantin 5 minuutin tilastoista, kun tuntitilastoa ei vielä ole (korjausehdotus #392: lattialämmitys lämmitti, mutta kulutus näytti nollaa).
