@@ -53,6 +53,7 @@ from .const import (
 )
 from .hallinta import Hallinta, puhdista_tiedot, tarkista_palvelu
 from .liitos import vahdi
+from .laitetunnus import laitetunnus
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -373,6 +374,25 @@ class Klevrasilta:
                 _LOGGER.debug("Klevra: rekisteritietoa ei saatu (%s)", e)
             return tyhja
 
+    def _laitetunnus(self, eid):
+        """🔍 Laitteen yksilöivä tunnus ja integraatio laitehakua varten (Niko 16.12.2026: Shelly BLU H&T näkyi nimellä
+        «BTHome sensor ADFC» eikä löytynyt MAC-osoitteella). Tunnus: MAC tai Bluetooth-osoite laitteen yhteyksistä, muuten
+        Zigbee-IEEE tai muu laitteen tunniste. Integraatio: entiteetin alusta (bthome, zha, zwave_js, shelly…).
+        Palauttaa (tunnus, integraatio); puuttuvat None. Ei kaada havaintoja."""
+        try:
+            from homeassistant.helpers import device_registry, entity_registry
+
+            merkinta = entity_registry.async_get(self.hass).async_get(eid)
+            if merkinta is None:
+                return None, None
+            integraatio = str(merkinta.platform)[:40] if getattr(merkinta, "platform", None) else None
+            laite = device_registry.async_get(self.hass).async_get(merkinta.device_id) if merkinta.device_id else None
+            if laite is None:
+                return None, integraatio
+            return laitetunnus(getattr(laite, "connections", None), getattr(laite, "identifiers", None)), integraatio
+        except Exception:  # noqa: BLE001  rekisterin rakenne vaihtelee versioittain; tunnus on lisätieto
+            return None, None
+
     def _kerros_ja_tunnisteet(self, alue, merkinta, laite):
         """(kerroksen nimi | None, [tunnisteiden nimet]). Ei koskaan heitä: rekisterit puuttuvat vanhasta HA:sta."""
         kerros = None
@@ -430,6 +450,7 @@ class Klevrasilta:
             elif not eid.startswith(KIINNOSTAVAT):
                 continue
             huone, luokka, laite_id, laite_nimi, valmistaja, malli, kerros, tunnisteet = self._rekisteri(eid)
+            laite_tunnus, integraatio = self._laitetunnus(eid)
             ulos.append(
                 {
                     "entiteetti": eid,
@@ -448,6 +469,9 @@ class Klevrasilta:
                     "laite_nimi": laite_nimi,
                     "valmistaja": valmistaja,
                     "malli": malli,
+                    # 🔍 1.65.0 (versio Home 1:ltä): MAC/IEEE ja integraatio laitehakuun (palvelin ohittaa vanhana).
+                    "laite_tunnus": laite_tunnus,
+                    "integraatio": integraatio,
                     # 🔴 `laji` ON device_class, EI entity_category.
                     # Palvelin kirjoittaa `laji`:n suoraan `device_class`-
                     # attribuuttiin (kotiSilta.js), ja device_class ratkaisee

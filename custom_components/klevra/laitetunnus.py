@@ -1,0 +1,34 @@
+"""🔍 LAITTEEN YKSILÖIVÄ TUNNUS LAITEHAKUUN. [Niko 16.12.2026: Shelly BLU H&T (MAC 7c:c6:b6:75:ad:fc) näkyi nimellä
+«BTHome sensor ADFC» eikä löytynyt hausta]
+
+Home Assistantin laiterekisterissä laitteella on `connections` ({("mac" | "bluetooth" | "zigbee", osoite)}) ja
+`identifiers` ({(integraatio, tunniste)}). Tämä poimii niistä yhden ihmisen tunnistettavan osoitteen: MAC tai
+Bluetooth-osoite ensin, sitten Zigbee-IEEE tai muu heksaosoite tunnisteista. Puhdas funktio, testattavissa ilman HA:ta.
+🔴 Ei salaisuuksia: osoite on laitteen julkinen radio-osoite, joka näkyy myös HA:n laitesivulla.
+"""
+import re
+
+_OSOITE = re.compile(r"^[0-9A-Fa-f]{2}([:\-]?[0-9A-Fa-f]{2}){5,7}$")
+
+
+def normalisoi(osoite):
+    """«7cc6b675adfc» / «7C-C6-B6-75-AD-FC» → «7C:C6:B6:75:AD:FC». Muu kuin 6 tai 8 tavun heksa → None."""
+    s = str(osoite or "").strip()
+    if not _OSOITE.match(s):
+        return None
+    heksa = re.sub(r"[:\-]", "", s).upper()
+    return ":".join(heksa[i:i + 2] for i in range(0, len(heksa), 2))
+
+
+def laitetunnus(connections, identifiers):
+    """Yhteyksistä MAC/Bluetooth, sitten Zigbee; tunnisteista ensimmäinen heksaosoite. None, jos mitään ei löydy."""
+    yhteydet = [tuple(x) for x in (connections or ()) if isinstance(x, (tuple, list)) and len(x) == 2]
+    for laji in ("mac", "bluetooth", "zigbee"):
+        for t, arvo in sorted(yhteydet):
+            if t == laji and normalisoi(arvo):
+                return normalisoi(arvo)
+    for x in sorted(tuple(i) for i in (identifiers or ()) if isinstance(i, (tuple, list)) and len(i) >= 2):
+        n = normalisoi(x[1])
+        if n:
+            return n
+    return None
