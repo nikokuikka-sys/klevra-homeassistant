@@ -31,6 +31,46 @@ def jakson_alku(jakso, nyt):
     return nyt - pituus
 
 
+def jakson_rajat(jakso, nyt, kuukausi=None, vuosi=None):
+    """(alku, loppu) epoch. 1.51.0 (#197, Varttivahdin selaus): kuukausi «YYYY-MM» ja vuosi (kalenterivuosi) selattavina,
+    loppu rajataan nykyhetkeen. Ilman niitä kuten ennen (kuluva kuukausi, viimeiset 365 vrk). Tulevaisuus → ValueError."""
+    if jakso == "kk" and kuukausi:
+        try:
+            v, k = (int(x) for x in str(kuukausi).split("-", 1))
+            a = datetime(v, k, 1).astimezone()
+            s = datetime(v + (k == 12), 1 if k == 12 else k + 1, 1).astimezone()
+        except (TypeError, ValueError):
+            raise ValueError("jakso_ei_kelpaa") from None
+    elif jakso == "vuosi" and vuosi:
+        try:
+            v = int(vuosi)
+            a, s = datetime(v, 1, 1).astimezone(), datetime(v + 1, 1, 1).astimezone()
+        except (TypeError, ValueError, OverflowError):
+            raise ValueError("jakso_ei_kelpaa") from None
+    else:
+        return jakson_alku(jakso, nyt), nyt
+    if a.timestamp() > nyt:
+        raise ValueError("jakso_ei_kelpaa")
+    return a.timestamp(), min(s.timestamp(), nyt)
+
+
+def paivittain(jaksot):
+    """Käyntijaksot → [{paiva: YYYY-MM-DD, kayntiaika_h}] paikallisina päivinä (kuukauden ja vuoden pylväät)."""
+    from datetime import timedelta
+
+    p = {}
+    for a, l in jaksot:
+        t = a
+        while t < l:
+            d = datetime.fromtimestamp(t).astimezone()
+            seur = (d.replace(hour=0, minute=0, second=0, microsecond=0) + timedelta(days=1)).timestamp()
+            pala = min(l, seur) - t
+            avain = d.strftime("%Y-%m-%d")
+            p[avain] = p.get(avain, 0.0) + pala
+            t = min(l, seur)
+    return [{"paiva": k, "kayntiaika_h": round(v / 3600, 2)} for k, v in sorted(p.items())]
+
+
 def lokeroi(muutokset, alku, loppu, lokero):
     """[(aika, arvo)] → [(lokeron alku, keskiarvo)] tasavälein. Tyhjä lokero saa edellisen arvon (anturi lähettää
     vain muutokset); ennen ensimmäistä lukemaa None."""
@@ -82,10 +122,11 @@ def yhteenveto(jaksot, teho_w=None):
             "energia_kwh": round(h * teho_w / 1000, 2) if teho_w else None}
 
 
-def koosta(jakso, nyt, kosteus, lampo, tilat, teho_w=None, tapahtumat=None):
+def koosta(jakso, nyt, kosteus, lampo, tilat, teho_w=None, tapahtumat=None, rajat=None):
     """Sovellukselle: pisteet [aika, kosteus, lämpö], käynnit [[alku, loppu]], yhteenveto ja jakson tapahtumat.
-    `tilat` None → käynnit tapahtumista (pitkät jaksot, joille raakahistoriaa ei ole)."""
-    alku = jakson_alku(jakso, nyt)
+    `tilat` None → käynnit tapahtumista (pitkät jaksot, joille raakahistoriaa ei ole). `rajat` = (alku, loppu) selatulle
+    kuukaudelle tai vuodelle (1.51.0); muuten jakso päättyy nyt."""
+    alku, nyt = rajat if rajat else (jakson_alku(jakso, nyt), nyt)
     _, lokero = JAKSOT[jakso]
     k = lokeroi(kosteus, alku, nyt, lokero)
     l = dict(lokeroi(lampo, alku, nyt, lokero)) if lampo else {}
@@ -95,6 +136,8 @@ def koosta(jakso, nyt, kosteus, lampo, tilat, teho_w=None, tapahtumat=None):
     else:
         jaksot = [(max(e["alku"], alku), min(e.get("loppu") or nyt, nyt)) for e in (tapahtumat or [])
                   if (e.get("loppu") or nyt) > alku and e.get("alku")]
-    tap = [e for e in (tapahtumat or []) if (e.get("alku") or 0) >= alku]
+    jaksot = [(a, b) for a, b in jaksot if b > a]
+    tap = [e for e in (tapahtumat or []) if alku <= (e.get("alku") or 0) <= nyt]
     return {"jakso": jakso, "alku": int(alku), "loppu": int(nyt), "lokero_s": lokero, "pisteet": pisteet,
-            "kaynnit": [[int(a), int(b)] for a, b in jaksot], **yhteenveto(jaksot, teho_w), "tapahtumat": tap[-100:]}
+            "kaynnit": [[int(a), int(b)] for a, b in jaksot], **yhteenveto(jaksot, teho_w), "tapahtumat": tap[-100:],
+            **({"paivat": paivittain(jaksot)} if jakso in ("kk", "vuosi") else {})}

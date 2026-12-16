@@ -1149,7 +1149,8 @@ class Hallinta:
         puh = (p.data.get(pid) or {}).get("puhallin")
         teho = (self._entry_olio().options.get("tehot") or {}).get(puh) if puh else None
         try:
-            return {"puhallin_historia": await p.historia(pid, str(tiedot.get("jakso") or "24h"), teho)}
+            return {"puhallin_historia": await p.historia(pid, str(tiedot.get("jakso") or "24h"), teho,
+                                                         kuukausi=tiedot.get("kuukausi"), vuosi=tiedot.get("vuosi"))}
         except PuhallinVirhe as e:
             raise Hylatty(str(e)) from None
 
