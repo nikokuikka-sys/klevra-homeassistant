@@ -172,8 +172,9 @@ RYHMA_MAX = 10
 #    kaupan suosittelemana (kauppa.SUOSITELLUT + SUOSITELLUT_VARASTOT), integraatio `music_assistant` katalogiin,
 #    media_player.play_media (vain Spotify- ja MA-kirjaston URIt), join/unjoin ja `musiikki_soittolistat`.
 #    🔴 Numero Home 1:ltä ennen yhdistämistä (51 = sovelluskauppa).
-HALLINTA_VERSIO = 52
-LISAOSA_VERSIO = "1.74.1"
+# ── 1.75.0 (HALLINTA_VERSIO 54): teho_aseta hyväksyy kodinkoneen tila-anturin (sensor.*, #475) ──
+HALLINTA_VERSIO = 54
+LISAOSA_VERSIO = "1.75.0"
 HALLINTA_TOIMINNOT = (
     "tila",            # HA-versio, integraatiot, Zigbee/Matter valmiina?
     "loydetyt",        # HA:n itse löytämät laitteet (zeroconf, dhcp, ssdp…)

@@ -252,7 +252,8 @@ def suojaa_pida_paalla(rivit):
 
 
 #: ⚡ 1.22.0: lajit, joille tehon saa antaa (sama kuin asetusten «Laitteiden tehot» -valitsin).
-TEHO_DOMAINIT = ("light", "switch", "fan", "input_boolean", "media_player", "climate", "humidifier", "remote", "vacuum", "water_heater")
+TEHO_DOMAINIT = ("light", "switch", "fan", "input_boolean", "media_player", "climate", "humidifier", "remote", "vacuum", "water_heater",
+                 "sensor")   # 🧺 #475: kodinkoneen tila-anturi (tekstitila, ei mittari), laskenta.onko_konetila
 #: Tehomuutosten kirjoitusviive: tulos lähtee palvelimelle ennen sillan uudelleenlatausta.
 TEHO_VIIVE_S = 10
 
@@ -1255,6 +1256,13 @@ class Hallinta:
             raise Hylatty("laitetta_ei_loydy")
         if self.jaettu is not None and not self.jaettu(eid):
             raise Hylatty("laite_ei_jaettu")
+        if eid.startswith("sensor."):
+            from .laskenta import onko_konetila
+
+            t = self.hass.states.get(eid)
+            # 🔴 Mittarianturi (W, kWh, °C) ei ole kodinkoneen tila: sen arvoa ei tulkita käynnissä-tilaksi.
+            if not onko_konetila(t.state, dict(t.attributes or {})):
+                raise Hylatty("teho_laji_ei_kelpaa")
         raaka = tiedot.get("teho_w")
         w = kelpo_teho(raaka)
         if w is None and raaka not in (None, 0, 0.0, "", "0"):
