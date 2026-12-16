@@ -192,6 +192,7 @@ def _asenna(hass, vaiheet, polku):
     async def aja():
         hass.config_entries.flow = _Flow(vaiheet)
         Z.ODOTUS_S = 0
+        Z.VERKKO_AIKA_S = 0
         tulos = await Z.asenna(hass, polku)
         if hass.tehtavat:
             await asyncio.gather(*hass.tehtavat)

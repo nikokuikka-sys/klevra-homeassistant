@@ -2763,6 +2763,12 @@ class Hallinta:
                 polut.append(str(laite["path"]))
         return polut
 
+    def _zwave_polut(self):
+        """Z-Wave JS:n käyttämät radiot (verkkoradion tcp://… tai tikun polku)."""
+        from .zwave import kaytossa_polku
+
+        return [p for p in (kaytossa_polku(e) for e in self.hass.config_entries.async_entries("zwave_js")) if p]
+
     def _radiohostit(self, annettu):
         """Ehdokkaat: käyttäjän antama osoite, SMLIGHT-integraatiot ja HA:n löytämät SMLIGHT-laitteet."""
         hostit = []
@@ -2873,6 +2879,10 @@ class Hallinta:
                 raise Hylatty("radio_osoite_ei_kelpaa")
         kaytossa = self._zha_polut()
         kaytossa_ip = await self._kaytossa_ip(kaytossa)
+        # 🔴 Z-Wave JS:n käyttämää radiota ei koeta (Home 3 16.12.2026): SLZB palvelee yhtä asiakasta, ja Zigbee-koe
+        # samaan porttiin katkaisisi Z-Wave-verkon. Rivi näkyy tilalla `zwave_kayttaa`.
+        zwave_polut = self._zwave_polut()
+        zwave_ip = await self._kaytossa_ip(zwave_polut)
         hostit = self._radiohostit(annettu)
         radiot = []
         for host in hostit:
@@ -2881,6 +2891,8 @@ class Hallinta:
                 rivi = {"host": host, "portti": portti, "polku": polku, "radio": 1 if portti == 6638 else 2}
                 if polku in kaytossa or (host, portti) in kaytossa_ip:
                     rivi.update(tila="zha_kayttaa", zigbee=True)
+                elif (host, portti) in zwave_ip:
+                    rivi.update(tila="zwave_kayttaa", zigbee=False)
                 elif not await self._portti_auki(host, portti):
                     rivi.update(tila="ei_vastaa", zigbee=False)
                 else:
@@ -3266,6 +3278,16 @@ class Hallinta:
 
     async def _zwave_lopeta(self, _tiedot):
         return await self._zwave("lopeta")
+
+    async def _zwave_vaihda_radio(self, tiedot):
+        """Z-Wave-verkko uudelle radiolle (HA:n «Migrate controller», zwave.py). Verkkoradio laitteen nimellä."""
+        polku = str(tiedot.get("polku") or "")
+        from .radioosoite import jasenna
+
+        o = jasenna(polku)
+        if o and o[0] == "tcp":
+            polku = "tcp://%s:%d" % (await self._radioosoite().parempi(o[1]), o[2])
+        return await self._zwave("vaihda_radio", polku)
 
     async def _varmuuskopio(self, _tiedot):
         if self.hass.services.has_service("backup", "create_automatic"):
