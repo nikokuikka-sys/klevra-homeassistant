@@ -122,6 +122,27 @@ def yhteenveto(jaksot, teho_w=None):
             "energia_kwh": round(h * teho_w / 1000, 2) if teho_w else None}
 
 
+def rajaa_jalkeen(tulos, jalkeen):
+    """Klevra-home #416: sovellus pitää edellisen tuloksen ja pyytää vain uudet. Yhteenveto (käyntiaika, käynnistykset,
+    energia, päivät) pysyy koko jaksolta; pisteet lokeron alusta `jalkeen`-hetkeä ennen, käynnit ja tapahtumat, jotka
+    päättyvät tai ovat käynnissä rajan jälkeen (myös löylyhuoneen `sauna_pisteet`, #412). `jalkeen` = raja, jota vanhemmat sovellus säilyttää omistaan.
+    Jakson ulkopuolinen tai kelvoton `jalkeen` → tulos sellaisenaan."""
+    try:
+        j = float(jalkeen)
+    except (TypeError, ValueError):
+        return tulos
+    if j != j or j <= tulos["alku"] or j >= tulos["loppu"]:
+        return tulos
+    lokero = tulos["lokero_s"]
+    raja = int(j // lokero) * lokero
+    return {**tulos, "jalkeen": raja,
+            "pisteet": [p for p in tulos["pisteet"] if p[0] >= raja],
+            "kaynnit": [k for k in tulos["kaynnit"] if k[1] >= raja],
+            "tapahtumat": [e for e in tulos["tapahtumat"] if (e.get("alku") or 0) >= raja
+                           or e.get("loppu") is None or e["loppu"] >= raja],
+            **({"sauna_pisteet": [p for p in tulos["sauna_pisteet"] if p[0] >= raja]} if "sauna_pisteet" in tulos else {})}
+
+
 def koosta(jakso, nyt, kosteus, lampo, tilat, teho_w=None, tapahtumat=None, rajat=None):
     """Sovellukselle: pisteet [aika, kosteus, lämpö], käynnit [[alku, loppu]], yhteenveto ja jakson tapahtumat.
     `tilat` None → käynnit tapahtumista (pitkät jaksot, joille raakahistoriaa ei ole). `rajat` = (alku, loppu) selatulle

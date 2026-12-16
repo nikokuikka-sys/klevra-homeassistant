@@ -147,8 +147,12 @@ KIELLETYT_KENTAT = {"entity_id", "device_id", "area_id", "label_id"}
 #
 # 🔴 NIMETYT TOIMINNOT, EI VAPAATA KUTSUA. Jokainen alla oleva on yksi
 # Python-funktio `hallinta.py`:ssa. Palvelin ei voi pyytää mitään muuta.
-HALLINTA_VERSIO = 44
-LISAOSA_VERSIO = "1.67.0"
+# ── klevra-home #416 (Niko 16.12.2026: «lataisi vain uusimmat»): laite_historia, puhallin_historia ja energia_tunnit
+#    hyväksyvät `jalkeen` (epoch s) → vain sen jälkeiset; vastaus kertoo käytetyn rajan (`jalkeen` / `alkaen_tunti`).
+#    Vanha lisäosa ohittaa kentän ja palauttaa koko jakson, joten sovellus yhdistää vain rajan saatuaan.
+#    🔴 VERSIONUMERO (LISAOSA_VERSIO / HALLINTA_VERSIO) ANNETAAN HOME 1:LTÄ ENNEN YHDISTÄMISTÄ.
+HALLINTA_VERSIO = 46
+LISAOSA_VERSIO = "1.69.0"
 HALLINTA_TOIMINNOT = (
     "tila",            # HA-versio, integraatiot, Zigbee/Matter valmiina?
     "loydetyt",        # HA:n itse löytämät laitteet (zeroconf, dhcp, ssdp…)
@@ -268,6 +272,7 @@ HALLINTA_TOIMINNOT = (
     "radio_osoite_korjaa", # {nimeen?} katkennut polku saman laitteen uuteen osoitteeseen; nimeen: toimiva IP → nimi
     # ── 1.61.0 (HALLINTA_VERSIO 39): Z-Wave-radion vaihto [Niko 16.12.2026] (zwave.py) ──
     "zwave_vaihda_radio",  # {polku} HA:n «Migrate controller»: NVM-varmuuskopio vanhalta → palautus uudelle (taustalla)
+    # ── 1.68.0 (HALLINTA_VERSIO 45): ei uusia toimintoja; laite_historia, puhallin_historia ja energia_tunnit hyväksyvät `jalkeen` (vain uudet, #416) ──
     # ── 1.67.0 (HALLINTA_VERSIO 44): saunan kiukaan arvioitu kulutus lämpöanturin mukaan [Niko 16.12.2026] (kiukaat, kiuas_aseta) ──
     # ── 1.66.2 (HALLINTA_VERSIO 43): ei uusia toimintoja; automaatioiden turn_off-askeleet continue_on_error (#417) ──
     # ── 1.66.1 (HALLINTA_VERSIO 43): ei uusia toimintoja; löylyhuoneen nopea lämpeneminen aloittaa saunatilan, sauna päättyy vasta selvästi jäähtyneenä [Niko 16.12.2026, #414] ──
@@ -285,8 +290,8 @@ HALLINTA_TOIMINNOT = (
     "vesi_avaa",       # vesiventtiili auki (vuodon jälkeen)
     "vesi_sulje",      # vesiventtiili kiinni käsin
     # ── 1.58.0 (HALLINTA_VERSIO 36): laitteen päivän kulutus tunneittain [Niko 16.12.2026: lattialämmityksen laitenäkymä] ──
-    "energia_tunnit",      # {entiteetti} energia- (kWh/Wh) tai teho-anturi (W/kW) → tunnit [{tunti, kwh}], yhteensa, laji (HA:n tilastot)
-    # ── seuraava (HALLINTA_VERSIO: Home 1 nostaa julkaisussa): kodin energiavirrat Lasku- ja Analyysi-osioon [Niko 16.12.2026] (energiajakso.py) ──
+    "energia_tunnit",      # {entiteetti, jalkeen?} energia- (kWh/Wh) tai teho-anturi (W/kW) → tunnit [{tunti, kwh}], yhteensa, laji (HA:n tilastot)
+    # ── 1.69.0 (HALLINTA_VERSIO 46): kodin energiavirrat Lasku- ja Analyysi-osioon [Niko 16.12.2026] (energiajakso.py) ──
     "energia_jakso",       # {alku, loppu} ISO, ≤ 62 vrk → lahteet {rooli: [tilasto]}, tunnit [{tunti, verkosta, verkkoon, aurinko, akku_purku, akku_lataus}] (HA:n energiapaneeli)
     # ── 1.57.0 (HALLINTA_VERSIO 35): ei uusia toimintoja; `automaatiot` kertoo myös HA:n omien automaatioiden kohde-entiteetit (`ha_omat`), jotta sovellus ryhmittelee ne ──
     # ── 1.56.0 (HALLINTA_VERSIO 34): ei uusia toimintoja; halytin_asetukset hyväksyy anturilajit lasirikko (kuoren anturi) ja vuoto (24 h -vahti: kriittinen ilmoitus kaikissa tiloissa, sireeni vain viritettynä) ──
@@ -298,7 +303,7 @@ HALLINTA_TOIMINNOT = (
     #    marginaalin alla (Varttivahdin tapa, korjausehdotus #197 «yrittää liian kuivaksi»); tasanne 15 min ──
     # ── 1.48.0 (HALLINTA_VERSIO 29): laitteen historia, korjausehdotus #187 [Niko 16.12.2026 «milloin se on syttynyt ja
     #    milloin se on sammunut … onko se käynnistetty kytkimestä vai liiketunnistin vai ajastus»] ──
-    "laite_historia",      # {entiteetti, tunnit ≤ 744} → tapahtumat uusin ensin: aika, tila, syy, selite (lokikirjasta)
+    "laite_historia",      # {entiteetti, tunnit ≤ 744, jalkeen?} → tapahtumat uusin ensin: aika, tila, syy, selite (lokikirjasta)
     # ── 1.47.0 (HALLINTA_VERSIO 28): puhaltimen hiljainen aika (hiljainen_alku/_loppu minuutteina), korjausehdotus #179 ──
     # ── 1.46.1 (HALLINTA_VERSIO 28): kaikki_valot_pois kohdistuu vain oikeisiin valoihin (ei entity_categorya, ei
     #    piilotettuja, ei valoryhmiä) — ei HA:n «all» (sammuttaisi laitteiden merkkivalot) [Niko «erottele tekniikan valoista»] ──
@@ -311,7 +316,7 @@ HALLINTA_TOIMINNOT = (
     #    sammutetaan kuivana (`kasin_sammutus`, `kasin_min_min`); jo käyvä puhallin siirtyy Klevran omistukseen ──
     # ── 1.42.0 (HALLINTA_VERSIO 27): puhaltimen historia ja tapahtumien korjaus [Niko 15.12.2026 «Varttivahti näyttää hyvin
     #    historia tiedon … pitemmältäkin ajalta»]; kuvaukseen ohjausloki (ok / virhe / ei_kay -hälytys) ──
-    "puhallin_historia",   # {id, jakso: 24h|7pv|30pv|kk|vuosi} → pisteet, käynnit, yhteenveto, tapahtumat
+    "puhallin_historia",   # {id, jakso: 24h|7pv|30pv|kk|vuosi, jalkeen?} → pisteet, käynnit, yhteenveto, tapahtumat
     "puhallin_tapahtuma",  # {id, alku, laji: suihku|sauna|muu|ei} → lajin korjaus (oppiminen)
     # ── 1.41.0 (HALLINTA_VERSIO 26): ei uusia toimintoja; puhaltimen kuvaukseen käyrä (24 h), puhallin_tila, ohjausvirhe;
     #    epäonnistunut päällekytkentä uusitaan minuutin välein; sauna tunnistetaan huoneen lämmönnoususta (lampo_nousu) ──

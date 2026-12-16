@@ -1331,7 +1331,17 @@ class Hallinta:
             tunnit = int(tiedot.get("tunnit") or 48)
         except (TypeError, ValueError):
             raise Hylatty("asetus_ei_kelpaa") from None
-        return {"laite_historia": await laitehistoria.hae(self.hass, eid, tunnit)}
+        return {"laite_historia": await laitehistoria.hae(self.hass, eid, tunnit, self._jalkeen(tiedot))}
+
+    @staticmethod
+    def _jalkeen(tiedot):
+        """Klevra-home #416: `jalkeen` (epoch s, luku) = sovelluksen edellinen haku → vain uudet. Puuttuu → None (koko jakso)."""
+        j = tiedot.get("jalkeen")
+        if j is None:
+            return None
+        if isinstance(j, bool) or not isinstance(j, (int, float)) or j != j or j in (float("inf"), float("-inf")):
+            raise Hylatty("asetus_ei_kelpaa")
+        return float(j)
 
     async def _energia_tunnit(self, tiedot):
         """1.58.0: laitteen tämän päivän kulutus tunneittain (lattialämmityksen laitenäkymä). Ei hintoja (ne tulevat Aulasta)."""
@@ -1341,7 +1351,7 @@ class Hallinta:
         if not re.fullmatch(r"sensor\.[a-z0-9_]{1,250}", eid):
             raise Hylatty("laite_ei_kelpaa")
         try:
-            return {"energia_tunnit": await energiatunnit.hae(self.hass, eid)}
+            return {"energia_tunnit": await energiatunnit.hae(self.hass, eid, self._jalkeen(tiedot))}
         except ValueError as e:
             raise Hylatty(str(e)) from None
 
@@ -1374,7 +1384,8 @@ class Hallinta:
         teho = (self._entry_olio().options.get("tehot") or {}).get(puh) if puh else None
         try:
             return {"puhallin_historia": await p.historia(pid, str(tiedot.get("jakso") or "24h"), teho,
-                                                         kuukausi=tiedot.get("kuukausi"), vuosi=tiedot.get("vuosi"))}
+                                                         kuukausi=tiedot.get("kuukausi"), vuosi=tiedot.get("vuosi"),
+                                                         jalkeen=self._jalkeen(tiedot))}
         except PuhallinVirhe as e:
             raise Hylatty(str(e)) from None
 
