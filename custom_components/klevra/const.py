@@ -173,7 +173,10 @@ RYHMA_MAX = 10
 #    media_player.play_media (vain Spotify- ja MA-kirjaston URIt), join/unjoin ja `musiikki_soittolistat`.
 #    🔴 Numero Home 1:ltä ennen yhdistämistä (51 = sovelluskauppa).
 # ── 1.75.0 (HALLINTA_VERSIO 54): teho_aseta hyväksyy kodinkoneen tila-anturin (sensor.*, #475) ──
-HALLINTA_VERSIO = 54
+# ── 🗑 HALLINTA 55 (klevra-home #464/#465, Niko 16.12.2026: «Minkä takia kaksi viimeistä ei voi poistaa»): `ha_automaatio_poista`
+#    {automaatio_id} → Home Assistantissa tehty automaatio pois automations.yaml:sta roskakoriin («ha_<id>»); `automaatio_palauta`
+#    palauttaa sen alkuperäisellä id:llä. Numero Home 1:ltä (55, koska 54 julkaistiin ensin versiossa 1.75.0).
+HALLINTA_VERSIO = 55
 LISAOSA_VERSIO = "1.75.0"
 HALLINTA_TOIMINNOT = (
     "tila",            # HA-versio, integraatiot, Zigbee/Matter valmiina?
@@ -255,6 +258,7 @@ HALLINTA_TOIMINNOT = (
     "poistetut",               # roskakorin rivit (tunnus, nimi, poistoaika; ei YAML:ia)
     "automaatio_palauta",      # poistettu automaatio takaisin samalla tunnuksella
     "poistettu_poista",        # rivi roskakorista pysyvästi
+    "ha_automaatio_poista",    # HALLINTA 55: HA:n oma automaatio (automations.yaml, id) roskakoriin; palautus automaatio_palauta
     # ── 1.27.0 (HALLINTA_VERSIO 17): Home Assistantin automaation tiedot luettavina [Niko 15.12.2026] ──
     "automaatio_tiedot",       # laukaisimet, ehdot ja toiminnot suomeksi (automaatioselite.py); vain luku
     # ── 1.28.0 (HALLINTA_VERSIO 18): etäyhteys Cloudflaren tunnelilla [Niko 15.12.2026] ──
