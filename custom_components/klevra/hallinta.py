@@ -1113,6 +1113,18 @@ class Hallinta:
         except PuhallinVirhe as e:
             raise Hylatty(str(e)) from None
 
+    async def _lahi_yhteys(self, tiedot):
+        """1.50.0: lähiverkko-ohjauksen avain ja kotiverkon osoitteet sovellukselle. {uusi: true} vaihtaa avaimen."""
+        from . import lahi
+
+        a = self.hass.data.get(lahi.LAHI_AVAIN)
+        if a is None:
+            raise Hylatty("lahi_ei_kaytossa")
+        if tiedot.get("uusi") is True:
+            await a.uusi()
+        return {"lahi": {"avain": a.avain, "osoitteet": await lahi.osoitteet(self.hass), "polku": lahi.POLKU,
+                         "otsake": lahi.OTSAKE, "lajit": sorted(lahi.SALLITUT)}}
+
     async def _laite_historia(self, tiedot):
         """1.48.0: laitteen päälle/pois-historia ja kunkin muutoksen syy (#187)."""
         from . import laitehistoria

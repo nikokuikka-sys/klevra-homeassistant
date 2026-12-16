@@ -133,6 +133,15 @@ async def async_setup_entry(hass, entry):
     puhaltimet = OppivatPuhaltimet(hass)
     await puhaltimet.lataa()
     hass.data[PUHALLIN_AVAIN] = puhaltimet
+    # 🏠 1.50.0: lähiverkko-ohjaus (lahi.py) — kotiverkossa sovellus ohjaa suoraan, muuten pilven kautta.
+    try:
+        from .lahi import LahiAvain, rekisteroi
+
+        lahi = LahiAvain(hass)
+        await lahi.lataa()
+        rekisteroi(hass, lahi)
+    except Exception as e:  # noqa: BLE001 — lähiverkko on nopeutus, ei saa estää sillan käynnistystä
+        _LOGGER.warning("Klevra: lähiverkko-ohjausta ei saatu käyttöön: %s", e)
     # 🌐 1.33.0: etäyhteyden http-asetus on HA:n uudessa mallissa koekäytössä viisi minuuttia. Vahvistetaan Klevran
     # oma muutos heti, kun HA on käynnistynyt (silta toimii = HA toimii). Käyttäjän omaan koekäyttöön ei kosketa.
     async def _vahvista_http(_e=None):
