@@ -56,7 +56,7 @@ from .liitos import vahdi
 from .laitetunnus import laitetunnus
 
 _LOGGER = logging.getLogger(__name__)
-# 🌙 1.71.0: lisäosan käynnistyshetki havaintoon. Palvelin tietää siitä, että koti palasi automaattisen päivityksen
+# 🌙 1.72.0: lisäosan käynnistyshetki havaintoon. Palvelin tietää siitä, että koti palasi automaattisen päivityksen
 # uudelleenkäynnistyksen jälkeen (muuten se ilmoittaa 15 minuutin kuluttua, ettei koti palannut).
 _KAYNNISTETTY = int(__import__("time").time())
 
@@ -175,7 +175,7 @@ async def async_setup_entry(hass, entry):
         hass.async_create_task(_paivitykset_alussa())
     else:
         entry.async_on_unload(hass.bus.async_listen_once("homeassistant_started", _paivitykset_alussa))
-    # 🌙 1.71.0: automaattiset päivitykset yöllä (autopaivitys.py).
+    # 🌙 1.72.0: automaattiset päivitykset yöllä (autopaivitys.py).
     from .autopaivitys import AUTO_AVAIN, AutoPaivitys
 
     autopaivitys = AutoPaivitys(hass)

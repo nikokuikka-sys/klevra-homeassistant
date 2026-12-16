@@ -3386,7 +3386,7 @@ class Hallinta:
         return {"aloitettu": eid, "varmuuskopio": "backup" in data,
                 "hacs": hacs, "vaatii_uudelleenkaynnistyksen": hacs is True}
 
-    # 🌙 1.71.0 (HALLINTA 49): automaattiset päivitykset (autopaivitys.py). Ajastus on kodissa; nämä vain lukevat ja asettavat.
+    # 🌙 1.72.0 (HALLINTA 49): automaattiset päivitykset (autopaivitys.py). Ajastus on kodissa; nämä vain lukevat ja asettavat.
     def _autopaivitys_olio(self):
         a = self.hass.data.get("klevra_autopaivitys")
         if a is None:
