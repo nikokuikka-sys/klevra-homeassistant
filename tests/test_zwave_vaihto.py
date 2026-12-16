@@ -405,4 +405,89 @@ def test_radio_kartoita_ei_koe_zwaven_kayttamaa_porttia():
     tulos = asyncio.run(h._radio_kartoita({}))
     tilat = {r["portti"]: r["tila"] for r in tulos["radiot"]}
     assert tilat == {6638: "zwave_kayttaa", 7638: "ei_zigbee"}
-    assert koetut == [("192.168.32.148", 7638)]
+    assert koetut == [("192.168.32.148", 7638)] and tulos["vanhan_kayttajat"] == []
+
+
+# ── Verkkoradion irrotusvaihe (Home 1 16.12.2026) ──
+
+def test_verkkoradio_irrotusvaihe_kuitataan_ja_vanha_soketti_ei_jaa_kayttoon():
+    """instruct_unplug: verkkoradiossa ei irroteta USB:tä, vaihe kuitataan tyhjällä syötteellä. Uusi radio annetaan
+    ainoana polkuna: vanhaa sokettia ei anneta missään kentässä, eikä samaan merkintään jää kahta radiota."""
+    flow = _HaVaihto()
+    hass = _Hass(flow, polku=VANHA)
+    _vaihda(hass, UUSI)
+    syotteet = dict((s[0], s[1]) for s in flow.syotteet if s[0] != "init")
+    assert syotteet["instruct_unplug"] == {}
+    assert syotteet["choose_serial_port"] == {"socket_path": UUSI}
+    kaikki = repr([s for s in flow.syotteet if s[0] != "init"])
+    assert "192.168.32.148" not in kaikki and "usb_path" not in kaikki
+    assert _vaihto(hass)["vanha"] == VANHA and _vaihto(hass)["vaihe"] == "valmis"
+
+
+# ── Muut vanhan laitteen käyttäjät (laitekayttajat.py) ──
+
+spec_k = importlib.util.spec_from_file_location("klevra.laitekayttajat", POLKU / "laitekayttajat.py")
+K = importlib.util.module_from_spec(spec_k)
+sys.modules["klevra.laitekayttajat"] = K
+spec_k.loader.exec_module(K)
+
+
+def test_otbr_samalla_laitteella_eri_portissa_loytyy():
+    """Nikon tapaus: vanha SLZB-MR2, OTBR käyttää saman laitteen Thread-radiota toisessa portissa."""
+    t = K.laitteen_tunnisteet("socket://slzb-mr2.local:6638", ip="192.168.32.60")
+    sov = {"core_openthread_border_router": ("started", {"device": "", "network_device": "192.168.32.60:7638"}),
+           "core_silabs_multiprotocol": ("not_installed", {"network_device": "192.168.32.60:6638"}),
+           "45df7312_zigbee2mqtt": ("stopped", {"serial": {"port": "tcp://192.168.32.99:6638"}})}
+    k = K.kayttajat(t, zha_polut=["socket://slzb-mr2.local:6638"], sovellukset=sov, ohita=("zha",))
+    assert k == [{"tunnus": "core_openthread_border_router", "nimi": "OpenThread Border Router (Thread)", "kaynnissa": True}]
+
+
+def test_osoite_rajataan_eika_osu_pidempaan():
+    assert not K.osuu("192.168.32.148:6638", ["192.168.32.14"])
+    assert K.osuu("tcp://192.168.32.14:6638", ["192.168.32.14"])
+    assert not K.osuu('{"device": "/dev/ttyUSB10"}', ["/dev/ttyUSB1"])
+    assert K.osuu('{"device": "/dev/ttyUSB1"}', ["/dev/ttyUSB1"])
+
+
+def test_zwave_ja_zha_toistensa_kayttajina_ja_tikku():
+    t = K.laitteen_tunnisteet("tcp://192.168.32.148:6638")
+    k = K.kayttajat(t, zha_polut=["socket://192.168.32.148:7638"], zwave_polut=["tcp://192.168.32.148:6638"],
+                    ohita=("zwave_js",))
+    assert [x["tunnus"] for x in k] == ["zha"]
+    tikku = K.laitteen_tunnisteet(TIKKU)
+    assert K.kayttajat(tikku, sovellukset={"core_silabs_multiprotocol": ("started", {"device": TIKKU})}) \
+        == [{"tunnus": "core_silabs_multiprotocol", "nimi": "Silicon Labs Multiprotocol", "kaynnissa": True}]
+    assert K.kayttajat([], zha_polut=["x"]) == [] and K.laitteen_tunnisteet("") == []
+
+
+def test_selvita_ha_ssa_valimuistilla(monkeypatch):
+    kutsut = []
+
+    async def tiedot(hass, slug):
+        kutsut.append(slug)
+        if slug == "core_openthread_border_router":
+            return "started", {"network_device": "192.168.32.148:7638"}
+        raise RuntimeError("ei asennettu")
+
+    monkeypatch.setattr(K, "_sovellustiedot", tiedot)
+    hass = _Hass(_HaVaihto())
+
+    async def aja():
+        a = await K.selvita(hass, VANHA, ohita=("zwave_js",))
+        b = await K.selvita(hass, VANHA, ohita=("zwave_js",))
+        return a, b
+    a, b = asyncio.run(aja())
+    assert a == b and [x["tunnus"] for x in a] == ["core_openthread_border_router"]
+    assert len(kutsut) == len(K.SOVELLUKSET)  # toinen kutsu välimuistista
+
+
+def test_tila_kertoo_vanhan_laitteen_muut_kayttajat(monkeypatch):
+    async def tiedot(hass, slug):
+        return ("started", {"network_device": "192.168.32.148:7638"}) if slug == "core_openthread_border_router" \
+            else ("not_installed", {})
+
+    monkeypatch.setattr(K, "_sovellustiedot", tiedot)
+    monkeypatch.setattr(Z, "_laite_solmulle", lambda *a: None)
+    hass = _Hass(_HaVaihto())
+    t = asyncio.run(Z.tila(hass))
+    assert [x["tunnus"] for x in t["vanhan_kayttajat"]] == ["core_openthread_border_router"]

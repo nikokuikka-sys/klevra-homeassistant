@@ -70,6 +70,21 @@ Rajat ovat tässä lisäosassa, eivät palvelimella: vain nimetyt toiminnot
 Klevra koske lisäykseen, joka aloitettiin Home Assistantin omassa näkymässä.
 Valmistajan tunnukset kulkevat suoraan Home Assistantiin — Klevra ei tallenna niitä.
 
+## Uutta 1.61.1: vanhan radiolaitteen muut käyttäjät
+
+- **Ennen radion vaihtoa** Klevra kertoo, mitkä muut sovellukset käyttävät samaa vanhaa laitetta (esim. OpenThread
+  Border Router saman SLZB:n Thread-radiolla), jotta niitä ei katkaista huomaamatta. `radio_kartoita` ja `zwave_tila`
+  palauttavat kentän `vanhan_kayttajat`. Vain luku: mitään ei muuteta eikä porttia koeta.
+
+## Uutta 1.61.0: Z-Wave-radion vaihto ja eteneminen
+
+- **Z-Wave-radion vaihto** (`zwave_vaihda_radio`) käyttää Home Assistantin omaa ohjaimen siirtoa. Ensin otetaan
+  varmuuskopio vanhalta radiolta, sitten uusi radio otetaan käyttöön ja varmuuskopio palautetaan siihen. Laitteet säilyvät
+  verkossa. Jos vanha radio ei vastaa, siitä kerrotaan heti. Varmuuskopio jää Home Assistantin config-kansioon.
+- **Z-Wave-asennuksen eteneminen** näkyy vaiheittain (radio vastaa → sovellus → käynnistys → verkon luonti → valmis),
+  ja valmis tarkoittaa, että ohjain vastaa.
+- Radioiden haku ei enää koeta Z-Wave JS:n käyttämää porttia.
+
 ## Uutta: radion osoite pysyy, vaikka IP vaihtuu
 
 - Verkkoon kytketyn Zigbee- tai Z-Wave-radion (esim. SMLIGHT SLZB-MRW10U) polku voidaan vaihtaa laitteen nimeen
