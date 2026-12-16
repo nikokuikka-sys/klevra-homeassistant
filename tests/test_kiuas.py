@@ -79,3 +79,35 @@ def test_nikon_kiuas_6_kw_7_5_kwh():
     k = L.Kiuas(6000)
     kwh, _ = aja(k, saunavuoro, 200)
     assert abs(kwh - 7.5) <= 7.5 * 0.03, kwh
+
+
+# ── Uudelleenkäynnistys kesken saunan (Home 1 16.12.2026): tila tunnin lämpöhistoriasta, ei «pois» kesken saunan ──
+NYT = ALKU + 4 * 3600
+
+
+def historia(lampo, minuutit=60):
+    return [(NYT - (minuutit - m) * 60, lampo(m)) for m in range(minuutit + 1)]
+
+
+def test_alustus_kesken_yllapidon_ei_pois():
+    k = L.Kiuas(9000)
+    assert k.alusta(historia(lambda m: 80 + (0.4 if m % 6 < 3 else -0.4)), NYT) == "yllapito"
+    assert k.kertyma(NYT + 600, viive=False) == pytest_approx(4.5 * 600 / 3600)   # energia vasta käynnistyksestä
+
+
+def test_alustus_kesken_lammityksen():
+    k = L.Kiuas(9000)
+    assert k.alusta(historia(lambda m: 20 + m, 30), NYT) == "lampenee"
+    assert k.kertyma(NYT, viive=False) == 0.0                                       # ei energiaa ennen käynnistystä
+
+
+def test_alustus_kylma_ja_jaahtyva_sauna_pois():
+    assert L.Kiuas(9000).alusta(historia(lambda m: 22.0), NYT) == "pois"
+    assert L.Kiuas(9000).alusta(historia(lambda m: 85 - m * 0.5), NYT) == "pois"     # 55 °C mutta selvästi huipun alla
+    assert L.Kiuas(9000).alusta([], NYT) == "pois"
+
+
+def pytest_approx(x):
+    import pytest
+
+    return pytest.approx(x, rel=1e-6)
