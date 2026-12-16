@@ -159,7 +159,7 @@ KIELLETYT_KENTAT = {"entity_id", "device_id", "area_id", "label_id"}
 # ── 🛍 1.73.0 (HALLINTA 51): sovelluskauppa (kauppa.py) [Niko 17.12.2026 klo 00.05, Spotify Connect]:
 #    kauppa, sovellus_tiedot, sovellus_kuvake, sovellus_asenna (yhteisö vain vahvistettuna), sovellus_kaynnista/_pysayta/_kaynnistys_auto.
 HALLINTA_VERSIO = 51
-LISAOSA_VERSIO = "1.73.0"
+LISAOSA_VERSIO = "1.73.1"
 HALLINTA_TOIMINNOT = (
     "tila",            # HA-versio, integraatiot, Zigbee/Matter valmiina?
     "loydetyt",        # HA:n itse löytämät laitteet (zeroconf, dhcp, ssdp…)
@@ -215,6 +215,7 @@ HALLINTA_TOIMINNOT = (
     "kiukaat",         # 🧖 saunan kiukaat (lämpöanturin mukaan arvioitu kulutus): asetukset, tila, tänään kWh
     "kiuas_aseta",     # {anturi, nimi, teho_w, asetukset}; teho 0 poistaa
     "kiuas_laske_takautuvasti",  # {anturi, alkaen?} → kulutus lämpöhistoriasta energia-anturin tilastoihin (HALLINTA 47)
+    # ── 1.73.1 (HALLINTA_VERSIO 51): ei uusia toimintoja; puhaltimen käsin-käynnistyksen lähde (kaynnisti: HA-käyttäjä / automaatio / HA:n ulkopuolelta) ──
     # ── 1.72.4 (HALLINTA_VERSIO 50): ei uusia toimintoja; epäonnistuneen sammutuksen jälkeen ei uutta käsin-hoitoa 60 min, kuvaukseen «sammuu» (miksi ei sammuteta nyt) ──
     # ── 1.72.3 (HALLINTA_VERSIO 50): ei uusia toimintoja; puhaltimen sammutus tarkistetaan 2 min päästä (ei_pysahtynyt, yksi uusintayritys) ──
     # ── 1.72.2 (HALLINTA_VERSIO 50): ei uusia toimintoja; kiukaan tila alustetaan lämpöhistoriasta käynnistyksessä (saunatila ei pääty uudelleenkäynnistykseen) ──
