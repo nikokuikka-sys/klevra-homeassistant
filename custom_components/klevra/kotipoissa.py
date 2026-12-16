@@ -6,12 +6,17 @@ Paikan tila on `select.klevra_kotona_poissa`. Siirtymät tehdään täällä, ko
   · Poissa: valot pois · termostaatit poissaololämpöön (vanhat tavoitteet muistiin) · hälytin Poissa-tilaan
   · Kotona: muistetut tavoitteet takaisin · esilämmitys ennen paluuaikaa
 Tila tallennetaan `.storage/klevra.kotipoissa`-varastoon. Tapahtuma `klevra_kotipoissa` jokaisesta tilan muutoksesta.
+
+Oma konteksti (korjausehdotus klevra-home #361): jokainen toimierä saa oman `Context`-olion. Ensin laukaistaan
+`klevra_kotipoissa_toimi` (lokikirjan kuvaus logbook.py:ssä) ja sitten palvelukutsut samalla kontekstilla, joten HA:n
+lokikirja ja Klevran laitehistoria näyttävät valon sammuttajaksi «Kotona/Poissa: Poissa – valot pois» eikä
+«Klevra tai integraatio».
 """
 from datetime import timedelta
 import re
 import time
 
-from homeassistant.core import callback
+from homeassistant.core import Context, callback
 from homeassistant.helpers.event import async_track_time_interval
 from homeassistant.helpers.storage import Store
 
@@ -19,6 +24,16 @@ from .kotipoissasaannot import KotiPoissa, KotiPoissaVirhe
 
 KOTIPOISSA_AVAIN = "klevra_kotipoissa"
 TILA_SANA = {"kotona": "Kotona", "poissa": "Poissa"}
+TOIMI_TAPAHTUMA = "klevra_kotipoissa_toimi"
+VALINTA_ID = "select.klevra_kotona_poissa"
+TOIMI_SANA = {"valot_pois": "valot pois", "lampo_alas": "lämpö alas", "lampo_palauta": "lämpö takaisin",
+              "halytin_poissa": "hälytin Poissa"}
+
+
+def toimien_viesti(tila, toimet):
+    """«Poissa – valot pois, lämpö alas» (lokikirjan rivi ja laitehistorian selite)."""
+    sanat = [TOIMI_SANA.get(laji, laji) for laji, _ in toimet or []]
+    return TILA_SANA.get(tila, tila) + (" – " + ", ".join(sanat) if sanat else "")
 
 
 def seuraaja_id(laite_id):
@@ -84,9 +99,13 @@ class KotiPoissaHallinta:
     async def _tee(self, toimet):
         oli = self.k.tila
         tekstit, ok = [], True
+        konteksti = Context()
+        if toimet:
+            self.hass.bus.async_fire(TOIMI_TAPAHTUMA, {"tila": self.k.tila, "viesti": toimien_viesti(self.k.tila, toimet),
+                                                       "entity_id": VALINTA_ID}, context=konteksti)
         for laji, arvo in toimet or []:
             try:
-                teksti, onnistui = await self._toimi(laji, arvo)
+                teksti, onnistui = await self._toimi(laji, arvo, konteksti)
             except Exception as e:  # noqa: BLE001  yksi epäonnistunut toimi ei estä muita
                 teksti, onnistui = f"{laji}: {type(e).__name__}", False
             tekstit.append(teksti)
@@ -98,7 +117,7 @@ class KotiPoissaHallinta:
             self.hass.bus.async_fire(KOTIPOISSA_AVAIN, {"tila": self.k.tila, "lahde": self.k.lahde})
         self._paivita()
 
-    async def _toimi(self, laji, arvo):
+    async def _toimi(self, laji, arvo, konteksti=None):
         h = self.hass
         a = self.k.asetukset
         if laji == "valot_pois":
@@ -106,7 +125,7 @@ class KotiPoissaHallinta:
             for domain in ("light", "switch"):
                 osa = [e for e in kohteet if e.startswith(domain + ".")]
                 if osa:
-                    await h.services.async_call(domain, "turn_off", {"entity_id": osa}, blocking=False)
+                    await h.services.async_call(domain, "turn_off", {"entity_id": osa}, blocking=False, context=konteksti)
             return f"valot pois ({len(kohteet)})", True
         if laji == "lampo_alas":
             for eid in a["termostaatit"]:
@@ -114,13 +133,13 @@ class KotiPoissaHallinta:
                 if s is None:
                     continue
                 self.k.muista(eid, s.attributes.get("temperature"))
-                await h.services.async_call("climate", "set_temperature", {"entity_id": eid, "temperature": arvo}, blocking=False)
+                await h.services.async_call("climate", "set_temperature", {"entity_id": eid, "temperature": arvo}, blocking=False, context=konteksti)
             return f"lämpö {arvo:g} °C", True
         if laji == "lampo_palauta":
             muistetut = self.k.unohda()
             for eid, t in muistetut.items():
                 if h.states.get(eid) is not None:
-                    await h.services.async_call("climate", "set_temperature", {"entity_id": eid, "temperature": t}, blocking=False)
+                    await h.services.async_call("climate", "set_temperature", {"entity_id": eid, "temperature": t}, blocking=False, context=konteksti)
             return f"lämpö palautettu ({len(muistetut)})", True
         if laji == "halytin_poissa":
             from .halytinsaannot import HalytinVirhe
@@ -152,4 +171,4 @@ class KotiPoissaHallinta:
                 e.async_write_ha_state()
 
 
-__all__ = ["KOTIPOISSA_AVAIN", "KotiPoissaHallinta", "KotiPoissaVirhe", "seuraaja_id"]
+__all__ = ["KOTIPOISSA_AVAIN", "TOIMI_TAPAHTUMA", "VALINTA_ID", "toimien_viesti", "KotiPoissaHallinta", "KotiPoissaVirhe", "seuraaja_id"]

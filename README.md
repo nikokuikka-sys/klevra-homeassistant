@@ -78,6 +78,10 @@ Valmistajan tunnukset kulkevat suoraan Home Assistantiin — Klevra ei tallenna 
   tauolla, valmiustilassa ei.
 - `teho_aseta` hyväksyy kentän `liitetyt: [{nimi, teho_w}]`, ja `tehot` palauttaa myös liitetyt.
 
+## Uutta 1.64.2: Kotona/Poissa näkyy laitteen historiassa
+
+- Kotona/Poissa-toiminnot (esim. Poissa → valot pois) saavat oman kontekstin ja lokikirjarivin, joten laitteen historia kertoo «Kotona/Poissa: Poissa» eikä «Klevra tai integraatio» (korjausehdotus #361).
+
 ## Uutta 1.64.1: laitteen tunnus hakua varten
 
 - Havainnot kertovat laitteen MAC- tai Bluetooth-osoitteen (muuten Zigbee-IEEE) ja integraation, joten sovelluksen haku löytää laitteen myös MAC-osoitteella (esim. «ad:fc»).
