@@ -56,6 +56,9 @@ from .liitos import vahdi
 from .laitetunnus import laitetunnus
 
 _LOGGER = logging.getLogger(__name__)
+# 🌙 1.71.0: lisäosan käynnistyshetki havaintoon. Palvelin tietää siitä, että koti palasi automaattisen päivityksen
+# uudelleenkäynnistyksen jälkeen (muuten se ilmoittaa 15 minuutin kuluttua, ettei koti palannut).
+_KAYNNISTETTY = int(__import__("time").time())
 
 # ⚡ 1.16.0: arvioidun tehon ja energian anturit (sensor.py).
 # 🧩 1.17.0: laiteryhmät kytkiminä (switch.py).
@@ -154,6 +157,31 @@ async def async_setup_entry(hass, entry):
         hass.async_create_task(_radio_alussa())
     else:
         entry.async_on_unload(hass.bus.async_listen_once("homeassistant_started", _radio_alussa))
+    # ⬆️ 1.71.0: ilmoitus uudesta laitteen tai Home Assistantin päivityksestä kerran per versio (paivitysvahti.py).
+    from .paivitysvahti import PAIVITYS_AVAIN, PaivitysVahti
+
+    paivitysvahti = PaivitysVahti(hass)
+    await paivitysvahti.lataa()
+    hass.data[PAIVITYS_AVAIN] = paivitysvahti
+    paivitysvahti.kaynnista()
+
+    async def _paivitykset_alussa(_e=None):
+        try:
+            await paivitysvahti.tarkista()
+        except Exception as e:  # noqa: BLE001 — ilmoitus ei saa estää käynnistystä
+            _LOGGER.debug("Klevra: päivitysten tarkistus ei onnistunut: %s", e)
+
+    if getattr(hass, "is_running", False):
+        hass.async_create_task(_paivitykset_alussa())
+    else:
+        entry.async_on_unload(hass.bus.async_listen_once("homeassistant_started", _paivitykset_alussa))
+    # 🌙 1.71.0: automaattiset päivitykset yöllä (autopaivitys.py).
+    from .autopaivitys import AUTO_AVAIN, AutoPaivitys
+
+    autopaivitys = AutoPaivitys(hass)
+    await autopaivitys.lataa()
+    hass.data[AUTO_AVAIN] = autopaivitys
+    autopaivitys.kaynnista()
     # 🏠 1.25.0: Kotona/Poissa ja läsnäolo (kotipoissa.py). Ennen alustoja: valinta ja seuraajat tarvitsevat sen.
     from .kotipoissa import KOTIPOISSA_AVAIN, KotiPoissaHallinta
 
@@ -259,6 +287,13 @@ async def async_unload_entry(hass, entry):
     radioosoite = hass.data.pop("klevra_radioosoite", None)
     if radioosoite is not None:
         radioosoite.lopeta()
+    paivitysvahti = hass.data.pop("klevra_paivitysvahti", None)
+    if paivitysvahti is not None:
+        paivitysvahti.lopeta()
+    autopaivitys = hass.data.pop("klevra_autopaivitys", None)
+    if autopaivitys is not None:
+        await autopaivitys.tallenna()
+        autopaivitys.lopeta()
     paloturva = hass.data.pop("klevra_paloturva", None)
     if paloturva is not None:
         await paloturva.tallenna()
@@ -588,7 +623,7 @@ class Klevrasilta:
             vastaus = await istunto.post(
                 f"{self.palvelin}{POLKU_HAVAINNOT}",
                 json={"havainnot": self._kerää(vain=list(eidit)[:20]), "odota_s": 0,
-                      "lisaosa": {"versio": LISAOSA_VERSIO, "hallinta": HALLINTA_VERSIO}, "hallinta_tulokset": [],
+                      "lisaosa": {"versio": LISAOSA_VERSIO, "hallinta": HALLINTA_VERSIO, "kaynnistetty": _KAYNNISTETTY}, "hallinta_tulokset": [],
                       # 1.51.1: ei koko kuva → palvelin ei siivoa sen perusteella rivejä, joita siinä ei ole.
                       "osittainen": True},
                 headers={OTSAKE: self.tunnus}, timeout=15)
@@ -608,7 +643,7 @@ class Klevrasilta:
         if not hasattr(self, "_matkalla"):
             self._matkalla = set()
         ulos = []
-        for avain in ("klevra_paloturva", "klevra_halytin"):
+        for avain in ("klevra_paloturva", "klevra_halytin", "klevra_paivitysvahti", "klevra_autopaivitys"):
             lahde = self.hass.data.get(avain)
             for i in list(getattr(lahde, "ilmoitukset", None) or []):
                 if id(i) not in self._matkalla and len(ulos) < 5:
@@ -620,7 +655,7 @@ class Klevrasilta:
         self._matkalla = getattr(self, "_matkalla", set()) - {id(i) for i in lahteneet}
         if not ok or not lahteneet:
             return
-        for avain in ("klevra_paloturva", "klevra_halytin"):
+        for avain in ("klevra_paloturva", "klevra_halytin", "klevra_paivitysvahti", "klevra_autopaivitys"):
             lahde = self.hass.data.get(avain)
             if lahde is not None:
                 lahde.ilmoitukset = [i for i in lahde.ilmoitukset if not any(i is l for l in lahteneet)]
@@ -636,7 +671,7 @@ class Klevrasilta:
             vastaus = await istunto.post(
                 f"{self.palvelin}{POLKU_HAVAINNOT}",
                 json={"havainnot": [], "odota_s": 0, "osittainen": True, "hallinta_tulokset": [],
-                      "lisaosa": {"versio": LISAOSA_VERSIO, "hallinta": HALLINTA_VERSIO}, "ilmoitukset": lahtevat},
+                      "lisaosa": {"versio": LISAOSA_VERSIO, "hallinta": HALLINTA_VERSIO, "kaynnistetty": _KAYNNISTETTY}, "ilmoitukset": lahtevat},
                 headers={OTSAKE: self.tunnus}, timeout=15)
             ok = vastaus.status == 200
         except Exception as e:  # noqa: BLE001 — pääsilmukka yrittää uudelleen
@@ -662,7 +697,7 @@ class Klevrasilta:
                         # 🔴 Kun tulos odottaa lähtöä, EI pitkää odotusta: käyttäjä
                         # katsoo sovelluksessa pyörivää merkkiä juuri nyt.
                         "odota_s": 0 if self._tulokset else ODOTUS_S,
-                        "lisaosa": {"versio": LISAOSA_VERSIO, "hallinta": HALLINTA_VERSIO},
+                        "lisaosa": {"versio": LISAOSA_VERSIO, "hallinta": HALLINTA_VERSIO, "kaynnistetty": _KAYNNISTETTY},
                         "hallinta_tulokset": lahtevat,
                         **({"ilmoitukset": ilmoitukset} if ilmoitukset else {}),
                     },

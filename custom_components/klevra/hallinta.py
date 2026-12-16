@@ -3333,26 +3333,15 @@ class Hallinta:
     # ═══ VAIHE 3: PÄIVITYKSET, SOVELLUKSET, VARMUUSKOPIOT ═══════════════════
 
     async def _paivitykset(self, _tiedot):
-        paivitykset, varmuus = [], {}
+        # ⬆️ 1.71.0 (HALLINTA 48): rivit `paivitysvahti.rivi()`stä: myös prosentti, tiivistelmä, ryhmä (ha/hacs/laite),
+        # laite, huone ja laitteen entiteetit (sovelluksen laitesivun linkki).
+        from .paivitysvahti import lue_rivit
+
+        varmuus = {}
         for st in self.hass.states.async_all():
-            eid = st.entity_id
-            if eid.startswith("update."):
-                a = st.attributes
-                paivitykset.append({
-                    "entiteetti": eid,
-                    "nimi": str(a.get("title") or a.get("friendly_name") or eid)[:80],
-                    "saatavilla": st.state == "on",
-                    "versio": a.get("installed_version"),
-                    "uusin": a.get("latest_version"),
-                    "kaynnissa": bool(a.get("in_progress")),
-                    "ohitettu": a.get("skipped_version"),
-                    "tiedotteet": a.get("release_url"),
-                    "varmuuskopio": bool(int(a.get("supported_features") or 0) & 8),
-                })
-            elif eid.startswith("sensor.backup_"):
-                varmuus[eid[len("sensor.backup_"):]] = st.state
-        paivitykset.sort(key=lambda x: (not x["saatavilla"], x["nimi"].lower()))
-        return {"paivitykset": paivitykset, "varmuuskopiot": varmuus}
+            if st.entity_id.startswith("sensor.backup_"):
+                varmuus[st.entity_id[len("sensor.backup_"):]] = st.state
+        return {"paivitykset": lue_rivit(self.hass), "varmuuskopiot": varmuus}
 
     def _hacsin_oma(self, eid):
         """Onko update-entiteetti HACSin luoma? True / False / None (ei tiedossa).
@@ -3380,8 +3369,8 @@ class Hallinta:
         if st.state != "on":
             raise Hylatty("ei_paivitettavaa")
         data = {"entity_id": eid}
-        # 🔴 Varmuuskopio ennen päivitystä aina kun laite sen tukee.
-        if int(st.attributes.get("supported_features") or 0) & 8:
+        # 🔴 Varmuuskopio ennen päivitystä aina kun laite sen tukee. 1.71.0: sovellus voi kieltää sen (`varmuuskopio: false`).
+        if int(st.attributes.get("supported_features") or 0) & 8 and tiedot.get("varmuuskopio") is not False:
             data["backup"] = True
         await self.hass.services.async_call("update", "install", data, blocking=False)
         # 🔴 HACS-INTEGRAATIO EI OTA PÄIVITYSTÄ KÄYTTÖÖN ITSESTÄÄN.
@@ -3396,6 +3385,35 @@ class Hallinta:
         hacs = self._hacsin_oma(eid)
         return {"aloitettu": eid, "varmuuskopio": "backup" in data,
                 "hacs": hacs, "vaatii_uudelleenkaynnistyksen": hacs is True}
+
+    # 🌙 1.71.0 (HALLINTA 49): automaattiset päivitykset (autopaivitys.py). Ajastus on kodissa; nämä vain lukevat ja asettavat.
+    def _autopaivitys_olio(self):
+        a = self.hass.data.get("klevra_autopaivitys")
+        if a is None:
+            raise Hylatty("autopaivitys_ei_kaytossa")
+        return a
+
+    async def _autopaivitys(self, _tiedot):
+        return {"autopaivitys": self._autopaivitys_olio().kuvaus()}
+
+    async def _autopaivitys_aseta(self, tiedot):
+        from .autopaivitys import AsetusVirhe
+
+        try:
+            return {"autopaivitys": await self._autopaivitys_olio().aseta(tiedot)}
+        except AsetusVirhe as e:
+            raise Hylatty(str(e)) from None
+
+    async def _paivita_ohita(self, tiedot):
+        """⬆️ 1.71.0: «Ohita tämä versio» → update.skip. Vain update-entiteetti, jolla on päivitys saatavilla."""
+        eid = str(tiedot.get("entiteetti") or "")
+        st = self.hass.states.get(eid) if re.fullmatch(r"update\.[a-z0-9_]+", eid) else None
+        if st is None:
+            raise Hylatty("paivitysta_ei_loydy")
+        if st.state != "on":
+            raise Hylatty("ei_paivitettavaa")
+        await self.hass.services.async_call("update", "skip", {"entity_id": eid}, blocking=True)
+        return {"ohitettu": eid, "versio": st.attributes.get("latest_version")}
 
     def _sovellushallinta(self, slug):
         if "hassio" not in set(getattr(self.hass.config, "components", set()) or set()):
