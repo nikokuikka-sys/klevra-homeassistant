@@ -1,4 +1,4 @@
-"""🗑 HALLINTA 53 (klevra-home #464/#465, Niko 16.12.2026: «Minkä takia kaksi viimeistä ei voi poistaa»):
+"""🗑 HALLINTA 55 (klevra-home #464/#465, Niko 16.12.2026: «Minkä takia kaksi viimeistä ei voi poistaa»):
 Home Assistantissa tehty automaatio pois automations.yaml:sta roskakoriin ja takaisin alkuperäisellä id:llä.
 Simulaatio: automations.yaml, roskakorin Store ja `automation.reload` muistissa, tapahtumien järjestys kirjattuna."""
 import asyncio
@@ -61,7 +61,7 @@ MUU = {"id": "1700000000001", "alias": "Uusi automaatio"}
 
 
 def test_versio_ja_toiminto_luettelossa():
-    assert const.HALLINTA_VERSIO >= 53 and "ha_automaatio_poista" in const.HALLINTA_TOIMINNOT
+    assert const.HALLINTA_VERSIO >= 55 and "ha_automaatio_poista" in const.HALLINTA_TOIMINNOT
 
 
 def test_poisto_roskakoriin_ennen_kirjoitusta_ja_reload_viimeisena():

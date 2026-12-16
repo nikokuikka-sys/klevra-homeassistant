@@ -2739,7 +2739,7 @@ class Hallinta:
         await self._lataa_automaatiot()
         return {"id": kohde, "poistettu": True, "yhteensa": len(jaljelle), "roskakoriin": True}
 
-    # ── 🗑 HA:n oman automaation poisto (HALLINTA 53, klevra-home #464/#465) ─────────────────────────────────────
+    # ── 🗑 HA:n oman automaation poisto (HALLINTA 55, klevra-home #464/#465) ─────────────────────────────────────
     # Niko 16.12.2026: «Minkä takia kaksi viimeistä ei voi poistaa» (Home Assistantissa tehdyt «Kytkin ala – nappi 1» ja
     # «Uusi automaatio»). Vain automations.yaml:n rivit, joilla on `id` (UI:ssa tehdyt); YAML-paketit eivät ole tiedostossa.
     # 🔴 JÄRJESTYS: rivi roskakoriin ENNEN kuin automations.yaml kirjoitetaan, ja `automation.reload` vasta onnistuneen
@@ -2872,7 +2872,7 @@ class Hallinta:
         rivi, jaljelle = R.ota(await self._roskakori(), tunnus, nyt)
         if rivi is None:
             raise Hylatty("ei_roskakorissa")
-        # 🗑 HALLINTA 53: HA:n oma automaatio («ha_…») palaa omalla alkuperäisellä id:llään, eikä Klevran katto koske sitä.
+        # 🗑 HALLINTA 55: HA:n oma automaatio («ha_…») palaa omalla alkuperäisellä id:llään, eikä Klevran katto koske sitä.
         ha_oma = tunnus.startswith("ha_") and not str(rivi.get("id") or "").startswith(self.AUTOMAATIO_ETULIITE)
         if ha_oma:
             kohde = str(rivi.get("id") or "")
