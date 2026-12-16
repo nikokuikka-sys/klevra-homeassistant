@@ -252,8 +252,15 @@ class PaloturvaHallinta:
         return {"kaiuttimet": valitut}
 
     async def vesi(self, auki, kuka=None):
+        """Vesi auki/kiinni. 🔴 VUOTOLUKKO (pääkoodarin ehto 16.12.2026): vettä ei avata, kun vuotoanturi on yhä märkä
+        (`vuoto_aktiivinen`, sovellus «Kuivaa anturi ensin»). Paloturvan ohittamat anturit eivät estä. Sulku on aina sallittu.
+        Palohälytys EI estä avausta: vettä voi tarvita sammutukseen."""
         v = self.venttiili()
         nyt = time.time()
+        if auki and v:
+            ohitetut = set(self.p.asetukset.get("ohitetut") or [])
+            if any(t.state == "on" and t.entity_id not in ohitetut for t in self.vuotoanturit_tilat()):
+                raise PaloVirhe("vuoto_aktiivinen")
         toimet = self.p.vesi_avaa(nyt, v, kuka) if auki else self.p.vesi_sulje(nyt, v, kuka)
         self._toimi(toimet)
         await self.tallenna()

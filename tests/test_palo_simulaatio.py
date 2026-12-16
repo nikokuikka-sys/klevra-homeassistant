@@ -496,12 +496,27 @@ def test_vuoto_sulkee_veden_ja_avaa_vasta_kayttajan_luvalla():
     # Anturi kuivuu: vesi pysyy kiinni. Toinen anturi kastuu: ei toista sulkua.
     hass.aseta("binary_sensor.kph_vuoto", "off"); hass.aseta("binary_sensor.keittio_vuoto", "on"); aja(hass)
     assert len(kutsut(hass, "valve", "close_valve")) == 1 and pt.kuvaus()["venttiili"]["tila"] == "kiinni"
+    # 🔴 Vuotolukko: märän anturin aikana vettä ei avata (pääkoodarin ehto 16.12.2026).
+    with pytest.raises(S.PaloVirhe, match="vuoto_aktiivinen"):
+        aja(hass, pt.vesi(True, kuka="Niko"))
+    assert not kutsut(hass, "valve", "open_valve") and pt.kuvaus()["venttiili"]["tila"] == "kiinni" and pt.p.vesi.get("suljettu")
+    hass.aseta("binary_sensor.keittio_vuoto", "off"); aja(hass)
     tulos = aja(hass, pt.vesi(True, kuka="Niko"))
     assert kutsut(hass, "valve", "open_valve") and pt.kuvaus()["venttiili"]["tila"] == "auki"
-    assert tulos["vuoto_yha"] == ["binary_sensor.keittio_vuoto"] and pt.p.vesi == {}
+    assert tulos["vuoto_yha"] == [] and pt.p.vesi == {}
     # Seuraava vuoto sulkee taas.
     hass.aseta("binary_sensor.keittio_vuoto", "off"); hass.aseta("binary_sensor.keittio_vuoto", "on"); aja(hass)
     assert len(kutsut(hass, "valve", "close_valve")) == 2
+
+
+def test_vuotolukko_ohitettu_anturi_ei_esta_ja_palo_ei_esta():
+    hass, pt = koti()
+    aja(hass, pt.vesi(False))
+    aja(hass, pt.aseta({"ohitetut": ["binary_sensor.kph_vuoto"]}))
+    hass.aseta("binary_sensor.kph_vuoto", "on"); aja(hass)          # rikki oleva, ohitettu anturi
+    hass.aseta("binary_sensor.keittio_savu", "on"); aja(hass)       # palohälytys päällä: vettä voi tarvita sammutukseen
+    aja(hass, pt.vesi(True))
+    assert ("valve", "open_valve", {"entity_id": "valve.vesi_paaventtiili"}) in hass.services.kutsut
 
 
 def test_halyttimen_vuotoanturista_ei_tule_kahta_ilmoitusta():
@@ -520,10 +535,11 @@ def test_venttiilikytkin_ja_asetus_vesisulku_pois():
     hass.aseta("switch.vesi_sulkuventtiili", "on", {"friendly_name": "Vesisulku"})
     hass.aseta("binary_sensor.kph_vuoto", "on"); aja(hass)
     assert ("switch", "turn_off", {"entity_id": "switch.vesi_sulkuventtiili"}) in hass.services.kutsut
+    hass.aseta("binary_sensor.kph_vuoto", "off"); aja(hass)
     aja(hass, pt.vesi(True))
     aja(hass, pt.aseta({"vesi_sulku": False}))
     hass.services.kutsut.clear()
-    hass.aseta("binary_sensor.kph_vuoto", "off"); hass.aseta("binary_sensor.kph_vuoto", "on"); aja(hass)
+    hass.aseta("binary_sensor.kph_vuoto", "on"); aja(hass)
     assert not kutsut(hass, "switch")
 
 
@@ -561,7 +577,7 @@ def test_puhepalvelun_valinta():
 
 def test_toiminnot_ja_versio():
     assert {"palo_tila", "palo_kuittaa", "palo_asetukset", "palo_testaa", "vesi_avaa", "vesi_sulje"} <= set(const.HALLINTA_TOIMINNOT)
-    assert const.HALLINTA_VERSIO == 37 and const.LISAOSA_VERSIO == "1.59.0"
+    assert const.HALLINTA_VERSIO == 37 and const.LISAOSA_VERSIO == "1.59.1"
     hallinta = _lataa("hallinta")
     for t in ("palo_tila", "palo_kuittaa", "palo_asetukset", "palo_testaa", "vesi_avaa", "vesi_sulje"):
         assert hasattr(hallinta.Hallinta, "_" + t)
