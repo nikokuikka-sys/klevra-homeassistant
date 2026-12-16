@@ -71,7 +71,10 @@ def pyynto(metodi, polku, data=None, token=None, lomake=False, aika=15):
                 # palautetaan ohjauksen kohde lokia varten.
                 uusi = urllib.parse.urljoin(url, kohde)
                 if (tila in (307, 308) and kohde
-                        and urllib.parse.urlsplit(uusi).netloc == urllib.parse.urlsplit(OSOITE).netloc):
+                        and urllib.parse.urlsplit(uusi).hostname == urllib.parse.urlsplit(OSOITE).hostname):
+                    # Sama isäntä, portti voi vaihtua (koe ohjaa myös portin 80).
+                    if urllib.parse.urlsplit(uusi).netloc != urllib.parse.urlsplit(url).netloc:
+                        print(f"  seurataan {tila} → {uusi}", flush=True)
                     url = uusi
                     continue
                 return tila, f"Location: {kohde}"

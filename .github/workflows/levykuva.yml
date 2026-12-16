@@ -122,6 +122,8 @@ jobs:
         run: |
           # Levylle tilaa HA Corelle. haos-expand venyttää data-osion, kuten kortilla.
           sudo chown "$USER" koe.img
+          # Core ohjaa 307:llä porttiin 80, joten koe ohjaa myös sen koneeseen.
+          sudo sysctl -w net.ipv4.ip_unprivileged_port_start=80
           truncate -s '>32G' koe.img   # vain kasvatus, ei koskaan katkaisua
           cp /usr/share/OVMF/OVMF_VARS_4M.fd ovmf_vars.fd 2>/dev/null || cp /usr/share/OVMF/OVMF_VARS.fd ovmf_vars.fd
           CODE=$(ls /usr/share/OVMF/OVMF_CODE_4M.fd /usr/share/OVMF/OVMF_CODE.fd 2>/dev/null | head -1)
@@ -129,11 +131,11 @@ jobs:
             -drive if=pflash,format=raw,readonly=on,file="$CODE" \
             -drive if=pflash,format=raw,file=ovmf_vars.fd \
             -drive file=koe.img,format=raw,if=virtio \
-            -netdev user,id=n0,hostfwd=tcp:127.0.0.1:8123-:8123 -device virtio-net-pci,netdev=n0 \
+            -netdev user,id=n0,hostfwd=tcp:127.0.0.1:8123-:8123,hostfwd=tcp:127.0.0.1:80-:80 -device virtio-net-pci,netdev=n0 \
             -display none -serial file:sarja.log -daemonize -pidfile qemu.pid
           sleep 5; cat qemu.pid
       - name: Odota HA:ta, ota haltuun ja tarkista integraatiot
-        run: python3 levykuva/kokeile_ha.py http://127.0.0.1:8123 3600
+        run: python3 levykuva/kokeile_ha.py http://127.0.0.1:8123 1500
       - name: Sarjakonsolin loki
         if: always()
         run: |
