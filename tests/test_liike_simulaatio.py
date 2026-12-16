@@ -493,7 +493,7 @@ def test_kirjoitus_tiedostoon_suojaa(tmp_path):
     # Ikkunan poisto (aikavälin rivi pois) purkaa suojan seuraavassa kirjoituksessa.
     h._kirjoita_automaatiot([r for r in luettu if not r["id"].startswith("klevra_la")])
     luettu = yaml.safe_load((tmp_path / "automations.yaml").read_text(encoding="utf-8"))
-    assert luettu[0]["action"] == [{"service": "light.turn_off", "target": {"entity_id": YLA}, "data": {}}]
+    assert luettu[0]["action"] == [{"service": "light.turn_off", "target": {"entity_id": YLA}, "data": {}, "continue_on_error": True}]
 
 
 def test_vanha_liikevalopohja_ilman_asetuksia_suojataan():
