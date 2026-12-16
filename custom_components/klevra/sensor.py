@@ -14,7 +14,7 @@ from homeassistant.components.sensor import RestoreSensor, SensorDeviceClass, Se
 from homeassistant.const import UnitOfEnergy, UnitOfPower
 from homeassistant.core import callback
 from homeassistant.helpers import device_registry, entity_registry
-from homeassistant.helpers.event import async_track_state_change_event, async_track_time_interval
+from homeassistant.helpers.event import async_call_later, async_track_state_change_event, async_track_time_interval
 
 from .laskenta import Kiuas, arvioi_teho, kelpo_kiuas, kelpo_liitetyt, kelpo_teho, kertyma_kwh, liitetty_tunnus
 
@@ -262,3 +262,14 @@ class KiuasEnergia(_KiuasPohja, RestoreSensor):
 
         self.async_on_remove(async_track_state_change_event(self.hass, [self._lahde], paivita))
         self.async_on_remove(async_track_time_interval(self.hass, paivita, PAIVITYS))
+
+        # Takautuva laskenta kerran kiukaan lisäyksen jälkeen (Niko 16.12.2026); tulos tallessa → ei uudelleen.
+        from . import kiuastakautuva_ha
+
+        tieto = {"nimi": self._nimi, "teho_w": self._perus["nimellisteho_w"], "asetukset": self._perus["kiuas_asetukset"]}
+
+        @callback
+        def takautuva(_nyt):
+            self.hass.async_create_task(kiuastakautuva_ha.automaattisesti(self.hass, self._lahde, tieto))
+
+        self.async_on_remove(async_call_later(self.hass, kiuastakautuva_ha.AUTOMAATTI_VIIVE, takautuva))
