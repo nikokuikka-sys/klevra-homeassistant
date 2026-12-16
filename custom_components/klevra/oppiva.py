@@ -32,9 +32,13 @@ OLETUKSET = {
     # vuorokauden alusta (paikallista aikaa). Molemmat None = ei hiljaista aikaa. Yli keskiyön toimii (22.00–07.00).
     "hiljainen_alku": None,
     "hiljainen_loppu": None,
+    # 🎚 1.52.0 [Niko 16.12.2026: «käyttäjä voisi muokata rajaa … nostamaan tätä perusrajaa jotta puhallin ei huutaisi koko
+    # ajan … toimenpiteitä ja muutoksia jotka tekoäly huomioi»]: tavallisen kosteuden alaraja (%). Opittu perustaso ei laske
+    # tämän alle, joten käynnistys- ja sammutusrajat nousevat sen mukana. None = vain opittu.
+    "perus_min": None,
 }
 RAJAT = {
-    "hiljainen_alku": (0.0, 1439.0), "hiljainen_loppu": (0.0, 1439.0), "lampo_nousu": (1.0, 15.0), "kasin_sammutus": (0.0, 1.0), "kasin_min_min": (5.0, 240.0), "nousu": (3.0, 40.0), "akillinen": (1.0, 20.0), "pois_marginaali": (0.0, 15.0), "tasaantuminen": (0.2, 5.0),
+    "perus_min": (10.0, 95.0), "hiljainen_alku": (0.0, 1439.0), "hiljainen_loppu": (0.0, 1439.0), "lampo_nousu": (1.0, 15.0), "kasin_sammutus": (0.0, 1.0), "kasin_min_min": (5.0, 240.0), "nousu": (3.0, 40.0), "akillinen": (1.0, 20.0), "pois_marginaali": (0.0, 15.0), "tasaantuminen": (0.2, 5.0),
     "min_kaynti_min": (1.0, 60.0), "max_kaynti_min": (10.0, 360.0), "tauko_min": (0.0, 240.0), "yla": (40.0, 100.0),
     "sauna_raja": (40.0, 110.0), "kuivaus_max_min": (10.0, 240.0), "lampo_min": (-30.0, 30.0),
 }
@@ -201,7 +205,11 @@ class Oppiva:
         arvot = [x[1] for x in self.lokerot if x[0] >= raja]
         if len(arvot) < 3:
             return None, True
-        return round(_kvantiili(arvot, 0.5), 1), len(arvot) < 36
+        p = _kvantiili(arvot, 0.5)
+        ala = self.aset.get("perus_min")
+        if ala is not None and p < ala:
+            p = ala   # 🎚 1.52.0: käyttäjän asettama alaraja voittaa opitun
+        return round(p, 1), len(arvot) < 36
 
     def _nousu(self, nyt, kosteus, ikkuna_s):
         vanhat = [x[1] for x in self.lyhyt if x[0] >= nyt - ikkuna_s]

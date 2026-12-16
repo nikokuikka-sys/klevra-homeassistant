@@ -214,3 +214,23 @@ def test_kuvauksen_asetuksissa_vain_luvut():
     k = O.Oppiva({"profiili": "kylpyhuone"}).kuvaus(1_000_000.0)
     assert k["profiili"] == "kylpyhuone"
     assert all(v is None or isinstance(v, (int, float)) for v in k["asetukset"].values())
+
+
+def test_kayttajan_perus_min_nostaa_tasoa_ja_rajoja():
+    """1.52.0 (Niko 16.12.2026 «käyttäjä voisi … nostamaan tätä perusrajaa jotta puhallin ei huutaisi»): opittu 40 %,
+    käyttäjän alaraja 55 % → perustaso 55 %, ja 50 %:n kosteus ei enää käynnistä puhallinta perustason yli."""
+    o = O.Oppiva({"perus_min": 55})
+    aja(o, ALKU, 6 * 60, 40.0)
+    p, _ = o.perustaso(ALKU + 6 * 3600)
+    assert p == 55.0
+    assert o.kuvaus(ALKU + 6 * 3600)["kaynnistysraja"] == 55.0 + o.aset["nousu"]
+    o2 = O.Oppiva({})
+    aja(o2, ALKU, 6 * 60, 40.0)
+    assert o2.perustaso(ALKU + 6 * 3600)[0] == 40.0
+
+
+def test_perus_min_rajat():
+    with pytest.raises(O.AsetusVirhe):
+        O.asetukset({"perus_min": 99})
+    assert O.asetukset({"perus_min": 60})["perus_min"] == 60.0
+    assert O.asetukset({})["perus_min"] is None

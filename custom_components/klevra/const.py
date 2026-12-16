@@ -148,7 +148,7 @@ KIELLETYT_KENTAT = {"entity_id", "device_id", "area_id", "label_id"}
 # 🔴 NIMETYT TOIMINNOT, EI VAPAATA KUTSUA. Jokainen alla oleva on yksi
 # Python-funktio `hallinta.py`:ssa. Palvelin ei voi pyytää mitään muuta.
 HALLINTA_VERSIO = 30
-LISAOSA_VERSIO = "1.51.1"
+LISAOSA_VERSIO = "1.52.0"
 HALLINTA_TOIMINNOT = (
     "tila",            # HA-versio, integraatiot, Zigbee/Matter valmiina?
     "loydetyt",        # HA:n itse löytämät laitteet (zeroconf, dhcp, ssdp…)
@@ -242,6 +242,7 @@ HALLINTA_TOIMINNOT = (
     # ── 1.35.0 (HALLINTA_VERSIO 23): suoraan paritetun kytkimen irrotus valosta [Niko 15.12.2026] (zigbee.py) ──
     "zigbee_valon_ryhmat",     # valon Zigbee-ryhmät (Groups-klusteri), HA:n omat merkitty
     "zigbee_valon_ryhma_poista",
+    # ── 1.52.0 (HALLINTA_VERSIO 30): puhaltimen asetus perus_min — käyttäjän alaraja tavalliselle kosteudelle ──
     # ── 1.51.1 (HALLINTA_VERSIO 30): heti-päivitys merkitään `osittainen: true` (palvelin ei siivoa sen perusteella) ──
     # ── 1.51.0 (HALLINTA_VERSIO 30): puhallin_historia hyväksyy kuukausi «YYYY-MM» ja vuosi (selaus) ja palauttaa kk- ja
     #    vuosijaksolle paivat [{paiva, kayntiaika_h}] (korjausehdotus #197, Varttivahdin malli) ──
