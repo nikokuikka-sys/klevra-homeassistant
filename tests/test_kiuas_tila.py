@@ -29,3 +29,9 @@ def test_energia_anturi_ilmoittaa_tila_anturille():
     assert 'for f in list(getattr(self._k, "kuuntelijat", [])):' in src[i:]
     assert "uudet.append(KiuasTila(hass, eid, k, kiuas))" in src and "kiuas.kuuntelijat = []" in src
     assert "HALLINTA_VERSIO = 50" in KONST
+
+
+def test_tila_anturi_jaetaan_kuten_arvio():
+    src = (pathlib.Path(__file__).resolve().parents[1] / "custom_components" / "klevra" / "__init__.py").read_text()
+    i = src.index("def _jaettu")
+    assert 'tila.attributes.get("kiuas_tila_anturi")' in src[i:i + 1600]
