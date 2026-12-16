@@ -85,9 +85,9 @@ def profiilit_sovellukselle():
              "sauna": v["sauna"], "jatkuva": v["jatkuva"]} for k, v in PROFIILIT.items()]
 LOKERO_S = 300               # perustason lokero 5 min
 LOKEROITA = 7 * 24 * 12      # 7 vrk
-PERUSTASO_IKKUNA = 72 * 12   # 72 h
+PERUSTASO_IKKUNA = 7 * 24 * 12   # 1.49.0: 7 vrk (ennen 72 h), kuten Varttivahti oppii pidemmältä ajalta
 LYHYT_S = 60 * 60            # raakanäytteet 60 min (1.45.0: hidas nousu vs. suihku)
-TASANNE_S = 20 * 60          # 1.45.0: näin kauan tasaisena käydessä = poistettava kosteus on poistettu
+TASANNE_S = 15 * 60          # 1.49.0: 15 min (ennen 20) — 1.45.0: näin kauan tasaisena käydessä = poistettava kosteus on poistettu
 NOUSU_IKKUNA_S = 45 * 60     # 1.45.0: käynnistys perustason yli vaatii näin tuoreen nousun
 KAYRA_S = 600                # käyrän piste 10 min
 KAYRA_PISTEITA = 48 * 6      # 48 h
@@ -194,15 +194,14 @@ class Oppiva:
             self.lokerot = self.lokerot[-LOKEROITA:]
 
     def perustaso(self, nyt=None):
-        """(perustaso, alustava). 72 h lokeroiden 35. persentiili: lyhyet piikit eivät nosta sitä.
-        Alle 3 h historialla alustava mediaani, alle 15 min ei mitään."""
+        """(perustaso, alustava). 7 vrk lokeroiden MEDIAANI (1.49.0, korjausehdotus #197: Varttivahdin tapa).
+        Ennen 72 h:n 35. persentiili: se painoi tason tavallista kuivemmaksi, ja puhallin yritti kuivata tilan sen alle
+        («yrittää liian kuivaksi»). Lyhyet piikit eivät nosta mediaania. Alle 3 h historialla alustava, alle 15 min ei mitään."""
         raja = (nyt or (self.lokerot[-1][0] if self.lokerot else 0)) - PERUSTASO_IKKUNA * LOKERO_S
         arvot = [x[1] for x in self.lokerot if x[0] >= raja]
         if len(arvot) < 3:
             return None, True
-        if len(arvot) < 36:
-            return round(_kvantiili(arvot, 0.5), 1), True
-        return round(_kvantiili(arvot, 0.35), 1), False
+        return round(_kvantiili(arvot, 0.5), 1), len(arvot) < 36
 
     def _nousu(self, nyt, kosteus, ikkuna_s):
         vanhat = [x[1] for x in self.lyhyt if x[0] >= nyt - ikkuna_s]
@@ -435,11 +434,12 @@ class Oppiva:
         minimi = max(a["min_kaynti_min"], a.get("kasin_min_min") or 0) if self.syy == "kasin_paalle" else a["min_kaynti_min"]
         if kesto_min < minimi:
             return None
-        tavoitteet = [x for x in (self.lahto, perus) if x is not None]
-        tavoite = (min(tavoitteet) if tavoitteet else kosteus) + a["pois_marginaali"]
-        muutos = self._muutos(nyt, kosteus, 10 * 60)
-        tasaantunut = muutos is not None and abs(muutos) <= a["tasaantuminen"]
-        if kosteus <= tavoite and tasaantunut:
+        # 🔴 1.49.0 (#197 «huutaa liian pitkään … yrittää liian kuivaksi»): Varttivahdin tapaan pois heti, kun kosteus on
+        # perustason + marginaalin alla. Ennen tavoite oli min(lähtötaso, perustaso) + marginaali JA laskun piti vielä
+        # tasaantua — eli kuivempi kuin tavallinen ja odotus päälle.
+        tavoitteet = [x for x in (perus, self.lahto) if x is not None]
+        tavoite = (tavoitteet[0] if tavoitteet else kosteus) + a["pois_marginaali"]
+        if kosteus <= tavoite:
             return self._lopeta(nyt, "kuiva")
         # 🧠 1.45.0: kosteus ei enää laske, vaikka puhallin käy → suihkun kosteus on poistettu ja loput on tilan yleistä
         # kosteutta, jota imemällä ei saa pois. Sammutetaan ja muistetaan taso, ettei sama käynnistä uudelleen.

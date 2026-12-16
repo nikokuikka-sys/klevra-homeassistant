@@ -53,19 +53,21 @@ def test_suihku_akillinen_nousu_paalle_ja_pois_kun_tasaantuu_lahtotasolle():
     assert toimet[0][1] == "paalle" and toimet[0][0] <= 3
     assert [t for _, t in toimet] == ["paalle", "pois"]
     pois_min = toimet[1][0]
-    # Kosteus palaa 51 %:iin minuutilla 44; pois vasta, kun se on pysynyt tasaisena (10 min ikkuna).
-    assert 50 <= pois_min <= 56
+    # 1.49.0 (#197): pois heti, kun kosteus on perustason + marginaalin (50 + 3) alla — minuutilla 42 —, ei odoteta
+    # tasaantumista eikä kuivata lähtötason alle (Varttivahdin tapa).
+    assert 41 <= pois_min <= 43
     e = o.tapahtumat[-1]
     assert e["laji"] == "suihku" and e["syy"] == "akillinen_nousu" and e["lopetus"] == "kuiva" and e["huippu"] == 85
 
 
-def test_ei_sammu_kesken_laskun_vaikka_alle_rajan():
+def test_sammuu_heti_alle_rajan_ei_odota_tasaantumista():
+    """1.49.0 (#197 «huutaa liian pitkään … yrittää liian kuivaksi»): pois heti, kun kosteus ≤ perustaso + marginaali."""
     o, nyt = opetettu(50.0)
     toimet = aja(o, nyt, 40, lambda m: 50 + min(m, 4) * 3 if m < 5 else max(52.5, 62 - (m - 5) * 2))
-    # 62 → 52,5: tavoite 53 (50 + 3), mutta lasku jatkuu 2 %/min → ei vielä pois ennen tasaantumista
-    tasaantui = next(m for m in range(40) if (62 - (m - 5) * 2) <= 52.5)
+    alle = next(m for m in range(5, 40) if (62 - (m - 5) * 2) <= 53)
     assert toimet[0][1] == "paalle"
-    assert all(m >= tasaantui + 5 for m, t in toimet if t == "pois")
+    pois = [m for m, t in toimet if t == "pois"]
+    assert pois and alle <= pois[0] <= alle + 1
 
 
 def test_yli_perustason_ja_maksimiaika_ja_tauko():
