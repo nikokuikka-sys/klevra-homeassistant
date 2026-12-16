@@ -3267,6 +3267,16 @@ class Hallinta:
     async def _zwave_lopeta(self, _tiedot):
         return await self._zwave("lopeta")
 
+    async def _zwave_vaihda_radio(self, tiedot):
+        """Z-Wave-verkko uudelle radiolle (HA:n «Migrate controller», zwave.py). Verkkoradio laitteen nimellä."""
+        polku = str(tiedot.get("polku") or "")
+        from .radioosoite import jasenna
+
+        o = jasenna(polku)
+        if o and o[0] == "tcp":
+            polku = "tcp://%s:%d" % (await self._radioosoite().parempi(o[1]), o[2])
+        return await self._zwave("vaihda_radio", polku)
+
     async def _varmuuskopio(self, _tiedot):
         if self.hass.services.has_service("backup", "create_automatic"):
             await self.hass.services.async_call("backup", "create_automatic", {}, blocking=False)

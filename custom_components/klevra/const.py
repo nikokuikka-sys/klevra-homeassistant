@@ -147,7 +147,7 @@ KIELLETYT_KENTAT = {"entity_id", "device_id", "area_id", "label_id"}
 #
 # 🔴 NIMETYT TOIMINNOT, EI VAPAATA KUTSUA. Jokainen alla oleva on yksi
 # Python-funktio `hallinta.py`:ssa. Palvelin ei voi pyytää mitään muuta.
-HALLINTA_VERSIO = 38
+HALLINTA_VERSIO = 39
 LISAOSA_VERSIO = "1.60.0"
 HALLINTA_TOIMINNOT = (
     "tila",            # HA-versio, integraatiot, Zigbee/Matter valmiina?
@@ -263,6 +263,8 @@ HALLINTA_TOIMINNOT = (
     # ── 1.60.0 (HALLINTA_VERSIO 38): radion osoite pysyy, vaikka IP muuttuu [Niko 16.12.2026] (mDNS-nimi, saman laitteen korjaus) ──
     "radio_osoite",        # ZHA- ja Z-Wave-polut: IP vai nimi, toimiiko, laite, varmistettu mDNS-nimi
     "radio_osoite_korjaa", # {nimeen?} katkennut polku saman laitteen uuteen osoitteeseen; nimeen: toimiva IP → nimi
+    # ── HALLINTA_VERSIO 39 (versio sovitaan julkaisussa): Z-Wave-radion vaihto [Niko 16.12.2026] (zwave.py) ──
+    "zwave_vaihda_radio",  # {polku} HA:n «Migrate controller»: NVM-varmuuskopio vanhalta → palautus uudelle (taustalla)
     # ── 1.59.0 (HALLINTA_VERSIO 37): paloturva ja vesivuoto [Niko 16.12.2026, hyväksytyt oletukset] (paloturva.py) ──
     "palo_tila",       # hälytyksen tila, varoittimet (tila, paristo, hiljennyskyky), vuotoanturit, venttiili, kaiuttimet, lukot
     "palo_kuittaa",    # {vaara?, kuka?} Klevran hälytys seis heti + varoittimen oma hiljennys, jos laitteessa on sellainen

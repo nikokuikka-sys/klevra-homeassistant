@@ -10,6 +10,14 @@ Sama kulku kuin Home Assistantin omassa Z-Wave JS -näkymässä, mutta Klevran s
                       (S2 ilman PIN-koodia). Ilman QR:ää S2-laite kysyy PIN-koodin → `zwave_pin`.
   4. `zwave_pin`      laitteen tarran viisi ensimmäistä numeroa (DSK:n alku).
   5. `zwave_lopeta`   lopettaa lisäyksen tai poiston.
+  6. `zwave_vaihda_radio` (Niko 16.12.2026: «Lisäätkö myös Z-Wave-osioon Zigbee-siirrossa opitut asiat»)
+                      verkko vanhalta radiolta uudelle HA:n omalla reconfigure-kululla («Migrate controller»):
+                      ohjaimen NVM-varmuuskopio vanhalta → vanha irti → uusi radio Z-Wave JS -sovellukseen →
+                      varmuuskopion palautus uudelle. Taustalla; eteneminen `zwave_tila` → `vaihto`.
+
+ETENEMINEN (asennus ja vaihto): `vaihe` (HA:n vaihe sellaisenaan), `nro` (sovelluksen vaiheluettelon kohta),
+`alkoi` ja `paivitetty` (viimeisin muutos tai tarkistus, unix-sekunteina). Sovellus näyttää kuluneen ajan ja
+hiljaisuuden; jokainen epäonnistuminen jättää syykoodin (`virhe`), ei hiljaista pysähtymistä.
 
 🔴 PIN EI JÄÄ MIHINKÄÄN. Se välitetään ohjaimelle ja unohdetaan: ei tilaan, ei lokiin, ei paluuarvoon.
 🔴 POISTO (exclusion) POISTAA LAITTEEN, JOKA PAINETAAN POISTOTILAAN, myös toisen keskuksen (Homey) laitteen.
@@ -28,6 +36,33 @@ ALUE = "Europe"                 # Suomi: 868,4 MHz
 LIITOS_AIKA_S = 240             # sama kuin Z-Wave-standardin käyttäjän toiminnan aikaraja
 ASENNUS_AIKA_S = 900
 ODOTUS_S = 2                    # asennuksen etenemisen tarkistusväli
+VERKKO_AIKA_S = 180             # merkinnän luonnin jälkeen: odotetaan, että ohjain vastaa (verkko luotu)
+VAIHTO_AIKA_S = 1800            # radion vaihto: varmuuskopio + käynnistys + palautus voi kestää kymmeniä minuutteja
+
+# Sovelluksen vaiheluettelo, asennus: 1 radio vastaa → 2 Z-Wave JS -sovelluksen asennus → 3 sovelluksen käynnistys
+# → 4 verkon luonti (EU 868,4 MHz) → 5 valmis. Radio on tarkistettu ennen kuin asennus alkaa, joten alku on kohta 2.
+ASENNUS_NRO = {
+    "aloitetaan": 2, "installation_type": 2, "intent_recommended": 2, "on_supervisor": 2, "install_addon": 2,
+    "configure_addon": 2, "configure_addon_user": 2, "choose_serial_port": 2, "network_type": 2,
+    "configure_security_keys": 2, "rf_region": 2,
+    "start_addon": 3, "finish_addon_setup": 3, "finish_addon_setup_user": 3,
+    "verkko": 4, "valmis": 5,
+}
+# Vaihto: 1 varmuuskopio vanhalta → 2 vanha irti → 3 uusi radio käyttöön → 4 palautus uudelle → 5 valmis.
+VAIHTO_NRO = {
+    "aloitetaan": 1, "reconfigure": 1, "intent_migrate": 1, "backup_nvm": 1,
+    "instruct_unplug": 2, "choose_serial_port": 3, "rf_region": 3, "start_addon": 3, "finish_addon_setup": 3,
+    "finish_addon_setup_migrate": 4, "restore_nvm": 4, "restore_failed": 4, "migration_done": 5, "valmis": 5,
+}
+# HA:n keskeytyssyyt → Klevran syykoodit. Vanha radio, joka ei vastaa, on yleisin: silloin varmuuskopiota ei saada.
+VAIHTO_SYYT = {
+    "config_entry_not_loaded": "zwave_vanha_ei_vastaa",
+    "backup_failed": "zwave_varmuuskopio_epaonnistui",
+    "addon_start_failed": "zwave_uusi_ei_kaynnisty",
+    "migration_low_sdk_version": "zwave_vanha_liian_vanha",
+    "addon_required": "zwave_sovellus_vaaditaan",
+    "already_in_progress": "zwave_kiireinen",
+}
 _PIN = re.compile(r"^\d{5}$")
 _QR = re.compile(r"^90\d{50,250}$")
 # Nimestä päätelty arvaus, vain järjestykseen ja korostukseen; käyttäjä valitsee aina itse.
@@ -88,7 +123,9 @@ class ZwaveTila:
     """Muistissa oleva tila: asennus ja liitos. Ei tallenneta levylle (uudelleenkäynnistys = alusta)."""
 
     def __init__(self):
-        self.asennus = None   # {"vaihe", "virhe", "alkoi"}
+        self.asennus = None   # {"vaihe", "nro", "virhe", "alkoi", "paivitetty", "polku"}
+        self.vaihto = None    # {"vaihe", "nro", "virhe", "alkoi", "paivitetty", "polku", "vanha", "varmuuskopio"}
+        self._vaihtotehtava = None
         self.liitos = None    # {"tapa", "vaihe", "solmu", "dsk", "turvallinen", "alkoi", "virhe"}
         self._unsubs = []
         self._ajastin = None
@@ -98,7 +135,8 @@ class ZwaveTila:
         l = dict(self.liitos) if self.liitos else None
         if l and l.get("vaihe") != "pin":
             l.pop("dsk", None)
-        return {"asennus": dict(self.asennus) if self.asennus else None, "liitos": l}
+        return {"asennus": dict(self.asennus) if self.asennus else None, "liitos": l,
+                "vaihto": dict(self.vaihto) if self.vaihto else None}
 
     def irrota(self):
         for u in self._unsubs:
@@ -178,6 +216,8 @@ async def tila(hass, zha_polut=()):
     ulos = {"kaytossa": e is not None, "valmis": False, "sovellus": None, "tikut": [], "ohjain": None}
     if e is not None:
         ulos["valmis"] = str(_arvo(getattr(e, "state", ""))).lower() in ("loaded", "configentrystate.loaded")
+        # Käytössä oleva radio: «Käytössä: Z-Wave-verkko tässä radiossa (slzb-mrw10u.local:6638)».
+        ulos["polku"] = kaytossa_polku(e)
     if "hassio" in set(getattr(hass.config, "components", set()) or set()):
         try:
             info = await _sovellushallinta(hass).async_get_addon_info()
@@ -202,11 +242,31 @@ async def tila(hass, zha_polut=()):
     except ZwaveVirhe:
         pass
     ulos.update(zt.julkinen())
+    try:
+        ulos["varmuuskopiot"] = (await _varmuuskopiot(hass))[:3]
+    except Exception:  # noqa: BLE001  lisätieto vaihdon ohjeeseen; tila ei kaadu siihen
+        ulos["varmuuskopiot"] = []
     if zt.liitos and zt.liitos.get("solmu") and ulos["ohjain"] and ulos["ohjain"].get("home_id"):
         lid = _laite_solmulle(hass, ulos["ohjain"]["home_id"], zt.liitos["solmu"])
         if lid:
             ulos["liitos"]["laite_id"] = lid
     return ulos
+
+
+def kaytossa_polku(e):
+    """Merkinnän radio: verkkoradion `socket_path` (tcp://…) tai tikun `usb_path`, tai None."""
+    d = dict(getattr(e, "data", None) or {})
+    return str(d.get("socket_path") or d.get("usb_path") or "") or None
+
+
+async def _varmuuskopiot(hass):
+    """HA:n tekemät ohjaimen varmuuskopiot config-kansiossa (zwavejs_nvm_backup_*.bin), uusin ensin. Vain nimet."""
+    import pathlib
+
+    def lue():
+        return sorted((p.name for p in pathlib.Path(hass.config.path()).glob("zwavejs_nvm_backup_*.bin")), reverse=True)
+
+    return await hass.async_add_executor_job(lue)
 
 
 def _laite_solmulle(hass, home_id, solmu):
@@ -227,23 +287,52 @@ async def asenna(hass, polku):
         return {"tila": "kaynnissa"}
     if "hassio" not in set(getattr(hass.config, "components", set()) or set()):
         raise ZwaveVirhe("ei_supervisoria")
+    polku = await _tarkista_polku(hass, polku)
+    nyt = int(time.time())
+    zt.asennus = {"vaihe": "aloitetaan", "nro": ASENNUS_NRO["aloitetaan"], "virhe": None, "alkoi": nyt,
+                  "paivitetty": nyt, "polku": polku}
+    zt._asennustehtava = hass.async_create_task(_aja_asennus(hass, zt, polku))
+    return {"tila": "aloitettu", "polku": polku}
+
+
+async def _tarkista_polku(hass, polku):
+    """Verkkoradio: kotiverkon osoite ja portti vastaa. Tikku: HA:n omasta luettelosta. Muuten ZwaveVirhe."""
     verkko = verkkoradio(polku)
     if verkko:
-        # 🔴 Radio tarkistetaan ennen asennusta: väärä osoite jättäisi Z-Wave JS -sovelluksen käynnistymättä.
+        # 🔴 Radio tarkistetaan ensin: väärä osoite jättäisi Z-Wave JS -sovelluksen käynnistymättä.
         host, portti = verkko[len("tcp://"):].rsplit(":", 1)
         if not await _portti_auki(host, int(portti)):
             raise ZwaveVirhe("zwave_verkkoradio_ei_vastaa")
-        polku = verkko
-    elif str(polku or "").startswith("tcp://"):
+        return verkko
+    if str(polku or "").startswith("tcp://"):
         raise ZwaveVirhe("zwave_verkkoradio_ei_kelpaa")
-    else:
-        portit = await _usb_portit(hass)
-        polku = str(polku or "")
-        if polku not in portit:
-            raise ZwaveVirhe("zwave_tikkua_ei_loydy")
-    zt.asennus = {"vaihe": "aloitetaan", "virhe": None, "alkoi": int(time.time()), "polku": polku}
-    zt._asennustehtava = hass.async_create_task(_aja_asennus(hass, zt, polku))
-    return {"tila": "aloitettu", "polku": polku}
+    portit = await _usb_portit(hass)
+    polku = str(polku or "")
+    if polku not in portit:
+        raise ZwaveVirhe("zwave_tikkua_ei_loydy")
+    return polku
+
+
+def _merkitse(tila, vaihe, nrot):
+    """Vaihe, vaiheluettelon kohta (pysyy, jos vaihetta ei tunneta) ja viimeksi kuultu."""
+    tila["vaihe"] = str(vaihe)[:40]
+    tila["nro"] = nrot.get(str(vaihe), tila.get("nro") or 1)
+    tila["paivitetty"] = int(time.time())
+
+
+async def _odota_ohjain(hass, zt):
+    """Merkintä on luotu; verkko on valmis, kun ohjain vastaa. Aikakatkaisu ei ole hiljainen: syy jää `huomio`-kenttään."""
+    loppu = time.monotonic() + VERKKO_AIKA_S
+    while True:
+        try:
+            _ohjain(hass)
+            return True
+        except ZwaveVirhe:
+            pass
+        if time.monotonic() >= loppu:
+            return False
+        zt.asennus["paivitetty"] = int(time.time())
+        await asyncio.sleep(ODOTUS_S)
 
 
 def _kentat(tulos):
@@ -263,9 +352,13 @@ async def _aja_asennus(hass, zt, polku):
         while time.monotonic() < loppu:
             laji = str(_arvo(tulos.get("type")))
             vaihe = tulos.get("step_id")
-            zt.asennus["vaihe"] = str(vaihe or laji)[:40]
+            _merkitse(zt.asennus, vaihe or laji, ASENNUS_NRO)
             if laji == "create_entry":
-                zt.asennus["vaihe"] = "valmis"
+                fid = None
+                _merkitse(zt.asennus, "verkko", ASENNUS_NRO)
+                if not await _odota_ohjain(hass, zt):
+                    zt.asennus["huomio"] = "zwave_ei_valmis"
+                _merkitse(zt.asennus, "valmis", ASENNUS_NRO)
                 return
             if laji == "abort":
                 raise ZwaveVirhe("zwave_" + str(tulos.get("reason") or "keskeytyi")[:40])
@@ -303,9 +396,9 @@ async def _aja_asennus(hass, zt, polku):
                 raise ZwaveVirhe("zwave_tuntematon_vaihe")
         raise ZwaveVirhe("zwave_asennus_aikakatkaisu")
     except ZwaveVirhe as e:
-        zt.asennus.update(vaihe="epaonnistui", virhe=str(e))
+        zt.asennus.update(vaihe="epaonnistui", virhe=str(e), paivitetty=int(time.time()))
     except Exception as e:  # noqa: BLE001  syy käyttäjälle, ei nielaista
-        zt.asennus.update(vaihe="epaonnistui", virhe="virhe", viesti=str(e)[:200])
+        zt.asennus.update(vaihe="epaonnistui", virhe="virhe", viesti=str(e)[:200], paivitetty=int(time.time()))
     if fid:
         try:
             hallinta.async_abort(fid)
@@ -446,3 +539,103 @@ async def lopeta(hass):
         _aseta(zt, vaihe="pysaytetty", dsk=None)
     zt.irrota()
     return {"lopetettu": True}
+
+
+# ── Radion vaihto: HA:n oma «Migrate controller» (reconfigure → intent_migrate) ─────────────────────────────
+
+async def vaihda_radio(hass, polku):
+    """Verkko vanhalta radiolta uudelle. 🔴 Vanhan pitää vastata: varmuuskopio luetaan siltä. Jos se ei vastaa,
+    kerrotaan heti (`zwave_vanha_ei_vastaa`) ja tilassa näkyvät aiemmat varmuuskopiot ohjetta varten."""
+    zt = tila_olio(hass)
+    e = _merkinta(hass)
+    if e is None:
+        raise ZwaveVirhe("zwave_ei_kaytossa")
+    if zt._vaihtotehtava is not None and not zt._vaihtotehtava.done():
+        return {"tila": "kaynnissa"}
+    if zt._asennustehtava is not None and not zt._asennustehtava.done():
+        raise ZwaveVirhe("zwave_kiireinen")
+    if zt.liitos and zt.liitos.get("vaihe") in ("aloitetaan", "odottaa", "loytyi", "turvaluokat", "pin", "haastattelu"):
+        raise ZwaveVirhe("zwave_kiireinen")
+    if "hassio" not in set(getattr(hass.config, "components", set()) or set()):
+        raise ZwaveVirhe("ei_supervisoria")
+    vanha = kaytossa_polku(e)
+    polku = await _tarkista_polku(hass, polku)
+    if polku == vanha:
+        raise ZwaveVirhe("zwave_sama_radio")
+    try:
+        _ohjain(hass)
+    except ZwaveVirhe:
+        raise ZwaveVirhe("zwave_vanha_ei_vastaa") from None
+    nyt = int(time.time())
+    zt.vaihto = {"vaihe": "aloitetaan", "nro": 1, "virhe": None, "alkoi": nyt, "paivitetty": nyt,
+                 "polku": polku, "vanha": vanha, "varmuuskopio": None}
+    zt._vaihtotehtava = hass.async_create_task(_aja_vaihto(hass, zt, e, polku))
+    return {"tila": "aloitettu", "polku": polku, "vanha": vanha}
+
+
+async def _aja_vaihto(hass, zt, e, polku):
+    hallinta = hass.config_entries.flow
+    fid = None
+    palautus_yritetty = False
+    try:
+        tulos = await hallinta.async_init(DOMAIN_ZWAVE, context={"source": "reconfigure", "entry_id": e.entry_id})
+        loppu = time.monotonic() + VAIHTO_AIKA_S
+        while time.monotonic() < loppu:
+            laji = str(_arvo(tulos.get("type")))
+            vaihe = tulos.get("step_id")
+            _merkitse(zt.vaihto, vaihe or laji, VAIHTO_NRO)
+            if laji == "abort":
+                syy = str(tulos.get("reason") or "keskeytyi")
+                if syy == "migration_successful":
+                    fid = None
+                    _merkitse(zt.vaihto, "valmis", VAIHTO_NRO)
+                    return
+                fid = None
+                raise ZwaveVirhe(VAIHTO_SYYT.get(syy, "zwave_" + syy[:40]))
+            if laji == "create_entry":
+                raise ZwaveVirhe("zwave_tuntematon_vaihe")
+            fid = tulos["flow_id"]
+            if laji in ("progress", "show_progress"):
+                await asyncio.sleep(ODOTUS_S)
+                tulos = await hallinta.async_configure(fid)
+            elif laji in ("progress_done", "show_progress_done"):
+                tulos = await hallinta.async_configure(fid)
+            elif laji == "menu":
+                if "intent_migrate" not in list(tulos.get("menu_options") or []):
+                    raise ZwaveVirhe("zwave_tuntematon_vaihe")
+                tulos = await hallinta.async_configure(fid, {"next_step_id": "intent_migrate"})
+            elif laji == "form":
+                if tulos.get("errors"):
+                    raise ZwaveVirhe("zwave_" + str(next(iter(tulos["errors"].values())))[:40])
+                kentat = _kentat(tulos)
+                if vaihe == "instruct_unplug":
+                    # Varmuuskopio on tehty ja tallennettu HA:n config-kansioon; nimi talteen ohjetta varten.
+                    tiedosto = str((tulos.get("description_placeholders") or {}).get("file_path") or "")
+                    zt.vaihto["varmuuskopio"] = tiedosto.replace("\\", "/").rsplit("/", 1)[-1][:120] or None
+                    tulos = await hallinta.async_configure(fid, {})
+                elif vaihe == "choose_serial_port" or "usb_path" in kentat or "socket_path" in kentat:
+                    syote = {"socket_path": polku} if polku.startswith("tcp://") else {"usb_path": polku}
+                    tulos = await hallinta.async_configure(fid, syote)
+                elif vaihe == "rf_region" or "rf_region" in kentat:
+                    tulos = await hallinta.async_configure(fid, {"rf_region": ALUE})
+                elif vaihe == "restore_failed":
+                    # 🔁 Palautus uudelle radiolle kokeillaan kerran uudelleen (HA:n oma «Yritä uudelleen»).
+                    if palautus_yritetty:
+                        raise ZwaveVirhe("zwave_palautus_epaonnistui")
+                    palautus_yritetty = True
+                    tulos = await hallinta.async_configure(fid, {})
+                else:
+                    raise ZwaveVirhe("zwave_tuntematon_vaihe")
+            else:
+                raise ZwaveVirhe("zwave_tuntematon_vaihe")
+        raise ZwaveVirhe("zwave_vaihto_aikakatkaisu")
+    except ZwaveVirhe as ex:
+        zt.vaihto.update(vaihe="epaonnistui", virhe=str(ex), paivitetty=int(time.time()))
+    except Exception as ex:  # noqa: BLE001  syy käyttäjälle, ei nielaista
+        zt.vaihto.update(vaihe="epaonnistui", virhe="virhe", viesti=str(ex)[:200], paivitetty=int(time.time()))
+    if fid:
+        # Kesken jätetty kulku: HA palauttaa itse vanhan sovellusasetuksen (flow'n async_remove).
+        try:
+            hallinta.async_abort(fid)
+        except Exception:  # noqa: BLE001  flow voi olla jo päättynyt
+            pass
