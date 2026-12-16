@@ -77,6 +77,12 @@ Valmistajan tunnukset kulkevat suoraan Home Assistantiin — Klevra ei tallenna 
 - `zigbee_maarita_uudelleen` käyttää ZHA:n omaa uudelleenhaastattelua ja -määritystä (sama kuin HA:n «Reconfigure»)
   ja kertoo, vastasiko laite. Laitetta ei poisteta eikä nollata.
 
+## Uutta 1.62.0: palaamattomat Zigbee-laitteet
+
+- `zigbee_palaamattomat`: laitteet, jotka eivät ole saatavilla tai joita ei ole kuultu radion vaihdon jälkeen (laji, valmistaja, malli).
+- `zigbee_maarita_uudelleen`: «Yritä yhdistää» – ZHA:n uudelleenmääritys yhdelle laitteelle ilman uutta pariliitosta.
+- HALLINTA 40.
+
 ## Uutta 1.61.1: vanhan radiolaitteen muut käyttäjät
 
 - **Ennen radion vaihtoa** Klevra kertoo, mitkä muut sovellukset käyttävät samaa vanhaa laitetta (esim. OpenThread
