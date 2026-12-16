@@ -78,6 +78,11 @@ Valmistajan tunnukset kulkevat suoraan Home Assistantiin — Klevra ei tallenna 
   tauolla, valmiustilassa ei.
 - `teho_aseta` hyväksyy kentän `liitetyt: [{nimi, teho_w}]`, ja `tehot` palauttaa myös liitetyt.
 
+## Uutta 1.64.3: Z-Wave-ohjaimen tila ja jumiutuneen liitoksen pysäytys
+
+- `zwave_tila` kertoo ohjaimen taajuusalueen (oltava Europe), tilan (valmis / ei vastaa / jumissa), firmwaren ja SDK:n.
+- `zwave_lopeta` pysäyttää myös muualla aloitetun tai jumiin jääneen lisäyksen tai poiston; tuplapyyntö palauttaa käynnissä olevan liitoksen (korjausehdotukset #374–#377).
+
 ## Uutta 1.64.2: Kotona/Poissa näkyy laitteen historiassa
 
 - Kotona/Poissa-toiminnot (esim. Poissa → valot pois) saavat oman kontekstin ja lokikirjarivin, joten laitteen historia kertoo «Kotona/Poissa: Poissa» eikä «Klevra tai integraatio» (korjausehdotus #361).
