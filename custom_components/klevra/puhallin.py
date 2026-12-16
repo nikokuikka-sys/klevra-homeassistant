@@ -327,13 +327,13 @@ class OppivatPuhaltimet:
 
     # ── 1.42.0: historia ja tapahtumien korjaus ─────────────────────────────
 
-    async def historia(self, pid, jakso, teho_w=None):
+    async def historia(self, pid, jakso, teho_w=None, kuukausi=None, vuosi=None):
         if pid not in self.data:
             raise PuhallinVirhe("puhallinta_ei_loydy")
         r, o = self.data[pid], self.oppivat[pid]
         nyt = time.time()
         try:
-            alku = puhallinhistoria.jakson_alku(jakso, nyt)
+            alku, loppu = puhallinhistoria.jakson_rajat(jakso, nyt, kuukausi, vuosi)
         except ValueError:
             raise PuhallinVirhe("jakso_ei_kelpaa") from None
         try:
@@ -342,8 +342,8 @@ class OppivatPuhaltimet:
         except ImportError:
             raise PuhallinVirhe("historia_ei_kaytossa") from None
         rec = get_instance(self.hass)
-        alku_dt, loppu_dt = dt_util.utc_from_timestamp(alku), dt_util.utc_from_timestamp(nyt)
-        lyhyt = nyt - alku <= puhallinhistoria.LYHYT_HISTORIA_S
+        alku_dt, loppu_dt = dt_util.utc_from_timestamp(alku), dt_util.utc_from_timestamp(loppu)
+        lyhyt = loppu - alku <= puhallinhistoria.LYHYT_HISTORIA_S and nyt - alku <= puhallinhistoria.LYHYT_HISTORIA_S
 
         async def muutokset(eid):
             if not eid:
@@ -378,7 +378,7 @@ class OppivatPuhaltimet:
             tilat = await muutokset(r["puhallin"]) if lyhyt else None
         except Exception:  # noqa: BLE001
             raise PuhallinVirhe("historia_ei_kaytossa") from None
-        k = puhallinhistoria.koosta(jakso, nyt, kos, lam, tilat, teho_w, o.tapahtumat)
+        k = puhallinhistoria.koosta(jakso, nyt, kos, lam, tilat, teho_w, o.tapahtumat, rajat=(alku, loppu))
         kuv = o.kuvaus(nyt)
         return {**k, "perustaso": kuv["perustaso"], "kaynnistysraja": kuv["kaynnistysraja"],
                 "yla": o.aset.get("yla"), "pois_marginaali": o.aset.get("pois_marginaali")}

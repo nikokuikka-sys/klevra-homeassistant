@@ -71,3 +71,24 @@ def test_ohjausloki_ja_tarkistus_lahteessa():
     assert 'self._kirjaa(pid, True, o.syy, "ei_kay",' in l and '"loki": list(reversed(self.loki.get(pid, [])[-30:]))' in l
     h = (JUURI / "hallinta.py").read_text()
     assert "async def _puhallin_historia" in h and "async def _puhallin_tapahtuma" in h
+
+
+def test_selattu_kuukausi_ja_vuosi_seka_paivat():
+    """1.51.0 (#197): kuukausi ja vuosi selattavina, loppu nykyhetkeen, tulevaisuus hylätään; päiväkohtaiset käyntiajat."""
+    from datetime import datetime
+    import pytest as _p
+    nyt = datetime(2026, 12, 16, 12, 0).astimezone().timestamp()
+    a, l = H.jakson_rajat("kk", nyt, "2026-11")
+    assert a == datetime(2026, 11, 1).astimezone().timestamp() and l == datetime(2026, 12, 1).astimezone().timestamp()
+    a, l = H.jakson_rajat("kk", nyt, "2026-12")
+    assert l == nyt
+    a, l = H.jakson_rajat("vuosi", nyt, None, 2025)
+    assert a == datetime(2025, 1, 1).astimezone().timestamp() and l == datetime(2026, 1, 1).astimezone().timestamp()
+    for v in (("kk", "2027-01", None), ("vuosi", None, 2027), ("kk", "x", None)):
+        with _p.raises(ValueError):
+            H.jakson_rajat(v[0], nyt, v[1], v[2])
+    keski = datetime(2026, 11, 10, 23, 30).astimezone().timestamp()
+    p = H.paivittain([(keski, keski + 3600)])
+    assert p == [{"paiva": "2026-11-10", "kayntiaika_h": 0.5}, {"paiva": "2026-11-11", "kayntiaika_h": 0.5}]
+    k = H.koosta("kk", nyt, [], [], [(keski - 10, "on"), (keski + 3600, "off")], rajat=H.jakson_rajat("kk", nyt, "2026-11"))
+    assert k["paivat"][0]["paiva"] == "2026-11-10" and k["loppu"] == int(datetime(2026, 12, 1).astimezone().timestamp())
