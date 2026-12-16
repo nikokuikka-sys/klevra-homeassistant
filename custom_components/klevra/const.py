@@ -147,8 +147,8 @@ KIELLETYT_KENTAT = {"entity_id", "device_id", "area_id", "label_id"}
 #
 # 🔴 NIMETYT TOIMINNOT, EI VAPAATA KUTSUA. Jokainen alla oleva on yksi
 # Python-funktio `hallinta.py`:ssa. Palvelin ei voi pyytää mitään muuta.
-HALLINTA_VERSIO = 39
-LISAOSA_VERSIO = "1.61.1"
+HALLINTA_VERSIO = 40
+LISAOSA_VERSIO = "1.62.0"
 HALLINTA_TOIMINNOT = (
     "tila",            # HA-versio, integraatiot, Zigbee/Matter valmiina?
     "loydetyt",        # HA:n itse löytämät laitteet (zeroconf, dhcp, ssdp…)
@@ -265,6 +265,9 @@ HALLINTA_TOIMINNOT = (
     "radio_osoite_korjaa", # {nimeen?} katkennut polku saman laitteen uuteen osoitteeseen; nimeen: toimiva IP → nimi
     # ── 1.61.0 (HALLINTA_VERSIO 39): Z-Wave-radion vaihto [Niko 16.12.2026] (zwave.py) ──
     "zwave_vaihda_radio",  # {polku} HA:n «Migrate controller»: NVM-varmuuskopio vanhalta → palautus uudelle (taustalla)
+    # ── HALLINTA_VERSIO 40 (versio sovitaan julkaisussa): palaamattomat Zigbee-laitteet radion vaihdon jälkeen (palaavat.py) ──
+    "zigbee_palaamattomat",     # {alkaen?} ei saatavilla tai ei kuultu siirron jälkeen; laji (valo/verkkovirta/paristo)
+    "zigbee_maarita_uudelleen", # {ieee} ZHA:n uudelleenhaastattelu ja -määritys (HA:n «Reconfigure»); onnistuiko
     # ── 1.59.0 (HALLINTA_VERSIO 37): paloturva ja vesivuoto [Niko 16.12.2026, hyväksytyt oletukset] (paloturva.py) ──
     "palo_tila",       # hälytyksen tila, varoittimet (tila, paristo, hiljennyskyky), vuotoanturit, venttiili, kaiuttimet, lukot
     "palo_kuittaa",    # {vaara?, kuka?} Klevran hälytys seis heti + varoittimen oma hiljennys, jos laitteessa on sellainen
