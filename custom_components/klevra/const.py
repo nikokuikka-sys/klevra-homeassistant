@@ -147,8 +147,8 @@ KIELLETYT_KENTAT = {"entity_id", "device_id", "area_id", "label_id"}
 #
 # 🔴 NIMETYT TOIMINNOT, EI VAPAATA KUTSUA. Jokainen alla oleva on yksi
 # Python-funktio `hallinta.py`:ssa. Palvelin ei voi pyytää mitään muuta.
-HALLINTA_VERSIO = 28
-LISAOSA_VERSIO = "1.47.0"
+HALLINTA_VERSIO = 29
+LISAOSA_VERSIO = "1.48.0"
 HALLINTA_TOIMINNOT = (
     "tila",            # HA-versio, integraatiot, Zigbee/Matter valmiina?
     "loydetyt",        # HA:n itse löytämät laitteet (zeroconf, dhcp, ssdp…)
@@ -242,6 +242,9 @@ HALLINTA_TOIMINNOT = (
     # ── 1.35.0 (HALLINTA_VERSIO 23): suoraan paritetun kytkimen irrotus valosta [Niko 15.12.2026] (zigbee.py) ──
     "zigbee_valon_ryhmat",     # valon Zigbee-ryhmät (Groups-klusteri), HA:n omat merkitty
     "zigbee_valon_ryhma_poista",
+    # ── 1.48.0 (HALLINTA_VERSIO 29): laitteen historia, korjausehdotus #187 [Niko 16.12.2026 «milloin se on syttynyt ja
+    #    milloin se on sammunut … onko se käynnistetty kytkimestä vai liiketunnistin vai ajastus»] ──
+    "laite_historia",      # {entiteetti, tunnit ≤ 744} → tapahtumat uusin ensin: aika, tila, syy, selite (lokikirjasta)
     # ── 1.47.0 (HALLINTA_VERSIO 28): puhaltimen hiljainen aika (hiljainen_alku/_loppu minuutteina), korjausehdotus #179 ──
     # ── 1.46.1 (HALLINTA_VERSIO 28): kaikki_valot_pois kohdistuu vain oikeisiin valoihin (ei entity_categorya, ei
     #    piilotettuja, ei valoryhmiä) — ei HA:n «all» (sammuttaisi laitteiden merkkivalot) [Niko «erottele tekniikan valoista»] ──

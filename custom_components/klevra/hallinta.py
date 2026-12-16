@@ -1113,6 +1113,21 @@ class Hallinta:
         except PuhallinVirhe as e:
             raise Hylatty(str(e)) from None
 
+    async def _laite_historia(self, tiedot):
+        """1.48.0: laitteen päälle/pois-historia ja kunkin muutoksen syy (#187)."""
+        from . import laitehistoria
+
+        eid = str(tiedot.get("entiteetti") or "").strip()
+        if not eid or "." not in eid or len(eid) > 255:
+            raise Hylatty("laite_ei_kelpaa")
+        if self.hass.states.get(eid) is None:
+            raise Hylatty("laitetta_ei_loydy")
+        try:
+            tunnit = int(tiedot.get("tunnit") or 48)
+        except (TypeError, ValueError):
+            raise Hylatty("asetus_ei_kelpaa") from None
+        return {"laite_historia": await laitehistoria.hae(self.hass, eid, tunnit)}
+
     async def _puhallin_historia(self, tiedot):
         """1.42.0: käyrä, käynnit ja yhteenveto jaksolle (24h, 7pv, 30pv, kk, vuosi) Home Assistantin historiasta."""
         from .puhallin import PuhallinVirhe, puhallin_id
