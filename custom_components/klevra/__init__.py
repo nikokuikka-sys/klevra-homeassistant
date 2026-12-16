@@ -471,7 +471,9 @@ class Klevrasilta:
             vastaus = await istunto.post(
                 f"{self.palvelin}{POLKU_HAVAINNOT}",
                 json={"havainnot": self._kerää(vain=list(eidit)[:20]), "odota_s": 0,
-                      "lisaosa": {"versio": LISAOSA_VERSIO, "hallinta": HALLINTA_VERSIO}, "hallinta_tulokset": []},
+                      "lisaosa": {"versio": LISAOSA_VERSIO, "hallinta": HALLINTA_VERSIO}, "hallinta_tulokset": [],
+                      # 1.51.1: ei koko kuva → palvelin ei siivoa sen perusteella rivejä, joita siinä ei ole.
+                      "osittainen": True},
                 headers={OTSAKE: self.tunnus}, timeout=15)
             if vastaus.status != 200:
                 return
