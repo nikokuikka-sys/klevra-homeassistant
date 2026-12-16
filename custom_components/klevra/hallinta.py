@@ -3452,6 +3452,38 @@ class Hallinta:
             await m.async_start_addon()
         return {"slug": slug, "oli": tila, "kaynnissa": True}
 
+    # ── 🛍 Sovelluskauppa (Niko 17.12.2026 klo 00.05, Spotify Connect) ─────────
+    # Logiikka kauppa.py:ssä; tässä vain syykoodin muunto. Asetuksia (options) ei kirjoiteta.
+
+    async def _kauppa_tee(self, nimi, tiedot):
+        from . import kauppa
+
+        try:
+            return await getattr(kauppa, nimi)(self.hass, tiedot)
+        except kauppa.KauppaVirhe as e:
+            raise Hylatty(str(e), e.tiedot) from None
+
+    async def _kauppa(self, tiedot):
+        return await self._kauppa_tee("kauppa", tiedot)
+
+    async def _sovellus_tiedot(self, tiedot):
+        return await self._kauppa_tee("tiedot", tiedot)
+
+    async def _sovellus_kuvake(self, tiedot):
+        return await self._kauppa_tee("kuvake", tiedot)
+
+    async def _sovellus_asenna(self, tiedot):
+        return await self._kauppa_tee("asenna", tiedot)
+
+    async def _sovellus_kaynnista(self, tiedot):
+        return await self._kauppa_tee("kaynnista", tiedot)
+
+    async def _sovellus_pysayta(self, tiedot):
+        return await self._kauppa_tee("pysayta", tiedot)
+
+    async def _sovellus_kaynnistys_auto(self, tiedot):
+        return await self._kauppa_tee("kaynnistys_auto", tiedot)
+
     # ── 🌐 Etäyhteys (1.28.0, Niko 15.12.2026) ─────────────────────────────
     # Logiikka etayhteys.py:ssä; tässä vain syykoodin muunto. Token ei koskaan paluuarvoon.
 

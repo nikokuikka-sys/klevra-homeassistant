@@ -1,7 +1,7 @@
 {
   "domain": "klevra",
   "name": "Klevra Home",
-  "version": "1.72.4",
+  "version": "1.73.0",
   "documentation": "https://laskuposti.com/ohje/home-assistant",
   "dependencies": [],
   "codeowners": [],
