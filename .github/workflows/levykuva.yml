@@ -4,14 +4,14 @@
 #  lisäosa ja HACS asentuisi automaattisesti … ladattava zip-muodossa».]
 #
 # Työnkulku lataa kiinnitetyn HAOS-version ja tarkistaa sen SHA256:n. Sitten se
-# esitäyttää kuvaan klevra-integraation (tagi v<manifest-versio>) ja HACSin, ja
+# esitäyttää kuvaan klevra-integraation (tagi v<manifest-versio>), ja
 # pakkaa tuloksen zipiksi. Kuvaan EI tule tunnuksia, salasanoja eikä Klevra-avaimia:
 # sovellus ottaa laitteen haltuun lähiverkossa (levykuva/HALTUUNOTTO.md).
 #
 # Työt:
 #  - koe:      sama esitäyttö HAOS:n ova-kuvaan (x86, virtio), käynnistys QEMU:lla (KVM).
 #              Koe odottaa, että HA nousee, tekee haltuunoton API:lla ja
-#              tarkistaa, että klevra ja HACS latautuvat.
+#              tarkistaa, että klevra ja sisäänrakennettu Marketplace (entinen HACS) latautuvat.
 #  - kuvat:    rpi5-64 ja rpi4-64 → zip (Actionsin artefakti).
 #  - julkaise: vain mainissa, kun koe ja kuvat ovat onnistuneet ja julkaisua
 #              levykuva-v<LEVYKUVA_VERSIO> ei vielä ole. Istunto ei luo tageja
@@ -55,7 +55,7 @@ jobs:
           K=$(python3 -c "import json;print(json.load(open('custom_components/klevra/manifest.json'))['version'])")
           echo "levykuva=$LEVYKUVA_VERSIO" >> "$GITHUB_OUTPUT"
           echo "klevra=$K" >> "$GITHUB_OUTPUT"
-          echo "Levykuva $LEVYKUVA_VERSIO, HAOS $HAOS_VERSIO, klevra $K, HACS $HACS_VERSIO"
+          echo "Levykuva $LEVYKUVA_VERSIO, HAOS $HAOS_VERSIO, klevra $K"
       - name: Klevra-integraatio tagista v${{ steps.v.outputs.klevra }}
         run: |
           K=${{ steps.v.outputs.klevra }}
@@ -66,22 +66,10 @@ jobs:
           git archive "v$K" custom_components/klevra | tar -x -C tyo
           T=$(python3 -c "import json;print(json.load(open('tyo/custom_components/klevra/manifest.json'))['version'])")
           [ "$T" = "$K" ] || { echo "Tagin manifest $T ≠ $K"; exit 1; }
-      - name: HACS (kiinnitetty julkaisu)
-        run: |
-          set -a; . levykuva/versiot.env; set +a
-          levykuva/lataa.sh "https://github.com/hacs/integration/releases/download/$HACS_VERSIO/hacs.zip" tyo/hacs.zip "$HACS_SHA256"
-          mkdir -p tyo/hacs && unzip -q tyo/hacs.zip -d tyo/hacs
-          V=$(python3 -c "import json;print(json.load(open('tyo/hacs/manifest.json'))['version'])")
-          [ "$V" = "$HACS_VERSIO" ] || { echo "HACS-versio $V ≠ $HACS_VERSIO"; exit 1; }
-          rm tyo/hacs.zip
-          # MIT edellyttää lisenssitekstiä jakelun mukana.
-          levykuva/lataa.sh "https://raw.githubusercontent.com/hacs/integration/$HACS_VERSIO/LICENSE" tyo/hacs/LICENSE "$HACS_LICENSE_SHA256"
       - uses: actions/upload-artifact@v4
         with:
           name: integraatiot
-          path: |
-            tyo/custom_components/klevra
-            tyo/hacs
+          path: tyo/custom_components
           retention-days: 3
 
   koe:
@@ -93,7 +81,7 @@ jobs:
       - uses: actions/download-artifact@v4
         with:
           name: integraatiot
-          path: tyo
+          path: tyo/custom_components
       - name: Työkalut ja KVM
         run: |
           sudo apt-get update -q
@@ -110,7 +98,7 @@ jobs:
           # Esitäyttö käsittelee raakakuvaa, kuten Raspberry-kuvissa.
           qemu-img convert -O raw koe.qcow2 koe.img && rm koe.qcow2
       - name: Esitäytä (sama skripti kuin Raspberry-kuvissa)
-        run: sudo levykuva/esitayta.sh koe.img tyo/custom_components/klevra tyo/hacs
+        run: sudo levykuva/esitayta.sh koe.img tyo/custom_components/klevra
       - name: Ohjaa journal sarjakonsoliin (vain koekuvassa)
         run: |
           # Viimeinen console= on /dev/console. Journal näkyy sarjalokissa, jos koe epäonnistuu.
@@ -160,7 +148,7 @@ jobs:
       - uses: actions/download-artifact@v4
         with:
           name: integraatiot
-          path: tyo
+          path: tyo/custom_components
       - name: Työkalut
         run: sudo apt-get update -q && sudo apt-get install -y -q fdisk e2fsprogs zip
       - name: Lataa HAOS ${{ matrix.kortti }} ja tarkista SHA256
@@ -170,7 +158,7 @@ jobs:
           levykuva/lataa.sh "https://github.com/home-assistant/operating-system/releases/download/$HAOS_VERSIO/haos_${{ matrix.kortti }}-$HAOS_VERSIO.img.xz" haos.img.xz "${!AVAIN}"
           xz -dT0 haos.img.xz
       - name: Esitäytä
-        run: sudo levykuva/esitayta.sh haos.img tyo/custom_components/klevra tyo/hacs
+        run: sudo levykuva/esitayta.sh haos.img tyo/custom_components/klevra
       - name: Pakkaa zipiksi
         run: |
           N="klevra-home-os_${{ matrix.kortti }}_${{ needs.valmistele.outputs.levykuva }}"
@@ -222,7 +210,7 @@ jobs:
             --title "Klevra Home OS ${{ needs.valmistele.outputs.levykuva }} (pohjana Home Assistant OS $HAOS_VERSIO)" \
             --notes "Levykuva Raspberry Pi 5:lle ja 4:lle. Pohjana Home Assistant OS $HAOS_VERSIO (Apache 2.0).
 
-          Valmiina: Klevra Home -integraatio ${{ needs.valmistele.outputs.klevra }} ja HACS $HACS_VERSIO.
+          Valmiina: Klevra Home -integraatio ${{ needs.valmistele.outputs.klevra }}. HACS on Home Assistantissa sisäänrakennettuna (Marketplace).
           Kuvassa ei ole tunnusta eikä salasanaa: Klevra-sovellus ottaa laitteen haltuun lähiverkossa.
 
           Kirjoita zip muistikortille Raspberry Pi Imagerilla (Use custom) tai balenaEtcherillä.

@@ -1,12 +1,15 @@
 #!/usr/bin/env bash
 # Klevra Home OS — esitäyttää purettuun HAOS-levykuvaan (.img) Home Assistantin
-# custom_components-hakemiston: klevra-integraatio ja HACS.
+# custom_components-hakemiston: klevra-integraatio.
+# HACSia ei esitäytetä: HA 2026.11:stä alkaen se on sisäänrakennettu
+# Marketplace-integraationa, eikä HA lataa custom_components/hacs-hakemistoa.
 #
-# Käyttö: sudo levykuva/esitayta.sh <kuva.img> <klevra-hakemisto> <hacs-hakemisto>
+# Käyttö: sudo levykuva/esitayta.sh <kuva.img> <klevra-hakemisto>
 #
 # Miten tämä toimii (selvitys: levykuva/TILANNE.md):
 #  - HAOS-kuvan viimeinen osio on data (GPT-nimi hassos-data, ext4). Se on kuvassa
-#    valmiina mutta kutistettu minimiin (~20 Mt vapaata). HACS vie ~51 Mt.
+#    valmiina mutta kutistettu minimiin (~20 Mt vapaata). Varaa jätetään tulevillekin
+#    lisäyksille, joten kuvaa kasvatetaan aina.
 #  - Siksi kuvaa kasvatetaan KASVU-verran, data-osio venytetään loppuun asti
 #    (sama sfdisk-temppu kuin HAOS:n oma haos-expand ensimmäisellä käynnistyksellä)
 #    ja tiedostojärjestelmä kasvatetaan resize2fs:llä.
@@ -20,11 +23,9 @@ set -euo pipefail
 
 KUVA=${1:?kuva.img puuttuu}
 KLEVRA=${2:?klevra-hakemisto puuttuu}
-HACS=${3:?hacs-hakemisto puuttuu}
 KASVU=${KASVU:-192M}
 
 [ -f "$KLEVRA/manifest.json" ] || { echo "VIRHE: $KLEVRA/manifest.json puuttuu" >&2; exit 1; }
-[ -f "$HACS/manifest.json" ] || { echo "VIRHE: $HACS/manifest.json puuttuu" >&2; exit 1; }
 
 echo "== Kasvatetaan kuvaa $KASVU"
 truncate -s "+$KASVU" "$KUVA"
@@ -67,16 +68,15 @@ mount "$LOOP" "$MNT"
 
 KOHDE="$MNT/supervisor/homeassistant/custom_components"
 mkdir -p "$KOHDE"
-rm -rf "$KOHDE/klevra" "$KOHDE/hacs"
+rm -rf "$KOHDE/klevra"
 cp -a "$KLEVRA" "$KOHDE/klevra"
-cp -a "$HACS" "$KOHDE/hacs"
 # Ei Python-välimuisteja eikä testejä kuvaan.
 find "$KOHDE" -name __pycache__ -type d -prune -exec rm -rf {} +
 chown -R 0:0 "$MNT/supervisor/homeassistant"
 chmod 755 "$MNT/supervisor/homeassistant" "$KOHDE"
 
 echo "== Esitäytetty:"
-for d in klevra hacs; do
+for d in klevra; do
   python3 -I -c 'import json,sys;m=json.load(open(sys.argv[1]));print(" ",m["domain"],m["version"])' "$KOHDE/$d/manifest.json"
 done
 df -h "$MNT" | tail -1

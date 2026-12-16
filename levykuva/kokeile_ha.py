@@ -10,7 +10,7 @@ Vaiheet (samat kuin sovelluksen haltuunotossa, ks. HALTUUNOTTO.md):
     Salasanaa ei tulosteta.
  3. Toinen yritys saa 403. Haltuunotto on lukossa.
  4. auth_code vaihdetaan tokeniksi, ja loput onboarding-vaiheet tehdään.
- 5. Aloitetaan config flow klevralle ja HACSille. Vastauksen on oltava lomake,
+ 5. Aloitetaan config flow klevralle. Vastauksen on oltava lomake,
     eli HA löysi esitäytetyn custom_components-hakemiston ja latasi integraation.
 
 Käyttö: kokeile_ha.py [osoite] [aikaraja_s]
@@ -128,11 +128,11 @@ def odota_onboarding():
     sys.exit(f"VIRHE: HA ei noussut {AIKARAJA} sekunnissa")
 
 
-def tarkista_flow(handler):
+def tarkista_flow(handler, sallitut=("form",)):
     tila, data = pyynto("POST", "/api/config/config_entries/flow", {"handler": handler}, token=TOKEN, aika=60, yrityksia=6)
     print(f"config flow {handler}: {tila} type={data.get('type') if isinstance(data, dict) else data}"
           f" step={data.get('step_id') if isinstance(data, dict) else '-'}", flush=True)
-    if tila != 200 or not isinstance(data, dict) or data.get("type") != "form":
+    if tila != 200 or not isinstance(data, dict) or data.get("type") not in sallitut:
         sys.exit(f"VIRHE: {handler}-integraatio ei latautunut: {tila} {data}")
     pyynto("DELETE", f"/api/config/config_entries/flow/{data['flow_id']}", token=TOKEN)
 
@@ -176,13 +176,13 @@ tila, data = pyynto("GET", "/api/config", token=TOKEN, yrityksia=12)
 print(f"HA Core {data.get('version') if isinstance(data, dict) else data}")
 
 tarkista_flow("klevra")
-tarkista_flow("hacs")
+tarkista_flow("marketplace", sallitut=("form", "progress", "external", "menu"))
 
 tila, loki = pyynto("GET", "/api/error_log", token=TOKEN, aika=30, yrityksia=6)
 if isinstance(loki, str):
     for rivi in loki.splitlines():
-        if "klevra" in rivi.lower() or "hacs" in rivi.lower():
+        if "klevra" in rivi.lower() or "hacs" in rivi.lower() or "marketplace" in rivi.lower():
             print("loki:", rivi[:300])
 
 print(f"Pyynnöt lopuksi osoitteeseen {PERUS}")
-print(f"KOE OK: HA nousi ({kesto:.0f} s), klevra ja HACS latautuivat esitäytetystä kuvasta.")
+print(f"KOE OK: HA nousi ({kesto:.0f} s), klevra latautui esitäytetystä kuvasta, Marketplace (HACS) on käytettävissä.")
