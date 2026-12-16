@@ -168,12 +168,12 @@ RYHMA_MAX = 10
 #    autopaivitys.py: ryhmät (Klevra, laitteet, sovellukset, HA), yöikkuna, esteet, odotus, yksi kerrallaan, loki.
 # ── 🛍 1.73.0 (HALLINTA 51): sovelluskauppa (kauppa.py) [Niko 17.12.2026 klo 00.05, Spotify Connect]:
 #    kauppa, sovellus_tiedot, sovellus_kuvake, sovellus_asenna (yhteisö vain vahvistettuna), sovellus_kaynnista/_pysayta/_kaynnistys_auto.
-# ── 🎵 HALLINTA 52 (Niko 17.12.2026, hyväksytty kysymyksestä: «Spotify-soittolista Elisa Viihde -soundbarissa»): Music Assistant
+# ── 🎵 1.74.0, HALLINTA 52 (Niko 16.12.2026, hyväksytty kysymyksestä: «Spotify-soittolista Elisa Viihde -soundbarissa»): Music Assistant
 #    kaupan suosittelemana (kauppa.SUOSITELLUT + SUOSITELLUT_VARASTOT), integraatio `music_assistant` katalogiin,
 #    media_player.play_media (vain Spotify- ja MA-kirjaston URIt), join/unjoin ja `musiikki_soittolistat`.
 #    🔴 Numero Home 1:ltä ennen yhdistämistä (51 = sovelluskauppa).
 HALLINTA_VERSIO = 52
-LISAOSA_VERSIO = "1.73.1"
+LISAOSA_VERSIO = "1.74.0"
 HALLINTA_TOIMINNOT = (
     "tila",            # HA-versio, integraatiot, Zigbee/Matter valmiina?
     "loydetyt",        # HA:n itse löytämät laitteet (zeroconf, dhcp, ssdp…)
