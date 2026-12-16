@@ -1,0 +1,75 @@
+# Klevra Home OS: uuden Raspberry Pi -laitteen asennus
+
+Klevra Home OS on Home Assistant OS, jossa Klevra Home -integraatio ja HACS ovat
+valmiina. Siinä ei ole tunnusta eikä salasanaa. Klevra-sovellus luo laitteelle oman
+satunnaisen salasanan, kun otat laitteen käyttöön.
+
+## Tarvitset
+
+- Raspberry Pi 5 tai Raspberry Pi 4 ja sen virtalähde.
+- Muistikortin, vähintään 32 Gt (suositus A2-luokka). Kortin aiempi sisältö häviää.
+- Verkkopiuhan reitittimeen. Ensimmäinen käynnistys ei toimi WLANilla.
+- Tietokoneen, jossa on kortinlukija.
+- Puhelimen, jossa on Klevra-sovellus, samassa kotiverkossa.
+
+## 1. Lataa oikea kuva
+
+Avaa GitHubin julkaisu `levykuva-v…` (Releases) ja lataa kortille sopiva zip:
+
+| Laite | Tiedosto |
+|---|---|
+| Raspberry Pi 5 | `klevra-home-os_rpi5-64_<versio>.zip` |
+| Raspberry Pi 4 | `klevra-home-os_rpi4-64_<versio>.zip` |
+
+**Zipiä ei pureta, eikä tiedostoja kopioida kortille.** Kuva kirjoitetaan kortille
+ohjelmalla, joka rakentaa kortille osiot. Pelkkä kopio ei käynnisty.
+
+## 2. Kirjoita kuva kortille
+
+**Raspberry Pi Imager** (suositus, raspberrypi.com/software):
+1. Valitse *Choose Device*: Raspberry Pi 5 tai 4.
+2. Valitse *Choose OS* → listan lopusta **Use custom** → ladattu `.zip`.
+3. Valitse *Choose Storage* → muistikortti.
+4. Valitse *Next*. Jos ohjelma kysyy, haluatko muuttaa asetuksia (OS customisation),
+   vastaa **No**. Klevra Home OS ei käytä niitä.
+5. Vahvista. Imager kirjoittaa ja tarkistaa kortin, mihin menee muutama minuutti.
+
+**balenaEtcher** (vaihtoehto): *Flash from file* → `.zip` → *Select target* → kortti → *Flash!*
+
+## 3. Ensimmäinen käynnistys
+
+1. Laita kortti Raspberryyn.
+2. Kytke **verkkopiuha** reitittimeen.
+3. Kytke virta viimeisenä.
+4. Odota **10–20 minuuttia**. Laite valmistelee kortin ja lataa Home Assistantin
+   internetistä. Älä katkaise virtaa tänä aikana.
+5. Tilannetta voi seurata selaimella osoitteessa **http://homeassistant.local:8123**.
+   Jos nimi ei toimi, katso laitteen IP-osoite reitittimen laitelistasta ja avaa
+   `http://<ip-osoite>:8123`. Sivu näyttää ensin valmisteluvaihetta.
+
+## 4. Ota laite käyttöön Klevra-sovelluksella
+
+Avaa Klevra-sovellus samassa kotiverkossa. Sovellus löytää uuden laitteen ja ottaa sen
+haltuun:
+- Se luo omistajan, jolla on satunnainen salasana. Salasana tallentuu puhelimen
+  avainnippuun ja näkyy vain sinulle sovelluksessa.
+- Se lisää Klevra-integraation ja liittää laitteen Klevra-kotiisi.
+
+🔴 **Tee käyttöönotto heti**, ja käynnistä laite vain omassa kotiverkossasi. Siihen asti
+kun omistaja on luotu, kuka tahansa samassa verkossa voi ottaa laitteen haltuunsa.
+Jos sovellus ilmoittaa, että laite on jo jonkun muun hallussa, kirjoita kortti uudelleen
+(kohta 2) ja aloita alusta.
+
+## HACS (valinnainen)
+
+HACS on asennettu valmiiksi, mutta sitä ei ole otettu käyttöön, koska se vaatii oman
+GitHub-tunnuksesi. Klevra-integraatio päivittää itsensä ilman HACSia. Jos haluat HACSin,
+valitse Home Assistantissa *Asetukset → Laitteet ja palvelut → Lisää integraatio → HACS*
+ja seuraa GitHub-kirjautumisen ohjetta.
+
+## Ongelmia
+
+- **homeassistant.local ei vastaa:** odota 20 minuuttia. Tarkista verkkopiuha ja
+  reitittimen laitelista. Jotkin reitittimet eivät välitä .local-nimiä.
+- **Laite ei käynnisty lainkaan:** kirjoita kortti uudelleen Imagerilla ja varmista,
+  että valitsit oikean laitteen (Pi 5 / Pi 4) ja oikean zipin.
