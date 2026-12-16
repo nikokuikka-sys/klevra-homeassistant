@@ -147,3 +147,29 @@ def test_teho_sovelluksesta():
         lahde = f.read()
     osa = lahde[lahde.index("async def _teho_aseta"):lahde.index("def _kirjoita_tehot")]
     assert "async_update_entry" not in osa and "call_later(TEHO_VIIVE_S" in osa
+
+
+def test_ha_omat_kohteet_1_57_0():
+    """HA:n omien automaatioiden kohteet ryhmittelyä varten: Klevran omat ja entiteetittömät pois."""
+    rivit = [
+        {"id": "111", "alias": "Aamuvalot", "action": [{"service": "light.turn_on", "target": {"entity_id": ["light.keittio", "light.eteinen"]}}]},
+        {"id": "klevra_pliikevalo1", "alias": "Klevran oma", "action": [{"entity_id": "light.x"}]},
+        {"id": "222", "alias": "Ei entiteettiä", "action": []},
+        {"id": "333", "alias": "Ovi", "trigger": [{"platform": "state", "entity_id": "binary_sensor.etuovi"}]},
+        "ei sanakirja",
+    ]
+    kartta = {"111": "automation.aamuvalot", "klevra_pliikevalo1": "automation.klevra_x", "333": "automation.ovi"}
+    ulos = hallinta.ha_omat_kohteet(rivit, kartta)
+    assert ulos == [
+        {"entity_id": "automation.aamuvalot", "kohteet": ["light.eteinen", "light.keittio"]},
+        {"entity_id": "automation.ovi", "kohteet": ["binary_sensor.etuovi"]},
+    ]
+    assert hallinta.ha_omat_kohteet(rivit, {}) == []
+    assert len(hallinta.ha_omat_kohteet([{"id": str(i)} for i in range(400)], {str(i): f"automation.a{i}" for i in range(400)}, katto=150)) == 150
+
+
+def test_automaatiot_vastaus_sisaltaa_ha_omat():
+    """`_automaatiot` tarvitsee Home Assistantin, joten tarkistetaan lähteestä, että vastaus kantaa `ha_omat`-kentän."""
+    import pathlib
+    src = (pathlib.Path(hallinta.__file__)).read_text(encoding="utf-8")
+    assert '"ha_omat": ha_omat' in src and "ha_omat_kohteet(rivit, id_kartta, self.AUTOMAATIO_ETULIITE)" in src
