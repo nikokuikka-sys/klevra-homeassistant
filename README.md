@@ -70,6 +70,13 @@ Rajat ovat tässä lisäosassa, eivät palvelimella: vain nimetyt toiminnot
 Klevra koske lisäykseen, joka aloitettiin Home Assistantin omassa näkymässä.
 Valmistajan tunnukset kulkevat suoraan Home Assistantiin — Klevra ei tallenna niitä.
 
+## Uutta (versio Home 1:ltä): palaamattomat Zigbee-laitteet radion vaihdon jälkeen
+
+- `zigbee_palaamattomat` listaa laitteet, jotka eivät ole saatavilla tai joita ei ole kuultu siirron valmistumisen
+  jälkeen. Mukana on laji (valo, verkkovirta, paristo), jotta sovellus osaa neuvoa oikein.
+- `zigbee_maarita_uudelleen` käyttää ZHA:n omaa uudelleenhaastattelua ja -määritystä (sama kuin HA:n «Reconfigure»)
+  ja kertoo, vastasiko laite. Laitetta ei poisteta eikä nollata.
+
 ## Uutta 1.61.1: vanhan radiolaitteen muut käyttäjät
 
 - **Ennen radion vaihtoa** Klevra kertoo, mitkä muut sovellukset käyttävät samaa vanhaa laitetta (esim. OpenThread

@@ -2989,6 +2989,30 @@ class Hallinta:
                     ulos.add((ip, o[2]))
         return ulos
 
+    # ═══ 🔁 PALAAMATTOMAT ZIGBEE-LAITTEET RADION VAIHDON JÄLKEEN (palaavat.py) [Niko 16.12.2026] ═══
+
+    async def _zigbee_palaamattomat(self, tiedot):
+        """Laitteet, jotka eivät ole saatavilla tai joita ei ole kuultu `alkaen` (unix-s) jälkeen."""
+        from . import palaavat
+
+        alkaen = tiedot.get("alkaen")
+        try:
+            alkaen = float(alkaen) if alkaen is not None else None
+        except (TypeError, ValueError):
+            raise Hylatty("tiedot_ei_kelpaa") from None
+        laitteet = palaavat.keraa(self.hass, self._zha())
+        rivit = palaavat.palaamattomat(laitteet, alkaen)
+        return {"palaamattomat": rivit[:60], "yhteensa": len([l for l in laitteet if not l.get("koordinaattori")])}
+
+    async def _zigbee_maarita_uudelleen(self, tiedot):
+        """ZHA:n uudelleenhaastattelu ja -määritys yhdelle laitteelle (HA:n «Reconfigure»)."""
+        from . import palaavat
+
+        ieee = palaavat.kelpo_ieee(tiedot.get("ieee"))
+        if not ieee:
+            raise Hylatty("ieee_ei_kelpaa")
+        return {"maaritys": await palaavat.maarita_uudelleen(self._zha(), ieee)}
+
     async def _zha_vaihto_tila(self, _tiedot):
         from . import radiovaihto
 
