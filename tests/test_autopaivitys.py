@@ -1,0 +1,203 @@
+"""🌙 1.71.0: automaattiset päivitykset (Niko 16.12.2026 klo 22.40). Simulaatio: yö kerrallaan 5 min kierroksin."""
+import asyncio
+import time
+import types
+
+from test_silta import _lataa, hallinta
+
+A = _lataa("autopaivitys")
+D = 86400
+SAUNA = "update.sauna_lampotila_firmware"
+CORE = "update.home_assistant_core_update"
+ADDON = "update.mosquitto_broker_update"
+
+
+def rivi(eid, ryhma, versio="1", uusin="2", saatavilla=True, kaynnissa=False, nimi=None, varmuuskopio=False):
+    return {"entiteetti": eid, "ryhma": ryhma, "versio": versio, "uusin": uusin, "saatavilla": saatavilla,
+            "kaynnissa": kaynnissa, "nimi": nimi or eid, "laite": nimi, "varmuuskopio": varmuuskopio}
+
+
+def test_oletukset_ja_asetusten_tarkistus():
+    a = A.asetukset()
+    assert a == {"ryhmat": {"klevra": True, "laite": True, "sovellus": False, "ha": False}, "alku": "03:00", "loppu": "05:00", "odota_paivaa": 7}
+    b = A.asetukset({"ryhmat": {"ha": True, "outo": True}, "alku": "2:30", "odota_paivaa": 0}, a)
+    assert b["ryhmat"]["ha"] is True and "outo" not in b["ryhmat"] and b["alku"] == "02:30" and b["odota_paivaa"] == 0
+    for huono in ({"odota_paivaa": 31}, {"odota_paivaa": True}, {"alku": "25:00"}, {"alku": "03:00", "loppu": "03:00"}):
+        try:
+            A.asetukset(huono, a)
+            assert False, huono
+        except A.AsetusVirhe:
+            pass
+
+
+def test_luokat_ja_ikkuna():
+    assert A.luokka(rivi(A.KLEVRA_ENTITEETTI, "hacs")) == "klevra" and A.luokka(rivi("update.muu_hacs", "hacs")) is None
+    assert A.luokka(rivi(CORE, "ha")) == "ha" and A.luokka(rivi(ADDON, "ha")) == "sovellus" and A.luokka(rivi(SAUNA, "laite")) == "laite"
+    assert A.ikkunassa(3 * 60, "03:00", "05:00") and not A.ikkunassa(5 * 60, "03:00", "05:00")
+    assert A.ikkunassa(23 * 60 + 30, "23:00", "01:00") and A.ikkunassa(30, "23:00", "01:00") and not A.ikkunassa(120, "23:00", "01:00")
+
+
+def test_odotus_ryhmat_ja_epaonnistunut():
+    a, nyt = A.asetukset(), 100 * D
+    rivit = [rivi(SAUNA, "laite"), rivi(CORE, "ha"), rivi(ADDON, "ha")]
+    tila = {"nahty": A.paivita_nahty({}, rivit, nyt - 6 * D), "epaonnistuneet": {}}
+    assert A.seuraava(rivit, a, tila, nyt) is None                          # 6 pv < 7 pv
+    tila["nahty"] = A.paivita_nahty({}, rivit, nyt - 7 * D)
+    r, lk = A.seuraava(rivit, a, tila, nyt)
+    assert r["entiteetti"] == SAUNA and lk == "laite"                     # HA ja sovellus pois oletuksena
+    tila["epaonnistuneet"] = {SAUNA: "2"}
+    assert A.seuraava(rivit, a, tila, nyt) is None                          # sama versio ei uudelleen
+    uusi = [rivi(SAUNA, "laite", uusin="3")]
+    tila["nahty"] = A.paivita_nahty(tila["nahty"], uusi, nyt)              # uusi versio: odotus alkaa alusta
+    assert A.seuraava(uusi, a, tila, nyt + 6 * D) is None and A.seuraava(uusi, a, tila, nyt + 7 * D)[0]["uusin"] == "3"
+    b = A.asetukset({"ryhmat": {"ha": True, "sovellus": True, "laite": False}}, a)
+    tila = {"nahty": A.paivita_nahty({}, rivit, nyt - 8 * D), "epaonnistuneet": {}}
+    assert A.seuraava(rivit, b, tila, nyt)[1] == "sovellus"                 # HA viimeisenä (uudelleenkäynnistys)
+
+
+def test_tulos():
+    k = {"entiteetti": SAUNA, "uusi": "2", "aika": 0}
+    assert A.tulos(k, rivi(SAUNA, "laite", versio="2", saatavilla=False), 60) == "ok"
+    assert A.tulos(k, rivi(SAUNA, "laite", kaynnissa=True), 60) is None
+    assert A.tulos(k, rivi(SAUNA, "laite", kaynnissa=True), A.AIKARAJA_S + 1) == "virhe"
+    assert A.tulos(k, rivi(SAUNA, "laite"), A.PALUU_S - 1) is None and A.tulos(k, rivi(SAUNA, "laite"), A.PALUU_S + 1) == "virhe"
+    assert A.tulos(k, None, 60) is None                                     # HA käynnistyy, rivi puuttuu hetken
+
+
+class Koti:
+    """HA:n malli: update.install asentaa (laite 10 min, HA-core käynnistää uudelleen), esteet tiloista."""
+
+    def __init__(self, rivit, kaatuvat=()):
+        self.rivit = {r["entiteetti"]: dict(r) for r in rivit}
+        self.kaatuvat, self.asennukset, self.tilat, self.data = set(kaatuvat), [], [], {}
+        self.kutsut = []
+
+    def asenna(self, eid, nyt):
+        r = self.rivit[eid]
+        r["kaynnissa"] = True
+        self.asennukset.append((eid, nyt))
+
+    def aika(self, nyt):
+        for eid, alku in self.asennukset:
+            r = self.rivit[eid]
+            if r["kaynnissa"] and nyt - alku >= 600:
+                r["kaynnissa"] = False
+                if eid not in self.kaatuvat:
+                    r["versio"], r["saatavilla"] = r["uusin"], False
+
+
+def aja_yo(auto, koti, alku, loppu="06:00", paiva=100):
+    """5 min kierrokset paivan klo alku..loppu (paikallista aikaa)."""
+    pohja = time.mktime(time.strptime("2026-12-%02d 00:00" % (paiva % 28 + 1), "%Y-%m-%d %H:%M"))
+    h, m = (int(x) for x in alku.split(":"))
+    nyt = pohja + h * 3600 + m * 60
+    lh, lm = (int(x) for x in loppu.split(":"))
+    loppu_s = pohja + lh * 3600 + lm * 60
+    while nyt <= loppu_s:
+        koti.aika(nyt)
+        A._nyt = lambda n=nyt: n
+        asyncio.run(auto.kierros())
+        nyt += 300
+
+
+def _auto(koti, asetukset=None, nahty_ennen=8 * D):
+    a = A.AutoPaivitys.__new__(A.AutoPaivitys)
+    a.asetukset = A.asetukset(asetukset)
+    a.tila = {"nahty": {}, "epaonnistuneet": {}, "kesken": None, "yo": [], "loki": []}
+    a.ilmoitukset, a.viimeisin_este, a._purut = [], [], []
+
+    async def tallenna():
+        pass
+    a.tallenna = tallenna
+    a._kaynnistyy = lambda k: a.ilmoitukset.append({"laji": "paivitys_kaynnistys", "nimi": k["nimi"]})
+
+    async def call(d, p, data, blocking=False):
+        koti.kutsut.append((d, p, data))
+        if (d, p) == ("update", "install"):
+            koti.asenna(data["entity_id"], A._nyt())
+    a.hass = types.SimpleNamespace(data=koti.data, services=types.SimpleNamespace(async_call=call),
+                                   states=types.SimpleNamespace(async_all=lambda d=None: koti.tilat),
+                                   loop=types.SimpleNamespace(call_later=lambda *x: None), async_create_task=lambda c: c.close())
+    return a
+
+
+def _kytke(monkeypatch, koti):
+    """Päivitysrivit kodin mallista (`from .paivitysvahti import lue_rivit` lukee klevra.paivitysvahti-moduulin)."""
+    pv = _lataa("paivitysvahti")
+    monkeypatch.setattr(pv, "lue_rivit", lambda hass: [dict(r) for r in koti.rivit.values()])
+    monkeypatch.setattr(A, "_nyt", A._nyt)
+    return pv
+
+
+def test_yo_kaksi_laitetta_yksi_kerrallaan_ja_yhteenveto(monkeypatch):
+    koti = Koti([rivi(SAUNA, "laite", "1.8.99-pillprod0", "2.0.3", nimi="Sauna lämpötila"),
+                 rivi("update.eteinen_valo_firmware", "laite", "1.0", "1.1", nimi="Eteisen valo"), rivi(CORE, "ha", "2026.12.1", "2026.12.2")])
+    _kytke(monkeypatch, koti)
+    auto = _auto(koti)
+    aja_yo(auto, koti, "02:30", "02:55", paiva=1)                            # ennen ikkunaa: näkee versiot, ei asenna
+    assert koti.asennukset == []
+    auto.tila["nahty"] = {e: {**n, "aika": n["aika"] - 8 * D} for e, n in auto.tila["nahty"].items()}
+    aja_yo(auto, koti, "03:00", "05:30", paiva=1)
+    assert [e for e, _ in koti.asennukset] == ["update.eteinen_valo_firmware", SAUNA]   # aakkosjärjestys, ei HA:ta
+    assert koti.asennukset[1][1] - koti.asennukset[0][1] >= 600                       # vasta kun edellinen valmis
+    i = [x for x in auto.ilmoitukset if x.get("aihe") == "paivitys_tehty"]
+    assert len(i) == 1 and i[0]["otsikko"] == "Päivitetty yöllä" and "Sauna lämpötila 1.8.99-pillprod0 → 2.0.3" in i[0]["teksti"]
+    assert all(l["tulos"] == "ok" for l in auto.tila["loki"]) and len(auto.tila["loki"]) == 2
+
+
+def test_esteet_estavat(monkeypatch):
+    koti = Koti([rivi(SAUNA, "laite")])
+    _kytke(monkeypatch, koti)
+    for tilat, syy in (([types.SimpleNamespace(entity_id="alarm_control_panel.koti", state="armed_away", attributes={})], "halytin_viritetty"),
+                       ([types.SimpleNamespace(entity_id="sensor.klevra_puhallin_kph_tila", state="sauna", attributes={})], "saunatila"),
+                       ([types.SimpleNamespace(entity_id="binary_sensor.vuoto", state="on", attributes={"device_class": "moisture"})], "vuoto_tai_palo"),
+                       ([types.SimpleNamespace(entity_id="climate.sauna", state="heat", attributes={})], "sauna")):
+        koti.tilat = tilat
+        auto = _auto(koti)
+        auto.tila["nahty"] = {SAUNA: {"versio": "2", "aika": 0}}
+        aja_yo(auto, koti, "03:00", "04:00")
+        assert koti.asennukset == [] and syy in auto.viimeisin_este
+    koti.tilat = []
+    koti.data["klevra_halytin"] = types.SimpleNamespace(h=types.SimpleNamespace(tila="poissa"))
+    assert A.esteet(types.SimpleNamespace(data=koti.data, states=types.SimpleNamespace(async_all=lambda d=None: []))) == ["halytin_viritetty"]
+
+
+def test_epaonnistunut_ilmoitetaan_eika_yriteta_uudelleen(monkeypatch):
+    koti = Koti([rivi(SAUNA, "laite", nimi="Sauna lämpötila")], kaatuvat=[SAUNA])
+    _kytke(monkeypatch, koti)
+    auto = _auto(koti)
+    auto.tila["nahty"] = {SAUNA: {"versio": "2", "aika": 0}}
+    aja_yo(auto, koti, "03:00", "05:00", paiva=1)
+    aja_yo(auto, koti, "03:00", "05:00", paiva=2)
+    assert len(koti.asennukset) == 1 and auto.tila["epaonnistuneet"] == {SAUNA: "2"}
+    v = [x for x in auto.ilmoitukset if x.get("aihe") == "paivitys_virhe"]
+    assert len(v) == 1 and "Sauna lämpötila" in v[0]["otsikko"] and "ei yritetä uudelleen" in v[0]["teksti"]
+
+
+def test_ha_varmuuskopio_ja_kaynnistysilmoitus(monkeypatch):
+    koti = Koti([rivi(CORE, "ha", "2026.12.1", "2026.12.2", varmuuskopio=True), rivi(ADDON, "ha", varmuuskopio=True)])
+    _kytke(monkeypatch, koti)
+    auto = _auto(koti, {"ryhmat": {"ha": True, "sovellus": True}})
+    auto.tila["nahty"] = {CORE: {"versio": "2026.12.2", "aika": 0}, ADDON: {"versio": "2", "aika": 0}}
+    aja_yo(auto, koti, "03:00", "05:00")
+    asennukset = [c for c in koti.kutsut if c[:2] == ("update", "install")]
+    assert [c[2]["entity_id"] for c in asennukset] == [ADDON, CORE] and all(c[2].get("backup") is True for c in asennukset)
+    assert [x["nimi"] for x in auto.ilmoitukset if x.get("laji") == "paivitys_kaynnistys"] == [CORE]
+
+
+def test_hallinta_toiminnot():
+    from test_silta import const
+
+    assert {"autopaivitys", "autopaivitys_aseta"} <= set(const.HALLINTA_TOIMINNOT) and const.HALLINTA_VERSIO >= 49
+    olio = types.SimpleNamespace(kuvaus=lambda: {"asetukset": A.asetukset()})
+
+    async def aseta(d):
+        return {"asetukset": A.asetukset(d)}
+    olio.aseta = aseta
+    h = hallinta.Hallinta(types.SimpleNamespace(data={"klevra_autopaivitys": olio}))
+    ok, t = asyncio.run(h.suorita("autopaivitys_aseta", {"odota_paivaa": 3}))
+    assert ok and t["autopaivitys"]["asetukset"]["odota_paivaa"] == 3
+    ok, t = asyncio.run(h.suorita("autopaivitys_aseta", {"odota_paivaa": 99}))
+    assert not ok and t["syy"] == "odotus_ei_kelpaa"
+    ok, t = asyncio.run(hallinta.Hallinta(types.SimpleNamespace(data={})).suorita("autopaivitys", {}))
+    assert not ok and t["syy"] == "autopaivitys_ei_kaytossa"
