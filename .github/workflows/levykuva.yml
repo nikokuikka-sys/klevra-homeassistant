@@ -212,6 +212,7 @@ jobs:
 
           Valmiina: Klevra Home -integraatio ${{ needs.valmistele.outputs.klevra }}. HACS on Home Assistantissa sisäänrakennettuna (Marketplace).
           Kuvassa ei ole tunnusta eikä salasanaa: Klevra-sovellus ottaa laitteen haltuun lähiverkossa.
+          Haltuunotto on kokeiltu QEMU:ssa (HAOS ova + HA Core). Se varmistetaan vielä oikealla Raspberryllä.
 
           Kirjoita zip muistikortille Raspberry Pi Imagerilla (Use custom) tai balenaEtcherillä.
           Älä pura zipiä äläkä kopioi tiedostoja kortille. Ohje: OHJE.md.
