@@ -18,6 +18,8 @@ MAKSIMI_RIVIT = 300
 PAALLA = {"on", "open", "playing", "heat", "cool", "heat_cool", "auto", "dry", "fan_only"}
 
 LIIKE_SANAT = ("motion", "occupancy", "presence", "liike", "lasna", "läsnä", "pir")
+KOTIPOISSA_TAPAHTUMA = "klevra_kotipoissa_toimi"   # kotipoissa.py TOIMI_TAPAHTUMA (#361)
+KOTIPOISSA_VALINTA = "select.klevra_kotona_poissa"
 AIKA_SANAT = ("time", "sun", "aurinko", "kello", "ajastus", "laiteajastus", "ulkovalot")
 
 
@@ -26,10 +28,14 @@ def _pieni(x):
 
 
 def luokittele(rivi: dict) -> dict:
-    """Lokikirjan rivi → {syy, selite}. Syy on yksi: ajastus, liike, automaatio, skripti, kayttaja, klevra, laite, kytkin."""
+    """Lokikirjan rivi → {syy, selite}. Syy on yksi: kotipoissa, ajastus, liike, automaatio, skripti, kayttaja, klevra,
+    laite, kytkin."""
     ce = _pieni(rivi.get("context_entity_id"))
     nimi = rivi.get("context_entity_id_name") or rivi.get("context_name") or rivi.get("context_entity_id") or ""
     lahde = _pieni(rivi.get("context_source")) + " " + _pieni(rivi.get("context_message"))
+    if _pieni(rivi.get("context_event_type")) == KOTIPOISSA_TAPAHTUMA or ce == KOTIPOISSA_VALINTA:
+        viesti = str(rivi.get("context_message") or "").strip()
+        return {"syy": "kotipoissa", "selite": "Kotona/Poissa: " + viesti if viesti else "Kotona/Poissa-tila"}
     if ce.startswith("automation."):
         if any(s in lahde for s in LIIKE_SANAT) or ("binary_sensor." in lahde and "door" not in lahde):
             return {"syy": "liike", "selite": f"Liiketunnistin automaatiolla «{nimi}»"}

@@ -281,6 +281,20 @@ def test_kuvan_asetukset_yksin_eivat_sammuta_koskaan():
         assert k.sammutukset(YLA) == [] and k.sammutukset(TYO) == []
 
 
+def test_361_kuvan_614_asetus_ei_sammuta():
+    """#361 (kuva 614-1): sytytettäviä 0, sammutus 3 min, 6–8 «Jätä päälle» Ylä lippa + Työtaso, läsnäolo POIS.
+    Rungoissa ei ole yhtään sammutusta, eikä liike koko vuorokauden aikana sammuta. Sammuttaja oli muu (Kotona/Poissa
+    tai toinen automaatio): historia näyttää sen nyt nimeltä (test_kotipoissa_konteksti.py)."""
+    asetus = dict(KUVA, valitut=[], odotus_min=3, lasnaolo=False)
+    rungot = liike_rungot(A, **asetus)
+    assert not any(t.get("arvo") is False for r in rungot for t in r.get("toiminnot", []) if isinstance(t, dict))
+    k = Koti(automaatiot(rungot))
+    for kello in ("05:50", "06:01", "06:30", "07:58", "08:05", "12:00", "22:00"):
+        k.liike(A, kello)
+    k.kulje("23:59")
+    assert k.sammutukset(YLA) == [] and k.sammutukset(TYO) == []
+
+
 def test_ennen_korjausta_toisen_tunnistimen_lasnaolo_sammutti_ikkunan_valot():
     """Löydös 1 (todennäköisin syy): saman huoneen toinen tunnistin B, läsnäolo 10 min → keittiön valot pois klo 6.40 (valo päällä 10 min)."""
     b = liike_rungot(B, lasnaolo=True, lasnaolo_min=10, huoneen_valot=KEITTION_VALOT)
