@@ -1,0 +1,225 @@
+"""Lämmityksen aikataulu kotona, säännöt ilman Home Assistantia (1.55.0, HALLINTA_VERSIO 33, Niko 16.12.2026).
+
+Klevra Home -palvelin hakee Aulasta (Varttivahti) suunnitelman ja lähettää sen tänne (`lammitys_aikataulu`). Lisäosa ajaa
+aikataulua paikallisesti, joten lämmitys jatkuu myös, kun palvelin tai verkko on poissa — mutta VAIN `voimassa_asti`-hetkeen asti.
+Sen jälkeen (tai kun aikataulu poistetaan) laite palautetaan tilaan, jossa se oli ennen ensimmäistä komentoa.
+Sopimus: klevra-home `docs/suunnitelmat/LAMMITYS-OHJAUS.md` (erä B).
+
+Periaatteet:
+  · 🔴 `voimassa_asti` enintään 6 h (palvelin leikkaa; tämä leikkaa uudelleen, ettei vanha tai virheellinen aikataulu jää ajoon).
+  · 🔴 Vain `climate.*` ja `water_heater.*`; entiteetin pitää olla olemassa. Tavoite laitteen min/max-rajojen sisällä.
+  · 🔴 Uusi aikataulu pienemmällä versiolla hylätään (`vanhentunut_versio`); sama tai suurempi korvaa.
+  · 🔴 Palautus talteen otettuun tilaan (hvac_mode, temperature, preset_mode) vanhenemisessa ja poistossa. Talteen otto vain kerran
+    (ensimmäisen komennon alla), jotta uusi aikataulu ei ylikirjoita alkuperäistä tilaa oman komentonsa tilalla.
+  · Lokiin vain entiteetti, tila ja tavoite. Tunnisteita ei koskaan.
+  · Tilat: lammitys | valmius | pois (piiri, `climate`) ja kayttovesi | pois (käyttövesi, `water_heater`; Aulan `vicare_kv`).
+    `kayttovesi` water_heaterille = aseta käyttöveden tavoite; `climate`-entiteetille se ohitetaan (virhe kayttovesi_ei_climatelle).
+Säännöt palauttavat toimet; HA-kerros (lammitysaikataulu_ha.py) tekee ne:
+  ("hvac", entity, mode) · ("lampo", entity, °C) · ("preset", entity, nimi) · ("wh_tila", entity, tila) · ("wh_lampo", entity, °C)
+"""
+from datetime import datetime, timezone
+import re
+
+DOMAINIT = ("climate", "water_heater")
+TILAT = ("lammitys", "valmius", "pois", "kayttovesi")
+MAX_JAKSOJA = 24
+MAX_KESTO_S = 6 * 3600
+KH = re.compile(r"^[A-Za-z0-9_-]{1,80}$")
+ENTITY = re.compile(r"^(climate|water_heater)\.[a-z0-9_]{1,80}$")
+
+
+class LammitysVirhe(Exception):
+    """Hylätty pyyntö. Viesti on syy-koodi (entiteetti_ei_kelpaa, vanhentunut_versio, …)."""
+
+
+def iso(ts):
+    return None if ts is None else datetime.fromtimestamp(float(ts), tz=timezone.utc).isoformat()
+
+
+def lue_aika(x):
+    """ISO-merkkijono → epoch-sekunnit. Aikavyöhykkeetön tulkitaan UTC:ksi."""
+    if not isinstance(x, str) or not x or len(x) > 40:
+        raise LammitysVirhe("aika_ei_kelpaa")
+    try:
+        d = datetime.fromisoformat(x.replace("Z", "+00:00"))
+    except ValueError:
+        raise LammitysVirhe("aika_ei_kelpaa") from None
+    if d.tzinfo is None:
+        d = d.replace(tzinfo=timezone.utc)
+    return d.timestamp()
+
+
+def _luku(x):
+    if isinstance(x, bool) or not isinstance(x, (int, float)) or x != x or abs(x) > 1000:
+        raise LammitysVirhe("tavoite_ei_kelpaa")
+    return float(x)
+
+
+class LammitysAikataulut:
+    """Aikataulut entiteeteittäin + talteen otetut tilat. `data` on aiemmin `talteen()`-metodilla tallennettu sanakirja."""
+
+    def __init__(self, data=None):
+        self.a = {}
+        for eid, r in ((data or {}).get("aikataulut") or {}).items():
+            try:
+                self.a[eid] = {
+                    "kh": str(r["kh"]), "versio": int(r["versio"]), "voimassa_asti": float(r["voimassa_asti"]),
+                    "jaksot": [{"alku": float(j["alku"]), "tila": j["tila"], "tavoite": j.get("tavoite")} for j in r["jaksot"]],
+                    "talteen": r.get("talteen"), "ajettu": r.get("ajettu"), "virhe": r.get("virhe"),
+                }
+            except (KeyError, TypeError, ValueError):
+                continue   # korruptoitunutta riviä ei ajeta
+
+    def talteen(self):
+        return {"aikataulut": self.a}
+
+    # ── Pyynnöt ────────────────────────────────────────────────────────
+
+    def aseta(self, entity_id, kh, versio, voimassa_asti, jaksot, laite, nyt):
+        """Tallenna aikataulu. `laite` = {domain, tila, temperature, min_temp, max_temp, hvac_modes, preset_modes} tai None (ei löydy).
+        Palauttaa {"voimassa_asti": epoch (leikattu)}."""
+        if not isinstance(entity_id, str) or not ENTITY.match(entity_id):
+            raise LammitysVirhe("entiteetti_ei_kelpaa")
+        if laite is None:
+            raise LammitysVirhe("entiteettia_ei_loydy")
+        if not isinstance(kh, str) or not KH.match(kh):
+            raise LammitysVirhe("kh_ei_kelpaa")
+        if isinstance(versio, bool) or not isinstance(versio, int) or versio < 0:
+            raise LammitysVirhe("versio_ei_kelpaa")
+        vanha = self.a.get(entity_id)
+        if vanha is not None and versio < vanha["versio"]:
+            raise LammitysVirhe("vanhentunut_versio")
+        asti = min(lue_aika(voimassa_asti), nyt + MAX_KESTO_S)   # 🔴 6 h katto
+        if asti <= nyt:
+            raise LammitysVirhe("voimassa_asti_mennyt")
+        if not isinstance(jaksot, list) or not jaksot or len(jaksot) > MAX_JAKSOJA:
+            raise LammitysVirhe("jaksot_ei_kelpaa")
+        rajat = (laite.get("min_temp"), laite.get("max_temp"))
+        puhdas, edellinen = [], None
+        for j in jaksot:
+            if not isinstance(j, dict) or j.get("tila") not in TILAT:
+                raise LammitysVirhe("tila_ei_kelpaa")
+            alku = lue_aika(j.get("alku"))
+            if edellinen is not None and alku <= edellinen:
+                raise LammitysVirhe("jaksot_ei_kelpaa")
+            edellinen = alku
+            tavoite = None
+            if j.get("tavoite") is not None:
+                tavoite = _luku(j["tavoite"])
+                if (rajat[0] is not None and tavoite < rajat[0]) or (rajat[1] is not None and tavoite > rajat[1]):
+                    raise LammitysVirhe("tavoite_rajan_ulkopuolella")
+            puhdas.append({"alku": alku, "tila": j["tila"], "tavoite": tavoite})
+        self.a[entity_id] = {
+            "kh": kh, "versio": versio, "voimassa_asti": asti, "jaksot": puhdas,
+            "talteen": vanha["talteen"] if vanha else None,   # alkuperäinen tila säilyy aikataulun vaihdossa
+            "ajettu": None, "virhe": None,
+        }
+        return {"voimassa_asti": asti}
+
+    def poista(self, entity_id=None):
+        """Poista aikataulu (ilman entiteettiä kaikki). Palauttaa palautustoimet talteen otetuille laitteille."""
+        if entity_id is not None and (not isinstance(entity_id, str) or not ENTITY.match(entity_id)):
+            raise LammitysVirhe("entiteetti_ei_kelpaa")
+        kohteet = [entity_id] if entity_id else list(self.a)
+        toimet = []
+        for eid in kohteet:
+            r = self.a.pop(eid, None)
+            if r is not None and r.get("talteen"):
+                toimet += self._palauta(eid, r["talteen"])
+        return toimet
+
+    # ── Ajo ────────────────────────────────────────────────────────────
+
+    @staticmethod
+    def _jakso(r, nyt):
+        nykyinen = None
+        for i, j in enumerate(r["jaksot"]):
+            if j["alku"] <= nyt:
+                nykyinen = i
+        return nykyinen
+
+    @staticmethod
+    def _palauta(eid, t):
+        toimet = []
+        dom = eid.split(".")[0]
+        if dom == "climate":
+            if t.get("hvac_mode") not in (None, "unknown", "unavailable"):
+                toimet.append(("hvac", eid, t["hvac_mode"]))
+            if t.get("temperature") is not None:
+                toimet.append(("lampo", eid, t["temperature"]))
+            if t.get("preset_mode") not in (None, "none"):
+                toimet.append(("preset", eid, t["preset_mode"]))
+        else:
+            if t.get("hvac_mode") not in (None, "unknown", "unavailable"):
+                toimet.append(("wh_tila", eid, t["hvac_mode"]))
+            if t.get("temperature") is not None:
+                toimet.append(("wh_lampo", eid, t["temperature"]))
+        return toimet
+
+    @staticmethod
+    def _komento(eid, j, laite):
+        """Jakson toimet laitteelle. Virhe → ([], syy)."""
+        dom = eid.split(".")[0]
+        tila, tavoite = j["tila"], j["tavoite"]
+        min_t = laite.get("min_temp")
+        if dom == "climate":
+            if tila == "kayttovesi":   # käyttövesi kuuluu water_heater-entiteetille; climatelle ei komentoa
+                return [], "kayttovesi_ei_climatelle"
+            modes = laite.get("hvac_modes") or []
+            if tila == "lammitys":
+                toimet = [("hvac", eid, "heat")] if "heat" in modes else ([("hvac", eid, "auto")] if "auto" in modes else [])
+                if tavoite is not None:
+                    toimet.append(("lampo", eid, tavoite))
+                return (toimet, None) if toimet else ([], "lammitystilaa_ei_tueta")
+            if tila == "valmius":
+                if "eco" in (laite.get("preset_modes") or []):
+                    return [("preset", eid, "eco")], None
+                return ([("lampo", eid, tavoite if tavoite is not None else min_t)], None) if (tavoite is not None or min_t is not None) \
+                    else ([], "valmiutta_ei_tueta")
+            return ([("hvac", eid, "off")], None) if "off" in modes else ([], "pois_ei_tueta")
+        ops = laite.get("hvac_modes") or []   # water_heater: operation_list
+        if tila in ("lammitys", "kayttovesi"):   # kayttovesi: tavoite = käyttöveden lämpö (Aulan vicare_kv-rivi)
+            return ([("wh_lampo", eid, tavoite)], None) if tavoite is not None else ([], "tavoite_puuttuu")
+        if tila == "valmius":
+            return ([("wh_lampo", eid, min_t)], None) if min_t is not None else ([], "valmiutta_ei_tueta")
+        # pois: off, jos varaaja tukee sitä; muuten pienin sallittu tavoite
+        if "off" in ops:
+            return [("wh_tila", eid, "off")], None
+        return ([("wh_lampo", eid, min_t)], None) if min_t is not None else ([], "pois_ei_tueta")
+
+    def tick(self, nyt, laite_fn):
+        """Aja aikataulut. `laite_fn(entity_id)` → laitekuvaus tai None. Palauttaa toimet (ja päivittää talteen/ajettu/virhe)."""
+        toimet = []
+        for eid in list(self.a):
+            r = self.a[eid]
+            if nyt >= r["voimassa_asti"]:        # 🔴 vanheni → palautus talteen otettuun tilaan, aikataulu pois
+                toimet += self._palauta(eid, r["talteen"]) if r.get("talteen") else []
+                del self.a[eid]
+                continue
+            i = self._jakso(r, nyt)
+            if i is None or r.get("ajettu") == i:
+                continue
+            laite = laite_fn(eid)
+            if laite is None:
+                r["virhe"] = "entiteettia_ei_loydy"
+                continue
+            if r.get("talteen") is None:          # alkuperäinen tila talteen ennen ensimmäistä komentoa
+                r["talteen"] = {"hvac_mode": laite.get("tila"), "temperature": laite.get("temperature"), "preset_mode": laite.get("preset_mode")}
+            uudet, syy = self._komento(eid, r["jaksot"][i], laite)
+            r["ajettu"] = i
+            r["virhe"] = syy
+            toimet += uudet
+        return toimet
+
+    def kuvaus(self, nyt):
+        """`lammitys_aikataulu_tila`: aikataulut ja kullakin menossa oleva jakso. Ei tunnisteita."""
+        ulos = []
+        for eid, r in self.a.items():
+            i = self._jakso(r, nyt)
+            j = r["jaksot"][i] if i is not None else None
+            ulos.append({
+                "entity_id": eid, "kh": r["kh"], "versio": r["versio"], "voimassa_asti": iso(r["voimassa_asti"]),
+                "nyt": None if j is None else {"alku": iso(j["alku"]), "tila": j["tila"], "tavoite": j["tavoite"]},
+                **({"viimeisin_virhe": r["virhe"]} if r.get("virhe") else {}),
+            })
+        return {"aikataulut": ulos}

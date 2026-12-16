@@ -1392,6 +1392,34 @@ class Hallinta:
     async def _lasnaolo(self, tiedot):
         return await self._kotipoissa_tee(lambda k: k.lasnaolo(tiedot.get("laite_id"), tiedot.get("nimi"), tiedot.get("tila")))
 
+    # ── 🔥 Lämmityksen aikataulu kotona (1.55.0, Niko 16.12.2026, klevra-home LAMMITYS-OHJAUS.md erä B) ──
+    #
+    # 🔴 Palvelin lähettää aikataulun vain, kun Home ohjaa (ohjaaja=home, ei hätäseisiä, käyttäjän kytkin päällä).
+    # Lisäosa ajaa sitä enintään 6 h (`voimassa_asti`) ja palauttaa laitteen talteen otettuun tilaan.
+
+    def _lammitys_olio(self):
+        o = self.hass.data.get("klevra_lammitys")
+        if o is None:
+            raise Hylatty("lammitys_ei_kaytossa")
+        return o
+
+    async def _lammitys_tee(self, teko):
+        from .lammitysaikataulu import LammitysVirhe
+
+        try:
+            return await teko(self._lammitys_olio())
+        except LammitysVirhe as e:
+            raise Hylatty(str(e)) from None
+
+    async def _lammitys_aikataulu(self, tiedot):
+        return await self._lammitys_tee(lambda o: o.aseta(tiedot))
+
+    async def _lammitys_aikataulu_poista(self, tiedot):
+        return await self._lammitys_tee(lambda o: o.poista((tiedot or {}).get("entity_id")))
+
+    async def _lammitys_aikataulu_tila(self, _tiedot):
+        return self._lammitys_olio().kuvaus()
+
     # ── Radiot ja signaali ───────────────────────────────────────────────────
     #
     # 📡 [Niko 19.11.2026 klo 06.06: «Mistä tiedän että tuo radio antenni toimii
