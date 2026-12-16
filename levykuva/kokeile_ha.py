@@ -176,15 +176,20 @@ tila, data = pyynto("GET", "/api/config", token=TOKEN, yrityksia=12)
 print(f"HA Core {data.get('version') if isinstance(data, dict) else data}")
 
 tarkista_flow("klevra")
-# Marketplace (entinen HACS) on sisäänrakennettu. HA voi luoda sen merkinnän itse,
-# jolloin flow keskeytyy syyllä single_instance_allowed. Se on hyväksytty tulos.
-tila, merkinnat = pyynto("GET", "/api/config/config_entries/entry", token=TOKEN, yrityksia=6)
-mp = [m.get("state") for m in merkinnat if isinstance(m, dict) and m.get("domain") == "marketplace"] \
-    if isinstance(merkinnat, list) else []
-if mp:
-    print(f"marketplace: merkintä valmiina, tila {mp}")
-else:
-    tarkista_flow("marketplace", sallitut=("form", "progress", "external", "menu"))
+# Marketplace (entinen HACS) on sisäänrakennettu. Sillä ei ole käyttäjän flowta:
+# HA luo merkinnän itse järjestelmä-flowlla (SOURCE_SYSTEM) käynnistyksen jälkeen,
+# joten merkintää odotetaan enintään 3 min.
+mp = []
+for _ in range(18):
+    tila, merkinnat = pyynto("GET", "/api/config/config_entries/entry", token=TOKEN, yrityksia=6)
+    if isinstance(merkinnat, list):
+        mp = [m.get("state") for m in merkinnat if isinstance(m, dict) and m.get("domain") == "marketplace"]
+    if mp:
+        break
+    time.sleep(10)
+if not mp:
+    sys.exit("VIRHE: marketplace-merkintää ei syntynyt 3 minuutissa")
+print(f"marketplace: merkintä valmiina, tila {mp}")
 
 tila, loki = pyynto("GET", "/api/error_log", token=TOKEN, aika=30, yrityksia=6)
 if isinstance(loki, str):
