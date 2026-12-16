@@ -65,6 +65,31 @@ def liitetty_tunnus(nimi):
 MEDIA_PAALLA = frozenset({"idle"})
 
 
+# 🧺 Kodinkone (pesukone, kuivausrumpu, astianpesukone) tila-anturin mukaan [korjausehdotus #475, Niko 16.12.2026: «arvioida
+# kodinkoneiden kulutuksen keskiarvokulutuksella niiden käynnin pohjalta, jos ne eivät ilmoita energiaa»]. ConnectLifen
+# «Daily energy» pysyy 0 kWh:ssa käynnin aikana, joten arvio lasketaan keskiteho × käyntiaika. Vain nämä tilat ovat käynnissä
+# (kirjainkoko ei merkitse); valmis, tauko, odotus, ajastettu, pois ja tuntematon ovat 0 W: kulutusta ei keksitä.
+KONE_KAYNNISSA = frozenset({"running", "run", "washing", "wash", "drying", "dry", "rinse", "rinsing", "spin", "spinning",
+                            "in_progress", "inprogress", "käynnissä"})
+
+
+def kone_kaynnissa(tila):
+    """Onko kodinkoneen tila-anturin arvo käynnissä-tila (esim. ConnectLife «Running»)."""
+    return str(tila or "").strip().lower() in KONE_KAYNNISSA
+
+
+def onko_konetila(tila, attribuutit=None):
+    """Kelpaako sensor-entiteetti kodinkoneen tilalähteeksi: tekstimuotoinen tila ilman yksikköä (ei mittaria)."""
+    a = attribuutit or {}
+    if a.get("unit_of_measurement") or a.get("device_class") in ("power", "energy", "temperature", "duration", "timestamp"):
+        return False
+    try:
+        float(tila)
+        return False
+    except (TypeError, ValueError):
+        return True
+
+
 def arvioi_teho(tila, nimellis_w, kirkkaus=None, domain=None):
     """Hetkellinen teho: pois/ei tavoitettavissa = 0, päällä = nimellisteho, himmennetty valo kirkkauden suhteessa.
 
@@ -72,7 +97,10 @@ def arvioi_teho(tila, nimellis_w, kirkkaus=None, domain=None):
     josta ei tiedetä, onko se päällä.
     """
     w = kelpo_teho(nimellis_w)
-    paalla = str(tila) in PAALLA_TILAT or (domain == "media_player" and str(tila) in MEDIA_PAALLA)
+    if domain == "sensor":
+        paalla = kone_kaynnissa(tila)   # 🧺 kodinkoneen tila-anturi: vain käynnissä-tilat
+    else:
+        paalla = str(tila) in PAALLA_TILAT or (domain == "media_player" and str(tila) in MEDIA_PAALLA)
     if w is None or not paalla:
         return 0.0
     if kirkkaus is not None:

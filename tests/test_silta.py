@@ -140,7 +140,8 @@ def test_teho_sovelluksesta():
     assert all(hasattr(hallinta.Hallinta, "_" + t) for t in const.HALLINTA_TOIMINNOT)
     with open("custom_components/klevra/config_flow.py", encoding="utf-8") as f:
         valitsin = re.search(r'domain=\[([^\]]+)\]', f.read()).group(1)
-    assert tuple(re.findall(r'"(\w+)"', valitsin)) == hallinta.TEHO_DOMAINIT
+    # 🧺 #475: kodinkoneen tila-anturi (sensor) vain sovelluksesta: HA:n valitsin tarjoaisi kaikki anturit, myös mittarit.
+    assert tuple(re.findall(r'"(\w+)"', valitsin)) == tuple(d for d in hallinta.TEHO_DOMAINIT if d != "sensor")
     # 🔴 Viive: asetusten muutos lataa sillan uudelleen, joten tulos ehtii palvelimelle ensin.
     assert hallinta.TEHO_VIIVE_S >= 5
     with open("custom_components/klevra/hallinta.py", encoding="utf-8") as f:

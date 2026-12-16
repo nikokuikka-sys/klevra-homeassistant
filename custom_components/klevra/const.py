@@ -174,6 +174,7 @@ RYHMA_MAX = 10
 #    🔴 Numero Home 1:ltä ennen yhdistämistä (51 = sovelluskauppa).
 HALLINTA_VERSIO = 52
 LISAOSA_VERSIO = "1.74.0"
+# ── seuraava (HALLINTA_VERSIO 54, Home 1 nostaa julkaisussa): teho_aseta hyväksyy kodinkoneen tila-anturin (sensor.*, #475) ──
 HALLINTA_TOIMINNOT = (
     "tila",            # HA-versio, integraatiot, Zigbee/Matter valmiina?
     "loydetyt",        # HA:n itse löytämät laitteet (zeroconf, dhcp, ssdp…)
