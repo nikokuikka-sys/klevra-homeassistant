@@ -172,6 +172,13 @@ async def async_setup_entry(hass, entry):
         hass.async_create_task(_paivitykset_alussa())
     else:
         entry.async_on_unload(hass.bus.async_listen_once("homeassistant_started", _paivitykset_alussa))
+    # 🌙 1.71.0: automaattiset päivitykset yöllä (autopaivitys.py).
+    from .autopaivitys import AUTO_AVAIN, AutoPaivitys
+
+    autopaivitys = AutoPaivitys(hass)
+    await autopaivitys.lataa()
+    hass.data[AUTO_AVAIN] = autopaivitys
+    autopaivitys.kaynnista()
     # 🏠 1.25.0: Kotona/Poissa ja läsnäolo (kotipoissa.py). Ennen alustoja: valinta ja seuraajat tarvitsevat sen.
     from .kotipoissa import KOTIPOISSA_AVAIN, KotiPoissaHallinta
 
@@ -280,6 +287,10 @@ async def async_unload_entry(hass, entry):
     paivitysvahti = hass.data.pop("klevra_paivitysvahti", None)
     if paivitysvahti is not None:
         paivitysvahti.lopeta()
+    autopaivitys = hass.data.pop("klevra_autopaivitys", None)
+    if autopaivitys is not None:
+        await autopaivitys.tallenna()
+        autopaivitys.lopeta()
     paloturva = hass.data.pop("klevra_paloturva", None)
     if paloturva is not None:
         await paloturva.tallenna()
@@ -629,7 +640,7 @@ class Klevrasilta:
         if not hasattr(self, "_matkalla"):
             self._matkalla = set()
         ulos = []
-        for avain in ("klevra_paloturva", "klevra_halytin", "klevra_paivitysvahti"):
+        for avain in ("klevra_paloturva", "klevra_halytin", "klevra_paivitysvahti", "klevra_autopaivitys"):
             lahde = self.hass.data.get(avain)
             for i in list(getattr(lahde, "ilmoitukset", None) or []):
                 if id(i) not in self._matkalla and len(ulos) < 5:
@@ -641,7 +652,7 @@ class Klevrasilta:
         self._matkalla = getattr(self, "_matkalla", set()) - {id(i) for i in lahteneet}
         if not ok or not lahteneet:
             return
-        for avain in ("klevra_paloturva", "klevra_halytin", "klevra_paivitysvahti"):
+        for avain in ("klevra_paloturva", "klevra_halytin", "klevra_paivitysvahti", "klevra_autopaivitys"):
             lahde = self.hass.data.get(avain)
             if lahde is not None:
                 lahde.ilmoitukset = [i for i in lahde.ilmoitukset if not any(i is l for l in lahteneet)]

@@ -3386,6 +3386,24 @@ class Hallinta:
         return {"aloitettu": eid, "varmuuskopio": "backup" in data,
                 "hacs": hacs, "vaatii_uudelleenkaynnistyksen": hacs is True}
 
+    # 🌙 1.71.0 (HALLINTA 49): automaattiset päivitykset (autopaivitys.py). Ajastus on kodissa; nämä vain lukevat ja asettavat.
+    def _autopaivitys_olio(self):
+        a = self.hass.data.get("klevra_autopaivitys")
+        if a is None:
+            raise Hylatty("autopaivitys_ei_kaytossa")
+        return a
+
+    async def _autopaivitys(self, _tiedot):
+        return {"autopaivitys": self._autopaivitys_olio().kuvaus()}
+
+    async def _autopaivitys_aseta(self, tiedot):
+        from .autopaivitys import AsetusVirhe
+
+        try:
+            return {"autopaivitys": await self._autopaivitys_olio().aseta(tiedot)}
+        except AsetusVirhe as e:
+            raise Hylatty(str(e)) from None
+
     async def _paivita_ohita(self, tiedot):
         """⬆️ 1.71.0: «Ohita tämä versio» → update.skip. Vain update-entiteetti, jolla on päivitys saatavilla."""
         eid = str(tiedot.get("entiteetti") or "")
