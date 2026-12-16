@@ -70,6 +70,8 @@ jobs:
           V=$(python3 -c "import json;print(json.load(open('tyo/hacs/manifest.json'))['version'])")
           [ "$V" = "$HACS_VERSIO" ] || { echo "HACS-versio $V ≠ $HACS_VERSIO"; exit 1; }
           rm tyo/hacs.zip
+          # MIT edellyttää lisenssitekstiä jakelun mukana.
+          levykuva/lataa.sh "https://raw.githubusercontent.com/hacs/integration/$HACS_VERSIO/LICENSE" tyo/hacs/LICENSE "$HACS_LICENSE_SHA256"
       - uses: actions/upload-artifact@v4
         with:
           name: integraatiot
