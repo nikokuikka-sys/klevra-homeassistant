@@ -52,6 +52,8 @@ def palaamattomat(laitteet, alkaen=None):
             "ieee": l["ieee"], "id": l.get("id"), "nimi": str(l.get("nimi") or l["ieee"])[:80], "huone": l.get("huone"),
             "laji": laji(l.get("verkkovirta"), l.get("valo")),
             "saatavilla": l.get("saatavilla"), "viimeksi": viimeksi,
+            # Laiteapurin laitekohtainen nollausohje («Liitä uudelleen»).
+            "valmistaja": l.get("valmistaja"), "malli": l.get("malli"),
         })
     ulos.sort(key=lambda r: (r["viimeksi"] is not None, r["viimeksi"] or 0))
     return ulos
@@ -104,6 +106,8 @@ def keraa(hass, gw):
             "verkkovirta": _verkkovirta(z),
             "valo": laite is not None and laite.id in valot,
             "koordinaattori": bool(getattr(z, "is_coordinator", False)),
+            "valmistaja": str(getattr(z, "manufacturer", None) or "")[:60] or None,
+            "malli": str(getattr(z, "model", None) or "")[:60] or None,
         })
     return laitteet
 

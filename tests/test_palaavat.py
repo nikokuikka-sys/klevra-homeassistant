@@ -24,7 +24,8 @@ def _l(ieee, **k):
 
 def test_nikon_tapaus_kaksi_valoa_ja_paristokytkin():
     laitteet = [
-        _l("a", nimi="Kattovalo 1", saatavilla=False, viimeksi_s=VALMIS - 300, valo=True),
+        _l("a", nimi="Kattovalo 1", saatavilla=False, viimeksi_s=VALMIS - 300, valo=True, valmistaja="IKEA of Sweden",
+           malli="TRADFRI bulb E27"),
         _l("b", nimi="Kattovalo 2", saatavilla=False, viimeksi_s=VALMIS - 200, valo=True),
         _l("c", nimi="Kytkin", saatavilla=True, viimeksi_s=VALMIS - 100, verkkovirta=False),
         _l("d", nimi="Pistorasia"),
@@ -33,6 +34,7 @@ def test_nikon_tapaus_kaksi_valoa_ja_paristokytkin():
     r = P.palaamattomat(laitteet, VALMIS)
     assert [x["nimi"] for x in r] == ["Kattovalo 1", "Kattovalo 2", "Kytkin"]
     assert [x["laji"] for x in r] == ["valo", "valo", "paristo"]
+    assert (r[0]["valmistaja"], r[0]["malli"]) == ("IKEA of Sweden", "TRADFRI bulb E27") and r[1]["malli"] is None
 
 
 def test_ilman_alkua_vain_ei_saatavilla_ja_ei_koskaan_kuultu_ensin():
