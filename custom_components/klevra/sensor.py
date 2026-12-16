@@ -16,7 +16,7 @@ from homeassistant.core import callback
 from homeassistant.helpers import device_registry, entity_registry
 from homeassistant.helpers.event import async_track_state_change_event, async_track_time_interval
 
-from .laskenta import arvioi_teho, kelpo_teho, kertyma_kwh
+from .laskenta import arvioi_teho, kelpo_liitetyt, kelpo_teho, kertyma_kwh, liitetty_tunnus
 
 PAIVITYS = timedelta(seconds=60)
 
@@ -54,6 +54,13 @@ async def async_setup_entry(hass, entry, async_add_entities):
     for eid, w in tehot.items():
         uudet.append(ArvioituTeho(hass, entry, eid, w))
         uudet.append(ArvioituEnergia(hass, entry, eid, w))
+    # 🔌 1.63.0: liitetyt kuormat (esim. Elisa Viihde → «Televisio» 155 W): oma arvioanturipari kullekin, sama päälläolo.
+    for eid, lista in (entry.options.get("liitetyt") or {}).items():
+        if not isinstance(eid, str) or "." not in eid:
+            continue
+        for k in kelpo_liitetyt(lista) or []:
+            uudet.append(ArvioituTeho(hass, entry, eid, k["teho_w"], liitetty=k["nimi"]))
+            uudet.append(ArvioituEnergia(hass, entry, eid, k["teho_w"], liitetty=k["nimi"]))
     async_add_entities(uudet)
 
 
@@ -61,23 +68,33 @@ class _Pohja:
     _attr_has_entity_name = False
     _attr_should_poll = False
 
-    def __init__(self, hass, entry, eid, nimellis_w):
+    def __init__(self, hass, entry, eid, nimellis_w, liitetty=None):
         self.hass = hass
         self._lahde = eid
         self._w = nimellis_w
         tila = hass.states.get(eid)
-        self._nimi = (tila.attributes.get("friendly_name") if tila else None) or _rekisterinimi(hass, eid) or eid
+        lahdenimi = (tila.attributes.get("friendly_name") if tila else None) or _rekisterinimi(hass, eid) or eid
+        # Liitetty kuorma näkyy omalla nimellään («Televisio arvioitu teho»), lähdelaite attribuutissa.
+        self._nimi = liitetty or lahdenimi
+        self._tunnus = eid + ("_liitetty_" + liitetty_tunnus(liitetty) if liitetty else "")
         tieto = _laitetieto(hass, eid)
         if tieto:
             self._attr_device_info = tieto
-        self._attr_extra_state_attributes = {"lahde": eid, "nimellisteho_w": nimellis_w, "arvio": True}
+        self._attr_extra_state_attributes = {"lahde": eid, "nimellisteho_w": nimellis_w, "arvio": True,
+                                             **({"liitetty": liitetty, "lahdelaite": lahdenimi} if liitetty else {})}
 
     def _nyt_w(self):
         tila = self.hass.states.get(self._lahde)
         if tila is None:
             return 0.0
-        kirkkaus = tila.attributes.get("brightness") if self._lahde.startswith("light.") else None
+        # Liitetty kuorma ei himmene valon mukana: vain päällä / pois.
+        kirkkaus = tila.attributes.get("brightness") if self._lahde.startswith("light.") and not self._liitetty else None
         return arvioi_teho(tila.state, self._w, kirkkaus)
+
+    @property
+    def _liitetty(self):
+        return self._tunnus != self._lahde
+
 
 
 class ArvioituTeho(_Pohja, SensorEntity):
@@ -85,9 +102,9 @@ class ArvioituTeho(_Pohja, SensorEntity):
     _attr_state_class = SensorStateClass.MEASUREMENT
     _attr_native_unit_of_measurement = UnitOfPower.WATT
 
-    def __init__(self, hass, entry, eid, nimellis_w):
-        super().__init__(hass, entry, eid, nimellis_w)
-        self._attr_unique_id = f"klevra_arvioitu_teho_{eid}"
+    def __init__(self, hass, entry, eid, nimellis_w, liitetty=None):
+        super().__init__(hass, entry, eid, nimellis_w, liitetty)
+        self._attr_unique_id = f"klevra_arvioitu_teho_{self._tunnus}"
         self._attr_name = f"{self._nimi} arvioitu teho"
 
     @property
@@ -108,9 +125,9 @@ class ArvioituEnergia(_Pohja, RestoreSensor):
     _attr_native_unit_of_measurement = UnitOfEnergy.KILO_WATT_HOUR
     _attr_suggested_display_precision = 3
 
-    def __init__(self, hass, entry, eid, nimellis_w):
-        super().__init__(hass, entry, eid, nimellis_w)
-        self._attr_unique_id = f"klevra_arvioitu_energia_{eid}"
+    def __init__(self, hass, entry, eid, nimellis_w, liitetty=None):
+        super().__init__(hass, entry, eid, nimellis_w, liitetty)
+        self._attr_unique_id = f"klevra_arvioitu_energia_{self._tunnus}"
         self._attr_name = f"{self._nimi} arvioitu energia"
         self._kwh = 0.0
         self._viimeksi = time.monotonic()

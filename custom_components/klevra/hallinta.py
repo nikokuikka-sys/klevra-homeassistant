@@ -406,6 +406,7 @@ class Hallinta:
         # ⚡ 1.22.0: config entry (asetetaan __init__.py:ssä; YAML-asennuksessa None) ja odottavat tehot.
         self.entry = None
         self._tehomuutokset = {}
+        self._liitetytmuutokset = {}
         self._tehoajastin = None
 
     # ── Pääportti ────────────────────────────────────────────────────────────
@@ -1183,10 +1184,14 @@ class Hallinta:
         e = self._entry_olio()
         tehot = dict(e.options.get("tehot") or {})
         tehot.update(self._tehomuutokset)
-        return {"tehot": {k: v for k, v in sorted(tehot.items()) if v is not None}}
+        # 🔌 1.63.0: liitetyt kuormat (laitteen päälläoloa seuraavat nimetyt lisäkuormat).
+        liitetyt = dict(e.options.get("liitetyt") or {})
+        liitetyt.update(self._liitetytmuutokset)
+        return {"tehot": {k: v for k, v in sorted(tehot.items()) if v is not None},
+                "liitetyt": {k: v for k, v in sorted(liitetyt.items()) if v}}
 
     async def _teho_aseta(self, tiedot):
-        from .laskenta import kelpo_teho
+        from .laskenta import kelpo_liitetyt, kelpo_teho
 
         e = self._entry_olio()
         eid = str(tiedot.get("entity_id") or "").strip()
@@ -1201,16 +1206,24 @@ class Hallinta:
         if w is None and raaka not in (None, 0, 0.0, "", "0"):
             # 🔴 Kelvoton luku (negatiivinen, yli 20 kW, teksti) ei poista arviota hiljaa: se on virhe.
             raise Hylatty("teho_ei_kelpaa")
+        liitetyt = None
+        if "liitetyt" in tiedot:
+            liitetyt = kelpo_liitetyt(tiedot.get("liitetyt") or [])
+            if liitetyt is None:
+                raise Hylatty("teho_liitetyt_ei_kelpaa")
+            self._liitetytmuutokset[eid] = liitetyt
         self._tehomuutokset[eid] = w
         if self._tehoajastin is None:
             self._tehoajastin = self.hass.loop.call_later(TEHO_VIIVE_S, self._kirjoita_tehot)
-        return {"entity_id": eid, "teho_w": w, "voimassa_s": TEHO_VIIVE_S}
+        return {"entity_id": eid, "teho_w": w, "voimassa_s": TEHO_VIIVE_S,
+                **({"liitetyt": liitetyt} if liitetyt is not None else {})}
 
     def _kirjoita_tehot(self):
         self._tehoajastin = None
         muutokset, self._tehomuutokset = self._tehomuutokset, {}
+        liitetyt_muutokset, self._liitetytmuutokset = self._liitetytmuutokset, {}
         e = self.entry
-        if e is None or not muutokset:
+        if e is None or not (muutokset or liitetyt_muutokset):
             return
         tehot = dict(e.options.get("tehot") or {})
         for eid, w in muutokset.items():
@@ -1218,8 +1231,15 @@ class Hallinta:
                 tehot.pop(eid, None)
             else:
                 tehot[eid] = w
+        liitetyt = dict(e.options.get("liitetyt") or {})
+        for eid, lista in liitetyt_muutokset.items():
+            if lista:
+                liitetyt[eid] = lista
+            else:
+                liitetyt.pop(eid, None)
         uusi = dict(e.options)
         uusi["tehot"] = tehot
+        uusi["liitetyt"] = liitetyt
         self.hass.config_entries.async_update_entry(e, options=uusi)
 
     # ── 🌀 Oppiva kylpyhuoneen puhallin (1.23.0, Niko 14.12.2026) ─────────────
