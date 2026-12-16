@@ -46,8 +46,40 @@ def tarkista_slug(slug) -> str:
     return s
 
 
-def ryhma(slug: str, repositorio: str) -> str:
+#: ⭐ Niko 17.12.2026 (hyväksytty kysymyksestä): Music Assistant on Klevran suosittelema yhteisön sovellus. Lähde on
+#: const.SUOSITELLUT_SOVELLUKSET (Home 6, HALLINTA 51); tämä oletus vain, jos vakio puuttuu (testit, vanha haara).
+_SUOSITELLUT_YHTEISO_OLETUS = {
+    "music_assistant": {"lisaosa": "music_assistant", "varasto": "https://github.com/music-assistant/home-assistant-addon"},
+}
+
+
+def suositellut_yhteiso() -> dict:
+    try:
+        from . import const
+
+        return getattr(const, "SUOSITELLUT_SOVELLUKSET", None) or _SUOSITELLUT_YHTEISO_OLETUS
+    except Exception:  # noqa: BLE001
+        return _SUOSITELLUT_YHTEISO_OLETUS
+
+
+def _url(u) -> str:
+    return str(u or "").strip().rstrip("/").lower().removesuffix(".git")
+
+
+def suositeltu(slug: str, repo_url: str | None = None) -> bool:
+    """Klevran suosittelema: tarkistettu core-luettelo TAI yhteisön sovellus, jonka slug JA repositorio täsmäävät.
+    🔴 Pelkkä nimi ei riitä: kuka tahansa voi julkaista `<hash>_music_assistant`-nimisen sovelluksen omassa repossaan."""
     if slug in SUOSITELLUT:
+        return True
+    for v in suositellut_yhteiso().values():
+        nimi = str(v.get("lisaosa") or "")
+        if nimi and (slug == nimi or slug.endswith("_" + nimi)) and _url(repo_url) and _url(repo_url) == _url(v.get("varasto")):
+            return True
+    return False
+
+
+def ryhma(slug: str, repositorio: str, repo_url: str | None = None) -> str:
+    if suositeltu(slug, repo_url):
         return "suositellut"
     if repositorio == VIRALLINEN_REPO:
         return "viralliset"
@@ -65,7 +97,7 @@ def _str(x):
     return None if v is None else str(v)
 
 
-def rivi(addon, repo_nimet: dict, tilat: dict) -> dict:
+def rivi(addon, repo_nimet: dict, tilat: dict, repo_urlit: dict | None = None) -> dict:
     """Kaupan sovellus (StoreAddon) → Klevran rivi. `tilat`: asennettujen slug → tila (InstalledAddon.state)."""
     slug, repo = str(_a(addon, "slug") or ""), str(_a(addon, "repository") or "")
     asennettu = bool(_a(addon, "installed"))
@@ -80,7 +112,7 @@ def rivi(addon, repo_nimet: dict, tilat: dict) -> dict:
         "paivitys": bool(_a(addon, "update_available")) and asennettu,
         "repositorio": repo,
         "repo_nimi": str(repo_nimet.get(repo) or repo)[:80],
-        "ryhma": ryhma(slug, repo),
+        "ryhma": ryhma(slug, repo, (repo_urlit or {}).get(repo)),
         "kuvake": bool(_a(addon, "icon")),
         "edistynyt": bool(_a(addon, "advanced")),
         "saatavilla": bool(_a(addon, "available", True)),
@@ -118,9 +150,9 @@ def tiivista(teksti: str | None, maksimi: int = README_MAX) -> str | None:
     return t[: katko if katko > maksimi // 2 else maksimi].rstrip() + "\n\n…"
 
 
-def asennus_lupa(slug: str, repositorio: str, vahvistettu: bool, luokitus=None):
+def asennus_lupa(slug: str, repositorio: str, vahvistettu: bool, luokitus=None, repo_url: str | None = None):
     """Saako asentaa? Viralliset ja suositellut suoraan; yhteisön vain vahvistettuna. Palauttaa None tai heittää."""
-    if ryhma(slug, repositorio) in ("viralliset", "suositellut"):
+    if ryhma(slug, repositorio, repo_url) in ("viralliset", "suositellut"):
         return None
     if vahvistettu is True:
         return None
@@ -142,17 +174,29 @@ def asiakas(hass):
 async def kauppa(hass, tiedot: dict, c=None) -> dict:
     c = c or asiakas(hass)
     lisat = await c.store.addons_list()
-    repot = {str(_a(r, "slug")): str(_a(r, "name") or "") for r in await c.store.repositories_list()}
+    repolista = await c.store.repositories_list()
+    repot = {str(_a(r, "slug")): str(_a(r, "name") or "") for r in repolista}
+    urlit = {str(_a(r, "slug")): str(_a(r, "url") or _a(r, "source") or "") for r in repolista}
     tilat = {}
     try:
         tilat = {str(_a(a, "slug")): _str(_a(a, "state")) for a in await c.addons.list()}
     except Exception:  # noqa: BLE001 — tila puuttuu, lista silti
         pass
-    rivit = [rivi(a, repot, tilat) for a in lisat if str(_a(a, "slug") or "") not in KIELLETYT]
+    rivit = [rivi(a, repot, tilat, urlit) for a in lisat if str(_a(a, "slug") or "") not in KIELLETYT]
     ryhma_ = tiedot.get("ryhma") if tiedot.get("ryhma") in ("asennetut", "suositellut", "viralliset", "yhteiso") else None
     lista = suodata(rivit, tiedot.get("haku"), ryhma_)
     # 🔴 Avain `kauppa`, ei `sovellukset`: sovelluksen tulosmallissa `sovellukset` on jo vanhan toiminnon (eri muoto).
     return {"kauppa": lista, "yhteensa": len(rivit), "naytetaan": len(lista)}
+
+
+async def _repo_url(c, repo: str) -> str | None:
+    try:
+        for r in await c.store.repositories_list():
+            if str(_a(r, "slug")) == repo:
+                return str(_a(r, "url") or _a(r, "source") or "")
+    except Exception:  # noqa: BLE001 — ilman osoitetta ei ole suositeltu (varovainen suunta)
+        pass
+    return None
 
 
 async def tiedot(hass, tiedot_: dict, c=None) -> dict:
@@ -162,7 +206,8 @@ async def tiedot(hass, tiedot_: dict, c=None) -> dict:
     repo = str(_a(s, "repository") or "")
     ulos = {
         "slug": slug, "nimi": _a(s, "name"), "kuvaus": _a(s, "description"), "versio": _a(s, "version"),
-        "uusin": _a(s, "version_latest"), "asennettu": bool(_a(s, "installed")), "repositorio": repo, "ryhma": ryhma(slug, repo),
+        "uusin": _a(s, "version_latest"), "asennettu": bool(_a(s, "installed")), "repositorio": repo,
+        "ryhma": ryhma(slug, repo, await _repo_url(c, repo)),
         "luokitus": _a(s, "rating"), "url": _a(s, "url"), "ingress": bool(_a(s, "ingress")),
         "readme": tiivista(_a(s, "long_description")), "kuvake": bool(_a(s, "icon")),
         "taysi_paasy": bool(_a(s, "full_access")), "allekirjoitettu": bool(_a(s, "signed")),
@@ -200,7 +245,8 @@ async def asenna(hass, tiedot_: dict, c=None) -> dict:
     slug = tarkista_slug(tiedot_.get("slug"))
     c = c or asiakas(hass)
     s = await c.store.addon_info(slug)
-    asennus_lupa(slug, str(_a(s, "repository") or ""), tiedot_.get("vahvistettu") is True, _a(s, "rating"))
+    repo = str(_a(s, "repository") or "")
+    asennus_lupa(slug, repo, tiedot_.get("vahvistettu") is True, _a(s, "rating"), await _repo_url(c, repo))
     oli = bool(_a(s, "installed"))
     if not oli:
         await c.store.install_addon(slug)

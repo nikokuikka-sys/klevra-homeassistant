@@ -343,7 +343,7 @@ HALLINTA_TOIMINNOT = (
     # ── 1.39.0 (HALLINTA_VERSIO 25): «Jaettavat laitteet» sovelluksesta [Niko 15.12.2026: «miksi joulukuusi ei näy»] ──
     "jaetut",          # rajaus päällä? jaetut ja ehdokkaat (laitteet, joita Klevra ei näe)
     "jaa",             # lisää (tai poista) laitteita jaettaviin; silta latautuu uudelleen  # valo pois yhdestä ryhmästä; HA:n omaa ryhmää ei
-    # ── 🛍 Sovelluskauppa (HALLINTA 51) [Niko 17.12.2026 klo 00.05] ──
+    # ── 🛍 Sovelluskauppa (HALLINTA 52) [Niko 17.12.2026 klo 00.05] ──
     "kauppa",                    # Supervisorin kaupan sovellukset {haku?, ryhma?}
     "sovellus_tiedot",           # {slug}: README tiivistettynä, luokitus, tila, automaattinen käynnistys
     "sovellus_kuvake",           # {slug}: kuvake base64 (≤ 60 kt)

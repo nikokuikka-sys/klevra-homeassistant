@@ -29,6 +29,8 @@ KAUPPA = [
     lisa("core_samba", "core", "Samba share"),
     lisa("core_letsencrypt", "core", "Let's Encrypt"),
     lisa("a0d7b954_spotify", "a0d7b954", "Spotify Connect", "Spotify Connect -kaiutin", rating=3, readme="# Spotify\n\n![kuva](x.png)\n\nKäyttö"),
+    lisa("d5369777_music_assistant", "d5369777", "Music Assistant", "Musiikki", rating=5),
+    lisa("f00baa12_music_assistant", "f00baa12", "Music Assistant (kopio)", "Väärennös", rating=1),
     lisa("klevra", "local", "Klevra"),
 ]
 
@@ -44,7 +46,10 @@ class Asiakas:
                 return [dict(a, installed=a["slug"] in c.asennetut) for a in KAUPPA]
 
             async def repositories_list(self):
-                return [{"slug": "core", "name": "Official add-ons"}, {"slug": "a0d7b954", "name": "Home Assistant Community Add-ons"}]
+                return [{"slug": "core", "name": "Official add-ons", "url": "https://github.com/home-assistant/addons"},
+                        {"slug": "a0d7b954", "name": "Home Assistant Community Add-ons", "url": "https://github.com/hassio-addons/repository"},
+                        {"slug": "d5369777", "name": "Music Assistant", "url": "https://github.com/music-assistant/home-assistant-addon/"},
+                        {"slug": "f00baa12", "name": "Joku muu", "url": "https://github.com/joku/music_assistant"}]
 
             async def addon_info(self, slug):
                 a = next(x for x in KAUPPA if x["slug"] == slug)
@@ -80,7 +85,7 @@ def aja(f, tiedot, c):
 def test_ryhmat_haku_ja_jarjestys():
     c = Asiakas()
     t = aja("kauppa", {}, c)
-    assert t["yhteensa"] == 4 and "klevra" not in [r["slug"] for r in t["kauppa"]]        # oma silta ei näy
+    assert t["yhteensa"] == 6 and "klevra" not in [r["slug"] for r in t["kauppa"]]        # oma silta ei näy
     slugit = [r["slug"] for r in t["kauppa"]]
     assert slugit[0] == "core_mosquitto"                                                          # asennetut ensin
     r = {x["slug"]: x for x in t["kauppa"]}
@@ -89,7 +94,7 @@ def test_ryhmat_haku_ja_jarjestys():
     assert r["core_mosquitto"]["tila"] == "started" and r["core_samba"]["tila"] is None
     assert [x["slug"] for x in aja("kauppa", {"haku": "SPOTIFY"}, c)["kauppa"]] == ["a0d7b954_spotify"]
     assert [x["slug"] for x in aja("kauppa", {"ryhma": "asennetut"}, c)["kauppa"]] == ["core_mosquitto"]
-    assert [x["slug"] for x in aja("kauppa", {"ryhma": "yhteiso"}, c)["kauppa"]] == ["a0d7b954_spotify"]
+    assert [x["slug"] for x in aja("kauppa", {"ryhma": "yhteiso"}, c)["kauppa"]] == ["f00baa12_music_assistant", "a0d7b954_spotify"]
 
 
 def test_yhteison_sovellus_vain_vahvistettuna():
@@ -148,3 +153,17 @@ def test_hallinta_muuntaa_syyn():
     h = hallinta.Hallinta(types.SimpleNamespace(config=types.SimpleNamespace(components=set())))
     ok, t = asyncio.run(h.suorita("kauppa", {}))
     assert not ok and t["syy"] == "ei_supervisoria"
+
+
+def test_music_assistant_suositeltu_vain_oikeasta_reposta():
+    """⭐ Niko 17.12.2026: Music Assistant Klevran suosittelemaksi. Sama nimi vieraasta reposta on yhteisön sovellus."""
+    c = Asiakas()
+    r = {x["slug"]: x for x in aja("kauppa", {}, c)["kauppa"]}
+    assert r["d5369777_music_assistant"]["ryhma"] == "suositellut" and r["f00baa12_music_assistant"]["ryhma"] == "yhteiso"
+    assert aja("asenna", {"slug": "d5369777_music_assistant"}, c)["sovellus"]["asennettiin"]      # suoraan, ilman vahvistusta
+    try:
+        aja("asenna", {"slug": "f00baa12_music_assistant"}, c)
+        assert False
+    except K.KauppaVirhe as e:
+        assert str(e) == "vahvistus_tarvitaan"
+    assert aja("tiedot", {"slug": "d5369777_music_assistant"}, c)["sovellus"]["ryhma"] == "suositellut"
