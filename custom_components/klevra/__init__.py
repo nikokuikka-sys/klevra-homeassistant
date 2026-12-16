@@ -56,6 +56,9 @@ from .liitos import vahdi
 from .laitetunnus import laitetunnus
 
 _LOGGER = logging.getLogger(__name__)
+# 🌙 1.71.0: lisäosan käynnistyshetki havaintoon. Palvelin tietää siitä, että koti palasi automaattisen päivityksen
+# uudelleenkäynnistyksen jälkeen (muuten se ilmoittaa 15 minuutin kuluttua, ettei koti palannut).
+_KAYNNISTETTY = int(__import__("time").time())
 
 # ⚡ 1.16.0: arvioidun tehon ja energian anturit (sensor.py).
 # 🧩 1.17.0: laiteryhmät kytkiminä (switch.py).
@@ -620,7 +623,7 @@ class Klevrasilta:
             vastaus = await istunto.post(
                 f"{self.palvelin}{POLKU_HAVAINNOT}",
                 json={"havainnot": self._kerää(vain=list(eidit)[:20]), "odota_s": 0,
-                      "lisaosa": {"versio": LISAOSA_VERSIO, "hallinta": HALLINTA_VERSIO}, "hallinta_tulokset": [],
+                      "lisaosa": {"versio": LISAOSA_VERSIO, "hallinta": HALLINTA_VERSIO, "kaynnistetty": _KAYNNISTETTY}, "hallinta_tulokset": [],
                       # 1.51.1: ei koko kuva → palvelin ei siivoa sen perusteella rivejä, joita siinä ei ole.
                       "osittainen": True},
                 headers={OTSAKE: self.tunnus}, timeout=15)
@@ -668,7 +671,7 @@ class Klevrasilta:
             vastaus = await istunto.post(
                 f"{self.palvelin}{POLKU_HAVAINNOT}",
                 json={"havainnot": [], "odota_s": 0, "osittainen": True, "hallinta_tulokset": [],
-                      "lisaosa": {"versio": LISAOSA_VERSIO, "hallinta": HALLINTA_VERSIO}, "ilmoitukset": lahtevat},
+                      "lisaosa": {"versio": LISAOSA_VERSIO, "hallinta": HALLINTA_VERSIO, "kaynnistetty": _KAYNNISTETTY}, "ilmoitukset": lahtevat},
                 headers={OTSAKE: self.tunnus}, timeout=15)
             ok = vastaus.status == 200
         except Exception as e:  # noqa: BLE001 — pääsilmukka yrittää uudelleen
@@ -694,7 +697,7 @@ class Klevrasilta:
                         # 🔴 Kun tulos odottaa lähtöä, EI pitkää odotusta: käyttäjä
                         # katsoo sovelluksessa pyörivää merkkiä juuri nyt.
                         "odota_s": 0 if self._tulokset else ODOTUS_S,
-                        "lisaosa": {"versio": LISAOSA_VERSIO, "hallinta": HALLINTA_VERSIO},
+                        "lisaosa": {"versio": LISAOSA_VERSIO, "hallinta": HALLINTA_VERSIO, "kaynnistetty": _KAYNNISTETTY},
                         "hallinta_tulokset": lahtevat,
                         **({"ilmoitukset": ilmoitukset} if ilmoitukset else {}),
                     },
