@@ -381,7 +381,9 @@ class Klevrasilta:
         # jaetaan, kun sen lähdelaite on jaettu. Ennen ne jäivät «Jaettavat laitteet» -rajauksen ulkopuolelle, eikä
         # sovelluksessa annettu teho näkynyt Energiassa koskaan.
         lahde = tila.attributes.get("lahde")
-        return bool(tila.attributes.get("arvio") and isinstance(lahde, str) and lahde in self.suodatin)
+        # 🧖 HALLINTA 50: kiukaan tila-anturi jaetaan samoin kuin arvio (saunan lämpöanturi jaettu → saunatila näkee tilan).
+        return bool((tila.attributes.get("arvio") or tila.attributes.get("kiuas_tila_anturi"))
+                    and isinstance(lahde, str) and lahde in self.suodatin)
 
     # ── Havainnot ────────────────────────────────────────────────────────────
 
