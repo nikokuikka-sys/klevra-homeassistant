@@ -151,7 +151,7 @@ KIELLETYT_KENTAT = {"entity_id", "device_id", "area_id", "label_id"}
 #    hyväksyvät `jalkeen` (epoch s) → vain sen jälkeiset; vastaus kertoo käytetyn rajan (`jalkeen` / `alkaen_tunti`).
 #    Vanha lisäosa ohittaa kentän ja palauttaa koko jakson, joten sovellus yhdistää vain rajan saatuaan.
 #    🔴 VERSIONUMERO (LISAOSA_VERSIO / HALLINTA_VERSIO) ANNETAAN HOME 1:LTÄ ENNEN YHDISTÄMISTÄ.
-HALLINTA_VERSIO = 47
+HALLINTA_VERSIO = 50
 LISAOSA_VERSIO = "1.70.0"
 HALLINTA_TOIMINNOT = (
     "tila",            # HA-versio, integraatiot, Zigbee/Matter valmiina?
@@ -205,6 +205,7 @@ HALLINTA_TOIMINNOT = (
     "kiukaat",         # 🧖 saunan kiukaat (lämpöanturin mukaan arvioitu kulutus): asetukset, tila, tänään kWh
     "kiuas_aseta",     # {anturi, nimi, teho_w, asetukset}; teho 0 poistaa
     "kiuas_laske_takautuvasti",  # {anturi, alkaen?} → kulutus lämpöhistoriasta energia-anturin tilastoihin (HALLINTA 47)
+    # ── HALLINTA_VERSIO 50 (versio Home 1:ltä): ei uusia toimintoja; kiukaan tila omana anturina `sensor.<kiuas>_tila` (pois/lampenee/yllapito) ja `kiukaat` → tila_anturi [Niko 16.12.2026, saunatila kiukaan mukaan] ──
     # ── 1.23.0 (HALLINTA_VERSIO 13): oppiva kylpyhuoneen puhallin kotona [Niko 14.12.2026] ──
     "puhaltimet",        # oppivat puhaltimet: tila, perustaso, opitut piikit, tapahtumat
     "puhallin_tallenna", # uusi tai muutettu (puhallin, kosteusanturi, saunan lämpöanturi, asetukset)

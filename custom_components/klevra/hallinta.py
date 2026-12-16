@@ -1254,10 +1254,14 @@ class Hallinta:
         for eid, k in sorted(kiukaat.items()):
             tila = {}
             for t in self.hass.states.async_all("sensor"):
-                if t.attributes.get("kiuas") and t.attributes.get("lahde") == eid and t.attributes.get("kiuas_tila"):
-                    tila = {"tila": t.attributes.get("kiuas_tila"), "tanaan_kwh": t.attributes.get("tanaan_kwh")}
-                    if "energia" in t.entity_id:
-                        break
+                if t.attributes.get("kiuas_tila_anturi") and t.attributes.get("lahde") == eid:
+                    tila["tila_anturi"] = t.entity_id     # HALLINTA 50: saunatila laukaisee tästä
+                    continue
+                if t.attributes.get("kiuas") and t.attributes.get("lahde") == eid and t.attributes.get("kiuas_tila") \
+                        and ("tanaan" not in tila or "energia" in t.entity_id):   # energia-anturin tänään kWh etusijalla
+                    tila = {**tila, "tila": t.attributes.get("kiuas_tila"), "tanaan_kwh": t.attributes.get("tanaan_kwh"),
+                            "tanaan": True}
+            tila.pop("tanaan", None)
             ulos.append({"anturi": eid, **k, **tila, "takautuva": await kiuastakautuva_ha.tulos(self.hass, eid)})
         return {"kiukaat": ulos}
 

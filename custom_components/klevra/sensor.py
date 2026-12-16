@@ -67,8 +67,10 @@ async def async_setup_entry(hass, entry, async_add_entities):
         if k is None:
             continue
         kiuas = Kiuas(k["teho_w"], k["asetukset"])
+        kiuas.kuuntelijat = []          # KiuasTila päivittyy, kun energia-anturi on syöttänyt havainnon
         uudet.append(KiuasTeho(hass, eid, k, kiuas))
         uudet.append(KiuasEnergia(hass, eid, k, kiuas))
+        uudet.append(KiuasTila(hass, eid, k, kiuas))
     async_add_entities(uudet)
 
 
@@ -220,6 +222,39 @@ class KiuasTeho(_KiuasPohja, SensorEntity):
         self.async_on_remove(async_track_time_interval(self.hass, paivita, PAIVITYS))
 
 
+class KiuasTila(_KiuasPohja, SensorEntity):
+    """🧖 Kiukaan tila omana anturina (HALLINTA 50, Niko 16.12.2026: saunatila päättyy, kun «se huomaa, että sauna on
+    sammutettu»): pois / lampenee / yllapito. Home Assistantin automaatio voi laukaista suoraan tilan muutoksesta.
+    Ei arvio-anturi (ei energiaa): vain tila ja lähde. Päivittyy samasta havainnosta kuin energia-anturi."""
+    _attr_device_class = SensorDeviceClass.ENUM
+    _attr_options = ["pois", "lampenee", "yllapito"]
+    _attr_icon = "mdi:fire"
+
+    def __init__(self, hass, eid, tieto, kiuas):
+        super().__init__(hass, eid, tieto, kiuas)
+        self._attr_unique_id = f"klevra_kiuas_tila_{self._tunnus}"
+        self._attr_name = f"{self._nimi} tila"
+
+    @property
+    def native_value(self):
+        return self._k.tila
+
+    @property
+    def extra_state_attributes(self):
+        return {"lahde": self._lahde, "kiuas": True, "kiuas_tila_anturi": True, "liitetty": self._nimi}
+
+    async def async_added_to_hass(self):
+        @callback
+        def paivita():
+            if self._k.tila != self.state:
+                self.async_write_ha_state()
+
+        lista = getattr(self._k, "kuuntelijat", None)
+        if lista is not None:
+            lista.append(paivita)
+            self.async_on_remove(lambda: lista.remove(paivita) if paivita in lista else None)
+
+
 class KiuasEnergia(_KiuasPohja, RestoreSensor):
     """Energia kertyy varmistuneelta ajalta (Kiuas.kertyma, viive ~12 min): total_increasing ei koskaan laske."""
     _attr_device_class = SensorDeviceClass.ENERGY
@@ -259,6 +294,8 @@ class KiuasEnergia(_KiuasPohja, RestoreSensor):
         def paivita(_e):
             self._lue()
             self.async_write_ha_state()
+            for f in list(getattr(self._k, "kuuntelijat", [])):
+                f()
 
         self.async_on_remove(async_track_state_change_event(self.hass, [self._lahde], paivita))
         self.async_on_remove(async_track_time_interval(self.hass, paivita, PAIVITYS))
