@@ -157,7 +157,7 @@ KIELLETYT_KENTAT = {"entity_id", "device_id", "area_id", "label_id"}
 # ── 1.71.0 (HALLINTA 49, Niko 16.12.2026 klo 22.40 «sallia automaattiset päivitykset … käynnistyisi uudelleen»):
 #    autopaivitys.py: ryhmät (Klevra, laitteet, sovellukset, HA), yöikkuna, esteet, odotus, yksi kerrallaan, loki.
 HALLINTA_VERSIO = 49
-LISAOSA_VERSIO = "1.70.0"
+LISAOSA_VERSIO = "1.71.0"
 HALLINTA_TOIMINNOT = (
     "tila",            # HA-versio, integraatiot, Zigbee/Matter valmiina?
     "loydetyt",        # HA:n itse löytämät laitteet (zeroconf, dhcp, ssdp…)
