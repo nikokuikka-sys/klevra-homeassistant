@@ -61,6 +61,52 @@ class PaloVirhe(ValueError):
     pass
 
 
+# ── Varoittimen testi (Niko 16.12.2026: Fibaro FGSD-002 hälytti testinapista, mutta sovelluksessa ei näkynyt mitään) ──
+# Z-Wave-varoittimen testi on Notification CC:n Smoke Alarm -tila 0x03 «Smoke alarm test»: Z-Wave JS näyttää sen
+# binäärianturina «Smoke alarm test» (diagnostiikka) tai «Alarm status» -sensorin tilana, EI smoke-anturin «on»-tilana.
+# Zigbee2MQTT:n varoittimet ilmoittavat testin binäärianturina «<varoitin> test». Testi kirjataan ja siitä tulee
+# tavallinen ilmoitus «Testihälytys vastaanotettu», mutta hälytysketju (kuulutus, valot, ilmanvaihto) EI käynnisty.
+TESTI_ENTITEETTI = re.compile(r"(^|[\s_.\-])(self[\s_\-]?)?(alarm[\s_\-]?)?test(i)?($|[\s_.\-])", re.I)
+TESTI_TILA = re.compile(r"\btest(i)?\b|alarm test|self[\s_\-]?test", re.I)
+TESTI_KAKSOIS_S = 60          # sama testi tulee usein kahta reittiä (binääri + sensori + Z-Wave-tapahtuma)
+# Z-Wave Notification CC (0x71 = 113): tyyppi → laji. 1 Smoke, 2 CO, 4 Heat (lämpö = savu-laji kuulutuksessa).
+ZWAVE_NOTIFICATION = 113
+ZWAVE_LAJIT = {1: "savu", 2: "haka", 4: "savu"}
+
+
+def onko_testi(eid, nimi, tila):
+    """Onko tilamuutos varoittimen testi? Binäärianturi «… test» → «on»; sensori, jonka tila on «Smoke alarm test»."""
+    dom = str(eid or "").split(".", 1)[0]
+    teksti = f"{eid or ''} {nimi or ''}"
+    if dom == "binary_sensor":
+        return str(tila) == "on" and bool(TESTI_ENTITEETTI.search(teksti))
+    if dom == "sensor":
+        return bool(TESTI_TILA.search(str(tila or "")))
+    return False
+
+
+def zwave_luokitus(data):
+    """zwave_js_notification → ("testi" | "savu" | "ohi", laji) tai None. Vain Notification CC:n palo-, häkä- ja lämpötyypit."""
+    d = data if isinstance(data, dict) else {}
+    try:
+        if int(d.get("command_class")) != ZWAVE_NOTIFICATION:
+            return None
+        tyyppi, tapahtuma = int(d.get("type")), int(d.get("event") if d.get("event") is not None else -1)
+    except (TypeError, ValueError):
+        return None
+    laji = ZWAVE_LAJIT.get(tyyppi)
+    if laji is None:
+        return None
+    nimi = str(d.get("event_label") or "")
+    if tapahtuma == 3 or (tyyppi != 4 and TESTI_TILA.search(nimi)):
+        return ("testi", laji)
+    if tapahtuma in (1, 2):
+        return ("savu", laji)
+    if tapahtuma == 0:
+        return ("ohi", laji)
+    return None
+
+
 def _lista(arvo, domainit):
     if not isinstance(arvo, list) or len(arvo) > LISTA_KATTO:
         raise PaloVirhe("asetus_ei_kelpaa")
@@ -160,12 +206,14 @@ class Paloturva:
         self.viimeksi = {k: v for k, v in (t.get("viimeksi") or {}).items() if isinstance(v, (int, float))}
         self.vesi = t.get("vesi") if isinstance(t.get("vesi"), dict) else {}
         self.loki = [x for x in (t.get("loki") or []) if isinstance(x, dict)][-LOKI_MAX:]
+        self.testit = {k: v for k, v in (t.get("testit") or {}).items() if isinstance(v, (int, float))}
 
     def talteen(self):
         return {"asetukset": self.asetukset, "aktiivinen": self.aktiivinen, "alkoi": self.alkoi,
                 "laukaisijat": self.laukaisijat, "kuitatut": sorted(self.kuitatut), "kuitattu": self.kuitattu,
                 "kuittaaja": self.kuittaaja, "vaara": self.vaara, "toimet_paalla": self.toimet_paalla,
-                "tapahtuma": self.tapahtuma, "viimeksi": self.viimeksi, "vesi": self.vesi, "loki": self.loki[-LOKI_MAX:]}
+                "tapahtuma": self.tapahtuma, "viimeksi": self.viimeksi, "vesi": self.vesi, "loki": self.loki[-LOKI_MAX:],
+                "testit": self.testit}
 
     def _kirjaa(self, nyt, teko, **tieto):
         self.loki.append({"aika": int(nyt), "teko": teko, **{k: v for k, v in tieto.items() if v is not None}})
@@ -252,6 +300,27 @@ class Paloturva:
             toimet.append(self._ilmoitus("palo", nyt, huone=huone))
         return toimet
 
+    def testi(self, eid, nyt, huone=None, nimi=None):
+        """Varoittimen testi kuultiin. 🔴 EI hälytysketjua: vain kirjaus, «viimeksi kuultu» ja tavallinen ilmoitus."""
+        self.viimeksi[eid] = int(nyt)
+        if nyt - self.testit.get(eid, 0) < TESTI_KAKSOIS_S:
+            return []
+        self.testit[eid] = int(nyt)
+        self._kirjaa(nyt, "testi_vastaanotettu", anturi=eid, huone=huone, nimi=(str(nimi)[:60] if nimi else None))
+        if not self.asetukset["ilmoitus"] or not self.asetukset["kaytossa"]:
+            return []
+        kuka = (nimi or "Palovaroitin") + (f" ({huone})" if huone else "")
+        return [("ilmoitus", {"aihe": "palo_testi", "otsikko": "✅ Testihälytys vastaanotettu",
+                              "teksti": f"{kuka}: Klevra kuuli varoittimen testin. Hälytystä ei käynnistetty.",
+                              "aika": int(nyt), "kriittinen": False, "huoneet": []})]
+
+    def viimeisin_testi(self):
+        if not self.testit:
+            return None
+        eid = max(self.testit, key=lambda e: self.testit[e])
+        rivi = next((x for x in reversed(self.loki) if x.get("teko") == "testi_vastaanotettu" and x.get("anturi") == eid), {})
+        return {"entity": eid, "aika": self.testit[eid], "nimi": rivi.get("nimi"), "huone": rivi.get("huone")}
+
     def aika(self, nyt):
         if self.aktiivinen and self.asetukset["kuulutus"] and nyt >= self.seuraava:
             self.seuraava = nyt + self.asetukset["kuulutus_vali_s"]
@@ -280,7 +349,8 @@ class Paloturva:
                 "laukaisijat": [{"entity": e, **r} for e, r in self._jarjestys()],
                 "kuitatut": sorted(self.kuitatut), "kuitattu": self.kuitattu, "kuittaaja": self.kuittaaja,
                 "vaara": self.vaara, "toimet_paalla": self.toimet_paalla, "vesi": dict(self.vesi),
-                "asetukset": dict(self.asetukset), "loki": list(reversed(self.loki[-20:]))}
+                "asetukset": dict(self.asetukset), "loki": list(reversed(self.loki[-20:])),
+                "viimeisin_testi": self.viimeisin_testi()}
 
     # ── Vesi ─────────────────────────────────────────────────────────────────
 

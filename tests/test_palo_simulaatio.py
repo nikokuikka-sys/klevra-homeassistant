@@ -581,3 +581,128 @@ def test_toiminnot_ja_versio():
     hallinta = _lataa("hallinta")
     for t in ("palo_tila", "palo_kuittaa", "palo_asetukset", "palo_testaa", "vesi_avaa", "vesi_sulje"):
         assert hasattr(hallinta.Hallinta, "_" + t)
+
+
+# ── Varoittimen testi (Niko 16.12.2026: Fibaro FGSD-002 hälytti testinapista, sovelluksessa ei näkynyt mitään) ──
+
+def _fibaro(hass, pt):
+    """Z-Wave JS: Fibaro-varoitin = smoke-anturi + diagnostiikan «Smoke alarm test» + «Alarm status» -sensori samassa laitteessa."""
+    hass.aseta("binary_sensor.fibaro_smoke_detected", "off", {"device_class": "smoke", "friendly_name": "Fibaro palovaroitin"})
+    hass.aseta("binary_sensor.fibaro_smoke_alarm_test", "off", {"friendly_name": "Fibaro palovaroitin Smoke alarm test"})
+    hass.aseta("sensor.fibaro_alarm_status", "idle", {"friendly_name": "Fibaro palovaroitin Alarm status"})
+    laite = [{"entity_id": "binary_sensor.fibaro_smoke_detected"}, {"entity_id": "binary_sensor.fibaro_smoke_alarm_test"},
+             {"entity_id": "sensor.fibaro_alarm_status"}]
+    vanha = pt._laitteen_entiteetit
+    pt._laitteen_entiteetit = lambda eid: laite if eid.startswith(("binary_sensor.fibaro", "sensor.fibaro")) else vanha(eid)
+    pt._laite_entiteetit = lambda dev: laite if dev == "fibaro-dev" else []
+    pt._laite_kuvaus = lambda dev: ("Fibaro palovaroitin", "Eteinen") if dev == "fibaro-dev" else (None, None)
+    HUONEET["binary_sensor.fibaro_smoke_detected"] = "Eteinen"
+    hass.services.kutsut.clear()
+
+
+def _ei_halytysta(hass, pt):
+    assert not pt.p.aktiivinen and not kuulutukset(hass) and not kutsut(hass, "light") and not kutsut(hass, "fan")
+
+
+def test_zwave_testi_binaarianturista_kirjataan_ilman_halytysketjua():
+    hass, pt = koti()
+    _fibaro(hass, pt)
+    Kello.t += 1
+    hass.aseta("binary_sensor.fibaro_smoke_alarm_test", "on")
+    aja(hass)
+    _ei_halytysta(hass, pt)
+    assert pt.p.testit["binary_sensor.fibaro_smoke_detected"] == int(Kello.t)
+    assert pt.p.viimeksi["binary_sensor.fibaro_smoke_detected"] == int(Kello.t)
+    lahti = hass.data[const.DOMAIN]["entry"].lahetetyt
+    assert len(lahti) == 1 and lahti[0]["aihe"] == "palo_testi" and not lahti[0]["kriittinen"]
+    assert lahti[0]["otsikko"] == "✅ Testihälytys vastaanotettu" and "Eteinen" in lahti[0]["teksti"]
+    k = pt.kuvaus()
+    assert k["viimeisin_testi"]["entity"] == "binary_sensor.fibaro_smoke_detected" and k["viimeisin_testi"]["nimi"]
+    assert next(v for v in k["varoittimet"] if v["entity"] == "binary_sensor.fibaro_smoke_detected")["testattu"] == int(Kello.t)
+    assert k["loki"][0]["teko"] == "testi_vastaanotettu"
+
+
+def test_sama_testi_kolmea_reittia_kirjataan_kerran():
+    hass, pt = koti()
+    _fibaro(hass, pt)
+    Kello.t += 1
+    hass.aseta("binary_sensor.fibaro_smoke_alarm_test", "on")
+    hass.aseta("sensor.fibaro_alarm_status", "Smoke alarm test")
+    hass.bus.async_fire("zwave_js_notification", {"command_class": 113, "type": 1, "event": 3, "event_label": "Smoke alarm test",
+                                                  "device_id": "fibaro-dev", "node_id": 7})
+    aja(hass)
+    _ei_halytysta(hass, pt)
+    assert len(hass.data[const.DOMAIN]["entry"].lahetetyt) == 1
+    assert [x["teko"] for x in pt.p.loki].count("testi_vastaanotettu") == 1
+
+
+def test_zwave_tapahtuma_testi_ja_savu_ilman_smoke_anturia():
+    hass, pt = koti()
+    laite = [{"entity_id": "sensor.zw_alarm_status"}]
+    pt._laite_entiteetit = lambda dev: laite if dev == "zw-dev" else []
+    pt._laite_kuvaus = lambda dev: ("Makuuhuoneen Z-Wave-varoitin", "Makuuhuone")
+    Kello.t += 1
+    hass.bus.async_fire("zwave_js_notification", {"command_class": 113, "type": 1, "event": 3, "device_id": "zw-dev"})
+    aja(hass)
+    _ei_halytysta(hass, pt)
+    assert "zwave_js.zw-dev" in pt.p.testit and "Makuuhuoneen Z-Wave-varoitin (Makuuhuone)" in hass.data[const.DOMAIN]["entry"].lahetetyt[0]["teksti"]
+    # 🔴 Savu Notification CC:llä (laitteella ei smoke-anturia) → oikea hälytys; idle → ohi.
+    Kello.t += 120
+    hass.bus.async_fire("zwave_js_notification", {"command_class": 113, "type": 1, "event": 2, "event_label": "Smoke detected", "device_id": "zw-dev"})
+    aja(hass)
+    assert pt.p.aktiivinen and kuulutukset(hass) == ["Palohälytys! Makuuhuone: savua havaittu. Poistu asunnosta."]
+    hass.bus.async_fire("zwave_js_notification", {"command_class": 113, "type": 1, "event": 0, "device_id": "zw-dev"})
+    aja(hass)
+    assert not pt.p.aktiivinen
+
+
+def test_zwave_savu_ei_tuplaa_kun_smoke_anturi_on():
+    hass, pt = koti()
+    _fibaro(hass, pt)
+    hass.bus.async_fire("zwave_js_notification", {"command_class": 113, "type": 1, "event": 2, "device_id": "fibaro-dev"})
+    aja(hass)
+    assert not pt.p.aktiivinen          # anturin «on» hoitaa hälytyksen
+    hass.aseta("binary_sensor.fibaro_smoke_detected", "on")
+    aja(hass)
+    assert pt.p.aktiivinen and len(kuulutukset(hass)) == 1
+
+
+def test_zigbee2mqtt_testi_ja_muut_testi_nimet():
+    hass, pt = koti()
+    hass.aseta("binary_sensor.keittio_savu_test", "off", {"friendly_name": "Keittiön palovaroitin test"})
+    LAITTEET["binary_sensor.keittio_savu_test"] = LAITTEET["binary_sensor.keittio_savu"]
+    hass.services.kutsut.clear()
+    Kello.t += 1
+    hass.aseta("binary_sensor.keittio_savu_test", "on")
+    aja(hass)
+    _ei_halytysta(hass, pt)
+    assert "binary_sensor.keittio_savu" in pt.p.testit
+    # «test» muussa kuin varoitinlaitteessa ei ole testi, eikä vuotoanturi «… testi» lakkaa toimimasta.
+    hass.aseta("binary_sensor.contest", "on", {"friendly_name": "Contest"})
+    hass.aseta("binary_sensor.vuoto_testi", "off", {"device_class": "moisture", "friendly_name": "Vuoto testi"})
+    hass.aseta("binary_sensor.vuoto_testi", "on")
+    aja(hass)
+    assert len(pt.p.testit) == 1
+    assert any(x.get("anturi") == "binary_sensor.vuoto_testi" for x in pt.p.loki)      # vuoto käsiteltiin (venttiili kiinni)
+
+
+def test_testin_tunnistus_ja_zwave_luokitus():
+    assert S.onko_testi("binary_sensor.fibaro_smoke_alarm_test", "Smoke alarm test", "on")
+    assert not S.onko_testi("binary_sensor.fibaro_smoke_alarm_test", "Smoke alarm test", "off")
+    assert S.onko_testi("sensor.fibaro_alarm_status", "Alarm status", "Smoke alarm test")
+    assert not S.onko_testi("sensor.fibaro_alarm_status", "Alarm status", "idle")
+    assert not S.onko_testi("binary_sensor.contest", "Contest", "on")
+    assert S.zwave_luokitus({"command_class": 113, "type": 1, "event": 3}) == ("testi", "savu")
+    assert S.zwave_luokitus({"command_class": 113, "type": 2, "event": 2}) == ("savu", "haka")
+    assert S.zwave_luokitus({"command_class": 113, "type": 1, "event": 0}) == ("ohi", "savu")
+    assert S.zwave_luokitus({"command_class": 113, "type": 6, "event": 22}) is None      # kulunvalvonta ei ole palo
+    assert S.zwave_luokitus({"command_class": 38, "type": 1, "event": 3}) is None
+
+
+def test_testi_sailyy_uudelleenkaynnistyksessa():
+    hass, pt = koti()
+    _fibaro(hass, pt)
+    hass.aseta("binary_sensor.fibaro_smoke_alarm_test", "on")
+    aja(hass)
+    uusi = S.Paloturva(pt.p.talteen())
+    assert uusi.testit == pt.p.testit and uusi.viimeisin_testi()["entity"] == "binary_sensor.fibaro_smoke_detected"
