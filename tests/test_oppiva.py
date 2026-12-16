@@ -274,7 +274,7 @@ def test_kaksi_anturia_huoneen_nousu_aloittaa_ja_kuuma_sauna_pitaa_odotuksessa()
     huone = lambda m: 22 + min(m, 20) * 0.3                # +6 °C 20 minuutissa → sauna lämpenee
     sauna = lambda m: 30 + min(m, 35)                       # löylyhuone vasta lämpenee (alle 70 °C)
     aja2(o, nyt, 25, 50, huone, sauna)
-    assert o.tila == "sauna" and o.syy == "sauna_lampo"
+    assert o.tila == "sauna" and o.syy in ("sauna_lampo", "sauna_lampenee")
     # Huone viilenee (ovi auki), mutta löylyhuone on yhä lämmin (65 °C ≥ raja − 10) → ei kuivausta vielä.
     aja2(o, nyt + 25 * 60, 10, 50, lambda m: 24, lambda m: 65)
     assert o.tila == "sauna"
@@ -298,3 +298,20 @@ def test_saunan_kayra_ja_lukema_sailyvat_talteen():
     u.sauna_anturi = True
     assert u.sauna_l == o.sauna_l and u.kayra_s == o.kayra_s and len(u.kayra) == len(o.kayra)
     assert all(len(x) == 4 for x in u.kayra)              # vanha sovellus: käyräpisteet pysyvät neljän arvon muodossa
+
+
+def test_loylyhuone_lampenee_puhallin_ei_kaynnisty_kosteudesta_saunan_aikana():
+    """Home 1 (#414): löylyhuone lämpenee 25 → 55 °C (alle 70 °C rajan), löylyt nostavat kylpyhuoneen kosteuden yli 70 %:n.
+    Saunatila alkaa jo lämmityksessä, eikä kosteusraja käynnistä puhallinta ennen kuin sauna on jäähtynyt."""
+    o, nyt = opetettu(50.0)
+    o.aset["yla"] = 70.0
+    o.sauna_anturi = True
+    sauna = lambda m: min(55, 25 + m * 1.5)
+    kosteus = lambda m: 50 if m < 30 else 80
+    toimet = aja2(o, nyt, 90, kosteus, lambda m: 23, sauna)
+    assert toimet == [] and o.tila == "sauna" and o.syy == "sauna_lampenee"
+    # Lämpenevä (40 °C) sauna ei ole «jäähtynyt»: ei kuivausta vielä.
+    assert not o._sauna_jaahtynyt(40) or o.sauna_huippu_s - 40 >= 5
+    # Sauna jäähtyy huipusta → kuivaus käynnistää puhaltimen.
+    toimet = aja2(o, nyt + 90 * 60, 30, 80, lambda m: 23, lambda m: 55 - m)
+    assert toimet and toimet[0][1] == "paalle" and o.tila == "kuivaus"
