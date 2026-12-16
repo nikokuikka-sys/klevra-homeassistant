@@ -1271,6 +1271,18 @@ class Hallinta:
             raise Hylatty("asetus_ei_kelpaa") from None
         return {"laite_historia": await laitehistoria.hae(self.hass, eid, tunnit)}
 
+    async def _energia_tunnit(self, tiedot):
+        """1.58.0: laitteen tämän päivän kulutus tunneittain (lattialämmityksen laitenäkymä). Ei hintoja (ne tulevat Aulasta)."""
+        from . import energiatunnit
+
+        eid = str(tiedot.get("entiteetti") or "").strip()
+        if not re.fullmatch(r"sensor\.[a-z0-9_]{1,250}", eid):
+            raise Hylatty("laite_ei_kelpaa")
+        try:
+            return {"energia_tunnit": await energiatunnit.hae(self.hass, eid)}
+        except ValueError as e:
+            raise Hylatty(str(e)) from None
+
     async def _puhallin_historia(self, tiedot):
         """1.42.0: käyrä, käynnit ja yhteenveto jaksolle (24h, 7pv, 30pv, kk, vuosi) Home Assistantin historiasta."""
         from .puhallin import PuhallinVirhe, puhallin_id
