@@ -147,8 +147,8 @@ KIELLETYT_KENTAT = {"entity_id", "device_id", "area_id", "label_id"}
 #
 # 🔴 NIMETYT TOIMINNOT, EI VAPAATA KUTSUA. Jokainen alla oleva on yksi
 # Python-funktio `hallinta.py`:ssa. Palvelin ei voi pyytää mitään muuta.
-HALLINTA_VERSIO = 36
-LISAOSA_VERSIO = "1.58.0"
+HALLINTA_VERSIO = 37
+LISAOSA_VERSIO = "1.59.0"
 HALLINTA_TOIMINNOT = (
     "tila",            # HA-versio, integraatiot, Zigbee/Matter valmiina?
     "loydetyt",        # HA:n itse löytämät laitteet (zeroconf, dhcp, ssdp…)
@@ -257,13 +257,15 @@ HALLINTA_TOIMINNOT = (
     #    `radio_kartoita` listaa myös USB-tikut (usb: true, polku), `zha_asenna` ja `zha_vaihda_radio` hyväksyvät
     #    `polku`-kentän HA:n sarjaporttiluettelosta ──
     "zha_vaihto_tila",     # {siirto: {...}} siirron eteneminen: vaihe, vaiheet, valmis, virhe, vanha_nollaamatta
-    # ── 1.58.0 (HALLINTA_VERSIO 36): paloturva ja vesivuoto [Niko 16.12.2026, hyväksytyt oletukset] (paloturva.py) ──
+    # ── 1.59.0 (HALLINTA_VERSIO 37): paloturva ja vesivuoto [Niko 16.12.2026, hyväksytyt oletukset] (paloturva.py) ──
     "palo_tila",       # hälytyksen tila, varoittimet (tila, paristo, hiljennyskyky), vuotoanturit, venttiili, kaiuttimet, lukot
     "palo_kuittaa",    # {vaara?, kuka?} Klevran hälytys seis heti + varoittimen oma hiljennys, jos laitteessa on sellainen
     "palo_asetukset",  # {asetukset: {kuulutus, valot, ilmanvaihto, ilmoitus, ha_ilmoitus, sireeni, vesi_sulku, kaiuttimet, venttiili, ohitetut, kuulutus_vali_s, aanenvoimakkuus}}
     "palo_testaa",     # {huone?} testikuulutus kaiuttimiin ilman hälytystä
     "vesi_avaa",       # vesiventtiili auki (vuodon jälkeen)
     "vesi_sulje",      # vesiventtiili kiinni käsin
+    # ── 1.58.0 (HALLINTA_VERSIO 36): laitteen päivän kulutus tunneittain [Niko 16.12.2026: lattialämmityksen laitenäkymä] ──
+    "energia_tunnit",      # {entiteetti} energia- (kWh/Wh) tai teho-anturi (W/kW) → tunnit [{tunti, kwh}], yhteensa, laji (HA:n tilastot)
     # ── 1.57.0 (HALLINTA_VERSIO 35): ei uusia toimintoja; `automaatiot` kertoo myös HA:n omien automaatioiden kohde-entiteetit (`ha_omat`), jotta sovellus ryhmittelee ne ──
     # ── 1.56.0 (HALLINTA_VERSIO 34): ei uusia toimintoja; halytin_asetukset hyväksyy anturilajit lasirikko (kuoren anturi) ja vuoto (24 h -vahti: kriittinen ilmoitus kaikissa tiloissa, sireeni vain viritettynä) ──
     # ── 1.55.0 (HALLINTA_VERSIO 33): lämmityksen aikataulu kotona [Niko 16.12.2026, klevra-home docs/suunnitelmat/LAMMITYS-OHJAUS.md erä B] ──
