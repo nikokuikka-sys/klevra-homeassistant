@@ -9,7 +9,7 @@
 # sovellus ottaa laitteen haltuun lähiverkossa (levykuva/HALTUUNOTTO.md).
 #
 # Työt:
-#  - koe:      sama esitäyttö generic-x86-64-kuvaan, käynnistys QEMU:lla (KVM).
+#  - koe:      sama esitäyttö HAOS:n ova-kuvaan (x86, virtio), käynnistys QEMU:lla (KVM).
 #              Koe odottaa, että HA nousee, tekee haltuunoton API:lla ja
 #              tarkistaa, että klevra ja HACS latautuvat.
 #  - kuvat:    rpi5-64 ja rpi4-64 → zip (Actionsin artefakti).
@@ -101,19 +101,21 @@ jobs:
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm.rules
           sudo udevadm control --reload-rules && sudo udevadm trigger --name-match=kvm
           ls -la /dev/kvm
-      - name: Lataa HAOS generic-x86-64 (koekuva) ja tarkista SHA256
+      - name: Lataa HAOS ova (koekuva) ja tarkista SHA256
         run: |
           set -a; . levykuva/versiot.env; set +a
           V=$HAOS_TESTI_VERSIO
-          levykuva/lataa.sh "https://github.com/home-assistant/operating-system/releases/download/$V/haos_generic-x86-64-$V.img.xz" koe.img.xz "$HAOS_TESTI_SHA256"
-          xz -dT0 koe.img.xz
+          levykuva/lataa.sh "https://github.com/home-assistant/operating-system/releases/download/$V/haos_ova-$V.qcow2.xz" koe.qcow2.xz "$HAOS_TESTI_SHA256"
+          xz -dT0 koe.qcow2.xz
+          # Esitäyttö käsittelee raakakuvaa, kuten Raspberry-kuvissa.
+          qemu-img convert -O raw koe.qcow2 koe.img && rm koe.qcow2
       - name: Esitäytä (sama skripti kuin Raspberry-kuvissa)
         run: sudo levykuva/esitayta.sh koe.img tyo/custom_components/klevra tyo/hacs
       - name: Käynnistä QEMU:lla
         run: |
           # Levylle tilaa HA Corelle. haos-expand venyttää data-osion, kuten kortilla.
           sudo chown "$USER" koe.img
-          truncate -s 32G koe.img
+          truncate -s '>32G' koe.img   # vain kasvatus, ei koskaan katkaisua
           cp /usr/share/OVMF/OVMF_VARS_4M.fd ovmf_vars.fd 2>/dev/null || cp /usr/share/OVMF/OVMF_VARS.fd ovmf_vars.fd
           CODE=$(ls /usr/share/OVMF/OVMF_CODE_4M.fd /usr/share/OVMF/OVMF_CODE.fd 2>/dev/null | head -1)
           qemu-system-x86_64 -enable-kvm -cpu host -smp 2 -m 4096 \

@@ -115,7 +115,7 @@ Lähde: home-assistant/core, `components/onboarding/views.py`.
 ### Huomiot
 
 - **HAOS 18.5:stä on julkaistu vain osa korteista.** rpi4-64 ja rpi5-64 löytyvät, mutta
-  generic-x86-64 ja ova puuttuvat (404). QEMU-koe käyttää siksi kuvaa **generic-x86-64 18.4**.
+  generic-x86-64 ja ova puuttuvat (404). QEMU-koe käyttää siksi kuvaa **ova 18.4** (qcow2 muunnetaan raakakuvaksi). generic-x86-64-ytimessä ei ole virtio-ajureita, ja ensimmäinen koe jäi siksi jumiin grubin jälkeen.
   Osiorakenne ja data-osio ovat siinä samat, ja esitäyttö on sama skripti.
 - HAOS ei julkaise `.sha256`-tiedostoja. Tiivisteet on laskettu 16.12.2026 ladatuista
   kuvista ja kiinnitetty tiedostoon `levykuva/versiot.env`. Jos lataus muuttuu, työnkulku pysähtyy.
