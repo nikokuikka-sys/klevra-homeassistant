@@ -89,11 +89,23 @@ def kokoa(eid: str, rivit: list, raja: int = MAKSIMI_RIVIT) -> dict:
     return {"entiteetti": eid, "tapahtumat": tapahtumat[:raja], "paalle_kertaa": paalle, "katkaistu": len(tapahtumat) > raja}
 
 
-async def hae(hass, eid: str, tunnit: int = 48) -> dict:
-    """Lue lokikirja (tai tallennin) jaksolta ja kokoa historia."""
+def rajat(loppu: datetime, tunnit: int, jalkeen=None):
+    """(alku, käytetty jalkeen). Klevra-home #416: `jalkeen` (epoch s) = sovelluksen edellinen haku → vain sen jälkeiset
+    muutokset. Jakson ulkopuolinen tai kelvoton `jalkeen` ei rajaa (koko jakso, käytetty None)."""
+    alku = loppu - timedelta(hours=tunnit)
+    if jalkeen is None:
+        return alku, None
+    j = _aika(jalkeen) if isinstance(jalkeen, (int, float)) and jalkeen == jalkeen else None
+    if j is None or j <= alku or j >= loppu:
+        return alku, None
+    return j, j.timestamp()
+
+
+async def hae(hass, eid: str, tunnit: int = 48, jalkeen=None) -> dict:
+    """Lue lokikirja (tai tallennin) jaksolta ja kokoa historia. `jalkeen` (#416): vain sen jälkeiset muutokset."""
     tunnit = max(1, min(int(tunnit or 48), MAKSIMI_TUNNIT))
     loppu = datetime.now(timezone.utc)
-    alku = loppu - timedelta(hours=tunnit)
+    alku, kaytetty = rajat(loppu, tunnit, jalkeen)
     from homeassistant.components.recorder import get_instance
 
     rec = get_instance(hass)
@@ -111,7 +123,9 @@ async def hae(hass, eid: str, tunnit: int = 48) -> dict:
     if rivit is None:
         from homeassistant.components.recorder import history
 
-        tilat = await rec.async_add_executor_job(history.state_changes_during_period, hass, alku, loppu, eid, False, None, True)
+        # Alkutila vain koko jaksolle: «jälkeen»-haussa se näkyisi uutena muutoksena.
+        tilat = await rec.async_add_executor_job(history.state_changes_during_period, hass, alku, loppu, eid, False, None,
+                                                 kaytetty is None)
         rivit = [{"entity_id": eid, "state": s.state, "when": s.last_changed} for s in (tilat or {}).get(eid, [])]
         lahde = "tallennin"
         tulos = kokoa(eid, rivit)
@@ -120,4 +134,4 @@ async def hae(hass, eid: str, tunnit: int = 48) -> dict:
                 t.update(syy="tuntematon", selite="Syy ei tiedossa (lokikirja ei käytössä)")
     else:
         tulos = kokoa(eid, rivit)
-    return {**tulos, "tunnit": tunnit, "lahde": lahde}
+    return {**tulos, "tunnit": tunnit, "lahde": lahde, **({"jalkeen": kaytetty} if kaytetty is not None else {})}

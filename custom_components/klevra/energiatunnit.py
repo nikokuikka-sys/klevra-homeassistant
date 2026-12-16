@@ -68,8 +68,27 @@ def lisaa_kesken(tulos, rivit5, laji, kerroin_kwh, tunti):
     return {**tulos, "tunnit": tunnit, "yhteensa": round(sum(x["kwh"] for x in tunnit), 3)}
 
 
-async def hae(hass, eid):
-    """Tämän päivän tunnit Home Assistantin tilastoista. Ei recorderia → tyhjä lista (ei virhettä näkymälle)."""
+def rajaa_jalkeen(tulos, tunti):
+    """Klevra-home #416: vain tunnista `tunti` alkaen (sovellus pitää aiemmat). `yhteensa` pysyy koko päivältä."""
+    if tunti is None:
+        return tulos
+    return {**tulos, "alkaen_tunti": tunti, "tunnit": [x for x in tulos["tunnit"] if x["tunti"] >= tunti]}
+
+
+def jalkeen_tunti(jalkeen, paivan_alku_ts, offset_s):
+    """Saman päivän `jalkeen` (epoch s) → paikallinen tunti; muu (eilinen, tuleva, kelvoton) → None (koko päivä)."""
+    try:
+        j = float(jalkeen)
+    except (TypeError, ValueError):
+        return None
+    if j != j or j < paivan_alku_ts or j >= paivan_alku_ts + 86400:
+        return None
+    return int(((j + offset_s) % 86400) // 3600)
+
+
+async def hae(hass, eid, jalkeen=None):
+    """Tämän päivän tunnit Home Assistantin tilastoista. Ei recorderia → tyhjä lista (ei virhettä näkymälle).
+    `jalkeen` (#416): vain sen tunnista alkaen; yhteensä koko päivältä."""
     tila = hass.states.get(eid)
     if tila is None:
         raise ValueError("laitetta_ei_loydy")
@@ -98,4 +117,5 @@ async def hae(hass, eid):
         tulos = lisaa_kesken(tulos, (d5 or {}).get(eid, []), laji, kerroin_kwh, nyt.hour)
     except Exception:  # noqa: BLE001  5 min tilasto on lisä; tunnit näkyvät ilman sitä
         pass
+    tulos = rajaa_jalkeen(tulos, jalkeen_tunti(jalkeen, alku.timestamp(), offset))
     return {**tulos, "laji": laji}
