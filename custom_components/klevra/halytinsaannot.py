@@ -16,8 +16,9 @@ import os
 import re
 
 TILAT = ("kotona", "kuorisuoja", "poissa")
-LAJIT = ("ovi", "ikkuna", "liike")
-KUORI = ("ovi", "ikkuna")
+LAJIT = ("ovi", "ikkuna", "liike", "lasirikko", "vuoto")  # 1.56.0: lasirikko ja vuoto
+KUORI = ("ovi", "ikkuna", "lasirikko")  # lasirikko on kuoren anturi
+VUOTO = "vuoto"  # 24 h -vahti: hälyttää kaikissa tiloissa, ei kuulu viritykseen (ks. anturi())
 OLETUKSET = {"poistumisviive_s": 30, "sisaantuloviive_s": 30, "sireeni_max_s": 180}
 RAJAT = {"poistumisviive_s": (0, 300), "sisaantuloviive_s": (0, 300), "sireeni_max_s": (10, 900)}
 KAYTTAJIA = 20
@@ -265,7 +266,7 @@ class Halytin:
 
     def _valvotut(self, tila):
         if tila == "poissa":
-            return [a for a in self.anturit if a["entity"] not in self.ohitetut]
+            return [a for a in self.anturit if a["laji"] != VUOTO and a["entity"] not in self.ohitetut]
         if tila == "kuorisuoja":
             return [a for a in self.anturit if a["laji"] in KUORI and a["entity"] not in self.ohitetut]
         return []
@@ -280,7 +281,7 @@ class Halytin:
             raise HalytinVirhe("ei_antureita")
         # 1.25.0: Kotona/Poissa-tila virittää ilman koodia omalla nimellään («Poissa-tila»).
         kuka = self.tunnista(koodi, nyt)[1] if koodi else (kuka or "sovellus")
-        relevantit = {a["entity"] for a in self.anturit if tila == "poissa" or a["laji"] in KUORI}
+        relevantit = {a["entity"] for a in self.anturit if a["laji"] != VUOTO and (tila == "poissa" or a["laji"] in KUORI)}
         auki_nyt = sorted(set(auki) & relevantit)
         if auki_nyt and not ohita:
             raise HalytinVirhe("anturi_auki", {"auki": auki_nyt})
@@ -309,6 +310,14 @@ class Halytin:
 
     def anturi(self, entity, laukesi, nyt):
         """Anturi laukesi (ovi auki / liike). Palauttaa toimet [('sireeni', bool), ('ilmoitus', entity)]."""
+        if laukesi and any(x["entity"] == entity and x["laji"] == VUOTO for x in self.anturit):
+            # 💧 1.56.0 [Home 1 16.12.2026]: vesivuoto hälyttää aina, myös kun hälytin on pois päältä: vahinko syntyy kotona
+            # ollessakin. Kriittinen ilmoitus joka kerta; sireeni vain, kun hälytin on viritetty (ei poistumisviiveessä).
+            self._kirjaa(nyt, "vuoto", tieto=entity)
+            toimet = [("vuoto", entity)]
+            if self.tila != "kotona" and self.vaihe not in ("poistuminen", "halytys"):
+                toimet += [x for x in self._halytys(nyt, entity) if x[0] == "sireeni"]
+            return toimet
         if not laukesi or self.tila == "kotona" or self.vaihe in ("poistuminen", "halytys"):
             return []
         a = next((x for x in self._valvotut(self.tila) if x["entity"] == entity), None)

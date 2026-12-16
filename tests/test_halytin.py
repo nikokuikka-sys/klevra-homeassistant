@@ -166,3 +166,69 @@ def test_vaara_koodi_virittaessa_tallennetaan_heti():
         kasittelijat = [k for n in ast.walk(f) if isinstance(n, ast.Try) for k in n.handlers]
         assert any(isinstance(k.type, ast.Name) and k.type.id == "HalytinVirhe"
                    and "self.tallenna()" in ast.unparse(k) for k in kasittelijat), nimi
+
+
+def test_lasirikko_ja_vuoto_ovat_kelvollisia_lajeja_1_56_0():
+    h = H.Halytin()
+    h.lisaa_kayttaja("Niko", "1234", T)
+    h.aseta(T, koodi="1234", anturit=[{"entity": "binary_sensor.lasi", "laji": "lasirikko"},
+                                      {"entity": "binary_sensor.vuoto_keittio", "laji": "vuoto"}])
+    assert [a["laji"] for a in h.anturit] == ["lasirikko", "vuoto"]
+    # tuntematon laji hylätään edelleen
+    with pytest.raises(H.HalytinVirhe, match="anturi_ei_kelpaa"):
+        h.aseta(T, koodi="1234", anturit=[{"entity": "binary_sensor.x", "laji": "palo"}])
+
+
+def test_lasirikko_valvotaan_kuorisuojassa_vuoto_ei_kuulu_viritykseen():
+    h = H.Halytin()
+    h.lisaa_kayttaja("Niko", "1234", T)
+    h.aseta(T, koodi="1234", anturit=[{"entity": "binary_sensor.lasi", "laji": "lasirikko"},
+                                      {"entity": "binary_sensor.vuoto_keittio", "laji": "vuoto"}])
+    assert [a["entity"] for a in h._valvotut("kuorisuoja")] == ["binary_sensor.lasi"]
+    assert [a["entity"] for a in h._valvotut("poissa")] == ["binary_sensor.lasi"]
+    # auki oleva vuotoanturi ei estä kumpaakaan virittämistä
+    h.virita("kuorisuoja", T, auki=["binary_sensor.vuoto_keittio"])
+    h._purku(T, "Niko")
+    h.virita("poissa", T, auki=["binary_sensor.vuoto_keittio"])
+
+
+def _vuotokoti():
+    h = H.Halytin()
+    h.lisaa_kayttaja("Niko", "1234", T)
+    h.aseta(T, koodi="1234", anturit=[{"entity": "binary_sensor.ovi", "laji": "ovi"},
+                                      {"entity": "binary_sensor.vuoto_keittio", "laji": "vuoto"}])
+    return h
+
+
+def test_vuoto_purettuna_ilmoitus_ei_sireenia():
+    h = _vuotokoti()
+    assert h.tila == "kotona"
+    assert h.anturi("binary_sensor.vuoto_keittio", True, T) == [("vuoto", "binary_sensor.vuoto_keittio")]
+    assert h.vaihe is None  # ei hälytystilaa, ei sireeniä
+    assert h.anturi("binary_sensor.vuoto_keittio", False, T) == []  # palautuminen ei ilmoita
+
+
+def test_vuoto_viritettyna_ilmoitus_ja_sireeni():
+    h = _vuotokoti()
+    h.virita("poissa", T)
+    h.aika(T + 31)
+    toimet = h.anturi("binary_sensor.vuoto_keittio", True, T + 40)
+    assert ("vuoto", "binary_sensor.vuoto_keittio") in toimet and ("sireeni", True) in toimet
+    assert ("ilmoitus", "binary_sensor.vuoto_keittio") not in toimet  # ei kaksoisilmoitusta «Hälytys»
+    # uusi vuoto sireenin soidessa ilmoittaa silti, mutta ei käynnistä sireeniä uudelleen
+    assert h.anturi("binary_sensor.vuoto_keittio", True, T + 50) == [("vuoto", "binary_sensor.vuoto_keittio")]
+
+
+def test_vuoto_poistumisviiveessa_ei_sireenia():
+    h = _vuotokoti()
+    h.virita("poissa", T)
+    assert h.vaihe == "poistuminen"
+    assert h.anturi("binary_sensor.vuoto_keittio", True, T + 1) == [("vuoto", "binary_sensor.vuoto_keittio")]
+
+
+def test_vuoto_toimi_kasitellaan_kriittisena_ilmoituksena():
+    """halytin.py tarvitsee Home Assistantin, joten tarkistetaan lähteestä: «vuoto»-toimi → laji halytin (kriittinen), «Vesivuoto»."""
+    src = (POLKU.parent / "halytin.py").read_text(encoding="utf-8")
+    haara = src[src.index('elif laji == "vuoto"'):src.index('elif laji == "ilmoitus"')]
+    assert '"Vesivuoto: "' in haara.replace("💧 ", "") or "Vesivuoto: " in haara
+    assert '"laji": "halytin"' in haara
