@@ -166,3 +166,10 @@ def test_ha_omat_kohteet_1_57_0():
     ]
     assert hallinta.ha_omat_kohteet(rivit, {}) == []
     assert len(hallinta.ha_omat_kohteet([{"id": str(i)} for i in range(400)], {str(i): f"automation.a{i}" for i in range(400)}, katto=150)) == 150
+
+
+def test_automaatiot_vastaus_sisaltaa_ha_omat():
+    """`_automaatiot` tarvitsee Home Assistantin, joten tarkistetaan lähteestä, että vastaus kantaa `ha_omat`-kentän."""
+    import pathlib
+    src = (pathlib.Path(hallinta.__file__)).read_text(encoding="utf-8")
+    assert '"ha_omat": ha_omat' in src and "ha_omat_kohteet(rivit, id_kartta, self.AUTOMAATIO_ETULIITE)" in src
