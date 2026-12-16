@@ -63,6 +63,14 @@ VAIHTO_SYYT = {
     "addon_required": "zwave_sovellus_vaaditaan",
     "already_in_progress": "zwave_kiireinen",
 }
+# 📻 Z-Wave JS:n RFRegion → nimi (korjausehdotus klevra-home #377: väärä alue = laitteita ei löydy koskaan).
+# Suomessa käyvät Eurooppa (0), Eurooppa Long Range (11) ja oletus (255 = EU).
+ALUEET = {0: "Europe", 1: "USA", 2: "Australia/New Zealand", 3: "Hong Kong", 5: "India", 6: "Israel", 7: "Russia",
+          8: "China", 9: "USA (Long Range)", 10: "USA (Long Range, backup)", 11: "Europe (Long Range)", 32: "Japan",
+          33: "Korea", 254: "Unknown", 255: "Default (EU)"}
+ALUEET_EU = {0, 11, 255}
+# ControllerStatus: 0 valmis, 1 ei vastaa (radio/moduuli ei vastaa), 2 jumissa (radiohäiriö).
+OHJAIN_TILAT = {0: "valmis", 1: "ei_vastaa", 2: "jumissa"}
 _PIN = re.compile(r"^\d{5}$")
 _QR = re.compile(r"^90\d{50,250}$")
 # Nimestä päätelty arvaus, vain järjestykseen ja korostukseen; käyttäjä valitsee aina itse.
@@ -245,6 +253,7 @@ async def tila(hass, zha_polut=()):
         ulos["ohjain"] = {"solmuja": len(getattr(c, "nodes", {}) or {}),
                           "liitostila": str(_arvo(getattr(c, "inclusion_state", "")))[:30],
                           "home_id": getattr(c, "home_id", None)}
+        ulos["ohjain"].update(await ohjaimen_tiedot(c))
         ulos["valmis"] = True
     except ZwaveVirhe:
         pass
@@ -264,6 +273,34 @@ def kaytossa_polku(e):
     """Merkinnän radio: verkkoradion `socket_path` (tcp://…) tai tikun `usb_path`, tai None."""
     d = dict(getattr(e, "data", None) or {})
     return str(d.get("socket_path") or d.get("usb_path") or "") or None
+
+
+async def ohjaimen_tiedot(c):
+    """📻 Alue, ohjaimen tila, firmware ja SDK (#377). Puuttuva tieto jää pois; tila ei kaadu siihen."""
+    t = {}
+    alue = _arvo(getattr(c, "rf_region", None))
+    if alue is None and hasattr(c, "async_get_rf_region"):
+        try:
+            alue = _arvo(await asyncio.wait_for(c.async_get_rf_region(), 5))
+        except Exception:  # noqa: BLE001  vanha Z-Wave JS tai ohjain ei vastaa
+            alue = None
+    try:
+        koodi = int(alue) if alue is not None else None
+    except (TypeError, ValueError):
+        koodi = None
+    if koodi is not None:
+        t.update(alue_koodi=koodi, alue=ALUEET.get(koodi, str(koodi)), alue_ok=koodi in ALUEET_EU)
+    tila = _arvo(getattr(c, "status", None))
+    try:
+        if tila is not None:
+            t["tila"] = OHJAIN_TILAT.get(int(tila), str(tila))
+    except (TypeError, ValueError):
+        pass
+    for avain, nimi in (("firmware", "firmware_version"), ("sdk", "sdk_version")):
+        v = getattr(c, nimi, None)
+        if v:
+            t[avain] = str(v)[:20]
+    return t
 
 
 async def _varmuuskopiot(hass):
@@ -425,6 +462,11 @@ async def liitos(hass, tapa, qr=None):
     c = _ohjain(hass)
     if tapa not in ("lisaa", "poista"):
         raise ZwaveVirhe("zwave_tapa_ei_kelpaa")
+    # 🔁 Sama pyyntö toiseen kertaan (tuplanapautus tai jonon uusinta, #377): oma liitos on jo käynnissä → se palautetaan,
+    #    ei «jo käynnissä» -virhettä, joka jäi ruudulle vaikka lisäys oikeasti eteni.
+    if zt.liitos and zt.liitos.get("tapa") == tapa and zt.liitos.get("vaihe") in ("aloitetaan", "odottaa") and not qr:
+        jaljella = max(0, LIITOS_AIKA_S - (int(time.time()) - int(zt.liitos.get("alkoi") or 0)))
+        return {"tapa": tapa, "kaynnissa": True, "auki_s": jaljella, "jo_kaynnissa": True}
     # IDLE (0) tai SMART_START (4, kuuntelee esiliitettyjä laitteita) = vapaa. Muut: lisäys/poisto/kiire jo käynnissä.
     if str(_arvo(getattr(c, "inclusion_state", 0))) not in ("0", "4"):
         raise ZwaveVirhe("zwave_kiireinen")
@@ -540,7 +582,18 @@ async def lopeta(hass):
     zt = tila_olio(hass)
     c = _ohjain(hass)
     if not zt.liitos:
-        return {"lopetettu": False}
+        # 🔴 Vieras tai jumiutunut lisäys/poisto (#377): alkoi HA:sta, toisesta sovelluksesta tai ennen lisäosan
+        #    uudelleenkäynnistystä. Pysäytetään ohjaimen liitostilan mukaan: 1 lisäys, 2 poisto, muu kiire → molemmat.
+        tila = str(_arvo(getattr(c, "inclusion_state", 0)))
+        if tila in ("0", "4"):
+            return {"lopetettu": False}
+        for nimi, kelpaa in (("async_stop_inclusion", tila != "2"), ("async_stop_exclusion", tila != "1")):
+            if kelpaa:
+                try:
+                    await getattr(c, nimi)()
+                except Exception:  # noqa: BLE001  ohjain voi olla jo pysähtynyt
+                    pass
+        return {"lopetettu": True, "vieras": True}
     await _pysayta(zt, c)
     if zt.liitos.get("vaihe") in ("aloitetaan", "odottaa", "pin", "turvaluokat", "loytyi"):
         _aseta(zt, vaihe="pysaytetty", dsk=None)

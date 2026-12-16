@@ -382,3 +382,54 @@ def test_verkkoradion_asennus_socket_kenttaan(monkeypatch):
         _asenna(_Hass(), list(VAIHEET_OK), "tcp://192.168.32.51:6638")
     with pytest.raises(Z.ZwaveVirhe, match="zwave_verkkoradio_ei_kelpaa"):
         _asenna(_Hass(), list(VAIHEET_OK), "tcp://8.8.8.8:6638")
+
+
+# ── #377: alue, ohjaimen tila, vieras/jumiutunut liitos ja tuplapyyntö (Niko 16.12.2026, SLZB-MRW10U) ──
+
+def test_tila_kertoo_alueen_ja_ohjaimen_tilan():
+    c = _Ohjain()
+    c.rf_region, c.status, c.firmware_version, c.sdk_version = 0, 0, "7.21", "7.21.3"
+    o = _aja(Z.tila(_Hass(ohjain=c)))["ohjain"]
+    assert o["alue"] == "Europe" and o["alue_ok"] is True and o["alue_koodi"] == 0
+    assert o["tila"] == "valmis" and o["firmware"] == "7.21" and o["sdk"] == "7.21.3"
+    c.rf_region, c.status = 1, 1
+    o = _aja(Z.tila(_Hass(ohjain=c)))["ohjain"]
+    assert o["alue"] == "USA" and o["alue_ok"] is False and o["tila"] == "ei_vastaa"
+    c.rf_region = 255
+    assert _aja(Z.tila(_Hass(ohjain=c)))["ohjain"]["alue_ok"] is True
+
+
+def test_alue_kysytaan_ohjaimelta_kun_sita_ei_ole_tilassa():
+    c = _Ohjain()
+
+    async def kysy():
+        return 11
+    c.async_get_rf_region = kysy
+    o = _aja(Z.tila(_Hass(ohjain=c)))["ohjain"]
+    assert o["alue"] == "Europe (Long Range)" and o["alue_ok"] is True
+
+
+def test_tila_ilman_aluetietoa_ei_kaadu():
+    o = _aja(Z.tila(_Hass(ohjain=_Ohjain())))["ohjain"]
+    assert "alue" not in o and "tila" not in o and o["solmuja"] == 1
+
+
+def test_lopeta_pysayttaa_vieraan_tai_jumiutuneen_liitoksen():
+    for tila, odotettu in ((1, [("lisays_seis",)]), (2, [("poisto_seis",)]), (3, [("lisays_seis",), ("poisto_seis",)])):
+        c = _Ohjain(tila)
+        assert _aja(Z.lopeta(_Hass(ohjain=c))) == {"lopetettu": True, "vieras": True}
+        assert c.loki == odotettu
+    for tila in (0, 4):
+        c = _Ohjain(tila)
+        assert _aja(Z.lopeta(_Hass(ohjain=c))) == {"lopetettu": False} and c.loki == []
+
+
+def test_tuplapyynto_palauttaa_kaynnissa_olevan_liitoksen():
+    c = _Ohjain()
+    hass, t = _liitos_kulku(c)
+    c.inclusion_state = 1          # ohjain on nyt lisäystilassa (oma lisäys)
+    toinen = _aja(Z.liitos(hass, "lisaa"))
+    assert toinen["kaynnissa"] and toinen["jo_kaynnissa"] and 0 < toinen["auki_s"] <= Z.LIITOS_AIKA_S
+    assert [x for x in c.loki if x[0] == "lisays"].__len__() == 1
+    with pytest.raises(Z.ZwaveVirhe, match="zwave_kiireinen"):
+        _aja(Z.liitos(hass, "poista"))       # eri tapa kesken: kiireinen kuten ennen
