@@ -41,6 +41,20 @@ def puhallin_id(nimi):
     return re.sub(r"[^a-z0-9]+", "_", t).strip("_")[:30]
 
 
+def alkupera(tila):
+    """Kuka käynnisti puhaltimen: Home Assistantin tilamuutoksen konteksti [Home 1 / Niko 16.12.2026: Varttivahti tai muu ohjaus voi kumota
+    Klevran sammutuksen]. Kontekstissa `user_id` (käyttäjä sovelluksesta tai käyttöliittymästä), `parent_id` (automaatio tai skripti); ei
+    kumpaakaan → muutos tuli HA:n ulkopuolelta (laite itse, Shellyn pilvi, Varttivahti)."""
+    c = getattr(tila, "context", None)
+    if c is None:
+        return "tuntematon lähde"
+    if getattr(c, "user_id", None):
+        return "Home Assistantin käyttäjä (sovellus tai käyttöliittymä)"
+    if getattr(c, "parent_id", None):
+        return "Home Assistantin automaatio tai skripti"
+    return "HA:n ulkopuolelta (laite itse tai pilvi, esim. Shelly tai Varttivahti)"
+
+
 def _luku(tila):
     try:
         return float(tila.state) if tila is not None else None
@@ -59,6 +73,7 @@ class OppivatPuhaltimet:
         self._tallennettu = 0.0
         self._yritetty = {}       # id → viimeisin päällekytkentäyritys (1.41.0)
         self.ohjausvirheet = {}   # id → {aika, viesti}
+        self._kaynnisti = {}      # id → {aika, teksti}: kuka käynnisti puhaltimen viimeksi (alkupera)
         self._ei_sammu = {}       # id → hetki, jolloin sammutus epäonnistui kahdesti (retake-jarru)
         self.loki = {}            # id → ohjausloki [{aika, teko, syy, tulos, viesti}] (1.42.0)
 
@@ -101,7 +116,8 @@ class OppivatPuhaltimet:
         return {"id": pid, "nimi": r["nimi"], "puhallin": r["puhallin"], "kosteus_anturi": r["kosteus"],
                 "lampo_anturi": r.get("lampo"), "sauna_anturi": r.get("sauna_lampo"), "puhallin_paalla": (t.state == "on") if t is not None else None,
                 "puhallin_tila": t.state if t is not None else "puuttuu", "ohjausvirhe": self.ohjausvirheet.get(pid),
-                "klevra_kaynnisti": bool(self.omat.get(pid)), "loki": list(reversed(self.loki.get(pid, [])[-30:])),
+                "klevra_kaynnisti": bool(self.omat.get(pid)),
+                "kaynnisti": (self._kaynnisti.get(pid) or {}).get("teksti") if k.get("syy") == "kasin_paalle" and k.get("tila") in ("kay", "kuivaus") else None, "loki": list(reversed(self.loki.get(pid, [])[-30:])),
                 **k, "profiili_ehdotus": ehdotus if ehdotus != k.get("profiili") else None}
 
     async def _alusta_historiasta(self, pid, kos):
@@ -237,7 +253,9 @@ class OppivatPuhaltimet:
         if uusi.state == "on" and not getattr(self, "_oma_ohjaus", False) and not self.omat.get(pid):
             if not self._jarru(pid) and o.kasin_kaynnissa(time.time()):
                 self.omat[pid] = True
-                self._kirjaa(pid, True, "kasin_paalle", "havaittu", "Puhallin käynnistettiin muualta; Klevra sammuttaa sen, kun tila on kuiva.")
+                a = alkupera(uusi)
+                self._kaynnisti[pid] = {"aika": int(time.time()), "teksti": a}
+                self._kirjaa(pid, True, "kasin_paalle", "havaittu", f"Puhallin käynnistettiin: {a}. Klevra sammuttaa sen, kun tila on kuiva.")
                 self._paivita_anturit(pid)
             return
         if uusi.state == "off" and self.omat.get(pid) and o.tila in ("kay", "kuivaus") and not getattr(self, "_oma_ohjaus", False):
@@ -289,7 +307,9 @@ class OppivatPuhaltimet:
             p = self.hass.states.get(r["puhallin"])
             if p is not None and p.state == "on" and not self._jarru(pid) and o.kasin_kaynnissa(time.time()):
                 self.omat[pid] = True
-                self._kirjaa(pid, True, "kasin_paalle", "havaittu", "Puhallin kävi jo; Klevra sammuttaa sen, kun tila on kuiva.")
+                a = alkupera(p)
+                self._kaynnisti[pid] = {"aika": int(time.time()), "teksti": a}
+                self._kirjaa(pid, True, "kasin_paalle", "havaittu", f"Puhallin kävi jo (käynnisti: {a}); Klevra sammuttaa sen, kun tila on kuiva.")
         elif toimi is None and o.tila in ("kay", "kuivaus") and self.omat.get(pid):
             # 🔴 1.41.0 [Niko 15.12.2026 «ei tunnu menevän päälle kun kosteus nousee»]: jos päällekytkentä epäonnistui
             # (laite ei vastannut tai oli tavoittamattomissa), Klevra jäi tilaan «käy» eikä yrittänyt uudelleen.
