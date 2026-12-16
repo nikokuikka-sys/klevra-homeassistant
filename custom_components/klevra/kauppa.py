@@ -23,7 +23,19 @@ VIRALLINEN_REPO = "core"
 SUOSITELLUT = (
     "core_matter_server", "core_mosquitto", "core_openthread_border_router", "core_zwave_js", "core_samba", "core_ssh",
     "core_configurator", "a0d7b954_vscode", "45df7312_zigbee2mqtt",
+    # 🎵 HALLINTA 52 (Niko 17.12.2026, hyväksytty kysymyksestä: «Music Assistant sallittu»): Spotify kodin kaiuttimiin.
+    "d5369777_music_assistant",
 )
+#: Suosittelemat, joiden varasto ei ole Supervisorissa valmiina: slug → virallinen varasto ja näytettävä nimi/kuvaus.
+#: Kauppa näyttää rivin jo ennen varastoa, ja `asenna` lisää VAIN tämän varaston, jos slugia ei löydy.
+#: Slugin etuliite = sha1(varaston URL)[:8] (Supervisor), joten väärä varasto ei voi tuottaa samaa slugia.
+SUOSITELLUT_VARASTOT = {
+    "d5369777_music_assistant": {
+        "varasto": "https://github.com/music-assistant/home-assistant-addon",
+        "nimi": "Music Assistant Server",
+        "kuvaus": "Spotify ja muut musiikkipalvelut kodin kaiuttimiin (Cast, Sonos, AirPlay). Spotify vaatii Premiumin.",
+    },
+}
 LISTA_MAX = 300
 README_MAX = 4000
 KUVAKE_MAX = 60_000
@@ -139,6 +151,30 @@ def asiakas(hass):
     return get_supervisor_client(hass)
 
 
+def puuttuvat_suositellut(rivit: list) -> list:
+    """🎵 Suositellut, joiden varasto ei vielä ole kaupassa → paikkarivi (asennus lisää varaston). Puhdas funktio."""
+    olemassa = {r["slug"] for r in rivit}
+    return [{"slug": slug, "nimi": v["nimi"], "kuvaus": v["kuvaus"], "versio": None, "uusin": None, "asennettu": False,
+             "tila": None, "paivitys": False, "repositorio": slug.split("_", 1)[0], "ryhma": "suositellut",
+             "varasto_puuttuu": True}
+            for slug, v in SUOSITELLUT_VARASTOT.items() if slug not in olemassa]
+
+
+async def lisaa_varasto(c, slug: str) -> bool:
+    """Lisää suositellun sovelluksen virallisen varaston (vain SUOSITELLUT_VARASTOT). True = lisättiin tai ladattiin."""
+    v = SUOSITELLUT_VARASTOT.get(slug)
+    if not v:
+        return False
+    varastot = [str(_a(r, "source") or "").rstrip("/") for r in await c.store.repositories_list()]
+    if v["varasto"] in varastot:
+        await c.store.reload()
+    else:
+        from aiohasupervisor.models import StoreAddRepository
+
+        await c.store.add_repository(StoreAddRepository(repository=v["varasto"]))
+    return True
+
+
 async def kauppa(hass, tiedot: dict, c=None) -> dict:
     c = c or asiakas(hass)
     lisat = await c.store.addons_list()
@@ -149,16 +185,26 @@ async def kauppa(hass, tiedot: dict, c=None) -> dict:
     except Exception:  # noqa: BLE001 — tila puuttuu, lista silti
         pass
     rivit = [rivi(a, repot, tilat) for a in lisat if str(_a(a, "slug") or "") not in KIELLETYT]
+    yhteensa = len(rivit)   # kaupan oikeat sovellukset; paikkarivit eivät kasvata lukua
+    rivit += puuttuvat_suositellut(rivit)   # 🎵 HALLINTA 52: Music Assistant näkyy ennen varastoa
     ryhma_ = tiedot.get("ryhma") if tiedot.get("ryhma") in ("asennetut", "suositellut", "viralliset", "yhteiso") else None
     lista = suodata(rivit, tiedot.get("haku"), ryhma_)
     # 🔴 Avain `kauppa`, ei `sovellukset`: sovelluksen tulosmallissa `sovellukset` on jo vanhan toiminnon (eri muoto).
-    return {"kauppa": lista, "yhteensa": len(rivit), "naytetaan": len(lista)}
+    return {"kauppa": lista, "yhteensa": yhteensa, "naytetaan": len(lista)}
 
 
 async def tiedot(hass, tiedot_: dict, c=None) -> dict:
     slug = tarkista_slug(tiedot_.get("slug"))
     c = c or asiakas(hass)
-    s = await c.store.addon_info(slug)
+    try:
+        s = await c.store.addon_info(slug)
+    except Exception:  # noqa: BLE001 — 🎵 suositeltu ilman varastoa: perustiedot ilman README:tä
+        if slug not in SUOSITELLUT_VARASTOT:
+            raise
+        v = SUOSITELLUT_VARASTOT[slug]
+        return {"sovellus": {"slug": slug, "nimi": v["nimi"], "kuvaus": v["kuvaus"], "asennettu": False,
+                             "repositorio": slug.split("_", 1)[0], "ryhma": "suositellut", "varasto_puuttuu": True,
+                             "readme": None, "kuvake": False, "asetukset_url": "/hassio/addon/%s/info" % slug}}
     repo = str(_a(s, "repository") or "")
     ulos = {
         "slug": slug, "nimi": _a(s, "name"), "kuvaus": _a(s, "description"), "versio": _a(s, "version"),
@@ -199,7 +245,12 @@ async def kuvake(hass, tiedot_: dict, c=None) -> dict:
 async def asenna(hass, tiedot_: dict, c=None) -> dict:
     slug = tarkista_slug(tiedot_.get("slug"))
     c = c or asiakas(hass)
-    s = await c.store.addon_info(slug)
+    try:
+        s = await c.store.addon_info(slug)
+    except Exception:  # noqa: BLE001 — 🎵 suositellun varasto puuttuu: lisätään se (vain tämä) ja yritetään kerran uudelleen
+        if not await lisaa_varasto(c, slug):
+            raise
+        s = await c.store.addon_info(slug)
     asennus_lupa(slug, str(_a(s, "repository") or ""), tiedot_.get("vahvistettu") is True, _a(s, "rating"))
     oli = bool(_a(s, "installed"))
     if not oli:

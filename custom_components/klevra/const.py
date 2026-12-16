@@ -104,6 +104,9 @@ SALLITUT = {
         "turn_on", "turn_off", "volume_up", "volume_down", "volume_set", "volume_mute",
         "media_play", "media_pause", "media_play_pause", "media_stop",
         "media_next_track", "media_previous_track", "select_source",
+        # 🎵 HALLINTA 52 (Music Assistant): soittolistan toisto ja soittimien ryhmitys. Kentät rajataan
+        # (`MEDIA_KENTAT`, hallinta.tarkista_kentat): vain Spotify- ja MA-kirjaston URIt, ei vapaita URL-osoitteita.
+        "play_media", "join", "unjoin",
     },
     # Kaukosäädin: Elisa Viihde, Apple TV, Android TV. Vain napin painallus.
     "remote": {"send_command", "turn_on", "turn_off"},
@@ -133,6 +136,13 @@ SIJAINTI_ATTR = frozenset({"latitude", "longitude", "gps_accuracy", "altitude", 
 # jottei yksi komento voi osua koko kotiin (`entity_id: all`).
 KIELLETYT_KENTAT = {"entity_id", "device_id", "area_id", "label_id"}
 
+# 🎵 HALLINTA 52: palvelut, joiden KAIKKI kentät tarkistetaan (muut kentät → hylätään). Ilman tätä play_media
+# soittaisi minkä tahansa URL-osoitteen kodin kaiuttimista, ja join liittäisi minkä tahansa entiteetin.
+MEDIA_URI = r"^(spotify:(playlist|album|track|artist):[A-Za-z0-9]{10,40}|spotify://(playlist|album|track|artist)/[A-Za-z0-9]{10,40}|library://(playlist|album|track|artist|radio)/[A-Za-z0-9_-]{1,64})$"
+MEDIA_TYYPIT = ("music", "playlist", "album", "track", "artist")
+MEDIA_JONO = ("play", "replace", "next", "add")
+RYHMA_MAX = 10
+
 # ═══════════════════════════════════════════════════════════════════════════
 # 🛠 HALLINTAKANAVA [RANTA 17.11.2026, Niko klo 14.28]
 #
@@ -158,7 +168,11 @@ KIELLETYT_KENTAT = {"entity_id", "device_id", "area_id", "label_id"}
 #    autopaivitys.py: ryhmät (Klevra, laitteet, sovellukset, HA), yöikkuna, esteet, odotus, yksi kerrallaan, loki.
 # ── 🛍 1.73.0 (HALLINTA 51): sovelluskauppa (kauppa.py) [Niko 17.12.2026 klo 00.05, Spotify Connect]:
 #    kauppa, sovellus_tiedot, sovellus_kuvake, sovellus_asenna (yhteisö vain vahvistettuna), sovellus_kaynnista/_pysayta/_kaynnistys_auto.
-HALLINTA_VERSIO = 51
+# ── 🎵 HALLINTA 52 (Niko 17.12.2026, hyväksytty kysymyksestä: «Spotify-soittolista Elisa Viihde -soundbarissa»): Music Assistant
+#    kaupan suosittelemana (kauppa.SUOSITELLUT + SUOSITELLUT_VARASTOT), integraatio `music_assistant` katalogiin,
+#    media_player.play_media (vain Spotify- ja MA-kirjaston URIt), join/unjoin ja `musiikki_soittolistat`.
+#    🔴 Numero Home 1:ltä ennen yhdistämistä (51 = sovelluskauppa).
+HALLINTA_VERSIO = 52
 LISAOSA_VERSIO = "1.73.1"
 HALLINTA_TOIMINNOT = (
     "tila",            # HA-versio, integraatiot, Zigbee/Matter valmiina?
@@ -352,6 +366,8 @@ HALLINTA_TOIMINNOT = (
     "sovellus_kaynnista",        # {slug}
     "sovellus_pysayta",          # {slug}
     "sovellus_kaynnistys_auto",  # {slug, auto}
+    # ── HALLINTA 52: musiikki (Music Assistant) ──
+    "musiikki_soittolistat",  # MA:n soittolistat {nimi, uri, kuva} ja MA-soittimet {entity_id, nimi}; ei MA → ma: false
 )
 
 # ══ 1.11.0 (HALLINTA_VERSIO 7): LAUKAISIMET, EHDOT JA SÄÄENNUSTE ══════════
@@ -419,6 +435,8 @@ HALLINTA_KATALOGI = (
     "smlight",
     "vallox", "vicare", "mill", "nibe_heatpump",
     "hue", "tuya", "sonos", "cast", "apple_tv", "androidtv_remote",
+    # 🎵 HALLINTA 52: Music Assistant (yleensä HA löytää sen itse, kun sovellus on asennettu).
+    "music_assistant",
     "samsungtv", "webostv", "met", "nordpool", "easee", "zaptec",
     # ☀️⚡ 1.36.0 [Niko 15.12.2026: «aurinko invertterit sekä muut sähköauton lataus sekä sensibo»]: HA:n omat.
     "sensibo",

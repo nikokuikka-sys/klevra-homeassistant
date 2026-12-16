@@ -592,7 +592,7 @@ class Klevrasilta:
             if self.suodatin and not self._jaettu(entiteetti):
                 _LOGGER.warning("Klevra: %s ei ole jaettu Klevraan, komento ohitetaan", entiteetti)
                 return
-            pari, syy = tarkista_palvelu(entiteetti, palvelu)
+            pari, syy = tarkista_palvelu(entiteetti, palvelu, tiedot)   # 🎵 HALLINTA 51: myös kentät (play_media, join)
             if pari is None:
                 _LOGGER.warning(
                     "Klevra: %s / %s hylattiin (%s), ohitetaan", palvelu, entiteetti, syy

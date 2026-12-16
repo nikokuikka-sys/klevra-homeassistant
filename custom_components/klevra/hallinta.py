@@ -52,6 +52,10 @@ from .const import (
     KIELLETYT_KENTAT,
     SALLITUT,
     SOVELLUS_KATALOGI,
+    MEDIA_JONO,
+    MEDIA_TYYPIT,
+    MEDIA_URI,
+    RYHMA_MAX,
 )
 
 _LOGGER = logging.getLogger(__name__)
@@ -364,7 +368,52 @@ def _kentat_skeemasta(skeema):
     return kentat
 
 
-def tarkista_palvelu(entiteetti, palvelu):
+def soittolistat(vastaus, katto=200):
+    """MA:n `get_library`-vastaus → [{nimi, uri, kuva}] (vain URI:lliset, katto). Puhdas funktio testiä varten."""
+    ulos = []
+    for i in (vastaus or {}).get("items") or []:
+        if not isinstance(i, dict):
+            continue
+        uri = str(i.get("uri") or "")
+        if not uri:
+            continue
+        kuva = i.get("image")
+        if isinstance(kuva, dict):
+            kuva = kuva.get("path") or kuva.get("url")
+        ulos.append({"nimi": str(i.get("name") or uri)[:120], "uri": uri[:300],
+                     **({"kuva": str(kuva)[:500]} if isinstance(kuva, str) and kuva.startswith("http") else {})})
+    return ulos[:katto]
+
+
+def tarkista_kentat(domain, nimi, tiedot):
+    """🎵 HALLINTA 52: palvelut, joiden kaikki kentät tarkistetaan. None = kunnossa, muuten syy.
+
+    play_media: vain Spotify- ja Music Assistantin kirjaston URI (ei URL-osoitteita), tunnettu tyyppi ja jonotapa.
+    join: 1–RYHMA_MAX media_player-jäsentä. unjoin: ei kenttiä. Tuntematon kenttä → hylätään."""
+    if domain != "media_player" or nimi not in ("play_media", "join", "unjoin"):
+        return None
+    t = {k: v for k, v in (tiedot or {}).items() if k not in KIELLETYT_KENTAT}
+    if nimi == "play_media":
+        if set(t) - {"media_content_id", "media_content_type", "enqueue"}:
+            return "kentat_ei_kelpaa"
+        if not isinstance(t.get("media_content_id"), str) or not re.fullmatch(MEDIA_URI, t["media_content_id"]):
+            return "media_ei_kelpaa"
+        if t.get("media_content_type") not in MEDIA_TYYPIT:
+            return "media_ei_kelpaa"
+        if "enqueue" in t and t["enqueue"] not in MEDIA_JONO:
+            return "kentat_ei_kelpaa"
+        return None
+    if nimi == "join":
+        j = t.get("group_members")
+        if set(t) - {"group_members"} or not isinstance(j, list) or not 1 <= len(j) <= RYHMA_MAX:
+            return "kentat_ei_kelpaa"
+        if not all(isinstance(x, str) and re.fullmatch(r"media_player\.[a-z0-9_]{1,250}", x) for x in j):
+            return "kentat_ei_kelpaa"
+        return None
+    return "kentat_ei_kelpaa" if t else None
+
+
+def tarkista_palvelu(entiteetti, palvelu, tiedot=None):
     """Kaksi porttia jokaiselle palvelukutsulle. (domain, nimi) tai (None, syy).
 
     🔴 YKSI SÄÄNTÖ, YKSI PAIKKA. Tämä oli ennen kopioituna `__init__.py`:n
@@ -386,6 +435,9 @@ def tarkista_palvelu(entiteetti, palvelu):
         return None, "palvelu_ei_sallittu"
     if entiteetti.split(".")[0] != domain:
         return None, "palvelu_ei_sovi_entiteetille"
+    syy = tarkista_kentat(domain, nimi, tiedot)   # 🎵 HALLINTA 52: play_media, join, unjoin
+    if syy:
+        return None, syy
     return (domain, nimi), None
 
 
@@ -2215,7 +2267,7 @@ class Hallinta:
         palvelu = str(t.get("palvelu") or "")
         # 🔴 SAMA PORTTI KUIN SUORALLA KOMENNOLLA. Automaatio on komento joka
         # ajetaan myöhemmin; sen tarkistus ei saa olla löysempi.
-        pari, syy = tarkista_palvelu(entiteetti, palvelu)
+        pari, syy = tarkista_palvelu(entiteetti, palvelu, t.get("data"))   # 🎵 HALLINTA 52: myös kentät
         if pari is None:
             raise Hylatty(syy)
         domain, nimi_p = pari
@@ -3425,6 +3477,31 @@ class Hallinta:
         from homeassistant.components.hassio import AddonManager
 
         return AddonManager(self.hass, _LOGGER, slug, slug)
+
+    # ── 🎵 Musiikki (HALLINTA 52, Niko 17.12.2026: Spotify-soittolista Elisa Viihde -soundbareissa) ──────────────
+    async def _musiikki_soittolistat(self, _tiedot):
+        """Music Assistantin soittolistat (Spotify mukaan lukien) ja MA-soittimet. Ei MA:ta → {ma: false}."""
+        merkinnat = [e for e in self.hass.config_entries.async_entries("music_assistant")
+                     if str(_arvo(getattr(e, "state", ""))) == "loaded"]
+        if not merkinnat:
+            return {"ma": False, "soittolistat": [], "soittimet": []}
+        from homeassistant.helpers import entity_registry
+
+        soittimet = []
+        for e in entity_registry.async_get(self.hass).entities.values():
+            if e.platform != "music_assistant" or e.domain != "media_player" or e.disabled_by:
+                continue
+            st = self.hass.states.get(e.entity_id)
+            nimi = (st.name if st is not None else None) or e.name or e.original_name or e.entity_id
+            soittimet.append({"entity_id": e.entity_id, "nimi": str(nimi)[:80]})
+        try:
+            v = await self.hass.services.async_call(
+                "music_assistant", "get_library",
+                {"config_entry_id": merkinnat[0].entry_id, "media_type": "playlist", "limit": 200, "order_by": "name"},
+                blocking=True, return_response=True)
+        except Exception as e:  # noqa: BLE001  MA:n virhe näkyy syynä, ei kaada siltaa
+            raise Hylatty("music_assistant_virhe", {"virhe": str(e)[:200]}) from None
+        return {"ma": True, "soittolistat": soittolistat(v), "soittimet": soittimet[:50]}
 
     async def _sovellukset(self, _tiedot):
         if "hassio" not in set(getattr(self.hass.config, "components", set()) or set()):

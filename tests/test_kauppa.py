@@ -87,7 +87,8 @@ def test_ryhmat_haku_ja_jarjestys():
     assert r["core_samba"]["ryhma"] == "suositellut" and r["core_letsencrypt"]["ryhma"] == "viralliset"
     assert r["a0d7b954_spotify"]["ryhma"] == "yhteiso" and r["a0d7b954_spotify"]["repo_nimi"] == "Home Assistant Community Add-ons"
     assert r["core_mosquitto"]["tila"] == "started" and r["core_samba"]["tila"] is None
-    assert [x["slug"] for x in aja("kauppa", {"haku": "SPOTIFY"}, c)["kauppa"]] == ["a0d7b954_spotify"]
+    # 🎵 HALLINTA 52: Spotifyä etsivä näkee ensin Klevran suositteleman Music Assistantin (suositellut ennen yhteisöä).
+    assert [x["slug"] for x in aja("kauppa", {"haku": "SPOTIFY"}, c)["kauppa"]] == ["d5369777_music_assistant", "a0d7b954_spotify"]
     assert [x["slug"] for x in aja("kauppa", {"ryhma": "asennetut"}, c)["kauppa"]] == ["core_mosquitto"]
     assert [x["slug"] for x in aja("kauppa", {"ryhma": "yhteiso"}, c)["kauppa"]] == ["a0d7b954_spotify"]
 
