@@ -375,3 +375,34 @@ def test_asennus_verkko_ei_valmistu_kerrotaan(monkeypatch):
     asyncio.run(aja())
     a = Z.tila_olio(hass).asennus
     assert a["vaihe"] == "valmis" and a["huomio"] == "zwave_ei_valmis"
+
+
+# ── radio_kartoita ei koe Z-Wave JS:n käyttämää porttia ──
+
+def test_radio_kartoita_ei_koe_zwaven_kayttamaa_porttia():
+    from test_silta import hallinta
+
+    zw = types.SimpleNamespace(entry_id="z1", data={"socket_path": "tcp://192.168.32.148:6638"})
+    hass = types.SimpleNamespace(config_entries=types.SimpleNamespace(
+        async_entries=lambda d: [zw] if d == "zwave_js" else []))
+    h = hallinta.Hallinta(hass)
+    koetut = []
+
+    async def auki(host, portti):
+        koetut.append((host, portti))
+        return True
+
+    async def tunnista(polku, *a):
+        return None
+
+    async def ei_usb():
+        return {}
+
+    h._radiohostit = lambda annettu: ["192.168.32.148"]
+    h._portti_auki = auki
+    h._tunnista_radio = tunnista
+    h._zigbee_usb_portit = ei_usb
+    tulos = asyncio.run(h._radio_kartoita({}))
+    tilat = {r["portti"]: r["tila"] for r in tulos["radiot"]}
+    assert tilat == {6638: "zwave_kayttaa", 7638: "ei_zigbee"}
+    assert koetut == [("192.168.32.148", 7638)]
