@@ -2763,6 +2763,14 @@ class Hallinta:
                 polut.append(str(laite["path"]))
         return polut
 
+    async def _vanhan_kayttajat(self, polku):
+        from . import laitekayttajat
+
+        try:
+            return await laitekayttajat.selvita(self.hass, polku, ohita=("zha",))
+        except Exception:  # noqa: BLE001  lisätieto; kartoitus ei kaadu siihen
+            return []
+
     def _zwave_polut(self):
         """Z-Wave JS:n käyttämät radiot (verkkoradion tcp://… tai tikun polku)."""
         from .zwave import kaytossa_polku
@@ -2920,6 +2928,8 @@ class Hallinta:
             "radiot": radiot,
             "zha_kaytossa": bool(kaytossa),
             "zha_polut": kaytossa,
+            # 🔌 Muut ZHA:n nykyisen laitteen käyttäjät (OTBR, Z-Wave JS …): varoitus ennen Zigbee-siirron vahvistusta.
+            "vanhan_kayttajat": await self._vanhan_kayttajat(kaytossa[0] if kaytossa else None),
             # Yksi selvä ehdotus, jos sellainen on. Monta = käyttäjä valitsee.
             "ehdotus": zigbee[0] if len(zigbee) == 1 and not kaytossa else None,
             # 🔁 1.53.0: ZHA käyttää vanhaa radiota, ja toisella laitteella on yksi vapaa Zigbee-radio → vaihtoehdotus.

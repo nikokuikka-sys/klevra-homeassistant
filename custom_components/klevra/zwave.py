@@ -218,6 +218,13 @@ async def tila(hass, zha_polut=()):
         ulos["valmis"] = str(_arvo(getattr(e, "state", ""))).lower() in ("loaded", "configentrystate.loaded")
         # Käytössä oleva radio: «Käytössä: Z-Wave-verkko tässä radiossa (slzb-mrw10u.local:6638)».
         ulos["polku"] = kaytossa_polku(e)
+        # 🔌 Muut saman laitteen käyttäjät (OTBR, Zigbee …): sovellus varoittaa ennen radion vaihtoa (laitekayttajat.py).
+        try:
+            from . import laitekayttajat
+
+            ulos["vanhan_kayttajat"] = await laitekayttajat.selvita(hass, ulos["polku"], ohita=("zwave_js",))
+        except Exception:  # noqa: BLE001  lisätieto; tila ei kaadu siihen
+            ulos["vanhan_kayttajat"] = []
     if "hassio" in set(getattr(hass.config, "components", set()) or set()):
         try:
             info = await _sovellushallinta(hass).async_get_addon_info()
