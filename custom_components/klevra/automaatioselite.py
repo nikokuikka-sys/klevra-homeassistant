@@ -342,6 +342,11 @@ def toiminto(a, nimi=None):
     if "choose" in a:
         n = len(_lista(a["choose"])) + (1 if "default" in a else 0)
         return f"Valinta: {n} vaihtoehtoa"
+    if a.get("alias") == "klevra_pida_paalla" and _lista(a.get("then")):
+        # 🌅 1.54.1 (#278): Klevran suojaama sammutus «Jätä päälle» -ikkunan laitteelle.
+        ajat = [f"{str(c.get('after', ''))[:5]}–{str(c.get('before', ''))[:5]}"
+                for e in _lista(a.get("if")) if isinstance(e, dict) for c in _lista(e.get("conditions")) if isinstance(c, dict)]
+        return toiminto(_lista(a["then"])[0], nimi) + (f" (ei «Jätä päälle» -aikana {', '.join(ajat)})" if ajat else "")
     if "if" in a:
         n = 1 + (1 if "else" in a else 0)
         return f"Valinta: {n} vaihtoehtoa (jos {'; '.join(ehto(x, nimi) for x in _lista(a['if']))})"
