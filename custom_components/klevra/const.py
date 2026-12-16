@@ -147,8 +147,8 @@ KIELLETYT_KENTAT = {"entity_id", "device_id", "area_id", "label_id"}
 #
 # 🔴 NIMETYT TOIMINNOT, EI VAPAATA KUTSUA. Jokainen alla oleva on yksi
 # Python-funktio `hallinta.py`:ssa. Palvelin ei voi pyytää mitään muuta.
-HALLINTA_VERSIO = 32
-LISAOSA_VERSIO = "1.54.0"
+HALLINTA_VERSIO = 33
+LISAOSA_VERSIO = "1.55.0"
 HALLINTA_TOIMINNOT = (
     "tila",            # HA-versio, integraatiot, Zigbee/Matter valmiina?
     "loydetyt",        # HA:n itse löytämät laitteet (zeroconf, dhcp, ssdp…)
@@ -257,6 +257,10 @@ HALLINTA_TOIMINNOT = (
     #    `radio_kartoita` listaa myös USB-tikut (usb: true, polku), `zha_asenna` ja `zha_vaihda_radio` hyväksyvät
     #    `polku`-kentän HA:n sarjaporttiluettelosta ──
     "zha_vaihto_tila",     # {siirto: {...}} siirron eteneminen: vaihe, vaiheet, valmis, virhe, vanha_nollaamatta
+    # ── 1.55.0 (HALLINTA_VERSIO 33): lämmityksen aikataulu kotona [Niko 16.12.2026, klevra-home docs/suunnitelmat/LAMMITYS-OHJAUS.md erä B] ──
+    "lammitys_aikataulu",         # {entity_id, kh, versio, voimassa_asti, jaksot[≤24]}: ajetaan kotona voimassa_asti (≤ 6 h) asti, sitten palautus
+    "lammitys_aikataulu_poista",  # {entity_id?}: aikataulu pois ja laite takaisin talteen otettuun tilaan
+    "lammitys_aikataulu_tila",    # {aikataulut: [{entity_id, kh, versio, voimassa_asti, nyt, viimeisin_virhe?}]}
     # ── 1.49.0 (HALLINTA_VERSIO 29): ei uusia toimintoja; puhaltimen perustaso 7 vrk:n mediaani ja sammutus heti perustason +
     #    marginaalin alla (Varttivahdin tapa, korjausehdotus #197 «yrittää liian kuivaksi»); tasanne 15 min ──
     # ── 1.48.0 (HALLINTA_VERSIO 29): laitteen historia, korjausehdotus #187 [Niko 16.12.2026 «milloin se on syttynyt ja
