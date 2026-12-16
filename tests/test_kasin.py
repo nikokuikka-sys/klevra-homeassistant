@@ -47,4 +47,4 @@ def test_puhallin_ottaa_omistuksen_lahteessa():
     l = (JUURI / "puhallin.py").read_text()
     assert 'if uusi.state == "on" and not getattr(self, "_oma_ohjaus", False) and not self.omat.get(pid):' in l
     assert 'elif p is not None and o.aset.get("kasin_sammutus"):' in l
-    assert 'if p is not None and p.state == "on" and o.kasin_kaynnissa(time.time()):' in l
+    assert 'if p is not None and p.state == "on" and not self._jarru(pid) and o.kasin_kaynnissa(time.time()):' in l   # + retake-jarru

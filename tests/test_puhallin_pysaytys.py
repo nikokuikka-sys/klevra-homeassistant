@@ -113,3 +113,32 @@ def test_toinen_yritys_ei_ajasta_kolmatta_tarkistusta_loopiksi():
     _KIRJAT.pop(0)[1](None)
     _aja(h)
     assert len(h.kutsut) == 1 and "ei sammu" in p.ohjausvirheet["kylpy"]["viesti"]
+
+
+def test_retake_jarru_sammutuksen_epaonnistuttua_ei_oteta_uudelleen_hoitoon():
+    h, p = _uusi()
+    ottoja = []
+    p.oppivat["kylpy"] = types.SimpleNamespace(tila="odottaa", syy="kuiva", kasin_kaynnissa=lambda t: ottoja.append(t) or True)
+    p._paivita_anturit = lambda pid: None
+    off, on = types.SimpleNamespace(state="off"), types.SimpleNamespace(state="on")
+    p._kasin("kylpy", off, on)                       # ennen epäonnistumista: otetaan hoitoon
+    assert len(ottoja) == 1
+    p.omat["kylpy"] = False
+    asyncio.run(p._ohjaa("kylpy", False, P.PYSAYTYS_YRITYKSIA))
+    _KIRJAT.pop(0)[1](None)                           # kakkoskierroksen tarkistus: yhä päällä → jarru
+    _aja(h)
+    assert "kylpy" in p._ei_sammu
+    p._kasin("kylpy", off, on)
+    assert len(ottoja) == 1                           # jarru: ei uutta hoitoonottoa
+    p._ei_sammu["kylpy"] -= P.EI_SAMMU_JARRU_S + 1     # jarru vanhenee
+    p._kasin("kylpy", off, on)
+    assert len(ottoja) == 2
+
+
+def test_jarru_puretaan_kun_laite_pysahtyy():
+    h, p = _uusi()
+    p._ei_sammu["kylpy"] = 1.0
+    asyncio.run(p._ohjaa("kylpy", False))
+    h.tila[0] = "off"
+    _KIRJAT.pop(0)[1](None)
+    assert "kylpy" not in p._ei_sammu

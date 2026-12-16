@@ -28,6 +28,7 @@ PUHALLIN_KATTO = 10
 TALLENNUS_S = 300
 LOKI_MAX = 60
 TARKISTUS_S = 120   # 1.42.0: näin kauan käynnistyksestä tarkistetaan, että laite oikeasti käy
+EI_SAMMU_JARRU_S = 3600   # sammutus epäonnistui kahdesti: puhallinta ei oteta uudelleen «käsin käynnistettynä» tämän ajan
 PYSAYTYS_YRITYKSIA = 2   # Home 1 / Niko 16.12.2026: sammutus tarkistetaan; yksi uusintayritys, sitten ilmoitus
 
 
@@ -58,6 +59,7 @@ class OppivatPuhaltimet:
         self._tallennettu = 0.0
         self._yritetty = {}       # id → viimeisin päällekytkentäyritys (1.41.0)
         self.ohjausvirheet = {}   # id → {aika, viesti}
+        self._ei_sammu = {}       # id → hetki, jolloin sammutus epäonnistui kahdesti (retake-jarru)
         self.loki = {}            # id → ohjausloki [{aika, teko, syy, tulos, viesti}] (1.42.0)
 
     # ── Varasto ──────────────────────────────────────────────────────────────
@@ -233,7 +235,7 @@ class OppivatPuhaltimet:
             return
         o = self.oppivat[pid]
         if uusi.state == "on" and not getattr(self, "_oma_ohjaus", False) and not self.omat.get(pid):
-            if o.kasin_kaynnissa(time.time()):
+            if not self._jarru(pid) and o.kasin_kaynnissa(time.time()):
                 self.omat[pid] = True
                 self._kirjaa(pid, True, "kasin_paalle", "havaittu", "Puhallin käynnistettiin muualta; Klevra sammuttaa sen, kun tila on kuiva.")
                 self._paivita_anturit(pid)
@@ -285,7 +287,7 @@ class OppivatPuhaltimet:
         elif toimi is None and o.tila == "odottaa" and not self.omat.get(pid):
             # 1.43.0: puhallin käy jo (esim. edellinen ohjaus jätti sen päälle) → hoitoon kuten käsin käynnistetty.
             p = self.hass.states.get(r["puhallin"])
-            if p is not None and p.state == "on" and o.kasin_kaynnissa(time.time()):
+            if p is not None and p.state == "on" and not self._jarru(pid) and o.kasin_kaynnissa(time.time()):
                 self.omat[pid] = True
                 self._kirjaa(pid, True, "kasin_paalle", "havaittu", "Puhallin kävi jo; Klevra sammuttaa sen, kun tila on kuiva.")
         elif toimi is None and o.tila in ("kay", "kuivaus") and self.omat.get(pid):
@@ -350,6 +352,11 @@ class OppivatPuhaltimet:
             self._kirjaa(pid, True, o.syy, "ei_kay",
                          f"Puhallin ei käy, vaikka Klevra käynnisti sen (tila {t.state if t else 'puuttuu'}). Tarkista laite ja sulake.")
 
+    def _jarru(self, pid):
+        """True, kun sammutus epäonnistui äskettäin kahdesti: laite ei tottele, joten silmukkaa (ota hoitoon → sammuta → ota hoitoon)
+        ei jatketa; ohjausvirhe pysyy näkyvissä ja puhallin jää asukkaan käsiin."""
+        return time.time() - self._ei_sammu.get(pid, 0) < EI_SAMMU_JARRU_S
+
     @callback
     def _tarkista_pysahtyi(self, pid, yritys):
         o, r = self.oppivat.get(pid), self.data.get(pid)
@@ -359,6 +366,7 @@ class OppivatPuhaltimet:
             return   # Klevra haluaa puhaltimen nyt käyntiin (uusi käynti alkoi): ei ristiriitaa
         t = self.hass.states.get(r["puhallin"])
         if t is None or t.state != "on":
+            self._ei_sammu.pop(pid, None)
             return   # pysähtyi (tai ei tavoitettavissa): ei jatkotoimia
         if yritys < PYSAYTYS_YRITYKSIA:
             self._kirjaa(pid, False, o.syy, "ei_pysahtynyt",
@@ -369,6 +377,7 @@ class OppivatPuhaltimet:
                   "Tarkista laite: ohjattava entiteetti, assumed_state tai toinen kytkin.")
         self._kirjaa(pid, False, o.syy, "ei_pysahtynyt", viesti)
         self.ohjausvirheet[pid] = {"aika": int(time.time()), "viesti": viesti}
+        self._ei_sammu[pid] = time.time()
 
     # ── 1.42.0: historia ja tapahtumien korjaus ─────────────────────────────
 

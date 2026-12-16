@@ -1,3 +1,4 @@
+import math
 """Oppiva kylpyhuoneen puhallin (1.23.0, Niko 14.12.2026).
 
 «kylpyhuoneen puhaltimen ominaisuudet jossa se oppii saunan käytön ja kosteudesta ja osaa päivittää sitä jatkuvasti
@@ -516,10 +517,34 @@ class Oppiva:
             return self._lopeta(nyt, "ei_laske")
         return None
 
+    def sammuu_selite(self, nyt):
+        """Miksi käynti jatkuu eikä puhallinta sammuteta nyt [Home 1 / Niko 16.12.2026: «näkyviin, miksi puhallinta EI sammuteta»].
+        Sivuvaikutukseton kopio `havainto`n päättymisehdoista; None, kun käyntiä ei ole."""
+        if self.tila not in ("kay", "kuivaus"):
+            return None
+        a = self.aset
+        kesto = (nyt - (self.alkoi or nyt)) / 60
+        if self.tila == "kuivaus" and self.kuivaus_asti and nyt < self.kuivaus_asti:
+            return f"kuivaus päättyy {max(1, round((self.kuivaus_asti - nyt) / 60))} min kuluttua"
+        minimi = max(a["min_kaynti_min"], a.get("kasin_min_min") or 0) if self.syy == "kasin_paalle" else a["min_kaynti_min"]
+        if kesto < minimi:
+            return f"odottaa vähimmäiskäyntiaikaa {max(1, math.ceil(minimi - kesto))} min"
+        kosteus = self.viimeisin
+        perus, _ = self.perustaso(nyt)
+        tavoitteet = [x for x in (perus, self.lahto) if x is not None]
+        if kosteus is None or not tavoitteet:
+            return "odottaa kosteuslukemaa"
+        tavoite = tavoitteet[0] + a["pois_marginaali"]
+        if kosteus <= tavoite:
+            return "kuiva: sammuu seuraavalla tarkistuksella"
+        jaljella = max(1, math.ceil(a["max_kaynti_min"] - kesto))
+        return f"kosteus {kosteus:.0f} % on yli tavoitteen {tavoite:.0f} %; enimmäisaika {jaljella} min päästä"
+
     def kuvaus(self, nyt):
         """Sovellukselle ja Home Assistantin antureille."""
         perus, alustava = self.perustaso(nyt)
         return {
+            "sammuu": self.sammuu_selite(nyt),
             "tila": self.tila, "syy": self.syy, "kosteus": self.viimeisin, "lampo": self.lampo,
             "sauna_lampo": self.sauna_l, "kayra_sauna": self.kayra_s[-KAYRA_PISTEITA:] if self.sauna_anturi else [],
             "perustaso": perus, "perustaso_alustava": alustava,
