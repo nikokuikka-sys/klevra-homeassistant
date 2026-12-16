@@ -60,3 +60,23 @@ def test_ei_energiamittausta_yksikosta():
         assert False
     except hallinta.Hylatty as e:
         assert str(e) == "ei_energiamittausta"
+
+
+# ── 1.65.0 (#392): kuluvan tunnin osuus 5 min tilastoista ──
+
+def test_kuluva_tunti_5min_tilastoista_energia_ja_teho():
+    tyhja = {"tunnit": [], "yhteensa": 0}
+    e = E.lisaa_kesken(tyhja, [{"change": 0.05}, {"change": 0.04}, {"change": None}, {"change": -1}], "energia", 1.0, 19)
+    assert e["tunnit"] == [{"tunti": 19, "kwh": 0.09, "kesken": True}] and e["yhteensa"] == 0.09
+    # Teho: 900 W keskiarvo kolmessa 5 min jaksossa = 0,9 kW × 15 min = 0,225 kWh
+    t = E.lisaa_kesken(tyhja, [{"mean": 900}] * 3, "teho", 0.001, 19)
+    assert t["tunnit"][0]["kwh"] == 0.225
+
+
+def test_kuluva_tunti_ei_tuplaa_eika_tyhjaa():
+    valmis = {"tunnit": [{"tunti": 19, "kwh": 0.4}], "yhteensa": 0.4}
+    assert E.lisaa_kesken(valmis, [{"change": 0.1}], "energia", 1.0, 19) == valmis
+    tyhja = {"tunnit": [{"tunti": 18, "kwh": 0.3}], "yhteensa": 0.3}
+    assert E.lisaa_kesken(tyhja, [], "energia", 1.0, 19) == tyhja
+    lisatty = E.lisaa_kesken(tyhja, [{"change": 0.2}], "energia", 1.0, 19)
+    assert lisatty["yhteensa"] == 0.5 and lisatty["tunnit"][-1]["kesken"] is True

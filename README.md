@@ -82,6 +82,7 @@ Valmistajan tunnukset kulkevat suoraan Home Assistantiin — Klevra ei tallenna 
 
 - Ohjattavan laitteen (termostaatti, valo, kytkin, kaihdin, lukko…) tila tai tavoite lähtee Klevraan heti, kun se muuttuu Home Assistantissa. Ennen muutos näkyi sovelluksessa 5–10 s viiveellä.
 - Rajattu: anturit eivät työnnä, muutokset kootaan 0,5 s, enintään yksi työntö kahdessa sekunnissa ja 20 laitetta kerralla.
+- Laitteen päivän kulutus (`energia_tunnit`) sisältää kuluvan tunnin 5 minuutin tilastoista, joten lämmityksen alkaessa kulutus näkyy heti eikä vasta tasatunnin jälkeen (korjausehdotus #392).
 
 ## Uutta 1.64.4: palovaroittimen testi kuuluu
 
