@@ -111,6 +111,8 @@ async def async_setup_entry(hass, entry):
     silta._tehtava = entry.async_create_background_task(
         hass, silta.aja(), name="klevra-silta"
     )
+    # ⚡ 1.65.0: ohjattavan laitteen muutos Klevraan heti (tilatyonto.py). Ennen HA:ssa tehty muutos näkyi 5–10 s viiveellä.
+    _kytke_tilatyonto(hass, entry, silta)
     # 🏠 Erä 1: «Jaettavat laitteet» (asetukset, config_flow.KlevraOptionsFlow). Muutos käynnistää
     # sillan uudelleen uudella suodattimella. Tyhjä valinta = kaikki tuetut laitteet (kuten ennen).
     entry.async_on_unload(entry.add_update_listener(_asetukset_muuttuivat))
@@ -196,6 +198,48 @@ async def async_setup_entry(hass, entry):
     else:
         entry.async_on_unload(hass.bus.async_listen_once("homeassistant_started", _vahvista_http))
     return True
+
+
+def _kytke_tilatyonto(hass, entry, silta):
+    """state_changed → kooste (0,5 s) ja tahti (≤ 1 / 2 s) → silta.laheta_heti. Kahva perutaan entryn mukana."""
+    from homeassistant.core import callback
+
+    from .tilatyonto import Tyonto, merkittava
+
+    tyonto = Tyonto()
+    kahva = {"h": None}
+
+    def _ajasta(viive):
+        kahva["h"] = hass.loop.call_later(viive, lambda: hass.async_create_task(_pura()))
+
+    async def _pura():
+        eidit = tyonto.pura()
+        if eidit:
+            await silta.laheta_heti(eidit)
+        lisaa = tyonto.jatka()
+        if lisaa is not None:
+            _ajasta(lisaa)
+
+    # 🔴 @callback: ilman sitä HA ajaa kuuntelijan säikeessä, eikä call_later ole säieturvallinen.
+    @callback
+    def _muutos(ev):
+        d = ev.data or {}
+        if not merkittava(d.get("old_state"), d.get("new_state")):
+            return
+        eid = str(d.get("entity_id") or "")
+        if silta.suodatin and not silta._jaettu(eid):
+            return
+        viive = tyonto.tapahtuma(eid)
+        if viive is not None:
+            _ajasta(viive)
+
+    def _lopeta():
+        if kahva["h"] is not None:
+            kahva["h"].cancel()
+
+    entry.async_on_unload(hass.bus.async_listen("state_changed", _muutos))
+    entry.async_on_unload(_lopeta)
+    return tyonto
 
 
 async def _asetukset_muuttuivat(hass, entry):
