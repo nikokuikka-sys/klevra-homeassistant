@@ -127,7 +127,9 @@ def ha_omat_kohteet(rivit, id_kartta, etuliite="klevra_", katto=150):
         eid = (id_kartta or {}).get(tid)
         if not tid or tid.startswith(etuliite) or not eid or not str(eid).startswith("automation."):
             continue
-        ulos.append({"entity_id": str(eid), "kohteet": automaation_entiteetit(r, katto=20)})
+        ulos.append({"entity_id": str(eid), "kohteet": automaation_entiteetit(r, katto=20),
+                     # 1.64.0: id, jolla `ha_automaatio_kohde` osoittaa rivin, ja voiko Klevra muokata sitä (blueprint ei)
+                     "automaatio_id": tid, "muokattava": "use_blueprint" not in r})
         if len(ulos) >= katto:
             break
     return ulos
@@ -2505,6 +2507,50 @@ class Hallinta:
         palvelu_on = self.hass.services.has_service("automation", "reload")
         return {"klevran": klevran, "muita": muut, "ha_omat": ha_omat, "lataus_mahdollinen": bool(palvelu_on),
                 "tiedosto": self._automaatiotiedosto()}
+
+    # ── 🔀 HA:n oman automaation kohteen vaihto ja irrotus (1.64.0, #347) ─────────────────────────────────────────
+
+    async def _ha_automaatio_kohde(self, tiedot):
+        """{automaatio_id, vanha, uusi | poista:true, salli_tyhja?} tai {automaatio_id, palauta: <edellinen rivi>} (Kumoa).
+
+        Vain `automations.yaml`:n rivit, joilla on `id` (UI:ssa tehdyt). Blueprint ja YAML-paketit → `ha_automaatio_ei_muokattava`.
+        Palauttaa muutosta edeltävän rivin (`edellinen`), jolla sovellus tarjoaa «Kumoa». Klevran omat (`klevra_`) kulkevat omia reittejään."""
+        from . import automaatiokohde as K
+
+        tid = str(tiedot.get("automaatio_id") or "").strip()
+        if not re.fullmatch(r"[A-Za-z0-9_.:-]{1,80}", tid) or tid.startswith(self.AUTOMAATIO_ETULIITE):
+            raise Hylatty("ha_automaatio_ei_muokattava")
+        rivit = await self.hass.async_add_executor_job(self._lue_automaatiot)
+        idx = next((i for i, r in enumerate(rivit) if isinstance(r, dict) and str(r.get("id")) == tid), None)
+        if idx is None:
+            raise Hylatty("automaatiota_ei_loydy")
+        palauta = tiedot.get("palauta")
+        if palauta is not None:
+            # Kumoa: edellinen rivi takaisin. Saman automaation, ja kohtuullisen kokoinen.
+            if not isinstance(palauta, dict) or str(palauta.get("id")) != tid or len(json.dumps(palauta, default=str)) > 40000:
+                raise Hylatty("palautus_ei_kelpaa")
+            rivit[idx] = _json_turvallinen(palauta)
+            await self.hass.async_add_executor_job(self._kirjoita_automaatiot, rivit)
+            await self._lataa_automaatiot()
+            return {"automaatio_id": tid, "palautettu": True}
+        vanha = str(tiedot.get("vanha") or "")
+        uusi = str(tiedot.get("uusi") or "") or None
+        poista = tiedot.get("poista") is True
+        if not _ENTITEETTI.match(vanha) or (uusi is not None and not _ENTITEETTI.match(uusi)) or bool(uusi) == poista:
+            raise Hylatty("kohde_ei_kelpaa")
+        try:
+            uusi_rivi, muutoksia, tyhjeni = K.muokkaa(rivit[idx], vanha, uusi)
+        except K.EiMuokattava as e:
+            raise Hylatty("ha_automaatio_ei_muokattava", {"tarkenne": str(e)}) from None
+        if muutoksia == 0:
+            raise Hylatty("kohde_ei_loydy")
+        if tyhjeni and tiedot.get("salli_tyhja") is not True:
+            raise Hylatty("ha_automaatio_tyhjenisi")
+        edellinen = rivit[idx]
+        rivit[idx] = uusi_rivi
+        await self.hass.async_add_executor_job(self._kirjoita_automaatiot, rivit)
+        await self._lataa_automaatiot()
+        return {"automaatio_id": tid, "muutoksia": muutoksia, "tyhjeni": tyhjeni, "edellinen": edellinen}
 
     async def _automaatio_poista(self, tiedot):
         tunnus = str(tiedot.get("tunnus") or "").strip()

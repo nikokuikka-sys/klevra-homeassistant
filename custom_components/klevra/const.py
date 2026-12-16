@@ -147,8 +147,8 @@ KIELLETYT_KENTAT = {"entity_id", "device_id", "area_id", "label_id"}
 #
 # 🔴 NIMETYT TOIMINNOT, EI VAPAATA KUTSUA. Jokainen alla oleva on yksi
 # Python-funktio `hallinta.py`:ssa. Palvelin ei voi pyytää mitään muuta.
-HALLINTA_VERSIO = 41
-LISAOSA_VERSIO = "1.63.0"
+HALLINTA_VERSIO = 42
+LISAOSA_VERSIO = "1.64.0"
 HALLINTA_TOIMINNOT = (
     "tila",            # HA-versio, integraatiot, Zigbee/Matter valmiina?
     "loydetyt",        # HA:n itse löytämät laitteet (zeroconf, dhcp, ssdp…)
@@ -177,6 +177,7 @@ HALLINTA_TOIMINNOT = (
     "automaatiot",         # mitä HA:ssa on — Klevran omat eriteltynä
     "automaatio_kirjoita", # Klevran ajastus → HA:n automations.yaml
     "automaatio_poista",   # Klevran oma rivi pois (ei koske muihin)
+    "ha_automaatio_kohde", # 1.64.0: {automaatio_id, vanha, uusi | poista, salli_tyhja?} HA:n oman automaation kohde vaihtoon/pois; {palauta} = Kumoa
     # ── 1.14.0 (HALLINTA_VERSIO 8): Zigbee-radion ohjattu asennus [Niko 30.11.2026] ──
     "radio_kartoita",  # lähiverkon SLZB: kumpi radio on Zigbee (kysytään radiolta)
     "zha_asenna",      # ZHA tunnistetulle radiolle ilman HA:n näkymää

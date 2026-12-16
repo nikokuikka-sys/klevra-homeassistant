@@ -161,8 +161,8 @@ def test_ha_omat_kohteet_1_57_0():
     kartta = {"111": "automation.aamuvalot", "klevra_pliikevalo1": "automation.klevra_x", "333": "automation.ovi"}
     ulos = hallinta.ha_omat_kohteet(rivit, kartta)
     assert ulos == [
-        {"entity_id": "automation.aamuvalot", "kohteet": ["light.eteinen", "light.keittio"]},
-        {"entity_id": "automation.ovi", "kohteet": ["binary_sensor.etuovi"]},
+        {"entity_id": "automation.aamuvalot", "kohteet": ["light.eteinen", "light.keittio"], "automaatio_id": "111", "muokattava": True},
+        {"entity_id": "automation.ovi", "kohteet": ["binary_sensor.etuovi"], "automaatio_id": "333", "muokattava": True},
     ]
     assert hallinta.ha_omat_kohteet(rivit, {}) == []
     assert len(hallinta.ha_omat_kohteet([{"id": str(i)} for i in range(400)], {str(i): f"automation.a{i}" for i in range(400)}, katto=150)) == 150
