@@ -179,3 +179,39 @@ def test_ehdotus_vain_toisen_laitteen_yksi_vapaa_zigbee():
     assert R.ehdotus(radiot, []) is None
     kaksi = radiot + [{"host": "192.168.1.40", "portti": 6638, "tila": "zigbee"}]
     assert R.ehdotus(kaksi, [VANHA]) is None
+
+
+def test_usb_tikut_slzb07_mukaan_zwave_pois():
+    portit = {"/dev/serial/by-id/usb-SMLIGHT_SLZB-07Mg24_ab12-if00-port0": "SMLIGHT SLZB-07Mg24",
+              "/dev/serial/by-id/usb-Zooz_800_Z-Wave_Stick-if00": "800 Z-Wave Stick - Zooz",
+              "/dev/serial/by-id/usb-Silicon_Labs_CP2102N_x-if00-port0": "Silicon Labs CP2102N USB to UART",
+              "/dev/serial/by-id/usb-Logitech_Receiver-if00": "Logitech USB Receiver",
+              "/dev/ttyUSB9": "Sonoff Zigbee 3.0",
+              "/dev/serial/by-id/usb-Silicon_Labs_CP210x_ZST10-if00-port0": "Zooz ZST10 700 Z-Wave Stick (CP210x)"}
+    z = R.zigbee_usb(portit, {"/dev/ttyUSB9"})
+    assert "/dev/serial/by-id/usb-SMLIGHT_SLZB-07Mg24_ab12-if00-port0" in z
+    assert "/dev/serial/by-id/usb-Silicon_Labs_CP2102N_x-if00-port0" in z
+    assert not any("Zooz" in p or "Logitech" in p or "ZST10" in p for p in z) and "/dev/ttyUSB9" not in z
+
+
+def test_usb_tikulle_siirto_verkkoradiosta():
+    global UUSI
+    vanha_uusi = UUSI
+    UUSI = "/dev/serial/by-id/usb-SMLIGHT_SLZB-07Mg24_ab12-if00-port0"
+    try:
+        f = _Flow()
+        alku, t = _aja(f, polku=UUSI)
+        assert alku["tila"] == "aloitettu" and t["valmis"]
+    finally:
+        UUSI = vanha_uusi
+    radiot = [{"host": "192.168.1.20", "portti": 6638, "tila": "zha_kayttaa"},
+              {"host": None, "polku": "/dev/serial/by-id/usb-SMLIGHT", "usb": True, "tila": "zigbee"}]
+    assert R.ehdotus(radiot, [VANHA])["usb"] is True
+
+
+def test_usb_tikusta_toiseen_ei_ole_sama_laite():
+    async def k():
+        R._tehtava = None
+        return await R.aloita(_Hass(_Flow()), "/dev/serial/by-id/usb-SMLIGHT_uusi", "x", 115200, ["/dev/serial/by-id/usb-Sonoff_vanha"])
+    assert asyncio.run(k())["tila"] == "aloitettu"
+    R._tehtava = None

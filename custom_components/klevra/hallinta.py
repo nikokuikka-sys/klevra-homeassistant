@@ -2565,21 +2565,63 @@ class Hallinta:
 
         return RadioType
 
-    async def _tunnista_radio(self, polku):
-        """Kysyy radiolta itseltään, kuten ZHA:n automaattinen tunnistus. Palauttaa (tyyppi, nopeus) tai None."""
+    async def _tunnista_radio(self, polku, nopeudet=(115200,)):
+        """Kysyy radiolta itseltään, kuten ZHA:n automaattinen tunnistus. Palauttaa (tyyppi, nopeus) tai None.
+        1.54.0: USB-tikulle kokeillaan myös 460800 (SLZB-07Mg24:n EmberZNet voi olla kummalla tahansa)."""
         import asyncio
 
         tyypit = self._radiotyypit()
-        for nimi in self.RADIO_TUNNISTUS:
-            radio = tyypit[nimi]
-            try:
-                tulos = await asyncio.wait_for(radio.controller.probe({"path": polku, "baudrate": 115200}), 25)
-            except Exception:  # noqa: BLE001  koe epäonnistui = ei tätä tyyppiä
-                tulos = False
-            if tulos:
-                nopeus = tulos.get("baudrate", 115200) if isinstance(tulos, dict) else 115200
-                return nimi, int(nopeus or 115200)
+        for baud in nopeudet:
+            for nimi in self.RADIO_TUNNISTUS:
+                radio = tyypit[nimi]
+                try:
+                    tulos = await asyncio.wait_for(radio.controller.probe({"path": polku, "baudrate": baud}), 25)
+                except Exception:  # noqa: BLE001  koe epäonnistui = ei tätä tyyppiä
+                    tulos = False
+                if tulos:
+                    nopeus = tulos.get("baudrate", baud) if isinstance(tulos, dict) else baud
+                    return nimi, int(nopeus or baud)
         return None
+
+    # ═══ USB-ZIGBEE-TIKUT (1.54.0, HALLINTA_VERSIO 32) [Niko 16.12.2026: SMLIGHT SLZB-07Mg24] ═══
+    # Tikku valitaan Home Assistantin omasta sarjaporttiluettelosta (by-id-polku), vapaata polkua ei hyväksytä.
+    # Käytössä olevaa porttia ei koeta (ZHA:n yhteys katkeaisi), eikä Z-Waven käyttämää.
+    USB_NOPEUDET = (115200, 460800)
+
+    async def _zigbee_usb_portit(self):
+        """{by-id-polku: kuvaus} HA:n sarjaporteista. Tyhjä, jos luettelo ei ole saatavilla."""
+        from . import radiovaihto
+
+        try:
+            import serial.tools.list_ports
+            from homeassistant.components.usb import get_serial_by_id
+
+            portit = await self.hass.async_add_executor_job(serial.tools.list_ports.comports)
+            raaka = {get_serial_by_id(p.device): " ".join(x for x in (p.manufacturer, p.product, p.description) if x)
+                     for p in portit}
+        except Exception:  # noqa: BLE001  ei pyserialia / ei USB-tukea: ei tikkuja
+            raaka = {}
+        zwave = set()
+        for e in self.hass.config_entries.async_entries("zwave_js"):
+            zwave.add(str(dict(getattr(e, "data", None) or {}).get("usb_path") or ""))
+        return radiovaihto.zigbee_usb(raaka, zwave)
+
+    async def _radio_polku(self, tiedot):
+        """Sovelluksen valinnasta ZHA:n polku: verkkoradio (host + portti) tai USB-tikku (polku HA:n luettelosta)."""
+        tyyppi = str(tiedot.get("radiotyyppi") or "")
+        nopeus = int(tiedot.get("nopeus") or 115200)
+        if tyyppi not in self.RADIO_TUNNISTUS or nopeus not in self.RADIO_NOPEUDET:
+            raise Hylatty("radio_tiedot_ei_kelpaa")
+        polku = str(tiedot.get("polku") or "")
+        if polku:
+            if not polku.startswith("/dev/") or polku not in await self._zigbee_usb_portit():
+                raise Hylatty("radio_tiedot_ei_kelpaa")
+            return polku, tyyppi, nopeus
+        host = self._host_kelpaa(str(tiedot.get("host") or ""))
+        portti = int(tiedot.get("portti") or 0)
+        if not host or portti not in self.RADIO_PORTIT:
+            raise Hylatty("radio_tiedot_ei_kelpaa")
+        return "socket://%s:%d" % (host, portti), tyyppi, nopeus
 
     async def _radio_kartoita(self, tiedot):
         annettu = None
@@ -2605,6 +2647,18 @@ class Hallinta:
                     else:
                         rivi.update(tila="ei_zigbee", zigbee=False)
                 radiot.append(rivi)
+        # 🔌 1.54.0: USB-tikut (esim. SLZB-07Mg24) samaan listaan.
+        for polku, kuvaus in list((await self._zigbee_usb_portit()).items())[:4]:
+            rivi = {"host": None, "portti": None, "polku": polku, "usb": True, "kuvaus": kuvaus[:120]}
+            if polku in kaytossa:
+                rivi.update(tila="zha_kayttaa", zigbee=True)
+            else:
+                t = await self._tunnista_radio(polku, self.USB_NOPEUDET)
+                if t:
+                    rivi.update(tila="zigbee", zigbee=True, radiotyyppi=t[0], nopeus=t[1])
+                else:
+                    rivi.update(tila="ei_zigbee", zigbee=False)
+            radiot.append(rivi)
         zigbee = [r for r in radiot if r.get("tila") == "zigbee"]
         return {
             "hostit": hostit,
@@ -2629,15 +2683,10 @@ class Hallinta:
     async def _zha_vaihda_radio(self, tiedot):
         from . import radiovaihto
 
-        host = self._host_kelpaa(str(tiedot.get("host") or ""))
-        portti = int(tiedot.get("portti") or 0)
-        tyyppi = str(tiedot.get("radiotyyppi") or "")
-        nopeus = int(tiedot.get("nopeus") or 115200)
-        if not host or portti not in self.RADIO_PORTIT or tyyppi not in self.RADIO_TUNNISTUS or nopeus not in self.RADIO_NOPEUDET:
-            raise Hylatty("radio_tiedot_ei_kelpaa")
+        polku, tyyppi, nopeus = await self._radio_polku(tiedot)
         kuvaus = self._radiotyypit()[tyyppi].description
         try:
-            return await radiovaihto.aloita(self.hass, "socket://%s:%d" % (host, portti), kuvaus, nopeus, self._zha_polut())
+            return await radiovaihto.aloita(self.hass, polku, kuvaus, nopeus, self._zha_polut())
         except radiovaihto.RadioVirhe as e:
             raise Hylatty(str(e)) from None
 
@@ -2651,13 +2700,7 @@ class Hallinta:
         suositeltu verkko. Palauttaa valmiin merkinnän tai vaiheen, jota ei osattu."""
         import asyncio
 
-        host = self._host_kelpaa(str(tiedot.get("host") or ""))
-        portti = int(tiedot.get("portti") or 0)
-        tyyppi = str(tiedot.get("radiotyyppi") or "")
-        nopeus = int(tiedot.get("nopeus") or 115200)
-        if not host or portti not in self.RADIO_PORTIT or tyyppi not in self.RADIO_TUNNISTUS or nopeus not in self.RADIO_NOPEUDET:
-            raise Hylatty("radio_tiedot_ei_kelpaa")
-        polku = "socket://%s:%d" % (host, portti)
+        polku, tyyppi, nopeus = await self._radio_polku(tiedot)   # 1.54.0: myös USB-tikku
         kaytossa = self._zha_polut()
         if polku in kaytossa:
             return {"tila": "valmiina", "polku": polku}

@@ -52,6 +52,24 @@ def host_polusta(polku: str | None) -> str | None:
     return loppu.rsplit(":", 1)[0] if ":" in loppu else loppu
 
 
+# 🔌 1.54.0: USB-tikun nimi, josta Zigbee-radion tunnistaa (SMLIGHT SLZB-07/-07Mg24, Sonoff, HA Connect ZBT, CP210x ym.).
+USB_SANAT = ("slzb", "zigbee", "sonoff", "skyconnect", "zbt", "efr32", "cc2652", "cc2531", "conbee", "ember", "cp210", "smlight")
+USB_EI = ("z-wave", "zwave", "zooz", "aeotec z-stick")
+
+
+def zigbee_usb(portit: dict, zwave: set) -> dict:
+    """Todennäköiset Zigbee-tikut HA:n sarjaporteista (by-id-polku → kuvaus). Z-Wave-tikut ja Z-Waven käyttämät
+    portit jätetään pois, koska koe avaisi niiden sarjaportin."""
+    ulos = {}
+    for polku, kuvaus in portit.items():
+        s = (str(polku) + " " + str(kuvaus)).lower()
+        if not str(polku).startswith("/dev/") or polku in zwave or any(x in s for x in USB_EI):
+            continue
+        if any(x in s for x in USB_SANAT):
+            ulos[str(polku)] = str(kuvaus or "")
+    return ulos
+
+
 def tila() -> dict:
     return dict(_tila)
 
@@ -157,7 +175,8 @@ async def aloita(hass, polku: str, kuvaus: str, nopeus: int, zha_polut: list[str
         raise RadioVirhe("zha_ei_verkkoa")
     if polku in zha_polut:
         return {"tila": "valmiina", "polku": polku}
-    if host_polusta(polku) in {host_polusta(p) for p in zha_polut}:
+    uusi_host = host_polusta(polku)   # USB-tikulla None: eri laite kuin verkkoradio aina
+    if uusi_host is not None and uusi_host in {host_polusta(p) for p in zha_polut}:
         raise RadioVirhe("radio_sama_laite")
     _tila.clear()
     _tila.update(vaihe="aloitettu", polku=polku, vanha=zha_polut[0], alkoi=int(time.time()))
