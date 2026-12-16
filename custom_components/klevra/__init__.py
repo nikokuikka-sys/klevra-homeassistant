@@ -369,10 +369,11 @@ class Klevrasilta:
                     ulos[avain] = [x[:60] if isinstance(x, str) else x for x in alkiot]
         return ulos
 
-    def _kerää(self):
-        """Kerää lähetettävät entiteettitilat attribuutteineen."""
+    def _kerää(self, vain=None):
+        """Kerää lähetettävät entiteettitilat attribuutteineen. `vain` = vain nämä entiteetit (1.50.0 heti-päivitys)."""
         ulos = []
-        for tila in self.hass.states.async_all():
+        tilat = [t for t in (self.hass.states.get(e) for e in vain) if t is not None] if vain else self.hass.states.async_all()
+        for tila in tilat:
             eid = tila.entity_id
             if self.suodatin:
                 if not self._jaettu(eid, tila):
@@ -460,6 +461,27 @@ class Klevrasilta:
         self._tulokset.append({"id": tid, "ok": ok, "tulos": tulos})
 
     # ── Pääsilmukka ──────────────────────────────────────────────────────────
+
+    async def laheta_heti(self, eidit):
+        """1.50.0: lähiverkko-ohjauksen jälkeen muuttunut tila Klevraan heti (ei odoteta seuraavaa kierrosta).
+        Osittainen lista on turvallinen: palvelin poistaa vain rivit, joita ei ole kuultu 15 minuuttiin. Vastauksen
+        komennot ja tehtävät ajetaan kuten pääsilmukassa (palvelin antaa kunkin vain kerran)."""
+        try:
+            istunto = async_get_clientsession(self.hass)
+            vastaus = await istunto.post(
+                f"{self.palvelin}{POLKU_HAVAINNOT}",
+                json={"havainnot": self._kerää(vain=list(eidit)[:20]), "odota_s": 0,
+                      "lisaosa": {"versio": LISAOSA_VERSIO, "hallinta": HALLINTA_VERSIO}, "hallinta_tulokset": []},
+                headers={OTSAKE: self.tunnus}, timeout=15)
+            if vastaus.status != 200:
+                return
+            data = await vastaus.json()
+            for komento in data.get("komennot", []):
+                await self._aja_komento(komento)
+            for tehtava in (data.get("hallinta") or [])[:10]:
+                await self._aja_hallinta(tehtava)
+        except Exception as e:  # noqa: BLE001 — pääsilmukka lähettää tilan joka tapauksessa
+            _LOGGER.debug("Klevra: heti-päivitys ei onnistunut: %s", e)
 
     async def aja(self):
         """Lähetä tilat, odota komentoja samassa kutsussa, suorita, toista."""

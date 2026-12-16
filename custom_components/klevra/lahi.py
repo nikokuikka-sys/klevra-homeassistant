@@ -181,6 +181,12 @@ def rekisteroi(hass, avain: LahiAvain):
             except Exception as e:  # noqa: BLE001
                 return self.json({"ok": False, "syy": "virhe", "viesti": str(e)[:200]}, status_code=502)
             t = h.states.get(eid)
+            # Tila Klevraan heti, jotta sovellus (ja muut puhelimet) näkevät muutoksen ilman minuutin viivettä.
+            from .const import DOMAIN
+
+            for silta in list((h.data.get(DOMAIN) or {}).values()):
+                if hasattr(silta, "laheta_heti"):
+                    h.async_create_task(silta.laheta_heti([eid]))
             return self.json({"ok": True, "tila": t.state if t else None})
 
     hass.http.register_view(LahiNakyma())
