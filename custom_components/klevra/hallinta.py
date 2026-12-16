@@ -2644,7 +2644,7 @@ class Hallinta:
     async def _zha_vaihto_tila(self, _tiedot):
         from . import radiovaihto
 
-        return {"vaihto": radiovaihto.tila(), "zha_polut": self._zha_polut()}
+        return {"siirto": radiovaihto.tila(), "zha_polut": self._zha_polut()}
 
     async def _zha_asenna(self, tiedot):
         """Ajaa ZHA:n lisäyksen läpi annetulle radiolle: käsin syötetty polku, tyyppi, nopeus,

@@ -253,7 +253,7 @@ HALLINTA_TOIMINNOT = (
     # ── 1.53.0 (HALLINTA_VERSIO 31): Zigbee-radion vaihto [Niko 16.12.2026: SLZB-MR2 → SLZB-MRW10U] (radiovaihto.py) ──
     #    `radio_kartoita` palauttaa myös `vaihto` (toisen laitteen vapaa Zigbee-radio, kun ZHA käyttää vanhaa) ──
     "zha_vaihda_radio",    # {host, portti, radiotyyppi, nopeus} → HA:n oma siirto taustalla (varmuuskopio → uusi, vanha nollataan)
-    "zha_vaihto_tila",     # siirron eteneminen: vaihe, vaiheet, valmis, virhe, vanha_nollaamatta
+    "zha_vaihto_tila",     # {siirto: {...}} siirron eteneminen: vaihe, vaiheet, valmis, virhe, vanha_nollaamatta
     # ── 1.49.0 (HALLINTA_VERSIO 29): ei uusia toimintoja; puhaltimen perustaso 7 vrk:n mediaani ja sammutus heti perustason +
     #    marginaalin alla (Varttivahdin tapa, korjausehdotus #197 «yrittää liian kuivaksi»); tasanne 15 min ──
     # ── 1.48.0 (HALLINTA_VERSIO 29): laitteen historia, korjausehdotus #187 [Niko 16.12.2026 «milloin se on syttynyt ja
