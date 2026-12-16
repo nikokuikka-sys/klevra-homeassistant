@@ -67,7 +67,7 @@ class OppivatPuhaltimet:
             radon = ((r.get("asetukset") or {}) if isinstance(r, dict) else {}).get("profiili") == "radon"
             if not isinstance(r, dict) or not r.get("puhallin") or not (r.get("kosteus") or radon):
                 continue
-            self.data[pid] = {k: r.get(k) for k in ("nimi", "puhallin", "kosteus", "lampo", "asetukset")}
+            self.data[pid] = {k: r.get(k) for k in ("nimi", "puhallin", "kosteus", "lampo", "sauna_lampo", "asetukset")}
             try:
                 self.oppivat[pid] = Oppiva(r.get("asetukset"), r.get("tila"))
             except AsetusVirhe:
@@ -96,7 +96,7 @@ class OppivatPuhaltimet:
         laite = (t.attributes.get("friendly_name") if t is not None else None) or ""
         ehdotus = profiili_nimesta(r["nimi"], laite, r["puhallin"]) or k.get("opittu_ehdotus")
         return {"id": pid, "nimi": r["nimi"], "puhallin": r["puhallin"], "kosteus_anturi": r["kosteus"],
-                "lampo_anturi": r.get("lampo"), "puhallin_paalla": (t.state == "on") if t is not None else None,
+                "lampo_anturi": r.get("lampo"), "sauna_anturi": r.get("sauna_lampo"), "puhallin_paalla": (t.state == "on") if t is not None else None,
                 "puhallin_tila": t.state if t is not None else "puuttuu", "ohjausvirhe": self.ohjausvirheet.get(pid),
                 "klevra_kaynnisti": bool(self.omat.get(pid)), "loki": list(reversed(self.loki.get(pid, [])[-30:])),
                 **k, "profiili_ehdotus": ehdotus if ehdotus != k.get("profiili") else None}
@@ -138,7 +138,7 @@ class OppivatPuhaltimet:
             raise PuhallinVirhe("puhallin_nimi_puuttuu")
         if pid not in self.data and len(self.data) >= PUHALLIN_KATTO:
             raise PuhallinVirhe("liikaa_puhaltimia")
-        puh, kos, lam = (str(tiedot.get(k) or "").strip() for k in ("puhallin", "kosteus", "lampo"))
+        puh, kos, lam, sau = (str(tiedot.get(k) or "").strip() for k in ("puhallin", "kosteus", "lampo", "sauna_lampo"))
         if puh.split(".", 1)[0] not in PUHALLIN_DOMAINIT or self.hass.states.get(puh) is None:
             raise PuhallinVirhe("puhallin_ei_kelpaa")
         kt = self.hass.states.get(kos) if kos else None
@@ -150,7 +150,10 @@ class OppivatPuhaltimet:
             raise PuhallinVirhe("kosteusanturi_ei_kelpaa")
         if lam and (not lam.startswith("sensor.") or self.hass.states.get(lam) is None):
             raise PuhallinVirhe("lampoanturi_ei_kelpaa")
-        for e in (puh, kos, lam):
+        # 🧖 #412: löylyhuoneen anturi omana kenttänään (valinnainen).
+        if sau and (not sau.startswith("sensor.") or self.hass.states.get(sau) is None):
+            raise PuhallinVirhe("saunaanturi_ei_kelpaa")
+        for e in (puh, kos, lam, sau):
             if e and jaettu is not None and not jaettu(e):
                 raise PuhallinVirhe("laite_ei_jaettu")
         try:
@@ -160,7 +163,8 @@ class OppivatPuhaltimet:
         vanha = self.oppivat.get(pid)
         # 🔴 Opittu historia säilyy, kun asetuksia muutetaan samalle anturille: perustaso ei ala alusta.
         sama_anturi = pid in self.data and (self.data[pid].get("kosteus") or "") == kos
-        self.data[pid] = {"nimi": nimi, "puhallin": puh, "kosteus": kos or None, "lampo": lam or None, "asetukset": aset}
+        self.data[pid] = {"nimi": nimi, "puhallin": puh, "kosteus": kos or None, "lampo": lam or None, "sauna_lampo": sau or None,
+                          "asetukset": aset}
         self.oppivat[pid] = Oppiva(aset, vanha.talteen() if (vanha and sama_anturi) else None)
         self.omat.setdefault(pid, False)
         self._kuuntele()
@@ -194,7 +198,7 @@ class OppivatPuhaltimet:
         self.lopeta()
         anturit = {}
         for pid, r in self.data.items():
-            for e in (r.get("kosteus"), r.get("lampo"), r["puhallin"]):
+            for e in (r.get("kosteus"), r.get("lampo"), r.get("sauna_lampo"), r["puhallin"]):
                 if e:
                     anturit.setdefault(e, []).append(pid)
         if anturit:
@@ -262,7 +266,9 @@ class OppivatPuhaltimet:
         lampo = _luku(self.hass.states.get(r["lampo"])) if r.get("lampo") else None
         if ajastettu and o.viimeisin is None and kos:
             kosteus = _luku(self.hass.states.get(kos))
-        toimi = o.havainto(time.time(), kosteus, lampo)
+        o.sauna_anturi = bool(r.get("sauna_lampo"))
+        sauna = _luku(self.hass.states.get(r["sauna_lampo"])) if r.get("sauna_lampo") else None
+        toimi = o.havainto(time.time(), kosteus, lampo, sauna)
         if toimi == "paalle":
             p = self.hass.states.get(r["puhallin"])
             if p is not None and p.state != "on":
@@ -393,6 +399,13 @@ class OppivatPuhaltimet:
         except Exception:  # noqa: BLE001
             raise PuhallinVirhe("historia_ei_kaytossa") from None
         k = puhallinhistoria.koosta(jakso, nyt, kos, lam, tilat, teho_w, o.tapahtumat, rajat=(alku, loppu))
+        # 🧖 #412: löylyhuoneen lämpö omana sarjanaan [aika, °C] (pisteet pysyvät kolmen arvon muodossa).
+        if r.get("sauna_lampo"):
+            try:
+                sau = luvut(await muutokset(r.get("sauna_lampo")))
+            except Exception:  # noqa: BLE001
+                sau = []
+            k["sauna_pisteet"] = [[t, v] for t, v in puhallinhistoria.lokeroi(sau, k["alku"], k["loppu"], k["lokero_s"])] if sau else []
         kuv = o.kuvaus(nyt)
         return {**k, "perustaso": kuv["perustaso"], "kaynnistysraja": kuv["kaynnistysraja"],
                 "yla": o.aset.get("yla"), "pois_marginaali": o.aset.get("pois_marginaali")}
