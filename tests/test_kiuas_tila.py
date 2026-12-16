@@ -28,7 +28,7 @@ def test_energia_anturi_ilmoittaa_tila_anturille():
     i = src.index("class KiuasEnergia")
     assert 'for f in list(getattr(self._k, "kuuntelijat", [])):' in src[i:]
     assert "uudet.append(KiuasTila(hass, eid, k, kiuas))" in src and "kiuas.kuuntelijat = []" in src
-    assert "HALLINTA_VERSIO = 50" in KONST
+    assert int(__import__("re").search(r"^HALLINTA_VERSIO = (\d+)", KONST, __import__("re").M).group(1)) >= 50   # myöhemmät erät nostavat
 
 
 def test_tila_anturi_jaetaan_kuten_arvio():

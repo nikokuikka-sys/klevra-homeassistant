@@ -156,8 +156,10 @@ KIELLETYT_KENTAT = {"entity_id", "device_id", "area_id", "label_id"}
 #    ilmoitus uudesta päivityksestä kerran per versio (paivitysvahti.py, silta: laji «paivitys»).
 # ── 1.71.0 (HALLINTA 49, Niko 16.12.2026 klo 22.40 «sallia automaattiset päivitykset … käynnistyisi uudelleen»):
 #    autopaivitys.py: ryhmät (Klevra, laitteet, sovellukset, HA), yöikkuna, esteet, odotus, yksi kerrallaan, loki.
-HALLINTA_VERSIO = 50
-LISAOSA_VERSIO = "1.72.4"
+# ── 🛍 1.73.0 (HALLINTA 51): sovelluskauppa (kauppa.py) [Niko 17.12.2026 klo 00.05, Spotify Connect]:
+#    kauppa, sovellus_tiedot, sovellus_kuvake, sovellus_asenna (yhteisö vain vahvistettuna), sovellus_kaynnista/_pysayta/_kaynnistys_auto.
+HALLINTA_VERSIO = 51
+LISAOSA_VERSIO = "1.73.0"
 HALLINTA_TOIMINNOT = (
     "tila",            # HA-versio, integraatiot, Zigbee/Matter valmiina?
     "loydetyt",        # HA:n itse löytämät laitteet (zeroconf, dhcp, ssdp…)
@@ -341,6 +343,14 @@ HALLINTA_TOIMINNOT = (
     # ── 1.39.0 (HALLINTA_VERSIO 25): «Jaettavat laitteet» sovelluksesta [Niko 15.12.2026: «miksi joulukuusi ei näy»] ──
     "jaetut",          # rajaus päällä? jaetut ja ehdokkaat (laitteet, joita Klevra ei näe)
     "jaa",             # lisää (tai poista) laitteita jaettaviin; silta latautuu uudelleen  # valo pois yhdestä ryhmästä; HA:n omaa ryhmää ei
+    # ── 🛍 Sovelluskauppa (HALLINTA 51) [Niko 17.12.2026 klo 00.05] ──
+    "kauppa",                    # Supervisorin kaupan sovellukset {haku?, ryhma?}
+    "sovellus_tiedot",           # {slug}: README tiivistettynä, luokitus, tila, automaattinen käynnistys
+    "sovellus_kuvake",           # {slug}: kuvake base64 (≤ 60 kt)
+    "sovellus_asenna",           # {slug, vahvistettu?}: yhteisön sovellus vain vahvistettuna
+    "sovellus_kaynnista",        # {slug}
+    "sovellus_pysayta",          # {slug}
+    "sovellus_kaynnistys_auto",  # {slug, auto}
 )
 
 # ══ 1.11.0 (HALLINTA_VERSIO 7): LAUKAISIMET, EHDOT JA SÄÄENNUSTE ══════════
