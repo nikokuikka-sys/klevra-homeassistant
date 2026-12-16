@@ -1254,7 +1254,7 @@ class Hallinta:
         if tiedot.get("uusi") is True:
             await a.uusi()
         return {"lahi": {"avain": a.avain, "osoitteet": await lahi.osoitteet(self.hass), "polku": lahi.POLKU,
-                         "otsake": lahi.OTSAKE, "lajit": sorted(lahi.SALLITUT)}}
+                         "otsake": lahi.OTSAKE, "lajit": sorted(lahi.SALLITUT) + list(lahi.LISALAJIT)}}
 
     async def _laite_historia(self, tiedot):
         """1.48.0: laitteen päälle/pois-historia ja kunkin muutoksen syy (#187)."""
@@ -1337,6 +1337,48 @@ class Hallinta:
         except HalytinVirhe as e:
             raise Hylatty(str(e), e.tiedot) from None
         return {"halytin": h.kuvaus()}
+
+    # ── 🔥 Paloturva ja vesivuoto (1.57.0, Niko 16.12.2026) ─────────────────
+
+    def _paloturva_olio(self):
+        p = self.hass.data.get("klevra_paloturva")
+        if p is None:
+            raise Hylatty("paloturva_ei_kaytossa")
+        return p
+
+    async def _paloturva_tee(self, teko):
+        from .paloturvasaannot import PaloVirhe
+
+        p = self._paloturva_olio()
+        try:
+            tulos = await teko(p)
+        except PaloVirhe as e:
+            raise Hylatty(str(e)) from None
+        return {**(tulos or {}), "palo": p.kuvaus()}
+
+    async def _palo_tila(self, _tiedot):
+        return {"palo": self._paloturva_olio().kuvaus()}
+
+    async def _palo_kuittaa(self, tiedot):
+        kuka = str(tiedot.get("kuka") or "").strip()[:40] or None
+        return await self._paloturva_tee(lambda p: p.kuittaa(kuka=kuka, vaara=tiedot.get("vaara") is True))
+
+    async def _palo_asetukset(self, tiedot):
+        a = tiedot.get("asetukset")
+        if not isinstance(a, dict):
+            raise Hylatty("asetus_ei_kelpaa")
+        return await self._paloturva_tee(lambda p: p.aseta(a))
+
+    async def _palo_testaa(self, tiedot):
+        return await self._paloturva_tee(lambda p: p.testaa(huone=tiedot.get("huone")))
+
+    async def _vesi_avaa(self, tiedot):
+        kuka = str(tiedot.get("kuka") or "").strip()[:40] or None
+        return await self._paloturva_tee(lambda p: p.vesi(True, kuka=kuka))
+
+    async def _vesi_sulje(self, tiedot):
+        kuka = str(tiedot.get("kuka") or "").strip()[:40] or None
+        return await self._paloturva_tee(lambda p: p.vesi(False, kuka=kuka))
 
     async def _halytin(self, _tiedot):
         return {"halytin": self._halytin_olio().kuvaus()}

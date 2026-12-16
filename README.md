@@ -70,6 +70,21 @@ Rajat ovat tässä lisäosassa, eivät palvelimella: vain nimetyt toiminnot
 Klevra koske lisäykseen, joka aloitettiin Home Assistantin omassa näkymässä.
 Valmistajan tunnukset kulkevat suoraan Home Assistantiin — Klevra ei tallenna niitä.
 
+## Uutta 1.57.0: paloturva ja vesivuoto
+
+- **Palohälytys**, kun mikä tahansa palo-, kaasu- tai häkävaroitin laukeaa (laiteluokka smoke, gas tai carbon_monoxide):
+  kaiuttimet kuuluttavat «Palohälytys! Keittiö: savua havaittu. Poistu asunnosta.» 30 sekunnin välein täysillä,
+  kaikki valot syttyvät 100 %:iin, ilmanvaihto ja oppivat puhaltimet pysähtyvät ja puhelimiin tulee kriittinen
+  ilmoitus (myös Home Assistantin Companion-sovellukseen varakanavana). **Etuovea ei avata automaattisesti.**
+- **Kuittaus** Klevra Homesta, kotiverkosta (toimii nettikatkossa), palvelulla `klevra.palo_kuittaa` tai tapahtumalla
+  `klevra_palo_kuittaa`: Klevran hälytys loppuu heti, vaikka varoitin vielä soisi. Jos varoittimessa on oma hiljennys
+  (nappi, sireeni tai kytkin), sitä käytetään. Testinappia ei koskaan paineta. Laitetta ei tarvitse nollata.
+- Kuitattu varoitin ei laukaise uudelleen saman tapahtuman aikana, mutta savu toisessa huoneessa laukaisee.
+  Kun savu poistuu, ilmanvaihto palautuu itsestään.
+- **Vesivuoto**: jos kodissa on vesiventtiili (`valve.*` tai venttiiliksi nimetty kytkin), vesi suljetaan vuodosta
+  automaattisesti ja avataan vain käyttäjän luvalla. Kaasuventtiiliin ei kosketa.
+- Kaikki ajetaan kotona: toimii myös ilman internetiä. Jokaisen toimen saa pois asetuksista.
+
 ## Uutta 1.27.0: Home Assistantin automaatiot luettavina
 
 - Klevra Home avaa Home Assistantissa tehdyn automaation ja näyttää sen laukaisimet, ehdot ja toiminnot suomeksi

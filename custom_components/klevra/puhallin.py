@@ -239,8 +239,22 @@ class OppivatPuhaltimet:
             self.omat[pid] = False
             self._paivita_anturit(pid)
 
+    async def aseta_palotauko(self, paalla):
+        """🔥 1.57.0: palohälytys → kaikki oppivat puhaltimet pois ja ohjaus tauolle (savu ei saa levitä).
+        Kun savu on poistunut, ohjaus jatkuu tavalliseen tapaan (paloturva.py)."""
+        self.palotauko = bool(paalla)
+        if not paalla:
+            return
+        for pid in list(self.data):
+            p = self.hass.states.get(self.data[pid]["puhallin"])
+            if p is not None and p.state == "on":
+                self.omat[pid] = False
+                await self._ohjaa(pid, False)
+
     @callback
     def _arvioi(self, pid, ajastettu=False):
+        if getattr(self, "palotauko", False):
+            return      # 🔥 1.57.0: palohälytyksen aikana puhaltimia ei käynnistetä
         r = self.data[pid]
         o = self.oppivat[pid]
         kos = r.get("kosteus")
