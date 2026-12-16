@@ -172,6 +172,17 @@ class HalytinHallinta:
                 domain = self.h.sireeni.split(".", 1)[0]
                 self.hass.async_create_task(self.hass.services.async_call(
                     domain, "turn_on" if arvo else "turn_off", {"entity_id": self.h.sireeni}, blocking=False))
+            elif laji == "vuoto":
+                nimi = self.nimi(arvo)
+                otsikko = "💧 Vesivuoto: " + nimi
+                teksti = "Vuotoanturi havaitsi kosteutta. Tarkista paikka heti."
+                # laji «halytin» kulkee Klevrassa kriittisenä: tulee myös hiljaisina tunteina
+                self.ilmoitukset.append({"laji": "halytin", "otsikko": otsikko, "teksti": teksti, "aika": time.time()})
+                self.ilmoitukset = self.ilmoitukset[-10:]
+                self.hass.bus.async_fire("klevra_vesivuoto", {"anturi": arvo, "nimi": nimi, "tila": self.h.tila})
+                self.hass.async_create_task(self.hass.services.async_call(
+                    "persistent_notification", "create",
+                    {"title": otsikko, "message": teksti, "notification_id": "klevra_vesivuoto_" + str(arvo)}, blocking=False))
             elif laji == "ilmoitus":
                 nimi = self.nimi(arvo)
                 tila = TILA_SANA.get(self.h.tila, self.h.tila)
