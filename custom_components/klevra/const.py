@@ -151,8 +151,8 @@ KIELLETYT_KENTAT = {"entity_id", "device_id", "area_id", "label_id"}
 #    hyväksyvät `jalkeen` (epoch s) → vain sen jälkeiset; vastaus kertoo käytetyn rajan (`jalkeen` / `alkaen_tunti`).
 #    Vanha lisäosa ohittaa kentän ja palauttaa koko jakson, joten sovellus yhdistää vain rajan saatuaan.
 #    🔴 VERSIONUMERO (LISAOSA_VERSIO / HALLINTA_VERSIO) ANNETAAN HOME 1:LTÄ ENNEN YHDISTÄMISTÄ.
-HALLINTA_VERSIO = 44
-LISAOSA_VERSIO = "1.67.0"
+HALLINTA_VERSIO = 45
+LISAOSA_VERSIO = "1.68.0"
 HALLINTA_TOIMINNOT = (
     "tila",            # HA-versio, integraatiot, Zigbee/Matter valmiina?
     "loydetyt",        # HA:n itse löytämät laitteet (zeroconf, dhcp, ssdp…)
@@ -272,6 +272,7 @@ HALLINTA_TOIMINNOT = (
     "radio_osoite_korjaa", # {nimeen?} katkennut polku saman laitteen uuteen osoitteeseen; nimeen: toimiva IP → nimi
     # ── 1.61.0 (HALLINTA_VERSIO 39): Z-Wave-radion vaihto [Niko 16.12.2026] (zwave.py) ──
     "zwave_vaihda_radio",  # {polku} HA:n «Migrate controller»: NVM-varmuuskopio vanhalta → palautus uudelle (taustalla)
+    # ── 1.68.0 (HALLINTA_VERSIO 45): ei uusia toimintoja; laite_historia, puhallin_historia ja energia_tunnit hyväksyvät `jalkeen` (vain uudet, #416) ──
     # ── 1.67.0 (HALLINTA_VERSIO 44): saunan kiukaan arvioitu kulutus lämpöanturin mukaan [Niko 16.12.2026] (kiukaat, kiuas_aseta) ──
     # ── 1.66.2 (HALLINTA_VERSIO 43): ei uusia toimintoja; automaatioiden turn_off-askeleet continue_on_error (#417) ──
     # ── 1.66.1 (HALLINTA_VERSIO 43): ei uusia toimintoja; löylyhuoneen nopea lämpeneminen aloittaa saunatilan, sauna päättyy vasta selvästi jäähtyneenä [Niko 16.12.2026, #414] ──
