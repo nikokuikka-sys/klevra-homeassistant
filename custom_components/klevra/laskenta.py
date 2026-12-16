@@ -25,6 +25,40 @@ def kelpo_teho(arvo):
     return round(w, 1)
 
 
+# 🔌 1.63.0 (Niko 16.12.2026: «Elisa Viihteen osiossa voisi syöttää erikseen television ja Elisa Viihteen tehon»): laitteen
+# päälläoloa seuraavat nimetyt lisäkuormat, esim. media_player.elisa_viihde → «Televisio» 155 W. Kullekin oma arvioanturi.
+LIITETYT_MAX = 4
+LIITETTY_NIMI_MAX = 40
+
+
+def kelpo_liitetyt(arvo):
+    """[{nimi, teho_w}] ≤ 4: nimi 1–40 merkkiä ilman ohjausmerkkejä, nimet yksilöllisiä, teho kuten `kelpo_teho`.
+    Tyhjä lista on kelvollinen (poistaa liitetyt). Kelvoton syöte → None (virhe, ei hiljaista poistoa)."""
+    if not isinstance(arvo, (list, tuple)) or len(arvo) > LIITETYT_MAX:
+        return None
+    ulos, nahty = [], set()
+    for r in arvo:
+        if not isinstance(r, dict):
+            return None
+        nimi = str(r.get("nimi") or "").strip()
+        w = kelpo_teho(r.get("teho_w"))
+        if not nimi or len(nimi) > LIITETTY_NIMI_MAX or any(ord(c) < 32 for c in nimi) or w is None:
+            return None
+        if nimi.lower() in nahty:
+            return None
+        nahty.add(nimi.lower())
+        ulos.append({"nimi": nimi, "teho_w": w})
+    return ulos
+
+
+def liitetty_tunnus(nimi):
+    """Anturin pysyvä tunnisteen osa nimestä: pienet kirjaimet, ä→a, ö→o, muut merkit alaviivaksi."""
+    import re
+
+    s = str(nimi).lower().replace("ä", "a").replace("ö", "o").replace("å", "a")
+    return re.sub(r"[^a-z0-9]+", "_", s).strip("_")[:40] or "kuorma"
+
+
 def arvioi_teho(tila, nimellis_w, kirkkaus=None):
     """Hetkellinen teho: pois/ei tavoitettavissa = 0, päällä = nimellisteho, himmennetty valo kirkkauden suhteessa.
 

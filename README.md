@@ -70,6 +70,14 @@ Rajat ovat tässä lisäosassa, eivät palvelimella: vain nimetyt toiminnot
 Klevra koske lisäykseen, joka aloitettiin Home Assistantin omassa näkymässä.
 Valmistajan tunnukset kulkevat suoraan Home Assistantiin — Klevra ei tallenna niitä.
 
+## Uutta 1.63.0: liitetyt kuormat
+
+- Laitteen tehoon voi liittää enintään neljä nimettyä lisäkuormaa, jotka seuraavat saman laitteen päälläoloa. Esimerkiksi
+  Elisa Viihde 15 W, johon on liitetty «Televisio» 155 W. Jokaiselle tulee oma arvioitu teho- ja energia-anturi
+  («Televisio arvioitu teho»), ja Klevran Energia näyttää ne erikseen «arvio»-merkinnällä. Televisio on päällä myös
+  tauolla, valmiustilassa ei.
+- `teho_aseta` hyväksyy kentän `liitetyt: [{nimi, teho_w}]`, ja `tehot` palauttaa myös liitetyt.
+
 ## Uutta 1.62.0: palaamattomat Zigbee-laitteet radion vaihdon jälkeen
 
 - `zigbee_palaamattomat` listaa laitteet, jotka eivät ole saatavilla tai joita ei ole kuultu siirron valmistumisen
