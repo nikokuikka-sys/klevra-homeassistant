@@ -1,7 +1,8 @@
 # Klevra Home OS -levykuva: tilanne ja selvitys
 
 Klevra Home OS (pohjana Home Assistant OS) on HAOS-levykuva Raspberry Pi 4:lle ja 5:lle.
-Siinä ovat valmiina Klevra-integraatio (`custom_components/klevra`) ja HACS.
+Siinä on valmiina Klevra-integraatio (`custom_components/klevra`). HACS on HA 2026.11:stä
+alkaen sisäänrakennettu (Marketplace), joten sitä ei enää esitäytetä.
 
 Pyyntö: Niko 16.12.2026. Tunnusmalli on hyväksytty: kuvassa ei ole kiinteää tunnusta
 eikä salasanaa. Klevra-sovellus ottaa laitteen haltuun lähiverkossa.
@@ -52,13 +53,14 @@ HA:n asetushakemisto on data-osion polussa `supervisor/homeassistant`, joka näk
 laitteella polkuna `/mnt/data/supervisor/homeassistant`. Kuvassa hakemistoa ei vielä ole.
 Supervisor luo sen, jos se puuttuu, ja HA luo puuttuvan `configuration.yaml`:n itse.
 
-HACS vie purettuna 51 Mt, eikä se mahdu 21 Mt:n vapaaseen tilaan. Siksi `esitayta.sh` toimii näin:
+Alkuperäinen suunnitelma sisälsi HACSin (51 Mt), joka ei mahtunut 21 Mt:n vapaaseen tilaan.
+Varaa jätetään edelleen, joten `esitayta.sh` toimii näin:
 1. Kuvaa kasvatetaan 192 Mt (`truncate`), ja GPT:n varaotsake siirretään kuvan loppuun.
 2. Osio 8 venytetään loppuun asti komennolla `sfdisk -N 8 ", +"`. Komento on sama kuin
    HAOS:n oma `haos-expand`. rpi4:n hybridi-MBR säilyy, koska sfdisk ilmoittaa
    «hybrid MBR, writing GPT only». Tarkistin tämän tavu tavulta.
 3. Osio liitetään loop-laitteeksi (offset ja sizelimit), ja ajetaan `e2fsck` ja `resize2fs`.
-4. Tiedostot kopioidaan hakemistoon `supervisor/homeassistant/custom_components/{klevra,hacs}`,
+4. Tiedostot kopioidaan hakemistoon `supervisor/homeassistant/custom_components/klevra`,
    omistajaksi asetetaan root, ja lopuksi ajetaan `e2fsck -n`.
 
 Tulos (kokeiltu 16.12. rpi5- ja rpi4-kuviin): osion koko on 365 Mt, josta 130 Mt on vapaana.
@@ -95,7 +97,14 @@ Lähde: home-assistant/core, `components/onboarding/views.py`.
 
 ### d) HACS
 
-- Esiasennetaan `custom_components/hacs` (hacs/integration 2.0.5, `hacs.zip`, SHA256
+**Muutos 16.12. QEMU-kokeen jälkeen:** HA 2026.11:stä alkaen HACS on sisäänrakennettu
+integraationa `marketplace`. HA:n `loader.py` estää custom-integraation `hacs`
+(`BLOCKED_CUSTOM_INTEGRATIONS`, «is now built into Home Assistant as the Marketplace»), joten
+esitäytetty hakemisto jäi lataamatta (koe 6: «Cannot find integration hacs»). HACS poistettiin
+esitäytöstä, ja koe tarkistaa sen sijaan, että Marketplacen config flow käynnistyy. Alla
+oleva alkuperäinen selvitys on historiaa.
+
+- (alkuperäinen) Esiasennetaan `custom_components/hacs` (hacs/integration 2.0.5, `hacs.zip`, SHA256
   kiinnitetty). HACS näkyy HA:ssa lisättävänä integraationa.
 - Käyttäjälle jää HACSin lisäys. Siihen kuuluvat ehtojen kuittaus ja **GitHub-laitekirjautuminen**
   (koodi syötetään osoitteessa github.com/login/device). Tätä ei voi tehdä etukäteen, koska
@@ -107,7 +116,6 @@ Lähde: home-assistant/core, `components/onboarding/views.py`.
 
 - HAOS on Apache 2.0. Kuvaa saa jakaa edelleen, kun LICENSE ja NOTICE säilyvät. Kuvan omat
   järjestelmäosiot pysyvät koskemattomina, joten niiden lisenssitiedot säilyvät sellaisinaan.
-- HACS on MIT-lisensoitu, ja sen LICENSE kulkee mukana hakemistossa `custom_components/hacs`.
 - Julkaisuun liitetään `LISENSSIT.md`: alkuperä, versiot, SHA256-tiivisteet, lähdekoodilinkit
   ja maininta muutoksista (Apache 2.0, kohta 4b).
 - Nimi on «Klevra Home OS (pohjana Home Assistant OS)». HA:n logoa ei käytetä omana tuotteena.

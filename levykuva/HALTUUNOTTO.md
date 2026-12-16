@@ -31,6 +31,13 @@ Rajapinnat on tarkistettu HA Coren lähdekoodista (`components/onboarding/views.
   kehottaa kirjoittamaan kortin uudelleen.
 - **302** (landingpage ohjaa osoitteeseen ilman porttia; ohjausta ei seurata), muu vastaus,
   404 tai yhteysvirhe → HA Core ei ole vielä valmis, odota.
+- **307 → `http://<laite>/…` (portti 80):** QEMU-kokeessa (HAOS 18.4, HA Core 2026.12.2)
+  Core vastasi portissa 8123 jokaiseen pyyntöön 307-ohjauksella samaan polkuun ilman porttia.
+  Kaikki onboarding-vaiheet onnistuivat portissa 80, ja portin 8123 yhteys katkesi
+  onboardingin jälkeen. Sovelluksen on seurattava 307/308-ohjausta samaan isäntään
+  (metodi ja runko säilyvät, URLSession tekee tämän oletuksena) ja käytettävä sen
+  jälkeen ohjauksen osoitetta. Syy on vielä selvittämättä, ja se on varmistettava
+  oikealla Raspberryllä ennen iOS-toteutusta.
 
 ### 3. Omistajan luonti
 - Salasana: 32 satunnaista tavua (`SecRandomCopyBytes`), base64url. Se tallennetaan
@@ -61,7 +68,8 @@ Rajapinnat on tarkistettu HA Coren lähdekoodista (`components/onboarding/views.
 - `POST /api/config/config_entries/flow/<flow_id>` `{"tunnus":"…"}` → `create_entry`.
   Tämän jälkeen integraatio ottaa yhteyden Klevraan ulospäin (pitkä kysely), eikä
   porttiohjausta tarvita.
-- HACSia ei lisätä, koska klevra päivittää itsensä. HACS jää valinnaiseksi (OHJE.md).
+- HACSia ei lisätä. HA 2026.11:stä alkaen se on sisäänrakennettu Marketplace-integraationa,
+  ja klevra päivittää itsensä ilman sitä. Marketplace jää valinnaiseksi (OHJE.md).
 
 ### 6. Valmis
 - Sovellus näyttää omistajalle tunnuksen ja salasanan (kosketus/Face ID → näytä)

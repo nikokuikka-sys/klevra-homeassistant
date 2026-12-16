@@ -279,7 +279,8 @@ palveluita. Lisäksi:
 
 ## Klevra Home OS -levykuva (Raspberry Pi 5 / 4)
 
-Valmis muistikorttikuva: Home Assistant OS, jossa tämä integraatio ja HACS ovat valmiina.
+Valmis muistikorttikuva: Home Assistant OS, jossa tämä integraatio on valmiina
+(HACS on HA 2026.11:stä alkaen sisäänrakennettu nimellä Marketplace).
 Kuvassa ei ole tunnusta eikä salasanaa, vaan Klevra-sovellus ottaa laitteen haltuun lähiverkossa.
 Kuvat ovat ladattavissa GitHub-julkaisusta `levykuva-v…` zip-muodossa.
 

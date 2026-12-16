@@ -1,6 +1,6 @@
 # Klevra Home OS: uuden Raspberry Pi -laitteen asennus
 
-Klevra Home OS on Home Assistant OS, jossa Klevra Home -integraatio ja HACS ovat
+Klevra Home OS on Home Assistant OS, jossa Klevra Home -integraatio on
 valmiina. Siinä ei ole tunnusta eikä salasanaa. Klevra-sovellus luo laitteelle oman
 satunnaisen salasanan, kun otat laitteen käyttöön.
 
@@ -62,12 +62,13 @@ kun omistaja on luotu, kuka tahansa samassa verkossa voi ottaa laitteen haltuuns
 Jos sovellus ilmoittaa, että laite on jo jonkun muun hallussa, kirjoita kortti uudelleen
 (kohta 2) ja aloita alusta.
 
-## HACS (valinnainen)
+## Marketplace (entinen HACS, valinnainen)
 
-HACS on asennettu valmiiksi, mutta sitä ei ole otettu käyttöön, koska se vaatii oman
-GitHub-tunnuksesi. Klevra-integraatio päivittää itsensä ilman HACSia. Jos haluat HACSin,
-valitse Home Assistantissa *Asetukset → Laitteet ja palvelut → Lisää integraatio → HACS*
-ja seuraa GitHub-kirjautumisen ohjetta.
+HACS on Home Assistantin versiosta 2026.11 alkaen rakennettu Home Assistantiin nimellä
+Marketplace, joten sitä ei tarvitse asentaa erikseen. Klevra-integraatio päivittää itsensä
+ilman sitä. Jos haluat käyttää Marketplacea, valitse Home Assistantissa
+*Asetukset → Laitteet ja palvelut → Lisää integraatio → Marketplace* ja seuraa
+GitHub-kirjautumisen ohjetta.
 
 ## Päivitykset
 
