@@ -241,16 +241,22 @@ Valmistajan tunnukset kulkevat suoraan Home Assistantiin — Klevra ei tallenna 
 
 ## Asennus
 
-### 1. Lisää tietovarasto HACSiin
+### 1. Lisää tietovarasto Marketplaceen (entinen HACS)
 
-**HACS → Integraatiot → ⋮ → Mukautetut tietovarastot**
+**Home Assistant 2026.11 tai uudempi:** HACS on sisäänrakennettu nimellä **Marketplace**
+(erillistä HACSia ei asenneta, ja vanha `custom_components/hacs` estetään). Avaa
+**Marketplace → ⋮ → Mukautetut tietovarastot**. Valikon nimet voivat vaihdella versioittain.
+
+**Vanhempi Home Assistant:** **HACS → Integraatiot → ⋮ → Mukautetut tietovarastot**.
+
+Klevra Home -levykuvassa (Raspberry Pi) lisäosa on valmiiksi asennettuna, eikä tätä vaihetta tarvita.
 
 | | |
 |---|---|
 | Tietovarasto | tämän repon osoite |
 | Luokka | Integration |
 
-🔴 **Repon on oltava JULKINEN.** HACS ei näe yksityisiä repoja: se hakee tiedot
+🔴 **Repon on oltava JULKINEN.** Marketplace/HACS ei näe yksityisiä repoja: se hakee tiedot
 `api.github.com`-rajapinnasta, joka vastaa yksityiselle repolle **404** silloinkin kun
 olet itse sen omistaja. Virhe näyttää tältä:
 
