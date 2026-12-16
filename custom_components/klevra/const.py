@@ -166,7 +166,7 @@ RYHMA_MAX = 10
 #    ilmoitus uudesta päivityksestä kerran per versio (paivitysvahti.py, silta: laji «paivitys»).
 # ── 1.71.0 (HALLINTA 49, Niko 16.12.2026 klo 22.40 «sallia automaattiset päivitykset … käynnistyisi uudelleen»):
 #    autopaivitys.py: ryhmät (Klevra, laitteet, sovellukset, HA), yöikkuna, esteet, odotus, yksi kerrallaan, loki.
-# ── 🛍 1.73.0 (HALLINTA 51): sovelluskauppa (kauppa.py) [Niko 17.12.2026 klo 00.05, Spotify Connect]:
+# ── 🛍 1.73.0 (HALLINTA 51): sovelluskauppa (kauppa.py) [Niko 16.12.2026 ~22.20, Spotify Connect]:
 #    kauppa, sovellus_tiedot, sovellus_kuvake, sovellus_asenna (yhteisö vain vahvistettuna), sovellus_kaynnista/_pysayta/_kaynnistys_auto.
 # ── 🎵 1.74.0, HALLINTA 52 (Niko 16.12.2026, hyväksytty kysymyksestä: «Spotify-soittolista Elisa Viihde -soundbarissa»): Music Assistant
 #    kaupan suosittelemana (kauppa.SUOSITELLUT + SUOSITELLUT_VARASTOT), integraatio `music_assistant` katalogiin,
@@ -363,7 +363,7 @@ HALLINTA_TOIMINNOT = (
     # ── 1.39.0 (HALLINTA_VERSIO 25): «Jaettavat laitteet» sovelluksesta [Niko 15.12.2026: «miksi joulukuusi ei näy»] ──
     "jaetut",          # rajaus päällä? jaetut ja ehdokkaat (laitteet, joita Klevra ei näe)
     "jaa",             # lisää (tai poista) laitteita jaettaviin; silta latautuu uudelleen  # valo pois yhdestä ryhmästä; HA:n omaa ryhmää ei
-    # ── 🛍 Sovelluskauppa (HALLINTA 51) [Niko 17.12.2026 klo 00.05] ──
+    # ── 🛍 Sovelluskauppa (HALLINTA 51) [Niko 16.12.2026 ~22.20] ──
     "kauppa",                    # Supervisorin kaupan sovellukset {haku?, ryhma?}
     "sovellus_tiedot",           # {slug}: README tiivistettynä, luokitus, tila, automaattinen käynnistys
     "sovellus_kuvake",           # {slug}: kuvake base64 (≤ 60 kt)

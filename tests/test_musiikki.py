@@ -1,4 +1,4 @@
-"""🎵 HALLINTA 51 (Niko 17.12.2026, hyväksytty kysymyksestä): Spotify-soittolista Elisa Viihde -soundbarissa
+"""🎵 HALLINTA 52 (Niko 16.12.2026, hyväksytty kysymyksestä): Spotify-soittolista Elisa Viihde -soundbarissa
 Music Assistantin kautta. Kenttärajaus (play_media, join, unjoin), suositeltu sovellus ja soittolistat."""
 import asyncio
 import sys
