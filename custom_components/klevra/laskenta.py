@@ -95,3 +95,167 @@ def kertyma_kwh(teho_w, sekunnit):
     if s <= 0 or s > 86400 or w <= 0:
         return 0.0
     return w * s / 3_600_000.0
+
+
+# ── 🧖 SAUNAN KIUAS LÄMPÖANTURIN MUKAAN (Niko 16.12.2026: «kiukaalle annetaan teho … kun saunan lämpö alkaa nousta, kiuas
+# on päällä, kun lämpö kääntyy selvään laskuun, kiuas on sammunut»). Virtuaalinen energiamittari: teho × päälläoloaika.
+# Tilat: pois → lämpenee (nousu) → ylläpito (lämpö tasainen, termostaatti naksuttelee) → pois (selvä lasku tai turvaraja).
+KIUKAAT_MAX = 2
+KIUAS_NIMI_MAX = 40
+KIUAS_OLETUS = {
+    "nousu_c": 1.0,        # °C …
+    "nousu_min": 5.0,      # … minuutissa → lämpenee
+    "lasku_c": 2.0,        # °C huipusta (pysyvästi LASKU_PYSYY_S) → sammunut
+    "lasku_min": 10.0,     # tai näin monta minuuttia yhtäjaksoista laskua
+    "yllapito_pros": 50.0,  # ylläpidossa kiuas päällä osan ajasta
+    "yllapito_max_h": 3.0,  # turvaraja: ylläpito enintään
+}
+KIUAS_RAJAT = {"nousu_c": (0.2, 10.0), "nousu_min": (1.0, 30.0), "lasku_c": (0.5, 20.0), "lasku_min": (2.0, 60.0),
+               "yllapito_pros": (0.0, 100.0), "yllapito_max_h": (0.5, 12.0)}
+TASANNE_S = 5 * 60         # lämpenee → ylläpito, kun huippu ei ole noussut näin pitkään (≥ 0,5 °C)
+LASKU_PYSYY_S = 3 * 60     # oven avaus: lyhyt pudotus palaa, kiuas ei sammu
+IKKUNA_S = 30 * 60
+
+
+def kelpo_kiuas(arvo):
+    """{nimi, teho_w, asetukset} → puhdas tai None (virhe). Asetukset oletuksista, rajoissa."""
+    if not isinstance(arvo, dict):
+        return None
+    nimi = str(arvo.get("nimi") or "Kiuas").strip()
+    w = kelpo_teho(arvo.get("teho_w"))
+    if not nimi or len(nimi) > KIUAS_NIMI_MAX or any(ord(c) < 32 for c in nimi) or w is None:
+        return None
+    a = dict(KIUAS_OLETUS)
+    for k, v in (arvo.get("asetukset") or {}).items():
+        if k not in KIUAS_RAJAT:
+            return None
+        try:
+            x = float(v)
+        except (TypeError, ValueError):
+            return None
+        lo, hi = KIUAS_RAJAT[k]
+        if x != x or x < lo or x > hi:
+            return None
+        a[k] = round(x, 2)
+    return {"nimi": nimi, "teho_w": w, "asetukset": a}
+
+
+class Kiuas:
+    """Kiukaan tila lämpökäyrästä. Puhdas: `havainto(nyt, °C)` ja `kertyma(nyt)` (tests/test_kiuas.py).
+
+    🔴 Siirtymä tunnistetaan aina myöhässä (lämpö ehtii nousta, tasaantua tai laskea), mutta kiuas siirtyi jo aiemmin.
+    Siksi teho kirjataan taannehtivasti oikeaan hetkeen (`jaksot`) ja energia kertyy VIIVEELLÄ vain varmistuneelta
+    ajalta. Energia-anturi on total_increasing eikä saa koskaan laskea, joten väärin laskettua ei voisi perua jälkikäteen."""
+
+    def __init__(self, teho_w, aset=None, tila=None, nyt=None):
+        self.w = kelpo_teho(teho_w) or 0.0
+        self.a = dict(KIUAS_OLETUS, **(aset or {}))
+        t = tila if isinstance(tila, dict) else {}
+        self.tila = t.get("tila") if t.get("tila") in ("pois", "lampenee", "yllapito") else "pois"
+        self.huippu = t.get("huippu")
+        self.korkea_aika = t.get("korkea_aika")        # viimeksi lähellä huippua (sammumisen hetki)
+        self.nousu_aika = t.get("nousu_aika")          # huippu nousi viimeksi (ylläpidon alku)
+        self.yllapito_alkoi = t.get("yllapito_alkoi")
+        self.naytteet = [list(x) for x in (t.get("naytteet") or []) if isinstance(x, (list, tuple)) and len(x) == 2]
+        self.jaksot = [list(x) for x in (t.get("jaksot") or []) if isinstance(x, (list, tuple)) and len(x) == 2]
+        self.laskettu = t.get("laskettu") if t.get("laskettu") is not None else nyt
+        self.lasku_alkoi = None
+        self.alle_alkoi = None
+
+    @property
+    def viive_s(self):
+        return max(self.a["lasku_min"] * 60, TASANNE_S, LASKU_PYSYY_S + 5 * 60) + 120
+
+    def talteen(self):
+        return {"tila": self.tila, "huippu": self.huippu, "korkea_aika": self.korkea_aika, "nousu_aika": self.nousu_aika,
+                "yllapito_alkoi": self.yllapito_alkoi, "naytteet": self.naytteet[-40:], "jaksot": self.jaksot[-20:],
+                "laskettu": self.laskettu}
+
+    def _teho(self, tila):
+        if tila == "lampenee":
+            return self.w
+        if tila == "yllapito":
+            return round(self.w * self.a["yllapito_pros"] / 100.0, 1)
+        return 0.0
+
+    def teho(self):
+        """Arvioitu teho nyt (näyttöön; energia lasketaan jaksoista viiveellä)."""
+        return self._teho(self.tila)
+
+    def _siirry(self, tila, alkaen, nyt):
+        """Uusi tila hetkestä `alkaen` (ei aiemmin kuin jo laskettu aika eikä myöhemmin kuin nyt)."""
+        alkaen = min(nyt, max(alkaen if alkaen is not None else nyt, self.laskettu if self.laskettu is not None else alkaen))
+        self.jaksot = [j for j in self.jaksot if j[0] < alkaen] + [[alkaen, self._teho(tila)]]
+        self.tila = tila
+
+    def havainto(self, nyt, lampo):
+        try:
+            lampo = float(lampo)
+        except (TypeError, ValueError):
+            return self.tila
+        if self.laskettu is None:
+            self.laskettu = nyt
+        edellinen = self.naytteet[-1][1] if self.naytteet else None
+        self.naytteet.append([nyt, lampo])
+        self.naytteet = [x for x in self.naytteet if x[0] >= nyt - IKKUNA_S]
+        a = self.a
+        if self.tila == "pois":
+            ikkuna = [x for x in self.naytteet if x[0] >= nyt - a["nousu_min"] * 60]
+            alin = min(ikkuna, key=lambda x: x[1]) if ikkuna else None
+            if alin is not None and lampo - alin[1] >= a["nousu_c"]:
+                self._siirry("lampenee", alin[0], nyt)      # kiuas lähti päälle nousun alussa
+                self.huippu, self.korkea_aika, self.nousu_aika = lampo, nyt, nyt
+            return self.tila
+        if self.huippu is None or lampo >= self.huippu + 0.5:
+            self.huippu, self.nousu_aika = lampo, nyt
+        elif lampo > self.huippu:
+            self.huippu = lampo
+        if lampo >= self.huippu - 0.5:
+            self.korkea_aika = nyt
+        if edellinen is not None and lampo < edellinen:
+            self.lasku_alkoi = self.lasku_alkoi or nyt
+        elif edellinen is not None and lampo > edellinen:
+            self.lasku_alkoi = None
+        self.alle_alkoi = (self.alle_alkoi or nyt) if self.huippu - lampo >= a["lasku_c"] else None
+        if (self.alle_alkoi is not None and nyt - self.alle_alkoi >= LASKU_PYSYY_S) or \
+                (self.lasku_alkoi is not None and nyt - self.lasku_alkoi >= a["lasku_min"] * 60):
+            self._siirry("pois", self.korkea_aika, nyt)     # sammui, kun lämpö viimeksi oli huipussa
+            self.huippu = self.korkea_aika = self.nousu_aika = self.yllapito_alkoi = None
+            self.lasku_alkoi = self.alle_alkoi = None
+            return self.tila
+        if self.tila == "lampenee" and self.nousu_aika is not None and nyt - self.nousu_aika >= TASANNE_S:
+            self._siirry("yllapito", self.nousu_aika, nyt)  # ylläpito alkoi, kun lämpö lakkasi nousemasta
+            self.yllapito_alkoi = self.nousu_aika
+        elif self.tila == "yllapito" and self.yllapito_alkoi is not None and nyt - self.yllapito_alkoi >= a["yllapito_max_h"] * 3600:
+            self._siirry("pois", self.yllapito_alkoi + a["yllapito_max_h"] * 3600, nyt)
+            self.huippu = self.korkea_aika = self.nousu_aika = self.yllapito_alkoi = None
+        return self.tila
+
+    def kertyma(self, nyt, viive=True):
+        """Energia (kWh) varmistuneelta ajalta edellisestä laskusta hetkeen nyt − viive. `viive=False` = kaikki (testit)."""
+        if self.laskettu is None:
+            self.laskettu = nyt
+            return 0.0
+        asti = nyt - (self.viive_s if viive else 0)
+        if asti <= self.laskettu:
+            return 0.0
+        kwh, t = 0.0, self.laskettu
+        rajat = sorted(self.jaksot) + [[asti, None]]
+        w = 0.0
+        for j in sorted(self.jaksot):
+            if j[0] <= t:
+                w = j[1]
+        for alku, uusi_w in rajat:
+            if alku <= t:
+                continue
+            loppu = min(alku, asti)
+            kwh += w * (loppu - t) / 3_600_000.0
+            t = loppu
+            if uusi_w is None or t >= asti:
+                break
+            w = uusi_w
+        self.laskettu = asti
+        self.jaksot = [j for j in self.jaksot if j[0] >= asti] or ([[asti, w]] if w else [])
+        if self.jaksot and self.jaksot[0][0] > asti:
+            self.jaksot.insert(0, [asti, w])
+        return kwh

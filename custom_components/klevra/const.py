@@ -147,8 +147,8 @@ KIELLETYT_KENTAT = {"entity_id", "device_id", "area_id", "label_id"}
 #
 # 🔴 NIMETYT TOIMINNOT, EI VAPAATA KUTSUA. Jokainen alla oleva on yksi
 # Python-funktio `hallinta.py`:ssa. Palvelin ei voi pyytää mitään muuta.
-HALLINTA_VERSIO = 43
-LISAOSA_VERSIO = "1.66.2"
+HALLINTA_VERSIO = 44
+LISAOSA_VERSIO = "1.67.0"
 HALLINTA_TOIMINNOT = (
     "tila",            # HA-versio, integraatiot, Zigbee/Matter valmiina?
     "loydetyt",        # HA:n itse löytämät laitteet (zeroconf, dhcp, ssdp…)
@@ -198,6 +198,8 @@ HALLINTA_TOIMINNOT = (
     # ── 1.22.0 (HALLINTA_VERSIO 12): laitteen arvioitu teho sovelluksesta [Niko 14.12.2026] ──
     "tehot",           # laitteet, joille on annettu teho (arvioitu energia, sensor.py)
     "teho_aseta",      # yhden laitteen teho W; 0 poistaa arvioinnin
+    "kiukaat",         # 🧖 saunan kiukaat (lämpöanturin mukaan arvioitu kulutus): asetukset, tila, tänään kWh
+    "kiuas_aseta",     # {anturi, nimi, teho_w, asetukset}; teho 0 poistaa
     # ── 1.23.0 (HALLINTA_VERSIO 13): oppiva kylpyhuoneen puhallin kotona [Niko 14.12.2026] ──
     "puhaltimet",        # oppivat puhaltimet: tila, perustaso, opitut piikit, tapahtumat
     "puhallin_tallenna", # uusi tai muutettu (puhallin, kosteusanturi, saunan lämpöanturi, asetukset)
@@ -266,6 +268,7 @@ HALLINTA_TOIMINNOT = (
     "radio_osoite_korjaa", # {nimeen?} katkennut polku saman laitteen uuteen osoitteeseen; nimeen: toimiva IP → nimi
     # ── 1.61.0 (HALLINTA_VERSIO 39): Z-Wave-radion vaihto [Niko 16.12.2026] (zwave.py) ──
     "zwave_vaihda_radio",  # {polku} HA:n «Migrate controller»: NVM-varmuuskopio vanhalta → palautus uudelle (taustalla)
+    # ── 1.67.0 (HALLINTA_VERSIO 44): saunan kiukaan arvioitu kulutus lämpöanturin mukaan [Niko 16.12.2026] (kiukaat, kiuas_aseta) ──
     # ── 1.66.2 (HALLINTA_VERSIO 43): ei uusia toimintoja; automaatioiden turn_off-askeleet continue_on_error (#417) ──
     # ── 1.66.1 (HALLINTA_VERSIO 43): ei uusia toimintoja; löylyhuoneen nopea lämpeneminen aloittaa saunatilan, sauna päättyy vasta selvästi jäähtyneenä [Niko 16.12.2026, #414] ──
     # ── 1.66.0 (HALLINTA_VERSIO 43): oppivan puhaltimen löylyhuoneen oma anturi `sauna_lampo` [Niko 16.12.2026, #412] — ei uusia toimintoja ──

@@ -1244,6 +1244,46 @@ class Hallinta:
         uusi["liitetyt"] = liitetyt
         self.hass.config_entries.async_update_entry(e, options=uusi)
 
+    # ── 🧖 Saunan kiuas lämpöanturin mukaan (Niko 16.12.2026) ─────────────────
+    async def _kiukaat(self, _tiedot):
+        e = self._entry_olio()
+        kiukaat = dict(e.options.get("kiukaat") or {})
+        ulos = []
+        for eid, k in sorted(kiukaat.items()):
+            tila = {}
+            for t in self.hass.states.async_all("sensor"):
+                if t.attributes.get("kiuas") and t.attributes.get("lahde") == eid and t.attributes.get("kiuas_tila"):
+                    tila = {"tila": t.attributes.get("kiuas_tila"), "tanaan_kwh": t.attributes.get("tanaan_kwh")}
+                    if "energia" in t.entity_id:
+                        break
+            ulos.append({"anturi": eid, **k, **tila})
+        return {"kiukaat": ulos}
+
+    async def _kiuas_aseta(self, tiedot):
+        """{anturi, nimi, teho_w, asetukset}; teho_w 0 poistaa. Tallennus asetuksiin → integraatio latautuu (uusi anturi)."""
+        from .laskenta import KIUKAAT_MAX, kelpo_kiuas
+
+        e = self._entry_olio()
+        eid = str(tiedot.get("anturi") or "").strip()
+        t = self.hass.states.get(eid) if eid.startswith("sensor.") else None
+        if t is None:
+            raise Hylatty("kiuas_anturi_ei_kelpaa")
+        if self.jaettu is not None and not self.jaettu(eid):
+            raise Hylatty("laite_ei_jaettu")
+        kiukaat = dict(e.options.get("kiukaat") or {})
+        if tiedot.get("teho_w") in (0, 0.0, "0", None, ""):
+            kiukaat.pop(eid, None)
+            k = None
+        else:
+            k = kelpo_kiuas({"nimi": tiedot.get("nimi"), "teho_w": tiedot.get("teho_w"), "asetukset": tiedot.get("asetukset") or {}})
+            if k is None:
+                raise Hylatty("kiuas_ei_kelpaa")
+            if eid not in kiukaat and len(kiukaat) >= KIUKAAT_MAX:
+                raise Hylatty("liikaa_kiukaita")
+            kiukaat[eid] = k
+        self.hass.config_entries.async_update_entry(e, options={**e.options, "kiukaat": kiukaat})
+        return {"anturi": eid, "kiuas": k}
+
     # ── 🌀 Oppiva kylpyhuoneen puhallin (1.23.0, Niko 14.12.2026) ─────────────
     #
     # Ohjaus ja oppiminen ovat puhallin.py:ssä ja oppiva.py:ssä; tämä on vain hallintakanavan portti.
