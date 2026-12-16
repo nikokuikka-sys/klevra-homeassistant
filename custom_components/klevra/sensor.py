@@ -67,6 +67,7 @@ async def async_setup_entry(hass, entry, async_add_entities):
         if k is None:
             continue
         kiuas = Kiuas(k["teho_w"], k["asetukset"])
+        kiuas.alustettu = False         # KiuasEnergia alustaa tilan lämpöhistoriasta (uudelleenkäynnistys kesken saunan)
         kiuas.kuuntelijat = []          # KiuasTila päivittyy, kun energia-anturi on syöttänyt havainnon
         uudet.append(KiuasTeho(hass, eid, k, kiuas))
         uudet.append(KiuasEnergia(hass, eid, k, kiuas))
@@ -237,7 +238,8 @@ class KiuasTila(_KiuasPohja, SensorEntity):
 
     @property
     def native_value(self):
-        return self._k.tila
+        # Ennen alustusta tuntematon: käynnistyksessä ei raportoida «pois», joka päättäisi saunatilan kesken saunan.
+        return self._k.tila if getattr(self._k, "alustettu", True) else None
 
     @property
     def extra_state_attributes(self):
@@ -272,9 +274,33 @@ class KiuasEnergia(_KiuasPohja, RestoreSensor):
     def native_value(self):
         return round(self._kwh, 4)
 
+    async def _alusta_historiasta(self, paivita):
+        from .kiuastakautuva import tasaa
+        from .laskenta import ALUSTUS_HISTORIA_S
+
+        nyt = time.time()
+        muutokset = []
+        try:
+            from homeassistant.components.recorder import get_instance, history
+            from homeassistant.util import dt as dt_util
+
+            d = await get_instance(self.hass).async_add_executor_job(
+                history.state_changes_during_period, self.hass, dt_util.utc_from_timestamp(nyt - ALUSTUS_HISTORIA_S),
+                dt_util.utc_from_timestamp(nyt), self._lahde, True, False, None, True)
+            muutokset = [(st.last_changed.timestamp(), st.state) for st in (d or {}).get(self._lahde, [])]
+        except Exception:  # noqa: BLE001  ei recorderia → pelkkä nykylämpö
+            muutokset = []
+        t = self.hass.states.get(self._lahde)
+        if t is not None:
+            muutokset.append((nyt, t.state))
+        self._k.alusta(tasaa(muutokset, nyt - ALUSTUS_HISTORIA_S, nyt + 1), nyt)
+        paivita(None)
+
     def _lue(self):
         t = self.hass.states.get(self._lahde)
         nyt = time.time()
+        if not getattr(self._k, "alustettu", True):
+            return                      # alustus historiasta kesken: ei havaintoja eikä energiaa sitä ennen
         if t is not None:
             self._k.havainto(nyt, t.state)
         lisa = self._k.kertyma(nyt)
@@ -299,6 +325,9 @@ class KiuasEnergia(_KiuasPohja, RestoreSensor):
 
         self.async_on_remove(async_track_state_change_event(self.hass, [self._lahde], paivita))
         self.async_on_remove(async_track_time_interval(self.hass, paivita, PAIVITYS))
+
+        # 🧖 Uudelleenkäynnistys kesken saunan (Home 1 16.12.2026): tila tunnin lämpöhistoriasta ennen ensimmäistä havaintoa.
+        self.hass.async_create_task(self._alusta_historiasta(paivita))
 
         # Takautuva laskenta kerran kiukaan lisäyksen jälkeen (Niko 16.12.2026); tulos tallessa → ei uudelleen.
         from . import kiuastakautuva_ha

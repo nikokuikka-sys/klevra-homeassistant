@@ -35,3 +35,13 @@ def test_tila_anturi_jaetaan_kuten_arvio():
     src = (pathlib.Path(__file__).resolve().parents[1] / "custom_components" / "klevra" / "__init__.py").read_text()
     i = src.index("def _jaettu")
     assert 'tila.attributes.get("kiuas_tila_anturi")' in src[i:i + 1600]
+
+
+def test_tila_tuntematon_ennen_alustusta(monkeypatch):
+    S = _lataa_sensor(monkeypatch)
+    k = S.Kiuas(9000, {})
+    k.alustettu = False
+    tila = S.KiuasTila(None, "sensor.sauna_lampo", {"nimi": "Kiuas", "teho_w": 9000, "asetukset": {}}, k)
+    assert tila.native_value is None            # ei «pois» käynnistyksessä → saunatila ei pääty kesken saunan
+    k.alusta([(1_765_000_000 + m * 60, 80.0) for m in range(30)], 1_765_000_000 + 1800)
+    assert tila.native_value == "yllapito"
