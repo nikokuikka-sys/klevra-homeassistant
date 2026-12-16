@@ -136,6 +136,21 @@ async def async_setup_entry(hass, entry):
                 await pt.kuittaa(kuka=str(kutsu.data.get("kuka") or "Home Assistant"), vaara=bool(kutsu.data.get("vaara")))
 
         hass.services.async_register(DOMAIN, "palo_kuittaa", _palo_kuittaa)
+    # 📡 Radion osoite pysyy, vaikka IP vaihtuu (radioosoite.py): tarkistus kerran tunnissa ja käynnistyksessä.
+    from .radioosoite import RadioOsoite
+
+    radioosoite = RadioOsoite(hass)
+    await radioosoite.lataa()
+    hass.data["klevra_radioosoite"] = radioosoite
+    radioosoite.kaynnista()
+
+    async def _radio_alussa(_e=None):
+        await radioosoite._tunneittain()
+
+    if getattr(hass, "is_running", False):
+        hass.async_create_task(_radio_alussa())
+    else:
+        entry.async_on_unload(hass.bus.async_listen_once("homeassistant_started", _radio_alussa))
     # 🏠 1.25.0: Kotona/Poissa ja läsnäolo (kotipoissa.py). Ennen alustoja: valinta ja seuraajat tarvitsevat sen.
     from .kotipoissa import KOTIPOISSA_AVAIN, KotiPoissaHallinta
 
@@ -196,6 +211,9 @@ async def async_unload_entry(hass, entry):
     if halytin is not None:
         await halytin.tallenna()
         halytin.lopeta()
+    radioosoite = hass.data.pop("klevra_radioosoite", None)
+    if radioosoite is not None:
+        radioosoite.lopeta()
     paloturva = hass.data.pop("klevra_paloturva", None)
     if paloturva is not None:
         await paloturva.tallenna()

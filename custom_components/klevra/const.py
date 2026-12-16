@@ -258,6 +258,10 @@ HALLINTA_TOIMINNOT = (
     #    `polku`-kentän HA:n sarjaporttiluettelosta ──
     "zha_vaihto_tila",     # {siirto: {...}} siirron eteneminen: vaihe, vaiheet, valmis, virhe, vanha_nollaamatta
     # ── 1.59.1 (HALLINTA_VERSIO 37): ei uusia toimintoja; vesi_avaa hylkää (vuoto_aktiivinen), kun vuotoanturi on märkä ──
+    # ── (versio Home 1:ltä): radion osoite pysyy, vaikka IP vaihtuu [Niko 16.12.2026] (radioosoite.py) ──
+    #    radio_kartoita, zha_asenna, zha_vaihda_radio ja zwave_asenna käyttävät laitteen varmistettua mDNS-nimeä IP:n sijaan
+    "radio_osoite",        # ZHA- ja Z-Wave-polut: IP vai nimi, toimiiko, laite, varmistettu mDNS-nimi
+    "radio_osoite_korjaa", # {nimeen?} katkennut polku saman laitteen uuteen osoitteeseen; nimeen: toimiva IP → nimi
     # ── 1.59.0 (HALLINTA_VERSIO 37): paloturva ja vesivuoto [Niko 16.12.2026, hyväksytyt oletukset] (paloturva.py) ──
     "palo_tila",       # hälytyksen tila, varoittimet (tila, paristo, hiljennyskyky), vuotoanturit, venttiili, kaiuttimet, lukot
     "palo_kuittaa",    # {vaara?, kuka?} Klevran hälytys seis heti + varoittimen oma hiljennys, jos laitteessa on sellainen

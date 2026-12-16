@@ -2861,6 +2861,8 @@ class Hallinta:
         portti = int(tiedot.get("portti") or 0)
         if not host or portti not in self.RADIO_PORTIT:
             raise Hylatty("radio_tiedot_ei_kelpaa")
+        # 📡 Laitteen varmistettu mDNS-nimi IP:n sijaan: polku pysyy, vaikka IP vaihtuu (radioosoite.py).
+        host = await self._radioosoite().parempi(host)
         return "socket://%s:%d" % (host, portti), tyyppi, nopeus
 
     async def _radio_kartoita(self, tiedot):
@@ -2870,13 +2872,14 @@ class Hallinta:
             if not annettu:
                 raise Hylatty("radio_osoite_ei_kelpaa")
         kaytossa = self._zha_polut()
+        kaytossa_ip = await self._kaytossa_ip(kaytossa)
         hostit = self._radiohostit(annettu)
         radiot = []
         for host in hostit:
             for portti in self.RADIO_PORTIT:
                 polku = "socket://%s:%d" % (host, portti)
                 rivi = {"host": host, "portti": portti, "polku": polku, "radio": 1 if portti == 6638 else 2}
-                if polku in kaytossa:
+                if polku in kaytossa or (host, portti) in kaytossa_ip:
                     rivi.update(tila="zha_kayttaa", zigbee=True)
                 elif not await self._portti_auki(host, portti):
                     rivi.update(tila="ei_vastaa", zigbee=False)
@@ -2929,6 +2932,40 @@ class Hallinta:
             return await radiovaihto.aloita(self.hass, polku, kuvaus, nopeus, self._zha_polut())
         except radiovaihto.RadioVirhe as e:
             raise Hylatty(str(e)) from None
+
+    # ═══ 📡 RADION OSOITE PYSYY, VAIKKA IP VAIHTUU (radioosoite.py) [Niko 16.12.2026] ═══
+
+    def _radioosoite(self):
+        r = self.hass.data.get("klevra_radioosoite")
+        if r is None:
+            from .radioosoite import RadioOsoite
+
+            r = self.hass.data["klevra_radioosoite"] = RadioOsoite(self.hass)
+        return r
+
+    async def _radio_osoite(self, _tiedot):
+        """Zigbee- ja Z-Wave-radion polut: IP vai laitteen nimi, toimiiko, saman laitteen varmistettu mDNS-nimi."""
+        return {"radio_osoite": await self._radioosoite().tarkista(korjaa=False)}
+
+    async def _radio_osoite_korjaa(self, tiedot):
+        """Katkennut polku saman laitteen uuteen osoitteeseen; `nimeen: true` vaihtaa toimivankin IP:n laitteen nimeen."""
+        return {"radio_osoite": await self._radioosoite().tarkista(korjaa=True, ennaltaehkaisy=tiedot.get("nimeen") is True)}
+
+    async def _kaytossa_ip(self, polut):
+        """Käytössä olevat (ip, portti): mDNS-nimellä käytössä oleva soketti tunnistetaan myös IP:stä (ei koeta)."""
+        from .radioosoite import jasenna, on_mdns
+
+        ulos = set()
+        for p in polut:
+            o = jasenna(p)
+            if not o:
+                continue
+            ulos.add((o[1], o[2]))
+            if on_mdns(o[1]):
+                ip = (await self._radioosoite()._ratkaise([o[1]])).get(o[1])
+                if ip:
+                    ulos.add((ip, o[2]))
+        return ulos
 
     async def _zha_vaihto_tila(self, _tiedot):
         from . import radiovaihto
@@ -3212,7 +3249,14 @@ class Hallinta:
         return await self._zwave("tila", self._zha_polut())
 
     async def _zwave_asenna(self, tiedot):
-        return await self._zwave("asenna", tiedot.get("polku"))
+        polku = str(tiedot.get("polku") or "")
+        from .radioosoite import jasenna
+
+        o = jasenna(polku)
+        if o and o[0] == "tcp":
+            # 📡 Laitteen varmistettu mDNS-nimi IP:n sijaan (radioosoite.py).
+            polku = "tcp://%s:%d" % (await self._radioosoite().parempi(o[1]), o[2])
+        return await self._zwave("asenna", polku)
 
     async def _zwave_liitos(self, tiedot):
         return await self._zwave("liitos", str(tiedot.get("tapa") or "lisaa"), tiedot.get("qr"))

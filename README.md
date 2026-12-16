@@ -70,6 +70,14 @@ Rajat ovat tässä lisäosassa, eivät palvelimella: vain nimetyt toiminnot
 Klevra koske lisäykseen, joka aloitettiin Home Assistantin omassa näkymässä.
 Valmistajan tunnukset kulkevat suoraan Home Assistantiin — Klevra ei tallenna niitä.
 
+## Uutta: radion osoite pysyy, vaikka IP vaihtuu
+
+- Verkkoon kytketyn Zigbee- tai Z-Wave-radion (esim. SMLIGHT SLZB-MRW10U) polku voidaan vaihtaa laitteen nimeen
+  (`socket://slzb-mrw10u.local:7638`). Nimi otetaan käyttöön vain, jos se ratkeaa samaan laitteeseen.
+- Jos reititin antaa radiolle uuden IP:n, Klevra korjaa ZHA:n ja Z-Wave JS:n polun saman laitteen uuteen osoitteeseen
+  (tarkistus kerran tunnissa ja Home Assistantin käynnistyessä). Toiseen laitteeseen ei vaihdeta koskaan.
+- Uudet asennukset (Zigbee-radio, radion vaihto, Z-Wave) käyttävät laitteen nimeä IP:n sijaan, kun nimi on varmistettu.
+
 ## Uutta 1.57.0: paloturva ja vesivuoto
 
 - **Palohälytys**, kun mikä tahansa palo-, kaasu- tai häkävaroitin laukeaa (laiteluokka smoke, gas tai carbon_monoxide):
