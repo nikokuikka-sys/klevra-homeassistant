@@ -1,4 +1,4 @@
-"""🌙 1.72.0: automaattiset päivitykset (Niko 16.12.2026 klo 22.40). Simulaatio: yö kerrallaan 5 min kierroksin."""
+"""🌙 1.71.0: automaattiset päivitykset (Niko 16.12.2026 klo 22.40). Simulaatio: yö kerrallaan 5 min kierroksin."""
 import asyncio
 import time
 import types

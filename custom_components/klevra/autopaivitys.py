@@ -1,4 +1,4 @@
-"""🌙 AUTOMAATTISET PÄIVITYKSET (1.72.0 / HALLINTA 49) [Niko 16.12.2026 klo 22.40: «Olisiko mahdollista sallia automaattiset
+"""🌙 AUTOMAATTISET PÄIVITYKSET (1.71.0 / HALLINTA 49) [Niko 16.12.2026 klo 22.40: «Olisiko mahdollista sallia automaattiset
 päivitykset, jolloin järjestelmä päivittäisi automaattisesti ja käynnistyisi uudelleen»].
 
 Ajetaan KODISSA (toimii ilman sovellusta ja nettikatkossa), tarkistus 5 min välein:

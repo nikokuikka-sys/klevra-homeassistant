@@ -154,7 +154,7 @@ KIELLETYT_KENTAT = {"entity_id", "device_id", "area_id", "label_id"}
 # ── 1.71.0 (HALLINTA 48, Niko 16.12.2026 klo 22.35 «tunnistaa myös päivitykset ja tarjota niitä»): `paivitykset`-rivillä
 #    prosentti, tiivistelmä, ryhmä, laite, huone ja laitteen entiteetit; `paivita_ohita`; `paivita` {varmuuskopio: false};
 #    ilmoitus uudesta päivityksestä kerran per versio (paivitysvahti.py, silta: laji «paivitys»).
-# ── 1.72.0 (HALLINTA 49, Niko 16.12.2026 klo 22.40 «sallia automaattiset päivitykset … käynnistyisi uudelleen»):
+# ── 1.71.0 (HALLINTA 49, Niko 16.12.2026 klo 22.40 «sallia automaattiset päivitykset … käynnistyisi uudelleen»):
 #    autopaivitys.py: ryhmät (Klevra, laitteet, sovellukset, HA), yöikkuna, esteet, odotus, yksi kerrallaan, loki.
 HALLINTA_VERSIO = 49
 LISAOSA_VERSIO = "1.70.0"
@@ -175,8 +175,8 @@ HALLINTA_TOIMINNOT = (
     "paivitykset",     # update-entiteetit + varmuuskopioiden tila
     "paivita",         # update.install yhdelle update-entiteetille
     "paivita_ohita",   # 1.71.0 (HALLINTA 48): update.skip «Ohita tämä versio»
-    "autopaivitys",        # 1.72.0 (HALLINTA 49): automaattisten päivitysten asetukset, loki ja esteet
-    "autopaivitys_aseta",  # 1.72.0 (HALLINTA 49): ryhmät, ajoikkuna ja odotus (päivää)
+    "autopaivitys",        # 1.71.0 (HALLINTA 49): automaattisten päivitysten asetukset, loki ja esteet
+    "autopaivitys_aseta",  # 1.71.0 (HALLINTA 49): ryhmät, ajoikkuna ja odotus (päivää)
     "sovellukset",     # luettelon sovellusten (entiset lisäosat) tila
     "asenna_sovellus", # asenna ja käynnistä luettelon sovellus
     "varmuuskopio",    # luo varmuuskopio nyt
