@@ -1,4 +1,4 @@
-"""🔥 Paloturva ja vesivuoto kotona (1.57.0). Säännöt: paloturvasaannot.py.
+"""🔥 Paloturva ja vesivuoto kotona (1.58.0). Säännöt: paloturvasaannot.py.
 
 Kuuntelee kaikkia binary_sensor-muutoksia (myös myöhemmin lisättyjä varoittimia) ja toteuttaa sääntöjen toimet:
 kuulutus kaiuttimiin (tts), valot 100 %, ilmanvaihto ja puhaltimet pois, ilmoitukset, varoittimen oma hiljennys

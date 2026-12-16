@@ -1,4 +1,4 @@
-"""🔥 PALOTURVA JA VESIVUOTO (1.57.0) — säännöt ilman Home Assistantia. HA-kerros: paloturva.py.
+"""🔥 PALOTURVA JA VESIVUOTO (1.58.0) — säännöt ilman Home Assistantia. HA-kerros: paloturva.py.
 
 [Niko 16.12.2026: «Miten esimerkiksi palovaroittimen kuittaaminen ainakin Homey ei toiminut ollenkaan kunnolla edes
 palovaroitin soi sitä ei saanut nollattua muuta kun resetoilla koko laitteen pystyisitkö miettimään tämän polun

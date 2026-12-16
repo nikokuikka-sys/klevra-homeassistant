@@ -1,4 +1,4 @@
-"""🔥 PALOTURVAN JA VESIVUODON SIMULAATIO (1.57.0).
+"""🔥 PALOTURVAN JA VESIVUODON SIMULAATIO (1.58.0).
 
 Niko 16.12.2026: «palovaroittimen kuittaaminen ainakin Homey ei toiminut ollenkaan kunnolla … sitä ei saanut nollattua
 muuta kun resetoilla koko laitteen … voisiko nämä varoittimet saada puhumaan että asunnossa on palohälytys huoneessa se
@@ -561,7 +561,7 @@ def test_puhepalvelun_valinta():
 
 def test_toiminnot_ja_versio():
     assert {"palo_tila", "palo_kuittaa", "palo_asetukset", "palo_testaa", "vesi_avaa", "vesi_sulje"} <= set(const.HALLINTA_TOIMINNOT)
-    assert const.HALLINTA_VERSIO == 35 and const.LISAOSA_VERSIO == "1.57.0"
+    assert const.HALLINTA_VERSIO == 36 and const.LISAOSA_VERSIO == "1.58.0"
     hallinta = _lataa("hallinta")
     for t in ("palo_tila", "palo_kuittaa", "palo_asetukset", "palo_testaa", "vesi_avaa", "vesi_sulje"):
         assert hasattr(hallinta.Hallinta, "_" + t)

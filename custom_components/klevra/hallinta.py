@@ -114,6 +114,25 @@ def automaation_entiteetit(rivi, katto=40):
     return sorted(loydetyt)[:katto]
 
 
+def ha_omat_kohteet(rivit, id_kartta, etuliite="klevra_", katto=150):
+    """🔀 1.57.0: Home Assistantin omien automaatioiden kohde-entiteetit, jotta Klevra Home ryhmittelee ne kuten omat sääntönsä.
+
+    `rivit` on automations.yaml, `id_kartta` kuvaa automaation `id`:n entiteettitunnukseksi (`automation.x`). Klevran omat (`klevra_`)
+    ja rivit, joille ei löydy entiteettiä, jäävät pois. Puhdas funktio: ei Home Assistantia."""
+    ulos = []
+    for r in rivit or []:
+        if not isinstance(r, dict):
+            continue
+        tid = str(r.get("id") or "")
+        eid = (id_kartta or {}).get(tid)
+        if not tid or tid.startswith(etuliite) or not eid or not str(eid).startswith("automation."):
+            continue
+        ulos.append({"entity_id": str(eid), "kohteet": automaation_entiteetit(r, katto=20)})
+        if len(ulos) >= katto:
+            break
+    return ulos
+
+
 # ══ 🌅 «JÄTÄ PÄÄLLE» -IKKUNAT (1.54.1, korjausehdotus #278) ══════════════════════════════════════════════════
 # Niko 16.12.2026: aamun 6–8 «Jätä päälle (ei sammuteta)» -valot sammuivat silti liiketunnistimen takia.
 # Simulaatio (tests/test_liike_simulaatio.py) löysi kaksi polkua, joita sovelluksen ehdot eivät estä:
@@ -2441,11 +2460,18 @@ class Hallinta:
                 })
             else:
                 muut += 1
+        # 🔀 1.57.0: HA:n omien automaatioiden kohteet ryhmittelyä varten (vanha sovellus ohittaa kentän).
+        try:
+            id_kartta = {str(t.attributes.get("id")): t.entity_id for t in self.hass.states.async_all("automation")
+                         if t.attributes.get("id")}
+        except Exception:  # noqa: BLE001 — ilman karttaa ryhmittely jää sovelluksessa «Muut»-ryhmään
+            id_kartta = {}
+        ha_omat = ha_omat_kohteet(rivit, id_kartta, self.AUTOMAATIO_ETULIITE)
         # 🔴 KERROTAAN JOS LATAUS EI VOI TOIMIA. Jos `automation:` ei ole
         # mukana configuration.yaml:ssä, tiedostoon kirjoitettu rivi ei päädy
         # mihinkään — ja Klevra näyttäisi onnistuneen.
         palvelu_on = self.hass.services.has_service("automation", "reload")
-        return {"klevran": klevran, "muita": muut, "lataus_mahdollinen": bool(palvelu_on),
+        return {"klevran": klevran, "muita": muut, "ha_omat": ha_omat, "lataus_mahdollinen": bool(palvelu_on),
                 "tiedosto": self._automaatiotiedosto()}
 
     async def _automaatio_poista(self, tiedot):
