@@ -148,7 +148,7 @@ KIELLETYT_KENTAT = {"entity_id", "device_id", "area_id", "label_id"}
 # 🔴 NIMETYT TOIMINNOT, EI VAPAATA KUTSUA. Jokainen alla oleva on yksi
 # Python-funktio `hallinta.py`:ssa. Palvelin ei voi pyytää mitään muuta.
 HALLINTA_VERSIO = 37
-LISAOSA_VERSIO = "1.59.0"
+LISAOSA_VERSIO = "1.59.1"
 HALLINTA_TOIMINNOT = (
     "tila",            # HA-versio, integraatiot, Zigbee/Matter valmiina?
     "loydetyt",        # HA:n itse löytämät laitteet (zeroconf, dhcp, ssdp…)
@@ -257,6 +257,7 @@ HALLINTA_TOIMINNOT = (
     #    `radio_kartoita` listaa myös USB-tikut (usb: true, polku), `zha_asenna` ja `zha_vaihda_radio` hyväksyvät
     #    `polku`-kentän HA:n sarjaporttiluettelosta ──
     "zha_vaihto_tila",     # {siirto: {...}} siirron eteneminen: vaihe, vaiheet, valmis, virhe, vanha_nollaamatta
+    # ── 1.59.1 (HALLINTA_VERSIO 37): ei uusia toimintoja; vesi_avaa hylkää (vuoto_aktiivinen), kun vuotoanturi on märkä ──
     # ── 1.59.0 (HALLINTA_VERSIO 37): paloturva ja vesivuoto [Niko 16.12.2026, hyväksytyt oletukset] (paloturva.py) ──
     "palo_tila",       # hälytyksen tila, varoittimet (tila, paristo, hiljennyskyky), vuotoanturit, venttiili, kaiuttimet, lukot
     "palo_kuittaa",    # {vaara?, kuka?} Klevran hälytys seis heti + varoittimen oma hiljennys, jos laitteessa on sellainen
