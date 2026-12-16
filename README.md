@@ -345,3 +345,17 @@ palveluita. Lisäksi:
 | «Palvelin ei vastannut» | palvelimen osoite väärin; kopioi se sovelluksen sivulta |
 | Laitteet näkyvät mutta eivät ohjaudu | käytössä on **vain luku -testitunnus**, joka ei saa komentoja |
 | Laite näkyy lukemana jota ei voi ohjata | laite ei kerro kykyjään; katso sen attribuutit Home Assistantin kehittäjätyökaluista |
+
+---
+
+## Klevra Home OS -levykuva (Raspberry Pi 5 / 4)
+
+Valmis muistikorttikuva: Home Assistant OS, jossa tämä integraatio on valmiina
+(HACS on HA 2026.11:stä alkaen sisäänrakennettu nimellä Marketplace).
+Kuvassa ei ole tunnusta eikä salasanaa, vaan Klevra-sovellus ottaa laitteen haltuun lähiverkossa.
+Kuvat ovat ladattavissa GitHub-julkaisusta `levykuva-v…` zip-muodossa.
+
+- Asennusohje: [levykuva/OHJE.md](levykuva/OHJE.md)
+- Selvitys ja tila: [levykuva/TILANNE.md](levykuva/TILANNE.md)
+- Haltuunotto sovelluksella: [levykuva/HALTUUNOTTO.md](levykuva/HALTUUNOTTO.md)
+- Rakennus ja QEMU-koe: `.github/workflows/levykuva.yml`

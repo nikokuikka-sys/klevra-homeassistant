@@ -1,0 +1,221 @@
+# 💾 KLEVRA HOME OS -LEVYKUVA (pohjana Home Assistant OS)
+#
+# [Niko 16.12.2026: «Home Assistant levykuva tällä uudella kokonaisuudella …
+#  lisäosa ja HACS asentuisi automaattisesti … ladattava zip-muodossa».]
+#
+# Työnkulku lataa kiinnitetyn HAOS-version ja tarkistaa sen SHA256:n. Sitten se
+# esitäyttää kuvaan klevra-integraation (tagi v<manifest-versio>), ja
+# pakkaa tuloksen zipiksi. Kuvaan EI tule tunnuksia, salasanoja eikä Klevra-avaimia:
+# sovellus ottaa laitteen haltuun lähiverkossa (levykuva/HALTUUNOTTO.md).
+#
+# Työt:
+#  - koe:      sama esitäyttö HAOS:n ova-kuvaan (x86, virtio), käynnistys QEMU:lla (KVM).
+#              Koe odottaa, että HA nousee, tekee haltuunoton API:lla ja
+#              tarkistaa, että klevra ja sisäänrakennettu Marketplace (entinen HACS) latautuvat.
+#  - kuvat:    rpi5-64 ja rpi4-64 → zip (Actionsin artefakti).
+#  - julkaise: vain mainissa, kun koe ja kuvat ovat onnistuneet ja julkaisua
+#              levykuva-v<LEVYKUVA_VERSIO> ei vielä ole. Istunto ei luo tageja
+#              eikä julkaisuja itse, vaan tämä työnkulku tekee sen.
+#
+# Päivitykset tulevat laitteille HAOS:n omalla OTA:lla. Uudelle HAOS-versiolle
+# kuva rakennetaan päivittämällä levykuva/versiot.env (versio ja SHA256) ja
+# nostamalla LEVYKUVA_VERSIOta. Julkaisu tehdään vasta, kun muutos on mainissa.
+#
+# Repo on julkinen, joten Actions-minuutit ovat ilmaisia.
+name: Levykuva
+
+on:
+  push:
+    paths:
+      - 'levykuva/**'
+      - '.github/workflows/levykuva.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: levykuva-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  valmistele:
+    runs-on: ubuntu-latest
+    outputs:
+      levykuva: ${{ steps.v.outputs.levykuva }}
+      klevra: ${{ steps.v.outputs.klevra }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Versiot
+        id: v
+        run: |
+          set -a; . levykuva/versiot.env; set +a
+          K=$(python3 -c "import json;print(json.load(open('custom_components/klevra/manifest.json'))['version'])")
+          echo "levykuva=$LEVYKUVA_VERSIO" >> "$GITHUB_OUTPUT"
+          echo "klevra=$K" >> "$GITHUB_OUTPUT"
+          echo "Levykuva $LEVYKUVA_VERSIO, HAOS $HAOS_VERSIO, klevra $K"
+      - name: Klevra-integraatio tagista v${{ steps.v.outputs.klevra }}
+        run: |
+          K=${{ steps.v.outputs.klevra }}
+          # Tagi syntyy julkaise.yml:ssä manifestin muuttuessa. Kuvaan tulee
+          # julkaistu versio, ei keskeneräinen haara.
+          git rev-parse -q --verify "refs/tags/v$K" >/dev/null || { echo "Tagia v$K ei ole"; exit 1; }
+          mkdir -p tyo
+          git archive "v$K" custom_components/klevra | tar -x -C tyo
+          T=$(python3 -c "import json;print(json.load(open('tyo/custom_components/klevra/manifest.json'))['version'])")
+          [ "$T" = "$K" ] || { echo "Tagin manifest $T ≠ $K"; exit 1; }
+      - uses: actions/upload-artifact@v4
+        with:
+          name: integraatiot
+          path: tyo/custom_components
+          retention-days: 3
+
+  koe:
+    needs: valmistele
+    runs-on: ubuntu-latest
+    timeout-minutes: 75
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: integraatiot
+          path: tyo/custom_components
+      - name: Työkalut ja KVM
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y -q qemu-system-x86 qemu-utils ovmf fdisk e2fsprogs
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm.rules
+          sudo udevadm control --reload-rules && sudo udevadm trigger --name-match=kvm
+          ls -la /dev/kvm
+      - name: Lataa HAOS ova (koekuva) ja tarkista SHA256
+        run: |
+          set -a; . levykuva/versiot.env; set +a
+          V=$HAOS_TESTI_VERSIO
+          levykuva/lataa.sh "https://github.com/home-assistant/operating-system/releases/download/$V/haos_ova-$V.qcow2.xz" koe.qcow2.xz "$HAOS_TESTI_SHA256"
+          xz -dT0 koe.qcow2.xz
+          # Esitäyttö käsittelee raakakuvaa, kuten Raspberry-kuvissa.
+          qemu-img convert -O raw koe.qcow2 koe.img && rm koe.qcow2
+      - name: Esitäytä (sama skripti kuin Raspberry-kuvissa)
+        run: sudo levykuva/esitayta.sh koe.img tyo/custom_components/klevra
+      - name: Ohjaa journal sarjakonsoliin (vain koekuvassa)
+        run: |
+          # Viimeinen console= on /dev/console. Journal näkyy sarjalokissa, jos koe epäonnistuu.
+          sudo apt-get install -y -q mtools
+          printf 'console=tty0 console=ttyS0 systemd.journald.forward_to_console=1\n' > cmdline.txt
+          ALKU=$(sfdisk -J koe.img | python3 -c "import json,sys;print([p for p in json.load(sys.stdin)['partitiontable']['partitions'] if p.get('name')=='hassos-boot'][0]['start']*512)")
+          sudo mcopy -o -i "koe.img@@$ALKU" cmdline.txt ::/cmdline.txt
+      - name: Käynnistä QEMU:lla
+        run: |
+          # Levylle tilaa HA Corelle. haos-expand venyttää data-osion, kuten kortilla.
+          sudo chown "$USER" koe.img
+          # Core ohjaa 307:llä porttiin 80, joten koe ohjaa myös sen koneeseen.
+          sudo sysctl -w net.ipv4.ip_unprivileged_port_start=80
+          truncate -s '>32G' koe.img   # vain kasvatus, ei koskaan katkaisua
+          cp /usr/share/OVMF/OVMF_VARS_4M.fd ovmf_vars.fd 2>/dev/null || cp /usr/share/OVMF/OVMF_VARS.fd ovmf_vars.fd
+          CODE=$(ls /usr/share/OVMF/OVMF_CODE_4M.fd /usr/share/OVMF/OVMF_CODE.fd 2>/dev/null | head -1)
+          qemu-system-x86_64 -enable-kvm -cpu host -smp 2 -m 4096 \
+            -drive if=pflash,format=raw,readonly=on,file="$CODE" \
+            -drive if=pflash,format=raw,file=ovmf_vars.fd \
+            -drive file=koe.img,format=raw,if=virtio \
+            -netdev user,id=n0,hostfwd=tcp:127.0.0.1:8123-:8123,hostfwd=tcp:127.0.0.1:80-:80 -device virtio-net-pci,netdev=n0 \
+            -display none -serial file:sarja.log -daemonize -pidfile qemu.pid
+          sleep 5; cat qemu.pid
+      - name: Odota HA:ta, ota haltuun ja tarkista integraatiot
+        run: python3 levykuva/kokeile_ha.py http://127.0.0.1:8123 1500
+      - name: Sarjakonsolin loki
+        if: always()
+        run: |
+          sed 's/\x1b\[[0-9;=]*[a-zA-Z]//g' sarja.log > sarja.txt || true
+          echo "== Supervisor ja HA Core =="
+          grep -E "hassio_supervisor|homeassistant\[|haos-|Failed|ERROR" sarja.txt | grep -v "resolution.checks" | tail -n 120 || true
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: koe-loki
+          path: sarja.txt
+          retention-days: 7
+
+  kuvat:
+    needs: valmistele
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        kortti: [rpi5-64, rpi4-64]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: integraatiot
+          path: tyo/custom_components
+      - name: Työkalut
+        run: sudo apt-get update -q && sudo apt-get install -y -q fdisk e2fsprogs zip
+      - name: Lataa HAOS ${{ matrix.kortti }} ja tarkista SHA256
+        run: |
+          set -a; . levykuva/versiot.env; set +a
+          AVAIN="HAOS_SHA256_$(echo '${{ matrix.kortti }}' | tr '-' '_')"
+          levykuva/lataa.sh "https://github.com/home-assistant/operating-system/releases/download/$HAOS_VERSIO/haos_${{ matrix.kortti }}-$HAOS_VERSIO.img.xz" haos.img.xz "${!AVAIN}"
+          xz -dT0 haos.img.xz
+      - name: Esitäytä
+        run: sudo levykuva/esitayta.sh haos.img tyo/custom_components/klevra
+      - name: Pakkaa zipiksi
+        run: |
+          N="klevra-home-os_${{ matrix.kortti }}_${{ needs.valmistele.outputs.levykuva }}"
+          mkdir -p ulos
+          sudo chown "$USER" haos.img
+          mv haos.img "$N.img"
+          # Raspberry Pi Imager ja balenaEtcher lukevat zipin suoraan (yksi .img sisällä).
+          zip -6 -q "ulos/$N.zip" "$N.img"
+          ls -la ulos
+      - uses: actions/upload-artifact@v4
+        with:
+          name: kuva-${{ matrix.kortti }}
+          path: ulos/*.zip
+          compression-level: 0
+          retention-days: 7
+
+  julkaise:
+    needs: [valmistele, koe, kuvat]
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: kuva-*
+          path: ulos
+          merge-multiple: true
+      - name: Luo julkaisu, jos sitä ei vielä ole
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -a; . levykuva/versiot.env; set +a
+          TAG="levykuva-v${{ needs.valmistele.outputs.levykuva }}"
+          # 🔴 Olemassa olevaa ei ylikirjoiteta. Uusi sisältö = uusi LEVYKUVA_VERSIO.
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            echo "Julkaisu $TAG on jo olemassa — ei tehdä mitään."
+            exit 0
+          fi
+          cd ulos
+          sha256sum *.zip > SHA256SUMS
+          cat SHA256SUMS
+          cp ../levykuva/LISENSSIT.md ../levykuva/OHJE.md .
+          # HAOS:n Apache 2.0 -lisenssi samasta tagista (repossa ei ole NOTICE-tiedostoa).
+          ../levykuva/lataa.sh "https://raw.githubusercontent.com/home-assistant/operating-system/$HAOS_VERSIO/LICENSE" LICENSE-HAOS.txt "$HAOS_LICENSE_SHA256"
+          gh release create "$TAG" *.zip SHA256SUMS LISENSSIT.md OHJE.md LICENSE-HAOS.txt \
+            --target "$GITHUB_SHA" \
+            --title "Klevra Home OS ${{ needs.valmistele.outputs.levykuva }} (pohjana Home Assistant OS $HAOS_VERSIO)" \
+            --notes "Levykuva Raspberry Pi 5:lle ja 4:lle. Pohjana Home Assistant OS $HAOS_VERSIO (Apache 2.0).
+
+          Valmiina: Klevra Home -integraatio ${{ needs.valmistele.outputs.klevra }}. HACS on Home Assistantissa sisäänrakennettuna (Marketplace).
+          Kuvassa ei ole tunnusta eikä salasanaa: Klevra-sovellus ottaa laitteen haltuun lähiverkossa.
+          Haltuunotto on kokeiltu QEMU:ssa (HAOS ova + HA Core). Se varmistetaan vielä oikealla Raspberryllä.
+
+          Kirjoita zip muistikortille Raspberry Pi Imagerilla (Use custom) tai balenaEtcherillä.
+          Älä pura zipiä äläkä kopioi tiedostoja kortille. Ohje: OHJE.md.
+
+          Lisenssit ja alkuperä: LISENSSIT.md."
+          echo "Julkaistu $TAG."
