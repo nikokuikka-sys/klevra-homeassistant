@@ -166,3 +166,28 @@ def test_vaara_koodi_virittaessa_tallennetaan_heti():
         kasittelijat = [k for n in ast.walk(f) if isinstance(n, ast.Try) for k in n.handlers]
         assert any(isinstance(k.type, ast.Name) and k.type.id == "HalytinVirhe"
                    and "self.tallenna()" in ast.unparse(k) for k in kasittelijat), nimi
+
+
+def test_lasirikko_ja_vuoto_ovat_kelvollisia_lajeja_1_56_0():
+    h = H.Halytin()
+    h.lisaa_kayttaja("Niko", "1234", T)
+    h.aseta(T, koodi="1234", anturit=[{"entity": "binary_sensor.lasi", "laji": "lasirikko"},
+                                      {"entity": "binary_sensor.vuoto_keittio", "laji": "vuoto"}])
+    assert [a["laji"] for a in h.anturit] == ["lasirikko", "vuoto"]
+    # tuntematon laji hylätään edelleen
+    with pytest.raises(H.HalytinVirhe, match="anturi_ei_kelpaa"):
+        h.aseta(T, koodi="1234", anturit=[{"entity": "binary_sensor.x", "laji": "palo"}])
+
+
+def test_lasirikko_valvotaan_kuorisuojassa_vuoto_vain_poissa():
+    h = H.Halytin()
+    h.lisaa_kayttaja("Niko", "1234", T)
+    h.aseta(T, koodi="1234", anturit=[{"entity": "binary_sensor.lasi", "laji": "lasirikko"},
+                                      {"entity": "binary_sensor.vuoto_keittio", "laji": "vuoto"}])
+    assert [a["entity"] for a in h._valvotut("kuorisuoja")] == ["binary_sensor.lasi"]
+    assert len(h._valvotut("poissa")) == 2
+    # auki oleva vuotoanturi ei estä Kuorisuojan virittämistä, mutta estää Poissa-tilan
+    h.virita("kuorisuoja", T, auki=["binary_sensor.vuoto_keittio"])
+    h._purku(T, "Niko")
+    with pytest.raises(H.HalytinVirhe, match="anturi_auki"):
+        h.virita("poissa", T, auki=["binary_sensor.vuoto_keittio"])

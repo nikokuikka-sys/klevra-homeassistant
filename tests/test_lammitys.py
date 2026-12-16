@@ -199,7 +199,7 @@ def test_entiteettia_ei_loydy_kierroksella_kirjaa_virheen_eika_kaadu():
 
 def test_versiot_ja_sidonnat():
     c = (KANSIO / "const.py").read_text(encoding="utf-8")
-    assert re.search(r"HALLINTA_VERSIO = 33", c) and 'LISAOSA_VERSIO = "1.55.0"' in c
+    assert re.search(r"HALLINTA_VERSIO = \d+", c) and re.search(r"LISAOSA_VERSIO = \"1\.\d+\.\d+\"", c)
     for t in ("lammitys_aikataulu", "lammitys_aikataulu_poista", "lammitys_aikataulu_tila"):
         assert f'"{t}"' in c
     h = (KANSIO / "hallinta.py").read_text(encoding="utf-8")

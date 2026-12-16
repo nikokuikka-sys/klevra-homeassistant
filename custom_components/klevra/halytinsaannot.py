@@ -16,8 +16,8 @@ import os
 import re
 
 TILAT = ("kotona", "kuorisuoja", "poissa")
-LAJIT = ("ovi", "ikkuna", "liike")
-KUORI = ("ovi", "ikkuna")
+LAJIT = ("ovi", "ikkuna", "liike", "lasirikko", "vuoto")  # 1.56.0: lasirikko ja vuoto
+KUORI = ("ovi", "ikkuna", "lasirikko")  # lasirikko on kuoren anturi; vuoto valvotaan vain Poissa-tilassa kuten liike
 OLETUKSET = {"poistumisviive_s": 30, "sisaantuloviive_s": 30, "sireeni_max_s": 180}
 RAJAT = {"poistumisviive_s": (0, 300), "sisaantuloviive_s": (0, 300), "sireeni_max_s": (10, 900)}
 KAYTTAJIA = 20
