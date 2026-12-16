@@ -5,6 +5,9 @@ energiamittaus». Lähde on Home Assistantin pitkäaikaiset tilastot (recorder, 
   · energia-anturi (kWh/Wh, state_class total/total_increasing) → tunnin `change`
   · teho-anturi (W/kW) → tunnin `mean` × 1 h
 Tämä tiedosto vain koostaa rivit; Home Assistantin kutsu on `hae`-funktiossa. Ei hintoja: hinnat tulevat Aulasta.
+
+⏱ Korjausehdotus klevra-home #392: tunnin tilasto syntyy vasta tasatunnin jälkeen, joten lämmityksen alkaessa
+näkymä näytti «0 kWh». Kuluvan tunnin osuus lasketaan nyt HA:n 5 minuutin tilastoista ja lisätään tunniksi (`kesken`).
 """
 from datetime import timedelta
 
@@ -44,6 +47,27 @@ def koosta(rivit, laji, kerroin_kwh, vyohyke_offset_s=0):
     return {"tunnit": ulos, "yhteensa": round(sum(x["kwh"] for x in ulos), 3)}
 
 
+def lisaa_kesken(tulos, rivit5, laji, kerroin_kwh, tunti):
+    """Kuluvan tunnin osuus 5 min tilastoista: energia = muutosten summa, teho = keskiarvo × kulunut aika.
+    Lisätään vain, jos tunnille ei vielä ole tuntitilastoa. Palauttaa uuden tuloksen."""
+    if any(x["tunti"] == tunti for x in tulos["tunnit"]):
+        return tulos
+    arvot = []
+    for r in rivit5 or []:
+        v = r.get("change") if laji == "energia" else r.get("mean")
+        try:
+            v = float(v)
+        except (TypeError, ValueError):
+            continue
+        if v == v and v >= 0:
+            arvot.append(v)
+    if not arvot:
+        return tulos
+    kwh = sum(arvot) * kerroin_kwh if laji == "energia" else sum(arvot) * kerroin_kwh * (5 / 60)
+    tunnit = tulos["tunnit"] + [{"tunti": tunti, "kwh": round(kwh, 3), "kesken": True}]
+    return {**tulos, "tunnit": tunnit, "yhteensa": round(sum(x["kwh"] for x in tunnit), 3)}
+
+
 async def hae(hass, eid):
     """Tämän päivän tunnit Home Assistantin tilastoista. Ei recorderia → tyhjä lista (ei virhettä näkymälle)."""
     tila = hass.states.get(eid)
@@ -66,4 +90,12 @@ async def hae(hass, eid):
     d = await rec.async_add_executor_job(statistics_during_period, hass, dt_util.as_utc(alku),
                                          dt_util.as_utc(nyt + timedelta(hours=1)), {eid}, "hour", None, {tyyppi})
     offset = int(nyt.utcoffset().total_seconds()) if nyt.utcoffset() else 0
-    return {**koosta((d or {}).get(eid, []), laji, kerroin_kwh, offset), "laji": laji}
+    tulos = koosta((d or {}).get(eid, []), laji, kerroin_kwh, offset)
+    try:
+        tunnin_alku = nyt.replace(minute=0, second=0, microsecond=0)
+        d5 = await rec.async_add_executor_job(statistics_during_period, hass, dt_util.as_utc(tunnin_alku),
+                                              dt_util.as_utc(nyt + timedelta(minutes=5)), {eid}, "5minute", None, {tyyppi})
+        tulos = lisaa_kesken(tulos, (d5 or {}).get(eid, []), laji, kerroin_kwh, nyt.hour)
+    except Exception:  # noqa: BLE001  5 min tilasto on lisä; tunnit näkyvät ilman sitä
+        pass
+    return {**tulos, "laji": laji}
