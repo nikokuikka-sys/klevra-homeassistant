@@ -3486,7 +3486,7 @@ class Hallinta:
 
         return AddonManager(self.hass, _LOGGER, slug, slug)
 
-    # ── 🎵 Musiikki (HALLINTA 52, Niko 17.12.2026: Spotify-soittolista Elisa Viihde -soundbareissa) ──────────────
+    # ── 🎵 Musiikki (HALLINTA 52, Niko 16.12.2026: Spotify-soittolista Elisa Viihde -soundbareissa) ──────────────
     async def _musiikki_soittolistat(self, _tiedot):
         """Music Assistantin soittolistat (Spotify mukaan lukien) ja MA-soittimet. Ei MA:ta → {ma: false}."""
         merkinnat = [e for e in self.hass.config_entries.async_entries("music_assistant")
@@ -3537,7 +3537,7 @@ class Hallinta:
             await m.async_start_addon()
         return {"slug": slug, "oli": tila, "kaynnissa": True}
 
-    # ── 🛍 Sovelluskauppa (Niko 17.12.2026 klo 00.05, Spotify Connect) ─────────
+    # ── 🛍 Sovelluskauppa (Niko 16.12.2026 ~22.20, Spotify Connect) ─────────
     # Logiikka kauppa.py:ssä; tässä vain syykoodin muunto. Asetuksia (options) ei kirjoiteta.
 
     async def _kauppa_tee(self, nimi, tiedot):
