@@ -154,7 +154,7 @@ async def async_setup_entry(hass, entry):
         hass.async_create_task(_radio_alussa())
     else:
         entry.async_on_unload(hass.bus.async_listen_once("homeassistant_started", _radio_alussa))
-    # ⬆️ 1.70.0: ilmoitus uudesta laitteen tai Home Assistantin päivityksestä kerran per versio (paivitysvahti.py).
+    # ⬆️ 1.71.0: ilmoitus uudesta laitteen tai Home Assistantin päivityksestä kerran per versio (paivitysvahti.py).
     from .paivitysvahti import PAIVITYS_AVAIN, PaivitysVahti
 
     paivitysvahti = PaivitysVahti(hass)

@@ -1,4 +1,4 @@
-"""⬆️ 1.70.0: laitteiden päivitykset (Niko 16.12.2026 klo 22.35, kuvassa Shelly «Sauna lämpötila» 1.8.99-pillprod0 → 2.0.3)."""
+"""⬆️ 1.71.0: laitteiden päivitykset (Niko 16.12.2026 klo 22.35, kuvassa Shelly «Sauna lämpötila» 1.8.99-pillprod0 → 2.0.3)."""
 import asyncio
 import types
 

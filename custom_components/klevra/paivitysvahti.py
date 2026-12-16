@@ -42,7 +42,7 @@ def ryhma(alusta: str | None) -> str:
 
 
 def rivi(eid: str, tila: str, a: dict, alusta=None, laite=None, huone=None, entiteetit=()) -> dict:
-    """Yksi update-entiteetti → päivitysrivi (sama kenttäjoukko kuin ennen + 1.70.0:n uudet)."""
+    """Yksi update-entiteetti → päivitysrivi (sama kenttäjoukko kuin ennen + 1.71.0:n uudet)."""
     a = a or {}
     kaynnissa = a.get("in_progress")
     prosentti = _luku(a.get("update_percentage"))

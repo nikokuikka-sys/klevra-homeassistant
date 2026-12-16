@@ -3333,7 +3333,7 @@ class Hallinta:
     # ═══ VAIHE 3: PÄIVITYKSET, SOVELLUKSET, VARMUUSKOPIOT ═══════════════════
 
     async def _paivitykset(self, _tiedot):
-        # ⬆️ 1.70.0 (HALLINTA 48): rivit `paivitysvahti.rivi()`stä: myös prosentti, tiivistelmä, ryhmä (ha/hacs/laite),
+        # ⬆️ 1.71.0 (HALLINTA 48): rivit `paivitysvahti.rivi()`stä: myös prosentti, tiivistelmä, ryhmä (ha/hacs/laite),
         # laite, huone ja laitteen entiteetit (sovelluksen laitesivun linkki).
         from .paivitysvahti import lue_rivit
 
@@ -3369,7 +3369,7 @@ class Hallinta:
         if st.state != "on":
             raise Hylatty("ei_paivitettavaa")
         data = {"entity_id": eid}
-        # 🔴 Varmuuskopio ennen päivitystä aina kun laite sen tukee. 1.70.0: sovellus voi kieltää sen (`varmuuskopio: false`).
+        # 🔴 Varmuuskopio ennen päivitystä aina kun laite sen tukee. 1.71.0: sovellus voi kieltää sen (`varmuuskopio: false`).
         if int(st.attributes.get("supported_features") or 0) & 8 and tiedot.get("varmuuskopio") is not False:
             data["backup"] = True
         await self.hass.services.async_call("update", "install", data, blocking=False)
@@ -3387,7 +3387,7 @@ class Hallinta:
                 "hacs": hacs, "vaatii_uudelleenkaynnistyksen": hacs is True}
 
     async def _paivita_ohita(self, tiedot):
-        """⬆️ 1.70.0: «Ohita tämä versio» → update.skip. Vain update-entiteetti, jolla on päivitys saatavilla."""
+        """⬆️ 1.71.0: «Ohita tämä versio» → update.skip. Vain update-entiteetti, jolla on päivitys saatavilla."""
         eid = str(tiedot.get("entiteetti") or "")
         st = self.hass.states.get(eid) if re.fullmatch(r"update\.[a-z0-9_]+", eid) else None
         if st is None:
