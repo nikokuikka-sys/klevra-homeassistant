@@ -148,7 +148,7 @@ KIELLETYT_KENTAT = {"entity_id", "device_id", "area_id", "label_id"}
 # 🔴 NIMETYT TOIMINNOT, EI VAPAATA KUTSUA. Jokainen alla oleva on yksi
 # Python-funktio `hallinta.py`:ssa. Palvelin ei voi pyytää mitään muuta.
 HALLINTA_VERSIO = 42
-LISAOSA_VERSIO = "1.64.4"
+LISAOSA_VERSIO = "1.65.0"
 HALLINTA_TOIMINNOT = (
     "tila",            # HA-versio, integraatiot, Zigbee/Matter valmiina?
     "loydetyt",        # HA:n itse löytämät laitteet (zeroconf, dhcp, ssdp…)

@@ -78,6 +78,11 @@ Valmistajan tunnukset kulkevat suoraan Home Assistantiin — Klevra ei tallenna 
   tauolla, valmiustilassa ei.
 - `teho_aseta` hyväksyy kentän `liitetyt: [{nimi, teho_w}]`, ja `tehot` palauttaa myös liitetyt.
 
+## Uutta 1.65.0: muutokset Klevraan heti
+
+- Ohjattavan laitteen (termostaatti, valo, kytkin, kaihdin, lukko…) tila tai tavoite lähtee Klevraan heti, kun se muuttuu Home Assistantissa. Ennen muutos näkyi sovelluksessa 5–10 s viiveellä.
+- Rajattu: anturit eivät työnnä, muutokset kootaan 0,5 s, enintään yksi työntö kahdessa sekunnissa ja 20 laitetta kerralla.
+
 ## Uutta 1.64.4: palovaroittimen testi kuuluu
 
 - Z-Wave- ja Zigbee-palovaroittimen testinappi («Smoke alarm test») tunnistetaan: Paloturva kirjaa «testi vastaanotettu», päivittää «viimeksi kuultu» -tiedon ja lähettää tavallisen ilmoituksen, mutta ei käynnistä hälytysketjua. Oikea savu hälyttää aina.
