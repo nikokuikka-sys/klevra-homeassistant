@@ -577,7 +577,7 @@ def test_puhepalvelun_valinta():
 
 def test_toiminnot_ja_versio():
     assert {"palo_tila", "palo_kuittaa", "palo_asetukset", "palo_testaa", "vesi_avaa", "vesi_sulje"} <= set(const.HALLINTA_TOIMINNOT)
-    assert const.HALLINTA_VERSIO == 37 and const.LISAOSA_VERSIO == "1.59.1"
+    assert const.HALLINTA_VERSIO >= 37  # paloturva tuli versiossa 37 (1.59.0); myöhemmät nostot eivät kaada
     hallinta = _lataa("hallinta")
     for t in ("palo_tila", "palo_kuittaa", "palo_asetukset", "palo_testaa", "vesi_avaa", "vesi_sulje"):
         assert hasattr(hallinta.Hallinta, "_" + t)

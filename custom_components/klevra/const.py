@@ -147,8 +147,8 @@ KIELLETYT_KENTAT = {"entity_id", "device_id", "area_id", "label_id"}
 #
 # 🔴 NIMETYT TOIMINNOT, EI VAPAATA KUTSUA. Jokainen alla oleva on yksi
 # Python-funktio `hallinta.py`:ssa. Palvelin ei voi pyytää mitään muuta.
-HALLINTA_VERSIO = 37
-LISAOSA_VERSIO = "1.59.1"
+HALLINTA_VERSIO = 38
+LISAOSA_VERSIO = "1.60.0"
 HALLINTA_TOIMINNOT = (
     "tila",            # HA-versio, integraatiot, Zigbee/Matter valmiina?
     "loydetyt",        # HA:n itse löytämät laitteet (zeroconf, dhcp, ssdp…)
@@ -260,6 +260,7 @@ HALLINTA_TOIMINNOT = (
     # ── 1.59.1 (HALLINTA_VERSIO 37): ei uusia toimintoja; vesi_avaa hylkää (vuoto_aktiivinen), kun vuotoanturi on märkä ──
     # ── (versio Home 1:ltä): radion osoite pysyy, vaikka IP vaihtuu [Niko 16.12.2026] (radioosoite.py) ──
     #    radio_kartoita, zha_asenna, zha_vaihda_radio ja zwave_asenna käyttävät laitteen varmistettua mDNS-nimeä IP:n sijaan
+    # ── 1.60.0 (HALLINTA_VERSIO 38): radion osoite pysyy, vaikka IP muuttuu [Niko 16.12.2026] (mDNS-nimi, saman laitteen korjaus) ──
     "radio_osoite",        # ZHA- ja Z-Wave-polut: IP vai nimi, toimiiko, laite, varmistettu mDNS-nimi
     "radio_osoite_korjaa", # {nimeen?} katkennut polku saman laitteen uuteen osoitteeseen; nimeen: toimiva IP → nimi
     # ── 1.59.0 (HALLINTA_VERSIO 37): paloturva ja vesivuoto [Niko 16.12.2026, hyväksytyt oletukset] (paloturva.py) ──
