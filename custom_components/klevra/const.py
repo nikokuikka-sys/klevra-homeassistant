@@ -180,7 +180,7 @@ RYHMA_MAX = 10
 #    backup.py = HA:n varmuuskopioagentti «Klevra-pilvi» (HA 2025.1+), pilvivarmuus.py = säilytys 7+4, avaimen X25519-salaus.
 #    Toiminnot pilvivarmuus, _aseta, _nyt, _avain, _siirtoavain, _palauta.
 HALLINTA_VERSIO = 56
-LISAOSA_VERSIO = "1.76.0"
+LISAOSA_VERSIO = "1.77.0"
 HALLINTA_TOIMINNOT = (
     "tila",            # HA-versio, integraatiot, Zigbee/Matter valmiina?
     "loydetyt",        # HA:n itse löytämät laitteet (zeroconf, dhcp, ssdp…)
@@ -236,6 +236,7 @@ HALLINTA_TOIMINNOT = (
     "kiukaat",         # 🧖 saunan kiukaat (lämpöanturin mukaan arvioitu kulutus): asetukset, tila, tänään kWh
     "kiuas_aseta",     # {anturi, nimi, teho_w, asetukset}; teho 0 poistaa
     "kiuas_laske_takautuvasti",  # {anturi, alkaen?} → kulutus lämpöhistoriasta energia-anturin tilastoihin (HALLINTA 47)
+    # ── 1.77.0 (HALLINTA_VERSIO 56): pilvivarmuuskopio «Klevra-pilvi» (HA:n varmuuskopioagentti, yöajo, säilytys 7+4, palautus ja siirto) [Niko 17.12.2026] ──
     # ── 1.73.1 (HALLINTA_VERSIO 51): ei uusia toimintoja; puhaltimen käsin-käynnistyksen lähde (kaynnisti: HA-käyttäjä / automaatio / HA:n ulkopuolelta) ──
     # ── 1.72.4 (HALLINTA_VERSIO 50): ei uusia toimintoja; epäonnistuneen sammutuksen jälkeen ei uutta käsin-hoitoa 60 min, kuvaukseen «sammuu» (miksi ei sammuteta nyt) ──
     # ── 1.72.3 (HALLINTA_VERSIO 50): ei uusia toimintoja; puhaltimen sammutus tarkistetaan 2 min päästä (ei_pysahtynyt, yksi uusintayritys) ──
