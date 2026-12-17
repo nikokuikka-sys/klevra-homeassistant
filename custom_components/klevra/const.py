@@ -259,6 +259,13 @@ HALLINTA_TOIMINNOT = (
     "automaatio_palauta",      # poistettu automaatio takaisin samalla tunnuksella
     "poistettu_poista",        # rivi roskakorista pysyvästi
     "ha_automaatio_poista",    # HALLINTA 55: HA:n oma automaatio (automations.yaml, id) roskakoriin; palautus automaatio_palauta
+    # ── ☁️ Pilvivarmuuskopio (HALLINTA ?, numero Home 1:ltä; klevra-home, Niko 17.12.2026 klo 7.35) ──
+    "pilvivarmuus",             # tila: käytössä, kellonaika, avain asetettu, agentti rekisteröity
+    "pilvivarmuus_aseta",       # {kaytossa, kello, yot, viikot} → HA:n automaattinen varmuuskopio + agentti klevra.pilvi
+    "pilvivarmuus_nyt",         # varmuuskopio heti Klevra-pilveen
+    "pilvivarmuus_avain",       # {julkinen} → HA:n avain puhelimen X25519-avaimella salattuna
+    "pilvivarmuus_siirtoavain", # tämän HA:n kertakäyttöinen julkinen avain siirtoa varten (15 min)
+    "pilvivarmuus_palauta",     # {backup_id, avain?} → HA:n palautus Klevra-pilvestä
     # ── 1.27.0 (HALLINTA_VERSIO 17): Home Assistantin automaation tiedot luettavina [Niko 15.12.2026] ──
     "automaatio_tiedot",       # laukaisimet, ehdot ja toiminnot suomeksi (automaatioselite.py); vain luku
     # ── 1.28.0 (HALLINTA_VERSIO 18): etäyhteys Cloudflaren tunnelilla [Niko 15.12.2026] ──
