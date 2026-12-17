@@ -19,6 +19,7 @@ eikä salasanaa. Klevra-sovellus ottaa laitteen haltuun lähiverkossa.
 | Oikea Pi 4 -koe | ✅ 17.12.2026 klo 12.44 levykuva-v1.1.0 rpi4-64: ensikäynnistys kaapelilla ongelmitta, portti 80 vahvistettu. Haltuunotto Klevra Homella (build 1121) varmistettu oikealla Pi 4:llä 17.12. klo 15.57: «Laite on käytössä ja liitetty Klevraan». Pi 5 kokeilematta. |
 | Julkaisu levykuva-v1.2.0 | ✅ [levykuva-v1.2.0](https://github.com/nikokuikka-sys/klevra-homeassistant/releases/tag/levykuva-v1.2.0) 17.12.2026: HAOS 18.5, klevra 1.85.0, korjattu OHJE (portti 80), koe vihreä (ajo 50069796339). |
 | Julkaisu levykuva-v1.2.1 | ✅ [levykuva-v1.2.1](https://github.com/nikokuikka-sys/klevra-homeassistant/releases/tag/levykuva-v1.2.1) 17.12.2026 kiireellinen (ajo 50074346511 vihreä): klevra 1.85.1 (Zigbee-korjaus). Nikon Pi (v1.1.0, klevra 1.80.2) ei päivity etänä, koska 1.80.2:n itsepäivitys vaatii HACSin. |
+| Julkaisu levykuva-v1.3.0 | 🔄 17.12.2026: klevra 1.86.0 (itsepäivitys ilman HACSia, HALLINTA 65). Tämän jälkeen laitteet päivittyvät itse. |
 
 Koeajoista opittua (16.12.): generic-x86-64-ytimessä ei ole virtio-ajureita (→ ova);
 landingpage vastaa 302 ilman porttia; Core vastaa portissa 8123 ohjauksella 307 porttiin 80

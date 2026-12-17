@@ -61,7 +61,15 @@ jobs:
           K=${{ steps.v.outputs.klevra }}
           # Tagi syntyy julkaise.yml:ssä manifestin muuttuessa. Kuvaan tulee
           # julkaistu versio, ei keskeneräinen haara.
-          git rev-parse -q --verify "refs/tags/v$K" >/dev/null || { echo "Tagia v$K ei ole"; exit 1; }
+          if ! git rev-parse -q --verify "refs/tags/v$K" >/dev/null; then
+            # Ominaisuushaarassa manifestin versio on usein vielä julkaisematon
+            # (tagi syntyy vasta mainissa). Koe ajetaan silloin uusimmalla
+            # julkaistulla versiolla. Mainissa puuttuva tagi on aina virhe.
+            if [ "$GITHUB_REF" = "refs/heads/main" ]; then echo "Tagia v$K ei ole"; exit 1; fi
+            V=$(git tag -l 'v[0-9]*' --sort=-v:refname | head -1)
+            echo "::notice::Tagia v$K ei vielä ole, haarassa käytetään uusinta julkaistua: $V"
+            K=${V#v}
+          fi
           mkdir -p tyo
           git archive "v$K" custom_components/klevra | tar -x -C tyo
           T=$(python3 -c "import json;print(json.load(open('tyo/custom_components/klevra/manifest.json'))['version'])")
