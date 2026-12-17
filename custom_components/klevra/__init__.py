@@ -64,7 +64,8 @@ _KAYNNISTETTY = int(__import__("time").time())
 
 # ⚡ 1.16.0: arvioidun tehon ja energian anturit (sensor.py).
 # 🧩 1.17.0: laiteryhmät kytkiminä (switch.py).
-PLATFORMS = ["sensor", "switch", "alarm_control_panel", "select", "device_tracker"]
+# 💧 HALLINTA 62: binary_sensor (CubicSecuren vuoto vuotoanturiksi, cubicsecure.py).
+PLATFORMS = ["sensor", "switch", "alarm_control_panel", "select", "device_tracker", "binary_sensor"]
 
 CONFIG_SCHEMA = vol.Schema(
     {
@@ -400,7 +401,8 @@ class Klevrasilta:
         # sovelluksessa annettu teho näkynyt Energiassa koskaan.
         lahde = tila.attributes.get("lahde")
         # 🧖 HALLINTA 50: kiukaan tila-anturi jaetaan samoin kuin arvio (saunan lämpöanturi jaettu → saunatila näkee tilan).
-        return bool((tila.attributes.get("arvio") or tila.attributes.get("kiuas_tila_anturi"))
+        # 💧 HALLINTA 62: CubicSecure-vuotoanturi samoin (lähteenä ha-lksystemsin vuototila).
+        return bool((tila.attributes.get("arvio") or tila.attributes.get("kiuas_tila_anturi") or tila.attributes.get("cubicsecure"))
                     and isinstance(lahde, str) and lahde in self.suodatin)
 
     # ── Havainnot ────────────────────────────────────────────────────────────
