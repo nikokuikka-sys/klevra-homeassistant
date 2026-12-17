@@ -3597,11 +3597,17 @@ class Hallinta:
         try:
             async with async_get_clientsession(self.hass).get(I.url(versio), timeout=120) as r:
                 if r.status != 200:
+                    _LOGGER.warning("Klevran itsepäivitys %s: paketti_ei_saatavilla (HTTP %s)", versio, r.status)
                     raise Hylatty("paketti_ei_saatavilla", {"status": r.status})
-                data = await r.content.read(I.MAX_TAVUA + 1)
+                # 🔴 Luetaan loppuun asti (I.lue_kokonaan), ei read(n): se antoi vain ensimmäisen palan (#702).
+                data = await I.lue_kokonaan(r.content)
         except Hylatty:
             raise
+        except I.EiKelpaa as e:
+            _LOGGER.warning("Klevran itsepäivitys %s: %s", versio, e)
+            raise Hylatty(str(e)) from None
         except Exception:  # noqa: BLE001 – verkko
+            _LOGGER.warning("Klevran itsepäivitys %s: paketti_ei_saatavilla (verkko)", versio)
             raise Hylatty("paketti_ei_saatavilla") from None
         cc, tyo = self._itse_polut()
 
@@ -3616,6 +3622,8 @@ class Hallinta:
         try:
             await self.hass.async_add_executor_job(tee)
         except I.EiKelpaa as e:
+            # Lokiin vain syykoodi ja versio (ei tiedostosisältöä eikä tunnuksia), jotta HA:n loki ei ole hiljaa.
+            _LOGGER.warning("Klevran itsepäivitys %s hylättiin: %s", versio, e)
             raise Hylatty(str(e)) from None
         await self._kaynnista_uudelleen({})
         return {"paivitetty": versio, "edellinen": LISAOSA_VERSIO, "kaynnistyy_s": 5}
