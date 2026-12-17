@@ -47,6 +47,7 @@ class LammitysHallinta:
             "min_temp": at.get("min_temp"), "max_temp": at.get("max_temp"),
             "hvac_modes": list(at.get("hvac_modes") or at.get("operation_list") or []),
             "preset_modes": list(at.get("preset_modes") or []), "preset_mode": at.get("preset_mode"),
+            "current_temperature": at.get("current_temperature"),
         }
 
     # ── Pyynnöt (hallinta.py) ──────────────────────────────────────────
@@ -67,7 +68,7 @@ class LammitysHallinta:
         return {"poistettu": True}
 
     def kuvaus(self):
-        return self.a.kuvaus(time.time())
+        return self.a.kuvaus(time.time(), self.laite)
 
     # ── Ajo ────────────────────────────────────────────────────────────
 

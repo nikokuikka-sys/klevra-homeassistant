@@ -270,8 +270,19 @@ class LammitysAikataulut:
             toimet += uudet
         return toimet
 
-    def kuvaus(self, nyt):
-        """`lammitys_aikataulu_tila`: aikataulut ja kullakin menossa oleva jakso. Ei tunnisteita."""
+    @staticmethod
+    def _mitattu(laite):
+        """Laitteen mitattu lämpö ja laitteen oma tavoite raportointiin (tarkastus «suunniteltu vs. toteutunut»). Puuttuva tai ei-numero → ei kenttää."""
+        ulos = {}
+        for avain, kentta in (("laite_c", "current_temperature"), ("laite_tavoite_c", "temperature")):
+            v = (laite or {}).get(kentta)
+            if isinstance(v, (int, float)) and not isinstance(v, bool) and v == v and -50 < v < 150:
+                ulos[avain] = round(float(v), 1)
+        return ulos
+
+    def kuvaus(self, nyt, laite_fn=None):
+        """`lammitys_aikataulu_tila`: aikataulut ja kullakin menossa oleva jakso. Ei tunnisteita.
+        `laite_fn` annettuna mukaan tulevat laitteen mitattu lämpö (`laite_c`) ja laitteen tavoite (`laite_tavoite_c`): Klevra Home tallentaa ne tarkastukseen."""
         ulos = []
         for eid, r in self.a.items():
             i = self._jakso(r, nyt)
@@ -281,5 +292,6 @@ class LammitysAikataulut:
                 "nyt": None if j is None else {"alku": iso(j["alku"]), "tila": j["tila"], "tavoite": j["tavoite"]},
                 **({"viimeisin_virhe": r["virhe"]} if r.get("virhe") else {}),
                 **({"tauko_asti": iso(r["tauko_asti"]), "tauko_syy": r.get("tauko_syy") or "kasin_muutos"} if r.get("tauko_asti") and nyt < r["tauko_asti"] else {}),
+                **(self._mitattu(laite_fn(eid)) if laite_fn is not None else {}),
             })
         return {"aikataulut": ulos}
