@@ -579,13 +579,20 @@ class Hallinta:
         for e in self.hass.config_entries.async_entries():
             if e.domain in HALLINTA_KIELLETYT:
                 continue
-            merkinnat.append({
+            tila_e = str(_arvo(e.state))
+            rivi = {
                 "entry_id": e.entry_id,
                 "domain": e.domain,
                 "otsikko": str(e.title)[:80],
-                "tila": str(_arvo(e.state)),
+                "tila": tila_e,
                 "poissa_kaytosta": bool(getattr(e, "disabled_by", None)),
-            })
+            }
+            # 🔌 HALLINTA 67 (Home 1 17.12.2026, Vallox): HA luo entryn ennen latausta, ja `reason` kertoo miksi setup_error / setup_retry.
+            # Vain kun entry ei ole käynnissä; teksti katkaistaan eikä sisällä muuta kuin HA:n oman syyn.
+            syy = getattr(e, "reason", None)
+            if tila_e != "loaded" and isinstance(syy, str) and syy.strip():
+                rivi["syy"] = syy.strip()[:200]
+            merkinnat.append(rivi)
         domainit = {m["domain"] for m in merkinnat}
         komponentit = set(getattr(self.hass.config, "components", set()) or set())
         return {
