@@ -75,6 +75,6 @@ def test_toiminto_ei_ota_idta_eika_palauta_salasanaa():
 
 def test_whitelist_versio_ja_rekisterointi():
     assert "omistaja_salasana_aseta" in const.HALLINTA_TOIMINNOT
-    assert const.HALLINTA_VERSIO >= 66 and const.LISAOSA_VERSIO == "1.88.0"
-    assert json.loads((JUURI / "manifest.json").read_text())["version"] == "1.88.0"
+    assert const.HALLINTA_VERSIO >= 66 and tuple(map(int, const.LISAOSA_VERSIO.split("."))) >= (1, 88, 0)
+    assert json.loads((JUURI / "manifest.json").read_text())["version"] == const.LISAOSA_VERSIO
     assert INIT.index("rekisteroi_haltuunotto(hass)") < INIT.index("    if DOMAIN not in config:\n        return True")
