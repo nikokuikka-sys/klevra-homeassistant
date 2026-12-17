@@ -26,5 +26,5 @@ def test_normalisointi_ja_tuntematon():
 def test_silta_lahettaa_tunnuksen_ja_integraation():
     src = (JUURI / "__init__.py").read_text()
     assert '"laite_tunnus": laite_tunnus,' in src and '"integraatio": integraatio,' in src
-    assert "laite_tunnus, integraatio = self._laitetunnus(eid)" in src
+    assert "laite_tunnus, integraatio, laite_nimi_oma = self._laitetunnus(eid)" in src  # 1.88.2: kolmas arvo
     assert 'getattr(merkinta, "platform", None)' in src

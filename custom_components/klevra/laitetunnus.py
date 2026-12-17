@@ -32,3 +32,11 @@ def laitetunnus(connections, identifiers):
         if n:
             return n
     return None
+
+
+def nimi_oma(laite):
+    """🏷️ Onko laitteelle annettu oma nimi Home Assistantissa (name_by_user)? None, jos laitetta ei ole. Puhdas.
+    Palvelin ei ehdota Shelly Cloudin nimeä laitteelle, jonka käyttäjä on jo nimennyt HA:ssa (klevra-home, Shelly-nimet)."""
+    if laite is None:
+        return None
+    return bool(str(getattr(laite, "name_by_user", None) or "").strip())
