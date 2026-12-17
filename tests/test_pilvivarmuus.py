@@ -52,7 +52,7 @@ def test_karsi_ei_poista_uusinta_eika_tuntematonta_aikaa():
 
 
 def test_asetukset_tarkistetaan():
-    assert P.asetukset({}) == {"kaytossa": True, "kello": "03:30", "yot": 7, "viikot": 4}
+    assert P.asetukset({}) == {"kaytossa": True, "kello": "03:30", "yot": 3, "viikot": 2}   # Niko 17.12. ~8.45
     assert P.asetukset({"kaytossa": False, "kello": "23:05", "yot": 3, "viikot": 0})["kaytossa"] is False
     for huono, syy in [({"kello": "24:00"}, "kello_ei_kelpaa"), ({"kello": "3:30"}, "kello_ei_kelpaa"),
                        ({"yot": 0}, "sailytys_ei_kelpaa"), ({"viikot": 13}, "sailytys_ei_kelpaa"), ({"yot": "x"}, "sailytys_ei_kelpaa")]:
