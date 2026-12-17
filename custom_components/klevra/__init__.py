@@ -54,6 +54,7 @@ from .const import (
 from .hallinta import Hallinta, puhdista_tiedot, tarkista_palvelu
 from .liitos import vahdi
 from .laitetunnus import laitetunnus
+from . import attribuutit
 
 _LOGGER = logging.getLogger(__name__)
 # 🌙 1.71.0: lisäosan käynnistyshetki havaintoon. Palvelin tietää siitä, että koti palasi automaattisen päivityksen
@@ -507,16 +508,11 @@ class Klevrasilta:
         for avain, arvo in list(tila.attributes.items())[:ATTR_MAARA_KATTO]:
             if avain in ("entity_picture", "access_token", "friendly_name") or avain in SIJAINTI_ATTR:
                 continue
-            if isinstance(arvo, (int, float, bool)) or arvo is None:
-                ulos[avain] = arvo
-            elif isinstance(arvo, str):
-                ulos[avain] = arvo[:ATTR_MERKKI_KATTO]
-            elif isinstance(arvo, (list, tuple)):
-                # Lista pidetään vain jos se on lyhyt ja alkiot yksinkertaisia:
-                # juuri näitä ovat hvac_modes, options, supported_color_modes ja rgb_color.
-                alkiot = [x for x in arvo if isinstance(x, (int, float, bool, str))][:24]
-                if alkiot:
-                    ulos[avain] = [x[:60] if isinstance(x, str) else x for x in alkiot]
+            # Lista pidetään vain jos se on lyhyt ja alkiot yksinkertaisia (hvac_modes, options, rgb_color …);
+            # 🕘 aikaleimat (last_triggered) ISO-tekstinä. Säännöt: attribuutit.arvo (testattu).
+            a = attribuutit.arvo(arvo, ATTR_MERKKI_KATTO)
+            if a is not attribuutit.PUUTTUU:
+                ulos[avain] = a
         return ulos
 
     def _kerää(self, vain=None):
