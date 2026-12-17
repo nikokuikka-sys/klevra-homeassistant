@@ -245,6 +245,7 @@ HALLINTA_TOIMINNOT = (
     "kiukaat",         # 🧖 saunan kiukaat (lämpöanturin mukaan arvioitu kulutus): asetukset, tila, tänään kWh
     "kiuas_aseta",     # {anturi, nimi, teho_w, asetukset}; teho 0 poistaa
     "kiuas_laske_takautuvasti",  # {anturi, alkaen?} → kulutus lämpöhistoriasta energia-anturin tilastoihin (HALLINTA 47)
+    # ── 1.81.0 (HALLINTA_VERSIO 60): ei uusia toimintoja; sillan tunnuksen kierto (uusi_tunnus synkronointivastauksessa, kodin luovutus) [Niko 17.12.2026] ──
     # ── 1.80.2 (HALLINTA_VERSIO 59): ei uusia toimintoja; lukutoiminnot rinnakkain (enintään 3) ja tulos heti omalla kutsullaan (historiat nopeammin, #569) ──
     # ── 1.80.1 (HALLINTA_VERSIO 59): ei uusia toimintoja; lammitys_aikataulu_tila → laite_c ja laite_tavoite_c (tarkastus), pilvivarmuuden oletussäilytys 3 yötä + 2 viikkoa (#107) ──
     # ── 1.80.0 (HALLINTA_VERSIO 59): ei uusia toimintoja; lämmityksen käsin-ohitus 2 h (lammitys_aikataulu_tila → tauko_asti, tauko_syy) ja aikaleima-attribuutit ISO-tekstinä (#104) [Niko 17.12.2026] ──
