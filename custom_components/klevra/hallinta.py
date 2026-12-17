@@ -3599,6 +3599,9 @@ class Hallinta:
                 if r.status != 200:
                     _LOGGER.warning("Klevran itsepäivitys %s: paketti_ei_saatavilla (HTTP %s)", versio, r.status)
                     raise Hylatty("paketti_ei_saatavilla", {"status": r.status})
+                # Ilmoitettu koko tarkistetaan ennen lukua (raja myös luettaessa: otsake voi puuttua tai valehdella).
+                if (r.content_length or 0) > I.MAX_TAVUA:
+                    raise I.EiKelpaa("paketti_liian_suuri")
                 # 🔴 Luetaan loppuun asti (I.lue_kokonaan), ei read(n): se antoi vain ensimmäisen palan (#702).
                 data = await I.lue_kokonaan(r.content)
         except Hylatty:
