@@ -176,7 +176,10 @@ RYHMA_MAX = 10
 # ── 🗑 HALLINTA 55 (klevra-home #464/#465, Niko 16.12.2026: «Minkä takia kaksi viimeistä ei voi poistaa»): `ha_automaatio_poista`
 #    {automaatio_id} → Home Assistantissa tehty automaatio pois automations.yaml:sta roskakoriin («ha_<id>»); `automaatio_palauta`
 #    palauttaa sen alkuperäisellä id:llä. Numero Home 1:ltä (55, koska 54 julkaistiin ensin versiossa 1.75.0).
-HALLINTA_VERSIO = 55
+# ── ☁️ HALLINTA 56 (klevra-home, Niko 17.12.2026 klo 7.35 «Hyväksyn»; Home 1 varasi 56 / 1.77.0): pilvivarmuuskopio.
+#    backup.py = HA:n varmuuskopioagentti «Klevra-pilvi» (HA 2025.1+), pilvivarmuus.py = säilytys 7+4, avaimen X25519-salaus.
+#    Toiminnot pilvivarmuus, _aseta, _nyt, _avain, _siirtoavain, _palauta.
+HALLINTA_VERSIO = 56
 LISAOSA_VERSIO = "1.76.0"
 HALLINTA_TOIMINNOT = (
     "tila",            # HA-versio, integraatiot, Zigbee/Matter valmiina?
@@ -259,7 +262,7 @@ HALLINTA_TOIMINNOT = (
     "automaatio_palauta",      # poistettu automaatio takaisin samalla tunnuksella
     "poistettu_poista",        # rivi roskakorista pysyvästi
     "ha_automaatio_poista",    # HALLINTA 55: HA:n oma automaatio (automations.yaml, id) roskakoriin; palautus automaatio_palauta
-    # ── ☁️ Pilvivarmuuskopio (HALLINTA ?, numero Home 1:ltä; klevra-home, Niko 17.12.2026 klo 7.35) ──
+    # ── ☁️ Pilvivarmuuskopio (HALLINTA 56; klevra-home, Niko 17.12.2026 klo 7.35) ──
     "pilvivarmuus",             # tila: käytössä, kellonaika, avain asetettu, agentti rekisteröity
     "pilvivarmuus_aseta",       # {kaytossa, kello, yot, viikot} → HA:n automaattinen varmuuskopio + agentti klevra.pilvi
     "pilvivarmuus_nyt",         # varmuuskopio heti Klevra-pilveen

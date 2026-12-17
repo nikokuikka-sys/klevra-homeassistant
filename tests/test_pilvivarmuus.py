@@ -189,6 +189,7 @@ def ha(monkeypatch):
 
 
 def test_toiminnot_luettelossa():
+    assert const.HALLINTA_VERSIO >= 56
     for t in ("pilvivarmuus", "pilvivarmuus_aseta", "pilvivarmuus_nyt", "pilvivarmuus_avain", "pilvivarmuus_siirtoavain", "pilvivarmuus_palauta"):
         assert t in const.HALLINTA_TOIMINNOT and hasattr(hallinta.Hallinta, "_" + t)
 
