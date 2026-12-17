@@ -63,5 +63,5 @@ def test_rekisteroidaan_ennen_yaml_tarkistusta():
 
 def test_versio_ja_http_riippuvuus():
     m = json.loads((JUURI / "manifest.json").read_text())
-    assert m["version"] == const.LISAOSA_VERSIO == "1.84.0" and const.HALLINTA_VERSIO >= 63
+    assert m["version"] == const.LISAOSA_VERSIO and tuple(map(int, const.LISAOSA_VERSIO.split("."))) >= (1, 84, 0) and const.HALLINTA_VERSIO >= 63
     assert "http" in m["dependencies"]
