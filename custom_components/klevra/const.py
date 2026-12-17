@@ -186,7 +186,7 @@ RYHMA_MAX = 10
 #    (laite noudatti komentoa ja poikkeaa siitä myöhemmin) → tauko 2 h, käsin asetettua tilaa ei palauteta; `lammitys_aikataulu_tila` kertoo `tauko_asti` ja `tauko_syy`.
 #    Ei uusia toimintoja. Numero Home 1:ltä (58 = vuokralaite); LISAOSA_VERSIO 1.80.0.
 HALLINTA_VERSIO = 59
-LISAOSA_VERSIO = "1.80.1"
+LISAOSA_VERSIO = "1.80.2"
 HALLINTA_TOIMINNOT = (
     "tila",            # HA-versio, integraatiot, Zigbee/Matter valmiina?
     "loydetyt",        # HA:n itse löytämät laitteet (zeroconf, dhcp, ssdp…)
@@ -242,6 +242,7 @@ HALLINTA_TOIMINNOT = (
     "kiukaat",         # 🧖 saunan kiukaat (lämpöanturin mukaan arvioitu kulutus): asetukset, tila, tänään kWh
     "kiuas_aseta",     # {anturi, nimi, teho_w, asetukset}; teho 0 poistaa
     "kiuas_laske_takautuvasti",  # {anturi, alkaen?} → kulutus lämpöhistoriasta energia-anturin tilastoihin (HALLINTA 47)
+    # ── 1.80.2 (HALLINTA_VERSIO 59): ei uusia toimintoja; lukutoiminnot rinnakkain (enintään 3) ja tulos heti omalla kutsullaan (historiat nopeammin, #569) ──
     # ── 1.80.1 (HALLINTA_VERSIO 59): ei uusia toimintoja; lammitys_aikataulu_tila → laite_c ja laite_tavoite_c (tarkastus), pilvivarmuuden oletussäilytys 3 yötä + 2 viikkoa (#107) ──
     # ── 1.80.0 (HALLINTA_VERSIO 59): ei uusia toimintoja; lämmityksen käsin-ohitus 2 h (lammitys_aikataulu_tila → tauko_asti, tauko_syy) ja aikaleima-attribuutit ISO-tekstinä (#104) [Niko 17.12.2026] ──
     # ── 1.79.0 (HALLINTA_VERSIO 58): vuokralaitteen HA-käyttäjät (kayttajat, kayttaja_luo/_salasana/_esta) ja laite_kunto [Niko 17.12.2026] ──
