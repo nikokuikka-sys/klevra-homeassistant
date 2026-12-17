@@ -191,7 +191,7 @@ RYHMA_MAX = 10
 # ── 🔑 HALLINTA 61 (Home 1 17.12.2026 klo 11.55, kodin luovutuksen turvahuomio; Home 1 varasi 61 / 1.82.0): pilvivarmuus_avain_vaihda
 #    {julkinen} → uusi HA:n varmuuskopioavain, palautuu puhelimen X25519-avaimella salattuna. Vanhat kopiot vanhalle avaimelle.
 #    LISAOSA_VERSIO annetaan julkaisussa. Avain ei koskaan lokiin.
-HALLINTA_VERSIO = 63
+HALLINTA_VERSIO = 64
 LISAOSA_VERSIO = "1.84.0"
 HALLINTA_TOIMINNOT = (
     "tila",            # HA-versio, integraatiot, Zigbee/Matter valmiina?
@@ -249,6 +249,7 @@ HALLINTA_TOIMINNOT = (
     "kiuas_aseta",     # {anturi, nimi, teho_w, asetukset}; teho 0 poistaa
     "kiuas_laske_takautuvasti",  # {anturi, alkaen?} → kulutus lämpöhistoriasta energia-anturin tilastoihin (HALLINTA 47)
     # ── 1.84.0 (HALLINTA_VERSIO 63): ei uusia toimintoja; kirjautumaton GET /api/klevra/laite (vuokralaite.py): {lunastettava, lunastettu} haltuunotolle, ei tunnistetta eikä salaisuutta [Niko 17.12.2026] ──
+    # ── 1.85.0 (HALLINTA_VERSIO 64): ei uusia toimintoja; hacs_lataa ja hacs_tila HA:n sisäänrakennetulla Marketplacella (HA 2026.11+, config_entry.runtime_data), vanha HACS-polku säilyy; syyt marketplace_varoitus ja marketplace_pois_kaytosta [Home 1 17.12.2026] ──
     # ── HALLINTA_VERSIO 62 (versio Home 1:ltä): ei uusia toimintoja; HACS_KATALOGI + angoyd/ha-lksystems (lksystems), binary_sensor «CubicSecure vuoto» (cubicsecure.py) [Niko 17.12.2026, CubicSecure suunnitelma b] ──
     # ── 1.83.1 (HALLINTA_VERSIO 62): ei uusia toimintoja; CubicDetector: vuotoanturin nimi ja paristoanturi % (CR123A) [Niko 17.12.2026] ──
     # ── 1.83.0 (HALLINTA_VERSIO 62): ei uusia toimintoja; CubicSecure (LK Systems / myLK) HACS-katalogiin ja vuotoanturi binary_sensor (moisture) [Niko 17.12.2026] ──

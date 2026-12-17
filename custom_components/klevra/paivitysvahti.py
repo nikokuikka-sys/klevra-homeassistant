@@ -36,7 +36,7 @@ def ryhma(alusta: str | None) -> str:
     a = str(alusta or "")
     if a == "hassio":
         return "ha"
-    if a == "hacs":
+    if a in ("hacs", "marketplace"):       # 🛒 1.85.0: sisäänrakennettu HACS (HA 2026.11+) samaan ryhmään
         return "hacs"
     return "laite"
 
