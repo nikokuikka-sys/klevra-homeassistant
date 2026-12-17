@@ -274,6 +274,13 @@ HALLINTA_TOIMINNOT = (
     "pilvivarmuus_avain",       # {julkinen} → HA:n avain puhelimen X25519-avaimella salattuna
     "pilvivarmuus_siirtoavain", # tämän HA:n kertakäyttöinen julkinen avain siirtoa varten (15 min)
     "pilvivarmuus_palauta",     # {backup_id, avain?} → HA:n palautus Klevra-pilvestä
+    # ── 👤 Vuokralaite: HA:n käyttäjät ja laitteen kunto (HALLINTA ?, numero Home 1:ltä; Niko 17.12.2026 ~8.15) ──
+    #    kayttajat.py. Luotava käyttäjä on AINA system-users; vaihto ja esto vain Klevran luomille; ei salasanoja tulokseen.
+    "kayttajat",               # HA:n käyttäjät (ei järjestelmäkäyttäjiä), klevra_luoma-merkintä; ei tokeneita
+    "kayttaja_luo",            # {nimi, tunnus, salasana, vain_lahiverkko?} → rajattu käyttäjä (system-users)
+    "kayttaja_salasana",       # {kayttaja_id, salasana} → vain Klevran luoma käyttäjä
+    "kayttaja_esta",           # {kayttaja_id, aktiivinen} → esto (tokenit kumotaan) tai palautus; vain Klevran luoma
+    "laite_kunto",             # lauta, OS/Core-versio, levy (laji, koko, käyttö, kuluma), käynnistysaika; vain luku
     # ── 1.27.0 (HALLINTA_VERSIO 17): Home Assistantin automaation tiedot luettavina [Niko 15.12.2026] ──
     "automaatio_tiedot",       # laukaisimet, ehdot ja toiminnot suomeksi (automaatioselite.py); vain luku
     # ── 1.28.0 (HALLINTA_VERSIO 18): etäyhteys Cloudflaren tunnelilla [Niko 15.12.2026] ──
