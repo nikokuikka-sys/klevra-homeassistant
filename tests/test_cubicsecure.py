@@ -58,3 +58,14 @@ def test_cubicdetector_paristo():
     assert C.paristo_prosentti("unavailable") is None and C.paristo_prosentti(None) is None and C.paristo_prosentti(0) is None
     assert "SensorDeviceClass.BATTERY" in SEN and "class CubicDetectorParisto" in SEN
     assert '"battery_type": "CR123A"' in SEN and "EVENT_ENTITY_REGISTRY_UPDATED" in SEN
+
+
+def test_vuototilan_kolme_haaraa():
+    """Home 1 17.12.2026: ei tietoa → unavailable (ei vuoto), tunnettu → oma tulkinta, tuntematon ei-tyhjä → vuoto + varoitus."""
+    for ei_tietoa in ("unavailable", "unknown", "", None, "  ", "None"):
+        assert C.vuoto(ei_tietoa) is None and not C.tuntematon_vuototila(ei_tietoa)
+    assert C.vuoto("noleak") is False and not C.tuntematon_vuototila("noLeak")
+    assert C.vuoto("leak") is True and C.tuntematon_vuototila("leak")     # arvolista varmistamatta → varoitus
+    assert C.vuoto("outoArvo") is True and C.tuntematon_vuototila("outoArvo")
+    assert "return t is not None and vuoto(t.state) is not None" in BS     # available: ei tietoa → unavailable
+    assert "_LOGGER.warning" in BS and "tuntematon_vuototila(t.state)" in BS

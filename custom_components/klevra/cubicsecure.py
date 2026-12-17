@@ -39,6 +39,18 @@ def vuoto(tila):
     return t not in EI_VUOTOA
 
 
+# Vuodon arvoja ei ole vielä varmistettu (ei arvata): jokainen muu kuin «ei vuotoa» varoittaa kerran lokiin.
+TUNNETUT_VUODOT = frozenset()
+
+
+def tuntematon_vuototila(tila):
+    """Ei-tyhjä arvo, jota emme tunne: tulkitaan vuodoksi (turvallisempi), mutta lokiin varoitus arvolistan korjaamiseksi.
+    Ei tietoa (unavailable, unknown, tyhjä, None) EI ole vuoto eikä tuntematon: anturi on silloin unavailable (Home 1 17.12.2026),
+    jottei lataus tai pilvikatko sulje vettä."""
+    t = str(tila if tila is not None else "").strip().lower()
+    return bool(t) and t not in EI_TIETOA and t not in EI_VUOTOA and t not in TUNNETUT_VUODOT
+
+
 def tauolla(tila):
     return str(tila or "").strip().lower() == "forceopen"
 
