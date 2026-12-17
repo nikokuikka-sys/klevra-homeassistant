@@ -63,6 +63,20 @@ def tarkista_pyynto(versio, sha, nykyinen: str) -> tuple[str, str]:
     return v, s
 
 
+async def lue_kokonaan(virta, max_tavua: int = MAX_TAVUA) -> bytes:
+    """Lukee vastauksen loppuun asti paloina (aiohttp `StreamReader.iter_chunked`).
+
+    🔴 EI `read(n)`: se palauttaa vain puskurissa olevan palan (HA:n aiohttp 3.13: 16 384 tavua 603 438:sta), jolloin
+    tiiviste ei koskaan täsmännyt ja jokainen itsepäivitys 1.86.0–1.88.0 hylättiin hiljaa (klevra-home #702, Niko 17.12.2026).
+    """
+    buf = bytearray()
+    async for pala in virta.iter_chunked(65536):
+        buf += pala
+        if len(buf) > max_tavua:
+            raise EiKelpaa("paketti_liian_suuri")
+    return bytes(buf)
+
+
 def tarkista_tiiviste(data: bytes, sha: str) -> None:
     if len(data) > MAX_TAVUA:
         raise EiKelpaa("paketti_liian_suuri")

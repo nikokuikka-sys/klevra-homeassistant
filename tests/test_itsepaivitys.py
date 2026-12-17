@@ -177,13 +177,30 @@ def test_palautus_ja_merkki(tmp_path):
 
 # ── Hallintatoiminnot ────────────────────────────────────────────────────────
 
+class _Virta:
+    """🔴 Kuten aiohttp:n StreamReader: read(n) antaa vain puskurissa olevan palan (HA:n aiohttp 3.13: 16 384 tavua),
+    ei n tavua. Vanha valevastaus palautti koko paketin yhdellä read(n):llä, ja siksi #702 ei näkynyt testeissä."""
+    PALA = 16384
+
+    def __init__(self, data):
+        self._d, self._i = data, 0
+
+    async def read(self, n=-1):
+        pala = self._d[self._i:self._i + min(self.PALA, len(self._d) if n < 0 else n)]
+        self._i += len(pala)
+        return pala
+
+    async def iter_chunked(self, n):
+        while self._i < len(self._d):
+            pala = self._d[self._i:self._i + min(n, self.PALA)]
+            self._i += len(pala)
+            yield pala
+
+
 class _Vastaus:
     def __init__(self, status, data):
-        self.status, self._d = status, data
-        self.content = types.SimpleNamespace(read=self._lue)
-
-    async def _lue(self, n):
-        return self._d[:n]
+        self.status = status
+        self.content = _Virta(data)
 
     async def __aenter__(self):
         return self
@@ -227,6 +244,22 @@ def test_itsepaivita_lataa_vain_rakennetusta_osoitteesta_ja_kaynnistaa(tmp_path,
     assert r["paivitetty"] == "9.0.0" and k == [1]
     assert haetut == [I.url("9.0.0")]                                      # 🔴 palvelimen url-kenttä ohitetaan
     assert I.lue_merkki(tmp_path / ".klevra_paivitys")["versio"] == "9.0.0"
+
+
+def test_itsepaivita_lukee_paloina_tulevan_paketin_loppuun(tmp_path, monkeypatch):
+    """🔴 #702 (Niko 17.12.2026): 603 kt:n paketti tulee paloina. Vain ensimmäisen palan lukeminen → tiiviste_ei_tasmaa."""
+    asennettu(tmp_path / "custom_components", "1.85.1")
+    d = paketti("9.0.0", lisa={"klevra/iso.bin": bytes(range(256)) * 400})   # ~100 kt pakkaamatonta → useita paloja
+    assert len(d) > 3 * _Virta.PALA
+    h, _, k = _h(tmp_path, monkeypatch, d)
+    r = asyncio.run(h._itsepaivita({"versio": "9.0.0", "sha256": sha(d)}))
+    assert r["paivitetty"] == "9.0.0" and k == [1]
+
+
+def test_lue_kokonaan_kokoraja():
+    with pytest.raises(I.EiKelpaa, match="paketti_liian_suuri"):
+        asyncio.run(I.lue_kokonaan(_Virta(b"x" * 50000), max_tavua=40000))
+    assert asyncio.run(I.lue_kokonaan(_Virta(b"x" * 50000), max_tavua=50000)) == b"x" * 50000
 
 
 def test_itsepaivita_vaara_tiiviste_ei_muuta_mitaan(tmp_path, monkeypatch):
