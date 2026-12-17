@@ -8,6 +8,12 @@ Lähde `ha-lksystems` 1.1.0: unique_id `LkUid_leak.leakState_<laite>`, «ei vuot
 pienillä kirjaimilla verrattuna; muut arvot ovat hälytys. Venttiili `valve.*` (`LkUid_valve_<laite>`) kelpaa Paloturvan
 vesiventtiiliksi sellaisenaan: sulku automaattisesti, avaus aina omistajan vahvistuksella (Paloturvan säännöt).
 
+🔋 1.83.1 (Niko 17.12.2026, Home 1): CubicDetector (ha-lksystems PR #148) käyttää samaa vuototilan unique_id:tä, joten
+vuoto tulee jo 1.83.0:ssa. Nimi tulee laitteen mallista («CubicDetector vuoto»). Detektorin paristo on ha-lksystemsissä vain
+jännite (`LkUid_currentBattery_<laite>`, mV). Klevra tekee siitä paristoprosentin, jotta Huolto-valikon paristolista näkee sen.
+Paristo 1 × CR123A (litium 3 V; Quandify CubicDetector Manual, support.quandify.com/en/articles/1971714): 3000 mV = 100 %,
+2500 mV = 0 %, suoraan väliltä. Tuore paristo näyttää noin 2976 mV (ha-lksystems const.py).
+
 Puhdas moduuli ilman Home Assistantia (`tests/test_cubicsecure.py`).
 """
 LKSYSTEMS = "lksystems"
@@ -35,3 +41,38 @@ def vuoto(tila):
 
 def tauolla(tila):
     return str(tila or "").strip().lower() == "forceopen"
+
+
+DETEKTORI_MALLI = "cubic detector"
+PARISTO_UID_ALKU = "LkUid_currentBattery_"
+PARISTO_TAYSI_MV = 3000
+PARISTO_TYHJA_MV = 2500
+
+
+def on_detektori(malli):
+    return str(malli or "").strip().lower() == DETEKTORI_MALLI
+
+
+def vuoto_nimi(malli):
+    return "CubicDetector vuoto" if on_detektori(malli) else "CubicSecure vuoto"
+
+
+def on_paristojannite(platform, unique_id):
+    """Onko rekisterin entiteetti ha-lksystemsin CubicDetectorin paristojännite (mV)."""
+    return platform == LKSYSTEMS and str(unique_id or "").startswith(PARISTO_UID_ALKU)
+
+
+def paristo_tunnus(unique_id):
+    return str(unique_id or "")[len(PARISTO_UID_ALKU):]
+
+
+def paristo_prosentti(mv):
+    """Jännite millivoltteina → 0–100 % (CR123A) tai None (ei tietoa)."""
+    try:
+        v = float(mv)
+    except (TypeError, ValueError):
+        return None
+    if v <= 0:
+        return None
+    osuus = (v - PARISTO_TYHJA_MV) / (PARISTO_TAYSI_MV - PARISTO_TYHJA_MV)
+    return int(round(max(0.0, min(1.0, osuus)) * 100))

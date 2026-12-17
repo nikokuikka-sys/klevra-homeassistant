@@ -16,6 +16,7 @@ from homeassistant.core import callback
 from homeassistant.helpers import device_registry, entity_registry
 from homeassistant.helpers.event import async_call_later, async_track_state_change_event, async_track_time_interval
 
+from .cubicsecure import on_paristojannite, paristo_prosentti, paristo_tunnus
 from .laskenta import Kiuas, arvioi_teho, kelpo_kiuas, kelpo_liitetyt, kelpo_teho, kertyma_kwh, liitetty_tunnus
 
 PAIVITYS = timedelta(seconds=60)
@@ -73,6 +74,71 @@ async def async_setup_entry(hass, entry, async_add_entities):
         uudet.append(KiuasEnergia(hass, eid, k, kiuas))
         uudet.append(KiuasTila(hass, eid, k, kiuas))
     async_add_entities(uudet)
+
+    # 🔋 1.83.1: CubicDetectorin paristo % ha-lksystemsin jännitteestä (cubicsecure.py), uudet laitteet rekisteristä.
+    paristot = set()
+
+    @callback
+    def lisaa_paristot(_e=None):
+        try:
+            rek = entity_registry.async_get(hass)
+            laitteet = device_registry.async_get(hass)
+        except Exception:  # noqa: BLE001 – rekisteri puuttuu (testi) tai muuttuu: arvioanturit eivät saa estyä
+            return
+        lisat = []
+        for e in list(rek.entities.values()):
+            if on_paristojannite(e.platform, e.unique_id) and e.entity_id not in paristot:
+                paristot.add(e.entity_id)
+                laite = laitteet.async_get(e.device_id) if e.device_id else None
+                lisat.append(CubicDetectorParisto(hass, e.entity_id, paristo_tunnus(e.unique_id),
+                                                  laite.identifiers if laite else None))
+        if lisat:
+            async_add_entities(lisat)
+
+    lisaa_paristot()
+    if hasattr(hass, "bus") and hasattr(entry, "async_on_unload"):
+        entry.async_on_unload(hass.bus.async_listen(entity_registry.EVENT_ENTITY_REGISTRY_UPDATED, lisaa_paristot))
+
+
+class CubicDetectorParisto(SensorEntity):
+    """🔋 CubicDetectorin paristo prosentteina (CR123A, 3000 mV = 100 %, 2500 mV = 0 %)."""
+    _attr_has_entity_name = False
+    _attr_should_poll = False
+    _attr_device_class = SensorDeviceClass.BATTERY
+    _attr_state_class = SensorStateClass.MEASUREMENT
+    _attr_native_unit_of_measurement = "%"
+
+    def __init__(self, hass, lahde, tunnus, tunnisteet):
+        self.hass = hass
+        self._lahde = lahde
+        self._attr_unique_id = f"klevra_cubicdetector_paristo_{tunnus}"
+        self._attr_name = "CubicDetector paristo"
+        if tunnisteet:
+            self._attr_device_info = {"identifiers": set(tunnisteet)}
+
+    async def async_added_to_hass(self):
+        @callback
+        def paivita(_e):
+            self.async_write_ha_state()
+
+        self.async_on_remove(async_track_state_change_event(self.hass, [self._lahde], paivita))
+
+    def _mv(self):
+        t = self.hass.states.get(self._lahde)
+        return t.state if t is not None else None
+
+    @property
+    def available(self):
+        return paristo_prosentti(self._mv()) is not None
+
+    @property
+    def native_value(self):
+        return paristo_prosentti(self._mv())
+
+    @property
+    def extra_state_attributes(self):
+        return {"lahde": self._lahde, "jannite_mv": self._mv(), "battery_type": "CR123A", "battery_quantity": 1,
+                "cubicdetector": True}
 
 
 class _Pohja:
