@@ -79,6 +79,20 @@ Rajapinnat on tarkistettu HA Coren lähdekoodista (`components/onboarding/views.
 - Sovellus näyttää omistajalle tunnuksen ja salasanan (kosketus/Face ID → näytä)
   sekä HA:n osoitteen.
 
+### Ensimmäinen oikea haltuunotto (17.12.2026 klo 15.57) ✔
+(Home 8:n raportti)
+- Laite ja ympäristö: Raspberry Pi 4, levykuva-v1.1.0, kotiverkko 192.168.1.0/24 (laite
+  192.168.1.106). Sovellus Klevra Home build 1121 (1.45.0).
+- Kulku: Liitokset → «Ota uusi Home Assistant -laite käyttöön» → paikka → löytö →
+  «Ota laite käyttöön» → Valmis («Laite on käytössä ja liitetty Klevraan»).
+- Osoitteeksi tallentui http://homeassistant.local (portti 80; :8123 ohjaa 307:llä, ja
+  client_id lukitaan ohjauksen jälkeen, ks. vaihe 4). Käyttäjätunnus on klevra.
+- Havainnot ja korjaukset (klevra-home iOS-PR #670): «Kopioi salasana» näkyy aina. Lisäksi
+  .local-nimen IPv4 selvitetään haltuunoton jälkeen ja tallennetaan osoitteen rinnalle, koska
+  kaikki verkot eivät välitä .local-nimiä.
+- Vuokralaite (lisäosa 1.84.0): haltuunotto kysyy `GET /api/klevra/laite` ennen varattu-tilaa
+  ja ohjaa lunastettavan laitteen QR-lunastukseen (klevra-home #654).
+
 ## Turvallisuus ja aikaikkuna
 
 - **Ikkuna aukeaa**, kun HA Core vastaa ensimmäisen kerran kutsuun `/api/onboarding`
