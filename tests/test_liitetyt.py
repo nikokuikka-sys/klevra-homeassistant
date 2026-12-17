@@ -108,7 +108,7 @@ def _lataa_sensor(monkeypatch):
     tyngat = {
         "homeassistant": {}, "homeassistant.components": {},
         "homeassistant.components.sensor": {"RestoreSensor": _Luokka, "SensorEntity": _Luokka,
-                                            "SensorDeviceClass": types.SimpleNamespace(POWER="power", ENERGY="energy", ENUM="enum"),
+                                            "SensorDeviceClass": types.SimpleNamespace(POWER="power", ENERGY="energy", ENUM="enum", BATTERY="battery"),
                                             "SensorStateClass": types.SimpleNamespace(MEASUREMENT="m", TOTAL_INCREASING="t")},
         "homeassistant.const": {"UnitOfEnergy": types.SimpleNamespace(KILO_WATT_HOUR="kWh"),
                                 "UnitOfPower": types.SimpleNamespace(WATT="W")},
