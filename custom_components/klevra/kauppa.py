@@ -37,6 +37,8 @@ SUOSITELLUT_VARASTOT = {
     },
 }
 LISTA_MAX = 300
+#: Varaston lisäys (git-kloonaus) Supervisorissa: HALLINTA 57, ei oletuksen 10 s.
+VARASTO_AIKARAJA_S = 300
 README_MAX = 4000
 KUVAKE_MAX = 60_000
 HAKU_MAX = 60
@@ -181,9 +183,16 @@ async def lisaa_varasto(c, slug: str) -> bool:
     if _url(v["varasto"]) in varastot:
         await c.store.reload()
     else:
-        from aiohasupervisor.models import StoreAddRepository
+        # 🎵 HALLINTA 57 (Niko 17.12.2026 klo 7.49): EI `c.store.add_repository`: sen aikaraja on aiohasupervisorin oletus
+        # 10 s, ja Supervisor kloonaa varaston gitillä (Raspberryllä usein yli 10 s) → TimeoutError ilman tekstiä,
+        # ja sovellus näki «asennus ei valmistunut». Sama kutsu pitkällä aikarajalla.
+        try:
+            from aiohttp import ClientTimeout
 
-        await c.store.add_repository(StoreAddRepository(repository=v["varasto"]))
+            aika = ClientTimeout(total=VARASTO_AIKARAJA_S)
+        except ImportError:  # testit ilman aiohttp:tä
+            aika = VARASTO_AIKARAJA_S
+        await c._client.post("store/repositories", json={"repository": v["varasto"]}, timeout=aika)
     return True
 
 

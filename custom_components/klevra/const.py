@@ -179,8 +179,11 @@ RYHMA_MAX = 10
 # ── ☁️ HALLINTA 56 (klevra-home, Niko 17.12.2026 klo 7.35 «Hyväksyn»; Home 1 varasi 56 / 1.77.0): pilvivarmuuskopio.
 #    backup.py = HA:n varmuuskopioagentti «Klevra-pilvi» (HA 2025.1+), pilvivarmuus.py = säilytys 7+4, avaimen X25519-salaus.
 #    Toiminnot pilvivarmuus, _aseta, _nyt, _avain, _siirtoavain, _palauta.
-HALLINTA_VERSIO = 56
-LISAOSA_VERSIO = "1.77.0"
+# ── 🎵 HALLINTA 57 (Niko 17.12.2026 klo 7.49, video: «saisiko sen liitoksen toimimaan sovelluksesta käsin»): `musiikki_liita`
+#    (taustatyö: varasto 300 s aikarajalla, asennus, käynnistys, integraation lisäys HA:n omasta löydöstä) ja `musiikki_tila`.
+#    Numero Home 1:ltä (56 = pilvivarmuus); LISAOSA_VERSIO annetaan julkaisussa (1.78.0).
+HALLINTA_VERSIO = 57
+LISAOSA_VERSIO = "1.78.0"
 HALLINTA_TOIMINNOT = (
     "tila",            # HA-versio, integraatiot, Zigbee/Matter valmiina?
     "loydetyt",        # HA:n itse löytämät laitteet (zeroconf, dhcp, ssdp…)
@@ -236,6 +239,7 @@ HALLINTA_TOIMINNOT = (
     "kiukaat",         # 🧖 saunan kiukaat (lämpöanturin mukaan arvioitu kulutus): asetukset, tila, tänään kWh
     "kiuas_aseta",     # {anturi, nimi, teho_w, asetukset}; teho 0 poistaa
     "kiuas_laske_takautuvasti",  # {anturi, alkaen?} → kulutus lämpöhistoriasta energia-anturin tilastoihin (HALLINTA 47)
+    # ── 1.78.0 (HALLINTA_VERSIO 57): Music Assistant -liitos taustalla (musiikki_liita, musiikki_tila; varasto 300 s, integraatio automaattisesti) [Niko 17.12.2026] ──
     # ── 1.77.0 (HALLINTA_VERSIO 56): pilvivarmuuskopio «Klevra-pilvi» (HA:n varmuuskopioagentti, yöajo, säilytys 7+4, palautus ja siirto) [Niko 17.12.2026] ──
     # ── 1.73.1 (HALLINTA_VERSIO 51): ei uusia toimintoja; puhaltimen käsin-käynnistyksen lähde (kaynnisti: HA-käyttäjä / automaatio / HA:n ulkopuolelta) ──
     # ── 1.72.4 (HALLINTA_VERSIO 50): ei uusia toimintoja; epäonnistuneen sammutuksen jälkeen ei uutta käsin-hoitoa 60 min, kuvaukseen «sammuu» (miksi ei sammuteta nyt) ──
@@ -384,6 +388,9 @@ HALLINTA_TOIMINNOT = (
     "sovellus_kaynnistys_auto",  # {slug, auto}
     # ── HALLINTA 52: musiikki (Music Assistant) ──
     "musiikki_soittolistat",  # MA:n soittolistat {nimi, uri, kuva} ja MA-soittimet {entity_id, nimi}; ei MA → ma: false
+    # ── 🎵 HALLINTA 57: Music Assistant -liitos sovelluksesta (taustatyö + tila) ──
+    "musiikki_liita",         # käynnistää liitoksen taustalle (varasto, asennus, käynnistys, integraatio) ja palaa heti
+    "musiikki_tila",          # vaihe, viimeisin virhe, asennettu/tila, integraatio, MA:n käyttöönotto, Spotify
 )
 
 # ══ 1.11.0 (HALLINTA_VERSIO 7): LAUKAISIMET, EHDOT JA SÄÄENNUSTE ══════════

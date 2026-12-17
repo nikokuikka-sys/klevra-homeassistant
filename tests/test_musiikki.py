@@ -101,16 +101,17 @@ def test_kauppa_nayttaa_ennen_varastoa_ja_asennus_lisaa_vain_sen():
     async def repositories_list():
         return list(repot)
 
-    async def add_repository(o):
-        lisatyt.append(o)
-        repot.append({"slug": "d5369777", "source": "https://github.com/music-assistant/home-assistant-addon"})
-        from test_kauppa import KAUPPA, lisa
-        KAUPPA.append(lisa("d5369777_music_assistant", "d5369777", "Music Assistant Server"))
+    # 🎵 HALLINTA 57: varasto lisätään suoralla POSTilla pitkällä aikarajalla (add_repository = 10 s, Nikon video 17.12. klo 7.49).
+    class Client:
+        async def post(self, uri, json=None, timeout=None):
+            assert uri == "store/repositories"
+            lisatyt.append(json)
+            repot.append({"slug": "d5369777", "source": "https://github.com/music-assistant/home-assistant-addon"})
+            from test_kauppa import KAUPPA, lisa
+            KAUPPA.append(lisa("d5369777_music_assistant", "d5369777", "Music Assistant Server"))
 
     c.store.repositories_list = repositories_list
-    c.store.add_repository = add_repository
-    import sys as _s
-    _s.modules["aiohasupervisor.models"].StoreAddRepository = lambda repository: {"repository": repository}
+    c._client = Client()
     try:
         tulos = aja("asenna", {"slug": "d5369777_music_assistant"}, c)
     finally:
