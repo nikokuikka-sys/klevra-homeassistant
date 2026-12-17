@@ -3722,6 +3722,129 @@ class Hallinta:
         m.config.update(create_backup={"password": uusi})
         return uusi
 
+    # ── 👤 Vuokralaite: HA:n käyttäjät ja laitteen kunto (kayttajat.py) [Niko 17.12.2026 ~8.15] ──────────────
+    #
+    # 🔴 Rajat ovat kayttajat.py:ssä ja tässä: ryhmä aina system-users, ei luontia ilman omistajaa, vaihto ja esto
+    # vain Klevran luomille. Salasana ei palaa tuloksessa (suorita() palauttaa vain tämän funktion arvon).
+
+    def _auth_provider(self):
+        from homeassistant.auth.providers import homeassistant as auth_ha
+
+        return auth_ha.async_get_provider(self.hass)
+
+    def _kayttajavarasto(self):
+        if getattr(self, "_kv", None) is None:
+            from homeassistant.helpers.storage import Store
+
+            self._kv = Store(self.hass, 1, "klevra.kayttajat")
+        return self._kv
+
+    async def _klevra_idt(self):
+        d = await self._kayttajavarasto().async_load() or {}
+        return [str(x) for x in d.get("idt") or [] if x]
+
+    async def _kayttajat(self, _tiedot):
+        from .kayttajat import nakyvat, rivi
+
+        idt = await self._klevra_idt()
+        return {"kayttajat": [rivi(u, idt) for u in nakyvat(await self.hass.auth.async_get_users())]}
+
+    async def _kayttaja_luo(self, tiedot):
+        from .kayttajat import RYHMA, KayttajaVirhe, nakyvat, rivi, tarkista_luonti
+
+        auth = self.hass.auth
+        idt = await self._klevra_idt()
+        provider = self._auth_provider()
+        olemassa = []
+        for u in nakyvat(await auth.async_get_users()):
+            for c in u.credentials or []:
+                if c.auth_provider_type == provider.type:
+                    olemassa.append((c.data or {}).get("username", ""))
+        try:
+            nimi, tunnus, salasana, lahi = tarkista_luonti(
+                tiedot, olemassa, len(idt), await auth.async_get_owner() is not None)
+        except KayttajaVirhe as e:
+            raise Hylatty(str(e)) from None
+        user = await auth.async_create_user(nimi, group_ids=[RYHMA], local_only=lahi)
+        # Puolustus syvyydessä: HA tekee ensimmäisestä käyttäjästä omistajan. Omistaja tarkistettiin yllä, mutta
+        # jos HA:n tila muuttui välissä, luotua adminia ei jätetä voimaan.
+        if user.is_owner or user.is_admin:
+            await auth.async_remove_user(user)
+            raise Hylatty("ei_omistajaa")
+        try:
+            await provider.async_add_auth(tunnus, salasana)
+            tunnistus = await provider.async_get_or_create_credentials({"username": tunnus})
+            await auth.async_link_user(user, tunnistus)
+        except Exception as e:  # noqa: BLE001
+            await auth.async_remove_user(user)
+            # 🔴 Viestiin vain poikkeuksen laji: HA:n virheteksti voi sisältää tunnuksen, ei koskaan salasanaa,
+            # mutta lokiin ja tulokseen ei viedä mitään syötteestä peräisin olevaa.
+            raise Hylatty("tunnuksen_luonti_epaonnistui", {"virhe": type(e).__name__}) from None
+        await self._kayttajavarasto().async_save({"idt": idt + [user.id]})
+        return {"kayttaja": rivi(user, idt + [user.id])}
+
+    async def _klevran_kayttaja(self, tiedot):
+        from .kayttajat import KayttajaVirhe, klevran_kayttaja
+
+        try:
+            kid = klevran_kayttaja(tiedot.get("kayttaja_id"), await self._klevra_idt())
+        except KayttajaVirhe as e:
+            raise Hylatty(str(e)) from None
+        user = await self.hass.auth.async_get_user(kid)
+        if user is None:
+            raise Hylatty("kayttaja_ei_loydy")
+        if user.is_owner or user.is_admin:
+            # Varasto ei voi tehdä omistajasta tai administa vaihdettavaa, vaikka id päätyisi sinne.
+            raise Hylatty("ei_klevran_kayttaja")
+        return user
+
+    async def _kayttaja_salasana(self, tiedot):
+        from .kayttajat import KayttajaVirhe, tarkista_salasana
+
+        user = await self._klevran_kayttaja(tiedot)
+        try:
+            salasana = tarkista_salasana(tiedot.get("salasana"))
+        except KayttajaVirhe as e:
+            raise Hylatty(str(e)) from None
+        provider = self._auth_provider()
+        tunnus = next(((c.data or {}).get("username") for c in user.credentials or []
+                       if c.auth_provider_type == provider.type), None)
+        if not tunnus:
+            raise Hylatty("tunnus_puuttuu")
+        await provider.async_change_password(tunnus, salasana)
+        return {"kayttaja_id": user.id, "vaihdettu": True}
+
+    async def _kayttaja_esta(self, tiedot):
+        from .kayttajat import rivi
+
+        user = await self._klevran_kayttaja(tiedot)
+        aktiivinen = tiedot.get("aktiivinen")
+        if not isinstance(aktiivinen, bool):
+            raise Hylatty("aktiivinen_puuttuu")
+        if aktiivinen:
+            await self.hass.auth.async_activate_user(user)
+        else:
+            # HA kumoaa samalla käyttäjän refresh-tokenit (auth/__init__.py async_deactivate_user).
+            await self.hass.auth.async_deactivate_user(user)
+        return {"kayttaja": rivi(user, await self._klevra_idt())}
+
+    def _supervisor_tiedot(self):
+        if "hassio" not in set(getattr(self.hass.config, "components", set()) or set()):
+            return None, None
+        from homeassistant.components.hassio import get_host_info, get_os_info
+
+        return get_host_info(self.hass), get_os_info(self.hass)
+
+    async def _laite_kunto(self, _tiedot):
+        from .kayttajat import kunto
+
+        host, os_info = self._supervisor_tiedot()
+        try:
+            from homeassistant.const import __version__ as core_versio
+        except Exception:  # noqa: BLE001 — testit ilman Home Assistantia
+            core_versio = None
+        return {"kunto": kunto(host, os_info, core_versio), "supervisor": host is not None or os_info is not None}
+
     async def _pilvivarmuus(self, _tiedot):
         m = self._varmuus_manageri()
         c = m.config.data
