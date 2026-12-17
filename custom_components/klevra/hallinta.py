@@ -4012,6 +4012,27 @@ class Hallinta:
         await provider.async_change_password(tunnus, salasana)
         return {"kayttaja_id": user.id, "vaihdettu": True}
 
+    async def _omistaja_salasana_aseta(self, tiedot):
+        """🔑 HALLINTA 66: haltuunotossa merkityn omistajan uusi salasana (haltuunotto.py). Ei käyttäjän id:tä syötteessä."""
+        from .haltuunotto import HaltuunottoVirhe, kayttajatunnus, kohde, merkitty_id
+        from .kayttajat import KayttajaVirhe, tarkista_salasana
+
+        try:
+            salasana = tarkista_salasana(tiedot.get("salasana"))
+        except KayttajaVirhe as e:
+            raise Hylatty(str(e)) from None
+        kid = await merkitty_id(self.hass)
+        try:
+            user = kohde(await self.hass.auth.async_get_user(kid) if kid else None, kid)
+        except HaltuunottoVirhe as e:
+            raise Hylatty(str(e)) from None
+        provider = self._auth_provider()
+        tunnus = kayttajatunnus(user, provider.type)
+        if not tunnus:
+            raise Hylatty("tunnus_puuttuu")
+        await provider.async_change_password(tunnus, salasana)
+        return {"vaihdettu": True, "tunnus": tunnus}
+
     async def _kayttaja_esta(self, tiedot):
         from .kayttajat import rivi
 
