@@ -3613,6 +3613,23 @@ class Hallinta:
     async def _sovellus_kaynnistys_auto(self, tiedot):
         return await self._kauppa_tee("kaynnistys_auto", tiedot)
 
+    # ── 🎵 Music Assistant -liitos (HALLINTA 57, Niko 17.12.2026 klo 7.49 «saisiko sen liitoksen toimimaan sovelluksesta
+    # käsin»). Logiikka musiikki.py:ssä: liitos taustatyönä (palaa heti), tila erikseen.
+
+    async def _musiikki_tee(self, nimi, tiedot):
+        from . import kauppa, musiikki
+
+        try:
+            return await getattr(musiikki, nimi)(self.hass, tiedot)
+        except (kauppa.KauppaVirhe, musiikki.MusiikkiVirhe) as e:
+            raise Hylatty(str(e), e.tiedot) from None
+
+    async def _musiikki_liita(self, tiedot):
+        return await self._musiikki_tee("liita", tiedot)
+
+    async def _musiikki_tila(self, tiedot):
+        return await self._musiikki_tee("tila", tiedot)
+
     # ── 🌐 Etäyhteys (1.28.0, Niko 15.12.2026) ─────────────────────────────
     # Logiikka etayhteys.py:ssä; tässä vain syykoodin muunto. Token ei koskaan paluuarvoon.
 
