@@ -1,0 +1,70 @@
+"""💧 Klevran binary_sensor-alusta (HALLINTA 62): CubicSecuren vuoto vuotoanturiksi (sovitin, cubicsecure.py).
+
+Yksi anturi kutakin ha-lksystemsin CubicSecure-vuototilaa kohden: «<laite> vuoto», luokka `moisture`, samalle laitteelle.
+Silloin Paloturva (vuotoanturit, veden sulku), ilmoituskeskus (KH_VUOTO), hälyttimen vuotolaji ja Kodin tilanne näkevät sen
+kuten minkä tahansa vuotoanturin. Uudet CubicSecuret tulevat mukaan, kun ne ilmestyvät rekisteriin.
+"""
+from homeassistant.components.binary_sensor import BinarySensorDeviceClass, BinarySensorEntity
+from homeassistant.core import callback
+from homeassistant.helpers import device_registry, entity_registry
+from homeassistant.helpers.event import async_track_state_change_event
+
+from .cubicsecure import laite_tunnus, on_vuototila, tauolla, vuoto
+
+
+async def async_setup_entry(hass, entry, async_add_entities):
+    lisatyt = set()
+
+    @callback
+    def lisaa_uudet(_e=None):
+        rek = entity_registry.async_get(hass)
+        laitteet = device_registry.async_get(hass)
+        uudet = []
+        for e in list(rek.entities.values()):
+            if on_vuototila(e.platform, e.unique_id) and e.entity_id not in lisatyt:
+                lisatyt.add(e.entity_id)
+                laite = laitteet.async_get(e.device_id) if e.device_id else None
+                uudet.append(CubicSecureVuoto(hass, e.entity_id, laite_tunnus(e.unique_id), laite.identifiers if laite else None))
+        if uudet:
+            async_add_entities(uudet)
+
+    lisaa_uudet()
+    entry.async_on_unload(hass.bus.async_listen(entity_registry.EVENT_ENTITY_REGISTRY_UPDATED, lisaa_uudet))
+
+
+class CubicSecureVuoto(BinarySensorEntity):
+    _attr_has_entity_name = False
+    _attr_should_poll = False
+    _attr_device_class = BinarySensorDeviceClass.MOISTURE
+
+    def __init__(self, hass, lahde, tunnus, tunnisteet):
+        self.hass = hass
+        self._lahde = lahde
+        self._attr_unique_id = f"klevra_cubicsecure_vuoto_{tunnus}"
+        self._attr_name = "CubicSecure vuoto"
+        # Samalle laitteelle kuin ha-lksystemsin CubicSecure (laitteen tunnisteilla): näkyy laitteen osana, huone periytyy.
+        if tunnisteet:
+            self._attr_device_info = {"identifiers": set(tunnisteet)}
+
+    async def async_added_to_hass(self):
+        @callback
+        def paivita(_e):
+            self.async_write_ha_state()
+
+        self.async_on_remove(async_track_state_change_event(self.hass, [self._lahde], paivita))
+
+    @property
+    def available(self):
+        t = self.hass.states.get(self._lahde)
+        return t is not None and vuoto(t.state) is not None
+
+    @property
+    def is_on(self):
+        t = self.hass.states.get(self._lahde)
+        return bool(t is not None and vuoto(t.state))
+
+    @property
+    def extra_state_attributes(self):
+        t = self.hass.states.get(self._lahde)
+        return {"lahde": self._lahde, "vuototila": t.state if t is not None else None,
+                "tauolla": tauolla(t.state) if t is not None else False, "cubicsecure": True}

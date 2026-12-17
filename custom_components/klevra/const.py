@@ -191,8 +191,8 @@ RYHMA_MAX = 10
 # ── 🔑 HALLINTA 61 (Home 1 17.12.2026 klo 11.55, kodin luovutuksen turvahuomio; Home 1 varasi 61 / 1.82.0): pilvivarmuus_avain_vaihda
 #    {julkinen} → uusi HA:n varmuuskopioavain, palautuu puhelimen X25519-avaimella salattuna. Vanhat kopiot vanhalle avaimelle.
 #    LISAOSA_VERSIO annetaan julkaisussa. Avain ei koskaan lokiin.
-HALLINTA_VERSIO = 61
-LISAOSA_VERSIO = "1.82.0"
+HALLINTA_VERSIO = 62
+LISAOSA_VERSIO = "1.83.0"
 HALLINTA_TOIMINNOT = (
     "tila",            # HA-versio, integraatiot, Zigbee/Matter valmiina?
     "loydetyt",        # HA:n itse löytämät laitteet (zeroconf, dhcp, ssdp…)
@@ -248,6 +248,8 @@ HALLINTA_TOIMINNOT = (
     "kiukaat",         # 🧖 saunan kiukaat (lämpöanturin mukaan arvioitu kulutus): asetukset, tila, tänään kWh
     "kiuas_aseta",     # {anturi, nimi, teho_w, asetukset}; teho 0 poistaa
     "kiuas_laske_takautuvasti",  # {anturi, alkaen?} → kulutus lämpöhistoriasta energia-anturin tilastoihin (HALLINTA 47)
+    # ── HALLINTA_VERSIO 62 (versio Home 1:ltä): ei uusia toimintoja; HACS_KATALOGI + angoyd/ha-lksystems (lksystems), binary_sensor «CubicSecure vuoto» (cubicsecure.py) [Niko 17.12.2026, CubicSecure suunnitelma b] ──
+    # ── 1.83.0 (HALLINTA_VERSIO 62): ei uusia toimintoja; CubicSecure (LK Systems / myLK) HACS-katalogiin ja vuotoanturi binary_sensor (moisture) [Niko 17.12.2026] ──
     # ── 1.82.0 (HALLINTA_VERSIO 61): pilvivarmuus_avain_vaihda (uusi salausavain kodin luovutuksen jälkeen) [Niko 17.12.2026] ──
     # ── 1.81.0 (HALLINTA_VERSIO 60): ei uusia toimintoja; sillan tunnuksen kierto (uusi_tunnus synkronointivastauksessa, kodin luovutus) [Niko 17.12.2026] ──
     # ── 1.80.2 (HALLINTA_VERSIO 59): ei uusia toimintoja; lukutoiminnot rinnakkain (enintään 3) ja tulos heti omalla kutsullaan (historiat nopeammin, #569) ──
@@ -491,6 +493,8 @@ HALLINTA_KATALOGI = (
     "wallbox", "tesla_wall_connector", "ohme",
     # HACSista ladattavat (HACS_KATALOGI): lisättävissä vasta latauksen jälkeen.
     "connectlife", "hisense_ac_plugin", "huawei_solar", "ocpp",
+    # 💧 HALLINTA 62: LK / Quandify CubicSecure myLK-pilven kautta (HACS angoyd/ha-lksystems) [Niko 17.12.2026].
+    "lksystems",
 )
 
 # 🔴 HACS: VAIN NÄMÄ REPOT. HACS-integraatiot ovat yhteisön koodia, jota Home
@@ -508,6 +512,9 @@ HACS_KATALOGI = {
     "wlcrs/huawei_solar": "huawei_solar",
     # ⚡ 1.36.0: OCPP — useimmat latauslaitteet (ABB, Alfen, Wallbox, Etrel …) paikallisesti ilman valmistajan pilveä.
     "lbbrhzn/ocpp": "ocpp",
+    # 💧 HALLINTA 62 [Niko 17.12.2026, suunnitelma b]: LK Systems / myLK (CubicSecure-vesivuotoventtiili, Arc). MIT,
+    # HACS-oletusvalikoima, pilvi (myLK). Klevra ei kysele pilveä itse: binary_sensor.py tekee vuodosta vuotoanturin.
+    "angoyd/ha-lksystems": "lksystems",
 }
 
 # 🔴 SOVELLUKSET (Supervisor-lisäosat): vain Home Assistantin omat (core_*).
