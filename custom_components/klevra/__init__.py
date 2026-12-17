@@ -368,6 +368,11 @@ class Klevrasilta:
         # havaintokutsulla — ei omaa reittiä, ei omaa yhteyttä.
         self.hallinta = Hallinta(hass, jaettu=self._jaettu)
         self._tulokset = []
+        # ⚡ klevra-home #569/#570: lukutoiminnot rinnakkain taustalla, tulos heti (rinnakkain.py). Muuttavat järjestyksessä.
+        from .rinnakkain import Tehtavajako
+
+        self._jako = Tehtavajako(self._aja_hallinta, self.laheta_tulokset_heti,
+                                 lambda coro: hass.async_create_background_task(coro, "klevra_luku"))
 
     def _jaettu(self, eid, tila=None):
         """Onko entiteetti jaettu Klevraan. Klevran omat ryhmät ovat aina jaettuja (1.17.0)."""
@@ -630,8 +635,7 @@ class Klevrasilta:
             data = await vastaus.json()
             for komento in data.get("komennot", []):
                 await self._aja_komento(komento)
-            for tehtava in (data.get("hallinta") or [])[:10]:
-                await self._aja_hallinta(tehtava)
+            await self._jako.jaa(data.get("hallinta"))
         except Exception as e:  # noqa: BLE001 — pääsilmukka lähettää tilan joka tapauksessa
             _LOGGER.debug("Klevra: heti-päivitys ei onnistunut: %s", e)
 
@@ -657,6 +661,33 @@ class Klevrasilta:
             lahde = self.hass.data.get(avain)
             if lahde is not None:
                 lahde.ilmoitukset = [i for i in lahde.ilmoitukset if not any(i is l for l in lahteneet)]
+
+    def _poista_lahteneet(self, lahtevat):
+        lahteneet = {id(x) for x in lahtevat}
+        self._tulokset = [x for x in self._tulokset if id(x) not in lahteneet]
+
+    async def laheta_tulokset_heti(self):
+        """⚡ #569: lukutoiminnon tulos palvelimelle heti, ei pääsilmukan seuraavalla kierroksella (pitkä kysely voi olla auki
+        55 s). Vastauksen komennot ja tehtävät ajetaan kuten pääsilmukassa (palvelin antaa kunkin vain kerran)."""
+        lahtevat = self._tulokset[:20]
+        if not lahtevat:
+            return
+        try:
+            istunto = async_get_clientsession(self.hass)
+            vastaus = await istunto.post(
+                f"{self.palvelin}{POLKU_HAVAINNOT}",
+                json={"havainnot": [], "odota_s": 0, "osittainen": True, "hallinta_tulokset": lahtevat,
+                      "lisaosa": {"versio": LISAOSA_VERSIO, "hallinta": HALLINTA_VERSIO, "kaynnistetty": _KAYNNISTETTY}},
+                headers={OTSAKE: self.tunnus}, timeout=15)
+            if vastaus.status != 200:
+                return
+            self._poista_lahteneet(lahtevat)
+            data = await vastaus.json()
+            for komento in data.get("komennot", []):
+                await self._aja_komento(komento)
+            await self._jako.jaa(data.get("hallinta"))
+        except Exception as e:  # noqa: BLE001 — pääsilmukka lähettää tuloksen seuraavalla kierroksella
+            _LOGGER.debug("Klevra: tulos ei lähtenyt heti: %s", e)
 
     async def laheta_ilmoitukset_heti(self):
         """🔥 1.57.0: palohälytys ja vesisulku puhelimiin heti, ei pääsilmukan seuraavalla kierroksella."""
@@ -712,14 +743,14 @@ class Klevrasilta:
                     continue
 
                 data = await vastaus.json()
-                # Lähteneet tulokset pois vasta kun palvelin vastasi.
-                del self._tulokset[: len(lahtevat)]
+                # Lähteneet tulokset pois vasta kun palvelin vastasi. 🔴 Tunnisteella, ei indeksillä: rinnakkainen luku
+                # (laheta_tulokset_heti) voi poistaa tai lisätä tuloksia saman kutsun aikana (#569).
+                self._poista_lahteneet(lahtevat)
                 self._ilmoitukset_valmis(ilmoitukset, True)
                 ilmoitukset = []
                 for komento in data.get("komennot", []):
                     await self._aja_komento(komento)
-                for tehtava in (data.get("hallinta") or [])[:10]:
-                    await self._aja_hallinta(tehtava)
+                await self._jako.jaa(data.get("hallinta"))
 
                 self.vali = 0 if self._tulokset else int(data.get("seuraava_s") or OLETUS_VALI)
                 self._virheita = 0
