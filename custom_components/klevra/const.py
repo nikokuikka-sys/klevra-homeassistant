@@ -182,8 +182,11 @@ RYHMA_MAX = 10
 # ── 🎵 HALLINTA 57 (Niko 17.12.2026 klo 7.49, video: «saisiko sen liitoksen toimimaan sovelluksesta käsin»): `musiikki_liita`
 #    (taustatyö: varasto 300 s aikarajalla, asennus, käynnistys, integraation lisäys HA:n omasta löydöstä) ja `musiikki_tila`.
 #    Numero Home 1:ltä (56 = pilvivarmuus); LISAOSA_VERSIO annetaan julkaisussa (1.78.0).
-HALLINTA_VERSIO = 58
-LISAOSA_VERSIO = "1.79.0"
+# ── 🔥 HALLINTA 59 (Niko 17.12.2026: «käsin tehty muutos keskeyttää pörssiohjauksen 2 tunniksi, minkä jälkeen ohjaus jatkuu»): lammitys_aikataulu tunnistaa käsin-muutoksen
+#    (laite noudatti komentoa ja poikkeaa siitä myöhemmin) → tauko 2 h, käsin asetettua tilaa ei palauteta; `lammitys_aikataulu_tila` kertoo `tauko_asti` ja `tauko_syy`.
+#    Ei uusia toimintoja. Numero Home 1:ltä (58 = vuokralaite); LISAOSA_VERSIO 1.80.0.
+HALLINTA_VERSIO = 59
+LISAOSA_VERSIO = "1.80.0"
 HALLINTA_TOIMINNOT = (
     "tila",            # HA-versio, integraatiot, Zigbee/Matter valmiina?
     "loydetyt",        # HA:n itse löytämät laitteet (zeroconf, dhcp, ssdp…)
@@ -239,6 +242,7 @@ HALLINTA_TOIMINNOT = (
     "kiukaat",         # 🧖 saunan kiukaat (lämpöanturin mukaan arvioitu kulutus): asetukset, tila, tänään kWh
     "kiuas_aseta",     # {anturi, nimi, teho_w, asetukset}; teho 0 poistaa
     "kiuas_laske_takautuvasti",  # {anturi, alkaen?} → kulutus lämpöhistoriasta energia-anturin tilastoihin (HALLINTA 47)
+    # ── 1.80.0 (HALLINTA_VERSIO 59): ei uusia toimintoja; lämmityksen käsin-ohitus 2 h (lammitys_aikataulu_tila → tauko_asti, tauko_syy) ja aikaleima-attribuutit ISO-tekstinä (#104) [Niko 17.12.2026] ──
     # ── 1.79.0 (HALLINTA_VERSIO 58): vuokralaitteen HA-käyttäjät (kayttajat, kayttaja_luo/_salasana/_esta) ja laite_kunto [Niko 17.12.2026] ──
     # ── 1.78.0 (HALLINTA_VERSIO 57): Music Assistant -liitos taustalla (musiikki_liita, musiikki_tila; varasto 300 s, integraatio automaattisesti) [Niko 17.12.2026] ──
     # ── 1.77.0 (HALLINTA_VERSIO 56): pilvivarmuuskopio «Klevra-pilvi» (HA:n varmuuskopioagentti, yöajo, säilytys 7+4, palautus ja siirto) [Niko 17.12.2026] ──
