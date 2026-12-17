@@ -182,8 +182,8 @@ RYHMA_MAX = 10
 # ── 🎵 HALLINTA 57 (Niko 17.12.2026 klo 7.49, video: «saisiko sen liitoksen toimimaan sovelluksesta käsin»): `musiikki_liita`
 #    (taustatyö: varasto 300 s aikarajalla, asennus, käynnistys, integraation lisäys HA:n omasta löydöstä) ja `musiikki_tila`.
 #    Numero Home 1:ltä (56 = pilvivarmuus); LISAOSA_VERSIO annetaan julkaisussa (1.78.0).
-HALLINTA_VERSIO = 57
-LISAOSA_VERSIO = "1.78.0"
+HALLINTA_VERSIO = 58
+LISAOSA_VERSIO = "1.79.0"
 HALLINTA_TOIMINNOT = (
     "tila",            # HA-versio, integraatiot, Zigbee/Matter valmiina?
     "loydetyt",        # HA:n itse löytämät laitteet (zeroconf, dhcp, ssdp…)
@@ -239,6 +239,7 @@ HALLINTA_TOIMINNOT = (
     "kiukaat",         # 🧖 saunan kiukaat (lämpöanturin mukaan arvioitu kulutus): asetukset, tila, tänään kWh
     "kiuas_aseta",     # {anturi, nimi, teho_w, asetukset}; teho 0 poistaa
     "kiuas_laske_takautuvasti",  # {anturi, alkaen?} → kulutus lämpöhistoriasta energia-anturin tilastoihin (HALLINTA 47)
+    # ── 1.79.0 (HALLINTA_VERSIO 58): vuokralaitteen HA-käyttäjät (kayttajat, kayttaja_luo/_salasana/_esta) ja laite_kunto [Niko 17.12.2026] ──
     # ── 1.78.0 (HALLINTA_VERSIO 57): Music Assistant -liitos taustalla (musiikki_liita, musiikki_tila; varasto 300 s, integraatio automaattisesti) [Niko 17.12.2026] ──
     # ── 1.77.0 (HALLINTA_VERSIO 56): pilvivarmuuskopio «Klevra-pilvi» (HA:n varmuuskopioagentti, yöajo, säilytys 7+4, palautus ja siirto) [Niko 17.12.2026] ──
     # ── 1.73.1 (HALLINTA_VERSIO 51): ei uusia toimintoja; puhaltimen käsin-käynnistyksen lähde (kaynnisti: HA-käyttäjä / automaatio / HA:n ulkopuolelta) ──
@@ -274,7 +275,7 @@ HALLINTA_TOIMINNOT = (
     "pilvivarmuus_avain",       # {julkinen} → HA:n avain puhelimen X25519-avaimella salattuna
     "pilvivarmuus_siirtoavain", # tämän HA:n kertakäyttöinen julkinen avain siirtoa varten (15 min)
     "pilvivarmuus_palauta",     # {backup_id, avain?} → HA:n palautus Klevra-pilvestä
-    # ── 👤 Vuokralaite: HA:n käyttäjät ja laitteen kunto (HALLINTA ?, numero Home 1:ltä; Niko 17.12.2026 ~8.15) ──
+    # ── 👤 Vuokralaite: HA:n käyttäjät ja laitteen kunto (HALLINTA 58; Niko 17.12.2026 ~8.15) ──
     #    kayttajat.py. Luotava käyttäjä on AINA system-users; vaihto ja esto vain Klevran luomille; ei salasanoja tulokseen.
     "kayttajat",               # HA:n käyttäjät (ei järjestelmäkäyttäjiä), klevra_luoma-merkintä; ei tokeneita
     "kayttaja_luo",            # {nimi, tunnus, salasana, vain_lahiverkko?} → rajattu käyttäjä (system-users)

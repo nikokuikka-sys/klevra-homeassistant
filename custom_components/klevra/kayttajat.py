@@ -1,4 +1,4 @@
-"""👤 HOME ASSISTANTIN KÄYTTÄJÄT VUOKRALAITTEELLA (HALLINTA ?, numero Home 1:ltä) [Niko 17.12.2026 klo ~8.15: vuokralaitteen
+"""👤 HOME ASSISTANTIN KÄYTTÄJÄT VUOKRALAITTEELLA (HALLINTA 58, lisäosa 1.79.0) [Niko 17.12.2026 klo ~8.15: vuokralaitteen
 pilotti hyväksytty; klevra-home docs/suunnitelmat/VUOKRALAITE-PI5.md kohta 3]
 
 Vuokralaitteessa Klevra hallinnoi omistajatunnusta (`klevra-yllapito`), ja asiakkaalle luodaan automaattisesti RAJATTU
