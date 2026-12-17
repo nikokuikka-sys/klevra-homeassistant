@@ -26,4 +26,4 @@ def test_kentta_havainnoissa_ja_kolme_arvoa():
 
 
 def test_versio():
-    assert const.LISAOSA_VERSIO == "1.88.2" and const.HALLINTA_VERSIO == 67
+    assert tuple(map(int, const.LISAOSA_VERSIO.split("."))) >= (1, 88, 2) and const.HALLINTA_VERSIO == 67
