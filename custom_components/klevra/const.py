@@ -194,8 +194,8 @@ RYHMA_MAX = 10
 # ── 🔄 HALLINTA 65 (Home 1 17.12.2026, levykuvan laitteet eivät päivity Marketplacella; 1.86.0): itsepaivita {versio, sha256}
 #    lataa Klevran julkaisun liitteen (vain tämä repo, vain tagi, tiiviste pakollinen) ja vaihtaa integraation; itsepaivita_palauta
 #    palauttaa edellisen. Varakopio /config/.klevra_paivitys (EI custom_componentsissa: HA lataisi sen). LISAOSA_VERSIO julkaisussa.
-HALLINTA_VERSIO = 66
-LISAOSA_VERSIO = "1.87.0"
+HALLINTA_VERSIO = 67
+LISAOSA_VERSIO = "1.88.0"
 HALLINTA_TOIMINNOT = (
     "tila",            # HA-versio, integraatiot, Zigbee/Matter valmiina?
     "loydetyt",        # HA:n itse löytämät laitteet (zeroconf, dhcp, ssdp…)
@@ -253,7 +253,9 @@ HALLINTA_TOIMINNOT = (
     "kiukaat",         # 🧖 saunan kiukaat (lämpöanturin mukaan arvioitu kulutus): asetukset, tila, tänään kWh
     "kiuas_aseta",     # {anturi, nimi, teho_w, asetukset}; teho 0 poistaa
     "kiuas_laske_takautuvasti",  # {anturi, alkaen?} → kulutus lämpöhistoriasta energia-anturin tilastoihin (HALLINTA 47)
-    # ── 1.87.0 (HALLINTA_VERSIO 66): omistaja_salasana_aseta – haltuunotossa merkityn omistajan uusi salasana; merkintä POST /api/klevra/haltuunotto HA-tunnistautuneena (haltuunotto.py) [Niko 17.12.2026] ──
+    # ── 1.88.0 (HALLINTA_VERSIO 66→67): omistaja_salasana_aseta – haltuunotossa merkityn omistajan uusi salasana; merkintä POST /api/klevra/haltuunotto HA-tunnistautuneena (haltuunotto.py) [Niko 17.12.2026] ──
+    # ── 1.87.0 (HALLINTA_VERSIO 67): ei uusia toimintoja; tila → integraatiot-listaan syy (ConfigEntry.reason), kun integraatio ei ole käynnissä [Niko 17.12.2026, Vallox] ──
+    # ── 1.86.1 (HALLINTA_VERSIO 65): ei uusia toimintoja; itsepäivityksen vaihto atomisesti renameat2 RENAME_EXCHANGE [Home 1 17.12.2026] ──
     # ── 1.86.0 (HALLINTA_VERSIO 65): itsepaivita ja itsepaivita_palauta – oma itsepäivitys GitHub-julkaisun liitteestä SHA256-tarkistuksella, ei HACSia [Niko 17.12.2026] ──
     # ── 1.85.1 (HALLINTA_VERSIO 64): ei uusia toimintoja; ZHA-asennus: HA:n oma porttilista, USB-löydön jatko, zha_tuntematon_vaihe palauttaa vaiheen tiedot [Niko 17.12.2026, SLZB-07Mg24 Pi 4] ──
     # ── 1.85.0 (HALLINTA_VERSIO 64): marketplace_hyvaksy (Marketplacen varoitus omistajalle sovelluksen hyväksynnästä); hacs_lataa ja hacs_tila HA:n sisäänrakennetulla Marketplacella (HA 2026.11+, config_entry.runtime_data), vanha HACS-polku säilyy; syyt marketplace_varoitus ja marketplace_pois_kaytosta [Home 1 17.12.2026] ──
