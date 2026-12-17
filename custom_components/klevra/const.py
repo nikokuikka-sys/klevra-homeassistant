@@ -242,6 +242,7 @@ HALLINTA_TOIMINNOT = (
     "kiukaat",         # 🧖 saunan kiukaat (lämpöanturin mukaan arvioitu kulutus): asetukset, tila, tänään kWh
     "kiuas_aseta",     # {anturi, nimi, teho_w, asetukset}; teho 0 poistaa
     "kiuas_laske_takautuvasti",  # {anturi, alkaen?} → kulutus lämpöhistoriasta energia-anturin tilastoihin (HALLINTA 47)
+    # ── 1.80.0 (HALLINTA_VERSIO 59): ei uusia toimintoja; lämmityksen käsin-ohitus 2 h (lammitys_aikataulu_tila → tauko_asti, tauko_syy) ja aikaleima-attribuutit ISO-tekstinä (#104) [Niko 17.12.2026] ──
     # ── 1.79.0 (HALLINTA_VERSIO 58): vuokralaitteen HA-käyttäjät (kayttajat, kayttaja_luo/_salasana/_esta) ja laite_kunto [Niko 17.12.2026] ──
     # ── 1.78.0 (HALLINTA_VERSIO 57): Music Assistant -liitos taustalla (musiikki_liita, musiikki_tila; varasto 300 s, integraatio automaattisesti) [Niko 17.12.2026] ──
     # ── 1.77.0 (HALLINTA_VERSIO 56): pilvivarmuuskopio «Klevra-pilvi» (HA:n varmuuskopioagentti, yöajo, säilytys 7+4, palautus ja siirto) [Niko 17.12.2026] ──
