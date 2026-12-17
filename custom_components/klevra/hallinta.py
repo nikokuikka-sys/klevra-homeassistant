@@ -3713,12 +3713,12 @@ class Hallinta:
 
     def _varmuus_salasana(self, m):
         """HA:n varmuuskopioavain. Puuttuessa luodaan HA:n omaan muotoon (7 × 4 merkkiä); olemassa olevaa ei koskaan vaihdeta."""
+        from . import pilvivarmuus as P
+
         nykyinen = m.config.data.create_backup.password
         if nykyinen:
             return nykyinen
-        import secrets
-        aakkoset = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
-        uusi = "-".join("".join(secrets.choice(aakkoset) for _ in range(4)) for _ in range(7))
+        uusi = P.uusi_salasana()
         m.config.update(create_backup={"password": uusi})
         return uusi
 
@@ -3904,6 +3904,22 @@ class Hallinta:
             return {"avain": P.salaa(str((tiedot or {}).get("julkinen") or ""), self._varmuus_salasana(m))}
         except P.EiKelpaa as e:
             raise Hylatty(str(e)) from None
+
+    async def _pilvivarmuus_avain_vaihda(self, tiedot):
+        """🔑 Avaimen vaihto (HALLINTA 61; kodin luovutus, Home 1 17.12.2026): uusi HA:n varmuuskopioavain, jotta edellinen
+        omistaja ei voi avata uusia kopioita. Vanhat kopiot jäävät vanhalle avaimelle. Uusi avain palaa vain puhelimen
+        kertakäyttöisellä X25519-avaimella salattuna, eikä sitä tai vanhaa koskaan lokiin.
+        🔴 Julkinen avain tarkistetaan ja salaus tehdään ENNEN vaihtoa: muuten huono pyyntö vaihtaisi avaimen, jota kukaan ei saa."""
+        from . import pilvivarmuus as P
+
+        m = self._varmuus_manageri()
+        uusi = P.uusi_salasana()
+        try:
+            salattu = P.salaa(str((tiedot or {}).get("julkinen") or ""), uusi)
+        except P.EiKelpaa as e:
+            raise Hylatty(str(e)) from None
+        m.config.update(create_backup={"password": uusi})
+        return {"avain": salattu, "vaihdettu": True}
 
     async def _pilvivarmuus_siirtoavain(self, _tiedot):
         """Siirto uudelle laitteelle: tämän HA:n kertakäyttöinen julkinen avain (yksityinen vain muistissa, 15 min)."""

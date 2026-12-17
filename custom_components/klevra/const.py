@@ -188,7 +188,10 @@ RYHMA_MAX = 10
 # ── 🔁 1.81.0 (HALLINTA 60, Home 3:n kodin luovutus erä 3 A, Home 1 17.12.2026 klo 11.38): sillan tunnuksen kierto.
 #    Synkronointivastauksen `uusi_tunnus` → varmuustallenne + config entry → käyttöön (tunnuskierto.py). Ei uutta
 #    hallintatoimintoa: palvelin tunnistaa tuen `lisaosa.hallinta >= 60` -kentästä. Tunnus ei koskaan lokiin.
-HALLINTA_VERSIO = 60
+# ── 🔑 HALLINTA 61 (Home 1 17.12.2026 klo 11.55, kodin luovutuksen turvahuomio; Home 1 varasi 61 / 1.82.0): pilvivarmuus_avain_vaihda
+#    {julkinen} → uusi HA:n varmuuskopioavain, palautuu puhelimen X25519-avaimella salattuna. Vanhat kopiot vanhalle avaimelle.
+#    LISAOSA_VERSIO annetaan julkaisussa. Avain ei koskaan lokiin.
+HALLINTA_VERSIO = 61
 LISAOSA_VERSIO = "1.81.0"
 HALLINTA_TOIMINNOT = (
     "tila",            # HA-versio, integraatiot, Zigbee/Matter valmiina?
@@ -285,6 +288,8 @@ HALLINTA_TOIMINNOT = (
     "pilvivarmuus_avain",       # {julkinen} → HA:n avain puhelimen X25519-avaimella salattuna
     "pilvivarmuus_siirtoavain", # tämän HA:n kertakäyttöinen julkinen avain siirtoa varten (15 min)
     "pilvivarmuus_palauta",     # {backup_id, avain?} → HA:n palautus Klevra-pilvestä
+    # ── HALLINTA 61: avaimen vaihto (kodin luovutus) ──
+    "pilvivarmuus_avain_vaihda",  # {julkinen} → UUSI HA:n avain puhelimen X25519-avaimella salattuna
     # ── 👤 Vuokralaite: HA:n käyttäjät ja laitteen kunto (HALLINTA 58; Niko 17.12.2026 ~8.15) ──
     #    kayttajat.py. Luotava käyttäjä on AINA system-users; vaihto ja esto vain Klevran luomille; ei salasanoja tulokseen.
     "kayttajat",               # HA:n käyttäjät (ei järjestelmäkäyttäjiä), klevra_luoma-merkintä; ei tokeneita
