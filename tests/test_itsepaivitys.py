@@ -198,8 +198,8 @@ class _Virta:
 
 
 class _Vastaus:
-    def __init__(self, status, data):
-        self.status = status
+    def __init__(self, status, data, content_length=None):
+        self.status, self.content_length = status, content_length
         self.content = _Virta(data)
 
     async def __aenter__(self):
@@ -209,13 +209,13 @@ class _Vastaus:
         return False
 
 
-def _h(tmp_path, monkeypatch, data, status=200):
+def _h(tmp_path, monkeypatch, data, status=200, content_length=None):
     haetut = []
 
     class _Istunto:
         def get(self, url, timeout=None):
             haetut.append(url)
-            return _Vastaus(status, data)
+            return _Vastaus(status, data, content_length)
     ha = types.ModuleType("homeassistant.helpers.aiohttp_client")
     ha.async_get_clientsession = lambda hass: _Istunto()
     monkeypatch.setitem(sys.modules, "homeassistant.helpers.aiohttp_client", ha)
@@ -254,6 +254,15 @@ def test_itsepaivita_lukee_paloina_tulevan_paketin_loppuun(tmp_path, monkeypatch
     h, _, k = _h(tmp_path, monkeypatch, d)
     r = asyncio.run(h._itsepaivita({"versio": "9.0.0", "sha256": sha(d)}))
     assert r["paivitetty"] == "9.0.0" and k == [1]
+
+
+def test_itsepaivita_ilmoitettu_liian_suuri_koko_hylataan_ennen_lukua(tmp_path, monkeypatch):
+    asennettu(tmp_path / "custom_components", "1.85.1")
+    d = paketti("9.0.0")
+    h, _, k = _h(tmp_path, monkeypatch, d, content_length=I.MAX_TAVUA + 1)
+    with pytest.raises(hallinta.Hylatty, match="paketti_liian_suuri"):
+        asyncio.run(h._itsepaivita({"versio": "9.0.0", "sha256": sha(d)}))
+    assert k == []
 
 
 def test_lue_kokonaan_kokoraja():

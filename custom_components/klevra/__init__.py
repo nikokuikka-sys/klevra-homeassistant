@@ -53,7 +53,7 @@ from .const import (
 )
 from .hallinta import Hallinta, puhdista_tiedot, tarkista_palvelu
 from .liitos import vahdi
-from .laitetunnus import laitetunnus
+from .laitetunnus import laitetunnus, nimi_oma
 from .tunnuskierto import kierra as kierra_tunnus
 from . import attribuutit
 
@@ -526,20 +526,22 @@ class Klevrasilta:
         """🔍 Laitteen yksilöivä tunnus ja integraatio laitehakua varten (Niko 16.12.2026: Shelly BLU H&T näkyi nimellä
         «BTHome sensor ADFC» eikä löytynyt MAC-osoitteella). Tunnus: MAC tai Bluetooth-osoite laitteen yhteyksistä, muuten
         Zigbee-IEEE tai muu laitteen tunniste. Integraatio: entiteetin alusta (bthome, zha, zwave_js, shelly…).
-        Palauttaa (tunnus, integraatio); puuttuvat None. Ei kaada havaintoja."""
+        Palauttaa (tunnus, integraatio, nimi_oma); puuttuvat None. Ei kaada havaintoja.
+        🏷️ 1.88.2: nimi_oma = laitteelle on annettu oma nimi HA:ssa (name_by_user), Shelly Cloudin nimiä varten."""
         try:
             from homeassistant.helpers import device_registry, entity_registry
 
             merkinta = entity_registry.async_get(self.hass).async_get(eid)
             if merkinta is None:
-                return None, None
+                return None, None, None
             integraatio = str(merkinta.platform)[:40] if getattr(merkinta, "platform", None) else None
             laite = device_registry.async_get(self.hass).async_get(merkinta.device_id) if merkinta.device_id else None
             if laite is None:
-                return None, integraatio
-            return laitetunnus(getattr(laite, "connections", None), getattr(laite, "identifiers", None)), integraatio
+                return None, integraatio, None
+            return (laitetunnus(getattr(laite, "connections", None), getattr(laite, "identifiers", None)), integraatio,
+                    nimi_oma(laite))
         except Exception:  # noqa: BLE001  rekisterin rakenne vaihtelee versioittain; tunnus on lisätieto
-            return None, None
+            return None, None, None
 
     def _kerros_ja_tunnisteet(self, alue, merkinta, laite):
         """(kerroksen nimi | None, [tunnisteiden nimet]). Ei koskaan heitä: rekisterit puuttuvat vanhasta HA:sta."""
@@ -593,7 +595,7 @@ class Klevrasilta:
             elif not eid.startswith(KIINNOSTAVAT):
                 continue
             huone, luokka, laite_id, laite_nimi, valmistaja, malli, kerros, tunnisteet = self._rekisteri(eid)
-            laite_tunnus, integraatio = self._laitetunnus(eid)
+            laite_tunnus, integraatio, laite_nimi_oma = self._laitetunnus(eid)
             ulos.append(
                 {
                     "entiteetti": eid,
@@ -615,6 +617,8 @@ class Klevrasilta:
                     # 🔍 1.65.0 (versio Home 1:ltä): MAC/IEEE ja integraatio laitehakuun (palvelin ohittaa vanhana).
                     "laite_tunnus": laite_tunnus,
                     "integraatio": integraatio,
+                    # 🏷️ 1.88.2: laitteella on HA:ssa käyttäjän antama nimi (name_by_user); Shelly Cloudin nimi ei yliaja sitä.
+                    "laite_nimi_oma": laite_nimi_oma,
                     # 🔴 `laji` ON device_class, EI entity_category.
                     # Palvelin kirjoittaa `laji`:n suoraan `device_class`-
                     # attribuuttiin (kotiSilta.js), ja device_class ratkaisee
