@@ -185,8 +185,11 @@ RYHMA_MAX = 10
 # ── 🔥 HALLINTA 59 (Niko 17.12.2026: «käsin tehty muutos keskeyttää pörssiohjauksen 2 tunniksi, minkä jälkeen ohjaus jatkuu»): lammitys_aikataulu tunnistaa käsin-muutoksen
 #    (laite noudatti komentoa ja poikkeaa siitä myöhemmin) → tauko 2 h, käsin asetettua tilaa ei palauteta; `lammitys_aikataulu_tila` kertoo `tauko_asti` ja `tauko_syy`.
 #    Ei uusia toimintoja. Numero Home 1:ltä (58 = vuokralaite); LISAOSA_VERSIO 1.80.0.
-HALLINTA_VERSIO = 59
-LISAOSA_VERSIO = "1.80.2"
+# ── 🔁 1.81.0 (HALLINTA 60, Home 3:n kodin luovutus erä 3 A, Home 1 17.12.2026 klo 11.38): sillan tunnuksen kierto.
+#    Synkronointivastauksen `uusi_tunnus` → varmuustallenne + config entry → käyttöön (tunnuskierto.py). Ei uutta
+#    hallintatoimintoa: palvelin tunnistaa tuen `lisaosa.hallinta >= 60` -kentästä. Tunnus ei koskaan lokiin.
+HALLINTA_VERSIO = 60
+LISAOSA_VERSIO = "1.81.0"
 HALLINTA_TOIMINNOT = (
     "tila",            # HA-versio, integraatiot, Zigbee/Matter valmiina?
     "loydetyt",        # HA:n itse löytämät laitteet (zeroconf, dhcp, ssdp…)
@@ -242,6 +245,7 @@ HALLINTA_TOIMINNOT = (
     "kiukaat",         # 🧖 saunan kiukaat (lämpöanturin mukaan arvioitu kulutus): asetukset, tila, tänään kWh
     "kiuas_aseta",     # {anturi, nimi, teho_w, asetukset}; teho 0 poistaa
     "kiuas_laske_takautuvasti",  # {anturi, alkaen?} → kulutus lämpöhistoriasta energia-anturin tilastoihin (HALLINTA 47)
+    # ── 1.81.0 (HALLINTA_VERSIO 60): ei uusia toimintoja; sillan tunnuksen kierto (uusi_tunnus synkronointivastauksessa, kodin luovutus) [Niko 17.12.2026] ──
     # ── 1.80.2 (HALLINTA_VERSIO 59): ei uusia toimintoja; lukutoiminnot rinnakkain (enintään 3) ja tulos heti omalla kutsullaan (historiat nopeammin, #569) ──
     # ── 1.80.1 (HALLINTA_VERSIO 59): ei uusia toimintoja; lammitys_aikataulu_tila → laite_c ja laite_tavoite_c (tarkastus), pilvivarmuuden oletussäilytys 3 yötä + 2 viikkoa (#107) ──
     # ── 1.80.0 (HALLINTA_VERSIO 59): ei uusia toimintoja; lämmityksen käsin-ohitus 2 h (lammitys_aikataulu_tila → tauko_asti, tauko_syy) ja aikaleima-attribuutit ISO-tekstinä (#104) [Niko 17.12.2026] ──
