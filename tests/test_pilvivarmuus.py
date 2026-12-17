@@ -230,6 +230,31 @@ def test_avain_vain_salattuna(ha):
         asyncio.run(h._pilvivarmuus_avain({}))
 
 
+def test_avaimen_vaihto_uusi_avain_vain_salattuna(ha):
+    """🔑 HALLINTA 61: uusi avain HA:lle ja puhelimelle salattuna; vanha ei palaa eikä uusi näy selväkielisenä."""
+    h, m, _ = ha(salasana="VANHA-AVAIN")
+    puhelin = X25519PrivateKey.generate()
+    v = asyncio.run(h._pilvivarmuus_avain_vaihda({"julkinen": base64.b64encode(_raaka(puhelin.public_key())).decode()}))
+    uusi = m.config.data.create_backup.password
+    assert v["vaihdettu"] is True and uusi != "VANHA-AVAIN" and len(uusi) == 34
+    assert puhelin_avaa(puhelin, v["avain"]) == uusi and uusi not in str(v) and "VANHA" not in str(v)
+    asyncio.run(h._pilvivarmuus_nyt({}))
+    assert m.luodut[-1]["password"] == uusi                      # uudet kopiot uudella avaimella
+
+
+def test_avaimen_vaihto_huono_julkinen_ei_vaihda(ha):
+    """🔴 Huono pyyntö ei saa vaihtaa avainta, jota kukaan ei saisi."""
+    h, m, _ = ha(salasana="VANHA-AVAIN")
+    with pytest.raises(hallinta.Hylatty, match="avain_ei_kelpaa"):
+        asyncio.run(h._pilvivarmuus_avain_vaihda({"julkinen": "lyhyt"}))
+    assert m.config.data.create_backup.password == "VANHA-AVAIN"
+
+
+def test_avaimen_vaihto_luettelossa_ja_versio():
+    assert const.HALLINTA_VERSIO >= 61 and "pilvivarmuus_avain_vaihda" in const.HALLINTA_TOIMINNOT
+    assert hasattr(hallinta.Hallinta, "_pilvivarmuus_avain_vaihda")
+
+
 def test_palautus_samalle_ja_uudelle_laitteelle(ha):
     h, m, _ = ha(salasana="VANHA")
 

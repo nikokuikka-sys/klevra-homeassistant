@@ -187,6 +187,14 @@ def avaa(oma_yksityinen, lahettajan_julkinen_b64: str, sinetti_b64: str) -> str:
     return selko.decode("utf-8")
 
 
+def uusi_salasana() -> str:
+    """HA:n varmuuskopioavain HA:n omaan muotoon: 7 × 4 merkkiä väliviivoin (ei sekoittuvia 0/O, 1/I)."""
+    import secrets
+
+    aakkoset = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
+    return "-".join("".join(secrets.choice(aakkoset) for _ in range(4)) for _ in range(7))
+
+
 def uusi_avainpari():
     """Kertakäyttöinen X25519-pari siirtoa varten: (yksityinen, julkinen_b64)."""
     from cryptography.hazmat.primitives.asymmetric.x25519 import X25519PrivateKey
