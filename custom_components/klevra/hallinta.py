@@ -3475,6 +3475,24 @@ class Hallinta:
         return {"ladattu": nimi, "domain": HACS_OMA[1] if oma else HACS_KATALOGI[nimi], "vaatii_uudelleenkaynnistyksen": True,
                 "versio": getattr(d, "installed_version", None), "uusin": getattr(d, "last_version", None)}
 
+    async def _marketplace_hyvaksy(self, tiedot):
+        """🛒 Marketplacen varoituksen hyväksyntä (Home 1 17.12.2026): omistaja on lukenut varoituksen kokonaan suomeksi
+        sovelluksessa ja painanut erillistä «Hyväksyn»-nappia. Palvelin sallii toiminnon vain omistajalle ja Hallinnoijalle ja
+        kirjaa muutoslokiin. Täällä vain kirjataan hyväksyntä HA:n omistajakäyttäjälle (sama kuin `marketplace/warning/accept`)."""
+        if tiedot.get("hyvaksyn") is not True:
+            raise Hylatty("hyvaksynta_puuttuu")
+        laji, mp = self._hacs_lahde()
+        if laji != "marketplace":
+            raise Hylatty("marketplace_puuttuu")
+        omistaja = await self.hass.auth.async_get_owner()
+        if omistaja is None:
+            raise Hylatty("omistaja_puuttuu")
+        hyvaksy = getattr(mp, "async_accept_warning", None)
+        if hyvaksy is None:
+            raise Hylatty("hacs_versio_ei_tuettu")
+        hyvaksy(omistaja.id)
+        return {"hyvaksytty": self._marketplace_hyvaksytty(mp), "kayttaja": getattr(omistaja, "name", None)}
+
     async def _marketplace_asenna(self, r):
         """Sama kuin Marketplacen paneelin «Lataa»: `async_install_repository` (tallentaa tilan itse) ja ensimmäisen latauksen
         signaali, jolla Marketplace lisää repon päivitysentiteetin."""

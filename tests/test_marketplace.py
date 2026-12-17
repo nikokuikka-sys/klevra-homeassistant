@@ -111,3 +111,37 @@ def test_tila_kertoo_lahteen_ja_hyvaksynnan():
 def test_marketplacen_paivitys_vaatii_uudelleenkaynnistyksen():
     assert 'alusta in ("hacs", "marketplace")' in (POLKU / "hallinta.py").read_text()
     assert 'if a in ("hacs", "marketplace"):' in PV
+
+
+def _hyv_hallinta(mp, omistaja=True):
+    h = hallinta(mp)
+
+    async def owner():
+        return types.SimpleNamespace(id="u-omistaja", name="Niko") if omistaja else None
+    h.hass.auth = types.SimpleNamespace(async_get_owner=owner)
+    return h
+
+
+def test_varoituksen_hyvaksynta_omistajalle():
+    mp = marketplace(MpRepo(), hyvaksytty=False)
+    mp.warning_acceptances = {}
+    mp.async_accept_warning = lambda uid: mp.warning_acceptances.__setitem__(uid, "nyt")
+    ok, tulos = asyncio.run(_hyv_hallinta(mp).suorita("marketplace_hyvaksy", {"hyvaksyn": True}))
+    assert ok, tulos
+    assert mp.warning_acceptances == {"u-omistaja": "nyt"} and tulos["hyvaksytty"] is True and tulos["kayttaja"] == "Niko"
+    ok, tulos = asyncio.run(hallinta(mp).suorita("hacs_lataa", {"repo": REPO}))     # nyt lataus sallittu
+    assert ok, tulos
+
+
+def test_hyvaksynta_vaatii_napin_ja_marketplacen_ja_omistajan():
+    mp = marketplace(MpRepo(), hyvaksytty=False); mp.async_accept_warning = lambda uid: None
+    ok, t = asyncio.run(_hyv_hallinta(mp).suorita("marketplace_hyvaksy", {}))
+    assert not ok and t["syy"] == "hyvaksynta_puuttuu"
+    ok, t = asyncio.run(_hyv_hallinta(mp).suorita("marketplace_hyvaksy", {"hyvaksyn": "true"}))   # vain True kelpaa
+    assert not ok and t["syy"] == "hyvaksynta_puuttuu"
+    h = hallinta(); h.hass.auth = None
+    ok, t = asyncio.run(h.suorita("marketplace_hyvaksy", {"hyvaksyn": True}))
+    assert not ok and t["syy"] == "marketplace_puuttuu"
+    ok, t = asyncio.run(_hyv_hallinta(mp, omistaja=False).suorita("marketplace_hyvaksy", {"hyvaksyn": True}))
+    assert not ok and t["syy"] == "omistaja_puuttuu"
+    assert '"marketplace_hyvaksy",' in (POLKU / "const.py").read_text()
