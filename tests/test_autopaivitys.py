@@ -291,3 +291,16 @@ def test_yo_itsepaivitys_ei_palannut_uudella_versiolla_on_virhe_45_min_jalkeen(m
     assert len(kutsut) == 1 and auto.tila["kesken"] is not None
     aja_yo(auto, koti, "03:45", "04:00", paiva=7)                         # palautus tai ei uutta versiota 45 min jälkeen
     assert auto.tila["kesken"] is None and auto.tila["epaonnistuneet"] == {A.ITSE_ENTITEETTI: "9.0.0"} and len(kutsut) == 1
+
+
+def test_yo_itsepaivitys_noudattaa_kayttajan_asetusta(monkeypatch):
+    """🔴 Pääkoodari 17.12.: palvelimen tieto ei saa käynnistää asennusta, jos käyttäjä on kytkenyt Klevran autopäivityksen pois."""
+    koti = Koti([])
+    _kytke(monkeypatch, koti)
+    auto, kutsut = _itse(monkeypatch, koti)
+    auto.asetukset = A.asetukset({"ryhmat": {"klevra": False}})
+    aja_yo(auto, koti, "03:00", "05:00", paiva=8)
+    assert kutsut == [] and auto.tila["kesken"] is None
+    auto.asetukset = A.asetukset({"ryhmat": {"klevra": True}})
+    aja_yo(auto, koti, "03:00", "03:05", paiva=9)
+    assert len(kutsut) == 1                                                # sama koti asetus päällä: ajetaan
