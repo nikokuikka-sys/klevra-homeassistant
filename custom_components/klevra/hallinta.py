@@ -3569,6 +3569,63 @@ class Hallinta:
                 except Exception:  # noqa: BLE001  signaali on lisä: lataus on jo levyllä
                     pass
 
+    # ═══ 🔄 ITSEPÄIVITYS ILMAN HACSIA (HALLINTA 65, 1.86.0; Home 1 17.12.2026). Ks. itsepaivitys.py. ═══
+
+    def _itse_polut(self):
+        from pathlib import Path
+
+        return Path(self.hass.config.path("custom_components")), Path(self.hass.config.path(".klevra_paivitys"))
+
+    async def _itsepaivita(self, tiedot):
+        """{versio, sha256} → lataa Klevran julkaisun liitteen, tarkistaa, vaihtaa ja käynnistää HA:n uudelleen (5 s)."""
+        from . import itsepaivitys as I
+        from .const import LISAOSA_VERSIO
+
+        try:
+            versio, sha = I.tarkista_pyynto(tiedot.get("versio"), tiedot.get("sha256"), LISAOSA_VERSIO)
+        except I.EiKelpaa as e:
+            raise Hylatty(str(e)) from None
+        from homeassistant.helpers.aiohttp_client import async_get_clientsession
+
+        try:
+            async with async_get_clientsession(self.hass).get(I.url(versio), timeout=120) as r:
+                if r.status != 200:
+                    raise Hylatty("paketti_ei_saatavilla", {"status": r.status})
+                data = await r.content.read(I.MAX_TAVUA + 1)
+        except Hylatty:
+            raise
+        except Exception:  # noqa: BLE001 – verkko
+            raise Hylatty("paketti_ei_saatavilla") from None
+        cc, tyo = self._itse_polut()
+
+        def tee():
+            I.tarkista_tiiviste(data, sha)
+            uusi = I.pura(data, tyo / "uusi")
+            I.tarkista_paketti(uusi, versio)
+            I.tuontitesti(uusi.parent)
+            I.kirjoita_merkki(tyo, versio, LISAOSA_VERSIO)
+            I.vaihda(cc, uusi, tyo)
+
+        try:
+            await self.hass.async_add_executor_job(tee)
+        except I.EiKelpaa as e:
+            raise Hylatty(str(e)) from None
+        await self._kaynnista_uudelleen({})
+        return {"paivitetty": versio, "edellinen": LISAOSA_VERSIO, "kaynnistyy_s": 5}
+
+    async def _itsepaivita_palauta(self, _tiedot):
+        """Edellinen versio takaisin varakopiosta ja HA:n uudelleenkäynnistys (5 s)."""
+        from . import itsepaivitys as I
+
+        cc, tyo = self._itse_polut()
+        try:
+            versio = await self.hass.async_add_executor_job(I.palauta, cc, tyo)
+        except I.EiKelpaa as e:
+            raise Hylatty(str(e)) from None
+        await self.hass.async_add_executor_job(I.vahvista, tyo)
+        await self._kaynnista_uudelleen({})
+        return {"palautettu": versio, "kaynnistyy_s": 5}
+
     async def _kaynnista_uudelleen(self, _tiedot):
         """🔴 VIIVEELLÄ. Tulos lähtee Klevraan ennen kuin Home Assistant sammuu;
         muuten sovellus odottaisi vastausta, jota ei koskaan tule."""

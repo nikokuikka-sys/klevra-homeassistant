@@ -86,6 +86,39 @@ CONFIG_SCHEMA = vol.Schema(
 
 
 async def async_setup_entry(hass, entry):
+    """🔄 1.86.0 (HALLINTA 65, itsepaivitys.py): onnistunut käynnistys vahvistaa itsepäivityksen. Jos käynnistys kaatuu
+    tuoreen itsepäivityksen jälkeen (≤ 30 min, sama versio), edellinen versio palautetaan ja HA käynnistyy uudelleen,
+    jottei laite jää ilman toimivaa Klevraa. Hetkellinen «ei vielä valmis» (verkko) ei palauta mitään."""
+    from pathlib import Path
+
+    from homeassistant.exceptions import ConfigEntryAuthFailed, ConfigEntryNotReady
+
+    from . import itsepaivitys as I
+    from .const import LISAOSA_VERSIO as _VERSIO
+
+    tyo = Path(hass.config.path(".klevra_paivitys"))
+    try:
+        tulos = await _async_setup_entry_sisus(hass, entry)
+    except (ConfigEntryNotReady, ConfigEntryAuthFailed):
+        raise
+    except Exception:
+        if await hass.async_add_executor_job(I.tuore_paivitys, tyo, _VERSIO):
+            try:
+                await hass.async_add_executor_job(I.palauta, Path(hass.config.path("custom_components")), tyo)
+                await hass.async_add_executor_job(I.vahvista, tyo)
+
+                async def kaynnista():
+                    await hass.services.async_call("homeassistant", "restart", {}, blocking=False)
+
+                hass.loop.call_later(5, lambda: hass.async_create_task(kaynnista()))
+            except Exception:  # noqa: BLE001 – alkuperäinen virhe on tärkeämpi
+                pass
+        raise
+    await hass.async_add_executor_job(I.vahvista, tyo)
+    return tulos
+
+
+async def _async_setup_entry_sisus(hass, entry):
     """Käynnistä silta käyttöliittymästä tehdystä asennuksesta."""
     # 🔁 1.81.0 (HALLINTA 60): kesken jäänyt tunnuksen kierto palautetaan varmuustallenteesta (tunnuskierto.py).
     from .tunnuskierto import palauta as _palauta_tunnus
