@@ -143,3 +143,22 @@ def test_poisto_kesken_tauon_ei_palauta_kasinasetettua():
     d.l["temperature"] = 25.0
     kierros(a, d, T + 200)
     assert a.poista(EID) == []                    # ei talteen otettua tilaa → ei palautusta
+
+
+def test_kuvaus_kertoo_mitatun_lammon_ja_laitteen_tavoitteen():
+    a, d = alku(), Tila()
+    kierros(a, d, T + 1)
+    d.l["current_temperature"] = 20.46
+    k = a.kuvaus(T + 40, d)["aikataulut"][0]
+    assert k["laite_c"] == 20.5 and k["laite_tavoite_c"] == 22.0
+
+
+def test_kuvaus_ilman_laitefunktiota_ei_mitattuja_kenttia_eika_nollaa():
+    a, d = alku(), Tila()
+    kierros(a, d, T + 1)
+    assert "laite_c" not in a.kuvaus(T + 40)["aikataulut"][0]
+    d.l["current_temperature"] = None            # puuttuva ei ole nolla
+    k = a.kuvaus(T + 40, d)["aikataulut"][0]
+    assert "laite_c" not in k and k["laite_tavoite_c"] == 22.0
+    d.l["current_temperature"] = "unknown"       # ei-numero ei kelpaa
+    assert "laite_c" not in a.kuvaus(T + 40, d)["aikataulut"][0]
