@@ -337,6 +337,13 @@ async def async_setup(hass, config):
          (`liitos.vahdi`) ja asennus syntyy itsestään kun QR skannataan.
       3. `klevra:` ja tunnus → vanha YAML-polku, muuttumattomana.
     """
+    # 🏷️ 1.84.0: vuokralaitteen tunnistus haltuunotolle (vuokralaite.py). Kaikissa poluissa, myös ennen lunastusta.
+    try:
+        from .vuokralaite import rekisteroi as rekisteroi_vuokralaite
+
+        rekisteroi_vuokralaite(hass, DOMAIN)
+    except Exception:  # noqa: BLE001 - tunnistus ei saa estää integraation käynnistystä
+        _LOGGER.debug("Klevra: vuokralaitteen tunnistusta ei rekisteröity", exc_info=True)
     if DOMAIN not in config:
         return True
     asetukset = config[DOMAIN] or {}

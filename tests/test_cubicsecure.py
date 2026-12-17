@@ -1,4 +1,5 @@
 """💧 CubicSecure-sovitin (HALLINTA 62, Niko 17.12.2026): ha-lksystemsin vuototila → Klevran vuotoanturi. Ilman HA:ta."""
+import re
 import importlib.util
 import pathlib
 
@@ -28,7 +29,8 @@ def test_vuoto_tilasta():
 
 def test_katalogi_ja_alusta():
     assert '"angoyd/ha-lksystems": "lksystems"' in KONST and '"lksystems",' in KONST
-    assert "HALLINTA_VERSIO = 62" in KONST
+    # Versio 62 tai uudempi (1.84.0 nosti 63:een); kiinteä numero punastuisi jokaisesta seuraavasta julkaisusta.
+    assert int(re.search(r"HALLINTA_VERSIO = (\d+)", KONST).group(1)) >= 62
     assert '"binary_sensor"]' in INIT
     assert "BinarySensorDeviceClass.MOISTURE" in BS and "EVENT_ENTITY_REGISTRY_UPDATED" in BS
     assert "async_track_state_change_event" in BS and "self._attr_device_info" in BS
