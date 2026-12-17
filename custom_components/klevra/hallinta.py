@@ -3367,8 +3367,32 @@ class Hallinta:
     # `async_register_repository`, `async_download_repository`. Nämä ovat HACSin
     # sisäisiä, joten jokainen kutsu on suojattu ja virhe palautetaan sanoin.
 
-    def _hacs(self):
+    # 🛒 1.85.0 (HALLINTA 64, Home 1 17.12.2026): HA 2026.11:stä HACS on sisäänrakennettu integraatio `marketplace`, eikä
+    # custom-HACSia voi asentaa (BLOCKED_CUSTOM_INTEGRATIONS). Marketplace EI kirjoita `hass.data["hacs"]`:aan: hallinta on
+    # `config_entry.runtime_data` (MarketplaceManager, home-assistant/core components/marketplace/__init__.py). Sen rajapinta
+    # on HACSin kaltainen: `repositories.get_by_full_name`, `async_register_repository`, `update_repository`,
+    # `data.async_write`; lataus on `async_install_repository` (websocket/repository.py `marketplace/repository/install`).
+    # Vanha HACS-polku säilyy: jos `hass.data["hacs"]` on olemassa, käytetään sitä.
+    def _hacs_lahde(self):
+        """(laji, olio): ("hacs", HACS) · ("marketplace", MarketplaceManager) · (None, None)."""
         hacs = (getattr(self.hass, "data", None) or {}).get("hacs")
+        if hacs is not None:
+            return "hacs", hacs
+        try:
+            ce = self.hass.config_entries
+            lataa = getattr(ce, "async_loaded_entries", None)
+            merkinnat = lataa("marketplace") if lataa else [e for e in ce.async_entries("marketplace")
+                                                             if str(getattr(e, "state", "")).endswith("loaded")]
+        except Exception:  # noqa: BLE001  ei Marketplacea (vanha HA) = ei lähdettä
+            merkinnat = []
+        for e in merkinnat or []:
+            mp = getattr(e, "runtime_data", None)
+            if mp is not None and hasattr(mp, "repositories"):
+                return "marketplace", mp
+        return None, None
+
+    def _hacs(self):
+        _laji, hacs = self._hacs_lahde()
         if hacs is None:
             raise Hylatty("hacs_puuttuu")
         return hacs
@@ -3381,7 +3405,7 @@ class Hallinta:
             return None
 
     async def _hacs_tila(self, _tiedot):
-        hacs = (getattr(self.hass, "data", None) or {}).get("hacs")
+        laji, hacs = self._hacs_lahde()
         repot = []
         for nimi, domain in [*HACS_KATALOGI.items(), HACS_OMA]:
             r = self._hacs_repo(hacs, nimi) if hacs is not None else None
@@ -3396,14 +3420,33 @@ class Hallinta:
                 "kaytossa": domain in set(getattr(self.hass.config, "components", set()) or set())
                 or bool(self.hass.config_entries.async_entries(domain)),
             })
-        return {"hacs": hacs is not None, "repot": repot}
+        tulos = {"hacs": hacs is not None, "lahde": laji, "repot": repot}
+        if laji == "marketplace":
+            tulos["marketplace_hyvaksytty"] = self._marketplace_hyvaksytty(hacs)
+        return tulos
+
+    @staticmethod
+    def _marketplace_hyvaksytty(mp):
+        """Onko joku HA:n ylläpitäjä hyväksynyt Marketplacen varoituksen. Marketplacen oma paneeli vaatii sen ennen latausta
+        (`requires_accepted_warning`), joten Klevra ei ohita sitä: varoitus hyväksytään kerran HA:n Marketplace-paneelissa."""
+        try:
+            return bool(mp.warning_acceptances)
+        except Exception:  # noqa: BLE001  ei tiedossa = ei hyväksytty
+            return False
 
     async def _hacs_lataa(self, tiedot):
         nimi = str(tiedot.get("repo") or "")
         oma = nimi == HACS_OMA[0]
         if nimi not in HACS_KATALOGI and not oma:
             raise Hylatty("repo_ei_luettelossa")
-        hacs = self._hacs()
+        laji, hacs = self._hacs_lahde()
+        if hacs is None:
+            raise Hylatty("hacs_puuttuu")
+        if laji == "marketplace":
+            if getattr(getattr(hacs, "system", None), "disabled", False):
+                raise Hylatty("marketplace_pois_kaytosta")
+            if not self._marketplace_hyvaksytty(hacs):
+                raise Hylatty("marketplace_varoitus")
         r = self._hacs_repo(hacs, nimi)
         if r is None:
             await hacs.async_register_repository(repository_full_name=nimi, category="integration")
@@ -3417,17 +3460,58 @@ class Hallinta:
                 await paivita(ignore_issues=True, force=True)
             except Exception:  # noqa: BLE001  lataus yrittää silti; HACS hakee itse tarvittaessa
                 pass
-        lataa = getattr(r, "async_download_repository", None) or getattr(r, "async_install", None)
-        if lataa is None:
-            raise Hylatty("hacs_versio_ei_tuettu")
-        await lataa()
-        try:
-            await hacs.data.async_write()
-        except Exception:  # noqa: BLE001  HACSin oma tallennus; lataus on jo levyllä
-            pass
+        if laji == "marketplace":
+            await self._marketplace_asenna(r)
+        else:
+            lataa = getattr(r, "async_download_repository", None) or getattr(r, "async_install", None)
+            if lataa is None:
+                raise Hylatty("hacs_versio_ei_tuettu")
+            await lataa()
+            try:
+                await hacs.data.async_write()
+            except Exception:  # noqa: BLE001  HACSin oma tallennus; lataus on jo levyllä
+                pass
         d = getattr(r, "data", None)
         return {"ladattu": nimi, "domain": HACS_OMA[1] if oma else HACS_KATALOGI[nimi], "vaatii_uudelleenkaynnistyksen": True,
                 "versio": getattr(d, "installed_version", None), "uusin": getattr(d, "last_version", None)}
+
+    async def _marketplace_hyvaksy(self, tiedot):
+        """🛒 Marketplacen varoituksen hyväksyntä (Home 1 17.12.2026): omistaja on lukenut varoituksen kokonaan suomeksi
+        sovelluksessa ja painanut erillistä «Hyväksyn»-nappia. Palvelin sallii toiminnon vain omistajalle ja Hallinnoijalle ja
+        kirjaa muutoslokiin. Täällä vain kirjataan hyväksyntä HA:n omistajakäyttäjälle (sama kuin `marketplace/warning/accept`)."""
+        if tiedot.get("hyvaksyn") is not True:
+            raise Hylatty("hyvaksynta_puuttuu")
+        laji, mp = self._hacs_lahde()
+        if laji != "marketplace":
+            raise Hylatty("marketplace_puuttuu")
+        omistaja = await self.hass.auth.async_get_owner()
+        if omistaja is None:
+            raise Hylatty("omistaja_puuttuu")
+        hyvaksy = getattr(mp, "async_accept_warning", None)
+        if hyvaksy is None:
+            raise Hylatty("hacs_versio_ei_tuettu")
+        hyvaksy(omistaja.id)
+        return {"hyvaksytty": self._marketplace_hyvaksytty(mp), "kayttaja": getattr(omistaja, "name", None)}
+
+    async def _marketplace_asenna(self, r):
+        """Sama kuin Marketplacen paneelin «Lataa»: `async_install_repository` (tallentaa tilan itse) ja ensimmäisen latauksen
+        signaali, jolla Marketplace lisää repon päivitysentiteetin."""
+        asenna = getattr(r, "async_install_repository", None)
+        if asenna is None:
+            raise Hylatty("hacs_versio_ei_tuettu")
+        d = getattr(r, "data", None)
+        oli = bool(getattr(d, "installed", False))
+        try:
+            await asenna()
+        finally:
+            if not oli and bool(getattr(getattr(r, "data", None), "installed", False)):
+                try:
+                    from homeassistant.components.marketplace.const import SIGNAL_REPOSITORY_INSTALLED
+                    from homeassistant.helpers.dispatcher import async_dispatcher_send
+
+                    async_dispatcher_send(self.hass, SIGNAL_REPOSITORY_INSTALLED, r)
+                except Exception:  # noqa: BLE001  signaali on lisä: lataus on jo levyllä
+                    pass
 
     async def _kaynnista_uudelleen(self, _tiedot):
         """🔴 VIIVEELLÄ. Tulos lähtee Klevraan ennen kuin Home Assistant sammuu;
@@ -3467,7 +3551,8 @@ class Hallinta:
         if ent is None:
             return None
         alusta = str(getattr(ent, "platform", "") or "")
-        return alusta == "hacs" if alusta else None
+        # 🛒 1.85.0: Marketplacen (sisäänrakennettu HACS) päivitysentiteetit vaativat saman uudelleenkäynnistyksen.
+        return alusta in ("hacs", "marketplace") if alusta else None
 
     async def _paivita(self, tiedot):
         eid = str(tiedot.get("entiteetti") or "")

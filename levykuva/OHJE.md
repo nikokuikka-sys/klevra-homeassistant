@@ -92,6 +92,11 @@ ilman sitä. Jos haluat käyttää Marketplacea, valitse Home Assistantissa
 *Asetukset → Laitteet ja palvelut → Lisää integraatio → Marketplace* ja seuraa
 GitHub-kirjautumisen ohjetta.
 
+Klevra-sovelluksen yhteisön integraatioiden «Lataa»-nappi (esimerkiksi LK Systems / myLK,
+ConnectLife) käyttää Marketplacea Klevra-lisäosan versiosta 1.85.0 alkaen. Ota Marketplace
+käyttöön kerran ja hyväksy sen varoitus avaamalla Marketplace-paneeli Home Assistantissa.
+Ilman hyväksyntää Klevra ei lataa mitään, vaan kertoo, mitä puuttuu.
+
 ## Päivitykset
 
 Kuvaa ei tarvitse kirjoittaa uudelleen päivityksiä varten. Home Assistant OS ja
