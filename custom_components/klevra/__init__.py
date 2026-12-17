@@ -377,6 +377,13 @@ async def async_setup(hass, config):
         rekisteroi_vuokralaite(hass, DOMAIN)
     except Exception:  # noqa: BLE001 - tunnistus ei saa estää integraation käynnistystä
         _LOGGER.debug("Klevra: vuokralaitteen tunnistusta ei rekisteröity", exc_info=True)
+    # 🔑 1.87.0: haltuunoton omistajan merkintä (haltuunotto.py). HA:n oma tunnistautuminen, merkitään kutsuja.
+    try:
+        from .haltuunotto import rekisteroi as rekisteroi_haltuunotto
+
+        rekisteroi_haltuunotto(hass)
+    except Exception:  # noqa: BLE001
+        _LOGGER.debug("Klevra: haltuunoton merkintää ei rekisteröity", exc_info=True)
     if DOMAIN not in config:
         return True
     asetukset = config[DOMAIN] or {}
