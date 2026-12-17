@@ -192,7 +192,7 @@ RYHMA_MAX = 10
 #    {julkinen} → uusi HA:n varmuuskopioavain, palautuu puhelimen X25519-avaimella salattuna. Vanhat kopiot vanhalle avaimelle.
 #    LISAOSA_VERSIO annetaan julkaisussa. Avain ei koskaan lokiin.
 HALLINTA_VERSIO = 64
-LISAOSA_VERSIO = "1.85.0"
+LISAOSA_VERSIO = "1.85.1"
 HALLINTA_TOIMINNOT = (
     "tila",            # HA-versio, integraatiot, Zigbee/Matter valmiina?
     "loydetyt",        # HA:n itse löytämät laitteet (zeroconf, dhcp, ssdp…)
@@ -248,6 +248,7 @@ HALLINTA_TOIMINNOT = (
     "kiukaat",         # 🧖 saunan kiukaat (lämpöanturin mukaan arvioitu kulutus): asetukset, tila, tänään kWh
     "kiuas_aseta",     # {anturi, nimi, teho_w, asetukset}; teho 0 poistaa
     "kiuas_laske_takautuvasti",  # {anturi, alkaen?} → kulutus lämpöhistoriasta energia-anturin tilastoihin (HALLINTA 47)
+    # ── 1.85.1 (HALLINTA_VERSIO 64): ei uusia toimintoja; ZHA-asennus: HA:n oma porttilista, USB-löydön jatko, zha_tuntematon_vaihe palauttaa vaiheen tiedot [Niko 17.12.2026, SLZB-07Mg24 Pi 4] ──
     # ── 1.85.0 (HALLINTA_VERSIO 64): marketplace_hyvaksy (Marketplacen varoitus omistajalle sovelluksen hyväksynnästä); hacs_lataa ja hacs_tila HA:n sisäänrakennetulla Marketplacella (HA 2026.11+, config_entry.runtime_data), vanha HACS-polku säilyy; syyt marketplace_varoitus ja marketplace_pois_kaytosta [Home 1 17.12.2026] ──
     # ── 1.84.0 (HALLINTA_VERSIO 63): ei uusia toimintoja; kirjautumaton GET /api/klevra/laite (vuokralaite.py): {lunastettava, lunastettu} haltuunotolle, ei tunnistetta eikä salaisuutta [Niko 17.12.2026] ──
     # ── HALLINTA_VERSIO 62 (versio Home 1:ltä): ei uusia toimintoja; HACS_KATALOGI + angoyd/ha-lksystems (lksystems), binary_sensor «CubicSecure vuoto» (cubicsecure.py) [Niko 17.12.2026, CubicSecure suunnitelma b] ──
