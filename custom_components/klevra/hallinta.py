@@ -3695,6 +3695,142 @@ class Hallinta:
             polku = "tcp://%s:%d" % (await self._radioosoite().parempi(o[1]), o[2])
         return await self._zwave("vaihda_radio", polku)
 
+    # ── ☁️ Pilvivarmuuskopio (klevra-home, Niko 17.12.2026 klo 7.35 «Hyväksyn»; pilvivarmuus.py, backup.py) ─────────────
+    # HA tekee, salaa, ajastaa ja palauttaa; agentti «Klevra-pilvi» (klevra.pilvi) siirtää tiedoston R2:een.
+    # 🔴 Salausavain ei lähde selväkielisenä: vain puhelimen X25519-avaimella salattuna (pilvivarmuus.salaa).
+
+    PILVI_AGENTTI = "klevra.pilvi"
+
+    def _varmuus_manageri(self):
+        try:
+            from homeassistant.components.backup.const import DATA_MANAGER
+        except ImportError:
+            raise Hylatty("pilvivarmuus_vaatii_ha") from None
+        m = self.hass.data.get(DATA_MANAGER)
+        if m is None:
+            raise Hylatty("pilvivarmuus_vaatii_ha")
+        return m
+
+    def _varmuus_salasana(self, m):
+        """HA:n varmuuskopioavain. Puuttuessa luodaan HA:n omaan muotoon (7 × 4 merkkiä); olemassa olevaa ei koskaan vaihdeta."""
+        nykyinen = m.config.data.create_backup.password
+        if nykyinen:
+            return nykyinen
+        import secrets
+        aakkoset = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
+        uusi = "-".join("".join(secrets.choice(aakkoset) for _ in range(4)) for _ in range(7))
+        m.config.update(create_backup={"password": uusi})
+        return uusi
+
+    async def _pilvivarmuus(self, _tiedot):
+        m = self._varmuus_manageri()
+        c = m.config.data
+        aika = c.schedule.time
+        return {
+            "tuettu": True,
+            "kaytossa": self.PILVI_AGENTTI in (c.create_backup.agent_ids or []),
+            "kello": aika.strftime("%H:%M") if aika else None,
+            "toistuvuus": str(c.schedule.recurrence),
+            "avain_asetettu": bool(c.create_backup.password),
+            "agentit": list(c.create_backup.agent_ids or []),
+            "agentti_rekisteroity": self.PILVI_AGENTTI in getattr(m, "backup_agents", {}),
+        }
+
+    async def _pilvivarmuus_aseta(self, tiedot):
+        from . import pilvivarmuus as P
+
+        try:
+            a = P.asetukset(tiedot)
+        except P.EiKelpaa as e:
+            raise Hylatty(str(e)) from None
+        m = self._varmuus_manageri()
+        from datetime import time as kellonaika
+
+        from homeassistant.components.backup.config import ScheduleRecurrence
+        c = m.config.data
+        agentit = [x for x in (c.create_backup.agent_ids or []) if x != self.PILVI_AGENTTI]
+        tunnit, minuutit = (int(x) for x in a["kello"].split(":"))
+        if a["kaytossa"]:
+            self._varmuus_salasana(m)
+            m.config.update(
+                agents={self.PILVI_AGENTTI: {"protected": True, "retention": {"copies": None, "days": None}}},
+                create_backup={"agent_ids": agentit + [self.PILVI_AGENTTI], "include_database": True},
+                schedule={"recurrence": ScheduleRecurrence.DAILY, "time": kellonaika(tunnit, minuutit), "days": []},
+                automatic_backups_configured=True,
+            )
+        else:
+            m.config.update(create_backup={"agent_ids": agentit},
+                            **({} if agentit else {"schedule": {"recurrence": ScheduleRecurrence.NEVER, "time": None, "days": []}}))
+        return {**a, **(await self._pilvivarmuus({}))}
+
+    async def _pilvivarmuus_nyt(self, _tiedot):
+        m = self._varmuus_manageri()
+        if self.PILVI_AGENTTI not in getattr(m, "backup_agents", {}):
+            raise Hylatty("pilvivarmuus_ei_liitetty")
+        uusi = await m.async_initiate_backup(
+            agent_ids=[self.PILVI_AGENTTI], include_addons=None, include_all_addons=True, include_database=True,
+            include_folders=None, include_homeassistant=True, name="Klevra", password=self._varmuus_salasana(m))
+        return {"aloitettu": True, "tyo": getattr(uusi, "backup_job_id", None)}
+
+    async def _pilvivarmuus_avain(self, tiedot):
+        """Avain puhelimelle kerran, salattuna puhelimen kertakäyttöisellä julkisella avaimella."""
+        from . import pilvivarmuus as P
+
+        m = self._varmuus_manageri()
+        try:
+            return {"avain": P.salaa(str((tiedot or {}).get("julkinen") or ""), self._varmuus_salasana(m))}
+        except P.EiKelpaa as e:
+            raise Hylatty(str(e)) from None
+
+    async def _pilvivarmuus_siirtoavain(self, _tiedot):
+        """Siirto uudelle laitteelle: tämän HA:n kertakäyttöinen julkinen avain (yksityinen vain muistissa, 15 min)."""
+        import time
+
+        from . import pilvivarmuus as P
+
+        self._varmuus_siirto = (*P.uusi_avainpari(), time.monotonic())
+        return {"julkinen": self._varmuus_siirto[1], "voimassa_s": 900}
+
+    async def _pilvivarmuus_palauta(self, tiedot):
+        """{backup_id, avain?: {julkinen, sinetti}}. Ilman avainta käytetään tämän HA:n omaa avainta (sama laite).
+        HA käynnistyy palautuksen jälkeen uudelleen, joten tehtävä kuittaa aloituksen."""
+        import asyncio
+        import time
+
+        from . import pilvivarmuus as P
+
+        bid = (tiedot or {}).get("backup_id")
+        if not P.tunnus_kelpaa(bid):
+            raise Hylatty("varmuuskopiota_ei_loydy")
+        m = self._varmuus_manageri()
+        avain = (tiedot or {}).get("avain")
+        if isinstance(avain, dict):
+            siirto = getattr(self, "_varmuus_siirto", None)
+            if not siirto or time.monotonic() - siirto[2] > 900:
+                raise Hylatty("siirtoavain_vanhentunut")
+            try:
+                salasana = P.avaa(siirto[0], avain.get("julkinen"), avain.get("sinetti"))
+            except P.EiKelpaa as e:
+                raise Hylatty(str(e)) from None
+            self._varmuus_siirto = None
+        else:
+            salasana = m.config.data.create_backup.password
+            if not salasana:
+                raise Hylatty("avain_puuttuu")
+        if self.PILVI_AGENTTI not in getattr(m, "backup_agents", {}):
+            raise Hylatty("pilvivarmuus_ei_liitetty")
+
+        async def palauta():
+            try:
+                await m.async_restore_backup(bid, agent_id=self.PILVI_AGENTTI, password=salasana, restore_addons=None,
+                                             restore_database=True, restore_folders=None, restore_homeassistant=True)
+            except Exception as e:  # noqa: BLE001
+                _LOGGER.error("Klevra-pilvi: palautus epäonnistui: %s", e)
+
+        self.hass.async_create_task(palauta())
+        await asyncio.sleep(0)
+        return {"aloitettu": True, "backup_id": bid}
+
     async def _varmuuskopio(self, _tiedot):
         if self.hass.services.has_service("backup", "create_automatic"):
             await self.hass.services.async_call("backup", "create_automatic", {}, blocking=False)

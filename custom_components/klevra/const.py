@@ -176,11 +176,14 @@ RYHMA_MAX = 10
 # ── 🗑 HALLINTA 55 (klevra-home #464/#465, Niko 16.12.2026: «Minkä takia kaksi viimeistä ei voi poistaa»): `ha_automaatio_poista`
 #    {automaatio_id} → Home Assistantissa tehty automaatio pois automations.yaml:sta roskakoriin («ha_<id>»); `automaatio_palauta`
 #    palauttaa sen alkuperäisellä id:llä. Numero Home 1:ltä (55, koska 54 julkaistiin ensin versiossa 1.75.0).
+# ── ☁️ HALLINTA 56 (klevra-home, Niko 17.12.2026 klo 7.35 «Hyväksyn»; Home 1 varasi 56 / 1.77.0): pilvivarmuuskopio.
+#    backup.py = HA:n varmuuskopioagentti «Klevra-pilvi» (HA 2025.1+), pilvivarmuus.py = säilytys 7+4, avaimen X25519-salaus.
+#    Toiminnot pilvivarmuus, _aseta, _nyt, _avain, _siirtoavain, _palauta.
 # ── 🎵 HALLINTA 57 (Niko 17.12.2026 klo 7.49, video: «saisiko sen liitoksen toimimaan sovelluksesta käsin»): `musiikki_liita`
 #    (taustatyö: varasto 300 s aikarajalla, asennus, käynnistys, integraation lisäys HA:n omasta löydöstä) ja `musiikki_tila`.
 #    Numero Home 1:ltä (56 = pilvivarmuus); LISAOSA_VERSIO annetaan julkaisussa (1.78.0).
 HALLINTA_VERSIO = 57
-LISAOSA_VERSIO = "1.76.0"
+LISAOSA_VERSIO = "1.78.0"
 HALLINTA_TOIMINNOT = (
     "tila",            # HA-versio, integraatiot, Zigbee/Matter valmiina?
     "loydetyt",        # HA:n itse löytämät laitteet (zeroconf, dhcp, ssdp…)
@@ -236,6 +239,8 @@ HALLINTA_TOIMINNOT = (
     "kiukaat",         # 🧖 saunan kiukaat (lämpöanturin mukaan arvioitu kulutus): asetukset, tila, tänään kWh
     "kiuas_aseta",     # {anturi, nimi, teho_w, asetukset}; teho 0 poistaa
     "kiuas_laske_takautuvasti",  # {anturi, alkaen?} → kulutus lämpöhistoriasta energia-anturin tilastoihin (HALLINTA 47)
+    # ── 1.78.0 (HALLINTA_VERSIO 57): Music Assistant -liitos taustalla (musiikki_liita, musiikki_tila; varasto 300 s, integraatio automaattisesti) [Niko 17.12.2026] ──
+    # ── 1.77.0 (HALLINTA_VERSIO 56): pilvivarmuuskopio «Klevra-pilvi» (HA:n varmuuskopioagentti, yöajo, säilytys 7+4, palautus ja siirto) [Niko 17.12.2026] ──
     # ── 1.73.1 (HALLINTA_VERSIO 51): ei uusia toimintoja; puhaltimen käsin-käynnistyksen lähde (kaynnisti: HA-käyttäjä / automaatio / HA:n ulkopuolelta) ──
     # ── 1.72.4 (HALLINTA_VERSIO 50): ei uusia toimintoja; epäonnistuneen sammutuksen jälkeen ei uutta käsin-hoitoa 60 min, kuvaukseen «sammuu» (miksi ei sammuteta nyt) ──
     # ── 1.72.3 (HALLINTA_VERSIO 50): ei uusia toimintoja; puhaltimen sammutus tarkistetaan 2 min päästä (ei_pysahtynyt, yksi uusintayritys) ──
@@ -262,6 +267,13 @@ HALLINTA_TOIMINNOT = (
     "automaatio_palauta",      # poistettu automaatio takaisin samalla tunnuksella
     "poistettu_poista",        # rivi roskakorista pysyvästi
     "ha_automaatio_poista",    # HALLINTA 55: HA:n oma automaatio (automations.yaml, id) roskakoriin; palautus automaatio_palauta
+    # ── ☁️ Pilvivarmuuskopio (HALLINTA 56; klevra-home, Niko 17.12.2026 klo 7.35) ──
+    "pilvivarmuus",             # tila: käytössä, kellonaika, avain asetettu, agentti rekisteröity
+    "pilvivarmuus_aseta",       # {kaytossa, kello, yot, viikot} → HA:n automaattinen varmuuskopio + agentti klevra.pilvi
+    "pilvivarmuus_nyt",         # varmuuskopio heti Klevra-pilveen
+    "pilvivarmuus_avain",       # {julkinen} → HA:n avain puhelimen X25519-avaimella salattuna
+    "pilvivarmuus_siirtoavain", # tämän HA:n kertakäyttöinen julkinen avain siirtoa varten (15 min)
+    "pilvivarmuus_palauta",     # {backup_id, avain?} → HA:n palautus Klevra-pilvestä
     # ── 1.27.0 (HALLINTA_VERSIO 17): Home Assistantin automaation tiedot luettavina [Niko 15.12.2026] ──
     "automaatio_tiedot",       # laukaisimet, ehdot ja toiminnot suomeksi (automaatioselite.py); vain luku
     # ── 1.28.0 (HALLINTA_VERSIO 18): etäyhteys Cloudflaren tunnelilla [Niko 15.12.2026] ──
