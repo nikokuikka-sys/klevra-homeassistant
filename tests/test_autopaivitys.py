@@ -1,5 +1,6 @@
 """🌙 1.71.0: automaattiset päivitykset (Niko 16.12.2026 klo 22.40). Simulaatio: yö kerrallaan 5 min kierroksin."""
 import asyncio
+import sys
 import time
 import types
 
@@ -201,3 +202,105 @@ def test_hallinta_toiminnot():
     assert not ok and t["syy"] == "odotus_ei_kelpaa"
     ok, t = asyncio.run(hallinta.Hallinta(types.SimpleNamespace(data={})).suorita("autopaivitys", {}))
     assert not ok and t["syy"] == "autopaivitys_ei_kaytossa"
+
+
+# ── 🌙 Oma itsepäivitys ilman update.klevra_home -entiteettiä (levykuvakodit, Home 1 17.12.2026) ─────────────────────
+
+SHA = "ab" * 32
+
+
+def test_itse_tieto_tarkistetaan_ja_rivi_vain_ilman_entiteettia():
+    assert A.itse_tieto({"versio": "9.0.0", "sha256": SHA.upper(), "url": "https://paha.example"}, "1.88.1") == {"versio": "9.0.0", "sha256": SHA}
+    for huono in (None, "x", {"versio": "1.88.1", "sha256": SHA}, {"versio": "1.88.0", "sha256": SHA},       # ei uudempi
+                  {"versio": "9.0", "sha256": SHA}, {"versio": "9.0.0", "sha256": "z" * 64}, {"versio": "9.0.0"}):
+        assert A.itse_tieto(huono, "1.88.1") is None, huono
+    t = A.itse_tieto({"versio": "9.0.0", "sha256": SHA}, "1.88.1")
+    r = A.itse_rivi([rivi(SAUNA, "laite")], t, "1.88.1")
+    assert r["entiteetti"] == A.ITSE_ENTITEETTI and r["uusin"] == "9.0.0" and r["versio"] == "1.88.1" and A.luokka(r) == "klevra"
+    assert A.itse_rivi([rivi(A.KLEVRA_ENTITEETTI, "hacs")], t, "1.88.1") is None                  # 🔴 HACS-reitti ennallaan
+    assert A.itse_rivi([], None, "1.88.1") is None
+
+
+def _itse(monkeypatch, koti, hylkaa=None):
+    kutsut = []
+
+    async def itsepaivita(self, tiedot):
+        kutsut.append(dict(tiedot))
+        if hylkaa:
+            raise sys.modules["klevra.hallinta"].Hylatty(hylkaa)
+        return {"paivitetty": tiedot["versio"]}
+    # Se moduuli, jonka `from .hallinta import Hallinta` saa (toinen testi voi ladata klevra.hallinta uudelleen).
+    monkeypatch.setattr(sys.modules["klevra.hallinta"].Hallinta, "_itsepaivita", itsepaivita)
+    koti.data["klevra_itsepaivitys"] = {"versio": "9.0.0", "sha256": SHA}
+    auto = _auto(koti)
+    auto.tila["nahty"] = {A.ITSE_ENTITEETTI: {"versio": "9.0.0", "aika": 0}}
+    return auto, kutsut
+
+
+def test_yo_itsepaivitys_ilman_entiteettia_ja_tulos_uudelleenkaynnistyksen_jalkeen(monkeypatch):
+    koti = Koti([rivi(SAUNA, "laite", saatavilla=False)])
+    _kytke(monkeypatch, koti)
+    auto, kutsut = _itse(monkeypatch, koti)
+    aja_yo(auto, koti, "02:00", "02:55", paiva=3)
+    assert kutsut == []                                                     # ikkunan ulkopuolella ei ajeta
+    aja_yo(auto, koti, "03:00", "03:20", paiva=3)
+    assert kutsut == [{"versio": "9.0.0", "sha256": SHA}]                  # 🔴 kerran, palvelimen versio ja tiiviste
+    assert not [c for c in koti.kutsut if c[:2] == ("update", "install")]  # ei HACSin entiteettiä
+    assert auto.tila["kesken"]["entiteetti"] == A.ITSE_ENTITEETTI
+    assert [x["nimi"] for x in auto.ilmoitukset if x.get("laji") == "paivitys_kaynnistys"] == ["Klevra Home"]
+    # HA käynnistyi uudelleen uudella versiolla: palvelin ei enää anna tietoa, tulos omasta versiosta.
+    koti.data["klevra_itsepaivitys"] = None
+    monkeypatch.setattr(sys.modules["klevra.const"], "LISAOSA_VERSIO", "9.0.0")   # `from .const import` lukee tämän
+    aja_yo(auto, koti, "03:25", "05:30", paiva=3)
+    assert auto.tila["kesken"] is None and auto.tila["loki"][-1]["tulos"] == "ok" and len(kutsut) == 1
+    i = [x for x in auto.ilmoitukset if x.get("aihe") == "paivitys_tehty"]
+    assert len(i) == 1 and "Klevra Home" in i[0]["teksti"] and "9.0.0" in i[0]["teksti"]
+
+
+def test_yo_itsepaivitys_hylatty_ilmoitetaan_eika_yriteta_uudelleen(monkeypatch):
+    koti = Koti([])
+    _kytke(monkeypatch, koti)
+    auto, kutsut = _itse(monkeypatch, koti, hylkaa="tiiviste_ei_tasmaa")
+    aja_yo(auto, koti, "03:00", "05:00", paiva=4)
+    aja_yo(auto, koti, "03:00", "05:00", paiva=5)
+    assert len(kutsut) == 1 and auto.tila["epaonnistuneet"] == {A.ITSE_ENTITEETTI: "9.0.0"} and auto.tila["kesken"] is None
+    assert auto.tila["loki"][-1]["tulos"] == "virhe" and auto.tila["loki"][-1]["syy"] == "tiiviste_ei_tasmaa"
+    v = [x for x in auto.ilmoitukset if x.get("aihe") == "paivitys_virhe"]
+    assert len(v) == 1 and "Klevra Home" in v[0]["otsikko"]
+
+
+def test_yo_itsepaivitys_esteet_ja_entiteetti_olemassa(monkeypatch):
+    koti = Koti([])
+    _kytke(monkeypatch, koti)
+    auto, kutsut = _itse(monkeypatch, koti)
+    koti.tilat = [types.SimpleNamespace(entity_id="alarm_control_panel.koti", state="armed_away", attributes={})]
+    aja_yo(auto, koti, "03:00", "04:00", paiva=6)
+    assert kutsut == [] and "halytin_viritetty" in auto.viimeisin_este
+    koti.tilat = []
+    koti.rivit[A.KLEVRA_ENTITEETTI] = rivi(A.KLEVRA_ENTITEETTI, "hacs", "1.88.1", "9.0.0")
+    auto.tila["nahty"][A.KLEVRA_ENTITEETTI] = {"versio": "9.0.0", "aika": 0}
+    aja_yo(auto, koti, "03:00", "03:10", paiva=6)
+    assert kutsut == [] and [c[2]["entity_id"] for c in koti.kutsut if c[:2] == ("update", "install")] == [A.KLEVRA_ENTITEETTI]
+
+
+def test_yo_itsepaivitys_ei_palannut_uudella_versiolla_on_virhe_45_min_jalkeen(monkeypatch):
+    koti = Koti([])
+    _kytke(monkeypatch, koti)
+    auto, kutsut = _itse(monkeypatch, koti)
+    aja_yo(auto, koti, "03:00", "03:40", paiva=7)                         # käynnistys kesken: ei vielä virhettä
+    assert len(kutsut) == 1 and auto.tila["kesken"] is not None
+    aja_yo(auto, koti, "03:45", "04:00", paiva=7)                         # palautus tai ei uutta versiota 45 min jälkeen
+    assert auto.tila["kesken"] is None and auto.tila["epaonnistuneet"] == {A.ITSE_ENTITEETTI: "9.0.0"} and len(kutsut) == 1
+
+
+def test_yo_itsepaivitys_noudattaa_kayttajan_asetusta(monkeypatch):
+    """🔴 Pääkoodari 17.12.: palvelimen tieto ei saa käynnistää asennusta, jos käyttäjä on kytkenyt Klevran autopäivityksen pois."""
+    koti = Koti([])
+    _kytke(monkeypatch, koti)
+    auto, kutsut = _itse(monkeypatch, koti)
+    auto.asetukset = A.asetukset({"ryhmat": {"klevra": False}})
+    aja_yo(auto, koti, "03:00", "05:00", paiva=8)
+    assert kutsut == [] and auto.tila["kesken"] is None
+    auto.asetukset = A.asetukset({"ryhmat": {"klevra": True}})
+    aja_yo(auto, koti, "03:00", "03:05", paiva=9)
+    assert len(kutsut) == 1                                                # sama koti asetus päällä: ajetaan

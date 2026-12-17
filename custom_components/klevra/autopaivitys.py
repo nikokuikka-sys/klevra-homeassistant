@@ -16,14 +16,26 @@ Ajetaan KODISSA (toimii ilman sovellusta ja nettikatkossa), tarkistus 5 min väl
   · Yön onnistuneet kootaan yhdeksi ilmoitukseksi ikkunan päätyttyä: «Päivitetty yöllä: Sauna lämpötila 1.8.99 → 2.0.3, …».
   · Ennen HA:n uudelleenkäynnistystä Klevraan lähtee `paivitys_kaynnistys`, jolloin palvelin ilmoittaa, jos koti ei palaa
     15 minuutissa (HA ei voi itse kertoa omasta poissaolostaan).
+  · 🌙 Klevra ilman update.klevra_home -entiteettiä (levykuvakodit, ei HACSia/Marketplacea; Home 1 17.12.2026): palvelin antaa
+    havaintovastauksessa `itsepaivitys {versio, sha256}` (vain ≥ 1.88.1), ja tästä tulee näennäisrivi `klevra.itsepaivitys`.
+    Samat säännöt (ikkuna, esteet, odotus, epäonnistuneet), mutta asennus on oma itsepäivitys (hallinta._itsepaivita:
+    kiinteä GitHub-osoite, tiiviste, purku, manifest, tuontitesti), joka käynnistää HA:n itse. Tulos luetaan uudelleen-
+    käynnistyksen jälkeen omasta versiosta (LISAOSA_VERSIO), koska palvelin ei silloin enää anna tietoa.
 """
 from __future__ import annotations
 
 import itertools
+import re
 import time
 
 AUTO_AVAIN = "klevra_autopaivitys"
 KLEVRA_ENTITEETTI = "update.klevra_home"
+#: 🌙 Näennäisrivi omalle itsepäivitykselle, kun KLEVRA_ENTITEETTIÄ ei ole. Ei HA:n entiteetti.
+ITSE_ENTITEETTI = "klevra.itsepaivitys"
+#: hass.data-avain: palvelimen viimeisin itsepäivitystieto (silta asettaa jokaisella pääkierroksella, None = ei tarjolla).
+ITSE_AVAIN = "klevra_itsepaivitys"
+_VERSIO = re.compile(r"^\d{1,3}\.\d{1,3}\.\d{1,3}$")
+_SHA = re.compile(r"^[0-9a-f]{64}$")
 HA_ENTITEETIT = ("update.home_assistant_core_update", "update.home_assistant_operating_system_update",
                  "update.home_assistant_supervisor_update")
 RYHMAT = ("klevra", "laite", "sovellus", "ha")
@@ -71,10 +83,32 @@ def asetukset(d=None, vanha=None) -> dict:
     return {"ryhmat": ryhmat, "alku": alku, "loppu": loppu, "odota_paivaa": int(odota)}
 
 
+def itse_tieto(d, nykyinen: str):
+    """Palvelimen `itsepaivitys`-kenttä tarkistettuna: {versio, sha256} vain, jos versio on muotoa X.Y.Z ja uudempi kuin
+    nykyinen ja tiiviste 64 heksaa. Muuten None (ei koskaan muita kenttiä)."""
+    if not isinstance(d, dict):
+        return None
+    v, s = str(d.get("versio") or ""), str(d.get("sha256") or "").lower()
+    if not _VERSIO.match(v) or not _SHA.match(s):
+        return None
+    osat = lambda x: tuple(int(o) for o in x.split("."))  # noqa: E731
+    if _VERSIO.match(str(nykyinen or "")) and osat(v) <= osat(nykyinen):
+        return None
+    return {"versio": v, "sha256": s}
+
+
+def itse_rivi(rivit: list, tieto, nykyinen: str):
+    """Näennäisrivi omalle itsepäivitykselle, tai None. 🔴 Ei koskaan, jos update.klevra_home on olemassa (HACS-reitti)."""
+    if tieto is None or any(r.get("entiteetti") == KLEVRA_ENTITEETTI for r in rivit):
+        return None
+    return {"entiteetti": ITSE_ENTITEETTI, "nimi": "Klevra Home", "saatavilla": True, "versio": nykyinen,
+            "uusin": tieto["versio"], "kaynnissa": False, "ryhma": "klevra", "varmuuskopio": False}
+
+
 def luokka(rivi: dict):
     """Päivitysrivi (paivitysvahti.rivi) → automaattiryhmä tai None (ei automaattisesti)."""
     eid = rivi.get("entiteetti") or ""
-    if eid == KLEVRA_ENTITEETTI:
+    if eid in (KLEVRA_ENTITEETTI, ITSE_ENTITEETTI):
         return "klevra"
     r = rivi.get("ryhma")
     if r == "ha":
@@ -238,14 +272,27 @@ class AutoPaivitys:
     async def kierros(self, _hetki=None):
         from .paivitysvahti import lue_rivit
 
+        from .const import LISAOSA_VERSIO
+
         nyt = _nyt()
         rivit = lue_rivit(self.hass)
+        tieto = itse_tieto(self.hass.data.get(ITSE_AVAIN), LISAOSA_VERSIO)
+        itse = itse_rivi(rivit, tieto, LISAOSA_VERSIO)
+        if itse is not None:
+            rivit = rivit + [itse]
         self.tila["nahty"] = paivita_nahty(self.tila["nahty"], rivit, nyt)
         a = self.asetukset
         sisalla = ikkunassa(minuutit(nyt), a["alku"], a["loppu"])
         k = self.tila["kesken"]
         if k is not None:
-            rivi = next((r for r in rivit if r["entiteetti"] == k["entiteetti"]), None)
+            if k["entiteetti"] == ITSE_ENTITEETTI:
+                # 🌙 Tulos omasta versiosta: uudelleenkäynnistyksen jälkeen palvelin ei enää anna tietoa (ajan tasalla). Kunnes
+                # versio vaihtuu, rivi on «käynnissä» → virhe vasta AIKARAJA_S:n jälkeen (lataus, tuontitesti ja Pi:n
+                # uudelleenkäynnistys voivat yhdessä kestää lähes 10 min = PALUU_S). Palautus (async_setup_entry) → virhe.
+                rivi = {"entiteetti": ITSE_ENTITEETTI, "versio": LISAOSA_VERSIO, "uusin": k["uusi"],
+                        "saatavilla": LISAOSA_VERSIO != k["uusi"], "kaynnissa": LISAOSA_VERSIO != k["uusi"]}
+            else:
+                rivi = next((r for r in rivit if r["entiteetti"] == k["entiteetti"]), None)
             t = tulos(k, rivi, nyt)
             if t is None:
                 await self.tallenna()
@@ -282,6 +329,9 @@ class AutoPaivitys:
             data["backup"] = True
         if lk in ("ha", "klevra"):
             self._kaynnistyy(k)
+        if r["entiteetti"] == ITSE_ENTITEETTI:
+            await self._itsepaivita(k, tieto, nyt)
+            return
         try:
             await self.hass.services.async_call("update", "install", data, blocking=False)
         except Exception:  # noqa: BLE001 — palvelukutsun virhe = epäonnistunut päivitys
@@ -295,6 +345,20 @@ class AutoPaivitys:
             # HACS lataa tiedostot; uusi koodi tulee käyttöön vasta uudelleenkäynnistyksessä (ks. hallinta._paivita).
             self.hass.loop.call_later(90, lambda: self.hass.async_create_task(
                 self.hass.services.async_call("homeassistant", "restart", {}, blocking=False)))
+
+    async def _itsepaivita(self, k, tieto, nyt):
+        """🌙 Oma itsepäivitys (hallinta._itsepaivita): samat tarkistukset kuin käsin, ja se käynnistää HA:n itse (5 s).
+        Hylkäys (mikä tahansa syykoodi) = epäonnistunut versio: ei uutta yritystä samalle versiolle, ilmoitus heti."""
+        from .hallinta import Hallinta
+
+        try:
+            await Hallinta(self.hass)._itsepaivita({"versio": tieto["versio"], "sha256": tieto["sha256"]})
+        except Exception as e:  # noqa: BLE001 — Hylatty tai odottamaton virhe: ei asennettu
+            self.tila["kesken"] = None
+            self._kirjaa({**k, "syy": str(e)[:60]}, "virhe")
+            self.tila["epaonnistuneet"][k["entiteetti"]] = k["uusi"]
+            self.ilmoitukset = (self.ilmoitukset + [virheilmoitus(k, nyt)])[-10:]
+            await self.tallenna()
 
     def _kaynnistyy(self, k):
         """Klevraan tieto, että koti käynnistyy: palvelin ilmoittaa, jos koti ei palaa 15 minuutissa."""

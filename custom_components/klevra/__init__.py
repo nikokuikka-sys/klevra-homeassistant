@@ -817,6 +817,8 @@ class Klevrasilta:
                 data = await vastaus.json()
                 # 🔁 1.81.0: uusi sillan tunnus (kodin luovutus) ennen komentoja; seuraava kutsu käyttää sitä.
                 await kierra_tunnus(self, data)
+                # 🌙 Yön itsepäivityksen tieto (palvelin, vain ≥ 1.88.1): autopaivitys tarkistaa sen ennen käyttöä. Puuttuva = ei tarjolla.
+                self.hass.data["klevra_itsepaivitys"] = data.get("itsepaivitys") if isinstance(data.get("itsepaivitys"), dict) else None
                 # Lähteneet tulokset pois vasta kun palvelin vastasi. 🔴 Tunnisteella, ei indeksillä: rinnakkainen luku
                 # (laheta_tulokset_heti) voi poistaa tai lisätä tuloksia saman kutsun aikana (#569).
                 self._poista_lahteneet(lahtevat)
