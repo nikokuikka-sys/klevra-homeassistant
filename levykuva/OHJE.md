@@ -45,9 +45,10 @@ ohjelmalla, joka rakentaa kortille osiot. Pelkkä kopio ei käynnisty.
 3. Kytke virta viimeisenä.
 4. Odota **10–20 minuuttia**. Laite valmistelee kortin ja lataa Home Assistantin
    internetistä. Älä katkaise virtaa tänä aikana.
-5. Tilannetta voi seurata selaimella osoitteessa **http://homeassistant.local:8123**.
-   Jos nimi ei toimi, katso laitteen IP-osoite reitittimen laitelistasta ja avaa
-   `http://<ip-osoite>:8123`. Sivu näyttää ensin valmisteluvaihetta.
+5. Tilannetta voi seurata selaimella osoitteessa **http://homeassistant.local**
+   (ilman porttia, sama osoite näkyy laitteen konsolissa). Jos nimi ei toimi, katso
+   laitteen IP-osoite reitittimen laitelistasta ja avaa `http://<ip-osoite>`.
+   Vanha osoite `:8123` ohjautuu samaan sivuun. Sivu näyttää ensin valmisteluvaihetta.
 
 ## 4. Ota laite käyttöön Klevra-sovelluksella
 
@@ -70,7 +71,7 @@ Jos kotona on jo käytössä Home Assistant, toimi näin:
    `homeassistant.local`, joten nimi voi viitata vanhaan laitteeseen. Etsi uusi
    laite reitittimen sovelluksen laitelistasta. Nimi on *homeassistant*, ja uusin
    laite tai juuri liitetty kaapeli auttaa erottamaan sen. Avaa selaimessa
-   `http://<uuden laitteen IP>:8123`.
+   `http://<uuden laitteen IP>` (`:8123` ohjautuu samaan).
 2. **Tunnista vapaa laite.** Uusi laite näyttää ensin sivun «Valmistellaan Home
    Assistantia» ja valmiina tervetulosivun, jossa luodaan omistaja. Vanha Home
    Assistant pyytää aina kirjautumista. **Älä luo omistajaa selaimessa**, vaan anna
@@ -81,7 +82,7 @@ Jos kotona on jo käytössä Home Assistant, toimi näin:
 
 Kaikissa laitteissa on sama kuva, joten kuvaan ei voi asettaa laitekohtaista nimeä.
 Nimen voi vaihtaa käyttöönoton jälkeen: *Asetukset → Järjestelmä → Verkko →
-Isäntänimi* (esimerkiksi `klevra-testi`), jolloin osoite on `klevra-testi.local:8123`.
+Isäntänimi* (esimerkiksi `klevra-testi`), jolloin osoite on `http://klevra-testi.local`.
 
 ## Marketplace (entinen HACS, valinnainen)
 

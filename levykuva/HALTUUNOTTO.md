@@ -18,10 +18,10 @@ Rajapinnat on tarkistettu HA Coren lähdekoodista (`components/onboarding/views.
   `base_url`, `internal_url`, `version`, `uuid` ja `requires_api_password`.
   iOS: `NWBrowser(for: .bonjour(type: "_home-assistant._tcp", domain: nil))`.
   Info.plist tarvitsee avaimet `NSLocalNetworkUsageDescription` ja `NSBonjourServices`.
-- Varalla `http://homeassistant.local:8123` tai IP-osoitteen syöttö käsin.
+- Varalla `http://homeassistant.local` (portti 80) tai IP-osoitteen syöttö käsin.
 - Landingpage-vaiheessa (HA Core latautuu) mDNS-ilmoitusta ei välttämättä vielä ole.
   Sovellus näyttää silloin «Laite valmistelee, 10–20 min» ja kysyy osoitetta
-  `http://homeassistant.local:8123/api/onboarding` 5 sekunnin välein.
+  `http://homeassistant.local/api/onboarding` 5 sekunnin välein.
 
 ### 2. Onko laite vapaa?
 `GET /api/onboarding` (ei tunnistautumista):
@@ -31,13 +31,15 @@ Rajapinnat on tarkistettu HA Coren lähdekoodista (`components/onboarding/views.
   kehottaa kirjoittamaan kortin uudelleen.
 - **302** (landingpage ohjaa osoitteeseen ilman porttia; ohjausta ei seurata), muu vastaus,
   404 tai yhteysvirhe → HA Core ei ole vielä valmis, odota.
-- **307 → `http://<laite>/…` (portti 80):** QEMU-kokeessa (HAOS 18.4, HA Core 2026.12.2)
-  Core vastasi portissa 8123 jokaiseen pyyntöön 307-ohjauksella samaan polkuun ilman porttia.
-  Kaikki onboarding-vaiheet onnistuivat portissa 80, ja portin 8123 yhteys katkesi
-  onboardingin jälkeen. Sovelluksen on seurattava 307/308-ohjausta samaan isäntään
-  (metodi ja runko säilyvät, URLSession tekee tämän oletuksena) ja käytettävä sen
-  jälkeen ohjauksen osoitetta. Syy on vielä selvittämättä, ja se on varmistettava
-  oikealla Raspberryllä ennen iOS-toteutusta.
+- **Portti 80 on oletus (varmistettu oikealla Raspberryllä):** QEMU-kokeessa
+  (HAOS 18.4, HA Core 2026.12.2) Core vastasi portissa 8123 jokaiseen pyyntöön
+  307-ohjauksella samaan polkuun ilman porttia. Kaikki onboarding-vaiheet onnistuivat
+  portissa 80, ja portin 8123 yhteys katkesi onboardingin jälkeen. Oikea Pi 4 -koe
+  17.12.2026 (levykuva-v1.1.0) vahvisti tämän: konsoli näyttää «Home Assistant URL:
+  http://homeassistant.local», landingpage vastaa portissa 80, ja :8123 ohjautuu porttiin 80.
+  Sovellus käyttää siksi suoraan osoitetta `http://<laite>/`. Varmuuden vuoksi se seuraa
+  307/308-ohjausta samaan isäntään (metodi ja runko säilyvät, URLSession tekee tämän
+  oletuksena) ja jatkaa ohjauksen osoitteessa.
 
 ### 3. Omistajan luonti
 - Salasana: 32 satunnaista tavua (`SecRandomCopyBytes`), base64url. Se tallennetaan
@@ -45,13 +47,13 @@ Rajapinnat on tarkistettu HA Coren lähdekoodista (`components/onboarding/views.
   Näin salasana ei katoa, jos sovellus kaatuu kesken.
 - `POST /api/onboarding/users` (JSON, ei tunnistautumista):
   `{"name":"<omistajan nimi>","username":"<esim. etunimi pienillä>","password":"…",
-    "client_id":"http://<laite>:8123/","language":"fi"}`
+    "client_id":"http://<laite>/","language":"fi"}`
 - 200 → `{"auth_code":"…"}`.
 - **403 «User step already done»** → joku ehti ensin. Poista salasana Keychainista ja
   näytä varoitus, eikä laitteeseen luoteta (katso Turvallisuus).
 
 ### 4. Token ja loput onboardingista
-- `POST /auth/token` (form): `grant_type=authorization_code&code=<auth_code>&client_id=http://<laite>:8123/`
+- `POST /auth/token` (form): `grant_type=authorization_code&code=<auth_code>&client_id=http://<laite>/`
   → `access_token` (30 min) ja `refresh_token`. Refresh token tallennetaan Keychainiin.
   Sovellus luo lisäksi pitkäikäisen tokenin WebSocketilla
   (`auth/long_lived_access_token`), jos sitä tarvitaan myöhemmin.
@@ -59,7 +61,9 @@ Rajapinnat on tarkistettu HA Coren lähdekoodista (`components/onboarding/views.
   yksiköt (fi-FI, metrinen, EUR) asetetaan WS-komennolla `config/core/update`.
 - `POST /api/onboarding/analytics` (Bearer), analytiikka pois oletuksena.
 - `POST /api/onboarding/integration` (Bearer):
-  `{"client_id":"http://<laite>:8123/","redirect_uri":"http://<laite>:8123/?auth_callback=1"}`.
+  `{"client_id":"http://<laite>/","redirect_uri":"http://<laite>/?auth_callback=1"}`.
+  (client_id on tunniste. Koe käytti arvoa `http://<laite>:8123/`, ja vaihto onnistui portissa 80.
+  Tärkeintä on käyttää samaa arvoa kaikissa kolmessa kutsussa.)
 
 ### 5. Klevra-integraatio ja silta
 - Sovellus pyytää Klevra-palvelimelta **sillan tunnuksen** tälle kodille. Pyyntö tehdään
