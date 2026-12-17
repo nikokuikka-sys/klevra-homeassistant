@@ -182,8 +182,11 @@ RYHMA_MAX = 10
 # ── 🎵 HALLINTA 57 (Niko 17.12.2026 klo 7.49, video: «saisiko sen liitoksen toimimaan sovelluksesta käsin»): `musiikki_liita`
 #    (taustatyö: varasto 300 s aikarajalla, asennus, käynnistys, integraation lisäys HA:n omasta löydöstä) ja `musiikki_tila`.
 #    Numero Home 1:ltä (56 = pilvivarmuus); LISAOSA_VERSIO annetaan julkaisussa (1.78.0).
-HALLINTA_VERSIO = 58
-LISAOSA_VERSIO = "1.79.0"
+# ── 🔥 HALLINTA 59 (Niko 17.12.2026: «käsin tehty muutos keskeyttää pörssiohjauksen 2 tunniksi, minkä jälkeen ohjaus jatkuu»): lammitys_aikataulu tunnistaa käsin-muutoksen
+#    (laite noudatti komentoa ja poikkeaa siitä myöhemmin) → tauko 2 h, käsin asetettua tilaa ei palauteta; `lammitys_aikataulu_tila` kertoo `tauko_asti` ja `tauko_syy`.
+#    Ei uusia toimintoja. Numero Home 1:ltä (58 = vuokralaite); LISAOSA_VERSIO 1.80.0.
+HALLINTA_VERSIO = 59
+LISAOSA_VERSIO = "1.80.0"
 HALLINTA_TOIMINNOT = (
     "tila",            # HA-versio, integraatiot, Zigbee/Matter valmiina?
     "loydetyt",        # HA:n itse löytämät laitteet (zeroconf, dhcp, ssdp…)
