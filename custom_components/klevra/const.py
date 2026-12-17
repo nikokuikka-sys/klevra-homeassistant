@@ -195,7 +195,7 @@ RYHMA_MAX = 10
 #    lataa Klevran julkaisun liitteen (vain tämä repo, vain tagi, tiiviste pakollinen) ja vaihtaa integraation; itsepaivita_palauta
 #    palauttaa edellisen. Varakopio /config/.klevra_paivitys (EI custom_componentsissa: HA lataisi sen). LISAOSA_VERSIO julkaisussa.
 HALLINTA_VERSIO = 67
-LISAOSA_VERSIO = "1.88.1"
+LISAOSA_VERSIO = "1.88.2"
 HALLINTA_TOIMINNOT = (
     "tila",            # HA-versio, integraatiot, Zigbee/Matter valmiina?
     "loydetyt",        # HA:n itse löytämät laitteet (zeroconf, dhcp, ssdp…)
@@ -253,6 +253,7 @@ HALLINTA_TOIMINNOT = (
     "kiukaat",         # 🧖 saunan kiukaat (lämpöanturin mukaan arvioitu kulutus): asetukset, tila, tänään kWh
     "kiuas_aseta",     # {anturi, nimi, teho_w, asetukset}; teho 0 poistaa
     "kiuas_laske_takautuvasti",  # {anturi, alkaen?} → kulutus lämpöhistoriasta energia-anturin tilastoihin (HALLINTA 47)
+    # ── 1.88.2 (HALLINTA_VERSIO 67, ei uutta numeroa): havainnoissa laite_nimi_oma (name_by_user asetettu), jotta Shelly Cloudin nimi ei yliaja HA:ssa annettua nimeä (klevra-home, Shelly-nimet) ──
     # ── 1.88.1 (HALLINTA_VERSIO 67, ei uutta numeroa): itsepäivitys lukee paketin loppuun (iter_chunked) ja kirjaa hylkäyksen syyn lokiin (klevra-home #702) ──
     # ── 1.88.0 (HALLINTA_VERSIO 66→67): omistaja_salasana_aseta – haltuunotossa merkityn omistajan uusi salasana; merkintä POST /api/klevra/haltuunotto HA-tunnistautuneena (haltuunotto.py) [Niko 17.12.2026] ──
     # ── 1.87.0 (HALLINTA_VERSIO 67): ei uusia toimintoja; tila → integraatiot-listaan syy (ConfigEntry.reason), kun integraatio ei ole käynnissä [Niko 17.12.2026, Vallox] ──
