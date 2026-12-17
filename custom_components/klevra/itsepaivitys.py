@@ -1,0 +1,180 @@
+"""🔄 ITSEPÄIVITYS ILMAN HACSIA (HALLINTA 65, 1.86.0; Home 1 17.12.2026).
+
+Levykuvan laitteissa on vain HA 2026.11+:n Marketplace, eikä Klevra ole sen luettelossa, joten `hacs_lataa` ei päivitä niitä
+(Nikon Pi jäi versioon 1.80.2). Tämä lataa integraation suoraan Klevran julkaisusta:
+
+· Osoite rakennetaan TÄÄLLÄ versiosta: vain `nikokuikka-sys/klevra-homeassistant`, vain tagin `vX.Y.Z` julkaisun liite
+  `klevra-X.Y.Z.zip`. Palvelin ei voi antaa mielivaltaista URL:ia.
+· SHA256 on pakollinen ja tulee palvelimelta (julkaisutyönkulku laskee sen). Väärä tiiviste → ei mitään muutoksia.
+· Paketti puretaan custom_components-kansion ULKOPUOLELLE (`/config/.klevra_paivitys/`). 🔴 HA:n lataaja ei ohita
+  pisteellä alkavia kansioita (loader._get_custom_components: kaikki `is_dir()`), joten `.klevra_vanha` custom_componentsissa
+  ladattaisiin toisena `klevra`-integraationa. Varakopio on samassa paikassa, samassa tiedostojärjestelmässä (`os.replace`).
+· Ennen vaihtoa: zip-slip-suoja, manifest (domain ja versio) ja tuontitesti erillisessä prosessissa.
+· Vaihto: nykyinen → varakopioksi, uusi → paikalleen. Jos jälkimmäinen epäonnistuu, vanha palautetaan heti.
+· Merkki `tila.json`: uusi versio vahvistaa onnistuneen käynnistyksen (`vahvista`). Jos uuden version käynnistys kaatuu ja
+  merkki on tuore, `__init__` palauttaa edellisen version ja käynnistää HA:n uudelleen (`palauta`).
+"""
+from __future__ import annotations
+
+import hashlib
+import io
+import json
+import os
+import re
+import shutil
+import stat
+import subprocess
+import sys
+import time
+import zipfile
+from pathlib import Path
+
+REPO = "nikokuikka-sys/klevra-homeassistant"
+MAX_TAVUA = 5 * 1024 * 1024
+MAX_PURETTU = 25 * 1024 * 1024
+TUORE_S = 30 * 60
+_VERSIO = re.compile(r"^\d{1,3}\.\d{1,3}\.\d{1,3}$")
+_SHA = re.compile(r"^[0-9a-f]{64}$")
+
+
+class EiKelpaa(Exception):
+    """Syy on käyttäjälle näytettävä koodi."""
+
+
+def url(versio: str) -> str:
+    return f"https://github.com/{REPO}/releases/download/v{versio}/klevra-{versio}.zip"
+
+
+def _osat(v: str) -> tuple:
+    return tuple(int(x) for x in v.split("."))
+
+
+def tarkista_pyynto(versio, sha, nykyinen: str) -> tuple[str, str]:
+    v, s = str(versio or ""), str(sha or "").lower()
+    if not _VERSIO.match(v):
+        raise EiKelpaa("versio_ei_kelpaa")
+    if not _SHA.match(s):
+        raise EiKelpaa("tiiviste_ei_kelpaa")
+    if _VERSIO.match(str(nykyinen or "")) and _osat(v) <= _osat(nykyinen):
+        raise EiKelpaa("versio_ei_uudempi")
+    return v, s
+
+
+def tarkista_tiiviste(data: bytes, sha: str) -> None:
+    if len(data) > MAX_TAVUA:
+        raise EiKelpaa("paketti_liian_suuri")
+    if hashlib.sha256(data).hexdigest() != sha:
+        raise EiKelpaa("tiiviste_ei_tasmaa")
+
+
+def pura(data: bytes, kohde: Path) -> Path:
+    """Purkaa paketin kansioon `kohde/klevra`. Vain polut `klevra/…`, ei absoluuttisia, ei `..`, ei symlinkkejä."""
+    try:
+        z = zipfile.ZipFile(io.BytesIO(data))
+    except zipfile.BadZipFile:
+        raise EiKelpaa("paketti_ei_kelpaa") from None
+    yhteensa = 0
+    for i in z.infolist():
+        n = i.filename
+        if "\\" in n or n.startswith("/") or ".." in Path(n).parts or not n.startswith("klevra/"):
+            raise EiKelpaa("paketti_ei_kelpaa")
+        if stat.S_ISLNK(i.external_attr >> 16):
+            raise EiKelpaa("paketti_ei_kelpaa")
+        yhteensa += i.file_size
+        if yhteensa > MAX_PURETTU:
+            raise EiKelpaa("paketti_liian_suuri")
+    if kohde.exists():
+        shutil.rmtree(kohde)
+    kohde.mkdir(parents=True)
+    z.extractall(kohde)
+    return kohde / "klevra"
+
+
+def tarkista_paketti(hakemisto: Path, versio: str) -> None:
+    try:
+        m = json.loads((hakemisto / "manifest.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        raise EiKelpaa("paketti_ei_kelpaa") from None
+    if m.get("domain") != "klevra" or str(m.get("version")) != versio:
+        raise EiKelpaa("paketti_vaara_versio")
+    for t in ("__init__.py", "const.py"):
+        if not (hakemisto / t).is_file():
+            raise EiKelpaa("paketti_ei_kelpaa")
+
+
+def tuontitesti(juuri: Path, python: str | None = None) -> None:
+    """Uusi paketti tuodaan erillisessä prosessissa (HA:n omalla Pythonilla): syntaksi- ja tuontivirhe estää vaihdon."""
+    koodi = "import sys; sys.path.insert(0, sys.argv[1]); import klevra, klevra.const, klevra.hallinta"
+    try:
+        r = subprocess.run([python or sys.executable, "-c", koodi, str(juuri)], cwd=str(juuri),
+                           capture_output=True, timeout=180, check=False)
+    except (OSError, subprocess.TimeoutExpired):
+        raise EiKelpaa("tuontitesti_epaonnistui") from None
+    if r.returncode != 0:
+        raise EiKelpaa("tuontitesti_epaonnistui")
+
+
+def _merkki(tyo: Path) -> Path:
+    return tyo / "tila.json"
+
+
+def kirjoita_merkki(tyo: Path, versio: str, edellinen: str, nyt: float | None = None) -> None:
+    tyo.mkdir(parents=True, exist_ok=True)
+    _merkki(tyo).write_text(json.dumps({"versio": versio, "edellinen": edellinen, "aika": nyt or time.time()}), encoding="utf-8")
+
+
+def lue_merkki(tyo: Path) -> dict | None:
+    try:
+        return json.loads(_merkki(tyo).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+
+
+def vahvista(tyo: Path) -> bool:
+    """Uusi versio käynnistyi: merkki pois (varakopio jää palautusta varten)."""
+    try:
+        _merkki(tyo).unlink()
+        return True
+    except OSError:
+        return False
+
+
+def tuore_paivitys(tyo: Path, nykyinen: str, nyt: float | None = None) -> bool:
+    m = lue_merkki(tyo)
+    return bool(m and m.get("versio") == nykyinen and (nyt or time.time()) - float(m.get("aika") or 0) < TUORE_S)
+
+
+def vaihda(cc: Path, uusi: Path, tyo: Path) -> None:
+    """custom_components/klevra → tyo/vanha/klevra, uusi → custom_components/klevra. 🔴 Jos jälkimmäinen epäonnistuu,
+    vanha palautetaan heti, joten klevra ei jää puuttumaan."""
+    nyky, vanha = cc / "klevra", tyo / "vanha" / "klevra"
+    if vanha.exists():
+        shutil.rmtree(vanha)
+    vanha.parent.mkdir(parents=True, exist_ok=True)
+    os.replace(nyky, vanha)
+    try:
+        os.replace(uusi, nyky)
+    except OSError:
+        os.replace(vanha, nyky)
+        raise
+
+
+def palauta(cc: Path, tyo: Path) -> str:
+    """Edellinen versio takaisin. Hylätty versio jää kansioon tyo/hylatty. Palauttaa palautetun version."""
+    nyky, vanha, hylatty = cc / "klevra", tyo / "vanha" / "klevra", tyo / "hylatty" / "klevra"
+    try:
+        versio = str(json.loads((vanha / "manifest.json").read_text(encoding="utf-8")).get("version") or "")
+    except (OSError, ValueError):
+        raise EiKelpaa("ei_edellista_versiota") from None
+    if hylatty.exists():
+        shutil.rmtree(hylatty)
+    hylatty.parent.mkdir(parents=True, exist_ok=True)
+    if nyky.exists():
+        os.replace(nyky, hylatty)
+    try:
+        os.replace(vanha, nyky)
+    except OSError:
+        if hylatty.exists() and not nyky.exists():
+            os.replace(hylatty, nyky)
+        raise
+    return versio

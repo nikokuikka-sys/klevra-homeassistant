@@ -191,7 +191,10 @@ RYHMA_MAX = 10
 # ── 🔑 HALLINTA 61 (Home 1 17.12.2026 klo 11.55, kodin luovutuksen turvahuomio; Home 1 varasi 61 / 1.82.0): pilvivarmuus_avain_vaihda
 #    {julkinen} → uusi HA:n varmuuskopioavain, palautuu puhelimen X25519-avaimella salattuna. Vanhat kopiot vanhalle avaimelle.
 #    LISAOSA_VERSIO annetaan julkaisussa. Avain ei koskaan lokiin.
-HALLINTA_VERSIO = 64
+# ── 🔄 HALLINTA 65 (Home 1 17.12.2026, levykuvan laitteet eivät päivity Marketplacella; 1.86.0): itsepaivita {versio, sha256}
+#    lataa Klevran julkaisun liitteen (vain tämä repo, vain tagi, tiiviste pakollinen) ja vaihtaa integraation; itsepaivita_palauta
+#    palauttaa edellisen. Varakopio /config/.klevra_paivitys (EI custom_componentsissa: HA lataisi sen). LISAOSA_VERSIO julkaisussa.
+HALLINTA_VERSIO = 65
 LISAOSA_VERSIO = "1.85.1"
 HALLINTA_TOIMINNOT = (
     "tila",            # HA-versio, integraatiot, Zigbee/Matter valmiina?
@@ -206,6 +209,8 @@ HALLINTA_TOIMINNOT = (
     # ── 1.3.0 (HALLINTA_VERSIO 2): vaiheet 2 ja 3 ──
     "hacs_tila",       # HACS asennettu? luettelon repojen tila
     "hacs_lataa",      # lataa luettelon repo HACSista (vaatii uudelleenkäynnistyksen)
+    "itsepaivita",          # {versio, sha256} → Klevran julkaisun liite, tarkistus, vaihto, uudelleenkäynnistys (HALLINTA 65)
+    "itsepaivita_palauta",  # edellinen versio takaisin varakopiosta (HALLINTA 65)
     "kaynnista_uudelleen",  # Home Assistantin uudelleenkäynnistys (viiveellä)
     "paivitykset",     # update-entiteetit + varmuuskopioiden tila
     "paivita",         # update.install yhdelle update-entiteetille

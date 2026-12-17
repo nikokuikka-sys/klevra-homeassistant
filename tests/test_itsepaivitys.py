@@ -1,0 +1,228 @@
+"""🔄 Itsepäivitys ilman HACSia (HALLINTA 65, 1.86.0): tarkistukset, zip-slip, tuontitesti, atominen vaihto, palautus,
+vahvistus ja hallintatoiminnot. Ei HA:ta: tiedostojärjestelmä on tmp_path, verkko korvataan."""
+import asyncio
+import hashlib
+import importlib.util
+import io
+import json
+import pathlib
+import sys
+import time
+import types
+import zipfile
+
+import pytest
+
+from test_silta import hallinta
+
+POLKU = pathlib.Path(__file__).resolve().parents[1] / "custom_components" / "klevra"
+spec = importlib.util.spec_from_file_location("klevra.itsepaivitys", POLKU / "itsepaivitys.py")
+I = importlib.util.module_from_spec(spec)
+sys.modules["klevra.itsepaivitys"] = I
+spec.loader.exec_module(I)
+
+
+def paketti(versio="1.86.0", domain="klevra", lisa=None, init="X = 1\n"):
+    b = io.BytesIO()
+    with zipfile.ZipFile(b, "w") as z:
+        z.writestr("klevra/manifest.json", json.dumps({"domain": domain, "version": versio}))
+        z.writestr("klevra/__init__.py", init)
+        z.writestr("klevra/const.py", "C = 1\n")
+        z.writestr("klevra/hallinta.py", "H = 1\n")
+        for n, d in (lisa or {}).items():
+            z.writestr(n, d)
+    return b.getvalue()
+
+
+def sha(d):
+    return hashlib.sha256(d).hexdigest()
+
+
+def asennettu(cc, versio):
+    k = cc / "klevra"
+    k.mkdir(parents=True)
+    (k / "manifest.json").write_text(json.dumps({"domain": "klevra", "version": versio}))
+    (k / "__init__.py").write_text("")
+    return k
+
+
+def test_osoite_vain_tama_repo_ja_tagi():
+    assert I.url("1.86.0") == "https://github.com/nikokuikka-sys/klevra-homeassistant/releases/download/v1.86.0/klevra-1.86.0.zip"
+
+
+@pytest.mark.parametrize("versio,s,syy", [
+    ("1.86", "a" * 64, "versio_ei_kelpaa"), ("1.86.0/../x", "a" * 64, "versio_ei_kelpaa"), ("main", "a" * 64, "versio_ei_kelpaa"),
+    ("1.86.0", "", "tiiviste_ei_kelpaa"), ("1.86.0", "g" * 64, "tiiviste_ei_kelpaa"),
+    ("1.85.1", "a" * 64, "versio_ei_uudempi"), ("1.80.0", "a" * 64, "versio_ei_uudempi")])
+def test_pyynnon_tarkistus(versio, s, syy):
+    with pytest.raises(I.EiKelpaa, match=syy):
+        I.tarkista_pyynto(versio, s, "1.85.1")
+    assert I.tarkista_pyynto("1.86.0", "A" * 64, "1.85.1") == ("1.86.0", "a" * 64)
+
+
+def test_tiiviste_ja_koko():
+    d = paketti()
+    I.tarkista_tiiviste(d, sha(d))
+    with pytest.raises(I.EiKelpaa, match="tiiviste_ei_tasmaa"):
+        I.tarkista_tiiviste(d, "0" * 64)
+    with pytest.raises(I.EiKelpaa, match="paketti_liian_suuri"):
+        I.tarkista_tiiviste(b"x" * (I.MAX_TAVUA + 1), "0" * 64)
+
+
+@pytest.mark.parametrize("nimi", ["../ulos.py", "/etc/passwd", "klevra/../../ulos", "toinen/x.py", "klevra\\..\\x"])
+def test_zip_slip_ja_vieraat_polut_hylataan(tmp_path, nimi):
+    with pytest.raises(I.EiKelpaa, match="paketti_ei_kelpaa"):
+        I.pura(paketti(lisa={nimi: "x"}), tmp_path / "uusi")
+    assert not (tmp_path / "ulos.py").exists()
+
+
+def test_symlinkki_hylataan(tmp_path):
+    b = io.BytesIO()
+    with zipfile.ZipFile(b, "w") as z:
+        i = zipfile.ZipInfo("klevra/linkki")
+        i.external_attr = (0o120777 << 16)
+        z.writestr(i, "/etc/passwd")
+    with pytest.raises(I.EiKelpaa, match="paketti_ei_kelpaa"):
+        I.pura(b.getvalue(), tmp_path / "uusi")
+
+
+def test_paketin_manifest_ja_tuontitesti(tmp_path):
+    uusi = I.pura(paketti(), tmp_path / "uusi")
+    I.tarkista_paketti(uusi, "1.86.0")
+    with pytest.raises(I.EiKelpaa, match="paketti_vaara_versio"):
+        I.tarkista_paketti(uusi, "1.87.0")
+    I.tuontitesti(uusi.parent)
+    rikki = I.pura(paketti(init="def (:\n"), tmp_path / "rikki")
+    with pytest.raises(I.EiKelpaa, match="tuontitesti_epaonnistui"):
+        I.tuontitesti(rikki.parent)
+    toinen = I.pura(paketti(domain="muu"), tmp_path / "toinen")
+    with pytest.raises(I.EiKelpaa, match="paketti_vaara_versio"):
+        I.tarkista_paketti(toinen, "1.86.0")
+
+
+def test_vaihto_varakopio_custom_componentsin_ulkopuolelle(tmp_path):
+    cc, tyo = tmp_path / "custom_components", tmp_path / ".klevra_paivitys"
+    asennettu(cc, "1.85.1")
+    uusi = I.pura(paketti(), tyo / "uusi")
+    I.vaihda(cc, uusi, tyo)
+    assert json.loads((cc / "klevra" / "manifest.json").read_text())["version"] == "1.86.0"
+    assert json.loads((tyo / "vanha" / "klevra" / "manifest.json").read_text())["version"] == "1.85.1"
+    # 🔴 custom_componentsissa vain klevra: HA lataisi minkä tahansa muun manifestillisen kansion (myös pisteellä alkavan)
+    assert [p.name for p in cc.iterdir()] == ["klevra"]
+
+
+def test_vaihto_epaonnistuu_vanha_palaa(tmp_path, monkeypatch):
+    cc, tyo = tmp_path / "custom_components", tmp_path / ".klevra_paivitys"
+    asennettu(cc, "1.85.1")
+    uusi = I.pura(paketti(), tyo / "uusi")
+    alkup = I.os.replace
+
+    def rikki(a, b):
+        if pathlib.Path(a) == uusi:
+            raise OSError("levy")
+        return alkup(a, b)
+    monkeypatch.setattr(I.os, "replace", rikki)
+    with pytest.raises(OSError):
+        I.vaihda(cc, uusi, tyo)
+    assert json.loads((cc / "klevra" / "manifest.json").read_text())["version"] == "1.85.1"
+
+
+def test_palautus_ja_merkki(tmp_path):
+    cc, tyo = tmp_path / "custom_components", tmp_path / ".klevra_paivitys"
+    asennettu(cc, "1.85.1")
+    I.vaihda(cc, I.pura(paketti(), tyo / "uusi"), tyo)
+    I.kirjoita_merkki(tyo, "1.86.0", "1.85.1", nyt=1000)
+    assert I.tuore_paivitys(tyo, "1.86.0", nyt=1000 + 60) and not I.tuore_paivitys(tyo, "1.86.0", nyt=1000 + I.TUORE_S + 1)
+    assert not I.tuore_paivitys(tyo, "1.85.1", nyt=1060)
+    assert I.palauta(cc, tyo) == "1.85.1"
+    assert json.loads((cc / "klevra" / "manifest.json").read_text())["version"] == "1.85.1"
+    assert (tyo / "hylatty" / "klevra" / "manifest.json").exists()
+    assert I.vahvista(tyo) and I.lue_merkki(tyo) is None
+    with pytest.raises(I.EiKelpaa, match="ei_edellista_versiota"):
+        I.palauta(cc, tmp_path / "tyhja")
+
+
+# ── Hallintatoiminnot ────────────────────────────────────────────────────────
+
+class _Vastaus:
+    def __init__(self, status, data):
+        self.status, self._d = status, data
+        self.content = types.SimpleNamespace(read=self._lue)
+
+    async def _lue(self, n):
+        return self._d[:n]
+
+    async def __aenter__(self):
+        return self
+
+    async def __aexit__(self, *a):
+        return False
+
+
+def _h(tmp_path, monkeypatch, data, status=200):
+    haetut = []
+
+    class _Istunto:
+        def get(self, url, timeout=None):
+            haetut.append(url)
+            return _Vastaus(status, data)
+    ha = types.ModuleType("homeassistant.helpers.aiohttp_client")
+    ha.async_get_clientsession = lambda hass: _Istunto()
+    monkeypatch.setitem(sys.modules, "homeassistant.helpers.aiohttp_client", ha)
+    monkeypatch.setitem(sys.modules, "klevra.itsepaivitys", I)
+
+    async def executor(f, *a):
+        return f(*a)
+    hass = types.SimpleNamespace(config=types.SimpleNamespace(components=set(), path=lambda *p: str(tmp_path.joinpath(*p))),
+                                 async_add_executor_job=executor)
+    h = hallinta.Hallinta(hass)
+    kaynnistykset = []
+
+    async def kaynnista(_t):
+        kaynnistykset.append(1)
+        return {}
+    h._kaynnista_uudelleen = kaynnista
+    monkeypatch.setattr(I, "tuontitesti", lambda juuri: None)
+    return h, haetut, kaynnistykset
+
+
+def test_itsepaivita_lataa_vain_rakennetusta_osoitteesta_ja_kaynnistaa(tmp_path, monkeypatch):
+    asennettu(tmp_path / "custom_components", hallinta.LISAOSA_VERSIO if hasattr(hallinta, "LISAOSA_VERSIO") else "1.85.1")
+    d = paketti("9.0.0")
+    h, haetut, k = _h(tmp_path, monkeypatch, d)
+    r = asyncio.run(h._itsepaivita({"versio": "9.0.0", "sha256": sha(d), "url": "https://paha.example/x.zip"}))
+    assert r["paivitetty"] == "9.0.0" and k == [1]
+    assert haetut == [I.url("9.0.0")]                                      # 🔴 palvelimen url-kenttä ohitetaan
+    assert I.lue_merkki(tmp_path / ".klevra_paivitys")["versio"] == "9.0.0"
+
+
+def test_itsepaivita_vaara_tiiviste_ei_muuta_mitaan(tmp_path, monkeypatch):
+    asennettu(tmp_path / "custom_components", "1.85.1")
+    d = paketti("9.0.0")
+    h, _, k = _h(tmp_path, monkeypatch, d)
+    with pytest.raises(hallinta.Hylatty, match="tiiviste_ei_tasmaa"):
+        asyncio.run(h._itsepaivita({"versio": "9.0.0", "sha256": "0" * 64}))
+    assert json.loads((tmp_path / "custom_components" / "klevra" / "manifest.json").read_text())["version"] == "1.85.1" and k == []
+
+
+def test_itsepaivita_palauta_toiminto(tmp_path, monkeypatch):
+    cc, tyo = tmp_path / "custom_components", tmp_path / ".klevra_paivitys"
+    asennettu(cc, "1.85.1")
+    I.vaihda(cc, I.pura(paketti(), tyo / "uusi"), tyo)
+    h, _, k = _h(tmp_path, monkeypatch, b"")
+    assert asyncio.run(h._itsepaivita_palauta({}))["palautettu"] == "1.85.1" and k == [1]
+
+
+def test_toiminnot_ja_versio():
+    from test_silta import const
+    assert const.HALLINTA_VERSIO >= 65
+    assert {"itsepaivita", "itsepaivita_palauta"} <= set(const.HALLINTA_TOIMINNOT)
+
+
+def test_init_vahvistaa_ja_palauttaa_vain_tuoreen_paivityksen_kaatuessa():
+    s = (POLKU / "__init__.py").read_text()
+    kaare = s[s.index("async def async_setup_entry(hass, entry):"):s.index("async def _async_setup_entry_sisus(hass, entry):")]
+    assert "tulos = await _async_setup_entry_sisus(hass, entry)" in kaare
+    assert "except (ConfigEntryNotReady, ConfigEntryAuthFailed):\n        raise" in kaare           # verkko ei palauta mitään
+    assert kaare.index("I.tuore_paivitys") < kaare.index("I.palauta") < kaare.index('"homeassistant", "restart"')
+    assert kaare.rstrip().endswith("return tulos") and "await hass.async_add_executor_job(I.vahvista, tyo)\n    return tulos" in kaare

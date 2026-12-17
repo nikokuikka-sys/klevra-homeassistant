@@ -48,12 +48,36 @@ jobs:
             echo "Julkaisu $TAG on jo olemassa — ei tehdä mitään."
             exit 0
           fi
+          # 🔄 1.86.0 (HALLINTA 65, itsepaivitys.py): integraatio liitteenä ja sen SHA256. Lisäosa lataa VAIN tämän liitteen
+          # (osoite rakennetaan lisäosassa versiosta) ja vaatii palvelimen ilmoittaman tiivisteen. Zip on deterministinen
+          # (järjestys, aikaleimat, oikeudet), joten sama lähde antaa aina saman tiivisteen.
+          V="${{ steps.versio.outputs.versio }}"
+          python3 - "$V" <<'PY'
+          import os, sys, zipfile
+          v = sys.argv[1]
+          tiedostot = sorted(os.path.join(d, f) for d, ds, fs in os.walk("custom_components/klevra")
+                             if "__pycache__" not in d for f in fs if not f.endswith(".pyc"))
+          with zipfile.ZipFile(f"klevra-{v}.zip", "w", zipfile.ZIP_DEFLATED) as z:
+              for t in tiedostot:
+                  i = zipfile.ZipInfo(os.path.relpath(t, "custom_components"), date_time=(2026, 1, 1, 0, 0, 0))
+                  i.external_attr = 0o644 << 16
+                  i.compress_type = zipfile.ZIP_DEFLATED
+                  with open(t, "rb") as f:
+                      z.writestr(i, f.read())
+          PY
+          SHA=$(sha256sum "klevra-$V.zip" | cut -d' ' -f1)
+          echo "$SHA  klevra-$V.zip" > "klevra-$V.zip.sha256"
           gh release create "$TAG" \
             --target "$GITHUB_SHA" \
-            --title "Klevra Home ${{ steps.versio.outputs.versio }}" \
-            --notes "Klevra Home -lisäosa ${{ steps.versio.outputs.versio }}.
+            --title "Klevra Home $V" \
+            --notes "Klevra Home -lisäosa $V.
 
-          Päivitys HACSista: HACS → Klevra Home → Update.
+          Päivitys HACSista: HACS → Klevra Home → Update. Klevran itsepäivitys (HALLINTA 65+) käyttää liitettä klevra-$V.zip.
 
-          Muutokset: https://github.com/${{ github.repository }}/commits/main"
-          echo "Julkaistu $TAG."
+          SHA256 (klevra-$V.zip): $SHA
+
+          Muutokset: https://github.com/${{ github.repository }}/commits/main" \
+            "klevra-$V.zip" "klevra-$V.zip.sha256"
+          echo "Julkaistu $TAG, SHA256 $SHA."
+          echo "### Klevra $V" >> "$GITHUB_STEP_SUMMARY"
+          echo "SHA256: \`$SHA\` → klevra-home LISAOSA_TIIVISTEET" >> "$GITHUB_STEP_SUMMARY"
