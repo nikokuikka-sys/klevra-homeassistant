@@ -111,6 +111,39 @@ def test_vaihto_varakopio_custom_componentsin_ulkopuolelle(tmp_path):
     assert [p.name for p in cc.iterdir()] == ["klevra"]
 
 
+def test_atominen_vaihto_kaytossa_linuxissa_eika_klevra_puutu(tmp_path, monkeypatch):
+    cc, tyo = tmp_path / "custom_components", tmp_path / ".klevra_paivitys"
+    asennettu(cc, "1.85.1")
+    uusi = I.pura(paketti(), tyo / "uusi")
+    kutsut, alkup = [], I.os.replace
+
+    def seuraa(a, b):
+        assert (cc / "klevra").exists()          # 🔴 klevra ei puutu yhdenkään siirron aikana
+        kutsut.append((pathlib.Path(a), pathlib.Path(b)))
+        return alkup(a, b)
+    monkeypatch.setattr(I.os, "replace", seuraa)
+    I.vaihda(cc, uusi, tyo)
+    assert json.loads((cc / "klevra" / "manifest.json").read_text())["version"] == "1.86.0"
+    assert json.loads((tyo / "vanha" / "klevra" / "manifest.json").read_text())["version"] == "1.85.1"
+    if I._RENAMEAT2.get(I.platform.machine().lower()) and I.sys.platform.startswith("linux"):
+        assert kutsut == [(uusi, tyo / "vanha" / "klevra")]   # vain varakopion siirto; itse vaihto renameat2:lla
+    assert I.palauta(cc, tyo) == "1.85.1" and (cc / "klevra").exists()
+
+
+def test_vaihto_ilman_atomista_tukea_varatapa(tmp_path, monkeypatch):
+    monkeypatch.setattr(I, "vaihda_atomisesti", lambda a, b: False)
+    cc, tyo = tmp_path / "custom_components", tmp_path / ".klevra_paivitys"
+    asennettu(cc, "1.85.1")
+    I.vaihda(cc, I.pura(paketti(), tyo / "uusi"), tyo)
+    assert json.loads((cc / "klevra" / "manifest.json").read_text())["version"] == "1.86.0"
+    assert json.loads((tyo / "vanha" / "klevra" / "manifest.json").read_text())["version"] == "1.85.1"
+
+
+def test_atominen_tuntematon_alusta_ei_kaytossa(monkeypatch, tmp_path):
+    monkeypatch.setattr(I.platform, "machine", lambda: "riscv64")
+    assert I.vaihda_atomisesti(tmp_path, tmp_path) is False
+
+
 def test_vaihto_epaonnistuu_vanha_palaa(tmp_path, monkeypatch):
     cc, tyo = tmp_path / "custom_components", tmp_path / ".klevra_paivitys"
     asennettu(cc, "1.85.1")

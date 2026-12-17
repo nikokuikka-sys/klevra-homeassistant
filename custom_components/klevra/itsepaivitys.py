@@ -19,7 +19,10 @@ from __future__ import annotations
 import hashlib
 import io
 import json
+import ctypes
+import errno
 import os
+import platform
 import re
 import shutil
 import stat
@@ -144,13 +147,49 @@ def tuore_paivitys(tyo: Path, nykyinen: str, nyt: float | None = None) -> bool:
     return bool(m and m.get("versio") == nykyinen and (nyt or time.time()) - float(m.get("aika") or 0) < TUORE_S)
 
 
+# 🔁 ATOMINEN VAIHTO (Levykuvakoodari 17.12.2026, 1.86.1): Linuxin renameat2(RENAME_EXCHANGE) vaihtaa kaksi olemassa olevaa kansiota
+# yhdellä kutsulla, joten custom_components/klevra ei puutu hetkeäkään (ei edes sähkökatkossa). HAOS:n levykuvaan ei voi lisätä
+# korjaavaa käynnistysriviä (järjestelmäosio vain luku), joten ikkuna poistetaan täällä. Tuntematon arkkitehtuuri, vanha ydin tai
+# tiedostojärjestelmä ilman tukea (ENOSYS/EINVAL) → vanha kahden os.replace-kutsun vaihto.
+_RENAMEAT2 = {"x86_64": 316, "amd64": 316, "aarch64": 276, "arm64": 276, "armv7l": 382, "armv6l": 382, "i686": 353, "i386": 353}
+_AT_FDCWD = -100
+_RENAME_EXCHANGE = 2
+
+
+def vaihda_atomisesti(a: Path, b: Path) -> bool:
+    """Vaihtaa kansiot a ja b keskenään atomisesti. False = ei tukea (kutsuja käyttää varatapaa); muu virhe → OSError."""
+    nro = _RENAMEAT2.get(platform.machine().lower())
+    if nro is None or not sys.platform.startswith("linux"):
+        return False
+    try:
+        libc = ctypes.CDLL(None, use_errno=True)
+    except OSError:
+        return False
+    r = libc.syscall(ctypes.c_long(nro), ctypes.c_int(_AT_FDCWD), os.fsencode(str(a)),
+                     ctypes.c_int(_AT_FDCWD), os.fsencode(str(b)), ctypes.c_uint(_RENAME_EXCHANGE))
+    if r == 0:
+        return True
+    e = ctypes.get_errno()
+    if e in (errno.ENOSYS, errno.EINVAL):
+        return False
+    raise OSError(e, os.strerror(e))
+
+
 def vaihda(cc: Path, uusi: Path, tyo: Path) -> None:
-    """custom_components/klevra → tyo/vanha/klevra, uusi → custom_components/klevra. 🔴 Jos jälkimmäinen epäonnistuu,
-    vanha palautetaan heti, joten klevra ei jää puuttumaan."""
+    """Uusi custom_components/klevraksi, nykyinen tyo/vanha/klevra-kansioon.
+    🔴 Ensisijaisesti atominen vaihto: klevra ei puutu hetkeäkään. Varatapa: nykyinen pois ja uusi tilalle; jos jälkimmäinen
+    epäonnistuu, vanha palautetaan heti."""
     nyky, vanha = cc / "klevra", tyo / "vanha" / "klevra"
     if vanha.exists():
         shutil.rmtree(vanha)
     vanha.parent.mkdir(parents=True, exist_ok=True)
+    if vaihda_atomisesti(uusi, nyky):
+        try:
+            os.replace(uusi, vanha)   # uusi-polussa on nyt edellinen versio (custom_componentsin ulkopuolella)
+        except OSError:
+            vaihda_atomisesti(uusi, nyky)   # takaisin: ilman varakopiota ei vaihdeta (palautus ja vahvistus tarvitsevat sen)
+            raise
+        return
     os.replace(nyky, vanha)
     try:
         os.replace(uusi, nyky)
@@ -169,6 +208,9 @@ def palauta(cc: Path, tyo: Path) -> str:
     if hylatty.exists():
         shutil.rmtree(hylatty)
     hylatty.parent.mkdir(parents=True, exist_ok=True)
+    if nyky.exists() and vaihda_atomisesti(vanha, nyky):
+        os.replace(vanha, hylatty)   # vanha-polussa on nyt hylätty versio
+        return versio
     if nyky.exists():
         os.replace(nyky, hylatty)
     try:
