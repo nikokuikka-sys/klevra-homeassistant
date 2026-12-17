@@ -16,8 +16,8 @@ eikä salasanaa. Klevra-sovellus ottaa laitteen haltuun lähiverkossa.
 | 2. Työnkulku `.github/workflows/levykuva.yml` | ✅ QEMU-koe vihreä 16.12. (ajo 49843426722): HAOS 18.4 (ova) + HA Core 2026.12.2, onboarding valmis 110 s, 403-lukko toimii, klevran flow → lomake, Marketplace-merkintä `loaded` |
 | Julkaisu `levykuva-v<versio>` | ✅ [levykuva-v1.0.0](https://github.com/nikokuikka-sys/klevra-homeassistant/releases/tag/levykuva-v1.0.0) 16.12.2026 (Niko hyväksyi julkaisun ilman HACSia): HAOS 18.5, klevra 1.64.4, koe main-ajossa vihreä (90 s). Haltuunotto varmistetaan vielä oikealla Raspberryllä. |
 | Julkaisu levykuva-v1.1.0 | ✅ [levykuva-v1.1.0](https://github.com/nikokuikka-sys/klevra-homeassistant/releases/tag/levykuva-v1.1.0) 17.12.2026 Nikon pyynnöstä: HAOS 18.5, klevra 1.80.2, koe vihreä (90 s). OHJE: kohta «Kun verkossa on jo toinen Home Assistant». |
-| Oikea Pi 4 -koe | ✅ 17.12.2026 klo 12.44 levykuva-v1.1.0 rpi4-64: ensikäynnistys kaapelilla ongelmitta, portti 80 vahvistettu. Pi 5 ja sovelluksen haltuunotto kokeilematta. |
-| Seuraava julkaisu | ⏸ Home 1 17.12.: tehdään, kun haltuunotto (#592) on TestFlightissa. Mukaan korjattu OHJE (portti 80) ja tuorein integraatio. Tekotapa: nosta `LEVYKUVA_VERSIO` versiot.env:ssä ja pushaa mainiin. |
+| Oikea Pi 4 -koe | ✅ 17.12.2026 klo 12.44 levykuva-v1.1.0 rpi4-64: ensikäynnistys kaapelilla ongelmitta, portti 80 vahvistettu. Haltuunotto Klevra Homella (build 1121) varmistettu oikealla Pi 4:llä 17.12. klo 15.57: «Laite on käytössä ja liitetty Klevraan». Pi 5 kokeilematta. |
+| Julkaisu levykuva-v1.2.0 | 🔄 17.12.2026 Home 1:n pyynnöstä: klevra 1.85.0, korjattu OHJE (portti 80). |
 
 Koeajoista opittua (16.12.): generic-x86-64-ytimessä ei ole virtio-ajureita (→ ova);
 landingpage vastaa 302 ilman porttia; Core vastaa portissa 8123 ohjauksella 307 porttiin 80
