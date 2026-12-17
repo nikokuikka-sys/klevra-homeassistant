@@ -62,6 +62,27 @@ kun omistaja on luotu, kuka tahansa samassa verkossa voi ottaa laitteen haltuuns
 Jos sovellus ilmoittaa, että laite on jo jonkun muun hallussa, kirjoita kortti uudelleen
 (kohta 2) ja aloita alusta.
 
+## Kun verkossa on jo toinen Home Assistant
+
+Jos kotona on jo käytössä Home Assistant, toimi näin:
+
+1. **Etsi uuden laitteen osoite.** Molemmat laitteet käyttävät nimeä
+   `homeassistant.local`, joten nimi voi viitata vanhaan laitteeseen. Etsi uusi
+   laite reitittimen sovelluksen laitelistasta. Nimi on *homeassistant*, ja uusin
+   laite tai juuri liitetty kaapeli auttaa erottamaan sen. Avaa selaimessa
+   `http://<uuden laitteen IP>:8123`.
+2. **Tunnista vapaa laite.** Uusi laite näyttää ensin sivun «Valmistellaan Home
+   Assistantia» ja valmiina tervetulosivun, jossa luodaan omistaja. Vanha Home
+   Assistant pyytää aina kirjautumista. **Älä luo omistajaa selaimessa**, vaan anna
+   Klevra-sovelluksen ottaa laite haltuun (kohta 4). Jos sovellus näyttää useamman
+   laitteen, valitse se, joka on vapaa.
+3. **Luo Klevra Homessa uusi paikka ennen liitosta**, esimerkiksi «Testi-Pi». Liitä uusi
+   laite siihen siltatunnuksella. Näin olemassa olevan kodin liitos ei korvaudu.
+
+Kaikissa laitteissa on sama kuva, joten kuvaan ei voi asettaa laitekohtaista nimeä.
+Nimen voi vaihtaa käyttöönoton jälkeen: *Asetukset → Järjestelmä → Verkko →
+Isäntänimi* (esimerkiksi `klevra-testi`), jolloin osoite on `klevra-testi.local:8123`.
+
 ## Marketplace (entinen HACS, valinnainen)
 
 HACS on Home Assistantin versiosta 2026.11 alkaen rakennettu Home Assistantiin nimellä
