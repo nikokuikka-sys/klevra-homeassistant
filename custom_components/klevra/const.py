@@ -185,8 +185,11 @@ RYHMA_MAX = 10
 # ── 🔥 HALLINTA 59 (Niko 17.12.2026: «käsin tehty muutos keskeyttää pörssiohjauksen 2 tunniksi, minkä jälkeen ohjaus jatkuu»): lammitys_aikataulu tunnistaa käsin-muutoksen
 #    (laite noudatti komentoa ja poikkeaa siitä myöhemmin) → tauko 2 h, käsin asetettua tilaa ei palauteta; `lammitys_aikataulu_tila` kertoo `tauko_asti` ja `tauko_syy`.
 #    Ei uusia toimintoja. Numero Home 1:ltä (58 = vuokralaite); LISAOSA_VERSIO 1.80.0.
-HALLINTA_VERSIO = 59
-LISAOSA_VERSIO = "1.80.2"
+# ── 🔁 1.81.0 (HALLINTA 60, Home 3:n kodin luovutus erä 3 A, Home 1 17.12.2026 klo 11.38): sillan tunnuksen kierto.
+#    Synkronointivastauksen `uusi_tunnus` → varmuustallenne + config entry → käyttöön (tunnuskierto.py). Ei uutta
+#    hallintatoimintoa: palvelin tunnistaa tuen `lisaosa.hallinta >= 60` -kentästä. Tunnus ei koskaan lokiin.
+HALLINTA_VERSIO = 60
+LISAOSA_VERSIO = "1.81.0"
 HALLINTA_TOIMINNOT = (
     "tila",            # HA-versio, integraatiot, Zigbee/Matter valmiina?
     "loydetyt",        # HA:n itse löytämät laitteet (zeroconf, dhcp, ssdp…)

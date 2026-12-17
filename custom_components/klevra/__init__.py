@@ -54,6 +54,7 @@ from .const import (
 from .hallinta import Hallinta, puhdista_tiedot, tarkista_palvelu
 from .liitos import vahdi
 from .laitetunnus import laitetunnus
+from .tunnuskierto import kierra as kierra_tunnus
 from . import attribuutit
 
 _LOGGER = logging.getLogger(__name__)
@@ -85,15 +86,20 @@ CONFIG_SCHEMA = vol.Schema(
 
 async def async_setup_entry(hass, entry):
     """Käynnistä silta käyttöliittymästä tehdystä asennuksesta."""
+    # 🔁 1.81.0 (HALLINTA 60): kesken jäänyt tunnuksen kierto palautetaan varmuustallenteesta (tunnuskierto.py).
+    from .tunnuskierto import palauta as _palauta_tunnus
+
+    tunnus = await _palauta_tunnus(hass, entry)
     silta = Klevrasilta(
         hass,
-        tunnus=entry.data["tunnus"],
+        tunnus=tunnus,
         palvelin=entry.data.get("palvelin", OLETUS_PALVELIN).rstrip("/"),
         # 🔓 1.44.0 [Niko 15.12.2026: «Ota tuo ominaisuus pois joka rajoittaa!!!!»]: «Jaettavat laitteet» -rajaus ei
         # enää rajaa mitään. Kaikki tuetut laitteet jaetaan Klevraan aina; vanha tallennettu valinta ohitetaan.
         entiteetit=[],
     )
     hass.data.setdefault(DOMAIN, {})[entry.entry_id] = silta
+    silta.entry = entry   # 🔁 tunnuksen kierto tallentaa uuden tunnuksen tähän entryyn
     # ⚡ 1.22.0: laitteen teho sovelluksesta (`teho_aseta`) kirjoittaa samaan asetukseen kuin «Laitteiden tehot».
     silta.hallinta.entry = entry
     # 🔴 TAUSTATEHTÄVÄ, EI TAVALLINEN TEHTÄVÄ. [SALMI 21.11.2026, Nikon loki]
@@ -272,6 +278,12 @@ def _kytke_tilatyonto(hass, entry, silta):
 
 
 async def _asetukset_muuttuivat(hass, entry):
+    # 🔁 1.81.0: tunnuksen kierto päivittää entryn, mutta silta käyttää jo uutta tunnusta. Uudelleenkäynnistys
+    # kesken komentojen käsittelyn pudottaisi tehtäviä, joten tämä yksi päivitys ohitetaan.
+    from .tunnuskierto import ohita_uudelleenlataus
+
+    if ohita_uudelleenlataus(hass.data.get(DOMAIN, {}).get(entry.entry_id)):
+        return
     await hass.config_entries.async_reload(entry.entry_id)
 
 
@@ -633,6 +645,7 @@ class Klevrasilta:
             if vastaus.status != 200:
                 return
             data = await vastaus.json()
+            await kierra_tunnus(self, data)
             for komento in data.get("komennot", []):
                 await self._aja_komento(komento)
             await self._jako.jaa(data.get("hallinta"))
@@ -683,6 +696,7 @@ class Klevrasilta:
                 return
             self._poista_lahteneet(lahtevat)
             data = await vastaus.json()
+            await kierra_tunnus(self, data)
             for komento in data.get("komennot", []):
                 await self._aja_komento(komento)
             await self._jako.jaa(data.get("hallinta"))
@@ -719,6 +733,7 @@ class Klevrasilta:
                 lahtevat = self._tulokset[:20]
                 # 🚨 1.24.0: hälytysilmoitukset Klevraan (push puhelimiin). Poistetaan vasta, kun palvelin vastasi.
                 ilmoitukset = self._ilmoitukset_ulos()
+                kaytetty = self.tunnus
                 vastaus = await istunto.post(
                     f"{self.palvelin}{POLKU_HAVAINNOT}",
                     json={
@@ -733,6 +748,10 @@ class Klevrasilta:
                     headers={OTSAKE: self.tunnus},
                     timeout=ODOTUS_S + 15,
                 )
+                if vastaus.status == 401 and kaytetty != self.tunnus:
+                    # 🔁 Tunnus vaihtui tämän kutsun aikana (rinnakkainen kutsu sai uuden): vanha on jo katkaistu.
+                    self._ilmoitukset_valmis(ilmoitukset, False)
+                    continue
                 if vastaus.status == 401:
                     _LOGGER.error(
                         "Klevra: tunnus ei kelpaa. Luo uusi: Klevra Home -> "
@@ -743,6 +762,8 @@ class Klevrasilta:
                     continue
 
                 data = await vastaus.json()
+                # 🔁 1.81.0: uusi sillan tunnus (kodin luovutus) ennen komentoja; seuraava kutsu käyttää sitä.
+                await kierra_tunnus(self, data)
                 # Lähteneet tulokset pois vasta kun palvelin vastasi. 🔴 Tunnisteella, ei indeksillä: rinnakkainen luku
                 # (laheta_tulokset_heti) voi poistaa tai lisätä tuloksia saman kutsun aikana (#569).
                 self._poista_lahteneet(lahtevat)
