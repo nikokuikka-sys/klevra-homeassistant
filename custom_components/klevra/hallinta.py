@@ -266,6 +266,38 @@ class Hylatty(Exception):
         self.tiedot = tiedot or {}
 
 
+def _zha_kentat(tulos):
+    """Lomakkeen kenttien nimet (ei arvoja eikä oletuksia) diagnostiikkaan."""
+    kaavio = getattr(tulos.get("data_schema"), "schema", None) or {}
+    return [str(getattr(k, "schema", k))[:40] for k in kaavio][:20]
+
+
+def _zha_valinnat(tulos, kentta):
+    """Lomakkeen kentän vaihtoehdot (vol.In), esim. ZHA:n porttilista."""
+    kaavio = getattr(tulos.get("data_schema"), "schema", None) or {}
+    for k, v in kaavio.items():
+        if str(getattr(k, "schema", k)) == kentta:
+            return list(getattr(v, "container", None) or [])
+    return []
+
+
+def _zha_tuntematon(hallinta, fid, tulos, laji, vaiheet):
+    """🩺 Tuntematon ZHA-vaihe: virta perutaan ja syyn mukana kulkevat vaihe, laji, valikon valinnat ja lomakkeen
+    kenttien nimet (ei arvoja), jotta seuraava HA:n muutos nähdään heti sovelluksessa (Home 1 17.12.2026)."""
+    if fid:
+        try:
+            hallinta.async_abort(fid)
+        except Exception:  # noqa: BLE001
+            pass
+    raise Hylatty("zha_tuntematon_vaihe", {
+        "zha_vaihe": str(tulos.get("step_id") or "")[:60] or None,
+        "zha_laji": str(laji)[:40],
+        "zha_valinnat": [str(x)[:60] for x in list(tulos.get("menu_options") or [])][:20],
+        "zha_kentat": _zha_kentat(tulos),
+        "vaiheet": [str(x)[:60] for x in vaiheet][:20],
+    })
+
+
 def _arvo(x):
     """Enum → arvo. HA:n FlowResultType on enum vanhoissa ja uusissa versioissa."""
     return getattr(x, "value", x)
@@ -3300,8 +3332,17 @@ class Hallinta:
 
     async def _zha_asenna(self, tiedot):
         """Ajaa ZHA:n lisäyksen läpi annetulle radiolle: käsin syötetty polku, tyyppi, nopeus,
-        suositeltu verkko. Palauttaa valmiin merkinnän tai vaiheen, jota ei osattu."""
+        suositeltu verkko. Palauttaa valmiin merkinnän tai vaiheen, jota ei osattu.
+
+        🛠 1.85.1 (Niko 17.12.2026, Pi 4, HAOS 18.5, SLZB-07Mg24 USB → zha_tuntematon_vaihe):
+        · USB-tikulle jatketaan HA:n omaa USB-löytöä (lähde «usb», vaihe «confirm»), jos sellainen on tasan yksi.
+        · Käyttäjävirrassa portti valitaan HA:n omasta listasta, jolloin HA tunnistaa radiotyypin ja nopeuden itse;
+          «Enter Manually» vain, jos porttia ei listassa ole.
+        · Tuntematon vaihe kertoo diagnostiikan (vaihe, laji, valikon valinnat, lomakkeen kenttien nimet; ei arvoja).
+        🔴 Uusi verkko tai radion omat asetukset. Ei koskaan vanhan radion nollausta, varmuuskopion palautusta eikä
+        koordinaattorin IEEE:n ylikirjoitusta ilman käyttäjää: ne ovat siirron (radiovaihto.py) vaiheita."""
         import asyncio
+        import os
 
         polku, tyyppi, nopeus = await self._radio_polku(tiedot)   # 1.54.0: myös USB-tikku
         kaytossa = self._zha_polut()
@@ -3313,8 +3354,20 @@ class Hallinta:
             raise Hylatty("zha_toinen_radio")
         kuvaus = self._radiotyypit()[tyyppi].description
         hallinta = self.hass.config_entries.flow
-        tulos = await hallinta.async_init("zha", context={"source": "user"})
         vaiheet = []
+        tulos = None
+        if str(polku).startswith("/dev/"):
+            try:
+                loydot = [f for f in hallinta.async_progress_by_handler("zha")
+                          if (f.get("context") or {}).get("source") == "usb"]
+            except Exception:  # noqa: BLE001 – vanha HA ilman listaa → käyttäjävirta
+                loydot = []
+            if len(loydot) == 1:
+                vaiheet.append("usb")
+                tulos = await hallinta.async_configure(loydot[0]["flow_id"], {})
+        if tulos is None:
+            tulos = await hallinta.async_init("zha", context={"source": "user"})
+        oikea = None
         for _ in range(16):
             laji = str(_arvo(tulos.get("type")))
             vaihe = tulos.get("step_id")
@@ -3322,7 +3375,7 @@ class Hallinta:
             if laji == "create_entry":
                 return {"tila": "asennettu", "polku": polku, "radiotyyppi": tyyppi, "vaiheet": vaiheet}
             if laji == "abort":
-                raise Hylatty("zha_" + str(tulos.get("reason") or "keskeytyi")[:40])
+                raise Hylatty("zha_" + str(tulos.get("reason") or "keskeytyi")[:40], {"vaiheet": vaiheet})
             fid = tulos["flow_id"]
             if laji == "progress" or laji == "show_progress":
                 await asyncio.sleep(1)
@@ -3338,15 +3391,19 @@ class Hallinta:
                         tulos = await hallinta.async_configure(fid, {"next_step_id": toive})
                         break
                 else:
-                    hallinta.async_abort(fid)
-                    raise Hylatty("zha_tuntematon_vaihe")
+                    _zha_tuntematon(hallinta, fid, tulos, laji, vaiheet)
                 continue
             if laji == "form":
                 if tulos.get("errors"):
                     hallinta.async_abort(fid)
-                    raise Hylatty("radio_ei_vastaa" if vaihe == "manual_port_config" else "zha_virhe")
+                    raise Hylatty("radio_ei_vastaa" if vaihe == "manual_port_config" else "zha_virhe",
+                                  {"vaiheet": vaiheet, "zha_virheet": [str(k) for k in (tulos.get("errors") or {})][:10]})
                 if vaihe == "choose_serial_port":
-                    tulos = await hallinta.async_configure(fid, {"path": "Enter Manually"})
+                    if oikea is None:
+                        oikea = await self.hass.async_add_executor_job(os.path.realpath, polku)
+                    portit = _zha_valinnat(tulos, "path")
+                    sopiva = [p for p in portit if p != "Enter Manually" and str(p).split(" - ")[0] in (oikea, polku)]
+                    tulos = await hallinta.async_configure(fid, {"path": sopiva[0] if len(sopiva) == 1 else "Enter Manually"})
                 elif vaihe == "manual_pick_radio_type":
                     tulos = await hallinta.async_configure(fid, {"radio_type": kuvaus})
                 elif vaihe == "manual_port_config":
@@ -3354,11 +3411,10 @@ class Hallinta:
                 elif vaihe in ("verify_radio", "confirm"):
                     tulos = await hallinta.async_configure(fid, {})
                 else:
-                    hallinta.async_abort(fid)
-                    raise Hylatty("zha_tuntematon_vaihe")
+                    _zha_tuntematon(hallinta, fid, tulos, laji, vaiheet)
                 continue
-            raise Hylatty("zha_tuntematon_vaihe")
-        raise Hylatty("zha_tuntematon_vaihe")
+            _zha_tuntematon(hallinta, fid, tulos, laji, vaiheet)
+        _zha_tuntematon(hallinta, None, tulos or {}, "liian_monta_vaihetta", vaiheet)
 
     # ═══ VAIHE 2: HACS ═══════════════════════════════════════════════════════
     #
