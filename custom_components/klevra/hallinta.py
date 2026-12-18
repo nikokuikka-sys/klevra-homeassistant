@@ -1543,6 +1543,26 @@ class Hallinta:
             raise Hylatty("asetus_ei_kelpaa") from None
         return {"laite_historia": await laitehistoria.hae(self.hass, eid, tunnit, self._jalkeen(tiedot))}
 
+    # ── 🧵 Matter-laitteen verkko (HALLINTA 80, Niko 18.12.2026: W500 «Thread, Homey Pro») ──
+
+    async def _matter_verkko(self, tiedot):
+        """Matter-laitteen verkko: tyyppi (thread/wifi/ethernet), Thread-verkon nimi ja reititysrooli. Vain luku; tyhjä, jos solmu ei kerro."""
+        from .matterverkko import solmu_id_tunnisteesta, verkko_tiedot
+
+        laite = self._laite_tunnisteesta(tiedot.get("laite_id"))
+        solmu_id = solmu_id_tunnisteesta(getattr(laite, "identifiers", None))
+        if solmu_id is None:
+            return {"matter_verkko": {}}
+        try:
+            from homeassistant.components.matter.helpers import get_matter
+
+            asiakas = get_matter(self.hass).matter_client
+            solmu = next((n for n in asiakas.get_nodes() if getattr(n, "node_id", None) == solmu_id), None)
+        except Exception:  # noqa: BLE001 - Matter ei käytössä tai API muuttunut: ei tietoa, ei virhettä
+            return {"matter_verkko": {}}
+        attribuutit = getattr(getattr(solmu, "node_data", None), "attributes", None) if solmu else None
+        return {"matter_verkko": verkko_tiedot(attribuutit if isinstance(attribuutit, dict) else None)}
+
     # ── 🧩 Laitteen pois päältä olevat entiteetit (HALLINTA 75, Tekniset tiedot erä 3) ──
 
     async def _entiteetit_poissa(self, tiedot):
