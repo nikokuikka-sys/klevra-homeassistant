@@ -209,6 +209,10 @@ RYHMA_MAX = 10
 HALLINTA_VERSIO = 78
 LISAOSA_VERSIO = "1.100.0"
 HALLINTA_TOIMINNOT = (
+    # ── 📻 HALLINTA 79 (Home 10, Niko 18.12.2026 Radio-opas; numero annetaan julkaisussa) ──
+    "slzb_radiot",       # {host}: SLZB-radiot ([{idx, piiri, rooli, versio, portti, zha, tarjolla}]), vain luku
+    "slzb_rooli_vaihda",  # {host, radio, rooli: zigbee|thread, vahvistettu: true, poista_zha?}: flash laitteen API:lla (vain katalogin tuotantofirmware)
+    "slzb_rooli_tila",   # {vaihto: {vaihe, nro, virhe, huomio, …}}
     # ── 🔌 HALLINTA 77 (Home 10, Niko 18.12.2026 Sensibo: toisen paikan laite pois listasta; numero annetaan julkaisussa) ──
     "laite_kaytto",  # {laite_id, integraatio, poissa: bool, vahvistettu: true}: laiterekisterin disabled_by=user ↔ None; ei poistoa, ei tilin muutoksia
     # ── 🔑 HALLINTA 76 (Home 1 18.12.2026, ViCare OAuth vaihtoehto A; numero annetaan julkaisussa) ──
