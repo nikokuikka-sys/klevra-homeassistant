@@ -198,7 +198,10 @@ RYHMA_MAX = 10
 #    palauttaa edellisen. Varakopio /config/.klevra_paivitys (EI custom_componentsissa: HA lataisi sen). LISAOSA_VERSIO julkaisussa.
 # ── 🔌 HALLINTA 68 (Home 1 18.12.2026, varattu Home 8:lle): shelly_asetukset – Shelly-laitteiden input-tyypit, in_mode ja laitteen omat
 #    paikalliset toiminnot (Webhook.List / Gen1 actions) vain luettavaksi. URL:stä vain isäntä, metodi ja id/on/turn. LISAOSA_VERSIO julkaisussa.
-HALLINTA_VERSIO = 71
+# ── 📈 HALLINTA 72 (Home 6, Home 1 18.12.2026 klo 8.55: 70 Home 2, 71 Home 7, 72 tämä): anturi_historia – minkä tahansa numeerisen
+#    entiteetin historia HA:n tallentimesta (tilastot mean/min/max tai change, muuten tilamuutokset). Havainnoissa `piilotettu`
+#    (hidden_by) sekä laitteen `laite_versio` ja `laite_hw` laiterekisteristä. LISAOSA_VERSIO julkaisussa.
+HALLINTA_VERSIO = 72
 LISAOSA_VERSIO = "1.93.0"
 HALLINTA_TOIMINNOT = (
     # ── laitehaku (HALLINTA 70, Home 1 18.12.2026: Vallox lähiverkosta ilman IP-osoitetta; versionumero annetaan julkaisussa) ──
@@ -427,6 +430,8 @@ HALLINTA_TOIMINNOT = (
     # ── 1.48.0 (HALLINTA_VERSIO 29): laitteen historia, korjausehdotus #187 [Niko 16.12.2026 «milloin se on syttynyt ja
     #    milloin se on sammunut … onko se käynnistetty kytkimestä vai liiketunnistin vai ajastus»] ──
     "laite_historia",      # {entiteetti, tunnit ≤ 744, jalkeen?} → tapahtumat uusin ensin: aika, tila, syy, selite (lokikirjasta)
+    # ── HALLINTA 72 (Home 6, klevra-home docs/suunnitelmat/tekniset-tiedot.md erä 2; numero Home 1:ltä 18.12.2026) ──
+    "anturi_historia",     # {entiteetti, jakso 24h|7pv|30pv|365pv} → {laji kertyva|mittaus|tila, yksikko, pisteet ≤ 500} HA:n tilastoista
     # ── 1.47.0 (HALLINTA_VERSIO 28): puhaltimen hiljainen aika (hiljainen_alku/_loppu minuutteina), korjausehdotus #179 ──
     # ── 1.46.1 (HALLINTA_VERSIO 28): kaikki_valot_pois kohdistuu vain oikeisiin valoihin (ei entity_categorya, ei
     #    piilotettuja, ei valoryhmiä) — ei HA:n «all» (sammuttaisi laitteiden merkkivalot) [Niko «erottele tekniikan valoista»] ──
