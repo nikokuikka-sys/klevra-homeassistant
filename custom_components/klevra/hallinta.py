@@ -1522,6 +1522,54 @@ class Hallinta:
             raise Hylatty("asetus_ei_kelpaa") from None
         return {"laite_historia": await laitehistoria.hae(self.hass, eid, tunnit, self._jalkeen(tiedot))}
 
+    # ── 🧩 Laitteen pois päältä olevat entiteetit (HALLINTA 75, Tekniset tiedot erä 3) ──
+
+    async def _entiteetit_poissa(self, tiedot):
+        """Laitteen entiteetit, jotka ovat pois päältä (HA:n entity registry `disabled_by`). Vain luku; vain integraation oma
+        oletus (`integration`) voidaan ottaa käyttöön, käyttäjän tai laitteen/konfiguraation poiskytkentää ei ylikirjoiteta."""
+        from homeassistant.helpers import entity_registry
+
+        laite = self._laite_tunnisteesta(tiedot.get("laite_id"))
+        er = entity_registry.async_get(self.hass)
+        rivit = []
+        for e in entity_registry.async_entries_for_device(er, laite.id, include_disabled_entities=True):
+            syy = _arvo(e.disabled_by) if e.disabled_by else None
+            if not syy:
+                continue
+            rivit.append({
+                "entiteetti": e.entity_id,
+                "nimi": str(e.name or e.original_name or e.entity_id)[:80],
+                "alusta": str(e.platform or "")[:40],
+                "syy": str(syy),
+                "voi_ottaa_kayttoon": str(syy) == "integration",
+            })
+            if len(rivit) >= 100:
+                break
+        return {"entiteetit_poissa": sorted(rivit, key=lambda r: r["nimi"].lower())}
+
+    async def _entiteetti_ota_kayttoon(self, tiedot):
+        """Ota integraation oletuksena pois päältä oleva entiteetti käyttöön (sama kuin HA:n «Ota käyttöön»). Vahvistus pakollinen:
+        HA lataa integraation uudelleen noin 30 s kuluttua, jolloin laitteen muutkin entiteetit voivat hetkeksi katketa."""
+        from homeassistant.helpers import entity_registry
+
+        if self.jaettu is not None:
+            raise Hylatty("vain_omistaja")
+        if tiedot.get("vahvistettu") is not True:
+            raise Hylatty("vahvistus_tarvitaan")
+        eid = str(tiedot.get("entiteetti") or "").strip()
+        if not re.fullmatch(r"[a-z_]+\.[a-z0-9_]+", eid):
+            raise Hylatty("laite_ei_kelpaa")
+        er = entity_registry.async_get(self.hass)
+        e = er.async_get(eid)
+        if e is None:
+            raise Hylatty("laitetta_ei_loydy")
+        if not e.disabled_by:
+            return {"entiteetti_ota_kayttoon": {"entiteetti": eid, "jo_kaytossa": True}}
+        if str(_arvo(e.disabled_by)) != "integration":
+            raise Hylatty("entiteetti_ei_integraation_poissa")
+        er.async_update_entity(eid, disabled_by=None)
+        return {"entiteetti_ota_kayttoon": {"entiteetti": eid, "jo_kaytossa": False}}
+
     async def _anturi_historia(self, tiedot):
         """📈 HALLINTA 72: minkä tahansa numeerisen entiteetin historia HA:n tilastoista (klevra-home tekniset tiedot, erä 2)."""
         from . import anturihistoria

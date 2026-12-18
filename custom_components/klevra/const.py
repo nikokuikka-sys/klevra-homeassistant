@@ -204,6 +204,9 @@ RYHMA_MAX = 10
 HALLINTA_VERSIO = 74
 LISAOSA_VERSIO = "1.96.0"
 HALLINTA_TOIMINNOT = (
+    # ── HALLINTA 75 (Home 6, Tekniset tiedot erä 3, Niko 18.12.2026 Vallox; numero annetaan julkaisussa) ──
+    "entiteetit_poissa",       # {laite_id} → laitteen pois päältä olevat entiteetit [{entiteetti, nimi, alusta, syy, voi_ottaa_kayttoon}] (vain luku)
+    "entiteetti_ota_kayttoon",  # {entiteetti, vahvistettu: true}: disabled_by=integration → None (HA lataa integraation uudelleen itse)
     # ── Thread-radion ohjattu asennus (E1b, HALLINTA 74; versionumero annetaan julkaisussa) ──
     "thread_tila",     # asennuksen vaihe + onko otbr/matter-integraatio käytössä (thread.py)
     "thread_asenna",   # {host, portti, nopeus, vahvistettu}: OTBR + Matter Server, vain radion asetukset (thread.py)
