@@ -27,7 +27,8 @@ AULA_PALVELIN = "https://owella-hub-api-ps4a.onrender.com"
 SOVELLUKSET = ("klevra", "klevra-home")
 VARASTO = "https://github.com/nikokuikka-sys/klevra-homeassistant"
 LISAOSA = "klevra_etayhteys"
-OSOITE = re.compile(r"^https://[a-z0-9]{4,32}-koti\.owella\.io$")
+# 1.103.0 (Niko 18.12.2026): myös klevra.io (Klevra Homen oma osoite), owella.io toimii rinnalla.
+OSOITE = re.compile(r"^https://[a-z0-9]{4,32}-koti\.(owella|klevra)\.io$")
 KOODI = re.compile(r"^[A-Za-z0-9_-]{20,128}$")
 TOKEN = re.compile(r"^[A-Za-z0-9_=+/.-]{40,4096}$")
 UUDELLEENKAYNNISTYS_VIIVE_S = 8

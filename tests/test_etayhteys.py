@@ -194,6 +194,9 @@ def test_ristiriita_ei_muuta_tiedostoa(tmp_path):
 @pytest.mark.parametrize("muutos,syy", [
     ({"osoite": "https://evil.example.com"}, "osoite_ei_kelpaa"),
     ({"osoite": "https://abcd1234.home.owella.io"}, "osoite_ei_kelpaa"),
+    ({"osoite": "https://abcd1234-koti.klevra.io.evil.com"}, "osoite_ei_kelpaa"),
+    ({"osoite": "https://abcd1234-koti.klevraXio"}, "osoite_ei_kelpaa"),
+    ({"osoite": "https://abcd1234-koti.toinen.io"}, "osoite_ei_kelpaa"),
     ({"nouto_koodi": "lyhyt"}, "koodi_vanhentunut"),
     ({"sovellus": "../muu"}, "sovellus_ei_kelpaa"),
 ])
@@ -330,3 +333,11 @@ def test_nouto_lahettaa_portin(monkeypatch):
     token = asyncio.run(E.nouda_token(_api_hass(80, False), "k" * 43, "klevra-home"))
     assert token.startswith("eyJ")
     assert lahetetty == {"nouto_koodi": "k" * 43, "portti": 80, "ssl": False}
+
+
+def test_klevra_io_osoite_kelpaa():
+    """1.103.0: <tunnus>-koti.klevra.io hyväksytään, owella.io edelleen."""
+    e = E
+    assert e.OSOITE.match("https://abcd1234-koti.klevra.io")
+    assert e.OSOITE.match("https://abcd1234-koti.owella.io")
+    assert not e.OSOITE.match("https://abcd1234-koti.klevra.io/x")
