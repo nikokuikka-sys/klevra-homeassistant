@@ -40,3 +40,13 @@ def nimi_oma(laite):
     if laite is None:
         return None
     return bool(str(getattr(laite, "name_by_user", None) or "").strip())
+
+
+IOT_LUOKAT = frozenset({"local_push", "local_polling", "cloud_push", "cloud_polling", "assumed_state", "calculated"})
+
+
+def iot_luokka(integraatio):
+    """🌐 Integraation manifestin iot_class (Niko 18.12.2026: «ohjataanko laitetta paikallisesti vai pilven kautta»).
+    `integraatio` = homeassistant.loader.Integration tai None. Vain tunnetut arvot; muuten None (palvelin ei arvaa)."""
+    arvo = getattr(integraatio, "iot_class", None) if integraatio is not None else None
+    return arvo if arvo in IOT_LUOKAT else None

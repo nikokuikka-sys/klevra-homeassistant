@@ -543,6 +543,24 @@ class Klevrasilta:
         except Exception:  # noqa: BLE001  rekisterin rakenne vaihtelee versioittain; tunnus on lisätieto
             return None, None, None
 
+    def _iot_luokka(self, domain):
+        """🌐 Integraation iot_class manifestista (välimuisti domainia kohden). Ei kaada havaintoja: puuttuva → None."""
+        if not domain:
+            return None
+        muisti = self.__dict__.setdefault("_iot_luokat", {})
+        if domain in muisti:
+            return muisti[domain]
+        try:
+            from homeassistant.loader import async_get_loaded_integration
+
+            from .laitetunnus import iot_luokka
+
+            arvo = iot_luokka(async_get_loaded_integration(self.hass, domain))
+        except Exception:  # noqa: BLE001  integraatio ei vielä ladattu (käynnistys) tai vanha HA: ei välimuistiin, kokeillaan uudelleen
+            return None
+        muisti[domain] = arvo
+        return arvo
+
     def _kerros_ja_tunnisteet(self, alue, merkinta, laite):
         """(kerroksen nimi | None, [tunnisteiden nimet]). Ei koskaan heitä: rekisterit puuttuvat vanhasta HA:sta."""
         kerros = None
@@ -619,6 +637,8 @@ class Klevrasilta:
                     "integraatio": integraatio,
                     # 🏷️ 1.88.2: laitteella on HA:ssa käyttäjän antama nimi (name_by_user); Shelly Cloudin nimi ei yliaja sitä.
                     "laite_nimi_oma": laite_nimi_oma,
+                    # 🌐 1.92.x: integraation iot_class (local_push / cloud_polling …), laitesivun «Ohjaus»-kortille. Palvelin ohittaa vanhana.
+                    "iot_class": self._iot_luokka(integraatio),
                     # 🔴 `laji` ON device_class, EI entity_category.
                     # Palvelin kirjoittaa `laji`:n suoraan `device_class`-
                     # attribuuttiin (kotiSilta.js), ja device_class ratkaisee
