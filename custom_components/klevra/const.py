@@ -196,7 +196,7 @@ RYHMA_MAX = 10
 #    palauttaa edellisen. Varakopio /config/.klevra_paivitys (EI custom_componentsissa: HA lataisi sen). LISAOSA_VERSIO julkaisussa.
 # ── 🔌 HALLINTA 68 (Home 1 18.12.2026, varattu Home 8:lle): shelly_asetukset – Shelly-laitteiden input-tyypit, in_mode ja laitteen omat
 #    paikalliset toiminnot (Webhook.List / Gen1 actions) vain luettavaksi. URL:stä vain isäntä, metodi ja id/on/turn. LISAOSA_VERSIO julkaisussa.
-HALLINTA_VERSIO = 68
+HALLINTA_VERSIO = 70
 LISAOSA_VERSIO = "1.90.1"
 HALLINTA_TOIMINNOT = (
     "tila",            # HA-versio, integraatiot, Zigbee/Matter valmiina?
@@ -317,7 +317,7 @@ HALLINTA_TOIMINNOT = (
     # ── 🛒 HALLINTA 64: Marketplacen varoituksen hyväksyntä sovelluksesta (Home 1 17.12.2026, hyväksytty) ──
     #    Vain omistajan/Hallinnoijan pyynnöstä (palvelin tarkistaa roolin ja kirjaa muutoslokiin); kirjataan HA:n omistajakäyttäjälle.
     "marketplace_hyvaksy",     # {hyvaksyn: true} → Marketplacen varoitus hyväksytty omistajan HA-käyttäjälle
-    # ── 🩺 HALLINTA (numero Home 1:ltä): LK Systems -diagnostiikka (Home 1 18.12.2026, Klevran oma LK-integraatio, vaihe 1) ──
+    # ── 🩺 HALLINTA 70: LK Systems -diagnostiikka (Home 1 18.12.2026, Klevran oma LK-integraatio, vaihe 1) ──
     "lk_diagnoosi",            # → {lk: {login_status, login_avaimet, access_token{tyhja,jwt,pituus}, kayttaja_status, tulkinta…}} EI arvoja
     # ── 👤 Vuokralaite: HA:n käyttäjät ja laitteen kunto (HALLINTA 58; Niko 17.12.2026 ~8.15) ──
     #    kayttajat.py. Luotava käyttäjä on AINA system-users; vaihto ja esto vain Klevran luomille; ei salasanoja tulokseen.
