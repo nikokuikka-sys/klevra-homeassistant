@@ -212,9 +212,12 @@ RYHMA_MAX = 10
 #    vain poista_zha:llä, firmware vain SMLIGHTin katalogista), slzb_rooli_tila.
 #    1.103.0 (HALLINTA 79, ei uutta numeroa; Niko 18.12.2026): etäyhteyden osoite voi olla myös <tunnus>-koti.klevra.io (owella.io rinnalla).
 #    1.104.0 / HALLINTA 80 (Home 2, Home 1 18.12.2026): matter_verkko – Matter-solmun verkko (Thread-verkon nimi, tyyppi, rooli), vain luku.
+#    HALLINTA 82 (Home 9, Home 1 18.12.2026, Ring-kamerat): kamera_tapahtumat – event-entiteetin tapahtumat (aika + laji) HA:n tallentimesta, vain luku. Versio julkaisussa.
 HALLINTA_VERSIO = 80
 LISAOSA_VERSIO = "1.104.0"
 HALLINTA_TOIMINNOT = (
+    # ── 📷 HALLINTA 82 (Home 9, Niko 18.12.2026 Ring; numero annetaan julkaisussa) ──
+    "kamera_tapahtumat",  # {entiteetti: event.*, tunnit ≤168, enintaan ≤100} → {tapahtumat: [{t, tyyppi}]} HA:n tallentimesta (kameratapahtumat.py), vain luku
     # ── 🧵 HALLINTA 80 (Home 2, Home 1 18.12.2026, W500 «Thread, Homey Pro»; numero annetaan julkaisussa) ──
     "matter_verkko",  # {laite_id}: Matter-laitteen verkko {tyyppi, verkko_nimi, rooli} solmun omista attribuuteista (vain luku, matterverkko.py)
     # ── 📻 HALLINTA 79 (Home 10, Niko 18.12.2026 Radio-opas; numero annetaan julkaisussa) ──
