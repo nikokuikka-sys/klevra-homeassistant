@@ -199,7 +199,7 @@ RYHMA_MAX = 10
 # ── 🔌 HALLINTA 68 (Home 1 18.12.2026, varattu Home 8:lle): shelly_asetukset – Shelly-laitteiden input-tyypit, in_mode ja laitteen omat
 #    paikalliset toiminnot (Webhook.List / Gen1 actions) vain luettavaksi. URL:stä vain isäntä, metodi ja id/on/turn. LISAOSA_VERSIO julkaisussa.
 HALLINTA_VERSIO = 69
-LISAOSA_VERSIO = "1.91.4"
+LISAOSA_VERSIO = "1.91.5"
 HALLINTA_TOIMINNOT = (
     "tila",            # HA-versio, integraatiot, Zigbee/Matter valmiina?
     "loydetyt",        # HA:n itse löytämät laitteet (zeroconf, dhcp, ssdp…)
@@ -257,6 +257,7 @@ HALLINTA_TOIMINNOT = (
     "kiukaat",         # 🧖 saunan kiukaat (lämpöanturin mukaan arvioitu kulutus): asetukset, tila, tänään kWh
     "kiuas_aseta",     # {anturi, nimi, teho_w, asetukset}; teho 0 poistaa
     "kiuas_laske_takautuvasti",  # {anturi, alkaen?} → kulutus lämpöhistoriasta energia-anturin tilastoihin (HALLINTA 47)
+    # ── 1.91.5 (HALLINTA_VERSIO 69, ei uutta numeroa): lk_diagnoosi → ongelma (401:n problem+json peitettynä), jwt (claimit ilman allekirjoitusta), kokeet (api-version 2, ilman User-Agentia, auth/user); LK-korjaus vaihe A (Home 4) ──
     # ── 1.91.4 (HALLINTA_VERSIO 69, ei uutta numeroa): oletuspalvelin https://api.klevra.io (domainsiirto, vanha laskuposti.com toimii rinnalla) ──
     # ── 1.91.2 (HALLINTA_VERSIO 69, ei uutta numeroa): tehtävät taustakaistoissa (turva: palo/hälytin/Kotona-Poissa; yleinen), pääsilmukka ei odota; zwave_tila-vaiheiden aikaraja 5 s (klevra-home: nouto-p95 30–38 s) ──
     # ── 1.91.1 (HALLINTA_VERSIO 69, ei uutta numeroa): havainnoissa integraation iot_class (laitteen Ohjaus-kortti: paikallinen vai pilvi) ──
