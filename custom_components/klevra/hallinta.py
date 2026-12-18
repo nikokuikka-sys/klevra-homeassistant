@@ -3449,6 +3449,39 @@ class Hallinta:
         if t:
             rivi.update(thread=True, thread_nopeus=t[1], thread_versio=t[2])
 
+    @staticmethod
+    def _mac_avain(mac):
+        """MAC vertailtavaan muotoon (pienet kirjaimet, vain heksat); None, jos ei kelvollinen."""
+        m = "".join(c for c in str(mac or "").lower() if c in "0123456789abcdef")
+        return m if len(m) == 12 else None
+
+    def _radio_macit(self):
+        """{host: MAC} HA:n smlight-merkinnöistä ja keskeneräisistä löydöistä (unique_id on SMLIGHTilla MAC, format_mac)."""
+        macit = {}
+        for e in self.hass.config_entries.async_entries():
+            if e.domain in self.RADIO_DOMAINIT:
+                h, m = self._host_kelpaa(self._host_merkinnasta(e)), self._mac_avain(getattr(e, "unique_id", None))
+                if h and m:
+                    macit[h] = m
+        try:
+            for flow in list(getattr(self.hass.config_entries.flow, "_progress", {}).values()):
+                if getattr(flow, "handler", None) in self.RADIO_DOMAINIT:
+                    h, m = self._host_kelpaa(getattr(flow, "_host", None)), self._mac_avain(getattr(flow, "unique_id", None))
+                    if h and m:
+                        macit[h] = m
+        except Exception:  # noqa: BLE001  löydöt ovat lisätieto
+            pass
+        return macit
+
+    def _ilman_vanhoja_osoitteita(self, hostit, tiedot, macit):
+        """Pudottaa osoitteen, joka ei vastaa /ha_info:iin ja jonka MAC löytyy toisesta, vastaavasta osoitteesta (sama laite, uusi IP)."""
+        elossa = {}
+        for h in hostit:
+            m = self._mac_avain((tiedot.get(h) or {}).get("mac")) if tiedot.get(h) else None
+            if m:
+                elossa[m] = h
+        return [h for h in hostit if tiedot.get(h) or macit.get(h) not in elossa]
+
     async def _slzb_tiedot(self, host):
         """GET /ha_info yhdelle hostille; None, jos ei SMLIGHT-laitetta tai ei vastausta."""
         from . import laitehaku
@@ -3493,6 +3526,13 @@ class Hallinta:
             hostit = list(dict.fromkeys(hostit + [l["host"] for l in haku["laitteet"]]))[:4]
         radiot = []
         smlight = {}
+        # 🧹 Vanhat osoitteet (Niko 18.12.2026 klo 18.41): sama laite (MAC) uudessa osoitteessa → vanhaa ei näytetä. Vain kun osoitteita on 2+.
+        if len(hostit) > 1:
+            import asyncio
+
+            for h_, t_ in zip(hostit, await asyncio.gather(*[self._slzb_tiedot(x) for x in hostit])):
+                smlight[h_] = t_
+            hostit = self._ilman_vanhoja_osoitteita(hostit, smlight, self._radio_macit())
         for host in hostit:
             for portti in self.RADIO_PORTIT:
                 polku = "socket://%s:%d" % (host, portti)
@@ -3508,6 +3548,8 @@ class Hallinta:
                     if host not in smlight:
                         smlight[host] = await self._slzb_tiedot(host)
                     t = smlight[host]
+                    if not t:
+                        rivi["ei_tavoitettavissa"] = True   # ei /ha_info-vastausta: vanha osoite tai laite pois päältä
                     if t:
                         rivi["laite_vastaa"] = True
                         if t.get("malli"):
