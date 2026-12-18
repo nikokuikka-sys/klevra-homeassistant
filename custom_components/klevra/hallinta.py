@@ -3243,6 +3243,38 @@ class Hallinta:
                     return nimi, int(nopeus or baud)
         return None
 
+    # ═══ THREAD-RADION TUNNISTUS (Niko 18.12.2026: «tunnistaa myös tuon toisen») ═══
+    # SLZB-MR2:n EFR32 (portti 6638) voi olla OpenThread RCP, ja se puhuu Spinel-protokollaa (HDLC-lite). Tunnistus kysyy
+    # radiolta NCP_VERSION-ominaisuuden (PROP_VALUE_GET) universal-silabs-flasherin SpinelProtocol-toteutuksella
+    # (sama kirjasto kuin HA:n homeassistant_hardware): vain luku, ei resetointia eikä flashausta.
+    # 🔴 Ei arvausta: kirjasto puuttuu, ei vastausta tai versio ei ole OpenThread-merkkijono → None (rivi jää «ei_zigbee»).
+    # 🔴 Kutsutaan vasta, kun ZNP/EZSP-koe epäonnistui, portti on auki eikä sitä käytä ZHA tai Z-Wave JS.
+    RADIO_THREAD_NOPEUDET = (460800,)
+
+    @staticmethod
+    def _thread_versio_kelpaa(versio):
+        """NCP_VERSION-merkkijono OpenThread-radiolta, esim. «SL-OPENTHREAD/2.2.2.0_GitHub-91fa1f455» (lähde: flasherin spinel.py)."""
+        teksti = str(versio or "")
+        return "openthread" in teksti.lower()
+
+    async def _tunnista_thread(self, polku, nopeudet=None):
+        """Palauttaa (\"thread\", nopeus, versio) tai None. Virhe, aikakatkaisu ja puuttuva kirjasto = None."""
+        import asyncio
+
+        try:
+            from universal_silabs_flasher.flasher import Flasher
+        except Exception:  # noqa: BLE001  kirjasto ei ole asennettu: ei arvata
+            return None
+        for baud in nopeudet or self.RADIO_THREAD_NOPEUDET:
+            try:
+                tulos = await asyncio.wait_for(Flasher(device=polku).probe_spinel(baud), 15)
+            except Exception:  # noqa: BLE001  ei Spinel-vastausta tällä nopeudella
+                continue
+            versio = getattr(getattr(tulos, "version", None), "orig_version", None) or str(getattr(tulos, "version", "") or "")
+            if self._thread_versio_kelpaa(versio):
+                return "thread", int(getattr(tulos, "baudrate", baud) or baud), str(versio)[:80]
+        return None
+
     # ═══ USB-ZIGBEE-TIKUT (1.54.0, HALLINTA_VERSIO 32) [Niko 16.12.2026: SMLIGHT SLZB-07Mg24] ═══
     # Tikku valitaan Home Assistantin omasta sarjaporttiluettelosta (by-id-polku), vapaata polkua ei hyväksytä.
     # Käytössä olevaa porttia ei koeta (ZHA:n yhteys katkeaisi), eikä Z-Waven käyttämää.
@@ -3285,6 +3317,12 @@ class Hallinta:
         host = await self._radioosoite().parempi(host)
         return "socket://%s:%d" % (host, portti), tyyppi, nopeus
 
+    @staticmethod
+    def _thread_rivi(rivi, t):
+        """Thread-RCP: rivi pysyy `ei_zigbee` (Zigbee-ehdotukset eivät muutu), mutta `thread` kertoo sen erikseen."""
+        if t:
+            rivi.update(thread=True, thread_nopeus=t[1], thread_versio=t[2])
+
     async def _radio_kartoita(self, tiedot):
         annettu = None
         if tiedot.get("host"):
@@ -3315,6 +3353,7 @@ class Hallinta:
                         rivi.update(tila="zigbee", zigbee=True, radiotyyppi=t[0], nopeus=t[1])
                     else:
                         rivi.update(tila="ei_zigbee", zigbee=False)
+                        self._thread_rivi(rivi, await self._tunnista_thread(polku))
                 radiot.append(rivi)
         # 🔌 1.54.0: USB-tikut (esim. SLZB-07Mg24) samaan listaan.
         for polku, kuvaus in list((await self._zigbee_usb_portit()).items())[:4]:
@@ -3327,6 +3366,7 @@ class Hallinta:
                     rivi.update(tila="zigbee", zigbee=True, radiotyyppi=t[0], nopeus=t[1])
                 else:
                     rivi.update(tila="ei_zigbee", zigbee=False)
+                    self._thread_rivi(rivi, await self._tunnista_thread(polku, self.USB_NOPEUDET))
             radiot.append(rivi)
         zigbee = [r for r in radiot if r.get("tila") == "zigbee"]
         return {
