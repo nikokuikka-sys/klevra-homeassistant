@@ -100,5 +100,5 @@ def test_toiminto_lukee_vain():
 
 
 def test_rekisteroity_ja_versio():
-    assert "shelly_asetukset" in const.HALLINTA_TOIMINNOT and const.HALLINTA_VERSIO == 68
+    assert "shelly_asetukset" in const.HALLINTA_TOIMINNOT and const.HALLINTA_VERSIO >= 68
     assert hasattr(hallinta.Hallinta, "_shelly_asetukset")

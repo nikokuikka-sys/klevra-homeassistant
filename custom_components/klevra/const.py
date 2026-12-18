@@ -196,8 +196,8 @@ RYHMA_MAX = 10
 #    palauttaa edellisen. Varakopio /config/.klevra_paivitys (EI custom_componentsissa: HA lataisi sen). LISAOSA_VERSIO julkaisussa.
 # ── 🔌 HALLINTA 68 (Home 1 18.12.2026, varattu Home 8:lle): shelly_asetukset – Shelly-laitteiden input-tyypit, in_mode ja laitteen omat
 #    paikalliset toiminnot (Webhook.List / Gen1 actions) vain luettavaksi. URL:stä vain isäntä, metodi ja id/on/turn. LISAOSA_VERSIO julkaisussa.
-HALLINTA_VERSIO = 68
-LISAOSA_VERSIO = "1.90.1"
+HALLINTA_VERSIO = 69
+LISAOSA_VERSIO = "1.91.0"
 HALLINTA_TOIMINNOT = (
     "tila",            # HA-versio, integraatiot, Zigbee/Matter valmiina?
     "loydetyt",        # HA:n itse löytämät laitteet (zeroconf, dhcp, ssdp…)
@@ -255,6 +255,7 @@ HALLINTA_TOIMINNOT = (
     "kiukaat",         # 🧖 saunan kiukaat (lämpöanturin mukaan arvioitu kulutus): asetukset, tila, tänään kWh
     "kiuas_aseta",     # {anturi, nimi, teho_w, asetukset}; teho 0 poistaa
     "kiuas_laske_takautuvasti",  # {anturi, alkaen?} → kulutus lämpöhistoriasta energia-anturin tilastoihin (HALLINTA 47)
+    # ── 1.91.0 (HALLINTA_VERSIO 68→69): lk_diagnoosi – myLK-kirjautumisen diagnoosi (vain tilakoodit ja kenttien nimet; Niko 18.12.2026, oma LK-integraatio vaihe 1) ──
     # ── 1.90.1 (HALLINTA_VERSIO 68, ei uutta numeroa): tila kertoo integraation ei_kaynnissa_alkaen (setup_retry/setup_error), jotta sovellus voi sanoa «ei ole käynnistynyt N minuuttiin» (LK #162) ──
     # ── 1.90.0 (HALLINTA_VERSIO 67→68): shelly_asetukset – Shellyjen mallit, inputit, in_mode ja paikalliset toiminnot vain lukuna (Shelly-kytkinten paikallistus, Niko 18.12.2026) ──
     # ── 1.89.0 (HALLINTA_VERSIO 67, ei uutta numeroa): yön automaattinen itsepäivitys ilman update.klevra_home-entiteettiä (palvelin antaa version ja tiivisteen havaintovastauksessa) ──
@@ -317,6 +318,8 @@ HALLINTA_TOIMINNOT = (
     # ── 🛒 HALLINTA 64: Marketplacen varoituksen hyväksyntä sovelluksesta (Home 1 17.12.2026, hyväksytty) ──
     #    Vain omistajan/Hallinnoijan pyynnöstä (palvelin tarkistaa roolin ja kirjaa muutoslokiin); kirjataan HA:n omistajakäyttäjälle.
     "marketplace_hyvaksy",     # {hyvaksyn: true} → Marketplacen varoitus hyväksytty omistajan HA-käyttäjälle
+    # ── 🩺 HALLINTA 69: LK Systems -diagnostiikka (Home 1 18.12.2026, Klevran oma LK-integraatio, vaihe 1) ──
+    "lk_diagnoosi",            # → {lk: {login_status, login_avaimet, access_token{tyhja,jwt,pituus}, kayttaja_status, tulkinta…}} EI arvoja
     # ── 👤 Vuokralaite: HA:n käyttäjät ja laitteen kunto (HALLINTA 58; Niko 17.12.2026 ~8.15) ──
     #    kayttajat.py. Luotava käyttäjä on AINA system-users; vaihto ja esto vain Klevran luomille; ei salasanoja tulokseen.
     "kayttajat",               # HA:n käyttäjät (ei järjestelmäkäyttäjiä), klevra_luoma-merkintä; ei tokeneita
