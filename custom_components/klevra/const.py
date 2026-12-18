@@ -317,6 +317,8 @@ HALLINTA_TOIMINNOT = (
     # ── 🛒 HALLINTA 64: Marketplacen varoituksen hyväksyntä sovelluksesta (Home 1 17.12.2026, hyväksytty) ──
     #    Vain omistajan/Hallinnoijan pyynnöstä (palvelin tarkistaa roolin ja kirjaa muutoslokiin); kirjataan HA:n omistajakäyttäjälle.
     "marketplace_hyvaksy",     # {hyvaksyn: true} → Marketplacen varoitus hyväksytty omistajan HA-käyttäjälle
+    # ── 🩺 HALLINTA (numero Home 1:ltä): LK Systems -diagnostiikka (Home 1 18.12.2026, Klevran oma LK-integraatio, vaihe 1) ──
+    "lk_diagnoosi",            # → {lk: {login_status, login_avaimet, access_token{tyhja,jwt,pituus}, kayttaja_status, tulkinta…}} EI arvoja
     # ── 👤 Vuokralaite: HA:n käyttäjät ja laitteen kunto (HALLINTA 58; Niko 17.12.2026 ~8.15) ──
     #    kayttajat.py. Luotava käyttäjä on AINA system-users; vaihto ja esto vain Klevran luomille; ei salasanoja tulokseen.
     "kayttajat",               # HA:n käyttäjät (ei järjestelmäkäyttäjiä), klevra_luoma-merkintä; ei tokeneita

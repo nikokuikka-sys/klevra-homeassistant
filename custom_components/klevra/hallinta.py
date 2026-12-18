@@ -3561,6 +3561,48 @@ class Hallinta:
         return {"ladattu": nimi, "domain": HACS_OMA[1] if oma else HACS_KATALOGI[nimi], "vaatii_uudelleenkaynnistyksen": True,
                 "versio": getattr(d, "installed_version", None), "uusin": getattr(d, "last_version", None)}
 
+    async def _lk_diagnoosi(self, _tiedot):
+        """🩺 LK Systems -kirjautumisen rakenne ilman arvoja (lkdiagnoosi.py). Tunnukset luetaan kodin lksystems-entrystä eivätkä
+        lähde kodista; tulos sisältää vain tilakoodit, avainten nimet ja tokenin muodon."""
+        from homeassistant.helpers.aiohttp_client import async_get_clientsession
+
+        from .lkdiagnoosi import LK_OTSAKKEET, LK_PERUSOSOITE, tiivista
+
+        merkinnat = [e for e in self.hass.config_entries.async_entries("lksystems")]
+        if not merkinnat:
+            raise Hylatty("lksystems_puuttuu")
+        data = merkinnat[0].data or {}
+        tunnus, salasana = data.get("username"), data.get("password")
+        if not tunnus or not salasana:
+            raise Hylatty("lksystems_tunnukset_puuttuvat")
+        istunto = async_get_clientsession(self.hass)
+        import aiohttp
+
+        aika = aiohttp.ClientTimeout(total=20)
+        login_status, login_data, k_status, k_data = None, None, None, None
+        try:
+            async with istunto.post(LK_PERUSOSOITE + "auth/auth/login", json={"email": tunnus, "password": salasana},
+                                    headers=LK_OTSAKKEET, timeout=aika) as r:
+                login_status = r.status
+                try:
+                    login_data = await r.json(content_type=None)
+                except Exception:  # noqa: BLE001  ei JSONia: rakenne kertoo sen (avaimet = None)
+                    login_data = None
+            token = login_data.get("accessToken") if isinstance(login_data, dict) else None
+            if login_status == 200:
+                otsakkeet = {**LK_OTSAKKEET, "authorization": f"Bearer {token}"}
+                async with istunto.get(LK_PERUSOSOITE + "auth/auth/user", headers=otsakkeet, timeout=aika) as r:
+                    k_status = r.status
+                    try:
+                        k_data = await r.json(content_type=None)
+                    except Exception:  # noqa: BLE001
+                        k_data = None
+        except Exception as e:  # noqa: BLE001  verkkovirhe: vain luokan nimi, ei osoitetta eikä tunnuksia
+            return {"lk": {**tiivista(login_status, login_data, k_status, k_data), "verkkovirhe": type(e).__name__}}
+        finally:
+            tunnus = salasana = None
+        return {"lk": tiivista(login_status, login_data, k_status, k_data)}
+
     async def _marketplace_hyvaksy(self, tiedot):
         """🛒 Marketplacen varoituksen hyväksyntä (Home 1 17.12.2026): omistaja on lukenut varoituksen kokonaan suomeksi
         sovelluksessa ja painanut erillistä «Hyväksyn»-nappia. Palvelin sallii toiminnon vain omistajalle ja Hallinnoijalle ja
