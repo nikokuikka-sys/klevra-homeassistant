@@ -110,6 +110,9 @@ def test_matter_jo_liitetty_ja_ei_loydy(monkeypatch):
 def test_seuraajan_tila_state_eika_location_name():
     koodi = (pathlib.Path(__file__).resolve().parents[1] / "custom_components" / "klevra" / "device_tracker.py").read_text()
     assert "def state(self)" in koodi and "def location_name" not in koodi
+    # 🔴 vanha alias device_tracker.config_entry.TrackerEntity poistuu HA 2027.6; tuonti vain paketin juuresta
+    assert "device_tracker.config_entry" not in koodi
+    assert "from homeassistant.components.device_tracker import SourceType, TrackerEntity" in koodi
 
 
 def test_ei_vanhentuvia_laiterekisterikutsuja_koodissa():

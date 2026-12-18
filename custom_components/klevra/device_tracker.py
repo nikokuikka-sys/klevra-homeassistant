@@ -1,6 +1,5 @@
 """Klevra Homen puhelimet läsnäolona (1.25.0). Tila home/not_home puhelimen ilmoituksesta; ei sijaintia."""
-from homeassistant.components.device_tracker import SourceType
-from homeassistant.components.device_tracker.config_entry import TrackerEntity
+from homeassistant.components.device_tracker import SourceType, TrackerEntity
 
 from .kotipoissa import KOTIPOISSA_AVAIN, seuraaja_id
 
