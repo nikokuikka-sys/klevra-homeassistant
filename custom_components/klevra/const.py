@@ -204,6 +204,9 @@ RYHMA_MAX = 10
 HALLINTA_VERSIO = 73
 LISAOSA_VERSIO = "1.95.0"
 HALLINTA_TOIMINNOT = (
+    # ── Thread-radion ohjattu asennus (E1b, HALLINTA 74; versionumero annetaan julkaisussa) ──
+    "thread_tila",     # asennuksen vaihe + onko otbr/matter-integraatio käytössä (thread.py)
+    "thread_asenna",   # {host, portti, nopeus, vahvistettu}: OTBR + Matter Server, vain radion asetukset (thread.py)
     # ── laitehaku (HALLINTA 70, Home 1 18.12.2026: Vallox lähiverkosta ilman IP-osoitetta; versionumero annetaan julkaisussa) ──
     "laitehaku",       # {domain: "vallox"}: kodin /24-aliverkko, portti 80 + WebSocket-kättely → [{host, varmistettu}] (laitehaku.py)
     "tila",            # HA-versio, integraatiot, Zigbee/Matter valmiina?

@@ -4097,6 +4097,34 @@ class Hallinta:
         except zwave.ZwaveVirhe as e:
             raise Hylatty(str(e)) from None
 
+    # ── 🧵 Thread-radion ohjattu asennus (E1b; thread.py). Vain luku + asennus vahvistuksella. ──
+    async def _thread(self, nimi, *args, **kw):
+        from . import thread
+
+        try:
+            return {"thread": await getattr(thread, nimi)(self.hass, *args, **kw)}
+        except thread.ThreadVirhe as e:
+            raise Hylatty(str(e)) from None
+
+    async def _thread_tila(self, _tiedot):
+        return await self._thread("tila")
+
+    async def _thread_asenna(self, tiedot):
+        host = self._host_kelpaa(str(tiedot.get("host") or ""))
+        if not host:
+            raise Hylatty("thread_osoite_ei_kelpaa")
+        # 🔴 Käytössä olevat portit (ZHA, Z-Wave JS): ei oteta. Kokeen tekee sama Spinel-tunnistus kuin kartoituksessa.
+        kaytossa = set(await self._kaytossa_ip(self._zha_polut())) | set(await self._kaytossa_ip(self._zwave_polut()))
+
+        async def tarkista(ip, portti):
+            try:
+                nopeudet = (int(tiedot.get("nopeus")),)
+            except (TypeError, ValueError):
+                return False
+            return bool(await self._tunnista_thread("socket://%s:%d" % (ip, portti), nopeudet))
+        return await self._thread("asenna", host, tiedot.get("portti"), tiedot.get("nopeus"), tiedot.get("vahvistettu"),
+                                  kaytossa_portit=kaytossa, tarkista=tarkista)
+
     async def _zwave_tila(self, _tiedot):
         return await self._zwave("tila", self._zha_polut())
 
