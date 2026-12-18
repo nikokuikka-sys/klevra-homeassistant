@@ -407,6 +407,11 @@ HALLINTA_TOIMINNOT = (
     "vesi_sulje",      # vesiventtiili kiinni käsin
     # ── 1.58.0 (HALLINTA_VERSIO 36): laitteen päivän kulutus tunneittain [Niko 16.12.2026: lattialämmityksen laitenäkymä] ──
     "energia_tunnit",      # {entiteetti, jalkeen?} energia- (kWh/Wh) tai teho-anturi (W/kW) → tunnit [{tunti, kwh}], yhteensa, laji (HA:n tilastot)
+    # ── HALLINTA_VERSIO 72 (versio julkaisussa, Home 1): laske energia tehosta + Amina S -laturin quirk [Niko 18.12.2026] ──
+    "energia_integraali",  # {entiteetti} tehoanturi (W/kW) → HA:n integraaliapuri (kWh), sama alue; olemassa oleva palautetaan
+    "amina_quirk_tila",    # → {laitteet, upstream, zhaquirks, versio_riittaa, asennettu, lahde}
+    "amina_quirk_asenna",  # quirk (zigpy/zha-device-handlers PR #5450) custom_quirks_path-hakemistoon; uudelleenkäynnistys tarvitaan
+    "amina_quirk_poista",  # Klevran quirk-tiedosto pois (esim. kun virallinen tuki on HA:ssa)
     # ── 1.69.0 (HALLINTA_VERSIO 46): kodin energiavirrat Lasku- ja Analyysi-osioon [Niko 16.12.2026] (energiajakso.py) ──
     "energia_jakso",       # {alku, loppu} ISO, ≤ 62 vrk → lahteet {rooli: [tilasto]}, tunnit [{tunti, verkosta, verkkoon, aurinko, akku_purku, akku_lataus}] (HA:n energiapaneeli)
     # ── 1.70.0 (HALLINTA_VERSIO 47): kiukaan kulutus takautuvasti lämpöhistoriasta [Niko 16.12.2026] (kiuas_laske_takautuvasti; kiukaat → takautuva) ──
