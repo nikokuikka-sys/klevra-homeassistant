@@ -210,8 +210,9 @@ RYHMA_MAX = 10
 #    vastaa uudesta osoitteesta; muille vastaamattomille ei_tavoitettavissa: true. Ei uutta toimintoa, HALLINTA pysyy 78:ssa.
 #    1.102.0 / HALLINTA 79 (Home 10, Home 1 18.12.2026): Radio-opas – slzb_radiot, slzb_rooli_vaihda (vain vahvistettuna, ZHA-radio
 #    vain poista_zha:llä, firmware vain SMLIGHTin katalogista), slzb_rooli_tila.
+#    1.103.0 (HALLINTA 79, ei uutta numeroa; Niko 18.12.2026): etäyhteyden osoite voi olla myös <tunnus>-koti.klevra.io (owella.io rinnalla).
 HALLINTA_VERSIO = 79
-LISAOSA_VERSIO = "1.102.0"
+LISAOSA_VERSIO = "1.103.0"
 HALLINTA_TOIMINNOT = (
     # ── 📻 HALLINTA 79 (Home 10, Niko 18.12.2026 Radio-opas; numero annetaan julkaisussa) ──
     "slzb_radiot",       # {host}: SLZB-radiot ([{idx, piiri, rooli, versio, portti, zha, tarjolla}]), vain luku
