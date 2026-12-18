@@ -198,8 +198,8 @@ RYHMA_MAX = 10
 #    palauttaa edellisen. Varakopio /config/.klevra_paivitys (EI custom_componentsissa: HA lataisi sen). LISAOSA_VERSIO julkaisussa.
 # ── 🔌 HALLINTA 68 (Home 1 18.12.2026, varattu Home 8:lle): shelly_asetukset – Shelly-laitteiden input-tyypit, in_mode ja laitteen omat
 #    paikalliset toiminnot (Webhook.List / Gen1 actions) vain luettavaksi. URL:stä vain isäntä, metodi ja id/on/turn. LISAOSA_VERSIO julkaisussa.
-HALLINTA_VERSIO = 70
-LISAOSA_VERSIO = "1.92.0"
+HALLINTA_VERSIO = 71
+LISAOSA_VERSIO = "1.93.0"
 HALLINTA_TOIMINNOT = (
     # ── laitehaku (HALLINTA 70, Home 1 18.12.2026: Vallox lähiverkosta ilman IP-osoitetta; versionumero annetaan julkaisussa) ──
     "laitehaku",       # {domain: "vallox"}: kodin /24-aliverkko, portti 80 + WebSocket-kättely → [{host, varmistettu}] (laitehaku.py)
@@ -259,6 +259,7 @@ HALLINTA_TOIMINNOT = (
     "kiukaat",         # 🧖 saunan kiukaat (lämpöanturin mukaan arvioitu kulutus): asetukset, tila, tänään kWh
     "kiuas_aseta",     # {anturi, nimi, teho_w, asetukset}; teho 0 poistaa
     "kiuas_laske_takautuvasti",  # {anturi, alkaen?} → kulutus lämpöhistoriasta energia-anturin tilastoihin (HALLINTA 47)
+    # ── 1.93.0 (HALLINTA_VERSIO 70→71): energia_integraali (laske energia tehosta) + Amina S -laturin quirk (Home 7, #132) ──
     # ── 1.92.0 (HALLINTA_VERSIO 69→70): laitehaku – laitteen haku lähiverkosta (Vallox ilman IP-osoitetta; Home 2, #131) ──
     # ── 1.91.5 (HALLINTA_VERSIO 69, ei uutta numeroa): lk_diagnoosi → ongelma (401:n problem+json peitettynä), jwt (claimit ilman allekirjoitusta), kokeet (api-version 2, ilman User-Agentia, auth/user); LK-korjaus vaihe A (Home 4) ──
     # ── 1.91.4 (HALLINTA_VERSIO 69, ei uutta numeroa): oletuspalvelin https://api.klevra.io (domainsiirto, vanha laskuposti.com toimii rinnalla) ──
