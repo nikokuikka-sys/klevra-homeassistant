@@ -218,10 +218,26 @@ def _arvo(x):
 
 # ── Tila ─────────────────────────────────────────────────────────────────────
 
+#: ⏱ 1.91.2 (Home 1 18.12.2026: zwave_tila suoritus 31–33 s): jokainen lisätietovaihe enintään näin kauan. Vaihe, joka ei
+#: ehdi, jää tyhjäksi kuten virheessä, ja sen kesto näkyy kentässä `vaiheet_ms` (vianetsintä ilman laitetta).
+VAIHE_AIKARAJA_S = 5.0
+
+
+async def _vaihe(ajat: dict, nimi: str, aw, oletus):
+    alku = time.monotonic()
+    try:
+        return await asyncio.wait_for(aw, VAIHE_AIKARAJA_S)
+    except Exception:  # noqa: BLE001  aikaraja tai virhe: lisätieto puuttuu, tila ei kaadu
+        return oletus
+    finally:
+        ajat[nimi] = int((time.monotonic() - alku) * 1000)
+
+
 async def tila(hass, zha_polut=()):
     zt = tila_olio(hass)
     e = _merkinta(hass)
-    ulos = {"kaytossa": e is not None, "valmis": False, "sovellus": None, "tikut": [], "ohjain": None}
+    ajat = {}
+    ulos = {"kaytossa": e is not None, "valmis": False, "sovellus": None, "tikut": [], "ohjain": None, "vaiheet_ms": ajat}
     if e is not None:
         ulos["valmis"] = str(_arvo(getattr(e, "state", ""))).lower() in ("loaded", "configentrystate.loaded")
         # Käytössä oleva radio: «Käytössä: Z-Wave-verkko tässä radiossa (slzb-mrw10u.local:6638)».
@@ -230,17 +246,18 @@ async def tila(hass, zha_polut=()):
         try:
             from . import laitekayttajat
 
-            ulos["vanhan_kayttajat"] = await laitekayttajat.selvita(hass, ulos["polku"], ohita=("zwave_js",))
+            ulos["vanhan_kayttajat"] = await _vaihe(ajat, "kayttajat",
+                                                    laitekayttajat.selvita(hass, ulos["polku"], ohita=("zwave_js",)), [])
         except Exception:  # noqa: BLE001  lisätieto; tila ei kaadu siihen
             ulos["vanhan_kayttajat"] = []
     if "hassio" in set(getattr(hass.config, "components", set()) or set()):
         try:
-            info = await _sovellushallinta(hass).async_get_addon_info()
-            ulos["sovellus"] = str(_arvo(info.state))
+            info = await _vaihe(ajat, "sovellus", _sovellushallinta(hass).async_get_addon_info(), None)
+            ulos["sovellus"] = str(_arvo(info.state)) if info is not None else "tuntematon"
         except Exception:  # noqa: BLE001  tieto on lisä; tila ei kaadu siihen
             ulos["sovellus"] = "tuntematon"
     try:
-        portit = await _usb_portit(hass)
+        portit = await _vaihe(ajat, "usb", _usb_portit(hass), {})
     except Exception:  # noqa: BLE001
         portit = {}
     zha = {str(p) for p in zha_polut}
@@ -253,13 +270,13 @@ async def tila(hass, zha_polut=()):
         ulos["ohjain"] = {"solmuja": len(getattr(c, "nodes", {}) or {}),
                           "liitostila": str(_arvo(getattr(c, "inclusion_state", "")))[:30],
                           "home_id": getattr(c, "home_id", None)}
-        ulos["ohjain"].update(await ohjaimen_tiedot(c))
+        ulos["ohjain"].update(await _vaihe(ajat, "ohjain", ohjaimen_tiedot(c), {}))
         ulos["valmis"] = True
     except ZwaveVirhe:
         pass
     ulos.update(zt.julkinen())
     try:
-        ulos["varmuuskopiot"] = (await _varmuuskopiot(hass))[:3]
+        ulos["varmuuskopiot"] = (await _vaihe(ajat, "varmuuskopiot", _varmuuskopiot(hass), []))[:3]
     except Exception:  # noqa: BLE001  lisätieto vaihdon ohjeeseen; tila ei kaadu siihen
         ulos["varmuuskopiot"] = []
     if zt.liitos and zt.liitos.get("solmu") and ulos["ohjain"] and ulos["ohjain"].get("home_id"):

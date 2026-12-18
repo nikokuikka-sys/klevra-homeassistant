@@ -42,10 +42,91 @@ def test_luvut_rinnakkain_ja_tulos_heti():
     assert len(lahetykset) == 2 and maks == 2
 
 
-def test_muuttavat_jarjestyksessa_ja_odottaen():
+def test_muuttavat_jarjestyksessa_ja_tulos_heti():
     t = [{"id": "a", "toiminto": "nimea_laite"}, {"id": "b", "toiminto": "paivita"}]
     valmis, lahetykset, maks = _aja({"a": 0.02, "b": 0.0}, t)
-    assert valmis == ["a", "b"] and lahetykset == [] and maks == 1
+    assert valmis == ["a", "b"] and maks == 1                 # yleinen kaista: yksi kerrallaan, järjestys säilyy
+    assert lahetykset == [["a"], ["a", "b"]]                  # ⏱ 1.91.2: kunkin tulos lähtee heti
+
+
+def test_kaistat():
+    K = R.Tehtavajako.kaista
+    assert K({"toiminto": "puhallin_historia"}) == "luku"
+    for t in ("palo_tila", "palo_kuittaa", "halytin", "halytin_viritys", "halytin_pura_faceid", "kotipoissa", "kotipoissa_aseta"):
+        assert K({"toiminto": t}) == "turva", t
+    for t in ("etayhteys_kaynnista", "zwave_tila", "hacs_tila", "kaynnista_uudelleen", "itsepaivita", "paivita"):
+        assert K({"toiminto": t}) == "yleinen", t
+    assert K(None) == "yleinen"
+
+
+def _paasilmukka(saapuvat):
+    """Pääsilmukan malli: `saapuvat` = [(aika_s, [tehtävät])]; jaa() kutsutaan kunkin erän saapuessa. Palauttaa
+    (valmistumisajat id → s alusta, jaa():n kesto per erä)."""
+    viiveet = {"hidas_etayhteys": 0.5, "hidas_zwave": 0.4}
+    valmis, kestot = {}, []
+
+    async def aja(t):
+        await asyncio.sleep(viiveet.get(t["id"], 0.0))
+        valmis[t["id"]] = asyncio.get_running_loop().time() - alku
+
+    async def laheta():
+        pass
+
+    async def k():
+        nonlocal alku
+        alku = asyncio.get_running_loop().time()
+        jako = R.Tehtavajako(aja, laheta, asyncio.ensure_future)
+        for hetki, era in saapuvat:
+            await asyncio.sleep(max(0.0, hetki - (asyncio.get_running_loop().time() - alku)))
+            a = asyncio.get_running_loop().time()
+            await jako.jaa(era)
+            kestot.append(asyncio.get_running_loop().time() - a)
+        while jako.kesken:
+            await asyncio.sleep(0.001)
+
+    alku = 0.0
+    asyncio.run(k())
+    return valmis, kestot
+
+
+def test_palo_tila_ei_jaa_hitaan_etayhteyden_taakse():
+    """🔴 Home 1 18.12.2026: palo_tila tulee jonoon hitaan etayhteys_kaynnista-tehtävän aikana ja vastaa alle sekunnissa."""
+    valmis, kestot = _paasilmukka([(0.0, [{"id": "hidas_etayhteys", "toiminto": "etayhteys_kaynnista"}]),
+                                   (0.1, [{"id": "palo", "toiminto": "palo_tila"}, {"id": "halytin", "toiminto": "halytin"},
+                                          {"id": "kp", "toiminto": "kotipoissa"}])])
+    assert all(x < 0.05 for x in kestot)                     # jaa() ei odota yhtäkään tehtävää: pääsilmukka palaa heti
+    for t in ("palo", "halytin", "kp"):
+        assert valmis[t] - 0.1 < 0.1, (t, valmis)           # turvakaista ei odota hidasta (< 1 s, tässä < 0,1 s)
+    assert valmis["hidas_etayhteys"] >= 0.5
+
+
+def test_yleinen_kaista_jarjestyksessa_ja_seuraava_nouto_ei_odota():
+    valmis, kestot = _paasilmukka([(0.0, [{"id": "hidas_zwave", "toiminto": "zwave_tila"}]),
+                                   (0.05, [{"id": "nimea", "toiminto": "nimea_laite"}]),
+                                   (0.06, [{"id": "luku", "toiminto": "laite_historia"}])])
+    assert all(x < 0.05 for x in kestot)
+    assert valmis["nimea"] > valmis["hidas_zwave"]            # muuttavat järjestyksessä (yleinen kaista)
+    assert valmis["luku"] < 0.1                               # luku ei odota
+
+
+def test_kaista_selviaa_poikkeuksesta():
+    valmis = []
+
+    async def aja(t):
+        if t["id"] == "kaatuu":
+            raise RuntimeError("x")
+        valmis.append(t["id"])
+
+    async def laheta():
+        pass
+
+    async def k():
+        jako = R.Tehtavajako(aja, laheta, asyncio.ensure_future)
+        await jako.jaa([{"id": "kaatuu", "toiminto": "paivita"}, {"id": "seuraava", "toiminto": "paivita"}])
+        while jako.kesken:
+            await asyncio.sleep(0.001)
+    asyncio.run(k())
+    assert valmis == ["seuraava"]
 
 
 def test_raja_ja_enintaan_kymmenen():
