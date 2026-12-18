@@ -3449,6 +3449,15 @@ class Hallinta:
         if t:
             rivi.update(thread=True, thread_nopeus=t[1], thread_versio=t[2])
 
+    async def _slzb_tiedot(self, host):
+        """GET /ha_info yhdelle hostille; None, jos ei SMLIGHT-laitetta tai ei vastausta."""
+        from . import laitehaku
+
+        try:
+            return await laitehaku.slzb_ha_info(host)
+        except Exception:  # noqa: BLE001
+            return None
+
     async def _slzb_haku(self, tunnetut):
         """SLZB-haku oman /24-aliverkon osoitteista. Virhe ei kaada kartoitusta: palautetaan tyhjä tulos."""
         from . import laitehaku
@@ -3483,6 +3492,7 @@ class Hallinta:
             haku = await self._slzb_haku(hostit)
             hostit = list(dict.fromkeys(hostit + [l["host"] for l in haku["laitteet"]]))[:4]
         radiot = []
+        smlight = {}
         for host in hostit:
             for portti in self.RADIO_PORTIT:
                 polku = "socket://%s:%d" % (host, portti)
@@ -3493,6 +3503,18 @@ class Hallinta:
                     rivi.update(tila="zwave_kayttaa", zigbee=False)
                 elif not await self._portti_auki(host, portti):
                     rivi.update(tila="ei_vastaa", zigbee=False)
+                    # 🔌 HALLINTA 78: laite vastaa HTTP:llä mutta radion portti on kiinni → radion LAN-tila / socket-palvelin ei ole päällä.
+                    # Piiri (CC2652P / EFR32MG21) kerrotaan, jos laite antaa sen /ha_info:ssa tunnuksitta; ei arvausta.
+                    if host not in smlight:
+                        smlight[host] = await self._slzb_tiedot(host)
+                    t = smlight[host]
+                    if t:
+                        rivi["laite_vastaa"] = True
+                        if t.get("malli"):
+                            rivi["laite_malli"] = t["malli"]
+                        piiri = (t.get("piirit") or {}).get(rivi["radio"] - 1)
+                        if piiri:
+                            rivi["piiri"] = piiri
                 else:
                     t = await self._tunnista_radio(polku)
                     if t:

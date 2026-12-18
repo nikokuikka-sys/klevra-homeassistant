@@ -18,7 +18,7 @@ MR2 = json.dumps({"Info": {"model": "SLZB-MR2", "MAC": "AA:BB:CC:DD:EE:FF", "sw_
 
 
 def test_tunnista_vain_slzb_malli():
-    assert L.slzb_tunnista(MR2) == {"malli": "SLZB-MR2", "mac": "AA:BB:CC:DD:EE:FF", "versio": "v3.2.4"}
+    assert L.slzb_tunnista(MR2) == {"malli": "SLZB-MR2", "mac": "AA:BB:CC:DD:EE:FF", "versio": "v3.2.4", "piirit": {}}
     assert L.slzb_tunnista(json.dumps({"Info": {"model": "slzb-06m"}}).encode())["malli"] == "slzb-06m"
     assert L.slzb_tunnista(json.dumps({"Info": {"model": "Router X"}}).encode()) is None   # muu laite, joka vastaa JSONilla
     assert L.slzb_tunnista(b"URL NOT FOUND") is None                                        # vanha laiteohjelmisto
@@ -117,3 +117,31 @@ def test_haku_vain_kun_ehdokkaita_ei_tai_kayttaja_painoi_etsi():
     h = _h(["192.168.1.31"])
     t = aja(h._radio_kartoita({"etsi": True}))
     assert h.haut == [["192.168.1.31"]] and t["hostit"] == ["192.168.1.31", "192.168.1.88"]
+
+
+def test_piirit_radioiden_mukaan_ja_vain_kun_laite_kertoo():
+    d = json.dumps({"Info": {"model": "SLZB-MR2", "radios": [{"chip_index": 0, "zb_hw": "EFR32MG21"}, {"chip_index": 1, "zb_hw": "CC2652P7"}, {"chip_index": 2}]}}).encode()
+    assert L.slzb_tunnista(d)["piirit"] == {0: "EFR32MG21", 1: "CC2652P7"}
+    assert L.slzb_tunnista(json.dumps({"Info": {"model": "SLZB-06", "zb_hw": "CC2652P"}}).encode())["piirit"] == {0: "CC2652P"}
+
+
+def test_ei_vastaa_kertoo_etta_laite_vastaa_ja_piirin():
+    h = _h(["192.168.1.31"])
+    kutsut = []
+
+    async def tiedot(host):
+        kutsut.append(host)
+        return {"malli": "SLZB-MR2", "piirit": {0: "EFR32MG21", 1: "CC2652P7"}}
+    h._slzb_tiedot = tiedot
+    t = aja(h._radio_kartoita({}))
+    rivit = {r["portti"]: r for r in t["radiot"]}
+    assert kutsut == ["192.168.1.31"]                                  # yksi /ha_info per host
+    assert rivit[6638]["tila"] == "ei_vastaa" and rivit[6638]["laite_vastaa"] is True and rivit[6638]["piiri"] == "EFR32MG21"
+    assert rivit[7638]["piiri"] == "CC2652P7" and rivit[7638]["laite_malli"] == "SLZB-MR2"
+    h2 = _h(["192.168.1.31"])
+
+    async def ei(host):
+        return None
+    h2._slzb_tiedot = ei
+    r = aja(h2._radio_kartoita({}))["radiot"][0]
+    assert r["tila"] == "ei_vastaa" and "laite_vastaa" not in r and "piiri" not in r   # ei arvausta

@@ -184,7 +184,18 @@ def slzb_tunnista(runko):
         return None
     if not malli.upper().startswith("SLZB"):
         return None
-    return {"malli": malli[:40], "mac": str(info.get("MAC") or "")[:20] or None, "versio": str(info.get("sw_version") or "")[:20] or None}
+    # Radioiden piirit (pysmlight Radio: chip_index, zb_hw, esim. «CC2652P7» / «EFR32MG21»); vain jos laite kertoo ne tunnuksitta.
+    piirit = {}
+    for r in info.get("radios") or []:
+        try:
+            if r.get("zb_hw") and r.get("chip_index") is not None:
+                piirit[int(r["chip_index"])] = str(r["zb_hw"])[:30]
+        except Exception:  # noqa: BLE001  virheellinen radiorivi ohitetaan
+            continue
+    if not piirit and info.get("zb_hw"):
+        piirit[0] = str(info["zb_hw"])[:30]
+    return {"malli": malli[:40], "mac": str(info.get("MAC") or "")[:20] or None, "versio": str(info.get("sw_version") or "")[:20] or None,
+            "piirit": piirit}
 
 
 def http_runko(vastaus):
