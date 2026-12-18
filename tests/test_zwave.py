@@ -174,6 +174,23 @@ def test_tila_ohjaimen_kanssa():
     assert t["kaytossa"] and t["valmis"] and t["ohjain"]["solmuja"] == 1
 
 
+def test_tila_hidas_vaihe_aikakatkaistaan_ja_kesto_kerrotaan(monkeypatch):
+    """⏱ 1.91.2 (Home 1 18.12.2026: zwave_tila 31–33 s): jumittava lisätietovaihe (esim. Supervisorin sovellustieto) ei pidä
+    tilaa; se katkaistaan VAIHE_AIKARAJA_S:n jälkeen, jää tyhjäksi ja sen kesto näkyy kentässä vaiheet_ms."""
+    import time as _t
+
+    async def jumittaa(*_a):
+        await asyncio.sleep(30)
+    monkeypatch.setattr(Z, "VAIHE_AIKARAJA_S", 0.05)
+    monkeypatch.setattr(Z, "_sovellushallinta", lambda hass: types.SimpleNamespace(async_get_addon_info=jumittaa))
+    monkeypatch.setattr(Z, "_usb_portit", jumittaa)
+    alku = _t.monotonic()
+    t = _aja(Z.tila(_Hass(ohjain=_Ohjain())))
+    assert _t.monotonic() - alku < 1.0
+    assert t["sovellus"] == "tuntematon" and t["tikut"] == [] and t["valmis"] and t["ohjain"]["solmuja"] == 1
+    assert {"sovellus", "usb", "ohjain", "varmuuskopiot"} <= set(t["vaiheet_ms"]) and t["vaiheet_ms"]["usb"] >= 40
+
+
 # ── Asennus ──
 
 VAIHEET_OK = [

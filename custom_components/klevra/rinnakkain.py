@@ -11,10 +11,20 @@ Nyt:
   · Muuttavat toiminnot ajetaan kuten ennen: järjestyksessä, pääsilmukassa.
 Palvelin hyväksyy tulokset mistä tahansa havaintokutsusta ja ohittaa jo valmiin tehtävän toisen tuloksen (tila='lahetetty'-ehto),
 joten sama tulos kahdesti ei haittaa.
+
+⏱ 1.91.2 (Home 1 18.12.2026, Nikon kehittäjätila: nouto-p95 30–38 s): muuttavat toiminnot ajettiin pääsilmukassa ja silmukka
+ODOTTI ne, joten hidas tehtävä (zwave_tila 31 s, etayhteys_kaynnista 58 s, hacs_tila 29 s) pysäytti koko noudon, ja sillä välin
+jonoon tullut palo_tila odotti. Nyt EI MIKÄÄN tehtävä pidä pääsilmukkaa: muut kuin lukutoiminnot menevät kahteen taustakaistaan,
+joissa kummassakin yksi kerrallaan ja järjestys säilyy:
+  · TURVA: paloturva, hälytin ja Kotona/Poissa (luvut ja kiireelliset muutokset: kuittaus, viritys, purku). Ei koskaan muun
+    muuttavan tehtävän takana.
+  · YLEINEN: kaikki muut muuttavat (päivitykset, asennukset, etäyhteys, uudelleenkäynnistys …).
+Jokaisen tulos lähtee heti (`laheta`), ja pääsilmukka palaa saman tien pitkään kyselyyn.
 """
 from __future__ import annotations
 
 import asyncio
+from collections import deque
 
 #: Vain lukevat ja mahdollisesti hitaat (HA:n recorder, tilastot, Supervisorin kauppa). Muuttavat EIVÄT kuulu tänne.
 LUKUTOIMINNOT = frozenset({
@@ -24,6 +34,8 @@ LUKUTOIMINNOT = frozenset({
 #: Montako lukua yhtä aikaa (HA:n executor-säikeet ja recorder-tietokanta).
 LUKU_RINNAKKAIN = 3
 TEHTAVIA_ENINTAAN = 10
+#: 🚨 Turvallisuuskaista: näillä etuliitteillä alkavat toiminnot (palo_tila, palo_kuittaa, halytin, halytin_viritys, kotipoissa …).
+TURVA_ETULIITTEET = ("palo_", "halytin", "kotipoissa")
 
 
 class Tehtavajako:
@@ -40,19 +52,49 @@ class Tehtavajako:
         self._luo = luo
         self._raja = asyncio.Semaphore(max(1, int(raja)))
         self.kesken: set = set()
+        self._jonot = {"turva": deque(), "yleinen": deque()}
+        self._tyontekijat: dict = {}
 
     @staticmethod
     def onluku(tehtava) -> bool:
         return isinstance(tehtava, dict) and str(tehtava.get("toiminto") or "") in LUKUTOIMINNOT
 
+    @classmethod
+    def kaista(cls, tehtava) -> str:
+        """«luku» (rinnakkain), «turva» (paloturva, hälytin, Kotona/Poissa) tai «yleinen» (muut, järjestyksessä)."""
+        if cls.onluku(tehtava):
+            return "luku"
+        t = str(tehtava.get("toiminto") or "") if isinstance(tehtava, dict) else ""
+        return "turva" if t.startswith(TURVA_ETULIITTEET) else "yleinen"
+
     async def jaa(self, tehtavat) -> None:
+        """🔴 Ei odota yhtäkään tehtävää: pääsilmukka palaa heti pitkään kyselyyn (⏱ 1.91.2)."""
         for tehtava in (tehtavat or [])[:TEHTAVIA_ENINTAAN]:
-            if self.onluku(tehtava):
-                t = self._luo(self._luku(tehtava))
-                self.kesken.add(t)
-                t.add_done_callback(self.kesken.discard)
+            k = self.kaista(tehtava)
+            if k == "luku":
+                self._seuraa(self._luo(self._luku(tehtava)))
             else:
+                self._jonot[k].append(tehtava)
+                tyo = self._tyontekijat.get(k)
+                # Työntekijä päättyy samalla askeleella, kun sen jono tyhjeni (ei awaitia tarkistuksen ja paluun välissä),
+                # joten done() kertoo luotettavasti, tarvitaanko uusi.
+                if tyo is None or tyo.done():
+                    self._tyontekijat[k] = self._seuraa(self._luo(self._tyontekija(k)))
+
+    def _seuraa(self, t):
+        self.kesken.add(t)
+        t.add_done_callback(self.kesken.discard)
+        return t
+
+    async def _tyontekija(self, kaista: str) -> None:
+        jono = self._jonot[kaista]
+        while jono:
+            tehtava = jono.popleft()
+            try:
                 await self._aja(tehtava)
+            except Exception:  # noqa: BLE001 — yksi tehtävä ei saa pysäyttää kaistaa (aja kirjaa tuloksen itse)
+                pass
+            await self._laheta()
 
     async def _luku(self, tehtava) -> None:
         async with self._raja:
