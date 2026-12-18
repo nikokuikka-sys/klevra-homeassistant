@@ -201,9 +201,13 @@ RYHMA_MAX = 10
 # ── 📈 HALLINTA 72 (Home 6, Home 1 18.12.2026 klo 8.55: 70 Home 2, 71 Home 7, 72 tämä): anturi_historia – minkä tahansa numeerisen
 #    entiteetin historia HA:n tallentimesta (tilastot mean/min/max tai change, muuten tilamuutokset). Havainnoissa `piilotettu`
 #    (hidden_by) sekä laitteen `laite_versio` ja `laite_hw` laiterekisteristä. LISAOSA_VERSIO julkaisussa.
-HALLINTA_VERSIO = 76
-LISAOSA_VERSIO = "1.98.0"
+# ── 🔌 HALLINTA 77 (Home 10, Home 1 18.12.2026, 1.99.0): laite_kaytto – laite pois käytöstä tässä HA:ssa (disabled_by=user) ja
+#    takaisin, vain pyydetyn integraation yksittäinen laite, radiot ja Klevra suojattu; `laitteet`-riveille poissa_kaytosta/poissa_syy.
+HALLINTA_VERSIO = 77
+LISAOSA_VERSIO = "1.99.0"
 HALLINTA_TOIMINNOT = (
+    # ── 🔌 HALLINTA 77 (Home 10, Niko 18.12.2026 Sensibo: toisen paikan laite pois listasta; numero annetaan julkaisussa) ──
+    "laite_kaytto",  # {laite_id, integraatio, poissa: bool, vahvistettu: true}: laiterekisterin disabled_by=user ↔ None; ei poistoa, ei tilin muutoksia
     # ── 🔑 HALLINTA 76 (Home 1 18.12.2026, ViCare OAuth vaihtoehto A; numero annetaan julkaisussa) ──
     "sovellustunnus_aseta",  # {domain: "vicare", client_id}: Client ID HA:n Sovellustunnuksiin (secret tyhjä, PKCE); idempotentti (sovellustunnus.py)
     # ── HALLINTA 75 (Home 6, Tekniset tiedot erä 3, Niko 18.12.2026 Vallox; numero annetaan julkaisussa) ──
@@ -593,6 +597,8 @@ SOVELLUS_KATALOGI = (
 # Nämä EIVÄT koskaan kelpaa flow-kohteiksi, eivät löydettyinäkään: oma
 # siltamme (ettei Klevra voi katkaista itseään) ja Supervisorin sisäiset.
 HALLINTA_KIELLETYT = ("klevra", "hassio", "homeassistant", "backup", "cloud")
+# 🔌 HALLINTA 77: integraatiot, joiden laitteita `laite_kaytto` ei kytke pois (radiot: koordinaattorin kytkeminen katkaisisi verkon).
+LAITE_KAYTTO_SUOJATUT = ("zha", "zwave_js", "otbr", "thread", "matter", "mqtt", "esphome")
 
 # Tuloksen katto. Yksi laiterekisteri voi olla satoja laitteita.
 HALLINTA_LAITE_KATTO = 500
