@@ -368,7 +368,9 @@ palveluita. Lisäksi:
 
 ---
 
-## Klevra Home OS -levykuva (Raspberry Pi 5 / 4)
+## Klevra Home Pi -levykuva (Raspberry Pi 5 / 4)
+
+*Home Assistant valmiiksi asennettuna.*
 
 Valmis muistikorttikuva: Home Assistant OS, jossa tämä integraatio on valmiina
 (HACS on HA 2026.11:stä alkaen sisäänrakennettu nimellä Marketplace).

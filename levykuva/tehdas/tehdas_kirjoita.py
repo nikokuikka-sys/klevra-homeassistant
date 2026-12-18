@@ -4,14 +4,14 @@
 
 Ajetaan Raspberry Pi 5:llä, joka on käynnistetty «tehdas-SD-kortilta» (Raspberry Pi OS Lite), rootina:
 
-    sudo python3 -I tehdas_kirjoita.py --kuva klevra-home-os_rpi5-64_<v>.zip --sha256 <tiiviste> \
+    sudo python3 -I tehdas_kirjoita.py --kuva klevra-home-pi_rpi5-64_<v>.zip --sha256 <tiiviste> \
         --era /media/era [--eeprom]
 
 Tekee järjestyksessä ja pysähtyy ensimmäiseen virheeseen:
  1. (--eeprom) Käynnistysjärjestys NVMe ensin: BOOT_ORDER=0xf416 ja PCIE_PROBE=1 (rpi-eeprom-config).
  2. Tarkistaa kohteen: NVMe-levy (/dev/nvmeXnY), ei se levy, jolta tämä järjestelmä käynnistyi, eikä liitettynä.
  3. Tarkistaa kuvan SHA256:n ENNEN kirjoitusta (levykuva/versiot.env), kirjoittaa sen ja lukee takaisin.
- 4. Data-osio (GPT-nimi hassos-data): e2fsck, tarkistus että kuvassa on klevra (Klevra Home OS) ja ettei laitetiedostoa
+ 4. Data-osio (GPT-nimi hassos-data): e2fsck, tarkistus että kuvassa on klevra (Klevra Home Pi) ja ettei laitetiedostoa
     ole, sitten `klevra-laite.json` polkuun supervisor/homeassistant/ (laitteella /config/klevra-laite.json, jota
     custom_components/klevra/liitos.py lukee). Kirjoitus debugfs:llä ilman liittämistä, oikeudet 600 / root.
  5. Erän laitetiedosto poistetaan eräkansiosta (ylikirjoitus + poisto), ja kaytetyt.log saa rivin (aika, laitetunnus).
@@ -201,7 +201,7 @@ def kirjoita_laitetiedosto(osio: str, d: dict) -> None:
     if nimio != DATA_NIMI:
         raise Virhe(f"osion nimiö ei ole {DATA_NIMI}")
     if not _on_olemassa(osio, KLEVRA_MANIFEST):
-        raise Virhe("data-osiolla ei ole klevra-integraatiota: väärä kuva (ei Klevra Home OS)")
+        raise Virhe("data-osiolla ei ole klevra-integraatiota: väärä kuva (ei Klevra Home Pi)")
     if _on_olemassa(osio, LAITETIEDOSTO):
         raise Virhe("data-osiolla on jo klevra-laite.json: ei ylikirjoiteta")
     # Väliaikainen tiedosto muistissa (/dev/shm), oikeudet 600, ylikirjoitus ennen poistoa.

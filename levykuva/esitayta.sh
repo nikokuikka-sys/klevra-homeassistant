@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Klevra Home OS — esitäyttää purettuun HAOS-levykuvaan (.img) Home Assistantin
+# Klevra Home Pi — esitäyttää purettuun HAOS-levykuvaan (.img) Home Assistantin
 # custom_components-hakemiston: klevra-integraatio.
 # HACSia ei esitäytetä: HA 2026.11:stä alkaen se on sisäänrakennettu
 # Marketplace-integraationa, eikä HA lataa custom_components/hacs-hakemistoa.

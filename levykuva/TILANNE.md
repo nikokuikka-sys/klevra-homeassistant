@@ -1,6 +1,6 @@
-# Klevra Home OS -levykuva: tilanne ja selvitys
+# Klevra Home Pi -levykuva: tilanne ja selvitys
 
-Klevra Home OS (pohjana Home Assistant OS) on HAOS-levykuva Raspberry Pi 4:lle ja 5:lle.
+Klevra Home Pi (Home Assistant valmiiksi asennettuna; v1.3.1 asti nimellä Klevra Home OS) on HAOS-levykuva Raspberry Pi 4:lle ja 5:lle.
 Siinä on valmiina Klevra-integraatio (`custom_components/klevra`). HACS on HA 2026.11:stä
 alkaen sisäänrakennettu (Marketplace), joten sitä ei enää esitäytetä.
 
@@ -129,7 +129,9 @@ oleva alkuperäinen selvitys on historiaa.
   järjestelmäosiot pysyvät koskemattomina, joten niiden lisenssitiedot säilyvät sellaisinaan.
 - Julkaisuun liitetään `LISENSSIT.md`: alkuperä, versiot, SHA256-tiivisteet, lähdekoodilinkit
   ja maininta muutoksista (Apache 2.0, kohta 4b).
-- Nimi on «Klevra Home OS (pohjana Home Assistant OS)». HA:n logoa ei käytetä omana tuotteena.
+- Nimi on «Klevra Home Pi», alaotsikko «Home Assistant valmiiksi asennettuna» (Niko 18.12.2026).
+  Ei «Home Assistant Pi» (tavaramerkki). Julkaisussa mainitaan pohja («pohjana Home Assistant OS»).
+  HA:n logoa ei käytetä. v1.3.1 asti nimi oli «Klevra Home OS», ja vanhat tagit ja tiedostonimet säilyvät.
 
 ### Huomiot
 

@@ -1,6 +1,8 @@
-# Klevra Home OS: uuden Raspberry Pi -laitteen asennus
+# Klevra Home Pi: uuden Raspberry Pi -laitteen asennus
 
-Klevra Home OS on Home Assistant OS, jossa Klevra Home -integraatio on
+*Home Assistant valmiiksi asennettuna.*
+
+Klevra Home Pi on Home Assistant OS, jossa Klevra Home -integraatio on
 valmiina. Siinä ei ole tunnusta eikä salasanaa. Klevra-sovellus luo laitteelle oman
 satunnaisen salasanan, kun otat laitteen käyttöön.
 
@@ -20,8 +22,8 @@ Avaa GitHubin julkaisu `levykuva-v…` (Releases) ja lataa kortille sopiva zip:
 
 | Laite | Tiedosto |
 |---|---|
-| Raspberry Pi 5 | `klevra-home-os_rpi5-64_<versio>.zip` |
-| Raspberry Pi 4 | `klevra-home-os_rpi4-64_<versio>.zip` |
+| Raspberry Pi 5 | `klevra-home-pi_rpi5-64_<versio>.zip` |
+| Raspberry Pi 4 | `klevra-home-pi_rpi4-64_<versio>.zip` |
 
 **Zipiä ei pureta, eikä tiedostoja kopioida kortille.** Kuva kirjoitetaan kortille
 ohjelmalla, joka rakentaa kortille osiot. Pelkkä kopio ei käynnisty.
@@ -33,7 +35,7 @@ ohjelmalla, joka rakentaa kortille osiot. Pelkkä kopio ei käynnisty.
 2. Valitse *Choose OS* → listan lopusta **Use custom** → ladattu `.zip`.
 3. Valitse *Choose Storage* → muistikortti.
 4. Valitse *Next*. Jos ohjelma kysyy, haluatko muuttaa asetuksia (OS customisation),
-   vastaa **No**. Klevra Home OS ei käytä niitä.
+   vastaa **No**. Klevra Home Pi ei käytä niitä.
 5. Vahvista. Imager kirjoittaa ja tarkistaa kortin, mihin menee muutama minuutti.
 
 **balenaEtcher** (vaihtoehto): *Flash from file* → `.zip` → *Select target* → kortti → *Flash!*

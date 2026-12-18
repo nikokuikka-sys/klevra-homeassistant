@@ -92,9 +92,9 @@ def _ymparisto(tmp_path, klevra=True, laitetiedosto=False, nimio="hassos-data"):
     subprocess.run(["mke2fs", "-q", "-F", "-t", "ext4", "-L", nimio, "-d", str(puu), str(osio), "8M"], check=True)
     kuva = tmp_path / "kuva.img"
     kuva.write_bytes(os.urandom(256 * 1024) + b"KLEVRA" * 1000)
-    zp = tmp_path / "klevra-home-os_rpi5-64_1.0.0.zip"
+    zp = tmp_path / "klevra-home-pi_rpi5-64_1.0.0.zip"
     with zipfile.ZipFile(zp, "w") as z:
-        z.write(kuva, "klevra-home-os_rpi5-64_1.0.0.img")
+        z.write(kuva, "klevra-home-pi_rpi5-64_1.0.0.img")
     era = tmp_path / "era"
     era.mkdir()
     (era / f"{LAITE}.json").write_text(json.dumps({"laite": LAITE, "salaisuus": SALAISUUS,

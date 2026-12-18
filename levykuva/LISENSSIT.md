@@ -1,7 +1,7 @@
-# Klevra Home OS: lisenssit ja alkuperä
+# Klevra Home Pi: lisenssit ja alkuperä
 
-Klevra Home OS (pohjana Home Assistant OS) on muokattu jakelu Home Assistant OS:n
-virallisesta levykuvasta. Klevra Home OS ei ole Home Assistantin tai Open Home
+Klevra Home Pi (Home Assistant valmiiksi asennettuna, pohjana Home Assistant OS) on muokattu jakelu Home Assistant OS:n
+virallisesta levykuvasta. Klevra Home Pi ei ole Home Assistantin tai Open Home
 Foundationin virallinen tuote. Home Assistant on Open Home Foundationin tavaramerkki.
 
 ## Osat

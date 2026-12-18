@@ -1,4 +1,4 @@
-# 💾 KLEVRA HOME OS -LEVYKUVA (pohjana Home Assistant OS)
+# 💾 KLEVRA HOME PI -LEVYKUVA (Home Assistant valmiiksi asennettuna, pohjana Home Assistant OS)
 #
 # [Niko 16.12.2026: «Home Assistant levykuva tällä uudella kokonaisuudella …
 #  lisäosa ja HACS asentuisi automaattisesti … ladattava zip-muodossa».]
@@ -169,7 +169,7 @@ jobs:
         run: sudo levykuva/esitayta.sh haos.img tyo/custom_components/klevra
       - name: Pakkaa zipiksi
         run: |
-          N="klevra-home-os_${{ matrix.kortti }}_${{ needs.valmistele.outputs.levykuva }}"
+          N="klevra-home-pi_${{ matrix.kortti }}_${{ needs.valmistele.outputs.levykuva }}"
           mkdir -p ulos
           sudo chown "$USER" haos.img
           mv haos.img "$N.img"
@@ -215,7 +215,7 @@ jobs:
           ../levykuva/lataa.sh "https://raw.githubusercontent.com/home-assistant/operating-system/$HAOS_VERSIO/LICENSE" LICENSE-HAOS.txt "$HAOS_LICENSE_SHA256"
           gh release create "$TAG" *.zip SHA256SUMS LISENSSIT.md OHJE.md LICENSE-HAOS.txt \
             --target "$GITHUB_SHA" \
-            --title "Klevra Home OS ${{ needs.valmistele.outputs.levykuva }} (pohjana Home Assistant OS $HAOS_VERSIO)" \
+            --title "Klevra Home Pi ${{ needs.valmistele.outputs.levykuva }} – Home Assistant valmiiksi asennettuna (pohjana Home Assistant OS $HAOS_VERSIO)" \
             --notes "Levykuva Raspberry Pi 5:lle ja 4:lle. Pohjana Home Assistant OS $HAOS_VERSIO (Apache 2.0).
 
           Valmiina: Klevra Home -integraatio ${{ needs.valmistele.outputs.klevra }}. HACS on Home Assistantissa sisäänrakennettuna (Marketplace).
