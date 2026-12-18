@@ -1,0 +1,163 @@
+"""🔎 LAITTEEN HAKU LÄHIVERKOSTA («Palvelin»-kenttä ilman IP-osoitetta) [Niko 18.12.2026 klo 8.47: «Vallox löytyy lähiverkosta
+automaattisesti ja IP-osoitetta ei tarvitse syöttää»; Home 1].
+
+Tausta (HA core, luettu lähteestä): Valloxin `manifest.json` ei sisällä zeroconf-, dhcp- eikä ssdp-kohtaa, joten Home Assistant
+ei löydä Valloxia itse; config flow vaatii `host`-kentän IP-osoitteena ja validoi sen WebSocket-kutsulla ws://<ip>/ (portti 80).
+Siksi haku tehdään tässä: käyttäjän painaessa «Etsi lähiverkosta» kokeillaan VAIN kodin oman /24-aliverkon osoitteet.
+
+🔴 RAJAT (verkon skannaus on käyttäjän pyytämä, kapea ja kertaluonteinen):
+  · vain RFC1918-aliverkko, jossa HA itse on (HA:n oma verkkoadapteri), enintään 254 osoitetta, ei Supervisorin/Dockerin sisäverkkoa
+  · vain yksi portti kohdetta kohti (Vallox: 80), lyhyt aikaraja ja rajattu rinnakkaisuus; koko haulle yläraja
+  · ei tallenna mitään, ei taustaskannausta, ei muita portteja eikä muita pyyntöjä kuin WebSocket-kättely polkuun `/`
+  · kohde tunnistetaan WebSocket-kättelyllä (HTTP 101) ja, jos integraation kirjasto on asennettu, kirjaston omalla lukukutsulla.
+    Pelkkä avoin portti 80 ei riitä: reitittimet ja tulostimet eivät hyväksy WebSocket-kättelyä polkuun `/`.
+Yleiskäyttöinen: `KOHTEET`-taulukkoon lisätään yksi rivi per integraatio, jonka config flow kysyy IP-osoitetta.
+
+Puhtaat funktiot (`aliverkon_osoitteet`, `kattelypyynto`, `kattely_onnistui`) ovat testattavissa ilman Home Assistantia.
+"""
+import asyncio
+import base64
+import ipaddress
+import os
+
+# domain → { portti, polku, kirjasto: (moduuli, luokka, lukukutsu) | None }
+KOHTEET = {
+    "vallox": {"portti": 80, "polku": "/", "kirjasto": ("vallox_websocket_api", "Vallox", "fetch_metric_data")},
+}
+
+ALIVERKKO_MAX = 254
+YHTEYS_AIKARAJA = 0.8      # s / osoite (paikallinen verkko vastaa millisekunneissa)
+RINNAKKAIN = 48
+HAKU_AIKARAJA = 25.0       # s koko haulle
+VARMISTUS_AIKARAJA = 5.0   # s kirjaston lukukutsulle
+
+# Supervisorin ja Dockerin sisäverkot eivät ole kodin lähiverkko.
+SISAISET = (ipaddress.ip_network("172.30.32.0/23"), ipaddress.ip_network("172.17.0.0/16"), ipaddress.ip_network("172.18.0.0/16"))
+
+
+def aliverkon_osoitteet(osoite, prefix=24):
+    """HA:n oma IPv4-osoite → saman /24-aliverkon muut osoitteet (ei verkko-, yleislähetys- eikä omaa osoitetta).
+
+    Palauttaa [] (ei skannata), jos osoite ei ole yksityinen RFC1918-osoite, on loopback/link-local, kuuluu Dockerin/Supervisorin
+    sisäverkkoon tai osoite on virheellinen. Aliverkko on aina /24 (pienempi prefix ei laajenna hakua)."""
+    try:
+        ip = ipaddress.ip_address(str(osoite))
+    except ValueError:
+        return []
+    if ip.version != 4 or not ip.is_private or ip.is_loopback or ip.is_link_local:
+        return []
+    if any(ip in n for n in SISAISET):
+        return []
+    try:
+        p = int(prefix)
+    except (TypeError, ValueError):
+        p = 24
+    # prefix pienempi kuin 24 (esim. /16) ei laajenna hakua; suurempi (esim. /28) kutistaa sen.
+    p = max(24, min(p, 30))
+    verkko = ipaddress.ip_network(f"{ip}/{p}", strict=False)
+    ulos = [str(h) for h in verkko.hosts() if h != ip]
+    return ulos[:ALIVERKKO_MAX]
+
+
+def kattelypyynto(host, polku="/", avain=None):
+    """HTTP-pyyntö WebSocket-kättelyyn (RFC 6455). Avain annetaan testille; muuten satunnainen."""
+    avain = avain or base64.b64encode(os.urandom(16)).decode()
+    return (
+        f"GET {polku} HTTP/1.1\r\nHost: {host}\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n"
+        f"Sec-WebSocket-Key: {avain}\r\nSec-WebSocket-Version: 13\r\n\r\n"
+    ).encode()
+
+
+def kattely_onnistui(vastaus):
+    """Palvelin hyväksyi WebSocket-kättelyn: tilarivi «HTTP/1.1 101»."""
+    rivi = bytes(vastaus or b"").split(b"\r\n", 1)[0].decode("latin-1", "replace").strip()
+    osat = rivi.split(" ", 2)
+    return len(osat) >= 2 and osat[0].startswith("HTTP/1.") and osat[1] == "101"
+
+
+async def _kokeile(host, portti, polku, aikaraja=YHTEYS_AIKARAJA):
+    """True, jos osoite hyväksyy WebSocket-kättelyn polkuun. Mikä tahansa virhe tai aikaraja = False."""
+    kirjoittaja = None
+    try:
+        lukija, kirjoittaja = await asyncio.wait_for(asyncio.open_connection(host, portti), aikaraja)
+        kirjoittaja.write(kattelypyynto(host, polku))
+        await asyncio.wait_for(kirjoittaja.drain(), aikaraja)
+        vastaus = await asyncio.wait_for(lukija.read(200), aikaraja)
+        return kattely_onnistui(vastaus)
+    except Exception:  # noqa: BLE001  verkko-, aikaraja- ja protokollavirheet = ei löytynyt
+        return False
+    finally:
+        if kirjoittaja is not None:
+            try:
+                kirjoittaja.close()
+            except Exception:  # noqa: BLE001
+                pass
+
+
+async def skannaa(osoitteet, portti, polku="/", kokeile=None, rinnakkain=RINNAKKAIN, aikaraja=HAKU_AIKARAJA):
+    """Osoitteet, jotka hyväksyvät kättelyn. Rinnakkaisuus rajattu, koko haulla yläraja; keskeytynyt haku palauttaa löydetyt."""
+    kokeile = kokeile or _kokeile
+    portti_rajoitin = asyncio.Semaphore(max(1, int(rinnakkain)))
+    loydetyt = []
+
+    async def yksi(host):
+        async with portti_rajoitin:
+            if await kokeile(host, portti, polku):
+                loydetyt.append(host)
+
+    tehtavat = [asyncio.ensure_future(yksi(h)) for h in osoitteet]
+    try:
+        await asyncio.wait_for(asyncio.gather(*tehtavat, return_exceptions=True), aikaraja)
+    except asyncio.TimeoutError:
+        for t in tehtavat:
+            t.cancel()
+    return sorted(loydetyt, key=lambda h: tuple(int(x) for x in h.split(".")))
+
+
+async def varmista(domain, host, tuonti=None, aikaraja=VARMISTUS_AIKARAJA):
+    """Integraation oma kirjasto vahvistaa laitteen: True/False, tai None, jos kirjastoa ei ole asennettu (ei voida varmistaa)."""
+    kohde = KOHTEET.get(domain) or {}
+    kirjasto = kohde.get("kirjasto")
+    if not kirjasto:
+        return None
+    moduuli, luokka, kutsu = kirjasto
+    try:
+        m = (tuonti or __import__)(moduuli)
+        asiakas = getattr(m, luokka)(host)
+    except Exception:  # noqa: BLE001  kirjastoa ei ole (integraatiota ei ole vielä ladattu) tai se ei alustu
+        return None
+    try:
+        tulos = await asyncio.wait_for(getattr(asiakas, kutsu)(), aikaraja)
+        return bool(tulos)
+    except Exception:  # noqa: BLE001  laite ei vastaa kirjastolle → ei sama laite
+        return False
+
+
+async def hae(domain, osoitteet_ja_prefixit, skanneri=None, varmistaja=None):
+    """Koko haku: alivertkon osoitteet → kättely → varmistus. Palauttaa {laitteet, skannattu, aliverkot, varmistettu}.
+
+    `osoitteet_ja_prefixit`: [(ip, prefix)] HA:n omista adaptereista. Vain tuetut domainit; muuten ValueError."""
+    kohde = KOHTEET.get(domain)
+    if not kohde:
+        raise ValueError("laitehaku_ei_tuettu")
+    skanneri = skanneri or skannaa
+    varmistaja = varmistaja or varmista
+    osoitteet, aliverkot, omat = [], [], set()
+    for ip, prefix in osoitteet_ja_prefixit:
+        os_ = aliverkon_osoitteet(ip, prefix)
+        if not os_:
+            continue
+        omat.add(str(ip))
+        verkko = str(ipaddress.ip_network(f"{ip}/{max(24, min(int(prefix or 24), 30))}", strict=False))
+        if verkko not in aliverkot:
+            aliverkot.append(verkko)
+            osoitteet.extend(h for h in os_ if h not in omat and h not in osoitteet)
+    osoitteet = osoitteet[:ALIVERKKO_MAX * 2]
+    loydetyt = await skanneri(osoitteet, kohde["portti"], kohde["polku"]) if osoitteet else []
+    laitteet = []
+    for host in loydetyt:
+        v = await varmistaja(domain, host)
+        if v is False:
+            continue          # kirjasto kieltäytyi: ei kyseinen laite
+        laitteet.append({"host": host, "varmistettu": v})
+    return {"laitteet": laitteet, "skannattu": len(osoitteet), "aliverkot": aliverkot}
