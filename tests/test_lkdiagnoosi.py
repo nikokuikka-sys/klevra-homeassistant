@@ -35,5 +35,67 @@ def test_ei_koskaan_arvoja():
 def test_toiminto_luettelossa_ja_tunnukset_eivat_lahde():
     konst = (JUURI / "const.py").read_text(); h = (JUURI / "hallinta.py").read_text()
     assert '"lk_diagnoosi",' in konst
-    i = h.index("async def _lk_diagnoosi"); f = h[i:i + 3000]
-    assert 'return {"lk": tiivista(' in f and "tunnus = salasana = None" in f and "_LOGGER" not in f
+    i = h.index("async def _lk_diagnoosi"); f = h[i:h.index("async def _marketplace_hyvaksy")]
+    assert 'return {"lk": tulos}' in f and "tulos = laajenna(tiivista(" in f and "tunnus = salasana = None" in f and "_LOGGER" not in f
+    # 🔴 Kokeet vain hylätyllä tokenilla, ja jokainen koe on KOKEET-listassa (ei vapaita osoitteita).
+    assert "if k_status != 200 and token:" in f and "for nimi, polku, muutos in KOKEET:" in f
+
+
+# ── Vaihe A (Home 4 18.12.2026): problem+json, JWT ilman allekirjoitusta, vertailukokeet ──────────────────────────────
+import base64 as _b64
+
+
+def _osa(d):
+    return _b64.urlsafe_b64encode(json.dumps(d).encode()).decode().rstrip("=")
+
+
+ALLEKIRJOITUS = "SalainenAllekirjoitus_ZZZ-999xyz"
+GUID = "0f1e2d3c-4b5a-6978-8796-a5b4c3d2e1f0"
+OIKEA_JWT = ".".join([
+    _osa({"alg": "RS256", "typ": "JWT", "kid": "avain1"}),
+    _osa({"iss": "https://lkb2c.b2clogin.com/tfp/x/v2.0/", "aud": GUID, "scp": "user.read", "azp": "mylk-app",
+          "exp": 1766050000, "iat": 1766046400, "sub": "henkilo-tunniste-42", "email": "salainen@example.com", "name": "Matti Meikäläinen"}),
+    ALLEKIRJOITUS,
+])
+
+
+def test_jwt_kuvaus_kertoo_syyn_ilman_henkilotietoja():
+    j = D.jwt_kuvaus(OIKEA_JWT)
+    assert j["alg"] == "RS256" and j["iss"].startswith("https://lkb2c") and j["scp"] == "user.read" and j["azp"] == "mylk-app"
+    assert j["aud"] == "<guid>" and j["voimassa_s"] == 3600
+    assert {"sub", "email", "name", "exp", "iat"} <= set(j["claim_avaimet"]) and j["header_avaimet"] == ["alg", "kid", "typ"]
+    teksti = json.dumps(j, ensure_ascii=False)
+    assert "henkilo-tunniste-42" not in teksti and "salainen@example.com" not in teksti and "Meikäläinen" not in teksti
+    assert D.jwt_kuvaus("ei-jwt") is None and D.jwt_kuvaus(None) is None
+    assert D.jwt_kuvaus("a.b.c") == {"header_luettu": False, "claimit_luettu": False}
+
+
+def test_ongelma_peittaa_ja_katkaisee():
+    o = D.ongelma({"type": "https://tools.ietf.org/html/rfc7235#section-3.1", "title": "Unauthorized", "status": 401,
+                   "detail": f"User salainen@example.com {GUID} not allowed " + "sana " * 80, "traceId": "00-abc-def-01"})
+    assert o["title"] == "Unauthorized" and o["status"] == 401 and o["muut_avaimet"] == ["traceId"]
+    assert "salainen" not in o["detail"] and GUID not in o["detail"] and "<sposti>" in o["detail"] and "<guid>" in o["detail"]
+    assert len(o["detail"]) == D.TEKSTI_KATTO and "00-abc-def-01" not in json.dumps(o)
+    assert D.ongelma(None) is None and D.ongelma("teksti") is None
+
+
+def test_koe_otsakkeet():
+    perus = {"api-version": "1", "User-Agent": "MyLk", "authorization": "Bearer x"}
+    assert D.koe_otsakkeet(perus, {"api-version": "2"})["api-version"] == "2"
+    assert "User-Agent" not in D.koe_otsakkeet(perus, {"user-agent": None}) and perus["User-Agent"] == "MyLk"
+    assert [k[0] for k in D.KOKEET] == ["api_versio_2", "ilman_user_agent", "polku_auth_user"]
+
+
+def test_token_ei_koskaan_tuloksessa():
+    """🔴 Vartija: tunnetun JWT:n allekirjoitusosa (eikä token) ei esiinny tuloksessa missään muodossa."""
+    login = {"accessToken": OIKEA_JWT, "refreshToken": "refresh-salaisuus"}
+    k401 = {"title": "Unauthorized", "status": 401, "detail": "Bearer " + OIKEA_JWT}
+    t = D.laajenna(D.tiivista(200, login, 401, k401), OIKEA_JWT, 401, k401, {"api_versio_2": 401, "ilman_user_agent": 401, "polku_auth_user": 404})
+    teksti = json.dumps(t, ensure_ascii=False)
+    assert ALLEKIRJOITUS not in teksti and OIKEA_JWT not in teksti and OIKEA_JWT.split(".")[1] not in teksti
+    assert not any(osa in teksti for osa in OIKEA_JWT.split("."))  # yksikään tokenin osa (myös header) ei kulje detailin mukana
+    assert "refresh-salaisuus" not in teksti and "salainen@example.com" not in teksti
+    assert t["kokeet"] == {"api_versio_2": 401, "ilman_user_agent": 401, "polku_auth_user": 404} and t["ongelma"]["status"] == 401
+    assert t["jwt"]["alg"] == "RS256" and t["tulkinta"] == "token_hylatty"
+    # Onnistunut käyttäjäpyyntö: ei ongelma-kenttää.
+    assert "ongelma" not in D.laajenna(D.tiivista(200, login, 200, {"userId": "u"}), OIKEA_JWT, 200, {"userId": "u"}, {})

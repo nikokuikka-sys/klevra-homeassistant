@@ -9,6 +9,8 @@ ja palauttaa VAIN rakenteen: HTTP-tilakoodit, vastausten avainten NIMET, onko ac
 
 Puhtaat apufunktiot testataan ilman Home Assistantia (`tests/test_lkdiagnoosi.py`).
 """
+import base64
+import json
 import re
 
 LK_PERUSOSOITE = "https://link2.lk.nu/"
@@ -64,4 +66,109 @@ def tiivista(login_status, login_data, kayttaja_status, kayttaja_data):
         ulos["tulkinta"] = "toimii"
     else:
         ulos["tulkinta"] = "muu"
+    return ulos
+
+
+# ── Vaihe A (Home 4 18.12.2026, klevra-home docs/suunnitelmat/lk-korjaus-1218.md): MIKSI link2 hylkää tokenin ────────────────────
+# Nikon tulos 200 / 401 / JWT: kirjautuminen onnistuu ja token on JWT, mutta auth/auth/user hylkää sen. Lisätään (EI tokenia, EI henkilötietoja):
+#  1. 401-vastauksen problem+json: title, status, type, detail (katkaistu, sähköpostit ja GUIDit peitetty),
+#  2. JWT:n header ja claimit ilman allekirjoitusta: alg, typ, iss, aud, scp/scope, azp, exp−iat sekunteina ja claimien NIMET,
+#  3. vertailukokeet samalla tokenilla: api-version 2, ilman User-Agentia, polku auth/user → kunkin HTTP-koodi.
+TEKSTI_KATTO = 200
+ARVO_KATTO = 120
+_SPOSTI = re.compile(r"[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}")
+_GUID = re.compile(r"\b[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}\b")
+_PITKA = re.compile(r"[A-Za-z0-9_\-.]{40,}")  # token- tai tunnistemainen merkkijono (esim. JWT:n osa) → peitetään
+# Claimit, joiden ARVO kertoo syyn (palvelun osoite, kohde, oikeudet). Muista vain nimi: sub, oid, email, name ym. ovat henkilötietoa.
+ARVO_CLAIMIT = ("iss", "aud", "scp", "scope", "azp", "ver", "tfp", "typ")
+# Vertailukokeet: (nimi, polku, otsakemuutos). Otsakemuutos None = otsake pois.
+KOKEET = (
+    ("api_versio_2", "auth/auth/user", {"api-version": "2"}),
+    ("ilman_user_agent", "auth/auth/user", {"User-Agent": None}),
+    ("polku_auth_user", "auth/user", {}),
+)
+
+
+def peita(teksti, katto=TEKSTI_KATTO):
+    """Sähköpostit, GUIDit ja pitkät tunnistemaiset merkkijonot peitetään, ja teksti katkaistaan. Muu kuin teksti → None."""
+    if teksti is None:
+        return None
+    if not isinstance(teksti, (str, int, float)):
+        return type(teksti).__name__
+    t = _SPOSTI.sub("<sposti>", str(teksti))
+    t = _GUID.sub("<guid>", t)
+    t = _PITKA.sub("<pitka>", t)
+    return t[:katto]
+
+
+def ongelma(data):
+    """401-vastauksen problem+json (RFC 7807) ilman henkilötietoja: title, status, type, detail. Ei oliota → None."""
+    if not isinstance(data, dict):
+        return None
+    ulos = {}
+    for k in ("title", "status", "type", "detail"):
+        if k in data:
+            ulos[k] = data[k] if k == "status" and isinstance(data[k], int) else peita(data[k])
+    # Muiden kenttien NIMET (esim. traceId, errors) – arvot voivat sisältää tunnisteita.
+    muut = sorted(str(k)[:40] for k in list(data.keys())[:AVAIN_KATTO] if k not in ("title", "status", "type", "detail"))
+    if muut:
+        ulos["muut_avaimet"] = muut
+    return ulos
+
+
+def _b64json(osa):
+    try:
+        raaka = base64.urlsafe_b64decode(osa + "=" * (-len(osa) % 4))
+        d = json.loads(raaka.decode("utf-8"))
+    except Exception:  # noqa: BLE001  ei JSONia: muoto kerrotaan None:lla, ei sisältöä
+        return None
+    return d if isinstance(d, dict) else None
+
+
+def _claim_arvo(v):
+    if isinstance(v, list):
+        return [peita(x, ARVO_KATTO) for x in v[:10]]
+    return peita(v, ARVO_KATTO)
+
+
+def jwt_kuvaus(token):
+    """JWT:n header ja claimit ILMAN allekirjoitusta ja ilman henkilötietoja. Ei JWT → None.
+    🔴 Allekirjoitusosaa ei lueta lainkaan, eikä tokenia tai sen osia palauteta."""
+    if not isinstance(token, str) or not _JWT.match(token.strip()):
+        return None
+    osat = token.strip().split(".")
+    h, c = _b64json(osat[0]), _b64json(osat[1])
+    ulos = {"header_luettu": h is not None, "claimit_luettu": c is not None}
+    if h is not None:
+        ulos["alg"] = peita(h.get("alg"), 20)
+        ulos["header_avaimet"] = sorted(str(k)[:40] for k in list(h.keys())[:AVAIN_KATTO])
+    if c is not None:
+        ulos["claim_avaimet"] = sorted(str(k)[:40] for k in list(c.keys())[:AVAIN_KATTO])
+        for k in ARVO_CLAIMIT:
+            if k in c:
+                ulos[k] = _claim_arvo(c[k])
+        exp, iat = c.get("exp"), c.get("iat")
+        if isinstance(exp, (int, float)) and isinstance(iat, (int, float)):
+            ulos["voimassa_s"] = int(exp - iat)
+    return ulos
+
+
+def koe_otsakkeet(perus, muutos):
+    """Vertailukokeen otsakkeet: perus + muutos, None poistaa otsakkeen (kirjainkoosta riippumatta)."""
+    ulos = dict(perus)
+    for k, v in muutos.items():
+        for olemassa in [x for x in ulos if x.lower() == k.lower()]:
+            del ulos[olemassa]
+        if v is not None:
+            ulos[k] = v
+    return ulos
+
+
+def laajenna(tulos, token, kayttaja_status, kayttaja_data, kokeet):
+    """Vaihe A: problem+json (vain kun käyttäjäpyyntö ei onnistunut), JWT-kuvaus ja kokeiden tilakoodit tulokseen."""
+    ulos = dict(tulos)
+    if kayttaja_status is not None and kayttaja_status != 200:
+        ulos["ongelma"] = ongelma(kayttaja_data)
+    ulos["jwt"] = jwt_kuvaus(token)
+    ulos["kokeet"] = {str(k): (v if isinstance(v, int) else None) for k, v in (kokeet or {}).items()}
     return ulos
