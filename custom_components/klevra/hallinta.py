@@ -1698,7 +1698,7 @@ class Hallinta:
         if domain in HALLINTA_KIELLETYT or domain in LAITE_KAYTTO_SUOJATUT:
             raise Hylatty("laite_suojattu")
         laite = self._laite_tunnisteesta(tiedot.get("laite_id"))
-        domainit = {e.domain for e in (self.hass.config_entries.async_get_entry(x) for x in (laite.config_entries or ())) if e is not None}
+        domainit = {e.domain for e in (self.hass.config_entries.async_get_entry(x) for x in laiterekisteri.laitteen_entryt(laite)) if e is not None}
         if domain not in domainit:
             raise Hylatty("laite_ei_integraatiolla")
         if domainit - {domain}:
