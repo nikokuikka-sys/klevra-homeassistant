@@ -24,7 +24,16 @@ def valmis():
 def test_koodi_tallennetaan_vain_tiivisteena_ja_kuvaus_ei_paljasta():
     h = valmis()
     u = h.kayttajat["niko"]
-    assert "1234" not in str(h.talteen()) and len(u["suola"]) == 32 and u["tiiviste"] != "1234"
+    # 🔴 Satunnainen suola ja tiiviste (heksa) voivat sisältää merkkijonon «1234» (Home 1 18.12.2026: kaatui PR-ajossa
+    # 50238850732, meni läpi push-ajossa). Koodia etsitään siksi muista kentistä kuin suolasta ja tiivisteestä; ne tarkistetaan erikseen.
+    def ilman_tiivisteita(x):
+        if isinstance(x, dict):
+            return {k: ilman_tiivisteita(v) for k, v in x.items() if k not in ("suola", "tiiviste")}
+        if isinstance(x, (list, tuple)):
+            return [ilman_tiivisteita(v) for v in x]
+        return x
+    assert "1234" not in str(ilman_tiivisteita(h.talteen()))
+    assert len(u["suola"]) == 32 and u["tiiviste"] != "1234" and "1234" != u["suola"]
     k = h.kuvaus(T)
     assert "tiiviste" not in str(k) and "suola" not in str(k) and k["kayttajat"] == [{"id": "niko", "nimi": "Niko"}]
 
