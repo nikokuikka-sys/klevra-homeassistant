@@ -214,6 +214,8 @@ RYHMA_MAX = 10
 HALLINTA_VERSIO = 79
 LISAOSA_VERSIO = "1.103.0"
 HALLINTA_TOIMINNOT = (
+    # ── 🧵 HALLINTA 80 (Home 2, Home 1 18.12.2026, W500 «Thread, Homey Pro»; numero annetaan julkaisussa) ──
+    "matter_verkko",  # {laite_id}: Matter-laitteen verkko {tyyppi, verkko_nimi, rooli} solmun omista attribuuteista (vain luku, matterverkko.py)
     # ── 📻 HALLINTA 79 (Home 10, Niko 18.12.2026 Radio-opas; numero annetaan julkaisussa) ──
     "slzb_radiot",       # {host}: SLZB-radiot ([{idx, piiri, rooli, versio, portti, zha, tarjolla}]), vain luku
     "slzb_rooli_vaihda",  # {host, radio, rooli: zigbee|thread, vahvistettu: true, poista_zha?}: flash laitteen API:lla (vain katalogin tuotantofirmware)
