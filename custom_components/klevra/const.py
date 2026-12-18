@@ -208,8 +208,10 @@ RYHMA_MAX = 10
 #    vastauksessa `lahiverkkohaku` {laitteet, skannattu, aliverkot} (None = ei haettu). Ei uutta toimintoa. 1.100.0.
 #    1.101.0 (Home 9, Home 1 18.12.2026): radio_kartoita pudottaa vanhan osoitteen, kun sama MAC (/ha_info vs. HA:n unique_id)
 #    vastaa uudesta osoitteesta; muille vastaamattomille ei_tavoitettavissa: true. Ei uutta toimintoa, HALLINTA pysyy 78:ssa.
-HALLINTA_VERSIO = 78
-LISAOSA_VERSIO = "1.101.0"
+#    1.102.0 / HALLINTA 79 (Home 10, Home 1 18.12.2026): Radio-opas – slzb_radiot, slzb_rooli_vaihda (vain vahvistettuna, ZHA-radio
+#    vain poista_zha:llä, firmware vain SMLIGHTin katalogista), slzb_rooli_tila.
+HALLINTA_VERSIO = 79
+LISAOSA_VERSIO = "1.102.0"
 HALLINTA_TOIMINNOT = (
     # ── 📻 HALLINTA 79 (Home 10, Niko 18.12.2026 Radio-opas; numero annetaan julkaisussa) ──
     "slzb_radiot",       # {host}: SLZB-radiot ([{idx, piiri, rooli, versio, portti, zha, tarjolla}]), vain luku
