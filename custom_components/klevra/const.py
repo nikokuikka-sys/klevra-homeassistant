@@ -214,9 +214,15 @@ RYHMA_MAX = 10
 #    1.104.0 / HALLINTA 80 (Home 2, Home 1 18.12.2026): matter_verkko – Matter-solmun verkko (Thread-verkon nimi, tyyppi, rooli), vain luku.
 #    1.105.0 / HALLINTA 81 (Home 9 + Home 8, Home 1 18.12.2026): kamera_tapahtumat – event-entiteetin tapahtumat (aika + laji) HA:n tallentimesta, vain luku;
 #    loydetyt: Shellyn oma laitenimi lähiverkosta (`laitenimi`, ei omaa numeroa). Numero 81 (ei 82): 81 jäi käyttämättä, ei aukkoa.
-HALLINTA_VERSIO = 81
-LISAOSA_VERSIO = "1.105.0"
+HALLINTA_VERSIO = 82
+LISAOSA_VERSIO = "1.106.0"
+#    1.106.0 / HALLINTA 82 (Home 7, Home 1 18.12.2026; versionumero vahvistetaan Home 1:ltä): lataus_aikataulu – laturin älylataus kotona
+#    (Shelly EVE01 HA:n kautta): virtaraja (number.*, A) ja latauskytkin (switch.*, SAMA laite) jaksoittain, enintään 6 h, palautus ja käsin-ohitus 2 h.
 HALLINTA_TOIMINNOT = (
+    # ── 🔌 HALLINTA 82 (Home 7, Niko 18.12.2026 Shelly EVE01; 1.106.0) ──
+    "lataus_aikataulu",         # {virta_entity: number.*, kytkin_entity: switch.* (sama laite), kh, versio, voimassa_asti, jaksot[≤24]: {alku, loppu, ampeerit}}: ajetaan voimassa_asti (≤ 6 h) asti, sitten palautus
+    "lataus_aikataulu_poista",  # {virta_entity?}: aikataulu pois ja laturi takaisin talteen otettuun tilaan
+    "lataus_aikataulu_tila",    # {aikataulut: [{virta_entity, kytkin_entity, kh, versio, voimassa_asti, nyt, viimeisin_virhe?, tauko_asti?}]}
     # ── 📷 HALLINTA 81 (Home 9, Niko 18.12.2026 Ring; 1.105.0) ──
     "kamera_tapahtumat",  # {entiteetti: event.*, tunnit ≤168, enintaan ≤100} → {tapahtumat: [{t, tyyppi}]} HA:n tallentimesta (kameratapahtumat.py), vain luku
     # ── 🧵 HALLINTA 80 (Home 2, Home 1 18.12.2026, W500 «Thread, Homey Pro»; numero annetaan julkaisussa) ──
