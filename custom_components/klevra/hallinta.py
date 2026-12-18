@@ -4323,6 +4323,57 @@ class Hallinta:
         return await self._thread("asenna", host, tiedot.get("portti"), tiedot.get("nopeus"), tiedot.get("vahvistettu"),
                                   kaytossa_portit=kaytossa, tarkista=tarkista)
 
+    # ── 📻 Radio-opas: SLZB-radioiden roolit ja roolin vaihto (HALLINTA 79, slzb.py) ──
+
+    async def _slzb(self, nimi, *args, **kw):
+        from . import slzb
+
+        try:
+            return {"slzb": await getattr(slzb, nimi)(self.hass, *args, **kw)}
+        except slzb.SlzbVirhe as e:
+            raise Hylatty(str(e)) from None
+
+    async def _slzb_osoite(self, tiedot):
+        """Yksityinen osoite (IP tai .local) → IP. ZHA:n sokettiyhteydet vertaillaan IP:llä."""
+        from . import thread
+
+        host = self._host_kelpaa(str(tiedot.get("host") or ""))
+        if not host:
+            raise Hylatty("slzb_osoite_ei_kelpaa")
+        try:
+            ip = await thread.ratkaise_osoite(host)
+        except thread.ThreadVirhe:
+            raise Hylatty("slzb_osoite_ei_kelpaa") from None
+        # 🔴 Ratkaistunkin osoitteen on oltava yksityinen: .local-nimi ei saa johtaa julkiseen osoitteeseen.
+        if not self._host_kelpaa(ip):
+            raise Hylatty("slzb_osoite_ei_kelpaa")
+        return ip
+
+    def _zha_haku(self):
+        """Callback: (ip, portti) → ZHA-merkintöjen tunnukset, jotka käyttävät tätä radiota."""
+        async def haku(ip, portti):
+            ulos = []
+            for e in self.hass.config_entries.async_entries("zha"):
+                laite = dict(dict(getattr(e, "data", None) or {}).get("device") or {})
+                if laite.get("path") and (ip, int(portti)) in await self._kaytossa_ip([str(laite["path"])]):
+                    ulos.append(e.entry_id)
+            return ulos
+        return haku
+
+    async def _slzb_radiot(self, tiedot):
+        ip = await self._slzb_osoite(tiedot)
+        return await self._slzb("radiot", ip, zha_haku=self._zha_haku())
+
+    async def _slzb_rooli_vaihda(self, tiedot):
+        if self.jaettu is not None:
+            raise Hylatty("vain_omistaja")
+        ip = await self._slzb_osoite(tiedot)
+        return await self._slzb("vaihda", ip, tiedot.get("radio"), str(tiedot.get("rooli") or ""), tiedot.get("vahvistettu"),
+                                poista_zha=tiedot.get("poista_zha") is True, zha_haku=self._zha_haku())
+
+    async def _slzb_rooli_tila(self, _tiedot):
+        return await self._slzb("tila")
+
     async def _zwave_tila(self, _tiedot):
         return await self._zwave("tila", self._zha_polut())
 
