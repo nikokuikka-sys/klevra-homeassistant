@@ -146,3 +146,37 @@ def test_keskeytys_ja_toinen_radio():
         _aja(_h(f))
     with pytest.raises(hallinta.Hylatty, match="zha_toinen_radio"):
         _aja(_h(_Flow(), kaytossa=["/dev/ttyUSB9"]))
+
+
+class _PitkaVerkko(_Flow):
+    """form_new_network palauttaa progressia `kierroksia` kertaa ennen progress_done-vaihetta (1.91.3)."""
+
+    def __init__(self, kierroksia, **kw):
+        super().__init__(**kw)
+        self.kierroksia, self.kierros = kierroksia, 0
+
+    async def async_configure(self, fid, syote=None):
+        if self.vaihe.get(fid) == "form_new_network":
+            self.kierros += 1
+            if self.kierros < self.kierroksia:
+                self.loki.append((fid, "form_new_network", syote))
+                return {"type": "progress", "flow_id": fid, "step_id": "form_new_network"}
+        return await super().async_configure(fid, syote)
+
+
+def test_40_progress_kierrosta_ei_kuluta_vaihelaskuria_ja_asentuu():
+    f = _PitkaVerkko(40)
+    r = _aja(_h(f))
+    assert r["tila"] == "asennettu"
+    assert f.kierros == 40 and f.perutut == []
+    assert r["vaiheet"].count("form_new_network") <= 2        # sama progress kirjataan vain kerran
+
+
+def test_progress_ilman_loppua_aikakatkaistaan_ja_flow_perutaan(monkeypatch):
+    kello = iter(range(0, 100000, 10))                         # jokainen tarkistus +10 s
+    monkeypatch.setattr(hallinta.time, "monotonic", lambda: next(kello))
+    f = _PitkaVerkko(10 ** 6)
+    with pytest.raises(hallinta.Hylatty, match="zha_verkon_muodostus_aikakatkaisu") as e:
+        _aja(_h(f))
+    assert f.perutut == ["u"]                                   # 🔴 keskeytetty flow perutaan
+    assert e.value.tiedot["odotus_s"] > 180

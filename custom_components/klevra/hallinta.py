@@ -30,6 +30,7 @@ testata ilman Home Assistantia (`test/ha-hallinta-lisaosa.py`).
 import json
 import logging
 import re
+import time
 
 from .const import (
     EHTO_KATTO,
@@ -279,6 +280,9 @@ def _zha_valinnat(tulos, kentta):
         if str(getattr(k, "schema", k)) == kentta:
             return list(getattr(v, "container", None) or [])
     return []
+
+
+ZHA_VERKKO_AIKARAJA_S = 180   # 1.91.3: verkon muodostuksen (form_new_network) progress-odotuksen enimmäisaika
 
 
 def _zha_tuntematon(hallinta, fid, tulos, laji, vaiheet):
@@ -3398,19 +3402,42 @@ class Hallinta:
         if tulos is None:
             tulos = await hallinta.async_init("zha", context={"source": "user"})
         oikea = None
-        for _ in range(16):
+        # 🛠 1.91.3 (Home 1 pikakorjaus): progress-pollaus ei kuluta vaihelaskuria. form_new_network palauttaa progressia
+        # kymmeniä kierroksia, kun verkkoa muodostetaan; ennen 16 kierroksen raja katkaisi asennuksen kesken.
+        # Progress-odotuksella on oma aikaraja ja kasvava väli (1 s → 3 s).
+        vaihelaskuri = 0
+        odotus_alkoi = None
+        odotusvali = 1.0
+        while True:
             laji = str(_arvo(tulos.get("type")))
             vaihe = tulos.get("step_id")
-            vaiheet.append(vaihe or laji)
+            if laji not in ("progress", "show_progress") or not vaiheet or vaiheet[-1] != (vaihe or laji):
+                vaiheet.append(vaihe or laji)   # sama progress-vaihe kirjataan vain kerran
+            if laji in ("progress", "show_progress"):
+                fid = tulos["flow_id"]
+                nyt = time.monotonic()
+                if odotus_alkoi is None:
+                    odotus_alkoi = nyt
+                elif nyt - odotus_alkoi > ZHA_VERKKO_AIKARAJA_S:
+                    # 🔴 Keskeytetty flow perutaan ennen kuin uusi yritys on mahdollinen.
+                    try:
+                        hallinta.async_abort(fid)
+                    except Exception:  # noqa: BLE001
+                        pass
+                    raise Hylatty("zha_verkon_muodostus_aikakatkaisu", {"vaiheet": vaiheet[:20], "odotus_s": int(nyt - odotus_alkoi)})
+                await asyncio.sleep(odotusvali)
+                odotusvali = min(3.0, odotusvali + 0.5)
+                tulos = await hallinta.async_configure(fid)
+                continue
+            odotus_alkoi, odotusvali = None, 1.0
+            vaihelaskuri += 1
+            if vaihelaskuri > 16:
+                break
             if laji == "create_entry":
                 return {"tila": "asennettu", "polku": polku, "radiotyyppi": tyyppi, "vaiheet": vaiheet}
             if laji == "abort":
                 raise Hylatty("zha_" + str(tulos.get("reason") or "keskeytyi")[:40], {"vaiheet": vaiheet})
             fid = tulos["flow_id"]
-            if laji == "progress" or laji == "show_progress":
-                await asyncio.sleep(1)
-                tulos = await hallinta.async_configure(fid)
-                continue
             if laji == "progress_done" or laji == "show_progress_done":
                 tulos = await hallinta.async_configure(fid)
                 continue
@@ -3444,7 +3471,7 @@ class Hallinta:
                     _zha_tuntematon(hallinta, fid, tulos, laji, vaiheet)
                 continue
             _zha_tuntematon(hallinta, fid, tulos, laji, vaiheet)
-        _zha_tuntematon(hallinta, None, tulos or {}, "liian_monta_vaihetta", vaiheet)
+        _zha_tuntematon(hallinta, tulos.get("flow_id"), tulos or {}, "liian_monta_vaihetta", vaiheet)
 
     # ═══ VAIHE 2: HACS ═══════════════════════════════════════════════════════
     #
