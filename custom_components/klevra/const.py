@@ -204,6 +204,8 @@ RYHMA_MAX = 10
 HALLINTA_VERSIO = 76
 LISAOSA_VERSIO = "1.98.0"
 HALLINTA_TOIMINNOT = (
+    # ── 🔌 HALLINTA 77 (Home 10, Niko 18.12.2026 Sensibo: toisen paikan laite pois listasta; numero annetaan julkaisussa) ──
+    "laite_kaytto",  # {laite_id, integraatio, poissa: bool, vahvistettu: true}: laiterekisterin disabled_by=user ↔ None; ei poistoa, ei tilin muutoksia
     # ── 🔑 HALLINTA 76 (Home 1 18.12.2026, ViCare OAuth vaihtoehto A; numero annetaan julkaisussa) ──
     "sovellustunnus_aseta",  # {domain: "vicare", client_id}: Client ID HA:n Sovellustunnuksiin (secret tyhjä, PKCE); idempotentti (sovellustunnus.py)
     # ── HALLINTA 75 (Home 6, Tekniset tiedot erä 3, Niko 18.12.2026 Vallox; numero annetaan julkaisussa) ──
@@ -593,6 +595,8 @@ SOVELLUS_KATALOGI = (
 # Nämä EIVÄT koskaan kelpaa flow-kohteiksi, eivät löydettyinäkään: oma
 # siltamme (ettei Klevra voi katkaista itseään) ja Supervisorin sisäiset.
 HALLINTA_KIELLETYT = ("klevra", "hassio", "homeassistant", "backup", "cloud")
+# 🔌 HALLINTA 77: integraatiot, joiden laitteita `laite_kaytto` ei kytke pois (radiot: koordinaattorin kytkeminen katkaisisi verkon).
+LAITE_KAYTTO_SUOJATUT = ("zha", "zwave_js", "otbr", "thread", "matter", "mqtt", "esphome")
 
 # Tuloksen katto. Yksi laiterekisteri voi olla satoja laitteita.
 HALLINTA_LAITE_KATTO = 500
