@@ -399,7 +399,7 @@ HALLINTA_TOIMINNOT = (
     "vesi_sulje",      # vesiventtiili kiinni käsin
     # ── 1.58.0 (HALLINTA_VERSIO 36): laitteen päivän kulutus tunneittain [Niko 16.12.2026: lattialämmityksen laitenäkymä] ──
     "energia_tunnit",      # {entiteetti, jalkeen?} energia- (kWh/Wh) tai teho-anturi (W/kW) → tunnit [{tunti, kwh}], yhteensa, laji (HA:n tilastot)
-    # ── HALLINTA_VERSIO 72 (versio julkaisussa, Home 1): laske energia tehosta + Amina S -laturin quirk [Niko 18.12.2026] ──
+    # ── HALLINTA_VERSIO 71 (versio julkaisussa, Home 1): laske energia tehosta + Amina S -laturin quirk [Niko 18.12.2026] ──
     "energia_integraali",  # {entiteetti} tehoanturi (W/kW) → HA:n integraaliapuri (kWh), sama alue; olemassa oleva palautetaan
     "amina_quirk_tila",    # → {laitteet, upstream, zhaquirks, versio_riittaa, asennettu, lahde}
     "amina_quirk_asenna",  # quirk (zigpy/zha-device-handlers PR #5450) custom_quirks_path-hakemistoon; uudelleenkäynnistys tarvitaan

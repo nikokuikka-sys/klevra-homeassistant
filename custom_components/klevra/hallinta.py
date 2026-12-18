@@ -1530,7 +1530,7 @@ class Hallinta:
         except ValueError as e:
             raise Hylatty(str(e)) from None
 
-    # ── ⚡ HALLINTA_VERSIO 72 (Niko 18.12.2026): laske energia tehosta ja Amina S -laturin quirk ──────────────
+    # ── ⚡ HALLINTA_VERSIO 71 (Niko 18.12.2026): laske energia tehosta ja Amina S -laturin quirk ──────────────
 
     async def _energia_integraali(self, tiedot):
         """«Laske energia tehosta»: HA:n integraaliapuri tehoanturille, jolla ei ole kWh:ta (energiaapuri.py)."""

@@ -1,4 +1,4 @@
-"""⚡ HALLINTA_VERSIO 72 (Niko 18.12.2026): laske energia tehosta (integraaliapuri) ja Amina S -laturin quirk."""
+"""⚡ HALLINTA_VERSIO 71 (Niko 18.12.2026): laske energia tehosta (integraaliapuri) ja Amina S -laturin quirk."""
 import importlib.util
 import pathlib
 from types import SimpleNamespace as N

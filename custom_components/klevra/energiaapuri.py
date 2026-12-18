@@ -1,4 +1,4 @@
-"""⚡ «LASKE ENERGIA TEHOSTA» (HALLINTA_VERSIO 72) [Niko 18.12.2026 Home 1:n kautta: integraaliapuri yhdellä napilla,
+"""⚡ «LASKE ENERGIA TEHOSTA» (HALLINTA_VERSIO 71) [Niko 18.12.2026 Home 1:n kautta: integraaliapuri yhdellä napilla,
 «ei tarvitse avata HA:ta»].
 
 Laite, jolla on tehoanturi (W/kW) mutta ei energiaa (kWh), näkyy Klevran Energiassa vain hetkellisenä tehona: Klevra ei
