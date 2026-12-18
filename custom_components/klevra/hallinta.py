@@ -2017,6 +2017,34 @@ class Hallinta:
     async def _lammitys_aikataulu_tila(self, _tiedot):
         return self._lammitys_olio().kuvaus()
 
+    # ── 🔌 Laturin älylataus kotona (HALLINTA 82, Niko 18.12.2026, klevra-home lataus-home-1217.md §12 erä E4c) ──
+    #
+    # 🔴 Palvelin lähettää jaksot vain, kun Home ohjaa (ei Varttivahtia samalle laitteelle). Lisäosa ajaa niitä enintään 6 h
+    # (`voimassa_asti`) ja palauttaa laturin talteen otettuun tilaan. Vain number.* (A) ja SAMAN laitteen switch.*.
+
+    def _lataus_olio(self):
+        o = self.hass.data.get("klevra_lataus")
+        if o is None:
+            raise Hylatty("lataus_ei_kaytossa")
+        return o
+
+    async def _lataus_tee(self, teko):
+        from .lataus_aikataulu import LatausVirhe
+
+        try:
+            return await teko(self._lataus_olio())
+        except LatausVirhe as e:
+            raise Hylatty(str(e)) from None
+
+    async def _lataus_aikataulu(self, tiedot):
+        return await self._lataus_tee(lambda o: o.aseta(tiedot))
+
+    async def _lataus_aikataulu_poista(self, tiedot):
+        return await self._lataus_tee(lambda o: o.poista((tiedot or {}).get("virta_entity")))
+
+    async def _lataus_aikataulu_tila(self, _tiedot):
+        return self._lataus_olio().kuvaus()
+
     # ── Radiot ja signaali ───────────────────────────────────────────────────
     #
     # 📡 [Niko 19.11.2026 klo 06.06: «Mistä tiedän että tuo radio antenni toimii

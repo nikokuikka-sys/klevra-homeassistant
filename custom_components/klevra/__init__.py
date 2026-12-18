@@ -243,6 +243,12 @@ async def _async_setup_entry_sisus(hass, entry):
     lammitys = LammitysHallinta(hass)
     await lammitys.lataa()
     hass.data[LAMMITYS_AVAIN] = lammitys
+    # 🔌 HALLINTA 82: laturin älylataus kotona (lataus_aikataulu_ha.py): vanhentuneet palautetaan heti käynnistyksessä.
+    from .lataus_aikataulu_ha import LATAUS_AVAIN, LatausHallinta
+
+    lataus = LatausHallinta(hass)
+    await lataus.lataa()
+    hass.data[LATAUS_AVAIN] = lataus
     # ⚡ 1.16.0: arvioitu teho ja energia laitteille ilman omaa mittausta (sensor.py, asetus «Laitteiden tehot»).
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
     # 🌀 1.23.0: oppiva kylpyhuoneen puhallin kotona (puhallin.py, oppiva.py).
@@ -364,6 +370,10 @@ async def async_unload_entry(hass, entry):
     if lammitys is not None:
         await lammitys.tallenna()
         lammitys.lopeta()
+    lataus = hass.data.pop("klevra_lataus", None)
+    if lataus is not None:
+        await lataus.tallenna()
+        lataus.lopeta()
     puhaltimet = hass.data.pop("klevra_puhaltimet", None)
     if puhaltimet is not None:
         await puhaltimet.tallenna()
