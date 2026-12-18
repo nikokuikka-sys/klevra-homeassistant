@@ -201,8 +201,10 @@ RYHMA_MAX = 10
 # ── 📈 HALLINTA 72 (Home 6, Home 1 18.12.2026 klo 8.55: 70 Home 2, 71 Home 7, 72 tämä): anturi_historia – minkä tahansa numeerisen
 #    entiteetin historia HA:n tallentimesta (tilastot mean/min/max tai change, muuten tilamuutokset). Havainnoissa `piilotettu`
 #    (hidden_by) sekä laitteen `laite_versio` ja `laite_hw` laiterekisteristä. LISAOSA_VERSIO julkaisussa.
-HALLINTA_VERSIO = 76
-LISAOSA_VERSIO = "1.98.0"
+# ── 🔌 HALLINTA 77 (Home 10, Home 1 18.12.2026, 1.99.0): laite_kaytto – laite pois käytöstä tässä HA:ssa (disabled_by=user) ja
+#    takaisin, vain pyydetyn integraation yksittäinen laite, radiot ja Klevra suojattu; `laitteet`-riveille poissa_kaytosta/poissa_syy.
+HALLINTA_VERSIO = 77
+LISAOSA_VERSIO = "1.99.0"
 HALLINTA_TOIMINNOT = (
     # ── 🔌 HALLINTA 77 (Home 10, Niko 18.12.2026 Sensibo: toisen paikan laite pois listasta; numero annetaan julkaisussa) ──
     "laite_kaytto",  # {laite_id, integraatio, poissa: bool, vahvistettu: true}: laiterekisterin disabled_by=user ↔ None; ei poistoa, ei tilin muutoksia
