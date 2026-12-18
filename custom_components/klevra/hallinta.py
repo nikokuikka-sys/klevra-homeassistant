@@ -3590,10 +3590,12 @@ class Hallinta:
 
     async def _lk_diagnoosi(self, _tiedot):
         """🩺 LK Systems -kirjautumisen rakenne ilman arvoja (lkdiagnoosi.py). Tunnukset luetaan kodin lksystems-entrystä eivätkä
-        lähde kodista; tulos sisältää vain tilakoodit, avainten nimet ja tokenin muodon."""
+        lähde kodista; tulos sisältää vain tilakoodit, avainten nimet ja tokenin muodon.
+        Vaihe A (Home 4 18.12.2026): lisäksi 401:n problem+json (peitetty), JWT:n header/claimit ilman allekirjoitusta ja
+        vertailukokeet samalla tokenilla (api-version 2, ilman User-Agentia, polku auth/user) → vain HTTP-koodit."""
         from homeassistant.helpers.aiohttp_client import async_get_clientsession
 
-        from .lkdiagnoosi import LK_OTSAKKEET, LK_PERUSOSOITE, tiivista
+        from .lkdiagnoosi import KOKEET, LK_OTSAKKEET, LK_PERUSOSOITE, koe_otsakkeet, laajenna, tiivista
 
         merkinnat = [e for e in self.hass.config_entries.async_entries("lksystems")]
         if not merkinnat:
@@ -3606,7 +3608,7 @@ class Hallinta:
         import aiohttp
 
         aika = aiohttp.ClientTimeout(total=20)
-        login_status, login_data, k_status, k_data = None, None, None, None
+        login_status, login_data, k_status, k_data, token, kokeet = None, None, None, None, None, {}
         try:
             async with istunto.post(LK_PERUSOSOITE + "auth/auth/login", json={"email": tunnus, "password": salasana},
                                     headers=LK_OTSAKKEET, timeout=aika) as r:
@@ -3624,11 +3626,22 @@ class Hallinta:
                         k_data = await r.json(content_type=None)
                     except Exception:  # noqa: BLE001
                         k_data = None
+                # 🔬 Vertailukokeet vain, kun käyttäjäpyyntö hylättiin: kukin kertoo, muuttaako yksi ero vastauksen.
+                if k_status != 200 and token:
+                    for nimi, polku, muutos in KOKEET:
+                        try:
+                            async with istunto.get(LK_PERUSOSOITE + polku, headers=koe_otsakkeet(otsakkeet, muutos), timeout=aika) as r:
+                                kokeet[nimi] = r.status
+                        except Exception:  # noqa: BLE001  yksittäinen koe ei kaada diagnoosia; None = ei vastausta
+                            kokeet[nimi] = None
         except Exception as e:  # noqa: BLE001  verkkovirhe: vain luokan nimi, ei osoitetta eikä tunnuksia
-            return {"lk": {**tiivista(login_status, login_data, k_status, k_data), "verkkovirhe": type(e).__name__}}
+            return {"lk": {**laajenna(tiivista(login_status, login_data, k_status, k_data), token, k_status, k_data, kokeet),
+                           "verkkovirhe": type(e).__name__}}
         finally:
             tunnus = salasana = None
-        return {"lk": tiivista(login_status, login_data, k_status, k_data)}
+        tulos = laajenna(tiivista(login_status, login_data, k_status, k_data), token, k_status, k_data, kokeet)
+        token = login_data = None
+        return {"lk": tulos}
 
     async def _marketplace_hyvaksy(self, tiedot):
         """🛒 Marketplacen varoituksen hyväksyntä (Home 1 17.12.2026): omistaja on lukenut varoituksen kokonaan suomeksi
