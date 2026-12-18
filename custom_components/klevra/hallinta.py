@@ -495,6 +495,24 @@ class Hallinta:
         self._tehomuutokset = {}
         self._liitetytmuutokset = {}
         self._tehoajastin = None
+        # ⏱ Home 1 18.12.2026 (LK Systems, jatkuva 401): milloin entry nähtiin ensimmäisen kerran tilassa setup_retry/setup_error.
+        # {entry_id: (tila, aika)}. Muistissa: HA:n ConfigEntry ei kerro uudelleenyritysten alkua.
+        self._ei_kaynnissa = {}
+
+    def _ei_kaynnissa_alkaen(self, entry_id, tila, nyt=None):
+        """ISO-aika, josta asti entry on ollut setup_retry/setup_error (sama tila), tai None."""
+        if getattr(self, "_ei_kaynnissa", None) is None:
+            self._ei_kaynnissa = {}
+        if tila not in ("setup_retry", "setup_error"):
+            self._ei_kaynnissa.pop(entry_id, None)
+            return None
+        aiempi = self._ei_kaynnissa.get(entry_id)
+        if not aiempi or aiempi[0] != tila:
+            from datetime import datetime, timezone
+
+            aiempi = (tila, (nyt or datetime.now(timezone.utc)).isoformat(timespec="seconds"))
+            self._ei_kaynnissa[entry_id] = aiempi
+        return aiempi[1]
 
     # ── Pääportti ────────────────────────────────────────────────────────────
 
@@ -592,6 +610,11 @@ class Hallinta:
             syy = getattr(e, "reason", None)
             if tila_e != "loaded" and isinstance(syy, str) and syy.strip():
                 rivi["syy"] = syy.strip()[:200]
+            # ⏱ Ei käynnissä alkaen (ISO): sovellus kertoo 15 min jälkeen, että kirjautuminen tai yhteys on epäonnistunut pitkään.
+            # Mitataan Klevran ensimmäisestä havainnosta (tila luetaan sovelluksesta), joten aika on enintään todellinen kesto.
+            alkaen = self._ei_kaynnissa_alkaen(e.entry_id, tila_e)
+            if alkaen:
+                rivi["ei_kaynnissa_alkaen"] = alkaen
             merkinnat.append(rivi)
         domainit = {m["domain"] for m in merkinnat}
         komponentit = set(getattr(self.hass.config, "components", set()) or set())
