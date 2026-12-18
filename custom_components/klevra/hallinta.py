@@ -1732,6 +1732,50 @@ class Hallinta:
             raise Hylatty("laite_ei_jaettu")
         return {"anturi_historia": await anturihistoria.hae(self.hass, eid, str(tiedot.get("jakso") or "24h"))}
 
+    # ── 🌬 HALLINTA 83 (Home 9, Home 1 18.12.2026): Valloxin profiili ajastimella ──
+    VALLOX_PROFIILIT = ("home", "away", "boost", "fireplace", "extra", "auto")
+    VALLOX_AJASTETUT = ("boost", "fireplace", "extra")
+    VALLOX_EI_RAJAA_MIN = 65535   # vallox_websocket_api: «ei aikarajaa»
+
+    async def _ilmanvaihto_profiili(self, tiedot):
+        """Vaihda Valloxin profiili (kotona, poissa, tehostus, takka, extra, auto), ajastettu profiili minuuteiksi tai ilman rajaa:
+        HA:n `vallox.set_profile`. 🔴 Vain vallox-integraation fan-entiteetti (rekisterin `platform`), tuntematon profiili hylätään.
+        Ajastin vain tehostukselle, takalle ja extralle (`minuutit` 1–65534 TAI `ei_rajaa: true`, ei molempia); kotona, poissa ja
+        auto ovat pysyviä eikä niille anneta kestoa. Vastaus kertoo, mitä pyydettiin (ei lue koneen tilaa takaisin)."""
+        from homeassistant.helpers import entity_registry
+
+        eid = str(tiedot.get("entiteetti") or "").strip()
+        if not re.fullmatch(r"fan\.[a-z0-9_]{1,250}", eid):
+            raise Hylatty("laite_ei_kelpaa")
+        profiili = tiedot.get("profiili")
+        if not isinstance(profiili, str) or profiili not in self.VALLOX_PROFIILIT:
+            raise Hylatty("profiili_ei_kelpaa")
+        minuutit, ei_rajaa = tiedot.get("minuutit"), tiedot.get("ei_rajaa")
+        if ei_rajaa not in (None, True, False):
+            raise Hylatty("kesto_ei_kelpaa")
+        if minuutit is not None and (isinstance(minuutit, bool) or not isinstance(minuutit, int) or not 1 <= minuutit < self.VALLOX_EI_RAJAA_MIN):
+            raise Hylatty("kesto_ei_kelpaa")
+        if minuutit is not None and ei_rajaa:
+            raise Hylatty("kesto_ei_kelpaa")
+        if profiili in self.VALLOX_AJASTETUT:
+            if minuutit is None and not ei_rajaa:
+                raise Hylatty("kesto_puuttuu")
+        elif minuutit is not None or ei_rajaa:
+            raise Hylatty("kesto_ei_kelpaa")
+        e = entity_registry.async_get(self.hass).async_get(eid)
+        if e is None or self.hass.states.get(eid) is None:
+            raise Hylatty("laitetta_ei_loydy")
+        if str(e.platform or "") != "vallox":
+            raise Hylatty("ei_vallox")
+        if self.jaettu is not None and not self.jaettu(eid):
+            raise Hylatty("laite_ei_jaettu")
+        data = {"profile": profiili}
+        if profiili in self.VALLOX_AJASTETUT:
+            data["duration"] = self.VALLOX_EI_RAJAA_MIN if ei_rajaa else minuutit
+        await self.hass.services.async_call("vallox", "set_profile", data, blocking=True)
+        return {"ilmanvaihto_profiili": {"entiteetti": eid, "profiili": profiili,
+                                         "minuutit": None if ei_rajaa else data.get("duration"), "ei_rajaa": bool(ei_rajaa)}}
+
     async def _kamera_tapahtumat(self, tiedot):
         """📷 HALLINTA 81: kameran event-entiteetin tapahtumat (aika + laji) HA:n tallentimesta. Vain luku; ei tallenteita."""
         from . import kameratapahtumat
