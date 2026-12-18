@@ -134,7 +134,7 @@ async def varmista(domain, host, tuonti=None, aikaraja=VARMISTUS_AIKARAJA):
 
 
 async def hae(domain, osoitteet_ja_prefixit, skanneri=None, varmistaja=None):
-    """Koko haku: alivertkon osoitteet → kättely → varmistus. Palauttaa {laitteet, skannattu, aliverkot, varmistettu}.
+    """Koko haku: alivertkon osoitteet → kättely → varmistus. Palauttaa {osoitteet, skannattu, aliverkot}; osoitteet = [{host, varmistettu}] (ei avainta `laitteet`: sovelluksen tuloksessa se on laiterekisteri).
 
     `osoitteet_ja_prefixit`: [(ip, prefix)] HA:n omista adaptereista. Vain tuetut domainit; muuten ValueError."""
     kohde = KOHTEET.get(domain)
@@ -154,10 +154,10 @@ async def hae(domain, osoitteet_ja_prefixit, skanneri=None, varmistaja=None):
             osoitteet.extend(h for h in os_ if h not in omat and h not in osoitteet)
     osoitteet = osoitteet[:ALIVERKKO_MAX * 2]
     loydetyt = await skanneri(osoitteet, kohde["portti"], kohde["polku"]) if osoitteet else []
-    laitteet = []
+    osoitteet_ulos = []
     for host in loydetyt:
         v = await varmistaja(domain, host)
         if v is False:
             continue          # kirjasto kieltäytyi: ei kyseinen laite
-        laitteet.append({"host": host, "varmistettu": v})
-    return {"laitteet": laitteet, "skannattu": len(osoitteet), "aliverkot": aliverkot}
+        osoitteet_ulos.append({"host": host, "varmistettu": v})
+    return {"osoitteet": osoitteet_ulos, "skannattu": len(osoitteet), "aliverkot": aliverkot}

@@ -98,7 +98,7 @@ def test_hae_vain_tuettu_domain_ja_vain_oma_aliverkko():
     except ValueError as e:
         assert str(e) == "laitehaku_ei_tuettu"
     r = aja(L.hae("vallox", [("192.168.1.5", 24), ("172.30.32.1", 23), ("8.8.8.8", 24)], skanneri, varmistaja))
-    assert r["laitteet"] == [{"host": "192.168.1.107", "varmistettu": None}] and r["aliverkot"] == ["192.168.1.0/24"]
+    assert r["osoitteet"] == [{"host": "192.168.1.107", "varmistettu": None}] and r["aliverkot"] == ["192.168.1.0/24"]
     assert kutsut == [(253, 80, "/")] and r["skannattu"] == 253
 
 
@@ -107,7 +107,7 @@ def test_hae_kaksi_aliverkkoa_ja_omat_osoitteet_pois():
         assert "192.168.1.5" not in osoitteet and "10.0.0.2" not in osoitteet
         return []
     r = aja(L.hae("vallox", [("192.168.1.5", 24), ("10.0.0.2", 24), ("192.168.1.5", 24)], skanneri))
-    assert r["aliverkot"] == ["192.168.1.0/24", "10.0.0.0/24"] and r["laitteet"] == []
+    assert r["aliverkot"] == ["192.168.1.0/24", "10.0.0.0/24"] and r["osoitteet"] == []
 
 
 def test_kirjasto_varmistaa_tai_hylkaa_ja_puuttuva_kirjasto_ei_estä():
@@ -138,7 +138,7 @@ def test_kirjasto_varmistaa_tai_hylkaa_ja_puuttuva_kirjasto_ei_estä():
     async def varmistaja(domain, host):
         return await L.varmista(domain, host, tuonti=tuonti)
     r = aja(L.hae("vallox", [("192.168.1.5", 24)], skanneri, varmistaja))
-    assert r["laitteet"] == [{"host": "192.168.1.107", "varmistettu": True}]         # kirjaston hylkäämä .9 pois
+    assert r["osoitteet"] == [{"host": "192.168.1.107", "varmistettu": True}]         # kirjaston hylkäämä .9 pois
 
 
 def _hallinta(adapterit):
@@ -163,7 +163,7 @@ def test_hallinta_laitehaku_kayttaa_oletusadapteria_ja_hylkaa_tuntemattoman():
 
     async def hae(domain, osoitteet):
         loydettiin.append((domain, osoitteet))
-        return {"laitteet": [{"host": "192.168.1.107", "varmistettu": None}], "skannattu": 253, "aliverkot": ["192.168.1.0/24"]}
+        return {"osoitteet": [{"host": "192.168.1.107", "varmistettu": None}], "skannattu": 253, "aliverkot": ["192.168.1.0/24"]}
     alkup_hae = sys.modules["klevra.laitehaku"].hae
     sys.modules["klevra.laitehaku"].hae = hae
     adapterit = [{"enabled": True, "default": True, "ipv4": [{"address": "192.168.1.5", "network_prefix": 24}]},
@@ -172,7 +172,7 @@ def test_hallinta_laitehaku_kayttaa_oletusadapteria_ja_hylkaa_tuntemattoman():
     h = _hallinta(adapterit)
     try:
         ok, t = aja(h.suorita("laitehaku", {"domain": "vallox"}))
-        assert ok and t["domain"] == "vallox" and t["laitteet"][0]["host"] == "192.168.1.107"
+        assert ok and t["domain"] == "vallox" and t["osoitteet"][0]["host"] == "192.168.1.107"
         assert loydettiin == [("vallox", [("192.168.1.5", 24)])]                   # vain oletusadapteri
         ok, t = aja(h.suorita("laitehaku", {"domain": "kamera"}))
         assert not ok and t["syy"] == "laitehaku_ei_tuettu"
