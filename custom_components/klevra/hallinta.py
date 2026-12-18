@@ -44,6 +44,7 @@ from .const import (
     ODOTA_MAX_S,
     SAA_MITTARIT,
     HALLINTA_KIELLETYT,
+    LAITE_KAYTTO_SUOJATUT,
     HALLINTA_LAITE_KATTO,
     HALLINTA_TOIMINNOT,
     # 🔴 Nämä kaksi puuttuivat kun `tarkista_palvelu` siirtyi tänne
@@ -1169,6 +1170,9 @@ class Hallinta:
                 "integraatiot": domainit,
                 "entiteetteja": maarat.get(d.id, 0),
                 "palvelu": str(_arvo(getattr(d, "entry_type", None)) or "") == "service",
+                # 🔌 HALLINTA 77: laite on pois käytöstä (HA:n disabled_by). Vanha lisäosa ei lähetä kenttiä.
+                "poissa_kaytosta": bool(getattr(d, "disabled_by", None)),
+                "poissa_syy": str(_arvo(d.disabled_by)) if getattr(d, "disabled_by", None) else None,
             })
             if len(laitteet) >= HALLINTA_LAITE_KATTO:
                 break
@@ -1581,6 +1585,50 @@ class Hallinta:
             raise Hylatty("entiteetti_ei_integraation_poissa")
         er.async_update_entity(eid, disabled_by=None)
         return {"entiteetti_ota_kayttoon": {"entiteetti": eid, "jo_kaytossa": False}}
+
+    # ── 🔌 Laite pois tästä paikasta (HALLINTA 77, Niko 18.12.2026: Sensibo-tili toi mökille toisen paikan laitteen «Halli») ──
+
+    async def _laite_kaytto(self, tiedot):
+        """Laite pois käytöstä tässä Home Assistantissa (HA:n laiterekisterin `disabled_by=user`, sama kuin HA:n «Poista laite
+        käytöstä») tai takaisin. Integraatiota, tiliä tai laitetta ei poisteta eikä pilveen kosketa; palautettavissa.
+
+        🔴 Vain `integraatio`-parametrin integraation laite (muuten esim. toisen integraation laite ei katoa vahingossa), ei Klevran
+        omaa eikä radioiden (ZHA, Z-Wave, Thread) laitteita: koordinaattorin kytkeminen pois katkaisi koko verkon.
+        🔴 Vain käyttäjän oma poiskytkentä palautuu tällä: integraation tai konfiguraation poiskytkentää ei ylikirjoiteta.
+        HA merkitsee laitteen entiteetit pois ja lataa integraation uudelleen noin 30 s kuluttua, kun laite palautetaan."""
+        from homeassistant.helpers import device_registry
+
+        if self.jaettu is not None:
+            raise Hylatty("vain_omistaja")
+        if tiedot.get("vahvistettu") is not True:
+            raise Hylatty("vahvistus_tarvitaan")
+        poissa = tiedot.get("poissa")
+        domain = str(tiedot.get("integraatio") or "").strip()
+        if not isinstance(poissa, bool) or not re.fullmatch(r"[a-z0-9_]{1,64}", domain):
+            raise Hylatty("laite_ei_kelpaa")
+        if domain in HALLINTA_KIELLETYT or domain in LAITE_KAYTTO_SUOJATUT:
+            raise Hylatty("laite_suojattu")
+        laite = self._laite_tunnisteesta(tiedot.get("laite_id"))
+        domainit = {e.domain for e in (self.hass.config_entries.async_get_entry(x) for x in (laite.config_entries or ())) if e is not None}
+        if domain not in domainit:
+            raise Hylatty("laite_ei_integraatiolla")
+        if domainit - {domain}:
+            raise Hylatty("laite_usean_integraation")
+        nyt = _arvo(laite.disabled_by) if laite.disabled_by else None
+        if poissa:
+            if nyt is not None:
+                if str(nyt) == "user":
+                    return {"laite_kaytto": {"laite_id": laite.id, "poissa": True, "jo_tehty": True}}
+                raise Hylatty("laite_poissa_muusta_syysta")
+            muutos = device_registry.DeviceEntryDisabler.USER
+        else:
+            if nyt is None:
+                return {"laite_kaytto": {"laite_id": laite.id, "poissa": False, "jo_tehty": True}}
+            if str(nyt) != "user":
+                raise Hylatty("laite_poissa_muusta_syysta")
+            muutos = None
+        device_registry.async_get(self.hass).async_update_device(laite.id, disabled_by=muutos)
+        return {"laite_kaytto": {"laite_id": laite.id, "poissa": poissa, "jo_tehty": False}}
 
     async def _anturi_historia(self, tiedot):
         """📈 HALLINTA 72: minkä tahansa numeerisen entiteetin historia HA:n tilastoista (klevra-home tekniset tiedot, erä 2)."""
