@@ -194,6 +194,12 @@ def _ohjain(hass):
 
 
 async def _usb_portit(hass):
+    # 🛠 1.106.1: moduulin tuonti on estävä kutsu → tuonti-executoriin (HA:n varoitus tapahtumasilmukasta).
+    lataa = getattr(hass, "async_add_import_executor_job", None)
+    if lataa is not None:
+        import importlib
+
+        await lataa(importlib.import_module, "homeassistant.components.zwave_js.config_flow")
     from homeassistant.components.zwave_js.config_flow import async_get_usb_ports
 
     return dict(await async_get_usb_ports(hass))

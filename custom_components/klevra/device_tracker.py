@@ -20,7 +20,8 @@ async def async_setup_entry(hass, entry, async_add_entities):
 
 
 class KlevraLasnaolo(TrackerEntity):
-    """🔴 Ei koordinaatteja: tila tulee `location_name`:sta (home / not_home)."""
+    """🔴 Ei koordinaatteja: tila on suoraan home / not_home (1.106.1: `state` eikä `location_name`, jonka ylikirjoitus
+    vanhenee HA:ssa 2027.7)."""
 
     _attr_should_poll = False
     _attr_icon = "mdi:cellphone-marker"
@@ -44,7 +45,7 @@ class KlevraLasnaolo(TrackerEntity):
         return SourceType.GPS
 
     @property
-    def location_name(self):
+    def state(self):
         return "home" if self._jasen.get("tila") == "kotona" else "not_home"
 
     @property
