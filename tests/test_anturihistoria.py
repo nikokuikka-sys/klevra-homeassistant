@@ -45,7 +45,8 @@ def test_harvenna_pitaa_paat_ja_rajan():
 
 def test_toiminto_rekisteroity_ja_rinnakkain():
     const = (JUURI / "const.py").read_text()
-    assert '"anturi_historia",' in const and "HALLINTA_VERSIO = 72" in const
+    import re
+    assert '"anturi_historia",' in const and int(re.search(r"^HALLINTA_VERSIO = (\d+)", const, re.M).group(1)) >= 72
     assert '"anturi_historia"' in (JUURI / "rinnakkain.py").read_text()
     h = (JUURI / "hallinta.py").read_text()
     assert "async def _anturi_historia(self, tiedot):" in h and 'raise Hylatty("laite_ei_jaettu")' in h.split("async def _anturi_historia")[1][:900]
