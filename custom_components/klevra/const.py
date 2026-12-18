@@ -201,8 +201,8 @@ RYHMA_MAX = 10
 # ── 📈 HALLINTA 72 (Home 6, Home 1 18.12.2026 klo 8.55: 70 Home 2, 71 Home 7, 72 tämä): anturi_historia – minkä tahansa numeerisen
 #    entiteetin historia HA:n tallentimesta (tilastot mean/min/max tai change, muuten tilamuutokset). Havainnoissa `piilotettu`
 #    (hidden_by) sekä laitteen `laite_versio` ja `laite_hw` laiterekisteristä. LISAOSA_VERSIO julkaisussa.
-HALLINTA_VERSIO = 75
-LISAOSA_VERSIO = "1.97.0"
+HALLINTA_VERSIO = 76
+LISAOSA_VERSIO = "1.98.0"
 HALLINTA_TOIMINNOT = (
     # ── 🔑 HALLINTA 76 (Home 1 18.12.2026, ViCare OAuth vaihtoehto A; numero annetaan julkaisussa) ──
     "sovellustunnus_aseta",  # {domain: "vicare", client_id}: Client ID HA:n Sovellustunnuksiin (secret tyhjä, PKCE); idempotentti (sovellustunnus.py)
@@ -270,6 +270,7 @@ HALLINTA_TOIMINNOT = (
     "kiukaat",         # 🧖 saunan kiukaat (lämpöanturin mukaan arvioitu kulutus): asetukset, tila, tänään kWh
     "kiuas_aseta",     # {anturi, nimi, teho_w, asetukset}; teho 0 poistaa
     "kiuas_laske_takautuvasti",  # {anturi, alkaen?} → kulutus lämpöhistoriasta energia-anturin tilastoihin (HALLINTA 47)
+    # ── 1.98.0 (HALLINTA_VERSIO 75→76): sovellustunnus_aseta – OAuth2-integraation Client ID (application_credentials, ViCare; Home 2, #145) ──
     # ── 1.97.0 (HALLINTA_VERSIO 74→75): entiteetit_poissa ja entiteetti_ota_kayttoon – laitteen pois päältä olevat entiteetit (Home 6, #143) ──
     # ── 1.96.0 (HALLINTA_VERSIO 73→74): Thread-radion tunnistus (Spinel) ja ohjattu asennus thread_tila/thread_asenna – OTBR verkkoradioon (Home 10, #140) ──
     # ── 1.95.0 (HALLINTA_VERSIO 72→73): IP-vaihdon seuranta – sama MAC uudessa osoitteessa → integraation host vaihtuu itsestään (Home 2, #135) ──
