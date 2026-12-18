@@ -202,7 +202,7 @@ RYHMA_MAX = 10
 #    entiteetin historia HA:n tallentimesta (tilastot mean/min/max tai change, muuten tilamuutokset). Havainnoissa `piilotettu`
 #    (hidden_by) sekä laitteen `laite_versio` ja `laite_hw` laiterekisteristä. LISAOSA_VERSIO julkaisussa.
 HALLINTA_VERSIO = 72
-LISAOSA_VERSIO = "1.93.0"
+LISAOSA_VERSIO = "1.94.0"
 HALLINTA_TOIMINNOT = (
     # ── laitehaku (HALLINTA 70, Home 1 18.12.2026: Vallox lähiverkosta ilman IP-osoitetta; versionumero annetaan julkaisussa) ──
     "laitehaku",       # {domain: "vallox"}: kodin /24-aliverkko, portti 80 + WebSocket-kättely → [{host, varmistettu}] (laitehaku.py)
@@ -262,6 +262,7 @@ HALLINTA_TOIMINNOT = (
     "kiukaat",         # 🧖 saunan kiukaat (lämpöanturin mukaan arvioitu kulutus): asetukset, tila, tänään kWh
     "kiuas_aseta",     # {anturi, nimi, teho_w, asetukset}; teho 0 poistaa
     "kiuas_laske_takautuvasti",  # {anturi, alkaen?} → kulutus lämpöhistoriasta energia-anturin tilastoihin (HALLINTA 47)
+    # ── 1.94.0 (HALLINTA_VERSIO 71→72): anturi_historia – numeerisen entiteetin historia HA:n tilastoista, piilotettu/laite_versio havainnoissa (Home 6, #133) ──
     # ── 1.93.0 (HALLINTA_VERSIO 70→71): energia_integraali (laske energia tehosta) + Amina S -laturin quirk (Home 7, #132) ──
     # ── 1.92.0 (HALLINTA_VERSIO 69→70): laitehaku – laitteen haku lähiverkosta (Vallox ilman IP-osoitetta; Home 2, #131) ──
     # ── 1.91.5 (HALLINTA_VERSIO 69, ei uutta numeroa): lk_diagnoosi → ongelma (401:n problem+json peitettynä), jwt (claimit ilman allekirjoitusta), kokeet (api-version 2, ilman User-Agentia, auth/user); LK-korjaus vaihe A (Home 4) ──
