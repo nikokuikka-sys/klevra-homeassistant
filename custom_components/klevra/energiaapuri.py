@@ -8,6 +8,8 @@ energiamittarina. Esimerkki: Amina S -laturi ennen quirkia (vain «Total power»
 
   · Vain teho-anturille (device_class power tai yksikkö W/kW/MW).
   · Sama lähde kahdesti → palautetaan olemassa oleva apuri (ei toista kWh-anturia, joka tekisi kulutuksesta epäselvän).
+  · 🔴 Laitteella on jo energia-anturi (rekisterissä, myös tavoittamaton) → «on_jo_energia», apuria ei luoda. Klevra
+    jonottaa tämän automaattisesti (Niko 18.12.2026 klo 8.5x), eikä palvelin näe kodin rekisteriä: tarkistus on täällä.
   · Apuri saa lähteen alueen (huone), jotta kulutus kohdistuu samaan huoneeseen.
   · Menetelmä «left» (askelfunktio): sopii tehoon, joka vaihtuu portaittain (laturi, lämmitin), eikä yliarvioi
     sammumisen hetkellä kuten puolisuunnikas. Tarkkuus 3 desimaalia, kWh, aikayksikkö tunti.
@@ -17,12 +19,21 @@ from __future__ import annotations
 import re
 
 TEHO_YKSIKOT = {"W", "kW", "MW"}
+ENERGIA_YKSIKOT = {"Wh", "kWh", "MWh"}
 NIMI_PAATE = " energia (Klevra)"
 
 
 def on_teho(attribuutit: dict | None) -> bool:
     a = attribuutit or {}
     return str(a.get("device_class") or "") == "power" or str(a.get("unit_of_measurement") or "").strip() in TEHO_YKSIKOT
+
+
+def on_energia_merkinta(e) -> bool:
+    """Entiteettirekisterin rivi on energia-anturi (device_class energy tai yksikkö Wh/kWh/MWh)."""
+    if getattr(e, "domain", None) != "sensor":
+        return False
+    luokka = getattr(e, "device_class", None) or getattr(e, "original_device_class", None)
+    return str(luokka or "") == "energy" or str(getattr(e, "unit_of_measurement", None) or "").strip() in ENERGIA_YKSIKOT
 
 
 def apurin_nimi(lahteen_nimi: str | None, entity_id: str) -> str:
@@ -66,6 +77,11 @@ async def luo(hass, entity_id: str) -> dict:
     if vanha is not None:
         return {"entiteetti": apurin_entiteetti(vanha.entry_id), "uusi": False}
 
+    lahde_rek = entreg.async_get(entity_id)
+    if lahde_rek and lahde_rek.device_id:
+        if any(x.entity_id != entity_id and on_energia_merkinta(x) for x in er.async_entries_for_device(entreg, lahde_rek.device_id)):
+            raise ValueError("on_jo_energia")
+
     nimi = apurin_nimi(tila.attributes.get("friendly_name"), entity_id)
     flow = await hass.config_entries.flow.async_init("integration", context={"source": "user"})
     tulos = await hass.config_entries.flow.async_configure(flow["flow_id"], syote(nimi, entity_id))
@@ -74,7 +90,6 @@ async def luo(hass, entity_id: str) -> dict:
     entry_id = tulos["result"].entry_id
     uusi_id = apurin_entiteetti(entry_id)
     # Sama alue kuin lähteellä (entiteetin oma alue tai sen laitteen alue), jotta kulutus kohdistuu samaan huoneeseen.
-    lahde_rek = entreg.async_get(entity_id)
     alue = lahde_rek.area_id if lahde_rek else None
     if alue is None and lahde_rek and lahde_rek.device_id:
         laite = dr.async_get(hass).async_get(lahde_rek.device_id)
