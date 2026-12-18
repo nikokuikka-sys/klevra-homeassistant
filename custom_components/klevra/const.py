@@ -197,7 +197,7 @@ RYHMA_MAX = 10
 # ── 🔌 HALLINTA 68 (Home 1 18.12.2026, varattu Home 8:lle): shelly_asetukset – Shelly-laitteiden input-tyypit, in_mode ja laitteen omat
 #    paikalliset toiminnot (Webhook.List / Gen1 actions) vain luettavaksi. URL:stä vain isäntä, metodi ja id/on/turn. LISAOSA_VERSIO julkaisussa.
 HALLINTA_VERSIO = 68
-LISAOSA_VERSIO = "1.89.0"
+LISAOSA_VERSIO = "1.90.0"
 HALLINTA_TOIMINNOT = (
     "tila",            # HA-versio, integraatiot, Zigbee/Matter valmiina?
     "loydetyt",        # HA:n itse löytämät laitteet (zeroconf, dhcp, ssdp…)
@@ -255,6 +255,7 @@ HALLINTA_TOIMINNOT = (
     "kiukaat",         # 🧖 saunan kiukaat (lämpöanturin mukaan arvioitu kulutus): asetukset, tila, tänään kWh
     "kiuas_aseta",     # {anturi, nimi, teho_w, asetukset}; teho 0 poistaa
     "kiuas_laske_takautuvasti",  # {anturi, alkaen?} → kulutus lämpöhistoriasta energia-anturin tilastoihin (HALLINTA 47)
+    # ── 1.90.0 (HALLINTA_VERSIO 67→68): shelly_asetukset – Shellyjen mallit, inputit, in_mode ja paikalliset toiminnot vain lukuna (Shelly-kytkinten paikallistus, Niko 18.12.2026) ──
     # ── 1.89.0 (HALLINTA_VERSIO 67, ei uutta numeroa): yön automaattinen itsepäivitys ilman update.klevra_home-entiteettiä (palvelin antaa version ja tiivisteen havaintovastauksessa) ──
     # ── 1.88.3 (HALLINTA_VERSIO 67, ei uutta numeroa): sama sisältö kuin 1.88.2, jonka julkaisu jäi GitHubin virheen 500 vuoksi keskeneräiseksi luonnokseksi ──
     # ── 1.88.2 (HALLINTA_VERSIO 67, ei uutta numeroa): havainnoissa laite_nimi_oma (name_by_user asetettu), jotta Shelly Cloudin nimi ei yliaja HA:ssa annettua nimeä (klevra-home, Shelly-nimet) ──
