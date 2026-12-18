@@ -536,7 +536,7 @@ class Hallinta:
             _LOGGER.warning("Klevra-hallinta: %s epäonnistui: %s", toiminto, e)
             return False, {"syy": "virhe", "viesti": str(e)[:300]}
 
-    # ── 🔎 Laitteen haku lähiverkosta (HALLINTA 71, laitehaku.py) ────────────────────────────────────────
+    # ── 🔎 Laitteen haku lähiverkosta (HALLINTA 70, laitehaku.py) ────────────────────────────────────────
 
     async def _laitehaku(self, tiedot):
         """«Etsi lähiverkosta»: kodin oman /24-aliverkon laitteet, jotka vastaavat integraation protokollalla (Vallox: WebSocket, portti 80).

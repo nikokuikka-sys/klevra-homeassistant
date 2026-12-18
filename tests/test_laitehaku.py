@@ -1,4 +1,4 @@
-"""🔎 Laitteen haku lähiverkosta (laitehaku.py, HALLINTA 71): Vallox ilman IP-osoitetta [Niko 18.12.2026, Home 1].
+"""🔎 Laitteen haku lähiverkosta (laitehaku.py, HALLINTA 70): Vallox ilman IP-osoitetta [Niko 18.12.2026, Home 1].
 
 Puhtaat säännöt (aliverkon rajaus, WebSocket-kättely) ja koko haku tynkäskannerilla ja oikealla paikallisella WebSocket-kättelypalvelimella (127.0.0.1).
 Oikeaa Valloxia ei pilvessä ole: kättelyn tunnistus testataan tynkäpalvelimella, ensimmäinen oikea käyttö on kotona."""
