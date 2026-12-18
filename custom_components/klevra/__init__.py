@@ -206,6 +206,14 @@ async def _async_setup_entry_sisus(hass, entry):
     hass.data[PAIVITYS_AVAIN] = paivitysvahti
     paivitysvahti.kaynnista()
 
+    # 🔁 HALLINTA 73: laitteen IP-osoitteen vaihtuminen (ipvahti.py): sama MAC uudessa osoitteessa → entryn host vaihtuu itsestään.
+    from .ipvahti import IpVahti
+
+    ipvahti = IpVahti(hass)
+    await ipvahti.lataa()
+    hass.data["klevra_ipvahti"] = ipvahti
+    ipvahti.kaynnista()
+
     async def _paivitykset_alussa(_e=None):
         try:
             await paivitysvahti.tarkista()
@@ -337,6 +345,9 @@ async def async_unload_entry(hass, entry):
     paivitysvahti = hass.data.pop("klevra_paivitysvahti", None)
     if paivitysvahti is not None:
         paivitysvahti.lopeta()
+    ipvahti = hass.data.pop("klevra_ipvahti", None)
+    if ipvahti is not None:
+        ipvahti.lopeta()
     autopaivitys = hass.data.pop("klevra_autopaivitys", None)
     if autopaivitys is not None:
         await autopaivitys.tallenna()
