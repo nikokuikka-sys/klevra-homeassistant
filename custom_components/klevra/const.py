@@ -1,7 +1,9 @@
 """Klevra-sillan vakiot. Yksi lähde, jotta __init__ ja config_flow eivät eriydy."""
 
 DOMAIN = "klevra"
-OLETUS_PALVELIN = "https://laskuposti.com"
+# 🌐 1.91.4 (Niko 18.12.2026, domainsiirto): uudet asennukset api.klevra.io:hon. Sama palvelin kuin laskuposti.com, joten
+# jo tallennettu Palvelin-kenttä toimii ennallaan eikä sitä muuteta.
+OLETUS_PALVELIN = "https://api.klevra.io"
 
 # Kysely- ja tarkistusreitit palvelimella. Nämä vastaavat src/routes/auto/silta.js:ää
 # ja test/silta-sopimus.mjs vahtii, että ne pysyvät samoina molemmissa päissä.
@@ -197,7 +199,7 @@ RYHMA_MAX = 10
 # ── 🔌 HALLINTA 68 (Home 1 18.12.2026, varattu Home 8:lle): shelly_asetukset – Shelly-laitteiden input-tyypit, in_mode ja laitteen omat
 #    paikalliset toiminnot (Webhook.List / Gen1 actions) vain luettavaksi. URL:stä vain isäntä, metodi ja id/on/turn. LISAOSA_VERSIO julkaisussa.
 HALLINTA_VERSIO = 69
-LISAOSA_VERSIO = "1.91.3"
+LISAOSA_VERSIO = "1.91.4"
 HALLINTA_TOIMINNOT = (
     "tila",            # HA-versio, integraatiot, Zigbee/Matter valmiina?
     "loydetyt",        # HA:n itse löytämät laitteet (zeroconf, dhcp, ssdp…)
@@ -255,6 +257,7 @@ HALLINTA_TOIMINNOT = (
     "kiukaat",         # 🧖 saunan kiukaat (lämpöanturin mukaan arvioitu kulutus): asetukset, tila, tänään kWh
     "kiuas_aseta",     # {anturi, nimi, teho_w, asetukset}; teho 0 poistaa
     "kiuas_laske_takautuvasti",  # {anturi, alkaen?} → kulutus lämpöhistoriasta energia-anturin tilastoihin (HALLINTA 47)
+    # ── 1.91.4 (HALLINTA_VERSIO 69, ei uutta numeroa): oletuspalvelin https://api.klevra.io (domainsiirto, vanha laskuposti.com toimii rinnalla) ──
     # ── 1.91.2 (HALLINTA_VERSIO 69, ei uutta numeroa): tehtävät taustakaistoissa (turva: palo/hälytin/Kotona-Poissa; yleinen), pääsilmukka ei odota; zwave_tila-vaiheiden aikaraja 5 s (klevra-home: nouto-p95 30–38 s) ──
     # ── 1.91.1 (HALLINTA_VERSIO 69, ei uutta numeroa): havainnoissa integraation iot_class (laitteen Ohjaus-kortti: paikallinen vai pilvi) ──
     # ── 1.91.0 (HALLINTA_VERSIO 68→69): lk_diagnoosi – myLK-kirjautumisen diagnoosi (vain tilakoodit ja kenttien nimet; Niko 18.12.2026, oma LK-integraatio vaihe 1) ──
