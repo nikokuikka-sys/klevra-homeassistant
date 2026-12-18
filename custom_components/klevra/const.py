@@ -199,6 +199,8 @@ RYHMA_MAX = 10
 HALLINTA_VERSIO = 69
 LISAOSA_VERSIO = "1.91.2"
 HALLINTA_TOIMINNOT = (
+    # ── laitehaku (HALLINTA 71, Home 1 18.12.2026: Vallox lähiverkosta ilman IP-osoitetta; versionumero annetaan julkaisussa) ──
+    "laitehaku",       # {domain: "vallox"}: kodin /24-aliverkko, portti 80 + WebSocket-kättely → [{host, varmistettu}] (laitehaku.py)
     "tila",            # HA-versio, integraatiot, Zigbee/Matter valmiina?
     "loydetyt",        # HA:n itse löytämät laitteet (zeroconf, dhcp, ssdp…)
     "flow_aloita",     # aloita integraation lisäys (vain KATALOGI)
