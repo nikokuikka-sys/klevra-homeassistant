@@ -4105,6 +4105,41 @@ class Hallinta:
             core_versio = None
         return {"kunto": kunto(host, os_info, core_versio), "supervisor": host is not None or os_info is not None}
 
+    async def _shelly_asetukset(self, _tiedot):
+        """🔌 HALLINTA 68: Shelly-laitteiden input-tyypit, in_mode ja laitteen omat paikalliset toiminnot (shellyasetukset.py).
+        Vain luku. Nukkuvat ja alustamattomat laitteet ohitetaan syyn kanssa; yhden laitteen virhe ei kaada muita."""
+        from . import shellyasetukset as SA
+
+        laitteet, ohitetut = [], []
+        for e in self.hass.config_entries.async_entries("shelly")[: SA.MAKS_LAITTEITA]:
+            data = getattr(e, "runtime_data", None)
+            rpc = getattr(getattr(data, "rpc", None), "device", None)
+            block = getattr(getattr(data, "block", None), "device", None)
+            laite = rpc or block
+            if laite is None or not getattr(laite, "initialized", False):
+                ohitetut.append({"nimi": e.title, "syy": "ei_yhteytta_tai_nukkuu"})
+                continue
+            try:
+                shelly = getattr(laite, "shelly", None) or {}
+                ip = getattr(laite, "ip_address", None)
+                if rpc is not None:
+                    try:
+                        hookit = await rpc.call_rpc("Webhook.List")
+                    except Exception:  # noqa: BLE001 — vanha firmware tai suojattu: asetukset silti
+                        hookit = None
+                    laitteet.append(SA.rpc_kooste(e.title, getattr(rpc, "model", None), getattr(rpc, "gen", None), shelly.get("mac"), ip,
+                                                  getattr(rpc, "config", None), hookit))
+                else:
+                    try:
+                        vastaus = await block.http_request("get", "settings/actions")
+                    except Exception:  # noqa: BLE001
+                        vastaus = None
+                    laitteet.append(SA.block_kooste(e.title, getattr(block, "model", None), shelly.get("mac"), ip,
+                                                    getattr(block, "settings", None), vastaus))
+            except Exception as virhe:  # noqa: BLE001 — yksi laite ei kaada listaa
+                ohitetut.append({"nimi": e.title, "syy": type(virhe).__name__})
+        return {"laitteet": laitteet, "ohitetut": ohitetut, "shelly_integraatio": bool(self.hass.config_entries.async_entries("shelly"))}
+
     async def _pilvivarmuus(self, _tiedot):
         m = self._varmuus_manageri()
         c = m.config.data
