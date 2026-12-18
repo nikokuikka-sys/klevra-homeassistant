@@ -203,7 +203,10 @@ RYHMA_MAX = 10
 #    (hidden_by) sekä laitteen `laite_versio` ja `laite_hw` laiterekisteristä. LISAOSA_VERSIO julkaisussa.
 # ── 🔌 HALLINTA 77 (Home 10, Home 1 18.12.2026, 1.99.0): laite_kaytto – laite pois käytöstä tässä HA:ssa (disabled_by=user) ja
 #    takaisin, vain pyydetyn integraation yksittäinen laite, radiot ja Klevra suojattu; `laitteet`-riveille poissa_kaytosta/poissa_syy.
-HALLINTA_VERSIO = 77
+# ── 📡 HALLINTA 78 (Home 9, Home 1 18.12.2026, SLZB-MR2 mökillä ei löytynyt): radio_kartoita hakee SMLIGHT SLZB:n kodin /24-aliverkosta
+#    (laitehaku.hae_slzb: portit 6638/7638 auki + GET /ha_info kertoo mallin «SLZB…»), kun ehdokkaita ei ole tai `etsi: true`;
+#    vastauksessa `lahiverkkohaku` {laitteet, skannattu, aliverkot} (None = ei haettu). Ei uutta toimintoa. LISAOSA_VERSIO julkaisussa.
+HALLINTA_VERSIO = 78
 LISAOSA_VERSIO = "1.99.0"
 HALLINTA_TOIMINNOT = (
     # ── 🔌 HALLINTA 77 (Home 10, Niko 18.12.2026 Sensibo: toisen paikan laite pois listasta; numero annetaan julkaisussa) ──

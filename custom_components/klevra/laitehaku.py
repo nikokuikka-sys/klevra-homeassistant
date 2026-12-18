@@ -18,6 +18,7 @@ Puhtaat funktiot (`aliverkon_osoitteet`, `kattelypyynto`, `kattely_onnistui`) ov
 import asyncio
 import base64
 import ipaddress
+import json
 import os
 
 # domain → { portti, polku, kirjasto: (moduuli, luokka, lukukutsu) | None }
@@ -161,3 +162,100 @@ async def hae(domain, osoitteet_ja_prefixit, skanneri=None, varmistaja=None):
             continue          # kirjasto kieltäytyi: ei kyseinen laite
         osoitteet_ulos.append({"host": host, "varmistettu": v})
     return {"osoitteet": osoitteet_ulos, "skannattu": len(osoitteet), "aliverkot": aliverkot}
+
+
+# ── 📡 SMLIGHT SLZB -radiot (HALLINTA 78, Niko 18.12.2026 «En löydä slb anturia kytkettynä verkosta») ─────────────────────────
+# Tausta (pysmlight-kirjaston lähde, luettu): laite tunnistetaan HTTP-pyynnöllä `GET http://<ip>/ha_info` → JSON {"Info": {"model":
+# "SLZB-MR2", "MAC": …, "sw_version": …}}. Vanhin laiteohjelmisto vastaa «URL NOT FOUND» (ei tunnistettavissa → ei ehdokas).
+# Samat rajat kuin yllä: vain kodin oma /24, vain käyttäjän painalluksesta tai kun muita ehdokkaita ei ole, kertaluonteinen.
+# Ehdokas = portti 6638 (Zigbee) tai 7638 (MR-sarjan toinen radio) auki JA /ha_info kertoo mallin «SLZB…». Pelkkä avoin portti ei riitä.
+SLZB_PORTIT = (6638, 7638)
+SLZB_TUNNISTUS_AIKARAJA = 3.0
+SLZB_VASTAUS_MAX = 16384
+
+
+def slzb_tunnista(runko):
+    """/ha_info-vastauksen runko → {malli, mac, versio} tai None, jos se ei ole SMLIGHT SLZB. Puhdas funktio."""
+    try:
+        data = json.loads(bytes(runko or b"").decode("utf-8", "replace"))
+        info = data["Info"]
+        malli = str(info.get("model") or "").strip()
+    except Exception:  # noqa: BLE001  ei JSONia / ei Info-kenttää = ei SMLIGHT
+        return None
+    if not malli.upper().startswith("SLZB"):
+        return None
+    return {"malli": malli[:40], "mac": str(info.get("MAC") or "")[:20] or None, "versio": str(info.get("sw_version") or "")[:20] or None}
+
+
+def http_runko(vastaus):
+    """HTTP-vastaus (bytes) → runko, jos tilarivi on 200; muuten None."""
+    teksti = bytes(vastaus or b"")
+    alku, _, runko = teksti.partition(b"\r\n\r\n")
+    rivi = alku.split(b"\r\n", 1)[0].decode("latin-1", "replace").split(" ", 2)
+    if len(rivi) < 2 or not rivi[0].startswith("HTTP/1.") or rivi[1] != "200":
+        return None
+    return runko
+
+
+async def _portti_auki(host, portti, polku=None, aikaraja=YHTEYS_AIKARAJA):
+    """True, jos TCP-yhteys aukeaa (ei lähetä mitään). Sama kutsumuoto kuin `_kokeile`, jotta `skannaa` kelpaa."""
+    kirjoittaja = None
+    try:
+        _lukija, kirjoittaja = await asyncio.wait_for(asyncio.open_connection(host, portti), aikaraja)
+        return True
+    except Exception:  # noqa: BLE001
+        return False
+    finally:
+        if kirjoittaja is not None:
+            try:
+                kirjoittaja.close()
+            except Exception:  # noqa: BLE001
+                pass
+
+
+async def slzb_ha_info(host, aikaraja=SLZB_TUNNISTUS_AIKARAJA, portti=80):
+    """Yksi GET /ha_info (portti 80) → {malli, mac, versio} tai None. Mikä tahansa virhe = ei SLZB."""
+    kirjoittaja = None
+    try:
+        lukija, kirjoittaja = await asyncio.wait_for(asyncio.open_connection(host, portti), aikaraja)
+        kirjoittaja.write(f"GET /ha_info HTTP/1.1\r\nHost: {host}\r\nConnection: close\r\n\r\n".encode())
+        await asyncio.wait_for(kirjoittaja.drain(), aikaraja)
+        vastaus = await asyncio.wait_for(lukija.read(SLZB_VASTAUS_MAX), aikaraja)
+        runko = http_runko(vastaus)
+        return slzb_tunnista(runko) if runko is not None else None
+    except Exception:  # noqa: BLE001
+        return None
+    finally:
+        if kirjoittaja is not None:
+            try:
+                kirjoittaja.close()
+            except Exception:  # noqa: BLE001
+                pass
+
+
+async def hae_slzb(osoitteet_ja_prefixit, skanneri=None, tunnistaja=None, ohita=()):
+    """SLZB-haku kodin /24-aliverkosta: portit 6638/7638 auki → /ha_info vahvistaa SMLIGHTin.
+    Palauttaa {laitteet: [{host, malli, mac, versio}], skannattu, aliverkot}. `ohita`: osoitteet, joita ei tarvitse etsiä (jo tunnetut)."""
+    skanneri = skanneri or skannaa
+    tunnistaja = tunnistaja or slzb_ha_info
+    osoitteet, aliverkot, omat = [], [], set()
+    for ip, prefix in osoitteet_ja_prefixit:
+        os_ = aliverkon_osoitteet(ip, prefix)
+        if not os_:
+            continue
+        omat.add(str(ip))
+        verkko = str(ipaddress.ip_network(f"{ip}/{max(24, min(int(prefix or 24), 30))}", strict=False))
+        if verkko not in aliverkot:
+            aliverkot.append(verkko)
+            osoitteet.extend(h for h in os_ if h not in omat and h not in osoitteet and h not in ohita)
+    osoitteet = osoitteet[:ALIVERKKO_MAX * 2]
+    ehdokkaat = set()
+    if osoitteet:
+        for portti in SLZB_PORTIT:
+            ehdokkaat.update(await skanneri(osoitteet, portti, None, kokeile=_portti_auki))
+    laitteet = []
+    for host in sorted(ehdokkaat, key=lambda h: tuple(int(x) for x in h.split("."))):
+        t = await tunnistaja(host)
+        if t:
+            laitteet.append({"host": host, **t})
+    return {"laitteet": laitteet, "skannattu": len(osoitteet), "aliverkot": aliverkot}
