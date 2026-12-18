@@ -561,6 +561,26 @@ class Klevrasilta:
         muisti[domain] = arvo
         return arvo
 
+    def _lisatiedot(self, eid):
+        """📈 HALLINTA 72 (klevra-home tekniset tiedot): {piilotettu, laite_versio, laite_hw} vain kun tiedossa. Piilotettu =
+        HA:n hidden_by (asukas tai integraatio piilotti); laitteen firmware ja rautaversio laiterekisteristä. Ei kaada havaintoja."""
+        try:
+            from homeassistant.helpers import device_registry, entity_registry
+
+            merkinta = entity_registry.async_get(self.hass).async_get(eid)
+            if merkinta is None:
+                return {}
+            ulos = {"piilotettu": True} if getattr(merkinta, "hidden_by", None) else {}
+            laite = device_registry.async_get(self.hass).async_get(merkinta.device_id) if merkinta.device_id else None
+            if laite is not None:
+                if getattr(laite, "sw_version", None):
+                    ulos["laite_versio"] = str(laite.sw_version)[:40]
+                if getattr(laite, "hw_version", None):
+                    ulos["laite_hw"] = str(laite.hw_version)[:40]
+            return ulos
+        except Exception:  # noqa: BLE001  rekisterin rakenne vaihtelee versioittain; lisätieto
+            return {}
+
     def _kerros_ja_tunnisteet(self, alue, merkinta, laite):
         """(kerroksen nimi | None, [tunnisteiden nimet]). Ei koskaan heitä: rekisterit puuttuvat vanhasta HA:sta."""
         kerros = None
@@ -648,6 +668,8 @@ class Klevrasilta:
                     "laji": tila.attributes.get("device_class"),
                     "luokka": luokka,
                     "attribuutit": self._attribuutit(tila),
+                    # 📈 HALLINTA 72: piilotettu, laite_versio, laite_hw (palvelin ohittaa vanhana).
+                    **self._lisatiedot(eid),
                 }
             )
         return ulos

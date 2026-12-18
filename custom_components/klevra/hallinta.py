@@ -1522,6 +1522,19 @@ class Hallinta:
             raise Hylatty("asetus_ei_kelpaa") from None
         return {"laite_historia": await laitehistoria.hae(self.hass, eid, tunnit, self._jalkeen(tiedot))}
 
+    async def _anturi_historia(self, tiedot):
+        """📈 HALLINTA 72: minkä tahansa numeerisen entiteetin historia HA:n tilastoista (klevra-home tekniset tiedot, erä 2)."""
+        from . import anturihistoria
+
+        eid = str(tiedot.get("entiteetti") or "").strip()
+        if not eid or "." not in eid or len(eid) > 255:
+            raise Hylatty("laite_ei_kelpaa")
+        if self.hass.states.get(eid) is None:
+            raise Hylatty("laitetta_ei_loydy")
+        if self.jaettu is not None and not self.jaettu(eid):
+            raise Hylatty("laite_ei_jaettu")
+        return {"anturi_historia": await anturihistoria.hae(self.hass, eid, str(tiedot.get("jakso") or "24h"))}
+
     @staticmethod
     def _jalkeen(tiedot):
         """Klevra-home #416: `jalkeen` (epoch s, luku) = sovelluksen edellinen haku → vain uudet. Puuttuu → None (koko jakso)."""
