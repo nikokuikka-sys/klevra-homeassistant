@@ -17,7 +17,8 @@ from homeassistant.helpers import device_registry, entity_registry
 from homeassistant.helpers.event import async_call_later, async_track_state_change_event, async_track_time_interval
 
 from .cubicsecure import on_paristojannite, paristo_prosentti, paristo_tunnus
-from .laskenta import Kiuas, arvioi_teho, kelpo_kiuas, kelpo_liitetyt, kelpo_teho, kertyma_kwh, liitetty_tunnus
+from .laskenta import (VARAAJAT_MAX, Kiuas, Varaaja, arvioi_teho, kelpo_kiuas, kelpo_liitetyt, kelpo_teho, kelpo_varaaja,
+                       kertyma_kwh, liitetty_tunnus)
 
 PAIVITYS = timedelta(seconds=60)
 
@@ -73,6 +74,11 @@ async def async_setup_entry(hass, entry, async_add_entities):
         uudet.append(KiuasTeho(hass, eid, k, kiuas))
         uudet.append(KiuasEnergia(hass, eid, k, kiuas))
         uudet.append(KiuasTila(hass, eid, k, kiuas))
+    # ♨️ HALLINTA 84: lämminvesivaraajan laskennallinen kulutus (water_heater.*): teho ja energia; «lämmittää» binary_sensor.py:ssä.
+    for eid, k in varaajat(hass, entry).items():
+        malli = varaaja_malli(hass, entry, eid, k)
+        uudet.append(VaraajaTeho(hass, eid, k, malli))
+        uudet.append(VaraajaEnergia(hass, eid, k, malli))
     async_add_entities(uudet)
 
     # 🔋 1.83.1: CubicDetectorin paristo % ha-lksystemsin jännitteestä (cubicsecure.py), uudet laitteet rekisteristä.
@@ -405,3 +411,132 @@ class KiuasEnergia(_KiuasPohja, RestoreSensor):
             self.hass.async_create_task(kiuastakautuva_ha.automaattisesti(self.hass, self._lahde, tieto))
 
         self.async_on_remove(async_call_later(self.hass, kiuastakautuva_ha.AUTOMAATTI_VIIVE, takautuva))
+
+
+# ── ♨️ LÄMMINVESIVARAAJAN LASKENNALLINEN KULUTUS (Niko 18.12.2026, HALLINTA 84; tilakone laskenta.Varaaja) ─────────────────
+def varaajat(hass, entry):
+    """Asetuksista kelvolliset varaajat {water_heater.*: {nimi, teho_w, h_c}}, enintään VARAAJAT_MAX."""
+    ulos = {}
+    for eid, raaka in list((entry.options.get("varaajat") or {}).items())[:VARAAJAT_MAX]:
+        k = kelpo_varaaja(raaka) if isinstance(eid, str) and eid.startswith("water_heater.") else None
+        if k is not None:
+            ulos[eid] = k
+    return ulos
+
+
+def varaaja_malli(hass, entry, eid, k):
+    """Yksi tilakone varaajaa kohden, yhteinen sensor- ja binary_sensor-alustalle (hass.data, avain entry + varaaja + asetukset)."""
+    kaikki = hass.data.setdefault("klevra_varaajat", {})
+    avain = (getattr(entry, "entry_id", ""), eid, k["teho_w"], k["h_c"])
+    malli = kaikki.get(avain)
+    if malli is None:
+        malli = Varaaja(k["teho_w"], k["h_c"])
+        malli.kuuntelijat = []          # teho- ja «lämmittää»-anturi päivittyvät energia-anturin arviosta
+        malli.palautettu = False
+        kaikki[avain] = malli
+    return malli
+
+
+class _VaraajaPohja:
+    """Lähde on varaajan water_heater-entiteetti; anturit samaan laitteeseen. `arvio` + `lahde` → jaetaan Klevraan kuten arviot,
+    `laskennallinen` → laitekortti näyttää merkinnän «laskennallinen»."""
+    _attr_has_entity_name = False
+    _attr_should_poll = False
+
+    def __init__(self, hass, eid, tieto, malli):
+        self.hass = hass
+        self._lahde = eid
+        self._m = malli
+        self._nimi = tieto["nimi"]
+        self._tunnus = eid + "_varaaja"
+        self._perus = {"lahde": eid, "nimellisteho_w": tieto["teho_w"], "arvio": True, "laskennallinen": True,
+                       "varaaja": True, "hystereesi_c": tieto["h_c"]}
+        laite = _laitetieto(hass, eid) if hass is not None else None
+        if laite:
+            self._attr_device_info = laite
+
+    @property
+    def extra_state_attributes(self):
+        return {**self._perus, "lammittaa": bool(self._m.paalla)}
+
+
+class VaraajaTeho(_VaraajaPohja, SensorEntity):
+    _attr_device_class = SensorDeviceClass.POWER
+    _attr_state_class = SensorStateClass.MEASUREMENT
+    _attr_native_unit_of_measurement = UnitOfPower.WATT
+
+    def __init__(self, hass, eid, tieto, malli):
+        super().__init__(hass, eid, tieto, malli)
+        self._attr_unique_id = f"klevra_varaaja_teho_{self._tunnus}"
+        self._attr_name = f"{self._nimi} laskennallinen teho"
+
+    @property
+    def native_value(self):
+        return self._m.teho()
+
+    async def async_added_to_hass(self):
+        @callback
+        def paivita():
+            self.async_write_ha_state()
+
+        self._m.kuuntelijat.append(paivita)
+        self.async_on_remove(lambda: self._m.kuuntelijat.remove(paivita) if paivita in self._m.kuuntelijat else None)
+
+
+class VaraajaEnergia(_VaraajaPohja, RestoreSensor):
+    """Energia (kWh, total_increasing) kelpaa HA:n Energia-näkymään. Arvio jokaisella lähteen tilan tai lämmön muutoksella ja
+    minuutin välein (vasen summa). Uudelleenkäynnistys: kWh ja vastuksen tila palautetaan (RestoreSensor); HA:n alhaalla oloaikaa
+    ei lasketa (tilakoneen `laskettu` alkaa käynnistyksestä)."""
+    _attr_device_class = SensorDeviceClass.ENERGY
+    _attr_state_class = SensorStateClass.TOTAL_INCREASING
+    _attr_native_unit_of_measurement = UnitOfEnergy.KILO_WATT_HOUR
+    _attr_suggested_display_precision = 3
+
+    def __init__(self, hass, eid, tieto, malli):
+        super().__init__(hass, eid, tieto, malli)
+        self._attr_unique_id = f"klevra_varaaja_energia_{self._tunnus}"
+        self._attr_name = f"{self._nimi} laskennallinen energia"
+        self._kwh = 0.0
+        self._tanaan = (time.strftime("%Y-%m-%d"), 0.0)
+
+    @property
+    def native_value(self):
+        return round(self._kwh, 4)
+
+    @property
+    def extra_state_attributes(self):
+        return {**super().extra_state_attributes, "tanaan_kwh": round(self._tanaan[1], 3)}
+
+    def lue(self, nyt=None):
+        """Yksi arvio lähteen nykytilasta. Erillään, jotta testi voi ajaa sen ilman Home Assistantia."""
+        nyt = time.time() if nyt is None else nyt
+        t = self.hass.states.get(self._lahde)
+        tila = t.state if t is not None else None
+        a = t.attributes if t is not None else {}
+        lisa = self._m.arvioi(nyt, tila, a.get("current_temperature"), a.get("temperature"))
+        self._kwh += lisa
+        paiva = time.strftime("%Y-%m-%d", time.localtime(nyt))
+        self._tanaan = (paiva, (self._tanaan[1] if self._tanaan[0] == paiva else 0.0) + lisa)
+
+    async def async_added_to_hass(self):
+        edellinen = await self.async_get_last_sensor_data()
+        if edellinen is not None and edellinen.native_value is not None:
+            try:
+                self._kwh = max(0.0, float(edellinen.native_value))
+            except (TypeError, ValueError):
+                self._kwh = 0.0
+        viimeisin = await self.async_get_last_state()
+        if viimeisin is not None and not self._m.palautettu and isinstance(viimeisin.attributes.get("lammittaa"), bool):
+            self._m.paalla = viimeisin.attributes["lammittaa"]      # 🔴 välialueella edellinen tila säilyy uudelleenkäynnistyksen yli
+        self._m.palautettu = True
+
+        @callback
+        def paivita(_e):
+            self.lue()
+            self.async_write_ha_state()
+            for f in list(self._m.kuuntelijat):
+                f()
+
+        self.async_on_remove(async_track_state_change_event(self.hass, [self._lahde], paivita))
+        self.async_on_remove(async_track_time_interval(self.hass, paivita, PAIVITYS))
+        paivita(None)
