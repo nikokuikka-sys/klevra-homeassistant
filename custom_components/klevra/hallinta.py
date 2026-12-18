@@ -1722,7 +1722,7 @@ class Hallinta:
         return {"anturi_historia": await anturihistoria.hae(self.hass, eid, str(tiedot.get("jakso") or "24h"))}
 
     async def _kamera_tapahtumat(self, tiedot):
-        """📷 HALLINTA 82: kameran event-entiteetin tapahtumat (aika + laji) HA:n tallentimesta. Vain luku; ei tallenteita."""
+        """📷 HALLINTA 81: kameran event-entiteetin tapahtumat (aika + laji) HA:n tallentimesta. Vain luku; ei tallenteita."""
         from . import kameratapahtumat
 
         eid = str(tiedot.get("entiteetti") or "").strip()

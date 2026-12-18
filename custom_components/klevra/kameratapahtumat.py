@@ -1,4 +1,4 @@
-"""📷 KAMERAN TAPAHTUMAT (HALLINTA 82, Niko 18.12.2026, Ring Stick Up Cam «Kesämökki (Piha)»).
+"""📷 KAMERAN TAPAHTUMAT (HALLINTA 81, Niko 18.12.2026, Ring Stick Up Cam «Kesämökki (Piha)»).
 
 Kameran event-entiteetin (`event.*`, Ringillä esim. motion ja ding) tapahtumat luetaan HA:n omasta tallentimesta: jokainen
 tapahtuma on entiteetin tilamuutos, jonka tila on tapahtuman aikaleima ja attribuutti `event_type` sen laji.

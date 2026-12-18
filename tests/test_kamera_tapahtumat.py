@@ -1,4 +1,4 @@
-"""📷 Kameran tapahtumat (kameratapahtumat.py, HALLINTA 82): puhtaat säännöt ja hallinnan portinvartijat."""
+"""📷 Kameran tapahtumat (kameratapahtumat.py, HALLINTA 81): puhtaat säännöt ja hallinnan portinvartijat."""
 import asyncio
 import types
 
