@@ -1563,6 +1563,37 @@ class Hallinta:
         except ValueError as e:
             raise Hylatty(str(e)) from None
 
+    # ── ⚡ HALLINTA_VERSIO 71 (Niko 18.12.2026): laske energia tehosta ja Amina S -laturin quirk ──────────────
+
+    async def _energia_integraali(self, tiedot):
+        """«Laske energia tehosta»: HA:n integraaliapuri tehoanturille, jolla ei ole kWh:ta (energiaapuri.py)."""
+        from . import energiaapuri
+
+        try:
+            return {"energia_integraali": await energiaapuri.luo(self.hass, str(tiedot.get("entiteetti") or "").strip())}
+        except ValueError as e:
+            raise Hylatty(str(e)) from None
+
+    async def _amina_quirk_tila(self, _tiedot):
+        """Amina S: onko laitetta, virallista tukea, riittävä zhaquirks ja onko Klevran quirk jo paikallaan (aminaquirk.py)."""
+        from . import aminaquirk
+
+        return {"amina": await aminaquirk.tila(self.hass)}
+
+    async def _amina_quirk_asenna(self, _tiedot):
+        """Amina S: quirk custom_quirks_path-hakemistoon (upstream-PR #5450, Apache-2.0). Vaatii HA:n uudelleenkäynnistyksen."""
+        from . import aminaquirk
+
+        try:
+            return {"amina": await aminaquirk.asenna(self.hass)}
+        except aminaquirk.Ristiriita as e:
+            raise Hylatty(e.syy, {"selite": e.selite}) from None
+
+    async def _amina_quirk_poista(self, _tiedot):
+        from . import aminaquirk
+
+        return {"amina": await aminaquirk.poista_oma(self.hass)}
+
     async def _puhallin_historia(self, tiedot):
         """1.42.0: käyrä, käynnit ja yhteenveto jaksolle (24h, 7pv, 30pv, kk, vuosi) Home Assistantin historiasta."""
         from .puhallin import PuhallinVirhe, puhallin_id

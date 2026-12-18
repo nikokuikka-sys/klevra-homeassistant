@@ -198,8 +198,8 @@ RYHMA_MAX = 10
 #    palauttaa edellisen. Varakopio /config/.klevra_paivitys (EI custom_componentsissa: HA lataisi sen). LISAOSA_VERSIO julkaisussa.
 # ── 🔌 HALLINTA 68 (Home 1 18.12.2026, varattu Home 8:lle): shelly_asetukset – Shelly-laitteiden input-tyypit, in_mode ja laitteen omat
 #    paikalliset toiminnot (Webhook.List / Gen1 actions) vain luettavaksi. URL:stä vain isäntä, metodi ja id/on/turn. LISAOSA_VERSIO julkaisussa.
-HALLINTA_VERSIO = 70
-LISAOSA_VERSIO = "1.92.0"
+HALLINTA_VERSIO = 71
+LISAOSA_VERSIO = "1.93.0"
 HALLINTA_TOIMINNOT = (
     # ── laitehaku (HALLINTA 70, Home 1 18.12.2026: Vallox lähiverkosta ilman IP-osoitetta; versionumero annetaan julkaisussa) ──
     "laitehaku",       # {domain: "vallox"}: kodin /24-aliverkko, portti 80 + WebSocket-kättely → [{host, varmistettu}] (laitehaku.py)
@@ -259,6 +259,7 @@ HALLINTA_TOIMINNOT = (
     "kiukaat",         # 🧖 saunan kiukaat (lämpöanturin mukaan arvioitu kulutus): asetukset, tila, tänään kWh
     "kiuas_aseta",     # {anturi, nimi, teho_w, asetukset}; teho 0 poistaa
     "kiuas_laske_takautuvasti",  # {anturi, alkaen?} → kulutus lämpöhistoriasta energia-anturin tilastoihin (HALLINTA 47)
+    # ── 1.93.0 (HALLINTA_VERSIO 70→71): energia_integraali (laske energia tehosta) + Amina S -laturin quirk (Home 7, #132) ──
     # ── 1.92.0 (HALLINTA_VERSIO 69→70): laitehaku – laitteen haku lähiverkosta (Vallox ilman IP-osoitetta; Home 2, #131) ──
     # ── 1.91.5 (HALLINTA_VERSIO 69, ei uutta numeroa): lk_diagnoosi → ongelma (401:n problem+json peitettynä), jwt (claimit ilman allekirjoitusta), kokeet (api-version 2, ilman User-Agentia, auth/user); LK-korjaus vaihe A (Home 4) ──
     # ── 1.91.4 (HALLINTA_VERSIO 69, ei uutta numeroa): oletuspalvelin https://api.klevra.io (domainsiirto, vanha laskuposti.com toimii rinnalla) ──
@@ -407,6 +408,11 @@ HALLINTA_TOIMINNOT = (
     "vesi_sulje",      # vesiventtiili kiinni käsin
     # ── 1.58.0 (HALLINTA_VERSIO 36): laitteen päivän kulutus tunneittain [Niko 16.12.2026: lattialämmityksen laitenäkymä] ──
     "energia_tunnit",      # {entiteetti, jalkeen?} energia- (kWh/Wh) tai teho-anturi (W/kW) → tunnit [{tunti, kwh}], yhteensa, laji (HA:n tilastot)
+    # ── HALLINTA_VERSIO 71 (versio julkaisussa, Home 1): laske energia tehosta + Amina S -laturin quirk [Niko 18.12.2026] ──
+    "energia_integraali",  # {entiteetti} tehoanturi (W/kW) → HA:n integraaliapuri (kWh), sama alue; olemassa oleva palautetaan
+    "amina_quirk_tila",    # → {laitteet, upstream, zhaquirks, versio_riittaa, asennettu, lahde}
+    "amina_quirk_asenna",  # quirk (zigpy/zha-device-handlers PR #5450) custom_quirks_path-hakemistoon; uudelleenkäynnistys tarvitaan
+    "amina_quirk_poista",  # Klevran quirk-tiedosto pois (esim. kun virallinen tuki on HA:ssa)
     # ── 1.69.0 (HALLINTA_VERSIO 46): kodin energiavirrat Lasku- ja Analyysi-osioon [Niko 16.12.2026] (energiajakso.py) ──
     "energia_jakso",       # {alku, loppu} ISO, ≤ 62 vrk → lahteet {rooli: [tilasto]}, tunnit [{tunti, verkosta, verkkoon, aurinko, akku_purku, akku_lataus}] (HA:n energiapaneeli)
     # ── 1.70.0 (HALLINTA_VERSIO 47): kiukaan kulutus takautuvasti lämpöhistoriasta [Niko 16.12.2026] (kiuas_laske_takautuvasti; kiukaat → takautuva) ──
