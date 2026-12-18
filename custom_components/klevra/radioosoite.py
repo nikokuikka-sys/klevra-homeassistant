@@ -19,6 +19,8 @@ ja toteuttaa muutokset.
 import ipaddress
 import re
 
+from . import laiterekisteri
+
 MDNS = re.compile(r"[A-Za-z0-9-]{1,63}(\.[A-Za-z0-9-]{1,63})*\.local")
 POLKU = re.compile(r"(socket|tcp)://([A-Za-z0-9.-]{1,80}):(\d{1,5})")
 
@@ -235,10 +237,9 @@ class RadioOsoite:
             lisat = [data.get("hostname")]
             nimi = e.title
             try:
-                for d in (dr.devices.values() if dr is not None else []):
-                    if e.entry_id in (d.config_entries or ()):
-                        lisat += [d.configuration_url, d.model, d.name]
-                        nimi = d.name_by_user or d.name or nimi
+                for d in (laiterekisteri.laitteet_entrylle(dr, e.entry_id) if dr is not None else []):
+                    lisat += [d.configuration_url, d.model, d.name]
+                    nimi = d.name_by_user or d.name or nimi
             except Exception:  # noqa: BLE001
                 pass
             ulos.append({"unique_id": str(e.unique_id or e.entry_id), "nimi": str(nimi or "SMLIGHT")[:80], "host": host,

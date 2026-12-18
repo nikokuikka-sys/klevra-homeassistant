@@ -32,6 +32,7 @@ import logging
 import re
 import time
 
+from . import laiterekisteri
 from .const import (
     EHTO_KATTO,
     EHTO_LAJIT,
@@ -1196,7 +1197,16 @@ class Hallinta:
         from homeassistant.components.matter.helpers import get_matter
 
         matter = get_matter(self.hass)
-        await matter.matter_client.commission_with_code(koodi, network_only=True)
+        try:
+            await matter.matter_client.commission_with_code(koodi, network_only=True)
+        except Exception as e:  # noqa: BLE001  HA:n Matter-palvelin kertoo syyn tekstinä
+            teksti = str(e).lower()
+            # 🛠 1.106.1: Nikon HA:n loki. Selkeät tilat yleisen epäonnistumisen tilalle (koodia ei kirjata).
+            if "already commissioned" in teksti:
+                raise Hylatty("matter_jo_liitetty", {"ohje": "Laite on jo liitetty tähän Matter-verkkoon (fabric). Tarkista Matter-laitteet."}) from None
+            if "no commissionable device" in teksti:
+                raise Hylatty("matter_ei_loydy", {"ohje": "Laitetta ei löytynyt. Laita laite pariutustilaan (jakokoodi uudelleen) ja varmista, että se on samassa verkossa."}) from None
+            raise
         return {"lisatty": True}
 
     # ── Laitteet ja huoneet ──────────────────────────────────────────────────
@@ -1214,8 +1224,9 @@ class Hallinta:
                 maarat[ent.device_id] = maarat.get(ent.device_id, 0) + 1
         domain_entrylle = {e.entry_id: e.domain for e in self.hass.config_entries.async_entries()}
         laitteet = []
-        for d in list(dr.devices.values()):
-            domainit = sorted({domain_entrylle.get(x) for x in (d.config_entries or ()) if domain_entrylle.get(x)})
+        kaikki = laiterekisteri.kaikki_laitteet(self.hass, dr)
+        for d in kaikki:
+            domainit = sorted({domain_entrylle.get(x) for x in laiterekisteri.laitteen_entryt(d) if domain_entrylle.get(x)})
             if any(x in HALLINTA_KIELLETYT for x in domainit) and len(domainit) == 1:
                 continue
             laitteet.append({
@@ -1236,7 +1247,7 @@ class Hallinta:
                 break
         laitteet.sort(key=lambda x: ((x["huone"] or "~"), x["nimi"].lower()))
         return {"laitteet": laitteet, "huoneet": sorted(alueet.values()),
-                "katkaistu": len(dr.devices) > len(laitteet) and len(laitteet) >= HALLINTA_LAITE_KATTO}
+                "katkaistu": len(kaikki) > len(laitteet) and len(laitteet) >= HALLINTA_LAITE_KATTO}
 
     # ── 🔗 1.39.0: «Jaettavat laitteet» sovelluksesta ───────────────────────────
     # [Niko 15.12.2026: «miksi kaikki ei ole valittavissa … joulukuusi joka on pistorasia plugi ei näy»] Kun lisäosan
@@ -1308,7 +1319,7 @@ class Hallinta:
         dr = device_registry.async_get(self.hass)
         domainit = []
         poistettu = False
-        for entry_id in list(laite.config_entries or ()):
+        for entry_id in sorted(laiterekisteri.laitteen_entryt(laite)):
             entry = self.hass.config_entries.async_get_entry(entry_id)
             if entry is None:
                 continue
@@ -1335,7 +1346,7 @@ class Hallinta:
         fr = floor_registry.async_get(self.hass)
         dr = device_registry.async_get(self.hass)
         maarat = {}
-        for d in dr.devices.values():
+        for d in laiterekisteri.kaikki_laitteet(self.hass, dr):
             if d.area_id:
                 maarat[d.area_id] = maarat.get(d.area_id, 0) + 1
         kerrokset = {f.floor_id: f for f in fr.async_list_floors()}
@@ -1687,7 +1698,7 @@ class Hallinta:
         if domain in HALLINTA_KIELLETYT or domain in LAITE_KAYTTO_SUOJATUT:
             raise Hylatty("laite_suojattu")
         laite = self._laite_tunnisteesta(tiedot.get("laite_id"))
-        domainit = {e.domain for e in (self.hass.config_entries.async_get_entry(x) for x in (laite.config_entries or ())) if e is not None}
+        domainit = {e.domain for e in (self.hass.config_entries.async_get_entry(x) for x in laiterekisteri.laitteen_entryt(laite)) if e is not None}
         if domain not in domainit:
             raise Hylatty("laite_ei_integraatiolla")
         if domainit - {domain}:
@@ -1720,6 +1731,50 @@ class Hallinta:
         if self.jaettu is not None and not self.jaettu(eid):
             raise Hylatty("laite_ei_jaettu")
         return {"anturi_historia": await anturihistoria.hae(self.hass, eid, str(tiedot.get("jakso") or "24h"))}
+
+    # ── 🌬 HALLINTA 83 (Home 9, Home 1 18.12.2026): Valloxin profiili ajastimella ──
+    VALLOX_PROFIILIT = ("home", "away", "boost", "fireplace", "extra", "auto")
+    VALLOX_AJASTETUT = ("boost", "fireplace", "extra")
+    VALLOX_EI_RAJAA_MIN = 65535   # vallox_websocket_api: «ei aikarajaa»
+
+    async def _ilmanvaihto_profiili(self, tiedot):
+        """Vaihda Valloxin profiili (kotona, poissa, tehostus, takka, extra, auto), ajastettu profiili minuuteiksi tai ilman rajaa:
+        HA:n `vallox.set_profile`. 🔴 Vain vallox-integraation fan-entiteetti (rekisterin `platform`), tuntematon profiili hylätään.
+        Ajastin vain tehostukselle, takalle ja extralle (`minuutit` 1–65534 TAI `ei_rajaa: true`, ei molempia); kotona, poissa ja
+        auto ovat pysyviä eikä niille anneta kestoa. Vastaus kertoo, mitä pyydettiin (ei lue koneen tilaa takaisin)."""
+        from homeassistant.helpers import entity_registry
+
+        eid = str(tiedot.get("entiteetti") or "").strip()
+        if not re.fullmatch(r"fan\.[a-z0-9_]{1,250}", eid):
+            raise Hylatty("laite_ei_kelpaa")
+        profiili = tiedot.get("profiili")
+        if not isinstance(profiili, str) or profiili not in self.VALLOX_PROFIILIT:
+            raise Hylatty("profiili_ei_kelpaa")
+        minuutit, ei_rajaa = tiedot.get("minuutit"), tiedot.get("ei_rajaa")
+        if ei_rajaa not in (None, True, False):
+            raise Hylatty("kesto_ei_kelpaa")
+        if minuutit is not None and (isinstance(minuutit, bool) or not isinstance(minuutit, int) or not 1 <= minuutit < self.VALLOX_EI_RAJAA_MIN):
+            raise Hylatty("kesto_ei_kelpaa")
+        if minuutit is not None and ei_rajaa:
+            raise Hylatty("kesto_ei_kelpaa")
+        if profiili in self.VALLOX_AJASTETUT:
+            if minuutit is None and not ei_rajaa:
+                raise Hylatty("kesto_puuttuu")
+        elif minuutit is not None or ei_rajaa:
+            raise Hylatty("kesto_ei_kelpaa")
+        e = entity_registry.async_get(self.hass).async_get(eid)
+        if e is None or self.hass.states.get(eid) is None:
+            raise Hylatty("laitetta_ei_loydy")
+        if str(e.platform or "") != "vallox":
+            raise Hylatty("ei_vallox")
+        if self.jaettu is not None and not self.jaettu(eid):
+            raise Hylatty("laite_ei_jaettu")
+        data = {"profile": profiili}
+        if profiili in self.VALLOX_AJASTETUT:
+            data["duration"] = self.VALLOX_EI_RAJAA_MIN if ei_rajaa else minuutit
+        await self.hass.services.async_call("vallox", "set_profile", data, blocking=True)
+        return {"ilmanvaihto_profiili": {"entiteetti": eid, "profiili": profiili,
+                                         "minuutit": None if ei_rajaa else data.get("duration"), "ei_rajaa": bool(ei_rajaa)}}
 
     async def _kamera_tapahtumat(self, tiedot):
         """📷 HALLINTA 81: kameran event-entiteetin tapahtumat (aika + laji) HA:n tallentimesta. Vain luku; ei tallenteita."""
@@ -2210,8 +2265,8 @@ class Hallinta:
             elif nimi.endswith("_battery") or nimi.endswith("_battery_level"):
                 paristot.add(ent.device_id)
         solmut = []
-        for d in list(dr.devices.values()):
-            if not (set(d.config_entries or ()) & zha_entryt):
+        for d in laiterekisteri.kaikki_laitteet(self.hass, dr):
+            if not (laiterekisteri.laitteen_entryt(d) & zha_entryt):
                 continue
             mitat = tilat.get(d.id) or {}
             paristo = d.id in paristot
@@ -3318,7 +3373,7 @@ class Hallinta:
             # Radion omat mittaukset: laiteohjelma, radion tila, käyttöaika.
             mittaukset = []
             try:
-                laitteet = [d for d in dr.devices.values() if e.entry_id in (d.config_entries or ())]
+                laitteet = laiterekisteri.laitteet_entrylle(dr, e.entry_id)
             except Exception:  # noqa: BLE001  rekisteri on lisätieto
                 laitteet = []
             laite_idt = {d.id for d in laitteet}
@@ -3465,12 +3520,20 @@ class Hallinta:
 
         return RadioType
 
+    async def _radiotyypit_async(self):
+        """🛠 1.106.1: ZHA:n tuonti on estävä kutsu, joten se ajetaan tuonti-executorissa (HA:n varoitus «blocking call
+        … import_module» tapahtumasilmukassa). Tuonnin jälkeen moduuli on välimuistissa, eikä muu koodi enää estä."""
+        lataa = getattr(self.hass, "async_add_import_executor_job", None)
+        if lataa is None:
+            return self._radiotyypit()
+        return await lataa(self._radiotyypit)
+
     async def _tunnista_radio(self, polku, nopeudet=(115200,)):
         """Kysyy radiolta itseltään, kuten ZHA:n automaattinen tunnistus. Palauttaa (tyyppi, nopeus) tai None.
         1.54.0: USB-tikulle kokeillaan myös 460800 (SLZB-07Mg24:n EmberZNet voi olla kummalla tahansa)."""
         import asyncio
 
-        tyypit = self._radiotyypit()
+        tyypit = await self._radiotyypit_async()
         for baud in nopeudet:
             for nimi in self.RADIO_TUNNISTUS:
                 radio = tyypit[nimi]
@@ -3720,7 +3783,7 @@ class Hallinta:
         from . import radiovaihto
 
         polku, tyyppi, nopeus = await self._radio_polku(tiedot)
-        kuvaus = self._radiotyypit()[tyyppi].description
+        kuvaus = (await self._radiotyypit_async())[tyyppi].description
         try:
             return await radiovaihto.aloita(self.hass, polku, kuvaus, nopeus, self._zha_polut())
         except radiovaihto.RadioVirhe as e:
@@ -3811,7 +3874,7 @@ class Hallinta:
             # 🔴 Ei siirretä toisen radion verkkoa automaattisesti: siirto voi
             # pudottaa jo liitetyt laitteet. Päätös kuuluu käyttäjälle.
             raise Hylatty("zha_toinen_radio")
-        kuvaus = self._radiotyypit()[tyyppi].description
+        kuvaus = (await self._radiotyypit_async())[tyyppi].description
         hallinta = self.hass.config_entries.flow
         vaiheet = []
         tulos = None

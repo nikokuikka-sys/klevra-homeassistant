@@ -215,11 +215,14 @@ RYHMA_MAX = 10
 #    1.105.0 / HALLINTA 81 (Home 9 + Home 8, Home 1 18.12.2026): kamera_tapahtumat – event-entiteetin tapahtumat (aika + laji) HA:n tallentimesta, vain luku;
 #    loydetyt: Shellyn oma laitenimi lähiverkosta (`laitenimi`, ei omaa numeroa). Numero 81 (ei 82): 81 jäi käyttämättä, ei aukkoa.
 #    1.106.0 / HALLINTA 82 (Home 7, Home 1 18.12.2026): lataus_aikataulu – HA-laturin (EVE01) älylataus paikallisesti ≤ 6 h, palautus ja käsin-ohitus.
-HALLINTA_VERSIO = 82
-LISAOSA_VERSIO = "1.106.0"
+HALLINTA_VERSIO = 83
+LISAOSA_VERSIO = "1.107.0"
 #    HALLINTA 82 (Home 7, Home 1 18.12.2026; versionumero annetaan julkaisussa): lataus_aikataulu – laturin älylataus kotona
 #    (Shelly EVE01 HA:n kautta): virtaraja (number.*, A) ja latauskytkin (switch.*, SAMA laite) jaksoittain, enintään 6 h, palautus ja käsin-ohitus 2 h.
+#    HALLINTA 83 (Home 9, Home 1 18.12.2026; versionumero annetaan julkaisussa): ilmanvaihto_profiili – Valloxin profiili ajastimella (vallox.set_profile).
 HALLINTA_TOIMINNOT = (
+    # ── 🌬 HALLINTA 83 (Home 9, Home 1 18.12.2026 ilmanvaihtonäkymä) ──
+    "ilmanvaihto_profiili",     # {entiteetti: fan.* (vallox), profiili: home|away|boost|fireplace|extra|auto, minuutit 1–65534 TAI ei_rajaa: true (vain boost/fireplace/extra)} → vallox.set_profile
     # ── 🔌 HALLINTA 82 (Home 7, Niko 18.12.2026 Shelly EVE01) ──
     "lataus_aikataulu",         # {virta_entity: number.*, kytkin_entity: switch.* (sama laite), kh, versio, voimassa_asti, jaksot[≤24]: {alku, loppu, ampeerit}}: ajetaan voimassa_asti (≤ 6 h) asti, sitten palautus
     "lataus_aikataulu_poista",  # {virta_entity?}: aikataulu pois ja laturi takaisin talteen otettuun tilaan
