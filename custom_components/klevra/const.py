@@ -195,19 +195,19 @@ RYHMA_MAX = 10
 #    LISAOSA_VERSIO annetaan julkaisussa. Avain ei koskaan lokiin.
 # ── 🔄 HALLINTA 65 (Home 1 17.12.2026, levykuvan laitteet eivät päivity Marketplacella; 1.86.0): itsepaivita {versio, sha256}
 #    lataa Klevran julkaisun liitteen (vain tämä repo, vain tagi, tiiviste pakollinen) ja vaihtaa integraation; itsepaivita_palauta
-#    palauttaa edellisen. Varakopio /config/.klevra_paivitys (EI custom_componentsissa: HA lataisi sen). LISAOSA_VERSIO julkaisussa.
+#    palauttaa edellisen. Varakopio /config/.klevra_paivitys (EI custom_componentsissa: HA lataisi sen). 1.100.0.
 # ── 🔌 HALLINTA 68 (Home 1 18.12.2026, varattu Home 8:lle): shelly_asetukset – Shelly-laitteiden input-tyypit, in_mode ja laitteen omat
-#    paikalliset toiminnot (Webhook.List / Gen1 actions) vain luettavaksi. URL:stä vain isäntä, metodi ja id/on/turn. LISAOSA_VERSIO julkaisussa.
+#    paikalliset toiminnot (Webhook.List / Gen1 actions) vain luettavaksi. URL:stä vain isäntä, metodi ja id/on/turn. 1.100.0.
 # ── 📈 HALLINTA 72 (Home 6, Home 1 18.12.2026 klo 8.55: 70 Home 2, 71 Home 7, 72 tämä): anturi_historia – minkä tahansa numeerisen
 #    entiteetin historia HA:n tallentimesta (tilastot mean/min/max tai change, muuten tilamuutokset). Havainnoissa `piilotettu`
-#    (hidden_by) sekä laitteen `laite_versio` ja `laite_hw` laiterekisteristä. LISAOSA_VERSIO julkaisussa.
+#    (hidden_by) sekä laitteen `laite_versio` ja `laite_hw` laiterekisteristä. 1.100.0.
 # ── 🔌 HALLINTA 77 (Home 10, Home 1 18.12.2026, 1.99.0): laite_kaytto – laite pois käytöstä tässä HA:ssa (disabled_by=user) ja
 #    takaisin, vain pyydetyn integraation yksittäinen laite, radiot ja Klevra suojattu; `laitteet`-riveille poissa_kaytosta/poissa_syy.
 # ── 📡 HALLINTA 78 (Home 9, Home 1 18.12.2026, SLZB-MR2 mökillä ei löytynyt): radio_kartoita hakee SMLIGHT SLZB:n kodin /24-aliverkosta
 #    (laitehaku.hae_slzb: portit 6638/7638 auki + GET /ha_info kertoo mallin «SLZB…»), kun ehdokkaita ei ole tai `etsi: true`;
-#    vastauksessa `lahiverkkohaku` {laitteet, skannattu, aliverkot} (None = ei haettu). Ei uutta toimintoa. LISAOSA_VERSIO julkaisussa.
+#    vastauksessa `lahiverkkohaku` {laitteet, skannattu, aliverkot} (None = ei haettu). Ei uutta toimintoa. 1.100.0.
 HALLINTA_VERSIO = 78
-LISAOSA_VERSIO = "1.99.0"
+LISAOSA_VERSIO = "1.100.0"
 HALLINTA_TOIMINNOT = (
     # ── 🔌 HALLINTA 77 (Home 10, Niko 18.12.2026 Sensibo: toisen paikan laite pois listasta; numero annetaan julkaisussa) ──
     "laite_kaytto",  # {laite_id, integraatio, poissa: bool, vahvistettu: true}: laiterekisterin disabled_by=user ↔ None; ei poistoa, ei tilin muutoksia
