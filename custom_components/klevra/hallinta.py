@@ -536,6 +536,35 @@ class Hallinta:
             _LOGGER.warning("Klevra-hallinta: %s epäonnistui: %s", toiminto, e)
             return False, {"syy": "virhe", "viesti": str(e)[:300]}
 
+    # ── 🔎 Laitteen haku lähiverkosta (HALLINTA 70, laitehaku.py) ────────────────────────────────────────
+
+    async def _laitehaku(self, tiedot):
+        """«Etsi lähiverkosta»: kodin oman /24-aliverkon laitteet, jotka vastaavat integraation protokollalla (Vallox: WebSocket, portti 80).
+        Vain tuetut domainit (laitehaku.KOHTEET); haku tehdään vain tästä komennosta, ei taustalla."""
+        from . import laitehaku
+
+        domain = str(tiedot.get("domain") or "").strip().lower()
+        if domain not in laitehaku.KOHTEET:
+            raise Hylatty("laitehaku_ei_tuettu")
+        osoitteet = []
+        try:
+            from homeassistant.components.network import async_get_adapters
+
+            adapterit = [a for a in await async_get_adapters(self.hass) if a.get("enabled")]
+            oletus = [a for a in adapterit if a.get("default")]
+            for a in (oletus or adapterit):
+                for v4 in a.get("ipv4") or []:
+                    if v4.get("address"):
+                        osoitteet.append((str(v4["address"]), v4.get("network_prefix") or 24))
+        except Exception as e:  # noqa: BLE001  verkkoadapteria ei saatu: haku ei arvaa aliverkkoa
+            _LOGGER.debug("Klevra-laitehaku: verkkoadapterit eivät auenneet: %s", e)
+        if not osoitteet:
+            raise Hylatty("verkkoa_ei_loytynyt")
+        tulos = await laitehaku.hae(domain, osoitteet)
+        if not tulos["aliverkot"]:
+            raise Hylatty("verkko_ei_sopiva")        # ei yksityistä lähiverkkoa (esim. vain Dockerin sisäverkko)
+        return {"domain": domain, **tulos}
+
     # ── 🧩 Laiteryhmät (1.17.0, Niko 14.12.2026) ─────────────────────────────
     #
     # «tietyn ryhmän voi myös liittää ajastukseen … ryhmä ilta jossa on tietyt laitteet». Ryhmä on kodin oma kytkin
