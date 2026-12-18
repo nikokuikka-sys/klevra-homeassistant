@@ -539,14 +539,8 @@ class Hallinta:
 
     # ── 🔎 Laitteen haku lähiverkosta (HALLINTA 70, laitehaku.py) ────────────────────────────────────────
 
-    async def _laitehaku(self, tiedot):
-        """«Etsi lähiverkosta»: kodin oman /24-aliverkon laitteet, jotka vastaavat integraation protokollalla (Vallox: WebSocket, portti 80).
-        Vain tuetut domainit (laitehaku.KOHTEET); haku tehdään vain tästä komennosta, ei taustalla."""
-        from . import laitehaku
-
-        domain = str(tiedot.get("domain") or "").strip().lower()
-        if domain not in laitehaku.KOHTEET:
-            raise Hylatty("laitehaku_ei_tuettu")
+    async def _oma_verkko(self):
+        """HA:n oma IPv4-osoite ja prefix [(ip, prefix)] oletusadapterista; [] jos adapteria ei saatu (haku ei arvaa aliverkkoa)."""
         osoitteet = []
         try:
             from homeassistant.components.network import async_get_adapters
@@ -559,6 +553,17 @@ class Hallinta:
                         osoitteet.append((str(v4["address"]), v4.get("network_prefix") or 24))
         except Exception as e:  # noqa: BLE001  verkkoadapteria ei saatu: haku ei arvaa aliverkkoa
             _LOGGER.debug("Klevra-laitehaku: verkkoadapterit eivät auenneet: %s", e)
+        return osoitteet
+
+    async def _laitehaku(self, tiedot):
+        """«Etsi lähiverkosta»: kodin oman /24-aliverkon laitteet, jotka vastaavat integraation protokollalla (Vallox: WebSocket, portti 80).
+        Vain tuetut domainit (laitehaku.KOHTEET); haku tehdään vain tästä komennosta, ei taustalla."""
+        from . import laitehaku
+
+        domain = str(tiedot.get("domain") or "").strip().lower()
+        if domain not in laitehaku.KOHTEET:
+            raise Hylatty("laitehaku_ei_tuettu")
+        osoitteet = await self._oma_verkko()
         if not osoitteet:
             raise Hylatty("verkkoa_ei_loytynyt")
         tulos = await laitehaku.hae(domain, osoitteet)
@@ -3444,6 +3449,29 @@ class Hallinta:
         if t:
             rivi.update(thread=True, thread_nopeus=t[1], thread_versio=t[2])
 
+    async def _slzb_tiedot(self, host):
+        """GET /ha_info yhdelle hostille; None, jos ei SMLIGHT-laitetta tai ei vastausta."""
+        from . import laitehaku
+
+        try:
+            return await laitehaku.slzb_ha_info(host)
+        except Exception:  # noqa: BLE001
+            return None
+
+    async def _slzb_haku(self, tunnetut):
+        """SLZB-haku oman /24-aliverkon osoitteista. Virhe ei kaada kartoitusta: palautetaan tyhjä tulos."""
+        from . import laitehaku
+
+        tyhja = {"laitteet": [], "skannattu": 0, "aliverkot": []}
+        osoitteet = await self._oma_verkko()
+        if not osoitteet:
+            return tyhja
+        try:
+            return await laitehaku.hae_slzb(osoitteet, ohita=tuple(tunnetut))
+        except Exception as e:  # noqa: BLE001  haku on lisä; osoitteen voi antaa itse
+            _LOGGER.debug("Klevra-SLZB-haku epäonnistui: %s", e)
+            return tyhja
+
     async def _radio_kartoita(self, tiedot):
         annettu = None
         if tiedot.get("host"):
@@ -3457,7 +3485,14 @@ class Hallinta:
         zwave_polut = self._zwave_polut()
         zwave_ip = await self._kaytossa_ip(zwave_polut)
         hostit = self._radiohostit(annettu)
+        # 📡 HALLINTA 78: SLZB ei aina näy HA:ssa (ei smlight-merkintää eikä zeroconf-löytöä). Kun ehdokkaita ei ole tai käyttäjä
+        # painoi «Etsi lähiverkosta» (`etsi`), haetaan kodin /24-aliverkosta kertaluonteisesti (laitehaku.hae_slzb).
+        haku = None
+        if tiedot.get("etsi") or not hostit:
+            haku = await self._slzb_haku(hostit)
+            hostit = list(dict.fromkeys(hostit + [l["host"] for l in haku["laitteet"]]))[:4]
         radiot = []
+        smlight = {}
         for host in hostit:
             for portti in self.RADIO_PORTIT:
                 polku = "socket://%s:%d" % (host, portti)
@@ -3468,6 +3503,18 @@ class Hallinta:
                     rivi.update(tila="zwave_kayttaa", zigbee=False)
                 elif not await self._portti_auki(host, portti):
                     rivi.update(tila="ei_vastaa", zigbee=False)
+                    # 🔌 HALLINTA 78: laite vastaa HTTP:llä mutta radion portti on kiinni → radion LAN-tila / socket-palvelin ei ole päällä.
+                    # Piiri (CC2652P / EFR32MG21) kerrotaan, jos laite antaa sen /ha_info:ssa tunnuksitta; ei arvausta.
+                    if host not in smlight:
+                        smlight[host] = await self._slzb_tiedot(host)
+                    t = smlight[host]
+                    if t:
+                        rivi["laite_vastaa"] = True
+                        if t.get("malli"):
+                            rivi["laite_malli"] = t["malli"]
+                        piiri = (t.get("piirit") or {}).get(rivi["radio"] - 1)
+                        if piiri:
+                            rivi["piiri"] = piiri
                 else:
                     t = await self._tunnista_radio(polku)
                     if t:
@@ -3492,6 +3539,7 @@ class Hallinta:
         zigbee = [r for r in radiot if r.get("tila") == "zigbee"]
         return {
             "hostit": hostit,
+            "lahiverkkohaku": haku,  # None = ei haettu; muuten {laitteet, skannattu, aliverkot}
             "radiot": radiot,
             "zha_kaytossa": bool(kaytossa),
             "zha_polut": kaytossa,
