@@ -194,7 +194,9 @@ RYHMA_MAX = 10
 # ── 🔄 HALLINTA 65 (Home 1 17.12.2026, levykuvan laitteet eivät päivity Marketplacella; 1.86.0): itsepaivita {versio, sha256}
 #    lataa Klevran julkaisun liitteen (vain tämä repo, vain tagi, tiiviste pakollinen) ja vaihtaa integraation; itsepaivita_palauta
 #    palauttaa edellisen. Varakopio /config/.klevra_paivitys (EI custom_componentsissa: HA lataisi sen). LISAOSA_VERSIO julkaisussa.
-HALLINTA_VERSIO = 67
+# ── 🔌 HALLINTA 68 (Home 1 18.12.2026, varattu Home 8:lle): shelly_asetukset – Shelly-laitteiden input-tyypit, in_mode ja laitteen omat
+#    paikalliset toiminnot (Webhook.List / Gen1 actions) vain luettavaksi. URL:stä vain isäntä, metodi ja id/on/turn. LISAOSA_VERSIO julkaisussa.
+HALLINTA_VERSIO = 68
 LISAOSA_VERSIO = "1.89.0"
 HALLINTA_TOIMINNOT = (
     "tila",            # HA-versio, integraatiot, Zigbee/Matter valmiina?
@@ -439,6 +441,8 @@ HALLINTA_TOIMINNOT = (
     # ── 🎵 HALLINTA 57: Music Assistant -liitos sovelluksesta (taustatyö + tila) ──
     "musiikki_liita",         # käynnistää liitoksen taustalle (varasto, asennus, käynnistys, integraatio) ja palaa heti
     "musiikki_tila",          # vaihe, viimeisin virhe, asennettu/tila, integraatio, MA:n käyttöönotto, Spotify
+    # ── 🔌 HALLINTA 68 (Home 1 18.12.2026): Shelly-kytkinten paikallistaminen, lähtötieto (shellyasetukset.py) ──
+    "shelly_asetukset",       # malli, input-tyypit, in_mode, laitteen paikalliset toiminnot (isäntä+metodi); vain luku, ei salaisuuksia
 )
 
 # ══ 1.11.0 (HALLINTA_VERSIO 7): LAUKAISIMET, EHDOT JA SÄÄENNUSTE ══════════
