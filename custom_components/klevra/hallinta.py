@@ -702,7 +702,60 @@ class Hallinta:
         lista = self._loydetyt_lista()
         for x in lista:
             x["integraatio"] = await self._integraation_nimi(x["domain"])
+        await self._laitenimet(lista)
         return {"loydetyt": lista}
+
+    _LAITENIMI_AIKA_S = 600   # laitteita ei kysellä joka haulla (sovellus hakee 15 s välein)
+
+    async def _laitenimet(self, lista):
+        """🏷️ Löydetyille Shelly-laitteille `laitenimi`: laitteen oma nimi lähiverkosta (shellynimi.py). Vain luku, välimuistissa,
+        virhe ei kaada hakua. Isäntä: flow'n oma host, muuten mDNS-nimi `<löydön nimi>.local`."""
+        import asyncio
+        import time
+
+        from . import shellynimi as SN
+
+        valimuisti = self.__dict__.setdefault("_laitenimi_valimuisti", {})
+        nyt = time.monotonic()
+        kohteet = [x for x in lista if x.get("domain") == "shelly" and x.get("flow_id")]
+        if not kohteet:
+            return
+        try:
+            import aiohttp
+            from homeassistant.helpers.aiohttp_client import async_get_clientsession
+
+            istunto = async_get_clientsession(self.hass)
+        except Exception:  # noqa: BLE001 — testit ilman Home Assistantia
+            return
+
+        async def hae_json(url):
+            async with istunto.get(url, timeout=aiohttp.ClientTimeout(total=3)) as r:
+                if r.status != 200:
+                    return None
+                return await r.json(content_type=None)
+
+        sem = asyncio.Semaphore(8)
+
+        async def yksi(x):
+            avain = x["flow_id"]
+            vanha = valimuisti.get(avain)
+            if vanha and nyt - vanha[0] < self._LAITENIMI_AIKA_S:
+                x["laitenimi"] = vanha[1]
+                return
+            tehdas = (x.get("nimi") or {}).get("name") if isinstance(x.get("nimi"), dict) else None
+            vuo = getattr(getattr(self.hass.config_entries.flow, "_progress", {}), "get", lambda _k: None)(avain)
+            isanta = getattr(vuo, "host", None) or (f"{tehdas}.local" if isinstance(tehdas, str) and tehdas.strip() else None)
+            nimi = None
+            if isanta:
+                async with sem:
+                    nimi = await SN.hae_nimi(hae_json, str(isanta), tehdas)
+            valimuisti[avain] = (nyt, nimi)
+            x["laitenimi"] = nimi
+
+        try:
+            await asyncio.wait_for(asyncio.gather(*(yksi(x) for x in kohteet), return_exceptions=True), timeout=12)
+        except Exception:  # noqa: BLE001 — aikaraja: loput jäävät ilman nimeä
+            pass
 
     async def _integraation_nimi(self, domain):
         try:
