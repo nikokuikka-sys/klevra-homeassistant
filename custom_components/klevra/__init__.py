@@ -470,7 +470,9 @@ class Klevrasilta:
         lahde = tila.attributes.get("lahde")
         # 🧖 HALLINTA 50: kiukaan tila-anturi jaetaan samoin kuin arvio (saunan lämpöanturi jaettu → saunatila näkee tilan).
         # 💧 HALLINTA 62: CubicSecure-vuotoanturi samoin (lähteenä ha-lksystemsin vuototila).
-        return bool((tila.attributes.get("arvio") or tila.attributes.get("kiuas_tila_anturi") or tila.attributes.get("cubicsecure"))
+        # ♨️ HALLINTA 84: varaajan «lämmittää» samoin (lähteenä water_heater).
+        return bool((tila.attributes.get("arvio") or tila.attributes.get("kiuas_tila_anturi") or tila.attributes.get("cubicsecure")
+                     or tila.attributes.get("varaaja_tila_anturi"))
                     and isinstance(lahde, str) and lahde in self.suodatin)
 
     # ── Havainnot ────────────────────────────────────────────────────────────

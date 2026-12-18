@@ -1533,6 +1533,56 @@ class Hallinta:
         self.hass.config_entries.async_update_entry(e, options={**e.options, "kiukaat": kiukaat})
         return {"anturi": eid, "kiuas": k}
 
+    # ── ♨️ Lämminvesivaraajan laskennallinen kulutus (Niko 18.12.2026, HALLINTA 84) ───────────
+    async def _varaajat(self, _tiedot):
+        """[{laite, nimi, teho_w, h_c, lammittaa?, teho_anturi?, energia_anturi?, lammittaa_anturi?, tanaan_kwh?}]"""
+        e = self._entry_olio()
+        ulos = []
+        for eid, k in sorted((e.options.get("varaajat") or {}).items()):
+            rivi = {"laite": eid, **k}
+            for alusta in ("sensor", "binary_sensor"):
+                for t in self.hass.states.async_all(alusta):
+                    a = t.attributes
+                    if not a.get("varaaja") or a.get("lahde") != eid:
+                        continue
+                    if a.get("varaaja_tila_anturi"):
+                        rivi["lammittaa_anturi"] = t.entity_id
+                        rivi["lammittaa"] = t.state == "on" if t.state in ("on", "off") else None
+                    elif a.get("device_class") == "energy" or "tanaan_kwh" in a:
+                        rivi["energia_anturi"] = t.entity_id
+                        rivi["tanaan_kwh"] = a.get("tanaan_kwh")
+                    else:
+                        rivi["teho_anturi"] = t.entity_id
+            ulos.append(rivi)
+        return {"varaajat": ulos}
+
+    async def _varaaja_aseta(self, tiedot):
+        """{laite: water_heater.*, nimi?, teho_w?, h_c?, poista?}. Tallennus asetuksiin → integraatio latautuu (anturit).
+        Puuttuva teho tai H = oletus (1 430 W, 5 °C); rajat 500–3 000 W ja 1–15 °C (laskenta.VARAAJA_RAJAT)."""
+        from .laskenta import VARAAJAT_MAX, kelpo_varaaja
+
+        e = self._entry_olio()
+        eid = str(tiedot.get("laite") or "").strip()
+        t = self.hass.states.get(eid) if eid.startswith("water_heater.") else None
+        if t is None:
+            raise Hylatty("varaaja_laite_ei_kelpaa")
+        if self.jaettu is not None and not self.jaettu(eid):
+            raise Hylatty("laite_ei_jaettu")
+        varaajat = dict(e.options.get("varaajat") or {})
+        if tiedot.get("poista") is True:
+            varaajat.pop(eid, None)
+            k = None
+        else:
+            k = kelpo_varaaja({"nimi": tiedot.get("nimi") or t.attributes.get("friendly_name"), "teho_w": tiedot.get("teho_w"),
+                               "h_c": tiedot.get("h_c")})
+            if k is None:
+                raise Hylatty("varaaja_ei_kelpaa")
+            if eid not in varaajat and len(varaajat) >= VARAAJAT_MAX:
+                raise Hylatty("liikaa_varaajia")
+            varaajat[eid] = k
+        self.hass.config_entries.async_update_entry(e, options={**e.options, "varaajat": varaajat})
+        return {"laite": eid, "varaaja": k}
+
     async def _kiuas_laske_takautuvasti(self, tiedot):
         """{anturi, alkaen?} → kulutus lämpöhistoriasta kiukaan energia-anturin tilastoihin (vain ennen anturin omaa
         ensimmäistä tilastotuntia; uusintaajo kirjoittaa samat tunnit). `alkaen` = epoch-sekunnit, oletus «julkaisusta»."""

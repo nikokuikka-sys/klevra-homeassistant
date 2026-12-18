@@ -36,6 +36,46 @@ async def async_setup_entry(hass, entry, async_add_entities):
     lisaa_uudet()
     entry.async_on_unload(hass.bus.async_listen(entity_registry.EVENT_ENTITY_REGISTRY_UPDATED, lisaa_uudet))
 
+    # ♨️ HALLINTA 84: lämminvesivaraajan «lämmittää» samasta tilakoneesta kuin sensor.py:n teho ja energia.
+    from .sensor import varaaja_malli, varaajat
+
+    async_add_entities([VaraajaLammittaa(hass, eid, k, varaaja_malli(hass, entry, eid, k)) for eid, k in varaajat(hass, entry).items()])
+
+
+class VaraajaLammittaa(BinarySensorEntity):
+    """♨️ Varaajan vastus päällä (laskennallinen, laskenta.Varaaja). Päivittyy, kun energia-anturi on tehnyt arvion."""
+    _attr_has_entity_name = False
+    _attr_should_poll = False
+    _attr_device_class = BinarySensorDeviceClass.HEAT
+
+    def __init__(self, hass, eid, tieto, malli):
+        from .sensor import _laitetieto
+
+        self.hass = hass
+        self._lahde = eid
+        self._m = malli
+        self._attr_unique_id = f"klevra_varaaja_lammittaa_{eid}_varaaja"
+        self._attr_name = f"{tieto['nimi']} lämmittää"
+        laite = _laitetieto(hass, eid) if hass is not None else None
+        if laite:
+            self._attr_device_info = laite
+
+    @property
+    def is_on(self):
+        return None if self._m.paalla is None else bool(self._m.paalla)
+
+    @property
+    def extra_state_attributes(self):
+        return {"lahde": self._lahde, "varaaja": True, "varaaja_tila_anturi": True, "laskennallinen": True}
+
+    async def async_added_to_hass(self):
+        @callback
+        def paivita():
+            self.async_write_ha_state()
+
+        self._m.kuuntelijat.append(paivita)
+        self.async_on_remove(lambda: self._m.kuuntelijat.remove(paivita) if paivita in self._m.kuuntelijat else None)
+
 
 class CubicSecureVuoto(BinarySensorEntity):
     _attr_has_entity_name = False

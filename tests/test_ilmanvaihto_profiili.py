@@ -96,4 +96,4 @@ def test_vain_vallox_olemassa_ja_jaettu(monkeypatch):
 
 def test_toiminto_luettelossa_ja_versio_83():
     assert "ilmanvaihto_profiili" in const.HALLINTA_TOIMINNOT and hasattr(hallinta.Hallinta, "_ilmanvaihto_profiili")
-    assert const.HALLINTA_VERSIO == 83
+    assert const.HALLINTA_VERSIO >= 83

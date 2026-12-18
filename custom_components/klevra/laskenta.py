@@ -316,3 +316,98 @@ class Kiuas:
         if self.jaksot and self.jaksot[0][0] > asti:
             self.jaksot.insert(0, [asti, w])
         return kwh
+
+
+# ── ♨️ LÄMMINVESIVARAAJAN LASKENNALLINEN KULUTUS (Niko 18.12.2026, HALLINTA 84, klevra-home docs/suunnitelmat/lvv-laskennallinen-1218.md).
+# Varaaja (esim. midea_ac_lan, water_heater.*) kertoo vain tilan (on/off), nykyisen lämmön `current_temperature` ja tavoitteen
+# `temperature`. Vastus on joko kokonaan päällä tai pois (havainto ~1 430 W), joten vastuksen tila päätellään lämpötilasta:
+#   1. T tai Tt puuttuu (unavailable) → edellinen tila säilyy
+#   2. tila off tai T ≥ Tt → pois
+#   3. T ≤ Tt − H → päällä
+#   4. muuten edellinen tila (käynnistyksessä ilman edellistä: pois)
+# Teho P_nom päällä, muuten 0. Energia vasemmalla Riemannin summalla: edellinen teho × aika edellisestä arviosta (teho on porras,
+# trapetsi levittäisi portaan väärin). ±1 °C:n heittely suodattuu hystereesillä, ei viivettä (viive siirtäisi aloitushetkiä).
+VARAAJAT_MAX = 2
+VARAAJA_NIMI_MAX = 40
+VARAAJA_OLETUS = {"teho_w": 1430.0, "h_c": 5.0}
+VARAAJA_RAJAT = {"teho_w": (500.0, 3000.0), "h_c": (1.0, 15.0)}
+VARAAJA_PUUTTUU = ("unavailable", "unknown", "", None)
+VARAAJA_VALI_MAX_S = 6 * 3600   # yksi arvioväli enintään 6 h (kello hyppää tai HA oli pitkään alhaalla: ei keksitä kulutusta)
+
+
+def kelpo_varaaja(arvo):
+    """{nimi, teho_w, h_c} → puhdas tai None (virhe). Puuttuva teho tai H = oletus, rajojen ulkopuolinen = virhe."""
+    if not isinstance(arvo, dict):
+        return None
+    nimi = str(arvo.get("nimi") or "Lämminvesivaraaja").strip()
+    if not nimi or len(nimi) > VARAAJA_NIMI_MAX or any(ord(c) < 32 for c in nimi):
+        return None
+    ulos = {"nimi": nimi}
+    for k, oletus in VARAAJA_OLETUS.items():
+        v = arvo.get(k)
+        if v in (None, ""):
+            ulos[k] = oletus
+            continue
+        if isinstance(v, bool):
+            return None
+        try:
+            x = float(v)
+        except (TypeError, ValueError):
+            return None
+        lo, hi = VARAAJA_RAJAT[k]
+        if x != x or x < lo or x > hi:
+            return None
+        ulos[k] = round(x, 1)
+    return ulos
+
+
+def _luku(v):
+    if v in VARAAJA_PUUTTUU or isinstance(v, bool):
+        return None
+    try:
+        x = float(v)
+    except (TypeError, ValueError):
+        return None
+    return x if x == x else None
+
+
+class Varaaja:
+    """Lämminvesivaraajan vastuksen tila lämpötilasta. Puhdas: `arvioi(nyt, tila, T, Tt)` palauttaa tähän asti kertyneen
+    energian (kWh) ja päivittää tilan (tests/test_varaaja.py). `talteen()` / Varaaja(tila=…) säilyttää tilan uudelleenkäynnistyksen yli."""
+
+    def __init__(self, teho_w=None, h_c=None, tila=None):
+        self.w = float(teho_w if teho_w is not None else VARAAJA_OLETUS["teho_w"])
+        self.h = float(h_c if h_c is not None else VARAAJA_OLETUS["h_c"])
+        t = tila if isinstance(tila, dict) else {}
+        self.paalla = t.get("paalla") if isinstance(t.get("paalla"), bool) else None   # None = ei edellistä (käynnistys)
+        self.laskettu = _luku(t.get("laskettu"))
+
+    def talteen(self):
+        return {"paalla": self.paalla, "laskettu": self.laskettu}
+
+    def teho(self):
+        return self.w if self.paalla else 0.0
+
+    def _paatos(self, tila, lampo, tavoite):
+        if tila in VARAAJA_PUUTTUU:
+            return self.paalla                      # 1. katko: edellinen tila säilyy
+        if lampo is None or tavoite is None:
+            return self.paalla                      # 1. lämpö tai tavoite puuttuu
+        if str(tila).lower() == "off" or lampo >= tavoite:
+            return False                            # 2.
+        if lampo <= tavoite - self.h:
+            return True                             # 3.
+        return bool(self.paalla)                    # 4. välialue: edellinen, käynnistyksessä pois
+
+    def arvioi(self, nyt, tila, lampo, tavoite):
+        """Kerää energian edellisestä arviosta hetkeen `nyt` EDELLISELLÄ teholla (vasen summa) ja päivittää tilan."""
+        kwh = 0.0
+        if self.laskettu is not None and nyt > self.laskettu:
+            vali = min(nyt - self.laskettu, VARAAJA_VALI_MAX_S)
+            kwh = self.teho() * vali / 3_600_000.0
+        if self.laskettu is None or nyt > self.laskettu:
+            self.laskettu = nyt
+        uusi = self._paatos(tila, _luku(lampo), _luku(tavoite))
+        if uusi is not None:
+            self.paalla = uusi
+        return kwh
