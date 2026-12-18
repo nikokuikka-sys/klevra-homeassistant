@@ -1,4 +1,4 @@
-"""🔌 AMINA S -SÄHKÖAUTOLATURIN ZHA-QUIRK (HALLINTA_VERSIO 72) [Niko 18.12.2026, Home 1:n hyväksymä suunnitelma].
+"""🔌 AMINA S -SÄHKÖAUTOLATURIN ZHA-QUIRK (HALLINTA_VERSIO 71) [Niko 18.12.2026, Home 1:n hyväksymä suunnitelma].
 
 Amina S pariutuu ZHA:han, mutta ZHA tekee entiteetit vain perustoiminnoille (kytkin, vaiheiden virta/jännite/teho).
 Latausvirran raja, energia (kWh) ja latauksen tila puuttuvat, joten Klevra ei voi tunnistaa laitetta laturiksi eikä
