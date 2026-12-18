@@ -81,6 +81,62 @@ def test_olemassa_oleva_apuri_palautetaan_eika_toista_tehda():
     assert E.olemassa([e1, e2], "sensor.amina_total_power") is e2 and E.olemassa([e1], "sensor.amina_total_power") is None
 
 
+def test_energia_merkinta_rekisterista():
+    assert E.on_energia_merkinta(N(domain="sensor", device_class=None, original_device_class="energy", unit_of_measurement="kWh"))
+    assert E.on_energia_merkinta(N(domain="sensor", device_class=None, original_device_class=None, unit_of_measurement="Wh"))
+    assert not E.on_energia_merkinta(N(domain="sensor", device_class=None, original_device_class="power", unit_of_measurement="W"))
+    assert not E.on_energia_merkinta(N(domain="number", device_class=None, original_device_class=None, unit_of_measurement="kWh"))
+
+
+def _ha_tekaistu(monkeypatch, laitteen_rivit):
+    """homeassistant.helpers.{entity,device}_registry tekaistuina: luo() tuo ne vasta ajossa."""
+    import sys
+    import types
+
+    ha, apu = types.ModuleType("homeassistant"), types.ModuleType("homeassistant.helpers")
+    erm, drm = types.ModuleType("homeassistant.helpers.entity_registry"), types.ModuleType("homeassistant.helpers.device_registry")
+    lahde = N(entity_id="sensor.laturi_teho", device_id="d1", area_id=None, domain="sensor")
+    reg = N(async_get=lambda eid: lahde if eid == lahde.entity_id else None)
+    erm.async_get = lambda _h: reg
+    erm.async_entries_for_device = lambda _r, d: [lahde, *laitteen_rivit] if d == "d1" else []
+    erm.async_entries_for_config_entry = lambda _r, _e: []
+    drm.async_get = lambda _h: N(async_get=lambda _d: None)
+    apu.entity_registry, apu.device_registry = erm, drm
+    for nimi, m in (("homeassistant", ha), ("homeassistant.helpers", apu), ("homeassistant.helpers.entity_registry", erm),
+                    ("homeassistant.helpers.device_registry", drm)):
+        monkeypatch.setitem(sys.modules, nimi, m)
+    luotu = []
+
+    async def init(*_a, **_k):
+        luotu.append("init")
+        return {"flow_id": "f"}
+
+    async def configure(*_a, **_k):
+        return {"type": "abort"}
+
+    hass = N(states=N(get=lambda _e: N(attributes={"device_class": "power", "unit_of_measurement": "W", "friendly_name": "Laturi"})),
+             config_entries=N(async_entries=lambda _d: [], flow=N(async_init=init, async_configure=configure)))
+    return hass, luotu
+
+
+def test_laitteella_jo_energia_ei_luoda_apuria(monkeypatch):
+    """🔴 Automaattinen jonotus (Niko 18.12. klo 8.5x): laitteen oma kWh-anturi (myös tavoittamaton) estää toisen mittarin."""
+    import asyncio
+
+    import pytest
+
+    kwh = N(entity_id="sensor.laturi_energia", domain="sensor", device_class=None, original_device_class="energy", unit_of_measurement="kWh")
+    hass, luotu = _ha_tekaistu(monkeypatch, [kwh])
+    with pytest.raises(ValueError, match="on_jo_energia"):
+        asyncio.run(E.luo(hass, "sensor.laturi_teho"))
+    assert luotu == []
+    # Ilman energia-anturia apurin luonti alkaa (tekaistu flow keskeyttää → apurin_luonti_epaonnistui).
+    hass, luotu = _ha_tekaistu(monkeypatch, [])
+    with pytest.raises(ValueError, match="apurin_luonti_epaonnistui"):
+        asyncio.run(E.luo(hass, "sensor.laturi_teho"))
+    assert luotu == ["init"]
+
+
 def test_toiminnot_listalla():
     const = _lataa("const")
     assert {"energia_integraali", "amina_quirk_tila", "amina_quirk_asenna", "amina_quirk_poista"} <= set(const.HALLINTA_TOIMINNOT)
