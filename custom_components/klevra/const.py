@@ -206,8 +206,10 @@ RYHMA_MAX = 10
 # ── 📡 HALLINTA 78 (Home 9, Home 1 18.12.2026, SLZB-MR2 mökillä ei löytynyt): radio_kartoita hakee SMLIGHT SLZB:n kodin /24-aliverkosta
 #    (laitehaku.hae_slzb: portit 6638/7638 auki + GET /ha_info kertoo mallin «SLZB…»), kun ehdokkaita ei ole tai `etsi: true`;
 #    vastauksessa `lahiverkkohaku` {laitteet, skannattu, aliverkot} (None = ei haettu). Ei uutta toimintoa. 1.100.0.
+#    1.101.0 (Home 9, Home 1 18.12.2026): radio_kartoita pudottaa vanhan osoitteen, kun sama MAC (/ha_info vs. HA:n unique_id)
+#    vastaa uudesta osoitteesta; muille vastaamattomille ei_tavoitettavissa: true. Ei uutta toimintoa, HALLINTA pysyy 78:ssa.
 HALLINTA_VERSIO = 78
-LISAOSA_VERSIO = "1.100.0"
+LISAOSA_VERSIO = "1.101.0"
 HALLINTA_TOIMINNOT = (
     # ── 🔌 HALLINTA 77 (Home 10, Niko 18.12.2026 Sensibo: toisen paikan laite pois listasta; numero annetaan julkaisussa) ──
     "laite_kaytto",  # {laite_id, integraatio, poissa: bool, vahvistettu: true}: laiterekisterin disabled_by=user ↔ None; ei poistoa, ei tilin muutoksia

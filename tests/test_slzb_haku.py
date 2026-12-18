@@ -82,7 +82,7 @@ def test_hae_slzb_vain_oma_yksityinen_aliverkko_ja_tunnetut_pois():
 # ── radio_kartoita: milloin haku tehdään ──
 
 def _h(hostit):
-    hass = types.SimpleNamespace(config_entries=types.SimpleNamespace(async_entries=lambda d: []))
+    hass = types.SimpleNamespace(config_entries=types.SimpleNamespace(async_entries=lambda d=None: []))
     h = hallinta.Hallinta(hass)
 
     async def ei_usb():
@@ -145,3 +145,37 @@ def test_ei_vastaa_kertoo_etta_laite_vastaa_ja_piirin():
     h2._slzb_tiedot = ei
     r = aja(h2._radio_kartoita({}))["radiot"][0]
     assert r["tila"] == "ei_vastaa" and "laite_vastaa" not in r and "piiri" not in r   # ei arvausta
+
+
+# ── vanhat osoitteet (Niko 18.12.2026 klo 18.41) ──
+
+def test_vanha_osoite_pois_kun_sama_mac_toisessa_osoitteessa():
+    h = _h(["192.168.32.118", "192.168.68.103"])
+    h._radio_macit = lambda: {"192.168.32.118": "aabbccddeeff"}
+
+    async def tiedot(host):
+        return {"malli": "SLZB-MR2", "mac": "AA:BB:CC:DD:EE:FF", "piirit": {}} if host == "192.168.68.103" else None
+    h._slzb_tiedot = tiedot
+    t = aja(h._radio_kartoita({}))
+    assert t["hostit"] == ["192.168.68.103"] and {r["host"] for r in t["radiot"]} == {"192.168.68.103"}
+
+
+def test_tuntematon_vanha_osoite_jaa_mutta_merkitaan_ei_tavoitettavissa():
+    h = _h(["192.168.32.118", "192.168.68.103"])
+    h._radio_macit = lambda: {"192.168.32.118": "112233445566"}        # eri laite: ei pudoteta
+
+    async def tiedot(host):
+        return {"malli": "SLZB-MR2", "mac": "AA:BB:CC:DD:EE:FF", "piirit": {}} if host == "192.168.68.103" else None
+    h._slzb_tiedot = tiedot
+    rivit = aja(h._radio_kartoita({}))["radiot"]
+    vanhat = [r for r in rivit if r["host"] == "192.168.32.118"]
+    assert len(vanhat) == 2 and all(r["ei_tavoitettavissa"] for r in vanhat)
+    assert all(r.get("laite_vastaa") and "ei_tavoitettavissa" not in r for r in rivit if r["host"] == "192.168.68.103")
+
+
+def test_radio_macit_entryista_ja_loydoista():
+    flow = types.SimpleNamespace(handler="smlight", _host="192.168.68.103", unique_id="aa:bb:cc:dd:ee:ff")
+    entry = types.SimpleNamespace(domain="smlight", data={"host": "192.168.32.118"}, unique_id="11:22:33:44:55:66")
+    hass = types.SimpleNamespace(config_entries=types.SimpleNamespace(async_entries=lambda d=None: [entry], flow=types.SimpleNamespace(_progress={"x": flow})))
+    h = hallinta.Hallinta(hass)
+    assert h._radio_macit() == {"192.168.32.118": "112233445566", "192.168.68.103": "aabbccddeeff"}
