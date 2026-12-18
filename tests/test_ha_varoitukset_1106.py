@@ -1,5 +1,5 @@
 """1.106.1: Nikon HA 2026.12:n lokivaroitukset (device_registry.devices mappina, DeviceEntry.config_entries,
-location_name, estävät tuonnit) ja Matter-tilat jo_liitetty / ei_loydy."""
+location_name, estävät tuonnit) ja Matter-tilat matter_jo_liitetty / matter_ei_loydy."""
 import asyncio
 import pathlib
 import sys
@@ -98,9 +98,9 @@ def _matter(virhe, monkeypatch):
 
 
 def test_matter_jo_liitetty_ja_ei_loydy(monkeypatch):
-    with pytest.raises(hallinta.Hylatty, match="jo_liitetty"):
+    with pytest.raises(hallinta.Hylatty, match="matter_jo_liitetty"):
         asyncio.run(_matter("This device is already commissioned into this fabric", monkeypatch)._matter_koodi({"koodi": "34970112332"}))
-    with pytest.raises(hallinta.Hylatty, match="ei_loydy") as e:
+    with pytest.raises(hallinta.Hylatty, match="matter_ei_loydy") as e:
         asyncio.run(_matter("No commissionable device was discovered", monkeypatch)._matter_koodi({"koodi": "34970112332"}))
     assert "pariutustilaan" in e.value.tiedot["ohje"] and "34970112332" not in str(e.value.tiedot)   # koodia ei kirjata
     with pytest.raises(RuntimeError):                                                              # muu virhe ennallaan

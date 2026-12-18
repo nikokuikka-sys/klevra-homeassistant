@@ -1203,9 +1203,9 @@ class Hallinta:
             teksti = str(e).lower()
             # 🛠 1.106.1: Nikon HA:n loki. Selkeät tilat yleisen epäonnistumisen tilalle (koodia ei kirjata).
             if "already commissioned" in teksti:
-                raise Hylatty("jo_liitetty", {"ohje": "Laite on jo liitetty tähän Matter-verkkoon (fabric). Tarkista Matter-laitteet."}) from None
+                raise Hylatty("matter_jo_liitetty", {"ohje": "Laite on jo liitetty tähän Matter-verkkoon (fabric). Tarkista Matter-laitteet."}) from None
             if "no commissionable device" in teksti:
-                raise Hylatty("ei_loydy", {"ohje": "Laitetta ei löytynyt. Laita laite pariutustilaan (jakokoodi uudelleen) ja varmista, että se on samassa verkossa."}) from None
+                raise Hylatty("matter_ei_loydy", {"ohje": "Laitetta ei löytynyt. Laita laite pariutustilaan (jakokoodi uudelleen) ja varmista, että se on samassa verkossa."}) from None
             raise
         return {"lisatty": True}
 
