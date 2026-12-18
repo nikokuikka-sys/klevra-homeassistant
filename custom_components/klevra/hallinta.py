@@ -565,6 +565,18 @@ class Hallinta:
             raise Hylatty("verkko_ei_sopiva")        # ei yksityistä lähiverkkoa (esim. vain Dockerin sisäverkko)
         return {"domain": domain, **tulos}
 
+    # ── 🔑 Sovellustunnus OAuth2-integraatiolle (HALLINTA 76, sovellustunnus.py) ───────────────────────────
+
+    async def _sovellustunnus_aseta(self, tiedot):
+        """Client ID HA:n Sovellustunnuksiin (ViCare: missing_credentials). Vain tuetut domainit; Client ID ei kokonaisena lokiin tai vastaukseen."""
+        from . import sovellustunnus
+
+        muisti = self.hass.data.setdefault("klevra_sovellustunnukset", {})
+        try:
+            return await sovellustunnus.aseta(self.hass, tiedot.get("domain"), tiedot.get("client_id"), muisti)
+        except sovellustunnus.SovellustunnusVirhe as e:
+            raise Hylatty(str(e)) from None
+
     # ── 🧩 Laiteryhmät (1.17.0, Niko 14.12.2026) ─────────────────────────────
     #
     # «tietyn ryhmän voi myös liittää ajastukseen … ryhmä ilta jossa on tietyt laitteet». Ryhmä on kodin oma kytkin

@@ -204,6 +204,8 @@ RYHMA_MAX = 10
 HALLINTA_VERSIO = 75
 LISAOSA_VERSIO = "1.97.0"
 HALLINTA_TOIMINNOT = (
+    # ── 🔑 HALLINTA 76 (Home 1 18.12.2026, ViCare OAuth vaihtoehto A; numero annetaan julkaisussa) ──
+    "sovellustunnus_aseta",  # {domain: "vicare", client_id}: Client ID HA:n Sovellustunnuksiin (secret tyhjä, PKCE); idempotentti (sovellustunnus.py)
     # ── HALLINTA 75 (Home 6, Tekniset tiedot erä 3, Niko 18.12.2026 Vallox; numero annetaan julkaisussa) ──
     "entiteetit_poissa",       # {laite_id} → laitteen pois päältä olevat entiteetit [{entiteetti, nimi, alusta, syy, voi_ottaa_kayttoon}] (vain luku)
     "entiteetti_ota_kayttoon",  # {entiteetti, vahvistettu: true}: disabled_by=integration → None (HA lataa integraation uudelleen itse)
