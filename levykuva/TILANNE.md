@@ -1,5 +1,7 @@
 # Klevra Home Pi -levykuva: tilanne ja selvitys
 
+> **SIIRTOMUISTIO 18.12.2026 (levykuvakoodari):** Ei keskeneräisiä haaroja eikä PR:iä, ja main on ehjä. Viimeisin julkaisu on levykuva-v1.3.1 (klevra 1.88.1). Nimimuutos «Klevra Home Pi» on mainissa (c490916) ja tulee voimaan seuraavassa julkaisussa. Seuraava julkaisu: nosta `LEVYKUVA_VERSIO` (versiot.env) ja pushaa mainiin. Tee se vasta Home 1:n pyynnöstä ja kun klevra-homen LEVYKUVA_URL tuntee tiedostonimen klevra-home-pi_. Odotan Home 1:ltä tai Home 5/9:ltä tietoa, että klevra-home on päivitetty uuteen nimeen.
+
 Klevra Home Pi (Home Assistant valmiiksi asennettuna; v1.3.1 asti nimellä Klevra Home OS) on HAOS-levykuva Raspberry Pi 4:lle ja 5:lle.
 Siinä on valmiina Klevra-integraatio (`custom_components/klevra`). HACS on HA 2026.11:stä
 alkaen sisäänrakennettu (Marketplace), joten sitä ei enää esitäytetä.
