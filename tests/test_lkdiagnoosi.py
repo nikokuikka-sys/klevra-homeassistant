@@ -137,3 +137,39 @@ def test_rakennekoe_hallinnassa_ilman_arvoja():
     assert "rakenne_polku(uid[1])" in f and "kokeet[RAKENNEKOE] = r.status" in f and "uid = None" in f
     k = D.laajenna(D.tiivista(200, {"accessToken": OIKEA_JWT}, 401, None), OIKEA_JWT, 401, None, {D.RAKENNEKOE: 200})
     assert k["kokeet"][D.RAKENNEKOE] == 200 and "henkilo-tunniste-42" not in json.dumps(k)
+
+
+# ── Vaihe C (koti 10, 19.12.2026): rakennevastauksen muoto ilman arvoja ─────────────────────────────────────────────────────
+def test_rakenne_muoto_lista_ja_avainten_nimet_ilman_arvoja():
+    data = [{"realestateId": "salainen-1", "name": "Koti niko@example.com", "machines": [], "niko@example.com": 1, "a b": 2}]
+    m = D.rakenne_muoto("application/json; charset=utf-8", data, True)
+    assert m == {"content_type": "application/json", "json_tiukka": True, "json": True, "tyyppi": "lista", "pituus": 1,
+                 "avaimet": ["machines", "name", "realestateId"], "tulos": "loytyi", "selite": None}
+    teksti = json.dumps(m)
+    assert "salainen-1" not in teksti and "@" not in teksti and "Koti" not in teksti
+
+
+def test_rakenne_muoto_erottaa_tyhjan_listan_ja_vaaran_content_typen():
+    tyhja = D.rakenne_muoto("application/json", [], True)
+    assert tyhja["pituus"] == 0 and tyhja["tulos"] == "tyhja" and tyhja["selite"] == "tyhjä, tili siirretty uudelle alustalle?"
+    assert D.rakenne_muoto("application/json", {}, True)["tulos"] == "olio"
+    assert D.rakenne_muoto(None, None, False)["tulos"] is None
+    t = D.rakenne_muoto("text/plain", [{"a": 1}], True)
+    assert t["json_tiukka"] is False and t["json"] is True and t["content_type"] == "text/plain" and t["tyyppi"] == "lista"
+    assert D.rakenne_muoto("application/problem+json", {"x": 1}, True)["json_tiukka"] is True
+    assert D.rakenne_muoto("application/jsonx", {}, True)["json_tiukka"] is False
+
+
+def test_rakenne_muoto_ei_jsonia_eika_content_typea():
+    m = D.rakenne_muoto(None, None, False)
+    assert m["content_type"] is None and m["json"] is False and m["tyyppi"] is None and m["avaimet"] is None
+    assert D.rakenne_muoto("Text/HTML;x=y@z", "<html>", False)["content_type"] == "text/html"
+    assert D.rakenne_muoto("ei kelpaa@x/y", None, False)["content_type"] == "muu"
+    assert D.rakenne_muoto("application/json", "teksti", True)["tyyppi"] == "muu"
+
+
+def test_rakennekoe_kirjaa_muodon_ja_hylkaa_rungon():
+    f = (pathlib.Path(__file__).resolve().parents[1] / "custom_components" / "klevra" / "hallinta.py").read_text(encoding="utf-8")
+    assert "rd, ok = await r.json(content_type=None), True" in f
+    assert "rakenne = rakenne_muoto(r.content_type, rd, ok)" in f and "rd = None" in f
+    assert 'tulos["rakenne"] = rakenne' in f and '"rakenne": rakenne, "verkkovirhe"' in f

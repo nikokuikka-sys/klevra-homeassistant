@@ -154,6 +154,48 @@ def userid_tokenista(token):
     return None
 
 
+# 🔬 Vaihe C (Home 1 19.12.2026, koti 10): Klevran LK-haara 1.1.1 kirjautuu, mutta get_user_structure epäonnistuu, vaikka rakennekoe
+# antoi 200. Erotellaan: (a) tyhjä lista, (b) Content-Type ei ole JSON (haaran _get käyttää tiukkaa response.json():ia →
+# ContentTypeError), (c) muu. 🔴 Vain MUOTO: Content-Typen pääosa, tyyppi, pituus ja avainten NIMET. Ei arvoja.
+_CT = re.compile(r"^[a-z0-9.+-]{1,40}/[a-z0-9.+-]{1,60}$")
+_JSON_TIUKKA = re.compile(r"^application/(?:[\w.+-]+?\+)?json$")   # aiohttp:n response.json() hyväksyy vain nämä
+_NIMI = re.compile(r"^[A-Za-z_][A-Za-z0-9_-]{0,39}$")
+
+
+def _nimet(d):
+    return sorted(k for k in list(d.keys())[:200] if isinstance(k, str) and _NIMI.match(k))[:AVAIN_KATTO]
+
+
+def rakenne_muoto(content_type, data, jasennetty):
+    """Rakennevastauksen muoto ilman arvoja. jasennetty = saatiinko runko JSONina (content_type=None)."""
+    ct = (content_type or "").split(";")[0].strip().lower()
+    ulos = {
+        "content_type": (ct if _CT.match(ct) else "muu") if ct else None,
+        "json_tiukka": bool(_JSON_TIUKKA.match(ct)),
+        "json": bool(jasennetty),
+        "tyyppi": None, "pituus": None, "avaimet": None, "tulos": None, "selite": None,
+    }
+    if not jasennetty:
+        return ulos
+    if isinstance(data, list):
+        ulos["tyyppi"], ulos["pituus"] = "lista", len(data)
+        if not data:
+            # Koti 10 (Nikon HA-loki 19.12.): LK vastaa 200 ja tyhjällä listalla käyttäjälle, jota vanha API ei tunne. Todennäköisesti
+            # tili on siirretty LK:n uudelle alustalle (viikko 50). «Rakenne 200» ei siis yksin tarkoita, että kutsu onnistui.
+            ulos["tulos"] = "tyhja"
+            ulos["selite"] = "tyhjä, tili siirretty uudelle alustalle?"
+        if data and isinstance(data[0], dict):
+            ulos["avaimet"] = _nimet(data[0])
+        if data:
+            ulos["tulos"] = "loytyi"
+    elif isinstance(data, dict):
+        ulos["tyyppi"], ulos["pituus"], ulos["avaimet"] = "olio", len(data), _nimet(data)
+        ulos["tulos"] = "olio"
+    else:
+        ulos["tyyppi"] = "muu"
+    return ulos
+
+
 def rakenne_polku(userid):
     """Sama palvelukutsu kuin pylksystemsin get_user_structure; tunniste koodataan, jotta se ei muuta polkua."""
     return f"service/users/user/{quote(userid, safe='')}/structure/1"
