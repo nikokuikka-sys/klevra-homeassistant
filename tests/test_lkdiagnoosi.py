@@ -99,3 +99,41 @@ def test_token_ei_koskaan_tuloksessa():
     assert t["jwt"]["alg"] == "RS256" and t["tulkinta"] == "token_hylatty"
     # Onnistunut käyttäjäpyyntö: ei ongelma-kenttää.
     assert "ongelma" not in D.laajenna(D.tiivista(200, login, 200, {"userId": "u"}), OIKEA_JWT, 200, {"userId": "u"}, {})
+
+
+# ── Vaihe B (Home 1 19.12.2026, koti 10): userid tokenista → rakennekoe ─────────────────────────────────────────────
+# Kirjautuminen 200, auth/auth/user 401 kaikilla kokeilla. Kelpaako sama token palvelukutsuun, kun userid luetaan tokenin claimista
+# (Klevran LK-haaran varapolku)? Tulokseen vain claimin NIMI ja HTTP-koodi; ei useridiä, claimin arvoa eikä tokenia.
+
+def test_userid_tokenista_jarjestys_ja_kelpaamattomat():
+    assert D.USERID_CLAIMIT == ("userId", "userid", "sub", "oid")
+    assert D.userid_tokenista(OIKEA_JWT) == ("sub", "henkilo-tunniste-42")
+    kaksi = ".".join([_osa({"alg": "RS256"}), _osa({"oid": "o-1", "userId": "u-1"}), "x"])
+    assert D.userid_tokenista(kaksi) == ("userId", "u-1")
+    for huono in (None, "", "ei-jwt", "a.!!!.c", ".".join([_osa({}), _osa({"sub": ""}), "x"]),
+                  ".".join([_osa({}), _osa({"sub": 42}), "x"]), ".".join([_osa({}), _b64.urlsafe_b64encode(b"[1]").decode(), "x"])):
+        assert D.userid_tokenista(huono) is None
+
+
+def test_jwt_kuvaus_kertoo_userid_claimin_nimen_ei_arvoa():
+    j = D.jwt_kuvaus(OIKEA_JWT)
+    assert j["userid_claim"] == "sub" and "henkilo-tunniste-42" not in json.dumps(j)
+    ilman = ".".join([_osa({"alg": "RS256"}), _osa({"name": "x"}), "x"])
+    assert D.jwt_kuvaus(ilman)["userid_claim"] is None
+
+
+def test_rakennekoe_polku_ja_nimi():
+    assert D.RAKENNEKOE == "rakenne_tokenin_userid"
+    assert D.rakenne_polku("abc-123") == "service/users/user/abc-123/structure/1"
+    # Tunnisteen erikoismerkit eivät muuta polkua (ei ../ eikä kyselyä).
+    assert D.rakenne_polku("../x?y=1") == "service/users/user/..%2Fx%3Fy%3D1/structure/1"
+
+
+def test_rakennekoe_hallinnassa_ilman_arvoja():
+    h = (JUURI / "hallinta.py").read_text()
+    i = h.index("async def _lk_diagnoosi"); f = h[i:h.index("async def _marketplace_hyvaksy")]
+    # 🔴 Koe vain hylätyllä käyttäjäpyynnöllä ja vain, kun tokenissa on userid-claim; tulokseen vain HTTP-koodi.
+    assert "uid = userid_tokenista(token) if k_status != 200 and token else None" in f
+    assert "rakenne_polku(uid[1])" in f and "kokeet[RAKENNEKOE] = r.status" in f and "uid = None" in f
+    k = D.laajenna(D.tiivista(200, {"accessToken": OIKEA_JWT}, 401, None), OIKEA_JWT, 401, None, {D.RAKENNEKOE: 200})
+    assert k["kokeet"][D.RAKENNEKOE] == 200 and "henkilo-tunniste-42" not in json.dumps(k)

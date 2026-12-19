@@ -4469,7 +4469,8 @@ class Hallinta:
         vertailukokeet samalla tokenilla (api-version 2, ilman User-Agentia, polku auth/user) → vain HTTP-koodit."""
         from homeassistant.helpers.aiohttp_client import async_get_clientsession
 
-        from .lkdiagnoosi import KOKEET, LK_OTSAKKEET, LK_PERUSOSOITE, koe_otsakkeet, laajenna, tiivista
+        from .lkdiagnoosi import (KOKEET, LK_OTSAKKEET, LK_PERUSOSOITE, RAKENNEKOE, koe_otsakkeet, laajenna, rakenne_polku, tiivista,
+                                  userid_tokenista)
 
         merkinnat = [e for e in self.hass.config_entries.async_entries("lksystems")]
         if not merkinnat:
@@ -4508,6 +4509,16 @@ class Hallinta:
                                 kokeet[nimi] = r.status
                         except Exception:  # noqa: BLE001  yksittäinen koe ei kaada diagnoosia; None = ei vastausta
                             kokeet[nimi] = None
+                # 🔬 Vaihe B (Home 1 19.12.2026): kelpaako token palvelukutsuun tokenin claimin userid:llä (Klevran LK-haaran varapolku).
+                uid = userid_tokenista(token) if k_status != 200 and token else None
+                if uid:
+                    try:
+                        async with istunto.get(LK_PERUSOSOITE + rakenne_polku(uid[1]), headers=otsakkeet, timeout=aika) as r:
+                            kokeet[RAKENNEKOE] = r.status
+                    except Exception:  # noqa: BLE001  None = ei vastausta
+                        kokeet[RAKENNEKOE] = None
+                    finally:
+                        uid = None
         except Exception as e:  # noqa: BLE001  verkkovirhe: vain luokan nimi, ei osoitetta eikä tunnuksia
             return {"lk": {**laajenna(tiivista(login_status, login_data, k_status, k_data), token, k_status, k_data, kokeet),
                            "verkkovirhe": type(e).__name__}}
