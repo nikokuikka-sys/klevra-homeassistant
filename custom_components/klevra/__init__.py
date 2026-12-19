@@ -85,6 +85,19 @@ CONFIG_SCHEMA = vol.Schema(
 )
 
 
+def _lisaosa_tiedot(hass):
+    """⚡ HALLINTA 86: lisäosan versiot + paikallisen kuormanhallinnan sydämenlyönti (`kuorma`), josta palvelin näkee, ettei sen omaa
+    kuormasilmukkaa ajeta tälle kodille (yksi ohjaaja)."""
+    t = {"versio": LISAOSA_VERSIO, "hallinta": HALLINTA_VERSIO, "kaynnistetty": _KAYNNISTETTY}
+    k = hass.data.get("klevra_kuorma")
+    if k is not None:
+        try:
+            t["kuorma"] = k.sydan()
+        except Exception:  # noqa: BLE001
+            pass
+    return t
+
+
 async def async_setup_entry(hass, entry):
     """🔄 1.86.0 (HALLINTA 65, itsepaivitys.py): onnistunut käynnistys vahvistaa itsepäivityksen. Jos käynnistys kaatuu
     tuoreen itsepäivityksen jälkeen (≤ 30 min, sama versio), edellinen versio palautetaan ja HA käynnistyy uudelleen,
@@ -249,6 +262,12 @@ async def _async_setup_entry_sisus(hass, entry):
     lataus = LatausHallinta(hass)
     await lataus.lataa()
     hass.data[LATAUS_AVAIN] = lataus
+    # ⚡ HALLINTA 86: paikallinen kuormanhallinta (kuormanhallinta_ha.py); ladataan aikataulun jälkeen (rajaa sen komennot).
+    from .kuormanhallinta_ha import KUORMA_AVAIN, KuormaHa
+
+    kuorma = KuormaHa(hass)
+    hass.data[KUORMA_AVAIN] = kuorma
+    await kuorma.lataa()
     # ⚡ 1.16.0: arvioitu teho ja energia laitteille ilman omaa mittausta (sensor.py, asetus «Laitteiden tehot»).
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
     # 🌀 1.23.0: oppiva kylpyhuoneen puhallin kotona (puhallin.py, oppiva.py).
@@ -756,7 +775,7 @@ class Klevrasilta:
             vastaus = await istunto.post(
                 f"{self.palvelin}{POLKU_HAVAINNOT}",
                 json={"havainnot": self._kerää(vain=list(eidit)[:20]), "odota_s": 0,
-                      "lisaosa": {"versio": LISAOSA_VERSIO, "hallinta": HALLINTA_VERSIO, "kaynnistetty": _KAYNNISTETTY}, "hallinta_tulokset": [],
+                      "lisaosa": _lisaosa_tiedot(self.hass), "hallinta_tulokset": [],
                       # 1.51.1: ei koko kuva → palvelin ei siivoa sen perusteella rivejä, joita siinä ei ole.
                       "osittainen": True},
                 headers={OTSAKE: self.tunnus}, timeout=15)
@@ -808,7 +827,7 @@ class Klevrasilta:
             vastaus = await istunto.post(
                 f"{self.palvelin}{POLKU_HAVAINNOT}",
                 json={"havainnot": [], "odota_s": 0, "osittainen": True, "hallinta_tulokset": lahtevat,
-                      "lisaosa": {"versio": LISAOSA_VERSIO, "hallinta": HALLINTA_VERSIO, "kaynnistetty": _KAYNNISTETTY}},
+                      "lisaosa": _lisaosa_tiedot(self.hass)},
                 headers={OTSAKE: self.tunnus}, timeout=15)
             if vastaus.status != 200:
                 return
@@ -832,7 +851,7 @@ class Klevrasilta:
             vastaus = await istunto.post(
                 f"{self.palvelin}{POLKU_HAVAINNOT}",
                 json={"havainnot": [], "odota_s": 0, "osittainen": True, "hallinta_tulokset": [],
-                      "lisaosa": {"versio": LISAOSA_VERSIO, "hallinta": HALLINTA_VERSIO, "kaynnistetty": _KAYNNISTETTY}, "ilmoitukset": lahtevat},
+                      "lisaosa": _lisaosa_tiedot(self.hass), "ilmoitukset": lahtevat},
                 headers={OTSAKE: self.tunnus}, timeout=15)
             ok = vastaus.status == 200
         except Exception as e:  # noqa: BLE001 — pääsilmukka yrittää uudelleen
@@ -859,7 +878,7 @@ class Klevrasilta:
                         # 🔴 Kun tulos odottaa lähtöä, EI pitkää odotusta: käyttäjä
                         # katsoo sovelluksessa pyörivää merkkiä juuri nyt.
                         "odota_s": 0 if self._tulokset else ODOTUS_S,
-                        "lisaosa": {"versio": LISAOSA_VERSIO, "hallinta": HALLINTA_VERSIO, "kaynnistetty": _KAYNNISTETTY},
+                        "lisaosa": _lisaosa_tiedot(self.hass),
                         "hallinta_tulokset": lahtevat,
                         **({"ilmoitukset": ilmoitukset} if ilmoitukset else {}),
                     },

@@ -215,16 +215,22 @@ RYHMA_MAX = 10
 #    1.105.0 / HALLINTA 81 (Home 9 + Home 8, Home 1 18.12.2026): kamera_tapahtumat – event-entiteetin tapahtumat (aika + laji) HA:n tallentimesta, vain luku;
 #    loydetyt: Shellyn oma laitenimi lähiverkosta (`laitenimi`, ei omaa numeroa). Numero 81 (ei 82): 81 jäi käyttämättä, ei aukkoa.
 #    1.106.0 / HALLINTA 82 (Home 7, Home 1 18.12.2026): lataus_aikataulu – HA-laturin (EVE01) älylataus paikallisesti ≤ 6 h, palautus ja käsin-ohitus.
-HALLINTA_VERSIO = 85
+HALLINTA_VERSIO = 86
 LISAOSA_VERSIO = "1.109.0"
 #    HALLINTA 82 (Home 7, Home 1 18.12.2026; versionumero annetaan julkaisussa): lataus_aikataulu – laturin älylataus kotona
 #    (Shelly EVE01 HA:n kautta): virtaraja (number.*, A) ja latauskytkin (switch.*, SAMA laite) jaksoittain, enintään 6 h, palautus ja käsin-ohitus 2 h.
 #    HALLINTA 83 (Home 9, Home 1 18.12.2026; versionumero annetaan julkaisussa): ilmanvaihto_profiili – Valloxin profiili ajastimella (vallox.set_profile).
+#    HALLINTA 86 (Home 11, Home 1 19.12.2026; versionumero annetaan julkaisussa): kuorma_hallinta – paikallinen kuormanhallinta (pääsulake) mittarin
+#    tilatapahtumista, lukema > 60 s → minimi, aikataulun virta katto, yksi ohjaaja (lisaosa.kuorma-sydän), palautus ja käsin-ohitus 2 h.
 #    HALLINTA 85 (Home 8, Home 1 19.12.2026; versionumero annetaan julkaisussa): shelly_tuo – Shellyt HA:han paikallisesti pilven IP-osoitteella,
 #    nimet ja huoneet (samannimistä aluetta ei luoda uudelleen), tulos laitteittain.
 #    HALLINTA 84 (Home 4, Home 1 18.12.2026; versionumero annetaan julkaisussa): varaajat, varaaja_aseta – lämminvesivaraajan laskennallinen
 #    kulutus (water_heater.*: current_temperature + temperature → vastus päällä/pois hystereesillä; teho, energia, lämmittää).
 HALLINTA_TOIMINNOT = (
+    # ── ⚡ HALLINTA 86 (Home 11, Niko 19.12.2026 paikallinen kuormanhallinta; versionumero annetaan julkaisussa) ──
+    "kuorma_hallinta",          # {virta_entity: number.*, kytkin_entity: switch.* (sama laite), kh, versio, voimassa_asti (≤ 24 h), asetukset: {mittari_vaiheet: [sensor.* ×3] TAI mittari_teho: sensor.*, laturi_vaiheet_a: [sensor.*, laturin vaiheiden verran] TAI laturi_teho: sensor.*, laturin_vaiheet: [1..3], paasulake_a (pakollinen), marginaali_a, jannite_v, min_a, max_a, nosto_askel_a}}: säätää laturin virtaa paikallisesti mittarin tilatapahtumista; lukema > 60 s → minimi
+    "kuorma_hallinta_poista",   # {virta_entity?}: kuormanhallinta pois ja laturi takaisin talteen otettuun tilaan
+    "kuorma_hallinta_tila",     # {hallinnat: [{virta_entity, kytkin_entity, kh, versio, voimassa_asti, tila, muu_a, vapaa_a, tavoite_a, rajaava_vaihe, mittari_ika_s, paasulake_a, marginaali_a, viimeisin_virhe?, tauko_asti?}]}
     # ── 🏠 HALLINTA 85 (Home 8, Niko 19.12.2026 Shelly Cloud -apuri) ──
     "shelly_tuo",               # {laitteet[≤25]: {id, host (yksityinen IPv4), nimi?, huone?}, nimet, luo_huoneet, sijoita} → {tulokset: [{id, tulos, syy?}], huoneita_luotu}; HA:n shelly-lomake `user`+`host`
     # ── ♨️ HALLINTA 84 (Home 4, Niko 18.12.2026 lämminvesivaraaja) ──
