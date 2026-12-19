@@ -183,7 +183,7 @@ def test_nova_kokeet_ja_polku():
     assert D.NOVA_HOSTIT[1][1].startswith("https://lk-nova-production-")
     assert all(o.startswith("https://") and o.endswith(".swedencentral-01.azurewebsites.net/") for _, o in D.NOVA_HOSTIT)
     hostit = dict(D.NOVA_HOSTIT)
-    nimet = [f"{e}_{k}" for e, k, _, _, _ in D.NOVA_KOKEET]
+    nimet = [f"{e}_{k}" for e, k, _, _, _ in D.NOVA_KOKEET + D.NOVA_KETJU]
     assert len(nimet) == len(set(nimet)) and all(re.match(r"^\w{1,40}$", n) for n in nimet)
     assert all(e in hostit for e, *_ in D.NOVA_KOKEET) and {e for e, *_ in D.NOVA_KOKEET} == set(hostit)
     mylk = {"ocp-apim-subscription-key": None, "Accept": "application/json"}
@@ -193,6 +193,8 @@ def test_nova_kokeet_ja_polku():
     assert o["Accept"] == "application/json" and o["api-version"] == "1" and o["User-Agent"] == "MyLk"
     assert "ocp-apim-subscription-key" not in {k.lower() for k in o}
     assert D.nova_polku("auth/auth/user", None) == "auth/auth/user"
+    assert D.nova_polku("realestate/realestates/{kohde}/zones", "u", None) is None
+    assert D.nova_polku("realestate/realestates/{kohde}/zones", None, "a/b") == "realestate/realestates/a%2Fb/zones"
     assert D.nova_polku("service/users/user/{userid}/structure/1", None) is None
     assert D.nova_polku("service/users/user/{userid}/structure/1", "a/b?c") == "service/users/user/a%2Fb%3Fc/structure/1"
     o = D.koe_otsakkeet(D.LK_OTSAKKEET, {"ocp-apim-subscription-key": None})
@@ -202,9 +204,9 @@ def test_nova_kokeet_ja_polku():
 def test_nova_kokeet_kirjaavat_vain_koodit_ja_muodon():
     f = (pathlib.Path(__file__).resolve().parents[1] / "custom_components" / "klevra" / "hallinta.py").read_text(encoding="utf-8")
     i = f.index("# 🔬 Vaihe D: uuden alustan (nova) kokeet")
-    lohko = f[i:f.index("nuid = p = None", i)]
+    lohko = f[i:f.index("nuid = p = kohde = None", i)]
     assert "kokeet[nimi] = r.status" in lohko and "nova[nimi] = rakenne_muoto(r.content_type, rd, ok)" in lohko and "rd = None" in lohko
-    assert "for etuliite, koe, polku, muutos, on_rakenne in NOVA_KOKEET:" in lohko and "timeout=nova_aika" in lohko
+    assert "for etuliite, koe, polku, muutos, on_rakenne in NOVA_KOKEET + NOVA_KETJU:" in lohko and "timeout=nova_aika" in lohko
     assert 'osoite, nimi = hostit[etuliite], f"{etuliite}_{koe}"' in lohko and "istunto.get(osoite + p," in lohko
     assert "await r.text()" not in lohko and "await r.read()" not in lohko and "_LOGGER" not in lohko
     assert 'tulos["nova"] = nova or None' in f
@@ -223,3 +225,27 @@ def test_tfp_ja_oid_vertailu_vain_totuusarvoina():
     assert link2["tfp_mylk"] is False and link2["oid_on_sub"] is False
     assert D.jwt_kuvaus(_jwt({"oid": "a", "sub": "b"}))["oid_on_sub"] is False
     assert "g-1" not in json.dumps({k: v for k, v in mylk.items() if k in ("tfp_mylk", "oid_on_sub")})
+
+
+# ── Vaihe E (koti 10, 19.12.2026): kohdelista novasta ja ketjukokeet ────────────────────────────────────────────────────────
+def test_kohdelista_ensin_ja_ketju():
+    assert D.NOVA_KOKEET[0][:3] == ("nova", "realestates", "realestate/realestates")
+    assert ("nova", "kohde_zones", "realestate/realestates/{kohde}/zones") == D.NOVA_KETJU[0][:3]
+    assert all("{kohde}" in k[2] for k in D.NOVA_KETJU) and not any("{kohde}" in k[2] for k in D.NOVA_KOKEET)
+
+
+def test_kohde_id_vain_tunnisteen_muotoinen():
+    g = "0f8e2a1c-1111-2222-3333-444455556666"
+    assert D.kohde_id([{"realestateId": g, "name": "Koti"}]) == g
+    assert D.kohde_id({"realestates": [{"id": g}]}) == g
+    assert D.kohde_id([{"id": "x@y.fi"}]) is None and D.kohde_id([{"id": "../x"}]) is None
+    assert D.kohde_id([]) is None and D.kohde_id(None) is None and D.kohde_id([{"name": "a"}]) is None
+
+
+def test_ketju_ei_palauta_kohteen_idta():
+    f = (pathlib.Path(__file__).resolve().parents[1] / "custom_components" / "klevra" / "hallinta.py").read_text(encoding="utf-8")
+    i = f.index("# 🔬 Vaihe D: uuden alustan (nova) kokeet")
+    lohko = f[i:f.index("nuid = p = kohde = None", i) + 30]
+    assert 'if kohde is None and r.status == 200 and koe.startswith("realestates"):' in lohko and "kohde = kohde_id(rd)" in lohko
+    assert 'kokeet["nova_kohde_id_loytyi"] = 1 if kohde else 0' in lohko and "nuid = p = kohde = None" in lohko
+    assert "nova[nimi] = kohde" not in lohko and "kokeet[nimi] = kohde" not in lohko
