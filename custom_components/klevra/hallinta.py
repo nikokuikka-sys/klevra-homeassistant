@@ -263,6 +263,21 @@ TEHO_DOMAINIT = ("light", "switch", "fan", "input_boolean", "media_player", "cli
 TEHO_VIIVE_S = 10
 
 
+# ⏱ Config flow'n vaiheen (aloitus tai lomakkeen lähetys) enimmäiskesto ennen perumista (HALLINTA 93, koti 10, 19.12.2026).
+FLOW_AIKARAJA_S = 30
+
+
+def _aikaraja_diagnoosi(vaihe, domain, flow):
+    """🩺 Turvallinen diagnoosi aikarajasta: Klevran vaihe, domain ja flow'n vaihe (step_id) ennen kutsua. 🔴 EI syötettä, contextia
+    eikä muuta flow'n dataa: lomakkeessa voi olla tunnukset."""
+    return {
+        "sekuntia": FLOW_AIKARAJA_S,
+        "vaihe": vaihe,
+        "domain": str(domain)[:60] if domain else None,
+        "flow_vaihe": str((flow or {}).get("step_id"))[:60] if (flow or {}).get("step_id") else None,
+    }
+
+
 class Hylatty(Exception):
     """Toiminto hylättiin säännön takia. Viesti on käyttäjälle näytettävä syy. `tiedot` kulkee tulokseen (1.24.0)."""
 
@@ -778,8 +793,27 @@ class Hallinta:
         domain = str(tiedot.get("domain") or "")
         if domain not in HALLINTA_KATALOGI or domain in HALLINTA_KIELLETYT:
             raise Hylatty("integraatio_ei_luettelossa")
+        import asyncio
+
+        # ⏱ AIKARAJA myös aloitukselle (HALLINTA 93, koti 10, 19.12.2026). flow_id:tä ei aikarajalla vielä tiedetä: perutaan tämän domainin
+        # käyttäjän (source user) flowt, joita ei ollut ennen kutsua — vain se, jonka tämä kutsu aloitti.
+        ennen = {f.get("flow_id") for f in self.hass.config_entries.flow.async_progress()}
         try:
-            tulos = await self.hass.config_entries.flow.async_init(domain, context={"source": "user"})
+            tulos = await asyncio.wait_for(
+                self.hass.config_entries.flow.async_init(domain, context={"source": "user"}), FLOW_AIKARAJA_S
+            )
+        except asyncio.TimeoutError as e:
+            uudet = [
+                f for f in self.hass.config_entries.flow.async_progress()
+                if f.get("handler") == domain and f.get("flow_id") not in ennen
+                and (f.get("context") or {}).get("source") in (None, "user")
+            ]
+            for f in uudet:
+                try:
+                    self.hass.config_entries.flow.async_abort(f.get("flow_id"))
+                except Exception:  # noqa: BLE001  flow on voinut jo päättyä
+                    pass
+            raise Hylatty("flow_aikaraja", _aikaraja_diagnoosi("flow_aloita", domain, uudet[0] if uudet else None)) from e
         except Exception as e:  # noqa: BLE001  vain integraation puuttuminen muutetaan, muu nousee sellaisenaan
             # 🧩 Integraatiota ei ole levyllä (HACS-lataus puuttuu): HA nostaa UnknownHandlerin ilman viestiä, ja yleinen
             # käsittelijä raportoisi sen «virheenä» (koti 10, 19.12.2026: «Palvelimella tapahtui virhe»). Nimellä, jotta
@@ -821,7 +855,7 @@ class Hallinta:
 
     async def _flow_jatka(self, tiedot):
         flow_id = str(tiedot.get("flow_id") or "")
-        self._saako_koskea(flow_id)
+        kesken = self._saako_koskea(flow_id)
         syote = tiedot.get("syote")
         # 🔴 None on HA:ssa «näytä nykyinen vaihe». Löydetty laite avataan
         # näin: ensin None (lomake/vahvistus), sitten käyttäjän syöte.
@@ -829,7 +863,21 @@ class Hallinta:
             raise Hylatty("syote_ei_kelpaa")
         if isinstance(syote, dict):
             syote = {str(k)[:60]: v for k, v in list(syote.items())[:40]}
-        tulos = await self.hass.config_entries.flow.async_configure(flow_id, syote)
+        # ⏱ AIKARAJA (koti 10, 19.12.2026: LK:n myLK-kirjautuminen lomakkeen lähetyksessä roikkui, ja sovellus jäi odottamaan).
+        # Integraation oma verkkokutsu voi jäädä ilman aikarajaa; flow perutaan, ettei se jää auki (single_config_entry estäisi uuden).
+        import asyncio
+
+        try:
+            tulos = await asyncio.wait_for(
+                self.hass.config_entries.flow.async_configure(flow_id, syote), FLOW_AIKARAJA_S
+            )
+        except asyncio.TimeoutError as e:
+            try:
+                self.hass.config_entries.flow.async_abort(flow_id)
+            except Exception:  # noqa: BLE001  flow on voinut jo päättyä
+                pass
+            self.omat_flowt.discard(flow_id)
+            raise Hylatty("flow_aikaraja", _aikaraja_diagnoosi("flow_jatka", (kesken or {}).get("handler"), kesken)) from e
         if _arvo(tulos.get("type")) in ("create_entry", "abort"):
             self.omat_flowt.discard(flow_id)
         return await self._sarjoita(tulos)
