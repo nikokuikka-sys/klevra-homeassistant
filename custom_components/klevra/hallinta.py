@@ -263,6 +263,10 @@ TEHO_DOMAINIT = ("light", "switch", "fan", "input_boolean", "media_player", "cli
 TEHO_VIIVE_S = 10
 
 
+# 🔁 Uudelleenlataus (HALLINTA 94): sallitut tilat ja enimmäiskesto.
+LATAA_UUDELLEEN_TILAT = frozenset({"setup_retry", "setup_error", "not_loaded"})
+LATAA_UUDELLEEN_AIKARAJA_S = 60
+
 # ⏱ Config flow'n vaiheen (aloitus tai lomakkeen lähetys) enimmäiskesto ennen perumista (HALLINTA 93, koti 10, 19.12.2026).
 FLOW_AIKARAJA_S = 30
 
@@ -661,6 +665,47 @@ class Hallinta:
 
     # ── Tila ─────────────────────────────────────────────────────────────────
 
+    def _iot_luokka_tilaan(self, domain):
+        """Integraation iot_class manifestista tai None (ladattu integraatio; ei kaada tilaa)."""
+        try:
+            from homeassistant.loader import async_get_loaded_integration
+
+            from .laitetunnus import iot_luokka
+
+            return iot_luokka(async_get_loaded_integration(self.hass, domain))
+        except Exception:  # noqa: BLE001  tieto, ei edellytys
+            return None
+
+    async def _integraatio_lataa_uudelleen(self, tiedot):
+        """🔁 HALLINTA 94 (koti 10, 19.12.2026): käynnistymätön entry ladataan uudelleen. Aiemmin «Yritä uudelleen» aloitti uuden
+        lisäyksen, ja single_config_entry-integraatio vastasi «oli jo liitetty». Vain Klevran katalogin integraatiot, ei kiellettyjä,
+        ei käytöstä poistettuja eikä jo käynnissä olevia."""
+        import asyncio
+
+        entry_id = str(tiedot.get("entry_id") or "")
+        e = self.hass.config_entries.async_get_entry(entry_id) if entry_id else None
+        if e is None:
+            raise Hylatty("integraatio_ei_loydy")
+        if e.domain in HALLINTA_KIELLETYT or e.domain not in HALLINTA_KATALOGI:
+            raise Hylatty("integraatio_ei_luettelossa")
+        if getattr(e, "disabled_by", None):
+            raise Hylatty("integraatio_pois_kaytosta")
+        tila = str(_arvo(e.state))
+        if tila not in LATAA_UUDELLEEN_TILAT:
+            raise Hylatty("integraatio_jo_kaynnissa" if tila == "loaded" else "integraatio_tila_ei_salli", {"tila": tila})
+        try:
+            ok = await asyncio.wait_for(self.hass.config_entries.async_reload(entry_id), LATAA_UUDELLEEN_AIKARAJA_S)
+        except asyncio.TimeoutError as err:
+            raise Hylatty("integraatio_lataus_aikaraja", {"sekuntia": LATAA_UUDELLEEN_AIKARAJA_S}) from err
+        uusi = str(_arvo(e.state))
+        tulos = {"entry_id": entry_id, "domain": e.domain, "ladattu": bool(ok) and uusi == "loaded", "tila": uusi}
+        syy = getattr(e, "reason", None)
+        if uusi != "loaded" and isinstance(syy, str) and syy.strip():
+            tulos["syy"] = syy.strip()[:200]
+        if uusi != "loaded":
+            tulos["iot_class"] = self._iot_luokka_tilaan(e.domain)
+        return tulos
+
     async def _tila(self, _tiedot):
         try:
             from homeassistant.const import __version__ as ha_versio
@@ -678,6 +723,10 @@ class Hallinta:
                 "tila": tila_e,
                 "poissa_kaytosta": bool(getattr(e, "disabled_by", None)),
             }
+            # ☁️ HALLINTA 94 (koti 10, 19.12.2026): iot_class, koska HA:n reason on tyhjä koordinaattorin ensimmäisen päivityksen
+            # epäonnistuessa (ConfigEntryNotReady() ilman viestiä) — pilvi-integraatiolle ei silloin näytetä laiteohjetta (osoite, verkko).
+            if tila_e != "loaded":
+                rivi["iot_class"] = self._iot_luokka_tilaan(e.domain)
             # 🔌 HALLINTA 67 (Home 1 17.12.2026, Vallox): HA luo entryn ennen latausta, ja `reason` kertoo miksi setup_error / setup_retry.
             # Vain kun entry ei ole käynnissä; teksti katkaistaan eikä sisällä muuta kuin HA:n oman syyn.
             syy = getattr(e, "reason", None)

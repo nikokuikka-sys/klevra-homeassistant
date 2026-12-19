@@ -232,8 +232,10 @@ RYHMA_MAX = 10
 #    ei kertonut osoitetta; vain yksiselitteinen yksityinen osoite, muuten ei_osoitetta (ei arvata).
 #    1.119.0 / HALLINTA 93 (Home 4 #188, Home 1 19.12.2026): flow_aloita ja flow_jatka 30 s aikaraja; ylityksessä flow
 #    perutaan ja tulee flow_aikaraja (diagnoosi ilman syötettä). Niko: LK-lisäys jäi «Lähetetään Home Assistantille…».
-HALLINTA_VERSIO = 93
-LISAOSA_VERSIO = "1.119.0"
+#    1.120.0 / HALLINTA 94 (Home 4 #191, Home 1 19.12.2026): integraatio_lataa_uudelleen (vain Klevran luettelon entry,
+#    tilat setup_retry/setup_error/not_loaded) ja iot_class käynnistymättömien entryjen tilaan.
+HALLINTA_VERSIO = 94
+LISAOSA_VERSIO = "1.120.0"
 #    HALLINTA 82 (Home 7, Home 1 18.12.2026; versionumero annetaan julkaisussa): lataus_aikataulu – laturin älylataus kotona
 #    (Shelly EVE01 HA:n kautta): virtaraja (number.*, A) ja latauskytkin (switch.*, SAMA laite) jaksoittain, enintään 6 h, palautus ja käsin-ohitus 2 h.
 #    HALLINTA 83 (Home 9, Home 1 18.12.2026; versionumero annetaan julkaisussa): ilmanvaihto_profiili – Valloxin profiili ajastimella (vallox.set_profile).
@@ -422,6 +424,8 @@ HALLINTA_TOIMINNOT = (
     #    Vain omistajan painalluksesta vahvistuksen jälkeen. Varmuuskopio, HACSin oma poisto (vain tiedostot, config entry säilyy),
     #    haaran lataus; epäonnistuessa palautus varmuuskopiosta ja angoydin HACS-merkintä. Uudelleenkäynnistys erikseen.
     "lk_vaihda",               # → {vaihdettu, vaatii_uudelleenkaynnistyksen, varmistus} | Hylatty(lk_vanha_ei_asennettu, lk_haara_jo_asennettu, lk_vaihto_ei_tuettu, lk_vaihto_palautettu…)
+    # ── 🔁 HALLINTA 94 (Home 4, koti 10 19.12.2026; versionumero annetaan julkaisussa): käynnistymättömän entryn uudelleenlataus ──
+    "integraatio_lataa_uudelleen",  # {entry_id} → {ladattu, tila, syy?, iot_class?} | Hylatty(integraatio_ei_loydy, integraatio_jo_kaynnissa…)
     "lk_diagnoosi",            # → {lk: {login_status, login_avaimet, access_token{tyhja,jwt,pituus}, kayttaja_status, tulkinta…,
     #                              ongelma{title,status,type,detail}, jwt{alg,iss,aud,scp,azp,voimassa_s,claim_avaimet}, kokeet{…: HTTP}}} EI tokenia, EI henkilötietoja
     # ── 👤 Vuokralaite: HA:n käyttäjät ja laitteen kunto (HALLINTA 58; Niko 17.12.2026 ~8.15) ──
