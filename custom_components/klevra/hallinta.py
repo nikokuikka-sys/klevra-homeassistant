@@ -4511,7 +4511,7 @@ class Hallinta:
         vertailukokeet samalla tokenilla (api-version 2, ilman User-Agentia, polku auth/user) → vain HTTP-koodit."""
         from homeassistant.helpers.aiohttp_client import async_get_clientsession
 
-        from .lkdiagnoosi import (KOKEET, LK_OTSAKKEET, LK_PERUSOSOITE, NOVA_HOSTIT, NOVA_KOKEET, RAKENNEKOE, koe_otsakkeet, laajenna,
+        from .lkdiagnoosi import (KOKEET, LK_OTSAKKEET, LK_PERUSOSOITE, NOVA_HOSTIT, NOVA_KETJU, NOVA_KOKEET, RAKENNEKOE, koe_otsakkeet, kohde_id, laajenna,
                                   nova_polku, rakenne_muoto, rakenne_polku, tiivista, userid_tokenista)
 
         merkinnat = [e for e in self.hass.config_entries.async_entries("lksystems")]
@@ -4573,10 +4573,11 @@ class Hallinta:
                 # 🔬 Vaihe D: uuden alustan (nova) kokeet samalla tokenilla. Vain HTTP-koodit ja rakenteen muoto.
                 if token:
                     nuid = userid_tokenista(token)
-                    hostit, nova_aika = dict(NOVA_HOSTIT), aiohttp.ClientTimeout(total=8)   # 11 koetta: ≤ 88 s pahimmillaan
-                    for etuliite, koe, polku, muutos, on_rakenne in NOVA_KOKEET:
+                    hostit, nova_aika = dict(NOVA_HOSTIT), aiohttp.ClientTimeout(total=8)   # ≤ 12 koetta: ≤ 96 s pahimmillaan
+                    kohde = None
+                    for etuliite, koe, polku, muutos, on_rakenne in NOVA_KOKEET + NOVA_KETJU:
                         osoite, nimi = hostit[etuliite], f"{etuliite}_{koe}"
-                        p = nova_polku(polku, nuid[1] if nuid else None)
+                        p = nova_polku(polku, nuid[1] if nuid else None, kohde)
                         if p is None:
                             continue
                         try:
@@ -4588,10 +4589,14 @@ class Hallinta:
                                     except Exception:  # noqa: BLE001  ei JSONia
                                         rd, ok = None, False
                                     nova[nimi] = rakenne_muoto(r.content_type, rd, ok)
+                                    # 🔬 Vaihe E: ensimmäinen kohdelista antaa ketjukokeiden {kohde}:n (vain polkuun).
+                                    if kohde is None and r.status == 200 and koe.startswith("realestates"):
+                                        kohde = kohde_id(rd)
                                     rd = None
                         except Exception:  # noqa: BLE001  yksittäinen koe ei kaada diagnoosia; None = ei vastausta
                             kokeet[nimi] = None
-                    nuid = p = None
+                    kokeet["nova_kohde_id_loytyi"] = 1 if kohde else 0
+                    nuid = p = kohde = None
         except Exception as e:  # noqa: BLE001  verkkovirhe: vain luokan nimi, ei osoitetta eikä tunnuksia
             return {"lk": {**laajenna(tiivista(login_status, login_data, k_status, k_data), token, k_status, k_data, kokeet),
                            "rakenne": rakenne, "nova": nova or None, "verkkovirhe": type(e).__name__}}

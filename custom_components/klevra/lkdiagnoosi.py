@@ -214,28 +214,54 @@ NOVA_HOSTIT = (
 # Siksi käyttäjän rakenteen ehdokkaat ovat users/user/{userid}/structure/false|true|1 (vanha: service/users/user/{userid}/structure/1).
 # MyLK 92.7:n otsakkeet novacachessa (Nikon kaappaus): api-version 1, User-Agent MyLk, Accept: application/json, Bearer, EI APIM-avainta.
 _MYLK = {"ocp-apim-subscription-key": None, "Accept": "application/json"}
+# Vaihe E (Nikon kaappaus lk-nova-production purettuna, 19.12.): avauksessa GET realestate/realestates/{guid}/zones → 200, ja
+# novacachen ensimmäinen kutsu on structure/realestate/{guid}/title/false. Kohteiden lista on siis todennäköisesti novassa.
+# Ehdokkaat ensin. Ketju: kohdelistan 1. alkion id → {kohde}-kokeet (NOVA_KETJU). 🔴 Kohteen id:tä käytetään vain polussa.
 NOVA_KOKEET = (
+    ("nova", "realestates", "realestate/realestates", _MYLK, True),
+    ("nova", "realestates_user", "realestate/realestates/user", _MYLK, True),
+    ("nova", "users_me", "users/me", _MYLK, True),
     ("novacache", "rakenne_false", "users/user/{userid}/structure/false", _MYLK, True),
     ("novacache", "rakenne_false_apim", "users/user/{userid}/structure/false", {}, True),
-    ("novacache", "rakenne_true", "users/user/{userid}/structure/true", _MYLK, True),
-    ("novacache", "rakenne_1", "users/user/{userid}/structure/1", _MYLK, True),
     ("novacache", "rakenne_service", "service/users/user/{userid}/structure/1", _MYLK, True),
     ("novacache", "auth_user", "auth/auth/user", _MYLK, False),
-    ("novacache", "structure_user", "structure/user", _MYLK, True),
-    ("novacache", "structure_realestates", "structure/realestates", _MYLK, True),
     ("nova", "rakenne_false", "users/user/{userid}/structure/false", _MYLK, True),
-    ("nova", "rakenne_service", "service/users/user/{userid}/structure/1", _MYLK, True),
     ("nova", "auth_user", "auth/auth/user", _MYLK, False),
 )
+NOVA_KETJU = (
+    ("nova", "kohde_zones", "realestate/realestates/{kohde}/zones", _MYLK, True),
+    ("novacache", "kohde_title", "structure/realestate/{kohde}/title/false", _MYLK, True),
+    ("novacache", "kohde_measurements", "structure/realestate/{kohde}/measurements/false", _MYLK, True),
+)
+KOHDE_ID_AVAIMET = ("realestateId", "realEstateId", "realestateGuid", "id", "guid")
+_KOHDE_ID = re.compile(r"^[A-Za-z0-9-]{8,64}$")
 
 
-def nova_polku(polku, userid):
-    """{userid} korvataan koodatulla tunnisteella. Ilman tunnistetta rakennekoetta ei tehdä (None)."""
-    if "{userid}" not in polku:
-        return polku
-    if not userid:
+def kohde_id(data):
+    """Kohdelistan (tai olion «realestates»-listan) 1. alkion id, jos se on tunnisteen muotoinen; muuten None.
+    🔴 Arvo on tunniste: vain ketjukokeen polkuun, ei koskaan tulokseen."""
+    if isinstance(data, dict):
+        for k in ("realestates", "realEstates", "items", "data"):
+            if isinstance(data.get(k), list):
+                data = data[k]
+                break
+    if not isinstance(data, list) or not data or not isinstance(data[0], dict):
         return None
-    return polku.replace("{userid}", quote(userid, safe=""))
+    for k in KOHDE_ID_AVAIMET:
+        v = data[0].get(k)
+        if isinstance(v, str) and _KOHDE_ID.match(v):
+            return v
+    return None
+
+
+def nova_polku(polku, userid, kohde=None):
+    """{userid} ja {kohde} korvataan koodatuilla tunnisteilla. Puuttuva tunniste → None (koetta ei tehdä)."""
+    for paikka, arvo in (("{userid}", userid), ("{kohde}", kohde)):
+        if paikka in polku:
+            if not arvo:
+                return None
+            polku = polku.replace(paikka, quote(arvo, safe=""))
+    return polku
 
 
 def rakenne_polku(userid):
