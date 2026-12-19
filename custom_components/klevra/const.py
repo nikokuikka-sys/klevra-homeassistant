@@ -236,8 +236,9 @@ RYHMA_MAX = 10
 #    tilat setup_retry/setup_error/not_loaded) ja iot_class käynnistymättömien entryjen tilaan.
 # ── 1.121.0 (HALLINTA_VERSIO 94, ei uusia toimintoja): lk_diagnoosi vaihe B ──
 #    userid-claimin nimi ja rakennekoe tokenin userid:llä (#193). Ei arvoja tulokseen.
-HALLINTA_VERSIO = 94
-LISAOSA_VERSIO = "1.121.0"
+# ── 1.122.0 / HALLINTA_VERSIO 95: shelly_ble ja bthome_hyvaksy – Shellyn BLU-yhdyskäytävä ja BTHome-laitteiden hyväksyntä (Home 8, #190) ──
+HALLINTA_VERSIO = 95
+LISAOSA_VERSIO = "1.122.0"
 #    HALLINTA 82 (Home 7, Home 1 18.12.2026; versionumero annetaan julkaisussa): lataus_aikataulu – laturin älylataus kotona
 #    (Shelly EVE01 HA:n kautta): virtaraja (number.*, A) ja latauskytkin (switch.*, SAMA laite) jaksoittain, enintään 6 h, palautus ja käsin-ohitus 2 h.
 #    HALLINTA 83 (Home 9, Home 1 18.12.2026; versionumero annetaan julkaisussa): ilmanvaihto_profiili – Valloxin profiili ajastimella (vallox.set_profile).
