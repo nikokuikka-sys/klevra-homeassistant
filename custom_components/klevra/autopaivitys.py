@@ -47,6 +47,10 @@ AIKARAJA_S = 45 * 60
 #: Kun asennus ei enää ole käynnissä eikä versio vaihtunut, odotetaan vielä tämän verran (laite käynnistyy uudelleen).
 PALUU_S = 10 * 60
 LOKI_MAX = 50
+#: HACS-reitin uudelleenkäynnistys: viive asennuksesta, lykkäysväli esteen aikana ja enimmäislykkäys (sen jälkeen ei käynnistetä).
+RESTART_VIIVE_S = 90
+RESTART_LYKKAYS_S = 120
+RESTART_LYKKAYS_MAX_S = 2 * 3600
 _juokseva = itertools.count(1)
 #: Kello (testit korvaavat tämän; ei kosketa globaaliin time-moduuliin).
 _nyt = time.time
@@ -343,8 +347,22 @@ class AutoPaivitys:
             return
         if lk == "klevra":
             # HACS lataa tiedostot; uusi koodi tulee käyttöön vasta uudelleenkäynnistyksessä (ks. hallinta._paivita).
-            self.hass.loop.call_later(90, lambda: self.hass.async_create_task(
-                self.hass.services.async_call("homeassistant", "restart", {}, blocking=False)))
+            self._restart_myohemmin(_nyt())
+
+    def _restart_myohemmin(self, alku: float, viive: float = RESTART_VIIVE_S):
+        self.hass.loop.call_later(viive, lambda: self.hass.async_create_task(self._restart_jos_saa(alku)))
+
+    async def _restart_jos_saa(self, alku: float):
+        """🔴 Esteet tarkistetaan UUDESTAAN juuri ennen HA:n uudelleenkäynnistystä (Home 1 19.12.2026): 90 s asennuksen jälkeen voi olla
+        viritetty hälytin, sauna tai käynnissä oleva hallintatehtävä. Este → yritetään uudelleen LYKKAYS_S välein; max LYKKAYS_MAX_S, sitten
+        ei käynnistetä (uusi koodi tulee käyttöön seuraavassa käynnistyksessä, eikä tämä pakota sitä)."""
+        syyt = esteet(self.hass)
+        if syyt:
+            self.viimeisin_este = syyt
+            if _nyt() - alku < RESTART_LYKKAYS_MAX_S:
+                self._restart_myohemmin(alku, RESTART_LYKKAYS_S)
+            return
+        await self.hass.services.async_call("homeassistant", "restart", {}, blocking=False)
 
     async def _itsepaivita(self, k, tieto, nyt):
         """🌙 Oma itsepäivitys (hallinta._itsepaivita): samat tarkistukset kuin käsin, ja se käynnistää HA:n itse (5 s).

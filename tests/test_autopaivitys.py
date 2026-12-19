@@ -304,3 +304,23 @@ def test_yo_itsepaivitys_noudattaa_kayttajan_asetusta(monkeypatch):
     auto.asetukset = A.asetukset({"ryhmat": {"klevra": True}})
     aja_yo(auto, koti, "03:00", "03:05", paiva=9)
     assert len(kutsut) == 1                                                # sama koti asetus päällä: ajetaan
+
+
+def test_hacs_restart_tarkistaa_esteet_uudelleen(monkeypatch):
+    """🔴 Home 1 19.12.2026: restart 90 s asennuksesta ei saa ajaa esteen (hälytin, sauna…) aikana; este lykkää, ja max 2 h jälkeen ei käynnistetä."""
+    koti = Koti([])
+    auto = _auto(koti)
+    ajat = []
+    auto.hass.loop = types.SimpleNamespace(call_later=lambda t, f: ajat.append(t))
+    auto.hass.async_create_task = lambda c: asyncio.run(c)
+    A._nyt = lambda: 1000.0
+    koti.tilat = [types.SimpleNamespace(entity_id="alarm_control_panel.koti", state="armed_away", attributes={})]
+    asyncio.run(auto._restart_jos_saa(1000.0))
+    assert [c for c in koti.kutsut if c[1] == "restart"] == [] and ajat == [A.RESTART_LYKKAYS_S] and "halytin_viritetty" in auto.viimeisin_este
+    A._nyt = lambda: 1000.0 + A.RESTART_LYKKAYS_MAX_S + 1
+    asyncio.run(auto._restart_jos_saa(1000.0))
+    assert [c for c in koti.kutsut if c[1] == "restart"] == [] and len(ajat) == 1          # liian pitkä lykkäys: ei käynnistetä, ei uutta yritystä
+    A._nyt = lambda: 1000.0
+    koti.tilat = []
+    asyncio.run(auto._restart_jos_saa(1000.0))
+    assert [c for c in koti.kutsut if c[:2] == ("homeassistant", "restart")] and len(ajat) == 1
