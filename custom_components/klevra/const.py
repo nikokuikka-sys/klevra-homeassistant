@@ -219,8 +219,10 @@ RYHMA_MAX = 10
 #    sekä nimellä R7media/klevra-homeassistant että nikokuikka-sys/klevra-homeassistant; itsepäivitys uudesta osoitteesta ensin.
 #    1.113.0 / HALLINTA 87 (Home 4, Home 1 19.12.2026): ei uusia toimintoja; HACS_KATALOGI + R7media/klevra-lksystems
 #    (Klevran LK-haara, domain lksystems). Palvelin tarjoaa haaraa vasta tästä versiosta, vanhemmille angoyd/ha-lksystems.
+#    1.114.0 / HALLINTA 87 (Home 8 #178, Home 1 19.12.2026): ei uusia toimintoja; shelly_tuo tukee HA:n uutta Shelly-lomaketta
+#    (user-valinta → manual → user_manual + host) ja palauttaa jo_loydetty, kun HA:lla on jo löydetty flow samalle laitteelle.
 HALLINTA_VERSIO = 87
-LISAOSA_VERSIO = "1.113.0"
+LISAOSA_VERSIO = "1.114.0"
 #    HALLINTA 82 (Home 7, Home 1 18.12.2026; versionumero annetaan julkaisussa): lataus_aikataulu – laturin älylataus kotona
 #    (Shelly EVE01 HA:n kautta): virtaraja (number.*, A) ja latauskytkin (switch.*, SAMA laite) jaksoittain, enintään 6 h, palautus ja käsin-ohitus 2 h.
 #    HALLINTA 83 (Home 9, Home 1 18.12.2026; versionumero annetaan julkaisussa): ilmanvaihto_profiili – Valloxin profiili ajastimella (vallox.set_profile).
