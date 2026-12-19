@@ -186,8 +186,12 @@ def test_nova_kokeet_ja_polku():
     nimet = [f"{e}_{k}" for e, k, _, _, _ in D.NOVA_KOKEET]
     assert len(nimet) == len(set(nimet)) and all(re.match(r"^\w{1,40}$", n) for n in nimet)
     assert all(e in hostit for e, *_ in D.NOVA_KOKEET) and {e for e, *_ in D.NOVA_KOKEET} == set(hostit)
-    assert ("novacache", "rakenne_false", "users/user/{userid}/structure/false", {}, True) in D.NOVA_KOKEET
-    assert any(m == {"ocp-apim-subscription-key": None} for _, _, _, m, _ in D.NOVA_KOKEET)
+    mylk = {"ocp-apim-subscription-key": None, "Accept": "application/json"}
+    assert ("novacache", "rakenne_false", "users/user/{userid}/structure/false", mylk, True) in D.NOVA_KOKEET
+    assert ("novacache", "rakenne_false_apim", "users/user/{userid}/structure/false", {}, True) in D.NOVA_KOKEET
+    o = D.koe_otsakkeet(D.LK_OTSAKKEET, mylk)
+    assert o["Accept"] == "application/json" and o["api-version"] == "1" and o["User-Agent"] == "MyLk"
+    assert "ocp-apim-subscription-key" not in {k.lower() for k in o}
     assert D.nova_polku("auth/auth/user", None) == "auth/auth/user"
     assert D.nova_polku("service/users/user/{userid}/structure/1", None) is None
     assert D.nova_polku("service/users/user/{userid}/structure/1", "a/b?c") == "service/users/user/a%2Fb%3Fc/structure/1"
@@ -204,3 +208,18 @@ def test_nova_kokeet_kirjaavat_vain_koodit_ja_muodon():
     assert 'osoite, nimi = hostit[etuliite], f"{etuliite}_{koe}"' in lohko and "istunto.get(osoite + p," in lohko
     assert "await r.text()" not in lohko and "await r.read()" not in lohko and "_LOGGER" not in lohko
     assert 'tulos["nova"] = nova or None' in f
+
+
+def _jwt(claimit):
+    import base64 as b
+    osa = lambda d: b.urlsafe_b64encode(json.dumps(d).encode()).decode().rstrip("=")  # noqa: E731
+    return f"{osa({'alg': 'RS256'})}.{osa(claimit)}.allekirjoitus"
+
+
+def test_tfp_ja_oid_vertailu_vain_totuusarvoina():
+    mylk = D.jwt_kuvaus(_jwt({"tfp": "B2C_1_login_myLK_user", "oid": "g-1", "sub": "g-1", "exp": 3600, "iat": 0}))
+    assert mylk["tfp_mylk"] is True and mylk["oid_on_sub"] is True
+    link2 = D.jwt_kuvaus(_jwt({"tfp": "B2C_1_muu", "sub": "g-1", "exp": 3600, "iat": 0}))
+    assert link2["tfp_mylk"] is False and link2["oid_on_sub"] is False
+    assert D.jwt_kuvaus(_jwt({"oid": "a", "sub": "b"}))["oid_on_sub"] is False
+    assert "g-1" not in json.dumps({k: v for k, v in mylk.items() if k in ("tfp_mylk", "oid_on_sub")})
