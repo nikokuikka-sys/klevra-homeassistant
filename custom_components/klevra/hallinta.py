@@ -2160,6 +2160,33 @@ class Hallinta:
     async def _lataus_aikataulu_tila(self, _tiedot):
         return self._lataus_olio().kuvaus()
 
+    # ── ⚡ Paikallinen kuormanhallinta (HALLINTA 86, Niko 19.12.2026, klevra-home kuorma-paikallinen-1219.md) ──
+    #
+    # 🔴 Palvelin lähettää asetukset vain kun Home ohjaa. Lisäosa säätää laturin virtaa mittarin tilatapahtumista (kuormanhallinta.py).
+
+    def _kuorma_olio(self):
+        o = self.hass.data.get("klevra_kuorma")
+        if o is None:
+            raise Hylatty("kuorma_ei_kaytossa")
+        return o
+
+    async def _kuorma_tee(self, teko):
+        from .kuormanhallinta import KuormaVirhe
+
+        try:
+            return await teko(self._kuorma_olio())
+        except KuormaVirhe as e:
+            raise Hylatty(str(e)) from None
+
+    async def _kuorma_hallinta(self, tiedot):
+        return await self._kuorma_tee(lambda o: o.aseta(tiedot))
+
+    async def _kuorma_hallinta_poista(self, tiedot):
+        return await self._kuorma_tee(lambda o: o.poista((tiedot or {}).get("virta_entity")))
+
+    async def _kuorma_hallinta_tila(self, _tiedot):
+        return self._kuorma_olio().kuvaus()
+
     # ── Radiot ja signaali ───────────────────────────────────────────────────
     #
     # 📡 [Niko 19.11.2026 klo 06.06: «Mistä tiedän että tuo radio antenni toimii
