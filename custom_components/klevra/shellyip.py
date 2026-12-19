@@ -1,4 +1,4 @@
-"""📌 Shelly Gen2+ kiinteä IP (HALLINTA 88, Niko 19.12.2026): «Aseta kiinteä IP» ja «Palauta automaattinen osoite».
+"""📌 Shelly Gen2+ kiinteä IP (HALLINTA 90, Niko 19.12.2026): «Aseta kiinteä IP» ja «Palauta automaattinen osoite».
 
 Puhtaat apurit (testattavissa ilman Home Assistantia). Varsinainen ajo on `Hallinta._shelly_kiintea_ip` (hallinta.py).
 Lähde: Shelly Gen2+ API, WiFi-komponentti (shelly-api-docs.shelly.cloud/gen2/ComponentsAndServices/WiFi, luettu 19.12.2026):

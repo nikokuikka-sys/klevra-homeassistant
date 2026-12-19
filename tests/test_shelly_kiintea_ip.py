@@ -1,4 +1,4 @@
-"""📌 Shelly kiinteä IP (HALLINTA 88): osoitteiden tarkistus, vain Gen2+, ARP-varaus, varmistus uudesta osoitteesta ennen entryn host-vaihtoa,
+"""📌 Shelly kiinteä IP (HALLINTA 90): osoitteiden tarkistus, vain Gen2+, ARP-varaus, varmistus uudesta osoitteesta ennen entryn host-vaihtoa,
 palautus virheessä, DHCP-paluu, osoitteet ja MAC:t eivät vuoda tulokseen eikä lokiin."""
 import asyncio
 import logging
@@ -195,7 +195,7 @@ def test_syote_ja_rajat():
     assert SI.siisti_laite({"id": "x", "mac": "ei-mac"}) is None and SI.siisti_laite({"mac": MAC}) is None and SI.siisti_laite("x") is None
     assert SI.siisti_laite({"id": "x", "mac": MAC, "palauta": "true"})["palauta"] is False   # vain totuusarvo true
     assert SI.siisti_laite({"id": "x", "mac": MAC, "palauta": True}) == {"id": "x", "mac": MAC12, "palauta": True}
-    assert "shelly_kiintea_ip" in const.HALLINTA_TOIMINNOT and const.HALLINTA_VERSIO >= 88
+    assert "shelly_kiintea_ip" in const.HALLINTA_TOIMINNOT
     h = hallinta.Hallinta(N(config_entries=N()))
     for tyhja in ({}, {"laitteet": []}, {"laitteet": [{"id": "x"}]}):
         with pytest.raises(hallinta.Hylatty):

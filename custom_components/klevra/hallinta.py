@@ -5041,7 +5041,7 @@ class Hallinta:
             return ""
 
     async def _shelly_kiintea_ip(self, tiedot):
-        """📌 HALLINTA 88 (Shelly-apuri erä 4, Niko 19.12.2026): Gen2+ Shellyn kiinteä IP tai paluu automaattiseen osoitteeseen (shellyip.py).
+        """📌 HALLINTA 90 (Shelly-apuri erä 4, Niko 19.12.2026): Gen2+ Shellyn kiinteä IP tai paluu automaattiseen osoitteeseen (shellyip.py).
 
         {laitteet: [{id, mac, palauta?: true | ip, netmask, gw, nameserver}] (≤ 10)} → {tulokset: [{id, tulos, syy?}]}.
         Laite löytyy HA:n shelly-entrystä MAC:lla (unique_id). Vain Gen2+ (RPC). Osoite tarkistetaan (aliverkko, ARP-varattu), asetus lähetetään,
