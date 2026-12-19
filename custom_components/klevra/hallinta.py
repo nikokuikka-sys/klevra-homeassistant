@@ -4251,6 +4251,120 @@ class Hallinta:
         return {"ladattu": nimi, "domain": HACS_OMA[1] if oma else HACS_KATALOGI[nimi], "vaatii_uudelleenkaynnistyksen": True,
                 "versio": getattr(d, "installed_version", None), "uusin": getattr(d, "last_version", None)}
 
+    # ── 💧 LK-VAIHTO (HALLINTA 91, Home 1 19.12.2026, Nikon pyyntö «poistaisi vanhan ja asentaisi uuden») ────────────────────
+    # Sama domain lksystems kahdesta reposta. HACSin poisto (websocket hacs/repository/remove → repository.uninstall) poistaa vain
+    # custom_components/lksystems-kansion, HACSin oman store-tiedoston ja HACSin OMAN laitteen; integraation config entryä se ei koske
+    # (HACSin lähde: repositories/base.py uninstall, async_remove_entity_device), joten myLK-tunnukset ja entiteetit säilyvät.
+    # Marketplacen poistoa ei ole luettu lähteestä: jos repo-oliolla ei ole `uninstall`ia, hylätään ENNEN kuin mitään muutetaan.
+    LK_VANHA = "angoyd/ha-lksystems"
+    LK_HAARA = "R7media/klevra-lksystems"
+    LK_DOMAIN = "lksystems"
+    LK_VARMISTUKSIA = 3
+
+    @staticmethod
+    def _asennettu(r):
+        return bool(getattr(getattr(r, "data", None), "installed", False))
+
+    @staticmethod
+    def _kopioi_kansio(lahde, kohde):
+        import shutil
+
+        shutil.copytree(lahde, kohde)
+
+    @staticmethod
+    def _palauta_kansio(varmistus, kansio):
+        import shutil
+
+        shutil.rmtree(kansio, ignore_errors=True)
+        shutil.copytree(varmistus, kansio)
+
+    @staticmethod
+    def _siivoa_varmistukset(juuri, pidetaan):
+        import os
+        import shutil
+
+        try:
+            vanhat = sorted(n for n in os.listdir(juuri) if n.startswith("lksystems-"))
+        except OSError:
+            return
+        for n in vanhat[:-pidetaan] if len(vanhat) > pidetaan else []:
+            shutil.rmtree(os.path.join(juuri, n), ignore_errors=True)
+
+    async def _lataa_repo(self, laji, hacs, r):
+        if laji == "marketplace":
+            await self._marketplace_asenna(r)
+            return
+        lataa = getattr(r, "async_download_repository", None) or getattr(r, "async_install", None)
+        if lataa is None:
+            raise Hylatty("hacs_versio_ei_tuettu")
+        await lataa()
+
+    async def _lk_vaihda(self, _tiedot):
+        import os
+
+        laji, hacs = self._hacs_lahde()
+        if hacs is None:
+            raise Hylatty("hacs_puuttuu")
+        if laji == "marketplace":
+            if getattr(getattr(hacs, "system", None), "disabled", False):
+                raise Hylatty("marketplace_pois_kaytosta")
+            if not self._marketplace_hyvaksytty(hacs):
+                raise Hylatty("marketplace_varoitus")
+        vanha = self._hacs_repo(hacs, self.LK_VANHA)
+        if vanha is None or not self._asennettu(vanha):
+            raise Hylatty("lk_vanha_ei_asennettu")
+        haara = self._hacs_repo(hacs, self.LK_HAARA)
+        if haara is not None and self._asennettu(haara):
+            raise Hylatty("lk_haara_jo_asennettu")
+        poista = getattr(vanha, "uninstall", None)
+        if poista is None:
+            raise Hylatty("lk_vaihto_ei_tuettu")
+        kansio = self.hass.config.path("custom_components", self.LK_DOMAIN)
+        if not os.path.isdir(kansio):
+            raise Hylatty("lk_kansio_puuttuu")
+        # 1) Haara tunnetuksi ENNEN poistoa: rekisteröinnin virhe ei jätä kotia ilman LK:ta.
+        if haara is None:
+            await hacs.async_register_repository(repository_full_name=self.LK_HAARA, category="integration")
+            haara = self._hacs_repo(hacs, self.LK_HAARA)
+        if haara is None:
+            raise Hylatty("hacs_ei_loytanyt")
+        paivita = getattr(haara, "update_repository", None)
+        if paivita is not None:
+            try:
+                await paivita(ignore_issues=True, force=True)
+            except Exception:  # noqa: BLE001  lataus yrittää silti
+                pass
+        # 2) Varmuuskopio (vain tiedostot; ei tunnuksia: myLK-tunnukset ovat config entryssä, eivät kansiossa).
+        juuri = self.hass.config.path(".klevra_varmistus")
+        varmistus = os.path.join(juuri, "lksystems-" + time.strftime("%Y%m%d-%H%M%S"))
+        await self.hass.async_add_executor_job(self._kopioi_kansio, kansio, varmistus)
+        # 3) Vanha pois HACSin omalla poistolla, 4) haara tilalle. 5) Mikä tahansa virhe → palautus.
+        try:
+            await poista()
+            await self._lataa_repo(laji, hacs, haara)
+            if not os.path.isfile(os.path.join(kansio, "manifest.json")):
+                raise RuntimeError("haara_ei_levylla")
+        except Exception as e:  # noqa: BLE001  fail-safe: koti ei jää ilman LK:ta
+            _LOGGER.warning("Klevra lk_vaihda: haaran lataus epäonnistui (%s), palautetaan", type(e).__name__)
+            await self.hass.async_add_executor_job(self._palauta_kansio, varmistus, kansio)
+            merkinta = False
+            try:
+                if not self._asennettu(vanha):
+                    await self._lataa_repo(laji, hacs, vanha)
+                merkinta = self._asennettu(vanha)
+            except Exception:  # noqa: BLE001  tiedostot on jo palautettu varmuuskopiosta
+                merkinta = False
+            raise Hylatty("lk_vaihto_palautettu", {"virhe": type(e).__name__, "hacs_merkinta_palautettu": merkinta,
+                                                   "varmistus": os.path.basename(varmistus)}) from e
+        try:
+            await hacs.data.async_write()
+        except Exception:  # noqa: BLE001  HACSin oma tallennus; tiedostot ovat jo levyllä
+            pass
+        await self.hass.async_add_executor_job(self._siivoa_varmistukset, juuri, self.LK_VARMISTUKSIA)
+        d = getattr(haara, "data", None)
+        return {"vaihdettu": True, "domain": self.LK_DOMAIN, "repo": self.LK_HAARA, "vaatii_uudelleenkaynnistyksen": True,
+                "versio": getattr(d, "installed_version", None), "varmistus": os.path.basename(varmistus)}
+
     async def _lk_diagnoosi(self, _tiedot):
         """🩺 LK Systems -kirjautumisen rakenne ilman arvoja (lkdiagnoosi.py). Tunnukset luetaan kodin lksystems-entrystä eivätkä
         lähde kodista; tulos sisältää vain tilakoodit, avainten nimet ja tokenin muodon.

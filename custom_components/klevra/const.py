@@ -226,8 +226,10 @@ RYHMA_MAX = 10
 #    Home 8:n Gen2-kiinteälle IP:lle (ei vielä julkaistu), joten numero hyppää 87 → 89 tarkoituksella.
 #    1.116.0 / HALLINTA 90 (Home 8 #181 + Home 7 #182, Home 1 19.12.2026): shelly_kiintea_ip (Gen2+ kiinteä osoite ja paluu
 #    DHCP:hen, varmistus uudesta osoitteesta); amina_quirk_tila.kaytossa (HA käynnistynyt quirkin asennuksen jälkeen).
-HALLINTA_VERSIO = 90
-LISAOSA_VERSIO = "1.116.0"
+#    1.117.0 / HALLINTA 91 (Home 4, Home 1 19.12.2026): lk_vaihda – vanha LK Systems (angoyd) vaihdetaan Klevran haaraan
+#    (R7media/klevra-lksystems) varmuuskopioineen; virheessä palautus. Niko hyväksyi haaran käyttöönoton 19.12.2026.
+HALLINTA_VERSIO = 91
+LISAOSA_VERSIO = "1.117.0"
 #    HALLINTA 82 (Home 7, Home 1 18.12.2026; versionumero annetaan julkaisussa): lataus_aikataulu – laturin älylataus kotona
 #    (Shelly EVE01 HA:n kautta): virtaraja (number.*, A) ja latauskytkin (switch.*, SAMA laite) jaksoittain, enintään 6 h, palautus ja käsin-ohitus 2 h.
 #    HALLINTA 83 (Home 9, Home 1 18.12.2026; versionumero annetaan julkaisussa): ilmanvaihto_profiili – Valloxin profiili ajastimella (vallox.set_profile).
@@ -411,6 +413,10 @@ HALLINTA_TOIMINNOT = (
     #    Vain omistajan/Hallinnoijan pyynnöstä (palvelin tarkistaa roolin ja kirjaa muutoslokiin); kirjataan HA:n omistajakäyttäjälle.
     "marketplace_hyvaksy",     # {hyvaksyn: true} → Marketplacen varoitus hyväksytty omistajan HA-käyttäjälle
     # ── 🩺 HALLINTA 69: LK Systems -diagnostiikka (Home 1 18.12.2026, Klevran oma LK-integraatio, vaihe 1) ──
+    # ── 💧 HALLINTA 91 (Home 4, Home 1 19.12.2026; versionumero annetaan julkaisussa): LK Systems angoyd → Klevran haara ──
+    #    Vain omistajan painalluksesta vahvistuksen jälkeen. Varmuuskopio, HACSin oma poisto (vain tiedostot, config entry säilyy),
+    #    haaran lataus; epäonnistuessa palautus varmuuskopiosta ja angoydin HACS-merkintä. Uudelleenkäynnistys erikseen.
+    "lk_vaihda",               # → {vaihdettu, vaatii_uudelleenkaynnistyksen, varmistus} | Hylatty(lk_vanha_ei_asennettu, lk_haara_jo_asennettu, lk_vaihto_ei_tuettu, lk_vaihto_palautettu…)
     "lk_diagnoosi",            # → {lk: {login_status, login_avaimet, access_token{tyhja,jwt,pituus}, kayttaja_status, tulkinta…,
     #                              ongelma{title,status,type,detail}, jwt{alg,iss,aud,scp,azp,voimassa_s,claim_avaimet}, kokeet{…: HTTP}}} EI tokenia, EI henkilötietoja
     # ── 👤 Vuokralaite: HA:n käyttäjät ja laitteen kunto (HALLINTA 58; Niko 17.12.2026 ~8.15) ──
