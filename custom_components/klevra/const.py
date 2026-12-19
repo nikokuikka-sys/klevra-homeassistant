@@ -422,6 +422,8 @@ HALLINTA_TOIMINNOT = (
     #    Vain omistajan painalluksesta vahvistuksen jälkeen. Varmuuskopio, HACSin oma poisto (vain tiedostot, config entry säilyy),
     #    haaran lataus; epäonnistuessa palautus varmuuskopiosta ja angoydin HACS-merkintä. Uudelleenkäynnistys erikseen.
     "lk_vaihda",               # → {vaihdettu, vaatii_uudelleenkaynnistyksen, varmistus} | Hylatty(lk_vanha_ei_asennettu, lk_haara_jo_asennettu, lk_vaihto_ei_tuettu, lk_vaihto_palautettu…)
+    # ── 🔁 HALLINTA 94 (Home 4, koti 10 19.12.2026; versionumero annetaan julkaisussa): käynnistymättömän entryn uudelleenlataus ──
+    "integraatio_lataa_uudelleen",  # {entry_id} → {ladattu, tila, syy?, iot_class?} | Hylatty(integraatio_ei_loydy, integraatio_jo_kaynnissa…)
     "lk_diagnoosi",            # → {lk: {login_status, login_avaimet, access_token{tyhja,jwt,pituus}, kayttaja_status, tulkinta…,
     #                              ongelma{title,status,type,detail}, jwt{alg,iss,aud,scp,azp,voimassa_s,claim_avaimet}, kokeet{…: HTTP}}} EI tokenia, EI henkilötietoja
     # ── 👤 Vuokralaite: HA:n käyttäjät ja laitteen kunto (HALLINTA 58; Niko 17.12.2026 ~8.15) ──
