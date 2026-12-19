@@ -411,7 +411,7 @@ HALLINTA_TOIMINNOT = (
     #    Vain omistajan/Hallinnoijan pyynnöstä (palvelin tarkistaa roolin ja kirjaa muutoslokiin); kirjataan HA:n omistajakäyttäjälle.
     "marketplace_hyvaksy",     # {hyvaksyn: true} → Marketplacen varoitus hyväksytty omistajan HA-käyttäjälle
     # ── 🩺 HALLINTA 69: LK Systems -diagnostiikka (Home 1 18.12.2026, Klevran oma LK-integraatio, vaihe 1) ──
-    # ── 💧 HALLINTA 90 (Home 4, Home 1 19.12.2026; versionumero annetaan julkaisussa): LK Systems angoyd → Klevran haara ──
+    # ── 💧 HALLINTA 91 (Home 4, Home 1 19.12.2026; versionumero annetaan julkaisussa): LK Systems angoyd → Klevran haara ──
     #    Vain omistajan painalluksesta vahvistuksen jälkeen. Varmuuskopio, HACSin oma poisto (vain tiedostot, config entry säilyy),
     #    haaran lataus; epäonnistuessa palautus varmuuskopiosta ja angoydin HACS-merkintä. Uudelleenkäynnistys erikseen.
     "lk_vaihda",               # → {vaihdettu, vaatii_uudelleenkaynnistyksen, varmistus} | Hylatty(lk_vanha_ei_asennettu, lk_haara_jo_asennettu, lk_vaihto_ei_tuettu, lk_vaihto_palautettu…)

@@ -1,4 +1,4 @@
-"""💧 lk_vaihda (HALLINTA 90, Home 1 19.12.2026): LK Systems angoyd → Klevran haara yhdellä painalluksella.
+"""💧 lk_vaihda (HALLINTA 91, Home 1 19.12.2026): LK Systems angoyd → Klevran haara yhdellä painalluksella.
 
 HACSin poisto poistaa vain kansion ja HACSin oman merkinnän (config entry säilyy). Epäonnistunut lataus palauttaa varmuuskopion ja
 angoydin HACS-merkinnän: koti ei jää ilman LK:ta."""

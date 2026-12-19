@@ -4251,7 +4251,7 @@ class Hallinta:
         return {"ladattu": nimi, "domain": HACS_OMA[1] if oma else HACS_KATALOGI[nimi], "vaatii_uudelleenkaynnistyksen": True,
                 "versio": getattr(d, "installed_version", None), "uusin": getattr(d, "last_version", None)}
 
-    # ── 💧 LK-VAIHTO (HALLINTA 90, Home 1 19.12.2026, Nikon pyyntö «poistaisi vanhan ja asentaisi uuden») ────────────────────
+    # ── 💧 LK-VAIHTO (HALLINTA 91, Home 1 19.12.2026, Nikon pyyntö «poistaisi vanhan ja asentaisi uuden») ────────────────────
     # Sama domain lksystems kahdesta reposta. HACSin poisto (websocket hacs/repository/remove → repository.uninstall) poistaa vain
     # custom_components/lksystems-kansion, HACSin oman store-tiedoston ja HACSin OMAN laitteen; integraation config entryä se ei koske
     # (HACSin lähde: repositories/base.py uninstall, async_remove_entity_device), joten myLK-tunnukset ja entiteetit säilyvät.
