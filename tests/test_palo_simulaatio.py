@@ -509,6 +509,36 @@ def test_vuoto_sulkee_veden_ja_avaa_vasta_kayttajan_luvalla():
     assert len(kutsut(hass, "valve", "close_valve")) == 2
 
 
+def test_tuntematon_venttiili_ei_nay_auki_eika_kiinni():
+    """🔴 Fail-closed (Home 1 19.12.2026): LK 1.2.1 antaa kuittaamattomalle venttiilille tilan unknown."""
+    hass, pt = koti()
+    for tila in ("unknown", "unavailable", "error"):
+        hass.aseta("valve.vesi_paaventtiili", tila, hass.states.get("valve.vesi_paaventtiili").attributes); aja(hass)
+        assert pt.kuvaus()["venttiili"]["tila"] == "tuntematon"
+    hass, pt = koti(venttiili=False)
+    hass.aseta("switch.vesi_sulkuventtiili", "unavailable", {"friendly_name": "Vesisulku"}); aja(hass)
+    assert pt.kuvaus()["venttiili"]["tila"] == "tuntematon"
+
+
+def test_epaonnistunut_sulku_ei_merkitse_vetta_suljetuksi():
+    """🔴 LK 401 (koti 10, 19.12.2026): sulkukutsu kaatuu → ei «vesi suljettu» -tapahtumaa, vesi ei ole suljettu
+    Klevran tilassa, asukas saa kriittisen ilmoituksen ja seuraava vuoto yrittää sulkua uudelleen."""
+    hass, pt = koti()
+    hass.services.rikki.add(("valve", "close_valve"))
+    hass.aseta("binary_sensor.kph_vuoto", "on"); aja(hass)
+    assert len(kutsut(hass, "valve", "close_valve")) == 1
+    assert not any(t[0] == "klevra_vesi_suljettu" for t in hass.bus.tapahtumat)
+    assert pt.p.vesi == {} and pt.kuvaus()["venttiili"]["tila"] == "auki"
+    assert pt.viimeisin_virhe and pt.viimeisin_virhe["palvelu"] == "valve.close_valve"
+    lahti = hass.data[const.DOMAIN]["entry"].lahetetyt
+    assert any(i["otsikko"] == "🚰 Veden sulku epäonnistui" and i["kriittinen"] for i in lahti)
+    assert any(r.get("teko") == "vesi_sulku_epaonnistui" for r in pt.p.loki)
+    hass.services.rikki.clear()
+    hass.aseta("binary_sensor.keittio_vuoto", "on"); aja(hass)
+    assert len(kutsut(hass, "valve", "close_valve")) == 2 and pt.kuvaus()["venttiili"]["tila"] == "kiinni"
+    assert ("klevra_vesi_suljettu", {"venttiili": "valve.vesi_paaventtiili", "anturi": "binary_sensor.keittio_vuoto"}) in hass.bus.tapahtumat
+
+
 def test_vuotolukko_ohitettu_anturi_ei_esta_ja_palo_ei_esta():
     hass, pt = koti()
     aja(hass, pt.vesi(False))

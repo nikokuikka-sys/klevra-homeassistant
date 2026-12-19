@@ -197,9 +197,11 @@ class PaloturvaHallinta:
         t = self.hass.states.get(eid) if eid else None
         if t is None:
             return None
+        # 🔴 Fail-closed (Home 1 19.12.2026): unknown, unavailable ja muu tunnistamaton tila on «tuntematon», ei auki eikä
+        # kiinni. LK 1.2.1 antaa venttiilille tilan unknown, kun sulkua ei kuitattu.
         if eid.startswith("valve."):
-            return {"open": "auki", "opening": "aukeaa", "closed": "kiinni", "closing": "sulkeutuu"}.get(t.state, t.state)
-        return {"on": "auki", "off": "kiinni"}.get(t.state, t.state)   # kytkin: päällä = vesi virtaa
+            return {"open": "auki", "opening": "aukeaa", "closed": "kiinni", "closing": "sulkeutuu"}.get(t.state, "tuntematon")
+        return {"on": "auki", "off": "kiinni"}.get(t.state, "tuntematon")   # kytkin: päällä = vesi virtaa
 
     def kaiuttimet(self):
         kaikki = [{"entity_id": t.entity_id, "tila": t.state, "nimi": t.attributes.get("friendly_name") or t.entity_id}
@@ -487,11 +489,28 @@ class PaloturvaHallinta:
         if not v:
             return
         if v.startswith("valve."):
-            self._kutsu("valve", "open_valve" if auki else "close_valve", {"entity_id": v})
+            domain, palvelu = "valve", "open_valve" if auki else "close_valve"
         else:
-            self._kutsu("switch", "turn_on" if auki else "turn_off", {"entity_id": v})
-        if not auki:
-            self.hass.bus.async_fire("klevra_vesi_suljettu", {"venttiili": v, "anturi": anturi})
+            domain, palvelu = "switch", "turn_on" if auki else "turn_off"
+
+        async def aja():
+            try:
+                await self.hass.services.async_call(domain, palvelu, {"entity_id": v}, blocking=True)
+            except Exception as e:  # noqa: BLE001 — venttiilin virhe kerrotaan, ei kaada paloturvaa
+                self.viimeisin_virhe = {"aika": int(time.time()), "palvelu": f"{domain}.{palvelu}", "viesti": str(e)[:160]}
+                _LOGGER.warning("Klevra-paloturva: %s.%s epäonnistui: %s", domain, palvelu, e)
+                if not auki:
+                    # 🔴 Sulku ei mennyt perille (esim. LK 401): vettä ei merkitä suljetuksi, ja asukas saa kriittisen ilmoituksen.
+                    self.p.vesi_sulku_epaonnistui(time.time(), v)
+                    self._ilmoita({"aihe": "vuoto", "otsikko": "🚰 Veden sulku epäonnistui",
+                                   "teksti": "Klevra yritti sulkea veden, mutta venttiili ei ottanut komentoa vastaan. Sulje vesi käsin.",
+                                   "aika": int(time.time()), "kriittinen": True, "huoneet": []}, self.p.asetukset)
+                    await self.tallenna()
+                return
+            if not auki:
+                # Vasta kun venttiili otti sulun vastaan (ei enää heti komennon jälkeen).
+                self.hass.bus.async_fire("klevra_vesi_suljettu", {"venttiili": v, "anturi": anturi})
+        self.hass.async_create_task(aja())
 
     def _vuoto_ilmoitus(self, eid):
         """Hälytin (1.56.0) ilmoittaa jo vuodosta, jos anturi on sen vuotoanturi → ei toista ilmoitusta.
