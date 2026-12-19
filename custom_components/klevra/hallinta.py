@@ -4953,6 +4953,107 @@ class Hallinta:
             tulokset.append({"id": l["id"], "tulos": tulos, **({"syy": syy} if syy else {})})
         return {"tulokset": tulokset, "huoneita_luotu": luotu}
 
+    @staticmethod
+    def _arp_teksti():
+        try:
+            with open("/proc/net/arp", encoding="utf-8") as f:
+                return f.read()
+        except OSError:
+            return ""
+
+    async def _shelly_kiintea_ip(self, tiedot):
+        """📌 HALLINTA 88 (Shelly-apuri erä 4, Niko 19.12.2026): Gen2+ Shellyn kiinteä IP tai paluu automaattiseen osoitteeseen (shellyip.py).
+
+        {laitteet: [{id, mac, palauta?: true | ip, netmask, gw, nameserver}] (≤ 10)} → {tulokset: [{id, tulos, syy?}]}.
+        Laite löytyy HA:n shelly-entrystä MAC:lla (unique_id). Vain Gen2+ (RPC). Osoite tarkistetaan (aliverkko, ARP-varattu), asetus lähetetään,
+        uusi osoite varmistetaan `Shelly.GetDeviceInfo`-kutsulla (MAC täsmää) ja vasta sitten entryn `host` vaihdetaan. Jos laite ei vastaa uudessa
+        osoitteessa, yritetään palauttaa DHCP vanhassa osoitteessa. 🔴 Osoitteet ja MAC:t eivät mene lokiin eikä tulokseen.
+        """
+        import asyncio
+
+        from . import ipvahti
+        from . import shellyip as SI
+
+        syote = tiedot.get("laitteet")
+        if not isinstance(syote, list) or not syote:
+            raise Hylatty("laitteet_puuttuvat")
+        laitteet = [l for l in (SI.siisti_laite(x) for x in syote[: SI.MAKS_LAITTEITA]) if l]
+        if not laitteet:
+            raise Hylatty("laitteet_puuttuvat")
+        from homeassistant.helpers.aiohttp_client import async_get_clientsession
+
+        entryt = self.hass.config_entries
+        istunto = async_get_clientsession(self.hass)
+        arp = ipvahti.lue_arp(self._arp_teksti())
+        tulokset = []
+        for l in laitteet:
+            tulos, syy = SI.SYY_EI_SELVINNYT, None
+            try:
+                shellyt = entryt.async_entries("shelly")
+                entry = SI.entry_macilla(shellyt, l["mac"])
+                if not l["palauta"]:
+                    vika = SI.tarkista_osoitteet(l["ip"], l["netmask"], l["gw"], l["nameserver"])
+                else:
+                    vika = None
+                data = getattr(entry, "runtime_data", None)
+                rpc = getattr(getattr(data, "rpc", None), "device", None)
+                if vika:
+                    tulos, syy = SI.OSOITE_EI_KELPAA, vika
+                elif entry is None:
+                    tulos = SI.EI_LOYDY
+                elif rpc is None:
+                    tulos = SI.EI_TUETTU
+                elif not getattr(rpc, "initialized", False):
+                    tulos = SI.EI_VASTAA
+                elif not l["palauta"] and (
+                    any(str((e.data or {}).get("host") or "") == l["ip"] and e is not entry for e in shellyt)
+                    or (arp.get(l["ip"]) not in (None, "-") and arp.get(l["ip"]) != ":".join(l["mac"][i:i + 2] for i in range(0, 12, 2)))
+                ):
+                    tulos = SI.VARATTU
+                else:
+                    vanha = str((entry.data or {}).get("host") or "")
+                    try:
+                        await asyncio.wait_for(rpc.call_rpc("WiFi.SetConfig", SI.sta_asetus(l)), timeout=15)
+                        lahetetty = True
+                    except asyncio.TimeoutError:
+                        lahetetty = True   # laite voi vaihtaa osoitetta ennen vastausta: varmistus ratkaisee
+                    except Exception as virhe:  # noqa: BLE001 — RpcCallError = laite hylkäsi; muu = yhteys katkesi
+                        lahetetty = type(virhe).__name__ not in ("RpcCallError", "InvalidAuthError")
+                        if not lahetetty:
+                            tulos, syy = SI.HYLATTY, type(virhe).__name__
+                    if lahetetty:
+                        if l["palauta"]:
+                            tulos = SI.PALAUTETTU   # uusi osoite on reitittimen antama; ipvahti löytää laitteen MAC:lla, jos osoite vaihtuu
+                        else:
+                            ok = False
+                            for _ in range(14):
+                                await asyncio.sleep(3)
+                                try:
+                                    async with istunto.get(f"http://{l['ip']}/rpc/Shelly.GetDeviceInfo", timeout=4) as r:
+                                        tieto = await r.json(content_type=None)
+                                    if "".join(c for c in str((tieto or {}).get("mac") or "").lower() if c in "0123456789abcdef") == l["mac"]:
+                                        ok = True
+                                        break
+                                except Exception:  # noqa: BLE001 — ei vielä uudessa osoitteessa
+                                    continue
+                            if ok:
+                                entryt.async_update_entry(entry, data={**dict(entry.data), "host": l["ip"]})
+                                self.hass.async_create_task(entryt.async_reload(entry.entry_id))
+                                tulos = SI.ASETETTU
+                            else:
+                                tulos, syy = SI.EI_VARMISTUNUT, "ei_vastaa_uudessa_osoitteessa"
+                                try:   # yritetään palauttaa DHCP vanhasta osoitteesta (jos laite ei ehtinyt siirtyä)
+                                    if vanha:
+                                        async with istunto.post(f"http://{vanha}/rpc/WiFi.SetConfig", json=SI.sta_asetus({"palauta": True}), timeout=6):
+                                            pass
+                                        syy = "palautusta_yritetty"
+                                except Exception:  # noqa: BLE001
+                                    pass
+            except Exception as virhe:  # noqa: BLE001 — yksi laite ei kaada muita; vain tyyppi kerrotaan (ei osoitetta)
+                tulos, syy = SI.SYY_EI_SELVINNYT, type(virhe).__name__
+            tulokset.append({"id": l["id"], "tulos": tulos, **({"syy": syy} if syy else {})})
+        return {"tulokset": tulokset}
+
     async def _shelly_asetukset(self, _tiedot):
         """🔌 HALLINTA 68: Shelly-laitteiden input-tyypit, in_mode ja laitteen omat paikalliset toiminnot (shellyasetukset.py).
         Vain luku. Nukkuvat ja alustamattomat laitteet ohitetaan syyn kanssa; yhden laitteen virhe ei kaada muita."""
