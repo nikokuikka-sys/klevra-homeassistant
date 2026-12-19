@@ -361,6 +361,13 @@ class KuormaHallinta:
         return {"hallinnat": ulos}
 
     def sydan(self, nyt):
-        """Palvelimelle (lisaosa.kuorma): aktiivinen = vähintään yksi laturi, jota ohjataan paikallisesti (ei käsin-tauolla)."""
+        """Palvelimelle (lisaosa.kuorma): `aktiivinen` = vähintään yksi laturi, jota ohjataan paikallisesti (ei käsin-tauolla);
+        `tilat` = laturikohtainen syy ja luvut (rajoituksen syy näkyviin). Ei tunnisteita."""
         akt = [e for e, r in self.a.items() if not (r.get("tauko_asti") and nyt < r["tauko_asti"])]
-        return {"versio": 1, "aktiivinen": bool(akt), "laturit": len(self.a), "aika": nyt}
+        tilat = []
+        for e, r in list(self.a.items())[:4]:
+            v = r.get("viimeisin") or {}
+            tilat.append({"virta_entity": e, "tila": r.get("tila"), "paasulake_a": r["paasulake_a"], "marginaali_a": r["marginaali_a"],
+                          **{k: v.get(k) for k in ("muu_a", "vapaa_a", "tavoite_a", "rajaava_vaihe", "mittari_ika_s")},
+                          **({"tauko_asti": r["tauko_asti"]} if r.get("tauko_asti") and nyt < r["tauko_asti"] else {})})
+        return {"versio": 1, "aktiivinen": bool(akt), "laturit": len(self.a), "aika": nyt, "tilat": tilat}

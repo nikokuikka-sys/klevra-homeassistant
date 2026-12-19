@@ -287,6 +287,7 @@ def test_rajoite_aikataululle_ja_sydan():
     assert k.rajoite(V)["ampeerit"] == 11.0
     s = k.sydan(T)
     assert s["aktiivinen"] and s["laturit"] == 1
+    assert s["tilat"][0]["virta_entity"] == V and s["tilat"][0]["tavoite_a"] == 11 and s["tilat"][0]["paasulake_a"] == 25
     assert K.KuormaHallinta().sydan(T)["aktiivinen"] is False
     kv = k.kuvaus(T)["hallinnat"][0]
     assert kv["rajaava_vaihe"] == 3 and kv["paasulake_a"] == 25 and kv["mittari_ika_s"] is not None
