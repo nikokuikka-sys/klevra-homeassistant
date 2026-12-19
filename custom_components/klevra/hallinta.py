@@ -263,6 +263,25 @@ TEHO_DOMAINIT = ("light", "switch", "fan", "input_boolean", "media_player", "cli
 TEHO_VIIVE_S = 10
 
 
+# 🔁 Uudelleenlataus (HALLINTA 94): sallitut tilat ja enimmäiskesto.
+LATAA_UUDELLEEN_TILAT = frozenset({"setup_retry", "setup_error", "not_loaded"})
+LATAA_UUDELLEEN_AIKARAJA_S = 60
+
+# ⏱ Config flow'n vaiheen (aloitus tai lomakkeen lähetys) enimmäiskesto ennen perumista (HALLINTA 93, koti 10, 19.12.2026).
+FLOW_AIKARAJA_S = 30
+
+
+def _aikaraja_diagnoosi(vaihe, domain, flow):
+    """🩺 Turvallinen diagnoosi aikarajasta: Klevran vaihe, domain ja flow'n vaihe (step_id) ennen kutsua. 🔴 EI syötettä, contextia
+    eikä muuta flow'n dataa: lomakkeessa voi olla tunnukset."""
+    return {
+        "sekuntia": FLOW_AIKARAJA_S,
+        "vaihe": vaihe,
+        "domain": str(domain)[:60] if domain else None,
+        "flow_vaihe": str((flow or {}).get("step_id"))[:60] if (flow or {}).get("step_id") else None,
+    }
+
+
 class Hylatty(Exception):
     """Toiminto hylättiin säännön takia. Viesti on käyttäjälle näytettävä syy. `tiedot` kulkee tulokseen (1.24.0)."""
 
@@ -646,6 +665,47 @@ class Hallinta:
 
     # ── Tila ─────────────────────────────────────────────────────────────────
 
+    def _iot_luokka_tilaan(self, domain):
+        """Integraation iot_class manifestista tai None (ladattu integraatio; ei kaada tilaa)."""
+        try:
+            from homeassistant.loader import async_get_loaded_integration
+
+            from .laitetunnus import iot_luokka
+
+            return iot_luokka(async_get_loaded_integration(self.hass, domain))
+        except Exception:  # noqa: BLE001  tieto, ei edellytys
+            return None
+
+    async def _integraatio_lataa_uudelleen(self, tiedot):
+        """🔁 HALLINTA 94 (koti 10, 19.12.2026): käynnistymätön entry ladataan uudelleen. Aiemmin «Yritä uudelleen» aloitti uuden
+        lisäyksen, ja single_config_entry-integraatio vastasi «oli jo liitetty». Vain Klevran katalogin integraatiot, ei kiellettyjä,
+        ei käytöstä poistettuja eikä jo käynnissä olevia."""
+        import asyncio
+
+        entry_id = str(tiedot.get("entry_id") or "")
+        e = self.hass.config_entries.async_get_entry(entry_id) if entry_id else None
+        if e is None:
+            raise Hylatty("integraatio_ei_loydy")
+        if e.domain in HALLINTA_KIELLETYT or e.domain not in HALLINTA_KATALOGI:
+            raise Hylatty("integraatio_ei_luettelossa")
+        if getattr(e, "disabled_by", None):
+            raise Hylatty("integraatio_pois_kaytosta")
+        tila = str(_arvo(e.state))
+        if tila not in LATAA_UUDELLEEN_TILAT:
+            raise Hylatty("integraatio_jo_kaynnissa" if tila == "loaded" else "integraatio_tila_ei_salli", {"tila": tila})
+        try:
+            ok = await asyncio.wait_for(self.hass.config_entries.async_reload(entry_id), LATAA_UUDELLEEN_AIKARAJA_S)
+        except asyncio.TimeoutError as err:
+            raise Hylatty("integraatio_lataus_aikaraja", {"sekuntia": LATAA_UUDELLEEN_AIKARAJA_S}) from err
+        uusi = str(_arvo(e.state))
+        tulos = {"entry_id": entry_id, "domain": e.domain, "ladattu": bool(ok) and uusi == "loaded", "tila": uusi}
+        syy = getattr(e, "reason", None)
+        if uusi != "loaded" and isinstance(syy, str) and syy.strip():
+            tulos["syy"] = syy.strip()[:200]
+        if uusi != "loaded":
+            tulos["iot_class"] = self._iot_luokka_tilaan(e.domain)
+        return tulos
+
     async def _tila(self, _tiedot):
         try:
             from homeassistant.const import __version__ as ha_versio
@@ -663,6 +723,10 @@ class Hallinta:
                 "tila": tila_e,
                 "poissa_kaytosta": bool(getattr(e, "disabled_by", None)),
             }
+            # ☁️ HALLINTA 94 (koti 10, 19.12.2026): iot_class, koska HA:n reason on tyhjä koordinaattorin ensimmäisen päivityksen
+            # epäonnistuessa (ConfigEntryNotReady() ilman viestiä) — pilvi-integraatiolle ei silloin näytetä laiteohjetta (osoite, verkko).
+            if tila_e != "loaded":
+                rivi["iot_class"] = self._iot_luokka_tilaan(e.domain)
             # 🔌 HALLINTA 67 (Home 1 17.12.2026, Vallox): HA luo entryn ennen latausta, ja `reason` kertoo miksi setup_error / setup_retry.
             # Vain kun entry ei ole käynnissä; teksti katkaistaan eikä sisällä muuta kuin HA:n oman syyn.
             syy = getattr(e, "reason", None)
@@ -778,8 +842,27 @@ class Hallinta:
         domain = str(tiedot.get("domain") or "")
         if domain not in HALLINTA_KATALOGI or domain in HALLINTA_KIELLETYT:
             raise Hylatty("integraatio_ei_luettelossa")
+        import asyncio
+
+        # ⏱ AIKARAJA myös aloitukselle (HALLINTA 93, koti 10, 19.12.2026). flow_id:tä ei aikarajalla vielä tiedetä: perutaan tämän domainin
+        # käyttäjän (source user) flowt, joita ei ollut ennen kutsua — vain se, jonka tämä kutsu aloitti.
+        ennen = {f.get("flow_id") for f in self.hass.config_entries.flow.async_progress()}
         try:
-            tulos = await self.hass.config_entries.flow.async_init(domain, context={"source": "user"})
+            tulos = await asyncio.wait_for(
+                self.hass.config_entries.flow.async_init(domain, context={"source": "user"}), FLOW_AIKARAJA_S
+            )
+        except asyncio.TimeoutError as e:
+            uudet = [
+                f for f in self.hass.config_entries.flow.async_progress()
+                if f.get("handler") == domain and f.get("flow_id") not in ennen
+                and (f.get("context") or {}).get("source") in (None, "user")
+            ]
+            for f in uudet:
+                try:
+                    self.hass.config_entries.flow.async_abort(f.get("flow_id"))
+                except Exception:  # noqa: BLE001  flow on voinut jo päättyä
+                    pass
+            raise Hylatty("flow_aikaraja", _aikaraja_diagnoosi("flow_aloita", domain, uudet[0] if uudet else None)) from e
         except Exception as e:  # noqa: BLE001  vain integraation puuttuminen muutetaan, muu nousee sellaisenaan
             # 🧩 Integraatiota ei ole levyllä (HACS-lataus puuttuu): HA nostaa UnknownHandlerin ilman viestiä, ja yleinen
             # käsittelijä raportoisi sen «virheenä» (koti 10, 19.12.2026: «Palvelimella tapahtui virhe»). Nimellä, jotta
@@ -821,7 +904,7 @@ class Hallinta:
 
     async def _flow_jatka(self, tiedot):
         flow_id = str(tiedot.get("flow_id") or "")
-        self._saako_koskea(flow_id)
+        kesken = self._saako_koskea(flow_id)
         syote = tiedot.get("syote")
         # 🔴 None on HA:ssa «näytä nykyinen vaihe». Löydetty laite avataan
         # näin: ensin None (lomake/vahvistus), sitten käyttäjän syöte.
@@ -829,7 +912,21 @@ class Hallinta:
             raise Hylatty("syote_ei_kelpaa")
         if isinstance(syote, dict):
             syote = {str(k)[:60]: v for k, v in list(syote.items())[:40]}
-        tulos = await self.hass.config_entries.flow.async_configure(flow_id, syote)
+        # ⏱ AIKARAJA (koti 10, 19.12.2026: LK:n myLK-kirjautuminen lomakkeen lähetyksessä roikkui, ja sovellus jäi odottamaan).
+        # Integraation oma verkkokutsu voi jäädä ilman aikarajaa; flow perutaan, ettei se jää auki (single_config_entry estäisi uuden).
+        import asyncio
+
+        try:
+            tulos = await asyncio.wait_for(
+                self.hass.config_entries.flow.async_configure(flow_id, syote), FLOW_AIKARAJA_S
+            )
+        except asyncio.TimeoutError as e:
+            try:
+                self.hass.config_entries.flow.async_abort(flow_id)
+            except Exception:  # noqa: BLE001  flow on voinut jo päättyä
+                pass
+            self.omat_flowt.discard(flow_id)
+            raise Hylatty("flow_aikaraja", _aikaraja_diagnoosi("flow_jatka", (kesken or {}).get("handler"), kesken)) from e
         if _arvo(tulos.get("type")) in ("create_entry", "abort"):
             self.omat_flowt.discard(flow_id)
         return await self._sarjoita(tulos)
@@ -4372,7 +4469,8 @@ class Hallinta:
         vertailukokeet samalla tokenilla (api-version 2, ilman User-Agentia, polku auth/user) → vain HTTP-koodit."""
         from homeassistant.helpers.aiohttp_client import async_get_clientsession
 
-        from .lkdiagnoosi import KOKEET, LK_OTSAKKEET, LK_PERUSOSOITE, koe_otsakkeet, laajenna, tiivista
+        from .lkdiagnoosi import (KOKEET, LK_OTSAKKEET, LK_PERUSOSOITE, RAKENNEKOE, koe_otsakkeet, laajenna, rakenne_polku, tiivista,
+                                  userid_tokenista)
 
         merkinnat = [e for e in self.hass.config_entries.async_entries("lksystems")]
         if not merkinnat:
@@ -4411,6 +4509,16 @@ class Hallinta:
                                 kokeet[nimi] = r.status
                         except Exception:  # noqa: BLE001  yksittäinen koe ei kaada diagnoosia; None = ei vastausta
                             kokeet[nimi] = None
+                # 🔬 Vaihe B (Home 1 19.12.2026): kelpaako token palvelukutsuun tokenin claimin userid:llä (Klevran LK-haaran varapolku).
+                uid = userid_tokenista(token) if k_status != 200 and token else None
+                if uid:
+                    try:
+                        async with istunto.get(LK_PERUSOSOITE + rakenne_polku(uid[1]), headers=otsakkeet, timeout=aika) as r:
+                            kokeet[RAKENNEKOE] = r.status
+                    except Exception:  # noqa: BLE001  None = ei vastausta
+                        kokeet[RAKENNEKOE] = None
+                    finally:
+                        uid = None
         except Exception as e:  # noqa: BLE001  verkkovirhe: vain luokan nimi, ei osoitetta eikä tunnuksia
             return {"lk": {**laajenna(tiivista(login_status, login_data, k_status, k_data), token, k_status, k_data, kokeet),
                            "verkkovirhe": type(e).__name__}}
@@ -5071,6 +5179,7 @@ class Hallinta:
 
         from homeassistant.helpers import area_registry, device_registry
 
+        from . import ipvahti
         from . import shellytuo as ST
 
         syote = tiedot.get("laitteet")
@@ -5084,9 +5193,18 @@ class Hallinta:
         ar, dr = area_registry.async_get(self.hass), device_registry.async_get(self.hass)
         luotu = 0
         tulokset = []
+        arp = None
         for l in laitteet:
             tulos, syy = ST.SYY_EI_SELVINNYT, None
             try:
+                if not l["host"] and l["mac"]:
+                    # 📌 HALLINTA 92: pilvi ei kertonut osoitetta → haetaan MAC:lla kodin ARP-taulusta (vain yksiselitteinen yksityinen osoite)
+                    if arp is None:
+                        arp = ipvahti.lue_arp(self._arp_teksti())
+                    l["host"] = ST.osoite_macille(arp, l["mac"]) or ""
+                    if not l["host"]:
+                        tulokset.append({"id": l["id"], "tulos": ST.EI_OSOITETTA})
+                        continue
                 if not ST.yksityinen_ipv4(l["host"]):
                     tulos = ST.OSOITE_EI_KELPAA
                 elif any(str((e.data or {}).get("host") or "") == l["host"] for e in entryt.async_entries("shelly")):

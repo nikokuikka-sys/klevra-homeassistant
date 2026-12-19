@@ -12,6 +12,7 @@ Puhtaat apufunktiot testataan ilman Home Assistantia (`tests/test_lkdiagnoosi.py
 import base64
 import json
 import re
+from urllib.parse import quote
 
 LK_PERUSOSOITE = "https://link2.lk.nu/"
 # Samat otsakkeet kuin ha-lksystems 1.1.0 (pylksystems `_get_headers`): julkinen sovellusavain, ei käyttäjän tieto.
@@ -131,6 +132,33 @@ def _claim_arvo(v):
     return peita(v, ARVO_KATTO)
 
 
+# ── Vaihe B (Home 1 19.12.2026, koti 10): kirjautuminen 200, auth/auth/user 401 kaikilla kokeilla. Klevran LK-haara lukee silloin
+# userid:n tokenin claimista. Rakennekoe kertoo, kelpaako sama token palvelukutsuun sillä userid:llä (vain HTTP-koodi).
+# Samat claimit samassa järjestyksessä kuin haaran pylksystems.
+USERID_CLAIMIT = ("userId", "userid", "sub", "oid")
+RAKENNEKOE = "rakenne_tokenin_userid"
+
+
+def userid_tokenista(token):
+    """(claimin nimi, arvo) ensimmäisestä USERID_CLAIMIT-claimista, jonka arvo on ei-tyhjä teksti; muuten None.
+    🔴 Arvo on henkilötunniste: sitä käytetään vain rakennekokeen osoitteessa eikä koskaan palauteta tuloksessa."""
+    if not isinstance(token, str) or not _JWT.match(token.strip()):
+        return None
+    c = _b64json(token.strip().split(".")[1])
+    if c is None:
+        return None
+    for nimi in USERID_CLAIMIT:
+        v = c.get(nimi)
+        if isinstance(v, str) and v:
+            return nimi, v
+    return None
+
+
+def rakenne_polku(userid):
+    """Sama palvelukutsu kuin pylksystemsin get_user_structure; tunniste koodataan, jotta se ei muuta polkua."""
+    return f"service/users/user/{quote(userid, safe='')}/structure/1"
+
+
 def jwt_kuvaus(token):
     """JWT:n header ja claimit ILMAN allekirjoitusta ja ilman henkilötietoja. Ei JWT → None.
     🔴 Allekirjoitusosaa ei lueta lainkaan, eikä tokenia tai sen osia palauteta."""
@@ -147,6 +175,8 @@ def jwt_kuvaus(token):
         for k in ARVO_CLAIMIT:
             if k in c:
                 ulos[k] = _claim_arvo(c[k])
+        uid = userid_tokenista(token)
+        ulos["userid_claim"] = uid[0] if uid else None
         exp, iat = c.get("exp"), c.get("iat")
         if isinstance(exp, (int, float)) and isinstance(iat, (int, float)):
             ulos["voimassa_s"] = int(exp - iat)

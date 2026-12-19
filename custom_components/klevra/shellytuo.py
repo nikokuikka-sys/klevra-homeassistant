@@ -5,6 +5,8 @@ Puhtaat apurit (testattavissa ilman Home Assistantia). Varsinainen ajo on `Halli
 """
 from __future__ import annotations
 
+import re
+
 import ipaddress
 
 MAKS_LAITTEITA = 25  # yhdessä kutsussa; palvelin jakaa isommat joukot erille
@@ -18,6 +20,7 @@ LISAA_KASIN = "lisaa_kasin"              # HA:n lomake vaatii jotain, mitä apur
 LOMAKE_EI_TUETTU = "lomake_ei_tuettu"    # shellyn aloituslomake ei ole `user` + `host`
 OSOITE_EI_KELPAA = "osoite_ei_kelpaa"    # ei yksityinen IPv4
 JO_LOYDETTY = "jo_loydetty"              # HA:lla on jo löydetty laite (discovery-flow käynnissä): vahvistetaan HA:n Laitteet-sivulta
+EI_OSOITETTA = "ei_osoitetta"            # pilvi ei kertonut osoitetta eikä MAC:ia löytynyt kodin ARP-taulusta (laite ei ole puhunut kodin verkossa)
 SYY_EI_SELVINNYT = "syy_ei_selvinnyt"
 
 # HA core shelly/config_flow.py (dev, luettu 19.12.2026): `user` näyttää löydettyjen laitteiden valinnan (kenttä `device`, vaihtoehto «manual»),
@@ -109,12 +112,27 @@ def etsi_alue(alueet, nimi):
     return None
 
 
+def siisti_mac(arvo) -> str:
+    """12 heksamerkkiä pienillä kirjaimilla (erottimet pois) tai tyhjä; ei arvausta."""
+    h = re.sub(r"[:\-\s]", "", str(arvo or "")).lower()
+    return h if re.fullmatch(r"[0-9a-f]{12}", h) else ""
+
+
+def osoite_macille(arp, mac) -> str | None:
+    """Osoite MAC:lle ARP-taulusta ({ip: "aa:bb:…"}) tai None. Vain yksiselitteinen ja yksityinen osoite kelpaa (ei arvata)."""
+    h = siisti_mac(mac)
+    if not h or not isinstance(arp, dict):
+        return None
+    osumat = {ip for ip, m in arp.items() if re.sub(r"[^0-9a-f]", "", str(m).lower()) == h and yksityinen_ipv4(ip)}
+    return next(iter(osumat)) if len(osumat) == 1 else None
+
+
 def siisti_laite(x) -> dict | None:
-    """Syötteen laite → {id, host, nimi, huone} tai None, kun id/host puuttuu."""
+    """Syötteen laite → {id, host, mac, nimi, huone} tai None, kun id puuttuu. `mac` vain osoitteen hakuun ARP-taulusta, kun host puuttuu."""
     if not isinstance(x, dict):
         return None
     id_ = str(x.get("id") or "").strip()[:40]
     host = str(x.get("host") or "").strip()
     if not id_:
         return None
-    return {"id": id_, "host": host, "nimi": str(x.get("nimi") or "").strip()[:80], "huone": str(x.get("huone") or "").strip()[:60]}
+    return {"id": id_, "host": host, "mac": siisti_mac(x.get("mac")), "nimi": str(x.get("nimi") or "").strip()[:80], "huone": str(x.get("huone") or "").strip()[:60]}

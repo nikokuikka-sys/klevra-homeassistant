@@ -241,3 +241,74 @@ def test_hallinnan_valintalomake_ilman_host_kenttaa_ei_ole_vanha_host_lomake():
 
 def test_discovery_kaynnissa_kertoo_syyn_eika_arvaa():
     assert ST.luokittele_vastaus({"type": "abort", "reason": "already_in_progress"}) == ("jo_loydetty", "already_in_progress")
+
+
+# ── 📌 HALLINTA 92: osoite ARP-taulusta MAC:lla, kun pilvi ei kertonut osoitetta ──
+ARP_TEKSTI = (
+    "IP address       HW type     Flags       HW address            Mask     Device\n"
+    f"{IP}    0x1         0x2         e4:b3:23:3f:89:60     *        eth0\n"
+    "192.168.7.99     0x1         0x2         aa:aa:aa:aa:aa:aa     *        eth0\n"
+)
+
+
+def _arp(monkeypatch, teksti=ARP_TEKSTI):
+    monkeypatch.setattr(hallinta.Hallinta, "_arp_teksti", staticmethod(lambda: teksti))
+
+
+def _mac_syote(mac="E4B3233F8960", **kw):
+    return {"laitteet": [{"id": "abc", "mac": mac, "nimi": "Kattovalo"}], "nimet": False, "luo_huoneet": False, "sijoita": False, **kw}
+
+
+def test_ilman_osoitetta_haetaan_osoite_arpista_macilla(monkeypatch):
+    _ymparisto(monkeypatch, Alueet(), Laitteet(None), [])
+    _arp(monkeypatch)
+    h, k = _h(_lomake(), {"type": "create_entry", "result": N(entry_id="e1")})
+    r = _aja(h, _mac_syote())
+    assert r["tulokset"] == [{"id": "abc", "tulos": "lisatty"}] and k["conf"] == [("f1", {"host": IP})]
+
+
+def test_mac_ei_loydy_arpista_ei_yriteta_eika_arvata(monkeypatch):
+    _ymparisto(monkeypatch, Alueet(), Laitteet(None), [])
+    _arp(monkeypatch)
+    h, k = _h(_lomake(), None)
+    r = _aja(h, _mac_syote("112233445566"))
+    assert r["tulokset"] == [{"id": "abc", "tulos": "ei_osoitetta"}] and k["init"] == 0
+
+
+def test_kaksi_osoitetta_samalle_macille_ei_kelpaa(monkeypatch):
+    _ymparisto(monkeypatch, Alueet(), Laitteet(None), [])
+    _arp(monkeypatch, ARP_TEKSTI + "192.168.7.50     0x1         0x2         e4:b3:23:3f:89:60     *        eth0\n")
+    h, k = _h(_lomake(), None)
+    assert _aja(h, _mac_syote())["tulokset"][0]["tulos"] == "ei_osoitetta" and k["init"] == 0
+
+
+def test_julkinen_osoite_arpista_ei_kelpaa(monkeypatch):
+    _ymparisto(monkeypatch, Alueet(), Laitteet(None), [])
+    _arp(monkeypatch, "IP address HW type Flags HW address Mask Device\n8.8.8.8 0x1 0x2 e4:b3:23:3f:89:60 * eth0\n")
+    h, k = _h(_lomake(), None)
+    assert _aja(h, _mac_syote())["tulokset"][0]["tulos"] == "ei_osoitetta" and k["init"] == 0
+
+
+def test_annettu_osoite_voittaa_arpin_eika_arpia_lueta(monkeypatch):
+    _ymparisto(monkeypatch, Alueet(), Laitteet(None), [])
+    luettu = []
+    monkeypatch.setattr(hallinta.Hallinta, "_arp_teksti", staticmethod(lambda: luettu.append(1) or ARP_TEKSTI))
+    h, k = _h(_lomake(), {"type": "create_entry", "result": N(entry_id="e1")})
+    _aja(h, {"laitteet": [{"id": "abc", "host": "192.168.7.77", "mac": "E4B3233F8960"}], "nimet": False, "luo_huoneet": False, "sijoita": False})
+    assert k["conf"] == [("f1", {"host": "192.168.7.77"})] and luettu == []
+
+
+def test_huono_mac_ei_kelpaa_ja_osoite_ei_vuoda_tulokseen(monkeypatch):
+    _ymparisto(monkeypatch, Alueet(), Laitteet(None), [])
+    _arp(monkeypatch)
+    h, _k = _h(_lomake(), None)
+    r = _aja(h, _mac_syote("e4b3"))
+    assert r["tulokset"] == [{"id": "abc", "tulos": "osoite_ei_kelpaa"}]   # ei osoitetta eikä kelvollista MAC:ia → kuten ennen
+    r2 = _aja(*_h2(monkeypatch))
+    assert IP not in str(r2) and "e4b3233f8960" not in str(r2).lower()
+
+
+def _h2(monkeypatch):
+    _arp(monkeypatch)
+    h, _k = _h(_lomake(), {"type": "create_entry", "result": N(entry_id="e1")})
+    return h, _mac_syote()

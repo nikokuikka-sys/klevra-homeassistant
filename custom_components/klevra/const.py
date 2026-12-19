@@ -228,8 +228,16 @@ RYHMA_MAX = 10
 #    DHCP:hen, varmistus uudesta osoitteesta); amina_quirk_tila.kaytossa (HA käynnistynyt quirkin asennuksen jälkeen).
 #    1.117.0 / HALLINTA 91 (Home 4, Home 1 19.12.2026): lk_vaihda – vanha LK Systems (angoyd) vaihdetaan Klevran haaraan
 #    (R7media/klevra-lksystems) varmuuskopioineen; virheessä palautus. Niko hyväksyi haaran käyttöönoton 19.12.2026.
-HALLINTA_VERSIO = 91
-LISAOSA_VERSIO = "1.117.0"
+#    1.118.0 / HALLINTA 92 (Home 8 #186, Home 1 19.12.2026): shelly_tuo – osoite kodin ARP-taulusta MAC:lla, kun Shelly Cloud
+#    ei kertonut osoitetta; vain yksiselitteinen yksityinen osoite, muuten ei_osoitetta (ei arvata).
+#    1.119.0 / HALLINTA 93 (Home 4 #188, Home 1 19.12.2026): flow_aloita ja flow_jatka 30 s aikaraja; ylityksessä flow
+#    perutaan ja tulee flow_aikaraja (diagnoosi ilman syötettä). Niko: LK-lisäys jäi «Lähetetään Home Assistantille…».
+#    1.120.0 / HALLINTA 94 (Home 4 #191, Home 1 19.12.2026): integraatio_lataa_uudelleen (vain Klevran luettelon entry,
+#    tilat setup_retry/setup_error/not_loaded) ja iot_class käynnistymättömien entryjen tilaan.
+# ── 1.121.0 (HALLINTA_VERSIO 94, ei uusia toimintoja): lk_diagnoosi vaihe B ──
+#    userid-claimin nimi ja rakennekoe tokenin userid:llä (#193). Ei arvoja tulokseen.
+HALLINTA_VERSIO = 94
+LISAOSA_VERSIO = "1.121.0"
 #    HALLINTA 82 (Home 7, Home 1 18.12.2026; versionumero annetaan julkaisussa): lataus_aikataulu – laturin älylataus kotona
 #    (Shelly EVE01 HA:n kautta): virtaraja (number.*, A) ja latauskytkin (switch.*, SAMA laite) jaksoittain, enintään 6 h, palautus ja käsin-ohitus 2 h.
 #    HALLINTA 83 (Home 9, Home 1 18.12.2026; versionumero annetaan julkaisussa): ilmanvaihto_profiili – Valloxin profiili ajastimella (vallox.set_profile).
@@ -251,6 +259,7 @@ HALLINTA_TOIMINNOT = (
     "kuorma_hallinta_poista",   # {virta_entity?}: kuormanhallinta pois ja laturi takaisin talteen otettuun tilaan
     "kuorma_hallinta_tila",     # {hallinnat: [{virta_entity, kytkin_entity, kh, versio, voimassa_asti, tila, muu_a, vapaa_a, tavoite_a, rajaava_vaihe, mittari_ika_s, paasulake_a, marginaali_a, viimeisin_virhe?, tauko_asti?}]}
     # ── 🏠 HALLINTA 85 (Home 8, Niko 19.12.2026 Shelly Cloud -apuri) ──
+    # 📌 HALLINTA 92 (Home 8, Home 1 19.12.2026; versionumero annetaan julkaisussa): shelly_tuo ottaa laitteelle `mac` ilman `host`-osoitetta ja hakee yksiselitteisen osoitteen kodin ARP-taulusta (muuten tulos ei_osoitetta).
     "shelly_tuo",               # {laitteet[≤25]: {id, host (yksityinen IPv4), nimi?, huone?}, nimet, luo_huoneet, sijoita} → {tulokset: [{id, tulos, syy?}], huoneita_luotu}; HA:n shelly-lomake `user`+`host`
     # ── ♨️ HALLINTA 84 (Home 4, Niko 18.12.2026 lämminvesivaraaja) ──
     "varaajat",                 # [{laite: water_heater.*, nimi, teho_w, h_c, lammittaa, teho_anturi, energia_anturi, lammittaa_anturi, tanaan_kwh}]
@@ -420,8 +429,10 @@ HALLINTA_TOIMINNOT = (
     #    Vain omistajan painalluksesta vahvistuksen jälkeen. Varmuuskopio, HACSin oma poisto (vain tiedostot, config entry säilyy),
     #    haaran lataus; epäonnistuessa palautus varmuuskopiosta ja angoydin HACS-merkintä. Uudelleenkäynnistys erikseen.
     "lk_vaihda",               # → {vaihdettu, vaatii_uudelleenkaynnistyksen, varmistus} | Hylatty(lk_vanha_ei_asennettu, lk_haara_jo_asennettu, lk_vaihto_ei_tuettu, lk_vaihto_palautettu…)
+    # ── 🔁 HALLINTA 94 (Home 4, koti 10 19.12.2026; versionumero annetaan julkaisussa): käynnistymättömän entryn uudelleenlataus ──
+    "integraatio_lataa_uudelleen",  # {entry_id} → {ladattu, tila, syy?, iot_class?} | Hylatty(integraatio_ei_loydy, integraatio_jo_kaynnissa…)
     "lk_diagnoosi",            # → {lk: {login_status, login_avaimet, access_token{tyhja,jwt,pituus}, kayttaja_status, tulkinta…,
-    #                              ongelma{title,status,type,detail}, jwt{alg,iss,aud,scp,azp,voimassa_s,claim_avaimet}, kokeet{…: HTTP}}} EI tokenia, EI henkilötietoja
+    #                              ongelma{title,status,type,detail}, jwt{alg,iss,aud,scp,azp,voimassa_s,claim_avaimet,userid_claim}, kokeet{…, rakenne_tokenin_userid: HTTP}}} EI tokenia, EI henkilötietoja
     # ── 👤 Vuokralaite: HA:n käyttäjät ja laitteen kunto (HALLINTA 58; Niko 17.12.2026 ~8.15) ──
     #    kayttajat.py. Luotava käyttäjä on AINA system-users; vaihto ja esto vain Klevran luomille; ei salasanoja tulokseen.
     "kayttajat",               # HA:n käyttäjät (ei järjestelmäkäyttäjiä), klevra_luoma-merkintä; ei tokeneita
