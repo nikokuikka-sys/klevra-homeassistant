@@ -270,3 +270,70 @@ async def hae_slzb(osoitteet_ja_prefixit, skanneri=None, tunnistaja=None, ohita=
         if t:
             laitteet.append({"host": host, **t})
     return {"laitteet": laitteet, "skannattu": len(osoitteet), "aliverkot": aliverkot}
+
+
+# ── 🔌 Shelly (Shelly Cloud -apuri, erä 3, Niko 19.12.2026 «HA:n laitteen osoite seurataan ja korjataan automaattisesti») ─────────────
+# Laite tunnistetaan HTTP-pyynnöllä `GET http://<ip>/shelly` (portti 80, ei tunnistautumista): Gen1 ja Gen2+ vastaavat JSONilla, jossa on `mac`.
+# Samat rajat kuin yllä: vain kodin oma /24, vain kun vahdin entry on ollut pitkään ei-ladattuna, rajattu rinnakkaisuus. MAC ei lähde kodista.
+SHELLY_TUNNISTUS_AIKARAJA = 3.0
+SHELLY_VASTAUS_MAX = 4096
+
+
+def shelly_mac(runko):
+    """`/shelly`-vastauksen runko → MAC 12 pienellä heksalla tai None, jos vastaus ei ole Shellyn. Puhdas funktio.
+
+    Vaaditaan JSON-olio, jossa `mac` (12 heksaa, kaksoispisteet sallittu) JA vähintään yksi Shellyn kenttä (`gen`, `type`, `model`, `app`, `id`),
+    ettei mikä tahansa laite, joka palauttaa `mac`-kentän, kelpaa."""
+    try:
+        data = json.loads(bytes(runko or b"").decode("utf-8", "replace"))
+    except Exception:  # noqa: BLE001
+        return None
+    if not isinstance(data, dict) or not any(k in data for k in ("gen", "type", "model", "app", "id")):
+        return None
+    mac = "".join(c for c in str(data.get("mac") or "").lower() if c in "0123456789abcdef")
+    return mac if len(mac) == 12 and len(str(data.get("mac") or "").replace(":", "").replace("-", "")) == 12 else None
+
+
+async def shelly_info(host, aikaraja=SHELLY_TUNNISTUS_AIKARAJA, portti=80):
+    """Yksi GET /shelly → MAC (12 pientä heksaa) tai None. Mikä tahansa virhe = ei Shelly."""
+    kirjoittaja = None
+    try:
+        lukija, kirjoittaja = await asyncio.wait_for(asyncio.open_connection(host, portti), aikaraja)
+        kirjoittaja.write(f"GET /shelly HTTP/1.1\r\nHost: {host}\r\nConnection: close\r\n\r\n".encode())
+        await asyncio.wait_for(kirjoittaja.drain(), aikaraja)
+        vastaus = await asyncio.wait_for(lukija.read(SHELLY_VASTAUS_MAX), aikaraja)
+        runko = http_runko(vastaus)
+        return shelly_mac(runko) if runko is not None else None
+    except Exception:  # noqa: BLE001
+        return None
+    finally:
+        if kirjoittaja is not None:
+            try:
+                kirjoittaja.close()
+            except Exception:  # noqa: BLE001
+                pass
+
+
+async def hae_shelly_macit(osoitteet_ja_prefixit, skanneri=None, tunnistaja=None):
+    """Shelly-haku kodin /24-aliverkosta: portti 80 auki → /shelly kertoo MAC:n. Palauttaa {osoite: mac} (vain sisäiseen vertailuun,
+    ei sillan vastaukseen eikä lokiin)."""
+    skanneri = skanneri or skannaa
+    tunnistaja = tunnistaja or shelly_info
+    osoitteet, aliverkot, omat = [], [], set()
+    for ip, prefix in osoitteet_ja_prefixit:
+        os_ = aliverkon_osoitteet(ip, prefix)
+        if not os_:
+            continue
+        omat.add(str(ip))
+        verkko = str(ipaddress.ip_network(f"{ip}/{max(24, min(int(prefix or 24), 30))}", strict=False))
+        if verkko not in aliverkot:
+            aliverkot.append(verkko)
+            osoitteet.extend(h for h in os_ if h not in omat and h not in osoitteet)
+    osoitteet = osoitteet[:ALIVERKKO_MAX * 2]
+    auki = await skanneri(osoitteet, 80, None, kokeile=_portti_auki) if osoitteet else []
+    ulos = {}
+    for host in auki:
+        mac = await tunnistaja(host)
+        if mac:
+            ulos[host] = mac
+    return ulos

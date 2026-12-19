@@ -1,6 +1,6 @@
 """🔁 IP-OSOITTEEN VAIHTUMISEN SEURANTA [Niko 18.12.2026 «Laitteen, jonka IP vaihtuu, pitää löytyä uudelleen itsestään (Vallox)»; HALLINTA 73].
 
-Kun laite (nyt vain `laitehaku.KOHTEET`: Vallox) saa reitittimeltä uuden IP-osoitteen, integraation entry jää tilaan setup_retry tai
+Kun laite (`SEURATTAVAT`: Vallox ja Shelly) saa reitittimeltä uuden IP-osoitteen, integraation entry jää tilaan setup_retry tai
 cannot_connect. Vahti toimii näin:
   1. Kun entry on ladattuna ja laite vastaa, vahti kirjaa laitteen tunnisteen (MAC /proc/net/arp:sta) ja osoitteen muistiin.
   2. Jos entry on ollut kauemmin kuin `EI_KAYNNISSA_MIN` minuuttia ei-ladattuna, tehdään YKSI haku kodin /24-aliverkkoon (laitehaku.hae).
@@ -14,6 +14,8 @@ from __future__ import annotations
 import re
 import time
 
+# Seurattavat integraatiot: Vallox (WebSocket-kättely + ARP-MAC) ja Shelly (`GET /shelly` kertoo MAC:n; entryn unique_id on sama MAC).
+SEURATTAVAT = ("vallox", "shelly")
 EI_KAYNNISSA_MIN = 10
 HAUN_VALI_MIN = 30
 LOKI_MAX = 20
@@ -54,6 +56,21 @@ def valitse_uusi_osoite(kirjaus, loydetyt, arp):
     if not mac:
         return None
     osumat = [h for h in loydetyt if (arp or {}).get(h) == mac and h != kirjaus.get("host")]
+    return osumat[0] if len(osumat) == 1 else None
+
+
+def shelly_mac_entrysta(unique_id):
+    """Shelly-entryn unique_id (MAC, esim. «E4B3233F8960») → 12 pientä heksaa tai None."""
+    h = "".join(c for c in str(unique_id or "").lower() if c in "0123456789abcdef")
+    return h if len(h) == 12 and len(str(unique_id)) in (12, 17) else None
+
+
+def valitse_shelly_osoite(kirjaus, loydetyt):
+    """`loydetyt` = {osoite: mac}. Se osoite, jonka MAC on kirjattu ja joka eroaa vanhasta; täsmälleen yksi, muuten None (ei arvata)."""
+    mac = (kirjaus or {}).get("mac")
+    if not mac:
+        return None
+    osumat = [h for h, m in (loydetyt or {}).items() if m == mac and h != (kirjaus or {}).get("host")]
     return osumat[0] if len(osumat) == 1 else None
 
 
@@ -106,13 +123,13 @@ class IpVahti:
         nyt = time.time()
         muuttui = False
         for e in list(self.hass.config_entries.async_entries()):
-            if e.domain not in laitehaku.KOHTEET:
+            if e.domain not in SEURATTAVAT:
                 continue
             tila = str(getattr(e.state, "value", e.state))
             host = (e.data or {}).get("host")
             if tila == "loaded":
                 self._ei_kaynnissa.pop(e.entry_id, None)
-                mac = tunniste_osoitteesta(arp, host)
+                mac = shelly_mac_entrysta(e.unique_id) if e.domain == "shelly" else tunniste_osoitteesta(arp, host)
                 vanha = self.kirjaukset.get(e.entry_id) or {}
                 if mac and (vanha.get("mac") != mac or vanha.get("host") != host):
                     self.kirjaukset[e.entry_id] = {"host": host, "mac": mac}
@@ -143,9 +160,12 @@ class IpVahti:
             return False
         if not osoitteet:
             return False
-        tulos = await laitehaku.hae(entry.domain, osoitteet)
-        arp = await self.hass.async_add_executor_job(_arp_nyt)
-        uusi = valitse_uusi_osoite(kirjaus, [o["host"] for o in tulos["osoitteet"]], arp)
+        if entry.domain == "shelly":
+            uusi = valitse_shelly_osoite(kirjaus, await laitehaku.hae_shelly_macit(osoitteet))
+        else:
+            tulos = await laitehaku.hae(entry.domain, osoitteet)
+            arp = await self.hass.async_add_executor_job(_arp_nyt)
+            uusi = valitse_uusi_osoite(kirjaus, [o["host"] for o in tulos["osoitteet"]], arp)
         if not uusi:
             return False
         vanha_host = (entry.data or {}).get("host")
