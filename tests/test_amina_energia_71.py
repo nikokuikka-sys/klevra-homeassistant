@@ -33,6 +33,18 @@ def test_tunnistus_ja_versio():
     assert not A.versio_riittaa("2.4.0") and not A.versio_riittaa(None) and not A.versio_riittaa("x")
 
 
+def test_kaytossa_vertaa_asennusta_ja_kaynnistysta():
+    assert A.kaytossa(100.0, 200.0) is True       # asennettu ennen käynnistystä → HA latasi sen
+    assert A.kaytossa(300.0, 200.0) is False      # asennettu käynnistyksen jälkeen → vaatii uudelleenkäynnistyksen
+    assert A.kaytossa(None, 200.0) is None and A.kaytossa(100.0, None) is None   # ei arvata
+
+
+def test_kaynnistysaika_on_menneisyydessa_tai_none():
+    import time
+    a = A.kaynnistysaika()
+    assert a is None or 0 < a <= time.time()
+
+
 def test_yaml_ilman_zha_lohkoa_lisataan_merkinnalla():
     uusi, h = A.suunnittele_yaml("default_config:\n\nhttp:\n  use_x_forwarded_for: true\n")
     assert h == "custom_zha_quirks" and uusi.endswith("zha:\n  custom_quirks_path: /config/custom_zha_quirks/\n")
