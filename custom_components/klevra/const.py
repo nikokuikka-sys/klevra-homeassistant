@@ -238,8 +238,9 @@ RYHMA_MAX = 10
 #    userid-claimin nimi ja rakennekoe tokenin userid:llä (#193). Ei arvoja tulokseen.
 # ── 1.122.0 / HALLINTA_VERSIO 95: shelly_ble ja bthome_hyvaksy – Shellyn BLU-yhdyskäytävä ja BTHome-laitteiden hyväksyntä (Home 8, #190) ──
 # ── 1.123.0 (HALLINTA_VERSIO 95, ei uusia toimintoja): heartbeat ei_kaynnissa – käynnistymättömät integraatiot automaattista diagnoosia varten (Home 4, #195) ──
+# ── 1.124.0 (HALLINTA_VERSIO 95, ei uusia toimintoja): välitön autopäivitys (itsepaivitys.heti) ja yöpäivityksen HACS-restartin esteiden uusintatarkistus (Home 9, #197) ──
 HALLINTA_VERSIO = 95
-LISAOSA_VERSIO = "1.123.0"
+LISAOSA_VERSIO = "1.124.0"
 #    HALLINTA 82 (Home 7, Home 1 18.12.2026; versionumero annetaan julkaisussa): lataus_aikataulu – laturin älylataus kotona
 #    (Shelly EVE01 HA:n kautta): virtaraja (number.*, A) ja latauskytkin (switch.*, SAMA laite) jaksoittain, enintään 6 h, palautus ja käsin-ohitus 2 h.
 #    HALLINTA 83 (Home 9, Home 1 18.12.2026; versionumero annetaan julkaisussa): ilmanvaihto_profiili – Valloxin profiili ajastimella (vallox.set_profile).
