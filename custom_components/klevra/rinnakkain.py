@@ -30,6 +30,9 @@ from collections import deque
 LUKUTOIMINNOT = frozenset({
     "puhallin_historia", "laite_historia", "anturi_historia", "energia_tunnit", "energia_jakso",
     "musiikki_soittolistat", "musiikki_tila", "kauppa", "sovellus_tiedot", "sovellus_kuvake",
+    # 🧯 Home 4 19.12.2026 (Niko 11.35 «Laitteita ei saatu luettua»): pelkkiä rekisteriluvuja ilman awaitia ja ilman muutoksia
+    # (hallinta._laitteet, hallinta._tila). Yleisellä kaistalla ne jonottivat hitaan muuttavan tehtävän takana yli sovelluksen 20 s.
+    "laitteet", "tila",
 })
 #: Montako lukua yhtä aikaa (HA:n executor-säikeet ja recorder-tietokanta).
 LUKU_RINNAKKAIN = 3

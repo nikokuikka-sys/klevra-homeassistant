@@ -151,3 +151,25 @@ def test_silta_kayttaa_jakoa_ja_poistaa_tunnisteella():
     assert "await self._aja_hallinta(tehtava)" not in koodi
     assert "del self._tulokset[: len(lahtevat)]" not in koodi and koodi.count("self._poista_lahteneet(lahtevat)") == 2
     assert "\"hallinta_tulokset\": lahtevat" in koodi.split("async def laheta_tulokset_heti")[1].split("async def ")[0]
+
+
+def test_laitteet_ja_tila_lukukaistalla_eivatka_jonota_muuttavan_takana():
+    """🧯 Home 4 19.12.2026: «laitteet» ja «tila» ovat pelkkiä lukuja; hidas muuttava ei saa pitää niitä."""
+    K = R.Tehtavajako.kaista
+    assert K({"toiminto": "laitteet"}) == "luku" and K({"toiminto": "tila"}) == "luku"
+    t = [{"id": "hidas", "toiminto": "paivita"}, {"id": "l", "toiminto": "laitteet"}, {"id": "t", "toiminto": "tila"}]
+    valmis, _l, _m = _aja({"hidas": 0.1}, t)
+    assert valmis[:2] == ["l", "t"] or set(valmis[:2]) == {"l", "t"}
+    assert valmis[-1] == "hidas"
+
+
+def test_laitteet_ja_tila_eivat_muuta_mitaan():
+    """Lukukaistalle vain lukuja: käsittelijöissä ei awaitia eikä rekisterin/tilan muutoksia."""
+    import pathlib as _p
+    H = (_p.Path(__file__).resolve().parents[1] / "custom_components" / "klevra" / "hallinta.py").read_text()
+    for nimi in ("_laitteet", "_tila"):
+        i = H.index(f"    async def {nimi}(self")
+        runko = H[i:H.index("\n    async def ", i + 10)]
+        assert "await " not in runko, nimi
+        for kielletty in ("async_update", "async_remove", "async_set", "async_create", "async_call(", "async_save"):
+            assert kielletty not in runko, (nimi, kielletty)
