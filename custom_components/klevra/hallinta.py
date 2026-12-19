@@ -1406,6 +1406,68 @@ class Hallinta:
         ar.async_delete(aid)
         return {"poistettu": aid}
 
+    # ── 🏠 Kerrokset (HALLINTA 89, Home 5): HA:n floor-rekisteri ─────────────────────────────────────────
+    async def _kerros_tallenna(self, tiedot):
+        """Uusi kerros (ei `id`) tai olemassa olevan nimen ja tason (`taso`, järjestys) muutos."""
+        from homeassistant.helpers import floor_registry
+
+        fr = floor_registry.async_get(self.hass)
+        nimi = str(tiedot.get("nimi") or "").strip()[:60]
+        if not nimi:
+            raise Hylatty("kerroksen_nimi_puuttuu")
+        muutos = {}
+        if "taso" in tiedot:
+            t = tiedot.get("taso")
+            if t is not None and (isinstance(t, bool) or not isinstance(t, int)):
+                raise Hylatty("taso_virheellinen")
+            muutos["level"] = t
+        kid = str(tiedot.get("id") or "")
+        muu = fr.async_get_floor_by_name(nimi)
+        if kid:
+            if fr.async_get_floor(kid) is None:
+                raise Hylatty("kerrosta_ei_loydy")
+            if muu is not None and muu.floor_id != kid:
+                raise Hylatty("kerros_on_jo")
+            kerros = fr.async_update(kid, name=nimi, **muutos)
+        else:
+            if muu is not None:
+                raise Hylatty("kerros_on_jo")
+            kerros = fr.async_create(nimi, **muutos)
+        return {"kerros": {"id": kerros.floor_id, "nimi": kerros.name, "taso": kerros.level}}
+
+    async def _kerros_poista(self, tiedot):
+        """Kerros pois: alueet vapautetaan kerroksesta (floor_id=None), alueita ja laitteita ei poisteta."""
+        from homeassistant.helpers import area_registry, floor_registry
+
+        fr = floor_registry.async_get(self.hass)
+        ar = area_registry.async_get(self.hass)
+        kid = str(tiedot.get("id") or "")
+        if not kid or fr.async_get_floor(kid) is None:
+            raise Hylatty("kerrosta_ei_loydy")
+        vapautettu = 0
+        for a in list(ar.async_list_areas()):
+            if a.floor_id == kid:
+                ar.async_update(a.id, floor_id=None)
+                vapautettu += 1
+        fr.async_delete(kid)
+        return {"poistettu": kid, "vapautettu_alueita": vapautettu}
+
+    async def _kerros_jarjesta(self, tiedot):
+        """`idt`: kerrokset järjestyksessä ylhäältä alas; taso = 0, 1, 2 … listan mukaan. Listalta puuttuva kerros hylätään."""
+        from homeassistant.helpers import floor_registry
+
+        fr = floor_registry.async_get(self.hass)
+        idt = tiedot.get("idt")
+        if not isinstance(idt, list) or not idt or any(not isinstance(i, str) for i in idt) or len(set(idt)) != len(idt):
+            raise Hylatty("jarjestys_virheellinen")
+        if any(fr.async_get_floor(i) is None for i in idt):
+            raise Hylatty("kerrosta_ei_loydy")
+        if {f.floor_id for f in fr.async_list_floors()} != set(idt):
+            raise Hylatty("jarjestys_vaillinainen")
+        for n, i in enumerate(idt):
+            fr.async_update(i, level=n)
+        return {"jarjestys": list(idt)}
+
     # ── ⚡ Laitteen arvioitu teho (1.22.0, Niko 14.12.2026) ─────────────────────
     #
     # «jos ei ole energian mittausta se laskisi lampun tehosta energiankulutuksen». Laskenta on ollut sillassa
