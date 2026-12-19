@@ -172,4 +172,26 @@ def test_rakennekoe_kirjaa_muodon_ja_hylkaa_rungon():
     f = (pathlib.Path(__file__).resolve().parents[1] / "custom_components" / "klevra" / "hallinta.py").read_text(encoding="utf-8")
     assert "rd, ok = await r.json(content_type=None), True" in f
     assert "rakenne = rakenne_muoto(r.content_type, rd, ok)" in f and "rd = None" in f
-    assert 'tulos["rakenne"] = rakenne' in f and '"rakenne": rakenne, "verkkovirhe"' in f
+    assert 'tulos["rakenne"] = rakenne' in f and '"rakenne": rakenne, "nova": nova or None, "verkkovirhe"' in f
+
+
+# ── Vaihe D (koti 10, 19.12.2026): uuden alustan (nova) kokeet ─────────────────────────────────────────────────────────────
+def test_nova_kokeet_ja_polku():
+    assert D.NOVA_PERUSOSOITE.startswith("https://lk-cache-service-nova-production-") and D.NOVA_PERUSOSOITE.endswith(".azurewebsites.net/")
+    nimet = [k[0] for k in D.NOVA_KOKEET]
+    assert len(nimet) == len(set(nimet)) and all(n.startswith("nova_") for n in nimet)
+    assert any(m == {"ocp-apim-subscription-key": None} for _, _, m, _ in D.NOVA_KOKEET)
+    assert D.nova_polku("auth/auth/user", None) == "auth/auth/user"
+    assert D.nova_polku("service/users/user/{userid}/structure/1", None) is None
+    assert D.nova_polku("service/users/user/{userid}/structure/1", "a/b?c") == "service/users/user/a%2Fb%3Fc/structure/1"
+    o = D.koe_otsakkeet(D.LK_OTSAKKEET, {"ocp-apim-subscription-key": None})
+    assert "ocp-apim-subscription-key" not in {k.lower() for k in o}
+
+
+def test_nova_kokeet_kirjaavat_vain_koodit_ja_muodon():
+    f = (pathlib.Path(__file__).resolve().parents[1] / "custom_components" / "klevra" / "hallinta.py").read_text(encoding="utf-8")
+    i = f.index("# 🔬 Vaihe D: uuden alustan (nova) kokeet")
+    lohko = f[i:f.index("nuid = p = None", i)]
+    assert "kokeet[nimi] = r.status" in lohko and "nova[nimi] = rakenne_muoto(r.content_type, rd, ok)" in lohko and "rd = None" in lohko
+    assert "await r.text()" not in lohko and "await r.read()" not in lohko and "_LOGGER" not in lohko
+    assert 'tulos["nova"] = nova or None' in f

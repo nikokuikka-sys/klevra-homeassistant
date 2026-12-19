@@ -196,6 +196,29 @@ def rakenne_muoto(content_type, data, jasennetty):
     return ulos
 
 
+# 🔬 Vaihe D (Home 1 19.12.2026, koti 10): MyLK 92.7 kutsuu Nikon kaappauksen mukaan (vain CONNECT-hostit, ei sisältöä) uutta
+# «nova»-hostia, ei link2.lk.nu:ta. Polkuja ei vielä tiedetä, joten kokeillaan vanhan API:n polkuja samalla B2C-tokenilla,
+# pylksystemsin otsakkeilla sekä ilman APIM-avainta. 🔴 Vain HTTP-koodit ja rakenteen muoto (rakenne_muoto), ei arvoja.
+# Polkulista täydennetään, kun Nikon toinen kaappaus näyttää oikeat polut. {userid} = tokenin claimin userid (koodattuna).
+NOVA_PERUSOSOITE = "https://lk-cache-service-nova-production-fqa8abb6hmfbbtew.swedencentral-01.azurewebsites.net/"
+NOVA_KOKEET = (
+    # (nimi, polku, otsakemuutos, onko rakennekutsu)
+    ("nova_auth_user", "auth/auth/user", {}, False),
+    ("nova_auth_user_ilman_apim", "auth/auth/user", {"ocp-apim-subscription-key": None}, False),
+    ("nova_rakenne", "service/users/user/{userid}/structure/1", {}, True),
+    ("nova_rakenne_ilman_apim", "service/users/user/{userid}/structure/1", {"ocp-apim-subscription-key": None}, True),
+)
+
+
+def nova_polku(polku, userid):
+    """{userid} korvataan koodatulla tunnisteella. Ilman tunnistetta rakennekoetta ei tehdä (None)."""
+    if "{userid}" not in polku:
+        return polku
+    if not userid:
+        return None
+    return polku.replace("{userid}", quote(userid, safe=""))
+
+
 def rakenne_polku(userid):
     """Sama palvelukutsu kuin pylksystemsin get_user_structure; tunniste koodataan, jotta se ei muuta polkua."""
     return f"service/users/user/{quote(userid, safe='')}/structure/1"

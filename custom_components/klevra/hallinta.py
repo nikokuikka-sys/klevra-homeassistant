@@ -4511,8 +4511,8 @@ class Hallinta:
         vertailukokeet samalla tokenilla (api-version 2, ilman User-Agentia, polku auth/user) → vain HTTP-koodit."""
         from homeassistant.helpers.aiohttp_client import async_get_clientsession
 
-        from .lkdiagnoosi import (KOKEET, LK_OTSAKKEET, LK_PERUSOSOITE, RAKENNEKOE, koe_otsakkeet, laajenna, rakenne_muoto, rakenne_polku,
-                                  tiivista, userid_tokenista)
+        from .lkdiagnoosi import (KOKEET, LK_OTSAKKEET, LK_PERUSOSOITE, NOVA_KOKEET, NOVA_PERUSOSOITE, RAKENNEKOE, koe_otsakkeet, laajenna,
+                                  nova_polku, rakenne_muoto, rakenne_polku, tiivista, userid_tokenista)
 
         merkinnat = [e for e in self.hass.config_entries.async_entries("lksystems")]
         if not merkinnat:
@@ -4527,6 +4527,7 @@ class Hallinta:
         aika = aiohttp.ClientTimeout(total=20)
         login_status, login_data, k_status, k_data, token, kokeet = None, None, None, None, None, {}
         rakenne = None
+        nova = {}
         try:
             async with istunto.post(LK_PERUSOSOITE + "auth/auth/login", json={"email": tunnus, "password": salasana},
                                     headers=LK_OTSAKKEET, timeout=aika) as r:
@@ -4569,13 +4570,34 @@ class Hallinta:
                         kokeet[RAKENNEKOE] = None
                     finally:
                         uid = None
+                # 🔬 Vaihe D: uuden alustan (nova) kokeet samalla tokenilla. Vain HTTP-koodit ja rakenteen muoto.
+                if token:
+                    nuid = userid_tokenista(token)
+                    for nimi, polku, muutos, on_rakenne in NOVA_KOKEET:
+                        p = nova_polku(polku, nuid[1] if nuid else None)
+                        if p is None:
+                            continue
+                        try:
+                            async with istunto.get(NOVA_PERUSOSOITE + p, headers=koe_otsakkeet(otsakkeet, muutos), timeout=aika) as r:
+                                kokeet[nimi] = r.status
+                                if on_rakenne:
+                                    try:
+                                        rd, ok = await r.json(content_type=None), True
+                                    except Exception:  # noqa: BLE001  ei JSONia
+                                        rd, ok = None, False
+                                    nova[nimi] = rakenne_muoto(r.content_type, rd, ok)
+                                    rd = None
+                        except Exception:  # noqa: BLE001  yksittäinen koe ei kaada diagnoosia; None = ei vastausta
+                            kokeet[nimi] = None
+                    nuid = p = None
         except Exception as e:  # noqa: BLE001  verkkovirhe: vain luokan nimi, ei osoitetta eikä tunnuksia
             return {"lk": {**laajenna(tiivista(login_status, login_data, k_status, k_data), token, k_status, k_data, kokeet),
-                           "rakenne": rakenne, "verkkovirhe": type(e).__name__}}
+                           "rakenne": rakenne, "nova": nova or None, "verkkovirhe": type(e).__name__}}
         finally:
             tunnus = salasana = None
         tulos = laajenna(tiivista(login_status, login_data, k_status, k_data), token, k_status, k_data, kokeet)
         tulos["rakenne"] = rakenne
+        tulos["nova"] = nova or None
         token = login_data = None
         return {"lk": tulos}
 
