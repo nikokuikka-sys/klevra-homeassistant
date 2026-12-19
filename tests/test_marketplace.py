@@ -145,3 +145,39 @@ def test_hyvaksynta_vaatii_napin_ja_marketplacen_ja_omistajan():
     ok, t = asyncio.run(_hyv_hallinta(mp, omistaja=False).suorita("marketplace_hyvaksy", {"hyvaksyn": True}))
     assert not ok and t["syy"] == "omistaja_puuttuu"
     assert '"marketplace_hyvaksy",' in (POLKU / "const.py").read_text()
+
+
+# 💧 HALLINTA 88: Klevran LK-haara hyväksytään, tuntematon repo ei.
+HAARA = "R7media/klevra-lksystems"
+
+
+def _mp_nimella(nimi, repo):
+    tila = {"repo": None}
+
+    async def rekisteroi(repository_full_name, category, **_):
+        tila["rek"] = (repository_full_name, category); tila["repo"] = repo
+
+    return types.SimpleNamespace(
+        repositories=types.SimpleNamespace(get_by_full_name=lambda n: tila["repo"] if n == nimi else None),
+        async_register_repository=rekisteroi, warning_acceptances={"admin": "2026-12-19"},
+        system=types.SimpleNamespace(disabled=False), tila=tila)
+
+
+def test_lk_haara_ladataan():
+    r = MpRepo(); mp = _mp_nimella(HAARA, r)
+    ok, tulos = asyncio.run(hallinta(mp).suorita("hacs_lataa", {"repo": HAARA}))
+    assert ok, tulos
+    assert mp.tila["rek"] == (HAARA, "integration") and tulos["domain"] == "lksystems" and tulos["ladattu"] == HAARA
+
+
+def test_tuntematon_repo_hylataan_yha():
+    for nimi in ("R7media/joku-muu", "evil/klevra-lksystems", "r7media/klevra-lksystems-x"):
+        r = MpRepo(); mp = _mp_nimella(nimi, r)
+        ok, tulos = asyncio.run(hallinta(mp).suorita("hacs_lataa", {"repo": nimi}))
+        assert not ok and tulos["syy"] == "repo_ei_luettelossa" and r.loki == [], nimi
+
+
+def test_tila_listaa_molemmat_lk_repot():
+    ok, tulos = asyncio.run(hallinta(marketplace(MpRepo())).suorita("hacs_tila", {}))
+    lk = [x["repo"] for x in tulos["repot"] if x["domain"] == "lksystems"]
+    assert ok and lk == [REPO, HAARA]

@@ -217,6 +217,8 @@ RYHMA_MAX = 10
 #    1.106.0 / HALLINTA 82 (Home 7, Home 1 18.12.2026): lataus_aikataulu – HA-laturin (EVE01) älylataus paikallisesti ≤ 6 h, palautus ja käsin-ohitus.
 # ── 1.112.0 (HALLINTA 86, ei uusia toimintoja; Home 7 #174, Home 1 19.12.2026): repon siirron valmistelu – oma repo tunnistetaan
 #    sekä nimellä R7media/klevra-homeassistant että nikokuikka-sys/klevra-homeassistant; itsepäivitys uudesta osoitteesta ensin.
+#    HALLINTA 88 (Home 4, Home 1 19.12.2026; versionumero annetaan julkaisussa): ei uusia toimintoja; HACS_KATALOGI + R7media/klevra-lksystems
+#    (Klevran LK-haara, domain lksystems). Palvelin tarjoaa haaraa vasta tästä versiosta, vanhemmille angoyd/ha-lksystems.
 HALLINTA_VERSIO = 86
 LISAOSA_VERSIO = "1.112.0"
 #    HALLINTA 82 (Home 7, Home 1 18.12.2026; versionumero annetaan julkaisussa): lataus_aikataulu – laturin älylataus kotona
@@ -634,6 +636,10 @@ HACS_KATALOGI = {
     # 💧 HALLINTA 62 [Niko 17.12.2026, suunnitelma b]: LK Systems / myLK (CubicSecure-vesivuotoventtiili, Arc). MIT,
     # HACS-oletusvalikoima, pilvi (myLK). Klevra ei kysele pilveä itse: binary_sensor.py tekee vuodosta vuotoanturin.
     "angoyd/ha-lksystems": "lksystems",
+    # 💧 HALLINTA 88 (Home 4, Home 1 19.12.2026): Klevran LK-haara (R7media/klevra-lksystems, MIT, upstreamin pohjalta). Sama
+    # domain lksystems kuin angoyd: palvelin tarjoaa HALLINTA 88:sta alkaen haaraa ja vanhemmille angoydia. Angoyd jää, jotta
+    # jo asennetut päivittyvät ja vanhan palvelimen pyynnöt toimivat.
+    "R7media/klevra-lksystems": "lksystems",
 }
 
 # 🔴 SOVELLUKSET (Supervisor-lisäosat): vain Home Assistantin omat (core_*).
