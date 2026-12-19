@@ -1,4 +1,4 @@
-"""📌 Shelly BLU (HALLINTA 94): skanneri päälle yksi laite kerrallaan ja vain kodin Shelly-laitteiden bthome-löytöjen hyväksyntä."""
+"""📌 Shelly BLU (HALLINTA 95): skanneri päälle yksi laite kerrallaan ja vain kodin Shelly-laitteiden bthome-löytöjen hyväksyntä."""
 import asyncio
 import sys
 import types

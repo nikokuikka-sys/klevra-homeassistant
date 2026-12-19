@@ -5155,7 +5155,7 @@ class Hallinta:
             return ""
 
     async def _shelly_ble(self, tiedot):
-        """📌 HALLINTA 94 (Shelly BLU, Niko 19.12.2026): Gen2+ Shellyn Bluetooth-skanneri päälle (`ble_scanner_mode`), yksi laite kerrallaan.
+        """📌 HALLINTA 95 (Shelly BLU, Niko 19.12.2026): Gen2+ Shellyn Bluetooth-skanneri päälle (`ble_scanner_mode`), yksi laite kerrallaan.
 
         {laitteet: [{id, mac}] (≤ 10), tila?: "auto" | "passive" (oletus auto)} → {tulokset: [{id, tulos}]}. `tulos`: asetettu / jo_asetettu (skanneri
         oli jo päällä, valintaa ei ylikirjoiteta) / ei_loydy / ei_tuettu / ei_varmistunut / syy_ei_selvinnyt. Optio asetetaan entryyn ja entry ladataan
@@ -5198,7 +5198,7 @@ class Hallinta:
         return {"tulokset": tulokset}
 
     async def _bthome_hyvaksy(self, tiedot):
-        """📌 HALLINTA 94: hyväksy `bthome`-löydöt, joiden MAC on annetussa listassa (kodin Shelly Cloud -laitelista).
+        """📌 HALLINTA 95: hyväksy `bthome`-löydöt, joiden MAC on annetussa listassa (kodin Shelly Cloud -laitelista).
 
         {macit: [12 heksaa] (≤ 300)} → {lisatty, salattu, epaonnistui}: määrät. Muita löytöjä ei koskaan hyväksytä; salatut jäävät käyttäjälle
         (avainta ei haeta). 🔴 MAC:t eivät mene tulokseen eikä lokiin.

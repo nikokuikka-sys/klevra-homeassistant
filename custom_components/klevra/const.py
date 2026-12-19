@@ -242,7 +242,7 @@ LISAOSA_VERSIO = "1.117.0"
 #    kulutus (water_heater.*: current_temperature + temperature → vastus päällä/pois hystereesillä; teho, energia, lämmittää).
 HALLINTA_TOIMINNOT = (
     # ── 📌 HALLINTA 90 (Home 8, Niko 19.12.2026 Shelly-apuri erä 4; versionumero annetaan julkaisussa) ──
-    # ── 📡 HALLINTA 94 (Home 8, Niko 19.12.2026 Shelly BLU; versionumero annetaan julkaisussa) ──
+    # ── 📡 HALLINTA 95 (Home 8, Niko 19.12.2026 Shelly BLU; versionumero annetaan julkaisussa) ──
     "shelly_ble",               # {laitteet[≤10]: {id, mac}, tila?: auto|passive} → {tulokset: [{id, tulos}]}; Shelly-entryn ble_scanner_mode päälle (ei ylikirjoita käyttäjän valintaa), reload
     "bthome_hyvaksy",           # {macit[≤300]: 12 heksaa} → {lisatty, salattu, epaonnistui}; vain MAC-listan bthome-löydöt, salatut jäävät käyttäjälle
     "shelly_kiintea_ip",        # {laitteet[≤10]: {id, mac, palauta?: true | ip, netmask, gw, nameserver}} → {tulokset: [{id, tulos, syy?}]}; Gen2+ WiFi.SetConfig sta.ipv4mode static/dhcp, vahvistus uudesta osoitteesta, palautus virheessä

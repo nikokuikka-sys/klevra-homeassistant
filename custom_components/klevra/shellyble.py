@@ -1,4 +1,4 @@
-"""📌 Shelly BLU automaattisesti HA:han (HALLINTA 94, Niko 19.12.2026 «Miksi Bluetooth-laitteet eivät tule automaattisesti»).
+"""📌 Shelly BLU automaattisesti HA:han (HALLINTA 95, Niko 19.12.2026 «Miksi Bluetooth-laitteet eivät tule automaattisesti»).
 
 Kaksi vaihetta, molemmat vain Nikon napista:
   1. `shelly_ble`: Gen2+ Shellyn Shelly-entryn optio `ble_scanner_mode` (HA:n oma Bluetooth-skanneri) pois päältä → `auto`. HA asentaa laitteelle
