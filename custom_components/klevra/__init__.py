@@ -89,6 +89,13 @@ def _lisaosa_tiedot(hass):
     """⚡ HALLINTA 86: lisäosan versiot + paikallisen kuormanhallinnan sydämenlyönti (`kuorma`), josta palvelin näkee, ettei sen omaa
     kuormasilmukkaa ajeta tälle kodille (yksi ohjaaja)."""
     t = {"versio": LISAOSA_VERSIO, "hallinta": HALLINTA_VERSIO, "kaynnistetty": _KAYNNISTETTY}
+    # 🧯 Kaistan irrotus (Home 4 19.12.2026): jumiin jääneet tehtävät näkyvät palvelimelle (vain toiminto ja id, ei tietoja).
+    try:
+        irr = hass.data[DOMAIN]._jako.irrotetut()
+        if irr:
+            t["irrotetut"] = irr[:5]
+    except Exception:  # noqa: BLE001  silta ei vielä käynnissä
+        pass
     k = hass.data.get("klevra_kuorma")
     if k is not None:
         try:

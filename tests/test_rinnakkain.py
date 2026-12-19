@@ -151,3 +151,68 @@ def test_silta_kayttaa_jakoa_ja_poistaa_tunnisteella():
     assert "await self._aja_hallinta(tehtava)" not in koodi
     assert "del self._tulokset[: len(lahtevat)]" not in koodi and koodi.count("self._poista_lahteneet(lahtevat)") == 2
     assert "\"hallinta_tulokset\": lahtevat" in koodi.split("async def laheta_tulokset_heti")[1].split("async def ")[0]
+
+
+# 🧯 Kaistan irrotus (Home 4 19.12.2026, luonnos; epäily: «kaikki kodit: koti ei vastannut» klo 11.25). Ennen tätä yksi jumiin jäänyt
+# muuttava tehtävä piti yleisen tai turvakaistan kiinni pysyvästi (ei aikarajaa), ja kaikki sen jälkeen jonoon tulleet jäivät ajamatta.
+
+def _aja_rajalla(viiveet, tehtavat, raja_s, odota=0.3):
+    valmis, lahetykset = [], []
+
+    async def aja(t):
+        await asyncio.sleep(viiveet.get(t["id"], 0))
+        valmis.append(t["id"])
+
+    async def laheta():
+        lahetykset.append(list(valmis))
+
+    async def k():
+        jako = R.Tehtavajako(aja, laheta, asyncio.ensure_future, irrotus_s=lambda _t: raja_s)
+        await jako.jaa(tehtavat)
+        await asyncio.sleep(odota)
+        return jako.irrotetut()      # luetaan ennen kuin asyncio.run peruu kesken jääneet
+
+    irrotetut = asyncio.run(k())
+    return valmis, lahetykset, irrotetut
+
+
+def test_jumiutunut_ei_pida_kaistaa():
+    t = [{"id": "jumi", "toiminto": "nimea_laite"}, {"id": "seuraava", "toiminto": "loydetyt"}]
+    valmis, _l, irr = _aja_rajalla({"jumi": 10}, t, raja_s=0.05)
+    assert valmis == ["seuraava"]                                  # kaista vapautui aikarajassa
+    assert [x["toiminto"] for x in irr] == ["nimea_laite"]
+
+
+def test_jumiutunut_turvakaistassa_ei_pida_kaistaa():
+    t = [{"id": "jumi", "toiminto": "palo_tila"}, {"id": "seuraava", "toiminto": "halytin"}]
+    valmis, _l, _j = _aja_rajalla({"jumi": 10}, t, raja_s=0.05)
+    assert valmis == ["seuraava"]
+
+
+def test_irrotettu_jatkuu_ja_tulos_lahtee():
+    """Irrotettua EI peruta (muuttava toiminto voi olla kesken): se valmistuu taustalla ja sen tulos lähtee."""
+    t = [{"id": "hidas", "toiminto": "paivita"}, {"id": "b", "toiminto": "nimea_laite"}]
+    valmis, lahetykset, irr = _aja_rajalla({"hidas": 0.15}, t, raja_s=0.05, odota=0.4)
+    assert valmis == ["b", "hidas"]
+    assert lahetykset[-1] == ["b", "hidas"] and irr == []    # valmistunut poistuu irrotetuista
+
+
+def test_nopea_ei_irrotu_ja_jarjestys_sailyy():
+    t = [{"id": "a", "toiminto": "nimea_laite"}, {"id": "b", "toiminto": "paivita"}]
+    valmis, _l, irr = _aja_rajalla({"a": 0.02}, t, raja_s=1)
+    assert valmis == ["a", "b"] and irr == []
+
+
+def test_irrotusraja_toiminnoittain():
+    I = R.irrotus_s
+    assert I({"toiminto": "nimea_laite"}) == R.IRROTUS_S
+    for t in ("itsepaivita", "paivita", "varmuuskopio", "asenna_sovellus", "sovellus_asenna", "hacs_lataa", "zha_asenna", "zwave_asenna"):
+        assert I({"toiminto": t}) == R.IRROTUS_PITKA_S, t
+    assert R.IRROTUS_S >= 60 and R.IRROTUS_PITKA_S >= 300 and I(None) == R.IRROTUS_S
+
+
+def test_irrotetut_sydamenlyonnissa():
+    lahde = INIT.read_text()
+    i = lahde.index("def _lisaosa_tiedot")
+    osa = lahde[i:lahde.index("\n\n\n", i)]
+    assert 'hass.data[DOMAIN]._jako.irrotetut()' in osa and 't["irrotetut"] = irr[:5]' in osa
