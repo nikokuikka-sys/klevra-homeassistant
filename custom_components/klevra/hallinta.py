@@ -1453,7 +1453,11 @@ class Hallinta:
         return {"poistettu": kid, "vapautettu_alueita": vapautettu}
 
     async def _kerros_jarjesta(self, tiedot):
-        """`idt`: kerrokset järjestyksessä ylhäältä alas; taso = 0, 1, 2 … listan mukaan. Listalta puuttuva kerros hylätään."""
+        """`idt`: kaikki kerrokset YLHÄÄLTÄ ALAS (sovellus lähettää listan näkyvässä järjestyksessä, ylin kerros ensin).
+
+        HA:n `level` kasvaa ylöspäin (kellari -1, maantaso 0, yläkerta 1), joten listan ensimmäinen saa suurimman tason.
+        Jos kaikilla kerroksilla on eri kokonaislukutaso, tasojen joukko säilyy ja jaetaan uudelleen (kellarin -1 ei muutu
+        nollaksi). Muuten tasot annetaan 0…n-1 alimmasta ylimpään."""
         from homeassistant.helpers import floor_registry
 
         fr = floor_registry.async_get(self.hass)
@@ -1464,8 +1468,13 @@ class Hallinta:
             raise Hylatty("kerrosta_ei_loydy")
         if {f.floor_id for f in fr.async_list_floors()} != set(idt):
             raise Hylatty("jarjestys_vaillinainen")
-        for n, i in enumerate(idt):
-            fr.async_update(i, level=n)
+        vanhat = [fr.async_get_floor(i).level for i in idt]
+        if all(isinstance(t, int) and not isinstance(t, bool) for t in vanhat) and len(set(vanhat)) == len(vanhat):
+            tasot = sorted(vanhat, reverse=True)
+        else:
+            tasot = list(range(len(idt) - 1, -1, -1))
+        for i, taso in zip(idt, tasot):
+            fr.async_update(i, level=taso)
         return {"jarjestys": list(idt)}
 
     # ── ⚡ Laitteen arvioitu teho (1.22.0, Niko 14.12.2026) ─────────────────────

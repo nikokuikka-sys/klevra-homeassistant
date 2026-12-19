@@ -122,10 +122,24 @@ def test_poista_hylkaa_tuntemattoman(monkeypatch):
     assert fr.poistetut == []
 
 
-def test_jarjesta_asettaa_tasot_listan_mukaan(monkeypatch):
+def test_jarjesta_ylin_ensin_saa_suurimman_tason(monkeypatch):
+    fr, _ = _ymparisto(monkeypatch, [_k("a", "A"), _k("b", "B"), _k("c", "C")])
+    asyncio.run(_h()._kerros_jarjesta({"idt": ["c", "a", "b"]}))  # c ylimpänä
+    assert [fr.rivit[i].level for i in ("c", "a", "b")] == [2, 1, 0]
+
+
+def test_jarjesta_sailyttaa_tasojen_joukon_kellari_pysyy_miinuksena(monkeypatch):
+    fr, _ = _ymparisto(monkeypatch, [_k("kellari", "Kellari", -1), _k("maa", "Maantaso", 0), _k("ylos", "Yläkerta", 1)])
+    asyncio.run(_h()._kerros_jarjesta({"idt": ["ylos", "maa", "kellari"]}))  # sama järjestys kuin ennen
+    assert [fr.rivit[i].level for i in ("kellari", "maa", "ylos")] == [-1, 0, 1]
+    asyncio.run(_h()._kerros_jarjesta({"idt": ["maa", "ylos", "kellari"]}))  # maantaso ja yläkerta vaihtavat paikkaa
+    assert (fr.rivit["maa"].level, fr.rivit["ylos"].level, fr.rivit["kellari"].level) == (1, 0, -1)
+
+
+def test_jarjesta_tuplatasot_tai_puuttuva_taso_numeroidaan_alhaalta(monkeypatch):
     fr, _ = _ymparisto(monkeypatch, [_k("a", "A", 5), _k("b", "B", 5), _k("c", "C")])
     asyncio.run(_h()._kerros_jarjesta({"idt": ["c", "a", "b"]}))
-    assert [fr.rivit[i].level for i in ("c", "a", "b")] == [0, 1, 2]
+    assert [fr.rivit[i].level for i in ("c", "a", "b")] == [2, 1, 0]
 
 
 def test_jarjesta_hylkaa_virheellisen_eika_muuta_mitaan(monkeypatch):
