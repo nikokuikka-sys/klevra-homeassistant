@@ -142,6 +142,28 @@ def _polku(hass, hakemisto: str) -> Path:
     return p if p.is_absolute() else Path(hass.config.path(hakemisto))
 
 
+def kaynnistysaika() -> float | None:
+    """HA-prosessin käynnistysaika (epoch-sekunnit) Linuxin /proc:sta; None, jos ei saada (ei arvata)."""
+    try:
+        import os
+        with open("/proc/self/stat", encoding="utf-8") as f:
+            loppu = f.read().rsplit(")", 1)[1].split()
+        ticks = int(loppu[19])     # kenttä 22 (starttime), kun pid ja comm on poistettu
+        with open("/proc/stat", encoding="utf-8") as f:
+            btime = next(int(r.split()[1]) for r in f if r.startswith("btime "))
+        return btime + ticks / os.sysconf("SC_CLK_TCK")
+    except Exception:  # noqa: BLE001
+        return None
+
+
+def kaytossa(tiedoston_aika: float | None, kaynnistetty: float | None) -> bool | None:
+    """Onko quirk-tiedosto asennettu ENNEN HA:n nykyistä käynnistystä (silloin HA lataa sen)? None = ei tiedossa.
+    Ei todista, että ZHA otti quirkin käyttöön, vain että käynnistys on tapahtunut asennuksen jälkeen."""
+    if tiedoston_aika is None or kaynnistetty is None:
+        return None
+    return tiedoston_aika <= kaynnistetty
+
+
 async def tila(hass) -> dict:
     """Sovelluksen nappia varten: onko Aminaa, onko virallinen tuki, riittääkö versio, onko quirk jo paikallaan."""
     yaml_polku = Path(hass.config.path("configuration.yaml"))
@@ -152,9 +174,12 @@ async def tila(hass) -> dict:
         hakemisto = OLETUSPOLKU
     tiedosto = _polku(hass, hakemisto) / QUIRK_TIEDOSTO
     asennettu = await hass.async_add_executor_job(tiedosto.exists)
+    aika = await hass.async_add_executor_job(lambda: tiedosto.stat().st_mtime if tiedosto.exists() else None)
     v = _zhaquirks_versio()
     return {"laitteet": _aminat(hass), "upstream": _upstream_tuki(), "zhaquirks": v, "versio_riittaa": versio_riittaa(v),
-            "asennettu": asennettu, "lahde": LAHDE}
+            "asennettu": asennettu, "lahde": LAHDE,
+            # 🔌 Käytössä = HA on käynnistynyt asennuksen jälkeen (sovellus ei enää tarjoa uudelleenkäynnistystä); None = ei tiedossa
+            "kaytossa": kaytossa(aika, kaynnistysaika()) if asennettu else None}
 
 
 async def asenna(hass) -> dict:
