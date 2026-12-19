@@ -182,9 +182,12 @@ def test_nova_kokeet_ja_polku():
     assert D.NOVA_HOSTIT[0][1].startswith("https://lk-cache-service-nova-production-")
     assert D.NOVA_HOSTIT[1][1].startswith("https://lk-nova-production-")
     assert all(o.startswith("https://") and o.endswith(".swedencentral-01.azurewebsites.net/") for _, o in D.NOVA_HOSTIT)
-    nimet = [f"{e}_{k[0]}" for e, _ in D.NOVA_HOSTIT for k in D.NOVA_KOKEET]
-    assert len(nimet) == len(set(nimet)) == 8 and all(re.match(r"^\w{1,40}$", n) for n in nimet)
-    assert any(m == {"ocp-apim-subscription-key": None} for _, _, m, _ in D.NOVA_KOKEET)
+    hostit = dict(D.NOVA_HOSTIT)
+    nimet = [f"{e}_{k}" for e, k, _, _, _ in D.NOVA_KOKEET]
+    assert len(nimet) == len(set(nimet)) and all(re.match(r"^\w{1,40}$", n) for n in nimet)
+    assert all(e in hostit for e, *_ in D.NOVA_KOKEET) and {e for e, *_ in D.NOVA_KOKEET} == set(hostit)
+    assert ("novacache", "rakenne_false", "users/user/{userid}/structure/false", {}, True) in D.NOVA_KOKEET
+    assert any(m == {"ocp-apim-subscription-key": None} for _, _, _, m, _ in D.NOVA_KOKEET)
     assert D.nova_polku("auth/auth/user", None) == "auth/auth/user"
     assert D.nova_polku("service/users/user/{userid}/structure/1", None) is None
     assert D.nova_polku("service/users/user/{userid}/structure/1", "a/b?c") == "service/users/user/a%2Fb%3Fc/structure/1"
@@ -197,7 +200,7 @@ def test_nova_kokeet_kirjaavat_vain_koodit_ja_muodon():
     i = f.index("# 🔬 Vaihe D: uuden alustan (nova) kokeet")
     lohko = f[i:f.index("nuid = p = None", i)]
     assert "kokeet[nimi] = r.status" in lohko and "nova[nimi] = rakenne_muoto(r.content_type, rd, ok)" in lohko and "rd = None" in lohko
-    assert "for (etuliite, osoite), (koe, polku, muutos, on_rakenne) in [(h, k) for h in NOVA_HOSTIT for k in NOVA_KOKEET]:" in lohko
-    assert 'nimi = f"{etuliite}_{koe}"' in lohko and "istunto.get(osoite + p," in lohko
+    assert "for etuliite, koe, polku, muutos, on_rakenne in NOVA_KOKEET:" in lohko and "timeout=nova_aika" in lohko
+    assert 'osoite, nimi = hostit[etuliite], f"{etuliite}_{koe}"' in lohko and "istunto.get(osoite + p," in lohko
     assert "await r.text()" not in lohko and "await r.read()" not in lohko and "_LOGGER" not in lohko
     assert 'tulos["nova"] = nova or None' in f

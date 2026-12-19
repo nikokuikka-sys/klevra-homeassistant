@@ -206,12 +206,24 @@ NOVA_HOSTIT = (
     ("novacache", "https://lk-cache-service-nova-production-fqa8abb6hmfbbtew.swedencentral-01.azurewebsites.net/"),
     ("nova", "https://lk-nova-production-awf3e8dthdd6hffj.swedencentral-01.azurewebsites.net/"),
 )
+_APIM_POIS = {"ocp-apim-subscription-key": None}
+# (host-etuliite, nimi, polku, otsakemuutos, onko rakennekutsu). Tulosavain = f"{etuliite}_{nimi}". Otsakkeet ovat aina pylksystemsin
+# otsakkeet + «authorization: Bearer <login-token>».
+# Nikon SSL-purettu kaappaus 19.12. (novacache, kaikki 200): devices/device/{sarja}/title/…, cubic/secure/{sarja}/measurement/true,
+# structure/realestate/{guid}/measurements/false. Vanhan API:n polut ovat samat ilman «service/»-etuliitettä, ja 1/0 → true/false.
+# Siksi käyttäjän rakenteen ehdokkaat ovat users/user/{userid}/structure/false|true|1 (vanha: service/users/user/{userid}/structure/1).
 NOVA_KOKEET = (
-    # (nimi, polku, otsakemuutos, onko rakennekutsu). Tulosavain = f"{etuliite}_{nimi}".
-    ("auth_user", "auth/auth/user", {}, False),
-    ("auth_user_ilman_apim", "auth/auth/user", {"ocp-apim-subscription-key": None}, False),
-    ("rakenne", "service/users/user/{userid}/structure/1", {}, True),
-    ("rakenne_ilman_apim", "service/users/user/{userid}/structure/1", {"ocp-apim-subscription-key": None}, True),
+    ("novacache", "rakenne_false", "users/user/{userid}/structure/false", {}, True),
+    ("novacache", "rakenne_false_ilman_apim", "users/user/{userid}/structure/false", _APIM_POIS, True),
+    ("novacache", "rakenne_true", "users/user/{userid}/structure/true", {}, True),
+    ("novacache", "rakenne_1", "users/user/{userid}/structure/1", {}, True),
+    ("novacache", "rakenne_service", "service/users/user/{userid}/structure/1", {}, True),
+    ("novacache", "auth_user", "auth/auth/user", {}, False),
+    ("novacache", "structure_user", "structure/user", {}, True),
+    ("novacache", "structure_realestates", "structure/realestates", {}, True),
+    ("nova", "rakenne_false", "users/user/{userid}/structure/false", {}, True),
+    ("nova", "rakenne_service", "service/users/user/{userid}/structure/1", {}, True),
+    ("nova", "auth_user", "auth/auth/user", {}, False),
 )
 
 

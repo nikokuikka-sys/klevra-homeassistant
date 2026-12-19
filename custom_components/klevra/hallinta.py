@@ -4573,13 +4573,14 @@ class Hallinta:
                 # 🔬 Vaihe D: uuden alustan (nova) kokeet samalla tokenilla. Vain HTTP-koodit ja rakenteen muoto.
                 if token:
                     nuid = userid_tokenista(token)
-                    for (etuliite, osoite), (koe, polku, muutos, on_rakenne) in [(h, k) for h in NOVA_HOSTIT for k in NOVA_KOKEET]:
-                        nimi = f"{etuliite}_{koe}"
+                    hostit, nova_aika = dict(NOVA_HOSTIT), aiohttp.ClientTimeout(total=8)   # 11 koetta: ≤ 88 s pahimmillaan
+                    for etuliite, koe, polku, muutos, on_rakenne in NOVA_KOKEET:
+                        osoite, nimi = hostit[etuliite], f"{etuliite}_{koe}"
                         p = nova_polku(polku, nuid[1] if nuid else None)
                         if p is None:
                             continue
                         try:
-                            async with istunto.get(osoite + p, headers=koe_otsakkeet(otsakkeet, muutos), timeout=aika) as r:
+                            async with istunto.get(osoite + p, headers=koe_otsakkeet(otsakkeet, muutos), timeout=nova_aika) as r:
                                 kokeet[nimi] = r.status
                                 if on_rakenne:
                                     try:
