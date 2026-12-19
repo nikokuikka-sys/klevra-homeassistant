@@ -230,8 +230,10 @@ RYHMA_MAX = 10
 #    (R7media/klevra-lksystems) varmuuskopioineen; virheessä palautus. Niko hyväksyi haaran käyttöönoton 19.12.2026.
 #    1.118.0 / HALLINTA 92 (Home 8 #186, Home 1 19.12.2026): shelly_tuo – osoite kodin ARP-taulusta MAC:lla, kun Shelly Cloud
 #    ei kertonut osoitetta; vain yksiselitteinen yksityinen osoite, muuten ei_osoitetta (ei arvata).
-HALLINTA_VERSIO = 92
-LISAOSA_VERSIO = "1.118.0"
+#    1.119.0 / HALLINTA 93 (Home 4 #188, Home 1 19.12.2026): flow_aloita ja flow_jatka 30 s aikaraja; ylityksessä flow
+#    perutaan ja tulee flow_aikaraja (diagnoosi ilman syötettä). Niko: LK-lisäys jäi «Lähetetään Home Assistantille…».
+HALLINTA_VERSIO = 93
+LISAOSA_VERSIO = "1.119.0"
 #    HALLINTA 82 (Home 7, Home 1 18.12.2026; versionumero annetaan julkaisussa): lataus_aikataulu – laturin älylataus kotona
 #    (Shelly EVE01 HA:n kautta): virtaraja (number.*, A) ja latauskytkin (switch.*, SAMA laite) jaksoittain, enintään 6 h, palautus ja käsin-ohitus 2 h.
 #    HALLINTA 83 (Home 9, Home 1 18.12.2026; versionumero annetaan julkaisussa): ilmanvaihto_profiili – Valloxin profiili ajastimella (vallox.set_profile).
