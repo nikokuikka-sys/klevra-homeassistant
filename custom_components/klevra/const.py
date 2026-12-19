@@ -221,8 +221,11 @@ RYHMA_MAX = 10
 #    (Klevran LK-haara, domain lksystems). Palvelin tarjoaa haaraa vasta tästä versiosta, vanhemmille angoyd/ha-lksystems.
 #    1.114.0 / HALLINTA 87 (Home 8 #178, Home 1 19.12.2026): ei uusia toimintoja; shelly_tuo tukee HA:n uutta Shelly-lomaketta
 #    (user-valinta → manual → user_manual + host) ja palauttaa jo_loydetty, kun HA:lla on jo löydetty flow samalle laitteelle.
-HALLINTA_VERSIO = 87
-LISAOSA_VERSIO = "1.114.0"
+#    1.115.0 / HALLINTA 89 (Home 5 #180 + Home 4, Home 1 19.12.2026): kerros_tallenna, kerros_poista, kerros_jarjesta (HA:n
+#    floor-rekisteri, ylin kerros saa suurimman tason); flow_aloita: puuttuva integraatio → integraatio_ei_asennettu. 88 on varattu
+#    Home 8:n Gen2-kiinteälle IP:lle (ei vielä julkaistu), joten numero hyppää 87 → 89 tarkoituksella.
+HALLINTA_VERSIO = 89
+LISAOSA_VERSIO = "1.115.0"
 #    HALLINTA 82 (Home 7, Home 1 18.12.2026; versionumero annetaan julkaisussa): lataus_aikataulu – laturin älylataus kotona
 #    (Shelly EVE01 HA:n kautta): virtaraja (number.*, A) ja latauskytkin (switch.*, SAMA laite) jaksoittain, enintään 6 h, palautus ja käsin-ohitus 2 h.
 #    HALLINTA 83 (Home 9, Home 1 18.12.2026; versionumero annetaan julkaisussa): ilmanvaihto_profiili – Valloxin profiili ajastimella (vallox.set_profile).
