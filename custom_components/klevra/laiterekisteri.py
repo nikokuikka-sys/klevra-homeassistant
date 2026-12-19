@@ -12,6 +12,11 @@ eikä yhtäkään vanhaa rajapintaa kutsuta, kun uusi on käytettävissä."""
 
 def laitteen_entryt(laite):
     """Laitteen config entry -tunnukset joukkona."""
+    # 1.106.2: alilaitteella (ChildDeviceEntry) on yksittäiset kentät config_entry_id ja config_subentry_id; niitä luetaan
+    # ensin, jotta vanhentuvaa config_entries_subentries-kenttää ei kosketa turhaan (🔴 ei varmistettu oikealla HA:lla).
+    yksi = getattr(laite, "config_entry_id", None)
+    if isinstance(yksi, str) and yksi:
+        return {yksi}
     alikohteet = getattr(laite, "config_entries_subentries", None)
     if isinstance(alikohteet, dict) and alikohteet:
         return set(alikohteet)

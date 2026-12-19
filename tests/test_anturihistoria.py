@@ -55,4 +55,4 @@ def test_toiminto_rekisteroity_ja_rinnakkain():
 def test_havainnot_lisatiedot():
     i = (JUURI / "__init__.py").read_text()
     assert "**self._lisatiedot(eid)," in i and 'ulos = {"piilotettu": True} if getattr(merkinta, "hidden_by", None) else {}' in i
-    assert 'ulos["laite_versio"] = str(laite.sw_version)[:40]' in i
+    assert 'ulos["laite_versio"] = _laitekentta(laite, "sw_version", 40)' in i

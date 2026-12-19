@@ -468,6 +468,19 @@ def seuraava_vali(arvo):
     except (TypeError, ValueError):
         return OLETUS_VALI
 
+def _laitekentta(laite, nimi, raja):
+    """Laiterekisterin kentän luku turvallisesti: alilaitteilla (ChildDeviceEntry) ei ole kaikkia kenttiä (manufacturer,
+    model, connections, sw_version, hw_version), ja HA 2027.9 poistaa niiden lukemisen. Puuttuva kenttä → None, ei poikkeusta,
+    jotta huoneen ja kerroksen tiedot eivät katoa yhden puuttuvan kentän vuoksi."""
+    if laite is None:
+        return None
+    try:
+        arvo = getattr(laite, nimi, None)
+    except Exception:  # noqa: BLE001
+        return None
+    return str(arvo)[:raja] if arvo else None
+
+
 class Klevrasilta:
     """Lähettää tilat attribuutteineen ja suorittaa komennot."""
 
@@ -567,8 +580,8 @@ class Klevrasilta:
                 (luokka.value if hasattr(luokka, "value") else luokka),
                 merkinta.device_id or None,
                 (str(laite_nimi)[:80] if laite_nimi else None),
-                (str(laite.manufacturer)[:60] if laite is not None and laite.manufacturer else None),
-                (str(laite.model)[:60] if laite is not None and laite.model else None),
+                (_laitekentta(laite, "manufacturer", 60)),
+                (_laitekentta(laite, "model", 60)),
                 kerros,
                 tunnisteet,
             )
@@ -630,10 +643,10 @@ class Klevrasilta:
             ulos = {"piilotettu": True} if getattr(merkinta, "hidden_by", None) else {}
             laite = device_registry.async_get(self.hass).async_get(merkinta.device_id) if merkinta.device_id else None
             if laite is not None:
-                if getattr(laite, "sw_version", None):
-                    ulos["laite_versio"] = str(laite.sw_version)[:40]
-                if getattr(laite, "hw_version", None):
-                    ulos["laite_hw"] = str(laite.hw_version)[:40]
+                if _laitekentta(laite, "sw_version", 40):
+                    ulos["laite_versio"] = _laitekentta(laite, "sw_version", 40)
+                if _laitekentta(laite, "hw_version", 40):
+                    ulos["laite_hw"] = _laitekentta(laite, "hw_version", 40)
             return ulos
         except Exception:  # noqa: BLE001  rekisterin rakenne vaihtelee versioittain; lisätieto
             return {}

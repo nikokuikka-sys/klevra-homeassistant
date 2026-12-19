@@ -4511,7 +4511,7 @@ class Hallinta:
         vertailukokeet samalla tokenilla (api-version 2, ilman User-Agentia, polku auth/user) → vain HTTP-koodit."""
         from homeassistant.helpers.aiohttp_client import async_get_clientsession
 
-        from .lkdiagnoosi import (KOKEET, LK_OTSAKKEET, LK_PERUSOSOITE, NOVA_HOSTIT, NOVA_KETJU, NOVA_KOKEET, RAKENNEKOE, koe_otsakkeet, kohde_id, laajenna,
+        from .lkdiagnoosi import (KOKEET, LK_OTSAKKEET, LK_PERUSOSOITE, NOVA_HOSTIT, NOVA_KETJU, NOVA_KOKEET, RAKENNEKOE, koe_otsakkeet, kohde_id, laajenna, tarkenna_tulkinta,
                                   nova_polku, rakenne_muoto, rakenne_polku, tiivista, userid_tokenista)
 
         merkinnat = [e for e in self.hass.config_entries.async_entries("lksystems")]
@@ -4598,13 +4598,14 @@ class Hallinta:
                     kokeet["nova_kohde_id_loytyi"] = 1 if kohde else 0
                     nuid = p = kohde = None
         except Exception as e:  # noqa: BLE001  verkkovirhe: vain luokan nimi, ei osoitetta eikä tunnuksia
-            return {"lk": {**laajenna(tiivista(login_status, login_data, k_status, k_data), token, k_status, k_data, kokeet),
-                           "rakenne": rakenne, "nova": nova or None, "verkkovirhe": type(e).__name__}}
+            return {"lk": tarkenna_tulkinta({**laajenna(tiivista(login_status, login_data, k_status, k_data), token, k_status, k_data, kokeet),
+                                             "rakenne": rakenne, "nova": nova or None, "verkkovirhe": type(e).__name__})}
         finally:
             tunnus = salasana = None
         tulos = laajenna(tiivista(login_status, login_data, k_status, k_data), token, k_status, k_data, kokeet)
         tulos["rakenne"] = rakenne
         tulos["nova"] = nova or None
+        tarkenna_tulkinta(tulos)
         token = login_data = None
         return {"lk": tulos}
 

@@ -122,3 +122,35 @@ def test_ei_vanhentuvia_laiterekisterikutsuja_koodissa():
         koodi = (juuri / nimi).read_text()
         assert "dr.devices" not in koodi, nimi
         assert "d.config_entries" not in koodi and "laite.config_entries" not in koodi, nimi
+
+
+def test_alilaitteen_yksittainen_entry_kentta_voittaa_vanhentuvan():
+    """1.106.2: config_entry_id luetaan ensin; vanhentuvaan config_entries_subentries-kenttään ei kosketa."""
+    class Vartioitu:
+        config_entry_id = "uusi"
+
+        @property
+        def config_entries_subentries(self):
+            raise AssertionError("vanhentuvaa kenttää ei saa lukea")
+    assert LR.laitteen_entryt(Vartioitu()) == {"uusi"}
+
+
+def test_laitekentta_ei_kaadu_alilaitteella():
+    """1.106.2: ChildDeviceEntry ei sisällä manufacturer/model/sw_version-kenttiä (HA 2027.9)."""
+    import importlib
+    # luetaan funktio lähdetekstistä, koska paketin tuonti vaatii HA:n
+    lahde = (pathlib.Path(__file__).parent.parent / "custom_components/klevra/__init__.py").read_text()
+    alku = lahde.index("def _laitekentta")
+    loppu = lahde.index("\nclass ", alku)
+    ns = {}
+    exec(lahde[alku:loppu], ns)
+    f = ns["_laitekentta"]
+    assert f(types.SimpleNamespace(), "manufacturer", 60) is None
+    assert f(None, "model", 60) is None
+    assert f(types.SimpleNamespace(model="X" * 99), "model", 60) == "X" * 60
+
+    class Kaatuva:
+        @property
+        def model(self):
+            raise RuntimeError("poistettu")
+    assert f(Kaatuva(), "model", 60) is None

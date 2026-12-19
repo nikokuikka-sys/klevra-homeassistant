@@ -379,6 +379,12 @@ class Paloturva:
         self._kirjaa(nyt, "vesi_suljettu", kuka=kuka, venttiili=venttiili)
         return [("vesi_sulje", None)]
 
+    def vesi_sulku_epaonnistui(self, nyt, venttiili):
+        """Venttiili ei ottanut sulkua vastaan (palvelukutsu epäonnistui). Vettä ei merkitä suljetuksi: seuraava vuoto
+        yrittää sulkua uudelleen, eikä sovellus näytä vettä kiinni (fail-closed, Home 1 19.12.2026, LK 401)."""
+        self.vesi = {}
+        self._kirjaa(nyt, "vesi_sulku_epaonnistui", venttiili=venttiili)
+
     def vesi_avaa(self, nyt, venttiili, kuka=None):
         if not venttiili:
             raise PaloVirhe("ei_venttiilia")
