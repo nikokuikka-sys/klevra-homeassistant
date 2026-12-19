@@ -173,16 +173,24 @@ def rakenne_muoto(content_type, data, jasennetty):
         "content_type": (ct if _CT.match(ct) else "muu") if ct else None,
         "json_tiukka": bool(_JSON_TIUKKA.match(ct)),
         "json": bool(jasennetty),
-        "tyyppi": None, "pituus": None, "avaimet": None,
+        "tyyppi": None, "pituus": None, "avaimet": None, "tulos": None, "selite": None,
     }
     if not jasennetty:
         return ulos
     if isinstance(data, list):
         ulos["tyyppi"], ulos["pituus"] = "lista", len(data)
+        if not data:
+            # Koti 10 (Nikon HA-loki 19.12.): LK vastaa 200 ja tyhjällä listalla käyttäjälle, jota vanha API ei tunne. Todennäköisesti
+            # tili on siirretty LK:n uudelle alustalle (viikko 50). «Rakenne 200» ei siis yksin tarkoita, että kutsu onnistui.
+            ulos["tulos"] = "tyhja"
+            ulos["selite"] = "tyhjä, tili siirretty uudelle alustalle?"
         if data and isinstance(data[0], dict):
             ulos["avaimet"] = _nimet(data[0])
+        if data:
+            ulos["tulos"] = "loytyi"
     elif isinstance(data, dict):
         ulos["tyyppi"], ulos["pituus"], ulos["avaimet"] = "olio", len(data), _nimet(data)
+        ulos["tulos"] = "olio"
     else:
         ulos["tyyppi"] = "muu"
     return ulos

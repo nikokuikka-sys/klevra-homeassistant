@@ -144,13 +144,16 @@ def test_rakenne_muoto_lista_ja_avainten_nimet_ilman_arvoja():
     data = [{"realestateId": "salainen-1", "name": "Koti niko@example.com", "machines": [], "niko@example.com": 1, "a b": 2}]
     m = D.rakenne_muoto("application/json; charset=utf-8", data, True)
     assert m == {"content_type": "application/json", "json_tiukka": True, "json": True, "tyyppi": "lista", "pituus": 1,
-                 "avaimet": ["machines", "name", "realestateId"]}
+                 "avaimet": ["machines", "name", "realestateId"], "tulos": "loytyi", "selite": None}
     teksti = json.dumps(m)
     assert "salainen-1" not in teksti and "@" not in teksti and "Koti" not in teksti
 
 
 def test_rakenne_muoto_erottaa_tyhjan_listan_ja_vaaran_content_typen():
-    assert D.rakenne_muoto("application/json", [], True)["pituus"] == 0
+    tyhja = D.rakenne_muoto("application/json", [], True)
+    assert tyhja["pituus"] == 0 and tyhja["tulos"] == "tyhja" and tyhja["selite"] == "tyhjä, tili siirretty uudelle alustalle?"
+    assert D.rakenne_muoto("application/json", {}, True)["tulos"] == "olio"
+    assert D.rakenne_muoto(None, None, False)["tulos"] is None
     t = D.rakenne_muoto("text/plain", [{"a": 1}], True)
     assert t["json_tiukka"] is False and t["json"] is True and t["content_type"] == "text/plain" and t["tyyppi"] == "lista"
     assert D.rakenne_muoto("application/problem+json", {"x": 1}, True)["json_tiukka"] is True
