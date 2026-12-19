@@ -234,8 +234,10 @@ RYHMA_MAX = 10
 #    perutaan ja tulee flow_aikaraja (diagnoosi ilman syötettä). Niko: LK-lisäys jäi «Lähetetään Home Assistantille…».
 #    1.120.0 / HALLINTA 94 (Home 4 #191, Home 1 19.12.2026): integraatio_lataa_uudelleen (vain Klevran luettelon entry,
 #    tilat setup_retry/setup_error/not_loaded) ja iot_class käynnistymättömien entryjen tilaan.
+# ── 1.121.0 (HALLINTA_VERSIO 94, ei uusia toimintoja): lk_diagnoosi vaihe B ──
+#    userid-claimin nimi ja rakennekoe tokenin userid:llä (#193). Ei arvoja tulokseen.
 HALLINTA_VERSIO = 94
-LISAOSA_VERSIO = "1.120.0"
+LISAOSA_VERSIO = "1.121.0"
 #    HALLINTA 82 (Home 7, Home 1 18.12.2026; versionumero annetaan julkaisussa): lataus_aikataulu – laturin älylataus kotona
 #    (Shelly EVE01 HA:n kautta): virtaraja (number.*, A) ja latauskytkin (switch.*, SAMA laite) jaksoittain, enintään 6 h, palautus ja käsin-ohitus 2 h.
 #    HALLINTA 83 (Home 9, Home 1 18.12.2026; versionumero annetaan julkaisussa): ilmanvaihto_profiili – Valloxin profiili ajastimella (vallox.set_profile).
@@ -427,7 +429,7 @@ HALLINTA_TOIMINNOT = (
     # ── 🔁 HALLINTA 94 (Home 4, koti 10 19.12.2026; versionumero annetaan julkaisussa): käynnistymättömän entryn uudelleenlataus ──
     "integraatio_lataa_uudelleen",  # {entry_id} → {ladattu, tila, syy?, iot_class?} | Hylatty(integraatio_ei_loydy, integraatio_jo_kaynnissa…)
     "lk_diagnoosi",            # → {lk: {login_status, login_avaimet, access_token{tyhja,jwt,pituus}, kayttaja_status, tulkinta…,
-    #                              ongelma{title,status,type,detail}, jwt{alg,iss,aud,scp,azp,voimassa_s,claim_avaimet}, kokeet{…: HTTP}}} EI tokenia, EI henkilötietoja
+    #                              ongelma{title,status,type,detail}, jwt{alg,iss,aud,scp,azp,voimassa_s,claim_avaimet,userid_claim}, kokeet{…, rakenne_tokenin_userid: HTTP}}} EI tokenia, EI henkilötietoja
     # ── 👤 Vuokralaite: HA:n käyttäjät ja laitteen kunto (HALLINTA 58; Niko 17.12.2026 ~8.15) ──
     #    kayttajat.py. Luotava käyttäjä on AINA system-users; vaihto ja esto vain Klevran luomille; ei salasanoja tulokseen.
     "kayttajat",               # HA:n käyttäjät (ei järjestelmäkäyttäjiä), klevra_luoma-merkintä; ei tokeneita
