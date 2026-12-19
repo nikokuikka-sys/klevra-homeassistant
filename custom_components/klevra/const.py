@@ -248,6 +248,7 @@ HALLINTA_TOIMINNOT = (
     "kuorma_hallinta_poista",   # {virta_entity?}: kuormanhallinta pois ja laturi takaisin talteen otettuun tilaan
     "kuorma_hallinta_tila",     # {hallinnat: [{virta_entity, kytkin_entity, kh, versio, voimassa_asti, tila, muu_a, vapaa_a, tavoite_a, rajaava_vaihe, mittari_ika_s, paasulake_a, marginaali_a, viimeisin_virhe?, tauko_asti?}]}
     # ── 🏠 HALLINTA 85 (Home 8, Niko 19.12.2026 Shelly Cloud -apuri) ──
+    # 📌 HALLINTA 92 (Home 8, Home 1 19.12.2026; versionumero annetaan julkaisussa): shelly_tuo ottaa laitteelle `mac` ilman `host`-osoitetta ja hakee yksiselitteisen osoitteen kodin ARP-taulusta (muuten tulos ei_osoitetta).
     "shelly_tuo",               # {laitteet[≤25]: {id, host (yksityinen IPv4), nimi?, huone?}, nimet, luo_huoneet, sijoita} → {tulokset: [{id, tulos, syy?}], huoneita_luotu}; HA:n shelly-lomake `user`+`host`
     # ── ♨️ HALLINTA 84 (Home 4, Niko 18.12.2026 lämminvesivaraaja) ──
     "varaajat",                 # [{laite: water_heater.*, nimi, teho_w, h_c, lammittaa, teho_anturi, energia_anturi, lammittaa_anturi, tanaan_kwh}]
