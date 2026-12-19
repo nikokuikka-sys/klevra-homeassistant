@@ -237,6 +237,16 @@ KOHDE_ID_AVAIMET = ("realestateId", "realEstateId", "realestateGuid", "id", "gui
 _KOHDE_ID = re.compile(r"^[A-Za-z0-9-]{8,64}$")
 
 
+def tarkenna_tulkinta(ulos):
+    """Koti 10 (Home 1 19.12.2026): kun vanha API hylkää käyttäjäpyynnön, mutta LK:n uusi pilvialusta (novacache) palauttaa kohteen
+    samalla tokenilla, tulkinta ei ole «token hylätty» vaan «tili on uudella alustalla». Klevran LK-versio 1.2.0 osaa sen."""
+    nova = ulos.get("nova") or {}
+    if ulos.get("tulkinta") in ("token_hylatty", "muu") and any(
+            isinstance(m, dict) and m.get("tulos") == "loytyi" for m in nova.values()):
+        ulos["tulkinta"] = "uusi_alusta"
+    return ulos
+
+
 def kohde_id(data):
     """Kohdelistan (tai olion «realestates»-listan) 1. alkion id, jos se on tunnisteen muotoinen; muuten None.
     🔴 Arvo on tunniste: vain ketjukokeen polkuun, ei koskaan tulokseen."""

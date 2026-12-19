@@ -249,3 +249,19 @@ def test_ketju_ei_palauta_kohteen_idta():
     assert 'if kohde is None and r.status == 200 and koe.startswith("realestates"):' in lohko and "kohde = kohde_id(rd)" in lohko
     assert 'kokeet["nova_kohde_id_loytyi"] = 1 if kohde else 0' in lohko and "nuid = p = kohde = None" in lohko
     assert "nova[nimi] = kohde" not in lohko and "kokeet[nimi] = kohde" not in lohko
+
+
+# ── Koti 10 (19.12.2026): uusi alusta tulkintana ─────────────────────────────────────────────────────────────────────────────
+def test_tulkinta_uusi_alusta_kun_novacache_loytaa_kohteen():
+    loytyi = {"novacache_rakenne_false": {"tulos": "loytyi", "pituus": 1}, "nova_auth_user": None}
+    assert D.tarkenna_tulkinta({"tulkinta": "token_hylatty", "nova": loytyi})["tulkinta"] == "uusi_alusta"
+    assert D.tarkenna_tulkinta({"tulkinta": "token_hylatty", "nova": {"x": {"tulos": "tyhja"}}})["tulkinta"] == "token_hylatty"
+    assert D.tarkenna_tulkinta({"tulkinta": "token_hylatty", "nova": None})["tulkinta"] == "token_hylatty"
+    assert D.tarkenna_tulkinta({"tulkinta": "salasana_hylatty", "nova": loytyi})["tulkinta"] == "salasana_hylatty"
+    assert D.tarkenna_tulkinta({"tulkinta": "toimii", "nova": loytyi})["tulkinta"] == "toimii"
+
+
+def test_tulkinta_tarkennetaan_molemmissa_paluissa():
+    f = (pathlib.Path(__file__).resolve().parents[1] / "custom_components" / "klevra" / "hallinta.py").read_text(encoding="utf-8")
+    assert 'return {"lk": tarkenna_tulkinta({**laajenna(' in f
+    assert 'tulos["nova"] = nova or None\n        tarkenna_tulkinta(tulos)' in f
