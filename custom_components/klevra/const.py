@@ -318,6 +318,10 @@ HALLINTA_TOIMINNOT = (
     "alueet",          # alueet (huoneet) ja kerrokset
     "alue_tallenna",   # uusi alue tai nimen/kerroksen muutos
     "alue_poista",     # alue pois (laitteet jäävät ilman aluetta)
+    # ── 🏠 HALLINTA 89 (Home 5, Home 1 19.12.2026: kerrosten hallinta; numero ja versio nostetaan julkaisussa) ──
+    "kerros_tallenna",  # {id?, nimi, taso?}: uusi kerros tai nimen/tason muutos (HA:n floor-rekisteri)
+    "kerros_poista",    # {id}: kerros pois, alueet vapautuvat kerroksesta eikä huoneita poisteta
+    "kerros_jarjesta",  # {idt: [...]}: kaikki kerrokset ylhäältä alas; ylin saa suurimman tason (HA:n level kasvaa ylöspäin)
     # ── 1.22.0 (HALLINTA_VERSIO 12): laitteen arvioitu teho sovelluksesta [Niko 14.12.2026] ──
     "tehot",           # laitteet, joille on annettu teho (arvioitu energia, sensor.py)
     "teho_aseta",      # yhden laitteen teho W; 0 poistaa arvioinnin
