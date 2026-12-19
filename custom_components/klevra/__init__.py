@@ -434,6 +434,15 @@ async def async_setup(hass, config):
     return True
 
 
+
+def seuraava_vali(arvo):
+    """Palvelimen pyytämä tauko ennen seuraavaa kyselyä. 🔴 1.110.0 (Home 4, nouto-hanta-1219): 0 on kelvollinen arvo
+    (palvelin sulkeutuu ja pyytää heti uuden kyselyn), eikä sitä saa tulkita puuttuvaksi; puuttuva tai kelvoton → OLETUS_VALI."""
+    try:
+        return OLETUS_VALI if arvo is None else max(0, min(int(arvo), 300))
+    except (TypeError, ValueError):
+        return OLETUS_VALI
+
 class Klevrasilta:
     """Lähettää tilat attribuutteineen ja suorittaa komennot."""
 
@@ -893,7 +902,7 @@ class Klevrasilta:
                     await self._aja_komento(komento)
                 await self._jako.jaa(data.get("hallinta"))
 
-                self.vali = 0 if self._tulokset else int(data.get("seuraava_s") or OLETUS_VALI)
+                self.vali = 0 if self._tulokset else seuraava_vali(data.get("seuraava_s"))
                 self._virheita = 0
 
             except Exception as e:  # noqa: BLE001
