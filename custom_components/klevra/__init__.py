@@ -447,7 +447,7 @@ class Klevrasilta:
         self._huoneet = {}
         # 🛠 Hallintakanava [RANTA 17.11.2026]. Tulokset lähtevät SEURAAVALLA
         # havaintokutsulla — ei omaa reittiä, ei omaa yhteyttä.
-        self.hallinta = Hallinta(hass, jaettu=self._jaettu)
+        self.hallinta = Hallinta(hass, jaettu=self._jaettu, rajattu=lambda: bool(self.suodatin))
         self._tulokset = []
         # ⚡ klevra-home #569/#570: lukutoiminnot rinnakkain taustalla, tulos heti (rinnakkain.py). Muuttavat järjestyksessä.
         from .rinnakkain import Tehtavajako

@@ -490,10 +490,14 @@ def puhdista_tiedot(tiedot, entiteetti):
 class Hallinta:
     """Nimetyt hallintatoiminnot. Yksi instanssi per silta."""
 
-    def __init__(self, hass, jaettu=None):
+    def __init__(self, hass, jaettu=None, rajattu=None):
         self.hass = hass
         # 🧩 1.17.0: «Jaettavat laitteet» -rajaus. Ryhmään saa vain jaettuja laitteita.
         self.jaettu = jaettu
+        # 🔴 1.110.0 (Niko 19.12.2026 «vain_omistaja» omassa kodissa): silta antaa `jaettu`-funktion AINA, joten pelkkä
+        # `jaettu is not None` piti jokaista kotia rajattuna ja esti laite_kaytto-, entiteetti_ota_kayttoon- ja
+        # slzb_rooli_vaihda-toiminnot kaikilta. Rajaus on päällä vain, kun «Jaettavat laitteet» -suodatin on asetettu.
+        self.rajattu = rajattu
         # Flow't, jotka Klevra aloitti. Vain näitä (ja HA:n löytämiä) saa jatkaa.
         self.omat_flowt = set()
         # ⚡ 1.22.0: config entry (asetetaan __init__.py:ssä; YAML-asennuksessa None) ja odottavat tehot.
@@ -1702,12 +1706,18 @@ class Hallinta:
                 break
         return {"entiteetit_poissa": sorted(rivit, key=lambda r: r["nimi"].lower())}
 
+    def _koko_koti_estetty(self):
+        """Koko kotiin vaikuttava toiminto estetään, kun Klevralle on jaettu vain osa laitteista («Jaettavat laitteet»)."""
+        if callable(self.rajattu):
+            return bool(self.rajattu())
+        return self.jaettu is not None
+
     async def _entiteetti_ota_kayttoon(self, tiedot):
         """Ota integraation oletuksena pois päältä oleva entiteetti käyttöön (sama kuin HA:n «Ota käyttöön»). Vahvistus pakollinen:
         HA lataa integraation uudelleen noin 30 s kuluttua, jolloin laitteen muutkin entiteetit voivat hetkeksi katketa."""
         from homeassistant.helpers import entity_registry
 
-        if self.jaettu is not None:
+        if self._koko_koti_estetty():
             raise Hylatty("vain_omistaja")
         if tiedot.get("vahvistettu") is not True:
             raise Hylatty("vahvistus_tarvitaan")
@@ -1737,7 +1747,7 @@ class Hallinta:
         HA merkitsee laitteen entiteetit pois ja lataa integraation uudelleen noin 30 s kuluttua, kun laite palautetaan."""
         from homeassistant.helpers import device_registry
 
-        if self.jaettu is not None:
+        if self._koko_koti_estetty():
             raise Hylatty("vain_omistaja")
         if tiedot.get("vahvistettu") is not True:
             raise Hylatty("vahvistus_tarvitaan")
@@ -4592,7 +4602,7 @@ class Hallinta:
         return await self._slzb("radiot", ip, zha_haku=self._zha_haku())
 
     async def _slzb_rooli_vaihda(self, tiedot):
-        if self.jaettu is not None:
+        if self._koko_koti_estetty():
             raise Hylatty("vain_omistaja")
         ip = await self._slzb_osoite(tiedot)
         return await self._slzb("vaihda", ip, tiedot.get("radio"), str(tiedot.get("rooli") or ""), tiedot.get("vahvistettu"),
