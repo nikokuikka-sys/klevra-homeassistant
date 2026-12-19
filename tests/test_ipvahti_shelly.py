@@ -1,0 +1,134 @@
+"""🔌 IP-vaihdon seuranta Shellylle (Shelly Cloud -apuri, erä 3): `GET /shelly` kertoo MAC:n, entryn unique_id on sama MAC.
+Vartijat: vain täsmäävä MAC vaihtaa osoitteen, kaksi osumaa tai toinen laite ei vaihda, MAC ei lähde lokiin eikä tapahtumaan."""
+import asyncio
+import json
+import sys
+import types
+from types import SimpleNamespace as N
+
+from test_silta import _lataa
+
+V = _lataa("ipvahti")
+LH = _lataa("laitehaku")
+
+MAC = "e4b3233f8960"
+
+
+def _runko(**kw):
+    return json.dumps(kw).encode()
+
+
+def test_shelly_mac_gen1_ja_gen2():
+    assert LH.shelly_mac(_runko(type="SHSW-1", mac="E4B3233F8960", auth=False)) == MAC            # Gen1
+    assert LH.shelly_mac(_runko(id="shellyplus1pm-e4b3233f8960", mac="E4B3233F8960", gen=2)) == MAC  # Gen2+
+    assert LH.shelly_mac(_runko(gen=2, mac="E4:B3:23:3F:89:60")) == MAC
+
+
+def test_shelly_mac_hylkaa_muut():
+    for huono in (b"", b"ei json", b"[]", _runko(mac="E4B3233F8960"),                  # ei Shellyn kenttää
+                  _runko(type="x", mac="E4B3233F89"), _runko(type="x", mac="ZZB3233F8960"), _runko(type="x"), _runko(type="x", mac="E4B3233F8960FF"),
+                  _runko(type="x", mac=None)):
+        assert LH.shelly_mac(huono) is None, huono
+
+
+def test_entryn_unique_id():
+    assert V.shelly_mac_entrysta("E4B3233F8960") == MAC and V.shelly_mac_entrysta("e4:b3:23:3f:89:60") == MAC
+    assert V.shelly_mac_entrysta("abc") is None and V.shelly_mac_entrysta(None) is None and V.shelly_mac_entrysta("E4B3233F8960EXTRA") is None
+
+
+def test_uusi_osoite_vain_samalla_macilla():
+    k = {"host": "10.0.0.5", "mac": MAC}
+    assert V.valitse_shelly_osoite(k, {"10.0.0.7": MAC, "10.0.0.8": "aabbccddeeff"}) == "10.0.0.7"
+    assert V.valitse_shelly_osoite(k, {"10.0.0.8": "aabbccddeeff"}) is None            # toinen laite
+    assert V.valitse_shelly_osoite(k, {"10.0.0.5": MAC}) is None                         # sama osoite
+    assert V.valitse_shelly_osoite(k, {"10.0.0.7": MAC, "10.0.0.9": MAC}) is None       # kaksi osumaa: ei arvata
+    assert V.valitse_shelly_osoite({"host": "x"}, {"10.0.0.7": MAC}) is None and V.valitse_shelly_osoite(None, {}) is None
+
+
+def test_hae_shelly_macit_skannaa_vain_aliverkon_ja_tunnistaa():
+    skannattu = []
+
+    async def skanneri(osoitteet, portti, polku, kokeile=None):
+        skannattu.append((len(osoitteet), portti))
+        return ["192.168.1.40", "192.168.1.41"]
+
+    async def tunnista(host):
+        return MAC if host == "192.168.1.40" else None
+
+    r = asyncio.run(LH.hae_shelly_macit([("192.168.1.10", 24)], skanneri, tunnista))
+    assert r == {"192.168.1.40": MAC} and skannattu == [(253, 80)]
+    # ei skannata julkista eikä Dockerin verkkoa
+    assert asyncio.run(LH.hae_shelly_macit([("8.8.8.8", 24), ("172.30.32.5", 24)], skanneri, tunnista)) == {}
+
+
+def test_seurattavat_sisaltaa_shellyn_eika_laitehaun_kohteita_laajenneta():
+    assert "shelly" in V.SEURATTAVAT and "vallox" in V.SEURATTAVAT
+    assert "shelly" not in LH.KOHTEET     # laitehaku-toiminto (käyttäjän painallus) ei saa alkaa skannata Shellyjä
+
+
+def _vahti(monkeypatch, entry, shelly_osoitteet):
+    class Store:
+        def __init__(self, *a, **k):
+            self.tallennettu = None
+
+        async def async_load(self):
+            return None
+
+        async def async_save(self, d):
+            self.tallennettu = d
+
+    st = types.ModuleType("homeassistant.helpers.storage")
+    st.Store = Store
+    ev = types.ModuleType("homeassistant.helpers.event")
+    netw = types.ModuleType("homeassistant.components.network")
+
+    async def adapterit(_h):
+        return [{"enabled": True, "ipv4": [{"address": "10.0.0.2", "network_prefix": 24}]}]
+
+    netw.async_get_adapters = adapterit
+    for n, m in (("homeassistant", types.ModuleType("homeassistant")), ("homeassistant.helpers", types.ModuleType("homeassistant.helpers")),
+                 ("homeassistant.helpers.storage", st), ("homeassistant.helpers.event", ev),
+                 ("homeassistant.components", types.ModuleType("homeassistant.components")), ("homeassistant.components.network", netw)):
+        monkeypatch.setitem(sys.modules, n, m)
+    paivitykset, tapahtumat, uudelleen = [], [], []
+
+    def async_update_entry(e, data=None):
+        paivitykset.append(data)
+        e.data = data
+
+    async def async_reload(i):
+        uudelleen.append(i)
+
+    async def exe(f, *a):
+        return f(*a)
+
+    hass = N(config_entries=N(async_entries=lambda *a: [entry], async_update_entry=async_update_entry, async_reload=async_reload),
+             bus=N(async_fire=lambda n, d: tapahtumat.append((n, d))), async_add_executor_job=exe,
+             async_create_task=lambda c: asyncio.ensure_future(c))
+    v = V.IpVahti(hass)
+
+    async def hae_macit(osoitteet):
+        return shelly_osoitteet
+
+    # `from . import laitehaku` hakee sys.modules-tietueesta sen version, jonka jokin testi latasi viimeksi: paikataan juuri se.
+    monkeypatch.setattr(sys.modules["klevra.laitehaku"], "hae_shelly_macit", lambda o, *a, **k: hae_macit(o))
+    return v, paivitykset, tapahtumat
+
+
+def test_vahti_vaihtaa_shellyn_hostin_ja_ei_vuoda_macia(monkeypatch):
+    async def aja():
+        entry = N(domain="shelly", entry_id="e1", title="Kattovalo", unique_id="E4B3233F8960", data={"host": "10.0.0.5"}, state="loaded")
+        v, paivitykset, tapahtumat = _vahti(monkeypatch, entry, {"10.0.0.7": MAC})
+        monkeypatch.setattr(V, "_arp_nyt", lambda: {})
+        await v.lataa()
+        await v.tarkista()                      # ladattu: kirjaus muistiin
+        assert v.kirjaukset["e1"] == {"host": "10.0.0.5", "mac": MAC}
+        entry.state = "setup_retry"
+        v._ei_kaynnissa["e1"] = 0               # ollut pitkään ei-ladattuna
+        await v.tarkista(_nyt=None)
+        assert paivitykset and paivitykset[-1]["host"] == "10.0.0.7"
+        assert v.kirjaukset["e1"]["host"] == "10.0.0.7"
+        assert MAC not in json.dumps(tapahtumat) and MAC not in json.dumps(v.loki)
+        assert v.loki and v.loki[-1]["domain"] == "shelly"
+
+    asyncio.run(aja())
