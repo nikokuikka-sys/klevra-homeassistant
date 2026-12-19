@@ -24,6 +24,13 @@ EI_VARMISTUNUT = "ei_varmistunut"        # muutos lähetetty, mutta laite ei vas
 HYLATTY = "hylatty"                      # laite hylkäsi asetuksen
 SYY_EI_SELVINNYT = "syy_ei_selvinnyt"
 
+# Ehdotuksen tulosluokat (HALLINTA 97, Niko 19.12.2026): vain luku, laitteeseen ei kosketa
+EHDOTUS = "ehdotus"                      # laite on DHCP:ssä ja osoite kelpaa: ehdotus {ip, netmask, gw, nameserver} mukana
+JO_KIINTEA = "jo_kiintea"                # laitteella on jo staattinen osoite: ei ehdoteta mitään
+EI_SAMASSA_VERKOSSA = "ei_samassa_verkossa"   # laitteen oma osoite ei ole annetun yhdyskäytävän aliverkossa
+EI_OSOITETTA = "ei_osoitetta"            # laite ei kerro omaa osoitettaan (ei yhteydessä tai osoite ei ole yksityinen IPv4)
+EI_VARMA = "ei_varma"                    # laitteen asetustila ei ole selvästi dhcp tai static: ohitetaan
+
 
 def yksityinen_ipv4(arvo) -> bool:
     try:
@@ -87,6 +94,45 @@ def sta_asetus(laite) -> dict:
     if laite.get("palauta"):
         return {"config": {"sta": {"ipv4mode": "dhcp"}}}
     return {"config": {"sta": {"ipv4mode": "static", "ip": laite["ip"], "netmask": laite["netmask"], "gw": laite["gw"], "nameserver": laite["nameserver"]}}}
+
+
+def siisti_ehdotuspyynto(x) -> dict | None:
+    """Kutsujan ehdotuspyyntö → {id, mac, gw, netmask, nameserver} tai None. Netmask oletus 255.255.255.0 ja nimipalvelin oletus = gw (näytetään käyttäjälle)."""
+    if not isinstance(x, dict):
+        return None
+    tunniste = str(x.get("id") or "")
+    mac = "".join(c for c in str(x.get("mac") or "").lower() if c in "0123456789abcdef")
+    if not tunniste or len(tunniste) > 40 or len(mac) != 12:
+        return None
+    gw = str(x.get("gw") or "").strip()
+    return {"id": tunniste, "mac": mac, "gw": gw, "netmask": str(x.get("netmask") or "255.255.255.0").strip(),
+            "nameserver": str(x.get("nameserver") or gw).strip()}
+
+
+def laske_ehdotus(tila, konfiguraatio, pyynto, arp_mac=None):
+    """Laitteen OMISTA tiedoista (WiFi.GetStatus, WiFi.GetConfig) → (tulos, ehdotus | None, syy | None).
+
+    Lähde: shelly-api-docs.shelly.cloud/gen2/ComponentsAndServices/WiFi (luettu 19.12.2026, lukijasubagentin parafraasina, ei sanatarkasti): GetStatus kertoo vain
+    `sta_ip` (ei yhdyskäytävää, peitettä eikä DNS:ää); GetConfig `sta.ipv4mode` on `dhcp` tai `static`, ja ip/netmask/gw/nameserver ovat käytössä vain tilassa static.
+    Siksi yhdyskäytävän antaa käyttäjä, ja laitteelta luetaan vain oma osoite ja tila. Fail-closed: epäselvä tieto → ei ehdotusta.
+    `arp_mac`: ARP-taulun MAC laitteen osoitteelle (None/"-" = ei merkintää); toisen laitteen MAC → varattu."""
+    sta_ip = str((tila or {}).get("sta_ip") or "").strip()
+    if not yksityinen_ipv4(sta_ip):
+        return EI_OSOITETTA, None, None
+    tila_ip = (((konfiguraatio or {}).get("sta")) or {}).get("ipv4mode")
+    if tila_ip == "static":
+        return JO_KIINTEA, None, None
+    if tila_ip != "dhcp":
+        return EI_VARMA, None, None
+    vika = tarkista_osoitteet(sta_ip, pyynto["netmask"], pyynto["gw"], pyynto["nameserver"])
+    if vika == "yhdyskaytava_eri_verkossa":
+        return EI_SAMASSA_VERKOSSA, None, None
+    if vika:
+        return OSOITE_EI_KELPAA, None, vika
+    muoto = ":".join(pyynto["mac"][i:i + 2] for i in range(0, 12, 2))
+    if arp_mac not in (None, "-") and arp_mac != muoto:
+        return VARATTU, None, None
+    return EHDOTUS, {"ip": sta_ip, "netmask": pyynto["netmask"], "gw": pyynto["gw"], "nameserver": pyynto["nameserver"]}, None
 
 
 def entry_macilla(entryt, mac):

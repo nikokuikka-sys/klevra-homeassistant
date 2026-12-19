@@ -5528,6 +5528,52 @@ class Hallinta:
             tulokset.append({"id": l["id"], "tulos": tulos, **({"syy": syy} if syy else {})})
         return {"tulokset": tulokset}
 
+    async def _shelly_kiintea_ip_ehdotus(self, tiedot):
+        """📌 HALLINTA 97 (Niko 19.12.2026, Home 1: käsin painettava, laitekohtainen vahvistus): ehdotus kiinteäksi osoitteeksi. VAIN LUKU.
+
+        {laitteet: [{id, mac, gw, netmask?, nameserver?}] (≤ 10)} → {tulokset: [{id, tulos, ehdotus?: {ip, netmask, gw, nameserver}, syy?}]}.
+        Laitteelta luetaan vain sen OMA osoite ja tila (`WiFi.GetStatus` sta_ip, `WiFi.GetConfig` sta.ipv4mode); yhdyskäytävän antaa käyttäjä (laite ei kerro sitä
+        dhcp-tilassa). Ehdotus vain, kun laite on dhcp:ssä, oma osoite on yhdyskäytävän aliverkossa eikä ARP kerro osoitteen olevan toisen laitteen. Mitään ei
+        muuteta. 🔴 MAC ei mene tulokseen eikä lokiin; osoitteet menevät vain tulokseen, jonka asukas hyväksyy ennen muutosta.
+        """
+        import asyncio
+
+        from . import ipvahti
+        from . import shellyip as SI
+
+        syote = tiedot.get("laitteet")
+        if not isinstance(syote, list) or not syote:
+            raise Hylatty("laitteet_puuttuvat")
+        pyynnot = [p for p in (SI.siisti_ehdotuspyynto(x) for x in syote[: SI.MAKS_LAITTEITA]) if p]
+        if not pyynnot:
+            raise Hylatty("laitteet_puuttuvat")
+        arp = ipvahti.lue_arp(self._arp_teksti())
+        shellyt = self.hass.config_entries.async_entries("shelly")
+        tulokset = []
+        for p in pyynnot:
+            tulos, ehdotus, syy = SI.SYY_EI_SELVINNYT, None, None
+            try:
+                entry = SI.entry_macilla(shellyt, p["mac"])
+                data = getattr(entry, "runtime_data", None)
+                rpc = getattr(getattr(data, "rpc", None), "device", None)
+                if entry is None:
+                    tulos = SI.EI_LOYDY
+                elif rpc is None:
+                    tulos = SI.EI_TUETTU
+                elif not getattr(rpc, "initialized", False):
+                    tulos = SI.EI_VASTAA
+                else:
+                    tila = await asyncio.wait_for(rpc.call_rpc("WiFi.GetStatus"), timeout=10)
+                    konf = await asyncio.wait_for(rpc.call_rpc("WiFi.GetConfig"), timeout=10)
+                    oma = str((tila or {}).get("sta_ip") or "").strip()
+                    tulos, ehdotus, syy = SI.laske_ehdotus(tila, konf, p, arp.get(oma))
+            except asyncio.TimeoutError:
+                tulos = SI.EI_VASTAA
+            except Exception as virhe:  # noqa: BLE001 — yksi laite ei kaada muita; vain tyyppi kerrotaan (ei osoitetta)
+                tulos, syy = SI.SYY_EI_SELVINNYT, type(virhe).__name__
+            tulokset.append({"id": p["id"], "tulos": tulos, **({"ehdotus": ehdotus} if ehdotus else {}), **({"syy": syy} if syy else {})})
+        return {"tulokset": tulokset}
+
     async def _shelly_asetukset(self, _tiedot):
         """🔌 HALLINTA 68: Shelly-laitteiden input-tyypit, in_mode ja laitteen omat paikalliset toiminnot (shellyasetukset.py).
         Vain luku. Nukkuvat ja alustamattomat laitteet ohitetaan syyn kanssa; yhden laitteen virhe ei kaada muita."""
