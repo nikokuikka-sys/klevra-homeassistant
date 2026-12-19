@@ -228,8 +228,10 @@ RYHMA_MAX = 10
 #    DHCP:hen, varmistus uudesta osoitteesta); amina_quirk_tila.kaytossa (HA käynnistynyt quirkin asennuksen jälkeen).
 #    1.117.0 / HALLINTA 91 (Home 4, Home 1 19.12.2026): lk_vaihda – vanha LK Systems (angoyd) vaihdetaan Klevran haaraan
 #    (R7media/klevra-lksystems) varmuuskopioineen; virheessä palautus. Niko hyväksyi haaran käyttöönoton 19.12.2026.
-HALLINTA_VERSIO = 91
-LISAOSA_VERSIO = "1.117.0"
+#    1.118.0 / HALLINTA 92 (Home 8 #186, Home 1 19.12.2026): shelly_tuo – osoite kodin ARP-taulusta MAC:lla, kun Shelly Cloud
+#    ei kertonut osoitetta; vain yksiselitteinen yksityinen osoite, muuten ei_osoitetta (ei arvata).
+HALLINTA_VERSIO = 92
+LISAOSA_VERSIO = "1.118.0"
 #    HALLINTA 82 (Home 7, Home 1 18.12.2026; versionumero annetaan julkaisussa): lataus_aikataulu – laturin älylataus kotona
 #    (Shelly EVE01 HA:n kautta): virtaraja (number.*, A) ja latauskytkin (switch.*, SAMA laite) jaksoittain, enintään 6 h, palautus ja käsin-ohitus 2 h.
 #    HALLINTA 83 (Home 9, Home 1 18.12.2026; versionumero annetaan julkaisussa): ilmanvaihto_profiili – Valloxin profiili ajastimella (vallox.set_profile).
