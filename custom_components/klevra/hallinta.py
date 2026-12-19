@@ -5272,6 +5272,84 @@ class Hallinta:
         except OSError:
             return ""
 
+    async def _shelly_ble(self, tiedot):
+        """📌 HALLINTA 95 (Shelly BLU, Niko 19.12.2026): Gen2+ Shellyn Bluetooth-skanneri päälle (`ble_scanner_mode`), yksi laite kerrallaan.
+
+        {laitteet: [{id, mac}] (≤ 10), tila?: "auto" | "passive" (oletus auto)} → {tulokset: [{id, tulos}]}. `tulos`: asetettu / jo_asetettu (skanneri
+        oli jo päällä, valintaa ei ylikirjoiteta) / ei_loydy / ei_tuettu / ei_varmistunut / syy_ei_selvinnyt. Optio asetetaan entryyn ja entry ladataan
+        uudelleen; HA asentaa laitteelle skriptin (laite voi käynnistyä uudelleen). 🔴 MAC ei mene tulokseen eikä lokiin.
+        """
+        import asyncio
+
+        from . import shellyble as SB
+        from . import shellyip as SI
+
+        syote = tiedot.get("laitteet")
+        if not isinstance(syote, list) or not syote:
+            raise Hylatty("laitteet_puuttuvat")
+        laitteet = [l for l in (SB.siisti_laite(x) for x in syote[: SB.MAKS_LAITTEITA]) if l]
+        if not laitteet:
+            raise Hylatty("laitteet_puuttuvat")
+        tila = SB.siisti_tila(tiedot.get("tila"))
+        entryt = self.hass.config_entries
+        tulokset = []
+        for l in laitteet:
+            tulos = SB.SYY_EI_SELVINNYT
+            try:
+                entry = SI.entry_macilla(entryt.async_entries("shelly"), l["mac"])
+                data = getattr(entry, "runtime_data", None)
+                if entry is None:
+                    tulos = SB.EI_LOYDY
+                elif getattr(getattr(data, "rpc", None), "device", None) is None or not getattr(data, "rpc_supports_scripts", False) or getattr(data, "rpc_zigbee_firmware", False):
+                    tulos = SB.EI_TUETTU
+                elif str((entry.options or {}).get(SB.SKANNERI_AVAIN, SB.SKANNERI_POIS)) != SB.SKANNERI_POIS:
+                    tulos = SB.JO_ASETETTU
+                else:
+                    entryt.async_update_entry(entry, options={**dict(entry.options or {}), SB.SKANNERI_AVAIN: tila})
+                    await asyncio.wait_for(entryt.async_reload(entry.entry_id), timeout=40)
+                    tulos = SB.ASETETTU if _arvo(entry.state) == "loaded" else SB.EI_VARMISTUNUT
+            except asyncio.TimeoutError:
+                tulos = SB.EI_VARMISTUNUT
+            except Exception as virhe:  # noqa: BLE001 — yksi virhe ei kaada muita; osoitetta ei kirjata
+                _LOGGER.warning("shelly_ble epäonnistui (%s)", type(virhe).__name__)
+            tulokset.append({"id": l["id"], "tulos": tulos})
+        return {"tulokset": tulokset}
+
+    async def _bthome_hyvaksy(self, tiedot):
+        """📌 HALLINTA 95: hyväksy `bthome`-löydöt, joiden MAC on annetussa listassa (kodin Shelly Cloud -laitelista).
+
+        {macit: [12 heksaa] (≤ 300)} → {lisatty, salattu, epaonnistui}: määrät. Muita löytöjä ei koskaan hyväksytä; salatut jäävät käyttäjälle
+        (avainta ei haeta). 🔴 MAC:t eivät mene tulokseen eikä lokiin.
+        """
+        from . import shellyble as SB
+
+        macit = SB.siisti_macit(tiedot.get("macit"))
+        if not macit:
+            raise Hylatty("macit_puuttuvat")
+        entryt = self.hass.config_entries
+        lisatty = salattu = epaonnistui = 0
+        for f in list(entryt.flow.async_progress()):
+            if f.get("handler") != "bthome" or SB.flow_mac(f) not in macit:
+                continue
+            laji = SB.flow_laji(f)
+            if laji == "salattu":
+                salattu += 1
+            elif laji == "valmis":
+                flow_id = f.get("flow_id")
+                self.omat_flowt.add(flow_id)
+                try:
+                    vast = await entryt.flow.async_configure(flow_id, {})
+                    if _arvo(vast.get("type")) == "create_entry":
+                        lisatty += 1
+                    else:
+                        epaonnistui += 1
+                except Exception as virhe:  # noqa: BLE001
+                    epaonnistui += 1
+                    _LOGGER.warning("bthome_hyvaksy epäonnistui (%s)", type(virhe).__name__)
+                finally:
+                    self.omat_flowt.discard(flow_id)
+        return {"lisatty": lisatty, "salattu": salattu, "epaonnistui": epaonnistui}
+
     async def _shelly_kiintea_ip(self, tiedot):
         """📌 HALLINTA 90 (Shelly-apuri erä 4, Niko 19.12.2026): Gen2+ Shellyn kiinteä IP tai paluu automaattiseen osoitteeseen (shellyip.py).
 
