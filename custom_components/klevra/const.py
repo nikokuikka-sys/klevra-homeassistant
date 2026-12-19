@@ -234,8 +234,10 @@ RYHMA_MAX = 10
 #    perutaan ja tulee flow_aikaraja (diagnoosi ilman syötettä). Niko: LK-lisäys jäi «Lähetetään Home Assistantille…».
 #    1.120.0 / HALLINTA 94 (Home 4 #191, Home 1 19.12.2026): integraatio_lataa_uudelleen (vain Klevran luettelon entry,
 #    tilat setup_retry/setup_error/not_loaded) ja iot_class käynnistymättömien entryjen tilaan.
+# ── 1.121.0 (HALLINTA_VERSIO 94, ei uusia toimintoja): lk_diagnoosi vaihe B ──
+#    userid-claimin nimi ja rakennekoe tokenin userid:llä (#193). Ei arvoja tulokseen.
 HALLINTA_VERSIO = 94
-LISAOSA_VERSIO = "1.120.0"
+LISAOSA_VERSIO = "1.121.0"
 #    HALLINTA 82 (Home 7, Home 1 18.12.2026; versionumero annetaan julkaisussa): lataus_aikataulu – laturin älylataus kotona
 #    (Shelly EVE01 HA:n kautta): virtaraja (number.*, A) ja latauskytkin (switch.*, SAMA laite) jaksoittain, enintään 6 h, palautus ja käsin-ohitus 2 h.
 #    HALLINTA 83 (Home 9, Home 1 18.12.2026; versionumero annetaan julkaisussa): ilmanvaihto_profiili – Valloxin profiili ajastimella (vallox.set_profile).
