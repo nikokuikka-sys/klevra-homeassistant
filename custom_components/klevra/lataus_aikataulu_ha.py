@@ -22,6 +22,7 @@ class LatausHallinta:
         self._varasto = Store(hass, 1, "klevra.lataus")
         self.a = LatausAikataulut()
         self._purut = []
+        self.suodata = None   # 🔴 kuormanhallinta (kuormanhallinta_ha.py) rajaa aikataulun komennot ennen niiden ajoa
 
     async def lataa(self):
         self.a = LatausAikataulut(await self._varasto.async_load())
@@ -86,6 +87,8 @@ class LatausHallinta:
 
     async def _aja(self):
         toimet = self.a.tick(time.time(), self.laite)
+        if self.suodata is not None:
+            toimet = self.suodata(toimet)
         await self._tee(toimet)
         await self.tallenna()
 

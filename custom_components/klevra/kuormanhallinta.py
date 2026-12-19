@@ -1,0 +1,373 @@
+"""Paikallinen kuormanhallinta (pääsulake), säännöt ilman Home Assistantia (HALLINTA_VERSIO 86, Niko 19.12.2026).
+
+Niko 19.12.: «haluan että tämä kuorman hallinta toimii paikallisesti Home Assistant kautta ensisijaisesti.» Suunnitelma: klevra-home
+`docs/suunnitelmat/kuorma-paikallinen-1219.md` (hyväksytty). Laskenta on kopio palvelimen `kotiKuorma.js saada()`:sta, korjauksin H2/H3:
+  · H2: laturin OMA virta vaiheittain (laturin mitatut vaihevirrat tai teho jaettuna laturin OIKEALLA vaihemäärällä), ei oletusta.
+  · H3: lukeman ikä on «viimeksi nähty» (HA:n last_reported), ei last_updated; vanhentuu 60 s jälkeen.
+Palvelin lähettää asetukset (`kuorma_hallinta`), lisäosa säätää laturin virtaa paikallisesti tilatapahtumista. Aikataulun virta
+(lataus_aikataulu) on katto: kuormanhallinta ei koskaan nosta sen yli.
+
+Periaatteet:
+  · 🔴 Virta ei koskaan yli [min_a, max_a] eikä yli laitteen oman rajan (tarkistetaan pyynnössä ja ajettaessa).
+  · 🔴 VIKASUOJA: mittarin lukema yli KUORMA_VANHA_S sekuntia vanha, puuttuu tai on unavailable → laturi minimivirtaan.
+    Jos laturin omaa mittausta ei ole (laturi päällä) → sama. Ei koskaan nostoa sokkona.
+  · 🔴 Vain number.* (A) ja SAMAN laitteen switch.*; mittarit sensor.*.
+  · 🔴 Alas heti, ylös askelittain (NOSTO_VIIVE_S, nosto_askel_a). Oma tauko jatkuu vasta kun tilaa on ollut PALUU_VIIVE_S.
+  · 🔴 Palautus talteen otettuun tilaan vanhenemisessa ja poistossa. Käsin-ohitus 2 h kuten lataus_aikataulu.
+  · Lokiin vain entiteetti, tila ja ampeerit.
+Toimet: ("virta", number_entity, ampeerit) · ("kytkin", switch_entity, "on" | "off")
+"""
+import math
+import re
+
+from .lataus_aikataulu import KH, KYTKIN, NUMERO, _luku, _numero, lue_aika
+
+KUORMA_VANHA_S = 60          # 🔴 lukema vanhenee (suunnitelma §3)
+NOSTO_VIIVE_S = 10
+PALUU_VIIVE_S = 30
+MAX_KESTO_S = 24 * 3600      # palvelin uusii; vanhetessa palautus
+TAUKO_S = 2 * 3600
+ARMAHDUS_S = 120
+TOLERANSSI_A = 0.5
+ANTURI = re.compile(r"^sensor\.[a-z0-9_]{1,80}$")
+
+
+class KuormaVirhe(Exception):
+    """Hylätty pyyntö. Viesti on syy-koodi."""
+
+
+def _anturi(x, virhe):
+    if not isinstance(x, str) or not ANTURI.match(x):
+        raise KuormaVirhe(virhe)
+    return x
+
+
+def _anturit(xs, n_min, n_max, virhe):
+    if not isinstance(xs, list) or not n_min <= len(xs) <= n_max:
+        raise KuormaVirhe(virhe)
+    out = [_anturi(x, virhe) for x in xs]
+    if len(set(out)) != len(out):
+        raise KuormaVirhe(virhe)
+    return out
+
+
+def _l(x, lo, hi, oletus, virhe):
+    if x is None:
+        return oletus
+    try:
+        v = _luku(x, virhe)
+    except Exception:
+        raise KuormaVirhe(virhe) from None
+    if not lo <= v <= hi:
+        raise KuormaVirhe(virhe)
+    return v
+
+
+def laske(r, lk, laturi_kytkin_paalla, virta_nyt, katto_a, nyt):
+    """PUHDAS SÄÄTÖPÄÄTÖS (vrt. kotiKuorma.js saada). `lk` = {"mittari": [(arvo, ika_s)…] (3 vaihetta TAI 1 teho W),
+    "laturi": [(arvo, ika_s)…] tai None}. Palauttaa {virta, kytke, syy, muu_a, vapaa_a, tavoite_a, rajaava_vaihe, muu_vaihe_a}.
+    Muistia muutetaan paikallaan (r["muisti"])."""
+    m = r["muisti"]
+    V, mn, mx = r["jannite_v"], r["min_a"], r["max_a"]
+    omat = [p - 1 for p in r["laturin_vaiheet"]]
+    n = len(omat)
+    ulos = lambda **o: {"virta": None, "kytke": None, "muu_a": None, "vapaa_a": None, "tavoite_a": None, "rajaava_vaihe": None, "muu_vaihe_a": None, **o}  # noqa: E731
+    alas = lambda syy: ulos(virta=(mn if laturi_kytkin_paalla and virta_nyt is not None and virta_nyt > mn else None), syy=syy)  # noqa: E731
+
+    def tuore(x):
+        return x is not None and x[0] is not None and x[1] is not None and x[1] <= KUORMA_VANHA_S
+
+    mitt = lk.get("mittari") or []
+    if not mitt or not all(tuore(x) for x in mitt) or any(x[0] < 0 for x in mitt):
+        m["ylos_alkaen"] = None
+        return alas("mittari_ei_vastaa")   # 🔴 vikasuoja: vanha/puuttuva mittari → minimiin
+    # Laturin oma virta vaiheittain (H2). Kytkin pois → 0.
+    if laturi_kytkin_paalla:
+        lat = lk.get("laturi")
+        if not lat or not all(tuore(x) for x in lat) or any(x[0] < 0 for x in lat):
+            m["ylos_alkaen"] = None
+            return alas("ei_laturin_tehoa")
+        if lk.get("laturi_laji") == "vaiheet":
+            oma = {omat[i]: lat[i][0] for i in range(n)}
+        else:
+            oma = {i: lat[0][0] / (V * n) for i in omat}
+    else:
+        oma = {i: 0.0 for i in omat}
+    if len(mitt) == 3:
+        muu_v = [max(0.0, mitt[i][0] - oma.get(i, 0.0)) for i in range(3)]
+        rv = max(omat, key=lambda i: muu_v[i])
+        muu_a = muu_v[rv]
+    else:
+        muu_a = max(0.0, mitt[0][0] - sum(oma.values()) * V) / (V * n)
+        muu_v, rv = None, omat[0]
+    vapaa = r["paasulake_a"] - r["marginaali_a"] - muu_a
+    raja = math.floor(min(mx, vapaa))              # kuorman salliman virran yläraja (ennen aikataulun kattoa)
+    tavoite = max(0, min(raja, math.floor(katto_a) if katto_a is not None else raja))
+    perus = {"muu_a": round(muu_a, 1), "vapaa_a": round(vapaa, 1), "tavoite_a": tavoite, "rajaava_vaihe": rv + 1,
+             "muu_vaihe_a": round(muu_a, 1)}
+
+    if raja < mn:                                   # ei mahdu edes minimi → tauko
+        m["ylos_alkaen"] = m["paluu_alkaen"] = None
+        if laturi_kytkin_paalla:
+            m["pysaytti"] = "kuorma"
+            return ulos(**perus, kytke=False, syy="tauko_kuorma")
+        return ulos(**perus, syy="tauko_kuorma" if m.get("pysaytti") else "pois_paalta")
+    if not laturi_kytkin_paalla:
+        if not m.get("pysaytti"):
+            return ulos(**perus, syy="pois_paalta")     # asukkaan sammuttamaa ei käynnistetä
+        if raja < mn + 1:
+            m["paluu_alkaen"] = None
+            return ulos(**perus, syy="tauko_kuorma")
+        if not m.get("paluu_alkaen"):
+            m["paluu_alkaen"] = nyt
+        if nyt - m["paluu_alkaen"] < PALUU_VIIVE_S:
+            return ulos(**perus, syy="palaamassa")
+        m["pysaytti"] = m["paluu_alkaen"] = m["ylos_alkaen"] = None
+        m["nostettu"] = nyt
+        return ulos(**perus, kytke=True, virta=mn, syy="jatkuu")
+    m["pysaytti"] = m["paluu_alkaen"] = None
+    if virta_nyt is None:
+        return ulos(**perus, virta=mn, syy="virta_tuntematon")
+    tavoite = max(mn, tavoite)
+    if tavoite < virta_nyt:
+        m["ylos_alkaen"] = None
+        return ulos(**perus, virta=tavoite, syy="lasku")
+    if tavoite > virta_nyt:
+        if not m.get("ylos_alkaen"):
+            m["ylos_alkaen"] = nyt
+        if nyt - m["ylos_alkaen"] < NOSTO_VIIVE_S or (m.get("nostettu") and nyt - m["nostettu"] < NOSTO_VIIVE_S):
+            return ulos(**perus, syy="nousu_odottaa")
+        m["nostettu"] = nyt
+        return ulos(**perus, virta=min(tavoite, virta_nyt + r["nosto_askel_a"]), syy="nosto")
+    m["ylos_alkaen"] = None
+    return ulos(**perus, syy="tasapaino")
+
+
+class KuormaHallinta:
+    """Asetukset virtanumeron entity_id:n mukaan. `data` on aiemmin `talteen()`-metodilla tallennettu sanakirja."""
+
+    KENTAT = ("kh", "versio", "voimassa_asti", "kytkin", "mittari", "mittari_laji", "laturi", "laturi_laji", "laturin_vaiheet", "paasulake_a",
+              "marginaali_a", "jannite_v", "min_a", "max_a", "nosto_askel_a")
+
+    def __init__(self, data=None):
+        self.a = {}
+        for eid, r in ((data or {}).get("hallinnat") or {}).items():
+            try:
+                o = {k: r[k] for k in self.KENTAT}
+                o.update({"muisti": dict(r.get("muisti") or {}), "talteen": r.get("talteen"), "odotettu": r.get("odotettu"),
+                          "tauko_asti": r.get("tauko_asti"), "virhe": r.get("virhe"), "tila": r.get("tila")})
+                self.a[eid] = o
+            except (KeyError, TypeError, ValueError):
+                continue
+
+    def talteen(self):
+        return {"hallinnat": self.a}
+
+    # ── Pyynnöt ────────────────────────────────────────────────────────
+
+    def aseta(self, virta_eid, kytkin_eid, kh, versio, voimassa_asti, a, virta, kytkin, nyt):
+        """`a` = asetukset (ks. moduulin ylätekstit). `virta`/`kytkin` kuten lataus_aikataulu. Palauttaa {"voimassa_asti"}."""
+        if not isinstance(virta_eid, str) or not NUMERO.match(virta_eid):
+            raise KuormaVirhe("entiteetti_ei_kelpaa")
+        if not isinstance(kytkin_eid, str) or not KYTKIN.match(kytkin_eid):
+            raise KuormaVirhe("kytkin_ei_kelpaa")
+        if virta is None or kytkin is None:
+            raise KuormaVirhe("entiteettia_ei_loydy")
+        if virta.get("yksikko") != "A":
+            raise KuormaVirhe("ei_virtaraja")
+        dn, dx = virta.get("min"), virta.get("max")
+        if not all(isinstance(x, (int, float)) and not isinstance(x, bool) and x == x for x in (dn, dx)) or not dx >= dn or dx <= 0:
+            raise KuormaVirhe("virtarajat_puuttuvat")
+        if not virta.get("laite_id") or virta.get("laite_id") != kytkin.get("laite_id"):
+            raise KuormaVirhe("kytkin_eri_laitteelta")   # 🔴 vain saman laitteen kytkin
+        if not isinstance(kh, str) or not KH.match(kh):
+            raise KuormaVirhe("kh_ei_kelpaa")
+        if isinstance(versio, bool) or not isinstance(versio, int) or versio < 0:
+            raise KuormaVirhe("versio_ei_kelpaa")
+        vanha = self.a.get(virta_eid)
+        if vanha is not None and versio < vanha["versio"]:
+            raise KuormaVirhe("vanhentunut_versio")
+        try:
+            asti = min(lue_aika(voimassa_asti), nyt + MAX_KESTO_S)
+        except Exception:
+            raise KuormaVirhe("aika_ei_kelpaa") from None
+        if asti <= nyt:
+            raise KuormaVirhe("voimassa_asti_mennyt")
+        if not isinstance(a, dict):
+            raise KuormaVirhe("asetukset_puuttuvat")
+        if "mittari_vaiheet" in a:
+            mittari, laji = _anturit(a["mittari_vaiheet"], 3, 3, "mittari_ei_kelpaa"), "vaiheet"
+        else:
+            mittari, laji = [_anturi(a.get("mittari_teho"), "mittari_ei_kelpaa")], "teho"
+        vaiheet = a.get("laturin_vaiheet", [1, 2, 3])
+        if not isinstance(vaiheet, list) or not 1 <= len(vaiheet) <= 3 or len(set(vaiheet)) != len(vaiheet) \
+                or any(isinstance(x, bool) or x not in (1, 2, 3) for x in vaiheet):
+            raise KuormaVirhe("laturin_vaiheet_ei_kelpaa")
+        vaiheet = sorted(vaiheet)
+        if "laturi_vaiheet_a" in a:    # 🔴 laturin OMA virta: mitattu vaiheittain (H2) tai teho
+            laturi, llaji = _anturit(a["laturi_vaiheet_a"], len(vaiheet), len(vaiheet), "laturin_mittaus_ei_kelpaa"), "vaiheet"
+        elif a.get("laturi_teho") is not None:
+            laturi, llaji = [_anturi(a["laturi_teho"], "laturin_mittaus_ei_kelpaa")], "teho"
+        else:
+            raise KuormaVirhe("laturin_mittaus_puuttuu")   # ilman laturin omaa mittausta muuta kuormaa ei voi erottaa
+        sulake = _l(a.get("paasulake_a"), 6, 200, None, "paasulake_ei_kelpaa")
+        if sulake is None:
+            raise KuormaVirhe("paasulake_puuttuu")         # H4: ei oletusta
+        mn = _l(a.get("min_a"), 0, 1000, dn, "min_ei_kelpaa")
+        mx = _l(a.get("max_a"), 0, 1000, dx, "max_ei_kelpaa")
+        if mn < dn or mx > dx or mx < mn:
+            raise KuormaVirhe("ampeerit_rajan_ulkopuolella")   # 🔴 ei yli laitteen rajan
+        self.a[virta_eid] = {
+            "kh": kh, "versio": versio, "voimassa_asti": asti, "kytkin": kytkin_eid, "mittari": mittari, "mittari_laji": laji,
+            "laturi": laturi, "laturi_laji": llaji, "laturin_vaiheet": vaiheet, "paasulake_a": sulake,
+            "marginaali_a": _l(a.get("marginaali_a"), 0, 20, 2.0, "marginaali_ei_kelpaa"),
+            "jannite_v": _l(a.get("jannite_v"), 100, 260, 230.0, "jannite_ei_kelpaa"),
+            "min_a": mn, "max_a": mx, "nosto_askel_a": _l(a.get("nosto_askel_a"), 1, 8, 2.0, "askel_ei_kelpaa"),
+            "muisti": dict(vanha["muisti"]) if vanha else {}, "talteen": vanha["talteen"] if vanha else None,
+            "odotettu": None, "virhe": None, "tila": None,
+            "tauko_asti": vanha.get("tauko_asti") if vanha and vanha.get("tauko_asti") else None,
+        }
+        return {"voimassa_asti": asti}
+
+    def poista(self, virta_eid=None):
+        """Poista (ilman entiteettiä kaikki). Palauttaa palautustoimet talteen otetuille laitteille."""
+        if virta_eid is not None and (not isinstance(virta_eid, str) or not NUMERO.match(virta_eid)):
+            raise KuormaVirhe("entiteetti_ei_kelpaa")
+        toimet = []
+        for eid in ([virta_eid] if virta_eid else list(self.a)):
+            r = self.a.pop(eid, None)
+            if r is not None and r.get("talteen"):
+                toimet += self._palauta(eid, r["kytkin"], r["talteen"])
+        return toimet
+
+    @staticmethod
+    def _palauta(eid, kytkin, t):
+        toimet = []
+        if isinstance(t.get("virta"), (int, float)):
+            toimet.append(("virta", eid, float(t["virta"])))
+        if t.get("kytkin") in ("on", "off"):
+            toimet.append(("kytkin", kytkin, t["kytkin"]))
+        return toimet
+
+    # ── Ajo ────────────────────────────────────────────────────────────
+
+    @staticmethod
+    def _rajaa(a, r, virta):
+        """🔴 Ajonaikainen raja: ei yli omien rajojen eikä laitteen nykyisen max:n, ei alle min:n."""
+        a = min(a, r["max_a"])
+        mx, mn = virta.get("max"), virta.get("min")
+        if isinstance(mx, (int, float)):
+            a = min(a, mx)
+        if isinstance(mn, (int, float)):
+            a = max(a, mn)
+        return max(a, r["min_a"])
+
+    def tick(self, nyt, laite_fn, lukema_fn, katto_fn):
+        """`laite_fn(eid)` → laitekuvaus|None, `lukema_fn(eid)` → (arvo|None, ika_s|None), `katto_fn(virta_eid)` → {"ohita": bool,
+        "ampeerit": float|None} (aikataulun virta nyt; ohita = aikataulu hoitaa, ei kuormanhallintaa). Palauttaa toimet."""
+        toimet = []
+        for eid in list(self.a):
+            r = self.a[eid]
+            if nyt >= r["voimassa_asti"]:        # 🔴 vanheni → palautus
+                toimet += self._palauta(eid, r["kytkin"], r["talteen"]) if r.get("talteen") else []
+                del self.a[eid]
+                continue
+            virta, kytkin = laite_fn(eid), laite_fn(r["kytkin"])
+            if r.get("tauko_asti"):
+                if nyt < r["tauko_asti"]:
+                    r["tila"] = "kasin_tauko"
+                    continue
+                r["tauko_asti"] = r["odotettu"] = None
+            elif r.get("odotettu") and virta is not None and kytkin is not None:
+                o, kt, v = r["odotettu"], kytkin.get("tila"), _numero(virta)
+                if kt in ("on", "off"):
+                    poikkeaa = bool((o.get("kytkin") and kt != o["kytkin"])
+                                    or (o.get("virta") is not None and v is not None and abs(v - o["virta"]) > TOLERANSSI_A))
+                    if not poikkeaa:
+                        o["vahvistettu"] = True
+                    elif o.get("vahvistettu") and nyt - o["aika"] >= ARMAHDUS_S:
+                        r["tauko_asti"], r["tila"] = nyt + TAUKO_S, "kasin_tauko"
+                        r["talteen"] = r["odotettu"] = None      # käsin asetettua tilaa ei palauteta
+                        continue
+            katto = katto_fn(eid) or {}
+            if katto.get("ohita"):
+                r["tila"] = "aikataulu_hoitaa"
+                continue
+            if virta is None or kytkin is None:
+                r["virhe"], r["tila"] = "entiteettia_ei_loydy", "ei_laturia"
+                continue
+            kp = kytkin.get("tila") == "on"
+            if r.get("talteen") is None:
+                v0 = _numero(virta)
+                r["talteen"] = {"virta": v0, "kytkin": kytkin.get("tila") if kytkin.get("tila") in ("on", "off") else None}
+            lk = {"mittari": [lukema_fn(e) for e in r["mittari"]], "laturi": [lukema_fn(e) for e in r["laturi"]], "laturi_laji": r["laturi_laji"]}
+            p = laske(r, lk, kp, _numero(virta), katto.get("ampeerit"), nyt)
+            r["virhe"], r["tila"] = None, p["syy"]
+            r["viimeisin"] = {k: p[k] for k in ("muu_a", "vapaa_a", "tavoite_a", "rajaava_vaihe", "muu_vaihe_a")}
+            r["viimeisin"]["mittari_ika_s"] = max((x[1] for x in lk["mittari"] if x and x[1] is not None), default=None)
+            uudet, o = [], {"aika": nyt, "virta": (r["odotettu"] or {}).get("virta"), "kytkin": (r["odotettu"] or {}).get("kytkin")}
+            if p["virta"] is not None:
+                a = self._rajaa(p["virta"], r, virta)
+                if _numero(virta) is None or abs(_numero(virta) - a) > 1e-6:
+                    uudet.append(("virta", eid, a))     # 🔴 ensin virta, sitten kytkin päälle
+                o["virta"] = a
+            if p["kytke"] is True:
+                if not any(u[0] == "virta" for u in uudet):
+                    uudet.append(("virta", eid, self._rajaa(r["min_a"], r, virta)))
+                    o["virta"] = uudet[-1][2]
+                uudet.append(("kytkin", r["kytkin"], "on"))
+                o["kytkin"] = "on"
+            elif p["kytke"] is False:
+                uudet.append(("kytkin", r["kytkin"], "off"))
+                o["kytkin"] = "off"
+            if uudet:
+                o["vahvistettu"] = False
+                r["odotettu"] = o
+            elif not r.get("odotettu"):
+                # Ei komentoja: nykytila on odotettu tila → käsin-muutos huomataan (ikääntynyt, jo vahvistettu).
+                kt = kytkin.get("tila")
+                r["odotettu"] = {"aika": nyt - ARMAHDUS_S, "virta": _numero(virta), "kytkin": kt if kt in ("on", "off") else None, "vahvistettu": True}
+            toimet += uudet
+        return toimet
+
+    def sovita(self, laji, eid, arvo, nyt):
+        """Aikataulun komento (kuormanhallinnan suodattama) ei saa näyttää tälle käsin-muutokselta."""
+        for ve, r in self.a.items():
+            if (laji == "virta" and eid == ve) or (laji == "kytkin" and eid == r["kytkin"]):
+                o = r.get("odotettu") or {"virta": None, "kytkin": None}
+                o[laji] = arvo
+                o["aika"], o["vahvistettu"] = nyt, False
+                r["odotettu"] = o
+
+    # ── Aikataulun yhteensovitus ───────────────────────────────────────
+
+    def rajoite(self, virta_eid):
+        """Aikataulun virran yläraja tälle laturille: None = ei kuormanhallintaa; muuten {"pysaytetty": bool, "ampeerit": float}.
+        🔴 Ennen ensimmäistä laskentaa rajoite on min_a (ei hyppyä täyteen virtaan)."""
+        r = self.a.get(virta_eid)
+        if r is None or r.get("tauko_asti"):
+            return None
+        v = (r.get("viimeisin") or {}).get("tavoite_a")
+        return {"pysaytetty": r["muisti"].get("pysaytti") == "kuorma", "ampeerit": float(max(r["min_a"], v)) if v is not None else float(r["min_a"])}
+
+    def kuvaus(self, nyt):
+        """`kuorma_hallinta_tila`. Ei tunnisteita."""
+        ulos = []
+        for eid, r in self.a.items():
+            ulos.append({"virta_entity": eid, "kytkin_entity": r["kytkin"], "kh": r["kh"], "versio": r["versio"], "voimassa_asti": r["voimassa_asti"],
+                         "tila": r.get("tila"), "paasulake_a": r["paasulake_a"], "marginaali_a": r["marginaali_a"], **(r.get("viimeisin") or {}),
+                         **({"viimeisin_virhe": r["virhe"]} if r.get("virhe") else {}),
+                         **({"tauko_asti": r["tauko_asti"]} if r.get("tauko_asti") and nyt < r["tauko_asti"] else {})})
+        return {"hallinnat": ulos}
+
+    def sydan(self, nyt):
+        """Palvelimelle (lisaosa.kuorma): `aktiivinen` = vähintään yksi laturi, jota ohjataan paikallisesti (ei käsin-tauolla);
+        `tilat` = laturikohtainen syy ja luvut (rajoituksen syy näkyviin). Ei tunnisteita."""
+        akt = [e for e, r in self.a.items() if not (r.get("tauko_asti") and nyt < r["tauko_asti"])]
+        tilat = []
+        for e, r in list(self.a.items())[:4]:
+            v = r.get("viimeisin") or {}
+            tilat.append({"virta_entity": e, "tila": r.get("tila"), "paasulake_a": r["paasulake_a"], "marginaali_a": r["marginaali_a"],
+                          **{k: v.get(k) for k in ("muu_a", "vapaa_a", "tavoite_a", "rajaava_vaihe", "mittari_ika_s")},
+                          **({"tauko_asti": r["tauko_asti"]} if r.get("tauko_asti") and nyt < r["tauko_asti"] else {})})
+        return {"versio": 1, "aktiivinen": bool(akt), "laturit": len(self.a), "aika": nyt, "tilat": tilat}
