@@ -224,18 +224,23 @@ RYHMA_MAX = 10
 #    1.115.0 / HALLINTA 89 (Home 5 #180 + Home 4, Home 1 19.12.2026): kerros_tallenna, kerros_poista, kerros_jarjesta (HA:n
 #    floor-rekisteri, ylin kerros saa suurimman tason); flow_aloita: puuttuva integraatio → integraatio_ei_asennettu. 88 on varattu
 #    Home 8:n Gen2-kiinteälle IP:lle (ei vielä julkaistu), joten numero hyppää 87 → 89 tarkoituksella.
-HALLINTA_VERSIO = 89
-LISAOSA_VERSIO = "1.115.0"
+#    1.116.0 / HALLINTA 90 (Home 8 #181 + Home 7 #182, Home 1 19.12.2026): shelly_kiintea_ip (Gen2+ kiinteä osoite ja paluu
+#    DHCP:hen, varmistus uudesta osoitteesta); amina_quirk_tila.kaytossa (HA käynnistynyt quirkin asennuksen jälkeen).
+HALLINTA_VERSIO = 90
+LISAOSA_VERSIO = "1.116.0"
 #    HALLINTA 82 (Home 7, Home 1 18.12.2026; versionumero annetaan julkaisussa): lataus_aikataulu – laturin älylataus kotona
 #    (Shelly EVE01 HA:n kautta): virtaraja (number.*, A) ja latauskytkin (switch.*, SAMA laite) jaksoittain, enintään 6 h, palautus ja käsin-ohitus 2 h.
 #    HALLINTA 83 (Home 9, Home 1 18.12.2026; versionumero annetaan julkaisussa): ilmanvaihto_profiili – Valloxin profiili ajastimella (vallox.set_profile).
 #    1.111.0 / HALLINTA 86 (Home 11, Home 1 19.12.2026): kuorma_hallinta – paikallinen kuormanhallinta (pääsulake) mittarin
 #    tilatapahtumista, lukema > 60 s → minimi, aikataulun virta katto, yksi ohjaaja (lisaosa.kuorma-sydän), palautus ja käsin-ohitus 2 h.
+#    HALLINTA 90 (Home 8, Home 1 19.12.2026; versionumero annetaan julkaisussa): shelly_kiintea_ip – Gen2+ Shellyn kiinteä IP (WiFi.SetConfig) ja palautus DHCP:hen.
 #    HALLINTA 85 (Home 8, Home 1 19.12.2026; versionumero annetaan julkaisussa): shelly_tuo – Shellyt HA:han paikallisesti pilven IP-osoitteella,
 #    nimet ja huoneet (samannimistä aluetta ei luoda uudelleen), tulos laitteittain.
 #    HALLINTA 84 (Home 4, Home 1 18.12.2026; versionumero annetaan julkaisussa): varaajat, varaaja_aseta – lämminvesivaraajan laskennallinen
 #    kulutus (water_heater.*: current_temperature + temperature → vastus päällä/pois hystereesillä; teho, energia, lämmittää).
 HALLINTA_TOIMINNOT = (
+    # ── 📌 HALLINTA 90 (Home 8, Niko 19.12.2026 Shelly-apuri erä 4; versionumero annetaan julkaisussa) ──
+    "shelly_kiintea_ip",        # {laitteet[≤10]: {id, mac, palauta?: true | ip, netmask, gw, nameserver}} → {tulokset: [{id, tulos, syy?}]}; Gen2+ WiFi.SetConfig sta.ipv4mode static/dhcp, vahvistus uudesta osoitteesta, palautus virheessä
     # ── ⚡ HALLINTA 86 (Home 11, Niko 19.12.2026 paikallinen kuormanhallinta; versionumero annetaan julkaisussa) ──
     "kuorma_hallinta",          # {virta_entity: number.*, kytkin_entity: switch.* (sama laite), kh, versio, voimassa_asti (≤ 24 h), asetukset: {mittari_vaiheet: [sensor.* ×3] TAI mittari_teho: sensor.*, laturi_vaiheet_a: [sensor.*, laturin vaiheiden verran] TAI laturi_teho: sensor.*, laturin_vaiheet: [1..3], paasulake_a (pakollinen), marginaali_a, jannite_v, min_a, max_a, nosto_askel_a}}: säätää laturin virtaa paikallisesti mittarin tilatapahtumista; lukema > 60 s → minimi
     "kuorma_hallinta_poista",   # {virta_entity?}: kuormanhallinta pois ja laturi takaisin talteen otettuun tilaan
