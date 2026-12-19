@@ -282,6 +282,10 @@ def _aikaraja_diagnoosi(vaihe, domain, flow):
     }
 
 
+# 🩺 Heartbeatin käynnistymättömien entryjen enimmäismäärä (kutsun koko pysyy pienenä).
+EI_KAYNNISSA_KATTO = 20
+
+
 #: 🌙 Käynnissä olevat hallintatehtävät ja viimeisen valmistumisaika (autopaivitys.heti_esteet).
 KESKEN = {"n": 0, "valmis": 0.0}
 
@@ -552,6 +556,23 @@ class Hallinta:
             aiempi = (tila, (nyt or datetime.now(timezone.utc)).isoformat(timespec="seconds"))
             self._ei_kaynnissa[entry_id] = aiempi
         return aiempi[1]
+
+    def ei_kaynnissa_koonti(self):
+        """🩺 Heartbeatiin (Home 1 / Niko 19.12.2026): käynnistymättömät entryt, joista palvelin voi ajaa diagnoosin itse.
+        🔴 Vain domain, tila, alkaen ja iot_class: EI otsikkoa (LK:n otsikko on sähköposti), EI HA:n reason-tekstiä, EI entry_id:tä.
+        Ei koskaan heitä: heartbeat lähtee aina."""
+        rivit = []
+        try:
+            for e in self.hass.config_entries.async_entries():
+                if e.domain in HALLINTA_KIELLETYT or getattr(e, "disabled_by", None):
+                    continue
+                tila = str(_arvo(e.state))
+                alkaen = self._ei_kaynnissa_alkaen(e.entry_id, tila)
+                if alkaen and len(rivit) < EI_KAYNNISSA_KATTO:
+                    rivit.append({"domain": str(e.domain)[:64], "tila": tila, "alkaen": alkaen, "iot_class": self._iot_luokka_tilaan(e.domain)})
+        except Exception:  # noqa: BLE001  tieto, ei edellytys
+            return []
+        return rivit
 
     # ── Pääportti ────────────────────────────────────────────────────────────
 

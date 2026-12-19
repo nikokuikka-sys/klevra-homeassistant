@@ -86,10 +86,15 @@ CONFIG_SCHEMA = vol.Schema(
 )
 
 
-def _lisaosa_tiedot(hass):
+def _lisaosa_tiedot(hass, hallinta=None):
     """⚡ HALLINTA 86: lisäosan versiot + paikallisen kuormanhallinnan sydämenlyönti (`kuorma`), josta palvelin näkee, ettei sen omaa
-    kuormasilmukkaa ajeta tälle kodille (yksi ohjaaja)."""
+    kuormasilmukkaa ajeta tälle kodille (yksi ohjaaja).
+    🩺 `ei_kaynnissa` (Home 1 / Niko 19.12.2026): käynnistymättömät integraatiot (domain, tila, alkaen, iot_class), jotta palvelin voi
+    ajaa diagnoosin itse. Vain kun niitä on; ks. Hallinta.ei_kaynnissa_koonti."""
     t = {"versio": LISAOSA_VERSIO, "hallinta": HALLINTA_VERSIO, "kaynnistetty": _KAYNNISTETTY}
+    ei = hallinta.ei_kaynnissa_koonti() if hallinta is not None else []
+    if ei:
+        t["ei_kaynnissa"] = ei
     k = hass.data.get("klevra_kuorma")
     if k is not None:
         try:
@@ -786,7 +791,7 @@ class Klevrasilta:
             vastaus = await istunto.post(
                 f"{self.palvelin}{POLKU_HAVAINNOT}",
                 json={"havainnot": self._kerää(vain=list(eidit)[:20]), "odota_s": 0,
-                      "lisaosa": _lisaosa_tiedot(self.hass), "hallinta_tulokset": [],
+                      "lisaosa": _lisaosa_tiedot(self.hass, self.hallinta), "hallinta_tulokset": [],
                       # 1.51.1: ei koko kuva → palvelin ei siivoa sen perusteella rivejä, joita siinä ei ole.
                       "osittainen": True},
                 headers={OTSAKE: self.tunnus}, timeout=15)
@@ -838,7 +843,7 @@ class Klevrasilta:
             vastaus = await istunto.post(
                 f"{self.palvelin}{POLKU_HAVAINNOT}",
                 json={"havainnot": [], "odota_s": 0, "osittainen": True, "hallinta_tulokset": lahtevat,
-                      "lisaosa": _lisaosa_tiedot(self.hass)},
+                      "lisaosa": _lisaosa_tiedot(self.hass, self.hallinta)},
                 headers={OTSAKE: self.tunnus}, timeout=15)
             if vastaus.status != 200:
                 return
@@ -862,7 +867,7 @@ class Klevrasilta:
             vastaus = await istunto.post(
                 f"{self.palvelin}{POLKU_HAVAINNOT}",
                 json={"havainnot": [], "odota_s": 0, "osittainen": True, "hallinta_tulokset": [],
-                      "lisaosa": _lisaosa_tiedot(self.hass), "ilmoitukset": lahtevat},
+                      "lisaosa": _lisaosa_tiedot(self.hass, self.hallinta), "ilmoitukset": lahtevat},
                 headers={OTSAKE: self.tunnus}, timeout=15)
             ok = vastaus.status == 200
         except Exception as e:  # noqa: BLE001 — pääsilmukka yrittää uudelleen
@@ -889,7 +894,7 @@ class Klevrasilta:
                         # 🔴 Kun tulos odottaa lähtöä, EI pitkää odotusta: käyttäjä
                         # katsoo sovelluksessa pyörivää merkkiä juuri nyt.
                         "odota_s": 0 if self._tulokset else ODOTUS_S,
-                        "lisaosa": _lisaosa_tiedot(self.hass),
+                        "lisaosa": _lisaosa_tiedot(self.hass, self.hallinta),
                         "hallinta_tulokset": lahtevat,
                         **({"ilmoitukset": ilmoitukset} if ilmoitukset else {}),
                     },
