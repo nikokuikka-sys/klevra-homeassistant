@@ -490,8 +490,11 @@ def test_vuoto_sulkee_veden_ja_avaa_vasta_kayttajan_luvalla():
     hass.aseta("binary_sensor.kph_vuoto", "on"); aja(hass)
     assert kutsut(hass, "valve", "close_valve") == [("valve", "close_valve", {"entity_id": "valve.vesi_paaventtiili"})]
     assert pt.kuvaus()["venttiili"] == {"entity": "valve.vesi_paaventtiili", "nimi": "Vesiventtiili", "tila": "kiinni"}
-    i = hass.data[const.DOMAIN]["entry"].lahetetyt[-1]
-    assert i["aihe"] == "vuoto" and "suljettiin automaattisesti" in i["teksti"] and i["kriittinen"]
+    # 🚰 Ensin «Klevra sulkee veden», «Vesi suljettu» vasta kun venttiili kertoo olevansa kiinni (Home 1 19.12.2026).
+    lahti = hass.data[const.DOMAIN]["entry"].lahetetyt
+    assert [i["otsikko"] for i in lahti] == ["💧 Vesivuoto: Kylpyhuone: Suihkun vuotoanturi", "🚰 Vesi suljettu"]
+    assert "Klevra sulkee veden automaattisesti" in lahti[0]["teksti"] and all(i["kriittinen"] for i in lahti)
+    assert "Venttiili on kiinni" in lahti[1]["teksti"]
     assert ("klevra_vesi_suljettu", {"venttiili": "valve.vesi_paaventtiili", "anturi": "binary_sensor.kph_vuoto"}) in hass.bus.tapahtumat
     # Anturi kuivuu: vesi pysyy kiinni. Toinen anturi kastuu: ei toista sulkua.
     hass.aseta("binary_sensor.kph_vuoto", "off"); hass.aseta("binary_sensor.keittio_vuoto", "on"); aja(hass)
@@ -539,6 +542,28 @@ def test_epaonnistunut_sulku_ei_merkitse_vetta_suljetuksi():
     assert ("klevra_vesi_suljettu", {"venttiili": "valve.vesi_paaventtiili", "anturi": "binary_sensor.keittio_vuoto"}) in hass.bus.tapahtumat
 
 
+def test_kuittaamaton_sulku_ei_ilmoita_vesi_suljettu(monkeypatch):
+    """🔴 Venttiili otti komennon vastaan, mutta ei kerro olevansa kiinni (LK 1.2.1: unknown) → ei «Vesi suljettu»,
+    vaan kriittinen «Veden sulkua ei kuitattu» odotusajan jälkeen."""
+    PT = P
+    monkeypatch.setattr(PT, "SULKU_KUITTAUS_S", 0.02)
+    monkeypatch.setattr(PT, "SULKU_KUITTAUS_VALI_S", 0.01)
+    hass, pt = koti()
+    alkuperainen = hass.services.async_call
+
+    async def jaa_tuntemattomaksi(domain, palvelu, data, blocking=False, context=None):
+        await alkuperainen(domain, palvelu, data, blocking, context)
+        if (domain, palvelu) == ("valve", "close_valve"):
+            hass.aseta("valve.vesi_paaventtiili", "unknown", hass.states.get("valve.vesi_paaventtiili").attributes)
+    hass.services.async_call = jaa_tuntemattomaksi
+    hass.aseta("binary_sensor.kph_vuoto", "on"); aja(hass)
+    aja(hass, asyncio.sleep(0.1))
+    otsikot = [i["otsikko"] for i in hass.data[const.DOMAIN]["entry"].lahetetyt]
+    assert "🚰 Vesi suljettu" not in otsikot and "🚰 Veden sulkua ei kuitattu" in otsikot
+    assert pt.kuvaus()["venttiili"]["tila"] == "tuntematon"
+    assert any(r.get("teko") == "vesi_sulku_kuittaamatta" for r in pt.p.loki)
+
+
 def test_vuotolukko_ohitettu_anturi_ei_esta_ja_palo_ei_esta():
     hass, pt = koti()
     aja(hass, pt.vesi(False))
@@ -553,7 +578,7 @@ def test_halyttimen_vuotoanturista_ei_tule_kahta_ilmoitusta():
     hass, pt = koti(halytin_vuoto=True)
     hass.aseta("binary_sensor.kph_vuoto", "on"); aja(hass)
     lahti = hass.data[const.DOMAIN]["entry"].lahetetyt
-    assert [i["otsikko"] for i in lahti] == ["🚰 Vesi suljettu"]   # hälytin (1.56.0) lähettää oman «💧 Vesivuoto» -ilmoituksensa
+    assert [i["otsikko"] for i in lahti] == ["🚰 Klevra sulkee veden", "🚰 Vesi suljettu"]   # hälytin (1.56.0) lähettää oman «💧 Vesivuoto» -ilmoituksensa
     # Ilman venttiiliä paloturva ei lähetä mitään: hälyttimen ilmoitus riittää.
     hass, pt = koti(halytin_vuoto=True, venttiili=False)
     hass.aseta("binary_sensor.kph_vuoto", "on"); aja(hass)

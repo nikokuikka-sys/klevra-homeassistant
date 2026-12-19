@@ -10,6 +10,7 @@ Tapahtumat Home Assistantiin (omat automaatiot): `klevra_palohalytys`, `klevra_p
 tapahtuma `klevra_palo_kuittaa` tai lähiverkon `palo_kuittaa` (lahi.py).
 """
 from datetime import timedelta
+import asyncio
 import itertools
 import logging
 import time
@@ -27,6 +28,10 @@ from .paloturvasaannot import (
 _LOGGER = logging.getLogger(__name__)
 PALOTURVA_AVAIN = "klevra_paloturva"
 ILMANVAIHTO_DOMAINIT = ("fan",)
+# 🚰 Kuinka kauan sulun kuittausta (venttiilin tila «kiinni») odotetaan, ennen kuin asukas saa ilmoituksen, ettei sulkua
+# kuitattu. LK:n moottori liikkuu 10–30 s, ja pilvi raportoi viiveellä (Home 1 19.12.2026).
+SULKU_KUITTAUS_S = 120
+SULKU_KUITTAUS_VALI_S = 5
 _juokseva = itertools.count(1)
 
 
@@ -510,7 +515,29 @@ class PaloturvaHallinta:
             if not auki:
                 # Vasta kun venttiili otti sulun vastaan (ei enää heti komennon jälkeen).
                 self.hass.bus.async_fire("klevra_vesi_suljettu", {"venttiili": v, "anturi": anturi})
+                await self._sulku_kuitattu(v, anturi)
         self.hass.async_create_task(aja())
+
+    async def _sulku_kuitattu(self, v, anturi):
+        """«Vesi suljettu» vasta, kun venttiili itse kertoo olevansa kiinni (Home 1 19.12.2026). Jos kuittausta ei tule,
+        asukas saa kriittisen ilmoituksen: vettä ei väitetä suljetuksi ilman laitteen vahvistusta."""
+        odotettu = 0.0
+        while self.venttiilin_tila(v) != "kiinni":
+            if odotettu >= SULKU_KUITTAUS_S:
+                self.p._kirjaa(time.time(), "vesi_sulku_kuittaamatta", venttiili=v)
+                self._ilmoita({"aihe": "vuoto", "otsikko": "🚰 Veden sulkua ei kuitattu",
+                               "teksti": "Klevra lähetti sulkukomennon, mutta venttiili ei ole kertonut olevansa kiinni. Tarkista vesi ja sulje se tarvittaessa käsin.",
+                               "aika": int(time.time()), "kriittinen": True, "huoneet": []}, self.p.asetukset)
+                await self.tallenna()
+                return
+            await asyncio.sleep(SULKU_KUITTAUS_VALI_S)
+            odotettu += SULKU_KUITTAUS_VALI_S
+        if anturi:
+            nimi, huone = self.nimi(anturi), self.huone(anturi)
+            paikka = f"{huone}: {nimi}" if huone and huone not in nimi else nimi
+            self._ilmoita({"aihe": "vuoto", "otsikko": "🚰 Vesi suljettu",
+                           "teksti": f"Vuoto: {paikka}. Venttiili on kiinni. Avaa vesi Klevra Homesta, kun vuoto on korjattu.",
+                           "aika": int(time.time()), "kriittinen": True, "huoneet": [huone] if huone else []}, self.p.asetukset)
 
     def _vuoto_ilmoitus(self, eid):
         """Hälytin (1.56.0) ilmoittaa jo vuodosta, jos anturi on sen vuotoanturi → ei toista ilmoitusta.
@@ -523,11 +550,12 @@ class PaloturvaHallinta:
         paikka = f"{huone}: {nimi}" if huone and huone not in nimi else nimi
         if halytin_hoitaa and not suljettu:
             return
+        # 🚰 Ennen venttiilin kuittausta «Klevra sulkee veden»; «Vesi suljettu» vasta kuittauksen jälkeen (_sulku_kuitattu).
         if halytin_hoitaa:
-            otsikko, teksti = "🚰 Vesi suljettu", f"Vuoto: {paikka}. Vesi suljettiin automaattisesti. Avaa vesi Klevra Homesta."
+            otsikko, teksti = "🚰 Klevra sulkee veden", f"Vuoto: {paikka}. Klevra sulkee veden automaattisesti."
         else:
             otsikko = "💧 Vesivuoto: " + paikka
-            teksti = ("Vesi suljettiin automaattisesti. Tarkista paikka ja avaa vesi Klevra Homesta." if suljettu
+            teksti = ("Klevra sulkee veden automaattisesti. Tarkista paikka." if suljettu
                       else "Vuotoanturi havaitsi kosteutta. Tarkista paikka heti.")
         self._ilmoita({"aihe": "vuoto", "otsikko": otsikko, "teksti": teksti, "aika": int(time.time()),
                        "kriittinen": True, "huoneet": [huone] if huone else []}, self.p.asetukset)
