@@ -125,3 +125,19 @@ def test_laitteet_kertovat_poiskytkennan(monkeypatch):
 def test_toiminto_listalla_ja_suojatut():
     const = _lataa("const")
     assert "laite_kaytto" in const.HALLINTA_TOIMINNOT and {"zha", "zwave_js", "otbr", "thread"} <= set(const.LAITE_KAYTTO_SUOJATUT)
+
+
+def test_oma_koti_ilman_rajausta_sallii(monkeypatch):
+    """🔴 1.110.0: silta antaa `jaettu`-funktion aina. Ilman «Jaettavat laitteet» -suodatinta toiminto sallitaan (Niko 19.12.2026)."""
+    p, h = _perus(monkeypatch)
+    h.jaettu = lambda _e: True
+    h.rajattu = lambda: False
+    assert asyncio.run(h._laite_kaytto(_t()))["laite_kaytto"]
+    h.rajattu = lambda: True
+    with pytest.raises(hallinta.Hylatty, match="vain_omistaja"):
+        asyncio.run(h._laite_kaytto(_t()))
+
+
+def test_silta_antaa_rajauksen_suodattimesta():
+    lahde = open(__import__("pathlib").Path(hallinta.__file__).with_name("__init__.py"), encoding="utf-8").read()
+    assert "rajattu=lambda: bool(self.suodatin)" in lahde
