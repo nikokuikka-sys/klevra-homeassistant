@@ -5071,6 +5071,7 @@ class Hallinta:
 
         from homeassistant.helpers import area_registry, device_registry
 
+        from . import ipvahti
         from . import shellytuo as ST
 
         syote = tiedot.get("laitteet")
@@ -5084,9 +5085,18 @@ class Hallinta:
         ar, dr = area_registry.async_get(self.hass), device_registry.async_get(self.hass)
         luotu = 0
         tulokset = []
+        arp = None
         for l in laitteet:
             tulos, syy = ST.SYY_EI_SELVINNYT, None
             try:
+                if not l["host"] and l["mac"]:
+                    # 📌 HALLINTA 92: pilvi ei kertonut osoitetta → haetaan MAC:lla kodin ARP-taulusta (vain yksiselitteinen yksityinen osoite)
+                    if arp is None:
+                        arp = ipvahti.lue_arp(self._arp_teksti())
+                    l["host"] = ST.osoite_macille(arp, l["mac"]) or ""
+                    if not l["host"]:
+                        tulokset.append({"id": l["id"], "tulos": ST.EI_OSOITETTA})
+                        continue
                 if not ST.yksityinen_ipv4(l["host"]):
                     tulos = ST.OSOITE_EI_KELPAA
                 elif any(str((e.data or {}).get("host") or "") == l["host"] for e in entryt.async_entries("shelly")):

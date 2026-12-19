@@ -228,8 +228,10 @@ RYHMA_MAX = 10
 #    DHCP:hen, varmistus uudesta osoitteesta); amina_quirk_tila.kaytossa (HA käynnistynyt quirkin asennuksen jälkeen).
 #    1.117.0 / HALLINTA 91 (Home 4, Home 1 19.12.2026): lk_vaihda – vanha LK Systems (angoyd) vaihdetaan Klevran haaraan
 #    (R7media/klevra-lksystems) varmuuskopioineen; virheessä palautus. Niko hyväksyi haaran käyttöönoton 19.12.2026.
-HALLINTA_VERSIO = 91
-LISAOSA_VERSIO = "1.117.0"
+#    1.118.0 / HALLINTA 92 (Home 8 #186, Home 1 19.12.2026): shelly_tuo – osoite kodin ARP-taulusta MAC:lla, kun Shelly Cloud
+#    ei kertonut osoitetta; vain yksiselitteinen yksityinen osoite, muuten ei_osoitetta (ei arvata).
+HALLINTA_VERSIO = 92
+LISAOSA_VERSIO = "1.118.0"
 #    HALLINTA 82 (Home 7, Home 1 18.12.2026; versionumero annetaan julkaisussa): lataus_aikataulu – laturin älylataus kotona
 #    (Shelly EVE01 HA:n kautta): virtaraja (number.*, A) ja latauskytkin (switch.*, SAMA laite) jaksoittain, enintään 6 h, palautus ja käsin-ohitus 2 h.
 #    HALLINTA 83 (Home 9, Home 1 18.12.2026; versionumero annetaan julkaisussa): ilmanvaihto_profiili – Valloxin profiili ajastimella (vallox.set_profile).
@@ -248,6 +250,7 @@ HALLINTA_TOIMINNOT = (
     "kuorma_hallinta_poista",   # {virta_entity?}: kuormanhallinta pois ja laturi takaisin talteen otettuun tilaan
     "kuorma_hallinta_tila",     # {hallinnat: [{virta_entity, kytkin_entity, kh, versio, voimassa_asti, tila, muu_a, vapaa_a, tavoite_a, rajaava_vaihe, mittari_ika_s, paasulake_a, marginaali_a, viimeisin_virhe?, tauko_asti?}]}
     # ── 🏠 HALLINTA 85 (Home 8, Niko 19.12.2026 Shelly Cloud -apuri) ──
+    # 📌 HALLINTA 92 (Home 8, Home 1 19.12.2026; versionumero annetaan julkaisussa): shelly_tuo ottaa laitteelle `mac` ilman `host`-osoitetta ja hakee yksiselitteisen osoitteen kodin ARP-taulusta (muuten tulos ei_osoitetta).
     "shelly_tuo",               # {laitteet[≤25]: {id, host (yksityinen IPv4), nimi?, huone?}, nimet, luo_huoneet, sijoita} → {tulokset: [{id, tulos, syy?}], huoneita_luotu}; HA:n shelly-lomake `user`+`host`
     # ── ♨️ HALLINTA 84 (Home 4, Niko 18.12.2026 lämminvesivaraaja) ──
     "varaajat",                 # [{laite: water_heater.*, nimi, teho_w, h_c, lammittaa, teho_anturi, energia_anturi, lammittaa_anturi, tanaan_kwh}]
