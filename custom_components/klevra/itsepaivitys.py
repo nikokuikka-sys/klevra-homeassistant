@@ -32,7 +32,10 @@ import time
 import zipfile
 from pathlib import Path
 
-REPO = "nikokuikka-sys/klevra-homeassistant"
+# 🔁 Repon siirto R7media-organisaatioon (Niko 19.12.2026): ladataan ensin uudesta osoitteesta ja vasta sitten vanhasta. Ennen siirtoa uusi
+# osoite antaa 404 ja vanha toimii; siirron jälkeen uusi toimii suoraan. Paketin aitous on SHA256 palvelimelta, ei osoite.
+REPOT = ("R7media/klevra-homeassistant", "nikokuikka-sys/klevra-homeassistant")
+REPO = REPOT[0]
 MAX_TAVUA = 5 * 1024 * 1024
 MAX_PURETTU = 25 * 1024 * 1024
 TUORE_S = 30 * 60
@@ -44,8 +47,13 @@ class EiKelpaa(Exception):
     """Syy on käyttäjälle näytettävä koodi."""
 
 
+def urlit(versio: str) -> list[str]:
+    """Kaikki sallitut latausosoitteet kokeilujärjestyksessä (uusi repo, vanha repo)."""
+    return [f"https://github.com/{r}/releases/download/v{versio}/klevra-{versio}.zip" for r in REPOT]
+
+
 def url(versio: str) -> str:
-    return f"https://github.com/{REPO}/releases/download/v{versio}/klevra-{versio}.zip"
+    return urlit(versio)[0]
 
 
 def _osat(v: str) -> tuple:

@@ -55,3 +55,32 @@ def test_oma_repo_ei_ole_selattavassa_luettelossa_mutta_nakyy_tilassa():
     assert C.HACS_OMA[0] not in C.HACS_KATALOGI
     ok, tulos = asyncio.run(hallinta(Repo()).suorita("hacs_tila", {}))
     assert ok and any(x["repo"] == C.HACS_OMA[0] and x["versio"] == "1.22.0" for x in tulos["repot"])
+
+
+def _hallinta_nimella(repo, nimi):
+    """HACS tuntee repon vain annetulla nimellä (esim. vanha nimi siirron jälkeen tai uusi nimi, kun HACS on päivittänyt sen)."""
+    hacs = types.SimpleNamespace(repositories=types.SimpleNamespace(get_by_full_name=lambda n: repo if n == nimi else None),
+                                 data=types.SimpleNamespace(async_write=lambda: asyncio.sleep(0)))
+    h = Hm.Hallinta.__new__(Hm.Hallinta)
+    h.hass = types.SimpleNamespace(data={"hacs": hacs}, config=types.SimpleNamespace(components={"hacs"}),
+                                   config_entries=types.SimpleNamespace(async_entries=lambda d: [1] if d == "klevra" else []))
+    h._hacs = lambda: hacs
+    return h
+
+
+def test_oma_repo_kelpaa_kummallakin_nimella_ja_loytyy_kummalla_nimella_hacs_sen_tuntee():
+    """🔁 Repon siirto R7media-organisaatioon: pyyntö vanhalla TAI uudella nimellä (myös eri kirjainkoolla) löytää repon, jonka HACS tuntee
+    kummalla nimellä tahansa."""
+    for pyynto in ("nikokuikka-sys/klevra-homeassistant", "R7media/klevra-homeassistant", "r7media/Klevra-HomeAssistant"):
+        for hacs_nimi in ("nikokuikka-sys/klevra-homeassistant", "R7media/klevra-homeassistant"):
+            r = Repo()
+            ok, tulos = asyncio.run(_hallinta_nimella(r, hacs_nimi).suorita("hacs_lataa", {"repo": pyynto}))
+            assert ok, (pyynto, hacs_nimi, tulos)
+            assert r.loki == [("paivita", True), ("lataa",)] and tulos["domain"] == "klevra"
+
+
+def test_vieras_repo_samalla_repon_nimella_hylataan_edelleen():
+    """🔴 Vain kaksi nimeä: sama repon nimi toisen omistajan alla ei kelpaa."""
+    for nimi in ("joku/klevra-homeassistant", "R7media/muu-repo", "R7media-fake/klevra-homeassistant"):
+        ok, tulos = asyncio.run(hallinta(Repo()).suorita("hacs_lataa", {"repo": nimi}))
+        assert not ok

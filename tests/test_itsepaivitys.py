@@ -6,6 +6,7 @@ import importlib.util
 import io
 import json
 import pathlib
+import pytest
 import sys
 import time
 import types
@@ -47,7 +48,11 @@ def asennettu(cc, versio):
 
 
 def test_osoite_vain_tama_repo_ja_tagi():
-    assert I.url("1.86.0") == "https://github.com/nikokuikka-sys/klevra-homeassistant/releases/download/v1.86.0/klevra-1.86.0.zip"
+    # 🔁 Repon siirto: uusi osoite ensin, vanha toisena; muuta osoitetta ei ole
+    assert I.urlit("1.86.0") == [
+        "https://github.com/R7media/klevra-homeassistant/releases/download/v1.86.0/klevra-1.86.0.zip",
+        "https://github.com/nikokuikka-sys/klevra-homeassistant/releases/download/v1.86.0/klevra-1.86.0.zip"]
+    assert I.url("1.86.0") == I.urlit("1.86.0")[0]
 
 
 @pytest.mark.parametrize("versio,s,syy", [
@@ -242,7 +247,7 @@ def test_itsepaivita_lataa_vain_rakennetusta_osoitteesta_ja_kaynnistaa(tmp_path,
     h, haetut, k = _h(tmp_path, monkeypatch, d)
     r = asyncio.run(h._itsepaivita({"versio": "9.0.0", "sha256": sha(d), "url": "https://paha.example/x.zip"}))
     assert r["paivitetty"] == "9.0.0" and k == [1]
-    assert haetut == [I.url("9.0.0")]                                      # 🔴 palvelimen url-kenttä ohitetaan
+    assert haetut == [I.url("9.0.0")]                                      # 🔴 palvelimen url-kenttä ohitetaan (uusi osoite vastasi 200: vanhaa ei kysytä)
     assert I.lue_merkki(tmp_path / ".klevra_paivitys")["versio"] == "9.0.0"
 
 
@@ -301,3 +306,62 @@ def test_init_vahvistaa_ja_palauttaa_vain_tuoreen_paivityksen_kaatuessa():
     assert "except (ConfigEntryNotReady, ConfigEntryAuthFailed):\n        raise" in kaare           # verkko ei palauta mitään
     assert kaare.index("I.tuore_paivitys") < kaare.index("I.palauta") < kaare.index('"homeassistant", "restart"')
     assert kaare.rstrip().endswith("return tulos") and "await hass.async_add_executor_job(I.vahvista, tyo)\n    return tulos" in kaare
+
+
+def _h_osoitteittain(tmp_path, monkeypatch, data, tilat):
+    """Kuten _h, mutta HTTP-tila osoitteen mukaan: {osoite: status}; puuttuva = 404."""
+    haetut = []
+
+    class _Istunto:
+        def get(self, url, timeout=None):
+            haetut.append(url)
+            st = tilat.get(url, 404)
+            if st == "verkko":
+                raise OSError("ei yhteyttä")
+            return _Vastaus(st, data, None)
+    ha = types.ModuleType("homeassistant.helpers.aiohttp_client")
+    ha.async_get_clientsession = lambda hass: _Istunto()
+    monkeypatch.setitem(sys.modules, "homeassistant.helpers.aiohttp_client", ha)
+    monkeypatch.setitem(sys.modules, "klevra.itsepaivitys", I)
+
+    async def executor(f, *a):
+        return f(*a)
+    hass = types.SimpleNamespace(config=types.SimpleNamespace(components=set(), path=lambda *p: str(tmp_path.joinpath(*p))),
+                                 async_add_executor_job=executor)
+    h = hallinta.Hallinta(hass)
+    kaynnistykset = []
+
+    async def kaynnista(_t):
+        kaynnistykset.append(1)
+        return {}
+    h._kaynnista_uudelleen = kaynnista
+    monkeypatch.setattr(I, "tuontitesti", lambda juuri: None)
+    return h, haetut, kaynnistykset
+
+
+def test_itsepaivita_uusi_osoite_404_ennen_siirtoa_vanha_toimii(tmp_path, monkeypatch):
+    """🔁 Ennen repon siirtoa uusi osoite antaa 404: ladataan vanhasta."""
+    asennettu(tmp_path / "custom_components", "1.85.1")
+    d = paketti("9.0.0")
+    u, v = I.urlit("9.0.0")
+    h, haetut, k = _h_osoitteittain(tmp_path, monkeypatch, d, {v: 200})
+    r = asyncio.run(h._itsepaivita({"versio": "9.0.0", "sha256": sha(d)}))
+    assert r["paivitetty"] == "9.0.0" and haetut == [u, v] and k == [1]
+
+
+def test_itsepaivita_verkkovirhe_uudessa_osoitteessa_kokeilee_vanhan(tmp_path, monkeypatch):
+    asennettu(tmp_path / "custom_components", "1.85.1")
+    d = paketti("9.0.0")
+    u, v = I.urlit("9.0.0")
+    h, haetut, k = _h_osoitteittain(tmp_path, monkeypatch, d, {u: "verkko", v: 200})
+    r = asyncio.run(h._itsepaivita({"versio": "9.0.0", "sha256": sha(d)}))
+    assert r["paivitetty"] == "9.0.0" and haetut == [u, v]
+
+
+def test_itsepaivita_kumpikaan_osoite_ei_vastaa_ei_muutoksia(tmp_path, monkeypatch):
+    asennettu(tmp_path / "custom_components", "1.85.1")
+    d = paketti("9.0.0")
+    h, haetut, k = _h_osoitteittain(tmp_path, monkeypatch, d, {})
+    with pytest.raises(hallinta.Hylatty) as e:
+        asyncio.run(h._itsepaivita({"versio": "9.0.0", "sha256": sha(d)}))
+    assert str(e.value) == "paketti_ei_saatavilla" and e.value.tiedot == {"status": 404} and len(haetut) == 2 and k == []
