@@ -4870,7 +4870,7 @@ class Hallinta:
 
         {laitteet: [{id, host, nimi?, huone?}] (≤ 25), nimet: bool, luo_huoneet: bool, sijoita: bool}
         → {tulokset: [{id, tulos, syy?}], huoneita_luotu: n}. `tulos` on lisatty / jo_haessa / ei_vastaa / vaatii_tunnuksen / lisaa_kasin /
-        lomake_ei_tuettu / osoite_ei_kelpaa / syy_ei_selvinnyt. Käyttää HA:n omaa shelly-lomaketta (`user` + `host`); jos ensimmäinen vaihe on
+        lomake_ei_tuettu / osoite_ei_kelpaa / syy_ei_selvinnyt. Käyttää HA:n omaa shelly-lomaketta (`user` + `host`, tai uudessa HA:ssa `user`-valinta → «manual» → `user_manual` + `host`); jos ensimmäinen vaihe on
         jokin muu, laitetta ei yritetä (lomake_ei_tuettu) — ei arvata. 🔴 Osoitteet eivät mene lokiin eikä tulokseen. Käyttäjän oma nimi ja huone
         säilyvät: nimeä ei ylikirjoiteta, jos laitteella on jo name_by_user, eikä huonetta, jos alue on jo asetettu.
         """
@@ -4901,15 +4901,23 @@ class Hallinta:
                 else:
                     async def _lisaa():
                         alku = await entryt.flow.async_init("shelly", context={"source": "user"})
-                        if not ST.lomakkeessa_host(alku):
+                        laji = ST.lomakkeen_laji(alku)
+                        if laji is None:
                             if alku.get("flow_id") and _arvo(alku.get("type")) not in ("create_entry", "abort"):
                                 entryt.flow.async_abort(alku["flow_id"])
                             return ST.LOMAKE_EI_TUETTU, None, None
-                        self.omat_flowt.add(alku["flow_id"])
+                        flow_id = alku["flow_id"]
+                        self.omat_flowt.add(flow_id)
                         try:
-                            vast = await entryt.flow.async_configure(alku["flow_id"], {"host": l["host"]})
+                            if laji == "valinta":   # uusi HA: löydettyjen laitteiden lista → «lisää käsin» (user_manual)
+                                vali = await entryt.flow.async_configure(flow_id, {"device": ST.KASIN_VALINTA})
+                                if ST.lomakkeen_laji(vali) != "manuaali":
+                                    if _arvo(vali.get("type")) not in ("create_entry", "abort"):
+                                        entryt.flow.async_abort(vali.get("flow_id") or flow_id)
+                                    return ST.LOMAKE_EI_TUETTU, None, None
+                            vast = await entryt.flow.async_configure(flow_id, {"host": l["host"]})
                         finally:
-                            self.omat_flowt.discard(alku["flow_id"])
+                            self.omat_flowt.discard(flow_id)
                         luokka, abort_syy = ST.luokittele_vastaus(vast)
                         if _arvo(vast.get("type")) == "form" and vast.get("flow_id"):
                             entryt.flow.async_abort(vast["flow_id"])   # ei jätetä roikkumaan: käyttäjä ei näe lomaketta

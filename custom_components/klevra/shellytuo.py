@@ -17,7 +17,12 @@ VAATII_TUNNUKSEN = "vaatii_tunnuksen"    # laitteessa on salasana (HA kysyisi se
 LISAA_KASIN = "lisaa_kasin"              # HA:n lomake vaatii jotain, mitä apuri ei osaa (peruttu)
 LOMAKE_EI_TUETTU = "lomake_ei_tuettu"    # shellyn aloituslomake ei ole `user` + `host`
 OSOITE_EI_KELPAA = "osoite_ei_kelpaa"    # ei yksityinen IPv4
+JO_LOYDETTY = "jo_loydetty"              # HA:lla on jo löydetty laite (discovery-flow käynnissä): vahvistetaan HA:n Laitteet-sivulta
 SYY_EI_SELVINNYT = "syy_ei_selvinnyt"
+
+# HA core shelly/config_flow.py (dev, luettu 19.12.2026): `user` näyttää löydettyjen laitteiden valinnan (kenttä `device`, vaihtoehto «manual»),
+# tai menee suoraan `user_manual`-vaiheeseen (host, port, verify_ssl), kun löytyneitä ei ole. Vanhemmissa HA-versioissa `user` kysyy suoraan `host`in.
+KASIN_VALINTA = "manual"
 
 
 def yksityinen_ipv4(arvo) -> bool:
@@ -43,6 +48,29 @@ def lomakkeessa_host(tulos) -> bool:
     return any(str(getattr(k, "schema", k)) == "host" for k in avaimet)
 
 
+def _kentat(tulos) -> set[str]:
+    avaimet = getattr(tulos.get("data_schema"), "schema", None)
+    if not isinstance(avaimet, dict):
+        return set()
+    return {str(getattr(k, "schema", k)) for k in avaimet}
+
+
+def lomakkeen_laji(tulos) -> str | None:
+    """Shellyn lomake → 'host' (user + host, vanha HA), 'manuaali' (user_manual + host) tai 'valinta' (user + device-valinta); muuten None.
+    Muuta ei arvata: tuntematon lomake → None (laitetta ei yritetä)."""
+    tyyppi = getattr(tulos.get("type"), "value", tulos.get("type"))
+    if tyyppi != "form":
+        return None
+    kentat, askel = _kentat(tulos), tulos.get("step_id")
+    if askel == "user" and "host" in kentat:
+        return "host"
+    if askel == "user_manual" and "host" in kentat:
+        return "manuaali"
+    if askel == "user" and "device" in kentat and "host" not in kentat:
+        return "valinta"
+    return None
+
+
 def luokittele_vastaus(tulos) -> tuple[str, str | None]:
     """Host-vaiheen jälkeinen flow-tulos → (luokka, HA:n abort-syy tai None). Syykoodi on HA:n oma, ei osoite."""
     tyyppi = getattr(tulos.get("type"), "value", tulos.get("type"))
@@ -52,6 +80,8 @@ def luokittele_vastaus(tulos) -> tuple[str, str | None]:
         syy = str(tulos.get("reason") or "")
         if syy == "already_configured":
             return JO_HAESSA, None
+        if syy == "already_in_progress":
+            return JO_LOYDETTY, syy
         if syy in ("cannot_connect", "firmware_not_fully_provisioned"):
             return EI_VASTAA, syy
         if syy in ("invalid_auth", "reauth_required"):
