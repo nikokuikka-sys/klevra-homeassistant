@@ -778,7 +778,15 @@ class Hallinta:
         domain = str(tiedot.get("domain") or "")
         if domain not in HALLINTA_KATALOGI or domain in HALLINTA_KIELLETYT:
             raise Hylatty("integraatio_ei_luettelossa")
-        tulos = await self.hass.config_entries.flow.async_init(domain, context={"source": "user"})
+        try:
+            tulos = await self.hass.config_entries.flow.async_init(domain, context={"source": "user"})
+        except Exception as e:  # noqa: BLE001  vain integraation puuttuminen muutetaan, muu nousee sellaisenaan
+            # 🧩 Integraatiota ei ole levyllä (HACS-lataus puuttuu): HA nostaa UnknownHandlerin ilman viestiä, ja yleinen
+            # käsittelijä raportoisi sen «virheenä» (koti 10, 19.12.2026: «Palvelimella tapahtui virhe»). Nimellä, jotta
+            # tämä ei riipu HA:n moduulista testeissä.
+            if type(e).__name__ == "UnknownHandler":
+                raise Hylatty("integraatio_ei_asennettu") from e
+            raise
         if tulos.get("flow_id") and _arvo(tulos.get("type")) not in ("create_entry", "abort"):
             self.omat_flowt.add(tulos["flow_id"])
         return await self._sarjoita(tulos)
@@ -1405,6 +1413,77 @@ class Hallinta:
             raise Hylatty("aluetta_ei_loydy")
         ar.async_delete(aid)
         return {"poistettu": aid}
+
+    # ── 🏠 Kerrokset (HALLINTA 89, Home 5): HA:n floor-rekisteri ─────────────────────────────────────────
+    async def _kerros_tallenna(self, tiedot):
+        """Uusi kerros (ei `id`) tai olemassa olevan nimen ja tason (`taso`, järjestys) muutos."""
+        from homeassistant.helpers import floor_registry
+
+        fr = floor_registry.async_get(self.hass)
+        nimi = str(tiedot.get("nimi") or "").strip()[:60]
+        if not nimi:
+            raise Hylatty("kerroksen_nimi_puuttuu")
+        muutos = {}
+        if "taso" in tiedot:
+            t = tiedot.get("taso")
+            if t is not None and (isinstance(t, bool) or not isinstance(t, int)):
+                raise Hylatty("taso_virheellinen")
+            muutos["level"] = t
+        kid = str(tiedot.get("id") or "")
+        muu = fr.async_get_floor_by_name(nimi)
+        if kid:
+            if fr.async_get_floor(kid) is None:
+                raise Hylatty("kerrosta_ei_loydy")
+            if muu is not None and muu.floor_id != kid:
+                raise Hylatty("kerros_on_jo")
+            kerros = fr.async_update(kid, name=nimi, **muutos)
+        else:
+            if muu is not None:
+                raise Hylatty("kerros_on_jo")
+            kerros = fr.async_create(nimi, **muutos)
+        return {"kerros": {"id": kerros.floor_id, "nimi": kerros.name, "taso": kerros.level}}
+
+    async def _kerros_poista(self, tiedot):
+        """Kerros pois: alueet vapautetaan kerroksesta (floor_id=None), alueita ja laitteita ei poisteta."""
+        from homeassistant.helpers import area_registry, floor_registry
+
+        fr = floor_registry.async_get(self.hass)
+        ar = area_registry.async_get(self.hass)
+        kid = str(tiedot.get("id") or "")
+        if not kid or fr.async_get_floor(kid) is None:
+            raise Hylatty("kerrosta_ei_loydy")
+        vapautettu = 0
+        for a in list(ar.async_list_areas()):
+            if a.floor_id == kid:
+                ar.async_update(a.id, floor_id=None)
+                vapautettu += 1
+        fr.async_delete(kid)
+        return {"poistettu": kid, "vapautettu_alueita": vapautettu}
+
+    async def _kerros_jarjesta(self, tiedot):
+        """`idt`: kaikki kerrokset YLHÄÄLTÄ ALAS (sovellus lähettää listan näkyvässä järjestyksessä, ylin kerros ensin).
+
+        HA:n `level` kasvaa ylöspäin (kellari -1, maantaso 0, yläkerta 1), joten listan ensimmäinen saa suurimman tason.
+        Jos kaikilla kerroksilla on eri kokonaislukutaso, tasojen joukko säilyy ja jaetaan uudelleen (kellarin -1 ei muutu
+        nollaksi). Muuten tasot annetaan 0…n-1 alimmasta ylimpään."""
+        from homeassistant.helpers import floor_registry
+
+        fr = floor_registry.async_get(self.hass)
+        idt = tiedot.get("idt")
+        if not isinstance(idt, list) or not idt or any(not isinstance(i, str) for i in idt) or len(set(idt)) != len(idt):
+            raise Hylatty("jarjestys_virheellinen")
+        if any(fr.async_get_floor(i) is None for i in idt):
+            raise Hylatty("kerrosta_ei_loydy")
+        if {f.floor_id for f in fr.async_list_floors()} != set(idt):
+            raise Hylatty("jarjestys_vaillinainen")
+        vanhat = [fr.async_get_floor(i).level for i in idt]
+        if all(isinstance(t, int) and not isinstance(t, bool) for t in vanhat) and len(set(vanhat)) == len(vanhat):
+            tasot = sorted(vanhat, reverse=True)
+        else:
+            tasot = list(range(len(idt) - 1, -1, -1))
+        for i, taso in zip(idt, tasot):
+            fr.async_update(i, level=taso)
+        return {"jarjestys": list(idt)}
 
     # ── ⚡ Laitteen arvioitu teho (1.22.0, Niko 14.12.2026) ─────────────────────
     #
