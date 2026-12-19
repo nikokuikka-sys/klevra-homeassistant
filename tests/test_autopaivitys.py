@@ -210,7 +210,7 @@ SHA = "ab" * 32
 
 
 def test_itse_tieto_tarkistetaan_ja_rivi_vain_ilman_entiteettia():
-    assert A.itse_tieto({"versio": "9.0.0", "sha256": SHA.upper(), "url": "https://paha.example"}, "1.88.1") == {"versio": "9.0.0", "sha256": SHA}
+    assert A.itse_tieto({"versio": "9.0.0", "sha256": SHA.upper(), "url": "https://paha.example"}, "1.88.1") == {"versio": "9.0.0", "sha256": SHA, "heti": False}
     for huono in (None, "x", {"versio": "1.88.1", "sha256": SHA}, {"versio": "1.88.0", "sha256": SHA},       # ei uudempi
                   {"versio": "9.0", "sha256": SHA}, {"versio": "9.0.0", "sha256": "z" * 64}, {"versio": "9.0.0"}):
         assert A.itse_tieto(huono, "1.88.1") is None, huono
@@ -224,8 +224,10 @@ def test_itse_tieto_tarkistetaan_ja_rivi_vain_ilman_entiteettia():
 def _itse(monkeypatch, koti, hylkaa=None):
     kutsut = []
 
-    async def itsepaivita(self, tiedot):
+    async def itsepaivita(self, tiedot, kaynnista=None):
         kutsut.append(dict(tiedot))
+        if kaynnista:
+            kaynnista()
         if hylkaa:
             raise sys.modules["klevra.hallinta"].Hylatty(hylkaa)
         return {"paivitetty": tiedot["versio"]}
@@ -304,3 +306,146 @@ def test_yo_itsepaivitys_noudattaa_kayttajan_asetusta(monkeypatch):
     auto.asetukset = A.asetukset({"ryhmat": {"klevra": True}})
     aja_yo(auto, koti, "03:00", "03:05", paiva=9)
     assert len(kutsut) == 1                                                # sama koti asetus päällä: ajetaan
+
+
+def test_hacs_restart_tarkistaa_esteet_uudelleen(monkeypatch):
+    """🔴 Home 1 19.12.2026: restart 90 s asennuksesta ei saa ajaa esteen (hälytin, sauna…) aikana; este lykkää, ja max 2 h jälkeen ei käynnistetä."""
+    koti = Koti([])
+    auto = _auto(koti)
+    ajat = []
+    auto.hass.loop = types.SimpleNamespace(call_later=lambda t, f: ajat.append(t))
+    auto.hass.async_create_task = lambda c: asyncio.run(c)
+    A._nyt = lambda: 1000.0
+    koti.tilat = [types.SimpleNamespace(entity_id="alarm_control_panel.koti", state="armed_away", attributes={})]
+    asyncio.run(auto._restart_jos_saa(1000.0))
+    assert [c for c in koti.kutsut if c[1] == "restart"] == [] and ajat == [A.RESTART_LYKKAYS_S] and "halytin_viritetty" in auto.viimeisin_este
+    A._nyt = lambda: 1000.0 + A.RESTART_LYKKAYS_MAX_S + 1
+    asyncio.run(auto._restart_jos_saa(1000.0))
+    assert [c for c in koti.kutsut if c[1] == "restart"] == [] and len(ajat) == 1          # liian pitkä lykkäys: ei käynnistetä, ei uutta yritystä
+    A._nyt = lambda: 1000.0
+    koti.tilat = []
+    asyncio.run(auto._restart_jos_saa(1000.0))
+    assert [c for c in koti.kutsut if c[:2] == ("homeassistant", "restart")] and len(ajat) == 1
+
+
+# ── ⚡ Heti-päivitys (Home 1 19.12.2026, Niko: «päivittyy heti, kun uusi versio on tarjolla») ───────────────────────────────
+
+def _heti(monkeypatch, koti, heti=True, ryhmat=None):
+    auto, kutsut = _itse(monkeypatch, koti)
+    koti.data["klevra_itsepaivitys"] = {"versio": "9.0.0", "sha256": SHA, **({"heti": True} if heti else {})}
+    auto.tila["nahty"] = {}                                                  # ei odotusta: ensinäkemä on nyt
+    if ryhmat is not None:
+        auto.asetukset = A.asetukset({"ryhmat": ryhmat})
+    return auto, kutsut
+
+
+def _kierros_klo(auto, koti, kello="12:00", paiva=5):
+    pohja = time.mktime(time.strptime("2026-12-%02d %s" % (paiva, kello), "%Y-%m-%d %H:%M"))
+    A._nyt = lambda: pohja
+    asyncio.run(auto.kierros())
+    return pohja
+
+
+def test_heti_paivittaa_klevran_ikkunan_ulkopuolella_ilman_odotusta(monkeypatch):
+    koti = Koti([rivi(SAUNA, "laite")])
+    _kytke(monkeypatch, koti)
+    auto, kutsut = _heti(monkeypatch, koti)
+    _kierros_klo(auto, koti, "12:00")
+    assert kutsut == [{"versio": "9.0.0", "sha256": SHA}]                   # puolen päivän aikaan, ensinäkemällä
+    assert auto.tila["kesken"]["tapa"] == "heti"
+    assert koti.asennukset == []                                             # laitepäivitys (muu ryhmä) ei lähde ikkunan ulkopuolella
+
+
+def test_ilman_heti_lippua_ei_ikkunan_ulkopuolella(monkeypatch):
+    koti = Koti([])
+    _kytke(monkeypatch, koti)
+    auto, kutsut = _heti(monkeypatch, koti, heti=False)
+    _kierros_klo(auto, koti, "12:00")
+    assert kutsut == [] and auto.tila["kesken"] is None
+
+
+def test_heti_noudattaa_klevra_ryhman_kytkinta(monkeypatch):
+    koti = Koti([])
+    _kytke(monkeypatch, koti)
+    auto, kutsut = _heti(monkeypatch, koti, ryhmat={"klevra": False})
+    _kierros_klo(auto, koti, "12:00")
+    assert kutsut == []
+
+
+def test_heti_esteet_estavat(monkeypatch):
+    hallinta_mod = sys.modules["klevra.hallinta"]
+    for nimi in ("hallintatehtava_kesken", "hallintatehtava_juuri_valmis", "komento", "varmuuskopio", "halytin", "hallintatehtava_vanha_ok"):
+        koti = Koti([])
+        _kytke(monkeypatch, koti)
+        auto, kutsut = _heti(monkeypatch, koti)
+        pohja = time.mktime(time.strptime("2026-12-05 12:00", "%Y-%m-%d %H:%M"))
+        monkeypatch.setitem(hallinta_mod.KESKEN, "n", 1 if nimi == "hallintatehtava_kesken" else 0)
+        monkeypatch.setitem(hallinta_mod.KESKEN, "valmis", pohja - 30 if nimi == "hallintatehtava_juuri_valmis"
+                            else pohja - 600 if nimi == "hallintatehtava_vanha_ok" else 0.0)
+        if nimi == "komento":
+            koti.data["klevra_viime_komento"] = pohja - 30
+        if nimi == "varmuuskopio":
+            koti.tilat = [types.SimpleNamespace(entity_id="sensor.backup_backup_manager_state", state="create_backup", attributes={})]
+        if nimi == "halytin":
+            koti.tilat = [types.SimpleNamespace(entity_id="alarm_control_panel.koti", state="armed_away", attributes={})]
+        _kierros_klo(auto, koti, "12:00", 5)
+        if nimi == "hallintatehtava_vanha_ok":
+            assert kutsut == [{"versio": "9.0.0", "sha256": SHA}], nimi      # 10 min vanha valmistuminen ei estä
+        else:
+            assert kutsut == [] and auto.tila["kesken"] is None and auto.viimeisin_este, nimi
+
+
+def test_heti_kirjaa_tavan_ja_ilmoittaa_heti(monkeypatch):
+    koti = Koti([])
+    _kytke(monkeypatch, koti)
+    auto, kutsut = _heti(monkeypatch, koti)
+    alku = _kierros_klo(auto, koti, "12:00")
+    koti.data["klevra_itsepaivitys"] = None
+    monkeypatch.setattr(sys.modules["klevra.const"], "LISAOSA_VERSIO", "9.0.0")
+    A._nyt = lambda: alku + 300
+    asyncio.run(auto.kierros())
+    assert auto.tila["loki"][-1]["tulos"] == "ok" and auto.tila["loki"][-1]["tapa"] == "heti"
+    i = [x for x in auto.ilmoitukset if x.get("aihe") == "paivitys_tehty"]
+    assert len(i) == 1 and i[0]["otsikko"] == "Päivitetty automaattisesti" and auto.tila["yo"] == []
+
+
+def test_heti_kaynnistys_tarkistaa_esteet_uudelleen(monkeypatch):
+    koti = Koti([])
+    _kytke(monkeypatch, koti)
+    auto, kutsut = _heti(monkeypatch, koti)
+    ajat = []
+    auto.hass.loop = types.SimpleNamespace(call_later=lambda t, f: ajat.append(t))
+    _kierros_klo(auto, koti, "12:00")
+    assert ajat == [5]                                                       # itsepäivityksen restart kulkee tarkistuksen kautta
+    auto.hass.async_create_task = lambda c: asyncio.run(c)
+    koti.data["klevra_viime_komento"] = A._nyt() - 10
+    asyncio.run(auto._restart_jos_saa(A._nyt(), True))
+    assert not [c for c in koti.kutsut if c[:2] == ("homeassistant", "restart")] and ajat == [5, A.RESTART_LYKKAYS_S]
+
+
+def test_heti_hacs_koti_pyytaa_tarkistuksen_kerran_per_versio(monkeypatch):
+    koti = Koti([rivi(A.KLEVRA_ENTITEETTI, "hacs", versio="1", uusin="1", saatavilla=False)])
+    _kytke(monkeypatch, koti)
+    auto, _ = _heti(monkeypatch, koti)
+    auto.hass.states = types.SimpleNamespace(async_all=lambda d=None: [], get=lambda e: object() if e == A.KLEVRA_ENTITEETTI else None)
+    _kierros_klo(auto, koti, "12:00")
+    _kierros_klo(auto, koti, "12:05")
+    haut = [c for c in koti.kutsut if c[:2] == ("homeassistant", "update_entity")]
+    assert haut == [("homeassistant", "update_entity", {"entity_id": A.KLEVRA_ENTITEETTI})]
+
+
+def test_hallinta_kesken_laskee_tehtavat_mutta_ei_paivityksia():
+    hm = sys.modules["klevra.hallinta"]
+    nahty = []
+
+    async def hidas(self, tiedot):
+        nahty.append(hm.KESKEN["n"])
+        return {}
+    h = hm.Hallinta(types.SimpleNamespace(data={}))
+    h._tila_kesken_testi = lambda t: hidas(h, t)
+    hm.HALLINTA_TOIMINNOT = set(hm.HALLINTA_TOIMINNOT) | {"tila_kesken_testi", "itsepaivita_testi"}
+    h._itsepaivita_testi = lambda t: hidas(h, t)
+    asyncio.run(h.suorita("tila_kesken_testi", {}))
+    asyncio.run(h.suorita("itsepaivita_testi", {}))
+    assert nahty == [1, 0] and hm.KESKEN["n"] == 0 and hm.hallinta_kesken(hm.KESKEN["valmis"] + 1) is True
+    assert hm.hallinta_kesken(hm.KESKEN["valmis"] + 121) is False
