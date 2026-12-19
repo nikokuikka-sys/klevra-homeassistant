@@ -30,6 +30,7 @@ JULKISEN repon sisältö: `hacs.json`, `README.md` ja `custom_components/klevra/
 """
 import asyncio
 import logging
+import time
 
 import voluptuous as vol
 import homeassistant.helpers.config_validation as cv
@@ -733,6 +734,7 @@ class Klevrasilta:
         Komennon muoto on `{palvelu: "domain.service", entiteetti, tiedot}` —
         sama kuin palvelin jonottaa (`src/services/kotiSilta.js`).
         """
+        self.hass.data["klevra_viime_komento"] = time.time()   # 🌙 heti-päivitys ei käynnistä HA:ta heti käyttäjän komennon jälkeen
         try:
             entiteetti = komento.get("entiteetti") or komento.get("entity_id")
             palvelu = str(komento.get("palvelu") or "")
@@ -911,7 +913,14 @@ class Klevrasilta:
                 # 🔁 1.81.0: uusi sillan tunnus (kodin luovutus) ennen komentoja; seuraava kutsu käyttää sitä.
                 await kierra_tunnus(self, data)
                 # 🌙 Yön itsepäivityksen tieto (palvelin, vain ≥ 1.88.1): autopaivitys tarkistaa sen ennen käyttöä. Puuttuva = ei tarjolla.
+                vanha_itse = self.hass.data.get("klevra_itsepaivitys")
                 self.hass.data["klevra_itsepaivitys"] = data.get("itsepaivitys") if isinstance(data.get("itsepaivitys"), dict) else None
+                # ⚡ Heti-päivitys: uusi versio palvelimelta (`heti: true`) herättää päivityskierroksen heti, ei 5 min tikissä.
+                uusi_itse = self.hass.data["klevra_itsepaivitys"]
+                if uusi_itse and uusi_itse.get("heti") is True and uusi_itse != vanha_itse:
+                    auto = self.hass.data.get("klevra_autopaivitys")
+                    if auto is not None:
+                        self.hass.async_create_task(auto.kierros())
                 # Lähteneet tulokset pois vasta kun palvelin vastasi. 🔴 Tunnisteella, ei indeksillä: rinnakkainen luku
                 # (laheta_tulokset_heti) voi poistaa tai lisätä tuloksia saman kutsun aikana (#569).
                 self._poista_lahteneet(lahtevat)

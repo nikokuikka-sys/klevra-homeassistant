@@ -21,6 +21,12 @@ Ajetaan KODISSA (toimii ilman sovellusta ja nettikatkossa), tarkistus 5 min väl
     Samat säännöt (ikkuna, esteet, odotus, epäonnistuneet), mutta asennus on oma itsepäivitys (hallinta._itsepaivita:
     kiinteä GitHub-osoite, tiiviste, purku, manifest, tuontitesti), joka käynnistää HA:n itse. Tulos luetaan uudelleen-
     käynnistyksen jälkeen omasta versiosta (LISAOSA_VERSIO), koska palvelin ei silloin enää anna tietoa.
+  · ⚡ HETI-PÄIVITYS (Niko 19.12.2026): kun palvelin lähettää `itsepaivitys.heti: true` (rajattu KOKEILU_OMISTAJAT-omistajiin), Klevran
+    oma päivitys ei odota yöikkunaa eikä `odota_paivaa`:ta (muut ryhmät ennallaan) ja kierros herää heti sillan vastauksesta. Esteet:
+    `heti_esteet()` = `esteet()` + käynnissä tai alle 2 min sitten valmistunut hallintatehtävä, HA:n varmuuskopiointi, alle 2 min sitten
+    annettu komento. Este lykkää (5 min välein); esteet tarkistetaan uudestaan myös juuri ennen HA:n uudelleenkäynnistystä
+    (`_restart_jos_saa`, lykkäys max 2 h). HACS-kodissa HACS pyydetään tarkistamaan versio (homeassistant.update_entity) kerran per versio.
+    Lokiin `tapa` («heti» tai «yo»); onnistunut heti-päivitys ilmoitetaan heti («Päivitetty automaattisesti»).
 """
 from __future__ import annotations
 
@@ -48,6 +54,8 @@ AIKARAJA_S = 45 * 60
 PALUU_S = 10 * 60
 LOKI_MAX = 50
 #: HACS-reitin uudelleenkäynnistys: viive asennuksesta, lykkäysväli esteen aikana ja enimmäislykkäys (sen jälkeen ei käynnistetä).
+#: ⚡ Heti-päivitys: näin kauan hallintatehtävän valmistumisesta tai käyttäjän komennosta pitää olla hiljaista.
+HETI_HILJAA_S = 120
 RESTART_VIIVE_S = 90
 RESTART_LYKKAYS_S = 120
 RESTART_LYKKAYS_MAX_S = 2 * 3600
@@ -98,7 +106,7 @@ def itse_tieto(d, nykyinen: str):
     osat = lambda x: tuple(int(o) for o in x.split("."))  # noqa: E731
     if _VERSIO.match(str(nykyinen or "")) and osat(v) <= osat(nykyinen):
         return None
-    return {"versio": v, "sha256": s}
+    return {"versio": v, "sha256": s, "heti": d.get("heti") is True}
 
 
 def itse_rivi(rivit: list, tieto, nykyinen: str):
@@ -145,8 +153,10 @@ def paivita_nahty(nahty: dict, rivit: list, nyt: float) -> dict:
     return ulos
 
 
-def seuraava(rivit: list, a: dict, tila: dict, nyt: float):
-    """Seuraava automaattisesti päivitettävä rivi, tai None. `tila`: nahty, epaonnistuneet."""
+def seuraava(rivit: list, a: dict, tila: dict, nyt: float, heti: bool = False, sisalla: bool = True):
+    """Seuraava automaattisesti päivitettävä rivi, tai None. `tila`: nahty, epaonnistuneet.
+    ⚡ `heti` (palvelin: `itsepaivitys.heti`): Klevran oma päivitys ei odota `odota_paivaa`:ta eikä ajoikkunaa; muut ryhmät noudattavat
+    ikkunaa (`sisalla`) ja odotusta kuten ennen."""
     raja = nyt - a["odota_paivaa"] * 86400
     ehdokkaat = []
     for r in rivit:
@@ -156,8 +166,11 @@ def seuraava(rivit: list, a: dict, tila: dict, nyt: float):
         e, v = r["entiteetti"], str(r["uusin"])
         if (tila.get("epaonnistuneet") or {}).get(e) == v:
             continue
+        heti_rivi = heti and lk == "klevra"
+        if not sisalla and not heti_rivi:
+            continue
         n = (tila.get("nahty") or {}).get(e)
-        if not isinstance(n, dict) or n.get("versio") != v or n.get("aika", nyt) > raja:
+        if not heti_rivi and (not isinstance(n, dict) or n.get("versio") != v or n.get("aika", nyt) > raja):
             continue
         ehdokkaat.append((JARJESTYS[lk], r.get("nimi") or e, r, lk))
     if not ehdokkaat:
@@ -178,13 +191,13 @@ def tulos(kesken: dict, rivi, nyt: float) -> str | None:
     return "virhe" if nyt - kesken["aika"] > PALUU_S else None
 
 
-def yhteenveto(onnistuneet: list, nyt=None) -> dict | None:
+def yhteenveto(onnistuneet: list, nyt=None, otsikko: str = "Päivitetty yöllä") -> dict | None:
     """Yön onnistuneet yhdeksi ilmoitukseksi."""
     if not onnistuneet:
         return None
     osat = ["%s %s → %s" % (x["nimi"], x["vanha"], x["uusi"]) if x.get("vanha") else "%s %s" % (x["nimi"], x["uusi"])
             for x in onnistuneet]
-    return {"laji": "paivitys", "aihe": "paivitys_tehty", "id": next(_juokseva), "otsikko": "Päivitetty yöllä",
+    return {"laji": "paivitys", "aihe": "paivitys_tehty", "id": next(_juokseva), "otsikko": otsikko,
             "teksti": ", ".join(osat)[:300], "aika": int(nyt if nyt is not None else time.time()), "paivitykset": []}
 
 
@@ -219,6 +232,24 @@ def esteet(hass) -> list:
             syyt.append("sauna")
         elif e.startswith("update.") and a.get("in_progress"):
             syyt.append("paivitys_kesken")
+    return sorted(set(syyt))
+
+
+def heti_esteet(hass, nyt: float | None = None) -> list:
+    """⚡ Heti-päivityksen esteet (Home 1 19.12.2026): kaikki `esteet()` + käynnissä tai juuri valmistunut hallintatehtävä, HA:n
+    varmuuskopiointi käynnissä ja äsken annettu käyttäjän komento. Lataus ei estä: älylatauksen aikataulu säilyy uudelleenkäynnistyksen yli."""
+    from .hallinta import hallinta_kesken
+
+    nyt = _nyt() if nyt is None else nyt
+    syyt = list(esteet(hass))
+    if hallinta_kesken(nyt, HETI_HILJAA_S):
+        syyt.append("hallintatehtava")
+    if nyt - float(hass.data.get("klevra_viime_komento") or 0) < HETI_HILJAA_S:
+        syyt.append("komento_aivan_aiemmin")
+    for st in hass.states.async_all():
+        e = st.entity_id
+        if e.startswith("sensor.backup_") and e.endswith("_manager_state") and str(st.state) not in ("idle", "unknown", "unavailable"):
+            syyt.append("varmuuskopiointi")
     return sorted(set(syyt))
 
 
@@ -274,6 +305,16 @@ class AutoPaivitys:
         self.tila["loki"] = (self.tila["loki"] + [{**x, "tulos": tulos_, "valmis": int(_nyt())}])[-LOKI_MAX:]
 
     async def kierros(self, _hetki=None):
+        """Yksi kierros kerrallaan: 5 min tikki ja sillan heti-herätys (`klevra_itsepaivitys` muuttui) eivät mene päällekkäin."""
+        if getattr(self, "_kierroksella", False):
+            return
+        self._kierroksella = True
+        try:
+            await self._kierros()
+        finally:
+            self._kierroksella = False
+
+    async def _kierros(self):
         from .paivitysvahti import lue_rivit
 
         from .const import LISAOSA_VERSIO
@@ -287,6 +328,8 @@ class AutoPaivitys:
         self.tila["nahty"] = paivita_nahty(self.tila["nahty"], rivit, nyt)
         a = self.asetukset
         sisalla = ikkunassa(minuutit(nyt), a["alku"], a["loppu"])
+        # ⚡ Heti-päivitys (palvelin `itsepaivitys.heti`, rajattu KOKEILU_OMISTAJAT): vain Klevra-ryhmä, vain jos ryhmä on päällä.
+        heti = bool(tieto and tieto.get("heti") and a["ryhmat"].get("klevra"))
         k = self.tila["kesken"]
         if k is not None:
             if k["entiteetti"] == ITSE_ENTITEETTI:
@@ -303,7 +346,9 @@ class AutoPaivitys:
                 return
             self.tila["kesken"] = None
             self._kirjaa(k, t)
-            if t == "ok":
+            if t == "ok" and k.get("tapa") == "heti":
+                self.ilmoitukset = (self.ilmoitukset + [yhteenveto([k], nyt, "Päivitetty automaattisesti")])[-10:]
+            elif t == "ok":
                 self.tila["yo"].append(k)
             else:
                 self.tila["epaonnistuneet"][k["entiteetti"]] = k["uusi"]
@@ -313,19 +358,23 @@ class AutoPaivitys:
                 i = yhteenveto(self.tila["yo"], nyt)
                 self.ilmoitukset = (self.ilmoitukset + [i])[-10:]
                 self.tila["yo"] = []
-            await self.tallenna()
-            return
-        self.viimeisin_este = esteet(self.hass)
+            if not heti:
+                await self.tallenna()
+                return
+        if heti:
+            await self._hacs_tarkistus(rivit, tieto)
+        self.viimeisin_este = heti_esteet(self.hass, nyt) if (heti and not sisalla) else esteet(self.hass)
         if self.viimeisin_este or self.tila["kesken"] is not None:
             await self.tallenna()
             return
-        valinta = seuraava(rivit, a, self.tila, nyt)
+        valinta = seuraava(rivit, a, self.tila, nyt, heti=heti, sisalla=sisalla)
         if valinta is None:
             await self.tallenna()
             return
         r, lk = valinta
         k = {"entiteetti": r["entiteetti"], "nimi": r.get("laite") or r.get("nimi") or r["entiteetti"], "ryhma": lk,
-             "vanha": r.get("versio"), "uusi": str(r["uusin"]), "aika": int(nyt)}
+             "vanha": r.get("versio"), "uusi": str(r["uusin"]), "aika": int(nyt),
+             "tapa": "heti" if (heti and lk == "klevra") else "yo"}
         self.tila["kesken"] = k
         await self.tallenna()
         data = {"entity_id": r["entiteetti"]}
@@ -347,20 +396,33 @@ class AutoPaivitys:
             return
         if lk == "klevra":
             # HACS lataa tiedostot; uusi koodi tulee käyttöön vasta uudelleenkäynnistyksessä (ks. hallinta._paivita).
-            self._restart_myohemmin(_nyt())
+            self._restart_myohemmin(_nyt(), heti=k["tapa"] == "heti")
 
-    def _restart_myohemmin(self, alku: float, viive: float = RESTART_VIIVE_S):
-        self.hass.loop.call_later(viive, lambda: self.hass.async_create_task(self._restart_jos_saa(alku)))
+    def _restart_myohemmin(self, alku: float, viive: float = RESTART_VIIVE_S, heti: bool = False):
+        self.hass.loop.call_later(viive, lambda: self.hass.async_create_task(self._restart_jos_saa(alku, heti)))
 
-    async def _restart_jos_saa(self, alku: float):
+    async def _hacs_tarkistus(self, rivit, tieto):
+        """⚡ HACS-koti: HACS tarkistaa uudet versiot harvoin, joten heti-päivitys pyytää sen kerran per versio (homeassistant.update_entity)."""
+        tila = getattr(getattr(self.hass, "states", None), "get", lambda e: None)(KLEVRA_ENTITEETTI)
+        if tila is None or any(r.get("entiteetti") == KLEVRA_ENTITEETTI and r.get("saatavilla") for r in rivit):
+            return
+        if getattr(self, "_pyydetty", None) == tieto["versio"]:
+            return
+        self._pyydetty = tieto["versio"]
+        try:
+            await self.hass.services.async_call("homeassistant", "update_entity", {"entity_id": KLEVRA_ENTITEETTI}, blocking=False)
+        except Exception:  # noqa: BLE001 — HACS ei vastaa: seuraava versio yrittää uudelleen
+            pass
+
+    async def _restart_jos_saa(self, alku: float, heti: bool = False):
         """🔴 Esteet tarkistetaan UUDESTAAN juuri ennen HA:n uudelleenkäynnistystä (Home 1 19.12.2026): 90 s asennuksen jälkeen voi olla
         viritetty hälytin, sauna tai käynnissä oleva hallintatehtävä. Este → yritetään uudelleen LYKKAYS_S välein; max LYKKAYS_MAX_S, sitten
         ei käynnistetä (uusi koodi tulee käyttöön seuraavassa käynnistyksessä, eikä tämä pakota sitä)."""
-        syyt = esteet(self.hass)
+        syyt = heti_esteet(self.hass) if heti else esteet(self.hass)
         if syyt:
             self.viimeisin_este = syyt
             if _nyt() - alku < RESTART_LYKKAYS_MAX_S:
-                self._restart_myohemmin(alku, RESTART_LYKKAYS_S)
+                self._restart_myohemmin(alku, RESTART_LYKKAYS_S, heti)
             return
         await self.hass.services.async_call("homeassistant", "restart", {}, blocking=False)
 
@@ -370,7 +432,8 @@ class AutoPaivitys:
         from .hallinta import Hallinta
 
         try:
-            await Hallinta(self.hass)._itsepaivita({"versio": tieto["versio"], "sha256": tieto["sha256"]})
+            await Hallinta(self.hass)._itsepaivita({"versio": tieto["versio"], "sha256": tieto["sha256"]},
+                                                   kaynnista=lambda: self._restart_myohemmin(_nyt(), 5, k.get("tapa") == "heti"))
         except Exception as e:  # noqa: BLE001 — Hylatty tai odottamaton virhe: ei asennettu
             self.tila["kesken"] = None
             self._kirjaa({**k, "syy": str(e)[:60]}, "virhe")

@@ -282,6 +282,14 @@ def _aikaraja_diagnoosi(vaihe, domain, flow):
     }
 
 
+#: 🌙 Käynnissä olevat hallintatehtävät ja viimeisen valmistumisaika (autopaivitys.heti_esteet).
+KESKEN = {"n": 0, "valmis": 0.0}
+
+
+def hallinta_kesken(nyt: float, hiljaa_s: float = 120) -> bool:
+    return KESKEN["n"] > 0 or nyt - KESKEN["valmis"] < hiljaa_s
+
+
 class Hylatty(Exception):
     """Toiminto hylättiin säännön takia. Viesti on käyttäjälle näytettävä syy. `tiedot` kulkee tulokseen (1.24.0)."""
 
@@ -549,6 +557,19 @@ class Hallinta:
 
     async def suorita(self, toiminto, tiedot):
         """Suorita yksi toiminto. Palauttaa (ok, tulos). Ei koskaan heitä."""
+        # 🌙 Heti-päivitys (autopaivitys.heti_esteet): käynnissä oleva tai juuri valmistunut hallintatehtävä (ZHA/Z-Wave/Thread-muodostus,
+        # laiteliitos…) estää HA:n uudelleenkäynnistyksen. Päivitystoiminnot eivät laske itseään.
+        laske = not str(toiminto).startswith(("itsepaivita", "autopaivitys"))
+        if laske:
+            KESKEN["n"] += 1
+        try:
+            return await self._suorita(toiminto, tiedot)
+        finally:
+            if laske:
+                KESKEN["n"] -= 1
+                KESKEN["valmis"] = time.time()
+
+    async def _suorita(self, toiminto, tiedot):
         try:
             if toiminto not in HALLINTA_TOIMINNOT:
                 raise Hylatty("toiminto_ei_sallittu")
@@ -4573,7 +4594,7 @@ class Hallinta:
 
         return Path(self.hass.config.path("custom_components")), Path(self.hass.config.path(".klevra_paivitys"))
 
-    async def _itsepaivita(self, tiedot):
+    async def _itsepaivita(self, tiedot, kaynnista=None):
         """{versio, sha256} → lataa Klevran julkaisun liitteen, tarkistaa, vaihtaa ja käynnistää HA:n uudelleen (5 s)."""
         from . import itsepaivitys as I
         from .const import LISAOSA_VERSIO
@@ -4633,7 +4654,11 @@ class Hallinta:
             # Lokiin vain syykoodi ja versio (ei tiedostosisältöä eikä tunnuksia), jotta HA:n loki ei ole hiljaa.
             _LOGGER.warning("Klevran itsepäivitys %s hylättiin: %s", versio, e)
             raise Hylatty(str(e)) from None
-        await self._kaynnista_uudelleen({})
+        # 🌙 `kaynnista`: automaattipäivityksen oma käynnistys, joka tarkistaa esteet uudelleen ennen HA:n uudelleenkäynnistystä.
+        if kaynnista is not None:
+            kaynnista()
+        else:
+            await self._kaynnista_uudelleen({})
         return {"paivitetty": versio, "edellinen": LISAOSA_VERSIO, "kaynnistyy_s": 5}
 
     async def _itsepaivita_palauta(self, _tiedot):
