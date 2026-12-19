@@ -22,8 +22,8 @@ class Avain:
         self.schema = nimi
 
 
-def _lomake(host=True, step="user"):
-    skeema = N(schema={Avain("host"): str} if host else {Avain("muu"): str})
+def _lomake(host=True, step="user", kentta=None):
+    skeema = N(schema={Avain(kentta): str} if kentta else ({Avain("host"): str} if host else {Avain("muu"): str}))
     return {"type": "form", "step_id": step, "flow_id": "f1", "data_schema": skeema}
 
 
@@ -71,9 +71,11 @@ def _h(alku, vastaus=None, entryt=(), nuku=None):
         assert domain == "shelly" and context == {"source": "user"}
         return alku
 
+    jono = list(vastaus) if isinstance(vastaus, list) else None
+
     async def conf(flow_id, syote):
         kutsut["conf"].append((flow_id, syote))
-        return vastaus
+        return jono.pop(0) if jono is not None else vastaus
 
     flow = N(async_init=init, async_configure=conf, async_abort=lambda f: kutsut["abort"].append(f))
     ce = N(flow=flow, async_entries=lambda d: list(entryt))
@@ -204,3 +206,38 @@ def test_syote_rajat(monkeypatch):
 def test_rekisterointi_ja_versio():
     assert "shelly_tuo" in const.HALLINTA_TOIMINNOT and const.HALLINTA_VERSIO >= 85
     assert hasattr(hallinta.Hallinta, "_shelly_tuo")
+
+
+def test_uusi_ha_valintalomake_kayttaa_kasinvalintaa_ja_user_manual_vaihetta(monkeypatch):
+    """Nikon 12.16-videon virhe: HA:n `user`-vaihe on laitevalinta (kenttä `device`), ei `host`. «manual» → `user_manual` → host."""
+    laite = N(id="d1", name_by_user=None, area_id=None)
+    _ymparisto(monkeypatch, Alueet(), Laitteet(laite), [laite])
+    h, k = _h(_lomake(kentta="device"), [_lomake(kentta="host", step="user_manual"), {"type": "create_entry", "result": N(entry_id="e1")}])
+    r = _aja(h, _syote())
+    assert r["tulokset"] == [{"id": "abc", "tulos": "lisatty"}]
+    assert k["conf"] == [("f1", {"device": "manual"}), ("f1", {"host": IP})] and h.omat_flowt == set()
+
+
+def test_user_manual_suoraan_ensimmaisena_vaiheena(monkeypatch):
+    """Ei löydettyjä laitteita: HA menee suoraan `user_manual`-vaiheeseen."""
+    _ymparisto(monkeypatch, Alueet(), Laitteet(None), [])
+    h, k = _h(_lomake(kentta="host", step="user_manual"), {"type": "create_entry", "result": N(entry_id="e1")})
+    assert _aja(h, _syote(nimet=False, sijoita=False))["tulokset"][0]["tulos"] == "lisatty" and k["conf"] == [("f1", {"host": IP})]
+
+
+def test_valinnan_jalkeen_outo_vaihe_ei_yriteta_ja_flow_suljetaan(monkeypatch):
+    _ymparisto(monkeypatch, Alueet(), Laitteet(None), [])
+    h, k = _h(_lomake(kentta="device"), [_lomake(host=False, step="muu")])
+    r = _aja(h, _syote())
+    assert r["tulokset"][0]["tulos"] == "lomake_ei_tuettu" and k["conf"] == [("f1", {"device": "manual"})] and k["abort"] == ["f1"] and h.omat_flowt == set()
+
+
+def test_hallinnan_valintalomake_ilman_host_kenttaa_ei_ole_vanha_host_lomake():
+    assert ST.lomakkeen_laji(_lomake(kentta="device")) == "valinta"
+    assert ST.lomakkeen_laji(_lomake()) == "host" and ST.lomakkeen_laji(_lomake(kentta="host", step="user_manual")) == "manuaali"
+    assert ST.lomakkeen_laji(_lomake(host=False)) is None and ST.lomakkeen_laji(_lomake(step="credentials")) is None
+    assert ST.lomakkeen_laji({"type": "abort"}) is None and ST.lomakkeen_laji({"type": "form", "step_id": "user"}) is None
+
+
+def test_discovery_kaynnissa_kertoo_syyn_eika_arvaa():
+    assert ST.luokittele_vastaus({"type": "abort", "reason": "already_in_progress"}) == ("jo_loydetty", "already_in_progress")
