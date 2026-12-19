@@ -81,6 +81,7 @@ _SPOSTI = re.compile(r"[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}")
 _GUID = re.compile(r"\b[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}\b")
 _PITKA = re.compile(r"[A-Za-z0-9_\-.]{40,}")  # token- tai tunnistemainen merkkijono (esim. JWT:n osa) → peitetään
 # Claimit, joiden ARVO kertoo syyn (palvelun osoite, kohde, oikeudet). Muista vain nimi: sub, oid, email, name ym. ovat henkilötietoa.
+MYLK_TFP = "B2C_1_login_myLK_user"
 ARVO_CLAIMIT = ("iss", "aud", "scp", "scope", "azp", "ver", "tfp", "typ")
 # Vertailukokeet: (nimi, polku, otsakemuutos). Otsakemuutos None = otsake pois.
 KOKEET = (
@@ -154,6 +155,89 @@ def userid_tokenista(token):
     return None
 
 
+# 🔬 Vaihe C (Home 1 19.12.2026, koti 10): Klevran LK-haara 1.1.1 kirjautuu, mutta get_user_structure epäonnistuu, vaikka rakennekoe
+# antoi 200. Erotellaan: (a) tyhjä lista, (b) Content-Type ei ole JSON (haaran _get käyttää tiukkaa response.json():ia →
+# ContentTypeError), (c) muu. 🔴 Vain MUOTO: Content-Typen pääosa, tyyppi, pituus ja avainten NIMET. Ei arvoja.
+_CT = re.compile(r"^[a-z0-9.+-]{1,40}/[a-z0-9.+-]{1,60}$")
+_JSON_TIUKKA = re.compile(r"^application/(?:[\w.+-]+?\+)?json$")   # aiohttp:n response.json() hyväksyy vain nämä
+_NIMI = re.compile(r"^[A-Za-z_][A-Za-z0-9_-]{0,39}$")
+
+
+def _nimet(d):
+    return sorted(k for k in list(d.keys())[:200] if isinstance(k, str) and _NIMI.match(k))[:AVAIN_KATTO]
+
+
+def rakenne_muoto(content_type, data, jasennetty):
+    """Rakennevastauksen muoto ilman arvoja. jasennetty = saatiinko runko JSONina (content_type=None)."""
+    ct = (content_type or "").split(";")[0].strip().lower()
+    ulos = {
+        "content_type": (ct if _CT.match(ct) else "muu") if ct else None,
+        "json_tiukka": bool(_JSON_TIUKKA.match(ct)),
+        "json": bool(jasennetty),
+        "tyyppi": None, "pituus": None, "avaimet": None, "tulos": None, "selite": None,
+    }
+    if not jasennetty:
+        return ulos
+    if isinstance(data, list):
+        ulos["tyyppi"], ulos["pituus"] = "lista", len(data)
+        if not data:
+            # Koti 10 (Nikon HA-loki 19.12.): LK vastaa 200 ja tyhjällä listalla käyttäjälle, jota vanha API ei tunne. Todennäköisesti
+            # tili on siirretty LK:n uudelle alustalle (viikko 50). «Rakenne 200» ei siis yksin tarkoita, että kutsu onnistui.
+            ulos["tulos"] = "tyhja"
+            ulos["selite"] = "tyhjä, tili siirretty uudelle alustalle?"
+        if data and isinstance(data[0], dict):
+            ulos["avaimet"] = _nimet(data[0])
+        if data:
+            ulos["tulos"] = "loytyi"
+    elif isinstance(data, dict):
+        ulos["tyyppi"], ulos["pituus"], ulos["avaimet"] = "olio", len(data), _nimet(data)
+        ulos["tulos"] = "olio"
+    else:
+        ulos["tyyppi"] = "muu"
+    return ulos
+
+
+# 🔬 Vaihe D (Home 1 19.12.2026, koti 10): MyLK 92.7 kutsuu Nikon kaappauksen mukaan (vain CONNECT-hostit, ei sisältöä) uutta
+# «nova»-hostia, ei link2.lk.nu:ta. Polkuja ei vielä tiedetä, joten kokeillaan vanhan API:n polkuja samalla B2C-tokenilla,
+# pylksystemsin otsakkeilla sekä ilman APIM-avainta. 🔴 Vain HTTP-koodit ja rakenteen muoto (rakenne_muoto), ei arvoja.
+# Polkulista täydennetään, kun Nikon toinen kaappaus näyttää oikeat polut. {userid} = tokenin claimin userid (koodattuna).
+NOVA_HOSTIT = (
+    # (nimen etuliite, perusosoite). Nikon kaappaukset 19.12.: cache-service-nova (1.) ja lk-nova-production (2., MyLK:n
+    # uudelleenkäynnistyksen jälkeen, todennäköisesti varsinainen API).
+    ("novacache", "https://lk-cache-service-nova-production-fqa8abb6hmfbbtew.swedencentral-01.azurewebsites.net/"),
+    ("nova", "https://lk-nova-production-awf3e8dthdd6hffj.swedencentral-01.azurewebsites.net/"),
+)
+# (host-etuliite, nimi, polku, otsakemuutos, onko rakennekutsu). Tulosavain = f"{etuliite}_{nimi}". Otsakkeet ovat aina pylksystemsin
+# otsakkeet + «authorization: Bearer <login-token>».
+# Nikon SSL-purettu kaappaus 19.12. (novacache, kaikki 200): devices/device/{sarja}/title/…, cubic/secure/{sarja}/measurement/true,
+# structure/realestate/{guid}/measurements/false. Vanhan API:n polut ovat samat ilman «service/»-etuliitettä, ja 1/0 → true/false.
+# Siksi käyttäjän rakenteen ehdokkaat ovat users/user/{userid}/structure/false|true|1 (vanha: service/users/user/{userid}/structure/1).
+# MyLK 92.7:n otsakkeet novacachessa (Nikon kaappaus): api-version 1, User-Agent MyLk, Accept: application/json, Bearer, EI APIM-avainta.
+_MYLK = {"ocp-apim-subscription-key": None, "Accept": "application/json"}
+NOVA_KOKEET = (
+    ("novacache", "rakenne_false", "users/user/{userid}/structure/false", _MYLK, True),
+    ("novacache", "rakenne_false_apim", "users/user/{userid}/structure/false", {}, True),
+    ("novacache", "rakenne_true", "users/user/{userid}/structure/true", _MYLK, True),
+    ("novacache", "rakenne_1", "users/user/{userid}/structure/1", _MYLK, True),
+    ("novacache", "rakenne_service", "service/users/user/{userid}/structure/1", _MYLK, True),
+    ("novacache", "auth_user", "auth/auth/user", _MYLK, False),
+    ("novacache", "structure_user", "structure/user", _MYLK, True),
+    ("novacache", "structure_realestates", "structure/realestates", _MYLK, True),
+    ("nova", "rakenne_false", "users/user/{userid}/structure/false", _MYLK, True),
+    ("nova", "rakenne_service", "service/users/user/{userid}/structure/1", _MYLK, True),
+    ("nova", "auth_user", "auth/auth/user", _MYLK, False),
+)
+
+
+def nova_polku(polku, userid):
+    """{userid} korvataan koodatulla tunnisteella. Ilman tunnistetta rakennekoetta ei tehdä (None)."""
+    if "{userid}" not in polku:
+        return polku
+    if not userid:
+        return None
+    return polku.replace("{userid}", quote(userid, safe=""))
+
+
 def rakenne_polku(userid):
     """Sama palvelukutsu kuin pylksystemsin get_user_structure; tunniste koodataan, jotta se ei muuta polkua."""
     return f"service/users/user/{quote(userid, safe='')}/structure/1"
@@ -177,6 +261,10 @@ def jwt_kuvaus(token):
                 ulos[k] = _claim_arvo(c[k])
         uid = userid_tokenista(token)
         ulos["userid_claim"] = uid[0] if uid else None
+        # 🔬 Vaihe D: MyLK 92.7:n token (Nikon kaappaus) on B2C-käyttäjävirrasta MYLK_TFP, ja siinä oid = sub. Vertailu vain totuusarvoina.
+        tfp = c.get("tfp") or c.get("acr")
+        ulos["tfp_mylk"] = isinstance(tfp, str) and tfp.lower() == MYLK_TFP.lower()
+        ulos["oid_on_sub"] = isinstance(c.get("oid"), str) and c.get("oid") == c.get("sub")
         exp, iat = c.get("exp"), c.get("iat")
         if isinstance(exp, (int, float)) and isinstance(iat, (int, float)):
             ulos["voimassa_s"] = int(exp - iat)

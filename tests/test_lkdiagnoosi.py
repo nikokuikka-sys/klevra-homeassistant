@@ -1,6 +1,7 @@
 """🩺 LK-diagnostiikka: vain rakenne, ei arvoja (Home 1 18.12.2026)."""
 import importlib.util
 import json
+import re
 import pathlib
 
 JUURI = pathlib.Path(__file__).resolve().parents[1] / "custom_components" / "klevra"
@@ -137,3 +138,88 @@ def test_rakennekoe_hallinnassa_ilman_arvoja():
     assert "rakenne_polku(uid[1])" in f and "kokeet[RAKENNEKOE] = r.status" in f and "uid = None" in f
     k = D.laajenna(D.tiivista(200, {"accessToken": OIKEA_JWT}, 401, None), OIKEA_JWT, 401, None, {D.RAKENNEKOE: 200})
     assert k["kokeet"][D.RAKENNEKOE] == 200 and "henkilo-tunniste-42" not in json.dumps(k)
+
+
+# ── Vaihe C (koti 10, 19.12.2026): rakennevastauksen muoto ilman arvoja ─────────────────────────────────────────────────────
+def test_rakenne_muoto_lista_ja_avainten_nimet_ilman_arvoja():
+    data = [{"realestateId": "salainen-1", "name": "Koti niko@example.com", "machines": [], "niko@example.com": 1, "a b": 2}]
+    m = D.rakenne_muoto("application/json; charset=utf-8", data, True)
+    assert m == {"content_type": "application/json", "json_tiukka": True, "json": True, "tyyppi": "lista", "pituus": 1,
+                 "avaimet": ["machines", "name", "realestateId"], "tulos": "loytyi", "selite": None}
+    teksti = json.dumps(m)
+    assert "salainen-1" not in teksti and "@" not in teksti and "Koti" not in teksti
+
+
+def test_rakenne_muoto_erottaa_tyhjan_listan_ja_vaaran_content_typen():
+    tyhja = D.rakenne_muoto("application/json", [], True)
+    assert tyhja["pituus"] == 0 and tyhja["tulos"] == "tyhja" and tyhja["selite"] == "tyhjä, tili siirretty uudelle alustalle?"
+    assert D.rakenne_muoto("application/json", {}, True)["tulos"] == "olio"
+    assert D.rakenne_muoto(None, None, False)["tulos"] is None
+    t = D.rakenne_muoto("text/plain", [{"a": 1}], True)
+    assert t["json_tiukka"] is False and t["json"] is True and t["content_type"] == "text/plain" and t["tyyppi"] == "lista"
+    assert D.rakenne_muoto("application/problem+json", {"x": 1}, True)["json_tiukka"] is True
+    assert D.rakenne_muoto("application/jsonx", {}, True)["json_tiukka"] is False
+
+
+def test_rakenne_muoto_ei_jsonia_eika_content_typea():
+    m = D.rakenne_muoto(None, None, False)
+    assert m["content_type"] is None and m["json"] is False and m["tyyppi"] is None and m["avaimet"] is None
+    assert D.rakenne_muoto("Text/HTML;x=y@z", "<html>", False)["content_type"] == "text/html"
+    assert D.rakenne_muoto("ei kelpaa@x/y", None, False)["content_type"] == "muu"
+    assert D.rakenne_muoto("application/json", "teksti", True)["tyyppi"] == "muu"
+
+
+def test_rakennekoe_kirjaa_muodon_ja_hylkaa_rungon():
+    f = (pathlib.Path(__file__).resolve().parents[1] / "custom_components" / "klevra" / "hallinta.py").read_text(encoding="utf-8")
+    assert "rd, ok = await r.json(content_type=None), True" in f
+    assert "rakenne = rakenne_muoto(r.content_type, rd, ok)" in f and "rd = None" in f
+    assert 'tulos["rakenne"] = rakenne' in f and '"rakenne": rakenne, "nova": nova or None, "verkkovirhe"' in f
+
+
+# ── Vaihe D (koti 10, 19.12.2026): uuden alustan (nova) kokeet ─────────────────────────────────────────────────────────────
+def test_nova_kokeet_ja_polku():
+    assert [h[0] for h in D.NOVA_HOSTIT] == ["novacache", "nova"]
+    assert D.NOVA_HOSTIT[0][1].startswith("https://lk-cache-service-nova-production-")
+    assert D.NOVA_HOSTIT[1][1].startswith("https://lk-nova-production-")
+    assert all(o.startswith("https://") and o.endswith(".swedencentral-01.azurewebsites.net/") for _, o in D.NOVA_HOSTIT)
+    hostit = dict(D.NOVA_HOSTIT)
+    nimet = [f"{e}_{k}" for e, k, _, _, _ in D.NOVA_KOKEET]
+    assert len(nimet) == len(set(nimet)) and all(re.match(r"^\w{1,40}$", n) for n in nimet)
+    assert all(e in hostit for e, *_ in D.NOVA_KOKEET) and {e for e, *_ in D.NOVA_KOKEET} == set(hostit)
+    mylk = {"ocp-apim-subscription-key": None, "Accept": "application/json"}
+    assert ("novacache", "rakenne_false", "users/user/{userid}/structure/false", mylk, True) in D.NOVA_KOKEET
+    assert ("novacache", "rakenne_false_apim", "users/user/{userid}/structure/false", {}, True) in D.NOVA_KOKEET
+    o = D.koe_otsakkeet(D.LK_OTSAKKEET, mylk)
+    assert o["Accept"] == "application/json" and o["api-version"] == "1" and o["User-Agent"] == "MyLk"
+    assert "ocp-apim-subscription-key" not in {k.lower() for k in o}
+    assert D.nova_polku("auth/auth/user", None) == "auth/auth/user"
+    assert D.nova_polku("service/users/user/{userid}/structure/1", None) is None
+    assert D.nova_polku("service/users/user/{userid}/structure/1", "a/b?c") == "service/users/user/a%2Fb%3Fc/structure/1"
+    o = D.koe_otsakkeet(D.LK_OTSAKKEET, {"ocp-apim-subscription-key": None})
+    assert "ocp-apim-subscription-key" not in {k.lower() for k in o}
+
+
+def test_nova_kokeet_kirjaavat_vain_koodit_ja_muodon():
+    f = (pathlib.Path(__file__).resolve().parents[1] / "custom_components" / "klevra" / "hallinta.py").read_text(encoding="utf-8")
+    i = f.index("# 🔬 Vaihe D: uuden alustan (nova) kokeet")
+    lohko = f[i:f.index("nuid = p = None", i)]
+    assert "kokeet[nimi] = r.status" in lohko and "nova[nimi] = rakenne_muoto(r.content_type, rd, ok)" in lohko and "rd = None" in lohko
+    assert "for etuliite, koe, polku, muutos, on_rakenne in NOVA_KOKEET:" in lohko and "timeout=nova_aika" in lohko
+    assert 'osoite, nimi = hostit[etuliite], f"{etuliite}_{koe}"' in lohko and "istunto.get(osoite + p," in lohko
+    assert "await r.text()" not in lohko and "await r.read()" not in lohko and "_LOGGER" not in lohko
+    assert 'tulos["nova"] = nova or None' in f
+
+
+def _jwt(claimit):
+    import base64 as b
+    osa = lambda d: b.urlsafe_b64encode(json.dumps(d).encode()).decode().rstrip("=")  # noqa: E731
+    return f"{osa({'alg': 'RS256'})}.{osa(claimit)}.allekirjoitus"
+
+
+def test_tfp_ja_oid_vertailu_vain_totuusarvoina():
+    mylk = D.jwt_kuvaus(_jwt({"tfp": "B2C_1_login_myLK_user", "oid": "g-1", "sub": "g-1", "exp": 3600, "iat": 0}))
+    assert mylk["tfp_mylk"] is True and mylk["oid_on_sub"] is True
+    link2 = D.jwt_kuvaus(_jwt({"tfp": "B2C_1_muu", "sub": "g-1", "exp": 3600, "iat": 0}))
+    assert link2["tfp_mylk"] is False and link2["oid_on_sub"] is False
+    assert D.jwt_kuvaus(_jwt({"oid": "a", "sub": "b"}))["oid_on_sub"] is False
+    assert "g-1" not in json.dumps({k: v for k, v in mylk.items() if k in ("tfp_mylk", "oid_on_sub")})
