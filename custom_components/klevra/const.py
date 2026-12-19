@@ -236,8 +236,9 @@ RYHMA_MAX = 10
 #    tilat setup_retry/setup_error/not_loaded) ja iot_class käynnistymättömien entryjen tilaan.
 # ── 1.121.0 (HALLINTA_VERSIO 94, ei uusia toimintoja): lk_diagnoosi vaihe B ──
 #    userid-claimin nimi ja rakennekoe tokenin userid:llä (#193). Ei arvoja tulokseen.
-HALLINTA_VERSIO = 94
-LISAOSA_VERSIO = "1.121.0"
+# ── 1.122.0 / HALLINTA_VERSIO 95: shelly_ble ja bthome_hyvaksy – Shellyn BLU-yhdyskäytävä ja BTHome-laitteiden hyväksyntä (Home 8, #190) ──
+HALLINTA_VERSIO = 95
+LISAOSA_VERSIO = "1.122.0"
 #    HALLINTA 82 (Home 7, Home 1 18.12.2026; versionumero annetaan julkaisussa): lataus_aikataulu – laturin älylataus kotona
 #    (Shelly EVE01 HA:n kautta): virtaraja (number.*, A) ja latauskytkin (switch.*, SAMA laite) jaksoittain, enintään 6 h, palautus ja käsin-ohitus 2 h.
 #    HALLINTA 83 (Home 9, Home 1 18.12.2026; versionumero annetaan julkaisussa): ilmanvaihto_profiili – Valloxin profiili ajastimella (vallox.set_profile).
@@ -250,6 +251,9 @@ LISAOSA_VERSIO = "1.121.0"
 #    kulutus (water_heater.*: current_temperature + temperature → vastus päällä/pois hystereesillä; teho, energia, lämmittää).
 HALLINTA_TOIMINNOT = (
     # ── 📌 HALLINTA 90 (Home 8, Niko 19.12.2026 Shelly-apuri erä 4; versionumero annetaan julkaisussa) ──
+    # ── 📡 HALLINTA 95 (Home 8, Niko 19.12.2026 Shelly BLU; versionumero annetaan julkaisussa) ──
+    "shelly_ble",               # {laitteet[≤10]: {id, mac}, tila?: auto|passive} → {tulokset: [{id, tulos}]}; Shelly-entryn ble_scanner_mode päälle (ei ylikirjoita käyttäjän valintaa), reload
+    "bthome_hyvaksy",           # {macit[≤300]: 12 heksaa} → {lisatty, salattu, epaonnistui}; vain MAC-listan bthome-löydöt, salatut jäävät käyttäjälle
     "shelly_kiintea_ip",        # {laitteet[≤10]: {id, mac, palauta?: true | ip, netmask, gw, nameserver}} → {tulokset: [{id, tulos, syy?}]}; Gen2+ WiFi.SetConfig sta.ipv4mode static/dhcp, vahvistus uudesta osoitteesta, palautus virheessä
     # ── ⚡ HALLINTA 86 (Home 11, Niko 19.12.2026 paikallinen kuormanhallinta; versionumero annetaan julkaisussa) ──
     "kuorma_hallinta",          # {virta_entity: number.*, kytkin_entity: switch.* (sama laite), kh, versio, voimassa_asti (≤ 24 h), asetukset: {mittari_vaiheet: [sensor.* ×3] TAI mittari_teho: sensor.*, laturi_vaiheet_a: [sensor.*, laturin vaiheiden verran] TAI laturi_teho: sensor.*, laturin_vaiheet: [1..3], paasulake_a (pakollinen), marginaali_a, jannite_v, min_a, max_a, nosto_askel_a}}: säätää laturin virtaa paikallisesti mittarin tilatapahtumista; lukema > 60 s → minimi
