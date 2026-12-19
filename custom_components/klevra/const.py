@@ -216,7 +216,7 @@ RYHMA_MAX = 10
 #    loydetyt: Shellyn oma laitenimi lähiverkosta (`laitenimi`, ei omaa numeroa). Numero 81 (ei 82): 81 jäi käyttämättä, ei aukkoa.
 #    1.106.0 / HALLINTA 82 (Home 7, Home 1 18.12.2026): lataus_aikataulu – HA-laturin (EVE01) älylataus paikallisesti ≤ 6 h, palautus ja käsin-ohitus.
 HALLINTA_VERSIO = 85
-LISAOSA_VERSIO = "1.109.0"
+LISAOSA_VERSIO = "1.110.0"
 #    HALLINTA 82 (Home 7, Home 1 18.12.2026; versionumero annetaan julkaisussa): lataus_aikataulu – laturin älylataus kotona
 #    (Shelly EVE01 HA:n kautta): virtaraja (number.*, A) ja latauskytkin (switch.*, SAMA laite) jaksoittain, enintään 6 h, palautus ja käsin-ohitus 2 h.
 #    HALLINTA 83 (Home 9, Home 1 18.12.2026; versionumero annetaan julkaisussa): ilmanvaihto_profiili – Valloxin profiili ajastimella (vallox.set_profile).
