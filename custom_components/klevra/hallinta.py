@@ -778,7 +778,15 @@ class Hallinta:
         domain = str(tiedot.get("domain") or "")
         if domain not in HALLINTA_KATALOGI or domain in HALLINTA_KIELLETYT:
             raise Hylatty("integraatio_ei_luettelossa")
-        tulos = await self.hass.config_entries.flow.async_init(domain, context={"source": "user"})
+        try:
+            tulos = await self.hass.config_entries.flow.async_init(domain, context={"source": "user"})
+        except Exception as e:  # noqa: BLE001  vain integraation puuttuminen muutetaan, muu nousee sellaisenaan
+            # 🧩 Integraatiota ei ole levyllä (HACS-lataus puuttuu): HA nostaa UnknownHandlerin ilman viestiä, ja yleinen
+            # käsittelijä raportoisi sen «virheenä» (koti 10, 19.12.2026: «Palvelimella tapahtui virhe»). Nimellä, jotta
+            # tämä ei riipu HA:n moduulista testeissä.
+            if type(e).__name__ == "UnknownHandler":
+                raise Hylatty("integraatio_ei_asennettu") from e
+            raise
         if tulos.get("flow_id") and _arvo(tulos.get("type")) not in ("create_entry", "abort"):
             self.omat_flowt.add(tulos["flow_id"])
         return await self._sarjoita(tulos)
