@@ -26,6 +26,9 @@ _LOGGER = logging.getLogger(__name__)
 AULA_PALVELIN = "https://owella-hub-api-ps4a.onrender.com"
 SOVELLUKSET = ("klevra", "klevra-home")
 VARASTO = "https://github.com/nikokuikka-sys/klevra-homeassistant"
+# 🔁 Repon siirto R7media-organisaatioon (Niko 19.12.2026): jo lisätty varasto tunnistetaan kummalla nimellä tahansa (kirjainkoolla ei väliä).
+# Lisättävä on edelleen vanha osoite, kunnes siirto on vahvistettu.
+VARASTOT = (VARASTO.lower(), "https://github.com/r7media/klevra-homeassistant")
 LISAOSA = "klevra_etayhteys"
 # 1.103.0 (Niko 18.12.2026): myös klevra.io (Klevra Homen oma osoite), owella.io toimii rinnalla.
 OSOITE = re.compile(r"^https://[a-z0-9]{4,32}-koti\.(owella|klevra)\.io$")
@@ -218,7 +221,7 @@ async def lisaosan_slug(hass, lisaa_varasto: bool) -> str | None:
     from aiohasupervisor.models import StoreAddRepository
 
     varastot = [str(getattr(r, "source", "")).rstrip("/") for r in await asiakas.store.repositories_list()]
-    if VARASTO not in varastot:
+    if not any(v.lower() in VARASTOT for v in varastot):
         await asiakas.store.add_repository(StoreAddRepository(repository=VARASTO))
     else:
         await asiakas.store.reload()

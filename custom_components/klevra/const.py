@@ -617,6 +617,10 @@ HALLINTA_KATALOGI = (
 # tarkistetussa luettelossa» -virheeseen). Ei HACS_KATALOGIssa, jottei se näy «Lisää integraatio» -listassa:
 # vain `hacs_lataa` ja `hacs_tila` hyväksyvät sen.
 HACS_OMA = ("nikokuikka-sys/klevra-homeassistant", "klevra")
+# 🔁 Repon siirto R7media-organisaatioon (Niko 19.12.2026, valmistelu): kaikki hyväksyvät SEKÄ vanhan ETTÄ uuden nimen. GitHub-nimet ovat
+# kirjainkoosta riippumattomia, joten vertailu tehdään pienillä kirjaimilla. Uusi nimi ensin; vanha jää, kunnes siirto on vahvistettu.
+OMAT_REPOT = ("R7media/klevra-homeassistant", "nikokuikka-sys/klevra-homeassistant")
+OMAT_REPOT_PIENET = tuple(r.lower() for r in OMAT_REPOT)
 
 HACS_KATALOGI = {
     "oyvindwe/connectlife-ha": "connectlife",

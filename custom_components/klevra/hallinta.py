@@ -39,6 +39,8 @@ from .const import (
     ENNUSTE_TUNNIT_MAX,
     HACS_KATALOGI,
     HACS_OMA,
+    OMAT_REPOT,
+    OMAT_REPOT_PIENET,
     HALLINTA_KATALOGI,
     LAUKAISIN_KATTO,
     LAUKAISIN_LAJIT,
@@ -4087,10 +4089,17 @@ class Hallinta:
 
     @staticmethod
     def _hacs_repo(hacs, nimi):
-        try:
-            return hacs.repositories.get_by_full_name(nimi)
-        except Exception:  # noqa: BLE001  ei löydy = None, sama kuin HACSilla
-            return None
+        # 🔁 Oma repo löytyy kummallakin nimellä (siirto R7media-organisaatioon): HACS rekisteröi sen siihen nimeen, jolla se
+        # lisättiin, ja päivittää nimen vasta kun se on nähnyt uudelleenohjauksen.
+        nimet = OMAT_REPOT if str(nimi).lower() in OMAT_REPOT_PIENET else (nimi,)
+        for n in nimet:
+            try:
+                r = hacs.repositories.get_by_full_name(n)
+            except Exception:  # noqa: BLE001  ei löydy = None, sama kuin HACSilla
+                r = None
+            if r is not None:
+                return r
+        return None
 
     async def _hacs_tila(self, _tiedot):
         laji, hacs = self._hacs_lahde()
@@ -4099,7 +4108,7 @@ class Hallinta:
             r = self._hacs_repo(hacs, nimi) if hacs is not None else None
             d = getattr(r, "data", None)
             repot.append({
-                "repo": nimi,
+                "repo": nimi,   # sama nimi kuin pyynnön luettelossa: palvelin ja sovellus tunnistavat oman repon kummalla nimellä tahansa
                 "domain": domain,
                 "ladattu": bool(getattr(d, "installed", False)),
                 "versio": getattr(d, "installed_version", None),
@@ -4124,7 +4133,7 @@ class Hallinta:
 
     async def _hacs_lataa(self, tiedot):
         nimi = str(tiedot.get("repo") or "")
-        oma = nimi == HACS_OMA[0]
+        oma = nimi.lower() in OMAT_REPOT_PIENET
         if nimi not in HACS_KATALOGI and not oma:
             raise Hylatty("repo_ei_luettelossa")
         laji, hacs = self._hacs_lahde()
@@ -4275,15 +4284,30 @@ class Hallinta:
         from homeassistant.helpers.aiohttp_client import async_get_clientsession
 
         try:
-            async with async_get_clientsession(self.hass).get(I.url(versio), timeout=120) as r:
-                if r.status != 200:
-                    _LOGGER.warning("Klevran itsepäivitys %s: paketti_ei_saatavilla (HTTP %s)", versio, r.status)
-                    raise Hylatty("paketti_ei_saatavilla", {"status": r.status})
-                # Ilmoitettu koko tarkistetaan ennen lukua (raja myös luettaessa: otsake voi puuttua tai valehdella).
-                if (r.content_length or 0) > I.MAX_TAVUA:
-                    raise I.EiKelpaa("paketti_liian_suuri")
-                # 🔴 Luetaan loppuun asti (I.lue_kokonaan), ei read(n): se antoi vain ensimmäisen palan (#702).
-                data = await I.lue_kokonaan(r.content)
+            data = None
+            viimeinen_status = None
+            # 🔁 Repon siirto: uusi osoite ensin, vanha toisena (I.urlit). Vain osoitteen 404/verkkovirhe siirtää seuraavaan;
+            # paketin aitous varmistetaan SHA256:lla, ei osoitteella.
+            for osoite in I.urlit(versio):
+                try:
+                    async with async_get_clientsession(self.hass).get(osoite, timeout=120) as r:
+                        if r.status != 200:
+                            viimeinen_status = r.status
+                            continue
+                        # Ilmoitettu koko tarkistetaan ennen lukua (raja myös luettaessa: otsake voi puuttua tai valehdella).
+                        if (r.content_length or 0) > I.MAX_TAVUA:
+                            raise I.EiKelpaa("paketti_liian_suuri")
+                        # 🔴 Luetaan loppuun asti (I.lue_kokonaan), ei read(n): se antoi vain ensimmäisen palan (#702).
+                        data = await I.lue_kokonaan(r.content)
+                        break
+                except (I.EiKelpaa, Hylatty):
+                    raise
+                except Exception:  # noqa: BLE001 – verkko: kokeillaan seuraavaa osoitetta
+                    viimeinen_status = viimeinen_status or "verkko"
+                    continue
+            if data is None:
+                _LOGGER.warning("Klevran itsepäivitys %s: paketti_ei_saatavilla (%s)", versio, viimeinen_status)
+                raise Hylatty("paketti_ei_saatavilla", {"status": viimeinen_status} if isinstance(viimeinen_status, int) else None)
         except Hylatty:
             raise
         except I.EiKelpaa as e:

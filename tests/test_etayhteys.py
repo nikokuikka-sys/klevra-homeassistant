@@ -289,6 +289,26 @@ def test_kauppa_paivitetaan_ennen_asennusta(tmp_path):
     assert "reload" in vaiheet and vaiheet.index("reload") < vaiheet.index("asenna")
 
 
+def test_varasto_tunnistetaan_kummallakin_repon_nimella_ei_lisata_kahdesti(tmp_path):
+    """🔁 Repon siirto R7media-organisaatioon: jo lisätty varasto (vanha tai uusi nimi, kirjainkoolla ei väliä) → vain reload, ei uutta lisäystä."""
+    for varasto in ("https://github.com/nikokuikka-sys/klevra-homeassistant", "https://github.com/R7media/klevra-homeassistant/",
+                    "https://github.com/r7media/Klevra-HomeAssistant"):
+        (tmp_path / "configuration.yaml").write_text("default_config:\n")
+        Tila.kauppa = ["a1b2c3_klevra_etayhteys"]
+        Tila.varastot = [varasto]
+        _aja(E.kaynnista(_Hass(tmp_path), dict(PYYNTO)))
+        vaiheet = [x[0] for x in Tila.loki]
+        assert "reload" in vaiheet and "varasto" not in vaiheet, varasto
+
+
+def test_varasto_puuttuu_lisataan_vanha_osoite_kunnes_siirto_vahvistettu(tmp_path):
+    (tmp_path / "configuration.yaml").write_text("default_config:\n")
+    Tila.kauppa = []
+    Tila.varastot = ["https://github.com/joku/muu-repo"]
+    _aja(E.kaynnista(_Hass(tmp_path), dict(PYYNTO)))
+    assert ("varasto", E.VARASTO) in Tila.loki and E.VARASTO.endswith("nikokuikka-sys/klevra-homeassistant")
+
+
 # ── 1.33.3: tunnelin kohde = HA:n todellinen portti [Rukotie 15.12.2026: HA portissa 80 → Cloudflare 502] ──
 
 def _api_hass(port=None, use_ssl=None, http_port=None):
