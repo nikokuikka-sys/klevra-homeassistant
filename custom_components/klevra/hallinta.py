@@ -263,6 +263,10 @@ TEHO_DOMAINIT = ("light", "switch", "fan", "input_boolean", "media_player", "cli
 TEHO_VIIVE_S = 10
 
 
+# ⏱ Config flow'n vaiheen (lomakkeen lähetys) enimmäiskesto ennen perumista (koti 10, 19.12.2026).
+FLOW_AIKARAJA_S = 30
+
+
 class Hylatty(Exception):
     """Toiminto hylättiin säännön takia. Viesti on käyttäjälle näytettävä syy. `tiedot` kulkee tulokseen (1.24.0)."""
 
@@ -829,7 +833,21 @@ class Hallinta:
             raise Hylatty("syote_ei_kelpaa")
         if isinstance(syote, dict):
             syote = {str(k)[:60]: v for k, v in list(syote.items())[:40]}
-        tulos = await self.hass.config_entries.flow.async_configure(flow_id, syote)
+        # ⏱ AIKARAJA (koti 10, 19.12.2026: LK:n myLK-kirjautuminen lomakkeen lähetyksessä roikkui, ja sovellus jäi odottamaan).
+        # Integraation oma verkkokutsu voi jäädä ilman aikarajaa; flow perutaan, ettei se jää auki (single_config_entry estäisi uuden).
+        import asyncio
+
+        try:
+            tulos = await asyncio.wait_for(
+                self.hass.config_entries.flow.async_configure(flow_id, syote), FLOW_AIKARAJA_S
+            )
+        except asyncio.TimeoutError as e:
+            try:
+                self.hass.config_entries.flow.async_abort(flow_id)
+            except Exception:  # noqa: BLE001  flow on voinut jo päättyä
+                pass
+            self.omat_flowt.discard(flow_id)
+            raise Hylatty("flow_aikaraja", {"sekuntia": FLOW_AIKARAJA_S}) from e
         if _arvo(tulos.get("type")) in ("create_entry", "abort"):
             self.omat_flowt.discard(flow_id)
         return await self._sarjoita(tulos)
