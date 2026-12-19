@@ -4511,7 +4511,7 @@ class Hallinta:
         vertailukokeet samalla tokenilla (api-version 2, ilman User-Agentia, polku auth/user) → vain HTTP-koodit."""
         from homeassistant.helpers.aiohttp_client import async_get_clientsession
 
-        from .lkdiagnoosi import (KOKEET, LK_OTSAKKEET, LK_PERUSOSOITE, NOVA_KOKEET, NOVA_PERUSOSOITE, RAKENNEKOE, koe_otsakkeet, laajenna,
+        from .lkdiagnoosi import (KOKEET, LK_OTSAKKEET, LK_PERUSOSOITE, NOVA_HOSTIT, NOVA_KOKEET, RAKENNEKOE, koe_otsakkeet, laajenna,
                                   nova_polku, rakenne_muoto, rakenne_polku, tiivista, userid_tokenista)
 
         merkinnat = [e for e in self.hass.config_entries.async_entries("lksystems")]
@@ -4573,12 +4573,13 @@ class Hallinta:
                 # 🔬 Vaihe D: uuden alustan (nova) kokeet samalla tokenilla. Vain HTTP-koodit ja rakenteen muoto.
                 if token:
                     nuid = userid_tokenista(token)
-                    for nimi, polku, muutos, on_rakenne in NOVA_KOKEET:
+                    for (etuliite, osoite), (koe, polku, muutos, on_rakenne) in [(h, k) for h in NOVA_HOSTIT for k in NOVA_KOKEET]:
+                        nimi = f"{etuliite}_{koe}"
                         p = nova_polku(polku, nuid[1] if nuid else None)
                         if p is None:
                             continue
                         try:
-                            async with istunto.get(NOVA_PERUSOSOITE + p, headers=koe_otsakkeet(otsakkeet, muutos), timeout=aika) as r:
+                            async with istunto.get(osoite + p, headers=koe_otsakkeet(otsakkeet, muutos), timeout=aika) as r:
                                 kokeet[nimi] = r.status
                                 if on_rakenne:
                                     try:

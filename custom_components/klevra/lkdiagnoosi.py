@@ -200,13 +200,18 @@ def rakenne_muoto(content_type, data, jasennetty):
 # «nova»-hostia, ei link2.lk.nu:ta. Polkuja ei vielä tiedetä, joten kokeillaan vanhan API:n polkuja samalla B2C-tokenilla,
 # pylksystemsin otsakkeilla sekä ilman APIM-avainta. 🔴 Vain HTTP-koodit ja rakenteen muoto (rakenne_muoto), ei arvoja.
 # Polkulista täydennetään, kun Nikon toinen kaappaus näyttää oikeat polut. {userid} = tokenin claimin userid (koodattuna).
-NOVA_PERUSOSOITE = "https://lk-cache-service-nova-production-fqa8abb6hmfbbtew.swedencentral-01.azurewebsites.net/"
+NOVA_HOSTIT = (
+    # (nimen etuliite, perusosoite). Nikon kaappaukset 19.12.: cache-service-nova (1.) ja lk-nova-production (2., MyLK:n
+    # uudelleenkäynnistyksen jälkeen, todennäköisesti varsinainen API).
+    ("novacache", "https://lk-cache-service-nova-production-fqa8abb6hmfbbtew.swedencentral-01.azurewebsites.net/"),
+    ("nova", "https://lk-nova-production-awf3e8dthdd6hffj.swedencentral-01.azurewebsites.net/"),
+)
 NOVA_KOKEET = (
-    # (nimi, polku, otsakemuutos, onko rakennekutsu)
-    ("nova_auth_user", "auth/auth/user", {}, False),
-    ("nova_auth_user_ilman_apim", "auth/auth/user", {"ocp-apim-subscription-key": None}, False),
-    ("nova_rakenne", "service/users/user/{userid}/structure/1", {}, True),
-    ("nova_rakenne_ilman_apim", "service/users/user/{userid}/structure/1", {"ocp-apim-subscription-key": None}, True),
+    # (nimi, polku, otsakemuutos, onko rakennekutsu). Tulosavain = f"{etuliite}_{nimi}".
+    ("auth_user", "auth/auth/user", {}, False),
+    ("auth_user_ilman_apim", "auth/auth/user", {"ocp-apim-subscription-key": None}, False),
+    ("rakenne", "service/users/user/{userid}/structure/1", {}, True),
+    ("rakenne_ilman_apim", "service/users/user/{userid}/structure/1", {"ocp-apim-subscription-key": None}, True),
 )
 
 
