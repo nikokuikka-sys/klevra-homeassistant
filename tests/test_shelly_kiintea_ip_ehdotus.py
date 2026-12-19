@@ -51,7 +51,7 @@ def test_dhcp_samassa_verkossa_antaa_ehdotuksen_oletuksilla():
     p = SI.siisti_ehdotuspyynto({"id": "abc", "mac": MAC, "gw": GW})
     assert p["netmask"] == "255.255.255.0" and p["nameserver"] == GW
     t, e, s = SI.laske_ehdotus({"sta_ip": OMA}, {"sta": {"ipv4mode": "dhcp"}}, p)
-    assert t == SI.EHDOTUS and e == {"ip": OMA, "netmask": "255.255.255.0", "gw": GW, "nameserver": GW} and s is None
+    assert t == SI.EHDOTUS and e == {"ip": OMA, "netmask": "255.255.255.0", "gw": GW, "nameserver": GW, "lahde": "kayttaja"} and s is None
 
 
 def test_jo_staattinen_ei_ehdoteta():
@@ -134,3 +134,95 @@ def test_ajo_hylkaa_tyhjan(monkeypatch):
 
 def test_toiminto_rekisteroity():
     assert "shelly_kiintea_ip_ehdotus" in const.HALLINTA_TOIMINNOT
+
+
+# ── HA:n omat verkkotiedot (Niko 19.12.2026): gw, peite ja DNS haetaan HA:lta, käyttäjän gw on varakeino ──
+def _liit(osoite="192.168.7.5/24", gw=GW, dns=("192.168.7.2", "8.8.8.8")):
+    return {"osoite": osoite, "gw": gw, "dns": list(dns)}
+
+
+def _ha_pyynto():
+    return SI.siisti_ehdotuspyynto({"id": "abc", "mac": MAC})
+
+
+def _ha(liittymat, tila=None):
+    return SI.laske_ehdotus({"sta_ip": tila or OMA}, {"sta": {"ipv4mode": "dhcp"}}, _ha_pyynto(), None, liittymat)
+
+
+def test_ha_verkkotiedot_taydentavat_ehdotuksen_ilman_kayttajan_gw():
+    assert _ha_pyynto()["gw"] == ""
+    t, e, s = _ha([_liit()])
+    assert t == SI.EHDOTUS and s is None
+    assert e == {"ip": OMA, "netmask": "255.255.255.0", "gw": GW, "nameserver": "192.168.7.2", "lahde": "ha"}
+
+
+def test_ha_peite_tulee_etuliitteesta_ja_dns_oletus_on_gw():
+    t, e, _ = _ha([_liit("10.0.0.5/16", "10.0.0.1", ())], tila="10.0.1.7")
+    assert t == SI.EHDOTUS and e["netmask"] == "255.255.0.0" and e["nameserver"] == "10.0.0.1" and e["lahde"] == "ha"
+
+
+def test_ha_dns_ohittaa_loopbackin_ja_roskan():
+    _, e, _ = _ha([_liit(dns=("127.0.0.1", "ei", "192.168.7.9"))])
+    assert e["nameserver"] == "192.168.7.9"
+
+
+def test_ha_ei_tietoja_kysy_kasin():
+    for liit in (None, [], "x", [{}], [_liit(gw="")], [_liit(osoite="roska")], [_liit(gw="8.8.8.8")], [_liit(osoite="8.8.8.8/24", gw="8.8.8.1")]):
+        assert _ha(liit)[:3] == (SI.KYSY_KASIN, None, "ei_verkkotietoja"), liit
+
+
+def test_ha_useita_liittymia_kysy_kasin_kun_ei_yksiselitteinen():
+    a, b = _liit(), _liit("192.168.7.9/24", "192.168.7.1")
+    assert _ha([a, b])[:3] == (SI.KYSY_KASIN, None, "useita_liittymia")
+    t, e, _ = _ha([a, _liit("10.1.1.5/24", "10.1.1.1")])
+    assert t == SI.EHDOTUS and e["gw"] == GW
+
+
+def test_ha_yksi_liittyma_eri_verkossa_ohittaa_laitteen():
+    assert _ha([_liit("10.1.1.5/24", "10.1.1.1")])[:3] == (SI.EI_SAMASSA_VERKOSSA, None, None)
+
+
+def test_kayttajan_gw_ohittaa_ha_tiedot():
+    p = SI.siisti_ehdotuspyynto(_pyynto())
+    t, e, _ = SI.laske_ehdotus({"sta_ip": OMA}, {"sta": {"ipv4mode": "dhcp"}}, p, None, [_liit(gw="192.168.7.254")])
+    assert t == SI.EHDOTUS and e["gw"] == GW and e["lahde"] == "kayttaja"
+
+
+def test_ha_varattu_osoite_estaa_ehdotuksen():
+    t = SI.laske_ehdotus({"sta_ip": OMA}, {"sta": {"ipv4mode": "dhcp"}}, _ha_pyynto(), "aa:bb:cc:dd:ee:ff", [_liit()])
+    assert t[:2] == (SI.VARATTU, None)
+
+
+def _supervisor_fake(monkeypatch, info=None, virhe=None):
+    from test_silta import _lataa as lataa
+    ey = lataa("etayhteys")
+
+    async def _info():
+        if virhe:
+            raise virhe
+        return info
+
+    monkeypatch.setattr(ey, "_supervisor", lambda hass: N(network=N(info=_info)))
+
+
+def _if(osoite="192.168.7.5/24", gw=GW, ns=("192.168.7.2",), enabled=True, connected=True, v4=True):
+    ipv4 = N(address=[osoite], gateway=gw, nameservers=list(ns)) if v4 else None
+    return N(enabled=enabled, connected=connected, ipv4=ipv4)
+
+
+def test_hallinta_hakee_verkkotiedot_supervisorilta(monkeypatch):
+    _supervisor_fake(monkeypatch, N(interfaces=[_if(), _if(enabled=False, osoite="192.168.7.9/24"), _if(connected=False, osoite="192.168.7.8/24"), _if(v4=False)]))
+    t = _aja(_h(Rpc(), monkeypatch), [{"id": "abc", "mac": MAC}])
+    assert t["tulos"] == "ehdotus" and t["ehdotus"]["gw"] == GW and t["ehdotus"]["lahde"] == "ha" and t["ehdotus"]["nameserver"] == "192.168.7.2"
+
+
+def test_hallinta_supervisor_virhe_kysy_kasin(monkeypatch):
+    _supervisor_fake(monkeypatch, virhe=RuntimeError("ei"))
+    t = _aja(_h(Rpc(), monkeypatch), [{"id": "abc", "mac": MAC}])
+    assert t["tulos"] == "kysy_kasin" and t.get("ehdotus") is None and t.get("syy") == "ei_verkkotietoja"
+
+
+def test_hallinta_ei_kysy_supervisorilta_kun_kayttaja_antoi_gw(monkeypatch):
+    _supervisor_fake(monkeypatch, virhe=AssertionError("ei saa kutsua"))
+    t = _aja(_h(Rpc(), monkeypatch), [{"id": "abc", "mac": MAC, "gw": GW}])
+    assert t["tulos"] == "ehdotus" and t["ehdotus"]["lahde"] == "kayttaja"

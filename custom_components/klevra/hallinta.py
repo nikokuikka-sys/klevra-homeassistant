@@ -5528,13 +5528,34 @@ class Hallinta:
             tulokset.append({"id": l["id"], "tulos": tulos, **({"syy": syy} if syy else {})})
         return {"tulokset": tulokset}
 
+    async def _ha_liittymat(self):
+        """HA:n verkkoliittymät (Supervisor network/info, vain luku) → [{osoite: "ip/etuliite", gw, dns: [..]}] tai None (ei Supervisoria / tieto puuttuu / virhe).
+        Vain käytössä olevat ja yhdistetyt IPv4-liittymät, joilla on osoite ja yhdyskäytävä. Fail-closed: mikä tahansa poikkeama → None → «kysy_kasin». Ei lokiin."""
+        try:
+            from . import etayhteys
+
+            info = await etayhteys._supervisor(self.hass).network.info()
+            ulos = []
+            for i in getattr(info, "interfaces", None) or []:
+                v4 = getattr(i, "ipv4", None)
+                if not (getattr(i, "enabled", False) and getattr(i, "connected", False)) or v4 is None:
+                    continue
+                osoitteet = list(getattr(v4, "address", None) or [])
+                gw = getattr(v4, "gateway", None)
+                if not osoitteet or gw is None:
+                    continue
+                ulos.append({"osoite": str(osoitteet[0]), "gw": str(gw), "dns": [str(n) for n in (getattr(v4, "nameservers", None) or [])]})
+            return ulos or None
+        except Exception:  # noqa: BLE001 — ei Supervisoria, rajapinta vaihtunut tai muu virhe: kysytään käsin
+            return None
+
     async def _shelly_kiintea_ip_ehdotus(self, tiedot):
         """📌 HALLINTA 97 (Niko 19.12.2026, Home 1: käsin painettava, laitekohtainen vahvistus): ehdotus kiinteäksi osoitteeksi. VAIN LUKU.
 
-        {laitteet: [{id, mac, gw, netmask?, nameserver?}] (≤ 10)} → {tulokset: [{id, tulos, ehdotus?: {ip, netmask, gw, nameserver}, syy?}]}.
-        Laitteelta luetaan vain sen OMA osoite ja tila (`WiFi.GetStatus` sta_ip, `WiFi.GetConfig` sta.ipv4mode); yhdyskäytävän antaa käyttäjä (laite ei kerro sitä
-        dhcp-tilassa). Ehdotus vain, kun laite on dhcp:ssä, oma osoite on yhdyskäytävän aliverkossa eikä ARP kerro osoitteen olevan toisen laitteen. Mitään ei
-        muuteta. 🔴 MAC ei mene tulokseen eikä lokiin; osoitteet menevät vain tulokseen, jonka asukas hyväksyy ennen muutosta.
+        {laitteet: [{id, mac, gw?, netmask?, nameserver?}] (≤ 10)} → {tulokset: [{id, tulos, ehdotus?: {ip, netmask, gw, nameserver, lahde: ha|kayttaja}, syy?}]}.
+        Laitteelta luetaan vain sen OMA osoite ja tila (`WiFi.GetStatus` sta_ip, `WiFi.GetConfig` sta.ipv4mode). Yhdyskäytävä, peite ja DNS haetaan HA:n omista
+        verkkotiedoista (Supervisor network/info, vain luku); käyttäjän antama `gw` on varakeino. Epävarma tieto → tulos `kysy_kasin`. Ehdotus vain, kun laite on
+        dhcp:ssä, oma osoite on yhdyskäytävän aliverkossa eikä ARP kerro osoitteen olevan toisen laitteen. Mitään ei muuteta. 🔴 MAC ei mene tulokseen eikä lokiin; osoitteet menevät vain tulokseen, jonka asukas hyväksyy ennen muutosta.
         """
         import asyncio
 
@@ -5549,6 +5570,7 @@ class Hallinta:
             raise Hylatty("laitteet_puuttuvat")
         arp = ipvahti.lue_arp(self._arp_teksti())
         shellyt = self.hass.config_entries.async_entries("shelly")
+        liittymat = await self._ha_liittymat() if any(not p["gw"] for p in pyynnot) else None
         tulokset = []
         for p in pyynnot:
             tulos, ehdotus, syy = SI.SYY_EI_SELVINNYT, None, None
@@ -5566,7 +5588,7 @@ class Hallinta:
                     tila = await asyncio.wait_for(rpc.call_rpc("WiFi.GetStatus"), timeout=10)
                     konf = await asyncio.wait_for(rpc.call_rpc("WiFi.GetConfig"), timeout=10)
                     oma = str((tila or {}).get("sta_ip") or "").strip()
-                    tulos, ehdotus, syy = SI.laske_ehdotus(tila, konf, p, arp.get(oma))
+                    tulos, ehdotus, syy = SI.laske_ehdotus(tila, konf, p, arp.get(oma), liittymat)
             except asyncio.TimeoutError:
                 tulos = SI.EI_VASTAA
             except Exception as virhe:  # noqa: BLE001 — yksi laite ei kaada muita; vain tyyppi kerrotaan (ei osoitetta)
