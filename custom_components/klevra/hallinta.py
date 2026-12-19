@@ -4804,6 +4804,86 @@ class Hallinta:
             core_versio = None
         return {"kunto": kunto(host, os_info, core_versio), "supervisor": host is not None or os_info is not None}
 
+    async def _shelly_tuo(self, tiedot):
+        """🏠 HALLINTA 85 (Shelly Cloud -apuri, Niko 19.12.2026): lisää Shellyt HA:han paikallisesti pilven kertomalla IP-osoitteella.
+
+        {laitteet: [{id, host, nimi?, huone?}] (≤ 25), nimet: bool, luo_huoneet: bool, sijoita: bool}
+        → {tulokset: [{id, tulos, syy?}], huoneita_luotu: n}. `tulos` on lisatty / jo_haessa / ei_vastaa / vaatii_tunnuksen / lisaa_kasin /
+        lomake_ei_tuettu / osoite_ei_kelpaa / syy_ei_selvinnyt. Käyttää HA:n omaa shelly-lomaketta (`user` + `host`); jos ensimmäinen vaihe on
+        jokin muu, laitetta ei yritetä (lomake_ei_tuettu) — ei arvata. 🔴 Osoitteet eivät mene lokiin eikä tulokseen. Käyttäjän oma nimi ja huone
+        säilyvät: nimeä ei ylikirjoiteta, jos laitteella on jo name_by_user, eikä huonetta, jos alue on jo asetettu.
+        """
+        import asyncio
+
+        from homeassistant.helpers import area_registry, device_registry
+
+        from . import shellytuo as ST
+
+        syote = tiedot.get("laitteet")
+        if not isinstance(syote, list) or not syote:
+            raise Hylatty("laitteet_puuttuvat")
+        laitteet = [l for l in (ST.siisti_laite(x) for x in syote[: ST.MAKS_LAITTEITA]) if l]
+        if not laitteet:
+            raise Hylatty("laitteet_puuttuvat")
+        nimet, luo, sijoita = bool(tiedot.get("nimet")), bool(tiedot.get("luo_huoneet")), bool(tiedot.get("sijoita"))
+        entryt = self.hass.config_entries
+        ar, dr = area_registry.async_get(self.hass), device_registry.async_get(self.hass)
+        luotu = 0
+        tulokset = []
+        for l in laitteet:
+            tulos, syy = ST.SYY_EI_SELVINNYT, None
+            try:
+                if not ST.yksityinen_ipv4(l["host"]):
+                    tulos = ST.OSOITE_EI_KELPAA
+                elif any(str((e.data or {}).get("host") or "") == l["host"] for e in entryt.async_entries("shelly")):
+                    tulos = ST.JO_HAESSA
+                else:
+                    async def _lisaa():
+                        alku = await entryt.flow.async_init("shelly", context={"source": "user"})
+                        if not ST.lomakkeessa_host(alku):
+                            if alku.get("flow_id") and _arvo(alku.get("type")) not in ("create_entry", "abort"):
+                                entryt.flow.async_abort(alku["flow_id"])
+                            return ST.LOMAKE_EI_TUETTU, None, None
+                        self.omat_flowt.add(alku["flow_id"])
+                        try:
+                            vast = await entryt.flow.async_configure(alku["flow_id"], {"host": l["host"]})
+                        finally:
+                            self.omat_flowt.discard(alku["flow_id"])
+                        luokka, abort_syy = ST.luokittele_vastaus(vast)
+                        if _arvo(vast.get("type")) == "form" and vast.get("flow_id"):
+                            entryt.flow.async_abort(vast["flow_id"])   # ei jätetä roikkumaan: käyttäjä ei näe lomaketta
+                        entry = vast.get("result") if luokka == ST.LISATTY else None
+                        return luokka, abort_syy, getattr(entry, "entry_id", None)
+
+                    tulos, syy, entry_id = await asyncio.wait_for(_lisaa(), timeout=40)
+                    if tulos == ST.LISATTY and entry_id and (nimet or sijoita):
+                        laite = None
+                        for _ in range(10):   # laite ilmestyy rekisteriin, kun entry on käynnistynyt
+                            laitteet_rek = device_registry.async_entries_for_config_entry(dr, entry_id)
+                            if laitteet_rek:
+                                laite = laitteet_rek[0]
+                                break
+                            await asyncio.sleep(1)
+                        if laite is not None:
+                            muutos = {}
+                            if nimet and l["nimi"] and not laite.name_by_user:
+                                muutos["name_by_user"] = l["nimi"]
+                            if sijoita and l["huone"] and not laite.area_id:
+                                alue = ST.etsi_alue(ar.async_list_areas(), l["huone"])
+                                if alue is None and luo:
+                                    alue = ar.async_create(l["huone"])
+                                    luotu += 1
+                                if alue is not None:
+                                    muutos["area_id"] = alue.id
+                            if muutos:
+                                dr.async_update_device(laite.id, **muutos)
+            except asyncio.TimeoutError:
+                tulos, syy = ST.EI_VASTAA, "aikakatkaisu"
+            except Exception as virhe:  # noqa: BLE001 — yksi laite ei kaada muita; vain tyyppi kerrotaan (ei osoitetta)
+                tulos, syy = ST.SYY_EI_SELVINNYT, type(virhe).__name__
+            tulokset.append({"id": l["id"], "tulos": tulos, **({"syy": syy} if syy else {})})
+        return {"tulokset": tulokset, "huoneita_luotu": luotu}
+
     async def _shelly_asetukset(self, _tiedot):
         """🔌 HALLINTA 68: Shelly-laitteiden input-tyypit, in_mode ja laitteen omat paikalliset toiminnot (shellyasetukset.py).
         Vain luku. Nukkuvat ja alustamattomat laitteet ohitetaan syyn kanssa; yhden laitteen virhe ei kaada muita."""
