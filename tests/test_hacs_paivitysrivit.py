@@ -123,7 +123,7 @@ def test_paivita_epaonnistuu_syykoodilla_eika_nielaise_virhetta():
 
 def test_paivita_hylkaa_huonot():
     h = _koti(Repo(LK), Repo("a/ajan_tasalla", A, A), Repo("b/ei_ladattu", installed=False))
-    for eid, syy in (("hacs:../etc", "paivitysta_ei_loydy"), ("hacs:x/y", "paivitysta_ei_loydy"), ("hacs:a/ajan_tasalla", "ei_paivitettavaa"),
+    for eid, syy in (("hacs:../etc", "paivitysta_ei_loydy"), ("hacs:./b", "paivitysta_ei_loydy"), ("hacs:a/..", "paivitysta_ei_loydy"), ("hacs:x/y", "paivitysta_ei_loydy"), ("hacs:a/ajan_tasalla", "ei_paivitettavaa"),
                      ("hacs:b/ei_ladattu", "paivitysta_ei_loydy")):
         with pytest.raises(hallinta.Hylatty) as e:
             asyncio.run(h._paivita({"entiteetti": eid}))

@@ -4980,7 +4980,7 @@ class Hallinta:
 
     async def _paivita_hacs(self, repo):
         """«Päivitä» HACS-/Marketplace-riville: sama lataus kuin hacs_lataa, taustalla, lopputulos riville. Vaatii HA:n uudelleenkäynnistyksen."""
-        if not re.fullmatch(r"[A-Za-z0-9_.-]{1,100}/[A-Za-z0-9_.-]{1,100}", repo):
+        if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,99}/[A-Za-z0-9][A-Za-z0-9_.-]{0,99}", repo):
             raise Hylatty("paivitysta_ei_loydy")
         laji, hacs = self._hacs_lahde()
         if hacs is None:
