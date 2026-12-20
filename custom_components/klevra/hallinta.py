@@ -2050,6 +2050,19 @@ class Hallinta:
             raise Hylatty("laite_ei_jaettu")
         return {"anturi_historia": await anturihistoria.hae(self.hass, eid, str(tiedot.get("jakso") or "24h"))}
 
+    async def _ha_historia(self, tiedot):
+        """🪵 HALLINTA 104 (Kehittäjäloki, Niko 20.12.2026): HA:n historia ja logbook samoille entiteeteille ja aikavälille kuin palvelimen loki.
+        Vain luku, ei tallenneta. 🔴 Vain jaetut entiteetit (jaettu koti); kelvoton tai jakamaton pudotetaan, ei yhtään kelvollista → virhe."""
+        from . import kehittajahistoria
+
+        pyydetyt = kehittajahistoria.entiteetit(tiedot.get("entiteetit"))
+        if not pyydetyt:
+            raise Hylatty("laite_ei_kelpaa")
+        sallitut = [e for e in pyydetyt if self.hass.states.get(e) is not None and (self.jaettu is None or self.jaettu(e))]
+        if not sallitut:
+            raise Hylatty("laitetta_ei_loydy")
+        return {"ha_historia": await kehittajahistoria.hae(self.hass, sallitut, tiedot.get("alku"), tiedot.get("loppu"), tiedot.get("logbook") is not False)}
+
     async def _vaihe_analyysi(self, tiedot):
         """🔌 Vaiheen tunnistus kytkentähypyistä (Home 1 20.12.2026): päämittarin vaihevirrat ja kodin tehoanturit HA:n tallentimesta.
         Vain lukee; ei ohjaa eikä kirjoita mitään. Vaiheanturien täytyy olla jaettuja laitteita (jaettu koti)."""
