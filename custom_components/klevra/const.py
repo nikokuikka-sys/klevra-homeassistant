@@ -239,7 +239,7 @@ RYHMA_MAX = 10
 # ── 1.122.0 / HALLINTA_VERSIO 95: shelly_ble ja bthome_hyvaksy – Shellyn BLU-yhdyskäytävä ja BTHome-laitteiden hyväksyntä (Home 8, #190) ──
 # ── 1.123.0 (HALLINTA_VERSIO 95, ei uusia toimintoja): heartbeat ei_kaynnissa – käynnistymättömät integraatiot automaattista diagnoosia varten (Home 4, #195) ──
 # ── 1.124.0 (HALLINTA_VERSIO 95, ei uusia toimintoja): välitön autopäivitys (itsepaivitys.heti) ja yöpäivityksen HACS-restartin esteiden uusintatarkistus (Home 9, #197) ──
-HALLINTA_VERSIO = 110
+HALLINTA_VERSIO = 112
 HUONEEN_VALOT_OHITA_MAX = 50   # huoneen_valot: Varttivahdin ohitettavien valojen enimmäismäärä
 # 1.125.0 (Home 4 #200): LK-diagnoosi vaihe D, rakenteen muoto ja nova-alustan kokeet (vain HTTP-koodit ja muoto).
 # 1.126.0 (Home 4 #202): LK-diagnoosi, nova-kohdelista ja ketju kohteeseen (vain HTTP-koodit ja muoto).
@@ -264,8 +264,10 @@ HUONEEN_VALOT_OHITA_MAX = 50   # huoneen_valot: Varttivahdin ohitettavien valoje
 # 1.140.0 / HALLINTA_VERSIO 107 (Home 7): kytkinlaturin älylataus – lataus_aikataulu tyyppi "kytkin" ilman virta_entityä, jaksot ≥ 15 min, vaihtoväli ≥ 15 min, tuntematon tila → ei komentoja.
 # 1.141.0 / HALLINTA_VERSIO 108 (Home 10, Home 1 20.12.2026): Musiikki-kortti ei jää jumiin – musiikki_tila kertoo tyo_alku, tyo_ika_s, vaihe_ika_s ja odottaa; integraation latausodotus 3 min (musiikki_integraatio_odottaa); taustatyön aikaraja 10 min samassa vaiheessa (musiikki_aikaraja, uusi yritys sallittu).
 # 1.142.0 / HALLINTA_VERSIO 109 (Home 10, saunatilan liikevalo): paketin `alkutila: "pois"` (initial_state false), askel `automaatio_kytke {tunnus, paalle}` ja toiminto `automaatio_aja {tunnus}` – vain klevra_-automaatiot.
-# 1.143.0 / HALLINTA_VERSIO 110 (Home 10, Niko 20.12.2026): loydetyt_lisaa {flow_idt} ja loydetyt_lisaa_tila – «Lisää kaikki» taustalla, tila levylle, jatkuu käynnistyksen jälkeen jäljellä olevista ilman tuplia.
-LISAOSA_VERSIO = "1.143.0"
+# 1.143.0 / HALLINTA_VERSIO 110 (Home 8): shelly_diagnoosi {laitteet[≤10]: {id, mac}} – vain luku: signaali (−60 dBm), pilvi, päivitys, käynnistys, tukiasema; ei MAC/IP/SSID/BSSID.
+# 1.144.0 / HALLINTA_VERSIO 111 (Home 8): shelly_analyysi {laitteet[≤5]: {id, mac}} – vain luku: diagnoosi + HA-historia 7 vrk (katkot, RSSI-sensori) + HA-lokin luokat + yhdistävät löydökset; ei MAC/IP/SSID/BSSID.
+# 1.145.0 / HALLINTA_VERSIO 112 (Home 10, Niko 20.12.2026): loydetyt_lisaa {flow_idt} ja loydetyt_lisaa_tila – «Lisää kaikki» taustalla, tila levylle, jatkuu käynnistyksen jälkeen jäljellä olevista ilman tuplia.
+LISAOSA_VERSIO = "1.145.0"
 #    HALLINTA 82 (Home 7, Home 1 18.12.2026; versionumero annetaan julkaisussa): lataus_aikataulu – laturin älylataus kotona
 #    (Shelly EVE01 HA:n kautta): virtaraja (number.*, A) ja latauskytkin (switch.*, SAMA laite) jaksoittain, enintään 6 h, palautus ja käsin-ohitus 2 h.
 #    HALLINTA 83 (Home 9, Home 1 18.12.2026; versionumero annetaan julkaisussa): ilmanvaihto_profiili – Valloxin profiili ajastimella (vallox.set_profile).
@@ -329,8 +331,8 @@ HALLINTA_TOIMINNOT = (
     "flow_aloita",     # aloita integraation lisäys (vain KATALOGI)
     "flow_jatka",      # lähetä vaiheen kentät / valitse valikosta
     "flow_peru",       # keskeytä lisäys
-    "loydetyt_lisaa",      # HALLINTA 110: {flow_idt} → taustatyö lisää löydöt yksi kerrallaan (ei lomakkeita, ei uudelleenkirjautumisia)
-    "loydetyt_lisaa_tila", # HALLINTA 110: työn tila: kohteittain lisatty/kysyy/ei_lisatty/ei_enaa/ohitettu
+    "loydetyt_lisaa",      # HALLINTA 112 (Home 1 antoi): {flow_idt} → taustatyö lisää löydöt yksi kerrallaan (ei lomakkeita, ei uudelleenkirjautumisia)
+    "loydetyt_lisaa_tila", # HALLINTA 112 (Home 1 antoi): työn tila: kohteittain lisatty/kysyy/ei_lisatty/ei_enaa/ohitettu
     "zigbee_liitos",   # avaa Zigbee-pariliitos (zha.permit) 30–254 s
     "matter_koodi",    # lisää Matter-laite jakokoodilla (esim. Homeysta)
     "laitteet",        # laiterekisteri + alueet
@@ -362,6 +364,8 @@ HALLINTA_TOIMINNOT = (
     "automaatio_kirjoita", # Klevran ajastus → HA:n automations.yaml
     "automaatio_poista",   # Klevran oma rivi pois (ei koske muihin)
     "automaatio_aja",      # HALLINTA 109: {tunnus} Klevran oma automaatio käsin (automation.trigger, skip_condition); vain klevra_
+    "shelly_diagnoosi",    # HALLINTA 110: {laitteet[≤10]: {id, mac}} → {tulokset: [{id, tulos, loydokset, mitattu}]}; vain luku, ei osoitteita
+    "shelly_analyysi",     # HALLINTA 111: {laitteet[≤5]: {id, mac}} → {tulokset: [{id, tulos, loydokset, katkot, rssi, loki, mitattu}]}; vain luku: diagnoosi + HA-historia 7 vrk + lokin luokat
     "ha_automaatio_kohde", # 1.64.0: {automaatio_id, vanha, uusi | poista, salli_tyhja?} HA:n oman automaation kohde vaihtoon/pois; {palauta} = Kumoa
     # ── 1.14.0 (HALLINTA_VERSIO 8): Zigbee-radion ohjattu asennus [Niko 30.11.2026] ──
     "radio_kartoita",  # lähiverkon SLZB: kumpi radio on Zigbee (kysytään radiolta)

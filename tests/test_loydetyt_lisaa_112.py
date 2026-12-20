@@ -1,4 +1,4 @@
-"""➕ HALLINTA 110 (Niko 20.12.2026, 48 Shellyä): «Lisää kaikki» taustalla. Työ käy löydöt läpi yksi kerrallaan, tallentaa kunkin tilan,
+"""➕ HALLINTA 112 (Niko 20.12.2026, 48 Shellyä): «Lisää kaikki» taustalla. Työ käy löydöt läpi yksi kerrallaan, tallentaa kunkin tilan,
 ei lisää uudelleenkirjautumisia eikä jätä lomakkeita auki ilman kysyvää tilaa, ja jatkuu käynnistyksen jälkeen ilman tuplia."""
 import asyncio
 import types
@@ -69,7 +69,7 @@ async def valmiiksi(lk):
 
 
 def test_toiminnot_ja_versio():
-    assert const.HALLINTA_VERSIO >= 110
+    assert const.HALLINTA_VERSIO >= 112
     assert "loydetyt_lisaa" in const.HALLINTA_TOIMINNOT and "loydetyt_lisaa_tila" in const.HALLINTA_TOIMINNOT
 
 
