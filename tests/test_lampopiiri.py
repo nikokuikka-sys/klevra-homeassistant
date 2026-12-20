@@ -144,8 +144,7 @@ def test_levyn_rikkinainen_rivi_ohitetaan():
 # ── rekisteröinnit ──
 def test_rekisteroinnit_117():
     c = (KOTI / "const.py").read_text()
-    assert "HALLINTA_VERSIO = 117" in c and 'LISAOSA_VERSIO = "1.151.0"' in c and '"lampopiiri_aseta",' in c
-    assert '"version": "1.151.0"' in (KOTI / "manifest.json").read_text()
+    assert "# 1.151.0 / HALLINTA_VERSIO 117" in c and '"lampopiiri_aseta",' in c   # versionumero siirtyy uusien mukana
     assert "async def _lampopiiri_aseta" in (KOTI / "hallinta.py").read_text()
     assert "LAMPOPIIRI_AVAIN" in (KOTI / "__init__.py").read_text() and 'hass.data.pop("klevra_lampopiiri"' in (KOTI / "__init__.py").read_text()
     assert '"lampopiiri_aseta"' not in (KOTI / "rinnakkain.py").read_text()   # muuttaa → ei rinnakkaiskaistalle
