@@ -140,6 +140,67 @@ def _aikaraja(nyt=None):
     return True
 
 
+#: 🩺 HALLINTA N (Home 1 antaa): MA-lisäosan sisäinen osoite (Supervisorin DNS: slug alaviivat → viivat). Vain julkinen /info, ei tunnuksia.
+MA_INFO_URL = "http://d5369777-music-assistant:8095/info"
+MA_INFO_AIKARAJA_S = 3
+
+
+def flow_tiedot(hass):
+    """HA:n oma music_assistant-flow: {step_id, tyyppi, lahde} tai None. Ei flow_id:tä eikä kontekstin muuta sisältöä."""
+    try:
+        lista = list(hass.config_entries.flow.async_progress_by_handler(DOMAIN))
+    except Exception:  # noqa: BLE001
+        return None
+    if not lista:
+        return None
+    f = lista[0]
+    lahde = (f.get("context") or {}).get("source")
+    return {"step_id": str(f.get("step_id") or "")[:60] or None,
+            "tyyppi": str(_arvo(f.get("type")) or "")[:30] or None,
+            "lahde": str(lahde)[:30] if lahde else None}
+
+
+async def ma_info(hass):
+    """MA-lisäosan julkinen /info: {saavutettavissa, onboard_done, versio}. Vain nämä kentät; sisältöä ei lokiteta.
+    saavutettavissa None = ei voitu yrittää, False = ei vastannut, True = vastasi."""
+    try:
+        from homeassistant.helpers.aiohttp_client import async_get_clientsession
+
+        istunto = async_get_clientsession(hass)
+    except Exception:  # noqa: BLE001
+        return {"saavutettavissa": None, "onboard_done": None, "versio": None}
+    try:
+        async with asyncio.timeout(MA_INFO_AIKARAJA_S):
+            async with istunto.get(MA_INFO_URL) as r:
+                if r.status != 200:
+                    return {"saavutettavissa": True, "onboard_done": None, "versio": None}
+                d = await r.json(content_type=None)
+    except Exception:  # noqa: BLE001
+        return {"saavutettavissa": False, "onboard_done": None, "versio": None}
+    d = d if isinstance(d, dict) else {}
+    ob = d.get("onboard_done")
+    versio = d.get("server_version") or d.get("version")
+    return {"saavutettavissa": True, "onboard_done": ob if isinstance(ob, bool) else None,
+            "versio": str(versio)[:40] if isinstance(versio, (str, int, float)) and not isinstance(versio, bool) else None}
+
+
+def odottaa_syy(v, ma, flow, ladattu, kayttoonotto, spotify):
+    """Selkokielinen koodi, mitä käyttäjän pitää tehdä (sovellus kertoo): ma_onboarding | ma_kirjautuminen | spotify | None.
+    Puhdas funktio. Ei arvata: tuntematon tila → None.
+      ma_onboarding    MA:n oma käyttöönotto kesken (onboard_done false, joko MA:n /infosta tai ladatusta integraatiosta)
+      ma_kirjautuminen MA on käyttöönotettu mutta HA:n integraatio ei lataudu (flow odottaa tai integraatiota ei ole): HA-kirjautuminen MA:ssa
+      spotify          integraatio ladattu ja käyttöönotettu, Spotify puuttuu"""
+    if v == "valmis":
+        return None
+    if kayttoonotto is False or (ma or {}).get("onboard_done") is False:
+        return "ma_onboarding"
+    if v == "integraatio" and not ladattu and ((ma or {}).get("onboard_done") is True or flow is not None):
+        return "ma_kirjautuminen"
+    if v == "spotify" and ladattu and kayttoonotto is not False:
+        return "spotify"
+    return None
+
+
 async def tila(hass, tiedot=None, c=None) -> dict:
     c = c or kauppa.asiakas(hass)
     _aikaraja()
@@ -148,6 +209,9 @@ async def tila(hass, tiedot=None, c=None) -> dict:
     kaynnissa = bool(_TYO["tehtava"]) and not _TYO["tehtava"].done()
     v = vaihe(asennettu, t, ladattu, valmis, spotify, _TYO["vaihe"] if kaynnissa else None)
     nyt = time.time()
+    # 🩺 Diagnostiikka (vain luku): MA:n /info haetaan vain, kun lisäosa on käynnissä.
+    ma = await ma_info(hass) if asennettu and t == "started" else {"saavutettavissa": None, "onboard_done": None, "versio": None}
+    flow = flow_tiedot(hass)
     # Kentät lisätty (HALLINTA 108); vanhat säilyvät ennallaan. `odottaa`: vaihe «integraatio» ilman työtä (esim. integraation flow
     # odottaa tai lataus jäi kesken): sovellus ei näytä sitä käynnissä olevana työnä.
     return {"musiikki": {"vaihe": v, "tyo": kaynnissa, "virhe": _TYO["virhe"] if v != "valmis" else None,
@@ -156,7 +220,8 @@ async def tila(hass, tiedot=None, c=None) -> dict:
                          "tyo_alku": _TYO["alku"] if kaynnissa else None,
                          "tyo_ika_s": int(max(0, nyt - _TYO["alku"])) if kaynnissa and _TYO["alku"] else None,
                          "vaihe_ika_s": int(max(0, nyt - _TYO["vaihe_alku"])) if kaynnissa and _TYO["vaihe_alku"] else None,
-                         "odottaa": v == "integraatio" and not kaynnissa}}
+                         "odottaa": v == "integraatio" and not kaynnissa,
+                         "flow": flow, "ma": ma, "odottaa_syy": odottaa_syy(v, ma, flow, ladattu, valmis, spotify)}}
 
 
 async def _integraatio(hass, odota_s=LOYTO_ODOTUS_S, vali_s=LOYTO_VALI_S):
