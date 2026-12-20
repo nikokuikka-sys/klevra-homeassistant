@@ -62,6 +62,8 @@ def rivi(eid: str, tila: str, a: dict, alusta=None, laite=None, huone=None, enti
         "tiivistelma": str(tiivistelma)[:TIIVISTELMA_MAX] if tiivistelma else None,
         "varmuuskopio": bool(int(a.get("supported_features") or 0) & 8),
         "ohitettavissa": tila == "on" and bool(a.get("latest_version")),
+        # ⬆️ Home 5: INSTALL-ominaisuus (HA UpdateEntityFeature.INSTALL = 1). None = tieto puuttuu (ei arvata «ei»).
+        "asennettavissa": None if a.get("supported_features") is None else bool(int(a.get("supported_features") or 0) & 1),
         "ryhma": ryhma(alusta),
         "laite": str(laite)[:80] if laite else None,
         "huone": str(huone)[:60] if huone else None,
@@ -104,7 +106,7 @@ def merkitse(ilmoitetut: dict, lista: list) -> dict:
 
 # ── Home Assistant -kerros ───────────────────────────────────────────────────
 
-def lue_rivit(hass) -> list:
+def lue_rivit(hass, tulokset=None) -> list:
     """Kodin kaikki update-entiteetit riveiksi (rekisterit: alusta, laite, huone, laitteen entiteetit)."""
     er = dr = ar = None
     try:
@@ -133,7 +135,10 @@ def lue_rivit(hass) -> list:
                     entiteetit = [x.entity_id for x in entity_registry.async_entries_for_device(er, d.id)]
         except Exception:  # noqa: BLE001 — rivi näytetään ilman laitetietoja
             pass
-        rivit.append(rivi(eid, st.state, dict(st.attributes), alusta, laite, huone, entiteetit))
+        r = rivi(eid, st.state, dict(st.attributes), alusta, laite, huone, entiteetit)
+        if tulokset is not None and tulokset.hae(eid) is not None:
+            r["asennus"] = tulokset.hae(eid)       # ⬆️ Home 5: asennuksen lopputulos (kaynnissa / onnistui / epaonnistui + syykoodi)
+        rivit.append(r)
     rivit.sort(key=lambda x: (not x["saatavilla"], x["nimi"].lower()))
     return rivit
 
