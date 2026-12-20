@@ -239,7 +239,7 @@ RYHMA_MAX = 10
 # ── 1.122.0 / HALLINTA_VERSIO 95: shelly_ble ja bthome_hyvaksy – Shellyn BLU-yhdyskäytävä ja BTHome-laitteiden hyväksyntä (Home 8, #190) ──
 # ── 1.123.0 (HALLINTA_VERSIO 95, ei uusia toimintoja): heartbeat ei_kaynnissa – käynnistymättömät integraatiot automaattista diagnoosia varten (Home 4, #195) ──
 # ── 1.124.0 (HALLINTA_VERSIO 95, ei uusia toimintoja): välitön autopäivitys (itsepaivitys.heti) ja yöpäivityksen HACS-restartin esteiden uusintatarkistus (Home 9, #197) ──
-HALLINTA_VERSIO = 115
+HALLINTA_VERSIO = 116
 HUONEEN_VALOT_OHITA_MAX = 50   # huoneen_valot: Varttivahdin ohitettavien valojen enimmäismäärä
 # 1.125.0 (Home 4 #200): LK-diagnoosi vaihe D, rakenteen muoto ja nova-alustan kokeet (vain HTTP-koodit ja muoto).
 # 1.126.0 (Home 4 #202): LK-diagnoosi, nova-kohdelista ja ketju kohteeseen (vain HTTP-koodit ja muoto).
@@ -271,7 +271,8 @@ HUONEEN_VALOT_OHITA_MAX = 50   # huoneen_valot: Varttivahdin ohitettavien valoje
 # 1.146.0 (HALLINTA_VERSIO 112, ei uusia toimintoja): musiikki_tila.flow/ma/odottaa_syy – MA-käyttöönoton diagnostiikka (Home 10, #251)
 # 1.147.0 / HALLINTA_VERSIO 113 (Home 10, Home 3, Niko 20.12.2026): media_kuva – soittimen kansikuva pienennettynä (≤ 150 kt, ei tallenneta) ja havaintoon media_duration, media_position, media_position_updated_at, app_name, media_album_name, kuva, kuva_v.
 # 1.149.0 / HALLINTA_VERSIO 115 (Home 10, Home 3, Niko 20.12.2026): lähiverkko-ohjaus mediasoittimelle – lajit media_toisto (toista, tauko, edellinen, seuraava) ja media_aani (0–100, mykista, aanet); ei virtaa, play_media- eikä join-palveluja.
-LISAOSA_VERSIO = "1.149.0"
+# 1.150.0 / HALLINTA_VERSIO 116 (Home 10, Home 2, Niko 20.12.2026): GET /api/klevra/lahi/tilat – lähiverkon tilojen luku samalla avaimella ja otsakkeella kuin POST; vain light, switch, fan, input_boolean, remote ja media_player; ?id=-rajaus, 256 kt:n katkaisu, `tilat: 1` versiovastaukseen.
+LISAOSA_VERSIO = "1.150.0"
 #    HALLINTA 82 (Home 7, Home 1 18.12.2026; versionumero annetaan julkaisussa): lataus_aikataulu – laturin älylataus kotona
 #    (Shelly EVE01 HA:n kautta): virtaraja (number.*, A) ja latauskytkin (switch.*, SAMA laite) jaksoittain, enintään 6 h, palautus ja käsin-ohitus 2 h.
 #    HALLINTA 83 (Home 9, Home 1 18.12.2026; versionumero annetaan julkaisussa): ilmanvaihto_profiili – Valloxin profiili ajastimella (vallox.set_profile).
