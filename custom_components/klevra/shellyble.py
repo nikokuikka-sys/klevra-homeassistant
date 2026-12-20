@@ -24,6 +24,7 @@ EI_LOYDY = "ei_loydy"                     # HA:ssa ei ole Shelly-entryä tällä
 EI_TUETTU = "ei_tuettu"                   # Gen1, ei skriptitukea tai Zigbee-firmware
 EI_VARMISTUNUT = "ei_varmistunut"         # optio asetettu, mutta entry ei käynnistynyt 40 s:ssa (laite voi käynnistyä uudelleen)
 SYY_EI_SELVINNYT = "syy_ei_selvinnyt"
+LAITE_ODOTUS_S = 3   # sekuntia: uusi bthome-laite ehtii laiterekisteriin ennen alueen asetusta
 
 _HEKSA12 = re.compile(r"^[0-9a-f]{12}$")
 
@@ -44,6 +45,22 @@ def siisti_laite(x) -> dict | None:
     id_ = str(x.get("id") or "").strip()[:40]
     mac = siisti_mac(x.get("mac"))
     return {"id": id_, "mac": mac} if id_ and mac else None
+
+
+MAKS_HUONENIMI = 60
+
+
+def siisti_huoneet(x) -> dict[str, str]:
+    """{mac12: huoneen nimi} (≤ 300). Epäkelpo MAC tai nimi (tyhjä, liian pitkä, ohjausmerkki) pudotetaan: ei arvausta, ei aluetta."""
+    if not isinstance(x, dict):
+        return {}
+    ulos = {}
+    for k, v in list(x.items())[:MAKS_MACIT]:
+        mac = siisti_mac(k)
+        nimi = v.strip() if isinstance(v, str) else ""
+        if mac and nimi and len(nimi) <= MAKS_HUONENIMI and not re.search(r"[\x00-\x1f\x7f]", nimi):
+            ulos[mac] = nimi
+    return ulos
 
 
 def siisti_macit(lista) -> set[str]:
