@@ -15,8 +15,11 @@ Tila ja lokit kulkevat edelleen Klevran kautta (silta lähettää havainnot kute
 from __future__ import annotations
 
 import hmac
+import json
+import re
 import secrets
 import time
+from datetime import datetime, timezone
 
 LAHI_AVAIN = "klevra_lahi"
 POLKU = "/api/klevra/lahi"
@@ -37,6 +40,71 @@ LISALAJIT = ("palo_kuittaa",)   # 1.57.0: ei entiteettiä, ks. post()
 KAUKO_KOMENTO = set("ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_")
 VIRHEITA_KATTO = 10
 LUKKO_S = 60
+
+# 📡 HALLINTA 116 (Home 2, Niko 20.12.2026: «kotiverkossa Klevra Home ottaa AINA yhteyden suoraan Home Assistantiin»): tilojen luku.
+# Vain luku. Vain nämä domainit; lukot, hälyttimet, ovet, kansi ja lämmitys pysyvät palvelimen kautta (Nikon sääntö).
+TILA_DOMAINIT = ("light", "switch", "fan", "input_boolean", "remote", "media_player")
+TILAT_TUKI = 1                      # `tilat: 1` versiovastauksessa (sovellus kutsuu /tilat vain, kun se on)
+TILAT_KOKO_MAX = 256 * 1024         # vastauksen koko; ylitys → katkaistu
+TILAT_MAARA_MAX = 1500
+TILAT_ID_MAX = 100
+TILAT_TAHTI = 10                    # pyyntöä sekunnissa per avain
+ID_MUOTO = re.compile(r"[a-z0-9_]{1,40}\.[a-z0-9_]{1,214}")
+
+
+def _aika(x):
+    return x.isoformat(timespec="seconds") if hasattr(x, "isoformat") else None
+
+
+def tila_rivi(t):
+    """Yhden entiteetin tila (puhdas). Ei nimiä, osoitteita, MAC:ia eikä kuvia. None, jos domain ei ole sallittu."""
+    eid = str(getattr(t, "entity_id", "") or "")
+    dom = eid.split(".", 1)[0]
+    if dom not in TILA_DOMAINIT:
+        return None
+    tila = str(getattr(t, "state", "") or "")[:40]
+    r = {"tila": tila}
+    a = getattr(t, "attributes", None) or {}
+    if dom == "light" and tila == "on":
+        b = a.get("brightness")
+        if isinstance(b, (int, float)) and not isinstance(b, bool) and b == b and 0 <= b <= 255:
+            r["kirkkaus"] = round(b / 255 * 100)
+        k = a.get("color_temp_kelvin")
+        if isinstance(k, (int, float)) and not isinstance(k, bool) and k == k and 0 < k < 100000:
+            r["lampo_k"] = round(k)
+        c = a.get("rgb_color")
+        if isinstance(c, (list, tuple)) and len(c) == 3 and all(isinstance(v, (int, float)) and not isinstance(v, bool) and 0 <= v <= 255 for v in c):
+            r["rgb"] = [int(v) for v in c]
+    m = _aika(getattr(t, "last_changed", None))
+    if m:
+        r["muutettu"] = m
+    return r
+
+
+def tilat_id(raaka):
+    """`?id=a,b,c` → lista tai LahiVirhe('id'). None = ei rajausta. Sallimattomat domainit eivät kaada pyyntöä, mutta eivät tule vastaukseen."""
+    if raaka is None:
+        return None
+    osat = [x.strip() for x in str(raaka).split(",")]
+    if not raaka.strip() or len(osat) > TILAT_ID_MAX or any(not ID_MUOTO.fullmatch(x) for x in osat):
+        raise LahiVirhe("id")
+    return osat
+
+
+def tilat(tilat_lista, koko_max=TILAT_KOKO_MAX, maara_max=TILAT_MAARA_MAX):
+    """(sanakirja, katkaistu). Lisäys loppuu, kun koko tai määrä ylittyisi."""
+    ulos, koko, katkaistu = {}, 512, False
+    for t in tilat_lista:
+        r = tila_rivi(t)
+        if r is None:
+            continue
+        osa = len(json.dumps({t.entity_id: r}, ensure_ascii=False)) + 2
+        if len(ulos) >= maara_max or koko + osa > koko_max:
+            katkaistu = True
+            break
+        ulos[t.entity_id] = r
+        koko += osa
+    return ulos, katkaistu
 
 
 class LahiVirhe(Exception):
@@ -101,6 +169,7 @@ class LahiAvain:
         self.avain = None
         self._virheita = 0
         self._lukossa_asti = 0.0
+        self._tahti = []
 
     async def lataa(self):
         d = await self._store.async_load() or {}
@@ -126,6 +195,18 @@ class LahiAvain:
             self._lukossa_asti = nyt + LUKKO_S
             self._virheita = 0
         return False
+
+
+def _tahti_ok(avain, nyt=None) -> bool:
+    """Enintään TILAT_TAHTI pyyntöä sekunnissa per avain (liukuva ikkuna)."""
+    nyt = time.monotonic() if nyt is None else nyt
+    lista = [x for x in getattr(avain, "_tahti", []) if nyt - x < 1.0]
+    if len(lista) >= TILAT_TAHTI:
+        avain._tahti = lista
+        return False
+    lista.append(nyt)
+    avain._tahti = lista
+    return True
 
 
 async def osoitteet(hass) -> list:
@@ -174,7 +255,7 @@ def rekisteroi(hass, avain: LahiAvain):
                 return self.json({"ok": False, "syy": "avain"}, status_code=401)
             from .const import LISAOSA_VERSIO
 
-            return self.json({"ok": True, "versio": LISAOSA_VERSIO})
+            return self.json({"ok": True, "versio": LISAOSA_VERSIO, "tilat": TILAT_TUKI})
 
         async def post(self, request):
             h = request.app["hass"]
@@ -215,5 +296,33 @@ def rekisteroi(hass, avain: LahiAvain):
                     h.async_create_task(silta.laheta_heti([eid]))
             return self.json({"ok": True, "tila": t.state if t else None})
 
+    class LahiTilatNakyma(HomeAssistantView):
+        """📡 HALLINTA 116: tilojen luku kotiverkossa. Sama avain ja otsake kuin POSTissa. Vain luku, vain sallitut domainit."""
+        url = POLKU + "/tilat"
+        name = "api:klevra:lahi:tilat"
+        requires_auth = False
+
+        async def get(self, request):
+            h = request.app["hass"]
+            a = h.data.get(LAHI_AVAIN)
+            if a is None or not a.tarkista(request.headers.get(OTSAKE)):
+                return self.json({"ok": False, "syy": "avain"}, status_code=401)
+            if not _tahti_ok(a):
+                return self.json({"ok": False, "syy": "liikaa"}, status_code=429)
+            try:
+                idt = tilat_id(request.query.get("id"))
+            except LahiVirhe:
+                return self.json({"ok": False, "syy": "id"}, status_code=400)
+            if idt is None:
+                lista = h.states.async_all(list(TILA_DOMAINIT))
+            else:
+                lista = [t for t in (h.states.get(e) for e in idt) if t is not None]
+            sanakirja, katkaistu = tilat(lista)
+            from .const import LISAOSA_VERSIO
+
+            return self.json({"ok": True, "versio": LISAOSA_VERSIO, "aika": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+                              "tilat": sanakirja, "katkaistu": katkaistu})
+
     hass.http.register_view(LahiNakyma())
+    hass.http.register_view(LahiTilatNakyma())
     hass.data[LAHI_AVAIN + "_nakyma"] = True

@@ -1,5 +1,6 @@
 """1.50.0: lähiverkko-ohjaus — sallitut palvelut ja avaimen tarkistus (lukko väärille avaimille)."""
 import importlib.util
+import json
 import pathlib
 
 import pytest
@@ -102,3 +103,184 @@ def test_lajit_sisaltavat_media_ja_versio():
     from test_silta import const
     assert {"media_toisto", "media_aani"} <= set(lahi.SALLITUT) and const.HALLINTA_VERSIO >= 115
     assert lahi.SALLITUT["media_toisto"] == ("media_player",) and lahi.SALLITUT["media_aani"] == ("media_player",)
+
+
+# ── 📡 HALLINTA 116: GET /api/klevra/lahi/tilat (Home 2, Niko 20.12.2026) ─────────────────────────────────────────────────────
+import asyncio
+import datetime as _dt
+import sys
+import types
+
+MUUTETTU = _dt.datetime(2026, 12, 20, 18, 4, 50, tzinfo=_dt.timezone.utc)
+
+
+def _t(eid, tila="on", **attr):
+    return types.SimpleNamespace(entity_id=eid, state=tila, attributes=attr, last_changed=MUUTETTU)
+
+
+def test_tila_rivi_kirkkaus_ja_valon_kentat():
+    r = lahi.tila_rivi(_t("light.x", brightness=255, color_temp_kelvin=2700, rgb_color=[255, 180, 90], friendly_name="Salainen nimi", ip_address="10.0.0.5"))
+    assert r == {"tila": "on", "kirkkaus": 100, "lampo_k": 2700, "rgb": [255, 180, 90], "muutettu": "2026-12-20T18:04:50+00:00"}
+    assert lahi.tila_rivi(_t("light.x", brightness=128))["kirkkaus"] == 50
+    assert lahi.tila_rivi(_t("light.x", brightness=0))["kirkkaus"] == 0
+    assert "Salainen" not in str(r) and "10.0.0.5" not in str(r)
+
+
+def test_tila_rivi_pois_paalta_ei_kirkkautta_ja_kelvottomat_pois():
+    r = lahi.tila_rivi(_t("light.x", tila="off", brightness=200, color_temp_kelvin=2700, rgb_color=[1, 2, 3]))
+    assert r["tila"] == "off" and set(r) == {"tila", "muutettu"}
+    r = lahi.tila_rivi(_t("light.x", brightness=999, color_temp_kelvin=True, rgb_color=[1, 2]))
+    assert set(r) == {"tila", "muutettu"}
+    assert "kirkkaus" not in lahi.tila_rivi(_t("switch.x", brightness=200))        # vain valolle
+    assert "kirkkaus" not in lahi.tila_rivi(_t("light.x", brightness=True))
+    assert "kirkkaus" not in lahi.tila_rivi(_t("light.x", brightness=float("nan")))
+
+
+def test_unavailable_ja_unknown_sellaisenaan_ja_media():
+    for s in ("unavailable", "unknown", "playing", "paused", "idle", "standby", "buffering"):
+        assert lahi.tila_rivi(_t("media_player.x", tila=s))["tila"] == s
+    assert lahi.tila_rivi(_t("light.x", tila="unavailable", brightness=100))["tila"] == "unavailable"
+
+
+@pytest.mark.parametrize("eid", ["lock.etuovi", "alarm_control_panel.koti", "climate.x", "cover.autotalli", "water_heater.x",
+                                 "binary_sensor.ovi", "sensor.x", "valve.x", "camera.x", "vacuum.x"])
+def test_kielletyt_domainit_ei_koskaan(eid):
+    assert lahi.tila_rivi(_t(eid)) is None
+    assert lahi.tilat([_t(eid)]) == ({}, False)
+
+
+def test_sallitut_domainit_tasmalleen():
+    assert lahi.TILA_DOMAINIT == ("light", "switch", "fan", "input_boolean", "remote", "media_player")
+    for dom in lahi.TILA_DOMAINIT:
+        assert lahi.tila_rivi(_t(dom + ".x")) is not None
+
+
+def test_tilat_katkaisu_koon_ja_maaran_mukaan():
+    kaikki = [_t(f"switch.s{i}") for i in range(50)]
+    t, k = lahi.tilat(kaikki)
+    assert len(t) == 50 and k is False
+    t, k = lahi.tilat(kaikki, koko_max=1500)
+    assert 0 < len(t) < 50 and k is True
+    assert len(json.dumps(t)) < 1500
+    t, k = lahi.tilat(kaikki, maara_max=7)
+    assert len(t) == 7 and k is True
+    assert lahi.TILAT_KOKO_MAX == 256 * 1024 and lahi.TILAT_MAARA_MAX == 1500
+
+
+def test_id_rajaus_ja_virheet():
+    assert lahi.tilat_id(None) is None
+    assert lahi.tilat_id("light.a, switch.b") == ["light.a", "switch.b"]
+    assert lahi.tilat_id("lock.x") == ["lock.x"]                # sallimaton domain ei kaada pyyntöä; se ei vain tule vastaukseen
+    for huono in ("", "  ", "a", "light.", ".x", "light.A", "light.a,", "light.a b", "light.a;b", "x" * 300 + ".y", ",".join(f"light.l{i}" for i in range(101))):
+        with pytest.raises(lahi.LahiVirhe) as e:
+            lahi.tilat_id(huono)
+        assert str(e.value) == "id", huono
+    assert len(lahi.tilat_id(",".join(f"light.l{i}" for i in range(100)))) == 100
+
+
+def test_tahti_10_sekunnissa():
+    a = _avain()
+    for i in range(10):
+        assert lahi._tahti_ok(a, 100.0 + i * 0.01) is True
+    assert lahi._tahti_ok(a, 100.5) is False
+    assert lahi._tahti_ok(a, 101.2) is True                    # ikkuna liukuu
+
+
+# ── HTTP-näkymä: HomeAssistantView korvattu, jotta reitti voidaan ajaa ilman HA:ta ───────────────────────────────────────────
+
+class _Vastaus(tuple):
+    pass
+
+
+def _nakymat(monkeypatch, tilat_lista):
+    class View:
+        def json(self, data, status_code=200):
+            return data, status_code
+
+    http = types.ModuleType("homeassistant.components.http")
+    http.HomeAssistantView = View
+    core = types.ModuleType("homeassistant.core")
+    core.Context = object
+    for n, m in (("homeassistant", types.ModuleType("homeassistant")), ("homeassistant.components", types.ModuleType("homeassistant.components")),
+                 ("homeassistant.components.http", http), ("homeassistant.core", core)):
+        monkeypatch.setitem(sys.modules, n, m)
+    # lahi.py ladataan irrallaan: `from .const import LISAOSA_VERSIO` tarvitsee paketin
+    paketti = types.ModuleType("klevrafake")
+    paketti.__path__ = []
+    c = types.ModuleType("klevrafake.const")
+    c.LISAOSA_VERSIO, c.DOMAIN = "9.9.9", "klevra"
+    monkeypatch.setitem(sys.modules, "klevrafake", paketti)
+    monkeypatch.setitem(sys.modules, "klevrafake.const", c)
+    monkeypatch.setattr(lahi, "__package__", "klevrafake", raising=False)
+    monkeypatch.setitem(lahi.__dict__, "__package__", "klevrafake")
+    nakymat = []
+    by_id = {t.entity_id: t for t in tilat_lista}
+    states = types.SimpleNamespace(
+        get=lambda e: by_id.get(e),
+        async_all=lambda doms=None: [t for t in tilat_lista if doms is None or t.entity_id.split(".")[0] in doms])
+    hass = types.SimpleNamespace(data={}, http=types.SimpleNamespace(register_view=nakymat.append), states=states)
+    lahi.rekisteroi(hass, _avain("oikea"))
+    return hass, {type(n).url: n for n in nakymat}
+
+
+class _Pyynto:
+    def __init__(self, hass, avain="oikea", query=None):
+        self.app = {"hass": hass}
+        self.headers = {lahi.OTSAKE: avain} if avain is not None else {}
+        self.query = query or {}
+
+
+def _get(n, hass, **kw):
+    return asyncio.run(n.get(_Pyynto(hass, **kw)))
+
+
+def test_nakyma_tilat_avain_lukko_ja_vastaus(monkeypatch):
+    kaikki = [_t("light.a", brightness=128), _t("switch.b", tila="unavailable"), _t("lock.c", tila="locked"), _t("climate.d", tila="heat"),
+              _t("media_player.e", tila="playing")]
+    hass, n = _nakymat(monkeypatch, kaikki)
+    assert lahi.POLKU + "/tilat" in n and lahi.POLKU in n
+    v = n[lahi.POLKU + "/tilat"]
+    vast, koodi = _get(v, hass)
+    assert koodi == 200 and vast["ok"] is True and vast["katkaistu"] is False and vast["aika"].endswith("+00:00")
+    assert sorted(vast["tilat"]) == ["light.a", "media_player.e", "switch.b"]                  # ei lukkoa eikä lämmitystä
+    assert vast["tilat"]["light.a"]["kirkkaus"] == 50 and vast["tilat"]["switch.b"]["tila"] == "unavailable"
+    assert "oikea" not in str(vast)                                                              # avain ei vastaukseen
+    # ?id= ei tuo sallimatonta domainia vastaukseen, vaikka sitä pyydetään
+    vast, koodi = _get(v, hass, query={"id": "lock.c,light.a,climate.d"})
+    assert koodi == 200 and list(vast["tilat"]) == ["light.a"]
+    vast, koodi = _get(v, hass, query={"id": "light.a;x"})
+    assert (vast["syy"], koodi) == ("id", 400)
+    # väärä avain → 401, lukko 10 virheen jälkeen
+    assert _get(v, hass, avain="vaara") == ({"ok": False, "syy": "avain"}, 401)
+    assert _get(v, hass, avain=None)[1] == 401
+
+
+def test_nakyma_tilat_lukitus_ja_tahti(monkeypatch):
+    hass, n = _nakymat(monkeypatch, [_t("light.a")])
+    v = n[lahi.POLKU + "/tilat"]
+    for _ in range(lahi.VIRHEITA_KATTO):
+        _get(v, hass, avain="vaara")
+    assert _get(v, hass)[1] == 401                                       # lukossa, vaikka avain on oikea
+    hass2, n2 = _nakymat(monkeypatch, [_t("light.a")])
+    v2 = n2[lahi.POLKU + "/tilat"]
+    koodit = [_get(v2, hass2)[1] for _ in range(12)]
+    assert koodit[:10] == [200] * 10 and koodit[10:] == [429, 429]
+    assert _get(v2, hass2)[0] == {"ok": False, "syy": "liikaa"}
+
+
+def test_versiovastaus_kertoo_tilat_1(monkeypatch):
+    hass, n = _nakymat(monkeypatch, [])
+    vast, koodi = _get(n[lahi.POLKU], hass)
+    assert koodi == 200 and vast["tilat"] == 1 and vast["ok"] is True and "versio" in vast
+    assert lahi.TILAT_TUKI == 1
+    assert _get(n[lahi.POLKU], hass, avain="vaara")[1] == 401
+
+
+def test_versio_116_ja_lukutoiminto_ei_kutsu_palveluita(monkeypatch):
+    from test_silta import const
+    assert const.HALLINTA_VERSIO >= 116
+    kutsut = []
+    hass, n = _nakymat(monkeypatch, [_t("light.a")])
+    hass.services = types.SimpleNamespace(async_call=lambda *a, **k: kutsut.append(a))
+    _get(n[lahi.POLKU + "/tilat"], hass)
+    assert kutsut == []
