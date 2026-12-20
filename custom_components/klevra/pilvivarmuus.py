@@ -18,6 +18,7 @@ Tämä moduuli on puhdas (ei Home Assistantia): testattu tests/test_pilvivarmuus
 """
 from __future__ import annotations
 
+import asyncio
 import base64
 import re
 from datetime import datetime, timedelta, timezone
@@ -216,6 +217,38 @@ def kuvaus(kopio: dict) -> dict:
         "ha_versio": kopio.get("homeassistant_version"),
         "salattu": bool(kopio.get("protected")),
     }
+
+
+_SYY = re.compile(r"[^a-z0-9_]+")
+
+
+def syy_kelpaa(koodi) -> bool:
+    """Palvelimen hyväksymä muoto (pilvivarmuus.js SYY_KOODI)."""
+    return isinstance(koodi, str) and re.fullmatch(r"[a-z0-9_]{1,40}", koodi) is not None
+
+
+def syykoodi(virhe: BaseException) -> str:
+    """Epäonnistuneen latauksen syy lyhyenä koodina Klevran palvelimelle (Niko 20.12.2026: «yön yritys epäonnistui, syytä ei näy»).
+
+    Vain koodi: ei viestiä, osoitetta eikä avainta. Palvelin hyväksyy vain ^[a-z0-9_]{1,40}$.
+    """
+    if isinstance(virhe, asyncio.CancelledError):
+        return "keskeytetty"
+    if isinstance(virhe, asyncio.TimeoutError):
+        return "aikakatkaisu"
+    viesti = str(virhe)
+    if viesti.startswith("Klevra-pilvi: "):
+        koodi = _SYY.sub("_", viesti[len("Klevra-pilvi: "):].lower()).strip("_")[:40]
+        return koodi or "palvelin_hylkasi"
+    if viesti.startswith("Osa ") and viesti.endswith("ei mennyt perille"):
+        return "osa_ei_mennyt_perille"
+    if viesti.startswith("Klevran palvelin ei vastannut"):
+        return "palvelin_ei_vastannut"
+    if viesti.startswith("Klevra ei ole liitetty"):
+        return "ei_liitetty"
+    if isinstance(virhe, OSError):
+        return "yhteys_katkesi"
+    return "tuntematon_virhe"
 
 
 def tila(kopiot: list, asetus: dict, nyt: datetime | None = None) -> dict:
