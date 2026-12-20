@@ -73,7 +73,8 @@ def test_rekisteroity_lukutoiminnoksi_ja_versio_103():
     const = (JUURI / "const.py").read_text(encoding="utf-8")
     hallinta = (JUURI / "hallinta.py").read_text(encoding="utf-8")
     rinnakkain = (JUURI / "rinnakkain.py").read_text(encoding="utf-8")
-    assert '"ha_historia",' in const and "HALLINTA_VERSIO = 103" in const
+    import re as _re
+    assert '"ha_historia",' in const and int(_re.search(r"^HALLINTA_VERSIO = (\d+)", const, _re.M).group(1)) >= 103
     lohko = rinnakkain[rinnakkain.index("LUKUTOIMINNOT = frozenset({"):]
     assert '"ha_historia"' in lohko.split("})")[0]
     assert "async def _ha_historia" in hallinta

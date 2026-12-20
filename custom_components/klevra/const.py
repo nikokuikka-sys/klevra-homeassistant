@@ -239,7 +239,7 @@ RYHMA_MAX = 10
 # ── 1.122.0 / HALLINTA_VERSIO 95: shelly_ble ja bthome_hyvaksy – Shellyn BLU-yhdyskäytävä ja BTHome-laitteiden hyväksyntä (Home 8, #190) ──
 # ── 1.123.0 (HALLINTA_VERSIO 95, ei uusia toimintoja): heartbeat ei_kaynnissa – käynnistymättömät integraatiot automaattista diagnoosia varten (Home 4, #195) ──
 # ── 1.124.0 (HALLINTA_VERSIO 95, ei uusia toimintoja): välitön autopäivitys (itsepaivitys.heti) ja yöpäivityksen HACS-restartin esteiden uusintatarkistus (Home 9, #197) ──
-HALLINTA_VERSIO = 103
+HALLINTA_VERSIO = 104
 # 1.125.0 (Home 4 #200): LK-diagnoosi vaihe D, rakenteen muoto ja nova-alustan kokeet (vain HTTP-koodit ja muoto).
 # 1.126.0 (Home 4 #202): LK-diagnoosi, nova-kohdelista ja ketju kohteeseen (vain HTTP-koodit ja muoto).
 # 1.127.0 (Home 4 #204, #205; Home 2 #206): LK-tulkinta uusi_alusta, venttiilin tuntematon tila ja kuittaamaton sulku, HA:n vanhentuvat laiterekisterikentät.
@@ -255,7 +255,8 @@ HALLINTA_VERSIO = 103
 # 1.134.2 / HALLINTA_VERSIO 101, ei uusia toimintoja (Home 7 #226, nouto-hanta-1219 V3): ensimmäisen yhteysvirheen jälkeen uusi yritys 1 s päästä (ennen 10 s); toisesta virheestä eksponentiaalinen tauko kuten ennen.
 # 1.135.0 / HALLINTA_VERSIO 102 (Home 5 #228): päivityksen asennus odottaa tuloksen (syykoodit), rivillä asennettavissa ja asennus-tila; paivita_kaikki (peräkkäin, varatut ohitetaan fail-closed) ja paivita_era_tila.
 # 1.136.0 / HALLINTA_VERSIO 103 (Home 9 #231): ha_historia – HA:n historia ja logbook kehittäjälokin vertailuun (vain muistiin, aikaväli rajataan recorderin säilytykseen).
-LISAOSA_VERSIO = "1.136.0"
+# 1.137.0 / HALLINTA_VERSIO 104 (Home 11 #230): paikka_tila_aseta ja paikka_tila – suljettu paikka omistaa lämmön (Sulje/Avaa mökki), Kotona/Poissa ei koske termostaatteihin suljetussa paikassa.
+LISAOSA_VERSIO = "1.137.0"
 #    HALLINTA 82 (Home 7, Home 1 18.12.2026; versionumero annetaan julkaisussa): lataus_aikataulu – laturin älylataus kotona
 #    (Shelly EVE01 HA:n kautta): virtaraja (number.*, A) ja latauskytkin (switch.*, SAMA laite) jaksoittain, enintään 6 h, palautus ja käsin-ohitus 2 h.
 #    HALLINTA 83 (Home 9, Home 1 18.12.2026; versionumero annetaan julkaisussa): ilmanvaihto_profiili – Valloxin profiili ajastimella (vallox.set_profile).
@@ -560,6 +561,8 @@ HALLINTA_TOIMINNOT = (
     "anturi_historia",     # {entiteetti, jakso 24h|7pv|30pv|365pv} → {laji kertyva|mittaus|tila, yksikko, pisteet ≤ 500} HA:n tilastoista
     # ── 🪵 HALLINTA 103 (Home 9, Kehittäjäloki, Niko 20.12.2026; numero Home 1:ltä) ──
     "ha_historia",         # {entiteetit[≤50], alku, loppu (ISO tai epoch; ≤14 vrk ja tallentimen säilytyksen sisällä), logbook?: false} → {historia [{e,t,tila}], logbook [{e,t,viesti,nimi,kuka}] | null, sailytys_pv, rajattu}; vain luku, ei tallenneta (kehittajahistoria.py)
+    "paikka_tila_aseta",   # {tila: suljettu|kaytossa, ylla_c: °C|null (rajataan ≥ 5), versio ≥ 1} → {hyvaksytty, tila, ylla_c, versio, alustettu}; HALLINTA 104; suljettu paikka omistaa lämmön
+    "paikka_tila",         # {} → {tila, ylla_c, versio, alustettu} (vain luku; palvelin lukee ja lähettää uudelleen, jos ei alustettu)
     "vaihe_analyysi",      # {vaiheet: [L1, L2, L3 (sensor.*, A)], paivia ≤ 10, poissulje?} → {laitteet, kuormitus, ehdotukset} (vain luku; HALLINTA 99)
     # ── 1.47.0 (HALLINTA_VERSIO 28): puhaltimen hiljainen aika (hiljainen_alku/_loppu minuutteina), korjausehdotus #179 ──
     # ── 1.46.1 (HALLINTA_VERSIO 28): kaikki_valot_pois kohdistuu vain oikeisiin valoihin (ei entity_categorya, ei

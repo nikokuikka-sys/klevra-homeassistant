@@ -127,6 +127,8 @@ class KotiPoissaHallinta:
                 if osa:
                     await h.services.async_call(domain, "turn_off", {"entity_id": osa}, blocking=False, context=konteksti)
             return f"valot pois ({len(kohteet)})", True
+        if laji in ("lampo_alas", "lampo_palauta") and self._paikka_omistaa_lammon():
+            return "lämpö: paikka suljettu, suljettu paikka omistaa lämmön", True
         if laji == "lampo_alas":
             for eid in a["termostaatit"]:
                 s = h.states.get(eid)
@@ -155,6 +157,11 @@ class KotiPoissaHallinta:
                 return f"hälytin: {e}", False
             return "hälytin Poissa", True
         return laji, True
+
+    def _paikka_omistaa_lammon(self):
+        """Suljettu paikka omistaa lämmön (paikkatila.py): Kotona/Poissa ei muuta eikä muista termostaatteja."""
+        p = self.hass.data.get("klevra_paikka_tila")
+        return p is not None and p.lampo_varattu()
 
     @callback
     def _tick(self, _nyt):
