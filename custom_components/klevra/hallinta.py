@@ -46,6 +46,7 @@ from .const import (
     LAUKAISIN_KATTO,
     LAUKAISIN_LAJIT,
     ODOTA_MAX_S,
+    HUONEEN_VALOT_OHITA_MAX,
     ODOTA_TILA_MAX_S,
     PIMEA_LUX_SIIRTO_MAX_MIN,
     PIMEA_LUX_TAVAT,
@@ -3166,6 +3167,8 @@ class Hallinta:
             if not valot:
                 raise Hylatty("ei_valoja")
             return {"service": "light.turn_off", "target": {"entity_id": valot}, "data": {}}
+        if str(t.get("laji") or "") == "huoneen_valot":
+            return self._huoneen_valot_askel(t)
         entiteetti = str(t.get("entity_id") or "")
         palvelu = str(t.get("palvelu") or "")
         # 🔴 SAMA PORTTI KUIN SUORALLA KOMENNOLLA. Automaatio on komento joka
@@ -3186,6 +3189,73 @@ class Hallinta:
         if nimi_p == "turn_off":
             askel["continue_on_error"] = True
         return askel
+
+    def _huoneen_valot_askel(self, t):
+        """💡 HALLINTA 106 (Niko 20.12.2026): huoneen (HA-alue) tai kerroksen (HA-kerros) VALOT dynaamisella kohteella.
+
+        Toiminto `{laji: huoneen_valot, huone | kerros: nimi, kyky: onoff | kirkkaus, arvo, ohita?: [light.*]}`.
+        Nimi muutetaan tunnukseksi kirjoitushetkellä (area_id / floor_id), mutta kohde on HA:n alue- tai kerroskohde, joten
+        huoneeseen myöhemmin lisätty valo tulee mukaan ilman uutta tallennusta. HA jättää alue- ja kerroskohteesta pois
+        piilotetut ja entity_category-valot (merkkivalot), joten tekniikka ei sammu. Vain valot: palvelu on aina light.turn_*.
+        `ohita` = laitteet, joita Varttivahti ohjaa (kaksoisohjaus, palvelin laskee tallennuksessa): ne jätetään pois AJON hetkellä
+        ja ohitus kirjataan lokikirjaan. Fail-closed: virheellinen kohde, kyky tai ohita-lista hylätään, mitään ei arvata.
+        """
+        huone, kerros = str(t.get("huone") or "").strip(), str(t.get("kerros") or "").strip()
+        if bool(huone) == bool(kerros):
+            raise Hylatty("huone_tai_kerros_vaaditaan")        # täsmälleen toinen
+        if len(huone or kerros) > 60:
+            raise Hylatty("nimi_ei_kelpaa")
+        kyky = str(t.get("kyky") or "")
+        arvo = t.get("arvo")
+        if kyky == "onoff":
+            if not isinstance(arvo, bool):
+                raise Hylatty("arvo_ei_kelpaa")
+            palvelu, data = ("light.turn_on" if arvo else "light.turn_off"), {}
+        elif kyky == "kirkkaus":
+            pct = self._luku(arvo, 1, 100) if not isinstance(arvo, bool) else None
+            if pct is None:
+                raise Hylatty("arvo_ei_kelpaa")
+            palvelu, data = "light.turn_on", {"brightness_pct": pct}
+        else:
+            raise Hylatty("kyky_ei_kelpaa")
+        ohita = t.get("ohita") or []
+        if not isinstance(ohita, list) or len(ohita) > HUONEEN_VALOT_OHITA_MAX:
+            raise Hylatty("ohita_ei_kelpaa")
+        ohita = sorted({str(x) for x in ohita})
+        if any(not re.fullmatch(r"light\.[a-z0-9][a-z0-9_]*", x) for x in ohita):
+            raise Hylatty("ohita_ei_kelpaa")
+
+        from homeassistant.helpers import area_registry, entity_registry, floor_registry
+        if huone:
+            osumat = [a.id for a in area_registry.async_get(self.hass).async_list_areas() if a.name.casefold() == huone.casefold()]
+            ei_loydy, monitulkintainen, avain = "huone_ei_loydy", "huone_monitulkintainen", "area_id"
+        else:
+            osumat = [k.floor_id for k in floor_registry.async_get(self.hass).async_list_floors() if k.name.casefold() == kerros.casefold()]
+            ei_loydy, monitulkintainen, avain = "kerros_ei_loydy", "kerros_monitulkintainen", "floor_id"
+        if not osumat:
+            raise Hylatty(ei_loydy)
+        if len(osumat) > 1:
+            raise Hylatty(monitulkintainen)
+        tunnus = osumat[0]
+        if not re.fullmatch(r"[a-z0-9_]+", str(tunnus)):
+            raise Hylatty("kohde_ei_kelpaa")                   # 🔴 tunnus menee malliin vain tarkistettuna
+        askel = {"service": palvelu, "target": {avain: tunnus}, "data": data}
+        if palvelu == "light.turn_off":
+            askel["continue_on_error"] = True                 # sammutus ei jää kesken yhden laitteen takia (klevra-home #417)
+        if not ohita:
+            return askel
+        # Ohitus: valot luetellaan AJOSSA mallilla (dynaaminen), pois lukien ohita-lista ja rekisterin tekniikka-/piilovalot.
+        er = entity_registry.async_get(self.hass)
+        tekniikka = sorted(e.entity_id for e in er.entities.values()
+                           if e.domain == "light" and (e.entity_category or e.hidden_by or e.disabled_by))
+        pois = json.dumps(sorted(set(ohita) | set(tekniikka)))
+        alueet = "area_entities('%s')" % tunnus if avain == "area_id" else "floor_areas('%s') | map('area_entities') | sum(start=[])" % tunnus
+        askel["target"] = {"entity_id": "{{ %s | select('match', 'light\\.') | reject('in', %s) | list }}" % (alueet, pois)}
+        return {"sequence": [
+            {"service": "logbook.log", "data": {
+                "name": "Klevra ajastus", "domain": "light",
+                "message": "Ohitettiin Varttivahdin ohjaamat valot: " + ", ".join(ohita)}},
+            askel]}
 
     def _oikeat_valot(self):
         """Kodin oikeat valot: light.*, ei entity_categorya, ei piilotettu eikä pois käytöstä."""
