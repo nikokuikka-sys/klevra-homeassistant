@@ -27,6 +27,7 @@ syötteen jonostaan heti kun lisäosa on noutanut sen (`haHallinta.js`).
 HA:n sisäiset rajapinnat tuodaan funktioiden sisällä: näin moduulin voi
 testata ilman Home Assistantia (`test/ha-hallinta-lisaosa.py`).
 """
+import asyncio
 import json
 import logging
 import re
@@ -4816,7 +4817,15 @@ class Hallinta:
         for st in self.hass.states.async_all():
             if st.entity_id.startswith("sensor.backup_"):
                 varmuus[st.entity_id[len("sensor.backup_"):]] = st.state
-        return {"paivitykset": lue_rivit(self.hass), "varmuuskopiot": varmuus}
+        return {"paivitykset": lue_rivit(self.hass, self._paivitystulokset()), "varmuuskopiot": varmuus}
+
+    def _paivitystulokset(self):
+        """Asennusten lopputulokset muistissa (Home 5: `update.install` ei ole enää «ammu ja unohda»)."""
+        from .paivitystulos import Tulokset
+
+        if getattr(self, "_pt", None) is None:
+            self._pt = Tulokset()
+        return self._pt
 
     def _hacsin_oma(self, eid):
         """Onko update-entiteetti HACSin luoma? True / False / None (ei tiedossa).
@@ -4845,10 +4854,19 @@ class Hallinta:
         if st.state != "on":
             raise Hylatty("ei_paivitettavaa")
         data = {"entity_id": eid}
+        # 🔴 Entiteetti, joka ei tue asennusta (INSTALL = 1), ei asennu: virhe heti, ei «aloitettu». Puuttuva tieto ei estä.
+        sf = st.attributes.get("supported_features")
+        if sf is not None and not int(sf or 0) & 1:
+            raise Hylatty("ei_asennettavissa")
         # 🔴 Varmuuskopio ennen päivitystä aina kun laite sen tukee. 1.71.0: sovellus voi kieltää sen (`varmuuskopio: false`).
         if int(st.attributes.get("supported_features") or 0) & 8 and tiedot.get("varmuuskopio") is not False:
             data["backup"] = True
-        await self.hass.services.async_call("update", "install", data, blocking=False)
+        # ⬆️ Home 5: asennus taustatehtävässä `blocking=True`, ja lopputulos (onnistui / epäonnistui + syy) tallennetaan riville.
+        # Aiemmin `blocking=False`: HA:n virhe nielaistiin ja sovellus näytti «onnistui», vaikka versio ei vaihtunut.
+        if not self._paivitystulokset().alku(eid, st.attributes.get("installed_version"), st.attributes.get("latest_version"), time.time()):
+            raise Hylatty("asennus_kaynnissa")
+        self._tausta(self._asenna(eid, data), "klevra_paivitys")
+        await asyncio.sleep(0)                                  # tehtävä ehtii käynnistää palvelukutsun ennen vastausta
         # 🔴 HACS-INTEGRAATIO EI OTA PÄIVITYSTÄ KÄYTTÖÖN ITSESTÄÄN.
         # [SALMI 21.11.2026, Nikon ehdotukset #210 ja #211, issuet #215 ja #216]
         # Mitattu Nikon kodista: `Päivitys · update.klevra_home · onnistui`
@@ -4861,6 +4879,134 @@ class Hallinta:
         hacs = self._hacsin_oma(eid)
         return {"aloitettu": eid, "varmuuskopio": "backup" in data,
                 "hacs": hacs, "vaatii_uudelleenkaynnistyksen": hacs is True}
+
+    def _tausta(self, coro, nimi):
+        luo = getattr(self.hass, "async_create_background_task", None)
+        if luo is not None:
+            return luo(coro, nimi)
+        return asyncio.get_running_loop().create_task(coro)
+
+    async def _asenna(self, eid, data):
+        """Yksi asennus loppuun: palvelukutsu (blocking), sitten odotetaan, että asennettu versio on tavoite. Tallentaa tuloksen.
+
+        🔴 ONNISTUI VASTA KUN VERSIO VAIHTUI. Palvelukutsun palaaminen ei vielä todista mitään: Shelly käynnistyy OTA:n jälkeen uudelleen
+        ja ilmoittaa uuden version vasta kun se on taas verkossa. Aikaraja ja virheet kirjataan syykoodina (ei poikkeuksen tekstiä)."""
+        from . import paivitystulos as PT
+
+        tulokset = self._paivitystulokset()
+        try:
+            await self._asenna_odota(eid, data, tulokset, PT)
+        except asyncio.CancelledError:
+            # 🔴 Taustatehtävä peruttiin (HA sammuu tai integraatio ladataan uudelleen): tila ei jää «käynnissä»-arvoon.
+            tulokset.loppu(eid, False, "peruttu", time.time())
+            raise
+
+    async def _asenna_odota(self, eid, data, tulokset, PT):
+        tavoite = (tulokset.hae(eid) or {}).get("tavoite")
+        try:
+            await asyncio.wait_for(self.hass.services.async_call("update", "install", data, blocking=True), PT.AIKARAJA_S)
+        except Exception as e:  # noqa: BLE001 — palvelukutsun virhe = epäonnistunut asennus, syy koodina
+            _LOGGER.warning("Klevra: päivitys %s epäonnistui (%s)", eid, PT.syykoodi(e))
+            tulokset.loppu(eid, False, PT.syykoodi(e), time.time())
+            return
+        odotettu = 0
+        while True:
+            st = self.hass.states.get(eid)
+            nyt = str(st.attributes.get("installed_version")) if st is not None and st.attributes.get("installed_version") is not None else None
+            if tavoite is None or nyt == tavoite:
+                tulokset.loppu(eid, True, None, time.time(), nyt)
+                return
+            if odotettu >= PT.VARMISTUS_ODOTUS_S:
+                tulokset.loppu(eid, False, "versio_ei_vaihtunut", time.time(), nyt)
+                return
+            await asyncio.sleep(PT.VARMISTUS_VALI_S)
+            odotettu += PT.VARMISTUS_VALI_S
+
+    def _laitteen_tilat(self, rivi):
+        """Rivin laitteen muut entiteetit → [(id, tila, attribuutit)] «varattu»-sääntöä varten."""
+        tilat = []
+        for e in rivi.get("laitteen_entiteetit") or []:
+            st = self.hass.states.get(e)
+            if st is not None:
+                tilat.append((e, st.state, dict(st.attributes)))
+        return tilat
+
+    async def _paivita_kaikki(self, tiedot):
+        """⬆️ «Päivitä kaikki» (Home 1 20.12.2026): vain laiteohjelmistot, peräkkäin, yksi kerrallaan. Varatut, ohitetut ja
+        asennukseen kelpaamattomat jätetään pois syykoodilla. 🔴 Fail-closed: laitteen tila tarkistetaan uudelleen juuri ennen asennusta."""
+        from . import paivitystulos as PT
+        from .paivitysvahti import lue_rivit
+
+        if self._koko_koti_estetty():
+            raise Hylatty("vain_omistaja")
+        vanha = getattr(self, "_era", None)
+        if vanha is not None and vanha.tila == "kaynnissa":
+            raise Hylatty("era_kaynnissa")
+        pyydetty = tiedot.get("entiteetit")
+        if pyydetty is not None and (not isinstance(pyydetty, list) or len(pyydetty) > 100):
+            raise Hylatty("entiteetit_ei_kelpaa")
+        rivit = {r["entiteetti"]: r for r in lue_rivit(self.hass, self._paivitystulokset())}
+        kohteet, ohitetut = [], []
+        for eid, r in rivit.items():
+            if r.get("ryhma") != "laite" or not r.get("saatavilla"):
+                continue
+            if pyydetty is not None and eid not in pyydetty:
+                continue
+            syy = self._era_ohita(r)
+            if syy:
+                ohitetut.append((eid, syy))
+            elif len(kohteet) >= PT.ERA_MAX:
+                ohitetut.append((eid, "era_taynna"))
+            else:
+                kohteet.append(eid)
+        era = PT.Era(kohteet, ohitetut, time.time())
+        self._era = era
+        if kohteet:
+            self._tausta(self._aja_era(era), "klevra_paivitys_era")
+        return era.kuvaus()
+
+    def _era_ohita(self, r):
+        """Syykoodi, jos rivi ei kuulu erään; None = kelpaa."""
+        from . import paivitystulos as PT
+
+        if r.get("kaynnissa") or (r.get("asennus") or {}).get("tila") == "kaynnissa" or self._paivitystulokset().kaynnissa(r["entiteetti"]):
+            return "kaynnissa"
+        if r.get("asennettavissa") is False:
+            return "ei_asennettavissa"
+        if r.get("ohitettu") and str(r.get("ohitettu")) == str(r.get("uusin")):
+            return "versio_ohitettu"
+        return PT.varattu(self._laitteen_tilat(r))
+
+    async def _aja_era(self, era):
+        from . import paivitystulos as PT
+        from .paivitysvahti import lue_rivit
+
+        try:
+            for eid in era.kohteet:
+                era.nyt = eid
+                st = self.hass.states.get(eid)
+                rivi = next((r for r in lue_rivit(self.hass, self._paivitystulokset()) if r["entiteetti"] == eid), None)
+                syy = "paivitysta_ei_loydy" if (st is None or rivi is None) else self._era_ohita(rivi)
+                if st is not None and st.state != "on":
+                    syy = "ei_paivitettavaa"
+                if syy:
+                    era.ohitetut.append({"entiteetti": eid, "syy": syy})
+                    era.tehty.append({"entiteetti": eid, "tila": "ohitettu", "syy": syy})
+                    continue
+                data = {"entity_id": eid}
+                if not self._paivitystulokset().alku(eid, st.attributes.get("installed_version"), st.attributes.get("latest_version"), time.time()):
+                    era.tehty.append({"entiteetti": eid, "tila": "ohitettu", "syy": "kaynnissa"})
+                    continue
+                await self._asenna(eid, data)
+                t = self._paivitystulokset().hae(eid) or {}
+                era.tehty.append({"entiteetti": eid, "tila": t.get("tila"), "syy": t.get("syy"), "jalkeen": t.get("jalkeen")})
+        finally:
+            era.nyt = None
+            era.tila = "valmis"
+
+    async def _paivita_era_tila(self, _tiedot):
+        era = getattr(self, "_era", None)
+        return era.kuvaus() if era is not None else {"era": None, "tila": "ei_erää"}
 
     # 🌙 1.71.0 (HALLINTA 49): automaattiset päivitykset (autopaivitys.py). Ajastus on kodissa; nämä vain lukevat ja asettavat.
     def _autopaivitys_olio(self):

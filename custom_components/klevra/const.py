@@ -327,6 +327,9 @@ HALLINTA_TOIMINNOT = (
     "paivitykset",     # update-entiteetit + varmuuskopioiden tila
     "paivita",         # update.install yhdelle update-entiteetille
     "paivita_ohita",   # 1.71.0 (HALLINTA 48): update.skip «Ohita tämä versio»
+    # ⬆️ Päivitysten lopputulos ja erä (Home 5, Home 1 20.12.2026; HALLINTA-numero annetaan julkaisussa, tämä PR ei nosta versioita)
+    "paivita_kaikki",    # {entiteetit?} → laiteohjelmistorivit peräkkäin, varatut ohitetaan (fail-closed); vastaus {era, kohteita, ohitetut}
+    "paivita_era_tila",  # erän edistyminen ja kunkin laitteen lopputulos
     "autopaivitys",        # 1.71.0 (HALLINTA 49): automaattisten päivitysten asetukset, loki ja esteet
     "autopaivitys_aseta",  # 1.71.0 (HALLINTA 49): ryhmät, ajoikkuna ja odotus (päivää)
     "sovellukset",     # luettelon sovellusten (entiset lisäosat) tila
