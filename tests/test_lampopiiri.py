@@ -14,7 +14,7 @@ spec.loader.exec_module(L)
 def asetus(**k):
     a = {"id": 1, "rele": "switch.mh1", "anturi": "sensor.mh1_lampo", "toimilaji": "nc", "kaytossa": True, "tila": "nukkua",
          "tavoite_c": 24, "hystereesi_c": 0.5, "min_paalla_s": 300, "min_pois_s": 300,
-         "vika": {"anturi_vanhenee_s": 1800, "tila": "pois", "sykli_paalla_s": 900, "sykli_pois_s": 2700}}
+         "vika": {"anturi_vanhenee_s": 1800}}
     a.update(k)
     return L.puhdista(a)
 
@@ -79,21 +79,36 @@ def test_ylaraja_35_pakottaa_pois():
 
 
 # ── anturivika ──
-def test_anturi_ei_lukua_tai_vanha_lammitys_pois_ja_vika():
+def test_oletus_vikatila_on_sykli_15_paalla_45_pois():
+    v = asetus(vika={})["vika"]
+    assert v["tila"] == "sykli" and v["sykli_paalla_s"] == 900 and v["sykli_pois_s"] == 2700 and v["anturi_vanhenee_s"] == 1800
+    v2 = L.puhdista({"id": 1, "rele": "switch.a", "anturi": "sensor.a", "tavoite_c": 24, "hystereesi_c": 0.5})["vika"]
+    assert v2["tila"] == "sykli" and v2["sykli_paalla_s"] == 900 and v2["sykli_pois_s"] == 2700
+
+
+def test_anturi_ei_lukua_tai_vanha_ajaa_oletuksena_syklia_ja_ilmoittaa():
     a = asetus()
     for lampo, ika in [(None, None), (None, 5), (20, None), (20, 1801), ("x", 5), (True, 5)]:
-        r = L.paata(a, lampo, ika, True, 99999)
-        assert r == {"lampo_paalla": False, "syy": "anturivika_pois", "vika": True}, (lampo, ika)
+        r = L.paata(a, lampo, ika, True, 99999, 0)
+        assert r == {"lampo_paalla": True, "syy": "anturivika_sykli", "vika": True}, (lampo, ika)
+        r = L.paata(a, lampo, ika, True, 99999, 900)
+        assert r == {"lampo_paalla": False, "syy": "anturivika_sykli", "vika": True}, (lampo, ika)
 
 
-def test_anturivika_sykli_vain_valinnalla_ja_ei_alle_routarajan_tavoitteella():
+def test_vikatila_pois_on_kayttajan_valinta():
+    a = asetus(vika={"tila": "pois"})
+    for lampo, ika in [(None, None), (20, 1801)]:
+        assert L.paata(a, lampo, ika, True, 99999, 0) == {"lampo_paalla": False, "syy": "anturivika_pois", "vika": True}
+
+
+def test_sykli_jaksottuu_eika_syklita_routarajan_tavoitteella():
     a = asetus(vika={"tila": "sykli", "anturi_vanhenee_s": 1800, "sykli_paalla_s": 900, "sykli_pois_s": 2700})
     assert L.paata(a, None, None, False, None, 0)["lampo_paalla"] is True
     assert L.paata(a, None, None, True, None, 899)["lampo_paalla"] is True
     assert L.paata(a, None, None, True, None, 900)["lampo_paalla"] is False
     assert L.paata(a, None, None, False, None, 3600)["lampo_paalla"] is True          # uusi jakso
     assert L.paata(asetus(tavoite_c=5, vika=a["vika"]), None, None, True, None, 0)["lampo_paalla"] is False
-    assert L.paata(asetus(), None, None, True, None, 0)["lampo_paalla"] is False      # oletus pois
+    assert L.paata(asetus(vika={"tila": "pois"}), None, None, True, None, 0)["lampo_paalla"] is False
 
 
 def test_simulaatio_lammitys_nousee_ja_pysahtyy_tavoitteeseen():

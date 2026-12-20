@@ -239,7 +239,7 @@ RYHMA_MAX = 10
 # ── 1.122.0 / HALLINTA_VERSIO 95: shelly_ble ja bthome_hyvaksy – Shellyn BLU-yhdyskäytävä ja BTHome-laitteiden hyväksyntä (Home 8, #190) ──
 # ── 1.123.0 (HALLINTA_VERSIO 95, ei uusia toimintoja): heartbeat ei_kaynnissa – käynnistymättömät integraatiot automaattista diagnoosia varten (Home 4, #195) ──
 # ── 1.124.0 (HALLINTA_VERSIO 95, ei uusia toimintoja): välitön autopäivitys (itsepaivitys.heti) ja yöpäivityksen HACS-restartin esteiden uusintatarkistus (Home 9, #197) ──
-# 1.151.0 / HALLINTA_VERSIO 117 (Home 8): lampopiiri_aseta – paikallinen lämpöpiiri (rele + lämpöanturi, NC/NO, hystereesi, vähimmäisajat, jäätymissuoja 5 °C, anturivika → lämmitys pois + ilmoitus), toimii ilman nettiä.
+# 1.151.0 / HALLINTA_VERSIO 117 (Home 8): lampopiiri_aseta – paikallinen lämpöpiiri (rele + lämpöanturi, NC/NO, hystereesi, vähimmäisajat, jäätymissuoja 5 °C, anturivika → ylläpitosykli 15 min päällä / 45 min pois + ilmoitus), toimii ilman nettiä.
 HALLINTA_VERSIO = 117
 HUONEEN_VALOT_OHITA_MAX = 50   # huoneen_valot: Varttivahdin ohitettavien valojen enimmäismäärä
 # 1.125.0 (Home 4 #200): LK-diagnoosi vaihe D, rakenteen muoto ja nova-alustan kokeet (vain HTTP-koodit ja muoto).

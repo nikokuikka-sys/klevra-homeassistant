@@ -143,9 +143,9 @@ class LampopiiriHallinta:
         if self._ajo.get(pid, {}).get("ilmoitettu"):
             return
         self._ajo[pid]["ilmoitettu"] = True
-        teksti = ("Lämpöanturi ei anna lukemaa, joten lämmitys on pysäytetty varmuuden vuoksi. Tarkista anturi, ettei tila pääse jäätymään."
+        teksti = ("Lämpöanturi ei anna lukemaa, joten lämmitys on pysäytetty valintasi mukaan. Tarkista anturi, ettei tila pääse jäätymään."
                   if p["vika"]["tila"] == "pois" else
-                  "Lämpöanturi ei anna lukemaa, joten lämmitystä ajetaan varmuussyklillä. Tarkista anturi pian.")
+                  "Lämpöanturi ei ole vastannut yli 30 minuuttiin, joten lämmitystä ajetaan ylläpitosyklillä (15 min päällä, 45 min pois). Tarkista anturi pian.")
         try:
             await self.hass.services.async_call("persistent_notification", "create",
                                                 {"title": "Lämpöpiiri: anturi ei vastaa", "message": teksti, "notification_id": tunnus}, blocking=False)

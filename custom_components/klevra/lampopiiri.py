@@ -7,8 +7,9 @@ HA-kääre on `lampopiiri_ha.py`.
   · «Lämmitys päällä» ja releen tila ovat eri asioita: NC-toimilaite (normaalisti kiinni) aukeaa jännitteellä (rele päällä = lämmitys päällä),
     NO-toimilaite (normaalisti auki) sulkeutuu jännitteellä (rele päällä = lämmitys POIS). Toimilajia ei arvata: ilman `toimilaji`:a piiri ei ohjaa.
   · Rajat: tavoite 5–35 °C. Jäätymissuoja 5 °C: anturin lukema ≤ 5 °C pakottaa lämmityksen päälle (ohittaa vähimmäisajan); ≥ 35 °C pakottaa pois.
-  · Anturivika (ei lukua tai lukema vanhempi kuin `anturi_vanhenee_s`): oletus lämmitys pois ja ilmoitus käyttäjälle (ei jää päälle jumiin);
-    valinnainen sykli (päällä/pois-aika asetuksista) vain käyttäjän valinnalla.
+  · Anturivika (ei lukua tai lukema vanhempi kuin `anturi_vanhenee_s`): OLETUS ylläpitosykli 15 min päällä / 45 min pois + ilmoitus käyttäjälle
+    (Nikon päätös 20.12.2026 klo 21.4x; rele ei jää päälle jumiin); «lämmitys pois» vain käyttäjän valinnalla (`vika.tila` = pois).
+    Tavoite 5 °C (jäätymissuojan taso) ei syklitä: lämmitys pois, jäätymissuoja pätee silti.
   · Hystereesi ja vähimmäisajat (päällä/pois) estävät releen pomppimisen. Käynnistyksen jälkeen vähimmäisajat nollautuvat.
 """
 from __future__ import annotations
@@ -54,7 +55,7 @@ def puhdista(t):
     if hyst is None or not 0.1 <= hyst <= 5:
         raise LampopiiriVirhe("hystereesi_ei_kelpaa")
     vika = t.get("vika") if isinstance(t.get("vika"), dict) else {}
-    vtila = vika.get("tila", "pois")
+    vtila = vika.get("tila", "sykli")
     if vtila not in VIKATILAT:
         raise LampopiiriVirhe("vikatila_ei_kelpaa")
 
