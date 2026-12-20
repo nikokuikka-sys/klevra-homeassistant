@@ -239,7 +239,8 @@ RYHMA_MAX = 10
 # ── 1.122.0 / HALLINTA_VERSIO 95: shelly_ble ja bthome_hyvaksy – Shellyn BLU-yhdyskäytävä ja BTHome-laitteiden hyväksyntä (Home 8, #190) ──
 # ── 1.123.0 (HALLINTA_VERSIO 95, ei uusia toimintoja): heartbeat ei_kaynnissa – käynnistymättömät integraatiot automaattista diagnoosia varten (Home 4, #195) ──
 # ── 1.124.0 (HALLINTA_VERSIO 95, ei uusia toimintoja): välitön autopäivitys (itsepaivitys.heti) ja yöpäivityksen HACS-restartin esteiden uusintatarkistus (Home 9, #197) ──
-HALLINTA_VERSIO = 116
+# 1.151.0 / HALLINTA_VERSIO 117 (Home 8): lampopiiri_aseta – paikallinen lämpöpiiri (rele + lämpöanturi, NC/NO, hystereesi, vähimmäisajat, jäätymissuoja 5 °C, anturivika → ylläpitosykli 15 min päällä / 45 min pois + ilmoitus), toimii ilman nettiä.
+HALLINTA_VERSIO = 117
 HUONEEN_VALOT_OHITA_MAX = 50   # huoneen_valot: Varttivahdin ohitettavien valojen enimmäismäärä
 # 1.125.0 (Home 4 #200): LK-diagnoosi vaihe D, rakenteen muoto ja nova-alustan kokeet (vain HTTP-koodit ja muoto).
 # 1.126.0 (Home 4 #202): LK-diagnoosi, nova-kohdelista ja ketju kohteeseen (vain HTTP-koodit ja muoto).
@@ -272,7 +273,7 @@ HUONEEN_VALOT_OHITA_MAX = 50   # huoneen_valot: Varttivahdin ohitettavien valoje
 # 1.147.0 / HALLINTA_VERSIO 113 (Home 10, Home 3, Niko 20.12.2026): media_kuva – soittimen kansikuva pienennettynä (≤ 150 kt, ei tallenneta) ja havaintoon media_duration, media_position, media_position_updated_at, app_name, media_album_name, kuva, kuva_v.
 # 1.149.0 / HALLINTA_VERSIO 115 (Home 10, Home 3, Niko 20.12.2026): lähiverkko-ohjaus mediasoittimelle – lajit media_toisto (toista, tauko, edellinen, seuraava) ja media_aani (0–100, mykista, aanet); ei virtaa, play_media- eikä join-palveluja.
 # 1.150.0 / HALLINTA_VERSIO 116 (Home 10, Home 2, Niko 20.12.2026): GET /api/klevra/lahi/tilat – lähiverkon tilojen luku samalla avaimella ja otsakkeella kuin POST; vain light, switch, fan, input_boolean, remote ja media_player; ?id=-rajaus, 256 kt:n katkaisu, `tilat: 1` versiovastaukseen.
-LISAOSA_VERSIO = "1.150.0"
+LISAOSA_VERSIO = "1.151.0"
 #    HALLINTA 82 (Home 7, Home 1 18.12.2026; versionumero annetaan julkaisussa): lataus_aikataulu – laturin älylataus kotona
 #    (Shelly EVE01 HA:n kautta): virtaraja (number.*, A) ja latauskytkin (switch.*, SAMA laite) jaksoittain, enintään 6 h, palautus ja käsin-ohitus 2 h.
 #    HALLINTA 83 (Home 9, Home 1 18.12.2026; versionumero annetaan julkaisussa): ilmanvaihto_profiili – Valloxin profiili ajastimella (vallox.set_profile).
@@ -585,6 +586,7 @@ HALLINTA_TOIMINNOT = (
     "ha_historia",         # {entiteetit[≤50], alku, loppu (ISO tai epoch; ≤14 vrk ja tallentimen säilytyksen sisällä), logbook?: false} → {historia [{e,t,tila}], logbook [{e,t,viesti,nimi,kuka}] | null, sailytys_pv, rajattu}; vain luku, ei tallenneta (kehittajahistoria.py)
     "paikka_tila_aseta",   # {tila: suljettu|kaytossa, ylla_c: °C|null (rajataan ≥ 5), versio ≥ 1} → {hyvaksytty, tila, ylla_c, versio, alustettu}; HALLINTA 104; suljettu paikka omistaa lämmön
     "paikka_tila",         # {} → {tila, ylla_c, versio, alustettu} (vain luku; palvelin lukee ja lähettää uudelleen, jos ei alustettu)
+    "lampopiiri_aseta",    # {id, rele (switch.*), anturi (sensor.*), toimilaji nc|no, kaytossa, tila, tavoite_c (5–35), hystereesi_c, min_paalla_s, min_pois_s, vika {anturi_vanhenee_s, tila pois|sykli, sykli_paalla_s, sykli_pois_s}} tai {id, poista: true}; HALLINTA 117
     "vaihe_analyysi",      # {vaiheet: [L1, L2, L3 (sensor.*, A)], paivia ≤ 10, poissulje?} → {laitteet, kuormitus, ehdotukset} (vain luku; HALLINTA 99)
     # ── 1.47.0 (HALLINTA_VERSIO 28): puhaltimen hiljainen aika (hiljainen_alku/_loppu minuutteina), korjausehdotus #179 ──
     # ── 1.46.1 (HALLINTA_VERSIO 28): kaikki_valot_pois kohdistuu vain oikeisiin valoihin (ei entity_categorya, ei

@@ -2113,6 +2113,19 @@ class Hallinta:
         except PaikkaTilaVirhe as e:
             raise Hylatty(str(e)) from None
 
+    async def _lampopiiri_aseta(self, tiedot):
+        """🔥 HALLINTA 117 (Home 8, Niko 20.12.2026): paikallinen lämpöpiiri. Asetukset levylle; säätö pyörii ilman palvelinta ja nettiä.
+        Toimilajia ei arvata (ilman sitä piiri ei ohjaa), sama rele vain yhdellä piirillä, jäätymissuoja 5 °C."""
+        from .lampopiiri import LAMPOPIIRI_AVAIN, LampopiiriVirhe
+
+        o = self.hass.data.get(LAMPOPIIRI_AVAIN)
+        if o is None:
+            raise Hylatty("lampopiiri_ei_kaytossa")
+        try:
+            return {"lampopiiri": await o.aseta(tiedot)}
+        except LampopiiriVirhe as e:
+            raise Hylatty(str(e)) from None
+
     async def _paikka_tila(self, _tiedot):
         from .paikkatila import PAIKKA_AVAIN
 
