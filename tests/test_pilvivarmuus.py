@@ -455,3 +455,34 @@ def test_agentti_pysyvasti_epaonnistuva_osa_kaataa_ja_peruu(agentti, monkeypatch
         asyncio.run(a.async_upload_backup(open_stream=avaa, backup=AgentBackup("bk3", 6)))
     lajit = [t for t, _ in a.palvelin.kutsut]
     assert "valmis" not in lajit and lajit[-1] == "peru"
+    assert a.palvelin.kutsut[-1][1]["syy"] == "osa_ei_mennyt_perille"   # syy koodina palvelimelle (Niko 20.12.2026)
+
+
+def test_peru_kertoo_syyn_koodina_ei_viestia(agentti):
+    b, puts, istunto = agentti
+    a = b.KlevraPilvi(object())
+    a.palvelin = Palvelin(kaatuu="valmis")
+
+    async def virta():
+        yield b"z" * 7
+
+    async def avaa():
+        return virta()
+
+    with pytest.raises(AgenttiVirhe):
+        asyncio.run(a.async_upload_backup(open_stream=avaa, backup=AgentBackup("bk9", 7)))
+    syy = a.palvelin.kutsut[-1][1]["syy"]
+    assert a.palvelin.kutsut[-1][0] == "peru" and P.syy_kelpaa(syy)
+
+
+def test_syykoodi_luokittelee_ja_pysyy_koodimuodossa():
+    assert P.syykoodi(asyncio.CancelledError()) == "keskeytetty"
+    assert P.syykoodi(asyncio.TimeoutError()) == "aikakatkaisu"
+    assert P.syykoodi(Exception("Klevra-pilvi: varmuuskopio_liian_suuri")) == "varmuuskopio_liian_suuri"
+    assert P.syykoodi(Exception("Klevra-pilvi: HTTP 502 / Huono!")) == "http_502_huono"
+    assert P.syykoodi(Exception("Osa 3 ei mennyt perille")) == "osa_ei_mennyt_perille"
+    assert P.syykoodi(Exception("Klevran palvelin ei vastannut: salainen.osoite")) == "palvelin_ei_vastannut"
+    assert P.syykoodi(Exception("Klevra ei ole liitetty")) == "ei_liitetty"
+    assert P.syykoodi(ConnectionResetError("x")) == "yhteys_katkesi"
+    assert P.syykoodi(ValueError("jotain muuta https://x.example?avain=SALAINEN")) == "tuntematon_virhe"
+    assert all(P.syy_kelpaa(P.syykoodi(e)) for e in (Exception(""), Exception("Klevra-pilvi: "), Exception("Klevra-pilvi: " + "ä" * 99)))

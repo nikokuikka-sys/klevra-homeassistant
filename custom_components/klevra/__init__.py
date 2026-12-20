@@ -516,9 +516,13 @@ class Klevrasilta:
         """Onko entiteetti jaettu Klevraan. Klevran omat ryhmät ovat aina jaettuja (1.17.0)."""
         if not self.suodatin or eid in self.suodatin:
             return True
+        if eid == "sun.sun":  # 🌙 HALLINTA 101 (attribuutit rajattu _attribuutit:ssa)
+            return True
         tila = tila if tila is not None else self.hass.states.get(eid)
         if tila is None:
             return False
+        if eid.startswith("sensor.") and tila.attributes.get("device_class") == "illuminance":  # 🌙 HALLINTA 101
+            return True
         if tila.attributes.get("klevra_ryhma"):
             return True
         # ⚡ 1.37.1 (Niko 15.12.2026 «miksi laitteille syötetty energian kulutus ei näy»): Klevran oma arvioitu teho/energia
@@ -691,6 +695,9 @@ class Klevrasilta:
     def _attribuutit(self, tila):
         """Attribuutit katkaistuina. Ei kuvia, ei soittolistoja, ei tokeneita."""
         ulos = {}
+        if tila.entity_id == "sun.sun":
+            # 🌙 HALLINTA 101: vain seuraava lasku ja nousu (ISO-aika); azimut, korkeus ja muut jäävät kotiin.
+            return {k: str(tila.attributes[k])[:40] for k in ("next_setting", "next_rising") if tila.attributes.get(k)}
         for avain, arvo in list(tila.attributes.items())[:ATTR_MAARA_KATTO]:
             if avain in ("entity_picture", "access_token", "friendly_name") or avain in SIJAINTI_ATTR:
                 continue
@@ -710,7 +717,7 @@ class Klevrasilta:
             if self.suodatin:
                 if not self._jaettu(eid, tila):
                     continue
-            elif not eid.startswith(KIINNOSTAVAT):
+            elif not (eid.startswith(KIINNOSTAVAT) or eid == "sun.sun"):
                 continue
             huone, luokka, laite_id, laite_nimi, valmistaja, malli, kerros, tunnisteet = self._rekisteri(eid)
             laite_tunnus, integraatio, laite_nimi_oma = self._laitetunnus(eid)
