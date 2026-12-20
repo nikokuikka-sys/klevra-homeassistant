@@ -2,7 +2,8 @@
 
 Silta lähettää havainnot pääsilmukassa noin 5 s välein. Tämä kuuntelee Home Assistantin `state_changed`-tapahtumia ja työntää
 ohjattavan laitteen muutoksen Klevraan heti (`Klevrasilta.laheta_heti`), mutta rajatusti:
-  · vain ohjattavat domainit (ei sensor/binary_sensor: tehoanturit päivittyvät sekunnin välein)
+  · vain ohjattavat domainit (ei sensor: tehoanturit päivittyvät sekunnin välein) sekä liike- ja läsnäolotunnistimet
+    (binary_sensor, device_class motion/occupancy/presence; Home 7, Home 1 20.12.2026: «kun liiketunnistin sytyttää valon se ei näy sovelluksessa»)
   · vain kun tila tai jokin avainattribuutti muuttuu (ei pelkkä aikaleima tai virrankulutus)
   · kooste 0,5 s ja enintään yksi työntö 2 s:ssa, enintään 20 entiteettiä kerralla
   · uusi tai poistuva entiteetti (old/new None) ei käynnistä työntöä: käynnistys tai uudelleenyhteys ei tulvi
@@ -15,6 +16,7 @@ import time
 
 DOMAINIT = ("climate", "light", "switch", "cover", "lock", "fan", "media_player", "water_heater", "valve", "humidifier",
             "alarm_control_panel", "input_boolean", "siren", "vacuum", "lawn_mower")
+LIIKELUOKAT = ("motion", "occupancy", "presence")   # binary_sensor, jonka muutos työnnetään (muu binary_sensor jää kierrokselle)
 AVAIMET = ("temperature", "target_temp_low", "target_temp_high", "hvac_action", "preset_mode", "fan_mode", "swing_mode",
            "brightness", "color_temp_kelvin", "rgb_color", "hs_color", "effect", "current_position", "current_tilt_position",
            "percentage", "preset_modes", "volume_level", "is_volume_muted", "source", "media_title", "operation_mode",
@@ -30,7 +32,12 @@ def merkittava(vanha, uusi) -> bool:
     if vanha is None or uusi is None:
         return False
     eid = str(getattr(uusi, "entity_id", "") or "")
-    if eid.split(".", 1)[0] not in DOMAINIT:
+    domain = eid.split(".", 1)[0]
+    if domain == "binary_sensor":
+        luokka = (getattr(uusi, "attributes", {}) or {}).get("device_class")
+        if luokka not in LIIKELUOKAT:
+            return False
+    elif domain not in DOMAINIT:
         return False
     if getattr(vanha, "state", None) != getattr(uusi, "state", None):
         return True
@@ -71,4 +78,4 @@ class Tyonto:
         return VALI_S
 
 
-__all__ = ["DOMAINIT", "AVAIMET", "KOOSTE_S", "VALI_S", "KERRALLA", "merkittava", "Tyonto"]
+__all__ = ["DOMAINIT", "LIIKELUOKAT", "AVAIMET", "KOOSTE_S", "VALI_S", "KERRALLA", "merkittava", "Tyonto"]

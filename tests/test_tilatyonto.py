@@ -53,3 +53,14 @@ def test_silta_kytkee_kuuntelijan_callbackina_ja_perii_kahvan():
     assert "@callback\n    def _muutos(ev):" in lahde
     assert 'entry.async_on_unload(hass.bus.async_listen("state_changed", _muutos))' in lahde and "entry.async_on_unload(_lopeta)" in lahde
     assert "await silta.laheta_heti(eidit)" in lahde
+
+
+def test_liike_ja_lasnaolotunnistin_tyonnetaan_muu_binary_sensor_ei():
+    """Home 7, Home 1 20.12.2026: «kun liiketunnistin sytyttää valon se ei näy sovelluksessa». Vain motion/occupancy/presence."""
+    for luokka in ("motion", "occupancy", "presence"):
+        assert T.merkittava(S("binary_sensor.liike", "off", device_class=luokka), S("binary_sensor.liike", "on", device_class=luokka))
+    assert not T.merkittava(S("binary_sensor.ovi", "off", device_class="door"), S("binary_sensor.ovi", "on", device_class="door"))
+    assert not T.merkittava(S("binary_sensor.x", "off", device_class="connectivity"), S("binary_sensor.x", "on", device_class="connectivity"))
+    assert not T.merkittava(S("binary_sensor.liike", "on", device_class="motion"), S("binary_sensor.liike", "on", device_class="motion"))
+    assert not T.merkittava(None, S("binary_sensor.liike", "on", device_class="motion"))
+    assert not T.merkittava(S("sensor.liike", "0", device_class="motion"), S("sensor.liike", "1", device_class="motion"))
