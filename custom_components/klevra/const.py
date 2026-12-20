@@ -239,7 +239,7 @@ RYHMA_MAX = 10
 # ── 1.122.0 / HALLINTA_VERSIO 95: shelly_ble ja bthome_hyvaksy – Shellyn BLU-yhdyskäytävä ja BTHome-laitteiden hyväksyntä (Home 8, #190) ──
 # ── 1.123.0 (HALLINTA_VERSIO 95, ei uusia toimintoja): heartbeat ei_kaynnissa – käynnistymättömät integraatiot automaattista diagnoosia varten (Home 4, #195) ──
 # ── 1.124.0 (HALLINTA_VERSIO 95, ei uusia toimintoja): välitön autopäivitys (itsepaivitys.heti) ja yöpäivityksen HACS-restartin esteiden uusintatarkistus (Home 9, #197) ──
-HALLINTA_VERSIO = 97
+HALLINTA_VERSIO = 98
 # 1.125.0 (Home 4 #200): LK-diagnoosi vaihe D, rakenteen muoto ja nova-alustan kokeet (vain HTTP-koodit ja muoto).
 # 1.126.0 (Home 4 #202): LK-diagnoosi, nova-kohdelista ja ketju kohteeseen (vain HTTP-koodit ja muoto).
 # 1.127.0 (Home 4 #204, #205; Home 2 #206): LK-tulkinta uusi_alusta, venttiilin tuntematon tila ja kuittaamaton sulku, HA:n vanhentuvat laiterekisterikentät.
@@ -247,7 +247,8 @@ HALLINTA_VERSIO = 97
 # 1.129.0 / HALLINTA_VERSIO 97, ei uusia toimintoja (Home 8 #211): bthome_hyvaksy asettaa laitteelle samannimisen olemassa olevan HA-alueen Shelly Cloudin huoneesta (ei luo, ei ylikirjoita).
 # 1.130.0 / HALLINTA_VERSIO 97, ei uusia toimintoja (Home 8 #213, Home 2 #214): bthome_hyvaksy laskee listan ulkopuoliset löydöt (vain määrät); nimeämis- ja aluekomennot omalla nopealla kaistalla ja heti-lähetys rekisterimuutoksen jälkeen.
 # 1.130.1 / HALLINTA_VERSIO 97, ei uusia toimintoja (Home 8 #217): bthome_hyvaksy asettaa alueen vain samassa kierroksessa luodulle laitteelle, ei koskaan kumoa käyttäjän valintaa; asetus lokiin.
-LISAOSA_VERSIO = "1.130.1"
+# 1.131.0 / HALLINTA_VERSIO 98 (Home 10 #216): kamera_kuva – kameran tilannekuva pyynnöstä (vain luku, ei tallenneta eikä lokiteta).
+LISAOSA_VERSIO = "1.131.0"
 #    HALLINTA 82 (Home 7, Home 1 18.12.2026; versionumero annetaan julkaisussa): lataus_aikataulu – laturin älylataus kotona
 #    (Shelly EVE01 HA:n kautta): virtaraja (number.*, A) ja latauskytkin (switch.*, SAMA laite) jaksoittain, enintään 6 h, palautus ja käsin-ohitus 2 h.
 #    HALLINTA 83 (Home 9, Home 1 18.12.2026; versionumero annetaan julkaisussa): ilmanvaihto_profiili – Valloxin profiili ajastimella (vallox.set_profile).
@@ -283,7 +284,7 @@ HALLINTA_TOIMINNOT = (
     "lataus_aikataulu_poista",  # {virta_entity?}: aikataulu pois ja laturi takaisin talteen otettuun tilaan
     "lataus_aikataulu_tila",    # {aikataulut: [{virta_entity, kytkin_entity, kh, versio, voimassa_asti, nyt, viimeisin_virhe?, tauko_asti?}]}
     # ── 📷 HALLINTA 81 (Home 9, Niko 18.12.2026 Ring; 1.105.0) ──
-    "kamera_kuva",  # {entiteetti: camera.*, leveys 160–1280 (oletus 640)} → {kamera_kuva: {tyyppi, kuva_base64 ≤ 400 kt, ...}}; vain luku, kuvaa ei tallenneta (kamerakuva.py; numero annetaan julkaisussa)
+    "kamera_kuva",  # {entiteetti: camera.*, leveys 160–1280 (oletus 640)} → {kamera_kuva: {tyyppi, kuva_base64 ≤ 400 kt, ...}}; vain luku, kuvaa ei tallenneta (kamerakuva.py; HALLINTA 98)
     "kamera_tapahtumat",  # {entiteetti: event.*, tunnit ≤168, enintaan ≤100} → {tapahtumat: [{t, tyyppi}]} HA:n tallentimesta (kameratapahtumat.py), vain luku
     # ── 🧵 HALLINTA 80 (Home 2, Home 1 18.12.2026, W500 «Thread, Homey Pro»; numero annetaan julkaisussa) ──
     "matter_verkko",  # {laite_id}: Matter-laitteen verkko {tyyppi, verkko_nimi, rooli} solmun omista attribuuteista (vain luku, matterverkko.py)
