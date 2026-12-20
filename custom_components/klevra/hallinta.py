@@ -5414,8 +5414,17 @@ class Hallinta:
         huoneet = {m: n for m, n in SB.siisti_huoneet(tiedot.get("huoneet")).items() if m in macit}
         entryt = self.hass.config_entries
         lisatty = salattu = epaonnistui = 0
+        muita_valmis = muita_salattu = 0
         for f in list(entryt.flow.async_progress()):
-            if f.get("handler") != "bthome" or SB.flow_mac(f) not in macit:
+            if f.get("handler") != "bthome":
+                continue
+            if SB.flow_mac(f) not in macit:
+                # 📌 Diagnostiikka (Niko 20.12.2026, BLU Motion puuttuu): HA näkee bthome-löydön, jota ei ole hyväksyntälistalla. Vain määrät, ei MAC:ia; löytöön ei kosketa.
+                muu = SB.flow_laji(f)
+                if muu == "valmis":
+                    muita_valmis += 1
+                elif muu == "salattu":
+                    muita_salattu += 1
                 continue
             laji = SB.flow_laji(f)
             if laji == "salattu":
@@ -5435,6 +5444,10 @@ class Hallinta:
                 finally:
                     self.omat_flowt.discard(flow_id)
         tulos = {"lisatty": lisatty, "salattu": salattu, "epaonnistui": epaonnistui}
+        if muita_valmis:
+            tulos["muita_valmis"] = muita_valmis
+        if muita_salattu:
+            tulos["muita_salattu"] = muita_salattu
         if huoneet:
             # 📌 Huonealue Shelly Cloudin huoneesta (Niko 20.12.2026): vain olemassa oleva samanniminen alue, vain laitteelle, jolla ei vielä ole aluetta.
             if lisatty:

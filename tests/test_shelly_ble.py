@@ -112,7 +112,7 @@ def _flow(mac, vaihe="bluetooth_confirm", handler="bthome", fid="f1"):
 def test_vain_listan_macin_loyto_hyvaksytaan():
     h, k = _h([], [_flow(MAC, fid="a"), _flow("aabbccddeeff", fid="b")])
     r = _aja(h, "_bthome_hyvaksy", {"macit": [MAC.upper()]})
-    assert r == {"lisatty": 1, "salattu": 0, "epaonnistui": 0} and k["conf"] == [("a", {})] and h.omat_flowt == set()
+    assert r == {"lisatty": 1, "salattu": 0, "epaonnistui": 0, "muita_valmis": 1} and k["conf"] == [("a", {})] and h.omat_flowt == set()
 
 
 def test_salattu_jaa_kayttajalle_eika_hyvaksyta():
@@ -220,3 +220,15 @@ def test_uusi_laite_odotetaan_ennen_alueen_asetusta(monkeypatch):
     h = _bthome_h([_bt_entry(MAC, "e1")], [_flow(MAC, fid="a")])
     r = _aja(h, "_bthome_hyvaksy", {"macit": [MAC], "huoneet": {MAC: "Olohuone"}})
     assert r["lisatty"] == 1 and r["alue_asetettu"] == 1 and odotukset == [SB.LAITE_ODOTUS_S] and p == [("d1", {"area_id": "a1"})]
+
+
+def test_muut_bthome_loydot_lasketaan_mutta_ei_hyvaksyta_eika_vuoda(caplog):
+    h, k = _h([], [_flow("aabbccddeeff", fid="a"), _flow("aabbccddee01", vaihe="get_encryption_key", fid="b"), _flow("aabbccddee02", vaihe="get_encryption_key", fid="c"), _flow("aabbccddee03", vaihe="joku_muu", fid="d")])
+    r = _aja(h, "_bthome_hyvaksy", {"macit": [MAC]})
+    assert r == {"lisatty": 0, "salattu": 0, "epaonnistui": 0, "muita_valmis": 1, "muita_salattu": 2} and k["conf"] == []
+    assert "aabbcc" not in str(r) + caplog.text.lower()
+
+
+def test_ei_muita_loytoja_ei_lisakenttia():
+    h, _k = _h([], [_flow(MAC, fid="a")])
+    assert "muita_valmis" not in _aja(h, "_bthome_hyvaksy", {"macit": [MAC]})
