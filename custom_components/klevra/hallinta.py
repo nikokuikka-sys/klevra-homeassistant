@@ -5411,6 +5411,7 @@ class Hallinta:
         macit = SB.siisti_macit(tiedot.get("macit"))
         if not macit:
             raise Hylatty("macit_puuttuvat")
+        huoneet = {m: n for m, n in SB.siisti_huoneet(tiedot.get("huoneet")).items() if m in macit}
         entryt = self.hass.config_entries
         lisatty = salattu = epaonnistui = 0
         for f in list(entryt.flow.async_progress()):
@@ -5433,7 +5434,43 @@ class Hallinta:
                     _LOGGER.warning("bthome_hyvaksy epäonnistui (%s)", type(virhe).__name__)
                 finally:
                     self.omat_flowt.discard(flow_id)
-        return {"lisatty": lisatty, "salattu": salattu, "epaonnistui": epaonnistui}
+        tulos = {"lisatty": lisatty, "salattu": salattu, "epaonnistui": epaonnistui}
+        if huoneet:
+            # 📌 Huonealue Shelly Cloudin huoneesta (Niko 20.12.2026): vain olemassa oleva samanniminen alue, vain laitteelle, jolla ei vielä ole aluetta.
+            if lisatty:
+                import asyncio
+
+                await asyncio.sleep(SB.LAITE_ODOTUS_S)   # uusi laite ehtii rekisteriin
+            tulos["alue_asetettu"], tulos["alue_ei_loydy"] = self._bthome_alueet(huoneet)
+        return tulos
+
+    def _bthome_alueet(self, huoneet):
+        """bthome-entryjen laitteille, joilla ei ole aluetta, asetetaan Shelly Cloudin huoneen nimeä vastaava OLEMASSA OLEVA HA-alue. Alueita ei luoda.
+
+        Palauttaa (asetettu, ei_loydy): määrät. Ei muuta jo asetettua aluetta. 🔴 MAC:t ja huoneiden nimet eivät mene lokiin eikä tulokseen.
+        """
+        from homeassistant.helpers import area_registry, device_registry
+
+        from . import laiterekisteri as LR
+        from . import shellyble as SB
+
+        dr = device_registry.async_get(self.hass)
+        ar = area_registry.async_get(self.hass)
+        asetettu = ei_loydy = 0
+        for entry in self.hass.config_entries.async_entries("bthome"):
+            huone = huoneet.get(SB.siisti_mac(getattr(entry, "unique_id", None)))
+            if not huone:
+                continue
+            for laite in LR.laitteet_entrylle(dr, entry.entry_id):
+                if getattr(laite, "area_id", None):
+                    continue
+                alue = ar.async_get_area_by_name(huone)
+                if alue is None:
+                    ei_loydy += 1
+                    continue
+                dr.async_update_device(laite.id, area_id=alue.id)
+                asetettu += 1
+        return asetettu, ei_loydy
 
     async def _shelly_kiintea_ip(self, tiedot):
         """📌 HALLINTA 90 (Shelly-apuri erä 4, Niko 19.12.2026): Gen2+ Shellyn kiinteä IP tai paluu automaattiseen osoitteeseen (shellyip.py).
