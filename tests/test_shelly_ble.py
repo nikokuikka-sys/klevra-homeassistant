@@ -168,9 +168,9 @@ def _alue_ymparisto(monkeypatch, laitteet, alueet):
     return paivitykset, luotu
 
 
-def _bthome_h(entryt, flowt=()):
+def _bthome_h(entryt, flowt=(), uusi_entry=None):
     async def conf(flow_id, syote):
-        return {"type": "create_entry"}
+        return {"type": "create_entry", "result": N(entry_id=uusi_entry)} if uusi_entry else {"type": "create_entry"}
 
     ce = N(async_entries=lambda d=None: list(entryt) if d == "bthome" else [], flow=N(async_progress=lambda: list(flowt), async_configure=conf))
     return hallinta.Hallinta(N(config_entries=ce))
@@ -180,26 +180,46 @@ def _bt_entry(mac, eid):
     return N(unique_id=":".join(mac[i:i + 2] for i in range(0, 12, 2)).upper(), entry_id=eid)
 
 
-def test_alue_asetetaan_alueettomalle_laitteelle_olemassa_olevasta_samannimisesta_alueesta(monkeypatch):
+def _ei_uni(monkeypatch):
+    odotukset = []
+
+    async def uni(s):
+        odotukset.append(s)
+
+    monkeypatch.setattr("asyncio.sleep", uni)
+    return odotukset
+
+
+def test_alue_asetetaan_vain_juuri_luodulle_laitteelle_olemassa_olevasta_samannimisesta_alueesta(monkeypatch):
     p, luotu = _alue_ymparisto(monkeypatch, {"e1": [N(id="d1", area_id=None)]}, {"olohuone": "alue_olo"})
-    h = _bthome_h([_bt_entry(MAC, "e1")])
+    odotukset = _ei_uni(monkeypatch)
+    h = _bthome_h([_bt_entry(MAC, "e1")], [_flow(MAC, fid="a")], uusi_entry="e1")
     r = _aja(h, "_bthome_hyvaksy", {"macit": [MAC], "huoneet": {MAC: "Olohuone"}})
-    assert r == {"lisatty": 0, "salattu": 0, "epaonnistui": 0, "alue_asetettu": 1, "alue_ei_loydy": 0} and p == [("d1", {"area_id": "alue_olo"})] and luotu == []
+    assert r["lisatty"] == 1 and r["alue_asetettu"] == 1 and r["alue_ei_loydy"] == 0 and p == [("d1", {"area_id": "alue_olo"})] and luotu == [] and odotukset == [SB.LAITE_ODOTUS_S]
 
 
-def test_alue_ei_ylikirjoita_asetettua_eika_luo_uutta(monkeypatch):
-    p, luotu = _alue_ymparisto(monkeypatch, {"e1": [N(id="d1", area_id="vanha")], "e2": [N(id="d2", area_id=None)]}, {})
+def test_aiemmin_lisattyjen_laitteiden_huoneeseen_ei_koskaan_kosketa(monkeypatch):
+    # 🔴 Niko 20.12.2026: huoneet palasivat Shellyn huoneisiin → olemassa oleva laite ei saa huonetta, vaikka aluetta ei olisi asetettu (käyttäjä voi olla tyhjentänyt sen)
+    p, luotu = _alue_ymparisto(monkeypatch, {"e1": [N(id="d1", area_id=None)], "e2": [N(id="d2", area_id="vanha")]}, {"olohuone": "a1"})
     h = _bthome_h([_bt_entry(MAC, "e1"), _bt_entry("aabbccddeeff", "e2")])
+    r = _aja(h, "_bthome_hyvaksy", {"macit": [MAC, "aabbccddeeff"], "huoneet": {MAC: "Olohuone", "aabbccddeeff": "Olohuone"}})
+    assert p == [] and luotu == [] and r == {"lisatty": 0, "salattu": 0, "epaonnistui": 0, "alue_asetettu": 0, "alue_ei_loydy": 0}
+
+
+def test_uusi_laite_ilman_entry_tunnistetta_ei_saa_aluetta(monkeypatch):
+    p, _l = _alue_ymparisto(monkeypatch, {"e1": [N(id="d1", area_id=None)]}, {"olohuone": "a1"})
+    _ei_uni(monkeypatch)
+    h = _bthome_h([_bt_entry(MAC, "e1")], [_flow(MAC, fid="a")])
+    r = _aja(h, "_bthome_hyvaksy", {"macit": [MAC], "huoneet": {MAC: "Olohuone"}})
+    assert r["lisatty"] == 1 and p == [] and r.get("alue_asetettu", 0) == 0
+
+
+def test_uusi_laite_ei_ylikirjoita_asetettua_eika_luo_aluetta(monkeypatch):
+    p, luotu = _alue_ymparisto(monkeypatch, {"e1": [N(id="d1", area_id="vanha")], "e2": [N(id="d2", area_id=None)]}, {"olohuone": "a1"})
+    _ei_uni(monkeypatch)
+    h = _bthome_h([_bt_entry(MAC, "e1"), _bt_entry("aabbccddeeff", "e2")], [_flow(MAC, fid="a"), _flow("aabbccddeeff", fid="b")], uusi_entry="e1")
     r = _aja(h, "_bthome_hyvaksy", {"macit": [MAC, "aabbccddeeff"], "huoneet": {MAC: "Olohuone", "aabbccddeeff": "Sauna"}})
-    assert p == [] and luotu == [] and r["alue_asetettu"] == 0 and r["alue_ei_loydy"] == 1
-
-
-def test_alue_vain_listan_macille_ja_huoneelle(monkeypatch):
-    p, _l = _alue_ymparisto(monkeypatch, {"e1": [N(id="d1", area_id=None)], "e2": [N(id="d2", area_id=None)]}, {"olohuone": "a1"})
-    h = _bthome_h([_bt_entry(MAC, "e1"), _bt_entry("aabbccddeeff", "e2")])
-    # toinen entry (aabbccddeeff) on huonelistassa mutta ei macit-listassa → ei kosketa
-    r = _aja(h, "_bthome_hyvaksy", {"macit": [MAC], "huoneet": {MAC: "Olohuone", "aabbccddeeff": "Olohuone"}})
-    assert p == [("d1", {"area_id": "a1"})] and r["alue_asetettu"] == 1
+    assert p == [] and luotu == [] and r["alue_asetettu"] == 0
 
 
 def test_alue_ei_kosketa_ilman_huoneita_ja_vanha_tulosmuoto_sailyy(monkeypatch):
@@ -207,19 +227,6 @@ def test_alue_ei_kosketa_ilman_huoneita_ja_vanha_tulosmuoto_sailyy(monkeypatch):
     h = _bthome_h([_bt_entry(MAC, "e1")])
     assert _aja(h, "_bthome_hyvaksy", {"macit": [MAC]}) == {"lisatty": 0, "salattu": 0, "epaonnistui": 0} and p == []
     assert _aja(h, "_bthome_hyvaksy", {"macit": [MAC], "huoneet": {"roska": 5}}) == {"lisatty": 0, "salattu": 0, "epaonnistui": 0} and p == []
-
-
-def test_uusi_laite_odotetaan_ennen_alueen_asetusta(monkeypatch):
-    p, _l = _alue_ymparisto(monkeypatch, {"e1": [N(id="d1", area_id=None)]}, {"olohuone": "a1"})
-    odotukset = []
-
-    async def uni(s):
-        odotukset.append(s)
-
-    monkeypatch.setattr("asyncio.sleep", uni)
-    h = _bthome_h([_bt_entry(MAC, "e1")], [_flow(MAC, fid="a")])
-    r = _aja(h, "_bthome_hyvaksy", {"macit": [MAC], "huoneet": {MAC: "Olohuone"}})
-    assert r["lisatty"] == 1 and r["alue_asetettu"] == 1 and odotukset == [SB.LAITE_ODOTUS_S] and p == [("d1", {"area_id": "a1"})]
 
 
 def test_muut_bthome_loydot_lasketaan_mutta_ei_hyvaksyta_eika_vuoda(caplog):
@@ -232,3 +239,11 @@ def test_muut_bthome_loydot_lasketaan_mutta_ei_hyvaksyta_eika_vuoda(caplog):
 def test_ei_muita_loytoja_ei_lisakenttia():
     h, _k = _h([], [_flow(MAC, fid="a")])
     assert "muita_valmis" not in _aja(h, "_bthome_hyvaksy", {"macit": [MAC]})
+
+
+def test_uusi_laite_ilman_samannimista_aluetta_ei_luo_aluetta_vaan_jaa_ilman_huonetta(monkeypatch):
+    p, luotu = _alue_ymparisto(monkeypatch, {"e1": [N(id="d1", area_id=None)]}, {})
+    _ei_uni(monkeypatch)
+    h = _bthome_h([_bt_entry(MAC, "e1")], [_flow(MAC, fid="a")], uusi_entry="e1")
+    r = _aja(h, "_bthome_hyvaksy", {"macit": [MAC], "huoneet": {MAC: "Olohuone"}})
+    assert p == [] and luotu == [] and r["alue_asetettu"] == 0 and r["alue_ei_loydy"] == 1
