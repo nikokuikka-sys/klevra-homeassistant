@@ -33,6 +33,12 @@ async def async_setup_entry(hass, entry, async_add_entities):
         if uudet:
             async_add_entities(uudet)
 
+    # 📍 Paikka suljettu (paikkatila.py): ehtolaji `paikka` lukee tämän anturin, joten ehto toimii ilman palvelinta.
+    from .paikkatila import PAIKKA_AVAIN
+
+    if hass.data.get(PAIKKA_AVAIN) is not None:
+        async_add_entities([PaikkaSuljettu(hass.data[PAIKKA_AVAIN])])
+
     lisaa_uudet()
     entry.async_on_unload(hass.bus.async_listen(entity_registry.EVENT_ENTITY_REGISTRY_UPDATED, lisaa_uudet))
 
@@ -126,3 +132,30 @@ class CubicSecureVuoto(BinarySensorEntity):
         return {"lahde": self._lahde, "vuototila": t.state if t is not None else None,
                 "tauolla": tauolla(t.state) if t is not None else False, "cubicsecure": True,
                 "cubicdetector": self._detektori}
+
+
+class PaikkaSuljettu(BinarySensorEntity):
+    """📍 on = paikka on suljettu, off = käytössä, unknown = palvelin ei ole vielä kertonut tilaa. Entiteetti: binary_sensor.klevra_paikka_suljettu."""
+    _attr_has_entity_name = False
+    _attr_should_poll = False
+    _attr_unique_id = "klevra_paikka_suljettu"
+    _attr_name = "Klevra paikka suljettu"
+
+    def __init__(self, hallinta):
+        self._h = hallinta
+
+    @property
+    def is_on(self):
+        return self._h.p.suljettu() if self._h.p.alustettu else None
+
+    @property
+    def extra_state_attributes(self):
+        return {"ylla_c": self._h.p.ylla_c, "versio": self._h.p.versio}
+
+    async def async_added_to_hass(self):
+        @callback
+        def paivita():
+            self.async_write_ha_state()
+
+        self._h.kuuntelijat.append(paivita)
+        self.async_on_remove(lambda: self._h.kuuntelijat.remove(paivita) if paivita in self._h.kuuntelijat else None)
