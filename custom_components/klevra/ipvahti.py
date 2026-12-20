@@ -74,6 +74,40 @@ def valitse_shelly_osoite(kirjaus, loydetyt):
     return osumat[0] if len(osumat) == 1 else None
 
 
+async def aliverkot(hass):
+    """HA:n käytössä olevien verkkoadapterien (osoite, prefix) -parit tai []. Ei verkkoadapteria → ei arvata aliverkkoa."""
+    osoitteet = []
+    try:
+        from homeassistant.components.network import async_get_adapters
+
+        for a in [a for a in await async_get_adapters(hass) if a.get("enabled")]:
+            for v4 in a.get("ipv4") or []:
+                if v4.get("address"):
+                    osoitteet.append((str(v4["address"]), v4.get("network_prefix") or 24))
+    except Exception:  # noqa: BLE001
+        return []
+    return osoitteet
+
+
+def entry_mykka(hass, entry_id):
+    """(entiteetteja, saatavilla) entryn entiteeteistä (vain käytössä olevat). Ei koskaan heitä."""
+    try:
+        from homeassistant.helpers import entity_registry
+
+        er = entity_registry.async_get(hass)
+        tilat = []
+        for ent in entity_registry.async_entries_for_config_entry(er, entry_id):
+            if getattr(ent, "disabled_by", None):
+                continue
+            t = hass.states.get(ent.entity_id)
+            tilat.append(getattr(t, "state", None))
+        from .shellyyhdista import entiteettiyhteenveto
+
+        return entiteettiyhteenveto(tilat)
+    except Exception:  # noqa: BLE001
+        return 0, 0
+
+
 def _arp_nyt():
     try:
         with open("/proc/net/arp", encoding="ascii", errors="replace") as f:
@@ -95,6 +129,7 @@ class IpVahti:
         self._ei_kaynnissa = {}
         self._haku = {}
         self._purut = []
+        self._mykka = {}
 
     async def lataa(self):
         d = await self._varasto.async_load() or {}
@@ -128,6 +163,8 @@ class IpVahti:
             tila = str(getattr(e.state, "value", e.state))
             host = (e.data or {}).get("host")
             if tila == "loaded":
+                if e.domain == "shelly" and await self._mykka_kasittely(e, nyt):
+                    muuttui = True
                 self._ei_kaynnissa.pop(e.entry_id, None)
                 mac = shelly_mac_entrysta(e.unique_id) if e.domain == "shelly" else tunniste_osoitteesta(arp, host)
                 vanha = self.kirjaukset.get(e.entry_id) or {}
@@ -137,6 +174,12 @@ class IpVahti:
                 continue
             alkoi = self._ei_kaynnissa.setdefault(e.entry_id, nyt)
             kirjaus = self.kirjaukset.get(e.entry_id)
+            if kirjaus is None and e.domain == "shelly":
+                # 📌 H2 (docs/suunnitelmat/shelly-yhdista-1220.md): lisäosa käynnistyi, kun laite oli jo poissa → kirjaus unique_id:stä
+                mac = shelly_mac_entrysta(e.unique_id)
+                if mac and host:
+                    kirjaus = self.kirjaukset[e.entry_id] = {"host": host, "mac": mac}
+                    muuttui = True
             if not tarvitaanko_haku(kirjaus, tila, nyt - alkoi, self._haku.get(e.entry_id), nyt):
                 continue
             self._haku[e.entry_id] = nyt
@@ -145,19 +188,51 @@ class IpVahti:
         if muuttui:
             await self.tallenna()
 
+    async def _mykka_kasittely(self, entry, nyt):
+        """📌 H1: entry on `loaded`, mutta kaikki sen entiteetit ovat `unavailable` ≥ MYKKA_MIN min. Laite vastaa entryn osoitteessa → ladataan
+        entry uudelleen (ei osoitteen muutosta). Ei vastaa → haetaan sama MAC aliverkosta, ja löytö vain merkitään lokiin (ei osoitteita):
+        osoitteen vaihto tehdään vain käyttäjän vahvistuksella (`shelly_paivita_osoite`). Haku enintään kerran HAUN_VALI_MIN. Palauttaa True,
+        jos tila muuttui (tallennus). Ei koskaan heitä."""
+        from . import laitehaku
+        from .shellyyhdista import MYKKA_MIN, mykka
+
+        try:
+            n, saatavilla = entry_mykka(self.hass, entry.entry_id)
+            if not mykka(n, saatavilla):
+                self._mykka.pop(entry.entry_id, None)   # laite palasi: ajastin alkaa alusta
+                return False
+            alkoi = self._mykka.setdefault(entry.entry_id, nyt)
+            if nyt - alkoi < MYKKA_MIN * 60:
+                return False
+            viime = self._haku.get(entry.entry_id)
+            if viime is not None and nyt - viime < HAUN_VALI_MIN * 60:
+                return False
+            self._haku[entry.entry_id] = nyt
+            mac = shelly_mac_entrysta(entry.unique_id)
+            host = (entry.data or {}).get("host")
+            if not mac or not host:
+                return False
+            kirjaus = self.kirjaukset.get(entry.entry_id) or {"host": host, "mac": mac}
+            tapahtuma = None
+            if await laitehaku.shelly_info(host) == mac:
+                self.hass.async_create_task(self.hass.config_entries.async_reload(entry.entry_id))
+                tapahtuma = "ladattu_uudelleen"
+            else:
+                osoitteet = await aliverkot(self.hass)
+                if osoitteet and valitse_shelly_osoite(kirjaus, await laitehaku.hae_shelly_macit(osoitteet)):
+                    tapahtuma = "osoite_muuttunut"
+            if tapahtuma:
+                self.loki = (self.loki + [{"aika": int(time.time()), "domain": "shelly", "otsikko": str(entry.title)[:60], "tapahtuma": tapahtuma}])[-LOKI_MAX:]
+                self.hass.bus.async_fire("klevra_shelly_mykka", {"domain": "shelly", "entry_id": entry.entry_id, "tapahtuma": tapahtuma})
+                return True
+        except Exception:  # noqa: BLE001  vahti ei kaada HA:ta
+            return False
+        return False
+
     async def _vaihda(self, entry, kirjaus):
         from . import laitehaku
 
-        osoitteet = []
-        try:
-            from homeassistant.components.network import async_get_adapters
-
-            for a in [a for a in await async_get_adapters(self.hass) if a.get("enabled")]:
-                for v4 in a.get("ipv4") or []:
-                    if v4.get("address"):
-                        osoitteet.append((str(v4["address"]), v4.get("network_prefix") or 24))
-        except Exception:  # noqa: BLE001  ei verkkoadapteria → ei arvata aliverkkoa
-            return False
+        osoitteet = await aliverkot(self.hass)
         if not osoitteet:
             return False
         if entry.domain == "shelly":

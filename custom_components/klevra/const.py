@@ -275,6 +275,9 @@ HALLINTA_TOIMINNOT = (
     # ── 🏠 HALLINTA 85 (Home 8, Niko 19.12.2026 Shelly Cloud -apuri) ──
     # 📌 HALLINTA 92 (Home 8, Home 1 19.12.2026; versionumero annetaan julkaisussa): shelly_tuo ottaa laitteelle `mac` ilman `host`-osoitetta ja hakee yksiselitteisen osoitteen kodin ARP-taulusta (muuten tulos ei_osoitetta).
     "shelly_tuo",               # {laitteet[≤25]: {id, host (yksityinen IPv4), nimi?, huone?}, nimet, luo_huoneet, sijoita} → {tulokset: [{id, tulos, syy?}], huoneita_luotu}; HA:n shelly-lomake `user`+`host`
+    # ── 🔌 HALLINTA 100 (Home 5, Niko 20.12.2026, Home 1 hyväksyi; versionumero annetaan julkaisussa): Shellyn «Yhdistä uudelleen» ──
+    "shelly_yhdista",           # {mac} → {tulos: ladattu_uudelleen|ei_palannut|osoite_muuttunut|ei_vastaa|ei_shelly, entry_tila_ennen, entry_tila_jalkeen, entiteetteja, saatavilla_ennen, vastaa_osoitteessa, loytyi_toisesta_osoitteesta, varmistus?}; entry ladataan uudelleen vain kun laite vastaa; osoitetta ei muuteta
+    "shelly_paivita_osoite",    # {mac, varmistus (shelly_yhdista-vastauksesta, kertakäyttöinen 10 min)} → {tulos: osoite_paivitetty, entry_tila_jalkeen}; Hylatty(varmistus_ei_kelpaa, osoite_ei_vastaa, shelly_ei_loydy)
     # ── ♨️ HALLINTA 84 (Home 4, Niko 18.12.2026 lämminvesivaraaja) ──
     "varaajat",                 # [{laite: water_heater.*, nimi, teho_w, h_c, lammittaa, teho_anturi, energia_anturi, lammittaa_anturi, tanaan_kwh}]
     "varaaja_aseta",            # {laite: water_heater.*, nimi?, teho_w? 500–3000 (oletus 1430), h_c? 1–15 (oletus 5), poista?}
