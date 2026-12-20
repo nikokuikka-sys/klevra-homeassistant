@@ -619,7 +619,18 @@ EHTO_LAJIT = (
     "tila",       # state — laite on tietyssä tilassa
     "lukuarvo",   # numeric_state — mittari rajojen sisällä
     "ennuste",    # 🔴 sääennuste: rakennetaan TÄÄLLÄ nimetyistä paloista
+    "pimea_lux",  # HALLINTA 101: «pimeä» valoisuusanturin (lux), auringon tai kummankin mukaan
 )
+
+# 🌙 HALLINTA 101 / 1.134.0 (Home 3 → Home 5, Home 1 hyväksyi 20.12.2026, spec klevra-home docs/suunnitelmat/lisaosa-pimea-lux.md):
+# ehtolaji `pimea_lux` ja `sun.sun` (vain next_setting, next_rising) sekä illuminance-anturit jaetaan automaattisesti.
+# 🔴 HALLINTA_VERSIO/LISAOSA_VERSIO annetaan julkaisussa (Home 1): tämä PR ei nosta niitä.
+PIMEA_LUX_TAVAT = ("lux", "aurinko", "kumpi")
+PIMEA_LUX_VANHA_OLETUS_H = 6
+PIMEA_LUX_VANHA_MAX_H = 168
+PIMEA_LUX_SIIRTO_MAX_MIN = 180
+SUN_ENTITEETTI = "sun.sun"
+SUN_ATTRIBUUTIT = ("next_setting", "next_rising")
 
 # 🔴 SÄÄENNUSTE ON AINOA TEMPLAATTI, JA SEN KIRJOITTAA TÄMÄ TIEDOSTO.
 # Home Assistantin ennuste saadaan vain `weather.get_forecasts`-kutsulla,

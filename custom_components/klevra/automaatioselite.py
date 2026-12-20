@@ -274,6 +274,9 @@ def ehto(c, nimi=None):
             osat.append(("ennen auringonlaskua" if c["before"] == "sunset" else "ennen auringonnousua") + _siirto(c.get("before_offset")))
         s = " ja ".join(osat) or "aurinkoehto"
         return s[0].upper() + s[1:]
+    if p == "or" and str(c.get("alias") or "").startswith("Pimeä:"):
+        # 🌙 HALLINTA 101: Klevran kirjoittama «pimeä»-ehto (lux/aurinko) luetaan selkokielellä sellaisenaan.
+        return str(c["alias"])[:120]
     if p in ("and", "or", "not"):
         sis = [ehto(x, nimi) for x in _lista(c.get("conditions"))]
         etu = {"and": "Kaikki", "or": "Jokin", "not": "Ei"}[p]
