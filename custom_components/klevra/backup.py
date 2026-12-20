@@ -103,9 +103,9 @@ class KlevraPilvi(BackupAgent):
                     osoitteet = {int(x["numero"]): x["put"] for x in o.get("osat") or []}
                 await self._laheta(istunto, osoitteet.pop(n), osa, n)
             await self.palvelin.kutsu("valmis", backup_id=backup.backup_id, lataus=lataus, osia=n, kuvaus=kuvaus)
-        except BaseException:
+        except BaseException as e:
             try:
-                await self.palvelin.kutsu("peru", backup_id=backup.backup_id, lataus=lataus)
+                await self.palvelin.kutsu("peru", backup_id=backup.backup_id, lataus=lataus, syy=P.syykoodi(e))
             except Exception:  # noqa: BLE001 — Aula siivoaa keskeneräisen 7 vrk:n jälkeen
                 pass
             raise
