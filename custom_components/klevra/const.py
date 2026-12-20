@@ -361,6 +361,7 @@ HALLINTA_TOIMINNOT = (
     "automaatio_poista",   # Klevran oma rivi pois (ei koske muihin)
     "automaatio_aja",      # HALLINTA 109: {tunnus} Klevran oma automaatio käsin (automation.trigger, skip_condition); vain klevra_
     "shelly_diagnoosi",    # HALLINTA 110: {laitteet[≤10]: {id, mac}} → {tulokset: [{id, tulos, loydokset, mitattu}]}; vain luku, ei osoitteita
+    "shelly_analyysi",     # HALLINTA N (Home 1 antaa): {laitteet[≤5]: {id, mac}} → {tulokset: [{id, tulos, loydokset, katkot, rssi, loki, mitattu}]}; vain luku: diagnoosi + HA-historia 7 vrk + lokin luokat
     "ha_automaatio_kohde", # 1.64.0: {automaatio_id, vanha, uusi | poista, salli_tyhja?} HA:n oman automaation kohde vaihtoon/pois; {palauta} = Kumoa
     # ── 1.14.0 (HALLINTA_VERSIO 8): Zigbee-radion ohjattu asennus [Niko 30.11.2026] ──
     "radio_kartoita",  # lähiverkon SLZB: kumpi radio on Zigbee (kysytään radiolta)

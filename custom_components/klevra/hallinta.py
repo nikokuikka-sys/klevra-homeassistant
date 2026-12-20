@@ -6285,6 +6285,94 @@ class Hallinta:
             tulokset.append({"id": p["id"], "tulos": tulos, **osat, **({"syy": syy} if syy else {})})
         return {"tulokset": tulokset}
 
+    async def _shelly_analyysi(self, tiedot):
+        """🔬 HALLINTA N (Home 1 antaa; Niko 20.12.2026 klo 18.31): «Analysoi» lukee myös HA:n puolen. VAIN LUKU.
+
+        {laitteet: [{id, mac}] (≤ 5)} → {tulokset: [{id, tulos, loydokset, katkot?, rssi?, loki?}]}. Paikallinen diagnoosi (`shelly_diagnoosi`),
+        laitteen entiteettien unavailable-historia 7 vrk (recorder), RSSI-sensorin historia ja HA:n lokin shelly-varoitukset luokiteltuina.
+        🔴 MAC, IP, SSID ja BSSID eivät mene tulokseen eikä lokiin; lokista palautetaan vain luokkien lukumäärät. Lähde, jota ei voi lukea, kerrotaan
+        löydöksenä (`historia_ei_luettavissa`, `loki_ei_luettavissa`), ei arvata."""
+        import asyncio
+        from datetime import datetime, timedelta, timezone
+
+        from . import shellyanalyysi as SA
+        from . import shellyip as SI
+
+        syote = tiedot.get("laitteet")
+        if not isinstance(syote, list) or not syote:
+            raise Hylatty("laitteet_puuttuvat")
+        pyynnot = [p for p in (SI.siisti_ehdotuspyynto(x) for x in syote[:5]) if p]
+        if not pyynnot:
+            raise Hylatty("laitteet_puuttuvat")
+        loppu = datetime.now(timezone.utc)
+        alku = loppu - timedelta(days=SA.HISTORIA_PV)
+        loki = await self._shelly_lokirivit()
+        shellyt = self.hass.config_entries.async_entries("shelly")
+        tulokset = []
+        for p in pyynnot:
+            paikallinen = (await self._shelly_diagnoosi({"laitteet": [p]}))["tulokset"][0]
+            if paikallinen.get("tulos") != "valmis":
+                tulokset.append({"id": p["id"], "tulos": paikallinen.get("tulos"), **({"syy": paikallinen["syy"]} if paikallinen.get("syy") else {})})
+                continue
+            tilat = rssi_tilat = None
+            rssi_tila = "tuntematon"   # ei väitetä «sensoria ei löydy», jos rekisteriä ei saatu luettua
+            try:
+                entry = SI.entry_macilla(shellyt, p["mac"])
+                kohteet, rssi_eid, rssi_tila = self._shelly_entiteetit(entry)
+                historia = await self._shelly_historia(kohteet + ([rssi_eid] if rssi_eid else []), alku, loppu)
+                if historia is not None:
+                    tilat = SA.laite_tilat({e: historia.get(e) for e in kohteet if historia.get(e)})
+                    rssi_tilat = historia.get(rssi_eid) or [] if rssi_eid else None
+            except Exception:  # noqa: BLE001 — lähde ei luettavissa → löydös, ei arvausta; virheen sisältöä ei palauteta
+                tilat = rssi_tilat = None
+            analyysi = SA.analysoi(paikallinen.get("loydokset"), tilat, rssi_tilat, rssi_tila, loki, alku, loppu)
+            tulokset.append({"id": p["id"], "tulos": "valmis", **analyysi, "mitattu": paikallinen.get("mitattu"),
+                             "loydokset": (paikallinen.get("loydokset") or []) + analyysi["loydokset"]})
+        return {"tulokset": tulokset}
+
+    def _shelly_entiteetit(self, entry):
+        """Shelly-entryn käytössä olevat entiteetit (≤ 30) ja RSSI-sensori: (entiteetit, rssi_entiteetti|None, «kaytossa»|«pois»|«ei_loydy»)."""
+        from homeassistant.helpers import entity_registry
+
+        er = entity_registry.async_get(self.hass)
+        omat = [x for x in entity_registry.async_entries_for_config_entry(er, entry.entry_id)]
+        rssi = [x for x in omat if (getattr(x, "original_device_class", None) or getattr(x, "device_class", None)) == "signal_strength"
+                or str(x.entity_id).endswith(("_rssi", "_signal_strength"))]
+        kaytossa = [x for x in rssi if not getattr(x, "disabled_by", None)]
+        tila = "kaytossa" if kaytossa else ("pois" if rssi else "ei_loydy")
+        rssi_eid = kaytossa[0].entity_id if kaytossa else None
+        muut = [x.entity_id for x in omat if not getattr(x, "disabled_by", None) and x.entity_id != rssi_eid][:30]
+        return muut, rssi_eid, tila
+
+    async def _shelly_historia(self, entiteetit, alku, loppu):
+        """Recorderin tilat {entiteetti: [(aika, tila)]} tai None, jos recorderia ei saada luettua."""
+        if not entiteetit:
+            return {}
+        try:
+            from homeassistant.components.recorder import get_instance, history
+
+            raaka = await get_instance(self.hass).async_add_executor_job(
+                history.get_significant_states, self.hass, alku, loppu, list(entiteetit), None, True, False, True, True)
+        except Exception:  # noqa: BLE001 — recorder pois tai rajapinta muuttunut → historia_ei_luettavissa
+            return None
+        return {e: [(getattr(s, "last_changed", None), getattr(s, "state", None)) for s in (v or [])] for e, v in (raaka or {}).items()}
+
+    async def _shelly_lokirivit(self):
+        """HA:n lokitiedoston häntä (≤ 2 Mt) riveinä tai None, jos tiedostoa ei voi lukea. Riviä ei palauteta kutsujalle."""
+        polku = self.hass.config.path("home-assistant.log")
+
+        def _lue():
+            with open(polku, "rb") as f:
+                f.seek(0, 2)
+                koko = f.tell()
+                f.seek(max(0, koko - 2_000_000))
+                return f.read().decode("utf-8", "replace").splitlines()
+
+        try:
+            return await self.hass.async_add_executor_job(_lue)
+        except Exception:  # noqa: BLE001 — ei tiedostoa (esim. lokitus muualle) → loki_ei_luettavissa
+            return None
+
     def _shelly_varmistukset(self):
         from .shellyyhdista import Varmistukset
 
