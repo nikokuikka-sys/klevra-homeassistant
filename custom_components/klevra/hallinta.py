@@ -4921,7 +4921,125 @@ class Hallinta:
         for st in self.hass.states.async_all():
             if st.entity_id.startswith("sensor.backup_"):
                 varmuus[st.entity_id[len("sensor.backup_"):]] = st.state
-        return {"paivitykset": lue_rivit(self.hass, self._paivitystulokset()), "varmuuskopiot": varmuus}
+        rivit = lue_rivit(self.hass, self._paivitystulokset())
+        rivit += self._hacs_paivitysrivit(rivit)
+        return {"paivitykset": rivit, "varmuuskopiot": varmuus}
+
+    def _hacs_asennetut(self):
+        """[(repo, data)] kaikista HACS-/Marketplace-repoista, jotka on ladattu. Lähde puuttuu tai muuttuu → tyhjä (ei kaada listaa)."""
+        _laji, hacs = self._hacs_lahde()
+        if hacs is None:
+            return []
+        ulos, nahty = [], set()
+
+        def lisaa(r):
+            d = getattr(r, "data", None)
+            nimi = str(getattr(d, "full_name", "") or "")
+            if not nimi or nimi.lower() in nahty or not bool(getattr(d, "installed", False)):
+                return
+            kat = getattr(d, "category", None)
+            if kat is not None and str(getattr(kat, "value", kat)) != "integration":
+                return
+            nahty.add(nimi.lower())
+            ulos.append((nimi, d))
+
+        try:
+            repot = hacs.repositories
+            lista = getattr(repot, "list_downloaded", None) or getattr(repot, "list_all", None)
+            for r in (lista() if callable(lista) else lista or []):
+                lisaa(r)
+        except Exception:  # noqa: BLE001 — luettelon haku ei onnistunut: katalogirepot haetaan nimellä alla
+            pass
+        for nimi in [*HACS_KATALOGI, *OMAT_REPOT]:
+            try:
+                lisaa(self._hacs_repo(hacs, nimi))
+            except Exception:  # noqa: BLE001
+                pass
+        return ulos
+
+    def _hacs_paivitysrivit(self, olemassa):
+        """HACS-/Marketplace-repot rivinä (`hacs:owner/repo`), vain kun update-entiteetti ei jo kata niitä. Päivitys saatavilla = versio ≠ uusin."""
+        from .paivitysvahti import hacs_rivi, karsi_kaksoiset
+
+        rivit = []
+        try:
+            for nimi, d in self._hacs_asennetut():
+                r = hacs_rivi(nimi, getattr(d, "installed_version", None), getattr(d, "last_version", None))
+                if r is None:
+                    continue
+                t = self._paivitystulokset().hae(r["entiteetti"])
+                if t is not None:
+                    r["asennus"] = t
+                    r["kaynnissa"] = t.get("tila") == "kaynnissa"
+                rivit.append(r)
+        except Exception:  # noqa: BLE001 — HACSin sisäinen rajapinta muuttui: update-entiteettirivit näkyvät silti
+            return []
+        rivit = karsi_kaksoiset(olemassa, rivit)
+        rivit.sort(key=lambda x: (not x["saatavilla"], x["nimi"].lower()))
+        return rivit
+
+    async def _paivita_hacs(self, repo):
+        """«Päivitä» HACS-/Marketplace-riville: sama lataus kuin hacs_lataa, taustalla, lopputulos riville. Vaatii HA:n uudelleenkäynnistyksen."""
+        if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,99}/[A-Za-z0-9][A-Za-z0-9_.-]{0,99}", repo):
+            raise Hylatty("paivitysta_ei_loydy")
+        laji, hacs = self._hacs_lahde()
+        if hacs is None:
+            raise Hylatty("hacs_puuttuu")
+        r = self._hacs_repo(hacs, repo)
+        d = getattr(r, "data", None)
+        if r is None or not bool(getattr(d, "installed", False)):
+            raise Hylatty("paivitysta_ei_loydy")
+        if str(getattr(d, "installed_version", "")) == str(getattr(d, "last_version", "")):
+            raise Hylatty("ei_paivitettavaa")
+        if laji == "marketplace":
+            if getattr(getattr(hacs, "system", None), "disabled", False):
+                raise Hylatty("marketplace_pois_kaytosta")
+            if not self._marketplace_hyvaksytty(hacs):
+                raise Hylatty("marketplace_varoitus")
+        eid = "hacs:" + repo
+        if not self._paivitystulokset().alku(eid, getattr(d, "installed_version", None), getattr(d, "last_version", None), time.time()):
+            raise Hylatty("asennus_kaynnissa")
+        self._tausta(self._asenna_hacs(eid, laji, hacs, r), "klevra_paivitys")
+        await asyncio.sleep(0)
+        return {"aloitettu": eid, "varmuuskopio": False, "hacs": True, "vaatii_uudelleenkaynnistyksen": True}
+
+    async def _asenna_hacs(self, eid, laji, hacs, r):
+        from . import paivitystulos as PT
+
+        tulokset = self._paivitystulokset()
+        try:
+            paivita = getattr(r, "update_repository", None)
+            if paivita is not None:
+                try:
+                    await asyncio.wait_for(paivita(ignore_issues=True, force=True), 60)
+                except Exception:  # noqa: BLE001 — lataus yrittää silti; HACS hakee itse tarvittaessa
+                    pass
+            if laji == "marketplace":
+                await asyncio.wait_for(self._marketplace_asenna(r), PT.AIKARAJA_S)
+            else:
+                lataa = getattr(r, "async_download_repository", None) or getattr(r, "async_install", None)
+                if lataa is None:
+                    raise Hylatty("hacs_versio_ei_tuettu")
+                await asyncio.wait_for(lataa(), PT.AIKARAJA_S)
+                try:
+                    await hacs.data.async_write()
+                except Exception:  # noqa: BLE001 — HACSin oma tallennus; lataus on jo levyllä
+                    pass
+            d = getattr(r, "data", None)
+            asennettu = getattr(d, "installed_version", None)
+            tavoite = (tulokset.hae(eid) or {}).get("tavoite")
+            if tavoite is not None and str(asennettu) != str(tavoite):
+                tulokset.loppu(eid, False, "versio_ei_vaihtunut", time.time(), asennettu)
+            else:
+                tulokset.loppu(eid, True, None, time.time(), asennettu)
+        except asyncio.CancelledError:
+            tulokset.loppu(eid, False, "peruttu", time.time())
+            raise
+        except Hylatty as e:
+            tulokset.loppu(eid, False, str(e)[:60] or "asennus_epaonnistui", time.time())
+        except Exception as e:  # noqa: BLE001 — syykoodi, ei poikkeuksen tekstiä
+            _LOGGER.warning("Klevra: HACS-päivitys %s epäonnistui (%s)", eid, PT.syykoodi(e))
+            tulokset.loppu(eid, False, PT.syykoodi(e), time.time())
 
     def _paivitystulokset(self):
         """Asennusten lopputulokset muistissa (Home 5: `update.install` ei ole enää «ammu ja unohda»)."""
@@ -4952,6 +5070,8 @@ class Hallinta:
 
     async def _paivita(self, tiedot):
         eid = str(tiedot.get("entiteetti") or "")
+        if eid.startswith("hacs:"):
+            return await self._paivita_hacs(eid[5:])
         st = self.hass.states.get(eid) if eid.startswith("update.") else None
         if st is None:
             raise Hylatty("paivitysta_ei_loydy")
@@ -5049,10 +5169,10 @@ class Hallinta:
         pyydetty = tiedot.get("entiteetit")
         if pyydetty is not None and (not isinstance(pyydetty, list) or len(pyydetty) > 100):
             raise Hylatty("entiteetit_ei_kelpaa")
-        rivit = {r["entiteetti"]: r for r in lue_rivit(self.hass, self._paivitystulokset())}
+        rivit = {r["entiteetti"]: r for r in await self._kaikki_paivitysrivit()}
         kohteet, ohitetut = [], []
         for eid, r in rivit.items():
-            if r.get("ryhma") != "laite" or not r.get("saatavilla"):
+            if r.get("ryhma") not in ("laite", "hacs") or not r.get("saatavilla"):
                 continue
             if pyydetty is not None and eid not in pyydetty:
                 continue
@@ -5069,9 +5189,19 @@ class Hallinta:
             self._tausta(self._aja_era(era), "klevra_paivitys_era")
         return era.kuvaus()
 
+    async def _kaikki_paivitysrivit(self):
+        """update-entiteettirivit + HACS-/Marketplace-repot (sama lista kuin `paivitykset`)."""
+        from .paivitysvahti import lue_rivit
+
+        rivit = lue_rivit(self.hass, self._paivitystulokset())
+        return rivit + self._hacs_paivitysrivit(rivit)
+
     def _era_ohita(self, r):
         """Syykoodi, jos rivi ei kuulu erään; None = kelpaa."""
         from . import paivitystulos as PT
+
+        if r["entiteetti"].startswith("hacs:"):     # ei laitetta: ei «varattu»-tarkistusta; ohi vain jos jo käynnissä
+            return "kaynnissa" if self._paivitystulokset().kaynnissa(r["entiteetti"]) else None
 
         if r.get("kaynnissa") or (r.get("asennus") or {}).get("tila") == "kaynnissa" or self._paivitystulokset().kaynnissa(r["entiteetti"]):
             return "kaynnissa"
@@ -5088,11 +5218,23 @@ class Hallinta:
         try:
             for eid in era.kohteet:
                 era.nyt = eid
-                st = self.hass.states.get(eid)
-                rivi = next((r for r in lue_rivit(self.hass, self._paivitystulokset()) if r["entiteetti"] == eid), None)
-                syy = "paivitysta_ei_loydy" if (st is None or rivi is None) else self._era_ohita(rivi)
-                if st is not None and st.state != "on":
+                hacs_repo = eid.startswith("hacs:")
+                st = None if hacs_repo else self.hass.states.get(eid)
+                rivi = next((r for r in await self._kaikki_paivitysrivit() if r["entiteetti"] == eid), None)
+                syy = "paivitysta_ei_loydy" if ((st is None and not hacs_repo) or rivi is None) else self._era_ohita(rivi)
+                if rivi is not None and not rivi.get("saatavilla"):
                     syy = "ei_paivitettavaa"
+                if hacs_repo and syy is None:
+                    try:
+                        await self._paivita_hacs(eid[5:])
+                    except Hylatty as e:
+                        syy = str(e)
+                    if syy is None:
+                        while self._paivitystulokset().kaynnissa(eid):
+                            await asyncio.sleep(1)
+                        t = self._paivitystulokset().hae(eid) or {}
+                        era.tehty.append({"entiteetti": eid, "tila": t.get("tila"), "syy": t.get("syy"), "jalkeen": t.get("jalkeen")})
+                        continue
                 if syy:
                     era.ohitetut.append({"entiteetti": eid, "syy": syy})
                     era.tehty.append({"entiteetti": eid, "tila": "ohitettu", "syy": syy})

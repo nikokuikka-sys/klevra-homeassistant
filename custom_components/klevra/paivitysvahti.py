@@ -104,6 +104,60 @@ def merkitse(ilmoitetut: dict, lista: list) -> dict:
     return uusi
 
 
+# ── 🧩 HACS / Marketplace -repot ilman update-entiteettiä (Home 5, Niko 20.12.2026 klo 14.20) ──────────────────────────
+# Niko: HA:n Marketplace näytti LK Systemsille «261cd8e asennettu, 17a77bf saatavilla», mutta Klevran Päivitykset-osiossa ei ollut riviä.
+# Rivi luetaan siksi suoraan Marketplacen/HACSin repo-datasta, ei update-entiteetistä (entiteetti voi puuttua tai olla pois käytöstä).
+HACS_TUNNUS = "hacs:"
+
+
+def lyhyt_versio(v) -> str | None:
+    """Commit-tiiviste lyhyenä (261cd8e); julkaisuversio ja muu teksti ennallaan."""
+    if v is None or str(v).strip() == "":
+        return None
+    t = str(v).strip()
+    if len(t) >= 12 and all(c in "0123456789abcdefABCDEF" for c in t):
+        return t[:7].lower()
+    return t[:40]
+
+
+def hacs_rivi(repo: str, asennettu, uusin, nimi=None) -> dict | None:
+    """Yksi asennettu HACS-/Marketplace-repo → päivitysrivi. None, jos repo ei ole asennettu tai versiot puuttuvat."""
+    if not asennettu or not uusin or "/" not in str(repo):
+        return None
+    a, u = str(asennettu), str(uusin)
+    return {
+        "entiteetti": HACS_TUNNUS + str(repo),
+        "nimi": str(nimi or str(repo).split("/", 1)[1])[:80],
+        "saatavilla": a != u,
+        "versio": lyhyt_versio(a),
+        "uusin": lyhyt_versio(u),
+        "kaynnissa": False,
+        "prosentti": None,
+        "ohitettu": None,
+        "tiedotteet": "https://github.com/%s/commits" % repo,
+        "tiivistelma": None,
+        "varmuuskopio": False,
+        "ohitettavissa": False,
+        "asennettavissa": True,
+        "ryhma": "hacs",
+        "laite": None,
+        "huone": None,
+        "laitteen_entiteetit": [],
+        "vaatii_uudelleenkaynnistyksen": True,
+    }
+
+
+def karsi_kaksoiset(rivit: list, hacs_rivit: list) -> list:
+    """HACS-rivit, joita ei jo ole update-entiteettinä (sama repon nimi rivin nimessä tai tunnuksessa)."""
+    ulos = []
+    for h in hacs_rivit:
+        lyhyt = h["nimi"].lower()
+        if any(r.get("ryhma") == "hacs" and (lyhyt in str(r.get("nimi", "")).lower() or lyhyt in r["entiteetti"].lower()) for r in rivit):
+            continue
+        ulos.append(h)
+    return ulos
+
+
 # ── Home Assistant -kerros ───────────────────────────────────────────────────
 
 def lue_rivit(hass, tulokset=None) -> list:
