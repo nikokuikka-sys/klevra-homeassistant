@@ -6239,6 +6239,52 @@ class Hallinta:
             tulokset.append({"id": p["id"], "tulos": tulos, **({"ehdotus": ehdotus} if ehdotus else {}), **({"syy": syy} if syy else {})})
         return {"tulokset": tulokset}
 
+    async def _shelly_diagnoosi(self, tiedot):
+        """🩺 HALLINTA N (Home 1 antaa; Home 1 20.12.2026: Wall Display katkoo, RSSI:tä ei ollut). VAIN LUKU, Gen2+ RPC.
+
+        {laitteet: [{id, mac}] (≤ 10)} → {tulokset: [{id, tulos, loydokset?: [{koodi, taso, arvo?}], mitattu?: {rssi, uptime}, syy?}]}.
+        Luetaan `Shelly.GetStatus` ja `Shelly.GetConfig`; löydökset luokitellaan shellydiagnoosi.py:ssä. 🔴 MAC, IP, SSID ja BSSID eivät mene tulokseen
+        eikä lokiin; BSSID:stä pidetään muistissa vain tiiviste («tukiasema vaihtui»). Mitään ei muuteta."""
+        import asyncio
+
+        from . import shellydiagnoosi as SD
+        from . import shellyip as SI
+
+        syote = tiedot.get("laitteet")
+        if not isinstance(syote, list) or not syote:
+            raise Hylatty("laitteet_puuttuvat")
+        pyynnot = [p for p in (SI.siisti_ehdotuspyynto(x) for x in syote[: SD.MAKS_LAITTEITA]) if p]
+        if not pyynnot:
+            raise Hylatty("laitteet_puuttuvat")
+        shellyt = self.hass.config_entries.async_entries("shelly")
+        edelliset = self.__dict__.setdefault("_shelly_bssid_tiivisteet", {})
+        tulokset = []
+        for p in pyynnot:
+            tulos, osat, syy = SD.SYY_EI_SELVINNYT, {}, None
+            try:
+                entry = SI.entry_macilla(shellyt, p["mac"])
+                data = getattr(entry, "runtime_data", None)
+                rpc = getattr(getattr(data, "rpc", None), "device", None)
+                if entry is None:
+                    tulos = SI.EI_LOYDY
+                elif rpc is None:
+                    tulos = SD.EI_TUETTU
+                elif not getattr(rpc, "initialized", False):
+                    tulos = SD.EI_VASTAA
+                else:
+                    tila = await asyncio.wait_for(rpc.call_rpc("Shelly.GetStatus"), timeout=10)
+                    konf = await asyncio.wait_for(rpc.call_rpc("Shelly.GetConfig"), timeout=10)
+                    loydokset, mitattu, uusi = SD.luokittele(tila, konf, edelliset.get(p["id"]))
+                    if uusi:
+                        edelliset[p["id"]] = uusi
+                    tulos, osat = "valmis", {"loydokset": loydokset, "mitattu": mitattu}
+            except asyncio.TimeoutError:
+                tulos = SD.EI_VASTAA
+            except Exception as virhe:  # noqa: BLE001 — yksi laite ei kaada muita; vain tyyppi kerrotaan
+                tulos, syy = SD.SYY_EI_SELVINNYT, type(virhe).__name__
+            tulokset.append({"id": p["id"], "tulos": tulos, **osat, **({"syy": syy} if syy else {})})
+        return {"tulokset": tulokset}
+
     def _shelly_varmistukset(self):
         from .shellyyhdista import Varmistukset
 
