@@ -262,6 +262,13 @@ async def _async_setup_entry_sisus(hass, entry):
     paikka_tila = PaikkaTilaHallinta(hass)
     await paikka_tila.lataa()
     hass.data[PAIKKA_AVAIN] = paikka_tila
+    # 🔥 1.151.0 / HALLINTA 117: paikalliset lämpöpiirit (lampopiiri_ha.py); jatkavat uudelleenkäynnistyksen jälkeen ilman palvelinta.
+    from .lampopiiri import LAMPOPIIRI_AVAIN
+    from .lampopiiri_ha import LampopiiriHallinta
+
+    lampopiirit = LampopiiriHallinta(hass)
+    await lampopiirit.lataa()
+    hass.data[LAMPOPIIRI_AVAIN] = lampopiirit
     # 🔥 1.55.0: lämmityksen aikataulu kotona (lammitysaikataulu_ha.py): vanhentuneet palautetaan heti käynnistyksessä.
     from .lammitysaikataulu_ha import LAMMITYS_AVAIN, LammitysHallinta
 
@@ -397,6 +404,10 @@ async def async_unload_entry(hass, entry):
     if kotipoissa is not None:
         await kotipoissa.tallenna()
         kotipoissa.lopeta()
+    lampopiirit = hass.data.pop("klevra_lampopiiri", None)
+    if lampopiirit is not None:
+        await lampopiirit.tallenna()
+        lampopiirit.lopeta()
     lammitys = hass.data.pop("klevra_lammitys", None)
     if lammitys is not None:
         await lammitys.tallenna()
