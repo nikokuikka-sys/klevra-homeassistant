@@ -43,7 +43,7 @@ def test_luvut_rinnakkain_ja_tulos_heti():
 
 
 def test_muuttavat_jarjestyksessa_ja_tulos_heti():
-    t = [{"id": "a", "toiminto": "nimea_laite"}, {"id": "b", "toiminto": "paivita"}]
+    t = [{"id": "a", "toiminto": "hacs_tila"}, {"id": "b", "toiminto": "paivita"}]
     valmis, lahetykset, maks = _aja({"a": 0.02, "b": 0.0}, t)
     assert valmis == ["a", "b"] and maks == 1                 # yleinen kaista: yksi kerrallaan, järjestys säilyy
     assert lahetykset == [["a"], ["a", "b"]]                  # ⏱ 1.91.2: kunkin tulos lähtee heti
@@ -56,6 +56,8 @@ def test_kaistat():
         assert K({"toiminto": t}) == "turva", t
     for t in ("etayhteys_kaynnista", "zwave_tila", "hacs_tila", "kaynnista_uudelleen", "itsepaivita", "paivita"):
         assert K({"toiminto": t}) == "yleinen", t
+    for t in ("nimea_laite", "alue_tallenna", "alue_poista", "kerros_tallenna"):
+        assert K({"toiminto": t}) == "nopea", t
     assert K(None) == "yleinen"
 
 
@@ -105,7 +107,7 @@ def test_yleinen_kaista_jarjestyksessa_ja_seuraava_nouto_ei_odota():
                                    (0.05, [{"id": "nimea", "toiminto": "nimea_laite"}]),
                                    (0.06, [{"id": "luku", "toiminto": "laite_historia"}])])
     assert all(x < 0.05 for x in kestot)
-    assert valmis["nimea"] > valmis["hidas_zwave"]            # muuttavat järjestyksessä (yleinen kaista)
+    assert valmis["nimea"] < valmis["hidas_zwave"]            # ⚡ 20.12.: nimeäminen on nopealla kaistalla, ei hitaan tehtävän perässä
     assert valmis["luku"] < 0.1                               # luku ei odota
 
 
@@ -151,3 +153,23 @@ def test_silta_kayttaa_jakoa_ja_poistaa_tunnisteella():
     assert "await self._aja_hallinta(tehtava)" not in koodi
     assert "del self._tulokset[: len(lahtevat)]" not in koodi and koodi.count("self._poista_lahteneet(lahtevat)") == 2
     assert "\"hallinta_tulokset\": lahtevat" in koodi.split("async def laheta_tulokset_heti")[1].split("async def ")[0]
+
+
+def test_nimeaminen_ja_alueet_nopealla_kaistalla_jarjestyksessa():
+    """⚡ Home 1 20.12.2026: nimeäminen/huoneen vaihto kestivät ~minuutin hitaan etayhteys_kaynnista-tehtävän (58 s) perässä."""
+    valmis, kestot = _paasilmukka([(0.0, [{"id": "hidas_etayhteys", "toiminto": "etayhteys_kaynnista"}]),
+                                   (0.05, [{"id": "nimea", "toiminto": "nimea_laite"}, {"id": "alue", "toiminto": "alue_tallenna"}])])
+    assert valmis["nimea"] < valmis["hidas_etayhteys"] and valmis["alue"] < valmis["hidas_etayhteys"]
+    assert valmis["nimea"] <= valmis["alue"]                  # nopealla kaistalla järjestys säilyy
+
+
+def test_rekisterimuutokset_lahettavat_tilan_heti():
+    """⚡ Rekisterimuutos ei ole state_changed: nimeäminen, alueen muutos ja poisto kutsuvat laheta_heti-apua."""
+    h = (pathlib.Path(__file__).resolve().parents[1] / "custom_components" / "klevra" / "hallinta.py").read_text()
+    def runko(nimi):
+        a = h.index("async def " + nimi)
+        return h[a:h.index("\n    async def ", a + 10)]
+    assert "self._laheta_heti_laitteista([laite.id])" in runko("_nimea_laite")
+    assert "self._laheta_heti_laitteista(" in runko("_alue_tallenna") and "self._laheta_heti_laitteista(" in runko("_alue_poista")
+    apu = h[h.index("def _laheta_heti_laitteista"):h.index("def _alueen_laitteet")]
+    assert "silta.laheta_heti(eidit)" in apu and "[:20]" in apu and "except Exception" in apu

@@ -18,6 +18,9 @@ jonoon tullut palo_tila odotti. Nyt EI MIKÄÄN tehtävä pidä pääsilmukkaa: 
 joissa kummassakin yksi kerrallaan ja järjestys säilyy:
   · TURVA: paloturva, hälytin ja Kotona/Poissa (luvut ja kiireelliset muutokset: kuittaus, viritys, purku). Ei koskaan muun
     muuttavan tehtävän takana.
+  · NOPEA (⚡ Home 1 20.12.2026: laitteen nimeäminen ja huoneen vaihto kestivät ~minuutin, koska ne jonottivat YLEISEN kaistan
+    hitaiden tehtävien perässä: hacs_tila 29 s, etayhteys 58 s): rekisterimuutokset nimeäminen ja alueet. Vain millisekunnin
+    rekisterikirjoituksia, joten oma kaista (järjestys säilyy) ja mikään hidas tehtävä ei ole niiden edessä.
   · YLEINEN: kaikki muut muuttavat (päivitykset, asennukset, etäyhteys, uudelleenkäynnistys …).
 Jokaisen tulos lähtee heti (`laheta`), ja pääsilmukka palaa saman tien pitkään kyselyyn.
 """
@@ -36,6 +39,8 @@ LUKU_RINNAKKAIN = 3
 TEHTAVIA_ENINTAAN = 10
 #: 🚨 Turvallisuuskaista: näillä etuliitteillä alkavat toiminnot (palo_tila, palo_kuittaa, halytin, halytin_viritys, kotipoissa …).
 TURVA_ETULIITTEET = ("palo_", "halytin", "kotipoissa")
+#: ⚡ Nopea kaista: pelkät rekisterikirjoitukset (laitteen nimi/huone, alueet ja kerrokset). Ei hitaita tehtäviä, ei poistoja laitteista.
+NOPEAT_TOIMINNOT = frozenset({"nimea_laite", "alue_tallenna", "alue_poista", "kerros_tallenna"})
 
 
 class Tehtavajako:
@@ -52,7 +57,7 @@ class Tehtavajako:
         self._luo = luo
         self._raja = asyncio.Semaphore(max(1, int(raja)))
         self.kesken: set = set()
-        self._jonot = {"turva": deque(), "yleinen": deque()}
+        self._jonot = {"turva": deque(), "nopea": deque(), "yleinen": deque()}
         self._tyontekijat: dict = {}
 
     @staticmethod
@@ -61,11 +66,13 @@ class Tehtavajako:
 
     @classmethod
     def kaista(cls, tehtava) -> str:
-        """«luku» (rinnakkain), «turva» (paloturva, hälytin, Kotona/Poissa) tai «yleinen» (muut, järjestyksessä)."""
+        """«luku» (rinnakkain), «turva» (paloturva, hälytin, Kotona/Poissa), «nopea» (nimeäminen ja alueet) tai «yleinen» (muut, järjestyksessä)."""
         if cls.onluku(tehtava):
             return "luku"
         t = str(tehtava.get("toiminto") or "") if isinstance(tehtava, dict) else ""
-        return "turva" if t.startswith(TURVA_ETULIITTEET) else "yleinen"
+        if t.startswith(TURVA_ETULIITTEET):
+            return "turva"
+        return "nopea" if t in NOPEAT_TOIMINNOT else "yleinen"
 
     async def jaa(self, tehtavat) -> None:
         """🔴 Ei odota yhtäkään tehtävää: pääsilmukka palaa heti pitkään kyselyyn (⏱ 1.91.2)."""
