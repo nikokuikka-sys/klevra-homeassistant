@@ -31,7 +31,7 @@ from collections import deque
 
 #: Vain lukevat ja mahdollisesti hitaat (HA:n recorder, tilastot, Supervisorin kauppa). Muuttavat EIVÄT kuulu tänne.
 LUKUTOIMINNOT = frozenset({
-    "puhallin_historia", "laite_historia", "anturi_historia", "vaihe_analyysi", "energia_tunnit", "energia_jakso",
+    "puhallin_historia", "laite_historia", "anturi_historia", "vaihe_analyysi", "paikka_tila", "energia_tunnit", "energia_jakso",
     "musiikki_soittolistat", "musiikki_tila", "kauppa", "sovellus_tiedot", "sovellus_kuvake",
 })
 #: Montako lukua yhtä aikaa (HA:n executor-säikeet ja recorder-tietokanta).

@@ -256,6 +256,12 @@ async def _async_setup_entry_sisus(hass, entry):
     kotipoissa = KotiPoissaHallinta(hass)
     await kotipoissa.lataa()
     hass.data[KOTIPOISSA_AVAIN] = kotipoissa
+    # 📍 Suljettu paikka omistaa lämmön (paikkatila.py); ladataan ennen Kotona/Poissa-toimia.
+    from .paikkatila import PAIKKA_AVAIN, PaikkaTilaHallinta
+
+    paikka_tila = PaikkaTilaHallinta(hass)
+    await paikka_tila.lataa()
+    hass.data[PAIKKA_AVAIN] = paikka_tila
     # 🔥 1.55.0: lämmityksen aikataulu kotona (lammitysaikataulu_ha.py): vanhentuneet palautetaan heti käynnistyksessä.
     from .lammitysaikataulu_ha import LAMMITYS_AVAIN, LammitysHallinta
 

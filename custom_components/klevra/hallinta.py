@@ -2062,6 +2062,27 @@ class Hallinta:
             raise Hylatty("laite_ei_jaettu")
         return {"vaihe_analyysi": await vaiheanalyysi_ha.hae(self.hass, tiedot)}
 
+    async def _paikka_tila_aseta(self, tiedot):
+        """📍 HALLINTA 103 (Home 11 + Home 8, Niko 20.12.2026): paikan Suljettu/Käytössä-tila palvelimelta. Tallennetaan levylle ja
+        noudatetaan ilman palvelinta; pienempi versio hylätään; ylläpitolämpö rajataan vähintään 5 °C:een (jäätymissuoja)."""
+        from .paikkatila import PAIKKA_AVAIN, PaikkaTilaVirhe
+
+        p = self.hass.data.get(PAIKKA_AVAIN)
+        if p is None:
+            raise Hylatty("paikka_tila_ei_kaytossa")
+        try:
+            return {"paikka_tila": await p.aseta(tiedot.get("tila"), tiedot.get("ylla_c"), tiedot.get("versio"))}
+        except PaikkaTilaVirhe as e:
+            raise Hylatty(str(e)) from None
+
+    async def _paikka_tila(self, _tiedot):
+        from .paikkatila import PAIKKA_AVAIN
+
+        p = self.hass.data.get(PAIKKA_AVAIN)
+        if p is None:
+            raise Hylatty("paikka_tila_ei_kaytossa")
+        return {"paikka_tila": p.p.kuvaus()}
+
     # ── 🌬 HALLINTA 83 (Home 9, Home 1 18.12.2026): Valloxin profiili ajastimella ──
     VALLOX_PROFIILIT = ("home", "away", "boost", "fireplace", "extra", "auto")
     VALLOX_AJASTETUT = ("boost", "fireplace", "extra")
