@@ -53,7 +53,10 @@ async def async_setup_entry(hass, entry, async_add_entities):
         if k is not None and isinstance(eid, str) and "." in eid:
             tehot[eid] = k
     uudet = []
+    varaajat_kaytossa = varaajat(hass, entry)
     for eid, w in tehot.items():
+        if eid in varaajat_kaytossa:
+            continue    # ♨️ varaajalla on oma arvio (VaraajaTeho/-Energia): toinen lähde tuplaisi kulutuksen
         uudet.append(ArvioituTeho(hass, entry, eid, w))
         uudet.append(ArvioituEnergia(hass, entry, eid, w))
     # 🔌 1.63.0: liitetyt kuormat (esim. Elisa Viihde → «Televisio» 155 W): oma arvioanturipari kullekin, sama päälläolo.
@@ -75,7 +78,7 @@ async def async_setup_entry(hass, entry, async_add_entities):
         uudet.append(KiuasEnergia(hass, eid, k, kiuas))
         uudet.append(KiuasTila(hass, eid, k, kiuas))
     # ♨️ HALLINTA 84: lämminvesivaraajan laskennallinen kulutus (water_heater.*): teho ja energia; «lämmittää» binary_sensor.py:ssä.
-    for eid, k in varaajat(hass, entry).items():
+    for eid, k in varaajat_kaytossa.items():
         malli = varaaja_malli(hass, entry, eid, k)
         uudet.append(VaraajaTeho(hass, eid, k, malli))
         uudet.append(VaraajaEnergia(hass, eid, k, malli))

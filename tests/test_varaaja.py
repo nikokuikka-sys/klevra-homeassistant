@@ -199,3 +199,28 @@ def test_varaaja_aseta_ja_listaus():
 def test_toiminnot_rekisterissa():
     from test_silta import const
     assert {"varaajat", "varaaja_aseta"} <= set(const.HALLINTA_TOIMINNOT)
+
+
+# ── Varaajan tuplalasku (Home 6:n löydös, Home 1 20.12.2026) ──
+
+def test_yleinen_arvio_ei_laske_varaajan_toimintatilaa_paalla_olevaksi():
+    """eco/electric/performance ovat toimintatiloja, eivät merkki siitä, että vastus lämmittää: yleinen arvio antaa 0 W."""
+    for tila in ("eco", "electric", "performance", "heat_pump", "on", "high_demand"):
+        assert L.arvioi_teho(tila, 2000, domain="water_heater") == 0.0
+    assert L.arvioi_teho("eco", 2000, domain="climate") == 2000     # muut alueet ennallaan
+    assert L.arvioi_teho("on", 100, domain="light") == 100
+
+
+def test_varaajalle_vain_yksi_arviolahde(monkeypatch):
+    """Sama water_heater sekä tehot- että varaajat-asetuksissa: vain Varaaja-anturit, ei ArvioituTeho/-Energia-paria."""
+    S = _lataa_sensor(monkeypatch)
+    tieto = {"nimi": "Varaaja", "teho_w": 1430.0, "h_c": 5.0}
+    hass = types.SimpleNamespace(states=types.SimpleNamespace(get=lambda e: None), data={})
+    entry = types.SimpleNamespace(entry_id="e1", options={"tehot": {"water_heater.lvv": 1430, "light.a": 9},
+                                                           "varaajat": {"water_heater.lvv": tieto}})
+    lisatyt = []
+    asyncio.run(S.async_setup_entry(hass, entry, lambda e: lisatyt.extend(e)))
+    nimet = [type(x).__name__ for x in lisatyt]
+    assert nimet.count("VaraajaTeho") == 1 and nimet.count("VaraajaEnergia") == 1
+    arviot = [x for x in lisatyt if type(x).__name__ in ("ArvioituTeho", "ArvioituEnergia")]
+    assert [getattr(x, "_lahde", None) for x in arviot] == ["light.a", "light.a"]     # varaajalle ei yleistä arviota
