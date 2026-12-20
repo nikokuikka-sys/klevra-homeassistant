@@ -1441,7 +1441,37 @@ class Hallinta:
         if not muutos:
             raise Hylatty("ei_muutoksia")
         dr.async_update_device(laite.id, **muutos)
+        self._laheta_heti_laitteista([laite.id])   # ⚡ uusi nimi/huone Klevraan heti, ei seuraavaa kierrosta (rekisterimuutos ei ole state_changed)
         return {"laite_id": laite.id, "muutettu": sorted(muutos)}
+
+    def _laheta_heti_laitteista(self, laite_idt):
+        """⚡ Rekisterimuutos (laitteen nimi, huone, alue) EI laukaise state_changed-tapahtumaa, joten tilatyonto ei lähetä sitä:
+        sovellus näki uuden nimen tai huoneen vasta seuraavalla havaintokierroksella. Lähetetään laitteiden entiteetit heti
+        (`laheta_heti`, enintään 20, taustalla). Ei kaada tehtävää."""
+        try:
+            from homeassistant.helpers import entity_registry
+
+            from .const import DOMAIN
+
+            reg = entity_registry.async_get(self.hass)
+            eidit = []
+            for d in laite_idt:
+                eidit += [e.entity_id for e in entity_registry.async_entries_for_device(reg, d)]
+            eidit = list(dict.fromkeys(eidit))[:20]
+            if not eidit:
+                return
+            data = self.hass.data.get(DOMAIN)
+            for silta in (list(data.values()) if isinstance(data, dict) else [data]):
+                if hasattr(silta, "laheta_heti"):
+                    self.hass.async_create_task(silta.laheta_heti(eidit))
+        except Exception:  # noqa: BLE001  lähetys on kiirehdys, ei osa tehtävän tulosta
+            pass
+
+    def _alueen_laitteet(self, alue_id):
+        from homeassistant.helpers import device_registry
+
+        dr = device_registry.async_get(self.hass)
+        return [d.id for d in laiterekisteri.kaikki_laitteet(self.hass, dr) if d.area_id == alue_id]
 
     # ── 🏠 Laitehallinta ja alueet (1.20.0, Niko 14.12.2026, HA-aukkojen kohta 2) ──────────
 
@@ -1537,6 +1567,7 @@ class Hallinta:
             if muu is not None and muu.id != aid:
                 raise Hylatty("alue_on_jo")
             alue = ar.async_update(aid, name=nimi, **muutos)
+            self._laheta_heti_laitteista(self._alueen_laitteet(aid))   # ⚡ alueen uusi nimi/kerros näkyviin heti
         else:
             if ar.async_get_area_by_name(nimi) is not None:
                 raise Hylatty("alue_on_jo")
@@ -1550,7 +1581,9 @@ class Hallinta:
         aid = str(tiedot.get("id") or "")
         if not aid or ar.async_get_area(aid) is None:
             raise Hylatty("aluetta_ei_loydy")
+        laitteet = self._alueen_laitteet(aid)
         ar.async_delete(aid)
+        self._laheta_heti_laitteista(laitteet)   # ⚡ laitteet ilman aluetta näkyviin heti
         return {"poistettu": aid}
 
     # ── 🏠 Kerrokset (HALLINTA 89, Home 5): HA:n floor-rekisteri ─────────────────────────────────────────
@@ -5414,8 +5447,17 @@ class Hallinta:
         huoneet = {m: n for m, n in SB.siisti_huoneet(tiedot.get("huoneet")).items() if m in macit}
         entryt = self.hass.config_entries
         lisatty = salattu = epaonnistui = 0
+        muita_valmis = muita_salattu = 0
         for f in list(entryt.flow.async_progress()):
-            if f.get("handler") != "bthome" or SB.flow_mac(f) not in macit:
+            if f.get("handler") != "bthome":
+                continue
+            if SB.flow_mac(f) not in macit:
+                # 📌 Diagnostiikka (Niko 20.12.2026, BLU Motion puuttuu): HA näkee bthome-löydön, jota ei ole hyväksyntälistalla. Vain määrät, ei MAC:ia; löytöön ei kosketa.
+                muu = SB.flow_laji(f)
+                if muu == "valmis":
+                    muita_valmis += 1
+                elif muu == "salattu":
+                    muita_salattu += 1
                 continue
             laji = SB.flow_laji(f)
             if laji == "salattu":
@@ -5435,6 +5477,10 @@ class Hallinta:
                 finally:
                     self.omat_flowt.discard(flow_id)
         tulos = {"lisatty": lisatty, "salattu": salattu, "epaonnistui": epaonnistui}
+        if muita_valmis:
+            tulos["muita_valmis"] = muita_valmis
+        if muita_salattu:
+            tulos["muita_salattu"] = muita_salattu
         if huoneet:
             # 📌 Huonealue Shelly Cloudin huoneesta (Niko 20.12.2026): vain olemassa oleva samanniminen alue, vain laitteelle, jolla ei vielä ole aluetta.
             if lisatty:
