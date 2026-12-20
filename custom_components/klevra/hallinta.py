@@ -45,6 +45,7 @@ from .const import (
     LAUKAISIN_KATTO,
     LAUKAISIN_LAJIT,
     ODOTA_MAX_S,
+    ODOTA_TILA_MAX_S,
     PIMEA_LUX_SIIRTO_MAX_MIN,
     PIMEA_LUX_TAVAT,
     PIMEA_LUX_VANHA_MAX_H,
@@ -3106,6 +3107,21 @@ class Hallinta:
                 raise Hylatty("odotus_ei_kelpaa")
             return {"delay": {"hours": s // 3600, "minutes": (s % 3600) // 60,
                               "seconds": s % 60}}
+        if str(t.get("laji") or "") == "odota_tila":
+            # ⏳ HALLINTA 101 (Home 1, Niko jäi suihkussa pimeään): odota, kunnes liiketunnistin on `off`, enintään `enintaan_s` s,
+            # ja jatka silti (`continue_on_timeout`). Sammutusviive alkaa siis vasta kun liike on loppunut, ei ensimmäisestä on-reunasta.
+            # 🔴 Malli kootaan täällä: tunnus tarkistetaan (binary_sensor.*, ei alaviivalla alkavaa nimeä) ja tila on kiinteä `off`.
+            if str(t.get("on") or "off") != "off":
+                raise Hylatty("odota_tila_ei_kelpaa")
+            eid = self._entiteetti(t.get("laite_id") or t.get("id") or t.get("entity_id"))
+            if not re.fullmatch(r"binary_sensor\.[a-z0-9][a-z0-9_]*", eid):
+                raise Hylatty("odota_tila_vaatii_anturin")
+            s = self._luku(t.get("enintaan_s"), 1, ODOTA_TILA_MAX_S)
+            if s is None:
+                raise Hylatty("odotus_ei_kelpaa")
+            return {"wait_template": "{{ is_state('%s', 'off') }}" % eid,
+                    "timeout": {"hours": s // 3600, "minutes": (s % 3600) // 60, "seconds": s % 60},
+                    "continue_on_timeout": True}
         if str(t.get("laji") or "") == "kaikki_valot_pois":
             # 💡 1.46.1 [Niko 15.12.2026: «erottele tekniikan valoista ettei mikään laite sammu»]: EI HA:n «all»-kohdetta,
             # koska se sammuttaisi myös laitteiden merkki- ja tilavalot (Shellyn LED-rengas, radioiden valot). Kohteena
@@ -3322,7 +3338,7 @@ class Hallinta:
         # uudelleen kolmen minuutin odotuksen aikana. `restart` aloittaa
         # odotuksen alusta. Oletus on `single` kuten ennen; `restart` vain kun
         # palvelin sitä pyytää, ja vain kun automaatio oikeasti odottaa.
-        odottaa = any("delay" in a for a in askeleet)
+        odottaa = any("delay" in a or "wait_template" in a for a in askeleet)
         mode = "single"
         if str(tiedot.get("uudelleen") or "") == "alusta" and odottaa:
             mode = "restart"

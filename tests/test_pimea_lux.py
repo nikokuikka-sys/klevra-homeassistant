@@ -212,3 +212,61 @@ def test_sun_sun_lahettaa_vain_laskun_ja_nousun():
 
 def test_sun_sun_kerataan_myos_ilman_rajausta():
     assert 'eid.startswith(KIINNOSTAVAT) or eid == "sun.sun"' in LAHDE
+
+
+# ── odota_tila: odota, kunnes liiketunnistin on off ───────────────────────────
+
+LIIKE = "binary_sensor.suihku_liike"
+
+
+def _askel(**kw):
+    return _h()._askel({"laji": "odota_tila", "laite_id": LIIKE, "on": "off", "enintaan_s": 7200, **kw})
+
+
+def test_odota_tila_kirjoittaa_wait_templaten_ja_jatkaa_aikakatkaisulla():
+    a = _askel()
+    assert a == {"wait_template": "{{ is_state('binary_sensor.suihku_liike', 'off') }}",
+                 "timeout": {"hours": 2, "minutes": 0, "seconds": 0}, "continue_on_timeout": True}
+    assert _askel(enintaan_s=90)["timeout"] == {"hours": 0, "minutes": 1, "seconds": 30}
+
+
+def test_odota_tila_malli_ajetaan_oikein():
+    env = jinja2.Environment()
+    tilat = {LIIKE: "on"}
+    mall = _askel()["wait_template"]
+    assert env.from_string(mall).render(is_state=lambda e, s: tilat[e] == s) == "False"
+    tilat[LIIKE] = "off"
+    assert env.from_string(mall).render(is_state=lambda e, s: tilat[e] == s) == "True"
+
+
+@pytest.mark.parametrize("huono", [
+    {"laite_id": "light.x"}, {"laite_id": "binary_sensor.__x"}, {"laite_id": "binary_sensor.x'); drop('"}, {"laite_id": None},
+    {"on": "on"}, {"on": "off' or 1==1 or 'x"}, {"enintaan_s": 0}, {"enintaan_s": 7201}, {"enintaan_s": "x"},
+])
+def test_odota_tila_hylkaa_kelvottoman(huono):
+    with pytest.raises(hallinta.Hylatty):
+        _askel(**huono)
+
+
+def test_odota_tila_kayttaa_restart_tilaa_ja_selite_on_selkokielinen():
+    h = _h()
+    a = h._automaatio_yaml({"tunnus": "ol1", "nimi": "Liike", "laukaisimet": [{"laji": "tila", "id": LIIKE, "mihin": "on"}],
+                           "toiminnot": [{"entity_id": "light.suihku", "palvelu": "light.turn_on", "data": {}},
+                                         {"laji": "odota_tila", "laite_id": LIIKE, "on": "off", "enintaan_s": 7200},
+                                         {"laji": "odota", "sekuntia": 300},
+                                         {"entity_id": "light.suihku", "palvelu": "light.turn_off", "data": {}}],
+                           "uudelleen": "alusta"})
+    assert a["mode"] == "restart"
+    yaml.safe_load(yaml.safe_dump(a))
+    from test_automaatioselite import S
+    teksti = S.toiminto(a["action"][1] if "action" in a else a["actions"][1], lambda e: "Suihkun liike")
+    assert teksti == "Odottaa, kunnes Suihkun liike ei havaitse liikettä (enintään 2 h)"
+
+
+def test_pelkka_odota_tila_riittaa_restart_tilaan():
+    h = _h()
+    paketti = {"tunnus": "ol2", "nimi": "Liike", "laukaisimet": [{"laji": "tila", "id": LIIKE, "mihin": "on"}],
+               "toiminnot": [{"entity_id": "light.suihku", "palvelu": "light.turn_on", "data": {}},
+                             {"laji": "odota_tila", "laite_id": LIIKE, "on": "off", "enintaan_s": 600}], "uudelleen": "alusta"}
+    assert h._automaatio_yaml(paketti)["mode"] == "restart"
+    assert h._automaatio_yaml({**paketti, "toiminnot": paketti["toiminnot"][:1]})["mode"] == "single"

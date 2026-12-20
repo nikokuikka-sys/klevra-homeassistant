@@ -625,6 +625,7 @@ EHTO_LAJIT = (
 # 🌙 HALLINTA 101 / 1.134.0 (Home 3 → Home 5, Home 1 hyväksyi 20.12.2026, spec klevra-home docs/suunnitelmat/lisaosa-pimea-lux.md):
 # ehtolaji `pimea_lux` ja `sun.sun` (vain next_setting, next_rising) sekä illuminance-anturit jaetaan automaattisesti.
 # 🔴 HALLINTA_VERSIO/LISAOSA_VERSIO annetaan julkaisussa (Home 1): tämä PR ei nosta niitä.
+ODOTA_TILA_MAX_S = 7200   # odota_tila: enintään 2 h (HALLINTA 101)
 PIMEA_LUX_TAVAT = ("lux", "aurinko", "kumpi")
 PIMEA_LUX_VANHA_OLETUS_H = 6
 PIMEA_LUX_VANHA_MAX_H = 168

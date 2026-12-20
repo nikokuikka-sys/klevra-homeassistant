@@ -7,6 +7,7 @@ Puhdas moduuli: ei Home Assistantia. Entiteetin nimi haetaan parametrina annetul
 Kattaa sekä vanhan (`platform`, `service`) että uuden (`trigger`, `action`) avainmuodon.
 Tuntematon rakenne kerrotaan «Muu: <avain>», ei arvata. Enintään RIVEJA riviä osaa kohden, rivi enintään PITUUS merkkiä.
 """
+import re
 
 RIVEJA = 20
 PITUUS = 140
@@ -341,6 +342,10 @@ def toiminto(a, nimi=None):
         l = _lista(a["wait_for_trigger"])
         return "Odota: " + (laukaisin(l[0], nimi)[0].lower() + laukaisin(l[0], nimi)[1:] if l else "laukaisinta")
     if "wait_template" in a:
+        m = re.fullmatch(r"\{\{ is_state\('([a-z_]+\.[a-z0-9_]+)', 'off'\) \}\}", str(a["wait_template"]))
+        if m:
+            # ⏳ HALLINTA 101: Klevran odota_tila — odotetaan, kunnes anturi ei havaitse liikettä.
+            return f"Odottaa, kunnes {_kaikki(m.group(1), nimi)} ei havaitse liikettä" + (f" (enintään {_kesto(a['timeout'])})" if a.get("timeout") else "")
         return "Odota ehtoa (malli)"
     if "choose" in a:
         n = len(_lista(a["choose"])) + (1 if "default" in a else 0)
