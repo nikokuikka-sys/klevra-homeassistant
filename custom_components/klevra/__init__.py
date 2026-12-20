@@ -281,6 +281,12 @@ async def _async_setup_entry_sisus(hass, entry):
     lataus = LatausHallinta(hass)
     await lataus.lataa()
     hass.data[LATAUS_AVAIN] = lataus
+    # 🎬 HALLINTA 118: skenejen ajastus paikallisesti (skeneajastus_ha.py).
+    from .skeneajastus_ha import SKENE_AVAIN, SkeneHa
+
+    skene = SkeneHa(hass)
+    await skene.lataa()
+    hass.data[SKENE_AVAIN] = skene
     # ⚡ HALLINTA 86: paikallinen kuormanhallinta (kuormanhallinta_ha.py); ladataan aikataulun jälkeen (rajaa sen komennot).
     from .kuormanhallinta_ha import KUORMA_AVAIN, KuormaHa
 
@@ -416,6 +422,10 @@ async def async_unload_entry(hass, entry):
     if lataus is not None:
         await lataus.tallenna()
         lataus.lopeta()
+    skene = hass.data.pop("klevra_skene_ajastus", None)
+    if skene is not None:
+        await skene.tallenna()
+        skene.lopeta()
     puhaltimet = hass.data.pop("klevra_puhaltimet", None)
     if puhaltimet is not None:
         await puhaltimet.tallenna()

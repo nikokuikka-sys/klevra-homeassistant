@@ -2536,6 +2536,33 @@ class Hallinta:
     async def _lataus_aikataulu_tila(self, _tiedot):
         return self._lataus_olio().kuvaus()
 
+    # ── 🎬 Skenejen ajastus paikallisesti (HALLINTA 118, klevra-home tilanne-ajastus-ha-1221.md) ──
+    #
+    # 🔴 Kiinteät rajat skeneajastus.py:ssä: ei lukon avausta, hälyttimen purkua, oven avausta eikä lämpöpiirejä, vaikka palvelin pyytäisi.
+
+    def _skene_olio(self):
+        o = self.hass.data.get("klevra_skene_ajastus")
+        if o is None:
+            raise Hylatty("skene_ajastus_ei_kaytossa")
+        return o
+
+    async def _skene_tee(self, teko):
+        from .skeneajastus import SkeneVirhe
+
+        try:
+            return await teko(self._skene_olio())
+        except SkeneVirhe as e:
+            raise Hylatty(str(e)) from None
+
+    async def _skene_ajastus_aseta(self, tiedot):
+        return await self._skene_tee(lambda o: o.aseta(tiedot))
+
+    async def _skene_ajastus_poista(self, tiedot):
+        return await self._skene_tee(lambda o: o.poista(tiedot))
+
+    async def _skene_ajastus_tila(self, _tiedot):
+        return self._skene_olio().kuvaus()
+
     # ── ⚡ Paikallinen kuormanhallinta (HALLINTA 86, Niko 19.12.2026, klevra-home kuorma-paikallinen-1219.md) ──
     #
     # 🔴 Palvelin lähettää asetukset vain kun Home ohjaa. Lisäosa säätää laturin virtaa mittarin tilatapahtumista (kuormanhallinta.py).

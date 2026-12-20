@@ -240,7 +240,7 @@ RYHMA_MAX = 10
 # ── 1.123.0 (HALLINTA_VERSIO 95, ei uusia toimintoja): heartbeat ei_kaynnissa – käynnistymättömät integraatiot automaattista diagnoosia varten (Home 4, #195) ──
 # ── 1.124.0 (HALLINTA_VERSIO 95, ei uusia toimintoja): välitön autopäivitys (itsepaivitys.heti) ja yöpäivityksen HACS-restartin esteiden uusintatarkistus (Home 9, #197) ──
 # 1.151.0 / HALLINTA_VERSIO 117 (Home 8): lampopiiri_aseta – paikallinen lämpöpiiri (rele + lämpöanturi, NC/NO, hystereesi, vähimmäisajat, jäätymissuoja 5 °C, anturivika → ylläpitosykli 15 min päällä / 45 min pois + ilmoitus), toimii ilman nettiä.
-HALLINTA_VERSIO = 117
+HALLINTA_VERSIO = 118
 HUONEEN_VALOT_OHITA_MAX = 50   # huoneen_valot: Varttivahdin ohitettavien valojen enimmäismäärä
 # 1.125.0 (Home 4 #200): LK-diagnoosi vaihe D, rakenteen muoto ja nova-alustan kokeet (vain HTTP-koodit ja muoto).
 # 1.126.0 (Home 4 #202): LK-diagnoosi, nova-kohdelista ja ketju kohteeseen (vain HTTP-koodit ja muoto).
@@ -273,7 +273,8 @@ HUONEEN_VALOT_OHITA_MAX = 50   # huoneen_valot: Varttivahdin ohitettavien valoje
 # 1.147.0 / HALLINTA_VERSIO 113 (Home 10, Home 3, Niko 20.12.2026): media_kuva – soittimen kansikuva pienennettynä (≤ 150 kt, ei tallenneta) ja havaintoon media_duration, media_position, media_position_updated_at, app_name, media_album_name, kuva, kuva_v.
 # 1.149.0 / HALLINTA_VERSIO 115 (Home 10, Home 3, Niko 20.12.2026): lähiverkko-ohjaus mediasoittimelle – lajit media_toisto (toista, tauko, edellinen, seuraava) ja media_aani (0–100, mykista, aanet); ei virtaa, play_media- eikä join-palveluja.
 # 1.150.0 / HALLINTA_VERSIO 116 (Home 10, Home 2, Niko 20.12.2026): GET /api/klevra/lahi/tilat – lähiverkon tilojen luku samalla avaimella ja otsakkeella kuin POST; vain light, switch, fan, input_boolean, remote ja media_player; ?id=-rajaus, 256 kt:n katkaisu, `tilat: 1` versiovastaukseen.
-LISAOSA_VERSIO = "1.151.0"
+# 1.152.0 / HALLINTA_VERSIO 118 (Home 10, Home 11, Niko 20.12.2026): skene_ajastus_aseta, skene_ajastus_poista, skene_ajastus_tila – tilanteiden (skenejen) ajastus paikallisesti: kello tai aurinko, viikonpäivät, loppu, yön yli, myöhästyneet >10 min vain kirjataan; ei lukon avausta, hälyttimen purkua eikä lämpöpiirejä.
+LISAOSA_VERSIO = "1.152.0"
 #    HALLINTA 82 (Home 7, Home 1 18.12.2026; versionumero annetaan julkaisussa): lataus_aikataulu – laturin älylataus kotona
 #    (Shelly EVE01 HA:n kautta): virtaraja (number.*, A) ja latauskytkin (switch.*, SAMA laite) jaksoittain, enintään 6 h, palautus ja käsin-ohitus 2 h.
 #    HALLINTA 83 (Home 9, Home 1 18.12.2026; versionumero annetaan julkaisussa): ilmanvaihto_profiili – Valloxin profiili ajastimella (vallox.set_profile).
@@ -285,6 +286,9 @@ LISAOSA_VERSIO = "1.151.0"
 #    HALLINTA 84 (Home 4, Home 1 18.12.2026; versionumero annetaan julkaisussa): varaajat, varaaja_aseta – lämminvesivaraajan laskennallinen
 #    kulutus (water_heater.*: current_temperature + temperature → vastus päällä/pois hystereesillä; teho, energia, lämmittää).
 HALLINTA_TOIMINNOT = (
+    "skene_ajastus_aseta",      # 🎬 HALLINTA 118 (klevra-home tilanne-ajastus-ha-1221.md): {versio, tilanteet[≤100]: {id, nimi, paivat[0=su..6=la], alku{laji: kello|aurinko}, loppu?, toiminnot[], lopeta_toiminnot[], ohita[]}} → {versio, voimassa, sijainti_asetettu, kuittaukset}
+    "skene_ajastus_poista",     # {versio}: kaikki tilanteet pois
+    "skene_ajastus_tila",       # vain luku: {versio, voimassa, sijainti_asetettu, kuittaukset[≤50]}
     # ── 📌 HALLINTA 90 (Home 8, Niko 19.12.2026 Shelly-apuri erä 4; versionumero annetaan julkaisussa) ──
     # ── 📡 HALLINTA 95 (Home 8, Niko 19.12.2026 Shelly BLU; versionumero annetaan julkaisussa) ──
     "shelly_ble",               # {laitteet[≤10]: {id, mac}, tila?: auto|passive} → {tulokset: [{id, tulos}]}; Shelly-entryn ble_scanner_mode päälle (ei ylikirjoita käyttäjän valintaa), reload
