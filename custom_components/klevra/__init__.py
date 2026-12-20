@@ -710,13 +710,20 @@ class Klevrasilta:
             # 🌙 HALLINTA 101: vain seuraava lasku ja nousu (ISO-aika); azimut, korkeus ja muut jäävät kotiin.
             return {k: str(tila.attributes[k])[:40] for k in ("next_setting", "next_rising") if tila.attributes.get(k)}
         for avain, arvo in list(tila.attributes.items())[:ATTR_MAARA_KATTO]:
-            if avain in ("entity_picture", "access_token", "friendly_name") or avain in SIJAINTI_ATTR:
+            if avain in ("entity_picture", "entity_picture_local", "media_image_url", "access_token", "friendly_name") or avain in SIJAINTI_ATTR:
                 continue
             # Lista pidetään vain jos se on lyhyt ja alkiot yksinkertaisia (hvac_modes, options, rgb_color …);
             # 🕘 aikaleimat (last_triggered) ISO-tekstinä. Säännöt: attribuutit.arvo (testattu).
             a = attribuutit.arvo(arvo, ATTR_MERKKI_KATTO)
             if a is not attribuutit.PUUTTUU:
                 ulos[avain] = a
+        if tila.entity_id.startswith("media_player."):
+            # 🖼 HALLINTA 113: kesto/positio/sovellus/kuva-merkintä tarkistettuina; kuvaosoite ei lähde (mediakuva.kentat)
+            from . import mediakuva
+
+            for avain in ("media_duration", "media_position", "media_position_updated_at", "app_name", "media_album_name"):
+                ulos.pop(avain, None)
+            ulos.update(mediakuva.kentat(tila.attributes))
         return ulos
 
     def _kerää(self, vain=None):
