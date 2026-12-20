@@ -239,7 +239,7 @@ RYHMA_MAX = 10
 # ── 1.122.0 / HALLINTA_VERSIO 95: shelly_ble ja bthome_hyvaksy – Shellyn BLU-yhdyskäytävä ja BTHome-laitteiden hyväksyntä (Home 8, #190) ──
 # ── 1.123.0 (HALLINTA_VERSIO 95, ei uusia toimintoja): heartbeat ei_kaynnissa – käynnistymättömät integraatiot automaattista diagnoosia varten (Home 4, #195) ──
 # ── 1.124.0 (HALLINTA_VERSIO 95, ei uusia toimintoja): välitön autopäivitys (itsepaivitys.heti) ja yöpäivityksen HACS-restartin esteiden uusintatarkistus (Home 9, #197) ──
-HALLINTA_VERSIO = 106
+HALLINTA_VERSIO = 107
 HUONEEN_VALOT_OHITA_MAX = 50   # huoneen_valot: Varttivahdin ohitettavien valojen enimmäismäärä
 # 1.125.0 (Home 4 #200): LK-diagnoosi vaihe D, rakenteen muoto ja nova-alustan kokeet (vain HTTP-koodit ja muoto).
 # 1.126.0 (Home 4 #202): LK-diagnoosi, nova-kohdelista ja ketju kohteeseen (vain HTTP-koodit ja muoto).
@@ -261,7 +261,8 @@ HUONEEN_VALOT_OHITA_MAX = 50   # huoneen_valot: Varttivahdin ohitettavien valoje
 # 1.137.2 / HALLINTA_VERSIO 104, ei uusia toimintoja (Home 7 #238): liike-, läsnäolo- ja occupancy-binary_sensorit kulkevat tilatyönnössä heti (sovelluksen välitön päivitys).
 # 1.138.0 / HALLINTA_VERSIO 105 (Home 5 #240): päivitykset sisältää myös asennetut HACS/Marketplace-integraatiot (hacs:owner/repo, commit-versiot), paivita ja paivita_kaikki asentavat ne.
 # 1.139.0 / HALLINTA_VERSIO 106 (Home 10 + Home 3): automaation toiminto {laji: huoneen_valot, huone|kerros, kyky onoff|kirkkaus, arvo, ohita?} – valot HA-alueen tai -kerroksen dynaamisella kohteella; Varttivahdin laitteet ohitetaan ajossa ja kirjataan lokikirjaan.
-LISAOSA_VERSIO = "1.139.0"
+# 1.140.0 / HALLINTA_VERSIO 107 (Home 7): kytkinlaturin älylataus – lataus_aikataulu tyyppi "kytkin" ilman virta_entityä, jaksot ≥ 15 min, vaihtoväli ≥ 15 min, tuntematon tila → ei komentoja.
+LISAOSA_VERSIO = "1.140.0"
 #    HALLINTA 82 (Home 7, Home 1 18.12.2026; versionumero annetaan julkaisussa): lataus_aikataulu – laturin älylataus kotona
 #    (Shelly EVE01 HA:n kautta): virtaraja (number.*, A) ja latauskytkin (switch.*, SAMA laite) jaksoittain, enintään 6 h, palautus ja käsin-ohitus 2 h.
 #    HALLINTA 83 (Home 9, Home 1 18.12.2026; versionumero annetaan julkaisussa): ilmanvaihto_profiili – Valloxin profiili ajastimella (vallox.set_profile).
@@ -296,8 +297,8 @@ HALLINTA_TOIMINNOT = (
     # ── 🌬 HALLINTA 83 (Home 9, Home 1 18.12.2026 ilmanvaihtonäkymä) ──
     "ilmanvaihto_profiili",     # {entiteetti: fan.* (vallox), profiili: home|away|boost|fireplace|extra|auto, minuutit 1–65534 TAI ei_rajaa: true (vain boost/fireplace/extra)} → vallox.set_profile
     # ── 🔌 HALLINTA 82 (Home 7, Niko 18.12.2026 Shelly EVE01) ──
-    "lataus_aikataulu",         # {virta_entity: number.*, kytkin_entity: switch.* (sama laite), kh, versio, voimassa_asti, jaksot[≤24]: {alku, loppu, ampeerit}}: ajetaan voimassa_asti (≤ 6 h) asti, sitten palautus
-    "lataus_aikataulu_poista",  # {virta_entity?}: aikataulu pois ja laturi takaisin talteen otettuun tilaan
+    "lataus_aikataulu",         # 🔌 kytkinlaturi (Home 1 20.12.2026, versio annetaan julkaisussa: 1.140.0 / HALLINTA 107): {tyyppi: "kytkin", kytkin_entity, kh, versio, voimassa_asti, jaksot[]: {alku, loppu}, min_vaihto_s? (≥ 900)} ilman virta_entity:ä – vain on/off, jakso ja tauko ≥ 15 min, tuntematon tila → ei komentoja. Muuten: {virta_entity: number.*, kytkin_entity: switch.* (sama laite), kh, versio, voimassa_asti, jaksot[≤24]: {alku, loppu, ampeerit}}: ajetaan voimassa_asti (≤ 6 h) asti, sitten palautus
+    "lataus_aikataulu_poista",  # {virta_entity? | kytkin_entity?}: aikataulu pois ja laturi takaisin talteen otettuun tilaan (kytkinlaturi: kytkimen tunnuksella)
     "lataus_aikataulu_tila",    # {aikataulut: [{virta_entity, kytkin_entity, kh, versio, voimassa_asti, nyt, viimeisin_virhe?, tauko_asti?}]}
     # ── 📷 HALLINTA 81 (Home 9, Niko 18.12.2026 Ring; 1.105.0) ──
     "kamera_kuva",  # {entiteetti: camera.*, leveys 160–1280 (oletus 640)} → {kamera_kuva: {tyyppi, kuva_base64 ≤ 400 kt, ...}}; vain luku, kuvaa ei tallenneta (kamerakuva.py; HALLINTA 98)
