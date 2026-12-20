@@ -27,7 +27,12 @@ SALLITUT = {
     "kirkkaus": ("light",),
     "varilampo": ("light",),
     "kaukokomento": ("remote",),
+    # 🎵 HALLINTA 115 (Home 3, Niko 20.12.2026): median toisto ja ääni kotiverkossa. TIUKASTI: ei turn_on / turn_off / play_media / join,
+    # koska ne voivat herättää television tai muuttaa ryhmiä. Vain alla olevat arvot (ks. palvelu()).
+    "media_toisto": ("media_player",),
+    "media_aani": ("media_player",),
 }
+MEDIA_TOISTO = {"toista": "media_play", "tauko": "media_pause", "edellinen": "media_previous_track", "seuraava": "media_next_track"}
 LISALAJIT = ("palo_kuittaa",)   # 1.57.0: ei entiteettiä, ks. post()
 KAUKO_KOMENTO = set("ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_")
 VIRHEITA_KATTO = 10
@@ -67,6 +72,18 @@ def palvelu(entity_id: str, kyky: str, arvo):
         if not 1000 <= k <= 10000:
             raise LahiVirhe("arvo_rajojen_ulkopuolella")
         return "light", "turn_on", {"entity_id": eid, "color_temp_kelvin": k}
+    if kyky == "media_toisto":
+        pal = MEDIA_TOISTO.get(arvo) if isinstance(arvo, str) else None
+        if pal is None:
+            raise LahiVirhe("arvo_rajojen_ulkopuolella")
+        return "media_player", pal, {"entity_id": eid}
+    if kyky == "media_aani":
+        if arvo in ("mykista", "aanet") and isinstance(arvo, str):
+            return "media_player", "volume_mute", {"entity_id": eid, "is_volume_muted": arvo == "mykista"}
+        # kokonaisluku 0–100 (totuusarvo, teksti ja murtoluku hylätään)
+        if isinstance(arvo, bool) or not isinstance(arvo, (int, float)) or arvo != arvo or arvo != int(arvo) or not 0 <= arvo <= 100:
+            raise LahiVirhe("arvo_rajojen_ulkopuolella")
+        return "media_player", "volume_set", {"entity_id": eid, "volume_level": int(arvo) / 100}
     komento = str(arvo or "").upper()
     if not komento or len(komento) > 40 or not set(komento) <= KAUKO_KOMENTO:
         raise LahiVirhe("arvo_rajojen_ulkopuolella")
