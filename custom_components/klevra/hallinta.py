@@ -2478,7 +2478,7 @@ class Hallinta:
         return await self._lataus_tee(lambda o: o.aseta(tiedot))
 
     async def _lataus_aikataulu_poista(self, tiedot):
-        return await self._lataus_tee(lambda o: o.poista((tiedot or {}).get("virta_entity")))
+        return await self._lataus_tee(lambda o: o.poista((tiedot or {}).get("virta_entity") or (tiedot or {}).get("kytkin_entity")))
 
     async def _lataus_aikataulu_tila(self, _tiedot):
         return self._lataus_olio().kuvaus()

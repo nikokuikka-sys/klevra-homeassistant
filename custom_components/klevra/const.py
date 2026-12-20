@@ -296,8 +296,8 @@ HALLINTA_TOIMINNOT = (
     # ── 🌬 HALLINTA 83 (Home 9, Home 1 18.12.2026 ilmanvaihtonäkymä) ──
     "ilmanvaihto_profiili",     # {entiteetti: fan.* (vallox), profiili: home|away|boost|fireplace|extra|auto, minuutit 1–65534 TAI ei_rajaa: true (vain boost/fireplace/extra)} → vallox.set_profile
     # ── 🔌 HALLINTA 82 (Home 7, Niko 18.12.2026 Shelly EVE01) ──
-    "lataus_aikataulu",         # {virta_entity: number.*, kytkin_entity: switch.* (sama laite), kh, versio, voimassa_asti, jaksot[≤24]: {alku, loppu, ampeerit}}: ajetaan voimassa_asti (≤ 6 h) asti, sitten palautus
-    "lataus_aikataulu_poista",  # {virta_entity?}: aikataulu pois ja laturi takaisin talteen otettuun tilaan
+    "lataus_aikataulu",         # 🔌 kytkinlaturi (Home 1 20.12.2026, versio annetaan julkaisussa: 1.140.0 / HALLINTA 107): {tyyppi: "kytkin", kytkin_entity, kh, versio, voimassa_asti, jaksot[]: {alku, loppu}, min_vaihto_s? (≥ 900)} ilman virta_entity:ä – vain on/off, jakso ja tauko ≥ 15 min, tuntematon tila → ei komentoja. Muuten: {virta_entity: number.*, kytkin_entity: switch.* (sama laite), kh, versio, voimassa_asti, jaksot[≤24]: {alku, loppu, ampeerit}}: ajetaan voimassa_asti (≤ 6 h) asti, sitten palautus
+    "lataus_aikataulu_poista",  # {virta_entity? | kytkin_entity?}: aikataulu pois ja laturi takaisin talteen otettuun tilaan (kytkinlaturi: kytkimen tunnuksella)
     "lataus_aikataulu_tila",    # {aikataulut: [{virta_entity, kytkin_entity, kh, versio, voimassa_asti, nyt, viimeisin_virhe?, tauko_asti?}]}
     # ── 📷 HALLINTA 81 (Home 9, Niko 18.12.2026 Ring; 1.105.0) ──
     "kamera_kuva",  # {entiteetti: camera.*, leveys 160–1280 (oletus 640)} → {kamera_kuva: {tyyppi, kuva_base64 ≤ 400 kt, ...}}; vain luku, kuvaa ei tallenneta (kamerakuva.py; HALLINTA 98)

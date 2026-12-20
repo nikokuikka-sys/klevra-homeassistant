@@ -64,9 +64,10 @@ class LatausHallinta:
 
     async def aseta(self, tiedot):
         t = tiedot or {}
-        v, k = t.get("virta_entity"), t.get("kytkin_entity")
+        v, k = t.get("virta_entity") or None, t.get("kytkin_entity")   # virta_entity puuttuu = 🔌 kytkinlaturi (HALLINTA 107)
         tulos = self.a.aseta(v, k, t.get("kh"), t.get("versio"), t.get("voimassa_asti"), t.get("jaksot"),
-                             self.laite(v) if isinstance(v, str) else None, self.laite(k) if isinstance(k, str) else None, time.time())
+                             self.laite(v) if isinstance(v, str) else None, self.laite(k) if isinstance(k, str) else None, time.time(),
+                             t.get("min_vaihto_s"), t.get("tyyppi") == "kytkin")
         await self._aja()
         _LOGGER.info("lataus-aikataulu %s versio %s", v, t.get("versio"))
         return {"voimassa_asti": tulos["voimassa_asti"], **self.kuvaus()}

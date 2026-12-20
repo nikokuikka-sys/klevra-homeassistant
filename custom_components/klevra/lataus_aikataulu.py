@@ -18,6 +18,10 @@ Periaatteet:
     tilassa) ARMAHDUS_S sekunnin jälkeen, aikataulu TAUOLLE 2 h, eikä käsin asetettua tilaa palauteta. Näin esim. laturin oma
     «lataus valmis» -sammutus tai käyttäjän oma muutos ei jää taistelemaan aikataulua vastaan.
   · Lokiin vain entiteetti, tila ja ampeerit. Tunnisteita ei koskaan.
+  · 🔌 KYTKINLATURI (HALLINTA 107, Niko 20.12.2026, Home 1): `virta_entity` puuttuu → vain on/off-kytkin (esim. 16 A:n Shelly-rele), avain on
+    kytkimen entity_id. Ei ampeerejä, ei virta-actionia. 🔴 Releen ei saa räpsyä: jakso ≥ MIN_VAIHTO_S ja jaksojen väli joko 0 tai ≥ MIN_VAIHTO_S
+    (muuten `jakso_liian_lyhyt` / `tauko_liian_lyhyt`), ja ajossa kytkintä ei vaihdeta alle MIN_VAIHTO_S edellisestä vaihdosta (vahti kestää
+    uudelleenkäynnistyksen). 🔴 Fail-closed: kytkimen tila tuntematon (unknown/unavailable) → ei komentoja. Sama kytkin ei voi olla kahdessa aikataulussa.
 Säännöt palauttavat toimet; HA-kerros (lataus_aikataulu_ha.py) tekee ne:
   ("virta", number_entity, ampeerit) · ("kytkin", switch_entity, "on" | "off")
 """
@@ -29,6 +33,8 @@ MAX_KESTO_S = 6 * 3600
 TAUKO_S = 2 * 3600
 ARMAHDUS_S = 120
 TOLERANSSI_A = 0.5
+MIN_VAIHTO_S = 15 * 60          # 🔌 kytkinlaturi: vähimmäisajo ja -tauko (releen suoja)
+MAX_VAIHTO_S = 2 * 3600
 KH = re.compile(r"^[A-Za-z0-9_-]{1,80}$")
 NUMERO = re.compile(r"^number\.[a-z0-9_]{1,80}$")
 KYTKIN = re.compile(r"^switch\.[a-z0-9_]{1,80}$")
@@ -75,7 +81,8 @@ class LatausAikataulut:
             try:
                 self.a[eid] = {
                     "kh": str(r["kh"]), "versio": int(r["versio"]), "voimassa_asti": float(r["voimassa_asti"]), "kytkin": str(r["kytkin"]),
-                    "jaksot": [{"alku": float(j["alku"]), "loppu": float(j["loppu"]), "ampeerit": float(j["ampeerit"])} for j in r["jaksot"]],
+                    "jaksot": [{"alku": float(j["alku"]), "loppu": float(j["loppu"]), "ampeerit": float(j.get("ampeerit") or 0)} for j in r["jaksot"]],
+                    "kytkinlaturi": bool(r.get("kytkinlaturi")), "min_vaihto_s": float(r.get("min_vaihto_s") or MIN_VAIHTO_S), "vaihto": r.get("vaihto"),
                     "talteen": r.get("talteen"), "ajettu": r.get("ajettu"), "virhe": r.get("virhe"),
                     "odotettu": r.get("odotettu"), "tauko_asti": r.get("tauko_asti"), "tauko_syy": r.get("tauko_syy"),
                 }
@@ -87,27 +94,42 @@ class LatausAikataulut:
 
     # ── Pyynnöt ────────────────────────────────────────────────────────
 
-    def aseta(self, virta_eid, kytkin_eid, kh, versio, voimassa_asti, jaksot, virta, kytkin, nyt):
+    def aseta(self, virta_eid, kytkin_eid, kh, versio, voimassa_asti, jaksot, virta, kytkin, nyt, min_vaihto_s=None, kytkinlaturi=False):
         """Tallenna aikataulu. `virta` = {tila, arvo, min, max, yksikko, laite_id} (number), `kytkin` = {tila, laite_id} (switch);
         None = ei löydy. Palauttaa {"voimassa_asti": epoch (leikattu)}."""
-        if not isinstance(virta_eid, str) or not NUMERO.match(virta_eid):
+        kl = virta_eid is None and kytkinlaturi is True   # 🔌 kytkinlaturi vain nimenomaisella pyynnöllä (tyyppi 'kytkin'); puuttuva virta_entity ei riitä
+        if not kl and (not isinstance(virta_eid, str) or not NUMERO.match(virta_eid)):
             raise LatausVirhe("entiteetti_ei_kelpaa")
         if not isinstance(kytkin_eid, str) or not KYTKIN.match(kytkin_eid):
             raise LatausVirhe("kytkin_ei_kelpaa")
-        if virta is None or kytkin is None:
-            raise LatausVirhe("entiteettia_ei_loydy")
-        if virta.get("yksikko") != "A":
-            raise LatausVirhe("ei_virtaraja")
-        mn, mx = virta.get("min"), virta.get("max")
-        if not all(isinstance(x, (int, float)) and not isinstance(x, bool) and x == x for x in (mn, mx)) or not mx >= mn or mx <= 0:
-            raise LatausVirhe("virtarajat_puuttuvat")
-        if not virta.get("laite_id") or virta.get("laite_id") != kytkin.get("laite_id"):
-            raise LatausVirhe("kytkin_eri_laitteelta")   # 🔴 vain saman laitteen kytkin
+        avain = kytkin_eid if kl else virta_eid
+        if kl:
+            if kytkin is None:
+                raise LatausVirhe("entiteettia_ei_loydy")
+            mn = mx = None
+        else:
+            if virta is None or kytkin is None:
+                raise LatausVirhe("entiteettia_ei_loydy")
+            if virta.get("yksikko") != "A":
+                raise LatausVirhe("ei_virtaraja")
+            mn, mx = virta.get("min"), virta.get("max")
+            if not all(isinstance(x, (int, float)) and not isinstance(x, bool) and x == x for x in (mn, mx)) or not mx >= mn or mx <= 0:
+                raise LatausVirhe("virtarajat_puuttuvat")
+            if not virta.get("laite_id") or virta.get("laite_id") != kytkin.get("laite_id"):
+                raise LatausVirhe("kytkin_eri_laitteelta")   # 🔴 vain saman laitteen kytkin
+        # 🔴 sama kytkin ei koskaan kahdessa aikataulussa (kaksoisohjaus)
+        if any(k != avain and r["kytkin"] == kytkin_eid for k, r in self.a.items()) or (not kl and kytkin_eid in self.a):
+            raise LatausVirhe("kytkin_jo_ohjattu")
+        vali = MIN_VAIHTO_S
+        if kl and min_vaihto_s is not None:
+            if isinstance(min_vaihto_s, bool) or not isinstance(min_vaihto_s, (int, float)) or min_vaihto_s != min_vaihto_s:
+                raise LatausVirhe("min_vaihto_ei_kelpaa")
+            vali = min(MAX_VAIHTO_S, max(MIN_VAIHTO_S, float(min_vaihto_s)))   # 🔴 ei alle 15 min
         if not isinstance(kh, str) or not KH.match(kh):
             raise LatausVirhe("kh_ei_kelpaa")
         if isinstance(versio, bool) or not isinstance(versio, int) or versio < 0:
             raise LatausVirhe("versio_ei_kelpaa")
-        vanha = self.a.get(virta_eid)
+        vanha = self.a.get(avain)
         if vanha is not None and versio < vanha["versio"]:
             raise LatausVirhe("vanhentunut_versio")
         asti = min(lue_aika(voimassa_asti), nyt + MAX_KESTO_S)
@@ -123,12 +145,20 @@ class LatausAikataulut:
             if loppu <= alku or (edellinen_loppu is not None and alku < edellinen_loppu):
                 raise LatausVirhe("jaksot_ei_kelpaa")   # nousevassa järjestyksessä, ei päällekkäin
             edellinen_loppu = loppu
-            a = _luku(j.get("ampeerit"), "ampeerit_ei_kelpaa")
-            if a < mn or a > mx:
-                raise LatausVirhe("ampeerit_rajan_ulkopuolella")   # 🔴 ei yli laitteen rajan
+            if kl:
+                a = 0.0
+                if loppu - alku < vali:
+                    raise LatausVirhe("jakso_liian_lyhyt")          # 🔴 rele ei räpsy: vähimmäisajo
+            else:
+                a = _luku(j.get("ampeerit"), "ampeerit_ei_kelpaa")
+                if a < mn or a > mx:
+                    raise LatausVirhe("ampeerit_rajan_ulkopuolella")   # 🔴 ei yli laitteen rajan
+            if kl and puhdas and 0 < alku - puhdas[-1]["loppu"] < vali:
+                raise LatausVirhe("tauko_liian_lyhyt")              # 🔴 vähimmäistauko (väli 0 = yhtäjaksoinen)
             puhdas.append({"alku": alku, "loppu": loppu, "ampeerit": a})
-        self.a[virta_eid] = {
+        self.a[avain] = {
             "kh": kh, "versio": versio, "voimassa_asti": asti, "kytkin": kytkin_eid, "jaksot": puhdas,
+            "kytkinlaturi": kl, "min_vaihto_s": vali, "vaihto": vanha.get("vaihto") if vanha else None,
             "talteen": vanha["talteen"] if vanha else None,
             "ajettu": None, "virhe": None, "odotettu": None,
             **({"tauko_asti": vanha["tauko_asti"], "tauko_syy": vanha.get("tauko_syy")} if vanha and vanha.get("tauko_asti") else {}),
@@ -137,7 +167,7 @@ class LatausAikataulut:
 
     def poista(self, virta_eid=None):
         """Poista aikataulu (ilman entiteettiä kaikki). Palauttaa palautustoimet talteen otetuille laitteille."""
-        if virta_eid is not None and (not isinstance(virta_eid, str) or not NUMERO.match(virta_eid)):
+        if virta_eid is not None and (not isinstance(virta_eid, str) or not (NUMERO.match(virta_eid) or KYTKIN.match(virta_eid))):
             raise LatausVirhe("entiteetti_ei_kelpaa")
         toimet = []
         for eid in ([virta_eid] if virta_eid else list(self.a)):
@@ -196,7 +226,8 @@ class LatausAikataulut:
                 toimet += self._palauta(eid, r["kytkin"], r["talteen"]) if r.get("talteen") else []
                 del self.a[eid]
                 continue
-            virta, kytkin = laite_fn(eid), laite_fn(r["kytkin"])
+            kl = bool(r.get("kytkinlaturi"))
+            virta, kytkin = ({} if kl else laite_fn(eid)), laite_fn(r["kytkin"])
             if r.get("tauko_asti"):
                 if nyt < r["tauko_asti"]:
                     continue
@@ -216,6 +247,14 @@ class LatausAikataulut:
             if virta is None or kytkin is None:
                 r["virhe"] = "entiteettia_ei_loydy"
                 continue
+            if kl and kytkin.get("tila") not in ("on", "off"):
+                r["virhe"] = "kytkin_tila_tuntematon"      # 🔴 fail-closed: tuntematon tila → ei komentoja (ei yritetä uudelleen ennen kuin tila tiedetään)
+                continue
+            if kl:
+                haluttu = "off" if i is None else "on"
+                if kytkin.get("tila") != haluttu and r.get("vaihto") is not None and nyt - r["vaihto"] < r.get("min_vaihto_s", MIN_VAIHTO_S):
+                    r["virhe"] = None
+                    continue                                 # 🔴 vähimmäisaika edellisestä vaihdosta: odotetaan, yritetään seuraavalla kierroksella
             if r.get("talteen") is None:          # alkuperäinen tila talteen ennen ensimmäistä komentoa
                 v = _numero(virta)
                 r["talteen"] = {"virta": v, "kytkin": kytkin.get("tila") if kytkin.get("tila") in ("on", "off") else None}
@@ -225,6 +264,10 @@ class LatausAikataulut:
                 if kytkin.get("tila") != "off":
                     uudet.append(("kytkin", r["kytkin"], "off"))
                 odotettu["kytkin"] = "off"
+            elif kl:
+                if kytkin.get("tila") != "on":
+                    uudet.append(("kytkin", r["kytkin"], "on"))
+                odotettu["kytkin"] = "on"
             else:
                 a = self._rajaa(r["jaksot"][i]["ampeerit"], virta)
                 v = _numero(virta)
@@ -234,6 +277,8 @@ class LatausAikataulut:
                     uudet.append(("kytkin", r["kytkin"], "on"))
                 odotettu["virta"], odotettu["kytkin"] = a, "on"
             r["ajettu"], r["virhe"], r["odotettu"] = avain, None, odotettu
+            if kl and uudet:
+                r["vaihto"] = nyt
             toimet += uudet
         return toimet
 
@@ -243,8 +288,9 @@ class LatausAikataulut:
         for eid, r in self.a.items():
             i = self._jakso(r, nyt)
             ulos.append({
-                "virta_entity": eid, "kytkin_entity": r["kytkin"], "kh": r["kh"], "versio": r["versio"], "voimassa_asti": iso(r["voimassa_asti"]),
-                "nyt": {"tila": "tauko"} if i is None else {"tila": "lataa", "ampeerit": r["jaksot"][i]["ampeerit"], "loppu": iso(r["jaksot"][i]["loppu"])},
+                "virta_entity": None if r.get("kytkinlaturi") else eid, "tyyppi": "kytkin" if r.get("kytkinlaturi") else "saato",
+                "kytkin_entity": r["kytkin"], "kh": r["kh"], "versio": r["versio"], "voimassa_asti": iso(r["voimassa_asti"]),
+                "nyt": {"tila": "tauko"} if i is None else ({"tila": "lataa", "loppu": iso(r["jaksot"][i]["loppu"])} if r.get("kytkinlaturi") else {"tila": "lataa", "ampeerit": r["jaksot"][i]["ampeerit"], "loppu": iso(r["jaksot"][i]["loppu"])}),
                 **({"viimeisin_virhe": r["virhe"]} if r.get("virhe") else {}),
                 **({"tauko_asti": iso(r["tauko_asti"]), "tauko_syy": r.get("tauko_syy") or "kasin_muutos"} if r.get("tauko_asti") and nyt < r["tauko_asti"] else {}),
             })

@@ -152,7 +152,7 @@ def test_poisto_palauttaa_ja_ilman_komentoa_ei_toimia():
     a.tick(T + 1, laite(d))
     assert a.poista() == [("virta", V, 16.0), ("kytkin", K, "off")]
     with pytest.raises(L.LatausVirhe, match="entiteetti_ei_kelpaa"):
-        a.poista("switch.x")
+        a.poista("light.x")   # switch.* on nyt kelvollinen avain (kytkinlaturi, HALLINTA 107)
 
 
 def test_kasin_ohitus_tauko_2h_eika_palauteta():
