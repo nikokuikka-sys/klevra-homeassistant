@@ -244,7 +244,8 @@ HALLINTA_VERSIO = 97
 # 1.126.0 (Home 4 #202): LK-diagnoosi, nova-kohdelista ja ketju kohteeseen (vain HTTP-koodit ja muoto).
 # 1.127.0 (Home 4 #204, #205; Home 2 #206): LK-tulkinta uusi_alusta, venttiilin tuntematon tila ja kuittaamaton sulku, HA:n vanhentuvat laiterekisterikentät.
 # 1.128.0 / HALLINTA_VERSIO 97 (Home 8 #208): shelly_kiintea_ip_ehdotus – kiinteän IP:n ehdotus laitteen omista tiedoista ja HA:n verkkotiedoista (vain luku). 96 jää käyttämättä.
-LISAOSA_VERSIO = "1.128.0"
+# 1.129.0 / HALLINTA_VERSIO 97, ei uusia toimintoja (Home 8 #211): bthome_hyvaksy asettaa laitteelle samannimisen olemassa olevan HA-alueen Shelly Cloudin huoneesta (ei luo, ei ylikirjoita).
+LISAOSA_VERSIO = "1.129.0"
 #    HALLINTA 82 (Home 7, Home 1 18.12.2026; versionumero annetaan julkaisussa): lataus_aikataulu – laturin älylataus kotona
 #    (Shelly EVE01 HA:n kautta): virtaraja (number.*, A) ja latauskytkin (switch.*, SAMA laite) jaksoittain, enintään 6 h, palautus ja käsin-ohitus 2 h.
 #    HALLINTA 83 (Home 9, Home 1 18.12.2026; versionumero annetaan julkaisussa): ilmanvaihto_profiili – Valloxin profiili ajastimella (vallox.set_profile).
