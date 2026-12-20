@@ -29,11 +29,22 @@ DOMAIN = "music_assistant"
 #: Kuinka kauan odotetaan Home Assistantin omaa löytöä käynnistyksen jälkeen, ennen kuin aloitetaan oma flow.
 LOYTO_ODOTUS_S = 120
 LOYTO_VALI_S = 5
+#: ⏳ HALLINTA 108 (Nikon Musiikki-kortti jäi jumiin «integraatio»-vaiheeseen): kun integraation oma flow jatkaa itse («kesken»),
+#: odotetaan MA-integraation latautumista tämä aika ja sen jälkeen kerrotaan syy, ettei kortti pyöri ikuisesti.
+INTEGRAATIO_ODOTUS_S = 180
+#: Taustatyö saa olla samassa vaiheessa enintään tämän ajan: sen jälkeen peruutetaan ja uusi yritys sallitaan.
+TYO_AIKARAJA_S = 600
 VAIHEET = ("asentamatta", "varasto", "asennetaan", "pysaytetty", "kaynnistyy", "integraatio", "kayttoonotto", "spotify",
            "valmis")
 
 #: Taustatyön tila (yksi kerrallaan). Ei pysy uudelleenkäynnistyksen yli, eikä tarvitse: tila luetaan aina Supervisorilta.
-_TYO = {"vaihe": None, "virhe": None, "alku": None, "tehtava": None}
+_TYO = {"vaihe": None, "virhe": None, "alku": None, "tehtava": None, "vaihe_alku": None}
+
+
+def _vaihda_vaihe(v):
+    """Aseta taustatyön vaihe ja kirjaa sen alkuhetki (aikarajaa varten)."""
+    _TYO["vaihe"] = v
+    _TYO["vaihe_alku"] = time.time() if v else None
 
 
 class MusiikkiVirhe(Exception):
@@ -117,15 +128,35 @@ def _ma_tiedot(merkinta):
     return True, valmis, spotify
 
 
+def _aikaraja(nyt=None):
+    """⏱ Taustatyö yli `TYO_AIKARAJA_S` samassa vaiheessa: peruuta ja kirjaa `musiikki_aikaraja`, jolloin `liita` sallii uuden yrityksen."""
+    t = _TYO["tehtava"]
+    if not t or t.done() or not _TYO["vaihe_alku"]:
+        return False
+    if (nyt or time.time()) - _TYO["vaihe_alku"] <= TYO_AIKARAJA_S:
+        return False
+    t.cancel()
+    _TYO.update(tehtava=None, vaihe=None, vaihe_alku=None, virhe={"syy": "musiikki_aikaraja"})
+    return True
+
+
 async def tila(hass, tiedot=None, c=None) -> dict:
     c = c or kauppa.asiakas(hass)
+    _aikaraja()
     asennettu, t = await _sovellus(c)
     ladattu, valmis, spotify = _ma_tiedot(_merkinta(hass))
     kaynnissa = bool(_TYO["tehtava"]) and not _TYO["tehtava"].done()
     v = vaihe(asennettu, t, ladattu, valmis, spotify, _TYO["vaihe"] if kaynnissa else None)
+    nyt = time.time()
+    # Kentät lisätty (HALLINTA 108); vanhat säilyvät ennallaan. `odottaa`: vaihe «integraatio» ilman työtä (esim. integraation flow
+    # odottaa tai lataus jäi kesken): sovellus ei näytä sitä käynnissä olevana työnä.
     return {"musiikki": {"vaihe": v, "tyo": kaynnissa, "virhe": _TYO["virhe"] if v != "valmis" else None,
                          "asennettu": asennettu, "tila": t, "integraatio": ladattu, "kayttoonotto": valmis,
-                         "spotify": spotify, "slug": MA_SLUG}}
+                         "spotify": spotify, "slug": MA_SLUG,
+                         "tyo_alku": _TYO["alku"] if kaynnissa else None,
+                         "tyo_ika_s": int(max(0, nyt - _TYO["alku"])) if kaynnissa and _TYO["alku"] else None,
+                         "vaihe_ika_s": int(max(0, nyt - _TYO["vaihe_alku"])) if kaynnissa and _TYO["vaihe_alku"] else None,
+                         "odottaa": v == "integraatio" and not kaynnissa}}
 
 
 async def _integraatio(hass, odota_s=LOYTO_ODOTUS_S, vali_s=LOYTO_VALI_S):
@@ -168,9 +199,9 @@ async def _integraatio(hass, odota_s=LOYTO_ODOTUS_S, vali_s=LOYTO_VALI_S):
     raise MusiikkiVirhe("musiikki_integraatio_kasin", {"vaihe": str(r.get("step_id") or "")[:40]})
 
 
-async def _aja(hass, c, odota_s=LOYTO_ODOTUS_S, vali_s=LOYTO_VALI_S):
+async def _aja(hass, c, odota_s=LOYTO_ODOTUS_S, vali_s=LOYTO_VALI_S, integraatio_odotus_s=INTEGRAATIO_ODOTUS_S):
     try:
-        _TYO["vaihe"] = "varasto"
+        _vaihda_vaihe("varasto")
         try:
             s = await c.store.addon_info(MA_SLUG)
         except Exception:  # noqa: BLE001 — varasto puuttuu: lisätään (vain tämä, pitkällä aikarajalla)
@@ -181,7 +212,7 @@ async def _aja(hass, c, odota_s=LOYTO_ODOTUS_S, vali_s=LOYTO_VALI_S):
         if not kauppa.suositeltu(MA_SLUG, await kauppa._repo_url(c, repo)):
             raise MusiikkiVirhe("musiikki_varasto_ei_tasmaa")
         if not _a(s, "installed"):
-            _TYO["vaihe"] = "asennetaan"
+            _vaihda_vaihe("asennetaan")
             await c.store.install_addon(MA_SLUG)   # ei aikarajaa (aiohasupervisor), taustatyössä
         try:
             from aiohasupervisor.models import AddonBoot, AddonsOptions
@@ -189,28 +220,37 @@ async def _aja(hass, c, odota_s=LOYTO_ODOTUS_S, vali_s=LOYTO_VALI_S):
             await c.addons.set_addon_options(MA_SLUG, AddonsOptions(boot=AddonBoot.AUTO))
         except Exception:  # noqa: BLE001 — automaattinen käynnistys on mukavuus
             pass
-        _TYO["vaihe"] = "kaynnistyy"
+        _vaihda_vaihe("kaynnistyy")
         _asennettu, t = await _sovellus(c)
         if t != "started":
             await c.addons.start_addon(MA_SLUG)
-        _TYO["vaihe"] = "integraatio"
-        await _integraatio(hass, odota_s, vali_s)
-        _TYO["vaihe"] = None
+        _vaihda_vaihe("integraatio")
+        if await _integraatio(hass, odota_s, vali_s) == "kesken":
+            # Integraation oma flow jatkaa itse. Odotetaan MA-integraation latautumista; ellei se lataudu, syy näkyviin (ei ikuista «integraatio»-tilaa).
+            kierrokset = max(1, int(integraatio_odotus_s // max(vali_s, 0.001)))
+            for _ in range(kierrokset):
+                if _ma_tiedot(_merkinta(hass))[0]:   # ladattu (ei pelkkä merkintä)
+                    break
+                await asyncio.sleep(vali_s)
+            else:
+                _TYO["virhe"] = {"syy": "musiikki_integraatio_odottaa", "viesti": "Music Assistant odottaa käyttöönottoa. Avaa Music Assistant."}
+        _vaihda_vaihe(None)
     except asyncio.CancelledError:
         raise
     except Exception as e:  # noqa: BLE001 — syy talteen, sovellus näyttää sen
         _TYO["virhe"] = selko(e)
-        _TYO["vaihe"] = None
+        _vaihda_vaihe(None)
 
 
-async def liita(hass, tiedot=None, c=None, odota_s=LOYTO_ODOTUS_S, vali_s=LOYTO_VALI_S) -> dict:
+async def liita(hass, tiedot=None, c=None, odota_s=LOYTO_ODOTUS_S, vali_s=LOYTO_VALI_S,
+                integraatio_odotus_s=INTEGRAATIO_ODOTUS_S) -> dict:
     """Käynnistä liitos taustalle (jos tarpeen) ja palauta tila heti."""
     c = c or kauppa.asiakas(hass)
     nyt = await tila(hass, c=c)
     if nyt["musiikki"]["tyo"] or nyt["musiikki"]["vaihe"] not in ("asentamatta", "pysaytetty", "integraatio"):
         return nyt
-    _TYO.update(vaihe="varasto", virhe=None, alku=time.time())
-    tyo = _aja(hass, c, odota_s, vali_s)
+    _TYO.update(vaihe="varasto", virhe=None, alku=time.time(), vaihe_alku=time.time())
+    tyo = _aja(hass, c, odota_s, vali_s, integraatio_odotus_s)
     luo = getattr(hass, "async_create_background_task", None)
     _TYO["tehtava"] = luo(tyo, "klevra_musiikki_liita") if luo else asyncio.ensure_future(tyo)
     return await tila(hass, c=c)

@@ -113,7 +113,7 @@ class Hass:
 
 
 def _nollaa():
-    M._TYO.update(vaihe=None, virhe=None, alku=None, tehtava=None)
+    M._TYO.update(vaihe=None, virhe=None, alku=None, tehtava=None, vaihe_alku=None)
 
 
 def aja_liitos(hass, c):
@@ -121,7 +121,7 @@ def aja_liitos(hass, c):
     _mallit(); _nollaa()
 
     async def k():
-        alku = await M.liita(hass, {}, c=c, odota_s=0.02, vali_s=0.01)
+        alku = await M.liita(hass, {}, c=c, odota_s=0.02, vali_s=0.01, integraatio_odotus_s=0.03)
         for _n, t in hass.tehtavat:
             await t
         return alku, await M.tila(hass, {}, c=c)
@@ -169,7 +169,8 @@ def test_ilman_loytoa_user_flow_sovelluksella():
     f = hass.config_entries.flow.kutsut
     assert ("init", "music_assistant", {"source": "user"}) in f and ("configure", "user", {"use_app": True}) in f
     assert ("asenna", M.MA_SLUG) not in c.kutsut and ("kaynnista", M.MA_SLUG) not in c.kutsut
-    assert loppu["musiikki"]["vaihe"] == "integraatio" and loppu["musiikki"]["virhe"] is None
+    # ⏳ HALLINTA 108: flow jatkaa itse mutta MA ei lataudu odotusajassa → syy näkyviin (ei ikuista «integraatio»-tilaa)
+    assert loppu["musiikki"]["vaihe"] == "integraatio" and loppu["musiikki"]["virhe"] == {"syy": "musiikki_integraatio_odottaa", "viesti": "Music Assistant odottaa käyttöönottoa. Avaa Music Assistant."}
 
 
 def test_kesken_oleva_user_flow_ei_toista():
@@ -232,3 +233,84 @@ def test_hallinta_muuntaa_virheen():
     ok, tulos = asyncio.run(k())
     assert ok is False and tulos["syy"] in ("ei_supervisoria", "virhe")
     importlib.invalidate_caches()
+
+
+# ── ⏳ HALLINTA 108: Musiikki-kortti ei jää jumiin (Home 1 20.12.2026, Home 3:n juurisyy) ──
+
+def test_integraatio_latautuu_odotuksen_aikana_ei_virhetta():
+    """🔴 flow «kesken», mutta MA lataudu odotuksen aikana → ei virhettä."""
+    hass = Hass()
+    c = Asiakas(varasto=True, asennettu=True, tila="started")
+    hass.config_entries.flow.user_tulos = {"type": "show_progress", "flow_id": "user", "step_id": "start_app"}
+    _mallit(); _nollaa()
+
+    async def k():
+        await M.liita(hass, {}, c=c, odota_s=0.02, vali_s=0.01, integraatio_odotus_s=1)
+        await asyncio.sleep(0.05)
+        hass.merkinnat.append(Merkinta())          # integraatio latautui
+        for _n, t in hass.tehtavat:
+            await t
+        return await M.tila(hass, {}, c=c)
+    m = asyncio.run(k())["musiikki"]
+    assert m["virhe"] is None and m["vaihe"] == "valmis" and m["tyo"] is False
+
+
+def test_tila_kertoo_tyon_alun_ja_iän_ja_odottaa():
+    hass = Hass()
+    c = Asiakas(varasto=True, asennettu=True, tila="started")
+    hass.config_entries.flow.user_tulos = {"type": "show_progress", "flow_id": "user", "step_id": "start_app"}
+    _mallit(); _nollaa()
+
+    async def k():
+        a = await M.liita(hass, {}, c=c, odota_s=0.02, vali_s=0.01, integraatio_odotus_s=0.03)
+        for _n, t in hass.tehtavat:
+            await t
+        return a, await M.tila(hass, {}, c=c)
+    a, l = (x["musiikki"] for x in asyncio.run(k()))
+    assert a["tyo"] is True and isinstance(a["tyo_alku"], float) and a["tyo_ika_s"] == 0 and a["odottaa"] is False and a["vaihe_ika_s"] == 0
+    assert l["tyo"] is False and l["tyo_alku"] is None and l["tyo_ika_s"] is None and l["vaihe_ika_s"] is None
+    assert l["odottaa"] is True and l["vaihe"] == "integraatio"          # vaihe «integraatio» ilman työtä erikseen
+    for vanha in ("vaihe", "tyo", "virhe", "asennettu", "tila", "integraatio", "kayttoonotto", "spotify", "slug"):
+        assert vanha in l                                                 # vanhat kentät säilyvät
+
+
+def test_valmis_ei_odota():
+    hass = Hass(merkinnat=[Merkinta()])
+    _a, l = aja_liitos(hass, Asiakas(varasto=True, asennettu=True, tila="started"))
+    assert l["musiikki"]["odottaa"] is False and l["musiikki"]["tyo_alku"] is None
+
+
+def test_aikaraja_peruu_tyon_ja_sallii_uuden_yrityksen(monkeypatch):
+    """🔴 Yli aikarajan samassa vaiheessa: peruutus, musiikki_aikaraja, ja liita() käynnistää uuden yrityksen."""
+    hass = Hass()
+    c = Asiakas(varasto=True, asennettu=True, tila="started")
+    _mallit(); _nollaa()
+
+    async def juuttuu(*a, **k):
+        await asyncio.sleep(3600)
+    monkeypatch.setattr(M, "_integraatio", juuttuu)
+
+    async def k():
+        await M.liita(hass, {}, c=c, odota_s=0.02, vali_s=0.01)
+        await asyncio.sleep(0.02)
+        ennen = await M.tila(hass, {}, c=c)              # aikaraja ei vielä täyttynyt
+        t = M._TYO["tehtava"]
+        M._TYO["vaihe_alku"] -= M.TYO_AIKARAJA_S + 1     # työ on ollut samassa vaiheessa yli 10 min
+        jalkeen = await M.tila(hass, {}, c=c)
+        await asyncio.sleep(0.01)
+        uusi = await M.liita(hass, {}, c=c, odota_s=0.02, vali_s=0.01)
+        uusi_tehtava = M._TYO["tehtava"]
+        loppu_ok = t.cancelled() and uusi_tehtava is not t
+        M._TYO["tehtava"].cancel()
+        return ennen, jalkeen, uusi, loppu_ok
+    ennen, jalkeen, uusi, ok = (x["musiikki"] if isinstance(x, dict) else x for x in asyncio.run(k()))
+    assert ennen["tyo"] is True and ennen["virhe"] is None
+    assert jalkeen["tyo"] is False and jalkeen["virhe"] == {"syy": "musiikki_aikaraja"} and jalkeen["odottaa"] is True
+    assert uusi["tyo"] is True and uusi["virhe"] is None      # uusi yritys sallittu, vanha virhe nollattu
+    assert ok
+
+
+def test_aikaraja_vakio_ja_ei_peruuteta_ennen_aikaa():
+    assert M.TYO_AIKARAJA_S == 600 and M.INTEGRAATIO_ODOTUS_S == 180
+    M._TYO.update(tehtava=None, vaihe_alku=None)
+    assert M._aikaraja() is False                                # ei työtä → ei mitään peruttavaa
