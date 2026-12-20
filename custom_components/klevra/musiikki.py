@@ -233,7 +233,7 @@ async def _aja(hass, c, odota_s=LOYTO_ODOTUS_S, vali_s=LOYTO_VALI_S, integraatio
                     break
                 await asyncio.sleep(vali_s)
             else:
-                _TYO["virhe"] = {"syy": "musiikki_integraatio_odottaa"}
+                _TYO["virhe"] = {"syy": "musiikki_integraatio_odottaa", "viesti": "Music Assistant odottaa käyttöönottoa. Avaa Music Assistant."}
         _vaihda_vaihe(None)
     except asyncio.CancelledError:
         raise

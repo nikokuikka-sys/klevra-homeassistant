@@ -170,7 +170,7 @@ def test_ilman_loytoa_user_flow_sovelluksella():
     assert ("init", "music_assistant", {"source": "user"}) in f and ("configure", "user", {"use_app": True}) in f
     assert ("asenna", M.MA_SLUG) not in c.kutsut and ("kaynnista", M.MA_SLUG) not in c.kutsut
     # ⏳ HALLINTA 108: flow jatkaa itse mutta MA ei lataudu odotusajassa → syy näkyviin (ei ikuista «integraatio»-tilaa)
-    assert loppu["musiikki"]["vaihe"] == "integraatio" and loppu["musiikki"]["virhe"] == {"syy": "musiikki_integraatio_odottaa"}
+    assert loppu["musiikki"]["vaihe"] == "integraatio" and loppu["musiikki"]["virhe"] == {"syy": "musiikki_integraatio_odottaa", "viesti": "Music Assistant odottaa käyttöönottoa. Avaa Music Assistant."}
 
 
 def test_kesken_oleva_user_flow_ei_toista():
