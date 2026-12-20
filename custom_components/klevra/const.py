@@ -545,6 +545,7 @@ HALLINTA_TOIMINNOT = (
     "laite_historia",      # {entiteetti, tunnit ≤ 744, jalkeen?} → tapahtumat uusin ensin: aika, tila, syy, selite (lokikirjasta)
     # ── HALLINTA 72 (Home 6, klevra-home docs/suunnitelmat/tekniset-tiedot.md erä 2; numero Home 1:ltä 18.12.2026) ──
     "anturi_historia",     # {entiteetti, jakso 24h|7pv|30pv|365pv} → {laji kertyva|mittaus|tila, yksikko, pisteet ≤ 500} HA:n tilastoista
+    "vaihe_analyysi",      # {vaiheet: [L1, L2, L3 (sensor.*, A)], paivia ≤ 10, poissulje?} → {laitteet, kuormitus, ehdotukset} (vain luku; HALLINTA-numero Home 1:ltä)
     # ── 1.47.0 (HALLINTA_VERSIO 28): puhaltimen hiljainen aika (hiljainen_alku/_loppu minuutteina), korjausehdotus #179 ──
     # ── 1.46.1 (HALLINTA_VERSIO 28): kaikki_valot_pois kohdistuu vain oikeisiin valoihin (ei entity_categorya, ei
     #    piilotettuja, ei valoryhmiä) — ei HA:n «all» (sammuttaisi laitteiden merkkivalot) [Niko «erottele tekniikan valoista»] ──

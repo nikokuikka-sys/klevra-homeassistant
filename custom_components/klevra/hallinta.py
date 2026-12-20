@@ -2045,6 +2045,18 @@ class Hallinta:
             raise Hylatty("laite_ei_jaettu")
         return {"anturi_historia": await anturihistoria.hae(self.hass, eid, str(tiedot.get("jakso") or "24h"))}
 
+    async def _vaihe_analyysi(self, tiedot):
+        """🔌 Vaiheen tunnistus kytkentähypyistä (Home 1 20.12.2026): päämittarin vaihevirrat ja kodin tehoanturit HA:n tallentimesta.
+        Vain lukee; ei ohjaa eikä kirjoita mitään. Vaiheanturien täytyy olla jaettuja laitteita (jaettu koti)."""
+        from . import vaiheanalyysi_ha
+
+        vaiheet = tiedot.get("vaiheet")
+        if not isinstance(vaiheet, list) or len(vaiheet) != 3:
+            raise Hylatty("vaiheet_ei_kelpaa")
+        if self.jaettu is not None and not all(self.jaettu(str(x)) for x in vaiheet):
+            raise Hylatty("laite_ei_jaettu")
+        return {"vaihe_analyysi": await vaiheanalyysi_ha.hae(self.hass, tiedot)}
+
     # ── 🌬 HALLINTA 83 (Home 9, Home 1 18.12.2026): Valloxin profiili ajastimella ──
     VALLOX_PROFIILIT = ("home", "away", "boost", "fireplace", "extra", "auto")
     VALLOX_AJASTETUT = ("boost", "fireplace", "extra")
