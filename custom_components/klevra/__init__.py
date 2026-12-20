@@ -512,6 +512,11 @@ class Klevrasilta:
         # havaintokutsulla — ei omaa reittiä, ei omaa yhteyttä.
         self.hallinta = Hallinta(hass, jaettu=self._jaettu, rajattu=lambda: bool(self.suodatin))
         self._tulokset = []
+        # ➕ HALLINTA 110: kesken jäänyt «Lisää kaikki» jatkuu käynnistyksen jälkeen
+        try:
+            hass.async_create_background_task(self.hallinta._lisaa_kaikki().jatka_kaynnistyksessa(), "klevra_lisaa_kaikki_jatka")
+        except Exception:  # noqa: BLE001  testit ja puutteelliset hass-oliot
+            pass
         # ⚡ klevra-home #569/#570: lukutoiminnot rinnakkain taustalla, tulos heti (rinnakkain.py). Muuttavat järjestyksessä.
         from .rinnakkain import Tehtavajako
 

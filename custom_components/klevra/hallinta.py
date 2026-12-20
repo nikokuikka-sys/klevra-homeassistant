@@ -980,6 +980,27 @@ class Hallinta:
             self.omat_flowt.discard(flow_id)
         return await self._sarjoita(tulos)
 
+    def _lisaa_kaikki(self):
+        if getattr(self, "_lk_olio", None) is None:
+            from .lisaakaikki import LisaaKaikki
+
+            # 🔴 yksi olio per HA: Hallinta-olioita on useita (silta, itsepäivitys), työn tila ei saa jakautua
+            data = getattr(self.hass, "data", None)
+            if isinstance(data, dict):
+                self._lk_olio = data.setdefault("klevra_lisaa_kaikki", LisaaKaikki(self))
+            else:
+                self._lk_olio = LisaaKaikki(self)
+        return self._lk_olio
+
+    async def _loydetyt_lisaa(self, tiedot):
+        """➕ HALLINTA 112: «Lisää kaikki» taustalla. {flow_idt: [...]} → työn kuvaus; tila kysytään loydetyt_lisaa_tila."""
+        if self._koko_koti_estetty():
+            raise Hylatty("vain_omistaja")
+        return await self._lisaa_kaikki().aloita(tiedot.get("flow_idt"))
+
+    async def _loydetyt_lisaa_tila(self, _tiedot):
+        return await self._lisaa_kaikki().tila()
+
     async def _flow_peru(self, tiedot):
         flow_id = str(tiedot.get("flow_id") or "")
         self._saako_koskea(flow_id)
