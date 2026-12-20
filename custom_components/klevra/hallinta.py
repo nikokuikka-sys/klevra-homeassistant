@@ -3169,6 +3169,8 @@ class Hallinta:
             return {"service": "light.turn_off", "target": {"entity_id": valot}, "data": {}}
         if str(t.get("laji") or "") == "huoneen_valot":
             return self._huoneen_valot_askel(t)
+        if str(t.get("laji") or "") == "automaatio_kytke":
+            return self._automaatio_kytke_askel(t)
         entiteetti = str(t.get("entity_id") or "")
         palvelu = str(t.get("palvelu") or "")
         # 🔴 SAMA PORTTI KUIN SUORALLA KOMENNOLLA. Automaatio on komento joka
@@ -3189,6 +3191,28 @@ class Hallinta:
         if nimi_p == "turn_off":
             askel["continue_on_error"] = True
         return askel
+
+    def _automaatio_kytke_askel(self, t):
+        """🏖 HALLINTA 109: askel `{laji: automaatio_kytke, tunnus, paalle}` kytkee Klevran OMAN automaation (`klevra_<tunnus>`) päälle tai pois.
+
+        Entiteetti haetaan AJOSSA automaation `id`-attribuutista (sama kuin `id_kartta` luettelossa), joten automaation ei tarvitse olla ladattuna
+        kirjoitushetkellä eikä uudelleenlataus riko kytkentää. 🔴 Vain `klevra_`-automaatiot: tunnus on validoitu ja etuliite lisätään tässä, joten
+        käyttäjän omiin automaatioihin ei pääse. Tuntematon tunnus ei kaada automaatiota: askel ei tee mitään ja kirjaa syyn lokikirjaan.
+        Pois kytkentä pysäyttää kytketyn automaation kesken olevat odotukset (HA:n `stop_actions`)."""
+        tunnus = str(t.get("tunnus") or "").strip()
+        if not re.fullmatch(r"[A-Za-z0-9_-]{1,40}", tunnus):
+            raise Hylatty("tunnus_ei_kelpaa")
+        if not isinstance(t.get("paalle"), bool):
+            raise Hylatty("paalle_ei_kelpaa")
+        id_ = self.AUTOMAATIO_ETULIITE + tunnus
+        # Tunnus on tarkistettu ([A-Za-z0-9_-]) ennen kuin se päätyy malliin.
+        haku = "states.automation | selectattr('attributes.id', 'eq', '%s') | map(attribute='entity_id') | list" % id_
+        return {"choose": [{"conditions": [{"condition": "template", "value_template": "{{ (%s) | length == 0 }}" % haku}],
+                            "sequence": [{"service": "logbook.log", "data": {
+                                "name": "Klevra", "domain": "automation",
+                                "message": "automaatio_kytke ohitettu: automaatiota %s ei löytynyt" % id_}}]}],
+                "default": [{"service": "automation.turn_on" if t["paalle"] else "automation.turn_off",
+                             "target": {"entity_id": "{{ %s }}" % haku}}]}
 
     def _huoneen_valot_askel(self, t):
         """💡 HALLINTA 106 (Niko 20.12.2026): huoneen (HA-alue) tai kerroksen (HA-kerros) VALOT dynaamisella kohteella.
@@ -3480,6 +3504,13 @@ class Hallinta:
         }
         if muuttujat:
             rivi["variables"] = muuttujat
+        # 🏖 HALLINTA 109 (saunatilan liikevalo): `alkutila: "pois"` → automaatio kirjoitetaan sammutettuna (`initial_state: false`)
+        # ja kytketään päälle vasta toisen automaation `automaatio_kytke`-askeleella. Muu arvo hylätään, ei arvata.
+        alkutila = tiedot.get("alkutila")
+        if alkutila is not None:
+            if alkutila != "pois":
+                raise Hylatty("alkutila_ei_kelpaa")
+            rivi["initial_state"] = False
         return rivi
 
     async def _lataa_automaatiot(self):
@@ -3544,6 +3575,12 @@ class Hallinta:
                 and str(r.get("id") or "").startswith(self.AUTOMAATIO_ETULIITE)]
         korvattu = False
         ulos = []
+        # 🏖 `initial_state: false` pakottaisi PÄÄLLÄ olevan automaation pois, kun se päivitetään (esim. saunatilan liike kesken sauna):
+        # päivityksessä nykyinen päällä-tila säilytetään; uusi automaatio alkaa sammutettuna.
+        if "initial_state" in uusi:
+            st = self._automaatio_entiteetti(uusi["id"])
+            if st is not None and st.state == "on":
+                uusi = {k: v for k, v in uusi.items() if k != "initial_state"}
         for r in rivit:
             if isinstance(r, dict) and r.get("id") == uusi["id"]:
                 ulos.append(uusi)
@@ -3686,6 +3723,30 @@ class Hallinta:
         await self.hass.async_add_executor_job(self._kirjoita_automaatiot, rivit)
         await self._lataa_automaatiot()
         return {"automaatio_id": tid, "muutoksia": muutoksia, "tyhjeni": tyhjeni, "edellinen": edellinen}
+
+    def _automaatio_entiteetti(self, id_):
+        """Klevran automaation entiteetti `id`-attribuutista (None jos ei ladattu)."""
+        for st in self.hass.states.async_all("automation"):
+            if str(st.attributes.get("id") or "") == id_:
+                return st
+        return None
+
+    async def _automaatio_aja(self, tiedot):
+        """🏖 HALLINTA 109: aja Klevran oma automaatio käsin (`automation.trigger`, `skip_condition: true`), esim. saunatilan alku tai loppu.
+
+        🔴 Vain `klevra_`-automaatiot: tunnukseen lisätään etuliite, eikä HA:n oman automaation entiteettitunnus kelpaa."""
+        tunnus = str(tiedot.get("tunnus") or "").strip()
+        if "." in tunnus:
+            raise Hylatty("ha_automaatio_ei_ajettava")
+        if not re.fullmatch(r"[A-Za-z0-9_-]{1,40}", tunnus):
+            raise Hylatty("tunnus_ei_kelpaa")
+        id_ = self.AUTOMAATIO_ETULIITE + tunnus
+        st = self._automaatio_entiteetti(id_)
+        if st is None:
+            raise Hylatty("automaatiota_ei_loydy")
+        await self.hass.services.async_call("automation", "trigger",
+                                            {"entity_id": st.entity_id, "skip_condition": True}, blocking=False)
+        return {"id": id_, "ajettu": True}
 
     async def _automaatio_poista(self, tiedot):
         tunnus = str(tiedot.get("tunnus") or "").strip()
