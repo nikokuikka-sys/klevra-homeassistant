@@ -245,3 +245,11 @@ def test_kasittelija_entiteettien_luku_epaonnistuu_ei_vaiteta_etta_sensoria_ei_o
     k = {x["koodi"] for x in t_["loydokset"]}
     assert "historia_ei_luettavissa" in k and "rssi_sensoria_ei_loydy" not in k and "rssi_sensori_pois" not in k
     assert "192.168" not in json.dumps(t_)
+
+
+def test_kaksi_katkoa_joista_yksi_osuu_ei_riita():
+    tilat = [x for i in range(2) for x in ((t(1000 - i * 200), "unavailable"), (t(1000 - i * 200 - 3), "on"))]
+    heikko_ensimmaiselle = [(t(1000), "-85"), (t(800), "-50")]
+    assert SA.KATKOT_OSUVAT_HEIKKOON_SIGNAALIIN not in _koodit(tilat=tilat, rssi_tilat=heikko_ensimmaiselle)
+    molemmille = [(t(1000), "-85"), (t(800), "-85")]
+    assert SA.KATKOT_OSUVAT_HEIKKOON_SIGNAALIIN in _koodit(tilat=tilat, rssi_tilat=molemmille)
