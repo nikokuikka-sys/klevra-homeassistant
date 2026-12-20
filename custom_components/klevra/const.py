@@ -251,7 +251,8 @@ HALLINTA_VERSIO = 101
 # 1.132.0 / HALLINTA_VERSIO 99 (Home 11 #220): vaihe_analyysi – laitteiden vaiheen tunnistus päämittarin vaihevirroista HA:n tallentimesta (vain luku).
 # 1.133.0 / HALLINTA_VERSIO 100 (Home 5 #222): shelly_yhdista ja shelly_paivita_osoite (vahvistuksella) – jumiutuneen Shelly-yhteyden palautus; ipvahti tunnistaa loaded-tilaan jääneen entryn.
 # 1.134.0 / HALLINTA_VERSIO 101 (Home 5 #224, Home 3): ehtolaji pimea_lux (lux | aurinko | kumpi, siirtymä laskuun), illuminance-anturien ja sun.sun:n jako; askel odota_tila – liikeohjauksen sammutusviive alkaa vasta, kun anturi on off (enintään 2 h).
-LISAOSA_VERSIO = "1.134.0"
+# 1.134.1 / HALLINTA_VERSIO 101, ei uusia toimintoja (Home 10 #227): pilvivarmuuskopion perutun latauksen syykoodi palvelimelle.
+LISAOSA_VERSIO = "1.134.1"
 #    HALLINTA 82 (Home 7, Home 1 18.12.2026; versionumero annetaan julkaisussa): lataus_aikataulu – laturin älylataus kotona
 #    (Shelly EVE01 HA:n kautta): virtaraja (number.*, A) ja latauskytkin (switch.*, SAMA laite) jaksoittain, enintään 6 h, palautus ja käsin-ohitus 2 h.
 #    HALLINTA 83 (Home 9, Home 1 18.12.2026; versionumero annetaan julkaisussa): ilmanvaihto_profiili – Valloxin profiili ajastimella (vallox.set_profile).
