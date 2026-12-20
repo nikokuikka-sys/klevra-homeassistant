@@ -468,6 +468,16 @@ def seuraava_vali(arvo):
     except (TypeError, ValueError):
         return OLETUS_VALI
 
+def virhe_vali(virheita):
+    """⏱ 1.134.0 (HALLINTA 105, Home 1 20.12.2026, nouto-hanta-1219 V3): tauko yhteysvirheen jälkeen. ENSIMMÄINEN peräkkäinen virhe (katkennut
+    yhteys, deploy, 502/503) → uusi yritys 1 s päästä, jotta jonossa oleva tehtävä ei odota 10 s taukoa (nouto-p95 40–51 s). Toisesta virheestä
+    eksponentiaalinen tauko kuten ennen (10, 20, 40 … s, katto VIRHE_KATTO_S), joten kaatunut palvelin ei saa tulvaa."""
+    n = max(1, int(virheita))
+    if n == 1:
+        return 1
+    return min(VIRHE_KATTO_S, OLETUS_VALI * (2 ** min(n - 1, 6)))
+
+
 def _laitekentta(laite, nimi, raja):
     """Laiterekisterin kentän luku turvallisesti: alilaitteilla (ChildDeviceEntry) ei ole kaikkia kenttiä (manufacturer,
     model, connections, sw_version, hw_version), ja HA 2027.9 poistaa niiden lukemisen. Puuttuva kenttä → None, ei poikkeusta,
@@ -961,7 +971,7 @@ class Klevrasilta:
             except Exception as e:  # noqa: BLE001
                 self._ilmoitukset_valmis(ilmoitukset, False)
                 self._virheita += 1
-                self.vali = min(VIRHE_KATTO_S, OLETUS_VALI * (2 ** min(self._virheita, 6)))
+                self.vali = virhe_vali(self._virheita)
                 if self._virheita in (1, 5, 20):
                     # 🔴 TYHJÄ POIKKEUS ON TYHJÄ SULKEIDEN VÄLI. [SALMI 21.11.2026]
                     # Nikon lokissa luki «Klevra: yhteysvirhe ().» neljä kertaa.
