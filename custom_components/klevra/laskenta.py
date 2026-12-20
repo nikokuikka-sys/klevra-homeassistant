@@ -99,6 +99,8 @@ def arvioi_teho(tila, nimellis_w, kirkkaus=None, domain=None):
     w = kelpo_teho(nimellis_w)
     if domain == "sensor":
         paalla = kone_kaynnissa(tila)   # 🧺 kodinkoneen tila-anturi: vain käynnissä-tilat
+    elif domain == "water_heater":
+        paalla = False                  # ♨️ toimintatila (eco/electric) ei kerro, lämmittääkö vastus: varaajan arvio on Varaaja-tilakoneella
     else:
         paalla = str(tila) in PAALLA_TILAT or (domain == "media_player" and str(tila) in MEDIA_PAALLA)
     if w is None or not paalla:
