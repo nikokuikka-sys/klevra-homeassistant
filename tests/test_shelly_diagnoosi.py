@@ -152,3 +152,8 @@ def test_kasittelija_hylkaa_tyhjan_ja_enintaan_10():
             asyncio.run(_h(Rpc())._shelly_diagnoosi({"laitteet": syote}))
     laitteet = [{"id": "d%d" % i, "mac": MAC} for i in range(15)]
     assert len(asyncio.run(_h(Rpc())._shelly_diagnoosi({"laitteet": laitteet}))["tulokset"]) == SD.MAKS_LAITTEITA
+
+
+def test_toiminto_on_rekisteroity_ja_versio_110():
+    const = _lataa("const")
+    assert "shelly_diagnoosi" in const.HALLINTA_TOIMINNOT and const.HALLINTA_VERSIO >= 110
