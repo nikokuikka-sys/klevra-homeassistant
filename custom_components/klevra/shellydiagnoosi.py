@@ -1,0 +1,100 @@
+"""🩺 Shelly-laitediagnoosi (HALLINTA N, Home 1 antaa numeron; Home 1 20.12.2026: Nikon Wall Display katkoo verkkoyhteyttä, RSSI:tä ei ollut missään).
+
+Puhdas moduuli (ei Home Assistant -tuontia): Gen2+ RPC:n `Shelly.GetStatus`, `Shelly.GetConfig` ja `Shelly.GetDeviceInfo` -vastaukset → luokitellut löydökset.
+VAIN LUKU. 🔴 Ei MAC-, IP- eikä SSID-tietoa tulokseen eikä lokiin: BSSID on MAC-osoite, joten siitä pidetään muistissa vain katkaistu tiiviste, jolla
+nähdään «tukiasema vaihtui» (totuusarvo); itse osoitetta ei säilytetä eikä palauteta. Signaalin raja on Shellyn tukiohjeen «parempi kuin −60 dBm» (Home 1);
+muut porrastukset ja kynnykset ovat arvauksia (⚠️ TARKISTETTAVAT)."""
+from __future__ import annotations
+
+import hashlib
+
+RAJA_SIGNAALI_DBM = -60       # Shellyn tukiohje: «parempi kuin −60 dBm»
+RAJA_ASKETTAIN_S = 600        # ⚠️ arvaus: alle 10 min käynnissä = käynnistyi äsken
+MAKS_LAITTEITA = 10
+
+# tasot
+OK, HUOM, VIKA, INFO = "ok", "huom", "vika", "info"
+
+# löydöskoodit (palvelin kääntää suomeksi ja linkittää UKK-riviin)
+SIGNAALI_OK = "signaali_ok"
+SIGNAALI_HEIKKO = "signaali_heikko"
+SIGNAALI_TUNTEMATON = "signaali_tuntematon"
+WIFI_EI_YHTEYTTA = "wifi_ei_yhteytta"
+PILVI_EI_YHTEYTTA = "pilvi_ei_yhteytta"
+PILVI_POIS = "pilvi_pois"
+PAIVITYS_SAATAVILLA = "paivitys_saatavilla"
+KAYNNISTYI_ASKETTAIN = "kaynnistyi_askettain"
+UUDELLEENKAYNNISTYS_TARVITAAN = "uudelleenkaynnistys_tarvitaan"
+TUKIASEMA_VAIHTUI = "tukiasema_vaihtui"
+
+EI_TUETTU = "ei_tuettu"
+EI_VASTAA = "ei_vastaa"
+SYY_EI_SELVINNYT = "syy_ei_selvinnyt"
+
+
+def bssid_tiiviste(bssid) -> str | None:
+    """BSSID → lyhyt tiiviste vertailua varten (ei palauteta, ei lokiteta). Tyhjä/virheellinen → None."""
+    t = "".join(c for c in str(bssid or "").lower() if c in "0123456789abcdef")
+    if len(t) != 12:
+        return None
+    return hashlib.sha256(("klevra-bssid:" + t).encode()).hexdigest()[:16]
+
+
+def _luku(x):
+    """Kokonaisluku tai None (totuusarvo ei ole luku)."""
+    if isinstance(x, bool) or not isinstance(x, (int, float)):
+        return None
+    return int(x)
+
+
+def luokittele(tila, konf, edellinen_tiiviste=None):
+    """(GetStatus, GetConfig, edellinen BSSID-tiiviste) → (löydökset, mitattu, uusi_tiiviste).
+
+    löydökset: [{koodi, taso, arvo?}] – arvo vain luku (dBm, sekuntia) tai ohjelmistoversio. mitattu: {rssi?, uptime?}.
+    Fail-closed: tuntematon kenttä ei tuota «kunnossa»-löydöstä, vaan puuttuu tai on `signaali_tuntematon`."""
+    tila = tila if isinstance(tila, dict) else {}
+    konf = konf if isinstance(konf, dict) else {}
+    wifi = tila.get("wifi") if isinstance(tila.get("wifi"), dict) else {}
+    pilvi = tila.get("cloud") if isinstance(tila.get("cloud"), dict) else {}
+    jarj = tila.get("sys") if isinstance(tila.get("sys"), dict) else {}
+    pilvi_konf = konf.get("cloud") if isinstance(konf.get("cloud"), dict) else {}
+    loydokset, mitattu = [], {}
+
+    def lisaa(koodi, taso, arvo=None):
+        loydokset.append({"koodi": koodi, "taso": taso, **({"arvo": arvo} if arvo is not None else {})})
+
+    rssi = _luku(wifi.get("rssi"))
+    if str(wifi.get("status") or "").lower() not in ("", "got ip") and wifi.get("status") is not None:
+        lisaa(WIFI_EI_YHTEYTTA, VIKA)
+    elif rssi is None or rssi >= 0:
+        lisaa(SIGNAALI_TUNTEMATON, INFO)
+    else:
+        mitattu["rssi"] = rssi
+        if rssi < RAJA_SIGNAALI_DBM:
+            lisaa(SIGNAALI_HEIKKO, HUOM, rssi)
+        else:
+            lisaa(SIGNAALI_OK, OK, rssi)
+
+    uusi = bssid_tiiviste(wifi.get("bssid"))
+    if uusi and edellinen_tiiviste and uusi != edellinen_tiiviste:
+        lisaa(TUKIASEMA_VAIHTUI, HUOM)
+
+    if pilvi_konf.get("enable") is False:
+        lisaa(PILVI_POIS, INFO)
+    elif pilvi_konf.get("enable") is True and pilvi.get("connected") is False:
+        lisaa(PILVI_EI_YHTEYTTA, HUOM)
+
+    paivitykset = jarj.get("available_updates") if isinstance(jarj.get("available_updates"), dict) else {}
+    vakaa = paivitykset.get("stable") if isinstance(paivitykset.get("stable"), dict) else {}
+    versio = str(vakaa.get("version") or "")[:20]
+    if versio:
+        lisaa(PAIVITYS_SAATAVILLA, HUOM, versio)
+
+    kaynnissa = _luku(jarj.get("uptime"))
+    if kaynnissa is not None and kaynnissa >= 0:
+        mitattu["uptime"] = kaynnissa
+        if kaynnissa < RAJA_ASKETTAIN_S:
+            lisaa(KAYNNISTYI_ASKETTAIN, HUOM, kaynnissa)
+    if jarj.get("restart_required") is True:
+        lisaa(UUDELLEENKAYNNISTYS_TARVITAAN, HUOM)
+    return loydokset, mitattu, uusi or edellinen_tiiviste
