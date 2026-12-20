@@ -82,7 +82,7 @@ def test_katto_ja_rekisterin_tunnus():
 
 def test_toiminto_listassa_ja_metodi_olemassa():
     teksti = (POLKU / "const.py").read_text()
-    assert "\"zigbee_seuranta\"" in teksti and re.search(r"HALLINTA_VERSIO = (2[2-9]|[3-9]\d)", teksti)
+    assert "\"zigbee_seuranta\"" in teksti and re.search(r"HALLINTA_VERSIO = (2[2-9]|[3-9]\d|[1-9]\d\d)", teksti)
     h = (POLKU / "hallinta.py").read_text()
     assert "async def _zigbee_seuranta(self, _tiedot)" in h
     assert 'return {"liitos_zigbee": self._zigbee_seuranta_tila()["seuranta"].julkinen(time.time(), _laite_id)}' in h
@@ -116,4 +116,4 @@ def test_hallinta_ei_poista_ha_ryhmaa_ja_tulos_omalla_avaimella():
     assert 'if g in ha:\n            raise Hylatty("ha_ryhma_poistetaan_ryhmista")' in h
     assert 'return {"valon_ryhmat": {"laite_id": laite.id, "ryhmat": zigbee.ryhmarivit(per, ha)}}' in h
     c = (POLKU / "const.py").read_text()
-    assert '"zigbee_valon_ryhmat"' in c and '"zigbee_valon_ryhma_poista"' in c and re.search(r"HALLINTA_VERSIO = (2[3-9]|[3-9]\d)", c)
+    assert '"zigbee_valon_ryhmat"' in c and '"zigbee_valon_ryhma_poista"' in c and re.search(r"HALLINTA_VERSIO = (2[3-9]|[3-9]\d|[1-9]\d\d)", c)

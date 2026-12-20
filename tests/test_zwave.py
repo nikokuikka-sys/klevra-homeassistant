@@ -370,7 +370,7 @@ def test_toiminnot_listalla():
     for n in ("zwave_tila", "zwave_asenna", "zwave_liitos", "zwave_pin", "zwave_lopeta"):
         assert '"%s"' % n in src
         assert "async def _%s(" % n in (POLKU / "hallinta.py").read_text()
-    assert re.search(r"HALLINTA_VERSIO = (2[1-9]|[3-9]\d)", src)  # Z-Wave 20+, verkkoradio 21+
+    assert re.search(r"HALLINTA_VERSIO = (2[1-9]|[3-9]\d|[1-9]\d\d)", src)  # Z-Wave 20+, verkkoradio 21+
     h = (POLKU / "hallinta.py").read_text()
     assert 'return {"zwave": await getattr(zwave, nimi)(self.hass, *args)}' in h
 

@@ -5716,6 +5716,106 @@ class Hallinta:
             tulokset.append({"id": p["id"], "tulos": tulos, **({"ehdotus": ehdotus} if ehdotus else {}), **({"syy": syy} if syy else {})})
         return {"tulokset": tulokset}
 
+    def _shelly_varmistukset(self):
+        from .shellyyhdista import Varmistukset
+
+        v = getattr(self, "_shelly_varm", None)
+        if v is None:
+            v = self._shelly_varm = Varmistukset()
+        return v
+
+    async def _shelly_yhdista(self, tiedot):
+        """🔌 HALLINTA 100 (Home 5, Niko 20.12.2026, Home 1: «Yhdistä uudelleen»): lataa Shellyn entryn uudelleen ja kertoo diagnoosin.
+
+        {mac: 12 heksaa} → {tulos: ladattu_uudelleen | ei_palannut | osoite_muuttunut | ei_vastaa | ei_shelly, entry_tila_ennen, entry_tila_jalkeen?,
+        entiteetteja, saatavilla_ennen, vastaa_osoitteessa, loytyi_toisesta_osoitteesta, varmistus?}. Entry ladataan vain, kun laite vastaa
+        entryn osoitteessa (MAC täsmää). Ei poistoa eikä osoitteen muutosta: jos sama MAC löytyy toisesta osoitteesta, tulos on `osoite_muuttunut`
+        ja vastaus sisältää kertakäyttöisen `varmistus`-tunnisteen (10 min) `shelly_paivita_osoite`-vahvistukselle. 🔴 Osoitteet ja MAC eivät
+        mene lokiin eivätkä vastaukseen; tunniste ei sisällä osoitetta. Katso docs/suunnitelmat/shelly-yhdista-1220.md.
+        """
+        import asyncio
+        import time
+
+        from . import ipvahti, laitehaku
+        from . import shellyip as SI
+        from . import shellyyhdista as SY
+
+        mac = SY.mac12(tiedot.get("mac"))
+        if not mac:
+            raise Hylatty("mac_puuttuu")
+        entry = SI.entry_macilla(self.hass.config_entries.async_entries("shelly"), mac)
+        if entry is None:
+            return {"tulos": SY.EI_SHELLY}
+        if getattr(entry, "disabled_by", None):
+            raise Hylatty("integraatio_pois_kaytosta")
+
+        async def _aja():
+            host = str((entry.data or {}).get("host") or "")
+            ennen = str(_arvo(entry.state))
+            n, sa = ipvahti.entry_mykka(self.hass, entry.entry_id)
+            vastaa = bool(host) and await laitehaku.shelly_info(host) == mac
+            ladattu, muualta, varmistus = False, False, None
+            if vastaa:
+                try:
+                    await asyncio.wait_for(self.hass.config_entries.async_reload(entry.entry_id), 20)
+                except asyncio.TimeoutError:
+                    pass
+                ladattu = str(_arvo(entry.state)) == "loaded"
+            else:
+                osoitteet = await ipvahti.aliverkot(self.hass)
+                if osoitteet:
+                    uusi = ipvahti.valitse_shelly_osoite({"mac": mac, "host": host}, await laitehaku.hae_shelly_macit(osoitteet))
+                    if uusi:
+                        muualta = True
+                        varmistus = self._shelly_varmistukset().luo(entry.entry_id, uusi, time.time())
+            ulos = {"tulos": SY.valitse_tulos(vastaa, ladattu, muualta), "entry_tila_ennen": ennen, "entry_tila_jalkeen": str(_arvo(entry.state)),
+                    "entiteetteja": n, "saatavilla_ennen": sa, "vastaa_osoitteessa": bool(vastaa), "loytyi_toisesta_osoitteesta": muualta}
+            if varmistus:
+                ulos["varmistus"] = varmistus
+            return ulos
+
+        try:
+            return await asyncio.wait_for(_aja(), 75)
+        except asyncio.TimeoutError as err:
+            raise Hylatty("yhdista_aikaraja") from err
+
+    async def _shelly_paivita_osoite(self, tiedot):
+        """🔌 HALLINTA 100 (Home 5, Niko 20.12.2026): vaihtaa Shellyn entryn osoitteen vain käyttäjän vahvistuksella.
+
+        {mac, varmistus} → {tulos: osoite_paivitetty, entry_tila_jalkeen}. `varmistus` tulee `shelly_yhdista`-vastauksesta (kertakäyttöinen, sidottu
+        entryyn ja löytöön, 10 min). Osoite varmistetaan vielä (`GET /shelly` kertoo saman MAC:n, yksityinen IPv4) ennen kuin entryn `host` vaihtuu.
+        🔴 Osoitteet ja MAC eivät mene lokiin eivätkä vastaukseen."""
+        import asyncio
+        import time
+
+        from . import laitehaku
+        from . import shellyip as SI
+        from . import shellytuo as ST
+        from . import shellyyhdista as SY
+
+        mac = SY.mac12(tiedot.get("mac"))
+        if not mac:
+            raise Hylatty("mac_puuttuu")
+        entry = SI.entry_macilla(self.hass.config_entries.async_entries("shelly"), mac)
+        if entry is None:
+            raise Hylatty("shelly_ei_loydy")
+        uusi = self._shelly_varmistukset().kayta(tiedot.get("varmistus"), entry.entry_id, time.time())
+        if not uusi:
+            raise Hylatty("varmistus_ei_kelpaa")
+        if not ST.yksityinen_ipv4(uusi) or await laitehaku.shelly_info(uusi) != mac:
+            raise Hylatty("osoite_ei_vastaa")
+        self.hass.config_entries.async_update_entry(entry, data={**entry.data, "host": uusi})
+        vahti = self.hass.data.get("klevra_ipvahti")
+        if vahti is not None:
+            vahti.kirjaukset[entry.entry_id] = {"host": uusi, "mac": mac}
+            vahti.loki = (vahti.loki + [{"aika": int(time.time()), "domain": "shelly", "otsikko": str(entry.title)[:60], "tapahtuma": "osoite_paivitetty"}])[-20:]
+            await vahti.tallenna()
+        try:
+            await asyncio.wait_for(self.hass.config_entries.async_reload(entry.entry_id), 20)
+        except asyncio.TimeoutError:
+            pass
+        return {"tulos": "osoite_paivitetty", "entry_tila_jalkeen": str(_arvo(entry.state))}
+
     async def _shelly_asetukset(self, _tiedot):
         """🔌 HALLINTA 68: Shelly-laitteiden input-tyypit, in_mode ja laitteen omat paikalliset toiminnot (shellyasetukset.py).
         Vain luku. Nukkuvat ja alustamattomat laitteet ohitetaan syyn kanssa; yhden laitteen virhe ei kaada muita."""
