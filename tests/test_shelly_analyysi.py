@@ -217,7 +217,7 @@ def test_kasittelija_hylkaa_tyhjan(monkeypatch):
 
 
 def test_toiminto_on_rekisteroity():
-    assert "shelly_analyysi" in _lataa("const").HALLINTA_TOIMINNOT
+    assert "shelly_analyysi" in _lataa("const").HALLINTA_TOIMINNOT and _lataa("const").HALLINTA_VERSIO >= 111
 
 
 def test_yksi_osuma_kolmesta_katkosta_ei_riita():
