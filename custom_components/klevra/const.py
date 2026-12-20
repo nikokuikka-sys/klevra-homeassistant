@@ -239,7 +239,7 @@ RYHMA_MAX = 10
 # ── 1.122.0 / HALLINTA_VERSIO 95: shelly_ble ja bthome_hyvaksy – Shellyn BLU-yhdyskäytävä ja BTHome-laitteiden hyväksyntä (Home 8, #190) ──
 # ── 1.123.0 (HALLINTA_VERSIO 95, ei uusia toimintoja): heartbeat ei_kaynnissa – käynnistymättömät integraatiot automaattista diagnoosia varten (Home 4, #195) ──
 # ── 1.124.0 (HALLINTA_VERSIO 95, ei uusia toimintoja): välitön autopäivitys (itsepaivitys.heti) ja yöpäivityksen HACS-restartin esteiden uusintatarkistus (Home 9, #197) ──
-HALLINTA_VERSIO = 112
+HALLINTA_VERSIO = 113
 HUONEEN_VALOT_OHITA_MAX = 50   # huoneen_valot: Varttivahdin ohitettavien valojen enimmäismäärä
 # 1.125.0 (Home 4 #200): LK-diagnoosi vaihe D, rakenteen muoto ja nova-alustan kokeet (vain HTTP-koodit ja muoto).
 # 1.126.0 (Home 4 #202): LK-diagnoosi, nova-kohdelista ja ketju kohteeseen (vain HTTP-koodit ja muoto).
@@ -269,7 +269,8 @@ HUONEEN_VALOT_OHITA_MAX = 50   # huoneen_valot: Varttivahdin ohitettavien valoje
 # 1.145.0 / HALLINTA_VERSIO 112 (Home 10, Niko 20.12.2026): loydetyt_lisaa {flow_idt} ja loydetyt_lisaa_tila – «Lisää kaikki» taustalla, tila levylle, jatkuu käynnistyksen jälkeen jäljellä olevista ilman tuplia.
 # 1.N.0 / HALLINTA_VERSIO N (Home 1 antaa) (Home 11): ehtolaji `paikka` {tila: suljettu|kaytossa} ja anturi binary_sensor.klevra_paikka_suljettu (toimii ilman palvelinta). Numeroita ei nosteta tässä PR:ssä.
 # 1.146.0 (HALLINTA_VERSIO 112, ei uusia toimintoja): musiikki_tila.flow/ma/odottaa_syy – MA-käyttöönoton diagnostiikka (Home 10, #251)
-LISAOSA_VERSIO = "1.146.0"
+# 1.147.0 / HALLINTA_VERSIO 113 (Home 10, Home 3, Niko 20.12.2026): media_kuva – soittimen kansikuva pienennettynä (≤ 150 kt, ei tallenneta) ja havaintoon media_duration, media_position, media_position_updated_at, app_name, media_album_name, kuva, kuva_v.
+LISAOSA_VERSIO = "1.147.0"
 #    HALLINTA 82 (Home 7, Home 1 18.12.2026; versionumero annetaan julkaisussa): lataus_aikataulu – laturin älylataus kotona
 #    (Shelly EVE01 HA:n kautta): virtaraja (number.*, A) ja latauskytkin (switch.*, SAMA laite) jaksoittain, enintään 6 h, palautus ja käsin-ohitus 2 h.
 #    HALLINTA 83 (Home 9, Home 1 18.12.2026; versionumero annetaan julkaisussa): ilmanvaihto_profiili – Valloxin profiili ajastimella (vallox.set_profile).
@@ -309,6 +310,7 @@ HALLINTA_TOIMINNOT = (
     "lataus_aikataulu_tila",    # {aikataulut: [{virta_entity, kytkin_entity, kh, versio, voimassa_asti, nyt, viimeisin_virhe?, tauko_asti?}]}
     # ── 📷 HALLINTA 81 (Home 9, Niko 18.12.2026 Ring; 1.105.0) ──
     "kamera_kuva",  # {entiteetti: camera.*, leveys 160–1280 (oletus 640)} → {kamera_kuva: {tyyppi, kuva_base64 ≤ 400 kt, ...}}; vain luku, kuvaa ei tallenneta (kamerakuva.py; HALLINTA 98)
+    "media_kuva",  # HALLINTA 113: {entiteetti: media_player.*} → {media_kuva: {tyyppi, kuva_base64 ≤ 150 kt, leveys ≤ 400}}; vain luku, kuvaa ei tallenneta (mediakuva.py)
     "kamera_tapahtumat",  # {entiteetti: event.*, tunnit ≤168, enintaan ≤100} → {tapahtumat: [{t, tyyppi}]} HA:n tallentimesta (kameratapahtumat.py), vain luku
     # ── 🧵 HALLINTA 80 (Home 2, Home 1 18.12.2026, W500 «Thread, Homey Pro»; numero annetaan julkaisussa) ──
     "matter_verkko",  # {laite_id}: Matter-laitteen verkko {tyyppi, verkko_nimi, rooli} solmun omista attribuuteista (vain luku, matterverkko.py)

@@ -2182,6 +2182,23 @@ class Hallinta:
         except ValueError as e:   # kuvaa ei saada kelvolliseksi: syy ilman kuvaa tai entiteettiä
             raise Hylatty(str(e)) from None
 
+    async def _media_kuva(self, tiedot):
+        """🖼 HALLINTA 113 (Home 3, Niko 20.12.2026): mediasoittimen kansikuva pienennettynä base64:nä. Vain luku; kuvaa ei tallenneta eikä lokiteta
+        (mediakuva.py). 🔴 Vain `media_player.*`, olemassa oleva ja jaettu entiteetti; kuva haetaan HA:n sisällä, tokenia ei välitetä ulos."""
+        from . import mediakuva
+
+        eid = str(tiedot.get("entiteetti") or "").strip()
+        if not mediakuva.TUNNUS.fullmatch(eid):
+            raise Hylatty("laite_ei_kelpaa")
+        if self.hass.states.get(eid) is None:
+            raise Hylatty("laitetta_ei_loydy")
+        if self.jaettu is not None and not self.jaettu(eid):
+            raise Hylatty("laite_ei_jaettu")
+        try:
+            return {"media_kuva": await mediakuva.hae(self.hass, eid)}
+        except ValueError as e:
+            raise Hylatty(str(e)) from None
+
     async def _kamera_tapahtumat(self, tiedot):
         """📷 HALLINTA 81: kameran event-entiteetin tapahtumat (aika + laji) HA:n tallentimesta. Vain luku; ei tallenteita."""
         from . import kameratapahtumat
