@@ -267,7 +267,8 @@ HUONEEN_VALOT_OHITA_MAX = 50   # huoneen_valot: Varttivahdin ohitettavien valoje
 # 1.143.0 / HALLINTA_VERSIO 110 (Home 8): shelly_diagnoosi {laitteet[≤10]: {id, mac}} – vain luku: signaali (−60 dBm), pilvi, päivitys, käynnistys, tukiasema; ei MAC/IP/SSID/BSSID.
 # 1.144.0 / HALLINTA_VERSIO 111 (Home 8): shelly_analyysi {laitteet[≤5]: {id, mac}} – vain luku: diagnoosi + HA-historia 7 vrk (katkot, RSSI-sensori) + HA-lokin luokat + yhdistävät löydökset; ei MAC/IP/SSID/BSSID.
 # 1.145.0 / HALLINTA_VERSIO 112 (Home 10, Niko 20.12.2026): loydetyt_lisaa {flow_idt} ja loydetyt_lisaa_tila – «Lisää kaikki» taustalla, tila levylle, jatkuu käynnistyksen jälkeen jäljellä olevista ilman tuplia.
-LISAOSA_VERSIO = "1.145.0"
+# 1.146.0 (HALLINTA_VERSIO 112, ei uusia toimintoja): musiikki_tila.flow/ma/odottaa_syy – MA-käyttöönoton diagnostiikka (Home 10, #251)
+LISAOSA_VERSIO = "1.146.0"
 #    HALLINTA 82 (Home 7, Home 1 18.12.2026; versionumero annetaan julkaisussa): lataus_aikataulu – laturin älylataus kotona
 #    (Shelly EVE01 HA:n kautta): virtaraja (number.*, A) ja latauskytkin (switch.*, SAMA laite) jaksoittain, enintään 6 h, palautus ja käsin-ohitus 2 h.
 #    HALLINTA 83 (Home 9, Home 1 18.12.2026; versionumero annetaan julkaisussa): ilmanvaihto_profiili – Valloxin profiili ajastimella (vallox.set_profile).
