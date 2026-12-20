@@ -5448,6 +5448,7 @@ class Hallinta:
         entryt = self.hass.config_entries
         lisatty = salattu = epaonnistui = 0
         muita_valmis = muita_salattu = 0
+        uudet_entryt = set()   # tässä kierroksessa luodut entryt: vain niiden laitteille asetetaan huone
         for f in list(entryt.flow.async_progress()):
             if f.get("handler") != "bthome":
                 continue
@@ -5469,6 +5470,9 @@ class Hallinta:
                     vast = await entryt.flow.async_configure(flow_id, {})
                     if _arvo(vast.get("type")) == "create_entry":
                         lisatty += 1
+                        uusi_id = getattr(vast.get("result"), "entry_id", None)
+                        if uusi_id:
+                            uudet_entryt.add(uusi_id)
                     else:
                         epaonnistui += 1
                 except Exception as virhe:  # noqa: BLE001
@@ -5482,15 +5486,16 @@ class Hallinta:
         if muita_salattu:
             tulos["muita_salattu"] = muita_salattu
         if huoneet:
-            # 📌 Huonealue Shelly Cloudin huoneesta (Niko 20.12.2026): vain olemassa oleva samanniminen alue, vain laitteelle, jolla ei vielä ole aluetta.
-            if lisatty:
+            # 📌 Huonealue Shelly Cloudin huoneesta (Niko 20.12.2026): vain olemassa oleva samanniminen alue ja VAIN laitteelle, jonka tämä kierros juuri loi.
+            #    Aiemmin lisättyjen laitteiden huoneeseen ei koskaan kosketa (Niko: huoneet palasivat Shellyn huoneisiin; käyttäjän valintaa ei kumota).
+            if lisatty and uudet_entryt:
                 import asyncio
 
                 await asyncio.sleep(SB.LAITE_ODOTUS_S)   # uusi laite ehtii rekisteriin
-            tulos["alue_asetettu"], tulos["alue_ei_loydy"] = self._bthome_alueet(huoneet)
+            tulos["alue_asetettu"], tulos["alue_ei_loydy"] = self._bthome_alueet(huoneet, uudet_entryt)
         return tulos
 
-    def _bthome_alueet(self, huoneet):
+    def _bthome_alueet(self, huoneet, uudet_entryt):
         """bthome-entryjen laitteille, joilla ei ole aluetta, asetetaan Shelly Cloudin huoneen nimeä vastaava OLEMASSA OLEVA HA-alue. Alueita ei luoda.
 
         Palauttaa (asetettu, ei_loydy): määrät. Ei muuta jo asetettua aluetta. 🔴 MAC:t ja huoneiden nimet eivät mene lokiin eikä tulokseen.
@@ -5504,6 +5509,8 @@ class Hallinta:
         ar = area_registry.async_get(self.hass)
         asetettu = ei_loydy = 0
         for entry in self.hass.config_entries.async_entries("bthome"):
+            if getattr(entry, "entry_id", None) not in uudet_entryt:
+                continue
             huone = huoneet.get(SB.siisti_mac(getattr(entry, "unique_id", None)))
             if not huone:
                 continue
@@ -5516,6 +5523,7 @@ class Hallinta:
                     continue
                 dr.async_update_device(laite.id, area_id=alue.id)
                 asetettu += 1
+                _LOGGER.info("bthome: huone asetettu uudelle laitteelle %s (alue %s)", laite.id, alue.id)   # ei MAC:ia eikä nimeä
         return asetettu, ei_loydy
 
     async def _shelly_kiintea_ip(self, tiedot):
