@@ -73,6 +73,7 @@ class PaikkaTilaHallinta:
         self.hass = hass
         self._varasto = Store(hass, 1, "klevra.paikka_tila")
         self.p = PaikkaTila()
+        self.kuuntelijat = []   # binary_sensor.klevra_paikka_suljettu päivittyy, kun tila muuttuu
 
     async def lataa(self):
         self.p = PaikkaTila(await self._varasto.async_load())
@@ -84,6 +85,8 @@ class PaikkaTilaHallinta:
         tulos = self.p.aseta(tila, ylla_c, versio)
         if tulos["hyvaksytty"]:
             await self.tallenna()
+            for k in list(self.kuuntelijat):
+                k()
         return {**tulos, **self.p.kuvaus()}
 
     def lampo_varattu(self):

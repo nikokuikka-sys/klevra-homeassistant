@@ -267,6 +267,7 @@ HUONEEN_VALOT_OHITA_MAX = 50   # huoneen_valot: Varttivahdin ohitettavien valoje
 # 1.143.0 / HALLINTA_VERSIO 110 (Home 8): shelly_diagnoosi {laitteet[≤10]: {id, mac}} – vain luku: signaali (−60 dBm), pilvi, päivitys, käynnistys, tukiasema; ei MAC/IP/SSID/BSSID.
 # 1.144.0 / HALLINTA_VERSIO 111 (Home 8): shelly_analyysi {laitteet[≤5]: {id, mac}} – vain luku: diagnoosi + HA-historia 7 vrk (katkot, RSSI-sensori) + HA-lokin luokat + yhdistävät löydökset; ei MAC/IP/SSID/BSSID.
 # 1.145.0 / HALLINTA_VERSIO 112 (Home 10, Niko 20.12.2026): loydetyt_lisaa {flow_idt} ja loydetyt_lisaa_tila – «Lisää kaikki» taustalla, tila levylle, jatkuu käynnistyksen jälkeen jäljellä olevista ilman tuplia.
+# 1.N.0 / HALLINTA_VERSIO N (Home 1 antaa) (Home 11): ehtolaji `paikka` {tila: suljettu|kaytossa} ja anturi binary_sensor.klevra_paikka_suljettu (toimii ilman palvelinta). Numeroita ei nosteta tässä PR:ssä.
 # 1.146.0 (HALLINTA_VERSIO 112, ei uusia toimintoja): musiikki_tila.flow/ma/odottaa_syy – MA-käyttöönoton diagnostiikka (Home 10, #251)
 LISAOSA_VERSIO = "1.146.0"
 #    HALLINTA 82 (Home 7, Home 1 18.12.2026; versionumero annetaan julkaisussa): lataus_aikataulu – laturin älylataus kotona
@@ -650,7 +651,11 @@ EHTO_LAJIT = (
     "lukuarvo",   # numeric_state — mittari rajojen sisällä
     "ennuste",    # 🔴 sääennuste: rakennetaan TÄÄLLÄ nimetyistä paloista
     "pimea_lux",  # HALLINTA 101: «pimeä» valoisuusanturin (lux), auringon tai kummankin mukaan
+    "paikka",     # HALLINTA N (Home 1 antaa): paikka on suljettu / käytössä (binary_sensor.klevra_paikka_suljettu, toimii ilman palvelinta)
 )
+
+PAIKKA_ENTITEETTI = "binary_sensor.klevra_paikka_suljettu"
+PAIKKA_EHTO_TILAT = ("suljettu", "kaytossa")
 
 # 🌙 HALLINTA 101 / 1.134.0 (Home 3 → Home 5, Home 1 hyväksyi 20.12.2026, spec klevra-home docs/suunnitelmat/lisaosa-pimea-lux.md):
 # ehtolaji `pimea_lux` ja `sun.sun` (vain next_setting, next_rising) sekä illuminance-anturit jaetaan automaattisesti.

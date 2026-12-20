@@ -37,6 +37,8 @@ from . import laiterekisteri
 from .const import (
     EHTO_KATTO,
     EHTO_LAJIT,
+    PAIKKA_EHTO_TILAT,
+    PAIKKA_ENTITEETTI,
     ENNUSTE_TUNNIT_MAX,
     HACS_KATALOGI,
     HACS_OMA,
@@ -3104,6 +3106,15 @@ class Hallinta:
 
         if laji == "pimea_lux":
             return self._pimea_lux(e)
+
+        if laji == "paikka":
+            # 📍 Paikan tila lisäosan omasta anturista: HA:n state-ehto, joten toimii ilman palvelinta.
+            # Alustamaton tila (anturi unknown) ei täsmää kumpaankaan → automaatio ei aja (fail-closed).
+            tila = str(e.get("tila") or "")
+            if tila not in PAIKKA_EHTO_TILAT:
+                raise Hylatty("paikkaehto_ei_kelpaa")
+            return {"condition": "state", "entity_id": PAIKKA_ENTITEETTI,
+                    "state": "on" if tila == "suljettu" else "off"}
 
         return self._ennuste_askeleet(e)
 
