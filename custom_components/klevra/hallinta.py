@@ -2089,6 +2089,23 @@ class Hallinta:
         return {"ilmanvaihto_profiili": {"entiteetti": eid, "profiili": profiili,
                                          "minuutit": None if ei_rajaa else data.get("duration"), "ei_rajaa": bool(ei_rajaa)}}
 
+    async def _kamera_kuva(self, tiedot):
+        """📷 kamerat-1220 vaihe 1 (HALLINTA-numero annetaan julkaisussa): kameran tuoreimman still-kuvan pienennetty versio base64:nä. Vain luku; kuvaa ei
+        tallenneta eikä lokiteta (kamerakuva.py). 🔴 Vain `camera.*`, olemassa oleva ja jaettu entiteetti."""
+        from . import kamerakuva
+
+        eid = str(tiedot.get("entiteetti") or "").strip()
+        if not kamerakuva.TUNNUS.fullmatch(eid):
+            raise Hylatty("laite_ei_kelpaa")
+        if self.hass.states.get(eid) is None:
+            raise Hylatty("laitetta_ei_loydy")
+        if self.jaettu is not None and not self.jaettu(eid):
+            raise Hylatty("laite_ei_jaettu")
+        try:
+            return {"kamera_kuva": await kamerakuva.hae(self.hass, eid, tiedot.get("leveys"))}
+        except ValueError as e:   # kuvaa ei saada kelvolliseksi: syy ilman kuvaa tai entiteettiä
+            raise Hylatty(str(e)) from None
+
     async def _kamera_tapahtumat(self, tiedot):
         """📷 HALLINTA 81: kameran event-entiteetin tapahtumat (aika + laji) HA:n tallentimesta. Vain luku; ei tallenteita."""
         from . import kameratapahtumat

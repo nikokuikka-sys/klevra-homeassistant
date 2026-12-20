@@ -283,6 +283,7 @@ HALLINTA_TOIMINNOT = (
     "lataus_aikataulu_poista",  # {virta_entity?}: aikataulu pois ja laturi takaisin talteen otettuun tilaan
     "lataus_aikataulu_tila",    # {aikataulut: [{virta_entity, kytkin_entity, kh, versio, voimassa_asti, nyt, viimeisin_virhe?, tauko_asti?}]}
     # ── 📷 HALLINTA 81 (Home 9, Niko 18.12.2026 Ring; 1.105.0) ──
+    "kamera_kuva",  # {entiteetti: camera.*, leveys 160–1280 (oletus 640)} → {kamera_kuva: {tyyppi, kuva_base64 ≤ 400 kt, ...}}; vain luku, kuvaa ei tallenneta (kamerakuva.py; numero annetaan julkaisussa)
     "kamera_tapahtumat",  # {entiteetti: event.*, tunnit ≤168, enintaan ≤100} → {tapahtumat: [{t, tyyppi}]} HA:n tallentimesta (kameratapahtumat.py), vain luku
     # ── 🧵 HALLINTA 80 (Home 2, Home 1 18.12.2026, W500 «Thread, Homey Pro»; numero annetaan julkaisussa) ──
     "matter_verkko",  # {laite_id}: Matter-laitteen verkko {tyyppi, verkko_nimi, rooli} solmun omista attribuuteista (vain luku, matterverkko.py)
