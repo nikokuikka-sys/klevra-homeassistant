@@ -239,7 +239,7 @@ RYHMA_MAX = 10
 # ── 1.122.0 / HALLINTA_VERSIO 95: shelly_ble ja bthome_hyvaksy – Shellyn BLU-yhdyskäytävä ja BTHome-laitteiden hyväksyntä (Home 8, #190) ──
 # ── 1.123.0 (HALLINTA_VERSIO 95, ei uusia toimintoja): heartbeat ei_kaynnissa – käynnistymättömät integraatiot automaattista diagnoosia varten (Home 4, #195) ──
 # ── 1.124.0 (HALLINTA_VERSIO 95, ei uusia toimintoja): välitön autopäivitys (itsepaivitys.heti) ja yöpäivityksen HACS-restartin esteiden uusintatarkistus (Home 9, #197) ──
-HALLINTA_VERSIO = 108
+HALLINTA_VERSIO = 109
 HUONEEN_VALOT_OHITA_MAX = 50   # huoneen_valot: Varttivahdin ohitettavien valojen enimmäismäärä
 # 1.125.0 (Home 4 #200): LK-diagnoosi vaihe D, rakenteen muoto ja nova-alustan kokeet (vain HTTP-koodit ja muoto).
 # 1.126.0 (Home 4 #202): LK-diagnoosi, nova-kohdelista ja ketju kohteeseen (vain HTTP-koodit ja muoto).
@@ -263,7 +263,8 @@ HUONEEN_VALOT_OHITA_MAX = 50   # huoneen_valot: Varttivahdin ohitettavien valoje
 # 1.139.0 / HALLINTA_VERSIO 106 (Home 10 + Home 3): automaation toiminto {laji: huoneen_valot, huone|kerros, kyky onoff|kirkkaus, arvo, ohita?} – valot HA-alueen tai -kerroksen dynaamisella kohteella; Varttivahdin laitteet ohitetaan ajossa ja kirjataan lokikirjaan.
 # 1.140.0 / HALLINTA_VERSIO 107 (Home 7): kytkinlaturin älylataus – lataus_aikataulu tyyppi "kytkin" ilman virta_entityä, jaksot ≥ 15 min, vaihtoväli ≥ 15 min, tuntematon tila → ei komentoja.
 # 1.141.0 / HALLINTA_VERSIO 108 (Home 10, Home 1 20.12.2026): Musiikki-kortti ei jää jumiin – musiikki_tila kertoo tyo_alku, tyo_ika_s, vaihe_ika_s ja odottaa; integraation latausodotus 3 min (musiikki_integraatio_odottaa); taustatyön aikaraja 10 min samassa vaiheessa (musiikki_aikaraja, uusi yritys sallittu).
-LISAOSA_VERSIO = "1.141.0"
+# 1.142.0 / HALLINTA_VERSIO 109 (Home 10, saunatilan liikevalo): paketin `alkutila: "pois"` (initial_state false), askel `automaatio_kytke {tunnus, paalle}` ja toiminto `automaatio_aja {tunnus}` – vain klevra_-automaatiot.
+LISAOSA_VERSIO = "1.142.0"
 #    HALLINTA 82 (Home 7, Home 1 18.12.2026; versionumero annetaan julkaisussa): lataus_aikataulu – laturin älylataus kotona
 #    (Shelly EVE01 HA:n kautta): virtaraja (number.*, A) ja latauskytkin (switch.*, SAMA laite) jaksoittain, enintään 6 h, palautus ja käsin-ohitus 2 h.
 #    HALLINTA 83 (Home 9, Home 1 18.12.2026; versionumero annetaan julkaisussa): ilmanvaihto_profiili – Valloxin profiili ajastimella (vallox.set_profile).
@@ -357,6 +358,7 @@ HALLINTA_TOIMINNOT = (
     "automaatiot",         # mitä HA:ssa on — Klevran omat eriteltynä
     "automaatio_kirjoita", # Klevran ajastus → HA:n automations.yaml
     "automaatio_poista",   # Klevran oma rivi pois (ei koske muihin)
+    "automaatio_aja",      # HALLINTA 109: {tunnus} Klevran oma automaatio käsin (automation.trigger, skip_condition); vain klevra_
     "ha_automaatio_kohde", # 1.64.0: {automaatio_id, vanha, uusi | poista, salli_tyhja?} HA:n oman automaation kohde vaihtoon/pois; {palauta} = Kumoa
     # ── 1.14.0 (HALLINTA_VERSIO 8): Zigbee-radion ohjattu asennus [Niko 30.11.2026] ──
     "radio_kartoita",  # lähiverkon SLZB: kumpi radio on Zigbee (kysytään radiolta)
