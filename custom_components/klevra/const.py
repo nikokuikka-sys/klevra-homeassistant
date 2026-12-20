@@ -257,7 +257,8 @@ HALLINTA_VERSIO = 104
 # 1.136.0 / HALLINTA_VERSIO 103 (Home 9 #231): ha_historia – HA:n historia ja logbook kehittäjälokin vertailuun (vain muistiin, aikaväli rajataan recorderin säilytykseen).
 # 1.137.0 / HALLINTA_VERSIO 104 (Home 11 #230): paikka_tila_aseta ja paikka_tila – suljettu paikka omistaa lämmön (Sulje/Avaa mökki), Kotona/Poissa ei koske termostaatteihin suljetussa paikassa.
 # 1.137.1 / HALLINTA_VERSIO 104, ei uusia toimintoja (Home 5 #236, Home 6): lämminvesivaraajalle ei yleistä tehot-arviota, kun laskennallinen kulutus on käytössä; water_heaterin eco/electric ei ole «päällä».
-LISAOSA_VERSIO = "1.137.1"
+# 1.137.2 / HALLINTA_VERSIO 104, ei uusia toimintoja (Home 7 #238): liike-, läsnäolo- ja occupancy-binary_sensorit kulkevat tilatyönnössä heti (sovelluksen välitön päivitys).
+LISAOSA_VERSIO = "1.137.2"
 #    HALLINTA 82 (Home 7, Home 1 18.12.2026; versionumero annetaan julkaisussa): lataus_aikataulu – laturin älylataus kotona
 #    (Shelly EVE01 HA:n kautta): virtaraja (number.*, A) ja latauskytkin (switch.*, SAMA laite) jaksoittain, enintään 6 h, palautus ja käsin-ohitus 2 h.
 #    HALLINTA 83 (Home 9, Home 1 18.12.2026; versionumero annetaan julkaisussa): ilmanvaihto_profiili – Valloxin profiili ajastimella (vallox.set_profile).
