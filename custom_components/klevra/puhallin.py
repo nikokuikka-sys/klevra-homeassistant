@@ -55,6 +55,15 @@ def alkupera(tila):
     return "HA:n ulkopuolelta (laite itse tai pilvi, esim. Shelly tai Varttivahti)"
 
 
+def _vyohyke():
+    """Home Assistantin asetettu aikavyöhyke; None (= prosessin vyöhyke), jos sitä ei saada."""
+    try:
+        from homeassistant.util import dt as dt_util
+        return dt_util.now().tzinfo
+    except Exception:  # noqa: BLE001 — ohjaus ei saa pysähtyä aikavyöhykkeeseen
+        return None
+
+
 def _luku(tila):
     try:
         return float(tila.state) if tila is not None else None
@@ -109,6 +118,7 @@ class OppivatPuhaltimet:
         r = self.data[pid]
         nyt = time.time()
         t = self.hass.states.get(r["puhallin"])
+        self.oppivat[pid].vyohyke = _vyohyke()
         k = self.oppivat[pid].kuvaus(nyt)
         # 🧠 1.38.0 profiiliehdotus: nimestä (puhallin, laite, huone) kuten Varttivahdissa, muuten opitusta käytöstä.
         laite = (t.attributes.get("friendly_name") if t is not None else None) or ""
@@ -259,8 +269,7 @@ class OppivatPuhaltimet:
                 self._paivita_anturit(pid)
             return
         if uusi.state == "off" and self.omat.get(pid) and o.tila in ("kay", "kuivaus") and not getattr(self, "_oma_ohjaus", False):
-            o._lopeta(time.time(), "kasin_pois")
-            o.tila, o.tauko_asti = "tauko", time.time() + o.aset["tauko_min"] * 60
+            o.sammutettu_kasin(time.time())
             self.omat[pid] = False
             self._paivita_anturit(pid)
 
@@ -287,6 +296,7 @@ class OppivatPuhaltimet:
         lampo = _luku(self.hass.states.get(r["lampo"])) if r.get("lampo") else None
         if ajastettu and o.viimeisin is None and kos:
             kosteus = _luku(self.hass.states.get(kos))
+        o.vyohyke = _vyohyke()
         o.sauna_anturi = bool(r.get("sauna_lampo"))
         sauna = _luku(self.hass.states.get(r["sauna_lampo"])) if r.get("sauna_lampo") else None
         toimi = o.havainto(time.time(), kosteus, lampo, sauna)
