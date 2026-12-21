@@ -240,7 +240,8 @@ RYHMA_MAX = 10
 # ── 1.123.0 (HALLINTA_VERSIO 95, ei uusia toimintoja): heartbeat ei_kaynnissa – käynnistymättömät integraatiot automaattista diagnoosia varten (Home 4, #195) ──
 # ── 1.124.0 (HALLINTA_VERSIO 95, ei uusia toimintoja): välitön autopäivitys (itsepaivitys.heti) ja yöpäivityksen HACS-restartin esteiden uusintatarkistus (Home 9, #197) ──
 # 1.151.0 / HALLINTA_VERSIO 117 (Home 8): lampopiiri_aseta – paikallinen lämpöpiiri (rele + lämpöanturi, NC/NO, hystereesi, vähimmäisajat, jäätymissuoja 5 °C, anturivika → ylläpitosykli 15 min päällä / 45 min pois + ilmoitus), toimii ilman nettiä.
-HALLINTA_VERSIO = 118
+# 1.153.0 / HALLINTA_VERSIO 119 (Home 10 #267, Niko 21.12.2026): portti_8123_tila ja portti_8123_salli – portti 8123 rinnalle HA:n oikean portin viereen (HTTP-tietoinen välitys, oikea asiakas-IP X-Forwarded-Forissa; vain kun 127.0.0.1 on luotettu välityspalvelin).
+HALLINTA_VERSIO = 119
 HUONEEN_VALOT_OHITA_MAX = 50   # huoneen_valot: Varttivahdin ohitettavien valojen enimmäismäärä
 # 1.125.0 (Home 4 #200): LK-diagnoosi vaihe D, rakenteen muoto ja nova-alustan kokeet (vain HTTP-koodit ja muoto).
 # 1.126.0 (Home 4 #202): LK-diagnoosi, nova-kohdelista ja ketju kohteeseen (vain HTTP-koodit ja muoto).
@@ -283,7 +284,8 @@ HUONEEN_VALOT_OHITA_MAX = 50   # huoneen_valot: Varttivahdin ohitettavien valoje
 # 1.152.7 (Home 8, Niko 21.12.2026): havaintoon isanta_laite_id (via_device) – Shellyn kanava-alalaitteet ryhmitellään emolaitteen alle. Ei uutta HALLINTA-numeroa.
 # 1.152.8 (Home 8, Niko 21.12.2026): havaintoon kanavanimi – Shellyn kanava-alalaitteen nimi laitteen omasta configista (paikallinen). Ei uutta HALLINTA-numeroa.
 # 1.152.9 (Home 10, Niko 21.12.2026): tila ja laitteet nopealle kaistalle (asennettujen integraatioiden luku ei jää hitaiden tehtävien taakse). Ei uutta HALLINTA-numeroa.
-LISAOSA_VERSIO = "1.152.9"
+# 1.153.0 (Home 10, Niko 21.12.2026): portti 8123 rinnalle (Shelly Wall Display), HALLINTA 119.
+LISAOSA_VERSIO = "1.153.0"
 #    HALLINTA 82 (Home 7, Home 1 18.12.2026; versionumero annetaan julkaisussa): lataus_aikataulu – laturin älylataus kotona
 #    (Shelly EVE01 HA:n kautta): virtaraja (number.*, A) ja latauskytkin (switch.*, SAMA laite) jaksoittain, enintään 6 h, palautus ja käsin-ohitus 2 h.
 #    HALLINTA 83 (Home 9, Home 1 18.12.2026; versionumero annetaan julkaisussa): ilmanvaihto_profiili – Valloxin profiili ajastimella (vallox.set_profile).
@@ -298,6 +300,9 @@ HALLINTA_TOIMINNOT = (
     "skene_ajastus_aseta",      # 🎬 HALLINTA 118 (klevra-home tilanne-ajastus-ha-1221.md): {versio, tilanteet[≤100]: {id, nimi, paivat[0=su..6=la], alku{laji: kello|aurinko}, loppu?, toiminnot[], lopeta_toiminnot[], ohita[]}} → {versio, voimassa, sijainti_asetettu, kuittaukset}
     "skene_ajastus_poista",     # {versio}: kaikki tilanteet pois
     "skene_ajastus_tila",       # vain luku: {versio, voimassa, sijainti_asetettu, kuittaukset[≤50]}
+    # ── 🔌 HALLINTA 119 / 1.153.0: portti 8123 rinnalle (Home 10, Niko 21.12.2026) ──
+    "portti_8123_tila",         # vain luku: {tila: kaynnissa|ei_tarvita|ei_ssl|tarvitsee_valipalvelimen|varattu|pysahtynyt|ei_tietoa, portti, ha_portti, luotettu, yhteyksia}
+    "portti_8123_salli",        # {vahvistettu: true}: lisää 127.0.0.1 luotetuksi välityspalvelimeksi (HA:n koekäyttö); uudelleenkäynnistys ottaa käyttöön → {tila, uudelleenkaynnistys}
     # ── 📌 HALLINTA 90 (Home 8, Niko 19.12.2026 Shelly-apuri erä 4; versionumero annetaan julkaisussa) ──
     # ── 📡 HALLINTA 95 (Home 8, Niko 19.12.2026 Shelly BLU; versionumero annetaan julkaisussa) ──
     "shelly_ble",               # {laitteet[≤10]: {id, mac}, tila?: auto|passive} → {tulokset: [{id, tulos}]}; Shelly-entryn ble_scanner_mode päälle (ei ylikirjoita käyttäjän valintaa), reload

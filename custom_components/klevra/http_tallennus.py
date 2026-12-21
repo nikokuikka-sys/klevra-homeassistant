@@ -89,6 +89,35 @@ def tavoite(conf) -> dict:
     return c
 
 
+SILMUKKA = "127.0.0.1/32"   # portti 8123 -välitys (portti8123.py) tulee Coreen omasta koneesta
+
+
+def riittaa_silmukka(conf) -> bool:
+    """HA luottaa 127.0.0.1:een välityspalvelimena (X-Forwarded-For uskotaan): portin 8123 välitys voi välittää asiakkaan oikean IP:n."""
+    c = dict(conf or {})
+    if c.get("use_x_forwarded_for") is not True:
+        return False
+    tarve = ipaddress.ip_network(SILMUKKA)
+    for p in c.get("trusted_proxies") or []:
+        try:
+            n = ipaddress.ip_network(str(p), strict=False)
+        except ValueError:
+            continue
+        if n.version == tarve.version and tarve.subnet_of(n):
+            return True
+    return False
+
+
+def tavoite_silmukka(conf) -> dict:
+    """Etäyhteyden tavoite + 127.0.0.1 luotettuna välityspalvelimena (portti 8123 rinnalle)."""
+    c = tavoite(conf)
+    proksit = _verkot(c.get("trusted_proxies"))
+    if not riittaa_silmukka({"use_x_forwarded_for": True, "trusted_proxies": proksit}):
+        proksit.append(SILMUKKA)
+    c["trusted_proxies"] = proksit
+    return c
+
+
 def _vertailtava(c) -> dict:
     x = ilman_meta(c)
     if "trusted_proxies" in x:
@@ -101,7 +130,8 @@ def on_klevran_muutos(stable, pending) -> bool:
     if not pending:
         return False
     try:
-        return _vertailtava(tavoite(stable)) == _vertailtava(pending)
+        p = _vertailtava(pending)
+        return _vertailtava(tavoite(stable)) == p or _vertailtava(tavoite_silmukka(stable)) == p
     except Ristiriita:
         return False
 
@@ -154,3 +184,38 @@ async def kunnossa(hass) -> bool | None:
     kauppa = await hae(hass)
     kaytossa = kauppa.pending if str(getattr(kauppa.active_config_type, "value", kauppa.active_config_type)) == "pending" else kauppa.stable
     return riittaa(kaytossa)
+
+
+async def salli_silmukka(hass) -> str | None:
+    """Lisää 127.0.0.1:n luotetuksi välityspalvelimeksi (koekäyttöön, uudelleenkäynnistys ottaa käyttöön).
+    "ok" (jo kunnossa), "odottaa" (tarvitaan uudelleenkäynnistys) tai None (vanha HA ilman uutta mallia).
+    Nostaa Ristiriita, jos käyttäjä on itse kytkenyt X-Forwarded-For-tuen pois."""
+    hae = _kauppa_hakija()
+    if hae is None:
+        return None
+    kauppa = await hae(hass)
+    if riittaa_silmukka(kauppa.stable):
+        return "ok"
+    pending = kauppa.pending
+    if pending and not pending.get("error") and riittaa_silmukka(pending) and on_klevran_muutos(kauppa.stable, pending):
+        if str(getattr(kauppa.active_config_type, "value", kauppa.active_config_type)) == "pending":
+            await kauppa.async_promote_pending()
+            return "ok"
+        return "odottaa"
+    uusi = tavoite_silmukka(kauppa.stable)
+    from homeassistant.components.http.config import HTTP_STORAGE_SCHEMA
+
+    uusi = dict(HTTP_STORAGE_SCHEMA(uusi))
+    await kauppa.async_set_pending({**uusi, "created_at": None, "error": None, "error_message": None})
+    _LOGGER.info("Klevra: http-asetus koekäyttöön (127.0.0.1 luotettu välityspalvelin), uudelleenkäynnistys ottaa sen käyttöön")
+    return "odottaa"
+
+
+async def silmukka_kunnossa(hass) -> bool | None:
+    """Käynnissä oleva asetus luottaa 127.0.0.1:een? None = vanha HA (ei tietoa)."""
+    hae = _kauppa_hakija()
+    if hae is None:
+        return None
+    kauppa = await hae(hass)
+    kaytossa = kauppa.pending if str(getattr(kauppa.active_config_type, "value", kauppa.active_config_type)) == "pending" else kauppa.stable
+    return riittaa_silmukka(kaytossa)

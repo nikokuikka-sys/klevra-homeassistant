@@ -5741,6 +5741,31 @@ class Hallinta:
         except thread.ThreadVirhe as e:
             raise Hylatty(str(e)) from None
 
+    async def _portti_8123_tila(self, _tiedot):
+        from . import portti8123
+
+        return await portti8123.selvita(self.hass)
+
+    async def _portti_8123_salli(self, tiedot):
+        """Sallii portin 8123 välityksen: HA:n http-asetukseen luotettu välityspalvelin 127.0.0.1 (vain HA:n oma koekäyttö)."""
+        from . import http_tallennus, portti8123
+
+        if self._koko_koti_estetty():
+            raise Hylatty("vain_omistaja")
+        if tiedot.get("vahvistettu") is not True:
+            raise Hylatty("vahvistus_tarvitaan")
+        try:
+            tulos = await http_tallennus.salli_silmukka(self.hass)
+        except http_tallennus.Ristiriita:
+            raise Hylatty("http_asetus_ristiriita")
+        if tulos is None:
+            raise Hylatty("ha_liian_vanha")
+        if tulos == "ok":
+            await portti8123.kaynnista(self.hass)
+        tila = await portti8123.selvita(self.hass)
+        tila["uudelleenkaynnistys"] = tulos == "odottaa"
+        return tila
+
     async def _thread_tila(self, _tiedot):
         return await self._thread("tila")
 

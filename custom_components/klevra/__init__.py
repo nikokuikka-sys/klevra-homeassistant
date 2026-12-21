@@ -321,10 +321,30 @@ async def _async_setup_entry_sisus(hass, entry):
         except Exception as e:  # noqa: BLE001  vahvistus ei saa kaataa siltaa
             _LOGGER.warning("Klevra-etäyhteys: http-asetuksen vahvistus epäonnistui: %s", e)
 
+    # 🔌 Portti 8123 rinnalle (Niko 21.12.2026): jos HA kuuntelee muuta porttia (HAOS: 80), välitetään 8123 sinne, kun
+    # 127.0.0.1 on luotettu välityspalvelin (oikea asiakas-IP säilyy) ja portti on vapaa. Ei kosketa HA:n omaan asetukseen.
+    async def _kaynnista_portti8123(_e=None):
+        from . import portti8123
+
+        try:
+            tulos = await portti8123.kaynnista(hass)
+            if tulos == "kaynnissa":
+                _LOGGER.info("Klevra: portti 8123 välitetään HA:n porttiin")
+        except Exception as e:  # noqa: BLE001  välitys on lisä, ei saa kaataa siltaa
+            _LOGGER.warning("Klevra: portin 8123 välitystä ei saatu käyntiin: %s", e)
+
+    async def _pysayta_portti8123():
+        from . import portti8123
+
+        await portti8123.pysayta(hass)
+
+    entry.async_on_unload(_pysayta_portti8123)
     if getattr(hass, "is_running", False):
         hass.async_create_task(_vahvista_http())
+        hass.async_create_task(_kaynnista_portti8123())
     else:
         entry.async_on_unload(hass.bus.async_listen_once("homeassistant_started", _vahvista_http))
+        entry.async_on_unload(hass.bus.async_listen_once("homeassistant_started", _kaynnista_portti8123))
     return True
 
 
