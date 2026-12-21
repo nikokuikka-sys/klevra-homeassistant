@@ -384,5 +384,10 @@ def kulutus_kokeet(sarja, nyt_s):
     )
 
 
+#: Aikabudjetit (s): koko diagnoosin pitää valmistua ennen kuin sovellus lopettaa odotuksen. Ylittyessä loput kokeet jätetään tekemättä ja tulos kertoo sen.
+NOVA_BUDJETTI_S = 40
+KULUTUS_BUDJETTI_S = 30
+
+
 NOVA_CONTROL_OSOITE = ("https://lk-device-control-service-nova-production-gad6c3acaxgjehb9"
                        ".swedencentral-01.azurewebsites.net/")
