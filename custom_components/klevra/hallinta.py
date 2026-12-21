@@ -4955,7 +4955,7 @@ class Hallinta:
         vertailukokeet samalla tokenilla (api-version 2, ilman User-Agentia, polku auth/user) → vain HTTP-koodit."""
         from homeassistant.helpers.aiohttp_client import async_get_clientsession
 
-        from .lkdiagnoosi import (KOKEET, KULUTUS_BUDJETTI_S, NOVA_BUDJETTI_S, LK_OTSAKKEET, LK_PERUSOSOITE, NOVA_HOSTIT, NOVA_KETJU, NOVA_KOKEET, RAKENNEKOE, koe_otsakkeet, kohde_id, laajenna, tarkenna_tulkinta,
+        from .lkdiagnoosi import (KOKEET, KULUTUS_BUDJETTI_S, NOVA_BUDJETTI_S, sarja_mittauksista, LK_OTSAKKEET, LK_PERUSOSOITE, NOVA_HOSTIT, NOVA_KETJU, NOVA_KOKEET, RAKENNEKOE, koe_otsakkeet, kohde_id, laajenna, tarkenna_tulkinta,
                                   nova_polku, rakenne_muoto, rakenne_polku, tiivista, userid_tokenista)
 
         merkinnat = [e for e in self.hass.config_entries.async_entries("lksystems")]
@@ -5023,6 +5023,7 @@ class Hallinta:
                     nuid = userid_tokenista(token)
                     hostit, nova_aika = dict(NOVA_HOSTIT), aiohttp.ClientTimeout(total=8)
                     kohde = None
+                    nova_sarja = None
                     nova_alku = time.monotonic()
                     for etuliite, koe, polku, muutos, on_rakenne in NOVA_KOKEET + NOVA_KETJU:
                         if time.monotonic() - nova_alku > NOVA_BUDJETTI_S:
@@ -5044,6 +5045,8 @@ class Hallinta:
                                     # 🔬 Vaihe E: ensimmäinen kohdelista antaa ketjukokeiden {kohde}:n (vain polkuun).
                                     if kohde is None and r.status == 200 and koe.startswith("realestates"):
                                         kohde = kohde_id(rd)
+                                    if nova_sarja is None and r.status == 200 and nimi == "novacache_kohde_measurements":
+                                        nova_sarja = sarja_mittauksista(rd)
                                     rd = None
                         except Exception:  # noqa: BLE001  yksittäinen koe ei kaada diagnoosia; None = ei vastausta
                             kokeet[nimi] = None
@@ -5053,7 +5056,7 @@ class Hallinta:
                 if token:
                     try:
                         kulutus = await asyncio.wait_for(
-                            self._lk_kulutuskokeet(istunto, aiohttp, otsakkeet, hostit_kulutus=dict(NOVA_HOSTIT)), KULUTUS_BUDJETTI_S)
+                            self._lk_kulutuskokeet(istunto, aiohttp, otsakkeet, hostit_kulutus=dict(NOVA_HOSTIT), sarja_ennalta=nova_sarja), KULUTUS_BUDJETTI_S)
                     except asyncio.TimeoutError:
                         kulutus = {"keskeytetty": True}
         except Exception as e:  # noqa: BLE001  verkkovirhe: vain luokan nimi, ei osoitetta eikä tunnuksia
@@ -5070,7 +5073,7 @@ class Hallinta:
         token = login_data = None
         return {"lk": tulos}
 
-    async def _lk_kulutuskokeet(self, istunto, aiohttp, otsakkeet, hostit_kulutus):
+    async def _lk_kulutuskokeet(self, istunto, aiohttp, otsakkeet, hostit_kulutus, sarja_ennalta=None):
         """💧 LK-kulutuksen muotokokeet (lkdiagnoosi.kulutus_kokeet): vain GET, vain muoto (kulutus_muoto). Sarjanumero luetaan kodin lksystems-
         koordinaattorista ja menee vain polkuun. Yksikin koe voi epäonnistua ilman, että muut kaatuvat."""
         import time as _t
@@ -5091,6 +5094,8 @@ class Hallinta:
                     break
         except Exception:  # noqa: BLE001
             sarja = None
+        if not sarja and sarja_ennalta:
+            sarja = sarja_ennalta   # integraatio ei käynnissä: tunniste kohteen mittauslistasta (novacache)
         if not sarja:
             return {"sarja_puuttuu": True}
         osoitteet = {"novacache": hostit_kulutus["novacache"], "novacontrol": NOVA_CONTROL_OSOITE, "link2": LK_PERUSOSOITE}
