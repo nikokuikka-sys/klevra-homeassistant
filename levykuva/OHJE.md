@@ -50,7 +50,7 @@ ohjelmalla, joka rakentaa kortille osiot. Pelkkä kopio ei käynnisty.
 5. Tilannetta voi seurata selaimella osoitteessa **http://homeassistant.local**
    (ilman porttia, sama osoite näkyy laitteen konsolissa). Jos nimi ei toimi, katso
    laitteen IP-osoite reitittimen laitelistasta ja avaa `http://<ip-osoite>`.
-   Vanha osoite `:8123` ohjautuu samaan sivuun. Sivu näyttää ensin valmisteluvaihetta.
+   Osoite `:8123` ei välttämättä vastaa kaikissa laitteissa; käytä osoitetta ilman porttia. Sivu näyttää ensin valmisteluvaihetta.
 
 ## 4. Ota laite käyttöön Klevra-sovelluksella
 
@@ -73,7 +73,7 @@ Jos kotona on jo käytössä Home Assistant, toimi näin:
    `homeassistant.local`, joten nimi voi viitata vanhaan laitteeseen. Etsi uusi
    laite reitittimen sovelluksen laitelistasta. Nimi on *homeassistant*, ja uusin
    laite tai juuri liitetty kaapeli auttaa erottamaan sen. Avaa selaimessa
-   `http://<uuden laitteen IP>` (`:8123` ohjautuu samaan).
+   `http://<uuden laitteen IP>` (ilman porttia; `:8123` ei välttämättä vastaa).
 2. **Tunnista vapaa laite.** Uusi laite näyttää ensin sivun «Valmistellaan Home
    Assistantia» ja valmiina tervetulosivun, jossa luodaan omistaja. Vanha Home
    Assistant pyytää aina kirjautumista. **Älä luo omistajaa selaimessa**, vaan anna
