@@ -27,6 +27,7 @@ Jokaisen tulos lähtee heti (`laheta`), ja pääsilmukka palaa saman tien pitkä
 from __future__ import annotations
 
 import asyncio
+import time
 from collections import deque
 
 #: Vain lukevat ja mahdollisesti hitaat (HA:n recorder, tilastot, Supervisorin kauppa). Muuttavat EIVÄT kuulu tänne.
@@ -37,6 +38,8 @@ LUKUTOIMINNOT = frozenset({
 #: Montako lukua yhtä aikaa (HA:n executor-säikeet ja recorder-tietokanta).
 LUKU_RINNAKKAIN = 3
 TEHTAVIA_ENINTAAN = 10
+#: Sisäinen aikaleima tehtävässä (ei lähde palvelimelle: tulos rakennetaan erikseen).
+JAETTU_AVAIN = "_jaettu"
 #: 🚨 Turvallisuuskaista: näillä etuliitteillä alkavat toiminnot (palo_tila, palo_kuittaa, halytin, halytin_viritys, kotipoissa …).
 TURVA_ETULIITTEET = ("palo_", "halytin", "kotipoissa")
 #: ⚡ Nopea kaista: pelkät rekisterikirjoitukset (laitteen nimi/huone, alueet ja kerrokset). Ei hitaita tehtäviä, ei poistoja laitteista.
@@ -80,6 +83,8 @@ class Tehtavajako:
     async def jaa(self, tehtavat) -> None:
         """🔴 Ei odota yhtäkään tehtävää: pääsilmukka palaa heti pitkään kyselyyn (⏱ 1.91.2)."""
         for tehtava in (tehtavat or [])[:TEHTAVIA_ENINTAAN]:
+            if isinstance(tehtava, dict):
+                tehtava[JAETTU_AVAIN] = time.monotonic()   # jonotus_ms: jaosta ajon alkuun (Home 1 21.12.2026, suoritus-mittaus)
             k = self.kaista(tehtava)
             if k == "luku":
                 self._seuraa(self._luo(self._luku(tehtava)))

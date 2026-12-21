@@ -844,10 +844,17 @@ class Klevrasilta:
     async def _aja_hallinta(self, tehtava):
         """Suorita yksi hallintatehtävä ja jätä tulos lähtemään."""
         tid = tehtava.get("id")
+        alku = time.monotonic()
+        jaettu = tehtava.get("_jaettu")
         ok, tulos = await self.hallinta.suorita(
             str(tehtava.get("toiminto") or ""), tehtava.get("tiedot") or {}
         )
-        self._tulokset.append({"id": tid, "ok": ok, "tulos": tulos})
+        # ⏱ Mittaus (Home 1 21.12.2026): kesto_ms = toiminnon ajo kodissa, jonotus_ms = jaosta ajon alkuun (kaistan jono). Vain luvut;
+        # vanha palvelin ohittaa tuntemattomat kentät.
+        mitat = {"kesto_ms": int((time.monotonic() - alku) * 1000)}
+        if isinstance(jaettu, (int, float)):
+            mitat["jonotus_ms"] = max(0, int((alku - jaettu) * 1000))
+        self._tulokset.append({"id": tid, "ok": ok, "tulos": tulos, **mitat})
 
     # ── Pääsilmukka ──────────────────────────────────────────────────────────
 

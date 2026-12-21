@@ -187,3 +187,15 @@ def test_alue_tallenna_palauttaa_kerroksen():
     a = h.index("async def _alue_tallenna")
     runko = h[a:h.index("\n    async def ", a + 10)]
     assert '"kerros": kerros_nimi' in runko and "async_get_floor(alue.floor_id)" in runko
+
+
+def test_tulos_kertoo_kesto_ms_ja_jonotus_ms():
+    """⏱ Home 1 21.12.2026: suoritus-mittaus – tulokseen kesto_ms ja jonotus_ms (vain luvut), jaa() leimaa tehtävän."""
+    k = (pathlib.Path(__file__).resolve().parents[1] / "custom_components" / "klevra" / "__init__.py").read_text()
+    r = (pathlib.Path(__file__).resolve().parents[1] / "custom_components" / "klevra" / "rinnakkain.py").read_text()
+    a = k.index("async def _aja_hallinta")
+    runko = k[a:k.index("\n    # ── Pääsilmukka", a)]
+    assert 'mitat = {"kesto_ms": int((time.monotonic() - alku) * 1000)}' in runko
+    assert 'mitat["jonotus_ms"] = max(0, int((alku - jaettu) * 1000))' in runko
+    assert '{"id": tid, "ok": ok, "tulos": tulos, **mitat}' in runko
+    assert "tehtava[JAETTU_AVAIN] = time.monotonic()" in r and 'JAETTU_AVAIN = "_jaettu"' in r
