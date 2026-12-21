@@ -769,7 +769,7 @@ class Klevrasilta:
         return arvo
 
     def _lisatiedot(self, eid):
-        """📈 HALLINTA 72 (klevra-home tekniset tiedot): {piilotettu, laite_versio, laite_hw} vain kun tiedossa. Piilotettu =
+        """📈 HALLINTA 72 (klevra-home tekniset tiedot): {piilotettu, translation_key, laite_versio, laite_hw} vain kun tiedossa. Piilotettu =
         HA:n hidden_by (asukas tai integraatio piilotti); laitteen firmware ja rautaversio laiterekisteristä. Ei kaada havaintoja."""
         try:
             from homeassistant.helpers import device_registry, entity_registry
@@ -778,6 +778,10 @@ class Klevrasilta:
             if merkinta is None:
                 return {}
             ulos = {"piilotettu": True} if getattr(merkinta, "hidden_by", None) else {}
+            # 🔑 translation_key (entity registry, vain luku): integraation oma entiteettiavain, ei käyttäjän nimeämä. Ei unique_id:tä (sisältää laitteen tunnisteen).
+            avain = getattr(merkinta, "translation_key", None)
+            if isinstance(avain, str) and 0 < len(avain) <= 80:
+                ulos["translation_key"] = avain
             laite = device_registry.async_get(self.hass).async_get(merkinta.device_id) if merkinta.device_id else None
             if laite is not None:
                 if _laitekentta(laite, "sw_version", 40):
