@@ -46,7 +46,10 @@ TURVA_ETULIITTEET = ("palo_", "halytin", "kotipoissa")
 #: 🔴 `alueet` (pelkkä rekisterin luku) on samalla kaistalla: sovelluksen takaisinluku tallennuksen jälkeen jonottaisi muuten yleisellä kaistalla
 #: hitaiden tehtävien perässä (Niko 21.12.2026, build 1201: huoneen kerroksen vaihto näkyi vasta ~minuutin päästä), ja nopealla kaistalla se
 #: ajetaan tallennuksen JÄLKEEN samassa järjestyksessä.
-NOPEAT_TOIMINNOT = frozenset({"nimea_laite", "alue_tallenna", "alue_poista", "kerros_tallenna", "alueet"})
+#: 🔴 `tila` (asennetut integraatiot) ja `laitteet` (laiterekisteri) ovat samoin pelkkiä rekisterilukuja: sovelluksen «Lisää integraatio» -sivu
+#: päättelee niistä, onko integraatio jo asennettu. Yleisellä kaistalla ne jonottivat hitaiden tehtävien perässä (hacs_tila 29 s, etayhteys 58 s),
+#: 20 s aikaraja ylittyi ja asennettu LK Systems näytti «Vaatii HACS-latauksen…» (Niko 21.12.2026, build 1209).
+NOPEAT_TOIMINNOT = frozenset({"nimea_laite", "alue_tallenna", "alue_poista", "kerros_tallenna", "alueet", "tila", "laitteet"})
 
 
 class Tehtavajako:

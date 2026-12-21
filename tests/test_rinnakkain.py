@@ -56,7 +56,7 @@ def test_kaistat():
         assert K({"toiminto": t}) == "turva", t
     for t in ("etayhteys_kaynnista", "zwave_tila", "hacs_tila", "kaynnista_uudelleen", "itsepaivita", "paivita"):
         assert K({"toiminto": t}) == "yleinen", t
-    for t in ("nimea_laite", "alue_tallenna", "alue_poista", "kerros_tallenna"):
+    for t in ("nimea_laite", "alue_tallenna", "alue_poista", "kerros_tallenna", "alueet", "tila", "laitteet"):
         assert K({"toiminto": t}) == "nopea", t
     assert K(None) == "yleinen"
 
