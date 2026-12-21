@@ -182,6 +182,10 @@ class Oppiva:
         self.sauna_huippu_s = t.get("sauna_huippu_s")
         # 🧠 1.45.0: taso, johon puhallin ei enää saanut kosteutta laskemaan (tilan yleinen kosteus, ei suihkua).
         self.este_taso = t.get("este_taso")
+        # ✋ 1.153.5: asukas sammutti puhaltimen käsin → ei uutta käynnistystä samasta kosteudesta (ks. `sammutettu_kasin`).
+        self.kasin_pois = bool(t.get("kasin_pois"))
+        # 🕚 1.153.5: Home Assistantin aikavyöhyke (puhallin.py asettaa). None = prosessin vyöhyke.
+        self.vyohyke = None
 
     # ── Tila talteen ──────────────────────────────────────────────────────────
 
@@ -192,6 +196,7 @@ class Oppiva:
             "kuivaus_asti": self.kuivaus_asti, "huippu": self.huippu, "tapahtumat": self.tapahtumat,
             "viimeisin": self.viimeisin, "lampo": self.lampo, "alkuanalyysi": self.alkuanalyysi,
             "kayra": self.kayra, "lyhyt_l": self.lyhyt_l, "sauna_huippu_l": self.sauna_huippu_l, "este_taso": self.este_taso,
+            "kasin_pois": self.kasin_pois,
             "sauna_l": self.sauna_l, "kayra_s": self.kayra_s, "lyhyt_s": self.lyhyt_s, "sauna_huippu_s": self.sauna_huippu_s,
         }
 
@@ -230,12 +235,24 @@ class Oppiva:
         vanhat = [x[1] for x in self.lyhyt if x[0] >= nyt - ikkuna_s]
         return kosteus - min(vanhat) if vanhat else 0.0
 
+    def _paikallinen(self, t):
+        """🕚 1.153.5 (Niko 21.12.2026 «yö on 23 eteenpäin määritelty ja silti se käy»): kellonaika Home Assistantin
+        aikavyöhykkeellä. Kontin oma vyöhyke voi olla UTC, jolloin hiljainen aika alkaisi Suomessa 2–3 h myöhässä."""
+        return datetime.fromtimestamp(t, tz=timezone.utc).astimezone(self.vyohyke)
+
+    def sammutettu_kasin(self, nyt):
+        """✋ 1.153.5 (Niko 21.12.2026 «sammuttelen sitä»): asukkaan sammutus pitää. Tauon jälkeen puhallin käynnistyy
+        itsestään vasta, kun kosteus on käynyt tavallisella tasolla, tai uudesta äkillisestä noususta (suihku)."""
+        self._lopeta(nyt, "kasin_pois")
+        self.tila, self.tauko_asti = "tauko", nyt + self.aset["tauko_min"] * 60
+        self.kasin_pois = True
+
     def hiljaista(self, nyt):
         """🌙 1.47.0: onko nyt hiljainen aika (asukkaan asettama yö)."""
         a, b = self.aset.get("hiljainen_alku"), self.aset.get("hiljainen_loppu")
         if a is None or b is None or a == b:
             return False
-        d = datetime.fromtimestamp(nyt, tz=timezone.utc).astimezone()
+        d = self._paikallinen(nyt)
         m = d.hour * 60 + d.minute
         return a <= m < b if a < b else (m >= a or m < b)
 
@@ -262,7 +279,7 @@ class Oppiva:
             # 1.42.0: asukkaan «Ei tapahtuma» -korjaus jätetään pois opituista piikeistä (kuten Varttivahdissa).
             if (e.get("alku") or 0) < raja or e.get("laji") == "ei":
                 continue
-            d = datetime.fromtimestamp(e["alku"], tz=timezone.utc).astimezone()
+            d = self._paikallinen(e["alku"])
             r = tunnit.setdefault(d.hour, {"paivat": set(), "kestot": [], "lajit": {}})
             r["paivat"].add(d.date().isoformat())
             if e.get("kesto_min") is not None:
@@ -279,7 +296,7 @@ class Oppiva:
     # ── Päätös ────────────────────────────────────────────────────────────────
 
     def _aloita(self, nyt, tila, syy, kosteus):
-        self.tila, self.syy, self.alkoi = tila, syy, nyt
+        self.tila, self.syy, self.alkoi, self.kasin_pois = tila, syy, nyt, False
         lahto_ehdokkaat = [x[1] for x in self.lyhyt if x[0] >= nyt - 15 * 60] or [kosteus]
         self.lahto = round(min(lahto_ehdokkaat), 1)
         self.huippu = kosteus
@@ -472,7 +489,13 @@ class Oppiva:
                 return None
             self.tila, self.tauko_asti = "odottaa", None
 
+        if self.kasin_pois and perus is not None and kosteus <= perus + a["pois_marginaali"]:
+            self.kasin_pois = False   # tila on taas tavallinen: seuraava kosteus on uusi tapahtuma
+
         if self.tila == "odottaa":
+            if self.kasin_pois and self._nousu(nyt, kosteus, 5 * 60) < a["akillinen"]:
+                self.syy = "kasin_pois"
+                return None
             if a["yla"] is not None and kosteus >= a["yla"]:
                 return self._aloita(nyt, "kay", "yli_rajan", kosteus)
             if self._nousu(nyt, kosteus, 5 * 60) >= a["akillinen"]:
@@ -545,6 +568,7 @@ class Oppiva:
         perus, alustava = self.perustaso(nyt)
         return {
             "sammuu": self.sammuu_selite(nyt),
+            "kello": self._paikallinen(nyt).strftime("%H.%M"), "hiljaista": self.hiljaista(nyt),
             "tila": self.tila, "syy": self.syy, "kosteus": self.viimeisin, "lampo": self.lampo,
             "sauna_lampo": self.sauna_l, "kayra_sauna": self.kayra_s[-KAYRA_PISTEITA:] if self.sauna_anturi else [],
             "perustaso": perus, "perustaso_alustava": alustava,
