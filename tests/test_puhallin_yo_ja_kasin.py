@@ -104,3 +104,13 @@ def test_tavallinen_taso_palauttaa_ohjauksen():
     assert o.kasin_pois is False and o.tila == "odottaa"
     o.havainto(_t(22, 40), 41.0)
     assert o.havainto(_t(22, 50), 49.0) == "paalle" and o.syy == "yli_perustason"
+
+
+def test_lisaosan_tiedoissa_on_kodin_vyohyke():
+    s = (T.POLKU / "__init__.py").read_text(encoding="utf-8")
+    f = s[s.index("def _lisaosa_tiedot("):s.index("async def async_setup_entry(")]
+    ns = {"LISAOSA_VERSIO": "1", "HALLINTA_VERSIO": 1, "_KAYNNISTETTY": 0}
+    exec(f, ns)
+    koti = types.SimpleNamespace(data={}, config=types.SimpleNamespace(time_zone="Europe/Helsinki"))
+    assert ns["_lisaosa_tiedot"](koti)["aikavyohyke"] == "Europe/Helsinki"
+    assert "aikavyohyke" not in ns["_lisaosa_tiedot"](types.SimpleNamespace(data={}))
