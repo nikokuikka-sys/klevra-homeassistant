@@ -1470,9 +1470,29 @@ class Hallinta:
                 muutos["area_id"] = None
         if not muutos:
             raise Hylatty("ei_muutoksia")
-        dr.async_update_device(laite.id, **muutos)
+        paivitetty = dr.async_update_device(laite.id, **muutos) or laite
         self._laheta_heti_laitteista([laite.id])   # ⚡ uusi nimi/huone Klevraan heti, ei seuraavaa kierrosta (rekisterimuutos ei ole state_changed)
-        return {"laite_id": laite.id, "muutettu": sorted(muutos)}
+        tulos = {"laite_id": laite.id, "muutettu": sorted(muutos)}
+        # 🏠 Tallennettu arvo mukana, jotta sovellus voi näyttää sen heti eikä odota takaisinlukua (laitteen huoneen vaihto kesti yli 15 s).
+        # `ohittavia`: laitteen entiteetit, joilla on OMA huone: ne näkyvät Klevrassa omassa huoneessaan, ei laitteen uudessa.
+        if "area_id" in muutos:
+            ar = area_registry.async_get(self.hass)
+            alue = ar.async_get_area(paivitetty.area_id) if paivitetty.area_id else None
+            tulos["huone"] = alue.name if alue else None
+            tulos["ohittavia"] = self._ohittavat_entiteetit(laite.id, paivitetty.area_id)
+        if "name_by_user" in muutos:
+            tulos["nimi"] = paivitetty.name_by_user
+        return tulos
+
+    def _ohittavat_entiteetit(self, laite_id, alue_id):
+        """Montako laitteen entiteettiä on omassa huoneessa, joka eroaa laitteen huoneesta (entiteetin alue voittaa laitteen)."""
+        try:
+            from homeassistant.helpers import entity_registry
+
+            reg = entity_registry.async_get(self.hass)
+            return sum(1 for e in entity_registry.async_entries_for_device(reg, laite_id) if e.area_id and e.area_id != alue_id)
+        except Exception:  # noqa: BLE001  diagnostiikka, ei osa tallennusta
+            return 0
 
     def _laheta_heti_laitteista(self, laite_idt):
         """⚡ Rekisterimuutos (laitteen nimi, huone, alue) EI laukaise state_changed-tapahtumaa, joten tilatyonto ei lähetä sitä:
