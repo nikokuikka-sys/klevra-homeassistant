@@ -274,7 +274,8 @@ HUONEEN_VALOT_OHITA_MAX = 50   # huoneen_valot: Varttivahdin ohitettavien valoje
 # 1.149.0 / HALLINTA_VERSIO 115 (Home 10, Home 3, Niko 20.12.2026): lähiverkko-ohjaus mediasoittimelle – lajit media_toisto (toista, tauko, edellinen, seuraava) ja media_aani (0–100, mykista, aanet); ei virtaa, play_media- eikä join-palveluja.
 # 1.150.0 / HALLINTA_VERSIO 116 (Home 10, Home 2, Niko 20.12.2026): GET /api/klevra/lahi/tilat – lähiverkon tilojen luku samalla avaimella ja otsakkeella kuin POST; vain light, switch, fan, input_boolean, remote ja media_player; ?id=-rajaus, 256 kt:n katkaisu, `tilat: 1` versiovastaukseen.
 # 1.152.0 / HALLINTA_VERSIO 118 (Home 10, Home 11, Niko 20.12.2026): skene_ajastus_aseta, skene_ajastus_poista, skene_ajastus_tila – tilanteiden (skenejen) ajastus paikallisesti: kello tai aurinko, viikonpäivät, loppu, yön yli, myöhästyneet >10 min vain kirjataan; ei lukon avausta, hälyttimen purkua eikä lämpöpiirejä.
-LISAOSA_VERSIO = "1.152.0"
+# 1.152.1 (Home 10, Niko 21.12.2026, build 1201): `alueet` nopealle kaistalle ja alue_tallenna palauttaa kerroksen – huoneen kerroksen vaihto näkyy heti. Ei uutta HALLINTA-numeroa.
+LISAOSA_VERSIO = "1.152.1"
 #    HALLINTA 82 (Home 7, Home 1 18.12.2026; versionumero annetaan julkaisussa): lataus_aikataulu – laturin älylataus kotona
 #    (Shelly EVE01 HA:n kautta): virtaraja (number.*, A) ja latauskytkin (switch.*, SAMA laite) jaksoittain, enintään 6 h, palautus ja käsin-ohitus 2 h.
 #    HALLINTA 83 (Home 9, Home 1 18.12.2026; versionumero annetaan julkaisussa): ilmanvaihto_profiili – Valloxin profiili ajastimella (vallox.set_profile).
