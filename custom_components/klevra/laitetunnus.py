@@ -50,3 +50,22 @@ def iot_luokka(integraatio):
     `integraatio` = homeassistant.loader.Integration tai None. Vain tunnetut arvot; muuten None (palvelin ei arvaa)."""
     arvo = getattr(integraatio, "iot_class", None) if integraatio is not None else None
     return arvo if arvo in IOT_LUOKAT else None
+
+
+def laitteen_alue_id(laite, hae_laite):
+    """🏠 LAITTEEN ALUE, VARANA EMOLAITTEEN ALUE. [Niko 21.12.2026: Shelly 2PM Gen3:n lapsilaitteet Output 0/1 näkyivät
+    «Ei huonetta», vaikka emolaite oli alueella MH 1]
+
+    Alalaitteella (`via_device_id`) ei välttämättä ole omaa aluetta; HA:n käyttöliittymä näyttää silloin emon alueen.
+    Oma alue voittaa aina. Emon alue otetaan vain, kun oma puuttuu, ja vain yksi taso ylös (ei silmukoita).
+    `hae_laite(id)` palauttaa laiterekisterin merkinnän tai None. Puhdas funktio, testattavissa ilman HA:ta."""
+    if laite is None:
+        return None
+    oma = getattr(laite, "area_id", None)
+    if oma:
+        return oma
+    emo_id = getattr(laite, "via_device_id", None)
+    if not emo_id or emo_id == getattr(laite, "id", None):
+        return None
+    emo = hae_laite(emo_id)
+    return (getattr(emo, "area_id", None) or None) if emo is not None else None
