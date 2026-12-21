@@ -1455,24 +1455,40 @@ class Hallinta:
 
         dr = device_registry.async_get(self.hass)
         laite = self._laite_tunnisteesta(tiedot.get("laite_id"))
+        # 🔵 `vain_puuttuvat` (BLU, Home 1 21.12.2026): käyttäjän oma nimi ja jo asetettu huone säilyvät; aluetta ei luoda. Ohitukset kerrotaan tuloksessa.
+        vain_puuttuvat = tiedot.get("vain_puuttuvat") is True
+        ohitettu = []
         muutos = {}
         if "nimi" in tiedot:
             nimi = str(tiedot.get("nimi") or "").strip()[:80]
-            # Tyhjä nimi = palaa valmistajan nimeen.
-            muutos["name_by_user"] = nimi or None
+            if vain_puuttuvat and (not nimi or str(getattr(laite, "name_by_user", None) or "").strip()):
+                ohitettu.append("nimi")
+            else:
+                # Tyhjä nimi = palaa valmistajan nimeen.
+                muutos["name_by_user"] = nimi or None
         if "huone" in tiedot:
             huone = str(tiedot.get("huone") or "").strip()[:60]
-            if huone:
+            if vain_puuttuvat:
+                alue = area_registry.async_get(self.hass).async_get_area_by_name(huone) if huone else None
+                if getattr(laite, "area_id", None):
+                    ohitettu.append("huone")
+                elif alue is None:
+                    ohitettu.append("huone_ei_loydy")
+                else:
+                    muutos["area_id"] = alue.id
+            elif huone:
                 ar = area_registry.async_get(self.hass)
                 alue = ar.async_get_area_by_name(huone) or ar.async_create(huone)
                 muutos["area_id"] = alue.id
             else:
                 muutos["area_id"] = None
         if not muutos:
+            if vain_puuttuvat and ohitettu:
+                return {"laite_id": laite.id, "muutettu": [], "ohitettu": ohitettu}
             raise Hylatty("ei_muutoksia")
         paivitetty = dr.async_update_device(laite.id, **muutos) or laite
         self._laheta_heti_laitteista([laite.id])   # ⚡ uusi nimi/huone Klevraan heti, ei seuraavaa kierrosta (rekisterimuutos ei ole state_changed)
-        tulos = {"laite_id": laite.id, "muutettu": sorted(muutos)}
+        tulos = {"laite_id": laite.id, "muutettu": sorted(muutos), **({"ohitettu": ohitettu} if ohitettu else {})}
         # 🏠 Tallennettu arvo mukana, jotta sovellus voi näyttää sen heti eikä odota takaisinlukua (laitteen huoneen vaihto kesti yli 15 s).
         # `ohittavia`: laitteen entiteetit, joilla on OMA huone: ne näkyvät Klevrassa omassa huoneessaan, ei laitteen uudessa.
         if "area_id" in muutos:

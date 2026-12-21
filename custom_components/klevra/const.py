@@ -279,7 +279,8 @@ HUONEEN_VALOT_OHITA_MAX = 50   # huoneen_valot: Varttivahdin ohitettavien valoje
 # 1.152.3 (Home 8, Niko 21.12.2026): alalaite (via_device) perii emolaitteen alueen, kun omaa ei ole. Ei uutta HALLINTA-numeroa.
 # 1.152.4 (Home 10, Niko 21.12.2026): lk_diagnoosi kertoo LK-kulutuksen ja mittauksen muodon (lk.kulutus, vain nimet ja tyypit). Ei uutta HALLINTA-numeroa.
 # 1.152.5 (Home 10, Niko 21.12.2026): nimea_laite palauttaa huone, nimi ja ohittavia (laitteen huoneen vaihto näkyy sovelluksessa heti). Ei uutta HALLINTA-numeroa.
-LISAOSA_VERSIO = "1.152.5"
+# 1.152.6 (Home 8, Niko 21.12.2026): nimea_laite vain_puuttuvat – Shelly BLU -anturit saavat Shelly Cloudin nimen ja huoneen; oma nimi ja asetettu huone säilyvät, aluetta ei luoda. Ei uutta HALLINTA-numeroa.
+LISAOSA_VERSIO = "1.152.6"
 #    HALLINTA 82 (Home 7, Home 1 18.12.2026; versionumero annetaan julkaisussa): lataus_aikataulu – laturin älylataus kotona
 #    (Shelly EVE01 HA:n kautta): virtaraja (number.*, A) ja latauskytkin (switch.*, SAMA laite) jaksoittain, enintään 6 h, palautus ja käsin-ohitus 2 h.
 #    HALLINTA 83 (Home 9, Home 1 18.12.2026; versionumero annetaan julkaisussa): ilmanvaihto_profiili – Valloxin profiili ajastimella (vallox.set_profile).
