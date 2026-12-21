@@ -6,7 +6,7 @@ Niko 17.12.2026: vuokralaitteen pilotti (Raspberry Pi 5 + NVMe). Suunnitelma: kl
 |---|---|---|
 | 0. Erä | palvelimen ympäristö (kanta) | `tyokalut/korttiprovisio.mjs --vain-tarra --montako N` (laskuhelposti/klevra-home). Laitesalaisuus syntyy siellä, ja Klevraan jää vain tiiviste. Laitetiedostot `{laite, salaisuus, palvelin}` eräkansioon (yksi `.json` per laite) ja QR-tarrat tulostukseen. |
 | A. Kuva NVMe:lle | Pi 5, käynnistetty tehdas-SD:ltä (Raspberry Pi OS Lite), root | `sudo python3 -I tehdas_kirjoita.py --kuva <zip> --sha256 <levykuva/versiot.env> --era <kansio> --eeprom` |
-| B. Onboarding | valmistelukone, **eristetty** valmisteluverkko | `python3 -I tehdas_onboarding.py --osoite http://homeassistant.local:8123 --laite KL…` |
+| B. Onboarding | valmistelukone, **eristetty** valmisteluverkko | `python3 -I tehdas_onboarding.py --osoite http://homeassistant.local --laite KL…` |
 
 - **A** tarkistaa kohteen (vain `/dev/nvmeXnY`, ei käynnistyslevy, ei liitettynä) ja kuvan SHA256:n ennen kirjoitusta, lukee kuvan takaisin ja kirjoittaa `klevra-laite.json`:n data-osiolle debugfs:llä (600, root). Käytetty erätiedosto ylikirjoitetaan ja poistetaan, ja `kaytetyt.log` saa rivin. `--kuiva` tarkistaa kirjoittamatta.
 - **B** vie `klevra-yllapito`-salasanan Aulan avainvarastoon **ennen** onboardingia. 🔴 Aulan rajapinta on vielä sopimatta (owella-io `docs/kanava/K-20261217-klevra-home-vuokralaite-avainvarasto.md`), joten B pysähtyy nyt koodilla 4 ennen onboardingia.
