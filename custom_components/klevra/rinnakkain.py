@@ -40,7 +40,10 @@ TEHTAVIA_ENINTAAN = 10
 #: 🚨 Turvallisuuskaista: näillä etuliitteillä alkavat toiminnot (palo_tila, palo_kuittaa, halytin, halytin_viritys, kotipoissa …).
 TURVA_ETULIITTEET = ("palo_", "halytin", "kotipoissa")
 #: ⚡ Nopea kaista: pelkät rekisterikirjoitukset (laitteen nimi/huone, alueet ja kerrokset). Ei hitaita tehtäviä, ei poistoja laitteista.
-NOPEAT_TOIMINNOT = frozenset({"nimea_laite", "alue_tallenna", "alue_poista", "kerros_tallenna"})
+#: 🔴 `alueet` (pelkkä rekisterin luku) on samalla kaistalla: sovelluksen takaisinluku tallennuksen jälkeen jonottaisi muuten yleisellä kaistalla
+#: hitaiden tehtävien perässä (Niko 21.12.2026, build 1201: huoneen kerroksen vaihto näkyi vasta ~minuutin päästä), ja nopealla kaistalla se
+#: ajetaan tallennuksen JÄLKEEN samassa järjestyksessä.
+NOPEAT_TOIMINNOT = frozenset({"nimea_laite", "alue_tallenna", "alue_poista", "kerros_tallenna", "alueet"})
 
 
 class Tehtavajako:

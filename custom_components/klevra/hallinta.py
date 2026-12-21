@@ -1602,7 +1602,15 @@ class Hallinta:
             if ar.async_get_area_by_name(nimi) is not None:
                 raise Hylatty("alue_on_jo")
             alue = ar.async_create(nimi, **muutos)
-        return {"alue": {"id": alue.id, "nimi": alue.name}}
+        kerros_nimi = None
+        if getattr(alue, "floor_id", None):
+            try:
+                f = floor_registry.async_get(self.hass).async_get_floor(alue.floor_id)
+                kerros_nimi = str(f.name)[:60] if f is not None else None
+            except Exception:  # noqa: BLE001
+                kerros_nimi = None
+        # kerros mukana: sovellus päivittää huoneen kerroksen heti tuloksesta (ei odota takaisinlukua)
+        return {"alue": {"id": alue.id, "nimi": alue.name, "kerros": kerros_nimi}}
 
     async def _alue_poista(self, tiedot):
         from homeassistant.helpers import area_registry

@@ -173,3 +173,17 @@ def test_rekisterimuutokset_lahettavat_tilan_heti():
     assert "self._laheta_heti_laitteista(" in runko("_alue_tallenna") and "self._laheta_heti_laitteista(" in runko("_alue_poista")
     apu = h[h.index("def _laheta_heti_laitteista"):h.index("def _alueen_laitteet")]
     assert "silta.laheta_heti(eidit)" in apu and "[:20]" in apu and "except Exception" in apu
+
+
+def test_alueiden_takaisinluku_nopealla_kaistalla_tallennuksen_jalkeen():
+    """⚡ Niko 21.12.2026 (build 1201): `alueet`-luku tallennuksen jälkeen ei jonota hitaan yleisen tehtävän perään."""
+    valmis, _ = _paasilmukka([(0.0, [{"id": "hidas_etayhteys", "toiminto": "etayhteys_kaynnista"}]),
+                              (0.05, [{"id": "alue", "toiminto": "alue_tallenna"}, {"id": "luku", "toiminto": "alueet"}])])
+    assert valmis["luku"] < valmis["hidas_etayhteys"] and valmis["alue"] <= valmis["luku"]
+
+
+def test_alue_tallenna_palauttaa_kerroksen():
+    h = (pathlib.Path(__file__).resolve().parents[1] / "custom_components" / "klevra" / "hallinta.py").read_text()
+    a = h.index("async def _alue_tallenna")
+    runko = h[a:h.index("\n    async def ", a + 10)]
+    assert '"kerros": kerros_nimi' in runko and "async_get_floor(alue.floor_id)" in runko
