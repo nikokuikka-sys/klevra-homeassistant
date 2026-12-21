@@ -4923,6 +4923,7 @@ class Hallinta:
         login_status, login_data, k_status, k_data, token, kokeet = None, None, None, None, None, {}
         rakenne = None
         nova = {}
+        kulutus = {}
         try:
             async with istunto.post(LK_PERUSOSOITE + "auth/auth/login", json={"email": tunnus, "password": salasana},
                                     headers=LK_OTSAKKEET, timeout=aika) as r:
@@ -4992,17 +4993,61 @@ class Hallinta:
                             kokeet[nimi] = None
                     kokeet["nova_kohde_id_loytyi"] = 1 if kohde else 0
                     nuid = p = kohde = None
+                # 💧 Vaihe F (Home 1 21.12.2026): kulutuksen ja mittauksen MUOTO ensimmäiselle Cubic Secure -laitteelle (ei arvoja, sarjanumero vain polkuun).
+                if token:
+                    kulutus = await self._lk_kulutuskokeet(istunto, aiohttp, otsakkeet, hostit_kulutus=dict(NOVA_HOSTIT))
         except Exception as e:  # noqa: BLE001  verkkovirhe: vain luokan nimi, ei osoitetta eikä tunnuksia
             return {"lk": tarkenna_tulkinta({**laajenna(tiivista(login_status, login_data, k_status, k_data), token, k_status, k_data, kokeet),
-                                             "rakenne": rakenne, "nova": nova or None, "verkkovirhe": type(e).__name__})}
+                                             "rakenne": rakenne, "nova": nova or None, "kulutus": kulutus or None, "verkkovirhe": type(e).__name__})}
         finally:
             tunnus = salasana = None
         tulos = laajenna(tiivista(login_status, login_data, k_status, k_data), token, k_status, k_data, kokeet)
         tulos["rakenne"] = rakenne
         tulos["nova"] = nova or None
+        tulos["kulutus"] = kulutus or None
         tarkenna_tulkinta(tulos)
         token = login_data = None
         return {"lk": tulos}
+
+    async def _lk_kulutuskokeet(self, istunto, aiohttp, otsakkeet, hostit_kulutus):
+        """💧 LK-kulutuksen muotokokeet (lkdiagnoosi.kulutus_kokeet): vain GET, vain muoto (kulutus_muoto). Sarjanumero luetaan kodin lksystems-
+        koordinaattorista ja menee vain polkuun. Yksikin koe voi epäonnistua ilman, että muut kaatuvat."""
+        import time as _t
+
+        from .lkdiagnoosi import LK_PERUSOSOITE, NOVA_CONTROL_OSOITE, koe_otsakkeet, kulutus_kokeet, kulutus_muoto, _MYLK
+
+        sarja = None
+        try:
+            for koord in (self.hass.data.get("lksystems") or {}).values():
+                laitteet = ((getattr(koord, "data", None) or {}).get("cubic_devices")) or {}
+                for tunniste, d in laitteet.items():
+                    # Cubic Secure: mittauksessa on venttiilin tila (Detectorissa ei ole venttiiliä eikä vesimittaria).
+                    mitt = d.get("last_measurement") if isinstance(d, dict) else None
+                    if isinstance(tunniste, str) and tunniste and isinstance(mitt, dict) and "valveState" in mitt:
+                        sarja = tunniste
+                        break
+                if sarja:
+                    break
+        except Exception:  # noqa: BLE001
+            sarja = None
+        if not sarja:
+            return {"sarja_puuttuu": True}
+        osoitteet = {"novacache": hostit_kulutus["novacache"], "novacontrol": NOVA_CONTROL_OSOITE, "link2": LK_PERUSOSOITE}
+        aika = aiohttp.ClientTimeout(total=8)
+        ulos = {}
+        for nimi, isanta, polku, parametrit in kulutus_kokeet(sarja, _t.time()):
+            try:
+                async with istunto.get(osoitteet[isanta] + polku, params=parametrit or None, headers=koe_otsakkeet(otsakkeet, _MYLK), timeout=aika) as r:
+                    try:
+                        rd, ok = await r.json(content_type=None), True
+                    except Exception:  # noqa: BLE001  ei JSONia
+                        rd, ok = None, False
+                    ulos[nimi] = {"status": r.status, "muoto": kulutus_muoto(r.content_type, rd, ok)}
+                    rd = None
+            except Exception:  # noqa: BLE001  None = ei vastausta
+                ulos[nimi] = {"status": None, "muoto": None}
+        sarja = None
+        return ulos
 
     async def _marketplace_hyvaksy(self, tiedot):
         """🛒 Marketplacen varoituksen hyväksyntä (Home 1 17.12.2026): omistaja on lukenut varoituksen kokonaan suomeksi

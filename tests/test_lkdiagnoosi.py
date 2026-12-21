@@ -173,7 +173,7 @@ def test_rakennekoe_kirjaa_muodon_ja_hylkaa_rungon():
     f = (pathlib.Path(__file__).resolve().parents[1] / "custom_components" / "klevra" / "hallinta.py").read_text(encoding="utf-8")
     assert "rd, ok = await r.json(content_type=None), True" in f
     assert "rakenne = rakenne_muoto(r.content_type, rd, ok)" in f and "rd = None" in f
-    assert 'tulos["rakenne"] = rakenne' in f and '"rakenne": rakenne, "nova": nova or None, "verkkovirhe"' in f
+    assert 'tulos["rakenne"] = rakenne' in f and '"rakenne": rakenne, "nova": nova or None, "kulutus": kulutus or None, "verkkovirhe"' in f
 
 
 # ── Vaihe D (koti 10, 19.12.2026): uuden alustan (nova) kokeet ─────────────────────────────────────────────────────────────
@@ -264,4 +264,42 @@ def test_tulkinta_uusi_alusta_kun_novacache_loytaa_kohteen():
 def test_tulkinta_tarkennetaan_molemmissa_paluissa():
     f = (pathlib.Path(__file__).resolve().parents[1] / "custom_components" / "klevra" / "hallinta.py").read_text(encoding="utf-8")
     assert 'return {"lk": tarkenna_tulkinta({**laajenna(' in f
-    assert 'tulos["nova"] = nova or None\n        tarkenna_tulkinta(tulos)' in f
+    assert 'tulos["nova"] = nova or None\n        tulos["kulutus"] = kulutus or None\n        tarkenna_tulkinta(tulos)' in f
+
+
+# ── 💧 Vaihe F: kulutuksen ja mittauksen muoto ilman arvoja ──
+def test_kulutus_muoto_ei_arvoja_vain_nimet_ja_tyypit():
+    rivit = [{"ts": 1766300000123, "type": "consumption", "value": 123.456}, {"ts": 1766303600123, "type": "consumption", "value": 7}]
+    m = D.kulutus_muoto("application/json", rivit, True)
+    assert m["pituus"] == 2 and m["kentat"] == {"ts": "int", "type": "str", "value": "float"} and m["type_nimet"] == ["consumption"] and m["value_luku"] is True
+    s = json.dumps(m)
+    assert "123.456" not in s and "1766300000123" not in s
+
+
+def test_kulutus_muoto_tyhja_ja_olio_ja_epailyttava_type():
+    assert D.kulutus_muoto("application/json", [], True)["tulos"] == "tyhja"
+    o = D.kulutus_muoto("application/json", {"volumeTotal": 5, "valveState": "open", "leak": {"a": 1}}, True)
+    assert o["tyyppi"] == "olio" and o["kentat"] == {"leak": "dict", "valveState": "str", "volumeTotal": "int"}
+    m = D.kulutus_muoto("application/json", [{"type": "salainen@example.com", "value": 1}, {"type": "Hour", "value": "x"}], True)
+    assert m["type_nimet"] == ["Hour"] and m["value_luku"] is False        # sähköpostimuotoinen tyyppi ei pääse tulokseen
+
+
+def test_kulutus_kokeet_vain_get_polut_ja_sarja_koodattu():
+    ko = D.kulutus_kokeet("AB/12 3", 1766300000)
+    nimet = [k[0] for k in ko]
+    assert nimet[0] == "mittaus" and "kulutus_iso_paiva" in nimet and "kulutus_epoch_s" in nimet and "kulutus_epoch_ms" in nimet
+    assert all("AB%2F12%203" in k[2] and "AB/12" not in k[2] for k in ko)
+    assert all(k[1] in ("novacache", "novacontrol", "link2") for k in ko)
+    iso = next(k for k in ko if k[0] == "kulutus_iso_paiva")[3]
+    assert iso["from"] < iso["to"] and re.fullmatch(r"\d{4}-\d{2}-\d{2}", iso["from"])
+    s = next(k for k in ko if k[0] == "kulutus_epoch_s")[3]
+    assert int(s["to"]) - int(s["from"]) == 3 * 86400
+
+
+def test_kulutuskokeet_hallinnassa_ei_palauta_sarjaa_ja_lukee_koordinaattorista():
+    h = (JUURI / "hallinta.py").read_text()
+    a = h.index("async def _lk_kulutuskokeet")
+    runko = h[a:h.index("\n    async def ", a + 10)]
+    assert '"valveState" in mitt' in runko and "ulos[nimi] = {\"status\": r.status, \"muoto\": kulutus_muoto(" in runko and "sarja = None\n        return ulos" in runko
+    assert "ulos[nimi] = {\"status\": None, \"muoto\": None}" in runko
+    assert 'tulos["kulutus"] = kulutus or None' in h and "await self._lk_kulutuskokeet(" in h

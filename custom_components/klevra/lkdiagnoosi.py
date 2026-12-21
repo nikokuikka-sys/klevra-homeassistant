@@ -326,3 +326,63 @@ def laajenna(tulos, token, kayttaja_status, kayttaja_data, kokeet):
     ulos["jwt"] = jwt_kuvaus(token)
     ulos["kokeet"] = {str(k): (v if isinstance(v, int) else None) for k, v in (kokeet or {}).items()}
     return ulos
+
+
+# 💧 Vaihe F (Home 1 21.12.2026, Nikon video LK:n omasta sovelluksesta: kulutuskaavio puuttuu lisäosasta). LK:n OpenAPI-speksin (lk-device-control)
+# mukaan `GET cubic/{serial}/consumption?from&to&truncate&timezone` palauttaa listan {ts, type, value}; samalla speksillä on myös
+# `cubic/{serial}/measurements/aggregates`. Parametrien muodot ja `type`-arvot eivät ole speksissä, joten kokeillaan muutamaa muotoa ja
+# kerrotaan VAIN muoto: tilakoodi, rivimäärä, kenttien nimet ja tyypit, `type`-kentän erilaiset nimet (enintään 10, nimen muotoiset) ja
+# mittauksen avainten nimet tyyppeineen. 🔴 Ei lukuarvoja, ei aikaleimoja, ei sarjanumeroita (sarjanumero vain polkuun), ei tokeneita.
+KULUTUS_TYYPPI_KATTO = 10
+
+
+def _tyyppinimi(v):
+    if isinstance(v, bool):
+        return "bool"
+    if isinstance(v, int):
+        return "int"
+    if isinstance(v, float):
+        return "float"
+    if isinstance(v, str):
+        return "str"
+    if v is None:
+        return "null"
+    return type(v).__name__
+
+
+def kulutus_muoto(content_type, data, jasennetty):
+    """Kulutus- tai mittausvastauksen muoto ilman arvoja: lista → rivimäärä, 1. rivin kenttien nimet ja tyypit, `type`-kentän
+    erilaiset nimet; olio → kenttien nimet ja tyypit (mittaus). Muut kentät: vain nimet."""
+    ulos = rakenne_muoto(content_type, data, jasennetty)
+    ulos.pop("selite", None)
+    rivi = data[0] if isinstance(data, list) and data and isinstance(data[0], dict) else (data if isinstance(data, dict) else None)
+    if rivi is not None:
+        ulos["kentat"] = {k: _tyyppinimi(rivi[k]) for k in _nimet(rivi)}
+    if isinstance(data, list) and data and all(isinstance(x, dict) for x in data[:500]):
+        tyypit = sorted({str(x["type"]) for x in data[:500] if isinstance(x.get("type"), str) and _NIMI.match(x["type"])})
+        if tyypit:
+            ulos["type_nimet"] = tyypit[:KULUTUS_TYYPPI_KATTO]
+        ulos["value_luku"] = all(isinstance(x.get("value"), (int, float)) and not isinstance(x.get("value"), bool) for x in data[:500] if "value" in x) if any("value" in x for x in data[:500]) else None
+    return ulos
+
+
+def kulutus_kokeet(sarja, nyt_s):
+    """Kokeiden lista: (nimi, isäntä «novacache»|«novacontrol»|«link2», polku, kyselyparametrit). Vain GET, vain luku.
+    from/to eri muodoissa (ISO-päivä, epoch s, epoch ms), koska speksi antaa ne tekstinä; ikkuna 3 vrk."""
+    s = quote(sarja, safe="")
+    alku, loppu = int(nyt_s) - 3 * 86400, int(nyt_s)
+    paiva = lambda t: __import__("datetime").datetime.utcfromtimestamp(t).strftime("%Y-%m-%d")  # noqa: E731
+    tz = "Europe/Helsinki"
+    return (
+        ("mittaus", "novacache", f"cubic/secure/{s}/measurement/true", {}),
+        ("kulutus_ilman", "novacontrol", f"cubic/{s}/consumption", {}),
+        ("kulutus_iso_paiva", "novacontrol", f"cubic/{s}/consumption", {"from": paiva(alku), "to": paiva(loppu), "truncate": "day", "timezone": tz}),
+        ("kulutus_epoch_s", "novacontrol", f"cubic/{s}/consumption", {"from": str(alku), "to": str(loppu), "truncate": "day", "timezone": tz}),
+        ("kulutus_epoch_ms", "novacontrol", f"cubic/{s}/consumption", {"from": str(alku * 1000), "to": str(loppu * 1000), "truncate": "hour", "timezone": tz}),
+        ("kulutus_link2_iso", "link2", f"control/cubic/{s}/consumption", {"from": paiva(alku), "to": paiva(loppu), "truncate": "day", "timezone": tz}),
+        ("aggregaatit_novacontrol", "novacontrol", f"cubic/{s}/measurements/aggregates", {"from": str(alku * 1000), "to": str(loppu * 1000)}),
+    )
+
+
+NOVA_CONTROL_OSOITE = ("https://lk-device-control-service-nova-production-gad6c3acaxgjehb9"
+                       ".swedencentral-01.azurewebsites.net/")
