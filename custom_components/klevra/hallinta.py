@@ -4973,6 +4973,7 @@ class Hallinta:
         rakenne = None
         nova = {}
         kulutus = {}
+        vaihe, alku = "kirjautuminen", time.monotonic()
         try:
             async with istunto.post(LK_PERUSOSOITE + "auth/auth/login", json={"email": tunnus, "password": salasana},
                                     headers=LK_OTSAKKEET, timeout=aika) as r:
@@ -4983,6 +4984,7 @@ class Hallinta:
                     login_data = None
             token = login_data.get("accessToken") if isinstance(login_data, dict) else None
             if login_status == 200:
+                vaihe = "kayttaja"
                 otsakkeet = {**LK_OTSAKKEET, "authorization": f"Bearer {token}"}
                 async with istunto.get(LK_PERUSOSOITE + "auth/auth/user", headers=otsakkeet, timeout=aika) as r:
                     k_status = r.status
@@ -5017,6 +5019,7 @@ class Hallinta:
                         uid = None
                 # 🔬 Vaihe D: uuden alustan (nova) kokeet samalla tokenilla. Vain HTTP-koodit ja rakenteen muoto.
                 if token:
+                    vaihe = "nova"
                     nuid = userid_tokenista(token)
                     hostit, nova_aika = dict(NOVA_HOSTIT), aiohttp.ClientTimeout(total=8)
                     kohde = None
@@ -5058,7 +5061,8 @@ class Hallinta:
                         kulutus = {"keskeytetty": True}
         except Exception as e:  # noqa: BLE001  verkkovirhe: vain luokan nimi, ei osoitetta eikä tunnuksia
             return {"lk": tarkenna_tulkinta({**laajenna(tiivista(login_status, login_data, k_status, k_data), token, k_status, k_data, kokeet),
-                                             "rakenne": rakenne, "nova": nova or None, "kulutus": kulutus or None, "verkkovirhe": type(e).__name__})}
+                                             "rakenne": rakenne, "nova": nova or None, "kulutus": kulutus or None, "verkkovirhe": type(e).__name__,
+                                             "verkkovirhe_vaihe": vaihe, "kesto_s": int(time.monotonic() - alku)})}
         finally:
             tunnus = salasana = None
         tulos = laajenna(tiivista(login_status, login_data, k_status, k_data), token, k_status, k_data, kokeet)

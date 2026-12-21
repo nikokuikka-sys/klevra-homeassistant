@@ -328,3 +328,13 @@ def test_hallinta_kayttaa_mittauksista_poimittua_sarjaa():
     k = h[h.index("async def _lk_kulutuskokeet"):]
     k = k[:k.index("\n    async def ", 10)]
     assert "sarja_ennalta=None" in k and "if not sarja and sarja_ennalta:" in k
+
+
+def test_verkkovirhe_kertoo_vaiheen_ja_keston():
+    """Niko 21.12.2026 klo 19.29: «LK:n palveluun ei saatu yhteyttä» ilman syytä. Tulos kertoo virheen luokan, vaiheen ja keston (ei osoitetta, ei tokenia)."""
+    h = (JUURI / "hallinta.py").read_text()
+    a = h.index("async def _lk_diagnoosi")
+    runko = h[a:h.index("\n    async def ", a + 10)]
+    assert 'vaihe, alku = "kirjautuminen", time.monotonic()' in runko
+    assert '"verkkovirhe": type(e).__name__' in runko and '"verkkovirhe_vaihe": vaihe, "kesto_s": int(time.monotonic() - alku)' in runko
+    assert 'vaihe = "kayttaja"' in runko and 'vaihe = "nova"' in runko

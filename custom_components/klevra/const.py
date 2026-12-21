@@ -285,7 +285,9 @@ HUONEEN_VALOT_OHITA_MAX = 50   # huoneen_valot: Varttivahdin ohitettavien valoje
 # 1.152.8 (Home 8, Niko 21.12.2026): havaintoon kanavanimi – Shellyn kanava-alalaitteen nimi laitteen omasta configista (paikallinen). Ei uutta HALLINTA-numeroa.
 # 1.152.9 (Home 10, Niko 21.12.2026): tila ja laitteet nopealle kaistalle (asennettujen integraatioiden luku ei jää hitaiden tehtävien taakse). Ei uutta HALLINTA-numeroa.
 # 1.153.0 (Home 10, Niko 21.12.2026): portti 8123 rinnalle (Shelly Wall Display), HALLINTA 119.
-LISAOSA_VERSIO = "1.153.0"
+# 1.153.1 (Home 10 #270, Niko 21.12.2026): LK-diagnoosi rinnakkaiselle lukukaistalle + aikabudjetit (nova 40 s, kulutus 30 s); HACS-versio manifestista (#268); levykuvan :8123-tekstit (#269). Ei uutta HALLINTA-numeroa.
+# 1.153.2 (Home 10 #272, Niko 21.12.2026): LK-diagnoosin verkkovirheeseen vaihe (kirjautuminen/kayttaja/nova) ja kesto_s. Ei uutta HALLINTA-numeroa.
+LISAOSA_VERSIO = "1.153.2"
 #    HALLINTA 82 (Home 7, Home 1 18.12.2026; versionumero annetaan julkaisussa): lataus_aikataulu – laturin älylataus kotona
 #    (Shelly EVE01 HA:n kautta): virtaraja (number.*, A) ja latauskytkin (switch.*, SAMA laite) jaksoittain, enintään 6 h, palautus ja käsin-ohitus 2 h.
 #    HALLINTA 83 (Home 9, Home 1 18.12.2026; versionumero annetaan julkaisussa): ilmanvaihto_profiili – Valloxin profiili ajastimella (vallox.set_profile).
