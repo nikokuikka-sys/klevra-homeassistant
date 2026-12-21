@@ -660,6 +660,21 @@ class Klevrasilta:
         except Exception:  # noqa: BLE001  rekisterin rakenne vaihtelee versioittain; tunnus on lisätieto
             return None, None, None
 
+    def _isanta_laite(self, eid):
+        """🔗 Kanava-alalaitteen emolaite (via_device_id) [Home 1 21.12.2026: Shelly 2PM G3:n Output 0/1 näkyivät omina laitteinaan emon
+        «Keittiön valaistus» rinnalla]. Palautetaan vain, kun entiteetin laitteella on emo; muuten None. Ei kaada havaintoja."""
+        try:
+            from homeassistant.helpers import device_registry, entity_registry
+
+            merkinta = entity_registry.async_get(self.hass).async_get(eid)
+            if merkinta is None or not getattr(merkinta, "device_id", None):
+                return None
+            laite = device_registry.async_get(self.hass).async_get(merkinta.device_id)
+            emo = getattr(laite, "via_device_id", None) if laite is not None else None
+            return str(emo)[:80] if emo and emo != merkinta.device_id else None
+        except Exception:  # noqa: BLE001  rekisterin rakenne vaihtelee versioittain; emo on lisätieto
+            return None
+
     def _iot_luokka(self, domain):
         """🌐 Integraation iot_class manifestista (välimuisti domainia kohden). Ei kaada havaintoja: puuttuva → None."""
         if not domain:
@@ -784,6 +799,8 @@ class Klevrasilta:
                     "integraatio": integraatio,
                     # 🏷️ 1.88.2: laitteella on HA:ssa käyttäjän antama nimi (name_by_user); Shelly Cloudin nimi ei yliaja sitä.
                     "laite_nimi_oma": laite_nimi_oma,
+                    # 🔗 Alalaitteen emolaite (via_device): palvelin ryhmittelee kanavat emon alle. Palvelin ohittaa vanhana.
+                    "isanta_laite_id": self._isanta_laite(eid),
                     # 🌐 1.92.x: integraation iot_class (local_push / cloud_polling …), laitesivun «Ohjaus»-kortille. Palvelin ohittaa vanhana.
                     "iot_class": self._iot_luokka(integraatio),
                     # 🔴 `laji` ON device_class, EI entity_category.
