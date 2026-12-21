@@ -264,6 +264,42 @@ def kohde_id(data):
     return None
 
 
+_SARJA = re.compile(r"^[A-Za-z0-9_.-]{3,64}$")
+SARJA_AVAIMET = ("identity", "realestateMachineId", "serialNumber")
+
+
+def sarja_mittauksista(data):
+    """Kohteen mittauslistasta (novacache `structure/realestate/{kohde}/measurements/false`) laitteen tunniste kulutuskokeita varten,
+    kun kodin LK-koordinaattorilla ei ole dataa (integraatio ei käynnissä). Venttiilillinen (`valveState`) mittaus = Cubic Secure voittaa;
+    muuten ensimmäinen tunnisteen muotoinen. 🔴 Arvo on tunniste: vain kokeen polkuun, ei koskaan tulokseen."""
+    if isinstance(data, dict):
+        for k in ("items", "data", "devices", "measurements"):
+            if isinstance(data.get(k), list):
+                data = data[k]
+                break
+    if not isinstance(data, list):
+        return None
+
+    def tunniste(rivi):
+        for k in SARJA_AVAIMET:
+            v = rivi.get(k)
+            if isinstance(v, str) and _SARJA.match(v):
+                return v
+        return None
+    ensin = None
+    for rivi in data[:200]:
+        if not isinstance(rivi, dict):
+            continue
+        t = tunniste(rivi)
+        if not t:
+            continue
+        mitt = rivi.get("measurements")
+        if isinstance(mitt, dict) and "valveState" in mitt:
+            return t
+        ensin = ensin or t
+    return ensin
+
+
 def nova_polku(polku, userid, kohde=None):
     """{userid} ja {kohde} korvataan koodatuilla tunnisteilla. Puuttuva tunniste → None (koetta ei tehdä)."""
     for paikka, arvo in (("{userid}", userid), ("{kohde}", kohde)):
