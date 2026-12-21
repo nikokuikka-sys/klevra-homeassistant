@@ -298,6 +298,9 @@ HALLINTA_TOIMINNOT = (
     "skene_ajastus_aseta",      # 🎬 HALLINTA 118 (klevra-home tilanne-ajastus-ha-1221.md): {versio, tilanteet[≤100]: {id, nimi, paivat[0=su..6=la], alku{laji: kello|aurinko}, loppu?, toiminnot[], lopeta_toiminnot[], ohita[]}} → {versio, voimassa, sijainti_asetettu, kuittaukset}
     "skene_ajastus_poista",     # {versio}: kaikki tilanteet pois
     "skene_ajastus_tila",       # vain luku: {versio, voimassa, sijainti_asetettu, kuittaukset[≤50]}
+    # ── 🔌 portti 8123 rinnalle (Home 10, Niko 21.12.2026; versionumero annetaan julkaisussa) ──
+    "portti_8123_tila",         # vain luku: {tila: kaynnissa|ei_tarvita|ei_ssl|tarvitsee_valipalvelimen|varattu|pysahtynyt|ei_tietoa, portti, ha_portti, luotettu, yhteyksia}
+    "portti_8123_salli",        # {vahvistettu: true}: lisää 127.0.0.1 luotetuksi välityspalvelimeksi (HA:n koekäyttö); uudelleenkäynnistys ottaa käyttöön → {tila, uudelleenkaynnistys}
     # ── 📌 HALLINTA 90 (Home 8, Niko 19.12.2026 Shelly-apuri erä 4; versionumero annetaan julkaisussa) ──
     # ── 📡 HALLINTA 95 (Home 8, Niko 19.12.2026 Shelly BLU; versionumero annetaan julkaisussa) ──
     "shelly_ble",               # {laitteet[≤10]: {id, mac}, tila?: auto|passive} → {tulokset: [{id, tulos}]}; Shelly-entryn ble_scanner_mode päälle (ei ylikirjoita käyttäjän valintaa), reload
