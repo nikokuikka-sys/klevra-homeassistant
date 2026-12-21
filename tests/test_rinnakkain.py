@@ -199,3 +199,21 @@ def test_tulos_kertoo_kesto_ms_ja_jonotus_ms():
     assert 'mitat["jonotus_ms"] = max(0, int((alku - jaettu) * 1000))' in runko
     assert '{"id": tid, "ok": ok, "tulos": tulos, **mitat}' in runko
     assert "tehtava[JAETTU_AVAIN] = time.monotonic()" in r and 'JAETTU_AVAIN = "_jaettu"' in r
+
+
+def test_lk_diagnoosi_ei_jonota_hitaan_yleisen_tehtavan_perassa():
+    """Niko 21.12.2026, build 1213: edellinen diagnoosi (≈ 2–3 min) varasi yleisen kaistan, uusi diagnoosi ja tila jäivät «Jonossa» /
+    «Kodissa suoritettavana». Diagnoosi on pelkkä luku: se ajetaan rinnakkain eikä jonota eikä jonota muita."""
+    valmis, kestot = _paasilmukka([(0.0, [{"id": "hidas_zwave", "toiminto": "zwave_tila"}]),
+                                   (0.05, [{"id": "diagnoosi", "toiminto": "lk_diagnoosi"}])])
+    assert R.Tehtavajako.kaista({"toiminto": "lk_diagnoosi"}) == "luku"
+    assert valmis["diagnoosi"] < valmis["hidas_zwave"]
+
+
+def test_lk_diagnoosin_aikabudjetit_kayttoon():
+    """Diagnoosin kokonaiskesto rajattu: nova-kokeet ja kulutuskokeet keskeytetään budjetin ylittyessä (tulos kertoo sen)."""
+    import inspect
+    L = _lataa("lkdiagnoosi")
+    h = (pathlib.Path(__file__).resolve().parents[1] / "custom_components" / "klevra" / "hallinta.py").read_text()
+    assert 0 < L.NOVA_BUDJETTI_S <= 45 and 0 < L.KULUTUS_BUDJETTI_S <= 35
+    assert 'kokeet["nova_keskeytetty"] = 1' in h and "asyncio.wait_for(" in h and '{"keskeytetty": True}' in h

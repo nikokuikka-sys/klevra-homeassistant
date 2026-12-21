@@ -4942,7 +4942,7 @@ class Hallinta:
         vertailukokeet samalla tokenilla (api-version 2, ilman User-Agentia, polku auth/user) → vain HTTP-koodit."""
         from homeassistant.helpers.aiohttp_client import async_get_clientsession
 
-        from .lkdiagnoosi import (KOKEET, LK_OTSAKKEET, LK_PERUSOSOITE, NOVA_HOSTIT, NOVA_KETJU, NOVA_KOKEET, RAKENNEKOE, koe_otsakkeet, kohde_id, laajenna, tarkenna_tulkinta,
+        from .lkdiagnoosi import (KOKEET, KULUTUS_BUDJETTI_S, NOVA_BUDJETTI_S, LK_OTSAKKEET, LK_PERUSOSOITE, NOVA_HOSTIT, NOVA_KETJU, NOVA_KOKEET, RAKENNEKOE, koe_otsakkeet, kohde_id, laajenna, tarkenna_tulkinta,
                                   nova_polku, rakenne_muoto, rakenne_polku, tiivista, userid_tokenista)
 
         merkinnat = [e for e in self.hass.config_entries.async_entries("lksystems")]
@@ -5005,9 +5005,13 @@ class Hallinta:
                 # 🔬 Vaihe D: uuden alustan (nova) kokeet samalla tokenilla. Vain HTTP-koodit ja rakenteen muoto.
                 if token:
                     nuid = userid_tokenista(token)
-                    hostit, nova_aika = dict(NOVA_HOSTIT), aiohttp.ClientTimeout(total=8)   # ≤ 12 koetta: ≤ 96 s pahimmillaan
+                    hostit, nova_aika = dict(NOVA_HOSTIT), aiohttp.ClientTimeout(total=8)
                     kohde = None
+                    nova_alku = time.monotonic()
                     for etuliite, koe, polku, muutos, on_rakenne in NOVA_KOKEET + NOVA_KETJU:
+                        if time.monotonic() - nova_alku > NOVA_BUDJETTI_S:
+                            kokeet["nova_keskeytetty"] = 1   # aikabudjetti täynnä: loput kokeet jätetty tekemättä
+                            break
                         osoite, nimi = hostit[etuliite], f"{etuliite}_{koe}"
                         p = nova_polku(polku, nuid[1] if nuid else None, kohde)
                         if p is None:
@@ -5031,7 +5035,11 @@ class Hallinta:
                     nuid = p = kohde = None
                 # 💧 Vaihe F (Home 1 21.12.2026): kulutuksen ja mittauksen MUOTO ensimmäiselle Cubic Secure -laitteelle (ei arvoja, sarjanumero vain polkuun).
                 if token:
-                    kulutus = await self._lk_kulutuskokeet(istunto, aiohttp, otsakkeet, hostit_kulutus=dict(NOVA_HOSTIT))
+                    try:
+                        kulutus = await asyncio.wait_for(
+                            self._lk_kulutuskokeet(istunto, aiohttp, otsakkeet, hostit_kulutus=dict(NOVA_HOSTIT)), KULUTUS_BUDJETTI_S)
+                    except asyncio.TimeoutError:
+                        kulutus = {"keskeytetty": True}
         except Exception as e:  # noqa: BLE001  verkkovirhe: vain luokan nimi, ei osoitetta eikä tunnuksia
             return {"lk": tarkenna_tulkinta({**laajenna(tiivista(login_status, login_data, k_status, k_data), token, k_status, k_data, kokeet),
                                              "rakenne": rakenne, "nova": nova or None, "kulutus": kulutus or None, "verkkovirhe": type(e).__name__})}

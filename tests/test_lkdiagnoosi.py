@@ -302,4 +302,4 @@ def test_kulutuskokeet_hallinnassa_ei_palauta_sarjaa_ja_lukee_koordinaattorista(
     runko = h[a:h.index("\n    async def ", a + 10)]
     assert '"valveState" in mitt' in runko and "ulos[nimi] = {\"status\": r.status, \"muoto\": kulutus_muoto(" in runko and "sarja = None\n        return ulos" in runko
     assert "ulos[nimi] = {\"status\": None, \"muoto\": None}" in runko
-    assert 'tulos["kulutus"] = kulutus or None' in h and "await self._lk_kulutuskokeet(" in h
+    assert 'tulos["kulutus"] = kulutus or None' in h and "self._lk_kulutuskokeet(istunto, aiohttp, otsakkeet" in h
