@@ -4750,17 +4750,30 @@ class Hallinta:
                 return r
         return None
 
+    def _asennettu_manifestiversio(self, domain):
+        """HACS ei tunne haarasta tai commitista asennetun integraation versiota: levyn manifest.json on silloin ainoa tosi lähde."""
+        try:
+            with open(self.hass.config.path("custom_components", domain, "manifest.json"), encoding="utf-8") as f:
+                versio = json.load(f).get("version")
+        except (OSError, ValueError, AttributeError):
+            return None
+        return versio[:40] if isinstance(versio, str) and versio.strip() else None
+
     async def _hacs_tila(self, _tiedot):
         laji, hacs = self._hacs_lahde()
         repot = []
         for nimi, domain in [*HACS_KATALOGI.items(), HACS_OMA]:
             r = self._hacs_repo(hacs, nimi) if hacs is not None else None
             d = getattr(r, "data", None)
+            ladattu = bool(getattr(d, "installed", False))
+            versio = getattr(d, "installed_version", None)
+            if ladattu and not versio:
+                versio = await self.hass.async_add_executor_job(self._asennettu_manifestiversio, domain)
             repot.append({
                 "repo": nimi,   # sama nimi kuin pyynnön luettelossa: palvelin ja sovellus tunnistavat oman repon kummalla nimellä tahansa
                 "domain": domain,
-                "ladattu": bool(getattr(d, "installed", False)),
-                "versio": getattr(d, "installed_version", None),
+                "ladattu": ladattu,
+                "versio": versio,
                 "uusin": getattr(d, "last_version", None),
                 # Ladattu mutta ei vielä ladattu Home Assistantiin = uudelleenkäynnistys puuttuu.
                 "kaytossa": domain in set(getattr(self.hass.config, "components", set()) or set())
