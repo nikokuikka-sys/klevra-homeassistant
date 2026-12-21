@@ -54,6 +54,7 @@ from .const import (
 )
 from .hallinta import Hallinta, puhdista_tiedot, tarkista_palvelu
 from .liitos import vahdi
+from .kanavanimi import kanava_avain, kanavan_nimi
 from .laitetunnus import laitetunnus, laitteen_alue_id, nimi_oma
 from .tunnuskierto import kierra as kierra_tunnus
 from . import attribuutit
@@ -675,6 +676,29 @@ class Klevrasilta:
         except Exception:  # noqa: BLE001  rekisterin rakenne vaihtelee versioittain; emo on lisätieto
             return None
 
+    def _kanavanimi(self, eid):
+        """🏷️ Kanava-alalaitteen nimi laitteen omasta configista (Shelly Gen2+, `switch:N` name). Palauttaa:
+        nimi (teksti) = laitteella on kanavan nimi; "" = config luettiin, mutta kanavalla ei ole nimeä; None = ei Shelly-kanava tai ei luettavissa.
+        Vain paikallinen luku (entry.runtime_data.rpc.device.config), ei pilveä. Ei kaada havaintoja."""
+        try:
+            from homeassistant.helpers import device_registry, entity_registry
+
+            merkinta = entity_registry.async_get(self.hass).async_get(eid)
+            if merkinta is None or not getattr(merkinta, "device_id", None) or str(getattr(merkinta, "platform", "")) != "shelly":
+                return None
+            laite = device_registry.async_get(self.hass).async_get(merkinta.device_id)
+            if laite is None or not getattr(laite, "via_device_id", None):
+                return None
+            avain = kanava_avain(getattr(laite, "identifiers", None))
+            if not avain:
+                return None
+            entry = self.hass.config_entries.async_get_entry(getattr(merkinta, "config_entry_id", None))
+            rpc = getattr(getattr(getattr(entry, "runtime_data", None), "rpc", None), "device", None)
+            nimi, luettu = kanavan_nimi(getattr(rpc, "config", None), avain)
+            return nimi if nimi else ("" if luettu else None)
+        except Exception:  # noqa: BLE001  integraation sisäinen rakenne vaihtelee versioittain; nimi on lisätieto
+            return None
+
     def _iot_luokka(self, domain):
         """🌐 Integraation iot_class manifestista (välimuisti domainia kohden). Ei kaada havaintoja: puuttuva → None."""
         if not domain:
@@ -801,6 +825,8 @@ class Klevrasilta:
                     "laite_nimi_oma": laite_nimi_oma,
                     # 🔗 Alalaitteen emolaite (via_device): palvelin ryhmittelee kanavat emon alle. Palvelin ohittaa vanhana.
                     "isanta_laite_id": self._isanta_laite(eid),
+                    # 🏷️ Shelly-kanavan nimi laitteen omasta configista ("" = ei nimeä laitteella, None = ei tiedossa). Palvelin ohittaa vanhana.
+                    "kanavanimi": self._kanavanimi(eid),
                     # 🌐 1.92.x: integraation iot_class (local_push / cloud_polling …), laitesivun «Ohjaus»-kortille. Palvelin ohittaa vanhana.
                     "iot_class": self._iot_luokka(integraatio),
                     # 🔴 `laji` ON device_class, EI entity_category.
