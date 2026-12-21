@@ -309,16 +309,15 @@ def test_sarja_mittauksista_kun_koordinaattorilla_ei_dataa():
     """Niko 21.12.2026 klo 21.35: LK-integraatio ei käynnissä → koordinaattorilla ei cubic_devices → «sarjanumero puuttuu», vaikka novacachen
     measurements-lista löytää laitteen. Sarja (kentät identity/measurements/deviceType…) poimitaan listasta; arvo vain polkuun, ei tulokseen."""
     L = D
-    lista = [
-        {"identity": "ARC-1", "deviceType": "arc", "measurements": {"battery": 90}},
-        {"identity": "CS-001", "deviceType": "cubicSecure", "measurements": {"valveState": "open", "waterPressure": 4}},
-    ]
-    assert L.sarja_mittauksista(lista) == "CS-001"                       # venttiilillinen mittaus voittaa
-    assert L.sarja_mittauksista([lista[0]]) == "ARC-1"                   # muuten ensimmäinen tunnisteen muotoinen
-    assert L.sarja_mittauksista({"items": lista}) == "CS-001"            # lista olion sisällä
+    arc = {"identity": "ARC-1", "deviceType": "arc", "measurements": {"battery": 90}}
+    cs = {"identity": "CS-001", "deviceType": "cubicsecure", "measurements": {"valveState": "open", "waterPressure": 4}}
+    assert L.sarja_mittauksista([arc, cs]) == "CS-001"                   # yksi cubicsecure → sen tunniste
+    assert L.sarja_mittauksista({"items": [arc, cs]}) == "CS-001"        # lista olion sisällä
+    assert L.sarja_mittauksista([arc]) is None                           # väärä tyyppi → ei arvata
     assert L.sarja_mittauksista([]) is None and L.sarja_mittauksista(None) is None and L.sarja_mittauksista("x") is None
-    assert L.sarja_mittauksista([{"identity": "väärä/polku?x"}]) is None   # ei tunnisteen muotoinen → ei polkuun
-    assert L.sarja_mittauksista([{"identity": 5}, {"realestateMachineId": "M-9"}]) == "M-9"
+    assert L.sarja_mittauksista([cs, dict(cs, identity="CS-002")]) is None   # kaksi cubicsecurea → ei yksiselitteinen
+    assert L.sarja_mittauksista([dict(cs, identity="väärä/polku?x")]) is None   # ei tunnisteen muotoinen → ei polkuun
+    assert L.sarja_mittauksista([{"deviceType": "cubicsecure", "realestateMachineId": "M-9"}]) == "M-9"
 
 
 def test_hallinta_kayttaa_mittauksista_poimittua_sarjaa():
