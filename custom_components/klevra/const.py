@@ -276,7 +276,8 @@ HUONEEN_VALOT_OHITA_MAX = 50   # huoneen_valot: Varttivahdin ohitettavien valoje
 # 1.152.0 / HALLINTA_VERSIO 118 (Home 10, Home 11, Niko 20.12.2026): skene_ajastus_aseta, skene_ajastus_poista, skene_ajastus_tila – tilanteiden (skenejen) ajastus paikallisesti: kello tai aurinko, viikonpäivät, loppu, yön yli, myöhästyneet >10 min vain kirjataan; ei lukon avausta, hälyttimen purkua eikä lämpöpiirejä.
 # 1.152.1 (Home 10, Niko 21.12.2026, build 1201): `alueet` nopealle kaistalle ja alue_tallenna palauttaa kerroksen – huoneen kerroksen vaihto näkyy heti. Ei uutta HALLINTA-numeroa.
 # 1.152.2 (Home 10, Niko 21.12.2026): hallintatehtävän tulokseen kesto_ms ja jonotus_ms (vain luvut) – noutoviiveen ja suorituksen erottelu. Ei uutta HALLINTA-numeroa.
-LISAOSA_VERSIO = "1.152.2"
+# 1.152.3 (Home 8, Niko 21.12.2026): alalaite (via_device) perii emolaitteen alueen, kun omaa ei ole. Ei uutta HALLINTA-numeroa.
+LISAOSA_VERSIO = "1.152.3"
 #    HALLINTA 82 (Home 7, Home 1 18.12.2026; versionumero annetaan julkaisussa): lataus_aikataulu – laturin älylataus kotona
 #    (Shelly EVE01 HA:n kautta): virtaraja (number.*, A) ja latauskytkin (switch.*, SAMA laite) jaksoittain, enintään 6 h, palautus ja käsin-ohitus 2 h.
 #    HALLINTA 83 (Home 9, Home 1 18.12.2026; versionumero annetaan julkaisussa): ilmanvaihto_profiili – Valloxin profiili ajastimella (vallox.set_profile).

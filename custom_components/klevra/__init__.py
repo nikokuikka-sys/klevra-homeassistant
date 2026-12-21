@@ -54,7 +54,7 @@ from .const import (
 )
 from .hallinta import Hallinta, puhdista_tiedot, tarkista_palvelu
 from .liitos import vahdi
-from .laitetunnus import laitetunnus, nimi_oma
+from .laitetunnus import laitetunnus, laitteen_alue_id, nimi_oma
 from .tunnuskierto import kierra as kierra_tunnus
 from . import attribuutit
 
@@ -606,7 +606,8 @@ class Klevrasilta:
                 dr = device_registry.async_get(self.hass)
                 laite = dr.async_get(merkinta.device_id)
                 if alue_id is None:
-                    alue_id = laite.area_id if laite else None
+                    # 🏠 21.12.2026: alalaite perii emon alueen, kun omaa ei ole (laitetunnus.laitteen_alue_id).
+                    alue_id = laitteen_alue_id(laite, dr.async_get)
             nimi = None
             alue = None
             if alue_id:
