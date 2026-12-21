@@ -303,3 +303,13 @@ def test_kulutuskokeet_hallinnassa_ei_palauta_sarjaa_ja_lukee_koordinaattorista(
     assert '"valveState" in mitt' in runko and "ulos[nimi] = {\"status\": r.status, \"muoto\": kulutus_muoto(" in runko and "sarja = None\n        return ulos" in runko
     assert "ulos[nimi] = {\"status\": None, \"muoto\": None}" in runko
     assert 'tulos["kulutus"] = kulutus or None' in h and "self._lk_kulutuskokeet(istunto, aiohttp, otsakkeet" in h
+
+
+def test_verkkovirhe_kertoo_vaiheen_ja_keston():
+    """Niko 21.12.2026 klo 19.29: «LK:n palveluun ei saatu yhteyttä» ilman syytä. Tulos kertoo virheen luokan, vaiheen ja keston (ei osoitetta, ei tokenia)."""
+    h = (JUURI / "hallinta.py").read_text()
+    a = h.index("async def _lk_diagnoosi")
+    runko = h[a:h.index("\n    async def ", a + 10)]
+    assert 'vaihe, alku = "kirjautuminen", time.monotonic()' in runko
+    assert '"verkkovirhe": type(e).__name__' in runko and '"verkkovirhe_vaihe": vaihe, "kesto_s": int(time.monotonic() - alku)' in runko
+    assert 'vaihe = "kayttaja"' in runko and 'vaihe = "nova"' in runko
