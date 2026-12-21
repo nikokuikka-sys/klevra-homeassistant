@@ -247,6 +247,15 @@ def tarkenna_tulkinta(ulos):
     return ulos
 
 
+def merkitse_kayttajavirhe(ulos, luokka, kesto_s):
+    """Käyttäjähaku jäi vastaamatta tai yhteys katkesi: kerrotaan vaihe, luokka ja kesto. Uuden alustan löytö (nova) voittaa
+    tulkinnassa, koska se selittää tilanteen; muuten tulkinta nimeää käyttäjähaun eikä jää «muuksi»."""
+    ulos["verkkovirhe"], ulos["verkkovirhe_vaihe"], ulos["kesto_s"] = luokka, "kayttaja", kesto_s
+    if ulos.get("tulkinta") == "muu":
+        ulos["tulkinta"] = "kayttaja_aikakatkaisu" if "timeout" in luokka.lower() else "kayttaja_yhteys"
+    return ulos
+
+
 def kohde_id(data):
     """Kohdelistan (tai olion «realestates»-listan) 1. alkion id, jos se on tunnisteen muotoinen; muuten None.
     🔴 Arvo on tunniste: vain ketjukokeen polkuun, ei koskaan tulokseen."""

@@ -4955,7 +4955,7 @@ class Hallinta:
         vertailukokeet samalla tokenilla (api-version 2, ilman User-Agentia, polku auth/user) → vain HTTP-koodit."""
         from homeassistant.helpers.aiohttp_client import async_get_clientsession
 
-        from .lkdiagnoosi import (KOKEET, KULUTUS_BUDJETTI_S, NOVA_BUDJETTI_S, sarja_mittauksista, LK_OTSAKKEET, LK_PERUSOSOITE, NOVA_HOSTIT, NOVA_KETJU, NOVA_KOKEET, RAKENNEKOE, koe_otsakkeet, kohde_id, laajenna, tarkenna_tulkinta,
+        from .lkdiagnoosi import (KOKEET, KULUTUS_BUDJETTI_S, NOVA_BUDJETTI_S, sarja_mittauksista, LK_OTSAKKEET, LK_PERUSOSOITE, NOVA_HOSTIT, NOVA_KETJU, NOVA_KOKEET, RAKENNEKOE, koe_otsakkeet, kohde_id, laajenna, merkitse_kayttajavirhe, tarkenna_tulkinta,
                                   nova_polku, rakenne_muoto, rakenne_polku, tiivista, userid_tokenista)
 
         merkinnat = [e for e in self.hass.config_entries.async_entries("lksystems")]
@@ -4973,6 +4973,7 @@ class Hallinta:
         rakenne = None
         nova = {}
         kulutus = {}
+        kayttaja_virhe, kayttaja_kesto = None, None
         vaihe, alku = "kirjautuminen", time.monotonic()
         try:
             async with istunto.post(LK_PERUSOSOITE + "auth/auth/login", json={"email": tunnus, "password": salasana},
@@ -4986,14 +4987,20 @@ class Hallinta:
             if login_status == 200:
                 vaihe = "kayttaja"
                 otsakkeet = {**LK_OTSAKKEET, "authorization": f"Bearer {token}"}
-                async with istunto.get(LK_PERUSOSOITE + "auth/auth/user", headers=otsakkeet, timeout=aika) as r:
-                    k_status = r.status
-                    try:
-                        k_data = await r.json(content_type=None)
-                    except Exception:  # noqa: BLE001
-                        k_data = None
+                # LK:n käyttäjähaku voi jäädä vastaamatta, vaikka kirjautuminen toimii: se ei saa kaataa nova- ja kulutuskokeita,
+                # jotka tarvitsevat vain tokenin (userid tokenin claimista).
+                try:
+                    async with istunto.get(LK_PERUSOSOITE + "auth/auth/user", headers=otsakkeet, timeout=aika) as r:
+                        k_status = r.status
+                        try:
+                            k_data = await r.json(content_type=None)
+                        except Exception:  # noqa: BLE001
+                            k_data = None
+                except (asyncio.TimeoutError, aiohttp.ClientError) as e:
+                    kayttaja_virhe, kayttaja_kesto = type(e).__name__, int(time.monotonic() - alku)
                 # 🔬 Vertailukokeet vain, kun käyttäjäpyyntö hylättiin: kukin kertoo, muuttaako yksi ero vastauksen.
-                if k_status != 200 and token:
+                # Vastaamattomalle palvelimelle ei tehdä lisäkokeita samaan osoitteeseen (jokainen odottaisi oman aikarajansa).
+                if k_status != 200 and token and not kayttaja_virhe:
                     for nimi, polku, muutos in KOKEET:
                         try:
                             async with istunto.get(LK_PERUSOSOITE + polku, headers=koe_otsakkeet(otsakkeet, muutos), timeout=aika) as r:
@@ -5001,7 +5008,7 @@ class Hallinta:
                         except Exception:  # noqa: BLE001  yksittäinen koe ei kaada diagnoosia; None = ei vastausta
                             kokeet[nimi] = None
                 # 🔬 Vaihe B (Home 1 19.12.2026): kelpaako token palvelukutsuun tokenin claimin userid:llä (Klevran LK-haaran varapolku).
-                uid = userid_tokenista(token) if k_status != 200 and token else None
+                uid = userid_tokenista(token) if k_status != 200 and token and not kayttaja_virhe else None
                 if uid:
                     try:
                         async with istunto.get(LK_PERUSOSOITE + rakenne_polku(uid[1]), headers=otsakkeet, timeout=aika) as r:
@@ -5070,6 +5077,8 @@ class Hallinta:
         tulos["nova"] = nova or None
         tulos["kulutus"] = kulutus or None
         tarkenna_tulkinta(tulos)
+        if kayttaja_virhe:
+            merkitse_kayttajavirhe(tulos, kayttaja_virhe, kayttaja_kesto)
         token = login_data = None
         return {"lk": tulos}
 

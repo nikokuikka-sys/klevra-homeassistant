@@ -39,7 +39,7 @@ def test_toiminto_luettelossa_ja_tunnukset_eivat_lahde():
     i = h.index("async def _lk_diagnoosi"); f = h[i:h.index("async def _marketplace_hyvaksy")]
     assert 'return {"lk": tulos}' in f and "tulos = laajenna(tiivista(" in f and "tunnus = salasana = None" in f and "_LOGGER" not in f
     # 🔴 Kokeet vain hylätyllä tokenilla, ja jokainen koe on KOKEET-listassa (ei vapaita osoitteita).
-    assert "if k_status != 200 and token:" in f and "for nimi, polku, muutos in KOKEET:" in f
+    assert "if k_status != 200 and token and not kayttaja_virhe:" in f and "for nimi, polku, muutos in KOKEET:" in f
 
 
 # ── Vaihe A (Home 4 18.12.2026): problem+json, JWT ilman allekirjoitusta, vertailukokeet ──────────────────────────────
@@ -134,7 +134,7 @@ def test_rakennekoe_hallinnassa_ilman_arvoja():
     h = (JUURI / "hallinta.py").read_text()
     i = h.index("async def _lk_diagnoosi"); f = h[i:h.index("async def _marketplace_hyvaksy")]
     # 🔴 Koe vain hylätyllä käyttäjäpyynnöllä ja vain, kun tokenissa on userid-claim; tulokseen vain HTTP-koodi.
-    assert "uid = userid_tokenista(token) if k_status != 200 and token else None" in f
+    assert "uid = userid_tokenista(token) if k_status != 200 and token and not kayttaja_virhe else None" in f
     assert "rakenne_polku(uid[1])" in f and "kokeet[RAKENNEKOE] = r.status" in f and "uid = None" in f
     k = D.laajenna(D.tiivista(200, {"accessToken": OIKEA_JWT}, 401, None), OIKEA_JWT, 401, None, {D.RAKENNEKOE: 200})
     assert k["kokeet"][D.RAKENNEKOE] == 200 and "henkilo-tunniste-42" not in json.dumps(k)
@@ -338,3 +338,21 @@ def test_verkkovirhe_kertoo_vaiheen_ja_keston():
     assert 'vaihe, alku = "kirjautuminen", time.monotonic()' in runko
     assert '"verkkovirhe": type(e).__name__' in runko and '"verkkovirhe_vaihe": vaihe, "kesto_s": int(time.monotonic() - alku)' in runko
     assert 'vaihe = "kayttaja"' in runko and 'vaihe = "nova"' in runko
+
+
+def test_kayttajahaun_aikakatkaisu_saa_oman_tulkinnan():
+    """Niko 21.12.2026 klo 22.01: kirjautuminen 200, käyttäjähaku TimeoutError 27 s → tulos ei ollut tunnettu tilanne."""
+    t = D.merkitse_kayttajavirhe({"tulkinta": "muu"}, "TimeoutError", 27)
+    assert t == {"tulkinta": "kayttaja_aikakatkaisu", "verkkovirhe": "TimeoutError", "verkkovirhe_vaihe": "kayttaja", "kesto_s": 27}
+    assert D.merkitse_kayttajavirhe({"tulkinta": "muu"}, "ClientConnectionError", 3)["tulkinta"] == "kayttaja_yhteys"
+    assert D.merkitse_kayttajavirhe({"tulkinta": "uusi_alusta"}, "TimeoutError", 27)["tulkinta"] == "uusi_alusta"
+
+
+def test_kayttajahaun_aikakatkaisu_ei_kaada_muita_kokeita():
+    h = (JUURI / "hallinta.py").read_text()
+    a = h.index("async def _lk_diagnoosi")
+    runko = h[a:h.index("\n    async def ", a + 10)]
+    assert "except (asyncio.TimeoutError, aiohttp.ClientError) as e:\n                    kayttaja_virhe" in runko
+    assert "if k_status != 200 and token and not kayttaja_virhe:" in runko
+    assert "if k_status != 200 and token and not kayttaja_virhe else None" in runko
+    assert "merkitse_kayttajavirhe(tulos, kayttaja_virhe, kayttaja_kesto)" in runko
