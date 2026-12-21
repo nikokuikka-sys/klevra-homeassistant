@@ -5,7 +5,7 @@
 Ajetaan valmistelukoneelta (ei laitteelta), kun laite on käynnistetty NVMe:ltä ERISTETYSSÄ valmisteluverkossa, jossa
 ei ole muita laitteita (silloin onboardingin «ensimmäinen lähiverkossa voittaa» -ikkuna ei ole riski):
 
-    python3 -I tehdas_onboarding.py --osoite http://homeassistant.local:8123 --laite KL…
+    python3 -I tehdas_onboarding.py --osoite http://homeassistant.local --laite KL…
 
 Vaiheet (rajapinnat: HA Core components/onboarding/views.py; samat kuin levykuva/kokeile_ha.py ja HALTUUNOTTO.md):
  1. Odotetaan, että GET /api/onboarding vastaa. Jos user-vaihe on jo tehty → pysähdytään (laitteella on omistaja).
@@ -178,7 +178,7 @@ def tarkistukset(ha: HA) -> dict:
 
 def main(argv=None) -> int:
     p = argparse.ArgumentParser(description="Vuokralaitteen onboarding valmisteluverkossa.")
-    p.add_argument("--osoite", default="http://homeassistant.local:8123")
+    p.add_argument("--osoite", default="http://homeassistant.local")
     p.add_argument("--laite", required=True, help="laitetunnus KL… (sama kuin laitetiedostossa)")
     p.add_argument("--aikaraja", type=float, default=2700)
     args = p.parse_args(argv)
