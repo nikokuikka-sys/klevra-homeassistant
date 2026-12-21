@@ -32,3 +32,22 @@ def kanavan_nimi(config, avain):
     nimi = kanava.get("name")
     nimi = re.sub(r"\s+", " ", str(nimi)).strip()[:MAKS_PITUUS] if isinstance(nimi, str) else ""
     return (nimi or None), True
+
+
+def emon_tunniste(identifiers):
+    """🔗 Kanava-alalaitteen emon tunniste unique_id/identifiers-muodosta «<tunniste>-<avain>» (Home 1 21.12.2026: via_device puuttuu, mutta
+    «<MAC>-switch:N» kertoo emon deterministisesti). Palauttaa «<tunniste>» tai None; vain shelly-integraatio. Ei MAC:ia lokiin."""
+    for x in identifiers or ():
+        if not isinstance(x, (tuple, list)) or len(x) != 2 or x[0] != "shelly":
+            continue
+        osat = str(x[1]).rsplit("-", 1)
+        if len(osat) == 2 and osat[0] and _AVAIN.match(osat[1]):
+            return osat[0]
+    return None
+
+
+def kanava_numero(avain):
+    """«switch:1» → 1 (0-pohjainen, kuten laitteen config); muuten None."""
+    if not avain or not _AVAIN.match(str(avain)):
+        return None
+    return int(str(avain).rsplit(":", 1)[1])
