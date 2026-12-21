@@ -54,7 +54,7 @@ from .const import (
 )
 from .hallinta import Hallinta, puhdista_tiedot, tarkista_palvelu
 from .liitos import vahdi
-from .kanavanimi import kanava_avain, kanavan_nimi
+from .kanavanimi import emon_tunniste, kanava_avain, kanava_numero, kanavan_nimi
 from .laitetunnus import laitetunnus, laitteen_alue_id, nimi_oma
 from .tunnuskierto import kierra as kierra_tunnus
 from . import attribuutit
@@ -692,8 +692,32 @@ class Klevrasilta:
                 return None
             laite = device_registry.async_get(self.hass).async_get(merkinta.device_id)
             emo = getattr(laite, "via_device_id", None) if laite is not None else None
+            if not emo and laite is not None:
+                # 🔗 Toissijainen tunnistus (Home 1 21.12.2026): via_device puuttuu → emo laitteen tunnisteesta «<MAC>-switch:N»
+                # (sama tunniste ilman kanava-avainta = emolaite). Deterministinen, ei arvausta nimestä.
+                tunniste = emon_tunniste(getattr(laite, "identifiers", None))
+                if tunniste:
+                    rek = device_registry.async_get(self.hass)
+                    for t in (tunniste, tunniste.upper(), tunniste.lower()):
+                        emolaite = rek.async_get_device(identifiers={("shelly", t)})
+                        if emolaite is not None:
+                            emo = emolaite.id
+                            break
             return str(emo)[:80] if emo and emo != merkinta.device_id else None
         except Exception:  # noqa: BLE001  rekisterin rakenne vaihtelee versioittain; emo on lisätieto
+            return None
+
+    def _kanava_nro(self, eid):
+        """🔢 Shelly-kanavan numero (0-pohjainen) laitteen tunnisteesta «<MAC>-switch:N»; None = ei kanava-alalaite. Ei kaada havaintoja."""
+        try:
+            from homeassistant.helpers import device_registry, entity_registry
+
+            merkinta = entity_registry.async_get(self.hass).async_get(eid)
+            if merkinta is None or not getattr(merkinta, "device_id", None) or str(getattr(merkinta, "platform", "")) != "shelly":
+                return None
+            laite = device_registry.async_get(self.hass).async_get(merkinta.device_id)
+            return kanava_numero(kanava_avain(getattr(laite, "identifiers", None))) if laite is not None else None
+        except Exception:  # noqa: BLE001
             return None
 
     def _kanavanimi(self, eid):
@@ -707,7 +731,7 @@ class Klevrasilta:
             if merkinta is None or not getattr(merkinta, "device_id", None) or str(getattr(merkinta, "platform", "")) != "shelly":
                 return None
             laite = device_registry.async_get(self.hass).async_get(merkinta.device_id)
-            if laite is None or not getattr(laite, "via_device_id", None):
+            if laite is None:
                 return None
             avain = kanava_avain(getattr(laite, "identifiers", None))
             if not avain:
@@ -847,6 +871,8 @@ class Klevrasilta:
                     "isanta_laite_id": self._isanta_laite(eid),
                     # 🏷️ Shelly-kanavan nimi laitteen omasta configista ("" = ei nimeä laitteella, None = ei tiedossa). Palvelin ohittaa vanhana.
                     "kanavanimi": self._kanavanimi(eid),
+                    # 🔢 Kanavan numero (0-pohjainen, switch:N). Palvelin ohittaa vanhana.
+                    "kanava_nro": self._kanava_nro(eid),
                     # 🌐 1.92.x: integraation iot_class (local_push / cloud_polling …), laitesivun «Ohjaus»-kortille. Palvelin ohittaa vanhana.
                     "iot_class": self._iot_luokka(integraatio),
                     # 🔴 `laji` ON device_class, EI entity_category.

@@ -67,7 +67,7 @@ def test_ei_tiedossa_on_none(monkeypatch):
     assert _ymp(monkeypatch, E1, KANAVA, None)._kanavanimi("switch.a") is None                        # config ei luettavissa
     assert _ymp(monkeypatch, E1, KANAVA, {"switch:5": {}})._kanavanimi("switch.a") is None            # kanavaa ei configissa
     assert _ymp(monkeypatch, N(device_id="d", platform="zha", config_entry_id="e"), KANAVA, {"switch:0": {"name": "x"}})._kanavanimi("a") is None
-    assert _ymp(monkeypatch, E1, N(via_device_id=None, identifiers={("shelly", "AABB-switch:0")}), {"switch:0": {"name": "x"}})._kanavanimi("a") is None   # ei alalaite
+    assert _ymp(monkeypatch, E1, N(via_device_id=None, identifiers={("shelly", "AABB")}), {"switch:0": {"name": "x"}})._kanavanimi("a") is None   # emolaite, ei kanava-alalaite
 
 
 def test_havainto_sisaltaa_kentan():
