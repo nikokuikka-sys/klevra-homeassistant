@@ -516,14 +516,17 @@ def seuraava_vali(arvo):
     except (TypeError, ValueError):
         return OLETUS_VALI
 
+VIRHE_PORTAAT = (1, 2, 5, 3, 20, 40, 80, 160)
+
+
 def virhe_vali(virheita):
-    """⏱ 1.134.0 (HALLINTA 105, Home 1 20.12.2026, nouto-hanta-1219 V3): tauko yhteysvirheen jälkeen. ENSIMMÄINEN peräkkäinen virhe (katkennut
-    yhteys, deploy, 502/503) → uusi yritys 1 s päästä, jotta jonossa oleva tehtävä ei odota 10 s taukoa (nouto-p95 40–51 s). Toisesta virheestä
-    eksponentiaalinen tauko kuten ennen (10, 20, 40 … s, katto VIRHE_KATTO_S), joten kaatunut palvelin ei saa tulvaa."""
+    """⏱ Tauko n:nnen peräkkäisen yhteysvirheen jälkeen (Home 1 21.12.2026, docs/suunnitelmat/lisaosa-virhetauko.md repossa klevra-home).
+    Yritykset hetkillä 0, 1, 3, 8, 11, 31, 71, 151, 311 s: mukana kaikki aiemmat (0, 1, 11, 31, 71, 151) ja lisäksi 3 ja 8 s, joten
+    minkään pituinen katko ei toivu aiempaa hitaammin ja lyhyt (2–8 s) toipuu nopeammin. Portaiden jälkeen katto VIRHE_KATTO_S."""
     n = max(1, int(virheita))
-    if n == 1:
-        return 1
-    return min(VIRHE_KATTO_S, OLETUS_VALI * (2 ** min(n - 1, 6)))
+    if n <= len(VIRHE_PORTAAT):
+        return min(VIRHE_KATTO_S, VIRHE_PORTAAT[n - 1])
+    return VIRHE_KATTO_S
 
 
 def _laitekentta(laite, nimi, raja):
