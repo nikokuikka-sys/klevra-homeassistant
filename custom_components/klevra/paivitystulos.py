@@ -10,6 +10,7 @@ Tämä moduuli on puhdas (ei Home Assistantia): syykoodit, tulosmuisti, «varatt
 from __future__ import annotations
 
 import itertools
+import re
 
 #: Yhden asennuksen aikaraja (Shellyn OTA kestää minuutteja; HA:n palvelukutsu odottaa asennuksen loppuun).
 AIKARAJA_S = 1800
@@ -126,6 +127,16 @@ def varattu(tilat) -> str | None:
             if w is not None and w > TEHO_RAJA_W:
                 return "kuormaa"
     return syy
+
+
+VARATUT_MAX = 500
+_SYYKOODI = re.compile(r"[a-z_]{1,40}")
+
+
+def varatut_kelpaa(v) -> bool:
+    """Palvelimen `varatut`: {entiteetti: syykoodi}."""
+    return (isinstance(v, dict) and len(v) <= VARATUT_MAX
+            and all(isinstance(e, str) and isinstance(s, str) and _SYYKOODI.fullmatch(s) for e, s in v.items()))
 
 
 # ── Erä ──────────────────────────────────────────────────────────────────────
