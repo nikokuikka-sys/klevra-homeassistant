@@ -7,6 +7,7 @@ from conftest import KOLMAS, PUH, UUSI, YKSI, elavat
 from homeassistant.config_entries import ConfigEntryDisabler
 from homeassistant.const import EVENT_HOMEASSISTANT_STARTED
 from homeassistant.core import CoreState
+from pytest_homeassistant_custom_component.common import MockConfigEntry
 from test_kaksi_merkintaa import korjaukset, merkinta, tausta
 
 import custom_components.klevra.yksimerkinta as Y
@@ -137,3 +138,42 @@ async def test_paivitysilmoitus_aktiiviselta_vaikka_lepaava_on_ensin(hass, palve
     auto._kaynnistyy({"nimi": "Core", "uusi": "1"})
     await tausta(hass)
     assert kutsutut == [es[UUSI]]
+
+
+async def test_nimen_paate_ei_nimea_laitteita_ja_poistuu(hass, palvelin, koti):
+    """Viimeksi lisätty saa 401 → «(vanha tunnus)». Entiteetit ja laitteet ennallaan; pääte poistuu, kun tunnus taas kelpaa."""
+    from homeassistant.helpers import device_registry as dr, entity_registry as er
+
+    def nimet():
+        e = {x.entity_id: (x.unique_id, x.name, x.original_name, x.device_id) for x in er.async_get(hass).entities.values()}
+        d = {x.id: (x.name, x.name_by_user) for x in dr.async_get(hass).devices.values()}
+        return e, d, {t.entity_id: t.attributes.get("friendly_name") for t in hass.states.async_all()}
+
+    # Oikea lähdelaite: nimetön, kuten HA:n sivulla nähdyt.
+    muu = MockConfigEntry(domain="shelly", title="Klevra Home")
+    muu.add_to_hass(hass)
+    laite = dr.async_get(hass).async_get_or_create(config_entry_id=muu.entry_id, identifiers={("shelly", "x1")})
+    er.async_get(hass).async_get_or_create("light", "shelly", "x1", suggested_object_id="a", config_entry=muu, device_id=laite.id)
+    hass.states.async_set("light.a", "on", {"friendly_name": "Lamppu"})
+    es = {}
+    hass.set_state(CoreState.not_running)
+    for t, c in ((KOLMAS, T0), (UUSI, T0 + timedelta(days=5))):
+        es[t] = merkinta(hass, t, options={"tehot": {"light.a": 9}} if t == UUSI else {})
+        object.__setattr__(es[t], "created_at", c)
+    await hass.config_entries.async_setup(es[KOLMAS].entry_id)
+    await tausta(hass)
+    hass.set_state(CoreState.running)
+    ennen = nimet()
+    assert sum(x[3] == laite.id for x in ennen[0].values()) == 3 and ennen[1] == {laite.id: (None, None)}    # valo + 2 arviota
+    s = hass.data["klevra"][es[UUSI].entry_id]
+    palvelin.tilat[UUSI] = 401
+    s.merkitse_tunnus(False)
+    await tausta(hass)
+    assert es[UUSI].title == "Klevra Home (vanha tunnus)" and nimet() == ennen
+    await hass.config_entries.async_reload(es[UUSI].entry_id)      # nimi myös uudelleenlatauksen jälkeen
+    await tausta(hass)
+    assert nimet() == ennen
+    palvelin.tilat[UUSI] = 200
+    hass.data["klevra"][es[UUSI].entry_id].merkitse_tunnus(True)
+    await tausta(hass)
+    assert es[UUSI].title == "Klevra Home" and nimet() == ennen
