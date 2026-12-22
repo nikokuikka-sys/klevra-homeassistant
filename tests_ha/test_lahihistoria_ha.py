@@ -193,3 +193,37 @@ async def test_ilman_tallenninta_503(koti, monkeypatch):
 
     monkeypatch.setattr(recorder, "get_instance", puuttuu)
     assert await hae(alku=viime - T, loppu=viime) == (503, {"ok": False, "syy": "ei_historiaa"})
+
+
+async def test_etahistoria_on_sama_kuin_kotiverkossa(koti, hass, ei_jaettu, monkeypatch, caplog):
+    from custom_components.klevra.hallinta import Hallinta
+    from custom_components.klevra.rinnakkain import LUKUTOIMINNOT
+
+    hae, viime = koti
+    q = {"alku": viime - 5 * T, "loppu": viime + T}
+    monkeypatch.setattr(time, "time", lambda t=time.time(): t)                              # sama hetki molemmille
+    h = Hallinta(hass, jaettu=lambda e: e not in ei_jaettu)
+    _, lahi_d = await hae(**q, id="sensor.laite,sensor.lampo")
+    ok, d = await h.suorita("energia_historia", {**q, "laitteet": ["sensor.laite", "sensor.lampo"]})
+    assert ok and {k: v for k, v in lahi_d.items() if k not in ("ok", "versio")} == d["energia_historia"]
+    ok, d = await h.suorita("energia_historia", q)
+    assert ok and d["energia_historia"]["laitteet"] == {} and "energia_historia" in LUKUTOIMINNOT
+    ei_jaettu.add("sensor.laite")
+    ok, d = await h.suorita("energia_historia", {**q, "laitteet": ["sensor.laite"]})
+    assert ok and d["energia_historia"]["laitteet"] == {"sensor.laite": {"syy": "laitetta_ei_loydy"}}
+    for tiedot, syy in (({}, "jakso_ei_kelpaa"), ({**q, "laitteet": "sensor.a"}, "id"), ({**q, "laitteet": ["lock.ovi"]}, "id"), ({**q, "laitteet": [1]}, "id"),
+                        ({**q, "laitteet": ["sensor.a,sensor.b"] * 11}, "id")):
+        assert await h.suorita("energia_historia", tiedot) == (False, {"syy": syy})
+    hass.data[H.VARATTU] = True
+    assert await h.suorita("energia_historia", q) == (False, {"syy": "liikaa"})
+    assert (await hae(**q))[0] == 429                                                       # yhteinen varaus kotiverkon kanssa
+    hass.data.pop(H.VARATTU)
+    from homeassistant.components.recorder import statistics as S
+
+    def rikki(*_a, **_k):
+        raise RuntimeError("sensor.salainen 12.34 kWh")
+
+    monkeypatch.setattr(S, "statistics_during_period", rikki)
+    caplog.clear()
+    assert await h.suorita("energia_historia", q) == (False, {"syy": "virhe"})
+    assert "salainen" not in caplog.text and "12.34" not in caplog.text
