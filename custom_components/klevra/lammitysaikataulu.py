@@ -21,6 +21,10 @@ Periaatteet:
   · Lokiin vain entiteetti, tila ja tavoite. Tunnisteita ei koskaan.
   · Tilat: lammitys | valmius | pois (piiri, `climate`) ja kayttovesi | pois (käyttövesi, `water_heater`; Aulan `vicare_kv`).
     `kayttovesi` water_heaterille = aseta käyttöveden tavoite; `climate`-entiteetille se ohitetaan (virhe kayttovesi_ei_climatelle).
+Lisälasku kulutuksen mukaan (klevra-home docs/suunnitelmat/kulutuksen-huomiointi-1222.md, Home 1 22.12.2026), vain kun palvelin antaa `lisalasku`:
+  · Jakso on `kallis` ja laitteen teho on yli kynnyksen 10 min → tavoite −0,5 °C, seuraava porras aikaisintaan 30 min päästä, enintään `max_c` (≤ 1,5 °C).
+  · 🔴 Ei koskaan alle käyttäjän alarajan (`alaraja_c`), käyttövesi ei alle 50 °C. Puuttuva teholukema ei ole kulutusta eikä nolla: ei uutta porrasta.
+  · Palautus suunnitelman tavoitteeseen, kun kallis jakso päättyy. Käsin-muutos keskeyttää tämänkin.
 Käsin-ohitus (1.80.0, HALLINTA_VERSIO 59, Niko 17.12.2026: «käsin tehty muutos keskeyttää pörssiohjauksen 2 tunniksi, minkä jälkeen ohjaus jatkuu»):
   · 🔴 Jos laite on ensin noudattanut komentoa ja sen jälkeen poikkeaa siitä (tavoite yli ±0,3 °C tai lämmitystila pois/muu), kun komennosta on
     kulunut `ARMAHDUS_S` sekuntia, muutos tulkitaan käsin tehdyksi (laite, joka ei noudata komentoa lainkaan, ei laukaise taukoa). Aikataulu TAUOLLE `TAUKO_S` (2 h): ei komentoja, ja käsin asetettu tila jää voimaan.
@@ -44,8 +48,14 @@ PALAUTUS_ODOTUS_S = 7 * 24 * 3600
 TAUKO_S = 2 * 3600          # käsin-ohitus: ohjaus keskeytyy 2 h (Niko 17.12.2026)
 ARMAHDUS_S = 120            # komennon jälkeen laitteelle annetaan tämän verran aikaa päivittyä, ennen kuin poikkeama tulkitaan käsin-muutokseksi
 KAYTTOVESI_C = (50.0, 60.0)  # Homen käyttöveden rajat (sama kuin klevra-home lammitysOhjaus.js KAYTTOVESI)
+LISA_PORRAS_C = 0.5
+LISA_MAX_C = 1.5
+LISA_VIIVE_S = 600          # tehon pitää ylittää kynnys yhtäjaksoisesti näin kauan
+LISA_VALI_S = 1800          # portaiden väli (kompressori ei saa pätkiä)
+KYNNYS_W = (10.0, 10000.0)
 TOLERANSSI_C = 0.3          # tavoitteen poikkeama, jonka alle ei reagoida (laitteen pyöristys)
 LAMMIN_TILAT = ("heat", "auto", "heat_cool")
+TEHO = re.compile(r"^sensor\.[a-z0-9_]{1,80}$")
 KH = re.compile(r"^[A-Za-z0-9_-]{1,80}$")
 ENTITY = re.compile(r"^(climate|water_heater)\.[a-z0-9_]{1,80}$")
 
@@ -87,11 +97,12 @@ class LammitysAikataulut:
             try:
                 self.a[eid] = {
                     "kh": str(r["kh"]), "versio": int(r["versio"]), "voimassa_asti": float(r["voimassa_asti"]),
-                    "jaksot": [{"alku": float(j["alku"]), "tila": j["tila"], "tavoite": j.get("tavoite")} for j in r["jaksot"]],
+                    "jaksot": [{"alku": float(j["alku"]), "tila": j["tila"], "tavoite": j.get("tavoite"), "kallis": j.get("kallis") is True} for j in r["jaksot"]],
                     "talteen": r.get("talteen"), "ajettu": r.get("ajettu"), "virhe": r.get("virhe"),
                     "odotettu": r.get("odotettu"), "tauko_asti": r.get("tauko_asti"), "tauko_syy": r.get("tauko_syy"),
                     "nahty": r.get("nahty"), "poistettu": bool(r.get("poistettu")),
                     "perus_c": r.get("perus_c"), "perustasolla": bool(r.get("perustasolla")),
+                    "teho_entity": r.get("teho_entity"), "lisalasku": r.get("lisalasku"), "lisa": r.get("lisa"),
                 }
             except (KeyError, TypeError, ValueError):
                 continue   # korruptoitunutta riviä ei ajeta
@@ -101,7 +112,7 @@ class LammitysAikataulut:
 
     # ── Pyynnöt ────────────────────────────────────────────────────────
 
-    def aseta(self, entity_id, kh, versio, voimassa_asti, jaksot, laite, nyt, perus_c=None):
+    def aseta(self, entity_id, kh, versio, voimassa_asti, jaksot, laite, nyt, perus_c=None, teho_entity=None, lisalasku=None):
         """Tallenna aikataulu. `laite` = {domain, tila, temperature, min_temp, max_temp, hvac_modes, preset_modes} tai None (ei löydy).
         `perus_c` (vain käyttövesi): taso, jolle vesi jää, kun aikataulu vanhenee. Palauttaa {"voimassa_asti": epoch (leikattu)}."""
         if not isinstance(entity_id, str) or not ENTITY.match(entity_id):
@@ -134,21 +145,36 @@ class LammitysAikataulut:
                 tavoite = _luku(j["tavoite"])
                 if (rajat[0] is not None and tavoite < rajat[0]) or (rajat[1] is not None and tavoite > rajat[1]):
                     raise LammitysVirhe("tavoite_rajan_ulkopuolella")
-            puhdas.append({"alku": alku, "tila": j["tila"], "tavoite": tavoite})
+            puhdas.append({"alku": alku, "tila": j["tila"], "tavoite": tavoite, "kallis": j.get("kallis") is True})
         if perus_c is not None:
             perus_c = _luku(perus_c)
             if not entity_id.startswith("water_heater.") or not KAYTTOVESI_C[0] <= perus_c <= KAYTTOVESI_C[1]:
                 raise LammitysVirhe("perus_ei_kelpaa")
             if (rajat[0] is not None and perus_c < rajat[0]) or (rajat[1] is not None and perus_c > rajat[1]):
                 raise LammitysVirhe("tavoite_rajan_ulkopuolella")
+        lisalasku = self._lisalasku(entity_id, teho_entity, lisalasku)
         self.a[entity_id] = {
             "kh": kh, "versio": versio, "voimassa_asti": asti, "jaksot": puhdas,
             "talteen": vanha["talteen"] if vanha else None,   # alkuperäinen tila säilyy aikataulun vaihdossa
             "ajettu": None, "virhe": None, "odotettu": None, "nahty": nyt, "poistettu": False,
             "perus_c": perus_c, "perustasolla": False,
+            "teho_entity": teho_entity if lisalasku else None, "lisalasku": lisalasku,
+            "lisa": vanha.get("lisa") if vanha and lisalasku else None,   # palvelin lähettää suunnitelman tunneittain uudelleen: portaat säilyvät
             **({"tauko_asti": vanha["tauko_asti"], "tauko_syy": vanha.get("tauko_syy")} if vanha and vanha.get("tauko_asti") else {}),   # tauko säilyy uuden version yli
         }
         return {"voimassa_asti": asti}
+
+    @staticmethod
+    def _lisalasku(entity_id, teho_entity, x):
+        """Lisälaskun asetukset puhdistettuna tai None (ei käytössä)."""
+        if x is None:
+            return None
+        if not isinstance(x, dict) or not isinstance(teho_entity, str) or not TEHO.match(teho_entity):
+            raise LammitysVirhe("lisalasku_ei_kelpaa")
+        kynnys, enint, ala = x.get("kynnys_w"), _luku(x.get("max_c")), _luku(x.get("alaraja_c"))
+        if isinstance(kynnys, bool) or not isinstance(kynnys, (int, float)) or not KYNNYS_W[0] <= kynnys <= KYNNYS_W[1] or not 0 < enint <= LISA_MAX_C:
+            raise LammitysVirhe("lisalasku_ei_kelpaa")
+        return {"kynnys_w": kynnys, "max_c": enint, "alaraja_c": max(ala, KAYTTOVESI_C[0]) if entity_id.startswith("water_heater.") else ala}
 
     @staticmethod
     def _saatavilla(laite):
@@ -269,9 +295,28 @@ class LammitysAikataulut:
             r["odotettu"]["vahvistettu"] = True
         elif p is True and r["odotettu"].get("vahvistettu") and nyt - r["odotettu"]["aika"] >= ARMAHDUS_S:
             r["tauko_asti"], r["tauko_syy"] = nyt + TAUKO_S, "kasin_muutos"
-            r["talteen"], r["odotettu"], r["ajettu"] = None, None, None   # käsin asetettua tilaa ei palauteta
+            r["talteen"], r["odotettu"], r["ajettu"], r["lisa"] = None, None, None, None   # käsin asetettua tilaa ei palauteta
             return True
         return False
+
+    def _porras(self, eid, r, j, nyt, laite, teho):
+        """Lisälaskun seuraava porras: toimet tai []. `teho` W tai None (ei tiedossa)."""
+        a = r["lisalasku"]
+        lisa = r["lisa"] = r.get("lisa") or {"c": 0.0, "yli_alku": None, "porras": None}
+        if teho is None or teho <= a["kynnys_w"]:
+            lisa["yli_alku"] = None
+            return []
+        if lisa["yli_alku"] is None:
+            lisa["yli_alku"] = nyt
+        if nyt - lisa["yli_alku"] < LISA_VIIVE_S or (lisa["porras"] is not None and nyt - lisa["porras"] < LISA_VALI_S):
+            return []
+        c = lisa["c"] + LISA_PORRAS_C
+        if c > a["max_c"] or j["tavoite"] - c < max(a["alaraja_c"], laite.get("min_temp") if laite.get("min_temp") is not None else a["alaraja_c"]):
+            return []
+        lisa["c"], lisa["porras"] = c, nyt
+        toimet = [("wh_lampo" if eid.startswith("water_heater.") else "lampo", eid, j["tavoite"] - c)]
+        r["odotettu"] = {**(r.get("odotettu") or {}), "aika": nyt, "temperature": j["tavoite"] - c, "vahvistettu": False}   # oma lasku ei ole käsin-muutos
+        return toimet
 
     def _kello_jaljessa(self, eid, r, nyt, mono):
         """Onko kello jäljessä viimeksi nähdystä? Toipuu, kun se on kulkenut tasaisesti KELLO_TOIPUMINEN_S."""
@@ -293,9 +338,13 @@ class LammitysAikataulut:
             r["odotettu"]["aika"] = min(r["odotettu"]["aika"], nyt)
         if r.get("poistettu"):
             r["voimassa_asti"] = min(r["voimassa_asti"], nyt)
+        if r.get("lisa"):
+            r["lisa"]["yli_alku"] = None
+            if r["lisa"]["porras"] is not None:
+                r["lisa"]["porras"] = min(r["lisa"]["porras"], nyt)
         return False
 
-    def tick(self, nyt, laite_fn, mono=None):
+    def tick(self, nyt, laite_fn, teho_fn=None, mono=None):
         """Aja aikataulut. `mono` = monotoninen kello (s). `laite_fn(entity_id)` → laitekuvaus tai None. Palauttaa toimet (ja päivittää talteen/ajettu/virhe/tauko)."""
         toimet = []
         for eid in list(self.a):
@@ -333,7 +382,16 @@ class LammitysAikataulut:
                 if self._kasin_muutos(eid, r, nyt, laite_fn):
                     continue
             i = self._jakso(r, nyt)
-            if i is None or r.get("ajettu") == i:
+            if i is None:
+                continue
+            j = r["jaksot"][i]
+            lisattava = bool(r.get("lisalasku")) and j.get("kallis") and j["tavoite"] is not None and j["tila"] in ("lammitys", "kayttovesi")
+            if not lisattava:
+                r["lisa"] = None                  # kallis jakso päättyi: seuraava komento on suunnitelman oma tavoite
+            if r.get("ajettu") == i:
+                laite = laite_fn(eid) if lisattava and not r.get("virhe") else None
+                if self._saatavilla(laite):
+                    toimet += self._porras(eid, r, j, nyt, laite, teho_fn(r["teho_entity"]) if teho_fn else None)
                 continue
             laite = laite_fn(eid)
             if laite is None:
@@ -341,10 +399,12 @@ class LammitysAikataulut:
                 continue
             if r.get("talteen") is None:          # alkuperäinen tila talteen ennen ensimmäistä komentoa
                 r["talteen"] = {"hvac_mode": laite.get("tila"), "temperature": laite.get("temperature"), "preset_mode": laite.get("preset_mode")}
-            uudet, syy = self._komento(eid, r["jaksot"][i], laite)
+            if (r.get("lisa") or {}).get("c"):    # peräkkäinen kallis jakso tai uusi suunnitelma: portaat jatkuvat, rajat pätevät uuteen tavoitteeseen
+                j = {**j, "tavoite": min(j["tavoite"], max(j["tavoite"] - r["lisa"]["c"], r["lisalasku"]["alaraja_c"], laite.get("min_temp") or r["lisalasku"]["alaraja_c"]))}
+            uudet, syy = self._komento(eid, j, laite)
             r["ajettu"] = i
             r["virhe"] = syy
-            r["odotettu"] = self._odotettu(eid, r["jaksot"][i], uudet, nyt)
+            r["odotettu"] = self._odotettu(eid, j, uudet, nyt)
             toimet += uudet
         return toimet
 
@@ -371,6 +431,7 @@ class LammitysAikataulut:
                 "entity_id": eid, "kh": r["kh"], "versio": r["versio"], "voimassa_asti": iso(r["voimassa_asti"]),
                 "nyt": None if j is None else {"alku": iso(j["alku"]), "tila": j["tila"], "tavoite": j["tavoite"]},
                 **({"viimeisin_virhe": r["virhe"]} if r.get("virhe") else {}),
+                **({"lisalasku_c": r["lisa"]["c"]} if (r.get("lisa") or {}).get("c") else {}),
                 **({"tauko_asti": iso(r["tauko_asti"]), "tauko_syy": r.get("tauko_syy") or "kasin_muutos"} if r.get("tauko_asti") and nyt < r["tauko_asti"] else {}),
                 **(self._mitattu(laite_fn(eid)) if laite_fn is not None else {}),
             })

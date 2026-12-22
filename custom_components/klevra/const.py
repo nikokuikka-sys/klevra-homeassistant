@@ -603,7 +603,7 @@ HALLINTA_TOIMINNOT = (
     # ── 1.57.0 (HALLINTA_VERSIO 35): ei uusia toimintoja; `automaatiot` kertoo myös HA:n omien automaatioiden kohde-entiteetit (`ha_omat`), jotta sovellus ryhmittelee ne ──
     # ── 1.56.0 (HALLINTA_VERSIO 34): ei uusia toimintoja; halytin_asetukset hyväksyy anturilajit lasirikko (kuoren anturi) ja vuoto (24 h -vahti: kriittinen ilmoitus kaikissa tiloissa, sireeni vain viritettynä) ──
     # ── 1.55.0 (HALLINTA_VERSIO 33): lämmityksen aikataulu kotona [Niko 16.12.2026, klevra-home docs/suunnitelmat/LAMMITYS-OHJAUS.md erä B] ──
-    "lammitys_aikataulu",         # {entity_id, kh, versio, voimassa_asti, jaksot[≤48], perus_c? (käyttövesi 50–60)}: tilat lammitys/valmius/pois (climate), kayttovesi/pois (water_heater); ajetaan voimassa_asti (≤ 36 h) asti, sitten palautus (käyttövesi: perus_c)
+    "lammitys_aikataulu",         # {entity_id, kh, versio, voimassa_asti, jaksot[≤48], perus_c? (käyttövesi 50–60), teho_entity? + lisalasku? {kynnys_w, max_c ≤ 1,5, alaraja_c}; jaksossa kallis?}: tilat lammitys/valmius/pois (climate), kayttovesi/pois (water_heater); ajetaan voimassa_asti (≤ 36 h) asti, sitten palautus (käyttövesi: perus_c)
     "lammitys_aikataulu_poista",  # {entity_id?}: aikataulu pois ja laite takaisin talteen otettuun tilaan
     "lammitys_aikataulu_tila",    # {aikataulut: [{entity_id, kh, versio, voimassa_asti, nyt, viimeisin_virhe?}]}
     # ── 1.49.0 (HALLINTA_VERSIO 29): ei uusia toimintoja; puhaltimen perustaso 7 vrk:n mediaani ja sammutus heti perustason +
