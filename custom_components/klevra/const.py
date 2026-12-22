@@ -243,8 +243,8 @@ RYHMA_MAX = 10
 # 1.151.0 / HALLINTA_VERSIO 117 (Home 8): lampopiiri_aseta – paikallinen lämpöpiiri (rele + lämpöanturi, NC/NO, hystereesi, vähimmäisajat, jäätymissuoja 5 °C, anturivika → ylläpitosykli 15 min päällä / 45 min pois + ilmoitus), toimii ilman nettiä.
 # 1.153.0 / HALLINTA_VERSIO 119 (Home 10 #267, Niko 21.12.2026): portti_8123_tila ja portti_8123_salli – portti 8123 rinnalle HA:n oikean portin viereen (HTTP-tietoinen välitys, oikea asiakas-IP X-Forwarded-Forissa; vain kun 127.0.0.1 on luotettu välityspalvelin).
 # 1.153.6 / HALLINTA_VERSIO 120 (Home 8 #283): shelly_suora_luo, _tila_aseta, _muu_tila, _poista – Shelly-kytkin ohjaa Shelly-valoa suoraan kotiverkossa.
-# HALLINTA_VERSIO 121 (Home 10, numero Home 1:ltä 22.12.2026): tyhjat_laitteet_tila ja tyhjat_laitteet_siivoa. LISAOSA_VERSIO annetaan julkaisussa.
-HALLINTA_VERSIO = 121
+# HALLINTA_VERSIO 121 (Home 10): tyhjat_laitteet_tila ja tyhjat_laitteet_siivoa. Home 1 nostaa numeron julkaisussa (1.153.7).
+HALLINTA_VERSIO = 120
 HUONEEN_VALOT_OHITA_MAX = 50   # huoneen_valot: Varttivahdin ohitettavien valojen enimmäismäärä
 # 1.125.0 (Home 4 #200): LK-diagnoosi vaihe D, rakenteen muoto ja nova-alustan kokeet (vain HTTP-koodit ja muoto).
 # 1.126.0 (Home 4 #202): LK-diagnoosi, nova-kohdelista ja ketju kohteeseen (vain HTTP-koodit ja muoto).
