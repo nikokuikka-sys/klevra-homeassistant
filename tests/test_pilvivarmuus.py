@@ -505,6 +505,7 @@ class PostIstunto:
 
     async def post(self, url, json=None, headers=None, timeout=None):
         self.postit.append(json["toiminto"])
+        self.aikarajat = getattr(self, "aikarajat", []) + [(json["toiminto"], timeout)]
         v = self.jono.pop(0) if len(self.jono) > 1 else self.jono[0]
         if isinstance(v, BaseException):
             raise v
@@ -713,3 +714,137 @@ def test_peru_ei_odottele_uusintoja_peruutuksessa_mutta_muuten_kylla(agentti):
     with pytest.raises(AgenttiVirhe):
         asyncio.run(a2.async_upload_backup(open_stream=_avaa1, backup=AgentBackup("bk2", 1)))
     assert a2.palvelin.kutsut[-1][0] == "peru" and a2.palvelin.kutsut[-1][1]["uusinta"] is True
+
+
+# ── 🔎 Toistuva vika (Niko 22.12.2026: pilvessä 0 Mt, yksikään kopio ei ole onnistunut) ──
+
+class _ClientError(Exception):
+    """aiohttp.ClientError-jäljitelmä: ei OSError."""
+
+
+_ClientError.__name__ = "ClientError"
+
+
+class _ServerDisconnectedError(_ClientError):
+    pass
+
+
+def test_aiohttp_yhteysvirhe_uusitaan_kutsussa_ja_osassa_eika_jaa_tuntemattomaksi(agentti, monkeypatch):
+    b, puts, istunto = agentti
+    monkeypatch.setattr(b, "_YhteysVirhe", _ClientError)
+    p, ist, _ = _palvelin(agentti, monkeypatch, [_ServerDisconnectedError("x"), Vast(200, {"ok": True})])
+    asyncio.run(p.kutsu("osat"))
+    assert ist.postit == ["osat", "osat"]
+
+    class Katkeaa:
+        n = 0
+
+        async def put(self, url, data=None, timeout=None):
+            Katkeaa.n += 1
+            if Katkeaa.n < 3:
+                raise _ServerDisconnectedError("x")
+            return type("V", (), {"status": 200})()
+
+    monkeypatch.setattr(b, "async_get_clientsession", lambda h: Katkeaa())
+    a = b.KlevraPilvi(types.SimpleNamespace(data={}))
+    a.palvelin = Palvelin()
+    asyncio.run(a.async_upload_backup(open_stream=_avaa1, backup=AgentBackup("bk1", 1)))
+    assert Katkeaa.n == 3
+    assert P.syykoodi(_ServerDisconnectedError("x")) == "yhteys_katkesi" and P.syykoodi(_ClientError()) == "yhteys_katkesi"
+    assert P.syykoodi(OSError()) == "yhteys_katkesi"
+
+
+def test_valmis_saa_pidemman_aikarajan_kuin_muut_kutsut(agentti, monkeypatch):
+    p, ist, _ = _palvelin(agentti, monkeypatch, [Vast(200, {"ok": True})])
+    asyncio.run(p.kutsu("valmis"))
+    asyncio.run(p.kutsu("osat"))
+    rajat = dict(ist.aikarajat)
+    assert rajat["valmis"] >= 120 and rajat["valmis"] > rajat["osat"]            # Aulan oma R2-kutsu katkeaa 60 s:ssa
+
+
+class _Url:
+    def __init__(self, osoite, encoded=False):
+        self.osoite, self.encoded = osoite, encoded
+
+
+def test_allekirjoitettu_osoite_kulkee_muuttumattomana_put_ja_get(agentti, monkeypatch):
+    b, puts, istunto = agentti
+    monkeypatch.setattr(b, "_URL", _Url)
+    allekirjoitettu = "https://r2/obj?X-Amz-Credential=AK%2F20261222%2Fauto%2Fs3%2Faws4_request&uploadId=a%2Fb%2Bc&X-Amz-Signature=ff"
+    nahdyt = []
+
+    class Ist:
+        async def put(self, url, data=None, timeout=None):
+            nahdyt.append(("put", url))
+            return type("V", (), {"status": 200})()
+
+        async def get(self, url, timeout=None):
+            nahdyt.append(("get", url))
+
+            class C:
+                async def iter_chunked(self, n):
+                    yield b"x"
+
+            return type("V", (), {"status": 200, "content": C()})()
+
+    monkeypatch.setattr(b, "async_get_clientsession", lambda h: Ist())
+    a = b.KlevraPilvi(types.SimpleNamespace(data={}))
+
+    class P3(Palvelin):
+        async def kutsu(self, toiminto, **r):
+            if toiminto == "osat":
+                self.kutsut.append((toiminto, r))
+                return {"osat": [{"numero": n, "put": allekirjoitettu} for n in r["numerot"]]}
+            if toiminto == "nouto":
+                return {"get": allekirjoitettu}
+            return await super().kutsu(toiminto, **r)
+
+    a.palvelin = P3()
+    asyncio.run(a.async_upload_backup(open_stream=_avaa1, backup=AgentBackup("bk1", 1)))
+
+    async def lue():
+        return [x async for x in await a.async_download_backup("bk1")]
+
+    asyncio.run(lue())
+    assert [t for t, _ in nahdyt] == ["put", "get"]
+    assert all(isinstance(u, _Url) and u.encoded is True and u.osoite == allekirjoitettu for _, u in nahdyt)
+
+
+def test_koko_1_300_ja_1900_mt_ketju_kulkee_osina_ja_raja_2_gt_kirjautuu_syyksi(agentti, monkeypatch):
+    b, puts, istunto = agentti
+    MT = 1024 * 1024
+    for koko in (1 * MT, 300 * MT, 1900 * MT):
+        puts.clear()
+        a = b.KlevraPilvi(types.SimpleNamespace(data={}))
+        a.palvelin = Palvelin()
+        osa = 8 * MT
+
+        class Isompi(Palvelin):
+            async def kutsu(self, toiminto, **r):
+                if toiminto == "aloita":
+                    self.kutsut.append((toiminto, r))
+                    return {"lataus": "L1", "osan_koko": osa}
+                return await super().kutsu(toiminto, **r)
+
+        a.palvelin = Isompi()
+
+        async def virta(k=koko):
+            async def g():
+                jaljella = k
+                while jaljella:
+                    n = min(jaljella, 3 * MT)
+                    jaljella -= n
+                    yield b"\0" * n
+            return g()
+
+        asyncio.run(a.async_upload_backup(open_stream=virta, backup=AgentBackup("bk1", koko)))
+        odotetut = -(-koko // osa)
+        assert len(puts) == odotetut and [u for u, _ in puts] == [f"https://r2/osa{n}" for n in range(1, odotetut + 1)]
+        assert sum(n for _, n in puts) == koko
+        assert dict(a.palvelin.kutsut)["valmis"]["osia"] == odotetut
+        assert a.hass.data[b.VIIMEISIN]["tulos"] == "onnistui"
+    a = b.KlevraPilvi(types.SimpleNamespace(data={}))
+    a.palvelin = Palvelin()
+    with pytest.raises(P.EiKelpaa):
+        asyncio.run(a.async_upload_backup(open_stream=_avaa1, backup=AgentBackup("iso", 2 * 1024 ** 3 + 1)))
+    assert a.hass.data[b.VIIMEISIN]["syy"] == "varmuuskopio_liian_suuri" and a.palvelin.kutsut == []

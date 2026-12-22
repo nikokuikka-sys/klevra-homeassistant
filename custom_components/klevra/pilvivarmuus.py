@@ -246,7 +246,10 @@ def syykoodi(virhe: BaseException) -> str:
         return "palvelin_ei_vastannut"
     if viesti.startswith("Klevra ei ole liitetty"):
         return "ei_liitetty"
-    if isinstance(virhe, OSError):
+    if isinstance(virhe, EiKelpaa) and syy_kelpaa(str(virhe)):
+        return str(virhe)   # esim. varmuuskopio_liian_suuri, koko_ei_kelpaa
+    # aiohttp:n ClientError (ServerDisconnectedError, ClientPayloadError, …) ei ole OSError: tunnistus luokkaketjusta, ettei tämä moduuli tuo aiohttp:ia.
+    if isinstance(virhe, OSError) or any(c.__name__ == "ClientError" for c in type(virhe).__mro__):
         return "yhteys_katkesi"
     return "tuntematon_virhe"
 

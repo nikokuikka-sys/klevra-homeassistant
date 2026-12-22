@@ -14,10 +14,14 @@ from collections.abc import AsyncIterator, Callable, Coroutine
 from datetime import datetime, timezone
 from typing import Any
 
-try:  # aiohttp on HA:n mukana; pelkkä varalta, ettei tuonti kaada moduulia
+try:  # aiohttp ja yarl ovat HA:n mukana; pelkkä varalta, ettei tuonti kaada moduulia
     from aiohttp import ClientError as _YhteysVirhe
 except ImportError:  # pragma: no cover
     _YhteysVirhe = OSError
+try:
+    from yarl import URL as _URL
+except ImportError:  # pragma: no cover
+    _URL = None
 
 from homeassistant.components.backup import AgentBackup, BackupAgent, BackupAgentError, BackupNotFound
 from homeassistant.core import HomeAssistant, callback
@@ -34,7 +38,15 @@ VIIMEISIN = "klevra_varmuus_viimeisin"   # hass.data: viimeisin lataus-yritys {t
 # 🔁 Palvelinkutsun uusinnat (Niko 22.12.2026: «automatic_backup_failed_upload_agents»): yksi Renderin julkaisu tai katkos ei saa hylätä yön kopiota.
 # Odotus sekunteina ennen kutakin uusintaa (yhteensä 200 s + kutsujen omat aikakatkaisut); vain aikakatkaisu, yhteysvirhe ja 502/503/504, ei 4xx.
 KUTSUN_ODOTUKSET = (5, 15, 30, 60, 90)
+KUTSUN_AIKARAJA = 60                     # s; «valmis»: Aula kokoaa osat R2:ssa (Aulan oma R2-kutsu katkeaa 60 s:ssa), joten oma raja on selvästi pidempi
+VALMIS_AIKARAJA = 180
 UUDELLEEN_TILAT = (502, 503, 504)
+
+
+def _osoite(url: str):
+    """🔴 Allekirjoitettu osoite aiohttp:lle MUUTTUMATTOMANA: yarl muuttaisi kyselyn %2F-merkit /-merkeiksi (esim. X-Amz-Credential),
+    ja allekirjoitettu merkkijono voisi poiketa lähetetystä. encoded=True lähettää osoitteen sellaisenaan."""
+    return _URL(url, encoded=True) if _URL is not None else url
 
 
 def _silta(hass: HomeAssistant):
@@ -78,7 +90,7 @@ class Palvelin:
         for yritys in range(len(odotukset) + 1):
             try:
                 r = await istunto.post(f"{s.palvelin}{POLKU}", json={"toiminto": toiminto, **runko},
-                                       headers={OTSAKE: s.tunnus}, timeout=60)
+                                       headers={OTSAKE: s.tunnus}, timeout=VALMIS_AIKARAJA if toiminto == "valmis" else KUTSUN_AIKARAJA)
                 if r.status in UUDELLEEN_TILAT:
                     raise _Ohimeneva(f"HTTP {r.status}", r.status)
                 data = await r.json(content_type=None)
@@ -119,13 +131,13 @@ class KlevraPilvi(BackupAgent):
                                   backup: AgentBackup, **kwargs: Any) -> None:
         if not P.tunnus_kelpaa(backup.backup_id):
             raise BackupAgentError("Varmuuskopion tunnus ei kelpaa")
-        osia = P.osia(int(backup.size))
         kuvaus = backup.as_dict()
         istunto = async_get_clientsession(self.hass)
         osoitteet: dict[int, str] = {}
         n = 0
         lataus = None
         try:
+            osia = P.osia(int(backup.size))   # liian suuri (yli 2 Gt) → EiKelpaa, syy «varmuuskopio_liian_suuri» talteen
             a = await self.palvelin.kutsu("aloita", backup_id=backup.backup_id, koko=int(backup.size), osia=osia, kuvaus=kuvaus)
             lataus, osan_koko = a["lataus"], int(a.get("osan_koko") or P.OSAN_KOKO)
             osia = int(a.get("osia") or P.osia(int(backup.size), osan_koko))   # Aulan osan koko ratkaisee
@@ -180,7 +192,7 @@ class KlevraPilvi(BackupAgent):
         for yritys in range(1, OSAN_YRITYKSET + 1):
             vanhentunut = False
             try:
-                r = await istunto.put(url, data=osa, timeout=300)
+                r = await istunto.put(_osoite(url), data=osa, timeout=300)
                 if r.status in (200, 201):
                     return
                 vanhentunut = r.status == 403
@@ -230,7 +242,7 @@ class KlevraPilvi(BackupAgent):
             raise BackupNotFound("Varmuuskopion tunnus ei kelpaa")
         url = (await self.palvelin.kutsu("nouto", backup_id=backup_id))["get"]
         istunto = async_get_clientsession(self.hass)
-        r = await istunto.get(url, timeout=None)
+        r = await istunto.get(_osoite(url), timeout=None)
         if r.status != 200:
             raise BackupAgentError(f"Nouto epäonnistui: HTTP {r.status}")
 
