@@ -229,6 +229,7 @@ def _era_koti(kaytos=None):
     laitteet = {E: [("switch.lammitin", "off", {})], E2: [("switch.sauna", "on", {})], E3: [("switch.vapaa", "off", {})],
                 "update.vain_luku_firmware": [("switch.x", "off", {})]}
     h._laitteen_tilat = lambda rivi: laitteet.get(rivi["entiteetti"], [])
+    h._laitteen_kaikki_entiteetit = lambda rivi: [e for e, _t, _a in laitteet.get(rivi["entiteetti"], [])]
     return h, hass
 
 
@@ -318,3 +319,35 @@ def test_era_tila_ilman_erää_ja_toiminnot_sallittu():
     assert {"paivita_kaikki", "paivita_era_tila"} <= set(const.HALLINTA_TOIMINNOT)
     h, _ = _koti([])
     assert asyncio.run(h.suorita("paivita_era_tila", {}))[1]["tila"] == "ei_erää"
+
+
+def test_palvelimen_varatut_ohittaa_myos_pois_paalta_olevan():
+    async def aja():
+        h, hass = _era_koti()
+        ok, t = await h.suorita("paivita_kaikki", {"varatut": {"switch.lammitin": "varttivahti", E3: "lampopiiri"}})
+        assert ok and t["kohteita"] == 0
+        syyt = {o["entiteetti"]: o["syy"] for o in t["ohitetut"]}
+        assert syyt[E] == "varttivahti" and syyt[E3] == "lampopiiri" and syyt[E2] == "kaytossa"
+        assert hass.services.kutsut == []
+    asyncio.run(aja())
+
+
+def test_palvelimen_varatut_ei_koske_muita_eika_jaa_voimaan_seuraavaan_eraan():
+    async def aja():
+        h, hass = _era_koti()
+        ok, t = await h.suorita("paivita_kaikki", {"entiteetit": [E, E3], "varatut": {"switch.lammitin": "varttivahti"}})
+        assert ok and t["kohteita"] == 1
+        await _era_valmis(h)
+        ok, t = await h.suorita("paivita_kaikki", {"entiteetit": [E]})
+        assert ok and t["kohteita"] == 1
+        await _era_valmis(h)
+    asyncio.run(aja())
+
+
+@pytest.mark.parametrize("huono", [["switch.lammitin"], "kaikki", {"switch.lammitin": 1}, {"switch.lammitin": "Ei Koodi!"}])
+def test_lukukelvoton_varatut_hylataan_eika_mitaan_asenneta(huono):
+    async def aja():
+        h, hass = _era_koti()
+        ok, t = await h.suorita("paivita_kaikki", {"varatut": huono})
+        assert not ok and t["syy"] == "varatut_ei_kelpaa" and hass.services.kutsut == []
+    asyncio.run(aja())
