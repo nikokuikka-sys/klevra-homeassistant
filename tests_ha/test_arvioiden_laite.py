@@ -54,7 +54,7 @@ def _merkinta(hass, **optiot):
 
 def _omat_laitteet(hass, entry):
     """Nimettömät laitteet lisäosan merkinnällä. Vanhassa HA:ssa lähdelaite on jaettu (nimellinen), eikä se ole vika."""
-    return [d for d in dr.async_entries_for_config_entry(dr.async_get(hass), entry.entry_id) if not d.name]
+    return [d for d in dr.async_entries_for_config_entry(dr.async_get(hass), entry.entry_id) if d.name in (None, "Klevra Home")]     # uudempi HA antaa nimettömälle laitteelle merkinnän otsikon
 
 
 def _anturi(hass, unique_id, alusta="sensor"):
