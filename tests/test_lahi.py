@@ -211,6 +211,10 @@ def _nakymat(monkeypatch, tilat_lista):
     c.LISAOSA_VERSIO, c.DOMAIN = "9.9.9", "klevra"
     monkeypatch.setitem(sys.modules, "klevrafake", paketti)
     monkeypatch.setitem(sys.modules, "klevrafake.const", c)
+    ls = importlib.util.spec_from_file_location("klevrafake.laiteavain", _p.with_name("laiteavain.py"))
+    la = importlib.util.module_from_spec(ls)
+    ls.loader.exec_module(la)
+    monkeypatch.setitem(sys.modules, "klevrafake.laiteavain", la)
     monkeypatch.setattr(lahi, "__package__", "klevrafake", raising=False)
     monkeypatch.setitem(lahi.__dict__, "__package__", "klevrafake")
     nakymat = []

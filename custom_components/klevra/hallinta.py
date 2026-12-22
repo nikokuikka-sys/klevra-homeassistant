@@ -1974,6 +1974,31 @@ class Hallinta:
         return {"lahi": {"avain": a.avain, "osoitteet": await lahi.osoitteet(self.hass), "polku": lahi.POLKU,
                          "otsake": lahi.OTSAKE, "lajit": sorted(lahi.SALLITUT) + list(lahi.LISALAJIT)}}
 
+    async def _lahi_laiteavain(self, tiedot):
+        """🔐 Seinätaulun oma vain luku -avain kotiverkkoon {laite}. Avain annetaan kerran; uusi luonti mitätöi vanhan (laiteavain.py)."""
+        from . import lahi, laiteavain
+
+        a = self.hass.data.get(laiteavain.LAITEAVAIMET)
+        if a is None:
+            raise Hylatty("lahi_ei_kaytossa")
+        try:
+            r = await a.luo(tiedot.get("laite"))
+        except laiteavain.LaiteVirhe as e:
+            raise Hylatty(str(e)) from None
+        return {"lahi": {**r, "osoitteet": await lahi.osoitteet(self.hass), "polku": lahi.POLKU, "vain_luku": True}}
+
+    async def _lahi_laiteavain_poista(self, tiedot):
+        """Taulu irrotettiin: sen avain lakkaa toimimasta heti. Tuntematon laite ei ole virhe (jo poistettu)."""
+        from . import laiteavain
+
+        a = self.hass.data.get(laiteavain.LAITEAVAIMET)
+        if a is None:
+            raise Hylatty("lahi_ei_kaytossa")
+        try:
+            return {"poistettu": await a.poista(tiedot.get("laite"))}
+        except laiteavain.LaiteVirhe as e:
+            raise Hylatty(str(e)) from None
+
     async def _laite_historia(self, tiedot):
         """1.48.0: laitteen päälle/pois-historia ja kunkin muutoksen syy (#187)."""
         from . import laitehistoria
