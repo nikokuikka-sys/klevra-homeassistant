@@ -28,3 +28,20 @@ async def test_alalaitteen_ohjattu_kytkin_ohittaa_emolaitteen_paivityksen(hass):
     assert h._palvelimen_varaus(r) == "varttivahti"
     h._era_varatut = {muu: "varttivahti"}                      # toisen laitteen kytkin ei varaa
     assert h._palvelimen_varaus(r) is None
+
+
+async def test_kun_rekisteria_ei_saada_luettua_laite_ohitetaan_omalla_syylla(hass, monkeypatch):
+    paivitys, kanava, muu = _rakenna(hass)
+    h = H.Hallinta(hass)
+    r = {"entiteetti": paivitys, "laitteen_entiteetit": []}
+    h._era_varatut = {muu: "varttivahti"}
+
+    def rikki(*_a, **_k):
+        raise RuntimeError("rekisteri")
+
+    monkeypatch.setattr(er, "async_entries_for_device", rikki)
+    assert h._palvelimen_varaus(r) == "varaus_ei_tiedossa"
+    h._era_varatut = {paivitys: "lampopiiri"}                  # suoraan listalla oleva päivitys ei tarvitse rekisteriä
+    assert h._palvelimen_varaus(r) == "lampopiiri"
+    h._era_varatut = {}                                        # tyhjä lista: rekisteriä ei lueta eikä ketään ohiteta
+    assert h._palvelimen_varaus(r) is None

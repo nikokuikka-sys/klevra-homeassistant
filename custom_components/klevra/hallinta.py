@@ -5571,28 +5571,35 @@ class Hallinta:
         varatut = getattr(self, "_era_varatut", None)
         if not varatut:
             return None
-        for e in [r["entiteetti"], *self._laitteen_kaikki_entiteetit(r)]:
+        if r["entiteetti"] in varatut:
+            return varatut[r["entiteetti"]]
+        entiteetit = self._laitteen_kaikki_entiteetit(r)
+        if entiteetit is None:
+            return "varaus_ei_tiedossa"             # fail-closed: katkaistusta listasta alalaitteen varaus jäisi näkemättä
+        for e in entiteetit:
             if e in varatut:
                 return varatut[e]
         return None
 
     def _laitteen_kaikki_entiteetit(self, r):
-        """Laitteen ja sen alalaitteiden (Shellyn kanavat) kaikki entiteetit. Rivin oma lista on katkaistu eikä sisällä alalaitteita."""
-        omat = list(r.get("laitteen_entiteetit") or [])
+        """Laitteen ja sen alalaitteiden (Shellyn kanavat) kaikki entiteetit, tai None kun rekisteriä ei saada luettua.
+        Rivin oma lista on katkaistu eikä sisällä alalaitteita, joten siihen ei voi pudota."""
         try:
             from homeassistant.helpers import device_registry, entity_registry
 
             er, dr = entity_registry.async_get(self.hass), device_registry.async_get(self.hass)
             rek = er.async_get(r["entiteetti"])
             if rek is None or not rek.device_id:
-                return omat
+                return list(r.get("laitteen_entiteetit") or [])     # ei laitetta rekisterissä: ei alalaitteitakaan
+            omat = []
             from .laiterekisteri import kaikki_laitteet
 
             laitteet = [rek.device_id] + [d.id for d in kaikki_laitteet(self.hass, dr) if d.via_device_id == rek.device_id]
             for d in laitteet:
                 omat.extend(x.entity_id for x in entity_registry.async_entries_for_device(er, d))
-        except Exception:  # noqa: BLE001 — testit ja vanha HA: rivin oma lista
-            pass
+        except Exception as e:  # noqa: BLE001
+            _LOGGER.warning("Klevra: laitteen entiteettejä ei saatu (%s)", type(e).__name__)
+            return None
         return omat
 
     async def _aja_era(self, era):
