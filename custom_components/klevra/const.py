@@ -243,6 +243,7 @@ RYHMA_MAX = 10
 # 1.151.0 / HALLINTA_VERSIO 117 (Home 8): lampopiiri_aseta – paikallinen lämpöpiiri (rele + lämpöanturi, NC/NO, hystereesi, vähimmäisajat, jäätymissuoja 5 °C, anturivika → ylläpitosykli 15 min päällä / 45 min pois + ilmoitus), toimii ilman nettiä.
 # 1.153.0 / HALLINTA_VERSIO 119 (Home 10 #267, Niko 21.12.2026): portti_8123_tila ja portti_8123_salli – portti 8123 rinnalle HA:n oikean portin viereen (HTTP-tietoinen välitys, oikea asiakas-IP X-Forwarded-Forissa; vain kun 127.0.0.1 on luotettu välityspalvelin).
 # 1.153.6 / HALLINTA_VERSIO 120 (Home 8 #283): shelly_suora_luo, _tila_aseta, _muu_tila, _poista – Shelly-kytkin ohjaa Shelly-valoa suoraan kotiverkossa.
+# HALLINTA_VERSIO 121 (Home 10): tyhjat_laitteet_tila ja tyhjat_laitteet_siivoa. Home 1 nostaa numeron julkaisussa (1.153.7).
 HALLINTA_VERSIO = 120
 HUONEEN_VALOT_OHITA_MAX = 50   # huoneen_valot: Varttivahdin ohitettavien valojen enimmäismäärä
 # 1.125.0 (Home 4 #200): LK-diagnoosi vaihe D, rakenteen muoto ja nova-alustan kokeet (vain HTTP-koodit ja muoto).
@@ -656,6 +657,9 @@ HALLINTA_TOIMINNOT = (
     "shelly_suora_tila_aseta",  # {mac, toiminto_idt, paalle} → {tulos: paalla|pois}; luetaan takaisin
     "shelly_suora_muu_tila",    # {mac, tulo, toiminnot:[{id, tapahtuma}], paalle} → {tulos: paalla|pois}; VAIN käyttäjän oman toiminnon enable, käyttäjän luvalla
     "shelly_suora_poista",      # {mac, toiminto_idt} → {tulos: poistettu}
+    # ── 🧹 Tyhjien laitteiden siivous (HALLINTA 121, siivous.py): vain Klevran merkintöjen laitteet ilman yhtään entiteettiä ──
+    "tyhjat_laitteet_tila",     # → {tyhjat_laitteet: {maara, laitteet:[{id, nimi}]}}; vain luku
+    "tyhjat_laitteet_siivoa",   # {laitteet:[id], vahvistettu:true} → {tyhjat_laitteet: {poistettu, ohitettu}}; ehdot tarkistetaan uudelleen
 )
 
 # ══ 1.11.0 (HALLINTA_VERSIO 7): LAUKAISIMET, EHDOT JA SÄÄENNUSTE ══════════
