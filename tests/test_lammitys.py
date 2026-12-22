@@ -33,10 +33,10 @@ def aseta(a, laite=LAITE, versio=5, asti=2 * H, jakso=None, eid=EID):
     return a.aseta(eid, "kh-1", versio, aika(asti), jakso or jaksot((0, "lammitys", 23), (H, "valmius", None)), laite, T)
 
 
-def test_kuuden_tunnin_katto_leikkaa_voimassaolon():
+def test_36_tunnin_katto_leikkaa_voimassaolon():
     a, _ = uusi()
-    r = aseta(a, asti=10 * H)
-    assert r["voimassa_asti"] == T + 6 * H and a.a[EID]["voimassa_asti"] == T + 6 * H
+    r = aseta(a, asti=40 * H)
+    assert r["voimassa_asti"] == T + 36 * H and a.a[EID]["voimassa_asti"] == T + 36 * H
 
 
 def test_mennyt_voimassa_asti_ja_liian_monta_jaksoa_hylataan():
@@ -44,8 +44,8 @@ def test_mennyt_voimassa_asti_ja_liian_monta_jaksoa_hylataan():
     with pytest.raises(L.LammitysVirhe, match="voimassa_asti_mennyt"):
         aseta(a, asti=-60)
     with pytest.raises(L.LammitysVirhe, match="jaksot_ei_kelpaa"):
-        aseta(a, jakso=jaksot(*[(i * 900, "lammitys", 22) for i in range(25)]))
-    aseta(a, jakso=jaksot(*[(i * 900, "lammitys", 22) for i in range(24)]))   # 24 menee
+        aseta(a, jakso=jaksot(*[(i * 900, "lammitys", 22) for i in range(49)]))
+    aseta(a, jakso=jaksot(*[(i * 900, "lammitys", 22) for i in range(48)]))   # 48 menee
 
 
 def test_entiteetti_domain_ja_olemassaolo():

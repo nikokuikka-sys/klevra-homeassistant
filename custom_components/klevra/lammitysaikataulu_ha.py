@@ -56,13 +56,13 @@ class LammitysHallinta:
         t = tiedot or {}
         eid = t.get("entity_id")
         tulos = self.a.aseta(eid, t.get("kh"), t.get("versio"), t.get("voimassa_asti"), t.get("jaksot"),
-                             self.laite(eid) if isinstance(eid, str) else None, time.time())
+                             self.laite(eid) if isinstance(eid, str) else None, time.time(), t.get("perus_c"))
         await self._aja()
         _LOGGER.info("lämmitysaikataulu %s versio %s", eid, t.get("versio"))
         return {"voimassa_asti": tulos["voimassa_asti"], **self.kuvaus()}
 
     async def poista(self, entity_id=None):
-        toimet = self.a.poista(entity_id)
+        toimet = self.a.poista(entity_id, nyt=time.time(), laite_fn=self.laite)
         await self._tee(toimet)
         await self.tallenna()
         return {"poistettu": True}
@@ -76,7 +76,7 @@ class LammitysHallinta:
         await self._aja()
 
     async def _aja(self):
-        toimet = self.a.tick(time.time(), self.laite)
+        toimet = self.a.tick(time.time(), self.laite, mono=time.monotonic())
         await self._tee(toimet)
         await self.tallenna()
 
