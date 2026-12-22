@@ -988,3 +988,57 @@ def test_valmiin_tarkistuslista_pyydetaan_uusivana(agentti):
     asyncio.run(a.async_upload_backup(open_stream=_avaa1, backup=AgentBackup("bk1", 1)))
     listat = [r for t, r in a.palvelin.kutsut if t == "lista"]
     assert listat and listat[0]["uusinta"] is True
+
+
+# ── 🔑 Kaksi Klevra-merkintää samassa HA:ssa: vanhentunut tunnus ei estä toimivaa (Niko 22.12.2026 klo 9.37: «Klevra-pilvi: tunnus_ei_kelpaa») ──
+
+class TunnusIstunto:
+    """Palvelin hyväksyy vain tunnuksen HYVA; kirjaa käytetyt tunnukset."""
+    def __init__(self, hyva="HYVA"):
+        self.hyva, self.tunnukset = hyva, []
+
+    async def post(self, url, json=None, headers=None, timeout=None):
+        t = headers["X-Klevra-Silta"] if "X-Klevra-Silta" in headers else next(iter(headers.values()))
+        self.tunnukset.append(t)
+        return Vast(200, {"ok": True, "x": 1}) if t == self.hyva else Vast(401, {"syy": "tunnus_ei_kelpaa"})
+
+
+def _kaksi_siltaa(agentti, monkeypatch, tunnukset, hyva="HYVA"):
+    b, _, _ = agentti
+    ist = TunnusIstunto(hyva)
+    monkeypatch.setattr(b, "async_get_clientsession", lambda h: ist)
+    sillat = {f"e{i}": types.SimpleNamespace(palvelin="https://klevra.example", tunnus=t) for i, t in enumerate(tunnukset)}
+    return b.Palvelin(types.SimpleNamespace(data={const.DOMAIN: sillat})), ist
+
+
+def test_vanhentunut_tunnus_ei_estae_toista_siltaa_ja_toimiva_muistetaan(agentti, monkeypatch):
+    p, ist = _kaksi_siltaa(agentti, monkeypatch, ["VANHA", "HYVA"])
+    assert asyncio.run(p.kutsu("aloita"))["x"] == 1
+    assert ist.tunnukset == ["VANHA", "HYVA"]
+    asyncio.run(p.kutsu("osat"))
+    assert ist.tunnukset == ["VANHA", "HYVA", "HYVA"]        # toimiva ensin, vanhaa ei kokeilla uudelleen joka kutsulla
+
+
+def test_kaikki_tunnukset_hylatty_nayttaa_syyn(agentti, monkeypatch):
+    p, ist = _kaksi_siltaa(agentti, monkeypatch, ["VANHA", "VANHA2"])
+    with pytest.raises(AgenttiVirhe) as e:
+        asyncio.run(p.kutsu("aloita"))
+    assert "tunnus_ei_kelpaa" in str(e.value) and len(ist.tunnukset) == 2
+
+
+def test_muu_virhe_ei_vaihda_siltaa(agentti, monkeypatch):
+    b, _, _ = agentti
+
+    class Ist409:
+        tunnukset = []
+
+        async def post(self, url, json=None, headers=None, timeout=None):
+            self.tunnukset.append(1)
+            return Vast(409, {"syy": "lataus_ei_kelpaa"})
+
+    ist = Ist409()
+    monkeypatch.setattr(b, "async_get_clientsession", lambda h: ist)
+    sillat = {f"e{i}": types.SimpleNamespace(palvelin="https://klevra.example", tunnus=f"T{i}") for i in range(2)}
+    with pytest.raises(AgenttiVirhe):
+        asyncio.run(b.Palvelin(types.SimpleNamespace(data={const.DOMAIN: sillat})).kutsu("valmis"))
+    assert len(ist.tunnukset) == 1

@@ -63,6 +63,13 @@ def _silta(hass: HomeAssistant):
     return d if getattr(d, "palvelin", None) else None
 
 
+def _sillat(hass: HomeAssistant) -> list:
+    """Kaikki liitetyt Klevra-sillat (config entryt). Kaksi merkintää samassa HA:ssa on mahdollinen, ja vanhentunut tunnus ei saa estää toista."""
+    d = hass.data.get(DOMAIN)
+    ehdokkaat = list(d.values()) if isinstance(d, dict) else [d]
+    return [x for x in ehdokkaat if getattr(x, "palvelin", None) and getattr(x, "tunnus", None)]
+
+
 async def async_get_backup_agents(hass: HomeAssistant, **kwargs: Any) -> list[BackupAgent]:
     return [KlevraPilvi(hass)] if _silta(hass) is not None else []
 
@@ -85,13 +92,30 @@ class Palvelin:
         self.hass = hass
 
     async def kutsu(self, toiminto: str, *, uusinta: bool | None = None, **runko) -> dict:
+        """Palvelinkutsu sillan tunnuksella. 🔑 Jos palvelin ei tunne tunnusta (401 tunnus_ei_kelpaa), kokeillaan seuraavaa liitettyä siltaa
+        (kaksi Klevra-merkintää samassa HA:ssa: vanhentunut tunnus ei saa estää toimivaa); toimiva muistetaan seuraavia kutsuja varten.
+        Kaikki hylätty → virhe tunnus_ei_kelpaa (syy näkyy)."""
+        sillat = _sillat(self.hass)
+        if not sillat:
+            raise BackupAgentError("Klevra ei ole liitetty")
+        toimiva = getattr(self, "_toimiva_tunnus", None)
+        sillat.sort(key=lambda x: x.tunnus != toimiva)   # viimeksi toiminut ensin (vakaa järjestys)
+        for i, silta in enumerate(sillat):
+            try:
+                tulos = await self._kutsu_sillalla(silta, toiminto, uusinta, runko)
+            except BackupAgentError as e:
+                if "tunnus_ei_kelpaa" in str(e) and i < len(sillat) - 1:
+                    continue
+                raise
+            self._toimiva_tunnus = silta.tunnus
+            return tulos
+        raise BackupAgentError("Klevra ei ole liitetty")   # ei tässä (sillat ei tyhjä); varalta
+
+    async def _kutsu_sillalla(self, s, toiminto: str, uusinta: bool | None, runko: dict) -> dict:
         """Yksi palvelinkutsu. 🔁 Latausketjun kutsut (UUSITTAVAT) uusivat aikakatkaisun, yhteysvirheen ja 502/503/504:n kasvavalla odotuksella
         (KUTSUN_ODOTUKSET); lukukutsut ja poisto yrittävät kerran. 4xx ei koskaan: pyyntö on väärä tai lataus vanhentunut.
         5xx-vastauksen `syy` luetaan ja säilytetään: pysyvä syy (esim. aula_hylkasi) päättää heti, ohimenevä uusitaan (OHIMENEVAT_SYYT),
         aula_virhe enintään kahdesti. 🔴 Virheviesti ja loki kertovat vain virheen lajin ja syykoodin: aiohttp-viesti voi sisältää osoitteen."""
-        s = _silta(self.hass)
-        if s is None:
-            raise BackupAgentError("Klevra ei ole liitetty")
         istunto = async_get_clientsession(self.hass)
         odotukset = KUTSUN_ODOTUKSET if (toiminto in UUSITTAVAT if uusinta is None else uusinta) else ()
         aula_virheita = 0
