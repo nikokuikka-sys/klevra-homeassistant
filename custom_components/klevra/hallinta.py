@@ -5540,6 +5540,12 @@ class Hallinta:
         pyydetty = tiedot.get("entiteetit")
         if pyydetty is not None and (not isinstance(pyydetty, list) or len(pyydetty) > 100):
             raise Hylatty("entiteetit_ei_kelpaa")
+        varatut = tiedot.get("varatut")
+        if varatut is None:
+            varatut = {}
+        if not PT.varatut_kelpaa(varatut):
+            raise Hylatty("varatut_ei_kelpaa")          # fail-closed: lukukelvoton lista ei ole «ei varattuja»
+        self._era_varatut = dict(varatut)
         rivit = {r["entiteetti"]: r for r in await self._kaikki_paivitysrivit()}
         kohteet, ohitetut = [], []
         for eid, r in rivit.items():
@@ -5580,7 +5586,43 @@ class Hallinta:
             return "ei_asennettavissa"
         if r.get("ohitettu") and str(r.get("ohitettu")) == str(r.get("uusin")):
             return "versio_ohitettu"
-        return PT.varattu(self._laitteen_tilat(r))
+        return self._palvelimen_varaus(r) or PT.varattu(self._laitteen_tilat(r))
+
+    def _palvelimen_varaus(self, r):
+        """Palvelimen `varatut` {entiteetti: syy}: Home tai Varttivahti ohjaa jotain laitteen entiteettiä → ohi, vaikka se olisi pois päältä."""
+        varatut = getattr(self, "_era_varatut", None)
+        if not varatut:
+            return None
+        if r["entiteetti"] in varatut:
+            return varatut[r["entiteetti"]]
+        entiteetit = self._laitteen_kaikki_entiteetit(r)
+        if entiteetit is None:
+            return "varaus_ei_tiedossa"             # fail-closed: katkaistusta listasta alalaitteen varaus jäisi näkemättä
+        for e in entiteetit:
+            if e in varatut:
+                return varatut[e]
+        return None
+
+    def _laitteen_kaikki_entiteetit(self, r):
+        """Laitteen ja sen alalaitteiden (Shellyn kanavat) kaikki entiteetit, tai None kun rekisteriä ei saada luettua.
+        Rivin oma lista on katkaistu eikä sisällä alalaitteita, joten siihen ei voi pudota."""
+        try:
+            from homeassistant.helpers import device_registry, entity_registry
+
+            er, dr = entity_registry.async_get(self.hass), device_registry.async_get(self.hass)
+            rek = er.async_get(r["entiteetti"])
+            if rek is None or not rek.device_id:
+                return list(r.get("laitteen_entiteetit") or [])     # ei laitetta rekisterissä: ei alalaitteitakaan
+            omat = []
+            from .laiterekisteri import kaikki_laitteet
+
+            laitteet = [rek.device_id] + [d.id for d in kaikki_laitteet(self.hass, dr) if d.via_device_id == rek.device_id]
+            for d in laitteet:
+                omat.extend(x.entity_id for x in entity_registry.async_entries_for_device(er, d))
+        except Exception as e:  # noqa: BLE001
+            _LOGGER.warning("Klevra: laitteen entiteettejä ei saatu (%s)", type(e).__name__)
+            return None
+        return omat
 
     async def _aja_era(self, era):
         from . import paivitystulos as PT
