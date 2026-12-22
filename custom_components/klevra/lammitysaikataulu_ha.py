@@ -76,7 +76,7 @@ class LammitysHallinta:
         await self._aja()
 
     async def _aja(self):
-        toimet = self.a.tick(time.time(), self.laite)
+        toimet = self.a.tick(time.time(), self.laite, mono=time.monotonic())
         await self._tee(toimet)
         await self.tallenna()
 
