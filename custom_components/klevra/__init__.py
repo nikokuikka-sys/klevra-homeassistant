@@ -333,6 +333,13 @@ async def _kaynnista_merkinta(hass, entry):
         lahi = LahiAvain(hass)
         await lahi.lataa()
         rekisteroi(hass, lahi)
+        # 🔐 Seinätaulujen omat vain luku -avaimet (laiteavain.py). Sama olio uudelleenlatauksen yli: käytetyt kerrat eivät unohdu.
+        from .laiteavain import LAITEAVAIMET, Laiteavaimet
+
+        if LAITEAVAIMET not in hass.data:
+            laiteavaimet = Laiteavaimet(hass)
+            await laiteavaimet.lataa()
+            hass.data[LAITEAVAIMET] = laiteavaimet
     except Exception as e:  # noqa: BLE001 — lähiverkko on nopeutus, ei saa estää sillan käynnistystä
         _LOGGER.warning("Klevra: lähiverkko-ohjausta ei saatu käyttöön: %s", e)
     # 🌐 1.33.0: etäyhteyden http-asetus on HA:n uudessa mallissa koekäytössä viisi minuuttia. Vahvistetaan Klevran

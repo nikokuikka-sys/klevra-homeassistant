@@ -558,6 +558,8 @@ HALLINTA_TOIMINNOT = (
     # ── 1.50.0 (HALLINTA_VERSIO 30): lähiverkko-ohjaus [Niko 16.12.2026, hyväksytty] — kotiverkossa sovellus ohjaa
     #    suoraan /api/klevra/lahi (oma avain); pilvi jää varalle ja kaikelle muulle ──
     "lahi_yhteys",         # {uusi?: bool} → {avain, osoitteet, polku, otsake, lajit}
+    "lahi_laiteavain",         # {laite} → {avain_id, avain, osoitteet, polku, vain_luku}: seinätaulun oma vain luku -avain (numero julkaisussa, Home 1)
+    "lahi_laiteavain_poista",  # {laite} → {poistettu}
     # ── 1.53.0 (HALLINTA_VERSIO 31): Zigbee-radion vaihto [Niko 16.12.2026: SLZB-MR2 → SLZB-MRW10U] (radiovaihto.py) ──
     #    `radio_kartoita` palauttaa myös `vaihto` (toisen laitteen vapaa Zigbee-radio, kun ZHA käyttää vanhaa) ──
     "zha_vaihda_radio",    # {host, portti, radiotyyppi, nopeus} → HA:n oma siirto taustalla (varmuuskopio → uusi, vanha nollataan)

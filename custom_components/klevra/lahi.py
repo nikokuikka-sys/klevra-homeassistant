@@ -199,14 +199,15 @@ class LahiAvain:
 
 
 def _tahti_ok(avain, nyt=None) -> bool:
-    """Enintään TILAT_TAHTI pyyntöä sekunnissa per avain (liukuva ikkuna)."""
+    """Enintään TILAT_TAHTI pyyntöä sekunnissa per avain (liukuva ikkuna). Lista muutetaan paikallaan: laiteavaimen lista on sen oma."""
     nyt = time.monotonic() if nyt is None else nyt
-    lista = [x for x in getattr(avain, "_tahti", []) if nyt - x < 1.0]
+    if not hasattr(avain, "_tahti"):
+        avain._tahti = []
+    lista = avain._tahti
+    lista[:] = [x for x in lista if nyt - x < 1.0]
     if len(lista) >= TILAT_TAHTI:
-        avain._tahti = lista
         return False
     lista.append(nyt)
-    avain._tahti = lista
     return True
 
 
@@ -243,23 +244,48 @@ def rekisteroi(hass, avain: LahiAvain):
     from homeassistant.components.http import HomeAssistantView
     from homeassistant.core import Context
 
+    from functools import wraps
+
+    from . import laiteavain as LA
+
     hass.data[LAHI_AVAIN] = avain
+
+    def vain_luku(kasittele):
+        """GET kodin yhteisellä avaimella (puhelin) tai laitteen allekirjoituksella (seinätaulu, laiteavain.py). Laitteen vastaus allekirjoitetaan."""
+        @wraps(kasittele)
+        async def get(self, request):
+            h = request.app["hass"]
+            if LA.O_LAITE in request.headers:
+                laitteet = h.data.get(LA.LAITEAVAIMET)
+                t, syy = laitteet.tarkista(request.headers, request.method, request.raw_path) if laitteet else (None, "avain")
+                if t is None:
+                    return self.json({"ok": False, "syy": syy, **({"nyt": int(time.time())} if syy == "aika" else {})}, status_code=429 if syy == "liikaa" else 401)
+                vastaus = await kasittele(self, request, h, t)
+                vastaus.headers[LA.O_VASTAUS] = t.vastaus(vastaus.body)
+                return vastaus
+            a = h.data.get(LAHI_AVAIN)
+            if a is None or not a.tarkista(request.headers.get(OTSAKE)):
+                return self.json({"ok": False, "syy": "avain"}, status_code=401)
+            return await kasittele(self, request, h, a)
+        return get
 
     class LahiNakyma(HomeAssistantView):
         url = POLKU
         name = "api:klevra:lahi"
         requires_auth = False  # oma avain otsakkeessa; HA:n tunnusta ei anneta puhelimelle
 
-        async def get(self, request):
-            a = request.app["hass"].data.get(LAHI_AVAIN)
-            if a is None or not a.tarkista(request.headers.get(OTSAKE)):
-                return self.json({"ok": False, "syy": "avain"}, status_code=401)
+        @vain_luku
+        async def get(self, request, h, a):
+            if isinstance(a, LA.Tunnistettu) and not _tahti_ok(a):
+                return self.json({"ok": False, "syy": "liikaa"}, status_code=429)
             from .const import LISAOSA_VERSIO
 
-            return self.json({"ok": True, "versio": LISAOSA_VERSIO, "tilat": TILAT_TUKI, "historia": HISTORIA_TUKI})
+            return self.json({"ok": True, "versio": LISAOSA_VERSIO, "tilat": TILAT_TUKI, "historia": HISTORIA_TUKI, "laiteavain": LA.LAITEAVAIN_TUKI})
 
         async def post(self, request):
             h = request.app["hass"]
+            if LA.O_LAITE in request.headers:   # 🔴 laitekohtainen avain on vain lukua varten
+                return self.json({"ok": False, "syy": "vain_luku"}, status_code=403)
             a = h.data.get(LAHI_AVAIN)
             if a is None or not a.tarkista(request.headers.get(OTSAKE)):
                 return self.json({"ok": False, "syy": "avain"}, status_code=401)
@@ -303,11 +329,8 @@ def rekisteroi(hass, avain: LahiAvain):
         name = "api:klevra:lahi:tilat"
         requires_auth = False
 
-        async def get(self, request):
-            h = request.app["hass"]
-            a = h.data.get(LAHI_AVAIN)
-            if a is None or not a.tarkista(request.headers.get(OTSAKE)):
-                return self.json({"ok": False, "syy": "avain"}, status_code=401)
+        @vain_luku
+        async def get(self, request, h, a):
             if not _tahti_ok(a):
                 return self.json({"ok": False, "syy": "liikaa"}, status_code=429)
             try:
@@ -330,11 +353,8 @@ def rekisteroi(hass, avain: LahiAvain):
         name = "api:klevra:lahi:historia"
         requires_auth = False
 
-        async def get(self, request):
-            h = request.app["hass"]
-            a = h.data.get(LAHI_AVAIN)
-            if a is None or not a.tarkista(request.headers.get(OTSAKE)):
-                return self.json({"ok": False, "syy": "avain"}, status_code=401)
+        @vain_luku
+        async def get(self, request, h, a):
             if not _tahti_ok(a):
                 return self.json({"ok": False, "syy": "liikaa"}, status_code=429)
             from . import lahihistoria as H
