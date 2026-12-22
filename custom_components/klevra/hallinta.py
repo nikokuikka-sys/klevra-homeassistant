@@ -6837,6 +6837,19 @@ class Hallinta:
 
         return await self._shelly_suora(toimi)
 
+    async def _shelly_sammutusaika(self, tiedot):
+        """💡 Shellyn oma sammutusaika (shellysammutus.py): lue tai aseta auto_off laitteeseen. Gen1 → ei_tuettu."""
+        from . import shellysammutus as SA
+
+        async def toimi():
+            try:
+                p = SA.pyynto(tiedot)
+                return await SA.aja(self._shelly_suora_rpc(p["mac"]), p)
+            except SA.Virhe as virhe:
+                raise Hylatty(str(virhe)) from None
+
+        return await self._shelly_suora(toimi)
+
     async def _shelly_asetukset(self, _tiedot):
         """🔌 HALLINTA 68: Shelly-laitteiden input-tyypit, in_mode ja laitteen omat paikalliset toiminnot (shellyasetukset.py).
         Vain luku. Nukkuvat ja alustamattomat laitteet ohitetaan syyn kanssa; yhden laitteen virhe ei kaada muita."""

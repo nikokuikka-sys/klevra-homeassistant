@@ -243,8 +243,9 @@ RYHMA_MAX = 10
 # 1.151.0 / HALLINTA_VERSIO 117 (Home 8): lampopiiri_aseta – paikallinen lämpöpiiri (rele + lämpöanturi, NC/NO, hystereesi, vähimmäisajat, jäätymissuoja 5 °C, anturivika → ylläpitosykli 15 min päällä / 45 min pois + ilmoitus), toimii ilman nettiä.
 # 1.153.0 / HALLINTA_VERSIO 119 (Home 10 #267, Niko 21.12.2026): portti_8123_tila ja portti_8123_salli – portti 8123 rinnalle HA:n oikean portin viereen (HTTP-tietoinen välitys, oikea asiakas-IP X-Forwarded-Forissa; vain kun 127.0.0.1 on luotettu välityspalvelin).
 # 1.153.6 / HALLINTA_VERSIO 120 (Home 8 #283): shelly_suora_luo, _tila_aseta, _muu_tila, _poista – Shelly-kytkin ohjaa Shelly-valoa suoraan kotiverkossa.
-# HALLINTA_VERSIO 121 (Home 10): tyhjat_laitteet_tila ja tyhjat_laitteet_siivoa. Home 1 nostaa numeron julkaisussa (1.153.7).
-HALLINTA_VERSIO = 120
+# 1.153.7 / HALLINTA_VERSIO 121 (Home 10 #292): tyhjat_laitteet_tila ja tyhjat_laitteet_siivoa – vain omistajan vahvistuksella.
+# 1.153.7 / HALLINTA_VERSIO 121 (Home 8 #293): shelly_sammutusaika – Shellyn oma auto_off (valo sammuu ilman verkkoa ja HA:ta).
+HALLINTA_VERSIO = 121
 HUONEEN_VALOT_OHITA_MAX = 50   # huoneen_valot: Varttivahdin ohitettavien valojen enimmäismäärä
 # 1.125.0 (Home 4 #200): LK-diagnoosi vaihe D, rakenteen muoto ja nova-alustan kokeet (vain HTTP-koodit ja muoto).
 # 1.126.0 (Home 4 #202): LK-diagnoosi, nova-kohdelista ja ketju kohteeseen (vain HTTP-koodit ja muoto).
@@ -294,7 +295,8 @@ HUONEEN_VALOT_OHITA_MAX = 50   # huoneen_valot: Varttivahdin ohitettavien valoje
 # 1.153.4 (Home 10 #277, Home 8 #276, Niko 21.12.2026 klo 22.06): LK-diagnoosin käyttäjähaun aikakatkaisu ei enää kaada nova- ja kulutuskokeita; Shelly-kanavan emo päätellään laitteen tunnisteesta, kun via_device puuttuu (uusi havainto kanava_nro). Ei uutta HALLINTA-numeroa.
 # 1.153.5 (Home 1 #280, Home 3/Home 10 #279, Niko 21.12.2026 klo 23.04): puhaltimen hiljainen aika HA:n aikavyöhykkeellä, käsin sammutus pitää kunnes kosteus palautuu tai nousee äkillisesti; aikavyöhyke lisäosan tiedoissa; virhetauon tiheämmät portaat. Ei uutta HALLINTA-numeroa.
 # 1.153.6 (Niko 22.12.2026): kaksi Klevra-merkintää → yhdet hallinnat ja yksi ohjaava silta (Home 4 #287); pilvivarmuuden uusinnat ja syykoodit (Home 5 #286), kopio ohjaavan sillan tunnuksella; johdannaisanturit lähdelaitteelle (Home 10 #288); puhallin: uusi suihku katkaisee tauon (#285); Easee ja Zaptec sallittu (#284); ViCaren translation_key (#282); vuoden historia kuukausittain.
-LISAOSA_VERSIO = "1.153.6"
+# 1.153.7 (22.12.2026): tyhjien «Klevra Home» -laitteiden siivous omistajan vahvistuksella (Home 10 #292); Shellyn oma sammutusaika (Home 8 #293).
+LISAOSA_VERSIO = "1.153.7"
 #    HALLINTA 82 (Home 7, Home 1 18.12.2026; versionumero annetaan julkaisussa): lataus_aikataulu – laturin älylataus kotona
 #    (Shelly EVE01 HA:n kautta): virtaraja (number.*, A) ja latauskytkin (switch.*, SAMA laite) jaksoittain, enintään 6 h, palautus ja käsin-ohitus 2 h.
 #    HALLINTA 83 (Home 9, Home 1 18.12.2026; versionumero annetaan julkaisussa): ilmanvaihto_profiili – Valloxin profiili ajastimella (vallox.set_profile).
@@ -656,6 +658,7 @@ HALLINTA_TOIMINNOT = (
     "shelly_suora_luo",         # {lahde:{mac,tulo}, kohde:{mac,kanava,laji: switch|light}, toiminto: toggle|on|off|seuraa} → {tulos: luotu|jo_olemassa, toiminto_idt, paalla, tulotyyppi, kayttajan_toimintoja}; uusi/muutettu pois päältä
     "shelly_suora_tila_aseta",  # {mac, toiminto_idt, paalle} → {tulos: paalla|pois}; luetaan takaisin
     "shelly_suora_muu_tila",    # {mac, tulo, toiminnot:[{id, tapahtuma}], paalle} → {tulos: paalla|pois}; VAIN käyttäjän oman toiminnon enable, käyttäjän luvalla
+    "shelly_sammutusaika",      # {mac, kanava, sekunnit?: 0 = pois | 30..86400} → {tulos: luettu|asetettu, paalla, sekunnit, in_mode}; ilman sekunteja vain luku
     "shelly_suora_poista",      # {mac, toiminto_idt} → {tulos: poistettu}
     # ── 🧹 Tyhjien laitteiden siivous (HALLINTA 121, siivous.py): vain Klevran merkintöjen laitteet ilman yhtään entiteettiä ──
     "tyhjat_laitteet_tila",     # → {tyhjat_laitteet: {maara, laitteet:[{id, nimi}]}}; vain luku
