@@ -20,6 +20,10 @@ LAJIT = {"switch": ("s", "Switch"), "light": ("l", "Light")}
 TOIMINNOT = ("toggle", "on", "off", "seuraa")
 TAPAHTUMAT = {"button": ("input.button_push",), "switch": ("input.toggle_on", "input.toggle_off")}
 KAIKKI_TAPAHTUMAT = tuple(t for r in TAPAHTUMAT.values() for t in r)
+# Sama painallus: button_down/up laukeavat samasta painalluksesta kuin button_push, keinukytkimen on/off on yksi kytkin.
+# double/long/triple ovat eri painalluksia eivätkä ole mukana.
+_PERHEET = (("input.button_push", "input.button_down", "input.button_up"), ("input.toggle_on", "input.toggle_off"))
+PERHETAPAHTUMAT = tuple(t for r in _PERHEET for t in r)
 _NIMI = re.compile(r"^klv ([0-9a-f]{12}) (\d{1,2})([sl]) (toggle|on|off|seuraa)$")
 _MAC = re.compile(r"^[0-9a-f]{12}$")
 _VERKOT = tuple(ipaddress.ip_network(v) for v in ("10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16"))
@@ -232,11 +236,18 @@ async def tila_aseta(rpc, idt, paalle) -> dict:
     return {"tulos": "paalla" if paalle else "pois"}
 
 
-def _esta_kaksoisohjaus(hookit, idt):
-    """Sama painallus ei saa kulkea kahta reittiä: toinen päällä oleva toiminto samalla tulolla ja tapahtumalla → hylkäys."""
-    omat = {(hookit[i].get("cid"), hookit[i].get("event")) for i in idt}
+def _painallus(h):
+    tapahtuma = h.get("event")
+    return h.get("cid"), next((r for r in _PERHEET if tapahtuma in r), tapahtuma)
+
+
+def _esta_kaksoisohjaus(hookit, idt, vain_klevran=False):
+    """Sama painallus ei saa kulkea kahta reittiä: toinen päällä oleva toiminto samalla tulolla ja samassa tapahtumaperheessä → hylkäys.
+    `vain_klevran`: käyttäjän oman palautus estyy vain Klevran toiminnosta (omat keskenään ovat käyttäjän asia)."""
+    omat = {_painallus(hookit[i]) for i in idt}
     muut = [{"id": h.get("id"), "tapahtuma": h.get("event"), "klevran": klevra_nimi(h.get("name")) is not None}
-            for i, h in hookit.items() if i not in idt and h.get("enable") is True and (h.get("cid"), h.get("event")) in omat]
+            for i, h in hookit.items() if i not in idt and h.get("enable") is True and _painallus(h) in omat
+            and (not vain_klevran or klevra_nimi(h.get("name")))]
     if muut:
         raise Virhe("kaksoisohjaus", {"toiminnot": muut})
 
@@ -246,7 +257,7 @@ def pyynto_muu(tiedot) -> tuple:
     mac, rivit = _mac((tiedot or {}).get("mac")), (tiedot or {}).get("toiminnot")
     if not isinstance(rivit, list) or not 1 <= len(rivit) <= KATTO or not all(isinstance(r, dict) for r in rivit):
         raise Virhe("tiedot_puutteelliset")
-    if any(r.get("tapahtuma") not in KAIKKI_TAPAHTUMAT for r in rivit):
+    if any(r.get("tapahtuma") not in PERHETAPAHTUMAT for r in rivit):
         raise Virhe("tiedot_puutteelliset")
     return mac, _kokonaisluku(tiedot.get("tulo")), {_kokonaisluku(r.get("id"), 1_000_000): r["tapahtuma"] for r in rivit}
 
@@ -260,6 +271,8 @@ async def muu_tila(rpc, tulo, rivit, paalle) -> dict:
         raise Virhe("toiminto_ei_tasmaa")
     if any(klevra_nimi(ennen[i].get("name")) for i in rivit):
         raise Virhe("ei_kayttajan")
+    if paalle:
+        _esta_kaksoisohjaus(ennen, list(rivit), vain_klevran=True)
     await _aseta_enable(rpc, ennen, list(rivit), paalle)
     return {"tulos": "paalla" if paalle else "pois"}
 

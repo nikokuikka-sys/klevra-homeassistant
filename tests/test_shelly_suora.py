@@ -455,3 +455,52 @@ def test_jo_paalla_olevan_kytkeminen_uudelleen_onnistuu():
     idt = _aja(SS.luo(rpc, _p(), IP))["toiminto_idt"]
     for _ in range(2):
         assert _aja(SS.tila_aseta(rpc, idt, True)) == {"tulos": "paalla"}
+
+
+def test_palautus_hylataan_kun_klevran_toiminto_on_paalla():
+    rpc, idt = _kahdella()
+    _aja(SS.muu_tila(rpc, 0, RIVI, False))
+    _aja(SS.tila_aseta(rpc, idt, True))
+    rpc.muutokset = 0
+    with pytest.raises(SS.Virhe, match="kaksoisohjaus") as e:
+        _aja(SS.muu_tila(rpc, 0, RIVI, True))
+    assert e.value.tiedot == {"toiminnot": [{"id": idt[0], "tapahtuma": "input.button_push", "klevran": True}]} and rpc.muutokset == 0
+    assert _aja(SS.muu_tila(rpc, 0, RIVI, False)) == {"tulos": "pois"}   # pois saa aina
+    _aja(SS.tila_aseta(rpc, idt, False))
+    assert _aja(SS.muu_tila(rpc, 0, RIVI, True)) == {"tulos": "paalla"}
+
+
+@pytest.mark.parametrize("tapahtuma", ["input.button_down", "input.button_up"])
+def test_painalluksen_perhe_estaa_ja_oman_saa_pois(tapahtuma):
+    rpc = Rpc(hookit=[{**OMA, "event": tapahtuma}])
+    idt = _aja(SS.luo(rpc, _p(), IP))["toiminto_idt"]
+    with pytest.raises(SS.Virhe, match="kaksoisohjaus") as e:
+        _aja(SS.tila_aseta(rpc, idt, True))
+    assert e.value.tiedot["toiminnot"] == [{"id": 1, "tapahtuma": tapahtuma, "klevran": False}]
+    pyynto = SS.pyynto_muu({"mac": KYTKIN, "tulo": 0, "toiminnot": [{"id": 1, "tapahtuma": tapahtuma}], "paalle": False})
+    _aja(SS.muu_tila(rpc, pyynto[1], pyynto[2], False))
+    assert _aja(SS.tila_aseta(rpc, idt, True)) == {"tulos": "paalla"}
+    with pytest.raises(SS.Virhe, match="kaksoisohjaus"):
+        _aja(SS.muu_tila(rpc, 0, {1: tapahtuma}, True))
+
+
+def test_double_long_triple_eivat_esta():
+    rpc = Rpc(hookit=[{**OMA, "id": i, "event": f"input.button_{t}"} for i, t in enumerate(("doublepush", "longpush", "triplepush"), 1)])
+    idt = _aja(SS.luo(rpc, _p(), IP))["toiminto_idt"]
+    assert _aja(SS.tila_aseta(rpc, idt, True)) == {"tulos": "paalla"}
+
+
+@pytest.mark.parametrize("oma,klevran", [("input.toggle_on", "input.toggle_off"), ("input.toggle_off", "input.toggle_on")])
+def test_keinukytkimen_on_ja_off_ovat_pari(oma, klevran):
+    rpc = Rpc(hookit=[{**OMA, "cid": 3, "event": oma}, {"id": 2, "cid": 3, "enable": False, "event": klevran, "name": f"klv {VALO} 0s toggle", "urls": ["x"]}])
+    with pytest.raises(SS.Virhe, match="kaksoisohjaus"):
+        _aja(SS.tila_aseta(rpc, [2], True))
+    _aja(SS.muu_tila(rpc, 3, {1: oma}, False))
+    _aja(SS.tila_aseta(rpc, [2], True))
+    with pytest.raises(SS.Virhe, match="kaksoisohjaus"):
+        _aja(SS.muu_tila(rpc, 3, {1: oma}, True))
+
+
+def test_kayttajan_omat_keskenaan_eivat_esta_palautusta():
+    rpc = Rpc(hookit=[{**OMA, "enable": False}, {**OMA, "id": 2, "event": "input.button_down"}])
+    assert _aja(SS.muu_tila(rpc, 0, RIVI, True)) == {"tulos": "paalla"}
