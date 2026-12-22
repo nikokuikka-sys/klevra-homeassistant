@@ -6768,7 +6768,7 @@ class Hallinta:
             async with lukko:
                 return await toimi()
         except SS.Virhe as virhe:
-            raise Hylatty(str(virhe)) from None
+            raise Hylatty(str(virhe), virhe.tiedot) from None
         except Hylatty:
             raise
         except Exception as virhe:  # noqa: BLE001
@@ -6792,6 +6792,16 @@ class Hallinta:
         async def toimi():
             mac, idt = SS.pyynto_idt(tiedot)
             return await SS.tila_aseta(self._shelly_suora_rpc(mac), idt, tiedot.get("paalle"))
+
+        return await self._shelly_suora(toimi)
+
+    async def _shelly_suora_muu_tila(self, tiedot):
+        """Käyttäjän oman toiminnon päälle/pois (kaksoisohjauksen esto); ei poistoa eikä sisältömuutosta."""
+        from . import shellysuora as SS
+
+        async def toimi():
+            mac, tulo, rivit = SS.pyynto_muu(tiedot)
+            return await SS.muu_tila(self._shelly_suora_rpc(mac), tulo, rivit, tiedot.get("paalle"))
 
         return await self._shelly_suora(toimi)
 

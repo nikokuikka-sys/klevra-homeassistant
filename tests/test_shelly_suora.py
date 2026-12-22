@@ -65,6 +65,9 @@ def _p(tulo=0, toiminto="toggle", laji="switch", kanava=0, **kw):
     return SS.pyynto_luo({"lahde": {"mac": KYTKIN, "tulo": tulo}, "kohde": {"mac": VALO, "kanava": kanava, "laji": laji}, "toiminto": toiminto, **kw})
 
 
+POIS_OMA = {**OMA, "enable": False}   # käyttäjän oma, kytketty pois: ei kaksoisohjausta
+
+
 def _aja(c):
     return asyncio.run(c)
 
@@ -171,14 +174,14 @@ def test_vain_yksi_klevran_reitti_per_tulo():
 
 
 def test_tila_ja_poisto_vain_klevran():
-    rpc = Rpc(hookit=[OMA])
+    rpc = Rpc(hookit=[POIS_OMA])
     idt = _aja(SS.luo(rpc, _p(), IP))["toiminto_idt"]
     assert _aja(SS.tila_aseta(rpc, idt, True)) == {"tulos": "paalla"} and rpc.hookit[-1]["enable"] is True
     for kutsu in (SS.tila_aseta(rpc, [1], False), SS.poista(rpc, [idt[0], 1])):
         with pytest.raises(SS.Virhe, match="ei_klevran"):
             _aja(kutsu)
-    assert rpc.hookit[0] == OMA and len(rpc.hookit) == 2
-    assert _aja(SS.poista(rpc, idt)) == {"tulos": "poistettu"} and rpc.hookit == [OMA]
+    assert rpc.hookit[0] == POIS_OMA and len(rpc.hookit) == 2
+    assert _aja(SS.poista(rpc, idt)) == {"tulos": "poistettu"} and rpc.hookit == [POIS_OMA]
     assert _aja(SS.poista(rpc, idt)) == {"tulos": "poistettu"}
     with pytest.raises(SS.Virhe, match="toimintoa_ei_ole"):
         _aja(SS.tila_aseta(rpc, idt, True))
@@ -284,7 +287,7 @@ def test_gen1_kytkin_ei_tuettu_ja_virhe_ei_vuoda_osoitetta(monkeypatch, caplog):
 
 
 def test_toiminnot_sallittujen_listalla():
-    for t in ("shelly_suora_luo", "shelly_suora_tila_aseta", "shelly_suora_poista"):
+    for t in ("shelly_suora_luo", "shelly_suora_tila_aseta", "shelly_suora_muu_tila", "shelly_suora_poista"):
         assert t in const.HALLINTA_TOIMINNOT and hasattr(hallinta.Hallinta, "_" + t)
 
 
@@ -316,7 +319,7 @@ def _vahti(monkeypatch, kytkin, valo_host, vastaa=VALO, muut=()):
 
 
 def _liitetty():
-    rpc = Rpc(hookit=[OMA])
+    rpc = Rpc(hookit=[POIS_OMA])
     idt = _aja(SS.luo(rpc, _p(), IP))["toiminto_idt"]
     _aja(SS.tila_aseta(rpc, idt, True))
     return rpc
@@ -328,7 +331,7 @@ def test_osoite_vaihtuu_klevran_url_paivittyy_oma_sailyy(monkeypatch, caplog):
     with caplog.at_level(logging.DEBUG):
         _aja(vahti.tarkista())
     assert rpc.hookit[-1]["urls"] == [f"http://{UUSI}/rpc/Switch.Toggle?id=0"] and rpc.hookit[-1]["enable"] is True
-    assert rpc.hookit[0] == OMA and vahti.odottaa == {} and tallennetut and "192.168" not in caplog.text
+    assert rpc.hookit[0] == POIS_OMA and vahti.odottaa == {} and tallennetut and "192.168" not in caplog.text
 
 
 def test_tavoittamaton_kytkin_jaa_odottamaan_ja_paivittyy_myohemmin(monkeypatch):
@@ -389,3 +392,66 @@ def test_jo_olemassa_kertoo_onko_paalla():
     assert (r["tulos"], r["paalla"]) == ("jo_olemassa", True)
     rpc.hookit[1]["enable"] = False   # vain toinen keinukytkimen suunnista päällä ei ole «päällä»
     assert _aja(SS.luo(rpc, _p(tulo=3), IP))["paalla"] is False
+
+
+def _kahdella():
+    rpc = Rpc(hookit=[OMA])
+    return rpc, _aja(SS.luo(rpc, _p(), IP))["toiminto_idt"]
+
+
+RIVI = {1: "input.button_push"}
+
+
+def test_kaksoisohjaus_hylataan_kunnes_oma_on_pois_ja_palautus_tuo_takaisin():
+    rpc, idt = _kahdella()
+    with pytest.raises(SS.Virhe, match="kaksoisohjaus") as e:
+        _aja(SS.tila_aseta(rpc, idt, True))
+    assert e.value.tiedot == {"toiminnot": [{"id": 1, "tapahtuma": "input.button_push", "klevran": False}]} and rpc.hookit[-1]["enable"] is False
+    assert _aja(SS.muu_tila(rpc, 0, RIVI, False)) == {"tulos": "pois"}
+    assert rpc.hookit[0] == {**OMA, "enable": False}   # vain enable muuttui
+    assert _aja(SS.tila_aseta(rpc, idt, True)) == {"tulos": "paalla"}
+    _aja(SS.tila_aseta(rpc, idt, False))
+    assert _aja(SS.muu_tila(rpc, 0, RIVI, True)) == {"tulos": "paalla"} and rpc.hookit[0] == OMA
+
+
+def test_toinen_tulo_tai_tapahtuma_ei_esta():
+    rpc = Rpc(hookit=[{**OMA, "cid": 3}, {**OMA, "id": 2, "event": "input.button_longpush"}, {**OMA, "id": 3, "enable": False}])
+    idt = _aja(SS.luo(rpc, _p(), IP))["toiminto_idt"]
+    assert _aja(SS.tila_aseta(rpc, idt, True)) == {"tulos": "paalla"}
+
+
+@pytest.mark.parametrize("tulo,rivit,syy", [(1, RIVI, "toiminto_ei_tasmaa"), (0, {1: "input.toggle_on"}, "toiminto_ei_tasmaa"),
+                                           (0, {99: "input.button_push"}, "toiminto_ei_tasmaa"),
+                                           (0, {**RIVI, 11: "input.button_push"}, "ei_kayttajan")])
+def test_muu_tila_hylkaa_ennen_muutoksia(tulo, rivit, syy):
+    rpc, _ = _kahdella()
+    rpc.muutokset = 0
+    with pytest.raises(SS.Virhe, match=syy):
+        _aja(SS.muu_tila(rpc, tulo, rivit, False))
+    assert rpc.muutokset == 0
+
+
+@pytest.mark.parametrize("jalkeen", [False, True])
+def test_muu_tila_keskeytys_palauttaa(jalkeen):
+    rpc = Rpc(hookit=[{**OMA, "event": "input.toggle_on"}, {**OMA, "id": 2, "event": "input.toggle_off"}])
+    ennen = copy.deepcopy(rpc.hookit)
+    rpc.katkea, rpc.jalkeen = 2, jalkeen
+    with pytest.raises(RuntimeError):
+        _aja(SS.muu_tila(rpc, 0, {1: "input.toggle_on", 2: "input.toggle_off"}, False))
+    assert rpc.hookit == ennen
+
+
+def test_muu_tila_komentona_ja_hylkayksen_tiedot(monkeypatch):
+    h, kytkin, _ = _ymparisto(monkeypatch, kytkin=Rpc(hookit=[OMA]))
+    idt = asyncio.run(h.suorita("shelly_suora_luo", _pyynto()))[1]["toiminto_idt"]
+    ok, r = asyncio.run(h.suorita("shelly_suora_tila_aseta", {"mac": KYTKIN, "toiminto_idt": idt, "paalle": True}))
+    assert not ok and r["syy"] == "kaksoisohjaus" and r["toiminnot"][0]["id"] == 1
+    pyynto = {"mac": KYTKIN, "tulo": 0, "toiminnot": [{"id": 1, "tapahtuma": "input.button_push"}], "paalle": False}
+    assert asyncio.run(h.suorita("shelly_suora_muu_tila", pyynto)) == (True, {"tulos": "pois"})
+
+
+def test_jo_paalla_olevan_kytkeminen_uudelleen_onnistuu():
+    rpc = Rpc()
+    idt = _aja(SS.luo(rpc, _p(), IP))["toiminto_idt"]
+    for _ in range(2):
+        assert _aja(SS.tila_aseta(rpc, idt, True)) == {"tulos": "paalla"}

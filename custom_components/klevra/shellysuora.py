@@ -26,7 +26,11 @@ _VERKOT = tuple(ipaddress.ip_network(v) for v in ("10.0.0.0/8", "172.16.0.0/12",
 
 
 class Virhe(Exception):
-    """Hylkäys; viesti = syykoodi."""
+    """Hylkäys; viesti = syykoodi, `tiedot` = lisätiedot vastaukseen (ei osoitteita)."""
+
+    def __init__(self, syy, tiedot=None):
+        super().__init__(syy)
+        self.tiedot = tiedot or {}
 
 
 def _kokonaisluku(arvo, maksimi=15) -> int:
@@ -222,6 +226,46 @@ async def tila_aseta(rpc, idt, paalle) -> dict:
         raise Virhe("toimintoa_ei_ole")
     if any(not klevra_nimi(ennen[i].get("name")) for i in idt):
         raise Virhe("ei_klevran")
+    if paalle:
+        _esta_kaksoisohjaus(ennen, idt)
+    await _aseta_enable(rpc, ennen, idt, paalle)
+    return {"tulos": "paalla" if paalle else "pois"}
+
+
+def _esta_kaksoisohjaus(hookit, idt):
+    """Sama painallus ei saa kulkea kahta reittiä: toinen päällä oleva toiminto samalla tulolla ja tapahtumalla → hylkäys."""
+    omat = {(hookit[i].get("cid"), hookit[i].get("event")) for i in idt}
+    muut = [{"id": h.get("id"), "tapahtuma": h.get("event"), "klevran": klevra_nimi(h.get("name")) is not None}
+            for i, h in hookit.items() if i not in idt and h.get("enable") is True and (h.get("cid"), h.get("event")) in omat]
+    if muut:
+        raise Virhe("kaksoisohjaus", {"toiminnot": muut})
+
+
+def pyynto_muu(tiedot) -> tuple:
+    """{mac, tulo, toiminnot: [{id, tapahtuma}], paalle} → (mac, tulo, {id: tapahtuma})."""
+    mac, rivit = _mac((tiedot or {}).get("mac")), (tiedot or {}).get("toiminnot")
+    if not isinstance(rivit, list) or not 1 <= len(rivit) <= KATTO or not all(isinstance(r, dict) for r in rivit):
+        raise Virhe("tiedot_puutteelliset")
+    if any(r.get("tapahtuma") not in KAIKKI_TAPAHTUMAT for r in rivit):
+        raise Virhe("tiedot_puutteelliset")
+    return mac, _kokonaisluku(tiedot.get("tulo")), {_kokonaisluku(r.get("id"), 1_000_000): r["tapahtuma"] for r in rivit}
+
+
+async def muu_tila(rpc, tulo, rivit, paalle) -> dict:
+    """Käyttäjän OMAN toiminnon päälle/pois hänen luvallaan. Vain `enable`; id, tulo ja tapahtuma pitää täsmätä luettuun."""
+    if not isinstance(paalle, bool):
+        raise Virhe("tiedot_puutteelliset")
+    ennen = {h.get("id"): h for h in await lista(rpc)}
+    if any(i not in ennen or ennen[i].get("cid") != tulo or ennen[i].get("event") != t for i, t in rivit.items()):
+        raise Virhe("toiminto_ei_tasmaa")
+    if any(klevra_nimi(ennen[i].get("name")) for i in rivit):
+        raise Virhe("ei_kayttajan")
+    await _aseta_enable(rpc, ennen, list(rivit), paalle)
+    return {"tulos": "paalla" if paalle else "pois"}
+
+
+async def _aseta_enable(rpc, ennen, idt, paalle):
+    """Vain `enable`, takaisinluku; virheessä entiset tilat takaisin."""
     try:
         for i in idt:
             await _kutsu(rpc, "Webhook.Update", {"id": i, "enable": paalle})
@@ -235,7 +279,6 @@ async def tila_aseta(rpc, idt, paalle) -> dict:
             except Exception:  # noqa: BLE001
                 continue
         raise
-    return {"tulos": "paalla" if paalle else "pois"}
 
 
 async def poista(rpc, idt) -> dict:
