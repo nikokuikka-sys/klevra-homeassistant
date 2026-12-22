@@ -12,7 +12,7 @@ from homeassistant.helpers.event import async_track_state_change_event, async_tr
 from homeassistant.helpers.storage import Store
 from homeassistant.util import dt as dt_util
 
-from .lampopiiri import LampopiiriJoukko, LampopiiriVirhe, lampo_paalla_releesta, paata, rele_tila
+from .lampopiiri import LOPETUS_ODOTUS_S, LampopiiriJoukko, LampopiiriVirhe, lampo_paalla_releesta, luvat, paata, rele_tila
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -62,7 +62,7 @@ class LampopiiriHallinta:
     # ── Pyynnöt (hallinta.py) ──────────────────────────────────────────
 
     async def aseta(self, tiedot):
-        tulos = self.j.aseta(tiedot)
+        tulos = self.j.aseta(tiedot, time.time())
         if isinstance(tiedot, dict) and tiedot.get("poista") is True:
             await self._poista_ilmoitus(tiedot.get("id"))
             self._ajo.pop(tiedot.get("id"), None)
@@ -70,6 +70,7 @@ class LampopiiriHallinta:
         await self._seuraa()
         await self._aja()
         _LOGGER.info("lämpöpiiri %s asetettu", tiedot.get("id") if isinstance(tiedot, dict) else "?")
+        tulos["lopetukset"] = {e["rele"]: self.j.lopetus_tila(e["rele"]) for e in luvat(tiedot)}
         return {**tulos, **self.kuvaus()}
 
     def kuvaus(self):
@@ -105,6 +106,51 @@ class LampopiiriHallinta:
                 await self._yksi(pid, p)
             except Exception as e:  # noqa: BLE001  yksi piiri ei kaada muita
                 _LOGGER.warning("lämpöpiiri %s epäonnistui: %s", pid, type(e).__name__)
+
+        try:
+            await self._sammuta_lopetetut()
+        except Exception as e:  # noqa: BLE001
+            _LOGGER.warning("lämpöpiirin lopetus epäonnistui: %s", type(e).__name__)
+
+    def _lammittaa(self, rele, toimilaji):
+        """Onko lämmitys päällä releen luetun tilan mukaan? None = tila ei tiedossa."""
+        s = self.hass.states.get(rele)
+        return None if s is None or s.state not in ("on", "off") else lampo_paalla_releesta(s.state == "on", toimilaji)
+
+    async def _sammuta_lopetetut(self):
+        """Lopetettujen piirien releet: lämmitys pois ja tila takaisin luettuna. Tuntemattomaan tilaan ei anneta komentoa, vaan odotetaan."""
+        if not self.j.lopetukset:
+            return
+        for rele, e in list(self.j.lopetukset.items()):
+            lammittaa = self._lammittaa(rele, e["toimilaji"])
+            if not 0 <= time.time() - e["alku"] < LOPETUS_ODOTUS_S:
+                if lammittaa is not False:
+                    await self._ilmoita_lopetus(rele)
+                self.j.lopetukset.pop(rele, None)
+                continue
+            if not e["vapaa"] or lammittaa is None:
+                continue
+            if lammittaa:
+                e["yritys"] += 1
+                if e["yritys"] > 10 and e["yritys"] % 20:   # tottelematon rele: ensin 30 s välein, sitten 10 min välein
+                    continue
+                try:
+                    await self.hass.services.async_call("switch", "turn_on" if rele_tila(False, e["toimilaji"]) else "turn_off", {"entity_id": rele}, blocking=True)
+                except Exception as x:  # noqa: BLE001
+                    _LOGGER.warning("lämpöpiirin %s lopetus: releen ohjaus epäonnistui: %s", e["id"], type(x).__name__)
+                lammittaa = self._lammittaa(rele, e["toimilaji"])
+            if lammittaa is False and self.j.lopetukset.get(rele) is e:
+                del self.j.lopetukset[rele]
+                _LOGGER.info("lämpöpiiri %s lopetettu, lämmitys pois", e["id"])
+        await self.tallenna()
+
+    async def _ilmoita_lopetus(self, rele):
+        try:
+            await self.hass.services.async_call("persistent_notification", "create", {
+                "title": "Lämpöpiiri: lämmitys voi olla päällä", "notification_id": "klevra_lampopiiri_lopetus_" + rele.split(".", 1)[-1],
+                "message": f"Lämpöpiiri lopetettiin, mutta kytkintä {rele} ei saatu varmasti pois. Tarkista, lämmittääkö se."}, blocking=False)
+        except Exception as x:  # noqa: BLE001
+            _LOGGER.warning("lämpöpiirin ilmoitus epäonnistui: %s", type(x).__name__)
 
     async def _yksi(self, pid, p):
         ajo = self._ajo.setdefault(pid, {"vaihto": None, "vika_alku": None, "viimeisin": None})
