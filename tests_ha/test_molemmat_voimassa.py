@@ -146,7 +146,8 @@ async def test_nimen_paate_ei_nimea_laitteita_ja_poistuu(hass, palvelin, koti):
 
     def nimet():
         e = {x.entity_id: (x.unique_id, x.name, x.original_name, x.device_id) for x in er.async_get(hass).entities.values()}
-        d = {x.id: (x.name, x.name_by_user) for x in dr.async_get(hass).devices.values()}
+        d = {x.id: (x.name, x.name_by_user) for m in hass.config_entries.async_entries()
+             for x in dr.async_entries_for_config_entry(dr.async_get(hass), m.entry_id)}
         return e, d, {t.entity_id: t.attributes.get("friendly_name") for t in hass.states.async_all()}
 
     # Oikea lähdelaite: nimetön, kuten HA:n sivulla nähdyt.
@@ -177,3 +178,54 @@ async def test_nimen_paate_ei_nimea_laitteita_ja_poistuu(hass, palvelin, koti):
     hass.data["klevra"][es[UUSI].entry_id].merkitse_tunnus(True)
     await tausta(hass)
     assert es[UUSI].title == "Klevra Home" and nimet() == ennen
+
+
+async def test_sama_tunnus_molemmissa_ja_kierto(hass, palvelin, koti, hass_storage):
+    """Palvelin antaa kodille aina saman tunnuksen ja voi kierrättää sen. Aktiivinen saa uuden; uuden ensimmäinen käyttö katkaisee
+    vanhan (kotiSilta.katkaiseKorvatut), joten lepäävä saa 401 ja jää lepäämään. Sama myös uudelleenkäynnistyksen jälkeen."""
+    es = [merkinta(hass, UUSI), merkinta(hass, UUSI)]
+    for i, e in enumerate(es):
+        object.__setattr__(e, "created_at", T0 + timedelta(days=i))
+    vanha, uusin = es
+    alkup = palvelin._kutsu
+    palvelin.tilat[KOLMAS] = 200
+
+    async def kutsu(headers):
+        t = next(iter(headers.values()))
+        if t == KOLMAS:
+            palvelin.tilat[UUSI] = 401
+        return await alkup(headers)
+
+    palvelin._kutsu = kutsu
+    hass.set_state(CoreState.not_running)
+    await hass.config_entries.async_setup(vanha.entry_id)
+    await tausta(hass)
+    hass.set_state(CoreState.running)
+    s = hass.data["klevra"]
+    assert [s[e.entry_id].tunnus_kelpaa for e in es] == [True, True] and palvelin.havainnot == [UUSI]
+
+    palvelin.kierto = KOLMAS                                   # seuraava vastaus tarjoaa uuden tunnuksen
+    await s[uusin.entry_id].laheta_heti([PUH])
+    await tausta(hass)
+    assert uusin.data["tunnus"] == KOLMAS and vanha.data["tunnus"] == UUSI
+    await s[uusin.entry_id].laheta_heti([PUH])                 # uuden ensimmäinen käyttö katkaisee vanhan
+    assert palvelin.tilat[UUSI] == 401
+    n = len(palvelin.havainnot)
+    Y.heraa(hass)                                              # lepäävän seuraava tarkistus
+    await tausta(hass)
+    await asyncio.sleep(0.01)
+    await tausta(hass)
+    assert [s[e.entry_id].tunnus_kelpaa for e in es] == [False, True]
+    assert UUSI not in palvelin.havainnot[n:] and Y.aktiiviset_sillat(hass) == [s[uusin.entry_id]]
+    assert [i.translation_key for i in korjaukset(hass).values()] == ["kaksoismerkinta"]
+
+    for e in es:                                               # uudelleenkäynnistys
+        await hass.config_entries.async_unload(e.entry_id)
+    n = len(palvelin.havainnot)
+    hass.set_state(CoreState.not_running)
+    for e in es:
+        await hass.config_entries.async_setup(e.entry_id)
+    await tausta(hass)
+    hass.set_state(CoreState.running)
+    assert set(palvelin.havainnot[n:]) == {KOLMAS} and [s[e.entry_id].tunnus_kelpaa for e in es] == [False, True]
+    assert elavat(hass) == YKSI
