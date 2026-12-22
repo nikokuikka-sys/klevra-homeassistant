@@ -296,7 +296,8 @@ HUONEEN_VALOT_OHITA_MAX = 50   # huoneen_valot: Varttivahdin ohitettavien valoje
 # 1.153.5 (Home 1 #280, Home 3/Home 10 #279, Niko 21.12.2026 klo 23.04): puhaltimen hiljainen aika HA:n aikavyöhykkeellä, käsin sammutus pitää kunnes kosteus palautuu tai nousee äkillisesti; aikavyöhyke lisäosan tiedoissa; virhetauon tiheämmät portaat. Ei uutta HALLINTA-numeroa.
 # 1.153.6 (Niko 22.12.2026): kaksi Klevra-merkintää → yhdet hallinnat ja yksi ohjaava silta (Home 4 #287); pilvivarmuuden uusinnat ja syykoodit (Home 5 #286), kopio ohjaavan sillan tunnuksella; johdannaisanturit lähdelaitteelle (Home 10 #288); puhallin: uusi suihku katkaisee tauon (#285); Easee ja Zaptec sallittu (#284); ViCaren translation_key (#282); vuoden historia kuukausittain.
 # 1.153.7 (22.12.2026): tyhjien «Klevra Home» -laitteiden siivous omistajan vahvistuksella (Home 10 #292); Shellyn oma sammutusaika (Home 8 #293).
-LISAOSA_VERSIO = "1.153.7"
+# 1.153.8 (Home 7 #299, 22.12.2026): lopetetun lämpöpiirin lämmitys kytketään pois palvelimen luvalla (Varttivahti ei ohjaa) ja tila luetaan takaisin.
+LISAOSA_VERSIO = "1.153.8"
 #    HALLINTA 82 (Home 7, Home 1 18.12.2026; versionumero annetaan julkaisussa): lataus_aikataulu – laturin älylataus kotona
 #    (Shelly EVE01 HA:n kautta): virtaraja (number.*, A) ja latauskytkin (switch.*, SAMA laite) jaksoittain, enintään 6 h, palautus ja käsin-ohitus 2 h.
 #    HALLINTA 83 (Home 9, Home 1 18.12.2026; versionumero annetaan julkaisussa): ilmanvaihto_profiili – Valloxin profiili ajastimella (vallox.set_profile).
