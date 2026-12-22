@@ -151,7 +151,7 @@ async def test_nimen_paate_ei_nimea_laitteita_ja_poistuu(hass, palvelin, koti):
         return e, d, {t.entity_id: t.attributes.get("friendly_name") for t in hass.states.async_all()}
 
     # Oikea lähdelaite: nimetön, kuten HA:n sivulla nähdyt.
-    muu = MockConfigEntry(domain="shelly", title="Klevra Home")
+    muu = MockConfigEntry(domain="shelly", title="Shelly-koti")
     muu.add_to_hass(hass)
     laite = dr.async_get(hass).async_get_or_create(config_entry_id=muu.entry_id, identifiers={("shelly", "x1")})
     er.async_get(hass).async_get_or_create("light", "shelly", "x1", suggested_object_id="a", config_entry=muu, device_id=laite.id)
@@ -165,7 +165,8 @@ async def test_nimen_paate_ei_nimea_laitteita_ja_poistuu(hass, palvelin, koti):
     await tausta(hass)
     hass.set_state(CoreState.running)
     ennen = nimet()
-    assert sum(x[3] == laite.id for x in ennen[0].values()) == 3 and ennen[1] == {laite.id: (None, None)}    # valo + 2 arviota
+    # valo + 2 arviota. HA 2026.10 antaa arvioille oman Klevra-laitteen, vanhempi HA lähdelaitteen.
+    assert laite.id in ennen[1] and sum("_arvioitu_" in x for x in ennen[0]) == 2, sorted(ennen[0])
     s = hass.data["klevra"][es[UUSI].entry_id]
     palvelin.tilat[UUSI] = 401
     s.merkitse_tunnus(False)
