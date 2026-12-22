@@ -236,6 +236,13 @@ async def tila_aseta(rpc, idt, paalle) -> dict:
     return {"tulos": "paalla" if paalle else "pois"}
 
 
+def naytettava_nimi(nimi) -> str | None:
+    """Toiminnon nimi käyttäjälle näytettäväksi ennen lupaa. Ei koskaan URL:ia (ei myöskään nimeksi kirjoitettuna)."""
+    if not isinstance(nimi, str) or not nimi.strip() or "://" in nimi:
+        return None
+    return nimi.strip()[:64]
+
+
 def _painallus(h):
     tapahtuma = h.get("event")
     return h.get("cid"), next((r for r in _PERHEET if tapahtuma in r), tapahtuma)
@@ -245,7 +252,7 @@ def _esta_kaksoisohjaus(hookit, idt, vain_klevran=False):
     """Sama painallus ei saa kulkea kahta reittiä: toinen päällä oleva toiminto samalla tulolla ja samassa tapahtumaperheessä → hylkäys.
     `vain_klevran`: käyttäjän oman palautus estyy vain Klevran toiminnosta (omat keskenään ovat käyttäjän asia)."""
     omat = {_painallus(hookit[i]) for i in idt}
-    muut = [{"id": h.get("id"), "tapahtuma": h.get("event"), "klevran": klevra_nimi(h.get("name")) is not None}
+    muut = [{"id": h.get("id"), "tapahtuma": h.get("event"), "klevran": klevra_nimi(h.get("name")) is not None, "nimi": naytettava_nimi(h.get("name"))}
             for i, h in hookit.items() if i not in idt and h.get("enable") is True and _painallus(h) in omat
             and (not vain_klevran or klevra_nimi(h.get("name")))]
     if muut:

@@ -13,7 +13,7 @@ from __future__ import annotations
 
 from urllib.parse import parse_qsl, urlsplit
 
-from .shellysuora import klevra_nimi
+from .shellysuora import klevra_nimi, naytettava_nimi
 
 SALLITUT_PARAMETRIT = ("id", "on", "turn")
 MAKS_LAITTEITA = 200
@@ -77,7 +77,7 @@ def rpc_kooste(nimi, malli, gen, mac, ip, config, webhookit) -> dict:
     for h in (lista if isinstance(lista, list) else [])[:MAKS_WEBHOOKEJA]:
         if not isinstance(h, dict):
             continue
-        hookit.append({"id": h.get("id"), "klevra": klevra_nimi(h.get("name")), "tapahtuma": str(h.get("event") or "")[:48], "cid": h.get("cid"), "kaytossa": bool(h.get("enable", True)),
+        hookit.append({"id": h.get("id"), "klevra": klevra_nimi(h.get("name")), "nimi": naytettava_nimi(h.get("name")), "tapahtuma": str(h.get("event") or "")[:48], "cid": h.get("cid"), "kaytossa": bool(h.get("enable", True)),
                        "kohteet": _kohteet(h.get("urls"))})
     return {"nimi": nimi, "malli": malli, "gen": gen, "mac": _mac(mac), "ip": ip, "inputit": inputit, "kytkimet": kytkimet,
             "toiminnot": hookit, "toiminnot_luettu": isinstance(webhookit, dict)}

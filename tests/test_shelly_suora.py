@@ -406,7 +406,7 @@ def test_kaksoisohjaus_hylataan_kunnes_oma_on_pois_ja_palautus_tuo_takaisin():
     rpc, idt = _kahdella()
     with pytest.raises(SS.Virhe, match="kaksoisohjaus") as e:
         _aja(SS.tila_aseta(rpc, idt, True))
-    assert e.value.tiedot == {"toiminnot": [{"id": 1, "tapahtuma": "input.button_push", "klevran": False}]} and rpc.hookit[-1]["enable"] is False
+    assert e.value.tiedot == {"toiminnot": [{"id": 1, "tapahtuma": "input.button_push", "klevran": False, "nimi": "Oma sääntö"}]} and rpc.hookit[-1]["enable"] is False
     assert _aja(SS.muu_tila(rpc, 0, RIVI, False)) == {"tulos": "pois"}
     assert rpc.hookit[0] == {**OMA, "enable": False}   # vain enable muuttui
     assert _aja(SS.tila_aseta(rpc, idt, True)) == {"tulos": "paalla"}
@@ -464,7 +464,7 @@ def test_palautus_hylataan_kun_klevran_toiminto_on_paalla():
     rpc.muutokset = 0
     with pytest.raises(SS.Virhe, match="kaksoisohjaus") as e:
         _aja(SS.muu_tila(rpc, 0, RIVI, True))
-    assert e.value.tiedot == {"toiminnot": [{"id": idt[0], "tapahtuma": "input.button_push", "klevran": True}]} and rpc.muutokset == 0
+    assert e.value.tiedot == {"toiminnot": [{"id": idt[0], "tapahtuma": "input.button_push", "klevran": True, "nimi": f"klv {VALO} 0s toggle"}]} and rpc.muutokset == 0
     assert _aja(SS.muu_tila(rpc, 0, RIVI, False)) == {"tulos": "pois"}   # pois saa aina
     _aja(SS.tila_aseta(rpc, idt, False))
     assert _aja(SS.muu_tila(rpc, 0, RIVI, True)) == {"tulos": "paalla"}
@@ -476,7 +476,7 @@ def test_painalluksen_perhe_estaa_ja_oman_saa_pois(tapahtuma):
     idt = _aja(SS.luo(rpc, _p(), IP))["toiminto_idt"]
     with pytest.raises(SS.Virhe, match="kaksoisohjaus") as e:
         _aja(SS.tila_aseta(rpc, idt, True))
-    assert e.value.tiedot["toiminnot"] == [{"id": 1, "tapahtuma": tapahtuma, "klevran": False}]
+    assert e.value.tiedot["toiminnot"] == [{"id": 1, "tapahtuma": tapahtuma, "klevran": False, "nimi": "Oma sääntö"}]
     pyynto = SS.pyynto_muu({"mac": KYTKIN, "tulo": 0, "toiminnot": [{"id": 1, "tapahtuma": tapahtuma}], "paalle": False})
     _aja(SS.muu_tila(rpc, pyynto[1], pyynto[2], False))
     assert _aja(SS.tila_aseta(rpc, idt, True)) == {"tulos": "paalla"}
@@ -504,3 +504,11 @@ def test_keinukytkimen_on_ja_off_ovat_pari(oma, klevran):
 def test_kayttajan_omat_keskenaan_eivat_esta_palautusta():
     rpc = Rpc(hookit=[{**OMA, "enable": False}, {**OMA, "id": 2, "event": "input.button_down"}])
     assert _aja(SS.muu_tila(rpc, 0, RIVI, True)) == {"tulos": "paalla"}
+
+
+def test_nimi_naytetaan_ilman_urlia():
+    assert SS.naytettava_nimi("  Keittiön valo ") == "Keittiön valo" and SS.naytettava_nimi("x" * 99) == "x" * 64
+    for tyhja in (None, "", "  ", 5, "http://192.168.1.5/rpc/x"):
+        assert SS.naytettava_nimi(tyhja) is None
+    k = SA.rpc_kooste("Kytkin", "i4", 3, KYTKIN, IP, {}, {"hooks": [OMA, {**OMA, "id": 2, "name": None}]})
+    assert [t["nimi"] for t in k["toiminnot"]] == ["Oma sääntö", None]
