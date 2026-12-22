@@ -5,6 +5,7 @@ uudelleenkäynnistyksen yli. Kierros 30 s välein: jakson vaihtuessa komento, va
 """
 from datetime import timedelta
 import logging
+import math
 import time
 
 from homeassistant.helpers.event import async_track_time_interval
@@ -50,13 +51,23 @@ class LammitysHallinta:
             "current_temperature": at.get("current_temperature"),
         }
 
+    def teho(self, entity_id):
+        """Laitteen teho watteina tai None (puuttuu, ei luku tai väärä yksikkö). Puuttuva ei ole nolla."""
+        s = self.hass.states.get(entity_id)
+        kerroin = {"W": 1, "kW": 1000}.get(s.attributes.get("unit_of_measurement")) if s is not None else None
+        try:
+            w = float(s.state) * kerroin
+        except (AttributeError, TypeError, ValueError):
+            return None
+        return w if math.isfinite(w) else None
+
     # ── Pyynnöt (hallinta.py) ──────────────────────────────────────────
 
     async def aseta(self, tiedot):
         t = tiedot or {}
         eid = t.get("entity_id")
         tulos = self.a.aseta(eid, t.get("kh"), t.get("versio"), t.get("voimassa_asti"), t.get("jaksot"),
-                             self.laite(eid) if isinstance(eid, str) else None, time.time(), t.get("perus_c"))
+                             self.laite(eid) if isinstance(eid, str) else None, time.time(), t.get("perus_c"), t.get("teho_entity"), t.get("lisalasku"))
         await self._aja()
         _LOGGER.info("lämmitysaikataulu %s versio %s", eid, t.get("versio"))
         return {"voimassa_asti": tulos["voimassa_asti"], **self.kuvaus()}
@@ -76,7 +87,7 @@ class LammitysHallinta:
         await self._aja()
 
     async def _aja(self):
-        toimet = self.a.tick(time.time(), self.laite)
+        toimet = self.a.tick(time.time(), self.laite, self.teho)
         await self._tee(toimet)
         await self.tallenna()
 
