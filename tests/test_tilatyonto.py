@@ -64,3 +64,16 @@ def test_liike_ja_lasnaolotunnistin_tyonnetaan_muu_binary_sensor_ei():
     assert not T.merkittava(S("binary_sensor.liike", "on", device_class="motion"), S("binary_sensor.liike", "on", device_class="motion"))
     assert not T.merkittava(None, S("binary_sensor.liike", "on", device_class="motion"))
     assert not T.merkittava(S("sensor.liike", "0", device_class="motion"), S("sensor.liike", "1", device_class="motion"))
+
+
+def test_ovikellon_painallus_tyonnetaan_heti_liike_ja_kaukosaadin_ei():
+    """Niko 22.12.2026, «Joku on ovella»: painallus ei saa odottaa kierrosta. Tapahtuman tila on sen aikaleima."""
+    a, b = "2026-12-22T16:00:00+00:00", "2026-12-22T16:32:00+00:00"
+    assert T.merkittava(S("event.ovi", a, event_type="ding"), S("event.ovi", b, event_type="ding"))
+    assert T.merkittava(S("event.ovi", a), S("event.ovi", b, device_class="doorbell", event_type="press"))
+    assert T.merkittava(S("event.ovi", "unknown"), S("event.ovi", b, event_type="ding"))
+    assert not T.merkittava(S("event.ovi", a), S("event.ovi", b, event_type="motion"))
+    assert not T.merkittava(S("event.ovi", a), S("event.ovi", b, device_class="doorbell", event_type="motion"))
+    assert not T.merkittava(S("event.kaukosaadin", a), S("event.kaukosaadin", b, event_type="press", device_class="button"))
+    assert not T.merkittava(S("event.ovi", b, event_type="ding"), S("event.ovi", b, event_type="ding"))
+    assert not T.merkittava(S("event.ovi", b, event_type="ding"), S("event.ovi", "unavailable", event_type="ding", device_class="doorbell"))
