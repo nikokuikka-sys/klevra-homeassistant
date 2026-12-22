@@ -9,6 +9,9 @@ Periaatteet:
   · 🔴 `voimassa_asti` enintään 36 h (kaikki julkaistut hintatunnit kerralla, Niko 22.12.2026; tämä leikkaa, ettei vanha tai virheellinen aikataulu jää ajoon).
   · 🔴 Väärä kello: jos kello on siirtynyt yli 5 min taaksepäin viimeksi nähdystä hetkestä (laite ilman RTC:tä ennen NTP:tä), ei komentoja eikä poistoa.
   · 🔴 Vanheneminen tai poisto, kun laite ei ole (vielä) saatavilla: palautus yritetään uudelleen, kunnes laite vastaa (enintään 7 vrk).
+  · 🔴 Käyttövesi ja puuttuvat hinnat: kun aikataulu vanhenee ja palvelin antoi perustason (`perus_c`, 50–60 °C), vesi asetetaan perustasolle eikä
+    laitteen omaan aiempaan asetukseen, joka voi olla alle 50 °C (legionella) tai yli 60 °C (palovamma). Alkuperäinen tila säilyy tallessa ja
+    palautetaan vasta poistossa (käyttäjä lopettaa ohjauksen). Käsin-muutos perustasolla: tauko, eikä mitään palauteta.
   · 🔴 Vain `climate.*` ja `water_heater.*`; entiteetin pitää olla olemassa. Tavoite laitteen min/max-rajojen sisällä.
   · 🔴 Uusi aikataulu pienemmällä versiolla hylätään (`vanhentunut_versio`); sama tai suurempi korvaa.
   · 🔴 Palautus talteen otettuun tilaan (hvac_mode, temperature, preset_mode) vanhenemisessa ja poistossa. Talteen otto vain kerran
@@ -37,6 +40,7 @@ KELLO_VARA_S = 300          # näin paljon kello saa siirtyä taaksepäin ennen 
 PALAUTUS_ODOTUS_S = 7 * 24 * 3600
 TAUKO_S = 2 * 3600          # käsin-ohitus: ohjaus keskeytyy 2 h (Niko 17.12.2026)
 ARMAHDUS_S = 120            # komennon jälkeen laitteelle annetaan tämän verran aikaa päivittyä, ennen kuin poikkeama tulkitaan käsin-muutokseksi
+KAYTTOVESI_C = (50.0, 60.0)  # Homen käyttöveden rajat (sama kuin klevra-home lammitysOhjaus.js KAYTTOVESI)
 TOLERANSSI_C = 0.3          # tavoitteen poikkeama, jonka alle ei reagoida (laitteen pyöristys)
 LAMMIN_TILAT = ("heat", "auto", "heat_cool")
 KH = re.compile(r"^[A-Za-z0-9_-]{1,80}$")
@@ -83,6 +87,7 @@ class LammitysAikataulut:
                     "talteen": r.get("talteen"), "ajettu": r.get("ajettu"), "virhe": r.get("virhe"),
                     "odotettu": r.get("odotettu"), "tauko_asti": r.get("tauko_asti"), "tauko_syy": r.get("tauko_syy"),
                     "nahty": r.get("nahty"), "poistettu": bool(r.get("poistettu")),
+                    "perus_c": r.get("perus_c"), "perustasolla": bool(r.get("perustasolla")),
                 }
             except (KeyError, TypeError, ValueError):
                 continue   # korruptoitunutta riviä ei ajeta
@@ -92,9 +97,9 @@ class LammitysAikataulut:
 
     # ── Pyynnöt ────────────────────────────────────────────────────────
 
-    def aseta(self, entity_id, kh, versio, voimassa_asti, jaksot, laite, nyt):
+    def aseta(self, entity_id, kh, versio, voimassa_asti, jaksot, laite, nyt, perus_c=None):
         """Tallenna aikataulu. `laite` = {domain, tila, temperature, min_temp, max_temp, hvac_modes, preset_modes} tai None (ei löydy).
-        Palauttaa {"voimassa_asti": epoch (leikattu)}."""
+        `perus_c` (vain käyttövesi): taso, jolle vesi jää, kun aikataulu vanhenee. Palauttaa {"voimassa_asti": epoch (leikattu)}."""
         if not isinstance(entity_id, str) or not ENTITY.match(entity_id):
             raise LammitysVirhe("entiteetti_ei_kelpaa")
         if laite is None:
@@ -106,7 +111,7 @@ class LammitysAikataulut:
         vanha = self.a.get(entity_id)
         if vanha is not None and versio < vanha["versio"] and not vanha.get("poistettu") and nyt < vanha["voimassa_asti"]:
             raise LammitysVirhe("vanhentunut_versio")
-        asti = min(lue_aika(voimassa_asti), nyt + MAX_KESTO_S)   # 🔴 6 h katto
+        asti = min(lue_aika(voimassa_asti), nyt + MAX_KESTO_S)   # 🔴 36 h katto
         if asti <= nyt:
             raise LammitysVirhe("voimassa_asti_mennyt")
         if not isinstance(jaksot, list) or not jaksot or len(jaksot) > MAX_JAKSOJA:
@@ -126,10 +131,17 @@ class LammitysAikataulut:
                 if (rajat[0] is not None and tavoite < rajat[0]) or (rajat[1] is not None and tavoite > rajat[1]):
                     raise LammitysVirhe("tavoite_rajan_ulkopuolella")
             puhdas.append({"alku": alku, "tila": j["tila"], "tavoite": tavoite})
+        if perus_c is not None:
+            perus_c = _luku(perus_c)
+            if not entity_id.startswith("water_heater.") or not KAYTTOVESI_C[0] <= perus_c <= KAYTTOVESI_C[1]:
+                raise LammitysVirhe("perus_ei_kelpaa")
+            if (rajat[0] is not None and perus_c < rajat[0]) or (rajat[1] is not None and perus_c > rajat[1]):
+                raise LammitysVirhe("tavoite_rajan_ulkopuolella")
         self.a[entity_id] = {
             "kh": kh, "versio": versio, "voimassa_asti": asti, "jaksot": puhdas,
             "talteen": vanha["talteen"] if vanha else None,   # alkuperäinen tila säilyy aikataulun vaihdossa
             "ajettu": None, "virhe": None, "odotettu": None, "nahty": nyt, "poistettu": False,
+            "perus_c": perus_c, "perustasolla": False,
             **({"tauko_asti": vanha["tauko_asti"], "tauko_syy": vanha.get("tauko_syy")} if vanha and vanha.get("tauko_asti") else {}),   # tauko säilyy uuden version yli
         }
         return {"voimassa_asti": asti}
@@ -243,6 +255,20 @@ class LammitysAikataulut:
                 o["preset"] = arvo
         return o if len(o) > 1 else None
 
+    def _kasin_muutos(self, eid, r, nyt, laite_fn):
+        """Tarkista, onko käyttäjä muuttanut laitetta komennon jälkeen. True = tauko alkoi."""
+        # 🔴 Käsin-muutos tunnistetaan vain, kun laite on ENSIN noudattanut komentoa (täsmäsi odotettuun) ja poikkeaa siitä vasta sen jälkeen.
+        #    Laite, joka ei noudata komentoa lainkaan (komento epäonnistui, laite ei tottele), ei saa pysäyttää aikataulua «käsin-muutoksena».
+        laite = laite_fn(eid)
+        p = self._poikkeaa(eid, r["odotettu"], laite) if laite is not None and r.get("odotettu") else None
+        if p is False:
+            r["odotettu"]["vahvistettu"] = True
+        elif p is True and r["odotettu"].get("vahvistettu") and nyt - r["odotettu"]["aika"] >= ARMAHDUS_S:
+            r["tauko_asti"], r["tauko_syy"] = nyt + TAUKO_S, "kasin_muutos"
+            r["talteen"], r["odotettu"], r["ajettu"] = None, None, None   # käsin asetettua tilaa ei palauteta
+            return True
+        return False
+
     def tick(self, nyt, laite_fn):
         """Aja aikataulut. `laite_fn(entity_id)` → laitekuvaus tai None. Palauttaa toimet (ja päivittää talteen/ajettu/virhe/tauko)."""
         toimet = []
@@ -251,11 +277,23 @@ class LammitysAikataulut:
             if r.get("nahty") and nyt < r["nahty"] - KELLO_VARA_S:   # 🔴 kello jäljessä: ei päätöksiä väärällä ajalla
                 continue
             r["nahty"] = nyt
+            if r.get("perustasolla") and not r.get("poistettu"):   # aikataulu vanheni aiemmin: vain käsin-muutos seurataan, ei uusia komentoja
+                if r.get("tauko_asti"):
+                    if nyt >= r["tauko_asti"]:
+                        del self.a[eid]
+                else:
+                    self._kasin_muutos(eid, r, nyt, laite_fn)
+                continue
             if nyt >= r["voimassa_asti"]:        # 🔴 vanheni → palautus talteen otettuun tilaan, aikataulu pois (käsin-muutoksen jälkeen ei talteen otettua tilaa)
                 if r.get("talteen") and not self._saatavilla(laite_fn(eid)) and nyt - r["voimassa_asti"] < PALAUTUS_ODOTUS_S:
                     continue
                 if r.get("talteen") and not self._saatavilla(laite_fn(eid)):
                     del self.a[eid]
+                    continue
+                if r.get("talteen") and r.get("perus_c") is not None and not r.get("poistettu"):   # 🔴 hinnat loppuivat: perustaso, alkuperäinen tila jää talteen
+                    uudet = [("wh_lampo", eid, r["perus_c"])]
+                    r["perustasolla"], r["odotettu"] = True, self._odotettu(eid, None, uudet, nyt)
+                    toimet += uudet
                     continue
                 toimet += self._palauta(eid, r["talteen"]) if r.get("talteen") else []
                 del self.a[eid]
@@ -266,15 +304,7 @@ class LammitysAikataulut:
                     continue
                 r["tauko_asti"], r["tauko_syy"], r["ajettu"] = None, None, None   # tauko päättyi: nykyisen jakson komento ajetaan taas
             elif r.get("odotettu"):
-                # 🔴 Käsin-muutos tunnistetaan vain, kun laite on ENSIN noudattanut komentoa (täsmäsi odotettuun) ja poikkeaa siitä vasta sen jälkeen.
-                #    Laite, joka ei noudata komentoa lainkaan (komento epäonnistui, laite ei tottele), ei saa pysäyttää aikataulua «käsin-muutoksena».
-                laite0 = laite_fn(eid)
-                p = self._poikkeaa(eid, r["odotettu"], laite0) if laite0 is not None else None
-                if p is False:
-                    r["odotettu"]["vahvistettu"] = True
-                elif p is True and r["odotettu"].get("vahvistettu") and nyt - r["odotettu"]["aika"] >= ARMAHDUS_S:
-                    r["tauko_asti"], r["tauko_syy"] = nyt + TAUKO_S, "kasin_muutos"
-                    r["talteen"], r["odotettu"], r["ajettu"] = None, None, None   # käsin asetettua tilaa ei palauteta
+                if self._kasin_muutos(eid, r, nyt, laite_fn):
                     continue
             i = self._jakso(r, nyt)
             if i is None or r.get("ajettu") == i:
@@ -307,9 +337,9 @@ class LammitysAikataulut:
         `laite_fn` annettuna mukaan tulevat laitteen mitattu lämpö (`laite_c`) ja laitteen tavoite (`laite_tavoite_c`): Klevra Home tallentaa ne tarkastukseen."""
         ulos = []
         for eid, r in self.a.items():
-            if r.get("poistettu"):
+            if r.get("poistettu") or (r.get("perustasolla") and not r.get("tauko_asti")):   # aikataulu ei ole ajossa
                 continue
-            i = self._jakso(r, nyt)
+            i = None if r.get("perustasolla") else self._jakso(r, nyt)
             j = r["jaksot"][i] if i is not None else None
             ulos.append({
                 "entity_id": eid, "kh": r["kh"], "versio": r["versio"], "voimassa_asti": iso(r["voimassa_asti"]),
