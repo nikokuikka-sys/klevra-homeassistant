@@ -1,4 +1,6 @@
 """⬆️ Palvelimen `varatut` oikeilla rekistereillä: myös alalaitteen (Shellyn kanava) ja yli 20 entiteetin laitteen ohjattu kytkin ohitetaan."""
+import inspect
+
 from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers import entity_registry as er
 from pytest_homeassistant_custom_component.common import MockConfigEntry
@@ -11,8 +13,12 @@ def _rakenna(hass):
     entry.add_to_hass(hass)
     d, e = dr.async_get(hass), er.async_get(hass)
     emo = d.async_get_or_create(config_entry_id=entry.entry_id, identifiers={("shelly", "emo")}, name="Emo")
+    # Uusi HA: via_device_id; vanha: via_device (tunniste).
+    uusi = "via_device_id" in inspect.signature(d.async_get_or_create).parameters
+    emolaite = {"via_device_id": emo.id} if uusi else {"via_device": ("shelly", "emo")}
     kanava = d.async_get_or_create(config_entry_id=entry.entry_id, identifiers={("shelly", "emo_1")}, name="Kanava",
-                                   via_device=("shelly", "emo"))
+                                   **emolaite)
+    assert kanava.via_device_id == emo.id
     muu = d.async_get_or_create(config_entry_id=entry.entry_id, identifiers={("shelly", "muu")}, name="Muu")
 
     def ent(domain, tunnus, laite):
