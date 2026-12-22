@@ -2,11 +2,14 @@
 from homeassistant.components.select import SelectEntity
 
 from .kotipoissa import KOTIPOISSA_AVAIN, TILA_SANA
+from .yksimerkinta import on_omistaja
 
 SANASTA = {v: k for k, v in TILA_SANA.items()}
 
 
 async def async_setup_entry(hass, entry, async_add_entities):
+    if not on_omistaja(hass, entry):
+        return      # 👥 yhteinen entiteetti kuuluu toiselle Klevra-merkinnälle
     hallinta = hass.data.get(KOTIPOISSA_AVAIN)
     if hallinta is not None:
         e = KlevraKotonaPoissa(hallinta)

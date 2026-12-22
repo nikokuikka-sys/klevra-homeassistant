@@ -34,7 +34,7 @@ def test_rpc_kooste():
     k = SA.rpc_kooste("Eteinen", "SNSW-001X16EU", 2, "A8:03:2A:B1:23:45", "192.168.1.50", RPC_CONFIG, HOOKS)
     assert k["mac"] == "a8032ab12345" and k["gen"] == 2 and k["toiminnot_luettu"] is True
     assert k["inputit"] == [{"id": 0, "tyyppi": "button", "nimi": "Kytkin", "kaytossa": True}, {"id": 1, "tyyppi": "switch", "nimi": None, "kaytossa": True}]
-    assert k["kytkimet"] == [{"id": 0, "in_mode": "detached", "nimi": "Rele"}]
+    assert k["kytkimet"] == [{"id": 0, "laji": "switch", "in_mode": "detached", "nimi": "Rele"}]
     t = k["toiminnot"][0]
     assert t["tapahtuma"] == "input.button_push" and t["cid"] == 0
     assert [x["isanta"] for x in t["kohteet"]] == ["192.168.1.51", "192.168.1.52"] and t["kohteet"][1]["parametrit"] == {"id": "1", "on": "false"}

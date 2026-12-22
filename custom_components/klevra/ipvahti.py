@@ -19,6 +19,7 @@ SEURATTAVAT = ("vallox", "shelly")
 EI_KAYNNISSA_MIN = 10
 HAUN_VALI_MIN = 30
 LOKI_MAX = 20
+ODOTUS_MAX_S = 7 * 86400   # suorien toimintojen osoitepäivitystä yritetään enintään viikon
 _MAC = re.compile(r"^[0-9a-f]{2}(:[0-9a-f]{2}){5}$")
 
 
@@ -130,14 +131,16 @@ class IpVahti:
         self._haku = {}
         self._purut = []
         self._mykka = {}
+        self.odottaa = {}   # {kohteen mac: alkoi}: osoite vaihtui, Klevran suorat toiminnot (shellysuora.py) päivittämättä
 
     async def lataa(self):
         d = await self._varasto.async_load() or {}
         self.kirjaukset = {k: v for k, v in (d.get("kirjaukset") or {}).items() if isinstance(v, dict)}
         self.loki = list(d.get("loki") or [])[-LOKI_MAX:]
+        self.odottaa = dict(d.get("odottaa") or {})
 
     async def tallenna(self):
-        await self._varasto.async_save({"kirjaukset": self.kirjaukset, "loki": self.loki[-LOKI_MAX:]})
+        await self._varasto.async_save({"kirjaukset": self.kirjaukset, "loki": self.loki[-LOKI_MAX:], "odottaa": self.odottaa})
 
     def kaynnista(self):
         from datetime import timedelta
@@ -168,6 +171,8 @@ class IpVahti:
                 self._ei_kaynnissa.pop(e.entry_id, None)
                 mac = shelly_mac_entrysta(e.unique_id) if e.domain == "shelly" else tunniste_osoitteesta(arp, host)
                 vanha = self.kirjaukset.get(e.entry_id) or {}
+                if e.domain == "shelly" and mac and vanha.get("mac") == mac and vanha.get("host") and vanha.get("host") != host:
+                    self.__dict__.setdefault("odottaa", {})[mac] = nyt   # osoite vaihtui (HA:n oma haku, käyttäjän vahvistus tai kiinteä IP)
                 if mac and (vanha.get("mac") != mac or vanha.get("host") != host):
                     self.kirjaukset[e.entry_id] = {"host": host, "mac": mac}
                     muuttui = True
@@ -185,8 +190,52 @@ class IpVahti:
             self._haku[e.entry_id] = nyt
             if await self._vaihda(e, kirjaus):
                 muuttui = True
+        if getattr(self, "odottaa", None) and await self._paivita_suorat(nyt):
+            muuttui = True
         if muuttui:
             await self.tallenna()
+
+    async def _paivita_suorat(self, nyt):
+        """Kytkimissä olevien Klevran toimintojen URL:t kohteen uuteen osoitteeseen. Jää odottamaan, kunnes jokainen Gen2+ Shelly on
+        ehditty käydä läpi (enintään ODOTUS_MAX_S). Palauttaa True, jos odottavien lista muuttui. Ei koskaan heitä eikä lokita osoitteita."""
+        import asyncio
+
+        from . import laitehaku
+        from . import shellysuora as SS
+        from .shellyip import entry_macilla
+
+        ennen = len(self.odottaa)
+        for mac, alkoi in list(self.odottaa.items()):
+            try:
+                shellyt = self.hass.config_entries.async_entries("shelly")
+                kohde = entry_macilla(shellyt, mac)
+                if kohde is None or nyt - alkoi > ODOTUS_MAX_S:
+                    del self.odottaa[mac]
+                    continue
+                host = SS.osoite((kohde.data or {}).get("host"), (kohde.data or {}).get("port"))
+                if await laitehaku.shelly_info(host) != mac:
+                    continue
+                kaikki = True
+                for e in shellyt:
+                    data = getattr(e, "runtime_data", None)
+                    if (getattr(e, "disabled_by", None) or (e.data or {}).get("gen") == 1 or (e.data or {}).get("sleep_period")
+                            or getattr(getattr(data, "block", None), "device", None) is not None):
+                        continue   # Gen1 ja nukkuvat: niissä ei ole Klevran toimintoja
+                    rpc = getattr(getattr(data, "rpc", None), "device", None)
+                    if rpc is None or not getattr(rpc, "initialized", False):
+                        kaikki = False
+                        continue
+                    try:
+                        async with self.hass.data.setdefault("klevra_shellysuora_lukko", asyncio.Lock()):
+                            await SS.paivita_osoite(rpc, mac, host)
+                    except Exception as virhe:  # noqa: BLE001
+                        _LOGGER.debug("suoran toiminnon osoitepäivitys epäonnistui (%s)", type(virhe).__name__)
+                        kaikki = False
+                if kaikki:
+                    del self.odottaa[mac]
+            except Exception:  # noqa: BLE001  vahti ei kaada HA:ta
+                continue
+        return len(self.odottaa) != ennen
 
     async def _mykka_kasittely(self, entry, nyt):
         """📌 H1: entry on `loaded`, mutta kaikki sen entiteetit ovat `unavailable` ≥ MYKKA_MIN min. Laite vastaa entryn osoitteessa → ladataan
@@ -246,6 +295,8 @@ class IpVahti:
         vanha_host = (entry.data or {}).get("host")
         self.hass.config_entries.async_update_entry(entry, data={**entry.data, "host": uusi})
         self.kirjaukset[entry.entry_id] = {"host": uusi, "mac": kirjaus["mac"]}
+        if entry.domain == "shelly":
+            self.__dict__.setdefault("odottaa", {})[kirjaus["mac"]] = time.time()
         self.loki = (self.loki + [{"aika": int(time.time()), "domain": entry.domain, "otsikko": str(entry.title)[:60],
                                    "vanha": vanha_host, "uusi": uusi}])[-LOKI_MAX:]
         self._ei_kaynnissa.pop(entry.entry_id, None)

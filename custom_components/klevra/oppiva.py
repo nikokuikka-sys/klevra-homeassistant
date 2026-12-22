@@ -96,6 +96,9 @@ TASANNE_S = 15 * 60          # 1.49.0: 15 min (ennen 20) — 1.45.0: näin kauan
 NOUSU_IKKUNA_S = 45 * 60     # 1.45.0: käynnistys perustason yli vaatii näin tuoreen nousun
 KAYRA_S = 600                # käyrän piste 10 min
 KAYRA_PISTEITA = 48 * 6      # 48 h
+TAUKO_NOUSU = 10.0           # %-yks. tauon alimmasta lukemasta: uusi suihku tauon aikana (Niko 22.12.2026)
+KASIN_TAUKO_S = 10 * 60      # käsin sammutuksen jälkeen uusi suihku voi käynnistää aikaisintaan näin pitkän ajan päästä
+JALKI_S = 2 * 3600           # käynnin jälkeen äkillinen nousu käynnistää vasta kosteusrajan yli (pomppaus, ei suihku)
 TAPAHTUMIA = 500             # 1.42.0: pitkän historian käynnit ja lajikorjaukset
 
 
@@ -184,6 +187,9 @@ class Oppiva:
         self.este_taso = t.get("este_taso")
         # ✋ 1.153.5: asukas sammutti puhaltimen käsin → ei uutta käynnistystä samasta kosteudesta (ks. `sammutettu_kasin`).
         self.kasin_pois = bool(t.get("kasin_pois"))
+        # 🚿 22.12.2026: tauon alin lukema ja alku, jotta uusi suihku tunnistetaan tauon aikana.
+        self.tauko_pohja = t.get("tauko_pohja")
+        self.tauko_alkoi = t.get("tauko_alkoi")
         # 🕚 1.153.5: Home Assistantin aikavyöhyke (puhallin.py asettaa). None = prosessin vyöhyke.
         self.vyohyke = None
 
@@ -196,7 +202,7 @@ class Oppiva:
             "kuivaus_asti": self.kuivaus_asti, "huippu": self.huippu, "tapahtumat": self.tapahtumat,
             "viimeisin": self.viimeisin, "lampo": self.lampo, "alkuanalyysi": self.alkuanalyysi,
             "kayra": self.kayra, "lyhyt_l": self.lyhyt_l, "sauna_huippu_l": self.sauna_huippu_l, "este_taso": self.este_taso,
-            "kasin_pois": self.kasin_pois,
+            "kasin_pois": self.kasin_pois, "tauko_pohja": self.tauko_pohja, "tauko_alkoi": self.tauko_alkoi,
             "sauna_l": self.sauna_l, "kayra_s": self.kayra_s, "lyhyt_s": self.lyhyt_s, "sauna_huippu_s": self.sauna_huippu_s,
         }
 
@@ -244,8 +250,30 @@ class Oppiva:
         """✋ 1.153.5 (Niko 21.12.2026 «sammuttelen sitä»): asukkaan sammutus pitää. Tauon jälkeen puhallin käynnistyy
         itsestään vasta, kun kosteus on käynyt tavallisella tasolla, tai uudesta äkillisestä noususta (suihku)."""
         self._lopeta(nyt, "kasin_pois")
-        self.tila, self.tauko_asti = "tauko", nyt + self.aset["tauko_min"] * 60
+        self._tauolle(nyt)
         self.kasin_pois = True
+
+    def _tauolle(self, nyt):
+        self.tila, self.tauko_asti = "tauko", nyt + self.aset["tauko_min"] * 60
+        self.tauko_alkoi, self.tauko_pohja = nyt, self.viimeisin
+
+    def _suihku_tauolla(self, nyt, kosteus, perus):
+        """🚿 [Niko 22.12.2026 klo 8.47: kosteus 83 %, puhallin tauolla klo 9.06 asti]. Uusi suihku tauon aikana: kosteus nousee
+        äkillisesti, vähintään TAUKO_NOUSU yli tauon alimman lukeman ja yli kosteusrajan. Tasaisen kostea tila ei katkaise taukoa."""
+        self.tauko_pohja = kosteus if self.tauko_pohja is None else min(self.tauko_pohja, kosteus)
+        if self.kasin_pois and nyt - (self.tauko_alkoi or nyt) < KASIN_TAUKO_S:
+            return False
+        a = self.aset
+        return (kosteus >= self.tauko_pohja + TAUKO_NOUSU and self._nousu(nyt, kosteus, 5 * 60) >= a["akillinen"]
+                and (perus is None or kosteus >= perus + a["nousu"]))
+
+    def _akillisen_raja(self, nyt, perus):
+        """🔁 [Niko 22.12.2026 «alkaa huutamaan vähän väliä»]. Kun puhallin pysähtyy, kosteus pomppaa hetkeksi muutaman prosentin.
+        Kaksi tuntia käynnin jälkeen äkillinen nousu käynnistää vasta asukkaan kosteusrajan yli, muulloin rajan puolivälistä."""
+        if perus is None:
+            return 0.0
+        loppu = (self.tapahtumat[-1].get("loppu") or 0) if self.tapahtumat else 0
+        return perus + self.aset["nousu"] * (1.0 if nyt - loppu < JALKI_S else 0.5)
 
     def hiljaista(self, nyt):
         """🌙 1.47.0: onko nyt hiljainen aika (asukkaan asettama yö)."""
@@ -307,8 +335,9 @@ class Oppiva:
         sammuttamisen?»]. Puhallin käy, mutta Klevra ei käynnistänyt sitä (käsin, toinen automaatio tai Varttivahti):
         otetaan käynti hoitoon, jolloin se sammutetaan kuten oma käynti, kun tila on kuiva ja lasku tasaantunut
         (aikaisintaan `kasin_min_min`), tai enimmäisajan jälkeen. True, jos otettiin hoitoon."""
-        if not self.aset.get("kasin_sammutus") or self.tila != "odottaa" or self.profiili["jatkuva"]:
+        if not self.aset.get("kasin_sammutus") or self.tila not in ("odottaa", "tauko") or self.profiili["jatkuva"]:
             return False
+        self.tauko_asti = None   # asukas käynnisti tauon aikana: tauko päättyy
         self._aloita(nyt, "kay", "kasin_paalle", self.viimeisin if self.viimeisin is not None else 0.0)
         perus, _ = self.perustaso(nyt)
         if perus is not None:
@@ -324,7 +353,7 @@ class Oppiva:
         self.alkoi = None
         self.syy = syy
         if syy == "maksimiajan_tauko":
-            self.tila, self.tauko_asti = "tauko", nyt + self.aset["tauko_min"] * 60
+            self._tauolle(nyt)
         else:
             self.tila = "odottaa"
         return "pois"
@@ -486,7 +515,10 @@ class Oppiva:
 
         if self.tila == "tauko":
             if self.tauko_asti and nyt < self.tauko_asti:
-                return None
+                if not self._suihku_tauolla(nyt, kosteus, perus):
+                    return None
+                self.tauko_asti = None
+                return self._aloita(nyt, "kay", "akillinen_nousu", kosteus)
             self.tila, self.tauko_asti = "odottaa", None
 
         if self.kasin_pois and perus is not None and kosteus <= perus + a["pois_marginaali"]:
@@ -498,7 +530,7 @@ class Oppiva:
                 return None
             if a["yla"] is not None and kosteus >= a["yla"]:
                 return self._aloita(nyt, "kay", "yli_rajan", kosteus)
-            if self._nousu(nyt, kosteus, 5 * 60) >= a["akillinen"]:
+            if self._nousu(nyt, kosteus, 5 * 60) >= a["akillinen"] and kosteus >= self._akillisen_raja(nyt, perus):
                 return self._aloita(nyt, "kay", "akillinen_nousu", kosteus)
             if perus is not None and kosteus >= perus + a["nousu"]:
                 # 🧠 1.45.0 [Niko 15.12.2026: «puhallin huutaa kokoajan … ymmärtää paremmin mikä on suihkusta tullutta
@@ -535,7 +567,9 @@ class Oppiva:
         # 🧠 1.45.0: kosteus ei enää laske, vaikka puhallin käy → suihkun kosteus on poistettu ja loput on tilan yleistä
         # kosteutta, jota imemällä ei saa pois. Sammutetaan ja muistetaan taso, ettei sama käynnistä uudelleen.
         tasanne = self._vaihtelu(nyt, TASANNE_S)
-        if self.tila == "kay" and tasanne is not None and tasanne <= a["tasaantuminen"] and kesto_min >= max(minimi, 20):
+        # 22.12.2026: ehdottoman ylärajan yli ei sammuteta «ei laske» -syyllä; muuten yläraja käynnisti puhaltimen heti uudelleen.
+        yli_ylarajan = a["yla"] is not None and kosteus >= a["yla"]
+        if self.tila == "kay" and not yli_ylarajan and tasanne is not None and tasanne <= a["tasaantuminen"] and kesto_min >= max(minimi, 20):
             self.este_taso = round(kosteus, 1)
             return self._lopeta(nyt, "ei_laske")
         return None

@@ -44,6 +44,7 @@ import os
 import re
 
 from .const import DOMAIN, OLETUS_PALVELIN
+from .yksimerkinta import liitoksen_tila, tunnettu
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -316,18 +317,8 @@ def pyyhi_tunnus(polku):
         return False
 
 
-def jo_asennettu(hass):
-    """Onko Klevra jo liitetty. Toinen asennus lähettäisi datan tuplana."""
-    try:
-        return bool(hass.config_entries.async_entries(DOMAIN))
-    except Exception:  # pragma: no cover - HA:n sisäinen muutos
-        return False
-
-
 async def liita(hass, liitos):
-    """Luo asennus itse. Palauttaa True jos asennus syntyi tai on jo olemassa."""
-    if jo_asennettu(hass):
-        return True
+    """Luo asennus tai päivitä 401-merkintä uuteen tunnukseen (config_flow._liita). True, kun tunnus on käytössä."""
     tulos = await hass.config_entries.flow.async_init(
         DOMAIN,
         context={"source": "import"},
@@ -338,6 +329,9 @@ async def liita(hass, liitos):
     # Muu abort (esim. tunnus ei kelpaa) ei ole onnistuminen: vahti jatkaa.
     if tyyppi == "create_entry":
         _LOGGER.info("Klevra: liitettiin kortilta (lähde %s)", liitos.get("lahde"))
+        return True
+    if tyyppi == "abort" and tulos.get("reason") == "tunnus_paivitetty":
+        _LOGGER.info("Klevra: olemassa oleva merkintä päivitettiin uuteen tunnukseen (lähde %s)", liitos.get("lahde"))
         return True
     if tyyppi == "abort" and tulos.get("reason") == "already_configured":
         return True
@@ -367,22 +361,31 @@ async def vahdi(hass, tiedostot=None, ymparisto=None, vali=VALI_S, katto=VALI_KA
     🔴 VERKKOKYSELY EI SAA HIDASTAA ENSIMMÄISTÄ KIERROSTA TURHAAN: jos
     laitetietoja ei ole kortilla lainkaan, kyselyä ei tehdä kertaakaan.
 
+    🔁 UUDELLEENLIITOS (22.12.2026): vahti jatkaa liitoksen jälkeenkin, mutta vain
+    katsoo muistista, saako tunnus 401. Vasta silloin se hakee uutta tunnusta, ja
+    `config_flow` päivittää saman merkinnän. Toimivaan liitokseen ei kosketa.
+
     `kierroksia` ja `hae` ovat vartijaa varten: ilman niitä vahti jatkaa
-    kunnes liitos syntyy ja käyttää HA:n omaa istuntoa.
+    ja käyttää HA:n omaa istuntoa.
     """
     v = vali
     n = 0
     laitetiedot = lue_laitetiedot(laitetiedostot, ymparisto)
     while kierroksia is None or n < kierroksia:
         n += 1
-        if jo_asennettu(hass):
-            return n
-        liitos = lue_liitos(tiedostot, ymparisto)
-        if liitos is None and laitetiedot is not None:
-            liitos = await nouda_palvelimelta(hass, laitetiedot, hae=hae)
-        if liitos and await liita(hass, liitos):
-            pyyhi_tunnus(liitos["lahde"] if str(liitos["lahde"]).startswith("/") else None)
-            return n
+        if liitoksen_tila(hass) == "kunnossa":
+            v = katto
+        else:
+            liitos = lue_liitos(tiedostot, ymparisto)
+            # Kelpaamaton vanha tunnus samassa lähteessä ei saa estää kortin omaa kyselyä.
+            if liitos is not None and tunnettu(hass, liitos["tunnus"]):
+                liitos = None
+            if liitos is None and laitetiedot is not None:
+                liitos = await nouda_palvelimelta(hass, laitetiedot, hae=hae)
+                if liitos is not None and tunnettu(hass, liitos["tunnus"]):
+                    liitos = None
+            if liitos and await liita(hass, liitos):
+                pyyhi_tunnus(liitos["lahde"] if str(liitos["lahde"]).startswith("/") else None)
         if kierroksia is not None and n >= kierroksia:
             return n
         await asyncio.sleep(v)

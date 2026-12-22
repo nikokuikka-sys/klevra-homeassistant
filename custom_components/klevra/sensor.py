@@ -13,28 +13,15 @@ import time
 from homeassistant.components.sensor import RestoreSensor, SensorDeviceClass, SensorEntity, SensorStateClass
 from homeassistant.const import UnitOfEnergy, UnitOfPower
 from homeassistant.core import callback
-from homeassistant.helpers import device_registry, entity_registry
+from homeassistant.helpers import entity_registry
 from homeassistant.helpers.event import async_call_later, async_track_state_change_event, async_track_time_interval
 
 from .cubicsecure import on_paristojannite, paristo_prosentti, paristo_tunnus
+from .laiteliitos import liita, lisaa_kun_lahde_on
 from .laskenta import (VARAAJAT_MAX, Kiuas, Varaaja, arvioi_teho, kelpo_kiuas, kelpo_liitetyt, kelpo_teho, kelpo_varaaja,
                        kertyma_kwh, liitetty_tunnus)
 
 PAIVITYS = timedelta(seconds=60)
-
-
-def _laitetieto(hass, eid):
-    """Lähdelaitteen DeviceInfo, jotta anturit kuuluvat samaan laitteeseen. None, jos laitetta ei ole."""
-    try:
-        merkinta = entity_registry.async_get(hass).async_get(eid)
-        if merkinta is None or not merkinta.device_id:
-            return None
-        laite = device_registry.async_get(hass).async_get(merkinta.device_id)
-        if laite is None or not laite.identifiers:
-            return None
-        return {"identifiers": set(laite.identifiers)}
-    except Exception:  # noqa: BLE001 – rekisterin muutos ei saa estää antureita
-        return None
 
 
 def _rekisterinimi(hass, eid):
@@ -52,20 +39,19 @@ async def async_setup_entry(hass, entry, async_add_entities):
         k = kelpo_teho(w)
         if k is not None and isinstance(eid, str) and "." in eid:
             tehot[eid] = k
-    uudet = []
+    luojat = []     # (lähde, funktio → anturit): anturia ei luoda, jos lähdettä ei ole
     varaajat_kaytossa = varaajat(hass, entry)
     for eid, w in tehot.items():
         if eid in varaajat_kaytossa:
             continue    # ♨️ varaajalla on oma arvio (VaraajaTeho/-Energia): toinen lähde tuplaisi kulutuksen
-        uudet.append(ArvioituTeho(hass, entry, eid, w))
-        uudet.append(ArvioituEnergia(hass, entry, eid, w))
+        luojat.append((eid, lambda eid=eid, w=w: [ArvioituTeho(hass, entry, eid, w), ArvioituEnergia(hass, entry, eid, w)]))
     # 🔌 1.63.0: liitetyt kuormat (esim. Elisa Viihde → «Televisio» 155 W): oma arvioanturipari kullekin, sama päälläolo.
     for eid, lista in (entry.options.get("liitetyt") or {}).items():
         if not isinstance(eid, str) or "." not in eid:
             continue
         for k in kelpo_liitetyt(lista) or []:
-            uudet.append(ArvioituTeho(hass, entry, eid, k["teho_w"], liitetty=k["nimi"]))
-            uudet.append(ArvioituEnergia(hass, entry, eid, k["teho_w"], liitetty=k["nimi"]))
+            luojat.append((eid, lambda eid=eid, k=k: [ArvioituTeho(hass, entry, eid, k["teho_w"], liitetty=k["nimi"]),
+                                                      ArvioituEnergia(hass, entry, eid, k["teho_w"], liitetty=k["nimi"])]))
     # 🧖 Saunan kiuas löylyhuoneen lämpöanturin mukaan (Niko 16.12.2026): yksi tilakone, teho- ja energia-anturi.
     for eid, raaka in list((entry.options.get("kiukaat") or {}).items())[:2]:
         k = kelpo_kiuas(raaka) if isinstance(eid, str) and eid.startswith("sensor.") else None
@@ -74,15 +60,13 @@ async def async_setup_entry(hass, entry, async_add_entities):
         kiuas = Kiuas(k["teho_w"], k["asetukset"])
         kiuas.alustettu = False         # KiuasEnergia alustaa tilan lämpöhistoriasta (uudelleenkäynnistys kesken saunan)
         kiuas.kuuntelijat = []          # KiuasTila päivittyy, kun energia-anturi on syöttänyt havainnon
-        uudet.append(KiuasTeho(hass, eid, k, kiuas))
-        uudet.append(KiuasEnergia(hass, eid, k, kiuas))
-        uudet.append(KiuasTila(hass, eid, k, kiuas))
+        luojat.append((eid, lambda eid=eid, k=k, kiuas=kiuas: [KiuasTeho(hass, eid, k, kiuas), KiuasEnergia(hass, eid, k, kiuas),
+                                                              KiuasTila(hass, eid, k, kiuas)]))
     # ♨️ HALLINTA 84: lämminvesivaraajan laskennallinen kulutus (water_heater.*): teho ja energia; «lämmittää» binary_sensor.py:ssä.
     for eid, k in varaajat_kaytossa.items():
         malli = varaaja_malli(hass, entry, eid, k)
-        uudet.append(VaraajaTeho(hass, eid, k, malli))
-        uudet.append(VaraajaEnergia(hass, eid, k, malli))
-    async_add_entities(uudet)
+        luojat.append((eid, lambda eid=eid, k=k, malli=malli: [VaraajaTeho(hass, eid, k, malli), VaraajaEnergia(hass, eid, k, malli)]))
+    lisaa_kun_lahde_on(hass, entry, async_add_entities, "sensor", luojat)
 
     # 🔋 1.83.1: CubicDetectorin paristo % ha-lksystemsin jännitteestä (cubicsecure.py), uudet laitteet rekisteristä.
     paristot = set()
@@ -91,16 +75,13 @@ async def async_setup_entry(hass, entry, async_add_entities):
     def lisaa_paristot(_e=None):
         try:
             rek = entity_registry.async_get(hass)
-            laitteet = device_registry.async_get(hass)
         except Exception:  # noqa: BLE001 – rekisteri puuttuu (testi) tai muuttuu: arvioanturit eivät saa estyä
             return
         lisat = []
         for e in list(rek.entities.values()):
             if on_paristojannite(e.platform, e.unique_id) and e.entity_id not in paristot:
                 paristot.add(e.entity_id)
-                laite = laitteet.async_get(e.device_id) if e.device_id else None
-                lisat.append(CubicDetectorParisto(hass, e.entity_id, paristo_tunnus(e.unique_id),
-                                                  laite.identifiers if laite else None))
+                lisat.append(CubicDetectorParisto(hass, e.entity_id, paristo_tunnus(e.unique_id)))
         if lisat:
             async_add_entities(lisat)
 
@@ -117,13 +98,12 @@ class CubicDetectorParisto(SensorEntity):
     _attr_state_class = SensorStateClass.MEASUREMENT
     _attr_native_unit_of_measurement = "%"
 
-    def __init__(self, hass, lahde, tunnus, tunnisteet):
+    def __init__(self, hass, lahde, tunnus):
         self.hass = hass
         self._lahde = lahde
         self._attr_unique_id = f"klevra_cubicdetector_paristo_{tunnus}"
         self._attr_name = "CubicDetector paristo"
-        if tunnisteet:
-            self._attr_device_info = {"identifiers": set(tunnisteet)}
+        liita(self, hass, lahde)
 
     async def async_added_to_hass(self):
         @callback
@@ -163,9 +143,7 @@ class _Pohja:
         # Liitetty kuorma näkyy omalla nimellään («Televisio arvioitu teho»), lähdelaite attribuutissa.
         self._nimi = liitetty or lahdenimi
         self._tunnus = eid + ("_liitetty_" + liitetty_tunnus(liitetty) if liitetty else "")
-        tieto = _laitetieto(hass, eid)
-        if tieto:
-            self._attr_device_info = tieto
+        liita(self, hass, eid)
         self._attr_extra_state_attributes = {"lahde": eid, "nimellisteho_w": nimellis_w, "arvio": True,
                                              **({"liitetty": liitetty, "lahdelaite": lahdenimi} if liitetty else {})}
 
@@ -454,9 +432,8 @@ class _VaraajaPohja:
         self._tunnus = eid + "_varaaja"
         self._perus = {"lahde": eid, "nimellisteho_w": tieto["teho_w"], "arvio": True, "laskennallinen": True,
                        "varaaja": True, "hystereesi_c": tieto["h_c"]}
-        laite = _laitetieto(hass, eid) if hass is not None else None
-        if laite:
-            self._attr_device_info = laite
+        if hass is not None:
+            liita(self, hass, eid)
 
     @property
     def extra_state_attributes(self):

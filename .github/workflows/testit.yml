@@ -14,3 +14,13 @@ jobs:
           python-version: '3.12'
       - run: pip install pytest cryptography pyyaml pillow jinja2   # test_faceid, etäyhteysasetus ja pimea_lux-mallit (Jinja2): Home Assistantissa mukana, CI:ssä ei
       - run: python -m pytest tests/ -q
+  # 👥 Merkintöjen elinkaari oikealla Home Assistant -ytimellä (tests_ha/): kaksi merkintää, poisto, uudelleenliitos.
+  testit-ha:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+      - run: pip install -r tests_ha/vaatimukset.txt
+      - run: python -m pytest tests_ha -c tests_ha/pytest.ini -q

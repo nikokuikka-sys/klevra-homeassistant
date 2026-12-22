@@ -70,6 +70,15 @@ async def kierra(silta, data, varasto=None):
     return True
 
 
+async def unohda(hass, entry, varasto=None):
+    """Uudelleenliitos vaihtoi merkinnän tunnuksen: vanha varmuustallenne ei saa palauttaa edellistä tunnusta käynnistyksessä.
+    Heittää, jos tallennus ei onnistu: silloin merkintää ei päivitetä."""
+    v = varasto or _varasto(hass)
+    d = await v.async_load() or {}
+    if d.get("entry_id") == entry.entry_id:
+        await v.async_save({})
+
+
 def ohita_uudelleenlataus(silta):
     """Config entryn kuuntelijalle: True, jos päivitys tuli tunnuksen kierrosta (silta käyttää jo uutta tunnusta).
     Merkintä kuluu yhteen päivitykseen, joten seuraava oikea asetusmuutos käynnistää sillan uudelleen."""

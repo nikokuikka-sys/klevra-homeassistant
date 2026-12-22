@@ -33,7 +33,7 @@ def test_katalogi_ja_alusta():
     assert int(re.search(r"HALLINTA_VERSIO = (\d+)", KONST).group(1)) >= 62
     assert '"binary_sensor"]' in INIT
     assert "BinarySensorDeviceClass.MOISTURE" in BS and "EVENT_ENTITY_REGISTRY_UPDATED" in BS
-    assert "async_track_state_change_event" in BS and "self._attr_device_info" in BS
+    assert "async_track_state_change_event" in BS and "liita(self, hass, lahde)" in BS
 
 
 def test_jaetaan_kun_lahde_jaettu():

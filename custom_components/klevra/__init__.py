@@ -50,6 +50,7 @@ from .const import (
     OLETUS_VALI,
     OTSAKE,
     POLKU_HAVAINNOT,
+    POLKU_TILA,
     VIRHE_KATTO_S,
 )
 from .hallinta import Hallinta, puhdista_tiedot, tarkista_palvelu
@@ -57,7 +58,7 @@ from .liitos import vahdi
 from .kanavanimi import emon_tunniste, kanava_avain, kanava_numero, kanavan_nimi
 from .laitetunnus import laitetunnus, laitteen_alue_id, nimi_oma
 from .tunnuskierto import kierra as kierra_tunnus
-from . import attribuutit
+from . import attribuutit, yksimerkinta
 
 _LOGGER = logging.getLogger(__name__)
 # 🌙 1.71.0: lisäosan käynnistyshetki havaintoon. Palvelin tietää siitä, että koti palasi automaattisen päivityksen
@@ -143,7 +144,21 @@ async def async_setup_entry(hass, entry):
 
 
 async def _async_setup_entry_sisus(hass, entry):
+    """Käynnistä merkintä. Kaatunut käynnistys ei jätä ajastimia eikä siltaa jälkeensä, ja toinen merkintä saa hallinnat."""
+    try:
+        return await _kaynnista_merkinta(hass, entry)
+    except Exception:
+        yksimerkinta.sillat(hass).pop(entry.entry_id, None)
+        if yksimerkinta.omistaa(hass, entry):
+            await yksimerkinta.pura_hallinnat(hass)
+            yksimerkinta.vapauta(hass)
+            hass.async_create_task(yksimerkinta.luovuta(hass, entry))
+        raise
+
+
+async def _kaynnista_merkinta(hass, entry):
     """Käynnistä silta käyttöliittymästä tehdystä asennuksesta."""
+    omistaja = yksimerkinta.ota_omistus(hass, entry)
     # 🔁 1.81.0 (HALLINTA 60): kesken jäänyt tunnuksen kierto palautetaan varmuustallenteesta (tunnuskierto.py).
     from .tunnuskierto import palauta as _palauta_tunnus
 
@@ -155,6 +170,7 @@ async def _async_setup_entry_sisus(hass, entry):
         # 🔓 1.44.0 [Niko 15.12.2026: «Ota tuo ominaisuus pois joka rajoittaa!!!!»]: «Jaettavat laitteet» -rajaus ei
         # enää rajaa mitään. Kaikki tuetut laitteet jaetaan Klevraan aina; vanha tallennettu valinta ohitetaan.
         entiteetit=[],
+        jatka_lisays=omistaja,
     )
     hass.data.setdefault(DOMAIN, {})[entry.entry_id] = silta
     silta.entry = entry   # 🔁 tunnuksen kierto tallentaa uuden tunnuksen tähän entryyn
@@ -184,6 +200,10 @@ async def _async_setup_entry_sisus(hass, entry):
     # 🏠 Erä 1: «Jaettavat laitteet» (asetukset, config_flow.KlevraOptionsFlow). Muutos käynnistää
     # sillan uudelleen uudella suodattimella. Tyhjä valinta = kaikki tuetut laitteet (kuten ennen).
     entry.async_on_unload(entry.add_update_listener(_asetukset_muuttuivat))
+    # 👥 Toinen merkintä samassa HA:ssa (yksimerkinta.py): vain oma silta ja omat tehoarviot. Yhteiset hallinnat ovat jo käynnissä.
+    if not omistaja:
+        await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
+        return True
     # 🚨 1.24.0: Klevran oma hälytin (halytin.py). Ladataan ENNEN alustoja: hälytinpaneeli tarvitsee sen.
     from .halytin import HALYTIN_AVAIN, HalytinHallinta
 
@@ -337,12 +357,6 @@ async def _async_setup_entry_sisus(hass, entry):
         except Exception as e:  # noqa: BLE001  välitys on lisä, ei saa kaataa siltaa
             _LOGGER.warning("Klevra: portin 8123 välitystä ei saatu käyntiin: %s", e)
 
-    async def _pysayta_portti8123():
-        from . import portti8123
-
-        await portti8123.pysayta(hass)
-
-    entry.async_on_unload(_pysayta_portti8123)
     if getattr(hass, "is_running", False):
         hass.async_create_task(_vahvista_http())
         hass.async_create_task(_kaynnista_portti8123())
@@ -409,53 +423,15 @@ async def async_unload_entry(hass, entry):
     silta = hass.data.get(DOMAIN, {}).pop(entry.entry_id, None)
     if silta and getattr(silta, "_tehtava", None):
         silta._tehtava.cancel()
-    hass.data.pop("klevra_ryhmat", None)
-    halytin = hass.data.pop("klevra_halytin", None)
-    if halytin is not None:
-        await halytin.tallenna()
-        halytin.lopeta()
-    radioosoite = hass.data.pop("klevra_radioosoite", None)
-    if radioosoite is not None:
-        radioosoite.lopeta()
-    paivitysvahti = hass.data.pop("klevra_paivitysvahti", None)
-    if paivitysvahti is not None:
-        paivitysvahti.lopeta()
-    ipvahti = hass.data.pop("klevra_ipvahti", None)
-    if ipvahti is not None:
-        ipvahti.lopeta()
-    autopaivitys = hass.data.pop("klevra_autopaivitys", None)
-    if autopaivitys is not None:
-        await autopaivitys.tallenna()
-        autopaivitys.lopeta()
-    paloturva = hass.data.pop("klevra_paloturva", None)
-    if paloturva is not None:
-        await paloturva.tallenna()
-        paloturva.lopeta()
-    kotipoissa = hass.data.pop("klevra_kotipoissa", None)
-    if kotipoissa is not None:
-        await kotipoissa.tallenna()
-        kotipoissa.lopeta()
-    lampopiirit = hass.data.pop("klevra_lampopiiri", None)
-    if lampopiirit is not None:
-        await lampopiirit.tallenna()
-        lampopiirit.lopeta()
-    lammitys = hass.data.pop("klevra_lammitys", None)
-    if lammitys is not None:
-        await lammitys.tallenna()
-        lammitys.lopeta()
-    lataus = hass.data.pop("klevra_lataus", None)
-    if lataus is not None:
-        await lataus.tallenna()
-        lataus.lopeta()
-    skene = hass.data.pop("klevra_skene_ajastus", None)
-    if skene is not None:
-        await skene.tallenna()
-        skene.lopeta()
-    puhaltimet = hass.data.pop("klevra_puhaltimet", None)
-    if puhaltimet is not None:
-        await puhaltimet.tallenna()
-        puhaltimet.lopeta()
-    return await hass.config_entries.async_unload_platforms(entry, PLATFORMS)
+    omistaja = yksimerkinta.omistaa(hass, entry)
+    if omistaja:
+        await yksimerkinta.pura_hallinnat(hass)
+    purettu = await hass.config_entries.async_unload_platforms(entry, PLATFORMS)
+    yksimerkinta.poista_ilmoitus(hass, entry)
+    if omistaja:
+        yksimerkinta.vapauta(hass)
+        await yksimerkinta.luovuta(hass, entry)
+    return purettu
 
 
 async def async_setup(hass, config):
@@ -549,9 +525,14 @@ def _laitekentta(laite, nimi, raja):
 class Klevrasilta:
     """Lähettää tilat attribuutteineen ja suorittaa komennot."""
 
-    def __init__(self, hass, tunnus, palvelin, entiteetit):
+    def __init__(self, hass, tunnus, palvelin, entiteetit, jatka_lisays=True):
         self.hass = hass
         self.tunnus = tunnus
+        # None = ei vielä tiedossa, True = palvelin hyväksyi, False = 401. Yhteysvirhe ei muuta tietoa.
+        self.tunnus_kelpaa = None
+        self.heratys = asyncio.Event()     # lepäävän sillan herätys (yksimerkinta.heraa)
+        self.entry = None
+        self.ohita_uudelleenlataus = False
         self.palvelin = palvelin
         self.suodatin = set(entiteetit)
         self.vali = OLETUS_VALI
@@ -563,7 +544,8 @@ class Klevrasilta:
         self._tulokset = []
         # ➕ HALLINTA 110: kesken jäänyt «Lisää kaikki» jatkuu käynnistyksen jälkeen
         try:
-            hass.async_create_background_task(self.hallinta._lisaa_kaikki().jatka_kaynnistyksessa(), "klevra_lisaa_kaikki_jatka")
+            if jatka_lisays:
+                hass.async_create_background_task(self.hallinta._lisaa_kaikki().jatka_kaynnistyksessa(), "klevra_lisaa_kaikki_jatka")
         except Exception:  # noqa: BLE001  testit ja puutteelliset hass-oliot
             pass
         # ⚡ klevra-home #569/#570: lukutoiminnot rinnakkain taustalla, tulos heti (rinnakkain.py). Muuttavat järjestyksessä.
@@ -571,6 +553,36 @@ class Klevrasilta:
 
         self._jako = Tehtavajako(self._aja_hallinta, self.laheta_tulokset_heti,
                                  lambda coro: hass.async_create_background_task(coro, "klevra_luku"))
+
+    def merkitse_tunnus(self, kelpaa):
+        """Palvelimen vastaus tunnukseen. Muutos kirjataan lokiin kerran ja päivittää HA:n korjaukset (yksimerkinta.py)."""
+        if self.tunnus_kelpaa is kelpaa:
+            return
+        self.tunnus_kelpaa = kelpaa
+        if not kelpaa:
+            _LOGGER.error(
+                "Klevra: tunnus ei kelpaa. Luo uusi: Klevra Home -> "
+                "Kodin asetukset -> Home Assistant."
+            )
+        yksimerkinta.paivita_ilmoitukset(self.hass)
+        yksimerkinta.heraa(self.hass)
+
+    async def _lepaa_kierros(self, istunto):
+        """Toinen Klevra-merkintä ohjaa. Kysytään vain, kelpaako tunnus: ei havaintoja, ei komentoja. Sitten odotetaan
+        VIRHE_KATTO_S tai herätystä. Vain 401 merkitsee tunnuksen kelpaamattomaksi."""
+        self.heratys.clear()
+        try:
+            vastaus = await istunto.get(f"{self.palvelin}{POLKU_TILA}", headers={OTSAKE: self.tunnus}, timeout=15)
+            if vastaus.status in (200, 401):
+                self.merkitse_tunnus(vastaus.status == 200)
+        except Exception as e:  # noqa: BLE001
+            _LOGGER.debug("Klevra: lepäävän merkinnän tunnusta ei voitu tarkistaa (%s)", type(e).__name__)
+        yksimerkinta.paivita_ilmoitukset(self.hass)
+        try:
+            await asyncio.wait_for(self.heratys.wait(), VIRHE_KATTO_S)
+            await asyncio.sleep(yksimerkinta.VAIHTO_S)
+        except asyncio.TimeoutError:
+            pass
 
     def _jaettu(self, eid, tila=None):
         """Onko entiteetti jaettu Klevraan. Klevran omat ryhmät ovat aina jaettuja (1.17.0)."""
@@ -769,7 +781,7 @@ class Klevrasilta:
         return arvo
 
     def _lisatiedot(self, eid):
-        """📈 HALLINTA 72 (klevra-home tekniset tiedot): {piilotettu, laite_versio, laite_hw} vain kun tiedossa. Piilotettu =
+        """📈 HALLINTA 72 (klevra-home tekniset tiedot): {piilotettu, translation_key, laite_versio, laite_hw} vain kun tiedossa. Piilotettu =
         HA:n hidden_by (asukas tai integraatio piilotti); laitteen firmware ja rautaversio laiterekisteristä. Ei kaada havaintoja."""
         try:
             from homeassistant.helpers import device_registry, entity_registry
@@ -778,6 +790,10 @@ class Klevrasilta:
             if merkinta is None:
                 return {}
             ulos = {"piilotettu": True} if getattr(merkinta, "hidden_by", None) else {}
+            # 🔑 translation_key (entity registry, vain luku): integraation oma entiteettiavain, ei käyttäjän nimeämä. Ei unique_id:tä (sisältää laitteen tunnisteen).
+            avain = getattr(merkinta, "translation_key", None)
+            if isinstance(avain, str) and 0 < len(avain) <= 80:
+                ulos["translation_key"] = avain
             laite = device_registry.async_get(self.hass).async_get(merkinta.device_id) if merkinta.device_id else None
             if laite is not None:
                 if _laitekentta(laite, "sw_version", 40):
@@ -959,6 +975,8 @@ class Klevrasilta:
         """1.50.0: lähiverkko-ohjauksen jälkeen muuttunut tila Klevraan heti (ei odoteta seuraavaa kierrosta).
         Osittainen lista on turvallinen: palvelin poistaa vain rivit, joita ei ole kuultu 15 minuuttiin. Vastauksen
         komennot ja tehtävät ajetaan kuten pääsilmukassa (palvelin antaa kunkin vain kerran)."""
+        if self.tunnus_kelpaa is False or yksimerkinta.lepaa(self.hass, self):
+            return      # 401 tai toinen merkintä ohjaa: silta lepää
         try:
             istunto = async_get_clientsession(self.hass)
             vastaus = await istunto.post(
@@ -1031,6 +1049,8 @@ class Klevrasilta:
 
     async def laheta_ilmoitukset_heti(self):
         """🔥 1.57.0: palohälytys ja vesisulku puhelimiin heti, ei pääsilmukan seuraavalla kierroksella."""
+        if yksimerkinta.lepaa(self.hass, self):
+            return
         lahtevat = self._ilmoitukset_ulos()
         if not lahtevat:
             return
@@ -1054,6 +1074,10 @@ class Klevrasilta:
         _LOGGER.info("Klevra-silta kaynnistyi, palvelin %s", self.palvelin)
 
         while True:
+            # 👥 Hyväksytyn tehtävän tulos lähetetään vielä, sitten lepoon.
+            if not self._tulokset and yksimerkinta.lepaa(self.hass, self):
+                await self._lepaa_kierros(istunto)
+                continue
             ilmoitukset = []
             try:
                 lahtevat = self._tulokset[:20]
@@ -1079,13 +1103,12 @@ class Klevrasilta:
                     self._ilmoitukset_valmis(ilmoitukset, False)
                     continue
                 if vastaus.status == 401:
-                    _LOGGER.error(
-                        "Klevra: tunnus ei kelpaa. Luo uusi: Klevra Home -> "
-                        "Kodin asetukset -> Home Assistant."
-                    )
+                    self.merkitse_tunnus(False)
                     self._ilmoitukset_valmis(ilmoitukset, False)
                     await asyncio.sleep(VIRHE_KATTO_S)
                     continue
+                if vastaus.status == 200:
+                    self.merkitse_tunnus(True)
 
                 data = await vastaus.json()
                 # 🔁 1.81.0: uusi sillan tunnus (kodin luovutus) ennen komentoja; seuraava kutsu käyttää sitä.

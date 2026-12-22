@@ -206,7 +206,7 @@ def test_versiot_ja_sidonnat():
     for f in ("_lammitys_aikataulu", "_lammitys_aikataulu_poista", "_lammitys_aikataulu_tila"):
         assert f"async def {f}(" in h
     i = (KANSIO / "__init__.py").read_text(encoding="utf-8")
-    assert "LammitysHallinta" in i and 'hass.data.pop("klevra_lammitys"' in i
+    assert "LammitysHallinta" in i and '"klevra_lammitys"' in (KANSIO / "yksimerkinta.py").read_text(encoding="utf-8")
     assert re.search(r"\"version\": \"1\.\d+\.\d+\"", (KANSIO / "manifest.json").read_text(encoding="utf-8"))
 
 

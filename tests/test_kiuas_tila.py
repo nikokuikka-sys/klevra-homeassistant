@@ -27,7 +27,7 @@ def test_energia_anturi_ilmoittaa_tila_anturille():
     src = (pathlib.Path(__file__).resolve().parents[1] / "custom_components" / "klevra" / "sensor.py").read_text()
     i = src.index("class KiuasEnergia")
     assert 'for f in list(getattr(self._k, "kuuntelijat", [])):' in src[i:]
-    assert "uudet.append(KiuasTila(hass, eid, k, kiuas))" in src and "kiuas.kuuntelijat = []" in src
+    assert "KiuasTila(hass, eid, k, kiuas)]" in src and "kiuas.kuuntelijat = []" in src
     assert int(__import__("re").search(r"^HALLINTA_VERSIO = (\d+)", KONST, __import__("re").M).group(1)) >= 50   # myöhemmät erät nostavat
 
 
