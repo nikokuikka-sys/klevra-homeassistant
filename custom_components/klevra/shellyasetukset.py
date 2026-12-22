@@ -13,6 +13,8 @@ from __future__ import annotations
 
 from urllib.parse import parse_qsl, urlsplit
 
+from .shellysuora import klevra_nimi
+
 SALLITUT_PARAMETRIT = ("id", "on", "turn")
 MAKS_LAITTEITA = 200
 MAKS_WEBHOOKEJA = 40
@@ -68,14 +70,14 @@ def rpc_kooste(nimi, malli, gen, mac, ip, config, webhookit) -> dict:
             continue
         if laji == "input":
             inputit.append({"id": int(numero), "tyyppi": arvo.get("type"), "nimi": arvo.get("name"), "kaytossa": arvo.get("enable", True)})
-        elif laji == "switch":
-            kytkimet.append({"id": int(numero), "in_mode": arvo.get("in_mode"), "nimi": arvo.get("name")})
+        elif laji in ("switch", "light"):   # himmennin on light-kohde, ei switch
+            kytkimet.append({"id": int(numero), "laji": laji, "in_mode": arvo.get("in_mode"), "nimi": arvo.get("name")})
     hookit = []
     lista = (webhookit or {}).get("hooks") if isinstance(webhookit, dict) else None
     for h in (lista if isinstance(lista, list) else [])[:MAKS_WEBHOOKEJA]:
         if not isinstance(h, dict):
             continue
-        hookit.append({"tapahtuma": str(h.get("event") or "")[:48], "cid": h.get("cid"), "kaytossa": bool(h.get("enable", True)),
+        hookit.append({"id": h.get("id"), "klevra": klevra_nimi(h.get("name")), "tapahtuma": str(h.get("event") or "")[:48], "cid": h.get("cid"), "kaytossa": bool(h.get("enable", True)),
                        "kohteet": _kohteet(h.get("urls"))})
     return {"nimi": nimi, "malli": malli, "gen": gen, "mac": _mac(mac), "ip": ip, "inputit": inputit, "kytkimet": kytkimet,
             "toiminnot": hookit, "toiminnot_luettu": isinstance(webhookit, dict)}

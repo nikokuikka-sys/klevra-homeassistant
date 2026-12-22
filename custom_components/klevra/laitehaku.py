@@ -296,6 +296,22 @@ def shelly_mac(runko):
 
 async def shelly_info(host, aikaraja=SHELLY_TUNNISTUS_AIKARAJA, portti=80):
     """Yksi GET /shelly → MAC (12 pientä heksaa) tai None. Mikä tahansa virhe = ei Shelly."""
+    tiedot = await shelly_tiedot(host, aikaraja, portti)
+    return tiedot["mac"] if tiedot else None
+
+
+def shelly_kuvaus(runko):
+    """`/shelly`-runko → {mac, gen, salasana} tai None. Gen1: ei `gen`-kenttää, salasana = `auth`; Gen2+: `auth_en`."""
+    mac = shelly_mac(runko)
+    if not mac:
+        return None
+    data = json.loads(bytes(runko).decode("utf-8", "replace"))
+    gen = data.get("gen")
+    return {"mac": mac, "gen": gen if isinstance(gen, int) else 1, "salasana": bool(data.get("auth_en") or data.get("auth"))}
+
+
+async def shelly_tiedot(host, aikaraja=SHELLY_TUNNISTUS_AIKARAJA, portti=80):
+    """Yksi GET /shelly → shelly_kuvaus tai None."""
     kirjoittaja = None
     try:
         lukija, kirjoittaja = await asyncio.wait_for(asyncio.open_connection(host, portti), aikaraja)
@@ -303,7 +319,7 @@ async def shelly_info(host, aikaraja=SHELLY_TUNNISTUS_AIKARAJA, portti=80):
         await asyncio.wait_for(kirjoittaja.drain(), aikaraja)
         vastaus = await asyncio.wait_for(lukija.read(SHELLY_VASTAUS_MAX), aikaraja)
         runko = http_runko(vastaus)
-        return shelly_mac(runko) if runko is not None else None
+        return shelly_kuvaus(runko) if runko is not None else None
     except Exception:  # noqa: BLE001
         return None
     finally:
