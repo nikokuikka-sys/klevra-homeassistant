@@ -12,6 +12,7 @@ from homeassistant.helpers import device_registry, entity_registry
 from homeassistant.helpers.event import async_track_state_change_event
 
 from .cubicsecure import laite_tunnus, on_detektori, on_vuototila, tauolla, tuntematon_vuototila, vuoto, vuoto_nimi
+from .laiteliitos import liita, lisaa_kun_lahde_on
 from .yksimerkinta import on_omistaja
 
 _LOGGER = logging.getLogger(__name__)
@@ -30,8 +31,7 @@ async def async_setup_entry(hass, entry, async_add_entities):
             if on_vuototila(e.platform, e.unique_id) and e.entity_id not in lisatyt:
                 lisatyt.add(e.entity_id)
                 laite = laitteet.async_get(e.device_id) if e.device_id else None
-                uudet.append(CubicSecureVuoto(hass, e.entity_id, laite_tunnus(e.unique_id), laite.identifiers if laite else None,
-                                               laite.model if laite else None))
+                uudet.append(CubicSecureVuoto(hass, e.entity_id, laite_tunnus(e.unique_id), laite.model if laite else None))
         if uudet:
             async_add_entities(uudet)
 
@@ -48,7 +48,9 @@ async def async_setup_entry(hass, entry, async_add_entities):
     # ♨️ HALLINTA 84: lämminvesivaraajan «lämmittää» samasta tilakoneesta kuin sensor.py:n teho ja energia.
     from .sensor import varaaja_malli, varaajat
 
-    async_add_entities([VaraajaLammittaa(hass, eid, k, varaaja_malli(hass, entry, eid, k)) for eid, k in varaajat(hass, entry).items()])
+    lisaa_kun_lahde_on(hass, entry, async_add_entities, "binary_sensor",
+                       [(eid, lambda eid=eid, k=k: [VaraajaLammittaa(hass, eid, k, varaaja_malli(hass, entry, eid, k))])
+                        for eid, k in varaajat(hass, entry).items()])
 
 
 class VaraajaLammittaa(BinarySensorEntity):
@@ -58,16 +60,13 @@ class VaraajaLammittaa(BinarySensorEntity):
     _attr_device_class = BinarySensorDeviceClass.HEAT
 
     def __init__(self, hass, eid, tieto, malli):
-        from .sensor import _laitetieto
-
         self.hass = hass
         self._lahde = eid
         self._m = malli
         self._attr_unique_id = f"klevra_varaaja_lammittaa_{eid}_varaaja"
         self._attr_name = f"{tieto['nimi']} lämmittää"
-        laite = _laitetieto(hass, eid) if hass is not None else None
-        if laite:
-            self._attr_device_info = laite
+        if hass is not None:
+            liita(self, hass, eid)
 
     @property
     def is_on(self):
@@ -91,15 +90,14 @@ class CubicSecureVuoto(BinarySensorEntity):
     _attr_should_poll = False
     _attr_device_class = BinarySensorDeviceClass.MOISTURE
 
-    def __init__(self, hass, lahde, tunnus, tunnisteet, malli=None):
+    def __init__(self, hass, lahde, tunnus, malli=None):
         self.hass = hass
         self._lahde = lahde
         self._attr_unique_id = f"klevra_cubicsecure_vuoto_{tunnus}"
         self._attr_name = vuoto_nimi(malli)          # 1.83.1: «CubicDetector vuoto» detektorille (sama unique_id kuin ennen)
         self._detektori = on_detektori(malli)
-        # Samalle laitteelle kuin ha-lksystemsin CubicSecure (laitteen tunnisteilla): näkyy laitteen osana, huone periytyy.
-        if tunnisteet:
-            self._attr_device_info = {"identifiers": set(tunnisteet)}
+        # Samalle laitteelle kuin ha-lksystemsin CubicSecure: näkyy laitteen osana, huone periytyy.
+        liita(self, hass, lahde)
 
     async def async_added_to_hass(self):
         @callback
