@@ -6,6 +6,7 @@ ohjattavan laitteen muutoksen Klevraan heti (`Klevrasilta.laheta_heti`), mutta r
     sovelluksessa») sekä turvatunnistimet: ovi, ikkuna, vesivuoto, savu, häkä … (Home 1 23.12.2026: muutos näkyi vasta pitkän kyselyn
     päätyttyä, jopa 55 s). Turvatunnistin lähtee jonon ensimmäisenä
   · lämpötila, kosteus, teho ja virta kootusti: enintään yksi työntö 10 s:ssa ja vain merkittävä muutos edelliseen LÄHETETTYYN arvoon (`Arvokooste`)
+  · ovikellon painallus (event, luokka doorbell tai laji ding/doorbell; Niko 22.12.2026: «Joku on ovella»). Liiketapahtuma ja kaukosäädin eivät.
   · vain kun tila tai jokin avainattribuutti muuttuu (ei pelkkä aikaleima tai virrankulutus)
   · kooste 0,5 s ja enintään yksi työntö 2 s:ssa, enintään 20 entiteettiä kerralla
   · uusi tai poistuva entiteetti (old/new None) ei käynnistä työntöä: käynnistys tai uudelleenyhteys ei tulvi
@@ -27,6 +28,7 @@ ARVOT = {"temperature": (0.2, 0.0), "humidity": (1.0, 0.0), "power": (20.0, 0.05
          "current": (1.0, 0.05)}     # vaihevirrat ja laturin virta: 1 A tai 5 %
 KERTOIMET = {"mA": 0.001, "kW": 1000.0, "MW": 1_000_000.0, "mW": 0.001, "°F": 1 / 1.8}
 ARVO_VALI_S = 10.0
+OVIKELLOLAJIT = ("ding", "doorbell", "doorbell_press", "doorbell_ring")
 AVAIMET = ("temperature", "target_temp_low", "target_temp_high", "hvac_action", "preset_mode", "fan_mode", "swing_mode",
            "brightness", "color_temp_kelvin", "rgb_color", "hs_color", "effect", "current_position", "current_tilt_position",
            "percentage", "preset_modes", "volume_level", "is_volume_muted", "source", "media_title", "operation_mode",
@@ -47,6 +49,12 @@ def merkittava(vanha, uusi) -> bool:
         luokka = (getattr(uusi, "attributes", {}) or {}).get("device_class")
         if luokka not in LIIKELUOKAT + TURVALUOKAT:
             return False
+    elif domain == "event":
+        a = getattr(uusi, "attributes", {}) or {}
+        laji = str(a.get("event_type") or "").lower()
+        if laji not in OVIKELLOLAJIT and (a.get("device_class") != "doorbell" or "motion" in laji):
+            return False
+        return getattr(uusi, "state", None) not in ("unavailable", "unknown") and getattr(vanha, "state", None) != getattr(uusi, "state", None)
     elif domain not in DOMAINIT:
         return False
     if getattr(vanha, "state", None) != getattr(uusi, "state", None):

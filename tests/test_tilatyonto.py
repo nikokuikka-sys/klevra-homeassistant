@@ -142,3 +142,16 @@ def test_arvot_era_ja_jarjestys():
         k.tapahtuma(M(20, eid=f"sensor.s{i:02d}"), M(22, eid=f"sensor.s{i:02d}"))
     era = k.pura()
     assert len(era) == T.KERRALLA and era[0] == "sensor.s29" and k.jatka() == T.ARVO_VALI_S and len(k.pura()) == 10
+
+
+def test_ovikellon_painallus_tyonnetaan_heti_liike_ja_kaukosaadin_ei():
+    """Niko 22.12.2026, «Joku on ovella»: painallus ei saa odottaa kierrosta. Tapahtuman tila on sen aikaleima."""
+    a, b = "2026-12-22T16:00:00+00:00", "2026-12-22T16:32:00+00:00"
+    assert T.merkittava(S("event.ovi", a, event_type="ding"), S("event.ovi", b, event_type="ding"))
+    assert T.merkittava(S("event.ovi", a), S("event.ovi", b, device_class="doorbell", event_type="press"))
+    assert T.merkittava(S("event.ovi", "unknown"), S("event.ovi", b, event_type="ding"))
+    assert not T.merkittava(S("event.ovi", a), S("event.ovi", b, event_type="motion"))
+    assert not T.merkittava(S("event.ovi", a), S("event.ovi", b, device_class="doorbell", event_type="motion"))
+    assert not T.merkittava(S("event.kaukosaadin", a), S("event.kaukosaadin", b, event_type="press", device_class="button"))
+    assert not T.merkittava(S("event.ovi", b, event_type="ding"), S("event.ovi", b, event_type="ding"))
+    assert not T.merkittava(S("event.ovi", b, event_type="ding"), S("event.ovi", "unavailable", event_type="ding", device_class="doorbell"))
