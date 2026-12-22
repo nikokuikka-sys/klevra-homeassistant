@@ -12,7 +12,7 @@ HA-kääre on `lampopiiri_ha.py`.
     Tavoite 5 °C (jäätymissuojan taso) ei syklitä: lämmitys pois, jäätymissuoja pätee silti.
   · Hystereesi ja vähimmäisajat (päällä/pois) estävät releen pomppimisen. Käynnistyksen jälkeen vähimmäisajat nollautuvat.
   · Lopetus (Home 7, 22.12.2026): kun KÄYTÖSSÄ ollut piiri otetaan pois käytöstä, poistetaan tai saa toisen releen, vanha rele jää odottamaan
-    sammutusta (`lopetukset`). Lämmitys kytketään pois vain, kun palvelin on kertonut `lopetus: {rele, vapaa: true}`, eli Varttivahti ei ohjaa relettä.
+    sammutusta (`lopetukset`). Lämmitys kytketään pois vain, kun palvelin on kertonut `lopetukset: [{rele, vapaa: true}]`, eli Varttivahti ei ohjaa relettä.
     `vapaa: false` → releeseen ei kosketa. Tieto puuttuu tai null → odotetaan (tuntematon = ei komentoja), enintään 24 h.
 """
 from __future__ import annotations
@@ -133,6 +133,12 @@ def paata(a, lampo, lampo_ika_s, lampo_paalla, kulunut_s, vika_alku_s=None):
     return {"lampo_paalla": halutaan, "syy": "tavoite", "vika": False}
 
 
+def luvat(t):
+    """Palvelimen `lopetukset`-lista: [{rele, vapaa}]. Kelvottomat ohitetaan."""
+    x = t.get("lopetukset") if isinstance(t, dict) else None
+    return [e for e in x if isinstance(e, dict) and isinstance(e.get("rele"), str)] if isinstance(x, list) else []
+
+
 class LampopiiriJoukko:
     """Piirit levylle talletettavassa muodossa: id → puhdistettu asetus."""
 
@@ -156,8 +162,9 @@ class LampopiiriJoukko:
         """Kirjaa vapautuva rele ja palvelimen lupa. `uusi` = None, kun piiri poistettiin."""
         if vanha and vanha["kaytossa"] and (uusi is None or not uusi["kaytossa"] or uusi["rele"] != vanha["rele"]):
             self.lopetukset[vanha["rele"]] = {"id": vanha["id"], "toimilaji": vanha["toimilaji"], "alku": nyt, "vapaa": None, "yritys": 0}
-        lupa = t.get("lopetus") if isinstance(t.get("lopetus"), dict) else {}
-        if lupa.get("rele") in self.lopetukset:
+        for lupa in luvat(t):
+            if lupa["rele"] not in self.lopetukset:
+                continue
             if lupa.get("vapaa") is False:
                 del self.lopetukset[lupa["rele"]]      # toinen ohjaaja (Varttivahti): ei kosketa
             elif lupa.get("vapaa") is True:
@@ -188,4 +195,4 @@ class LampopiiriJoukko:
         return {"hyvaksytty": True}
 
 
-__all__ = ["LAMPOPIIRI_AVAIN", "ALA_C", "YLA_C", "LampopiiriJoukko", "LampopiiriVirhe", "lampo_paalla_releesta", "paata", "puhdista", "rele_tila"]
+__all__ = ["LAMPOPIIRI_AVAIN", "ALA_C", "YLA_C", "LampopiiriJoukko", "LampopiiriVirhe", "lampo_paalla_releesta", "luvat", "paata", "puhdista", "rele_tila"]

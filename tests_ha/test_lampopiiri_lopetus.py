@@ -67,38 +67,38 @@ async def test_lopetus_kytkee_lammityksen_pois(koti, lopetus, laji, lammin, kylm
     if laji == "no":
         koti.hass.states.async_set(A, "off")
     assert koti.rele() == lammin
-    v = await koti.h.aseta({**asetus(toimilaji=laji), **lopetus, "lopetus": {"rele": A, "vapaa": True}})
-    assert koti.rele() == kylma and v["lopetus"] == "valmis"
+    v = await koti.h.aseta({**asetus(toimilaji=laji), **lopetus, "lopetukset": [{"rele": A, "vapaa": True}]})
+    assert koti.rele() == kylma and v["lopetukset"][A] == "valmis"
     n = len([x for x in koti.komennot if x[0] == A])
     koti.hass.states.async_set(A, lammin)            # käyttäjä kytkee itse myöhemmin: ei enää kosketa
     await koti.kulje(3, lampo=25)
     assert len([x for x in koti.komennot if x[0] == A]) == n
 
 
-@pytest.mark.parametrize("lupa", [{}, {"lopetus": {"rele": A, "vapaa": None}}, {"lopetus": {"rele": B, "vapaa": True}}])
+@pytest.mark.parametrize("lupa", [{}, {"lopetukset": "x"}, {"lopetukset": [None, {"vapaa": True}]}, {"lopetukset": [{"rele": A, "vapaa": None}]}, {"lopetukset": [{"rele": B, "vapaa": True}]}])
 async def test_ilman_varmaa_lupaa_ei_komentoa_ja_myohempi_lupa_kelpaa(koti, lupa):
     await koti.h.aseta(asetus())
     n = len(koti.komennot)
     await koti.h.aseta({**asetus(poista=True), **lupa})
     await koti.kulje(5)
     assert koti.rele() == "on" and len(koti.komennot) == n and koti.h.j.lopetus_tila(A) == "odottaa_lupaa"
-    v = await koti.h.aseta({"id": 1, "poista": True, "lopetus": {"rele": A, "vapaa": True}})
-    assert koti.rele() == "off" and v["lopetus"] == "valmis"
+    v = await koti.h.aseta({"id": 1, "poista": True, "lopetukset": [{"rele": A, "vapaa": True}]})
+    assert koti.rele() == "off" and v["lopetukset"][A] == "valmis"
 
 
 async def test_varttivahdin_releeseen_ei_kosketa(koti):
     await koti.h.aseta(asetus())
     n = len(koti.komennot)
-    v = await koti.h.aseta({**asetus(kaytossa=False), "lopetus": {"rele": A, "vapaa": False}})
+    v = await koti.h.aseta({**asetus(kaytossa=False), "lopetukset": [{"rele": A, "vapaa": False}]})
     await koti.kulje(5)
-    assert v["lopetus"] == "valmis" and koti.rele() == "on" and len(koti.komennot) == n
+    assert v["lopetukset"][A] == "valmis" and koti.rele() == "on" and len(koti.komennot) == n
 
 
 async def test_piiri_joka_ei_ollut_kaytossa_ei_koske_releeseen(koti):
     koti.hass.states.async_set(A, "on")
     await koti.h.aseta(asetus(kaytossa=False))
     for m in ({"kaytossa": False}, {"poista": True}):
-        await koti.h.aseta({**asetus(), **m, "lopetus": {"rele": A, "vapaa": True}})
+        await koti.h.aseta({**asetus(), **m, "lopetukset": [{"rele": A, "vapaa": True}]})
     await koti.kulje(3)
     assert koti.komennot == [] and koti.rele() == "on"
 
@@ -107,9 +107,9 @@ async def test_rele_poissa_odotetaan_ja_sammutetaan_uudelleenkaynnistyksen_jalke
     await koti.h.aseta(asetus())
     koti.hass.states.async_set(A, "unavailable")
     n = len(koti.komennot)
-    v = await koti.h.aseta({"id": 1, "poista": True, "lopetus": {"rele": A, "vapaa": True}})
+    v = await koti.h.aseta({"id": 1, "poista": True, "lopetukset": [{"rele": A, "vapaa": True}]})
     await koti.kulje(3)
-    assert v["lopetus"] == "kesken" and len(koti.komennot) == n
+    assert v["lopetukset"][A] == "kesken" and len(koti.komennot) == n
     koti.h.lopeta()
     koti.h = LampopiiriHallinta(koti.hass)
     await koti.h.lataa()
@@ -121,8 +121,8 @@ async def test_rele_poissa_odotetaan_ja_sammutetaan_uudelleenkaynnistyksen_jalke
 async def test_tottelematon_rele_yritetaan_uudelleen_ja_kayttajalle_ilmoitetaan(koti):
     await koti.h.aseta(asetus())
     koti.tottelee, n = False, len(koti.komennot)
-    v = await koti.h.aseta({"id": 1, "poista": True, "lopetus": {"rele": A, "vapaa": True}})
-    assert v["lopetus"] == "kesken"
+    v = await koti.h.aseta({"id": 1, "poista": True, "lopetukset": [{"rele": A, "vapaa": True}]})
+    assert v["lopetukset"][A] == "kesken"
     await koti.kulje(60)
     assert 11 <= len(koti.komennot) - n <= 15        # harvenee, ei 30 s välein loputtomiin
     await koti.kulje(1, hours=24)
@@ -132,13 +132,20 @@ async def test_tottelematon_rele_yritetaan_uudelleen_ja_kayttajalle_ilmoitetaan(
 async def test_uudelleen_kayttoon_otettu_piiri_ohjaa_taas(koti):
     await koti.h.aseta(asetus())
     await koti.h.aseta(asetus(kaytossa=False))
-    await koti.h.aseta({**asetus(id=1), "lopetus": {"rele": A, "vapaa": True}})
+    await koti.h.aseta({**asetus(id=1), "lopetukset": [{"rele": A, "vapaa": True}]})
     await koti.kulje(3)
     assert koti.rele() == "on" and koti.h.j.lopetukset == {} and (A, "turn_off") not in koti.komennot
 
 
 async def test_lammityksen_muu_muutos_ei_ole_lopetus(koti):
     await koti.h.aseta(asetus())
-    v = await koti.h.aseta({**asetus(tavoite_c=22), "lopetus": {"rele": A, "vapaa": True}})
+    v = await koti.h.aseta({**asetus(tavoite_c=22), "lopetukset": [{"rele": A, "vapaa": True}]})
     await koti.kulje(2)
-    assert v["lopetus"] == "valmis" and koti.rele() == "on"
+    assert v["lopetukset"][A] == "valmis" and koti.rele() == "on"
+
+
+async def test_rele_vaihtui_kahdesti_molemmat_sammuvat(koti):
+    await koti.h.aseta(asetus())
+    await koti.h.aseta(asetus(rele=B))
+    v = await koti.h.aseta({"id": 1, "poista": True, "lopetukset": [{"rele": A, "vapaa": True}, {"rele": B, "vapaa": True}]})
+    assert v["lopetukset"] == {A: "valmis", B: "valmis"} and koti.rele(A) == "off" and koti.rele(B) == "off"

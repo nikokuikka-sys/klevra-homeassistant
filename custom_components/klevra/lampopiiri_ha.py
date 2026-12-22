@@ -12,7 +12,7 @@ from homeassistant.helpers.event import async_track_state_change_event, async_tr
 from homeassistant.helpers.storage import Store
 from homeassistant.util import dt as dt_util
 
-from .lampopiiri import LOPETUS_ODOTUS_S, LampopiiriJoukko, LampopiiriVirhe, lampo_paalla_releesta, paata, rele_tila
+from .lampopiiri import LOPETUS_ODOTUS_S, LampopiiriJoukko, LampopiiriVirhe, lampo_paalla_releesta, luvat, paata, rele_tila
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -70,9 +70,7 @@ class LampopiiriHallinta:
         await self._seuraa()
         await self._aja()
         _LOGGER.info("lämpöpiiri %s asetettu", tiedot.get("id") if isinstance(tiedot, dict) else "?")
-        lopetus = tiedot.get("lopetus") if isinstance(tiedot, dict) else None
-        if isinstance(lopetus, dict):
-            tulos["lopetus"] = self.j.lopetus_tila(lopetus.get("rele"))
+        tulos["lopetukset"] = {e["rele"]: self.j.lopetus_tila(e["rele"]) for e in luvat(tiedot)}
         return {**tulos, **self.kuvaus()}
 
     def kuvaus(self):
