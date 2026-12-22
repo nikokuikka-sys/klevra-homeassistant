@@ -70,6 +70,15 @@ def _sillat(hass: HomeAssistant) -> list:
     return [x for x in ehdokkaat if getattr(x, "palvelin", None) and getattr(x, "tunnus", None)]
 
 
+def _lepaa(hass: HomeAssistant, silta) -> bool:
+    """👥 Toinen Klevra-merkintä ohjaa (yksimerkinta.py). Virhe ei saa estää varmuuskopiota."""
+    try:
+        from .yksimerkinta import lepaa
+        return lepaa(hass, silta)
+    except Exception:  # noqa: BLE001
+        return False
+
+
 async def async_get_backup_agents(hass: HomeAssistant, **kwargs: Any) -> list[BackupAgent]:
     return [KlevraPilvi(hass)] if _silta(hass) is not None else []
 
@@ -99,7 +108,8 @@ class Palvelin:
         if not sillat:
             raise BackupAgentError("Klevra ei ole liitetty")
         toimiva = getattr(self, "_toimiva_tunnus", None)
-        sillat.sort(key=lambda x: x.tunnus != toimiva)   # viimeksi toiminut ensin (vakaa järjestys)
+        # Ohjaava silta ensin: kahden voimassa olevan tunnuksen kodissa kopio ei saa mennä vanhemman kodin pilveen. Sitten viimeksi toiminut.
+        sillat.sort(key=lambda x: (_lepaa(self.hass, x), x.tunnus != toimiva))
         for i, silta in enumerate(sillat):
             try:
                 tulos = await self._kutsu_sillalla(silta, toiminto, uusinta, runko)

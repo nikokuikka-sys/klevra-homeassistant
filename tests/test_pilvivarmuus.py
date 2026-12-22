@@ -1019,6 +1019,14 @@ def test_vanhentunut_tunnus_ei_estae_toista_siltaa_ja_toimiva_muistetaan(agentti
     assert ist.tunnukset == ["VANHA", "HYVA", "HYVA"]        # toimiva ensin, vanhaa ei kokeilla uudelleen joka kutsulla
 
 
+def test_ohjaava_silta_ensin_vaikka_vanhempi_tunnus_kelpaisi(agentti, monkeypatch):
+    p, ist = _kaksi_siltaa(agentti, monkeypatch, ["LEPAAVA", "HYVA"])
+    monkeypatch.setattr(agentti[0], "_lepaa", lambda h, s: s.tunnus == "LEPAAVA")
+    p._toimiva_tunnus = "LEPAAVA"
+    asyncio.run(p.kutsu("aloita"))
+    assert ist.tunnukset == ["HYVA"]        # lepäävän kodin pilveen ei yritetä
+
+
 def test_kaikki_tunnukset_hylatty_nayttaa_syyn(agentti, monkeypatch):
     p, ist = _kaksi_siltaa(agentti, monkeypatch, ["VANHA", "VANHA2"])
     with pytest.raises(AgenttiVirhe) as e:

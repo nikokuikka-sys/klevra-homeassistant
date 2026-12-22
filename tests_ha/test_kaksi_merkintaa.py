@@ -183,10 +183,31 @@ async def test_puhallin_noudattaa_nykyista_tilaa(hass, palvelin, koti, freezer, 
         await kulje(hass, freezer, 10, lambda m: 45 + m * 4)
         assert [s for _t, s in koti] == ["turn_on"]        # suihku käynnistää
         hass.states.async_set(PUH, "off")                  # asukas sammuttaa
+        await hass.async_block_till_done()   # tilamuutos välitetään vasta seuraavalla kierroksella (call_soon)
         await kulje(hass, freezer, 90, lambda m: max(41, 80 - m))
     n = len(koti)
-    await kulje(hass, freezer, 15, lambda m: 41 + m * 4)
+    # Tauon aikana nousu jää alle TAUKO_NOUSUn (10 %-yks.): uusi suihku saa katkaista tauon (#285), pienempi nousu ei.
+    await kulje(hass, freezer, 15, lambda m: min(50, 41 + m * 4) if tapaus == "tauko_muutettu" else 41 + m * 4)
     assert koti[n:] == []
+
+
+@pytest.mark.parametrize("tauko, katto, kaynnistyy", [(60, 50, 1), (240, 50, 0), (240, 101, 1)])
+async def test_tauon_vertailu(hass, palvelin, koti, freezer, tauko, katto, kaynnistyy):
+    """Vertailu edelliseen: vanhalla 60 min tauolla (orvon asetus) sama pieni nousu käynnistää, pidennetyllä 240 min ei. Uusi suihku
+    katkaisee tauon, ja kahdesta merkinnästä huolimatta komento lähtee kerran."""
+    freezer.move_to("2026-12-22 10:00:00+00:00")
+    await kaynnista(hass, VANHA, UUSI)
+    p = hass.data["klevra_puhaltimet"]
+    await kulje(hass, freezer, 180, lambda m: 40 + (m % 3) * .2)
+    a = {**p.data["kylpy"]["asetukset"], "tauko_min": tauko}
+    await p.aseta({"id": "kylpy", "nimi": "Kylpy", "puhallin": PUH, "kosteus": KOS, "asetukset": a})
+    await kulje(hass, freezer, 10, lambda m: 45 + m * 4)
+    hass.states.async_set(PUH, "off")
+    await hass.async_block_till_done()   # tilamuutos välitetään vasta seuraavalla kierroksella (call_soon)
+    await kulje(hass, freezer, 90, lambda m: max(41, 80 - m))
+    n = len(koti)
+    await kulje(hass, freezer, 15, lambda m: min(katto, 41 + m * 4))
+    assert [s for _t, s in koti[n:]] == ["turn_on"] * kaynnistyy
 
 
 # ── 3–4. 401-merkintä lepää, ilmoitus, tunnus_kelpaa ────────────────────────

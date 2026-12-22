@@ -12,7 +12,7 @@ T0 = 1_797_976_800.0
 
 def test_jakso_tuntematon_on_24h():
     assert A.jakso("7pv") == "7pv" and A.jakso("vuosi") == "24h" and A.jakso(None) == "24h"
-    assert A.JAKSOT["24h"][1] == "5minute" and A.JAKSOT["365pv"][1] == "week"
+    assert A.JAKSOT["24h"][1] == "5minute" and A.JAKSOT["365pv"][1] == "month"
 
 
 def test_mittaus_ka_min_max_ja_tyhja_pois():

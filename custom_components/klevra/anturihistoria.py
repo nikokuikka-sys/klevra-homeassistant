@@ -16,12 +16,12 @@ from __future__ import annotations
 
 from datetime import datetime, timedelta, timezone
 
-#: jakso → (kesto, tilastojen jakso). 24 h viiden minuutin, viikko tunnin, kuukausi päivän ja vuosi viikon tarkkuudella.
+#: jakso → (kesto, tilastojen jakso). 24 h viiden minuutin, viikko tunnin, kuukausi päivän ja vuosi kuukauden tarkkuudella.
 JAKSOT = {
     "24h": (timedelta(hours=24), "5minute"),
     "7pv": (timedelta(days=7), "hour"),
     "30pv": (timedelta(days=30), "day"),
-    "365pv": (timedelta(days=365), "week"),
+    "365pv": (timedelta(days=365), "month"),
 }
 MAKSIMI_PISTEET = 500
 KERTYVAT = ("total", "total_increasing")
