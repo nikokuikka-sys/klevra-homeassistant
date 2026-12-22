@@ -28,14 +28,21 @@ from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 
 from . import pilvivarmuus as P
-from .const import DOMAIN, OTSAKE
+from .const import DOMAIN, OTSAKE, VARMUUS_VIIMEISIN
 
 _LOGGER = logging.getLogger(__name__)
 POLKU = "/api/silta/varmuus"
 KUUNTELIJAT = "klevra_varmuus_kuuntelijat"
-OSAN_YRITYKSET = 3
-VIIMEISIN = "klevra_varmuus_viimeisin"   # hass.data: viimeisin lataus-yritys {tulos, syy, aika}; ei nimiä, osoitteita eikä tunnisteita
-# 🔁 Palvelinkutsun uusinnat (Niko 22.12.2026: «automatic_backup_failed_upload_agents»): yksi Renderin julkaisu tai katkos ei saa hylätä yön kopiota.
+OSAN_YRITYKSET = 5
+OSAN_ODOTUKSET = (10, 20, 30, 60)         # s yritysten välissä (yhteensä 120 s): kodin lyhyt nettikatko ei saa kaataa kopiota
+# Latausketju uusii (aloita, osat, valmis, peru); lukukutsut ja poisto yrittävät kerran, ettei HA:n Varmuuskopiot-sivu jumitu palvelimen ollessa alhaalla.
+UUSITTAVAT = ("aloita", "osat", "valmis", "peru")
+# 5xx-vastauksen syy: ohimenevät uusitaan, kaikki muut (pilvivarmuus_ei_kaytossa, aula_hylkasi, aula_avain_ei_kelpaa, aula_pyynto_ei_kelpaa…) ulos heti.
+OHIMENEVAT_SYYT = ("aula_ei_vastaa", "virhe", "ei_kantaa")
+AULA_VIRHE_UUSINTOJA = 2                  # aula_virhe voi olla Aulan oma 5xx: enintään kaksi uusintaa
+VIIMEISIN = VARMUUS_VIIMEISIN   # hass.data: viimeisin lataus-yritys {tulos, syy, aika}; ei nimiä, osoitteita eikä tunnisteita
+# 🔁 Palvelinkutsun uusinnat (Niko 22.12.2026: «automatic_backup_failed_upload_agents»): lyhyt palvelin- tai verkkokatko ei saa hylätä yön kopiota.
+# Juurisyytä ei ole todettu: uusinnat eivät korjaa pysyvää vikaa, siksi pysyvä syy luetaan palvelimen vastauksesta ja pidetään näkyvillä.
 # Odotus sekunteina ennen kutakin uusintaa (yhteensä 200 s + kutsujen omat aikakatkaisut); vain aikakatkaisu, yhteysvirhe ja 502/503/504, ei 4xx.
 KUTSUN_ODOTUKSET = (5, 15, 30, 60, 90)
 KUTSUN_AIKARAJA = 60                     # s; «valmis»: Aula kokoaa osat R2:ssa (Aulan oma R2-kutsu katkeaa 60 s:ssa), joten oma raja on selvästi pidempi
@@ -77,25 +84,38 @@ class Palvelin:
     def __init__(self, hass: HomeAssistant):
         self.hass = hass
 
-    async def kutsu(self, toiminto: str, *, uusinta: bool = True, **runko) -> dict:
-        """Yksi palvelinkutsu. 🔁 Aikakatkaisu, yhteysvirhe ja 502/503/504 uusitaan kasvavalla odotuksella (KUTSUN_ODOTUKSET).
-        4xx ei koskaan: pyyntö on väärä tai lataus vanhentunut, ja toisto vain viivyttäisi virhettä.
-        Toisto on turvallinen: aloita ja osat voi pyytää uudelleen, valmis tarkistetaan lataus_ei_kelpaa-vastauksen jälkeen (async_upload_backup).
-        🔴 Virheviesti ja loki kertovat vain virheen lajin: aiohttp-viesti voi sisältää osoitteen."""
+    async def kutsu(self, toiminto: str, *, uusinta: bool | None = None, **runko) -> dict:
+        """Yksi palvelinkutsu. 🔁 Latausketjun kutsut (UUSITTAVAT) uusivat aikakatkaisun, yhteysvirheen ja 502/503/504:n kasvavalla odotuksella
+        (KUTSUN_ODOTUKSET); lukukutsut ja poisto yrittävät kerran. 4xx ei koskaan: pyyntö on väärä tai lataus vanhentunut.
+        5xx-vastauksen `syy` luetaan ja säilytetään: pysyvä syy (esim. aula_hylkasi) päättää heti, ohimenevä uusitaan (OHIMENEVAT_SYYT),
+        aula_virhe enintään kahdesti. 🔴 Virheviesti ja loki kertovat vain virheen lajin ja syykoodin: aiohttp-viesti voi sisältää osoitteen."""
         s = _silta(self.hass)
         if s is None:
             raise BackupAgentError("Klevra ei ole liitetty")
         istunto = async_get_clientsession(self.hass)
-        odotukset = KUTSUN_ODOTUKSET if uusinta else ()
+        odotukset = KUTSUN_ODOTUKSET if (toiminto in UUSITTAVAT if uusinta is None else uusinta) else ()
+        aula_virheita = 0
         for yritys in range(len(odotukset) + 1):
             try:
                 r = await istunto.post(f"{s.palvelin}{POLKU}", json={"toiminto": toiminto, **runko},
                                        headers={OTSAKE: s.tunnus}, timeout=VALMIS_AIKARAJA if toiminto == "valmis" else KUTSUN_AIKARAJA)
                 if r.status in UUDELLEEN_TILAT:
-                    raise _Ohimeneva(f"HTTP {r.status}", r.status)
+                    try:
+                        syy_data = await r.json(content_type=None)   # lukeminen vapauttaa yhteyden
+                    except (ValueError, TypeError, _YhteysVirhe, OSError):
+                        syy_data = None
+                    syy = syy_data.get("syy") if isinstance(syy_data, dict) else None
+                    syy = syy if isinstance(syy, str) and P.syy_kelpaa(syy) else None
+                    raise _Ohimeneva(f"HTTP {r.status}", r.status, syy)
                 data = await r.json(content_type=None)
             except _Ohimeneva as e:
-                virhe, syy = e, f"Klevra-pilvi: {e.status}"
+                virhe, syy = e, f"Klevra-pilvi: {e.syy or e.status}"
+                if e.syy is not None and e.syy not in OHIMENEVAT_SYYT:
+                    if e.syy != "aula_virhe":
+                        raise BackupAgentError(syy) from None     # pysyvä syy: ulos heti, syy pysyy
+                    aula_virheita += 1
+                    if aula_virheita > AULA_VIRHE_UUSINTOJA:
+                        raise BackupAgentError(syy) from None
             except (asyncio.TimeoutError, OSError, _YhteysVirhe, ValueError) as e:
                 virhe, syy = e, f"Klevran palvelin ei vastannut ({type(e).__name__})"
             else:
@@ -112,9 +132,9 @@ class Palvelin:
 
 class _Ohimeneva(Exception):
     """Palvelin vastasi 502/503/504: uusitaan."""
-    def __init__(self, viesti: str, status: int):
+    def __init__(self, viesti: str, status: int, syy: str | None = None):
         super().__init__(viesti)
-        self.status = status
+        self.status, self.syy = status, syy
 
 
 class KlevraPilvi(BackupAgent):
@@ -177,7 +197,7 @@ class KlevraPilvi(BackupAgent):
         except BackupAgentError as e:
             if "lataus_ei_kelpaa" not in str(e):
                 raise
-            if not any(b.backup_id == backup_id for b in await self.async_list_backups()):
+            if not any(b.backup_id == backup_id for b in await self._lista(uusinta=True)):   # valmiin tarkistus kuuluu latausketjuun: uusii
                 raise
 
     def _kirjaa_yritys(self, tulos: str, syy: str | None = None) -> None:
@@ -197,11 +217,17 @@ class KlevraPilvi(BackupAgent):
                     return
                 vanhentunut = r.status == 403
                 virhe = f"HTTP {r.status}"
+                vapauta = getattr(r, "release", None)
+                if callable(vapauta):
+                    vapauta()   # hylätty vastaus ei saa jättää yhteyttä auki
             except (asyncio.TimeoutError, OSError, _YhteysVirhe) as e:
                 virhe = type(e).__name__
-            _LOGGER.warning("Klevra-pilvi: osa %s epäonnistui (%s), yritys %s", n, virhe, yritys)
-            await asyncio.sleep(2 * yritys)
-            if vanhentunut and tuore is not None and yritys < OSAN_YRITYKSET:
+            if yritys == OSAN_YRITYKSET:
+                _LOGGER.warning("Klevra-pilvi: osa %s epäonnistui (%s), yritykset käytetty", n, virhe)
+                break
+            _LOGGER.warning("Klevra-pilvi: osa %s epäonnistui (%s), yritys %s/%s", n, virhe, yritys, OSAN_YRITYKSET)
+            await asyncio.sleep(OSAN_ODOTUKSET[yritys - 1])
+            if vanhentunut and tuore is not None:
                 try:
                     url = await tuore()
                 except (BackupAgentError, KeyError):
@@ -222,7 +248,10 @@ class KlevraPilvi(BackupAgent):
             _LOGGER.warning("Klevra-pilvi: vanhojen karsinta ei onnistunut: %s", e)
 
     async def async_list_backups(self, **kwargs: Any) -> list[AgentBackup]:
-        data = await self.palvelin.kutsu("lista")
+        return await self._lista(uusinta=False)   # HA:n Varmuuskopiot-sivu: ei odotella uusintoja palvelimen ollessa alhaalla
+
+    async def _lista(self, *, uusinta: bool) -> list[AgentBackup]:
+        data = await self.palvelin.kutsu("lista", uusinta=uusinta)
         ulos = []
         for k in data.get("varmuuskopiot") or []:
             try:
@@ -244,6 +273,9 @@ class KlevraPilvi(BackupAgent):
         istunto = async_get_clientsession(self.hass)
         r = await istunto.get(_osoite(url), timeout=None)
         if r.status != 200:
+            vapauta = getattr(r, "release", None)
+            if callable(vapauta):
+                vapauta()
             raise BackupAgentError(f"Nouto epäonnistui: HTTP {r.status}")
 
         async def virta():

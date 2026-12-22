@@ -532,7 +532,7 @@ def test_kutsu_toistaa_aikakatkaisun_ja_503_kasvavalla_odotuksella(agentti, monk
     assert ist.postit == ["aloita"] * 5
     assert odotukset == sorted(odotukset) and len(set(odotukset)) == len(odotukset)         # kasvava
     b = agentti[0]
-    assert 120 <= sum(b.KUTSUN_ODOTUKSET) <= 600                                          # muutama minuutti: Renderin julkaisu menee ohi
+    assert 120 <= sum(b.KUTSUN_ODOTUKSET) <= 600                                          # muutama minuutti: lyhyt palvelinkatko menee ohi
 
 
 def test_kutsu_toistaa_yhteysvirheen(agentti, monkeypatch):
@@ -848,3 +848,143 @@ def test_koko_1_300_ja_1900_mt_ketju_kulkee_osina_ja_raja_2_gt_kirjautuu_syyksi(
     with pytest.raises(P.EiKelpaa):
         asyncio.run(a.async_upload_backup(open_stream=_avaa1, backup=AgentBackup("iso", 2 * 1024 ** 3 + 1)))
     assert a.hass.data[b.VIIMEISIN]["syy"] == "varmuuskopio_liian_suuri" and a.palvelin.kutsut == []
+
+
+# ── 🔎 Pysyvä syy luetaan 5xx-vastauksesta, lukukutsut eivät odottele, osan uusinnat 2 min (Home 1:n katselmointi 22.12.2026) ──
+
+PYSYVAT = ["pilvivarmuus_ei_kaytossa", "aula_hylkasi", "aula_avain_ei_kelpaa", "aula_pyynto_ei_kelpaa"]
+
+
+@pytest.mark.parametrize("syy", PYSYVAT)
+def test_pysyva_syy_5xx_vastauksesta_ulos_heti_ja_syy_sailyy(agentti, monkeypatch, syy):
+    status = 503 if syy == "pilvivarmuus_ei_kaytossa" else 502
+    p, ist, odotukset = _palvelin(agentti, monkeypatch, [Vast(status, {"ok": False, "syy": syy})])
+    with pytest.raises(AgenttiVirhe, match=f"Klevra-pilvi: {syy}") as e:
+        asyncio.run(p.kutsu("aloita"))
+    assert ist.postit == ["aloita"] and odotukset == []                       # ei uusintoja
+    assert P.syykoodi(e.value) == syy and P.syy_kelpaa(P.syykoodi(e.value))
+
+
+@pytest.mark.parametrize("syy", ["aula_ei_vastaa", "virhe", "ei_kantaa", None])
+def test_ohimeneva_syy_uusitaan_ja_syy_sailyy_loppuvirheessa(agentti, monkeypatch, syy):
+    runko = {"ok": False, "syy": syy} if syy else {}
+    p, ist, _ = _palvelin(agentti, monkeypatch, [Vast(503, runko)])
+    with pytest.raises(AgenttiVirhe, match=f"Klevra-pilvi: {syy or 503}"):
+        asyncio.run(p.kutsu("valmis"))
+    assert len(ist.postit) == 1 + len(agentti[0].KUTSUN_ODOTUKSET)
+
+
+def test_aula_virhe_uusitaan_enintaan_kaksi_kertaa_syy_sailyen(agentti, monkeypatch):
+    p, ist, _ = _palvelin(agentti, monkeypatch, [Vast(502, {"ok": False, "syy": "aula_virhe"})])
+    with pytest.raises(AgenttiVirhe, match="Klevra-pilvi: aula_virhe"):
+        asyncio.run(p.kutsu("osat"))
+    assert ist.postit == ["osat"] * 3
+    p2, ist2, _ = _palvelin(agentti, monkeypatch, [Vast(502, {"syy": "aula_virhe"}), Vast(200, {"ok": True, "x": 2})])
+    assert asyncio.run(p2.kutsu("osat"))["x"] == 2
+
+
+def test_5xx_ei_json_runkoa_uusitaan_kuin_ennen(agentti, monkeypatch):
+    class Rikkinainen(Vast):
+        async def json(self, content_type=None):
+            raise ValueError("html")
+
+    p, ist, _ = _palvelin(agentti, monkeypatch, [Rikkinainen(502), Vast(200, {"ok": True})])
+    asyncio.run(p.kutsu("aloita"))
+    assert ist.postit == ["aloita", "aloita"]
+
+
+@pytest.mark.parametrize("toiminto", ["lista", "nouto", "poista"])
+def test_lukukutsut_ja_poisto_yrittavat_kerran(agentti, monkeypatch, toiminto):
+    p, ist, odotukset = _palvelin(agentti, monkeypatch, [Vast(503)])
+    with pytest.raises(AgenttiVirhe):
+        asyncio.run(p.kutsu(toiminto))
+    assert ist.postit == [toiminto] and odotukset == []
+
+
+@pytest.mark.parametrize("toiminto", ["aloita", "osat", "valmis", "peru"])
+def test_latausketjun_kutsut_uusivat(agentti, monkeypatch, toiminto):
+    p, ist, _ = _palvelin(agentti, monkeypatch, [Vast(503), Vast(200, {"ok": True})])
+    asyncio.run(p.kutsu(toiminto))
+    assert ist.postit == [toiminto, toiminto]
+
+
+def test_async_list_backups_ei_odottele_mutta_valmiin_tarkistus_uusii(agentti, monkeypatch):
+    b, _, _ = agentti
+    p, ist, odotukset = _palvelin(agentti, monkeypatch, [Vast(503)])
+    a = b.KlevraPilvi(types.SimpleNamespace(data=p.hass.data))
+    a.palvelin = p
+    with pytest.raises(AgenttiVirhe):
+        asyncio.run(a.async_list_backups())
+    assert ist.postit == ["lista"] and odotukset == []
+    p2, ist2, _ = _palvelin(agentti, monkeypatch, [Vast(503), Vast(200, {"ok": True, "varmuuskopiot": []})])
+    a2 = b.KlevraPilvi(types.SimpleNamespace(data=p2.hass.data))
+    a2.palvelin = p2
+    assert asyncio.run(a2._lista(uusinta=True)) == []
+    assert ist2.postit == ["lista", "lista"]
+
+
+def test_osan_uusinnat_kestavat_vahintaan_kaksi_minuuttia_ja_kasvavat(agentti, monkeypatch):
+    b, puts, istunto = agentti
+    odotukset = []
+
+    async def kirjaa(s):
+        odotukset.append(s)
+
+    monkeypatch.setattr(asyncio, "sleep", kirjaa)
+
+    class AinaVika:
+        async def put(self, url, data=None, timeout=None):
+            raise asyncio.TimeoutError()
+
+    monkeypatch.setattr(b, "async_get_clientsession", lambda h: AinaVika())
+    a = b.KlevraPilvi(types.SimpleNamespace(data={}))
+    a.palvelin = Palvelin()
+    with pytest.raises(AgenttiVirhe, match="Osa 1"):
+        asyncio.run(a.async_upload_backup(open_stream=_avaa1, backup=AgentBackup("bk1", 1)))
+    assert sum(odotukset) >= 120 and odotukset == sorted(odotukset) and len(odotukset) == b.OSAN_YRITYKSET - 1
+
+
+def test_hylatty_vastaus_vapautetaan(agentti, monkeypatch):
+    b, puts, istunto = agentti
+    vapautettu = []
+
+    class V:
+        def __init__(self, status):
+            self.status = status
+
+        def release(self):
+            vapautettu.append(self.status)
+
+    class Ist:
+        n = 0
+
+        async def put(self, url, data=None, timeout=None):
+            Ist.n += 1
+            return V(500 if Ist.n < 3 else 200)
+
+    monkeypatch.setattr(b, "async_get_clientsession", lambda h: Ist())
+    a = b.KlevraPilvi(types.SimpleNamespace(data={}))
+    a.palvelin = Palvelin()
+    asyncio.run(a.async_upload_backup(open_stream=_avaa1, backup=AgentBackup("bk1", 1)))
+    assert vapautettu.count(500) == 2
+
+
+def test_hallinta_ja_agentti_jakavat_saman_muistiavaimen(agentti):
+    b, _, _ = agentti
+    assert b.VIIMEISIN == const.VARMUUS_VIIMEISIN == "klevra_varmuus_viimeisin"
+
+
+def test_oikea_yarl_sailyttaa_pct2f_ja_pct2b(agentti):
+    yarl = pytest.importorskip("yarl")
+    b, _, _ = agentti
+    u = "https://r2/obj?X-Amz-Credential=AK%2F20261222%2Fauto%2Fs3%2Faws4_request&uploadId=a%2Fb%2Bc%3D&X-Amz-Signature=ff"
+    assert str(b._osoite(u)) == u and str(yarl.URL(u)) != u
+
+
+def test_valmiin_tarkistuslista_pyydetaan_uusivana(agentti):
+    b, _, _ = agentti
+    a = b.KlevraPilvi(types.SimpleNamespace(data={}))
+    a.palvelin = _YritysPalvelin("Klevra-pilvi: lataus_ei_kelpaa", valmiina=True)
+    asyncio.run(a.async_upload_backup(open_stream=_avaa1, backup=AgentBackup("bk1", 1)))
+    listat = [r for t, r in a.palvelin.kutsut if t == "lista"]
+    assert listat and listat[0]["uusinta"] is True
