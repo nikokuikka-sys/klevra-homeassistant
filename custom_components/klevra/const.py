@@ -768,6 +768,10 @@ HACS_KATALOGI = {
     "wlcrs/huawei_solar": "huawei_solar",
     # ⚡ 1.36.0: OCPP — useimmat latauslaitteet (ABB, Alfen, Wallbox, Etrel …) paikallisesti ilman valmistajan pilveä.
     "lbbrhzn/ocpp": "ocpp",
+    # ⚡ Easee ja Zaptec (Home 7, TARKISTETTAVAT 791, 22.12.2026): EIVÄT ole HA coressa (manifest 404). Molemmat HACS-oletusvalikoimassa
+    # (hacs/default), manifestin domain ja config_flow tarkistettu repoista. Palvelin tarjoaa vasta, kun kodin HALLINTA on tarpeeksi uusi.
+    "nordicopen/easee_hass": "easee",
+    "custom-components/zaptec": "zaptec",
     # 💧 HALLINTA 62 [Niko 17.12.2026, suunnitelma b]: LK Systems / myLK (CubicSecure-vesivuotoventtiili, Arc). MIT,
     # HACS-oletusvalikoima, pilvi (myLK). Klevra ei kysele pilveä itse: binary_sensor.py tekee vuodosta vuotoanturin.
     "angoyd/ha-lksystems": "lksystems",
