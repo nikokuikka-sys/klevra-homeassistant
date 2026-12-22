@@ -6715,6 +6715,105 @@ class Hallinta:
             pass
         return {"tulos": "osoite_paivitetty", "entry_tila_jalkeen": str(_arvo(entry.state))}
 
+    def _shelly_suora_rpc(self, mac):
+        """Kytkimen (lähteen) RPC-yhteys HA:n Shelly-merkinnästä. Gen1 → ei_tuettu."""
+        from . import shellyip as SI
+
+        entry = SI.entry_macilla(self.hass.config_entries.async_entries("shelly"), mac)
+        if entry is None:
+            raise Hylatty("lahde_ei_loydy")
+        data = getattr(entry, "runtime_data", None)
+        rpc = getattr(getattr(data, "rpc", None), "device", None)
+        if rpc is None and (getattr(getattr(data, "block", None), "device", None) is not None or (entry.data or {}).get("gen") == 1):
+            raise Hylatty("ei_tuettu")
+        if rpc is None or not getattr(rpc, "initialized", False):
+            raise Hylatty("ei_yhteytta")
+        return rpc
+
+    async def _shelly_suora_kohde(self, p):
+        """Kohteen osoite HA:n Shelly-merkinnästä; laite varmistetaan osoitteesta (`GET /shelly`): sama MAC, Gen2+, ei salasanaa."""
+        from . import laitehaku
+        from . import shellyip as SI
+        from . import shellysuora as SS
+
+        entry = SI.entry_macilla(self.hass.config_entries.async_entries("shelly"), p["kohde_mac"])
+        if entry is None:
+            raise Hylatty("kohde_ei_loydy")
+        data = entry.data or {}
+        host = SS.osoite(data.get("host"), data.get("port"))
+        tiedot = await laitehaku.shelly_tiedot(host)
+        if tiedot is None:
+            raise Hylatty("ei_yhteytta")
+        if tiedot["mac"] != p["kohde_mac"]:
+            raise Hylatty("kohde_mac_ei_tasmaa")
+        if tiedot["gen"] < 2:
+            raise Hylatty("ei_tuettu")
+        if tiedot["salasana"] or data.get("password"):
+            raise Hylatty("kohde_salasana")
+        rpc = getattr(getattr(getattr(entry, "runtime_data", None), "rpc", None), "device", None)
+        if rpc is None or not getattr(rpc, "initialized", False):
+            raise Hylatty("ei_yhteytta")
+        if f"{p['laji']}:{p['kanava']}" not in (getattr(rpc, "config", None) or {}):
+            raise Hylatty("kohde_ei_loydy")
+        return host
+
+    async def _shelly_suora(self, toimi):
+        """Yksi muutos kerrallaan (myös ipvahdin osoitepäivityksen kanssa). Laitteen virheteksti ei lähde kodista."""
+        import asyncio
+
+        from . import shellysuora as SS
+
+        lukko = self.hass.data.setdefault("klevra_shellysuora_lukko", asyncio.Lock())
+        try:
+            async with lukko:
+                return await toimi()
+        except SS.Virhe as virhe:
+            raise Hylatty(str(virhe), virhe.tiedot) from None
+        except Hylatty:
+            raise
+        except Exception as virhe:  # noqa: BLE001
+            _LOGGER.warning("shelly_suora epäonnistui (%s)", type(virhe).__name__)
+            raise Hylatty("ei_yhteytta") from None
+
+    async def _shelly_suora_luo(self, tiedot):
+        """🔌 Suora toiminto kytkimen tulosta valoon tai releeseen (shellysuora.py). Luodaan pois päältä."""
+        from . import shellysuora as SS
+
+        async def toimi():
+            p = SS.pyynto_luo(tiedot)
+            rpc = self._shelly_suora_rpc(p["lahde_mac"])
+            return await SS.luo(rpc, p, await self._shelly_suora_kohde(p))
+
+        return await self._shelly_suora(toimi)
+
+    async def _shelly_suora_tila_aseta(self, tiedot):
+        from . import shellysuora as SS
+
+        async def toimi():
+            mac, idt = SS.pyynto_idt(tiedot)
+            return await SS.tila_aseta(self._shelly_suora_rpc(mac), idt, tiedot.get("paalle"))
+
+        return await self._shelly_suora(toimi)
+
+    async def _shelly_suora_muu_tila(self, tiedot):
+        """Käyttäjän oman toiminnon päälle/pois (kaksoisohjauksen esto); ei poistoa eikä sisältömuutosta."""
+        from . import shellysuora as SS
+
+        async def toimi():
+            mac, tulo, rivit = SS.pyynto_muu(tiedot)
+            return await SS.muu_tila(self._shelly_suora_rpc(mac), tulo, rivit, tiedot.get("paalle"))
+
+        return await self._shelly_suora(toimi)
+
+    async def _shelly_suora_poista(self, tiedot):
+        from . import shellysuora as SS
+
+        async def toimi():
+            mac, idt = SS.pyynto_idt(tiedot)
+            return await SS.poista(self._shelly_suora_rpc(mac), idt)
+
+        return await self._shelly_suora(toimi)
+
     async def _shelly_asetukset(self, _tiedot):
         """🔌 HALLINTA 68: Shelly-laitteiden input-tyypit, in_mode ja laitteen omat paikalliset toiminnot (shellyasetukset.py).
         Vain luku. Nukkuvat ja alustamattomat laitteet ohitetaan syyn kanssa; yhden laitteen virhe ei kaada muita."""
