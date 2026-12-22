@@ -9,9 +9,12 @@ from homeassistant.exceptions import HomeAssistantError
 
 from .halytin import HALYTIN_AVAIN
 from .halytinsaannot import HalytinVirhe
+from .yksimerkinta import on_omistaja
 
 
 async def async_setup_entry(hass, entry, async_add_entities):
+    if not on_omistaja(hass, entry):
+        return      # 👥 yhteinen entiteetti kuuluu toiselle Klevra-merkinnälle
     hallinta = hass.data.get(HALYTIN_AVAIN)
     if hallinta is not None:
         e = KlevraHalytin(hallinta)

@@ -2,9 +2,12 @@
 from homeassistant.components.device_tracker import SourceType, TrackerEntity
 
 from .kotipoissa import KOTIPOISSA_AVAIN, seuraaja_id
+from .yksimerkinta import on_omistaja
 
 
 async def async_setup_entry(hass, entry, async_add_entities):
+    if not on_omistaja(hass, entry):
+        return      # 👥 yhteinen entiteetti kuuluu toiselle Klevra-merkinnälle
     hallinta = hass.data.get(KOTIPOISSA_AVAIN)
     if hallinta is None:
         return

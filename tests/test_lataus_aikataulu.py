@@ -230,4 +230,4 @@ def test_rekisteroity_hallintaan():
     h = (KANSIO / "hallinta.py").read_text()
     for f in ("_lataus_aikataulu", "_lataus_aikataulu_poista", "_lataus_aikataulu_tila"):
         assert f"async def {f}(" in h
-    assert 'klevra_lataus' in (KANSIO / "__init__.py").read_text()
+    assert '"klevra_lataus"' in (KANSIO / "yksimerkinta.py").read_text()

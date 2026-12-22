@@ -146,7 +146,7 @@ def test_rekisteroinnit_117():
     c = (KOTI / "const.py").read_text()
     assert "# 1.151.0 / HALLINTA_VERSIO 117" in c and '"lampopiiri_aseta",' in c   # versionumero siirtyy uusien mukana
     assert "async def _lampopiiri_aseta" in (KOTI / "hallinta.py").read_text()
-    assert "LAMPOPIIRI_AVAIN" in (KOTI / "__init__.py").read_text() and 'hass.data.pop("klevra_lampopiiri"' in (KOTI / "__init__.py").read_text()
+    assert "LAMPOPIIRI_AVAIN" in (KOTI / "__init__.py").read_text() and '"klevra_lampopiiri"' in (KOTI / "yksimerkinta.py").read_text()
     assert '"lampopiiri_aseta"' not in (KOTI / "rinnakkain.py").read_text()   # muuttaa → ei rinnakkaiskaistalle
 
 

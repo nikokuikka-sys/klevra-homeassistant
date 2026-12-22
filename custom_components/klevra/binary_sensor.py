@@ -12,11 +12,13 @@ from homeassistant.helpers import device_registry, entity_registry
 from homeassistant.helpers.event import async_track_state_change_event
 
 from .cubicsecure import laite_tunnus, on_detektori, on_vuototila, tauolla, tuntematon_vuototila, vuoto, vuoto_nimi
+from .yksimerkinta import on_omistaja
 
 _LOGGER = logging.getLogger(__name__)
 
 
 async def async_setup_entry(hass, entry, async_add_entities):
+    omistaja = on_omistaja(hass, entry)     # 👥 yhteiset entiteetit vain yhdelle Klevra-merkinnälle; varaajat merkinnän omista asetuksista
     lisatyt = set()
 
     @callback
@@ -36,11 +38,12 @@ async def async_setup_entry(hass, entry, async_add_entities):
     # 📍 Paikka suljettu (paikkatila.py): ehtolaji `paikka` lukee tämän anturin, joten ehto toimii ilman palvelinta.
     from .paikkatila import PAIKKA_AVAIN
 
-    if hass.data.get(PAIKKA_AVAIN) is not None:
+    if omistaja and hass.data.get(PAIKKA_AVAIN) is not None:
         async_add_entities([PaikkaSuljettu(hass.data[PAIKKA_AVAIN])])
 
-    lisaa_uudet()
-    entry.async_on_unload(hass.bus.async_listen(entity_registry.EVENT_ENTITY_REGISTRY_UPDATED, lisaa_uudet))
+    if omistaja:
+        lisaa_uudet()
+        entry.async_on_unload(hass.bus.async_listen(entity_registry.EVENT_ENTITY_REGISTRY_UPDATED, lisaa_uudet))
 
     # ♨️ HALLINTA 84: lämminvesivaraajan «lämmittää» samasta tilakoneesta kuin sensor.py:n teho ja energia.
     from .sensor import varaaja_malli, varaajat

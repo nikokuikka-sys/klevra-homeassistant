@@ -16,7 +16,11 @@
       "yhteysvirhe": "Yhteyttä ei saatu. Tarkista internet-yhteys."
     },
     "abort": {
-      "already_configured": "Tämä silta on jo yhdistetty."
+      "already_configured": "Tämä silta on jo yhdistetty.",
+      "tunnus_paivitetty": "Olemassa oleva Klevra Home -liitos päivitettiin uuteen tunnukseen. Asetukset säilyivät.",
+      "vanha_tunnus_toimii": "Tässä Home Assistantissa on jo toimiva Klevra Home -liitos, eikä sitä vaihdettu. Jos haluat liittää Home Assistantin toiseen kotiin, poista ensin nykyinen liitos: Asetukset → Laitteet ja palvelut → Klevra Home.",
+      "vanhaa_ei_voitu_tarkistaa": "Nykyistä Klevra Home -liitosta ei voitu tarkistaa, joten mitään ei muutettu. Yritä hetken kuluttua uudelleen.",
+      "tunnus_puuttuu": "Siltatunnus puuttuu."
     }
   },
   "options": {
@@ -43,6 +47,12 @@
           "teho_w": "Teho (W)"
         }
       }
+    }
+  },
+  "issues": {
+    "kaksoismerkinta": {
+      "title": "Klevra Home on lisätty kahdesti",
+      "description": "Merkinnän «{nimi}» tunnus ei enää kelpaa, ja toinen Klevra Home -merkintä toimii. Vanha merkintä ei ohjaa mitään.\n\nVoit poistaa sen: Asetukset → Laitteet ja palvelut → Klevra Home → «{nimi}» → Poista. Jos olet asettanut siihen laitteiden tehoja, aseta ne uudelleen toimivaan merkintään. Klevra ei poista merkintää itse."
     }
   }
 }

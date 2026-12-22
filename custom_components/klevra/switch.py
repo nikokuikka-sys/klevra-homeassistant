@@ -11,6 +11,7 @@ from homeassistant.helpers.event import async_track_state_change_event
 from homeassistant.helpers.storage import Store
 
 from .ryhmat import onko_paalla
+from .yksimerkinta import on_omistaja
 
 RYHMAT_AVAIN = "klevra_ryhmat"
 
@@ -82,6 +83,8 @@ class Ryhmat:
 
 
 async def async_setup_entry(hass, entry, async_add_entities):
+    if not on_omistaja(hass, entry):
+        return      # 👥 yhteinen entiteetti kuuluu toiselle Klevra-merkinnälle
     r = Ryhmat(hass, async_add_entities)
     await r.lataa()
     hass.data[RYHMAT_AVAIN] = r

@@ -16,7 +16,11 @@
       "yhteysvirhe": "Could not connect. Check your internet connection."
     },
     "abort": {
-      "already_configured": "This bridge is already connected."
+      "already_configured": "This bridge is already connected.",
+      "tunnus_paivitetty": "The existing Klevra Home connection was updated with the new token. Your settings were kept.",
+      "vanha_tunnus_toimii": "This Home Assistant already has a working Klevra Home connection, and it was not changed. To connect it to another home, first remove the current connection: Settings → Devices & services → Klevra Home.",
+      "vanhaa_ei_voitu_tarkistaa": "The current Klevra Home connection could not be checked, so nothing was changed. Try again in a moment.",
+      "tunnus_puuttuu": "The bridge token is missing."
     }
   },
   "options": {
@@ -43,6 +47,12 @@
           "teho_w": "Power (W)"
         }
       }
+    }
+  },
+  "issues": {
+    "kaksoismerkinta": {
+      "title": "Klevra Home has been added twice",
+      "description": "The token of the entry “{nimi}” is no longer valid, and another Klevra Home entry is working. The old entry does not control anything.\n\nYou can delete it: Settings → Devices & services → Klevra Home → “{nimi}” → Delete. If you set device power values in it, set them again in the working entry. Klevra does not delete the entry itself."
     }
   }
 }

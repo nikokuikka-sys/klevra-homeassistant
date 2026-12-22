@@ -175,7 +175,7 @@ def test_rekisteroinnit_118():
         assert f'"{n}",' in c and f"async def _{n}" in (KOTI / "hallinta.py").read_text()
     assert '"version": "1.153.5"' in (KOTI / "manifest.json").read_text()
     i = (KOTI / "__init__.py").read_text()
-    assert "SKENE_AVAIN" in i and 'hass.data.pop("klevra_skene_ajastus"' in i
+    assert "SKENE_AVAIN" in i and '"klevra_skene_ajastus"' in (KOTI / "yksimerkinta.py").read_text()
 
 
 def test_sunnuntai_on_nolla():

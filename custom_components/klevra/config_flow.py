@@ -18,6 +18,8 @@ from homeassistant.helpers.aiohttp_client import async_get_clientsession
 
 from .const import DOMAIN, KIINNOSTAVAT, OLETUS_PALVELIN, OTSAKE, POLKU_TILA
 from .laskenta import kelpo_teho
+from .tunnuskierto import unohda
+from .yksimerkinta import VANHA_PAATE
 
 
 class KlevraConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
@@ -39,13 +41,7 @@ class KlevraConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
 
             tulos = await self._tarkista(palvelin, tunnus)
             if tulos.get("ok"):
-                # Sama silta ei saa olla kahdesti — muuten dataa lähetettäisiin tuplana.
-                await self.async_set_unique_id(tunnus[:16])
-                self._abort_if_unique_id_configured()
-                return self.async_create_entry(
-                    title="Klevra Home",
-                    data={"tunnus": tunnus, "palvelin": palvelin},
-                )
+                return await self._liita(palvelin, tunnus)
             virheet["base"] = tulos.get("syy") or "yhteysvirhe"
 
         return self.async_show_form(
@@ -73,17 +69,44 @@ class KlevraConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
         if not tunnus:
             return self.async_abort(reason="tunnus_puuttuu")
 
-        # Sama silta ei saa olla kahdesti — muuten dataa lähetettäisiin tuplana.
-        await self.async_set_unique_id(tunnus[:16])
-        self._abort_if_unique_id_configured()
-
         tulos = await self._tarkista(palvelin, tunnus)
         if not tulos.get("ok"):
             return self.async_abort(reason=tulos.get("syy") or "yhteysvirhe")
-        return self.async_create_entry(
-            title="Klevra Home",
-            data={"tunnus": tunnus, "palvelin": palvelin},
-        )
+        return await self._liita(palvelin, tunnus)
+
+    async def _liita(self, palvelin, tunnus):
+        """🔁 Uusi tunnus on tarkistettu. Yhdessä Home Assistantissa on yksi Klevra-merkintä [Home 1 22.12.2026]:
+
+          sama tunnus jo merkinnässä      → keskeytys (muuten data lähtisi tuplana)
+          ei merkintää                    → uusi merkintä
+          vanha tunnus saa 401            → sama merkintä päivitetään uuteen tunnukseen, asetukset säilyvät
+          vanha tunnus toimii             → selvä keskeytys: toimivaa liitosta ei vaihdeta hiljaa toiseen kotiin
+          vanhaa ei voitu tarkistaa       → keskeytys, koska se voi olla toimiva
+        """
+        kaikki = self._async_current_entries(include_ignore=False)
+        if any(e.data.get("tunnus") == tunnus for e in kaikki):
+            return self.async_abort(reason="already_configured")
+        await self.async_set_unique_id(tunnus[:16])
+        merkinnat = [e for e in kaikki if not e.disabled_by]
+        if not merkinnat:
+            self._abort_if_unique_id_configured()
+            return self.async_create_entry(title="Klevra Home", data={"tunnus": tunnus, "palvelin": palvelin})
+        syyt = []
+        for e in merkinnat:
+            t = await self._tarkista(str(e.data.get("palvelin") or OLETUS_PALVELIN).rstrip("/"), str(e.data.get("tunnus") or ""))
+            syyt.append("toimii" if t.get("ok") else t.get("syy"))
+        if "toimii" in syyt:
+            return self.async_abort(reason="vanha_tunnus_toimii")
+        if any(s != "tunnus_ei_kelpaa" for s in syyt):
+            return self.async_abort(reason="vanhaa_ei_voitu_tarkistaa")
+        entry = merkinnat[0]
+        await unohda(self.hass, entry)
+        self.hass.config_entries.async_update_entry(
+            entry, unique_id=tunnus[:16], title=(entry.title or "Klevra Home").removesuffix(VANHA_PAATE),
+            data={**entry.data, "tunnus": tunnus, "palvelin": palvelin})
+        if not entry.update_listeners:      # ei ladattu: kuuntelija ei käynnistä siltaa uudella tunnuksella
+            self.hass.config_entries.async_schedule_reload(entry.entry_id)
+        return self.async_abort(reason="tunnus_paivitetty")
 
     async def _tarkista(self, palvelin, tunnus):
         """Varmista että tunnus kelpaa ennen kuin integraatio luodaan."""
