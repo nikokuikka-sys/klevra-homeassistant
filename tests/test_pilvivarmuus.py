@@ -486,3 +486,230 @@ def test_syykoodi_luokittelee_ja_pysyy_koodimuodossa():
     assert P.syykoodi(ConnectionResetError("x")) == "yhteys_katkesi"
     assert P.syykoodi(ValueError("jotain muuta https://x.example?avain=SALAINEN")) == "tuntematon_virhe"
     assert all(P.syy_kelpaa(P.syykoodi(e)) for e in (Exception(""), Exception("Klevra-pilvi: "), Exception("Klevra-pilvi: " + "ä" * 99)))
+
+
+# ── 🔁 Palvelinkutsun uusinnat, tuore osoite 403:lla ja syy talteen (Niko 22.12.2026 klo 9.14: automatic_backup_failed_upload_agents) ──
+
+class Vast:
+    def __init__(self, status, data=None):
+        self.status, self._data = status, data if data is not None else {}
+
+    async def json(self, content_type=None):
+        return self._data
+
+
+class PostIstunto:
+    """Skriptattu palvelin: jono vastauksia (Vast tai poikkeus); kun jono loppuu, toistetaan viimeistä."""
+    def __init__(self, jono):
+        self.jono, self.postit = list(jono), []
+
+    async def post(self, url, json=None, headers=None, timeout=None):
+        self.postit.append(json["toiminto"])
+        v = self.jono.pop(0) if len(self.jono) > 1 else self.jono[0]
+        if isinstance(v, BaseException):
+            raise v
+        return v
+
+
+def _palvelin(agentti, monkeypatch, jono):
+    b, _, _ = agentti
+    ist = PostIstunto(jono)
+    monkeypatch.setattr(b, "async_get_clientsession", lambda h: ist)
+    hass = types.SimpleNamespace(data={const.DOMAIN: {"e": types.SimpleNamespace(palvelin="https://klevra.example", tunnus="SALAINEN-TUNNUS")}})
+    odotukset = []
+
+    async def kirjaa_odotus(s):
+        odotukset.append(s)
+
+    monkeypatch.setattr(asyncio, "sleep", kirjaa_odotus)
+    return b.Palvelin(hass), ist, odotukset
+
+
+def test_kutsu_toistaa_aikakatkaisun_ja_503_kasvavalla_odotuksella(agentti, monkeypatch):
+    p, ist, odotukset = _palvelin(agentti, monkeypatch, [asyncio.TimeoutError(), Vast(503), Vast(502), Vast(504), Vast(200, {"ok": True, "x": 1})])
+    assert asyncio.run(p.kutsu("aloita"))["x"] == 1
+    assert ist.postit == ["aloita"] * 5
+    assert odotukset == sorted(odotukset) and len(set(odotukset)) == len(odotukset)         # kasvava
+    b = agentti[0]
+    assert 120 <= sum(b.KUTSUN_ODOTUKSET) <= 600                                          # muutama minuutti: Renderin julkaisu menee ohi
+
+
+def test_kutsu_toistaa_yhteysvirheen(agentti, monkeypatch):
+    p, ist, _ = _palvelin(agentti, monkeypatch, [ConnectionResetError("x"), Vast(200, {"ok": True})])
+    asyncio.run(p.kutsu("valmis"))
+    assert ist.postit == ["valmis", "valmis"]
+
+
+@pytest.mark.parametrize("status,data", [(400, {"syy": "osat_ei_kelpaa"}), (401, {}), (403, {"syy": "x"}), (409, {"syy": "lataus_ei_kelpaa"}), (413, {"syy": "varmuuskopio_liian_suuri"})])
+def test_kutsu_ei_toista_4xx(agentti, monkeypatch, status, data):
+    p, ist, odotukset = _palvelin(agentti, monkeypatch, [Vast(status, data), Vast(200, {"ok": True})])
+    with pytest.raises(AgenttiVirhe):
+        asyncio.run(p.kutsu("aloita"))
+    assert ist.postit == ["aloita"] and odotukset == []
+
+
+def test_kutsu_404_ei_loydy_ei_toista(agentti, monkeypatch):
+    p, ist, _ = _palvelin(agentti, monkeypatch, [Vast(404, {"syy": "ei_loydy"})])
+    with pytest.raises(EiLoydy):
+        asyncio.run(p.kutsu("nouto"))
+    assert ist.postit == ["nouto"]
+
+
+def test_kutsu_luovuttaa_kun_uusinnat_loppuvat_ja_syy_pysyy_koodina(agentti, monkeypatch):
+    p, ist, odotukset = _palvelin(agentti, monkeypatch, [Vast(503)])
+    with pytest.raises(AgenttiVirhe, match="Klevra-pilvi: 503") as e:
+        asyncio.run(p.kutsu("valmis"))
+    assert len(ist.postit) == 1 + len(agentti[0].KUTSUN_ODOTUKSET) and odotukset == list(agentti[0].KUTSUN_ODOTUKSET)
+    assert P.syykoodi(e.value) == "503"
+    p2, ist2, _ = _palvelin(agentti, monkeypatch, [asyncio.TimeoutError()])
+    with pytest.raises(AgenttiVirhe) as e2:
+        asyncio.run(p2.kutsu("valmis"))
+    assert P.syykoodi(e2.value) == "palvelin_ei_vastannut"
+
+
+def test_kutsu_ilman_uusintaa_yrittaa_kerran(agentti, monkeypatch):
+    p, ist, _ = _palvelin(agentti, monkeypatch, [Vast(503)])
+    with pytest.raises(AgenttiVirhe):
+        asyncio.run(p.kutsu("peru", uusinta=False))
+    assert ist.postit == ["peru"]
+
+
+def test_kutsun_virheviesti_ja_loki_ei_sisalla_osoitetta_tunnusta_eika_nimea(agentti, monkeypatch, caplog):
+    p, _, _ = _palvelin(agentti, monkeypatch, [OSError("https://klevra.example/api/silta/varmuus SALAINEN-TUNNUS kopio-nimi")])
+    with caplog.at_level("DEBUG"), pytest.raises(AgenttiVirhe) as e:
+        asyncio.run(p.kutsu("aloita"))
+    kaikki = str(e.value) + caplog.text
+    assert "klevra.example" not in kaikki and "SALAINEN" not in kaikki and "kopio-nimi" not in kaikki
+
+
+class _YritysPalvelin(Palvelin):
+    """Palvelin, jonka valmis-kutsu epäonnistuu; lista kertoo onko kopio jo valmis."""
+    def __init__(self, valmis_virhe, valmiina):
+        super().__init__(kopiot=[{"backup_id": "bk1", "size": 1, "date": datetime.now(timezone.utc).isoformat()}] if valmiina else [])
+        self.valmis_virhe = valmis_virhe
+
+    async def kutsu(self, toiminto, **r):
+        if toiminto == "valmis":
+            self.kutsut.append((toiminto, r))
+            raise AgenttiVirhe(self.valmis_virhe)
+        return await super().kutsu(toiminto, **r)
+
+
+async def _avaa1():
+    async def virta():
+        yield b"y"
+    return virta()
+
+
+def test_valmis_toisto_jo_valmis_on_onnistunut(agentti):
+    b, _, _ = agentti
+    a = b.KlevraPilvi(types.SimpleNamespace(data={}))
+    a.palvelin = _YritysPalvelin("Klevra-pilvi: lataus_ei_kelpaa", valmiina=True)
+    asyncio.run(a.async_upload_backup(open_stream=_avaa1, backup=AgentBackup("bk1", 1)))        # ei poikkeusta
+    assert "peru" not in [t for t, _ in a.palvelin.kutsut]
+    assert a.hass.data[b.VIIMEISIN]["tulos"] == "onnistui"
+
+
+def test_valmis_hylatty_ilman_valmista_kopiota_kaataa_ja_peruu(agentti):
+    b, _, _ = agentti
+    a = b.KlevraPilvi(types.SimpleNamespace(data={}))
+    a.palvelin = _YritysPalvelin("Klevra-pilvi: lataus_ei_kelpaa", valmiina=False)
+    with pytest.raises(AgenttiVirhe):
+        asyncio.run(a.async_upload_backup(open_stream=_avaa1, backup=AgentBackup("bk1", 1)))
+    assert a.palvelin.kutsut[-1][0] == "peru"
+
+
+def test_osa_403_hakee_tuoreen_osoitteen_eika_toista_vanhaa(agentti, monkeypatch):
+    b, puts, istunto = agentti
+    yritetyt = []
+
+    class Ist403:
+        async def put(self, url, data=None, timeout=None):
+            yritetyt.append(url)
+            if url == "https://r2/osa1":
+                return type("V", (), {"status": 403})()
+            puts.append(url)
+            return type("V", (), {"status": 200})()
+
+    monkeypatch.setattr(b, "async_get_clientsession", lambda h: Ist403())
+    a = b.KlevraPilvi(types.SimpleNamespace(data={}))
+
+    class P2(Palvelin):
+        async def kutsu(self, toiminto, **r):
+            if toiminto == "osat" and len([1 for t, _ in self.kutsut if t == "osat"]) >= 1:
+                self.kutsut.append((toiminto, r))
+                return {"osat": [{"numero": n, "put": f"https://r2/uusi{n}"} for n in r["numerot"]]}
+            return await super().kutsu(toiminto, **r)
+
+    a.palvelin = P2()
+    asyncio.run(a.async_upload_backup(open_stream=_avaa1, backup=AgentBackup("bk1", 1)))
+    assert yritetyt == ["https://r2/osa1", "https://r2/uusi1"] and puts == ["https://r2/uusi1"]
+    haut = [r["numerot"] for t, r in a.palvelin.kutsut if t == "osat"]
+    assert haut[-1] == [1]
+
+
+def test_osan_virheloki_ei_sisalla_osoitetta(agentti, monkeypatch, caplog):
+    b, puts, istunto = agentti
+
+    class IstVika:
+        async def put(self, url, data=None, timeout=None):
+            raise OSError(f"yhteys {url} katkesi")
+
+    monkeypatch.setattr(b, "async_get_clientsession", lambda h: IstVika())
+    a = b.KlevraPilvi(types.SimpleNamespace(data={}))
+    a.palvelin = Palvelin()
+    with caplog.at_level("DEBUG"), pytest.raises(AgenttiVirhe):
+        asyncio.run(a.async_upload_backup(open_stream=_avaa1, backup=AgentBackup("bk1", 1)))
+    assert "https://r2" not in caplog.text
+
+
+def test_viimeisin_yritys_kirjataan_syyn_kera(agentti, monkeypatch):
+    b, puts, istunto = agentti
+
+    class AinaVika:
+        async def put(self, url, data=None, timeout=None):
+            return type("V", (), {"status": 500})()
+
+    monkeypatch.setattr(b, "async_get_clientsession", lambda h: AinaVika())
+    a = b.KlevraPilvi(types.SimpleNamespace(data={}))
+    a.palvelin = Palvelin()
+    with pytest.raises(AgenttiVirhe):
+        asyncio.run(a.async_upload_backup(open_stream=_avaa1, backup=AgentBackup("bk1", 1)))
+    y = a.hass.data[b.VIIMEISIN]
+    assert y["tulos"] == "epaonnistui" and y["syy"] == "osa_ei_mennyt_perille" and P.syy_kelpaa(y["syy"]) and y["aika"]
+    assert set(y) == {"tulos", "syy", "aika"}                                               # ei nimeä, osoitetta eikä tunnistetta
+
+
+def test_palvelimen_aloita_epaonnistuu_syy_talteen_vaikka_peruminen_ei_onnistu(agentti):
+    b, _, _ = agentti
+    a = b.KlevraPilvi(types.SimpleNamespace(data={}))
+    a.palvelin = Palvelin(kaatuu="aloita")
+    with pytest.raises(AgenttiVirhe):
+        asyncio.run(a.async_upload_backup(open_stream=_avaa1, backup=AgentBackup("bk1", 1)))
+    assert a.hass.data[b.VIIMEISIN]["tulos"] == "epaonnistui"
+
+
+def test_hallinta_kertoo_viimeisimman_yrityksen(ha):
+    h, m, _ = ha()
+    assert asyncio.run(h._pilvivarmuus({}))["viimeisin_yritys"] is None
+    h.hass.data["klevra_varmuus_viimeisin"] = {"tulos": "epaonnistui", "syy": "palvelin_ei_vastannut", "aika": "2026-12-22T01:31:00+00:00"}
+    assert asyncio.run(h._pilvivarmuus({}))["viimeisin_yritys"] == {"tulos": "epaonnistui", "syy": "palvelin_ei_vastannut", "aika": "2026-12-22T01:31:00+00:00"}
+
+
+def test_peru_ei_odottele_uusintoja_peruutuksessa_mutta_muuten_kylla(agentti):
+    b, _, _ = agentti
+
+    async def keskeytyy():
+        raise asyncio.CancelledError()
+
+    a = b.KlevraPilvi(types.SimpleNamespace(data={}))
+    a.palvelin = Palvelin()
+    with pytest.raises(asyncio.CancelledError):
+        asyncio.run(a.async_upload_backup(open_stream=keskeytyy, backup=AgentBackup("bk1", 1)))
+    assert a.palvelin.kutsut[-1][0] == "peru" and a.palvelin.kutsut[-1][1]["uusinta"] is False
+    assert a.hass.data[b.VIIMEISIN]["syy"] == "keskeytetty"
+    a2 = b.KlevraPilvi(types.SimpleNamespace(data={}))
+    a2.palvelin = Palvelin(kaatuu="valmis")
+    with pytest.raises(AgenttiVirhe):
+        asyncio.run(a2.async_upload_backup(open_stream=_avaa1, backup=AgentBackup("bk2", 1)))
+    assert a2.palvelin.kutsut[-1][0] == "peru" and a2.palvelin.kutsut[-1][1]["uusinta"] is True
