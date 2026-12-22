@@ -11,6 +11,9 @@ HA-kääre on `lampopiiri_ha.py`.
     (Nikon päätös 20.12.2026 klo 21.4x; rele ei jää päälle jumiin); «lämmitys pois» vain käyttäjän valinnalla (`vika.tila` = pois).
     Tavoite 5 °C (jäätymissuojan taso) ei syklitä: lämmitys pois, jäätymissuoja pätee silti.
   · Hystereesi ja vähimmäisajat (päällä/pois) estävät releen pomppimisen. Käynnistyksen jälkeen vähimmäisajat nollautuvat.
+  · Lopetus (Home 7, 22.12.2026): kun KÄYTÖSSÄ ollut piiri otetaan pois käytöstä, poistetaan tai saa toisen releen, vanha rele jää odottamaan
+    sammutusta (`lopetukset`). Lämmitys kytketään pois vain, kun palvelin on kertonut `lopetukset: [{rele, vapaa: true}]`, eli Varttivahti ei ohjaa relettä.
+    `vapaa: false` → releeseen ei kosketa. Tieto puuttuu tai null → odotetaan (tuntematon = ei komentoja), enintään 24 h.
 """
 from __future__ import annotations
 
@@ -21,6 +24,8 @@ TOIMILAJIT = ("nc", "no")
 TILAT = ("eko", "nukkua", "mukavuus", "tehostus")
 VIKATILAT = ("pois", "sykli")
 ANTURI_VANHENEE_OLETUS_S = 1800
+LOPETUS_ODOTUS_S = 24 * 3600
+LOPETUKSET = "_lopetukset"    # levyllä piirien rinnalla; vanha lisäosa ohittaa avaimen
 
 
 class LampopiiriVirhe(ValueError):
@@ -128,11 +133,21 @@ def paata(a, lampo, lampo_ika_s, lampo_paalla, kulunut_s, vika_alku_s=None):
     return {"lampo_paalla": halutaan, "syy": "tavoite", "vika": False}
 
 
+def luvat(t):
+    """Palvelimen `lopetukset`-lista: [{rele, vapaa}]. Kelvottomat ohitetaan."""
+    x = t.get("lopetukset") if isinstance(t, dict) else None
+    return [e for e in x if isinstance(e, dict) and isinstance(e.get("rele"), str)] if isinstance(x, list) else []
+
+
 class LampopiiriJoukko:
     """Piirit levylle talletettavassa muodossa: id → puhdistettu asetus."""
 
     def __init__(self, data=None):
         self.piirit = {}
+        self.lopetukset = {}   # rele → {"id", "toimilaji", "alku" (epoch), "vapaa": True | None, "yritys"}
+        for rele, e in ((data.get(LOPETUKSET) if isinstance(data, dict) else None) or {}).items():
+            if isinstance(e, dict) and e.get("toimilaji") in TOIMILAJIT and _luku(e.get("alku")) is not None:
+                self.lopetukset[rele] = {"id": e.get("id"), "toimilaji": e["toimilaji"], "alku": e["alku"], "vapaa": True if e.get("vapaa") is True else None, "yritys": 0}
         for k, v in (data or {}).items() if isinstance(data, dict) else []:
             try:
                 p = puhdista(v)
@@ -141,21 +156,43 @@ class LampopiiriJoukko:
                 continue
 
     def talteen(self):
-        return {str(k): v for k, v in self.piirit.items()}
+        return {**{str(k): v for k, v in self.piirit.items()}, **({LOPETUKSET: self.lopetukset} if self.lopetukset else {})}
 
-    def aseta(self, t):
+    def _lopeta(self, vanha, uusi, t, nyt):
+        """Kirjaa vapautuva rele ja palvelimen lupa. `uusi` = None, kun piiri poistettiin."""
+        if vanha and vanha["kaytossa"] and (uusi is None or not uusi["kaytossa"] or uusi["rele"] != vanha["rele"]):
+            self.lopetukset[vanha["rele"]] = {"id": vanha["id"], "toimilaji": vanha["toimilaji"], "alku": nyt, "vapaa": None, "yritys": 0}
+        for lupa in luvat(t):
+            if lupa["rele"] not in self.lopetukset:
+                continue
+            if lupa.get("vapaa") is False:
+                del self.lopetukset[lupa["rele"]]      # toinen ohjaaja (Varttivahti): ei kosketa
+            elif lupa.get("vapaa") is True:
+                self.lopetukset[lupa["rele"]]["vapaa"] = True
+        for p in self.piirit.values():                 # rele on taas käytössä olevalla piirillä: se ohjaa
+            if p["kaytossa"]:
+                self.lopetukset.pop(p["rele"], None)
+
+    def lopetus_tila(self, rele):
+        """Palvelimelle: `valmis` (ei odottavaa sammutusta), `kesken` (rele ei ole vielä sammunut) tai `odottaa_lupaa`."""
+        e = self.lopetukset.get(rele)
+        return "valmis" if e is None else ("kesken" if e["vapaa"] else "odottaa_lupaa")
+
+    def aseta(self, t, nyt=0.0):
         """Palvelimen asetus. `poista: true` poistaa piirin. Palauttaa {hyvaksytty}."""
         if isinstance(t, dict) and t.get("poista") is True:
             pid = t.get("id")
-            self.piirit.pop(pid, None)
+            self._lopeta(self.piirit.pop(pid, None), None, t, nyt)
             return {"hyvaksytty": True, "poistettu": True}
         p = puhdista(t)
         # 🔴 sama rele vain yhdelle piirille (kaksoisohjaus)
         for k, x in self.piirit.items():
             if k != p["id"] and x["rele"] == p["rele"]:
                 raise LampopiiriVirhe("rele_varattu")
+        vanha = self.piirit.get(p["id"])
         self.piirit[p["id"]] = p
+        self._lopeta(vanha, p, t, nyt)
         return {"hyvaksytty": True}
 
 
-__all__ = ["LAMPOPIIRI_AVAIN", "ALA_C", "YLA_C", "LampopiiriJoukko", "LampopiiriVirhe", "lampo_paalla_releesta", "paata", "puhdista", "rele_tila"]
+__all__ = ["LAMPOPIIRI_AVAIN", "ALA_C", "YLA_C", "LampopiiriJoukko", "LampopiiriVirhe", "lampo_paalla_releesta", "luvat", "paata", "puhdista", "rele_tila"]
