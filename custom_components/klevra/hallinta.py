@@ -2065,6 +2065,28 @@ class Hallinta:
 
     # ── 🔌 Laite pois tästä paikasta (HALLINTA 77, Niko 18.12.2026: Sensibo-tili toi mökille toisen paikan laitteen «Halli») ──
 
+    async def _tyhjat_laitteet_tila(self, _tiedot):
+        """🧹 Montako tyhjää Klevran laitetta rekisterissä on (siivous.py). Vain luku."""
+        from . import siivous
+
+        if self._koko_koti_estetty():
+            raise Hylatty("vain_omistaja")
+        lista = siivous.tyhjat(self.hass)
+        return {"tyhjat_laitteet": {"maara": len(lista), "laitteet": lista[: siivous.MAKSIMI]}}
+
+    async def _tyhjat_laitteet_siivoa(self, tiedot):
+        """🧹 Poista käyttäjän vahvistamat tyhjät laitteet. 🔴 Ei koskaan ilman vahvistusta eikä ilman luetteloa."""
+        from . import siivous
+
+        if self._koko_koti_estetty():
+            raise Hylatty("vain_omistaja")
+        if tiedot.get("vahvistettu") is not True:
+            raise Hylatty("vahvistus_tarvitaan")
+        idt = tiedot.get("laitteet")
+        if not isinstance(idt, list) or not 0 < len(idt) <= siivous.MAKSIMI or not all(isinstance(i, str) and i for i in idt):
+            raise Hylatty("laite_ei_kelpaa")
+        return {"tyhjat_laitteet": siivous.siivoa(self.hass, idt)}
+
     async def _laite_kaytto(self, tiedot):
         """Laite pois käytöstä tässä Home Assistantissa (HA:n laiterekisterin `disabled_by=user`, sama kuin HA:n «Poista laite
         käytöstä») tai takaisin. Integraatiota, tiliä tai laitetta ei poisteta eikä pilveen kosketa; palautettavissa.

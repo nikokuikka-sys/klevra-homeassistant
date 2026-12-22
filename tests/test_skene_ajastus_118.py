@@ -170,7 +170,7 @@ def test_sijainti():
 
 def test_rekisteroinnit_118():
     c = (KOTI / "const.py").read_text()
-    assert "HALLINTA_VERSIO = 120" in c and 'LISAOSA_VERSIO = "1.153.6"' in c
+    assert "HALLINTA_VERSIO = 121" in c and 'LISAOSA_VERSIO = "1.153.6"' in c
     for n in ("skene_ajastus_aseta", "skene_ajastus_poista", "skene_ajastus_tila"):
         assert f'"{n}",' in c and f"async def _{n}" in (KOTI / "hallinta.py").read_text()
     assert '"version": "1.153.6"' in (KOTI / "manifest.json").read_text()
