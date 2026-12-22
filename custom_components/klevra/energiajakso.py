@@ -8,6 +8,8 @@ HA:n päämittarin teho ei kerro vientiä, joten lähteet luetaan Home Assistant
   · solar.stat_energy_from             → aurinko
   · battery.stat_energy_from           → akku_purku
   · battery.stat_energy_to             → akku_lataus
+🔴 Uudempi HA (energiapaneelin tallennusmuoto 1.3, esim. 2026.10) pitää verkkolähteen tuonnin ja viennin suoraan lähteessä:
+  · grid.stat_energy_from → verkosta, grid.stat_energy_to → verkkoon. Molemmat muodot luetaan.
 Tunnin arvo on pitkäaikaisen tilaston `change` kWh:na (HA muuntaa yksikön). Tämä tiedosto vain koostaa rivit;
 Home Assistantin kutsut ovat `hae`-funktiossa. Ei hintoja: hinnat ja laskenta tulevat Aulasta.
 
@@ -32,6 +34,8 @@ def roolit(prefs):
     for lahde in (prefs or {}).get("energy_sources") or []:
         tyyppi = lahde.get("type")
         if tyyppi == "grid":
+            lisaa("verkosta", lahde.get("stat_energy_from"))
+            lisaa("verkkoon", lahde.get("stat_energy_to"))
             for f in lahde.get("flow_from") or []:
                 lisaa("verkosta", f.get("stat_energy_from"))
             for f in lahde.get("flow_to") or []:

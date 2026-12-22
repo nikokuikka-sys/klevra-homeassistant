@@ -45,6 +45,7 @@ LUKKO_S = 60
 # Vain luku. Vain nämä domainit; lukot, hälyttimet, ovet, kansi ja lämmitys pysyvät palvelimen kautta (Nikon sääntö).
 TILA_DOMAINIT = ("light", "switch", "fan", "input_boolean", "remote", "media_player")
 TILAT_TUKI = 1                      # `tilat: 1` versiovastauksessa (sovellus kutsuu /tilat vain, kun se on)
+HISTORIA_TUKI = 1                   # `historia: 1` versiovastauksessa (sovellus kutsuu /historia vain, kun se on; lahihistoria.py)
 TILAT_KOKO_MAX = 256 * 1024         # vastauksen koko; ylitys → katkaistu
 TILAT_MAARA_MAX = 1500
 TILAT_ID_MAX = 100
@@ -255,7 +256,7 @@ def rekisteroi(hass, avain: LahiAvain):
                 return self.json({"ok": False, "syy": "avain"}, status_code=401)
             from .const import LISAOSA_VERSIO
 
-            return self.json({"ok": True, "versio": LISAOSA_VERSIO, "tilat": TILAT_TUKI})
+            return self.json({"ok": True, "versio": LISAOSA_VERSIO, "tilat": TILAT_TUKI, "historia": HISTORIA_TUKI})
 
         async def post(self, request):
             h = request.app["hass"]
@@ -323,6 +324,38 @@ def rekisteroi(hass, avain: LahiAvain):
             return self.json({"ok": True, "versio": LISAOSA_VERSIO, "aika": datetime.now(timezone.utc).isoformat(timespec="seconds"),
                               "tilat": sanakirja, "katkaistu": katkaistu})
 
+    class LahiHistoriaNakyma(HomeAssistantView):
+        """📈 Energian tuntihistoria kotiverkossa (lahihistoria.py). Vain luku; sama avain, otsake ja tahtiraja kuin /tilat."""
+        url = POLKU + "/historia"
+        name = "api:klevra:lahi:historia"
+        requires_auth = False
+
+        async def get(self, request):
+            h = request.app["hass"]
+            a = h.data.get(LAHI_AVAIN)
+            if a is None or not a.tarkista(request.headers.get(OTSAKE)):
+                return self.json({"ok": False, "syy": "avain"}, status_code=401)
+            if not _tahti_ok(a):
+                return self.json({"ok": False, "syy": "liikaa"}, status_code=429)
+            from . import lahihistoria as H
+            from .const import DOMAIN, LISAOSA_VERSIO
+
+            q = request.query
+            sillat = [s for s in (h.data.get(DOMAIN) or {}).values() if hasattr(s, "_jaettu")]
+            try:
+                d = await H.hae(h, q.get("alku"), q.get("loppu"), q.get("id"), time.time(),
+                                lambda eid: bool(sillat) and all(s._jaettu(eid) for s in sillat))
+            except H.HistoriaVirhe as e:
+                return self.json({"ok": False, "syy": str(e)}, status_code=400)
+            except H.LiikaaVirhe:
+                return self.json({"ok": False, "syy": "liikaa"}, status_code=429)
+            except H.EiSaatavilla as e:
+                return self.json({"ok": False, "syy": str(e)}, status_code=503)
+            except Exception as e:  # noqa: BLE001  tilastorajapinta vaihtelee HA-versioittain: vain luokan nimi, ei sisältöä
+                return self.json({"ok": False, "syy": "virhe", "viesti": type(e).__name__}, status_code=503)
+            return self.json({"ok": True, "versio": LISAOSA_VERSIO, **d})
+
     hass.http.register_view(LahiNakyma())
     hass.http.register_view(LahiTilatNakyma())
+    hass.http.register_view(LahiHistoriaNakyma())
     hass.data[LAHI_AVAIN + "_nakyma"] = True

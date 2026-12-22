@@ -66,3 +66,11 @@ class _Hass:
         @staticmethod
         def get(_):
             return None
+
+
+def test_roolit_uusi_verkkomuoto():
+    """HA:n energiapaneelin muoto 1.3: tuonti ja vienti suoraan verkkolähteessä, useita lähteitä, puuttuva puoli None."""
+    p = {"energy_sources": [{"type": "grid", "stat_energy_from": "sensor.yo", "stat_energy_to": "sensor.vienti", "stat_cost": None},
+                            {"type": "grid", "stat_energy_from": "sensor.paiva", "stat_energy_to": None},
+                            {"type": "solar", "stat_energy_from": "sensor.aurinko"}]}
+    assert E.roolit(p) == {"verkosta": ["sensor.yo", "sensor.paiva"], "verkkoon": ["sensor.vienti"], "aurinko": ["sensor.aurinko"]}
