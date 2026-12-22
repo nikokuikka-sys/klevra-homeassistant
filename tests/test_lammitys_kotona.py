@@ -205,3 +205,98 @@ def test_perustaso_laitteen_rajoissa_ja_vain_kayttovedelle():
         a.aseta(KV, "kh", 1, L.iso(T + H), kv_jaksot(1), {**vesi(50.0), "max_temp": 52}, T, 55.0)
     with pytest.raises(L.LammitysVirhe, match="perus_ei_kelpaa"):
         a.aseta(EID, "kh", 1, L.iso(T + H), jaksot(1), LAITE, T, 55.0)
+
+
+# ── Kello hetken edellä: rivi ei saa jäädä odottamaan tulevaisuutta (Home 1 22.12.2026) ───────────────────
+
+class Kello:
+    """Oikea aika kulkee `mono`:na; `virhe` = seinäkellon poikkeama."""
+
+    def __init__(self, a, laite=LAITE):
+        self.a, self.mono, self.virhe, self.laite, self.toimet = a, 0, 0, laite, []
+
+    def aja(self, sekunteja):
+        n = len(self.toimet)
+        for _ in range(0, int(sekunteja), 30):
+            for x in self.a.tick(T + self.mono + self.virhe, lambda e: self.laite, mono=self.mono):
+                self.toimet.append((self.mono, x))
+                if x[0] == "lampo":
+                    self.laite = {**self.laite, "temperature": x[2]}
+            self.mono += 30
+        return [x[2] for _t, x in self.toimet[n:] if x[0] == "lampo"]
+
+
+@pytest.mark.parametrize("uudelleen", [False, True])
+def test_kello_hetken_edella_toipuu_ja_vanheneminen_palauttaa(uudelleen):
+    k = Kello(aikataulu(6))
+    assert k.aja(600) == [20.0]
+    k.virhe = 3 * H
+    assert k.aja(60) == [22.0]                              # väärä aika: tunnin 3 tavoite
+    k.virhe = 0
+    if uudelleen:
+        k.aja(10 * 60)
+        k.a = L.LammitysAikataulut(k.a.talteen())           # HA käynnistyy hypyn jälkeen: odotus alkaa alusta
+    assert k.aja(L.KELLO_TOIPUMINEN_S - 30) == []
+    assert k.aja(120) == [20.0]                             # oikea jakso
+    k.aja(6 * H)
+    assert k.laite["temperature"] == 21.0 and EID not in k.a.a   # vanheni ajallaan, ei 3 h myöhässä
+    palautus = [t for t, x in k.toimet if x == ("lampo", EID, 21.0)][0]
+    assert 6 * H <= palautus <= 6 * H + 60
+
+
+def test_epavakaa_kello_ei_toivu_kesken():
+    k = Kello(aikataulu(6))
+    k.aja(60)
+    k.virhe = 3 * H
+    k.aja(60)
+    for v in (0, -H, 0, -H):                                # hyppii 20 min välein: ei koskaan 30 min tasaista
+        k.virhe = v
+        assert k.aja(20 * 60) == []
+
+
+def test_jaljessa_oleva_kello_korjautuu_ennen_toipumista():
+    k = Kello(aikataulu(34))
+    k.aja(2 * H)
+    k.virhe = -3 * H                                        # RTC:tön laite ennen NTP:tä
+    assert k.aja(10 * 60) == []
+    k.virhe = 0
+    assert k.aja(60) == [20.0] and not k.a._jaljessa        # oikea tunti heti, odotusta ei jää muistiin
+
+
+def test_edella_alkanut_kasin_tauko_ei_veny():
+    k = Kello(aikataulu(20))
+    k.aja(300)
+    k.virhe = 5 * H
+    k.aja(300)
+    k.laite = {**k.laite, "temperature": 25.0}
+    k.aja(60)
+    assert k.a.a[EID]["tauko_asti"]
+    k.virhe = 0
+    k.aja(L.KELLO_TOIPUMINEN_S + 60)
+    assert k.a.a[EID]["tauko_asti"] <= T + k.mono + 2 * H
+    assert k.aja(2 * H + 60) != []                          # ohjaus jatkuu 2 h päästä, ei 7 h
+
+
+def test_edella_annettu_komento_tunnistaa_kasin_muutoksen_toipumisen_jalkeen():
+    a = L.LammitysAikataulut()
+    a.aseta(EID, "kh", 1, L.iso(T + 20 * H), [{"alku": L.iso(T - 1), "tila": "lammitys", "tavoite": 20}], LAITE, T)
+    k = Kello(a)
+    k.virhe = 5 * H
+    k.aja(120)
+    k.virhe = 0
+    k.aja(L.KELLO_TOIPUMINEN_S + 300)
+    k.laite = {**k.laite, "temperature": 25.0}
+    k.aja(300)
+    assert k.a.a[EID]["tauko_syy"] == "kasin_muutos"
+
+
+def test_edella_poistettu_poissa_oleva_laite_palautetaan_toipumisen_jalkeen():
+    k = Kello(aikataulu())
+    k.aja(60)
+    k.virhe = 5 * H
+    k.a.poista(EID, nyt=T + k.mono + k.virhe, laite_fn=lambda e: POIS)
+    k.laite = POIS
+    k.aja(60)
+    k.virhe = 0
+    k.laite = LAITE
+    assert k.aja(L.KELLO_TOIPUMINEN_S + 60) == [21.0] and EID not in k.a.a

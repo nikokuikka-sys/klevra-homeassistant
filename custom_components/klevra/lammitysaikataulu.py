@@ -8,6 +8,8 @@ Sopimus: klevra-home `docs/suunnitelmat/LAMMITYS-OHJAUS.md` (erä B).
 Periaatteet:
   · 🔴 `voimassa_asti` enintään 36 h (kaikki julkaistut hintatunnit kerralla, Niko 22.12.2026; tämä leikkaa, ettei vanha tai virheellinen aikataulu jää ajoon).
   · 🔴 Väärä kello: jos kello on siirtynyt yli 5 min taaksepäin viimeksi nähdystä hetkestä (laite ilman RTC:tä ennen NTP:tä), ei komentoja eikä poistoa.
+    Jos kello pysyy jäljessä 30 min yhtäjaksoisesti (monotoninen kello), nykyinen aika hyväksytään: muuten hetken EDELLÄ ollut kello
+    jättäisi rivin odottamaan tulevaisuutta ja laitteen viimeiseen tavoitteeseen. Väärällä ajalla tallennetut ajastimet rajataan samalla.
   · 🔴 Vanheneminen tai poisto, kun laite ei ole (vielä) saatavilla: palautus yritetään uudelleen, kunnes laite vastaa (enintään 7 vrk).
   · 🔴 Käyttövesi ja puuttuvat hinnat: kun aikataulu vanhenee ja palvelin antoi perustason (`perus_c`, 50–60 °C), vesi asetetaan perustasolle eikä
     laitteen omaan aiempaan asetukseen, joka voi olla alle 50 °C (legionella) tai yli 60 °C (palovamma). Alkuperäinen tila säilyy tallessa ja
@@ -41,6 +43,7 @@ TILAT = ("lammitys", "valmius", "pois", "kayttovesi")
 MAX_JAKSOJA = 48
 MAX_KESTO_S = 36 * 3600
 KELLO_VARA_S = 300          # näin paljon kello saa siirtyä taaksepäin ennen kuin sitä pidetään vääränä
+KELLO_TOIPUMINEN_S = 30 * 60
 PALAUTUS_ODOTUS_S = 7 * 24 * 3600
 TAUKO_S = 2 * 3600          # käsin-ohitus: ohjaus keskeytyy 2 h (Niko 17.12.2026)
 ARMAHDUS_S = 120            # komennon jälkeen laitteelle annetaan tämän verran aikaa päivittyä, ennen kuin poikkeama tulkitaan käsin-muutokseksi
@@ -89,6 +92,7 @@ class LammitysAikataulut:
 
     def __init__(self, data=None):
         self.a = {}
+        self._jaljessa = {}   # entiteetti → (monotoninen, kellonaika) jäljessä olon alussa; vain muistissa, joten käynnistys aloittaa odotuksen alusta
         for eid, r in ((data or {}).get("aikataulut") or {}).items():
             try:
                 self.a[eid] = {
@@ -314,12 +318,38 @@ class LammitysAikataulut:
         r["odotettu"] = {**(r.get("odotettu") or {}), "aika": nyt, "temperature": j["tavoite"] - c, "vahvistettu": False}   # oma lasku ei ole käsin-muutos
         return toimet
 
-    def tick(self, nyt, laite_fn, teho_fn=None):
-        """Aja aikataulut. `laite_fn(entity_id)` → laitekuvaus tai None. Palauttaa toimet (ja päivittää talteen/ajettu/virhe/tauko)."""
+    def _kello_jaljessa(self, eid, r, nyt, mono):
+        """Onko kello jäljessä viimeksi nähdystä? Toipuu, kun se on kulkenut tasaisesti KELLO_TOIPUMINEN_S."""
+        if not r.get("nahty") or nyt >= r["nahty"] - KELLO_VARA_S:
+            self._jaljessa.pop(eid, None)
+            return False
+        if mono is None:
+            return True
+        alku = self._jaljessa.get(eid)
+        if alku is None or abs((nyt - alku[1]) - (mono - alku[0])) > KELLO_VARA_S:   # kello hyppäsi taas: odotus alusta
+            alku = self._jaljessa[eid] = (mono, nyt)
+        if mono - alku[0] < KELLO_TOIPUMINEN_S:
+            return True
+        del self._jaljessa[eid]
+        # Väärällä (edellä olleella) kellolla tallennetut hetket eivät saa jäädä tulevaisuuteen
+        if r.get("tauko_asti"):
+            r["tauko_asti"] = min(r["tauko_asti"], nyt + TAUKO_S)
+        if r.get("odotettu"):
+            r["odotettu"]["aika"] = min(r["odotettu"]["aika"], nyt)
+        if r.get("poistettu"):
+            r["voimassa_asti"] = min(r["voimassa_asti"], nyt)
+        if r.get("lisa"):
+            r["lisa"]["yli_alku"] = None
+            if r["lisa"]["porras"] is not None:
+                r["lisa"]["porras"] = min(r["lisa"]["porras"], nyt)
+        return False
+
+    def tick(self, nyt, laite_fn, teho_fn=None, mono=None):
+        """Aja aikataulut. `mono` = monotoninen kello (s). `laite_fn(entity_id)` → laitekuvaus tai None. Palauttaa toimet (ja päivittää talteen/ajettu/virhe/tauko)."""
         toimet = []
         for eid in list(self.a):
             r = self.a[eid]
-            if r.get("nahty") and nyt < r["nahty"] - KELLO_VARA_S:   # 🔴 kello jäljessä: ei päätöksiä väärällä ajalla
+            if self._kello_jaljessa(eid, r, nyt, mono):   # 🔴 kello jäljessä: ei päätöksiä väärällä ajalla
                 continue
             r["nahty"] = nyt
             if r.get("perustasolla") and not r.get("poistettu"):   # aikataulu vanheni aiemmin: vain käsin-muutos seurataan, ei uusia komentoja

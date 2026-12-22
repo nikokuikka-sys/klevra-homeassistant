@@ -136,3 +136,17 @@ def test_rajat(muutos):
 def test_tehoanturi_pakollinen(teho):
     with pytest.raises(L.LammitysVirhe, match="lisalasku_ei_kelpaa"):
         L.LammitysAikataulut().aseta(EID, "kh", 1, L.iso(T + H), [{"alku": L.iso(T), "tila": "lammitys", "tavoite": 21}], Koti().laite, T, None, teho, LISA)
+
+
+@pytest.mark.parametrize("edella_min", [1, 15])                # 1: viive kesken, 15: porras ehtinyt tulla väärällä kellolla
+def test_edella_ollut_kello_ei_jumita_portaita(edella_min):
+    k, mono = Koti(), 0
+    for virhe, minuutit in ((5 * H, edella_min), (0, 30), (0, 45)):
+        k.komennot = []
+        for _ in range(minuutit * 2):
+            for laji, _e, arvo in k.a.tick(T + mono + virhe, lambda e: k.laite, lambda e: 800.0, mono=mono):
+                if laji == "lampo":
+                    k.komennot.append(arvo)
+                    k.laite = {**k.laite, "temperature": arvo}
+            mono += 30
+    assert k.komennot == ([20.5, 20.0] if edella_min == 1 else [20.0])
