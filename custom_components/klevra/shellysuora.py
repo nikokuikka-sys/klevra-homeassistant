@@ -302,14 +302,12 @@ async def _aseta_enable(rpc, ennen, idt, paalle):
 
 
 async def poista(rpc, idt) -> dict:
-    """Jo poistettu ei ole virhe (keskeytynyt poisto voidaan toistaa)."""
-    ennen = {h.get("id"): h for h in await lista(rpc)}
-    if any(i in ennen and not klevra_nimi(ennen[i].get("name")) for i in idt):
-        raise Virhe("ei_klevran")
-    for i in idt:
-        if i in ennen:
-            await _kutsu(rpc, "Webhook.Delete", {"id": i})
-    if any(h.get("id") in idt for h in await lista(rpc)):
+    """Jo poistettu ei ole virhe (keskeytynyt tai käsin Shelly-sovelluksessa tehty poisto). Jos kytkin on antanut saman numeron käyttäjän
+    omalle toiminnolle, Klevran toimintoa ei enää ole: siihen ei kosketa, eikä purku saa jäädä yrittämään loputtomiin."""
+    omat = [h["id"] for h in await lista(rpc) if h.get("id") in idt and klevra_nimi(h.get("name"))]
+    for i in omat:
+        await _kutsu(rpc, "Webhook.Delete", {"id": i})
+    if any(h.get("id") in idt and klevra_nimi(h.get("name")) for h in await lista(rpc)):
         raise Virhe("vahvistus_epaonnistui")
     return {"tulos": "poistettu"}
 

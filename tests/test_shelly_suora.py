@@ -177,14 +177,40 @@ def test_tila_ja_poisto_vain_klevran():
     rpc = Rpc(hookit=[POIS_OMA])
     idt = _aja(SS.luo(rpc, _p(), IP))["toiminto_idt"]
     assert _aja(SS.tila_aseta(rpc, idt, True)) == {"tulos": "paalla"} and rpc.hookit[-1]["enable"] is True
-    for kutsu in (SS.tila_aseta(rpc, [1], False), SS.poista(rpc, [idt[0], 1])):
-        with pytest.raises(SS.Virhe, match="ei_klevran"):
-            _aja(kutsu)
+    with pytest.raises(SS.Virhe, match="ei_klevran"):
+        _aja(SS.tila_aseta(rpc, [1], False))
     assert rpc.hookit[0] == POIS_OMA and len(rpc.hookit) == 2
     assert _aja(SS.poista(rpc, idt)) == {"tulos": "poistettu"} and rpc.hookit == [POIS_OMA]
     assert _aja(SS.poista(rpc, idt)) == {"tulos": "poistettu"}
     with pytest.raises(SS.Virhe, match="toimintoa_ei_ole"):
         _aja(SS.tila_aseta(rpc, idt, True))
+
+
+def test_kasin_poistettu_toiminto_ei_jata_purkua_kesken():
+    """Home 1 22.12.2026: toiminto poistettu Shelly-sovelluksessa → purku onnistuu, jotta palvelin palauttaa pilven scenet."""
+    rpc = Rpc(hookit=[POIS_OMA])
+    a, b = _aja(SS.luo(rpc, _p(tulo=3), IP))["toiminto_idt"]           # keinukytkin: kaksi toimintoa
+    _aja(SS.tila_aseta(rpc, [a, b], True))
+    rpc.hookit = [h for h in rpc.hookit if h["id"] != a]                # toinen poistettu käsin
+    assert _aja(SS.poista(rpc, [a, b])) == {"tulos": "poistettu"} and rpc.hookit == [POIS_OMA]
+    a, b = _aja(SS.luo(rpc, _p(tulo=3), IP))["toiminto_idt"]
+    uusi = {**OMA, "id": a, "cid": 1, "name": "Käyttäjän uusi"}         # kytkin antoi vapautuneen numeron käyttäjän toiminnolle
+    rpc.hookit = [POIS_OMA, uusi] + [h for h in rpc.hookit if h["id"] == b]
+    assert _aja(SS.poista(rpc, [a, b])) == {"tulos": "poistettu"}
+    assert rpc.hookit == [POIS_OMA, uusi]                               # Klevran poistui, käyttäjän omaan ei koskettu
+
+
+def test_poisto_joka_ei_tapahdu_ei_ole_onnistunut():
+    rpc = Rpc()
+    idt = _aja(SS.luo(rpc, _p(), IP))["toiminto_idt"]
+    alku = rpc.call_rpc
+
+    async def ei_poista(metodi, runko=None):
+        return {} if metodi == "Webhook.Delete" else await alku(metodi, runko)
+
+    rpc.call_rpc = ei_poista
+    with pytest.raises(SS.Virhe, match="vahvistus_epaonnistui"):
+        _aja(SS.poista(rpc, idt))
 
 
 @pytest.mark.parametrize("jalkeen", [False, True])
