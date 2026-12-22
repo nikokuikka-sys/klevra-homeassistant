@@ -132,7 +132,7 @@ def _lataa_sensor(monkeypatch):
     smod = importlib.util.module_from_spec(sspec)
     monkeypatch.setitem(sys.modules, "klevra_s.sensor", smod)
     sspec.loader.exec_module(smod)
-    monkeypatch.setattr(smod, "_laitetieto", lambda hass, eid: None)
+    monkeypatch.setattr(smod, "liita", lambda entiteetti, hass, eid: None)
     monkeypatch.setattr(smod, "_rekisterinimi", lambda hass, eid: None)
     return smod
 
