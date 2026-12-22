@@ -6,7 +6,9 @@ Sen jälkeen (tai kun aikataulu poistetaan) laite palautetaan tilaan, jossa se o
 Sopimus: klevra-home `docs/suunnitelmat/LAMMITYS-OHJAUS.md` (erä B).
 
 Periaatteet:
-  · 🔴 `voimassa_asti` enintään 6 h (palvelin leikkaa; tämä leikkaa uudelleen, ettei vanha tai virheellinen aikataulu jää ajoon).
+  · 🔴 `voimassa_asti` enintään 36 h (kaikki julkaistut hintatunnit kerralla, Niko 22.12.2026; tämä leikkaa, ettei vanha tai virheellinen aikataulu jää ajoon).
+  · 🔴 Väärä kello: jos kello on siirtynyt yli 5 min taaksepäin viimeksi nähdystä hetkestä (laite ilman RTC:tä ennen NTP:tä), ei komentoja eikä poistoa.
+  · 🔴 Vanheneminen tai poisto, kun laite ei ole (vielä) saatavilla: palautus yritetään uudelleen, kunnes laite vastaa (enintään 7 vrk).
   · 🔴 Vain `climate.*` ja `water_heater.*`; entiteetin pitää olla olemassa. Tavoite laitteen min/max-rajojen sisällä.
   · 🔴 Uusi aikataulu pienemmällä versiolla hylätään (`vanhentunut_versio`); sama tai suurempi korvaa.
   · 🔴 Palautus talteen otettuun tilaan (hvac_mode, temperature, preset_mode) vanhenemisessa ja poistossa. Talteen otto vain kerran
@@ -29,8 +31,10 @@ import re
 
 DOMAINIT = ("climate", "water_heater")
 TILAT = ("lammitys", "valmius", "pois", "kayttovesi")
-MAX_JAKSOJA = 24
-MAX_KESTO_S = 6 * 3600
+MAX_JAKSOJA = 48
+MAX_KESTO_S = 36 * 3600
+KELLO_VARA_S = 300          # näin paljon kello saa siirtyä taaksepäin ennen kuin sitä pidetään vääränä
+PALAUTUS_ODOTUS_S = 7 * 24 * 3600
 TAUKO_S = 2 * 3600          # käsin-ohitus: ohjaus keskeytyy 2 h (Niko 17.12.2026)
 ARMAHDUS_S = 120            # komennon jälkeen laitteelle annetaan tämän verran aikaa päivittyä, ennen kuin poikkeama tulkitaan käsin-muutokseksi
 TOLERANSSI_C = 0.3          # tavoitteen poikkeama, jonka alle ei reagoida (laitteen pyöristys)
@@ -78,6 +82,7 @@ class LammitysAikataulut:
                     "jaksot": [{"alku": float(j["alku"]), "tila": j["tila"], "tavoite": j.get("tavoite")} for j in r["jaksot"]],
                     "talteen": r.get("talteen"), "ajettu": r.get("ajettu"), "virhe": r.get("virhe"),
                     "odotettu": r.get("odotettu"), "tauko_asti": r.get("tauko_asti"), "tauko_syy": r.get("tauko_syy"),
+                    "nahty": r.get("nahty"), "poistettu": bool(r.get("poistettu")),
                 }
             except (KeyError, TypeError, ValueError):
                 continue   # korruptoitunutta riviä ei ajeta
@@ -99,7 +104,7 @@ class LammitysAikataulut:
         if isinstance(versio, bool) or not isinstance(versio, int) or versio < 0:
             raise LammitysVirhe("versio_ei_kelpaa")
         vanha = self.a.get(entity_id)
-        if vanha is not None and versio < vanha["versio"]:
+        if vanha is not None and versio < vanha["versio"] and not vanha.get("poistettu") and nyt < vanha["voimassa_asti"]:
             raise LammitysVirhe("vanhentunut_versio")
         asti = min(lue_aika(voimassa_asti), nyt + MAX_KESTO_S)   # 🔴 6 h katto
         if asti <= nyt:
@@ -124,18 +129,27 @@ class LammitysAikataulut:
         self.a[entity_id] = {
             "kh": kh, "versio": versio, "voimassa_asti": asti, "jaksot": puhdas,
             "talteen": vanha["talteen"] if vanha else None,   # alkuperäinen tila säilyy aikataulun vaihdossa
-            "ajettu": None, "virhe": None, "odotettu": None,
+            "ajettu": None, "virhe": None, "odotettu": None, "nahty": nyt, "poistettu": False,
             **({"tauko_asti": vanha["tauko_asti"], "tauko_syy": vanha.get("tauko_syy")} if vanha and vanha.get("tauko_asti") else {}),   # tauko säilyy uuden version yli
         }
         return {"voimassa_asti": asti}
 
-    def poista(self, entity_id=None):
-        """Poista aikataulu (ilman entiteettiä kaikki). Palauttaa palautustoimet talteen otetuille laitteille."""
+    @staticmethod
+    def _saatavilla(laite):
+        return laite is not None and laite.get("tila") != "unavailable"
+
+    def poista(self, entity_id=None, nyt=None, laite_fn=None):
+        """Poista aikataulu (ilman entiteettiä kaikki). Palauttaa palautustoimet talteen otetuille laitteille.
+        `laite_fn` annettuna: poissa olevan laitteen rivi jää vanhentuneena, ja `tick` palauttaa sen, kun laite vastaa."""
         if entity_id is not None and (not isinstance(entity_id, str) or not ENTITY.match(entity_id)):
             raise LammitysVirhe("entiteetti_ei_kelpaa")
         kohteet = [entity_id] if entity_id else list(self.a)
         toimet = []
         for eid in kohteet:
+            r = self.a.get(eid)
+            if r is not None and r.get("talteen") and laite_fn is not None and not self._saatavilla(laite_fn(eid)):
+                r["voimassa_asti"], r["poistettu"] = nyt, True
+                continue
             r = self.a.pop(eid, None)
             if r is not None and r.get("talteen"):
                 toimet += self._palauta(eid, r["talteen"])
@@ -234,7 +248,15 @@ class LammitysAikataulut:
         toimet = []
         for eid in list(self.a):
             r = self.a[eid]
+            if r.get("nahty") and nyt < r["nahty"] - KELLO_VARA_S:   # 🔴 kello jäljessä: ei päätöksiä väärällä ajalla
+                continue
+            r["nahty"] = nyt
             if nyt >= r["voimassa_asti"]:        # 🔴 vanheni → palautus talteen otettuun tilaan, aikataulu pois (käsin-muutoksen jälkeen ei talteen otettua tilaa)
+                if r.get("talteen") and not self._saatavilla(laite_fn(eid)) and nyt - r["voimassa_asti"] < PALAUTUS_ODOTUS_S:
+                    continue
+                if r.get("talteen") and not self._saatavilla(laite_fn(eid)):
+                    del self.a[eid]
+                    continue
                 toimet += self._palauta(eid, r["talteen"]) if r.get("talteen") else []
                 del self.a[eid]
                 continue
@@ -285,6 +307,8 @@ class LammitysAikataulut:
         `laite_fn` annettuna mukaan tulevat laitteen mitattu lämpö (`laite_c`) ja laitteen tavoite (`laite_tavoite_c`): Klevra Home tallentaa ne tarkastukseen."""
         ulos = []
         for eid, r in self.a.items():
+            if r.get("poistettu"):
+                continue
             i = self._jakso(r, nyt)
             j = r["jaksot"][i] if i is not None else None
             ulos.append({
