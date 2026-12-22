@@ -76,7 +76,7 @@ def _klevran(rpc):
 def test_luo_pois_paalta_ja_oma_toiminto_sailyy():
     rpc = Rpc(hookit=[OMA])
     r = _aja(SS.luo(rpc, _p(), IP))
-    assert r == {"tulos": "luotu", "toiminto_idt": [11], "tulotyyppi": "button", "kayttajan_toimintoja": 1}
+    assert r == {"tulos": "luotu", "toiminto_idt": [11], "paalla": False, "tulotyyppi": "button", "kayttajan_toimintoja": 1}
     uusi = rpc.hookit[-1]
     assert (uusi["cid"], uusi["event"], uusi["enable"], uusi["urls"]) == (0, "input.button_push", False, [f"http://{IP}/rpc/Switch.Toggle?id=0"])
     assert rpc.hookit[0] == OMA
@@ -378,3 +378,14 @@ def test_osoitepaivitys_koskee_vain_vaihtuneen_kohteen_toimintoja():
     toinen = {"id": 2, "cid": 3, "enable": True, "event": "input.button_push", "name": "klv bbbbbbbbbbbb 0s toggle", "urls": [f"http://{IP}/rpc/Switch.Toggle?id=0"]}
     rpc = Rpc(hookit=[OMA, toinen])
     assert _aja(SS.paivita_osoite(rpc, VALO, UUSI)) == 0 and rpc.hookit == [OMA, toinen]
+
+
+def test_jo_olemassa_kertoo_onko_paalla():
+    rpc = Rpc()
+    idt = _aja(SS.luo(rpc, _p(tulo=3), IP))["toiminto_idt"]
+    assert _aja(SS.luo(rpc, _p(tulo=3), IP))["paalla"] is False
+    _aja(SS.tila_aseta(rpc, idt, True))
+    r = _aja(SS.luo(rpc, _p(tulo=3), IP))
+    assert (r["tulos"], r["paalla"]) == ("jo_olemassa", True)
+    rpc.hookit[1]["enable"] = False   # vain toinen keinukytkimen suunnista päällä ei ole «päällä»
+    assert _aja(SS.luo(rpc, _p(tulo=3), IP))["paalla"] is False

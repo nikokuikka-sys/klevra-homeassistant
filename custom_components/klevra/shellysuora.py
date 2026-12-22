@@ -182,7 +182,8 @@ async def luo(rpc, p, host) -> dict:
     muuttumaton = not ylimaaraiset and all(h is not None and h.get("name") == nimi and h.get("urls") == halutut[t] for t, h in kaytetyt.items())
     tulos = {"tulotyyppi": tyyppi, "kayttajan_toimintoja": len(tulon) - len(omat)}
     if muuttumaton:
-        return {"tulos": "jo_olemassa", "toiminto_idt": [kaytetyt[t]["id"] for t in tapahtumat], **tulos}
+        return {"tulos": "jo_olemassa", "toiminto_idt": [kaytetyt[t]["id"] for t in tapahtumat],
+                "paalla": all(kaytetyt[t].get("enable") is True for t in tapahtumat), **tulos}
     idt = []
     try:
         for t in tapahtumat:
@@ -210,7 +211,7 @@ async def luo(rpc, p, host) -> dict:
             await _kutsu(rpc, "Webhook.Delete", {"id": h["id"]})
         except Exception:  # noqa: BLE001 — jää pois päältä, siivotaan seuraavalla kerralla
             continue
-    return {"tulos": "luotu", "toiminto_idt": idt, **tulos}
+    return {"tulos": "luotu", "toiminto_idt": idt, "paalla": False, **tulos}
 
 
 async def tila_aseta(rpc, idt, paalle) -> dict:

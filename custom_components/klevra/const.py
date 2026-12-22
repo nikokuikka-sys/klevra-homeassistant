@@ -649,7 +649,7 @@ HALLINTA_TOIMINNOT = (
     # ── 🔌 HALLINTA 68 (Home 1 18.12.2026): Shelly-kytkinten paikallistaminen, lähtötieto (shellyasetukset.py) ──
     "shelly_asetukset",       # malli, input-tyypit, in_mode, laitteen paikalliset toiminnot (isäntä+metodi); vain luku, ei salaisuuksia
     # ── 🔌 Shelly-kytkin → valo suoraan (suunnitelma SHELLY-KYTKIMET-SUORAAN-1222 erä 2, shellysuora.py): vain Klevran nimeämät toiminnot ──
-    "shelly_suora_luo",         # {lahde:{mac,tulo}, kohde:{mac,kanava,laji: switch|light}, toiminto: toggle|on|off|seuraa} → {tulos: luotu|jo_olemassa, toiminto_idt, tulotyyppi, kayttajan_toimintoja}; pois päältä
+    "shelly_suora_luo",         # {lahde:{mac,tulo}, kohde:{mac,kanava,laji: switch|light}, toiminto: toggle|on|off|seuraa} → {tulos: luotu|jo_olemassa, toiminto_idt, paalla, tulotyyppi, kayttajan_toimintoja}; uusi/muutettu pois päältä
     "shelly_suora_tila_aseta",  # {mac, toiminto_idt, paalle} → {tulos: paalla|pois}; luetaan takaisin
     "shelly_suora_poista",      # {mac, toiminto_idt} → {tulos: poistettu}
 )
