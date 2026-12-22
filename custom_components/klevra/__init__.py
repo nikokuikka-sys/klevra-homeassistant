@@ -50,6 +50,7 @@ from .const import (
     OLETUS_VALI,
     OTSAKE,
     POLKU_HAVAINNOT,
+    POLKU_TILA,
     VIRHE_KATTO_S,
 )
 from .hallinta import Hallinta, puhdista_tiedot, tarkista_palvelu
@@ -529,6 +530,7 @@ class Klevrasilta:
         self.tunnus = tunnus
         # None = ei vielä tiedossa, True = palvelin hyväksyi, False = 401. Yhteysvirhe ei muuta tietoa.
         self.tunnus_kelpaa = None
+        self.heratys = asyncio.Event()     # lepäävän sillan herätys (yksimerkinta.heraa)
         self.entry = None
         self.ohita_uudelleenlataus = False
         self.palvelin = palvelin
@@ -563,6 +565,24 @@ class Klevrasilta:
                 "Kodin asetukset -> Home Assistant."
             )
         yksimerkinta.paivita_ilmoitukset(self.hass)
+        yksimerkinta.heraa(self.hass)
+
+    async def _lepaa_kierros(self, istunto):
+        """Toinen Klevra-merkintä ohjaa. Kysytään vain, kelpaako tunnus: ei havaintoja, ei komentoja. Sitten odotetaan
+        VIRHE_KATTO_S tai herätystä. Vain 401 merkitsee tunnuksen kelpaamattomaksi."""
+        self.heratys.clear()
+        try:
+            vastaus = await istunto.get(f"{self.palvelin}{POLKU_TILA}", headers={OTSAKE: self.tunnus}, timeout=15)
+            if vastaus.status in (200, 401):
+                self.merkitse_tunnus(vastaus.status == 200)
+        except Exception as e:  # noqa: BLE001
+            _LOGGER.debug("Klevra: lepäävän merkinnän tunnusta ei voitu tarkistaa (%s)", type(e).__name__)
+        yksimerkinta.paivita_ilmoitukset(self.hass)
+        try:
+            await asyncio.wait_for(self.heratys.wait(), VIRHE_KATTO_S)
+            await asyncio.sleep(yksimerkinta.VAIHTO_S)
+        except asyncio.TimeoutError:
+            pass
 
     def _jaettu(self, eid, tila=None):
         """Onko entiteetti jaettu Klevraan. Klevran omat ryhmät ovat aina jaettuja (1.17.0)."""
@@ -951,8 +971,8 @@ class Klevrasilta:
         """1.50.0: lähiverkko-ohjauksen jälkeen muuttunut tila Klevraan heti (ei odoteta seuraavaa kierrosta).
         Osittainen lista on turvallinen: palvelin poistaa vain rivit, joita ei ole kuultu 15 minuuttiin. Vastauksen
         komennot ja tehtävät ajetaan kuten pääsilmukassa (palvelin antaa kunkin vain kerran)."""
-        if self.tunnus_kelpaa is False:
-            return      # 401: silta lepää, pääsilmukka kokeilee tunnusta harvakseltaan
+        if self.tunnus_kelpaa is False or yksimerkinta.lepaa(self.hass, self):
+            return      # 401 tai toinen merkintä ohjaa: silta lepää
         try:
             istunto = async_get_clientsession(self.hass)
             vastaus = await istunto.post(
@@ -1025,6 +1045,8 @@ class Klevrasilta:
 
     async def laheta_ilmoitukset_heti(self):
         """🔥 1.57.0: palohälytys ja vesisulku puhelimiin heti, ei pääsilmukan seuraavalla kierroksella."""
+        if yksimerkinta.lepaa(self.hass, self):
+            return
         lahtevat = self._ilmoitukset_ulos()
         if not lahtevat:
             return
@@ -1048,6 +1070,10 @@ class Klevrasilta:
         _LOGGER.info("Klevra-silta kaynnistyi, palvelin %s", self.palvelin)
 
         while True:
+            # 👥 Hyväksytyn tehtävän tulos lähetetään vielä, sitten lepoon.
+            if not self._tulokset and yksimerkinta.lepaa(self.hass, self):
+                await self._lepaa_kierros(istunto)
+                continue
             ilmoitukset = []
             try:
                 lahtevat = self._tulokset[:20]

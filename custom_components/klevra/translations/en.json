@@ -53,6 +53,10 @@
     "kaksoismerkinta": {
       "title": "Klevra Home has been added twice",
       "description": "The token of the entry “{nimi}” is no longer valid, and another Klevra Home entry is working. The old entry does not control anything.\n\nYou can delete it: Settings → Devices & services → Klevra Home → “{nimi}” → Delete. If you set device power values in it, set them again in the working entry. Klevra does not delete the entry itself."
+    },
+    "kaksoismerkinta_lepaa": {
+      "title": "Klevra Home has been added twice",
+      "description": "This Home Assistant has two working Klevra Home entries. Only the most recently added one is used, so that the same device is not controlled from two places. The entry “{nimi}” does not send data or control anything.\n\nTo use it instead, disable the other entry: Settings → Devices & services → Klevra Home. Otherwise you can delete “{nimi}”. Klevra does not delete entries itself."
     }
   }
 }

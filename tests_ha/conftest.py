@@ -19,10 +19,10 @@ PUH, KOS = "fan.kylpy", "sensor.kosteus"
 
 class Vastaus:
     def __init__(self, status):
-        self.status = status
+        self.status, self.komennot = status, []
 
     async def json(self):
-        return {"ok": True, "koti_id": 1, "komennot": [], "hallinta": [], "seuraava_s": 300}
+        return {"ok": True, "koti_id": 1, "komennot": self.komennot, "hallinta": [], "seuraava_s": 300}
 
 
 class Palvelin:
@@ -31,6 +31,8 @@ class Palvelin:
     def __init__(self):
         self.tilat = {UUSI: 200, VANHA: 401, KOLMAS: 200}
         self.kutsut = []
+        self.havainnot = []      # tunnukset, joilla lähetettiin havaintoja (= otetaan vastaan komentoja)
+        self.komennot = {}       # tunnus → kerran annettavat komennot
 
     async def _kutsu(self, headers):
         t = next(iter(headers.values()))
@@ -42,7 +44,11 @@ class Palvelin:
         return Vastaus(st)
 
     async def post(self, url, headers=None, **_k):
-        return await self._kutsu(headers)
+        t = next(iter(headers.values()))
+        self.havainnot.append(t)
+        v = await self._kutsu(headers)
+        v.komennot = self.komennot.pop(t, []) if v.status == 200 else []
+        return v
 
     async def get(self, url, headers=None, **_k):
         return await self._kutsu(headers)

@@ -19,7 +19,7 @@ from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from .const import DOMAIN, KIINNOSTAVAT, OLETUS_PALVELIN, OTSAKE, POLKU_TILA
 from .laskenta import kelpo_teho
 from .tunnuskierto import unohda
-from .yksimerkinta import VANHA_PAATE
+from .yksimerkinta import perusnimi
 
 
 class KlevraConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
@@ -102,7 +102,7 @@ class KlevraConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
         entry = merkinnat[0]
         await unohda(self.hass, entry)
         self.hass.config_entries.async_update_entry(
-            entry, unique_id=tunnus[:16], title=(entry.title or "Klevra Home").removesuffix(VANHA_PAATE),
+            entry, unique_id=tunnus[:16], title=perusnimi(entry.title),
             data={**entry.data, "tunnus": tunnus, "palvelin": palvelin})
         if not entry.update_listeners:      # ei ladattu: kuuntelija ei käynnistä siltaa uudella tunnuksella
             self.hass.config_entries.async_schedule_reload(entry.entry_id)

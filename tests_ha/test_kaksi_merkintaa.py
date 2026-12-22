@@ -240,15 +240,16 @@ async def test_ainoa_401_merkinta_ei_ole_kaksoiskappale(hass, palvelin, koti):
     assert korjaukset(hass) == {} and e.title == "Klevra Home" and elavat(hass) == YKSI
 
 
-async def test_tunnus_kelpaa_taas(hass, palvelin, koti, freezer, monkeypatch, caplog):
-    import custom_components.klevra as K
+async def test_tunnus_kelpaa_taas(hass, palvelin, koti):
 
     es = await kaynnista(hass, VANHA, UUSI)
     await tausta(hass)
     s = hass.data["klevra"][es[0].entry_id]
     ennen = s
+    palvelin.tilat[VANHA] = 200
     s.merkitse_tunnus(True)
     await tausta(hass)
-    assert korjaukset(hass) == {} and es[0].title == "Klevra Home"
+    # nyt molemmat toimivat: vanhempi lepää, ja ilmoitus kertoo sen
+    assert [i.translation_key for i in korjaukset(hass).values()] == ["kaksoismerkinta_lepaa"] and es[0].title == "Klevra Home (ei käytössä)"
     assert hass.data["klevra"][es[0].entry_id] is ennen      # nimen vaihto ei lataa siltaa uudelleen
     assert s.ohita_uudelleenlataus is False

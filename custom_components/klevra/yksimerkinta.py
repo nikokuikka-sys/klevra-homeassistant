@@ -6,7 +6,8 @@ käynnistyi palotauon aikana, poistamisen jälkeen ja muutetun tauon ohi. Yhden 
 
   • OMISTAJA = merkintä, joka käynnistää yhteiset hallinnat ja niiden entiteetit. Yksi per HA. Muut merkinnät ajavat vain oman siltansa.
   • Kun omistaja puretaan, toinen ladattu merkintä ladataan uudelleen ja se saa hallinnat (tila luetaan varastosta).
-  • Merkintä, jonka tunnus saa 401, lepää. Jos toinen merkintä toimii, siitä tulee ilmoitus HA:n korjauksiin.
+  • Vain yksi silta ohjaa kerrallaan (`lepaa`). Lepäävä kysyy palvelimelta vain, kelpaako sen tunnus, eikä ota vastaan komentoja.
+  • Kun toinen merkintä toimii, lepäävästä tulee ilmoitus HA:n korjauksiin.
 🔴 Mitään merkintää ei poisteta automaattisesti, eikä tunnusta kirjoiteta lokiin tai ilmoitukseen.
 """
 import logging
@@ -16,6 +17,8 @@ from .const import DOMAIN
 _LOGGER = logging.getLogger(__name__)
 OMISTAJA = "klevra_omistaja"
 VANHA_PAATE = " (vanha tunnus)"
+LEPO_PAATE = " (ei käytössä)"
+VAIHTO_S = 5       # merkinnän uudelleenlataus kestää hetken: lepäävä ei ota vuoroa sen aikana
 ILMOITUS = "kaksoismerkinta"
 
 # Purkujärjestys: kuormanhallinta ennen latausta (se irrottaa rajauksensa latauksen aikataulusta).
@@ -101,10 +104,61 @@ async def luovuta(hass, entry):
             _LOGGER.debug("Klevra: toista merkintää ei voitu ladata uudelleen (%s)", type(e).__name__)
 
 
-def _nimea(hass, silta, entry, vanha):
-    """Merkinnän nimen pääte, jotta käyttäjä tunnistaa kelpaamattoman kahdesta samannimisestä. Ei lataa siltaa uudelleen."""
-    perus = (entry.title or "").removesuffix(VANHA_PAATE)
-    nimi = perus + VANHA_PAATE if vanha else perus
+# ── Vain yksi silta ohjaa ────────────────────────────────────────────────────
+#
+# Kaksi voimassa olevaa tunnusta (esim. kaksi kotia) toisi saman laitteen kahden palvelinkodin ohjaukseen. Aktiivinen on merkintä,
+# jonka tunnus ei ole saanut 401:tä; useasta viimeksi lisätty. Valinta riippuu vain tallennetusta luontiajasta ja 401:stä, joten se
+# on sama joka käynnistyksessä. Verkkovirhe ei vaihda aktiivista.
+
+def ikajarjestys(entry):
+    """HA < 2024.7 ei tunne luontiaikaa: silloin entry_id (ULID) ratkaisee, ja sekin on aikajärjestyksessä."""
+    aika = getattr(entry, "created_at", None)
+    return (aika.timestamp() if aika is not None else 0.0, entry.entry_id)
+
+
+def _aktiivinen_id(hass):
+    from homeassistant.config_entries import ConfigEntryState as T
+    from homeassistant.core import CoreState
+
+    tilat = {T.LOADED, T.SETUP_IN_PROGRESS}
+    if hass.state in (CoreState.not_running, CoreState.starting):
+        tilat.add(T.NOT_LOADED)     # HA käynnistyy (is_running on tosi jo starting-tilassa): toinen merkintä on tulossa, sitä odotetaan
+    s = sillat(hass)
+    ehdokkaat = [e for e in hass.config_entries.async_entries(DOMAIN) if not e.disabled_by and e.state in tilat]
+    if not ehdokkaat:
+        return None
+    return max(ehdokkaat, key=lambda e: (getattr(s.get(e.entry_id), "tunnus_kelpaa", None) is not False, ikajarjestys(e))).entry_id
+
+
+def lepaa(hass, silta):
+    """True, jos toinen merkintä ohjaa. YAML-asennuksella ei ole merkintää, joten se ei lepää."""
+    entry = getattr(silta, "entry", None)
+    if entry is None:
+        return False
+    valittu = _aktiivinen_id(hass)
+    return valittu is not None and valittu != entry.entry_id
+
+
+def aktiiviset_sillat(hass):
+    """Sillat, jotka saavat lähettää ja ohjata (enintään yksi merkintä)."""
+    return [s for s in sillat(hass).values() if not lepaa(hass, s)]
+
+
+def heraa(hass):
+    """Tilanne muuttui (401, poisto, uusi merkintä): lepäävät sillat tarkistavat heti, onko vuoro niiden."""
+    for s in sillat(hass).values():
+        tapahtuma = getattr(s, "heratys", None)
+        if tapahtuma is not None:
+            tapahtuma.set()
+
+
+def perusnimi(nimi):
+    return (nimi or "Klevra Home").removesuffix(VANHA_PAATE).removesuffix(LEPO_PAATE)
+
+
+def _nimea(hass, silta, entry, paate):
+    """Merkinnän nimen pääte, jotta käyttäjä erottaa kaksi samannimistä. Ei lataa siltaa uudelleen."""
+    nimi = perusnimi(entry.title) + paate
     if nimi == entry.title:
         return
     silta.ohita_uudelleenlataus = True
@@ -113,21 +167,25 @@ def _nimea(hass, silta, entry, vanha):
 
 
 def paivita_ilmoitukset(hass):
-    """Korjaukset-lista: 401-merkintä, kun jokin toinen merkintä toimii. Muuten ilmoitus poistuu."""
+    """Korjaukset-lista, kun jokin toinen merkintä toimii: 401-merkintä tai toimiva mutta lepäävä. Muuten ilmoitus poistuu."""
     try:
         from homeassistant.helpers import issue_registry as ir
 
         kaikki = sillat(hass)
-        toimiva = any(getattr(s, "tunnus_kelpaa", None) is True for s in kaikki.values())
+        toimiva = any(getattr(s, "tunnus_kelpaa", None) is True and not lepaa(hass, s) for s in kaikki.values())
         for eid, silta in kaikki.items():
             entry = getattr(silta, "entry", None)
             if entry is None:
                 continue
-            vanha = toimiva and silta.tunnus_kelpaa is False
-            _nimea(hass, silta, entry, vanha)
-            if vanha:
+            avain, paate = None, ""
+            if toimiva and silta.tunnus_kelpaa is False:
+                avain, paate = ILMOITUS, VANHA_PAATE
+            elif toimiva and silta.tunnus_kelpaa is True and lepaa(hass, silta):
+                avain, paate = ILMOITUS + "_lepaa", LEPO_PAATE
+            _nimea(hass, silta, entry, paate)
+            if avain:
                 ir.async_create_issue(hass, DOMAIN, f"{ILMOITUS}_{eid}", is_fixable=False, severity=ir.IssueSeverity.WARNING,
-                                      translation_key=ILMOITUS, translation_placeholders={"nimi": entry.title})
+                                      translation_key=avain, translation_placeholders={"nimi": entry.title})
             else:
                 ir.async_delete_issue(hass, DOMAIN, f"{ILMOITUS}_{eid}")
     except Exception as e:  # noqa: BLE001 — ilmoitus ei saa kaataa siltaa
@@ -142,6 +200,7 @@ def poista_ilmoitus(hass, entry):
     except Exception as e:  # noqa: BLE001
         _LOGGER.debug("Klevra: ilmoitusta ei voitu poistaa (%s)", type(e).__name__)
     paivita_ilmoitukset(hass)
+    heraa(hass)
 
 
 def liitoksen_tila(hass):

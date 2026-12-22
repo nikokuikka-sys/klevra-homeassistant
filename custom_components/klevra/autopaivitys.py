@@ -445,9 +445,9 @@ class AutoPaivitys:
         """Klevraan tieto, että koti käynnistyy: palvelin ilmoittaa, jos koti ei palaa 15 minuutissa."""
         self.ilmoitukset = (self.ilmoitukset + [{"laji": "paivitys_kaynnistys", "id": next(_juokseva), "nimi": k["nimi"],
                                                  "versio": k["uusi"], "aika": int(_nyt()), "odota_min": 15}])[-10:]
-        from .const import DOMAIN
+        from .yksimerkinta import aktiiviset_sillat
 
-        for silta in list((self.hass.data.get(DOMAIN) or {}).values()):
+        for silta in aktiiviset_sillat(self.hass):
             if hasattr(silta, "laheta_ilmoitukset_heti"):
                 self.hass.async_create_task(silta.laheta_ilmoitukset_heti())
                 break
