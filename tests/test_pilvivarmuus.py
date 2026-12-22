@@ -331,6 +331,7 @@ def agentti(monkeypatch):
         epaonnistuu = set()
 
         async def put(self, url, data=None, timeout=None):
+            url = str(url)   # oikea yarl antaa URL-olion; valepalvelin vertaa merkkijonoon
             if url in self.epaonnistuu:
                 self.epaonnistuu.discard(url)
                 return Vastaus(500)
@@ -441,6 +442,7 @@ def test_agentti_pysyvasti_epaonnistuva_osa_kaataa_ja_peruu(agentti, monkeypatch
 
     class AinaVika(type(istunto)):
         async def put(self, url, data=None, timeout=None):
+            url = str(url)   # oikea yarl antaa URL-olion; valepalvelin vertaa merkkijonoon
             return type("V", (), {"status": 503})()
 
     monkeypatch.setattr(b, "async_get_clientsession", lambda h: AinaVika())
@@ -626,6 +628,7 @@ def test_osa_403_hakee_tuoreen_osoitteen_eika_toista_vanhaa(agentti, monkeypatch
 
     class Ist403:
         async def put(self, url, data=None, timeout=None):
+            url = str(url)   # oikea yarl antaa URL-olion; valepalvelin vertaa merkkijonoon
             yritetyt.append(url)
             if url == "https://r2/osa1":
                 return type("V", (), {"status": 403})()
@@ -654,6 +657,7 @@ def test_osan_virheloki_ei_sisalla_osoitetta(agentti, monkeypatch, caplog):
 
     class IstVika:
         async def put(self, url, data=None, timeout=None):
+            url = str(url)   # oikea yarl antaa URL-olion; valepalvelin vertaa merkkijonoon
             raise OSError(f"yhteys {url} katkesi")
 
     monkeypatch.setattr(b, "async_get_clientsession", lambda h: IstVika())
@@ -669,6 +673,7 @@ def test_viimeisin_yritys_kirjataan_syyn_kera(agentti, monkeypatch):
 
     class AinaVika:
         async def put(self, url, data=None, timeout=None):
+            url = str(url)   # oikea yarl antaa URL-olion; valepalvelin vertaa merkkijonoon
             return type("V", (), {"status": 500})()
 
     monkeypatch.setattr(b, "async_get_clientsession", lambda h: AinaVika())
@@ -740,6 +745,7 @@ def test_aiohttp_yhteysvirhe_uusitaan_kutsussa_ja_osassa_eika_jaa_tuntemattomaks
         n = 0
 
         async def put(self, url, data=None, timeout=None):
+            url = str(url)   # oikea yarl antaa URL-olion; valepalvelin vertaa merkkijonoon
             Katkeaa.n += 1
             if Katkeaa.n < 3:
                 raise _ServerDisconnectedError("x")
@@ -934,6 +940,7 @@ def test_osan_uusinnat_kestavat_vahintaan_kaksi_minuuttia_ja_kasvavat(agentti, m
 
     class AinaVika:
         async def put(self, url, data=None, timeout=None):
+            url = str(url)   # oikea yarl antaa URL-olion; valepalvelin vertaa merkkijonoon
             raise asyncio.TimeoutError()
 
     monkeypatch.setattr(b, "async_get_clientsession", lambda h: AinaVika())
@@ -959,6 +966,7 @@ def test_hylatty_vastaus_vapautetaan(agentti, monkeypatch):
         n = 0
 
         async def put(self, url, data=None, timeout=None):
+            url = str(url)   # oikea yarl antaa URL-olion; valepalvelin vertaa merkkijonoon
             Ist.n += 1
             return V(500 if Ist.n < 3 else 200)
 
