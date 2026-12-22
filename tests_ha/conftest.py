@@ -19,10 +19,11 @@ PUH, KOS = "fan.kylpy", "sensor.kosteus"
 
 class Vastaus:
     def __init__(self, status):
-        self.status, self.komennot = status, []
+        self.status, self.komennot, self.kierto = status, [], None
 
     async def json(self):
-        return {"ok": True, "koti_id": 1, "komennot": self.komennot, "hallinta": [], "seuraava_s": 300}
+        return {"ok": True, "koti_id": 1, "komennot": self.komennot, "hallinta": [], "seuraava_s": 300,
+                **({"uusi_tunnus": self.kierto} if self.kierto else {})}
 
 
 class Palvelin:
@@ -32,6 +33,7 @@ class Palvelin:
         self.tilat = {UUSI: 200, VANHA: 401, KOLMAS: 200}
         self.kutsut = []
         self.havainnot = []      # tunnukset, joilla lähetettiin havaintoja (= otetaan vastaan komentoja)
+        self.kierto = None       # seuraavan havaintovastauksen `uusi_tunnus` (kerran)
         self.komennot = {}       # tunnus → kerran annettavat komennot
 
     async def _kutsu(self, headers):
@@ -48,6 +50,8 @@ class Palvelin:
         self.havainnot.append(t)
         v = await self._kutsu(headers)
         v.komennot = self.komennot.pop(t, []) if v.status == 200 else []
+        if v.status == 200:
+            v.kierto, self.kierto = self.kierto, None
         return v
 
     async def get(self, url, headers=None, **_k):
