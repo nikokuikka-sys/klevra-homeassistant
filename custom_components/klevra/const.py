@@ -10,6 +10,7 @@ OLETUS_PALVELIN = "https://api.klevra.io"
 POLKU_HAVAINNOT = "/api/silta/havainnot"
 POLKU_TILA = "/api/silta/tila"
 OTSAKE = "X-Klevra-Silta"
+VARMUUS_VIIMEISIN = "klevra_varmuus_viimeisin"   # hass.data: pilvivarmuuden viimeisin lataus-yritys {tulos, syy, aika} (backup.py kirjoittaa, hallinta.py lukee)
 
 # 🔴 PITKÄ KYSELY: kysely odottaa palvelimella, ja vastaus tulee heti kun komento
 # saapuu. [Niko 13.11.2026: «lähettää aina signaalin ja kun vastaus tulee niin se

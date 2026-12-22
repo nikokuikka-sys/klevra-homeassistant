@@ -35,6 +35,7 @@ import time
 
 from . import laiterekisteri
 from .const import (
+    VARMUUS_VIIMEISIN,
     EHTO_KATTO,
     EHTO_LAJIT,
     PAIKKA_EHTO_TILAT,
@@ -6861,6 +6862,8 @@ class Hallinta:
             "avain_asetettu": bool(c.create_backup.password),
             "agentit": list(c.create_backup.agent_ids or []),
             "agentti_rekisteroity": self.PILVI_AGENTTI in getattr(m, "backup_agents", {}),
+            # Viimeisin lataus-yritys lisäosan muistista (tulos, syykoodi, aika): näkyy, vaikka Klevran palvelin ei vastaisi.
+            "viimeisin_yritys": (lambda y: {k: y.get(k) for k in ("tulos", "syy", "aika")} if isinstance(y, dict) else None)(self.hass.data.get(VARMUUS_VIIMEISIN)),
         }
 
     async def _pilvivarmuus_aseta(self, tiedot):
