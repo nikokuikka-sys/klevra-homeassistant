@@ -72,8 +72,9 @@ class _Hass:
         self.data = {}
         self.tehtavat = []
         self._entries = set(entries)
+        self.merkinnat = []
         self.config_entries = types.SimpleNamespace(
-            async_entries=lambda d: [1] if d in self._entries else [],
+            async_entries=lambda d=None: list(self.merkinnat) if d is None else ([1] if d in self._entries else []),
             flow=types.SimpleNamespace(async_progress_by_handler=lambda d: [], async_configure=None))
 
     def async_create_task(self, c):
@@ -213,13 +214,70 @@ def test_lumeportti_valitaan_laitteistosta():
 
 def test_lumeporttina_ei_zigbeen_eika_usb_porttia():
     l = [{"dev_path": p, "subsystem": "tty"} for p in ("/dev/ttyUSB0", "/dev/ttyACM0", "/dev/ttyAMA1", "/dev/ttyS2", "/dev/ttyS3")]
-    assert T.lumeportit(l) == ["/dev/ttyS3", "/dev/ttyS2", "/dev/ttyAMA1"]
-    assert T.lumeportit(l[:3], {"/dev/ttyAMA1"}) == [] and T.lumeportit([{"dev_path": "/dev/ttyS0", "subsystem": "misc"}]) == []
+    assert T.lumeportit(l, {"/dev/ttyUSB0", "/dev/ttyACM0"}) == ["/dev/ttyS3", "/dev/ttyS2", "/dev/ttyAMA1"]
+    assert T.lumeportit(l[:3], {"/dev/ttyAMA1", "/dev/ttyUSB0", "/dev/ttyACM0"}) == [] and T.lumeportit([{"dev_path": "/dev/ttyS0", "subsystem": "misc"}]) == []
 
 
-def test_ei_sarjaporttia_kertoo_syyn_eika_kaynnista():
-    hass, c = _Hass(), _Supervisor()
+def test_minka_tahansa_koneen_sarjaportti_kelpaa_ja_usb_viimeisena():
+    """Nikon koti 23.12.2026 klo 19.39: portin nimi riippuu koneesta."""
+    for p in ("/dev/ttyAML0", "/dev/ttyFIQ0", "/dev/ttymxc1", "/dev/hvc0", "/dev/ttyUSB3", "/dev/ttyACM1"):
+        assert T.lumeportit([{"dev_path": p, "subsystem": "tty"}]) == [p]
+    l = [{"dev_path": p, "subsystem": "tty"} for p in ("/dev/ttyACM0", "/dev/ttyFIQ0", "/dev/ttyAMA0", "/dev/ttyS0")]
+    assert T.lumeportit(l) == ["/dev/ttyS0", "/dev/ttyAMA0", "/dev/ttyFIQ0", "/dev/ttyACM0"]
+
+
+def test_kaytossa_oleva_tikku_tunnistetaan_linkista():
+    l = [{"dev_path": "/dev/ttyUSB0", "by_id": "/dev/serial/by-id/usb-x", "subsystem": "tty", "attributes": {"DEVLINKS": "/dev/serial/by-path/pci-1 /dev/serial/by-id/usb-x"}}]
+    for varattu in ("/dev/ttyUSB0", "/dev/serial/by-id/usb-x", "/dev/serial/by-path/pci-1"):
+        assert T.lumeportit(l, {varattu}, ["/dev/serial/by-id/usb-x"]) == []
+    assert T.lumeportit(None, (), ["/dev/ttyS1"]) == ["/dev/ttyS1"]                   # valikko riittää, jos luetteloa ei saatu
+
+
+def _tikku(sovellus=None, merkinta=None, luettavissa=True):
+    hass, c = _Hass({"otbr", "matter"}), _Supervisor()
     _laitteisto(c, ["/dev/ttyUSB0"])
+    if merkinta:
+        hass.merkinnat = [types.SimpleNamespace(data=merkinta, options={})]
+    alku = c.addons.addon_info
+
+    async def lista():
+        if not luettavissa:
+            raise RuntimeError("ei lupaa")
+        return [types.SimpleNamespace(slug="z2m"), types.SimpleNamespace(slug=T.SOVELLUS_OTBR)]
+
+    async def info(slug):
+        return types.SimpleNamespace(options=sovellus or {}) if slug == "z2m" else await alku(slug)
+    c.addons.list, c.addons.addon_info = lista, info
+    asyncio.run(_aja(hass, c))
+    return _asetettu(c), T.tila_olio(hass).asennus
+
+
+def test_usb_vain_kun_kukaan_ei_kayta_sita():
+    assert _tikku()[0] == ["/dev/ttyUSB0"]
+    for kw in ({"sovellus": {"serial": {"port": "/dev/ttyUSB0"}}}, {"merkinta": {"device": {"path": "/dev/ttyUSB0"}}}, {"luettavissa": False}):
+        portit, a = _tikku(**kw)
+        assert portit == [] and a["virhe"] == "thread_ei_sarjaporttia" and "sarjaportteja 1" in a["virhe_teksti"], kw
+
+
+def test_tyhja_luettelo_kertoo_maaran_eika_arvaa_portteja():
+    hass, c = _Hass(), _Supervisor()
+    _laitteisto(c, [])
+    asyncio.run(_aja(hass, c))
+    a = T.tila_olio(hass).asennus
+    assert a["virhe"] == "thread_kone_ilman_sarjaporttia" and a["virhe_teksti"].startswith("Laitteita 0, sarjaportteja 0.") and "does not exist" not in a["virhe_teksti"]
+
+
+def test_kasin_valittu_portti_pysaytetyssa_sovelluksessa_ei_ole_toinen_radio():
+    v = {"device": "/dev/ttyAMA0"}
+    assert T.otbr_asetukset(v, "10.0.0.6", 7638, 460800, kaynnissa=False)["device"] == "/dev/ttyAMA0"
+    for vanha, kaynnissa in ((v, True), ({"device": "/dev/ttyUSB0"}, False), ({"device": "/dev/serial/by-id/usb-x"}, False)):
+        with pytest.raises(T.ThreadVirhe, match="thread_otbr_toisella_radiolla"):
+            T.otbr_asetukset(vanha, "10.0.0.6", 7638, 460800, kaynnissa=kaynnissa)
+
+
+def test_supervisorin_hylkays_nakyy_ilman_osoitetta():
+    hass, c = _Hass(), _Supervisor()
+    _laitteisto(c, [], luettelo=False)                       # luetteloa ei saada: tavallisimmat portit kokeillaan ja hylätään
     asyncio.run(_aja(hass, c))
     a = T.tila_olio(hass).asennus
     assert a["virhe"] == "thread_ei_sarjaporttia" and a["virhe_vaihe"] == "asetukset" and "does not exist" in a["virhe_teksti"]

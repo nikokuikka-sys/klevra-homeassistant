@@ -8,6 +8,7 @@ import json
 import sys
 import types
 
+import pytest
 from test_silta import hallinta
 
 
@@ -222,6 +223,29 @@ def test_laitteen_oma_thread_rooli_riittaa_eika_radioon_kosketa(monkeypatch):
     rivi = [r for r in radiot if r["portti"] == 7638 and r["host"] != "10.0.0.5"]
     assert len(rivi) == 1 and rivi[0]["host"] == "10.0.0.6" and rivi[0]["thread"] is True and rivi[0]["thread_nopeus"] == 460800
     assert spinel == [] and zigbee == []                                   # 6638 on kiinni, 7638:n rooli tiedetään
+
+
+@pytest.mark.parametrize("liitetty", [False, True])
+def test_laitteen_omaan_border_routeriin_ei_kosketa(monkeypatch, liitetty):
+    """SLZB:n oma border router (zb_type 8): porttia ei avata eikä kokeita tehdä, ja rivi tarjoaa liittämisen, kunnes se on tehty."""
+    from klevra import thread as T
+
+    h, koetut, spinel = _kaksi_laitetta(monkeypatch)
+    h._radiohostit = lambda annettu: ["10.0.0.6"]
+    monkeypatch.setattr(T, "muu_otbr", lambda _h: liitetty)
+    avatut = []
+
+    async def tiedot(_h):
+        return _roolit((0, 0), (1, 8))
+    h._slzb_tiedot = tiedot
+
+    async def auki(host, portti):
+        avatut.append(portti)
+        return False
+    h._portti_auki = auki
+    r = {x["portti"]: x for x in asyncio.run(h._radio_kartoita({}))["radiot"]}
+    assert r[7638]["thread"] is True and r[7638]["oma_otbr"] is True and r[7638]["thread_kaytossa"] is liitetty
+    assert avatut == [6638] and spinel == [] and "oma_otbr" not in r[6638]
 
 
 def test_epavarma_portti_kysytaan_spinelilla_ennen_zigbeeta(monkeypatch):

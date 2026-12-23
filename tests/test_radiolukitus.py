@@ -4,6 +4,7 @@ Simuloitu koti: kaksi laitetta (MAC, nimi, radiot, avoimet yhteydet), mDNS, ZHA 
 ja ZHA/Z-Wave yhdistyvät siihen laitteeseen, johon polku juuri silloin johtaa. Oikeisiin laitteisiin ei kosketa.
 """
 import asyncio
+import sys
 import types
 
 import pytest
@@ -417,3 +418,183 @@ def test_koti_b_yksi_radio_pysyy_ennallaan(monkeypatch, polku):
     k._yhdista(k.zha)
     _kierros(r)
     assert k.zha.state.value == "loaded" and k.zha.data["device"]["path"] == polku.replace("10.0.0.5", "10.0.0.9")
+
+
+# ── HA sammuu kesken vaihdon ──
+class Sammui(BaseException):
+    """HA:n prosessi loppuu: mikään siivous ei ehdi ajaa."""
+
+
+def _sammuta(k, monkeypatch, milloin):
+    r = _ro(k, monkeypatch)
+    alku = k.async_reload
+
+    async def lataa(eid):
+        if milloin == "ennen latausta":
+            raise Sammui
+        await alku(eid)
+        raise Sammui
+    k.async_reload = lataa
+    with pytest.raises(Sammui):
+        asyncio.run(r._lukitse(False))
+    k.async_reload = alku
+    levy = {n: dict(v) for n, v in Varasto.levy.items()}
+    uusi = _ro(k, monkeypatch)                                               # uusi käynnistys samalta levyltä
+    Varasto.levy = levy
+    asyncio.run(uusi.lataa())
+    k._yhdista(k.zw)
+    return uusi
+
+
+@pytest.mark.parametrize("milloin", ["ennen latausta", "latauksen jälkeen"])
+def test_ha_sammuu_kesken_lukituksen_ja_jatkuu(monkeypatch, milloin):
+    k = Koti()
+    r = _sammuta(k, monkeypatch, milloin)
+    assert r.kesken["zwave"] == {"vanha": NIMELLA[1], "uusi": LUKITTU[1], "mac": VANHA, "nimi": NIMI} and "zha" not in r.kesken
+    asyncio.run(r.lukitse())
+    assert _polut(k) == LUKITTU and r.kesken == {} and set(r.lukitut) == {"zha", "zwave"} and Varasto.levy["klevra.radioosoite"]["kesken"] == {}
+
+
+def test_kesken_jaanyt_ja_nimi_vie_vaaraan_ei_palata_nimeen(monkeypatch):
+    """Sähkökatko kesken vaihdon, ja uusi laite palaa samalla nimellä. Verkko käynnistyy hitaasti: silti pysytään oikeassa laitteessa."""
+    k = Koti()
+    r = _sammuta(k, monkeypatch, "latauksen jälkeen")
+    k.dns[NIMI], k.laitteet["10.0.0.6"]["nimi"], k.zw.state.value = ["10.0.0.6"], "slzb-mrw10u", "setup_retry"
+    asyncio.run(r.lukitse())
+    assert k.polku(k.zw) == LUKITTU[1] and r.lukitut["zwave"]["mac"] == VANHA
+
+
+def test_kesken_jaanyt_laite_poissa_odotetaan(monkeypatch):
+    k = Koti()
+    r = _sammuta(k, monkeypatch, "latauksen jälkeen")
+    laite = k.laitteet.pop("10.0.0.5")
+    k._yhdista(k.zw)
+    asyncio.run(r.lukitse())
+    assert k.polku(k.zw) == LUKITTU[1] and "zwave" in r.kesken and "zwave" not in r.lukitut
+    k.laitteet["10.0.0.5"] = laite
+    k.zw.state.value = "setup_in_progress"
+    asyncio.run(r.lukitse())
+    assert "zwave" in r.kesken                                               # latautuvaan ei kosketa
+    k._yhdista(k.zw)
+    asyncio.run(r.lukitse())
+    assert r.lukitut["zwave"]["mac"] == VANHA
+
+
+def test_epaonnistunut_palautus_yritetaan_uudelleen(monkeypatch):
+    k = Koti()
+    r = _ro(k, monkeypatch)
+    k.rikki, vaihto = "zwave", r._paivita_zwave
+
+    async def paivita(e, vanha, uusi):
+        if uusi == NIMELLA[1] and k.rikki:
+            raise RuntimeError("supervisor")
+        await vaihto(e, vanha, uusi)
+        k.home_id = TYHJA_ID if k.rikki else KOTI_ID
+    r._paivita_zwave = paivita
+    k.home_id = KOTI_ID
+    rivit = asyncio.run(r.lukitse())
+    assert rivit[0]["syy"] == "lukitus_peruttu" and rivit[0]["palautus"] == "RuntimeError" and r.kesken["zwave"]["peru"] is True
+    assert k.polku(k.zw) == LUKITTU[1]
+    k.rikki = None
+    asyncio.run(r.lukitse())
+    assert k.polku(k.zw) == NIMELLA[1] and r.kesken == {} and r.lukitus_ei == {"zwave": NIMELLA[1]}
+
+
+def test_lopetus_peruu_kesken_olevan_lukituksen(monkeypatch):
+    k = Koti()
+    r = _ro(k, monkeypatch)
+
+    async def aja():
+        async def jumi(_eid):
+            await asyncio.Event().wait()
+        k.async_reload = jumi
+        ajo = asyncio.ensure_future(r.lukitse())
+        while not r.kesken:
+            await asyncio.sleep(0)
+        r.lopeta()
+        valmiit, _kesken = await asyncio.wait({ajo}, timeout=2)
+        assert valmiit and ajo.cancelled()
+        return r._lukitus.cancelled()
+    assert asyncio.run(aja()) is True and not r.lukitus_kesken()
+    assert "zwave" in Varasto.levy["klevra.radioosoite"]["kesken"]
+
+
+def _ajastin(monkeypatch, r):
+    """Kaappaa `async_call_later`: [(viive, kutsu, peruttu)]."""
+    ajat = []
+
+    def myohemmin(_h, s, kutsu):
+        rivi = [s, kutsu, False]
+        ajat.append(rivi)
+        return lambda: rivi.__setitem__(2, True)
+    ev = types.ModuleType("homeassistant.helpers.event")
+    ev.async_call_later, ev.async_track_time_interval = myohemmin, lambda *_a: (lambda: None)
+    monkeypatch.setitem(sys.modules, "homeassistant.helpers.event", ev)
+    r.kaynnista()
+    return ajat
+
+
+def test_uusinta_5_min_valein_kunnes_molemmat_lukittu(monkeypatch):
+    """Hitaasti valmistuva verkko ei odota tuntia (Nikon koti 23.12.2026)."""
+    k = Koti()
+    r = _ro(k, monkeypatch)
+    ajat = _ajastin(monkeypatch, r)
+    assert [a[0] for a in ajat] == [600]
+    r._kunnossa = {}                                                         # 10 min kohdalla verkko ei ole ollut 5 min kunnossa
+    asyncio.run(ajat[0][1]())
+    assert _polut(k) == NIMELLA and [a[0] for a in ajat] == [600, 300]
+    r._kunnossa = {"zwave": -1e9}                                            # Z-Wave valmis, Zigbee ei vielä
+    asyncio.run(ajat[1][1]())
+    assert _polut(k) == (NIMELLA[0], LUKITTU[1]) and len(ajat) == 3
+    r._kunnossa = {"zwave": -1e9, "zha": -1e9}
+    asyncio.run(ajat[2][1]())
+    assert _polut(k) == LUKITTU and len(ajat) == 3                           # valmis: ei uusintaa
+
+
+def test_uusinta_loppuu_tunnin_kohdalla_ja_jatkuu_virheen_yli(monkeypatch):
+    k = Koti()
+    r = _ro(k, monkeypatch)
+    ajat = _ajastin(monkeypatch, r)
+
+    async def kaatuu():
+        raise OSError("verkko")
+    r.syotteet = kaatuu
+    i = 0
+    while i < len(ajat):
+        asyncio.run(ajat[i][1]())
+        i += 1
+    assert sum(a[0] for a in ajat) == 3600 and len(ajat) == 11
+
+
+def test_pysyva_este_ei_uusi(monkeypatch):
+    k = Koti(kaksi=False)                                                    # yksi SLZB: nimi ei voi johtaa väärään
+    r = _ro(k, monkeypatch)
+    ajat = _ajastin(monkeypatch, r)
+    asyncio.run(ajat[0][1]())
+    assert _polut(k) == NIMELLA and len(ajat) == 1
+    k = Koti()                                                               # peruttu vaihto: verkkoihin ei kosketa tiheästi
+    k.rikki = "zwave"
+    r = _ro(k, monkeypatch)
+    ajat = _ajastin(monkeypatch, r)
+    alku = k._yhdista
+
+    def yhdista(e):
+        alku(e)
+        if e is k.zw and k.polku(e) == NIMELLA[1]:
+            k.home_id = KOTI_ID
+    k._yhdista = yhdista
+    yhdista(k.zw)
+    asyncio.run(ajat[0][1]())
+    assert r.lukitus_ei == {"zwave": NIMELLA[1]} and _polut(k) == NIMELLA and len(ajat) == 1
+
+
+def test_lopetus_peruu_uusinnan(monkeypatch):
+    k = Koti()
+    r = _ro(k, monkeypatch)
+    ajat = _ajastin(monkeypatch, r)
+    r._kunnossa = {}
+    asyncio.run(ajat[0][1]())
+    r.lopeta()
+    assert ajat[1][2] is True
+    asyncio.run(ajat[1][1]())                                                # jo alkanut ajo ei ajasta uutta lopetuksen jälkeen
+    assert len(ajat) == 2

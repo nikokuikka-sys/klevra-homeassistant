@@ -33,6 +33,9 @@ from . import laiterekisteri
 LUKITUS_AIKA_S = 240           # Z-Wave JS -sovelluksen uudelleenkäynnistys ja verkon luku
 LUKITUS_VALI_S = 3
 LUKITUS_KUNNOSSA_S = 300
+LUKITUS_ALKU_S = 600           # ensimmäinen yritys käynnistyksestä
+LUKITUS_UUSINTA_S = 300        # uusinta ensimmäisen tunnin ajan, sitten tunneittain
+LUKITUS_YRITYKSIA = 1 + (3600 - LUKITUS_ALKU_S) // LUKITUS_UUSINTA_S
 ZWAVE_VIKA_S = 600
 MDNS = re.compile(r"[A-Za-z0-9-]{1,63}(\.[A-Za-z0-9-]{1,63})*\.local")
 POLKU = re.compile(r"(socket|tcp)://([A-Za-z0-9.-]{1,80}):(\d{1,5})")
@@ -272,8 +275,12 @@ class RadioOsoite:
         self.otbr = {}                 # {polku: "ip:portti", mac, nimi}: Thread-radion varmistettu laite
         self.lukitut = {}              # lahde → {polku, mac, nimi}: IP:hen lukittu polku
         self.lukitus_ei = {}           # lahde → polku, jonka automaattinen lukitus peruttiin: ei yritetä uudelleen itsestään
+        self.kesken = {}               # lahde → {vanha, uusi, mac, nimi}: vaihto, jota ei ole vielä todettu toimivaksi
         self.lukitustulos = None       # viimeisin lukitus sovellukselle
         self._lukitus = None
+        self._monta = None             # onko kotona useampi SLZB; None = ei vielä tiedetä
+        self._yrityksia = 0
+        self._uusinta = lambda: None
         self._korjattu = float("-inf")
         self._kunnossa = {}            # lahde → milloin verkko todettiin yhtäjaksoisesti kunnossa olevaksi
         self._zwave_vika = None        # milloin Z-Waven yhteysvika alkoi
@@ -288,10 +295,11 @@ class RadioOsoite:
         self.otbr = dict(d.get("otbr") or {})
         self.lukitut = {k: dict(v) for k, v in (d.get("lukitut") or {}).items() if isinstance(v, dict)}
         self.lukitus_ei = dict(d.get("lukitus_ei") or {})
+        self.kesken = {k: dict(v) for k, v in (d.get("kesken") or {}).items() if isinstance(v, dict)}
 
     async def tallenna(self):
         await self._varasto.async_save({"muisti": self.muisti, "polut": self.muistipolut, "otbr": self.otbr, "lukitut": self.lukitut,
-                                         "lukitus_ei": self.lukitus_ei})
+                                         "lukitus_ei": self.lukitus_ei, "kesken": self.kesken})
 
     def kaynnista(self):
         from datetime import timedelta
@@ -301,12 +309,16 @@ class RadioOsoite:
         self._purut.append(async_track_time_interval(self.hass, self._tunneittain, timedelta(hours=1)))
         self._purut.append(async_track_time_interval(self.hass, self._vahdi, timedelta(minutes=2)))
         # Käynnistyksen jälkeen verkot tarvitsevat hetken ennen kuin lukitus voi todeta ne oikeiksi.
-        self._purut.append(async_call_later(self.hass, 600, self._vahdi_lukitus))
+        self._yrityksia = 0
+        self._uusinta = async_call_later(self.hass, LUKITUS_ALKU_S, self._vahdi_lukitus)
+        self._purut.append(lambda: self._uusinta())
 
     def lopeta(self):
         for p in self._purut:
             p()
         self._purut = []
+        if self.lukitus_kesken():
+            self._lukitus.cancel()             # levylle jäänyt `kesken` ratkaistaan seuraavassa käynnistyksessä
 
     async def _tunneittain(self, _nyt=None):
         # OTBR ensin omaan laitteeseensa; jos se jää Zigbeen tai Z-Waven radioon, vahti pysäyttää sen ennen niiden korjausta.
@@ -655,10 +667,23 @@ class RadioOsoite:
         return len({mac_avain(l["unique_id"]) for l in laitteet if mac_avain(l["unique_id"])} | set(macit.values()))
 
     async def _vahdi_lukitus(self, _nyt=None):
+        """🔁 Yksi yritys 10 min kohdalla ei riitä: Z-Wave tai Zigbee voi valmistua hitaasti, ja seuraava yritys olisi vasta tunnin päästä
+        (Nikon koti 23.12.2026). Uusinta 5 min välein ensimmäisen tunnin ajan, kunnes kaikki on lukittu tai este on pysyvä."""
         try:
             await self.lukitse()
-        except Exception:  # noqa: BLE001 — uusi yritys tunnin päästä
+        except Exception:  # noqa: BLE001 — uusi yritys alla
             pass
+        self._yrityksia += 1
+        if self._purut and self._yrityksia < LUKITUS_YRITYKSIA and self._lukittavaa():
+            from homeassistant.helpers.event import async_call_later
+
+            self._uusinta = async_call_later(self.hass, LUKITUS_UUSINTA_S, self._vahdi_lukitus)
+
+    def _lukittavaa(self):
+        """Kannattaako lukitusta uusia pian? Pysyvä este: ei nimipolkuja, vain yksi SLZB, tai vaihto on jo kerran peruttu
+        (silloin verkkoihin ei kosketa tiheästi)."""
+        nimella = {p["lahde"]: p["polku"] for p in self._polut() if jasenna(p["polku"]) and on_mdns(jasenna(p["polku"])[1])}
+        return bool(nimella) and self._monta is not False and not any(self.lukitus_ei.get(k) == v for k, v in nimella.items())
 
     async def _vahdi(self, _nyt=None):
         """2 min välein, ilman verkkoliikennettä: Z-Waven yhteysvika ja lukitun polun katkos. Katkennut lukittu polku tarkistetaan
@@ -696,13 +721,14 @@ class RadioOsoite:
         🔴 Yksi kerrallaan, ja seuraava vasta, kun edellinen toimii. Jos oikea verkko ei palaa, vanha polku palautetaan."""
         import time
 
+        await self._ratkaise_kesken()
         polut, laitteet, ratkaistut, _toimii, macit = await self.syotteet()
-        monta = await self._slzb_maara(laitteet, macit) > 1
+        monta = self._monta = await self._slzb_maara(laitteet, macit) > 1
         samat = await self.samannimiset()
         rivit = []
         for p in sorted(polut, key=lambda x: x["lahde"] != "zwave"):          # palovaroittimet ensin
             osat = jasenna(p["polku"])
-            if not osat or not on_mdns(osat[1]):
+            if not osat or not on_mdns(osat[1]) or p["lahde"] in self.kesken:
                 continue
             lahde, (kaava, nimi, portti) = p["lahde"], osat
             # 🔴 Lisäosa päivittyy itsestään, myös kesken vian: itsestään vain verkkoon, joka on ollut kunnossa 5 min yhtäjaksoisesti.
@@ -726,29 +752,63 @@ class RadioOsoite:
             uusi = "%s://%s:%d" % (kaava, ip, portti)
             vaihda = self._paivita_zha if lahde == "zha" else self._paivita_zwave
             virhe = None
+            # Levylle ennen vaihtoa: jos HA sammuu kesken, seuraava käynnistys tietää vanhan polun.
+            self.kesken[lahde] = {"vanha": p["polku"], "uusi": uusi, "mac": mac, "nimi": nimi}
+            await self.tallenna()
             try:
                 await vaihda(p["entry"], p["polku"], uusi)
             except Exception as e:  # noqa: BLE001 — palautetaan alla
                 virhe = type(e).__name__
             if virhe or not await self._odota_verkko(lahde, p["entry"]):
                 rivi["syy"] = "lukitus_peruttu"
+                self.kesken[lahde]["peru"] = True
                 self.lukitus_ei[lahde] = p["polku"]
                 await self.tallenna()
                 try:
                     await vaihda(p["entry"], uusi, p["polku"])
-                except Exception as e:  # noqa: BLE001 — syy näkyy, ei hiljaista pysähtymistä
+                    self.kesken.pop(lahde, None)
+                    await self.tallenna()
+                except Exception as e:  # noqa: BLE001 — syy näkyy; `kesken` jää, ja palautus yritetään uudelleen
                     rivi["palautus"] = type(e).__name__
                 break                                                         # toiseen verkkoon ei kosketa, kun ensimmäinen epäonnistui
-            uid = next((l["unique_id"] for l in laitteet if mac_avain(l["unique_id"]) == mac), mac)
-            # Muisti puhdistuu samalla: tämä MAC on juuri todistettu oikeaksi verkoksi.
-            self.muisti, self.muistipolut = {**self.muisti, lahde: uid}, {**self.muistipolut, lahde: uusi}
-            self.lukitut[lahde] = {"polku": uusi, "mac": mac, "nimi": nimi}
-            self.lukitus_ei.pop(lahde, None)
-            await self.tallenna()
+            await self._merkitse_lukituksi(lahde, uusi, mac, nimi, laitteet)
             rivi.update(ok=True, uusi=uusi, syy="lukittu")
         if any(x["ok"] or x["syy"] == "lukitus_peruttu" for x in rivit):
             self.hass.bus.async_fire("klevra_radio_osoite", {"muutokset": rivit})
         return rivit
+
+    async def _merkitse_lukituksi(self, lahde, uusi, mac, nimi, laitteet):
+        uid = next((l["unique_id"] for l in laitteet if mac_avain(l["unique_id"]) == mac), mac)
+        # Muisti puhdistuu samalla: tämä MAC on juuri todistettu oikeaksi verkoksi.
+        self.muisti, self.muistipolut = {**self.muisti, lahde: uid}, {**self.muistipolut, lahde: uusi}
+        self.lukitut[lahde] = {"polku": uusi, "mac": mac, "nimi": nimi}
+        self.lukitus_ei.pop(lahde, None)
+        self.kesken.pop(lahde, None)
+        await self.tallenna()
+
+    async def _ratkaise_kesken(self):
+        """HA sammui kesken vaihdon, tai palautus ei onnistunut (`peru`).
+          · polku ehti vaihtua, ja osoitteessa vastaa se laite, joka todettiin oikeaksi ennen vaihtoa → lukitus valmis. Nimeen ei palata
+            vain siksi, että verkko käynnistyy hitaasti: nimi voi johtaa väärään laitteeseen.
+          · polku ei ehtinyt vaihtua, tai vaihto pitää perua → vanha polku myös sovelluksen asetuksiin.
+        Latautuvaan verkkoon ei kosketa, ja epäselvä tilanne jää seuraavaan kertaan."""
+        for lahde, k in list(self.kesken.items()):
+            p = next((x for x in self._polut() if x["lahde"] == lahde), None)
+            if p is None or p["polku"] not in (k["vanha"], k["uusi"]):
+                self.kesken.pop(lahde)         # käyttäjä on vaihtanut polun itse
+                await self.tallenna()
+                continue
+            if self._latautuu(p["entry"]):
+                continue
+            if p["polku"] == k["uusi"] and not k.get("peru"):
+                ip = jasenna(k["uusi"])[1]
+                if (await self._macit([ip])).get(ip) == k["mac"]:
+                    await self._merkitse_lukituksi(lahde, k["uusi"], k["mac"], k["nimi"], self._laitteet())
+                continue
+            if p["polku"] == k["uusi"] or lahde == "zwave":
+                await (self._paivita_zha if lahde == "zha" else self._paivita_zwave)(p["entry"], k["uusi"], k["vanha"])
+            self.kesken.pop(lahde)
+            await self.tallenna()
 
     # 🚨 Z-Waven yhteys: palovaroittimet
 

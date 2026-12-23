@@ -47,12 +47,14 @@ class Supervisor:
                 "ingress_panel": None, "audio_input": None, "audio_output": None, "ip_address": "172.30.32.1", "watchdog": False, "devices": [],
                 "network": None, "network_description": None, "host_ipc": False, "host_uts": False, "host_dbus": False, "privileged": [], "changelog": False,
                 "stdin": False, "gpio": False, "usb": False, "uart": False, "kernel_modules": False, "devicetree": False, "udev": False, "video": False,
-                "audio": False, "protected": True, "dns": [], "machine": [], "schema": [], "hostname": "x", "system_managed": False,
+                "audio": False, "protected": True, "dns": [], "machine": [], "schema": [{"name": "device", "required": True, "type": "select", "options": list(self.portit)}], "hostname": "x", "system_managed": False,
                 "system_managed_config_entry": None}
 
     async def kasittele(self, r):
         polku = r.path.strip("/")
         self.kutsut.append((r.method, polku))
+        if polku == "addons":
+            return self.ok({"addons": [{**self._tiedot(s), "state": x["tila"], "version": "3.5.0"} for s, x in self.tila.items()]})
         if polku == "hardware/info":
             return self.ok({"devices": [{"name": p.rsplit("/", 1)[1], "sysfs": "/sys/x", "dev_path": p, "subsystem": "tty", "by_id": None,
                                          "attributes": {}, "children": []} for p in self.portit], "drives": []})
@@ -119,6 +121,20 @@ async def test_asennus_alusta_loppuun(aja):
     assert not any(T.SOVELLUS_MATTER in p and m == "POST" for m, p in s.kutsut)            # käynnissä olevaan Matteriin ei kosketa
 
 
+async def test_koneen_oma_porttinimi_ja_vapaa_tikku(aja):
+    for portit, odotettu in ((["/dev/ttyUSB0", "/dev/ttyFIQ0"], "/dev/ttyFIQ0"), (["/dev/ttyUSB0"], "/dev/ttyUSB0")):
+        s = Supervisor(portit)
+        a = await aja(s)
+        assert a["virhe"] is None and s.tila[T.SOVELLUS_OTBR]["options"]["device"] == odotettu, a
+
+
+async def test_toisen_sovelluksen_tikkuun_ei_kosketa(aja):
+    s = Supervisor(["/dev/ttyUSB0"], (T.SOVELLUS_MATTER, "z2m"))
+    s.tila["z2m"]["options"] = {"serial": {"port": "/dev/ttyUSB0"}}
+    a = await aja(s)
+    assert a["virhe"] == "thread_ei_sarjaporttia" and s.tila[T.SOVELLUS_OTBR]["options"]["device"] is None, a
+
+
 async def test_uusi_painallus_jatkaa_puoliksi_tehdysta(aja):
     s = Supervisor(["/dev/ttyS0"], (T.SOVELLUS_MATTER, T.SOVELLUS_OTBR))                    # 1.157.0 jätti: asennettu, asetukset tyhjät
     a = await aja(s)
@@ -126,9 +142,9 @@ async def test_uusi_painallus_jatkaa_puoliksi_tehdysta(aja):
 
 
 async def test_ei_sarjaporttia_supervisorin_syy_ilman_osoitetta(aja):
-    s = Supervisor(["/dev/ttyUSB0"])
+    s = Supervisor([])
     a = await aja(s)
-    assert a["virhe"] == "thread_ei_sarjaporttia" and a["virhe_vaihe"] == "asetukset" and "does not exist" in a["virhe_teksti"]
+    assert a["virhe"] == "thread_kone_ilman_sarjaporttia" and a["virhe_vaihe"] == "asetukset" and "sarjaportteja 0" in a["virhe_teksti"], a
     assert "10.0.0.6" not in a["virhe_teksti"] and s.tila[T.SOVELLUS_OTBR]["tila"] == "stopped"
 
 
@@ -153,3 +169,87 @@ async def test_otbr_seuraa_laitetta_aidolla_kirjastolla(aja, hass, monkeypatch):
     assert (await aja(s, ro.korjaa_otbr))["tila"] == "korjattu"
     assert s.tila[T.SOVELLUS_OTBR]["options"] == {**OLETUS, "device": "/dev/ttyS0", "network_device": "10.0.0.9:7638", "flow_control": False}
     assert ("POST", "addons/%s/restart" % T.SOVELLUS_OTBR) in s.kutsut
+
+
+# ── 🧵 Laitteen oma border router (SLZB-OS, U-mallit): OTBR-sovellusta ei tarvita (Nikon koti 23.12.2026, koneessa ei sarjaporttia) ──
+BA = "0123456789abcdef0123456789abcdef"
+
+
+@pytest.fixture
+def oma(monkeypatch):
+    """Laite vastaa REST-rajapinnasta, ja HA:n oma otbr-integraatio saa sen kautta verkon (python_otbr_api korvattu)."""
+    async def otbr(_hass, ip):
+        return "http://%s:8080" % ip
+    monkeypatch.setattr(T, "oma_otbr", otbr)
+
+
+def _otbr_kutsut(s):
+    return [k for k in s.kutsut if T.SOVELLUS_OTBR in k[1] and k[0] == "POST"]
+
+
+async def test_laitteen_oma_border_router_liitetaan_ilman_sovellusta(aja, hass, oma, monkeypatch):
+    kutsut = []
+
+    async def init(domain, *, context=None, data=None):
+        kutsut.append((domain, context["source"], data))
+        return {"type": "create_entry"}
+    monkeypatch.setattr(hass.config_entries.flow, "async_init", init)
+    s = Supervisor([])
+    a = await aja(s)
+    assert a["virhe"] is None and a["otbr"] == "laite" and a["vaihe"] == "valmis", a
+    assert kutsut == [("otbr", "user", {"url": "http://10.0.0.6:8080"})] and not _otbr_kutsut(s)
+
+
+async def test_liitos_ei_onnistu_kertoo_syyn(aja, hass, oma, monkeypatch):
+    async def init(*_a, **_k):
+        return {"type": "form", "flow_id": "x", "errors": {"base": "cannot_connect"}}
+    monkeypatch.setattr(hass.config_entries.flow, "async_init", init)
+    monkeypatch.setattr(hass.config_entries.flow, "async_abort", lambda _i: None)
+    s = Supervisor(["/dev/ttyS0"])
+    a = await aja(s)
+    assert a["virhe"] == "thread_oma_otbr_ei_liity" and a["virhe_teksti"] == "cannot_connect" and not _otbr_kutsut(s)
+
+
+@pytest.mark.parametrize("url", ["http://10.0.0.6:8080", "http://10.0.0.9:8081"])
+async def test_valmista_border_routeria_ei_pureta(aja, hass, url):
+    from pytest_homeassistant_custom_component.common import MockConfigEntry
+
+    MockConfigEntry(domain="otbr", data={"url": url}).add_to_hass(hass)
+    s = Supervisor(["/dev/ttyS0"])
+    a = await aja(s)
+    assert a["virhe"] is None and a["otbr"] == "valmis" and not _otbr_kutsut(s), a
+
+
+async def test_toimivaa_sovellusta_ei_kaynnisteta_uudelleen(aja, hass):
+    from pytest_homeassistant_custom_component.common import MockConfigEntry
+
+    MockConfigEntry(domain="otbr", data={"url": "http://core-openthread-border-router:8081"}).add_to_hass(hass)
+    s = Supervisor(["/dev/ttyS0"], (T.SOVELLUS_MATTER, T.SOVELLUS_OTBR))
+    s.tila[T.SOVELLUS_OTBR] = {"tila": "started", "options": {**OLETUS, "device": "/dev/ttyS0", "network_device": "10.0.0.6:7638", "flow_control": False}}
+    a = await aja(s)
+    assert a["virhe"] is None and a["otbr"] == "sovellus" and not _otbr_kutsut(s), a
+    s.tila[T.SOVELLUS_OTBR]["tila"] = "stopped"                                             # pysähtynyt käynnistetään kuten ennen
+    a = await aja(s)
+    assert a["virhe"] is None and s.tila[T.SOVELLUS_OTBR]["tila"] == "started", a
+
+
+async def test_oma_otbr_tunnistus_oikealla_http_vastauksella(hass, socket_enabled, monkeypatch):
+    vastaus = {"runko": BA, "tila": 200}
+
+    async def ba(_r):
+        return web.json_response(vastaus["runko"], status=vastaus["tila"])
+    app = web.Application()
+    app.router.add_get("/node/ba-id", ba)
+    p = TestServer(app)
+    await p.start_server()
+    monkeypatch.setattr(T, "OMA_PORTTI", p.port)
+    monkeypatch.setattr(T, "_ip", lambda x: x if x == "127.0.0.1" else None)
+    assert await T.oma_otbr(hass, "127.0.0.1") == "http://127.0.0.1:%d" % p.port
+    for runko, tila in (("sivu", 200), (BA, 403), ({"x": 1}, 200)):
+        vastaus.update(runko=runko, tila=tila)
+        assert await T.oma_otbr(hass, "127.0.0.1") is None
+    monkeypatch.undo()
+    pyynnot = []
+    monkeypatch.setattr("homeassistant.helpers.aiohttp_client.async_get_clientsession", lambda h: pyynnot.append(h))
+    assert await T.oma_otbr(hass, "8.8.8.8") is None and pyynnot == []                       # vain kotiverkon osoite, pyyntöä ei lähde
+    await p.close()
