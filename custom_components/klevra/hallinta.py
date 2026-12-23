@@ -7453,6 +7453,18 @@ class Hallinta:
 
         return await self._shelly_suora(toimi)
 
+    async def _kaynnistystila(self, tiedot):
+        """⚡ Pistorasian tila sähkökatkon jälkeen (kaynnistystila.py): luku, tai «päälle» vain suojatulle laitteelle."""
+        from . import kaynnistystila as KT
+
+        async def toimi():
+            try:
+                return await KT.aja(self.hass, tiedot, self._shelly_suora_rpc)
+            except KT.Virhe as virhe:
+                raise Hylatty(str(virhe)) from None
+
+        return await self._shelly_suora(toimi)
+
     async def _shelly_asetukset(self, _tiedot):
         """🔌 HALLINTA 68: Shelly-laitteiden input-tyypit, in_mode ja laitteen omat paikalliset toiminnot (shellyasetukset.py).
         Vain luku. Nukkuvat ja alustamattomat laitteet ohitetaan syyn kanssa; yhden laitteen virhe ei kaada muita."""
