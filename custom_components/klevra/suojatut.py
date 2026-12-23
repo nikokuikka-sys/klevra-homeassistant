@@ -57,7 +57,7 @@ def tunniste(laitteet):
     return hashlib.sha256(json.dumps(sorted(laitteet.items()), separators=(",", ":")).encode()).hexdigest()[:16]
 
 
-def laji(laitteet, eid, laite_id=lambda _e: None):
+def laji(laitteet, eid, laite_id=lambda _e: None, sama_integraatio=lambda _a, _b: True):
     """🔴 Nimi ei yhdistä kahta eri laitetta: `switch.vallox_pistoke` (mittari) ei estä laitetta `fan.vallox`, kun laiterekisteri tietää ne eri laitteiksi."""
     if eid in laitteet:
         return laitteet[eid]
@@ -67,12 +67,12 @@ def laji(laitteet, eid, laite_id=lambda _e: None):
         if sama_nimella(k, eid) and not (oma and toinen and oma != toinen):
             return v
         # 🔴 Saman laitteen toisenniminen osa on sama virta (kytkin näytettynä valona). Toinen kytkin samalla laitteella voi olla oma kanavansa.
-        if oma and oma == toinen and not (eid.startswith("switch.") and k.startswith("switch.")):
+        if oma and oma == toinen and not (eid.startswith("switch.") and k.startswith("switch.") and sama_integraatio(eid, k)):
             return v
     return None
 
 
-def estetty(laitteet, eid, palvelu, jasenet=lambda _e: (), laite_id=lambda _e: None):
+def estetty(laitteet, eid, palvelu, jasenet=lambda _e: (), laite_id=lambda _e: None, sama_integraatio=lambda _a, _b: True):
     """Estetäänkö palvelu tältä laitteelta? `jasenet(eid)` = ryhmän jäsenet, `laite_id(eid)` = laiterekisterin tunnus. Puhdas."""
     if not laitteet:
         return False
@@ -81,7 +81,7 @@ def estetty(laitteet, eid, palvelu, jasenet=lambda _e: (), laite_id=lambda _e: N
     for _ in range(KERROKSIA + 1):
         seuraava = []
         for e in taso:
-            v = laji(laitteet, e, laite_id)
+            v = laji(laitteet, e, laite_id, sama_integraatio)
             if v == MITTARI or (v == KODINKONE and not paalle):
                 return True
             for j in jasenet(e) or ():
@@ -186,12 +186,28 @@ class Suojatut:
             return any(e not in loppu for e in self._lajin_suojatut(dom, palvelu))
         if dom in SISALTO and palvelu not in ("turn_off", "reload"):
             return eid not in _nahty and self._sisalto_estaa(dom, eid, (*_nahty, eid))
-        return estetty(self.laitteet, eid, palvelu, self.jasenet, self.laite_id) or any(
+        if palvelu != "turn_on" and self._oma_ryhma(eid):
+            return True
+        return estetty(self.laitteet, eid, palvelu, self.jasenet, self.laite_id, self.sama_integraatio) or any(
             j.split(".", 1)[0] in SISALTO and j not in _nahty and self.estetty(j, "turn_on", (*_nahty, eid, j)) for j in self.jasenet(eid))
+
+    def _oma_ryhma(self, eid):
+        """Integraation oma ryhmä (Zigbee2MQTT, Hue-huone, ZHA) näyttää yhdeltä laitteelta eikä kerro jäseniään: estetään, jos samassa integraatiossa on suojattu laite."""
+        from homeassistant.helpers import device_registry as dr, entity_registry as er
+
+        r = er.async_get(self.hass)
+        rivi, s = r.async_get(eid), self.hass.states.get(eid)
+        if rivi is None or not any((x := r.async_get(k)) is not None and x.platform == rivi.platform for k in self.laitteet):
+            return False
+        a = s.attributes if s is not None else {}
+        laite = dr.async_get(self.hass).async_get(rivi.device_id) if rivi.device_id else None
+        return (a.get("is_hue_group") is True or str(a.get("hue_type") or "").lower() in ("room", "zone", "bridge_home")
+                or bool(re.fullmatch(r"(zigbee )?group", str(getattr(laite, "model", None) or "").strip(), re.I))
+                or (rivi.platform == "zha" and rivi.device_id is None))
 
     def _lajin_suojatut(self, dom, palvelu):
         idt = set(self.laitteet) | {s.entity_id for s in self.hass.states.async_all()}
-        return [e for e in idt if (dom == "homeassistant" or e.split(".", 1)[0] == dom) and estetty(self.laitteet, e, palvelu, laite_id=self.laite_id)]
+        return [e for e in idt if (dom == "homeassistant" or e.split(".", 1)[0] == dom) and estetty(self.laitteet, e, palvelu, laite_id=self.laite_id, sama_integraatio=self.sama_integraatio)]
 
     def _sisalto_estaa(self, dom, eid, nahty):
         if dom == "scene":
@@ -220,6 +236,14 @@ class Suojatut:
             if self.estetty(j, "turn_on" if getattr(t, "state", None) == "on" else "turn_off", (eid,)):
                 return True
         return False
+
+    def sama_integraatio(self, a, b):
+        """Kaksi kytkintä samalla laitteella: eri integraatiosta tuleva on sama rele, saman integraation toinen voi olla oma kanavansa."""
+        from homeassistant.helpers import entity_registry as er
+
+        r = er.async_get(self.hass)
+        x, y = r.async_get(a), r.async_get(b)
+        return x is None or y is None or x.platform == y.platform
 
     def laite_id(self, eid):
         from homeassistant.helpers import entity_registry as er
