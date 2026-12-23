@@ -350,6 +350,14 @@ class SkeneAjastus:
         """Tilanteen viimeisin kuittaus (ajettu, ohitettu tai myöhässä) tai None. `kesken`: myös juuri alkanut ajo."""
         return next((k for k in reversed(self.kuittaukset) if str(k.get("id")) == str(tunnus) and (kesken or k.get("tulos") != ALKOI)), None)
 
+    def ajot(self, tunnus):
+        """{alku, loppu}: kummankin hetken viimeisin alkanut tai päättynyt ajo. `viimeisin` kertoo vain toisen, kun lyhyen ajastuksen loppu tulee heti perään."""
+        ulos = {}
+        for k in reversed(self.kuittaukset):
+            if str(k.get("id")) == str(tunnus) and k.get("tulos") != "myohassa" and k.get("aika"):
+                ulos.setdefault(k.get("hetki"), {"aika": k["aika"], "tulos": k.get("tulos")})
+        return ulos
+
     def _hetket(self, t, d, tz, aurinko, sijainti_asetettu):
         """(alku, loppu, ongelmat) päivälle d. Ongelma {hetki: syy}, kun hetkeä ei voi laskea (ei sijaintia, kaamos)."""
         ongelma = {}

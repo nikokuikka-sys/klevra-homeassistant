@@ -104,11 +104,13 @@ class TilanneAutomaatiot:
         return {"id": t["id"], "nimi": t["nimi"], "entity_id": t["entity_id"], "alku": t["alku"], "loppu": t["loppu"], "paivat": t["paivat"], "paalla": t["paalla"], "muokattu": t["muokattu"],
                 "ohjaa": t["ohjaa"], "laitteet": str(t["id"]) in a.sisallot, "tunniste": tunniste(t), "teksti": hetki_teksti(t["alku"]),
                 "seuraava": alku.isoformat(timespec="minutes") if alku else None, "seuraava_loppu": loppu.isoformat(timespec="minutes") if loppu else None,
-                "viimeksi": v.get("aika") or v.get("paiva"), "viimeksi_hetki": v.get("hetki"), "viimeksi_tulos": v.get("tulos"), "viimeksi_syy": v.get("syy")}
+                "viimeksi": v.get("aika") or v.get("paiva"), "viimeksi_hetki": v.get("hetki"), "viimeksi_tulos": v.get("tulos"), "viimeksi_syy": v.get("syy"),
+                "ajot": a.ajot(t["id"])}
 
     def lista(self):
         return {"tilanteet": [self.rivi(t) for t in self.aikataulut.values()], "sijainti_asetettu": self.skene.sijainti(),
-                "vanhat": [x["id"] for x in self.skene.a.tilanteet], "luettu": self.luettu}
+                "vanhat": [x["id"] for x in self.skene.a.tilanteet], "luettu": self.luettu,
+                "kello": int(dt_util.now().timestamp())}        # 🔴 kodin oma kello: palvelin tietää, onko 10 min kurontaikkuna ohi, vaikka lista viipyisi tai kellot eroaisivat
 
     def havaintoon(self):
         """Lista lisäosan tietoihin muutoksen jälkeen ja määräajoin; muuten None (havainto pysyy pienenä)."""

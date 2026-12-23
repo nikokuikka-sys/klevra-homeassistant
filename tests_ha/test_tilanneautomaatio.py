@@ -266,6 +266,7 @@ async def test_hidas_laitekasky_alku_kerrotaan_ennen_kaskyja(koti, oma):
         if not oma:
             r = next(x for x in (await koti.h._tilanne_ajastukset({}))["tilanteet"] if x["id"] == "41")
             assert r["viimeksi_tulos"] == "alkoi" and r["viimeksi"].startswith("2026-12-23T06:45")
+            assert r["ajot"]["alku"]["tulos"] == "alkoi" and set(r["ajot"]) == {"alku"}
         assert koti.skene.a.viimeisin("41") is None                              # näyttö kertoo vasta tuloksen
         assert SkeneAjastus(koti.skene.a.talteen()).kuittaukset == []             # sammuminen kesken ajon ei jätä «alkoi»-merkintää
     finally:
@@ -274,6 +275,18 @@ async def test_hidas_laitekasky_alku_kerrotaan_ennen_kaskyja(koti, oma):
         await ajo
     await koti.hass.async_block_till_done()
     assert [x["tulos"] for x in koti.skene.a.kuittaukset] == ["ajettu"] * (2 if oma else 1) and len(koti.ajot) == (2 if oma else 1)
+
+
+async def test_lyhyen_ajastuksen_molemmat_ajot_ja_kodin_kello(koti):
+    """Loppu ei peitä alun ajoa, ja lista kertoo kodin oman kellon."""
+    await koti.tee("tilanne_ajastus_kirjoita", t(loppu=k("06:50")))
+    await aika(koti, 23, "06:45:00")
+    await aika(koti, 23, "06:50:00")
+    l = await koti.tee("tilanne_ajastukset")
+    r = l["tilanteet"][0]
+    assert r["viimeksi_hetki"] == "loppu"
+    assert r["ajot"]["alku"]["aika"].startswith("2026-12-23T06:45") and r["ajot"]["loppu"]["aika"].startswith("2026-12-23T06:50")
+    assert l["kello"] == int(datetime.fromisoformat("2026-12-23T06:50:00+02:00").timestamp())
 
 
 async def test_suorita_painike_ajaa_heti(koti):
