@@ -27,6 +27,11 @@ KAIKKI = "*"
 SISALTO = ("script", "automation", "scene")
 
 
+# Laitteen asetuskytkin, joka ei katkaise virtaa (lapsilukko, merkkivalo). Vain nimetyt ja vain, kun rekisteri sanoo sen asetukseksi: virran kytkin ei koskaan
+# ole asetus. Tuntematon kytkin estetään yhä. Sama lista palvelimella (suojattuLaite.js ASETUSKYTKIN).
+ASETUSKYTKIN = re.compile(r"switch\.[a-z0-9_]*(child_?lock|lapsilukko|led_indicat(ion|or)|status_indicat(ion|or)|led_disabled?_night|indicator_light|merkkivalo)(_\d+)?")
+
+
 class SuojattuVirhe(Exception):
     def __init__(self, estetyt=()):
         super().__init__(SYY)
@@ -195,7 +200,7 @@ class Suojatut:
 
     def estetty(self, eid, palvelu, _nahty=()):
         """Suora kohde, ryhmä, malli tai sisältö. 🔴 Skriptin, automaation ja tilanteen sisältö luetaan ajon hetkellä: `script.turn_on` voi sammuttaa jääkaapin."""
-        if not self.laitteet:
+        if not self.laitteet or self._asetuskytkin(eid):
             return False
         dom, loppu = eid.split(".", 1) if "." in eid else (eid, "")
         if loppu == KAIKKI or "{{" in loppu or "{%" in loppu:
@@ -207,6 +212,14 @@ class Suojatut:
             return True
         return estetty(self.laitteet, eid, palvelu, self.jasenet, self.laite_id, self.sama_integraatio) or any(
             j.split(".", 1)[0] in SISALTO and j not in _nahty and self.estetty(j, "turn_on", (*_nahty, eid, j)) for j in self.jasenet(eid))
+
+    def _asetuskytkin(self, eid):
+        if eid in self.laitteet or not ASETUSKYTKIN.fullmatch(eid):
+            return False
+        from homeassistant.helpers import entity_registry as er
+
+        r = er.async_get(self.hass).async_get(eid)
+        return r is not None and r.entity_category == "config"
 
     def _perhe(self, eid):
         """Entiteetti ja sen jäsenet, enintään KERROKSIA tasoa."""
