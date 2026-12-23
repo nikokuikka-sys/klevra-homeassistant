@@ -33,6 +33,9 @@ from . import laiterekisteri
 LUKITUS_AIKA_S = 240           # Z-Wave JS -sovelluksen uudelleenkäynnistys ja verkon luku
 LUKITUS_VALI_S = 3
 LUKITUS_KUNNOSSA_S = 300
+LUKITUS_ALKU_S = 600           # ensimmäinen yritys käynnistyksestä
+LUKITUS_UUSINTA_S = 300        # uusinta ensimmäisen tunnin ajan, sitten tunneittain
+LUKITUS_YRITYKSIA = 1 + (3600 - LUKITUS_ALKU_S) // LUKITUS_UUSINTA_S
 ZWAVE_VIKA_S = 600
 MDNS = re.compile(r"[A-Za-z0-9-]{1,63}(\.[A-Za-z0-9-]{1,63})*\.local")
 POLKU = re.compile(r"(socket|tcp)://([A-Za-z0-9.-]{1,80}):(\d{1,5})")
@@ -275,6 +278,9 @@ class RadioOsoite:
         self.kesken = {}               # lahde → {vanha, uusi, mac, nimi}: vaihto, jota ei ole vielä todettu toimivaksi
         self.lukitustulos = None       # viimeisin lukitus sovellukselle
         self._lukitus = None
+        self._monta = None             # onko kotona useampi SLZB; None = ei vielä tiedetä
+        self._yrityksia = 0
+        self._uusinta = lambda: None
         self._korjattu = float("-inf")
         self._kunnossa = {}            # lahde → milloin verkko todettiin yhtäjaksoisesti kunnossa olevaksi
         self._zwave_vika = None        # milloin Z-Waven yhteysvika alkoi
@@ -303,7 +309,9 @@ class RadioOsoite:
         self._purut.append(async_track_time_interval(self.hass, self._tunneittain, timedelta(hours=1)))
         self._purut.append(async_track_time_interval(self.hass, self._vahdi, timedelta(minutes=2)))
         # Käynnistyksen jälkeen verkot tarvitsevat hetken ennen kuin lukitus voi todeta ne oikeiksi.
-        self._purut.append(async_call_later(self.hass, 600, self._vahdi_lukitus))
+        self._yrityksia = 0
+        self._uusinta = async_call_later(self.hass, LUKITUS_ALKU_S, self._vahdi_lukitus)
+        self._purut.append(lambda: self._uusinta())
 
     def lopeta(self):
         for p in self._purut:
@@ -659,10 +667,23 @@ class RadioOsoite:
         return len({mac_avain(l["unique_id"]) for l in laitteet if mac_avain(l["unique_id"])} | set(macit.values()))
 
     async def _vahdi_lukitus(self, _nyt=None):
+        """🔁 Yksi yritys 10 min kohdalla ei riitä: Z-Wave tai Zigbee voi valmistua hitaasti, ja seuraava yritys olisi vasta tunnin päästä
+        (Nikon koti 23.12.2026). Uusinta 5 min välein ensimmäisen tunnin ajan, kunnes kaikki on lukittu tai este on pysyvä."""
         try:
             await self.lukitse()
-        except Exception:  # noqa: BLE001 — uusi yritys tunnin päästä
+        except Exception:  # noqa: BLE001 — uusi yritys alla
             pass
+        self._yrityksia += 1
+        if self._purut and self._yrityksia < LUKITUS_YRITYKSIA and self._lukittavaa():
+            from homeassistant.helpers.event import async_call_later
+
+            self._uusinta = async_call_later(self.hass, LUKITUS_UUSINTA_S, self._vahdi_lukitus)
+
+    def _lukittavaa(self):
+        """Kannattaako lukitusta uusia pian? Pysyvä este: ei nimipolkuja, vain yksi SLZB, tai vaihto on jo kerran peruttu
+        (silloin verkkoihin ei kosketa tiheästi)."""
+        nimella = {p["lahde"]: p["polku"] for p in self._polut() if jasenna(p["polku"]) and on_mdns(jasenna(p["polku"])[1])}
+        return bool(nimella) and self._monta is not False and not any(self.lukitus_ei.get(k) == v for k, v in nimella.items())
 
     async def _vahdi(self, _nyt=None):
         """2 min välein, ilman verkkoliikennettä: Z-Waven yhteysvika ja lukitun polun katkos. Katkennut lukittu polku tarkistetaan
@@ -702,7 +723,7 @@ class RadioOsoite:
 
         await self._ratkaise_kesken()
         polut, laitteet, ratkaistut, _toimii, macit = await self.syotteet()
-        monta = await self._slzb_maara(laitteet, macit) > 1
+        monta = self._monta = await self._slzb_maara(laitteet, macit) > 1
         samat = await self.samannimiset()
         rivit = []
         for p in sorted(polut, key=lambda x: x["lahde"] != "zwave"):          # palovaroittimet ensin
