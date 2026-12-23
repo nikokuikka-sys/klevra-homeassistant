@@ -32,7 +32,7 @@ from collections import deque
 
 #: Vain lukevat ja mahdollisesti hitaat (HA:n recorder, tilastot, Supervisorin kauppa). Muuttavat EIVÄT kuulu tänne.
 LUKUTOIMINNOT = frozenset({
-    "puhallin_historia", "laite_historia", "anturi_historia", "ha_historia", "vaihe_analyysi", "paikka_tila", "energia_tunnit", "energia_jakso",
+    "puhallin_historia", "laite_historia", "liike_selvitys", "anturi_historia", "ha_historia", "vaihe_analyysi", "paikka_tila", "energia_tunnit", "energia_jakso",
     "musiikki_soittolistat", "musiikki_tila", "kauppa", "sovellus_tiedot", "sovellus_kuvake",
     # 🩺 LK-diagnoosi: pelkkiä GET-kokeita LK:n pilveen (kesto jopa minuutteja). Yleisellä kaistalla se esti kaiken muun ja jonotti itsekin (Niko 21.12.2026, build 1213).
     "lk_diagnoosi",
