@@ -249,7 +249,7 @@ RYHMA_MAX = 10
 #    tilanne on Home Assistantin oma automaatio, joka kutsuu palvelua klevra.aja_tilanne. 122–124 on varattu muille (Home 1).
 # HALLINTA_VERSIO 126 (Home 10, Home 1 varasi 23.12.2026): vahti_kirjoita, vahti_kytke, vahti_poista, vahdit – palvelimen pakkas- ja kosteusvahti
 #    on Home Assistantin oma automaatio, joka toimii ilman nettiä ja lisäosaa.
-HALLINTA_VERSIO = 126
+HALLINTA_VERSIO = 128
 HUONEEN_VALOT_OHITA_MAX = 50   # huoneen_valot: Varttivahdin ohitettavien valojen enimmäismäärä
 # 1.125.0 (Home 4 #200): LK-diagnoosi vaihe D, rakenteen muoto ja nova-alustan kokeet (vain HTTP-koodit ja muoto).
 # 1.126.0 (Home 4 #202): LK-diagnoosi, nova-kohdelista ja ketju kohteeseen (vain HTTP-koodit ja muoto).
@@ -305,7 +305,9 @@ HUONEEN_VALOT_OHITA_MAX = 50   # huoneen_valot: Varttivahdin ohitettavien valoje
 # 1.155.0 / HALLINTA_VERSIO 125 (Home 10 #312, Home 7 #313, Niko 23.12.2026): ajastettu tilanne on Home Assistantin oma automaatio; liike_selvitys kertoo, miksi valo ei syttynyt (HALLINTA 124).
 # 1.156.0 / HALLINTA_VERSIO 126 (Home 10 #315): pakkas- ja kosteusvahti Home Assistantin automaatioina; ajastuksen alku («alkoi») ja kodin kello listassa,
 # jotta palvelin tietää varmasti, onko epävarma hetki ajettu.
-LISAOSA_VERSIO = "1.156.0"
+# 1.157.0 / HALLINTA_VERSIO 128: energian tuntihistoria suoraan Home Assistantista kotiverkossa ja sillan kautta (Home 10 #303, #305); suojattujen laitteiden
+# virtaa ei katkaista kotonakaan (HALLINTA 127, #316).
+LISAOSA_VERSIO = "1.157.0"
 #    HALLINTA 82 (Home 7, Home 1 18.12.2026; versionumero annetaan julkaisussa): lataus_aikataulu – laturin älylataus kotona
 #    (Shelly EVE01 HA:n kautta): virtaraja (number.*, A) ja latauskytkin (switch.*, SAMA laite) jaksoittain, enintään 6 h, palautus ja käsin-ohitus 2 h.
 #    HALLINTA 83 (Home 9, Home 1 18.12.2026; versionumero annetaan julkaisussa): ilmanvaihto_profiili – Valloxin profiili ajastimella (vallox.set_profile).
@@ -317,6 +319,9 @@ LISAOSA_VERSIO = "1.156.0"
 #    HALLINTA 84 (Home 4, Home 1 18.12.2026; versionumero annetaan julkaisussa): varaajat, varaaja_aseta – lämminvesivaraajan laskennallinen
 #    kulutus (water_heater.*: current_temperature + temperature → vastus päällä/pois hystereesillä; teho, energia, lämmittää).
 HALLINTA_TOIMINNOT = (
+    # ── 🧊 HALLINTA 127 (Home 7, Niko 23.12.2026: jääkaapin virta ei saa katketa; versionumero annetaan julkaisussa), suojatut.py ──
+    "suojatut_aseta",           # {laitteet[≤200]: {id, laji: kodinkone|energiamittari}} (koko luettelo) → {suojattuja, tunniste, viittaukset[≤100]: {laji, id, nimi, laite, varma, tunnus?}}
+    "suojatut_tila",            # vain luku: {suojattuja, tunniste, viittaukset}
     "skene_ajastus_aseta",      # 🎬 HALLINTA 118 (klevra-home tilanne-ajastus-ha-1221.md): {versio, tilanteet[≤100]: {id, nimi, paivat[0=su..6=la], alku{laji: kello|aurinko}, loppu?, toiminnot[], lopeta_toiminnot[], ohita[]}} → {versio, voimassa, sijainti_asetettu, kuittaukset}
     "skene_ajastus_poista",     # {versio}: kaikki tilanteet pois
     "tilanne_ajastus_kirjoita",  # {id, nimi, paivat, alku, loppu?, toiminnot, lopeta_toiminnot, ohita, paalla, odotettu?, korvaa_muokattu?} → takaisin luettu
@@ -615,7 +620,7 @@ HALLINTA_TOIMINNOT = (
     "amina_quirk_poista",  # Klevran quirk-tiedosto pois (esim. kun virallinen tuki on HA:ssa)
     # ── 1.69.0 (HALLINTA_VERSIO 46): kodin energiavirrat Lasku- ja Analyysi-osioon [Niko 16.12.2026] (energiajakso.py) ──
     "energia_jakso",       # {alku, loppu} ISO, ≤ 62 vrk → lahteet {rooli: [tilasto]}, tunnit [{tunti, verkosta, verkkoon, aurinko, akku_purku, akku_lataus}] (HA:n energiapaneeli)
-    # ── Etähistoria (klevra-home energiahistoria-suoraan-1222.md; HALLINTA-numeron antaa Home 1 julkaisussa): sama vastaus kuin kotiverkon /historia ──
+    # ── Etähistoria (klevra-home energiahistoria-suoraan-1222.md; HALLINTA 128): sama vastaus kuin kotiverkon /historia ──
     "energia_historia",    # {alku, loppu: epoch s, laitteet?: [sensor.*] ≤ 20} → lahihistoria.hae:n vastaus; palvelin välittää sen muistin kautta eikä tallenna
     # ── 1.70.0 (HALLINTA_VERSIO 47): kiukaan kulutus takautuvasti lämpöhistoriasta [Niko 16.12.2026] (kiuas_laske_takautuvasti; kiukaat → takautuva) ──
     # ── 1.57.0 (HALLINTA_VERSIO 35): ei uusia toimintoja; `automaatiot` kertoo myös HA:n omien automaatioiden kohde-entiteetit (`ha_omat`), jotta sovellus ryhmittelee ne ──

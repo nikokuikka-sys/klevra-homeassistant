@@ -11,6 +11,7 @@ from homeassistant.helpers.event import async_track_time_interval
 from homeassistant.helpers.storage import Store
 from homeassistant.util import dt as dt_util
 
+from . import suojatut
 from .skeneajastus import SkeneAjastus, SkeneVirhe, sijainti_ok, suunnittele, tulos
 
 _LOGGER = logging.getLogger(__name__)
@@ -126,8 +127,10 @@ class SkeneHa:
         ok = virhe = 0
         for dom, palv, data in kutsut:
             try:
-                await self.hass.services.async_call(dom, palv, data, blocking=True)
+                await suojatut.kutsu(self.hass, dom, palv, data, blocking=True)
                 ok += 1
+            except suojatut.SuojattuVirhe as x:      # 🧊 HALLINTA 127: ohitus, ei vika
+                ohitetut += [(eid, suojatut.SYY) for eid in x.estetyt]
             except Exception:  # noqa: BLE001
                 virhe += 1
         t, syy = tulos(ok, ohitetut, virhe, e["myohassa_s"])
