@@ -307,7 +307,10 @@ HUONEEN_VALOT_OHITA_MAX = 50   # huoneen_valot: Varttivahdin ohitettavien valoje
 # jotta palvelin tietää varmasti, onko epävarma hetki ajettu.
 # 1.157.0 / HALLINTA_VERSIO 128: energian tuntihistoria suoraan Home Assistantista kotiverkossa ja sillan kautta (Home 10 #303, #305); suojattujen laitteiden
 # virtaa ei katkaista kotonakaan (HALLINTA 127, #316).
-LISAOSA_VERSIO = "1.157.0"
+# 1.157.1 (Home 10, Niko 23.12.2026): Thread-asennus valitsee olemassa olevan sarjaportin, jatkaa keskeneräisestä, kertoo vaiheen ja syyn ja valitsee
+# ensisijaisen verkon; OTBR:n radiota ei koeta, ja vahti pysäyttää OTBR:n Zigbeen tai Z-Waven radiosta; käytössä olevaan radioon ei kirjoiteta (MAC);
+# radion vaihto vaatii tuoreen varmuuskopion ja vastaavan uuden radion; ilmoitus kahdesta samannimisestä SLZB:stä. Ei uutta HALLINTA-numeroa.
+LISAOSA_VERSIO = "1.157.1"
 #    HALLINTA 82 (Home 7, Home 1 18.12.2026; versionumero annetaan julkaisussa): lataus_aikataulu – laturin älylataus kotona
 #    (Shelly EVE01 HA:n kautta): virtaraja (number.*, A) ja latauskytkin (switch.*, SAMA laite) jaksoittain, enintään 6 h, palautus ja käsin-ohitus 2 h.
 #    HALLINTA 83 (Home 9, Home 1 18.12.2026; versionumero annetaan julkaisussa): ilmanvaihto_profiili – Valloxin profiili ajastimella (vallox.set_profile).

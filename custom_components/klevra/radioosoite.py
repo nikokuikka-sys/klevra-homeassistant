@@ -277,11 +277,73 @@ class RadioOsoite:
         self._purut = []
 
     async def _tunneittain(self, _nyt=None):
-        for ajo in (lambda: self.tarkista(korjaa=True), self.korjaa_otbr):
+        # OTBR ensin omaan laitteeseensa; jos se jää Zigbeen tai Z-Waven radioon, vahti pysäyttää sen ennen niiden korjausta.
+        for ajo in (self.ilmoita_samannimiset, self.korjaa_otbr, self.thread_vahti, lambda: self.tarkista(korjaa=True)):
             try:
                 await ajo()
             except Exception:  # noqa: BLE001 — tausta-ajo ei saa kaataa mitään; tulos näkyy seuraavassa tarkistuksessa
                 pass
+
+    async def samannimiset(self):
+        """🔴 Kaksi SLZB:tä samalla mDNS-nimellä: Zigbee ja Z-Wave voivat yhdistyä nimellä väärään laitteeseen (Nikon koti 23.12.2026).
+        Vain ne nimet, joita käytössä oleva polku käyttää. Nimen ja MACin kertoo laite itse (/ha_info): HA:n merkinnän otsikko jää
+        vanhaksi, kun laite nimetään uudelleen. Lisäksi nimen ratkeaminen: sen takaa vastaava laite on yksi nimen haltijoista."""
+        nimet = {jasenna(p["polku"])[1].lower() for p in self._polut() if jasenna(p["polku"]) and on_mdns(jasenna(p["polku"])[1])}
+        if not nimet:
+            return []
+        hostit = [str(dict(getattr(e, "data", None) or {}).get("host") or "") for e in self.hass.config_entries.async_entries("smlight")]
+        hostit += [str(getattr(f, "_host", None) or "") for f in list(getattr(getattr(self.hass.config_entries, "flow", None), "_progress", {}).values())
+                   if getattr(f, "handler", None) == "smlight"]                # löydetty, ei vielä lisätty laite
+        ratkeaa = {n: await self._kaikki_osoitteet(n) for n in sorted(nimet)}
+        laitteet = {}                                                          # nimi → {MAC}
+        for host in sorted({h for h in hostit if on_ip(h)} | {ip for ipt in ratkeaa.values() for ip in ipt})[:12]:
+            t = await self._ha_info(host) or {}
+            mac = re.sub(r"[^0-9a-f]", "", str(t.get("mac") or "").lower())
+            for n in set(nimi_ehdokkaat(t.get("nimi"))) | {n for n, ipt in ratkeaa.items() if host in ipt}:
+                if n in nimet and len(mac) == 12:
+                    laitteet.setdefault(n, set()).add(mac)
+        return sorted(n for n, macit in laitteet.items() if len(macit) > 1)
+
+    @staticmethod
+    async def _ha_info(ip):
+        from . import laitehaku
+
+        return await laitehaku.slzb_ha_info(ip)
+
+    @staticmethod
+    async def _kaikki_osoitteet(nimi):
+        import asyncio
+        import socket
+
+        try:
+            t = await asyncio.wait_for(asyncio.get_running_loop().getaddrinfo(nimi, None, family=socket.AF_INET), 3)
+        except Exception:  # noqa: BLE001 — ei ratkea
+            return []
+        return list(dict.fromkeys(x[4][0] for x in t))[:4]
+
+    async def ilmoita_samannimiset(self):
+        """HA:n ilmoitus, kun tilanne alkaa; poistuu, kun nimet ovat eri. Sama nimi ilmoitetaan kerran."""
+        nimet = await self.samannimiset()
+        if nimet == getattr(self, "_samat", []):
+            return nimet
+        self._samat = nimet
+        if nimet:
+            await self.hass.services.async_call("persistent_notification", "create", {
+                "title": "Kahdella radiolaitteella on sama nimi", "notification_id": "klevra_sama_radion_nimi",
+                "message": "Kotiverkossa on kaksi SMLIGHT-laitetta nimellä %s. Zigbee ja Z-Wave voivat yhdistyä väärään laitteeseen, ja "
+                           "laitteet lakkaavat toimimasta. Irrota uusi laite verkosta ja vaihda sen nimi ennen kuin liität sen takaisin. "
+                           "Älä muuta radioiden asetuksia tai palauta varmuuskopioita ennen sitä." % ", ".join(nimet)})
+        else:
+            await self.hass.services.async_call("persistent_notification", "dismiss", {"notification_id": "klevra_sama_radion_nimi"})
+        return nimet
+
+    async def thread_vahti(self, asiakas=None):
+        """OTBR pois Zigbeen ja Z-Waven radiosta (thread.vahti)."""
+        from . import thread
+
+        osat = [o for o in (jasenna(p["polku"]) for p in self._polut()) if o]
+        ratkaistut = await self._ratkaise(sorted({o[1] for o in osat if on_mdns(o[1])}))
+        return await thread.vahti(self.hass, {(ratkaistut.get(o[1], o[1]), o[2]) for o in osat}, asiakas)
 
     # Syötteet
 
@@ -531,7 +593,7 @@ class RadioOsoite:
         from aiohasupervisor.models import AddonsOptions
 
         uusi_nd = "%s:%d" % (uusi, portti)
-        await c.addons.set_addon_options(thread.SOVELLUS_OTBR, AddonsOptions(options={**asetukset, "network_device": uusi_nd}))
+        await c.addons.set_addon_options(thread.SOVELLUS_OTBR, AddonsOptions(config={**asetukset, "network_device": uusi_nd}))
         self.otbr = {**muisti, "polku": uusi_nd}
         await self.tallenna()
         tila = str(getattr(thread._a(info, "state"), "value", thread._a(info, "state")) or "")

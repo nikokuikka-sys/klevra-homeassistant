@@ -37,6 +37,8 @@ ASENNUS_AIKA_S = 900                                              # OTBR:n kuva 
 BAUDRATET = (57600, 115200, 230400, 460800, 921600, 1000000)   # OTBR config.yaml: baudrate-lista
 PORTIT = (6638, 7638)
 INTEGRAATIO_AIKA_S = 180
+ENSISIJAINEN_AIKA_S = 40                                          # HA etsii itse muita Thread-reitittimiä 30 s
+MUUT_AIKA_S = 10
 ODOTUS_S = 2
 NRO = {"aloitetaan": 1, "tarkistetaan": 2, "matter": 3, "otbr": 4, "asetukset": 5, "kaynnistys": 6, "odotus": 7, "valmis": 8}
 
@@ -226,7 +228,7 @@ async def _kirjoita_asetukset(hass, c, vanhat, host, portti, nopeus):
     for lume in ehdokkaat:
         opts = otbr_asetukset(vanhat, host, portti, nopeus, lume)
         try:
-            await c.addons.set_addon_options(SOVELLUS_OTBR, AddonsOptions(options=opts, boot=AddonBoot.AUTO))
+            await c.addons.set_addon_options(SOVELLUS_OTBR, AddonsOptions(config=opts, boot=AddonBoot.AUTO))
             return
         except Exception as e:  # noqa: BLE001
             if vanhat.get("device") or lume not in str(e):
@@ -262,6 +264,8 @@ async def _aja(hass, zt, host, portti, nopeus, asiakas=None):
         _merkitse(a, "odotus")
         if not await _odota_integraatiot(hass, a):
             a["huomio"] = "thread_ei_valmis"
+        else:
+            a["ensisijainen"] = await _ensisijainen(hass)
         _merkitse(a, "valmis")
     except (ThreadVirhe, kauppa.KauppaVirhe) as e:
         a["virhe"] = str(e)
@@ -284,6 +288,103 @@ async def _vahvista_loydot(hass, domain):
             await hass.config_entries.flow.async_configure(f["flow_id"], {})
     except Exception:  # noqa: BLE001  jäävä löytö näkyy HA:n omassa listassa; `huomio` kertoo
         pass
+
+
+async def _muita_verkkoja(hass, ext_pan_id):
+    """Näkyykö kotiverkossa toisen Thread-verkon reititin (esim. Apple TV tai Google Nest)? HA:n oma mDNS-haku."""
+    from homeassistant.components.thread import discovery
+
+    muut = []
+
+    def loytyi(_avain, data):
+        pan = getattr(data, "extended_pan_id", None)
+        if pan and str(pan).lower() != str(ext_pan_id).lower():
+            muut.append(pan)
+    haku = discovery.ThreadRouterDiscovery(hass, loytyi, lambda _avain: None)
+    await haku.async_start()
+    try:
+        await asyncio.sleep(MUUT_AIKA_S)
+    finally:
+        await haku.async_stop()
+    return bool(muut)
+
+
+async def _ensisijainen(hass):
+    """HA:n Thread-verkko ensisijaiseksi, jos muuta ei ole. HA tekee sen yleensä itse, mutta yrittää vain kerran ja vain, jos oma
+    reititin löytyy 30 sekunnissa. 🔴 Käyttäjän valintaa ei vaihdeta, eikä valita, jos verkkoja on monta tai toinen verkko näkyy.
+    Palauttaa True, jos ensisijainen verkko on valittu. Epäonnistuminen ei kaada asennusta."""
+    try:
+        from homeassistant.components.thread.dataset_store import async_get_store
+
+        varasto = await async_get_store(hass)
+        loppu = time.monotonic() + ENSISIJAINEN_AIKA_S
+        while varasto.preferred_dataset is None and time.monotonic() < loppu:
+            await asyncio.sleep(ODOTUS_S)
+        verkot = list(varasto.datasets.values())
+        if varasto.preferred_dataset is None and len(verkot) == 1 and verkot[0].source == DOMAIN_OTBR \
+                and not await _muita_verkkoja(hass, verkot[0].extended_pan_id) and varasto.preferred_dataset is None:
+            varasto.preferred_dataset = verkot[0].id
+        return varasto.preferred_dataset is not None
+    except Exception as e:  # noqa: BLE001  valinnan voi tehdä myös HA:n Thread-sivulla
+        _LOGGER.warning("Klevra: ensisijaista Thread-verkkoa ei saatu valittua: %s", type(e).__name__)
+        return False
+
+
+async def kaytossa(hass, asiakas=None):
+    """{(ip, portti): nopeus}: verkkoradio, johon käynnissä oleva OTBR on kiinni. Koe siihen katkaisisi Thread-verkon.
+    🔴 Jos OTBR on otettu käyttöön eikä sen radiota saada selville, ThreadVirhe: epäselvässä ei kosketa mihinkään."""
+    from . import kauppa
+
+    if "hassio" not in set(getattr(getattr(hass, "config", None), "components", set()) or set()):
+        return {}
+    try:
+        c = asiakas or kauppa.asiakas(hass)
+        if not _a(await c.store.addon_info(SOVELLUS_OTBR), "installed"):
+            return {}
+        info = await c.addons.addon_info(SOVELLUS_OTBR)
+    except Exception as e:  # noqa: BLE001
+        if hass.config_entries.async_entries(DOMAIN_OTBR):
+            raise ThreadVirhe("thread_tila_ei_selvilla") from e
+        return {}
+    asetukset = dict(_a(info, "options") or {})
+    ip, _, portti = str(asetukset.get("network_device") or "").rpartition(":")
+    if not _kaynnissa(info) or not portti.isdigit():
+        return {}
+    try:
+        ip = await ratkaise_osoite(ip)
+    except ThreadVirhe:
+        raise ThreadVirhe("thread_tila_ei_selvilla") from None
+    return {(ip, int(portti)): int(asetukset.get("baudrate") or 460800)}
+
+
+async def vahti(hass, varatut, asiakas=None):
+    """🔴 OTBR ei saa olla Zigbeen tai Z-Waven radiossa (`varatut` = {(ip, portti)}): SLZB palvelee yhtä asiakasta, ja koko verkko katkeaisi
+    (Nikon koti 23.12.2026). OTBR:n radio on asetuksissa IP:nä, joten näin voi käydä myös, kun reititin vaihtaa laitteiden osoitteet.
+    Silloin OTBR pysäytetään eikä se käynnisty itsestään. Asetuksiin ei kosketa. Palauttaa radion tai None."""
+    from . import kauppa
+
+    if not varatut:
+        return None
+    try:
+        osuma = next((k for k in await kaytossa(hass, asiakas) if k in varatut), None)
+    except ThreadVirhe:
+        return None                            # ei selvillä: ei pysäytetä arvauksella
+    if osuma is None:
+        return None
+    from aiohasupervisor.models import AddonBoot, AddonsOptions
+
+    c = asiakas or kauppa.asiakas(hass)
+    await c.addons.stop_addon(SOVELLUS_OTBR)
+    try:
+        await c.addons.set_addon_options(SOVELLUS_OTBR, AddonsOptions(boot=AddonBoot.MANUAL, watchdog=False))
+    except Exception as e:  # noqa: BLE001  pysäytys on tärkein; vahti pysäyttää sen tarvittaessa uudelleen
+        _LOGGER.warning("Klevra: OTBR:n automaattista käynnistystä ei saatu pois: %s", type(e).__name__)
+    _LOGGER.warning("Klevra: OpenThread Border Router pysäytettiin, koska se käytti Zigbeen tai Z-Waven radiota")
+    await hass.services.async_call("persistent_notification", "create", {
+        "title": "Thread pysäytettiin", "notification_id": "klevra_thread_vaara_radio",
+        "message": "OpenThread Border Router käytti Zigbee- tai Z-Wave-verkon radiota, ja verkko olisi katkennut. Klevra pysäytti sen. "
+                   "Tarkista sen Network Device -asetus: siinä pitää olla Thread-radion osoite."})
+    return osuma
 
 
 async def _odota_integraatiot(hass, a):

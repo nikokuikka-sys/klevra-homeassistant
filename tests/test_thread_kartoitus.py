@@ -136,6 +136,9 @@ def _kaksi_laitetta(monkeypatch, nimi_ratkeaa=True, macit=None):
     async def lue(o):
         return {k: v for k, v in (macit or {}).items() if k in o}
     ro._osoitteet, ro._macit = osoitteet, lue
+    async def samat():
+        return []
+    ro.ilmoita_samannimiset = samat                                         # testattu erikseen (test_radioosoite.py)
     ro.muisti, ro.muistipolut = {"zha": "aa:bb:cc:00:00:01"}, {"zha": "socket://slzb-mrw10u.local:7638"}
     h._radioosoite = lambda: ro
     koetut = []
@@ -250,20 +253,70 @@ def test_spinel_uusitaan_kerran(monkeypatch):
     assert asyncio.run(_h()._tunnista_thread("socket://10.0.0.6:7638"))[0] == "thread" and len(kerrat) == 2
 
 
-def test_otbrn_kaytossa_olevaa_radiota_ei_koeta(monkeypatch):
-    from klevra import kauppa
+def _otbr_kaytossa(monkeypatch, radio):
+    from klevra import thread
 
-    h, koetut, spinel = _kaksi_laitetta(monkeypatch)
-    vanhat = h.hass.config_entries.async_entries
-    h.hass.config_entries.async_entries = lambda d=None: [1] if d == "otbr" else vanhat(d)
-    tila = ["started"]
+    async def kaytossa(_hass, asiakas=None):
+        if isinstance(radio, Exception):
+            raise radio
+        return radio
+    monkeypatch.setattr(thread, "kaytossa", kaytossa)
 
-    async def info(_s):
-        return {"state": tila[0], "options": {"network_device": "10.0.0.6:7638", "baudrate": "460800"}}
-    monkeypatch.setattr(kauppa, "asiakas", lambda hass: types.SimpleNamespace(addons=types.SimpleNamespace(addon_info=info)))
-    r = next(r for r in asyncio.run(h._radio_kartoita({}))["radiot"] if (r["host"], r["portti"]) == ("10.0.0.6", 7638))
-    assert r["thread"] is True and r["thread_kaytossa"] is True and ("10.0.0.6", 7638) not in koetut and spinel == []
-    monkeypatch.setattr(kauppa, "asiakas", lambda hass: (_ for _ in ()).throw(RuntimeError("supervisor")))
-    h._radioosoite().otbr = {"polku": "10.0.0.6:7638", "mac": "aabbcc000002"}
-    asyncio.run(h._radio_kartoita({}))
-    assert ("10.0.0.6", 7638) not in koetut                                # Supervisor ei vastaa: muistettu radio on varattu
+
+def test_otbrn_radiota_ei_koeta(monkeypatch):
+    moduulit, spinel = _flasher(lambda b: "OPENTHREAD/1.4; CC13XX_CC26XX")
+    for k, v in moduulit.items():
+        monkeypatch.setitem(sys.modules, k, v)
+    _otbr_kaytossa(monkeypatch, {("192.168.1.31", 7638): 460800})
+    h, koetut, haettu = _h(), [], []
+
+    async def auki(host, portti):
+        koetut.append((host, portti))
+        return False
+    h._portti_auki = auki
+
+    async def haku(tunnetut):
+        haettu.append(list(tunnetut))
+        return {"laitteet": [], "skannattu": 0, "aliverkot": []}
+    h._slzb_haku = haku
+    r = {x["portti"]: x for x in asyncio.run(h._radio_kartoita({"etsi": True}))["radiot"]}
+    assert r[7638]["thread"] is True and r[7638]["thread_kaytossa"] is True and r[7638]["thread_nopeus"] == 460800
+    assert koetut == [("192.168.1.31", 6638)] and spinel == [] and haettu == [["192.168.1.31"]]
+
+
+def test_otbrn_radio_ei_selvilla_ei_koeta_mitaan(monkeypatch):
+    import pytest
+    from klevra import thread
+
+    _otbr_kaytossa(monkeypatch, thread.ThreadVirhe("thread_tila_ei_selvilla"))
+    h, koetut = _h(), []
+
+    async def auki(*a):
+        koetut.append(a)
+        return True
+    h._portti_auki = auki
+    with pytest.raises(hallinta.Hylatty, match="thread_tila_ei_selvilla"):
+        asyncio.run(h._radio_kartoita({}))
+    assert koetut == []
+
+
+def test_uusi_painallus_ei_koeta_otbrn_omaa_radiota(monkeypatch):
+    from klevra import thread
+
+    moduulit, spinel = _flasher(lambda b: asyncio.TimeoutError())
+    for k, v in moduulit.items():
+        monkeypatch.setitem(sys.modules, k, v)
+    _otbr_kaytossa(monkeypatch, {("192.168.1.31", 7638): 460800})
+    saatu = []
+
+    async def asenna(_hass, host, portti, nopeus, vahvistettu, kaytossa_portit=(), tarkista=None):
+        saatu.append((await tarkista(host, 7638), await tarkista(host, 6638)))
+        return {"tila": "kaynnissa"}
+    monkeypatch.setattr(thread, "asenna", asenna)
+    h = _h()
+
+    async def vapaa(_ip, _portti):
+        return False
+    h._radio_varattu = vapaa
+    asyncio.run(h._thread_asenna({"host": "192.168.1.31", "portti": 7638, "nopeus": 460800, "vahvistettu": True}))
+    assert saatu == [(True, False)] and {p for p, _b in spinel} == {"socket://192.168.1.31:6638"}

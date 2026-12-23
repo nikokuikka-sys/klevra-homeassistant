@@ -85,7 +85,11 @@ def _apu(monkeypatch):
     # aiohasupervisor.models korvataan, ettei HA:ta tarvita
     m = types.ModuleType("aiohasupervisor"); mm = types.ModuleType("aiohasupervisor.models")
     mm.AddonBoot = types.SimpleNamespace(AUTO="auto", MANUAL="manual")
-    mm.AddonsOptions = lambda **kw: kw
+
+    def optiot(*, config=None, boot=None, watchdog=None):
+        """Kentät kuten aiohasupervisorissa: asetukset ovat `config`, ja `options` on TypeError (kaatoi asennuksen 23.12.2026)."""
+        return {k: v for k, v in (("options", config), ("boot", boot), ("watchdog", watchdog)) if v is not None}
+    mm.AddonsOptions = optiot
     monkeypatch.setitem(sys.modules, "aiohasupervisor", m); monkeypatch.setitem(sys.modules, "aiohasupervisor.models", mm)
     monkeypatch.setattr(T, "ODOTUS_S", 0); monkeypatch.setattr(T, "INTEGRAATIO_AIKA_S", 0.05)
 
@@ -284,3 +288,60 @@ def test_kaupan_syy_ja_vaihe_eivat_huku():
     asyncio.run(_aja(hass, c))
     a = T.tila_olio(hass).asennus
     assert (a["virhe"], a["virhe_vaihe"], a["virhe_teksti"]) == ("thread_matter_epaonnistui", "matter", "Not enough free space")
+
+
+# ── OTBR:n radio on varattu: koe katkaisisi Thread-verkon ──
+def _otbr(tila="started", nd="10.0.0.6:7638", asennettu=True):
+    c = _Supervisor(asennettu={T.SOVELLUS_OTBR} if asennettu else (), options={"network_device": nd, "baudrate": "460800"}, state=tila)
+    return c
+
+
+def test_kaytossa_vain_kaynnissa_olevan_otbrn_radio():
+    aja = lambda hass, c: asyncio.run(T.kaytossa(hass, c))
+    assert aja(_Hass(), _otbr()) == {("10.0.0.6", 7638): 460800}
+    for c in (_otbr("stopped"), _otbr(asennettu=False), _otbr(nd="")):
+        assert aja(_Hass({"otbr"}), c) == {}
+    rikki = _otbr()
+
+    async def virhe(_s):
+        raise TimeoutError()
+    rikki.store.addon_info = virhe
+    assert aja(_Hass(), rikki) == {}                                        # Threadia ei ole otettu käyttöön
+    with pytest.raises(T.ThreadVirhe, match="thread_tila_ei_selvilla"):     # 🔴 käytössä, mutta radio ei selvillä: ei kosketa
+        aja(_Hass({"otbr"}), rikki)
+    hass = _Hass({"otbr"})
+    hass.config.components = set()
+    assert aja(hass, rikki) == {}
+
+
+# ── 🔴 Vahti: OTBR Zigbeen tai Z-Waven radiossa katkaisisi koko verkon (Nikon koti 23.12.2026) ──
+def _vahti(c, varatut):
+    hass, ilmoitukset, pysaytetty = _Hass({"otbr"}), [], []
+
+    async def call(*a):
+        ilmoitukset.append(a[:2])
+
+    async def pysayta(slug):
+        pysaytetty.append(slug)
+    hass.services = types.SimpleNamespace(async_call=call)
+    c.addons.stop_addon = pysayta
+    return asyncio.run(T.vahti(hass, varatut, c)), pysaytetty, ilmoitukset
+
+
+def test_vahti_pysayttaa_otbrn_vain_varatusta_radiosta():
+    c = _otbr(nd="10.0.0.5:7638")
+    osuma, pys, ilm = _vahti(c, {("10.0.0.5", 7638), ("10.0.0.5", 6638)})
+    assert osuma == ("10.0.0.5", 7638) and pys == [T.SOVELLUS_OTBR] and len(ilm) == 1
+    assert c.kirjaus == [("options", T.SOVELLUS_OTBR, {"boot": "manual", "watchdog": False})]      # radion asetuksiin ei kosketa
+    for c, varatut in ((_otbr(nd="10.0.0.6:7638"), {("10.0.0.5", 7638)}), (_otbr("stopped", "10.0.0.5:7638"), {("10.0.0.5", 7638)}),
+                       (_otbr(nd="10.0.0.5:6638"), {("10.0.0.5", 7638)}), (_otbr(nd="10.0.0.5:7638"), set())):
+        assert _vahti(c, varatut) == (None, [], []) and c.kirjaus == []
+
+
+def test_vahti_ei_pysayta_arvauksella():
+    c = _otbr(nd="10.0.0.5:7638")
+
+    async def virhe(_s):
+        raise TimeoutError()
+    c.store.addon_info = virhe
+    assert _vahti(c, {("10.0.0.5", 7638)}) == (None, [], [])

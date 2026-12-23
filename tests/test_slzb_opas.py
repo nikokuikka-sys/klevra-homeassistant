@@ -226,6 +226,87 @@ def test_hallinta_vain_omistaja_ja_osoite():
             asyncio.run(_hallinta()._slzb_radiot({"host": host}))
 
 
+VANHA_MAC, UUSI_MAC = "AA:BB:CC:00:00:01", "AA:BB:CC:00:00:02"
+NIMI = "slzb-mrw10u.local"
+
+
+def _kaksi(monkeypatch, nimi_ip="10.0.0.6", macit=None, muisti=True):
+    """Kodin tapaus 23.12.2026: kaksi samannimistä SLZB:tä. Zigbee ja Z-Wave ovat vanhassa (10.0.0.5), mutta nimi ratkeaa uuteen."""
+    R = _lataa("radioosoite")
+    h = _hallinta()
+    ro, vaihdot = R.RadioOsoite.__new__(R.RadioOsoite), []
+    ro.muisti = {"zha": VANHA_MAC, "zwave": VANHA_MAC} if muisti else {}
+
+    async def osoitteet(nimet):
+        return {n: [nimi_ip] for n in nimet if nimi_ip}
+
+    async def lue(o):
+        return {k: R.mac_avain(v) for k, v in macit_.items() if k in o}
+    ro._osoitteet, ro._macit, ro._laitteet = osoitteet, lue, lambda: []
+    ro.muistipolut = {"zha": "socket://%s:7638" % NIMI, "zwave": "tcp://%s:6638" % NIMI} if muisti else {}
+
+    async def samat():
+        return h.samat
+    h.samat, ro.ilmoita_samannimiset = [], samat
+    h._radioosoite = lambda: ro
+    h._zha_polut = lambda: ["socket://%s:7638" % NIMI]
+    h._zwave_polut = lambda: ["tcp://%s:6638" % NIMI]
+    macit = macit_ = {"10.0.0.5": VANHA_MAC, "10.0.0.6": UUSI_MAC} if macit is None else macit
+
+    async def tiedot(host):
+        return {"mac": macit[host]} if host in macit else None
+    h._slzb_tiedot = tiedot
+
+    async def slzb(nimi, *a, **k):
+        vaihdot.append((nimi, a[0], a[1]))
+        return {"slzb": {"tila": "aloitettu"}}
+    h._slzb = slzb
+    return h, vaihdot
+
+
+def _rooli(h, host, radio, **lisat):
+    return asyncio.run(h._slzb_rooli_vaihda({"host": host, "radio": radio, "rooli": "thread", "vahvistettu": True, **lisat}))
+
+
+def test_kaytossa_olevaan_radioon_ei_kirjoiteta_vaikka_nimi_ratkeaa_toiseen(monkeypatch):
+    for radio in (0, 1):                                                   # 0 = Z-Wave (6638), 1 = Zigbee (7638)
+        for lupa in (False, True):
+            h, vaihdot = _kaksi(monkeypatch)
+            with pytest.raises(hallinta.Hylatty, match="thread_portti_kaytossa"):
+                _rooli(h, "10.0.0.5", radio, poista_zha=lupa)
+            assert vaihdot == []
+
+
+def test_vapaaseen_laitteeseen_saa_kirjoittaa(monkeypatch):
+    h, vaihdot = _kaksi(monkeypatch, nimi_ip="10.0.0.5")
+    _rooli(h, "10.0.0.6", 1)
+    assert vaihdot == [("vaihda", "10.0.0.6", 1)]
+    h, vaihdot = _kaksi(monkeypatch, nimi_ip="10.0.0.5", muisti=False)     # ilman muistia laite kertoo MACinsa itse
+    _rooli(h, "10.0.0.6", 1)
+    assert len(vaihdot) == 1
+
+
+def test_sama_nimi_kahdella_estaa_kaikki_radiotoiminnot(monkeypatch):
+    h, vaihdot = _kaksi(monkeypatch, nimi_ip="10.0.0.5")
+    h.samat = [NIMI]
+    for ajo in (lambda: h._slzb_rooli_vaihda({"host": "10.0.0.6", "radio": 1, "rooli": "thread", "vahvistettu": True}),
+                lambda: h._radio_kartoita({}), lambda: h._zha_vaihda_radio({"radiotyyppi": "znp", "host": "10.0.0.6", "portti": 7638})):
+        async def parempi(host):
+            return host
+        h._radioosoite().parempi = parempi
+        with pytest.raises(hallinta.Hylatty, match="radio_sama_nimi"):
+            asyncio.run(ajo())
+    assert vaihdot == []
+
+
+def test_epaselvassa_ei_kirjoiteta(monkeypatch):
+    for macit, muisti, ip in (({}, True, "10.0.0.5"), ({"10.0.0.6": UUSI_MAC}, False, None)):
+        h, vaihdot = _kaksi(monkeypatch, nimi_ip=ip, macit=macit, muisti=muisti)
+        with pytest.raises(hallinta.Hylatty, match="radio_kaytto_ei_selvilla"):
+            _rooli(h, "10.0.0.6", 1)
+        assert vaihdot == []
+
+
 def test_toiminnot_listalla():
     const = _lataa("const")
     assert {"slzb_radiot", "slzb_rooli_vaihda", "slzb_rooli_tila"} <= set(const.HALLINTA_TOIMINNOT)

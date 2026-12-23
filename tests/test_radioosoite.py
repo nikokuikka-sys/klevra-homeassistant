@@ -375,7 +375,7 @@ def _otbr(nd, tila="started", **lisat):
 
 def _mallit(monkeypatch):
     mm = types.ModuleType("aiohasupervisor.models")
-    mm.AddonsOptions = lambda **kw: kw
+    mm.AddonsOptions = lambda *, config: {"options": config}               # kentän nimi kuten aidossa kirjastossa
     monkeypatch.setitem(sys.modules, "aiohasupervisor", types.ModuleType("aiohasupervisor"))
     monkeypatch.setitem(sys.modules, "aiohasupervisor.models", mm)
 
@@ -416,3 +416,92 @@ def test_otbr_pysaytettya_ei_kaynnisteta(monkeypatch):
         r.osoitteet["slzb-thread.local"], r.macit = ["10.0.0.9"], {"10.0.0.9": "aabbcc000002"}
         c, k = _otbr("10.0.0.6:7638", tila)
         assert asyncio.run(r.korjaa_otbr(c))["tila"] == "korjattu" and k[1:] == odotus
+def test_thread_vahti_saa_nimella_olevat_radiot_ip_osoitteina(monkeypatch):
+    T = _lataa("thread")
+    saatu = []
+
+    async def vahti(_hass, varatut, asiakas=None):
+        saatu.append(varatut)
+    monkeypatch.setattr(T, "vahti", vahti)
+    hass = Hass([Merkinta("zha", {"device": {"path": "socket://slzb-mrw10u.local:7638"}}), Merkinta("zwave_js", {"socket_path": "tcp://10.0.0.7:6638"})])
+    r = R.RadioOsoite(hass)
+
+    async def ratk(nimet):
+        return {n: "10.0.0.5" for n in nimet}
+    r._ratkaise = ratk
+    asyncio.run(r._tunneittain())
+    assert saatu == [{("10.0.0.5", 7638), ("10.0.0.7", 6638)}]
+
+
+# ── 🔴 Kaksi SLZB:tä samalla mDNS-nimellä ──
+A_, B_ = "aa:bb:cc:00:00:01", "aa:bb:cc:00:00:02"
+
+
+def _samat(laitteet, merkinnat=(), loydot=(), ratkeaa=(), polku="socket://slzb-mrw10u.local:7638"):
+    """laitteet {ip: (nimi, mac)} vastaavat /ha_info:iin; merkinnät ja löydöt ovat osoitteita. HA:n otsikko on aina vanha."""
+    hass = Hass([Merkinta("zha", {"device": {"path": polku}})] + [Merkinta("smlight", {"host": ip}, title="SLZB-MRW10U") for ip in merkinnat])
+    hass.flow = types.SimpleNamespace(_progress={i: types.SimpleNamespace(handler="smlight", _host=ip) for i, ip in enumerate(loydot)})
+    kutsut = []
+
+    async def call(_d, palvelu, tiedot):
+        kutsut.append((palvelu, tiedot))
+    hass.services = types.SimpleNamespace(async_call=call)
+    r = R.RadioOsoite(hass)
+
+    async def kaikki(_n):
+        return list(ratkeaa)
+
+    async def info(ip):
+        return {"nimi": laitteet[ip][0], "mac": laitteet[ip][1]} if ip in laitteet else None
+    r._kaikki_osoitteet, r._ha_info = kaikki, info
+    return r, kutsut
+
+
+def test_samannimiset_kolmesta_lahteesta():
+    sama = {"10.0.0.5": ("SLZB-MRW10U", A_), "10.0.0.6": ("SLZB-MRW10U", B_.upper())}
+    eri = {**sama, "10.0.0.6": ("slzb-thread", B_)}
+    for kw in ({"merkinnat": sama}, {"merkinnat": ["10.0.0.5"], "loydot": ["10.0.0.6"]}, {"ratkeaa": sama}, {"merkinnat": ["10.0.0.5"], "ratkeaa": ["10.0.0.6"]}):
+        assert asyncio.run(_samat(sama, **kw)[0].samannimiset()) == ["slzb-mrw10u.local"]
+    # Eri nimet (HA:n otsikko on yhä vanha), sama laite kahdesti, toinen irti, polku IP:nä.
+    assert asyncio.run(_samat(eri, merkinnat=eri)[0].samannimiset()) == []
+    assert asyncio.run(_samat(sama, merkinnat=["10.0.0.5"], ratkeaa=["10.0.0.5"])[0].samannimiset()) == []
+    assert asyncio.run(_samat({"10.0.0.5": sama["10.0.0.5"]}, merkinnat=sama)[0].samannimiset()) == []
+    assert asyncio.run(_samat(sama, merkinnat=sama, polku="socket://10.0.0.5:7638")[0].samannimiset()) == []
+
+
+def test_samasta_nimesta_ilmoitetaan_kerran_ja_ilmoitus_poistuu():
+    laitteet = {"10.0.0.5": ("SLZB-MRW10U", A_), "10.0.0.6": ("SLZB-MRW10U", B_)}
+    r, kutsut = _samat(laitteet, merkinnat=list(laitteet))
+    asyncio.run(r.ilmoita_samannimiset())
+    asyncio.run(r.ilmoita_samannimiset())
+    assert [k for k, _t in kutsut] == ["create"] and "slzb-mrw10u.local" in kutsut[0][1]["message"] and "10.0." not in str(kutsut)
+    laitteet["10.0.0.6"] = ("slzb-thread", B_)
+    asyncio.run(r.ilmoita_samannimiset())
+    assert [k for k, _t in kutsut] == ["create", "dismiss"]
+
+
+def test_otbr_korjataan_ennen_vahtia_jotta_threadia_ei_pysayteta_turhaan(monkeypatch):
+    """Reititin antoi OTBR:n IP:n vanhalle laitteelle: OTBR seuraa omaa laitettaan, eikä vahdin tarvitse pysäyttää sitä."""
+    _h, r, _sm = _koti()
+    jarjestys = []
+
+    def merkitse(nimi):
+        async def ajo(*_a, **_k):
+            jarjestys.append(nimi)
+        return ajo
+    for n in ("ilmoita_samannimiset", "korjaa_otbr", "thread_vahti", "tarkista"):
+        monkeypatch.setattr(r, n, merkitse(n))
+    asyncio.run(r._tunneittain())
+    assert jarjestys == ["ilmoita_samannimiset", "korjaa_otbr", "thread_vahti", "tarkista"]
+
+
+def test_koti_23_12_nimi_vie_uuteen_ja_polku_palaa_vanhaan():
+    """Uusi samanniminen laite liitettiin, ZHA ja Z-Wave putosivat. Vanhan osoite tunnetaan ja se kertoo MACinsa: polku palaa siihen."""
+    hass, r, _sm = _koti()
+    r.osoitteet[NIMI] = ["10.0.0.6"]
+    for e in hass.m[:2]:
+        e.state.value = "setup_retry"
+        e.entry_id = e.domain + "1"
+    m = asyncio.run(r.tarkista(korjaa=True))["muutokset"]
+    assert [(x["uusi"], x["ok"]) for x in m] == [("socket://10.0.0.5:7638", True), ("tcp://10.0.0.5:6638", True)]
+    assert hass.m[0].data["device"]["path"] == "socket://10.0.0.5:7638" and hass.m[1].data["socket_path"] == "tcp://10.0.0.5:6638"

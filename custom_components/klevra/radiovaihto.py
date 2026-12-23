@@ -18,6 +18,8 @@ Ajetaan Home Assistantin OMA radion siirto (ZHA → Configure → «Migrate to a
    vastaa nollaukseen, siirto jatkuu (HA:n «skip reset»), ja tulos kertoo `vanha_nollaamatta`, jolloin vanha laite
    irrotetaan verkosta ennen kuin se käynnistyy uudelleen.
 🔴 VAIN TOINEN LAITE. Saman SLZB:n toiselle radiolle ei siirretä: nollaus osuisi samaan laitteeseen.
+🔴 VANHAA EI NOLLATA TURHAAN (Nikon koti 23.12.2026: koko Zigbee-verkko tehdasasetuksilla): ennen siirtoa otetaan verkosta tuore ja
+   eheä varmuuskopio, ja juuri ennen nollausta uuden radion on vastattava Zigbee-koordinaattorina. Muuten siirto perutaan.
 🔴 Ajetaan taustalla, koska siirto kestää 1–3 minuuttia; eteneminen `tila()`:ssa.
 """
 from __future__ import annotations
@@ -74,6 +76,42 @@ def tila() -> dict:
     return dict(_tila)
 
 
+#: Z-Stackin tehdasverkon avain (TI DEFAULT_KEY): tällainen «verkko» on nollattu radio, ei kodin verkko.
+TEHDASAVAIN = bytes.fromhex("01030507090B0D0F00020406080A0C0D")
+
+
+async def _portti_vastaa(polku: str) -> bool:
+    host = host_polusta(polku)
+    if host is None:
+        return True                            # USB-tikku: ei tiedetä, oletetaan elossa olevaksi
+    try:
+        _l, k = await asyncio.wait_for(asyncio.open_connection(host, int(polku.rsplit(":", 1)[1])), 3)
+    except Exception:  # noqa: BLE001
+        return False
+    k.close()
+    return True
+
+
+async def varmuuskopioi(hass, zha_polut: list[str]) -> bool:
+    """Tuore varmuuskopio käynnissä olevasta verkosta ZHA:n omaan kantaan. False = vanha radio ei vastaa lainkaan, jolloin sitä ei voi
+    nollatakaan: HA käyttää viimeisintä tallennettua kopiota. RadioVirhe = vanha radio on elossa mutta kopio ei onnistunut."""
+    from homeassistant.components.zha.helpers import get_zha_gateway
+
+    try:
+        app = get_zha_gateway(hass).application_controller
+    except (ValueError, KeyError):
+        if await _portti_vastaa(zha_polut[0]):
+            raise RadioVirhe("zha_ei_kaynnissa") from None
+        return False
+    try:
+        kopio = await asyncio.wait_for(app.backups.create_backup(load_devices=True), 60)
+    except Exception as e:  # noqa: BLE001
+        raise RadioVirhe("radio_varmuuskopio_ei_onnistu") from e
+    if not kopio.is_complete() or bytes(kopio.network_info.network_key.key.serialize()) == TEHDASAVAIN:
+        raise RadioVirhe("radio_varmuuskopio_ei_onnistu")
+    return True
+
+
 def ehdotus(radiot: list[dict], zha_polut: list[str]) -> dict | None:
     """Kartoituksen tuloksesta vaihtoehdotus: ZHA käyttää radiota, ja TOISELLA laitteella on täsmälleen yksi
     vapaa Zigbee-radio (esim. juuri verkkoon kytketty SLZB-MRW10U). Muuten None: käyttäjä valitsee."""
@@ -84,7 +122,7 @@ def ehdotus(radiot: list[dict], zha_polut: list[str]) -> dict | None:
     return uudet[0] if len(uudet) == 1 else None
 
 
-async def _aja(hass, polku: str, kuvaus: str, nopeus: int) -> dict:
+async def _aja(hass, polku: str, kuvaus: str, nopeus: int, koe) -> dict:
     merkinnat = [e for e in hass.config_entries.async_entries(DOMAIN_ZHA) if getattr(e, "source", "") != "ignore"]
     if len(merkinnat) != 1:
         raise RadioVirhe("zha_ei_verkkoa")
@@ -137,6 +175,10 @@ async def _aja(hass, polku: str, kuvaus: str, nopeus: int) -> dict:
             if valinta is None:
                 hallinta.async_abort(fid)
                 raise RadioVirhe("zha_tuntematon_vaihe")
+            if valinta == "migration_strategy_recommended" and not await koe():
+                # 🔴 Tämän jälkeen vanha radio nollataan. ZHA on pysäytetty: peruutus käynnistää sen uudelleen (HA:n async_remove).
+                hallinta.async_abort(fid)
+                raise RadioVirhe("radio_uusi_ei_zigbee")
             tulos = await hallinta.async_configure(fid, {"next_step_id": valinta})
             continue
         if laji == "form":
@@ -166,8 +208,9 @@ async def _aja(hass, polku: str, kuvaus: str, nopeus: int) -> dict:
         raise RadioVirhe("zha_tuntematon_vaihe")
 
 
-async def aloita(hass, polku: str, kuvaus: str, nopeus: int, zha_polut: list[str]) -> dict:
-    """Tarkistaa ja käynnistää siirron taustalle. Palauttaa heti; eteneminen `tila()`:ssa."""
+async def aloita(hass, polku: str, kuvaus: str, nopeus: int, zha_polut: list[str], koe) -> dict:
+    """Tarkistaa ja käynnistää siirron taustalle. Palauttaa heti; eteneminen `tila()`:ssa.
+    `koe()` → True, kun uusi radio vastaa Zigbee-koordinaattorina valitulla tyypillä."""
     global _tehtava
     if _tehtava is not None and not _tehtava.done():
         raise RadioVirhe("radio_vaihto_kaynnissa")
@@ -183,7 +226,10 @@ async def aloita(hass, polku: str, kuvaus: str, nopeus: int, zha_polut: list[str
 
     async def _taustalla():
         try:
-            tulos = await _aja(hass, polku, kuvaus, nopeus)
+            if not await koe():
+                raise RadioVirhe("radio_uusi_ei_zigbee")
+            await varmuuskopioi(hass, zha_polut)
+            tulos = await _aja(hass, polku, kuvaus, nopeus, koe)
             _tila.update(vaihe="valmis", valmis=True, **tulos)
         except RadioVirhe as e:
             _tila.update(vaihe="virhe", virhe=str(e))
