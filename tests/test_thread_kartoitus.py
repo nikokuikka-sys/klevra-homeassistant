@@ -37,7 +37,7 @@ def _flasher(vastaus):
 
 
 def _h(zha=(), zwave=()):
-    def entries(d):
+    def entries(d=None):
         if d == "zwave_js":
             return [types.SimpleNamespace(entry_id="z", data={"socket_path": p}) for p in zwave]
         return []
@@ -105,3 +105,80 @@ def test_kaytossa_oleva_ja_suljettu_portti_ei_koeta(monkeypatch):
     # Z-Wave JS käyttää 6638:aa, 7638 on kiinni → ei yhtään Spinel-koetta.
     t = _kartoita(_h(zwave=("tcp://192.168.1.31:6638",)), auki=(6638,))
     assert koetut == [] and all(not r.get("thread") for r in t["radiot"])
+
+
+def _kaksi_laitetta(monkeypatch, nimi_ratkeaa=True, macit=None):
+    """Kodin tapaus 23.12.2026: vanha 10.0.0.5 (nimellä, Zigbee 7638 + Z-Wave 6638), uusi 10.0.0.6 (Thread 7638)."""
+    from test_radioosoite import R
+
+    moduulit, spinel = _flasher(lambda b: "SL-OPENTHREAD/2.2.2.0")
+    for k, v in moduulit.items():
+        monkeypatch.setitem(sys.modules, k, v)
+    h = _h(zwave=("tcp://slzb-mrw10u.local:6638",))
+    h._zha_polut = lambda: ["socket://slzb-mrw10u.local:7638"]
+    h._radiohostit = lambda annettu: ["10.0.0.6", "10.0.0.5"]
+
+    async def tiedot(_h):
+        return {"malli": "SLZB-MRW10U"}
+    h._slzb_tiedot = tiedot
+    ro = R.RadioOsoite(h.hass)
+    ro._laitteet = lambda: []
+
+    async def osoitteet(nimet):
+        return {n: ["10.0.0.5"] for n in nimet} if nimi_ratkeaa else {}
+
+    async def lue(o):
+        return {k: v for k, v in (macit or {}).items() if k in o}
+    ro._osoitteet, ro._macit = osoitteet, lue
+    ro.muisti, ro.muistipolut = {"zha": "aa:bb:cc:00:00:01"}, {"zha": "socket://slzb-mrw10u.local:7638"}
+    h._radioosoite = lambda: ro
+    koetut = []
+
+    async def auki(host, portti):
+        koetut.append((host, portti))
+        return portti == 7638
+    h._portti_auki = auki
+
+    async def tunnista(polku, *a):
+        return None
+    h._tunnista_radio = tunnista
+    return h, koetut, spinel
+
+
+def test_koti_kartoitus_loytaa_uuden_threadin_eika_koske_vanhaan(monkeypatch):
+    h, koetut, spinel = _kaksi_laitetta(monkeypatch)
+    rivit = {(r["host"], r["portti"]): r for r in asyncio.run(h._radio_kartoita({}))["radiot"]}
+    assert rivit[("10.0.0.5", 7638)]["tila"] == "zha_kayttaa" and rivit[("10.0.0.5", 6638)]["tila"] == "zwave_kayttaa"
+    assert rivit[("10.0.0.6", 7638)]["thread"] is True and rivit[("10.0.0.6", 7638)]["thread_nopeus"] == 460800
+    assert {k for k, _p in koetut} == {"10.0.0.6"} and spinel == [("socket://10.0.0.6:7638", 460800)]
+
+
+def test_nimi_ei_ratkea_vanhaan_ei_silti_kosketa(monkeypatch):
+    # 🔴 Ennen: jos nimi ei ratkennut juuri silloin, kartoitus koetti käytössä olevat Zigbee- ja Z-Wave-portit.
+    h, koetut, _s = _kaksi_laitetta(monkeypatch, False, {"10.0.0.5": "aabbcc000001", "10.0.0.6": "aabbcc000002"})
+    asyncio.run(h._radio_kartoita({}))
+    assert not any(k == "10.0.0.5" for k, _p in koetut)
+    h, koetut, spinel = _kaksi_laitetta(monkeypatch, False)
+    asyncio.run(h._radio_kartoita({}))
+    assert koetut == [] and spinel == []
+
+
+def test_roolin_vaihto_ja_thread_estyvat_vanhassa_vaikka_nimi_osoittaa_uuteen(monkeypatch):
+    import pytest
+    from test_radioosoite import R
+
+    for nimi_ratkeaa in (True, False):
+        h, _k, spinel = _kaksi_laitetta(monkeypatch, nimi_ratkeaa, {"10.0.0.5": "aabbcc000001", "10.0.0.6": "aabbcc000002"})
+        ro = h._radioosoite()
+
+        async def uuteen(nimet, r=nimi_ratkeaa):
+            return {n: ["10.0.0.6"] for n in nimet} if r else {}
+        ro._osoitteet = uuteen
+        ro.muisti["zwave"], ro.muistipolut["zwave"] = "aa:bb:cc:00:00:01", "tcp://slzb-mrw10u.local:6638"
+        assert ("10.0.0.5", 6638) in asyncio.run(h._kaytossa_ip(h._zwave_polut(), ["10.0.0.5"]))
+        h.hass.config = types.SimpleNamespace(components={"hassio"})
+        h.hass.data = {}
+        with pytest.raises(hallinta.Hylatty, match="thread_portti_kaytossa"):
+            asyncio.run(h._thread_asenna({"host": "10.0.0.5", "portti": 7638, "nopeus": 460800, "vahvistettu": True}))
+        assert spinel == []
+    assert R.mac_avain("aa:bb:cc:00:00:01") == "aabbcc000001"

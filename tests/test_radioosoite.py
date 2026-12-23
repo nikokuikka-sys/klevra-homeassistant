@@ -67,8 +67,8 @@ def test_eri_laite_vanhassa_ipssa_ei_kosketa():
     muisti = {"zha": "aa:bb:cc:01"}
     m, uusi_muisti, rivit = R.suunnittele([ZHA], [MRW, TOINEN], muisti, {}, {"zha": False}, {("192.168.32.150", 7638)})
     assert m == [] and rivit[0]["unique_id"] == "aa:bb:cc:99"
-    # Toimivalla polulla muisti päivittyy siihen laitteeseen, jota polku todella käyttää.
-    assert uusi_muisti["zha"] == "aa:bb:cc:99"
+    # 🔴 Rikkinäisestä polusta ei opita: muuten muisti siirtyisi vieraaseen laitteeseen ja veisi radion myöhemmin sen perässä.
+    assert uusi_muisti["zha"] == "aa:bb:cc:01" and rivit[0]["tila"] == "vaara_laite"
 
 
 def test_tunnistamaton_ei_arvata():
@@ -191,3 +191,228 @@ def test_toimivaa_polkua_ei_koeta_vaikka_laitteen_osoite_eroaa():
     # ZHA on yhä yhteydessä vanhaan IP:hen, vaikka SMLIGHT-merkintä kertoo jo uuden: soketti palvelee yhtä asiakasta.
     assert R.kohteet_koettavaksi([ZHA], [MRW], {"zha": "aa:bb:cc:01"}, {}, {"zha": True}) == set()
     assert R.kohteet_koettavaksi([ZHA], [MRW], {"zha": "aa:bb:cc:01"}, {}, {"zha": False}) == {("192.168.32.150", 7638)}
+
+
+# ── 🔴 Kaksi samannimistä SLZB-MRW10U:ta samassa verkossa (23.12.2026) ──────────────────────────────────────
+NIMI = "slzb-mrw10u.local"
+VANHA = {"unique_id": "aa:bb:cc:00:00:01", "nimi": "vanha", "host": "10.0.0.5", "mdns": [NIMI]}
+UUSI = {"unique_id": "aa:bb:cc:00:00:02", "nimi": "uusi", "host": "10.0.0.6", "mdns": [NIMI]}
+M = {"zha": VANHA["unique_id"], "zwave": VANHA["unique_id"]}
+MACIT = {"10.0.0.5": "AA:BB:CC:00:00:01", "10.0.0.6": "aabbcc000002"}
+NIMELLA = [{"lahde": "zha", "polku": "socket://%s:7638" % NIMI}, {"lahde": "zwave", "polku": "tcp://%s:6638" % NIMI}]
+IPLLA = [{"lahde": "zha", "polku": "socket://10.0.0.5:7638"}, {"lahde": "zwave", "polku": "tcp://10.0.0.5:6638"}]
+RIKKI, OK = {"zha": False, "zwave": False}, {"zha": True, "zwave": True}
+
+
+def _aja(polut, laitteet, ratk, toimii, macit=MACIT, muisti=M, polkumuisti=None, ennalta=False):
+    k = {"macit": macit, "muistipolut": polkumuisti}
+    koeta = R.kohteet_koettavaksi(polut, laitteet, muisti, ratk, toimii, **k)
+    return R.suunnittele(polut, laitteet, muisti, ratk, toimii, koeta, ennaltaehkaisy=ennalta, **k)
+
+
+def test_nimi_ratkeaa_uuteen_laitteeseen_korjataan_vanhan_ipeen():
+    for jarjestys in ([VANHA, UUSI], [UUSI, VANHA]):
+        m, muisti, rivit = _aja(NIMELLA, jarjestys, {NIMI: "10.0.0.6"}, RIKKI)
+        assert [x["uusi"] for x in m] == ["socket://10.0.0.5:7638", "tcp://10.0.0.5:6638"] and {x["syy"] for x in m} == {"vaara_laite"}
+        assert muisti == M
+
+
+def test_nimi_uuteen_laitteeseen_verkko_yha_toimii_ei_muutosta_eika_opita():
+    m, muisti, rivit = _aja(NIMELLA, [UUSI, VANHA], {NIMI: "10.0.0.6"}, OK, ennalta=True)
+    assert m == [] and muisti == M and all(x["tila"] == "vaara_laite" and x["nimi_monella"] for x in rivit)
+
+
+def test_ilman_mac_todistetta_ei_siirreta():
+    for macit in ({}, {"10.0.0.6": "aabbcc000002"}, {**MACIT, "10.0.0.5": "aabbcc000009"}):
+        assert _aja(NIMELLA, [VANHA, UUSI], {NIMI: "10.0.0.6"}, RIKKI, macit=macit)[0] == []
+
+
+def test_yhteista_nimea_ei_kayteta_polkuna():
+    # Nimi ratkeaa juuri nyt oikein, mutta se on kahdella laitteella: IP jää, ja IP:n vaihtuessa mennään uuteen IP:hen.
+    assert _aja(IPLLA, [VANHA, UUSI], {NIMI: "10.0.0.5"}, OK, ennalta=True)[0] == []
+    assert R.parempi_host("10.0.0.5", [VANHA, UUSI], {NIMI: "10.0.0.5"}, MACIT) == "10.0.0.5"
+    siirtynyt = {**VANHA, "host": "10.0.0.7"}
+    m, _mu, _r = _aja(IPLLA, [siirtynyt, UUSI], {NIMI: "10.0.0.7"}, RIKKI, macit={"10.0.0.7": VANHA["unique_id"], "10.0.0.6": UUSI["unique_id"]})
+    assert [x["uusi"] for x in m] == ["socket://10.0.0.7:7638", "tcp://10.0.0.7:6638"]
+
+
+def test_nimen_takana_tuntematon_mac_ei_kelpaa():
+    # Toista laitetta ei ole vielä HA:ssa: laitteen oma MAC paljastaa sen.
+    assert R.parempi_host("10.0.0.5", [VANHA], {NIMI: "10.0.0.5"}, {"10.0.0.5": "aabbcc000002"}) == "10.0.0.5"
+    assert R.parempi_host("10.0.0.5", [VANHA], {NIMI: "10.0.0.5"}, MACIT) == NIMI
+
+
+def test_uusi_laite_sai_vanhan_ipn_eika_muisti_siirry():
+    v, u = {**VANHA, "host": "10.0.0.7"}, {**UUSI, "host": "10.0.0.5"}
+    m, muisti, _r = _aja(IPLLA, [v, u], {}, RIKKI, macit={"10.0.0.5": u["unique_id"]})       # vanha ei vastaa
+    assert m == [] and muisti == M
+    # Uusi laite siirtyy pois: radio ei seuraa sitä vaan menee vanhan laitteen osoitteeseen.
+    m, muisti, _r = _aja(IPLLA, [v, {**UUSI, "host": "10.0.0.8"}], {}, RIKKI, macit={"10.0.0.7": v["unique_id"], "10.0.0.8": u["unique_id"]}, muisti=muisti)
+    assert [x["uusi"] for x in m] == ["socket://10.0.0.7:7638", "tcp://10.0.0.7:6638"]
+
+
+def test_kayttajan_vaihtamaa_radiota_ei_palauteta():
+    # ZHA siirrettiin uuteen laitteeseen (polku muuttui): vanhan polun muisti ei koske sitä.
+    polut = [{"lahde": "zha", "polku": "socket://10.0.0.6:7638"}]
+    pm = {"zha": "socket://10.0.0.5:7638"}
+    m, muisti, _r = _aja(polut, [VANHA, UUSI], {}, RIKKI, polkumuisti=pm)
+    assert m == [] and muisti["zha"] == VANHA["unique_id"]
+    assert _aja(polut, [VANHA, UUSI], {}, OK, polkumuisti=pm)[1]["zha"] == UUSI["unique_id"]
+
+
+def test_ha_kerros_loyto_tekee_nimesta_epaselvan_ja_kaytossa_kertoo_molemmat():
+    Varasto.levy = {}
+    sm = Merkinta("smlight", {"host": "10.0.0.5"}, unique_id=VANHA["unique_id"], title="SLZB-MRW10U")
+    zha = Merkinta("zha", {"device": {"path": NIMELLA[0]["polku"]}})
+    hass = Hass([zha, sm])
+    hass.flow = types.SimpleNamespace(_progress={"f": types.SimpleNamespace(handler="smlight", unique_id=UUSI["unique_id"], _host="10.0.0.6", _device_name="SLZB-MRW10U")})
+    r = R.RadioOsoite(hass)
+    aito = r._laitteet
+    r._laitteet = lambda: [{**l, "mdns": l["mdns"] or [NIMI]} for l in aito()]
+    osoite = ["10.0.0.6"]
+
+    async def osoitteet(nimet):
+        return {n: list(osoite) for n in nimet}
+
+    async def macit(_o):
+        return dict(MACIT)
+
+    async def vastaa(*a, **k):
+        return True
+    r._osoitteet, r._macit, r._vastaa = osoitteet, macit, vastaa
+    assert asyncio.run(r.kaytossa(NIMELLA[0]["polku"])) == {NIMI, "10.0.0.5", "10.0.0.6"}      # ei muistia: kumpaakaan ei koeta
+    osoite[:] = ["10.0.0.5"]
+    asyncio.run(r.tarkista(korjaa=True))
+    assert r.muisti == {"zha": VANHA["unique_id"]} and Varasto.levy["klevra.radioosoite"]["polut"] == {"zha": NIMELLA[0]["polku"]}
+    osoite[:] = ["10.0.0.6"]
+    assert "10.0.0.5" in asyncio.run(r.kaytossa(NIMELLA[0]["polku"]))                         # nimi hyppäsi: oikea radio pysyy varattuna
+    zha.state.value = "setup_retry"
+    asyncio.run(r.tarkista(korjaa=True))
+    assert zha.data["device"]["path"] == "socket://10.0.0.5:7638" and r.muistipolut == {"zha": "socket://10.0.0.5:7638"}
+
+
+def test_nimi_kahteen_osoitteeseen_ei_ratkea():
+    r = R.RadioOsoite(Hass([]))
+
+    async def osoitteet(nimet):
+        return {NIMI: ["10.0.0.5", "10.0.0.6"]}
+    r._osoitteet = osoitteet
+    assert asyncio.run(r._ratkaise([NIMI])) == {}
+
+
+def test_sama_ip_uudelle_radiolle_hyvaksytaan_vasta_tunnin_paasta():
+    r, muisti = R.RadioOsoite(Hass([])), dict(M)
+    rivi = lambda: [{"lahde": "zha", "polku": "socket://10.0.0.5:7638", "tila": "vaara_laite", "toimii": True, "ip": True, "unique_id": UUSI["unique_id"], "varma": False}]
+    r._hyvaksy_vaihtunut(rivi(), muisti)
+    r._hyvaksy_vaihtunut(rivi(), muisti)
+    assert muisti == M
+    k = r._vaihtunut["zha"]
+    r._vaihtunut["zha"] = (*k[:2], k[2] - 3001)
+    x = rivi()
+    r._hyvaksy_vaihtunut(x, muisti)
+    assert muisti["zha"] == UUSI["unique_id"] and x[0]["varma"]
+
+
+# ── Kodin tapaus 23.12.2026: vanha slzb-mrw10u.local (Zigbee + Z-Wave), uusi slzb-thread.local (radio 2: Thread, 7638, 460800) ──
+def _koti(muisti=True):
+    Varasto.levy = {}
+    sm = Merkinta("smlight", {"host": "10.0.0.5"}, unique_id=VANHA["unique_id"], title="SLZB-MRW10U")
+    hass = Hass([Merkinta("zha", {"device": {"path": NIMELLA[0]["polku"]}}), Merkinta("zwave_js", {"socket_path": NIMELLA[1]["polku"]}), sm])
+    r = R.RadioOsoite(hass)
+    r._laitteet = lambda: [{**VANHA, "host": sm.data["host"]}] if sm.data["host"] else []
+    r.osoitteet = {NIMI: ["10.0.0.5"], "slzb-thread.local": ["10.0.0.6"]}
+    r.macit = {k: R.mac_avain(v) for k, v in MACIT.items()}
+
+    async def osoitteet(nimet):
+        return {n: r.osoitteet[n] for n in nimet if r.osoitteet.get(n)}
+
+    async def macit(o):
+        return {k: v for k, v in r.macit.items() if k in o}
+
+    async def vastaa(*_a, **_k):
+        return True
+    r._osoitteet, r._macit, r._vastaa = osoitteet, macit, vastaa
+    if muisti:
+        r.muisti, r.muistipolut = dict(M), {p["lahde"]: p["polku"] for p in NIMELLA}
+    return hass, r, sm
+
+
+def test_koti_uusi_laite_vapaa_ja_vanha_varattu():
+    _h, r, _sm = _koti()
+    v = asyncio.run(r.kaytossa(NIMELLA[0]["polku"], ["10.0.0.5", "10.0.0.6"]))
+    assert "10.0.0.5" in v and "10.0.0.6" not in v
+    m = asyncio.run(r.tarkista(korjaa=True, ennaltaehkaisy=True))
+    assert m["muutokset"] == [] and [x["tila"] for x in m["rivit"]] == ["nimi", "nimi"] and not any("nimi_monella" in x for x in m["rivit"])
+
+
+def test_nimi_ei_ratkea_vanha_silti_varattu():
+    _h, r, sm = _koti()
+    r.osoitteet = {}
+    assert "10.0.0.5" in asyncio.run(r.kaytossa(NIMELLA[0]["polku"], ["10.0.0.5", "10.0.0.6"]))      # merkinnän osoite
+    sm.data["host"] = None
+    v = asyncio.run(r.kaytossa(NIMELLA[0]["polku"], ["10.0.0.5", "10.0.0.6"]))
+    assert "10.0.0.5" in v and "10.0.0.6" not in v                                                   # laitteen oma MAC
+    r.macit = {}
+    assert {"10.0.0.5", "10.0.0.6"} <= asyncio.run(r.kaytossa(NIMELLA[0]["polku"], ["10.0.0.5", "10.0.0.6"]))   # 🔴 epäselvä: ei kosketa
+
+
+def _otbr(nd, tila="started", **lisat):
+    kirjaus = []
+
+    async def tiedot(_s):
+        return {"options": {"device": "/dev/ttyS3", "network_device": nd, "baudrate": "460800", "nat64": True}, "state": tila}
+
+    async def aseta(_s, o):
+        kirjaus.append(("asetukset", o["options"]))
+
+    async def uudelleen(_s):
+        kirjaus.append("uudelleen")
+
+    async def kaynnista(_s):
+        kirjaus.append("kaynnista")
+    return types.SimpleNamespace(addons=types.SimpleNamespace(addon_info=tiedot, set_addon_options=aseta, restart_addon=uudelleen, start_addon=kaynnista)), kirjaus
+
+
+def _mallit(monkeypatch):
+    mm = types.ModuleType("aiohasupervisor.models")
+    mm.AddonsOptions = lambda **kw: kw
+    monkeypatch.setitem(sys.modules, "aiohasupervisor", types.ModuleType("aiohasupervisor"))
+    monkeypatch.setitem(sys.modules, "aiohasupervisor.models", mm)
+
+
+def test_otbr_seuraa_samaa_laitetta_uuteen_ipeen(monkeypatch):
+    _mallit(monkeypatch)
+    _h, r, _sm = _koti()
+    asyncio.run(r.muista_otbr("10.0.0.6:7638", "slzb-thread.local"))
+    c, k = _otbr("10.0.0.6:7638")
+    assert asyncio.run(r.korjaa_otbr(c)) == {"tila": "ok"} and k == []
+    r.osoitteet["slzb-thread.local"], r.macit = ["10.0.0.9"], {"10.0.0.5": "aabbcc000001", "10.0.0.9": "aabbcc000002"}
+    assert asyncio.run(r.korjaa_otbr(c))["uusi"] == "10.0.0.9:7638"
+    assert k == [("asetukset", {"device": "/dev/ttyS3", "network_device": "10.0.0.9:7638", "baudrate": "460800", "nat64": True}), "uudelleen"]
+    assert Varasto.levy["klevra.radioosoite"]["otbr"]["polku"] == "10.0.0.9:7638"
+
+
+def test_otbr_ei_siirry_vaaraan_eika_kaytossa_olevaan_laitteeseen(monkeypatch):
+    _mallit(monkeypatch)
+    for macit in ({}, {"10.0.0.9": "aabbcc000009"}):                       # ei todistetta tai väärä laite
+        _h, r, _sm = _koti()
+        asyncio.run(r.muista_otbr("10.0.0.6:7638", "slzb-thread.local"))
+        r.osoitteet["slzb-thread.local"], r.macit = ["10.0.0.9"], macit
+        c, k = _otbr("10.0.0.6:7638")
+        assert asyncio.run(r.korjaa_otbr(c)) == {"tila": "ei_loydy"} and k == []
+    # OTBR osoittaa Zigbeen laitteeseen: sitä ei opita Thread-radioksi.
+    _h, r, _sm = _koti()
+    c, k = _otbr("10.0.0.5:7638")
+    assert asyncio.run(r.korjaa_otbr(c)) is None                          # ei OTBR:ää eikä muistia: Supervisoria ei kysytä
+    r.otbr = {"polku": "vanha", "mac": "x"}
+    assert asyncio.run(r.korjaa_otbr(c)) == {"tila": "tunnistamaton"} and r.otbr["polku"] == "vanha" and k == []
+
+
+def test_otbr_pysaytettya_ei_kaynnisteta(monkeypatch):
+    _mallit(monkeypatch)
+    for tila, odotus in (("stopped", []), ("error", ["kaynnista"])):
+        _h, r, _sm = _koti()
+        asyncio.run(r.muista_otbr("10.0.0.6:7638", "slzb-thread.local"))
+        r.osoitteet["slzb-thread.local"], r.macit = ["10.0.0.9"], {"10.0.0.9": "aabbcc000002"}
+        c, k = _otbr("10.0.0.6:7638", tila)
+        assert asyncio.run(r.korjaa_otbr(c))["tila"] == "korjattu" and k[1:] == odotus

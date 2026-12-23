@@ -79,10 +79,9 @@ async def ratkaise_osoite(host):
         tulos = await asyncio.get_running_loop().getaddrinfo(str(host), None, family=2)
     except Exception:  # noqa: BLE001
         raise ThreadVirhe("thread_osoite_ei_ratkea") from None
-    for r in tulos:
-        ip = _ip(r[4][0])
-        if ip:
-            return ip
+    ipt = {ip for ip in (_ip(r[4][0]) for r in tulos) if ip}
+    if len(ipt) == 1:                          # kaksi samannimistä laitetta: ei arvata, kumpaan asennetaan
+        return ipt.pop()
     raise ThreadVirhe("thread_osoite_ei_ratkea")
 
 

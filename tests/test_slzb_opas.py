@@ -229,3 +229,16 @@ def test_hallinta_vain_omistaja_ja_osoite():
 def test_toiminnot_listalla():
     const = _lataa("const")
     assert {"slzb_radiot", "slzb_rooli_vaihda", "slzb_rooli_tila"} <= set(const.HALLINTA_TOIMINNOT)
+
+
+def test_zwaven_radioon_ei_kirjoiteta_edes_luvalla():
+    kirj = []
+
+    async def k(*a):
+        kirj.append(a)
+        return True
+    for lupa in (False, True):
+        h = Hass()
+        with pytest.raises(S.SlzbVirhe, match="thread_portti_kaytossa"):
+            asyncio.run(_vaihda(h, idx=0, rooli="thread", kirjoittaja=k, poista_zha=lupa, varatut={("192.168.68.103", 6638)}))
+        assert kirj == [] and h.poistettu == []

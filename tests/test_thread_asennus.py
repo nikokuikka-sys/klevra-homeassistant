@@ -158,3 +158,14 @@ def test_toiminnot_rekisteroity():
     const = _lataa("const")
     assert "thread_asenna" in const.HALLINTA_TOIMINNOT and "thread_tila" in const.HALLINTA_TOIMINNOT
     assert hasattr(hallinta.Hallinta, "_thread_asenna") and hasattr(hallinta.Hallinta, "_thread_tila")
+
+
+def test_nimi_kahteen_laitteeseen_ei_ratkea():
+    async def aja(ipt):
+        async def g(*a, **k):
+            return [(2, 1, 6, "", (ip, 0)) for ip in ipt]
+        asyncio.get_running_loop().getaddrinfo = g
+        return await T.ratkaise_osoite("slzb-mrw10u.local")
+    assert asyncio.run(aja(["10.0.0.5", "10.0.0.5"])) == "10.0.0.5"
+    with pytest.raises(T.ThreadVirhe, match="thread_osoite_ei_ratkea"):
+        asyncio.run(aja(["10.0.0.5", "10.0.0.6"]))
