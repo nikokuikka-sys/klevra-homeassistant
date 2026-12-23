@@ -300,7 +300,8 @@ HUONEEN_VALOT_OHITA_MAX = 50   # huoneen_valot: Varttivahdin ohitettavien valoje
 # 1.153.7 (22.12.2026): tyhjien «Klevra Home» -laitteiden siivous omistajan vahvistuksella (Home 10 #292); Shellyn oma sammutusaika (Home 8 #293).
 # 1.153.8 (Home 7 #299, 22.12.2026): lopetetun lämpöpiirin lämmitys kytketään pois palvelimen luvalla (Varttivahti ei ohjaa) ja tila luetaan takaisin.
 # 1.153.9 (Home 5 #295, 22.12.2026): «Päivitä kaikki» ohittaa palvelimen varatut (Homen tai Varttivahdin ohjaamat) laitteet.
-LISAOSA_VERSIO = "1.154.0"
+# 1.155.0 / HALLINTA_VERSIO 125 (Home 10 #312, Home 7 #313, Niko 23.12.2026): ajastettu tilanne on Home Assistantin oma automaatio; liike_selvitys kertoo, miksi valo ei syttynyt (HALLINTA 124).
+LISAOSA_VERSIO = "1.155.0"
 #    HALLINTA 82 (Home 7, Home 1 18.12.2026; versionumero annetaan julkaisussa): lataus_aikataulu – laturin älylataus kotona
 #    (Shelly EVE01 HA:n kautta): virtaraja (number.*, A) ja latauskytkin (switch.*, SAMA laite) jaksoittain, enintään 6 h, palautus ja käsin-ohitus 2 h.
 #    HALLINTA 83 (Home 9, Home 1 18.12.2026; versionumero annetaan julkaisussa): ilmanvaihto_profiili – Valloxin profiili ajastimella (vallox.set_profile).
