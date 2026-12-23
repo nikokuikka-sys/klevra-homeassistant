@@ -214,7 +214,7 @@ class KuormaHa:
                 if laji == "virta":
                     await h.services.async_call("number", "set_value", {"entity_id": eid, "value": arvo}, blocking=True)
                 elif laji == "kytkin":
-                    await suojatut.kutsu(h, "switch", "turn_on" if arvo == "on" else "turn_off", {"entity_id": eid}, blocking=True)
+                    await (suojatut.kutsu if arvo == "on" else suojatut.katkaise)(h, "switch", "turn_on" if arvo == "on" else "turn_off", {"entity_id": eid}, blocking=True)
                 _LOGGER.info("kuorma %s %s %s", eid, laji, arvo)
                 self._sovita_aikatauluun([(laji, eid, arvo)])
             except Exception as e:  # noqa: BLE001
