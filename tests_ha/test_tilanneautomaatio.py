@@ -167,6 +167,45 @@ async def test_siirtyma_vanha_pois_vasta_takaisinluvun_jalkeen(koti, monkeypatch
     assert koti.ajot.count(("turn_on", "switch.keitin")) == 2                # 41 automaatiosta ja 42 omasta ajastimesta, kumpikin kerran
 
 
+@pytest.mark.parametrize("loppu", [False, True])
+async def test_siirto_ajohetken_yli_ei_jata_ajoa_valiin(koti, monkeypatch, loppu):
+    """Automaatio latautuu vasta ajohetken jälkeen: vanha ajastin ajaa hetken ennen kuin siitä luovutaan (simulaatio 23.12.2026, lisäosan vaihto 30 s ennen ajoa)."""
+    x = t(kello="05:30", loppu=k("06:45")) if loppu else t()
+    await koti.tee("skene_ajastus_aseta", {"versio": 5, "tilanteet": [x]})
+    await koti.skene._aja()
+    koti.freezer.move_to(datetime.fromisoformat("2026-12-23T06:44:55+02:00"))
+    await koti.skene._aja()
+    koti.ajot.clear()
+    lataa = koti.h._lataa_automaatiot
+
+    async def hidas():
+        koti.freezer.move_to(datetime.fromisoformat("2026-12-23T06:45:08+02:00"))      # hetki menee latauksen aikana
+        await lataa()
+
+    monkeypatch.setattr(koti.h, "_lataa_automaatiot", hidas)
+    vastaus = await koti.tee("tilanne_ajastus_kirjoita", x)
+    assert vastaus["tilanne"]["ajot"]["loppu" if loppu else "alku"]       # palvelin näkee heti, että koti hoitaa hetken
+    await koti.hass.async_block_till_done()
+    odotettu = [("turn_off" if loppu else "turn_on", "switch.keitin")]
+    assert koti.ajot == odotettu
+    await koti.skene._aja()
+    assert koti.ajot == odotettu and koti.skene.a.tilanteet == []
+    r = await koti.rivi()
+    assert r["ajot"]["loppu" if loppu else "alku"]["tulos"] in ("ajettu", "myohassa")
+
+
+async def test_siirto_ei_aja_jo_ajettua_hetkea(koti):
+    """Oma ajastin ehti ajaa hetken ennen siirtoa: siirto ei aja sitä toiseen kertaan."""
+    await koti.tee("skene_ajastus_aseta", {"versio": 5, "tilanteet": [t()]})
+    koti.freezer.move_to(datetime.fromisoformat("2026-12-23T06:45:05+02:00"))
+    await koti.skene._aja()
+    assert len(koti.ajot) == 1
+    koti.freezer.move_to(datetime.fromisoformat("2026-12-23T06:45:15+02:00"))
+    await koti.tee("tilanne_ajastus_kirjoita", t())
+    await koti.hass.async_block_till_done()
+    assert len(koti.ajot) == 1
+
+
 async def test_epaonnistunut_muokkaus_jattaa_vanhan_ajan(koti, monkeypatch):
     await koti.tee("tilanne_ajastus_kirjoita", t())
 

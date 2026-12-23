@@ -244,10 +244,22 @@ class TilanneAutomaatiot:
             await self._palauta(h, vanhat, i, ennen)
             raise e if isinstance(e, SkeneVirhe) else SkeneVirhe("automaation_kirjoitus_epaonnistui") from e
         self._rekisterista(omat - {r["id"] for r in rivit})      # lopetus otettiin pois
-        siirretty = a.irrota(i)                 # 🔴 vasta takaisinluvun jälkeen
+        # 🔴 Vasta takaisinluvun jälkeen. Hetki, joka meni kirjoituksen aikana, ajetaan tästä: automaatio ei laukea jälkikäteen, eikä oma ajastin ehdi enää.
+        omat_t = [x for x in a.tilanteet if str(x["id"]) == i]
+        erat = a.erat(dt_util.now(), self.skene.aurinko, self.skene.sijainti(), omat_t) if omat_t and a.viimeksi is not None else []
+        siirretty = a.irrota(i)
+        if erat:
+            self.hass.async_create_task(self._aja_valiin(erat))       # «alkoi» kirjataan heti; hidas laite ei viivytä vastausta palvelimelle
         await self.skene.tallenna()
         self.skene._kerro()
         return {"tilanne": self.rivi(luettu), "siirretty": siirretty}
+
+    async def _aja_valiin(self, erat):
+        await self.skene._ajaa(erat)
+        await self.skene.tallenna()
+        self._muuttui = time.time()
+        self.skene._kerro()
+        self._heti()
 
     async def _palauta(self, h, vanhat, i, ennen):
         a = self.skene.a
