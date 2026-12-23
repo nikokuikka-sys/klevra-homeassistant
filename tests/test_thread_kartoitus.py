@@ -8,6 +8,7 @@ import json
 import sys
 import types
 
+import pytest
 from test_silta import hallinta
 
 

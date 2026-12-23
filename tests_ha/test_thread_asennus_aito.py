@@ -248,5 +248,8 @@ async def test_oma_otbr_tunnistus_oikealla_http_vastauksella(hass, socket_enable
     for runko, tila in (("sivu", 200), (BA, 403), ({"x": 1}, 200)):
         vastaus.update(runko=runko, tila=tila)
         assert await T.oma_otbr(hass, "127.0.0.1") is None
-    assert await T.oma_otbr(hass, "8.8.8.8") is None                                         # vain kotiverkon osoite
+    monkeypatch.undo()
+    pyynnot = []
+    monkeypatch.setattr("homeassistant.helpers.aiohttp_client.async_get_clientsession", lambda h: pyynnot.append(h))
+    assert await T.oma_otbr(hass, "8.8.8.8") is None and pyynnot == []                       # vain kotiverkon osoite, pyyntöä ei lähde
     await p.close()
