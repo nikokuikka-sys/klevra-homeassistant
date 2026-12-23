@@ -47,12 +47,14 @@ class Supervisor:
                 "ingress_panel": None, "audio_input": None, "audio_output": None, "ip_address": "172.30.32.1", "watchdog": False, "devices": [],
                 "network": None, "network_description": None, "host_ipc": False, "host_uts": False, "host_dbus": False, "privileged": [], "changelog": False,
                 "stdin": False, "gpio": False, "usb": False, "uart": False, "kernel_modules": False, "devicetree": False, "udev": False, "video": False,
-                "audio": False, "protected": True, "dns": [], "machine": [], "schema": [], "hostname": "x", "system_managed": False,
+                "audio": False, "protected": True, "dns": [], "machine": [], "schema": [{"name": "device", "required": True, "type": "select", "options": list(self.portit)}], "hostname": "x", "system_managed": False,
                 "system_managed_config_entry": None}
 
     async def kasittele(self, r):
         polku = r.path.strip("/")
         self.kutsut.append((r.method, polku))
+        if polku == "addons":
+            return self.ok({"addons": [{**self._tiedot(s), "state": x["tila"], "version": "3.5.0"} for s, x in self.tila.items()]})
         if polku == "hardware/info":
             return self.ok({"devices": [{"name": p.rsplit("/", 1)[1], "sysfs": "/sys/x", "dev_path": p, "subsystem": "tty", "by_id": None,
                                          "attributes": {}, "children": []} for p in self.portit], "drives": []})
@@ -119,6 +121,20 @@ async def test_asennus_alusta_loppuun(aja):
     assert not any(T.SOVELLUS_MATTER in p and m == "POST" for m, p in s.kutsut)            # käynnissä olevaan Matteriin ei kosketa
 
 
+async def test_koneen_oma_porttinimi_ja_vapaa_tikku(aja):
+    for portit, odotettu in ((["/dev/ttyUSB0", "/dev/ttyFIQ0"], "/dev/ttyFIQ0"), (["/dev/ttyUSB0"], "/dev/ttyUSB0")):
+        s = Supervisor(portit)
+        a = await aja(s)
+        assert a["virhe"] is None and s.tila[T.SOVELLUS_OTBR]["options"]["device"] == odotettu, a
+
+
+async def test_toisen_sovelluksen_tikkuun_ei_kosketa(aja):
+    s = Supervisor(["/dev/ttyUSB0"], (T.SOVELLUS_MATTER, "z2m"))
+    s.tila["z2m"]["options"] = {"serial": {"port": "/dev/ttyUSB0"}}
+    a = await aja(s)
+    assert a["virhe"] == "thread_ei_sarjaporttia" and s.tila[T.SOVELLUS_OTBR]["options"]["device"] is None, a
+
+
 async def test_uusi_painallus_jatkaa_puoliksi_tehdysta(aja):
     s = Supervisor(["/dev/ttyS0"], (T.SOVELLUS_MATTER, T.SOVELLUS_OTBR))                    # 1.157.0 jätti: asennettu, asetukset tyhjät
     a = await aja(s)
@@ -126,9 +142,9 @@ async def test_uusi_painallus_jatkaa_puoliksi_tehdysta(aja):
 
 
 async def test_ei_sarjaporttia_supervisorin_syy_ilman_osoitetta(aja):
-    s = Supervisor(["/dev/ttyUSB0"])
+    s = Supervisor([])
     a = await aja(s)
-    assert a["virhe"] == "thread_ei_sarjaporttia" and a["virhe_vaihe"] == "asetukset" and "does not exist" in a["virhe_teksti"]
+    assert a["virhe"] == "thread_ei_sarjaporttia" and a["virhe_vaihe"] == "asetukset" and "sarjaportteja 0" in a["virhe_teksti"], a
     assert "10.0.0.6" not in a["virhe_teksti"] and s.tila[T.SOVELLUS_OTBR]["tila"] == "stopped"
 
 
