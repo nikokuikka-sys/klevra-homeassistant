@@ -18,7 +18,7 @@ MR2 = json.dumps({"Info": {"model": "SLZB-MR2", "MAC": "AA:BB:CC:DD:EE:FF", "sw_
 
 
 def test_tunnista_vain_slzb_malli():
-    assert L.slzb_tunnista(MR2) == {"malli": "SLZB-MR2", "mac": "AA:BB:CC:DD:EE:FF", "versio": "v3.2.4", "piirit": {}}
+    assert L.slzb_tunnista(MR2) == {"malli": "SLZB-MR2", "mac": "AA:BB:CC:DD:EE:FF", "versio": "v3.2.4", "piirit": {}, "nimi": None}
     assert L.slzb_tunnista(json.dumps({"Info": {"model": "slzb-06m"}}).encode())["malli"] == "slzb-06m"
     assert L.slzb_tunnista(json.dumps({"Info": {"model": "Router X"}}).encode()) is None   # muu laite, joka vastaa JSONilla
     assert L.slzb_tunnista(b"URL NOT FOUND") is None                                        # vanha laiteohjelmisto
