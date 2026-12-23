@@ -4197,7 +4197,9 @@ class Hallinta:
             if not config or not L.laukaisee(config, eid):
                 continue
             omat = []
-            for j in ((jaljet or {}).get("automation.%s" % a.unique_id) or {}).values():
+            kori = (jaljet or {}).get("automation.%s" % a.unique_id) or {}
+            # Uudempi HA (2026.10) pitää ajot ja laukeamattomat arviot erikseen (TraceBuckets.runs): vain ajot kertovat, mitä automaatio teki.
+            for j in getattr(kori, "runs", kori).values():
                 d = j.as_extended_dict()
                 omat.append({**{k: d.get(k) for k in ("script_execution", "error", "trace")}, "alku": epoch((d.get("timestamp") or {}).get("start"))})
             t = self.hass.states.get(a.entity_id)
