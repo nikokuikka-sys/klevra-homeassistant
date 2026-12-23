@@ -89,3 +89,15 @@ def test_virta_asetuksista_avaa_vain_yhden_kodinkoneen():
     assert not S.virta_luvattu(L, "turn_off", {"entity_id": ["switch.jk", "switch.vallox_pistoke"]}, True)
     # 🔴 Lupa luetaan vain palvelimen komennosta: mikään muu tiedosto ei tunne sitä.
     assert {p.name for p in KOTI.glob("*.py") if "VIRTA_KENTTA" in p.read_text() or "virta_asetuksista" in p.read_text()} == {"__init__.py", "suojatut.py"}
+
+
+@pytest.mark.parametrize("x,odotus", [
+    ({"action": "switch.turn_off", "target": {"entity_id": "light.a, Switch.JK"}}, [("turn_off", "light.a"), ("turn_off", "switch.jk")]),
+    ({"action": "switch.turn_off", "target": {"entity_id": "all"}}, [("turn_off", "switch.*")]),
+    ({"action": "switch.turn_off", "target": "{{ x }}"}, [("turn_off", "switch.*")]),
+    ({"service": "switch.turn_off", "data_template": {"entity_id": "{{ x }}"}}, [("turn_off", "switch.{{ x }}")]),
+    ({"action": "{{ x }}", "target": {"entity_id": "light.a"}}, [("turn_off", "homeassistant.*")]),
+    ({"action": "notify.x", "data": {"message": "Lämpö {{ x }}, sali"}}, []),
+])
+def test_kohde_jota_ei_voi_lukea(x, odotus):
+    assert S.askelten_kohteet([x]) == odotus
