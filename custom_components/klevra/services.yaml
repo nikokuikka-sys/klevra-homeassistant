@@ -32,3 +32,24 @@ aja_tilanne:
           options:
             - alku
             - loppu
+
+automaatio_tauko:
+  name: Automaatioiden tauko
+  description: Klevran saunatila käyttää tätä. Tauko muistaa käytössä olleet Klevran automaatiot, ja loppu palauttaa vain ne.
+  fields:
+    avain:
+      name: Avain
+      description: Kenen tauko on kyseessä.
+      example: psaunatilasaunatila
+      selector:
+        text:
+    tunnukset:
+      name: Tunnukset
+      description: Klevran automaatioiden tunnukset ilman klevra_-etuliitettä.
+      selector:
+        object:
+    tauko:
+      name: Tauko
+      description: Päällä aloittaa tauon, pois palauttaa.
+      selector:
+        boolean:
