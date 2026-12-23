@@ -394,3 +394,26 @@ def test_vanha_firmware_ei_kerro_yhteyksia_ei_lukita(monkeypatch):
         monkeypatch.setattr(laitehaku, "slzb_ha_sensors", sensorit)
         del r._soketit                                                       # aito luku
         assert {x["syy"] for x in asyncio.run(r.lukitse(pyydetty=True))} == {"lukitus_yhteys_ei_selvilla"} and _polut(k) == NIMELLA
+
+
+@pytest.mark.parametrize("polku", ["socket://slzb-mr2.local:7638", "socket://10.0.0.5:7638"])
+def test_koti_b_yksi_radio_pysyy_ennallaan(monkeypatch, polku):
+    """Yhden SLZB:n koti saa version automaattisesti: päivitys, tunnit ja katkos eivät muuta polkua, ja IP:n vaihtuminen korjataan kuten ennen."""
+    k = Koti(kaksi=False)
+    k.dns, k.laitteet["10.0.0.5"]["nimi"] = {"slzb-mr2.local": ["10.0.0.5"]}, "slzb-mr2"
+    k.zha.data = {"device": {"path": polku}}
+    k.m = [k.zha, *k.sm]                                                     # vain Zigbee
+    k._yhdista(k.zha)
+    r = _paivitys(k, monkeypatch, vaara=False)
+    _kierros(r)
+    r._kunnossa = {"zha": -1e9}
+    _kierros(r)
+    assert k.zha.data["device"]["path"] == polku and k.lataukset == [] and k.ilmoitukset == []
+    laite = k.laitteet.pop("10.0.0.5")                                       # sähkökatko
+    k._yhdista(k.zha)
+    _kierros(r)
+    assert k.zha.data["device"]["path"] == polku
+    k.laitteet["10.0.0.9"], k.dns["slzb-mr2.local"], k.sm[0].data["host"] = laite, ["10.0.0.9"], "10.0.0.9"
+    k._yhdista(k.zha)
+    _kierros(r)
+    assert k.zha.state.value == "loaded" and k.zha.data["device"]["path"] == polku.replace("10.0.0.5", "10.0.0.9")
