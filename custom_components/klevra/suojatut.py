@@ -205,7 +205,10 @@ class Suojatut:
         ulos = []
 
         def lisaa(laji_, s, laite, varma=True):
-            ulos.append({"laji": laji_, "id": s.entity_id, "nimi": str(s.attributes.get("friendly_name") or s.entity_id)[:80], "laite": laite, "varma": varma})
+            rivi = {"laji": laji_, "id": s.entity_id, "nimi": str(s.attributes.get("friendly_name") or s.entity_id)[:80], "laite": laite, "varma": varma}
+            if laji_ == "automaatio" and s.attributes.get("id"):
+                rivi["tunnus"] = str(s.attributes["id"])[:80]      # automations.yaml:n id: tällä Klevra osoittaa automaation, kun asukas irrottaa laitteen siitä
+            ulos.append(rivi)
 
         for dom, laji_ in (("automation", "automaatio"), ("script", "skripti")):
             komponentti = self.hass.data.get(dom)

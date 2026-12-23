@@ -76,6 +76,7 @@ async def test_viittaukset_kertovat_ha_saannot(hass, talo):
     v = (await talo.aseta([*LISTA, {"id": rivi.entity_id, "laji": "kodinkone"}]))["viittaukset"]
     assert sorted((x["laji"], x["nimi"], x["varma"]) for x in v) == [
         ("automaatio", "Laitteena", True), ("automaatio", "Sammuttaa", True), ("ryhma", "talo", True), ("skripti", "Yö", True)]
+    assert {x["nimi"]: x.get("tunnus") for x in v} == {"Laitteena": "4", "Sammuttaa": "1", "talo": None, "Yö": None}
 
 
 async def test_klevran_automaatio_ei_kirjoitu(hass, talo, tmp_path, monkeypatch):
