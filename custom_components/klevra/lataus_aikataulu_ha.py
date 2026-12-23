@@ -10,6 +10,7 @@ import time
 from homeassistant.helpers.event import async_track_time_interval
 from homeassistant.helpers.storage import Store
 
+from . import suojatut
 from .lataus_aikataulu import LatausAikataulut, LatausVirhe
 
 _LOGGER = logging.getLogger(__name__)
@@ -100,7 +101,7 @@ class LatausHallinta:
                 if laji == "virta":
                     await h.services.async_call("number", "set_value", {"entity_id": eid, "value": arvo}, blocking=True)
                 elif laji == "kytkin":
-                    await h.services.async_call("switch", "turn_on" if arvo == "on" else "turn_off", {"entity_id": eid}, blocking=True)
+                    await (suojatut.kutsu if arvo == "on" else suojatut.katkaise)(h, "switch", "turn_on" if arvo == "on" else "turn_off", {"entity_id": eid}, blocking=True)
                 _LOGGER.info("lataus %s %s %s", eid, laji, arvo)
             except Exception as e:  # noqa: BLE001  yksi epäonnistunut komento ei estä muita
                 _LOGGER.warning("lataus %s %s epäonnistui: %s", eid, laji, type(e).__name__)

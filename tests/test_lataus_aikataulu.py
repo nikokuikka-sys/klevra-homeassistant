@@ -216,6 +216,7 @@ def test_kuvaus_ei_tunnisteita_ja_nayttaa_jakson():
 
 def test_ha_kerros_kutsuu_vain_number_set_value_ja_switch():
     src = (KANSIO / "lataus_aikataulu_ha.py").read_text()
+    src = src.replace("(suojatut.kutsu if arvo == \"on\" else suojatut.katkaise)(h, ", "async_call(")      # HALLINTA 127: kytkin kulkee suojattujen laitteiden eston läpi, sama palvelukutsu
     kutsut = re.findall(r'async_call\(\s*"(\w+)",\s*("?[\w"]+|[^,]+),', src)
     assert {k[0] for k in kutsut} == {"number", "switch"}, kutsut
     assert "set_value" in src and "turn_on" in src and "turn_off" in src

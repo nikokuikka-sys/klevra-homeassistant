@@ -20,7 +20,7 @@ from homeassistant.helpers.event import async_call_later, async_track_state_chan
 from homeassistant.helpers.storage import Store
 
 from .oppiva import AsetusVirhe, Oppiva, asetukset, profiili_nimesta, profiilit_sovellukselle
-from . import puhallinhistoria
+from . import puhallinhistoria, suojatut
 
 PUHALLIN_AVAIN = "klevra_puhaltimet"
 PUHALLIN_DOMAINIT = ("switch", "fan", "light", "input_boolean")
@@ -342,7 +342,7 @@ class OppivatPuhaltimet:
         o = self.oppivat.get(pid)
         syy = o.syy if o else None
         try:
-            await self.hass.services.async_call(domain, "turn_on" if paalle else "turn_off", {"entity_id": r["puhallin"]}, blocking=True)
+            await suojatut.kutsu(self.hass, domain, "turn_on" if paalle else "turn_off", {"entity_id": r["puhallin"]}, blocking=True)
             self.ohjausvirheet.pop(pid, None)
             self._kirjaa(pid, paalle, syy, "ok")
             if paalle:

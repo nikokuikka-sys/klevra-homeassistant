@@ -271,7 +271,7 @@ def test_nakyma_tilat_lukitus_ja_tahti(monkeypatch):
 def test_versiovastaus_kertoo_tilat_1(monkeypatch):
     hass, n = _nakymat(monkeypatch, [])
     vast, koodi = _get(n[lahi.POLKU], hass)
-    assert koodi == 200 and vast["tilat"] == 1 and vast["ok"] is True and "versio" in vast
+    assert koodi == 200 and vast["tilat"] == 1 and vast["historia"] == 1 and vast["ok"] is True and "versio" in vast
     assert lahi.TILAT_TUKI == 1
     assert _get(n[lahi.POLKU], hass, avain="vaara")[1] == 401
 
