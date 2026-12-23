@@ -247,10 +247,21 @@ def estaa(hass, eid, palvelu):
     return bool(o is not None and o.estetty(eid, palvelu))
 
 
-async def kutsu(hass, domain, palvelu, data, **kw):
+# 🔌 Omistaja sammuttaa kodinkoneen virran laitteen asetuksista (Niko 23.12.2026: «sen saa asetuksista sammutettua»). Merkki tulee vain palvelimen komennossa,
+# ei koskaan kotiverkosta (lahi.py), automaatiosta eikä ajastuksesta. Kylmälaitteen palvelin hylkää jo itse.
+VIRTA_KENTTA = "klevra_virta_asetuksista"
+
+
+def virta_luvattu(laitteet, palvelu, data, luvattu):
+    """Vain yhden, juuri kodinkoneeksi merkityn laitteen `turn_off`. Ei energiamittaria, ryhmää eikä laitteen muuta osaa. Puhdas."""
+    kohteet = _lista((data or {}).get("entity_id"))
+    return luvattu is True and palvelu == "turn_off" and len(kohteet) == 1 and laitteet.get(kohteet[0]) == KODINKONE
+
+
+async def kutsu(hass, domain, palvelu, data, virta_asetuksista=False, **kw):
     """`hass.services.async_call` suojattujen ohi: ryhmästä jää suojattu pois, yksittäinen suojattu → SuojattuVirhe."""
     o = olio(hass)
-    if o is not None and o.laitteet:
+    if o is not None and o.laitteet and not virta_luvattu(o.laitteet, palvelu, data, virta_asetuksista):
         uusi, pois = suodata(o.laitteet, palvelu, data, o.jasenet, o.laite_id)
         if uusi is None:
             raise SuojattuVirhe(pois)

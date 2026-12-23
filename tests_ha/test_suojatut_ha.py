@@ -129,3 +129,30 @@ async def test_poissa_tila_ei_kaadu_suojattuun(hass, talo):
     await k._toimi("valot_pois", None)
     await hass.async_block_till_done()
     assert kutsut == [("switch", ["switch.tahti"])]
+
+
+async def test_komento_palvelimelta(hass, talo):
+    """Palvelimen komento: tavallinen sammutus estyy, asetuksista tehty menee läpi, eikä lupakenttä päädy Home Assistantille."""
+    from types import SimpleNamespace
+
+    from custom_components.klevra import Klevrasilta
+
+    hass.states.async_set("switch.keitin", "on")
+    kutsut = []
+
+    async def ota(k):
+        kutsut.append((k.service, dict(k.data)))
+
+    hass.services.async_register("switch", "turn_off", ota)
+    await talo.aseta([{"id": "switch.keitin", "laji": "kodinkone"}, {"id": "switch.mittari", "laji": "energiamittari"}])
+    silta = SimpleNamespace(hass=hass, suodatin=None)
+
+    async def aja(eid, tiedot):
+        await Klevrasilta._aja_komento(silta, {"palvelu": "switch.turn_off", "entiteetti": eid, "tiedot": tiedot})
+        await hass.async_block_till_done()
+
+    await aja("switch.keitin", {})
+    await aja("switch.mittari", {S.VIRTA_KENTTA: True})
+    assert kutsut == []
+    await aja("switch.keitin", {S.VIRTA_KENTTA: True})
+    assert kutsut == [("turn_off", {"entity_id": ["switch.keitin"]})] or kutsut == [("turn_off", {"entity_id": "switch.keitin"})]

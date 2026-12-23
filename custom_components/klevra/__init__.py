@@ -986,10 +986,12 @@ class Klevrasilta:
                 return
             domain, nimi = pari
             puhdas = puhdista_tiedot(tiedot, entiteetti)
-            from .suojatut import SuojattuVirhe, kutsu
+            from .suojatut import VIRTA_KENTTA, SuojattuVirhe, kutsu
+
+            virta = puhdas.pop(VIRTA_KENTTA, False)      # aina pois: Home Assistant hylkäisi tuntemattoman kentän
 
             try:
-                await kutsu(self.hass, domain, nimi, puhdas, blocking=False)
+                await kutsu(self.hass, domain, nimi, puhdas, virta_asetuksista=virta, blocking=False)
             except SuojattuVirhe:
                 _LOGGER.warning("Klevra: %s / %s hylattiin (laite_suojattu), ohitetaan", palvelu, entiteetti)
         except Exception as e:  # noqa: BLE001

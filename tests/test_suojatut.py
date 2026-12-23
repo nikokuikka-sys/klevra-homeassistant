@@ -79,3 +79,13 @@ def test_kaikki_klevran_kytkennat_kulkevat_eston_lapi():
     assert h.index("suojatut.estaa(h, eid, pal)") < h.index("await h.services.async_call(dom, pal, data")
     i = (KOTI / "__init__.py").read_text()
     assert i.index("await suojatut.lataa()") < i.index("await lampopiirit.lataa()")
+
+
+def test_virta_asetuksista_avaa_vain_yhden_kodinkoneen():
+    d = {"entity_id": "switch.jk"}
+    assert S.virta_luvattu(L, "turn_off", d, True)
+    for laite, palvelu, lupa in (("switch.jk", "toggle", True), ("switch.jk", "turn_off", "true"), ("switch.jk", "turn_off", False), ("switch.vallox_pistoke", "turn_off", True), ("switch.jk_rele", "turn_off", True), ("switch.kaikki", "turn_off", True)):
+        assert not S.virta_luvattu(L, palvelu, {"entity_id": laite}, lupa), (laite, palvelu, lupa)
+    assert not S.virta_luvattu(L, "turn_off", {"entity_id": ["switch.jk", "switch.vallox_pistoke"]}, True)
+    # 🔴 Lupa luetaan vain palvelimen komennosta: mikään muu tiedosto ei tunne sitä.
+    assert {p.name for p in KOTI.glob("*.py") if "VIRTA_KENTTA" in p.read_text() or "virta_asetuksista" in p.read_text()} == {"__init__.py", "suojatut.py"}
