@@ -881,3 +881,15 @@ def test_vuoto_kuittaa_on_hallinnassa_ja_turvakaistalla():
     assert "vuoto_kuittaa" in const.HALLINTA_TOIMINNOT and hasattr(_lataa("hallinta").Hallinta, "_vuoto_kuittaa")
     R = _lataa("rinnakkain")
     assert R.Tehtavajako.kaista({"toiminto": "vuoto_kuittaa"}) == "turva"
+
+
+def test_kaynnissa_oleva_halytys_ei_toista_ilmoitusta():
+    """Palvelin vanhentaa jonossa olevan kuittauksen, kun palo-ilmoitus on sitä uudempi: muistutuskuulutus ei saa tehdä ilmoitusta."""
+    hass, pt = koti()
+    _savu(hass, "binary_sensor.keittio_savu")
+    for _ in range(600):
+        Kello.t += 1
+        pt._sekunti(None)
+    aja(hass)
+    assert len(kuulutukset(hass)) > 5
+    assert [i["aihe"] for i in hass.data[const.DOMAIN]["entry"].lahetetyt] == ["palo"]
