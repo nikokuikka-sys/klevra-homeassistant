@@ -184,6 +184,7 @@ class Paloturva:
       ("palauta", None)         savu poistui kaikista: ilmanvaihto takaisin, puhaltimet pois tauolta
       ("vesi_sulje", eid|None)  venttiili kiinni (eid = vuotanut anturi, None = käsin)
       ("vesi_avaa", None)       venttiili auki
+      ("vuoto_hiljenna", [eid]) kuitattujen vuotoantureiden oma ääni pois (ei venttiiliä)
       ("vuoto", eid)            vuotoanturi kastui (ilmoitus, ellei hälytin jo ilmoita siitä)
     """
 
@@ -207,6 +208,9 @@ class Paloturva:
         self.vesi = t.get("vesi") if isinstance(t.get("vesi"), dict) else {}
         self.loki = [x for x in (t.get("loki") or []) if isinstance(x, dict)][-LOKI_MAX:]
         self.testit = {k: v for k, v in (t.get("testit") or {}).items() if isinstance(v, (int, float))}
+        # 💧 HALLINTA 131: kuitatut vuotoanturit {eid: {aika, kuka}}. 🔴 Ei talteen: käynnistyksen jälkeen märkä anturi ilmoittaa uudelleen,
+        # koska vuoto on voinut kuivua ja alkaa uudestaan sillä välin.
+        self.vuoto_kuitatut = {}
 
     def talteen(self):
         return {"asetukset": self.asetukset, "aktiivinen": self.aktiivinen, "alkoi": self.alkoi,
@@ -254,7 +258,9 @@ class Paloturva:
             otsikko = "✅ Palohälytys päättyi"
             teksti = "Varoittimet eivät enää havaitse savua." + (" Ilmanvaihto palautettiin." if self.toimet_paalla else "")
         return ("ilmoitus", {"aihe": aihe, "otsikko": otsikko, "teksti": teksti, "aika": int(nyt),
-                             "kriittinen": aihe == "palo", "huoneet": self.huoneet() if aihe == "palo" else []})
+                             "kriittinen": aihe == "palo", "huoneet": self.huoneet() if aihe == "palo" else [],
+                             # 131: hälytyksen tunniste, jotta ilmoituksen «Kuittaa» koskee juuri tätä hälytystä.
+                             **({"alkoi": self.alkoi} if aihe == "palo" else {})})
 
     def savu(self, eid, paalla, nyt, huone=None, laji="savu"):
         """Varoittimen tila muuttui (vain «on»/«off»; tavoittamattomuus ei muuta mitään)."""
@@ -327,6 +333,31 @@ class Paloturva:
             return [("kuulutus", self.teksti())]
         return []
 
+    def kuittauksen_este(self, halytys):
+        """🔴 HALLINTA 131: kuittaus koskee vain hälytystä, jonka käyttäjä näki. `halytys` = sen `alkoi` (sekunnit, kokonaisluku).
+
+        None = saa kuitata (myös tunnisteeton kuittaus vanhalta sovellukselta). «eri_halytys» = tunniste ei täsmää tai ei kelpaa,
+        «jo_kuitattu» = sama hälytys on jo kuitattu (toistettu kuittaus), «halytys_ohi» = se päättyi ennen kuittausta."""
+        if halytys is None:
+            return None
+        if not isinstance(halytys, (int, float)) or self.alkoi is None or int(halytys) != int(self.alkoi):
+            return "eri_halytys"
+        if self.aktiivinen:
+            return None
+        return "jo_kuitattu" if self.kuitattu else "halytys_ohi"
+
+    def kuittaa_vuoto(self, nyt, anturit, marat, kuka=None):
+        """💧 Vuodon kuittaus: laitteen ääni ja saman vuodon toistuvat ilmoitukset loppuvat. 🔴 Venttiiliin ja vuotolukkoon ei kosketa, ja
+        vuoto näkyy, kunnes anturi on kuiva. Vain anturit, jotka käyttäjä näki ja jotka ovat yhä märkiä."""
+        kohteet = [e for e in marat if e in set(anturit or []) and e not in self.vuoto_kuitatut]
+        if not kohteet:
+            return []
+        kuka = str(kuka)[:40] if kuka else None
+        for e in kohteet:
+            self.vuoto_kuitatut[e] = {"aika": int(nyt), "kuka": kuka}
+            self._kirjaa(nyt, "vuoto_kuitattu", anturi=e, kuka=kuka)
+        return [("vuoto_hiljenna", kohteet)]
+
     def kuittaa(self, nyt, kuka=None, vaara=False):
         """Klevran hälytys seis heti. Palauttaa toimet; varoittimet, jotka yhä soivat, hiljennetään laitteen omin keinoin."""
         if not self.aktiivinen:
@@ -357,6 +388,7 @@ class Paloturva:
     def vuoto(self, eid, paalla, nyt, venttiili=None):
         """Vuotoanturi muuttui. Kastuminen → ilmoitus ja (asetuksella, venttiilin ollessa) sulku."""
         if not paalla:
+            self.vuoto_kuitatut.pop(eid, None)      # kuiva: seuraava kastuminen on uusi vuoto ja ilmoittaa taas
             return []
         self.viimeksi[eid] = int(nyt)
         a = self.asetukset
@@ -369,6 +401,8 @@ class Paloturva:
             toimet.append(("vesi_sulje", eid))
         else:
             self._kirjaa(nyt, "vuoto", anturi=eid)
+            if eid in self.vuoto_kuitatut:
+                return toimet                       # sama kuitattu vuoto (anturi oli hetken poissa): ei uutta ilmoitusta
         toimet.append(("vuoto", eid))
         return toimet
 
