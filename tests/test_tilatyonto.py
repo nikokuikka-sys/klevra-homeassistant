@@ -55,12 +55,81 @@ def test_silta_kytkee_kuuntelijan_callbackina_ja_perii_kahvan():
     assert "await silta.laheta_heti(eidit)" in lahde
 
 
-def test_liike_ja_lasnaolotunnistin_tyonnetaan_muu_binary_sensor_ei():
-    """Home 7, Home 1 20.12.2026: «kun liiketunnistin sytyttää valon se ei näy sovelluksessa». Vain motion/occupancy/presence."""
-    for luokka in ("motion", "occupancy", "presence"):
+def test_liike_ja_turvatunnistin_tyonnetaan_muu_binary_sensor_ei():
+    """Home 7, Home 1 20.12.2026: «kun liiketunnistin sytyttää valon se ei näy sovelluksessa». Turvatunnistimet: Home 1 23.12.2026."""
+    for luokka in ("motion", "occupancy", "presence", "door", "window", "opening", "garage_door", "moisture", "smoke", "gas", "carbon_monoxide",
+                   "safety", "problem", "tamper", "sound", "lock"):
         assert T.merkittava(S("binary_sensor.liike", "off", device_class=luokka), S("binary_sensor.liike", "on", device_class=luokka))
-    assert not T.merkittava(S("binary_sensor.ovi", "off", device_class="door"), S("binary_sensor.ovi", "on", device_class="door"))
+    for luokka in ("battery", "battery_charging", "running", "update", "power", "plug", "light", None):
+        assert not T.merkittava(S("binary_sensor.y", "off", device_class=luokka), S("binary_sensor.y", "on", device_class=luokka))
     assert not T.merkittava(S("binary_sensor.x", "off", device_class="connectivity"), S("binary_sensor.x", "on", device_class="connectivity"))
     assert not T.merkittava(S("binary_sensor.liike", "on", device_class="motion"), S("binary_sensor.liike", "on", device_class="motion"))
     assert not T.merkittava(None, S("binary_sensor.liike", "on", device_class="motion"))
     assert not T.merkittava(S("sensor.liike", "0", device_class="motion"), S("sensor.liike", "1", device_class="motion"))
+
+
+def test_turvatunnistin_menee_tayden_jonon_ohi():
+    t = T.Tyonto(nyt=lambda: 0.0)
+    for i in range(300):
+        t.tapahtuma(f"alight.l{i:03d}")
+    vuoto = S("binary_sensor.vuoto", "on", device_class="moisture")
+    assert T.turva(vuoto) and T.turva(S("lock.ovi", "unlocked")) and not T.turva(S("light.a", "on"))
+    t.tapahtuma("binary_sensor.vuoto", T.turva(vuoto))
+    era = t.pura()
+    assert era[0] == "binary_sensor.vuoto" and len(era) == T.KERRALLA and "binary_sensor.vuoto" not in t.pura()
+
+
+def M(arvo, luokka="temperature", yks="°C", eid="sensor.x"):
+    return S(eid, str(arvo), device_class=luokka, unit_of_measurement=yks)
+
+
+def _kooste():
+    aika = [100.0]
+    return T.Arvokooste(nyt=lambda: aika[0]), aika
+
+
+def test_arvot_vain_merkittava_muutos_edelliseen_lahetettyyn():
+    k, aika = _kooste()
+    assert k.tapahtuma(M(21.0), M(21.1)) is None and k.pura() == []
+    assert k.tapahtuma(M(21.1), M(21.2)) == T.KOOSTE_S       # hidas nousu: 21,0 → 21,2 vaikka askel on 0,1
+    assert k.pura() == ["sensor.x"]
+    aika[0] += 60
+    assert k.tapahtuma(M(21.2), M(21.1)) is None and k.tapahtuma(M(21.1), M(21.3)) is None    # värinä 21,2:n ympärillä
+
+
+def test_arvot_enintaan_yksi_tyonto_kymmenessa_sekunnissa():
+    k, aika = _kooste()
+    tyonnot, erapaiva, w = 0, None, 100.0
+    for _ in range(600):                                      # tehomittari muuttuu joka sekunti 10 min ajan
+        u = 3000.0 - w
+        v = k.tapahtuma(M(w, "power", "W"), M(u, "power", "W"))
+        w = u
+        if v is not None:
+            erapaiva = aika[0] + v
+        aika[0] += 1
+        if erapaiva is not None and aika[0] >= erapaiva:
+            tyonnot += bool(k.pura())
+            j = k.jatka()
+            erapaiva = None if j is None else aika[0] + j
+    assert 0 < tyonnot <= 61
+
+
+def test_arvot_kynnykset_yksikot_ja_roskat():
+    def lahtee(a, b, luokka, yks):
+        return _kooste()[0].tapahtuma(M(a, luokka, yks), M(b, luokka, yks)) is not None
+    assert lahtee(1.0, 1.1, "power", "kW") and not lahtee(1.0, 1.01, "power", "kW")
+    assert lahtee(0, 25, "power", "W") and not lahtee(5000, 5200, "power", "W") and lahtee(5000, 5300, "power", "W")
+    assert lahtee(50, 51, "humidity", "%") and not lahtee(50, 50.5, "humidity", "%")
+    assert lahtee(70, 70.4, "temperature", "°F") and not lahtee(70, 70.3, "temperature", "°F")
+    assert not lahtee(1, 100, "energy", "kWh") and not lahtee(1, 100, "voltage", "V")
+    k, _ = _kooste()
+    assert k.tapahtuma(M(20), M("unavailable")) is None and k.tapahtuma(None, M(20)) is None and k.tapahtuma(M(20), M("nan")) is None
+    assert k.tapahtuma(M("unavailable"), M(20)) == T.KOOSTE_S    # palasi yhteyteen
+
+
+def test_arvot_era_ja_jarjestys():
+    k, _ = _kooste()
+    for i in reversed(range(30)):
+        k.tapahtuma(M(20, eid=f"sensor.s{i:02d}"), M(22, eid=f"sensor.s{i:02d}"))
+    era = k.pura()
+    assert len(era) == T.KERRALLA and era[0] == "sensor.s29" and k.jatka() == T.ARVO_VALI_S and len(k.pura()) == 10
