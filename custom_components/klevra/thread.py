@@ -185,6 +185,14 @@ async def asenna(hass, host, portti, nopeus, vahvistettu, kaytossa_portit=(), ta
     return {"tila": "aloitettu", "radio": zt.asennus["radio"]}
 
 
+def peru(hass):
+    """Integraatio poistetaan käytöstä tai ladataan uudelleen: kesken oleva käyttöönotto ei jää kirjoittamaan laitteeseen taustalle.
+    Uusi painallus jatkaa siitä, mihin se jäi."""
+    zt = hass.data.get("klevra_thread")
+    if zt is not None and zt._tehtava is not None and not zt._tehtava.done():
+        zt._tehtava.cancel()
+
+
 async def _asenna_sovellus(c, slug):
     """Asentaa sovelluksen (jos puuttuu) käynnistämättä. Suosittelemattomia ei asenneta: vain nämä kaksi sluggia.
     Yhteyden katketessa Supervisor jatkaa asennusta taustalla: odotetaan sitä kyselemällä, ei aloiteta alusta."""
@@ -357,6 +365,9 @@ async def _aja(hass, zt, host, portti, nopeus, asiakas=None, varatut=(), putki=N
     except Exception as e:  # noqa: BLE001  syy jää näkyviin, ei hiljaista pysähtymistä
         a["virhe"] = VIRHEET.get(a["vaihe"], "thread_virhe")
         a["virhe_teksti"] = _virheteksti(e)
+    except asyncio.CancelledError:
+        a["virhe"] = "thread_virhe"            # peruttu: ei jää näyttämään käynnissä olevalta
+        raise
     finally:
         if a.get("virhe"):
             a["virhe_vaihe"] = a["vaihe"]

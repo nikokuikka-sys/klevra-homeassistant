@@ -132,6 +132,33 @@ def ohje(info, ip, idx):
             "radio": idx + 1, "piiri": (_rivi(info, idx) or {}).get("piiri")}
 
 
+async def esteet(hass, info, ip, idx, varattu=None):
+    """🔴 Kaikki syyt olla koskematta laitteeseen. Ajetaan suunnitelmassa JA juuri ennen jokaista kirjoitusta: vaiheet kestävät minuutteja, ja sillä
+    välin esimerkiksi Zigbee2MQTT voi ottaa radion takaisin (pääkoodari 23.12.2026: radion kirjoitus pyyhkisi sen verkon). Epäselvä = este."""
+    from . import thread
+
+    if hass.config_entries.async_entries(thread.DOMAIN_OTBR):
+        raise PutkiVirhe("thread_jo_kaytossa")
+    rivi = _rivi(info, idx)
+    if rivi is None:
+        raise PutkiVirhe("slzb_radio_ei_kelpaa")
+    if varattu is not None and await varattu(ip, slzb.PORTTI_ALKU + 1000 * idx):
+        raise PutkiVirhe("thread_portti_kaytossa")
+    rivit = slzb.radiot_infosta(info)
+    if any(r["tyyppi"] == TYYPPI_HUB for r in rivit):
+        raise PutkiVirhe("thread_slzb_zigbee_hub")
+    if any(r["tyyppi"] == 8 for r in rivit if r["idx"] != idx):
+        raise PutkiVirhe("thread_slzb_toinen_radio_thread")
+    if rivi["tyyppi"] in TYYPIT_ZWAVE or rivi["rooli"] == "tuntematon":
+        raise PutkiVirhe("thread_radio_ei_sovellu")
+    if rivi["rooli"] != "otbr":
+        kaytto = await yhteydessa(ip, idx)
+        if kaytto is None:
+            raise PutkiVirhe("radio_kaytto_ei_selvilla")
+        if kaytto:
+            raise PutkiVirhe("thread_radio_yhteydessa")
+
+
 async def suunnitelma(hass, ip, portti, varattu=None, toinen_kaytossa=None):
     """Mitä tehdään, ennen kuin mitään tehdään. Vain luku. `varattu(ip, portti)` → Zigbeen tai Z-Waven käytössä.
     Palauttaa {tila: valmis|tehtavissa|este, syy?, laitteen_oma, vaiheet, toinen_radio, …}. Ei MACia eikä sarjanumeroa."""
@@ -146,23 +173,8 @@ async def suunnitelma(hass, ip, portti, varattu=None, toinen_kaytossa=None):
         rivi = _rivi(info, idx)
         ulos["malli"] = str(info.get("model") or "")[:40]
         ulos["laitteen_oma"] = oma_reititin_tuettu(info)
-        if rivi is None:
-            raise PutkiVirhe("slzb_radio_ei_kelpaa")
-        if varattu is not None and await varattu(ip, int(portti)):
-            raise PutkiVirhe("thread_portti_kaytossa")
+        await esteet(hass, info, ip, idx, varattu)
         muut = [r for r in slzb.radiot_infosta(info) if r["idx"] != idx]
-        if any(r["tyyppi"] == TYYPPI_HUB for r in [rivi, *muut]):
-            raise PutkiVirhe("thread_slzb_zigbee_hub")
-        if any(r["tyyppi"] == 8 for r in muut):
-            raise PutkiVirhe("thread_slzb_toinen_radio_thread")
-        if rivi["tyyppi"] in TYYPIT_ZWAVE or rivi["rooli"] == "tuntematon":
-            raise PutkiVirhe("thread_radio_ei_sovellu")
-        if rivi["rooli"] != "otbr":
-            kaytto = await yhteydessa(ip, idx)
-            if kaytto is None:
-                raise PutkiVirhe("radio_kaytto_ei_selvilla")
-            if kaytto:
-                raise PutkiVirhe("thread_radio_yhteydessa")
         vaiheet = []
         os_, beta = versio(info.get("sw_version"))
         if ulos["laitteen_oma"] and rivi["rooli"] != "otbr" and os_ < OS_VAHINTAAN:
@@ -253,10 +265,12 @@ class Putki:
             a["paivitetty"] = int(time.time())
             await asyncio.sleep(ODOTUS_S)
 
-    async def _varmista_vapaa(self):
-        """🔴 Juuri ennen kirjoitusta: suunnitelman jälkeen joku on voinut ottaa radion käyttöön."""
-        if self._varattu is not None and await self._varattu(self.ip, self.portti):
-            raise PutkiVirhe("thread_portti_kaytossa")
+    async def _varmista(self):
+        """Juuri ennen kirjoitusta: sama laite (MAC) ja kaikki esteet uudelleen."""
+        info = await self._info()
+        if info is None:
+            raise PutkiVirhe("slzb_ei_vastaa")
+        await esteet(self.hass, info, self.ip, self.idx, self._varattu)
 
     async def _ohjelmisto(self, a, info):
         """SLZB-OS:n vakaa versio HA:n oman smlight-integraation päivitysentiteetillä. Integraatio lisätään, jos se puuttuu."""
@@ -277,6 +291,7 @@ class Putki:
             raise PutkiVirhe("thread_slzb_beetakanava")
         if uusi < OS_VAHINTAAN:
             raise PutkiVirhe("thread_slzb_paivitys_ei_tarjolla")
+        await self._varmista()
         # Ei odoteta kutsun valmistumista: entiteetti odottaa laitteen ilmoitusta ilman aikarajaa. Tulos luetaan laitteelta itseltään.
         await hass.services.async_call("update", "install", {"entity_id": ent}, blocking=False)
 
@@ -291,7 +306,7 @@ class Putki:
             raise PutkiVirhe("slzb_rooli_ei_tarjolla")
         if oma_reititin_tuettu(info) and _ti(_rivi(info, self.idx)) and _luku(f["versio"]) < TI_VAHINTAAN:
             raise PutkiVirhe("thread_radio_liian_vanha")
-        await self._varmista_vapaa()
+        await self._varmista()
         try:
             if not await slzb.kirjoita_radio(self.hass, self.ip, info, f, self.idx):
                 raise PutkiVirhe("slzb_flash_hylatty")
@@ -313,7 +328,7 @@ class Putki:
 
     async def _tila(self, a, info):
         if _tila_automaattinen(info):
-            await self._varmista_vapaa()
+            await self._varmista()
             tila, koodi = await _v3(self.hass, self.ip, "radios/%d/mode" % (self.idx + 1), {"mode": "thread_br"})
             if tila == 200:
                 return await self._odota(a, self._otbr_paalla, RADIO_AIKA_S, "thread_tila_vaihtamatta")

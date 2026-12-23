@@ -22,6 +22,7 @@ class Laite:
     def __init__(self, os="v3.4.8", tyyppi=2, versio="20260304", malli="SLZB-MRW10U", piiri="CC2674P10", toinen=(5, "EFR32ZG23")):
         self.os, self.tyyppi, self.versio, self.malli, self.piiri, self.toinen = os, tyyppi, versio, malli, piiri, toinen
         self.ip, self.mac, self.asiakas, self.kirjoitukset, self.v3, self.v3_vastaus = IP, MACP, None, [], [], (200, "")
+        self.mittarit = True
         self.reititin, self.salasana, self.rooli, self.tunnus = True, False, "leader", BA
 
     async def info(self, host, aikaraja=5):
@@ -35,6 +36,8 @@ class Laite:
 
     async def sensors(self, host, **_k):
         assert host == self.ip
+        if not self.mittarit:
+            return None
         return {"socket_uptime": 500, "socket2_uptime": self.asiakas}
 
 
@@ -167,7 +170,7 @@ async def test_este_kerrotaan_eika_mitaan_tehda(hass, laite, muutos, syy):
 
 
 async def test_zigbeen_tai_zwaven_radio_este_myos_juuri_ennen_kirjoitusta(hass, laite):
-    vastaukset = iter([False, True])
+    vastaukset = iter([False, True])                              # suunnitelma, juuri ennen kirjoitusta
 
     async def varattu(ip, portti):
         assert (ip, portti) == (IP, 7638)
@@ -175,6 +178,43 @@ async def test_zigbeen_tai_zwaven_radio_este_myos_juuri_ennen_kirjoitusta(hass, 
     laite.tyyppi = 0
     a = await _aja(hass, laite, varattu=varattu)
     assert a["virhe"] == "thread_portti_kaytossa" and laite.kirjoitukset == []
+
+
+@pytest.mark.parametrize("vaihe", ["paivitys", "radio", "tila"])
+@pytest.mark.parametrize("muutos, syy", [({"asiakas": 60}, "thread_radio_yhteydessa"), ({"toinen": (4, "EFR32MG24")}, "thread_slzb_zigbee_hub"),
+                                         ({"mittarit": False}, "radio_kaytto_ei_selvilla"), ("otbr", "thread_jo_kaytossa"), ("poissa", "slzb_ei_vastaa")])
+async def test_z2m_palaa_kesken_ja_kirjoitus_pysahtyy(hass, laite, monkeypatch, vaihe, muutos, syy):
+    """Pääkoodarin löydös 23.12.2026: tilanne muuttuu suunnitelman jälkeen, juuri ennen kirjoitusta. Mitään ei kirjoiteta."""
+    laite.os, laite.tyyppi, laite.versio = {"paivitys": ("v3.2.6", 0, "20250321"), "radio": ("v3.4.8", 0, "20250321"), "tila": ("v3.5.0", 2, "20260304")}[vaihe]
+    kutsut = _paivitys(hass, laite)
+    alku = P.Putki._varmista
+
+    async def varmista(self):
+        if muutos == "otbr":
+            MockConfigEntry(domain="otbr", data={"url": "http://10.0.0.99:8080"}).add_to_hass(hass)
+        elif muutos == "poissa":
+            laite.ip = "10.0.0.200"
+        else:
+            for k, v in muutos.items():
+                setattr(laite, k, v)
+        await alku(self)
+    monkeypatch.setattr(P.Putki, "_varmista", varmista)
+    a = await _aja(hass, laite)
+    assert a["virhe"] == syy and kutsut == [] and laite.kirjoitukset == [] and laite.v3 == [], (a, laite.v3)
+
+
+async def test_poisto_kaytosta_peruu_keskeneraisen(hass, laite):
+    p = P.Putki(hass, IP, 7638)
+    await T.asenna(hass, IP, 7638, 460800, True, asiakas=object(), putki=p)
+    ajo = T.tila_olio(hass)._tehtava
+    async with asyncio.timeout(5):
+        while T.tila_olio(hass).asennus["vaihe"] != "laite_tila":
+            await asyncio.sleep(0.005)
+    T.peru(hass)
+    await asyncio.wait({ajo}, timeout=2)
+    a = T.tila_olio(hass).asennus
+    assert ajo.cancelled() and a["virhe"] == "thread_virhe" and "kayttaja" not in a and laite.liitokset == []
+    T.peru(hass)                                                    # valmiiseen ei kosketa
 
 
 async def test_kaytossa_olevaan_threadiin_ei_kosketa(hass, laite):

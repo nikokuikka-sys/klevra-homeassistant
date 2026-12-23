@@ -479,6 +479,9 @@ async def async_unload_entry(hass, entry):
         silta._tehtava.cancel()
     omistaja = yksimerkinta.omistaa(hass, entry)
     if omistaja:
+        from . import thread
+
+        thread.peru(hass)
         await yksimerkinta.pura_hallinnat(hass)
     purettu = await hass.config_entries.async_unload_platforms(entry, PLATFORMS)
     yksimerkinta.poista_ilmoitus(hass, entry)
