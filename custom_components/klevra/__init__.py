@@ -110,6 +110,10 @@ def _lisaosa_tiedot(hass, hallinta=None):
                 t["tilanneajastukset"] = lista
         except Exception:  # noqa: BLE001 – lisätieto ei saa estää havaintoja
             pass
+    # 🧊 HALLINTA 127: suojattujen laitteiden tiiviste, josta palvelin näkee, onko kodin luettelo ajan tasalla.
+    su = hass.data.get("klevra_suojatut")
+    if su is not None:
+        t["suojatut"] = su.tunniste()
     k = hass.data.get("klevra_kuorma")
     if k is not None:
         try:
@@ -297,6 +301,12 @@ async def _kaynnista_merkinta(hass, entry):
     await paikka_tila.lataa()
     hass.data[PAIKKA_AVAIN] = paikka_tila
     # 🔥 1.151.0 / HALLINTA 117: paikalliset lämpöpiirit (lampopiiri_ha.py); jatkavat uudelleenkäynnistyksen jälkeen ilman palvelinta.
+    # 🧊 HALLINTA 127: suojatut laitteet ENNEN ohjaavia hallintoja, joista osa ajaa heti latautuessaan (suojatut.py).
+    from .suojatut import SUOJATUT_AVAIN, Suojatut
+
+    suojatut = Suojatut(hass)
+    await suojatut.lataa()
+    hass.data[SUOJATUT_AVAIN] = suojatut
     from .lampopiiri import LAMPOPIIRI_AVAIN
     from .lampopiiri_ha import LampopiiriHallinta
 
@@ -976,8 +986,14 @@ class Klevrasilta:
                 return
             domain, nimi = pari
             puhdas = puhdista_tiedot(tiedot, entiteetti)
+            from .suojatut import VIRTA_KENTTA, SuojattuVirhe, kutsu
 
-            await self.hass.services.async_call(domain, nimi, puhdas, blocking=False)
+            virta = puhdas.pop(VIRTA_KENTTA, False)      # aina pois: Home Assistant hylkäisi tuntemattoman kentän
+
+            try:
+                await kutsu(self.hass, domain, nimi, puhdas, virta_asetuksista=virta, blocking=False)
+            except SuojattuVirhe:
+                _LOGGER.warning("Klevra: %s / %s hylattiin (laite_suojattu), ohitetaan", palvelu, entiteetti)
         except Exception as e:  # noqa: BLE001
             # Sivuvaikutus: yhden komennon kaatuminen ei saa pysäyttää siltaa.
             _LOGGER.error("Klevra: komennon suoritus epaonnistui: %s", e)

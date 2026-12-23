@@ -12,6 +12,7 @@ from homeassistant.core import callback
 from homeassistant.helpers.event import async_track_state_change_event, async_track_time_interval
 from homeassistant.helpers.storage import Store
 
+from . import suojatut
 from .kuormanhallinta import KuormaHallinta, KuormaVirhe
 from .lataus_aikataulu_ha import LATAUS_AVAIN
 
@@ -213,7 +214,7 @@ class KuormaHa:
                 if laji == "virta":
                     await h.services.async_call("number", "set_value", {"entity_id": eid, "value": arvo}, blocking=True)
                 elif laji == "kytkin":
-                    await h.services.async_call("switch", "turn_on" if arvo == "on" else "turn_off", {"entity_id": eid}, blocking=True)
+                    await suojatut.kutsu(h, "switch", "turn_on" if arvo == "on" else "turn_off", {"entity_id": eid}, blocking=True)
                 _LOGGER.info("kuorma %s %s %s", eid, laji, arvo)
                 self._sovita_aikatauluun([(laji, eid, arvo)])
             except Exception as e:  # noqa: BLE001

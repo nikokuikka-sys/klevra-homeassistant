@@ -204,3 +204,17 @@ def test_sama_versio_levylta_luettuna():
     a.aseta(5, [t(id=1)], 0)
     b = sk.SkeneAjastus(a.talteen())
     assert b.aseta(5, [t(id=1)], 0)["voimassa"] == [1]
+
+
+def test_ohita_lista_koskee_alkua_ja_loppua():
+    """🧊 Palvelin luottaa tähän (HALLINTA 127): ohita-listan laite ei saa komentoa tilanteen alussa, lopussa eikä käsin ajettuna."""
+    x = [{"entity_id": "switch.jk", "kyky": "onoff", "arvo": "pois"}, {"entity_id": "light.a", "kyky": "onoff", "arvo": "pois"}]
+    s = t(toiminnot=x, lopeta_toiminnot=x, ohita=["switch.jk"])
+    a = luo(s, viimeksi=klo(17, 59).timestamp())
+    erat = aja(a, klo(18, 0, 10)) + aja(a, klo(23, 0, 5))
+    a.aseta_sisalto({k: v for k, v in s.items() if k in ("id", "nimi", "toiminnot", "lopeta_toiminnot", "ohita")})
+    erat += [a.kasin(1, h, klo(23, 1)) for h in ("alku", "loppu")]
+    assert [e["hetki"] for e in erat] == ["alku", "loppu", "alku", "loppu"]
+    for e in erat:
+        kutsut, ohitetut = sk.suunnittele(e["toiminnot"], set(e["ohita"]))
+        assert kutsut == [("light", "turn_off", {"entity_id": "light.a"})] and ohitetut == [("switch.jk", "ohita_lista")]
