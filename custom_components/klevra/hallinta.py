@@ -2671,6 +2671,36 @@ class Hallinta:
         await o.automaatiot.paivita()
         return o.automaatiot.lista()
 
+    # ── ❄️ Pakkas- ja kosteusvahti automaationa (HALLINTA 126, vahtiautomaatio_ha.py) ──
+
+    async def _vahti_tee(self, teko):
+        from .vahtiautomaatio import VahtiVirhe
+
+        o = self.hass.data.get("klevra_vahdit")
+        if o is None:
+            raise Hylatty("vahdit_ei_kaytossa")
+        try:
+            async with _automaatiolukko(self):
+                return await teko(o)
+        except VahtiVirhe as e:
+            raise Hylatty(str(e)) from None
+
+    async def _vahti_kirjoita(self, tiedot):
+        return await self._vahti_tee(lambda o: o.kirjoita(self, tiedot))
+
+    async def _vahti_kytke(self, tiedot):
+        return await self._vahti_tee(lambda o: o.kytke(tiedot))
+
+    async def _vahti_poista(self, tiedot):
+        return await self._vahti_tee(lambda o: o.poista(self, tiedot))
+
+    async def _vahdit(self, _tiedot):
+        async def lue(o):
+            await o.paivita()
+            return o.lista()
+
+        return await self._vahti_tee(lue)
+
     # ── ⚡ Paikallinen kuormanhallinta (HALLINTA 86, Niko 19.12.2026, klevra-home kuorma-paikallinen-1219.md) ──
     #
     # 🔴 Palvelin lähettää asetukset vain kun Home ohjaa. Lisäosa säätää laturin virtaa mittarin tilatapahtumista (kuormanhallinta.py).
@@ -3865,8 +3895,8 @@ class Hallinta:
             if not isinstance(r, dict):
                 continue
             tid = str(r.get("id") or "")
-            if tid.startswith("klevra_tilanne_"):
-                continue      # 🎬 HALLINTA 125: näkyy sovelluksessa tilanteena, ei toiseen kertaan automaatiolistalla
+            if tid.startswith(("klevra_tilanne_", "klevra_vahti_")):
+                continue      # 🎬 HALLINTA 125 ja ❄️ 126: näkyy sovelluksessa tilanteena tai vahtina, ei toiseen kertaan automaatiolistalla
             if tid.startswith(self.AUTOMAATIO_ETULIITE):
                 tila = self.hass.states.get("automation." + str(r.get("alias") or "")
                                             .lower().replace(" ", "_"))
@@ -4103,7 +4133,9 @@ class Hallinta:
             if not config or not L.laukaisee(config, eid):
                 continue
             omat = []
-            for j in ((jaljet or {}).get("automation.%s" % a.unique_id) or {}).values():
+            kori = (jaljet or {}).get("automation.%s" % a.unique_id) or {}
+            # Uudempi HA (2026.10) pitää ajot ja laukeamattomat arviot erikseen (TraceBuckets.runs): vain ajot kertovat, mitä automaatio teki.
+            for j in getattr(kori, "runs", kori).values():
                 d = j.as_extended_dict()
                 omat.append({**{k: d.get(k) for k in ("script_execution", "error", "trace")}, "alku": epoch((d.get("timestamp") or {}).get("start"))})
             t = self.hass.states.get(a.entity_id)
