@@ -191,3 +191,67 @@ def test_toimivaa_polkua_ei_koeta_vaikka_laitteen_osoite_eroaa():
     # ZHA on yhä yhteydessä vanhaan IP:hen, vaikka SMLIGHT-merkintä kertoo jo uuden: soketti palvelee yhtä asiakasta.
     assert R.kohteet_koettavaksi([ZHA], [MRW], {"zha": "aa:bb:cc:01"}, {}, {"zha": True}) == set()
     assert R.kohteet_koettavaksi([ZHA], [MRW], {"zha": "aa:bb:cc:01"}, {}, {"zha": False}) == {("192.168.32.150", 7638)}
+
+
+def test_thread_vahti_saa_nimella_olevat_radiot_ip_osoitteina(monkeypatch):
+    T = _lataa("thread")
+    saatu = []
+
+    async def vahti(_hass, varatut, asiakas=None):
+        saatu.append(varatut)
+    monkeypatch.setattr(T, "vahti", vahti)
+    hass = Hass([Merkinta("zha", {"device": {"path": "socket://slzb-mrw10u.local:7638"}}), Merkinta("zwave_js", {"socket_path": "tcp://10.0.0.7:6638"})])
+    r = R.RadioOsoite(hass)
+
+    async def ratk(nimet):
+        return {n: "10.0.0.5" for n in nimet}
+    r._ratkaise = ratk
+    asyncio.run(r._tunneittain())
+    assert saatu == [{("10.0.0.5", 7638), ("10.0.0.7", 6638)}]
+
+
+# ── 🔴 Kaksi SLZB:tä samalla mDNS-nimellä ──
+A_, B_ = "aa:bb:cc:00:00:01", "aa:bb:cc:00:00:02"
+
+
+def _samat(laitteet, merkinnat=(), loydot=(), ratkeaa=(), polku="socket://slzb-mrw10u.local:7638"):
+    """laitteet {ip: (nimi, mac)} vastaavat /ha_info:iin; merkinnät ja löydöt ovat osoitteita. HA:n otsikko on aina vanha."""
+    hass = Hass([Merkinta("zha", {"device": {"path": polku}})] + [Merkinta("smlight", {"host": ip}, title="SLZB-MRW10U") for ip in merkinnat])
+    hass.flow = types.SimpleNamespace(_progress={i: types.SimpleNamespace(handler="smlight", _host=ip) for i, ip in enumerate(loydot)})
+    kutsut = []
+
+    async def call(_d, palvelu, tiedot):
+        kutsut.append((palvelu, tiedot))
+    hass.services = types.SimpleNamespace(async_call=call)
+    r = R.RadioOsoite(hass)
+
+    async def kaikki(_n):
+        return list(ratkeaa)
+
+    async def info(ip):
+        return {"nimi": laitteet[ip][0], "mac": laitteet[ip][1]} if ip in laitteet else None
+    r._kaikki_osoitteet, r._ha_info = kaikki, info
+    return r, kutsut
+
+
+def test_samannimiset_kolmesta_lahteesta():
+    sama = {"10.0.0.5": ("SLZB-MRW10U", A_), "10.0.0.6": ("SLZB-MRW10U", B_.upper())}
+    eri = {**sama, "10.0.0.6": ("slzb-thread", B_)}
+    for kw in ({"merkinnat": sama}, {"merkinnat": ["10.0.0.5"], "loydot": ["10.0.0.6"]}, {"ratkeaa": sama}, {"merkinnat": ["10.0.0.5"], "ratkeaa": ["10.0.0.6"]}):
+        assert asyncio.run(_samat(sama, **kw)[0].samannimiset()) == ["slzb-mrw10u.local"]
+    # Eri nimet (HA:n otsikko on yhä vanha), sama laite kahdesti, toinen irti, polku IP:nä.
+    assert asyncio.run(_samat(eri, merkinnat=eri)[0].samannimiset()) == []
+    assert asyncio.run(_samat(sama, merkinnat=["10.0.0.5"], ratkeaa=["10.0.0.5"])[0].samannimiset()) == []
+    assert asyncio.run(_samat({"10.0.0.5": sama["10.0.0.5"]}, merkinnat=sama)[0].samannimiset()) == []
+    assert asyncio.run(_samat(sama, merkinnat=sama, polku="socket://10.0.0.5:7638")[0].samannimiset()) == []
+
+
+def test_samasta_nimesta_ilmoitetaan_kerran_ja_ilmoitus_poistuu():
+    laitteet = {"10.0.0.5": ("SLZB-MRW10U", A_), "10.0.0.6": ("SLZB-MRW10U", B_)}
+    r, kutsut = _samat(laitteet, merkinnat=list(laitteet))
+    asyncio.run(r.ilmoita_samannimiset())
+    asyncio.run(r.ilmoita_samannimiset())
+    assert [k for k, _t in kutsut] == ["create"] and "slzb-mrw10u.local" in kutsut[0][1]["message"] and "10.0." not in str(kutsut)
+    laitteet["10.0.0.6"] = ("slzb-thread", B_)
+    asyncio.run(r.ilmoita_samannimiset())
+    assert [k for k, _t in kutsut] == ["create", "dismiss"]

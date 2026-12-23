@@ -1,1 +1,11 @@
 pytest-homeassistant-custom-component==0.13.316
+
+# Radion vaihto ja Thread HA:n omilla komponenteilla (zha, thread, otbr): samat versiot kuin HA 2026.2.3:n manifesteissa
+aiousbwatcher==1.1.1
+ha-silabs-firmware-client==0.3.0
+pyroute2==0.7.5
+pyserial==3.5
+python-otbr-api==2.8.0
+serialx==0.6.2
+universal-silabs-flasher==0.1.2
+zha==0.0.90

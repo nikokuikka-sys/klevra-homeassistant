@@ -195,7 +195,7 @@ def slzb_tunnista(runko):
     if not piirit and info.get("zb_hw"):
         piirit[0] = str(info["zb_hw"])[:30]
     return {"malli": malli[:40], "mac": str(info.get("MAC") or "")[:20] or None, "versio": str(info.get("sw_version") or "")[:20] or None,
-            "piirit": piirit}
+            "piirit": piirit, "nimi": str(info.get("hostname") or "").strip()[:63] or None}
 
 
 def http_runko(vastaus):
