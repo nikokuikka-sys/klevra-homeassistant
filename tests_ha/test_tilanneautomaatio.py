@@ -81,6 +81,7 @@ async def aika(koti, paiva, kello):
 async def test_kirjoitus_latautuu_laukeaa_ja_ohjaa(koti):
     r = await koti.tee("tilanne_ajastus_kirjoita", t())
     x = r["tilanne"]
+    assert x["entity_id"] == "automation.aamu_kahvi" and x["nimi"] == "Aamu kahvi"
     assert x["alku"] == k("06:45") and x["paalla"] is True and x["teksti"] == "klo 6.45" and x["seuraava"].startswith("2026-12-23T06:45") and x["laitteet"]
     assert koti.tiedosto()[0]["alias"] == "Käyttäjän oma" and len(koti.tiedosto()) == 2
     await aika(koti, 23, "06:45:00")
