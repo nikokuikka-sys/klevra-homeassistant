@@ -615,6 +615,8 @@ HALLINTA_TOIMINNOT = (
     "amina_quirk_poista",  # Klevran quirk-tiedosto pois (esim. kun virallinen tuki on HA:ssa)
     # ── 1.69.0 (HALLINTA_VERSIO 46): kodin energiavirrat Lasku- ja Analyysi-osioon [Niko 16.12.2026] (energiajakso.py) ──
     "energia_jakso",       # {alku, loppu} ISO, ≤ 62 vrk → lahteet {rooli: [tilasto]}, tunnit [{tunti, verkosta, verkkoon, aurinko, akku_purku, akku_lataus}] (HA:n energiapaneeli)
+    # ── Etähistoria (klevra-home energiahistoria-suoraan-1222.md; HALLINTA-numeron antaa Home 1 julkaisussa): sama vastaus kuin kotiverkon /historia ──
+    "energia_historia",    # {alku, loppu: epoch s, laitteet?: [sensor.*] ≤ 20} → lahihistoria.hae:n vastaus; palvelin välittää sen muistin kautta eikä tallenna
     # ── 1.70.0 (HALLINTA_VERSIO 47): kiukaan kulutus takautuvasti lämpöhistoriasta [Niko 16.12.2026] (kiuas_laske_takautuvasti; kiukaat → takautuva) ──
     # ── 1.57.0 (HALLINTA_VERSIO 35): ei uusia toimintoja; `automaatiot` kertoo myös HA:n omien automaatioiden kohde-entiteetit (`ha_omat`), jotta sovellus ryhmittelee ne ──
     # ── 1.56.0 (HALLINTA_VERSIO 34): ei uusia toimintoja; halytin_asetukset hyväksyy anturilajit lasirikko (kuoren anturi) ja vuoto (24 h -vahti: kriittinen ilmoitus kaikissa tiloissa, sireeni vain viritettynä) ──

@@ -2356,6 +2356,24 @@ class Hallinta:
         except ValueError as e:
             raise Hylatty(str(e)) from None
 
+    async def _energia_historia(self, tiedot):
+        """📈 Energian tuntihistoria etänä: täsmälleen kotiverkon /historia-vastaus (lahihistoria.py), samat rajat ja yhteinen yhden haun varaus.
+        Virheestä vain syykoodi: tuntikulutus tai anturin nimi ei saa päätyä lokiin."""
+        from . import lahihistoria as H
+
+        idt = tiedot.get("laitteet")
+        if idt is not None and (not isinstance(idt, list) or not all(isinstance(x, str) for x in idt)):
+            raise Hylatty("id")
+        try:
+            return {"energia_historia": await H.hae(self.hass, tiedot.get("alku"), tiedot.get("loppu"), ",".join(idt) if idt else None, time.time(),
+                                                    lambda eid: self.jaettu is None or self.jaettu(eid))}
+        except H.LiikaaVirhe:
+            raise Hylatty("liikaa") from None
+        except (H.HistoriaVirhe, H.EiSaatavilla) as e:
+            raise Hylatty(str(e)) from None
+        except Exception:  # noqa: BLE001  tilastorajapinta vaihtelee HA-versioittain
+            raise Hylatty("virhe") from None
+
     # ── ⚡ HALLINTA_VERSIO 71 (Niko 18.12.2026): laske energia tehosta ja Amina S -laturin quirk ──────────────
 
     async def _energia_integraali(self, tiedot):
