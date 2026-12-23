@@ -110,6 +110,29 @@ def asetukset_kuvauksesta(kuvaus):
 _ENTITEETTI = re.compile(r"^[a-z_]+\.[a-z0-9_]+$")
 
 
+def _automaatiolukko(h):
+    """🔴 automations.yaml luetaan, muutetaan ja kirjoitetaan: kaksi yhtäaikaista tehtävää hävittäisi toisen muutoksen. Yksi lukko kodille."""
+    import asyncio
+
+    data = getattr(getattr(h, "hass", None), "data", None)
+    if isinstance(data, dict):
+        return data.setdefault("klevra_automaatiolukko", asyncio.Lock())
+    if not hasattr(h, "_alukko"):
+        h._alukko = asyncio.Lock()
+    return h._alukko
+
+
+def _yksi_kerrallaan(f):
+    import functools
+
+    @functools.wraps(f)
+    async def kaare(self, *a, **k):
+        async with _automaatiolukko(self):
+            return await f(self, *a, **k)
+
+    return kaare
+
+
 def automaation_entiteetit(rivi, katto=40):
     """Kaikki `entity_id`-arvot automaatiosta (myös `target`-, `trigger`- ja `condition`-osista), järjestettynä."""
     loydetyt = set()
@@ -2630,6 +2653,24 @@ class Hallinta:
     async def _skene_ajastus_tila(self, _tiedot):
         return self._skene_olio().kuvaus()
 
+    # ── 🎬 Ajastettu tilanne automaationa (HALLINTA 125, tilanneautomaatio_ha.py) ──
+
+    async def _tilanne_ajastus_kirjoita(self, tiedot):
+        async with _automaatiolukko(self):
+            return await self._skene_tee(lambda o: o.automaatiot.kirjoita(self, tiedot))
+
+    async def _tilanne_ajastus_poista(self, tiedot):
+        async with _automaatiolukko(self):
+            return await self._skene_tee(lambda o: o.automaatiot.poista(self, tiedot))
+
+    async def _tilanne_ajastus_sisalto(self, tiedot):
+        return await self._skene_tee(lambda o: o.automaatiot.sisalto(tiedot))
+
+    async def _tilanne_ajastukset(self, _tiedot):
+        o = self._skene_olio()
+        await o.automaatiot.paivita()
+        return o.automaatiot.lista()
+
     # ── ⚡ Paikallinen kuormanhallinta (HALLINTA 86, Niko 19.12.2026, klevra-home kuorma-paikallinen-1219.md) ──
     #
     # 🔴 Palvelin lähettää asetukset vain kun Home ohjaa. Lisäosa säätää laturin virtaa mittarin tilatapahtumista (kuormanhallinta.py).
@@ -3721,6 +3762,7 @@ class Hallinta:
             jaljelle.append(r)
         return jaljelle, siivotut
 
+    @_yksi_kerrallaan
     async def _automaatio_kirjoita(self, tiedot):
         uusi = self._automaatio_yaml(tiedot)
         rivit = await self.hass.async_add_executor_job(self._lue_automaatiot)
@@ -3794,6 +3836,8 @@ class Hallinta:
             if not isinstance(r, dict):
                 continue
             tid = str(r.get("id") or "")
+            if tid.startswith("klevra_tilanne_"):
+                continue      # 🎬 HALLINTA 125: näkyy sovelluksessa tilanteena, ei toiseen kertaan automaatiolistalla
             if tid.startswith(self.AUTOMAATIO_ETULIITE):
                 tila = self.hass.states.get("automation." + str(r.get("alias") or "")
                                             .lower().replace(" ", "_"))
@@ -3838,6 +3882,7 @@ class Hallinta:
 
     # ── 🔀 HA:n oman automaation kohteen vaihto ja irrotus (1.64.0, #347) ─────────────────────────────────────────
 
+    @_yksi_kerrallaan
     async def _ha_automaatio_kohde(self, tiedot):
         """{automaatio_id, vanha, uusi | poista:true, salli_tyhja?} tai {automaatio_id, palauta: <edellinen rivi>} (Kumoa).
 
@@ -3904,6 +3949,7 @@ class Hallinta:
                                             {"entity_id": st.entity_id, "skip_condition": True}, blocking=False)
         return {"id": id_, "ajettu": True}
 
+    @_yksi_kerrallaan
     async def _automaatio_poista(self, tiedot):
         tunnus = str(tiedot.get("tunnus") or "").strip()
         if not re.fullmatch(r"[A-Za-z0-9_-]{1,40}", tunnus):
@@ -3937,6 +3983,7 @@ class Hallinta:
 
         return "ha_" + hashlib.sha256(tid.encode("utf-8")).hexdigest()[:32]
 
+    @_yksi_kerrallaan
     async def _ha_automaatio_poista(self, tiedot):
         """{automaatio_id} → rivi pois automations.yaml:sta, roskakoriin (palautus `automaatio_palauta` {tunnus})."""
         tid = str((tiedot or {}).get("automaatio_id") or "").strip()
@@ -4044,6 +4091,7 @@ class Hallinta:
 
         return {"poistetut": R.listaus(await self._roskakori(), datetime.now(timezone.utc))}
 
+    @_yksi_kerrallaan
     async def _automaatio_palauta(self, tiedot):
         from datetime import datetime, timezone
 

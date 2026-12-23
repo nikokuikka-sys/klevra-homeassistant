@@ -245,7 +245,9 @@ RYHMA_MAX = 10
 # 1.153.6 / HALLINTA_VERSIO 120 (Home 8 #283): shelly_suora_luo, _tila_aseta, _muu_tila, _poista – Shelly-kytkin ohjaa Shelly-valoa suoraan kotiverkossa.
 # 1.153.7 / HALLINTA_VERSIO 121 (Home 10 #292): tyhjat_laitteet_tila ja tyhjat_laitteet_siivoa – vain omistajan vahvistuksella.
 # 1.153.7 / HALLINTA_VERSIO 121 (Home 8 #293): shelly_sammutusaika – Shellyn oma auto_off (valo sammuu ilman verkkoa ja HA:ta).
-HALLINTA_VERSIO = 121
+# HALLINTA_VERSIO 125 (Home 10, Niko 23.12.2026 klo 8.15): tilanne_ajastus_kirjoita, tilanne_ajastus_poista, tilanne_ajastus_sisalto, tilanne_ajastukset – ajastettu
+#    tilanne on Home Assistantin oma automaatio, joka kutsuu palvelua klevra.aja_tilanne. 122–124 on varattu muille (Home 1).
+HALLINTA_VERSIO = 125
 HUONEEN_VALOT_OHITA_MAX = 50   # huoneen_valot: Varttivahdin ohitettavien valojen enimmäismäärä
 # 1.125.0 (Home 4 #200): LK-diagnoosi vaihe D, rakenteen muoto ja nova-alustan kokeet (vain HTTP-koodit ja muoto).
 # 1.126.0 (Home 4 #202): LK-diagnoosi, nova-kohdelista ja ketju kohteeseen (vain HTTP-koodit ja muoto).
@@ -312,6 +314,10 @@ LISAOSA_VERSIO = "1.154.0"
 HALLINTA_TOIMINNOT = (
     "skene_ajastus_aseta",      # 🎬 HALLINTA 118 (klevra-home tilanne-ajastus-ha-1221.md): {versio, tilanteet[≤100]: {id, nimi, paivat[0=su..6=la], alku{laji: kello|aurinko}, loppu?, toiminnot[], lopeta_toiminnot[], ohita[]}} → {versio, voimassa, sijainti_asetettu, kuittaukset}
     "skene_ajastus_poista",     # {versio}: kaikki tilanteet pois
+    "tilanne_ajastus_kirjoita",  # {id, nimi, paivat, alku, loppu?, toiminnot, lopeta_toiminnot, ohita, paalla, odotettu?, korvaa_muokattu?} → takaisin luettu
+    "tilanne_ajastus_poista",    # {id} → automaatio ja laitteet pois
+    "tilanne_ajastus_sisalto",   # {tilanteet:[{id, nimi, toiminnot, lopeta_toiminnot, ohita}]} → vain laitteet, ei aikaa
+    "tilanne_ajastukset",        # vain luku: Home Assistantissa olevat ajastetut tilanteet
     "skene_ajastus_tila",       # vain luku: {versio, voimassa, sijainti_asetettu, kuittaukset[≤50]}
     # ── 🔌 HALLINTA 119 / 1.153.0: portti 8123 rinnalle (Home 10, Niko 21.12.2026) ──
     "portti_8123_tila",         # vain luku: {tila: kaynnissa|ei_tarvita|ei_ssl|tarvitsee_valipalvelimen|varattu|pysahtynyt|ei_tietoa, portti, ha_portti, luotettu, yhteyksia}
