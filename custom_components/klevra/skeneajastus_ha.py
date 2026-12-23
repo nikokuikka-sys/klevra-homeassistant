@@ -108,14 +108,18 @@ class SkeneHa:
             nyt = dt_util.now()
             erat = self.a.erat(nyt, self.aurinko, self.sijainti())
             self.a.viimeksi = nyt.timestamp()
-            for e in erat:
-                await self._ajaa_era(e)
+            await self._ajaa(erat)
             await self.tallenna()
         except Exception:  # noqa: BLE001
             _LOGGER.exception("skene-ajastus: kierros epäonnistui")
         finally:
             self._ajossa = False
         self._kerro()
+
+    async def _ajaa(self, erat):
+        self.a.alkoi(erat)
+        for e in erat:
+            await self._ajaa_era(e)
 
     async def _ajaa_era(self, e):
         kutsut, ohitetut = suunnittele(e["toiminnot"], set(e["ohita"]))

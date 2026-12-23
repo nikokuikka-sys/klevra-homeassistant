@@ -231,6 +231,51 @@ async def test_katkon_aikana_ohi_mennyt_ajetaan_kerran(koti, monkeypatch):
     assert koti.ajot == [("turn_on", "switch.keitin")]
 
 
+@pytest.mark.parametrize("oma", [False, True])
+async def test_hidas_laitekasky_alku_kerrotaan_ennen_kaskyja(koti, oma):
+    """Palvelin ajaa epävarman hetken itse, jos koti ei ole aloittanut sitä: siksi alku näkyy heti eikä vasta käskyjen jälkeen."""
+    from custom_components.klevra.skeneajastus import SkeneAjastus
+
+    portti = asyncio.Event()
+
+    async def hidas(c):
+        koti.ajot.append(("turn_on", c.data["entity_id"]))
+        await portti.wait()
+
+    koti.hass.services.async_register("switch", "turn_on", hidas)
+    if oma:                                                                  # vanha tapa: kaksi samalla kierroksella, jälkimmäinen vielä jonossa
+        x = {**t(), "alku": k("06:45")}
+        await koti.tee("skene_ajastus_aseta", {"versio": 5, "tilanteet": [x, {**x, "id": 42}]})
+    else:
+        await koti.tee("tilanne_ajastus_kirjoita", t())
+    ajo = None
+    try:
+        d = datetime.fromisoformat("2026-12-23T06:45:00+02:00")
+        koti.freezer.move_to(d)
+        if oma:
+            ajo = koti.hass.async_create_task(koti.skene._aja())
+        else:
+            async_fire_time_changed(koti.hass, d + timedelta(milliseconds=500))
+        for _ in range(200):
+            await asyncio.sleep(0)
+            if koti.ajot:
+                break
+        assert len(koti.ajot) == 1
+        kesken = [(str(x["id"]), x["hetki"], x["paiva"], x["tulos"]) for x in koti.skene.a.kuittaukset]
+        assert kesken == [(i, "alku", "2026-12-23", "alkoi") for i in (["41", "42"] if oma else ["41"])]
+        if not oma:
+            r = next(x for x in (await koti.h._tilanne_ajastukset({}))["tilanteet"] if x["id"] == "41")
+            assert r["viimeksi_tulos"] == "alkoi" and r["viimeksi"].startswith("2026-12-23T06:45")
+        assert koti.skene.a.viimeisin("41") is None                              # näyttö kertoo vasta tuloksen
+        assert SkeneAjastus(koti.skene.a.talteen()).kuittaukset == []             # sammuminen kesken ajon ei jätä «alkoi»-merkintää
+    finally:
+        portti.set()
+    if ajo:
+        await ajo
+    await koti.hass.async_block_till_done()
+    assert [x["tulos"] for x in koti.skene.a.kuittaukset] == ["ajettu"] * (2 if oma else 1) and len(koti.ajot) == (2 if oma else 1)
+
+
 async def test_suorita_painike_ajaa_heti(koti):
     await koti.tee("tilanne_ajastus_kirjoita", t())
     eid = next(s.entity_id for s in koti.hass.states.async_all("automation") if s.attributes["id"] == "klevra_tilanne_41")

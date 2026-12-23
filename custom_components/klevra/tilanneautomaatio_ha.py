@@ -100,7 +100,7 @@ class TilanneAutomaatiot:
         alku = loppu = None
         if t.get("alku") and t.get("paalla") is not False:
             alku, loppu = a.seuraava(t, nyt, self.skene.aurinko, self.skene.sijainti())
-        v = a.viimeisin(t["id"]) or {}
+        v = a.viimeisin(t["id"], kesken=True) or {}
         return {"id": t["id"], "nimi": t["nimi"], "entity_id": t["entity_id"], "alku": t["alku"], "loppu": t["loppu"], "paivat": t["paivat"], "paalla": t["paalla"], "muokattu": t["muokattu"],
                 "ohjaa": t["ohjaa"], "laitteet": str(t["id"]) in a.sisallot, "tunniste": tunniste(t), "teksti": hetki_teksti(t["alku"]),
                 "seuraava": alku.isoformat(timespec="minutes") if alku else None, "seuraava_loppu": loppu.isoformat(timespec="minutes") if loppu else None,
@@ -168,8 +168,7 @@ class TilanneAutomaatiot:
             erat = a.erat(nyt, self.skene.aurinko, self.skene.sijainti(), lista)
         finally:
             a.viimeksi = oma
-        for e in erat:
-            await self.skene._ajaa_era(e)
+        await self.skene._ajaa(erat)
         await self.skene.tallenna()
 
     async def aja(self, tilanne, hetki, laukaisin):
@@ -186,7 +185,7 @@ class TilanneAutomaatiot:
             e = a.automaatiosta(t, hetki, nyt, self.skene.aurinko, self.skene.sijainti())
         if e is None:
             return
-        await self.skene._ajaa_era(e)
+        await self.skene._ajaa([e])
         await self.skene.tallenna()
         self._muuttui = time.time()
         self.skene._kerro()
