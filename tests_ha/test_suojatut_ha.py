@@ -156,3 +156,53 @@ async def test_komento_palvelimelta(hass, talo):
     assert kutsut == []
     await aja("switch.keitin", {S.VIRTA_KENTTA: True})
     assert kutsut == [("turn_off", {"entity_id": ["switch.keitin"]})] or kutsut == [("turn_off", {"entity_id": "switch.keitin"})]
+
+
+async def test_sisalto_luetaan_ajon_hetkella(hass, talo):
+    """🔴 Skripti, automaatio ja tilanne: `turn_on` ei kerro, mitä sisällä tapahtuu."""
+    assert await async_setup_component(hass, "script", {"script": {
+        "paha": {"sequence": [{"service": "input_boolean.turn_off", "target": {"entity_id": JK}}]},
+        "hyva": {"sequence": [{"service": "input_boolean.turn_off", "target": {"entity_id": VALO}}, {"service": "input_boolean.turn_on", "target": {"entity_id": JK}}]},
+        "ketju": {"sequence": [{"service": "script.paha"}]}, "malli": {"sequence": [{"service": "input_boolean.turn_off", "target": {"entity_id": "{{ states.input_boolean | map(attribute='entity_id') | list }}"}}]},
+        "kerros": {"sequence": [{"service": "input_boolean.turn_off", "target": {"floor_id": "ala"}}]}, "itse": {"sequence": [{"service": "script.itse"}]}}})
+    assert await async_setup_component(hass, "automation", {"automation": [
+        {"id": "klevra_ajo", "alias": "Ajo", "trigger": [{"platform": "time", "at": "07:00"}], "action": [{"service": "script.turn_on", "target": {"entity_id": "script.paha"}}]}]})
+    assert await async_setup_component(hass, "scene", {"scene": [{"name": "Yo", "entities": {JK: "off", VALO: "off"}}, {"name": "Aamu", "entities": {JK: "on", VALO: "off"}}]})
+    await hass.async_block_till_done()
+    await talo.aseta(LISTA)
+    for e, estyy in (("script.paha", True), ("script.hyva", False), ("script.ketju", True), ("script.malli", True), ("script.kerros", True), ("script.itse", False), ("script.puuttuu", True),
+                     ("automation.ajo", True), ("scene.yo", True), ("scene.aamu", False)):
+        assert talo.estetty(e, "turn_on") is estyy, e
+    assert not talo.estetty("script.paha", "turn_off") and not talo.estetty("automation.ajo", "turn_off")
+    with pytest.raises(S.SuojattuVirhe):
+        await S.kutsu(hass, "script", "turn_on", {"entity_id": "script.ketju"}, blocking=True)
+    assert on(hass, JK) == "on"
+    h = Hallinta(hass)
+    with pytest.raises(Hylatty, match="laite_suojattu"):
+        await h._automaatio_aja({"tunnus": "ajo"})
+    assert {x["nimi"] for x in talo.viittaukset()} == {"Ajo", "paha", "ketju", "malli", "kerros", "Yo", "talo"}
+    await talo.aseta([])
+    assert not any(talo.estetty(e, "turn_on") for e in ("script.paha", "script.puuttuu", "scene.yo"))
+
+
+async def test_kytkin_naytettyna_valona(hass, talo):
+    entry = MockConfigEntry(domain="testi")
+    entry.add_to_hass(hass)
+    dev = dr.async_get(hass).async_get_or_create(config_entry_id=entry.entry_id, identifiers={("testi", "9")})
+    r = er.async_get(hass)
+    idt = [r.async_get_or_create(d, "testi", n, device_id=dev.id, config_entry=entry, suggested_object_id=n).entity_id for d, n in (("switch", "rele"), ("light", "keittion_valo"), ("switch", "toinen_kanava"))]
+    for e in idt:
+        hass.states.async_set(e, "on")
+    hass.states.async_set("light.muu", "on")
+    await talo.aseta([{"id": idt[0], "laji": "kodinkone"}])
+    assert [talo.estetty(e, "turn_off") for e in (*idt, "light.muu")] == [True, True, False, False]
+    h = Hallinta(hass)
+    assert h._oikeat_valot() == ["light.muu"]
+    from homeassistant.helpers import area_registry as ar
+
+    ar.async_get(hass).async_create("Keittio")
+    a = h._huoneen_valot_askel({"laji": "huoneen_valot", "huone": "Keittio", "kyky": "onoff", "arvo": False})
+    assert "light.keittion_valo" in a["target"]["entity_id"] and "sequence" not in a
+    h._tarkista_suojatut({"action": [a]})       # mallista nimeltä poissuljettu laite ei estä kirjoitusta
+    with pytest.raises(Hylatty):
+        h._tarkista_suojatut({"action": [{"service": "light.turn_off", "target": {"entity_id": "{{ states.light }}"}}]})

@@ -46,10 +46,10 @@ def test_ryhman_ryhma_ja_keha():
 
 
 def test_suodata_jattaa_muut():
-    assert S.suodata(L, "turn_off", {"entity_id": ["switch.jk", "switch.valo"]}, j) == ({"entity_id": ["switch.valo"]}, ["switch.jk"])
-    assert S.suodata(L, "turn_off", {"entity_id": "switch.jk"}, j) == (None, ["switch.jk"])
+    assert S.suodata(lambda e: S.estetty(L, e, "turn_off", j), {"entity_id": ["switch.jk", "switch.valo"]}) == ({"entity_id": ["switch.valo"]}, ["switch.jk"])
+    assert S.suodata(lambda e: S.estetty(L, e, "turn_off", j), {"entity_id": "switch.jk"}) == (None, ["switch.jk"])
     d = {"entity_id": "switch.valo", "x": 1}
-    assert S.suodata(L, "turn_off", d, j) == (d, [])
+    assert S.suodata(lambda e: S.estetty(L, e, "turn_off", j), d) == (d, [])
 
 
 @pytest.mark.parametrize("x", [None, "a", [{"id": "switch.jk"}], [{"id": "Switch.JK", "laji": "kodinkone"}], [{"id": "switch.jk", "laji": "muu"}], ["switch.jk"], [{"id": "switch.a", "laji": "kodinkone"}] * 201])

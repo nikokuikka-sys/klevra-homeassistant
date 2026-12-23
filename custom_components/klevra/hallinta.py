@@ -2634,6 +2634,21 @@ class Hallinta:
             raise Hylatty("suojatut_ei_kaytossa")
         return o
 
+    def _tarkista_suojatut(self, rivi):
+        """Automaation rivi ennen kirjoitusta: hylätään, jos se voisi katkaista suojatun laitteen virran."""
+        from . import suojatut
+
+        o = suojatut.olio(self.hass)
+        askeleet = (rivi or {}).get("actions") or (rivi or {}).get("action") or []
+        if o is not None and o.laitteet and any(o.estetty(e, p) for p, e in suojatut.askelten_kohteet(askeleet, o._tarkenna)):
+            raise Hylatty(suojatut.SYY)
+
+    def _suojatut_valot(self, palvelu):
+        from . import suojatut
+
+        o = suojatut.olio(self.hass)
+        return sorted(e for e in o._lajin_suojatut("light", palvelu)) if o is not None and o.laitteet else []
+
     async def _suojatut_aseta(self, tiedot):
         try:
             return await self._suojatut_olio().aseta(tiedot.get("laitteet"))
@@ -3509,6 +3524,8 @@ class Hallinta:
         askel = {"service": palvelu, "target": {avain: tunnus}, "data": data}
         if palvelu == "light.turn_off":
             askel["continue_on_error"] = True                 # sammutus ei jää kesken yhden laitteen takia (klevra-home #417)
+        varttivahti = ohita
+        ohita = sorted(set(ohita) | set(self._suojatut_valot(palvelu.split(".", 1)[1])))      # 🧊 HALLINTA 127
         if not ohita:
             return askel
         # Ohitus: valot luetellaan AJOSSA mallilla (dynaaminen), pois lukien ohita-lista ja rekisterin tekniikka-/piilovalot.
@@ -3518,10 +3535,12 @@ class Hallinta:
         pois = json.dumps(sorted(set(ohita) | set(tekniikka)))
         alueet = "area_entities('%s')" % tunnus if avain == "area_id" else "floor_areas('%s') | map('area_entities') | sum(start=[])" % tunnus
         askel["target"] = {"entity_id": "{{ %s | select('match', 'light\\.') | reject('in', %s) | list }}" % (alueet, pois)}
+        if not varttivahti:
+            return askel
         return {"sequence": [
             {"service": "logbook.log", "data": {
                 "name": "Klevra ajastus", "domain": "light",
-                "message": "Ohitettiin Varttivahdin ohjaamat valot: " + ", ".join(ohita)}},
+                "message": "Ohitettiin Varttivahdin ohjaamat valot: " + ", ".join(varttivahti)}},
             askel]}
 
     def _oikeat_valot(self):
@@ -3539,7 +3558,7 @@ class Hallinta:
             if t.attributes.get("entity_id"):      # HA:n valoryhmä: sen jäsenet ovat jo listalla
                 continue
             ulos.append(t.entity_id)
-        return sorted(ulos)
+        return sorted(set(ulos) - set(self._suojatut_valot("turn_off")))      # 🧊 HALLINTA 127
 
     def _automaatiotiedosto(self):
         return self.hass.config.path("automations.yaml")
@@ -3813,10 +3832,7 @@ class Hallinta:
     async def _automaatio_kirjoita(self, tiedot):
         uusi = self._automaatio_yaml(tiedot)
         # 🧊 HALLINTA 127: automaatio ajetaan myöhemmin Home Assistantissa, jossa Klevra ei voi enää estää sitä. Siksi esto on kirjoituksessa.
-        from . import suojatut
-
-        if any(suojatut.estaa(self.hass, e, p) for p, e in suojatut.askelten_kohteet(uusi.get("action") or [])):
-            raise Hylatty(suojatut.SYY)
+        self._tarkista_suojatut(uusi)
         rivit = await self.hass.async_add_executor_job(self._lue_automaatiot)
         # 🔴 SIIVOUS ENNEN KATON TARKISTUSTA. Muuten sata kuollutta riviä
         # estäisi uuden kirjoittamisen, vaikka siivous teki juuri tilaa.
@@ -3954,6 +3970,7 @@ class Hallinta:
             # Kumoa: edellinen rivi takaisin. Saman automaation, ja kohtuullisen kokoinen.
             if not isinstance(palauta, dict) or str(palauta.get("id")) != tid or len(json.dumps(palauta, default=str)) > 40000:
                 raise Hylatty("palautus_ei_kelpaa")
+            self._tarkista_suojatut(palauta)      # 🧊 HALLINTA 127
             rivit[idx] = _json_turvallinen(palauta)
             await self.hass.async_add_executor_job(self._kirjoita_automaatiot, rivit)
             await self._lataa_automaatiot()
@@ -3971,6 +3988,8 @@ class Hallinta:
             raise Hylatty("kohde_ei_loydy")
         if tyhjeni and tiedot.get("salli_tyhja") is not True:
             raise Hylatty("ha_automaatio_tyhjenisi")
+        if uusi is not None:
+            self._tarkista_suojatut(uusi_rivi)      # 🧊 HALLINTA 127; laitteen irrotus sallitaan aina
         edellinen = rivit[idx]
         rivit[idx] = uusi_rivi
         await self.hass.async_add_executor_job(self._kirjoita_automaatiot, rivit)
@@ -3997,6 +4016,10 @@ class Hallinta:
         st = self._automaatio_entiteetti(id_)
         if st is None:
             raise Hylatty("automaatiota_ei_loydy")
+        from . import suojatut
+
+        if suojatut.estaa(self.hass, st.entity_id, "trigger"):      # 🧊 HALLINTA 127
+            raise Hylatty(suojatut.SYY)
         await self.hass.services.async_call("automation", "trigger",
                                             {"entity_id": st.entity_id, "skip_condition": True}, blocking=False)
         return {"id": id_, "ajettu": True}
@@ -4241,6 +4264,7 @@ class Hallinta:
         rivit = await self.hass.async_add_executor_job(self._lue_automaatiot)
         if any(isinstance(r, dict) and str(r.get("id")) == kohde for r in rivit):
             raise Hylatty("automaatio_on_jo")
+        self._tarkista_suojatut(rivi)      # 🧊 HALLINTA 127
         rivit, _siivotut = self._siivoa_vanhentuneet(rivit)
         omat = [r for r in rivit if isinstance(r, dict)
                 and str(r.get("id") or "").startswith(self.AUTOMAATIO_ETULIITE)]

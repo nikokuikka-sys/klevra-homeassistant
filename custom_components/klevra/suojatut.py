@@ -6,6 +6,8 @@ myös nettikatkon ja uudelleenkäynnistyksen jälkeen. Sama sääntö kuin palve
   · `energiamittari`: ei ohjata lainkaan.
   · Ryhmä, jonka jäsen on suojattu, on itsekin suojattu.
 
+  · Skriptin, automaation ja tilanteen sisältö luetaan ennen ajoa. Jos sitä ei voi lukea, ajo estetään.
+
 🔴 KOSKEE VAIN KLEVRAN OMIA KUTSUJA. Home Assistantin omaa automaatiota, skriptiä tai tilannetta ei voi estää täältä, joten `viittaukset`
 kertoo ne asukkaalle. Kaukosäädin, seinäkytkin ja laitteen oma sovellus toimivat kuten ennen.
 🔴 PALOTURVA EI KULJE TÄMÄN LÄPI (paloturva.py): palohälytyksen ja vuodon toimet ovat tärkeämpiä kuin tämä esto."""
@@ -21,6 +23,8 @@ ENTITEETTI = re.compile(r"[a-z0-9_]{1,40}\.[a-z0-9_]{1,214}")
 LAITTEITA_MAX = 200
 KERROKSIA = 4
 SYY = "laite_suojattu"
+KAIKKI = "*"
+SISALTO = ("script", "automation", "scene")
 
 
 class SuojattuVirhe(Exception):
@@ -59,10 +63,12 @@ def laji(laitteet, eid, laite_id=lambda _e: None):
         return laitteet[eid]
     oma = laite_id(eid)
     for k, v in laitteet.items():
-        if sama_nimella(k, eid):
-            toinen = laite_id(k)
-            if not (oma and toinen and oma != toinen):
-                return v
+        toinen = laite_id(k)
+        if sama_nimella(k, eid) and not (oma and toinen and oma != toinen):
+            return v
+        # 🔴 Saman laitteen toisenniminen osa on sama virta (kytkin näytettynä valona). Toinen kytkin samalla laitteella voi olla oma kanavansa.
+        if oma and oma == toinen and not (eid.startswith("switch.") and k.startswith("switch.")):
+            return v
     return None
 
 
@@ -90,10 +96,10 @@ def _lista(x):
     return [x] if isinstance(x, str) else [e for e in x if isinstance(e, str)] if isinstance(x, (list, tuple, set)) else []
 
 
-def suodata(laitteet, palvelu, data, jasenet=lambda _e: (), laite_id=lambda _e: None):
-    """(data, estetyt): suojatut pois kohteista. data None = kaikki kohteet estetty. Puhdas."""
+def suodata(estyyko, data):
+    """(data, estetyt): kohteet, joille `estyyko(entiteetti)` on tosi, pois. data None = kaikki kohteet estetty. Puhdas."""
     kohteet = _lista((data or {}).get("entity_id"))
-    pois = [e for e in kohteet if estetty(laitteet, e, palvelu, jasenet, laite_id)]
+    pois = [e for e in kohteet if estyyko(e)]
     if not pois:
         return data, []
     jaa = [e for e in kohteet if e not in pois]
@@ -118,10 +124,14 @@ def askelten_kohteet(askeleet, tarkenna=lambda _k, _d: []):
         if isinstance(p, str) and "." in p:
             dom, nimi = p.split(".", 1)
             idt = []
+            if dom == "script" and nimi not in ("turn_on", "turn_off", "toggle", "reload"):
+                ulos.append(("turn_on", p))      # skripti omana palvelunaan: `action: script.siivous`
             for k in (x.get("target"), x.get("data"), x):
                 if isinstance(k, dict):
                     idt += _lista(k.get("entity_id")) + tarkenna(k, dom)
-            ulos.extend((nimi, e) for e in dict.fromkeys(idt))
+                    if k.get("floor_id") or k.get("label_id"):
+                        idt.append(KAIKKI)      # kerroksen tai tunnisteen laitteita ei avata: kaikki palvelun lajin laitteet
+            ulos.extend((nimi, f"{dom}.{e}" if e == KAIKKI or "{{" in e or "{%" in e else e) for e in dict.fromkeys(idt))
         elif isinstance(x.get("type"), str) and x.get("device_id") and x.get("domain"):
             # Home Assistantin laitetoiminto: {device_id, domain: switch, type: turn_off, entity_id: <rekisteritunnus>}
             ulos.extend((x["type"], e) for e in dict.fromkeys(tarkenna({"entity_id": x.get("entity_id"), "laitetoiminto": True}, str(x["domain"]))))
@@ -166,8 +176,50 @@ class Suojatut:
         a = s.attributes if s is not None else {}
         return _lista(a.get("entity_id")) + (_lista(a.get("jasenet")) if a.get("klevra_ryhma") else [])
 
-    def estetty(self, eid, palvelu):
-        return estetty(self.laitteet, eid, palvelu, self.jasenet, self.laite_id)
+    def estetty(self, eid, palvelu, _nahty=()):
+        """Suora kohde, ryhmä, malli tai sisältö. 🔴 Skriptin, automaation ja tilanteen sisältö luetaan ajon hetkellä: `script.turn_on` voi sammuttaa jääkaapin."""
+        if not self.laitteet:
+            return False
+        dom, loppu = eid.split(".", 1) if "." in eid else (eid, "")
+        if loppu == KAIKKI or "{{" in loppu or "{%" in loppu:
+            # Kohdetta ei tiedetä ennen ajoa: estetään, jos tämän lajin suojattua laitetta ei ole nimeltä suljettu pois mallissa (huoneen valot, `reject`).
+            return any(e not in loppu for e in self._lajin_suojatut(dom, palvelu))
+        if dom in SISALTO and palvelu not in ("turn_off", "reload"):
+            return eid not in _nahty and self._sisalto_estaa(dom, eid, (*_nahty, eid))
+        return estetty(self.laitteet, eid, palvelu, self.jasenet, self.laite_id) or any(
+            j.split(".", 1)[0] in SISALTO and j not in _nahty and self.estetty(j, "turn_on", (*_nahty, eid, j)) for j in self.jasenet(eid))
+
+    def _lajin_suojatut(self, dom, palvelu):
+        idt = set(self.laitteet) | {s.entity_id for s in self.hass.states.async_all()}
+        return [e for e in idt if (dom == "homeassistant" or e.split(".", 1)[0] == dom) and estetty(self.laitteet, e, palvelu, laite_id=self.laite_id)]
+
+    def _sisalto_estaa(self, dom, eid, nahty):
+        if dom == "scene":
+            return self._tilanne_estaa(eid)
+        askeleet = self._askeleet(dom, eid)
+        if askeleet is None:
+            return len(nahty) <= 1 or self.hass.states.get(eid) is not None      # sisältöä ei voi lukea: estetään
+        return len(nahty) > 6 or any(self.estetty(x, p, nahty) for p, x in askelten_kohteet(askeleet, self._tarkenna))
+
+    def _askeleet(self, dom, eid):
+        for e in list(getattr(self.hass.data.get(dom), "entities", None) or []):
+            if getattr(e, "entity_id", None) == eid:
+                raaka = getattr(e, "raw_config", None)
+                raaka = raaka if isinstance(raaka, dict) else {}
+                return raaka.get("actions") or raaka.get("action") or raaka.get("sequence")
+        return None
+
+    def _tilanne_estaa(self, eid):
+        """Home Assistantin tilanne kertoo jokaisen jäsenen kohdetilan. Muun tilanteen (esim. Hue) jäsenen kohdetilaa ei tiedetä: jäsenyys riittää estoon."""
+        tilat = {}
+        for a in getattr(self.hass.data.get("scene"), "entities", None) or []:
+            if getattr(a, "entity_id", None) == eid:
+                tilat = getattr(getattr(a, "scene_config", None), "states", None) or {}
+        for j in self.jasenet(eid):
+            t = tilat.get(j)
+            if self.estetty(j, "turn_on" if getattr(t, "state", None) == "on" else "turn_off", (eid,)):
+                return True
+        return False
 
     def laite_id(self, eid):
         from homeassistant.helpers import entity_registry as er
@@ -229,11 +281,11 @@ class Suojatut:
                     lisaa(laji_, s, osuma, varma=False)
         for s in self.hass.states.async_all():
             dom = s.entity_id.split(".", 1)[0]
-            if dom in ("automation", "script"):
+            if dom in ("automation", "script") or (dom == "scene" and not self._tilanne_estaa(s.entity_id)):
                 continue
             osuma = next((x for x in self.jasenet(s.entity_id) if self.estetty(x, "turn_off")), None)
             if osuma:
-                lisaa("tilanne" if dom == "scene" else "ryhma", s, osuma, varma=dom != "scene")      # tilanteen kohdetila ei näy attribuuteissa
+                lisaa("tilanne" if dom == "scene" else "ryhma", s, osuma)
         return ulos[:100]
 
 
@@ -262,7 +314,7 @@ async def kutsu(hass, domain, palvelu, data, virta_asetuksista=False, **kw):
     """`hass.services.async_call` suojattujen ohi: ryhmästä jää suojattu pois, yksittäinen suojattu → SuojattuVirhe."""
     o = olio(hass)
     if o is not None and o.laitteet and not virta_luvattu(o.laitteet, palvelu, data, virta_asetuksista):
-        uusi, pois = suodata(o.laitteet, palvelu, data, o.jasenet, o.laite_id)
+        uusi, pois = suodata(lambda e: o.estetty(e, palvelu), data)
         if uusi is None:
             raise SuojattuVirhe(pois)
         data = uusi
