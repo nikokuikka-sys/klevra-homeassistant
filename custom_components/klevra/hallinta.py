@@ -4565,6 +4565,7 @@ class Hallinta:
     # 🔴 Ei arvausta: kirjasto puuttuu, ei vastausta tai versio ei ole OpenThread-merkkijono → None (rivi jää «ei_zigbee»).
     # 🔴 Kutsutaan vasta, kun ZNP/EZSP-koe epäonnistui, portti on auki eikä sitä käytä ZHA tai Z-Wave JS.
     RADIO_THREAD_NOPEUDET = (460800,)
+    RADIO_UUSINTA_S = 1.0
 
     @staticmethod
     def _thread_versio_kelpaa(versio):
@@ -4580,10 +4581,12 @@ class Hallinta:
             from universal_silabs_flasher.flasher import Flasher
         except Exception:  # noqa: BLE001  kirjasto ei ole asennettu: ei arvata
             return None
-        for baud in nopeudet or self.RADIO_THREAD_NOPEUDET:
+        # Uusinta: SLZB palvelee yhtä asiakasta, ja edellinen koe on juuri sulkenut yhteyden samaan porttiin.
+        for baud in [b for b in (nopeudet or self.RADIO_THREAD_NOPEUDET) for _ in range(2)]:
             try:
                 tulos = await asyncio.wait_for(Flasher(device=polku).probe_spinel(baud), 15)
             except Exception:  # noqa: BLE001  ei Spinel-vastausta tällä nopeudella
+                await asyncio.sleep(self.RADIO_UUSINTA_S)
                 continue
             versio = getattr(getattr(tulos, "version", None), "orig_version", None) or str(getattr(tulos, "version", "") or "")
             if self._thread_versio_kelpaa(versio):
@@ -4695,6 +4698,7 @@ class Hallinta:
             return tyhja
 
     async def _radio_kartoita(self, tiedot):
+        from . import laitehaku
         from .radioosoite import on_ip
 
         annettu = None
@@ -4724,6 +4728,14 @@ class Hallinta:
             for h_, t_ in zip(hostit, await asyncio.gather(*[self._slzb_tiedot(x) for x in hostit])):
                 smlight[h_] = t_
             hostit = self._ilman_vanhoja_osoitteita(hostit, smlight, self._radio_macit())
+        # 🔴 Nimi IP:ksi ennen kokeita: Spinel-kokeen yhteydelle on 1 s nimen ratkaisu mukaan lukien (flasher CONNECT_TIMEOUT), ja
+        # hitaasti ratkeava .local näytti siltä, ettei radio ole Thread (Niko 23.12.2026).
+        ratkaistut = await self._radioosoite()._ratkaise([h for h in hostit if not on_ip(h)]) if any(not on_ip(h) for h in hostit) else {}
+        for nimi, ip in ratkaistut.items():
+            if nimi in smlight:
+                smlight.setdefault(ip, smlight[nimi])
+        hostit = list(dict.fromkeys(ratkaistut.get(h, h) for h in hostit))
+        thread_ip = await self._thread_kaytossa()
         kohteet = [h for h in hostit if on_ip(h)]
         kaytossa_ip = await self._kaytossa_ip(kaytossa, kohteet)
         zwave_ip = await self._kaytossa_ip(zwave_polut, kohteet)
@@ -4735,6 +4747,9 @@ class Hallinta:
                     rivi.update(tila="zha_kayttaa", zigbee=True)
                 elif (host, portti) in zwave_ip:
                     rivi.update(tila="zwave_kayttaa", zigbee=False)
+                elif (host, portti) in thread_ip:
+                    # 🧵 OTBR on kiinni tässä radiossa: koe katkaisisi Thread-verkon.
+                    rivi.update(tila="ei_zigbee", zigbee=False, thread=True, thread_nopeus=thread_ip[(host, portti)], thread_kaytossa=True)
                 elif not await self._portti_auki(host, portti):
                     rivi.update(tila="ei_vastaa", zigbee=False)
                     # 🔌 HALLINTA 78: laite vastaa HTTP:llä mutta radion portti on kiinni → radion LAN-tila / socket-palvelin ei ole päällä.
@@ -4752,12 +4767,20 @@ class Hallinta:
                         if piiri:
                             rivi["piiri"] = piiri
                 else:
-                    t = await self._tunnista_radio(polku)
+                    if host not in smlight:
+                        smlight[host] = await self._slzb_tiedot(host)
+                    rooli = laitehaku.thread_rooli(smlight[host], portti)
+                    # 🧵 Laite kertoo itse radion roolin: Zigbee-koetta ei tehdä Thread-radiolle. Jos rooli on jommallakummalla
+                    # radiolla mutta portti ei ole varma, kysytään ensin Spinelillä.
+                    th = ("thread", self.RADIO_THREAD_NOPEUDET[0], None) if rooli else None
+                    if rooli is None and 2 in ((smlight[host] or {}).get("roolit") or {}).values():
+                        th = await self._tunnista_thread(polku)
+                    t = None if th else await self._tunnista_radio(polku)
                     if t:
                         rivi.update(tila="zigbee", zigbee=True, radiotyyppi=t[0], nopeus=t[1])
                     else:
                         rivi.update(tila="ei_zigbee", zigbee=False)
-                        self._thread_rivi(rivi, await self._tunnista_thread(polku))
+                        self._thread_rivi(rivi, th or await self._tunnista_thread(polku))
                 radiot.append(rivi)
         # 🔌 1.54.0: USB-tikut (esim. SLZB-07Mg24) samaan listaan.
         for polku, kuvaus in list((await self._zigbee_usb_portit()).items())[:4]:
@@ -6129,6 +6152,24 @@ class Hallinta:
     async def _thread_tila(self, _tiedot):
         return await self._thread("tila")
 
+    async def _thread_kaytossa(self):
+        """{(ip, portti): nopeus}: OTBR-sovelluksen käyttämä verkkoradio, kun sovellus on käynnissä. Ei saada selville → muistettu radio."""
+        if not self.hass.config_entries.async_entries("otbr"):
+            return {}
+        from . import kauppa, thread
+        from .radioosoite import on_ip
+
+        try:
+            info = await kauppa.asiakas(self.hass).addons.addon_info(thread.SOVELLUS_OTBR)
+            tila = str(getattr(thread._a(info, "state"), "value", thread._a(info, "state")) or "")
+            asetukset = dict(thread._a(info, "options") or {})
+            nd = str(asetukset.get("network_device") or "") if tila.endswith("started") else ""
+            nopeus = int(asetukset.get("baudrate") or self.RADIO_THREAD_NOPEUDET[0])
+        except Exception:  # noqa: BLE001  Supervisor ei vastaa: varovaisesti muistista
+            nd, nopeus = str(self._radioosoite().otbr.get("polku") or ""), self.RADIO_THREAD_NOPEUDET[0]
+        ip, _, portti = nd.rpartition(":")
+        return {(ip, int(portti)): nopeus} if on_ip(ip) and portti.isdigit() else {}
+
     async def _thread_asenna(self, tiedot):
         host = self._host_kelpaa(str(tiedot.get("host") or ""))
         if not host:
@@ -6143,7 +6184,14 @@ class Hallinta:
             raise Hylatty(str(e)) from None
         kaytossa = await self._kaytossa_ip(self._zha_polut() + self._zwave_polut(), [kohde])
 
+        oma = await self._thread_kaytossa()
+
         async def tarkista(ip, portti):
+            from . import laitehaku
+
+            # OTBR käyttää jo tätä radiota, tai laite kertoo itse roolin: radion porttiin ei tarvitse koskea.
+            if (ip, portti) in oma or laitehaku.thread_rooli(await self._slzb_tiedot(ip), portti):
+                return True
             try:
                 nopeudet = (int(tiedot.get("nopeus")),)
             except (TypeError, ValueError):

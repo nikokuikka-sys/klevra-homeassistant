@@ -478,7 +478,15 @@ class RadioOsoite:
 
     async def muista_otbr(self, radio, nimi=None):
         """Asennuksen valitsema laite: MAC laitteelta itseltään ja nimi, jolla se löytyy myös ilman SMLIGHT-merkintää."""
-        mac = (await self._macit([radio.rsplit(":", 1)[0]])).get(radio.rsplit(":", 1)[0])
+        from . import laitehaku
+
+        ip = radio.rsplit(":", 1)[0]
+        mac = (await self._macit([ip])).get(ip)
+        if mac and not nimi:
+            try:
+                nimi = next(iter(nimi_ehdokkaat((await laitehaku.slzb_ha_info(ip) or {}).get("nimi"))), None)
+            except Exception:  # noqa: BLE001 — nimi on lisätieto
+                nimi = None
         if mac:
             self.otbr = {"polku": radio, "mac": mac, "nimi": nimi if on_mdns(nimi or "") else None}
             await self.tallenna()

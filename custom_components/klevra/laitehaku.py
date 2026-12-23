@@ -185,8 +185,13 @@ def slzb_tunnista(runko):
     if not malli.upper().startswith("SLZB"):
         return None
     # Radioiden piirit (pysmlight Radio: chip_index, zb_hw, esim. «CC2652P7» / «EFR32MG21»); vain jos laite kertoo ne tunnuksitta.
-    piirit = {}
+    piirit, roolit = {}, {}
     for r in info.get("radios") or []:
+        try:
+            if r.get("zb_type") is not None and r.get("chip_index") is not None:
+                roolit[int(r["chip_index"])] = int(r["zb_type"])
+        except Exception:  # noqa: BLE001  virheellinen radiorivi ohitetaan
+            pass
         try:
             if r.get("zb_hw") and r.get("chip_index") is not None:
                 piirit[int(r["chip_index"])] = str(r["zb_hw"])[:30]
@@ -195,7 +200,16 @@ def slzb_tunnista(runko):
     if not piirit and info.get("zb_hw"):
         piirit[0] = str(info["zb_hw"])[:30]
     return {"malli": malli[:40], "mac": str(info.get("MAC") or "")[:20] or None, "versio": str(info.get("sw_version") or "")[:20] or None,
-            "piirit": piirit}
+            "piirit": piirit, "roolit": roolit, "nimi": str(info.get("hostname") or "").strip()[:63] or None}
+
+
+def thread_rooli(tiedot, portti):
+    """Laitteen oma tieto radion roolista (pysmlight ZB_TYPES: 2 = Thread). True / False, tai None = ei varmaa.
+    Portti vastaa radiota (6638 = 0, 7638 = 1) varmasti vain, kun laite luettelee molemmat radiot."""
+    roolit = (tiedot or {}).get("roolit") or {}
+    if len(roolit) < 2 or (portti - 6638) // 1000 not in roolit:
+        return None
+    return roolit[(portti - 6638) // 1000] == 2
 
 
 def http_runko(vastaus):

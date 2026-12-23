@@ -169,3 +169,118 @@ def test_nimi_kahteen_laitteeseen_ei_ratkea():
     assert asyncio.run(aja(["10.0.0.5", "10.0.0.5"])) == "10.0.0.5"
     with pytest.raises(T.ThreadVirhe, match="thread_osoite_ei_ratkea"):
         asyncio.run(aja(["10.0.0.5", "10.0.0.6"]))
+
+
+# ── Asennus aidolla laitteella pysähtyi 23.12.2026: Supervisor hylkää lumeportin, jota ei ole laitteistossa ──
+class _Hylkays(Exception):
+    """aiohasupervisor.SupervisorBadRequestError"""
+
+
+def _laitteisto(c, portit, luettelo=True):
+    """Supervisorin sääntö (apps/options.py): laite, jota ei ole, hylätään."""
+    alku = c._aseta
+
+    async def aseta(slug, opts):
+        d = opts["options"]["device"]
+        if d not in portit:
+            raise _Hylkays("App %s has invalid options: Device '%s' does not exist in OpenThread Border Router. Got 10.0.0.6:7638" % (slug, d))
+        await alku(slug, opts)
+    c.addons.set_addon_options = aseta
+
+    async def get(uri):
+        assert uri == "hardware/info"
+        if not luettelo:
+            raise RuntimeError("ei lupaa")
+        return types.SimpleNamespace(data={"devices": [{"dev_path": p, "subsystem": "tty", "by_id": None} for p in portit]})
+    c._client = types.SimpleNamespace(get=get)
+
+
+def _asetettu(c):
+    return [k[2]["options"]["device"] for k in c.kirjaus if k[0] == "options" and k[1] == T.SOVELLUS_OTBR]
+
+
+def test_lumeportti_valitaan_laitteistosta():
+    for luettelo in (True, False):
+        hass, c = _Hass({"otbr", "matter"}), _Supervisor()
+        _laitteisto(c, ["/dev/ttyUSB0", "/dev/ttyS1", "/dev/ttyAMA0"], luettelo)
+        asyncio.run(_aja(hass, c))
+        assert _asetettu(c) == ["/dev/ttyS1"] and T.tila_olio(hass).asennus["vaihe"] == "valmis"
+
+
+def test_lumeporttina_ei_zigbeen_eika_usb_porttia():
+    l = [{"dev_path": p, "subsystem": "tty"} for p in ("/dev/ttyUSB0", "/dev/ttyACM0", "/dev/ttyAMA1", "/dev/ttyS2", "/dev/ttyS3")]
+    assert T.lumeportit(l) == ["/dev/ttyS3", "/dev/ttyS2", "/dev/ttyAMA1"]
+    assert T.lumeportit(l[:3], {"/dev/ttyAMA1"}) == [] and T.lumeportit([{"dev_path": "/dev/ttyS0", "subsystem": "misc"}]) == []
+
+
+def test_ei_sarjaporttia_kertoo_syyn_eika_kaynnista():
+    hass, c = _Hass(), _Supervisor()
+    _laitteisto(c, ["/dev/ttyUSB0"])
+    asyncio.run(_aja(hass, c))
+    a = T.tila_olio(hass).asennus
+    assert a["virhe"] == "thread_ei_sarjaporttia" and a["virhe_vaihe"] == "asetukset" and "does not exist" in a["virhe_teksti"]
+    assert "10.0.0.6" not in a["virhe_teksti"] and ("start", T.SOVELLUS_OTBR) not in c.kirjaus
+
+
+def test_muu_hylkays_on_virhe_heti_ja_selite_mukana():
+    hass, c = _Hass(), _Supervisor()
+    kerrat = []
+
+    async def aseta(slug, opts):
+        kerrat.append(1)
+        raise _Hylkays("Missing option 'uusi_kentta' in root")
+    c.addons.set_addon_options = aseta
+    asyncio.run(_aja(hass, c))
+    a = T.tila_olio(hass).asennus
+    otbr_kerrat = len(kerrat) - 1                                         # Matterin automaattinen käynnistys on yksi kutsu
+    assert a["virhe"] == "thread_asetukset_hylattiin" and "uusi_kentta" in a["virhe_teksti"] and otbr_kerrat == 1
+
+
+def test_kaynnissa_olevaan_matteriin_ei_kosketa_ja_uusinta_jatkaa():
+    hass, c = _Hass({"otbr", "matter"}), _Supervisor(asennettu={T.SOVELLUS_MATTER, T.SOVELLUS_OTBR})
+
+    async def tiedot(slug):
+        return {"options": {}, "state": "started" if slug == T.SOVELLUS_MATTER else "stopped"}
+    c.addons.addon_info = tiedot
+    asyncio.run(_aja(hass, c))
+    assert not any(k[1] == T.SOVELLUS_MATTER for k in c.kirjaus) and not any(k[0] == "install" for k in c.kirjaus)
+    assert c.kirjaus[-1] == ("start", T.SOVELLUS_OTBR)
+
+
+def test_asennuksen_ja_kaynnistyksen_aikakatkaisu_odotetaan():
+    hass, c = _Hass({"otbr", "matter"}), _Supervisor(asennettu={T.SOVELLUS_MATTER})
+    kysytty = []
+
+    async def asenna(slug):
+        c.kirjaus.append(("install", slug))
+        raise TimeoutError("Timeout connecting to Supervisor")
+
+    async def tiedot(slug):
+        if slug == T.SOVELLUS_OTBR:
+            kysytty.append(1)
+            if len(kysytty) == 4:
+                c.asennettu.add(slug)
+        return {"installed": slug in c.asennettu, "repository": "core", "rating": 5}
+
+    async def kaynnista(slug):
+        c.kirjaus.append(("start", slug))
+        raise TimeoutError()
+    c.store.install_addon, c.store.addon_info = asenna, tiedot
+    alku = c.addons.start_addon
+
+    async def k(slug):
+        await (kaynnista if slug == T.SOVELLUS_OTBR else alku)(slug)
+    c.addons.start_addon = k
+    asyncio.run(_aja(hass, c))
+    assert T.tila_olio(hass).asennus["vaihe"] == "valmis" and [x for x in c.kirjaus if x[0] == "install"] == [("install", T.SOVELLUS_OTBR)]
+
+
+def test_kaupan_syy_ja_vaihe_eivat_huku():
+    hass, c = _Hass(), _Supervisor()
+
+    async def asenna(slug):
+        raise _Hylkays("Not enough free space")
+    c.store.install_addon = asenna
+    asyncio.run(_aja(hass, c))
+    a = T.tila_olio(hass).asennus
+    assert (a["virhe"], a["virhe_vaihe"], a["virhe_teksti"]) == ("thread_matter_epaonnistui", "matter", "Not enough free space")

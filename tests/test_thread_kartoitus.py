@@ -4,6 +4,7 @@ Spinel-koe tehdään universal-silabs-flasherin SpinelProtocolilla (vain luku). 
 tai versio ei ole OpenThread → ei Thread-riviä. Koetta ei tehdä käytössä olevalle, Z-Wave JS:n käyttämälle eikä suljetulle portille.
 """
 import asyncio
+import json
 import sys
 import types
 
@@ -47,6 +48,11 @@ def _h(zha=(), zwave=()):
     async def ei_usb():
         return {}
     h._zigbee_usb_portit = ei_usb
+    h.RADIO_UUSINTA_S = 0
+
+    async def ei_tietoja(_host):
+        return None
+    h._slzb_tiedot = ei_tietoja
     h._radiohostit = lambda annettu: ["192.168.1.31"]
     return h
 
@@ -182,3 +188,82 @@ def test_roolin_vaihto_ja_thread_estyvat_vanhassa_vaikka_nimi_osoittaa_uuteen(mo
             asyncio.run(h._thread_asenna({"host": "10.0.0.5", "portti": 7638, "nopeus": 460800, "vahvistettu": True}))
         assert spinel == []
     assert R.mac_avain("aa:bb:cc:00:00:01") == "aabbcc000001"
+
+
+def _roolit(*roolit):
+    from klevra import laitehaku
+
+    return laitehaku.slzb_tunnista(json.dumps({"Info": {"model": "SLZB-MRW10U", "hostname": "slzb-thread", "radios": [
+        {"chip_index": i, "zb_type": t} for i, t in roolit]}}).encode())
+
+
+def test_laitteen_oma_thread_rooli_riittaa_eika_radioon_kosketa(monkeypatch):
+    # Niko 23.12.2026: slzb-thread.local, radio 2 «Thread to remote OTBR» (TI), 7638. Haku nimellä ei löytänyt sitä.
+    h, koetut, spinel = _kaksi_laitetta(monkeypatch)
+    h._radiohostit = lambda annettu: ["slzb-thread.local", "10.0.0.6", "10.0.0.5"]
+    ro, zigbee = h._radioosoite(), []
+
+    async def osoitteet(nimet):
+        return {n: ["10.0.0.6" if n == "slzb-thread.local" else "10.0.0.5"] for n in nimet}
+    ro._osoitteet = osoitteet
+
+    async def tiedot(_h):
+        return _roolit((0, 0), (1, 2))
+    h._slzb_tiedot = tiedot
+
+    async def tunnista(polku, *a):
+        zigbee.append(polku)
+        return None
+    h._tunnista_radio = tunnista
+    radiot = asyncio.run(h._radio_kartoita({"host": "slzb-thread.local"}))["radiot"]
+    rivi = [r for r in radiot if r["portti"] == 7638 and r["host"] != "10.0.0.5"]
+    assert len(rivi) == 1 and rivi[0]["host"] == "10.0.0.6" and rivi[0]["thread"] is True and rivi[0]["thread_nopeus"] == 460800
+    assert spinel == [] and zigbee == []                                   # 6638 on kiinni, 7638:n rooli tiedetään
+
+
+def test_epavarma_portti_kysytaan_spinelilla_ennen_zigbeeta(monkeypatch):
+    h, _k, spinel = _kaksi_laitetta(monkeypatch)
+    zigbee = []
+
+    async def tiedot(_h):
+        return _roolit((0, 2))
+    h._slzb_tiedot = tiedot
+
+    async def tunnista(polku, *a):
+        zigbee.append(polku)
+        return None
+    h._tunnista_radio = tunnista
+    radiot = asyncio.run(h._radio_kartoita({}))["radiot"]
+    assert next(r for r in radiot if (r["host"], r["portti"]) == ("10.0.0.6", 7638))["thread"] is True
+    assert spinel == [("socket://10.0.0.6:7638", 460800)] and zigbee == []
+
+
+def test_spinel_uusitaan_kerran(monkeypatch):
+    kerrat = []
+
+    def vastaus(b):
+        kerrat.append(b)
+        return asyncio.TimeoutError() if len(kerrat) == 1 else "OPENTHREAD/1.4; CC13XX_CC26XX; Sep  1 2026"
+    moduulit, _ = _flasher(vastaus)
+    for k, v in moduulit.items():
+        monkeypatch.setitem(sys.modules, k, v)
+    assert asyncio.run(_h()._tunnista_thread("socket://10.0.0.6:7638"))[0] == "thread" and len(kerrat) == 2
+
+
+def test_otbrn_kaytossa_olevaa_radiota_ei_koeta(monkeypatch):
+    from klevra import kauppa
+
+    h, koetut, spinel = _kaksi_laitetta(monkeypatch)
+    vanhat = h.hass.config_entries.async_entries
+    h.hass.config_entries.async_entries = lambda d=None: [1] if d == "otbr" else vanhat(d)
+    tila = ["started"]
+
+    async def info(_s):
+        return {"state": tila[0], "options": {"network_device": "10.0.0.6:7638", "baudrate": "460800"}}
+    monkeypatch.setattr(kauppa, "asiakas", lambda hass: types.SimpleNamespace(addons=types.SimpleNamespace(addon_info=info)))
+    r = next(r for r in asyncio.run(h._radio_kartoita({}))["radiot"] if (r["host"], r["portti"]) == ("10.0.0.6", 7638))
+    assert r["thread"] is True and r["thread_kaytossa"] is True and ("10.0.0.6", 7638) not in koetut and spinel == []
+    monkeypatch.setattr(kauppa, "asiakas", lambda hass: (_ for _ in ()).throw(RuntimeError("supervisor")))
+    h._radioosoite().otbr = {"polku": "10.0.0.6:7638", "mac": "aabbcc000002"}
+    asyncio.run(h._radio_kartoita({}))
+    assert ("10.0.0.6", 7638) not in koetut                                # Supervisor ei vastaa: muistettu radio on varattu
