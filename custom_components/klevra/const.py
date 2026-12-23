@@ -316,6 +316,7 @@ HALLINTA_TOIMINNOT = (
     # ── 🧊 HALLINTA 127 (Home 7, Niko 23.12.2026: jääkaapin virta ei saa katketa; versionumero annetaan julkaisussa), suojatut.py ──
     "suojatut_aseta",           # {laitteet[≤200]: {id, laji: kodinkone|energiamittari}} (koko luettelo) → {suojattuja, tunniste, viittaukset[≤100]: {laji, id, nimi, laite, varma, tunnus?}}
     "suojatut_tila",            # vain luku: {suojattuja, tunniste, viittaukset}
+    "kaynnistystila",           # {entiteetti, aseta?: true} → {tulos: luettu|asetettu, tila: paalle|pois|entinen|kytkin|vaihto|tuntematon}; kirjoittaa vain «päälle» ja vain suojatulle laitteelle (kaynnistystila.py)
     "skene_ajastus_aseta",      # 🎬 HALLINTA 118 (klevra-home tilanne-ajastus-ha-1221.md): {versio, tilanteet[≤100]: {id, nimi, paivat[0=su..6=la], alku{laji: kello|aurinko}, loppu?, toiminnot[], lopeta_toiminnot[], ohita[]}} → {versio, voimassa, sijainti_asetettu, kuittaukset}
     "skene_ajastus_poista",     # {versio}: kaikki tilanteet pois
     "tilanne_ajastus_kirjoita",  # {id, nimi, paivat, alku, loppu?, toiminnot, lopeta_toiminnot, ohita, paalla, odotettu?, korvaa_muokattu?} → takaisin luettu
