@@ -68,6 +68,13 @@ async def async_setup_entry(hass, entry, async_add_entities):
         luojat.append((eid, lambda eid=eid, k=k, malli=malli: [VaraajaTeho(hass, eid, k, malli), VaraajaEnergia(hass, eid, k, malli)]))
     lisaa_kun_lahde_on(hass, entry, async_add_entities, "sensor", luojat)
 
+    # 🎬 Ajastetut tilanteet: mitä aikaa koti ajaa (tilannesensori.py).
+    skene = (getattr(hass, "data", None) or {}).get("klevra_skene_ajastus")     # skeneajastus_ha.SKENE_AVAIN
+    if skene is not None:
+        from .tilannesensori import ajastetut_tilanteet
+
+        ajastetut_tilanteet(hass, entry, async_add_entities, skene)
+
     # 🔋 1.83.1: CubicDetectorin paristo % ha-lksystemsin jännitteestä (cubicsecure.py), uudet laitteet rekisteristä.
     paristot = set()
 

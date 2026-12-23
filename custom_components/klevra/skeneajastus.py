@@ -201,6 +201,8 @@ class SkeneAjastus:
     def kirjaa(self, tapahtuma, tulos_, syy, ajettu=0, ohitettu=0):
         k = {"id": tapahtuma["id"], "hetki": tapahtuma["hetki"], "paiva": tapahtuma["paiva"], "tulos": tulos_, "syy": syy,
              "ajettu": ajettu, "ohitettu": ohitettu}
+        if tapahtuma.get("aika"):
+            k["aika"] = tapahtuma["aika"]
         self.kuittaukset.append(k)
         self.kuittaukset = self.kuittaukset[-KUITTAUKSIA_MAX:]
         return k
@@ -245,6 +247,26 @@ class SkeneAjastus:
         self.ajetut = self.ajetut[-AJETUT_MAX:]
         return ajettavat
 
+    def seuraava(self, tunnus, nyt, aurinko, sijainti_asetettu):
+        """(seuraava alku, seuraava loppu) datetime | None: samat säännöt kuin `erat`, vain luku. Jo ajettu hetki ei ole tulossa."""
+        t = next((x for x in self.tilanteet if str(x["id"]) == str(tunnus)), None)
+        if t is None:
+            return None, None
+        ulos = {"alku": None, "loppu": None}
+        for n in range(-1, 8):                               # eilinen mukaan: yön yli menevä loppu on vielä edessä
+            d = nyt.date() + timedelta(days=n)
+            if (d.isoweekday() % 7) not in t["paivat"]:
+                continue
+            s, e, _ongelma = self._hetket(t, d, nyt.tzinfo, aurinko, sijainti_asetettu)
+            for hetki, aika in (("alku", s), ("loppu", e)):
+                if ulos[hetki] is None and aika is not None and aika > nyt and self._avain(t, d, hetki) not in self.ajetut:
+                    ulos[hetki] = aika
+        return ulos["alku"], ulos["loppu"]
+
+    def viimeisin(self, tunnus):
+        """Tilanteen viimeisin kuittaus (ajettu, ohitettu tai myöhässä) tai None."""
+        return next((k for k in reversed(self.kuittaukset) if str(k.get("id")) == str(tunnus)), None)
+
     def _hetket(self, t, d, tz, aurinko, sijainti_asetettu):
         """(alku, loppu, ongelmat) päivälle d. Ongelma {hetki: syy}, kun hetkeä ei voi laskea (ei sijaintia, kaamos)."""
         ongelma = {}
@@ -273,6 +295,16 @@ class SkeneAjastus:
         return s, e, ongelma
 
 
+def hetki_teksti(h):
+    """«klo 6.45», «auringonlasku −30 min»."""
+    if h is None:
+        return None
+    if h["laji"] == "kello":
+        return f"klo {int(h['kello'][:2])}.{h['kello'][3:]}"
+    s = h["siirto_min"]
+    return ("auringonnousu" if h["aurinko"] == "nousu" else "auringonlasku") + (f" {'+' if s > 0 else '−'}{abs(s)} min" if s else "")
+
+
 def sijainti_ok(lat, lon):
     """HA:n sijainti on asetettu, kun ei puutu eikä ole 0/0."""
     try:
@@ -282,4 +314,4 @@ def sijainti_ok(lat, lon):
     return not (la == 0 and lo == 0) and la == la and lo == lo
 
 
-__all__ = ["SkeneAjastus", "SkeneVirhe", "kutsu", "puhdista", "sijainti_ok", "suunnittele", "tulos"]
+__all__ = ["SkeneAjastus", "SkeneVirhe", "hetki_teksti", "kutsu", "puhdista", "sijainti_ok", "suunnittele", "tulos"]

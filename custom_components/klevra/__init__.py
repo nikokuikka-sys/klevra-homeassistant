@@ -586,6 +586,8 @@ class Klevrasilta:
 
     def _jaettu(self, eid, tila=None):
         """Onko entiteetti jaettu Klevraan. Klevran omat ryhmät ovat aina jaettuja (1.17.0)."""
+        if "klevra_ajastus" in getattr(tila or self.hass.states.get(eid), "attributes", ()):  # 🎬 tilannesensori.py: vain HA:lle
+            return False
         if not self.suodatin or eid in self.suodatin:
             return True
         if eid == "sun.sun":  # 🌙 HALLINTA 101 (attribuutit rajattu _attribuutit:ssa)
@@ -860,6 +862,8 @@ class Klevrasilta:
         tilat = [t for t in (self.hass.states.get(e) for e in vain) if t is not None] if vain else self.hass.states.async_all()
         for tila in tilat:
             eid = tila.entity_id
+            if "klevra_ajastus" in tila.attributes:     # 🎬 tilannesensori.py: vain HA:n käyttäjälle, ei sovelluksen laitteeksi
+                continue
             if self.suodatin:
                 if not self._jaettu(eid, tila):
                     continue
