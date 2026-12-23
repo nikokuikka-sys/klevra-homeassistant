@@ -116,3 +116,4 @@ async def test_ei_lahde_sovellukseen_laitteena(hass):
     for suodatin in (set(), {_tila(hass).entity_id}):
         k = SimpleNamespace(hass=hass, suodatin=suodatin)
         assert silta._jaettu(k, _tila(hass).entity_id) is False and silta._jaettu(k, "sensor.lampo") is (not suodatin)
+        assert silta._kerää(k, vain=[_tila(hass).entity_id]) == []

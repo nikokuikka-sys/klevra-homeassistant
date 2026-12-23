@@ -862,6 +862,8 @@ class Klevrasilta:
         tilat = [t for t in (self.hass.states.get(e) for e in vain) if t is not None] if vain else self.hass.states.async_all()
         for tila in tilat:
             eid = tila.entity_id
+            if "klevra_ajastus" in tila.attributes:     # 🎬 tilannesensori.py: vain HA:n käyttäjälle, ei sovelluksen laitteeksi
+                continue
             if self.suodatin:
                 if not self._jaettu(eid, tila):
                     continue
