@@ -30,6 +30,7 @@ _LOGGER = logging.getLogger(__name__)
 DOMAIN_OTBR = "otbr"
 DOMAIN_MATTER = "matter"
 SOVELLUS_OTBR = "core_openthread_border_router"
+OMA_PORTTI = 8080                                                 # SLZB:n oman border routerin REST-rajapinta (SLZB-OS, U-mallit)
 SOVELLUS_MATTER = "core_matter_server"
 LUMELAITE = "/dev/ttyS3"
 LUME = re.compile(r"/dev/tty(S|AMA)\d{1,3}")                       # tavallisimmat piirilevyn portit: ensisijaiset
@@ -278,7 +279,31 @@ async def _kirjoita_asetukset(hass, c, info, host, portti, nopeus, varatut_radio
     tty = [str(l.get("name") or "") for l in laitteet or [] if isinstance(l, dict) and l.get("subsystem") == "tty"]
     selite = ("Laitteistoluetteloa ei saatu." if laitteet is None else "Laitteita %d, sarjaportteja %d%s." % (len(laitteet), len(tty), " (%s)" % ", ".join(sorted(tty)[:8]) if tty else ""))
     selite += "" if valikko is None else " OTBR:n valikossa %d porttia." % len(valikko)
-    raise ThreadVirhe("thread_ei_sarjaporttia") from RuntimeError(selite + (" " + str(virhe) if virhe else ""))
+    # Koneessa ei ole yhtään sarjaporttia: OTBR-sovellus ei toimi siinä lainkaan, joten ohjataan laitteen omaan border routeriin.
+    ei_yhtaan = (laitteet is not None or valikko is not None) and not tty and not valikko
+    raise ThreadVirhe("thread_kone_ilman_sarjaporttia" if ei_yhtaan else "thread_ei_sarjaporttia") from RuntimeError(selite + (" " + str(virhe) if virhe else ""))
+
+
+async def _sovellus_valmis(hass, c, host, portti):
+    """OTBR-sovellus on jo käynnissä tällä radiolla ja liitetty Home Assistantiin: ei kirjoiteta eikä käynnistetä uudelleen."""
+    if not hass.config_entries.async_entries(DOMAIN_OTBR) or not _a(await c.store.addon_info(SOVELLUS_OTBR), "installed"):
+        return False
+    info = await c.addons.addon_info(SOVELLUS_OTBR)
+    return _kaynnissa(info) and str(dict(_a(info, "options") or {}).get("network_device") or "") == "%s:%d" % (host, int(portti))
+
+
+async def _otbr_sovellus(hass, c, a, host, portti, nopeus, varatut):
+    """OpenThread Border Router -sovellus tälle radiolle: asennus, asetukset ja käynnistys."""
+    await _asenna_sovellus(c, SOVELLUS_OTBR)
+    _merkitse(a, "asetukset")
+    info = await c.addons.addon_info(SOVELLUS_OTBR)
+    await _kirjoita_asetukset(hass, c, info, host, portti, nopeus, varatut)
+    _merkitse(a, "kaynnistys")
+    try:
+        await (c.addons.restart_addon if _kaynnissa(info) else c.addons.start_addon)(SOVELLUS_OTBR)
+    except Exception as e:  # noqa: BLE001
+        if not _aikakatkaisu(e):
+            raise                              # aikakatkaisu: käynnistys jatkuu taustalla, integraatiota odotetaan
 
 
 VIRHEET = {"matter": "thread_matter_epaonnistui", "otbr": "thread_asennus_epaonnistui", "asetukset": "thread_asetukset_hylattiin",
@@ -295,16 +320,16 @@ async def _aja(hass, zt, host, portti, nopeus, asiakas=None, varatut=()):
         _merkitse(a, "matter")
         await _matter(hass, c)
         _merkitse(a, "otbr")
-        await _asenna_sovellus(c, SOVELLUS_OTBR)
-        _merkitse(a, "asetukset")
-        info = await c.addons.addon_info(SOVELLUS_OTBR)
-        await _kirjoita_asetukset(hass, c, info, host, portti, nopeus, varatut)
-        _merkitse(a, "kaynnistys")
-        try:
-            await (c.addons.restart_addon if _kaynnissa(info) else c.addons.start_addon)(SOVELLUS_OTBR)
-        except Exception as e:  # noqa: BLE001
-            if not _aikakatkaisu(e):
-                raise                          # aikakatkaisu: käynnistys jatkuu taustalla, integraatiota odotetaan alla
+        # 🔴 Toimivaa asennusta ei pureta (Home 1 23.12.2026): jos border router on jo, sovellusta ei asenneta eikä radion tilaan kosketa.
+        if muu_otbr(hass):
+            a["otbr"] = "valmis"
+        elif await _sovellus_valmis(hass, c, host, portti):
+            a["otbr"] = "sovellus"
+        elif (url := await oma_otbr(hass, host)) is not None:
+            a["otbr"] = "laite"
+            await _liita_oma(hass, url)
+        else:
+            await _otbr_sovellus(hass, c, a, host, portti, nopeus, varatut)
         _merkitse(a, "odotus")
         if not await _odota_integraatiot(hass, a):
             a["huomio"] = "thread_ei_valmis"
@@ -429,6 +454,42 @@ async def vahti(hass, varatut, asiakas=None):
         "message": "OpenThread Border Router käytti Zigbee- tai Z-Wave-verkon radiota, ja verkko olisi katkennut. Klevra pysäytti sen. "
                    "Tarkista sen Network Device -asetus: siinä pitää olla Thread-radion osoite."})
     return osuma
+
+
+async def oma_otbr(hass, ip):
+    """Vastaako laitteen oma border router (REST `/node/ba-id`)? Vain luku. Palauttaa osoitteen tai None."""
+    if not _ip(ip):
+        return None
+    try:
+        from homeassistant.helpers.aiohttp_client import async_get_clientsession
+
+        url = "http://%s:%d" % (ip, OMA_PORTTI)
+        async with asyncio.timeout(4):
+            async with async_get_clientsession(hass).get(url + "/node/ba-id", allow_redirects=False) as r:
+                return url if r.status == 200 and re.fullmatch(r"[0-9A-Fa-f]{32}", str(await r.json(content_type=None))) else None
+    except Exception:  # noqa: BLE001  ei vastausta = laitteella ei ole omaa border routeria käynnissä
+        return None
+
+
+def muu_otbr(hass):
+    """Onko Home Assistantissa jo border router, joka ei ole Klevran asentama sovellus (laitteen oma tai käyttäjän lisäämä)? Siihen ei kosketa."""
+    from urllib.parse import urlsplit
+
+    for e in hass.config_entries.async_entries(DOMAIN_OTBR):
+        host = urlsplit(str((getattr(e, "data", None) or {}).get("url") or "")).hostname
+        if host and "openthread-border-router" not in host and host not in ("127.0.0.1", "localhost"):
+            return True
+    return False
+
+
+async def _liita_oma(hass, url):
+    """Laitteen oma border router Home Assistantiin (sama kuin Lisää integraatio → OpenThread Border Router). HA asettaa sille verkon."""
+    t = await hass.config_entries.flow.async_init(DOMAIN_OTBR, context={"source": "user"}, data={"url": url})
+    virheet = dict(t.get("errors") or {})
+    if str(getattr(t.get("type"), "value", t.get("type"))) != "create_entry" and virheet.get("base") != "already_configured":
+        if t.get("flow_id"):
+            hass.config_entries.flow.async_abort(t["flow_id"])
+        raise ThreadVirhe("thread_oma_otbr_ei_liity") from RuntimeError(str(virheet.get("base") or t.get("reason") or "tuntematon"))
 
 
 async def _odota_integraatiot(hass, a):

@@ -4697,8 +4697,14 @@ class Hallinta:
             _LOGGER.debug("Klevra-SLZB-haku epäonnistui: %s", e)
             return tyhja
 
+    async def _slzb_muistiin(self, muisti, host):
+        if host not in muisti:
+            muisti[host] = await self._slzb_tiedot(host)
+        return muisti[host]
+
     async def _radio_kartoita(self, tiedot):
         from . import laitehaku
+        from . import thread as thread_moduuli
         from .radioosoite import on_ip
 
         annettu = None
@@ -4751,6 +4757,9 @@ class Hallinta:
                 elif (host, portti) in thread_ip or ((await self._ip_osoite(host)), portti) in thread_ip:
                     rivi.update(tila="ei_zigbee", zigbee=False, thread=True, thread_kaytossa=True,
                                 thread_nopeus=next(iter(thread_ip.values())))
+                elif laitehaku.oma_otbr(await self._slzb_muistiin(smlight, host), portti):
+                    # 🧵 Laitteen oma border router: radion porttiin ei oteta yhteyttä. «Ota käyttöön» liittää sen (thread._liita_oma).
+                    rivi.update(tila="ei_zigbee", zigbee=False, thread=True, oma_otbr=True, thread_kaytossa=thread_moduuli.muu_otbr(self.hass))
                 elif not await self._portti_auki(host, portti):
                     rivi.update(tila="ei_vastaa", zigbee=False)
                     # 🔌 HALLINTA 78: laite vastaa HTTP:llä mutta radion portti on kiinni → radion LAN-tila / socket-palvelin ei ole päällä.

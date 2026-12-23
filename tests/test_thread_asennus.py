@@ -264,7 +264,7 @@ def test_tyhja_luettelo_kertoo_maaran_eika_arvaa_portteja():
     _laitteisto(c, [])
     asyncio.run(_aja(hass, c))
     a = T.tila_olio(hass).asennus
-    assert a["virhe"] == "thread_ei_sarjaporttia" and a["virhe_teksti"].startswith("Laitteita 0, sarjaportteja 0.") and "does not exist" not in a["virhe_teksti"]
+    assert a["virhe"] == "thread_kone_ilman_sarjaporttia" and a["virhe_teksti"].startswith("Laitteita 0, sarjaportteja 0.") and "does not exist" not in a["virhe_teksti"]
 
 
 def test_kasin_valittu_portti_pysaytetyssa_sovelluksessa_ei_ole_toinen_radio():

@@ -204,12 +204,20 @@ def slzb_tunnista(runko):
 
 
 def thread_rooli(tiedot, portti):
-    """Laitteen oma tieto radion roolista (pysmlight ZB_TYPES: 2 = Thread). True / False, tai None = ei varmaa.
+    """Laitteen oma tieto radion roolista (pysmlight ZB_TYPES: 2 = Thread, 8 = laitteen oma border router). True / False, tai None = ei varmaa.
     Portti vastaa radiota (6638 = 0, 7638 = 1) varmasti vain, kun laite luettelee molemmat radiot."""
     roolit = (tiedot or {}).get("roolit") or {}
     if len(roolit) < 2 or (portti - 6638) // 1000 not in roolit:
         return None
-    return roolit[(portti - 6638) // 1000] == 2
+    return roolit[(portti - 6638) // 1000] in (2, OMA_OTBR)
+
+
+OMA_OTBR = 8
+
+
+def oma_otbr(tiedot, portti):
+    """Onko radio laitteen omassa border router -tilassa? Silloin sen porttiin ei oteta yhteyttä: Thread-verkko on laitteen sisällä."""
+    return bool(thread_rooli(tiedot, portti)) and tiedot["roolit"][(portti - 6638) // 1000] == OMA_OTBR
 
 
 def http_runko(vastaus):
