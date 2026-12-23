@@ -269,6 +269,32 @@ async def kirjoita_firmware(hass, host, parametrit):
         raise SlzbVirhe("slzb_ei_vastaa") from e
 
 
+def v3_flash(f, idx):
+    """Dokumentoitu `POST /api/v3/radios/<n>/flash` (SLZB-OS 3.5.0 alkaen). `eraseNvm`: uuteen rooliin vanha verkkotieto ei kuulu."""
+    return "radios/%d/flash" % (idx + 1), {"url": f["_linkki"], "version": _int(f["versio"], 0), "mode": {0: "coordinator", 2: "thread_rcp"}[f["tyyppi"]],
+                                           "channel": "release", "baud": f["baud"], "eraseNvm": True}
+
+
+async def kirjoita_radio(hass, host, info, f, idx):
+    """Radion ohjelmisto: vakaalla 3.5.0:lla ja uudemmalla API v3, vanhemmilla `/api2`. Valmistaja poistaa `/api2`:n myöhemmin.
+    v3 hylkää virheellisen pyynnön muuttamatta mitään, joten silloin käytetään vielä vanhaa kutsua."""
+    from . import threadputki as p
+
+    versio, beta = p.versio(info.get("sw_version"))
+    if versio >= p.OS_API3 and not beta:
+        try:
+            tila, _koodi = await p._v3(hass, host, *v3_flash(f, idx))
+        except p.PutkiVirhe as e:
+            raise SlzbVirhe(str(e)) from None
+        if tila == 200:
+            return True
+        if tila == 401:
+            raise SlzbVirhe("slzb_vaatii_tunnuksen")
+        if tila not in (400, 404, 405, 422):
+            return False
+    return await kirjoita_firmware(hass, host, flash_parametrit(f, idx))
+
+
 async def _aja(hass, st, host, idx, rooli, valittu, zha_kayttaa, zha_merkinnat, kirjoittaja, odotus_s, lukija=None):
     a = st.vaihto
     try:
@@ -277,7 +303,11 @@ async def _aja(hass, st, host, idx, rooli, valittu, zha_kayttaa, zha_merkinnat, 
             for entry_id in list(zha_merkinnat):
                 await hass.config_entries.async_remove(entry_id)
         _merkitse(a, "kirjoitus")
-        if not await (kirjoittaja or kirjoita_firmware)(hass, host, flash_parametrit(valittu, idx)):
+        if kirjoittaja is not None:
+            hyvaksyi = await kirjoittaja(hass, host, flash_parametrit(valittu, idx))
+        else:
+            hyvaksyi = await kirjoita_radio(hass, host, await (lukija or lue_info)(host), valittu, idx)
+        if not hyvaksyi:
             raise SlzbVirhe("slzb_flash_hylatty")
         _merkitse(a, "odotus")
         loppu = time.monotonic() + FLASH_AIKARAJA_S

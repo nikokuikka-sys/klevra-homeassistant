@@ -314,7 +314,9 @@ HUONEEN_VALOT_OHITA_MAX = 50   # huoneen_valot: Varttivahdin ohitettavien valoje
 # varoitus, kun Z-Wave on väärässä ohjaimessa tai poikki; Thread-radio tunnistetaan laitteen roolista (#319). Ei uutta HALLINTA-numeroa.
 # 1.157.3 (Home 10, Home 1 23.12.2026): radion lukitus yritetään ensimmäisen tunnin 5 min välein ja kerralla 10 min; Thread-asennus tarjoaa vain koneen
 # omat vapaat sarjaportit, käyttää laitteen omaa OTBR:ää ja kertoo oman syyn, kun koneessa ei ole sarjaporttia. Ei uutta HALLINTA-numeroa.
-LISAOSA_VERSIO = "1.157.3"
+# 1.157.4 (Home 10, Niko 23.12.2026): Thread käyttöön yhdellä napilla SMLIGHTin U-malleissa ilman OTBR-sovellusta (threadputki.py: suunnitelma, SLZB-OS:n ja
+# radion päivitys, tilan vaihto, liitos); Matter-liitoksen omat syyt; laitteen oman Thread-reitittimen osoite seuraa laitetta. Ei uutta HALLINTA-numeroa.
+LISAOSA_VERSIO = "1.157.4"
 #    HALLINTA 82 (Home 7, Home 1 18.12.2026; versionumero annetaan julkaisussa): lataus_aikataulu – laturin älylataus kotona
 #    (Shelly EVE01 HA:n kautta): virtaraja (number.*, A) ja latauskytkin (switch.*, SAMA laite) jaksoittain, enintään 6 h, palautus ja käsin-ohitus 2 h.
 #    HALLINTA 83 (Home 9, Home 1 18.12.2026; versionumero annetaan julkaisussa): ilmanvaihto_profiili – Valloxin profiili ajastimella (vallox.set_profile).
@@ -387,8 +389,8 @@ HALLINTA_TOIMINNOT = (
     "entiteetit_poissa",       # {laite_id} → laitteen pois päältä olevat entiteetit [{entiteetti, nimi, alusta, syy, voi_ottaa_kayttoon}] (vain luku)
     "entiteetti_ota_kayttoon",  # {entiteetti, vahvistettu: true}: disabled_by=integration → None (HA lataa integraation uudelleen itse)
     # ── Thread-radion ohjattu asennus (E1b, HALLINTA 74; versionumero annetaan julkaisussa) ──
-    "thread_tila",     # asennuksen vaihe + onko otbr/matter-integraatio käytössä (thread.py)
-    "thread_asenna",   # {host, portti, nopeus, vahvistettu}: OTBR + Matter Server, vain radion asetukset (thread.py)
+    "thread_tila",     # asennuksen vaihe + onko otbr/matter-integraatio käytössä (thread.py); {host, portti} → myös `suunnitelma` (threadputki.py)
+    "thread_asenna",   # {host, portti, nopeus, vahvistettu}: OTBR + Matter Server, vain radion asetukset (thread.py); putki: true → myös laitteen vaiheet
     # ── laitehaku (HALLINTA 70, Home 1 18.12.2026: Vallox lähiverkosta ilman IP-osoitetta; versionumero annetaan julkaisussa) ──
     "laitehaku",       # {domain: "vallox"}: kodin /24-aliverkko, portti 80 + WebSocket-kättely → [{host, varmistettu}] (laitehaku.py)
     "tila",            # HA-versio, integraatiot, Zigbee/Matter valmiina?

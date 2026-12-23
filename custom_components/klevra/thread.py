@@ -31,6 +31,7 @@ DOMAIN_OTBR = "otbr"
 DOMAIN_MATTER = "matter"
 SOVELLUS_OTBR = "core_openthread_border_router"
 OMA_PORTTI = 8080                                                 # SLZB:n oman border routerin REST-rajapinta (SLZB-OS, U-mallit)
+SOVELLUS_URL = "http://core-openthread-border-router:8081"         # Supervisorin sisäverkon osoite: sama, jonka sovellus ilmoittaa HA:lle
 SOVELLUS_MATTER = "core_matter_server"
 LUMELAITE = "/dev/ttyS3"
 LUME = re.compile(r"/dev/tty(S|AMA)\d{1,3}")                       # tavallisimmat piirilevyn portit: ensisijaiset
@@ -43,7 +44,8 @@ INTEGRAATIO_AIKA_S = 180
 ENSISIJAINEN_AIKA_S = 40                                          # HA etsii itse muita Thread-reitittimiä 30 s
 MUUT_AIKA_S = 10
 ODOTUS_S = 2
-NRO = {"aloitetaan": 1, "tarkistetaan": 2, "matter": 3, "otbr": 4, "asetukset": 5, "kaynnistys": 6, "odotus": 7, "valmis": 8}
+NRO = {"aloitetaan": 1, "tarkistetaan": 2, "matter": 3, "otbr": 4, "asetukset": 5, "kaynnistys": 6, "odotus": 7, "valmis": 8,
+       "laite_ohjelmisto": 4, "laite_radio": 4, "laite_tila": 4, "laite_reititin": 4}   # laitteen oma reititin (threadputki.py) korvaa vaiheet 4–6
 
 
 class ThreadVirhe(Exception):
@@ -156,8 +158,9 @@ async def tila(hass):
             "matter": bool(hass.config_entries.async_entries(DOMAIN_MATTER))}
 
 
-async def asenna(hass, host, portti, nopeus, vahvistettu, kaytossa_portit=(), tarkista=None, asiakas=None):
-    """Käynnistää asennuksen taustalle. `tarkista(host, portti)` → (Spinel-)koe; `kaytossa_portit` = [(host, portti)] ZHA/Z-Wave."""
+async def asenna(hass, host, portti, nopeus, vahvistettu, kaytossa_portit=(), tarkista=None, asiakas=None, putki=None):
+    """Käynnistää asennuksen taustalle. `tarkista(host, portti)` → (Spinel-)koe; `kaytossa_portit` = [(host, portti)] ZHA/Z-Wave.
+    `putki` = threadputki.Putki: myös laitteen omat vaiheet (ohjelmisto, radio, tila)."""
     if vahvistettu is not True:
         raise ThreadVirhe("thread_vahvistus_tarvitaan")
     if int(portti or 0) not in PORTIT:
@@ -178,8 +181,16 @@ async def asenna(hass, host, portti, nopeus, vahvistettu, kaytossa_portit=(), ta
     nyt = int(time.time())
     zt.asennus = {"vaihe": "aloitetaan", "nro": NRO["aloitetaan"], "virhe": None, "alkoi": nyt, "paivitetty": nyt,
                   "radio": "%s:%d" % (ip, int(portti))}
-    zt._tehtava = hass.async_create_task(_aja(hass, zt, ip, int(portti), int(nopeus), asiakas, tuple(kaytossa_portit)))
+    zt._tehtava = hass.async_create_task(_aja(hass, zt, ip, int(portti), int(nopeus), asiakas, tuple(kaytossa_portit), putki))
     return {"tila": "aloitettu", "radio": zt.asennus["radio"]}
+
+
+def peru(hass):
+    """Integraatio poistetaan käytöstä tai ladataan uudelleen: kesken oleva käyttöönotto ei jää kirjoittamaan laitteeseen taustalle.
+    Uusi painallus jatkaa siitä, mihin se jäi."""
+    zt = hass.data.get("klevra_thread")
+    if zt is not None and zt._tehtava is not None and not zt._tehtava.done():
+        zt._tehtava.cancel()
 
 
 async def _asenna_sovellus(c, slug):
@@ -285,8 +296,8 @@ async def _kirjoita_asetukset(hass, c, info, host, portti, nopeus, varatut_radio
 
 
 async def _sovellus_valmis(hass, c, host, portti):
-    """OTBR-sovellus on jo käynnissä tällä radiolla ja liitetty Home Assistantiin: ei kirjoiteta eikä käynnistetä uudelleen."""
-    if not hass.config_entries.async_entries(DOMAIN_OTBR) or not _a(await c.store.addon_info(SOVELLUS_OTBR), "installed"):
+    """OTBR-sovellus on jo käynnissä tällä radiolla: ei kirjoiteta eikä käynnistetä uudelleen, vaikka liitos Home Assistantiin puuttuisi."""
+    if not _a(await c.store.addon_info(SOVELLUS_OTBR), "installed"):
         return False
     info = await c.addons.addon_info(SOVELLUS_OTBR)
     return _kaynnissa(info) and str(dict(_a(info, "options") or {}).get("network_device") or "") == "%s:%d" % (host, int(portti))
@@ -310,9 +321,10 @@ VIRHEET = {"matter": "thread_matter_epaonnistui", "otbr": "thread_asennus_epaonn
            "kaynnistys": "thread_kaynnistys_epaonnistui"}
 
 
-async def _aja(hass, zt, host, portti, nopeus, asiakas=None, varatut=()):
+async def _aja(hass, zt, host, portti, nopeus, asiakas=None, varatut=(), putki=None):
     """Jokainen vaihe tarkistaa ensin, onko se jo tehty: uusi yritys jatkaa siitä, mihin edellinen jäi."""
     from . import kauppa
+    from .threadputki import PutkiVirhe
 
     a = zt.asennus
     try:
@@ -325,10 +337,20 @@ async def _aja(hass, zt, host, portti, nopeus, asiakas=None, varatut=()):
             a["otbr"] = "valmis"
         elif await _sovellus_valmis(hass, c, host, portti):
             a["otbr"] = "sovellus"
+            await _liita_sovellus(hass)
         elif (url := await oma_otbr(hass, host)) is not None:
             a["otbr"] = "laite"
             await _liita_oma(hass, url)
+        elif putki is not None and (url := await putki.aja(a, _merkitse)) is not None:
+            a["otbr"] = "laite"
+            a["radio"] = "%s:%d" % (putki.ip, int(portti))
+            await _liita_oma(hass, url)
+            if putki.muista is not None:
+                await putki.muista()
         else:
+            if putki is not None:
+                host, nopeus = putki.ip, putki.nopeus or nopeus
+                _merkitse(a, "otbr")
             await _otbr_sovellus(hass, c, a, host, portti, nopeus, varatut)
         _merkitse(a, "odotus")
         if not await _odota_integraatiot(hass, a):
@@ -336,13 +358,16 @@ async def _aja(hass, zt, host, portti, nopeus, asiakas=None, varatut=()):
         else:
             a["ensisijainen"] = await _ensisijainen(hass)
         _merkitse(a, "valmis")
-    except (ThreadVirhe, kauppa.KauppaVirhe) as e:
+    except (ThreadVirhe, PutkiVirhe, kauppa.KauppaVirhe) as e:
         a["virhe"] = str(e)
         if e.__cause__ is not None:
             a["virhe_teksti"] = _virheteksti(e.__cause__)
     except Exception as e:  # noqa: BLE001  syy jää näkyviin, ei hiljaista pysähtymistä
         a["virhe"] = VIRHEET.get(a["vaihe"], "thread_virhe")
         a["virhe_teksti"] = _virheteksti(e)
+    except asyncio.CancelledError:
+        a["virhe"] = "thread_virhe"            # peruttu: ei jää näyttämään käynnissä olevalta
+        raise
     finally:
         if a.get("virhe"):
             a["virhe_vaihe"] = a["vaihe"]
@@ -456,19 +481,32 @@ async def vahti(hass, varatut, asiakas=None):
     return osuma
 
 
-async def oma_otbr(hass, ip):
-    """Vastaako laitteen oma border router (REST `/node/ba-id`)? Vain luku. Palauttaa osoitteen tai None."""
-    if not _ip(ip):
-        return None
+async def _otbr_lue(hass, url, polku):
+    """Border routerin REST-luku. Ei vastausta → None."""
     try:
         from homeassistant.helpers.aiohttp_client import async_get_clientsession
 
-        url = "http://%s:%d" % (ip, OMA_PORTTI)
         async with asyncio.timeout(4):
-            async with async_get_clientsession(hass).get(url + "/node/ba-id", allow_redirects=False) as r:
-                return url if r.status == 200 and re.fullmatch(r"[0-9A-Fa-f]{32}", str(await r.json(content_type=None))) else None
+            async with async_get_clientsession(hass).get(url + polku, allow_redirects=False) as r:
+                return str(await r.json(content_type=None)) if r.status == 200 else None
     except Exception:  # noqa: BLE001  ei vastausta = laitteella ei ole omaa border routeria käynnissä
         return None
+
+
+async def oma_otbr_tunnus(hass, ip):
+    """Laitteen oman border routerin pysyvä tunnus (REST `/node/ba-id`) tai None. Vain luku ja vain kotiverkon osoite."""
+    t = await _otbr_lue(hass, "http://%s:%d" % (ip, OMA_PORTTI), "/node/ba-id") if _ip(ip) else None
+    return t.lower() if t and re.fullmatch(r"[0-9A-Fa-f]{32}", t) else None
+
+
+async def oma_otbr(hass, ip):
+    """Vastaako laitteen oma border router? Palauttaa osoitteen tai None."""
+    return "http://%s:%d" % (ip, OMA_PORTTI) if await oma_otbr_tunnus(hass, ip) else None
+
+
+async def otbr_rooli(hass, url):
+    """Border routerin rooli Thread-verkossa: «leader», «router», «child», «detached», «disabled» tai None."""
+    return (await _otbr_lue(hass, url, "/node/state") or "").lower() or None
 
 
 def muu_otbr(hass):
@@ -490,6 +528,20 @@ async def _liita_oma(hass, url):
         if t.get("flow_id"):
             hass.config_entries.flow.async_abort(t["flow_id"])
         raise ThreadVirhe("thread_oma_otbr_ei_liity") from RuntimeError(str(virheet.get("base") or t.get("reason") or "tuntematon"))
+
+
+async def _liita_sovellus(hass):
+    """Käynnissä oleva OTBR-sovellus Home Assistantiin, jos liitos puuttuu: ensin HA:n oma löytö, sitten sovelluksen osoite.
+    Epäonnistuminen ei kaada: `huomio` kertoo sen, eikä toimivaa Thread-verkkoa käynnistetä uudelleen."""
+    if hass.config_entries.async_entries(DOMAIN_OTBR):
+        return
+    await _vahvista_loydot(hass, DOMAIN_OTBR)
+    if hass.config_entries.async_entries(DOMAIN_OTBR):
+        return
+    try:
+        await _liita_oma(hass, SOVELLUS_URL)
+    except Exception as e:  # noqa: BLE001  näkyy huomiona «thread_ei_valmis»
+        _LOGGER.warning("Klevra: OTBR-sovellusta ei saatu liitettyä: %s", type(e).__name__)
 
 
 async def _odota_integraatiot(hass, a):

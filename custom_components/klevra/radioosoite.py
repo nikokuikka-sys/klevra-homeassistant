@@ -273,6 +273,7 @@ class RadioOsoite:
         self.muisti = {}
         self.muistipolut = {}          # polku, jolla muisti opittiin
         self.otbr = {}                 # {polku: "ip:portti", mac, nimi}: Thread-radion varmistettu laite
+        self.oma_otbr = {}             # {ip, mac, tunnus}: laitteen oma Thread-reititin, jonka osoitetta HA:n otbr-integraatio käyttää
         self.lukitut = {}              # lahde → {polku, mac, nimi}: IP:hen lukittu polku
         self.lukitus_ei = {}           # lahde → polku, jonka automaattinen lukitus peruttiin: ei yritetä uudelleen itsestään
         self.kesken = {}               # lahde → {vanha, uusi, mac, nimi}: vaihto, jota ei ole vielä todettu toimivaksi
@@ -293,12 +294,13 @@ class RadioOsoite:
         self.muisti = {k: v for k, v in (d.get("muisti") or {}).items() if isinstance(v, str)}
         self.muistipolut = {k: v for k, v in (d.get("polut") or {}).items() if isinstance(v, str)}
         self.otbr = dict(d.get("otbr") or {})
+        self.oma_otbr = dict(d.get("oma_otbr") or {})
         self.lukitut = {k: dict(v) for k, v in (d.get("lukitut") or {}).items() if isinstance(v, dict)}
         self.lukitus_ei = dict(d.get("lukitus_ei") or {})
         self.kesken = {k: dict(v) for k, v in (d.get("kesken") or {}).items() if isinstance(v, dict)}
 
     async def tallenna(self):
-        await self._varasto.async_save({"muisti": self.muisti, "polut": self.muistipolut, "otbr": self.otbr, "lukitut": self.lukitut,
+        await self._varasto.async_save({"muisti": self.muisti, "polut": self.muistipolut, "otbr": self.otbr, "oma_otbr": self.oma_otbr, "lukitut": self.lukitut,
                                          "lukitus_ei": self.lukitus_ei, "kesken": self.kesken})
 
     def kaynnista(self):
@@ -322,7 +324,7 @@ class RadioOsoite:
 
     async def _tunneittain(self, _nyt=None):
         # OTBR ensin omaan laitteeseensa; jos se jää Zigbeen tai Z-Waven radioon, vahti pysäyttää sen ennen niiden korjausta.
-        for ajo in (self.ilmoita_samannimiset, self.korjaa_otbr, self.thread_vahti, lambda: self.tarkista(korjaa=True), self.lukitse):
+        for ajo in (self.ilmoita_samannimiset, self.korjaa_otbr, self.korjaa_oma_otbr, self.thread_vahti, lambda: self.tarkista(korjaa=True), self.lukitse):
             try:
                 await ajo()
             except Exception:  # noqa: BLE001 — tausta-ajo ei saa kaataa mitään; tulos näkyy seuraavassa tarkistuksessa
@@ -696,8 +698,13 @@ class RadioOsoite:
             await self._vahdi_zwave()
             poikki = any(p["lahde"] in self.lukitut and (not self._toimii(p["entry"]) or (p["lahde"] == "zwave" and self._zwave_vaara(p["entry"])))
                          for p in self._polut())
+            # Vaihto jäi kesken HA:n sammuessa, eikä verkko palaa: ratkaistaan samassa rytmissä eikä vasta tunnin päästä.
+            kesken = any(p["lahde"] in self.kesken and not self._toimii(p["entry"]) and not self._latautuu(p["entry"]) for p in self._polut())
             nyt = time.monotonic()
-            if poikki and not self.lukitus_kesken() and nyt - self._korjattu >= 600:
+            if kesken and not self.lukitus_kesken() and nyt - self._korjattu >= 600:
+                self._korjattu = nyt
+                await self.lukitse()
+            elif poikki and not self.lukitus_kesken() and nyt - self._korjattu >= 600:
                 self._korjattu = nyt
                 await self.tarkista(korjaa=True)
         except Exception:  # noqa: BLE001 — tausta-ajo ei saa kaataa mitään
@@ -804,6 +811,14 @@ class RadioOsoite:
                 ip = jasenna(k["uusi"])[1]
                 if (await self._macit([ip])).get(ip) == k["mac"]:
                     await self._merkitse_lukituksi(lahde, k["uusi"], k["mac"], k["nimi"], self._laitteet())
+                    continue
+                # Reititin antoi samalle laitteelle uuden osoitteen katkon aikana: polku seuraa laitetta (MAC), kun sen radio vastaa siellä.
+                kaava, _host, portti = jasenna(k["uusi"])
+                siirtynyt = await self.osoite_macilla(k["mac"], ohita=(ip,), nimet=(k["nimi"],)) if not self._toimii(p["entry"]) else None
+                if siirtynyt and await self._vastaa(siirtynyt, portti):
+                    polku = "%s://%s:%d" % (kaava, siirtynyt, portti)
+                    await (self._paivita_zha if lahde == "zha" else self._paivita_zwave)(p["entry"], k["uusi"], polku)
+                    await self._merkitse_lukituksi(lahde, polku, k["mac"], k["nimi"], self._laitteet())
                 continue
             if p["polku"] == k["uusi"] or lahde == "zwave":
                 await (self._paivita_zha if lahde == "zha" else self._paivita_zwave)(p["entry"], k["uusi"], k["vanha"])
@@ -913,6 +928,49 @@ class RadioOsoite:
             await c.addons.start_addon(thread.SOVELLUS_OTBR)      # käyttäjän pysäyttämää ei käynnistetä
         self.hass.bus.async_fire("klevra_radio_osoite", {"muutokset": [{"lahde": "thread", "vanha": nd, "uusi": uusi_nd, "syy": "ip_vaihtui", "ok": True}]})
         return {"tila": "korjattu", "uusi": uusi_nd}
+
+    async def osoite_macilla(self, mac, ohita=(), nimet=()):
+        """Laitteen nykyinen IP: HA:n smlight-merkinnän osoite tai laitteen nimi (`nimet` = muistetut). Kelpaa vain, kun laite kertoo sieltä itse saman MACin."""
+        ehdokkaat = [l["host"] for l in self._laitteet() if mac_avain(l["unique_id"]) == mac and l.get("host")]
+        ehdokkaat += [n for l in self._laitteet() if mac_avain(l["unique_id"]) == mac for n in l["mdns"]] + [n for n in nimet if n]
+        ratkaistut = await self._ratkaise(sorted({x for x in ehdokkaat if on_mdns(x)}))
+        ehdokkaat = [x for x in dict.fromkeys(ratkaistut.get(x, x) for x in ehdokkaat) if on_ip(x) and x not in ohita]
+        macit = await self._macit(ehdokkaat)
+        return next((x for x in ehdokkaat if macit.get(x) == mac), None)
+
+    async def korjaa_oma_otbr(self):
+        """Laitteen oman Thread-reitittimen IP vaihtui → HA:n otbr-integraatio samaan laitteeseen uudessa osoitteessa.
+        🔴 Uusi osoite kelpaa vain, kun siellä on sama laite (MAC) ja sama border router (sen oma pysyvä tunnus)."""
+        from urllib.parse import urlsplit
+
+        from . import thread
+
+        for e in self.hass.config_entries.async_entries("otbr"):
+            osat = urlsplit(str(dict(getattr(e, "data", None) or {}).get("url") or ""))
+            ip = osat.hostname
+            if not on_ip(ip or "") or osat.port != thread.OMA_PORTTI:
+                continue                       # OTBR-sovellus tai käyttäjän oma osoite: ei kosketa
+            tunnus = await thread.oma_otbr_tunnus(self.hass, ip)
+            muisti = self.oma_otbr if self.oma_otbr.get("ip") == ip else {}
+            if tunnus and (not muisti or tunnus == muisti["tunnus"]):
+                if not muisti and (mac := (await self._macit([ip])).get(ip)):
+                    self.oma_otbr = {"ip": ip, "mac": mac, "tunnus": tunnus}
+                    await self.tallenna()
+                return {"tila": "ok"}
+            if not muisti:
+                return {"tila": "tunnistamaton"}
+            uusi = await self.osoite_macilla(muisti["mac"], ohita=(ip,))
+            if uusi is None or await thread.oma_otbr_tunnus(self.hass, uusi) != muisti["tunnus"]:
+                return {"tila": "ei_loydy"}
+            ladattu = str(getattr(e.state, "value", e.state)) == "loaded"
+            self.hass.config_entries.async_update_entry(e, data={**dict(e.data), "url": "http://%s:%d" % (uusi, thread.OMA_PORTTI)})
+            if not ladattu:                    # ladattu merkintä lataa itsensä uudelleen (otbr/__init__.py: add_update_listener)
+                await self.hass.config_entries.async_reload(e.entry_id)
+            self.oma_otbr = {**muisti, "ip": uusi}
+            await self.tallenna()
+            self.hass.bus.async_fire("klevra_radio_osoite", {"muutokset": [{"lahde": "thread", "vanha": ip, "uusi": uusi, "syy": "ip_vaihtui", "ok": True}]})
+            return {"tila": "korjattu", "uusi": uusi}
+        return None
 
     async def _paivita_zha(self, entry, vanha, uusi):
         data = dict(entry.data)

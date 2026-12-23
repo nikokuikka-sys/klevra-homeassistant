@@ -233,6 +233,24 @@ async def test_toimivaa_sovellusta_ei_kaynnisteta_uudelleen(aja, hass):
     assert a["virhe"] is None and s.tila[T.SOVELLUS_OTBR]["tila"] == "started", a
 
 
+async def test_kaynnissa_oleva_sovellus_vain_liitetaan(aja, hass, monkeypatch):
+    """Pääkoodarin huomio 23.12.2026: sovellus toimii, mutta liitos puuttuu. Asetuksia ei kirjoiteta eikä Thread-verkkoa käynnistetä uudelleen."""
+    kutsut, vastaus = [], {"type": "create_entry"}
+
+    async def init(domain, *, context=None, data=None):
+        kutsut.append((domain, data))
+        return vastaus
+    monkeypatch.setattr(hass.config_entries.flow, "async_init", init)
+    s = Supervisor(["/dev/ttyS0"], (T.SOVELLUS_MATTER, T.SOVELLUS_OTBR))
+    s.tila[T.SOVELLUS_OTBR] = {"tila": "started", "options": {**OLETUS, "device": "/dev/ttyS0", "network_device": "10.0.0.6:7638", "flow_control": False}}
+    a = await aja(s)
+    assert a["virhe"] is None and a["otbr"] == "sovellus" and not _otbr_kutsut(s), a
+    assert kutsut == [("otbr", {"url": "http://core-openthread-border-router:8081"})]
+    vastaus.update(type="abort", reason="unknown")
+    a = await aja(s)
+    assert a["virhe"] is None and a["huomio"] == "thread_ei_valmis" and not _otbr_kutsut(s), a
+
+
 async def test_oma_otbr_tunnistus_oikealla_http_vastauksella(hass, socket_enabled, monkeypatch):
     vastaus = {"runko": BA, "tila": 200}
 
