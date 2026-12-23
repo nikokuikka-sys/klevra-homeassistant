@@ -22,6 +22,8 @@ LISTA_MUUTOS_S = 90            # muutoksen jälkeen lista kulkee jokaisessa hava
 
 
 class TilanneAutomaatiot:
+    ETULIITE = ETULIITE              # vahtiautomaatio_ha.py käyttää samaa pohjaa omalla etuliitteellään
+
     def __init__(self, hass, skene):
         self.hass, self.skene = hass, skene
         self.aikataulut = {}         # id (str) → lue()-rivi + paalla, viimeksi, entity_id
@@ -45,7 +47,7 @@ class TilanneAutomaatiot:
     def _tilat(self):
         """{automaation id: State}: entiteetin nimi voi olla mitä vain, id on attribuutissa."""
         return {str(s.attributes.get("id")): s for s in self.hass.states.async_all("automation")
-                if str(s.attributes.get("id") or "").startswith(ETULIITE) and s.state in ("on", "off")}
+                if str(s.attributes.get("id") or "").startswith(self.ETULIITE) and s.state in ("on", "off")}
 
     def _rekisterista(self, idt):
         """Poistetun automaation entiteetti pois rekisteristä, kuten Home Assistantin oma editori tekee. Muuten se jäisi näkyviin «ei saatavilla»."""

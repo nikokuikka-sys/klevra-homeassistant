@@ -110,6 +110,15 @@ def _lisaosa_tiedot(hass, hallinta=None):
                 t["tilanneajastukset"] = lista
         except Exception:  # noqa: BLE001 – lisätieto ei saa estää havaintoja
             pass
+    # ❄️ HALLINTA 126: Home Assistantissa olevat vahdit samalla tahdilla.
+    v = hass.data.get("klevra_vahdit")
+    if v is not None:
+        try:
+            lista = v.havaintoon()
+            if lista is not None:
+                t["vahdit"] = lista
+        except Exception:  # noqa: BLE001 – lisätieto ei saa estää havaintoja
+            pass
     k = hass.data.get("klevra_kuorma")
     if k is not None:
         try:
@@ -321,6 +330,17 @@ async def _kaynnista_merkinta(hass, entry):
     skene = SkeneHa(hass)
     await skene.lataa()
     hass.data[SKENE_AVAIN] = skene
+    # ❄️ HALLINTA 126: vahdit automaatioina (vahtiautomaatio_ha.py). Automaatiot toimivat ilman tätä, joten virhe ei saa estää käynnistystä.
+    try:
+        from .vahtiautomaatio_ha import VAHTI_AVAIN, VahtiAutomaatiot
+
+        if hass.data.get(VAHTI_AVAIN) is not None:
+            hass.data[VAHTI_AVAIN].lopeta()          # merkinnän uudelleenlataus: vanhat kuuntelijat pois
+        vahdit = VahtiAutomaatiot(hass)
+        await vahdit.aloita()
+        hass.data[VAHTI_AVAIN] = vahdit
+    except Exception:  # noqa: BLE001
+        _LOGGER.exception("vahtien luku ei käynnistynyt")
     # ⚡ HALLINTA 86: paikallinen kuormanhallinta (kuormanhallinta_ha.py); ladataan aikataulun jälkeen (rajaa sen komennot).
     from .kuormanhallinta_ha import KUORMA_AVAIN, KuormaHa
 

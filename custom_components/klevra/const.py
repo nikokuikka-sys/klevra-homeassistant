@@ -247,7 +247,9 @@ RYHMA_MAX = 10
 # 1.153.7 / HALLINTA_VERSIO 121 (Home 8 #293): shelly_sammutusaika – Shellyn oma auto_off (valo sammuu ilman verkkoa ja HA:ta).
 # HALLINTA_VERSIO 125 (Home 10, Niko 23.12.2026 klo 8.15): tilanne_ajastus_kirjoita, tilanne_ajastus_poista, tilanne_ajastus_sisalto, tilanne_ajastukset – ajastettu
 #    tilanne on Home Assistantin oma automaatio, joka kutsuu palvelua klevra.aja_tilanne. 122–124 on varattu muille (Home 1).
-HALLINTA_VERSIO = 125
+# HALLINTA_VERSIO 126 (Home 10, Home 1 varasi 23.12.2026): vahti_kirjoita, vahti_kytke, vahti_poista, vahdit – palvelimen pakkas- ja kosteusvahti
+#    on Home Assistantin oma automaatio, joka toimii ilman nettiä ja lisäosaa.
+HALLINTA_VERSIO = 126
 HUONEEN_VALOT_OHITA_MAX = 50   # huoneen_valot: Varttivahdin ohitettavien valojen enimmäismäärä
 # 1.125.0 (Home 4 #200): LK-diagnoosi vaihe D, rakenteen muoto ja nova-alustan kokeet (vain HTTP-koodit ja muoto).
 # 1.126.0 (Home 4 #202): LK-diagnoosi, nova-kohdelista ja ketju kohteeseen (vain HTTP-koodit ja muoto).
@@ -318,6 +320,10 @@ HALLINTA_TOIMINNOT = (
     "tilanne_ajastus_poista",    # {id} → automaatio ja laitteet pois
     "tilanne_ajastus_sisalto",   # {tilanteet:[{id, nimi, toiminnot, lopeta_toiminnot, ohita}]} → vain laitteet, ei aikaa
     "tilanne_ajastukset",        # vain luku: Home Assistantissa olevat ajastetut tilanteet
+    "vahti_kirjoita",           # {id, nimi, saannot[≤6]: {anturi, alle, yli, suunta: ala|yla, laitteet[≤10]}, paalla, odotettu?, korvaa_muokattu?, aja_heti?} → {vahti: takaisin luettu}
+    "vahti_kytke",              # {id, paalla} → {vahti}; rajoihin ei kosketa
+    "vahti_poista",             # {id} → automaatiot pois
+    "vahdit",                   # vain luku: Home Assistantissa olevat vahdit
     "skene_ajastus_tila",       # vain luku: {versio, voimassa, sijainti_asetettu, kuittaukset[≤50]}
     # ── 🔌 HALLINTA 119 / 1.153.0: portti 8123 rinnalle (Home 10, Niko 21.12.2026) ──
     "portti_8123_tila",         # vain luku: {tila: kaynnissa|ei_tarvita|ei_ssl|tarvitsee_valipalvelimen|varattu|pysahtynyt|ei_tietoa, portti, ha_portti, luotettu, yhteyksia}
