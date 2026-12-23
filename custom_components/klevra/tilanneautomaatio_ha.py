@@ -44,7 +44,18 @@ class TilanneAutomaatiot:
 
     def _tilat(self):
         """{automaation id: State}: entiteetin nimi voi olla mitä vain, id on attribuutissa."""
-        return {str(s.attributes.get("id")): s for s in self.hass.states.async_all("automation") if str(s.attributes.get("id") or "").startswith(ETULIITE)}
+        return {str(s.attributes.get("id")): s for s in self.hass.states.async_all("automation")
+                if str(s.attributes.get("id") or "").startswith(ETULIITE) and s.state in ("on", "off")}
+
+    def _rekisterista(self, idt):
+        """Poistetun automaation entiteetti pois rekisteristä, kuten Home Assistantin oma editori tekee. Muuten se jäisi näkyviin «ei saatavilla»."""
+        from homeassistant.helpers import entity_registry
+
+        rek = entity_registry.async_get(self.hass)
+        for i in idt:
+            eid = rek.async_get_entity_id("automation", "automation", i)
+            if eid:
+                rek.async_remove(eid)
 
     async def paivita(self, rivit=None):
         """Lue automaatiot tiedostosta ja tilat Home Assistantista. Virheessä vanha tieto säilyy."""
@@ -64,10 +75,11 @@ class TilanneAutomaatiot:
         self.aikataulut, self.luettu = uudet, True
         uusi = [tunniste(t) + str(t["viimeksi"]) for t in uudet.values()], sorted(uudet)
         if uusi != self._tunniste:
-            self._tunniste = uusi
+            ensimmainen, self._tunniste = self._tunniste is None, uusi
             self._muuttui = time.time()
             self.skene._kerro()
-            self._heti()
+            if not ensimmainen:          # käynnistyksessä lista kulkee pääsilmukan ensimmäisessä havainnossa
+                self._heti()
         return uudet
 
     def _heti(self):
@@ -228,6 +240,7 @@ class TilanneAutomaatiot:
         except Exception as e:
             await self._palauta(h, vanhat, i, ennen)
             raise e if isinstance(e, SkeneVirhe) else SkeneVirhe("automaation_kirjoitus_epaonnistui") from e
+        self._rekisterista(omat - {r["id"] for r in rivit})      # lopetus otettiin pois
         siirretty = a.irrota(i)                 # 🔴 vasta takaisinluvun jälkeen
         await self.skene.tallenna()
         self.skene._kerro()
@@ -267,6 +280,7 @@ class TilanneAutomaatiot:
             await h._lataa_automaatiot()
             if not await self._odota(lambda s: not (omat & set(s))):
                 raise SkeneVirhe("automaatio_ei_poistunut")
+        self._rekisterista(omat)
         self.skene.a.sisallot.pop(i, None)
         self.skene.a.irrota(i)
         await self.skene.tallenna()
