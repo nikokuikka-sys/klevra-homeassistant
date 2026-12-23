@@ -238,16 +238,26 @@ async def _portti_auki(host, portti, polku=None, aikaraja=YHTEYS_AIKARAJA):
                 pass
 
 
-async def slzb_ha_info(host, aikaraja=SLZB_TUNNISTUS_AIKARAJA, portti=80):
-    """Yksi GET /ha_info (portti 80) → {malli, mac, versio} tai None. Mikä tahansa virhe = ei SLZB."""
+async def _lue_loppuun(lukija):
+    """Koko vastaus: laite voi lähettää sen useassa osassa, ja yhteys suljetaan lopuksi (Connection: close)."""
+    osat, koko = [], 0
+    while koko < SLZB_VASTAUS_MAX:
+        osa = await lukija.read(SLZB_VASTAUS_MAX - koko)
+        if not osa:
+            break
+        osat.append(osa)
+        koko += len(osa)
+    return b"".join(osat)
+
+
+async def _slzb_hae(host, polku, aikaraja, portti):
+    """Yksi GET (portti 80) → vastauksen runko tai None. Radion sokettiin ei kosketa. Mikä tahansa virhe = None."""
     kirjoittaja = None
     try:
         lukija, kirjoittaja = await asyncio.wait_for(asyncio.open_connection(host, portti), aikaraja)
-        kirjoittaja.write(f"GET /ha_info HTTP/1.1\r\nHost: {host}\r\nConnection: close\r\n\r\n".encode())
+        kirjoittaja.write(f"GET {polku} HTTP/1.1\r\nHost: {host}\r\nConnection: close\r\n\r\n".encode())
         await asyncio.wait_for(kirjoittaja.drain(), aikaraja)
-        vastaus = await asyncio.wait_for(lukija.read(SLZB_VASTAUS_MAX), aikaraja)
-        runko = http_runko(vastaus)
-        return slzb_tunnista(runko) if runko is not None else None
+        return http_runko(await asyncio.wait_for(_lue_loppuun(lukija), aikaraja))
     except Exception:  # noqa: BLE001
         return None
     finally:
@@ -256,6 +266,21 @@ async def slzb_ha_info(host, aikaraja=SLZB_TUNNISTUS_AIKARAJA, portti=80):
                 kirjoittaja.close()
             except Exception:  # noqa: BLE001
                 pass
+
+
+async def slzb_ha_info(host, aikaraja=SLZB_TUNNISTUS_AIKARAJA, portti=80):
+    """GET /ha_info → {malli, mac, versio, …} tai None."""
+    runko = await _slzb_hae(host, "/ha_info", aikaraja, portti)
+    return slzb_tunnista(runko) if runko is not None else None
+
+
+async def slzb_ha_sensors(host, aikaraja=SLZB_TUNNISTUS_AIKARAJA, portti=80):
+    """GET /ha_sensors → `Sensors`-sanakirja (pysmlight web.py `sensor_url`) tai None."""
+    try:
+        t = json.loads(bytes(await _slzb_hae(host, "/ha_sensors", aikaraja, portti) or b"").decode("utf-8", "replace"))["Sensors"]
+        return t if isinstance(t, dict) else None
+    except Exception:  # noqa: BLE001
+        return None
 
 
 async def hae_slzb(osoitteet_ja_prefixit, skanneri=None, tunnistaja=None, ohita=()):

@@ -174,7 +174,7 @@ def test_ha_kerros_oppii_ja_korjaa_ip_vaihdon():
 def test_ha_kerros_luku_ei_muuta_mitaan():
     Varasto.levy = {}
     hass, r, zha, sm = _ha("setup_retry", "192.168.32.150")
-    r.muisti = {"zha": "aa:bb:cc:01"}
+    r.muisti, r.muistipolut = {"zha": "aa:bb:cc:01"}, {"zha": "socket://192.168.32.148:7638"}
 
     async def ratk(nimet):
         return {}
@@ -279,7 +279,9 @@ def test_ha_kerros_loyto_tekee_nimesta_epaselvan_ja_kaytossa_kertoo_molemmat():
 
     async def vastaa(*a, **k):
         return True
-    r._osoitteet, r._macit, r._vastaa = osoitteet, macit, vastaa
+    async def soketit(_ip):
+        return {7638: 5}
+    r._osoitteet, r._macit, r._vastaa, r._soketit = osoitteet, macit, vastaa, soketit
     assert asyncio.run(r.kaytossa(NIMELLA[0]["polku"])) == {NIMI, "10.0.0.5", "10.0.0.6"}      # ei muistia: kumpaakaan ei koeta
     osoite[:] = ["10.0.0.5"]
     asyncio.run(r.tarkista(korjaa=True))

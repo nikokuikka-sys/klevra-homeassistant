@@ -4847,11 +4847,26 @@ class Hallinta:
 
     async def _radio_osoite(self, _tiedot):
         """Zigbee- ja Z-Wave-radion polut: IP vai laitteen nimi, toimiiko, saman laitteen varmistettu mDNS-nimi."""
-        return {"radio_osoite": await self._radioosoite().tarkista(korjaa=False)}
+        ro = self._radioosoite()
+        return {"radio_osoite": {**await ro.tarkista(korjaa=False), "lukitus": "kesken" if ro.lukitus_kesken() else None,
+                                 "lukitustulos": ro.lukitustulos}}
+
+    LUKITUS_ODOTUS_S = 20
 
     async def _radio_osoite_korjaa(self, tiedot):
         """Katkennut polku saman laitteen uuteen osoitteeseen; `nimeen: true` vaihtaa toimivankin IP:n laitteen nimeen."""
-        return {"radio_osoite": await self._radioosoite().tarkista(korjaa=True, ennaltaehkaisy=tiedot.get("nimeen") is True)}
+        ro = self._radioosoite()
+        if tiedot.get("lukitse") is True:
+            # 🔒 Yksi painallus: toimiva nimipolku saman laitteen IP:hen (radioosoite.lukitse).
+            # Vaihto kestää minuutteja (verkot tarkistetaan): se jatkuu taustalla, eikä silta odota sitä.
+            import asyncio
+
+            ro.lukitustulos = None
+            ajo = asyncio.ensure_future(ro.lukitse(pyydetty=True))
+            await asyncio.wait({ajo}, timeout=self.LUKITUS_ODOTUS_S)
+            tila = await ro.tarkista(korjaa=False)
+            return {"radio_osoite": {**tila, "muutokset": ro.lukitustulos or [], "lukitus": "kesken" if ro.lukitus_kesken() else "valmis"}}
+        return {"radio_osoite": await ro.tarkista(korjaa=True, ennaltaehkaisy=tiedot.get("nimeen") is True)}
 
     async def _kaytossa_ip(self, polut, kohteet=()):
         """Käytössä olevat (ip, portti): mDNS-nimellä käytössä oleva soketti tunnistetaan myös IP:stä (ei koeta).
