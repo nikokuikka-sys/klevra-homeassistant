@@ -170,10 +170,14 @@ def test_sijainti():
 
 def test_rekisteroinnit_118():
     c = (KOTI / "const.py").read_text()
-    assert "HALLINTA_VERSIO = 121" in c and 'LISAOSA_VERSIO = "1.153.9"' in c
+    import json
+    import re
+
+    versio = re.search(r'^LISAOSA_VERSIO = "([^"]+)"', c, re.M).group(1)
+    assert int(re.search(r"^HALLINTA_VERSIO = (\d+)", c, re.M).group(1)) >= 118
     for n in ("skene_ajastus_aseta", "skene_ajastus_poista", "skene_ajastus_tila"):
         assert f'"{n}",' in c and f"async def _{n}" in (KOTI / "hallinta.py").read_text()
-    assert '"version": "1.153.9"' in (KOTI / "manifest.json").read_text()
+    assert json.loads((KOTI / "manifest.json").read_text())["version"] == versio      # manifest ja const yhtä pitävät
     i = (KOTI / "__init__.py").read_text()
     assert "SKENE_AVAIN" in i and '"klevra_skene_ajastus"' in (KOTI / "yksimerkinta.py").read_text()
 
