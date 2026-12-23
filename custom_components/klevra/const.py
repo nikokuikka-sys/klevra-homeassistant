@@ -532,6 +532,7 @@ HALLINTA_TOIMINNOT = (
     "laite_kunto",             # lauta, OS/Core-versio, levy (laji, koko, käyttö, kuluma), käynnistysaika; vain luku
     # ── 1.27.0 (HALLINTA_VERSIO 17): Home Assistantin automaation tiedot luettavina [Niko 15.12.2026] ──
     "automaatio_tiedot",       # laukaisimet, ehdot ja toiminnot suomeksi (automaatioselite.py); vain luku
+    "liike_selvitys",          # {entiteetti} → miksi liike ei sytyttänyt valoa: ajojäljet, ehdot ja automaation tila (liikeselvitys.py); vain luku
     # ── 1.28.0 (HALLINTA_VERSIO 18): etäyhteys Cloudflaren tunnelilla [Niko 15.12.2026] ──
     "etayhteys_kaynnista",     # http-asetus (varmuuskopio + tarkistus), token Aulalta koodilla, lisäosa käyntiin
     "etayhteys_pura",          # lisäosa seis ja token pois (tunnelin poistaa Aula)
