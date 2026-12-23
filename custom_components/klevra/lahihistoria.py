@@ -173,14 +173,20 @@ async def hae(hass, alku, loppu, idt, nyt, jaettu):
         raise LiikaaVirhe()
     hass.data[VARATTU] = True
     # Haku jatkuu recorderin säikeessä, vaikka puhelin katkaisisi yhteyden: varaus vapautuu vasta, kun haku on oikeasti ohi.
-    tyo = hass.async_create_task(_lue(hass, a, osa, nyt, kysytyt))
+    # Vapautus kuuluu itse hakuun: valmistumisen kuuntelija ajetaan vasta seuraavalla kierroksella, ja nopean haun jälkeinen pyyntö saisi turhan 429:n.
+    async def varattu():
+        try:
+            return await _lue(hass, a, osa, nyt, kysytyt)
+        finally:
+            hass.data.pop(VARATTU, None)
 
-    def vapauta(t):
-        hass.data.pop(VARATTU, None)
+    tyo = hass.async_create_task(varattu())
+
+    def luettu(t):
         if not t.cancelled():
             t.exception()      # luettu: ei «never retrieved» -varoitusta, kun kukaan ei enää odota
 
-    tyo.add_done_callback(vapauta)
+    tyo.add_done_callback(luettu)
     try:
         d = await asyncio.wait_for(asyncio.shield(tyo), AIKARAJA_S)
     except asyncio.TimeoutError:

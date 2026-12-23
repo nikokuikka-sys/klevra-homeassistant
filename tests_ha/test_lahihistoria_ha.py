@@ -195,6 +195,17 @@ async def test_ilman_tallenninta_503(koti, monkeypatch):
     assert await hae(alku=viime - T, loppu=viime) == (503, {"ok": False, "syy": "ei_historiaa"})
 
 
+async def test_nopea_haku_vapauttaa_varauksen_heti(hass, monkeypatch):
+    """Haku, joka valmistuu odottamatta, ei jätä varausta seuraavalle pyynnölle (oli satunnainen 429 uudella HA:lla)."""
+    async def heti(*_a):
+        return {"laitteet": {}}
+
+    monkeypatch.setattr(H, "_lue", heti)
+    nyt = time.time()
+    for _ in range(3):
+        assert (await H.hae(hass, int(nyt) - 5 * T, int(nyt), None, nyt, lambda _e: True))["laitteet"] == {}
+
+
 async def test_etahistoria_on_sama_kuin_kotiverkossa(koti, hass, ei_jaettu, monkeypatch, caplog):
     from custom_components.klevra.hallinta import Hallinta
     from custom_components.klevra.rinnakkain import LUKUTOIMINNOT
