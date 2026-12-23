@@ -13,3 +13,22 @@ palo_kuittaa:
       description: Merkitse väärä hälytys.
       selector:
         boolean:
+
+aja_tilanne:
+  name: Aja Klevran tilanne
+  description: Klevran ajastetun tilanteen automaatio käyttää tätä. Laitteet ja turvarajat tulevat Klevra Home -sovelluksesta.
+  fields:
+    tilanne:
+      name: Tilanne
+      description: Tilanteen tunnus.
+      example: "41"
+      selector:
+        text:
+    hetki:
+      name: Hetki
+      description: Tilanteen alku tai loppu.
+      selector:
+        select:
+          options:
+            - alku
+            - loppu

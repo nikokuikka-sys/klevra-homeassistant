@@ -25,10 +25,20 @@ class SkeneHa:
         self._purut = []
         self._ajossa = False
         self.kuuntelijat = []        # sensor.py: joukko tai ajo muuttui
+        from .tilanneautomaatio_ha import TilanneAutomaatiot
+
+        self.automaatiot = TilanneAutomaatiot(hass, self)       # 🎬 HALLINTA 125
 
     async def lataa(self):
         self.a = SkeneAjastus(await self._varasto.async_load())
         self._purut.append(async_track_time_interval(self.hass, self._tick, timedelta(seconds=20)))
+        from .const import DOMAIN
+
+        async def _palvelu(kutsu):
+            await self.automaatiot.aja(kutsu.data.get("tilanne"), kutsu.data.get("hetki"), kutsu.data.get("laukaisin"))
+
+        self.hass.services.async_register(DOMAIN, "aja_tilanne", _palvelu)
+        await self.automaatiot.aloita()          # ennen omaa kierrosta: katkon alku luetaan talletetusta hetkestä
         await self._aja()
 
     async def tallenna(self):
@@ -46,6 +56,7 @@ class SkeneHa:
         for p in self._purut:
             p()
         self._purut = []
+        self.automaatiot.lopeta()
 
     def sijainti(self):
         c = self.hass.config
@@ -75,6 +86,11 @@ class SkeneHa:
         await self.tallenna()
         self._kerro()
         return {**tila, "sijainti_asetettu": self.sijainti()}
+
+    def ajastetut(self):
+        """Kaikki kodin ajastetut tilanteet näytölle: automaatiot ja vielä omassa ajastimessa olevat."""
+        omat = {str(t["id"]) for t in self.a.tilanteet}
+        return [*self.a.tilanteet, *(t for i, t in self.automaatiot.aikataulut.items() if i not in omat)]
 
     def kuvaus(self):
         return self.a.tila(self.sijainti())

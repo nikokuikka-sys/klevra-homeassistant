@@ -30,6 +30,8 @@ OHITA_MAX = 100
 KUITTAUKSIA_MAX = 50
 TAKAISIN_PAIVAA = 2
 AJETUT_MAX = 400
+TUPLA_S = 300                    # sama tilanne ja hetki ei aja kahdesti 5 minuutin sisällä (oma ajastin ja automaatio siirtymässä)
+LOPPU_OSUMA_S = 900             # automaation loppu vastaa alkupäivää, kun laskettu loppu on enintään 15 min päässä
 ENTITEETTI = re.compile(r"[a-z0-9_]{1,40}\.[a-z0-9_]{1,214}")
 KELLO = re.compile(r"([01]\d|2[0-3]):([0-5]\d)")
 LAMPO_DOMAINIT = ("climate", "water_heater")
@@ -166,14 +168,36 @@ class SkeneAjastus:
             self.tilanteet = puhdista(d.get("tilanteet") or [])
         except SkeneVirhe:
             self.tilanteet = []
+        # 🎬 HALLINTA 125: automaatioon siirrettyjen tilanteiden laitteet ({id: {nimi, toiminnot, lopeta_toiminnot, ohita}}). Aika on automaatiossa.
+        self.sisallot = {}
+        for x in d.get("sisallot") or [] if isinstance(d.get("sisallot"), list) else []:
+            try:
+                self.aseta_sisalto(x)
+            except SkeneVirhe:
+                continue
         self.kuittaukset = [k for k in (d.get("kuittaukset") or []) if isinstance(k, dict)][-KUITTAUKSIA_MAX:]
         self.ajetut = [k for k in (d.get("ajetut") or []) if isinstance(k, str)][-AJETUT_MAX:]
+        self.viime_ajo = {k: float(v) for k, v in (d.get("viime_ajo") or {}).items() if isinstance(v, (int, float))} if isinstance(d.get("viime_ajo"), dict) else {}
         v = d.get("viimeksi")
         self.viimeksi = float(v) if isinstance(v, (int, float)) and not isinstance(v, bool) else None
 
     def talteen(self):
         return {"versio": self.versio, "tilanteet": self.tilanteet, "kuittaukset": self.kuittaukset[-KUITTAUKSIA_MAX:],
-                "ajetut": self.ajetut[-AJETUT_MAX:], "viimeksi": self.viimeksi}
+                "ajetut": self.ajetut[-AJETUT_MAX:], "viimeksi": self.viimeksi, "sisallot": list(self.sisallot.values()),
+                "viime_ajo": dict(list(self.viime_ajo.items())[-AJETUT_MAX:])}
+
+    def aseta_sisalto(self, x):
+        """Automaatioon siirretyn tilanteen laitteet. Sama tarkistus kuin joukolla; aika ei kuulu tähän."""
+        t = puhdista([{**(x if isinstance(x, dict) else {}), "paivat": [0], "alku": {"laji": "kello", "kello": "00:00"}, "loppu": None}])[0]
+        s = {k: t[k] for k in ("id", "nimi", "toiminnot", "lopeta_toiminnot", "ohita")}
+        self.sisallot[str(s["id"])] = s
+        return s
+
+    def irrota(self, tunnus):
+        """Tilanne pois omasta ajastimesta (automaatio ajaa sen). Ajetut hetket jäävät muistiin, joten saman päivän ajo ei toistu."""
+        ennen = len(self.tilanteet)
+        self.tilanteet = [t for t in self.tilanteet if str(t["id"]) != str(tunnus)]
+        return len(self.tilanteet) < ennen
 
     def aseta(self, versio, tilanteet, nyt_ts):
         if isinstance(versio, bool) or not isinstance(versio, int) or versio < 0:
@@ -182,6 +206,7 @@ class SkeneAjastus:
             raise SkeneVirhe("versio_vanha")
         uudet = puhdista(tilanteet)
         self._sama_versio(versio, uudet)
+        uudet = [t for t in uudet if str(t["id"]) not in self.sisallot]      # 🔴 automaatioon siirretty ei palaa omaan ajastimeen
         self.versio, self.tilanteet = versio, uudet
         if self.viimeksi is None:
             self.viimeksi = nyt_ts          # ensimmäinen asetus: vain tulevat hetket
@@ -218,7 +243,7 @@ class SkeneAjastus:
     def _avain(self, t, paiva, hetki):
         return f"{t['id']}:{paiva.isoformat()}:{hetki}"
 
-    def erat(self, nyt, aurinko, sijainti_asetettu):
+    def erat(self, nyt, aurinko, sijainti_asetettu, tilanteet=None):
         """Hetket, jotka ovat tulleet kohdalle välillä (viimeksi, nyt]. `nyt`: aikavyöhykkeellinen datetime; `aurinko(tapahtuma, päivä)` →
         datetime | None. Palauttaa ajettavat [{id, hetki, paiva, aika, myohassa_s, toiminnot, ohita}] ja kirjaa itse ohitetut/myöhästyneet.
         🔴 Kutsuja päivittää `viimeksi` vasta tämän jälkeen."""
@@ -226,7 +251,7 @@ class SkeneAjastus:
         alku_ts = self.viimeksi if self.viimeksi is not None else ts
         ajettavat = []
         for d in (nyt.date() - timedelta(days=n) for n in range(TAKAISIN_PAIVAA, -1, -1)):
-            for t in self.tilanteet:
+            for t in self.tilanteet if tilanteet is None else tilanteet:
                 if (d.isoweekday() % 7) not in t["paivat"]:
                     continue
                 s, e, ongelma = self._hetket(t, d, nyt.tzinfo, aurinko, sijainti_asetettu)
@@ -240,9 +265,14 @@ class SkeneAjastus:
                     if aika is None or not alku_ts < aika.timestamp() <= ts:
                         continue
                     avain = self._avain(t, d, hetki)
-                    if avain in self.ajetut:
+                    if tilanteet is None and avain in self.ajetut:
+                        continue
+                    if tilanteet is None and ts - self.viime_ajo.get(f"{t['id']}:{hetki}", 0) < TUPLA_S:
+                        continue                             # automaatio ehti ajaa saman hetken
+                    if tilanteet is not None and self.viime_ajo.get(f"{t['id']}:{hetki}", 0) >= aika.timestamp() - 60:
                         continue
                     self.ajetut.append(avain)
+                    self.viime_ajo[f"{t['id']}:{hetki}"] = ts
                     myohassa = ts - aika.timestamp()
                     ev = {"id": t["id"], "hetki": hetki, "paiva": d.isoformat(), "aika": aika.isoformat(timespec="seconds"), "myohassa_s": myohassa}
                     if myohassa > MYOHASSA_AJETAAN_S:
@@ -257,7 +287,7 @@ class SkeneAjastus:
 
     def seuraava(self, tunnus, nyt, aurinko, sijainti_asetettu):
         """(seuraava alku, seuraava loppu) datetime | None: samat säännöt kuin `erat`, vain luku. Jo ajettu hetki ei ole tulossa."""
-        t = next((x for x in self.tilanteet if str(x["id"]) == str(tunnus)), None)
+        t = tunnus if isinstance(tunnus, dict) else next((x for x in self.tilanteet if str(x["id"]) == str(tunnus)), None)
         if t is None:
             return None, None
         ulos = {"alku": None, "loppu": None}
@@ -267,9 +297,47 @@ class SkeneAjastus:
                 continue
             s, e, _ongelma = self._hetket(t, d, nyt.tzinfo, aurinko, sijainti_asetettu)
             for hetki, aika in (("alku", s), ("loppu", e)):
-                if ulos[hetki] is None and aika is not None and aika > nyt and self._avain(t, d, hetki) not in self.ajetut:
+                if ulos[hetki] is None and aika is not None and aika > nyt and (t.get("automaatio") or self._avain(t, d, hetki) not in self.ajetut):
                     ulos[hetki] = aika
         return ulos["alku"], ulos["loppu"]
+
+    def automaatiosta(self, t, hetki, nyt, aurinko, sijainti_asetettu):
+        """Automaatio laukesi: ajettava erä tai None (jo ajettu tänään, väärä päivä, laitteita ei ole). `t` = aikataulu automaatiosta."""
+        s = self.sisallot.get(str(t["id"]))
+        if s is None:
+            return None
+        paiva = None
+        if hetki == "alku":
+            paiva = nyt.date()                            # päivän ehto on automaatiossa
+        else:
+            ehdokkaat = []
+            for n in (0, 1):                             # yön yli menevä loppu kuuluu eiliselle
+                d = nyt.date() - timedelta(days=n)
+                e = self._hetket(t, d, nyt.tzinfo, aurinko, sijainti_asetettu)[1] if (d.isoweekday() % 7) in t["paivat"] else None
+                if e is not None and abs((e - nyt).total_seconds()) <= LOPPU_OSUMA_S:
+                    ehdokkaat.append((abs((e - nyt).total_seconds()), d))
+            if ehdokkaat:
+                paiva = min(ehdokkaat)[1]
+            # Alku kytketty pois Home Assistantissa: loppu ajetaan vain, jos alku ehti ajaa.
+            if paiva is not None and t.get("paalla") is False and self._avain(t, paiva, "alku") not in self.ajetut:
+                return None
+        ts = nyt.timestamp()
+        if paiva is None or ts - self.viime_ajo.get(f"{s['id']}:{hetki}", 0) < TUPLA_S:      # siirtymä: oma ajastin ehti jo ajaa saman hetken
+            return None
+        self.viime_ajo[f"{s['id']}:{hetki}"] = ts
+        self.ajetut.append(self._avain(t, paiva, hetki))
+        self.ajetut = self.ajetut[-AJETUT_MAX:]
+        return self._era(s, hetki, paiva, nyt)
+
+    @staticmethod
+    def _era(s, hetki, paiva, nyt):
+        return {"id": s["id"], "hetki": hetki, "paiva": paiva.isoformat(), "aika": nyt.isoformat(timespec="seconds"), "myohassa_s": 0,
+                "toiminnot": s["toiminnot"] if hetki == "alku" else s["lopeta_toiminnot"], "ohita": s["ohita"]}
+
+    def kasin(self, tunnus, hetki, nyt):
+        """Käyttäjä painoi automaation «Suorita»: ajetaan aina, eikä se kuluta päivän ajoa."""
+        s = self.sisallot.get(str(tunnus))
+        return self._era(s, hetki, nyt.date(), nyt) if s else None
 
     def viimeisin(self, tunnus):
         """Tilanteen viimeisin kuittaus (ajettu, ohitettu tai myöhässä) tai None."""

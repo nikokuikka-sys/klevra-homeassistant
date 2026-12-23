@@ -16,7 +16,7 @@ def ajastetut_tilanteet(hass, entry, async_add_entities, skene):
     luodut = {}
     try:
         rek = entity_registry.async_get(hass)
-        nyt = {SKENE_ALKU + str(t["id"]) for t in skene.a.tilanteet}
+        nyt = {SKENE_ALKU + str(t["id"]) for t in skene.ajastetut()} | {SKENE_ALKU + i for i in skene.a.sisallot}
         for e in entity_registry.async_entries_for_config_entry(rek, entry.entry_id):
             if e.domain == "sensor" and str(e.unique_id).startswith(SKENE_ALKU) and e.unique_id not in nyt:
                 rek.async_remove(e.entity_id)
@@ -26,7 +26,7 @@ def ajastetut_tilanteet(hass, entry, async_add_entities, skene):
     @callback
     def paivita():
         uudet = []
-        for t in skene.a.tilanteet:
+        for t in skene.ajastetut():
             if str(t["id"]) not in luodut:
                 luodut[str(t["id"])] = TilanteenAjastus(skene, t)
                 uudet.append(luodut[str(t["id"])])
@@ -69,16 +69,17 @@ class TilanteenAjastus(SensorEntity):
 
     def _laske(self):
         s = self._skene
-        t = next((x for x in s.a.tilanteet if str(x["id"]) == str(self._id)), None)
+        t = next((x for x in s.ajastetut() if str(x["id"]) == str(self._id)), None)
         v = s.a.viimeisin(self._id) or {}
         viime = {"viimeisin_ajo": v.get("aika") or v.get("paiva"), "viimeisin_hetki": v.get("hetki"), "viimeisin_tulos": v.get("tulos"),
                  "viimeisin_syy": v.get("syy")}
         if t is None:
             return None, {"klevra_ajastus": True, "kodissa": False, **viime}
         self._nimi = t["nimi"] or self._nimi
-        alku, loppu = s.a.seuraava(self._id, dt_util.now(), s.aurinko, s.sijainti())
+        paalla = t.get("paalla") is not False
+        alku, loppu = s.a.seuraava(t, dt_util.now(), s.aurinko, s.sijainti()) if paalla and t["alku"] else (None, None)
         p = ("su", "ma", "ti", "ke", "to", "pe", "la")
-        return alku, {"klevra_ajastus": True, "kodissa": True, "aika": hetki_teksti(t["alku"]), "lopetus": hetki_teksti(t["loppu"]),
+        return alku, {"klevra_ajastus": True, "kodissa": True, "paalla": paalla, "automaatio": t.get("entity_id"), "aika": hetki_teksti(t["alku"]), "lopetus": hetki_teksti(t["loppu"]),
                       "paivat": ", ".join(p[d] for d in sorted(t["paivat"], key=lambda d: (d - 1) % 7)),
                       "seuraava_lopetus": loppu.isoformat(timespec="minutes") if loppu else None, **viime}
 
