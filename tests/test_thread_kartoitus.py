@@ -333,7 +333,8 @@ def test_uusi_painallus_ei_koeta_otbrn_omaa_radiota(monkeypatch):
     _otbr_kaytossa(monkeypatch, {("192.168.1.31", 7638): 460800})
     saatu = []
 
-    async def asenna(_hass, host, portti, nopeus, vahvistettu, kaytossa_portit=(), tarkista=None):
+    async def asenna(_hass, host, portti, nopeus, vahvistettu, kaytossa_portit=(), tarkista=None, putki=None):
+        assert putki is None                       # vanha sovellus ei pyydä koko putkea: laitteen vaiheita ei ajeta
         saatu.append((await tarkista(host, 7638), await tarkista(host, 6638)))
         return {"tila": "kaynnissa"}
     monkeypatch.setattr(thread, "asenna", asenna)

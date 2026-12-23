@@ -480,6 +480,26 @@ def test_kesken_jaanyt_laite_poissa_odotetaan(monkeypatch):
     assert r.lukitut["zwave"]["mac"] == VANHA
 
 
+def test_kesken_jaanyt_ja_osoite_vaihtui_katkon_aikana(monkeypatch):
+    """Pääkoodarin huomio 23.12.2026: lukitus jäi kuolleeseen IP:hen. Kahden minuutin vahti korjaa sen, ei vasta tunnin ajo."""
+    k = Koti()
+    r = _sammuta(k, monkeypatch, "latauksen jälkeen")
+    k.laitteet["10.0.0.44"], k.dns[NIMI] = k.laitteet.pop("10.0.0.5"), ["10.0.0.44"]
+    k.sm[0].data = {"host": "10.0.0.44"}
+    k._yhdista(k.zw)
+    assert k.zw.state.value == "setup_retry"
+    k.laitteet["10.0.0.5"] = {"mac": "aabbcc000077", "nimi": "slzb-muu"}      # vanhan osoitteen sai toinen laite
+    k.laitteet["10.0.0.44"]["mac"], oikea = UUSI, k.laitteet["10.0.0.44"]["mac"]
+    r._korjattu = float("-inf")
+    asyncio.run(r._vahdi())
+    assert k.polku(k.zw) == LUKITTU[1] and "zwave" in r.kesken                # MAC ei täsmää: ei siirretä
+    k.laitteet["10.0.0.44"]["mac"] = oikea
+    asyncio.run(r._vahdi())
+    assert k.polku(k.zw) == LUKITTU[1]                                       # enintään 10 min välein
+    r._korjattu = float("-inf")
+    asyncio.run(r._vahdi())
+    assert k.polku(k.zw) == LUKITTU[1].replace("10.0.0.5", "10.0.0.44") and r.lukitut["zwave"]["mac"] == VANHA and r.kesken == {}
+
 def test_epaonnistunut_palautus_yritetaan_uudelleen(monkeypatch):
     k = Koti()
     r = _ro(k, monkeypatch)

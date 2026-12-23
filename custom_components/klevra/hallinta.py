@@ -75,6 +75,7 @@ from .const import (
 
 _LOGGER = logging.getLogger(__name__)
 
+MATTER_LIITOS_AIKA_S = 240                                         # Matter Server etsii ja liittää laitteen itse; ilman rajaa vastaus voisi jäädä tulematta
 _MATTER_KOODI = re.compile(r"^(MT:[0-9A-Z.\-]{10,40}|[0-9]{11}|[0-9]{21})$")
 
 
@@ -1403,9 +1404,15 @@ class Hallinta:
         # network_only=True = laite on jo verkossa, Bluetoothia ei tarvita.
         from homeassistant.components.matter.helpers import get_matter
 
-        matter = get_matter(self.hass)
         try:
-            await matter.matter_client.commission_with_code(koodi, network_only=True)
+            matter = get_matter(self.hass)
+        except (KeyError, StopIteration, AttributeError):
+            raise Hylatty("matter_palvelin_ei_vastaa") from None      # integraatio on, mutta Matter Serveriin ei ole yhteyttä
+        try:
+            async with asyncio.timeout(MATTER_LIITOS_AIKA_S):
+                solmu = await matter.matter_client.commission_with_code(koodi, network_only=True)
+        except TimeoutError:
+            raise Hylatty("matter_aikakatkaisu") from None
         except Exception as e:  # noqa: BLE001  HA:n Matter-palvelin kertoo syyn tekstinä
             teksti = str(e).lower()
             # 🛠 1.106.1: Nikon HA:n loki. Selkeät tilat yleisen epäonnistumisen tilalle (koodia ei kirjata).
@@ -1413,8 +1420,12 @@ class Hallinta:
                 raise Hylatty("matter_jo_liitetty", {"ohje": "Laite on jo liitetty tähän Matter-verkkoon (fabric). Tarkista Matter-laitteet."}) from None
             if "no commissionable device" in teksti:
                 raise Hylatty("matter_ei_loydy", {"ohje": "Laitetta ei löytynyt. Laita laite pariutustilaan (jakokoodi uudelleen) ja varmista, että se on samassa verkossa."}) from None
-            raise
-        return {"lisatty": True}
+            # matter_server.client.exceptions (NotConnected, CannotConnect, ConnectionClosed, ConnectionFailed): palvelin, ei laite
+            if type(e).__name__ in ("NotConnected", "CannotConnect", "ConnectionClosed", "ConnectionFailed", "InvalidState"):
+                raise Hylatty("matter_palvelin_ei_vastaa") from None
+            _LOGGER.warning("Klevra: Matter-liitos ei onnistunut: %s", type(e).__name__)
+            raise Hylatty("matter_liitos_epaonnistui", {"ohje": str(e).replace(koodi, "‹koodi›")[:200]}) from None
+        return {"lisatty": True, "solmu": getattr(solmu, "node_id", None)}
 
     # ── Laitteet ja huoneet ──────────────────────────────────────────────────
 
@@ -6179,8 +6190,46 @@ class Hallinta:
         tila["uudelleenkaynnistys"] = tulos == "odottaa"
         return tila
 
-    async def _thread_tila(self, _tiedot):
-        return await self._thread("tila")
+    async def _thread_tila(self, tiedot):
+        """Asennuksen vaihe. Kun `host` ja `portti` ovat mukana, myös suunnitelma: mitä yhden napin käyttöönotto tekisi (vain luku)."""
+        tulos = await self._thread("tila")
+        if tiedot.get("host"):
+            tulos["thread"]["suunnitelma"] = await self._thread_suunnitelma(tiedot)
+        return tulos
+
+    def _putken_apurit(self):
+        """threadputken kyselyt: onko radio Zigbeen tai Z-Waven käytössä, ja kumman."""
+        from .threadputki import PutkiVirhe
+
+        async def varattu(ip, portti):
+            try:
+                return await self._radio_varattu(ip, portti)
+            except Hylatty as e:
+                raise PutkiVirhe(str(e)) from None
+
+        async def toinen(ip, portti):
+            for nimi, polut in (("zigbee", self._zha_polut()), ("zwave", self._zwave_polut())):
+                if (ip, portti) in await self._kaytossa_ip(polut, [ip]):
+                    return nimi
+            return None
+        return varattu, toinen
+
+    async def _thread_suunnitelma(self, tiedot):
+        from . import threadputki
+
+        host = self._host_kelpaa(str(tiedot.get("host") or ""))
+        if not host:
+            raise Hylatty("thread_osoite_ei_kelpaa")
+        if tiedot.get("portti") not in (6638, 7638):
+            raise Hylatty("thread_portti_ei_kelpaa")
+        ip = await self._ip_osoite(host)
+        kaytossa = await self._thread_kaytossa()
+        if kaytossa and not self.hass.config_entries.async_entries("otbr"):
+            # OTBR-sovellus on käynnissä, mutta sitä ei ole liitetty: vain liitos puuttuu, jos se käyttää tätä radiota.
+            oma = (ip, tiedot["portti"]) in kaytossa
+            return {"tila": "tehtavissa" if oma else "este", "syy": None if oma else "thread_otbr_toisella_radiolla", "laitteen_oma": False,
+                    "vaiheet": [{"avain": "liitos"}] if oma else [], "toinen_radio": None, "radio": (tiedot["portti"] - 6638) // 1000 + 1}
+        return await threadputki.suunnitelma(self.hass, ip, tiedot["portti"], *self._putken_apurit())
 
     async def _thread_kaytossa(self):
         from . import thread
@@ -6214,12 +6263,34 @@ class Hallinta:
         kaytossa = await self._kaytossa_ip(self._zha_polut() + self._zwave_polut(), [kohde])
 
         oma = await self._thread_kaytossa()
+        putki = None
+        # 🧵 Yhden napin käyttöönotto: myös laitteen ohjelmisto, radio ja tila. Sovellus on näyttänyt suunnitelman ja kysynyt vahvistuksen.
+        if tiedot.get("putki") is True and tiedot.get("vahvistettu") is True:
+            from . import slzb, threadputki
+
+            if self._koko_koti_estetty():
+                raise Hylatty("vain_omistaja")
+            vaihto = slzb.tila_olio(self.hass)._tehtava
+            if vaihto is not None and not vaihto.done():
+                raise Hylatty("thread_slzb_varattu")
+            s = await self._thread_suunnitelma(tiedot)
+            if s.get("syy"):
+                raise Hylatty(s["syy"])
+            if s["tila"] == "valmis":
+                return {"thread": {"tila": "valmis"}}      # Thread on jo käytössä: ei kosketa
+            if (kohde, tiedot.get("portti")) not in oma:
+                varattu, toinen = self._putken_apurit()
+                ro = self._radioosoite()
+                putki = threadputki.Putki(self.hass, kohde, tiedot["portti"], ro.osoite_macilla, varattu, toinen)
+                putki.muista = ro.korjaa_oma_otbr
 
         async def tarkista(ip, portti):
             from . import laitehaku
 
             if await self._radio_varattu(ip, portti):
                 raise Hylatty("thread_portti_kaytossa")
+            if putki is not None:
+                return True                    # suunnitelma on jo tarkistanut radion, ja siinä voi vielä olla toinen ohjelmisto
             # OTBR käyttää jo tätä radiota, tai laite kertoo itse roolin: radion porttiin ei tarvitse koskea.
             if (ip, portti) in oma or laitehaku.thread_rooli(await self._slzb_tiedot(ip), portti):
                 return True
@@ -6229,7 +6300,7 @@ class Hallinta:
                 return False
             return bool(await self._tunnista_thread("socket://%s:%d" % (ip, portti), nopeudet))
         tulos = await self._thread("asenna", kohde, tiedot.get("portti"), tiedot.get("nopeus"), tiedot.get("vahvistettu"),
-                                   kaytossa_portit=kaytossa, tarkista=tarkista)
+                                   kaytossa_portit=kaytossa, tarkista=tarkista, putki=putki)
         if tulos["thread"].get("tila") == "aloitettu":
             await self._radioosoite().muista_otbr(tulos["thread"]["radio"], None if on_ip(host) else host)
         return tulos
@@ -6314,6 +6385,11 @@ class Hallinta:
         if self._koko_koti_estetty():
             raise Hylatty("vain_omistaja")
         ip = await self._slzb_osoite(tiedot)
+        from . import thread
+
+        ajo = thread.tila_olio(self.hass)._tehtava
+        if ajo is not None and not ajo.done():
+            raise Hylatty("thread_slzb_varattu")    # Threadin käyttöönotto on kesken: kaksi kirjoitusta samaan laitteeseen ei käy
         # 🔴 Käytössä olevaan Zigbee- tai Z-Wave-radioon ei kirjoiteta ohjelmistoa millään luvalla (Home 1, 23.12.2026).
         if tiedot.get("vahvistettu") is True and tiedot.get("radio") in (0, 1, "0", "1") \
                 and await self._radio_varattu(ip, 6638 + 1000 * int(tiedot["radio"])):

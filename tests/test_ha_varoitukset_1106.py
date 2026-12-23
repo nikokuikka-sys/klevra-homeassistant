@@ -103,8 +103,45 @@ def test_matter_jo_liitetty_ja_ei_loydy(monkeypatch):
     with pytest.raises(hallinta.Hylatty, match="matter_ei_loydy") as e:
         asyncio.run(_matter("No commissionable device was discovered", monkeypatch)._matter_koodi({"koodi": "34970112332"}))
     assert "pariutustilaan" in e.value.tiedot["ohje"] and "34970112332" not in str(e.value.tiedot)   # koodia ei kirjata
-    with pytest.raises(RuntimeError):                                                              # muu virhe ennallaan
-        asyncio.run(_matter("jokin muu", monkeypatch)._matter_koodi({"koodi": "34970112332"}))
+    with pytest.raises(hallinta.Hylatty, match="matter_liitos_epaonnistui") as e:                  # muu virhe: oma syy ja palvelimen teksti ilman koodia
+        asyncio.run(_matter("Commission with code 34970112332 failed", monkeypatch)._matter_koodi({"koodi": "34970112332"}))
+    assert "failed" in e.value.tiedot["ohje"] and "34970112332" not in str(e.value.tiedot)
+
+
+def test_matter_palvelin_poissa_ja_aikakatkaisu(monkeypatch):
+    """iOS:n Matter-laajennus tarvitsee eri syyn, kun vika on palvelimessa eikä laitteessa."""
+    h = _matter("x", monkeypatch)
+    m = sys.modules["homeassistant.components.matter.helpers"]
+
+    def ei_yhteytta(_h):
+        raise StopIteration
+    alku, m.get_matter = m.get_matter, ei_yhteytta
+    with pytest.raises(hallinta.Hylatty, match="matter_palvelin_ei_vastaa"):
+        asyncio.run(h._matter_koodi({"koodi": "34970112332"}))
+    m.get_matter = alku
+
+    def asiakas(f):
+        m.get_matter = lambda _h: types.SimpleNamespace(matter_client=types.SimpleNamespace(commission_with_code=f))
+
+    async def poikki(_k, network_only):
+        raise type("ConnectionClosed", (Exception,), {})()
+    asiakas(poikki)
+    with pytest.raises(hallinta.Hylatty, match="matter_palvelin_ei_vastaa"):
+        asyncio.run(h._matter_koodi({"koodi": "34970112332"}))
+
+    async def jumi(_k, network_only):
+        await asyncio.sleep(30)
+    asiakas(jumi)
+    monkeypatch.setattr(hallinta, "MATTER_LIITOS_AIKA_S", 0.01)
+    with pytest.raises(hallinta.Hylatty, match="matter_aikakatkaisu"):
+        asyncio.run(h._matter_koodi({"koodi": "34970112332"}))
+
+    async def hyva(_k, network_only):
+        assert network_only is True
+        return types.SimpleNamespace(node_id=7)
+    asiakas(hyva)
+    monkeypatch.setattr(hallinta, "MATTER_LIITOS_AIKA_S", 5)
+    assert asyncio.run(h._matter_koodi({"koodi": "34970112332"})) == {"lisatty": True, "solmu": 7}
 
 
 def test_seuraajan_tila_state_eika_location_name():
