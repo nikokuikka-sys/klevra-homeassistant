@@ -370,10 +370,10 @@ def _kytke_tilatyonto(hass, entry, silta):
     """state_changed → kooste (0,5 s) ja tahti (≤ 1 / 2 s) → silta.laheta_heti. Kahva perutaan entryn mukana."""
     from homeassistant.core import callback
 
-    from .tilatyonto import Tyonto, merkittava
+    from .tilatyonto import Arvokooste, Tyonto, merkittava, turva
 
-    tyonto = Tyonto()
-    kahva = {"h": None}
+    tyonto, arvot = Tyonto(), Arvokooste()
+    kahva = {"h": None, "arvot": None}
 
     def _ajasta(viive):
         kahva["h"] = hass.loop.call_later(viive, lambda: hass.async_create_task(_pura()))
@@ -386,22 +386,37 @@ def _kytke_tilatyonto(hass, entry, silta):
         if lisaa is not None:
             _ajasta(lisaa)
 
+    def _ajasta_arvot(viive):
+        if viive is not None:
+            kahva["arvot"] = hass.loop.call_later(viive, lambda: hass.async_create_task(_pura_arvot()))
+
+    async def _pura_arvot():
+        eidit = arvot.pura()
+        if eidit:
+            await silta.laheta_heti(eidit)
+        _ajasta_arvot(arvot.jatka())
+
     # 🔴 @callback: ilman sitä HA ajaa kuuntelijan säikeessä, eikä call_later ole säieturvallinen.
     @callback
     def _muutos(ev):
         d = ev.data or {}
+        eid = str(d.get("entity_id") or "")
+        if eid.startswith("sensor."):       # 🌡️ mittaukset kootusti (≤ 1 / 10 s, vain merkittävä muutos)
+            if not silta.suodatin or silta._jaettu(eid):
+                _ajasta_arvot(arvot.tapahtuma(d.get("old_state"), d.get("new_state")))
+            return
         if not merkittava(d.get("old_state"), d.get("new_state")):
             return
-        eid = str(d.get("entity_id") or "")
         if silta.suodatin and not silta._jaettu(eid):
             return
-        viive = tyonto.tapahtuma(eid)
+        viive = tyonto.tapahtuma(eid, turva(d.get("new_state")))
         if viive is not None:
             _ajasta(viive)
 
     def _lopeta():
-        if kahva["h"] is not None:
-            kahva["h"].cancel()
+        for h in kahva.values():
+            if h is not None:
+                h.cancel()
 
     entry.async_on_unload(hass.bus.async_listen("state_changed", _muutos))
     entry.async_on_unload(_lopeta)
