@@ -181,16 +181,24 @@ class SkeneAjastus:
         if versio < self.versio:
             raise SkeneVirhe("versio_vanha")
         uudet = puhdista(tilanteet)
+        self._sama_versio(versio, uudet)
         self.versio, self.tilanteet = versio, uudet
         if self.viimeksi is None:
             self.viimeksi = nyt_ts          # ensimmäinen asetus: vain tulevat hetket
         return self.tila(None)
+
+    def _sama_versio(self, versio, uudet):
+        """🔴 Sama versio eri sisällöllä = rinnakkainen lähetys, jonka järjestystä ei tiedetä: hylätään, ja palvelin lähettää uuden version.
+        Sama sisältö uudelleen on sallittu (toistettu tehtävä)."""
+        if versio == self.versio and versio > 0 and uudet != self.tilanteet:
+            raise SkeneVirhe("versio_vanha")
 
     def poista(self, versio):
         if isinstance(versio, bool) or not isinstance(versio, int) or versio < 0:
             raise SkeneVirhe("versio_ei_kelpaa")
         if versio < self.versio:
             raise SkeneVirhe("versio_vanha")
+        self._sama_versio(versio, [])
         self.versio, self.tilanteet = versio, []
         return self.tila(None)
 
