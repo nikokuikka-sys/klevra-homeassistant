@@ -64,6 +64,8 @@ _LOGGER = logging.getLogger(__name__)
 # 🌙 1.71.0: lisäosan käynnistyshetki havaintoon. Palvelin tietää siitä, että koti palasi automaattisen päivityksen
 # uudelleenkäynnistyksen jälkeen (muuten se ilmoittaa 15 minuutin kuluttua, ettei koti palannut).
 _KAYNNISTETTY = int(__import__("time").time())
+# 🔁 HALLINTA 131: näin kauan muistetaan ajetut palokuittaukset (palvelin toistaa enintään 2 minuutin ajan).
+KUITTAUSMUISTI_S = 600
 
 # ⚡ 1.16.0: arvioidun tehon ja energian anturit (sensor.py).
 # 🧩 1.17.0: laiteryhmät kytkiminä (switch.py).
@@ -605,6 +607,7 @@ class Klevrasilta:
         # ⚡ klevra-home #569/#570: lukutoiminnot rinnakkain taustalla, tulos heti (rinnakkain.py). Muuttavat järjestyksessä.
         from .rinnakkain import Tehtavajako
 
+        self._kuittaukset = {}      # tehtävän id → (monotonic, ok, tulos), 10 min
         self._jako = Tehtavajako(self._aja_hallinta, self.laheta_tulokset_heti,
                                  lambda coro: hass.async_create_background_task(coro, "klevra_luku"))
 
@@ -1022,6 +1025,16 @@ class Klevrasilta:
         """Suorita yksi hallintatehtävä ja jätä tulos lähtemään."""
         tid = tehtava.get("id")
         alku = time.monotonic()
+        # 🔁 HALLINTA 131: palvelin toistaa palokuittauksen, jos tulos ei tullut perille. Sama tehtävä ajetaan vain kerran; toistolle annetaan
+        # ensimmäisen ajon tulos. Turvakaista ajaa tehtävät järjestyksessä, joten sama tehtävä ei ole koskaan kahdesti kesken.
+        toistuva = str(tehtava.get("toiminto") or "") == "palo_kuittaa" and tid is not None
+        if toistuva:
+            self._kuittaukset = {k: v for k, v in self._kuittaukset.items() if alku - v[0] < KUITTAUSMUISTI_S}
+            if tid in self._kuittaukset:
+                _aika, ok, tulos = self._kuittaukset[tid]
+                if not any(t.get("id") == tid for t in self._tulokset):
+                    self._tulokset.append({"id": tid, "ok": ok, "tulos": tulos, "toisto": True})
+                return
         jaettu = tehtava.get("_jaettu")
         ok, tulos = await self.hallinta.suorita(
             str(tehtava.get("toiminto") or ""), tehtava.get("tiedot") or {}
@@ -1032,6 +1045,8 @@ class Klevrasilta:
         if isinstance(jaettu, (int, float)):
             mitat["jonotus_ms"] = max(0, int((alku - jaettu) * 1000))
         self._tulokset.append({"id": tid, "ok": ok, "tulos": tulos, **mitat})
+        if toistuva:
+            self._kuittaukset[tid] = (alku, ok, tulos)
 
     # ── Pääsilmukka ──────────────────────────────────────────────────────────
 
@@ -1118,7 +1133,7 @@ class Klevrasilta:
         lahtevat = self._ilmoitukset_ulos()
         if not lahtevat:
             return
-        ok = False
+        ok, data = False, {}
         try:
             istunto = async_get_clientsession(self.hass)
             vastaus = await istunto.post(
@@ -1127,10 +1142,21 @@ class Klevrasilta:
                       "lisaosa": _lisaosa_tiedot(self.hass, self.hallinta), "ilmoitukset": lahtevat},
                 headers={OTSAKE: self.tunnus}, timeout=15)
             ok = vastaus.status == 200
+            if ok:
+                data = await vastaus.json()
         except Exception as e:  # noqa: BLE001 — pääsilmukka yrittää uudelleen
             _LOGGER.debug("Klevra: ilmoitus ei lähtenyt heti: %s", e)
         finally:
             self._ilmoitukset_valmis(lahtevat, ok)
+        # 🔴 Palvelin antaa kunkin tehtävän vain kerran, myös tämän kutsun vastauksessa. Vastausta ei ennen luettu, joten juuri silloin jonossa
+        # ollut tehtävä (esim. palohälytyksen kuittaus toisen huoneen hälyttäessä) katosi (Home 1 23.12.2026).
+        try:
+            await kierra_tunnus(self, data)
+            for komento in data.get("komennot") or []:
+                await self._aja_komento(komento)
+            await self._jako.jaa(data.get("hallinta"))
+        except Exception as e:  # noqa: BLE001 — ilmoitus lähti jo
+            _LOGGER.warning("Klevra: hälytysilmoituksen vastauksen tehtäviä ei saatu ajettua: %s", type(e).__name__)
 
     async def aja(self):
         """Lähetä tilat, odota komentoja samassa kutsussa, suorita, toista."""

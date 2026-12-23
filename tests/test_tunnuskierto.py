@@ -132,8 +132,8 @@ def test_palauta_ei_vierasta_eika_samaa():
 
 def test_kytkenta_kaikkiin_vastauksiin():
     """Pitkä kysely, heti-päivitys ja tulokset heti: jokainen vastaus käsitellään ennen komentoja."""
-    assert INIT.count("await kierra_tunnus(self, data)") == 3
-    for kohta in ("async def laheta_heti", "async def laheta_tulokset_heti", "async def aja(self)"):
+    assert INIT.count("await kierra_tunnus(self, data)") == 4
+    for kohta in ("async def laheta_heti", "async def laheta_tulokset_heti", "async def laheta_ilmoitukset_heti", "async def aja(self)"):
         osa = INIT[INIT.index(kohta):]
         osa = osa[:osa.index('data.get("komennot"')]
         assert "await kierra_tunnus(self, data)" in osa, kohta
