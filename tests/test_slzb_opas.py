@@ -237,9 +237,13 @@ def _kaksi(monkeypatch, nimi_ip="10.0.0.6", macit=None, muisti=True):
     ro, vaihdot = R.RadioOsoite.__new__(R.RadioOsoite), []
     ro.muisti = {"zha": VANHA_MAC, "zwave": VANHA_MAC} if muisti else {}
 
-    async def ratkaise(nimet):
-        return {n: nimi_ip for n in nimet if nimi_ip}
-    ro._ratkaise = ratkaise
+    async def osoitteet(nimet):
+        return {n: [nimi_ip] for n in nimet if nimi_ip}
+
+    async def lue(o):
+        return {k: R.mac_avain(v) for k, v in macit_.items() if k in o}
+    ro._osoitteet, ro._macit, ro._laitteet = osoitteet, lue, lambda: []
+    ro.muistipolut = {"zha": "socket://%s:7638" % NIMI, "zwave": "tcp://%s:6638" % NIMI} if muisti else {}
 
     async def samat():
         return h.samat
@@ -247,7 +251,7 @@ def _kaksi(monkeypatch, nimi_ip="10.0.0.6", macit=None, muisti=True):
     h._radioosoite = lambda: ro
     h._zha_polut = lambda: ["socket://%s:7638" % NIMI]
     h._zwave_polut = lambda: ["tcp://%s:6638" % NIMI]
-    macit = {"10.0.0.5": VANHA_MAC, "10.0.0.6": UUSI_MAC} if macit is None else macit
+    macit = macit_ = {"10.0.0.5": VANHA_MAC, "10.0.0.6": UUSI_MAC} if macit is None else macit
 
     async def tiedot(host):
         return {"mac": macit[host]} if host in macit else None
@@ -306,3 +310,16 @@ def test_epaselvassa_ei_kirjoiteta(monkeypatch):
 def test_toiminnot_listalla():
     const = _lataa("const")
     assert {"slzb_radiot", "slzb_rooli_vaihda", "slzb_rooli_tila"} <= set(const.HALLINTA_TOIMINNOT)
+
+
+def test_zwaven_radioon_ei_kirjoiteta_edes_luvalla():
+    kirj = []
+
+    async def k(*a):
+        kirj.append(a)
+        return True
+    for lupa in (False, True):
+        h = Hass()
+        with pytest.raises(S.SlzbVirhe, match="thread_portti_kaytossa"):
+            asyncio.run(_vaihda(h, idx=0, rooli="thread", kirjoittaja=k, poista_zha=lupa, varatut={("192.168.68.103", 6638)}))
+        assert kirj == [] and h.poistettu == []

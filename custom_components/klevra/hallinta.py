@@ -4565,6 +4565,7 @@ class Hallinta:
     # 🔴 Ei arvausta: kirjasto puuttuu, ei vastausta tai versio ei ole OpenThread-merkkijono → None (rivi jää «ei_zigbee»).
     # 🔴 Kutsutaan vasta, kun ZNP/EZSP-koe epäonnistui, portti on auki eikä sitä käytä ZHA tai Z-Wave JS.
     RADIO_THREAD_NOPEUDET = (460800,)
+    RADIO_UUSINTA_S = 1.0
 
     @staticmethod
     def _thread_versio_kelpaa(versio):
@@ -4580,10 +4581,12 @@ class Hallinta:
             from universal_silabs_flasher.flasher import Flasher
         except Exception:  # noqa: BLE001  kirjasto ei ole asennettu: ei arvata
             return None
-        for baud in nopeudet or self.RADIO_THREAD_NOPEUDET:
+        # Uusinta: SLZB palvelee yhtä asiakasta, ja edellinen koe on juuri sulkenut yhteyden samaan porttiin.
+        for baud in [b for b in (nopeudet or self.RADIO_THREAD_NOPEUDET) for _ in range(2)]:
             try:
                 tulos = await asyncio.wait_for(Flasher(device=polku).probe_spinel(baud), 15)
             except Exception:  # noqa: BLE001  ei Spinel-vastausta tällä nopeudella
+                await asyncio.sleep(self.RADIO_UUSINTA_S)
                 continue
             versio = getattr(getattr(tulos, "version", None), "orig_version", None) or str(getattr(tulos, "version", "") or "")
             if self._thread_versio_kelpaa(versio):
@@ -4695,6 +4698,9 @@ class Hallinta:
             return tyhja
 
     async def _radio_kartoita(self, tiedot):
+        from . import laitehaku
+        from .radioosoite import on_ip
+
         annettu = None
         if tiedot.get("host"):
             annettu = self._host_kelpaa(tiedot.get("host"))
@@ -4702,21 +4708,19 @@ class Hallinta:
                 raise Hylatty("radio_osoite_ei_kelpaa")
         kaytossa = self._zha_polut()
         await self._nimet_yksilolliset()
-        kaytossa_ip = await self._kaytossa_ip(kaytossa)
         # 🔴 Z-Wave JS:n käyttämää radiota ei koeta (Home 3 16.12.2026): SLZB palvelee yhtä asiakasta, ja Zigbee-koe
         # samaan porttiin katkaisisi Z-Wave-verkon. Rivi näkyy tilalla `zwave_kayttaa`.
         zwave_polut = self._zwave_polut()
-        zwave_ip = await self._kaytossa_ip(zwave_polut)
         thread_ip = await self._thread_kaytossa()   # 🧵 OTBR:n radio: koe katkaisisi Thread-verkon
         hostit = self._radiohostit(annettu)
         # 📡 HALLINTA 78: SLZB ei aina näy HA:ssa (ei smlight-merkintää eikä zeroconf-löytöä). Kun ehdokkaita ei ole tai käyttäjä
         # painoi «Etsi lähiverkosta» (`etsi`), haetaan kodin /24-aliverkosta kertaluonteisesti (laitehaku.hae_slzb).
         haku = None
         if tiedot.get("etsi") or not hostit:
-            # Haku avaa radion portit: OTBR:n laite jätetään siitä pois ja näytetään suoraan.
-            hostit = list(dict.fromkeys(hostit + [ip for ip, _p in thread_ip]))
-            haku = await self._slzb_haku(hostit)
-            hostit = list(dict.fromkeys(hostit + [l["host"] for l in haku["laitteet"]]))[:4]
+            # Haku avaa radion portit: käytössä olevat osoitteet jätetään siitä pois ja näytetään suoraan.
+            varatut = [h for h in sorted({h for h, _p in [*await self._kaytossa_ip(kaytossa + zwave_polut), *thread_ip]}) if on_ip(h)]
+            haku = await self._slzb_haku(list(dict.fromkeys(hostit + varatut)))
+            hostit = list(dict.fromkeys(hostit + varatut + [l["host"] for l in haku["laitteet"]]))[:4]
         radiot = []
         smlight = {}
         # 🧹 Vanhat osoitteet (Niko 18.12.2026 klo 18.41): sama laite (MAC) uudessa osoitteessa → vanhaa ei näytetä. Vain kun osoitteita on 2+.
@@ -4726,6 +4730,16 @@ class Hallinta:
             for h_, t_ in zip(hostit, await asyncio.gather(*[self._slzb_tiedot(x) for x in hostit])):
                 smlight[h_] = t_
             hostit = self._ilman_vanhoja_osoitteita(hostit, smlight, self._radio_macit())
+        # 🔴 Nimi IP:ksi ennen kokeita: Spinel-kokeen yhteydelle on 1 s nimen ratkaisu mukaan lukien (flasher CONNECT_TIMEOUT), ja
+        # hitaasti ratkeava .local näytti siltä, ettei radio ole Thread (Niko 23.12.2026).
+        ratkaistut = await self._radioosoite()._ratkaise([h for h in hostit if not on_ip(h)]) if any(not on_ip(h) for h in hostit) else {}
+        for nimi, ip in ratkaistut.items():
+            if nimi in smlight:
+                smlight.setdefault(ip, smlight[nimi])
+        hostit = list(dict.fromkeys(ratkaistut.get(h, h) for h in hostit))
+        kohteet = [h for h in hostit if on_ip(h)]
+        kaytossa_ip = await self._kaytossa_ip(kaytossa, kohteet)
+        zwave_ip = await self._kaytossa_ip(zwave_polut, kohteet)
         for host in hostit:
             for portti in self.RADIO_PORTIT:
                 polku = "socket://%s:%d" % (host, portti)
@@ -4754,12 +4768,20 @@ class Hallinta:
                         if piiri:
                             rivi["piiri"] = piiri
                 else:
-                    t = await self._tunnista_radio(polku)
+                    if host not in smlight:
+                        smlight[host] = await self._slzb_tiedot(host)
+                    rooli = laitehaku.thread_rooli(smlight[host], portti)
+                    # 🧵 Laite kertoo itse radion roolin: Zigbee-koetta ei tehdä Thread-radiolle. Jos rooli on jommallakummalla
+                    # radiolla mutta portti ei ole varma, kysytään ensin Spinelillä.
+                    th = ("thread", self.RADIO_THREAD_NOPEUDET[0], None) if rooli else None
+                    if rooli is None and 2 in ((smlight[host] or {}).get("roolit") or {}).values():
+                        th = await self._tunnista_thread(polku)
+                    t = None if th else await self._tunnista_radio(polku)
                     if t:
                         rivi.update(tila="zigbee", zigbee=True, radiotyyppi=t[0], nopeus=t[1])
                     else:
                         rivi.update(tila="ei_zigbee", zigbee=False)
-                        self._thread_rivi(rivi, await self._tunnista_thread(polku))
+                        self._thread_rivi(rivi, th or await self._tunnista_thread(polku))
                 radiot.append(rivi)
         # 🔌 1.54.0: USB-tikut (esim. SLZB-07Mg24) samaan listaan.
         for polku, kuvaus in list((await self._zigbee_usb_portit()).items())[:4]:
@@ -4825,14 +4847,31 @@ class Hallinta:
 
     async def _radio_osoite(self, _tiedot):
         """Zigbee- ja Z-Wave-radion polut: IP vai laitteen nimi, toimiiko, saman laitteen varmistettu mDNS-nimi."""
-        return {"radio_osoite": await self._radioosoite().tarkista(korjaa=False)}
+        ro = self._radioosoite()
+        return {"radio_osoite": {**await ro.tarkista(korjaa=False), "lukitus": "kesken" if ro.lukitus_kesken() else None,
+                                 "lukitustulos": ro.lukitustulos}}
+
+    LUKITUS_ODOTUS_S = 20
 
     async def _radio_osoite_korjaa(self, tiedot):
         """Katkennut polku saman laitteen uuteen osoitteeseen; `nimeen: true` vaihtaa toimivankin IP:n laitteen nimeen."""
-        return {"radio_osoite": await self._radioosoite().tarkista(korjaa=True, ennaltaehkaisy=tiedot.get("nimeen") is True)}
+        ro = self._radioosoite()
+        if tiedot.get("lukitse") is True:
+            # 🔒 Yksi painallus: toimiva nimipolku saman laitteen IP:hen (radioosoite.lukitse).
+            # Vaihto kestää minuutteja (verkot tarkistetaan): se jatkuu taustalla, eikä silta odota sitä.
+            import asyncio
 
-    async def _kaytossa_ip(self, polut):
-        """Käytössä olevat (ip, portti): mDNS-nimellä käytössä oleva soketti tunnistetaan myös IP:stä (ei koeta)."""
+            ro.lukitustulos = None
+            ajo = asyncio.ensure_future(ro.lukitse(pyydetty=True))
+            await asyncio.wait({ajo}, timeout=self.LUKITUS_ODOTUS_S)
+            tila = await ro.tarkista(korjaa=False)
+            return {"radio_osoite": {**tila, "muutokset": ro.lukitustulos or [], "lukitus": "kesken" if ro.lukitus_kesken() else "valmis"}}
+        return {"radio_osoite": await ro.tarkista(korjaa=True, ennaltaehkaisy=tiedot.get("nimeen") is True)}
+
+    async def _kaytossa_ip(self, polut, kohteet=()):
+        """Käytössä olevat (ip, portti): mDNS-nimellä käytössä oleva soketti tunnistetaan myös IP:stä (ei koeta).
+        🔴 Kaksi samannimistä SLZB:tä: nimi voi ratketa toiseen laitteeseen, joten mukana on myös muistetun laitteen osoite.
+        `kohteet`: IP:t, joihin ollaan koskemassa (radioosoite.kaytossa)."""
         from .radioosoite import jasenna, on_mdns
 
         ulos = set()
@@ -4842,9 +4881,7 @@ class Hallinta:
                 continue
             ulos.add((o[1], o[2]))
             if on_mdns(o[1]):
-                ip = (await self._radioosoite()._ratkaise([o[1]])).get(o[1])
-                if ip:
-                    ulos.add((ip, o[2]))
+                ulos |= {(h, o[2]) for h in await self._radioosoite().kaytossa(p, kohteet)}
         return ulos
 
     # ═══ 🔁 PALAAMATTOMAT ZIGBEE-LAITTEET RADION VAIHDON JÄLKEEN (palaavat.py) [Niko 16.12.2026] ═══
@@ -6158,22 +6195,35 @@ class Hallinta:
         if not host:
             raise Hylatty("thread_osoite_ei_kelpaa")
         # 🔴 Käytössä olevat portit (ZHA, Z-Wave JS): ei oteta. Kokeen tekee sama Spinel-tunnistus kuin kartoituksessa.
-        kaytossa = set(await self._kaytossa_ip(self._zha_polut())) | set(await self._kaytossa_ip(self._zwave_polut()))
+        from . import thread
+        from .radioosoite import on_ip
+
+        try:
+            kohde = await thread.ratkaise_osoite(host)
+        except thread.ThreadVirhe as e:
+            raise Hylatty(str(e)) from None
+        kaytossa = await self._kaytossa_ip(self._zha_polut() + self._zwave_polut(), [kohde])
 
         oma = await self._thread_kaytossa()
 
         async def tarkista(ip, portti):
+            from . import laitehaku
+
             if await self._radio_varattu(ip, portti):
                 raise Hylatty("thread_portti_kaytossa")
-            if (ip, portti) in oma:
-                return True                    # OTBR käyttää jo tätä radiota: uusinta ei koeta sitä
+            # OTBR käyttää jo tätä radiota, tai laite kertoo itse roolin: radion porttiin ei tarvitse koskea.
+            if (ip, portti) in oma or laitehaku.thread_rooli(await self._slzb_tiedot(ip), portti):
+                return True
             try:
                 nopeudet = (int(tiedot.get("nopeus")),)
             except (TypeError, ValueError):
                 return False
             return bool(await self._tunnista_thread("socket://%s:%d" % (ip, portti), nopeudet))
-        return await self._thread("asenna", host, tiedot.get("portti"), tiedot.get("nopeus"), tiedot.get("vahvistettu"),
-                                  kaytossa_portit=kaytossa, tarkista=tarkista)
+        tulos = await self._thread("asenna", kohde, tiedot.get("portti"), tiedot.get("nopeus"), tiedot.get("vahvistettu"),
+                                   kaytossa_portit=kaytossa, tarkista=tarkista)
+        if tulos["thread"].get("tila") == "aloitettu":
+            await self._radioosoite().muista_otbr(tulos["thread"]["radio"], None if on_ip(host) else host)
+        return tulos
 
     # ── 📻 Radio-opas: SLZB-radioiden roolit ja roolin vaihto (HALLINTA 79, slzb.py) ──
 
@@ -6207,7 +6257,7 @@ class Hallinta:
             ulos = []
             for e in self.hass.config_entries.async_entries("zha"):
                 laite = dict(dict(getattr(e, "data", None) or {}).get("device") or {})
-                if laite.get("path") and (ip, int(portti)) in await self._kaytossa_ip([str(laite["path"])]):
+                if laite.get("path") and (ip, int(portti)) in await self._kaytossa_ip([str(laite["path"])], [ip]):
                     ulos.append(e.entry_id)
             return ulos
         return haku
@@ -6260,7 +6310,8 @@ class Hallinta:
                 and await self._radio_varattu(ip, 6638 + 1000 * int(tiedot["radio"])):
             raise Hylatty("thread_portti_kaytossa")
         return await self._slzb("vaihda", ip, tiedot.get("radio"), str(tiedot.get("rooli") or ""), tiedot.get("vahvistettu"),
-                                poista_zha=tiedot.get("poista_zha") is True, zha_haku=self._zha_haku())
+                                poista_zha=tiedot.get("poista_zha") is True, zha_haku=self._zha_haku(),
+                                varatut=await self._kaytossa_ip(self._zwave_polut(), [ip]))
 
     async def _slzb_rooli_tila(self, _tiedot):
         return await self._slzb("tila")

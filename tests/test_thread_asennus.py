@@ -164,6 +164,17 @@ def test_toiminnot_rekisteroity():
     assert hasattr(hallinta.Hallinta, "_thread_asenna") and hasattr(hallinta.Hallinta, "_thread_tila")
 
 
+def test_nimi_kahteen_laitteeseen_ei_ratkea():
+    async def aja(ipt):
+        async def g(*a, **k):
+            return [(2, 1, 6, "", (ip, 0)) for ip in ipt]
+        asyncio.get_running_loop().getaddrinfo = g
+        return await T.ratkaise_osoite("slzb-mrw10u.local")
+    assert asyncio.run(aja(["10.0.0.5", "10.0.0.5"])) == "10.0.0.5"
+    with pytest.raises(T.ThreadVirhe, match="thread_osoite_ei_ratkea"):
+        asyncio.run(aja(["10.0.0.5", "10.0.0.6"]))
+
+
 # ── Asennus aidolla laitteella pysähtyi 23.12.2026: Supervisor hylkää lumeportin, jota ei ole laitteistossa ──
 class _Hylkays(Exception):
     """aiohasupervisor.SupervisorBadRequestError"""
@@ -334,3 +345,15 @@ def test_vahti_ei_pysayta_arvauksella():
         raise TimeoutError()
     c.store.addon_info = virhe
     assert _vahti(c, {("10.0.0.5", 7638)}) == (None, [], [])
+
+
+def test_zigbeen_radioon_jaanyt_otbr_osoite_vaihdetaan():
+    """Kodin tapaus 23.12.2026: OTBR:ään oli asetettu käsin Zigbee-laitteen osoite. Oikea radio kelpaa, muuta ei ylikirjoiteta."""
+    vanhat = {"device": "/dev/ttyS1", "network_device": "10.0.0.5:7638", "nat64": True}
+    for varatut, virhe in (({("10.0.0.5", 7638)}, None), ({("10.0.0.5", 6638)}, "thread_otbr_toisella_radiolla"), ((), "thread_otbr_toisella_radiolla")):
+        hass, c = _Hass({"otbr", "matter"}), _Supervisor(asennettu={T.SOVELLUS_MATTER, T.SOVELLUS_OTBR}, options=dict(vanhat))
+        asyncio.run(_aja(hass, c, kaytossa_portit=varatut))
+        a = T.tila_olio(hass).asennus
+        assert a["virhe"] == virhe
+        o = [k[2]["options"] for k in c.kirjaus if k[0] == "options" and k[1] == T.SOVELLUS_OTBR and "options" in k[2]]
+        assert [x["network_device"] for x in o] == ([] if virhe else ["192.168.1.31:6638"]) and all(x["nat64"] and x["device"] == "/dev/ttyS1" for x in o)

@@ -310,7 +310,9 @@ HUONEEN_VALOT_OHITA_MAX = 50   # huoneen_valot: Varttivahdin ohitettavien valoje
 # 1.157.1 (Home 10, Niko 23.12.2026): Thread-asennus valitsee olemassa olevan sarjaportin, jatkaa keskeneräisestä, kertoo vaiheen ja syyn ja valitsee
 # ensisijaisen verkon; OTBR:n radiota ei koeta, ja vahti pysäyttää OTBR:n Zigbeen tai Z-Waven radiosta; käytössä olevaan radioon ei kirjoiteta (MAC);
 # radion vaihto vaatii tuoreen varmuuskopion ja vastaavan uuden radion; ilmoitus kahdesta samannimisestä SLZB:stä. Ei uutta HALLINTA-numeroa.
-LISAOSA_VERSIO = "1.157.1"
+# 1.157.2 (Home 10, Niko 23.12.2026): Zigbeen ja Z-Waven nimipolku lukitaan saman laitteen IP:hen (MAC, avoin yhteys, oikea verkko) ja seuraa MACia;
+# varoitus, kun Z-Wave on väärässä ohjaimessa tai poikki; Thread-radio tunnistetaan laitteen roolista (#319). Ei uutta HALLINTA-numeroa.
+LISAOSA_VERSIO = "1.157.2"
 #    HALLINTA 82 (Home 7, Home 1 18.12.2026; versionumero annetaan julkaisussa): lataus_aikataulu – laturin älylataus kotona
 #    (Shelly EVE01 HA:n kautta): virtaraja (number.*, A) ja latauskytkin (switch.*, SAMA laite) jaksoittain, enintään 6 h, palautus ja käsin-ohitus 2 h.
 #    HALLINTA 83 (Home 9, Home 1 18.12.2026; versionumero annetaan julkaisussa): ilmanvaihto_profiili – Valloxin profiili ajastimella (vallox.set_profile).

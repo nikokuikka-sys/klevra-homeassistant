@@ -69,13 +69,14 @@ def _aikakatkaisu(e):
     return isinstance(e, (TimeoutError, asyncio.TimeoutError, ConnectionError))
 
 
-def otbr_asetukset(vanhat, host, portti, nopeus, lume=LUMELAITE):
+def otbr_asetukset(vanhat, host, portti, nopeus, lume=LUMELAITE, varatut=()):
     """Puhdas: nykyiset asetukset + vain radion kentät. Heittää ThreadVirhe, jos OTBR käyttää jo toista radiota."""
     vanhat = dict(vanhat or {})
     uusi_nd = "%s:%d" % (host, int(portti))
     nyk_nd = str(vanhat.get("network_device") or "")
     nyk_dev = str(vanhat.get("device") or "")
-    if nyk_nd and nyk_nd != uusi_nd:
+    # 🔴 Zigbeen tai Z-Waven radioon jäänyt osoite on väärä (`varatut`): se vaihdetaan. Muuta radiota ei ylikirjoiteta.
+    if nyk_nd and nyk_nd != uusi_nd and nyk_nd not in {"%s:%d" % (h, int(p)) for h, p in varatut}:
         raise ThreadVirhe("thread_otbr_toisella_radiolla")
     if not nyk_nd and nyk_dev and nyk_dev != LUMELAITE:
         raise ThreadVirhe("thread_otbr_toisella_radiolla")
@@ -107,10 +108,9 @@ async def ratkaise_osoite(host):
         tulos = await asyncio.get_running_loop().getaddrinfo(str(host), None, family=2)
     except Exception:  # noqa: BLE001
         raise ThreadVirhe("thread_osoite_ei_ratkea") from None
-    for r in tulos:
-        ip = _ip(r[4][0])
-        if ip:
-            return ip
+    ipt = {ip for ip in (_ip(r[4][0]) for r in tulos) if ip}
+    if len(ipt) == 1:                          # kaksi samannimistä laitetta: ei arvata, kumpaan asennetaan
+        return ipt.pop()
     raise ThreadVirhe("thread_osoite_ei_ratkea")
 
 
@@ -164,7 +164,7 @@ async def asenna(hass, host, portti, nopeus, vahvistettu, kaytossa_portit=(), ta
     nyt = int(time.time())
     zt.asennus = {"vaihe": "aloitetaan", "nro": NRO["aloitetaan"], "virhe": None, "alkoi": nyt, "paivitetty": nyt,
                   "radio": "%s:%d" % (ip, int(portti))}
-    zt._tehtava = hass.async_create_task(_aja(hass, zt, ip, int(portti), int(nopeus), asiakas))
+    zt._tehtava = hass.async_create_task(_aja(hass, zt, ip, int(portti), int(nopeus), asiakas, tuple(kaytossa_portit)))
     return {"tila": "aloitettu", "radio": zt.asennus["radio"]}
 
 
@@ -218,7 +218,7 @@ def _varatut_portit(hass):
     return ulos
 
 
-async def _kirjoita_asetukset(hass, c, vanhat, host, portti, nopeus):
+async def _kirjoita_asetukset(hass, c, vanhat, host, portti, nopeus, varatut_radiot=()):
     """Radion asetukset. Jos Supervisor hylkää lumeportin, kokeillaan seuraavaa; muu hylkäys on virhe heti."""
     from aiohasupervisor.models import AddonBoot, AddonsOptions
 
@@ -227,7 +227,7 @@ async def _kirjoita_asetukset(hass, c, vanhat, host, portti, nopeus):
     if vanhat.get("device"):
         ehdokkaat = ehdokkaat[:1]              # oma arvo säilyy: lumeportilla ei ole merkitystä
     for lume in ehdokkaat:
-        opts = otbr_asetukset(vanhat, host, portti, nopeus, lume)
+        opts = otbr_asetukset(vanhat, host, portti, nopeus, lume, varatut_radiot)
         try:
             await c.addons.set_addon_options(SOVELLUS_OTBR, AddonsOptions(config=opts, boot=AddonBoot.AUTO))
             return
@@ -242,7 +242,7 @@ VIRHEET = {"matter": "thread_matter_epaonnistui", "otbr": "thread_asennus_epaonn
            "kaynnistys": "thread_kaynnistys_epaonnistui"}
 
 
-async def _aja(hass, zt, host, portti, nopeus, asiakas=None):
+async def _aja(hass, zt, host, portti, nopeus, asiakas=None, varatut=()):
     """Jokainen vaihe tarkistaa ensin, onko se jo tehty: uusi yritys jatkaa siitä, mihin edellinen jäi."""
     from . import kauppa
 
@@ -255,7 +255,7 @@ async def _aja(hass, zt, host, portti, nopeus, asiakas=None):
         await _asenna_sovellus(c, SOVELLUS_OTBR)
         _merkitse(a, "asetukset")
         info = await c.addons.addon_info(SOVELLUS_OTBR)
-        await _kirjoita_asetukset(hass, c, dict(_a(info, "options") or {}), host, portti, nopeus)
+        await _kirjoita_asetukset(hass, c, dict(_a(info, "options") or {}), host, portti, nopeus, varatut)
         _merkitse(a, "kaynnistys")
         try:
             await (c.addons.restart_addon if _kaynnissa(info) else c.addons.start_addon)(SOVELLUS_OTBR)

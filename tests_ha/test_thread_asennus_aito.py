@@ -11,6 +11,7 @@ from aiohasupervisor import SupervisorClient
 from aiohttp import web
 from aiohttp.test_utils import TestServer
 
+from custom_components.klevra import radioosoite as RO
 from custom_components.klevra import thread as T
 
 SKEEMA = {"device", "baudrate", "flow_control", "backbone_interface", "network_device", "otbr_log_level", "firewall", "nat64", "beta"}
@@ -89,13 +90,15 @@ async def aja(hass, socket_enabled, monkeypatch):
     hass.config.components.add("hassio")
     palvelimet = []
 
-    async def _aja(sup):
+    async def _aja(sup, ajo=None):
         app = web.Application()
         app.router.add_route("*", "/{p:.*}", sup.kasittele)
         p = TestServer(app)
         await p.start_server()
         c = SupervisorClient(str(p.make_url("")).rstrip("/"), "tunnus")
         palvelimet.append((p, c))
+        if ajo is not None:
+            return await ajo(c)
         await T.asenna(hass, "10.0.0.6", 7638, 460800, True, asiakas=c)
         async with asyncio.timeout(20):
             await T.tila_olio(hass)._tehtava
@@ -127,3 +130,26 @@ async def test_ei_sarjaporttia_supervisorin_syy_ilman_osoitetta(aja):
     a = await aja(s)
     assert a["virhe"] == "thread_ei_sarjaporttia" and a["virhe_vaihe"] == "asetukset" and "does not exist" in a["virhe_teksti"]
     assert "10.0.0.6" not in a["virhe_teksti"] and s.tila[T.SOVELLUS_OTBR]["tila"] == "stopped"
+
+
+async def test_otbr_seuraa_laitetta_aidolla_kirjastolla(aja, hass, monkeypatch):
+    """Thread-radion IP vaihtui: vain network_device muuttuu, ja OTBR käynnistetään uudelleen."""
+    s = Supervisor(["/dev/ttyS0"], (T.SOVELLUS_MATTER, T.SOVELLUS_OTBR))
+    s.tila[T.SOVELLUS_OTBR] = {"tila": "started", "options": {**OLETUS, "device": "/dev/ttyS0", "network_device": "10.0.0.6:7638", "flow_control": False}}
+    ro = RO.RadioOsoite(hass)
+    ro.otbr = {"polku": "10.0.0.6:7638", "mac": "aabbcc000002", "nimi": "slzb-thread.local"}
+
+    async def osoitteet(_n):
+        return {"slzb-thread.local": ["10.0.0.9"]}
+
+    async def macit(o):
+        return {k: v for k, v in {"10.0.0.6": "aabbcc000001", "10.0.0.9": "aabbcc000002"}.items() if k in o}
+
+    async def vastaa(*_a, **_k):
+        return True
+    monkeypatch.setattr(ro, "_osoitteet", osoitteet)
+    monkeypatch.setattr(ro, "_macit", macit)
+    monkeypatch.setattr(ro, "_vastaa", vastaa)
+    assert (await aja(s, ro.korjaa_otbr))["tila"] == "korjattu"
+    assert s.tila[T.SOVELLUS_OTBR]["options"] == {**OLETUS, "device": "/dev/ttyS0", "network_device": "10.0.0.9:7638", "flow_control": False}
+    assert ("POST", "addons/%s/restart" % T.SOVELLUS_OTBR) in s.kutsut
