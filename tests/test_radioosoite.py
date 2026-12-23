@@ -425,6 +425,7 @@ def test_thread_vahti_saa_nimella_olevat_radiot_ip_osoitteina(monkeypatch):
     async def vahti(_hass, varatut, asiakas=None):
         saatu.append(varatut)
     monkeypatch.setattr(T, "vahti", vahti)
+    monkeypatch.setattr(sys.modules["klevra"], "thread", T, raising=False)   # `from . import thread` riippumatta testien järjestyksestä
     hass = Hass([Merkinta("zha", {"device": {"path": "socket://slzb-mrw10u.local:7638"}}), Merkinta("zwave_js", {"socket_path": "tcp://10.0.0.7:6638"})])
     r = R.RadioOsoite(hass)
 

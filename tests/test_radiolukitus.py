@@ -417,3 +417,102 @@ def test_koti_b_yksi_radio_pysyy_ennallaan(monkeypatch, polku):
     k._yhdista(k.zha)
     _kierros(r)
     assert k.zha.state.value == "loaded" and k.zha.data["device"]["path"] == polku.replace("10.0.0.5", "10.0.0.9")
+
+
+# ── HA sammuu kesken vaihdon ──
+class Sammui(BaseException):
+    """HA:n prosessi loppuu: mikään siivous ei ehdi ajaa."""
+
+
+def _sammuta(k, monkeypatch, milloin):
+    r = _ro(k, monkeypatch)
+    alku = k.async_reload
+
+    async def lataa(eid):
+        if milloin == "ennen latausta":
+            raise Sammui
+        await alku(eid)
+        raise Sammui
+    k.async_reload = lataa
+    with pytest.raises(Sammui):
+        asyncio.run(r._lukitse(False))
+    k.async_reload = alku
+    levy = {n: dict(v) for n, v in Varasto.levy.items()}
+    uusi = _ro(k, monkeypatch)                                               # uusi käynnistys samalta levyltä
+    Varasto.levy = levy
+    asyncio.run(uusi.lataa())
+    k._yhdista(k.zw)
+    return uusi
+
+
+@pytest.mark.parametrize("milloin", ["ennen latausta", "latauksen jälkeen"])
+def test_ha_sammuu_kesken_lukituksen_ja_jatkuu(monkeypatch, milloin):
+    k = Koti()
+    r = _sammuta(k, monkeypatch, milloin)
+    assert r.kesken["zwave"] == {"vanha": NIMELLA[1], "uusi": LUKITTU[1], "mac": VANHA, "nimi": NIMI} and "zha" not in r.kesken
+    asyncio.run(r.lukitse())
+    assert _polut(k) == LUKITTU and r.kesken == {} and set(r.lukitut) == {"zha", "zwave"} and Varasto.levy["klevra.radioosoite"]["kesken"] == {}
+
+
+def test_kesken_jaanyt_ja_nimi_vie_vaaraan_ei_palata_nimeen(monkeypatch):
+    """Sähkökatko kesken vaihdon, ja uusi laite palaa samalla nimellä. Verkko käynnistyy hitaasti: silti pysytään oikeassa laitteessa."""
+    k = Koti()
+    r = _sammuta(k, monkeypatch, "latauksen jälkeen")
+    k.dns[NIMI], k.laitteet["10.0.0.6"]["nimi"], k.zw.state.value = ["10.0.0.6"], "slzb-mrw10u", "setup_retry"
+    asyncio.run(r.lukitse())
+    assert k.polku(k.zw) == LUKITTU[1] and r.lukitut["zwave"]["mac"] == VANHA
+
+
+def test_kesken_jaanyt_laite_poissa_odotetaan(monkeypatch):
+    k = Koti()
+    r = _sammuta(k, monkeypatch, "latauksen jälkeen")
+    laite = k.laitteet.pop("10.0.0.5")
+    k._yhdista(k.zw)
+    asyncio.run(r.lukitse())
+    assert k.polku(k.zw) == LUKITTU[1] and "zwave" in r.kesken and "zwave" not in r.lukitut
+    k.laitteet["10.0.0.5"] = laite
+    k.zw.state.value = "setup_in_progress"
+    asyncio.run(r.lukitse())
+    assert "zwave" in r.kesken                                               # latautuvaan ei kosketa
+    k._yhdista(k.zw)
+    asyncio.run(r.lukitse())
+    assert r.lukitut["zwave"]["mac"] == VANHA
+
+
+def test_epaonnistunut_palautus_yritetaan_uudelleen(monkeypatch):
+    k = Koti()
+    r = _ro(k, monkeypatch)
+    k.rikki, vaihto = "zwave", r._paivita_zwave
+
+    async def paivita(e, vanha, uusi):
+        if uusi == NIMELLA[1] and k.rikki:
+            raise RuntimeError("supervisor")
+        await vaihto(e, vanha, uusi)
+        k.home_id = TYHJA_ID if k.rikki else KOTI_ID
+    r._paivita_zwave = paivita
+    k.home_id = KOTI_ID
+    rivit = asyncio.run(r.lukitse())
+    assert rivit[0]["syy"] == "lukitus_peruttu" and rivit[0]["palautus"] == "RuntimeError" and r.kesken["zwave"]["peru"] is True
+    assert k.polku(k.zw) == LUKITTU[1]
+    k.rikki = None
+    asyncio.run(r.lukitse())
+    assert k.polku(k.zw) == NIMELLA[1] and r.kesken == {} and r.lukitus_ei == {"zwave": NIMELLA[1]}
+
+
+def test_lopetus_peruu_kesken_olevan_lukituksen(monkeypatch):
+    k = Koti()
+    r = _ro(k, monkeypatch)
+
+    async def aja():
+        async def jumi(_eid):
+            await asyncio.Event().wait()
+        k.async_reload = jumi
+        ajo = asyncio.ensure_future(r.lukitse())
+        while not r.kesken:
+            await asyncio.sleep(0)
+        r.lopeta()
+        valmiit, _kesken = await asyncio.wait({ajo}, timeout=2)
+        assert valmiit and ajo.cancelled()
+        return r._lukitus.cancelled()
+    assert asyncio.run(aja()) is True and not r.lukitus_kesken()
+    assert "zwave" in Varasto.levy["klevra.radioosoite"]["kesken"]

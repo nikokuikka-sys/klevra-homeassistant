@@ -272,6 +272,7 @@ class RadioOsoite:
         self.otbr = {}                 # {polku: "ip:portti", mac, nimi}: Thread-radion varmistettu laite
         self.lukitut = {}              # lahde → {polku, mac, nimi}: IP:hen lukittu polku
         self.lukitus_ei = {}           # lahde → polku, jonka automaattinen lukitus peruttiin: ei yritetä uudelleen itsestään
+        self.kesken = {}               # lahde → {vanha, uusi, mac, nimi}: vaihto, jota ei ole vielä todettu toimivaksi
         self.lukitustulos = None       # viimeisin lukitus sovellukselle
         self._lukitus = None
         self._korjattu = float("-inf")
@@ -288,10 +289,11 @@ class RadioOsoite:
         self.otbr = dict(d.get("otbr") or {})
         self.lukitut = {k: dict(v) for k, v in (d.get("lukitut") or {}).items() if isinstance(v, dict)}
         self.lukitus_ei = dict(d.get("lukitus_ei") or {})
+        self.kesken = {k: dict(v) for k, v in (d.get("kesken") or {}).items() if isinstance(v, dict)}
 
     async def tallenna(self):
         await self._varasto.async_save({"muisti": self.muisti, "polut": self.muistipolut, "otbr": self.otbr, "lukitut": self.lukitut,
-                                         "lukitus_ei": self.lukitus_ei})
+                                         "lukitus_ei": self.lukitus_ei, "kesken": self.kesken})
 
     def kaynnista(self):
         from datetime import timedelta
@@ -307,6 +309,8 @@ class RadioOsoite:
         for p in self._purut:
             p()
         self._purut = []
+        if self.lukitus_kesken():
+            self._lukitus.cancel()             # levylle jäänyt `kesken` ratkaistaan seuraavassa käynnistyksessä
 
     async def _tunneittain(self, _nyt=None):
         # OTBR ensin omaan laitteeseensa; jos se jää Zigbeen tai Z-Waven radioon, vahti pysäyttää sen ennen niiden korjausta.
@@ -696,13 +700,14 @@ class RadioOsoite:
         🔴 Yksi kerrallaan, ja seuraava vasta, kun edellinen toimii. Jos oikea verkko ei palaa, vanha polku palautetaan."""
         import time
 
+        await self._ratkaise_kesken()
         polut, laitteet, ratkaistut, _toimii, macit = await self.syotteet()
         monta = await self._slzb_maara(laitteet, macit) > 1
         samat = await self.samannimiset()
         rivit = []
         for p in sorted(polut, key=lambda x: x["lahde"] != "zwave"):          # palovaroittimet ensin
             osat = jasenna(p["polku"])
-            if not osat or not on_mdns(osat[1]):
+            if not osat or not on_mdns(osat[1]) or p["lahde"] in self.kesken:
                 continue
             lahde, (kaava, nimi, portti) = p["lahde"], osat
             # 🔴 Lisäosa päivittyy itsestään, myös kesken vian: itsestään vain verkkoon, joka on ollut kunnossa 5 min yhtäjaksoisesti.
@@ -726,29 +731,63 @@ class RadioOsoite:
             uusi = "%s://%s:%d" % (kaava, ip, portti)
             vaihda = self._paivita_zha if lahde == "zha" else self._paivita_zwave
             virhe = None
+            # Levylle ennen vaihtoa: jos HA sammuu kesken, seuraava käynnistys tietää vanhan polun.
+            self.kesken[lahde] = {"vanha": p["polku"], "uusi": uusi, "mac": mac, "nimi": nimi}
+            await self.tallenna()
             try:
                 await vaihda(p["entry"], p["polku"], uusi)
             except Exception as e:  # noqa: BLE001 — palautetaan alla
                 virhe = type(e).__name__
             if virhe or not await self._odota_verkko(lahde, p["entry"]):
                 rivi["syy"] = "lukitus_peruttu"
+                self.kesken[lahde]["peru"] = True
                 self.lukitus_ei[lahde] = p["polku"]
                 await self.tallenna()
                 try:
                     await vaihda(p["entry"], uusi, p["polku"])
-                except Exception as e:  # noqa: BLE001 — syy näkyy, ei hiljaista pysähtymistä
+                    self.kesken.pop(lahde, None)
+                    await self.tallenna()
+                except Exception as e:  # noqa: BLE001 — syy näkyy; `kesken` jää, ja palautus yritetään uudelleen
                     rivi["palautus"] = type(e).__name__
                 break                                                         # toiseen verkkoon ei kosketa, kun ensimmäinen epäonnistui
-            uid = next((l["unique_id"] for l in laitteet if mac_avain(l["unique_id"]) == mac), mac)
-            # Muisti puhdistuu samalla: tämä MAC on juuri todistettu oikeaksi verkoksi.
-            self.muisti, self.muistipolut = {**self.muisti, lahde: uid}, {**self.muistipolut, lahde: uusi}
-            self.lukitut[lahde] = {"polku": uusi, "mac": mac, "nimi": nimi}
-            self.lukitus_ei.pop(lahde, None)
-            await self.tallenna()
+            await self._merkitse_lukituksi(lahde, uusi, mac, nimi, laitteet)
             rivi.update(ok=True, uusi=uusi, syy="lukittu")
         if any(x["ok"] or x["syy"] == "lukitus_peruttu" for x in rivit):
             self.hass.bus.async_fire("klevra_radio_osoite", {"muutokset": rivit})
         return rivit
+
+    async def _merkitse_lukituksi(self, lahde, uusi, mac, nimi, laitteet):
+        uid = next((l["unique_id"] for l in laitteet if mac_avain(l["unique_id"]) == mac), mac)
+        # Muisti puhdistuu samalla: tämä MAC on juuri todistettu oikeaksi verkoksi.
+        self.muisti, self.muistipolut = {**self.muisti, lahde: uid}, {**self.muistipolut, lahde: uusi}
+        self.lukitut[lahde] = {"polku": uusi, "mac": mac, "nimi": nimi}
+        self.lukitus_ei.pop(lahde, None)
+        self.kesken.pop(lahde, None)
+        await self.tallenna()
+
+    async def _ratkaise_kesken(self):
+        """HA sammui kesken vaihdon, tai palautus ei onnistunut (`peru`).
+          · polku ehti vaihtua, ja osoitteessa vastaa se laite, joka todettiin oikeaksi ennen vaihtoa → lukitus valmis. Nimeen ei palata
+            vain siksi, että verkko käynnistyy hitaasti: nimi voi johtaa väärään laitteeseen.
+          · polku ei ehtinyt vaihtua, tai vaihto pitää perua → vanha polku myös sovelluksen asetuksiin.
+        Latautuvaan verkkoon ei kosketa, ja epäselvä tilanne jää seuraavaan kertaan."""
+        for lahde, k in list(self.kesken.items()):
+            p = next((x for x in self._polut() if x["lahde"] == lahde), None)
+            if p is None or p["polku"] not in (k["vanha"], k["uusi"]):
+                self.kesken.pop(lahde)         # käyttäjä on vaihtanut polun itse
+                await self.tallenna()
+                continue
+            if self._latautuu(p["entry"]):
+                continue
+            if p["polku"] == k["uusi"] and not k.get("peru"):
+                ip = jasenna(k["uusi"])[1]
+                if (await self._macit([ip])).get(ip) == k["mac"]:
+                    await self._merkitse_lukituksi(lahde, k["uusi"], k["mac"], k["nimi"], self._laitteet())
+                continue
+            if p["polku"] == k["uusi"] or lahde == "zwave":
+                await (self._paivita_zha if lahde == "zha" else self._paivita_zwave)(p["entry"], k["uusi"], k["vanha"])
+            self.kesken.pop(lahde)
+            await self.tallenna()
 
     # 🚨 Z-Waven yhteys: palovaroittimet
 
