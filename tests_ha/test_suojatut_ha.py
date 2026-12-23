@@ -268,3 +268,19 @@ async def test_kaikki_ja_valmis_pohja(hass, talo):
     h._tarkista_suojatut({"actions": [{"action": "light.turn_off", "target": {"entity_id": "light.a"}}]})
     await talo.aseta([])
     h._tarkista_suojatut({"use_blueprint": {"path": "a.yaml"}})
+
+
+async def test_lapsilukko_ei_katkaise_virtaa(hass, talo):
+    from homeassistant.const import EntityCategory
+
+    e = MockConfigEntry(domain="zha")
+    e.add_to_hass(hass)
+    d = dr.async_get(hass).async_get_or_create(config_entry_id=e.entry_id, identifiers={("zha", "p")})
+    luo = lambda n, luokka: er.async_get(hass).async_get_or_create("switch", "zha", n, device_id=d.id, suggested_object_id=n, entity_category=luokka).entity_id  # noqa: E731
+    c = EntityCategory.CONFIG
+    rele, lukko, led, muu, vale = luo("p", None), luo("p_child_lock", c), luo("p_led_indication", c), luo("p_power_outage_memory", c), luo("p_2_child_lock", None)
+    await talo.aseta([{"id": rele, "laji": "energiamittari"}])
+    for palvelu in ("turn_on", "turn_off"):
+        assert [talo.estetty(x, palvelu) for x in (rele, lukko, led, muu, vale)] == [True, False, False, True, True]
+    await talo.aseta([{"id": rele, "laji": "energiamittari"}, {"id": lukko, "laji": "kodinkone"}])
+    assert talo.estetty(lukko, "turn_off")
