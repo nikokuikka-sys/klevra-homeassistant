@@ -21,7 +21,10 @@ async def talo(hass):
     o = S.Suojatut(hass)
     await o.lataa()
     hass.data[S.SUOJATUT_AVAIN] = o
-    return o
+    yield o
+    if hass.services.has_service("automation", "turn_off"):          # ajastimet pois: uusi HA ei salli auki jäävää ajastinta
+        await hass.services.async_call("automation", "turn_off", {"entity_id": "all"}, blocking=True)
+        await hass.async_block_till_done()
 
 
 def on(hass, e):
