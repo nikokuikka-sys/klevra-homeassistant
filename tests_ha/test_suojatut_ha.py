@@ -206,3 +206,21 @@ async def test_kytkin_naytettyna_valona(hass, talo):
     h._tarkista_suojatut({"action": [a]})       # mallista nimeltä poissuljettu laite ei estä kirjoitusta
     with pytest.raises(Hylatty):
         h._tarkista_suojatut({"action": [{"service": "light.turn_off", "target": {"entity_id": "{{ states.light }}"}}]})
+
+
+async def test_integraation_oma_ryhma_ja_kaksi_integraatiota(hass, talo):
+    e1, e2 = MockConfigEntry(domain="mqtt"), MockConfigEntry(domain="hue")
+    e1.add_to_hass(hass)
+    e2.add_to_hass(hass)
+    d, r = dr.async_get(hass), er.async_get(hass)
+    rele = d.async_get_or_create(config_entry_id=e1.entry_id, identifiers={("mqtt", "rele")})
+    ryhma = d.async_get_or_create(config_entry_id=e1.entry_id, identifiers={("mqtt", "ryhma")}, model="Group")
+    luo = lambda dom, i, n, laite, entry: r.async_get_or_create(dom, i, n, device_id=laite and laite.id, config_entry=entry, suggested_object_id=n).entity_id  # noqa: E731
+    jk, z2m, kanava, toinen = luo("switch", "mqtt", "jk", rele, e1), luo("switch", "mqtt", "z2m", ryhma, e1), luo("switch", "mqtt", "kanava", rele, e1), luo("switch", "hue", "toinen", rele, e2)
+    huone = luo("light", "hue", "huone", None, e2)
+    for e in (jk, z2m, kanava, toinen):
+        hass.states.async_set(e, "on")
+    hass.states.async_set(huone, "on", {"is_hue_group": True})
+    await talo.aseta([{"id": jk, "laji": "kodinkone"}])
+    assert [talo.estetty(e, "turn_off") for e in (jk, z2m, kanava, toinen, huone)] == [True, True, False, True, False]
+    assert not talo.estetty(z2m, "turn_on")
