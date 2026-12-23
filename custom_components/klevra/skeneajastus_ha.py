@@ -24,6 +24,7 @@ class SkeneHa:
         self.a = SkeneAjastus()
         self._purut = []
         self._ajossa = False
+        self.kuuntelijat = []        # sensor.py: joukko tai ajo muuttui
 
     async def lataa(self):
         self.a = SkeneAjastus(await self._varasto.async_load())
@@ -32,6 +33,14 @@ class SkeneHa:
 
     async def tallenna(self):
         await self._varasto.async_save(self.a.talteen())
+
+    def _kerro(self):
+        """Näyttö ei saa estää ajoa eikä kuittausta: kuuntelijan virhe jää tähän."""
+        for k in list(self.kuuntelijat):
+            try:
+                k()
+            except Exception:  # noqa: BLE001
+                _LOGGER.exception("skene-ajastus: anturin päivitys epäonnistui")
 
     def lopeta(self):
         for p in self._purut:
@@ -58,11 +67,13 @@ class SkeneHa:
         tila = self.a.aseta(t.get("versio"), t.get("tilanteet"), time.time())
         await self.tallenna()
         _LOGGER.info("skene-ajastus versio %s, %s tilannetta", self.a.versio, len(self.a.tilanteet))
+        self._kerro()
         return {**tila, "sijainti_asetettu": self.sijainti()}
 
     async def poista(self, tiedot):
         tila = self.a.poista((tiedot or {}).get("versio"))
         await self.tallenna()
+        self._kerro()
         return {**tila, "sijainti_asetettu": self.sijainti()}
 
     def kuvaus(self):
@@ -88,6 +99,7 @@ class SkeneHa:
             _LOGGER.exception("skene-ajastus: kierros epäonnistui")
         finally:
             self._ajossa = False
+        self._kerro()
 
     async def _ajaa_era(self, e):
         kutsut, ohitetut = suunnittele(e["toiminnot"], set(e["ohita"]))
