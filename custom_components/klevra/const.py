@@ -245,7 +245,9 @@ RYHMA_MAX = 10
 # 1.153.6 / HALLINTA_VERSIO 120 (Home 8 #283): shelly_suora_luo, _tila_aseta, _muu_tila, _poista – Shelly-kytkin ohjaa Shelly-valoa suoraan kotiverkossa.
 # 1.153.7 / HALLINTA_VERSIO 121 (Home 10 #292): tyhjat_laitteet_tila ja tyhjat_laitteet_siivoa – vain omistajan vahvistuksella.
 # 1.153.7 / HALLINTA_VERSIO 121 (Home 8 #293): shelly_sammutusaika – Shellyn oma auto_off (valo sammuu ilman verkkoa ja HA:ta).
-HALLINTA_VERSIO = 121
+# HALLINTA_VERSIO 125 (Home 10, Niko 23.12.2026 klo 8.15): tilanne_ajastus_kirjoita, tilanne_ajastus_poista, tilanne_ajastus_sisalto, tilanne_ajastukset – ajastettu
+#    tilanne on Home Assistantin oma automaatio, joka kutsuu palvelua klevra.aja_tilanne. 122–124 on varattu muille (Home 1).
+HALLINTA_VERSIO = 125
 HUONEEN_VALOT_OHITA_MAX = 50   # huoneen_valot: Varttivahdin ohitettavien valojen enimmäismäärä
 # 1.125.0 (Home 4 #200): LK-diagnoosi vaihe D, rakenteen muoto ja nova-alustan kokeet (vain HTTP-koodit ja muoto).
 # 1.126.0 (Home 4 #202): LK-diagnoosi, nova-kohdelista ja ketju kohteeseen (vain HTTP-koodit ja muoto).
@@ -298,7 +300,8 @@ HUONEEN_VALOT_OHITA_MAX = 50   # huoneen_valot: Varttivahdin ohitettavien valoje
 # 1.153.7 (22.12.2026): tyhjien «Klevra Home» -laitteiden siivous omistajan vahvistuksella (Home 10 #292); Shellyn oma sammutusaika (Home 8 #293).
 # 1.153.8 (Home 7 #299, 22.12.2026): lopetetun lämpöpiirin lämmitys kytketään pois palvelimen luvalla (Varttivahti ei ohjaa) ja tila luetaan takaisin.
 # 1.153.9 (Home 5 #295, 22.12.2026): «Päivitä kaikki» ohittaa palvelimen varatut (Homen tai Varttivahdin ohjaamat) laitteet.
-LISAOSA_VERSIO = "1.154.0"
+# 1.155.0 / HALLINTA_VERSIO 125 (Home 10 #312, Home 7 #313, Niko 23.12.2026): ajastettu tilanne on Home Assistantin oma automaatio; liike_selvitys kertoo, miksi valo ei syttynyt (HALLINTA 124).
+LISAOSA_VERSIO = "1.155.0"
 #    HALLINTA 82 (Home 7, Home 1 18.12.2026; versionumero annetaan julkaisussa): lataus_aikataulu – laturin älylataus kotona
 #    (Shelly EVE01 HA:n kautta): virtaraja (number.*, A) ja latauskytkin (switch.*, SAMA laite) jaksoittain, enintään 6 h, palautus ja käsin-ohitus 2 h.
 #    HALLINTA 83 (Home 9, Home 1 18.12.2026; versionumero annetaan julkaisussa): ilmanvaihto_profiili – Valloxin profiili ajastimella (vallox.set_profile).
@@ -312,6 +315,10 @@ LISAOSA_VERSIO = "1.154.0"
 HALLINTA_TOIMINNOT = (
     "skene_ajastus_aseta",      # 🎬 HALLINTA 118 (klevra-home tilanne-ajastus-ha-1221.md): {versio, tilanteet[≤100]: {id, nimi, paivat[0=su..6=la], alku{laji: kello|aurinko}, loppu?, toiminnot[], lopeta_toiminnot[], ohita[]}} → {versio, voimassa, sijainti_asetettu, kuittaukset}
     "skene_ajastus_poista",     # {versio}: kaikki tilanteet pois
+    "tilanne_ajastus_kirjoita",  # {id, nimi, paivat, alku, loppu?, toiminnot, lopeta_toiminnot, ohita, paalla, odotettu?, korvaa_muokattu?} → takaisin luettu
+    "tilanne_ajastus_poista",    # {id} → automaatio ja laitteet pois
+    "tilanne_ajastus_sisalto",   # {tilanteet:[{id, nimi, toiminnot, lopeta_toiminnot, ohita}]} → vain laitteet, ei aikaa
+    "tilanne_ajastukset",        # vain luku: Home Assistantissa olevat ajastetut tilanteet
     "skene_ajastus_tila",       # vain luku: {versio, voimassa, sijainti_asetettu, kuittaukset[≤50]}
     # ── 🔌 HALLINTA 119 / 1.153.0: portti 8123 rinnalle (Home 10, Niko 21.12.2026) ──
     "portti_8123_tila",         # vain luku: {tila: kaynnissa|ei_tarvita|ei_ssl|tarvitsee_valipalvelimen|varattu|pysahtynyt|ei_tietoa, portti, ha_portti, luotettu, yhteyksia}
@@ -526,6 +533,7 @@ HALLINTA_TOIMINNOT = (
     "laite_kunto",             # lauta, OS/Core-versio, levy (laji, koko, käyttö, kuluma), käynnistysaika; vain luku
     # ── 1.27.0 (HALLINTA_VERSIO 17): Home Assistantin automaation tiedot luettavina [Niko 15.12.2026] ──
     "automaatio_tiedot",       # laukaisimet, ehdot ja toiminnot suomeksi (automaatioselite.py); vain luku
+    "liike_selvitys",          # {entiteetti} → miksi liike ei sytyttänyt valoa: ajojäljet, ehdot ja automaation tila (liikeselvitys.py); vain luku
     # ── 1.28.0 (HALLINTA_VERSIO 18): etäyhteys Cloudflaren tunnelilla [Niko 15.12.2026] ──
     "etayhteys_kaynnista",     # http-asetus (varmuuskopio + tarkistus), token Aulalta koodilla, lisäosa käyntiin
     "etayhteys_pura",          # lisäosa seis ja token pois (tunnelin poistaa Aula)

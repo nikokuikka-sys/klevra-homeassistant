@@ -110,6 +110,29 @@ def asetukset_kuvauksesta(kuvaus):
 _ENTITEETTI = re.compile(r"^[a-z_]+\.[a-z0-9_]+$")
 
 
+def _automaatiolukko(h):
+    """🔴 automations.yaml luetaan, muutetaan ja kirjoitetaan: kaksi yhtäaikaista tehtävää hävittäisi toisen muutoksen. Yksi lukko kodille."""
+    import asyncio
+
+    data = getattr(getattr(h, "hass", None), "data", None)
+    if isinstance(data, dict):
+        return data.setdefault("klevra_automaatiolukko", asyncio.Lock())
+    if not hasattr(h, "_alukko"):
+        h._alukko = asyncio.Lock()
+    return h._alukko
+
+
+def _yksi_kerrallaan(f):
+    import functools
+
+    @functools.wraps(f)
+    async def kaare(self, *a, **k):
+        async with _automaatiolukko(self):
+            return await f(self, *a, **k)
+
+    return kaare
+
+
 def automaation_entiteetit(rivi, katto=40):
     """Kaikki `entity_id`-arvot automaatiosta (myös `target`-, `trigger`- ja `condition`-osista), järjestettynä."""
     loydetyt = set()
@@ -2630,6 +2653,24 @@ class Hallinta:
     async def _skene_ajastus_tila(self, _tiedot):
         return self._skene_olio().kuvaus()
 
+    # ── 🎬 Ajastettu tilanne automaationa (HALLINTA 125, tilanneautomaatio_ha.py) ──
+
+    async def _tilanne_ajastus_kirjoita(self, tiedot):
+        async with _automaatiolukko(self):
+            return await self._skene_tee(lambda o: o.automaatiot.kirjoita(self, tiedot))
+
+    async def _tilanne_ajastus_poista(self, tiedot):
+        async with _automaatiolukko(self):
+            return await self._skene_tee(lambda o: o.automaatiot.poista(self, tiedot))
+
+    async def _tilanne_ajastus_sisalto(self, tiedot):
+        return await self._skene_tee(lambda o: o.automaatiot.sisalto(tiedot))
+
+    async def _tilanne_ajastukset(self, _tiedot):
+        o = self._skene_olio()
+        await o.automaatiot.paivita()
+        return o.automaatiot.lista()
+
     # ── ⚡ Paikallinen kuormanhallinta (HALLINTA 86, Niko 19.12.2026, klevra-home kuorma-paikallinen-1219.md) ──
     #
     # 🔴 Palvelin lähettää asetukset vain kun Home ohjaa. Lisäosa säätää laturin virtaa mittarin tilatapahtumista (kuormanhallinta.py).
@@ -3160,7 +3201,7 @@ class Hallinta:
             {"condition": "template", "value_template": lauseke},
         ]
 
-    def _ehto_yksi(self, e):
+    def _ehto_yksi(self, e, valot=""):
         """Yksi ehto → HA:n condition-sanakirja, TAI lista askeleita (ennuste).
 
         🔴 ENNUSTE ON ASKEL, EI EHTO. `weather.get_forecasts` on palvelukutsu,
@@ -3229,7 +3270,7 @@ class Hallinta:
             return ulos
 
         if laji == "pimea_lux":
-            return self._pimea_lux(e)
+            return self._pimea_lux(e, valot)
 
         if laji == "paikka":
             # 📍 Paikan tila lisäosan omasta anturista: HA:n state-ehto, joten toimii ilman palvelinta.
@@ -3242,7 +3283,27 @@ class Hallinta:
 
         return self._ennuste_askeleet(e)
 
-    def _pimea_lux(self, e):
+    def _sytytettavat_valot(self, toiminnot):
+        """Automaation sytyttämät laitteet mallin lausekkeena (tilaoliot), tai "" kun niitä ei ole. Tunnukset tarkistetaan: ei vapaata tekstiä malliin."""
+        omat, alueet = [], []
+        for t in toiminnot if isinstance(toiminnot, list) else []:
+            if not isinstance(t, dict):
+                continue
+            eid = str(t.get("entity_id") or "")
+            if str(t.get("palvelu") or "").endswith(".turn_on") and re.fullmatch(r"(light|switch)\.[a-z0-9][a-z0-9_]*", eid):
+                omat.append("states." + eid)
+            elif t.get("laji") == "huoneen_valot" and t.get("arvo") is not False:
+                try:
+                    kohde = self._huoneen_valot_askel({**t, "ohita": []}).get("target") or {}
+                except Hylatty:
+                    continue                                       # sama virhe hylkää koko tallennuksen toimintojen kohdalla
+                if re.fullmatch(r"[a-z0-9_]+", str(kohde.get("area_id") or "")):
+                    alueet.append("(expand(area_entities('%s')) | selectattr('domain', 'eq', 'light') | list)" % kohde["area_id"])
+                elif re.fullmatch(r"[a-z0-9_]+", str(kohde.get("floor_id") or "")):
+                    alueet.append("(expand(floor_areas('%s') | map('area_entities') | sum(start=[])) | selectattr('domain', 'eq', 'light') | list)" % kohde["floor_id"])
+        return " + ".join((["[" + ", ".join(sorted(set(omat))) + "]"] if omat else []) + alueet)
+
+    def _pimea_lux(self, e, valot=""):
         """«Pimeä» → yksi HA-ehto. Tapa `lux`: tuore lukema alle kynnyksen; puuttuva, ei-luku tai vanha lukema → aurinko.
         Tapa `kumpi`: tuore lukema alle kynnyksen TAI aurinko laskenut. Tapa `aurinko`: vain laskusta nousuun.
 
@@ -3251,6 +3312,10 @@ class Hallinta:
         🔴 Siirto (siirto_min) koskee vain LASKUN reunaa (`after: sunset` + after_offset), ei nousun reunaa.
         🔴 Vanhentunut lukema EI sytytä arvauksella: Shelly BLU raportoi vain muutoksessa, joten raja on tunteja (oletus 6 h);
         `unavailable` ja `unknown` eivät ole lukuja, joten ne ovat aina «vanhoja».
+        🔴 VALON PALAESSA MITATTU LUKEMA EI KERRO, ONKO HUONEESSA PIMEÄÄ (Home 1 23.12.2026, vaatehuone): paristoanturi ei raportoi
+        sammutuksen jälkeen, joten kirkas lukema jäisi estämään valon tunneiksi. Lukema, joka on vanhempi kuin automaation oman valon
+        sammuminen, on siksi «vanha». 🔴 Raja kuuluu mukaan (`<=`, yhden desimaalin tarkkuus kuten sovelluksessa): kynnys, joka on
+        asetettu tasan nykyiseen lukemaan, ei muuten täyttyisi koskaan tasaisessa huoneessa.
         """
         tapa = str(e.get("tapa") or "lux")
         if tapa not in PIMEA_LUX_TAVAT:
@@ -3279,8 +3344,12 @@ class Hallinta:
         lukema = "{% set s = states." + eid + " %}"
         ikaa = "(now() - (s.last_reported or s.last_updated)).total_seconds()"
         tuore = lukema + "{{ s is not none and s.state | is_number and " + ikaa + " <= " + str(h * 3600) + \
-            " and s.state | float < " + str(alle) + " }}"
-        vanha = lukema + "{{ s is none or not (s.state | is_number) or " + ikaa + " > " + str(h * 3600) + " }}"
+            " and s.state | float | round(1) <= " + str(alle) + " }}"
+        vanha = "s is none or not (s.state | is_number) or " + ikaa + " > " + str(h * 3600)
+        if valot:
+            vanha += " or (" + valot + ") | select | selectattr('state', 'eq', 'off') | selectattr('last_changed', 'ge', " \
+                "(s.last_reported or s.last_updated) - timedelta(seconds=5)) | list | count > 0"
+        vanha = lukema + "{{ " + vanha + " }}"
         kynnys = {"condition": "template", "value_template": tuore}
         if tapa == "kumpi":
             return {"condition": "or", "alias": "Pimeä: valoisuus alle %s lx tai aurinko laskenut" % alle,
@@ -3590,8 +3659,9 @@ class Hallinta:
                 raise Hylatty("ehdot_ei_lista")
             if len(ehdot_raaka) > EHTO_KATTO:
                 raise Hylatty("liikaa_ehtoja")
+            valot = self._sytytettavat_valot(tiedot.get("toiminnot"))
             for e in ehdot_raaka:
-                tulos = self._ehto_yksi(e)
+                tulos = self._ehto_yksi(e, valot)
                 if isinstance(tulos, list):
                     esiaskeleet.extend(tulos)
                 else:
@@ -3721,6 +3791,7 @@ class Hallinta:
             jaljelle.append(r)
         return jaljelle, siivotut
 
+    @_yksi_kerrallaan
     async def _automaatio_kirjoita(self, tiedot):
         uusi = self._automaatio_yaml(tiedot)
         rivit = await self.hass.async_add_executor_job(self._lue_automaatiot)
@@ -3794,6 +3865,8 @@ class Hallinta:
             if not isinstance(r, dict):
                 continue
             tid = str(r.get("id") or "")
+            if tid.startswith("klevra_tilanne_"):
+                continue      # 🎬 HALLINTA 125: näkyy sovelluksessa tilanteena, ei toiseen kertaan automaatiolistalla
             if tid.startswith(self.AUTOMAATIO_ETULIITE):
                 tila = self.hass.states.get("automation." + str(r.get("alias") or "")
                                             .lower().replace(" ", "_"))
@@ -3838,6 +3911,7 @@ class Hallinta:
 
     # ── 🔀 HA:n oman automaation kohteen vaihto ja irrotus (1.64.0, #347) ─────────────────────────────────────────
 
+    @_yksi_kerrallaan
     async def _ha_automaatio_kohde(self, tiedot):
         """{automaatio_id, vanha, uusi | poista:true, salli_tyhja?} tai {automaatio_id, palauta: <edellinen rivi>} (Kumoa).
 
@@ -3904,6 +3978,7 @@ class Hallinta:
                                             {"entity_id": st.entity_id, "skip_condition": True}, blocking=False)
         return {"id": id_, "ajettu": True}
 
+    @_yksi_kerrallaan
     async def _automaatio_poista(self, tiedot):
         tunnus = str(tiedot.get("tunnus") or "").strip()
         if not re.fullmatch(r"[A-Za-z0-9_-]{1,40}", tunnus):
@@ -3937,6 +4012,7 @@ class Hallinta:
 
         return "ha_" + hashlib.sha256(tid.encode("utf-8")).hexdigest()[:32]
 
+    @_yksi_kerrallaan
     async def _ha_automaatio_poista(self, tiedot):
         """{automaatio_id} → rivi pois automations.yaml:sta, roskakoriin (palautus `automaatio_palauta` {tunnus})."""
         tid = str((tiedot or {}).get("automaatio_id") or "").strip()
@@ -3985,6 +4061,81 @@ class Hallinta:
         if not re.fullmatch(r"[A-Za-z0-9_-]{1,40}", tunnus):
             raise Hylatty("tunnus_ei_kelpaa")
         return tunnus
+
+    # ── 🚶 Miksi valo ei syttynyt? (Niko 23.12.2026, liikeselvitys.py) ──
+    # 🔴 VAIN LUKU: tilat, automaatioiden konfiguraatio, ajojäljet ja tunnistimen vuorokauden historia. Konfiguraatio ei lähde Klevraan.
+    async def _liike_selvitys(self, tiedot):
+        from . import laitehistoria
+        from . import liikeselvitys as L
+
+        eid = str((tiedot or {}).get("entiteetti") or "")
+        if not re.fullmatch(r"binary_sensor\.[a-z0-9_]{1,200}", eid):
+            raise Hylatty("laite_ei_kelpaa")
+
+        def epoch(d):
+            return d.timestamp() if hasattr(d, "timestamp") else laitehistoria._aika(d).timestamp() if d and laitehistoria._aika(d) else None
+
+        def tila(e):
+            t = self.hass.states.get(e)
+            if t is None:
+                return None
+            try:
+                luku = float(t.state)
+            except ValueError:
+                luku = None
+            return {"tila": t.state, "muuttunut": epoch(t.last_changed), "luku": luku, "nimi": str(t.attributes.get("friendly_name") or e)[:80]}
+
+        jaljet = {}
+        try:
+            from homeassistant.components.trace.util import async_restore_traces
+            await async_restore_traces(self.hass)
+            jaljet = self.hass.data.get("trace") or {}
+        except Exception:  # noqa: BLE001 — trace on HA:n sisäinen: ilman sitä tulos on «ei_lauennut» tai «ei_tietoa», ei arvaus
+            jaljet = None
+        automaatiot = []
+        try:
+            from homeassistant.components.automation import DATA_COMPONENT
+            entiteetit = list(self.hass.data[DATA_COMPONENT].entities)
+        except Exception:  # noqa: BLE001
+            raise Hylatty("automaatioita_ei_saatu") from None
+        for a in entiteetit:
+            config = getattr(a, "raw_config", None)
+            if not config or not L.laukaisee(config, eid):
+                continue
+            omat = []
+            for j in ((jaljet or {}).get("automation.%s" % a.unique_id) or {}).values():
+                d = j.as_extended_dict()
+                omat.append({**{k: d.get(k) for k in ("script_execution", "error", "trace")}, "alku": epoch((d.get("timestamp") or {}).get("start"))})
+            t = self.hass.states.get(a.entity_id)
+            tunnus = str(a.unique_id or "")
+            klevran = tunnus.startswith(self.AUTOMAATIO_ETULIITE)
+            automaatiot.append({"entity_id": a.entity_id, "nimi": str(config.get("alias") or a.entity_id)[:80], "klevran": klevran,
+                                "tunnus": tunnus[len(self.AUTOMAATIO_ETULIITE):] if klevran else None, "tila": t.state if t is not None else None,
+                                "viimeksi": epoch(t.attributes.get("last_triggered")) if t is not None else None, "config": config, "jaljet": omat})
+        liikkeet = None
+        try:
+            h = await laitehistoria.hae(self.hass, eid, 24)
+            liikkeet = [x for x in (epoch(r.get("aika")) for r in h.get("tapahtumat") or [] if r.get("tila") == "on") if x]
+        except Exception:  # noqa: BLE001 — ilman tallenninta selvitys perustuu tilaan ja ajojälkiin
+            liikkeet = None
+        oma = tila(eid) or {}
+        ulos = L.selvita({"id": eid, "tila": oma.get("tila"), "muuttunut": oma.get("muuttunut"), "paristo": self._liike_paristo(eid)},
+                         automaatiot, liikkeet, tila, time.time())
+        return {"liike_selvitys": {**ulos, "jaljet_luettu": jaljet is not None}}
+
+    def _liike_paristo(self, eid):
+        """Tunnistimen laitteen paristo (%) laiterekisteristä; None = ei tietoa."""
+        try:
+            from homeassistant.helpers import entity_registry
+            er = entity_registry.async_get(self.hass)
+            oma = er.async_get(eid)
+            for r in entity_registry.async_entries_for_device(er, oma.device_id) if oma and oma.device_id else []:
+                t = self.hass.states.get(r.entity_id)
+                if r.domain == "sensor" and t is not None and t.attributes.get("device_class") == "battery":
+                    return round(float(t.state))
+        except Exception:  # noqa: BLE001 — paristo on lisätieto
+            return None
+        return None
 
     # ── 🔍 HA:n automaation tiedot (1.27.0) ────────────────────────────────────
     # Niko 15.12.2026 klo 8.45: «Assistentin automaatiot ei pääse avaamaan ja näkemään mikä automaatio on kyseessä».
@@ -4044,6 +4195,7 @@ class Hallinta:
 
         return {"poistetut": R.listaus(await self._roskakori(), datetime.now(timezone.utc))}
 
+    @_yksi_kerrallaan
     async def _automaatio_palauta(self, tiedot):
         from datetime import datetime, timezone
 

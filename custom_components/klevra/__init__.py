@@ -101,6 +101,15 @@ def _lisaosa_tiedot(hass, hallinta=None):
     ei = hallinta.ei_kaynnissa_koonti() if hallinta is not None else []
     if ei:
         t["ei_kaynnissa"] = ei
+    # 🎬 HALLINTA 125: Home Assistantissa olevat ajastetut tilanteet, muutoksesta heti ja muuten 10 min välein.
+    s = hass.data.get("klevra_skene_ajastus")
+    if s is not None:
+        try:
+            lista = s.automaatiot.havaintoon()
+            if lista is not None:
+                t["tilanneajastukset"] = lista
+        except Exception:  # noqa: BLE001 – lisätieto ei saa estää havaintoja
+            pass
     k = hass.data.get("klevra_kuorma")
     if k is not None:
         try:
