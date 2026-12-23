@@ -170,10 +170,14 @@ def test_sijainti():
 
 def test_rekisteroinnit_118():
     c = (KOTI / "const.py").read_text()
-    assert "HALLINTA_VERSIO = 121" in c and 'LISAOSA_VERSIO = "1.153.9"' in c
+    import json
+    import re
+
+    versio = re.search(r'^LISAOSA_VERSIO = "([^"]+)"', c, re.M).group(1)
+    assert int(re.search(r"^HALLINTA_VERSIO = (\d+)", c, re.M).group(1)) >= 118
     for n in ("skene_ajastus_aseta", "skene_ajastus_poista", "skene_ajastus_tila"):
         assert f'"{n}",' in c and f"async def _{n}" in (KOTI / "hallinta.py").read_text()
-    assert '"version": "1.153.9"' in (KOTI / "manifest.json").read_text()
+    assert json.loads((KOTI / "manifest.json").read_text())["version"] == versio      # manifest ja const yhtä pitävät
     i = (KOTI / "__init__.py").read_text()
     assert "SKENE_AVAIN" in i and '"klevra_skene_ajastus"' in (KOTI / "yksimerkinta.py").read_text()
 
@@ -181,3 +185,22 @@ def test_rekisteroinnit_118():
 def test_sunnuntai_on_nolla():
     a = luo(t(paivat=[0], loppu=None), viimeksi=klo(17, 59, paiva=20).timestamp())    # 20.12.2026 on sunnuntai
     assert len(aja(a, klo(18, 0, 5, paiva=20))) == 1
+
+
+def test_sama_versio_eri_sisallolla_hylataan():
+    """Home 1 23.12.2026: viisi poistoa samalla versiolla käänteisessä järjestyksessä jätti kotiin poistettuja ajastuksia."""
+    a = sk.SkeneAjastus()
+    a.aseta(5, [t(id=1)], 0)
+    assert a.aseta(5, [t(id=1)], 0)["voimassa"] == [1]                  # toisto on sallittu
+    for yritys in (lambda: a.aseta(5, [t(id=1), t(id=2)], 0), lambda: a.poista(5)):
+        with pytest.raises(sk.SkeneVirhe, match="versio_vanha"):
+            yritys()
+    assert a.versio == 5 and [x["id"] for x in a.tilanteet] == [1]
+    assert a.poista(6)["voimassa"] == [] and a.poista(6)["voimassa"] == []
+
+
+def test_sama_versio_levylta_luettuna():
+    a = sk.SkeneAjastus()
+    a.aseta(5, [t(id=1)], 0)
+    b = sk.SkeneAjastus(a.talteen())
+    assert b.aseta(5, [t(id=1)], 0)["voimassa"] == [1]
