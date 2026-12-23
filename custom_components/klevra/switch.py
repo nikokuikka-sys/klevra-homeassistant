@@ -10,6 +10,7 @@ from homeassistant.core import callback
 from homeassistant.helpers.event import async_track_state_change_event
 from homeassistant.helpers.storage import Store
 
+from . import suojatut
 from .ryhmat import onko_paalla
 from .yksimerkinta import on_omistaja
 
@@ -154,7 +155,7 @@ class KlevraRyhma(SwitchEntity):
 
     async def _kaikille(self, palvelu):
         if self.jasenet:
-            await self.hass.services.async_call("homeassistant", palvelu, {"entity_id": self.jasenet}, blocking=True)
+            await suojatut.kutsu(self.hass, "homeassistant", palvelu, {"entity_id": self.jasenet}, blocking=True)
 
     async def async_turn_on(self, **kwargs):
         await self._kaikille("turn_on")

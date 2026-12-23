@@ -313,6 +313,9 @@ LISAOSA_VERSIO = "1.155.0"
 #    HALLINTA 84 (Home 4, Home 1 18.12.2026; versionumero annetaan julkaisussa): varaajat, varaaja_aseta – lämminvesivaraajan laskennallinen
 #    kulutus (water_heater.*: current_temperature + temperature → vastus päällä/pois hystereesillä; teho, energia, lämmittää).
 HALLINTA_TOIMINNOT = (
+    # ── 🧊 HALLINTA 127 (Home 7, Niko 23.12.2026: jääkaapin virta ei saa katketa; versionumero annetaan julkaisussa), suojatut.py ──
+    "suojatut_aseta",           # {laitteet[≤200]: {id, laji: kodinkone|energiamittari}} (koko luettelo) → {suojattuja, tunniste, viittaukset[≤100]: {laji, id, nimi, laite, varma}}
+    "suojatut_tila",            # vain luku: {suojattuja, tunniste, viittaukset}
     "skene_ajastus_aseta",      # 🎬 HALLINTA 118 (klevra-home tilanne-ajastus-ha-1221.md): {versio, tilanteet[≤100]: {id, nimi, paivat[0=su..6=la], alku{laji: kello|aurinko}, loppu?, toiminnot[], lopeta_toiminnot[], ohita[]}} → {versio, voimassa, sijainti_asetettu, kuittaukset}
     "skene_ajastus_poista",     # {versio}: kaikki tilanteet pois
     "tilanne_ajastus_kirjoita",  # {id, nimi, paivat, alku, loppu?, toiminnot, lopeta_toiminnot, ohita, paalla, odotettu?, korvaa_muokattu?} → takaisin luettu

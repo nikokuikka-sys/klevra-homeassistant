@@ -2626,6 +2626,24 @@ class Hallinta:
     async def _lataus_aikataulu_tila(self, _tiedot):
         return self._lataus_olio().kuvaus()
 
+    # ── 🧊 Suojatut laitteet (HALLINTA 127, suojatut.py) ──
+
+    def _suojatut_olio(self):
+        o = self.hass.data.get("klevra_suojatut")
+        if o is None:
+            raise Hylatty("suojatut_ei_kaytossa")
+        return o
+
+    async def _suojatut_aseta(self, tiedot):
+        try:
+            return await self._suojatut_olio().aseta(tiedot.get("laitteet"))
+        except ValueError as e:
+            raise Hylatty(str(e)) from None
+
+    async def _suojatut_tila(self, _tiedot):
+        o = self._suojatut_olio()
+        return {"suojattuja": len(o.laitteet), "tunniste": o.tunniste(), "viittaukset": o.viittaukset()}
+
     # ── 🎬 Skenejen ajastus paikallisesti (HALLINTA 118, klevra-home tilanne-ajastus-ha-1221.md) ──
     #
     # 🔴 Kiinteät rajat skeneajastus.py:ssä: ei lukon avausta, hälyttimen purkua, oven avausta eikä lämpöpiirejä, vaikka palvelin pyytäisi.
@@ -3794,6 +3812,11 @@ class Hallinta:
     @_yksi_kerrallaan
     async def _automaatio_kirjoita(self, tiedot):
         uusi = self._automaatio_yaml(tiedot)
+        # 🧊 HALLINTA 127: automaatio ajetaan myöhemmin Home Assistantissa, jossa Klevra ei voi enää estää sitä. Siksi esto on kirjoituksessa.
+        from . import suojatut
+
+        if any(suojatut.estaa(self.hass, e, p) for p, e in suojatut.askelten_kohteet(uusi.get("action") or [])):
+            raise Hylatty(suojatut.SYY)
         rivit = await self.hass.async_add_executor_job(self._lue_automaatiot)
         # 🔴 SIIVOUS ENNEN KATON TARKISTUSTA. Muuten sata kuollutta riviä
         # estäisi uuden kirjoittamisen, vaikka siivous teki juuri tilaa.

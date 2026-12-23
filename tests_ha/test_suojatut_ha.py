@@ -1,0 +1,130 @@
+"""🧊 HALLINTA 127 oikealla HA-ytimellä: automaatio-, skripti-, ryhmä- ja kytkinkomponentit ovat oikeita."""
+import pytest
+from homeassistant.helpers import device_registry as dr, entity_registry as er
+from homeassistant.setup import async_setup_component
+from pytest_homeassistant_custom_component.common import MockConfigEntry
+
+from custom_components.klevra import suojatut as S
+from custom_components.klevra.hallinta import Hallinta, Hylatty
+from custom_components.klevra.kotipoissa import KotiPoissaHallinta
+from custom_components.klevra.skeneajastus_ha import SkeneHa
+
+JK, VALO = "input_boolean.jk", "input_boolean.valo"
+LISTA = [{"id": JK, "laji": "kodinkone"}]
+
+
+@pytest.fixture
+async def talo(hass):
+    assert await async_setup_component(hass, "homeassistant", {})
+    assert await async_setup_component(hass, "input_boolean", {"input_boolean": {"jk": {"initial": True}, "valo": {"initial": True}}})
+    assert await async_setup_component(hass, "group", {"group": {"talo": {"entities": [JK, VALO]}, "muu": {"entities": [VALO]}}})
+    o = S.Suojatut(hass)
+    await o.lataa()
+    hass.data[S.SUOJATUT_AVAIN] = o
+    return o
+
+
+def on(hass, e):
+    return hass.states.get(e).state
+
+
+async def test_esto_ja_paalle_kytkenta(hass, talo):
+    await talo.aseta(LISTA)
+    with pytest.raises(S.SuojattuVirhe):
+        await S.kutsu(hass, "input_boolean", "turn_off", {"entity_id": JK}, blocking=True)
+    with pytest.raises(S.SuojattuVirhe):
+        await S.kutsu(hass, "homeassistant", "turn_off", {"entity_id": "group.talo"}, blocking=True)
+    assert on(hass, JK) == "on"
+    await S.kutsu(hass, "homeassistant", "turn_off", {"entity_id": [JK, VALO]}, blocking=True)
+    assert (on(hass, JK), on(hass, VALO)) == ("on", "off")
+    await hass.services.async_call("input_boolean", "turn_off", {"entity_id": JK}, blocking=True)     # käsin sammutettu
+    await S.kutsu(hass, "input_boolean", "turn_on", {"entity_id": JK}, blocking=True)
+    assert on(hass, JK) == "on"
+
+
+async def test_ilman_luetteloa_ei_estoa(hass, talo):
+    await S.kutsu(hass, "input_boolean", "turn_off", {"entity_id": JK}, blocking=True)
+    assert on(hass, JK) == "off"
+
+
+async def test_sailyy_levylla(hass, talo, hass_storage):
+    r = await talo.aseta(LISTA)
+    uusi = S.Suojatut(hass)
+    await uusi.lataa()
+    assert uusi.laitteet == {JK: "kodinkone"} and uusi.tunniste() == r["tunniste"]
+    with pytest.raises(ValueError):
+        await uusi.aseta([{"id": "x"}])
+    assert uusi.laitteet == {JK: "kodinkone"}      # kelvoton luettelo ei pura suojausta
+
+
+async def test_viittaukset_kertovat_ha_saannot(hass, talo):
+    entry = MockConfigEntry(domain="testi")
+    entry.add_to_hass(hass)
+    d = dr.async_get(hass).async_get_or_create(config_entry_id=entry.entry_id, identifiers={("testi", "1")})
+    r = er.async_get(hass)
+    rivi = r.async_get_or_create("switch", "testi", "u1", device_id=d.id, config_entry=entry, suggested_object_id="pakastin")
+    hass.states.async_set(rivi.entity_id, "on")
+    kello = {"trigger": [{"platform": "time", "at": "07:00"}]}
+    assert await async_setup_component(hass, "automation", {"automation": [
+        {"id": "1", "alias": "Sammuttaa", **kello, "action": [{"service": "input_boolean.turn_off", "target": {"entity_id": JK}}]},
+        {"id": "2", "alias": "Sytyttää", **kello, "action": [{"service": "input_boolean.turn_on", "target": {"entity_id": JK}}]},
+        {"id": "3", "alias": "Vahtii tehoa", "trigger": [{"platform": "state", "entity_id": JK}], "action": [{"service": "input_boolean.turn_off", "target": {"entity_id": VALO}}]},
+        {"id": "4", "alias": "Laitteena", **kello, "action": [{"service": "homeassistant.turn_off", "target": {"device_id": d.id}}]},
+    ]})
+    assert await async_setup_component(hass, "script", {"script": {"yo": {"alias": "Yö", "sequence": [{"service": "homeassistant.turn_off", "target": {"entity_id": "group.talo"}}]}}})
+    await hass.async_block_till_done()
+    v = (await talo.aseta([*LISTA, {"id": rivi.entity_id, "laji": "kodinkone"}]))["viittaukset"]
+    assert sorted((x["laji"], x["nimi"], x["varma"]) for x in v) == [
+        ("automaatio", "Laitteena", True), ("automaatio", "Sammuttaa", True), ("ryhma", "talo", True), ("skripti", "Yö", True)]
+
+
+async def test_klevran_automaatio_ei_kirjoitu(hass, talo, tmp_path, monkeypatch):
+    await talo.aseta([{"id": "switch.jk", "laji": "kodinkone"}])
+    h = Hallinta(hass) if Hallinta.__init__.__code__.co_argcount == 2 else Hallinta(hass, None)
+    kirjoitettu = []
+    monkeypatch.setattr(h, "_lue_automaatiot", lambda: [], raising=False)
+    monkeypatch.setattr(h, "_kirjoita_automaatiot", kirjoitettu.append, raising=False)
+
+    async def lataa():
+        return None
+
+    monkeypatch.setattr(h, "_lataa_automaatiot", lataa, raising=False)
+
+    def paketti(palvelu):
+        return {"tunnus": "x", "nimi": "X", "laukaisimet": [{"laji": "kello", "kello": "08:00"}], "toiminnot": [{"entity_id": "switch.jk", "palvelu": palvelu, "data": {}}]}
+
+    for p in ("switch.turn_off", "switch.toggle"):
+        with pytest.raises(Hylatty, match="laite_suojattu"):
+            await h._automaatio_kirjoita(paketti(p))
+    assert not kirjoitettu
+    await h._automaatio_kirjoita(paketti("switch.turn_on"))
+    assert len(kirjoitettu) == 1
+    assert (await h._suojatut_tila({}))["suojattuja"] == 1
+    with pytest.raises(Hylatty, match="suojatut_ei_kelpaa"):
+        await h._suojatut_aseta({"laitteet": "x"})
+
+
+async def test_tilanne_ohittaa_suojatun_ja_ajaa_muut(hass, talo):
+    await talo.aseta(LISTA)
+    s = SkeneHa(hass)
+    kirjatut = []
+    s.a.kirjaa = lambda e, t, syy, ok, muut: kirjatut.append((t, syy, ok, muut))
+    era = {"id": 1, "hetki": "alku", "paiva": "2026-12-23", "myohassa_s": 0, "ohita": [], "toiminnot": [{"entity_id": JK, "kyky": "onoff", "arvo": False}, {"entity_id": VALO, "kyky": "onoff", "arvo": False}]}
+    await s._ajaa_era(era)
+    assert (on(hass, JK), on(hass, VALO)) == ("on", "off") and kirjatut == [("ajettu", None, 1, 1)]
+
+
+async def test_poissa_tila_ei_kaadu_suojattuun(hass, talo):
+    kutsut = []
+
+    async def ota(k):
+        kutsut.append((k.domain, k.data["entity_id"]))
+
+    hass.services.async_register("light", "turn_off", ota)
+    hass.services.async_register("switch", "turn_off", ota)
+    await talo.aseta([{"id": "light.vitriini", "laji": "kodinkone"}])
+    k = KotiPoissaHallinta(hass)
+    k.k.asetukset = {**k.k.asetukset, "valot": ["light.vitriini", "switch.tahti"]}
+    await k._toimi("valot_pois", None)
+    await hass.async_block_till_done()
+    assert kutsut == [("switch", ["switch.tahti"])]

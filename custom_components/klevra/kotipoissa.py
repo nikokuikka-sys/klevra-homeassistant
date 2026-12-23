@@ -20,6 +20,7 @@ from homeassistant.core import Context, callback
 from homeassistant.helpers.event import async_track_time_interval
 from homeassistant.helpers.storage import Store
 
+from . import suojatut
 from .kotipoissasaannot import KotiPoissa, KotiPoissaVirhe
 
 KOTIPOISSA_AVAIN = "klevra_kotipoissa"
@@ -125,7 +126,10 @@ class KotiPoissaHallinta:
             for domain in ("light", "switch"):
                 osa = [e for e in kohteet if e.startswith(domain + ".")]
                 if osa:
-                    await h.services.async_call(domain, "turn_off", {"entity_id": osa}, blocking=False, context=konteksti)
+                    try:
+                        await suojatut.kutsu(h, domain, "turn_off", {"entity_id": osa}, blocking=False, context=konteksti)
+                    except suojatut.SuojattuVirhe:      # 🧊 HALLINTA 127: vain suojattuja laitteita, muut valot jatkuvat
+                        pass
             return f"valot pois ({len(kohteet)})", True
         if laji in ("lampo_alas", "lampo_palauta") and self._paikka_omistaa_lammon():
             return "lämpö: paikka suljettu, suljettu paikka omistaa lämmön", True
