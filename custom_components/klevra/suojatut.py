@@ -106,6 +106,18 @@ def suodata(estyyko, data):
     return ({**data, "entity_id": jaa} if jaa else None), pois
 
 
+def _malli(x):
+    return isinstance(x, str) and ("{{" in x or "{%" in x)
+
+
+def _kohdelista(x):
+    """Askeleen `entity_id`: Home Assistant hyväksyy myös pilkuin erotetun luettelon, isot kirjaimet ja sanan `all`. Malli jää kokonaiseksi."""
+    ulos = []
+    for e in _lista(x):
+        ulos += [e] if _malli(e) else [KAIKKI if y == "all" else y for y in (z.strip().lower() for z in e.split(",")) if y and y != "none"]
+    return ulos
+
+
 def askelten_kohteet(askeleet, tarkenna=lambda _k, _d: []):
     """Automaation, skriptin tai haaran ohjausaskeleet: [(palvelu, entiteetti)]. `tarkenna(kohde, domain)` avaa laitteen, alueen ja rekisteritunnuksen.
     Ehtoja ja laukaisimia ei lueta. Puhdas."""
@@ -120,15 +132,20 @@ def askelten_kohteet(askeleet, tarkenna=lambda _k, _d: []):
             return
         if not isinstance(x, dict):
             return
-        p = x.get("action") if isinstance(x.get("action"), str) else x.get("service")
+        p = x.get("action") if isinstance(x.get("action"), str) else x.get("service") or x.get("service_template")
+        if _malli(p):
+            ulos.append(("turn_off", f"homeassistant.{KAIKKI}"))      # palvelua ei tiedetä ennen ajoa
+            return
         if isinstance(p, str) and "." in p:
             dom, nimi = p.split(".", 1)
             idt = []
             if dom == "script" and nimi not in ("turn_on", "turn_off", "toggle", "reload"):
                 ulos.append(("turn_on", p))      # skripti omana palvelunaan: `action: script.siivous`
-            for k in (x.get("target"), x.get("data"), x):
+            for k in (x.get("target"), x.get("data"), x.get("data_template"), x):
+                if _malli(k):
+                    idt.append(KAIKKI)      # koko kohde on malli
                 if isinstance(k, dict):
-                    idt += _lista(k.get("entity_id")) + tarkenna(k, dom)
+                    idt += _kohdelista(k.get("entity_id")) + tarkenna(k, dom)
                     if k.get("floor_id") or k.get("label_id"):
                         idt.append(KAIKKI)      # kerroksen tai tunnisteen laitteita ei avata: kaikki palvelun lajin laitteet
             ulos.extend((nimi, f"{dom}.{e}" if e == KAIKKI or "{{" in e or "{%" in e else e) for e in dict.fromkeys(idt))
@@ -186,10 +203,28 @@ class Suojatut:
             return any(e not in loppu for e in self._lajin_suojatut(dom, palvelu))
         if dom in SISALTO and palvelu not in ("turn_off", "reload"):
             return eid not in _nahty and self._sisalto_estaa(dom, eid, (*_nahty, eid))
-        if palvelu != "turn_on" and self._oma_ryhma(eid):
+        if palvelu != "turn_on" and any(self._oma_ryhma(e) for e in self._perhe(eid)):
             return True
         return estetty(self.laitteet, eid, palvelu, self.jasenet, self.laite_id, self.sama_integraatio) or any(
             j.split(".", 1)[0] in SISALTO and j not in _nahty and self.estetty(j, "turn_on", (*_nahty, eid, j)) for j in self.jasenet(eid))
+
+    def _perhe(self, eid):
+        """Entiteetti ja sen jäsenet, enintään KERROKSIA tasoa."""
+        nahty, taso = {eid}, [eid]
+        for _ in range(KERROKSIA):
+            taso = [j for e in taso for j in self.jasenet(e) if j not in nahty]
+            nahty.update(taso)
+        return nahty
+
+    def _suojattu_samassa_integraatiossa(self, eid):
+        """Onko suojattu laite samassa integraatiossa? Kodissa oleva suojattu, jota rekisteri ei tunne, lasketaan mukaan varmuuden vuoksi."""
+        from homeassistant.helpers import entity_registry as er
+
+        r = er.async_get(self.hass)
+        rivi = r.async_get(eid)
+        if rivi is None:
+            return False
+        return any(x.platform == rivi.platform if (x := r.async_get(k)) is not None else self.hass.states.get(k) is not None for k in self.laitteet)
 
     def _oma_ryhma(self, eid):
         """Integraation oma ryhmä (Zigbee2MQTT, Hue-huone, ZHA) näyttää yhdeltä laitteelta eikä kerro jäseniään: estetään, jos samassa integraatiossa on suojattu laite."""
@@ -197,7 +232,7 @@ class Suojatut:
 
         r = er.async_get(self.hass)
         rivi, s = r.async_get(eid), self.hass.states.get(eid)
-        if rivi is None or not any((x := r.async_get(k)) is not None and x.platform == rivi.platform for k in self.laitteet):
+        if rivi is None or not self._suojattu_samassa_integraatiossa(eid):
             return False
         a = s.attributes if s is not None else {}
         laite = dr.async_get(self.hass).async_get(rivi.device_id) if rivi.device_id else None
@@ -231,7 +266,10 @@ class Suojatut:
         for a in getattr(self.hass.data.get("scene"), "entities", None) or []:
             if getattr(a, "entity_id", None) == eid:
                 tilat = getattr(getattr(a, "scene_config", None), "states", None) or {}
-        for j in self.jasenet(eid):
+        jasenet = self.jasenet(eid)
+        if not jasenet and not tilat and self._suojattu_samassa_integraatiossa(eid):
+            return True      # integraation oma tilanne (Hue, Zigbee2MQTT) ei kerro jäseniään
+        for j in jasenet:
             t = tilat.get(j)
             if self.estetty(j, "turn_on" if getattr(t, "state", None) == "on" else "turn_off", (eid,)):
                 return True
@@ -338,7 +376,7 @@ async def kutsu(hass, domain, palvelu, data, virta_asetuksista=False, **kw):
     """`hass.services.async_call` suojattujen ohi: ryhmästä jää suojattu pois, yksittäinen suojattu → SuojattuVirhe."""
     o = olio(hass)
     if o is not None and o.laitteet and not virta_luvattu(o.laitteet, palvelu, data, virta_asetuksista):
-        uusi, pois = suodata(lambda e: o.estetty(e, palvelu), data)
+        uusi, pois = suodata(lambda e: any(o.estetty(f"{domain}.{KAIKKI}" if x == KAIKKI else x, palvelu) for x in _kohdelista(e)), data)
         if uusi is None:
             raise SuojattuVirhe(pois)
         data = uusi

@@ -227,3 +227,44 @@ async def test_integraation_oma_ryhma_ja_kaksi_integraatiota(hass, talo):
     await talo.aseta([{"id": jk, "laji": "kodinkone"}])
     assert [talo.estetty(e, "turn_off") for e in (jk, z2m, kanava, toinen, huone)] == [True, True, False, True, False]
     assert not talo.estetty(z2m, "turn_on")
+
+
+async def test_integraation_oma_ryhma_jasenena_ja_oma_tilanne(hass, talo):
+    e1, e2 = MockConfigEntry(domain="hue"), MockConfigEntry(domain="mqtt")
+    e1.add_to_hass(hass)
+    e2.add_to_hass(hass)
+    r = er.async_get(hass)
+    luo = lambda dom, i, n, entry: r.async_get_or_create(dom, i, n, config_entry=entry, suggested_object_id=n).entity_id  # noqa: E731
+    jk, huone, hue_ilta, z2m_ilta = luo("switch", "hue", "jk", e1), luo("light", "hue", "huone", e1), luo("scene", "hue", "hue_ilta", e1), luo("scene", "mqtt", "z2m_ilta", e2)
+    hass.states.async_set(jk, "on")
+    hass.states.async_set(huone, "on", {"is_hue_group": True})
+    for e in (hue_ilta, z2m_ilta):
+        hass.states.async_set(e, "unknown")
+    hass.states.async_set("light.kaikki", "on", {"entity_id": ["light.muu", huone]})
+    hass.states.async_set("group.ylin", "on", {"entity_id": ["light.kaikki"]})
+    await talo.aseta([{"id": jk, "laji": "kodinkone"}])
+    assert [talo.estetty(e, "turn_off") for e in ("light.kaikki", "group.ylin", "light.muu")] == [True, True, False]
+    assert not talo.estetty("group.ylin", "turn_on")
+    assert [talo.estetty(e, "turn_on") for e in (hue_ilta, z2m_ilta)] == [True, False]
+    # Suojattu laite, jota rekisteri ei tunne: integraatiota ei tiedetä, joten sen omaa ryhmää ei sammuteta.
+    hass.states.async_set("switch.tuntematon", "on")
+    await talo.aseta([{"id": "switch.tuntematon", "laji": "kodinkone"}])
+    assert talo.estetty(huone, "turn_off")
+    await talo.aseta([{"id": "switch.poissa", "laji": "kodinkone"}])
+    assert not talo.estetty(huone, "turn_off")
+
+
+async def test_kaikki_ja_valmis_pohja(hass, talo):
+    await talo.aseta(LISTA)
+    with pytest.raises(S.SuojattuVirhe):
+        await S.kutsu(hass, "input_boolean", "turn_off", {"entity_id": "all"}, blocking=True)
+    with pytest.raises(S.SuojattuVirhe):
+        await S.kutsu(hass, "input_boolean", "turn_off", {"entity_id": JK.upper()}, blocking=True)
+    h = Hallinta.__new__(Hallinta)
+    h.hass = hass
+    for rivi in ({"use_blueprint": {"path": "a.yaml"}}, {"actions": [{"action": "input_boolean.turn_off", "target": {"entity_id": "all"}}]}, {"actions": [{"action": "{{ x }}"}]}):
+        with pytest.raises(Hylatty, match="laite_suojattu"):
+            h._tarkista_suojatut(rivi)
+    h._tarkista_suojatut({"actions": [{"action": "light.turn_off", "target": {"entity_id": "light.a"}}]})
+    await talo.aseta([])
+    h._tarkista_suojatut({"use_blueprint": {"path": "a.yaml"}})

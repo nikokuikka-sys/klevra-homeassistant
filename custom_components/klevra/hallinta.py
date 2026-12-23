@@ -2657,6 +2657,8 @@ class Hallinta:
         from . import suojatut
 
         o = suojatut.olio(self.hass)
+        if o is not None and o.laitteet and (rivi or {}).get("use_blueprint"):
+            raise Hylatty(suojatut.SYY)      # valmiin pohjan sisältöä ei näe rivistä
         askeleet = (rivi or {}).get("actions") or (rivi or {}).get("action") or []
         if o is not None and o.laitteet and any(o.estetty(e, p) for p, e in suojatut.askelten_kohteet(askeleet, o._tarkenna)):
             raise Hylatty(suojatut.SYY)
