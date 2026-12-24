@@ -70,3 +70,19 @@ async def test_avattu_yhteys_saa_elonmerkin(hass, socket_enabled):
     finally:
         await s.close()
         await runner.cleanup()
+
+
+def test_epaonnistunut_asetus_sulkee_pistokkeen(monkeypatch):
+    class Rikki:
+        suljettu = False
+
+        def setsockopt(self, *_a):
+            raise OSError("ei tueta")
+
+        def close(self):
+            Rikki.suljettu = True
+
+    monkeypatch.setattr(P.socket, "socket", lambda **_k: Rikki())
+    with pytest.raises(OSError):
+        P.elonmerkkipistoke((socket.AF_INET, socket.SOCK_STREAM, socket.IPPROTO_TCP, "", ("127.0.0.1", 1)))
+    assert Rikki.suljettu

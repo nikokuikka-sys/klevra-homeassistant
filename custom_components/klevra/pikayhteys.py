@@ -21,10 +21,14 @@ def elonmerkkipistoke(addr_info):
     """aiohttp:n socket_factory (3.12+). Puuttuva TCP-asetus (muu kuin Linux) jätetään väliin."""
     perhe, tyyppi, protokolla = addr_info[:3]
     s = socket.socket(family=perhe, type=tyyppi, proto=protokolla)
-    s.setsockopt(socket.SOL_SOCKET, socket.SO_KEEPALIVE, 1)
-    for nimi, arvo in (("TCP_KEEPIDLE", HILJAA_S), ("TCP_KEEPINTVL", VALI_S), ("TCP_KEEPCNT", KERRAT)):
-        if hasattr(socket, nimi):
-            s.setsockopt(socket.IPPROTO_TCP, getattr(socket, nimi), arvo)
+    try:
+        s.setsockopt(socket.SOL_SOCKET, socket.SO_KEEPALIVE, 1)
+        for nimi, arvo in (("TCP_KEEPIDLE", HILJAA_S), ("TCP_KEEPINTVL", VALI_S), ("TCP_KEEPCNT", KERRAT)):
+            if hasattr(socket, nimi):
+                s.setsockopt(socket.IPPROTO_TCP, getattr(socket, nimi), arvo)
+    except OSError:
+        s.close()      # epäonnistunut pistoke ei jää auki
+        raise
     return s
 
 
