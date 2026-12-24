@@ -20,7 +20,7 @@ from homeassistant.helpers.event import async_call_later, async_track_state_chan
 from homeassistant.helpers.storage import Store
 
 from .oppiva import AsetusVirhe, Oppiva, asetukset, profiili_nimesta, profiilit_sovellukselle
-from . import puhallinhistoria, suojatut
+from . import komentokonteksti, puhallinhistoria, suojatut
 
 PUHALLIN_AVAIN = "klevra_puhaltimet"
 PUHALLIN_DOMAINIT = ("switch", "fan", "light", "input_boolean")
@@ -41,13 +41,15 @@ def puhallin_id(nimi):
     return re.sub(r"[^a-z0-9]+", "_", t).strip("_")[:30]
 
 
-def alkupera(tila):
+def alkupera(tila, hass=None):
     """Kuka käynnisti puhaltimen: Home Assistantin tilamuutoksen konteksti [Home 1 / Niko 16.12.2026: Varttivahti tai muu ohjaus voi kumota
     Klevran sammutuksen]. Kontekstissa `user_id` (käyttäjä sovelluksesta tai käyttöliittymästä), `parent_id` (automaatio tai skripti); ei
     kumpaakaan → muutos tuli HA:n ulkopuolelta (laite itse, Shellyn pilvi, Varttivahti)."""
     c = getattr(tila, "context", None)
     if c is None:
         return "tuntematon lähde"
+    if hass is not None and komentokonteksti.klevran(hass, c):
+        return "Klevra-sovellus"
     if getattr(c, "user_id", None):
         return "Home Assistantin käyttäjä (sovellus tai käyttöliittymä)"
     if getattr(c, "parent_id", None):
@@ -85,6 +87,9 @@ class OppivatPuhaltimet:
         self._kaynnisti = {}      # id → {aika, teksti}: kuka käynnisti puhaltimen viimeksi (alkupera)
         self._ei_sammu = {}       # id → hetki, jolloin sammutus epäonnistui kahdesti (retake-jarru)
         self.loki = {}            # id → ohjausloki [{aika, teko, syy, tulos, viesti}] (1.42.0)
+        # Muu kuin ohjaus (odotus, käsin sammutus, jo päällä) omana listanaan: vanha sovellus näyttäisi ne ohjauslokissa virheinä.
+        self.huomiot = {}         # id → [{aika, laji, syy, viesti}]
+        self._odotti = {}         # id → mitä odotettiin viimeksi (kirjataan vain muutos)
 
     # ── Varasto ──────────────────────────────────────────────────────────────
 
@@ -101,6 +106,9 @@ class OppivatPuhaltimet:
                 self.oppivat[pid] = Oppiva(None, r.get("tila"))
             self.omat[pid] = bool(r.get("oma"))
             self.loki[pid] = [x for x in (r.get("loki") or []) if isinstance(x, dict)][-LOKI_MAX:]
+            self.huomiot[pid] = [x for x in (r.get("huomiot") or []) if isinstance(x, dict)][-LOKI_MAX:]
+            o = self.oppivat[pid]
+            self._odotti[pid] = o.tila if o.tila in ("sauna", "tauko") else None   # uudelleenkäynnistys ei kirjaa samaa uudelleen
         self._kuuntele()
 
     async def tallenna(self, pakota=True):
@@ -109,7 +117,8 @@ class OppivatPuhaltimet:
             return
         self._tallennettu = nyt
         await self._varasto.async_save({"puhaltimet": {
-            pid: {**r, "tila": self.oppivat[pid].talteen(), "oma": self.omat.get(pid, False), "loki": self.loki.get(pid, [])}
+            pid: {**r, "tila": self.oppivat[pid].talteen(), "oma": self.omat.get(pid, False), "loki": self.loki.get(pid, []),
+                  "huomiot": self.huomiot.get(pid, [])}
             for pid, r in self.data.items()}})
 
     # ── Hallinta ─────────────────────────────────────────────────────────────
@@ -128,6 +137,7 @@ class OppivatPuhaltimet:
                 "puhallin_tila": t.state if t is not None else "puuttuu", "ohjausvirhe": self.ohjausvirheet.get(pid),
                 "klevra_kaynnisti": bool(self.omat.get(pid)),
                 "kaynnisti": (self._kaynnisti.get(pid) or {}).get("teksti") if k.get("syy") == "kasin_paalle" and k.get("tila") in ("kay", "kuivaus") else None, "loki": list(reversed(self.loki.get(pid, [])[-30:])),
+                "huomiot": list(reversed(self.huomiot.get(pid, [])[-30:])),
                 **k, "profiili_ehdotus": ehdotus if ehdotus != k.get("profiili") else None}
 
     async def _alusta_historiasta(self, pid, kos):
@@ -211,6 +221,7 @@ class OppivatPuhaltimet:
         if self.omat.get(pid):
             await self._ohjaa(pid, False)
         self.data.pop(pid); self.oppivat.pop(pid, None); self.omat.pop(pid, None)
+        self.huomiot.pop(pid, None); self._odotti.pop(pid, None)
         for loppu in ("perustaso", "tila"):
             self.hass.states.async_remove(f"sensor.klevra_puhallin_{pid}_{loppu}")
         self._kuuntele()
@@ -260,10 +271,12 @@ class OppivatPuhaltimet:
         if vanha is None or uusi is None or vanha.state == uusi.state:
             return
         o = self.oppivat[pid]
+        if uusi.state == "off" and vanha.state == "on" and not getattr(self, "_oma_ohjaus", False):
+            self._huomio(pid, "kasin_pois", None, f"Puhallin sammutettiin: {alkupera(uusi, self.hass)}.")
         if uusi.state == "on" and not getattr(self, "_oma_ohjaus", False) and not self.omat.get(pid):
             if not self._jarru(pid) and o.kasin_kaynnissa(time.time()):
                 self.omat[pid] = True
-                a = alkupera(uusi)
+                a = alkupera(uusi, self.hass)
                 self._kaynnisti[pid] = {"aika": int(time.time()), "teksti": a}
                 self._kirjaa(pid, True, "kasin_paalle", "havaittu", f"Puhallin käynnistettiin: {a}. Klevra sammuttaa sen, kun tila on kuiva.")
                 self._paivita_anturit(pid)
@@ -300,12 +313,14 @@ class OppivatPuhaltimet:
         o.sauna_anturi = bool(r.get("sauna_lampo"))
         sauna = _luku(self.hass.states.get(r["sauna_lampo"])) if r.get("sauna_lampo") else None
         toimi = o.havainto(time.time(), kosteus, lampo, sauna)
+        self._kirjaa_odotus(pid)
         if toimi == "paalle":
             p = self.hass.states.get(r["puhallin"])
             if p is not None and p.state != "on":
                 self.omat[pid] = True
                 self.hass.async_create_task(self._ohjaa(pid, True))
             elif p is not None and o.aset.get("kasin_sammutus"):
+                self._huomio(pid, "jo_paalla", o.syy)
                 # 🔴 1.43.0 [Niko 15.12.2026 «se käy aika pitkään»]: puhallin oli jo päällä (edellinen ohjaus tai käsin),
                 # kun Klevran sääntö käynnisti käynnin. Ennen omistus jäi muualle, eikä Klevra koskaan sammuttanut sitä.
                 self.omat[pid] = True
@@ -316,8 +331,9 @@ class OppivatPuhaltimet:
             # 1.43.0: puhallin käy jo (esim. edellinen ohjaus jätti sen päälle) → hoitoon kuten käsin käynnistetty.
             p = self.hass.states.get(r["puhallin"])
             if p is not None and p.state == "on" and not self._jarru(pid) and o.kasin_kaynnissa(time.time()):
+                o.kasin_yo_asti = None   # valmiiksi päällä ollut (ajastus, edellinen ohjaus): ei hiljaisen ajan lupaa
                 self.omat[pid] = True
-                a = alkupera(p)
+                a = alkupera(p, self.hass)
                 self._kaynnisti[pid] = {"aika": int(time.time()), "teksti": a}
                 self._kirjaa(pid, True, "kasin_paalle", "havaittu", f"Puhallin kävi jo (käynnisti: {a}); Klevra sammuttaa sen, kun tila on kuiva.")
         elif toimi is None and o.tila in ("kay", "kuivaus") and self.omat.get(pid):
@@ -358,6 +374,24 @@ class OppivatPuhaltimet:
             self._kirjaa(pid, paalle, syy, "virhe", viesti)
         finally:
             self._oma_ohjaus = False
+
+    def _huomio(self, pid, laji, syy, viesti=None):
+        rivi = {"aika": int(time.time()), "laji": laji, "syy": syy}
+        if viesti:
+            rivi["viesti"] = viesti
+        self.huomiot[pid] = [*self.huomiot.get(pid, []), rivi][-LOKI_MAX:]
+
+    def _kirjaa_odotus(self, pid):
+        """Odotus kirjataan alkaessaan: sauna, tauko, sekä hiljainen aika ja jäätymisraja, kun kosteus muuten käynnistäisi."""
+        o = self.oppivat[pid]
+        mita = o.tila if o.tila in ("sauna", "tauko") else None
+        if o.tila == "odottaa" and o.syy in ("hiljainen_aika", "jaatymisraja") and o.viimeisin is not None:
+            perus, _ = o.perustaso(time.time())
+            if perus is not None and o.viimeisin >= perus + o.aset["nousu"]:
+                mita = o.syy
+        if mita and mita != self._odotti.get(pid):
+            self._huomio(pid, "odotti", mita)
+        self._odotti[pid] = mita
 
     def _kirjaa(self, pid, paalle, syy, tulos, viesti=None):
         rivi = {"aika": int(time.time()), "teko": "paalle" if paalle else "pois", "syy": syy, "tulos": tulos}
