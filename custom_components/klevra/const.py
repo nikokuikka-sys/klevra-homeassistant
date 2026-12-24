@@ -324,7 +324,8 @@ HUONEEN_VALOT_OHITA_MAX = 50   # huoneen_valot: Varttivahdin ohitettavien valoje
 # 1.158.0 (Niko 24.12.2026): kuormanhallinnan poisto ja vanheneminen eivät nosta laturin virtaa sokkona (#327); käsin käynnistetty puhallin saa käydä
 # hiljaisena aikana 30 min, sovelluksen komennot tunnistetaan ja odotukset kirjataan (#328); palokuittaus vain nähdylle hälytykselle ja vuodon kuittaus
 # (#325); anturihistorian 30 vrk tunneittain (#326); saunatilan keskeyttämät automaatiot kirjataan (#329).
-LISAOSA_VERSIO = "1.158.0"
+# 1.158.1 (Niko 24.12.2026): Shellyjen katko- ja signaalihistoria luetaan oikein; ennen analyysi näytti aina «0 katkoa» (#336). Vain luku, ei uusia toimintoja.
+LISAOSA_VERSIO = "1.158.1"
 #    HALLINTA 82 (Home 7, Home 1 18.12.2026; versionumero annetaan julkaisussa): lataus_aikataulu – laturin älylataus kotona
 #    (Shelly EVE01 HA:n kautta): virtaraja (number.*, A) ja latauskytkin (switch.*, SAMA laite) jaksoittain, enintään 6 h, palautus ja käsin-ohitus 2 h.
 #    HALLINTA 83 (Home 9, Home 1 18.12.2026; versionumero annetaan julkaisussa): ilmanvaihto_profiili – Valloxin profiili ajastimella (vallox.set_profile).
