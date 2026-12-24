@@ -1973,6 +1973,16 @@ class Hallinta:
             raise Hylatty("puhaltimet_ei_kaytossa")
         return p
 
+    async def _saunaohitukset(self, tiedot):
+        """🧖 HALLINTA 132: milloin saunatila piti yhden automaation pois (vain luku)."""
+        eid = str(tiedot.get("entiteetti") or "").strip()
+        o = self.hass.data.get("klevra_saunaohitukset")
+        if not eid.startswith("automation.") or len(eid) > 255 or o is None:
+            raise Hylatty("laite_ei_kelpaa")
+        if self.jaettu is not None and not self.jaettu(eid):
+            raise Hylatty("laite_ei_jaettu")
+        return {"saunaohitukset": o.lue(eid)}
+
     async def _puhaltimet(self, _tiedot):
         # 1.38.0: profiilit (Varttivahdin kylpyhuone, sauna, huippuimuri, autotalli, radon, muu) sovellukselle.
         return {"puhaltimet": self._puhallin_olio().lista(), "profiilit": self._puhallin_olio().profiilit()}
