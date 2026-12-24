@@ -158,3 +158,15 @@ def test_kasittelija_hylkaa_tyhjan_ja_enintaan_10():
 def test_toiminto_on_rekisteroity_ja_versio_110():
     const = _lataa("const")
     assert "shelly_diagnoosi" in const.HALLINTA_TOIMINNOT and const.HALLINTA_VERSIO >= 110
+
+
+def test_muisti_kaynnistyksen_syy_ja_eco_vain_kun_annettu():
+    def mitattu(sys_tila, konf_sys):
+        tila = _tila()
+        tila["sys"] = {**(tila.get("sys") or {}), **sys_tila}
+        return SD.luokittele(tila, {"sys": konf_sys}, None)[1]
+
+    m = mitattu({"ram_free": 120000, "ram_min_free": 80000, "reset_reason": 3}, {"device": {"eco_mode": True}})
+    assert (m["ram_vapaa"], m["ram_min"], m["kaynnistys_syy"], m["eco"]) == (120000, 80000, 3, True)
+    m = mitattu({"ram_free": "x", "reset_reason": True}, {"device": {"eco_mode": "on"}})
+    assert not {"ram_vapaa", "ram_min", "kaynnistys_syy", "eco"} & set(m)

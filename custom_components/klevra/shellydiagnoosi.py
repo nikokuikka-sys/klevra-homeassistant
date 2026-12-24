@@ -91,6 +91,15 @@ def luokittele(tila, konf, edellinen_tiiviste=None):
     if versio:
         lisaa(PAIVITYS_SAATAVILLA, HUOM, versio)
 
+    # Kunto-diagnoosi: muisti, käynnistyksen syy ja ECO-tila (vain luku; puuttuva kenttä jää pois, ei arvata).
+    for kentta, avain in (("ram_free", "ram_vapaa"), ("ram_min_free", "ram_min"), ("reset_reason", "kaynnistys_syy")):
+        arvo = _luku(jarj.get(kentta))
+        if arvo is not None and 0 <= arvo < 10**9:
+            mitattu[avain] = arvo
+    laite_konf = (konf.get("sys") or {}).get("device") if isinstance(konf.get("sys"), dict) else None
+    if isinstance(laite_konf, dict) and isinstance(laite_konf.get("eco_mode"), bool):
+        mitattu["eco"] = laite_konf["eco_mode"]
+
     kaynnissa = _luku(jarj.get("uptime"))
     if kaynnissa is not None and kaynnissa >= 0:
         mitattu["uptime"] = kaynnissa
