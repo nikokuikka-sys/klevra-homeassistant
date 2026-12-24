@@ -255,7 +255,7 @@ RYHMA_MAX = 10
 #    ja palvelimen käynnistystilan portti nostetaan 133:een ennen julkaisua.
 HALLINTA_VERSIO = 132
 # HALLINTA_VERSIO 136 (Home 9, 24.12.2026, «Shellyjen kunto»; julkaisu ja versionumero Home 1:llä): shelly_analyysi {…, ajo?: 8 heksaa} → laitteelle
-# verkko {lahetin, nimi, alue} (kirjaimet saman ajon ajan, ei osoitteita), itsekorjaukset {maara} (vahdin KVS-laskuri); ei_vastaa-laitteelle katkot (auki).
+# verkko {lahetin, nimi, alue, sarja} (kirjaimet saman ajon ajan, ei osoitteita), itsekorjaukset {maara} (vahdin KVS-laskuri); ei_vastaa-laitteelle katkot (auki).
 HALLINTA_VERSIO = 136
 HUONEEN_VALOT_OHITA_MAX = 50   # huoneen_valot: Varttivahdin ohitettavien valojen enimmäismäärä
 # 1.125.0 (Home 4 #200): LK-diagnoosi vaihe D, rakenteen muoto ja nova-alustan kokeet (vain HTTP-koodit ja muoto).

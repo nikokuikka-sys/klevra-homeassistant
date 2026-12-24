@@ -262,10 +262,10 @@ def test_kirjaimet_pysyvat_ajon_ajan_ja_vaihtuvat_ajojen_valilla():
     a = SA.verkko(ajot, "0000000a", ("AA:BB:CC:00:00:01", "koti", "192.0.2.7"), ad)
     b = SA.verkko(ajot, "0000000a", ("aa:bb:cc:00:00:02", "koti", "198.51.100.9"), ad)
     c = SA.verkko(ajot, "0000000a", ("aa:bb:cc:00:00:01", "vieras", None), ad)
-    taulu = a["taulu"]
-    assert a == {"lahetin": "A", "nimi": "A", "alue": "sama", "taulu": taulu} and b == {"lahetin": "B", "nimi": "A", "alue": "eri", "taulu": taulu}
-    assert c == {"lahetin": "A", "nimi": "B", "alue": None, "taulu": taulu} and re.fullmatch(r"[0-9a-f]{8}", taulu)
-    assert SA.verkko({}, "0000000a", ("aa:bb:cc:00:00:01", "koti", None), ad)["taulu"] != taulu   # uusi muisti = uusi taulu
+    sarja = a["sarja"]
+    assert a == {"lahetin": "A", "nimi": "A", "alue": "sama", "sarja": sarja} and b == {"lahetin": "B", "nimi": "A", "alue": "eri", "sarja": sarja}
+    assert c == {"lahetin": "A", "nimi": "B", "alue": None, "sarja": sarja} and re.fullmatch(r"[0-9a-f]{8}", sarja)
+    assert SA.verkko({}, "0000000a", ("aa:bb:cc:00:00:01", "koti", None), ad)["sarja"] != sarja   # uusi muisti (käynnistys) = uusi sarja
     assert SA.verkko(ajot, "0000000b", ("aa:bb:cc:00:00:02", "koti", "192.0.2.7"), ad)["lahetin"] == "A"
     assert SA.verkko(ajot, "ei-heksa", ("aa", "koti", "192.0.2.7"), ad) is None and SA.verkko(ajot, "0000000a", None, ad) is None
     for i in range(10):

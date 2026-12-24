@@ -91,11 +91,11 @@ def verkko(ajot: dict, ajo: str, wifi, adapterit) -> dict | None:
     if ajo not in ajot:
         while len(ajot) >= MAKS_AJOJA:
             ajot.pop(next(iter(ajot)))
-        # `taulu` on satunnainen: jos lisäosa käynnistyy kesken ajon, sama kirjain voisi tarkoittaa eri lähetintä, ja vaihtunut tunnus paljastaa sen.
-        ajot[ajo] = {"lahetin": {}, "nimi": {}, "taulu": secrets.token_hex(4)}
+        # `sarja` on satunnainen: jos lisäosa käynnistyy kesken ajon, sama kirjain voisi tarkoittaa eri lähetintä, ja vaihtunut tunnus paljastaa sen.
+        ajot[ajo] = {"lahetin": {}, "nimi": {}, "sarja": secrets.token_hex(4)}
     bssid, nimi, ip = wifi
     return {"lahetin": ryhma(ajot[ajo]["lahetin"], str(bssid or "").lower()), "nimi": ryhma(ajot[ajo]["nimi"], nimi), "alue": alue(ip, adapterit),
-            "taulu": ajot[ajo]["taulu"]}
+            "sarja": ajot[ajo]["sarja"]}
 
 
 def itsekorjaukset(vastaus) -> dict | None:
