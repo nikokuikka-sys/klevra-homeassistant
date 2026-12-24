@@ -367,6 +367,17 @@ async def _kaynnista_merkinta(hass, entry):
     puhaltimet = OppivatPuhaltimet(hass)
     await puhaltimet.lataa()
     hass.data[PUHALLIN_AVAIN] = puhaltimet
+    # 🧖 HALLINTA 132: saunatilan keskeyttämät automaatiot (saunaohitukset.py). Kirjaus on lisä, virhe ei saa estää käynnistystä.
+    try:
+        from .saunaohitukset import AVAIN as OHITUS_AVAIN, SaunaOhitukset
+
+        if hass.data.get(OHITUS_AVAIN) is not None:
+            hass.data[OHITUS_AVAIN].lopeta()          # merkinnän uudelleenlataus: vanhat kuuntelijat pois
+        ohitukset = SaunaOhitukset(hass)
+        await ohitukset.lataa()
+        hass.data[OHITUS_AVAIN] = ohitukset
+    except Exception:  # noqa: BLE001
+        _LOGGER.exception("saunatilan ohitusten kirjaus ei käynnistynyt")
     # 🏠 1.50.0: lähiverkko-ohjaus (lahi.py) — kotiverkossa sovellus ohjaa suoraan, muuten pilven kautta.
     try:
         from .lahi import LahiAvain, rekisteroi
