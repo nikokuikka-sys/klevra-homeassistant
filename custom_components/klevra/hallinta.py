@@ -7061,7 +7061,9 @@ class Hallinta:
                 history.get_significant_states, self.hass, alku, loppu, list(entiteetit), None, True, False, True, True)
         except Exception:  # noqa: BLE001 — recorder pois tai rajapinta muuttunut → historia_ei_luettavissa
             return None
-        return {e: [(getattr(s, "last_changed", None), getattr(s, "state", None)) for s in (v or [])] for e, v in (raaka or {}).items()}
+        from . import shellyanalyysi as SA
+
+        return {e: SA.historiarivit(v) for e, v in (raaka or {}).items()}
 
     async def _shelly_lokirivit(self):
         """HA:n lokitiedoston häntä (≤ 2 Mt) riveinä tai None, jos tiedostoa ei voi lukea. Riviä ei palauteta kutsujalle."""

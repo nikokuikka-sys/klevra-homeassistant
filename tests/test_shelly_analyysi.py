@@ -253,3 +253,15 @@ def test_kaksi_katkoa_joista_yksi_osuu_ei_riita():
     assert SA.KATKOT_OSUVAT_HEIKKOON_SIGNAALIIN not in _koodit(tilat=tilat, rssi_tilat=heikko_ensimmaiselle)
     molemmille = [(t(1000), "-85"), (t(800), "-85")]
     assert SA.KATKOT_OSUVAT_HEIKKOON_SIGNAALIIN in _koodit(tilat=tilat, rssi_tilat=molemmille)
+
+
+def test_historiarivit_tiivis_vastaus_luetaan():
+    """Recorderin tiivis vastaus: ensimmäinen rivi olio, seuraavat sanakirjoja. Aiemmin sanakirjat putosivat → «0 katkoa»."""
+
+    a = datetime(2026, 12, 1, tzinfo=timezone.utc)
+    rivit = [N(last_changed=a, state="on"),
+             {"state": "unavailable", "last_changed": (a + timedelta(minutes=5)).isoformat()},
+             {"state": "on", "last_changed": (a + timedelta(minutes=25)).isoformat()},
+             {"state": "off", "last_changed": "ei aika"}]
+    k = SA.katkot(SA.laite_tilat({"switch.a": SA.historiarivit(rivit)}), a, a + timedelta(hours=1))
+    assert (k["maara"], k["yhteensa_s"]) == (1, 1200)

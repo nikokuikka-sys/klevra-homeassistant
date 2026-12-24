@@ -83,6 +83,22 @@ def katkot(tilat, alku, loppu):
             "_alut": [a for a, _ in jaksot]}
 
 
+def historiarivit(rivit) -> list:
+    """Tallentimen rivit → [(aika, tila)]. Tiiviissä vastauksessa (minimal_response) vain ensimmäinen rivi on State-olio,
+    muut ovat sanakirjoja {"state", "last_changed": ISO-teksti}. Lukukelvoton aika → None (rivi ohitetaan myöhemmin)."""
+    ulos = []
+    for s in rivit or []:
+        if isinstance(s, dict):
+            try:
+                aika = datetime.fromisoformat(str(s.get("last_changed")))
+            except ValueError:
+                aika = None
+            ulos.append((aika, s.get("state")))
+        else:
+            ulos.append((getattr(s, "last_changed", None), getattr(s, "state", None)))
+    return ulos
+
+
 def laite_tilat(raaka):
     """{entiteetti: [(aika, tila)]} → laitteen yhteinen aikajana [(aika, «unavailable»|«ok»)].
 
