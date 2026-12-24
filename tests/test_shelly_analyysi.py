@@ -309,3 +309,17 @@ def test_kasittelija_verkko_vahti_ja_vastaamaton(monkeypatch):
     rpc.device.initialized = False
     r = asyncio.run(h._shelly_analyysi({"laitteet": [{"id": "abc", "mac": MAC}], "ajo": "0123abcd"}))["tulokset"][0]
     assert r["tulos"] == "ei_vastaa" and r["katkot"]["jaksot"][-1]["auki"] is True and "verkko" not in r and "_alut" not in r["katkot"]
+
+
+def test_kasittelija_versio_ja_paivitys_kesken(monkeypatch):
+    h = _h(monkeypatch, {"switch.a": [(datetime.now(timezone.utc), "on")]})
+    rpc = h.hass.config_entries.async_entries("shelly")[0].runtime_data.rpc.device
+    monkeypatch.setattr(hallinta.Hallinta, "_shelly_entiteetit", lambda self, entry: (["update.a"], None, "ei_loydy"))
+    h.hass.states = N(get=lambda e: N(attributes={"in_progress": True}))
+    rpc.shelly = {"ver": "1.7.5"}
+    m = _aja(h)["mitattu"]
+    assert m["versio"] == "1.7.5" and m["paivitys_kesken"] is True
+    rpc.shelly = {"ver": "koti 192.168.7.41"}
+    h.hass.states = N(get=lambda e: N(attributes={"in_progress": False}))
+    m = _aja(h)["mitattu"]
+    assert "versio" not in m and "paivitys_kesken" not in m

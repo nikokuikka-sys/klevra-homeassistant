@@ -102,6 +102,10 @@ def luokittele(tila, konf, edellinen_tiiviste=None):
     if lammot:
         mitattu["lampo_c"] = round(max(lammot))
 
+    # Vain kun laite itse kertoo ylikuumenemisen; muuten kenttä puuttuu (ei «ei ylikuumene»).
+    if any(isinstance(o, dict) and isinstance(o.get("errors"), list) and any(str(e).startswith("overtemp") for e in o["errors"]) for o in tila.values()):
+        mitattu["ylikuuma"] = True
+
     laite_konf = (konf.get("sys") or {}).get("device") if isinstance(konf.get("sys"), dict) else None
     if isinstance(laite_konf, dict) and isinstance(laite_konf.get("eco_mode"), bool):
         mitattu["eco"] = laite_konf["eco_mode"]

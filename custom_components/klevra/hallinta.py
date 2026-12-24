@@ -6986,6 +6986,11 @@ class Hallinta:
                     loydokset, mitattu, uusi = SD.luokittele(tila, konf, edelliset.get(p["id"]))
                     if uusi:
                         edelliset[p["id"]] = uusi
+                    versio = str((getattr(rpc, "shelly", None) or {}).get("ver") or "")
+                    if re.fullmatch(r"\d{1,3}\.\d{1,3}\.\d{1,3}(-[a-z0-9]{1,12})?", versio):
+                        mitattu["versio"] = versio
+                    if self._shelly_paivitys_kesken(entry):
+                        mitattu["paivitys_kesken"] = True
                     tulos, osat = "valmis", {"loydokset": loydokset, "mitattu": mitattu}
             except asyncio.TimeoutError:
                 tulos = SD.EI_VASTAA
@@ -7089,6 +7094,15 @@ class Hallinta:
             return [(x["address"], x["network_prefix"]) for a in sovittimet if a.get("enabled") for x in a.get("ipv4") or []]
         except Exception:  # noqa: BLE001
             return []
+
+    def _shelly_paivitys_kesken(self, entry) -> bool:
+        """Kertooko Home Assistant laitteen päivityksen olevan kesken (update-entiteetin in_progress). Epäonnistunut luku = ei väitetä."""
+        try:
+            kohteet, _, _ = self._shelly_entiteetit(entry)
+            tilat = [self.hass.states.get(e) for e in kohteet if e.startswith("update.")]
+            return any(t is not None and t.attributes.get("in_progress") not in (None, False, 0) for t in tilat)
+        except Exception:  # noqa: BLE001
+            return False
 
     def _shelly_entiteetit(self, entry):
         """Shelly-entryn käytössä olevat entiteetit (≤ 30) ja RSSI-sensori: (entiteetit, rssi_entiteetti|None, «kaytossa»|«pois»|«ei_loydy»)."""

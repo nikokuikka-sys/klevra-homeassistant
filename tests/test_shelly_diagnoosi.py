@@ -177,3 +177,11 @@ def test_laitteen_lampo_korkein_kelvollinen():
     tila.update({"switch:0": {"temperature": {"tC": 48.6}}, "switch:1": {"temperature": {"tC": 61.2}}, "temperature:100": {"temperature": {"tC": "x"}}})
     assert SD.luokittele(tila, {}, None)[1]["lampo_c"] == 61
     assert "lampo_c" not in SD.luokittele(_tila(), {}, None)[1]
+
+
+def test_ylikuumeneminen_vain_kun_laite_kertoo():
+    tila = _tila()
+    tila["switch:0"] = {"errors": ["overtemp"]}
+    assert SD.luokittele(tila, {}, None)[1]["ylikuuma"] is True
+    tila["switch:0"] = {"errors": ["overpower"]}
+    assert "ylikuuma" not in SD.luokittele(tila, {}, None)[1]
