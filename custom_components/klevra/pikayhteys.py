@@ -11,8 +11,10 @@ kyselylle ja kotiin ei päässyt yksikään komento 25 s:aan. ⚠️ Unohtava v�
 from __future__ import annotations
 
 import inspect
+import logging
 import socket
 
+_LOGGER = logging.getLogger(__name__)
 LEPO_S = 5
 HILJAA_S, VALI_S, KERRAT = 3, 3, 20
 
@@ -26,8 +28,16 @@ def elonmerkkipistoke(addr_info):
         for nimi, arvo in (("TCP_KEEPIDLE", HILJAA_S), ("TCP_KEEPINTVL", VALI_S), ("TCP_KEEPCNT", KERRAT)):
             if hasattr(socket, nimi):
                 s.setsockopt(socket.IPPROTO_TCP, getattr(socket, nimi), arvo)
-    except OSError:
-        s.close()      # epäonnistunut pistoke ei jää auki
+    except OSError as e:
+        # 🔴 Elonmerkki on lisä: jos ydin tai kontti torjuu asetuksen, koti toimii ilman sitä (kuten 1.159.0). Keskeneräinen asetus pois,
+        #    ettei yhteys luovuta laitteen oletusarvoilla 60 s aiemmin.
+        _LOGGER.debug("Klevra: elonmerkki ei käytössä (%s)", type(e).__name__)
+        try:
+            s.setsockopt(socket.SOL_SOCKET, socket.SO_KEEPALIVE, 0)
+        except OSError:
+            pass
+    except BaseException:
+        s.close()      # odottamaton virhe: pistoke ei jää auki
         raise
     return s
 

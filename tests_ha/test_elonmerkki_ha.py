@@ -71,18 +71,36 @@ async def test_avattu_yhteys_saa_elonmerkin(hass, socket_enabled):
         await s.close()
         await runner.cleanup()
 
+@pytest.mark.parametrize("kaatuu", ["TCP_KEEPCNT", "SO_KEEPALIVE"])
+def test_torjuttu_asetus_ei_katkaise_yhteytta(monkeypatch, socket_enabled, kaatuu):
+    """Home 10: elonmerkki on lisä. Torjuttu asetus → sama pistoke avoimena ilman elonmerkkiä, eikä koti jää ilman yhteyttä."""
+    oikea = socket.socket
 
-def test_epaonnistunut_asetus_sulkee_pistokkeen(monkeypatch):
+    class Torjuva(oikea):
+        def setsockopt(self, taso, nimi, arvo):
+            if arvo and nimi == getattr(socket, kaatuu) and (kaatuu != "SO_KEEPALIVE" or taso == socket.SOL_SOCKET):
+                raise OSError("torjuttu")
+            return super().setsockopt(taso, nimi, arvo)
+
+    monkeypatch.setattr(P.socket, "socket", Torjuva)
+    s = P.elonmerkkipistoke((socket.AF_INET, socket.SOCK_STREAM, socket.IPPROTO_TCP, "", ("127.0.0.1", 1)))
+    try:
+        assert s.fileno() >= 0 and s.getsockopt(socket.SOL_SOCKET, socket.SO_KEEPALIVE) == 0
+    finally:
+        s.close()
+
+
+def test_odottamaton_virhe_sulkee_pistokkeen(monkeypatch):
     class Rikki:
         suljettu = False
 
         def setsockopt(self, *_a):
-            raise OSError("ei tueta")
+            raise RuntimeError("odottamaton")
 
         def close(self):
             Rikki.suljettu = True
 
     monkeypatch.setattr(P.socket, "socket", lambda **_k: Rikki())
-    with pytest.raises(OSError):
+    with pytest.raises(RuntimeError):
         P.elonmerkkipistoke((socket.AF_INET, socket.SOCK_STREAM, socket.IPPROTO_TCP, "", ("127.0.0.1", 1)))
     assert Rikki.suljettu
