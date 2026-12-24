@@ -253,7 +253,6 @@ RYHMA_MAX = 10
 # HALLINTA_VERSIO 132 (Home 9 #329, sama julkaisu): saunaohitukset – milloin saunatila piti automaation pois.
 #    🔴 129 (käynnistystila, #318) ja 130 (automaatioiden tauko, #323) EIVÄT ole tässä julkaisussa: Home 1 antoi niille uudet numerot 133 ja 134,
 #    ja palvelimen käynnistystilan portti nostetaan 133:een ennen julkaisua.
-HALLINTA_VERSIO = 132
 # HALLINTA_VERSIO 136 (Home 9, 24.12.2026, «Shellyjen kunto»; julkaisu ja versionumero Home 1:llä): shelly_analyysi {…, ajo?: 8 heksaa} → laitteelle
 # verkko {lahetin, nimi, alue, sarja} (kirjaimet saman ajon ajan, ei osoitteita), itsekorjaukset {maara} (vahdin KVS-laskuri); ei_vastaa-laitteelle katkot (auki).
 HALLINTA_VERSIO = 136
