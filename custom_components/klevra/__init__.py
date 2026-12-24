@@ -492,6 +492,8 @@ async def async_unload_entry(hass, entry):
     silta = hass.data.get(DOMAIN, {}).pop(entry.entry_id, None)
     if silta and getattr(silta, "_tehtava", None):
         silta._tehtava.cancel()
+    if silta:
+        await silta.sulje_pikaistunto()
     omistaja = yksimerkinta.omistaa(hass, entry)
     if omistaja:
         await yksimerkinta.pura_hallinnat(hass)
@@ -1082,7 +1084,21 @@ class Klevrasilta:
 
     # ── Pääsilmukka ──────────────────────────────────────────────────────────
 
-    async def _posti(self, runko, aikaraja, saikeessa=False):
+    def _pikaistunto(self):
+        """Tulosten ja hälytysten oma istunto (pikayhteys.py), luodaan ensimmäisellä tarpeella."""
+        if getattr(self, "_pika", None) is None:
+            from . import pikayhteys
+
+            self._pika = pikayhteys.luo()
+            self.hass.bus.async_listen_once("homeassistant_close", self.sulje_pikaistunto)
+        return self._pika
+
+    async def sulje_pikaistunto(self, *_):
+        istunto, self._pika = getattr(self, "_pika", None), None
+        if istunto is not None:
+            await istunto.close()
+
+    async def _posti(self, runko, aikaraja, saikeessa=False, pika=False):
         """Havaintokutsu pakattuna. Jos palvelin ei huoli pakattua runkoa, sama lähtee kerran sellaisenaan ja pakkaus jää pois."""
         while True:
             pakkaus = self._pakkaus
@@ -1090,7 +1106,8 @@ class Klevrasilta:
                 data, otsakkeet = await self.hass.async_add_executor_job(lahetys.pakkaa, runko, pakkaus)
             else:
                 data, otsakkeet = lahetys.pakkaa(runko, pakkaus)
-            vastaus = await async_get_clientsession(self.hass).post(
+            istunto = self._pikaistunto() if pika else async_get_clientsession(self.hass)
+            vastaus = await istunto.post(
                 f"{self.palvelin}{POLKU_HAVAINNOT}", data=data, headers={OTSAKE: self.tunnus, **otsakkeet}, timeout=aikaraja)
             if "Content-Encoding" in otsakkeet and vastaus.status in (400, 415):
                 self._pakkaus = False
@@ -1201,7 +1218,7 @@ class Klevrasilta:
             try:
                 vastaus = await self._posti(
                     {"havainnot": [], "odota_s": 0, "osittainen": True, "hallinta_tulokset": lahtevat,
-                     "lisaosa": _lisaosa_tiedot(self.hass, self.hallinta)}, lahetys.TULOS_AIKARAJA_S)
+                     "lisaosa": _lisaosa_tiedot(self.hass, self.hallinta)}, lahetys.TULOS_AIKARAJA_S, pika=True)
                 ok = vastaus.status == 200
                 if ok:
                     data = await vastaus.json()
@@ -1230,7 +1247,7 @@ class Klevrasilta:
         try:
             vastaus = await self._posti(
                 {"havainnot": [], "odota_s": 0, "osittainen": True, "hallinta_tulokset": [],
-                 "lisaosa": _lisaosa_tiedot(self.hass, self.hallinta), "ilmoitukset": lahtevat}, 15)
+                 "lisaosa": _lisaosa_tiedot(self.hass, self.hallinta), "ilmoitukset": lahtevat}, 15, pika=True)
             ok = vastaus.status == 200
             if ok:
                 data = await vastaus.json()

@@ -206,3 +206,28 @@ async def test_uusi_laite_kuvaan_heti(hass, koti2):
     await asyncio.sleep(0.4)
     hass.states.async_set("light.uusi", "off")
     await odota(lambda: any(h["entiteetti"] == "light.uusi" for h in koti2.kuvat[-1]["havainnot"]))
+
+
+async def test_tulos_lahtee_omalla_yhteydella_ja_pitka_kysely_ei(hass, koti2, pika):
+    """Home 10, testikoti 24.12.2026: yhteisessä istunnossa tulos sai kauan hiljaa olleen yhteyden. Tulokset kulkevat omaa istuntoaan."""
+    await koti2.kaynnista()
+    koti2.tehtava(9, "palo_tila")
+    await odota(lambda: 9 in koti2.valmiit)
+    assert any(t["id"] == 9 for r in pika.rungot for t in r["hallinta_tulokset"])
+    assert all(not r["odota_s"] for r in pika.rungot)      # pitkä kysely ei koskaan tässä istunnossa
+    await koti2.silta.sulje_pikaistunto()
+    assert pika.suljettu
+
+
+async def test_pikayhteys_sulkee_hiljaisen_yhteyden_ennen_kuin_se_voi_vanheta(monkeypatch):
+    import importlib
+
+    from custom_components.klevra import pikayhteys
+
+    monkeypatch.undo()      # conftestin valeistunto pois: tässä katsotaan oikeaa
+    s = importlib.reload(pikayhteys).luo()
+    try:
+        assert s.connector._keepalive_timeout == 5 and "HomeAssistant" in s.headers["User-Agent"]
+    finally:
+        await s.close()
+
