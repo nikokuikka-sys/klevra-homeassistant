@@ -256,7 +256,9 @@ RYHMA_MAX = 10
 # HALLINTA_VERSIO 136 (Home 9, 24.12.2026, «Shellyjen kunto»; julkaisu ja versionumero Home 1:llä): shelly_analyysi {…, ajo?: 8 heksaa} → laitteelle
 # verkko {lahetin, nimi, alue, sarja} (kirjaimet saman ajon ajan, ei osoitteita), itsekorjaukset {maara} (vahdin KVS-laskuri); ei_vastaa-laitteelle katkot (auki).
 # HALLINTA_VERSIO 137 (Klevra Care / Home 9, 24.12.2026): automaatio_puuttuvat – rikkinäisten automaatioiden tunniste ja puuttuvien laitteiden määrä.
-HALLINTA_VERSIO = 137
+# HALLINTA_VERSIO 138 (Home 9, Home 1 varasi 24.12.2026): sijainti_aseta {latitude, longitude} ja sijainti_palauta {} → {asetettu, palautettavissa}.
+#    Koordinaatteja ei palauteta eikä lokiteta; alkuperäinen sijainti jää kotiin talteen.
+HALLINTA_VERSIO = 138
 HUONEEN_VALOT_OHITA_MAX = 50   # huoneen_valot: Varttivahdin ohitettavien valojen enimmäismäärä
 # 1.125.0 (Home 4 #200): LK-diagnoosi vaihe D, rakenteen muoto ja nova-alustan kokeet (vain HTTP-koodit ja muoto).
 # 1.126.0 (Home 4 #202): LK-diagnoosi, nova-kohdelista ja ketju kohteeseen (vain HTTP-koodit ja muoto).
@@ -528,6 +530,8 @@ HALLINTA_TOIMINNOT = (
     "kotipoissa_aseta",        # käsin Kotona/Poissa (+ paluuaika); väistyy jäsenen seuraavasta muutoksesta
     "kotipoissa_asetukset",    # lähtöviive, valot, poissaololämpö, termostaatit, hälytin, esilämmitys
     "lasnaolo",                # puhelimen ilmoitus kotona/poissa (laite_id, nimi; ei sijaintia)
+    "sijainti_aseta",          # HALLINTA 138: {latitude, longitude} → HA:n kodin sijainti (omistajan vahvistus sovelluksessa)
+    "sijainti_palauta",        # HALLINTA 138: {} → alkuperäinen sijainti takaisin
     # ── 1.26.0 (HALLINTA_VERSIO 16): poistettujen automaatioiden roskakori [Niko 15.12.2026] ──
     "poistetut",               # roskakorin rivit (tunnus, nimi, poistoaika; ei YAML:ia)
     "automaatio_palauta",      # poistettu automaatio takaisin samalla tunnuksella
