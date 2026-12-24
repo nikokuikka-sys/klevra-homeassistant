@@ -255,7 +255,8 @@ RYHMA_MAX = 10
 #    ja palvelimen käynnistystilan portti nostetaan 133:een ennen julkaisua.
 # HALLINTA_VERSIO 136 (Home 9, 24.12.2026, «Shellyjen kunto»; julkaisu ja versionumero Home 1:llä): shelly_analyysi {…, ajo?: 8 heksaa} → laitteelle
 # verkko {lahetin, nimi, alue, sarja} (kirjaimet saman ajon ajan, ei osoitteita), itsekorjaukset {maara} (vahdin KVS-laskuri); ei_vastaa-laitteelle katkot (auki).
-HALLINTA_VERSIO = 136
+# HALLINTA_VERSIO 137 (Klevra Care / Home 9, 24.12.2026): automaatio_puuttuvat – rikkinäisten automaatioiden tunniste ja puuttuvien laitteiden määrä.
+HALLINTA_VERSIO = 137
 HUONEEN_VALOT_OHITA_MAX = 50   # huoneen_valot: Varttivahdin ohitettavien valojen enimmäismäärä
 # 1.125.0 (Home 4 #200): LK-diagnoosi vaihe D, rakenteen muoto ja nova-alustan kokeet (vain HTTP-koodit ja muoto).
 # 1.126.0 (Home 4 #202): LK-diagnoosi, nova-kohdelista ja ketju kohteeseen (vain HTTP-koodit ja muoto).
@@ -440,6 +441,7 @@ HALLINTA_TOIMINNOT = (
     "automaatio_poista",   # Klevran oma rivi pois (ei koske muihin)
     "automaatio_aja",      # HALLINTA 109: {tunnus} Klevran oma automaatio käsin (automation.trigger, skip_condition); vain klevra_
     "shelly_diagnoosi",    # HALLINTA 110: {laitteet[≤10]: {id, mac}} → {tulokset: [{id, tulos, loydokset, mitattu}]}; vain luku, ei osoitteita
+    "automaatio_puuttuvat",  # HALLINTA 137: {} → {automaatiot[≤200]: {tunniste, puuttuvia}}; vain luku, ei nimiä eikä entiteettejä
     "shelly_analyysi",     # HALLINTA 111: {laitteet[≤5]: {id, mac}, ajo?} → {tulokset: [{id, tulos, loydokset, katkot, rssi, loki, mitattu, verkko?, itsekorjaukset?}]}; vain luku: diagnoosi + HA-historia 7 vrk + lokin luokat
     "ha_automaatio_kohde", # 1.64.0: {automaatio_id, vanha, uusi | poista, salli_tyhja?} HA:n oman automaation kohde vaihtoon/pois; {palauta} = Kumoa
     # ── 1.14.0 (HALLINTA_VERSIO 8): Zigbee-radion ohjattu asennus [Niko 30.11.2026] ──
