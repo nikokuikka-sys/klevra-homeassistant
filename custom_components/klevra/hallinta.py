@@ -6999,6 +6999,48 @@ class Hallinta:
             tulokset.append({"id": p["id"], "tulos": tulos, **osat, **({"syy": syy} if syy else {})})
         return {"tulokset": tulokset}
 
+    async def _automaatio_puuttuvat(self, _tiedot):
+        """Automaatiot, joiden laite tai entiteetti on poistettu. VAIN LUKU: tunniste ja lukumäärä, ei nimiä (Niko 24.12.2026).
+
+        Pois päältä oleva entiteetti on yhä rekisterissä, joten se ei ole puuttuva. Automaatiosta, jota Home Assistant ei saanut käyntiin
+        (esim. laukaisimena poistettu laite), viittaukset luetaan sen asetuksista."""
+        import hashlib
+
+        from homeassistant.helpers import device_registry, entity_registry
+
+        def tunniste(e):
+            # Sama tunniste kuin `automaatiot`-kyselyssä (automaation `id`), jotta sovellus voi avata oikean. Ilman id:tä tiiviste:
+            # entiteetin nimeä ei palauteta.
+            u = str(e.unique_id or "")
+            return u if re.fullmatch(r"[A-Za-z0-9_.:-]{1,80}", u) else hashlib.sha256(("klevra-automaatio:" + str(u or e.entity_id)).encode()).hexdigest()[:12]
+
+        er, dr = entity_registry.async_get(self.hass), device_registry.async_get(self.hass)
+
+        def viittaukset(x, avain):
+            """`avain`-kenttien arvot koko rakenteesta (merkkijono tai lista); mallipohjia ei tulkita."""
+            if isinstance(x, dict):
+                for k, v in x.items():
+                    if k == avain:
+                        yield from (y for y in (v if isinstance(v, list) else [v]) if isinstance(y, str) and "{" not in y)
+                    else:
+                        yield from viittaukset(v, avain)
+            elif isinstance(x, list):
+                for y in x:
+                    yield from viittaukset(y, avain)
+
+        ulos = []
+        for e in list(getattr(self.hass.data.get("automation"), "entities", None) or [])[:200]:
+            if self.jaettu is not None and not self.jaettu(e.entity_id):
+                continue
+            eidt, laitteet = set(getattr(e, "referenced_entities", None) or ()), set(getattr(e, "referenced_devices", None) or ())
+            if getattr(e, "available", True) is False:
+                raaka = getattr(e, "raw_config", None)
+                eidt, laitteet = set(viittaukset(raaka, "entity_id")), set(viittaukset(raaka, "device_id"))
+            n = sum(self.hass.states.get(x) is None and er.async_get(x) is None for x in eidt if "." in x)
+            n += sum(dr.async_get(x) is None for x in laitteet)
+            ulos.append({"tunniste": tunniste(e), "puuttuvia": n})
+        return {"automaatiot": ulos}
+
     async def _shelly_analyysi(self, tiedot):
         """🔬 HALLINTA N (Home 1 antaa; Niko 20.12.2026 klo 18.31): «Analysoi» lukee myös HA:n puolen. VAIN LUKU.
 
