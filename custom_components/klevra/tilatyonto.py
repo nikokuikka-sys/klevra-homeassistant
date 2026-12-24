@@ -17,7 +17,8 @@ from __future__ import annotations
 import time
 
 DOMAINIT = ("climate", "light", "switch", "cover", "lock", "fan", "media_player", "water_heater", "valve", "humidifier",
-            "alarm_control_panel", "input_boolean", "siren", "vacuum", "lawn_mower")
+            "alarm_control_panel", "input_boolean", "siren", "vacuum", "lawn_mower",
+            "number", "input_number", "select", "input_select")   # säätimet: laturin virran kuittaus (Home 10, testikoti 24.12.2026)
 LIIKELUOKAT = ("motion", "occupancy", "presence")   # binary_sensor, jonka muutos työnnetään (muu binary_sensor jää kierrokselle)
 TURVALUOKAT = ("door", "window", "opening", "garage_door", "moisture", "smoke", "gas", "carbon_monoxide", "safety", "problem", "tamper",
                "sound", "lock")
