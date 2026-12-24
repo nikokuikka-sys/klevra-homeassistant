@@ -115,7 +115,8 @@ class Tehtavajako:
                 await self._aja(tehtava)
             except Exception:  # noqa: BLE001 — yksi tehtävä ei saa pysäyttää kaistaa (aja kirjaa tuloksen itse)
                 pass
-            await self._laheta()
+            # 📦 Kaista ei odota tuloksen lähetystä: hidas yhteys ei siirrä seuraavaa palo- tai hälytintehtävää (24.12.2026).
+            self._seuraa(self._luo(self._laheta()))
 
     async def _luku(self, tehtava) -> None:
         async with self._raja:
