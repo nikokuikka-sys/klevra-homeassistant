@@ -40,3 +40,18 @@ async def test_epakelpo_ei_muuta_mitaan(hass, h, d):
     assert nyt(hass) == ALKU
     with pytest.raises(Hylatty, match="sijainti_ei_palautettavaa"):
         await h._sijainti_palauta({})
+
+
+async def test_epaonnistunut_ensimmainen_asetus_ei_jata_vanhaa_muistiin(hass, h, monkeypatch):
+    """Home 10: jos ensimmäinen asetus ei mene läpi ja omistaja muuttaa sijainnin itse, palautus vie HÄNEN arvoonsa, ei sitä vanhempaan."""
+    async def rikki(*_a):
+        raise Hylatty("sijainti_ei_asettunut")
+
+    with monkeypatch.context() as m:
+        m.setattr(Hallinta, "_vie_sijainti", rikki)
+        with pytest.raises(Hylatty):
+            await h._sijainti_aseta({"latitude": UUSI[0], "longitude": UUSI[1]})
+    await hass.config.async_update(latitude=TOINEN[0], longitude=TOINEN[1])
+    await h._sijainti_aseta({"latitude": UUSI[0], "longitude": UUSI[1]})
+    await h._sijainti_palauta({})
+    assert nyt(hass) == TOINEN
