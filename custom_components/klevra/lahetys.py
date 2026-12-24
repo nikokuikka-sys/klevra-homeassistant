@@ -12,7 +12,8 @@ from __future__ import annotations
 import gzip
 import json
 
-KUVA_VALI_S = 60.0
+#: Palvelimen kuormanhallinta hylkää yli 60 s vanhan mittarin (kotiKuorma.MITTARI_VANHA_MS), joten kuva lähtee selvästi sitä useammin.
+KUVA_VALI_S = 40.0
 KUVA_MIN_S = 5.0
 KUVA_KOOSTE_S = 1.0
 #: Pienempää runkoa ei pakata: hyöty jää pienemmäksi kuin otsake.

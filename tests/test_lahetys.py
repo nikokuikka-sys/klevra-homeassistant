@@ -46,3 +46,8 @@ def test_rivi_vain_yhdessa_lahetyksessa_ja_palaa_virheesta():
     for i in range(25):
         j.lisaa({"id": i})
     assert len(j.ota()) == 20 and len(j.ota()) == 5
+
+
+def test_kuva_ehtii_ennen_palvelimen_mittarirajaa():
+    """🔴 Palvelin hylkää yli 60 s vanhan mittarin sulakesuojassa (kotiKuorma.MITTARI_VANHA_MS). Yksi epäonnistunut kuva mahtuu väliin."""
+    assert L.KUVA_VALI_S + L.KUVA_MIN_S + L.KUVA_KOOSTE_S + 10 <= 60
