@@ -6980,6 +6980,9 @@ class Hallinta:
                 else:
                     tila = await asyncio.wait_for(rpc.call_rpc("Shelly.GetStatus"), timeout=10)
                     konf = await asyncio.wait_for(rpc.call_rpc("Shelly.GetConfig"), timeout=10)
+                    wifi = tila.get("wifi") if isinstance(tila, dict) and isinstance(tila.get("wifi"), dict) else {}
+                    # Vain muistiin analyysin ryhmäkirjaimia varten (verkko); ei tulokseen eikä lokiin.
+                    self.__dict__.setdefault("_shelly_wifi", {})[p["id"]] = (wifi.get("bssid"), wifi.get("ssid"), wifi.get("sta_ip"))
                     loydokset, mitattu, uusi = SD.luokittele(tila, konf, edelliset.get(p["id"]))
                     if uusi:
                         edelliset[p["id"]] = uusi
@@ -7002,6 +7005,7 @@ class Hallinta:
         from datetime import datetime, timedelta, timezone
 
         from . import shellyanalyysi as SA
+        from . import shellydiagnoosi as SD
         from . import shellyip as SI
 
         syote = tiedot.get("laitteet")
@@ -7014,11 +7018,21 @@ class Hallinta:
         alku = loppu - timedelta(days=SA.HISTORIA_PV)
         loki = await self._shelly_lokirivit()
         shellyt = self.hass.config_entries.async_entries("shelly")
+        ajo = str(tiedot.get("ajo") or "")
+        adapterit = await self._ha_verkot() if SA.AJO_MUOTO.match(ajo) else []
+        ajot = self.__dict__.setdefault("_shelly_ajot", {})
         tulokset = []
         for p in pyynnot:
+            self.__dict__.setdefault("_shelly_wifi", {}).pop(p["id"], None)
             paikallinen = (await self._shelly_diagnoosi({"laitteet": [p]}))["tulokset"][0]
             if paikallinen.get("tulos") != "valmis":
-                tulokset.append({"id": p["id"], "tulos": paikallinen.get("tulos"), **({"syy": paikallinen["syy"]} if paikallinen.get("syy") else {})})
+                rivi = {"id": p["id"], "tulos": paikallinen.get("tulos"), **({"syy": paikallinen["syy"]} if paikallinen.get("syy") else {})}
+                if paikallinen.get("tulos") == SD.EI_VASTAA:
+                    # Juuri pudonneen laitteen katkot ovat HA:n tietokannassa, vaikka laite ei vastaa.
+                    k = await self._shelly_katkot(SI.entry_macilla(shellyt, p["mac"]), alku, loppu)
+                    if k:
+                        rivi["katkot"] = k
+                tulokset.append(rivi)
                 continue
             tilat = rssi_tilat = None
             rssi_tila = "tuntematon"   # ei väitetä «sensoria ei löydy», jos rekisteriä ei saatu luettua
@@ -7032,9 +7046,49 @@ class Hallinta:
             except Exception:  # noqa: BLE001 — lähde ei luettavissa → löydös, ei arvausta; virheen sisältöä ei palauteta
                 tilat = rssi_tilat = None
             analyysi = SA.analysoi(paikallinen.get("loydokset"), tilat, rssi_tilat, rssi_tila, loki, alku, loppu)
+            verkko = SA.verkko(ajot, ajo, self._shelly_wifi.pop(p["id"], None), adapterit)
             tulokset.append({"id": p["id"], "tulos": "valmis", **analyysi, "mitattu": paikallinen.get("mitattu"),
+                             "itsekorjaukset": await self._shelly_vahti(SI.entry_macilla(shellyt, p["mac"])), **({"verkko": verkko} if verkko else {}),
                              "loydokset": (paikallinen.get("loydokset") or []) + analyysi["loydokset"]})
         return {"tulokset": tulokset}
+
+    async def _shelly_katkot(self, entry, alku, loppu):
+        """Vastaamattoman laitteen katkot historiasta, tai None jos niitä ei voi lukea (ei väitetä «ei katkoja»)."""
+        from . import shellyanalyysi as SA
+
+        try:
+            kohteet, _, _ = self._shelly_entiteetit(entry)
+            historia = await self._shelly_historia(kohteet, alku, loppu)
+            tilat = SA.laite_tilat(historia or {})
+        except Exception:  # noqa: BLE001
+            return None
+        if not tilat:
+            return None
+        k = SA.katkot(tilat, alku, loppu)
+        k.pop("_alut", None)
+        return k
+
+    async def _shelly_vahti(self, entry):
+        """Laitteen Wi-Fi-vahdin käynnistyslaskuri (KVS «klevra_vahti»), tai None. Vain luku."""
+        import asyncio
+
+        from . import shellyanalyysi as SA
+
+        rpc = getattr(getattr(getattr(entry, "runtime_data", None), "rpc", None), "device", None)
+        try:
+            return SA.itsekorjaukset(await asyncio.wait_for(rpc.call_rpc("KVS.Get", {"key": "klevra_vahti"}), timeout=5))
+        except Exception:  # noqa: BLE001 — avainta ei ole tai laite ei vastaa
+            return None
+
+    async def _ha_verkot(self):
+        """HA-koneen IPv4-verkot [(osoite, etuliite)] osoitealueen vertailuun; ei palauteta eikä lokiteta."""
+        try:
+            from homeassistant.components import network
+
+            sovittimet = await network.async_get_adapters(self.hass)
+            return [(x["address"], x["network_prefix"]) for a in sovittimet if a.get("enabled") for x in a.get("ipv4") or []]
+        except Exception:  # noqa: BLE001
+            return []
 
     def _shelly_entiteetit(self, entry):
         """Shelly-entryn käytössä olevat entiteetit (≤ 30) ja RSSI-sensori: (entiteetit, rssi_entiteetti|None, «kaytossa»|«pois»|«ei_loydy»)."""

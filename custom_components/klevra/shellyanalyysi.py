@@ -7,6 +7,7 @@ raja −60 dBm (Shellyn tukiohje).
 Fail-closed: jos lähde ei ole luettavissa, löydös kertoo sen (`*_ei_luettavissa`); tyhjä lähde ei ole «ei katkoja»."""
 from __future__ import annotations
 
+import ipaddress
 import re
 from datetime import datetime, timedelta, timezone
 
@@ -46,6 +47,64 @@ SHELLY_RIVI = re.compile(r"shelly|aioshelly", re.I)
 TASO_RIVI = re.compile(r"\b(warning|error|critical)\b", re.I)
 
 
+MAKS_AJOJA = 4                # muistissa pidettävät ajot (kirjaimet); vanhin pois
+AJO_MUOTO = re.compile(r"^[0-9a-f]{8}$")
+
+
+def kirjain(n: int) -> str:
+    """0 → A, 25 → Z, 26 → AA."""
+    return (kirjain(n // 26 - 1) if n >= 26 else "") + chr(ord("A") + n % 26)
+
+
+def ryhma(muisti: dict, arvo) -> str | None:
+    """Sama arvo → sama kirjain saman ajon ajan. Arvoa (osoite, verkon nimi) ei palauteta."""
+    s = str(arvo or "").strip()
+    if not s:
+        return None
+    if s not in muisti:
+        muisti[s] = kirjain(len(muisti))
+    return muisti[s]
+
+
+def alue(ip, adapterit) -> str | None:
+    """Onko laite samassa osoitealueessa kuin jokin HA-koneen verkko: «sama» | «eri» | None (ei tiedetä). `adapterit` = [(osoite, etuliite)]."""
+    try:
+        a = ipaddress.ip_address(str(ip))
+    except ValueError:
+        return None
+    verkot = []
+    for osoite, etuliite in adapterit or []:
+        try:
+            verkot.append(ipaddress.ip_network(f"{osoite}/{int(etuliite)}", strict=False))
+        except (ValueError, TypeError):
+            continue
+    if not verkot:
+        return None
+    return "sama" if any(a.version == v.version and a in v for v in verkot) else "eri"
+
+
+def verkko(ajot: dict, ajo: str, wifi, adapterit) -> dict | None:
+    """(ajot, ajon tunnus, (bssid, verkon nimi, ip) | None, HA:n verkot) → {lahetin, nimi, alue}. Kirjain = lähetin, ei tukiasema."""
+    if not wifi or not AJO_MUOTO.match(ajo or ""):
+        return None
+    if ajo not in ajot:
+        while len(ajot) >= MAKS_AJOJA:
+            ajot.pop(next(iter(ajot)))
+        ajot[ajo] = {"lahetin": {}, "nimi": {}}
+    bssid, nimi, ip = wifi
+    return {"lahetin": ryhma(ajot[ajo]["lahetin"], str(bssid or "").lower()), "nimi": ryhma(ajot[ajo]["nimi"], nimi), "alue": alue(ip, adapterit)}
+
+
+def itsekorjaukset(vastaus) -> dict | None:
+    """KVS.Get «klevra_vahti» → {maara}. Puuttuu tai epäkelpo → None (ei «nolla»)."""
+    arvo = vastaus.get("value") if isinstance(vastaus, dict) else None
+    try:
+        n = int(arvo)
+    except (TypeError, ValueError):
+        return None
+    return {"maara": n} if 0 <= n < 100000 else None
+
+
 def _utc(x) -> datetime | None:
     if isinstance(x, datetime):
         return x if x.tzinfo else x.replace(tzinfo=timezone.utc)
@@ -79,7 +138,8 @@ def katkot(tilat, alku, loppu):
     jaksot = [(a, min(b, loppu)) for a, b in jaksot if a < loppu and b > a]
     kestot = [int((b - a).total_seconds()) for a, b in jaksot]
     return {"maara": len(jaksot), "pisin_s": max(kestot, default=0), "yhteensa_s": sum(kestot),
-            "jaksot": [{"alku": a.isoformat(), "kesto_s": k} for (a, _), k in zip(jaksot, kestot)][-MAKS_KELLONAJAT:],
+            "jaksot": [{"alku": a.isoformat(), "kesto_s": k, **({"auki": True} if a == auki else {})}
+                       for i, ((a, _), k) in enumerate(zip(jaksot, kestot))][-MAKS_KELLONAJAT:],
             "_alut": [a for a, _ in jaksot]}
 
 
