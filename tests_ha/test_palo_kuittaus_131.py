@@ -201,4 +201,4 @@ async def test_kotiverkon_kuittaus_tunnisteella(hass, hass_client_no_auth):
     assert st == 200 and j["kuitattu"] is True and pt.p.aktiivinen               # 🔴 vuodon kuittaus ei kuittaa paloa
     st, j = await post(kyky="palo_kuittaa", halytys=pt.p.alkoi)
     assert st == 200 and j["kuitattu"] is True and not pt.p.aktiivinen
-    getattr(pt, "pura", lambda: None)()
+    pt.lopeta()
