@@ -241,8 +241,7 @@ def rekisteroi(hass, avain: LahiAvain):
         hass.data[LAHI_AVAIN] = avain
         return
     from homeassistant.components.http import HomeAssistantView
-    from homeassistant.core import Context
-
+    
     hass.data[LAHI_AVAIN] = avain
 
     class LahiNakyma(HomeAssistantView):
@@ -284,12 +283,12 @@ def rekisteroi(hass, avain: LahiAvain):
                 return self.json({"ok": False, "syy": str(e)}, status_code=400)
             if h.states.get(eid) is None:
                 return self.json({"ok": False, "syy": "laitetta_ei_loydy"}, status_code=404)
-            from . import suojatut
+            from . import komentokonteksti, suojatut
 
             if suojatut.estaa(h, eid, pal):      # 🧊 HALLINTA 127: kodinkoneen virtaa ei katkaista myöskään kotiverkossa
                 return self.json({"ok": False, "syy": suojatut.SYY}, status_code=409)
             try:
-                await h.services.async_call(dom, pal, data, blocking=True, context=Context())
+                await h.services.async_call(dom, pal, data, blocking=True, context=komentokonteksti.uusi(h))
             except Exception as e:  # noqa: BLE001
                 return self.json({"ok": False, "syy": "virhe", "viesti": str(e)[:200]}, status_code=502)
             t = h.states.get(eid)
