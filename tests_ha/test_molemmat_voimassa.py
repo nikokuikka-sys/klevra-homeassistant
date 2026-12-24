@@ -203,7 +203,8 @@ async def test_sama_tunnus_molemmissa_ja_kierto(hass, palvelin, koti, hass_stora
     await tausta(hass)
     hass.set_state(CoreState.running)
     s = hass.data["klevra"]
-    assert [s[e.entry_id].tunnus_kelpaa for e in es] == [True, True] and palvelin.havainnot == [UUSI]
+    assert [s[e.entry_id].tunnus_kelpaa for e in es] == [True, True]
+    assert palvelin.havainnot == [UUSI, UUSI]                  # aktiivisen kysely ja koko kuva; lepäävä (sama tunnus) ei lähetä mitään
 
     palvelin.kierto = KOLMAS                                   # seuraava vastaus tarjoaa uuden tunnuksen
     await s[uusin.entry_id].laheta_heti([PUH])

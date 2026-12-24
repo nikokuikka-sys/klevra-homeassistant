@@ -1,6 +1,8 @@
 """🔥💧 HALLINTA 131 aidolla HA-ytimellä ja koko integraatiolla: oikea silta, tehtäväjako, laite- ja entiteettirekisteri sekä tapahtumat.
 Palvelin on tynkä, joka antaa tehtäviä ja kirjaa vastaukset (Home 1 23.12.2026). Ei oikeita laitteita."""
 import asyncio
+import gzip
+import json as jsonlib
 
 import pytest
 from conftest import UUSI
@@ -32,7 +34,8 @@ class Palvelin:
         self.jono, self.tulokset, self.ilmoitukset, self.kutsut = [], [], [], []
         self.herata = asyncio.Event()
 
-    async def post(self, url, json=None, headers=None, **_k):
+    async def post(self, url, data=None, headers=None, **_k):
+        json = jsonlib.loads(gzip.decompress(data) if headers.get("Content-Encoding") == "gzip" else data)
         self.kutsut.append(json)
         self.tulokset += json.get("hallinta_tulokset") or []
         self.ilmoitukset += json.get("ilmoitukset") or []

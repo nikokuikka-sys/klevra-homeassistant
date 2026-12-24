@@ -58,7 +58,7 @@ from .liitos import vahdi
 from .kanavanimi import emon_tunniste, kanava_avain, kanava_numero, kanavan_nimi
 from .laitetunnus import laitetunnus, laitteen_alue_id, nimi_oma
 from .tunnuskierto import kierra as kierra_tunnus
-from . import attribuutit, yksimerkinta
+from . import attribuutit, lahetys, tilatyonto, yksimerkinta
 
 _LOGGER = logging.getLogger(__name__)
 # 🌙 1.71.0: lisäosan käynnistyshetki havaintoon. Palvelin tietää siitä, että koti palasi automaattisen päivityksen
@@ -442,6 +442,8 @@ def _kytke_tilatyonto(hass, entry, silta):
     def _muutos(ev):
         d = ev.data or {}
         eid = str(d.get("entity_id") or "")
+        if d.get("old_state") is None and d.get("new_state") is not None:
+            silta.pyyda_kuva()              # uusi laite sovellukseen sekunneissa; pyynnöt kootaan yhdeksi kuvaksi
         if eid.startswith("sensor."):       # 🌡️ mittaukset kootusti (≤ 1 / 10 s, vain merkittävä muutos)
             if not silta.suodatin or silta._jaettu(eid):
                 _ajasta_arvot(arvot.tapahtuma(d.get("old_state"), d.get("new_state")))
@@ -597,7 +599,10 @@ class Klevrasilta:
         # 🛠 Hallintakanava [RANTA 17.11.2026]. Tulokset lähtevät SEURAAVALLA
         # havaintokutsulla — ei omaa reittiä, ei omaa yhteyttä.
         self.hallinta = Hallinta(hass, jaettu=self._jaettu, rajattu=lambda: bool(self.suodatin))
-        self._tulokset = []
+        self._tulokset = lahetys.Matkalla()
+        # 📦 Koko kodin kuva omalla yhteydellään (lahetys.py).
+        self._kuvapyynto = asyncio.Event()
+        self._pakkaus = True
         # ➕ HALLINTA 110: kesken jäänyt «Lisää kaikki» jatkuu käynnistyksen jälkeen
         try:
             if jatka_lisays:
@@ -615,6 +620,8 @@ class Klevrasilta:
         """Palvelimen vastaus tunnukseen. Muutos kirjataan lokiin kerran ja päivittää HA:n korjaukset (yksimerkinta.py)."""
         if self.tunnus_kelpaa is kelpaa:
             return
+        if kelpaa and self.tunnus_kelpaa is False:
+            self.pyyda_kuva()
         self.tunnus_kelpaa = kelpaa
         if not kelpaa:
             _LOGGER.error(
@@ -1044,8 +1051,8 @@ class Klevrasilta:
             self._kuittaukset = {k: v for k, v in self._kuittaukset.items() if alku - v[0] < KUITTAUSMUISTI_S}
             if tid in self._kuittaukset:
                 _aika, ok, tulos = self._kuittaukset[tid]
-                if not any(t.get("id") == tid for t in self._tulokset):
-                    self._tulokset.append({"id": tid, "ok": ok, "tulos": tulos, "toisto": True})
+                if not any(t.get("id") == tid for t in self._tulokset.rivit):
+                    self._tulokset.lisaa({"id": tid, "ok": ok, "tulos": tulos, "toisto": True})
                 return
         jaettu = tehtava.get("_jaettu")
         ok, tulos = await self.hallinta.suorita(
@@ -1056,36 +1063,98 @@ class Klevrasilta:
         mitat = {"kesto_ms": int((time.monotonic() - alku) * 1000)}
         if isinstance(jaettu, (int, float)):
             mitat["jonotus_ms"] = max(0, int((alku - jaettu) * 1000))
-        self._tulokset.append({"id": tid, "ok": ok, "tulos": tulos, **mitat})
+        self._tulokset.lisaa({"id": tid, "ok": ok, "tulos": tulos, **mitat})
         if toistuva:
             self._kuittaukset[tid] = (alku, ok, tulos)
+        if not self._jako.onluku(tehtava):
+            self.pyyda_kuva()
 
     # ── Pääsilmukka ──────────────────────────────────────────────────────────
 
+    async def _posti(self, runko, aikaraja, saikeessa=False):
+        """Havaintokutsu pakattuna. Jos palvelin ei huoli pakattua runkoa, sama lähtee kerran sellaisenaan ja pakkaus jää pois."""
+        while True:
+            pakkaus = self._pakkaus
+            if saikeessa:
+                data, otsakkeet = await self.hass.async_add_executor_job(lahetys.pakkaa, runko, pakkaus)
+            else:
+                data, otsakkeet = lahetys.pakkaa(runko, pakkaus)
+            vastaus = await async_get_clientsession(self.hass).post(
+                f"{self.palvelin}{POLKU_HAVAINNOT}", data=data, headers={OTSAKE: self.tunnus, **otsakkeet}, timeout=aikaraja)
+            if "Content-Encoding" in otsakkeet and vastaus.status in (400, 415):
+                self._pakkaus = False
+                continue
+            return vastaus
+
+    async def _kasittele(self, data):
+        """Vastauksen uusi tunnus, komennot ja tehtävät. Palvelin antaa kunkin vain kerran, joten jokainen vastaus käsitellään."""
+        await kierra_tunnus(self, data)
+        for komento in data.get("komennot") or []:
+            await self._aja_komento(komento)
+        if data.get("komennot"):
+            self.pyyda_kuva()
+        await self._jako.jaa(data.get("hallinta"))
+
     async def laheta_heti(self, eidit):
         """1.50.0: lähiverkko-ohjauksen jälkeen muuttunut tila Klevraan heti (ei odoteta seuraavaa kierrosta).
-        Osittainen lista on turvallinen: palvelin poistaa vain rivit, joita ei ole kuultu 15 minuuttiin. Vastauksen
-        komennot ja tehtävät ajetaan kuten pääsilmukassa (palvelin antaa kunkin vain kerran)."""
+        Osittainen lista on turvallinen: palvelin poistaa vain rivit, joita ei ole kuultu 15 minuuttiin."""
         if self.tunnus_kelpaa is False or yksimerkinta.lepaa(self.hass, self):
             return      # 401 tai toinen merkintä ohjaa: silta lepää
         try:
-            istunto = async_get_clientsession(self.hass)
-            vastaus = await istunto.post(
-                f"{self.palvelin}{POLKU_HAVAINNOT}",
-                json={"havainnot": self._kerää(vain=list(eidit)[:20]), "odota_s": 0,
-                      "lisaosa": _lisaosa_tiedot(self.hass, self.hallinta), "hallinta_tulokset": [],
-                      # 1.51.1: ei koko kuva → palvelin ei siivoa sen perusteella rivejä, joita siinä ei ole.
-                      "osittainen": True},
-                headers={OTSAKE: self.tunnus}, timeout=15)
-            if vastaus.status != 200:
-                return
-            data = await vastaus.json()
-            await kierra_tunnus(self, data)
-            for komento in data.get("komennot", []):
-                await self._aja_komento(komento)
-            await self._jako.jaa(data.get("hallinta"))
-        except Exception as e:  # noqa: BLE001 — pääsilmukka lähettää tilan joka tapauksessa
+            vastaus = await self._posti(
+                {"havainnot": self._kerää(vain=list(eidit)[:20]), "odota_s": 0,
+                 "lisaosa": _lisaosa_tiedot(self.hass, self.hallinta), "hallinta_tulokset": [],
+                 # 1.51.1: ei koko kuva → palvelin ei siivoa sen perusteella rivejä, joita siinä ei ole.
+                 "osittainen": True}, 15)
+            if vastaus.status == 200:
+                await self._kasittele(await vastaus.json())
+        except Exception as e:  # noqa: BLE001 — koko kuva lähettää tilan joka tapauksessa
             _LOGGER.debug("Klevra: heti-päivitys ei onnistunut: %s", e)
+
+    # ── 📦 Koko kodin kuva omalla yhteydellään ───────────────────────────────
+
+    def pyyda_kuva(self):
+        """Koko kuva pian (komennon tai muuttavan tehtävän jälkeen). Pyynnöt kootaan: enintään kerran KUVA_MIN_S sekunnissa."""
+        self._kuvapyynto.set()
+
+    async def _kuvasilmukka(self):
+        """Ei koskaan pitkän kyselyn tiellä: hidas lähetyskaista viivästää kuvaa, ei komentoa eikä tulosta."""
+        virheita = 0
+        while True:
+            self._kuvapyynto.clear()
+            ok = False
+            if self.tunnus_kelpaa is not False and not yksimerkinta.lepaa(self.hass, self):
+                try:
+                    ok = await self._laheta_kuva()
+                except Exception as e:  # noqa: BLE001 — seuraava kierros yrittää uudelleen
+                    _LOGGER.debug("Klevra: kodin kuva ei lähtenyt: %s", str(e) or type(e).__name__)
+                virheita = 0 if ok else virheita + 1
+            else:
+                virheita = 0
+            if virheita:
+                await asyncio.sleep(max(lahetys.KUVA_MIN_S, virhe_vali(virheita)))
+                continue
+            await asyncio.sleep(lahetys.KUVA_MIN_S)
+            try:
+                await asyncio.wait_for(self._kuvapyynto.wait(), lahetys.KUVA_VALI_S - lahetys.KUVA_MIN_S)
+                await asyncio.sleep(lahetys.KUVA_KOOSTE_S)      # komento ehtii näkyä laitteen tilassa
+            except asyncio.TimeoutError:
+                pass
+
+    async def _laheta_kuva(self):
+        alku = time.time()
+        vastaus = await self._posti(
+            {"havainnot": self._kerää(), "odota_s": 0, "lisaosa": _lisaosa_tiedot(self.hass, self.hallinta), "hallinta_tulokset": []},
+            lahetys.KUVA_AIKARAJA_S, saikeessa=True)
+        if vastaus.status != 200:
+            return False
+        await self._kasittele(await vastaus.json())
+        # 🔴 Lähetyksen aikana muuttunut laite on voinut jo lähteä omalla kutsullaan, ja vanhempi kuva kirjoitti sen yli: uusin tila vielä kerran.
+        muuttui = [s.entity_id for s in self.hass.states.async_all(tilatyonto.DOMAINIT + ("binary_sensor",))
+                   if s.last_updated.timestamp() >= alku and (not s.entity_id.startswith("binary_sensor.") or tilatyonto.turva(s))]
+        for i in range(0, len(muuttui), 20):
+            await self.laheta_heti(muuttui[i:i + 20])
+        return True
 
     # 🚨 Ilmoitusjonot: hälytin (1.24.0) ja paloturva (1.57.0). Rivi poistetaan lähteestä vasta, kun palvelin vastasi;
     # matkalla oleva rivi ei lähde toista kertaa rinnakkaisessa kutsussa.
@@ -1110,33 +1179,34 @@ class Klevrasilta:
             if lahde is not None:
                 lahde.ilmoitukset = [i for i in lahde.ilmoitukset if not any(i is l for l in lahteneet)]
 
-    def _poista_lahteneet(self, lahtevat):
-        lahteneet = {id(x) for x in lahtevat}
-        self._tulokset = [x for x in self._tulokset if id(x) not in lahteneet]
-
     async def laheta_tulokset_heti(self):
-        """⚡ #569: lukutoiminnon tulos palvelimelle heti, ei pääsilmukan seuraavalla kierroksella (pitkä kysely voi olla auki
-        55 s). Vastauksen komennot ja tehtävät ajetaan kuten pääsilmukassa (palvelin antaa kunkin vain kerran)."""
-        lahtevat = self._tulokset[:20]
-        if not lahtevat:
-            return
-        try:
-            istunto = async_get_clientsession(self.hass)
-            vastaus = await istunto.post(
-                f"{self.palvelin}{POLKU_HAVAINNOT}",
-                json={"havainnot": [], "odota_s": 0, "osittainen": True, "hallinta_tulokset": lahtevat,
-                      "lisaosa": _lisaosa_tiedot(self.hass, self.hallinta)},
-                headers={OTSAKE: self.tunnus}, timeout=15)
-            if vastaus.status != 200:
+        """⚡ #569: tehtävän tulos palvelimelle heti, ei pääsilmukan seuraavalla kierroksella (pitkä kysely voi olla auki 55 s).
+        🔴 Epäonnistunut lähetys uusitaan: ennen tulos jäi odottamaan pitkän kyselyn loppua (Nikon koti 24.12.2026, 26–80 s)."""
+        for tauko in (*lahetys.TULOS_TAUOT_S, None):
+            lahtevat = self._tulokset.ota()
+            if not lahtevat:
+                return      # jo matkalla toisessa lähetyksessä
+            ok, data = False, None
+            try:
+                vastaus = await self._posti(
+                    {"havainnot": [], "odota_s": 0, "osittainen": True, "hallinta_tulokset": lahtevat,
+                     "lisaosa": _lisaosa_tiedot(self.hass, self.hallinta)}, lahetys.TULOS_AIKARAJA_S)
+                ok = vastaus.status == 200
+                if ok:
+                    data = await vastaus.json()
+                elif vastaus.status == 401:
+                    tauko = None      # tunnus vaihtui tai on katkaistu: pääsilmukka hoitaa
+            except Exception as e:  # noqa: BLE001
+                _LOGGER.debug("Klevra: tulos ei lähtenyt heti: %s", str(e) or type(e).__name__)
+            finally:
+                self._tulokset.valmis(lahtevat, ok)
+            if data is not None:
+                await self._kasittele(data)
+            if ok:
                 return
-            self._poista_lahteneet(lahtevat)
-            data = await vastaus.json()
-            await kierra_tunnus(self, data)
-            for komento in data.get("komennot", []):
-                await self._aja_komento(komento)
-            await self._jako.jaa(data.get("hallinta"))
-        except Exception as e:  # noqa: BLE001 — pääsilmukka lähettää tuloksen seuraavalla kierroksella
-            _LOGGER.debug("Klevra: tulos ei lähtenyt heti: %s", e)
+            if tauko is None:
+                return      # pääsilmukka lähettää tuloksen seuraavalla kierroksella
+            await asyncio.sleep(tauko)
 
     async def laheta_ilmoitukset_heti(self):
         """🔥 1.57.0: palohälytys ja vesisulku puhelimiin heti, ei pääsilmukan seuraavalla kierroksella."""
@@ -1147,12 +1217,9 @@ class Klevrasilta:
             return
         ok, data = False, {}
         try:
-            istunto = async_get_clientsession(self.hass)
-            vastaus = await istunto.post(
-                f"{self.palvelin}{POLKU_HAVAINNOT}",
-                json={"havainnot": [], "odota_s": 0, "osittainen": True, "hallinta_tulokset": [],
-                      "lisaosa": _lisaosa_tiedot(self.hass, self.hallinta), "ilmoitukset": lahtevat},
-                headers={OTSAKE: self.tunnus}, timeout=15)
+            vastaus = await self._posti(
+                {"havainnot": [], "odota_s": 0, "osittainen": True, "hallinta_tulokset": [],
+                 "lisaosa": _lisaosa_tiedot(self.hass, self.hallinta), "ilmoitukset": lahtevat}, 15)
             ok = vastaus.status == 200
             if ok:
                 data = await vastaus.json()
@@ -1163,15 +1230,19 @@ class Klevrasilta:
         # 🔴 Palvelin antaa kunkin tehtävän vain kerran, myös tämän kutsun vastauksessa. Vastausta ei ennen luettu, joten juuri silloin jonossa
         # ollut tehtävä (esim. palohälytyksen kuittaus toisen huoneen hälyttäessä) katosi (Home 1 23.12.2026).
         try:
-            await kierra_tunnus(self, data)
-            for komento in data.get("komennot") or []:
-                await self._aja_komento(komento)
-            await self._jako.jaa(data.get("hallinta"))
+            await self._kasittele(data)
         except Exception as e:  # noqa: BLE001 — ilmoitus lähti jo
             _LOGGER.warning("Klevra: hälytysilmoituksen vastauksen tehtäviä ei saatu ajettua: %s", type(e).__name__)
 
     async def aja(self):
-        """Lähetä tilat, odota komentoja samassa kutsussa, suorita, toista."""
+        """Pitkä kysely (komennot, tehtävät, tulokset, ilmoitukset) ja sen rinnalla koko kodin kuva omalla yhteydellään."""
+        kuva = self.hass.async_create_background_task(self._kuvasilmukka(), "klevra-kuva")
+        try:
+            await self._kyselysilmukka()
+        finally:
+            kuva.cancel()
+
+    async def _kyselysilmukka(self):
         istunto = async_get_clientsession(self.hass)
         _LOGGER.info("Klevra-silta kaynnistyi, palvelin %s", self.palvelin)
 
@@ -1179,27 +1250,27 @@ class Klevrasilta:
             # 👥 Hyväksytyn tehtävän tulos lähetetään vielä, sitten lepoon.
             if not self._tulokset and yksimerkinta.lepaa(self.hass, self):
                 await self._lepaa_kierros(istunto)
+                self.pyyda_kuva()      # jos vuoro tuli tälle, koko kuva heti (lepäävänä pyyntö ei lähetä mitään)
                 continue
-            ilmoitukset = []
+            ilmoitukset, lahtevat, perilla = [], [], False
             try:
-                lahtevat = self._tulokset[:20]
+                lahtevat = self._tulokset.ota()
                 # 🚨 1.24.0: hälytysilmoitukset Klevraan (push puhelimiin). Poistetaan vasta, kun palvelin vastasi.
                 ilmoitukset = self._ilmoitukset_ulos()
                 kaytetty = self.tunnus
-                vastaus = await istunto.post(
-                    f"{self.palvelin}{POLKU_HAVAINNOT}",
-                    json={
-                        "havainnot": self._kerää(),
+                alku = time.monotonic()
+                vastaus = await self._posti(
+                    {
+                        # 📦 Kysely ei kanna kodin tiloja: ne lähtevät omalla yhteydellään (_kuvasilmukka).
+                        "havainnot": [],
+                        "osittainen": True,
                         # 🔴 Kun tulos odottaa lähtöä, EI pitkää odotusta: käyttäjä
                         # katsoo sovelluksessa pyörivää merkkiä juuri nyt.
-                        "odota_s": 0 if self._tulokset else ODOTUS_S,
+                        "odota_s": 0 if lahtevat else ODOTUS_S,
                         "lisaosa": _lisaosa_tiedot(self.hass, self.hallinta),
                         "hallinta_tulokset": lahtevat,
                         **({"ilmoitukset": ilmoitukset} if ilmoitukset else {}),
-                    },
-                    headers={OTSAKE: self.tunnus},
-                    timeout=ODOTUS_S + 15,
-                )
+                    }, ODOTUS_S + 15)
                 if vastaus.status == 401 and kaytetty != self.tunnus:
                     # 🔁 Tunnus vaihtui tämän kutsun aikana (rinnakkainen kutsu sai uuden): vanha on jo katkaistu.
                     self._ilmoitukset_valmis(ilmoitukset, False)
@@ -1213,8 +1284,6 @@ class Klevrasilta:
                     self.merkitse_tunnus(True)
 
                 data = await vastaus.json()
-                # 🔁 1.81.0: uusi sillan tunnus (kodin luovutus) ennen komentoja; seuraava kutsu käyttää sitä.
-                await kierra_tunnus(self, data)
                 # 🌙 Yön itsepäivityksen tieto (palvelin, vain ≥ 1.88.1): autopaivitys tarkistaa sen ennen käyttöä. Puuttuva = ei tarjolla.
                 vanha_itse = self.hass.data.get("klevra_itsepaivitys")
                 self.hass.data["klevra_itsepaivitys"] = data.get("itsepaivitys") if isinstance(data.get("itsepaivitys"), dict) else None
@@ -1224,16 +1293,18 @@ class Klevrasilta:
                     auto = self.hass.data.get("klevra_autopaivitys")
                     if auto is not None:
                         self.hass.async_create_task(auto.kierros())
-                # Lähteneet tulokset pois vasta kun palvelin vastasi. 🔴 Tunnisteella, ei indeksillä: rinnakkainen luku
-                # (laheta_tulokset_heti) voi poistaa tai lisätä tuloksia saman kutsun aikana (#569).
-                self._poista_lahteneet(lahtevat)
-                self._ilmoitukset_valmis(ilmoitukset, True)
+                # Lähteneet tulokset pois vasta kun palvelin vastasi.
+                perilla = vastaus.status == 200
+                self._tulokset.valmis(lahtevat, perilla)
+                lahtevat = []
+                self._ilmoitukset_valmis(ilmoitukset, perilla)
                 ilmoitukset = []
-                for komento in data.get("komennot", []):
-                    await self._aja_komento(komento)
-                await self._jako.jaa(data.get("hallinta"))
-
-                self.vali = 0 if self._tulokset else seuraava_vali(data.get("seuraava_s"))
+                if not perilla:
+                    raise RuntimeError(f"HTTP {vastaus.status}")
+                # 🔁 1.81.0: uusi sillan tunnus (kodin luovutus) ennen komentoja; seuraava kutsu käyttää sitä.
+                await self._kasittele(data)
+                self.vali = lahetys.tauko(seuraava_vali(data.get("seuraava_s")), bool(data.get("komennot") or data.get("hallinta")),
+                                          time.monotonic() - alku)
                 self._virheita = 0
 
             except Exception as e:  # noqa: BLE001
@@ -1252,5 +1323,7 @@ class Klevrasilta:
                         str(e) or type(e).__name__,
                         self.vali,
                     )
+            finally:
+                self._tulokset.valmis(lahtevat, False)      # kuitatut on jo poistettu; muut vapautuvat seuraavaan lähetykseen
 
             await asyncio.sleep(self.vali)
