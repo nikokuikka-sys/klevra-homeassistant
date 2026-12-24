@@ -249,9 +249,11 @@ RYHMA_MAX = 10
 #    tilanne on Home Assistantin oma automaatio, joka kutsuu palvelua klevra.aja_tilanne. 122–124 on varattu muille (Home 1).
 # HALLINTA_VERSIO 126 (Home 10, Home 1 varasi 23.12.2026): vahti_kirjoita, vahti_kytke, vahti_poista, vahdit – palvelimen pakkas- ja kosteusvahti
 #    on Home Assistantin oma automaatio, joka toimii ilman nettiä ja lisäosaa.
-# HALLINTA_VERSIO 131 (Home 10 #325, julkaisu 24.12.2026): palo_kuittaa hyväksyy `halytys`-kentän ja vuoto_kuittaa. 🔴 129 (käynnistystila, #318) ja
-#    130 (automaatioiden tauko, #323) EIVÄT ole tässä julkaisussa: niiden on saatava uusi, suurempi numero, ja palvelimen portti on nostettava ennen julkaisua.
-HALLINTA_VERSIO = 131
+# HALLINTA_VERSIO 131 (Home 10 #325, julkaisu 24.12.2026): palo_kuittaa hyväksyy `halytys`-kentän ja vuoto_kuittaa.
+# HALLINTA_VERSIO 132 (Home 9 #329, sama julkaisu): saunaohitukset – milloin saunatila piti automaation pois.
+#    🔴 129 (käynnistystila, #318) ja 130 (automaatioiden tauko, #323) EIVÄT ole tässä julkaisussa: Home 1 antoi niille uudet numerot 133 ja 134,
+#    ja palvelimen käynnistystilan portti nostetaan 133:een ennen julkaisua.
+HALLINTA_VERSIO = 132
 HUONEEN_VALOT_OHITA_MAX = 50   # huoneen_valot: Varttivahdin ohitettavien valojen enimmäismäärä
 # 1.125.0 (Home 4 #200): LK-diagnoosi vaihe D, rakenteen muoto ja nova-alustan kokeet (vain HTTP-koodit ja muoto).
 # 1.126.0 (Home 4 #202): LK-diagnoosi, nova-kohdelista ja ketju kohteeseen (vain HTTP-koodit ja muoto).
@@ -318,7 +320,7 @@ HUONEEN_VALOT_OHITA_MAX = 50   # huoneen_valot: Varttivahdin ohitettavien valoje
 # omat vapaat sarjaportit, käyttää laitteen omaa OTBR:ää ja kertoo oman syyn, kun koneessa ei ole sarjaporttia. Ei uutta HALLINTA-numeroa.
 # 1.158.0 (Niko 24.12.2026): kuormanhallinnan poisto ja vanheneminen eivät nosta laturin virtaa sokkona (#327); käsin käynnistetty puhallin saa käydä
 # hiljaisena aikana 30 min, sovelluksen komennot tunnistetaan ja odotukset kirjataan (#328); palokuittaus vain nähdylle hälytykselle ja vuodon kuittaus
-# (#325); anturihistorian 30 vrk tunneittain (#326).
+# (#325); anturihistorian 30 vrk tunneittain (#326); saunatilan keskeyttämät automaatiot kirjataan (#329).
 LISAOSA_VERSIO = "1.158.0"
 #    HALLINTA 82 (Home 7, Home 1 18.12.2026; versionumero annetaan julkaisussa): lataus_aikataulu – laturin älylataus kotona
 #    (Shelly EVE01 HA:n kautta): virtaraja (number.*, A) ja latauskytkin (switch.*, SAMA laite) jaksoittain, enintään 6 h, palautus ja käsin-ohitus 2 h.
