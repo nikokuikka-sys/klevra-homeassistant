@@ -2599,6 +2599,46 @@ class Hallinta:
     async def _kotipoissa_asetukset(self, tiedot):
         return await self._kotipoissa_tee(lambda k: k.aseta(tiedot.get("asetukset")))
 
+    # ── 📍 HA:n kodin sijainti (HALLINTA 138) ─────────────────────────────────
+    # 🔴 Koordinaatit eivät lähde kotoa: ei vastauksiin eikä lokiin. Alkuperäinen arvo jää lisäosan muistiin palautusta varten.
+
+    def _sijaintimuisti(self):
+        if getattr(self, "_sm", None) is None:
+            from homeassistant.helpers.storage import Store
+
+            self._sm = Store(self.hass, 1, "klevra.sijainti")
+        return self._sm
+
+    async def _vie_sijainti(self, lat, lon):
+        try:
+            await self.hass.services.async_call("homeassistant", "set_location", {"latitude": lat, "longitude": lon}, blocking=True)
+        except Exception:  # noqa: BLE001 — virheen tekstissä voi olla koordinaatit: vain syykoodi
+            raise Hylatty("sijainti_ei_asettunut") from None
+        c = self.hass.config
+        if abs(c.latitude - lat) > 1e-6 or abs(c.longitude - lon) > 1e-6:
+            raise Hylatty("sijainti_ei_asettunut")
+
+    async def _sijainti_aseta(self, tiedot):
+        lat, lon = tiedot.get("latitude"), tiedot.get("longitude")
+        luku = lambda x, raja: isinstance(x, (int, float)) and not isinstance(x, bool) and -raja <= x <= raja
+        if not (luku(lat, 90) and luku(lon, 180)) or (lat == 0 and lon == 0):
+            raise Hylatty("sijainti_ei_kelpaa")
+        muisti = self._sijaintimuisti()
+        if not await muisti.async_load():      # vain ENSIMMÄINEN muutos tallentaa: palautus vie aikaan ennen Klevraa
+            c = self.hass.config
+            await muisti.async_save({"latitude": c.latitude, "longitude": c.longitude})
+        await self._vie_sijainti(float(lat), float(lon))
+        return {"asetettu": True, "palautettavissa": True}
+
+    async def _sijainti_palauta(self, _tiedot):
+        muisti = self._sijaintimuisti()
+        vanha = await muisti.async_load()
+        if not vanha:
+            raise Hylatty("sijainti_ei_palautettavaa")
+        await self._vie_sijainti(float(vanha["latitude"]), float(vanha["longitude"]))
+        await muisti.async_save({})           # tyhjä = ei palautettavaa (poisto ei tyhjennä olion omaa välimuistia)
+        return {"asetettu": True, "palautettavissa": False}
+
     async def _lasnaolo(self, tiedot):
         return await self._kotipoissa_tee(lambda k: k.lasnaolo(tiedot.get("laite_id"), tiedot.get("nimi"), tiedot.get("tila")))
 
