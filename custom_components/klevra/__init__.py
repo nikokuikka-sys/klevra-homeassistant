@@ -910,6 +910,13 @@ class Klevrasilta:
             ulos.update(mediakuva.kentat(tila.attributes))
         return ulos
 
+    @staticmethod
+    def _raportoitu(tila):
+        if tila.attributes.get("device_class") not in ("power", "current"):
+            return {}
+        aika = getattr(tila, "last_reported", None) or getattr(tila, "last_updated", None)
+        return {"raportoitu": aika.isoformat()} if aika is not None else {}
+
     def _kerää(self, vain=None):
         """Kerää lähetettävät entiteettitilat attribuutteineen. `vain` = vain nämä entiteetit (1.50.0 heti-päivitys)."""
         ulos = []
@@ -965,6 +972,9 @@ class Klevrasilta:
                     "laji": tila.attributes.get("device_class"),
                     "luokka": luokka,
                     "attribuutit": self._attribuutit(tila),
+                    # 🕒 Tehon ja virran todellinen ikä (last_reported: muuttuu joka raportilla, myös samalla arvolla). Ilman tätä palvelin laskee
+                    # iän kuvan saapumisesta: tuore mittari näyttää vanhalta ja jäätynyt tuoreelta. Palvelin ohittaa vanhana.
+                    **self._raportoitu(tila),
                     # 📈 HALLINTA 72: piilotettu, laite_versio, laite_hw (palvelin ohittaa vanhana).
                     **self._lisatiedot(eid),
                 }
