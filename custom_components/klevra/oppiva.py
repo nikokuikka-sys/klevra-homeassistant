@@ -29,6 +29,8 @@ OLETUKSET = {
     "lampo_nousu": 3.0,       # °C 20 minuutissa (1.41.0): huoneen lämpö nousee äkillisesti → sauna lämpenee
     "kasin_sammutus": 1.0,    # 1.43.0: käsin (tai muun ohjauksen) käynnistämä puhallin sammutetaan, kun tila on kuiva
     "kasin_min_min": 30.0,    # … aikaisintaan näin monen minuutin käynnin jälkeen
+    # 🌙 Niko 24.12.2026: käsin käynnistetty saa käydä hiljaisenakin aikana näin kauan (0 = sammutetaan heti kuten ennen).
+    "kasin_hiljainen_min": 30.0,
     # 🌙 1.47.0 (korjausehdotus #179 «kellon aika välin kun puhallin ei käy ns yö»): hiljainen aika minuutteina
     # vuorokauden alusta (paikallista aikaa). Molemmat None = ei hiljaista aikaa. Yli keskiyön toimii (22.00–07.00).
     "hiljainen_alku": None,
@@ -39,7 +41,7 @@ OLETUKSET = {
     "perus_min": None,
 }
 RAJAT = {
-    "perus_min": (10.0, 95.0), "hiljainen_alku": (0.0, 1439.0), "hiljainen_loppu": (0.0, 1439.0), "lampo_nousu": (1.0, 15.0), "kasin_sammutus": (0.0, 1.0), "kasin_min_min": (5.0, 240.0), "nousu": (3.0, 40.0), "akillinen": (1.0, 20.0), "pois_marginaali": (0.0, 15.0), "tasaantuminen": (0.2, 5.0),
+    "perus_min": (10.0, 95.0), "hiljainen_alku": (0.0, 1439.0), "hiljainen_loppu": (0.0, 1439.0), "lampo_nousu": (1.0, 15.0), "kasin_sammutus": (0.0, 1.0), "kasin_min_min": (5.0, 240.0), "kasin_hiljainen_min": (0.0, 240.0), "nousu": (3.0, 40.0), "akillinen": (1.0, 20.0), "pois_marginaali": (0.0, 15.0), "tasaantuminen": (0.2, 5.0),
     "min_kaynti_min": (1.0, 60.0), "max_kaynti_min": (10.0, 360.0), "tauko_min": (0.0, 240.0), "yla": (40.0, 100.0),
     "sauna_raja": (40.0, 110.0), "kuivaus_max_min": (10.0, 240.0), "lampo_min": (-30.0, 30.0),
 }
@@ -187,6 +189,8 @@ class Oppiva:
         self.este_taso = t.get("este_taso")
         # ✋ 1.153.5: asukas sammutti puhaltimen käsin → ei uutta käynnistystä samasta kosteudesta (ks. `sammutettu_kasin`).
         self.kasin_pois = bool(t.get("kasin_pois"))
+        # 🌙 Käsin käynnistetyn hiljaisen ajan lupa päättyy (None = ei lupaa).
+        self.kasin_yo_asti = t.get("kasin_yo_asti")
         # 🚿 22.12.2026: tauon alin lukema ja alku, jotta uusi suihku tunnistetaan tauon aikana.
         self.tauko_pohja = t.get("tauko_pohja")
         self.tauko_alkoi = t.get("tauko_alkoi")
@@ -202,7 +206,7 @@ class Oppiva:
             "kuivaus_asti": self.kuivaus_asti, "huippu": self.huippu, "tapahtumat": self.tapahtumat,
             "viimeisin": self.viimeisin, "lampo": self.lampo, "alkuanalyysi": self.alkuanalyysi,
             "kayra": self.kayra, "lyhyt_l": self.lyhyt_l, "sauna_huippu_l": self.sauna_huippu_l, "este_taso": self.este_taso,
-            "kasin_pois": self.kasin_pois, "tauko_pohja": self.tauko_pohja, "tauko_alkoi": self.tauko_alkoi,
+            "kasin_pois": self.kasin_pois, "kasin_yo_asti": self.kasin_yo_asti, "tauko_pohja": self.tauko_pohja, "tauko_alkoi": self.tauko_alkoi,
             "sauna_l": self.sauna_l, "kayra_s": self.kayra_s, "lyhyt_s": self.lyhyt_s, "sauna_huippu_s": self.sauna_huippu_s,
         }
 
@@ -325,10 +329,15 @@ class Oppiva:
 
     def _aloita(self, nyt, tila, syy, kosteus):
         self.tila, self.syy, self.alkoi, self.kasin_pois = tila, syy, nyt, False
+        self.kasin_yo_asti = None
         lahto_ehdokkaat = [x[1] for x in self.lyhyt if x[0] >= nyt - 15 * 60] or [kosteus]
         self.lahto = round(min(lahto_ehdokkaat), 1)
         self.huippu = kosteus
         return "paalle"
+
+    def kasin_yolla(self, nyt):
+        """Käyttääkö käsin käynnistetty vielä hiljaisen ajan lupaansa. Jäätymisraja ja palotauko eivät kysy tätä: ne voittavat."""
+        return self.tila == "kay" and self.syy == "kasin_paalle" and self.kasin_yo_asti is not None and nyt < self.kasin_yo_asti
 
     def kasin_kaynnissa(self, nyt):
         """1.43.0 [Niko 15.12.2026: «tunnistaako jos puhallin on laitettu manuaalisesti päälle älykäs ohjaus sen
@@ -339,6 +348,9 @@ class Oppiva:
             return False
         self.tauko_asti = None   # asukas käynnisti tauon aikana: tauko päättyy
         self._aloita(nyt, "kay", "kasin_paalle", self.viimeisin if self.viimeisin is not None else 0.0)
+        # Hiljaisen ajan lupa (puhallin.py peruu sen, jos puhallin vain oli valmiiksi päällä eikä kukaan juuri käynnistänyt).
+        if self.aset.get("kasin_hiljainen_min"):
+            self.kasin_yo_asti = nyt + self.aset["kasin_hiljainen_min"] * 60
         perus, _ = self.perustaso(nyt)
         if perus is not None:
             self.lahto = min(self.lahto, perus)
@@ -351,6 +363,7 @@ class Oppiva:
                                     "laji": laji, "syy": self.syy, "huippu": self.huippu, "lopetus": syy})
             self.tapahtumat = self.tapahtumat[-TAPAHTUMIA:]
         self.alkoi = None
+        self.kasin_yo_asti = None
         self.syy = syy
         if syy == "maksimiajan_tauko":
             self._tauolle(nyt)
@@ -431,7 +444,7 @@ class Oppiva:
 
         # 🌙 1.47.0: hiljaisena aikana ei käynnistetä, ja käynti (myös käsin käynnistetty) lopetetaan. Sauna ja sen
         # jälkeinen kuivaus jatkuvat, koska saunominen on asukkaan oma valinta myös yöllä.
-        if self.hiljaista(nyt) and self.tila not in ("sauna", "kuivaus"):
+        if self.hiljaista(nyt) and self.tila not in ("sauna", "kuivaus") and not self.kasin_yolla(nyt):
             if self.tila == "kay":
                 return self._lopeta(nyt, "hiljainen_aika")
             if self.tila == "odottaa":
@@ -581,6 +594,8 @@ class Oppiva:
             return None
         a = self.aset
         kesto = (nyt - (self.alkoi or nyt)) / 60
+        if self.hiljaista(nyt) and self.kasin_yolla(nyt):
+            return f"hiljainen aika: käsin käynnistetty sammuu viimeistään {max(1, math.ceil((self.kasin_yo_asti - nyt) / 60))} min kuluttua"
         if self.tila == "kuivaus" and self.kuivaus_asti and nyt < self.kuivaus_asti:
             return f"kuivaus päättyy {max(1, round((self.kuivaus_asti - nyt) / 60))} min kuluttua"
         minimi = max(a["min_kaynti_min"], a.get("kasin_min_min") or 0) if self.syy == "kasin_paalle" else a["min_kaynti_min"]
