@@ -707,6 +707,8 @@ HALLINTA_TOIMINNOT = (
     "musiikki_tila",          # vaihe, viimeisin virhe, asennettu/tila, integraatio, MA:n käyttöönotto, Spotify
     # ── 🔌 HALLINTA 68 (Home 1 18.12.2026): Shelly-kytkinten paikallistaminen, lähtötieto (shellyasetukset.py) ──
     "shelly_asetukset",       # malli, input-tyypit, in_mode, laitteen paikalliset toiminnot (isäntä+metodi); vain luku, ei salaisuuksia
+    # ── 🔗 «Lue kytkinten yhteydet» (Niko 24.12.2026, Home 7; HALLINTA-numero Home 1:ltä ennen yhdistämistä) ──
+    "shelly_tulot",           # {alku, maara ≤ 5} → tulot, in_mode ja suorat toiminnot laitetunnuksin; ei nimiä, IP:tä, MACia eikä salaisuuksia; nukkuvat ohitetaan
     # ── 🔌 Shelly-kytkin → valo suoraan (suunnitelma SHELLY-KYTKIMET-SUORAAN-1222 erä 2, shellysuora.py): vain Klevran nimeämät toiminnot ──
     "shelly_suora_luo",         # {lahde:{mac,tulo}, kohde:{mac,kanava,laji: switch|light}, toiminto: toggle|on|off|seuraa} → {tulos: luotu|jo_olemassa, toiminto_idt, paalla, tulotyyppi, kayttajan_toimintoja}; uusi/muutettu pois päältä
     "shelly_suora_tila_aseta",  # {mac, toiminto_idt, paalle} → {tulos: paalla|pois}; luetaan takaisin
