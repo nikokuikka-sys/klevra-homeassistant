@@ -1,5 +1,4 @@
 """💓 Sillan yhteys lähettää itse elonmerkin eikä katkea lyhyessä verkkokatkossa (Home 10 24.12.2026)."""
-import importlib
 import socket
 
 from aiohttp import web
@@ -9,17 +8,17 @@ async def _vastaus(_q):
     return web.json_response({"ok": True})
 
 
-async def test_elonmerkki_on_oikealla_yhteydella(socket_enabled):
-    from custom_components.klevra import pikayhteys
+async def test_elonmerkki_on_oikealla_yhteydella(monkeypatch, socket_enabled):
+    from custom_components.klevra import pikayhteys as p
 
-    p = importlib.reload(pikayhteys)
+    monkeypatch.undo()      # conftestin valeistunto pois: tässä katsotaan oikeaa
     app = web.Application()
     app.router.add_get("/", _vastaus)
     r = web.AppRunner(app)
     await r.setup()
     await web.TCPSite(r, "127.0.0.1", 0).start()
     luodut, oikea = [], p._pistoke
-    p._pistoke = lambda o: luodut.append(oikea(o)) or luodut[-1]
+    monkeypatch.setattr(p, "_pistoke", lambda o: luodut.append(oikea(o)) or luodut[-1])
     s = p.luo()
     try:
         async with s.get("http://127.0.0.1:%d/" % r.addresses[0][1]) as v:
@@ -47,9 +46,9 @@ def test_lyhyt_katko_ei_sulje_yhteytta():
 async def test_vanha_aiohttp_toimii_ilman_elonmerkkia(monkeypatch, socket_enabled):
     import aiohttp
 
-    from custom_components.klevra import pikayhteys
+    from custom_components.klevra import pikayhteys as p
 
-    p = importlib.reload(pikayhteys)
+    monkeypatch.undo()
     alku = aiohttp.TCPConnector.__init__
 
     def vanha(self, *, keepalive_timeout, ssl):
