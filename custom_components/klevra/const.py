@@ -249,7 +249,9 @@ RYHMA_MAX = 10
 #    tilanne on Home Assistantin oma automaatio, joka kutsuu palvelua klevra.aja_tilanne. 122–124 on varattu muille (Home 1).
 # HALLINTA_VERSIO 126 (Home 10, Home 1 varasi 23.12.2026): vahti_kirjoita, vahti_kytke, vahti_poista, vahdit – palvelimen pakkas- ja kosteusvahti
 #    on Home Assistantin oma automaatio, joka toimii ilman nettiä ja lisäosaa.
-HALLINTA_VERSIO = 128
+# HALLINTA_VERSIO 131 (Home 10 #325, julkaisu 24.12.2026): palo_kuittaa hyväksyy `halytys`-kentän ja vuoto_kuittaa. 🔴 129 (käynnistystila, #318) ja
+#    130 (automaatioiden tauko, #323) EIVÄT ole tässä julkaisussa: niiden on saatava uusi, suurempi numero, ja palvelimen portti on nostettava ennen julkaisua.
+HALLINTA_VERSIO = 131
 HUONEEN_VALOT_OHITA_MAX = 50   # huoneen_valot: Varttivahdin ohitettavien valojen enimmäismäärä
 # 1.125.0 (Home 4 #200): LK-diagnoosi vaihe D, rakenteen muoto ja nova-alustan kokeet (vain HTTP-koodit ja muoto).
 # 1.126.0 (Home 4 #202): LK-diagnoosi, nova-kohdelista ja ketju kohteeseen (vain HTTP-koodit ja muoto).
@@ -314,7 +316,10 @@ HUONEEN_VALOT_OHITA_MAX = 50   # huoneen_valot: Varttivahdin ohitettavien valoje
 # varoitus, kun Z-Wave on väärässä ohjaimessa tai poikki; Thread-radio tunnistetaan laitteen roolista (#319). Ei uutta HALLINTA-numeroa.
 # 1.157.3 (Home 10, Home 1 23.12.2026): radion lukitus yritetään ensimmäisen tunnin 5 min välein ja kerralla 10 min; Thread-asennus tarjoaa vain koneen
 # omat vapaat sarjaportit, käyttää laitteen omaa OTBR:ää ja kertoo oman syyn, kun koneessa ei ole sarjaporttia. Ei uutta HALLINTA-numeroa.
-LISAOSA_VERSIO = "1.157.3"
+# 1.158.0 (Niko 24.12.2026): kuormanhallinnan poisto ja vanheneminen eivät nosta laturin virtaa sokkona (#327); käsin käynnistetty puhallin saa käydä
+# hiljaisena aikana 30 min, sovelluksen komennot tunnistetaan ja odotukset kirjataan (#328); palokuittaus vain nähdylle hälytykselle ja vuodon kuittaus
+# (#325); anturihistorian 30 vrk tunneittain (#326).
+LISAOSA_VERSIO = "1.158.0"
 #    HALLINTA 82 (Home 7, Home 1 18.12.2026; versionumero annetaan julkaisussa): lataus_aikataulu – laturin älylataus kotona
 #    (Shelly EVE01 HA:n kautta): virtaraja (number.*, A) ja latauskytkin (switch.*, SAMA laite) jaksoittain, enintään 6 h, palautus ja käsin-ohitus 2 h.
 #    HALLINTA 83 (Home 9, Home 1 18.12.2026; versionumero annetaan julkaisussa): ilmanvaihto_profiili – Valloxin profiili ajastimella (vallox.set_profile).
