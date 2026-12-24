@@ -1,4 +1,4 @@
-"""⏸ HALLINTA 130: Klevran omien automaatioiden tauko, joka muistaa, mikä oli käytössä (saunatila, Home 1 23.12.2026).
+"""⏸ HALLINTA 134: Klevran omien automaatioiden tauko, joka muistaa, mikä oli käytössä (saunatila, Home 1 23.12.2026).
 
 Ongelma: loppu kytki päälle kaikki tallennushetkellä käytössä olleet automaatiot. Jos käyttäjä oli sen jälkeen ottanut kosteusautomaation
 pois käytöstä, sauna toi sen takaisin oppivan puhaltimen rinnalle (kaksoisohjaus). Nyt tauko kirjaa alussa käytössä olevat, ja loppu

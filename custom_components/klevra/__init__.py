@@ -251,7 +251,7 @@ async def _kaynnista_merkinta(hass, entry):
         hass.services.async_register(DOMAIN, "palo_kuittaa", _palo_kuittaa)
     from . import automaatiotauko
 
-    automaatiotauko.rekisteroi(hass)     # ⏸ HALLINTA 130: saunatilan tauko muistaa, mikä oli käytössä
+    automaatiotauko.rekisteroi(hass)     # ⏸ HALLINTA 134: saunatilan tauko muistaa, mikä oli käytössä
     # 📡 Radion osoite pysyy, vaikka IP vaihtuu (radioosoite.py): tarkistus kerran tunnissa ja käynnistyksessä.
     from .radioosoite import RadioOsoite
 

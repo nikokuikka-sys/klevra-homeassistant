@@ -1,4 +1,4 @@
-"""⏸ HALLINTA 130: paketin askel ja syötteen tarkistus. Oikealla HA-ytimellä: tests_ha/test_automaatiotauko_ha.py."""
+"""⏸ HALLINTA 134: paketin askel ja syötteen tarkistus. Oikealla HA-ytimellä: tests_ha/test_automaatiotauko_ha.py."""
 import pytest
 from test_silta import hallinta
 
