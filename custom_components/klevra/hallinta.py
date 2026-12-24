@@ -3479,6 +3479,13 @@ class Hallinta:
             return self._huoneen_valot_askel(t)
         if str(t.get("laji") or "") == "automaatio_kytke":
             return self._automaatio_kytke_askel(t)
+        if str(t.get("laji") or "") == "automaatio_tauko":
+            from . import automaatiotauko
+
+            try:
+                return automaatiotauko.askel(t)
+            except ValueError as e:
+                raise Hylatty(str(e)) from None
         entiteetti = str(t.get("entity_id") or "")
         palvelu = str(t.get("palvelu") or "")
         # 🔴 SAMA PORTTI KUIN SUORALLA KOMENNOLLA. Automaatio on komento joka

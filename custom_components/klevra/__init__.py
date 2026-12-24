@@ -249,6 +249,9 @@ async def _kaynnista_merkinta(hass, entry):
                 await pt.kuittaa(kuka=str(kutsu.data.get("kuka") or "Home Assistant"), vaara=bool(kutsu.data.get("vaara")))
 
         hass.services.async_register(DOMAIN, "palo_kuittaa", _palo_kuittaa)
+    from . import automaatiotauko
+
+    automaatiotauko.rekisteroi(hass)     # ⏸ HALLINTA 134: saunatilan tauko muistaa, mikä oli käytössä
     # 📡 Radion osoite pysyy, vaikka IP vaihtuu (radioosoite.py): tarkistus kerran tunnissa ja käynnistyksessä.
     from .radioosoite import RadioOsoite
 

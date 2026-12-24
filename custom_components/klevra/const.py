@@ -249,6 +249,8 @@ RYHMA_MAX = 10
 #    tilanne on Home Assistantin oma automaatio, joka kutsuu palvelua klevra.aja_tilanne. 122–124 on varattu muille (Home 1).
 # HALLINTA_VERSIO 126 (Home 10, Home 1 varasi 23.12.2026): vahti_kirjoita, vahti_kytke, vahti_poista, vahdit – palvelimen pakkas- ja kosteusvahti
 #    on Home Assistantin oma automaatio, joka toimii ilman nettiä ja lisäosaa.
+# HALLINTA_VERSIO 134 (Home 10, Home 1 varasi 23.12.2026; numero nostetaan julkaisussa): askel `automaatio_tauko {avain, tunnukset, tauko}` ja palvelu
+#    klevra.automaatio_tauko – loppu palauttaa vain ne automaatiot, jotka olivat käytössä tauon alkaessa. 129 on käynnistystilan (#318).
 HALLINTA_VERSIO = 128
 HUONEEN_VALOT_OHITA_MAX = 50   # huoneen_valot: Varttivahdin ohitettavien valojen enimmäismäärä
 # 1.125.0 (Home 4 #200): LK-diagnoosi vaihe D, rakenteen muoto ja nova-alustan kokeet (vain HTTP-koodit ja muoto).
