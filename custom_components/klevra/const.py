@@ -249,7 +249,11 @@ RYHMA_MAX = 10
 #    tilanne on Home Assistantin oma automaatio, joka kutsuu palvelua klevra.aja_tilanne. 122–124 on varattu muille (Home 1).
 # HALLINTA_VERSIO 126 (Home 10, Home 1 varasi 23.12.2026): vahti_kirjoita, vahti_kytke, vahti_poista, vahdit – palvelimen pakkas- ja kosteusvahti
 #    on Home Assistantin oma automaatio, joka toimii ilman nettiä ja lisäosaa.
-HALLINTA_VERSIO = 128
+# HALLINTA_VERSIO 131 (Home 10 #325, julkaisu 24.12.2026): palo_kuittaa hyväksyy `halytys`-kentän ja vuoto_kuittaa.
+# HALLINTA_VERSIO 132 (Home 9 #329, sama julkaisu): saunaohitukset – milloin saunatila piti automaation pois.
+#    🔴 129 (käynnistystila, #318) ja 130 (automaatioiden tauko, #323) EIVÄT ole tässä julkaisussa: Home 1 antoi niille uudet numerot 133 ja 134,
+#    ja palvelimen käynnistystilan portti nostetaan 133:een ennen julkaisua.
+HALLINTA_VERSIO = 132
 HUONEEN_VALOT_OHITA_MAX = 50   # huoneen_valot: Varttivahdin ohitettavien valojen enimmäismäärä
 # 1.125.0 (Home 4 #200): LK-diagnoosi vaihe D, rakenteen muoto ja nova-alustan kokeet (vain HTTP-koodit ja muoto).
 # 1.126.0 (Home 4 #202): LK-diagnoosi, nova-kohdelista ja ketju kohteeseen (vain HTTP-koodit ja muoto).
@@ -314,7 +318,10 @@ HUONEEN_VALOT_OHITA_MAX = 50   # huoneen_valot: Varttivahdin ohitettavien valoje
 # varoitus, kun Z-Wave on väärässä ohjaimessa tai poikki; Thread-radio tunnistetaan laitteen roolista (#319). Ei uutta HALLINTA-numeroa.
 # 1.157.3 (Home 10, Home 1 23.12.2026): radion lukitus yritetään ensimmäisen tunnin 5 min välein ja kerralla 10 min; Thread-asennus tarjoaa vain koneen
 # omat vapaat sarjaportit, käyttää laitteen omaa OTBR:ää ja kertoo oman syyn, kun koneessa ei ole sarjaporttia. Ei uutta HALLINTA-numeroa.
-LISAOSA_VERSIO = "1.157.3"
+# 1.158.0 (Niko 24.12.2026): kuormanhallinnan poisto ja vanheneminen eivät nosta laturin virtaa sokkona (#327); käsin käynnistetty puhallin saa käydä
+# hiljaisena aikana 30 min, sovelluksen komennot tunnistetaan ja odotukset kirjataan (#328); palokuittaus vain nähdylle hälytykselle ja vuodon kuittaus
+# (#325); anturihistorian 30 vrk tunneittain (#326); saunatilan keskeyttämät automaatiot kirjataan (#329).
+LISAOSA_VERSIO = "1.158.0"
 #    HALLINTA 82 (Home 7, Home 1 18.12.2026; versionumero annetaan julkaisussa): lataus_aikataulu – laturin älylataus kotona
 #    (Shelly EVE01 HA:n kautta): virtaraja (number.*, A) ja latauskytkin (switch.*, SAMA laite) jaksoittain, enintään 6 h, palautus ja käsin-ohitus 2 h.
 #    HALLINTA 83 (Home 9, Home 1 18.12.2026; versionumero annetaan julkaisussa): ilmanvaihto_profiili – Valloxin profiili ajastimella (vallox.set_profile).
@@ -613,7 +620,9 @@ HALLINTA_TOIMINNOT = (
     #    `teho_aseta` hyväksyy `liitetyt: [{nimi ≤ 40, teho_w}] ≤ 4`, `tehot` palauttaa myös `liitetyt` ──
     # ── 1.59.0 (HALLINTA_VERSIO 37): paloturva ja vesivuoto [Niko 16.12.2026, hyväksytyt oletukset] (paloturva.py) ──
     "palo_tila",       # hälytyksen tila, varoittimet (tila, paristo, hiljennyskyky), vuotoanturit, venttiili, kaiuttimet, lukot
-    "palo_kuittaa",    # {vaara?, kuka?} Klevran hälytys seis heti + varoittimen oma hiljennys, jos laitteessa on sellainen
+    "palo_kuittaa",    # {vaara?, kuka?, halytys?} Klevran hälytys seis heti + varoittimen oma hiljennys, jos laitteessa on sellainen
+                       #   131: `halytys` = palo.alkoi (s). Eri hälytystä ei kuitata: kuitattu false, syy eri_halytys | halytys_ohi
+    "vuoto_kuittaa",   # 131: {anturit: [märät, jotka käyttäjä näki], kuka?} ääni ja toistuvat ilmoitukset pois; ei venttiiliä eikä vuotolukkoa
     "palo_asetukset",  # {asetukset: {kuulutus, valot, ilmanvaihto, ilmoitus, ha_ilmoitus, sireeni, vesi_sulku, kaiuttimet, venttiili, ohitetut, kuulutus_vali_s, aanenvoimakkuus}}
     "palo_testaa",     # {huone?} testikuulutus kaiuttimiin ilman hälytystä
     "vesi_avaa",       # vesiventtiili auki (vuodon jälkeen)
@@ -642,7 +651,7 @@ HALLINTA_TOIMINNOT = (
     #    milloin se on sammunut … onko se käynnistetty kytkimestä vai liiketunnistin vai ajastus»] ──
     "laite_historia",      # {entiteetti, tunnit ≤ 744, jalkeen?} → tapahtumat uusin ensin: aika, tila, syy, selite (lokikirjasta)
     # ── HALLINTA 72 (Home 6, klevra-home docs/suunnitelmat/tekniset-tiedot.md erä 2; numero Home 1:ltä 18.12.2026) ──
-    "anturi_historia",     # {entiteetti, jakso 24h|7pv|30pv|365pv} → {laji kertyva|mittaus|tila, yksikko, pisteet ≤ 500} HA:n tilastoista
+    "anturi_historia",     # {entiteetti, jakso 24h|7pv|30pv|30pvt|365pv} → {laji kertyva|mittaus|tila, yksikko, pisteet ≤ 500 (30pvt: tunnit, ≤ 750)} HA:n tilastoista
     # ── 🪵 HALLINTA 103 (Home 9, Kehittäjäloki, Niko 20.12.2026; numero Home 1:ltä) ──
     "ha_historia",         # {entiteetit[≤50], alku, loppu (ISO tai epoch; ≤14 vrk ja tallentimen säilytyksen sisällä), logbook?: false} → {historia [{e,t,tila}], logbook [{e,t,viesti,nimi,kuka}] | null, sailytys_pv, rajattu}; vain luku, ei tallenneta (kehittajahistoria.py)
     "paikka_tila_aseta",   # {tila: suljettu|kaytossa, ylla_c: °C|null (rajataan ≥ 5), versio ≥ 1} → {hyvaksytty, tila, ylla_c, versio, alustettu}; HALLINTA 104; suljettu paikka omistaa lämmön
@@ -695,6 +704,8 @@ HALLINTA_TOIMINNOT = (
     # ── 🧹 Tyhjien laitteiden siivous (HALLINTA 121, siivous.py): vain Klevran merkintöjen laitteet ilman yhtään entiteettiä ──
     "tyhjat_laitteet_tila",     # → {tyhjat_laitteet: {maara, laitteet:[{id, nimi}]}}; vain luku
     "tyhjat_laitteet_siivoa",   # {laitteet:[id], vahvistettu:true} → {tyhjat_laitteet: {poistettu, ohitettu}}; ehdot tarkistetaan uudelleen
+    # ── 🧖 HALLINTA 132 (Home 9, Niko 24.12.2026; numero Home 1:ltä; 129–131 muilla, HALLINTA_VERSIO nostetaan julkaisussa) ──
+    "saunaohitukset",      # {entiteetti: automation.*} → {saunaohitukset [{alku, loppu|null}]} uusin ensin, ≤20; vain luku
 )
 
 # ══ 1.11.0 (HALLINTA_VERSIO 7): LAUKAISIMET, EHDOT JA SÄÄENNUSTE ══════════

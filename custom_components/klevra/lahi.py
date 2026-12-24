@@ -36,7 +36,7 @@ SALLITUT = {
     "media_aani": ("media_player",),
 }
 MEDIA_TOISTO = {"toista": "media_play", "tauko": "media_pause", "edellinen": "media_previous_track", "seuraava": "media_next_track"}
-LISALAJIT = ("palo_kuittaa",)   # 1.57.0: ei entiteettiä, ks. post()
+LISALAJIT = ("palo_kuittaa", "vuoto_kuittaa")   # 1.57.0 ja HALLINTA 131: ei entiteettiä, ks. post()
 KAUKO_KOMENTO = set("ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_")
 VIRHEITA_KATTO = 10
 LUKKO_S = 60
@@ -241,8 +241,7 @@ def rekisteroi(hass, avain: LahiAvain):
         hass.data[LAHI_AVAIN] = avain
         return
     from homeassistant.components.http import HomeAssistantView
-    from homeassistant.core import Context
-
+    
     hass.data[LAHI_AVAIN] = avain
 
     class LahiNakyma(HomeAssistantView):
@@ -269,13 +268,16 @@ def rekisteroi(hass, avain: LahiAvain):
                 return self.json({"ok": False, "syy": "runko"}, status_code=400)
             if not isinstance(d, dict):
                 return self.json({"ok": False, "syy": "runko"}, status_code=400)
-            if d.get("kyky") == "palo_kuittaa":
+            if d.get("kyky") in LISALAJIT:
                 # 🔥 1.57.0: palohälytyksen kuittaus kotiverkossa toimii myös nettikatkossa. Kuittaus vain hiljentää
                 # (kuulutus ja Klevran hälytys seis); se ei poista paloturvaa käytöstä eikä avaa mitään.
                 pt = h.data.get("klevra_paloturva")
                 if pt is None:
                     return self.json({"ok": False, "syy": "paloturva_ei_kaytossa"}, status_code=404)
-                tulos = await pt.kuittaa(kuka=str(d.get("kuka") or "Klevra Home (kotiverkko)")[:40], vaara=d.get("vaara") is True)
+                kuka = str(d.get("kuka") or "Klevra Home (kotiverkko)")[:40]
+                if d.get("kyky") == "vuoto_kuittaa":
+                    return self.json({"ok": True, **await pt.kuittaa_vuoto(d.get("anturit"), kuka=kuka)})
+                tulos = await pt.kuittaa(kuka=kuka, vaara=d.get("vaara") is True, halytys=d.get("halytys"))
                 return self.json({"ok": True, **tulos})
             eid = str(d.get("entity_id") or "")
             try:
@@ -284,12 +286,12 @@ def rekisteroi(hass, avain: LahiAvain):
                 return self.json({"ok": False, "syy": str(e)}, status_code=400)
             if h.states.get(eid) is None:
                 return self.json({"ok": False, "syy": "laitetta_ei_loydy"}, status_code=404)
-            from . import suojatut
+            from . import komentokonteksti, suojatut
 
             if suojatut.estaa(h, eid, pal):      # 🧊 HALLINTA 127: kodinkoneen virtaa ei katkaista myöskään kotiverkossa
                 return self.json({"ok": False, "syy": suojatut.SYY}, status_code=409)
             try:
-                await h.services.async_call(dom, pal, data, blocking=True, context=Context())
+                await h.services.async_call(dom, pal, data, blocking=True, context=komentokonteksti.uusi(h))
             except Exception as e:  # noqa: BLE001
                 return self.json({"ok": False, "syy": "virhe", "viesti": str(e)[:200]}, status_code=502)
             t = h.states.get(eid)

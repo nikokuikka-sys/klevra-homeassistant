@@ -236,19 +236,84 @@ def test_kasin_muutos_tauolle_2h_ja_ei_palauteta():
     assert k.rajoite(V) is None               # aikataulun rajaus pois tauolla
 
 
-def test_palautus_vanhenemisessa_ja_poistossa():
+def _poista(k, w):
+    toimet = k.poista(V, lambda e: w.d.get(e), w.lukema, w.t)
+    for laji, e, x in toimet:
+        w.d[e]["arvo" if laji == "virta" else "tila"] = x
+    return toimet
+
+
+def test_poisto_palauttaa_alkuperaisen_kun_mittaus_sallii():
     k, d = uusi()
-    w = Maailma(k, d)
-    d[V]["arvo"] = 12.0
+    w = Maailma(k, d, muu=(16, 3, 3))
     w.aja(3)
-    assert k.a[V]["talteen"]["virta"] == 12.0
-    toimet = k.poista(V)
-    assert ("virta", V, 12.0) in toimet and V not in k.a
-    k2, d2 = uusi()
-    Maailma(k2, d2).aja(2)
-    k2.a[V]["voimassa_asti"] = T + 1
-    assert any(t[0] == "virta" for t in k2.tick(T + 100, lambda e: d2.get(e), lambda e: (1, 1), lambda e: {}))
-    assert V not in k2.a
+    assert k.a[V]["talteen"]["virta"] == 16.0 and w.virta() == 7
+    w.muu = [3, 3, 3]
+    assert _poista(k, w) == [("virta", V, 16.0)] and V not in k.a
+
+
+@pytest.mark.parametrize("tapaus,sallittu", [("tuore", 7), ("vanha", 7), ("mittari_pois", 7), ("laturin_teho_pois", 7), ("ilman_lukemia", 6)])
+def test_poisto_ei_nosta_virtaa_yli_mitatun(tapaus, sallittu):
+    """Home 1 24.12.2026: muu kuorma 16 A, pääsulake 25 A, laturi 7 A. Ennen poisto palautti 16 A → vaihe 32 A."""
+    k, d = uusi()
+    w = Maailma(k, d, muu=(16, 16, 16))
+    w.aja(3)
+    assert w.virta() == 7
+    if tapaus == "vanha":
+        w.ika = 61
+    elif tapaus == "mittari_pois":
+        w.lukemat_pois = {"sensor.l2"}
+    elif tapaus == "laturin_teho_pois":
+        w.lukemat_pois = {"sensor.eve_power"}
+    if tapaus == "ilman_lukemia":
+        for laji, e, x in k.poista(V):
+            d[e]["arvo" if laji == "virta" else "tila"] = x
+    else:
+        _poista(k, w)
+    assert w.virta() == sallittu and w.virta() + 16 <= 25 and V not in k.a
+
+
+def test_poisto_noudattaa_suurinta_virtaa():
+    k, d = uusi(max_a=10)
+    w = Maailma(k, d)
+    w.aja(3)
+    assert w.virta() == 10
+    _poista(k, w)
+    assert w.virta() == 10
+
+
+def test_vanheneminen_ei_nosta_virtaa():
+    k, d = uusi()
+    w = Maailma(k, d, muu=(16, 16, 16))
+    w.aja(3)
+    w.muu = [0, 0, 0]                         # tilaa olisi, mutta kukaan ei enää valvo
+    k.a[V]["voimassa_asti"] = w.t + 1
+    w.kierros()
+    assert V not in k.a and w.virta() == 7
+
+
+def test_palautus_laskee_aina():
+    k, d = uusi()
+    d[V]["arvo"] = 8.0
+    w = Maailma(k, d)
+    w.aja(8)
+    assert w.virta() == 16
+    k.a[V]["voimassa_asti"] = w.t + 1
+    w.kierros()
+    assert w.virta() == 8
+
+
+@pytest.mark.parametrize("muu,ika,raja", [(22, 1, None), (3, 61, None), (3, 1, 16), (14, 1, 9)])
+def test_kuorman_pysayttama_laturi_kaynnistyy_vain_mittauksella(muu, ika, raja):
+    k, d = uusi()
+    w = Maailma(k, d, muu=(22, 22, 22))
+    w.aja(3)
+    assert not w.kp() and k.a[V]["talteen"]["kytkin"] == "on"
+    w.muu, w.ika = [muu] * 3, ika
+    toimet = _poista(k, w)
+    assert w.kp() is (raja is not None)
+    if raja:
+        assert w.virta() == raja and toimet[-1] == ("kytkin", S, "on")   # 🔴 ensin virta, sitten kytkin
 
 
 @pytest.mark.parametrize("kohta,muutos,virhe", [

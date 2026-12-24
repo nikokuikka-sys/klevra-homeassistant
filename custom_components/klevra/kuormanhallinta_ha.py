@@ -145,7 +145,7 @@ class KuormaHa:
         return {"voimassa_asti": tulos["voimassa_asti"], **self.kuvaus()}
 
     async def poista(self, virta_entity=None):
-        toimet = self.k.poista(virta_entity)
+        toimet = self.k.poista(virta_entity, self.laite, self.lukema, time.time())
         await self._tee(toimet)
         self._seuraa()
         await self.tallenna()

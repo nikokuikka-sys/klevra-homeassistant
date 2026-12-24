@@ -21,9 +21,12 @@ JAKSOT = {
     "24h": (timedelta(hours=24), "5minute"),
     "7pv": (timedelta(days=7), "hour"),
     "30pv": (timedelta(days=30), "day"),
+    "30pvt": (timedelta(days=30), "hour"),   # latausten täydennys kuukauden ajalta (30 × 24 = 720 pistettä)
     "365pv": (timedelta(days=365), "month"),
 }
 MAKSIMI_PISTEET = 500
+#: Jaksot, joiden pisteitä ei saa harventaa 500:aan: puuttuva tunti kadottaisi latauksen energiaa.
+JAKSON_MAKSIMI = {"30pvt": 750}
 KERTYVAT = ("total", "total_increasing")
 
 
@@ -121,7 +124,7 @@ async def hae(hass, eid: str, jakso_arvo: str = "24h") -> dict:
             pisteet = koosta_tilastot((d or {}).get(eid), kertyva)
             if pisteet:
                 return {**perus, "laji": "kertyva" if kertyva else "mittaus", "lahde": "tilastot",
-                        "tarkkuus": tilastojakso, "pisteet": harvenna(pisteet)}
+                        "tarkkuus": tilastojakso, "pisteet": harvenna(pisteet, JAKSON_MAKSIMI.get(j, MAKSIMI_PISTEET))}
         except Exception:  # noqa: BLE001 — tilastorajapinta vaihtelee versioittain; tilamuutokset varalla
             pass
     from homeassistant.components.recorder import history

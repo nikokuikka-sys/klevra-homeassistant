@@ -60,4 +60,4 @@ def test_heartbeat_kuljettaa_koonnin_vain_kun_sita_on():
     f = s[s.index("def _lisaosa_tiedot("):s.index("async def async_setup_entry(")]
     assert "def _lisaosa_tiedot(hass, hallinta=None):" in f
     assert "ei = hallinta.ei_kaynnissa_koonti() if hallinta is not None else []" in f and 't["ei_kaynnissa"] = ei' in f
-    assert s.count("_lisaosa_tiedot(self.hass, self.hallinta)") == 4 and "_lisaosa_tiedot(self.hass)" not in s
+    assert s.count("_lisaosa_tiedot(self.hass, self.hallinta)") == 5 and "_lisaosa_tiedot(self.hass)" not in s

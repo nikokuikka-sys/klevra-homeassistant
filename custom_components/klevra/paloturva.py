@@ -250,6 +250,7 @@ class PaloturvaHallinta:
             "entity": t.entity_id, "nimi": t.attributes.get("friendly_name") or t.entity_id, "huone": self.huone(t.entity_id),
             "tila": {"on": "marka", "off": "kuiva"}.get(t.state, t.state), "paristo": self.paristo(t.entity_id),
             "viimeksi": self.p.viimeksi.get(t.entity_id), "ohitettu": t.entity_id in self.p.asetukset["ohitetut"],
+            "kuitattu": t.state == "on" and t.entity_id in self.p.vuoto_kuitatut,
         } for t in sorted(self.vuotoanturit_tilat(), key=lambda t: t.entity_id)]
         k["venttiili"] = {"entity": v, "nimi": self.nimi(v), "tila": self.venttiilin_tila(v)} if v else None
         k["kaiuttimet"] = [{"entity": x["entity_id"], "nimi": x["nimi"], "tila": x["tila"], "valittu": x["entity_id"] in valitut}
@@ -264,11 +265,24 @@ class PaloturvaHallinta:
 
     # ── Teot (hallintakanava, lähiverkko, HA-palvelu) ────────────────────────
 
-    async def kuittaa(self, kuka=None, vaara=False):
+    async def kuittaa(self, kuka=None, vaara=False, halytys=None):
+        este = self.p.kuittauksen_este(halytys)
+        if este:
+            return {"hiljennetyt": [], "kuitattu": este == "jo_kuitattu", "syy": este}
         toimet = self.p.kuittaa(time.time(), kuka=kuka, vaara=vaara)
         hiljennetyt = self._toimi(toimet)
         await self.tallenna()
         return {"hiljennetyt": hiljennetyt or [], "kuitattu": bool(toimet)}
+
+    async def kuittaa_vuoto(self, anturit, kuka=None):
+        """💧 HALLINTA 131. Palauttaa kuitatut ja yhä märät anturit. Ei avaa venttiiliä eikä poista vuotolukkoa."""
+        pyydetyt = [str(e) for e in (anturit if isinstance(anturit, (list, tuple)) else []) if isinstance(e, str)][:50]
+        marat = [t.entity_id for t in self.vuotoanturit_tilat() if t.state == "on"]
+        toimet = self.p.kuittaa_vuoto(time.time(), pyydetyt, marat, kuka=kuka)
+        hiljennetyt = self._toimi(toimet) or []
+        await self.tallenna()
+        kuitatut = [e for e in pyydetyt if e in marat and e in self.p.vuoto_kuitatut]
+        return {"kuitattu": bool(kuitatut), "anturit": kuitatut, "hiljennetyt": hiljennetyt, "marat": marat}
 
     async def aseta(self, asetukset):
         for e in (asetukset or {}).get("kaiuttimet") or []:
@@ -413,6 +427,18 @@ class PaloturvaHallinta:
                     for dom, pal, data in keinot:
                         self._kutsu(dom, pal, data)
                     hiljennetyt.append({"entity": eid, "nimi": self.nimi(eid), "etana": bool(keinot)})
+            elif laji == "vuoto_hiljenna":
+                # 🔴 Vain ääni: nappi tai sireeni. Kytkin ja valinta voivat vuotolaitteessa ohjata venttiiliä, joten niihin ei kosketa.
+                hiljennetyt = []
+                for eid in arvo:
+                    keinot = [k for k in self.hiljennys_toimet(eid) if k[0] in ("button", "siren")]
+                    for dom, pal, data in keinot:
+                        self._kutsu(dom, pal, data)
+                    hiljennetyt.append({"entity": eid, "nimi": self.nimi(eid), "etana": bool(keinot)})
+                kuka = (self.p.vuoto_kuitatut.get(arvo[0]) or {}).get("kuka")
+                self._ilmoita({"aihe": "vuoto_kuitattu", "otsikko": "🔕 Vuoto kuitattu: " + ", ".join(self.nimi(e) for e in arvo),
+                               "teksti": (f"Kuittasi: {kuka}. " if kuka else "") + "Anturi on yhä märkä. Vesiventtiiliin ei koskettu.",
+                               "aika": int(time.time()), "kriittinen": False, "huoneet": []}, a)
             elif laji == "palauta":
                 self._palauta()
             elif laji in ("vesi_sulje", "vesi_avaa"):
