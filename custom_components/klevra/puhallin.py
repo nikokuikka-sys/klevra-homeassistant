@@ -81,6 +81,7 @@ class OppivatPuhaltimet:
         self.oppivat = {}         # id → Oppiva
         self.omat = {}            # id → Klevra käynnisti (True) vai ei
         self._purut = []
+        self._tarkistukset = set()   # odottavat käynnin ja sammutuksen tarkistukset (peruutukset)
         self._tallennettu = 0.0
         self._yritetty = {}       # id → viimeisin päällekytkentäyritys (1.41.0)
         self.ohjausvirheet = {}   # id → {aika, viesti}
@@ -230,12 +231,33 @@ class OppivatPuhaltimet:
     # ── Seuranta ─────────────────────────────────────────────────────────────
 
     def lopeta(self):
+        """Purku: kuuntelijat ja odottavat tarkistukset pois."""
+        self._irrota()
+        for p in self._tarkistukset:
+            p()
+        self._tarkistukset = set()
+
+    def _irrota(self):
+        """Vain kuuntelijat: asetusten muutos ei peru jo odottavaa tarkistusta."""
         for p in self._purut:
             p()
         self._purut = []
 
+    def _tarkista_myohemmin(self, tyo):
+        """`tyo` ajetaan TARKISTUS_S kuluttua HA:n silmukassa. 🔴 Pelkkä lambda menisi säikeeseen, jossa `async_create_task` kaatuu."""
+        peruutus = None
+
+        @callback
+        def aja(_nyt):
+            self._tarkistukset.discard(peruutus)
+            tyo()
+
+        peruutus = async_call_later(self.hass, TARKISTUS_S, aja)
+        if peruutus:
+            self._tarkistukset.add(peruutus)
+
     def _kuuntele(self):
-        self.lopeta()
+        self._irrota()
         anturit = {}
         for pid, r in self.data.items():
             for e in (r.get("kosteus"), r.get("lampo"), r.get("sauna_lampo"), r["puhallin"]):
@@ -363,11 +385,11 @@ class OppivatPuhaltimet:
             self._kirjaa(pid, paalle, syy, "ok")
             if paalle:
                 # 🔔 1.42.0 (kuten Varttivahdin hälytys «ei käy, vaikka käynnisti sen»): tarkistus kahden minuutin päästä.
-                async_call_later(self.hass, TARKISTUS_S, lambda _n, pid=pid: self._tarkista_kay(pid))
+                self._tarkista_myohemmin(lambda pid=pid: self._tarkista_kay(pid))
             else:
                 # 🔔 Sammutuskin tarkistetaan: lokin «ok» kertoo vain, ettei palvelukutsu heittänyt poikkeusta. Jos laite pysyy päällä
                 # (assumed_state, väärä entiteetti, toinen kytkin), se kirjataan, yritetään kerran uudelleen ja sitten ilmoitetaan.
-                async_call_later(self.hass, TARKISTUS_S, lambda _n, pid=pid, y=pysaytys_yritys: self._tarkista_pysahtyi(pid, y))
+                self._tarkista_myohemmin(lambda pid=pid, y=pysaytys_yritys: self._tarkista_pysahtyi(pid, y))
         except Exception as e:  # noqa: BLE001 — näytetään sovelluksessa, uusitaan _arvioi:ssa
             viesti = str(e)[:160] or type(e).__name__
             self.ohjausvirheet[pid] = {"aika": int(time.time()), "viesti": viesti}
