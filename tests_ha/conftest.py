@@ -86,6 +86,9 @@ def pika(monkeypatch):
             self.rungot.append(json.loads(data))
             return await K.async_get_clientsession(None).post(*a, **k)
 
+        async def get(self, *a, **k):
+            return await K.async_get_clientsession(None).get(*a, **k)
+
         async def close(self):
             self.suljettu = True
 

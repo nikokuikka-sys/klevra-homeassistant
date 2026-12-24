@@ -1,8 +1,8 @@
-"""⚡ Oma yhteys tehtävien tuloksille ja hälytysilmoituksille (Home 10:n testikotilöydös 24.12.2026).
+"""⚡ Sillan oma yhteys palvelimelle: KAIKKI pyynnöt (kysely, kodin kuva, tulokset, ilmoitukset). Home 10:n testikotilöydös 24.12.2026.
 
-Yhteisessä istunnossa pitkä kysely ottaa juuri vapautuneen yhteyden, ja tulos saa vanhemman, joka on ollut hiljaa edellisen kyselyn ajan.
-Jos kodin ja palvelimen välissä jokin unohtaa hiljaisen yhteyden, pyyntö katoaa ja lähtee vasta uusinnalla. Tässä istunnossa hiljaa ollut
-yhteys suljetaan LEPO_S:n jälkeen. ⚠️ Unohtava välilaite on malli: sitä ei ole todettu yhdessäkään kodissa.
+Jos kodin ja palvelimen välissä jokin unohtaa hiljaisen yhteyden, sitä uudelleen käyttävä pyyntö katoaa. Tässä istunnossa hiljaa ollut yhteys
+suljetaan LEPO_S:n jälkeen. 🔴 Koko silta samassa istunnossa: kun vain tulokset siirrettiin omaansa, vanhin vapaa yhteys jäi pitkälle
+kyselylle ja kotiin ei päässyt yksikään komento 25 s:aan. ⚠️ Unohtava välilaite on malli: sitä ei ole todettu yhdessäkään kodissa.
 """
 from __future__ import annotations
 

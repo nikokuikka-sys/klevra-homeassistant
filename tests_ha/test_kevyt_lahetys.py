@@ -208,13 +208,15 @@ async def test_uusi_laite_kuvaan_heti(hass, koti2):
     await odota(lambda: any(h["entiteetti"] == "light.uusi" for h in koti2.kuvat[-1]["havainnot"]))
 
 
-async def test_tulos_lahtee_omalla_yhteydella_ja_pitka_kysely_ei(hass, koti2, pika):
-    """Home 10, testikoti 24.12.2026: yhteisessä istunnossa tulos sai kauan hiljaa olleen yhteyden. Tulokset kulkevat omaa istuntoaan."""
+async def test_kaikki_sillan_pyynnot_kulkevat_omaa_istuntoa(hass, koti2, pika):
+    """Home 10, testikoti 24.12.2026: kun vain tulokset siirrettiin, pitkä kysely sai jaetun poolin vanhan yhteyden. Kaikki samaan istuntoon."""
     await koti2.kaynnista()
     koti2.tehtava(9, "palo_tila")
-    await odota(lambda: 9 in koti2.valmiit)
+    await odota(lambda: 9 in koti2.valmiit and koti2.kuvat)
     assert any(t["id"] == 9 for r in pika.rungot for t in r["hallinta_tulokset"])
-    assert all(not r["odota_s"] for r in pika.rungot)      # pitkä kysely ei koskaan tässä istunnossa
+    assert any(r.get("odota_s") for r in pika.rungot)       # pitkä kysely
+    assert any(r.get("havainnot") for r in pika.rungot)     # kodin kuva
+    assert len(pika.rungot) >= len(koti2.kyselyt) + len(koti2.kuvat)
     await koti2.silta.sulje_pikaistunto()
     assert pika.suljettu
 

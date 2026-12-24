@@ -644,12 +644,12 @@ class Klevrasilta:
         yksimerkinta.paivita_ilmoitukset(self.hass)
         yksimerkinta.heraa(self.hass)
 
-    async def _lepaa_kierros(self, istunto):
+    async def _lepaa_kierros(self):
         """Toinen Klevra-merkintä ohjaa. Kysytään vain, kelpaako tunnus: ei havaintoja, ei komentoja. Sitten odotetaan
         VIRHE_KATTO_S tai herätystä. Vain 401 merkitsee tunnuksen kelpaamattomaksi."""
         self.heratys.clear()
         try:
-            vastaus = await istunto.get(f"{self.palvelin}{POLKU_TILA}", headers={OTSAKE: self.tunnus}, timeout=15)
+            vastaus = await self._pikaistunto().get(f"{self.palvelin}{POLKU_TILA}", headers={OTSAKE: self.tunnus}, timeout=15)
             if vastaus.status in (200, 401):
                 self.merkitse_tunnus(vastaus.status == 200)
         except Exception as e:  # noqa: BLE001
@@ -1085,12 +1085,14 @@ class Klevrasilta:
     # ── Pääsilmukka ──────────────────────────────────────────────────────────
 
     def _pikaistunto(self):
-        """Tulosten ja hälytysten oma istunto (pikayhteys.py), luodaan ensimmäisellä tarpeella."""
+        """Sillan KAIKKIEN pyyntöjen oma istunto (pikayhteys.py), luodaan ensimmäisellä tarpeella."""
         if getattr(self, "_pika", None) is None:
             from . import pikayhteys
 
             self._pika = pikayhteys.luo()
-            self.hass.bus.async_listen_once("homeassistant_close", self.sulje_pikaistunto)
+            if not getattr(self, "_pika_kuuntelee", False):
+                self._pika_kuuntelee = True
+                self.hass.bus.async_listen_once("homeassistant_close", self.sulje_pikaistunto)
         return self._pika
 
     async def sulje_pikaistunto(self, *_):
@@ -1098,7 +1100,7 @@ class Klevrasilta:
         if istunto is not None:
             await istunto.close()
 
-    async def _posti(self, runko, aikaraja, saikeessa=False, pika=False):
+    async def _posti(self, runko, aikaraja, saikeessa=False):
         """Havaintokutsu pakattuna. Jos palvelin ei huoli pakattua runkoa, sama lähtee kerran sellaisenaan ja pakkaus jää pois."""
         while True:
             pakkaus = self._pakkaus
@@ -1106,8 +1108,7 @@ class Klevrasilta:
                 data, otsakkeet = await self.hass.async_add_executor_job(lahetys.pakkaa, runko, pakkaus)
             else:
                 data, otsakkeet = lahetys.pakkaa(runko, pakkaus)
-            istunto = self._pikaistunto() if pika else async_get_clientsession(self.hass)
-            vastaus = await istunto.post(
+            vastaus = await self._pikaistunto().post(
                 f"{self.palvelin}{POLKU_HAVAINNOT}", data=data, headers={OTSAKE: self.tunnus, **otsakkeet}, timeout=aikaraja)
             if "Content-Encoding" in otsakkeet and vastaus.status in (400, 415):
                 self._pakkaus = False
@@ -1218,7 +1219,7 @@ class Klevrasilta:
             try:
                 vastaus = await self._posti(
                     {"havainnot": [], "odota_s": 0, "osittainen": True, "hallinta_tulokset": lahtevat,
-                     "lisaosa": _lisaosa_tiedot(self.hass, self.hallinta)}, lahetys.TULOS_AIKARAJA_S, pika=True)
+                     "lisaosa": _lisaosa_tiedot(self.hass, self.hallinta)}, lahetys.TULOS_AIKARAJA_S)
                 ok = vastaus.status == 200
                 if ok:
                     data = await vastaus.json()
@@ -1247,7 +1248,7 @@ class Klevrasilta:
         try:
             vastaus = await self._posti(
                 {"havainnot": [], "odota_s": 0, "osittainen": True, "hallinta_tulokset": [],
-                 "lisaosa": _lisaosa_tiedot(self.hass, self.hallinta), "ilmoitukset": lahtevat}, 15, pika=True)
+                 "lisaosa": _lisaosa_tiedot(self.hass, self.hallinta), "ilmoitukset": lahtevat}, 15)
             ok = vastaus.status == 200
             if ok:
                 data = await vastaus.json()
@@ -1271,14 +1272,13 @@ class Klevrasilta:
             kuva.cancel()
 
     async def _kyselysilmukka(self):
-        istunto = async_get_clientsession(self.hass)
         _LOGGER.info("Klevra-silta kaynnistyi, palvelin %s", self.palvelin)
         tyhjia = 0
 
         while True:
             # 👥 Hyväksytyn tehtävän tulos lähetetään vielä, sitten lepoon.
             if not self._tulokset and yksimerkinta.lepaa(self.hass, self):
-                await self._lepaa_kierros(istunto)
+                await self._lepaa_kierros()
                 self.pyyda_kuva()      # jos vuoro tuli tälle, koko kuva heti (lepäävänä pyyntö ei lähetä mitään)
                 continue
             ilmoitukset, lahtevat, perilla = [], [], False
