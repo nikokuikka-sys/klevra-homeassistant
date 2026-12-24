@@ -17,6 +17,13 @@ def test_ohjattavan_laitteen_tila_ja_tavoite_tyonnetaan():
     assert T.merkittava(S("light.k", "on", brightness=100), S("light.k", "on", brightness=150))
 
 
+def test_saadin_tyonnetaan_heti_laturin_virta():
+    """Home 10, testikoti 24.12.2026: laturin virta (`number`) näkyi palvelimelle vasta seuraavassa kodin kuvassa (~40 s) → «ei kuitattu»."""
+    for eid in ("number.laturi_virta", "input_number.virta", "select.tila", "input_select.tila"):
+        assert T.merkittava(S(eid, "6"), S(eid, "16")), eid
+        assert not T.merkittava(S(eid, "6"), S(eid, "6")), eid
+
+
 def test_anturit_pelkka_mittaus_ja_uusi_entiteetti_eivat_tyonna():
     assert not T.merkittava(S("sensor.teho", "100"), S("sensor.teho", "120"))
     assert not T.merkittava(S("binary_sensor.liike", "off"), S("binary_sensor.liike", "on"))
