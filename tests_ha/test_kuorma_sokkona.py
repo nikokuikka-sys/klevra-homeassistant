@@ -120,11 +120,11 @@ async def test_vanheneminen_ei_nosta(koti):
 async def test_havainto_kertoo_mittarin_todellisen_ian(koti):
     ennen = koti.hass.states.get(M[0]).last_updated
     await koti.kulje(4)
-    tila = koti.hass.states.get(M[0])
-    r = Klevrasilta._raportoitu(tila)
-    assert tila.last_updated == ennen and r == {"raportoitu": dt_util.utcnow().isoformat()}
+    assert koti.hass.states.get(M[0]).last_updated == ennen                             # sama arvo: vain last_reported muuttui
+    assert Klevrasilta._raportoitu(koti.hass.states.get(M[0])) == {"raportoitu_ika_s": 0.0}
     koti.raportoi = False
     await koti.kulje(6)
-    assert dt_util.utcnow() - dt_util.parse_datetime(Klevrasilta._raportoitu(koti.hass.states.get(M[0]))["raportoitu"]) == timedelta(seconds=90)
+    assert Klevrasilta._raportoitu(koti.hass.states.get(M[0])) == {"raportoitu_ika_s": 90.0}
     assert Klevrasilta._raportoitu(koti.hass.states.get(V)) == {}                       # vain teho ja virta
-    assert Klevrasilta._raportoitu(SimpleNamespace(attributes={"device_class": "power"}, last_updated=ennen)) == {"raportoitu": ennen.isoformat()}   # vanha HA
+    vanha = SimpleNamespace(attributes={"device_class": "power"}, last_updated=dt_util.utcnow() - timedelta(seconds=30))   # HA ilman last_reported-kenttää
+    assert Klevrasilta._raportoitu(vanha) == {"raportoitu_ika_s": 30.0}
