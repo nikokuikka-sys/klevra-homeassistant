@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import ipaddress
 import re
+import secrets
 from datetime import datetime, timedelta, timezone
 
 from .shellydiagnoosi import HUOM, INFO, OK, RAJA_HUOMIO_DBM, RAJA_SIGNAALI_DBM, VIKA
@@ -90,9 +91,11 @@ def verkko(ajot: dict, ajo: str, wifi, adapterit) -> dict | None:
     if ajo not in ajot:
         while len(ajot) >= MAKS_AJOJA:
             ajot.pop(next(iter(ajot)))
-        ajot[ajo] = {"lahetin": {}, "nimi": {}}
+        # `taulu` on satunnainen: jos lisäosa käynnistyy kesken ajon, sama kirjain voisi tarkoittaa eri lähetintä, ja vaihtunut tunnus paljastaa sen.
+        ajot[ajo] = {"lahetin": {}, "nimi": {}, "taulu": secrets.token_hex(4)}
     bssid, nimi, ip = wifi
-    return {"lahetin": ryhma(ajot[ajo]["lahetin"], str(bssid or "").lower()), "nimi": ryhma(ajot[ajo]["nimi"], nimi), "alue": alue(ip, adapterit)}
+    return {"lahetin": ryhma(ajot[ajo]["lahetin"], str(bssid or "").lower()), "nimi": ryhma(ajot[ajo]["nimi"], nimi), "alue": alue(ip, adapterit),
+            "taulu": ajot[ajo]["taulu"]}
 
 
 def itsekorjaukset(vastaus) -> dict | None:

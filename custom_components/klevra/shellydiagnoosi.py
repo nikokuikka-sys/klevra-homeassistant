@@ -96,6 +96,12 @@ def luokittele(tila, konf, edellinen_tiiviste=None):
         arvo = _luku(jarj.get(kentta))
         if arvo is not None and 0 <= arvo < 10**9:
             mitattu[avain] = arvo
+    lammot = [o["temperature"].get("tC") for k, o in tila.items() if str(k).startswith(("switch:", "light:", "input:", "temperature:"))
+              and isinstance(o, dict) and isinstance(o.get("temperature"), dict)]
+    lammot = [x for x in lammot if isinstance(x, (int, float)) and not isinstance(x, bool) and -60 < x < 200]
+    if lammot:
+        mitattu["lampo_c"] = round(max(lammot))
+
     laite_konf = (konf.get("sys") or {}).get("device") if isinstance(konf.get("sys"), dict) else None
     if isinstance(laite_konf, dict) and isinstance(laite_konf.get("eco_mode"), bool):
         mitattu["eco"] = laite_konf["eco_mode"]

@@ -170,3 +170,10 @@ def test_muisti_kaynnistyksen_syy_ja_eco_vain_kun_annettu():
     assert (m["ram_vapaa"], m["ram_min"], m["kaynnistys_syy"], m["eco"]) == (120000, 80000, 3, True)
     m = mitattu({"ram_free": "x", "reset_reason": True}, {"device": {"eco_mode": "on"}})
     assert not {"ram_vapaa", "ram_min", "kaynnistys_syy", "eco"} & set(m)
+
+
+def test_laitteen_lampo_korkein_kelvollinen():
+    tila = _tila()
+    tila.update({"switch:0": {"temperature": {"tC": 48.6}}, "switch:1": {"temperature": {"tC": 61.2}}, "temperature:100": {"temperature": {"tC": "x"}}})
+    assert SD.luokittele(tila, {}, None)[1]["lampo_c"] == 61
+    assert "lampo_c" not in SD.luokittele(_tila(), {}, None)[1]
