@@ -695,6 +695,8 @@ HALLINTA_TOIMINNOT = (
     # ── 🧹 Tyhjien laitteiden siivous (HALLINTA 121, siivous.py): vain Klevran merkintöjen laitteet ilman yhtään entiteettiä ──
     "tyhjat_laitteet_tila",     # → {tyhjat_laitteet: {maara, laitteet:[{id, nimi}]}}; vain luku
     "tyhjat_laitteet_siivoa",   # {laitteet:[id], vahvistettu:true} → {tyhjat_laitteet: {poistettu, ohitettu}}; ehdot tarkistetaan uudelleen
+    # ── 🧖 HALLINTA 132 (Home 9, Niko 24.12.2026; numero Home 1:ltä; 129–131 muilla, HALLINTA_VERSIO nostetaan julkaisussa) ──
+    "saunaohitukset",      # {entiteetti: automation.*} → {saunaohitukset [{alku, loppu|null}]} uusin ensin, ≤20; vain luku
 )
 
 # ══ 1.11.0 (HALLINTA_VERSIO 7): LAUKAISIMET, EHDOT JA SÄÄENNUSTE ══════════
