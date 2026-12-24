@@ -44,7 +44,7 @@ TEHTAVIA_ENINTAAN = 10
 #: Sisäinen aikaleima tehtävässä (ei lähde palvelimelle: tulos rakennetaan erikseen).
 JAETTU_AVAIN = "_jaettu"
 #: 🚨 Turvallisuuskaista: näillä etuliitteillä alkavat toiminnot (palo_tila, palo_kuittaa, halytin, halytin_viritys, kotipoissa …).
-TURVA_ETULIITTEET = ("palo_", "halytin", "kotipoissa")
+TURVA_ETULIITTEET = ("palo_", "vuoto_kuittaa", "halytin", "kotipoissa")
 #: ⚡ Nopea kaista: pelkät rekisterikirjoitukset (laitteen nimi/huone, alueet ja kerrokset). Ei hitaita tehtäviä, ei poistoja laitteista.
 #: 🔴 `alueet` (pelkkä rekisterin luku) on samalla kaistalla: sovelluksen takaisinluku tallennuksen jälkeen jonottaisi muuten yleisellä kaistalla
 #: hitaiden tehtävien perässä (Niko 21.12.2026, build 1201: huoneen kerroksen vaihto näkyi vasta ~minuutin päästä), ja nopealla kaistalla se
