@@ -5,7 +5,7 @@ ohjattavan laitteen muutoksen Klevraan heti (`Klevrasilta.laheta_heti`), mutta r
   · heti: ohjattavat domainit, liike- ja läsnäolotunnistimet (Home 7, Home 1 20.12.2026: «kun liiketunnistin sytyttää valon se ei näy
     sovelluksessa») sekä turvatunnistimet: ovi, ikkuna, vesivuoto, savu, häkä … (Home 1 23.12.2026: muutos näkyi vasta pitkän kyselyn
     päätyttyä, jopa 55 s). Turvatunnistin lähtee jonon ensimmäisenä
-  · lämpötila, kosteus ja teho kootusti: enintään yksi työntö 10 s:ssa ja vain merkittävä muutos edelliseen LÄHETETTYYN arvoon (`Arvokooste`)
+  · lämpötila, kosteus, teho ja virta kootusti: enintään yksi työntö 10 s:ssa ja vain merkittävä muutos edelliseen LÄHETETTYYN arvoon (`Arvokooste`)
   · vain kun tila tai jokin avainattribuutti muuttuu (ei pelkkä aikaleima tai virrankulutus)
   · kooste 0,5 s ja enintään yksi työntö 2 s:ssa, enintään 20 entiteettiä kerralla
   · uusi tai poistuva entiteetti (old/new None) ei käynnistä työntöä: käynnistys tai uudelleenyhteys ei tulvi
@@ -22,8 +22,9 @@ LIIKELUOKAT = ("motion", "occupancy", "presence")   # binary_sensor, jonka muuto
 TURVALUOKAT = ("door", "window", "opening", "garage_door", "moisture", "smoke", "gas", "carbon_monoxide", "safety", "problem", "tamper",
                "sound", "lock")
 # Anturin device_class → (pienin merkittävä muutos, suhteellinen muutos). Teho W:na, lämpötila °C:na (°F-kynnys 1,8-kertainen).
-ARVOT = {"temperature": (0.2, 0.0), "humidity": (1.0, 0.0), "power": (20.0, 0.05)}
-KERTOIMET = {"kW": 1000.0, "MW": 1_000_000.0, "mW": 0.001, "°F": 1 / 1.8}
+ARVOT = {"temperature": (0.2, 0.0), "humidity": (1.0, 0.0), "power": (20.0, 0.05),
+         "current": (1.0, 0.05)}     # vaihevirrat ja laturin virta: 1 A tai 5 %
+KERTOIMET = {"mA": 0.001, "kW": 1000.0, "MW": 1_000_000.0, "mW": 0.001, "°F": 1 / 1.8}
 ARVO_VALI_S = 10.0
 AVAIMET = ("temperature", "target_temp_low", "target_temp_high", "hvac_action", "preset_mode", "fan_mode", "swing_mode",
            "brightness", "color_temp_kelvin", "rgb_color", "hs_color", "effect", "current_position", "current_tilt_position",

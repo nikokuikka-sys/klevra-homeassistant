@@ -121,6 +121,8 @@ def test_arvot_kynnykset_yksikot_ja_roskat():
     assert lahtee(0, 25, "power", "W") and not lahtee(5000, 5200, "power", "W") and lahtee(5000, 5300, "power", "W")
     assert lahtee(50, 51, "humidity", "%") and not lahtee(50, 50.5, "humidity", "%")
     assert lahtee(70, 70.4, "temperature", "°F") and not lahtee(70, 70.3, "temperature", "°F")
+    # ⚡ Vaihevirrat ja laturin virta: palvelimen kuormanhallinta ei saa jäädä koko kuvan varaan
+    assert lahtee(10, 11.1, "current", "A") and not lahtee(10, 10.9, "current", "A") and lahtee(10000, 11100, "current", "mA")
     assert not lahtee(1, 100, "energy", "kWh") and not lahtee(1, 100, "voltage", "V")
     k, _ = _kooste()
     assert k.tapahtuma(M(20), M("unavailable")) is None and k.tapahtuma(None, M(20)) is None and k.tapahtuma(M(20), M("nan")) is None
