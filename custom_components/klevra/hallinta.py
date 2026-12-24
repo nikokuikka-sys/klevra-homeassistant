@@ -2624,10 +2624,17 @@ class Hallinta:
         if not (luku(lat, 90) and luku(lon, 180)) or (lat == 0 and lon == 0):
             raise Hylatty("sijainti_ei_kelpaa")
         muisti = self._sijaintimuisti()
+        c, tallennettu = self.hass.config, None
         if not await muisti.async_load():      # vain ENSIMMÄINEN muutos tallentaa: palautus vie aikaan ennen Klevraa
-            c = self.hass.config
+            tallennettu = (c.latitude, c.longitude)
             await muisti.async_save({"latitude": c.latitude, "longitude": c.longitude})
-        await self._vie_sijainti(float(lat), float(lon))
+        try:
+            await self._vie_sijainti(float(lat), float(lon))
+        except Hylatty:
+            # Mikään ei muuttunut → muisti pois: muuten myöhempi palautus veisi vanhentuneeseen arvoon (Home 10).
+            if tallennettu == (c.latitude, c.longitude):
+                await muisti.async_save({})
+            raise
         return {"asetettu": True, "palautettavissa": True}
 
     async def _sijainti_palauta(self, _tiedot):
