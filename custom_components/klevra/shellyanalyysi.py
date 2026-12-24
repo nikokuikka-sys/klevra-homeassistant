@@ -3,7 +3,7 @@
 Puhdas moduuli (ei Home Assistant -tuontia): HA:n historia, lokirivit ja paikallinen diagnoosi → luokitellut löydökset.
 VAIN LUKU. 🔴 Ei MAC-, IP-, SSID- eikä BSSID-tietoa tulokseen: lokirivit luokitellaan ja lasketaan, raakatekstiä ei palauteta.
 Kellonajat ovat UTC-aikaleimoja (iOS muuntaa paikalliseksi). Kaikki kynnykset ovat arvauksia (⚠️ TARKISTETTAVAT), paitsi signaalin
-raja −60 dBm (Shellyn tukiohje).
+rajat −67 (huomio) ja −70 (heikko) dBm (Home 1 24.12.2026).
 Fail-closed: jos lähde ei ole luettavissa, löydös kertoo sen (`*_ei_luettavissa`); tyhjä lähde ei ole «ei katkoja»."""
 from __future__ import annotations
 
@@ -11,7 +11,7 @@ import ipaddress
 import re
 from datetime import datetime, timedelta, timezone
 
-from .shellydiagnoosi import HUOM, INFO, OK, RAJA_SIGNAALI_DBM, VIKA
+from .shellydiagnoosi import HUOM, INFO, OK, RAJA_HUOMIO_DBM, RAJA_SIGNAALI_DBM, VIKA
 
 HISTORIA_PV = 7
 MAKS_KELLONAJAT = 10
@@ -242,7 +242,7 @@ def analysoi(diagnoosi, tilat, rssi_tilat, rssi_tila, loki, alku, loppu):
     elif rssi_tilat is not None:
         naytteet = rssi_naytteet(rssi_tilat)
         if naytteet:
-            lisaa(RSSI_HISTORIA, HUOM if min(v for _, v in naytteet) < RAJA_SIGNAALI_DBM else OK, min(v for _, v in naytteet))
+            lisaa(RSSI_HISTORIA, HUOM if min(v for _, v in naytteet) < RAJA_HUOMIO_DBM else OK, min(v for _, v in naytteet))
 
     luokat = None
     if loki is None:

@@ -2,13 +2,14 @@
 
 Puhdas moduuli (ei Home Assistant -tuontia): Gen2+ RPC:n `Shelly.GetStatus`, `Shelly.GetConfig` ja `Shelly.GetDeviceInfo` -vastaukset → luokitellut löydökset.
 VAIN LUKU. 🔴 Ei MAC-, IP- eikä SSID-tietoa tulokseen eikä lokiin: BSSID on MAC-osoite, joten siitä pidetään muistissa vain katkaistu tiiviste, jolla
-nähdään «tukiasema vaihtui» (totuusarvo); itse osoitetta ei säilytetä eikä palauteta. Signaalin raja on Shellyn tukiohjeen «parempi kuin −60 dBm» (Home 1);
+nähdään «tukiasema vaihtui» (totuusarvo); itse osoitetta ei säilytetä eikä palauteta. Signaalin rajat: alle −67 dBm huomio, alle −70 heikko (Home 1 24.12.2026);
 muut porrastukset ja kynnykset ovat arvauksia (⚠️ TARKISTETTAVAT)."""
 from __future__ import annotations
 
 import hashlib
 
-RAJA_SIGNAALI_DBM = -60       # Shellyn tukiohje: «parempi kuin −60 dBm»
+RAJA_HUOMIO_DBM = -67         # Home 1 24.12.2026: alle tämän huomio; samat rajat kaikkialla
+RAJA_SIGNAALI_DBM = -70       # alle tämän heikko
 RAJA_ASKETTAIN_S = 600        # ⚠️ arvaus: alle 10 min käynnissä = käynnistyi äsken
 MAKS_LAITTEITA = 10
 
@@ -70,8 +71,8 @@ def luokittele(tila, konf, edellinen_tiiviste=None):
         lisaa(SIGNAALI_TUNTEMATON, INFO)
     else:
         mitattu["rssi"] = rssi
-        if rssi < RAJA_SIGNAALI_DBM:
-            lisaa(SIGNAALI_HEIKKO, HUOM, rssi)
+        if rssi < RAJA_HUOMIO_DBM:
+            lisaa(SIGNAALI_HEIKKO, VIKA if rssi < RAJA_SIGNAALI_DBM else HUOM, rssi)
         else:
             lisaa(SIGNAALI_OK, OK, rssi)
 

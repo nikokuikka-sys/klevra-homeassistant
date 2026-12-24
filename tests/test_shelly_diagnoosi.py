@@ -34,10 +34,11 @@ def test_hyva_signaali_ok_ja_ei_huomautuksia():
     assert set(k) == {SD.SIGNAALI_OK} and k[SD.SIGNAALI_OK]["arvo"] == -50
 
 
-def test_raja_on_miinus_60_tarkasti():
-    assert SD.SIGNAALI_OK in _koodit(_tila(wifi={"rssi": -60}))
-    k = _koodit(_tila(wifi={"rssi": -61}))
-    assert SD.SIGNAALI_HEIKKO in k and k[SD.SIGNAALI_HEIKKO]["taso"] == SD.HUOM and SD.SIGNAALI_OK not in k
+def test_rajat_miinus_67_huomio_ja_miinus_70_heikko_tarkasti():
+    assert SD.SIGNAALI_OK in _koodit(_tila(wifi={"rssi": -67}))
+    for rssi, taso in ((-68, SD.HUOM), (-70, SD.HUOM), (-71, SD.VIKA)):
+        k = _koodit(_tila(wifi={"rssi": rssi}))
+        assert k[SD.SIGNAALI_HEIKKO]["taso"] == taso and SD.SIGNAALI_OK not in k, rssi
 
 
 def test_signaali_puuttuu_tai_epakelpo_ei_ole_ok():
