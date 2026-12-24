@@ -644,7 +644,7 @@ HALLINTA_TOIMINNOT = (
     #    milloin se on sammunut … onko se käynnistetty kytkimestä vai liiketunnistin vai ajastus»] ──
     "laite_historia",      # {entiteetti, tunnit ≤ 744, jalkeen?} → tapahtumat uusin ensin: aika, tila, syy, selite (lokikirjasta)
     # ── HALLINTA 72 (Home 6, klevra-home docs/suunnitelmat/tekniset-tiedot.md erä 2; numero Home 1:ltä 18.12.2026) ──
-    "anturi_historia",     # {entiteetti, jakso 24h|7pv|30pv|365pv} → {laji kertyva|mittaus|tila, yksikko, pisteet ≤ 500} HA:n tilastoista
+    "anturi_historia",     # {entiteetti, jakso 24h|7pv|30pv|30pvt|365pv} → {laji kertyva|mittaus|tila, yksikko, pisteet ≤ 500 (30pvt: tunnit, ≤ 750)} HA:n tilastoista
     # ── 🪵 HALLINTA 103 (Home 9, Kehittäjäloki, Niko 20.12.2026; numero Home 1:ltä) ──
     "ha_historia",         # {entiteetit[≤50], alku, loppu (ISO tai epoch; ≤14 vrk ja tallentimen säilytyksen sisällä), logbook?: false} → {historia [{e,t,tila}], logbook [{e,t,viesti,nimi,kuka}] | null, sailytys_pv, rajattu}; vain luku, ei tallenneta (kehittajahistoria.py)
     "paikka_tila_aseta",   # {tila: suljettu|kaytossa, ylla_c: °C|null (rajataan ≥ 5), versio ≥ 1} → {hyvaksytty, tila, ylla_c, versio, alustettu}; HALLINTA 104; suljettu paikka omistaa lämmön
