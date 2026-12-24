@@ -121,11 +121,18 @@ class LammitysAikataulut:
                 if (rajat[0] is not None and tavoite < rajat[0]) or (rajat[1] is not None and tavoite > rajat[1]):
                     raise LammitysVirhe("tavoite_rajan_ulkopuolella")
             puhdas.append({"alku": alku, "tila": j["tila"], "tavoite": tavoite})
+        tauko = {"tauko_asti": vanha["tauko_asti"], "tauko_syy": vanha.get("tauko_syy")} if vanha and vanha.get("tauko_asti") else {}   # tauko säilyy uuden version yli
+        talteen = vanha["talteen"] if vanha else None   # alkuperäinen tila säilyy aikataulun vaihdossa
+        # 🔴 Käsin tehty muutos edellisen kierroksen JÄLKEEN: uusi versio nollaa odotetun tilan ja komentaisi heti muutoksen päälle.
+        #    Tarkistetaan siksi vanhaa komentoa vasten ennen korvaamista (sama sääntö kuin kierroksella).
+        o = vanha.get("odotettu") if vanha else None
+        if not tauko and o and o.get("vahvistettu") and nyt - o["aika"] >= ARMAHDUS_S and self._poikkeaa(entity_id, o, laite) is True:
+            tauko, talteen = {"tauko_asti": nyt + TAUKO_S, "tauko_syy": "kasin_muutos"}, None
         self.a[entity_id] = {
             "kh": kh, "versio": versio, "voimassa_asti": asti, "jaksot": puhdas,
-            "talteen": vanha["talteen"] if vanha else None,   # alkuperäinen tila säilyy aikataulun vaihdossa
+            "talteen": talteen,
             "ajettu": None, "virhe": None, "odotettu": None,
-            **({"tauko_asti": vanha["tauko_asti"], "tauko_syy": vanha.get("tauko_syy")} if vanha and vanha.get("tauko_asti") else {}),   # tauko säilyy uuden version yli
+            **tauko,
         }
         return {"voimassa_asti": asti}
 
