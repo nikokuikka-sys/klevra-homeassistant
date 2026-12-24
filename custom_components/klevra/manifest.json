@@ -2,12 +2,12 @@
   "domain": "klevra",
   "name": "Klevra Home",
   "version": "1.157.3",
-  "documentation": "https://laskuposti.com/ohje/home-assistant",
+  "documentation": "https://klevra.io/ohjeet/",
   "dependencies": ["http"],
   "codeowners": [],
   "requirements": [],
   "iot_class": "cloud_polling",
   "config_flow": true,
   "integration_type": "hub",
-  "issue_tracker": "https://laskuposti.com/ohje/home-assistant"
+  "issue_tracker": "https://klevra.io/ohjeet/"
 }
