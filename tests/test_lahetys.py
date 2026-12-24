@@ -20,7 +20,9 @@ def test_pakkaus_sama_sisalto_ja_pieni_sellaisenaan():
 def test_tauko():
     assert L.tauko(1, True, 0.1) == 0            # tehtävä tuli: kysely heti auki
     assert L.tauko(5, False, 55.0) == 0          # odotusaika täyttyi: ei kuuroa taukoa
-    assert L.tauko(5, False, 0.1) == 5           # nopea tyhjä vastaus: palvelimen tauko, ei tiheää silmukkaa
+    # Nopea tyhjä vastaus: tehtävä lähti toisen kutsun mukana. Toistuva saa palvelimen tauon, ei tiheää silmukkaa.
+    assert [L.tauko(5, False, 0.1, n) for n in range(6)] == [0, 0.5, 1, 2, 5, 5]
+    assert L.tauko(1, False, 0.1, 3) == 1        # ei koskaan pidempi kuin palvelin pyysi
     assert L.tauko(300, True, 55.0) == 300       # palvelimen pitkä pyyntö pitää
     assert L.tauko(0, False, 0.1) == 0
 

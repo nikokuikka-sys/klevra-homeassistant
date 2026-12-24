@@ -25,6 +25,8 @@ TULOS_TAUOT_S = (1, 2, 4, 8)
 PITKA_KYSELY_S = 10.0
 #: Palvelimen tavalliset tauot (1 ja 5 s). Pidempi pyyntö on tarkoituksellinen, ja sitä noudatetaan.
 TAVALLINEN_TAUKO_S = 5
+#: Peräkkäiset nopeat tyhjät vastaukset. Yksittäinen on tavallinen: tehtävä lähti toisen kutsun vastauksessa. Toistuva saa palvelimen tauon.
+TYHJAN_TAUOT_S = (0, 0.5, 1, 2)
 
 
 def pakkaa(runko, pakkaus=True):
@@ -37,11 +39,14 @@ def pakkaa(runko, pakkaus=True):
     return b, otsakkeet
 
 
-def tauko(pyydetty, tehtavia, kesti_s):
-    """Tauko ennen seuraavaa kyselyä. Kysely on kevyt, joten tehtävän jälkeen ja odotusajan täytyttyä se avataan heti."""
+def tauko(pyydetty, tehtavia, kesti_s, tyhjia=0):
+    """Tauko ennen seuraavaa kyselyä. Kysely on kevyt, joten tehtävän jälkeen ja odotusajan täytyttyä se avataan heti.
+    `tyhjia` = montako nopeaa tyhjää vastausta tuli peräkkäin tätä ennen."""
     if pyydetty > TAVALLINEN_TAUKO_S:
         return pyydetty
-    return 0 if tehtavia or kesti_s >= PITKA_KYSELY_S else pyydetty
+    if tehtavia or kesti_s >= PITKA_KYSELY_S:
+        return 0
+    return min(pyydetty, TYHJAN_TAUOT_S[tyhjia]) if tyhjia < len(TYHJAN_TAUOT_S) else pyydetty
 
 
 class Matkalla:

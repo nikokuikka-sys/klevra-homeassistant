@@ -1245,6 +1245,7 @@ class Klevrasilta:
     async def _kyselysilmukka(self):
         istunto = async_get_clientsession(self.hass)
         _LOGGER.info("Klevra-silta kaynnistyi, palvelin %s", self.palvelin)
+        tyhjia = 0
 
         while True:
             # 👥 Hyväksytyn tehtävän tulos lähetetään vielä, sitten lepoon.
@@ -1296,15 +1297,16 @@ class Klevrasilta:
                 # Lähteneet tulokset pois vasta kun palvelin vastasi.
                 perilla = vastaus.status == 200
                 self._tulokset.valmis(lahtevat, perilla)
-                lahtevat = []
+                lahteneita, lahtevat = bool(lahtevat), []
                 self._ilmoitukset_valmis(ilmoitukset, perilla)
                 ilmoitukset = []
                 if not perilla:
                     raise RuntimeError(f"HTTP {vastaus.status}")
                 # 🔁 1.81.0: uusi sillan tunnus (kodin luovutus) ennen komentoja; seuraava kutsu käyttää sitä.
                 await self._kasittele(data)
-                self.vali = lahetys.tauko(seuraava_vali(data.get("seuraava_s")), bool(data.get("komennot") or data.get("hallinta")),
-                                          time.monotonic() - alku)
+                tehtavia, kesti = bool(data.get("komennot") or data.get("hallinta")), time.monotonic() - alku
+                self.vali = lahetys.tauko(seuraava_vali(data.get("seuraava_s")), tehtavia, kesti, tyhjia)
+                tyhjia = 0 if tehtavia or lahteneita or kesti >= lahetys.PITKA_KYSELY_S else tyhjia + 1
                 self._virheita = 0
 
             except Exception as e:  # noqa: BLE001

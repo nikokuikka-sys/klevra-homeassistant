@@ -117,6 +117,18 @@ async def test_hidas_kuva_ei_viivasta_tehtavaa(hass, koti2):
     assert kesto < 0.5 and not koti2.kuvat                      # tulokset perillä, kun kuva on vielä matkalla
 
 
+async def test_tyhja_heratys_ei_tee_koti_kuuroksi(hass, koti2):
+    """Kysely herää, mutta tehtävä lähti jo toisen kutsun vastauksessa: seuraava tehtävä ei saa odottaa 5 s taukoa (simulaatio 24.12.)."""
+    await koti2.kaynnista()
+    alkup = koti2.nouda
+    koti2.nouda = lambda: (alkup(), [])[1]
+    koti2.tehtava(1, "palo_tila")
+    await asyncio.sleep(0.1)
+    koti2.nouda = alkup
+    koti2.tehtava(2, "halytin")
+    assert await odota(lambda: 2 in koti2.valmiit) < 1.0
+
+
 async def test_epaonnistunut_tulos_uusitaan_heti(hass, koti2):
     """Nikon koti 24.12.2026: tulos odotti pitkän kyselyn loppua (26–80 s), kun pikalähetys epäonnistui."""
     await koti2.kaynnista()
