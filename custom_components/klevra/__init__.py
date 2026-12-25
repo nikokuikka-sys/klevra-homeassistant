@@ -337,6 +337,12 @@ async def _kaynnista_merkinta(hass, entry):
     hass.data[PAIKKA_AVAIN] = paikka_tila
     # 🔥 1.151.0 / HALLINTA 117: paikalliset lämpöpiirit (lampopiiri_ha.py); jatkavat uudelleenkäynnistyksen jälkeen ilman palvelinta.
     # 🧊 HALLINTA 127: suojatut laitteet ENNEN ohjaavia hallintoja, joista osa ajaa heti latautuessaan (suojatut.py).
+    # 📍 Paikan nimi ennen paloturvaa: hälytys voi tulla heti käynnistyksen jälkeen (paikannimi.py).
+    from .paikannimi import PAIKANNIMI_AVAIN, PaikanNimi
+
+    paikan_nimi = PaikanNimi(hass)
+    await paikan_nimi.lataa()
+    hass.data[PAIKANNIMI_AVAIN] = paikan_nimi
     from .suojatut import SUOJATUT_AVAIN, Suojatut
 
     suojatut = Suojatut(hass)
@@ -1223,6 +1229,16 @@ class Klevrasilta:
         except Exception:  # noqa: BLE001
             _LOGGER.exception("laturin katkosuojan lupa ei päivittynyt")
 
+    async def _paikan_nimi(self, data):
+        """📍 Paikan nimi kodin omiin hälytysilmoituksiin; virhe ei saa pysäyttää siltaa."""
+        o = self.hass.data.get("klevra_paikannimi")
+        if o is None:
+            return
+        try:
+            await o.vastaus(data)
+        except Exception as e:  # noqa: BLE001
+            _LOGGER.warning("Klevra: paikan nimi ei tallentunut (%s)", type(e).__name__)
+
     def _mittarit_pois(self, data):
         """Palvelimen etäpysäytys: `mittarit_pois: true` pysäyttää laitteen ja yhteyden mittauksen, puuttuva kenttä käynnistää ne taas."""
         try:
@@ -1247,6 +1263,7 @@ class Klevrasilta:
         await kierra_tunnus(self, data)
         await self._laturivahti(data)
         self._mittarit_pois(data)
+        await self._paikan_nimi(data)
         for komento in data.get("komennot") or []:
             self._kuitit.lisaa(komento)
             if komentokuitti.liian_myohassa(komento, viive):
