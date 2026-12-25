@@ -34,6 +34,23 @@ def laitetunnus(connections, identifiers):
     return None
 
 
+#: Kentät, joita alilaitteella (HA 2026.11+: Shellyn kanava) ei ole. 🔴 Jo yksi luku käy kutsupinon ja kaikki ladatut ohjelmat läpi varoitusta varten,
+#: Raspberryllä kymmeniä millisekunteja silmukassa. Koko kodin kuvassa niitä oli tuhansia, ja Home Assistant seisoi 20–40 s (koti B 25.12.2026).
+EI_ALILAITTEELLA = frozenset({"configuration_url", "connections", "entry_type", "hw_version", "manufacturer", "model", "model_id", "serial_number", "sw_version", "via_device_id"})
+
+
+def laitekentta(laite, nimi):
+    """Laiterekisterin kenttä, tai None ilman lukua, jos laite on alilaite eikä kenttää ole. Puhdas."""
+    if laite is None or (nimi in EI_ALILAITTEELLA and getattr(laite, "parent_device_id", None)):
+        return None
+    return getattr(laite, nimi, None)
+
+
+def emo_id(laite):
+    """Emolaitteen tunnus: alilaitteella parent_device_id, muuten via_device_id. Puhdas."""
+    return (getattr(laite, "parent_device_id", None) or laitekentta(laite, "via_device_id")) if laite is not None else None
+
+
 def nimi_oma(laite):
     """🏷️ Onko laitteelle annettu oma nimi Home Assistantissa (name_by_user)? None, jos laitetta ei ole. Puhdas.
     Palvelin ei ehdota Shelly Cloudin nimeä laitteelle, jonka käyttäjä on jo nimennyt HA:ssa (klevra-home, Shelly-nimet)."""
@@ -64,8 +81,8 @@ def laitteen_alue_id(laite, hae_laite):
     oma = getattr(laite, "area_id", None)
     if oma:
         return oma
-    emo_id = getattr(laite, "via_device_id", None)
-    if not emo_id or emo_id == getattr(laite, "id", None):
+    emon_id = emo_id(laite)
+    if not emon_id or emon_id == getattr(laite, "id", None):
         return None
-    emo = hae_laite(emo_id)
+    emo = hae_laite(emon_id)
     return (getattr(emo, "area_id", None) or None) if emo is not None else None

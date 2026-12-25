@@ -33,7 +33,7 @@ def _x(monkeypatch, merkinta, laitteet, emot):
         monkeypatch.setitem(sys.modules, n, m)
     i = INIT.index("    def _isanta_laite(self, eid):")
     j = INIT.index("    def _iot_luokka(self, domain):")
-    ns = {"laiterekisteri": _lataa("laiterekisteri"), "emon_tunniste": kn.emon_tunniste, "kanava_avain": kn.kanava_avain, "kanava_numero": kn.kanava_numero, "kanavan_nimi": kn.kanavan_nimi}
+    ns = {"laiterekisteri": _lataa("laiterekisteri"), "emo_id": _lataa("laitetunnus").emo_id, "emon_tunniste": kn.emon_tunniste, "kanava_avain": kn.kanava_avain, "kanava_numero": kn.kanava_numero, "kanavan_nimi": kn.kanavan_nimi}
     exec("class _X:\n" + INIT[i:j], ns)  # noqa: S102  testi ajaa vain oman repon lähdekoodia
     x = ns["_X"]()
     entry = N(runtime_data=N(rpc=N(device=N(config={"switch:0": {"name": "Ulkovalot"}, "switch:1": {"name": ""}}))))

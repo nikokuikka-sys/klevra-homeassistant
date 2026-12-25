@@ -11,6 +11,7 @@ Säännöt:
 from __future__ import annotations
 
 from . import laiterekisteri
+from .laitetunnus import emo_id, laitekentta
 
 DOMAIN = "klevra"
 MAKSIMI = 500
@@ -24,14 +25,14 @@ def tyhjat(hass) -> list[dict]:
     omat = {e.entry_id for e in hass.config_entries.async_entries(DOMAIN)}
     kaikki = laiterekisteri.kaikki_laitteet(hass, rek)
     varatut = {e.device_id for e in er.async_get(hass).entities.values() if e.device_id}
-    varatut |= {getattr(d, "via_device_id", None) for d in kaikki}
+    varatut |= {emo_id(d) for d in kaikki}
     lapset = getattr(dr, "async_entries_for_parent_device", None)      # vain uudessa HA:ssa
     ulos = []
     for d in kaikki:
         entryt = laiterekisteri.laitteen_entryt(d)
         if not entryt or not entryt <= omat or d.id in varatut:
             continue
-        if any(x and x[0] == DOMAIN for x in d.identifiers or ()) or getattr(d, "entry_type", None):
+        if any(x and x[0] == DOMAIN for x in d.identifiers or ()) or laitekentta(d, "entry_type"):
             continue
         if lapset is not None and lapset(rek, d.id):
             continue
