@@ -170,6 +170,17 @@ async def test_viritetty_halytin_ja_laturi_levossa_eivat_esta(hass, talo):
     assert (await kysy(talo))["kuitattu"]
 
 
+@pytest.mark.parametrize(("laji", "arvot", "estaa"), [("teho", ["12"], False), ("teho", ["230"], True), ("teho", ["unavailable"], True), ("teho", [], True), ("teho", ["-5"], True),
+                                                     ("vaiheet", ["0", "0.1", "0"], False), ("vaiheet", ["0", "6", "0"], True)])
+async def test_valvottu_laturi_ilman_autoa_ei_esta(hass, talo, laji, arvot, estaa):
+    """Klevra Care 25.12.2026: kytkin voi olla aina päällä. Vain tuore mittaus, joka näyttää nollaa, vapauttaa."""
+    for i, a in enumerate(arvot):
+        hass.states.async_set(f"sensor.laturi_{i}", a)
+    hass.data["klevra_kuorma"].k.a["number.laturi"] = {"tila": "tasapaino", "laturi_laji": laji, "laturi": [f"sensor.laturi_{i}" for i in range(len(arvot))]}
+    v = await kysy(talo)
+    assert v == "ohjaus_kesken" if estaa else v["kuitattu"]
+
+
 async def test_osa_laitteista_jaettu_ei_saa(hass, talo):
     talo.hallinta = Hallinta(hass, jaettu=lambda _: True, rajattu=lambda: True)
     assert await kysy(talo) == "laite_ei_jaettu"

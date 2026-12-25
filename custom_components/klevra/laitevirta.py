@@ -94,6 +94,15 @@ def _tehtavat():
     return "paivitys_kesken" if any(t.startswith(_ASENNUS) or "_asenna" in t or "_vaihda" in t for t in muut) else "ohjaus_kesken"
 
 
+def _laturi_lepaa(kuorma, r) -> bool:
+    """Kuormanhallinnan laturi ei varmasti lataa: tuore oma mittaus näyttää nollaa. Puuttuva tai vanha mittaus → ei tiedetä."""
+    from .kuormanhallinta import KUORMA_VANHA_S
+
+    raja = 1.0 if r.get("laturi_laji") == "vaiheet" else 200.0      # ampeeria vaihetta kohti tai wattia
+    luvut = [kuorma.lukema(e) for e in r.get("laturi") or []]
+    return bool(luvut) and all(a is not None and i is not None and i <= KUORMA_VANHA_S and 0 <= a < raja for a, i in luvut)
+
+
 def _ohjaus(hass):
     """Ohjaako Klevra kodissa jotain laitetta juuri nyt?"""
     d, nyt = hass.data, time.time()
@@ -101,7 +110,8 @@ def _ohjaus(hass):
     if x is not None and any(r["nyt"]["tila"] == "lataa" and "tauko_asti" not in r for r in x.kuvaus()["aikataulut"]):
         return True
     x = d.get("klevra_kuorma")
-    if x is not None and any(r.get("tila") not in _KUORMA_LEPAA and not (r.get("tauko_asti") and nyt < r["tauko_asti"]) for r in x.k.a.values()):
+    if x is not None and any(r.get("tila") not in _KUORMA_LEPAA and not (r.get("tauko_asti") and nyt < r["tauko_asti"])
+                             and not _laturi_lepaa(x, r) for r in x.k.a.values()):
         return True
     x = d.get("klevra_laturivahti")
     if x is not None and any(r["lauennut"] for r in x.v.a.values()):
