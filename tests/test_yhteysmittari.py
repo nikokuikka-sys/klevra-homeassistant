@@ -198,3 +198,16 @@ def test_tunnin_korkein_lampo():
     k.t += 3600
     asyncio.run(m.kierros())
     assert m.tiedot()["laite"]["lampo_max_c"] == 60.0
+
+
+def test_virhesivusta_jaa_http_koodi_mutta_ei_sisaltoa():
+    for runko, status, odotus in (([b"<html>salainen ", b"502</html>"], 502, "HTTP 502, vastaus ei ole JSONia"), ([], 200, "HTTP 200, vastaus on tyhjä"),
+                                  ([b" ", b" "], 200, "HTTP 200, vastaus on tyhjä"), ([b"\xff\xfe{"], 200, "HTTP 200, vastaus ei ole JSONia")):
+        v = Vastaus(runko)
+        v.status = status
+        try:
+            asyncio.run(mittari()[0].json(v))
+        except Y.VastausVirhe as e:
+            assert str(e) == odotus and e.__suppress_context__
+        else:
+            raise AssertionError("virhe katosi")

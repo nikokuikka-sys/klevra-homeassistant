@@ -1103,18 +1103,37 @@ class Klevrasilta:
 
     def _mittari(self):
         """📏 Yhteysmittari (yhteysmittari.py): missä kodin yhteys katkeaa. Vain lukuja palvelimelle."""
-        if getattr(self, "_yhteysmittari", None) is None:
-            from .yhteysmittari import Yhteysmittari
+        if not hasattr(self, "_yhteysmittari"):
+            self._yhteysmittari = None
+            try:
+                from .yhteysmittari import Yhteysmittari
 
-            self._yhteysmittari = self.hass.data["klevra_yhteysmittari"] = Yhteysmittari(ajo=self.hass.async_add_executor_job)
+                self._yhteysmittari = self.hass.data["klevra_yhteysmittari"] = Yhteysmittari(ajo=self.hass.async_add_executor_job)
+            except Exception as e:  # noqa: BLE001 — silta toimii ilman mittaria
+                _LOGGER.warning("Klevra: yhteysmittari ei käynnistynyt (%s)", type(e).__name__)
         return self._yhteysmittari
+
+    def _jaljitys(self):
+        """Istunnon jäljitys tai None: virhe mittarissa ei saa estää yhteyttä."""
+        try:
+            return self._mittari().jaljita() if self._mittari() is not None else None
+        except Exception as e:  # noqa: BLE001
+            _LOGGER.warning("Klevra: yhteyden jäljitys ei ole käytössä (%s)", type(e).__name__)
+            return None
+
+    async def _seuraa_yhteytta(self):
+        try:
+            if self._mittari() is not None:
+                await self._mittari().seuraa()
+        except Exception as e:  # noqa: BLE001
+            _LOGGER.warning("Klevra: yhteysmittari pysähtyi (%s)", type(e).__name__)
 
     def _pikaistunto(self):
         """Sillan KAIKKIEN pyyntöjen oma istunto (pikayhteys.py), luodaan ensimmäisellä tarpeella."""
         if getattr(self, "_pika", None) is None:
             from . import pikayhteys
 
-            self._pika = pikayhteys.luo(self._mittari().jaljita())
+            self._pika = pikayhteys.luo(self._jaljitys())
             if not getattr(self, "_pika_kuuntelee", False):
                 self._pika_kuuntelee = True
                 self.hass.bus.async_listen_once("homeassistant_close", self.sulje_pikaistunto)
@@ -1302,7 +1321,7 @@ class Klevrasilta:
     async def aja(self):
         """Pitkä kysely (komennot, tehtävät, tulokset, ilmoitukset) ja sen rinnalla koko kodin kuva omalla yhteydellään."""
         kuva = self.hass.async_create_background_task(self._kuvasilmukka(), "klevra-kuva")
-        mittari = self.hass.async_create_background_task(self._mittari().seuraa(), "klevra-yhteysmittari")
+        mittari = self.hass.async_create_background_task(self._seuraa_yhteytta(), "klevra-yhteysmittari")
         try:
             await self._kyselysilmukka()
         finally:
@@ -1350,7 +1369,7 @@ class Klevrasilta:
                 if vastaus.status == 200:
                     self.merkitse_tunnus(True)
 
-                data = await self._mittari().json(vastaus)
+                data = await (self._mittari().json(vastaus) if self._mittari() is not None else vastaus.json())
                 # 🌙 Yön itsepäivityksen tieto (palvelin, vain ≥ 1.88.1): autopaivitys tarkistaa sen ennen käyttöä. Puuttuva = ei tarjolla.
                 vanha_itse = self.hass.data.get("klevra_itsepaivitys")
                 self.hass.data["klevra_itsepaivitys"] = data.get("itsepaivitys") if isinstance(data.get("itsepaivitys"), dict) else None

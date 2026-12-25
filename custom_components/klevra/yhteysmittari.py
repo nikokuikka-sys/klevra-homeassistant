@@ -104,6 +104,10 @@ async def reititin_vastaa(ip, aikaraja=1.0):
         return False
 
 
+class VastausVirhe(ValueError):
+    """Palvelin tai välityspalvelin vastasi muuta kuin JSONia."""
+
+
 class Yhteysmittari:
     def __init__(self, ajo=None, linkki=lue_linkki, vastaa=reititin_vastaa, kello=time.monotonic, aika=time.time, laite=lue_laite):
         self._ajo, self._lue, self._vastaa, self._kello, self._aika = ajo or asyncio.to_thread, linkki, vastaa, kello, aika
@@ -138,7 +142,14 @@ class Yhteysmittari:
     async def json(self, vastaus):
         import json
 
-        return json.loads(await self.lue(vastaus)) if hasattr(vastaus, "content") else await vastaus.json()
+        if not hasattr(vastaus, "content"):
+            return await vastaus.json()
+        runko = await self.lue(vastaus)
+        try:
+            return json.loads(runko)
+        except ValueError:      # myös kelvoton UTF-8. Lokiin HTTP-koodi ja syy, ei rungon sisältöä
+            syy = "vastaus on tyhjä" if not runko.strip() else "vastaus ei ole JSONia"
+            raise VastausVirhe(f"HTTP {getattr(vastaus, 'status', '?')}, {syy}") from None
 
     # ── Pyynnön vaiheet ──
     def jaljita(self):

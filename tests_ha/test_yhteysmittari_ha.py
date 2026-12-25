@@ -68,3 +68,25 @@ async def test_vaiheet(portti, monkeypatch):
 async def test_torjuttu_yhteys_on_vastaus(portti):
     assert await Y.reititin_vastaa("127.0.0.1") is True      # portti 80 kiinni: laite vastaa silti
     assert await Y.reititin_vastaa(None) is None
+
+
+@pytest.mark.parametrize("rikki", ["__init__", "jaljita", "seuraa"])
+async def test_mittarin_virhe_ei_pysayta_siltaa(hass, palvelin, koti, pika, monkeypatch, caplog, rikki):
+    """Virhe mittarin luonnissa, jäljityksessä tai seurannassa: silta kysyy silti ja käsittelee vastauksen."""
+    from conftest import UUSI
+    from test_kaksi_merkintaa import kaynnista, tausta
+
+    from custom_components.klevra import pikayhteys
+
+    def virhe(*_a, **_k):
+        raise RuntimeError("mittari rikki")
+
+    jaljitykset = []
+    monkeypatch.setattr(pikayhteys, "luo", lambda *a: (jaljitykset.append(a), pika)[1])
+    monkeypatch.setattr(Y.Yhteysmittari, rikki, virhe)
+    await kaynnista(hass, UUSI)
+    await tausta(hass)
+    kyselyt = [r for r in pika.rungot if r.get("odota_s")]
+    assert kyselyt and jaljitykset and "yhteysvirhe" not in caplog.text
+    assert (jaljitykset[0] == (None,)) is (rikki != "seuraa")
+    assert (hass.data.get("klevra_yhteysmittari") is None) is (rikki == "__init__")
