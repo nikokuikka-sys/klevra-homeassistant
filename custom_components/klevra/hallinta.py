@@ -3921,13 +3921,48 @@ class Hallinta:
             if len(omat) >= self.AUTOMAATIO_KATTO:
                 raise Hylatty("liikaa_automaatioita")
             ulos.append(uusi)
+        vanha = next((r for r in rivit if isinstance(r, dict) and r.get("id") == uusi["id"]), None)
         await self.hass.async_add_executor_job(self._kirjoita_automaatiot, ulos)
         await self._lataa_automaatiot()
+        sytytetty = await self._sauna_valot_heti(vanha, uusi)
         # 🔴 SIIVOTUT KERROTAAN. Hiljainen poisto on sama vika kuin hiljainen
         # ylikirjoitus: se ei näy mistään ennen kuin jotain puuttuu.
         return {"id": uusi["id"], "korvattu": korvattu, "yhteensa": len(ulos),
                 "siivotut": siivotut,
-                "klevran": len(omat) + (0 if korvattu else 1)}
+                "klevran": len(omat) + (0 if korvattu else 1),
+                **({"sytytetty": sytytetty} if sytytetty else {})}
+
+    async def _sauna_valot_heti(self, vanha, uusi):
+        """🧖 HALLINTA 139 (Niko 25.12.2026): kesken saunan tallennukseen LISÄTTY valo syttyy heti. Vain lisätyt: käsin sammutettua ei sytytetä
+        uudelleen eikä poistettuun kosketa. → montako sytytettiin."""
+        tunnus = str(uusi.get("id") or "")
+        if vanha is None or not tunnus.startswith(self.AUTOMAATIO_ETULIITE + "psaunatila") or tunnus.endswith(("_liike", "_pois")):
+            return 0
+        st = self._automaatio_entiteetti(tunnus + "_liike")     # saunatilan merkki: päällä = sauna käynnissä
+        if st is None or st.state != "on":
+            return 0
+
+        def valot(rivi):
+            ulos = {}
+            for a in rivi.get("actions") or rivi.get("action") or []:
+                palvelu = str((a.get("action") or a.get("service") or "") if isinstance(a, dict) else "")
+                if palvelu in ("light.turn_on", "switch.turn_on"):
+                    eid = (a.get("target") or {}).get("entity_id") or (a.get("data") or {}).get("entity_id")
+                    if isinstance(eid, str):
+                        ulos[eid] = (palvelu, {k: v for k, v in (a.get("data") or {}).items() if k != "entity_id"})
+            return ulos
+
+        ennen, n = valot(vanha), 0
+        for eid, (palvelu, data) in valot(uusi).items():
+            if eid in ennen:
+                continue
+            domain, nimi = palvelu.split(".", 1)
+            try:
+                await self.hass.services.async_call(domain, nimi, {"entity_id": eid, **data}, blocking=False)
+                n += 1
+            except Exception:  # noqa: BLE001 – tallennus on jo tehty; valo syttyy viimeistään seuraavassa saunassa
+                _LOGGER.warning("saunatilan uutta valoa ei saatu päälle")
+        return n
 
     def _paikallinen_paiva(self, hetki=None):
         """Tämä päivä Home Assistantin omassa aikavyöhykkeessä.
