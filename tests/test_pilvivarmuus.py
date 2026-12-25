@@ -1058,3 +1058,13 @@ def test_muu_virhe_ei_vaihda_siltaa(agentti, monkeypatch):
     with pytest.raises(AgenttiVirhe):
         asyncio.run(b.Palvelin(types.SimpleNamespace(data={const.DOMAIN: sillat})).kutsu("valmis"))
     assert len(ist.tunnukset) == 1
+
+
+def test_kopio_kesken_kerrotaan_syyna(ha):
+    h, m, _ = ha(salasana="A")
+    m.state = types.SimpleNamespace(value="create_backup")
+    with pytest.raises(hallinta.Hylatty, match="varmuuskopio_kesken"):
+        asyncio.run(h._pilvivarmuus_nyt({}))
+    m.state = types.SimpleNamespace(value="idle")
+    asyncio.run(h._pilvivarmuus_nyt({}))
+    assert len(m.luodut) == 1

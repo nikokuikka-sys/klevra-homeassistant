@@ -73,3 +73,27 @@ def test_pyynnon_rajat():
 def test_rekisteroity():
     assert "shelly_sammutusaika" in const.HALLINTA_TOIMINNOT and const.HALLINTA_VERSIO >= 121
     assert hasattr(hallinta.Hallinta, "_shelly_sammutusaika")
+
+
+def test_vertaa_ja_kirjoita():
+    """Klevra kirjoittaa vain, kun laitteessa on yhä se arvo, jonka se luki (Home 1 24.12.2026)."""
+    luettu = {"paalla": False, "sekunnit": 60}
+    assert aja(Rpc(), sekunnit=600, odotettu=luettu)["sekunnit"] == 600
+    muutettu = Rpc()
+    muutettu.c.update(auto_off=True, auto_off_delay=900)      # asetettu muualla lukemisen jälkeen
+    for s in (600, 0):
+        with pytest.raises(SA.Virhe, match="sammutusaika_muuttunut"):
+            aja(muutettu, sekunnit=s, odotettu=luettu)
+    assert muutettu.c["auto_off_delay"] == 900 and not [m for m, _ in muutettu.kutsut if m.endswith("SetConfig")]
+    assert aja(muutettu, sekunnit=900, odotettu=luettu)["tulos"] == "asetettu"      # jo halutussa arvossa
+    assert aja(muutettu, odotettu=luettu)["tulos"] == "luettu"
+    assert aja(muutettu, sekunnit=600)["sekunnit"] == 600                             # ilman lukemaa kuten ennen
+    vanha_viive = Rpc()                                                                # pois päältä: viiveellä ei väliä
+    vanha_viive.c.update(auto_off_delay=123)
+    assert aja(vanha_viive, sekunnit=600, odotettu=luettu)["sekunnit"] == 600
+
+
+@pytest.mark.parametrize("o", [1, {"paalla": "true"}, {"paalla": True, "sekunnit": "60"}])
+def test_vertaa_hylkaa_epakelvon(o):
+    with pytest.raises(SA.Virhe, match="sammutusaika_ei_kelpaa"):
+        SA.pyynto({"mac": MAC, "kanava": 0, "sekunnit": 60, "odotettu": o})

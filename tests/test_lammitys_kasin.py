@@ -162,3 +162,23 @@ def test_kuvaus_ilman_laitefunktiota_ei_mitattuja_kenttia_eika_nollaa():
     assert "laite_c" not in k and k["laite_tavoite_c"] == 22.0
     d.l["current_temperature"] = "unknown"       # ei-numero ei kelpaa
     assert "laite_c" not in a.kuvaus(T + 40, d)["aikataulut"][0]
+
+
+def test_kasin_muutos_juuri_ennen_uutta_versiota_ei_kumoudu():
+    """Muutos kierroksen ja uuden suunnitelman välissä (pääkoodari 2, 24.12.2026): uusi versio ei saa komentaa sen päälle."""
+    a, t = alku(), Tila()
+    t.aja(a.tick(T, t))
+    a.tick(T + 30, t)                      # laite noudatti komentoa
+    t.l["temperature"] = 19.0              # käsin, ennen seuraavaa kierrosta
+    a.aseta(EID, "home_x", 2, L.iso(T + 5 * H), jaksot((0, "lammitys", 23.0)), t.l, T + 200)
+    assert a.tick(T + 200, t) == [] and t.l["temperature"] == 19.0
+    r = a.a[EID]
+    assert r["tauko_syy"] == "kasin_muutos" and r["tauko_asti"] == T + 200 + L.TAUKO_S and r["talteen"] is None
+
+
+def test_uusi_versio_ilman_kasin_muutosta_komentaa_heti():
+    a, t = alku(), Tila()
+    t.aja(a.tick(T, t))
+    a.tick(T + 30, t)
+    a.aseta(EID, "home_x", 2, L.iso(T + 5 * H), jaksot((0, "lammitys", 23.0)), t.l, T + 200)
+    assert ("lampo", EID, 23.0) in a.tick(T + 200, t) and not a.a[EID].get("tauko_asti")
