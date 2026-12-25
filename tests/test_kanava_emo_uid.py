@@ -123,6 +123,23 @@ def test_uusi_haku_ensin():
     assert lr.laite_tunnisteella(N(async_get_device=lambda identifiers=None: "vanha"), "zha", "aa") == "vanha"
 
 
+def test_useasta_osumasta_alueen_oma_laite():
+    """Pääkoodari 2 25.12.2026: Klevran vanha nimetön kaksonen samalla tunnisteella ei saa voittaa oikeaa laitetta."""
+    haku = _lataa("laiterekisteri").laite_tunnisteella
+    kaksonen, oikea = N(id="kaksonen", config_entry_id="k"), N(id="oikea", config_entry_id="z")
+    alueet = {"k": N(domain="klevra"), "z": N(domain="zha")}
+
+    def dr(osumat, hae=alueet.get):
+        return N(async_get_devices=lambda identifiers=None: osumat, hass=N(config_entries=N(async_get_entry=hae)))
+
+    def rikki(_i):
+        raise RuntimeError("rekisteri")
+
+    assert haku(dr([kaksonen, oikea]), "zha", "aa") is oikea and haku(dr([oikea, kaksonen]), "zha", "aa") is oikea
+    assert haku(dr([kaksonen, oikea]), "zwave_js", "aa") is kaksonen and haku(dr([kaksonen, oikea], lambda _i: None), "zha", "aa") is kaksonen
+    assert haku(dr([kaksonen, oikea], rikki), "zha", "aa") is kaksonen and haku(dr([kaksonen], rikki), "zha", "aa") is kaksonen and haku(dr([]), "zha", "aa") is None
+
+
 def test_vanhaa_hakua_ei_kutsuta_muualta():
     kansio = pathlib.Path(__file__).resolve().parents[1] / "custom_components" / "klevra"
     assert [p.name for p in kansio.glob("*.py") if "async_get_device(" in p.read_text(encoding="utf-8")] == ["laiterekisteri.py"]
