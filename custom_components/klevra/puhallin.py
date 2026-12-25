@@ -244,8 +244,8 @@ class OppivatPuhaltimet:
     async def aloita_sauna(self):
         """«Aloita saunatila» käsin: aiempi käsin lopetus ei enää estä saunan tunnistusta."""
         for pid in list(self.data):
-            if self.oppivat[pid].sauna_ohitus:
-                self.oppivat[pid].sauna_ohitus = False
+            if self.oppivat[pid].sauna_ohitus is not None:
+                self.oppivat[pid].sauna_ohitus = None
                 self._arvioi(pid)
 
     # ── Seuranta ─────────────────────────────────────────────────────────────

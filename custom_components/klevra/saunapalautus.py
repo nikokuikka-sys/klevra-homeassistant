@@ -13,25 +13,14 @@ from homeassistant.core import Context, callback
 from homeassistant.helpers.event import async_call_later
 from homeassistant.helpers.storage import Store
 
+from .saunavalot import _lista, palauta_valo, sauna_asetukset, sauna_valot
+
 _LOGGER = logging.getLogger(__name__)
 ALKU = "klevra_psaunatila"
 VALOT = "klevra_psaunavalot"
 ODOTA_ANTURIA_S = 15
 ANTURIA_YRITYKSIA = 40          # 10 min: sama kuin pohjan «anturi ei vastaa → saunatila päättyy»
 ENINTAAN_S = 12 * 3600
-
-
-def _lista(x):
-    return x if isinstance(x, list) else ([] if x is None else [x])
-
-
-def sauna_valot(conf):
-    """Alkuautomaation sytyttämät valot ja kytkimet."""
-    ulos = []
-    for a in _lista(conf.get("actions") or conf.get("action")):
-        if isinstance(a, dict) and (a.get("service") or a.get("action")) in ("light.turn_on", "switch.turn_on"):
-            ulos += [e for e in _lista((a.get("target") or {}).get("entity_id") or (a.get("data") or {}).get("entity_id")) if isinstance(e, str)]
-    return ulos
 
 
 class SaunaPalautus:
@@ -141,8 +130,6 @@ class SaunaPalautus:
         return aja
 
     async def _valot_tavalliseen(self, alku):
-        from . import suojatut
-
         autot = self._automaatiot()
         lopuksi = [(eid, conf) for tunnus, (eid, conf) in autot.items() if tunnus.startswith(VALOT) and tunnus.endswith(alku[len(ALKU):])]
         anturi = next((str(e) for _eid, conf in lopuksi for t in _lista(conf.get("triggers") or conf.get("trigger")) if isinstance(t, dict)
@@ -160,8 +147,8 @@ class SaunaPalautus:
             return
         for eid, _conf in lopuksi:
             await self._kutsu("turn_off", eid)
-        for valo in sauna_valot(autot.get(alku, ("", {}))[1]):
-            await suojatut.kutsu(self.hass, valo.split(".", 1)[0], "turn_off", {"entity_id": valo}, blocking=False)
+        for valo, data in sauna_asetukset(autot.get(alku, ("", {}))[1]).items():
+            await palauta_valo(self.hass, valo, data, (self.ennen.get(alku) or {}).get(valo))
 
     # ── palautus ──
     def _automaatiot(self):

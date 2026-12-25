@@ -177,6 +177,8 @@ async def test_alku_muistaa_valon_ennen_saunaa(hass, hass_storage):
 @pytest.mark.parametrize("liike,sammuu,liikevalo", [("off", True, False), ("on", False, True), ("unavailable", False, False)])
 async def test_kasin_lopetus_valot(hass, hass_storage, liike, sammuu, liikevalo):
     p, kutsut, tapahtumat = await _kasin_koti(hass, liike)
+    await _aja(hass, ALKU)                                              # muistiin: valo oli pois ennen saunaa
+    hass.states.async_set("light.katto", "on")
     await hass.services.async_call("automation", "turn_on", {"entity_id": LIIKE}, blocking=True)
     await _aja(hass, POIS)
     await asyncio.sleep(2.5)
@@ -220,4 +222,21 @@ async def test_vanhan_saunan_ajastin_ei_paata_uutta(hass, hass_storage):
     await hass.services.async_call("automation", "turn_on", {"entity_id": LIIKE}, blocking=True)
     await asyncio.sleep(2.5)
     assert _tila(hass, LIIKE) == ["on"]
+    p.lopeta()
+
+
+@pytest.mark.parametrize("ennen,odotettu", [({"tila": "on", "kirkkaus": 200}, ["on200"]), ({"tila": "off", "kirkkaus": None}, ["off"]), (None, [])])
+async def test_kasin_lopetus_palauttaa_valon_saunaa_edeltaneeseen(hass, hass_storage, ennen, odotettu):
+    """🔴 Ennen saunaa päällä ollut valo ei sammu; tuntemattomaan ei kosketa (Pääkoodari 2 25.12.)."""
+    from pytest_homeassistant_custom_component.common import async_mock_service
+
+    p, _kutsut, _t = await _kasin_koti(hass, "off")
+    pois, paalle = async_mock_service(hass, "light", "turn_off"), async_mock_service(hass, "light", "turn_on")
+    if ennen:
+        p.ennen["klevra_psaunatila5"] = {"light.katto": ennen}
+    hass.states.async_set("light.katto", "on")
+    await p._valot_tavalliseen("klevra_psaunatila5")
+    await asyncio.sleep(0.2)
+    saatu = ["off" for _ in pois] + ["on%d" % k.data["brightness"] for k in paalle]
+    assert saatu == odotettu
     p.lopeta()

@@ -148,6 +148,7 @@ def _kvantiili(arvot, q):
     return a[alempi] + (a[ylempi] - a[alempi]) * (i - alempi)
 
 
+SAUNA_OHITUS_ENINTAAN_S = 12 * 3600
 SAUNA_NOUSU = 10.0   # °C 20 minuutissa löylyhuoneessa: sauna lämpenee
 SAUNA_LASKU = 5.0    # °C huipusta: sauna jäähtyy
 
@@ -181,7 +182,7 @@ class Oppiva:
         self.sauna_anturi = False
         self.sauna_l = t.get("sauna_l")
         # 🧖 Käsin lopetettu saunatila (Niko 25.12.2026): kuumaa löylyhuonetta ei tulkita saunaksi ennen jäähtymistä tai «Aloita».
-        self.sauna_ohitus = bool(t.get("sauna_ohitus"))
+        self.sauna_ohitus = t.get("sauna_ohitus") if isinstance(t.get("sauna_ohitus"), (int, float)) else None   # lopetuksen hetki
         # Käyrän saunasarja omana listanaan [aika, °C]: vanha sovellus hylkää 5 arvon käyräpisteet (r.count == 4).
         self.kayra_s = [list(x) for x in (t.get("kayra_s") or []) if isinstance(x, (list, tuple)) and len(x) == 2][-KAYRA_PISTEITA:]
         # Löylyhuoneen lyhyt ikkuna (nousu 20 min) ja saunakerran huippu (jäähtymisen tunnistus).
@@ -265,7 +266,7 @@ class Oppiva:
         kuuma = self.sauna_anturi and self.sauna_l is not None and self.sauna_l >= self.aset["sauna_raja"] - 10
         if not self.profiili["sauna"] or not (self.tila == "sauna" or kuuma) or self.tila == "kuivaus":
             return None
-        self.sauna_ohitus = True
+        self.sauna_ohitus = nyt
         self.kuivaus_asti = nyt + self.aset["kuivaus_max_min"] * 60
         kosteus = self.viimeisin if self.viimeisin is not None else 0.0
         return self._aloita(nyt, "kuivaus", "saunan_jalkeen", kosteus)
@@ -477,9 +478,12 @@ class Oppiva:
             lampo = None
         # 🧖 #412: «Sauna, kun lämpö yli 70 °C» lukee löylyhuoneen anturia, jos se on; muuten vanhaan tapaan ainoaa anturia.
         sauna_l = (self.sauna_l if self.sauna_anturi else lampo) if self.profiili["sauna"] else None
-        if self.sauna_ohitus:
+        # 🔴 Ohitus vanhenee: kadonnut anturi ei saa sokaista saunan tunnistusta loputtomiin.
+        if self.sauna_ohitus is not None and nyt - self.sauna_ohitus > SAUNA_OHITUS_ENINTAAN_S:
+            self.sauna_ohitus = None
+        if self.sauna_ohitus is not None:
             if sauna_l is not None and sauna_l < a["sauna_raja"] - 10:
-                self.sauna_ohitus = False      # jäähtynyt: seuraava lämpeneminen on uusi sauna
+                self.sauna_ohitus = None       # jäähtynyt: seuraava lämpeneminen on uusi sauna
             else:
                 sauna_l, lampo = None, None
         # 🧖 Löylyhuone lämpenee (≥ SAUNA_NOUSU °C 20 minuutissa) → saunatila jo lämmityksen aikana, ennen 70 °C:ta. Muuten
