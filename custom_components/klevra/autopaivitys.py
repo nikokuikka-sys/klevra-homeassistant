@@ -201,8 +201,10 @@ def yhteenveto(onnistuneet: list, nyt=None, otsikko: str = "Päivitetty yöllä"
             "teksti": ", ".join(osat)[:300], "aika": int(nyt if nyt is not None else time.time()), "paivitykset": []}
 
 
-def virheilmoitus(x: dict, nyt=None) -> dict:
-    return {"laji": "paivitys", "aihe": "paivitys_virhe", "id": next(_juokseva),
+def virheilmoitus(x: dict, nyt=None, syy=None) -> dict:
+    """`syy` lähtee vain syykoodina (palvelin kertoo sen selkokielellä); poikkeuksen vapaa teksti ei lähde kodista."""
+    koodi = {"syy": syy} if isinstance(syy, str) and re.fullmatch(r"[a-z0-9_]{1,60}", syy) else {}
+    return {**koodi, "laji": "paivitys", "aihe": "paivitys_virhe", "id": next(_juokseva),
             "otsikko": ("Automaattinen päivitys epäonnistui: %s" % x["nimi"])[:120],
             "teksti": ("%s → %s ei asentunut. Samaa versiota ei yritetä uudelleen automaattisesti; päivitä käsin "
                        "Päivitykset-sivulta." % (x.get("vanha") or "?", x["uusi"]))[:300],
@@ -438,7 +440,7 @@ class AutoPaivitys:
             self.tila["kesken"] = None
             self._kirjaa({**k, "syy": str(e)[:60]}, "virhe")
             self.tila["epaonnistuneet"][k["entiteetti"]] = k["uusi"]
-            self.ilmoitukset = (self.ilmoitukset + [virheilmoitus(k, nyt)])[-10:]
+            self.ilmoitukset = (self.ilmoitukset + [virheilmoitus(k, nyt, str(e))])[-10:]
             await self.tallenna()
 
     def _kaynnistyy(self, k):

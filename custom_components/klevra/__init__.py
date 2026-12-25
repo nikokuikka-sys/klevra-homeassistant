@@ -58,7 +58,8 @@ from .liitos import vahdi
 from .kanavanimi import emon_tunniste, kanava_avain, kanava_numero, kanavan_nimi
 from .laitetunnus import laitetunnus, laitteen_alue_id, nimi_oma
 from .tunnuskierto import kierra as kierra_tunnus
-from . import attribuutit, lahetys, tilatyonto, yksimerkinta
+from .vainha import vain_ha
+from . import attribuutit, komentokuitti, lahetys, tilatyonto, yksimerkinta
 
 _LOGGER = logging.getLogger(__name__)
 # 🌙 1.71.0: lisäosan käynnistyshetki havaintoon. Palvelin tietää siitä, että koti palasi automaattisen päivityksen
@@ -96,6 +97,7 @@ def _lisaosa_tiedot(hass, hallinta=None):
     🩺 `ei_kaynnissa` (Home 1 / Niko 19.12.2026): käynnistymättömät integraatiot (domain, tila, alkaen, iot_class), jotta palvelin voi
     ajaa diagnoosin itse. Vain kun niitä on; ks. Hallinta.ei_kaynnissa_koonti."""
     t = {"versio": LISAOSA_VERSIO, "hallinta": HALLINTA_VERSIO, "kaynnistetty": _KAYNNISTETTY}
+    t["komentokuitti"] = komentokuitti.muisti(hass).istunto      # 📬 lisäosa kuittaa komennot, ja palvelin saa uusia kadonneen
     # 🕚 1.153.5: kodin vyöhyke, jotta palvelimen yöraja (ilmoitukset 22–8) lasketaan kodin ajassa (klevra-home #1724).
     vyohyke = getattr(getattr(hass, "config", None), "time_zone", None)
     if vyohyke:
@@ -131,6 +133,16 @@ def _lisaosa_tiedot(hass, hallinta=None):
             t["kuorma"] = k.sydan()
         except Exception:  # noqa: BLE001
             pass
+    # 🌡 Laitteen kunto ja yhteysmittari: vain muutos tai 5 min välein (laitemittari.py).
+    m = hass.data.get("klevra_laitemittari")
+    if m is not None and hallinta is not None:
+        try:
+            y = hass.data.get("klevra_yhteysmittari")
+            s = m.lahteva(id(hallinta), y.tiedot() if y is not None else None)
+            if s is not None:
+                t["yhteysmittari"] = s
+        except Exception:  # noqa: BLE001 – mittaus ei saa estää havaintoja
+            pass
     return t
 
 
@@ -163,6 +175,15 @@ async def async_setup_entry(hass, entry):
             except Exception:  # noqa: BLE001 – alkuperäinen virhe on tärkeämpi
                 pass
         raise
+    # 🔙 Käynnistyi. Saako tämä versio myös yhteyden palvelimeen? (yhteysvahti.py; ennen merkin poistoa)
+    try:
+        if yksimerkinta.omistaa(hass, entry):
+            from . import yhteysvahti
+
+            silta = hass.data[DOMAIN][entry.entry_id]
+            await yhteysvahti.kaynnista(hass, tyo, _VERSIO, silta.palvelin, lambda: silta.tunnus)
+    except Exception as e:  # noqa: BLE001 — vahti ei saa estää käynnistystä
+        _LOGGER.warning("Klevra: yhteysvahti ei käynnistynyt (%s)", type(e).__name__)
     await hass.async_add_executor_job(I.vahvista, tyo)
     return tulos
 
@@ -359,6 +380,24 @@ async def _kaynnista_merkinta(hass, entry):
     kuorma = KuormaHa(hass)
     hass.data[KUORMA_AVAIN] = kuorma
     await kuorma.lataa()
+    # 🛟 Laturin katkosuoja (laturivahti_ha.py, testikoti): virhe ei saa estää käynnistystä.
+    try:
+        from .laturivahti_ha import VAHTI_AVAIN as LATURI_AVAIN, LaturivahtiHa
+
+        if hass.data.get(LATURI_AVAIN) is not None:
+            hass.data[LATURI_AVAIN].lopeta()
+        laturivahti = LaturivahtiHa(hass)
+        await laturivahti.lataa()
+        hass.data[LATURI_AVAIN] = laturivahti
+    except Exception:  # noqa: BLE001
+        _LOGGER.exception("laturin katkosuoja ei käynnistynyt")
+    # 🌡 Laitteen kunto: aina päällä, käyttäjä ei tee mitään. Virhe ei saa estää käynnistystä.
+    try:
+        from . import laitemittari
+
+        await laitemittari.kaynnista(hass, _KAYNNISTETTY)
+    except Exception as e:  # noqa: BLE001
+        _LOGGER.warning("Klevra: laitteen mittarit eivät käynnistyneet (%s)", type(e).__name__)
     # ⚡ 1.16.0: arvioitu teho ja energia laitteille ilman omaa mittausta (sensor.py, asetus «Laitteiden tehot»).
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
     # 🌀 1.23.0: oppiva kylpyhuoneen puhallin kotona (puhallin.py, oppiva.py).
@@ -453,6 +492,8 @@ def _kytke_tilatyonto(hass, entry, silta):
     def _muutos(ev):
         d = ev.data or {}
         eid = str(d.get("entity_id") or "")
+        if vain_ha(hass, eid, d.get("new_state")):
+            return
         if d.get("old_state") is None and d.get("new_state") is not None:
             silta.pyyda_kuva()              # uusi laite sovellukseen sekunneissa; pyynnöt kootaan yhdeksi kuvaksi
         if eid.startswith("sensor."):       # 🌡️ mittaukset kootusti (≤ 1 / 10 s, vain merkittävä muutos)
@@ -601,6 +642,7 @@ class Klevrasilta:
         self.tunnus = tunnus
         # None = ei vielä tiedossa, True = palvelin hyväksyi, False = 401. Yhteysvirhe ei muuta tietoa.
         self.tunnus_kelpaa = None
+        self.kysely_tila = None      # pääsilmukan viimeisin HTTP-tila; None = ei vastausta (yhteysvahti.py)
         self.heratys = asyncio.Event()     # lepäävän sillan herätys (yksimerkinta.heraa)
         self.entry = None
         self.ohita_uudelleenlataus = False
@@ -616,6 +658,7 @@ class Klevrasilta:
         # 📦 Koko kodin kuva omalla yhteydellään (lahetys.py).
         self._kuvapyynto = asyncio.Event()
         self._pakkaus = True
+        self._kuitit, self._matka = komentokuitti.Kuitit(), komentokuitti.Matka()
         # ➕ HALLINTA 110: kesken jäänyt «Lisää kaikki» jatkuu käynnistyksen jälkeen
         try:
             if jatka_lisays:
@@ -663,7 +706,7 @@ class Klevrasilta:
 
     def _jaettu(self, eid, tila=None):
         """Onko entiteetti jaettu Klevraan. Klevran omat ryhmät ovat aina jaettuja (1.17.0)."""
-        if "klevra_ajastus" in getattr(tila or self.hass.states.get(eid), "attributes", ()):  # 🎬 tilannesensori.py: vain HA:lle
+        if vain_ha(self.hass, eid, tila or self.hass.states.get(eid)):
             return False
         if not self.suodatin or eid in self.suodatin:
             return True
@@ -946,7 +989,7 @@ class Klevrasilta:
         tilat = [t for t in (self.hass.states.get(e) for e in vain) if t is not None] if vain else self.hass.states.async_all()
         for tila in tilat:
             eid = tila.entity_id
-            if "klevra_ajastus" in tila.attributes:     # 🎬 tilannesensori.py: vain HA:n käyttäjälle, ei sovelluksen laitteeksi
+            if vain_ha(self.hass, eid, tila):     # 🎬 tilannesensori.py, 🌡 laiteanturit.py: ei sovelluksen laitteeksi
                 continue
             if self.suodatin:
                 if not self._jaettu(eid, tila):
@@ -1084,12 +1127,39 @@ class Klevrasilta:
 
     # ── Pääsilmukka ──────────────────────────────────────────────────────────
 
+    def _mittari(self):
+        """📏 Yhteysmittari (yhteysmittari.py): missä kodin yhteys katkeaa. Vain lukuja palvelimelle."""
+        if not hasattr(self, "_yhteysmittari"):
+            self._yhteysmittari = None
+            try:
+                from .yhteysmittari import Yhteysmittari
+
+                self._yhteysmittari = self.hass.data["klevra_yhteysmittari"] = Yhteysmittari(ajo=self.hass.async_add_executor_job)
+            except Exception as e:  # noqa: BLE001 — silta toimii ilman mittaria
+                _LOGGER.warning("Klevra: yhteysmittari ei käynnistynyt (%s)", type(e).__name__)
+        return self._yhteysmittari
+
+    def _jaljitys(self):
+        """Istunnon jäljitys tai None: virhe mittarissa ei saa estää yhteyttä."""
+        try:
+            return self._mittari().jaljita() if self._mittari() is not None else None
+        except Exception as e:  # noqa: BLE001
+            _LOGGER.warning("Klevra: yhteyden jäljitys ei ole käytössä (%s)", type(e).__name__)
+            return None
+
+    async def _seuraa_yhteytta(self):
+        try:
+            if self._mittari() is not None:
+                await self._mittari().seuraa()
+        except Exception as e:  # noqa: BLE001
+            _LOGGER.warning("Klevra: yhteysmittari pysähtyi (%s)", type(e).__name__)
+
     def _pikaistunto(self):
         """Sillan KAIKKIEN pyyntöjen oma istunto (pikayhteys.py), luodaan ensimmäisellä tarpeella."""
         if getattr(self, "_pika", None) is None:
             from . import pikayhteys
 
-            self._pika = pikayhteys.luo()
+            self._pika = pikayhteys.luo(self._jaljitys())
             if not getattr(self, "_pika_kuuntelee", False):
                 self._pika_kuuntelee = True
                 self.hass.bus.async_listen_once("homeassistant_close", self.sulje_pikaistunto)
@@ -1102,24 +1172,69 @@ class Klevrasilta:
 
     async def _posti(self, runko, aikaraja, saikeessa=False):
         """Havaintokutsu pakattuna. Jos palvelin ei huoli pakattua runkoa, sama lähtee kerran sellaisenaan ja pakkaus jää pois."""
+        kuitit = self._kuitit.ota()
+        if kuitit:
+            runko = {**runko, "komento_kuitit": kuitit}
         while True:
             pakkaus = self._pakkaus
             if saikeessa:
                 data, otsakkeet = await self.hass.async_add_executor_job(lahetys.pakkaa, runko, pakkaus)
             else:
                 data, otsakkeet = lahetys.pakkaa(runko, pakkaus)
-            vastaus = await self._pikaistunto().post(
-                f"{self.palvelin}{POLKU_HAVAINNOT}", data=data, headers={OTSAKE: self.tunnus, **otsakkeet}, timeout=aikaraja)
+            try:
+                vastaus = await self._pikaistunto().post(
+                    f"{self.palvelin}{POLKU_HAVAINNOT}", data=data, headers={OTSAKE: self.tunnus, **otsakkeet}, timeout=aikaraja)
+            except BaseException:
+                self._mittarit_unohda()
+                raise
+            if vastaus.status != 200:
+                self._mittarit_unohda()
             if "Content-Encoding" in otsakkeet and vastaus.status in (400, 415):
                 self._pakkaus = False
                 continue
+            if vastaus.status == 200:      # palvelin käsittelee kuitit ennen vastauksen ensimmäistä tavua
+                self._kuitit.perilla(kuitit)
             return vastaus
 
+    async def _laturivahti(self, data):
+        """🛟 Katkosuojan lupa jokaisesta vastauksesta; virhe ei saa pysäyttää siltaa."""
+        vahti = self.hass.data.get("klevra_laturivahti")
+        if vahti is None:
+            return
+        try:
+            await vahti.vastaus(data)
+        except Exception:  # noqa: BLE001
+            _LOGGER.exception("laturin katkosuojan lupa ei päivittynyt")
+
+    def _mittarit_pois(self, data):
+        """Palvelimen etäpysäytys: `mittarit_pois: true` pysäyttää laitteen ja yhteyden mittauksen, puuttuva kenttä käynnistää ne taas."""
+        try:
+            pois = data.get("mittarit_pois") is True
+            for avain in ("klevra_laitemittari", "klevra_yhteysmittari"):
+                m = self.hass.data.get(avain)
+                if m is not None:
+                    m.aseta_pois(pois)
+        except Exception:  # noqa: BLE001 — mittaus on lisä
+            _LOGGER.debug("Klevra: mittareiden pysäytys ei onnistunut", exc_info=True)
+
+    def _mittarit_unohda(self):
+        """Kutsu ei mennyt perille: mittarit lähtevät seuraavan mukana."""
+        m = self.hass.data.get("klevra_laitemittari")
+        if m is not None:
+            m.unohda(id(self.hallinta))
+
     async def _kasittele(self, data):
-        """Vastauksen uusi tunnus, komennot ja tehtävät. Palvelin antaa kunkin vain kerran, joten jokainen vastaus käsitellään."""
+        """Vastauksen uusi tunnus, komennot ja tehtävät. Jokainen vastaus käsitellään; toistunut komento tunnistetaan (komentokuitti.py)."""
+        viive = self._matka.viive(data)
         await kierra_tunnus(self, data)
+        await self._laturivahti(data)
+        self._mittarit_pois(data)
         for komento in data.get("komennot") or []:
-            await self._aja_komento(komento)
+            self._kuitit.lisaa(komento)
+            if komentokuitti.liian_myohassa(komento, viive):
+                _LOGGER.warning("Klevra: komento viipyi matkalla %d s, ei ajeta (%s)", viive, komento.get("palvelu"))
+            elif komentokuitti.muisti(self.hass).ajetaanko(komento):
+                await self._aja_komento(komento)
         if data.get("komennot"):
             self.pyyda_kuva()
         await self._jako.jaa(data.get("hallinta"))
@@ -1266,10 +1381,12 @@ class Klevrasilta:
     async def aja(self):
         """Pitkä kysely (komennot, tehtävät, tulokset, ilmoitukset) ja sen rinnalla koko kodin kuva omalla yhteydellään."""
         kuva = self.hass.async_create_background_task(self._kuvasilmukka(), "klevra-kuva")
+        mittari = self.hass.async_create_background_task(self._seuraa_yhteytta(), "klevra-yhteysmittari")
         try:
             await self._kyselysilmukka()
         finally:
             kuva.cancel()
+            mittari.cancel()
 
     async def _kyselysilmukka(self):
         _LOGGER.info("Klevra-silta kaynnistyi, palvelin %s", self.palvelin)
@@ -1287,6 +1404,7 @@ class Klevrasilta:
                 # 🚨 1.24.0: hälytysilmoitukset Klevraan (push puhelimiin). Poistetaan vasta, kun palvelin vastasi.
                 ilmoitukset = self._ilmoitukset_ulos()
                 kaytetty = self.tunnus
+                self.kysely_tila = None
                 alku = time.monotonic()
                 vastaus = await self._posti(
                     {
@@ -1300,6 +1418,7 @@ class Klevrasilta:
                         "hallinta_tulokset": lahtevat,
                         **({"ilmoitukset": ilmoitukset} if ilmoitukset else {}),
                     }, ODOTUS_S + 15)
+                self.kysely_tila = vastaus.status
                 if vastaus.status == 401 and kaytetty != self.tunnus:
                     # 🔁 Tunnus vaihtui tämän kutsun aikana (rinnakkainen kutsu sai uuden): vanha on jo katkaistu.
                     self._ilmoitukset_valmis(ilmoitukset, False)
@@ -1312,7 +1431,7 @@ class Klevrasilta:
                 if vastaus.status == 200:
                     self.merkitse_tunnus(True)
 
-                data = await vastaus.json()
+                data = await (self._mittari().json(vastaus) if self._mittari() is not None else vastaus.json())
                 # 🌙 Yön itsepäivityksen tieto (palvelin, vain ≥ 1.88.1): autopaivitys tarkistaa sen ennen käyttöä. Puuttuva = ei tarjolla.
                 vanha_itse = self.hass.data.get("klevra_itsepaivitys")
                 self.hass.data["klevra_itsepaivitys"] = data.get("itsepaivitys") if isinstance(data.get("itsepaivitys"), dict) else None
@@ -1332,6 +1451,9 @@ class Klevrasilta:
                     raise RuntimeError(f"HTTP {vastaus.status}")
                 # 🔁 1.81.0: uusi sillan tunnus (kodin luovutus) ennen komentoja; seuraava kutsu käyttää sitä.
                 await self._kasittele(data)
+                vahti = self.hass.data.get("klevra_yhteysvahti")
+                if vahti is not None:
+                    vahti.onnistui()
                 tehtavia, kesti = bool(data.get("komennot") or data.get("hallinta")), time.monotonic() - alku
                 self.vali = lahetys.tauko(seuraava_vali(data.get("seuraava_s")), tehtavia, kesti, tyhjia)
                 tyhjia = 0 if tehtavia or lahteneita or kesti >= lahetys.PITKA_KYSELY_S else tyhjia + 1

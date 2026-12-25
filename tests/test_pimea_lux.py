@@ -169,7 +169,7 @@ def _funktio(nimi):
     for luokka in (n for n in puu.body if isinstance(n, ast.ClassDef) and n.name == "Klevrasilta"):
         for f in luokka.body:
             if isinstance(f, ast.FunctionDef) and f.name == nimi:
-                ns = {"attribuutit": None, "ATTR_MAARA_KATTO": 40, "SIJAINTI_ATTR": ()}
+                ns = {"vain_ha": lambda *_a: False, "attribuutit": None, "ATTR_MAARA_KATTO": 40, "SIJAINTI_ATTR": ()}
                 exec(compile(ast.Module(body=[f], type_ignores=[]), nimi, "exec"), ns)
                 return ns[nimi]
     raise AssertionError(nimi)

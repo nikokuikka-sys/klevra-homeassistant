@@ -20,6 +20,7 @@ from .cubicsecure import on_paristojannite, paristo_prosentti, paristo_tunnus
 from .laiteliitos import liita, lisaa_kun_lahde_on
 from .laskenta import (VARAAJAT_MAX, Kiuas, Varaaja, arvioi_teho, kelpo_kiuas, kelpo_liitetyt, kelpo_teho, kelpo_varaaja,
                        kertyma_kwh, liitetty_tunnus)
+from .yksimerkinta import on_omistaja
 
 PAIVITYS = timedelta(seconds=60)
 
@@ -74,6 +75,13 @@ async def async_setup_entry(hass, entry, async_add_entities):
         from .tilannesensori import ajastetut_tilanteet
 
         ajastetut_tilanteet(hass, entry, async_add_entities, skene)
+
+    # 🌡 Home Assistant -laitteen lämpötila, levy ja muisti (laiteanturit.py).
+    mittari = (getattr(hass, "data", None) or {}).get("klevra_laitemittari")
+    if mittari is not None and on_omistaja(hass, entry):
+        from .laiteanturit import luo
+
+        luo(entry, async_add_entities, mittari)
 
     # 🔋 1.83.1: CubicDetectorin paristo % ha-lksystemsin jännitteestä (cubicsecure.py), uudet laitteet rekisteristä.
     paristot = set()
