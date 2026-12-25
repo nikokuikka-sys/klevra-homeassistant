@@ -20,7 +20,7 @@ class Kello:
         return self.t
 
 
-def mittari(vaihdot=lambda: 3, vastaa=True, laite=dict):
+def mittari(vaihdot=lambda: 3, vastaa=True):
     k = Kello()
 
     async def ajo(f):
@@ -30,7 +30,7 @@ def mittari(vaihdot=lambda: 3, vastaa=True, laite=dict):
         assert ip == "192.168.4.1"
         return vastaa() if callable(vastaa) else vastaa
 
-    m = Y.Yhteysmittari(ajo=ajo, linkki=lambda: ({"vaihdot": vaihdot(), "nopeus": 1000}, "192.168.4.1"), vastaa=reititin, kello=k, aika=lambda: 1_800_000_000 + k.t, laite=laite)
+    m = Y.Yhteysmittari(ajo=ajo, linkki=lambda: ({"vaihdot": vaihdot(), "nopeus": 1000}, "192.168.4.1"), vastaa=reititin, kello=k, aika=lambda: 1_800_000_000 + k.t)
     return m, k
 
 
@@ -160,46 +160,6 @@ def test_palvelimelle_vain_lukuja_ja_tunnin_ajalta():
     assert t["linkki"] == {"vaihdot": 3, "nopeus": 1000} and "192.168" not in json.dumps(t)
 
 
-def _laite(juuri, lampo=None, bitit=None, hwmon=None, laji="cpu-thermal"):
-    for polku, a in ((("class/thermal/thermal_zone0/type", laji), ("class/thermal/thermal_zone0/temp", lampo)) if lampo else ()) + \
-            ((("devices/platform/soc/soc:firmware/get_throttled", bitit),) if bitit else ()) + ((("class/hwmon/hwmon1/name", "rpi_volt"), ("class/hwmon/hwmon1/in0_lcrit_alarm", hwmon)) if hwmon else ()):
-        p = juuri / "sys" / polku
-        p.parent.mkdir(parents=True, exist_ok=True)
-        p.write_text(a + "\n")
-    return Y.lue_laite(juuri)
-
-
-def test_laitteen_lampo_ja_virta(tmp_path):
-    ok = {"alijannite": False, "alijannite_ollut": False, "hidastettu": False, "hidastettu_ollut": False}
-    assert _laite(tmp_path / "a", "83276", "0") == {"lampo_c": 83.3, **ok}
-    assert _laite(tmp_path / "b", bitit="50005") == {k: True for k in ok}               # alijännite ja hidastus, nyt ja aiemmin
-    assert _laite(tmp_path / "c", bitit="10000") == {**ok, "alijannite_ollut": True}
-    assert _laite(tmp_path / "d", bitit="80008") == {**ok, "hidastettu": True, "hidastettu_ollut": True}
-    assert _laite(tmp_path / "e", bitit="20002") == ok                                  # pelkkä taajuuden raja ei ole hidastus
-    assert _laite(tmp_path / "f", hwmon="1") == {"alijannite": True}
-
-
-def test_laite_joka_ei_kerro_mitaan(tmp_path):
-    assert Y.lue_laite(tmp_path) == {}
-    assert _laite(tmp_path / "a", "45000", laji="iwlwifi_1") == {}                      # muun osan lämpö ei ole suorittimen
-    assert _laite(tmp_path / "b", "virhe", "ei") == {}
-    m, _ = mittari()
-    asyncio.run(m.kierros())
-    assert "laite" not in m.tiedot()
-
-
-def test_tunnin_korkein_lampo():
-    lammot = iter([84.0, 61.0, 60.0])
-    m, k = mittari(laite=lambda: {"lampo_c": next(lammot), "hidastettu": False})
-    asyncio.run(m.kierros())
-    k.t += 60
-    asyncio.run(m.kierros())
-    assert m.tiedot()["laite"] == {"lampo_c": 61.0, "lampo_max_c": 84.0, "hidastettu": False}
-    k.t += 3600
-    asyncio.run(m.kierros())
-    assert m.tiedot()["laite"]["lampo_max_c"] == 60.0
-
-
 def test_virhesivusta_jaa_http_koodi_mutta_ei_sisaltoa():
     for runko, status, odotus in (([b"<html>salainen ", b"502</html>"], 502, "HTTP 502, vastaus ei ole JSONia"), ([], 200, "HTTP 200, vastaus on tyhjä"),
                                   ([b" ", b" "], 200, "HTTP 200, vastaus on tyhjä"), ([b"\xff\xfe{"], 200, "HTTP 200, vastaus ei ole JSONia")):
@@ -211,3 +171,21 @@ def test_virhesivusta_jaa_http_koodi_mutta_ei_sisaltoa():
             assert str(e) == odotus and e.__suppress_context__
         else:
             raise AssertionError("virhe katosi")
+
+
+def test_pysahdykset_tunnissa_ja_etapysaytys():
+    m, k = mittari()
+    for v in (3, 7.24, 4):
+        asyncio.run(m.kierros(v))
+    assert m.tiedot()["laite"] == {"pysahdyksia_h": 3, "pysahdyksia_vrk": 3, "pysahdys_pisin_s": 7.2}
+    k.t += 3700
+    assert m.tiedot()["laite"] == {"pysahdyksia_h": 0, "pysahdyksia_vrk": 3}
+    k.t += 86400
+    assert m.tiedot()["laite"] == {"pysahdyksia_h": 0, "pysahdyksia_vrk": 0}
+    m.aseta_pois(True)
+    asyncio.run(m.kierros(9))
+    m._lisaa("virhe", 5)
+    assert m.tiedot()["hairiot"] == [] and m.tiedot()["laite"]["pysahdyksia_vrk"] == 0
+    m.aseta_pois(False)
+    asyncio.run(m.kierros(9))
+    assert m.tiedot()["laite"]["pysahdyksia_h"] == 1

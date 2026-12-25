@@ -5,7 +5,6 @@ Palvelin näkee vain, että koti hiljeni. Tämä mittaa kodin päässä neljä a
   · palvelimen syke avoimessa kyselyssä: kuinka kauan oli hiljaa, ja vastasiko reititin sillä välin
   · Home Assistantin oma pysähdys: tapahtumasilmukka ei päässyt ajoon
   · verkkokortti: montako kertaa linkki on katkennut, nopeus ja vialliset kehykset
-  · laite: suorittimen lämpötila, alijännite ja kuumuuden takia hidastettu suoritin (Raspberry), vain jos ydin kertoo ne
 
 🔴 Vain lukuja ja lajeja. Ei osoitteita, nimiä, laitteita eikä lokia. Mittaus ei muuta yhteyttä eikä yritä mitään uudelleen: virhe mittauksessa ei saa näkyä sillassa.
 """
@@ -59,37 +58,6 @@ def lue_linkki(juuri: str = "/"):
             "duplex": duplex if duplex in ("full", "half") else None, "vialliset": luku("statistics/rx_crc_errors"), "virheet": luku("statistics/rx_errors")}, ip
 
 
-def lue_laite(juuri: str = "/"):
-    """Suorittimen lämpötila (°C) ja Raspberryn virran tila ytimen omista tiedostoista. Ei uutta oikeutta eikä käskyä laitteelle. Puuttuva tieto jää pois."""
-    j, t = Path(juuri) / "sys", {}
-
-    def teksti(p):
-        try:
-            return p.read_text(encoding="ascii").strip()
-        except (OSError, ValueError):
-            return ""
-
-    for z in sorted((j / "class/thermal").glob("thermal_zone*")):
-        laji = teksti(z / "type")
-        if "cpu" in laji or laji == "x86_pkg_temp":
-            try:
-                c = int(teksti(z / "temp")) / 1000
-            except ValueError:
-                continue
-            if 0 < c < 150:
-                t["lampo_c"] = round(c, 1)
-                break
-    try:        # firmwaren bitit: 0 alijännite nyt, 2 hidastettu nyt, 3 lämpöraja nyt; 16, 18 ja 19 samat käynnistyksen jälkeen
-        b = int(teksti(j / "devices/platform/soc/soc:firmware/get_throttled"), 16)
-    except ValueError:
-        for h in (j / "class/hwmon").glob("hwmon*"):
-            a = teksti(h / "in0_lcrit_alarm") if teksti(h / "name") == "rpi_volt" else ""
-            if a in ("0", "1"):
-                t["alijannite"] = a == "1"
-        return t
-    return {**t, "alijannite": bool(b & 1), "alijannite_ollut": bool(b & 1 << 16), "hidastettu": bool(b & 0b1100), "hidastettu_ollut": bool(b & 0b11 << 18)}
-
-
 async def reititin_vastaa(ip, aikaraja=1.0):
     """Yhteys reitittimeen. Torjuttu yhteys on vastaus: laite on olemassa. None = reitittimen osoitetta ei tiedetä."""
     if not ip:
@@ -109,15 +77,19 @@ class VastausVirhe(ValueError):
 
 
 class Yhteysmittari:
-    def __init__(self, ajo=None, linkki=lue_linkki, vastaa=reititin_vastaa, kello=time.monotonic, aika=time.time, laite=lue_laite):
+    def __init__(self, ajo=None, linkki=lue_linkki, vastaa=reititin_vastaa, kello=time.monotonic, aika=time.time):
         self._ajo, self._lue, self._vastaa, self._kello, self._aika = ajo or asyncio.to_thread, linkki, vastaa, kello, aika
         self.hairiot = deque(maxlen=ENINTAAN)
         self.linkki, self._reititin = {}, None
-        self._lue_laite, self._laite, self._lammot = laite, {}, deque(maxlen=90)      # lämpötilat tunnin ajalta (luku kerran minuutissa)
+        self.pois = False
+        self._pysahdykset = deque(maxlen=1000)
         self._viimeksi = None       # kyselyn viimeisin merkki; None = kysely ei ole auki tai palvelin ei sykkinyt
         self._sykkii = False
         self._hiljaa = None
         self._linkki_luettu = None
+
+    def aseta_pois(self, pois):
+        self.pois = pois
 
     # ── Kysely ──
     def merkki(self):
@@ -185,20 +157,25 @@ class Yhteysmittari:
 
     # ── Tausta ──
     def _lisaa(self, laji, kesto, **muu):
+        if self.pois:
+            return
         self.hairiot.append({"t": int(self._aika()), "laji": laji, "kesto_s": round(kesto, 1), **muu})
 
     async def _paivita_linkki(self):
         self._linkki_luettu = self._kello()
         self.linkki, self._reititin = await self._ajo(self._lue)
-        self._laite = await self._ajo(self._lue_laite)
-        if "lampo_c" in self._laite:
-            self._lammot.append((self._aika(), self._laite["lampo_c"]))
 
     async def kierros(self, viive=0.0):
         """Kerran sekunnissa. `viive` = paljonko herätys myöhästyi (Home Assistantin pysähdys)."""
+        if self.pois:
+            self.hairiot.clear()
+            self._pysahdykset.clear()
+            self._hiljaa = None
+            return
         nyt = self._kello()
         if viive >= PYSAHDYS_S:
             self._lisaa("pysahdys", viive)
+            self._pysahdykset.append((self._aika(), viive))
         if self._linkki_luettu is None or nyt - self._linkki_luettu >= LINKKI_VALI_S:
             await self._paivita_linkki()
         hiljaa = nyt - self._viimeksi if self._sykkii and self._viimeksi is not None else 0
@@ -228,8 +205,10 @@ class Yhteysmittari:
                 self._hiljaa = None
 
     def tiedot(self):
-        """Palvelimelle: verkkokortin ja laitteen luvut ja viimeisimmät häiriöt tunnin ajalta."""
+        """Palvelimelle: verkkokortin luvut, Home Assistantin pysähdykset ja viimeisimmät häiriöt tunnin ajalta."""
         raja = self._aika() - SAILYY_S
-        lammot = [c for t, c in self._lammot if t > raja]
-        laite = {**self._laite, **({"lampo_max_c": max(lammot)} if lammot else {})}
-        return {"linkki": {k: v for k, v in self.linkki.items() if v is not None}, **({"laite": laite} if laite else {}), "hairiot": [h for h in self.hairiot if h["t"] > raja][-LAHTEE:]}
+        while self._pysahdykset and self._pysahdykset[0][0] <= self._aika() - 86400:
+            self._pysahdykset.popleft()
+        p = [k for t, k in self._pysahdykset if t > raja]
+        laite = {"pysahdyksia_h": len(p), "pysahdyksia_vrk": len(self._pysahdykset), **({"pysahdys_pisin_s": round(max(p), 1)} if p else {})}
+        return {"linkki": {k: v for k, v in self.linkki.items() if v is not None}, "laite": laite, "hairiot": [h for h in self.hairiot if h["t"] > raja][-LAHTEE:]}
