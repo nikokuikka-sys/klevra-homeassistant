@@ -320,7 +320,7 @@ EI_KAYNNISSA_KATTO = 20
 
 
 #: 🌙 Käynnissä olevat hallintatehtävät ja viimeisen valmistumisaika (autopaivitys.heti_esteet).
-KESKEN = {"n": 0, "valmis": 0.0}
+KESKEN = {"n": 0, "valmis": 0.0, "toiminnot": []}
 
 
 def hallinta_kesken(nyt: float, hiljaa_s: float = 120) -> bool:
@@ -616,9 +616,11 @@ class Hallinta:
         laske = not str(toiminto).startswith(("itsepaivita", "autopaivitys"))
         if laske:
             KESKEN["n"] += 1
+        KESKEN["toiminnot"].append(toiminto)
         try:
             return await self._suorita(toiminto, tiedot)
         finally:
+            KESKEN["toiminnot"].remove(toiminto)
             if laske:
                 KESKEN["n"] -= 1
                 KESKEN["valmis"] = time.time()
@@ -2172,10 +2174,10 @@ class Hallinta:
         except ValueError:
             raise Hylatty("jakso_ei_kelpaa") from None
         nimi = eid if eid.startswith("klevra:") else None
-        if nimi:      # Home Assistant -laitteen omat mittarit nimellä: vain kodin omistajan silta
+        if nimi:      # Home Assistant -laitteen omat mittarit nimellä: ei kodille, josta on jaettu vain osa
             if nimi not in anturihistoria.OMAT_MITTARIT:
                 raise Hylatty("laite_ei_kelpaa")
-            if self.jaettu is not None:
+            if self._koko_koti_estetty():
                 raise Hylatty("laite_ei_jaettu")
             eid = anturihistoria.oma_mittari(self.hass, nimi)
             if not eid or self.hass.states.get(eid) is None:
@@ -6622,6 +6624,18 @@ class Hallinta:
             # HA kumoaa samalla käyttäjän refresh-tokenit (auth/__init__.py async_deactivate_user).
             await self.hass.auth.async_deactivate_user(user)
         return {"kayttaja": rivi(user, await self._klevra_idt())}
+
+    async def _laite_virta(self, tiedot):
+        """🔌 HALLINTA 139: omistajan «Käynnistä uudelleen» ja «Sammuta». Tarkistukset ja kuittaus; komento lähtee vasta, kun palvelin on ottanut
+        kuittauksen vastaan (Klevrasilta._laitevirta_perilla)."""
+        from . import laitevirta
+
+        if self._koko_koti_estetty():
+            raise Hylatty("laite_ei_jaettu")
+        try:
+            return await laitevirta.valmistele(self.hass, tiedot)
+        except laitevirta.EiVoi as e:
+            raise Hylatty(str(e)) from None
 
     def _supervisor_tiedot(self):
         if "hassio" not in set(getattr(self.hass.config, "components", set()) or set()):

@@ -21,7 +21,7 @@ VRK_S = 86400
 LOKERO_S = 600
 #: Näin suuri muutos lähtee heti; pienempi seuraavan VALI_S:n mukana.
 KYNNYS = {"lampo_c": 2.0, "muisti_pros": 10, "levy_vapaa_pros": 2}
-HETI = ("alijannite", "alijannite_ollut", "hidastettu", "hidastettu_ollut", "malli", "levy_tyyppi", "kaynnistyi", "ha_kaynnistyi", "pysahdyksia_h", "verkko_katkot_vrk")
+HETI = ("alijannite", "alijannite_ollut", "hidastettu", "hidastettu_ollut", "malli", "levy_tyyppi", "kaynnistyi", "ha_kaynnistyi", "pysahdyksia_h", "verkko_katkot_vrk", "virtaohjaus")
 _MALLI = re.compile(r"^(Raspberry Pi [A-Za-z0-9 +]{1,30}?)(?: Rev [\w.]+)?$")
 
 
@@ -82,6 +82,14 @@ def _kuorma(j):
         return {}
 
 
+def _prosessori(j):
+    """Suorittimen kertymä (työ, kaikki). Käyttöprosentti on kahden luvun erotus (Laitemittari.kierros)."""
+    osat = [_luku(x) for x in next((r for r in _teksti(j / "stat").splitlines() if r.startswith("cpu ")), "").split()[1:9]]
+    if len(osat) < 5 or None in osat:
+        return {}
+    return {"_suoritin": (sum(osat) - osat[3] - osat[4], sum(osat))}      # 3 = lepo, 4 = levyn odotus
+
+
 def _kaynnistyi(j):
     b = next((_luku(r[6:].strip()) for r in _teksti(j / "stat").splitlines() if r.startswith("btime ")), None)
     return {"kaynnistyi": round(b / 60) * 60} if b else {}       # kellon säätö heiluttaa sekunteja
@@ -116,7 +124,7 @@ def _levytyyppi(juuri, kansio):
 def lue(kansio=None, juuri="/"):
     """Kaikki lukemat, jotka tämä laite kertoo. Ajetaan säikeessä. Yhden virhe ei vie muita."""
     j, t = Path(juuri), {}
-    for f, x in ((_lampo, j / "sys"), (_virta, j / "sys"), (_muisti, j / "proc"), (_kuorma, j / "proc"), (_kaynnistyi, j / "proc"), (_levy, kansio),
+    for f, x in ((_lampo, j / "sys"), (_virta, j / "sys"), (_muisti, j / "proc"), (_kuorma, j / "proc"), (_prosessori, j / "proc"), (_kaynnistyi, j / "proc"), (_levy, kansio),
                  (lambda k: _levytyyppi(j, k), kansio)):
         try:
             if x is not None:
@@ -148,7 +156,7 @@ class Laitemittari:
         self.pois = False
         self.arvot = {}
         self.kuuntelijat = []
-        self._alku, self._lokerot = None, deque()
+        self._alku, self._lokerot, self._suoritin = None, deque(), None
         self._lahetetty = {}        # silta → (aika, sisältö)
         self._purut = []
 
@@ -164,6 +172,9 @@ class Laitemittari:
         if self.pois or t is None:
             return
         nyt = self._aika()
+        vanha, self._suoritin = self._suoritin, t.pop("_suoritin", None)
+        if vanha and self._suoritin and self._suoritin[1] > vanha[1]:
+            t["prosessori_pros"] = min(100, max(0, round(100 * (self._suoritin[0] - vanha[0]) / (self._suoritin[1] - vanha[1]))))
         if "lampo_c" in t:
             self._alku = self._alku or nyt
             lokero = nyt // LOKERO_S
@@ -190,7 +201,7 @@ class Laitemittari:
             return
         self.pois = pois
         if pois:
-            self.arvot, self._lahetetty, self._alku = {}, {}, None
+            self.arvot, self._lahetetty, self._alku, self._suoritin = {}, {}, None, None
             self._lokerot.clear()
             self._kerro()
 

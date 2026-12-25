@@ -80,6 +80,11 @@ class Matka:
         self._erot.append(self._kello() - aika / 1000)
         return self._erot[-1] - min(self._erot)
 
+    @property
+    def arvioitavissa(self) -> bool:
+        """Ensimmäisten vastausten viivettä ei tiedetä: ne voivat olla kaikki myöhässä."""
+        return len(self._erot) >= 10
+
 
 def liian_myohassa(komento, viive) -> bool:
     return komento.get("arka") is True and viive > MYOHASSA_S

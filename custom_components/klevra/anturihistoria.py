@@ -32,7 +32,7 @@ KERTYVAT = ("total", "total_increasing")
 TARKKUUDET = {"5minute": 300, "hour": 3600, "day": 86400, "month": 28 * 86400}
 SELATTAVA_MAKSIMI = 800
 #: Home Assistant -laitteen omat mittarit (laiteanturit.py). Palvelin ei tunne niiden entiteettitunnuksia, joten se pyytää nimellä.
-OMAT_MITTARIT = {f"klevra:{k}": f"klevra_laite_{k}" for k in ("lampo_c", "muisti_pros", "levy_vapaa_pros")}
+OMAT_MITTARIT = {f"klevra:{k}": f"klevra_laite_{k}" for k in ("lampo_c", "muisti_pros", "levy_vapaa_pros", "prosessori_pros")}
 
 
 def selattava(tiedot) -> tuple | None:

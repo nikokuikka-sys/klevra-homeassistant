@@ -1,6 +1,5 @@
 """📈 Selattava anturin historia oikealla tallentimella (HALLINTA 139)."""
 from datetime import timedelta
-from types import SimpleNamespace
 
 import pytest
 from homeassistant.components.recorder.models import StatisticMeanType
@@ -18,8 +17,8 @@ async def _omat(recorder_mock, hass, enable_custom_integrations):
     return
 
 
-async def hae(hass, jaettu=None, **tiedot):
-    return (await Hallinta._anturi_historia(SimpleNamespace(hass=hass, jaettu=jaettu), tiedot))["anturi_historia"]
+async def hae(hass, rajattu=False, **tiedot):
+    return (await Hallinta(hass, jaettu=lambda _: True, rajattu=lambda: rajattu)._anturi_historia(tiedot))["anturi_historia"]
 
 
 async def tilasto(hass, eid, alku, tunnit):
@@ -50,7 +49,7 @@ async def test_oma_mittari_nimella_eika_tunnus_lahde(hass):
     a = alku.timestamp()
     v = await hae(hass, entiteetti="klevra:lampo_c", alku=a, loppu=a + 86400, tarkkuus="hour")
     assert v["entiteetti"] == "klevra:lampo_c" and len(v["pisteet"]) == 3 and eid not in str(v)
-    for syy, t in (("laite_ei_kelpaa", {"entiteetti": "klevra:muu"}), ("laite_ei_jaettu", {"entiteetti": "klevra:lampo_c", "jaettu": lambda _: True}),
+    for syy, t in (("laite_ei_kelpaa", {"entiteetti": "klevra:muu"}), ("laite_ei_jaettu", {"entiteetti": "klevra:lampo_c", "rajattu": True}),
                    ("jakso_ei_kelpaa", {"entiteetti": eid, "alku": 0, "loppu": 801 * 3600, "tarkkuus": "hour"})):
         with pytest.raises(Hylatty, match=syy):
             await hae(hass, **t)

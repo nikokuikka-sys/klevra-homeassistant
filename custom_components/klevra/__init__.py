@@ -59,7 +59,7 @@ from .kanavanimi import emon_tunniste, kanava_avain, kanava_numero, kanavan_nimi
 from .laitetunnus import laitetunnus, laitteen_alue_id, nimi_oma
 from .tunnuskierto import kierra as kierra_tunnus
 from .vainha import vain_ha
-from . import attribuutit, komentokuitti, lahetys, tilatyonto, yksimerkinta
+from . import attribuutit, komentokuitti, lahetys, laitevirta, tilatyonto, yksimerkinta
 
 _LOGGER = logging.getLogger(__name__)
 # 🌙 1.71.0: lisäosan käynnistyshetki havaintoon. Palvelin tietää siitä, että koti palasi automaattisen päivityksen
@@ -138,7 +138,10 @@ def _lisaosa_tiedot(hass, hallinta=None):
     if m is not None and hallinta is not None:
         try:
             y = hass.data.get("klevra_yhteysmittari")
-            s = m.lahteva(id(hallinta), y.tiedot() if y is not None else None)
+            y = dict((y.tiedot() if y is not None else None) or {})
+            if laitevirta.ominaisuudet(hass):
+                y["laite"] = {**(y.get("laite") or {}), "virtaohjaus": True}
+            s = m.lahteva(id(hallinta), y)
             if s is not None:
                 t["yhteysmittari"] = s
         except Exception:  # noqa: BLE001 – mittaus ei saa estää havaintoja
@@ -1129,7 +1132,11 @@ class Klevrasilta:
         mitat = {"kesto_ms": int((time.monotonic() - alku) * 1000)}
         if isinstance(jaettu, (int, float)):
             mitat["jonotus_ms"] = max(0, int((alku - jaettu) * 1000))
-        self._tulokset.lisaa({"id": tid, "ok": ok, "tulos": tulos, **mitat})
+        rivi = {"id": tid, "ok": ok, "tulos": tulos, **mitat}
+        self._tulokset.lisaa(rivi)
+        if ok and tehtava.get("toiminto") == "laite_virta":
+            self.hass.async_create_background_task(
+                laitevirta.aja(self.hass, tehtava["tiedot"], lambda: not any(r is rivi for r in self._tulokset.rivit)), "klevra_laitevirta")
         if toistuva:
             self._kuittaukset[tid] = (alku, ok, tulos)
         if not self._jako.onluku(tehtava):
@@ -1235,7 +1242,7 @@ class Klevrasilta:
 
     async def _kasittele(self, data):
         """Vastauksen uusi tunnus, komennot ja tehtävät. Jokainen vastaus käsitellään; toistunut komento tunnistetaan (komentokuitti.py)."""
-        viive = self._matka.viive(data)
+        saatu, viive = time.monotonic(), self._matka.viive(data)
         await kierra_tunnus(self, data)
         await self._laturivahti(data)
         self._mittarit_pois(data)
@@ -1247,6 +1254,9 @@ class Klevrasilta:
                 await self._aja_komento(komento)
         if data.get("komennot"):
             self.pyyda_kuva()
+        for t in data.get("hallinta") or []:      # laitteen virta: pyynnön ikä lasketaan saapumisesta (laitevirta.jaljella)
+            if isinstance(t, dict) and t.get("toiminto") == "laite_virta" and isinstance(t.get("tiedot"), dict):
+                t["tiedot"].update(_id=t.get("id"), _saatu=saatu, _viive=viive if self._matka.arvioitavissa else None)
         await self._jako.jaa(data.get("hallinta"))
 
     async def laheta_heti(self, eidit):

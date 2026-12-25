@@ -169,3 +169,18 @@ def test_jumiutunut_levy_varaa_yhden_saikeen(monkeypatch):
             await m.kierros()
             assert len(lukuja) == 2
     asyncio.run(aja())
+
+
+def test_prosessorin_kaytto_kahden_luvun_erotuksesta(tmp_path):
+    assert L._prosessori(laite(tmp_path / "a", {"stat": "cpu  100 0 50 800 50 0 0 0 999 999\ncpu0 1 1 1 1 1\n"})) == {"_suoritin": (150, 1000)}
+    assert L._prosessori(laite(tmp_path / "b", {"stat": "cpu 1 2 3\n"})) == {} and L._prosessori(tmp_path / "c") == {}
+    luvut = {}
+    m, _k = mittari(luvut)
+    saatu = []
+    for uusi in ({"_suoritin": (150, 1000)}, {"_suoritin": (400, 2000)}, {"_suoritin": (10, 100)}, {}, {"_suoritin": (20, 200)}):
+        luvut.clear()
+        luvut.update(uusi)
+        asyncio.run(m.kierros())
+        saatu.append(m.arvot.get("prosessori_pros"))
+        assert "_suoritin" not in m.arvot
+    assert saatu == [None, 25, None, None, None]      # laite käynnistyi tai luku puuttui: ei arvata
