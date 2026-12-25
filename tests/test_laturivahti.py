@@ -97,3 +97,10 @@ def test_aikataulun_katto_ei_turhaa_komentoa_ja_jakso_arvioidaan_uudelleen():
     assert aja(16.0, 6) == ([("virta", V, 6), ("kytkin", K, "on")], {"odotettu": {"virta": 6}, "ajettu": None})
     assert aja(6.0, 6)[0] == [("kytkin", K, "on")]                    # jo katossa: ei komentoa
     assert aja(6.0, None) == ([("virta", V, 20), ("kytkin", K, "on")], {"odotettu": {"virta": 20}, "ajettu": 0})
+
+
+def test_armoaikana_katto_patee_heti_mutta_laskua_ei_tehda():
+    v = M.Laturivahti(vahti().talteen(), 50.0)            # ei lauennut
+    assert v.katto(V, 51.0) == 6 and v.tick(51.0, koti()) == []
+    v.paivita(LUPA, 60.0)
+    assert v.katto(V, 60.0) is None and v.tick(61.0, koti()) == []

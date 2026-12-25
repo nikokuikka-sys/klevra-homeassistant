@@ -35,7 +35,8 @@ class Laturivahti:
                 lauennut = bool(r.get("lauennut"))
                 # 🔴 Jo lauennut on vanhentunut heti: muuten armoajan aikana aikataulu saisi nostaa virran, eikä vahti enää laskisi sitä (Home 10).
                 self.a[eid] = {"kytkin": r["kytkin"], "min_a": _luku(r.get("min_a")) or MIN_OLETUS_A,
-                               "asti": nyt if lauennut else nyt + KAYNNISTYS_ARMO_S, "lauennut": lauennut}
+                               "asti": nyt if lauennut else nyt + KAYNNISTYS_ARMO_S, "lauennut": lauennut,
+                               "armo": True}   # 🔴 armoaika lykkää vain laskua: katto pätee heti, kunnes palvelin vastaa (Home 10)
 
     def talteen(self) -> dict:
         return {eid: {"kytkin": r["kytkin"], "min_a": r["min_a"], "lauennut": r["lauennut"]} for eid, r in self.a.items()}
@@ -59,7 +60,7 @@ class Laturivahti:
     def katto(self, virta_eid, nyt: float):
         """Ylin virta, kun lupa on vanhentunut (aikataulu ei saa nostaa), muuten None."""
         r = self.a.get(virta_eid)
-        return r["min_a"] if r is not None and nyt >= r["asti"] else None
+        return r["min_a"] if r is not None and (r.get("armo") or nyt >= r["asti"]) else None
 
     def tick(self, nyt: float, laite_fn) -> list:
         """[("virta", entity_id, ampeerit)]: vanhentunut lupa, laturi päällä ja virta yli minimin. Kerran per lupa."""
