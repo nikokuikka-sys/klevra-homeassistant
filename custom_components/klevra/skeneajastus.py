@@ -23,6 +23,36 @@ from . import lahi
 
 MYOHASSA_AJETAAN_S = 600
 MYOHASSA_MERKITAAN_S = 120
+# 🔴 Katkon jälkeen yli 10 min myöhässä ajaminen (Home 1 25.12.2026). Uusi laiteohjaus: POIS, kunnes omistaja hyväksyy.
+MYOHASSA_PIDENNETTY = False
+MYOHASSA_LOPPU_S = 6 * 3600          # lopetus: vain sammutukset
+MYOHASSA_ALKU_S = 30 * 60            # alku: vain kun lopetus on yhä edessä
+MYOHASSA_ALKU_ILMAN_LOPPUA_S = 3600  # alku ilman lopetusta: vain sammutukset
+# Pistorasia, jonka takana voi olla kylmälaite, pumppu tai lämmitin, jätetään rauhaan (nimi tai tunnus).
+RISKINIMI = re.compile(r"kylm|jaakaap|jääkaap|pakast|pakkas|fridge|freez|pump|kiuas|sauna|lammit|lämmit|heater|boiler|varaaja|lataus|laturi|charger", re.I)
+
+
+def myohassa_toiminnot(toiminnot, hetki, loppu, nyt, myohassa_s):
+    """Mitä yli 10 min myöhässä saa ajaa → (ajettavat, [(entity_id, syy)]). Puhdas. Vain valo, puhallin ja pistorasia: ei koskaan lukkoa,
+    ovea, verhoa, venttiiliä, hälytintä, sireeniä, lämmitystä eikä ilmoitusta."""
+    loppu_edessa = loppu is not None and loppu > nyt
+    if hetki == "loppu":
+        raja, vain_pois = MYOHASSA_LOPPU_S, True
+    elif loppu_edessa:
+        raja, vain_pois = MYOHASSA_ALKU_S, False
+    else:
+        raja, vain_pois = (MYOHASSA_ALKU_ILMAN_LOPPUA_S if loppu is None else 0), True
+    ajettavat, ohitetut = [], []
+    for a in toiminnot:
+        dom, kyky, arvo = a["entity_id"].split(".", 1)[0], a["kyky"], a["arvo"]
+        pois = kyky == "onoff" and arvo in (False, "pois", "off")
+        if myohassa_s > raja or dom not in ("light", "fan", "switch") or kyky not in ("onoff", "kirkkaus", "varilampo", "vari"):
+            ohitetut.append((a["entity_id"], "myohassa"))
+        elif (vain_pois and not pois) or (dom == "switch" and not (kyky == "onoff")):
+            ohitetut.append((a["entity_id"], "myohassa"))
+        else:
+            ajettavat.append(a)
+    return ajettavat, ohitetut
 SIIRTO_MAX = 180
 TILANTEITA_MAX = 100
 TOIMINTOJA_MAX = 40
@@ -250,7 +280,7 @@ class SkeneAjastus:
     def _avain(self, t, paiva, hetki):
         return f"{t['id']}:{paiva.isoformat()}:{hetki}"
 
-    def erat(self, nyt, aurinko, sijainti_asetettu, tilanteet=None):
+    def erat(self, nyt, aurinko, sijainti_asetettu, tilanteet=None, katko=False):
         """Hetket, jotka ovat tulleet kohdalle välillä (viimeksi, nyt]. `nyt`: aikavyöhykkeellinen datetime; `aurinko(tapahtuma, päivä)` →
         datetime | None. Palauttaa ajettavat [{id, hetki, paiva, aika, myohassa_s, toiminnot, ohita}] ja kirjaa itse ohitetut/myöhästyneet.
         🔴 Kutsuja päivittää `viimeksi` vasta tämän jälkeen."""
@@ -272,7 +302,8 @@ class SkeneAjastus:
                     if aika is None or not alku_ts < aika.timestamp() <= ts:
                         continue
                     avain = self._avain(t, d, hetki)
-                    if tilanteet is None and avain in self.ajetut:
+                    # 🔴 Katkon jälkeenkään sama hetki ei aja kahdesti: `viime_ajo` ei säily uudelleenkäynnistystä, `ajetut` säilyy.
+                    if (tilanteet is None or katko) and avain in self.ajetut:
                         continue
                     if tilanteet is None and ts - self.viime_ajo.get(f"{t['id']}:{hetki}", 0) < TUPLA_S:
                         continue                             # automaatio ehti ajaa saman hetken
@@ -282,10 +313,14 @@ class SkeneAjastus:
                     self.viime_ajo[f"{t['id']}:{hetki}"] = ts
                     myohassa = ts - aika.timestamp()
                     ev = {"id": t["id"], "hetki": hetki, "paiva": d.isoformat(), "aika": aika.isoformat(timespec="seconds"), "myohassa_s": myohassa}
+                    toiminnot = t["toiminnot"] if hetki == "alku" else t["lopeta_toiminnot"]
                     if myohassa > MYOHASSA_AJETAAN_S:
-                        self.kirjaa(ev, "myohassa", "myohassa")
-                        continue
-                    ajettavat.append({**ev, "toiminnot": t["toiminnot"] if hetki == "alku" else t["lopeta_toiminnot"], "ohita": t["ohita"], "_aika": aika})
+                        sallitut = myohassa_toiminnot(toiminnot, hetki, e, nyt, myohassa)[0] if MYOHASSA_PIDENNETTY else []
+                        if not sallitut:
+                            self.kirjaa(ev, "myohassa", "myohassa")
+                            continue
+                        toiminnot, ev["rajattu"] = sallitut, True
+                    ajettavat.append({**ev, "toiminnot": toiminnot, "ohita": t["ohita"], "_aika": aika})
         ajettavat.sort(key=lambda x: x["_aika"])
         for x in ajettavat:
             del x["_aika"]

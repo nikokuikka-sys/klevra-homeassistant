@@ -167,7 +167,7 @@ class TilanneAutomaatiot:
             return
         oma, a.viimeksi = a.viimeksi, katko
         try:
-            erat = a.erat(nyt, self.skene.aurinko, self.skene.sijainti(), lista)
+            erat = a.erat(nyt, self.skene.aurinko, self.skene.sijainti(), lista, katko=True)
         finally:
             a.viimeksi = oma
         await self.skene._ajaa(erat)

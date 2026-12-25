@@ -12,7 +12,7 @@ from homeassistant.helpers.storage import Store
 from homeassistant.util import dt as dt_util
 
 from . import suojatut
-from .skeneajastus import SkeneAjastus, SkeneVirhe, sijainti_ok, suunnittele, tulos
+from .skeneajastus import SkeneAjastus, SkeneVirhe, sijainti_ok, suunnittele, tulos, RISKINIMI
 
 _LOGGER = logging.getLogger(__name__)
 SKENE_AVAIN = "klevra_skene_ajastus"
@@ -122,8 +122,16 @@ class SkeneHa:
         for e in erat:
             await self._ajaa_era(e)
 
+    def _riski(self, eid):
+        s = self.hass.states.get(eid)
+        return bool(RISKINIMI.search(eid) or RISKINIMI.search(str((s.attributes.get("friendly_name") if s else "") or "")))
+
     async def _ajaa_era(self, e):
         kutsut, ohitetut = suunnittele(e["toiminnot"], set(e["ohita"]))
+        if e.get("rajattu"):                                   # myöhässä: pistorasia, jonka takana voi olla kylmälaite tai pumppu, jää rauhaan
+            riskit = {k[2]["entity_id"] for k in kutsut if k[0] == "switch" and self._riski(k[2]["entity_id"])}
+            ohitetut += [(eid, "riskilaite") for eid in sorted(riskit)]
+            kutsut = [k for k in kutsut if k[2]["entity_id"] not in riskit]
         ok = virhe = 0
         for dom, palv, data in kutsut:
             try:

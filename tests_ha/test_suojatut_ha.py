@@ -284,3 +284,16 @@ async def test_lapsilukko_ei_katkaise_virtaa(hass, talo):
         assert [talo.estetty(x, palvelu) for x in (rele, lukko, led, muu, vale)] == [True, False, False, True, True]
     await talo.aseta([{"id": rele, "laji": "energiamittari"}, {"id": lukko, "laji": "kodinkone"}])
     assert talo.estetty(lukko, "turn_off")
+
+
+async def test_myohassa_pistorasia_jossa_voi_olla_kylmalaite_jaa_rauhaan(hass):
+    from pytest_homeassistant_custom_component.common import async_mock_service
+
+    kutsut = async_mock_service(hass, "switch", "turn_off")
+    for eid, nimi in (("switch.a", "Autotallin pakastin"), ("switch.pumppu", "Rele"), ("switch.b", "Terassin valot")):
+        hass.states.async_set(eid, "on", {"friendly_name": nimi})
+    s = SkeneHa(hass)
+    s.a.kirjaa = lambda *a: None
+    await s._ajaa_era({"id": 1, "hetki": "loppu", "paiva": "2026-12-23", "myohassa_s": 3600, "rajattu": True, "ohita": [],
+                       "toiminnot": [{"entity_id": e, "kyky": "onoff", "arvo": "pois"} for e in ("switch.a", "switch.pumppu", "switch.b")]})
+    assert [k.data["entity_id"] for k in kutsut] == ["switch.b"]
