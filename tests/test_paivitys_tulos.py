@@ -137,7 +137,7 @@ def test_ha_virhe_nakyy_syykoodina_eika_osoitteena():
         await h.suorita("paivita", {"entiteetti": E})
         tulos = await _valmis(h, E)
         assert tulos["tila"] == "epaonnistui" and tulos["syy"] == "laite_ei_vastaa"
-        assert "192" not in str(tulos)
+        assert "192.168" not in str(tulos)   # osoite ei näy; pelkkä «192» osuu myös aikaleimaan
     asyncio.run(aja())
 
 
