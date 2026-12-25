@@ -111,13 +111,13 @@ async def test_kaksikanavainen_ei_kirjoita_toiseen_kanavaan(hass, h):
     for t in ({"entiteetti": "switch.jk"}, {"entiteetti": "switch.jk", "aseta": True}):
         with pytest.raises(Hylatty, match="valinta_pois_kaytosta"):
             await h._kaynnistystila(t)
-    r.async_remove("select.jk_start")
+    assert kutsut == []
+    r.async_update_entity("select.jk_start", disabled_by=None)
+    assert (await h._kaynnistystila({"entiteetti": "switch.jk", "aseta": True}))["tulos"] == "asetettu" and kutsut == ["select.jk_start"]
+    r.async_remove("select.jk_start")                          # vain toisen kanavan valinta jäljellä
     with pytest.raises(Hylatty, match="ei_tunnistu"):
         await h._kaynnistystila({"entiteetti": "switch.jk", "aseta": True})
-    assert kutsut == []
-    r.async_get_or_create("select", "zha", "00:11-1-6-StartUpOnOff", device_id=r.async_get("switch.jk").device_id, suggested_object_id="jk_uusi", translation_key="start_up_on_off")
-    hass.states.async_set("select.jk_uusi", "Off", VALINNAT)
-    assert (await h._kaynnistystila({"entiteetti": "switch.jk", "aseta": True}))["tulos"] == "asetettu" and kutsut == ["select.jk_uusi"]
+    assert kutsut == ["select.jk_start"]
 
 
 async def test_pois_kaytosta_oleva_kanava_lasketaan_ja_lapsilukko_ei(hass, h):

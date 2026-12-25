@@ -63,6 +63,8 @@ def test_kanavaa_ei_arvata():
 def test_toisen_kanavan_ainoa_valinta_ei_kelpaa():
     with pytest.raises(K.Virhe, match="ei_tunnistu"):      # oma valinta puuttuu kokonaan
         K.valitse("zha", "00:11-1-6", [K2], 2)
+    with pytest.raises(K.Virhe, match="ei_tunnistu"):      # vain yksi kytkin rekisterissä, mutta valinta on toisen päätepisteen
+        K.valitse("zha", "00:11-1-6", [K2], 1)
     with pytest.raises(K.Virhe, match="valinta_pois_kaytosta"):      # oma valinta on pois käytöstä, toisen kanavan on käytössä
         K.valitse("zha", "00:11-1-6", [(K1[0], K1[1], False), K2], 2)
 
