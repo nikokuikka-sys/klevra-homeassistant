@@ -64,6 +64,40 @@ async def test_kuittaus_ensin_ja_komento_vasta_kun_palvelin_otti_sen_vastaan(has
     assert await ajo is True and talo.ajettu == ["reboot"]
 
 
+async def test_koko_reitti_sillan_lapi(hass, talo, pika):
+    """Palvelimen vastaus → tarkistus → kuittaus palvelimelle → komento, kerran. Ennen kuin matkan viive tunnetaan, pyyntöä ei ajeta."""
+    silta = next(s for s in hass.data["klevra"].values() if hasattr(s, "_kasittele"))
+
+    def vastaus(tid=None):
+        t = {"id": tid, "toiminto": "laite_virta", "tiedot": {"laji": "kaynnista", "jaljella_s": 100, "_viive": 0, "_id": 0}}
+        return {"aika_ms": time.time() * 1000, "hallinta": [t] if tid else []}
+
+    async def tulos(tid):
+        for _ in range(100):
+            for r in pika.rungot:
+                for x in r.get("hallinta_tulokset") or []:
+                    if x["id"] == tid:
+                        return x
+            await asyncio.sleep(0.05)
+
+    silta._matka._erot.clear()
+    await silta._kasittele(vastaus(1))
+    assert (await tulos(1))["tulos"]["syy"] == "vanhentunut"
+    for _ in range(10):
+        await silta._kasittele(vastaus())
+    await silta._kasittele(vastaus(2))
+    x = await tulos(2)
+    assert x["ok"] and x["tulos"]["kuitattu"] is True and not any(k.startswith("_") for k in x["tulos"])
+    for _ in range(40):
+        if talo.ajettu:
+            break
+        await asyncio.sleep(0.05)
+    assert talo.ajettu == ["reboot"]
+    await silta._kasittele(vastaus(2))
+    await asyncio.sleep(0.6)
+    assert talo.ajettu == ["reboot"]
+
+
 async def test_sammutus_on_eri_komento(hass, talo):
     assert (await kysy(talo, laji="sammuta"))["kuitattu"] and await V.aja(hass, pyynto(laji="sammuta"), lambda: True) and talo.ajettu == ["shutdown"]
 
