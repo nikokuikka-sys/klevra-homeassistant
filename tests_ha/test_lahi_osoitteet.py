@@ -63,6 +63,11 @@ def test_vain_yksityiset_osoitteet():
 
 
 def test_oikea_verkko_luetaan():
-    """Oma prosessi: testikehys estää verkkoyhteydet."""
-    koodi = "import sys; sys.path.insert(0, 'custom_components/klevra'); import lahi; s, _ = lahi._lue_verkko(); assert '127.0.0.1' in [ip for _, ip in s], s"
+    """Oma prosessi: testikehys estää verkkoyhteydet. Moduuli ladataan tiedostosta eikä polun kautta: lisäosan select.py
+    peittäisi muuten Pythonin oman select-moduulin (Python 3.13). Home Assistant lataa lisäosan pakettina, joten siellä nimet eivät kohtaa."""
+    koodi = (
+        "import importlib.util as u; m = u.spec_from_file_location('klevra_lahi', 'custom_components/klevra/lahi.py'); "
+        "lahi = u.module_from_spec(m); m.loader.exec_module(lahi); "
+        "s, _ = lahi._lue_verkko(); assert '127.0.0.1' in [ip for _, ip in s], s"
+    )
     subprocess.run([sys.executable, "-c", koodi], check=True, cwd=pathlib.Path(__file__).resolve().parents[1])
