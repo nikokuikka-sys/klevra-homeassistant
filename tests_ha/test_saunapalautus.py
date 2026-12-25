@@ -124,7 +124,8 @@ async def test_palvelimen_paketit_katkon_jalkeen(hass, hass_storage, lampo, jatk
     assert _tila(hass, liike, valot, koti) == (["on", "on", "off"] if jatkuu else ["off", "on", "on"])
     assert (p.kaynnissa != {}) == jatkuu
     p.lopeta()
-    await hass.services.async_call("automation", "turn_off", {"entity_id": [valot, liike]}, blocking=True)
+    # Aikalaukaisijat (tarkistus 5 min, jäähtynyt 10 min) ja odotukset pois: uudempi testiympäristö vaatii, ettei ajastimia jää.
+    await hass.services.async_call("automation", "turn_off", {"entity_id": [s.entity_id for s in hass.states.async_all("automation")]}, blocking=True)
 
 
 async def test_turva_aika_jatkuu_alkuhetkesta(hass, hass_storage):
