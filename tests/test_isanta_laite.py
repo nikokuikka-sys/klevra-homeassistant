@@ -5,6 +5,8 @@ from types import SimpleNamespace as N
 
 import pathlib
 
+from test_silta import _lataa
+
 INIT = (pathlib.Path(__file__).resolve().parents[1] / "custom_components" / "klevra" / "__init__.py").read_text()
 
 
@@ -24,7 +26,7 @@ def _metodi():
     # `_isanta_laite` on Silta-luokan metodi; ajetaan irrallaan funktiona.
     i = INIT.index("    def _isanta_laite(self, eid):")
     j = INIT.index("    def _iot_luokka(self, domain):")
-    ns = {}
+    ns = {"emo_id": _lataa("laitetunnus").emo_id}
     exec("class _X:\n" + INIT[i:j], ns)  # noqa: S102  testi ajaa vain oman repon lähdekoodia
     return ns["_X"]()
 

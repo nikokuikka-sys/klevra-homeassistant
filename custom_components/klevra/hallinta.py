@@ -34,6 +34,7 @@ import re
 import time
 
 from . import laiterekisteri
+from .laitetunnus import emo_id
 from .const import (
     VARMUUS_VIIMEISIN,
     EHTO_KATTO,
@@ -1194,7 +1195,7 @@ class Hallinta:
                 continue
             if not k:
                 continue
-            laite = dr.async_get_device(identifiers={("zha", str(ieee))})
+            laite = laiterekisteri.laite_tunnisteella(dr, "zha", str(ieee))
             if laite is None:
                 continue
             ulos.append({
@@ -1384,7 +1385,7 @@ class Hallinta:
         rekisteri = dr.async_get(self.hass)
 
         def _laite_id(ieee):
-            laite = rekisteri.async_get_device(identifiers={("zha", ieee)})
+            laite = laiterekisteri.laite_tunnisteella(rekisteri, "zha", ieee)
             return laite.id if laite else None
 
         # 🔴 Oman avaimen alla: sovelluksen tulosrakenteessa `auki` ja `zigbee` ovat jo muun tyyppisiä.
@@ -2943,7 +2944,7 @@ class Hallinta:
                 continue
             laite = None
             try:
-                laite = dr.async_get_device(identifiers={("zha", ieee)})
+                laite = laiterekisteri.laite_tunnisteella(dr, "zha", ieee)
             except Exception:  # noqa: BLE001  rekisteri on lisätieto, ei edellytys
                 laite = None
             tyyppi = self._zha_tyyppi(z)
@@ -3028,7 +3029,7 @@ class Hallinta:
                 "saatavilla": None,
                 "viimeksi": None,
                 # Rekisterin via_device osoittaa koordinaattoriin.
-                "isanta": d.via_device_id or None,
+                "isanta": emo_id(d) or None,
                 "lapsia": 0,
                 "paristo": paristo,
             })
@@ -5986,7 +5987,7 @@ class Hallinta:
             omat = []
             from .laiterekisteri import kaikki_laitteet
 
-            laitteet = [rek.device_id] + [d.id for d in kaikki_laitteet(self.hass, dr) if d.via_device_id == rek.device_id]
+            laitteet = [rek.device_id] + [d.id for d in kaikki_laitteet(self.hass, dr) if emo_id(d) == rek.device_id]
             for d in laitteet:
                 omat.extend(x.entity_id for x in entity_registry.async_entries_for_device(er, d))
         except Exception as e:  # noqa: BLE001

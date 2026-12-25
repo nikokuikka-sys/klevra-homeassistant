@@ -248,6 +248,8 @@ class Suojatut:
         """Integraation oma ryhmä (Zigbee2MQTT, Hue-huone, ZHA) näyttää yhdeltä laitteelta eikä kerro jäseniään: estetään, jos samassa integraatiossa on suojattu laite."""
         from homeassistant.helpers import device_registry as dr, entity_registry as er
 
+        from .laitetunnus import laitekentta
+
         r = er.async_get(self.hass)
         rivi, s = r.async_get(eid), self.hass.states.get(eid)
         if rivi is None or not self._suojattu_samassa_integraatiossa(eid):
@@ -255,7 +257,7 @@ class Suojatut:
         a = s.attributes if s is not None else {}
         laite = dr.async_get(self.hass).async_get(rivi.device_id) if rivi.device_id else None
         return (a.get("is_hue_group") is True or str(a.get("hue_type") or "").lower() in ("room", "zone", "bridge_home")
-                or bool(re.fullmatch(r"(zigbee )?group", str(getattr(laite, "model", None) or "").strip(), re.I))
+                or bool(re.fullmatch(r"(zigbee )?group", str(laitekentta(laite, "model") or "").strip(), re.I))
                 or (rivi.platform == "zha" and rivi.device_id is None))
 
     def _lajin_suojatut(self, dom, palvelu):

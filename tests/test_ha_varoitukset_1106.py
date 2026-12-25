@@ -142,7 +142,9 @@ def test_laitekentta_ei_kaadu_alilaitteella():
     lahde = (pathlib.Path(__file__).parent.parent / "custom_components/klevra/__init__.py").read_text()
     alku = lahde.index("def _laitekentta")
     loppu = lahde.index("\nclass ", alku)
-    ns = {}
+    from test_silta import _lataa
+
+    ns = {"laitekentta": _lataa("laitetunnus").laitekentta}
     exec(lahde[alku:loppu], ns)
     f = ns["_laitekentta"]
     assert f(types.SimpleNamespace(), "manufacturer", 60) is None

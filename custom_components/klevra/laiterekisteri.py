@@ -23,6 +23,20 @@ def laitteen_entryt(laite):
     return set(getattr(laite, "config_entries", None) or ())
 
 
+def laite_tunnisteella(rekisteri, alue, tunniste):
+    """Laite tunnisteella (alue, tunniste) tai None. 🔴 `async_get_device` on vanhentunut (lakkaa 2027.8), ja HA 2026.12 käy jokaisella
+    kutsulla läpi kutsupinon ja kaikki ladatut moduulit: uusi `async_get_devices` ensin, vanha vain vanhassa HA:ssa."""
+    uusi = getattr(rekisteri, "async_get_devices", None)
+    if uusi is not None:
+        osumat = list(uusi(identifiers={(alue, tunniste)}))
+        if len(osumat) > 1:      # sama tunniste usealla integraatiolla: tunnisteen oma integraatio ensin, kuten async_get_device teki
+            haku = rekisteri.hass.config_entries.async_get_entry
+            omat = [d for d in osumat if any(getattr(haku(e), "domain", None) == alue for e in laitteen_entryt(d))]
+            osumat = omat or osumat
+        return osumat[0] if osumat else None
+    return rekisteri.async_get_device(identifiers={(alue, tunniste)})
+
+
 def laitteet_entrylle(dr, entry_id):
     """Config entryn laitteet."""
     try:

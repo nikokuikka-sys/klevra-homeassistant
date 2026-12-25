@@ -52,6 +52,24 @@ def iot_luokka(integraatio):
     return arvo if arvo in IOT_LUOKAT else None
 
 
+#: Kentät, joita alilaitteella (HA 2026.12 ChildDeviceEntry) ei ole.
+_EI_ALILAITTEELLA = frozenset({"configuration_url", "connections", "entry_type", "hw_version", "manufacturer", "model", "model_id",
+                               "serial_number", "sw_version", "via_device_id"})
+
+
+def laitekentta(laite, nimi):
+    """Laiterekisterin kenttä tai None. 🔴 Alilaitteen puuttuvaa kenttää EI lueta: HA käy jokaisella luvulla läpi kutsupinon ja kaikki
+    ladatut moduulit, ja monen monikanavaisen Shellyn kodissa se pysäytti koko Home Assistantin joka keräyksellä (25.12.2026)."""
+    if laite is None or (nimi in _EI_ALILAITTEELLA and getattr(laite, "parent_device_id", None)):
+        return None
+    return getattr(laite, nimi, None)
+
+
+def emo_id(laite):
+    """Emolaitteen tunnus: alilaitteen parent_device_id (HA 2026.12), muuten via_device_id."""
+    return (getattr(laite, "parent_device_id", None) or laitekentta(laite, "via_device_id")) if laite is not None else None
+
+
 def laitteen_alue_id(laite, hae_laite):
     """🏠 LAITTEEN ALUE, VARANA EMOLAITTEEN ALUE. [Niko 21.12.2026: Shelly 2PM Gen3:n lapsilaitteet Output 0/1 näkyivät
     «Ei huonetta», vaikka emolaite oli alueella MH 1]
@@ -64,8 +82,8 @@ def laitteen_alue_id(laite, hae_laite):
     oma = getattr(laite, "area_id", None)
     if oma:
         return oma
-    emo_id = getattr(laite, "via_device_id", None)
-    if not emo_id or emo_id == getattr(laite, "id", None):
+    emo_tunnus = emo_id(laite)
+    if not emo_tunnus or emo_tunnus == getattr(laite, "id", None):
         return None
-    emo = hae_laite(emo_id)
+    emo = hae_laite(emo_tunnus)
     return (getattr(emo, "area_id", None) or None) if emo is not None else None

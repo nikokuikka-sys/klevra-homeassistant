@@ -7,6 +7,7 @@ from types import SimpleNamespace as N
 from test_silta import _lataa
 
 kn = _lataa("kanavanimi")
+lt, lr = _lataa("laitetunnus"), _lataa("laiterekisteri")
 INIT = (pathlib.Path(__file__).resolve().parents[1] / "custom_components" / "klevra" / "__init__.py").read_text()
 
 
@@ -33,7 +34,7 @@ def _x(monkeypatch, merkinta, laitteet, emot):
         monkeypatch.setitem(sys.modules, n, m)
     i = INIT.index("    def _isanta_laite(self, eid):")
     j = INIT.index("    def _iot_luokka(self, domain):")
-    ns = {"emon_tunniste": kn.emon_tunniste, "kanava_avain": kn.kanava_avain, "kanava_numero": kn.kanava_numero, "kanavan_nimi": kn.kanavan_nimi}
+    ns = {"emo_id": lt.emo_id, "laite_tunnisteella": lr.laite_tunnisteella, "emon_tunniste": kn.emon_tunniste, "kanava_avain": kn.kanava_avain, "kanava_numero": kn.kanava_numero, "kanavan_nimi": kn.kanavan_nimi}
     exec("class _X:\n" + INIT[i:j], ns)  # noqa: S102  testi ajaa vain oman repon lähdekoodia
     x = ns["_X"]()
     entry = N(runtime_data=N(rpc=N(device=N(config={"switch:0": {"name": "Ulkovalot"}, "switch:1": {"name": ""}}))))
