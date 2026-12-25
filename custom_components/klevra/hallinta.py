@@ -5900,7 +5900,7 @@ class Hallinta:
         """⬆️ «Päivitä kaikki» (Home 1 20.12.2026): vain laiteohjelmistot, peräkkäin, yksi kerrallaan. Varatut, ohitetut ja
         asennukseen kelpaamattomat jätetään pois syykoodilla. 🔴 Fail-closed: laitteen tila tarkistetaan uudelleen juuri ennen asennusta."""
         from . import paivitystulos as PT
-        from .paivitysvahti import lue_rivit
+        from .paivitysvahti import oma_rivi
 
         if self._koko_koti_estetty():
             raise Hylatty("vain_omistaja")
@@ -5920,6 +5920,8 @@ class Hallinta:
         kohteet, ohitetut = [], []
         for eid, r in rivit.items():
             if r.get("ryhma") not in ("laite", "hacs") or not r.get("saatavilla"):
+                continue
+            if oma_rivi(eid):       # 🧩 vanha sovellus lähettää erän ilman luetteloa: oma päivitys kulkee aina itsepäivityksenä
                 continue
             if pyydetty is not None and eid not in pyydetty:
                 continue
