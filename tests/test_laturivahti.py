@@ -78,3 +78,22 @@ def test_uudelleenkaynnistys_lupa_vanhentunut_armoajan_jalkeen():
     jalkeen = M.Laturivahti(v.talteen(), 0.0)
     assert jalkeen.katto(V, 0.0) == 6                  # 🔴 jo lauennut: aikataulu ei saa nostaa edes armoaikana
     assert jalkeen.tick(1000.0, koti()) == []          # eikä uutta komentoa
+
+
+def test_aikataulun_katto_ei_turhaa_komentoa_ja_jakso_arvioidaan_uudelleen():
+    """HA-kerroksen suodatin ilman Home Assistantia: funktio poimitaan lähteestä."""
+    lahde = (Path(__file__).parents[1] / "custom_components" / "klevra" / "lataus_aikataulu_ha.py").read_text(encoding="utf-8")
+    koodi = lahde[lahde.index("    def _vahdin_katto"):lahde.index("    async def _tee")]
+    nimet = {}
+    exec("class H:\n" + koodi, nimet)
+
+    def aja(virta, katto):
+        h = nimet["H"]()
+        h.a = type("A", (), {"a": {V: {"odotettu": {"virta": 20}, "ajettu": 0}}})()
+        h.hass = type("S", (), {"data": {"klevra_laturivahti": type("W", (), {"katto": lambda self, e: katto})()}})()
+        h.laite = lambda e: {"arvo": virta}
+        return h._vahdin_katto([("virta", V, 20), ("kytkin", K, "on")]), h.a.a[V]
+
+    assert aja(16.0, 6) == ([("virta", V, 6), ("kytkin", K, "on")], {"odotettu": {"virta": 6}, "ajettu": None})
+    assert aja(6.0, 6)[0] == [("kytkin", K, "on")]                    # jo katossa: ei komentoa
+    assert aja(6.0, None) == ([("virta", V, 20), ("kytkin", K, "on")], {"odotettu": {"virta": 20}, "ajettu": 0})

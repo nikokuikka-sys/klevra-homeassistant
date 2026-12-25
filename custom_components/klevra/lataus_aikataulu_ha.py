@@ -105,9 +105,13 @@ class LatausHallinta:
             katto = vahti.katto(eid) if laji == "virta" else None
             if katto is not None and arvo > katto:
                 arvo = katto
-                od = (self.a.a.get(eid) or {}).get("odotettu")
-                if od:
-                    od["virta"] = arvo
+                r = self.a.a.get(eid) or {}
+                if r.get("odotettu"):
+                    r["odotettu"]["virta"] = arvo
+                r["ajettu"] = None          # jakso arvioidaan uudelleen: luvan palattua aikataulun virta palaa (Home 10)
+                nyt = (self.laite(eid) or {}).get("arvo")
+                if nyt is not None and abs(nyt - arvo) < 1e-6:
+                    continue                # laturi on jo katossa: ei turhaa komentoa
             ulos.append((laji, eid, arvo))
         return ulos
 
