@@ -258,7 +258,8 @@ RYHMA_MAX = 10
 # HALLINTA_VERSIO 137 (Klevra Care / Home 9, 24.12.2026): automaatio_puuttuvat – rikkinäisten automaatioiden tunniste ja puuttuvien laitteiden määrä.
 # HALLINTA_VERSIO 138 (Home 9, Home 1 varasi 24.12.2026): sijainti_aseta {latitude, longitude} ja sijainti_palauta {} → {asetettu, palautettavissa}.
 #    Koordinaatteja ei palauteta eikä lokiteta; alkuperäinen sijainti jää kotiin talteen.
-HALLINTA_VERSIO = 138
+# HALLINTA_VERSIO 139 (Home 1 varasi 25.12.2026): laite_virta, shelly_tulot, kaynnistystila, anturi_historia omalla aikavälillä.
+HALLINTA_VERSIO = 139
 HUONEEN_VALOT_OHITA_MAX = 50   # huoneen_valot: Varttivahdin ohitettavien valojen enimmäismäärä
 # 1.125.0 (Home 4 #200): LK-diagnoosi vaihe D, rakenteen muoto ja nova-alustan kokeet (vain HTTP-koodit ja muoto).
 # 1.126.0 (Home 4 #202): LK-diagnoosi, nova-kohdelista ja ketju kohteeseen (vain HTTP-koodit ja muoto).
@@ -336,7 +337,10 @@ HUONEEN_VALOT_OHITA_MAX = 50   # huoneen_valot: Varttivahdin ohitettavien valoje
 # muutettua; päivityksen epäonnistumisen syy; varmuuskopion syy «varmuuskopio_kesken».
 # 1.160.1 (Niko 25.12.2026, HALLINTA 138 ennallaan): koko kodin kuvan keräys ei pysäytä Home Assistantia, kun kodissa on monikanavaisia Shellyjä (HA 2026.11+;
 # koti B: 20–40 s pysähdys jokaisella keräyksellä); mittari kertoo, mikä integraatio pysäytti Home Assistantin, ja käynnistyksen pysähdykset erikseen.
-LISAOSA_VERSIO = "1.160.1"
+# 1.161.0 (HALLINTA 139): komennon kuitti (#351); laitteen uudelleenkäynnistys ja sammutus (laite_virta); selattava anturihistoria ja laitteen omat mittarit
+# nimellä; prosessorin käyttö; Shellyn tulot (#334) ja käynnistystila (#318), suoran toiminnon purku (#302); saunan palautus katkon jälkeen; ovikello heti (#306);
+# paikan nimi palo- ja vuotoilmoitukseen (#354); «Päivitä kaikki» ilman lisäosan omaa riviä (#357); pelkkä luku ei lykkää päivitystä; ohjelinkki (#333).
+LISAOSA_VERSIO = "1.161.0"
 #    HALLINTA 82 (Home 7, Home 1 18.12.2026; versionumero annetaan julkaisussa): lataus_aikataulu – laturin älylataus kotona
 #    (Shelly EVE01 HA:n kautta): virtaraja (number.*, A) ja latauskytkin (switch.*, SAMA laite) jaksoittain, enintään 6 h, palautus ja käsin-ohitus 2 h.
 #    HALLINTA 83 (Home 9, Home 1 18.12.2026; versionumero annetaan julkaisussa): ilmanvaihto_profiili – Valloxin profiili ajastimella (vallox.set_profile).

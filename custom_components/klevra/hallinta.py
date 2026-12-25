@@ -7588,7 +7588,7 @@ class Hallinta:
         for e in entryt:
             laitteet = device_registry.async_entries_for_config_entry(dr, e.entry_id)
             # Emolaite: kanavien alalaitteilla on via_device.
-            emo = next((d for d in laitteet if not getattr(d, "via_device_id", None)), None) or next(iter(laitteet), None)
+            emo = next((d for d in laitteet if not emo_id(d)), None) or next(iter(laitteet), None)
             idt[e.entry_id] = emo.id if emo is not None else None
         return {"shelly_tulot": await ST.lue_era(entryt, idt, tiedot)}
 
