@@ -42,7 +42,7 @@ def elonmerkkipistoke(addr_info):
     return s
 
 
-def luo():
+def luo(jaljitys=None):
     """Uusi istunto; kutsuja sulkee sen. Sama varmennetarkistus ja User-Agent kuin Home Assistantin istunnolla."""
     import aiohttp
     from homeassistant.helpers.aiohttp_client import SERVER_SOFTWARE
@@ -52,4 +52,4 @@ def luo():
     if "socket_factory" in inspect.signature(aiohttp.TCPConnector.__init__).parameters:     # vanhempi aiohttp: ilman elonmerkkiä
         lisa["socket_factory"] = elonmerkkipistoke
     return aiohttp.ClientSession(connector=aiohttp.TCPConnector(keepalive_timeout=LEPO_S, ssl=client_context(), **lisa),
-                                 headers={"User-Agent": SERVER_SOFTWARE})
+                                 headers={"User-Agent": SERVER_SOFTWARE}, trace_configs=[jaljitys] if jaljitys is not None else None)
