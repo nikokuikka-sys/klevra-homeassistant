@@ -37,6 +37,9 @@ def toimien_viesti(tila, toimet):
     return TILA_SANA.get(tila, tila) + (" – " + ", ".join(sanat) if sanat else "")
 
 
+PALAUTUS_ENINTAAN_S = 24 * 3600
+
+
 def seuraaja_id(laite_id):
     """device_tracker.klevra_<laite_id:n 8 ensimmäistä merkkiä, pienet kirjaimet> (vain a–z, 0–9)."""
     return "klevra_" + re.sub(r"[^a-z0-9]", "", str(laite_id).lower())[:8]
@@ -142,11 +145,9 @@ class KotiPoissaHallinta:
                 await h.services.async_call("climate", "set_temperature", {"entity_id": eid, "temperature": arvo}, blocking=False, context=konteksti)
             return f"lämpö {arvo:g} °C", True
         if laji == "lampo_palauta":
-            muistetut = self.k.unohda()
-            for eid, t in muistetut.items():
-                if h.states.get(eid) is not None:
-                    await h.services.async_call("climate", "set_temperature", {"entity_id": eid, "temperature": t}, blocking=False, context=konteksti)
-            return f"lämpö palautettu ({len(muistetut)})", True
+            n = await self._palauta_lammot(konteksti)
+            odottaa = len(self.k.muistetut)
+            return f"lämpö palautettu ({n})" + (f", {odottaa} odottaa termostaattia" if odottaa else ""), True
         if laji == "halytin_poissa":
             from .halytinsaannot import HalytinVirhe
 
@@ -162,6 +163,27 @@ class KotiPoissaHallinta:
             return "hälytin Poissa", True
         return laji, True
 
+    async def _palauta_lammot(self, konteksti=None):
+        """🔴 Muistettu lämpö unohdetaan vasta, kun komento on lähetetty (Niko 25.12.2026: HA:n käynnistyessä termostaatti ei ole vielä
+        ladattu, jolloin palautus katosi ja lämpö jäi alas). Puuttuva termostaatti yritetään uudelleen seuraavalla tikillä."""
+        n = 0
+        for eid, t in list(self.k.muistetut.items()):
+            s = self.hass.states.get(eid)
+            if s is None or s.state in ("unavailable", "unknown"):
+                continue
+            await self.hass.services.async_call("climate", "set_temperature", {"entity_id": eid, "temperature": t}, blocking=False, context=konteksti)
+            self.k.muistetut.pop(eid, None)
+            n += 1
+        return n
+
+    async def _yrita_palautus(self, nyt):
+        """Kesken jäänyt palautus. Vuorokauden päästä kotiinpaluusta luovutaan: silloin komento kumoaisi asukkaan omat säädöt."""
+        if not self.k.esilammitetty and nyt - float(self.k.muutettu or nyt) > PALAUTUS_ENINTAAN_S:
+            self.k.unohda()
+        elif self._paikka_omistaa_lammon() or not await self._palauta_lammot():
+            return
+        await self.tallenna()
+
     def _paikka_omistaa_lammon(self):
         """Suljettu paikka omistaa lämmön (paikkatila.py): Kotona/Poissa ei muuta eikä muista termostaatteja."""
         p = self.hass.data.get("klevra_paikka_tila")
@@ -169,7 +191,10 @@ class KotiPoissaHallinta:
 
     @callback
     def _tick(self, _nyt):
-        toimet = self.k.aika(time.time())
+        nyt = time.time()
+        toimet = self.k.aika(nyt)
+        if not toimet and self.k.muistetut and (self.k.tila == "kotona" or self.k.esilammitetty):
+            self.hass.async_create_task(self._yrita_palautus(nyt))
         if toimet or (self.valinta is not None and self.valinta.current_option != TILA_SANA[self.k.tila]):
             self.hass.async_create_task(self._tee(toimet))
 

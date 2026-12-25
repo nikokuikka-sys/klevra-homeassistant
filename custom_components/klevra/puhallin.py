@@ -334,6 +334,7 @@ class OppivatPuhaltimet:
         o.vyohyke = _vyohyke()
         o.sauna_anturi = bool(r.get("sauna_lampo"))
         sauna = _luku(self.hass.states.get(r["sauna_lampo"])) if r.get("sauna_lampo") else None
+        ennen = o.tila
         toimi = o.havainto(time.time(), kosteus, lampo, sauna)
         self._kirjaa_odotus(pid)
         if toimi == "paalle":
@@ -366,7 +367,8 @@ class OppivatPuhaltimet:
             if p is not None and p.state != "on" and time.time() - self._yritetty.get(pid, 0) >= 60:
                 self.hass.async_create_task(self._ohjaa(pid, True))
         self._paivita_anturit(pid)
-        if toimi:
+        # 🔴 Myös pelkkä tilan vaihto talteen heti (saunan alku ei ohjaa mitään): muuten sähkökatkossa sauna unohtuu ja kuivaus jää ajamatta.
+        if toimi or o.tila != ennen:
             self.hass.async_create_task(self.tallenna())
 
     async def _ohjaa(self, pid, paalle, pysaytys_yritys=1):

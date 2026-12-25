@@ -1,0 +1,137 @@
+"""Oikealla HA-ytimellä (Niko 25.12.2026: HA 5 min virroitta saunan aikana). Katkon jälkeen `_liike` ja `valot lopuksi` alkavat sammutettuina;
+kolme tapausta: löylyhuone yhä kuuma, jäähtymässä, jäähtyi katkon aikana. Lisäksi turva-aika ja lopetettu sauna."""
+import asyncio
+import json
+import pathlib
+import time
+
+import pytest
+from homeassistant.setup import async_setup_component
+from pytest_homeassistant_custom_component.common import async_mock_service
+
+from custom_components.klevra.saunapalautus import SaunaPalautus
+
+ALKU, LIIKE, POIS, VALOT, KOTI = ("automation.sauna", "automation.sauna_liikevalo", "automation.sauna_paattyi",
+                                  "automation.sauna_valot", "automation.liikevalo")
+ANTURI, KIUAS = "sensor.loyly", "sensor.kiuas_tila"
+
+
+def _auto(tunnus, nimi, toiminnot, laukaisimet=None, **lisa):
+    return {"id": tunnus, "alias": nimi, "triggers": laukaisimet or [{"trigger": "event", "event_type": tunnus}], "actions": toiminnot, **lisa}
+
+
+def _kytke(palvelu, *e):
+    return {"action": f"automation.{palvelu}", "target": {"entity_id": list(e)}}
+
+
+async def _koti(hass, lampo, kiuas=None):
+    hass.states.async_set(ANTURI, lampo)
+    if kiuas:
+        hass.states.async_set(KIUAS, kiuas)
+    loppu = [{"trigger": "numeric_state", "entity_id": ANTURI, "below": 45, "for": {"seconds": 300}}]
+    if kiuas:
+        loppu.insert(0, {"trigger": "state", "entity_id": KIUAS, "to": "pois"})
+    assert await async_setup_component(hass, "automation", {"automation": [
+        _auto("klevra_liike", "Liikevalo", []),
+        _auto("klevra_psaunatila5_liike", "Sauna liikevalo", [], initial_state=False),
+        _auto("klevra_psaunavalot5", "Sauna valot", [], [{"trigger": "state", "entity_id": LIIKE, "to": "off"}], initial_state=False),
+        _auto("klevra_psaunatila5", "Sauna", [_kytke("turn_off", KOTI), {"delay": {"hours": 4, "minutes": 0, "seconds": 0}}]),
+        _auto("klevra_psaunatila5_pois", "Sauna päättyi", [_kytke("turn_on", KOTI), _kytke("turn_off", LIIKE)], loppu),
+    ]})
+    await hass.async_block_till_done()
+
+
+async def _palauta(hass, hass_storage, alkoi_s_sitten=1200):
+    hass_storage["klevra.saunapalautus"] = {"version": 1, "key": "klevra.saunapalautus",
+                                            "data": {"kaynnissa": {"klevra_psaunatila5": time.time() - alkoi_s_sitten}}}
+    p = SaunaPalautus(hass)
+    await p.lataa()
+    await hass.async_block_till_done()
+    return p
+
+
+def _tila(hass, *e):
+    return [hass.states.get(x).state for x in e]
+
+
+@pytest.mark.parametrize("lampo", ["80", "50"])   # yhä kuuma, jo jäähtymässä
+async def test_sauna_jatkuu(hass, hass_storage, lampo):
+    await _koti(hass, lampo)
+    assert _tila(hass, LIIKE, VALOT, KOTI) == ["off", "off", "on"]      # HA:n oma tila käynnistyksen jälkeen: väärä
+    p = await _palauta(hass, hass_storage)
+    assert _tila(hass, LIIKE, VALOT, KOTI) == ["on", "on", "off"]
+    p.lopeta()
+
+
+@pytest.mark.parametrize("lampo,kiuas,sitten", [("30", None, 1200), ("80", "pois", 1200), ("80", None, 5 * 3600)])
+async def test_sauna_paattyy(hass, hass_storage, lampo, kiuas, sitten):
+    """Jäähtyi katkon aikana, kiuas «pois», turva-aika täyttyi: tauotettu automaatio palaa ja merkki sammuu."""
+    await _koti(hass, lampo, kiuas)
+    await hass.services.async_call("automation", "turn_off", {"entity_id": KOTI}, blocking=True)
+    p = await _palauta(hass, hass_storage, sitten)
+    assert _tila(hass, LIIKE, KOTI) == ["off", "on"]
+    assert p.kaynnissa == {}
+    p.lopeta()
+
+
+async def test_kirjaa_vain_kaynnissa_olevan(hass, hass_storage):
+    await _koti(hass, "80")
+    p = SaunaPalautus(hass)
+    await p.lataa()
+    await hass.services.async_call("automation", "turn_on", {"entity_id": LIIKE}, blocking=True)
+    await hass.async_block_till_done()
+    assert "klevra_psaunatila5" in p.kaynnissa
+    await hass.services.async_call("automation", "turn_off", {"entity_id": LIIKE}, blocking=True)
+    await hass.async_block_till_done()
+    assert p.kaynnissa == {}                                              # lopetettu sauna ei herää
+    p.lopeta()
+
+
+async def test_ilman_kirjausta_ei_muuta_mitaan(hass, hass_storage):
+    await _koti(hass, "80")
+    p = SaunaPalautus(hass)
+    await p.lataa()
+    await hass.async_block_till_done()
+    assert _tila(hass, LIIKE, VALOT, KOTI) == ["off", "off", "on"]
+    p.lopeta()
+
+
+# ── Palvelimen oikeat paketit (klevra-home automaatiopohjat.js, saunapaketit.json) lisäosan omalla muunnoksella ──
+def _pohja():
+    from custom_components.klevra import hallinta
+
+    h = hallinta.Hallinta(None)
+    paketit = json.loads((pathlib.Path(__file__).parent / "saunapaketit.json").read_text())
+    return [h._automaatio_yaml(p) for p in paketit]
+
+
+@pytest.mark.parametrize("lampo,jatkuu", [("80", True), ("50", True), ("30", False)])
+async def test_palvelimen_paketit_katkon_jalkeen(hass, hass_storage, lampo, jatkuu):
+    for palvelu in ("turn_on", "turn_off"):
+        async_mock_service(hass, "light", palvelu)
+    hass.states.async_set("sensor.loyly", lampo, {"device_class": "temperature"})
+    hass.states.async_set("binary_sensor.liike", "off")
+    autot = _pohja() + [_auto("klevra_pliikevaloliike", "Liikevalo", [])]
+    assert await async_setup_component(hass, "automation", {"automation": autot})
+    await asyncio.sleep(0.5)   # `valot lopuksi` jää odottamaan liikettä: block_till_done ei palaisi
+    liike, valot, koti = "automation.saunatila_liikevalo", "automation.saunatila_valot_lopuksi", "automation.liikevalo"
+    assert _tila(hass, liike, valot) == ["off", "off"]
+    hass_storage["klevra.saunapalautus"] = {"version": 1, "key": "klevra.saunapalautus",
+                                            "data": {"kaynnissa": {"klevra_psaunatilasaunatila": time.time() - 1200}}}
+    p = SaunaPalautus(hass)
+    await p.lataa()
+    await asyncio.sleep(0.5)   # `valot lopuksi` jää odottamaan liikettä: block_till_done ei palaisi
+    assert _tila(hass, liike, valot, koti) == (["on", "on", "off"] if jatkuu else ["off", "on", "on"])
+    assert (p.kaynnissa != {}) == jatkuu
+    p.lopeta()
+    await hass.services.async_call("automation", "turn_off", {"entity_id": [valot, liike]}, blocking=True)
+
+
+async def test_turva_aika_jatkuu_alkuhetkesta(hass, hass_storage):
+    """🔴 Turva-aika ei ala alusta: 4 h saunasta sekunti jäljellä → loppu ajetaan sekunnin päästä, vaikka löylyhuone on kuuma."""
+    await _koti(hass, "80")
+    p = await _palauta(hass, hass_storage, 4 * 3600 - 1)
+    assert _tila(hass, LIIKE) == ["on"]
+    await asyncio.sleep(1.5)
+    assert _tila(hass, LIIKE, KOTI) == ["off", "on"]
+    p.lopeta()

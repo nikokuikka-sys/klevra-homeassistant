@@ -416,6 +416,16 @@ async def _kaynnista_merkinta(hass, entry):
         hass.data[OHITUS_AVAIN] = ohitukset
     except Exception:  # noqa: BLE001
         _LOGGER.exception("saunatilan ohitusten kirjaus ei käynnistynyt")
+    # 🧖 Saunatila kestää uudelleenkäynnistyksen (saunapalautus.py). Virhe ei saa estää käynnistystä.
+    try:
+        from .saunapalautus import SaunaPalautus
+
+        if hass.data.get("klevra_saunapalautus") is not None:
+            hass.data["klevra_saunapalautus"].lopeta()
+        hass.data["klevra_saunapalautus"] = palautus = SaunaPalautus(hass)
+        await palautus.lataa()
+    except Exception:  # noqa: BLE001
+        _LOGGER.exception("saunatilan palautus ei käynnistynyt")
     # 🏠 1.50.0: lähiverkko-ohjaus (lahi.py) — kotiverkossa sovellus ohjaa suoraan, muuten pilven kautta.
     try:
         from .lahi import LahiAvain, rekisteroi
