@@ -91,3 +91,41 @@ async def test_ilman_valintaa_ei_tuettu(hass, h):
     laite(hass, "zha", [("switch", "zha", "00:11-1", "jk", None)])
     with pytest.raises(Hylatty, match="ei_tuettu"):
         await h._kaynnistystila({"entiteetti": "switch.jk"})
+
+
+async def test_kaksikanavainen_ei_kirjoita_toiseen_kanavaan(hass, h):
+    """Pääkoodari 2:n löydös 25.12.2026: suojatun kanavan valinta pois käytöstä, toisen kanavan käytössä."""
+    laite(hass, "zha", [("switch", "zha", "00:11-1-6", "jk", None), ("switch", "zha", "00:11-2-6", "toinen", None),
+                        ("select", "zha", "00:11-1-6-StartUpOnOff", "jk_start", "start_up_on_off"), ("select", "zha", "00:11-2-6-StartUpOnOff", "toinen_start", "start_up_on_off")])
+    r = er.async_get(hass)
+    hass.states.async_set("select.jk_start", "Off", VALINNAT)
+    hass.states.async_set("select.toinen_start", "Off", VALINNAT)
+    kutsut = []
+
+    async def ota(c):
+        kutsut.append(c.data["entity_id"])
+        hass.states.async_set(c.data["entity_id"], c.data["option"], VALINNAT)
+
+    hass.services.async_register("select", "select_option", ota)
+    r.async_update_entity("select.jk_start", disabled_by=er.RegistryEntryDisabler.USER)
+    for t in ({"entiteetti": "switch.jk"}, {"entiteetti": "switch.jk", "aseta": True}):
+        with pytest.raises(Hylatty, match="valinta_pois_kaytosta"):
+            await h._kaynnistystila(t)
+    r.async_remove("select.jk_start")
+    with pytest.raises(Hylatty, match="ei_tunnistu"):
+        await h._kaynnistystila({"entiteetti": "switch.jk", "aseta": True})
+    assert kutsut == []
+    r.async_get_or_create("select", "zha", "00:11-1-6-StartUpOnOff", device_id=r.async_get("switch.jk").device_id, suggested_object_id="jk_uusi", translation_key="start_up_on_off")
+    hass.states.async_set("select.jk_uusi", "Off", VALINNAT)
+    assert (await h._kaynnistystila({"entiteetti": "switch.jk", "aseta": True}))["tulos"] == "asetettu" and kutsut == ["select.jk_uusi"]
+
+
+async def test_pois_kaytosta_oleva_kanava_lasketaan_ja_lapsilukko_ei(hass, h):
+    laite(hass, "mqtt", [("switch", "mqtt", "0xa1_switch_zigbee2mqtt", "jk", None), ("switch", "mqtt", "0xa1_child_lock_zigbee2mqtt", "jk_lukko", None), ("select", "mqtt", "0xa1_power_on_behavior_zigbee2mqtt", "jk_pb", None)])
+    r = er.async_get(hass)
+    r.async_update_entity("switch.jk_lukko", entity_category=er.EntityCategory.CONFIG)
+    hass.states.async_set("select.jk_pb", "off", {"options": ["off", "previous", "on"]})
+    assert (await h._kaynnistystila({"entiteetti": "switch.jk"}))["tila"] == "pois"
+    r.async_get_or_create("switch", "mqtt", "0xa1_switch_l2_zigbee2mqtt", device_id=r.async_get("switch.jk").device_id, disabled_by=er.RegistryEntryDisabler.USER)
+    with pytest.raises(Hylatty, match="ei_tunnistu"):
+        await h._kaynnistystila({"entiteetti": "switch.jk", "aseta": True})

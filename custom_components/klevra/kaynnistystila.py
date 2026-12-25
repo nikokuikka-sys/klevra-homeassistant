@@ -4,7 +4,9 @@
 on merkinnyt kodinkoneeksi tai energiamittariksi (suojatut.py). Muuta asetusta ei kirjoiteta, eikä mitään muuteta itsestään.
   · Shelly Gen2+: `Switch.GetConfig` / `SetConfig`, avain `initial_state` (off | on | restore_last | match_input). Gen1 → ei_tuettu.
   · Zigbee (ZHA, Zigbee2MQTT), Matter ja Tuya: saman laitteen valintaentiteetti (`start_up_on_off`, `power_on_behavior`, `relay_status` …).
-🔴 Kanavaa ei arvata: jos laitteella on monta valintaa eikä oikeaa tiedetä → ei_tunnistu. Tuntematon arvo on tuntematon, ei «päälle»."""
+🔴 Kanavaa ei arvata (Pääkoodari 2:n löydös 25.12.2026): monikanavaisella laitteella ainoakin valinta kelpaa vain, kun se kuuluu varmasti samaan kanavaan,
+   muuten ei_tunnistu. Pois käytöstä oleva valinta on mukana tunnistuksessa, eikä sen tilalle oteta toisen kanavan valintaa → valinta_pois_kaytosta.
+🔴 Tuntematon arvo on tuntematon, ei «päälle»."""
 from __future__ import annotations
 
 import asyncio
@@ -40,14 +42,39 @@ def tulkitse(arvo):
     return VALINNAT.get(re.sub(r"[^a-z]", "", str(arvo or "").lower()), TUNTEMATON)
 
 
-def valitse(kytkimen_tunnus, ehdokkaat):
-    """Oikea valinta saman laitteen ehdokkaista [(entiteetti, unique_id)]. Monta → vain, jos täsmälleen yksi alkaa kytkimen omalla tunnuksella (ZHA). Puhdas."""
-    if len(ehdokkaat) <= 1:
-        return ehdokkaat[0][0] if ehdokkaat else None
-    omat = [e for e, u in ehdokkaat if kytkimen_tunnus and str(u).startswith(f"{kytkimen_tunnus}-")]
-    if len(omat) != 1:
-        raise Virhe("ei_tunnistu")
-    return omat[0]
+# Kanava tunnuksesta: (laite, kanava) kytkimelle ja valinnalle. Muoto, jota ei tunneta, ei ole varma.
+_Z2M_K, _Z2M_V = re.compile(r"^(0x[0-9a-f]+)_(?:switch|light)_([a-z0-9]+)_([^_]+)$"), re.compile(r"^(0x[0-9a-f]+)_(?:power_on_behaviou?r|power_outage_memory)_([a-z0-9]+)_([^_]+)$")
+_MATTER = re.compile(r"^(.+)-(\d+)-[A-Za-z]\w*-\d+-\d+$")
+_TUYA_K, _TUYA_V = re.compile(r"^(.+?)(?:switch|switch_led)_(\d+)$"), re.compile(r"^(.+?)relay_status_(\d+)$")
+
+
+def sama_kanava(alusta, kytkin, valinta):
+    """True vain, kun valinta kuuluu varmasti kytkimen omaan kanavaan. Puhdas."""
+    k, v = str(kytkin or ""), str(valinta or "")
+    if not k or not v:
+        return False
+    if alusta == "zha":
+        return v.startswith(f"{k}-")
+    mallit = {"mqtt": (_Z2M_K, _Z2M_V), "matter": (_MATTER, _MATTER), "tuya": (_TUYA_K, _TUYA_V)}.get(alusta)
+    if mallit is None:
+        return False
+    a, b = mallit[0].match(k), mallit[1].match(v)
+    return a is not None and b is not None and a.groups() == b.groups()
+
+
+def valitse(alusta, kytkimen_tunnus, ehdokkaat, kanavia):
+    """Oikea valinta saman laitteen ehdokkaista [(entiteetti, unique_id, käytössä)] tai None. `kanavia` = laitteen kytkimet ja valot, myös pois käytöstä olevat.
+    ZHA:n tunnus kertoo kanavan aina, joten se tarkistetaan myös yksikanavaiselta. Puhdas."""
+    if not ehdokkaat:
+        return None
+    varmat = [x for x in ehdokkaat if sama_kanava(alusta, kytkimen_tunnus, x[1])]
+    if len(varmat) != 1:
+        if varmat or len(ehdokkaat) > 1 or kanavia > 1 or alusta == "zha":
+            raise Virhe("ei_tunnistu")
+        varmat = ehdokkaat
+    if not varmat[0][2]:
+        raise Virhe("valinta_pois_kaytosta")
+    return varmat[0][0]
 
 
 async def shelly(rpc, kanava, aseta):
@@ -95,7 +122,7 @@ async def aja(hass, tiedot, shelly_rpc):
     rivi = r.async_get(eid)
     if rivi is None or not rivi.device_id:
         raise Virhe("ei_tuettu")
-    osat = er.async_entries_for_device(r, rivi.device_id)
+    osat = er.async_entries_for_device(r, rivi.device_id, include_disabled_entities=True)      # oletus jättäisi pois käytöstä olevat pois
     # Kytkin voi näkyä valona (switch_as_x): silloin rele on saman laitteen ainoa Shelly-kytkin.
     releet = [rivi] if rivi.platform == "shelly" else [x for x in osat if x.platform == "shelly" and x.domain == "switch"]
     if releet:
@@ -105,8 +132,14 @@ async def aja(hass, tiedot, shelly_rpc):
         if m is None:
             raise Virhe("ei_tuettu")
         return await shelly(shelly_rpc(m[1].lower()), int(m[2]), aseta)
-    kohde = valitse(rivi.unique_id, [(x.entity_id, x.unique_id) for x in osat if x.domain == "select" and not x.disabled_by
-                                     and (AVAIN.search(str(x.translation_key or "")) or AVAIN.search(str(x.unique_id)))])
+    # Lapsilukko ja muut asetuskytkimet eivät ole kanavia. switch_as_x näyttää saman releen toisella nimellä.
+    kanavat = [x for x in osat if x.domain in ("switch", "light") and x.platform != "switch_as_x" and x.entity_category is None]
+    if rivi.platform == "switch_as_x":
+        if len(kanavat) != 1:
+            raise Virhe("ei_tunnistu")
+        rivi = kanavat[0]
+    kohde = valitse(rivi.platform, rivi.unique_id, [(x.entity_id, x.unique_id, not x.disabled_by) for x in osat if x.domain == "select" and x.platform == rivi.platform
+                                                    and (AVAIN.search(str(x.translation_key or "")) or AVAIN.search(str(x.unique_id)))], len(kanavat))
     if kohde is None:
         raise Virhe("ei_tuettu")
     return await valinta(hass, kohde, aseta)
