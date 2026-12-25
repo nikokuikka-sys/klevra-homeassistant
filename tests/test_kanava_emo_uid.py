@@ -33,7 +33,7 @@ def _x(monkeypatch, merkinta, laitteet, emot):
         monkeypatch.setitem(sys.modules, n, m)
     i = INIT.index("    def _isanta_laite(self, eid):")
     j = INIT.index("    def _iot_luokka(self, domain):")
-    ns = {"emon_tunniste": kn.emon_tunniste, "kanava_avain": kn.kanava_avain, "kanava_numero": kn.kanava_numero, "kanavan_nimi": kn.kanavan_nimi}
+    ns = {"laiterekisteri": _lataa("laiterekisteri"), "emon_tunniste": kn.emon_tunniste, "kanava_avain": kn.kanava_avain, "kanava_numero": kn.kanava_numero, "kanavan_nimi": kn.kanavan_nimi}
     exec("class _X:\n" + INIT[i:j], ns)  # noqa: S102  testi ajaa vain oman repon lähdekoodia
     x = ns["_X"]()
     entry = N(runtime_data=N(rpc=N(device=N(config={"switch:0": {"name": "Ulkovalot"}, "switch:1": {"name": ""}}))))
@@ -97,3 +97,32 @@ def test_oma_laite_ei_ole_emo(monkeypatch):
 def test_tunniste_pienilla_kirjaimilla_loytaa_isoilla_rekisteroidyn_emon(monkeypatch):
     k = N(id="k0", identifiers={("shelly", "aabbccddeeff-switch:0")}, via_device_id=None)
     assert _x(monkeypatch, M("k0"), {**L, "k0": k}, E)._isanta_laite("a") == "emo-id"
+
+
+def test_alilaitteen_emo_ilman_hakua(monkeypatch):
+    """HA 2026.12: Shellyn kanava on alilaite. Emo on suoraan kentässä, eikä rekisteristä haeta mitään (koti B 25.12.2026: haku joka entiteetille pysäytti kodin)."""
+    k = N(id="k0", identifiers={("shelly", "AABBCCDDEEFF-switch:0")}, parent_device_id="emo-id")
+
+    class Kielletty(dict):
+        def get(self, *_a):
+            raise AssertionError("emoa ei saa hakea")
+
+    assert _x(monkeypatch, M("k0"), {**L, "k0": k}, Kielletty())._isanta_laite("switch.o0") == "emo-id"
+
+
+def test_uusi_haku_ensin():
+    lr = _lataa("laiterekisteri")
+
+    def vanha(**_k):
+        raise AssertionError("vanhaa hakua ei kutsuta, kun uusi on olemassa")
+
+    kysytyt = []
+    dr = N(async_get_devices=lambda identifiers=None: kysytyt.append(identifiers) or ["laite"], async_get_device=vanha)
+    assert lr.laite_tunnisteella(dr, "zha", "aa") == "laite" and kysytyt == [{("zha", "aa")}]
+    assert lr.laite_tunnisteella(N(async_get_devices=lambda identifiers=None: []), "zha", "aa") is None
+    assert lr.laite_tunnisteella(N(async_get_device=lambda identifiers=None: "vanha"), "zha", "aa") == "vanha"
+
+
+def test_vanhaa_hakua_ei_kutsuta_muualta():
+    kansio = pathlib.Path(__file__).resolve().parents[1] / "custom_components" / "klevra"
+    assert [p.name for p in kansio.glob("*.py") if "async_get_device(" in p.read_text(encoding="utf-8")] == ["laiterekisteri.py"]

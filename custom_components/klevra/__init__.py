@@ -59,7 +59,7 @@ from .kanavanimi import emon_tunniste, kanava_avain, kanava_numero, kanavan_nimi
 from .laitetunnus import laitetunnus, laitteen_alue_id, nimi_oma
 from .tunnuskierto import kierra as kierra_tunnus
 from .vainha import vain_ha
-from . import attribuutit, lahetys, tilatyonto, yksimerkinta
+from . import attribuutit, lahetys, laiterekisteri, tilatyonto, yksimerkinta
 
 _LOGGER = logging.getLogger(__name__)
 # 🌙 1.71.0: lisäosan käynnistyshetki havaintoon. Palvelin tietää siitä, että koti palasi automaattisen päivityksen
@@ -831,6 +831,8 @@ class Klevrasilta:
                 return None
             laite = device_registry.async_get(self.hass).async_get(merkinta.device_id)
             emo = getattr(laite, "via_device_id", None) if laite is not None else None
+            # HA 2026.12: Shellyn kanava on alilaite, jonka emo on tässä kentässä. Ilman tätä emoa haettiin jokaiselle entiteetille erikseen.
+            emo = emo or getattr(laite, "parent_device_id", None)
             if not emo and laite is not None:
                 # 🔗 Toissijainen tunnistus (Home 1 21.12.2026): via_device puuttuu → emo laitteen tunnisteesta «<MAC>-switch:N»
                 # (sama tunniste ilman kanava-avainta = emolaite). Deterministinen, ei arvausta nimestä.
@@ -838,7 +840,7 @@ class Klevrasilta:
                 if tunniste:
                     rek = device_registry.async_get(self.hass)
                     for t in (tunniste, tunniste.upper(), tunniste.lower()):
-                        emolaite = rek.async_get_device(identifiers={("shelly", t)})
+                        emolaite = laiterekisteri.laite_tunnisteella(rek, "shelly", t)
                         if emolaite is not None:
                             emo = emolaite.id
                             break

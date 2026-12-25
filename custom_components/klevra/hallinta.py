@@ -1194,7 +1194,7 @@ class Hallinta:
                 continue
             if not k:
                 continue
-            laite = dr.async_get_device(identifiers={("zha", str(ieee))})
+            laite = laiterekisteri.laite_tunnisteella(dr, "zha", str(ieee))
             if laite is None:
                 continue
             ulos.append({
@@ -1384,7 +1384,7 @@ class Hallinta:
         rekisteri = dr.async_get(self.hass)
 
         def _laite_id(ieee):
-            laite = rekisteri.async_get_device(identifiers={("zha", ieee)})
+            laite = laiterekisteri.laite_tunnisteella(rekisteri, "zha", ieee)
             return laite.id if laite else None
 
         # 🔴 Oman avaimen alla: sovelluksen tulosrakenteessa `auki` ja `zigbee` ovat jo muun tyyppisiä.
@@ -2943,7 +2943,7 @@ class Hallinta:
                 continue
             laite = None
             try:
-                laite = dr.async_get_device(identifiers={("zha", ieee)})
+                laite = laiterekisteri.laite_tunnisteella(dr, "zha", ieee)
             except Exception:  # noqa: BLE001  rekisteri on lisätieto, ei edellytys
                 laite = None
             tyyppi = self._zha_tyyppi(z)

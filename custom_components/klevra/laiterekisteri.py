@@ -49,3 +49,15 @@ def kaikki_laitteet(hass, dr):
 def _vanha(dr):
     laitteet = getattr(dr, "devices", None)
     return list(laitteet.values()) if laitteet is not None else []
+
+
+def laite_tunnisteella(dr, alue, tunniste):
+    """Laite tunnisteella (alue, tunniste) tai None.
+
+    🔴 HA 2026.12: jokainen vanha `async_get_device`-kutsu käy varoitusta varten läpi kaikki ladatut ohjelmat (Raspberryllä kymmeniä millisekunteja)
+    silmukassa. Kun kutsuja oli satoja, koko Home Assistant seisoi (koti B 25.12.2026). Uusi `async_get_devices` ei tee sitä."""
+    haku = getattr(dr, "async_get_devices", None)
+    if haku is not None:
+        osumat = haku(identifiers={(alue, tunniste)})
+        return osumat[0] if osumat else None
+    return dr.async_get_device(identifiers={(alue, tunniste)})

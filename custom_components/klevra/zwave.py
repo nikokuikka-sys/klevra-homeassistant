@@ -340,7 +340,9 @@ def _laite_solmulle(hass, home_id, solmu):
     """HA:n laitetunnus solmulle (sama tunniste kuin zwave_js:n laiterekisterissä), tai None."""
     from homeassistant.helpers import device_registry
 
-    d = device_registry.async_get(hass).async_get_device(identifiers={(DOMAIN_ZWAVE, "%s-%s" % (home_id, solmu))})
+    from .laiterekisteri import laite_tunnisteella
+
+    d = laite_tunnisteella(device_registry.async_get(hass), DOMAIN_ZWAVE, "%s-%s" % (home_id, solmu))
     return d.id if d is not None else None
 
 
