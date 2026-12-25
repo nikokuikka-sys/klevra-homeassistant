@@ -3952,13 +3952,15 @@ class Hallinta:
                         ulos[eid] = (palvelu, {k: v for k, v in (a.get("data") or {}).items() if k != "entity_id"})
             return ulos
 
+        from . import suojatut
+
         ennen, n = valot(vanha), 0
         for eid, (palvelu, data) in valot(uusi).items():
             if eid in ennen:
                 continue
             domain, nimi = palvelu.split(".", 1)
             try:
-                await self.hass.services.async_call(domain, nimi, {"entity_id": eid, **data}, blocking=False)
+                await suojatut.kutsu(self.hass, domain, nimi, {"entity_id": eid, **data}, blocking=False)
                 n += 1
             except Exception:  # noqa: BLE001 – tallennus on jo tehty; valo syttyy viimeistään seuraavassa saunassa
                 _LOGGER.warning("saunatilan uutta valoa ei saatu päälle")

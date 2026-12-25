@@ -20,7 +20,7 @@ def _aja(vanha, uusi, sauna="on"):
     async def async_call(d, p, data, blocking=False):
         kutsut.append((d, p, data))
 
-    h = hallinta.Hallinta(types.SimpleNamespace(services=types.SimpleNamespace(async_call=async_call)))
+    h = hallinta.Hallinta(types.SimpleNamespace(data={}, services=types.SimpleNamespace(async_call=async_call)))
     h._automaatio_entiteetti = lambda i: types.SimpleNamespace(state=sauna) if i == ID + "_liike" else None
     return asyncio.run(h._sauna_valot_heti(vanha, uusi)), kutsut
 
