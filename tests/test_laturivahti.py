@@ -158,3 +158,12 @@ def test_poikkeukseen_paattyva_kutsu_ei_kuluta_yritysta():
     # 30 s välein epäonnistuneet (1180, 1210, 1240), sitten kolme onnistunutta, joita laturi ei tottele
     assert kutsut == [1180, 1210, 1240, 1270, 1300, 1330]
     assert h.v.a[V]["yritykset"] == M.YRITYKSET
+
+
+def test_tyhja_lista_laukeamisen_jalkeen_poistaa_katon():
+    """Koti pois luettelosta (palvelin vastaa `[]`): jo lauennut vahti purkautuu, eikä katto jää voimaan."""
+    v = vahti()
+    v.tick(1180.0, koti())
+    assert v.katto(V, 1500.0) == 6
+    assert v.paivita([], 1500.0) is True
+    assert v.katto(V, 1500.0) is None and v.talteen() == {} and M.Laturivahti(v.talteen(), 0.0).katto(V, 0.0) is None
