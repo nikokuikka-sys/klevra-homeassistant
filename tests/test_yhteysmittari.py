@@ -30,7 +30,7 @@ def mittari(vaihdot=lambda: 3, vastaa=True):
         assert ip == "192.168.4.1"
         return vastaa() if callable(vastaa) else vastaa
 
-    m = Y.Yhteysmittari(ajo=ajo, linkki=lambda: ({"vaihdot": vaihdot(), "nopeus": 1000}, "192.168.4.1"), vastaa=reititin, kello=k, aika=lambda: 1_800_000_000 + k.t)
+    m = Y.Yhteysmittari(ajo=ajo, linkki=lambda: ({"vaihdot": vaihdot(), "nopeus": 1000}, "192.168.4.1"), vastaa=reititin, kello=k, alku=-1000.0, aika=lambda: 1_800_000_000 + k.t)
     return m, k
 
 
