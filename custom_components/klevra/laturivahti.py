@@ -32,8 +32,10 @@ class Laturivahti:
         self.a = {}
         for eid, r in (talteen or {}).items():
             if _VIRTA.fullmatch(str(eid)) and isinstance(r, dict) and _KYTKIN.fullmatch(str(r.get("kytkin") or "")):
+                lauennut = bool(r.get("lauennut"))
+                # 🔴 Jo lauennut on vanhentunut heti: muuten armoajan aikana aikataulu saisi nostaa virran, eikä vahti enää laskisi sitä (Home 10).
                 self.a[eid] = {"kytkin": r["kytkin"], "min_a": _luku(r.get("min_a")) or MIN_OLETUS_A,
-                               "asti": nyt + KAYNNISTYS_ARMO_S, "lauennut": bool(r.get("lauennut"))}
+                               "asti": nyt if lauennut else nyt + KAYNNISTYS_ARMO_S, "lauennut": lauennut}
 
     def talteen(self) -> dict:
         return {eid: {"kytkin": r["kytkin"], "min_a": r["min_a"], "lauennut": r["lauennut"]} for eid, r in self.a.items()}

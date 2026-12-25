@@ -76,4 +76,5 @@ def test_uudelleenkaynnistys_lupa_vanhentunut_armoajan_jalkeen():
     assert v.tick(50.0 + M.KAYNNISTYS_ARMO_S - 1, koti()) == []
     assert v.tick(50.0 + M.KAYNNISTYS_ARMO_S, koti()) == [("virta", V, 6)]
     jalkeen = M.Laturivahti(v.talteen(), 0.0)
-    assert jalkeen.tick(1000.0, koti()) == []          # jo lauennut ennen käynnistystä: ei uutta komentoa
+    assert jalkeen.katto(V, 0.0) == 6                  # 🔴 jo lauennut: aikataulu ei saa nostaa edes armoaikana
+    assert jalkeen.tick(1000.0, koti()) == []          # eikä uutta komentoa
