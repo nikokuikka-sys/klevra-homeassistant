@@ -23,8 +23,13 @@ def siisti(s):
 
 
 def lyhenna(nimi):
+    """Pitkästä nimestä lyhenee alku, jotta lopun numero erottaa saman kadun kodit («Pitkänesimerk… 12 A 34»)."""
     n = siisti(nimi)
-    return n[:NIMI_MAX - 1].rstrip() + "…" if len(n) > NIMI_MAX else n
+    if len(n) <= NIMI_MAX:
+        return n
+    m = re.search(r" [0-9].{0,9}$", n)
+    loppu = m[0] if m else ""
+    return n[:NIMI_MAX - 1 - len(loppu)].rstrip() + "…" + loppu
 
 
 def _emoji(s):
