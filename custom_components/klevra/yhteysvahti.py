@@ -173,7 +173,10 @@ class Yhteysvahti:
         return tila == 200 and bool(runko) and runko.get("ok") is True
 
     async def _kierros(self) -> bool:
-        aika = self.laskuri.tikki(_kello(), self.hass.is_running, await self.palvelin_vastaa(), ei_version_vika(self.hass))
+        from homeassistant.core import CoreState
+
+        # 🔴 ei is_running: se on tosi myös, kun Home Assistant vasta käynnistyy
+        aika = self.laskuri.tikki(_kello(), self.hass.state is CoreState.running, await self.palvelin_vastaa(), ei_version_vika(self.hass))
         if not aika or self._valmis:
             return False
         if self._esteet():
@@ -206,7 +209,13 @@ class Yhteysvahti:
             poista(self._tyo)       # kerran: sekä onnistunut että epäonnistunut vaihto päättää vahdin
             return I.palauta(Path(self.hass.config.path("custom_components")), self._tyo)
 
-        palautettu = await self.hass.async_add_executor_job(vaihda)
+        try:
+            palautettu = await self.hass.async_add_executor_job(vaihda)
+        except Exception as e:  # noqa: BLE001 — mitään ei vaihdettu (I.palauta): tämä versio jatkaa, eikä vahti yritä toista kertaa
+            _LOGGER.warning("Klevra %s ei saanut yhteyttä palvelimeen, eikä edellistä versiota voitu palauttaa (%s)", uusi, type(e).__name__)
+            self.hass.data.pop(AVAIN, None)
+            await self._peru_kirjaus(auto)
+            return True
         _LOGGER.warning("Klevra %s ei saanut yhteyttä palvelimeen %d minuutissa: palautettiin %s, Home Assistant käynnistyy uudelleen", uusi, RAJA_S // 60, palautettu)
         auto._restart_myohemmin(time.time(), 5, heti=True)      # esteet tarkistetaan vielä kerran juuri ennen käynnistystä
         return True
@@ -242,6 +251,7 @@ class Yhteysvahti:
         auto.tila["kesken"], auto.tila["epaonnistuneet"] = self._ennen
         auto._kierroksella = False
         auto.kaynnista()
+        await self.hass.async_add_executor_job(lambda: (self._tyo / "palautettu.json").unlink(missing_ok=True))
         await auto.tallenna()
 
 

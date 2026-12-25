@@ -71,6 +71,14 @@ async def _omat(hass, enable_custom_integrations):
 
 
 @pytest.fixture(autouse=True)
+def ei_laitteen_lukuja(monkeypatch):
+    """Laitteen mittarit lukisivat testikoneen oikeita tietoja taustalla, ja anturit syntyisivät kesken testin. test_laitemittari_ha antaa omat lukunsa."""
+    from custom_components.klevra import laitemittari
+
+    monkeypatch.setattr(laitemittari, "lue", lambda _k=None: {})
+
+
+@pytest.fixture(autouse=True)
 def pika(monkeypatch):
     """Tulosten oma istunto (pikayhteys.py) ohjataan samaan valepalvelimeen kuin muutkin; `rungot` = mitä sen kautta kulki."""
     from custom_components.klevra import pikayhteys

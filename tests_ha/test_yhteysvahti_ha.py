@@ -214,6 +214,35 @@ async def test_hass_ei_viela_kaynnissa_ja_vahdin_vika(hass, palvelin, y, monkeyp
     assert [s.tikki(7200 + t * 60, True, True, False) for t in range(1, 16)][-1] is True
 
 
+async def test_vaihdon_virhe_ei_jata_tilaa_rikki(hass, palvelin, y, monkeypatch, caplog):
+    await alku(hass, palvelin, y)
+
+    def ei(*_a):
+        raise OSError("vain luku")
+
+    monkeypatch.setattr(I, "palauta", ei)
+    await y.minuutit(40)
+    await hass.async_block_till_done()
+    auto, d = hass.data["klevra_autopaivitys"], levy(hass)
+    assert y.versio() == NYT and not y.restart and y.vahti() is None and "ei voitu" not in caplog.text and "voitu palauttaa (OSError)" in caplog.text
+    assert AP.ITSE_ENTITEETTI not in d["epaonnistuneet"] and d["kesken"] is None and auto._purut and not auto._kierroksella
+    assert not (y.tyo / "palautettu.json").exists() and not (y.tyo / "yhteys.json").exists()
+
+
+async def test_kaynnistyva_home_assistant_ei_ole_kaynnissa(hass, palvelin, y):
+    from homeassistant.core import CoreState
+
+    await alku(hass, palvelin, y)
+    hass.set_state(CoreState.starting)
+    await y.minuutit(40)
+    assert y.versio() == NYT and not y.restart
+    hass.set_state(CoreState.running)
+    await y.minuutit(15)
+    assert y.versio() == NYT
+    await y.minuutit(1)
+    assert y.versio() == VANHA
+
+
 async def test_purku_pysayttaa(hass, palvelin, y):
     e = await alku(hass, palvelin, y)
     v = y.vahti()
