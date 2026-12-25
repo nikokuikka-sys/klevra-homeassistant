@@ -58,7 +58,7 @@ from .liitos import vahdi
 from .kanavanimi import emon_tunniste, kanava_avain, kanava_numero, kanavan_nimi
 from .laitetunnus import laitetunnus, laitteen_alue_id, nimi_oma
 from .tunnuskierto import kierra as kierra_tunnus
-from . import attribuutit, lahetys, tilatyonto, yksimerkinta
+from . import attribuutit, komentokuitti, lahetys, tilatyonto, yksimerkinta
 
 _LOGGER = logging.getLogger(__name__)
 # 🌙 1.71.0: lisäosan käynnistyshetki havaintoon. Palvelin tietää siitä, että koti palasi automaattisen päivityksen
@@ -96,6 +96,7 @@ def _lisaosa_tiedot(hass, hallinta=None):
     🩺 `ei_kaynnissa` (Home 1 / Niko 19.12.2026): käynnistymättömät integraatiot (domain, tila, alkaen, iot_class), jotta palvelin voi
     ajaa diagnoosin itse. Vain kun niitä on; ks. Hallinta.ei_kaynnissa_koonti."""
     t = {"versio": LISAOSA_VERSIO, "hallinta": HALLINTA_VERSIO, "kaynnistetty": _KAYNNISTETTY}
+    t["komentokuitti"] = komentokuitti.muisti(hass).istunto      # 📬 lisäosa kuittaa komennot, ja palvelin saa uusia kadonneen
     # 🕚 1.153.5: kodin vyöhyke, jotta palvelimen yöraja (ilmoitukset 22–8) lasketaan kodin ajassa (klevra-home #1724).
     vyohyke = getattr(getattr(hass, "config", None), "time_zone", None)
     if vyohyke:
@@ -616,6 +617,7 @@ class Klevrasilta:
         # 📦 Koko kodin kuva omalla yhteydellään (lahetys.py).
         self._kuvapyynto = asyncio.Event()
         self._pakkaus = True
+        self._kuitit = komentokuitti.Kuitit()
         # ➕ HALLINTA 110: kesken jäänyt «Lisää kaikki» jatkuu käynnistyksen jälkeen
         try:
             if jatka_lisays:
@@ -1102,6 +1104,9 @@ class Klevrasilta:
 
     async def _posti(self, runko, aikaraja, saikeessa=False):
         """Havaintokutsu pakattuna. Jos palvelin ei huoli pakattua runkoa, sama lähtee kerran sellaisenaan ja pakkaus jää pois."""
+        kuitit = self._kuitit.ota()
+        if kuitit:
+            runko = {**runko, "komento_kuitit": kuitit}
         while True:
             pakkaus = self._pakkaus
             if saikeessa:
@@ -1113,13 +1118,17 @@ class Klevrasilta:
             if "Content-Encoding" in otsakkeet and vastaus.status in (400, 415):
                 self._pakkaus = False
                 continue
+            if vastaus.status == 200:      # palvelin käsittelee kuitit ennen vastauksen ensimmäistä tavua
+                self._kuitit.perilla(kuitit)
             return vastaus
 
     async def _kasittele(self, data):
-        """Vastauksen uusi tunnus, komennot ja tehtävät. Palvelin antaa kunkin vain kerran, joten jokainen vastaus käsitellään."""
+        """Vastauksen uusi tunnus, komennot ja tehtävät. Jokainen vastaus käsitellään; toistunut komento tunnistetaan (komentokuitti.py)."""
         await kierra_tunnus(self, data)
         for komento in data.get("komennot") or []:
-            await self._aja_komento(komento)
+            self._kuitit.lisaa(komento)
+            if komentokuitti.muisti(self.hass).ajetaanko(komento):
+                await self._aja_komento(komento)
         if data.get("komennot"):
             self.pyyda_kuva()
         await self._jako.jaa(data.get("hallinta"))
