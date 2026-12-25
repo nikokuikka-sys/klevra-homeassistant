@@ -135,9 +135,10 @@ def _aminat(hass) -> list[dict]:
     from homeassistant.helpers import device_registry as dr
 
     from . import laiterekisteri   # julkinen helper: `devices`-mapping lakkaa HA 2027.9
+    from .laitetunnus import laitekentta
 
     return [{"id": d.id, "nimi": d.name_by_user or d.name, "alue": d.area_id}
-            for d in laiterekisteri.kaikki_laitteet(hass, dr.async_get(hass)) if on_amina(d.manufacturer, d.model)]
+            for d in laiterekisteri.kaikki_laitteet(hass, dr.async_get(hass)) if on_amina(laitekentta(d, "manufacturer"), laitekentta(d, "model"))]
 
 
 def _polku(hass, hakemisto: str) -> Path:

@@ -52,7 +52,7 @@ async def hae(m, url, nimet, raja=1.0):
 
 async def test_vaiheet(portti, monkeypatch):
     monkeypatch.setattr(Y, "HIDAS_S", 0.2)
-    m = Y.Yhteysmittari()
+    m = Y.Yhteysmittari(alku=-1000.0)
     await hae(m, f"http://koti.test:{portti}/ok", Nimet())
     assert not m.hairiot
     await hae(m, f"http://koti.test:{portti}/ok", Nimet(virhe=True))

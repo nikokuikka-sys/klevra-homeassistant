@@ -34,6 +34,7 @@ import re
 import time
 
 from . import laiterekisteri
+from .laitetunnus import emo_id, laitekentta
 from .rinnakkain import PELKKA_LUKU
 from .const import (
     VARMUUS_VIIMEISIN,
@@ -1197,14 +1198,14 @@ class Hallinta:
                 continue
             if not k:
                 continue
-            laite = dr.async_get_device(identifiers={("zha", str(ieee))})
+            laite = laiterekisteri.laite_tunnisteella(dr, "zha", str(ieee))
             if laite is None:
                 continue
             ulos.append({
                 "laite_id": laite.id,
                 "nimi": str(laite.name_by_user or laite.name or "")[:80],
-                "valmistaja": str(laite.manufacturer or "")[:60] or None,
-                "malli": str(laite.model or "")[:60] or None,
+                "valmistaja": str(laitekentta(laite, "manufacturer") or "")[:60] or None,
+                "malli": str(laitekentta(laite, "model") or "")[:60] or None,
                 "huone": alueet.get(laite.area_id),
                 "kanavat": k,
             })
@@ -1387,7 +1388,7 @@ class Hallinta:
         rekisteri = dr.async_get(self.hass)
 
         def _laite_id(ieee):
-            laite = rekisteri.async_get_device(identifiers={("zha", ieee)})
+            laite = laiterekisteri.laite_tunnisteella(rekisteri, "zha", ieee)
             return laite.id if laite else None
 
         # 🔴 Oman avaimen alla: sovelluksen tulosrakenteessa `auki` ja `zigbee` ovat jo muun tyyppisiä.
@@ -1443,12 +1444,12 @@ class Hallinta:
                 "id": d.id,
                 "nimi": str(d.name_by_user or d.name or "")[:80],
                 "alkuperainen": str(d.name or "")[:80],
-                "valmistaja": str(d.manufacturer or "")[:60] or None,
-                "malli": str(d.model or "")[:60] or None,
+                "valmistaja": str(laitekentta(d, "manufacturer") or "")[:60] or None,
+                "malli": str(laitekentta(d, "model") or "")[:60] or None,
                 "huone": alueet.get(d.area_id),
                 "integraatiot": domainit,
                 "entiteetteja": maarat.get(d.id, 0),
-                "palvelu": str(_arvo(getattr(d, "entry_type", None)) or "") == "service",
+                "palvelu": str(_arvo(laitekentta(d, "entry_type")) or "") == "service",
                 # 🔌 HALLINTA 77: laite on pois käytöstä (HA:n disabled_by). Vanha lisäosa ei lähetä kenttiä.
                 "poissa_kaytosta": bool(getattr(d, "disabled_by", None)),
                 "poissa_syy": str(_arvo(d.disabled_by)) if getattr(d, "disabled_by", None) else None,
@@ -2960,7 +2961,7 @@ class Hallinta:
                 continue
             laite = None
             try:
-                laite = dr.async_get_device(identifiers={("zha", ieee)})
+                laite = laiterekisteri.laite_tunnisteella(dr, "zha", ieee)
             except Exception:  # noqa: BLE001  rekisteri on lisätieto, ei edellytys
                 laite = None
             tyyppi = self._zha_tyyppi(z)
@@ -3034,8 +3035,8 @@ class Hallinta:
                 "id": d.id,
                 "nimi": str(d.name_by_user or d.name or "")[:80],
                 "huone": alueet.get(d.area_id),
-                "valmistaja": str(d.manufacturer or "")[:60] or None,
-                "malli": str(d.model or "")[:60] or None,
+                "valmistaja": str(laitekentta(d, "manufacturer") or "")[:60] or None,
+                "malli": str(laitekentta(d, "model") or "")[:60] or None,
                 # 🔴 PÄÄTTELY, EI MITTAUS. Verkkovirtalaite EI ole takuulla
                 # reititin, ja siksi tyyppi jää «tuntematon» eikä «vahvistin».
                 "tyyppi": "paate" if paristo else "tuntematon",
@@ -3045,7 +3046,7 @@ class Hallinta:
                 "saatavilla": None,
                 "viimeksi": None,
                 # Rekisterin via_device osoittaa koordinaattoriin.
-                "isanta": d.via_device_id or None,
+                "isanta": emo_id(d) or None,
                 "lapsia": 0,
                 "paristo": paristo,
             })
@@ -4523,7 +4524,7 @@ class Hallinta:
                 "host": host,
                 "laite": (str(laitteet[0].name_by_user or laitteet[0].name or "")[:80]
                           if laitteet else None),
-                "malli": (str(laitteet[0].model or "")[:60] or None) if laitteet else None,
+                "malli": (str(laitekentta(laitteet[0], "model") or "")[:60] or None) if laitteet else None,
                 # 🔴 EHDOTUS, EI TOTUUS. Portti ja nopeus ovat SMLIGHTin
                 # oletuksia; jos käyttäjä on vaihtanut ne laitteen omalta
                 # sivulta, ehdotus on väärä — siksi se on esitäyte, ei komento.
@@ -6040,7 +6041,7 @@ class Hallinta:
             omat = []
             from .laiterekisteri import kaikki_laitteet
 
-            laitteet = [rek.device_id] + [d.id for d in kaikki_laitteet(self.hass, dr) if d.via_device_id == rek.device_id]
+            laitteet = [rek.device_id] + [d.id for d in kaikki_laitteet(self.hass, dr) if emo_id(d) == rek.device_id]
             for d in laitteet:
                 omat.extend(x.entity_id for x in entity_registry.async_entries_for_device(er, d))
         except Exception as e:  # noqa: BLE001

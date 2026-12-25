@@ -142,7 +142,7 @@ def test_laitekentta_ei_kaadu_alilaitteella():
     lahde = (pathlib.Path(__file__).parent.parent / "custom_components/klevra/__init__.py").read_text()
     alku = lahde.index("def _laitekentta")
     loppu = lahde.index("\nclass ", alku)
-    ns = {}
+    ns = {"laitekentta": _laitetunnus().laitekentta}
     exec(lahde[alku:loppu], ns)
     f = ns["_laitekentta"]
     assert f(types.SimpleNamespace(), "manufacturer", 60) is None
@@ -154,3 +154,39 @@ def test_laitekentta_ei_kaadu_alilaitteella():
         def model(self):
             raise RuntimeError("poistettu")
     assert f(Kaatuva(), "model", 60) is None
+
+
+def _laitetunnus():
+    import importlib.util
+
+    m = importlib.util.spec_from_file_location("laitetunnus", pathlib.Path(__file__).parent.parent / "custom_components/klevra/laitetunnus.py")
+    moduuli = importlib.util.module_from_spec(m)
+    m.loader.exec_module(moduuli)
+    return moduuli
+
+
+def test_alilaitteelta_ei_lueta_kenttia_joita_silla_ei_ole():
+    """🔴 Koti B 25.12.2026: jokainen tällainen luku pysäytti Home Assistantin hetkeksi, ja niitä oli tuhansia koko kodin kuvassa."""
+    LT = _laitetunnus()
+
+    class Alilaite:
+        id, parent_device_id, area_id, name, identifiers = "k0", "emo", None, "Kanava 1", {("shelly", "AABB-switch:0")}
+
+        def __getattr__(self, nimi):
+            raise AssertionError("alilaitteelta luettiin " + nimi)
+
+    a = Alilaite()
+    assert all(LT.laitekentta(a, k) is None for k in LT.EI_ALILAITTEELLA) and LT.laitekentta(a, "name") == "Kanava 1"
+    assert LT.emo_id(a) == "emo" and LT.laitteen_alue_id(a, {"emo": types.SimpleNamespace(id="emo", area_id="eteinen")}.get) == "eteinen"
+    paa = types.SimpleNamespace(id="x", via_device_id="silta", manufacturer="Shelly")
+    assert LT.emo_id(paa) == "silta" and LT.laitekentta(paa, "manufacturer") == "Shelly" and LT.emo_id(None) is None and LT.laitekentta(None, "model") is None
+
+
+def test_laiterekisterin_kentat_luetaan_vain_laitekentan_kautta():
+    """Laitteen muuttuja on tässä koodissa laite, d, emo tai laitteet[0]. Suora luku toisi pysähdykset takaisin."""
+    import re
+
+    suora = re.compile(r"(?<![\w.])(?:laite|d|emo|laitteet\[0\])\.(?:%s)\b|getattr\((?:laite|d|emo), \"(?:%s)\"" % (("|".join(sorted(_laitetunnus().EI_ALILAITTEELLA)),) * 2))
+    osumat = [f"{p.name}: {r.strip()[:90]}" for p in sorted((pathlib.Path(__file__).parent.parent / "custom_components/klevra").glob("*.py"))
+              for r in p.read_text(encoding="utf-8").splitlines() if suora.search(r)]
+    assert [o for o in osumat if not o.startswith(("suojatut.py", "binary_sensor.py"))] == []      # suojatut tarkistaa alilaitteen itse; binary_sensor: Klevran oma laite

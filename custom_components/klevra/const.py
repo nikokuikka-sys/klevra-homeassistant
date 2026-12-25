@@ -334,7 +334,9 @@ HUONEEN_VALOT_OHITA_MAX = 50   # huoneen_valot: Varttivahdin ohitettavien valoje
 # elonmerkki pitää hiljaisen kyselyn auki; laturin katkosuoja, joka toimii vain palvelimen luvalla (#349: pysähtyy purussa); lähiosoitteet luetaan verkkosovittimista
 # juuri nyt (#347); kodin sijainnin asetus ja palautus; lämmitysaikataulu ei kumoa käsin tehtyä muutosta; Shellyn sammutusaika ei ylikirjoita muualla
 # muutettua; päivityksen epäonnistumisen syy; varmuuskopion syy «varmuuskopio_kesken».
-LISAOSA_VERSIO = "1.160.0"
+# 1.160.1 (Niko 25.12.2026, HALLINTA 138 ennallaan): koko kodin kuvan keräys ei pysäytä Home Assistantia, kun kodissa on monikanavaisia Shellyjä (HA 2026.11+;
+# koti B: 20–40 s pysähdys jokaisella keräyksellä); mittari kertoo, mikä integraatio pysäytti Home Assistantin, ja käynnistyksen pysähdykset erikseen.
+LISAOSA_VERSIO = "1.160.1"
 #    HALLINTA 82 (Home 7, Home 1 18.12.2026; versionumero annetaan julkaisussa): lataus_aikataulu – laturin älylataus kotona
 #    (Shelly EVE01 HA:n kautta): virtaraja (number.*, A) ja latauskytkin (switch.*, SAMA laite) jaksoittain, enintään 6 h, palautus ja käsin-ohitus 2 h.
 #    HALLINTA 83 (Home 9, Home 1 18.12.2026; versionumero annetaan julkaisussa): ilmanvaihto_profiili – Valloxin profiili ajastimella (vallox.set_profile).

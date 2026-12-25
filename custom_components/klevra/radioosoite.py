@@ -29,6 +29,7 @@ import ipaddress
 import re
 
 from . import laiterekisteri
+from .laitetunnus import laitekentta
 
 LUKITUS_AIKA_S = 240           # Z-Wave JS -sovelluksen uudelleenkäynnistys ja verkon luku
 LUKITUS_VALI_S = 3
@@ -418,7 +419,7 @@ class RadioOsoite:
             nimi = e.title
             try:
                 for d in (laiterekisteri.laitteet_entrylle(dr, e.entry_id) if dr is not None else []):
-                    lisat += [d.configuration_url, d.model, d.name]
+                    lisat += [laitekentta(d, "configuration_url"), laitekentta(d, "model"), d.name]
                     nimi = d.name_by_user or d.name or nimi
             except Exception:  # noqa: BLE001
                 pass
