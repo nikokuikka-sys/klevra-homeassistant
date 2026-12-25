@@ -39,6 +39,7 @@ class SaunaPalautus:
         self.hass = hass
         self._varasto = Store(hass, 1, "klevra.saunapalautus")
         self.kaynnissa = {}      # alkuautomaation tunnus → alkuhetki (epoch s)
+        self._sarja = {}         # alkuautomaation tunnus → saunakerran juokseva numero: vanhan saunan ajastin ei saa päättää uutta
         self.ennen = {}          # alkuautomaation tunnus → {valo: {"tila", "kirkkaus"}} ennen saunaa
         self._ajot = deque(maxlen=50)   # automaatioiden ajojen kontekstit: niistä käynnistetty ajo ei ole käsin painettu
         self._purut = []
@@ -79,7 +80,9 @@ class SaunaPalautus:
         # Vain oikeat vaihdot: käynnistyksen ja sammutuksen aikaiset tilat (ei vanhaa, unavailable) eivät muuta kirjausta.
         if uusi.state == "on" and alku not in self.kaynnissa:
             self.kaynnissa[alku] = int(time.time())
+            self._sarja[alku] = self._sarja.get(alku, 0) + 1
         elif uusi.state == "off" and vanha is not None and vanha.state == "on" and not self.hass.is_stopping:
+            self._sarja[alku] = self._sarja.get(alku, 0) + 1
             if self.kaynnissa.pop(alku, None) is None:
                 return
         else:
@@ -206,7 +209,11 @@ class SaunaPalautus:
             jaljella = turva.get("hours", 0) * 3600 + turva.get("minutes", 0) * 60 + turva.get("seconds", 0)
         jaljella -= time.time() - alkoi
 
+        sarja = self._sarja.get(alku, 0)
+
         async def _paata(_hetki=None):
+            if self._sarja.get(alku, 0) != sarja:
+                return                                  # tämä sauna on jo päättynyt; päällä oleva merkki on uuden saunan
             tila = self.hass.states.get(liike[0])
             if tila is not None and tila.state == "on":
                 konteksti = Context()

@@ -209,3 +209,15 @@ async def test_muisti_sailyy_uudelleenkaynnistyksen_yli(hass, hass_storage):
     await uusi.lataa()
     assert uusi.ennen["klevra_psaunatila5"]["light.katto"]["tila"] == "off"
     uusi.lopeta()
+
+
+async def test_vanhan_saunan_ajastin_ei_paata_uutta(hass, hass_storage):
+    """🔴 Katkon jälkeen palautettu sauna jätti turva-ajan ajastimen: lopetus + uusi sauna ennen sen laukeamista (Pääkoodari 2 25.12.)."""
+    await _koti(hass, "80")
+    p = await _palauta(hass, hass_storage, 4 * 3600 - 3)
+    await hass.services.async_call("automation", "turn_off", {"entity_id": LIIKE}, blocking=True)
+    await asyncio.sleep(1)
+    await hass.services.async_call("automation", "turn_on", {"entity_id": LIIKE}, blocking=True)
+    await asyncio.sleep(2.5)
+    assert _tila(hass, LIIKE) == ["on"]
+    p.lopeta()

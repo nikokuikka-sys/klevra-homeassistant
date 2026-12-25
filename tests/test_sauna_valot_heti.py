@@ -1,5 +1,6 @@
 """🧖 HALLINTA 139: kesken saunan lisätty valo syttyy heti; aiemmin valittuihin ja poistettuihin ei kosketa, eikä mitään tehdä ilman käynnissä olevaa saunaa."""
 import asyncio
+import pathlib
 import types
 
 import pytest
@@ -48,3 +49,10 @@ def test_poistettu_palaa_tilaan_ennen_saunaa():
     n, k = _aja(vanha, uusi, tilat={"light.a": _valo(77), "light.b": _valo(76), "light.c": _valo(255), "light.d": _valo(76)},
                 ennen={"light.a": {"tila": "off", "kirkkaus": None}, "light.b": {"tila": "on", "kirkkaus": 200}, "light.c": {"tila": "off", "kirkkaus": None}})
     assert n == 0 and k == [("light", "turn_off", {"entity_id": "light.a"}), ("light", "turn_on", {"entity_id": "light.b", "brightness": 200})]
+
+
+def test_valoihin_kosketaan_vain_pyydettaessa():
+    """🔴 Tuen tai taustan tallennus ei ohjaa laitteita: ehto on kirjoituksessa, ja vain kenttä `sytyta_uudet` avaa sen."""
+    src = pathlib.Path(hallinta.__file__).read_text()
+    assert 'await self._sauna_valot_heti(vanha, uusi) if tiedot.get("sytyta_uudet") is True else 0' in src
+    assert src.count("_sauna_valot_heti(") == 2

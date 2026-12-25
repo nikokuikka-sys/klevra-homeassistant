@@ -3924,7 +3924,8 @@ class Hallinta:
         vanha = next((r for r in rivit if isinstance(r, dict) and r.get("id") == uusi["id"]), None)
         await self.hass.async_add_executor_job(self._kirjoita_automaatiot, ulos)
         await self._lataa_automaatiot()
-        sytytetty = await self._sauna_valot_heti(vanha, uusi)
+        # 🔴 Valoihin kosketaan vain erikseen pyydettäessä (Pääkoodari 2 25.12.): palvelin ei pyydä tuen eikä taustan tallennukselle.
+        sytytetty = await self._sauna_valot_heti(vanha, uusi) if tiedot.get("sytyta_uudet") is True else 0
         # 🔴 SIIVOTUT KERROTAAN. Hiljainen poisto on sama vika kuin hiljainen
         # ylikirjoitus: se ei näy mistään ennen kuin jotain puuttuu.
         return {"id": uusi["id"], "korvattu": korvattu, "yhteensa": len(ulos),
