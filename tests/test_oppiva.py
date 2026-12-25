@@ -315,3 +315,62 @@ def test_loylyhuone_lampenee_puhallin_ei_kaynnisty_kosteudesta_saunan_aikana():
     # Sauna jäähtyy huipusta → kuivaus käynnistää puhaltimen.
     toimet = aja2(o, nyt + 90 * 60, 30, 80, lambda m: 23, lambda m: 55 - m)
     assert toimet and toimet[0][1] == "paalle" and o.tila == "kuivaus"
+
+
+# ── Uudelleenkäynnistys kesken saunan (Niko 25.12.2026): kuivaus ei saa kadota ─────────────────────────────────────
+
+import json as _json
+
+
+def _kesken_saunan():
+    o, nyt = opetettu(50.0)
+    o.sauna_anturi = True
+    aja2(o, nyt, 60, 50, lambda m: 23, lambda m: 25 if m < 10 else 80)
+    assert o.tila == "sauna"
+    u = O.Oppiva(o.aset, _json.loads(_json.dumps(o.talteen())))
+    u.sauna_anturi = True
+    return u, nyt + 66 * 60          # 6 min poissa
+
+
+def test_katkon_jalkeen_kuuma_sauna_odottaa_vaikka_anturi_puuttuu():
+    u, t = _kesken_saunan()
+    assert u.havainto(t, 80, 23, None) is None and u.tila == "sauna"       # anturi ei ole vielä ladattu
+    assert u.havainto(t + 60, 80, 23, 78) is None and u.tila == "sauna"
+
+
+def test_katkon_aikana_jaahtynyt_sauna_kuivataan_ja_kuivaus_paattyy():
+    u, t = _kesken_saunan()
+    assert u.havainto(t, 75, 23, 30) == "paalle" and u.tila == "kuivaus"
+    v = O.Oppiva(u.aset, _json.loads(_json.dumps(u.talteen())))
+    v.sauna_anturi = True
+    assert v.havainto(u.kuivaus_asti + 60, 70, 23, 30) == "pois"            # kuivausaika täyttyi toisen katkon aikana
+
+
+def test_lopeta_saunatila_kuivaa_heti_eika_palaa_saunaan_ennen_jaahtymista():
+    o, nyt = opetettu(50.0)
+    o.sauna_anturi = True
+    aja2(o, nyt, 60, 50, lambda m: 23, lambda m: 25 if m < 10 else 80)
+    t = nyt + 61 * 60
+    assert o.tila == "sauna" and o.paata_sauna(t) == "paalle" and o.tila == "kuivaus" and o.kuivaus_asti == t + o.aset["kuivaus_max_min"] * 60
+    assert o.havainto(t + 60, 70, 23, 85) is None and o.tila == "kuivaus"        # yhä kuuma: ei takaisin saunaan
+    v = O.Oppiva(o.aset, _json.loads(_json.dumps(o.talteen())))
+    assert v.sauna_ohitus == t                                                # säilyy uudelleenkäynnistyksen yli
+    o.havainto(t + 30 * 60, 55, 23, 30)
+    assert o.sauna_ohitus is None
+
+
+def test_lopetuksen_ohitus_vanhenee_vaikka_anturi_katoaa():
+    o, nyt = opetettu(50.0)
+    o.sauna_anturi = True
+    aja2(o, nyt, 60, 50, lambda m: 23, lambda m: 25 if m < 10 else 80)
+    t = nyt + 61 * 60
+    assert o.paata_sauna(t) == "paalle"
+    o.havainto(t + 11 * 3600, 50, 23, None)
+    assert o.sauna_ohitus == t
+    o.havainto(t + 12 * 3600 + 60, 50, 23, None)
+    assert o.sauna_ohitus is None
+
+
+def test_lopeta_saunatila_ilman_saunaa_ei_kaynnista_puhallinta():
+    o, nyt = opetettu(50.0)
+    assert o.paata_sauna(nyt) is None and o.tila == "odottaa"

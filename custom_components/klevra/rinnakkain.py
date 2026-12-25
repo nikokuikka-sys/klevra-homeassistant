@@ -38,6 +38,14 @@ LUKUTOIMINNOT = frozenset({
     # 🩺 LK-diagnoosi: pelkkiä GET-kokeita LK:n pilveen (kesto jopa minuutteja). Yleisellä kaistalla se esti kaiken muun ja jonotti itsekin (Niko 21.12.2026, build 1213).
     "lk_diagnoosi",
 })
+#: 🔄 Pelkkä luku ei lykkää lisäosan omaa päivitystä eikä estä laitteen uudelleenkäynnistystä (Home 10 25.12.2026: vilkas koti ei päivittynyt, koska
+#: jokainen sovelluksen luku siirsi päivitystä 2 min). 🔴 Pitkän työn seuranta (…_tila, radio, haku) EI kuulu tänne: se kertoo, että työ on kesken.
+PELKKA_LUKU = LUKUTOIMINNOT | {
+    "tila", "loydetyt", "laitteet", "hacs_tila", "paivitykset", "autopaivitys", "sovellukset", "automaatiot", "ryhmat", "kytkimet", "sidonnat", "alueet", "tehot",
+    "kiukaat", "kayttajat", "laite_kunto", "puhaltimet", "entiteetit_poissa", "kamera_kuva", "kamera_tapahtumat", "media_kuva", "saunaohitukset", "varaajat",
+    "halytin", "palo_tila", "automaatio_tiedot", "automaatio_puuttuvat", "poistetut", "lammitys_aikataulu_tila", "lataus_aikataulu_tila", "kuorma_hallinta_tila",
+    "kotipoissa", "suojatut_tila", "skene_ajastus_tila", "shelly_tulot",
+}
 #: Montako lukua yhtä aikaa (HA:n executor-säikeet ja recorder-tietokanta).
 LUKU_RINNAKKAIN = 3
 TEHTAVIA_ENINTAAN = 10

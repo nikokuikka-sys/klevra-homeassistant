@@ -35,6 +35,7 @@ import time
 
 from . import laiterekisteri
 from .laitetunnus import emo_id, laitekentta
+from .rinnakkain import PELKKA_LUKU
 from .const import (
     VARMUUS_VIIMEISIN,
     EHTO_KATTO,
@@ -321,7 +322,7 @@ EI_KAYNNISSA_KATTO = 20
 
 
 #: 🌙 Käynnissä olevat hallintatehtävät ja viimeisen valmistumisaika (autopaivitys.heti_esteet).
-KESKEN = {"n": 0, "valmis": 0.0}
+KESKEN = {"n": 0, "valmis": 0.0, "toiminnot": []}
 
 
 def hallinta_kesken(nyt: float, hiljaa_s: float = 120) -> bool:
@@ -614,12 +615,14 @@ class Hallinta:
         """Suorita yksi toiminto. Palauttaa (ok, tulos). Ei koskaan heitä."""
         # 🌙 Heti-päivitys (autopaivitys.heti_esteet): käynnissä oleva tai juuri valmistunut hallintatehtävä (ZHA/Z-Wave/Thread-muodostus,
         # laiteliitos…) estää HA:n uudelleenkäynnistyksen. Päivitystoiminnot eivät laske itseään.
-        laske = not str(toiminto).startswith(("itsepaivita", "autopaivitys"))
+        laske = not str(toiminto).startswith(("itsepaivita", "autopaivitys")) and toiminto not in PELKKA_LUKU
         if laske:
             KESKEN["n"] += 1
+        KESKEN["toiminnot"].append(toiminto)
         try:
             return await self._suorita(toiminto, tiedot)
         finally:
+            KESKEN["toiminnot"].remove(toiminto)
             if laske:
                 KESKEN["n"] -= 1
                 KESKEN["valmis"] = time.time()
@@ -2168,13 +2171,27 @@ class Hallinta:
         from . import anturihistoria
 
         eid = str(tiedot.get("entiteetti") or "").strip()
+        try:
+            vali = anturihistoria.selattava(tiedot)      # HALLINTA 139: oma aikaväli
+        except ValueError:
+            raise Hylatty("jakso_ei_kelpaa") from None
+        nimi = eid if eid.startswith("klevra:") else None
+        if nimi:      # Home Assistant -laitteen omat mittarit nimellä: ei kodille, josta on jaettu vain osa
+            if nimi not in anturihistoria.OMAT_MITTARIT:
+                raise Hylatty("laite_ei_kelpaa")
+            if self._koko_koti_estetty():
+                raise Hylatty("laite_ei_jaettu")
+            eid = anturihistoria.oma_mittari(self.hass, nimi)
+            if not eid or self.hass.states.get(eid) is None:
+                raise Hylatty("anturia_ei_ole")
         if not eid or "." not in eid or len(eid) > 255:
             raise Hylatty("laite_ei_kelpaa")
         if self.hass.states.get(eid) is None:
-            raise Hylatty("laitetta_ei_loydy")
+            raise Hylatty("anturia_ei_ole" if vali else "laitetta_ei_loydy")
         if self.jaettu is not None and not self.jaettu(eid):
             raise Hylatty("laite_ei_jaettu")
-        return {"anturi_historia": await anturihistoria.hae(self.hass, eid, str(tiedot.get("jakso") or "24h"))}
+        tulos = await anturihistoria.hae(self.hass, eid, str(tiedot.get("jakso") or "24h"), vali)
+        return {"anturi_historia": {**tulos, **({"entiteetti": nimi} if nimi else {})}}
 
     async def _ha_historia(self, tiedot):
         """🪵 HALLINTA 103 (Kehittäjäloki, Niko 20.12.2026): HA:n historia ja logbook samoille entiteeteille ja aikavälille kuin palvelimen loki.
@@ -3969,13 +3986,60 @@ class Hallinta:
             if len(omat) >= self.AUTOMAATIO_KATTO:
                 raise Hylatty("liikaa_automaatioita")
             ulos.append(uusi)
+        vanha = next((r for r in rivit if isinstance(r, dict) and r.get("id") == uusi["id"]), None)
         await self.hass.async_add_executor_job(self._kirjoita_automaatiot, ulos)
         await self._lataa_automaatiot()
+        # 🔴 Valoihin kosketaan vain erikseen pyydettäessä (Pääkoodari 2 25.12.): palvelin ei pyydä tuen eikä taustan tallennukselle.
+        sytytetty = await self._sauna_valot_heti(vanha, uusi) if tiedot.get("sytyta_uudet") is True else 0
         # 🔴 SIIVOTUT KERROTAAN. Hiljainen poisto on sama vika kuin hiljainen
         # ylikirjoitus: se ei näy mistään ennen kuin jotain puuttuu.
         return {"id": uusi["id"], "korvattu": korvattu, "yhteensa": len(ulos),
                 "siivotut": siivotut,
-                "klevran": len(omat) + (0 if korvattu else 1)}
+                "klevran": len(omat) + (0 if korvattu else 1),
+                **({"sytytetty": sytytetty} if sytytetty else {})}
+
+    async def _sauna_valot_heti(self, vanha, uusi):
+        """🧖 HALLINTA 139 (Niko 25.12.2026): kesken saunan tallennukseen LISÄTTY valo syttyy heti. Vain lisätyt: käsin sammutettua ei sytytetä
+        uudelleen eikä poistettuun kosketa. → montako sytytettiin."""
+        tunnus = str(uusi.get("id") or "")
+        if vanha is None or not tunnus.startswith(self.AUTOMAATIO_ETULIITE + "psaunatila") or tunnus.endswith(("_liike", "_pois")):
+            return 0
+        st = self._automaatio_entiteetti(tunnus + "_liike")     # saunatilan merkki: päällä = sauna käynnissä
+        if st is None or st.state != "on":
+            return 0
+
+        def valot(rivi):
+            ulos = {}
+            for a in rivi.get("actions") or rivi.get("action") or []:
+                palvelu = str((a.get("action") or a.get("service") or "") if isinstance(a, dict) else "")
+                if palvelu in ("light.turn_on", "switch.turn_on"):
+                    eid = (a.get("target") or {}).get("entity_id") or (a.get("data") or {}).get("entity_id")
+                    if isinstance(eid, str):
+                        ulos[eid] = (palvelu, {k: v for k, v in (a.get("data") or {}).items() if k != "entity_id"})
+            return ulos
+
+        from . import suojatut
+
+        ennen, uudet, n = valot(vanha), valot(uusi), 0
+        muisti = self.hass.data.get("klevra_saunapalautus")
+        alku = tunnus
+        from .saunavalot import palauta_valo
+
+        for eid, (palvelu, data) in ennen.items():     # poistettu valo takaisin tilaan ennen saunaa, ellei asukas ole säätänyt sitä
+            if eid not in uudet and muisti is not None:
+                await palauta_valo(self.hass, eid, data, (muisti.ennen.get(alku) or {}).get(eid))
+        for eid, (palvelu, data) in uudet.items():
+            if eid in ennen:
+                continue
+            if muisti is not None:
+                muisti.muista_ennen(alku, eid)
+            domain, nimi = palvelu.split(".", 1)
+            try:
+                await suojatut.kutsu(self.hass, domain, nimi, {"entity_id": eid, **data}, blocking=False)
+                n += 1
+            except Exception:  # noqa: BLE001 – tallennus on jo tehty; valo syttyy viimeistään seuraavassa saunassa
+                _LOGGER.warning("saunatilan uutta valoa ei saatu päälle")
+        return n
 
     def _paikallinen_paiva(self, hetki=None):
         """Tämä päivä Home Assistantin omassa aikavyöhykkeessä.
@@ -5901,7 +5965,7 @@ class Hallinta:
         """⬆️ «Päivitä kaikki» (Home 1 20.12.2026): vain laiteohjelmistot, peräkkäin, yksi kerrallaan. Varatut, ohitetut ja
         asennukseen kelpaamattomat jätetään pois syykoodilla. 🔴 Fail-closed: laitteen tila tarkistetaan uudelleen juuri ennen asennusta."""
         from . import paivitystulos as PT
-        from .paivitysvahti import lue_rivit
+        from .paivitysvahti import oma_rivi
 
         if self._koko_koti_estetty():
             raise Hylatty("vain_omistaja")
@@ -5921,6 +5985,8 @@ class Hallinta:
         kohteet, ohitetut = [], []
         for eid, r in rivit.items():
             if r.get("ryhma") not in ("laite", "hacs") or not r.get("saatavilla"):
+                continue
+            if oma_rivi(eid):       # 🧩 vanha sovellus lähettää erän ilman luetteloa: oma päivitys kulkee aina itsepäivityksenä
                 continue
             if pyydetty is not None and eid not in pyydetty:
                 continue
@@ -6572,6 +6638,18 @@ class Hallinta:
             # HA kumoaa samalla käyttäjän refresh-tokenit (auth/__init__.py async_deactivate_user).
             await self.hass.auth.async_deactivate_user(user)
         return {"kayttaja": rivi(user, await self._klevra_idt())}
+
+    async def _laite_virta(self, tiedot):
+        """🔌 HALLINTA 139: omistajan «Käynnistä uudelleen» ja «Sammuta». Tarkistukset ja kuittaus; komento lähtee vasta, kun palvelin on ottanut
+        kuittauksen vastaan (Klevrasilta._laitevirta_perilla)."""
+        from . import laitevirta
+
+        if self._koko_koti_estetty():
+            raise Hylatty("laite_ei_jaettu")
+        try:
+            return await laitevirta.valmistele(self.hass, tiedot)
+        except laitevirta.EiVoi as e:
+            raise Hylatty(str(e)) from None
 
     def _supervisor_tiedot(self):
         if "hassio" not in set(getattr(self.hass.config, "components", set()) or set()):
@@ -7451,6 +7529,18 @@ class Hallinta:
 
         return await self._shelly_suora(toimi)
 
+    async def _kaynnistystila(self, tiedot):
+        """⚡ Pistorasian tila sähkökatkon jälkeen (kaynnistystila.py): luku, tai «päälle» vain suojatulle laitteelle."""
+        from . import kaynnistystila as KT
+
+        async def toimi():
+            try:
+                return await KT.aja(self.hass, tiedot, self._shelly_suora_rpc)
+            except KT.Virhe as virhe:
+                raise Hylatty(str(virhe)) from None
+
+        return await self._shelly_suora(toimi)
+
     async def _shelly_asetukset(self, _tiedot):
         """🔌 HALLINTA 68: Shelly-laitteiden input-tyypit, in_mode ja laitteen omat paikalliset toiminnot (shellyasetukset.py).
         Vain luku. Nukkuvat ja alustamattomat laitteet ohitetaan syyn kanssa; yhden laitteen virhe ei kaada muita."""
@@ -7485,6 +7575,22 @@ class Hallinta:
             except Exception as virhe:  # noqa: BLE001 — yksi laite ei kaada listaa
                 ohitetut.append({"nimi": e.title, "syy": type(virhe).__name__})
         return {"laitteet": laitteet, "ohitetut": ohitetut, "shelly_integraatio": bool(self.hass.config_entries.async_entries("shelly"))}
+
+    async def _shelly_tulot(self, tiedot):
+        """🔗 Shelly-kytkinten yhteydet erissä, enintään 5 laitetta kerralla (shellytulot.py). Vain luku, ei herätystä, ei osoitteita."""
+        from homeassistant.helpers import device_registry
+
+        from . import shellytulot as ST
+
+        entryt = [e for e in self.hass.config_entries.async_entries("shelly") if not getattr(e, "disabled_by", None)]
+        dr = device_registry.async_get(self.hass)
+        idt = {}
+        for e in entryt:
+            laitteet = device_registry.async_entries_for_config_entry(dr, e.entry_id)
+            # Emolaite: kanavien alalaitteilla on via_device.
+            emo = next((d for d in laitteet if not emo_id(d)), None) or next(iter(laitteet), None)
+            idt[e.entry_id] = emo.id if emo is not None else None
+        return {"shelly_tulot": await ST.lue_era(entryt, idt, tiedot)}
 
     async def _pilvivarmuus(self, _tiedot):
         m = self._varmuus_manageri()

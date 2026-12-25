@@ -228,6 +228,26 @@ class OppivatPuhaltimet:
         self._kuuntele()
         await self.tallenna()
 
+    async def paata_sauna(self):
+        """«Lopeta saunatila» käsin: kuivaus heti jokaisella puhaltimella, jolla sauna oli käynnissä. → montako aloitti."""
+        n = 0
+        for pid in list(self.data):
+            if self.oppivat[pid].paata_sauna(time.time()) == "paalle":
+                self.omat[pid] = True
+                await self._ohjaa(pid, True)
+                self._paivita_anturit(pid)
+                n += 1
+        if n:
+            await self.tallenna()
+        return n
+
+    async def aloita_sauna(self):
+        """«Aloita saunatila» käsin: aiempi käsin lopetus ei enää estä saunan tunnistusta."""
+        for pid in list(self.data):
+            if self.oppivat[pid].sauna_ohitus is not None:
+                self.oppivat[pid].sauna_ohitus = None
+                self._arvioi(pid)
+
     # ── Seuranta ─────────────────────────────────────────────────────────────
 
     def lopeta(self):
@@ -334,6 +354,7 @@ class OppivatPuhaltimet:
         o.vyohyke = _vyohyke()
         o.sauna_anturi = bool(r.get("sauna_lampo"))
         sauna = _luku(self.hass.states.get(r["sauna_lampo"])) if r.get("sauna_lampo") else None
+        ennen = o.tila
         toimi = o.havainto(time.time(), kosteus, lampo, sauna)
         self._kirjaa_odotus(pid)
         if toimi == "paalle":
@@ -366,7 +387,8 @@ class OppivatPuhaltimet:
             if p is not None and p.state != "on" and time.time() - self._yritetty.get(pid, 0) >= 60:
                 self.hass.async_create_task(self._ohjaa(pid, True))
         self._paivita_anturit(pid)
-        if toimi:
+        # 🔴 Myös pelkkä tilan vaihto talteen heti (saunan alku ei ohjaa mitään): muuten sähkökatkossa sauna unohtuu ja kuivaus jää ajamatta.
+        if toimi or o.tila != ennen:
             self.hass.async_create_task(self.tallenna())
 
     async def _ohjaa(self, pid, paalle, pysaytys_yritys=1):

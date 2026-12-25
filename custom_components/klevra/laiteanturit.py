@@ -1,4 +1,4 @@
-"""🌡 Home Assistant -laitteen lämpötila, vapaa levytila ja muistin käyttö Home Assistantin omina antureina: historia kertyy kotiin.
+"""🌡 Home Assistant -laitteen lämpötila, vapaa levytila, muistin ja prosessorin käyttö Home Assistantin omina antureina: historia kertyy kotiin.
 Diagnostiikkaa: merkki `klevra_mittari` pitää ne poissa Klevran laitteista, huoneen lämpötilasta ja lämmityksen ohjauksista (Klevrasilta._kerää)."""
 from homeassistant.components.sensor import SensorDeviceClass, SensorEntity, SensorStateClass
 from homeassistant.const import PERCENTAGE, EntityCategory, UnitOfTemperature
@@ -6,7 +6,8 @@ from homeassistant.core import callback
 
 ANTURIT = (("lampo_c", "Home Assistant -laitteen lämpötila", UnitOfTemperature.CELSIUS, SensorDeviceClass.TEMPERATURE, "mdi:thermometer"),
            ("levy_vapaa_pros", "Home Assistant -laitteen vapaa levytila", PERCENTAGE, None, "mdi:harddisk"),
-           ("muisti_pros", "Home Assistant -laitteen muistin käyttö", PERCENTAGE, None, "mdi:memory"))
+           ("muisti_pros", "Home Assistant -laitteen muistin käyttö", PERCENTAGE, None, "mdi:memory"),
+           ("prosessori_pros", "Home Assistant -laitteen prosessorin käyttö", PERCENTAGE, None, "mdi:chip"))
 
 
 def luo(entry, async_add_entities, mittari):

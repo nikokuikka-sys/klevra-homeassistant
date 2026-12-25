@@ -227,6 +227,7 @@ class Yhteysmittari:
             self.vahti = Pysahdysvahti()
             self.vahti.pois = self.pois
         self.vahti.kaynnista()
+        self._lyonti, self._tukos = None, 0.0      # tauko käynnistysten välissä ei ole pysähdys
         self._lyo(asyncio.get_running_loop())
         try:
             while True:

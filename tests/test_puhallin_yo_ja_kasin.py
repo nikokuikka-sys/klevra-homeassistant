@@ -109,7 +109,8 @@ def test_tavallinen_taso_palauttaa_ohjauksen():
 def test_lisaosan_tiedoissa_on_kodin_vyohyke():
     s = (T.POLKU / "__init__.py").read_text(encoding="utf-8")
     f = s[s.index("def _lisaosa_tiedot("):s.index("async def async_setup_entry(")]
-    ns = {"LISAOSA_VERSIO": "1", "HALLINTA_VERSIO": 1, "_KAYNNISTETTY": 0}
+    kuitti = types.SimpleNamespace(muisti=lambda _h: types.SimpleNamespace(istunto="a" * 32))
+    ns = {"LISAOSA_VERSIO": "1", "HALLINTA_VERSIO": 1, "_KAYNNISTETTY": 0, "komentokuitti": kuitti}
     exec(f, ns)
     koti = types.SimpleNamespace(data={}, config=types.SimpleNamespace(time_zone="Europe/Helsinki"))
     assert ns["_lisaosa_tiedot"](koti)["aikavyohyke"] == "Europe/Helsinki"

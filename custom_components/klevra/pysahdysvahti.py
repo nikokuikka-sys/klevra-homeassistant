@@ -119,18 +119,19 @@ class Pysahdysvahti:
 
     # ── Oma säie ──
     def kaynnista(self):
-        if self._saie is None or not self._saie.is_alive():
-            self._loppu.clear()
-            self._saie = threading.Thread(target=self._aja, name="klevra-pysahdysvahti", daemon=True)
+        if self._saie is None or self._loppu.is_set() or not self._saie.is_alive():
+            self._viime, self._ident = None, None
+            self._loppu = threading.Event()      # oma jokaiselle säikeelle: juuri pysäytetty vanha säie päättyy omaansa
+            self._saie = threading.Thread(target=self._aja, args=(self._loppu,), name="klevra-pysahdysvahti", daemon=True)
             self._saie.start()
 
     def lopeta(self):
         self._loppu.set()
 
-    def _aja(self):
+    def _aja(self, loppu):
         while True:
             alku, suoritin = self._kello(), self._suoritin()
-            if self._loppu.wait(VALI_S):
+            if loppu.wait(VALI_S):
                 return
             kesti = self._kello() - alku
             if kesti >= VALI_S + VIIVE_S:

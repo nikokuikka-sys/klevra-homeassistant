@@ -159,3 +159,29 @@ def test_oma_kuorma_on_olematon():
         v._viime = v._kello()
         v.katso()
     assert (time.process_time() - a) / 1000 < 0.0005      # sekunnin välein: alle 0,05 % yhdestä ytimestä
+
+
+def test_sama_mittari_uudelleen():
+    """Pääkoodari 2 25.12.2026: tauko käynnistysten välissä ei ole pysähdys, ja uusi säie käynnistyy, vaikka vanha on vasta lopettamassa."""
+    async def koe():
+        m = Y.Yhteysmittari(linkki=lambda: ({}, None), alku=-1000.0, vahti=P.Pysahdysvahti())
+        t = asyncio.create_task(m.seuraa())
+        await asyncio.sleep(0.2)
+        t.cancel()
+        await asyncio.gather(t, return_exceptions=True)
+        await asyncio.sleep(2.6)
+        t = asyncio.create_task(m.seuraa())
+        await asyncio.sleep(1.3)
+        tauko = m.tiedot()["laite"]["pysahdyksia_h"]
+        t.cancel()
+        await asyncio.gather(t, return_exceptions=True)
+        t = asyncio.create_task(m.seuraa())      # heti perään
+        await asyncio.sleep(1.2)
+        VIEKAS.nuku(4.5)
+        await asyncio.sleep(1.3)
+        d = m.tiedot()
+        t.cancel()
+        await asyncio.gather(t, return_exceptions=True)
+        return tauko, d
+    tauko, d = asyncio.run(koe())
+    assert tauko == 0 and d["laite"]["pysahdyksia_h"] == 1 and d["syyt"][0]["integraatio"] == "viekas"

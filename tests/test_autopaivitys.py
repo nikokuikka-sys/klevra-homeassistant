@@ -436,6 +436,23 @@ def test_heti_hacs_koti_pyytaa_tarkistuksen_kerran_per_versio(monkeypatch):
     assert haut == [("homeassistant", "update_entity", {"entity_id": A.KLEVRA_ENTITEETTI})]
 
 
+def test_pelkka_luku_ei_lykkaa_paivitysta():
+    """Koti B 25.12.2026: jokainen sovelluksen luku siirsi päivitystä 2 min. Muuttava tehtävä ja pitkän työn seuranta lykkäävät yhä."""
+    hm = sys.modules["klevra.hallinta"]
+    luvut = []
+
+    async def aja(_t):
+        luvut.append(hm.KESKEN["n"])
+        return {}
+
+    h = hm.Hallinta(types.SimpleNamespace(data={}))
+    for nimi, lykkaa in (("laitteet", 0), ("energia_jakso", 0), ("palo_tila", 0), ("paivita", 1), ("nimea_laite", 1), ("zha_vaihto_tila", 1), ("palo_kuittaa", 1), ("halytin_viritys", 1)):
+        setattr(h, "_" + nimi, aja)
+        hm.KESKEN["valmis"] = 0.0
+        asyncio.run(h.suorita(nimi, {}))
+        assert luvut.pop() == lykkaa and hm.hallinta_kesken(hm.time.time()) is bool(lykkaa), nimi
+
+
 def test_hallinta_kesken_laskee_tehtavat_mutta_ei_paivityksia():
     hm = sys.modules["klevra.hallinta"]
     nahty = []

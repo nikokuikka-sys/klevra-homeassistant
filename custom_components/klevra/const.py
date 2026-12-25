@@ -258,7 +258,8 @@ RYHMA_MAX = 10
 # HALLINTA_VERSIO 137 (Klevra Care / Home 9, 24.12.2026): automaatio_puuttuvat – rikkinäisten automaatioiden tunniste ja puuttuvien laitteiden määrä.
 # HALLINTA_VERSIO 138 (Home 9, Home 1 varasi 24.12.2026): sijainti_aseta {latitude, longitude} ja sijainti_palauta {} → {asetettu, palautettavissa}.
 #    Koordinaatteja ei palauteta eikä lokiteta; alkuperäinen sijainti jää kotiin talteen.
-HALLINTA_VERSIO = 138
+# HALLINTA_VERSIO 139 (Home 1 varasi 25.12.2026): laite_virta, shelly_tulot, kaynnistystila, anturi_historia omalla aikavälillä.
+HALLINTA_VERSIO = 139
 HUONEEN_VALOT_OHITA_MAX = 50   # huoneen_valot: Varttivahdin ohitettavien valojen enimmäismäärä
 # 1.125.0 (Home 4 #200): LK-diagnoosi vaihe D, rakenteen muoto ja nova-alustan kokeet (vain HTTP-koodit ja muoto).
 # 1.126.0 (Home 4 #202): LK-diagnoosi, nova-kohdelista ja ketju kohteeseen (vain HTTP-koodit ja muoto).
@@ -336,7 +337,10 @@ HUONEEN_VALOT_OHITA_MAX = 50   # huoneen_valot: Varttivahdin ohitettavien valoje
 # muutettua; päivityksen epäonnistumisen syy; varmuuskopion syy «varmuuskopio_kesken».
 # 1.160.1 (Niko 25.12.2026, HALLINTA 138 ennallaan): koko kodin kuvan keräys ei pysäytä Home Assistantia, kun kodissa on monikanavaisia Shellyjä (HA 2026.11+;
 # koti B: 20–40 s pysähdys jokaisella keräyksellä); mittari kertoo, mikä integraatio pysäytti Home Assistantin, ja käynnistyksen pysähdykset erikseen.
-LISAOSA_VERSIO = "1.160.1"
+# 1.161.0 (HALLINTA 139): komennon kuitti (#351); laitteen uudelleenkäynnistys ja sammutus (laite_virta); selattava anturihistoria ja laitteen omat mittarit
+# nimellä; prosessorin käyttö; Shellyn tulot (#334) ja käynnistystila (#318), suoran toiminnon purku (#302); saunan palautus katkon jälkeen; ovikello heti (#306);
+# paikan nimi palo- ja vuotoilmoitukseen (#354); «Päivitä kaikki» ilman lisäosan omaa riviä (#357); pelkkä luku ei lykkää päivitystä; ohjelinkki (#333).
+LISAOSA_VERSIO = "1.161.0"
 #    HALLINTA 82 (Home 7, Home 1 18.12.2026; versionumero annetaan julkaisussa): lataus_aikataulu – laturin älylataus kotona
 #    (Shelly EVE01 HA:n kautta): virtaraja (number.*, A) ja latauskytkin (switch.*, SAMA laite) jaksoittain, enintään 6 h, palautus ja käsin-ohitus 2 h.
 #    HALLINTA 83 (Home 9, Home 1 18.12.2026; versionumero annetaan julkaisussa): ilmanvaihto_profiili – Valloxin profiili ajastimella (vallox.set_profile).
@@ -351,6 +355,7 @@ HALLINTA_TOIMINNOT = (
     # ── 🧊 HALLINTA 127 (Home 7, Niko 23.12.2026: jääkaapin virta ei saa katketa; versionumero annetaan julkaisussa), suojatut.py ──
     "suojatut_aseta",           # {laitteet[≤200]: {id, laji: kodinkone|energiamittari}} (koko luettelo) → {suojattuja, tunniste, viittaukset[≤100]: {laji, id, nimi, laite, varma, tunnus?}}
     "suojatut_tila",            # vain luku: {suojattuja, tunniste, viittaukset}
+    "kaynnistystila",           # {entiteetti, aseta?: true} → {tulos: luettu|asetettu, tila: paalle|pois|entinen|kytkin|vaihto|tuntematon}; kirjoittaa vain «päälle» ja vain suojatulle laitteelle (kaynnistystila.py)
     "skene_ajastus_aseta",      # 🎬 HALLINTA 118 (klevra-home tilanne-ajastus-ha-1221.md): {versio, tilanteet[≤100]: {id, nimi, paivat[0=su..6=la], alku{laji: kello|aurinko}, loppu?, toiminnot[], lopeta_toiminnot[], ohita[]}} → {versio, voimassa, sijainti_asetettu, kuittaukset}
     "skene_ajastus_poista",     # {versio}: kaikki tilanteet pois
     "tilanne_ajastus_kirjoita",  # {id, nimi, paivat, alku, loppu?, toiminnot, lopeta_toiminnot, ohita, paalla, odotettu?, korvaa_muokattu?} → takaisin luettu
@@ -669,7 +674,10 @@ HALLINTA_TOIMINNOT = (
     #    milloin se on sammunut … onko se käynnistetty kytkimestä vai liiketunnistin vai ajastus»] ──
     "laite_historia",      # {entiteetti, tunnit ≤ 744, jalkeen?} → tapahtumat uusin ensin: aika, tila, syy, selite (lokikirjasta)
     # ── HALLINTA 72 (Home 6, klevra-home docs/suunnitelmat/tekniset-tiedot.md erä 2; numero Home 1:ltä 18.12.2026) ──
-    "anturi_historia",     # {entiteetti, jakso 24h|7pv|30pv|30pvt|365pv} → {laji kertyva|mittaus|tila, yksikko, pisteet ≤ 500 (30pvt: tunnit, ≤ 750)} HA:n tilastoista
+    # 🔌 HALLINTA 139 (Niko 25.12.2026, Klevra Home Pi -sivun «Käynnistä uudelleen» ja «Sammuta»): laitevirta.py. Ainoa polku isännän virtaan;
+    # palveluluettelossa (SALLITUT) hassio.host_reboot ja host_shutdown ovat yhä kiellettyjä.
+    "laite_virta",         # {laji: kaynnista|sammuta, jaljella_s} → {kuitattu, kaynnistyi?, palautettu}, komento vasta kuittauksen jälkeen
+    "anturi_historia",     # {entiteetti, jakso 24h|7pv|30pv|30pvt|365pv} → {laji kertyva|mittaus|tila, yksikko, pisteet ≤ 500 (30pvt: tunnit, ≤ 750)} HA:n tilastoista · 139: {entiteetti | klevra:lampo_c|muisti_pros|levy_vapaa_pros|prosessori_pros, alku, loppu, tarkkuus 5minute|hour|day|month} ≤ 800 pistettä, lisäksi alkaen
     # ── 🪵 HALLINTA 103 (Home 9, Kehittäjäloki, Niko 20.12.2026; numero Home 1:ltä) ──
     "ha_historia",         # {entiteetit[≤50], alku, loppu (ISO tai epoch; ≤14 vrk ja tallentimen säilytyksen sisällä), logbook?: false} → {historia [{e,t,tila}], logbook [{e,t,viesti,nimi,kuka}] | null, sailytys_pv, rajattu}; vain luku, ei tallenneta (kehittajahistoria.py)
     "paikka_tila_aseta",   # {tila: suljettu|kaytossa, ylla_c: °C|null (rajataan ≥ 5), versio ≥ 1} → {hyvaksytty, tila, ylla_c, versio, alustettu}; HALLINTA 104; suljettu paikka omistaa lämmön
@@ -713,6 +721,8 @@ HALLINTA_TOIMINNOT = (
     "musiikki_tila",          # vaihe, viimeisin virhe, asennettu/tila, integraatio, MA:n käyttöönotto, Spotify
     # ── 🔌 HALLINTA 68 (Home 1 18.12.2026): Shelly-kytkinten paikallistaminen, lähtötieto (shellyasetukset.py) ──
     "shelly_asetukset",       # malli, input-tyypit, in_mode, laitteen paikalliset toiminnot (isäntä+metodi); vain luku, ei salaisuuksia
+    # ── 🔗 «Lue kytkinten yhteydet» (Niko 24.12.2026, Home 7; HALLINTA-numero Home 1:ltä ennen yhdistämistä) ──
+    "shelly_tulot",           # {alku, maara ≤ 5} → tulot, in_mode ja suorat toiminnot laitetunnuksin; ei nimiä, IP:tä, MACia eikä salaisuuksia; nukkuvat ohitetaan
     # ── 🔌 Shelly-kytkin → valo suoraan (suunnitelma SHELLY-KYTKIMET-SUORAAN-1222 erä 2, shellysuora.py): vain Klevran nimeämät toiminnot ──
     "shelly_suora_luo",         # {lahde:{mac,tulo}, kohde:{mac,kanava,laji: switch|light}, toiminto: toggle|on|off|seuraa} → {tulos: luotu|jo_olemassa, toiminto_idt, paalla, tulotyyppi, kayttajan_toimintoja}; uusi/muutettu pois päältä
     "shelly_suora_tila_aseta",  # {mac, toiminto_idt, paalle} → {tulos: paalla|pois}; luetaan takaisin
