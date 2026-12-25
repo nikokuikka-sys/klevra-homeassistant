@@ -39,6 +39,21 @@ def test_vanha_palvelin_kuten_ennen():
     assert q.ota() == []
 
 
+def test_arka_komento_ei_aja_myohassa():
+    t = [100.0]
+    m = K.Matka(kello=lambda: t[0])
+    palvelin = 1_800_000_000.0                                    # eri kello kuin kodissa
+    assert m.viive({"aika_ms": palvelin * 1000}) == 0
+    t[0] += 60
+    assert abs(m.viive({"aika_ms": (palvelin + 59.5) * 1000}) - 0.5) < 0.01
+    t[0] += 60
+    v = m.viive({"aika_ms": (palvelin + 95) * 1000})              # vastaus viipyi 25 s
+    assert abs(v - 25) < 0.01
+    ovi, valo = {**k("1-1", "lock.unlock"), "arka": True}, k("1-2")
+    assert K.liian_myohassa(ovi, v) and not K.liian_myohassa(ovi, 0.5) and not K.liian_myohassa(valo, v)
+    assert m.viive({}) == 0 and m.viive({"aika_ms": "x"}) == 0    # vanha palvelin
+
+
 def test_kuitti_lahtee_kunnes_palvelin_vastasi():
     q = K.Kuitit()
     for i in range(K.KUITTEJA + 5):
@@ -59,9 +74,10 @@ def test_muisti_on_rajattu_ja_yhteinen():
 
 
 def test_silta_kuittaa_ja_kysyy_muistilta():
-    osa = INIT[INIT.index("async def _kasittele"):][:900]
+    osa = INIT[INIT.index("async def _kasittele"):][:1300]
     assert osa.index("self._kuitit.lisaa(komento)") < osa.index(".ajetaanko(komento)") < osa.index("self._aja_komento(komento)")
     assert INIT.count("await self._aja_komento(") == 1
+    assert osa.index("viive = self._matka.viive(data)") < osa.index("komentokuitti.liian_myohassa(komento, viive)") < osa.index("elif komentokuitti.muisti")
     posti = INIT[INIT.index("async def _posti"):INIT.index("async def _kasittele")]
     assert '"komento_kuitit": kuitit' in posti and re.search(r"if vastaus\.status == 200:[^\n]*\n\s+self\._kuitit\.perilla\(kuitit\)", posti)
     assert 't["komentokuitti"] = komentokuitti.muisti(hass).istunto' in INIT

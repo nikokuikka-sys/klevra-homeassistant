@@ -617,7 +617,7 @@ class Klevrasilta:
         # 📦 Koko kodin kuva omalla yhteydellään (lahetys.py).
         self._kuvapyynto = asyncio.Event()
         self._pakkaus = True
-        self._kuitit = komentokuitti.Kuitit()
+        self._kuitit, self._matka = komentokuitti.Kuitit(), komentokuitti.Matka()
         # ➕ HALLINTA 110: kesken jäänyt «Lisää kaikki» jatkuu käynnistyksen jälkeen
         try:
             if jatka_lisays:
@@ -1124,10 +1124,13 @@ class Klevrasilta:
 
     async def _kasittele(self, data):
         """Vastauksen uusi tunnus, komennot ja tehtävät. Jokainen vastaus käsitellään; toistunut komento tunnistetaan (komentokuitti.py)."""
+        viive = self._matka.viive(data)
         await kierra_tunnus(self, data)
         for komento in data.get("komennot") or []:
             self._kuitit.lisaa(komento)
-            if komentokuitti.muisti(self.hass).ajetaanko(komento):
+            if komentokuitti.liian_myohassa(komento, viive):
+                _LOGGER.warning("Klevra: komento viipyi matkalla %d s, ei ajeta (%s)", viive, komento.get("palvelu"))
+            elif komentokuitti.muisti(self.hass).ajetaanko(komento):
                 await self._aja_komento(komento)
         if data.get("komennot"):
             self.pyyda_kuva()

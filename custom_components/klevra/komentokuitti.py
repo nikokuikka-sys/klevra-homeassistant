@@ -5,16 +5,21 @@ Palvelin antaa kuittaamattoman komennon uudelleen, jos vastaus katosi matkalla. 
   · jo saatua tunnusta ei ajeta toista kertaa
   · viivästynyt vanha komento ei kumoa uudempaa saman laitteen komentoa (päälle, joka saapuu pois-komennon jälkeen)
 🔴 Muisti elää Home Assistantin käynnistyksen verran, ja `istunto` kertoo sen palvelimelle: käynnistyksen yli palvelin ei uusi mitään.
+  · 🔴 arka komento (lukko, ovi, verho, painike, vaihto), joka viipyi matkalla yli MYOHASSA_S, ei aja: käyttäjä on jo saanut virheen, eikä ovi
+    saa aueta hänen selkänsä takana
 Komento ilman tunnusta (vanha palvelin) ajetaan kuten ennen.
 """
 from __future__ import annotations
 
+import time
 import uuid
-from collections import OrderedDict
+from collections import OrderedDict, deque
 
 AVAIN = "klevra_komentokuitti"
 MUISTI = 1000
 KUITTEJA = 200
+#: Palvelin odottaa kuittia 6 s ennen virhettä käyttäjälle.
+MYOHASSA_S = 8.0
 _VIRTA = frozenset({"turn_on", "turn_off", "toggle", "set_hvac_mode"})
 _LUKKO = frozenset({"lock", "unlock", "open"})
 
@@ -60,6 +65,24 @@ class Komentomuisti:
             return False
         self._lisaa(self._uusin, kohde, jarj)
         return True
+
+
+class Matka:
+    """Kuinka kauan vastaus viipyi matkalla? Kellojen ero on pienin nähty erotus, joten Home Assistantin kellon ei tarvitse olla oikeassa."""
+
+    def __init__(self, kello=time.monotonic):
+        self._kello, self._erot = kello, deque(maxlen=100)
+
+    def viive(self, data) -> float:
+        aika = data.get("aika_ms")
+        if not isinstance(aika, (int, float)) or isinstance(aika, bool):
+            return 0.0
+        self._erot.append(self._kello() - aika / 1000)
+        return self._erot[-1] - min(self._erot)
+
+
+def liian_myohassa(komento, viive) -> bool:
+    return komento.get("arka") is True and viive > MYOHASSA_S
 
 
 class Kuitit:
