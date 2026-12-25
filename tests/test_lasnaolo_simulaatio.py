@@ -51,7 +51,7 @@ class Palvelin:
     def toimita(self, koti, laite, nimi, tila, nyt):
         if not self.korjattu:
             return False
-        koti.jasen(laite, nimi, tila, nyt)
+        koti.jasen(laite, nimi, tila, nyt, K.iso(nyt))   # palvelin välittää puhelimen tapahtuma-ajan
         return True
 
 

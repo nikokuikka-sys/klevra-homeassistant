@@ -5,6 +5,9 @@ Malli: Varttivahdin Koti/Poissa ja Läsnäolo (Lasnaolo.swift, KotiPoissaKortti.
     🔴 Ei koordinaatteja eikä sijaintia: niitä ei oteta vastaan eikä tallenneta.
   · Joku kotona → Kotona. Kaikki poissa ja viimeisestä lähdöstä lähtöviive kulunut → Poissa.
   · Käsin asetettu tila pysyy, kunnes jonkun jäsenen tila seuraavan kerran vaihtuu.
+  · Puhelin kertoo tapahtuman ajan (`aika`). Käsin tehtyä valintaa vanhempi tai jäsenen aiempaa ilmoitusta vanhempi tapahtuma ei muuta tilaa.
+    🔴 «Poissa» ilman luotettavaa aikaa ei koskaan siirrä kotia Poissa-tilaan (ei valoja pois, ei lämpöä alas, ei hälytintä).
+  · Jäsenen poisto ei aja toimia: tila lasketaan vasta seuraavasta puhelimen ilmoituksesta.
   · Siirtymät palauttavat toimet; HA-kerros (kotipoissa.py) tekee ne:
       ("valot_pois", None) · ("lampo_alas", °C) · ("lampo_palauta", None) · ("halytin_poissa", None)
 """
@@ -15,6 +18,8 @@ TILAT = ("kotona", "poissa")
 LAHTEET = ("kasin", "lasnaolo", "oletus")
 LAITE_ID = re.compile(r"^[A-Za-z0-9-]{1,64}$")
 MAX_JASENIA = 20
+TULEVA_VARA_S = 300                 # puhelimen kello saa edistää näin paljon
+VANHIN_TAPAHTUMA_S = 12 * 3600      # tätä vanhempi tapahtuma-aika ei ole peruste Poissa-tilalle
 OLETUKSET = {
     "lahtoviive_min": 10,
     "valot_pois": True,
@@ -47,6 +52,17 @@ def lue_aika(x):
     if d.tzinfo is None:
         d = d.replace(tzinfo=timezone.utc)
     return d.timestamp()
+
+
+def tapahtuman_aika(x, nyt):
+    """Puhelimen tapahtuma-aika epoch-sekunteina, tai None = puuttuu tai ei luotettava."""
+    try:
+        t = lue_aika(x)
+    except KotiPoissaVirhe:
+        return None
+    if t is None or not nyt - VANHIN_TAPAHTUMA_S <= t <= nyt + TULEVA_VARA_S:
+        return None
+    return t
 
 
 def _int(x, ala, yla):
@@ -112,11 +128,15 @@ class KotiPoissa:
         self.muistetut = {k: v for k, v in (d.get("muistetut") or {}).items() if isinstance(v, (int, float))}
         self.esilammitetty = bool(d.get("esilammitetty"))
         self.viimeisin = d.get("viimeisin") if isinstance(d.get("viimeisin"), dict) else None
+        # Vanha tallenne: käsin valinnan aika on tilan muutosaika.
+        self.kasin_aika = d.get("kasin_aika") or (self.muutettu if self.lahde == "kasin" else None)
+        self.odota_ilmoitusta = bool(d.get("odota_ilmoitusta"))
 
     def talteen(self):
         return {"tila": self.tila, "lahde": self.lahde, "muutettu": self.muutettu, "paluu_aika": self.paluu_aika,
                 "jasenet": self.jasenet, "asetukset": self.asetukset, "muistetut": self.muistetut,
-                "esilammitetty": self.esilammitetty, "viimeisin": self.viimeisin}
+                "esilammitetty": self.esilammitetty, "viimeisin": self.viimeisin,
+                "kasin_aika": self.kasin_aika, "odota_ilmoitusta": self.odota_ilmoitusta}
 
     # ── Siirtymä ─────────────────────────────────────────────────────────────
 
@@ -147,11 +167,13 @@ class KotiPoissa:
             return None
         if any(j.get("tila") == "kotona" for j in self.jasenet.values()):
             return "kotona"
+        if not all(j.get("varma", True) for j in self.jasenet.values()):
+            return None              # jonkun «poissa» ilman luotettavaa aikaa
         viimeisin_lahto = max(float(j.get("muutettu") or 0) for j in self.jasenet.values())
         return "poissa" if nyt - viimeisin_lahto >= self.asetukset["lahtoviive_min"] * 60 else None
 
     def _laske(self, nyt):
-        if self.lahde == "kasin":
+        if self.lahde == "kasin" or self.odota_ilmoitusta:
             return []
         t = self.automaattinen_tila(nyt)
         return self._siirry(t, "lasnaolo", nyt) if t else []
@@ -163,14 +185,15 @@ class KotiPoissa:
             raise KotiPoissaVirhe("tila_ei_kelpaa")
         paluu = lue_aika(paluu_aika) if tila == "poissa" else None
         toimet = self._siirry(tila, "kasin", nyt)
+        self.kasin_aika, self.odota_ilmoitusta = nyt, False
         if tila == "poissa":
             if paluu != self.paluu_aika:
                 self.esilammitetty = False
             self.paluu_aika = paluu
         return toimet
 
-    def jasen(self, laite_id, nimi, tila, nyt):
-        """Puhelimen ilmoitus. Palauttaa (toimet, uusi_jasen)."""
+    def jasen(self, laite_id, nimi, tila, nyt, aika=None):
+        """Puhelimen ilmoitus. `aika` = tapahtuman aika puhelimessa (ISO). Palauttaa (toimet, uusi_jasen)."""
         if not isinstance(laite_id, str) or not LAITE_ID.match(laite_id):
             raise KotiPoissaVirhe("laite_ei_kelpaa")
         if tila not in TILAT:
@@ -180,15 +203,30 @@ class KotiPoissa:
         if uusi and len(self.jasenet) >= MAX_JASENIA:
             raise KotiPoissaVirhe("liikaa_jasenia")
         vanha = self.jasenet.get(laite_id) or {}
+        t = tapahtuman_aika(aika, nyt)
+        if t is not None and vanha.get("tapahtui") is not None and t < vanha["tapahtui"]:
+            return [], False             # myöhässä perille tullut vanhempi tapahtuma
         muuttui = uusi or vanha.get("tila") != tila
-        self.jasenet[laite_id] = {"nimi": n, "tila": tila, "muutettu": nyt if muuttui else vanha.get("muutettu", nyt)}
-        if muuttui and self.lahde == "kasin":
+        vanha_varma = not uusi and vanha.get("varma", True)
+        varma = tila == "kotona" or t is not None or (not muuttui and vanha_varma)
+        self.jasenet[laite_id] = {"nimi": n, "tila": tila, "muutettu": nyt if muuttui else vanha.get("muutettu", nyt),
+                                  "tapahtui": t if t is not None else vanha.get("tapahtui"), "varma": varma}
+        ennen_kasin_valintaa = t is not None and self.kasin_aika is not None and t <= float(self.kasin_aika)
+        if muuttui and varma and self.lahde == "kasin" and not ennen_kasin_valintaa:
             self.lahde = "lasnaolo"      # käsin asetus väistyy jäsenen seuraavasta muutoksesta
-        return (self._laske(nyt) if muuttui else []), uusi
+        odotti = self.odota_ilmoitusta and (tila == "kotona" or t is not None)
+        if odotti:
+            self.odota_ilmoitusta = False
+        return (self._laske(nyt) if muuttui or odotti or varma != vanha_varma else []), uusi
 
-    def poista_jasen(self, laite_id, nyt):
-        self.jasenet.pop(laite_id, None)
-        return self._laske(nyt)
+    def poista_jasen(self, laite_id):
+        """Vanha puhelin pois. 🔴 Ei toimia eikä tilan muutosta poistosta: jos jäljelle jää vain «poissa»-jäseniä kodin ollessa
+        Kotona, tila lasketaan vasta seuraavasta puhelimen ilmoituksesta."""
+        if not isinstance(laite_id, str) or laite_id not in self.jasenet:
+            raise KotiPoissaVirhe("jasenta_ei_ole")
+        del self.jasenet[laite_id]
+        if self.tila == "kotona" and self.jasenet and all(j.get("tila") == "poissa" for j in self.jasenet.values()):
+            self.odota_ilmoitusta = True
 
     def aika(self, nyt):
         """Tick (30 s): lähtöviiveen umpeutuminen ja esilämmitys."""

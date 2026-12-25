@@ -2647,7 +2647,10 @@ class Hallinta:
         return {"asetettu": True, "palautettavissa": False}
 
     async def _lasnaolo(self, tiedot):
-        return await self._kotipoissa_tee(lambda k: k.lasnaolo(tiedot.get("laite_id"), tiedot.get("nimi"), tiedot.get("tila")))
+        return await self._kotipoissa_tee(lambda k: k.lasnaolo(tiedot.get("laite_id"), tiedot.get("nimi"), tiedot.get("tila"), tiedot.get("aika")))
+
+    async def _lasnaolo_poista(self, tiedot):
+        return await self._kotipoissa_tee(lambda k: k.poista(tiedot.get("laite_id")))
 
     # ── 🔥 Lämmityksen aikataulu kotona (1.55.0, Niko 16.12.2026, klevra-home LAMMITYS-OHJAUS.md erä B) ──
     #

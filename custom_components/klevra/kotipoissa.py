@@ -78,10 +78,28 @@ class KotiPoissaHallinta:
         await self.tallenna()
         return self.kuvaus()
 
-    async def lasnaolo(self, laite_id, nimi, tila):
-        toimet, uusi = self.k.jasen(laite_id, nimi, tila, time.time())
+    async def lasnaolo(self, laite_id, nimi, tila, aika=None):
+        toimet, uusi = self.k.jasen(laite_id, nimi, tila, time.time(), aika)
         self._seuraaja(laite_id, uusi)
         await self._tee(toimet)
+        return self.kuvaus()
+
+    async def poista(self, laite_id):
+        """Omistaja poistaa vanhan puhelimen: jäsen ja sen `device_tracker` pois, ei toimia."""
+        from homeassistant.helpers import entity_registry as er
+
+        from .const import DOMAIN
+
+        self.k.poista_jasen(laite_id)
+        await self.tallenna()
+        e = self.seuraajat.pop(laite_id, None)
+        rekisteri = er.async_get(self.hass)
+        eid = rekisteri.async_get_entity_id("device_tracker", DOMAIN, "klevra_lasnaolo_" + laite_id)
+        if eid:
+            rekisteri.async_remove(eid)          # poistaa myös käynnissä olevan entiteetin
+        elif e is not None and e.hass is not None:
+            await e.async_remove()
+        self._paivita()
         return self.kuvaus()
 
     # ── Sisäiset ─────────────────────────────────────────────────────────────
