@@ -359,6 +359,17 @@ async def _kaynnista_merkinta(hass, entry):
     kuorma = KuormaHa(hass)
     hass.data[KUORMA_AVAIN] = kuorma
     await kuorma.lataa()
+    # 🛟 Laturin katkosuoja (laturivahti_ha.py, testikoti): virhe ei saa estää käynnistystä.
+    try:
+        from .laturivahti_ha import VAHTI_AVAIN as LATURI_AVAIN, LaturivahtiHa
+
+        if hass.data.get(LATURI_AVAIN) is not None:
+            hass.data[LATURI_AVAIN].lopeta()
+        laturivahti = LaturivahtiHa(hass)
+        await laturivahti.lataa()
+        hass.data[LATURI_AVAIN] = laturivahti
+    except Exception:  # noqa: BLE001
+        _LOGGER.exception("laturin katkosuoja ei käynnistynyt")
     # ⚡ 1.16.0: arvioitu teho ja energia laitteille ilman omaa mittausta (sensor.py, asetus «Laitteiden tehot»).
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
     # 🌀 1.23.0: oppiva kylpyhuoneen puhallin kotona (puhallin.py, oppiva.py).
@@ -1115,9 +1126,20 @@ class Klevrasilta:
                 continue
             return vastaus
 
+    async def _laturivahti(self, data):
+        """🛟 Katkosuojan lupa jokaisesta vastauksesta; virhe ei saa pysäyttää siltaa."""
+        vahti = self.hass.data.get("klevra_laturivahti")
+        if vahti is None:
+            return
+        try:
+            await vahti.vastaus(data)
+        except Exception:  # noqa: BLE001
+            _LOGGER.exception("laturin katkosuojan lupa ei päivittynyt")
+
     async def _kasittele(self, data):
         """Vastauksen uusi tunnus, komennot ja tehtävät. Palvelin antaa kunkin vain kerran, joten jokainen vastaus käsitellään."""
         await kierra_tunnus(self, data)
+        await self._laturivahti(data)
         for komento in data.get("komennot") or []:
             await self._aja_komento(komento)
         if data.get("komennot"):

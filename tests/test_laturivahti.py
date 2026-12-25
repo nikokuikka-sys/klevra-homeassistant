@@ -1,0 +1,74 @@
+"""🛟 Laturin katkosuoja: laskee kerran minimiin, ei koskaan nosta eikä kytke päälle."""
+import importlib.util
+from pathlib import Path
+
+spec = importlib.util.spec_from_file_location("laturivahti", Path(__file__).parents[1] / "custom_components" / "klevra" / "laturivahti.py")
+M = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(M)
+
+V, K = "number.laturi_virta", "switch.laturi"
+LUPA = [{"virta_entity": V, "kytkin_entity": K, "min_a": 6, "voimassa_s": 180}]
+
+
+def koti(virta=16.0, kytkin="on", mn=6):
+    return lambda e: {"arvo": virta, "min": mn, "max": 32} if e == V else {"tila": kytkin}
+
+
+def vahti(nyt=1000.0):
+    v = M.Laturivahti()
+    v.paivita(LUPA, nyt)
+    return v
+
+
+def test_lupa_voimassa_ei_komentoja():
+    v = vahti()
+    assert v.tick(1179.0, koti()) == [] and v.katto(V, 1179.0) is None
+
+
+def test_vanhentunut_laskee_kerran_minimiin():
+    v = vahti()
+    assert v.tick(1180.0, koti()) == [("virta", V, 6)]
+    assert v.tick(1500.0, koti(virta=16.0)) == []          # käyttäjä nosti: ei toista kertaa
+    assert v.katto(V, 1500.0) == 6
+
+
+def test_ei_koskaan_nosta_eika_kytke():
+    for virta, kytkin in ((6.0, "on"), (4.0, "on"), (16.0, "off"), (None, "on"), (16.0, "unavailable")):
+        assert vahti().tick(2000.0, koti(virta, kytkin)) == []
+
+
+def test_kytkin_paalle_katkon_aikana_laskee_silloin():
+    v = vahti()
+    assert v.tick(2000.0, koti(kytkin="off")) == []
+    assert v.tick(2010.0, koti(kytkin="on")) == [("virta", V, 6)]
+
+
+def test_uusi_lupa_virittaa_uudelleen():
+    v = vahti()
+    v.tick(2000.0, koti())
+    v.paivita(LUPA, 2100.0)
+    assert v.katto(V, 2100.0) is None and v.tick(2300.0, koti()) == [("virta", V, 6)]
+
+
+def test_vastaus_ilman_rivia_purkaa():
+    for tyhja in (None, [], "x"):
+        v = vahti()
+        v.paivita(tyhja, 1001.0)
+        assert v.a == {} and v.tick(5000.0, koti()) == []
+
+
+def test_lupa_enintaan_3_min_ja_kelvoton_ohitetaan():
+    v = M.Laturivahti()
+    v.paivita([{**LUPA[0], "voimassa_s": 9999}], 0.0)
+    assert v.tick(179.0, koti()) == [] and v.tick(180.0, koti()) != []
+    v.paivita([{**LUPA[0], "virta_entity": "light.x"}, {**LUPA[0], "voimassa_s": 0}], 0.0)
+    assert v.a == {}
+
+
+def test_uudelleenkaynnistys_lupa_vanhentunut_armoajan_jalkeen():
+    talteen = vahti().talteen()
+    v = M.Laturivahti(talteen, 50.0)
+    assert v.tick(50.0 + M.KAYNNISTYS_ARMO_S - 1, koti()) == []
+    assert v.tick(50.0 + M.KAYNNISTYS_ARMO_S, koti()) == [("virta", V, 6)]
+    jalkeen = M.Laturivahti(v.talteen(), 0.0)
+    assert jalkeen.tick(1000.0, koti()) == []          # jo lauennut ennen käynnistystä: ei uutta komentoa
