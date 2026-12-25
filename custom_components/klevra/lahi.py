@@ -210,29 +210,73 @@ def _tahti_ok(avain, nyt=None) -> bool:
     return True
 
 
-async def osoitteet(hass) -> list:
-    """Kotiverkon osoitteet, joista sovellus kokeilee (ensin nopein). Ei koskaan ulkoista osoitetta."""
+OSOITTEITA_ENINTAAN = 3
+#: Home Assistant OS:n sisäiset verkot: puhelin ei tavoita niitä.
+_SISAISET_SOVITTIMET = ("lo", "docker", "hassio", "veth", "br-")
+
+
+def nykyiset_ipt(sovittimet, lahde=None) -> list:
+    """Yksityiset IPv4-osoitteet, joilla kotiverkosta pääsee nyt: `lahde` (oletusreitin osoite) ensin. `sovittimet` = [(nimi, osoite)]. Puhdas."""
+    from ipaddress import ip_address
+
     ulos = []
+    for nimi, o in sovittimet:
+        try:
+            a = ip_address(str(o))
+        except ValueError:
+            continue
+        if a.version != 4 or not a.is_private or a.is_loopback or a.is_link_local or str(nimi).startswith(_SISAISET_SOVITTIMET) or str(a) in ulos:
+            continue
+        ulos.insert(0, str(a)) if str(a) == lahde else ulos.append(str(a))
+    return ulos
+
+
+def _lue_verkko():
+    """Verkkosovittimien osoitteet juuri nyt. 🔴 HA:n `async_get_adapters` muistaa käynnistyshetken, joten reitittimen vaihdon tai uuden osoitteen jälkeen se antaa
+    vanhan osoitteen, kunnes HA käynnistetään uudelleen. UDP-yhteyden avaus ei lähetä mitään: se kertoo vain, mistä osoitteesta liikenne lähtisi."""
+    import socket
+
+    import ifaddr
+
+    lahde = None
+    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
+        try:
+            s.connect(("8.8.8.8", 80))
+            lahde = s.getsockname()[0]
+        except OSError:
+            pass
+    return [(a.name, ip.ip) for a in ifaddr.get_adapters() for ip in a.ips if isinstance(ip.ip, str)], lahde
+
+
+async def osoitteet(hass) -> list:
+    """Kotiverkon osoitteet, joista sovellus kokeilee kaikkia rinnakkain. Nykyiset verkkosovittimien osoitteet ensin, sitten käyttäjän asettama sisäinen osoite.
+    HA:n käynnistyshetken osoite vain, jos nykyisiä ei saada. Ei koskaan ulkoista osoitetta eikä osoitteita lokiin."""
+    portti = getattr(getattr(hass, "http", None), "server_port", None) or 8123
+    try:
+        ulos = [f"http://{ip}:{portti}" for ip in nykyiset_ipt(*await hass.async_add_executor_job(_lue_verkko))]
+    except Exception:  # noqa: BLE001 — HA:n oma tieto varalla
+        ulos = []
+    if ulos and not getattr(hass.config, "internal_url", None):
+        return ulos[:OSOITTEITA_ENINTAAN]
+    ulos = ulos[:OSOITTEITA_ENINTAAN - 1]      # tila sisäiselle osoitteelle
     try:
         from homeassistant.helpers.network import get_url
 
         u = get_url(hass, allow_internal=True, allow_external=False, allow_cloud=False, prefer_external=False)
-        if u:
+        if u and u.rstrip("/") not in ulos:
             ulos.append(u.rstrip("/"))
     except Exception:  # noqa: BLE001
         pass
-    try:
-        from homeassistant.components.network import async_get_source_ip
+    if not ulos:
+        try:
+            from homeassistant.components.network import async_get_source_ip
 
-        ip = await async_get_source_ip(hass)
-        portti = getattr(getattr(hass, "http", None), "server_port", None) or 8123
-        if ip:
-            u = f"http://{ip}:{portti}"
-            if u not in ulos:
-                ulos.append(u)
-    except Exception:  # noqa: BLE001
-        pass
-    return ulos[:3]
+            ip = await async_get_source_ip(hass)
+            if ip:
+                ulos.append(f"http://{ip}:{portti}")
+        except Exception:  # noqa: BLE001
+            pass
+    return ulos
 
 
 def rekisteroi(hass, avain: LahiAvain):
