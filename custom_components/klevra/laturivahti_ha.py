@@ -52,7 +52,8 @@ class LaturivahtiHa:
             try:
                 await self.hass.services.async_call(eid.split(".", 1)[0], "set_value", {"entity_id": eid, "value": arvo}, blocking=True)
                 _LOGGER.warning("laturivahti %s laski minimiin %s A: palvelimesta ei kuulunut", eid, arvo)
-            except Exception as e:  # noqa: BLE001 — uusitaan VARMISTUS_S kuluttua (yritysten katto pätee)
+            except Exception as e:  # noqa: BLE001 — uusitaan VARMISTUS_S kuluttua, eikä epäonnistunut kutsu kuluta yritystä
+                self.v.epaonnistui(eid)
                 _LOGGER.warning("laturivahti %s epäonnistui: %s", eid, type(e).__name__)
                 continue
             for r_eid, r in lataus.a.a.items():        # aikataulu ei saa tulkita tätä käsin-muutokseksi

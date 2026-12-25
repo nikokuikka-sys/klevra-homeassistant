@@ -2,7 +2,8 @@
 
 Palvelimen ohjaamassa kuormanhallinnassa jokainen palvelimen vastaus uusii laturin luvan (`laturivahti`-kenttä, enintään 3 min).
 Jos palvelimesta ei kuulu siihen mennessä, laturin virta lasketaan KERRAN minimiin. 🔴 Vahti ei koskaan nosta virtaa eikä kytke päälle.
-🔴 Lasku varmistetaan: ellei virta ole käynyt minimissä `VARMISTUS_S` kuluttua, komento uusitaan, enintään `YRITYKSET` kertaa. Kun virta on
+🔴 Lasku varmistetaan: ellei virta ole käynyt minimissä `VARMISTUS_S` kuluttua, komento uusitaan, enintään `YRITYKSET` kertaa (poikkeukseen päättynyt kutsu ei kuluta yritystä, vaan sitä yritetään niin kauan kuin
+katko jatkuu). Kun virta on
 käynyt minimissä, myöhempi nosto on käyttäjän oma eikä siihen kosketa.
 ⚠️ Vahti ei takaa, että pääsulake kestää: lasku tulee vasta luvan vanhennuttua (enintään 3 min), ja talon muu kulutus voi yhä ylikuormittaa.
 🔴 Palvelimen lista ilman laturin riviä (paikallinen ohjaus, Varttivahti, kytkin pois) purkaa vahdin. Puuttuva kenttä (vanha tai
@@ -93,3 +94,10 @@ class Laturivahti:
             r["lauennut"], r["yritykset"], r["lahetetty"] = True, r["yritykset"] + 1, nyt
             toimet.append(("virta", eid, kohde))
         return toimet
+
+    def epaonnistui(self, virta_eid) -> None:
+        """🔴 Kutsu päättyi poikkeukseen: komento ei mennyt perille, joten se ei kuluta yritystä (pääkoodari 2). Uusi yritys `VARMISTUS_S`
+        kuluttua (`lahetetty` jää). Yritysten katto koskee vain onnistuneita kutsuja, joita laturi ei tottele."""
+        r = self.a.get(virta_eid)
+        if r is not None and r["yritykset"] > 0:
+            r["yritykset"] -= 1

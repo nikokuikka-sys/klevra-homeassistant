@@ -125,3 +125,36 @@ def test_vahvistus_sailyy_uudelleenkaynnistyksen_yli():
     assert M.Laturivahti(v.talteen(), 0.0).tick(100.0, koti(virta=16.0)) == []
     w = vahti(); w.tick(1180.0, koti())                        # komento lähti, perille menoa ei nähty
     assert M.Laturivahti(w.talteen(), 0.0).tick(100.0, koti(virta=16.0)) == [("virta", V, 6)]
+
+
+def test_poikkeukseen_paattyva_kutsu_ei_kuluta_yritysta():
+    """HA-kerros ilman Home Assistantia: `_tick` poimitaan lähteestä. Laturin integraatio on virhetilassa ensimmäisen minuutin."""
+    import asyncio
+    import logging
+
+    lahde = (Path(__file__).parents[1] / "custom_components" / "klevra" / "laturivahti_ha.py").read_text(encoding="utf-8")
+    kello = type("T", (), {"t": 0.0, "monotonic": lambda self: self.t, "time": lambda self: self.t})()
+    nimet = {"time": kello, "LATAUS_AVAIN": "lataus", "KUORMA_AVAIN": "kuorma", "_LOGGER": logging.getLogger("t")}
+    exec("class H:\n" + lahde[lahde.index("    async def _tick"):], nimet)
+
+    kutsut = []
+
+    async def kutsu(*a, **k):
+        kutsut.append(kello.t)
+        if kello.t < 1245.0:
+            raise RuntimeError("ei vielä valmis")
+
+    async def tallenna(_data):
+        pass
+
+    h = nimet["H"]()
+    h.v = vahti()
+    h._varasto = type("S", (), {"async_save": staticmethod(tallenna)})()
+    lataus = type("L", (), {"laite": staticmethod(koti(virta=16.0)), "a": type("A", (), {"a": {}})()})()
+    h.hass = type("S", (), {"data": {"lataus": lataus}, "services": type("P", (), {"async_call": staticmethod(kutsu)})()})()
+    for t in range(1180, 1780, 10):
+        kello.t = float(t)
+        asyncio.run(h._tick(None))
+    # 30 s välein epäonnistuneet (1180, 1210, 1240), sitten kolme onnistunutta, joita laturi ei tottele
+    assert kutsut == [1180, 1210, 1240, 1270, 1300, 1330]
+    assert h.v.a[V]["yritykset"] == M.YRITYKSET
