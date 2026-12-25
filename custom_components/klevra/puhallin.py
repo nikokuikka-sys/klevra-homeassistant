@@ -228,6 +228,26 @@ class OppivatPuhaltimet:
         self._kuuntele()
         await self.tallenna()
 
+    async def paata_sauna(self):
+        """«Lopeta saunatila» käsin: kuivaus heti jokaisella puhaltimella, jolla sauna oli käynnissä. → montako aloitti."""
+        n = 0
+        for pid in list(self.data):
+            if self.oppivat[pid].paata_sauna(time.time()) == "paalle":
+                self.omat[pid] = True
+                await self._ohjaa(pid, True)
+                self._paivita_anturit(pid)
+                n += 1
+        if n:
+            await self.tallenna()
+        return n
+
+    async def aloita_sauna(self):
+        """«Aloita saunatila» käsin: aiempi käsin lopetus ei enää estä saunan tunnistusta."""
+        for pid in list(self.data):
+            if self.oppivat[pid].sauna_ohitus:
+                self.oppivat[pid].sauna_ohitus = False
+                self._arvioi(pid)
+
     # ── Seuranta ─────────────────────────────────────────────────────────────
 
     def lopeta(self):

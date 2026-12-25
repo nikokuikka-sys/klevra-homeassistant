@@ -6,9 +6,10 @@ käynnissä, ja käynnistyksessä palauttaa sen: jäähtyneessä saunassa ajaa l
 Kaikki tieto luetaan saunatilan omista automaatioista; omia rajoja ei keksitä."""
 import logging
 import time
+from collections import deque
 
 from homeassistant.const import EVENT_HOMEASSISTANT_STARTED
-from homeassistant.core import callback
+from homeassistant.core import Context, callback
 from homeassistant.helpers.event import async_call_later
 from homeassistant.helpers.storage import Store
 
@@ -24,18 +25,31 @@ def _lista(x):
     return x if isinstance(x, list) else ([] if x is None else [x])
 
 
+def sauna_valot(conf):
+    """Alkuautomaation sytyttämät valot ja kytkimet."""
+    ulos = []
+    for a in _lista(conf.get("actions") or conf.get("action")):
+        if isinstance(a, dict) and (a.get("service") or a.get("action")) in ("light.turn_on", "switch.turn_on"):
+            ulos += [e for e in _lista((a.get("target") or {}).get("entity_id") or (a.get("data") or {}).get("entity_id")) if isinstance(e, str)]
+    return ulos
+
+
 class SaunaPalautus:
     def __init__(self, hass):
         self.hass = hass
         self._varasto = Store(hass, 1, "klevra.saunapalautus")
         self.kaynnissa = {}      # alkuautomaation tunnus → alkuhetki (epoch s)
+        self.ennen = {}          # alkuautomaation tunnus → {valo: {"tila", "kirkkaus"}} ennen saunaa
+        self._ajot = deque(maxlen=50)   # automaatioiden ajojen kontekstit: niistä käynnistetty ajo ei ole käsin painettu
         self._purut = []
         self._ajastimet = []
 
     async def lataa(self):
         d = await self._varasto.async_load()
         self.kaynnissa = {k: v for k, v in ((d or {}).get("kaynnissa") or {}).items() if isinstance(v, (int, float))}
-        self._purut = [self.hass.bus.async_listen("state_changed", self._muuttui)]
+        self.ennen = {k: v for k, v in ((d or {}).get("ennen") or {}).items() if isinstance(v, dict)}
+        self._purut = [self.hass.bus.async_listen("state_changed", self._muuttui),
+                       self.hass.bus.async_listen("automation_triggered", self._ajettu)]
         if self.hass.is_running:
             await self.palauta()
         else:
@@ -70,7 +84,81 @@ class SaunaPalautus:
                 return
         else:
             return
-        self._varasto.async_delay_save(lambda: {"kaynnissa": self.kaynnissa}, 1)
+        self._tallenna()
+
+    @callback
+    def _tallenna(self):
+        self._varasto.async_delay_save(lambda: {"kaynnissa": self.kaynnissa, "ennen": self.ennen}, 1)
+
+    # ── alku ja käsin lopetus ──
+    def valon_tila(self, eid):
+        s = self.hass.states.get(eid)
+        return None if s is None else {"tila": s.state, "kirkkaus": s.attributes.get("brightness")}
+
+    def muista_ennen(self, alku, eid):
+        """Valon tila ennen kuin saunatila koskee siihen (vain ensimmäinen kerta)."""
+        t = self.valon_tila(eid)
+        if t is not None and t["tila"] in ("on", "off"):
+            self.ennen.setdefault(alku, {}).setdefault(eid, t)
+            self._tallenna()
+
+    @callback
+    def _ajettu(self, tapahtuma):
+        tila = self.hass.states.get(tapahtuma.data.get("entity_id") or "")
+        tunnus = str(tila.attributes.get("id") or "") if tila is not None else ""
+        kasin = tapahtuma.data.get("source") is None and tapahtuma.context.parent_id not in self._ajot
+        self._ajot.append(tapahtuma.context.id)
+        if not tunnus.startswith(ALKU) or tunnus.endswith("_liike"):
+            return
+        if tunnus.endswith("_pois"):
+            if kasin:
+                self._ajastimet.append(async_call_later(self.hass, 2, self._kasin_lopetus(tunnus[: -len("_pois")])))
+            return
+        autot = self._automaatiot()
+        liike = autot.get(tunnus + "_liike")
+        if liike is None or self.hass.states.get(liike[0]).state != "on":       # uusi sauna, ei tarkistuksen uusinta
+            self.ennen.pop(tunnus, None)
+        for eid in sauna_valot(autot.get(tunnus, ("", {}))[1]):
+            self.muista_ennen(tunnus, eid)
+        puhaltimet = self.hass.data.get("klevra_puhaltimet")
+        if kasin and puhaltimet is not None:
+            self.hass.async_create_task(puhaltimet.aloita_sauna())
+
+    def _kasin_lopetus(self, alku):
+        """«Lopeta saunatila»: puhallin kuivaa heti, ja valot palaavat tavalliseen — liikkeessä liikevalaistus, muuten pois."""
+        async def aja(_hetki):
+            try:
+                puhaltimet = self.hass.data.get("klevra_puhaltimet")
+                if puhaltimet is not None:
+                    await puhaltimet.paata_sauna()
+                await self._valot_tavalliseen(alku)
+            except Exception:  # noqa: BLE001
+                _LOGGER.exception("saunatilan käsin lopetus: %s", alku)
+
+        return aja
+
+    async def _valot_tavalliseen(self, alku):
+        from . import suojatut
+
+        autot = self._automaatiot()
+        lopuksi = [(eid, conf) for tunnus, (eid, conf) in autot.items() if tunnus.startswith(VALOT) and tunnus.endswith(alku[len(ALKU):])]
+        anturi = next((str(e) for _eid, conf in lopuksi for t in _lista(conf.get("triggers") or conf.get("trigger")) if isinstance(t, dict)
+                       for e in _lista(t.get("entity_id")) if str(e).startswith("binary_sensor.")), None)
+        liike = self.hass.states.get(anturi) if anturi else None
+        if liike is None or liike.state != "off":
+            # Liikettä (tai ei tietoa): ketään ei jätetä pimeään. Tavallinen liikevalaistus ajetaan heti.
+            for eid, conf in autot.values():
+                if liike is not None and liike.state == "on" and any(
+                        isinstance(t, dict) and anturi in _lista(t.get("entity_id")) and t.get("to") == "on"
+                        for t in _lista(conf.get("triggers") or conf.get("trigger"))):
+                    tunnus = str(self.hass.states.get(eid).attributes.get("id") or "")
+                    if not tunnus.startswith("klevra_psauna"):
+                        await self._kutsu("trigger", eid, skip_condition=False)
+            return
+        for eid, _conf in lopuksi:
+            await self._kutsu("turn_off", eid)
+        for valo in sauna_valot(autot.get(alku, ("", {}))[1]):
+            await suojatut.kutsu(self.hass, valo.split(".", 1)[0], "turn_off", {"entity_id": valo}, blocking=False)
 
     # ── palautus ──
     def _automaatiot(self):
@@ -121,7 +209,10 @@ class SaunaPalautus:
         async def _paata(_hetki=None):
             tila = self.hass.states.get(liike[0])
             if tila is not None and tila.state == "on":
-                await self._kutsu("trigger", pois[0], skip_condition=True)
+                konteksti = Context()
+                self._ajot.append(konteksti.id)          # turva-aika tai jäähtyminen: ei käsin painettu lopetus
+                await self.hass.services.async_call("automation", "trigger", {"entity_id": pois[0], "skip_condition": True},
+                                                    blocking=True, context=konteksti)
 
         if jaljella <= 0:
             await _paata()

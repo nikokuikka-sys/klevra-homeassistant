@@ -180,6 +180,8 @@ class Oppiva:
         # `sauna_anturi` asetetaan puhaltimelta joka arviolla (ei talteen): ilman sitä vanha yhden anturin sääntö.
         self.sauna_anturi = False
         self.sauna_l = t.get("sauna_l")
+        # 🧖 Käsin lopetettu saunatila (Niko 25.12.2026): kuumaa löylyhuonetta ei tulkita saunaksi ennen jäähtymistä tai «Aloita».
+        self.sauna_ohitus = bool(t.get("sauna_ohitus"))
         # Käyrän saunasarja omana listanaan [aika, °C]: vanha sovellus hylkää 5 arvon käyräpisteet (r.count == 4).
         self.kayra_s = [list(x) for x in (t.get("kayra_s") or []) if isinstance(x, (list, tuple)) and len(x) == 2][-KAYRA_PISTEITA:]
         # Löylyhuoneen lyhyt ikkuna (nousu 20 min) ja saunakerran huippu (jäähtymisen tunnistus).
@@ -207,7 +209,7 @@ class Oppiva:
             "viimeisin": self.viimeisin, "lampo": self.lampo, "alkuanalyysi": self.alkuanalyysi,
             "kayra": self.kayra, "lyhyt_l": self.lyhyt_l, "sauna_huippu_l": self.sauna_huippu_l, "este_taso": self.este_taso,
             "kasin_pois": self.kasin_pois, "kasin_yo_asti": self.kasin_yo_asti, "tauko_pohja": self.tauko_pohja, "tauko_alkoi": self.tauko_alkoi,
-            "sauna_l": self.sauna_l, "kayra_s": self.kayra_s, "lyhyt_s": self.lyhyt_s, "sauna_huippu_s": self.sauna_huippu_s,
+            "sauna_l": self.sauna_l, "sauna_ohitus": self.sauna_ohitus, "kayra_s": self.kayra_s, "lyhyt_s": self.lyhyt_s, "sauna_huippu_s": self.sauna_huippu_s,
         }
 
     # ── Oppiminen ─────────────────────────────────────────────────────────────
@@ -256,6 +258,17 @@ class Oppiva:
         self._lopeta(nyt, "kasin_pois")
         self._tauolle(nyt)
         self.kasin_pois = True
+
+    def paata_sauna(self, nyt):
+        """🧖 «Lopeta saunatila» käsin: kuivaus alkaa heti samoilla rajoilla ja enimmäisajalla, vaikka löylyhuone on yhä kuuma.
+        Palauttaa 'paalle', jos kuivaus alkoi; None, jos puhaltimella ei ollut saunaa käynnissä."""
+        kuuma = self.sauna_anturi and self.sauna_l is not None and self.sauna_l >= self.aset["sauna_raja"] - 10
+        if not self.profiili["sauna"] or not (self.tila == "sauna" or kuuma) or self.tila == "kuivaus":
+            return None
+        self.sauna_ohitus = True
+        self.kuivaus_asti = nyt + self.aset["kuivaus_max_min"] * 60
+        kosteus = self.viimeisin if self.viimeisin is not None else 0.0
+        return self._aloita(nyt, "kuivaus", "saunan_jalkeen", kosteus)
 
     def _tauolle(self, nyt):
         self.tila, self.tauko_asti = "tauko", nyt + self.aset["tauko_min"] * 60
@@ -464,6 +477,11 @@ class Oppiva:
             lampo = None
         # 🧖 #412: «Sauna, kun lämpö yli 70 °C» lukee löylyhuoneen anturia, jos se on; muuten vanhaan tapaan ainoaa anturia.
         sauna_l = (self.sauna_l if self.sauna_anturi else lampo) if self.profiili["sauna"] else None
+        if self.sauna_ohitus:
+            if sauna_l is not None and sauna_l < a["sauna_raja"] - 10:
+                self.sauna_ohitus = False      # jäähtynyt: seuraava lämpeneminen on uusi sauna
+            else:
+                sauna_l, lampo = None, None
         # 🧖 Löylyhuone lämpenee (≥ SAUNA_NOUSU °C 20 minuutissa) → saunatila jo lämmityksen aikana, ennen 70 °C:ta. Muuten
         # kylpyhuoneen kosteusraja voisi käynnistää puhaltimen saunan aikana (Home 1 16.12.2026, «Saunatila»-automaatio #414).
         if self.sauna_anturi and sauna_l is not None:

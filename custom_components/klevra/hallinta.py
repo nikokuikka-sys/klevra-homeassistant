@@ -3954,10 +3954,30 @@ class Hallinta:
 
         from . import suojatut
 
-        ennen, n = valot(vanha), 0
-        for eid, (palvelu, data) in valot(uusi).items():
+        ennen, uudet, n = valot(vanha), valot(uusi), 0
+        muisti = self.hass.data.get("klevra_saunapalautus")
+        alku = tunnus
+        for eid, (palvelu, data) in ennen.items():     # poistettu valo takaisin tilaan ennen saunaa, ellei asukas ole säätänyt sitä
+            tila = self.hass.states.get(eid)
+            aiempi = (muisti.ennen.get(alku) or {}).get(eid) if muisti is not None else None
+            if eid in uudet or tila is None or aiempi is None or tila.state != "on":
+                continue
+            pct, nyt_k = data.get("brightness_pct"), tila.attributes.get("brightness")
+            if pct is not None and nyt_k is not None and abs(nyt_k - pct * 255 / 100) > 13:
+                continue                                # käsin säädetty
+            domain = eid.split(".", 1)[0]
+            try:
+                if aiempi["tila"] == "off":
+                    await suojatut.kutsu(self.hass, domain, "turn_off", {"entity_id": eid}, blocking=False)
+                elif aiempi.get("kirkkaus") is not None and domain == "light":
+                    await suojatut.kutsu(self.hass, domain, "turn_on", {"entity_id": eid, "brightness": aiempi["kirkkaus"]}, blocking=False)
+            except Exception:  # noqa: BLE001
+                _LOGGER.warning("saunatilasta poistettua valoa ei saatu palautettua")
+        for eid, (palvelu, data) in uudet.items():
             if eid in ennen:
                 continue
+            if muisti is not None:
+                muisti.muista_ennen(alku, eid)
             domain, nimi = palvelu.split(".", 1)
             try:
                 await suojatut.kutsu(self.hass, domain, nimi, {"entity_id": eid, **data}, blocking=False)
