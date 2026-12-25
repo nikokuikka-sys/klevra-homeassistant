@@ -45,20 +45,19 @@ class LaturivahtiHa:
         if lataus is None:
             return
         kuorma = self.hass.data.get(KUORMA_AVAIN)
-        toimet = self.v.tick(time.monotonic(), lataus.laite)
+        ennen = self.v.talteen()
+        # Paikallinen kuormanhallinta ohjaa: ei toista ohjaajaa, eikä vahti merkitse itseään lauenneeksi.
+        toimet = self.v.tick(time.monotonic(), lataus.laite, (lambda e: e in kuorma.k.a) if kuorma is not None else None)
         for _laji, eid, arvo in toimet:
-            if kuorma is not None and eid in kuorma.k.a:
-                continue          # paikallinen kuormanhallinta ohjaa: ei toista ohjaajaa
             try:
                 await self.hass.services.async_call(eid.split(".", 1)[0], "set_value", {"entity_id": eid, "value": arvo}, blocking=True)
                 _LOGGER.warning("laturivahti %s laski minimiin %s A: palvelimesta ei kuulunut", eid, arvo)
-            except Exception as e:  # noqa: BLE001
-                self.v.a[eid]["lauennut"] = False      # yritetään uudelleen
+            except Exception as e:  # noqa: BLE001 — uusitaan VARMISTUS_S kuluttua (yritysten katto pätee)
                 _LOGGER.warning("laturivahti %s epäonnistui: %s", eid, type(e).__name__)
                 continue
             for r_eid, r in lataus.a.a.items():        # aikataulu ei saa tulkita tätä käsin-muutokseksi
                 od = r.get("odotettu")
                 if r_eid == eid and od:
                     od["virta"], od["aika"], od["vahvistettu"] = arvo, time.time(), False
-        if toimet:
+        if self.v.talteen() != ennen:
             await self._varasto.async_save(self.v.talteen())

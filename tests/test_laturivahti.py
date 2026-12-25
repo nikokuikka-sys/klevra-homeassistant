@@ -28,6 +28,7 @@ def test_lupa_voimassa_ei_komentoja():
 def test_vanhentunut_laskee_kerran_minimiin():
     v = vahti()
     assert v.tick(1180.0, koti()) == [("virta", V, 6)]
+    assert v.tick(1215.0, koti(virta=6.0)) == []           # lasku meni perille
     assert v.tick(1500.0, koti(virta=16.0)) == []          # käyttäjä nosti: ei toista kertaa
     assert v.katto(V, 1500.0) == 6
 
@@ -75,6 +76,7 @@ def test_uudelleenkaynnistys_lupa_vanhentunut_armoajan_jalkeen():
     v = M.Laturivahti(talteen, 50.0)
     assert v.tick(50.0 + M.KAYNNISTYS_ARMO_S - 1, koti()) == []
     assert v.tick(50.0 + M.KAYNNISTYS_ARMO_S, koti()) == [("virta", V, 6)]
+    v.tick(50.0 + M.KAYNNISTYS_ARMO_S + 40, koti(virta=6.0))
     jalkeen = M.Laturivahti(v.talteen(), 0.0)
     assert jalkeen.katto(V, 0.0) == 6                  # 🔴 jo lauennut: aikataulu ei saa nostaa edes armoaikana
     assert jalkeen.tick(1000.0, koti()) == []          # eikä uutta komentoa
@@ -104,3 +106,22 @@ def test_armoaikana_katto_patee_heti_mutta_laskua_ei_tehda():
     assert v.katto(V, 51.0) == 6 and v.tick(51.0, koti()) == []
     v.paivita(LUPA, 60.0)
     assert v.katto(V, 60.0) is None and v.tick(61.0, koti()) == []
+
+
+def test_tottelematon_laturi_uusitaan_enintaan_kolme_kertaa():
+    v = vahti()
+    komennot = [t for t in range(1180, 1780, 10) if v.tick(float(t), koti(virta=16.0))]
+    assert komennot == [1180, 1210, 1240]
+
+
+def test_paikallisen_ohjaajan_aikana_ei_merkita_lauenneeksi():
+    v = vahti()
+    assert v.tick(1200.0, koti(), lambda e: True) == [] and v.a[V]["lauennut"] is False
+    assert v.tick(1400.0, koti(), lambda e: False) == [("virta", V, 6)]   # paikallinen päättyi saman katkon aikana
+
+
+def test_vahvistus_sailyy_uudelleenkaynnistyksen_yli():
+    v = vahti(); v.tick(1180.0, koti()); v.tick(1215.0, koti(virta=6.0))
+    assert M.Laturivahti(v.talteen(), 0.0).tick(100.0, koti(virta=16.0)) == []
+    w = vahti(); w.tick(1180.0, koti())                        # komento lähti, perille menoa ei nähty
+    assert M.Laturivahti(w.talteen(), 0.0).tick(100.0, koti(virta=16.0)) == [("virta", V, 6)]
