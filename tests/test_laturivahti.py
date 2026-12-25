@@ -50,8 +50,13 @@ def test_uusi_lupa_virittaa_uudelleen():
     assert v.katto(V, 2100.0) is None and v.tick(2300.0, koti()) == [("virta", V, 6)]
 
 
-def test_vastaus_ilman_rivia_purkaa():
-    for tyhja in (None, [], "x"):
+def test_puuttuva_kentta_ei_pura_eika_uusi():
+    v = vahti()
+    assert v.paivita(None, 1100.0) is False and v.tick(1180.0, koti()) == [("virta", V, 6)]
+
+
+def test_tyhja_lista_purkaa():
+    for tyhja in ([], "x"):
         v = vahti()
         v.paivita(tyhja, 1001.0)
         assert v.a == {} and v.tick(5000.0, koti()) == []

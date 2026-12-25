@@ -2,7 +2,8 @@
 
 Palvelimen ohjaamassa kuormanhallinnassa jokainen palvelimen vastaus uusii laturin luvan (`laturivahti`-kenttä, enintään 3 min).
 Jos palvelimesta ei kuulu siihen mennessä, laturin virta lasketaan KERRAN minimiin. 🔴 Vahti ei koskaan nosta virtaa eikä kytke päälle.
-🔴 Vastaus ilman laturin riviä (paikallinen ohjaus, Varttivahti, kytkin pois, vanha palvelin) purkaa vahdin.
+🔴 Palvelimen lista ilman laturin riviä (paikallinen ohjaus, Varttivahti, kytkin pois) purkaa vahdin. Puuttuva kenttä (vanha tai
+peruttu palvelin) ei pura eikä uusi: lupa vanhenee ja virta lasketaan (turvallinen suunta).
 🔴 Uudelleenkäynnistyksen jälkeen lupa on vanhentunut (vain lyhyt armoaika ensimmäiselle vastaukselle). Lupa mitataan kodin monotonisella
 kellolla vastaanotosta, ei palvelimen aikaleimasta."""
 from __future__ import annotations
@@ -38,7 +39,9 @@ class Laturivahti:
         return {eid: {"kytkin": r["kytkin"], "min_a": r["min_a"], "lauennut": r["lauennut"]} for eid, r in self.a.items()}
 
     def paivita(self, lupa, nyt: float) -> bool:
-        """Palvelimen vastauksen `laturivahti` (lista tai puuttuva). Palauttaa True, jos tallennettava tila muuttui."""
+        """Palvelimen vastauksen `laturivahti`. Puuttuva (None) → ei muutosta. Palauttaa True, jos tallennettava tila muuttui."""
+        if lupa is None:
+            return False
         ennen = self.talteen()
         uusi = {}
         for x in lupa if isinstance(lupa, list) else []:
