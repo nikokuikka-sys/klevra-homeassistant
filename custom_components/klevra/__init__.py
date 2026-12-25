@@ -1242,7 +1242,8 @@ class Klevrasilta:
 
     async def _kasittele(self, data):
         """Vastauksen uusi tunnus, komennot ja tehtävät. Jokainen vastaus käsitellään; toistunut komento tunnistetaan (komentokuitti.py)."""
-        saatu, viive = time.monotonic(), self._matka.viive(data)
+        saatu = time.monotonic()
+        viive = self._matka.viive(data)
         await kierra_tunnus(self, data)
         await self._laturivahti(data)
         self._mittarit_pois(data)

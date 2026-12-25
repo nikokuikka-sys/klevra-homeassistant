@@ -49,7 +49,8 @@ async def test_oma_mittari_nimella_eika_tunnus_lahde(hass):
     a = alku.timestamp()
     v = await hae(hass, entiteetti="klevra:lampo_c", alku=a, loppu=a + 86400, tarkkuus="hour")
     assert v["entiteetti"] == "klevra:lampo_c" and len(v["pisteet"]) == 3 and eid not in str(v)
-    for syy, t in (("laite_ei_kelpaa", {"entiteetti": "klevra:muu"}), ("laite_ei_jaettu", {"entiteetti": "klevra:lampo_c", "rajattu": True}),
+    for syy, t in (("laitetta_ei_loydy", {"entiteetti": "sensor.poistettu"}), ("anturia_ei_ole", {"entiteetti": "sensor.poistettu", "alku": 0, "loppu": 60, "tarkkuus": "hour"}),
+                   ("laite_ei_kelpaa", {"entiteetti": "klevra:muu"}), ("laite_ei_jaettu", {"entiteetti": "klevra:lampo_c", "rajattu": True}),
                    ("jakso_ei_kelpaa", {"entiteetti": eid, "alku": 0, "loppu": 801 * 3600, "tarkkuus": "hour"})):
         with pytest.raises(Hylatty, match=syy):
             await hae(hass, **t)

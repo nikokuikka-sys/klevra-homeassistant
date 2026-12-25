@@ -64,7 +64,7 @@ async def test_kuittaus_ensin_ja_komento_vasta_kun_palvelin_otti_sen_vastaan(has
     assert await ajo is True and talo.ajettu == ["reboot"]
 
 
-async def test_koko_reitti_sillan_lapi(hass, talo, pika):
+async def test_koko_reitti_sillan_lapi(hass, talo, pika, palvelin):
     """Palvelimen vastaus → tarkistus → kuittaus palvelimelle → komento, kerran. Ennen kuin matkan viive tunnetaan, pyyntöä ei ajeta."""
     silta = next(s for s in hass.data["klevra"].values() if hasattr(s, "_kasittele"))
 
@@ -85,10 +85,14 @@ async def test_koko_reitti_sillan_lapi(hass, talo, pika):
     assert (await tulos(1))["tulos"]["syy"] == "vanhentunut"
     for _ in range(10):
         await silta._kasittele(vastaus())
+    palvelin.tilat[UUSI] = 500      # palvelin ei ota kuittausta vastaan: komento ei lähde
     await silta._kasittele(vastaus(2))
     x = await tulos(2)
+    await asyncio.sleep(0.6)
+    assert talo.ajettu == []
+    palvelin.tilat[UUSI] = 200
     assert x["ok"] and x["tulos"]["kuitattu"] is True and not any(k.startswith("_") for k in x["tulos"])
-    for _ in range(40):
+    for _ in range(80):
         if talo.ajettu:
             break
         await asyncio.sleep(0.05)
