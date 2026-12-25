@@ -86,9 +86,9 @@ def _tilat(hass):
 
 def _tehtavat():
     from .hallinta import KESKEN
-    from .rinnakkain import LUKUTOIMINNOT, NOPEAT_TOIMINNOT
+    from .rinnakkain import NOPEAT_TOIMINNOT, PELKKA_LUKU
 
-    muut = [t for t in KESKEN["toiminnot"] if t != "laite_virta" and t not in LUKUTOIMINNOT and t not in NOPEAT_TOIMINNOT]
+    muut = [t for t in KESKEN["toiminnot"] if t != "laite_virta" and t not in PELKKA_LUKU and t not in NOPEAT_TOIMINNOT]
     if not muut:
         return None
     return "paivitys_kesken" if any(t.startswith(_ASENNUS) or "_asenna" in t or "_vaihda" in t for t in muut) else "ohjaus_kesken"

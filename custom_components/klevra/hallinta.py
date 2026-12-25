@@ -34,6 +34,7 @@ import re
 import time
 
 from . import laiterekisteri
+from .rinnakkain import PELKKA_LUKU
 from .const import (
     VARMUUS_VIIMEISIN,
     EHTO_KATTO,
@@ -613,7 +614,7 @@ class Hallinta:
         """Suorita yksi toiminto. Palauttaa (ok, tulos). Ei koskaan heitä."""
         # 🌙 Heti-päivitys (autopaivitys.heti_esteet): käynnissä oleva tai juuri valmistunut hallintatehtävä (ZHA/Z-Wave/Thread-muodostus,
         # laiteliitos…) estää HA:n uudelleenkäynnistyksen. Päivitystoiminnot eivät laske itseään.
-        laske = not str(toiminto).startswith(("itsepaivita", "autopaivitys"))
+        laske = not str(toiminto).startswith(("itsepaivita", "autopaivitys")) and toiminto not in PELKKA_LUKU
         if laske:
             KESKEN["n"] += 1
         KESKEN["toiminnot"].append(toiminto)
