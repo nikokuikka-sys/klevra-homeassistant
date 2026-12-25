@@ -125,3 +125,13 @@ async def test_palvelimen_paketit_katkon_jalkeen(hass, hass_storage, lampo, jatk
     assert (p.kaynnissa != {}) == jatkuu
     p.lopeta()
     await hass.services.async_call("automation", "turn_off", {"entity_id": [valot, liike]}, blocking=True)
+
+
+async def test_turva_aika_jatkuu_alkuhetkesta(hass, hass_storage):
+    """🔴 Turva-aika ei ala alusta: 4 h saunasta sekunti jäljellä → loppu ajetaan sekunnin päästä, vaikka löylyhuone on kuuma."""
+    await _koti(hass, "80")
+    p = await _palauta(hass, hass_storage, 4 * 3600 - 1)
+    assert _tila(hass, LIIKE) == ["on"]
+    await asyncio.sleep(1.5)
+    assert _tila(hass, LIIKE, KOTI) == ["off", "on"]
+    p.lopeta()
