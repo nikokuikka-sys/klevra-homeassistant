@@ -603,6 +603,9 @@ class PaloturvaHallinta:
 
     def _companion(self, otsikko, teksti):
         """Varakanava: Home Assistantin Companion-sovellusten kriittinen ilmoitus (soi myös äänettömällä)."""
+        from .paikannimi import ilmoitukseen
+
+        otsikko, teksti = ilmoitukseen(self.hass, otsikko, teksti)   # 📍 «Mökki · Palohälytys: Keittiö», kun koteja on useita
         palvelut = (self.hass.services.async_services() or {}).get("notify", {})
         for p in sorted(palvelut):
             if not p.startswith("mobile_app_"):
