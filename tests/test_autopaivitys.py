@@ -269,6 +269,8 @@ def test_yo_itsepaivitys_hylatty_ilmoitetaan_eika_yriteta_uudelleen(monkeypatch)
     assert auto.tila["loki"][-1]["tulos"] == "virhe" and auto.tila["loki"][-1]["syy"] == "tiiviste_ei_tasmaa"
     v = [x for x in auto.ilmoitukset if x.get("aihe") == "paivitys_virhe"]
     assert len(v) == 1 and "Klevra Home" in v[0]["otsikko"]
+    assert v[0]["syy"] == "tiiviste_ei_tasmaa"                                        # palvelin kertoo syyn selkokielellä
+    assert "syy" not in A.virheilmoitus({"nimi": "x", "uusi": "1"}, 0, "Failed: http://10.0.0.1/x")      # vapaa teksti ei lähde kodista
 
 
 def test_yo_itsepaivitys_esteet_ja_entiteetti_olemassa(monkeypatch):

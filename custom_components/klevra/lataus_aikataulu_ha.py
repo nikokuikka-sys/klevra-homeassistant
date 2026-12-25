@@ -91,8 +91,29 @@ class LatausHallinta:
         toimet = self.a.tick(time.time(), self.laite)
         if self.suodata is not None:
             toimet = self.suodata(toimet)
+        toimet = self._vahdin_katto(toimet)
         await self._tee(toimet)
         await self.tallenna()
+
+    def _vahdin_katto(self, toimet):
+        """🛟 Katkosuojan lupa vanhentunut (laturivahti.py): aikataulu ei nosta virtaa minimin yli ennen uutta lupaa."""
+        vahti = self.hass.data.get("klevra_laturivahti")
+        if vahti is None:
+            return toimet
+        ulos = []
+        for laji, eid, arvo in toimet:
+            katto = vahti.katto(eid) if laji == "virta" else None
+            if katto is not None and arvo > katto:
+                arvo = katto
+                r = self.a.a.get(eid) or {}
+                if r.get("odotettu"):
+                    r["odotettu"]["virta"] = arvo
+                r["ajettu"] = None          # jakso arvioidaan uudelleen: luvan palattua aikataulun virta palaa (Home 10)
+                nyt = (self.laite(eid) or {}).get("arvo")
+                if nyt is not None and abs(nyt - arvo) < 1e-6:
+                    continue                # laturi on jo katossa: ei turhaa komentoa
+            ulos.append((laji, eid, arvo))
+        return ulos
 
     async def _tee(self, toimet):
         h = self.hass
