@@ -7024,10 +7024,14 @@ class Hallinta:
                 elif rpc is None:
                     tulos = SD.EI_TUETTU
                 elif not getattr(rpc, "initialized", False):
-                    tulos = SD.EI_VASTAA
+                    tulos, syy = SD.EI_VASTAA, SD.SYY_YHTEYS_POIKKI
                 else:
                     tila = await asyncio.wait_for(rpc.call_rpc("Shelly.GetStatus"), timeout=10)
-                    konf = await asyncio.wait_for(rpc.call_rpc("Shelly.GetConfig"), timeout=10)
+                    try:
+                        konf = await asyncio.wait_for(rpc.call_rpc("Shelly.GetConfig"), timeout=10)
+                    except asyncio.TimeoutError:
+                        # Signaali on jo luettu: hidas asetusten luku ei saa hukata sitä. Puuttuva asetus ei tuota «kunnossa»-väitettä.
+                        konf, syy = None, SD.SYY_ASETUKSET_HIDAS
                     wifi = tila.get("wifi") if isinstance(tila, dict) and isinstance(tila.get("wifi"), dict) else {}
                     # Vain muistiin analyysin ryhmäkirjaimia varten (verkko); ei tulokseen eikä lokiin.
                     self.__dict__.setdefault("_shelly_wifi", {})[p["id"]] = (wifi.get("bssid"), wifi.get("ssid"), wifi.get("sta_ip"))
@@ -7041,7 +7045,7 @@ class Hallinta:
                         mitattu["paivitys_kesken"] = True
                     tulos, osat = "valmis", {"loydokset": loydokset, "mitattu": mitattu}
             except asyncio.TimeoutError:
-                tulos = SD.EI_VASTAA
+                tulos, syy = SD.EI_VASTAA, SD.SYY_VASTAUS_HIDAS   # Home Assistantin yhteys oli auki, mutta vastausta ei tullut
             except Exception as virhe:  # noqa: BLE001 — yksi laite ei kaada muita; vain tyyppi kerrotaan
                 tulos, syy = SD.SYY_EI_SELVINNYT, type(virhe).__name__
             tulokset.append({"id": p["id"], "tulos": tulos, **osat, **({"syy": syy} if syy else {})})
@@ -7144,6 +7148,7 @@ class Hallinta:
             verkko = SA.verkko(ajot, ajo, self._shelly_wifi.pop(p["id"], None), adapterit)
             tulokset.append({"id": p["id"], "tulos": "valmis", **analyysi, "mitattu": paikallinen.get("mitattu"),
                              "itsekorjaukset": await self._shelly_vahti(SI.entry_macilla(shellyt, p["mac"])), **({"verkko": verkko} if verkko else {}),
+                             **({"syy": paikallinen["syy"]} if paikallinen.get("syy") else {}),
                              "loydokset": (paikallinen.get("loydokset") or []) + analyysi["loydokset"]})
         return {"tulokset": tulokset}
 
