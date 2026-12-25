@@ -22,6 +22,11 @@ LINKKI_VALI_S = 60.0
 ENINTAAN = 20
 LAHTEE = 10
 SAILYY_S = 3600
+#: Home Assistantin käynnistys tukkii silmukkaa aina hetken: nämä pysähdykset lasketaan erikseen.
+KAYNNISTYS_S = 300.0
+SYITA = 5
+LYONTI_S = 0.5
+_PROSESSI = time.monotonic()        # moduuli ladataan kerran, joten Klevran uudelleenlataus ei nollaa tätä
 
 
 def reitti(teksti: str):
@@ -77,7 +82,10 @@ class VastausVirhe(ValueError):
 
 
 class Yhteysmittari:
-    def __init__(self, ajo=None, linkki=lue_linkki, vastaa=reititin_vastaa, kello=time.monotonic, aika=time.time):
+    def __init__(self, ajo=None, linkki=lue_linkki, vastaa=reititin_vastaa, kello=time.monotonic, aika=time.time, alku=None, vahti=None):
+        self._alku = _PROSESSI if alku is None else alku
+        self.vahti = vahti
+        self._lyonti, self._tukos, self._ajastin = None, 0.0, None
         self._ajo, self._lue, self._vastaa, self._kello, self._aika = ajo or asyncio.to_thread, linkki, vastaa, kello, aika
         self.hairiot = deque(maxlen=ENINTAAN)
         self.linkki, self._reititin = {}, None
@@ -90,6 +98,8 @@ class Yhteysmittari:
 
     def aseta_pois(self, pois):
         self.pois = pois
+        if self.vahti is not None:
+            self.vahti.pois = pois
 
     # ── Kysely ──
     def merkki(self):
@@ -177,9 +187,11 @@ class Yhteysmittari:
             self._hiljaa = None
             return
         nyt = self._kello()
+        syy = self.vahti.ota() if self.vahti is not None else None
         if viive >= PYSAHDYS_S:
-            self._lisaa("pysahdys", viive)
-            self._pysahdykset.append((self._aika(), viive))
+            alussa = nyt - viive - self._alku < KAYNNISTYS_S
+            self._lisaa("pysahdys", viive, **({"kaynnistys": True} if alussa else {}), **({"syy": syy} if syy else {}))
+            self._pysahdykset.append((self._aika(), viive, alussa, syy))
         if self._linkki_luettu is None or nyt - self._linkki_luettu >= LINKKI_VALI_S:
             await self._paivita_linkki()
         hiljaa = nyt - self._viimeksi if self._sykkii and self._viimeksi is not None else 0
@@ -199,14 +211,46 @@ class Yhteysmittari:
         ennen, jalkeen = h["vaihdot"], self.linkki.get("vaihdot")
         self._lisaa("hiljaa", h["loppu"] - h["alku"], reititin=h["reititin"], pysahdys_s=round(h["pysahdys"], 1), linkki_katkesi=None if ennen is None or jalkeen is None else jalkeen > ennen)
 
+    def _lyo(self, silmukka):
+        """Oma syke silmukasta. `kierros` voi odottaa verkkoa: sen aikana alkanut pysähdys näkyy tästä (`_tukos`)."""
+        nyt = self._kello()
+        if self._lyonti is not None:
+            self._tukos = max(self._tukos, nyt - self._lyonti - LYONTI_S)
+        self._lyonti = nyt
+        self.vahti.syke()
+        self._ajastin = silmukka.call_later(LYONTI_S, self._lyo, silmukka)
+
     async def seuraa(self):
-        while True:
-            a = self._kello()
-            await asyncio.sleep(1)
-            try:
-                await self.kierros(max(0.0, self._kello() - a - 1))
-            except Exception:  # noqa: BLE001 — mittaus on lisä
-                self._hiljaa = None
+        if self.vahti is None:
+            from .pysahdysvahti import Pysahdysvahti
+
+            self.vahti = Pysahdysvahti()
+            self.vahti.pois = self.pois
+        self.vahti.kaynnista()
+        self._lyo(asyncio.get_running_loop())
+        try:
+            while True:
+                a = self._kello()
+                await asyncio.sleep(1)
+                viive, self._tukos = max(self._kello() - a - 1, self._tukos, 0.0), 0.0
+                try:
+                    await self.kierros(viive)
+                except Exception:  # noqa: BLE001 — mittaus on lisä
+                    self._hiljaa = None
+        finally:
+            self._ajastin.cancel()
+            self.vahti.lopeta()
+
+    @staticmethod
+    def _syyt(pysahdykset):
+        """Vuorokauden pysähdykset tekijän mukaan, eniten aikaa vienyt ensin."""
+        ryhmat = {}
+        for t, kesto, _, syy in pysahdykset:
+            a = tuple((syy or {}).get(k) for k in ("integraatio", "moduuli", "funktio", "laji", "saie"))
+            r = ryhmat.setdefault(a, {"kpl": 0, "yht_s": 0.0, "pisin_s": 0.0, "viimeksi": 0})
+            r["kpl"], r["yht_s"], r["pisin_s"], r["viimeksi"] = r["kpl"] + 1, r["yht_s"] + kesto, max(r["pisin_s"], kesto), int(t)
+        ulos = sorted(ryhmat.items(), key=lambda x: -x[1]["yht_s"])[:SYITA]
+        return [{**{k: v for k, v in zip(("integraatio", "moduuli", "funktio", "laji", "saie"), a, strict=True) if v}, **r, "yht_s": round(r["yht_s"], 1), "pisin_s": round(r["pisin_s"], 1)} for a, r in ulos]
 
     def tiedot(self):
         """Palvelimelle: verkkokortin luvut, Home Assistantin pysähdykset ja viimeisimmät häiriöt tunnin ajalta."""
@@ -214,8 +258,10 @@ class Yhteysmittari:
         for jono in (self._pysahdykset, self._vaihdot):
             while jono and jono[0][0] <= self._aika() - 86400:
                 jono.popleft()
-        p = [k for t, k in self._pysahdykset if t > raja]
-        laite = {"pysahdyksia_h": len(p), "pysahdyksia_vrk": len(self._pysahdykset), **({"pysahdys_pisin_s": round(max(p), 1)} if p else {})}
+        kaikki = [x for x in self._pysahdykset if not x[2]]
+        p = [x[1] for x in kaikki if x[0] > raja]
+        laite = {"pysahdyksia_h": len(p), "pysahdyksia_vrk": len(kaikki), **({"pysahdys_pisin_s": round(max(p), 1)} if p else {}),
+                 **({"pysahdyksia_alussa": n} if (n := len(self._pysahdykset) - len(kaikki)) else {})}
         if self.linkki.get("vaihdot") is not None:       # katkeaminen ja palautuminen ovat kaksi muutosta
             laite["verkko_katkot_vrk"] = (sum(n for _, n in self._vaihdot) + 1) // 2
-        return {"linkki": {k: v for k, v in self.linkki.items() if v is not None}, "laite": laite, "hairiot": [h for h in self.hairiot if h["t"] > raja][-LAHTEE:]}
+        return {"linkki": {k: v for k, v in self.linkki.items() if v is not None}, "laite": laite, **({"syyt": syyt} if (syyt := self._syyt(kaikki)) else {}), "hairiot": [h for h in self.hairiot if h["t"] > raja][-LAHTEE:]}

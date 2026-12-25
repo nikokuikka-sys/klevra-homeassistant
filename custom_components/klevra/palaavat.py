@@ -86,6 +86,8 @@ def keraa(hass, gw):
     """ZHA:n laitteet syötteiksi: nimi ja huone laiterekisteristä, valo entiteettirekisteristä."""
     from homeassistant.helpers import area_registry, device_registry, entity_registry
 
+    from .laiterekisteri import laite_tunnisteella
+
     dr = device_registry.async_get(hass)
     er = entity_registry.async_get(hass)
     alueet = {a.id: a.name for a in area_registry.async_get(hass).async_list_areas()}
@@ -95,7 +97,7 @@ def keraa(hass, gw):
         ieee = str(getattr(z, "ieee", "") or "")
         if not ieee:
             continue
-        laite = dr.async_get_device(identifiers={("zha", ieee)})
+        laite = laite_tunnisteella(dr, "zha", ieee)
         laitteet.append({
             "ieee": ieee.lower(),
             "id": laite.id if laite is not None else None,

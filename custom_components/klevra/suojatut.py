@@ -255,7 +255,7 @@ class Suojatut:
         a = s.attributes if s is not None else {}
         laite = dr.async_get(self.hass).async_get(rivi.device_id) if rivi.device_id else None
         return (a.get("is_hue_group") is True or str(a.get("hue_type") or "").lower() in ("room", "zone", "bridge_home")
-                or bool(re.fullmatch(r"(zigbee )?group", str(getattr(laite, "model", None) or "").strip(), re.I))
+                or bool(re.fullmatch(r"(zigbee )?group", str((None if getattr(laite, "parent_device_id", None) else getattr(laite, "model", None)) or "").strip(), re.I))
                 or (rivi.platform == "zha" and rivi.device_id is None))
 
     def _lajin_suojatut(self, dom, palvelu):

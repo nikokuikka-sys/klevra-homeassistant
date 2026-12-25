@@ -1,4 +1,5 @@
 """🔗 Havainnossa isanta_laite_id (alalaitteen via_device_id), Shelly-kanavien ryhmittelyyn emon alle (Home 1 21.12.2026)."""
+from test_silta import _lataa
 import sys
 import types
 from types import SimpleNamespace as N
@@ -24,7 +25,7 @@ def _metodi():
     # `_isanta_laite` on Silta-luokan metodi; ajetaan irrallaan funktiona.
     i = INIT.index("    def _isanta_laite(self, eid):")
     j = INIT.index("    def _iot_luokka(self, domain):")
-    ns = {}
+    ns = {"emo_id": _lataa("laitetunnus").emo_id}
     exec("class _X:\n" + INIT[i:j], ns)  # noqa: S102  testi ajaa vain oman repon lähdekoodia
     return ns["_X"]()
 

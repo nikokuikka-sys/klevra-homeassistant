@@ -49,3 +49,25 @@ def kaikki_laitteet(hass, dr):
 def _vanha(dr):
     laitteet = getattr(dr, "devices", None)
     return list(laitteet.values()) if laitteet is not None else []
+
+
+def laite_tunnisteella(dr, alue, tunniste):
+    """Laite tunnisteella (alue, tunniste) tai None.
+
+    🔴 HA 2026.12: jokainen vanha `async_get_device`-kutsu käy varoitusta varten läpi kaikki ladatut ohjelmat (Raspberryllä kymmeniä millisekunteja)
+    silmukassa. Kun kutsuja oli satoja, koko Home Assistant seisoi (koti B 25.12.2026). Uusi `async_get_devices` ei tee sitä.
+    Useasta osumasta valitaan alueen oman integraation laite, kuten vanha haku teki: vanha liitostapa on voinut jättää samalla tunnisteella
+    nimettömän kaksosen (laiteliitos.py)."""
+    haku = getattr(dr, "async_get_devices", None)
+    if haku is not None:
+        osumat = haku(identifiers={(alue, tunniste)})
+        if len(osumat) > 1:
+            try:
+                for d in osumat:
+                    e = dr.hass.config_entries.async_get_entry(d.config_entry_id)
+                    if e is not None and e.domain == alue:
+                        return d
+            except Exception:  # noqa: BLE001  omistajaa ei saatu: ensimmäinen osuma
+                return osumat[0]
+        return osumat[0] if osumat else None
+    return dr.async_get_device(identifiers={(alue, tunniste)})
