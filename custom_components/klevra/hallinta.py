@@ -3989,7 +3989,8 @@ class Hallinta:
         vanha = next((r for r in rivit if isinstance(r, dict) and r.get("id") == uusi["id"]), None)
         await self.hass.async_add_executor_job(self._kirjoita_automaatiot, ulos)
         await self._lataa_automaatiot()
-        sytytetty = await self._sauna_valot_heti(vanha, uusi)
+        # 🔴 Valoihin kosketaan vain erikseen pyydettäessä (Pääkoodari 2 25.12.): palvelin ei pyydä tuen eikä taustan tallennukselle.
+        sytytetty = await self._sauna_valot_heti(vanha, uusi) if tiedot.get("sytyta_uudet") is True else 0
         # 🔴 SIIVOTUT KERROTAAN. Hiljainen poisto on sama vika kuin hiljainen
         # ylikirjoitus: se ei näy mistään ennen kuin jotain puuttuu.
         return {"id": uusi["id"], "korvattu": korvattu, "yhteensa": len(ulos),
@@ -4019,10 +4020,19 @@ class Hallinta:
 
         from . import suojatut
 
-        ennen, n = valot(vanha), 0
-        for eid, (palvelu, data) in valot(uusi).items():
+        ennen, uudet, n = valot(vanha), valot(uusi), 0
+        muisti = self.hass.data.get("klevra_saunapalautus")
+        alku = tunnus
+        from .saunavalot import palauta_valo
+
+        for eid, (palvelu, data) in ennen.items():     # poistettu valo takaisin tilaan ennen saunaa, ellei asukas ole säätänyt sitä
+            if eid not in uudet and muisti is not None:
+                await palauta_valo(self.hass, eid, data, (muisti.ennen.get(alku) or {}).get(eid))
+        for eid, (palvelu, data) in uudet.items():
             if eid in ennen:
                 continue
+            if muisti is not None:
+                muisti.muista_ennen(alku, eid)
             domain, nimi = palvelu.split(".", 1)
             try:
                 await suojatut.kutsu(self.hass, domain, nimi, {"entity_id": eid, **data}, blocking=False)
