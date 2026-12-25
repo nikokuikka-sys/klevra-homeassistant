@@ -93,7 +93,7 @@ def pika(monkeypatch):
             self.suljettu = True
 
     p = Pika()
-    monkeypatch.setattr(pikayhteys, "luo", lambda: p)
+    monkeypatch.setattr(pikayhteys, "luo", lambda *_: p)
     return p
 
 
