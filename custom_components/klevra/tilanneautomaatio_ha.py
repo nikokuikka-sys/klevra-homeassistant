@@ -22,6 +22,8 @@ LISTA_MUUTOS_S = 90            # muutoksen jälkeen lista kulkee jokaisessa hava
 
 
 class TilanneAutomaatiot:
+    ETULIITE = ETULIITE              # vahtiautomaatio_ha.py käyttää samaa pohjaa omalla etuliitteellään
+
     def __init__(self, hass, skene):
         self.hass, self.skene = hass, skene
         self.aikataulut = {}         # id (str) → lue()-rivi + paalla, viimeksi, entity_id
@@ -45,7 +47,7 @@ class TilanneAutomaatiot:
     def _tilat(self):
         """{automaation id: State}: entiteetin nimi voi olla mitä vain, id on attribuutissa."""
         return {str(s.attributes.get("id")): s for s in self.hass.states.async_all("automation")
-                if str(s.attributes.get("id") or "").startswith(ETULIITE) and s.state in ("on", "off")}
+                if str(s.attributes.get("id") or "").startswith(self.ETULIITE) and s.state in ("on", "off")}
 
     def _rekisterista(self, idt):
         """Poistetun automaation entiteetti pois rekisteristä, kuten Home Assistantin oma editori tekee. Muuten se jäisi näkyviin «ei saatavilla»."""
@@ -98,15 +100,17 @@ class TilanneAutomaatiot:
         alku = loppu = None
         if t.get("alku") and t.get("paalla") is not False:
             alku, loppu = a.seuraava(t, nyt, self.skene.aurinko, self.skene.sijainti())
-        v = a.viimeisin(t["id"]) or {}
+        v = a.viimeisin(t["id"], kesken=True) or {}
         return {"id": t["id"], "nimi": t["nimi"], "entity_id": t["entity_id"], "alku": t["alku"], "loppu": t["loppu"], "paivat": t["paivat"], "paalla": t["paalla"], "muokattu": t["muokattu"],
                 "ohjaa": t["ohjaa"], "laitteet": str(t["id"]) in a.sisallot, "tunniste": tunniste(t), "teksti": hetki_teksti(t["alku"]),
                 "seuraava": alku.isoformat(timespec="minutes") if alku else None, "seuraava_loppu": loppu.isoformat(timespec="minutes") if loppu else None,
-                "viimeksi": v.get("aika") or v.get("paiva"), "viimeksi_hetki": v.get("hetki"), "viimeksi_tulos": v.get("tulos"), "viimeksi_syy": v.get("syy")}
+                "viimeksi": v.get("aika") or v.get("paiva"), "viimeksi_hetki": v.get("hetki"), "viimeksi_tulos": v.get("tulos"), "viimeksi_syy": v.get("syy"),
+                "ajot": a.ajot(t["id"])}
 
     def lista(self):
         return {"tilanteet": [self.rivi(t) for t in self.aikataulut.values()], "sijainti_asetettu": self.skene.sijainti(),
-                "vanhat": [x["id"] for x in self.skene.a.tilanteet], "luettu": self.luettu}
+                "vanhat": [x["id"] for x in self.skene.a.tilanteet], "luettu": self.luettu,
+                "kello": int(dt_util.now().timestamp())}        # 🔴 kodin oma kello: palvelin tietää, onko 10 min kurontaikkuna ohi, vaikka lista viipyisi tai kellot eroaisivat
 
     def havaintoon(self):
         """Lista lisäosan tietoihin muutoksen jälkeen ja määräajoin; muuten None (havainto pysyy pienenä)."""
@@ -166,8 +170,7 @@ class TilanneAutomaatiot:
             erat = a.erat(nyt, self.skene.aurinko, self.skene.sijainti(), lista)
         finally:
             a.viimeksi = oma
-        for e in erat:
-            await self.skene._ajaa_era(e)
+        await self.skene._ajaa(erat)
         await self.skene.tallenna()
 
     async def aja(self, tilanne, hetki, laukaisin):
@@ -184,7 +187,7 @@ class TilanneAutomaatiot:
             e = a.automaatiosta(t, hetki, nyt, self.skene.aurinko, self.skene.sijainti())
         if e is None:
             return
-        await self.skene._ajaa_era(e)
+        await self.skene._ajaa([e])
         await self.skene.tallenna()
         self._muuttui = time.time()
         self.skene._kerro()
@@ -241,10 +244,22 @@ class TilanneAutomaatiot:
             await self._palauta(h, vanhat, i, ennen)
             raise e if isinstance(e, SkeneVirhe) else SkeneVirhe("automaation_kirjoitus_epaonnistui") from e
         self._rekisterista(omat - {r["id"] for r in rivit})      # lopetus otettiin pois
-        siirretty = a.irrota(i)                 # 🔴 vasta takaisinluvun jälkeen
+        # 🔴 Vasta takaisinluvun jälkeen. Hetki, joka meni kirjoituksen aikana, ajetaan tästä: automaatio ei laukea jälkikäteen, eikä oma ajastin ehdi enää.
+        omat_t = [x for x in a.tilanteet if str(x["id"]) == i]
+        erat = a.erat(dt_util.now(), self.skene.aurinko, self.skene.sijainti(), omat_t) if omat_t and a.viimeksi is not None else []
+        siirretty = a.irrota(i)
+        if erat:
+            self.hass.async_create_task(self._aja_valiin(erat))       # «alkoi» kirjataan heti; hidas laite ei viivytä vastausta palvelimelle
         await self.skene.tallenna()
         self.skene._kerro()
         return {"tilanne": self.rivi(luettu), "siirretty": siirretty}
+
+    async def _aja_valiin(self, erat):
+        await self.skene._ajaa(erat)
+        await self.skene.tallenna()
+        self._muuttui = time.time()
+        self.skene._kerro()
+        self._heti()
 
     async def _palauta(self, h, vanhat, i, ennen):
         a = self.skene.a

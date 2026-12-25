@@ -2,6 +2,8 @@
 nämä ovat erikseen, koska merkintöjen elinkaarta (kaksi merkintää, poisto, uudelleenlataus) ei voi todentaa tyngillä.
 
 Aja: pip install -r tests_ha/vaatimukset.txt && python -m pytest tests_ha -c tests_ha/pytest.ini"""
+import json
+import gzip
 import asyncio
 import gc
 import pathlib
@@ -66,6 +68,33 @@ async def _omat(hass, enable_custom_integrations):
         if e.state.recoverable:
             await hass.config_entries.async_unload(e.entry_id)
     await hass.async_block_till_done()
+
+
+@pytest.fixture(autouse=True)
+def pika(monkeypatch):
+    """Tulosten oma istunto (pikayhteys.py) ohjataan samaan valepalvelimeen kuin muutkin; `rungot` = mitä sen kautta kulki."""
+    from custom_components.klevra import pikayhteys
+
+    class Pika:
+        def __init__(self):
+            self.rungot, self.suljettu = [], False
+
+        async def post(self, *a, **k):
+            data = k.get("data")
+            if (k.get("headers") or {}).get("Content-Encoding") == "gzip":
+                data = gzip.decompress(data)
+            self.rungot.append(json.loads(data))
+            return await K.async_get_clientsession(None).post(*a, **k)
+
+        async def get(self, *a, **k):
+            return await K.async_get_clientsession(None).get(*a, **k)
+
+        async def close(self):
+            self.suljettu = True
+
+    p = Pika()
+    monkeypatch.setattr(pikayhteys, "luo", lambda: p)
+    return p
 
 
 @pytest.fixture

@@ -28,6 +28,7 @@ TILANTEITA_MAX = 100
 TOIMINTOJA_MAX = 40
 OHITA_MAX = 100
 KUITTAUKSIA_MAX = 50
+ALKOI = "alkoi"                  # ajo on kesken: palvelin ei aja samaa hetkeä, vaikka laitekäsky kestäisi
 TAKAISIN_PAIVAA = 2
 AJETUT_MAX = 400
 TUPLA_S = 300                    # sama tilanne ja hetki ei aja kahdesti 5 minuutin sisällä (oma ajastin ja automaatio siirtymässä)
@@ -175,7 +176,7 @@ class SkeneAjastus:
                 self.aseta_sisalto(x)
             except SkeneVirhe:
                 continue
-        self.kuittaukset = [k for k in (d.get("kuittaukset") or []) if isinstance(k, dict)][-KUITTAUKSIA_MAX:]
+        self.kuittaukset = [k for k in (d.get("kuittaukset") or []) if isinstance(k, dict) and k.get("tulos") != ALKOI][-KUITTAUKSIA_MAX:]
         self.ajetut = [k for k in (d.get("ajetut") or []) if isinstance(k, str)][-AJETUT_MAX:]
         self.viime_ajo = {k: float(v) for k, v in (d.get("viime_ajo") or {}).items() if isinstance(v, (int, float))} if isinstance(d.get("viime_ajo"), dict) else {}
         v = d.get("viimeksi")
@@ -236,9 +237,15 @@ class SkeneAjastus:
              "ajettu": ajettu, "ohitettu": ohitettu}
         if tapahtuma.get("aika"):
             k["aika"] = tapahtuma["aika"]
+        self.kuittaukset = [x for x in self.kuittaukset if not (x.get("tulos") == ALKOI and all(x.get(a) == k[a] for a in ("id", "hetki", "paiva")))]
         self.kuittaukset.append(k)
         self.kuittaukset = self.kuittaukset[-KUITTAUKSIA_MAX:]
         return k
+
+    def alkoi(self, erat):
+        """🔴 Heti ajettavien valinnan jälkeen, ennen yhtäkään laitekäskyä. Tulos korvaa merkinnän. Ei säily levyltä: kesken jäänyt ajo ei ole ajettu."""
+        for e in erat:
+            self.kirjaa(e, ALKOI, None)
 
     def _avain(self, t, paiva, hetki):
         return f"{t['id']}:{paiva.isoformat()}:{hetki}"
@@ -339,9 +346,17 @@ class SkeneAjastus:
         s = self.sisallot.get(str(tunnus))
         return self._era(s, hetki, nyt.date(), nyt) if s else None
 
-    def viimeisin(self, tunnus):
-        """Tilanteen viimeisin kuittaus (ajettu, ohitettu tai myöhässä) tai None."""
-        return next((k for k in reversed(self.kuittaukset) if str(k.get("id")) == str(tunnus)), None)
+    def viimeisin(self, tunnus, kesken=False):
+        """Tilanteen viimeisin kuittaus (ajettu, ohitettu tai myöhässä) tai None. `kesken`: myös juuri alkanut ajo."""
+        return next((k for k in reversed(self.kuittaukset) if str(k.get("id")) == str(tunnus) and (kesken or k.get("tulos") != ALKOI)), None)
+
+    def ajot(self, tunnus):
+        """{alku, loppu}: kummankin hetken viimeisin alkanut tai päättynyt ajo. `viimeisin` kertoo vain toisen, kun lyhyen ajastuksen loppu tulee heti perään."""
+        ulos = {}
+        for k in reversed(self.kuittaukset):
+            if str(k.get("id")) == str(tunnus) and k.get("tulos") != "myohassa" and k.get("aika"):
+                ulos.setdefault(k.get("hetki"), {"aika": k["aika"], "tulos": k.get("tulos")})
+        return ulos
 
     def _hetket(self, t, d, tz, aurinko, sijainti_asetettu):
         """(alku, loppu, ongelmat) päivälle d. Ongelma {hetki: syy}, kun hetkeä ei voi laskea (ei sijaintia, kaamos)."""

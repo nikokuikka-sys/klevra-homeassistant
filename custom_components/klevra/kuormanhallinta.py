@@ -13,7 +13,9 @@ Periaatteet:
     Jos laturin omaa mittausta ei ole (laturi päällä) → sama. Ei koskaan nostoa sokkona.
   · 🔴 Vain number.* (A) ja SAMAN laitteen switch.*; mittarit sensor.*.
   · 🔴 Alas heti, ylös askelittain (NOSTO_VIIVE_S, nosto_askel_a). Oma tauko jatkuu vasta kun tilaa on ollut PALUU_VIIVE_S.
-  · 🔴 Palautus talteen otettuun tilaan vanhenemisessa ja poistossa. Käsin-ohitus 2 h kuten lataus_aikataulu.
+  · 🔴 Palautus talteen otettuun tilaan vanhenemisessa ja poistossa, mutta EI ylöspäin ilman tuoretta mittausta (Home 1 24.12.2026: poisto nosti
+    laturin 7 → 16 A, kun muu kuorma oli 16 A ja pääsulake 25 A). Poistossa virta nousee enintään mitattuun tilaan, vanhenemisessa ei lainkaan,
+    eikä kuorman takia tauolla oleva laturi käynnisty. Käsin-ohitus 2 h kuten lataus_aikataulu.
   · Lokiin vain entiteetti, tila ja ampeerit.
 Toimet: ("virta", number_entity, ampeerit) · ("kytkin", switch_entity, "on" | "off")
 """
@@ -229,24 +231,45 @@ class KuormaHallinta:
         }
         return {"voimassa_asti": asti}
 
-    def poista(self, virta_eid=None):
-        """Poista (ilman entiteettiä kaikki). Palauttaa palautustoimet talteen otetuille laitteille."""
+    def poista(self, virta_eid=None, laite_fn=None, lukema_fn=None, nyt=0.0):
+        """Poista (ilman entiteettiä kaikki). Palauttaa palautustoimet talteen otetuille laitteille. Ilman lukemafunktioita virta ei nouse."""
         if virta_eid is not None and (not isinstance(virta_eid, str) or not NUMERO.match(virta_eid)):
             raise KuormaVirhe("entiteetti_ei_kelpaa")
         toimet = []
         for eid in ([virta_eid] if virta_eid else list(self.a)):
             r = self.a.pop(eid, None)
             if r is not None and r.get("talteen"):
-                toimet += self._palauta(eid, r["kytkin"], r["talteen"])
+                virta, kytkin = (laite_fn(eid), laite_fn(r["kytkin"])) if laite_fn else (None, None)
+                toimet += self._palauta(eid, r, virta, kytkin, self._mitattu_tila(r, virta, kytkin, lukema_fn, nyt))
         return toimet
 
     @staticmethod
-    def _palauta(eid, kytkin, t):
-        toimet = []
+    def _lukemat(r, lukema_fn):
+        return {"mittari": [lukema_fn(e) for e in r["mittari"]], "laturi": [lukema_fn(e) for e in r["laturi"]], "laturi_laji": r["laturi_laji"]}
+
+    def _mitattu_tila(self, r, virta, kytkin, lukema_fn, nyt):
+        """Virta (A), jonka tuore mittaus sallii laturille nyt; None = ei tuoretta mittausta tai ei mahdu edes minimi."""
+        if lukema_fn is None or virta is None or kytkin is None:
+            return None
+        p = laske({**r, "muisti": dict(r["muisti"])}, self._lukemat(r, lukema_fn), kytkin.get("tila") == "on", _numero(virta), None, nyt)
+        a = p["tavoite_a"]
+        return float(a) if a is not None and a >= r["min_a"] else None
+
+    @staticmethod
+    def _palauta(eid, r, virta, kytkin, sallittu):
+        """🔴 Alas saa palauttaa aina, ylös vain mitattuun tilaan (`sallittu`). Tuntematon nykyinen virta: vain minimiin tai sen alle."""
+        t, toimet = r["talteen"], []
+        nyky = _numero(virta) if virta is not None else None
         if isinstance(t.get("virta"), (int, float)):
-            toimet.append(("virta", eid, float(t["virta"])))
-        if t.get("kytkin") in ("on", "off"):
-            toimet.append(("kytkin", kytkin, t["kytkin"]))
+            pois = kytkin is None or kytkin.get("tila") != "on"      # tauolla oleva laturi ei kuormita: rajan täytyy mahtua mittaukseen ennen käynnistystä
+            nyt_a = nyky if nyky is not None else r["min_a"]
+            a = min(float(t["virta"]), sallittu if pois and sallittu is not None else max(nyt_a, sallittu or 0.0))
+            if nyky is None or abs(a - nyky) > 1e-6:
+                toimet.append(("virta", eid, a))
+        if t.get("kytkin") == "off":
+            toimet.append(("kytkin", r["kytkin"], "off"))
+        elif t.get("kytkin") == "on" and (kytkin is None or kytkin.get("tila") != "on") and sallittu is not None:
+            toimet.append(("kytkin", r["kytkin"], "on"))
         return toimet
 
     # ── Ajo ────────────────────────────────────────────────────────────
@@ -269,7 +292,7 @@ class KuormaHallinta:
         for eid in list(self.a):
             r = self.a[eid]
             if nyt >= r["voimassa_asti"]:        # 🔴 vanheni → palautus
-                toimet += self._palauta(eid, r["kytkin"], r["talteen"]) if r.get("talteen") else []
+                toimet += self._palauta(eid, r, laite_fn(eid), laite_fn(r["kytkin"]), None) if r.get("talteen") else []
                 del self.a[eid]
                 continue
             virta, kytkin = laite_fn(eid), laite_fn(r["kytkin"])
@@ -300,7 +323,7 @@ class KuormaHallinta:
             if r.get("talteen") is None:
                 v0 = _numero(virta)
                 r["talteen"] = {"virta": v0, "kytkin": kytkin.get("tila") if kytkin.get("tila") in ("on", "off") else None}
-            lk = {"mittari": [lukema_fn(e) for e in r["mittari"]], "laturi": [lukema_fn(e) for e in r["laturi"]], "laturi_laji": r["laturi_laji"]}
+            lk = self._lukemat(r, lukema_fn)
             p = laske(r, lk, kp, _numero(virta), katto.get("ampeerit"), nyt)
             r["virhe"], r["tila"] = None, p["syy"]
             r["viimeisin"] = {k: p[k] for k in ("muu_a", "vapaa_a", "tavoite_a", "rajaava_vaihe", "muu_vaihe_a")}

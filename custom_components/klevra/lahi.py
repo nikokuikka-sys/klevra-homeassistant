@@ -36,7 +36,7 @@ SALLITUT = {
     "media_aani": ("media_player",),
 }
 MEDIA_TOISTO = {"toista": "media_play", "tauko": "media_pause", "edellinen": "media_previous_track", "seuraava": "media_next_track"}
-LISALAJIT = ("palo_kuittaa",)   # 1.57.0: ei entiteettiä, ks. post()
+LISALAJIT = ("palo_kuittaa", "vuoto_kuittaa")   # 1.57.0 ja HALLINTA 131: ei entiteettiä, ks. post()
 KAUKO_KOMENTO = set("ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_")
 VIRHEITA_KATTO = 10
 LUKKO_S = 60
@@ -45,6 +45,7 @@ LUKKO_S = 60
 # Vain luku. Vain nämä domainit; lukot, hälyttimet, ovet, kansi ja lämmitys pysyvät palvelimen kautta (Nikon sääntö).
 TILA_DOMAINIT = ("light", "switch", "fan", "input_boolean", "remote", "media_player")
 TILAT_TUKI = 1                      # `tilat: 1` versiovastauksessa (sovellus kutsuu /tilat vain, kun se on)
+HISTORIA_TUKI = 1                   # `historia: 1` versiovastauksessa (sovellus kutsuu /historia vain, kun se on; lahihistoria.py)
 TILAT_KOKO_MAX = 256 * 1024         # vastauksen koko; ylitys → katkaistu
 TILAT_MAARA_MAX = 1500
 TILAT_ID_MAX = 100
@@ -240,8 +241,7 @@ def rekisteroi(hass, avain: LahiAvain):
         hass.data[LAHI_AVAIN] = avain
         return
     from homeassistant.components.http import HomeAssistantView
-    from homeassistant.core import Context
-
+    
     hass.data[LAHI_AVAIN] = avain
 
     class LahiNakyma(HomeAssistantView):
@@ -255,7 +255,7 @@ def rekisteroi(hass, avain: LahiAvain):
                 return self.json({"ok": False, "syy": "avain"}, status_code=401)
             from .const import LISAOSA_VERSIO
 
-            return self.json({"ok": True, "versio": LISAOSA_VERSIO, "tilat": TILAT_TUKI})
+            return self.json({"ok": True, "versio": LISAOSA_VERSIO, "tilat": TILAT_TUKI, "historia": HISTORIA_TUKI})
 
         async def post(self, request):
             h = request.app["hass"]
@@ -268,13 +268,16 @@ def rekisteroi(hass, avain: LahiAvain):
                 return self.json({"ok": False, "syy": "runko"}, status_code=400)
             if not isinstance(d, dict):
                 return self.json({"ok": False, "syy": "runko"}, status_code=400)
-            if d.get("kyky") == "palo_kuittaa":
+            if d.get("kyky") in LISALAJIT:
                 # 🔥 1.57.0: palohälytyksen kuittaus kotiverkossa toimii myös nettikatkossa. Kuittaus vain hiljentää
                 # (kuulutus ja Klevran hälytys seis); se ei poista paloturvaa käytöstä eikä avaa mitään.
                 pt = h.data.get("klevra_paloturva")
                 if pt is None:
                     return self.json({"ok": False, "syy": "paloturva_ei_kaytossa"}, status_code=404)
-                tulos = await pt.kuittaa(kuka=str(d.get("kuka") or "Klevra Home (kotiverkko)")[:40], vaara=d.get("vaara") is True)
+                kuka = str(d.get("kuka") or "Klevra Home (kotiverkko)")[:40]
+                if d.get("kyky") == "vuoto_kuittaa":
+                    return self.json({"ok": True, **await pt.kuittaa_vuoto(d.get("anturit"), kuka=kuka)})
+                tulos = await pt.kuittaa(kuka=kuka, vaara=d.get("vaara") is True, halytys=d.get("halytys"))
                 return self.json({"ok": True, **tulos})
             eid = str(d.get("entity_id") or "")
             try:
@@ -283,12 +286,12 @@ def rekisteroi(hass, avain: LahiAvain):
                 return self.json({"ok": False, "syy": str(e)}, status_code=400)
             if h.states.get(eid) is None:
                 return self.json({"ok": False, "syy": "laitetta_ei_loydy"}, status_code=404)
-            from . import suojatut
+            from . import komentokonteksti, suojatut
 
             if suojatut.estaa(h, eid, pal):      # 🧊 HALLINTA 127: kodinkoneen virtaa ei katkaista myöskään kotiverkossa
                 return self.json({"ok": False, "syy": suojatut.SYY}, status_code=409)
             try:
-                await h.services.async_call(dom, pal, data, blocking=True, context=Context())
+                await h.services.async_call(dom, pal, data, blocking=True, context=komentokonteksti.uusi(h))
             except Exception as e:  # noqa: BLE001
                 return self.json({"ok": False, "syy": "virhe", "viesti": str(e)[:200]}, status_code=502)
             t = h.states.get(eid)
@@ -327,6 +330,38 @@ def rekisteroi(hass, avain: LahiAvain):
             return self.json({"ok": True, "versio": LISAOSA_VERSIO, "aika": datetime.now(timezone.utc).isoformat(timespec="seconds"),
                               "tilat": sanakirja, "katkaistu": katkaistu})
 
+    class LahiHistoriaNakyma(HomeAssistantView):
+        """📈 Energian tuntihistoria kotiverkossa (lahihistoria.py). Vain luku; sama avain, otsake ja tahtiraja kuin /tilat."""
+        url = POLKU + "/historia"
+        name = "api:klevra:lahi:historia"
+        requires_auth = False
+
+        async def get(self, request):
+            h = request.app["hass"]
+            a = h.data.get(LAHI_AVAIN)
+            if a is None or not a.tarkista(request.headers.get(OTSAKE)):
+                return self.json({"ok": False, "syy": "avain"}, status_code=401)
+            if not _tahti_ok(a):
+                return self.json({"ok": False, "syy": "liikaa"}, status_code=429)
+            from . import lahihistoria as H
+            from .const import DOMAIN, LISAOSA_VERSIO
+
+            q = request.query
+            sillat = [s for s in (h.data.get(DOMAIN) or {}).values() if hasattr(s, "_jaettu")]
+            try:
+                d = await H.hae(h, q.get("alku"), q.get("loppu"), q.get("id"), time.time(),
+                                lambda eid: bool(sillat) and all(s._jaettu(eid) for s in sillat))
+            except H.HistoriaVirhe as e:
+                return self.json({"ok": False, "syy": str(e)}, status_code=400)
+            except H.LiikaaVirhe:
+                return self.json({"ok": False, "syy": "liikaa"}, status_code=429)
+            except H.EiSaatavilla as e:
+                return self.json({"ok": False, "syy": str(e)}, status_code=503)
+            except Exception as e:  # noqa: BLE001  tilastorajapinta vaihtelee HA-versioittain: vain luokan nimi, ei sisältöä
+                return self.json({"ok": False, "syy": "virhe", "viesti": type(e).__name__}, status_code=503)
+            return self.json({"ok": True, "versio": LISAOSA_VERSIO, **d})
+
     hass.http.register_view(LahiNakyma())
     hass.http.register_view(LahiTilatNakyma())
+    hass.http.register_view(LahiHistoriaNakyma())
     hass.data[LAHI_AVAIN + "_nakyma"] = True

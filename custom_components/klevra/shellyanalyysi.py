@@ -3,14 +3,16 @@
 Puhdas moduuli (ei Home Assistant -tuontia): HA:n historia, lokirivit ja paikallinen diagnoosi → luokitellut löydökset.
 VAIN LUKU. 🔴 Ei MAC-, IP-, SSID- eikä BSSID-tietoa tulokseen: lokirivit luokitellaan ja lasketaan, raakatekstiä ei palauteta.
 Kellonajat ovat UTC-aikaleimoja (iOS muuntaa paikalliseksi). Kaikki kynnykset ovat arvauksia (⚠️ TARKISTETTAVAT), paitsi signaalin
-raja −60 dBm (Shellyn tukiohje).
+rajat −67 (huomio) ja −70 (heikko) dBm (Home 1 24.12.2026).
 Fail-closed: jos lähde ei ole luettavissa, löydös kertoo sen (`*_ei_luettavissa`); tyhjä lähde ei ole «ei katkoja»."""
 from __future__ import annotations
 
+import ipaddress
 import re
+import secrets
 from datetime import datetime, timedelta, timezone
 
-from .shellydiagnoosi import HUOM, INFO, OK, RAJA_SIGNAALI_DBM, VIKA
+from .shellydiagnoosi import HUOM, INFO, OK, RAJA_HUOMIO_DBM, RAJA_SIGNAALI_DBM, VIKA
 
 HISTORIA_PV = 7
 MAKS_KELLONAJAT = 10
@@ -46,6 +48,66 @@ SHELLY_RIVI = re.compile(r"shelly|aioshelly", re.I)
 TASO_RIVI = re.compile(r"\b(warning|error|critical)\b", re.I)
 
 
+MAKS_AJOJA = 4                # muistissa pidettävät ajot (kirjaimet); vanhin pois
+AJO_MUOTO = re.compile(r"^[0-9a-f]{8}$")
+
+
+def kirjain(n: int) -> str:
+    """0 → A, 25 → Z, 26 → AA."""
+    return (kirjain(n // 26 - 1) if n >= 26 else "") + chr(ord("A") + n % 26)
+
+
+def ryhma(muisti: dict, arvo) -> str | None:
+    """Sama arvo → sama kirjain saman ajon ajan. Arvoa (osoite, verkon nimi) ei palauteta."""
+    s = str(arvo or "").strip()
+    if not s:
+        return None
+    if s not in muisti:
+        muisti[s] = kirjain(len(muisti))
+    return muisti[s]
+
+
+def alue(ip, adapterit) -> str | None:
+    """Onko laite samassa osoitealueessa kuin jokin HA-koneen verkko: «sama» | «eri» | None (ei tiedetä). `adapterit` = [(osoite, etuliite)]."""
+    try:
+        a = ipaddress.ip_address(str(ip))
+    except ValueError:
+        return None
+    verkot = []
+    for osoite, etuliite in adapterit or []:
+        try:
+            verkot.append(ipaddress.ip_network(f"{osoite}/{int(etuliite)}", strict=False))
+        except (ValueError, TypeError):
+            continue
+    if not verkot:
+        return None
+    return "sama" if any(a.version == v.version and a in v for v in verkot) else "eri"
+
+
+def verkko(ajot: dict, ajo: str, wifi, adapterit) -> dict | None:
+    """(ajot, ajon tunnus, (bssid, verkon nimi, ip) | None, HA:n verkot) → {lahetin, nimi, alue}. Kirjain = lähetin, ei tukiasema."""
+    if not wifi or not AJO_MUOTO.match(ajo or ""):
+        return None
+    if ajo not in ajot:
+        while len(ajot) >= MAKS_AJOJA:
+            ajot.pop(next(iter(ajot)))
+        # `sarja` on satunnainen: jos lisäosa käynnistyy kesken ajon, sama kirjain voisi tarkoittaa eri lähetintä, ja vaihtunut tunnus paljastaa sen.
+        ajot[ajo] = {"lahetin": {}, "nimi": {}, "sarja": secrets.token_hex(4)}
+    bssid, nimi, ip = wifi
+    return {"lahetin": ryhma(ajot[ajo]["lahetin"], str(bssid or "").lower()), "nimi": ryhma(ajot[ajo]["nimi"], nimi), "alue": alue(ip, adapterit),
+            "sarja": ajot[ajo]["sarja"]}
+
+
+def itsekorjaukset(vastaus) -> dict | None:
+    """KVS.Get «klevra_vahti» → {maara}. Puuttuu tai epäkelpo → None (ei «nolla»)."""
+    arvo = vastaus.get("value") if isinstance(vastaus, dict) else None
+    try:
+        n = int(arvo)
+    except (TypeError, ValueError):
+        return None
+    return {"maara": n} if 0 <= n < 100000 else None
+
+
 def _utc(x) -> datetime | None:
     if isinstance(x, datetime):
         return x if x.tzinfo else x.replace(tzinfo=timezone.utc)
@@ -79,8 +141,25 @@ def katkot(tilat, alku, loppu):
     jaksot = [(a, min(b, loppu)) for a, b in jaksot if a < loppu and b > a]
     kestot = [int((b - a).total_seconds()) for a, b in jaksot]
     return {"maara": len(jaksot), "pisin_s": max(kestot, default=0), "yhteensa_s": sum(kestot),
-            "jaksot": [{"alku": a.isoformat(), "kesto_s": k} for (a, _), k in zip(jaksot, kestot)][-MAKS_KELLONAJAT:],
+            "jaksot": [{"alku": a.isoformat(), "kesto_s": k, **({"auki": True} if a == auki else {})}
+                       for i, ((a, _), k) in enumerate(zip(jaksot, kestot))][-MAKS_KELLONAJAT:],
             "_alut": [a for a, _ in jaksot]}
+
+
+def historiarivit(rivit) -> list:
+    """Tallentimen rivit → [(aika, tila)]. Tiiviissä vastauksessa (minimal_response) vain ensimmäinen rivi on State-olio,
+    muut ovat sanakirjoja {"state", "last_changed": ISO-teksti}. Lukukelvoton aika → None (rivi ohitetaan myöhemmin)."""
+    ulos = []
+    for s in rivit or []:
+        if isinstance(s, dict):
+            try:
+                aika = datetime.fromisoformat(str(s.get("last_changed")))
+            except ValueError:
+                aika = None
+            ulos.append((aika, s.get("state")))
+        else:
+            ulos.append((getattr(s, "last_changed", None), getattr(s, "state", None)))
+    return ulos
 
 
 def laite_tilat(raaka):
@@ -182,7 +261,7 @@ def analysoi(diagnoosi, tilat, rssi_tilat, rssi_tila, loki, alku, loppu):
     elif rssi_tilat is not None:
         naytteet = rssi_naytteet(rssi_tilat)
         if naytteet:
-            lisaa(RSSI_HISTORIA, HUOM if min(v for _, v in naytteet) < RAJA_SIGNAALI_DBM else OK, min(v for _, v in naytteet))
+            lisaa(RSSI_HISTORIA, HUOM if min(v for _, v in naytteet) < RAJA_HUOMIO_DBM else OK, min(v for _, v in naytteet))
 
     luokat = None
     if loki is None:

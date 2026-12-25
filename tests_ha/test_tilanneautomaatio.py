@@ -167,6 +167,45 @@ async def test_siirtyma_vanha_pois_vasta_takaisinluvun_jalkeen(koti, monkeypatch
     assert koti.ajot.count(("turn_on", "switch.keitin")) == 2                # 41 automaatiosta ja 42 omasta ajastimesta, kumpikin kerran
 
 
+@pytest.mark.parametrize("loppu", [False, True])
+async def test_siirto_ajohetken_yli_ei_jata_ajoa_valiin(koti, monkeypatch, loppu):
+    """Automaatio latautuu vasta ajohetken jälkeen: vanha ajastin ajaa hetken ennen kuin siitä luovutaan (simulaatio 23.12.2026, lisäosan vaihto 30 s ennen ajoa)."""
+    x = t(kello="05:30", loppu=k("06:45")) if loppu else t()
+    await koti.tee("skene_ajastus_aseta", {"versio": 5, "tilanteet": [x]})
+    await koti.skene._aja()
+    koti.freezer.move_to(datetime.fromisoformat("2026-12-23T06:44:55+02:00"))
+    await koti.skene._aja()
+    koti.ajot.clear()
+    lataa = koti.h._lataa_automaatiot
+
+    async def hidas():
+        koti.freezer.move_to(datetime.fromisoformat("2026-12-23T06:45:08+02:00"))      # hetki menee latauksen aikana
+        await lataa()
+
+    monkeypatch.setattr(koti.h, "_lataa_automaatiot", hidas)
+    vastaus = await koti.tee("tilanne_ajastus_kirjoita", x)
+    assert vastaus["tilanne"]["ajot"]["loppu" if loppu else "alku"]       # palvelin näkee heti, että koti hoitaa hetken
+    await koti.hass.async_block_till_done()
+    odotettu = [("turn_off" if loppu else "turn_on", "switch.keitin")]
+    assert koti.ajot == odotettu
+    await koti.skene._aja()
+    assert koti.ajot == odotettu and koti.skene.a.tilanteet == []
+    r = await koti.rivi()
+    assert r["ajot"]["loppu" if loppu else "alku"]["tulos"] in ("ajettu", "myohassa")
+
+
+async def test_siirto_ei_aja_jo_ajettua_hetkea(koti):
+    """Oma ajastin ehti ajaa hetken ennen siirtoa: siirto ei aja sitä toiseen kertaan."""
+    await koti.tee("skene_ajastus_aseta", {"versio": 5, "tilanteet": [t()]})
+    koti.freezer.move_to(datetime.fromisoformat("2026-12-23T06:45:05+02:00"))
+    await koti.skene._aja()
+    assert len(koti.ajot) == 1
+    koti.freezer.move_to(datetime.fromisoformat("2026-12-23T06:45:15+02:00"))
+    await koti.tee("tilanne_ajastus_kirjoita", t())
+    await koti.hass.async_block_till_done()
+    assert len(koti.ajot) == 1
+
+
 async def test_epaonnistunut_muokkaus_jattaa_vanhan_ajan(koti, monkeypatch):
     await koti.tee("tilanne_ajastus_kirjoita", t())
 
@@ -229,6 +268,64 @@ async def test_katkon_aikana_ohi_mennyt_ajetaan_kerran(koti, monkeypatch):
     await koti.hass.async_block_till_done()
     koti.skene = uusi
     assert koti.ajot == [("turn_on", "switch.keitin")]
+
+
+@pytest.mark.parametrize("oma", [False, True])
+async def test_hidas_laitekasky_alku_kerrotaan_ennen_kaskyja(koti, oma):
+    """Palvelin ajaa epävarman hetken itse, jos koti ei ole aloittanut sitä: siksi alku näkyy heti eikä vasta käskyjen jälkeen."""
+    from custom_components.klevra.skeneajastus import SkeneAjastus
+
+    portti = asyncio.Event()
+
+    async def hidas(c):
+        koti.ajot.append(("turn_on", c.data["entity_id"]))
+        await portti.wait()
+
+    koti.hass.services.async_register("switch", "turn_on", hidas)
+    if oma:                                                                  # vanha tapa: kaksi samalla kierroksella, jälkimmäinen vielä jonossa
+        x = {**t(), "alku": k("06:45")}
+        await koti.tee("skene_ajastus_aseta", {"versio": 5, "tilanteet": [x, {**x, "id": 42}]})
+    else:
+        await koti.tee("tilanne_ajastus_kirjoita", t())
+    ajo = None
+    try:
+        d = datetime.fromisoformat("2026-12-23T06:45:00+02:00")
+        koti.freezer.move_to(d)
+        if oma:
+            ajo = koti.hass.async_create_task(koti.skene._aja())
+        else:
+            async_fire_time_changed(koti.hass, d + timedelta(milliseconds=500))
+        for _ in range(200):
+            await asyncio.sleep(0)
+            if koti.ajot:
+                break
+        assert len(koti.ajot) == 1
+        kesken = [(str(x["id"]), x["hetki"], x["paiva"], x["tulos"]) for x in koti.skene.a.kuittaukset]
+        assert kesken == [(i, "alku", "2026-12-23", "alkoi") for i in (["41", "42"] if oma else ["41"])]
+        if not oma:
+            r = next(x for x in (await koti.h._tilanne_ajastukset({}))["tilanteet"] if x["id"] == "41")
+            assert r["viimeksi_tulos"] == "alkoi" and r["viimeksi"].startswith("2026-12-23T06:45")
+            assert r["ajot"]["alku"]["tulos"] == "alkoi" and set(r["ajot"]) == {"alku"}
+        assert koti.skene.a.viimeisin("41") is None                              # näyttö kertoo vasta tuloksen
+        assert SkeneAjastus(koti.skene.a.talteen()).kuittaukset == []             # sammuminen kesken ajon ei jätä «alkoi»-merkintää
+    finally:
+        portti.set()
+    if ajo:
+        await ajo
+    await koti.hass.async_block_till_done()
+    assert [x["tulos"] for x in koti.skene.a.kuittaukset] == ["ajettu"] * (2 if oma else 1) and len(koti.ajot) == (2 if oma else 1)
+
+
+async def test_lyhyen_ajastuksen_molemmat_ajot_ja_kodin_kello(koti):
+    """Loppu ei peitä alun ajoa, ja lista kertoo kodin oman kellon."""
+    await koti.tee("tilanne_ajastus_kirjoita", t(loppu=k("06:50")))
+    await aika(koti, 23, "06:45:00")
+    await aika(koti, 23, "06:50:00")
+    l = await koti.tee("tilanne_ajastukset")
+    r = l["tilanteet"][0]
+    assert r["viimeksi_hetki"] == "loppu"
+    assert r["ajot"]["alku"]["aika"].startswith("2026-12-23T06:45") and r["ajot"]["loppu"]["aika"].startswith("2026-12-23T06:50")
+    assert l["kello"] == int(datetime.fromisoformat("2026-12-23T06:50:00+02:00").timestamp())
 
 
 async def test_suorita_painike_ajaa_heti(koti):

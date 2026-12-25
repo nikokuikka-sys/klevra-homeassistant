@@ -1,6 +1,7 @@
 """🔬 Shelly-analyysi: historia, loki ja yhdistävät löydökset; ei osoitteita, fail-closed."""
 import asyncio
 import json
+import re
 from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace as N
 
@@ -253,3 +254,84 @@ def test_kaksi_katkoa_joista_yksi_osuu_ei_riita():
     assert SA.KATKOT_OSUVAT_HEIKKOON_SIGNAALIIN not in _koodit(tilat=tilat, rssi_tilat=heikko_ensimmaiselle)
     molemmille = [(t(1000), "-85"), (t(800), "-85")]
     assert SA.KATKOT_OSUVAT_HEIKKOON_SIGNAALIIN in _koodit(tilat=tilat, rssi_tilat=molemmille)
+
+
+# ── HALLINTA 136: verkkokirjaimet, osoitealue, vahdin laskuri, vastaamattoman katkot ──
+def test_kirjaimet_pysyvat_ajon_ajan_ja_vaihtuvat_ajojen_valilla():
+    ajot, ad = {}, [("192.0.2.5", 24)]
+    a = SA.verkko(ajot, "0000000a", ("AA:BB:CC:00:00:01", "koti", "192.0.2.7"), ad)
+    b = SA.verkko(ajot, "0000000a", ("aa:bb:cc:00:00:02", "koti", "198.51.100.9"), ad)
+    c = SA.verkko(ajot, "0000000a", ("aa:bb:cc:00:00:01", "vieras", None), ad)
+    sarja = a["sarja"]
+    assert a == {"lahetin": "A", "nimi": "A", "alue": "sama", "sarja": sarja} and b == {"lahetin": "B", "nimi": "A", "alue": "eri", "sarja": sarja}
+    assert c == {"lahetin": "A", "nimi": "B", "alue": None, "sarja": sarja} and re.fullmatch(r"[0-9a-f]{8}", sarja)
+    assert SA.verkko({}, "0000000a", ("aa:bb:cc:00:00:01", "koti", None), ad)["sarja"] != sarja   # uusi muisti (käynnistys) = uusi sarja
+    assert SA.verkko(ajot, "0000000b", ("aa:bb:cc:00:00:02", "koti", "192.0.2.7"), ad)["lahetin"] == "A"
+    assert SA.verkko(ajot, "ei-heksa", ("aa", "koti", "192.0.2.7"), ad) is None and SA.verkko(ajot, "0000000a", None, ad) is None
+    for i in range(10):
+        SA.verkko(ajot, "%08x" % (i + 100), ("x", "y", None), ad)
+    assert len(ajot) == SA.MAKS_AJOJA
+    assert SA.kirjain(25) == "Z" and SA.kirjain(26) == "AA" and SA.alue("192.0.2.7", []) is None
+    assert "aa:bb" not in json.dumps([a, b, c]) and "koti" not in json.dumps([a, b, c])
+
+
+def test_vahdin_laskuri_vain_kelvollisena():
+    assert SA.itsekorjaukset({"value": "3"}) == {"maara": 3}
+    for v in (None, {}, {"value": "x"}, {"value": -1}, "3"):
+        assert SA.itsekorjaukset(v) is None
+
+
+def test_avoin_katko_merkitaan_auki():
+    k = SA.katkot([(t(500), "on"), (t(400), "unavailable"), (t(390), "on"), (t(30), "unavailable")], ALKU, LOPPU)
+    assert [j.get("auki", False) for j in k["jaksot"]] == [False, True]
+    assert "auki" not in SA.katkot([(t(30), "unavailable"), (t(10), "on")], ALKU, LOPPU)["jaksot"][0]
+
+
+def test_kasittelija_verkko_vahti_ja_vastaamaton(monkeypatch):
+    class Vahti(Rpc):
+        async def call_rpc(self, metodi, runko=None):
+            if metodi == "KVS.Get":
+                assert runko == {"key": "klevra_vahti"}
+                return {"value": "2"}
+            return await super().call_rpc(metodi, runko)
+
+    async def verkot(self):
+        return [("192.168.7.2", 24)]
+
+    nyt = datetime.now(timezone.utc)
+    h = _h(monkeypatch, {"switch.a": [(nyt - timedelta(hours=2), "on"), (nyt - timedelta(hours=1), "unavailable")]})
+    monkeypatch.setattr(hallinta.Hallinta, "_ha_verkot", verkot)
+    rpc = h.hass.config_entries.async_entries("shelly")[0].runtime_data.rpc
+    rpc.device = Vahti()
+    r = asyncio.run(h._shelly_analyysi({"laitteet": [{"id": "abc", "mac": MAC}], "ajo": "0123abcd"}))["tulokset"][0]
+    assert {k: r["verkko"][k] for k in ("lahetin", "nimi", "alue")} == {"lahetin": None, "nimi": None, "alue": "sama"} and r["itsekorjaukset"] == {"maara": 2}
+    assert IP not in json.dumps(r)
+    rpc.device.initialized = False
+    r = asyncio.run(h._shelly_analyysi({"laitteet": [{"id": "abc", "mac": MAC}], "ajo": "0123abcd"}))["tulokset"][0]
+    assert r["tulos"] == "ei_vastaa" and r["katkot"]["jaksot"][-1]["auki"] is True and "verkko" not in r and "_alut" not in r["katkot"]
+
+
+def test_kasittelija_versio_ja_paivitys_kesken(monkeypatch):
+    h = _h(monkeypatch, {"switch.a": [(datetime.now(timezone.utc), "on")]})
+    rpc = h.hass.config_entries.async_entries("shelly")[0].runtime_data.rpc.device
+    monkeypatch.setattr(hallinta.Hallinta, "_shelly_entiteetit", lambda self, entry: (["update.a"], None, "ei_loydy"))
+    h.hass.states = N(get=lambda e: N(attributes={"in_progress": True}))
+    rpc.shelly = {"ver": "1.7.5"}
+    m = _aja(h)["mitattu"]
+    assert m["versio"] == "1.7.5" and m["paivitys_kesken"] is True
+    rpc.shelly = {"ver": "koti 192.168.7.41"}
+    h.hass.states = N(get=lambda e: N(attributes={"in_progress": False}))
+    m = _aja(h)["mitattu"]
+    assert "versio" not in m and "paivitys_kesken" not in m
+
+
+def test_historiarivit_tiivis_vastaus_luetaan():
+    """Recorderin tiivis vastaus: ensimmäinen rivi olio, seuraavat sanakirjoja. Aiemmin sanakirjat putosivat → «0 katkoa»."""
+
+    a = datetime(2026, 12, 1, tzinfo=timezone.utc)
+    rivit = [N(last_changed=a, state="on"),
+             {"state": "unavailable", "last_changed": (a + timedelta(minutes=5)).isoformat()},
+             {"state": "on", "last_changed": (a + timedelta(minutes=25)).isoformat()},
+             {"state": "off", "last_changed": "ei aika"}]
+    k = SA.katkot(SA.laite_tilat({"switch.a": SA.historiarivit(rivit)}), a, a + timedelta(hours=1))
+    assert (k["maara"], k["yhteensa_s"]) == (1, 1200)

@@ -33,6 +33,7 @@ from collections import deque
 #: Vain lukevat ja mahdollisesti hitaat (HA:n recorder, tilastot, Supervisorin kauppa). Muuttavat EIVÄT kuulu tänne.
 LUKUTOIMINNOT = frozenset({
     "puhallin_historia", "laite_historia", "liike_selvitys", "anturi_historia", "ha_historia", "vaihe_analyysi", "paikka_tila", "energia_tunnit", "energia_jakso",
+    "energia_historia",
     "musiikki_soittolistat", "musiikki_tila", "kauppa", "sovellus_tiedot", "sovellus_kuvake",
     # 🩺 LK-diagnoosi: pelkkiä GET-kokeita LK:n pilveen (kesto jopa minuutteja). Yleisellä kaistalla se esti kaiken muun ja jonotti itsekin (Niko 21.12.2026, build 1213).
     "lk_diagnoosi",
@@ -43,7 +44,7 @@ TEHTAVIA_ENINTAAN = 10
 #: Sisäinen aikaleima tehtävässä (ei lähde palvelimelle: tulos rakennetaan erikseen).
 JAETTU_AVAIN = "_jaettu"
 #: 🚨 Turvallisuuskaista: näillä etuliitteillä alkavat toiminnot (palo_tila, palo_kuittaa, halytin, halytin_viritys, kotipoissa …).
-TURVA_ETULIITTEET = ("palo_", "halytin", "kotipoissa")
+TURVA_ETULIITTEET = ("palo_", "vuoto_kuittaa", "halytin", "kotipoissa")
 #: ⚡ Nopea kaista: pelkät rekisterikirjoitukset (laitteen nimi/huone, alueet ja kerrokset). Ei hitaita tehtäviä, ei poistoja laitteista.
 #: 🔴 `alueet` (pelkkä rekisterin luku) on samalla kaistalla: sovelluksen takaisinluku tallennuksen jälkeen jonottaisi muuten yleisellä kaistalla
 #: hitaiden tehtävien perässä (Niko 21.12.2026, build 1201: huoneen kerroksen vaihto näkyi vasta ~minuutin päästä), ja nopealla kaistalla se
@@ -114,7 +115,8 @@ class Tehtavajako:
                 await self._aja(tehtava)
             except Exception:  # noqa: BLE001 — yksi tehtävä ei saa pysäyttää kaistaa (aja kirjaa tuloksen itse)
                 pass
-            await self._laheta()
+            # 📦 Kaista ei odota tuloksen lähetystä: hidas yhteys ei siirrä seuraavaa palo- tai hälytintehtävää (24.12.2026).
+            self._seuraa(self._luo(self._laheta()))
 
     async def _luku(self, tehtava) -> None:
         async with self._raja:
