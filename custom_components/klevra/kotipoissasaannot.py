@@ -6,7 +6,7 @@ Malli: Varttivahdin Koti/Poissa ja Läsnäolo (Lasnaolo.swift, KotiPoissaKortti.
   · Joku kotona → Kotona. Kaikki poissa ja viimeisestä lähdöstä lähtöviive kulunut → Poissa.
   · Käsin asetettu tila pysyy, kunnes jonkun jäsenen tila seuraavan kerran vaihtuu.
   · Puhelin kertoo tapahtuman ajan (`aika`). Käsin tehtyä valintaa vanhempi tai jäsenen aiempaa ilmoitusta vanhempi tapahtuma ei muuta tilaa.
-    🔴 «Poissa» ilman luotettavaa aikaa ei koskaan siirrä kotia Poissa-tilaan (ei valoja pois, ei lämpöä alas, ei hälytintä).
+    🔴 «Poissa» ilman aikaa tai yli 5 min vanhana ei koskaan siirrä kotia Poissa-tilaan (ei valoja pois, ei lämpöä alas, ei hälytintä).
   · Jäsenen poisto ei aja toimia: tila lasketaan vasta seuraavasta puhelimen ilmoituksesta.
   · Siirtymät palauttavat toimet; HA-kerros (kotipoissa.py) tekee ne:
       ("valot_pois", None) · ("lampo_alas", °C) · ("lampo_palauta", None) · ("halytin_poissa", None)
@@ -19,7 +19,8 @@ LAHTEET = ("kasin", "lasnaolo", "oletus")
 LAITE_ID = re.compile(r"^[A-Za-z0-9-]{1,64}$")
 MAX_JASENIA = 20
 TULEVA_VARA_S = 300                 # puhelimen kello saa edistää näin paljon
-VANHIN_TAPAHTUMA_S = 12 * 3600      # tätä vanhempi tapahtuma-aika ei ole peruste Poissa-tilalle
+VANHIN_TAPAHTUMA_S = 12 * 3600      # tätä vanhempaa tapahtuma-aikaa ei käytetä lainkaan (järjestys, käsin valinta)
+VANHIN_POISSA_S = 300               # «poissa» siirtää kotia vain näin tuoreena (myöhässä perille tullut lähtö ei viritä hälytintä)
 OLETUKSET = {
     "lahtoviive_min": 10,
     "valot_pois": True,
@@ -208,13 +209,14 @@ class KotiPoissa:
             return [], False             # myöhässä perille tullut vanhempi tapahtuma
         muuttui = uusi or vanha.get("tila") != tila
         vanha_varma = not uusi and vanha.get("varma", True)
-        varma = tila == "kotona" or t is not None or (not muuttui and vanha_varma)
+        tuore = t is not None and (tila == "kotona" or nyt - t <= VANHIN_POISSA_S)   # «kotona» saa olla vanhempi
+        varma = tila == "kotona" or tuore or (not muuttui and vanha_varma)
         self.jasenet[laite_id] = {"nimi": n, "tila": tila, "muutettu": nyt if muuttui else vanha.get("muutettu", nyt),
                                   "tapahtui": t if t is not None else vanha.get("tapahtui"), "varma": varma}
         ennen_kasin_valintaa = t is not None and self.kasin_aika is not None and t <= float(self.kasin_aika)
         if muuttui and varma and self.lahde == "kasin" and not ennen_kasin_valintaa:
             self.lahde = "lasnaolo"      # käsin asetus väistyy jäsenen seuraavasta muutoksesta
-        odotti = self.odota_ilmoitusta and (tila == "kotona" or t is not None)
+        odotti = self.odota_ilmoitusta and (tila == "kotona" or tuore)
         if odotti:
             self.odota_ilmoitusta = False
         return (self._laske(nyt) if muuttui or odotti or varma != vanha_varma else []), uusi

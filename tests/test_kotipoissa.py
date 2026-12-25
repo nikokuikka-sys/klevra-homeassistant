@@ -235,3 +235,27 @@ def test_poista_jasen_kun_muita_kotona_tai_tuntematon():
     for x in ("b", "ei-ole", None, 5):
         with pytest.raises(K.KotiPoissaVirhe, match="jasenta_ei_ole"):
             k.poista_jasen(x)
+
+
+def test_yli_5_min_vanha_tai_ajaton_poissa_ei_virita_eika_aja_toimia():
+    """Pääkoodari 2, 25.12.: puhelimen katkon jälkeen perille tullut vanha «poissa»."""
+    for ika in (301, 6 * 60, 3600, 11 * 3600, None):
+        k = valmis(halytin_poissa=True, lahtoviive_min=0)
+        _ilm(k, "a", "kotona", T)
+        nyt = T + 12 * 3600
+        aika = None if ika is None else K.iso(nyt - ika)
+        toimet = _ilm(k, "a", "poissa", nyt, aika) + k.aika(nyt + 600) + k.aika(nyt + 86400)
+        assert toimet == [] and k.tila == "kotona", ika
+    # 4 min 59 s vanha on vielä tuore
+    k = valmis(halytin_poissa=True, lahtoviive_min=0)
+    _ilm(k, "a", "kotona", T)
+    assert ("halytin_poissa", None) in _ilm(k, "a", "poissa", T + 1000, K.iso(T + 701))
+
+
+def test_vanha_kotona_kelpaa():
+    k = valmis(lahtoviive_min=0)
+    _ilm(k, "a", "kotona", T)
+    _ilm(k, "a", "poissa", T + 10)
+    assert k.tila == "poissa"
+    _ilm(k, "a", "kotona", T + 8000, K.iso(T + 4000))
+    assert k.tila == "kotona"
