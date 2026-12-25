@@ -13,6 +13,7 @@ Kaksi osaa:
 from __future__ import annotations
 
 import itertools
+import re
 import time
 
 PAIVITYS_AVAIN = "klevra_paivitysvahti"
@@ -145,6 +146,18 @@ def hacs_rivi(repo: str, asennettu, uusin, nimi=None) -> dict | None:
         "laitteen_entiteetit": [],
         "vaatii_uudelleenkaynnistyksen": True,
     }
+
+
+_OMA_RIVI = re.compile(r"^update\.klevra_home(?:_update)?(?:_\d+)?$")
+
+
+def oma_rivi(eid) -> bool:
+    """🧩 Klevra-lisäosan oma rivi HACSissa. Lisäosa päivittää itsensä (itsepaivitys.py) eikä kerro HACSille, joten rivi muistaa vanhan version.
+    Samat tunnisteet kuin palvelimessa (haHallinta.onLisaosanRivi)."""
+    from .const import OMAT_REPOT
+
+    e = str(eid or "")
+    return bool(_OMA_RIVI.match(e)) or e.lower() in {HACS_TUNNUS + r.lower() for r in OMAT_REPOT}
 
 
 def karsi_kaksoiset(rivit: list, hacs_rivit: list) -> list:

@@ -165,3 +165,39 @@ def test_paivita_kaikki_ottaa_hacs_rivit_mukaan():
     v, e = asyncio.run(aja())
     assert v["kohteita"] == 1 and e["tila"] == "valmis"
     assert e["tulokset"][0]["entiteetti"] == "hacs:" + LK and e["tulokset"][0]["tila"] == "onnistui" and repo.kutsut == ["paivita", "asenna"]
+
+
+OMA = "nikokuikka-sys/klevra-homeassistant"
+
+
+@pytest.mark.parametrize("tiedot", [{}, {"entiteetit": ["hacs:" + OMA, "update.klevra_home", "hacs:" + LK]}])
+def test_paivita_kaikki_ei_ota_lisaosan_omaa_rivia(tiedot):
+    """🔴 Vanha sovellus lähettää erän ilman luetteloa. HACS muistaa itsepäivittyneen lisäosan vanhan version (1.112.0 → 1.160.0, 25.12.2026)."""
+    lk, oma = Repo(LK), Repo(OMA, "v1.112.0", "v1.160.0")
+    asennettu = []
+    h = _koti(lk, oma, entiteetit=(Tila("update.klevra_home", "on", installed_version="v1.112.0", latest_version="v1.160.0", supported_features=1),))
+    h._koko_koti_estetty = lambda: False
+
+    async def palvelu(*a, **k):
+        asennettu.append(a)
+    h.hass.services = types.SimpleNamespace(async_call=palvelu, has_service=lambda *_a: True, async_services=lambda: {})
+
+    async def aja():
+        v = await h._paivita_kaikki(tiedot)
+        for _ in range(3000):
+            if (await h._paivita_era_tila({}))["tila"] == "valmis":
+                break
+            await asyncio.sleep(0.001)
+        return v, await h._paivita_era_tila({})
+
+    v, e = asyncio.run(aja())
+    assert v["kohteita"] == 1 and [t["entiteetti"] for t in e["tulokset"]] == ["hacs:" + LK]
+    assert lk.kutsut == ["paivita", "asenna"] and oma.kutsut == [] and asennettu == []
+
+
+@pytest.mark.parametrize("eid,oma", [
+    ("update.klevra_home", True), ("update.klevra_home_update", True), ("update.klevra_home_2", True), ("hacs:" + OMA, True),
+    ("hacs:r7media/Klevra-HomeAssistant", True), ("update.klevra_etayhteys_update", False), ("update.klevra_home_paneeli", False),
+    ("hacs:" + LK, False), ("hacs:joku/klevra-homeassistant", False), ("", False), (None, False)])
+def test_oma_rivi_vain_omille_tunnisteille(eid, oma):
+    assert PV.oma_rivi(eid) is oma
