@@ -13,7 +13,7 @@ def _jaettu():
     for luokka in (n for n in puu.body if isinstance(n, ast.ClassDef) and n.name == "Klevrasilta"):
         for f in luokka.body:
             if isinstance(f, ast.FunctionDef) and f.name == "_jaettu":
-                ns = {}
+                ns = {"vain_ha": lambda *_a: False}
                 exec(compile(ast.Module(body=[f], type_ignores=[]), "jaettu", "exec"), ns)
                 return ns["_jaettu"]
     raise AssertionError("_jaettu puuttuu")

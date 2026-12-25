@@ -11,6 +11,7 @@ import os
 from pathlib import Path
 import re
 import shutil
+import threading
 import time
 
 AVAIN = "klevra_laitemittari"
@@ -20,7 +21,7 @@ VRK_S = 86400
 LOKERO_S = 600
 #: Näin suuri muutos lähtee heti; pienempi seuraavan VALI_S:n mukana.
 KYNNYS = {"lampo_c": 2.0, "muisti_pros": 10, "levy_vapaa_pros": 2}
-HETI = ("alijannite", "alijannite_ollut", "hidastettu", "hidastettu_ollut", "malli", "levy_tyyppi", "kaynnistyi", "ha_kaynnistyi", "pysahdyksia_h")
+HETI = ("alijannite", "alijannite_ollut", "hidastettu", "hidastettu_ollut", "malli", "levy_tyyppi", "kaynnistyi", "ha_kaynnistyi", "pysahdyksia_h", "verkko_katkot_vrk")
 _MALLI = re.compile(r"^(Raspberry Pi [A-Za-z0-9 +]{1,30}?)(?: Rev [\w.]+)?$")
 
 
@@ -83,7 +84,7 @@ def _kuorma(j):
 
 def _kaynnistyi(j):
     b = next((_luku(r[6:].strip()) for r in _teksti(j / "stat").splitlines() if r.startswith("btime ")), None)
-    return {"kaynnistyi": b} if b else {}
+    return {"kaynnistyi": round(b / 60) * 60} if b else {}       # kellon säätö heiluttaa sekunteja
 
 
 def _levy(kansio):
@@ -126,10 +127,23 @@ def lue(kansio=None, juuri="/"):
     return {**t, "malli": m} if m else t
 
 
+_lukko = threading.Lock()
+
+
+def lue_yksin(kansio=None):
+    """Yksi luku kerrallaan koko prosessissa: jumiutunut levy varaa enintään yhden säikeen. Edellinen kesken → None."""
+    if not _lukko.acquire(blocking=False):
+        return None
+    try:
+        return lue(kansio)
+    finally:
+        _lukko.release()
+
+
 class Laitemittari:
     """Yksi koko Home Assistantille. `ajo` = säikeessä ajava kutsu."""
 
-    def __init__(self, ajo, kansio=None, ha_kaynnistyi=None, lue=lue, aika=time.time):
+    def __init__(self, ajo, kansio=None, ha_kaynnistyi=None, lue=lue_yksin, aika=time.time):
         self._ajo, self._kansio, self._ha, self._lue, self._aika = ajo, kansio, ha_kaynnistyi, lue, aika
         self.pois = False
         self.arvot = {}
@@ -147,7 +161,7 @@ class Laitemittari:
         if self.pois:
             return
         t = await self._ajo(self._lue, self._kansio)
-        if self.pois:
+        if self.pois or t is None:
             return
         nyt = self._aika()
         if "lampo_c" in t:

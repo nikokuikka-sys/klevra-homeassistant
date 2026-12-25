@@ -82,7 +82,7 @@ class Yhteysmittari:
         self.hairiot = deque(maxlen=ENINTAAN)
         self.linkki, self._reititin = {}, None
         self.pois = False
-        self._pysahdykset = deque(maxlen=1000)
+        self._pysahdykset, self._vaihdot = deque(maxlen=1000), deque(maxlen=1000)
         self._viimeksi = None       # kyselyn viimeisin merkki; None = kysely ei ole auki tai palvelin ei sykkinyt
         self._sykkii = False
         self._hiljaa = None
@@ -163,7 +163,11 @@ class Yhteysmittari:
 
     async def _paivita_linkki(self):
         self._linkki_luettu = self._kello()
+        ennen = self.linkki.get("vaihdot")
         self.linkki, self._reititin = await self._ajo(self._lue)
+        nyt = self.linkki.get("vaihdot")
+        if ennen is not None and nyt is not None and nyt > ennen:
+            self._vaihdot.append((self._aika(), nyt - ennen))
 
     async def kierros(self, viive=0.0):
         """Kerran sekunnissa. `viive` = paljonko herätys myöhästyi (Home Assistantin pysähdys)."""
@@ -207,8 +211,11 @@ class Yhteysmittari:
     def tiedot(self):
         """Palvelimelle: verkkokortin luvut, Home Assistantin pysähdykset ja viimeisimmät häiriöt tunnin ajalta."""
         raja = self._aika() - SAILYY_S
-        while self._pysahdykset and self._pysahdykset[0][0] <= self._aika() - 86400:
-            self._pysahdykset.popleft()
+        for jono in (self._pysahdykset, self._vaihdot):
+            while jono and jono[0][0] <= self._aika() - 86400:
+                jono.popleft()
         p = [k for t, k in self._pysahdykset if t > raja]
         laite = {"pysahdyksia_h": len(p), "pysahdyksia_vrk": len(self._pysahdykset), **({"pysahdys_pisin_s": round(max(p), 1)} if p else {})}
+        if self.linkki.get("vaihdot") is not None:       # katkeaminen ja palautuminen ovat kaksi muutosta
+            laite["verkko_katkot_vrk"] = (sum(n for _, n in self._vaihdot) + 1) // 2
         return {"linkki": {k: v for k, v in self.linkki.items() if v is not None}, "laite": laite, "hairiot": [h for h in self.hairiot if h["t"] > raja][-LAHTEE:]}

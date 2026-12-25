@@ -177,11 +177,11 @@ def test_pysahdykset_tunnissa_ja_etapysaytys():
     m, k = mittari()
     for v in (3, 7.24, 4):
         asyncio.run(m.kierros(v))
-    assert m.tiedot()["laite"] == {"pysahdyksia_h": 3, "pysahdyksia_vrk": 3, "pysahdys_pisin_s": 7.2}
+    assert m.tiedot()["laite"] == {"pysahdyksia_h": 3, "pysahdyksia_vrk": 3, "pysahdys_pisin_s": 7.2, "verkko_katkot_vrk": 0}
     k.t += 3700
-    assert m.tiedot()["laite"] == {"pysahdyksia_h": 0, "pysahdyksia_vrk": 3}
+    assert m.tiedot()["laite"] == {"pysahdyksia_h": 0, "pysahdyksia_vrk": 3, "verkko_katkot_vrk": 0}
     k.t += 86400
-    assert m.tiedot()["laite"] == {"pysahdyksia_h": 0, "pysahdyksia_vrk": 0}
+    assert m.tiedot()["laite"] == {"pysahdyksia_h": 0, "pysahdyksia_vrk": 0, "verkko_katkot_vrk": 0}
     m.aseta_pois(True)
     asyncio.run(m.kierros(9))
     m._lisaa("virhe", 5)
@@ -189,3 +189,16 @@ def test_pysahdykset_tunnissa_ja_etapysaytys():
     m.aseta_pois(False)
     asyncio.run(m.kierros(9))
     assert m.tiedot()["laite"]["pysahdyksia_h"] == 1
+
+
+def test_verkon_katkot_vuorokaudessa():
+    luvut = iter([9, 11, 11, 14, 14])
+    m, k = mittari(vaihdot=lambda: next(luvut))
+    katkot = []
+    for _ in range(4):
+        asyncio.run(m._paivita_linkki())
+        katkot.append(m.tiedot()["laite"]["verkko_katkot_vrk"])
+        k.t += 3600
+    assert katkot == [0, 1, 1, 3]          # 9 oli ennen mittausta; 5 muutosta = kolmas katko on kesken
+    k.t += 86400
+    assert m.tiedot()["laite"]["verkko_katkot_vrk"] == 0

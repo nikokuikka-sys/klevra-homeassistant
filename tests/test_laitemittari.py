@@ -26,7 +26,7 @@ def laite(juuri, tiedostot):
 def test_raspberry(tmp_path, monkeypatch):
     monkeypatch.setattr(L.os, "cpu_count", lambda: 4)
     t = L.lue(None, laite(tmp_path, PI))
-    assert t == {"lampo_c": 83.3, **OK, "hidastettu": True, "hidastettu_ollut": True, "muisti_pros": 75, "muisti_gt": 4.1, "kuorma_5min": 0.5, "kaynnistyi": 1766600000, "malli": "Raspberry Pi 4 Model B"}
+    assert t == {"lampo_c": 83.3, **OK, "hidastettu": True, "hidastettu_ollut": True, "muisti_pros": 75, "muisti_gt": 4.1, "kuorma_5min": 0.5, "kaynnistyi": 1766599980, "malli": "Raspberry Pi 4 Model B"}
     assert "abcdef99" not in json.dumps(t) and "c03114" not in json.dumps(t)
 
 
@@ -146,3 +146,26 @@ def test_levyn_tyyppi(tmp_path):
     (tmp_path / "f/sys/devices/usb1/sda").mkdir(parents=True)
     (tmp_path / "f/sys/class/block/sda").symlink_to(tmp_path / "f/sys/devices/usb1/sda")
     assert tyyppi("f", "/dev/sda8") == {"levy_tyyppi": "usb"}
+
+
+def test_jumiutunut_levy_varaa_yhden_saikeen(monkeypatch):
+    import concurrent.futures
+    import threading
+    auki, lukuja = threading.Event(), []
+    monkeypatch.setattr(L, "lue", lambda _k: (lukuja.append(1), auki.wait(5), {"lampo_c": 50.0})[2])
+
+    async def aja():
+        silmukka = asyncio.get_running_loop()
+        with concurrent.futures.ThreadPoolExecutor(8) as p:
+            m = L.Laitemittari(lambda f, *a: silmukka.run_in_executor(p, f, *a), "/")
+            eka = asyncio.ensure_future(m.kierros())
+            await asyncio.sleep(0.05)
+            for _ in range(6):
+                await asyncio.wait_for(m.kierros(), 1)          # palaa heti
+            assert len(lukuja) == 1 and m.arvot == {}
+            auki.set()
+            await eka
+            assert m.arvot["lampo_c"] == 50.0
+            await m.kierros()
+            assert len(lukuja) == 2
+    asyncio.run(aja())

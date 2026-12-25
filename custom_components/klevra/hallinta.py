@@ -7532,6 +7532,9 @@ class Hallinta:
         m = self._varmuus_manageri()
         if self.PILVI_AGENTTI not in getattr(m, "backup_agents", {}):
             raise Hylatty("pilvivarmuus_ei_liitetty")
+        tila = getattr(m, "state", None)
+        if tila is not None and str(getattr(tila, "value", tila)) != "idle":
+            raise Hylatty("varmuuskopio_kesken")
         uusi = await m.async_initiate_backup(
             agent_ids=[self.PILVI_AGENTTI], include_addons=None, include_all_addons=True, include_database=True,
             include_folders=None, include_homeassistant=True, name="Klevra", password=self._varmuus_salasana(m))

@@ -58,6 +58,7 @@ from .liitos import vahdi
 from .kanavanimi import emon_tunniste, kanava_avain, kanava_numero, kanavan_nimi
 from .laitetunnus import laitetunnus, laitteen_alue_id, nimi_oma
 from .tunnuskierto import kierra as kierra_tunnus
+from .vainha import vain_ha
 from . import attribuutit, lahetys, tilatyonto, yksimerkinta
 
 _LOGGER = logging.getLogger(__name__)
@@ -173,6 +174,15 @@ async def async_setup_entry(hass, entry):
             except Exception:  # noqa: BLE001 – alkuperäinen virhe on tärkeämpi
                 pass
         raise
+    # 🔙 Käynnistyi. Saako tämä versio myös yhteyden palvelimeen? (yhteysvahti.py; ennen merkin poistoa)
+    try:
+        if yksimerkinta.omistaa(hass, entry):
+            from . import yhteysvahti
+
+            silta = hass.data[DOMAIN][entry.entry_id]
+            await yhteysvahti.kaynnista(hass, tyo, _VERSIO, silta.palvelin, lambda: silta.tunnus)
+    except Exception as e:  # noqa: BLE001 — vahti ei saa estää käynnistystä
+        _LOGGER.warning("Klevra: yhteysvahti ei käynnistynyt (%s)", type(e).__name__)
     await hass.async_add_executor_job(I.vahvista, tyo)
     return tulos
 
@@ -481,6 +491,8 @@ def _kytke_tilatyonto(hass, entry, silta):
     def _muutos(ev):
         d = ev.data or {}
         eid = str(d.get("entity_id") or "")
+        if vain_ha(hass, eid, d.get("new_state")):
+            return
         if d.get("old_state") is None and d.get("new_state") is not None:
             silta.pyyda_kuva()              # uusi laite sovellukseen sekunneissa; pyynnöt kootaan yhdeksi kuvaksi
         if eid.startswith("sensor."):       # 🌡️ mittaukset kootusti (≤ 1 / 10 s, vain merkittävä muutos)
@@ -629,6 +641,7 @@ class Klevrasilta:
         self.tunnus = tunnus
         # None = ei vielä tiedossa, True = palvelin hyväksyi, False = 401. Yhteysvirhe ei muuta tietoa.
         self.tunnus_kelpaa = None
+        self.kysely_tila = None      # pääsilmukan viimeisin HTTP-tila; None = ei vastausta (yhteysvahti.py)
         self.heratys = asyncio.Event()     # lepäävän sillan herätys (yksimerkinta.heraa)
         self.entry = None
         self.ohita_uudelleenlataus = False
@@ -691,7 +704,7 @@ class Klevrasilta:
 
     def _jaettu(self, eid, tila=None):
         """Onko entiteetti jaettu Klevraan. Klevran omat ryhmät ovat aina jaettuja (1.17.0)."""
-        if {"klevra_ajastus", "klevra_mittari"} & set(getattr(tila or self.hass.states.get(eid), "attributes", ())):  # vain HA:lle
+        if vain_ha(self.hass, eid, tila or self.hass.states.get(eid)):
             return False
         if not self.suodatin or eid in self.suodatin:
             return True
@@ -974,7 +987,7 @@ class Klevrasilta:
         tilat = [t for t in (self.hass.states.get(e) for e in vain) if t is not None] if vain else self.hass.states.async_all()
         for tila in tilat:
             eid = tila.entity_id
-            if {"klevra_ajastus", "klevra_mittari"} & set(tila.attributes):     # 🎬 tilannesensori.py, 🌡 laiteanturit.py: vain HA:n käyttäjälle, ei sovelluksen laitteeksi
+            if vain_ha(self.hass, eid, tila):     # 🎬 tilannesensori.py, 🌡 laiteanturit.py: ei sovelluksen laitteeksi
                 continue
             if self.suodatin:
                 if not self._jaettu(eid, tila):
@@ -1379,6 +1392,7 @@ class Klevrasilta:
                 # 🚨 1.24.0: hälytysilmoitukset Klevraan (push puhelimiin). Poistetaan vasta, kun palvelin vastasi.
                 ilmoitukset = self._ilmoitukset_ulos()
                 kaytetty = self.tunnus
+                self.kysely_tila = None
                 alku = time.monotonic()
                 vastaus = await self._posti(
                     {
@@ -1392,6 +1406,7 @@ class Klevrasilta:
                         "hallinta_tulokset": lahtevat,
                         **({"ilmoitukset": ilmoitukset} if ilmoitukset else {}),
                     }, ODOTUS_S + 15)
+                self.kysely_tila = vastaus.status
                 if vastaus.status == 401 and kaytetty != self.tunnus:
                     # 🔁 Tunnus vaihtui tämän kutsun aikana (rinnakkainen kutsu sai uuden): vanha on jo katkaistu.
                     self._ilmoitukset_valmis(ilmoitukset, False)
@@ -1424,6 +1439,9 @@ class Klevrasilta:
                     raise RuntimeError(f"HTTP {vastaus.status}")
                 # 🔁 1.81.0: uusi sillan tunnus (kodin luovutus) ennen komentoja; seuraava kutsu käyttää sitä.
                 await self._kasittele(data)
+                vahti = self.hass.data.get("klevra_yhteysvahti")
+                if vahti is not None:
+                    vahti.onnistui()
                 tehtavia, kesti = bool(data.get("komennot") or data.get("hallinta")), time.monotonic() - alku
                 self.vali = lahetys.tauko(seuraava_vali(data.get("seuraava_s")), tehtavia, kesti, tyhjia)
                 tyhjia = 0 if tehtavia or lahteneita or kesti >= lahetys.PITKA_KYSELY_S else tyhjia + 1

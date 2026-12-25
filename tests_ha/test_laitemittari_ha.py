@@ -110,3 +110,25 @@ async def test_uudelleenlataus_ja_purku(hass, palvelin, koti, pika, luvut):
     assert hass.data[L.AVAIN] is not eka and eka._purut == [] and hass.states.get("sensor.home_assistant_laitteen_lampotila").state == "61.5"
     await hass.config_entries.async_unload(e.entry_id)
     assert L.AVAIN not in hass.data
+
+
+async def test_anturit_eivat_vuoda_klevraan_poissa_tilassa(hass, palvelin, koti, pika, luvut):
+    """Etäpysäytys ja Home Assistantin käynnistys: lisäattribuutit puuttuvat, joten tunnistus tulee rekisteristä."""
+    e, = await kaynnista(hass, UUSI)
+    await minuutti(hass)
+    silta, eid = hass.data[DOMAIN][e.entry_id], "sensor.home_assistant_laitteen_lampotila"
+    skene = er.async_get(hass).async_get_or_create("sensor", "klevra", "klevra_tilanteen_ajastus_7", suggested_object_id="ilta_ajastus", config_entry=e)
+    muu = er.async_get(hass).async_get_or_create("sensor", "klevra", "klevra_puhallin_1", suggested_object_id="klevra_oma", config_entry=e)
+    hass.data[L.AVAIN].aseta_pois(True)
+    await hass.async_block_till_done()
+    assert hass.states.get(eid).state == "unavailable" and "klevra_mittari" not in hass.states.get(eid).attributes
+    for x in (skene.entity_id, muu.entity_id):
+        hass.states.async_set(x, "unavailable", {"restored": True, "device_class": "temperature"})
+    lahtevat = {h.get("entiteetti") for h in silta._kerää()}
+    assert not lahtevat & {eid, skene.entity_id} and muu.entity_id in lahtevat
+    assert not silta._jaettu(eid) and not silta._jaettu(skene.entity_id) and silta._jaettu(muu.entity_id)
+    await hass.config_entries.async_unload(e.entry_id)
+    for x in list(NIMET):
+        hass.states.async_remove(x)
+    er.async_get(hass).async_get(eid).write_unavailable_state(hass)
+    assert hass.states.get(eid).attributes.get("restored") and not silta._jaettu(eid) and eid not in {h.get("entiteetti") for h in silta._kerää()}
