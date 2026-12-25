@@ -10,12 +10,17 @@ myös nettikatkon ja uudelleenkäynnistyksen jälkeen. Sama sääntö kuin palve
 
 🔴 KOSKEE VAIN KLEVRAN OMIA KUTSUJA. Home Assistantin omaa automaatiota, skriptiä tai tilannetta ei voi estää täältä, joten `viittaukset`
 kertoo ne asukkaalle. Kaukosäädin, seinäkytkin ja laitteen oma sovellus toimivat kuten ennen.
+🔴 LÄMMITYKSEN JA LATAUKSEN KATKAISU EI JÄÄ KIINNI (`katkaise`): lämpöpiirin, kuormanhallinnan ja latauksen rele saa aina sammuttaa kuorman, vaikka se
+olisi merkitty suojatuksi. Muuten lämmitys jäisi päälle tai pääsulake laukeaisi. Päälle kytkentä kulkee eston läpi.
 🔴 PALOTURVA EI KULJE TÄMÄN LÄPI (paloturva.py): palohälytyksen ja vuodon toimet ovat tärkeämpiä kuin tämä esto."""
 from __future__ import annotations
 
 import hashlib
 import json
+import logging
 import re
+
+_LOGGER = logging.getLogger(__name__)
 
 SUOJATUT_AVAIN = "klevra_suojatut"
 KODINKONE, MITTARI = "kodinkone", "energiamittari"
@@ -393,4 +398,18 @@ async def kutsu(hass, domain, palvelu, data, virta_asetuksista=False, **kw):
         if uusi is None:
             raise SuojattuVirhe(pois)
         data = uusi
+    return await hass.services.async_call(domain, palvelu, data, **kw)
+
+
+async def katkaise(hass, domain, palvelu, data, **kw):
+    """Lämmitys tai lataus POIS: menee aina läpi. `palvelu` on releen komento, joten NO-toimilajilla se on `turn_on`. Suojatusta releestä varoitus lokiin kerran."""
+    try:
+        o, eid = olio(hass), str((data or {}).get("entity_id"))
+        if o is not None and o.laitteet and any(o.estetty(eid, p) for p in ("turn_on", "turn_off")):
+            kerrottu = hass.data.setdefault(SUOJATUT_AVAIN + "_releet", set())
+            if eid not in kerrottu:
+                kerrottu.add(eid)
+                _LOGGER.warning("suojattu laite %s on lämmityksen tai latauksen releenä: katkaisu menee silti läpi. Poista merkintä tai vaihda rele", eid)
+    except Exception:  # noqa: BLE001 – varoitus ei saa estää katkaisua
+        _LOGGER.exception("suojatun releen tarkistus epäonnistui")
     return await hass.services.async_call(domain, palvelu, data, **kw)

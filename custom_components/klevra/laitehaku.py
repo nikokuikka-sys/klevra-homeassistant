@@ -185,8 +185,13 @@ def slzb_tunnista(runko):
     if not malli.upper().startswith("SLZB"):
         return None
     # Radioiden piirit (pysmlight Radio: chip_index, zb_hw, esim. «CC2652P7» / «EFR32MG21»); vain jos laite kertoo ne tunnuksitta.
-    piirit = {}
+    piirit, roolit = {}, {}
     for r in info.get("radios") or []:
+        try:
+            if r.get("zb_type") is not None and r.get("chip_index") is not None:
+                roolit[int(r["chip_index"])] = int(r["zb_type"])
+        except Exception:  # noqa: BLE001  virheellinen radiorivi ohitetaan
+            pass
         try:
             if r.get("zb_hw") and r.get("chip_index") is not None:
                 piirit[int(r["chip_index"])] = str(r["zb_hw"])[:30]
@@ -195,7 +200,24 @@ def slzb_tunnista(runko):
     if not piirit and info.get("zb_hw"):
         piirit[0] = str(info["zb_hw"])[:30]
     return {"malli": malli[:40], "mac": str(info.get("MAC") or "")[:20] or None, "versio": str(info.get("sw_version") or "")[:20] or None,
-            "piirit": piirit}
+            "piirit": piirit, "roolit": roolit, "nimi": str(info.get("hostname") or "").strip()[:63] or None}
+
+
+def thread_rooli(tiedot, portti):
+    """Laitteen oma tieto radion roolista (pysmlight ZB_TYPES: 2 = Thread, 8 = laitteen oma border router). True / False, tai None = ei varmaa.
+    Portti vastaa radiota (6638 = 0, 7638 = 1) varmasti vain, kun laite luettelee molemmat radiot."""
+    roolit = (tiedot or {}).get("roolit") or {}
+    if len(roolit) < 2 or (portti - 6638) // 1000 not in roolit:
+        return None
+    return roolit[(portti - 6638) // 1000] in (2, OMA_OTBR)
+
+
+OMA_OTBR = 8
+
+
+def oma_otbr(tiedot, portti):
+    """Onko radio laitteen omassa border router -tilassa? Silloin sen porttiin ei oteta yhteyttä: Thread-verkko on laitteen sisällä."""
+    return bool(thread_rooli(tiedot, portti)) and tiedot["roolit"][(portti - 6638) // 1000] == OMA_OTBR
 
 
 def http_runko(vastaus):
@@ -224,16 +246,26 @@ async def _portti_auki(host, portti, polku=None, aikaraja=YHTEYS_AIKARAJA):
                 pass
 
 
-async def slzb_ha_info(host, aikaraja=SLZB_TUNNISTUS_AIKARAJA, portti=80):
-    """Yksi GET /ha_info (portti 80) → {malli, mac, versio} tai None. Mikä tahansa virhe = ei SLZB."""
+async def _lue_loppuun(lukija):
+    """Koko vastaus: laite voi lähettää sen useassa osassa, ja yhteys suljetaan lopuksi (Connection: close)."""
+    osat, koko = [], 0
+    while koko < SLZB_VASTAUS_MAX:
+        osa = await lukija.read(SLZB_VASTAUS_MAX - koko)
+        if not osa:
+            break
+        osat.append(osa)
+        koko += len(osa)
+    return b"".join(osat)
+
+
+async def _slzb_hae(host, polku, aikaraja, portti):
+    """Yksi GET (portti 80) → vastauksen runko tai None. Radion sokettiin ei kosketa. Mikä tahansa virhe = None."""
     kirjoittaja = None
     try:
         lukija, kirjoittaja = await asyncio.wait_for(asyncio.open_connection(host, portti), aikaraja)
-        kirjoittaja.write(f"GET /ha_info HTTP/1.1\r\nHost: {host}\r\nConnection: close\r\n\r\n".encode())
+        kirjoittaja.write(f"GET {polku} HTTP/1.1\r\nHost: {host}\r\nConnection: close\r\n\r\n".encode())
         await asyncio.wait_for(kirjoittaja.drain(), aikaraja)
-        vastaus = await asyncio.wait_for(lukija.read(SLZB_VASTAUS_MAX), aikaraja)
-        runko = http_runko(vastaus)
-        return slzb_tunnista(runko) if runko is not None else None
+        return http_runko(await asyncio.wait_for(_lue_loppuun(lukija), aikaraja))
     except Exception:  # noqa: BLE001
         return None
     finally:
@@ -242,6 +274,21 @@ async def slzb_ha_info(host, aikaraja=SLZB_TUNNISTUS_AIKARAJA, portti=80):
                 kirjoittaja.close()
             except Exception:  # noqa: BLE001
                 pass
+
+
+async def slzb_ha_info(host, aikaraja=SLZB_TUNNISTUS_AIKARAJA, portti=80):
+    """GET /ha_info → {malli, mac, versio, …} tai None."""
+    runko = await _slzb_hae(host, "/ha_info", aikaraja, portti)
+    return slzb_tunnista(runko) if runko is not None else None
+
+
+async def slzb_ha_sensors(host, aikaraja=SLZB_TUNNISTUS_AIKARAJA, portti=80):
+    """GET /ha_sensors → `Sensors`-sanakirja (pysmlight web.py `sensor_url`) tai None."""
+    try:
+        t = json.loads(bytes(await _slzb_hae(host, "/ha_sensors", aikaraja, portti) or b"").decode("utf-8", "replace"))["Sensors"]
+        return t if isinstance(t, dict) else None
+    except Exception:  # noqa: BLE001
+        return None
 
 
 async def hae_slzb(osoitteet_ja_prefixit, skanneri=None, tunnistaja=None, ohita=()):

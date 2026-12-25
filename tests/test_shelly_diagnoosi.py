@@ -34,10 +34,11 @@ def test_hyva_signaali_ok_ja_ei_huomautuksia():
     assert set(k) == {SD.SIGNAALI_OK} and k[SD.SIGNAALI_OK]["arvo"] == -50
 
 
-def test_raja_on_miinus_60_tarkasti():
-    assert SD.SIGNAALI_OK in _koodit(_tila(wifi={"rssi": -60}))
-    k = _koodit(_tila(wifi={"rssi": -61}))
-    assert SD.SIGNAALI_HEIKKO in k and k[SD.SIGNAALI_HEIKKO]["taso"] == SD.HUOM and SD.SIGNAALI_OK not in k
+def test_rajat_miinus_67_huomio_ja_miinus_70_heikko_tarkasti():
+    assert SD.SIGNAALI_OK in _koodit(_tila(wifi={"rssi": -67}))
+    for rssi, taso in ((-68, SD.HUOM), (-70, SD.HUOM), (-71, SD.VIKA)):
+        k = _koodit(_tila(wifi={"rssi": rssi}))
+        assert k[SD.SIGNAALI_HEIKKO]["taso"] == taso and SD.SIGNAALI_OK not in k, rssi
 
 
 def test_signaali_puuttuu_tai_epakelpo_ei_ole_ok():
@@ -157,3 +158,30 @@ def test_kasittelija_hylkaa_tyhjan_ja_enintaan_10():
 def test_toiminto_on_rekisteroity_ja_versio_110():
     const = _lataa("const")
     assert "shelly_diagnoosi" in const.HALLINTA_TOIMINNOT and const.HALLINTA_VERSIO >= 110
+
+
+def test_muisti_kaynnistyksen_syy_ja_eco_vain_kun_annettu():
+    def mitattu(sys_tila, konf_sys):
+        tila = _tila()
+        tila["sys"] = {**(tila.get("sys") or {}), **sys_tila}
+        return SD.luokittele(tila, {"sys": konf_sys}, None)[1]
+
+    m = mitattu({"ram_free": 120000, "ram_min_free": 80000, "reset_reason": 3}, {"device": {"eco_mode": True}})
+    assert (m["ram_vapaa"], m["ram_min"], m["kaynnistys_syy"], m["eco"]) == (120000, 80000, 3, True)
+    m = mitattu({"ram_free": "x", "reset_reason": True}, {"device": {"eco_mode": "on"}})
+    assert not {"ram_vapaa", "ram_min", "kaynnistys_syy", "eco"} & set(m)
+
+
+def test_laitteen_lampo_korkein_kelvollinen():
+    tila = _tila()
+    tila.update({"switch:0": {"temperature": {"tC": 48.6}}, "switch:1": {"temperature": {"tC": 61.2}}, "temperature:100": {"temperature": {"tC": "x"}}})
+    assert SD.luokittele(tila, {}, None)[1]["lampo_c"] == 61
+    assert "lampo_c" not in SD.luokittele(_tila(), {}, None)[1]
+
+
+def test_ylikuumeneminen_vain_kun_laite_kertoo():
+    tila = _tila()
+    tila["switch:0"] = {"errors": ["overtemp"]}
+    assert SD.luokittele(tila, {}, None)[1]["ylikuuma"] is True
+    tila["switch:0"] = {"errors": ["overpower"]}
+    assert "ylikuuma" not in SD.luokittele(tila, {}, None)[1]

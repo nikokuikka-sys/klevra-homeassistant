@@ -149,9 +149,11 @@ def test_silta_kayttaa_jakoa_ja_poistaa_tunnisteella():
     puu = ast.parse(lahde)
     luokka = next(n for n in puu.body if isinstance(n, ast.ClassDef) and n.name == "Klevrasilta")
     koodi = ast.get_source_segment(lahde, luokka)
-    assert koodi.count("await self._jako.jaa(data.get(\"hallinta\"))") == 3   # pääsilmukka, laheta_heti, laheta_tulokset_heti
+    assert koodi.count("await self._jako.jaa(data.get(\"hallinta\"))") == 1   # _kasittele, jonka kautta jokainen vastaus kulkee
+    for nimi in ("laheta_heti", "_laheta_kuva", "laheta_tulokset_heti", "laheta_ilmoitukset_heti", "_kyselysilmukka"):
+        assert "await self._kasittele(" in koodi.split(f"async def {nimi}(")[1].split("async def ")[0], nimi
     assert "await self._aja_hallinta(tehtava)" not in koodi
-    assert "del self._tulokset[: len(lahtevat)]" not in koodi and koodi.count("self._poista_lahteneet(lahtevat)") == 2
+    assert "del self._tulokset[: len(lahtevat)]" not in koodi and koodi.count("self._tulokset.ota()") == 2
     assert "\"hallinta_tulokset\": lahtevat" in koodi.split("async def laheta_tulokset_heti")[1].split("async def ")[0]
 
 

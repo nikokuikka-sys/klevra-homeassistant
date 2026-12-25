@@ -18,7 +18,7 @@ MR2 = json.dumps({"Info": {"model": "SLZB-MR2", "MAC": "AA:BB:CC:DD:EE:FF", "sw_
 
 
 def test_tunnista_vain_slzb_malli():
-    assert L.slzb_tunnista(MR2) == {"malli": "SLZB-MR2", "mac": "AA:BB:CC:DD:EE:FF", "versio": "v3.2.4", "piirit": {}}
+    assert L.slzb_tunnista(MR2) == {"malli": "SLZB-MR2", "mac": "AA:BB:CC:DD:EE:FF", "versio": "v3.2.4", "piirit": {}, "roolit": {}, "nimi": None}
     assert L.slzb_tunnista(json.dumps({"Info": {"model": "slzb-06m"}}).encode())["malli"] == "slzb-06m"
     assert L.slzb_tunnista(json.dumps({"Info": {"model": "Router X"}}).encode()) is None   # muu laite, joka vastaa JSONilla
     assert L.slzb_tunnista(b"URL NOT FOUND") is None                                        # vanha laiteohjelmisto
@@ -123,6 +123,15 @@ def test_piirit_radioiden_mukaan_ja_vain_kun_laite_kertoo():
     d = json.dumps({"Info": {"model": "SLZB-MR2", "radios": [{"chip_index": 0, "zb_hw": "EFR32MG21"}, {"chip_index": 1, "zb_hw": "CC2652P7"}, {"chip_index": 2}]}}).encode()
     assert L.slzb_tunnista(d)["piirit"] == {0: "EFR32MG21", 1: "CC2652P7"}
     assert L.slzb_tunnista(json.dumps({"Info": {"model": "SLZB-06", "zb_hw": "CC2652P"}}).encode())["piirit"] == {0: "CC2652P"}
+
+
+def test_roolit_ja_thread_portti_vain_kun_molemmat_radiot_luetellaan():
+    d = lambda *r: L.slzb_tunnista(json.dumps({"Info": {"model": "SLZB-MRW10U", "hostname": "SLZB-THREAD", "radios": list(r)}}).encode())
+    kaksi = d({"chip_index": 0, "zb_type": 0}, {"chip_index": 1, "zb_type": 2})
+    assert kaksi["roolit"] == {0: 0, 1: 2} and kaksi["nimi"] == "SLZB-THREAD"
+    assert L.thread_rooli(kaksi, 7638) is True and L.thread_rooli(kaksi, 6638) is False
+    assert L.thread_rooli(d({"chip_index": 0, "zb_type": 2}), 7638) is None and L.thread_rooli(None, 7638) is None
+    assert d({"chip_index": "x", "zb_type": 2}, {"chip_index": 1})["roolit"] == {}
 
 
 def test_ei_vastaa_kertoo_etta_laite_vastaa_ja_piirin():

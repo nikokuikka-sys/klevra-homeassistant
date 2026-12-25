@@ -136,7 +136,7 @@ class LampopiiriHallinta:
                 if e["yritys"] > 10 and e["yritys"] % 20:   # tottelematon rele: ensin 30 s välein, sitten 10 min välein
                     continue
                 try:
-                    await suojatut.kutsu(self.hass, "switch", "turn_on" if rele_tila(False, e["toimilaji"]) else "turn_off", {"entity_id": rele}, blocking=True)
+                    await suojatut.katkaise(self.hass, "switch", "turn_on" if rele_tila(False, e["toimilaji"]) else "turn_off", {"entity_id": rele}, blocking=True)
                 except Exception as x:  # noqa: BLE001
                     _LOGGER.warning("lämpöpiirin %s lopetus: releen ohjaus epäonnistui: %s", e["id"], type(x).__name__)
                 lammittaa = self._lammittaa(rele, e["toimilaji"])
@@ -176,7 +176,8 @@ class LampopiiriHallinta:
         if halutaan != lampo_nyt:
             try:
                 tavoite_rele = rele_tila(halutaan, p["toimilaji"])
-                await suojatut.kutsu(self.hass, "switch", "turn_on" if tavoite_rele else "turn_off", {"entity_id": p["rele"]}, blocking=True)
+                # Lämmitys pois menee aina läpi (toimilaji ratkaisee, kumpi releen komento se on); päälle vain, jos releen ohjausta ei ole suojattu.
+                await (suojatut.kutsu if halutaan else suojatut.katkaise)(self.hass, "switch", "turn_on" if tavoite_rele else "turn_off", {"entity_id": p["rele"]}, blocking=True)
                 ajo["vaihto"] = nyt
                 _LOGGER.info("lämpöpiiri %s lämmitys %s (%s)", pid, "päälle" if halutaan else "pois", paatos["syy"])
             except Exception as e:  # noqa: BLE001

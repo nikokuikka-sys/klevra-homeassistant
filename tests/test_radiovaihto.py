@@ -120,10 +120,23 @@ async def _odota():
     raise AssertionError(R.tila())
 
 
-def _aja(flow, polku=UUSI, polut=(VANHA,), merkinnat=1):
+@pytest.fixture(autouse=True)
+def _kopio(monkeypatch):
+    """Varmuuskopio testataan aidolla ZHA:lla: tests_ha/test_radiovaihto_aito.py."""
+    async def kopio(_hass, _polut):
+        return True
+    monkeypatch.setattr(R, "varmuuskopioi", kopio)
+
+
+def _aja(flow, polku=UUSI, polut=(VANHA,), merkinnat=1, kokeet=()):
+    kokeet = list(kokeet)
+
+    async def koe():
+        return kokeet.pop(0) if kokeet else True
+
     async def k():
         R._tehtava = None
-        alku = await R.aloita(_Hass(flow, merkinnat), polku, "EZSP = Silicon Labs EmberZNet protocol", 115200, list(polut))
+        alku = await R.aloita(_Hass(flow, merkinnat), polku, "EZSP = Silicon Labs EmberZNet protocol", 115200, list(polut), koe)
         if alku.get("tila") != "aloitettu":
             return alku, None
         return alku, await _odota()
@@ -159,6 +172,14 @@ def test_uusi_ei_vastaa_keskeytetaan():
     f = _Flow(uusi_vastaa=False)
     _, t = _aja(f)
     assert t["vaihe"] == "virhe" and t["virhe"] == "radio_uusi_ei_vastaa" and f.keskeytetty
+
+
+def test_uusi_ei_ole_zigbee_vanhaa_ei_nollata():
+    for kokeet, aloitettiin in (([False], False), ([True, False], True)):          # ennen siirtoa ja juuri ennen nollausta
+        f = _Flow()
+        _alku, t = _aja(f, kokeet=kokeet)
+        assert t["virhe"] == "radio_uusi_ei_zigbee" and f.keskeytetty is aloitettiin
+        assert not any(v == {"next_step_id": "migration_strategy_recommended"} for _t, v in f.syotteet)
 
 
 def test_sama_laite_ja_ei_verkkoa_hylataan():
@@ -210,8 +231,11 @@ def test_usb_tikulle_siirto_verkkoradiosta():
 
 
 def test_usb_tikusta_toiseen_ei_ole_sama_laite():
+    async def koe():
+        return True
+
     async def k():
         R._tehtava = None
-        return await R.aloita(_Hass(_Flow()), "/dev/serial/by-id/usb-SMLIGHT_uusi", "x", 115200, ["/dev/serial/by-id/usb-Sonoff_vanha"])
+        return await R.aloita(_Hass(_Flow()), "/dev/serial/by-id/usb-SMLIGHT_uusi", "x", 115200, ["/dev/serial/by-id/usb-Sonoff_vanha"], koe)
     assert asyncio.run(k())["tila"] == "aloitettu"
     R._tehtava = None

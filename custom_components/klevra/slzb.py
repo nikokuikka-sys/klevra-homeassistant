@@ -204,9 +204,10 @@ async def tila(hass):
     return tila_olio(hass).julkinen()
 
 
-async def vaihda(hass, host, idx, rooli, vahvistettu, poista_zha=False, zha_haku=None,
+async def vaihda(hass, host, idx, rooli, vahvistettu, poista_zha=False, zha_haku=None, varatut=(),
                  lukija=None, katalogi_lukija=None, kirjoittaja=None, odotus_s=SEURANTA_VALI_S):
-    """Roolin vaihto taustalle. Vahvistus ennen kaikkea; ZHA-radiota ei kosketa ilman `poista_zha`. Palauttaa heti."""
+    """Roolin vaihto taustalle. Vahvistus ennen kaikkea; ZHA-radiota ei kosketa ilman `poista_zha`. Palauttaa heti.
+    `varatut` = [(ip, portti)] Z-Wave JS:n radiot: niihin ei kirjoiteta koskaan."""
     if vahvistettu is not True:
         raise SlzbVirhe("slzb_vahvistus_tarvitaan")
     if rooli not in TYYPPI:
@@ -235,6 +236,8 @@ async def vaihda(hass, host, idx, rooli, vahvistettu, poista_zha=False, zha_haku
         valittu = tarjolla(kat).get(rooli)
         if valittu is None:
             raise SlzbVirhe("slzb_rooli_ei_tarjolla")
+        if (host, rivit[idx]["portti"]) in set(varatut):
+            raise SlzbVirhe("thread_portti_kaytossa")   # Z-Wave käyttää: ei kirjoiteta millään vahvistuksella (teksti kattaa Z-Waven)
         zha_merkinnat = list(await zha_haku(host, rivit[idx]["portti"])) if zha_haku else []
         zha_kayttaa = bool(zha_merkinnat)
         if zha_kayttaa and poista_zha is not True:

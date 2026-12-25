@@ -67,7 +67,7 @@ def test_korjaus_ja_ei_tapahtuma_pois_piikeista():
 
 def test_ohjausloki_ja_tarkistus_lahteessa():
     l = (JUURI / "puhallin.py").read_text()
-    assert 'async_call_later(self.hass, TARKISTUS_S, lambda _n, pid=pid: self._tarkista_kay(pid))' in l
+    assert 'self._tarkista_myohemmin(lambda pid=pid: self._tarkista_kay(pid))' in l
     assert 'self._kirjaa(pid, True, o.syy, "ei_kay",' in l and '"loki": list(reversed(self.loki.get(pid, [])[-30:]))' in l
     h = (JUURI / "hallinta.py").read_text()
     assert "async def _puhallin_historia" in h and "async def _puhallin_tapahtuma" in h

@@ -17,6 +17,13 @@ def test_ohjattavan_laitteen_tila_ja_tavoite_tyonnetaan():
     assert T.merkittava(S("light.k", "on", brightness=100), S("light.k", "on", brightness=150))
 
 
+def test_saadin_tyonnetaan_heti_laturin_virta():
+    """Home 10, testikoti 24.12.2026: laturin virta (`number`) näkyi palvelimelle vasta seuraavassa kodin kuvassa (~40 s) → «ei kuitattu»."""
+    for eid in ("number.laturi_virta", "input_number.virta", "select.tila", "input_select.tila"):
+        assert T.merkittava(S(eid, "6"), S(eid, "16")), eid
+        assert not T.merkittava(S(eid, "6"), S(eid, "6")), eid
+
+
 def test_anturit_pelkka_mittaus_ja_uusi_entiteetti_eivat_tyonna():
     assert not T.merkittava(S("sensor.teho", "100"), S("sensor.teho", "120"))
     assert not T.merkittava(S("binary_sensor.liike", "off"), S("binary_sensor.liike", "on"))
@@ -121,6 +128,8 @@ def test_arvot_kynnykset_yksikot_ja_roskat():
     assert lahtee(0, 25, "power", "W") and not lahtee(5000, 5200, "power", "W") and lahtee(5000, 5300, "power", "W")
     assert lahtee(50, 51, "humidity", "%") and not lahtee(50, 50.5, "humidity", "%")
     assert lahtee(70, 70.4, "temperature", "°F") and not lahtee(70, 70.3, "temperature", "°F")
+    # ⚡ Vaihevirrat ja laturin virta: palvelimen kuormanhallinta ei saa jäädä koko kuvan varaan
+    assert lahtee(10, 11.1, "current", "A") and not lahtee(10, 10.9, "current", "A") and lahtee(10000, 11100, "current", "mA")
     assert not lahtee(1, 100, "energy", "kWh") and not lahtee(1, 100, "voltage", "V")
     k, _ = _kooste()
     assert k.tapahtuma(M(20), M("unavailable")) is None and k.tapahtuma(None, M(20)) is None and k.tapahtuma(M(20), M("nan")) is None

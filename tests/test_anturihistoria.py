@@ -43,6 +43,43 @@ def test_harvenna_pitaa_paat_ja_rajan():
     assert A.harvenna(p[:10], 500) == p[:10]
 
 
+def test_30_vrk_tunnit_ilman_harvennusta_simuloidulla_tallentimella():
+    import asyncio
+    import sys
+    import types
+
+    kutsut = []
+
+    def tilastot(hass, alku, loppu, idt, jakso, yksikot, tyypit):
+        kutsut.append((round((loppu - alku).total_seconds() / 86400), jakso, set(tyypit)))
+        eid = next(iter(idt))
+        return {eid: [{"start": T0 + i * 3600, "change": 0.01} for i in range(720)]}
+
+    class Tallennin:
+        async def async_add_executor_job(self, f, *a):
+            return f(*a)
+
+    stubit = {n: types.ModuleType(n) for n in ("homeassistant", "homeassistant.components",
+              "homeassistant.components.recorder", "homeassistant.components.recorder.statistics")}
+    stubit["homeassistant.components.recorder"].get_instance = lambda hass: Tallennin()
+    stubit["homeassistant.components.recorder.statistics"].statistics_during_period = tilastot
+    vanhat = {n: sys.modules.get(n) for n in stubit}
+    sys.modules.update(stubit)
+    try:
+        tila = types.SimpleNamespace(attributes={"unit_of_measurement": "kWh", "state_class": "total_increasing"})
+        hass = types.SimpleNamespace(states=types.SimpleNamespace(get=lambda eid: tila))
+        r = asyncio.run(A.hae(hass, "sensor.laturi_energia", "30pvt"))
+        lyhyt = asyncio.run(A.hae(hass, "sensor.laturi_energia", "7pv"))
+    finally:
+        for n, m in vanhat.items():
+            if m is None:
+                sys.modules.pop(n, None)
+            else:
+                sys.modules[n] = m
+    assert r["jakso"] == "30pvt" and r["tarkkuus"] == "hour" and len(r["pisteet"]) == 720
+    assert kutsut[0] == (30, "hour", {"change"}) and len(lyhyt["pisteet"]) == 500
+
+
 def test_toiminto_rekisteroity_ja_rinnakkain():
     const = (JUURI / "const.py").read_text()
     import re

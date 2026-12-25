@@ -1973,6 +1973,16 @@ class Hallinta:
             raise Hylatty("puhaltimet_ei_kaytossa")
         return p
 
+    async def _saunaohitukset(self, tiedot):
+        """🧖 HALLINTA 132: milloin saunatila piti yhden automaation pois (vain luku)."""
+        eid = str(tiedot.get("entiteetti") or "").strip()
+        o = self.hass.data.get("klevra_saunaohitukset")
+        if not eid.startswith("automation.") or len(eid) > 255 or o is None:
+            raise Hylatty("laite_ei_kelpaa")
+        if self.jaettu is not None and not self.jaettu(eid):
+            raise Hylatty("laite_ei_jaettu")
+        return {"saunaohitukset": o.lue(eid)}
+
     async def _puhaltimet(self, _tiedot):
         # 1.38.0: profiilit (Varttivahdin kylpyhuone, sauna, huippuimuri, autotalli, radon, muu) sovellukselle.
         return {"puhaltimet": self._puhallin_olio().lista(), "profiilit": self._puhallin_olio().profiilit()}
@@ -2356,6 +2366,24 @@ class Hallinta:
         except ValueError as e:
             raise Hylatty(str(e)) from None
 
+    async def _energia_historia(self, tiedot):
+        """📈 Energian tuntihistoria etänä: täsmälleen kotiverkon /historia-vastaus (lahihistoria.py), samat rajat ja yhteinen yhden haun varaus.
+        Virheestä vain syykoodi: tuntikulutus tai anturin nimi ei saa päätyä lokiin."""
+        from . import lahihistoria as H
+
+        idt = tiedot.get("laitteet")
+        if idt is not None and (not isinstance(idt, list) or not all(isinstance(x, str) for x in idt)):
+            raise Hylatty("id")
+        try:
+            return {"energia_historia": await H.hae(self.hass, tiedot.get("alku"), tiedot.get("loppu"), ",".join(idt) if idt else None, time.time(),
+                                                    lambda eid: self.jaettu is None or self.jaettu(eid))}
+        except H.LiikaaVirhe:
+            raise Hylatty("liikaa") from None
+        except (H.HistoriaVirhe, H.EiSaatavilla) as e:
+            raise Hylatty(str(e)) from None
+        except Exception:  # noqa: BLE001  tilastorajapinta vaihtelee HA-versioittain
+            raise Hylatty("virhe") from None
+
     # ── ⚡ HALLINTA_VERSIO 71 (Niko 18.12.2026): laske energia tehosta ja Amina S -laturin quirk ──────────────
 
     async def _energia_integraali(self, tiedot):
@@ -2466,7 +2494,11 @@ class Hallinta:
 
     async def _palo_kuittaa(self, tiedot):
         kuka = str(tiedot.get("kuka") or "").strip()[:40] or None
-        return await self._paloturva_tee(lambda p: p.kuittaa(kuka=kuka, vaara=tiedot.get("vaara") is True))
+        return await self._paloturva_tee(lambda p: p.kuittaa(kuka=kuka, vaara=tiedot.get("vaara") is True, halytys=tiedot.get("halytys")))
+
+    async def _vuoto_kuittaa(self, tiedot):
+        kuka = str(tiedot.get("kuka") or "").strip()[:40] or None
+        return await self._paloturva_tee(lambda p: p.kuittaa_vuoto(tiedot.get("anturit"), kuka=kuka))
 
     async def _palo_asetukset(self, tiedot):
         a = tiedot.get("asetukset")
@@ -2705,6 +2737,36 @@ class Hallinta:
         o = self._skene_olio()
         await o.automaatiot.paivita()
         return o.automaatiot.lista()
+
+    # ── ❄️ Pakkas- ja kosteusvahti automaationa (HALLINTA 126, vahtiautomaatio_ha.py) ──
+
+    async def _vahti_tee(self, teko):
+        from .vahtiautomaatio import VahtiVirhe
+
+        o = self.hass.data.get("klevra_vahdit")
+        if o is None:
+            raise Hylatty("vahdit_ei_kaytossa")
+        try:
+            async with _automaatiolukko(self):
+                return await teko(o)
+        except VahtiVirhe as e:
+            raise Hylatty(str(e)) from None
+
+    async def _vahti_kirjoita(self, tiedot):
+        return await self._vahti_tee(lambda o: o.kirjoita(self, tiedot))
+
+    async def _vahti_kytke(self, tiedot):
+        return await self._vahti_tee(lambda o: o.kytke(tiedot))
+
+    async def _vahti_poista(self, tiedot):
+        return await self._vahti_tee(lambda o: o.poista(self, tiedot))
+
+    async def _vahdit(self, _tiedot):
+        async def lue(o):
+            await o.paivita()
+            return o.lista()
+
+        return await self._vahti_tee(lue)
 
     # ── ⚡ Paikallinen kuormanhallinta (HALLINTA 86, Niko 19.12.2026, klevra-home kuorma-paikallinen-1219.md) ──
     #
@@ -3906,8 +3968,8 @@ class Hallinta:
             if not isinstance(r, dict):
                 continue
             tid = str(r.get("id") or "")
-            if tid.startswith("klevra_tilanne_"):
-                continue      # 🎬 HALLINTA 125: näkyy sovelluksessa tilanteena, ei toiseen kertaan automaatiolistalla
+            if tid.startswith(("klevra_tilanne_", "klevra_vahti_")):
+                continue      # 🎬 HALLINTA 125 ja ❄️ 126: näkyy sovelluksessa tilanteena tai vahtina, ei toiseen kertaan automaatiolistalla
             if tid.startswith(self.AUTOMAATIO_ETULIITE):
                 tila = self.hass.states.get("automation." + str(r.get("alias") or "")
                                             .lower().replace(" ", "_"))
@@ -4151,7 +4213,9 @@ class Hallinta:
             if not config or not L.laukaisee(config, eid):
                 continue
             omat = []
-            for j in ((jaljet or {}).get("automation.%s" % a.unique_id) or {}).values():
+            kori = (jaljet or {}).get("automation.%s" % a.unique_id) or {}
+            # Uudempi HA (2026.10) pitää ajot ja laukeamattomat arviot erikseen (TraceBuckets.runs): vain ajot kertovat, mitä automaatio teki.
+            for j in getattr(kori, "runs", kori).values():
                 d = j.as_extended_dict()
                 omat.append({**{k: d.get(k) for k in ("script_execution", "error", "trace")}, "alku": epoch((d.get("timestamp") or {}).get("start"))})
             t = self.hass.states.get(a.entity_id)
@@ -4515,6 +4579,7 @@ class Hallinta:
     # 🔴 Ei arvausta: kirjasto puuttuu, ei vastausta tai versio ei ole OpenThread-merkkijono → None (rivi jää «ei_zigbee»).
     # 🔴 Kutsutaan vasta, kun ZNP/EZSP-koe epäonnistui, portti on auki eikä sitä käytä ZHA tai Z-Wave JS.
     RADIO_THREAD_NOPEUDET = (460800,)
+    RADIO_UUSINTA_S = 1.0
 
     @staticmethod
     def _thread_versio_kelpaa(versio):
@@ -4530,10 +4595,12 @@ class Hallinta:
             from universal_silabs_flasher.flasher import Flasher
         except Exception:  # noqa: BLE001  kirjasto ei ole asennettu: ei arvata
             return None
-        for baud in nopeudet or self.RADIO_THREAD_NOPEUDET:
+        # Uusinta: SLZB palvelee yhtä asiakasta, ja edellinen koe on juuri sulkenut yhteyden samaan porttiin.
+        for baud in [b for b in (nopeudet or self.RADIO_THREAD_NOPEUDET) for _ in range(2)]:
             try:
                 tulos = await asyncio.wait_for(Flasher(device=polku).probe_spinel(baud), 15)
             except Exception:  # noqa: BLE001  ei Spinel-vastausta tällä nopeudella
+                await asyncio.sleep(self.RADIO_UUSINTA_S)
                 continue
             versio = getattr(getattr(tulos, "version", None), "orig_version", None) or str(getattr(tulos, "version", "") or "")
             if self._thread_versio_kelpaa(versio):
@@ -4644,25 +4711,36 @@ class Hallinta:
             _LOGGER.debug("Klevra-SLZB-haku epäonnistui: %s", e)
             return tyhja
 
+    async def _slzb_muistiin(self, muisti, host):
+        if host not in muisti:
+            muisti[host] = await self._slzb_tiedot(host)
+        return muisti[host]
+
     async def _radio_kartoita(self, tiedot):
+        from . import laitehaku
+        from . import thread as thread_moduuli
+        from .radioosoite import on_ip
+
         annettu = None
         if tiedot.get("host"):
             annettu = self._host_kelpaa(tiedot.get("host"))
             if not annettu:
                 raise Hylatty("radio_osoite_ei_kelpaa")
         kaytossa = self._zha_polut()
-        kaytossa_ip = await self._kaytossa_ip(kaytossa)
+        await self._nimet_yksilolliset()
         # 🔴 Z-Wave JS:n käyttämää radiota ei koeta (Home 3 16.12.2026): SLZB palvelee yhtä asiakasta, ja Zigbee-koe
         # samaan porttiin katkaisisi Z-Wave-verkon. Rivi näkyy tilalla `zwave_kayttaa`.
         zwave_polut = self._zwave_polut()
-        zwave_ip = await self._kaytossa_ip(zwave_polut)
+        thread_ip = await self._thread_kaytossa()   # 🧵 OTBR:n radio: koe katkaisisi Thread-verkon
         hostit = self._radiohostit(annettu)
         # 📡 HALLINTA 78: SLZB ei aina näy HA:ssa (ei smlight-merkintää eikä zeroconf-löytöä). Kun ehdokkaita ei ole tai käyttäjä
         # painoi «Etsi lähiverkosta» (`etsi`), haetaan kodin /24-aliverkosta kertaluonteisesti (laitehaku.hae_slzb).
         haku = None
         if tiedot.get("etsi") or not hostit:
-            haku = await self._slzb_haku(hostit)
-            hostit = list(dict.fromkeys(hostit + [l["host"] for l in haku["laitteet"]]))[:4]
+            # Haku avaa radion portit: käytössä olevat osoitteet jätetään siitä pois ja näytetään suoraan.
+            varatut = [h for h in sorted({h for h, _p in [*await self._kaytossa_ip(kaytossa + zwave_polut), *thread_ip]}) if on_ip(h)]
+            haku = await self._slzb_haku(list(dict.fromkeys(hostit + varatut)))
+            hostit = list(dict.fromkeys(hostit + varatut + [l["host"] for l in haku["laitteet"]]))[:4]
         radiot = []
         smlight = {}
         # 🧹 Vanhat osoitteet (Niko 18.12.2026 klo 18.41): sama laite (MAC) uudessa osoitteessa → vanhaa ei näytetä. Vain kun osoitteita on 2+.
@@ -4672,6 +4750,16 @@ class Hallinta:
             for h_, t_ in zip(hostit, await asyncio.gather(*[self._slzb_tiedot(x) for x in hostit])):
                 smlight[h_] = t_
             hostit = self._ilman_vanhoja_osoitteita(hostit, smlight, self._radio_macit())
+        # 🔴 Nimi IP:ksi ennen kokeita: Spinel-kokeen yhteydelle on 1 s nimen ratkaisu mukaan lukien (flasher CONNECT_TIMEOUT), ja
+        # hitaasti ratkeava .local näytti siltä, ettei radio ole Thread (Niko 23.12.2026).
+        ratkaistut = await self._radioosoite()._ratkaise([h for h in hostit if not on_ip(h)]) if any(not on_ip(h) for h in hostit) else {}
+        for nimi, ip in ratkaistut.items():
+            if nimi in smlight:
+                smlight.setdefault(ip, smlight[nimi])
+        hostit = list(dict.fromkeys(ratkaistut.get(h, h) for h in hostit))
+        kohteet = [h for h in hostit if on_ip(h)]
+        kaytossa_ip = await self._kaytossa_ip(kaytossa, kohteet)
+        zwave_ip = await self._kaytossa_ip(zwave_polut, kohteet)
         for host in hostit:
             for portti in self.RADIO_PORTIT:
                 polku = "socket://%s:%d" % (host, portti)
@@ -4680,6 +4768,12 @@ class Hallinta:
                     rivi.update(tila="zha_kayttaa", zigbee=True)
                 elif (host, portti) in zwave_ip:
                     rivi.update(tila="zwave_kayttaa", zigbee=False)
+                elif (host, portti) in thread_ip or ((await self._ip_osoite(host)), portti) in thread_ip:
+                    rivi.update(tila="ei_zigbee", zigbee=False, thread=True, thread_kaytossa=True,
+                                thread_nopeus=next(iter(thread_ip.values())))
+                elif laitehaku.oma_otbr(await self._slzb_muistiin(smlight, host), portti):
+                    # 🧵 Laitteen oma border router: radion porttiin ei oteta yhteyttä. «Ota käyttöön» liittää sen (thread._liita_oma).
+                    rivi.update(tila="ei_zigbee", zigbee=False, thread=True, oma_otbr=True, thread_kaytossa=thread_moduuli.muu_otbr(self.hass))
                 elif not await self._portti_auki(host, portti):
                     rivi.update(tila="ei_vastaa", zigbee=False)
                     # 🔌 HALLINTA 78: laite vastaa HTTP:llä mutta radion portti on kiinni → radion LAN-tila / socket-palvelin ei ole päällä.
@@ -4697,12 +4791,20 @@ class Hallinta:
                         if piiri:
                             rivi["piiri"] = piiri
                 else:
-                    t = await self._tunnista_radio(polku)
+                    if host not in smlight:
+                        smlight[host] = await self._slzb_tiedot(host)
+                    rooli = laitehaku.thread_rooli(smlight[host], portti)
+                    # 🧵 Laite kertoo itse radion roolin: Zigbee-koetta ei tehdä Thread-radiolle. Jos rooli on jommallakummalla
+                    # radiolla mutta portti ei ole varma, kysytään ensin Spinelillä.
+                    th = ("thread", self.RADIO_THREAD_NOPEUDET[0], None) if rooli else None
+                    if rooli is None and 2 in ((smlight[host] or {}).get("roolit") or {}).values():
+                        th = await self._tunnista_thread(polku)
+                    t = None if th else await self._tunnista_radio(polku)
                     if t:
                         rivi.update(tila="zigbee", zigbee=True, radiotyyppi=t[0], nopeus=t[1])
                     else:
                         rivi.update(tila="ei_zigbee", zigbee=False)
-                        self._thread_rivi(rivi, await self._tunnista_thread(polku))
+                        self._thread_rivi(rivi, th or await self._tunnista_thread(polku))
                 radiot.append(rivi)
         # 🔌 1.54.0: USB-tikut (esim. SLZB-07Mg24) samaan listaan.
         for polku, kuvaus in list((await self._zigbee_usb_portit()).items())[:4]:
@@ -4745,9 +4847,14 @@ class Hallinta:
         from . import radiovaihto
 
         polku, tyyppi, nopeus = await self._radio_polku(tiedot)
+        await self._nimet_yksilolliset()
         kuvaus = (await self._radiotyypit_async())[tyyppi].description
+
+        async def koe():
+            t = await self._tunnista_radio(polku, (nopeus,))
+            return bool(t) and t[0] == tyyppi
         try:
-            return await radiovaihto.aloita(self.hass, polku, kuvaus, nopeus, self._zha_polut())
+            return await radiovaihto.aloita(self.hass, polku, kuvaus, nopeus, self._zha_polut(), koe)
         except radiovaihto.RadioVirhe as e:
             raise Hylatty(str(e)) from None
 
@@ -4763,14 +4870,31 @@ class Hallinta:
 
     async def _radio_osoite(self, _tiedot):
         """Zigbee- ja Z-Wave-radion polut: IP vai laitteen nimi, toimiiko, saman laitteen varmistettu mDNS-nimi."""
-        return {"radio_osoite": await self._radioosoite().tarkista(korjaa=False)}
+        ro = self._radioosoite()
+        return {"radio_osoite": {**await ro.tarkista(korjaa=False), "lukitus": "kesken" if ro.lukitus_kesken() else None,
+                                 "lukitustulos": ro.lukitustulos}}
+
+    LUKITUS_ODOTUS_S = 20
 
     async def _radio_osoite_korjaa(self, tiedot):
         """Katkennut polku saman laitteen uuteen osoitteeseen; `nimeen: true` vaihtaa toimivankin IP:n laitteen nimeen."""
-        return {"radio_osoite": await self._radioosoite().tarkista(korjaa=True, ennaltaehkaisy=tiedot.get("nimeen") is True)}
+        ro = self._radioosoite()
+        if tiedot.get("lukitse") is True:
+            # 🔒 Yksi painallus: toimiva nimipolku saman laitteen IP:hen (radioosoite.lukitse).
+            # Vaihto kestää minuutteja (verkot tarkistetaan): se jatkuu taustalla, eikä silta odota sitä.
+            import asyncio
 
-    async def _kaytossa_ip(self, polut):
-        """Käytössä olevat (ip, portti): mDNS-nimellä käytössä oleva soketti tunnistetaan myös IP:stä (ei koeta)."""
+            ro.lukitustulos = None
+            ajo = asyncio.ensure_future(ro.lukitse(pyydetty=True))
+            await asyncio.wait({ajo}, timeout=self.LUKITUS_ODOTUS_S)
+            tila = await ro.tarkista(korjaa=False)
+            return {"radio_osoite": {**tila, "muutokset": ro.lukitustulos or [], "lukitus": "kesken" if ro.lukitus_kesken() else "valmis"}}
+        return {"radio_osoite": await ro.tarkista(korjaa=True, ennaltaehkaisy=tiedot.get("nimeen") is True)}
+
+    async def _kaytossa_ip(self, polut, kohteet=()):
+        """Käytössä olevat (ip, portti): mDNS-nimellä käytössä oleva soketti tunnistetaan myös IP:stä (ei koeta).
+        🔴 Kaksi samannimistä SLZB:tä: nimi voi ratketa toiseen laitteeseen, joten mukana on myös muistetun laitteen osoite.
+        `kohteet`: IP:t, joihin ollaan koskemassa (radioosoite.kaytossa)."""
         from .radioosoite import jasenna, on_mdns
 
         ulos = set()
@@ -4780,9 +4904,7 @@ class Hallinta:
                 continue
             ulos.add((o[1], o[2]))
             if on_mdns(o[1]):
-                ip = (await self._radioosoite()._ratkaise([o[1]])).get(o[1])
-                if ip:
-                    ulos.add((ip, o[2]))
+                ulos |= {(h, o[2]) for h in await self._radioosoite().kaytossa(p, kohteet)}
         return ulos
 
     # ═══ 🔁 PALAAMATTOMAT ZIGBEE-LAITTEET RADION VAIHDON JÄLKEEN (palaavat.py) [Niko 16.12.2026] ═══
@@ -6074,21 +6196,57 @@ class Hallinta:
     async def _thread_tila(self, _tiedot):
         return await self._thread("tila")
 
+    async def _thread_kaytossa(self):
+        from . import thread
+
+        try:
+            return await thread.kaytossa(self.hass)
+        except thread.ThreadVirhe as e:
+            raise Hylatty(str(e)) from None
+
+    @staticmethod
+    async def _ip_osoite(host):
+        from . import thread
+
+        try:
+            return await thread.ratkaise_osoite(host)
+        except thread.ThreadVirhe:
+            return host
+
     async def _thread_asenna(self, tiedot):
         host = self._host_kelpaa(str(tiedot.get("host") or ""))
         if not host:
             raise Hylatty("thread_osoite_ei_kelpaa")
         # 🔴 Käytössä olevat portit (ZHA, Z-Wave JS): ei oteta. Kokeen tekee sama Spinel-tunnistus kuin kartoituksessa.
-        kaytossa = set(await self._kaytossa_ip(self._zha_polut())) | set(await self._kaytossa_ip(self._zwave_polut()))
+        from . import thread
+        from .radioosoite import on_ip
+
+        try:
+            kohde = await thread.ratkaise_osoite(host)
+        except thread.ThreadVirhe as e:
+            raise Hylatty(str(e)) from None
+        kaytossa = await self._kaytossa_ip(self._zha_polut() + self._zwave_polut(), [kohde])
+
+        oma = await self._thread_kaytossa()
 
         async def tarkista(ip, portti):
+            from . import laitehaku
+
+            if await self._radio_varattu(ip, portti):
+                raise Hylatty("thread_portti_kaytossa")
+            # OTBR käyttää jo tätä radiota, tai laite kertoo itse roolin: radion porttiin ei tarvitse koskea.
+            if (ip, portti) in oma or laitehaku.thread_rooli(await self._slzb_tiedot(ip), portti):
+                return True
             try:
                 nopeudet = (int(tiedot.get("nopeus")),)
             except (TypeError, ValueError):
                 return False
             return bool(await self._tunnista_thread("socket://%s:%d" % (ip, portti), nopeudet))
-        return await self._thread("asenna", host, tiedot.get("portti"), tiedot.get("nopeus"), tiedot.get("vahvistettu"),
-                                  kaytossa_portit=kaytossa, tarkista=tarkista)
+        tulos = await self._thread("asenna", kohde, tiedot.get("portti"), tiedot.get("nopeus"), tiedot.get("vahvistettu"),
+                                   kaytossa_portit=kaytossa, tarkista=tarkista)
+        if tulos["thread"].get("tila") == "aloitettu":
+            await self._radioosoite().muista_otbr(tulos["thread"]["radio"], None if on_ip(host) else host)
+        return tulos
 
     # ── 📻 Radio-opas: SLZB-radioiden roolit ja roolin vaihto (HALLINTA 79, slzb.py) ──
 
@@ -6122,7 +6280,7 @@ class Hallinta:
             ulos = []
             for e in self.hass.config_entries.async_entries("zha"):
                 laite = dict(dict(getattr(e, "data", None) or {}).get("device") or {})
-                if laite.get("path") and (ip, int(portti)) in await self._kaytossa_ip([str(laite["path"])]):
+                if laite.get("path") and (ip, int(portti)) in await self._kaytossa_ip([str(laite["path"])], [ip]):
                     ulos.append(e.entry_id)
             return ulos
         return haku
@@ -6131,12 +6289,52 @@ class Hallinta:
         ip = await self._slzb_osoite(tiedot)
         return await self._slzb("radiot", ip, zha_haku=self._zha_haku())
 
+    async def _nimet_yksilolliset(self):
+        """🔴 Kaksi SLZB:tä samalla nimellä: radioihin ei kosketa ennen kuin nimet ovat eri (radioosoite.samannimiset)."""
+        from .radioosoite import jasenna, on_mdns
+
+        nimella = [o for o in map(jasenna, self._zha_polut() + self._zwave_polut()) if o and on_mdns(o[1])]
+        if nimella and await self._radioosoite().ilmoita_samannimiset():
+            raise Hylatty("radio_sama_nimi")
+
+    async def _radio_varattu(self, ip, portti):
+        """🔴 Onko radio (ip, portti) Zigbeen tai Z-Waven käytössä? Nimi ja IP eivät riitä: kahdella samanmallisella SLZB:llä on sama
+        oletusnimi, ja nimi voi ratketa toiseen laitteeseen. Siksi verrataan laitteen omaa MACia (/ha_info) käytössä olevan laitteen
+        MACiin (radioosoite.muisti tai laite itse). Ei varmuutta → Hylatty: epäselvässä ei kosketa."""
+        from .radioosoite import jasenna
+
+        ro = self._radioosoite()
+
+        async def mac(host):
+            return self._mac_avain((await self._slzb_tiedot(host) or {}).get("mac"))
+        polut = [("zha", p) for p in self._zha_polut()] + [("zwave", p) for p in self._zwave_polut()]
+        await self._nimet_yksilolliset()
+        for lahde, polku in polut:
+            o = jasenna(polku)
+            if not o or o[2] != int(portti):
+                continue
+            hostit = {h for h, _p in await self._kaytossa_ip([polku])}
+            if ip in hostit:
+                return True
+            omat = {self._mac_avain(ro.muisti.get(lahde)), *[await mac(h) for h in sorted(hostit)]} - {None}
+            kohde = await mac(ip)
+            if not kohde or not omat:
+                raise Hylatty("radio_kaytto_ei_selvilla")
+            if kohde in omat:
+                return True
+        return False
+
     async def _slzb_rooli_vaihda(self, tiedot):
         if self._koko_koti_estetty():
             raise Hylatty("vain_omistaja")
         ip = await self._slzb_osoite(tiedot)
+        # 🔴 Käytössä olevaan Zigbee- tai Z-Wave-radioon ei kirjoiteta ohjelmistoa millään luvalla (Home 1, 23.12.2026).
+        if tiedot.get("vahvistettu") is True and tiedot.get("radio") in (0, 1, "0", "1") \
+                and await self._radio_varattu(ip, 6638 + 1000 * int(tiedot["radio"])):
+            raise Hylatty("thread_portti_kaytossa")
         return await self._slzb("vaihda", ip, tiedot.get("radio"), str(tiedot.get("rooli") or ""), tiedot.get("vahvistettu"),
-                                poista_zha=tiedot.get("poista_zha") is True, zha_haku=self._zha_haku())
+                                poista_zha=tiedot.get("poista_zha") is True, zha_haku=self._zha_haku(),
+                                varatut=await self._kaytossa_ip(self._zwave_polut(), [ip]))
 
     async def _slzb_rooli_tila(self, _tiedot):
         return await self._slzb("tila")
@@ -6782,9 +6980,17 @@ class Hallinta:
                 else:
                     tila = await asyncio.wait_for(rpc.call_rpc("Shelly.GetStatus"), timeout=10)
                     konf = await asyncio.wait_for(rpc.call_rpc("Shelly.GetConfig"), timeout=10)
+                    wifi = tila.get("wifi") if isinstance(tila, dict) and isinstance(tila.get("wifi"), dict) else {}
+                    # Vain muistiin analyysin ryhmäkirjaimia varten (verkko); ei tulokseen eikä lokiin.
+                    self.__dict__.setdefault("_shelly_wifi", {})[p["id"]] = (wifi.get("bssid"), wifi.get("ssid"), wifi.get("sta_ip"))
                     loydokset, mitattu, uusi = SD.luokittele(tila, konf, edelliset.get(p["id"]))
                     if uusi:
                         edelliset[p["id"]] = uusi
+                    versio = str((getattr(rpc, "shelly", None) or {}).get("ver") or "")
+                    if re.fullmatch(r"\d{1,3}\.\d{1,3}\.\d{1,3}(-[a-z0-9]{1,12})?", versio):
+                        mitattu["versio"] = versio
+                    if self._shelly_paivitys_kesken(entry):
+                        mitattu["paivitys_kesken"] = True
                     tulos, osat = "valmis", {"loydokset": loydokset, "mitattu": mitattu}
             except asyncio.TimeoutError:
                 tulos = SD.EI_VASTAA
@@ -6792,6 +6998,48 @@ class Hallinta:
                 tulos, syy = SD.SYY_EI_SELVINNYT, type(virhe).__name__
             tulokset.append({"id": p["id"], "tulos": tulos, **osat, **({"syy": syy} if syy else {})})
         return {"tulokset": tulokset}
+
+    async def _automaatio_puuttuvat(self, _tiedot):
+        """Automaatiot, joiden laite tai entiteetti on poistettu. VAIN LUKU: tunniste ja lukumäärä, ei nimiä (Niko 24.12.2026).
+
+        Pois päältä oleva entiteetti on yhä rekisterissä, joten se ei ole puuttuva. Automaatiosta, jota Home Assistant ei saanut käyntiin
+        (esim. laukaisimena poistettu laite), viittaukset luetaan sen asetuksista."""
+        import hashlib
+
+        from homeassistant.helpers import device_registry, entity_registry
+
+        def tunniste(e):
+            # Sama tunniste kuin `automaatiot`-kyselyssä (automaation `id`), jotta sovellus voi avata oikean. Ilman id:tä tiiviste:
+            # entiteetin nimeä ei palauteta.
+            u = str(e.unique_id or "")
+            return u if re.fullmatch(r"[A-Za-z0-9_.:-]{1,80}", u) else hashlib.sha256(("klevra-automaatio:" + str(u or e.entity_id)).encode()).hexdigest()[:12]
+
+        er, dr = entity_registry.async_get(self.hass), device_registry.async_get(self.hass)
+
+        def viittaukset(x, avain):
+            """`avain`-kenttien arvot koko rakenteesta (merkkijono tai lista); mallipohjia ei tulkita."""
+            if isinstance(x, dict):
+                for k, v in x.items():
+                    if k == avain:
+                        yield from (y for y in (v if isinstance(v, list) else [v]) if isinstance(y, str) and "{" not in y)
+                    else:
+                        yield from viittaukset(v, avain)
+            elif isinstance(x, list):
+                for y in x:
+                    yield from viittaukset(y, avain)
+
+        ulos = []
+        for e in list(getattr(self.hass.data.get("automation"), "entities", None) or [])[:200]:
+            if self.jaettu is not None and not self.jaettu(e.entity_id):
+                continue
+            eidt, laitteet = set(getattr(e, "referenced_entities", None) or ()), set(getattr(e, "referenced_devices", None) or ())
+            if getattr(e, "available", True) is False:
+                raaka = getattr(e, "raw_config", None)
+                eidt, laitteet = set(viittaukset(raaka, "entity_id")), set(viittaukset(raaka, "device_id"))
+            n = sum(self.hass.states.get(x) is None and er.async_get(x) is None for x in eidt if "." in x)
+            n += sum(dr.async_get(x) is None for x in laitteet)
+            ulos.append({"tunniste": tunniste(e), "puuttuvia": n})
+        return {"automaatiot": ulos}
 
     async def _shelly_analyysi(self, tiedot):
         """🔬 HALLINTA N (Home 1 antaa; Niko 20.12.2026 klo 18.31): «Analysoi» lukee myös HA:n puolen. VAIN LUKU.
@@ -6804,6 +7052,7 @@ class Hallinta:
         from datetime import datetime, timedelta, timezone
 
         from . import shellyanalyysi as SA
+        from . import shellydiagnoosi as SD
         from . import shellyip as SI
 
         syote = tiedot.get("laitteet")
@@ -6816,11 +7065,21 @@ class Hallinta:
         alku = loppu - timedelta(days=SA.HISTORIA_PV)
         loki = await self._shelly_lokirivit()
         shellyt = self.hass.config_entries.async_entries("shelly")
+        ajo = str(tiedot.get("ajo") or "")
+        adapterit = await self._ha_verkot() if SA.AJO_MUOTO.match(ajo) else []
+        ajot = self.__dict__.setdefault("_shelly_ajot", {})
         tulokset = []
         for p in pyynnot:
+            self.__dict__.setdefault("_shelly_wifi", {}).pop(p["id"], None)
             paikallinen = (await self._shelly_diagnoosi({"laitteet": [p]}))["tulokset"][0]
             if paikallinen.get("tulos") != "valmis":
-                tulokset.append({"id": p["id"], "tulos": paikallinen.get("tulos"), **({"syy": paikallinen["syy"]} if paikallinen.get("syy") else {})})
+                rivi = {"id": p["id"], "tulos": paikallinen.get("tulos"), **({"syy": paikallinen["syy"]} if paikallinen.get("syy") else {})}
+                if paikallinen.get("tulos") == SD.EI_VASTAA:
+                    # Juuri pudonneen laitteen katkot ovat HA:n tietokannassa, vaikka laite ei vastaa.
+                    k = await self._shelly_katkot(SI.entry_macilla(shellyt, p["mac"]), alku, loppu)
+                    if k:
+                        rivi["katkot"] = k
+                tulokset.append(rivi)
                 continue
             tilat = rssi_tilat = None
             rssi_tila = "tuntematon"   # ei väitetä «sensoria ei löydy», jos rekisteriä ei saatu luettua
@@ -6834,9 +7093,58 @@ class Hallinta:
             except Exception:  # noqa: BLE001 — lähde ei luettavissa → löydös, ei arvausta; virheen sisältöä ei palauteta
                 tilat = rssi_tilat = None
             analyysi = SA.analysoi(paikallinen.get("loydokset"), tilat, rssi_tilat, rssi_tila, loki, alku, loppu)
+            verkko = SA.verkko(ajot, ajo, self._shelly_wifi.pop(p["id"], None), adapterit)
             tulokset.append({"id": p["id"], "tulos": "valmis", **analyysi, "mitattu": paikallinen.get("mitattu"),
+                             "itsekorjaukset": await self._shelly_vahti(SI.entry_macilla(shellyt, p["mac"])), **({"verkko": verkko} if verkko else {}),
                              "loydokset": (paikallinen.get("loydokset") or []) + analyysi["loydokset"]})
         return {"tulokset": tulokset}
+
+    async def _shelly_katkot(self, entry, alku, loppu):
+        """Vastaamattoman laitteen katkot historiasta, tai None jos niitä ei voi lukea (ei väitetä «ei katkoja»)."""
+        from . import shellyanalyysi as SA
+
+        try:
+            kohteet, _, _ = self._shelly_entiteetit(entry)
+            historia = await self._shelly_historia(kohteet, alku, loppu)
+            tilat = SA.laite_tilat(historia or {})
+        except Exception:  # noqa: BLE001
+            return None
+        if not tilat:
+            return None
+        k = SA.katkot(tilat, alku, loppu)
+        k.pop("_alut", None)
+        return k
+
+    async def _shelly_vahti(self, entry):
+        """Laitteen Wi-Fi-vahdin käynnistyslaskuri (KVS «klevra_vahti»), tai None. Vain luku."""
+        import asyncio
+
+        from . import shellyanalyysi as SA
+
+        rpc = getattr(getattr(getattr(entry, "runtime_data", None), "rpc", None), "device", None)
+        try:
+            return SA.itsekorjaukset(await asyncio.wait_for(rpc.call_rpc("KVS.Get", {"key": "klevra_vahti"}), timeout=5))
+        except Exception:  # noqa: BLE001 — avainta ei ole tai laite ei vastaa
+            return None
+
+    async def _ha_verkot(self):
+        """HA-koneen IPv4-verkot [(osoite, etuliite)] osoitealueen vertailuun; ei palauteta eikä lokiteta."""
+        try:
+            from homeassistant.components import network
+
+            sovittimet = await network.async_get_adapters(self.hass)
+            return [(x["address"], x["network_prefix"]) for a in sovittimet if a.get("enabled") for x in a.get("ipv4") or []]
+        except Exception:  # noqa: BLE001
+            return []
+
+    def _shelly_paivitys_kesken(self, entry) -> bool:
+        """Kertooko Home Assistant laitteen päivityksen olevan kesken (update-entiteetin in_progress). Epäonnistunut luku = ei väitetä."""
+        try:
+            kohteet, _, _ = self._shelly_entiteetit(entry)
+            tilat = [self.hass.states.get(e) for e in kohteet if e.startswith("update.")]
+            return any(t is not None and t.attributes.get("in_progress") not in (None, False, 0) for t in tilat)
+        except Exception:  # noqa: BLE001
+            return False
 
     def _shelly_entiteetit(self, entry):
         """Shelly-entryn käytössä olevat entiteetit (≤ 30) ja RSSI-sensori: (entiteetit, rssi_entiteetti|None, «kaytossa»|«pois»|«ei_loydy»)."""
@@ -6863,7 +7171,9 @@ class Hallinta:
                 history.get_significant_states, self.hass, alku, loppu, list(entiteetit), None, True, False, True, True)
         except Exception:  # noqa: BLE001 — recorder pois tai rajapinta muuttunut → historia_ei_luettavissa
             return None
-        return {e: [(getattr(s, "last_changed", None), getattr(s, "state", None)) for s in (v or [])] for e, v in (raaka or {}).items()}
+        from . import shellyanalyysi as SA
+
+        return {e: SA.historiarivit(v) for e, v in (raaka or {}).items()}
 
     async def _shelly_lokirivit(self):
         """HA:n lokitiedoston häntä (≤ 2 Mt) riveinä tai None, jos tiedostoa ei voi lukea. Riviä ei palauteta kutsujalle."""
