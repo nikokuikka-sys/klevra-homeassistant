@@ -2167,13 +2167,27 @@ class Hallinta:
         from . import anturihistoria
 
         eid = str(tiedot.get("entiteetti") or "").strip()
+        try:
+            vali = anturihistoria.selattava(tiedot)      # HALLINTA 139: oma aikaväli
+        except ValueError:
+            raise Hylatty("jakso_ei_kelpaa") from None
+        nimi = eid if eid.startswith("klevra:") else None
+        if nimi:      # Home Assistant -laitteen omat mittarit nimellä: vain kodin omistajan silta
+            if nimi not in anturihistoria.OMAT_MITTARIT:
+                raise Hylatty("laite_ei_kelpaa")
+            if self.jaettu is not None:
+                raise Hylatty("laite_ei_jaettu")
+            eid = anturihistoria.oma_mittari(self.hass, nimi)
+            if not eid or self.hass.states.get(eid) is None:
+                raise Hylatty("anturia_ei_ole")
         if not eid or "." not in eid or len(eid) > 255:
             raise Hylatty("laite_ei_kelpaa")
         if self.hass.states.get(eid) is None:
             raise Hylatty("laitetta_ei_loydy")
         if self.jaettu is not None and not self.jaettu(eid):
             raise Hylatty("laite_ei_jaettu")
-        return {"anturi_historia": await anturihistoria.hae(self.hass, eid, str(tiedot.get("jakso") or "24h"))}
+        tulos = await anturihistoria.hae(self.hass, eid, str(tiedot.get("jakso") or "24h"), vali)
+        return {"anturi_historia": {**tulos, **({"entiteetti": nimi} if nimi else {})}}
 
     async def _ha_historia(self, tiedot):
         """🪵 HALLINTA 103 (Kehittäjäloki, Niko 20.12.2026): HA:n historia ja logbook samoille entiteeteille ja aikavälille kuin palvelimen loki.

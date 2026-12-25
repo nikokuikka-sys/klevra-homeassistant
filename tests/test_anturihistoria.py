@@ -93,3 +93,15 @@ def test_havainnot_lisatiedot():
     i = (JUURI / "__init__.py").read_text()
     assert "**self._lisatiedot(eid)," in i and 'ulos = {"piilotettu": True} if getattr(merkinta, "hidden_by", None) else {}' in i
     assert 'ulos["laite_versio"] = _laitekentta(laite, "sw_version", 40)' in i
+
+
+def test_selattava_jakso():
+    import pytest
+
+    assert A.selattava({"jakso": "24h"}) is None
+    assert A.selattava({"alku": T0, "loppu": T0 + 800 * 3600, "tarkkuus": "hour"}) == (T0, T0 + 800 * 3600, "hour")
+    ok = {"alku": T0, "loppu": T0 + 3600, "tarkkuus": "hour"}
+    for muutos in ({"loppu": T0 + 801 * 3600}, {"loppu": T0}, {"loppu": T0 - 1}, {"tarkkuus": "week"}, {"tarkkuus": None}, {"alku": "0"}, {"alku": True},
+                   {"alku": None}, {"alku": -1}, {"loppu": float("inf")}, {"loppu": float("nan")}):
+        with pytest.raises(ValueError):
+            A.selattava({**ok, **muutos})
