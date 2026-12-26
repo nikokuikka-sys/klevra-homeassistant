@@ -23,6 +23,22 @@ def laitteen_entryt(laite):
     return set(getattr(laite, "config_entries", None) or ())
 
 
+def on_alilaite(laite):
+    """Onko laite toisen laitteen osa (HA 2026.9+, esim. monikanavaisen Shellyn yksi kanava)."""
+    return bool(getattr(laite, "parent_device_id", None))
+
+
+def paivita_laite(dr, laite, **muutos):
+    """Nimi, huone tai käytöstä poisto laiterekisteriin. Palauttaa päivitetyn laitteen.
+
+    🔴 Niko 26.12.2026: 2-kanavaisen Shellyn kanavaa ei voinut nimetä: «Device … is a child device; use async_update_child_device».
+    HA 2026.12 hylkää alilaitteen tavallisen päivityksen; alilaitteella on oma metodi (samat kentät name_by_user, area_id, disabled_by)."""
+    alilaitteelle = getattr(dr, "async_update_child_device", None)
+    if on_alilaite(laite) and alilaitteelle is not None:
+        return alilaitteelle(laite.id, **muutos)
+    return dr.async_update_device(laite.id, **muutos)
+
+
 def laitteet_entrylle(dr, entry_id):
     """Config entryn laitteet."""
     try:
