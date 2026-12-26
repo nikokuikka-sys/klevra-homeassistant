@@ -1511,7 +1511,7 @@ class Hallinta:
             if vain_puuttuvat and ohitettu:
                 return {"laite_id": laite.id, "muutettu": [], "ohitettu": ohitettu}
             raise Hylatty("ei_muutoksia")
-        paivitetty = dr.async_update_device(laite.id, **muutos) or laite
+        paivitetty = laiterekisteri.paivita_laite(dr, laite, **muutos) or laite
         self._laheta_heti_laitteista([laite.id])   # ⚡ uusi nimi/huone Klevraan heti, ei seuraavaa kierrosta (rekisterimuutos ei ole state_changed)
         tulos = {"laite_id": laite.id, "muutettu": sorted(muutos), **({"ohitettu": ohitettu} if ohitettu else {})}
         # 🏠 Tallennettu arvo mukana, jotta sovellus voi näyttää sen heti eikä odota takaisinlukua (laitteen huoneen vaihto kesti yli 15 s).
@@ -1590,6 +1590,8 @@ class Hallinta:
         from homeassistant.loader import async_get_integration
 
         laite = self._laite_tunnisteesta(tiedot.get("laite_id"))
+        if laiterekisteri.on_alilaite(laite):
+            raise Hylatty("laitetta_ei_voi_poistaa")   # kanava on osa laitetta (HA 2026.9+): poistetaan koko laite, ei yhtä kanavaa
         dr = device_registry.async_get(self.hass)
         domainit = []
         poistettu = False
@@ -2160,7 +2162,7 @@ class Hallinta:
             if str(nyt) != "user":
                 raise Hylatty("laite_poissa_muusta_syysta")
             muutos = None
-        device_registry.async_get(self.hass).async_update_device(laite.id, disabled_by=muutos)
+        laiterekisteri.paivita_laite(device_registry.async_get(self.hass), laite, disabled_by=muutos)
         return {"laite_kaytto": {"laite_id": laite.id, "poissa": poissa, "jo_tehty": False}}
 
     async def _anturi_historia(self, tiedot):
@@ -6680,7 +6682,7 @@ class Hallinta:
                                 if alue is not None:
                                     muutos["area_id"] = alue.id
                             if muutos:
-                                dr.async_update_device(laite.id, **muutos)
+                                laiterekisteri.paivita_laite(dr, laite, **muutos)
             except asyncio.TimeoutError:
                 tulos, syy = ST.EI_VASTAA, "aikakatkaisu"
             except Exception as virhe:  # noqa: BLE001 — yksi laite ei kaada muita; vain tyyppi kerrotaan (ei osoitetta)
@@ -6827,7 +6829,7 @@ class Hallinta:
                 if alue is None:
                     ei_loydy += 1
                     continue
-                dr.async_update_device(laite.id, area_id=alue.id)
+                laiterekisteri.paivita_laite(dr, laite, area_id=alue.id)
                 asetettu += 1
                 _LOGGER.info("bthome: huone asetettu uudelle laitteelle %s (alue %s)", laite.id, alue.id)   # ei MAC:ia eikä nimeä
         return asetettu, ei_loydy
