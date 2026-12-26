@@ -452,6 +452,7 @@ HALLINTA_TOIMINNOT = (
     "automaatio_poista",   # Klevran oma rivi pois (ei koske muihin)
     "automaatio_aja",      # HALLINTA 109: {tunnus} Klevran oma automaatio käsin (automation.trigger, skip_condition); vain klevra_
     "shelly_diagnoosi",    # HALLINTA 110: {laitteet[≤10]: {id, mac}} → {tulokset: [{id, tulos, loydokset, mitattu}]}; vain luku, ei osoitteita
+    "shelly_verkkokartta",  # 🛟 (Home 7, Niko 26.12.2026; HALLINTA-numero Home 1:ltä, palvelin odottaa 141): {laitteet[≤5]: {id, mac}, verkko?: {suola, tiiviste}} → {verkkokartta: [{id, tulos, rssi, vara, naapurit: [{laite_id, rssi}], oma_verkko, wifi2, yhteys, haku_ms}]}; vain luku, laite kerrallaan, ei osoitteita eikä verkkojen nimiä
     "automaatio_puuttuvat",  # HALLINTA 137: {} → {automaatiot[≤200]: {tunniste, puuttuvia}}; vain luku, ei nimiä eikä entiteettejä
     "shelly_analyysi",     # HALLINTA 111: {laitteet[≤5]: {id, mac}, ajo?} → {tulokset: [{id, tulos, loydokset, katkot, rssi, loki, mitattu, verkko?, itsekorjaukset?}]}; vain luku: diagnoosi + HA-historia 7 vrk + lokin luokat
     "ha_automaatio_kohde", # 1.64.0: {automaatio_id, vanha, uusi | poista, salli_tyhja?} HA:n oman automaation kohde vaihtoon/pois; {palauta} = Kumoa
