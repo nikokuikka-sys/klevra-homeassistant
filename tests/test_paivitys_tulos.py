@@ -150,6 +150,33 @@ def test_palvelukutsu_palaa_mutta_versio_ei_vaihdu():
     asyncio.run(aja())
 
 
+def test_hidas_laite_paivittyy_yha_ei_ole_virhe(monkeypatch):
+    """Matter-pistorasia: palvelukutsu palaa, mutta laite kertoo päivittyvänsä yhä. Tulos vasta, kun se on valmis."""
+    async def aja():
+        h, hass = _koti([fw(E)], {E: "ei_muutosta"})
+        a = hass.states.get(E).attributes
+        a["in_progress"] = True
+        await h.suorita("paivita", {"entiteetti": E})
+        for _ in range(20):
+            await asyncio.sleep(0.001)
+        assert h._paivitystulokset().kaynnissa(E)
+        a["installed_version"], a["in_progress"] = a["latest_version"], False
+        assert (await _valmis(h, E))["tila"] == "onnistui"
+        # sama jumittunut laite: yläraja lopettaa odotuksen
+        monkeypatch.setattr(PT, "AIKARAJA_S", 0)
+        h, hass = _koti([fw(E)], {E: "ei_muutosta"})
+        hass.states.get(E).attributes["in_progress"] = True
+        h._paivitystulokset().alku(E, "2.1.1", "2.2.0", 1)
+        monkeypatch.setattr(asyncio, "wait_for", _heti)
+        await h._asenna(E, {"entity_id": E})
+        assert h._paivitystulokset().hae(E)["syy"] == "versio_ei_vaihtunut"
+    asyncio.run(aja())
+
+
+async def _heti(coro, _aika):
+    return await coro
+
+
 def test_aikaraja_on_syy_aikaraja(monkeypatch):
     async def aja():
         h, hass = _koti([fw(E)])
