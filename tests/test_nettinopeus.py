@@ -143,7 +143,7 @@ def test_aikaraja_lopettaa_prosessin():
 
 def test_oma_raja_ennen_pakkolopetusta(piste):
     """Hidas verkko: prosessi lopettaa itse, ja saatu lataus säilyy."""
-    Palvelin.tahti = 30_000
+    Palvelin.tahti = 20_000
     alku = time.monotonic()
     t = aja(True, piste, oma_raja=2)
     assert t["lataus"] is not None and time.monotonic() - alku < 6
