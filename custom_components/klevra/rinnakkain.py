@@ -37,6 +37,8 @@ LUKUTOIMINNOT = frozenset({
     "musiikki_soittolistat", "musiikki_tila", "kauppa", "sovellus_tiedot", "sovellus_kuvake",
     # 🩺 LK-diagnoosi: pelkkiä GET-kokeita LK:n pilveen (kesto jopa minuutteja). Yleisellä kaistalla se esti kaiken muun ja jonotti itsekin (Niko 21.12.2026, build 1213).
     "lk_diagnoosi",
+    # 🛟 Shellyjen verkkohaku kestää laitetta kohden jopa puoli minuuttia. Oma lukko pitää haut yksittäisinä (hallinta._shelly_verkkokartta).
+    "shelly_verkkokartta",
 })
 #: Montako lukua yhtä aikaa (HA:n executor-säikeet ja recorder-tietokanta).
 LUKU_RINNAKKAIN = 3

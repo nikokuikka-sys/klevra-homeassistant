@@ -6993,6 +6993,40 @@ class Hallinta:
             tulokset.append({"id": p["id"], "tulos": tulos, **({"ehdotus": ehdotus} if ehdotus else {}), **({"syy": syy} if syy else {})})
         return {"tulokset": tulokset}
 
+    async def _shelly_verkkokartta(self, tiedot):
+        """🛟 Varaverkon mittaus, osa 1 (shellyverkkokartta.py; numero Home 1:ltä). VAIN LUKU, Gen2+: oma signaali, varaverkon signaali ja näkyvät naapuri-Shellyt.
+
+        {laitteet: [{id, mac}] (≤ 5), verkko?: {suola, tiiviste}} → {verkkokartta: [{id, tulos, rssi?, vara?, naapurit?, oma_verkko?, wifi2?, yhteys?, haku_ms?, syy?}]}.
+        🔴 Laitteet haetaan yksi kerrallaan, myös kun kaksi tehtävää tulee yhtä aikaa. Ei osoitteita eikä verkkojen nimiä tulokseen eikä lokiin."""
+        import asyncio
+
+        from homeassistant.helpers import device_registry
+
+        from . import shellyip as SI
+        from . import shellyverkkokartta as VK
+
+        syote = tiedot.get("laitteet")
+        if not isinstance(syote, list) or not 0 < len(syote) <= VK.MAKS_LAITTEITA:
+            raise Hylatty("laitteet_puuttuvat")
+        pyynnot = [SI.siisti_ehdotuspyynto(x) for x in syote]
+        if not all(pyynnot):
+            raise Hylatty("laitteet_puuttuvat")
+        try:
+            haku = VK.haettava(tiedot)
+        except ValueError as e:
+            raise Hylatty(str(e)) from None
+        shellyt = [e for e in self.hass.config_entries.async_entries("shelly") if not getattr(e, "disabled_by", None)]
+        dr = device_registry.async_get(self.hass)
+        omat = {}
+        for e in shellyt:
+            laitteet = device_registry.async_entries_for_config_entry(dr, e.entry_id)
+            emo = next((d for d in laitteet if not emo_id(d)), None)   # kanavien alalaitteilla on emo
+            mac = VK.heksa(getattr(e, "unique_id", None))
+            if emo is not None and len(mac) == 12:
+                omat[mac] = emo.id
+        async with self.__dict__.setdefault("_shelly_verkkokartta_lukko", asyncio.Lock()):
+            return {"verkkokartta": await VK.lue_era(pyynnot, lambda mac: SI.entry_macilla(shellyt, mac), haku, omat, VK.omat_nimet(shellyt, omat))}
+
     async def _shelly_diagnoosi(self, tiedot):
         """🩺 HALLINTA N (Home 1 antaa; Home 1 20.12.2026: Wall Display katkoo, RSSI:tä ei ollut). VAIN LUKU, Gen2+ RPC.
 
