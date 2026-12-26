@@ -5889,18 +5889,20 @@ class Hallinta:
             _LOGGER.warning("Klevra: päivitys %s epäonnistui (%s)", eid, PT.syykoodi(e))
             tulokset.loppu(eid, False, PT.syykoodi(e), time.time())
             return
-        odotettu = 0
+        odotettu, alku = 0, time.monotonic()
         while True:
             st = self.hass.states.get(eid)
             nyt = str(st.attributes.get("installed_version")) if st is not None and st.attributes.get("installed_version") is not None else None
             if tavoite is None or nyt == tavoite:
                 tulokset.loppu(eid, True, None, time.time(), nyt)
                 return
-            if odotettu >= PT.VARMISTUS_ODOTUS_S:
+            kesken = st is not None and st.attributes.get("in_progress") not in (None, False) and time.monotonic() - alku < PT.AIKARAJA_S
+            if odotettu >= PT.VARMISTUS_ODOTUS_S and not kesken:
                 tulokset.loppu(eid, False, "versio_ei_vaihtunut", time.time(), nyt)
                 return
             await asyncio.sleep(PT.VARMISTUS_VALI_S)
-            odotettu += PT.VARMISTUS_VALI_S
+            # 🔴 Hidas laite (Matter, Thread) kertoo itse päivittyvänsä yhä: 3 min alkaa vasta, kun se lakkaa (Niko 26.12.2026). Yläraja AIKARAJA_S.
+            odotettu = 0 if kesken else odotettu + PT.VARMISTUS_VALI_S
 
     def _laitteen_tilat(self, rivi):
         """Rivin laitteen muut entiteetit → [(id, tila, attribuutit)] «varattu»-sääntöä varten."""
