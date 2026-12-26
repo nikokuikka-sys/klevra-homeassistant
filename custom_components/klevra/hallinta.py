@@ -1977,7 +1977,7 @@ class Hallinta:
         return p
 
     async def _nettinopeus_mittaa(self, _tiedot):
-        """🌐 HALLINTA 142: «Mittaa nyt» (nettinopeus.py). Aloittaa mittauksen ja palaa heti; tulos lähtee lisäosan tiedoissa."""
+        """🌐 «Mittaa nyt» (nettinopeus.py). Aloittaa mittauksen ja palaa heti; tulos lähtee lisäosan tiedoissa."""
         from .nettinopeus import AVAIN, NettinopeusVirhe
 
         o = self.hass.data.get(AVAIN)

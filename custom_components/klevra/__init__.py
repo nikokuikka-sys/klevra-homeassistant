@@ -132,7 +132,7 @@ def _lisaosa_tiedot(hass, hallinta=None):
             t["kuorma"] = k.sydan()
         except Exception:  # noqa: BLE001
             pass
-    # 🌐 HALLINTA 142: nopeusmittauksen tulokset ja asetusten tunniste (nettinopeus.py).
+    # 🌐 Nopeusmittauksen tulokset ja asetusten tunniste (nettinopeus.py).
     n = hass.data.get("klevra_nettinopeus")
     if n is not None:
         t["nettinopeus"] = n.tiedot()
@@ -401,7 +401,7 @@ async def _kaynnista_merkinta(hass, entry):
         await laitemittari.kaynnista(hass, _KAYNNISTETTY)
     except Exception as e:  # noqa: BLE001
         _LOGGER.warning("Klevra: laitteen mittarit eivät käynnistyneet (%s)", type(e).__name__)
-    # 🌐 HALLINTA 142: internetin nopeusmittaus (nettinopeus.py). Ei mittaa ennen palvelimen asetuksia. Virhe ei saa estää käynnistystä.
+    # 🌐 Internetin nopeusmittaus (nettinopeus.py). Ei mittaa ennen palvelimen asetuksia. Virhe ei saa estää käynnistystä.
     try:
         from .nettinopeus import AVAIN as NOPEUS_AVAIN, Nettinopeus
 

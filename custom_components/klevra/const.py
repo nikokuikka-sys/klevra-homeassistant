@@ -258,8 +258,9 @@ RYHMA_MAX = 10
 # HALLINTA_VERSIO 137 (Klevra Care / Home 9, 24.12.2026): automaatio_puuttuvat – rikkinäisten automaatioiden tunniste ja puuttuvien laitteiden määrä.
 # HALLINTA_VERSIO 138 (Home 9, Home 1 varasi 24.12.2026): sijainti_aseta {latitude, longitude} ja sijainti_palauta {} → {asetettu, palautettavissa}.
 #    Koordinaatteja ei palauteta eikä lokiteta; alkuperäinen sijainti jää kotiin talteen.
-# HALLINTA_VERSIO 142 (26.12.2026, varattu; 139 shelly_tulot, 140 lasnaolo_poista, 141 shelly_verkkokartta): nettinopeus_mittaa ja lisäosan tietojen
-#    `nettinopeus`. 🔴 Palvelin antaa asetukset vasta, kun numero on vähintään 142: nostetaan julkaisussa, kun 139–141 ovat mukana.
+# Nopeusmittaus (nettinopeus_mittaa ja lisäosan tietojen `nettinopeus`) ei nosta numeroa: palvelin tunnistaa sen lisäosan versiosta (1.160.3).
+#    🔴 Numerot 139 (shelly_tulot, kaynnistystila, laiteanturit), 140 (lasnaolo_poista) ja 141 (shelly_verkkokartta) ovat yhä julkaisematta. Suurempi numero
+#    avaisi ne palvelimella ja sovelluksessa, vaikka koti ei osaa niitä.
 HALLINTA_VERSIO = 138
 HUONEEN_VALOT_OHITA_MAX = 50   # huoneen_valot: Varttivahdin ohitettavien valojen enimmäismäärä
 # 1.125.0 (Home 4 #200): LK-diagnoosi vaihe D, rakenteen muoto ja nova-alustan kokeet (vain HTTP-koodit ja muoto).
@@ -339,7 +340,9 @@ HUONEEN_VALOT_OHITA_MAX = 50   # huoneen_valot: Varttivahdin ohitettavien valoje
 # 1.160.1 (Niko 25.12.2026, HALLINTA 138 ennallaan): koko kodin kuvan keräys ei pysäytä Home Assistantia, kun kodissa on monikanavaisia Shellyjä (HA 2026.11+;
 # koti B: 20–40 s pysähdys jokaisella keräyksellä); mittari kertoo, mikä integraatio pysäytti Home Assistantin, ja käynnistyksen pysähdykset erikseen.
 # 1.160.2 (Niko 26.12.2026, HALLINTA 138 ennallaan): monikanavaisen Shellyn kanavan nimi ja huone tallentuvat (HA 2026.12: alilaitteella oma tallennustapa).
-LISAOSA_VERSIO = "1.160.2"
+# 1.160.3 (Niko 26.12.2026, HALLINTA 138 ennallaan): internetin nopeusmittaus kodin laitteesta (nettinopeus.py): lataus, lähetys ja viive joka yö klo 3–5,
+# omistajan lisäaikoina ja napista. Ei mittaa ennen palvelimen asetuksia.
+LISAOSA_VERSIO = "1.160.3"
 #    HALLINTA 82 (Home 7, Home 1 18.12.2026; versionumero annetaan julkaisussa): lataus_aikataulu – laturin älylataus kotona
 #    (Shelly EVE01 HA:n kautta): virtaraja (number.*, A) ja latauskytkin (switch.*, SAMA laite) jaksoittain, enintään 6 h, palautus ja käsin-ohitus 2 h.
 #    HALLINTA 83 (Home 9, Home 1 18.12.2026; versionumero annetaan julkaisussa): ilmanvaihto_profiili – Valloxin profiili ajastimella (vallox.set_profile).
@@ -726,7 +729,7 @@ HALLINTA_TOIMINNOT = (
     "tyhjat_laitteet_tila",     # → {tyhjat_laitteet: {maara, laitteet:[{id, nimi}]}}; vain luku
     "tyhjat_laitteet_siivoa",   # {laitteet:[id], vahvistettu:true} → {tyhjat_laitteet: {poistettu, ohitettu}}; ehdot tarkistetaan uudelleen
     # ── 🧖 HALLINTA 132 (Home 9, Niko 24.12.2026; numero Home 1:ltä; 129–131 muilla, HALLINTA_VERSIO nostetaan julkaisussa) ──
-    # ── 🌐 HALLINTA 142 (26.12.2026; 139–141 muilla, HALLINTA_VERSIO nostetaan julkaisussa): internetin nopeusmittaus ──
+    # ── 🌐 lisäosa 1.160.3 (26.12.2026, HALLINTA 138 ennallaan): internetin nopeusmittaus ──
     "nettinopeus_mittaa",  # {} → {aloitettu}; tulos lisäosan tiedoissa (nettinopeus.py), asetukset havaintovastauksessa
     "saunaohitukset",      # {entiteetti: automation.*} → {saunaohitukset [{alku, loppu|null}]} uusin ensin, ≤20; vain luku
 )
