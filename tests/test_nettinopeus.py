@@ -260,8 +260,8 @@ def test_kodin_vyohyke():
 
 
 def test_mittauspiste_vain_yhdessa_paikassa():
-    osumat = [p.name for p in KANSIO.rglob("*.py") if "speed.cloudflare.com" in p.read_text(encoding="utf-8")]
-    assert osumat == ["nettinopeus.py"] and (KANSIO / "nettinopeus.py").read_text().count("speed.cloudflare.com") == 1
+    osumat = [p.name for p in KANSIO.rglob("*.py") if "mittaus.klevra.io" in p.read_text(encoding="utf-8")]
+    assert osumat == ["nettinopeus.py"] and (KANSIO / "nettinopeus.py").read_text().count("mittaus.klevra.io") == 1
 
 
 def test_ei_uusia_riippuvuuksia():

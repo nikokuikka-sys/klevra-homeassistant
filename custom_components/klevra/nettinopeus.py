@@ -24,8 +24,8 @@ from pathlib import Path
 _LOGGER = logging.getLogger(__name__)
 AVAIN = "klevra_nettinopeus"
 
-#: 🔴 AINOA paikka, jossa mittauspiste on. Käyttöehdot: docs/suunnitelmat/INTERNET-NOPEUS-1226.md (klevra-home), avoin kohta ennen käyttöönottoa.
-MITTAUSPISTE = {"piste": "https://speed.cloudflare.com", "lataus": "/__down?bytes=", "lahetys": "/__up"}
+#: 🔴 AINOA paikka, jossa mittauspiste on: oma ohjelma Cloudflaressa (klevra-home mittauspiste/, Niko 26.12.2026). Ei tallenna mitään.
+MITTAUSPISTE = {"piste": "https://mittaus.klevra.io", "lataus": "/__down?bytes=", "lahetys": "/__up"}
 OHJELMA = "nopeusmittaus/1"
 MT = 1_000_000
 #: Siirretyn datan yläraja yhdessä mittauksessa (tavua). Hitaalla verkolla `suunta_s` lopettaa aiemmin.
