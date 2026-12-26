@@ -259,7 +259,7 @@ RYHMA_MAX = 10
 # HALLINTA_VERSIO 138 (Home 9, Home 1 varasi 24.12.2026): sijainti_aseta {latitude, longitude} ja sijainti_palauta {} → {asetettu, palautettavissa}.
 #    Koordinaatteja ei palauteta eikä lokiteta; alkuperäinen sijainti jää kotiin talteen.
 # Nopeusmittaus (nettinopeus_mittaa ja lisäosan tietojen `nettinopeus`) ei nosta numeroa: palvelin tunnistaa sen lisäosan versiosta (1.160.3).
-#    🔴 Numerot 139 (shelly_tulot, kaynnistystila, laiteanturit), 140 (lasnaolo_poista) ja 141 (shelly_verkkokartta) ovat yhä julkaisematta. Suurempi numero
+#    🔴 Numerot 139 (kaynnistystila, laiteanturit), 140 (lasnaolo_poista) ja 141 (shelly_verkkokartta) ovat yhä julkaisematta. Suurempi numero
 #    avaisi ne palvelimella ja sovelluksessa, vaikka koti ei osaa niitä.
 HALLINTA_VERSIO = 138
 HUONEEN_VALOT_OHITA_MAX = 50   # huoneen_valot: Varttivahdin ohitettavien valojen enimmäismäärä
@@ -342,7 +342,9 @@ HUONEEN_VALOT_OHITA_MAX = 50   # huoneen_valot: Varttivahdin ohitettavien valoje
 # 1.160.2 (Niko 26.12.2026, HALLINTA 138 ennallaan): monikanavaisen Shellyn kanavan nimi ja huone tallentuvat (HA 2026.12: alilaitteella oma tallennustapa).
 # 1.160.3 (Niko 26.12.2026, HALLINTA 138 ennallaan): internetin nopeusmittaus kodin laitteesta (nettinopeus.py): lataus, lähetys ja viive joka yö klo 3–5,
 # omistajan lisäaikoina ja napista. Ei mittaa ennen palvelimen asetuksia.
-LISAOSA_VERSIO = "1.160.3"
+# 1.160.4 (Niko 26.12.2026, HALLINTA 138 ennallaan): «Lue kytkinten yhteydet» lukee myös Shellyt (shelly_tulot, vain luku, 5 kerrallaan), ohitettu päivitys
+# takaisin (paivita_palauta) ja hidas laitepäivitys odotetaan loppuun. Palvelin tunnistaa nämä lisäosan versiosta, ei HALLINTA-numerosta.
+LISAOSA_VERSIO = "1.160.4"
 #    HALLINTA 82 (Home 7, Home 1 18.12.2026; versionumero annetaan julkaisussa): lataus_aikataulu – laturin älylataus kotona
 #    (Shelly EVE01 HA:n kautta): virtaraja (number.*, A) ja latauskytkin (switch.*, SAMA laite) jaksoittain, enintään 6 h, palautus ja käsin-ohitus 2 h.
 #    HALLINTA 83 (Home 9, Home 1 18.12.2026; versionumero annetaan julkaisussa): ilmanvaihto_profiili – Valloxin profiili ajastimella (vallox.set_profile).
@@ -439,6 +441,7 @@ HALLINTA_TOIMINNOT = (
     "paivitykset",     # update-entiteetit + varmuuskopioiden tila
     "paivita",         # update.install yhdelle update-entiteetille
     "paivita_ohita",   # 1.71.0 (HALLINTA 48): update.skip «Ohita tämä versio»
+    "paivita_palauta", # 1.160.4: update.clear_skipped, ohituksen peruminen
     # ⬆️ Päivitysten lopputulos ja erä (Home 5, Home 1 20.12.2026; HALLINTA-numero annetaan julkaisussa, tämä PR ei nosta versioita)
     "paivita_kaikki",    # {entiteetit?, varatut?: {entiteetti: syy}} → laiteohjelmistorivit peräkkäin, varatut ohitetaan (fail-closed; myös palvelimen ohjaamat laitteet); vastaus {era, kohteita, ohitetut}
     "paivita_era_tila",  # erän edistyminen ja kunkin laitteen lopputulos
@@ -719,6 +722,7 @@ HALLINTA_TOIMINNOT = (
     "musiikki_tila",          # vaihe, viimeisin virhe, asennettu/tila, integraatio, MA:n käyttöönotto, Spotify
     # ── 🔌 HALLINTA 68 (Home 1 18.12.2026): Shelly-kytkinten paikallistaminen, lähtötieto (shellyasetukset.py) ──
     "shelly_asetukset",       # malli, input-tyypit, in_mode, laitteen paikalliset toiminnot (isäntä+metodi); vain luku, ei salaisuuksia
+    "shelly_tulot",           # {alku, maara ≤ 5} → tulot, in_mode ja suorat toiminnot laitetunnuksin; ei nimiä, IP:tä, MACia eikä salaisuuksia; nukkuvat ohitetaan
     # ── 🔌 Shelly-kytkin → valo suoraan (suunnitelma SHELLY-KYTKIMET-SUORAAN-1222 erä 2, shellysuora.py): vain Klevran nimeämät toiminnot ──
     "shelly_suora_luo",         # {lahde:{mac,tulo}, kohde:{mac,kanava,laji: switch|light}, toiminto: toggle|on|off|seuraa} → {tulos: luotu|jo_olemassa, toiminto_idt, paalla, tulotyyppi, kayttajan_toimintoja}; uusi/muutettu pois päältä
     "shelly_suora_tila_aseta",  # {mac, toiminto_idt, paalle} → {tulos: paalla|pois}; luetaan takaisin

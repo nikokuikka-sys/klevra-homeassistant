@@ -5889,18 +5889,20 @@ class Hallinta:
             _LOGGER.warning("Klevra: päivitys %s epäonnistui (%s)", eid, PT.syykoodi(e))
             tulokset.loppu(eid, False, PT.syykoodi(e), time.time())
             return
-        odotettu = 0
+        odotettu, alku = 0, time.monotonic()
         while True:
             st = self.hass.states.get(eid)
             nyt = str(st.attributes.get("installed_version")) if st is not None and st.attributes.get("installed_version") is not None else None
             if tavoite is None or nyt == tavoite:
                 tulokset.loppu(eid, True, None, time.time(), nyt)
                 return
-            if odotettu >= PT.VARMISTUS_ODOTUS_S:
+            kesken = st is not None and st.attributes.get("in_progress") not in (None, False) and time.monotonic() - alku < PT.AIKARAJA_S
+            if odotettu >= PT.VARMISTUS_ODOTUS_S and not kesken:
                 tulokset.loppu(eid, False, "versio_ei_vaihtunut", time.time(), nyt)
                 return
             await asyncio.sleep(PT.VARMISTUS_VALI_S)
-            odotettu += PT.VARMISTUS_VALI_S
+            # 🔴 Hidas laite (Matter, Thread) kertoo itse päivittyvänsä yhä: 3 min alkaa vasta, kun se lakkaa (Niko 26.12.2026). Yläraja AIKARAJA_S.
+            odotettu = 0 if kesken else odotettu + PT.VARMISTUS_VALI_S
 
     def _laitteen_tilat(self, rivi):
         """Rivin laitteen muut entiteetit → [(id, tila, attribuutit)] «varattu»-sääntöä varten."""
@@ -6080,6 +6082,17 @@ class Hallinta:
             raise Hylatty("ei_paivitettavaa")
         await self.hass.services.async_call("update", "skip", {"entity_id": eid}, blocking=True)
         return {"ohitettu": eid, "versio": st.attributes.get("latest_version")}
+
+    async def _paivita_palauta(self, tiedot):
+        """↩️ 1.161.0: ohituksen peruminen → update.clear_skipped. Ei asenna mitään. Vain entiteetti, jolla on ohitettu versio."""
+        eid = str(tiedot.get("entiteetti") or "")
+        st = self.hass.states.get(eid) if re.fullmatch(r"update\.[a-z0-9_]+", eid) else None
+        if st is None:
+            raise Hylatty("paivitysta_ei_loydy")
+        if not st.attributes.get("skipped_version"):
+            raise Hylatty("ei_ohitettua")
+        await self.hass.services.async_call("update", "clear_skipped", {"entity_id": eid}, blocking=True)
+        return {"palautettu": eid}
 
     def _sovellushallinta(self, slug):
         if "hassio" not in set(getattr(self.hass.config, "components", set()) or set()):
@@ -7499,6 +7512,22 @@ class Hallinta:
             except Exception as virhe:  # noqa: BLE001 — yksi laite ei kaada listaa
                 ohitetut.append({"nimi": e.title, "syy": type(virhe).__name__})
         return {"laitteet": laitteet, "ohitetut": ohitetut, "shelly_integraatio": bool(self.hass.config_entries.async_entries("shelly"))}
+
+    async def _shelly_tulot(self, tiedot):
+        """🔗 Shelly-kytkinten yhteydet erissä, enintään 5 laitetta kerralla (shellytulot.py). Vain luku, ei herätystä, ei osoitteita."""
+        from homeassistant.helpers import device_registry
+
+        from . import shellytulot as ST
+
+        entryt = [e for e in self.hass.config_entries.async_entries("shelly") if not getattr(e, "disabled_by", None)]
+        dr = device_registry.async_get(self.hass)
+        idt = {}
+        for e in entryt:
+            laitteet = device_registry.async_entries_for_config_entry(dr, e.entry_id)
+            # Emolaite: kanavien alalaitteilla on via_device.
+            emo = next((d for d in laitteet if not emo_id(d)), None) or next(iter(laitteet), None)
+            idt[e.entry_id] = emo.id if emo is not None else None
+        return {"shelly_tulot": await ST.lue_era(entryt, idt, tiedot)}
 
     async def _pilvivarmuus(self, _tiedot):
         m = self._varmuus_manageri()
