@@ -7513,6 +7513,22 @@ class Hallinta:
                 ohitetut.append({"nimi": e.title, "syy": type(virhe).__name__})
         return {"laitteet": laitteet, "ohitetut": ohitetut, "shelly_integraatio": bool(self.hass.config_entries.async_entries("shelly"))}
 
+    async def _shelly_tulot(self, tiedot):
+        """🔗 Shelly-kytkinten yhteydet erissä, enintään 5 laitetta kerralla (shellytulot.py). Vain luku, ei herätystä, ei osoitteita."""
+        from homeassistant.helpers import device_registry
+
+        from . import shellytulot as ST
+
+        entryt = [e for e in self.hass.config_entries.async_entries("shelly") if not getattr(e, "disabled_by", None)]
+        dr = device_registry.async_get(self.hass)
+        idt = {}
+        for e in entryt:
+            laitteet = device_registry.async_entries_for_config_entry(dr, e.entry_id)
+            # Emolaite: kanavien alalaitteilla on via_device.
+            emo = next((d for d in laitteet if not emo_id(d)), None) or next(iter(laitteet), None)
+            idt[e.entry_id] = emo.id if emo is not None else None
+        return {"shelly_tulot": await ST.lue_era(entryt, idt, tiedot)}
+
     async def _pilvivarmuus(self, _tiedot):
         m = self._varmuus_manageri()
         c = m.config.data
