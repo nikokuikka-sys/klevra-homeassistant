@@ -103,6 +103,17 @@ def test_ohita_vain_saatavilla_olevalle_update_entiteetille():
     assert len(hass.services.kutsut) == 1
 
 
+def test_palauta_vain_ohitetulle_eika_asenna():
+    ohitettu = Tila("update.ohitettu", "off", latest_version="2.1.1", skipped_version="2.1.1")
+    h, hass = _hallinta([ohitettu, Tila("update.ajan_tasalla", "off"), Tila("switch.sauna", "on")])
+    ok, t = asyncio.run(h.suorita("paivita_palauta", {"entiteetti": "update.ohitettu"}))
+    assert ok and t["palautettu"] == "update.ohitettu" and hass.services.kutsut == [("update", "clear_skipped", {"entity_id": "update.ohitettu"})]
+    for eid, syy in (("update.ajan_tasalla", "ei_ohitettua"), ("switch.sauna", "paivitysta_ei_loydy")):
+        ok, t = asyncio.run(h.suorita("paivita_palauta", {"entiteetti": eid}))
+        assert not ok and t["syy"] == syy
+    assert len(hass.services.kutsut) == 1
+
+
 def test_paivita_varmuuskopio_valinnainen():
     ha = Tila("update.home_assistant_core_update", "on", latest_version="2026.12.2", supported_features=1 | 8)
     h, hass = _hallinta([ha])

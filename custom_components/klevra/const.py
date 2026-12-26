@@ -439,6 +439,7 @@ HALLINTA_TOIMINNOT = (
     "paivitykset",     # update-entiteetit + varmuuskopioiden tila
     "paivita",         # update.install yhdelle update-entiteetille
     "paivita_ohita",   # 1.71.0 (HALLINTA 48): update.skip «Ohita tämä versio»
+    "paivita_palauta", # 1.161.0 (HALLINTA 139): update.clear_skipped, ohituksen peruminen
     # ⬆️ Päivitysten lopputulos ja erä (Home 5, Home 1 20.12.2026; HALLINTA-numero annetaan julkaisussa, tämä PR ei nosta versioita)
     "paivita_kaikki",    # {entiteetit?, varatut?: {entiteetti: syy}} → laiteohjelmistorivit peräkkäin, varatut ohitetaan (fail-closed; myös palvelimen ohjaamat laitteet); vastaus {era, kohteita, ohitetut}
     "paivita_era_tila",  # erän edistyminen ja kunkin laitteen lopputulos
