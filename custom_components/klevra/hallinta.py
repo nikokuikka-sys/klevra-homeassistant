@@ -6133,6 +6133,17 @@ class Hallinta:
         await self.hass.services.async_call("update", "skip", {"entity_id": eid}, blocking=True)
         return {"ohitettu": eid, "versio": st.attributes.get("latest_version")}
 
+    async def _paivita_palauta(self, tiedot):
+        """↩️ 1.161.0: ohituksen peruminen → update.clear_skipped. Ei asenna mitään. Vain entiteetti, jolla on ohitettu versio."""
+        eid = str(tiedot.get("entiteetti") or "")
+        st = self.hass.states.get(eid) if re.fullmatch(r"update\.[a-z0-9_]+", eid) else None
+        if st is None:
+            raise Hylatty("paivitysta_ei_loydy")
+        if not st.attributes.get("skipped_version"):
+            raise Hylatty("ei_ohitettua")
+        await self.hass.services.async_call("update", "clear_skipped", {"entity_id": eid}, blocking=True)
+        return {"palautettu": eid}
+
     def _sovellushallinta(self, slug):
         if "hassio" not in set(getattr(self.hass.config, "components", set()) or set()):
             raise Hylatty("ei_supervisoria")
