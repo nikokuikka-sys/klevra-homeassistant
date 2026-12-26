@@ -614,7 +614,7 @@ class Hallinta:
         """Suorita yksi toiminto. Palauttaa (ok, tulos). Ei koskaan heitä."""
         # 🌙 Heti-päivitys (autopaivitys.heti_esteet): käynnissä oleva tai juuri valmistunut hallintatehtävä (ZHA/Z-Wave/Thread-muodostus,
         # laiteliitos…) estää HA:n uudelleenkäynnistyksen. Päivitystoiminnot eivät laske itseään.
-        laske = not str(toiminto).startswith(("itsepaivita", "autopaivitys"))
+        laske = not str(toiminto).startswith(("itsepaivita", "autopaivitys", "nettinopeus"))   # nopeusmittaus ei ole itse oma esteensä
         if laske:
             KESKEN["n"] += 1
         try:
@@ -1975,6 +1975,18 @@ class Hallinta:
         if p is None:
             raise Hylatty("puhaltimet_ei_kaytossa")
         return p
+
+    async def _nettinopeus_mittaa(self, _tiedot):
+        """🌐 HALLINTA 142: «Mittaa nyt» (nettinopeus.py). Aloittaa mittauksen ja palaa heti; tulos lähtee lisäosan tiedoissa."""
+        from .nettinopeus import AVAIN, NettinopeusVirhe
+
+        o = self.hass.data.get(AVAIN)
+        if o is None:
+            raise Hylatty("nettinopeus_ei_kaytossa")
+        try:
+            return await o.pyyda()
+        except NettinopeusVirhe as e:
+            raise Hylatty(str(e)) from None
 
     async def _saunaohitukset(self, tiedot):
         """🧖 HALLINTA 132: milloin saunatila piti yhden automaation pois (vain luku)."""

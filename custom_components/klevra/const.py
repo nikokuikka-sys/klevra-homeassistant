@@ -258,6 +258,8 @@ RYHMA_MAX = 10
 # HALLINTA_VERSIO 137 (Klevra Care / Home 9, 24.12.2026): automaatio_puuttuvat – rikkinäisten automaatioiden tunniste ja puuttuvien laitteiden määrä.
 # HALLINTA_VERSIO 138 (Home 9, Home 1 varasi 24.12.2026): sijainti_aseta {latitude, longitude} ja sijainti_palauta {} → {asetettu, palautettavissa}.
 #    Koordinaatteja ei palauteta eikä lokiteta; alkuperäinen sijainti jää kotiin talteen.
+# HALLINTA_VERSIO 142 (26.12.2026, varattu; 139 shelly_tulot, 140 lasnaolo_poista, 141 shelly_verkkokartta): nettinopeus_mittaa ja lisäosan tietojen
+#    `nettinopeus`. 🔴 Palvelin antaa asetukset vasta, kun numero on vähintään 142: nostetaan julkaisussa, kun 139–141 ovat mukana.
 HALLINTA_VERSIO = 138
 HUONEEN_VALOT_OHITA_MAX = 50   # huoneen_valot: Varttivahdin ohitettavien valojen enimmäismäärä
 # 1.125.0 (Home 4 #200): LK-diagnoosi vaihe D, rakenteen muoto ja nova-alustan kokeet (vain HTTP-koodit ja muoto).
@@ -724,6 +726,8 @@ HALLINTA_TOIMINNOT = (
     "tyhjat_laitteet_tila",     # → {tyhjat_laitteet: {maara, laitteet:[{id, nimi}]}}; vain luku
     "tyhjat_laitteet_siivoa",   # {laitteet:[id], vahvistettu:true} → {tyhjat_laitteet: {poistettu, ohitettu}}; ehdot tarkistetaan uudelleen
     # ── 🧖 HALLINTA 132 (Home 9, Niko 24.12.2026; numero Home 1:ltä; 129–131 muilla, HALLINTA_VERSIO nostetaan julkaisussa) ──
+    # ── 🌐 HALLINTA 142 (26.12.2026; 139–141 muilla, HALLINTA_VERSIO nostetaan julkaisussa): internetin nopeusmittaus ──
+    "nettinopeus_mittaa",  # {} → {aloitettu}; tulos lisäosan tiedoissa (nettinopeus.py), asetukset havaintovastauksessa
     "saunaohitukset",      # {entiteetti: automation.*} → {saunaohitukset [{alku, loppu|null}]} uusin ensin, ≤20; vain luku
 )
 

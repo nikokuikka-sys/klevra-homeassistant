@@ -132,6 +132,10 @@ def _lisaosa_tiedot(hass, hallinta=None):
             t["kuorma"] = k.sydan()
         except Exception:  # noqa: BLE001
             pass
+    # 🌐 HALLINTA 142: nopeusmittauksen tulokset ja asetusten tunniste (nettinopeus.py).
+    n = hass.data.get("klevra_nettinopeus")
+    if n is not None:
+        t["nettinopeus"] = n.tiedot()
     # 🌡 Laitteen kunto ja yhteysmittari: vain muutos tai 5 min välein (laitemittari.py).
     m = hass.data.get("klevra_laitemittari")
     if m is not None and hallinta is not None:
@@ -397,6 +401,18 @@ async def _kaynnista_merkinta(hass, entry):
         await laitemittari.kaynnista(hass, _KAYNNISTETTY)
     except Exception as e:  # noqa: BLE001
         _LOGGER.warning("Klevra: laitteen mittarit eivät käynnistyneet (%s)", type(e).__name__)
+    # 🌐 HALLINTA 142: internetin nopeusmittaus (nettinopeus.py). Ei mittaa ennen palvelimen asetuksia. Virhe ei saa estää käynnistystä.
+    try:
+        from .nettinopeus import AVAIN as NOPEUS_AVAIN, Nettinopeus
+
+        if hass.data.get(NOPEUS_AVAIN) is not None:
+            hass.data[NOPEUS_AVAIN].lopeta()          # merkinnän uudelleenlataus: vanha ajastin pois
+        nettinopeus = Nettinopeus(hass)
+        await nettinopeus.lataa()
+        nettinopeus.kaynnista()
+        hass.data[NOPEUS_AVAIN] = nettinopeus
+    except Exception as e:  # noqa: BLE001
+        _LOGGER.warning("Klevra: nopeusmittaus ei käynnistynyt (%s)", type(e).__name__)
     # ⚡ 1.16.0: arvioitu teho ja energia laitteille ilman omaa mittausta (sensor.py, asetus «Laitteiden tehot»).
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
     # 🌀 1.23.0: oppiva kylpyhuoneen puhallin kotona (puhallin.py, oppiva.py).
@@ -984,7 +1000,7 @@ class Klevrasilta:
     def _kerää(self, vain=None):
         """Kerää lähetettävät entiteettitilat attribuutteineen. `vain` = vain nämä entiteetit (1.50.0 heti-päivitys)."""
         ulos = []
-        tilat = [t for t in (self.hass.states.get(e) for e in vain) if t is not None] if vain else self.hass.states.async_all()
+        tilat = [t for t in (self.hass.states.get(e) for e in vain) if t is not None] if vain is not None else self.hass.states.async_all()
         for tila in tilat:
             eid = tila.entity_id
             if vain_ha(self.hass, eid, tila):     # 🎬 tilannesensori.py, 🌡 laiteanturit.py: ei sovelluksen laitteeksi
@@ -1199,6 +1215,16 @@ class Klevrasilta:
         except Exception:  # noqa: BLE001
             _LOGGER.exception("laturin katkosuojan lupa ei päivittynyt")
 
+    async def _nettinopeus(self, data):
+        """🌐 Nopeusmittauksen asetukset ja kuittaukset jokaisesta vastauksesta; virhe ei saa pysäyttää siltaa."""
+        n = self.hass.data.get("klevra_nettinopeus")
+        if n is None:
+            return
+        try:
+            await n.vastaus(data)
+        except Exception as e:  # noqa: BLE001
+            _LOGGER.warning("Klevra: nopeusmittauksen asetukset eivät päivittyneet (%s)", type(e).__name__)
+
     def _mittarit_pois(self, data):
         """Palvelimen etäpysäytys: `mittarit_pois: true` pysäyttää laitteen ja yhteyden mittauksen, puuttuva kenttä käynnistää ne taas."""
         try:
@@ -1220,6 +1246,7 @@ class Klevrasilta:
         """Vastauksen uusi tunnus, komennot ja tehtävät. Palvelin antaa kunkin vain kerran, joten jokainen vastaus käsitellään."""
         await kierra_tunnus(self, data)
         await self._laturivahti(data)
+        await self._nettinopeus(data)
         self._mittarit_pois(data)
         for komento in data.get("komennot") or []:
             await self._aja_komento(komento)

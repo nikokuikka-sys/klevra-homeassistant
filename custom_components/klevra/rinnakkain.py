@@ -52,7 +52,8 @@ TURVA_ETULIITTEET = ("palo_", "vuoto_kuittaa", "halytin", "kotipoissa")
 #: 🔴 `tila` (asennetut integraatiot) ja `laitteet` (laiterekisteri) ovat samoin pelkkiä rekisterilukuja: sovelluksen «Lisää integraatio» -sivu
 #: päättelee niistä, onko integraatio jo asennettu. Yleisellä kaistalla ne jonottivat hitaiden tehtävien perässä (hacs_tila 29 s, etayhteys 58 s),
 #: 20 s aikaraja ylittyi ja asennettu LK Systems näytti «Vaatii HACS-latauksen…» (Niko 21.12.2026, build 1209).
-NOPEAT_TOIMINNOT = frozenset({"nimea_laite", "alue_tallenna", "alue_poista", "kerros_tallenna", "alueet", "tila", "laitteet"})
+NOPEAT_TOIMINNOT = frozenset({"nimea_laite", "alue_tallenna", "alue_poista", "kerros_tallenna", "alueet", "tila", "laitteet",
+                               "nettinopeus_mittaa"})   # vain aloittaa mittauksen
 
 
 class Tehtavajako:

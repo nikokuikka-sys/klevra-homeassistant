@@ -237,16 +237,17 @@ def esteet(hass) -> list:
     return sorted(set(syyt))
 
 
-def heti_esteet(hass, nyt: float | None = None) -> list:
+def heti_esteet(hass, nyt: float | None = None, hiljaa_s: float = HETI_HILJAA_S) -> list:
     """⚡ Heti-päivityksen esteet (Home 1 19.12.2026): kaikki `esteet()` + käynnissä tai juuri valmistunut hallintatehtävä, HA:n
-    varmuuskopiointi käynnissä ja äsken annettu käyttäjän komento. Lataus ei estä: älylatauksen aikataulu säilyy uudelleenkäynnistyksen yli."""
+    varmuuskopiointi käynnissä ja äsken annettu käyttäjän komento. Lataus ei estä: älylatauksen aikataulu säilyy uudelleenkäynnistyksen yli.
+    `hiljaa_s=0` (nettinopeus.py, «Mittaa nyt»): vain juuri nyt käynnissä olevat, ei jälkirauhaa."""
     from .hallinta import hallinta_kesken
 
     nyt = _nyt() if nyt is None else nyt
     syyt = list(esteet(hass))
-    if hallinta_kesken(nyt, HETI_HILJAA_S):
+    if hallinta_kesken(nyt, hiljaa_s):
         syyt.append("hallintatehtava")
-    if nyt - float(hass.data.get("klevra_viime_komento") or 0) < HETI_HILJAA_S:
+    if nyt - float(hass.data.get("klevra_viime_komento") or 0) < hiljaa_s:
         syyt.append("komento_aivan_aiemmin")
     for st in hass.states.async_all():
         e = st.entity_id

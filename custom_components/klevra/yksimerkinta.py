@@ -24,8 +24,8 @@ ILMOITUS = "kaksoismerkinta"
 # Purkujärjestys: kuormanhallinta ennen latausta (se irrottaa rajauksensa latauksen aikataulusta).
 HALLINNAT = ("klevra_yhteysvahti", "klevra_halytin", "klevra_radioosoite", "klevra_paivitysvahti", "klevra_ipvahti", "klevra_autopaivitys", "klevra_paloturva",
              "klevra_kotipoissa", "klevra_paikka_tila", "klevra_lampopiiri", "klevra_lammitys", "klevra_laturivahti", "klevra_laitemittari", "klevra_kuorma", "klevra_lataus",
-             "klevra_skene_ajastus", "klevra_puhaltimet")
-EI_TALLENNETA = ("klevra_radioosoite", "klevra_paivitysvahti", "klevra_ipvahti", "klevra_laturivahti", "klevra_laitemittari", "klevra_yhteysvahti")     # kuten ennenkin: tallentavat itse muutoksen yhteydessä
+             "klevra_nettinopeus", "klevra_skene_ajastus", "klevra_puhaltimet")
+EI_TALLENNETA = ("klevra_radioosoite", "klevra_paivitysvahti", "klevra_ipvahti", "klevra_laturivahti", "klevra_laitemittari", "klevra_yhteysvahti", "klevra_nettinopeus")     # kuten ennenkin: tallentavat itse muutoksen yhteydessä
 
 
 def ota_omistus(hass, entry):
