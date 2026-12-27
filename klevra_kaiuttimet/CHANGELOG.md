@@ -7,6 +7,7 @@
 - Musiikin puskuri on pidempi, joten Bluetooth-yhteyden pieni takkuilu ei enää katkaise ääntä.
 - Kaksi kaiutinta pysyy tarkemmin samassa tahdissa.
 - Musiikki vaimenee kuulutuksen ja palohälytyksen alta yhtä nopeasti kuin ennenkin.
+- Kaiutin, jossa on mikrofoni, vaihdetaan musiikkitilaan myös silloin, kun se on jäänyt puhelutilaan. Aiemmin se näkyi yhdistettynä, vaikka musiikki ei kuulunut.
 - Jos musiikkia ei voida soittaa, kaiuttimen kohdalla lukee siitä ilmoitus ja syy näkyy lokissa.
 - Kaiuttimen tilassa ja lokissa näkyy, miten toisto sujuu: hypyt, puskurin tyhjenemiset ja viiveen vaihtelu.
 

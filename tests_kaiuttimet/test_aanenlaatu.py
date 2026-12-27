@@ -271,6 +271,20 @@ def test_toistuvat_katkot_nakyvat_ja_poistuvat():
     assert not t.patkii() and t.mittaus()["hypyt_min"] == 0
 
 
+async def test_puhelutilaan_jaanyt_kaiutin_vaihdetaan_musiikkitilaan(talo, bluez, monkeypatch):
+    """Puheluprofiilillakin on nielu, joten kaiutin näytti olevan valmis, eikä profiilia vaihdettu koskaan."""
+    monkeypatch.setattr(Kaiutin, "nielu", property(lambda k: f"bluez_sink.{k.osoite.replace(':', '_')}.headset_head_unit"))
+    kutsut = []
+
+    async def varmista(osoite):
+        kutsut.append(osoite)
+    monkeypatch.setattr(talo.p.ohjaus, "varmista_a2dp", varmista)
+    await talo.lisaa(bluez.lisaa(Kaiutin("00:00:5E:00:53:A1", "Esimerkki 3")), "Eteinen")
+    await odota(lambda: kutsut, 5, "musiikkiprofiilia pyydettiin")
+    await asyncio.sleep(3)
+    assert len(kutsut) <= 4, "yritykset harvenevat"
+
+
 async def test_avaamaton_virta_nakyy(caplog):
     t = Toistin("k_1", nyt, lambda a: a)
     t.nielu = "ei_olemassa"
