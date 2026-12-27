@@ -1262,7 +1262,7 @@ class Klevrasilta:
         self._mittarit_pois(data)
         try:
             from .spotify import aseta_kytkin
-            await aseta_kytkin(self.hass, data.get("spotify_liitos"))
+            aseta_kytkin(self.hass, data.get("spotify_liitos"))
         except Exception as e:  # noqa: BLE001 — liitos on lisä
             _LOGGER.warning("Klevra-spotify: kytkin ei vaihtunut (%s)", type(e).__name__)
         for komento in data.get("komennot") or []:

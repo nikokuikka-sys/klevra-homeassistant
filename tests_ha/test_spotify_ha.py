@@ -5,6 +5,7 @@ import json
 import logging
 import time
 import types
+import uuid
 
 import pytest
 from aiohttp import web
@@ -25,7 +26,7 @@ class Ma:
     def __init__(self):
         self.versio, self.onboard, self.istunnot, self.komennot, self.ws, self.auki = "2.11.2", True, [], [], None, 0
         self.virhe, self.vaihe, self.tapahtumat, self.hiljaa, self.lisa = {}, None, True, set(), {}
-        self.yhteydet = []
+        self.yhteydet, self.koukku = [], {}
         self.jatko = {"playback_backend": lambda a: self.lomake("soloist_terms") if a == {"playback_backend": "soloist"} else self.loppu("abort", reason="librespot"),
                       "soloist_terms": lambda a: self.lomake("soloist_api_key") if a == {"soloist_download_consent": True} else self.lomake("playback_backend"),
                       "soloist_api_key": lambda a: self.askel("progress", "soloist_pairing", expires_at=time.time() + 300),
@@ -33,6 +34,7 @@ class Ma:
 
     async def istunto(self, p):
         self.istunnot.append((p.headers.get("Authorization"), await p.json()))
+        self.koukku.pop("istunto", lambda: None)()
         return web.json_response({"result": "ok", "data": {"session": ISTUNTO}})
 
     async def yhteys(self, p):
@@ -42,6 +44,7 @@ class Ma:
         self.ws = ws = web.WebSocketResponse()
         await ws.prepare(p)
         self.auki += 1
+        self.koukku.pop("tervehdys", lambda: None)()
         await ws.send_json({"server_id": "x", "server_version": self.versio, "schema_version": 130, "onboard_done": self.onboard})
         try:
             async for m in ws:
@@ -53,6 +56,7 @@ class Ma:
     async def komento(self, d):
         k, a = d["command"], d["args"]
         self.komennot.append((k, a))
+        self.koukku.pop("komento", lambda: None)()
         if k in self.hiljaa:
             return
         if k in self.virhe:
@@ -121,19 +125,16 @@ async def ma(hass, aiohttp_server, socket_enabled, monkeypatch):
     yield m
     s = hass.data.get(S.AVAIN)
     if s is not None:
-        await s.kytkin(False)
+        await s.pysayta()
     for y in m.yhteydet:
         if y is not None:
             y.abort()                                                  # auki jäänyt yhteys kaataa väitteen, ei jumita purkua
     m.entry.mock_state(hass, ConfigEntryState.NOT_LOADED)          # tynkää ei pureta oikealla integraatiolla
 
 
-_NRO = [0]
-
-
-def lupa(**k):
-    _NRO[0] += 1
-    return {"vahvistettu": True, "vahvistettu_aika": time.time() + _NRO[0] / 1000, **k}
+def lupa(toiminto="spotify_aloita", **k):
+    """Palvelimen osuus: aika palvelimen kellosta ja uusi kertakäyttöinen tunniste."""
+    return {"vahvistettu": True, "vahvistettu_aika": int(time.time()), "vahvistus_id": f"{toiminto}:{uuid.uuid4().hex}", **k}
 
 
 @pytest.fixture
@@ -306,9 +307,9 @@ async def test_peru_ja_kytkin_sulkevat(hass, h, ma):
     await asyncio.sleep(0.05)
     assert (t["tila"], t["syy"], ma.auki) == ("virhe", "peruttu", 0) and ma.lahetetyt("config/flows/abort") == [{"flow_id": FLOW}]
     await tee(h, "spotify_aloita", **lupa())
-    await S.aseta_kytkin(hass, True)                                   # jokainen havaintovastaus: ei saa katkaista
+    S.aseta_kytkin(hass, True)                                   # jokainen havaintovastaus: ei saa katkaista
     assert (await tee(h, "spotify_tila"))["tila"] == "kaynnissa"
-    await S.aseta_kytkin(hass, None)
+    S.aseta_kytkin(hass, None)
     await asyncio.sleep(0.05)
     assert ma.auki == 0 and len(ma.lahetetyt("config/flows/abort")) == 2 and await tee(h, "spotify_tila") == "ei_kaytossa"
 
@@ -351,23 +352,192 @@ async def test_automaattinen_vaihe_vain_kerran(h, ma):
 
 @pytest.mark.parametrize("toiminto", ["spotify_aloita", "musiikki_kayttoonotto"])
 async def test_istuntoa_ei_ilman_ehtoja(hass, h, ma, toiminto):
-    nyt = time.time()
-    for tiedot, syy in (({}, "vahvistus_tarvitaan"), ({"vahvistettu": True}, "vahvistus_tarvitaan"), ({"vahvistettu": True, "vahvistettu_aika": True}, "vahvistus_tarvitaan"),
-                        ({"vahvistettu": "true", "vahvistettu_aika": nyt}, "vahvistus_tarvitaan"),
-                        ({"vahvistettu": True, "vahvistettu_aika": nyt - 125}, "vahvistus_vanhentunut"), ({"vahvistettu": True, "vahvistettu_aika": nyt + 60}, "vahvistus_vanhentunut")):
+    nyt, muu = time.time(), {"spotify_aloita": "musiikki_kayttoonotto", "musiikki_kayttoonotto": "spotify_aloita"}[toiminto]
+    ok = lupa(toiminto)
+    tarvitaan = [{}, {"vahvistettu": True}, *({**ok, "vahvistettu": x} for x in ("true", 1, None)),
+                 *({**ok, "vahvistettu_aika": x} for x in (True, None, "1", 0, -5, 10 ** 400, 10 ** 12, float("nan"), float("inf"))),
+                 *({**ok, "vahvistus_id": x} for x in (None, 5, "", "f" * 32, lupa(muu)["vahvistus_id"], ok["vahvistus_id"] + "\n", ok["vahvistus_id"][:-1], ok["vahvistus_id"].upper()))]
+    for tiedot, syy in [(x, "vahvistus_tarvitaan") for x in tarvitaan] + [({**ok, "vahvistettu_aika": nyt - 125}, "vahvistus_vanhentunut"), ({**ok, "vahvistettu_aika": nyt + 60}, "vahvistus_vanhentunut")]:
         assert await tee(h, toiminto, **tiedot) == syy
     hass.data[S.KYTKIN] = False
-    assert await tee(h, toiminto, **lupa()) == "ei_kaytossa"
+    assert await tee(h, toiminto, **lupa(toiminto)) == "ei_kaytossa"
     del hass.data[S.KYTKIN]
-    assert await tee(h, toiminto, **lupa()) == "ei_kaytossa"
+    assert await tee(h, toiminto, **lupa(toiminto)) == "ei_kaytossa"
     hass.data[S.KYTKIN] = True
-    assert await tee(hallinta.Hallinta(hass, rajattu=lambda: True), toiminto, **lupa()) == "vain_omistaja"
+    assert await tee(hallinta.Hallinta(hass, rajattu=lambda: True), toiminto, **lupa(toiminto)) == "vain_omistaja"
     assert ma.istunnot == []
-    sama = lupa()
+    sama = lupa(toiminto)
     await tee(h, toiminto, **sama)
     if toiminto == "spotify_aloita":
         await tee(h, "spotify_peru", liitos=FLOW)
     assert await tee(h, toiminto, **sama) == "vahvistus_vanhentunut" and len(ma.istunnot) == 1
+
+
+async def test_kaksi_painallusta_samassa_sekunnissa(h, ma):
+    """Eri painallukset kelpaavat, sama vain kerran, vaikka se tulisi kahdesti yhtä aikaa."""
+    aika, sama = int(time.time()), lupa()
+    a, b = await asyncio.gather(tee(h, "spotify_aloita", **sama), tee(h, "spotify_aloita", **sama))
+    assert sorted(isinstance(x, dict) for x in (a, b)) == [False, True] and "vahvistus_vanhentunut" in (a, b) and len(ma.istunnot) == 1
+    await tee(h, "spotify_peru", liitos=FLOW)
+    assert (await tee(h, "spotify_aloita", **lupa(vahvistettu_aika=aika)))["tila"] == "kaynnissa"
+
+
+async def test_kaytetty_vahvistus_muistetaan_uudelleenkaynnistyksen_yli(hass, h, ma, hass_storage):
+    sama = lupa()
+    await tee(h, "spotify_aloita", **sama)
+    levy = hass_storage[S.VARASTO]["data"]
+    assert list(levy) == [sama["vahvistus_id"]]
+    hass_storage[S.VARASTO]["data"] = {**levy, "vanha": time.time() - S.MUISTI_S - 5}
+    await S.pysayta(hass)
+    hass.data[S.KYTKIN] = True                                         # uusi prosessi: olio syntyy uudelleen, levy säilyy
+    n = len(ma.istunnot)
+    assert await tee(h, "spotify_aloita", **sama) == "vahvistus_vanhentunut" and len(ma.istunnot) == n
+    assert (await tee(h, "spotify_aloita", **lupa()))["tila"] == "kaynnissa"
+    levy = hass_storage[S.VARASTO]["data"]
+    assert sama["vahvistus_id"] in levy and "vanha" not in levy and len(levy) == 2 and S.MUISTI_S > S.VAHVISTUS_S + S.KELLOERO_S
+
+
+async def test_kayttoa_ei_voi_kirjata(h, ma, monkeypatch):
+    from homeassistant.helpers.storage import Store
+
+    async def rikki(*_a):
+        raise OSError("levy täynnä")
+    monkeypatch.setattr(Store, "async_save", rikki)
+    assert await tee(h, "spotify_aloita", **lupa()) == "vahvistus_tarvitaan" and ma.istunnot == []
+
+
+@pytest.mark.parametrize("takaisin", [False, True])
+@pytest.mark.parametrize("toiminto", ["spotify_aloita", "musiikki_kayttoonotto"])
+@pytest.mark.parametrize("kohta", ["levy", "osoite", "istunto", "tervehdys", "komento"])
+async def test_kytkin_pois_kesken_avauksen(hass, h, ma, monkeypatch, kohta, toiminto, takaisin):
+    """Kytkin sammuu odotuksen aikana, ja ehkä palaa heti. Seuraavaa pyyntöä ei lähde, yhteys sulkeutuu eikä liitosta synny."""
+    liitot = []
+
+    async def liita(_h, c=None):
+        liitot.append(1)
+    monkeypatch.setattr(musiikki, "liita", liita)
+    ma.onboard = False
+
+    def pois():
+        S.aseta_kytkin(hass, None)
+        if takaisin:
+            S.aseta_kytkin(hass, True)
+
+    def kesken(olio, nimi):
+        oikea = getattr(olio, nimi)
+
+        async def f(*a, **k):
+            t = await oikea(*a, **k)
+            pois()
+            return t
+        monkeypatch.setattr(olio, nimi, f)
+    if kohta == "levy":
+        from homeassistant.helpers.storage import Store
+        kesken(Store, "async_save")
+    elif kohta == "osoite":
+        kesken(ma.c.addons, "addon_info")
+    else:
+        ma.koukku[kohta] = pois
+    assert await tee(h, toiminto, **lupa(toiminto)) == "ei_kaytossa"
+    await asyncio.sleep(0.05)
+    maara = {"levy": (0, 0), "osoite": (0, 0), "istunto": (1, 0), "tervehdys": (1, 1), "komento": (1, 1)}[kohta]
+    assert (len(ma.istunnot), len(ma.yhteydet)) == maara and ma.auki == 0 and liitot == []
+    eka = "config/providers/setup" if toiminto == "spotify_aloita" else "config/onboard_complete"
+    assert [k for k, _a in ma.komennot] == ([] if kohta != "komento" else [eka] + (["config/flows/abort"] if toiminto == "spotify_aloita" else []))
+    assert not hass.data[S.AVAIN].kesken
+
+
+async def test_kytkin_pois_estaa_jatkon_heti(hass, h, ma):
+    t = await avaimeen(h, ma)
+    n = len(ma.lahetetyt("config/flows/submit"))
+    S.aseta_kytkin(hass, None)
+    assert await tee(h, "spotify_jatka", liitos=FLOW, syote=salaa(t)) == "ei_kaytossa"
+    await asyncio.sleep(0.05)
+    assert len(ma.lahetetyt("config/flows/submit")) == n and ma.auki == 0
+
+
+async def test_kytkin_pois_ennen_kuin_peruutus_ehtii(hass, h, ma, monkeypatch):
+    """Music Assistantin seuraava vaihe tulee kytkimen sammumisen ja taustalla kulkevan peruutuksen välissä: automaattinen vastaus ei lähde."""
+    oikea = S.Spotify._lopeta
+
+    async def hidas(self, syy):
+        await asyncio.sleep(0.3)
+        await oikea(self, syy)
+    await tee(h, "spotify_aloita", **lupa())
+    monkeypatch.setattr(S.Spotify, "_lopeta", hidas)
+    S.aseta_kytkin(hass, None)
+    await ma.lomake("playback_backend")
+    await asyncio.sleep(0.1)
+    s = hass.data[S.AVAIN]
+    assert (s.tila_, s.syy) == ("virhe", "peruttu") and not ma.lahetetyt("config/flows/submit") and len(ma.lahetetyt("config/flows/abort")) == 1 and ma.auki == 0
+
+
+async def test_toinen_peruutus_ei_katkaise_sulkemista(hass, h, ma, monkeypatch):
+    oikea = S.MaYhteys.sulje
+
+    async def hidas(self):
+        await asyncio.sleep(0.2)
+        await oikea(self)
+    monkeypatch.setattr(S.MaYhteys, "sulje", hidas)
+    await tee(h, "spotify_aloita", **lupa())
+    peru = asyncio.ensure_future(tee(h, "spotify_peru", liitos=FLOW))
+    await asyncio.sleep(0.1)
+    await S.pysayta(hass)
+    await peru
+    await asyncio.sleep(0.05)
+    assert ma.auki == 0
+
+
+async def test_kytkimen_sulku_ei_viivyta(hass, h, ma, palvelin, monkeypatch):
+    """Music Assistant ei vastaa peruutukseen. Havaintovastauksen komennot ja tehtävät ajetaan silti heti."""
+    from conftest import UUSI
+    from test_kaksi_merkintaa import merkinta
+
+    e = merkinta(hass, UUSI)
+    assert await hass.config_entries.async_setup(e.entry_id)
+    silta = hass.data["klevra"][e.entry_id]
+    hass.data[S.KYTKIN] = True
+    await tee(h, "spotify_aloita", **lupa())
+    ma.hiljaa.add("config/flows/abort")
+    ajettu = []
+
+    async def jaa(x):
+        ajettu.append((x, ma.auki))
+    monkeypatch.setattr(silta._jako, "jaa", jaa)
+    alku = time.monotonic()
+    await silta._kasittele({"hallinta": [{"toiminto": "palohaly_kuittaa"}]})
+    assert ajettu and time.monotonic() - alku < 1 and ma.auki == 1
+    assert await tee(h, "spotify_tila") == "ei_kaytossa"
+    await silta._kasittele({"hallinta": []})                              # seuraava vastaus ei katkaise siivousta
+    await asyncio.wait_for(hass.data[S.AVAIN]._sulku, 10)
+    await asyncio.sleep(0.05)
+    assert ma.auki == 0 and len(ma.lahetetyt("config/flows/abort")) == 1
+
+
+@pytest.mark.parametrize("vaihe", ["liitos", "aloitus", "kayttoonotto"])
+async def test_purku_sulkee(hass, h, ma, vaihe):
+    from custom_components.klevra import yksimerkinta
+
+    tyo = None
+    if vaihe == "liitos":
+        await tee(h, "spotify_aloita", **lupa())
+    else:
+        ma.onboard = False
+        toiminto, komento = ("spotify_aloita", "config/providers/setup") if vaihe == "aloitus" else ("musiikki_kayttoonotto", "config/onboard_complete")
+        ma.hiljaa.add(komento)
+        tyo = asyncio.ensure_future(tee(h, toiminto, **lupa(toiminto)))
+        while not ma.komennot:
+            await asyncio.sleep(0.01)
+    vanha = hass.data[S.AVAIN]
+    await asyncio.wait_for(yksimerkinta.pura_hallinnat(hass), 5)
+    if tyo is not None:
+        assert isinstance(await asyncio.wait_for(tyo, 2), str)
+    await asyncio.sleep(0.05)
+    assert ma.auki == 0 and S.AVAIN not in hass.data and S.KYTKIN not in hass.data and not vanha.kesken and vanha._pari is None
+    assert len(ma.lahetetyt("config/flows/abort")) == (1 if vaihe == "liitos" else 0)
+    hass.data[S.KYTKIN] = True                                          # uusi merkintä sai kytkimen: vanha olio ei silti herää
+    with pytest.raises(S.SpotifyVirhe, match="ei_kaytossa"):
+        await vanha.aloita(lupa())
 
 
 async def test_omistaja_vaaditaan(hass, h, ma):
@@ -416,17 +586,17 @@ async def test_kayttoonotto(hass, h, ma, monkeypatch):
         liitot.append(ma.auki)
     monkeypatch.setattr(musiikki, "liita", liita)
     ma.onboard = False
-    assert await tee(h, "musiikki_kayttoonotto", **lupa()) == {"kayttoonotto": "valmis"}
+    assert await tee(h, "musiikki_kayttoonotto", **lupa("musiikki_kayttoonotto")) == {"kayttoonotto": "valmis"}
     await asyncio.sleep(0.05)
     assert ma.komennot == [("config/onboard_complete", {})] and ma.auki == 0 and len(liitot) == 1
-    assert await tee(h, "musiikki_kayttoonotto", **lupa()) == {"kayttoonotto": "jo_valmis"} and len(ma.komennot) == 1
+    assert await tee(h, "musiikki_kayttoonotto", **lupa("musiikki_kayttoonotto")) == {"kayttoonotto": "jo_valmis"} and len(ma.komennot) == 1
     ma.onboard, ma.virhe = False, {"config/onboard_complete": 3}
-    assert await tee(h, "musiikki_kayttoonotto", **lupa()) == {"kayttoonotto": "jo_valmis"}
+    assert await tee(h, "musiikki_kayttoonotto", **lupa("musiikki_kayttoonotto")) == {"kayttoonotto": "jo_valmis"}
     ma.virhe = {"config/onboard_complete": 20}
-    assert await tee(h, "musiikki_kayttoonotto", **lupa()) == "ma_kirjautuminen_estetty" and ma.auki <= 1
+    assert await tee(h, "musiikki_kayttoonotto", **lupa("musiikki_kayttoonotto")) == "ma_kirjautuminen_estetty" and ma.auki <= 1
 
     async def ei(_c):
         return True, "stopped"
     n = len(ma.istunnot)
     monkeypatch.setattr(musiikki, "_sovellus", ei)
-    assert await tee(h, "musiikki_kayttoonotto", **lupa()) == "musiikki_ei_valmis" and len(ma.istunnot) == n
+    assert await tee(h, "musiikki_kayttoonotto", **lupa("musiikki_kayttoonotto")) == "musiikki_ei_valmis" and len(ma.istunnot) == n

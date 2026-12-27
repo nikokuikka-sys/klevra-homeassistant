@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import math
 import os
 import re
 import time
@@ -31,7 +32,10 @@ INFO = b"klevra-spotify-avain-v1|"
 
 VAHVISTUS_S = 120           # omistajan vahvistus on voimassa tämän ajan
 KELLOERO_S = 30             # palvelimen ja kodin kellojen sallittu ero tulevaisuuteen
+MUISTI_S = 3600             # käytetyn vahvistuksen tunniste muistetaan levyllä näin kauan (selvästi yli VAHVISTUS_S, myös kellon siirtyessä)
+VARASTO = "klevra.spotify_vahvistukset"
 YHTEYS_S = 20
+SULKU_S = 3                 # peruutuksen ja sulkemisen aikaraja: integraation purku ei saa jäädä odottamaan
 KOMENTO_S = 30              # Music Assistant odottaa Home Assistant -yhteyttään enintään 10 s ennen ensimmäistä vastausta
 JATKO_S = 10
 HILJAA_S = 15               # tapahtumaa ei kuulu: vaihe kysytään
@@ -39,8 +43,9 @@ KOKO_S = 30 * 60
 VERSIO_MIN = (2, 11)
 
 _INGRESS = re.compile(r"^/api/hassio_ingress/([A-Za-z0-9_-]{16,128})/")
-_LIITOS = re.compile(r"^[0-9a-f]{32}$")
-_AVAIN = re.compile(r"^[\x21-\x7e]{16,512}$")
+_LIITOS = re.compile(r"[0-9a-f]{32}")
+_AVAIN = re.compile(r"[\x21-\x7e]{16,512}")
+_VAHVISTUS = re.compile(r"(\w{1,40}):[0-9a-f]{32}", re.ASCII)
 _KOODIT = {12: "ma_versio_ei_tuettu", 20: "ma_kirjautuminen_estetty", 22: "ei_oikeutta"}
 
 #: Music Assistant antaa virheet englanninkielisinä lauseina. Lause ei lähde eteenpäin, vain siitä tunnistettu syy.
@@ -68,9 +73,21 @@ def _sallittu(komento, tiedot) -> bool:
         return not tiedot
     if komento == "config/providers/setup":
         return tiedot == {"provider_domain": "spotify"}
+    if not isinstance(tiedot.get("flow_id"), str) or not _LIITOS.fullmatch(tiedot["flow_id"]):
+        return False
     if komento in ("config/flows/get", "config/flows/abort"):
         return set(tiedot) == {"flow_id"}
-    return komento == "config/flows/submit" and set(tiedot) == {"flow_id", "values"}
+    return komento == "config/flows/submit" and set(tiedot) == {"flow_id", "values"} and _arvot_sallittu(tiedot["values"])
+
+
+def _arvot_sallittu(arvot) -> bool:
+    """Lomakkeelle lähtee täsmälleen yksi tunnettu kenttä, ja muilla kuin avaimella on kiinteä arvo."""
+    if not isinstance(arvot, dict) or len(arvot) != 1:
+        return False
+    (kentta, arvo), = arvot.items()
+    if kentta == "soloist_api_key":
+        return isinstance(arvo, str) and _AVAIN.fullmatch(arvo) is not None
+    return (kentta, arvo) == ("playback_backend", "soloist") or (kentta == "soloist_download_consent" and arvo is True) or (kentta == "use_developer_key" and arvo is False)
 
 
 def _versio(teksti):
@@ -102,15 +119,17 @@ def _supervisor(hass):
 class MaYhteys:
     """Yksi WebSocket-yhteys Music Assistantiin Home Assistantin omistajana."""
 
-    def __init__(self, ws, palvelin):
+    def __init__(self, ws, palvelin, lupa=lambda: None):
         self._ws = ws
+        self._lupa = lupa
         self.palvelin = palvelin
         self.tapahtumat = asyncio.Queue()
         self._odottavat, self._nro = {}, 0
         self._lukija = asyncio.ensure_future(self._lue())
 
     @classmethod
-    async def avaa(cls, hass, c):
+    async def avaa(cls, hass, c, lupa):
+        """`lupa()` heittää, jos kytkin on mennyt pois. Se kysytään jokaisen odotuksen jälkeen ennen seuraavaa pyyntöä."""
         omistaja = await _omistaja(hass)
         ws = None
         try:
@@ -119,10 +138,12 @@ class MaYhteys:
                 if not m:
                     raise SpotifyVirhe("ma_ei_vastaa")
                 istunto, osoite, otsakkeet = _supervisor(hass)
+                lupa()
                 async with istunto.post(f"{osoite}/ingress/session", json={"user_id": omistaja.id}, headers=otsakkeet) as r:
                     tunnus = ((await r.json()).get("data") or {}).get("session") if r.status == 200 else None
                 if not isinstance(tunnus, str) or not re.fullmatch(r"[0-9a-f]{32,256}", tunnus):
                     raise SpotifyVirhe("ma_ei_vastaa")
+                lupa()
                 ws = await istunto.ws_connect(f"{osoite}/ingress/{m[1]}/ws", headers={"Cookie": f"ingress_session={tunnus}"},
                                               heartbeat=30, max_msg_size=16 * 1024 * 1024)
                 palvelin = await ws.receive_json()
@@ -130,6 +151,7 @@ class MaYhteys:
                     raise SpotifyVirhe("ma_ei_vastaa")
                 if _versio(palvelin["server_version"]) < VERSIO_MIN:
                     raise SpotifyVirhe("ma_versio_ei_tuettu")
+                lupa()
         except BaseException as e:
             if ws is not None:
                 await ws.close()
@@ -138,7 +160,7 @@ class MaYhteys:
             # Alkuperäisessä virheessä voi olla ingress-osoite: vain laji lokiin.
             _LOGGER.warning("Klevra-spotify: yhteys Music Assistantiin ei auennut (%s)", type(e).__name__)
             raise SpotifyVirhe("ma_ei_vastaa") from None
-        return cls(ws, palvelin)
+        return cls(ws, palvelin, lupa)
 
     async def _lue(self):
         try:
@@ -167,6 +189,8 @@ class MaYhteys:
         tiedot = tiedot or {}
         if not _sallittu(komento, tiedot):
             raise SpotifyVirhe("komento_ei_sallittu")
+        if komento != "config/flows/abort":      # peruutus on siivous: se lähtee myös kytkimen ollessa pois
+            self._lupa()
         if self._lukija.done():
             raise SpotifyVirhe("yhteys_katkesi")
         self._nro += 1
@@ -190,7 +214,7 @@ class MaYhteys:
         self._lukija.cancel()
         await asyncio.gather(self._lukija, return_exceptions=True)
         try:
-            async with asyncio.timeout(5):
+            async with asyncio.timeout(SULKU_S):
                 await self._ws.close()
         except Exception:  # noqa: BLE001 — yhteys on jo poikki
             pass
@@ -201,8 +225,10 @@ class Spotify:
 
     def __init__(self, hass):
         self.hass = hass
-        self._vahvistukset = {}
-        self._tyo = self._yhteys = None
+        self._vahvistukset = self._varasto = None
+        self._tyo = self._yhteys = self._sulku = None
+        self._vuoro = 0                    # kasvaa, kun kytkin menee pois: sitä ennen alkanut työ ei jatku, vaikka kytkin palaisi
+        self._purettu = False
         self._lukko = asyncio.Lock()
         self._nollaa("ei_kaynnissa")
 
@@ -230,16 +256,47 @@ class Spotify:
     # ── Ehdot ────────────────────────────────────────────────────────────────
 
     def _sallittu(self):
-        if self.hass.data.get(KYTKIN) is not True:
+        if self._purettu or self.hass.data.get(KYTKIN) is not True:
             raise SpotifyVirhe("ei_kaytossa")
 
-    def _vahvistus(self, toiminto, tiedot):
-        aika = tiedot.get("vahvistettu_aika")
-        if tiedot.get("vahvistettu") is not True or isinstance(aika, bool) or not isinstance(aika, (int, float)):
+    def _lupa(self):
+        """Tarkistus, joka pitää vain tämän päälläolon ajan."""
+        self._sallittu()
+        vuoro = self._vuoro
+
+        def tarkista():
+            self._sallittu()
+            if self._vuoro != vuoro:
+                raise SpotifyVirhe("ei_kaytossa")
+        return tarkista
+
+    async def _vahvistus(self, toiminto, tiedot):
+        """Yksi painallus = yksi käyttö. Tunniste on levyllä ennen kuin mitään tehdään, joten uudelleenkäynnistys ei vapauta sitä."""
+        aika, tunniste = tiedot.get("vahvistettu_aika"), tiedot.get("vahvistus_id")
+        m = _VAHVISTUS.fullmatch(tunniste) if isinstance(tunniste, str) else None
+        if tiedot.get("vahvistettu") is not True or isinstance(aika, bool) or not isinstance(aika, (int, float)) or not 0 < aika < 1e11 \
+                or m is None or m[1] != toiminto:
             raise SpotifyVirhe("vahvistus_tarvitaan")
-        if not -KELLOERO_S <= time.time() - aika <= VAHVISTUS_S or aika <= self._vahvistukset.get(toiminto, 0):
+        nyt = time.time()
+        if not -KELLOERO_S <= nyt - aika <= VAHVISTUS_S:
             raise SpotifyVirhe("vahvistus_vanhentunut")
-        self._vahvistukset[toiminto] = aika
+        try:
+            if self._vahvistukset is None:
+                from homeassistant.helpers.storage import Store
+
+                varasto = Store(self.hass, 1, VARASTO)
+                luettu = await varasto.async_load() or {}
+                if self._vahvistukset is None:        # toinen pyyntö ehti lukea sen odotuksen aikana
+                    self._varasto, self._vahvistukset = varasto, {k: v for k, v in luettu.items() if isinstance(v, (int, float))}
+            if tunniste in self._vahvistukset:
+                raise SpotifyVirhe("vahvistus_vanhentunut")
+            self._vahvistukset = {k: v for k, v in self._vahvistukset.items() if abs(nyt - v) < MUISTI_S} | {tunniste: nyt}
+            await self._varasto.async_save(dict(self._vahvistukset))
+        except SpotifyVirhe:
+            raise
+        except Exception as e:  # noqa: BLE001 — jos käyttöä ei saada kirjattua, työtä ei aloiteta
+            _LOGGER.warning("Klevra-spotify: vahvistusta ei voitu kirjata (%s)", type(e).__name__)
+            raise SpotifyVirhe("vahvistus_tarvitaan") from None
 
     def _oma(self, tiedot, vaihe=None):
         if not self.kesken or tiedot.get("liitos") != self.liitos:
@@ -250,13 +307,14 @@ class Spotify:
     # ── Toiminnot ────────────────────────────────────────────────────────────
 
     async def kayttoonotto(self, tiedot, c=None):
-        self._sallittu()
-        self._vahvistus("kayttoonotto", tiedot)
+        lupa = self._lupa()
+        await self._vahvistus("musiikki_kayttoonotto", tiedot)
         async with self._lukko:
+            lupa()
             c = c or kauppa.asiakas(self.hass)
             if (await musiikki._sovellus(c)) != (True, "started"):
                 raise SpotifyVirhe("musiikki_ei_valmis")
-            y = await MaYhteys.avaa(self.hass, c)
+            y = self._yhteys = await MaYhteys.avaa(self.hass, c, lupa)
             try:
                 tulos = "jo_valmis"
                 if y.palvelin.get("onboard_done") is not True:
@@ -267,7 +325,9 @@ class Spotify:
                         if e.tiedot.get("koodi") not in (3, 12):       # joku ehti kuitata sen: komentoa ei enää ole
                             raise
             finally:
+                self._yhteys = None
                 await y.sulje()
+        lupa()
         try:
             await musiikki.liita(self.hass, c=c)          # Home Assistantin integraatio perään
         except Exception as e:  # noqa: BLE001 — käyttöönotto onnistui, liitoksen voi jatkaa sovelluksesta
@@ -278,8 +338,10 @@ class Spotify:
         self._sallittu()
         if self.kesken:
             return self._kuvaus()
-        self._vahvistus("aloita", tiedot)
+        lupa = self._lupa()
+        await self._vahvistus("spotify_aloita", tiedot)
         async with self._lukko:
+            lupa()
             if self.kesken:
                 return self._kuvaus()
             ladattu, valmis, spotify = musiikki._ma_tiedot(musiikki._merkinta(self.hass))
@@ -287,22 +349,23 @@ class Spotify:
                 raise SpotifyVirhe("spotify_jo_liitetty")
             if not ladattu or valmis is False or spotify is None:
                 raise SpotifyVirhe("musiikki_ei_valmis")
-            y = await MaYhteys.avaa(self.hass, c or kauppa.asiakas(self.hass))
+            y = self._yhteys = await MaYhteys.avaa(self.hass, c or kauppa.asiakas(self.hass), lupa)
+            flow = None
             try:
                 askel = await y.komento("config/providers/setup", {"provider_domain": "spotify"})
-                flow = askel.get("flow_id") if isinstance(askel, dict) else None
-                if not isinstance(flow, str) or not _LIITOS.match(flow):
+                saatu = askel.get("flow_id") if isinstance(askel, dict) else None
+                if not isinstance(saatu, str) or not _LIITOS.fullmatch(saatu):
                     raise SpotifyVirhe("ma_virhe")
+                flow = saatu
+                lupa()
             except BaseException:
-                await y.sulje()
+                self._yhteys = None
+                await self._paata(y, flow)
                 raise
             self._nollaa("kaynnissa")
             self.liitos = self._flow = flow
-            self._yhteys = y
             self._vaihda("tyostaa")
-            luo = getattr(self.hass, "async_create_background_task", None)
-            tyo = self._aja(y, flow, askel)
-            self._tyo = luo(tyo, "klevra_spotify_liitos") if luo else asyncio.ensure_future(tyo)
+            self._tyo = self._taustalle(self._aja(y, flow, askel), "klevra_spotify_liitos")
             await asyncio.sleep(0)             # ensimmäinen vaihe mukaan vastaukseen
             return self._kuvaus()
 
@@ -336,11 +399,27 @@ class Spotify:
         await self._lopeta("peruttu")
         return self._kuvaus()
 
-    async def kytkin(self, paalla):
-        """Palvelimen kytkin jokaisesta havaintovastauksesta."""
+    def kytkin(self, paalla):
+        """Palvelimen kytkin jokaisesta havaintovastauksesta. Pois vaikuttaa heti, siivous kulkee taustalla: komennot ja palotehtävät eivät odota."""
         self.hass.data[KYTKIN] = paalla is True
-        if paalla is not True and self.kesken:
-            await self._lopeta("peruttu")
+        if paalla is True:
+            return
+        self._vuoro += 1
+        if self.kesken and (self._sulku is None or self._sulku.done()):
+            self._sulku = self._taustalle(self._lopeta("peruttu"), "klevra_spotify_sulku")
+
+    async def pysayta(self):
+        """Integraation purku: mikään ei jatku eikä ala tämän jälkeen."""
+        self._purettu = True
+        self._vuoro += 1
+        await self._lopeta("peruttu")
+        y, self._yhteys = self._yhteys, None
+        if y is not None:                       # aloitus tai käyttöönotto oli kesken: sen odottama vastaus katkeaa
+            await y.sulje()
+
+    def _taustalle(self, tyo, nimi):
+        luo = getattr(self.hass, "async_create_background_task", None)
+        return luo(tyo, nimi) if luo else asyncio.ensure_future(tyo)
 
     # ── Music Assistantin vaiheet ────────────────────────────────────────────
 
@@ -351,7 +430,7 @@ class Spotify:
             avain = salaus.avaa(self._pari, syote.get("julkinen"), syote.get("sinetti"), INFO + self.liitos.encode())
         except Exception:  # noqa: BLE001 — syy ei saa kertoa sisällöstä
             raise SpotifyVirhe("avain_ei_kelpaa") from None
-        if not _AVAIN.match(avain):
+        if not _AVAIN.fullmatch(avain):
             raise SpotifyVirhe("avain_ei_kelpaa")
         return avain
 
@@ -359,11 +438,14 @@ class Spotify:
         await self._yhteys.komento("config/flows/submit", {"flow_id": self._flow, "values": arvot}, aikaraja)
 
     async def _lopeta(self, syy):
-        tyo = self._tyo
+        tyo, liitos = self._tyo, self.liitos
         if tyo is not None and not tyo.done():
-            self.syy = syy
-            tyo.cancel()
-            await asyncio.gather(tyo, return_exceptions=True)
+            if self.kesken and not tyo.cancelling():
+                self.syy = syy
+                tyo.cancel()                    # vain kerran: toinen peruutus katkaisisi siivouksen
+            await asyncio.wait([tyo])
+        if self.liitos != liitos:               # odotuksen aikana alkoi uusi liitos
+            return
         if self.kesken:                         # työ ei ehtinyt alkaa
             if self._yhteys is not None:
                 await self._yhteys.sulje()
@@ -387,20 +469,25 @@ class Spotify:
             syy = self.syy or "peruttu"
             raise
         except SpotifyVirhe as e:
-            syy = str(e)
+            syy = "peruttu" if str(e) == "ei_kaytossa" else str(e)
         except Exception as e:  # noqa: BLE001 — viestissä voisi olla syötettä: vain laji
             _LOGGER.warning("Klevra-spotify: liitos keskeytyi (%s)", type(e).__name__)
         finally:
             self._nollaa("virhe" if syy else "valmis", syy)
-            try:
-                if not paattynyt:
-                    await y.komento("config/flows/abort", {"flow_id": flow}, 5)
-            except Exception:  # noqa: BLE001 — Music Assistant siivoaa itse 15 minuutissa
-                pass
-            finally:
-                await y.sulje()
-                if self._yhteys is y:
-                    self._yhteys = None
+            if self._yhteys is y:
+                self._yhteys = None
+            await self._paata(y, None if paattynyt else flow)
+
+    @staticmethod
+    async def _paata(y, flow):
+        """Peru kesken jäänyt liitos Music Assistantissa ja sulje yhteys. Yhteensä enintään 2 × SULKU_S."""
+        try:
+            if flow is not None:
+                await y.komento("config/flows/abort", {"flow_id": flow}, SULKU_S)
+        except Exception:  # noqa: BLE001 — Music Assistant siivoaa itse 15 minuutissa
+            pass
+        finally:
+            await y.sulje()
 
     async def _seuraava(self, y, flow):
         while True:
@@ -469,6 +556,14 @@ def hae(hass) -> Spotify:
     return s
 
 
-async def aseta_kytkin(hass, paalla):
+def aseta_kytkin(hass, paalla):
     if paalla is True or AVAIN in hass.data:
-        await hae(hass).kytkin(paalla)
+        hae(hass).kytkin(paalla)
+
+
+async def pysayta(hass):
+    """Integraation purku (yksimerkinta.pura_hallinnat). Uusi merkintä saa kytkimen vasta palvelimen seuraavasta vastauksesta."""
+    hass.data.pop(KYTKIN, None)
+    s = hass.data.pop(AVAIN, None)
+    if s is not None:
+        await s.pysayta()

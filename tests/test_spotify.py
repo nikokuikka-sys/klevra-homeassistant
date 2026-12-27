@@ -12,15 +12,20 @@ S = _lataa("spotify")
 DOC = (pathlib.Path(__file__).resolve().parents[1] / "docs" / "SPOTIFY-LIITOS.md").read_text(encoding="utf-8")
 JULKINEN = "WGmv9FBUlzLLqu1eXfmzCm2jHLDldCutWtShp2jxpns="
 SINETTI = "AAECAwQFBgcICQoL08NS0bGI+OV1qFJfmoOCP3pgdu3WvxC5h2RkVZPl0Q1frAnHH1/iOnZtGfPQAw=="
-LIITOS = "0123456789abcdef0123456789abcdef"
+F = LIITOS = "0123456789abcdef0123456789abcdef"
 
 
 @pytest.mark.parametrize("komento,tiedot,saa", [
     ("config/onboard_complete", {}, True), ("config/onboard_complete", {"x": 1}, False),
     ("config/providers/setup", {"provider_domain": "spotify"}, True), ("config/providers/setup", {"provider_domain": "tidal"}, False),
-    ("config/flows/submit", {"flow_id": "a", "values": {}}, True), ("config/flows/submit", {"flow_id": "a"}, False),
-    ("config/flows/get", {"flow_id": "a"}, True), ("config/flows/abort", {"flow_id": "a"}, True), ("config/flows/abort", {}, False),
+    ("config/flows/submit", {"flow_id": F, "values": {}}, False), ("config/flows/submit", {"flow_id": F}, False),
+    ("config/flows/get", {"flow_id": F}, True), ("config/flows/abort", {"flow_id": F}, True), ("config/flows/abort", {}, False),
     ("config/providers/remove", {"instance_id": "a"}, False), ("config/providers/save", {}, False), ("config/providers/reconfigure", {"instance_id": "a"}, False),
+    *[("config/flows/submit", {"flow_id": F, "values": v}, saa) for v, saa in (
+        ({"playback_backend": "soloist"}, True), ({"soloist_download_consent": True}, True), ({"soloist_api_key": "x" * 16}, True), ({"use_developer_key": False}, True),
+        ({"playback_backend": "librespot"}, False), ({"soloist_download_consent": 1}, False), ({"soloist_api_key": "x" * 16 + "\n"}, False), ({"soloist_api_key": None}, False),
+        ({"use_developer_key": True}, False), ({"use_developer_key": 0}, False), ({"client_id": "x"}, False), ({"playback_backend": "soloist", "client_id": "x"}, False), ([], False))],
+    ("config/flows/get", {"flow_id": F + "\n"}, False), ("config/flows/get", {"flow_id": "a"}, False), ("config/flows/get", {"flow_id": 1}, False),
     ("auth/users", {}, False), ("config/providers", {}, False)])
 def test_vain_sallitut_komennot(komento, tiedot, saa):
     assert S._sallittu(komento, tiedot) is saa
@@ -60,14 +65,16 @@ def test_salauksen_testivektori():
 
 
 def test_kytkin_oletus_pois():
-    async def aja():
-        hass = types.SimpleNamespace(data={})
-        await S.aseta_kytkin(hass, None)
-        assert hass.data == {}                                  # koti ilman kytkintä: mitään ei synny
-        for arvo, odotus in ((True, True), ("true", False), (1, False), (True, True), (None, False)):
-            await S.aseta_kytkin(hass, arvo)
-            assert hass.data[S.KYTKIN] is odotus
-    asyncio.run(aja())
+    hass = types.SimpleNamespace(data={})
+    S.aseta_kytkin(hass, None)
+    assert hass.data == {}                                  # koti ilman kytkintä: mitään ei synny
+    for arvo, odotus in ((True, True), ("true", False), (1, False), (True, True), (None, False)):
+        S.aseta_kytkin(hass, arvo)
+        assert hass.data[S.KYTKIN] is odotus
+
+
+def test_avaimessa_ei_rivinvaihtoa():
+    assert S._AVAIN.fullmatch("x" * 16) and not S._AVAIN.fullmatch("x" * 16 + "\n")
 
 
 def test_kaista_ei_jonota_asennuksia():

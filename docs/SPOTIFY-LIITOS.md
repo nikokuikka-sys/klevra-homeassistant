@@ -17,20 +17,25 @@ Kohdat 2, 4 ja 5 on pakko tehdä Spotifyn omalla sivulla tai sovelluksessa. Tarv
 ## 2. Kytkin
 
 Palvelin lisää havaintovastaukseen `"spotify_liitos": true`. Puuttuva tai muu arvo = pois. Integraatio lukee kentän jokaisesta vastauksesta.
-Kun kytkin menee pois, kesken oleva liitos perutaan ja toiminnot vastaavat `ei_kaytossa`.
+Kun kytkin menee pois, toiminnot vastaavat heti `ei_kaytossa`, eikä keskeneräinen aloitus tai käyttöönotto lähetä enää komentoja, vaikka kytkin
+palaisi. Kesken oleva liitos perutaan taustalla, eikä muiden tehtävien ajo odota sitä. Integraation purku tekee saman.
 
 ## 3. Toiminnot (`silta_hallinta`)
 
 | Toiminto | Tiedot | Vastaus |
 |---|---|---|
-| `musiikki_kayttoonotto` | `{vahvistettu: true, vahvistettu_aika}` | `{kayttoonotto: "valmis" \| "jo_valmis"}` |
-| `spotify_aloita` | `{vahvistettu: true, vahvistettu_aika}` | `{spotify: Tila}` |
+| `musiikki_kayttoonotto` | `{vahvistettu: true, vahvistettu_aika, vahvistus_id}` | `{kayttoonotto: "valmis" \| "jo_valmis"}` |
+| `spotify_aloita` | `{vahvistettu: true, vahvistettu_aika, vahvistus_id}` | `{spotify: Tila}` |
 | `spotify_tila` | `{}` | `{spotify: Tila}`, vain luku, kysely 2–3 s välein |
 | `spotify_jatka` | `{liitos, lupa: true}` tai `{liitos, syote: {julkinen, sinetti}}` | `{spotify: Tila}` |
 | `spotify_peru` | `{liitos}` | `{spotify: Tila}` |
 
 - `vahvistettu_aika` on **palvelimen** asettama Unix-aika sekunteina siltä hetkeltä, kun omistaja painoi nappia. Sovelluksen lähettämä arvo korvataan.
-  Integraatio hylkää yli 120 s vanhan vahvistuksen. Samaa vahvistusta ei voi käyttää kahdesti samaan toimintoon.
+  Integraatio hylkää yli 120 s vanhan vahvistuksen (`vahvistus_vanhentunut`). Puuttuva tai kelvoton arvo on `vahvistus_tarvitaan`.
+- `vahvistus_id` on **palvelimen** luoma kertakäyttöinen tunniste: `<toiminto>:<32 satunnaista heksaa>`, esim. `spotify_aloita:` + 16 satunnaista tavua
+  heksoina. Jokaisella painalluksella on uusi. Sovelluksen lähettämä arvo korvataan. Puuttuva, kelvoton tai toisen toiminnon tunniste on
+  `vahvistus_tarvitaan`, jo käytetty `vahvistus_vanhentunut`. Integraatio kirjaa käytön levylle ennen kuin se tekee mitään ja muistaa sen tunnin, myös
+  uudelleenkäynnistyksen yli.
 - Järjestys: `musiikki_liita` → `musiikki_kayttoonotto`, kun `musiikki_tila.odottaa_syy` on `ma_onboarding` → odota, että `odottaa_syy` on `spotify` →
   `spotify_aloita`. Käyttöönoton jälkeen integraatio jatkaa liitosta itse. `musiikki_liita` voi silti olla tarpeen, jos vaihe jää `integraatio`on.
 - `spotify_aloita`, kun liitos on jo kesken, palauttaa kesken olevan tilan eikä aloita toista.
@@ -119,17 +124,18 @@ Avaimet ovat vain testiä varten (tavut 1–32 ja 33–64, nonce 0–11). Kaikki
 ## 7. Palvelimen velvollisuudet
 
 - Toiminnot vain kodin omistajalle. `spotify_aloita` ja `musiikki_kayttoonotto` vain sovelluksen painalluksesta, ei automaatiosta eikä avustajalta.
-- Asettaa `vahvistettu_aika`-kentän itse.
+- Asettaa `vahvistettu_aika`- ja `vahvistus_id`-kentät itse.
 - `spotify_jatka`: hyväksyy vain kentät `liitos`, `lupa` ja `syote {julkinen, sinetti}`. Hylkää selväkielisen avaimen kaikissa muissa kentissä.
   `syote` pyyhitään noudettaessa kuten nyt, ja lokiin menevät vain kenttien nimet.
 - `spotify.osoite` ei jää kantaan eikä lokiin: siinä on kodin paikallinen osoite ja kertakäyttöinen paluuosoite. Pidä se vain muistissa ja pyyhi tuloksesta,
-  kun sovellus on lukenut sen, viimeistään vaiheen vaihtuessa.
+  kun sovellus on lukenut sen, viimeistään vaiheen vaihtuessa. Koti antaa osoitteen jokaisessa `spotify_tila`-vastauksessa niin kauan kuin vaihe on
+  `kirjautuminen`, joten matkalla kadonnut vastaus korjautuu seuraavalla kyselyllä.
 
 ## 8. Mitä integraatio tekee ja ei tee
 
 - Ingress-istunto luodaan vain vahvistetusta pyynnöstä Home Assistantin omistajalle ja vain Music Assistantin osoitteeseen. Yhteys suljetaan ja tunnus
   unohdetaan heti työn jälkeen. Tunnusta ei tallenneta eikä kirjata. **Supervisorissa ei ole istunnon poistoa**, joten se vanhenee siellä itse 15 minuutissa.
-- Sallitut komennot: `config/onboard_complete`, `config/providers/setup` (vain `spotify`), `config/flows/submit`, `config/flows/get`, `config/flows/abort`.
+- Sallitut komennot: `config/onboard_complete`, `config/providers/setup` (vain `spotify`), `config/flows/submit` (vain neljä tunnettua kenttää), `config/flows/get`, `config/flows/abort`.
 - Olemassa olevia Music Assistantin asetuksia ei muuteta eikä poisteta. Kirjautuminen itsessään luo Music Assistantiin omistajan käyttäjän tai yhdistää
   samannimisen käyttäjän ja päivittää sen nimen ja kuvan. Sama tapahtuu, kun omistaja avaa Music Assistantin Home Assistantin valikosta.
 - Oletukset: soittomoottori `soloist` ja oma kehittäjäavain pois.
