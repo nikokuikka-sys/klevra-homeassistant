@@ -30,6 +30,7 @@ OMINAISUUDET = "org.freedesktop.DBus.Properties"
 OLIOT = "org.freedesktop.DBus.ObjectManager"
 A2DP_VASTAANOTIN = "0000110b-0000-1000-8000-00805f9b34fb"
 AGENTTI = "/fi/klevra/kaiuttimet/agentti"
+YHTEYS_YRITYKSET, YHTEYS_TAUKO_S = 5, 1.5
 OSOITE = re.compile(r"^[0-9A-F]{2}(:[0-9A-F]{2}){5}$")
 
 # BlueZin syy (lokiin) → meidän koodi. Bluetooth ei kerro varmasti, onko kaiutin toisen laitteen käytössä: torjuttu tai
@@ -338,15 +339,21 @@ class Bluetooth:
         polku, d = self.laite(osoite, sovitin_osoite)
         if not polku or not d.get("Paired"):
             raise Virhe("paritus_epaonnistui")
-        if d.get("Connected"):
-            return
-        try:
-            await self._kutsu(polku, LAITE, "Connect", aikaraja=30)
-        except _BluezVirhe as e:
-            if "AlreadyConnected" in e.nimi:
+        # 🔴 `Connected` ei riitä: heti parituksen jälkeen se on tosi, vaikka ääniyhteyttä ei ole, ja kaiutin katkaisee tyhjän yhteyden parissa
+        # sekunnissa (oikea koti 27.12.2026). Connect avaa puuttuvan ääniyhteyden, ja valmiiseen yhteyteen BlueZ vastaa AlreadyConnected.
+        for yritys in range(YHTEYS_YRITYKSET):
+            try:
+                await self._kutsu(polku, LAITE, "Connect", aikaraja=30)
                 return
-            _LOKI.info("Yhteys ei onnistunut (%s): %s", osoite[-5:], e)
-            raise Virhe(tulkitse(e.nimi, e.teksti)) from None
+            except _BluezVirhe as e:
+                if "AlreadyConnected" in e.nimi:
+                    return
+                kesken = "InProgress" in e.nimi or "connection-busy" in e.teksti      # kaiutin avaa yhteyttä juuri itse
+                if kesken and yritys + 1 < YHTEYS_YRITYKSET:
+                    await asyncio.sleep(YHTEYS_TAUKO_S)
+                    continue
+                _LOKI.warning("Yhteys ei onnistunut (%s): %s", osoite[-5:], e)
+                raise Virhe("ei_vastaa" if kesken else tulkitse(e.nimi, e.teksti)) from None
 
     async def katkaise(self, osoite, sovitin_osoite=None):
         polku, d = self.laite(osoite, sovitin_osoite)

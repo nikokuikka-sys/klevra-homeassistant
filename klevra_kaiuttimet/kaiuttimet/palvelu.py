@@ -364,13 +364,19 @@ class Palvelu:
             k.yhdistaa = False
 
     async def _odota_aani(self, k):
-        loppu = time.monotonic() + AANI_ODOTUS_S
+        loppu, uusinnat = time.monotonic() + AANI_ODOTUS_S, 2
         while time.monotonic() < loppu:
             self._heraa.set()
             if k.nielu:
                 return
             if not k.bluetooth:
-                raise Virhe("varattu_toisella")     # yhteys syntyi, mutta kaiutin katkaisi sen heti
+                if not uusinnat:
+                    raise Virhe("yhteys_katkesi")
+                uusinnat -= 1                       # moni kaiutin katkaisee kerran heti parituksen jälkeen
+                await asyncio.sleep(1)
+                async with self.radio:
+                    await self.bt.yhdista(k.tieto.osoite, k.tieto.sovitin_osoite)
+                loppu = time.monotonic() + AANI_ODOTUS_S
             await asyncio.sleep(0.3)
         raise Virhe("aani_ei_valmis")
 
