@@ -1,0 +1,118 @@
+"""Sivu oikeassa selaimessa puhelimen levyisenä. KUVAT=<kansio> tallentaa kuvat."""
+
+import asyncio
+import os
+from pathlib import Path
+
+import pytest
+from conftest import odota
+from playwright.async_api import async_playwright, expect
+from test_soitin import A, koti  # noqa: F401
+from tynka_bluez import Kaiutin
+
+B = "00:00:5E:00:53:B2"
+
+
+@pytest.fixture
+async def sivu(koti):  # noqa: F811
+    async with async_playwright() as pw:
+        selain = await pw.chromium.launch(executable_path=os.environ.get("CHROMIUM") or None)
+        k = await selain.new_context(viewport={"width": 390, "height": 844}, device_scale_factor=2, locale="fi-FI",
+                                     color_scheme="dark" if os.environ.get("TUMMA") else "light")
+        s = await k.new_page()
+        s.virheet = []
+        s.on("pageerror", lambda e: s.virheet.append(str(e)))
+        await s.goto(koti.osoite + "/")
+        yield s
+        assert not s.virheet, s.virheet
+        await selain.close()
+
+
+async def kuva(s, nimi):
+    leveys = await s.evaluate("document.documentElement.scrollWidth")
+    assert leveys <= 390, f"sivu vuotaa yli puhelimen leveyden: {leveys}"
+    if k := os.environ.get("KUVAT"):
+        Path(k).mkdir(parents=True, exist_ok=True)
+        await s.wait_for_timeout(250)
+        await s.screenshot(path=f"{k}/{nimi}{'-tumma' if os.environ.get('TUMMA') else ''}.png")
+
+
+async def test_koko_polku(koti, bluez, sivu):  # noqa: F811
+    s = sivu
+    a = bluez.lisaa(Kaiutin(A, "Esimerkki 3"))
+    b = bluez.lisaa(Kaiutin(B, "Esimerkki <b>3</b>"))
+    b.rssi = -85
+    await expect(s.get_by_text("Ei vielä kaiuttimia")).to_be_visible()
+    await kuva(s, "01-tyhja")
+    await s.get_by_role("button", name="Lisää kaiutin").click()
+    await expect(s.get_by_text("Unohda tai Katkaise")).to_be_visible()
+    await kuva(s, "02-paritustila")
+    await s.get_by_role("button", name="Valo vilkkuu, etsi kaiutin").click()
+    await expect(s.get_by_text("Tunniste 53:A1")).to_be_visible(timeout=8000)
+    assert await s.locator("dialog b").count() == 0, "kaiuttimen nimi tulkittiin HTML:ksi"
+    await kuva(s, "03-haku")
+    await s.get_by_role("button", name="Tunniste 53:A1").click()
+    liita = s.get_by_role("button", name="Liitä kaiutin")
+    await expect(liita).to_be_disabled()
+    await s.get_by_role("textbox", name="Nimi").fill("Kylpyhuoneen kaiutin")
+    await s.get_by_role("textbox", name="Huone").fill("Kylpyhuone")
+    await kuva(s, "04-nimi")
+    # Kaiutin onkin kiinni toisessa laitteessa: selvä ohje ja uusi yritys.
+    a.varattu = True
+    await liita.click()
+    await expect(s.get_by_text("Kaiutin on ehkä yhteydessä toiseen laitteeseen.")).to_be_visible(timeout=8000)
+    await kuva(s, "05-varattu")
+    a.varattu = False
+    await koti.p.hae(1).ajo                 # paritustilassa oleva kaiutin näkyy taas
+    await s.get_by_role("button", name="Yritä uudelleen").click()
+    await expect(s.get_by_text("Kylpyhuoneen kaiutin on valmis")).to_be_visible(timeout=15000)
+    await kuva(s, "06-valmis")
+    await s.get_by_role("button", name="Valmis").click()
+    await expect(s.get_by_text("Yhdistetty", exact=True)).to_be_visible()
+    await odota(lambda: next(iter(koti.p.kaiuttimet.values())).soitin.yhdistetty)
+    bluez.akku["/org/bluez/hci0/dev_" + A.replace(":", "_")] = 80
+    bluez.signaali("/org/bluez/hci0/dev_" + A.replace(":", "_"), "org.freedesktop.DBus.Properties", "PropertiesChanged", "sa{sv}as",
+                   ["org.bluez.Battery1", {"Percentage": __import__("dbus_fast").Variant("y", 80)}, []])
+    await expect(s.get_by_text("akku 80 %")).to_be_visible(timeout=8000)
+    await expect(s.get_by_text("Music Assistantia")).to_have_count(0)
+    await s.get_by_text("Asetukset", exact=True).click()
+    await kuva(s, "07-kaiutin")
+    # Voimakkuus liukusäätimestä kaiuttimeen asti.
+    await s.get_by_role("slider").focus()
+    await s.keyboard.press("End")
+
+    async def taysi():
+        return (await koti.p.ohjaus.nielut())[A]["voimakkuus"] == 100
+    await odota(taysi, mita="liukusäädin ohjaa kaiutinta")
+    # Toinen samanlainen samaan sovittimeen: selite ja oma valinta.
+    x = b
+    await koti.p.hae(1).ajo
+    await s.get_by_role("button", name="Lisää kaiutin").click()
+    await s.get_by_role("button", name="Valo vilkkuu, etsi kaiutin").click()
+    await s.get_by_role("button", name="Tunniste 53:B2").click(timeout=8000)
+    await s.get_by_role("textbox", name="Nimi").fill("Eteisen kaiutin")
+    await s.get_by_role("textbox", name="Huone").fill("Eteinen")
+    await liita.click()
+    await expect(s.get_by_text("jo suositeltu määrä")).to_be_visible(timeout=8000)
+    await kuva(s, "08-sovitin-taynna")
+    await s.get_by_role("button", name="Lisää silti").click()
+    await expect(s.get_by_text("Eteisen kaiutin on valmis")).to_be_visible(timeout=15000)
+    await s.get_by_role("button", name="Valmis").click()
+    x.virta = False
+    bluez.katkea(x)
+    await expect(s.get_by_text("hälytys ei kuulu tästä kaiuttimesta")).to_be_visible(timeout=10000)
+    await asyncio.sleep(3.2)
+    await kuva(s, "09-katkennut")
+    await s.locator("section").nth(1).scroll_into_view_if_needed()
+    await s.evaluate("scrollTo(0, document.body.scrollHeight)")
+    await kuva(s, "10-katkennut-alas")
+    await s.get_by_role("button", name="Ohje").click()
+    await expect(s.get_by_text("ei ole palovaroitin")).to_be_visible()
+    await kuva(s, "11-ohje")
+    await s.get_by_role("button", name="Selvä").click()
+    k = s.locator("section", has_text="Eteisen kaiutin")
+    await k.get_by_text("Asetukset", exact=True).click()
+    await k.get_by_role("button", name="Unohda kaiutin").click()
+    await kuva(s, "12-unohda")
+    await s.get_by_role("button", name="Unohda", exact=True).click()
+    await expect(s.locator("section")).to_have_count(1, timeout=8000)

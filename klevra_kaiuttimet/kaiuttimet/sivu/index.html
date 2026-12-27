@@ -1,0 +1,194 @@
+<!doctype html>
+<html lang="fi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Kaiuttimet</title>
+<style>
+:root{--t:#f4f5f7;--k:#fff;--m:#14181d;--h:#5b6470;--r:#dfe3e8;--p:#1f6f54;--pt:#fff;--pv:#e3f1eb;--v:#a4261d;--vv:#fdecea;--o:#7a4d00;--ov:#fff3dc;color-scheme:light}
+@media (prefers-color-scheme:dark){:root{--t:#111417;--k:#1b2025;--m:#eef1f4;--h:#a3adb8;--r:#30373f;--p:#5cc39c;--pt:#08130e;--pv:#17332a;--v:#ff9d94;--vv:#3a1b19;--o:#ffce7a;--ov:#362a12;color-scheme:dark}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--t);color:var(--m);font:17px/1.45 -apple-system,system-ui,"Segoe UI",Roboto,sans-serif}
+main{max-width:480px;margin:0 auto;padding:20px 16px calc(32px + env(safe-area-inset-bottom))}
+h1{font-size:28px;margin:0 0 16px}h2{font-size:20px;margin:0}h3{font-size:22px;margin:0 0 10px}
+p{margin:0 0 12px}.h{color:var(--h);font-size:15px}
+.kortti{background:var(--k);border:1px solid var(--r);border-radius:16px;padding:16px;margin:0 0 14px}
+.rivi{display:flex;align-items:center;gap:10px}.rivi>.levea{flex:1;min-width:0}
+button,input,select{font:inherit;color:inherit}
+button{min-height:46px;border-radius:12px;border:1px solid var(--r);background:var(--k);padding:0 16px;cursor:pointer}
+button.p{background:var(--p);color:var(--pt);border-color:var(--p);font-weight:600}button.l{width:100%}
+button.v{color:var(--v)}button.i{border:0;background:none;min-width:44px;padding:0;color:var(--h);font-size:20px}
+button:disabled{opacity:.45;cursor:default}:focus-visible{outline:3px solid var(--p);outline-offset:2px}
+label{display:block;font-size:15px;color:var(--h);margin:0 0 14px}
+input[type=text],input[type=number],select{display:block;width:100%;min-height:48px;margin-top:4px;padding:0 12px;border:1px solid var(--r);border-radius:12px;background:var(--t);color:var(--m)}
+input[type=range]{width:100%;height:44px;accent-color:var(--p);margin:0}
+.tila{display:inline-block;font-size:14px;font-weight:600;padding:3px 10px;border-radius:99px;background:var(--pv);color:var(--p)}
+.tila.ei{background:var(--vv);color:var(--v)}.tila.od{background:var(--ov);color:var(--o)}
+.huom{border-radius:12px;padding:12px 14px;margin:12px 0 0;font-size:15px}.huom p:last-child{margin:0}
+.huom.ei{background:var(--vv);color:var(--v)}.huom.od{background:var(--ov);color:var(--o)}
+.napit{display:flex;flex-wrap:wrap;gap:8px;margin-top:12px}.napit button{flex:1 1 40%}
+details{margin-top:10px}summary{min-height:44px;display:flex;align-items:center;cursor:pointer;color:var(--h)}summary::after{content:"›";margin-left:auto;font-size:22px}details[open] summary::after{transform:rotate(90deg)}
+dialog{border:0;padding:0;background:var(--k);color:var(--m);width:min(480px,100%);max-width:none;margin:auto auto 0;border-radius:20px 20px 0 0;max-height:92dvh;overflow:auto}
+dialog::backdrop{background:rgb(0 0 0/.5)}dialog>div{padding:20px 18px calc(20px + env(safe-area-inset-bottom))}
+@media (min-width:520px){dialog{margin:auto;border-radius:20px}}
+ol,ul{padding-left:22px;margin:0 0 14px}li{margin:0 0 10px}
+.loydetty{display:flex;width:100%;text-align:left;align-items:center;gap:10px;min-height:64px;margin:0 0 8px}
+.askel{color:var(--h);font-size:14px;margin:0 0 4px}progress{width:100%;height:8px;accent-color:var(--p)}
+.nimi{overflow-wrap:anywhere}
+</style>
+</head>
+<body>
+<main>
+  <div class="rivi"><h1 class="levea">Kaiuttimet</h1><button class="i" id="ohje" aria-label="Ohje">ⓘ</button></div>
+  <div id="yleis" role="status"></div>
+  <div id="lista"></div>
+  <button class="p l" id="lisaa">Lisää kaiutin</button>
+</main>
+<dialog id="ikkuna" aria-labelledby="otsikko"><div id="sisus"></div></dialog>
+<script>
+"use strict";
+const $=id=>document.getElementById(id), ikkuna=$("ikkuna"), sisus=$("sisus");
+let tila=null, vedetaan=null, kierros=0, valittu=null;
+const auki=new Set();
+
+// Kaikki teksti kulkee textContentin kautta: kaiuttimen nimi tulee radiosta eikä siihen voi luottaa.
+function el(t,o={},...lapset){const e=document.createElement(t);
+  for(const [a,b] of Object.entries(o)){if(a==="on")for(const [n,f] of Object.entries(b))e.addEventListener(n,f);
+    else if(a in e&&a!=="list")e[a]=b;else e.setAttribute(a,b)}
+  e.append(...lapset.flat().filter(x=>x!=null&&x!==false));return e}
+async function kutsu(tapa,polku,runko){
+  let v;try{v=await fetch("api/v1/"+polku,{method:tapa,headers:tapa==="GET"?{}:{"Content-Type":"application/json"},body:tapa==="GET"?undefined:JSON.stringify(runko||{})})}
+  catch{throw{viesti:"Lisäosaan ei saada yhteyttä.",ohje:"Tarkista, että Klevra Kaiuttimet on käynnissä."}}
+  let o;try{o=await v.json()}catch{throw{viesti:"Lisäosa ei vastannut oikein.",ohje:"Päivitä sivu."}}
+  if(!v.ok)throw o.virhe;return o}
+function virhelaatikko(v,l="ei"){return el("div",{className:"huom "+l,role:"alert"},el("p",{},el("strong",{textContent:v.viesti})),v.ohje&&el("p",{textContent:v.ohje}))}
+function nayta(otsikko,...osat){sisus.replaceChildren(el("h3",{id:"otsikko",textContent:otsikko}),...osat.flat().filter(Boolean));if(!ikkuna.open)ikkuna.showModal()}
+function kiinni(){kierros++;ikkuna.close()}
+ikkuna.addEventListener("close",()=>{kierros++;hae()});
+const nappi=(teksti,f,luokka="")=>el("button",{type:"button",textContent:teksti,className:luokka,on:{click:f}});
+async function tee(nap,f){nap.disabled=true;try{await f();await hae()}catch(v){nayta("Ei onnistunut",virhelaatikko(v),el("div",{className:"napit"},nappi("Sulje",kiinni,"p")))}finally{nap.disabled=false}}
+
+const VAPAUTA="Jos kaiutin on ollut käytössä puhelimen tai tabletin kanssa, avaa sen laitteen Bluetooth-asetukset ja valitse Unohda tai Katkaise.";
+const OHJEET={
+ yleinen:["Kaiuttimet",["Liitä Bluetooth-kaiutin ja anna sille nimi ja huone. Kaiutin näkyy sitten Music Assistantissa ja Home Assistantissa omalla nimellään.",
+  "Kaiutin voi olla yhteydessä vain yhteen laitteeseen kerrallaan. "+VAPAUTA,
+  "Bluetooth-kaiutin ei ole palovaroitin. Se voi sammua, mennä lepotilaan tai jäädä kuuluvuuden ulkopuolelle, eikä hälytys silloin kuulu siitä. Pidä aina oikeat palovaroittimet käytössä."]],
+ viive:["Viive",["Jos tämä kaiutin kuuluu muita jäljessä, suurenna viivettä. Ääni lähetetään silloin tälle kaiuttimelle aiemmin.","Kokeile 50 millisekunnin askelin. Yhden kaiuttimen kodissa arvo on 0."]],
+};
+function ohje(avain){const [o,p]=OHJEET[avain];nayta(o,p.map(t=>el("p",{textContent:t})),nappi("Selvä",kiinni,"p l"))}
+
+// ── Kaiutinkortti ──
+function kortti(k){
+  const l=k.tila==="yhdistetty"?"":k.tila==="ei_tavoitettavissa"?"ei":"od", yhd=k.tila==="yhdistetty";
+  const saman=tila.kaiuttimet.filter(x=>x.nimi===k.nimi).length>1;
+  const taso=el("output",{textContent:k.voimakkuus+" %"});
+  const liuku=el("input",{type:"range",min:0,max:100,value:k.voimakkuus,"aria-label":"Äänenvoimakkuus, "+k.nimi,on:{
+    pointerdown:()=>vedetaan=k.tunnus,input:e=>{vedetaan=k.tunnus;taso.textContent=e.target.value+" %"},
+    change:async e=>{try{await kutsu("PATCH","kaiuttimet/"+k.tunnus,{voimakkuus:+e.target.value})}catch(v){yleinen(v)}vedetaan=null;hae()}}});
+  const kokeile=nappi("Kokeile ääntä",e=>tee(e.target,()=>kutsu("POST",`kaiuttimet/${k.tunnus}/kokeile`)));kokeile.disabled=!yhd||k.mykistetty;
+  const lisa=el("details",{open:auki.has(k.tunnus),on:{toggle:e=>e.target.open?auki.add(k.tunnus):auki.delete(k.tunnus)}},el("summary",{textContent:"Asetukset"}),
+    el("p",{className:"h",textContent:[k.malli,"tunniste "+k.osoite_lyhyt].filter(Boolean).join(" · ")}),
+    el("div",{className:"rivi"},el("span",{className:"levea",textContent:"Viive "+k.viive_ms+" ms"}),
+      el("button",{className:"i",type:"button",textContent:"ⓘ","aria-label":"Mikä viive on",on:{click:()=>ohje("viive")}}),
+      ...[-50,50].map(d=>{const n=nappi(d<0?"−":"+",e=>tee(e.target,()=>kutsu("PATCH","kaiuttimet/"+k.tunnus,{viive_ms:Math.min(2000,Math.max(0,k.viive_ms+d))})));n.setAttribute("aria-label",d<0?"Pienennä viivettä":"Suurenna viivettä");return n})),
+    el("div",{className:"napit"},nappi("Nimi ja huone",()=>nimea(k)),
+      k.tila==="katkaistu"?nappi("Yhdistä",()=>yhdista(k)):nappi("Katkaise",e=>tee(e.target,()=>kutsu("POST",`kaiuttimet/${k.tunnus}/katkaise`))),
+      nappi("Unohda kaiutin",()=>unohda(k),"v")));
+  return el("section",{className:"kortti","aria-label":k.nimi},
+    el("div",{className:"rivi"},el("div",{className:"levea"},el("h2",{className:"nimi",textContent:k.nimi}),
+      el("div",{className:"h",textContent:[k.huone,saman&&k.osoite_lyhyt,k.akku!=null&&`akku ${k.akku} %`].filter(Boolean).join(" · ")})),
+      el("span",{className:"tila "+l,textContent:k.soi?"Soi":k.tila_selite})),
+    !k.halytys.kuuluu&&el("div",{className:"huom ei"},el("p",{},el("strong",{textContent:k.halytys.selite})),
+      k.virhe&&el("p",{textContent:k.virhe.viesti+" "+(k.virhe.ohje||"")}),
+      k.uusi_yritys_s>0&&el("p",{textContent:`Yritetään uudelleen ${k.uusi_yritys_s} s kuluttua.`}),
+      k.tila!=="yhdistaa"&&nappi("Yhdistä nyt",()=>yhdista(k),"l")),
+    k.halytys.kuuluu&&k.virhe&&virhelaatikko(k.virhe,"od"),
+    yhd&&!k.soitin.yhdistetty&&el("div",{className:"huom od"},el("p",{textContent:"Musiikki odottaa Music Assistantia. Kuulutukset ja hälytys toimivat silti."})),
+    yhd&&el("div",{style:"margin-top:10px"},el("div",{className:"rivi"},el("span",{className:"levea h",textContent:"Äänenvoimakkuus"}),taso),liuku,
+      el("div",{className:"napit"},nappi(k.mykistetty?"Poista mykistys":"Mykistä",e=>tee(e.target,()=>kutsu("PATCH","kaiuttimet/"+k.tunnus,{mykistetty:!k.mykistetty}))),kokeile)),
+    lisa)}
+
+function yleinen(v){$("yleis").replaceChildren(virhelaatikko(v),el("div",{style:"height:14px"}))}
+function piirra(){
+  const y=[];
+  if(tila.halytys.palo_kaynnissa)y.push(virhelaatikko({viesti:"Palohälytys on käynnissä.",ohje:"Musiikki palaa, kun hälytys on kuitattu."}));
+  if(tila.bluetooth_virhe)y.push(virhelaatikko(tila.bluetooth_virhe));
+  if(tila.musiikki.tila==="ei_loydy")y.push(virhelaatikko({viesti:"Music Assistant ei ole vielä mukana.",ohje:tila.musiikki.selite},"od"));
+  for(const s of tila.sovittimet)if(s.huomautus)y.push(virhelaatikko({viesti:s.huomautus},"od"));
+  if(y.length)y.push(el("div",{style:"height:14px"}));
+  $("yleis").replaceChildren(...y);
+  $("lista").replaceChildren(...(tila.kaiuttimet.length?tila.kaiuttimet.map(kortti):[el("div",{className:"kortti"},el("h2",{textContent:"Ei vielä kaiuttimia"}),el("p",{className:"h",style:"margin:6px 0 0",textContent:"Liitä Bluetooth-kaiutin, niin se näkyy tässä ja Home Assistantissa."}))]));
+}
+async function hae(){
+  if(vedetaan||(document.activeElement&&document.activeElement.type==="range"&&document.activeElement.matches(":active")))return;
+  try{const t=await kutsu("GET","tila");if(vedetaan)return;
+    const uusi=JSON.stringify(t);if(uusi!==hae.vanha){hae.vanha=uusi;tila=t;
+      const kohdistus=document.activeElement?.getAttribute?.("aria-label");piirra();
+      if(kohdistus&&!ikkuna.open)document.querySelector(`[aria-label="${CSS.escape(kohdistus)}"]`)?.focus()}
+  }catch(v){hae.vanha=null;yleinen(v)}}
+
+// ── Tehtävien odotus ──
+async function odota(id,edistyy){const oma=kierros;
+  for(;;){if(oma!==kierros)return null;
+    const t=(await kutsu("GET","tehtavat/"+id)).tehtava;if(oma!==kierros)return null;edistyy(t);
+    if(t.tila==="virhe")throw t.virhe;if(t.tila!=="kaynnissa")return t;
+    await new Promise(r=>setTimeout(r,1000))}}
+const askel=n=>el("p",{className:"askel",textContent:`Vaihe ${n} / 3`});
+
+// ── Lisää kaiutin ──
+function lisaa1(){kierros++;valittu=null;
+  const sov=tila?.sovittimet.filter(s=>s.paalla)||[];
+  const valinta=sov.length>1&&el("select",{id:"sov"},sov.map(s=>el("option",{value:s.tunnus,textContent:`${s.vayla==="usb"?"USB-sovitin":"Laitteen oma Bluetooth"} (${s.lisatty}/${s.suositus} kaiutinta)`})));
+  nayta("Laita kaiutin paritustilaan",askel(1),el("ol",{},
+    el("li",{textContent:VAPAUTA}),el("li",{textContent:"Kytke kaiuttimeen virta ja tuo se samaan huoneeseen Home Assistant -laitteen kanssa."}),
+    el("li",{textContent:"Pidä kaiuttimen Bluetooth-painiketta pohjassa, kunnes valo vilkkuu."})),
+    valinta&&el("label",{},"Sovitin",valinta),
+    nappi("Valo vilkkuu, etsi kaiutin",()=>lisaa2(valinta?valinta.value:undefined),"p l"),el("div",{style:"height:8px"}),nappi("Peruuta",kiinni,"l"))}
+async function lisaa2(sovitin){kierros++;
+  const palkki=el("progress",{max:30,value:0}),lista=el("div",{style:"margin-top:14px"}),selite=el("p",{textContent:"Etsitään kaiuttimia…","aria-live":"polite"}),alas=el("div");
+  nayta("Valitse kaiutin",askel(1),selite,palkki,lista,alas);
+  alas.replaceChildren(nappi("Peruuta",kiinni,"l"));
+  let id,vanha="";
+  const nayt=t=>{palkki.value=30-(t.jaljella_s??30);const l=(t.tulos?.loydetyt||[]),s=JSON.stringify(l);if(s===vanha)return;vanha=s;
+    lista.replaceChildren(...l.map(x=>{const b=el("button",{type:"button",className:"loydetty",disabled:x.lisatty,on:{click:async()=>{kierros++;kutsu("DELETE","tehtavat/"+id).catch(()=>{});lisaa3(x)}}},
+      el("span",{className:"levea",style:"flex:1"},el("strong",{className:"nimi",textContent:x.nimi}),el("br"),el("span",{className:"h",textContent:x.lisatty?"Lisätty jo":"Tunniste "+x.osoite_lyhyt+({hyva:" · hyvä yhteys",kohtalainen:" · kohtalainen yhteys",heikko:" · heikko yhteys, tuo lähemmäs"}[x.kuuluvuus]||"")})),el("span",{textContent:x.lisatty?"✓":"›"}));return b}))};
+  try{const oma=kierros;const v=await kutsu("POST","haku",sovitin?{sovitin}:{});id=v.tehtava.id;
+    if(oma!==kierros){kutsu("DELETE","tehtavat/"+id).catch(()=>{});return}
+    ikkuna.addEventListener("close",()=>kutsu("DELETE","tehtavat/"+id).catch(()=>{}),{once:true});
+    const t=await odota(id,nayt);if(!t)return;palkki.remove();selite.textContent=t.selite;
+    if(!t.tulos.loydetyt.length)lista.replaceChildren(el("p",{textContent:"Kaiutin ei ole paritustilassa tai se on yhteydessä toiseen laitteeseen. "+VAPAUTA}));
+    alas.replaceChildren(nappi("Etsi uudelleen",()=>lisaa2(sovitin),"p l"),el("div",{style:"height:8px"}),nappi("Peruuta",kiinni,"l"));
+  }catch(v){palkki.remove();selite.remove();lista.replaceChildren(virhelaatikko(v));alas.replaceChildren(el("div",{className:"napit"},nappi("Peruuta",kiinni),nappi("Yritä uudelleen",()=>lisaa2(sovitin),"p")))}}
+function kentat(nimi="",huone=""){
+  const n=el("input",{type:"text",maxLength:40,value:nimi,placeholder:"esim. Kylpyhuoneen kaiutin",autocomplete:"off"}),h=el("input",{type:"text",maxLength:40,value:huone,placeholder:"esim. Kylpyhuone",autocomplete:"off"});
+  return [n,h,el("label",{},"Nimi",n),el("label",{},"Huone",h)]}
+function lisaa3(x,nimi="",huone="",virhe=null,ylita=false){valittu=x;
+  const [n,h,...osat]=kentat(nimi,huone);
+  const jatka=nappi(ylita?"Lisää silti":"Liitä kaiutin",()=>lisaa4(x,n.value.trim(),h.value.trim(),ylita),"p l");
+  const tarkista=()=>jatka.disabled=!n.value.trim();n.addEventListener("input",tarkista);tarkista();
+  nayta("Anna nimi ja huone",askel(2),el("p",{className:"h",textContent:`${x.nimi}, tunniste ${x.osoite_lyhyt}`}),...osat,virhe&&virhelaatikko(virhe,"od"),virhe&&el("div",{style:"height:12px"}),
+    jatka,el("div",{style:"height:8px"}),nappi("Peruuta",kiinni,"l"));n.focus()}
+async function lisaa4(x,nimi,huone,ylita){kierros++;const oma=kierros;
+  const selite=el("p",{textContent:"Liitetään kaiutinta…","aria-live":"polite"});nayta("Liitetään",askel(3),selite,el("progress"),el("p",{className:"h",textContent:"Tämä kestää yleensä alle puoli minuuttia. Pidä kaiutin lähellä."}));
+  try{const v=await kutsu("POST","kaiuttimet",{osoite:x.osoite,nimi,huone,sovitin:x.sovitin,ylita_suositus:!!ylita});
+    const t=await odota(v.tehtava.id,t=>selite.textContent=t.selite);if(!t||oma!==kierros)return;const k=t.tulos.kaiutin;
+    const p=el("p",{textContent:"Paina Kokeile ääntä ja tarkista, että ääni tulee oikeasta kaiuttimesta."});
+    nayta(k.nimi+" on valmis",askel(3),p,nappi("Kokeile ääntä",async e=>{e.target.disabled=true;try{await kutsu("POST",`kaiuttimet/${k.tunnus}/kokeile`)}catch(v){p.textContent=v.viesti}setTimeout(()=>e.target.disabled=false,1500)},"l"),
+      el("div",{className:"huom od"},el("p",{textContent:"Bluetooth-kaiutin ei ole palovaroitin: se voi sammua tai mennä lepotilaan. Pidä oikeat palovaroittimet käytössä."})),el("div",{style:"height:12px"}),nappi("Valmis",kiinni,"p l"));
+  }catch(v){if(oma!==kierros)return;
+    if(v.koodi==="sovitin_taynna")return lisaa3(x,nimi,huone,v,true);
+    nayta("Liittäminen ei onnistunut",virhelaatikko(v),el("div",{className:"napit"},nappi("Peruuta",kiinni),v.koodi==="ei_loydy"?nappi("Etsi uudelleen",()=>lisaa2(x.sovitin),"p"):nappi("Yritä uudelleen",()=>lisaa4(x,nimi,huone,ylita),"p")))}}
+
+// ── Muut toimet ──
+function nimea(k){const [n,h,...osat]=kentat(k.nimi,k.huone);
+  nayta("Nimi ja huone",...osat,nappi("Tallenna",e=>{if(n.value.trim())tee(e.target,async()=>{await kutsu("PATCH","kaiuttimet/"+k.tunnus,{nimi:n.value,huone:h.value});kiinni()})},"p l"),el("div",{style:"height:8px"}),nappi("Peruuta",kiinni,"l"))}
+async function yhdista(k){kierros++;const oma=kierros;nayta("Yhdistetään",el("p",{textContent:k.nimi}),el("progress"));
+  try{const v=await kutsu("POST",`kaiuttimet/${k.tunnus}/yhdista`);if(await odota(v.tehtava.id,()=>{}))kiinni()}
+  catch(v){if(oma===kierros)nayta("Yhteys ei onnistunut",virhelaatikko(v),el("div",{className:"napit"},nappi("Sulje",kiinni),nappi("Yritä uudelleen",()=>yhdista(k),"p")))}}
+function unohda(k){nayta("Unohdetaanko "+k.nimi+"?",el("p",{textContent:"Kaiutin poistuu Home Assistantista, eikä siitä kuulu enää musiikkia eikä hälytystä. Voit lisätä sen myöhemmin uudelleen."}),
+  el("div",{className:"napit"},nappi("Peruuta",kiinni),nappi("Unohda",e=>tee(e.target,async()=>{await kutsu("DELETE","kaiuttimet/"+k.tunnus,{vahvistus:true});kiinni()}),"v")))}
+$("lisaa").onclick=lisaa1;$("ohje").onclick=()=>ohje("yleinen");
+hae();setInterval(()=>{if(!document.hidden&&!ikkuna.open)hae()},3000);
+</script>
+</body>
+</html>

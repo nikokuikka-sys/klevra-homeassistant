@@ -151,21 +151,25 @@ class Kuuluttaja:
             await asyncio.gather(self._tehtava, return_exceptions=True)
 
     async def _lepo(self):
-        self._musiikki(1.0)
+        # Ensin taso, sitten musiikki: toisin päin musiikki pamahtaisi hetkeksi kuulutuksen tasolla.
         try:
             await self._palauta()
         except AaniVirhe as e:
             _LOKI.info("Voimakkuutta ei voitu palauttaa (%s): %s", self.nimi, e)
+        finally:
+            self._musiikki(1.0)
 
     async def _aja(self):
         while self.jono:
             k = self.nyt = self.jono.pop(0)
             self._seis = threading.Event()
-            self._musiikki(MUSIIKKI.get(k.laji, 0.15))
+            self._musiikki(MUSIIKKI.get(k.laji, 0.15), k.voimakkuus)
             try:
                 nielu = self.nielu()
                 if not nielu:
                     raise AaniVirhe("kaiutin ei ole yhteydessä")
+                # Puskurissa on vielä vaimentamatonta musiikkia: anna sen kulua, ennen kuin mykistys aukeaa ja taso nousee.
+                await asyncio.sleep(0.2)
                 if k.voimakkuus is not None:
                     await self._aseta(k.voimakkuus, False)
                 for aani in k.aanet:

@@ -115,7 +115,11 @@ class Kaiutin:
 
     # ── Voimakkuus ──
 
-    def _musiikki(self, kerroin):
+    def _musiikki(self, kerroin, taso=None):
+        """Musiikin taso kuulutuksen aikana. Kuulutus nostaa koko kaiuttimen voimakkuuden, joten musiikkia lasketaan saman
+        verran (PulseAudion voimakkuus on kuutiollinen), ja mykistetyn kaiuttimen musiikki pysyy mykkänä."""
+        if taso is not None:
+            kerroin = 0.0 if self.tieto.mykistetty else kerroin * min(1.0, self.tieto.voimakkuus / taso) ** 3
         if self.soitin.toistin:
             self.soitin.toistin.vaimennus = kerroin
 
