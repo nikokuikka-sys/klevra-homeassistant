@@ -97,8 +97,9 @@ def kuuluttaja():
     async def palauta():
         await asyncio.sleep(0.6)          # pidempi kuin noston 0,2 s, jotta järjestys paljastuu
         tasot.append("oma")
-    k = Kuuluttaja("t", lambda: "n", aseta, palauta, lambda *_a: None, Virta)
-    k.tasot = tasot
+    ma = []
+    k = Kuuluttaja("t", lambda: "n", aseta, palauta, lambda kerroin, _taso=None: ma.append(kerroin), Virta)
+    k.tasot, k.ma = tasot, ma
     return k
 
 
