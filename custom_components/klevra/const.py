@@ -735,7 +735,7 @@ HALLINTA_TOIMINNOT = (
     # ── 🧖 HALLINTA 132 (Home 9, Niko 24.12.2026; numero Home 1:ltä; 129–131 muilla, HALLINTA_VERSIO nostetaan julkaisussa) ──
     # ── 🌐 lisäosa 1.160.3 (26.12.2026, HALLINTA 138 ennallaan): internetin nopeusmittaus ──
     "nettinopeus_mittaa",  # {} → {aloitettu}; tulos lisäosan tiedoissa (nettinopeus.py), asetukset havaintovastauksessa
-    # ── 🔊 Kaiuttimet (Niko 27.12.2026, kaiuttimet.py; HALLINTA-numero annetaan julkaisussa, palvelin odottaa 143). Ei Bluetooth-osoitteita. ──
+    # ── 🔊 Kaiuttimet (Niko 27.12.2026, kaiuttimet.py; HALLINTA 138 ennallaan, palvelin tunnistaa integraation versiosta 1.161.0). Ei Bluetooth-osoitteita. ──
     "kaiuttimet_tila",     # {} → {kaiuttimet_tila: {tila, kaiuttimet, halytys, …}}; vain luku
     "kaiuttimet_asenna",   # {vahvistettu: true} → {aloitettu}; asennus, päivitys, käynnistys ja avain taustalla
     "kaiutin_haku",        # {kesto_s?} → {tehtava}

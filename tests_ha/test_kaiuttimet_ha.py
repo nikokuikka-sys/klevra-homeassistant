@@ -134,7 +134,7 @@ async def talo(hass, monkeypatch, socket_enabled):
 @pytest.fixture
 async def yhdistetty(talo):
     talo.k._avain, talo.sv.tila = AVAIN, "running"
-    assert await talo.k._paivita_tunnetut()
+    assert await talo.k.paivita()
     talo.l.pyynnot.clear()
     return talo
 
@@ -364,6 +364,48 @@ async def test_hidas_puhe_ei_viivastyta_halytysta(yhdistetty, monkeypatch):
     async with asyncio.timeout(3):
         assert await yhdistetty.k.kuuluta("palo", "Palo", puhe=("speak", "tts.x")) == {"k_1": None, "k_2": "varattu"}
     assert yhdistetty.l.kuulutukset()[0][2] == {"laji": "palo"}
+
+
+async def test_halytyksen_tunnus_ja_toistovali_lahtevat(yhdistetty):
+    t = yhdistetty
+    await t.k.laheta("palo", _wav(), voimakkuus=90, halytys="123", vali_s=30)
+    await t.k.laheta("palo", halytys="123", vali_s=30)
+    assert [x[2] for x in t.l.kuulutukset()] == [{"laji": "palo", "voimakkuus": "90", "halytys": "123", "vali_s": "30"}, {"laji": "palo", "halytys": "123", "vali_s": 30}]
+    assert await t.k.palo_ohi("123") is True and t.l.pyynnot[-1][1:3] == ("/palo/ohi", {"halytys": "123"})
+    assert await t.k.palo_ohi("123", lambda: False) is False
+
+
+async def test_kuuluu_vain_tuoreesta_tiedosta(hass, yhdistetty, monkeypatch):
+    t = yhdistetty
+    def kuuluu():
+        return [x["kuuluu"] for x in t.k.suorat()]
+    assert kuuluu() == [True, True]
+    t.kello[0] += K.TUORE_S - 1
+    assert kuuluu() == [True, True]
+    t.kello[0] += 1
+    assert kuuluu() == [False, False] and "ei vastaa" in t.k.suorat()[0]["selite"]
+    # Paloturvan tila lukee ensin tuoreen tiedon.
+    from custom_components.klevra.paloturva import PaloturvaHallinta
+    monkeypatch.setitem(hass.data, "klevra_paloturva", PaloturvaHallinta(hass))
+    t.l.kaiuttimet[1]["halytys"]["kuuluu"] = False
+    tila = (await aja(t, "palo_tila"))[1]["palo"]
+    assert [x["kuuluu"] for x in tila["suorat_kaiuttimet"]] == [True, False] and tila["kuulutus_mahdollinen"] is True
+    # Epäonnistunut luku: mitään ei väitetä kuuluvaksi, mutta kaiuttimet tunnetaan yhä.
+    monkeypatch.setattr(K, "OSOITE", "http://127.0.0.1:9/api/v1")
+    tila = (await aja(t, "palo_tila"))[1]["palo"]
+    assert [x["kuuluu"] for x in tila["suorat_kaiuttimet"]] == [False, False] and tila["kuulutus_mahdollinen"] is False
+    # Uudelleenkäynnistyksen jälkeen tallennettu lista ei todista mitään.
+    uusi = K.Kaiuttimet(hass, kello=lambda: t.kello[0])
+    await uusi.lataa()
+    assert [x["kuuluu"] for x in uusi.suorat()] == [False, False]
+
+
+async def test_merkinnan_purku_lopettaa_kuuntelun(hass, sauna):
+    from custom_components.klevra import yksimerkinta
+    await yksimerkinta.pura_hallinnat(hass)
+    assert K.AVAIN not in hass.data and sauna.t.k._purut == []
+    await sauna.kuuluta("Sauna on lämmin", "media_player.keittio")
+    assert await sauna.odota() == []
 
 
 async def test_hidas_lisaosa_katkaistaan(yhdistetty, monkeypatch):

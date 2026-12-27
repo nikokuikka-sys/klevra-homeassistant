@@ -1,5 +1,6 @@
 """🔊 Kaiutinlisäosa ilman Home Assistantia: osoitteiden siivous, saunan kuulutuksen tunnistus, puheen WAV ja palohälytys
 lisäosan kanssa (test_palo_simulaatio.py:n koti). Aito Home Assistant: tests_ha/test_kaiuttimet_ha.py."""
+import asyncio
 import io
 import json
 import struct
@@ -80,36 +81,64 @@ def test_kelvoton_aani_hylataan(data):
 # ── Palohälytys ──────────────────────────────────────────────────────────
 
 class Lisaosa:
-    """Kaiuttimet-olion tilalla: kylpyhuoneen kaiutin on myös Music Assistantin soitin `media_player.olohuone`."""
+    """Kaiuttimet-olion tilalla: k_1 on myös Music Assistantin soitin `media_player.olohuone`, k_2 vain lisäosassa."""
 
     kaytossa = True
 
-    def __init__(self, kuuluu=("k_1", "k_2"), virhe=None, omat=None, kesken=None, syy="ei_tavoitettavissa", varoitus=None):
+    def __init__(self, kuuluu=("k_1", "k_2"), virhe=None, omat=None, kesken=None, syy="ei_tavoitettavissa", varoitus=None, puhe=b"WAV", virheita=99, viive=0):
         self.tunnetut = [{"tunnus": "k_1", "nimi": "Olohuone", "kuuluu": True, "selite": None}, {"tunnus": "k_2", "nimi": "Kylpyhuone", "kuuluu": True, "selite": None}]
         self.tulos = {t: None if t in kuuluu else syy for t in ("k_1", "k_2")}
         self.virhe, self._omat, self.kesken, self.varoitus = virhe, omat, kesken, varoitus
-        self.kutsut = []
+        self._puhe, self.virheita, self.viive, self.vastaa = puhe, virheita, viive, True
+        self.kutsut, self.tiedot = [], []
 
     def omat(self):
         if isinstance(self._omat, Exception):
             raise self._omat
         return {"media_player.olohuone": "k_1"} if self._omat is None else self._omat
 
-    async def kuuluta(self, laji, t, puhe=None, voimakkuus=None, vain=None, jatkuu=lambda: True):
-        if self.kesken == "ennen":
+    def suorat(self):
+        return self.tunnetut
+
+    async def paivita(self):
+        self.kutsut.append("tila")
+        return self.vastaa
+
+    async def puhe(self, puhe, t, raja):
+        if self.kesken == "puhe":
+            await asyncio.sleep(0.05)
             await self.kuittaa()
-        if not jatkuu():
-            return {}
-        self.kutsut.append((laji, t, voimakkuus))
+        return self._puhe
+
+    async def kuuluta(self, laji, t, puhe=None):
+        self.kutsut.append((laji, t))
+        return await self._vastaus()
+
+    async def laheta(self, laji, aani, **tiedot):
+        self.kutsut.append((laji, aani))
+        self.tiedot.append(tiedot)
+        return await self._vastaus()
+
+    async def _vastaus(self):
+        await asyncio.sleep(self.viive)
         if self.kesken == "aikana":
             await self.kuittaa()
-        if self.virhe:
+        if self.virhe and self.virheita:
+            self.virheita -= 1
             raise self.virhe
         return self.tulos
 
-    async def palo_ohi(self, jatkuu=lambda: True):
+    async def palo_ohi(self, halytys, jatkuu=lambda: True):
         if jatkuu():
-            self.kutsut.append("ohi")
+            self.kutsut.append(("ohi", halytys))
+
+
+@pytest.fixture(autouse=True)
+def nopeasti(monkeypatch):
+    monkeypatch.setattr(T.P, "SUORA_VALI_S", 0)
+
+
+HILJAA, PUHUU = ("palo", None), ("palo", b"WAV")
 
 
 def palo(lisaosa, **koti):
@@ -132,14 +161,18 @@ def tasot(hass):
 def test_palo_kuuluu_kaikista_eika_mistaan_kahdesti():
     l = Lisaosa()
     hass, _pt = palo(l)
-    assert l.kutsut == [("palo", "Palohälytys! Keittiö: savua havaittu. Poistu asunnosta.", 100)]
+    # Hälytysääni heti, puhe perään.
+    assert l.kutsut == [HILJAA, PUHUU]
+    assert l.tiedot == [{"voimakkuus": 100, "halytys": str(int(T.Kello.t)), "vali_s": 30}] * 2
     assert kohteet(hass) == [["media_player.keittio"]]
     assert "media_player.olohuone" not in tasot(hass)      # voimakkuutta ei nosteta kahdesta paikasta
 
 
 @pytest.mark.parametrize("virhe", [K.EiVastaa("x"), TimeoutError(), RuntimeError("rikki")])
 def test_lisaosan_virhe_nykyinen_kuulutus_kaikkiin(virhe):
-    hass, pt = palo(Lisaosa(virhe=virhe))
+    l = Lisaosa(virhe=virhe)
+    hass, pt = palo(l)
+    assert l.kutsut == [HILJAA] * 3              # k_2 on vain lisäosassa: kaksi uusintaa
     assert kohteet(hass) == [["media_player.keittio"], ["media_player.olohuone"]]
     assert "rikki" not in json.dumps(pt.viimeisin_virhe)
 
@@ -178,19 +211,19 @@ def test_muut_kaiuttimet_eivat_odota_lisaosaa():
     jarjestys = []
 
     class L(Lisaosa):
-        async def kuuluta(self, *a, **k):
+        async def laheta(self, *a, **k):
             jarjestys.append(kohteet(hass))
-            return await super().kuuluta(*a, **k)
+            return await super().laheta(*a, **k)
     hass.data["klevra_kaiuttimet"] = L()
     hass.aseta(SAVU, "on")
     T.aja(hass)
-    assert jarjestys == [[["media_player.keittio"]]]
+    assert jarjestys == [[["media_player.keittio"]]] * 2
 
 
 def test_ilman_muita_kaiuttimia_ja_puhetta_lisaosa_soi_silti():
     l = Lisaosa()
     hass, pt = palo(l, kaiuttimet=False)
-    assert [k[0] for k in l.kutsut] == ["palo"] and kohteet(hass) == []
+    assert l.kutsut[0] == HILJAA and kohteet(hass) == []
     k = pt.kuvaus()
     assert k["kuulutus_mahdollinen"] is True and k["kuulutus_syy"] is None and [x["nimi"] for x in k["suorat_kaiuttimet"]] == ["Olohuone", "Kylpyhuone"]
 
@@ -199,7 +232,7 @@ def test_kuittaus_palauttaa_lisaosan_eika_pysayta_sen_musiikkia():
     l = Lisaosa()
     hass, pt = palo(l)
     T.aja(hass, pt.kuittaa())
-    assert l.kutsut[-1] == "ohi"
+    assert l.kutsut[-1] == ("ohi", str(int(T.Kello.t)))
     assert T.kutsut(hass, "media_player", "media_stop")[0][2]["entity_id"] == ["media_player.keittio"]
 
 
@@ -210,16 +243,78 @@ def test_varatien_kaiutin_pysaytetaan_ja_voimakkuus_palaa():
     assert ("media_player", "volume_set", {"entity_id": "media_player.olohuone", "volume_level": 0.3}) in hass.services.kutsut
 
 
-def test_kuittaus_puheen_teon_aikana_ei_soita_enaa():
-    l = Lisaosa(kesken="ennen")
+def test_kuittaus_puheen_teon_aikana_ei_soita_puhetta():
+    l = Lisaosa(kesken="puhe")
     hass, _pt = palo(l)
-    assert l.kutsut == ["ohi"] and kohteet(hass) == [["media_player.keittio"]]
+    assert PUHUU not in l.kutsut and l.kutsut[-1][0] == "ohi" and kohteet(hass) == [["media_player.keittio"]]
 
 
 def test_kuittaus_lahetyksen_aikana_perutaan_uudelleen():
     l = Lisaosa(kesken="aikana", virhe=K.EiVastaa("x"))
     hass, _pt = palo(l)
-    assert l.kutsut[0][0] == "palo" and l.kutsut.count("ohi") == 2 and kohteet(hass) == [["media_player.keittio"]]
+    assert l.kutsut[0] == HILJAA and [k[0] for k in l.kutsut].count("ohi") == 2 and kohteet(hass) == [["media_player.keittio"]]
+
+
+def test_hidas_lisaosa_varatie_alkaa_ennen_vastausta(monkeypatch):
+    monkeypatch.setattr(T.P, "SUORA_VARA_S", 0.02)
+    hass, _pt = palo(Lisaosa(viive=0.2))
+    assert kohteet(hass) == [["media_player.keittio"], ["media_player.olohuone"]]      # kerran, vaikka lisäosa soi lopulta
+    hass, _pt = palo(Lisaosa(viive=0))
+    assert kohteet(hass) == [["media_player.keittio"]]
+
+
+def toisto(hass):
+    n = len(hass.services.kutsut)
+    T.Kello.t += 31
+    hass.data["klevra_paloturva"]._sekunti(None)
+    T.aja(hass)
+    kutsut, hass.services.kutsut = hass.services.kutsut, hass.services.kutsut[n:]
+    ulos = kohteet(hass)
+    hass.services.kutsut = kutsut
+    return ulos
+
+
+def test_toisto_lahtee_puheen_kanssa_kerralla():
+    l = Lisaosa()
+    hass, _pt = palo(l)
+    l.kutsut.clear()
+    toisto(hass)
+    assert l.kutsut == [PUHUU]
+
+
+def test_virhe_muistetaan_ja_unohtuu_kun_lisaosa_vastaa():
+    molemmat = {"media_player.olohuone": "k_1", "media_player.keittio": "k_2"}
+    l = Lisaosa(virhe=K.EiVastaa("x"), omat=molemmat)
+    hass, _pt = palo(l)
+    assert l.kutsut == [HILJAA] and kohteet(hass) == [sorted(molemmat)]      # muu reitti on: ei uusintoja
+    l.kutsut.clear()
+    l.vastaa = False
+    assert toisto(hass) == [sorted(molemmat)] and l.kutsut == ["tila"]       # heti varatie, ei odotusta
+    l.vastaa, l.virhe = True, None
+    assert toisto(hass) == [sorted(molemmat)]
+    l.kutsut.clear()
+    assert toisto(hass) == [] and l.kutsut[0] == HILJAA
+
+
+def test_virheen_jalkeen_vain_lisaosan_kaiutinta_yritetaan_silti():
+    l = Lisaosa(virhe=K.EiVastaa("x"))
+    hass, _pt = palo(l)
+    l.virhe = None
+    l.kutsut.clear()
+    assert toisto(hass) == [["media_player.keittio"], ["media_player.olohuone"]] and l.kutsut == [HILJAA, PUHUU]
+    assert toisto(hass) == [["media_player.keittio"]]
+
+
+def test_uusinta_onnistuu():
+    l = Lisaosa(virhe=K.EiVastaa("x"), virheita=1)
+    hass, _pt = palo(l)
+    assert l.kutsut == [HILJAA, HILJAA, PUHUU]
+
+
+def test_ilman_puhetta_halytysaani_riittaa():
+    l = Lisaosa(puhe=None)
+    hass, _pt = palo(l)
+    assert l.kutsut == [HILJAA] and kohteet(hass) == [["media_player.keittio"]]
 
 
 def test_testi_kuuluu_myos_lisaosasta_ilman_halytysaanta():
@@ -227,7 +322,7 @@ def test_testi_kuuluu_myos_lisaosasta_ilman_halytysaanta():
     hass, pt = T.koti()
     hass.data["klevra_kaiuttimet"] = l
     T.aja(hass, pt.testaa("Keittiö"))
-    assert l.kutsut[0][0] == "muu" and l.kutsut[0][2] is None and kohteet(hass) == [["media_player.keittio"]]
+    assert [k[0] for k in l.kutsut if k != "tila"] == ["muu"] and kohteet(hass) == [["media_player.keittio"]]
 
 
 def test_testi_onnistuu_pelkilla_lisaosan_kaiuttimilla():
@@ -235,8 +330,8 @@ def test_testi_onnistuu_pelkilla_lisaosan_kaiuttimilla():
     hass, pt = T.koti(kaiuttimet=False)
     hass.data["klevra_kaiuttimet"] = l
     T.aja(hass, pt.testaa("Keittiö"))
-    assert [k[0] for k in l.kutsut] == ["muu"]
-    l.tunnetut = []
+    assert l.kutsut[0] == "tila" and l.kutsut[1][0] == "muu"      # ensin tuore tieto, kuuluuko kaiuttimesta
+    l.tunnetut = [{**x, "kuuluu": False} for x in l.tunnetut]
     with pytest.raises(Exception, match="ei_kaiuttimia"):
         T.aja(hass, pt.testaa("Keittiö"))
 

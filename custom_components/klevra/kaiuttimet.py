@@ -29,13 +29,14 @@ LISAOSA = "klevra_kaiuttimet"
 OSOITE = "http://172.30.32.1:8747/api/v1"     # vain Supervisorin sisäverkko, kiinteä: palvelin ei voi ohjata pyyntöä muualle
 RAJAPINTA = 1
 PYYNTO_RAJA_S = 6
-KUULUTUS_RAJA_S = 5
+KUULUTUS_RAJA_S = 5            # lisäosa vastaa, kun ääni on alkanut, viimeistään noin 2,5 sekunnissa
 PUHE_RAJA_S = 4                # puheen teko; sen jälkeen soitetaan lisäosan oma ääni
 ASENNUS_RAJA_S = 20 * 60       # Raspberry rakentaa lisäosan itse
 VASTAUS_ODOTUS_S = 120
 LOYTO_IKA_S = 600
 VALMISTAJA = "Klevra Home"     # lisäosan soittimien valmistaja laiterekisterissä (RAJAPINTA.md: soitin.valmistaja)
-TUNNETUT_VALI = timedelta(minutes=15)
+TUNNETUT_VALI = timedelta(minutes=1)
+TUORE_S = 150                  # tätä vanhempi tieto ei kerro, kuuluuko hälytys
 SAUNA_KERAYS_S = 1.5           # automaatio kutsuu usein jokaista kaiutinta erikseen
 SAUNA_TOISTO_S = 10
 AANI_MAX_S = 60
@@ -210,6 +211,7 @@ class Kaiuttimet:
         self._tyo, self._vaihe, self._asennusvirhe = None, None, None
         self._kerattavat, self._saunat = {}, {}
         self._purut = []
+        self._luettu = None           # milloin lista luettiin lisäosasta; None = ei luettu tai viimeisin luku epäonnistui
         self.varoitus = None          # lisäosan huomautus viimeisimmästä kuulutuksesta
 
     async def lataa(self):
@@ -377,7 +379,7 @@ class Kaiuttimet:
                 raise KaiutinVirhe("lisaosa_ei_vastaa", "Klevra Kaiuttimet asennettiin, mutta se ei vastaa.", "Odota hetki ja yritä uudelleen.")
             await self._nuku(2)
             odotettu += 2
-        await self._paivita_tunnetut()
+        await self.paivita()
 
     async def _kauppa(self):
         """Supervisor muistaa varaston vanhan version, joten kauppa päivitetään ensin (sama kuin etayhteys.py). Virhe ei estä asennusta."""
@@ -407,17 +409,26 @@ class Kaiuttimet:
                           "nimi": teksti(k.get("nimi"), 60) or "Kaiutin",
                           "kuuluu": (k.get("halytys") or {}).get("kuuluu") is True, "selite": teksti((k.get("halytys") or {}).get("selite"))}
                          for k in data.get("kaiuttimet") or [] if isinstance(k, dict) and k.get("tunnus")]
+        self._luettu = self._kello()
 
-    async def _paivita_tunnetut(self):
-        """Tuore kaiutinlista. False = lisäosa ei vastannut, vanha lista jää."""
+    def suorat(self):
+        """Lisäosan kaiuttimet palohälytystä varten. 🔴 Vanha tai epäonnistunut luku = ei kuulu: kaiutin on voinut sammua sen jälkeen."""
+        tuore = self._luettu is not None and 0 <= self._kello() - self._luettu < TUORE_S
+        return [{"tunnus": x["tunnus"], "nimi": x.get("nimi"), "kuuluu": tuore and x.get("kuuluu") is True,
+                 "selite": x.get("selite") if tuore else "Klevra Kaiuttimet ei vastaa, joten hälytys ei ehkä kuulu tästä kaiuttimesta."} for x in self.tunnetut]
+
+    async def paivita(self):
+        """Tuore kaiutinlista. False = lisäosa ei vastannut: vanha lista jää, mutta sen `kuuluu` ei enää päde."""
         if not self.kaytossa:
             return False
         try:
             tila, data = await self._http("GET", "/tila", raja=3)
         except EiVastaa:
-            return False
+            tila = None
         if tila != 200:
+            self._luettu = None
             return False
+
         def tunnisteet():
             return {(x["tunnus"], x.get("soitin"), x.get("valmistaja"), x.get("malli")) for x in self.tunnetut}
 
@@ -429,7 +440,7 @@ class Kaiuttimet:
 
     async def _paivita_ajastettu(self, _nyt=None):
         try:
-            await self._paivita_tunnetut()
+            await self.paivita()
         except Exception as e:  # noqa: BLE001 — lista on apu, ei edellytys
             _LOGGER.debug("Klevra-kaiuttimet: listan päivitys ei onnistunut (%s)", type(e).__name__)
 
@@ -639,9 +650,10 @@ class Kaiuttimet:
             _LOGGER.warning("Klevra-kaiuttimet: ohjauspaneeleja ei voitu lukea (%s)", type(e).__name__)
             return None
 
-    async def _puhe(self, puhe, t):
+    async def puhe(self, puhe, t, raja=None):
+        """Teksti WAV-ääneksi tai None."""
         try:
-            async with asyncio.timeout(PUHE_RAJA_S):
+            async with asyncio.timeout(raja or PUHE_RAJA_S):
                 return await puhe_wav(self.hass, puhe, t)
         except Exception as e:  # noqa: BLE001 — ilman puhetta soitetaan lisäosan oma ääni
             _LOGGER.debug("Klevra-kaiuttimet: puhetta ei saatu (%s)", type(e).__name__)
@@ -652,13 +664,18 @@ class Kaiuttimet:
 
         `vain`: tunnukset, None = kaikki. Tyhjä lista = ei yhtään.
         `jatkuu`: False juuri ennen lähetystä (hälytys kuitattiin puheen teon aikana) → ei soiteta."""
-        self.varoitus = None
         if vain is not None and not vain:
             return {}
-        aani = await self._puhe(puhe, t)
-        if not jatkuu():
-            return {}
-        asetukset = {"laji": laji, **({"voimakkuus": int(voimakkuus)} if voimakkuus else {}), **({"kaiuttimet": ",".join(vain)} if vain is not None else {})}
+        aani = await self.puhe(puhe, t)
+        return await self.laheta(laji, aani, voimakkuus, vain) if jatkuu() else {}
+
+    async def laheta(self, laji, aani=None, voimakkuus=None, vain=None, halytys=None, vali_s=None):
+        """Yksi kuulutus heti. Ilman ääntä lisäosa soittaa oman merkkiäänensä. Vastaus kuten `kuuluta`.
+
+        `halytys`: hälytyksen tunnus, jolla se myös päätetään (palo_ohi). `vali_s`: seuraavaan toistoon, musiikki ei palaa välissä."""
+        self.varoitus = None
+        asetukset = {"laji": laji, **({"voimakkuus": int(voimakkuus)} if voimakkuus else {}), **({"kaiuttimet": ",".join(vain)} if vain is not None else {}),
+                     **({"halytys": str(halytys)} if halytys else {}), **({"vali_s": int(vali_s)} if vali_s else {})}
         tila, data = 0, {}
         if aani is not None:
             tila, data = await self._http("POST", "/kuulutus", aani=aani, kysely={k: str(v) for k, v in asetukset.items()}, raja=KUULUTUS_RAJA_S)
@@ -670,15 +687,15 @@ class Kaiuttimet:
         return {str(k["tunnus"]): None if k.get("kuuluu") is True else str(k.get("syy") or "ei_kuulu")
                 for k in data.get("kaiuttimet") or [] if isinstance(k, dict) and k.get("tunnus")}
 
-    async def palo_ohi(self, jatkuu=lambda: True):
-        """Hälytys päättyi: musiikki ja voimakkuudet takaisin. Lisäosa palauttaa ne itsekin 90 sekunnissa.
+    async def palo_ohi(self, halytys, jatkuu=lambda: True):
+        """Hälytys `halytys` päättyi: musiikki ja voimakkuudet takaisin. Lisäosa palauttaa ne lopulta itsekin.
 
-        `jatkuu`: False, kun uusi hälytys on alkanut → uusintaa ei lähetetä sen päälle."""
+        `jatkuu`: False, kun sama hälytys on yhä päällä → ei lähetetä. Toiseen hälytykseen tämä ei koske."""
         for _ in range(3):
             if not jatkuu():
                 return False
             try:
-                if (await self._http("POST", "/palo/ohi", raja=KUULUTUS_RAJA_S))[0] == 200:
+                if (await self._http("POST", "/palo/ohi", runko={"halytys": str(halytys)}, raja=KUULUTUS_RAJA_S))[0] == 200:
                     return True
             except EiVastaa:
                 pass
@@ -728,7 +745,7 @@ class Kaiuttimet:
         try:
             await self._nuku(SAUNA_KERAYS_S)
             kohteet = self._soittimet(self._kerattavat.pop(t, set()))
-            if not await self._paivita_tunnetut():
+            if not await self.paivita():
                 return
             omat = self.omat()
             jo = {tunnus for e, tunnus in omat.items() if e in kohteet}
