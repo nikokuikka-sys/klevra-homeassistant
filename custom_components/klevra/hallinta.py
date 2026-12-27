@@ -2458,6 +2458,15 @@ class Hallinta:
         except PuhallinVirhe as v:
             raise Hylatty(str(v)) from None
 
+    async def _puhallin_sauna_lopeta(self, tiedot):
+        """🧖 {id} → puhaltimen saunatila päättyy heti."""
+        from .puhallin import PuhallinVirhe, puhallin_id
+
+        try:
+            return {"puhallin_sauna": self._puhallin_olio().lopeta_sauna(puhallin_id(tiedot.get("id")))}
+        except PuhallinVirhe as e:
+            raise Hylatty(str(e)) from None
+
     async def _puhallin_poista(self, tiedot):
         from .puhallin import PuhallinVirhe, puhallin_id
 

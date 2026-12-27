@@ -279,6 +279,9 @@ class Halytin:
             raise HalytinVirhe("ei_kayttajia")
         if not self.anturit:
             raise HalytinVirhe("ei_antureita")
+        # 🔴 Kesken hälytyksen tai sisääntulon ei voi virittää: viritys nollaisi vaiheen ilman koodia, eikä sireeni sammuisi enää purulla.
+        if self.vaihe in ("sisaantulo", "halytys"):
+            raise HalytinVirhe("halytys_kesken")
         # 1.25.0: Kotona/Poissa-tila virittää ilman koodia omalla nimellään («Poissa-tila»).
         kuka = self.tunnista(koodi, nyt)[1] if koodi else (kuka or "sovellus")
         relevantit = {a["entity"] for a in self.anturit if a["laji"] != VUOTO and (tila == "poissa" or a["laji"] in KUORI)}

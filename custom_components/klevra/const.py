@@ -704,6 +704,8 @@ HALLINTA_TOIMINNOT = (
     #    historia tiedon … pitemmältäkin ajalta»]; kuvaukseen ohjausloki (ok / virhe / ei_kay -hälytys) ──
     "puhallin_historia",   # {id, jakso: 24h|7pv|30pv|kk|vuosi, jalkeen?} → pisteet, käynnit, yhteenveto, tapahtumat
     "puhallin_tapahtuma",  # {id, alku, laji: suihku|sauna|muu|ei} → lajin korjaus (oppiminen)
+    # ── 1.162.0 (HALLINTA_VERSIO 139): asukas lopettaa puhaltimen saunatilan, jäähtymistä ei odoteta [Niko 27.12.2026] ──
+    "puhallin_sauna_lopeta",  # {id}
     # ── 1.41.0 (HALLINTA_VERSIO 26): ei uusia toimintoja; puhaltimen kuvaukseen käyrä (24 h), puhallin_tila, ohjausvirhe;
     #    epäonnistunut päällekytkentä uusitaan minuutin välein; sauna tunnistetaan huoneen lämmönnoususta (lampo_nousu) ──
     # ── 1.40.1 (HALLINTA_VERSIO 26): ei uusia toimintoja; puhaltimen historia luetaan taustalla (tallennus nopea) ──
