@@ -10,6 +10,7 @@ Kaksi korjausta (todettu Home Assistant 2026.12.3:n ja Music Assistant 2.11.2:n 
 🔴 Pysäytys vain, kun kaikki pitävät: koodi on 29, pyyntö on käyttäjältä ja enintään JUURI_S vanha, mikään uudempi soitinkomento ei ole ehtinyt väliin,
    ei palohälytystä eikä kuulutusta, ja pitäjä tunnistetaan yksiselitteisesti jaetuksi soittimeksi, joka soittaa samaa lähdettä.
 `siirra` vie soivan musiikin huoneesta toiseen (Niko 27.12.2026 klo 14.24, music_assistant.transfer_queue).
+`valinta` soittaa listan valitusta kappaleesta tai valitun kappaleen jonosta (Niko 27.12.2026 klo 15.25: «ei pysty valitsemaan kappaletta soittolistalta»).
 Home Assistantin asiakas ei välitä virheen tietokenttiä, joten pitäjä luetaan virheen lauseesta. Music Assistantin tekstejä ei lähetetä eikä kirjata.
 """
 from __future__ import annotations
@@ -20,11 +21,16 @@ import re
 import time
 from collections import deque
 
+from .const import MEDIA_URI
+from .hallinta import tarkista_kentat
+
 _LOGGER = logging.getLogger(__name__)
 
 AVAIN = "klevra_soittovuoro"
 MA = "music_assistant"
 SIIRTO = "music_assistant.transfer_queue"
+LISTASTA = "music_assistant.play_media"       # {media_content_id, media_content_type, enqueue, aloita?, sekoita?}
+JONOSTA = "music_assistant.play_index"        # {tunnus}: Klevran oma nimi, Home Assistantissa ei ole tätä palvelua
 VARATTU = 29                 # ProviderStreamHeldError
 ODOTUS_S = 10                # näin kauan vastausta odotetaan ennen kuin palvelimelle kerrotaan «kesken»
 KATTO_S = 60                 # vanha asiakas ei tunne koodia 29 eikä vastaa koskaan
@@ -32,6 +38,8 @@ JUURI_S = 15                 # vanhempi pyyntö ei pysäytä toista huonetta
 KUULUTUS_S = 60              # kuulutuksen palvelukutsusta
 MUISTI_S = 120
 TULOKSIA = 5
+KAPPALE = re.compile(r"(?=(?:spotify|library):(?://)?track[:/])" + MEDIA_URI)
+LISTA = re.compile(r"(?:spotify|library):(?://)?(?:playlist|album)[:/]")
 _LAUSE = re.compile(r"^(.{1,100}?) is already playing on (.{1,200}?)(?:\. Stop playback there first\.?)?$", re.S)
 
 
@@ -68,6 +76,29 @@ def pitavan_jono(mass, teksti, kohde):
     return None if vieras and str(getattr(s.playback_state, "value", s.playback_state)) == "playing" else q.queue_id
 
 
+def valinta(palvelu, tiedot):
+    """Valitun kappaleen komento Music Assistantille, tai None = ei kelpaa. Puhdas."""
+    d = {k: v for k, v in (tiedot or {}).items() if k != "entity_id"}
+    if palvelu == JONOSTA:
+        return d if set(d) == {"tunnus"} and isinstance(d["tunnus"], str) and re.fullmatch(r"[A-Za-z0-9_-]{1,64}", d["tunnus"]) else None
+    uri, aloita = str(d.get("media_content_id") or ""), d.pop("aloita", None)
+    sekoita = d.pop("sekoita", None)
+    if tarkista_kentat("media_player", "play_media", d) is not None or d.get("enqueue") not in ("replace", "play") or (aloita is None and sekoita is None):
+        return None
+    if sekoita is not None and not isinstance(sekoita, bool):
+        return None
+    ulos = {"media_id": uri, "enqueue": d["enqueue"]}
+    if aloita is not None:
+        if not isinstance(aloita, str) or not KAPPALE.fullmatch(aloita) or not LISTA.match(uri):
+            return None
+        # 🔴 Spotifyn kappale pelkällä tunnuksella: Music Assistant vertaa osoitetta tilin omaan muotoon (spotify--abc://track/…), joten
+        # spotify://track/… ei löydy listalta eikä mikään ala soida (kokeiltu 2.11.2:lla).
+        ulos["start_item"] = aloita if aloita.startswith("library:") else re.split(r"[:/]", aloita)[-1]
+    if sekoita is not None:
+        ulos["shuffle"] = sekoita
+    return ulos
+
+
 def on_kuulutus(domain, palvelu, data):
     """Onko palvelukutsu kuulutus? Music Assistant ei kerro käynnissä olevaa kuulutusta soittimen tilassa (kokeiltu 2.11.2:lla), joten
     kuulutus tunnistetaan Home Assistantin kutsusta. Music Assistantin omasta näkymästä aloitettua kuulutusta ei huomata."""
@@ -85,7 +116,7 @@ class Soittovuoro:
         self.hass = hass
         self.tulokset = deque(maxlen=TULOKSIA)
         self._n = 0                  # kasvaa jokaisesta soittimen komennosta
-        self._oma = None             # oma soitto ei ole itseään uudempi
+        self._oma = self._pyydetty = None      # oma soitto ei ole itseään uudempi
         self._kuulutus = -1e9
 
         @callback
@@ -95,7 +126,10 @@ class Soittovuoro:
             if on_kuulutus(domain, palvelu, tiedot):
                 self._kuulutus = time.monotonic()
             elif domain in ("media_player", MA) and not str(palvelu).startswith(("volume_", "get_", "search", "browse")):
-                if (tiedot.get("entity_id"), tiedot.get("media_content_id")) != self._oma:
+                kohde, media = tiedot.get("entity_id"), tiedot.get("media_content_id") or tiedot.get("media_id")
+                if self._oma and palvelu in ("media_next_track", "media_previous_track") and set(kohde if isinstance(kohde, list) else [kohde]) <= {self._oma[0], self._pyydetty}:
+                    return           # «seuraava» samaan kaiuttimeen ei peru soittoa, joka on vasta alkamassa
+                if (kohde, media) != self._oma:
                     self._n += 1
 
         self._lopeta = hass.bus.async_listen("call_service", kuuntele)
@@ -153,7 +187,7 @@ class Soittovuoro:
         """Uusi tulos ja sen järjestysnumero."""
         t = {"komento": tunnus, "entiteetti": eid, "kohde": kohde, "tila": "kesken", "koodi": None, "syy": None, "siirretty_pois": None, "_aika": time.monotonic()}
         self.tulokset.append(t)
-        self._oma = (kohde, media)
+        self._oma, self._pyydetty = (kohde, media), eid
         self._n += 1
         return t, self._n
 
@@ -175,13 +209,28 @@ class Soittovuoro:
             ilmoita()
         return t
 
-    async def soita(self, eid, tiedot, laheta, jaettu, ika_s=None, tunnus=None, ilmoita=lambda: None):
+    def _valinnan_este(self, kohde, ika_s):
+        return ("palohalytys" if self._palo() else "kuulutus_kesken" if self._kuuluttaa() else "pyynto_vanhentunut" if isinstance(ika_s, (int, float)) and ika_s > JUURI_S else self._suojattu(kohde))
+
+    async def jonosta(self, tiedot):
+        """Soita jonossa oleva kappale. Jono on se, jonka Home Assistant näyttää soittimella (ryhmässä johtajan)."""
+        eid = tiedot["entity_id"]
+        q = (await self.hass.services.async_call(MA, "get_queue", {"entity_id": eid}, blocking=True, return_response=True) or {}).get(eid) or {}
+        await self.mass(eid).send_command("player_queues/play_index", queue_id=q["queue_id"], index=tiedot["tunnus"])
+
+    async def soita(self, eid, tiedot, laheta, jaettu, ika_s=None, tunnus=None, ilmoita=lambda: None, valittu=False):
         """Soita ja odota vastausta. `laheta(tiedot)` ajaa palvelun loppuun. Palauttaa tuloksen; soiton oma virhe heitetään.
 
-        `ika_s` = kuinka vanha käyttäjän pyyntö on palvelimen mukaan. Puuttuu → toista huonetta ei pysäytetä."""
+        `ika_s` = kuinka vanha käyttäjän pyyntö on palvelimen mukaan. Puuttuu → toista huonetta ei pysäytetä.
+        `valittu` = käyttäjä valitsi kappaleen (`valinta`): ei palohälytyksen aikana, vanhentuneena eikä suojattuun laitteeseen."""
         kohde = self.johtaja(eid, jaettu)
         tiedot = {**tiedot, "entity_id": kohde}
-        t, n = self._alku(eid, kohde, tunnus, tiedot.get("media_content_id"))
+        t, n = self._alku(eid, kohde, tunnus, tiedot.get("media_content_id") or tiedot.get("media_id") or tiedot.get("tunnus"))
+        syy = self._valinnan_este(kohde, ika_s) if valittu else None
+        if syy:
+            t["tila"], t["syy"] = "virhe", syy
+            ilmoita()
+            return t
 
         def tuore():
             return isinstance(ika_s, (int, float)) and not isinstance(ika_s, bool) and 0 <= ika_s + time.monotonic() - t["_aika"] <= JUURI_S and self._n == n

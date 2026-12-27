@@ -6171,6 +6171,14 @@ class Hallinta:
         except musiikkihaku.HakuVirhe as e:
             raise Hylatty(str(e)) from None
 
+    async def _musiikki_lista(self, tiedot):
+        from . import musiikkihaku
+
+        try:
+            return await musiikkihaku.lista(self.hass, tiedot)
+        except musiikkihaku.HakuVirhe as e:
+            raise Hylatty(str(e)) from None
+
     async def _musiikki_jono(self, tiedot):
         from . import musiikkihaku
 

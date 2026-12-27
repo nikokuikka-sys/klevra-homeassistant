@@ -32,7 +32,7 @@ def vastaus(n=3, **muut):
 
 
 def test_toiminnot_sallittu_ja_lukukaistalla():
-    for t in ("musiikki_haku", "musiikki_jono"):
+    for t in ("musiikki_haku", "musiikki_jono", "musiikki_lista"):
         assert t in const.HALLINTA_TOIMINNOT and t in rinnakkain.LUKUTOIMINNOT
 
 
@@ -144,7 +144,7 @@ def jonovastaus(n=30, i=0, kohde=EID, uusi=True):
 def test_jono(monkeypatch):
     hass, kutsut = _jono(monkeypatch, jonovastaus(i=4))
     ok, r = suorita(hass, "musiikki_jono", {"entity_id": EID})
-    assert ok and r["nyt"] == {"nimi": "track 4", "alarivi": "Artisti · Levy"} and r["yhteensa"] == 30
+    assert ok and r["nyt"] == {"nimi": "track 4", "alarivi": "Artisti · Levy", "tunnus": "4"} and r["seuraavat"][0]["tunnus"] == "5" and r["yhteensa"] == 30
     assert [x["nimi"] for x in r["seuraavat"]] == [f"track {k}" for k in range(5, 25)]
     assert [k[2] for k in kutsut] == [{"entity_id": EID}, {"entity_id": EID, "limit": 20, "offset": 5}] and all(k[1] == "get_queue" and k[4] for k in kutsut)
 
@@ -171,4 +171,84 @@ def test_jono_vain_jaetusta_music_assistantin_soittimesta(monkeypatch):
 
 
 def test_radion_nimi_ilman_kappaletta():
-    assert MH.jonorivi(jonoalkio(1, media=False)) == {"nimi": "Artisti - track 1", "alarivi": ""} and MH.jonorivi(None) is None
+    assert MH.jonorivi(jonoalkio(1, media=False)) == {"nimi": "Artisti - track 1", "alarivi": "", "tunnus": "1"} and MH.jonorivi(None) is None
+    assert MH.jonorivi({"name": "x", "queue_item_id": 5})["tunnus"] is None
+
+
+# ── Listan kappaleet: rivin muoto on Music Assistant 2.11.2:n vastaus komentoon music/playlists/playlist_tracks (27.12.2026) ──
+LISTA = "spotify://playlist/listaA0000000001"
+
+
+def kappale(n, lahde="spotify--abc", kuvat=(), albumin=(), **lisa):
+    def kuvina(k):
+        return {"images": [{"type": "thumb", "path": p, "provider": lahde, "remotely_accessible": True, "proxy_id": None} for p in k] or None}
+    return {"item_id": f"listaAkpl{n:05d}xx", "provider": lahde, "name": f"Kappale {n}", "version": "", "uri": f"{lahde}://track/listaAkpl{n:05d}xx", "media_type": "track",
+            "is_playable": True, "provider_mappings": [{"item_id": f"listaAkpl{n:05d}xx", "provider_domain": "spotify", "provider_instance": lahde, "available": True}],
+            "metadata": kuvina(kuvat), "position": n, "duration": 180.4, "artists": [{"name": "Artisti", "media_type": "artist"}],
+            "album": {"name": "Levy", "media_type": "album", "metadata": kuvina(albumin)}, **lisa}
+
+
+def _lista(kappaleet, sivutus=True, ladattu=True):
+    kutsut = []
+
+    async def komento(nimi, **t):
+        kutsut.append((nimi, t))
+        if isinstance(kappaleet, Exception):
+            raise kappaleet
+        return kappaleet[t["offset"]:t["offset"] + t["limit"]] if sivutus else kappaleet
+    e = N(state=N(value="loaded" if ladattu else "setup_retry"), entry_id="ma1", runtime_data=N(mass=N(send_command=komento)))
+    return N(config_entries=N(async_entries=lambda d: [e] if d == "music_assistant" else []), data={}), kutsut
+
+
+def test_listan_sivut():
+    hass, kutsut = _lista([kappale(n, albumin=[KUVA]) for n in range(120)])
+    ok, r = suorita(hass, "musiikki_lista", {"uri": LISTA})
+    assert ok and len(r["kappaleet"]) == 50 and (r["ma"], r["alku"], r["lisaa"], r["yhteensa"]) == (True, 0, True, None)
+    assert r["kappaleet"][0] == {"uri": "spotify://track/listaAkpl00000xx", "nimi": "Kappale 0", "alarivi": "Artisti · Levy", "kesto_s": 180, "kuva": KUVA}
+    assert kutsut == [("music/playlists/playlist_tracks", {"item_id": "listaA0000000001", "provider_instance_id_or_domain": "spotify", "limit": 51, "offset": 0})]
+    r = suorita(hass, "musiikki_lista", {"uri": LISTA, "alku": 100, "raja": 20})[1]
+    assert r["kappaleet"][0]["nimi"] == "Kappale 100" and len(r["kappaleet"]) == 20 and (r["alku"], r["lisaa"], r["yhteensa"]) == (100, False, 120)
+    assert suorita(hass, "musiikki_lista", {"uri": LISTA, "alku": 200})[1] == {"ma": True, "kappaleet": [], "alku": 200, "lisaa": False, "yhteensa": None}
+
+
+def test_albumi_ja_kirjaston_lista():
+    for uri, odotus in (("library://album/12", ("music/albums/album_tracks", "12", "library")), ("spotify:album:albumiX000000001", ("music/albums/album_tracks", "albumiX000000001", "spotify")),
+                        ("library://playlist/7", ("music/playlists/playlist_tracks", "7", "library"))):
+        hass, kutsut = _lista([kappale(0)])
+        assert suorita(hass, "musiikki_lista", {"uri": uri})[1]["yhteensa"] == 1
+        assert (kutsut[0][0], kutsut[0][1]["item_id"], kutsut[0][1]["provider_instance_id_or_domain"]) == odotus
+
+
+def test_vanha_music_assistant_ilman_sivutusta():
+    hass, _ = _lista([kappale(n) for n in range(120)], sivutus=False)
+    r = suorita(hass, "musiikki_lista", {"uri": LISTA, "alku": 50, "raja": 50})[1]
+    assert [x["nimi"] for x in r["kappaleet"]][::49] == ["Kappale 50", "Kappale 99"] and r["lisaa"] is True
+
+
+def test_kappale_jota_ei_voi_soittaa_jaa_pois_mutta_sivu_etenee():
+    pois = [kappale(0, lahde="tidal--x"), kappale(1, media_type="podcast_episode"), kappale(2, provider_mappings=[{"available": False}]), kappale(3, name="")]
+    hass, _ = _lista([*pois, kappale(4), kappale(5)])
+    r = suorita(hass, "musiikki_lista", {"uri": LISTA, "raja": 5})[1]
+    assert [x["nimi"] for x in r["kappaleet"]] == ["Kappale 4"] and r["lisaa"] is True
+
+
+def test_listan_kuva_ja_kesto():
+    assert MH.listarivi(kappale(1, kuvat=["http://192.168.1.2/x.png", KUVA]))["kuva"] == KUVA
+    r = MH.listarivi(kappale(1, kuvat=["/data/x.png"], duration=None, album=None))
+    assert (r["kuva"], r["kesto_s"], r["alarivi"]) == (None, None, "Artisti") and MH.listarivi(kappale(1, duration=0))["kesto_s"] is None
+
+
+@pytest.mark.parametrize("tiedot", [{}, {"uri": "spotify://track/listaAkpl00001xx"}, {"uri": "library://artist/1"}, {"uri": "http://x/playlist"}, {"uri": "spotify://playlist/x"}, {"uri": LISTA, "alku": -1},
+                                    {"uri": LISTA, "alku": True}, {"uri": LISTA, "alku": "0"}, {"uri": LISTA, "alku": 20_001}, {"uri": LISTA, "raja": 0}, {"uri": LISTA, "raja": 51}])
+def test_kelvoton_lista(tiedot):
+    hass, kutsut = _lista([kappale(0)])
+    assert suorita(hass, "musiikki_lista", tiedot) == (False, {"syy": "lista_ei_kelpaa"}) and kutsut == []
+
+
+def test_listan_virheet(caplog):
+    caplog.set_level(logging.DEBUG)
+    puuttuu = RuntimeError("salainenlista")
+    assert suorita(_lista(puuttuu)[0], "musiikki_lista", {"uri": LISTA}) == (False, {"syy": "music_assistant_virhe"})
+    puuttuu.error_code = 2
+    assert suorita(_lista(puuttuu)[0], "musiikki_lista", {"uri": LISTA}) == (False, {"syy": "lista_ei_loydy"}) and "salainenlista" not in caplog.text
+    assert suorita(_lista([], ladattu=False)[0], "musiikki_lista", {"uri": LISTA})[1]["ma"] is False

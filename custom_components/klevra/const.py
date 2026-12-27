@@ -352,7 +352,9 @@ HUONEEN_VALOT_OHITA_MAX = 50   # huoneen_valot: Varttivahdin ohitettavien valoje
 # 1.162.0 (Niko 27.12.2026, HALLINTA 138 ennallaan): musiikki vaihtuu ja siirtyy huoneesta toiseen, vaikka Spotify soi jo toisaalla; kappaleiden haku
 # ja jono (musiikki_haku, musiikki_jono); saunatilan lopetus käsin päättää myös puhaltimen odotuksen (puhallin_sauna_lopeta); viritys ei nollaa kesken
 # olevaa hälytystä; palohälytyksen varatie kaiuttimiin. 🔴 Palvelin ja sovellus tunnistavat nämä lisäosan versiosta: numero 139 avaisi julkaisemattomia.
-LISAOSA_VERSIO = "1.162.0"
+# 1.163.0 (Niko 27.12.2026, HALLINTA 138 ennallaan): kappaleen valinta soittolistalta, albumilta ja jonosta (musiikki_lista, soittovuoro.valinta), sekoitus
+# listan käynnistyksessä, ja «seuraava» ei peru soittoa, joka on vasta alkamassa. Palvelin ja sovellus tunnistavat nämä lisäosan versiosta.
+LISAOSA_VERSIO = "1.163.0"
 #    HALLINTA 82 (Home 7, Home 1 18.12.2026; versionumero annetaan julkaisussa): lataus_aikataulu – laturin älylataus kotona
 #    (Shelly EVE01 HA:n kautta): virtaraja (number.*, A) ja latauskytkin (switch.*, SAMA laite) jaksoittain, enintään 6 h, palautus ja käsin-ohitus 2 h.
 #    HALLINTA 83 (Home 9, Home 1 18.12.2026; versionumero annetaan julkaisussa): ilmanvaihto_profiili – Valloxin profiili ajastimella (vallox.set_profile).
@@ -729,6 +731,7 @@ HALLINTA_TOIMINNOT = (
     "musiikki_soittolistat",  # MA:n soittolistat {nimi, uri, kuva} ja MA-soittimet {entity_id, nimi}; ei MA → ma: false
     "musiikki_haku",          # {haku, raja}: kappaleet, artistit, albumit, listat ja radiot (musiikkihaku.py)
     "musiikki_jono",          # {entity_id}: nyt soiva ja seuraavat 20
+    "musiikki_lista",         # {uri, alku, raja}: soittolistan tai albumin kappaleet sivuittain
     # ── 🎵 HALLINTA 57: Music Assistant -liitos sovelluksesta (taustatyö + tila) ──
     "musiikki_liita",         # käynnistää liitoksen taustalle (varasto, asennus, käynnistys, integraatio) ja palaa heti
     "musiikki_tila",          # vaihe, viimeisin virhe, asennettu/tila, integraatio, MA:n käyttöönotto, Spotify

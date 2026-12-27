@@ -23,6 +23,6 @@ async def test_jono_ja_haku_palveluista(koti):
         return {koti.kei: {"items": 1, "current_index": 0, "current_item": {"name": "x", "media_item": {"name": "Kappale"}}, "queue_items": []}}
     koti.hass.services.async_register("music_assistant", "get_queue", jono, supports_response=SupportsResponse.ONLY)
     h = hallinta.Hallinta(koti.hass, lambda x: x in koti.jaetut)
-    assert await h.suorita("musiikki_jono", {"entity_id": koti.kei}) == (True, {"nyt": {"nimi": "Kappale", "alarivi": ""}, "seuraavat": [], "yhteensa": 1})
+    assert await h.suorita("musiikki_jono", {"entity_id": koti.kei}) == (True, {"nyt": {"nimi": "Kappale", "alarivi": "", "tunnus": None}, "seuraavat": [], "yhteensa": 1})
     assert await h.suorita("musiikki_jono", {"entity_id": koti.muu}) == (False, {"syy": "soitin_ei_kelpaa"})
     assert await h.suorita("musiikki_haku", {"haku": "xx"}) == (True, {"ma": False, "tulokset": []})
