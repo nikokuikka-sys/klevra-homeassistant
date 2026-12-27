@@ -1190,13 +1190,18 @@ def test_vuodon_kuittaus_koskee_vain_nahtya_vuotoa():
     r = aja(hass, pt.kuittaa_vuoto([e], aika=eka))
     assert r["kuitattu"] is True and r["anturit"] == [e] and rivi(e)["aika"] is None
     r = aja(hass, pt.kuittaa_vuoto([e], aika=eka))
-    assert (r["kuitattu"], r["syy"], r["anturit"]) == (True, "jo_kuitattu", []), "toistettu kuittaus"
+    assert (r["kuitattu"], r["syy"], r["anturit"]) == (True, "jo_kuitattu", []) and "ajat" not in r, "toistettu kuittaus"
     pt.p.vuoto_kuitatut.clear()                          # käynnistyksen jälkeen: märkä, mutta kukaan ei ole kuitannut
-    assert aja(hass, pt.kuittaa_vuoto([e], aika=eka))["syy"] == "eri_halytys"
+    r = aja(hass, pt.kuittaa_vuoto([e], aika=eka))
+    assert r["syy"] == "eri_halytys" and r["ajat"] == {}, "ei kuittaamatonta vuotoa: ei aikaa"
     hass.aseta(e, "off"); Kello.t += 100; hass.aseta(e, "on"); hass.aseta(f, "on"); aja(hass)
     for aika in (eka, eka + 1, "x", True, 0, [eka]):
         r = aja(hass, pt.kuittaa_vuoto([e, f], aika=aika))
         assert (r["kuitattu"], r["syy"]) == (False, "eri_halytys") and sorted(r["marat"]) == sorted([e, f]) and set(pt.p.vuodot) == {e, f}, aika
+    r = aja(hass, pt.kuittaa_vuoto([e, "binary_sensor.etuovi"], aika=eka))
+    assert r["ajat"] == {e: int(Kello.t)}, "vain pyydetyt, joilla on vuoto"
+    assert aja(hass, pt.kuittaa_vuoto([f], aika=aja(hass, pt.kuittaa_vuoto([f], aika=eka))["ajat"][f]))["kuitattu"] is True, "uusi yritys kerrotulla ajalla"
+    hass.aseta(f, "off"); hass.aseta(f, "on"); aja(hass)
     Kello.t += 50; hass.aseta(f, "off"); aja(hass, pt.kuittaa_vuoto([f])); hass.aseta(f, "on"); aja(hass)
     r = aja(hass, pt.kuittaa_vuoto([e, f], aika=rivi(e)["aika"]))
     assert r["anturit"] == [e] and set(pt.p.vuodot) == {f}, "samassa pyynnössä vain ajan mukainen vuoto"

@@ -382,7 +382,9 @@ class PaloturvaHallinta:
             if not nahty:
                 marat = [t.entity_id for t in self.vuotoanturit_tilat() if t.state == "on"]
                 jo = bool(pyydetyt) and all(e not in self.p.vuodot and (e not in marat or e in self.p.vuoto_kuitatut) for e in pyydetyt)
-                return {"kuitattu": jo, "syy": "jo_kuitattu" if jo else "eri_halytys", "anturit": [], "hiljennetyt": [], "marat": marat}
+                # `ajat` = pyydettyjen anturien nykyiset vuodot: sovellus voi kuitata ne seuraavalla painalluksella myös nettikatkossa.
+                return {"kuitattu": jo, "syy": "jo_kuitattu" if jo else "eri_halytys", "anturit": [], "hiljennetyt": [], "marat": marat,
+                        **({} if jo else {"ajat": {e: self.p.vuodot[e]["aika"] for e in pyydetyt if self.p.vuodot.get(e, {}).get("aika")}})}
             pyydetyt = nahty
         marat = [t.entity_id for t in self.vuotoanturit_tilat() if t.state == "on"]
         toimet = self.p.kuittaa_vuoto(time.time(), pyydetyt, marat, kuka=kuka)

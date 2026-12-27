@@ -676,7 +676,7 @@ HALLINTA_TOIMINNOT = (
     "palo_tila",       # hälytyksen tila, varoittimet (tila, paristo, hiljennyskyky), vuotoanturit, venttiili, kaiuttimet, lukot
     "palo_kuittaa",    # {vaara?, kuka?, halytys?} Klevran hälytys seis heti + varoittimen oma hiljennys, jos laitteessa on sellainen
                        #   131: `halytys` = palo.alkoi (s). Eri hälytystä ei kuitata: kuitattu false, syy eri_halytys | halytys_ohi
-    "vuoto_kuittaa",   # 131: {anturit: [märät, jotka käyttäjä näki], aika? (1.167.0: rivin aika, muu vuoto → eri_halytys), kuka?} ääni ja toistuvat ilmoitukset pois; ei venttiiliä eikä vuotolukkoa
+    "vuoto_kuittaa",   # 131: {anturit: [märät, jotka käyttäjä näki], aika? (1.167.0: rivin aika, muu vuoto → eri_halytys ja ajat {anturi: nykyinen aika}), kuka?} ääni ja toistuvat ilmoitukset pois; ei venttiiliä eikä vuotolukkoa
     "palo_asetukset",  # {asetukset: {kuulutus, valot, ilmanvaihto, ilmoitus, ha_ilmoitus, sireeni, vesi_sulku, kaiuttimet, venttiili, ohitetut, kuulutus_vali_s, aanenvoimakkuus}, vahvistettu? (1.167.0: pois kesken hälytyksen, vain kun kaikki hälyttäjät ovat tavoittamattomia)}
     "palo_testaa",     # {huone?} testikuulutus kaiuttimiin ilman hälytystä
     "vesi_avaa",       # vesiventtiili auki (vuodon jälkeen)
