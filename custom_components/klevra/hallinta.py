@@ -2458,6 +2458,15 @@ class Hallinta:
         except PuhallinVirhe as v:
             raise Hylatty(str(v)) from None
 
+    async def _puhallin_sauna_lopeta(self, tiedot):
+        """🧖 {id} → puhaltimen saunatila päättyy heti."""
+        from .puhallin import PuhallinVirhe, puhallin_id
+
+        try:
+            return {"puhallin_sauna": self._puhallin_olio().lopeta_sauna(puhallin_id(tiedot.get("id")))}
+        except PuhallinVirhe as e:
+            raise Hylatty(str(e)) from None
+
     async def _puhallin_poista(self, tiedot):
         from .puhallin import PuhallinVirhe, puhallin_id
 
@@ -6153,6 +6162,22 @@ class Hallinta:
         except Exception as e:  # noqa: BLE001  MA:n virhe näkyy syynä, ei kaada siltaa
             raise Hylatty("music_assistant_virhe", {"virhe": str(e)[:200]}) from None
         return {"ma": True, "soittolistat": soittolistat(v), "soittimet": soittimet[:50]}
+
+    async def _musiikki_haku(self, tiedot):
+        from . import musiikkihaku
+
+        try:
+            return await musiikkihaku.hae(self.hass, tiedot)
+        except musiikkihaku.HakuVirhe as e:
+            raise Hylatty(str(e)) from None
+
+    async def _musiikki_jono(self, tiedot):
+        from . import musiikkihaku
+
+        try:
+            return await musiikkihaku.jono(self.hass, tiedot, self.jaettu)
+        except musiikkihaku.HakuVirhe as e:
+            raise Hylatty(str(e)) from None
 
     async def _sovellukset(self, _tiedot):
         if "hassio" not in set(getattr(self.hass.config, "components", set()) or set()):

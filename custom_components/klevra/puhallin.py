@@ -266,6 +266,7 @@ class OppivatPuhaltimet:
         if anturit:
             self._purut.append(async_track_state_change_event(self.hass, list(anturit), self._muuttui))
         self._purut.append(async_track_time_interval(self.hass, self._minuutti, timedelta(seconds=60)))
+        self._purut.append(self.hass.bus.async_listen("automation_triggered", self._saunatila_ajettu))
         self._anturit = anturit
 
     @callback
@@ -319,6 +320,36 @@ class OppivatPuhaltimet:
             if p is not None and p.state == "on":
                 self.omat[pid] = False
                 await self._ohjaa(pid, False)
+
+    @callback
+    def _saunatila_ajettu(self, tapahtuma):
+        """🧖 «Lopeta saunatila» ajaa automaation `klevra_psaunatila…_pois` ilman laukaisinta (automation.trigger), jolloin tapahtumassa ei ole
+        `source`-kenttää. Silloin myös puhaltimen saunatila päättyy heti. Jäähtymisestä tai kiukaasta päättynyt odottaa kuten ennen."""
+        t = self.hass.states.get(tapahtuma.data.get("entity_id") or "")
+        tunnus = str(t.attributes.get("id") or "") if t is not None else ""
+        if not tunnus.startswith("klevra_psaunatila") or tunnus.endswith("_liike"):
+            return
+        for pid in list(self.data):
+            if not tunnus.endswith("_pois"):
+                self.oppivat[pid].sauna_alkaa()
+            elif tapahtuma.data.get("source") is None:
+                self.lopeta_sauna(pid)
+
+    @callback
+    def lopeta_sauna(self, pid):
+        o = self.oppivat.get(pid)
+        if o is None:
+            raise PuhallinVirhe("puhallinta_ei_loydy")
+        toimi = o.lopeta_sauna(time.time())
+        self._kirjaa_odotus(pid)
+        if toimi == "paalle" and not getattr(self, "palotauko", False):
+            self.omat[pid] = True
+            p = self.hass.states.get(self.data[pid]["puhallin"])
+            if p is None or p.state != "on":
+                self.hass.async_create_task(self._ohjaa(pid, True))
+        self._paivita_anturit(pid)
+        self.hass.async_create_task(self.tallenna())
+        return {"id": pid, "tila": o.tila, "syy": o.syy}
 
     @callback
     def _arvioi(self, pid, ajastettu=False):

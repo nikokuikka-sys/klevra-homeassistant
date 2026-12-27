@@ -126,6 +126,12 @@ def _lisaosa_tiedot(hass, hallinta=None):
     su = hass.data.get("klevra_suojatut")
     if su is not None:
         t["suojatut"] = su.tunniste()
+    # 🎵 Viimeisten soittopyyntöjen tulos ja siirto toisesta huoneesta (soittovuoro.py).
+    sv = hass.data.get("klevra_soittovuoro")
+    if sv is not None:
+        vuorot = sv.kuvaus()
+        if vuorot:
+            t["soittovuorot"] = vuorot
     k = hass.data.get("klevra_kuorma")
     if k is not None:
         try:
@@ -264,6 +270,9 @@ async def _kaynnista_merkinta(hass, entry):
     paloturva = PaloturvaHallinta(hass)
     await paloturva.lataa()
     hass.data[PALOTURVA_AVAIN] = paloturva
+    from . import soittovuoro
+
+    soittovuoro.hae(hass)        # 🎵 kuulutukset ja soitinkomennot muistiin heti alusta
     if getattr(hass, "is_running", False):
         paloturva.aloita()
     else:
@@ -1101,6 +1110,11 @@ class Klevrasilta:
             if self.suodatin and not self._jaettu(entiteetti):
                 _LOGGER.warning("Klevra: %s ei ole jaettu Klevraan, komento ohitetaan", entiteetti)
                 return
+            # 🎵 Soivan musiikin siirto huoneesta toiseen: ainoa komento, jonka palvelu on eri lajia kuin laite. Kentät tarkistaa soittovuoro.siirra.
+            if palvelu == "music_assistant.transfer_queue":
+                if not str(entiteetti).startswith("media_player.") or not self._soitto(entiteetti, tiedot, komento, palvelu):
+                    _LOGGER.warning("Klevra: %s / %s hylattiin (soitin_ei_kelpaa), ohitetaan", palvelu, entiteetti)
+                return
             pari, syy = tarkista_palvelu(entiteetti, palvelu, tiedot)   # 🎵 HALLINTA 51: myös kentät (play_media, join)
             if pari is None:
                 _LOGGER.warning(
@@ -1114,6 +1128,8 @@ class Klevrasilta:
 
             virta = puhdas.pop(VIRTA_KENTTA, False)      # aina pois: Home Assistant hylkäisi tuntemattoman kentän
 
+            if nimi == "play_media" and self._soitto(entiteetti, puhdas, komento):
+                return
             try:
                 await kutsu(self.hass, domain, nimi, puhdas, virta_asetuksista=virta, blocking=False, context=komentokonteksti.uusi(self.hass))
             except SuojattuVirhe:
@@ -1121,6 +1137,35 @@ class Klevrasilta:
         except Exception as e:  # noqa: BLE001
             # Sivuvaikutus: yhden komennon kaatuminen ei saa pysäyttää siltaa.
             _LOGGER.error("Klevra: komennon suoritus epaonnistui: %s", e)
+
+    def _soitto(self, entiteetti, tiedot, komento, palvelu="media_player.play_media"):
+        """🎵 Music Assistantin soitto tai siirto taustalla: silta ei odota, mutta virhe ja siirtynyt huone kerrotaan palvelimelle (soittovuoro.py).
+        False = muu soitin, tavallinen komento."""
+        from . import komentokonteksti, soittovuoro
+        from .suojatut import SuojattuVirhe, kutsu
+
+        s = soittovuoro.hae(self.hass)
+        if s.merkinta(entiteetti) is None:
+            return False
+
+        async def laheta(d):
+            await kutsu(self.hass, *palvelu.split("."), d, blocking=True, context=komentokonteksti.uusi(self.hass))
+
+        async def aja():
+            valinnat = {"tunnus": komento.get("id"), "ika_s": komento.get("ika_s"),
+                        "ilmoita": lambda: self.hass.async_create_background_task(self.laheta_heti([entiteetti]), "klevra_soiton_tulos")}
+            try:
+                if palvelu == soittovuoro.SIIRTO:
+                    await s.siirra(entiteetti, tiedot, laheta, self._jaettu, **valinnat)
+                else:
+                    await s.soita(entiteetti, tiedot, laheta, self._jaettu, **valinnat)
+            except SuojattuVirhe:
+                _LOGGER.warning("Klevra: %s / %s hylattiin (laite_suojattu), ohitetaan", palvelu, entiteetti)
+            except Exception as e:  # noqa: BLE001 — koodi on jo tuloksessa; Music Assistantin tekstiä ei kirjata
+                _LOGGER.warning("Klevra: %s / %s ei onnistunut (%s)", palvelu, entiteetti, soittovuoro.virheen_koodi(e) or type(e).__name__)
+
+        self.hass.async_create_background_task(aja(), "klevra_soitto")
+        return True
 
     async def _aja_hallinta(self, tehtava):
         """Suorita yksi hallintatehtävä ja jätä tulos lähtemään."""
