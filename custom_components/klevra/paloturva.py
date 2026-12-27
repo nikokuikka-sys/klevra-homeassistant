@@ -548,7 +548,7 @@ class PaloturvaHallinta:
         lahti = False
 
         def jatkuu():
-            return n == self._suora_n
+            return n == self._suora_n and self.p.aktiivinen
 
         def varalle(soittimet):
             if soittimet and jatkuu():

@@ -467,6 +467,8 @@ async def sauna(hass, yhdistetty):
     async def puhu(kutsu):
         kutsut.append(kutsu)
     hass.services.async_register("tts", "speak", puhu)
+    hass.services.async_register("media_player", "play_media", puhu)
+    yhdistetty.k.asetukset["hiljaiset"] = None
     yhdistetty.k.kaynnista()
     await asyncio.sleep(0.05)
     yhdistetty.l.pyynnot.clear()
@@ -507,6 +509,60 @@ async def test_sauna_tunnistamaton_klevran_kaiutin_ei_kuuluta_kahdesti(hass, sau
     hass.states.async_set(outo.entity_id, "idle")
     await sauna.kuuluta("Sauna on lämmin", outo.entity_id)
     assert [x["kaiuttimet"] for x in await sauna.odota()] == ["k_1"]
+
+
+async def test_sauna_kohteena_laite_alue_tai_tunniste(hass, sauna):
+    from homeassistant.helpers import area_registry as ar, label_registry as lr
+    e = er.async_get(hass).async_get(sauna.soitin)
+    alue, tunniste = ar.async_get(hass).async_create("Kylpyhuone"), lr.async_get(hass).async_create("Kaiutin")
+    dr.async_get(hass).async_update_device(e.device_id, area_id=alue.id, labels={tunniste.label_id})
+    media = {"media_content_id": "media-source://tts/tts.x?message=Sauna+on+l%C3%A4mmin", "media_content_type": "music"}
+    for n, kohde in enumerate(({"device_id": e.device_id}, {"area_id": [alue.id]}, {"label_id": tunniste.label_id}, {"entity_id": "all"}), 1):
+        sauna.t.kello[0] += 3600
+        await hass.services.async_call("media_player", "play_media", {**media, **kohde}, blocking=True)
+        kuulutukset = await sauna.odota()
+        assert len(kuulutukset) == n and kuulutukset[-1]["kaiuttimet"] == "k_2", kohde
+    sauna.t.kello[0] += 3600
+    await hass.services.async_call("media_player", "play_media", {**media, "area_id": "muu"}, blocking=True)
+    assert (await sauna.odota())[-1]["kaiuttimet"] == "k_1,k_2"
+
+
+async def test_sauna_asetus_ja_hiljaiset_tunnit(hass, sauna, monkeypatch):
+    from homeassistant.util import dt
+    t = sauna.t
+    async def soi():
+        t.kello[0] += 3600
+        t.l.pyynnot.clear()
+        await sauna.kuuluta("Sauna on lämmin", "media_player.keittio")
+        return len(await sauna.odota())
+    nyt = dt.now()
+    monkeypatch.setattr(dt, "now", lambda *_a: nyt.replace(hour=23, minute=30))
+    ok, r = await aja(t, "kaiuttimet_asetukset", hiljaiset={"alku": "23:00", "loppu": "07:00"})
+    assert ok and r["asetukset"] == {"sauna_kaikkiin": True, "hiljaiset": {"alku": "23:00", "loppu": "07:00"}} and await soi() == 0
+    monkeypatch.setattr(dt, "now", lambda *_a: nyt.replace(hour=12, minute=0))
+    assert await soi() == 1
+    assert (await aja(t, "kaiuttimet_asetukset", sauna_kaikkiin=False))[0] and await soi() == 0
+    # Tallentuu, ja näkyy tilassa.
+    uusi = K.Kaiuttimet(hass)
+    await uusi.lataa()
+    assert uusi.asetukset == {"sauna_kaikkiin": False, "hiljaiset": {"alku": "23:00", "loppu": "07:00"}}
+    assert (await aja(t, "kaiuttimet_tila"))[1]["kaiuttimet_tila"]["asetukset"]["sauna_kaikkiin"] is False
+    for huono in ({}, {"sauna_kaikkiin": "ei"}, {"hiljaiset": {"alku": "25:00", "loppu": "07:00"}}, {"sauna_kaikkiin": True, "muu": 1}):
+        assert (await aja(t, "kaiuttimet_asetukset", **huono))[1]["syy"] == "vaara_pyynto"
+    assert (await aja(t, "kaiuttimet_asetukset", sauna_kaikkiin=True, hiljaiset=None))[0] and await soi() == 1
+
+
+async def test_hitaan_lisaosan_syy_ehtii_palvelimen_aikarajaan(yhdistetty, monkeypatch):
+    assert K.PYYNTO_RAJA_S + K.ESTE_RAJA_S <= 6
+    async def jumissa():
+        await asyncio.sleep(30)
+    monkeypatch.setattr(yhdistetty.sv, "async_get_addon_info", jumissa)
+    monkeypatch.setattr(K, "PYYNTO_RAJA_S", 0.05)
+    monkeypatch.setattr(K, "ESTE_RAJA_S", 0.05)
+    yhdistetty.l.viive = 5
+    async with asyncio.timeout(3):
+        assert (await aja(yhdistetty, "kaiuttimet_tila"))[1]["kaiuttimet_tila"]["tila"] == "lisaosa_ei_vastaa"
+        assert (await aja(yhdistetty, "kaiutin_kokeile", tunnus="k_1"))[1]["syy"] == "lisaosa_ei_vastaa"
 
 
 async def test_sauna_kaikki_jo_kohteena(sauna):

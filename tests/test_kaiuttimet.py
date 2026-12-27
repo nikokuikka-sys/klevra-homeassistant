@@ -34,12 +34,15 @@ def test_samannimiset_erottuvat_numerolla():
     assert [x["erottelu"] for x in r] == ["1", None, "2"]
 
 
-@pytest.mark.parametrize("t", ["Sauna lämpenee", "Sauna on lämmin", "Sauna on lämmin, 72 astetta", "Kiuas on lämmennyt", "SAUNA ON VALMIS"])
+@pytest.mark.parametrize("t", ["Sauna lämpenee", "Sauna on lämmin", "Sauna on lämmin, 72 astetta", "Kiuas on lämmennyt", "SAUNA ON NYT LÄMMIN!", "Hei. Saunan lämmitys on alkanut.",
+                               "Sauna on nyt 70 astetta ja lämpenee", "Sauna: lämpenee", "Sauna on kohta lämmin. Pyyhkeet ovat kuivurissa.", "Onko nälkä? Sauna on lämmin."])
 def test_saunan_kuulutus_tunnistetaan(t):
     assert K.on_saunakuulutus(t)
 
 
-@pytest.mark.parametrize("t", ["Palohälytys! Sauna: savua havaittu. Valmistaudu poistumaan.", "Häkä! Sauna ei ole valmis", "Joku on ovella", "Saunan ovi on auki", "Olohuone on lämmin", "", None])
+@pytest.mark.parametrize("t", ["Palohälytys! Sauna: savua havaittu. Valmistaudu poistumaan.", "Häkä! Sauna ei ole valmis", "Joku on ovella", "Saunan ovi on auki", "Saunan siivous on valmis", "Sauna ei lämpene", "Sauna ei ole lämmin", "Laita se saunaan kuivumaan",
+                               "Onko sauna lämmin?", "Kun sauna on lämmin, sammuta valot", "Sauna on valmis", "Saunassa on savua, kiuas palaa",
+                               "Olohuone on lämmin", "", None])
 def test_muu_kuulutus_ei_ole_saunan(t):
     assert not K.on_saunakuulutus(t)
 
@@ -259,8 +262,19 @@ def test_hidas_lisaosa_varatie_alkaa_ennen_vastausta(monkeypatch):
     monkeypatch.setattr(T.P, "SUORA_VARA_S", 0.02)
     hass, _pt = palo(Lisaosa(viive=0.2))
     assert kohteet(hass) == [["media_player.keittio"], ["media_player.olohuone"]]      # kerran, vaikka lisäosa soi lopulta
+    hass, _pt = palo(Lisaosa(viive=0.2, kuuluu=["k_2"]))
+    assert kohteet(hass) == [["media_player.keittio"], ["media_player.olohuone"]]
     hass, _pt = palo(Lisaosa(viive=0))
     assert kohteet(hass) == [["media_player.keittio"]]
+
+
+def test_heti_kuitattu_halytys_ei_soi_kaiuttimista():
+    l = Lisaosa()
+    hass, pt = T.koti()
+    hass.data["klevra_kaiuttimet"] = l
+    hass.aseta(SAVU, "on")
+    T.aja(hass, pt.kuittaa())
+    assert HILJAA not in l.kutsut
 
 
 def toisto(hass):
@@ -341,3 +355,9 @@ def test_kaista_ei_jonota_asennuksia():
     f = lambda t: R.Tehtavajako.kaista({"toiminto": t})
     assert f("kaiuttimet_tila") == f("kaiutin_tehtava") == "luku"
     assert f("kaiutin_ohjaa") == f("kaiutin_liita") == f("kaiuttimet_asenna") == "kaiuttimet"
+
+
+@pytest.mark.parametrize("nyt,alku,loppu,odotus", [("23:00", "23:00", "07:00", True), ("06:59", "23:00", "07:00", True), ("07:00", "23:00", "07:00", False), ("22:59", "23:00", "07:00", False),
+                                                  ("13:00", "12:00", "14:00", True), ("14:00", "12:00", "14:00", False), ("11:59", "12:00", "14:00", False), ("12:00", "12:00", "12:00", False)])
+def test_hiljaiset_tunnit(nyt, alku, loppu, odotus):
+    assert K.hiljaista(nyt, alku, loppu) is odotus

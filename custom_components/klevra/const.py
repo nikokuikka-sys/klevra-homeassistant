@@ -738,6 +738,7 @@ HALLINTA_TOIMINNOT = (
     # ── 🔊 Kaiuttimet (Niko 27.12.2026, kaiuttimet.py; HALLINTA 138 ennallaan, palvelin tunnistaa integraation versiosta 1.161.0). Ei Bluetooth-osoitteita. ──
     "kaiuttimet_tila",     # {} → {kaiuttimet_tila: {tila, kaiuttimet, halytys, …}}; vain luku
     "kaiuttimet_asenna",   # {vahvistettu: true} → {aloitettu}; asennus, päivitys, käynnistys ja avain taustalla
+    "kaiuttimet_asetukset",  # {sauna_kaikkiin?, hiljaiset?: {alku, loppu}|null} → {asetukset}
     "kaiutin_haku",        # {kesto_s?} → {tehtava}
     "kaiutin_tehtava",     # {id, peru?} → {tehtava}
     "kaiutin_liita",       # {loyto, nimi, huone, ylita_suositus?} → {tehtava}

@@ -6227,6 +6227,9 @@ class Hallinta:
             raise Hylatty("vahvista", {"viesti": "Vahvista ensin asennus."})
         return await self._kaiutin("asenna", tiedot)
 
+    async def _kaiuttimet_asetukset(self, tiedot):
+        return await self._kaiutin("aseta_asetukset", tiedot)
+
     async def _kaiutin_haku(self, tiedot):
         return await self._kaiutin("haku", tiedot)
 
