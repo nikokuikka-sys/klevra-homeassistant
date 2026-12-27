@@ -16,12 +16,14 @@ from collections import deque
 from statistics import median
 
 from .aani import AaniVirhe, Virta
+from .kunto import Mittari
 from .loki import harvaan, kunnossa
 
 _LOKI = logging.getLogger(__name__)
 
 PALA_MS = 20
 PUSKURI_MS = 400         # kestää Bluetoothin ryöpyt ja Pythonin tauot; soittimen ilmoittama ennakko (700 ms) on tätä pidempi
+JUMI_S = 0.05            # näin kauan täynnä pysynyt puskuri: mitataan, onko radio jumissa
 VARA_MS = 40             # näin läheltä soivaa kohtaa puskuria ei enää kirjoiteta uudelleen
 HAIVYTYS_MS = 10
 MITTAUS_US = 3_000_000   # aikajana on tämän mittaisen ikkunan mediaani
@@ -197,8 +199,9 @@ class Jono:
 
 
 class Toistin:
-    def __init__(self, nimi, nyt, soittoaika, virta=Virta):
+    def __init__(self, nimi, nyt, soittoaika, virta=Virta, mittari=None):
         self.nimi, self.nyt, self.soittoaika, self._avaa = nimi, nyt, soittoaika, virta
+        self.mittari = mittari or Mittari()
         self.nielu = None
         self.vaimennus = 1.0
         self.virhe = None
@@ -232,6 +235,10 @@ class Toistin:
         with self._lukko:
             if self._jono is not None and not self._loppunut:
                 self._jono.lisaa(aika, data)
+                ennakko = (self.soittoaika(aika) - self.nyt()) / 1000
+                self.mittari.pienin("ennakko", ennakko)
+                if ennakko < PUSKURI_MS:
+                    self.mittari.laske("myohassa")
         self._heraa.set()
 
     def tyhjenna(self, alkaen=None):
@@ -275,7 +282,18 @@ class Toistin:
 
     # ── Säie ──
 
+    @property
+    def muoto(self):
+        return self._muoto
+
+    @property
+    def kaynnissa(self):
+        """Kuuluuko musiikkia juuri nyt."""
+        j = self._jono
+        return bool(self._aikajana and j and j.kaynnissa)
+
     def _haitta(self, laji):
+        self.mittari.laske(laji)
         self._haitat.append((time.monotonic(), laji))
         if self.patkii():
             harvaan(_LOKI, logging.WARNING, ("patkii", self.nimi), "Ääni pätkii (%s): %s", self.nimi, self.mittaus())
@@ -307,6 +325,7 @@ class Toistin:
                         self.virhe = None
                         kunnossa(("virta", self.nimi))
                         self._aikajana, self._nopeus, saadetty = Aikajana(), muoto[0], 0
+                        kierros, mitattu = None, 0.0
                         muisti, taso, vajaa = bytearray(), self.vaimennus, False      # puskurissa oleva ääni vaimentamatta
                         with self._lukko:
                             self._leikkaa = False
@@ -314,6 +333,12 @@ class Toistin:
                     kehys = 2 * muoto[1]
                     pala = muoto[0] * PALA_MS // 1000 * kehys
                     vapaata = virta.vapaata()
+                    hetki = time.monotonic()
+                    if self._jono.kaynnissa:
+                        self.mittari.soi(max(0, virta.tavoite - vapaata) / kehys / muoto[0] * 1000)
+                        if kierros is not None:
+                            self.mittari.suurin("tauko", (hetki - kierros) * 1000)
+                    kierros = hetki
                     if self._leikkaa or self.vaimennus != taso:
                         # Muutos kuuluu heti eikä vasta pitkän puskurin jälkeen: muuten kuulutus alkaisi täyden musiikin päälle.
                         with self._lukko:
@@ -326,28 +351,39 @@ class Toistin:
                         if leikkaa:
                             muisti = bytearray(len(muisti))
                         taso = uusi
-                    if vapaata < pala:
+                    nyt, aika = self.nyt(), self._aikajana
+                    tilaa = vapaata >= pala
+                    # Tahdistus mittaa vain kirjoittaessaan, aina samassa kohdassa kaiuttimen lukurytmiä. Jos puskuri pysyy täynnä,
+                    # radio voi olla jumissa: silloin mitataan vain radiota.
+                    if tilaa or (self._jono.kaynnissa and hetki - mitattu > JUMI_S):
+                        viive, mitattu = virta.uusi_viive_us(tilaa), hetki
+                        if virta.mitattu_tahtiin:
+                            aika.mittaa(nyt, viive)
+                        if viive is not None and self._jono.kaynnissa:
+                            self.mittari.nielu(virta.vajaus_us)
+                    if not tilaa:
                         time.sleep(0.004)
                         continue
-                    nyt = self.nyt()
-                    aika = self._aikajana
-                    aika.mittaa(nyt, virta.uusi_viive_us())
                     with self._lukko:
                         j = self._jono
                         oli, vajaa = vajaa, j.kaynnissa and vapaata >= virta.tavoite
                         if vajaa and not oli:
                             self._haitta("tyhjeni")
-                        hypyt = j.hypyt
+                        hypyt, soi = j.hypyt, j.kaynnissa
                         data = j.ota(pala, aika.seuraava())
                         tyhja, nopeus = not j.palat, j.nopeus
                         if j.hypyt != hypyt:
                             self._haitta("hyppy")
+                        elif soi and not j.kaynnissa and tyhja and not self._loppunut:
+                            self.mittari.laske("loppui")
                     virta.kirjoita(vaimenna(data, taso))
                     aika.kirjoitettu += len(data) / kehys * 1e6 / self._nopeus
                     muisti += data
                     del muisti[:-virta.tavoite]
                     if abs(nopeus - self._nopeus) >= NOPEUS_ASKEL and nyt - saadetty > 1_000_000:
                         saadetty = nyt
+                        # Paluu täsmälleen kaiuttimen taajuuteen vaihtaa PulseAudion muuntimen tilaa ja napsahtaa. 1 Hz:n päässä ei.
+                        nopeus += nopeus == muoto[0]
                         if virta.nopeudeksi(nopeus):
                             self._nopeus = nopeus
                 except AaniVirhe as e:

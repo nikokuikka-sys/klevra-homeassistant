@@ -17,6 +17,10 @@ Tarkistettu 27.12.2026. Merkintä **[todettu]** = nähty lähteessä tai ajettu 
 - **Bittinopeus:** SBC-koodekin tavallinen laatu on 328 kbit/s (44,1 kHz, joint stereo, bitpool 53) [todettu,
   [Wikipedia](https://en.wikipedia.org/wiki/SBC_(codec)), [LineageOS](https://lineageos.org/engineering/Bluetooth-SBC-XQ)]. Kolme kaiutinta on siis noin 1 Mbit/s
   ennen Bluetoothin omaa lisäkuormaa ja uudelleenlähetyksiä. Lähdettä sille, miten tarkasti radio jakaa ajan usean kaiuttimen kesken, ei löytynyt.
+- **Kun radio jää jälkeen, PulseAudio heittää ääntä pois** eikä kerro siitä ohjelmille [todettu, `module-bluez5-device.c`: yli kahden lohkon viive ohitetaan].
+  «Äänen kunto» päättelee takkuilun siitä, että kaiuttimen puskurissa on sovittua vähemmän ääntä. Samaa silmukkaa jäljittelevässä mallissa se löysi jokaisen
+  äänen katkaisseen tilanteen eikä antanut vääriä hälytyksiä ehjällä radiolla; oikealla radiolla raja on [mitattava].
+- Haku ja puuttuvan kaiuttimen kutsuminen käyttävät samaa radiota kuin musiikki. Kuinka paljon ne haittaavat Pi 4:llä, on [mitattava].
 - PulseAudion #880:n teksti luettiin vain hakutuloksen tiivistelmästä, koska sivu ei auennut työympäristöstä.
 
 ## Milloin USB-sovitin kannattaa ostaa

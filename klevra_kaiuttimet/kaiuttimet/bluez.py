@@ -266,6 +266,21 @@ class Bluetooth:
         p = self.oliot.get(polku, {}).get(AKKU, {}).get("Percentage") if polku else None
         return int(p) if p is not None else None
 
+    def siirto(self, osoite):
+        """Avoinna oleva ääniyhteys: {koodekki, bitpool}. SBC:n asetusten neljäs tavu on suurin bitpool (A2DP 4.3.2)."""
+        polku, _ = self.laite(osoite)
+        for p, o in self.oliot.items():
+            t = o.get(SIIRTO)
+            if polku and t and p.startswith(polku + "/"):
+                koodi, a = t.get("Codec"), bytes(t.get("Configuration") or b"")
+                return {"koodekki": {0: "sbc", 2: "aac"}.get(koodi), "bitpool": a[3] if koodi == 0 and len(a) == 4 else None}
+        return {}
+
+    def haku_kay(self, sovitin_osoite=None):
+        """Hakeeko mikä tahansa ohjelma laitteita (myös Home Assistantin oma Bluetooth)."""
+        return any(bool(o[SOVITIN].get("Discovering")) for o in self.oliot.values()
+                   if SOVITIN in o and sovitin_osoite in (None, "", o[SOVITIN].get("Address")))
+
     # ── Toimet ──
 
     async def _varmista_paalla(self, s):
@@ -283,12 +298,13 @@ class Bluetooth:
         await self._varmista_paalla(s)
         ennen = {p for p in self.oliot}
         try:
-            await self._kutsu(s["polku"], SOVITIN, "SetDiscoveryFilter", "a{sv}", [{"Transport": Variant("s", "bredr")}])
-            await self._kutsu(s["polku"], SOVITIN, "StartDiscovery")
-        except _BluezVirhe as e:
-            _LOKI.warning("Haku ei käynnistynyt: %s", e)
-            raise Virhe("kaynnissa" if "InProgress" in e.nimi else "bluetooth_ei_vastaa") from None
-        try:
+            # Käynnistys on saman finally-lohkon sisällä: peruutus voi osua hetkeen, jolloin haku jo käy mutta vastaus on matkalla.
+            try:
+                await self._kutsu(s["polku"], SOVITIN, "SetDiscoveryFilter", "a{sv}", [{"Transport": Variant("s", "bredr")}])
+                await self._kutsu(s["polku"], SOVITIN, "StartDiscovery")
+            except _BluezVirhe as e:
+                _LOKI.warning("Haku ei käynnistynyt: %s", e)
+                raise Virhe("kaynnissa" if "InProgress" in e.nimi else "bluetooth_ei_vastaa") from None
             for jaljella in range(int(kesto_s), 0, -1):
                 tulos(self._loydetyt(s, ennen), jaljella)
                 await asyncio.sleep(1)

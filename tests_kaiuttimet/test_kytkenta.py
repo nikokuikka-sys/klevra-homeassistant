@@ -113,6 +113,15 @@ async def test_toistuva_katkaisu_kerrotaan_oikein(talo, bluez):
     assert not bluez.tunnetut and k.katkoo == 96
 
 
+async def test_haun_peruutus_heti_alussa_pysayttaa_radion(talo, bluez):
+    """Peruutus osuu hetkeen, jolloin BlueZ on jo aloittanut haun mutta vastaus on matkalla."""
+    tid = (await talo("POST", "haku", {"kesto_s": 60}))[1]["tehtava"]["id"]
+    while not any(bluez.haku.values()):
+        await asyncio.sleep(0)
+    await talo("DELETE", f"tehtavat/{tid}")
+    await odota(lambda: not any(bluez.haku.values()), 3, "haku jäi käyntiin")
+
+
 async def test_agentti_hylkaa_vieraan(talo, bluez):
     bluez.lisaa(Kaiutin(A, "Esimerkki 3"))
     await talo.p.hae(1).ajo
