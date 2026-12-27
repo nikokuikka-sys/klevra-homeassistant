@@ -32,6 +32,7 @@ YRITYSVALIT = (5, 10, 20, 40, 80, 160, 300)     # sekuntia; viimeinen toistuu
 TIHEAT_YRITYKSET = 3                             # näin monta kertaa puuttuvaa kutsutaan tavalliseen tahtiin myös musiikin aikana
 SOITON_AIKANA_S = 300                           # toisen kaiuttimen soidessa puuttuvaa kutsutaan enintään näin usein: kutsu vie radion sekunneiksi
 AANI_ODOTUS_S = 20
+SOITTOVIRHEET = ("musiikki_ei_soi", "aani_patkii")      # voivat olla totta, vaikka kaiutin on yhdistetty; muut virheet eivät
 ALKU_ODOTUS_S = 2.5                             # näin kauan kuulutuksen vastaus odottaa, että ääni alkaa
 AVAUSVALIT = (1, 2, 5, 10, 30)                  # Bluetooth-palvelun uudelleenavaus
 SIGNAALI_VALI_S = 5
@@ -484,6 +485,8 @@ class Palvelu:
                 k.tieto.voimakkuus, k.tieto.mykistetty = n["voimakkuus"], n["mykistetty"]
                 self.varasto.tallenna()
                 await k.soitin.ilmoita()
+        if (k.virhe or {}).get("koodi") not in SOITTOVIRHEET:
+            k.virhe = None                                 # yhteys ja ääni ovat kunnossa: myöhässä päättynyt yritys ei jätä vanhaa virhettä riville
         k.luettu = n
         k.nielutieto = n or k.nielutieto
         k.akkuvahti.lue(self.bt.akku(k.tieto.osoite))      # ennen pitoääntä: vähissä oleva akku ei saa edes hetken pitoa
@@ -493,7 +496,7 @@ class Palvelu:
         uusi = None if t is None else "musiikki_ei_soi" if t.virhe else "aani_patkii" if t.patkii() else None
         if uusi and uusi != oli:
             k.aseta_virhe(Virhe(uusi))
-        elif not uusi and oli in ("musiikki_ei_soi", "aani_patkii"):
+        elif not uusi and oli in SOITTOVIRHEET:
             k.virhe = None
 
     async def _musiikkiprofiili(self, k):

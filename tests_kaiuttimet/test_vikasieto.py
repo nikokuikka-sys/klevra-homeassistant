@@ -269,16 +269,43 @@ async def test_oma_taso_kesken_luvun(talo, bluez):
 
 
 async def test_patkii_poistuu_itsestaan(talo, bluez, monkeypatch):
-    from kaiuttimet.virheet import Virhe
     x = await talo.lisaa(bluez.lisaa(Kaiutin(A, "E")), "Eteinen")
     k = talo.p.kaiuttimet[x["tunnus"]]
     monkeypatch.setattr("kaiuttimet.toisto.Toistin.patkii", lambda _s: True)
     await odota(lambda: (k.virhe or {}).get("koodi") == "aani_patkii", mita="pätkiminen näkyy")
+    ensin = k.virhe
+    await asyncio.sleep(1.3)
+    assert k.virhe is ensin, "ilmoituksen aika ei saa vaihtua joka kierroksella"
     monkeypatch.setattr("kaiuttimet.toisto.Toistin.patkii", lambda _s: False)
     await odota(lambda: k.virhe is None, mita="ilmoitus poistuu")
-    k.aseta_virhe(Virhe("ei_vastaa"))
-    await asyncio.sleep(1.5)
-    assert k.virhe["koodi"] == "ei_vastaa"
+
+
+@pytest.mark.parametrize("koodi", ["ei_vastaa", "aani_ei_valmis", "yhteys_katkesi", "varattu_toisella"])
+async def test_yhteysvirhe_poistuu_kun_kaiutin_on_yhdistetty(talo, bluez, koodi):
+    """Nikon video 27.12.2026: rivillä luki yhtä aikaa «Yhdistetty» ja «Kaiutin ei vastaa». Yritys päättyi virheeseen vasta, kun
+    kaiutin oli jo itse palannut."""
+    from kaiuttimet.virheet import Virhe
+    x = await talo.lisaa(bluez.lisaa(Kaiutin(A, "E")), "Eteinen")
+    k = talo.p.kaiuttimet[x["tunnus"]]
+
+    async def myohassa(_k):
+        raise Virhe(koodi)
+    talo.p._yhdista = myohassa
+    await talo.p._yrita(k)
+    assert k.virhe["koodi"] == koodi and k.tila == "yhdistetty"
+    await odota(lambda: k.virhe is None, 4, "vanha virhe poistuu")
+    assert (await talo.kaiutin(x["tunnus"]))["virhe"] is None
+
+
+async def test_yhteysvirhe_jaa_kun_kaiutin_on_poissa(talo, bluez, monkeypatch):
+    monkeypatch.setattr("kaiuttimet.palvelu.YRITYSVALIT", (60,))
+    laite = bluez.lisaa(Kaiutin(A, "E"))
+    x = await talo.lisaa(laite, "Eteinen")
+    k = talo.p.kaiuttimet[x["tunnus"]]
+    bluez.katkea(laite)
+    await odota(lambda: k.nielu is None, 5, "kaiutin poissa")
+    await asyncio.sleep(2.2)
+    assert k.tila != "yhdistetty" and k.virhe["koodi"] in ("ei_vastaa", "aani_ei_valmis")
 
 
 async def test_liukusaadin_ei_kirjoita_levylle_joka_askeleella(talo, bluez, monkeypatch):
