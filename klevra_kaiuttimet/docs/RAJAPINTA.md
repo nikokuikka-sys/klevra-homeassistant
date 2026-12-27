@@ -15,7 +15,8 @@ Kentät voivat lisääntyä v1:ssä, mutta nykyisiä ei poisteta eikä niiden me
 - Avain on lisäosan asetus `rajapinta_avain` (vähintään 32 merkkiä). Integraatio arpoo sen ja asettaa sen Supervisorin kautta samalla tavalla kuin
   etäyhteyden tunnelitokenin, ja käynnistää lisäosan uudelleen. **Tyhjä avain = rajapinta kiinni**, vain ingress toimii.
 - Sovellus (iPhone) ei kutsu tätä suoraan eikä saa avainta: pyyntö kulkee integraation kautta.
-- Muuttavat pyynnöt (`POST`, `PATCH`, `DELETE`) vaativat `Content-Type: application/json` (tai `audio/wav` kuulutuksessa), muuten 415. Tämä estää
+- Muuttavat pyynnöt (`POST`, `PATCH`, `DELETE`) vaativat `Content-Type: application/json` (tai `audio/wav` kuulutuksessa), muuten 415.
+  WAV kelpaa myös nimillä `audio/x-wav`, `audio/wave` ja `audio/vnd.wave`. Tämä estää
   vieraan verkkosivun lomakepyynnöt. Runko enintään 64 kt, kuulutuksen ääni enintään 12 Mt (60 s, 48 kHz, stereo).
 
 ## Virheet
@@ -153,9 +154,11 @@ ja mykistys palautuvat lopuksi.
 - Kysely tai JSON-kentät: `laji` = `palo` | `sauna` | `muu` (pakollinen), `voimakkuus` 1–100 (oletus palo 100, sauna 45, muu 40), `kaiuttimet` = tunnukset pilkulla erotettuina
   (oletus kaikki; tyhjä lista = ei yhtään; **palossa ohitetaan, aina kaikki**).
 - `palo` keskeyttää muut kuulutukset, hiljentää musiikin kokonaan ja soittaa hälytysäänen ennen puhetta. Muut odottavat vuoroaan; palon aikana ne hylätään.
-  Musiikki pysyy hiljaa ja voimakkuus nostettuna `POST /api/v1/palo/ohi` -kutsuun asti, kuitenkin enintään 90 s viimeisestä palokuulutuksesta.
-  Lähetä palokuulutus uudelleen 30 s välein, kunnes hälytys kuitataan.
+  Musiikki pysyy hiljaa ja voimakkuus nostettuna `POST /api/v1/palo/ohi` -kutsuun asti, kuitenkin enintään `2 × vali_s + 30` s viimeisestä palokuulutuksesta (vähintään 90 s, ilman kenttää `vali_s` 630 s).
+  Lähetä palokuulutus uudelleen, kunnes hälytys kuitataan, ja kerro väli kentässä `vali_s` (10–300).
+- `halytys` (valinnainen, enintään 64 merkkiä, vain palossa): hälytyksen oma tunnus. Kuittaa samalla tunnuksella, niin vanhan hälytyksen kuittaus ei katkaise uutta.
 - **Palohälytys soi aina.** Jos puhe ei kelpaa (väärä muoto, liian pitkä tai suuri), vastaus on silti 200, hälytysääni soi ja `varoitus` kertoo syyn.
+  Myös väärä `Content-Type` (esim. `audio/mpeg`) tuottaa hälytysäänen, ei 415:tä. Selaimen sivulta (ingress) lomaketyypit torjutaan silti.
   Anna `laji=palo` kyselyssä, kun lähetät ääntä. Muissa lajeissa kelvoton ääni on 400.
 - Katkenneeseen kaiuttimeen yritetään palossa heti uudelleen yhteyttä.
 
@@ -168,10 +171,14 @@ ja mykistys palautuvat lopuksi.
 
 `syy` voi olla myös `varattu`: tärkeämpi kuulutus on käynnissä tai jono on täynnä.
 
-`kuuluu: true` tarkoittaa, että ääni lähetettiin yhdistettyyn kaiuttimeen. Bluetooth ei kerro, kuuliko sen kukaan. Vastaus on 200, vaikka osa ei kuulu:
+Vastaus tulee, kun ääni on alkanut tai epäonnistunut, viimeistään noin 2,5 sekunnissa: käytä vähintään 5 s aikarajaa. Jos ääni ei ala, `kuuluu` on `false`
+ja `syy` `aani_ei_valmis`.
+
+`kuuluu: true` tarkoittaa, että kaiutin otti ääntä vastaan tai kuulutus odottaa vuoroaan soivan kuulutuksen perässä. Bluetooth ei kerro, kuuliko sen kukaan. Vastaus on 200, vaikka osa ei kuulu:
 kutsuja näyttää `kuuluu: false` -rivit. Jos yhtään kaiutinta ei ole, lista on tyhjä.
 
 ### `POST /api/v1/palo/ohi`
-`{}` → `{"palo_kaynnissa": false}`. Palauttaa voimakkuuden, mykistyksen ja musiikin.
+`{"halytys": "<tunnus>"}` → `{"palo_kaynnissa": false}`. Kun viimeinenkin hälytys on ohi, voimakkuus, mykistys ja musiikki palautuvat.
+`palo_kaynnissa: true` = toinen hälytys on yhä käynnissä. Ilman tunnusta (`{}`) päättyvät kaikki hälytykset.
 
 🔴 Bluetooth-kaiutin ei ole palovaroitin eikä saa olla ainoa hälytin: se voi sammua, mennä lepotilaan tai katketa.

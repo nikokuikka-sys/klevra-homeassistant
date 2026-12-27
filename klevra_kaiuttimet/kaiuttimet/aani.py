@@ -16,6 +16,8 @@ from concurrent.futures import ThreadPoolExecutor
 
 import pulsectl
 
+from .loki import harvaan, kunnossa
+
 _LOKI = logging.getLogger(__name__)
 
 _S16LE = 3
@@ -142,6 +144,7 @@ class _Tyosaie:
     def __init__(self):
         self.saie = ThreadPoolExecutor(1, thread_name_prefix="pulse")
         self.pulse = None
+        self.kesken = None          # aikarajan ylittänyt kutsu, joka on yhä säikeessä
 
     def aja(self, f, *a):
         try:
@@ -166,7 +169,8 @@ class _Tyosaie:
 
 
 class Ohjaus:
-    """Nielut ja voimakkuudet. Jokaisella kaiuttimella on oma säie ja aikaraja, joten jumiutunut kaiutin ei pysäytä muita."""
+    """Nielut ja voimakkuudet. Jokaisella kaiuttimella on oma säie ja aikaraja, joten jumiutunut kaiutin ei pysäytä muita.
+    Jumiutuneeseen säikeeseen ei jonoteta uusia kutsuja eikä sen tilalle luoda uutta: säikeitä on enintään yksi kaiutinta kohden."""
 
     def __init__(self):
         self._saikeet = {}
@@ -176,13 +180,17 @@ class Ohjaus:
         t = self._saikeet.get(kohde)
         if t is None:
             t = self._saikeet[kohde] = _Tyosaie()
+        if t.kesken is not None and not t.kesken.done():
+            raise AaniVirhe("ääni ei vastaa")
+        t.kesken = None
+        tyo = t.saie.submit(t.aja, f, *a)
         try:
-            return await asyncio.wait_for(asyncio.get_running_loop().run_in_executor(t.saie, t.aja, f, *a), OHJAUS_RAJA_S)
-        except TimeoutError:
-            # Säie jää odottamaan; seuraava kutsu saa uuden säikeen ja uuden yhteyden.
-            if self._saikeet.get(kohde) is t:
-                del self._saikeet[kohde]
-            t.saie.shutdown(wait=False, cancel_futures=True)
+            return await asyncio.wait_for(asyncio.wrap_future(tyo), OHJAUS_RAJA_S)
+        except (TimeoutError, asyncio.CancelledError) as e:
+            if not tyo.cancel() and not tyo.done():
+                t.kesken = tyo
+            if isinstance(e, asyncio.CancelledError):
+                raise
             raise AaniVirhe("ääni ei vastannut ajoissa") from None
 
     async def nielut(self, omat=()):
@@ -193,7 +201,11 @@ class Ohjaus:
                 osoite = _osoite(s)
                 if osoite:
                     ulos[osoite] = {"nimi": s.name, "voimakkuus": round(s.volume.value_flat * 100), "mykistetty": bool(s.mute)}
-            self._palauta_oletus(p, kaikki, {ulos[o]["nimi"] for o in omat if o in ulos})
+            try:
+                self._palauta_oletus(p, kaikki, {ulos[o]["nimi"] for o in omat if o in ulos})
+                kunnossa("oletus")
+            except pulsectl.PulseError as e:       # sivuasia: ei saa irrottaa kaiuttimia
+                harvaan(_LOKI, logging.WARNING, "oletus", "Oletusulostuloa ei voitu palauttaa: %s", e)
             return ulos
         return await self._aja(None, lue)
 

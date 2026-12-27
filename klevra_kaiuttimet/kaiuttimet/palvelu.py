@@ -13,7 +13,8 @@ from pathlib import Path
 from . import VERSIO
 from .aani import AaniVirhe, Ohjaus, Virta
 from .bluez import OSOITE, Bluetooth
-from .kuulutus import LAJIT, MERKIT, PALO_PITO_S, Kuulutus, Kuuluttaja
+from .kuulutus import LAJIT, MERKIT, PALO_PITO_MIN_S, PALO_PITO_S, Kuulutus, Kuuluttaja
+from .loki import harvaan, kunnossa
 from .soitin import VALMISTAJA, Soitin, uusi_tunniste
 from .toisto import Toistin
 from .varasto import KaiutinTieto, Varasto
@@ -23,6 +24,8 @@ _LOKI = logging.getLogger(__name__)
 
 YRITYSVALIT = (5, 10, 20, 40, 80, 160, 300)     # sekuntia; viimeinen toistuu
 AANI_ODOTUS_S = 20
+ALKU_ODOTUS_S = 2.5                             # näin kauan kuulutuksen vastaus odottaa, että ääni alkaa
+AVAUSVALIT = (1, 2, 5, 10, 30)                  # Bluetooth-palvelun uudelleenavaus
 TEHTAVA_SAILYY_S = 600
 SUOSITUS = {"uart": 1, "usb": 3}                # samanaikaisia kaiuttimia sovitinta kohden, lähteet docs/RAJAT.md
 EI_KUULU = {"ei_tavoitettavissa": "Ei tavoitettavissa, hälytys ei kuulu tästä kaiuttimesta.",
@@ -72,6 +75,7 @@ class Kaiutin:
         self.vaimennus = 1.0
         self.tasoversio = 0             # kasvaa, kun me itse muutamme tasoa
         self.luettu = None
+        self.a2dp = (0, 0.0)            # ääniprofiilin vaihdon yritykset, seuraava yritys
         a = palvelu.asetukset
         self.soitin = Soitin(tieto, a.ma_osoite, a.data, self._uusi_toistin,
                              self._maalta, a.isanta, a.omat)
@@ -174,11 +178,16 @@ class Palvelu:
         self.kaiuttimet: dict[str, Kaiutin] = {}
         self.tehtavat: dict[str, Tehtava] = {}
         self.radio = asyncio.Lock()        # yksi haku, paritus tai yhdistäminen kerrallaan
-        self.palo_asti = 0.0
+        self.palot = {}                    # hälytyksen tunnus (tai "") → monotoninen aika, johon asti se pidetään
+        self._avaus = (0, 0.0)             # epäonnistuneet avaukset, seuraava yritys
         self._palokuulutus = None
         self._taustat = set()
         self._heraa = asyncio.Event()
         self._tallennus = None
+
+    @property
+    def palo_asti(self):
+        return max(self.palot.values(), default=0.0)
 
     def tallenna_pian(self):
         """Liukusäädin lähettää kymmeniä muutoksia: kirjoita muistikortille kerran, kun ne ovat tauonneet."""
@@ -215,8 +224,16 @@ class Palvelu:
     async def _avaa_bluetooth(self):
         try:
             await self.bt.avaa()
+            if self.bt.auki:
+                kunnossa("bluetooth")
+                self._avaus = (0, 0.0)
+                return
+            syy = "BlueZ ei kerro yhtään laitetta"
         except Exception as e:  # noqa: BLE001 — sivu toimii ja kertoo syyn, vaikka Bluetooth puuttuu
-            _LOKI.warning("Bluetooth ei ole käytettävissä: %s", e)
+            syy = e
+        harvaan(_LOKI, logging.WARNING, "bluetooth", "Bluetooth ei ole käytettävissä: %s", syy)
+        n = self._avaus[0]
+        self._avaus = (n + 1, time.monotonic() + AVAUSVALIT[min(n, len(AVAUSVALIT) - 1)])
 
     async def sulje(self):
         for t in list(self._taustat):
@@ -234,20 +251,21 @@ class Palvelu:
         """Sekunnin välein: ääni valmiiksi, uudelleenyhteydet, kaiuttimen omat voimakkuusnapit ja palovaiheen aikaraja."""
         while True:
             try:
-                if not self.bt.auki:
+                if not self.bt.auki and time.monotonic() >= self._avaus[1]:
                     await self.bt.sulje()
                     await self._avaa_bluetooth()
                 await self._tahdista()
-                if self.palo_asti and time.monotonic() > self.palo_asti:
-                    await self.palo_ohi()
+                for tunnus in [t for t, asti in self.palot.items() if time.monotonic() > asti]:
+                    await self.palo_ohi(tunnus)
+                kunnossa("aani")
                 self._siivoa()
             except AaniVirhe as e:
-                _LOKI.info("Home Assistantin ääni ei vastaa: %s", e)      # koskee kaikkia: nielujen luku epäonnistui
+                harvaan(_LOKI, logging.WARNING, "aani", "Home Assistantin ääni ei vastaa: %s", e)      # koskee kaikkia: nielujen luku epäonnistui
                 for k in self.kaiuttimet.values():
                     await self._irrota(k)
                 await asyncio.sleep(3)
             except Exception:  # noqa: BLE001 — valvonta ei saa kuolla yhteen virheeseen
-                _LOKI.exception("Valvontakierros epäonnistui")
+                harvaan(_LOKI, logging.ERROR, "valvonta", "Valvontakierros epäonnistui", exc_info=True)
                 await asyncio.sleep(3)
             self._heraa.clear()
             try:
@@ -264,20 +282,26 @@ class Palvelu:
         async def yksi(t, k):
             try:
                 await self._tahdista_yksi(k, nielut.get(k.tieto.osoite) if k.bluetooth else None, versiot.get(t))
+                if k.nielu:
+                    kunnossa(t)
             except AaniVirhe as e:
-                _LOKI.warning("Kaiuttimen %s ääni ei vastaa: %s", t, e)
+                harvaan(_LOKI, logging.WARNING, t, "Kaiuttimen %s ääni ei vastaa: %s", t, e)
                 await self._irrota(k)
             except Exception:  # noqa: BLE001 — yhden kaiuttimen virhe ei saa koskea muita
-                _LOKI.exception("Kaiuttimen %s valvonta epäonnistui", t)
+                harvaan(_LOKI, logging.ERROR, t, "Kaiuttimen %s valvonta epäonnistui", t, exc_info=True)
         await asyncio.gather(*(yksi(t, k) for t, k in list(self.kaiuttimet.items())))
 
     async def _tahdista_yksi(self, k, n, versio):
         if n is None:
             await self._irrota(k)
             self._aikatauluta(k)
-            if k.bluetooth:
+            if not k.bluetooth:
+                k.a2dp = (0, 0.0)
+            elif time.monotonic() >= k.a2dp[1]:        # 1, 2, 4 … 60 s välein, ei joka sekunti
+                k.a2dp = (k.a2dp[0] + 1, time.monotonic() + min(60, 2 ** k.a2dp[0]))
                 await self.ohjaus.varmista_a2dp(k.tieto.osoite)
             return
+        k.a2dp = (0, 0.0)
         if k.nielu != n["nimi"]:
             k.nielu, k.virhe, k.kerta, k.seuraava = n["nimi"], None, 0, None
             _LOKI.info("Kaiutin %s on valmis.", k.tieto.tunnus)
@@ -558,13 +582,13 @@ class Palvelu:
             raise Virhe("ei_yhteytta")
         if k.tieto.mykistetty:
             raise Virhe("vaara_pyynto", "Kaiutin on mykistetty. Poista mykistys ja kokeile uudelleen.", http=409)
-        if not k.kuuluttaja.lisaa(Kuulutus("kokeilu", None, [MERKIT["kokeilu"]])):
+        if k.kuuluttaja.lisaa(Kuulutus("kokeilu", None, [MERKIT["kokeilu"]])) is None:
             raise Virhe("kaynnissa", "Kaiuttimessa on kuulutus käynnissä.")
         return k
 
     # ── Kuulutukset ──
 
-    def kuuluta(self, laji, voimakkuus=None, tunnukset=None, aani=None):
+    async def kuuluta(self, laji, voimakkuus=None, tunnukset=None, aani=None, vali_s=None, halytys=""):
         if laji not in LAJIT:
             raise Virhe("vaara_pyynto", "Kuulutuksen laji on palo, sauna tai muu.")
         palo = laji == "palo"
@@ -573,26 +597,47 @@ class Palvelu:
             kaikki = [self.kaiutin(t) for t in dict.fromkeys(tunnukset)]
         kuulutus = Kuulutus(laji, voimakkuus or LAJIT[laji], [MERKIT[laji]] + ([aani] if aani else []))
         if palo:
-            self.palo_asti = time.monotonic() + PALO_PITO_S
+            # Musiikki ei saa palata kuulutusten välissä: pito kestää yhden väliin jääneenkin kuulutuksen yli.
+            pito = PALO_PITO_S if vali_s is None else max(PALO_PITO_MIN_S, 2 * vali_s + 30)
+            self.palot[halytys] = time.monotonic() + pito
             self._palokuulutus = kuulutus
             for t in self.tehtavat.values():
                 if t.tila == "kaynnissa" and t.laji == "haku":
                     t.ajo.cancel()             # haku vie radiolta aikaa
-        rivit = []
+        rivit, odottavat = [], []
         for k in kaikki:
             h = k.halytys()
             if not h["kuuluu"]:
                 if palo and not k.tieto.katkaistu and not k.yhdistaa:
                     k.kerta, k.seuraava = 0, time.monotonic()
                     self._heraa.set()
-            elif not k.kuuluttaja.lisaa(kuulutus):
-                h = {"kuuluu": False, "syy": "varattu", "selite": "Kaiuttimessa on tärkeämpi kuulutus käynnissä."}
+            else:
+                soi_jo = k.kuuluttaja.nyt is not None and k.kuuluttaja.nyt.alkoi.done() and (not palo or k.kuuluttaja.nyt.laji == "palo")
+                alku = k.kuuluttaja.lisaa(kuulutus)
+                if alku is None:
+                    h = {"kuuluu": False, "syy": "varattu", "selite": "Kaiuttimessa on tärkeämpi kuulutus käynnissä."}
+                else:
+                    odottavat.append((len(rivit), alku, soi_jo))
             rivit.append({"tunnus": k.tieto.tunnus, "nimi": k.tieto.nimi, "kuuluu": h["kuuluu"], "syy": h["syy"],
                           "selite": None if h["kuuluu"] else h["selite"]})
+        if odottavat:
+            # Vastaa vasta, kun tiedetään, alkoiko ääni. Vuoroaan odottava kuulutus lasketaan kuuluvaksi, jos edellinen jo soi.
+            await asyncio.wait([a for _i, a, _s in odottavat if not _s] or [a for _i, a, _s in odottavat],
+                               timeout=ALKU_ODOTUS_S if not all(s for _i, _a, s in odottavat) else 0)
+            for i, alku, soi_jo in odottavat:
+                if not (alku.result() if alku.done() else soi_jo):
+                    rivit[i].update(kuuluu=False, syy="aani_ei_valmis", selite=EI_KUULU["aani_ei_valmis"])
         return {"kuulutus": {"id": kuulutus.id, "laji": laji}, "kaiuttimet": rivit}
 
-    async def palo_ohi(self):
-        self.palo_asti, self._palokuulutus = 0.0, None
+    async def palo_ohi(self, halytys=None):
+        """Päätä yksi hälytys, tai kaikki, jos tunnusta ei anneta. Vanhan hälytyksen kuittaus ei koske uutta."""
+        if halytys is None:
+            self.palot = {}
+        else:
+            self.palot.pop(halytys, None)
+        if self.palot:
+            return
+        self._palokuulutus = None
         await asyncio.gather(*(k.kuuluttaja.palo_ohi() for k in self.kaiuttimet.values()))
 
     # ── Yhteenveto ──

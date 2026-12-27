@@ -10,7 +10,7 @@ from pathlib import Path
 
 from aiohttp import web
 
-from .kuulutus import lue_wav
+from .kuulutus import PALO_VALI_MAX_S, lue_wav
 from .virheet import Virhe
 
 _LOKI = logging.getLogger(__name__)
@@ -19,6 +19,17 @@ SIVU = Path(__file__).parent / "sivu"
 JSON_MAX = 64 * 1024
 AANI_MAX = 12 * 1024 * 1024       # 60 s, 48 kHz, stereo = 11,5 Mt
 AVAIN_MIN = 32
+WAV = ("audio/wav", "audio/x-wav", "audio/wave", "audio/vnd.wave")
+LOMAKE = ("text/plain", "application/x-www-form-urlencoded", "multipart/form-data")
+
+
+def palohalytys(p):
+    return p.path == "/api/v1/kuulutus" and p.method == "POST" and p.query.get("laji") == "palo"
+
+
+def lomake(p):
+    """Tyypit, jotka selain lähettää toiselle sivustolle kysymättä lupaa (CORS)."""
+    return "Content-Type" not in p.headers or p.content_type in LOMAKE
 
 
 def _virhe(v):
@@ -48,8 +59,10 @@ def valikerros(asetukset):
         try:
             sallittu(pyynto)
             if pyynto.method not in ("GET", "HEAD") and pyynto.content_type not in (
-                    ("application/json", "audio/wav") if pyynto.path == "/api/v1/kuulutus" else ("application/json",)):
-                raise Virhe("vaara_pyynto", "Pyynnön sisältötyyppi ei kelpaa.", http=415)
+                    ("application/json", *WAV) if pyynto.path == "/api/v1/kuulutus" else ("application/json",)):
+                # Palohälytystä ei torjuta äänen muodon vuoksi. Poikkeus on selaimen sivu: tavallinen lomake ei saa laukaista hälytystä.
+                if not (palohalytys(pyynto) and (pyynto.remote not in asetukset.ingress or not lomake(pyynto))):
+                    raise Virhe("vaara_pyynto", "Pyynnön sisältötyyppi ei kelpaa.", http=415)
             vastaus = await handler(pyynto)
         except Virhe as v:
             vastaus = _virhe(v)
@@ -107,9 +120,9 @@ def _luku(o, kentta, ala, yla):
 
 
 async def _kuulutus(p):
-    """(laji, ääni, voimakkuus, kohteet)."""
+    """(laji, ääni, asetukset)."""
     aani = None
-    if p.content_type == "audio/wav":
+    if p.content_type != "application/json" and palohalytys(p) or p.content_type in WAV:
         aani, o = lue_wav(await p.read()), dict(p.query)
         if "voimakkuus" in o:
             o["voimakkuus"] = int(o["voimakkuus"]) if o["voimakkuus"].isdecimal() else None
@@ -128,7 +141,19 @@ async def _kuulutus(p):
         if not palo:
             raise
         voimakkuus = kohteet = None
-    return laji, aani, voimakkuus, kohteet
+    asetukset = {"voimakkuus": voimakkuus, "tunnukset": kohteet}
+    if palo:
+        asetukset.update(_palotiedot(o))
+    return laji, aani, asetukset
+
+
+def _palotiedot(o):
+    """Kuulutusväli ja hälytyksen tunnus. Kelvoton arvo ohitetaan: hälytys soi silti."""
+    try:
+        vali = min(PALO_VALI_MAX_S, max(10, int(o.get("vali_s"))))
+    except (TypeError, ValueError):
+        vali = None
+    return {"vali_s": vali, "halytys": str(o.get("halytys") or "")[:64]}
 
 
 def sovellus(palvelu):
@@ -225,20 +250,21 @@ def sovellus(palvelu):
         # Palohälytys soi aina: jos puhe tai asetukset eivät kelpaa, soitetaan merkkiääni ja kerrotaan siitä vastauksessa.
         if p.query.get("laji") == "palo":
             try:
-                _laji, aani, voimakkuus, _kohteet = await _kuulutus(p)
+                _laji, aani, asetukset = await _kuulutus(p)
                 varoitus = None
             except (Virhe, web.HTTPRequestEntityTooLarge) as v:
-                aani = voimakkuus = None
+                aani, asetukset = None, _palotiedot(p.query)
                 varoitus = v.viesti if isinstance(v, Virhe) else "Ääni on liian suuri."
                 _LOKI.warning("Palokuulutuksen ääni ei kelpaa, soitetaan vain hälytysääni: %s", varoitus)
-            return web.json_response({**palvelu.kuuluta("palo", voimakkuus, None, aani), "varoitus": varoitus})
-        laji, aani, voimakkuus, kohteet = await _kuulutus(p)
-        return web.json_response(palvelu.kuuluta(laji, voimakkuus, kohteet, aani))
+            return web.json_response({**await palvelu.kuuluta("palo", aani=aani, **asetukset), "varoitus": varoitus})
+        laji, aani, asetukset = await _kuulutus(p)
+        return web.json_response(await palvelu.kuuluta(laji, aani=aani, **asetukset))
 
     @r.post("/api/v1/palo/ohi")
-    async def palo_ohi(_p):
-        await palvelu.palo_ohi()
-        return web.json_response({"palo_kaynnissa": False})
+    async def palo_ohi(p):
+        o = await _runko(p)
+        await palvelu.palo_ohi(str(o["halytys"])[:64] if o.get("halytys") else None)
+        return web.json_response({"palo_kaynnissa": bool(palvelu.palo_asti)})
 
     app.add_routes(r)
     return app

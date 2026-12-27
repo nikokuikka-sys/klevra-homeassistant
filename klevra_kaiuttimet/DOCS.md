@@ -35,6 +35,12 @@ Kaiutin ilmestyy Music Assistantiin itsestään noin puolessa minuutissa.
 
 Laitteen omalla Bluetoothilla suositus on yksi kaiutin. Toisen voi lisätä ja kokeilla. Lähteet ja sovitinmallit: `docs/RAJAT.md`.
 
+## Home Assistantin oletusulostulo
+
+Home Assistant valitsee juuri yhdistyneen Bluetooth-kaiuttimen oletusulostuloksi, jolloin muiden lisäosien äänet siirtyisivät siihen. Lisäosa palauttaa
+aiemman oletuksen noin sekunnissa. Lisäosan kaiutinta ei siis voi pitää oletusulostulona. Soita siihen sen omalla soittimella.
+Jos laitteessa ei ole muuta äänilähtöä, kaiutin jää oletukseksi.
+
 ## Asetukset
 
 | Asetus | Merkitys |

@@ -15,6 +15,7 @@ import threading
 import time
 import wave
 from array import array
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 
 from .aani import AaniVirhe, Virta
@@ -24,7 +25,10 @@ _LOKI = logging.getLogger(__name__)
 
 LAJIT = {"palo": 100, "sauna": 45, "muu": 40}     # oletusvoimakkuus
 MUSIIKKI = {"palo": 0.0, "kokeilu": 0.15}         # musiikin taso kuulutuksen aikana, muuten 0,15
-PALO_PITO_S = 90
+PALO_VALI_MAX_S = 300      # pisin kuulutusväli, jota tuetaan
+PALO_PITO_MIN_S = 90
+PALO_PITO_S = 2 * PALO_VALI_MAX_S + 30   # kun kutsuja ei kerro väliään: yksi kuulutus saa jäädä välistä
+PALO_NOSTO_S = 1.0         # palossa tason nostoa ei odoteta tätä pidempään
 KESTO_MAX_S = 60
 JONO_MAX = 3
 YLIAIKA_S = 5             # jumiutunut kaiutin vapautetaan, kun ääni on myöhässä näin paljon
@@ -47,6 +51,17 @@ class Kuulutus:
     voimakkuus: int | None        # None = kaiuttimen oma taso (kokeiluääni)
     aanet: list
     id: str = field(default_factory=lambda: "a_" + secrets.token_hex(3))
+
+
+class _Vuoro:
+    """Kuulutus yhden kaiuttimen jonossa."""
+
+    def __init__(self, k, alkoi):
+        self.laji, self.voimakkuus, self.aanet, self.alkoi = k.laji, k.voimakkuus, k.aanet, alkoi
+
+    def kerro(self, onnistui):
+        if not self.alkoi.done():
+            self.alkoi.set_result(onnistui)
 
 
 def lue_wav(raaka):
@@ -86,12 +101,13 @@ MERKIT = {
 }
 
 
-def soita_aani(nielu, aani, nimi, seis, virta=Virta):
-    """Soita yksi ääni loppuun asti (säikeessä). Palauttaa True, jos kaikki lähetettiin kaiuttimeen."""
+def soita_aani(nielu, aani, nimi, seis, virta=Virta, alkoi=lambda: None):
+    """Soita yksi ääni loppuun asti (säikeessä). Palauttaa True, jos kaikki lähetettiin kaiuttimeen.
+    `alkoi` kutsutaan, kun kaiutin on oikeasti alkanut kuluttaa ääntä, ei vielä puskurin täytyttyä."""
     takaraja = time.monotonic() + aani.kesto_s + YLIAIKA_S
     v = virta(nielu, aani.taajuus, aani.kanavat, nimi, 200)
     try:
-        ohi = 0
+        ohi, taynna, kerrottu = 0, False, False
         while ohi < len(aani.data):
             if seis.is_set():
                 return False
@@ -101,7 +117,11 @@ def soita_aani(nielu, aani, nimi, seis, virta=Virta):
             if n:
                 v.kirjoita(aani.data[ohi:ohi + n])
                 ohi += n
+                if not kerrottu and (taynna or ohi >= len(aani.data)):
+                    kerrottu = True
+                    alkoi()
             else:
+                taynna = True
                 time.sleep(0.005)
         # Odota, että puskurissa oleva loppu kuuluu, ja täytä perään hiljaisuutta.
         loppu = time.monotonic() + min(2.0, (v.viive_us() or 200_000) / 1e6 + 0.05)
@@ -114,7 +134,7 @@ def soita_aani(nielu, aani, nimi, seis, virta=Virta):
 
 
 class Kuuluttaja:
-    """Yhden kaiuttimen kuulutusjono. `aseta(voimakkuus, mykistetty)` ohjaa kaiutinta, `palauta()` palauttaa käyttäjän tason."""
+    """Yhden kaiuttimen kuulutusjono. `lisaa` palauttaa odotettavan: True, kun ääni alkoi, False, jos se ei alkanut. `aseta(voimakkuus, mykistetty)` ohjaa kaiutinta, `palauta()` palauttaa käyttäjän tason."""
 
     def __init__(self, nimi, nielu, aseta, palauta, musiikki, virta=Virta):
         self.nimi, self.nielu, self._aseta, self._palauta, self._musiikki, self._virta = nimi, nielu, aseta, palauta, musiikki, virta
@@ -125,6 +145,8 @@ class Kuuluttaja:
         self._tehtava = None
         self._seis = threading.Event()
         self._lukko = asyncio.Lock()      # tason nosto ja palautus eivät saa mennä päällekkäin
+        self._saie = ThreadPoolExecutor(1, thread_name_prefix="kuulutus")
+        self._kesken = None               # säikeessä jumissa oleva soitto
         self._valmis_viim = 0.0           # hetki, jolloin nykyisen kuulutuksen pitäisi olla ohi
 
     @property
@@ -133,21 +155,28 @@ class Kuuluttaja:
         return self.palo or self.nyt is not None
 
     def lisaa(self, k):
+        silmukka = asyncio.get_running_loop()
+        k = _Vuoro(k, silmukka.create_future())
         if k.laji == "palo":
             self.palo = True
+            for vanha in self.jono:
+                vanha.kerro(False)
             self.jono = [k]
             if self.nyt is not None and (self.nyt.laji != "palo" or time.monotonic() > self._valmis_viim):
                 self._seis.set()
         elif self.palo or len(self.jono) >= JONO_MAX:
-            return False
+            return None
         else:
             self.jono.append(k)
         if self._tehtava is None or self._tehtava.done():
-            self._tehtava = asyncio.get_running_loop().create_task(self._aja())
-        return True
+            self._tehtava = silmukka.create_task(self._aja())
+        return k.alkoi
 
     async def palo_ohi(self):
         self.palo = False
+        for k in self.jono:
+            if k.laji == "palo":
+                k.kerro(False)
         self.jono = [k for k in self.jono if k.laji != "palo"]
         if self.nyt is not None and self.nyt.laji == "palo":
             self._seis.set()
@@ -155,6 +184,8 @@ class Kuuluttaja:
             await self._lepo()
 
     async def pysayta(self):
+        for k in self.jono:
+            k.kerro(False)
         self.jono = []
         self._seis.set()
         if self._tehtava:
@@ -184,12 +215,12 @@ class Kuuluttaja:
         if k.voimakkuus is None:
             return True
         try:
-            await self._aseta(k.voimakkuus, False)
+            await asyncio.wait_for(self._aseta(k.voimakkuus, False), PALO_NOSTO_S if k.laji == "palo" else None)
             return True
-        except AaniVirhe as e:
+        except (AaniVirhe, TimeoutError) as e:
             if k.laji != "palo":
                 raise
-            _LOKI.warning("Palohälytyksen voimakkuutta ei voitu asettaa (%s): %s", self.nimi, e)
+            _LOKI.warning("Palohälytyksen voimakkuutta ei voitu asettaa (%s): %s", self.nimi, e or "ei vastannut ajoissa")
             return False
 
     async def _yksi(self, k):
@@ -208,17 +239,24 @@ class Kuuluttaja:
             for aani in k.aanet:
                 if not nostettu:
                     nostettu = await self._nosta(k)
-                try:
-                    kuului = await asyncio.wait_for(
-                        asyncio.to_thread(soita_aani, nielu, aani, f"{self.nimi}: kuulutus", seis, self._virta), aani.kesto_s + YLIAIKA_S + 6)
-                except TimeoutError:
-                    seis.set()
-                    raise AaniVirhe("kaiutin jumiutui") from None
-                if not kuului:
+                if not await self._soita(nielu, aani, seis, k):
                     break
             self.virhe = None
         except AaniVirhe as e:
             self.virhe = str(e)
             _LOKI.warning("Kuulutus (%s) ei kuulunut kaiuttimesta %s: %s", k.laji, self.nimi, e)
         finally:
+            k.kerro(False)            # ei vaikuta, jos alkaminen on jo kerrottu
             self.nyt = None
+
+    async def _soita(self, nielu, aani, seis, k):
+        if self._kesken is not None and not self._kesken.done():
+            raise AaniVirhe("kaiutin on jumissa")     # ei uutta säiettä jumiutuneen päälle
+        silmukka = asyncio.get_running_loop()
+        tyo = self._kesken = self._saie.submit(soita_aani, nielu, aani, f"{self.nimi}: kuulutus", seis, self._virta,
+                                               lambda: silmukka.call_soon_threadsafe(k.kerro, True))
+        try:
+            return await asyncio.wait_for(asyncio.wrap_future(tyo), aani.kesto_s + YLIAIKA_S + 6)
+        except TimeoutError:
+            seis.set()
+            raise AaniVirhe("kaiutin jumiutui") from None

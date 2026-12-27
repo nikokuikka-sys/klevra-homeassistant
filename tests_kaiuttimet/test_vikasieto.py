@@ -48,7 +48,15 @@ async def test_jumiutunut_aaniohjaus_ei_pysayta_toista():
         assert time.monotonic() - alku < 1.5, "jumiutunut kaiutin pysäytti toisen"
         with pytest.raises(AaniVirhe):
             await asyncio.wait_for(jumi, 6)
-        assert await asyncio.wait_for(o._aja("jumi", lambda _p: 2), 2) == 2, "aikarajan jälkeen ei toivuttu"
+        # Jumin aikana jokainen kutsu hylätään heti, eikä säikeitä synny lisää.
+        saikeita = threading.active_count()
+        for _ in range(20):
+            with pytest.raises(AaniVirhe):
+                await asyncio.wait_for(o._aja("jumi", lambda _p: 2), 0.5)
+        assert threading.active_count() == saikeita, "jumiutunut ääni vuotaa säikeitä"
+        seis.set()
+        await asyncio.sleep(0.2)
+        assert await asyncio.wait_for(o._aja("jumi", lambda _p: 2), 2) == 2, "jumin jälkeen ei toivuttu"
     finally:
         seis.set()
         await o.sulje()

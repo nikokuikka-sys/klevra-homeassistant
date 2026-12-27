@@ -17,6 +17,7 @@ from dbus_fast.aio import MessageBus
 from dbus_fast.errors import DBusError
 from dbus_fast.service import ServiceInterface, dbus_method
 
+from .loki import harvaan, kunnossa, siivoa
 from .virheet import Virhe
 
 _LOKI = logging.getLogger(__name__)
@@ -126,7 +127,7 @@ class Bluetooth:
         try:
             bus = await MessageBus(bus_type=BusType.SYSTEM).connect()
         except Exception as e:  # noqa: BLE001
-            _LOKI.warning("D-Bus ei vastaa: %s", e)
+            harvaan(_LOKI, logging.WARNING, "dbus", "D-Bus ei vastaa: %s", e)
             raise Virhe("bluetooth_ei_vastaa") from None
         self.bus = bus
         try:
@@ -136,6 +137,7 @@ class Bluetooth:
                 await self._kutsu("/org/freedesktop/DBus", "org.freedesktop.DBus", "AddMatch", "s", [saanto], kohde="org.freedesktop.DBus")
             bus.export(AGENTTI, self.agentti)
             await self._lue()
+            kunnossa("dbus")
         except BaseException:
             await self.sulje()
             raise
@@ -148,7 +150,7 @@ class Bluetooth:
             await self._kutsu("/org/bluez", "org.bluez.AgentManager1", "RegisterAgent", "os", [AGENTTI, "NoInputNoOutput"])
         except _BluezVirhe as e:
             if "AlreadyExists" not in e.nimi:
-                _LOKI.warning("Paritusagentti ei rekisteröitynyt: %s", e)
+                harvaan(_LOKI, logging.WARNING, "agentti", "Paritusagentti ei rekisteröitynyt: %s", e)
 
     async def sulje(self):
         if self.bus:
@@ -216,7 +218,7 @@ class Bluetooth:
         try:
             await self._lue()
         except (Virhe, _BluezVirhe) as e:
-            _LOKI.warning("BlueZin tietoja ei saatu: %s", e)
+            harvaan(_LOKI, logging.WARNING, "bluez", "BlueZin tietoja ei saatu: %s", e)
 
     # ── Luku ──
 
@@ -365,8 +367,8 @@ class Bluetooth:
 
 class _BluezVirhe(Exception):
     def __init__(self, nimi, teksti):
-        self.nimi, self.teksti = nimi or "", teksti
-        super().__init__(f"{nimi}: {teksti}")
+        self.nimi, self.teksti = nimi or "", siivoa(teksti)
+        super().__init__(f"{self.nimi}: {self.teksti}")
 
 
 def _pura(o):

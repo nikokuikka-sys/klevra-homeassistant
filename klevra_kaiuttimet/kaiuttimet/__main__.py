@@ -3,11 +3,13 @@
 import asyncio
 import json
 import logging
+import os
 import signal
 from pathlib import Path
 
 from aiohttp import web
 
+from .loki import Muoto
 from .palvelu import Asetukset, Palvelu
 from .rajapinta import AVAIN_MIN, sovellus
 
@@ -24,7 +26,9 @@ def lue_asetukset(polku=Path("/data/options.json")):
 
 
 async def aja():
-    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
+    kasittelija = logging.StreamHandler()
+    kasittelija.setFormatter(Muoto("%(asctime)s %(levelname)s %(message)s"))
+    logging.basicConfig(level=logging.INFO, handlers=[kasittelija])
     logging.getLogger("aiosendspin").setLevel(logging.WARNING)
     loki = logging.getLogger("kaiuttimet")
     a = lue_asetukset()
@@ -46,3 +50,5 @@ async def aja():
 
 if __name__ == "__main__":
     asyncio.run(aja())
+    logging.shutdown()
+    os._exit(0)          # jumiutunut äänisäie ei saa estää sammumista

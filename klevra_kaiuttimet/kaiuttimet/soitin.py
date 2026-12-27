@@ -113,7 +113,8 @@ class Soitin:
     async def _kerran(self):
         varasto = await FileClientPairingStore.open(self.kansio / f"sendspin_{self.tieto.tunnus}.json")
         psk = b64url_decode(self.tieto.paritusavain)
-        await varasto.set_pairing_psk(PairingPsk(psk_id_for(psk), psk))
+        if (await varasto.pairing_psk()) != (uusi := PairingPsk(psk_id_for(psk), psk)):
+            await varasto.set_pairing_psk(uusi)          # vain kerran: muuten muistikortille kirjoitettaisiin joka yrityksellä
         muodot = [SupportedAudioFormat(codec=AudioCodec.PCM, channels=2, sample_rate=t, bit_depth=16) for t in (48000, 44100)]
         a = SendspinClient(
             Identity.from_private_bytes(b64url_decode(self.tieto.identiteetti)), self.tieto.nimi, [Roles.PLAYER],
