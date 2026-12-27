@@ -49,6 +49,7 @@ KERRAN_TASO = 60
 KERRAN = {"halytys_kuitattu": "Huomio. Hälytys on kuitattu. Varmistakaa, että tilanne on turvallinen.",
           "halytys_ohi": "Huomio. Hälytys on päättynyt. Anturit eivät enää havaitse vaaraa."}
 _juokseva = itertools.count(1)
+SIIVOUS_S = 60      # näin usein katsotaan, poistettiinko kuitattu varoitin tai otettiinko se pois käytöstä
 
 
 class PaloturvaHallinta:
@@ -66,6 +67,7 @@ class PaloturvaHallinta:
         self._vesi_n = 0               # kasvaa, kun vesivuodon kuulutus loppuu
         self._kerran_n = 0             # vain viimeisin kuittauksen kuulutus soi
         self._vesiaani = (None, None)
+        self._siivottu = None          # None = Home Assistant ei ole vielä käynnissä, joten puuttuva tila ei kerro mitään
         self._puheaani = (None, None)  # (teksti, WAV): toisto lähtee kerralla
         self.viimeisin_virhe = None
 
@@ -103,7 +105,7 @@ class PaloturvaHallinta:
             t = self.hass.states.get(eid)
             if t is not None and t.state == "off":
                 toimet += self.p.savu(eid, False, nyt)
-        toimet += self._siivoa_poistetut(nyt)
+        toimet += self._siivoa_kuitatut(nyt)
         for eid in sorted(paalla):
             toimet += self.p.savu(eid, True, nyt, self.huone(eid), self.laji(eid))
         for eid in list(self.p.vuodot):
@@ -115,24 +117,35 @@ class PaloturvaHallinta:
             self.hass.async_create_task(self.tallenna())
 
     def _poistettu(self, eid):
-        """Laite on poistettu Home Assistantista. Tavoittamaton ei ole poistettu: sillä on tila «unavailable» tai rivi rekisterissä."""
-        if self.hass.states.get(eid) is not None:
+        """Laite on poistettu Home Assistantista tai otettu siellä pois käytöstä (`disabled_by`): se ei enää kerro tilaansa.
+        Tavoittamaton ei ole poistettu: sillä on tila «unavailable» tai käytössä oleva rivi rekisterissä."""
+        t = self.hass.states.get(eid)
+        if t is not None and t.state in ("on", "off"):
             return False
         er, dr, _ar = self._rek()
         if er is None:
-            return True
+            return t is None
         if eid.startswith("zwave_js."):                 # varoitin ilman savuanturia: tunnus on laitteen, eikä sillä ole tilaa
             laite = eid.split(".", 1)[1]
-            return not laite.isdigit() and dr.async_get(laite) is None      # pelkkä solmun numero ei kerro laitetta
-        return er.async_get(eid) is None
+            if laite.isdigit():                         # pelkkä solmun numero ei kerro laitetta
+                return False
+            rivi = dr.async_get(laite)
+        else:
+            rivi = er.async_get(eid)
+            if rivi is None and t is not None:          # anturi ilman rekisteririviä (esim. YAML): tila kertoo, että se on olemassa
+                return False
+        return rivi is None or bool(getattr(rivi, "disabled_by", None))
 
-    def _siivoa_poistetut(self, nyt):
-        """Kuitattu varoitin, jota ei enää ole, ei koskaan palaudu: ilman tätä ilmanvaihto jäisi pois päältä."""
-        toimet = []
-        for eid in sorted(self.p.kuitatut):
-            if self._poistettu(eid):
-                toimet += self.p.savu(eid, False, nyt)
-        return toimet
+    def _ei_palaudu(self, eid):
+        """Kuitattua varoitinta ei odoteta: se on poistettu, tai paloturva on pois ja varoitin tavoittamaton."""
+        t = self.hass.states.get(eid)
+        return self._poistettu(eid) or (not self.p.asetukset["kaytossa"] and eid.startswith("binary_sensor.")
+                                        and (t is None or t.state not in ("on", "off")))
+
+    def _siivoa_kuitatut(self, nyt):
+        """Kuitattu varoitin, joka ei enää kerro palautumistaan: ilman tätä ilmanvaihto jäisi pois päältä."""
+        self._siivottu = nyt
+        return self.p.unohda([e for e in sorted(self.p.kuitatut) if self._ei_palaudu(e)], nyt)
 
     # ── Laitteet ─────────────────────────────────────────────────────────────
 
@@ -367,6 +380,7 @@ class PaloturvaHallinta:
             nyt, marat = time.time(), [t.entity_id for t in self.vuotoanturit_tilat() if t.state == "on"]
             self._toimi(self._kuittaa_palo(kuka))
             self._toimi(self.p.kuittaa_vuoto(nyt, list(self.p.vuodot), marat, kuka=kuka))
+            self._toimi(self._siivoa_kuitatut(nyt))
         await self.tallenna()
 
     async def testaa(self, huone=None):
@@ -470,6 +484,11 @@ class PaloturvaHallinta:
     def _sekunti(self, _nyt):
         if self.p.aktiivinen or self.p.vuodot:
             self._toimi(self.p.aika(time.time()))
+        if self.p.kuitatut and self._siivottu is not None and time.time() - self._siivottu >= SIIVOUS_S:
+            toimet = self._siivoa_kuitatut(time.time())
+            if toimet:
+                self._toimi(toimet)
+                self.hass.async_create_task(self.tallenna())
 
     # ── Toimien toteutus ─────────────────────────────────────────────────────
 

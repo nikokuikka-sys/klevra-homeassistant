@@ -10,6 +10,7 @@ tilat, palvelukutsut (jotka muuttavat tilaa kuten HA), tapahtumaväylä, tehtäv
   nettikatko · ei kaiuttimia · ei venttiiliä · vuoto → sulku → avaa (+ uudelleenkäynnistys kesken hälytyksen).
 """
 import asyncio
+import collections
 import sys
 import types
 
@@ -1039,6 +1040,80 @@ def test_zwave_varoitin_ilman_anturia_ei_ole_poistettu():
     dr = types.SimpleNamespace(async_get=lambda i: i == "laite1" or None)
     pt._rek = lambda: (types.SimpleNamespace(async_get=lambda e: None), dr, None)
     assert [pt._poistettu("zwave_js." + x) for x in ("laite1", "laite2", "14")] == [False, True, False]
+
+
+_Rivi = collections.namedtuple("Rivi", "disabled_by")
+
+
+def _rekisteri(rivit, laitteet=None):
+    er = types.SimpleNamespace(async_get=lambda e: rivit.get(e))
+    return lambda: (er, types.SimpleNamespace(async_get=lambda i: (laitteet or {}).get(i)), None)
+
+
+def test_pois_kaytosta_otettu_varoitin_on_poistettu():
+    """Home Assistant poistaa käytöstä otetun entiteetin tilan, mutta rekisteririvi jää (`disabled_by`)."""
+    e, rivi = "binary_sensor.keittio_savu", types.SimpleNamespace(disabled_by=None)
+    hass, pt = koti(); pt._rek = _rekisteri({e: rivi}, {"a": rivi}); pt.aloita()
+    hass.aseta(e, "on"); aja(hass)
+    rivi.disabled_by = "user"
+    assert not pt._poistettu(e), "tila on yhä voimassa: savu on totta, kunnes Home Assistant poistaa sen"
+    aja(hass, pt.kuittaa()); hass.services.kutsut.clear(); pt.ilmoitukset.clear()
+    rivi.disabled_by = None; hass.states.t[e].state = "unavailable"
+    sekunnit(hass, pt, 130)
+    assert pt.p.kuitatut == {e} and not _tuuletus(hass) and not pt._poistettu("zwave_js.a"), "tavoittamaton, mutta käytössä: odotetaan"
+    del hass.states.t[e]; sekunnit(hass, pt, 130)
+    assert pt.p.kuitatut == {e} and not _tuuletus(hass)
+    rivi.disabled_by = "user"; sekunnit(hass, pt, 70)
+    assert pt._poistettu("zwave_js.a") and not pt.p.kuitatut and _tuuletus(hass) == [{"entity_id": "fan.ilmanvaihto"}], "palautuu ilman uudelleenkäynnistystä"
+    assert not kuulutukset(hass) and not pt.ilmoitukset, "ei väitettä, että savu on poissa"
+
+
+def test_poistettu_paatellaan_tilasta_ja_rekisterista():
+    e = "binary_sensor.keittio_savu"; hass, pt = koti()
+    kaytossa, pois = (_Rivi(None), _Rivi("device"))
+    odotus = {("on", None): False, ("on", pois): False, ("unavailable", kaytossa): False, ("unavailable", pois): True,
+              ("unavailable", None): False,             # YAML-anturilla ei ole rekisteririviä
+              (None, kaytossa): False, (None, pois): True, (None, None): True}
+    for (tila, rivi), tulos in odotus.items():
+        hass.states.t.pop(e, None)
+        if tila:
+            hass.states.t[e] = Tila(e, tila, {"device_class": "smoke"})
+        pt._rek = _rekisteri({e: rivi})
+        assert pt._poistettu(e) is tulos, (tila, rivi)
+
+
+def test_ennen_kaynnistysta_ei_siivota():
+    hass, pt = koti(); e = "binary_sensor.keittio_savu"
+    hass.aseta(e, "on"); aja(hass); aja(hass, pt.kuittaa()); aja(hass, pt.tallenna()); pt.lopeta()
+    del hass.states.t[e]; hass.services.kutsut.clear()
+    uusi = P.PaloturvaHallinta(hass); aja(hass, uusi.lataa()); sekunnit(hass, uusi, 130)
+    assert uusi.p.kuitatut == {e} and not _tuuletus(hass)
+
+
+@pytest.mark.parametrize("ensin_kuitattu", [False, True])
+def test_paloturva_pois_ja_varoitin_tavoittamaton_palauttaa_ilmanvaihdon(ensin_kuitattu):
+    e, f = "binary_sensor.keittio_savu", "binary_sensor.olohuone_savu"
+    hass, pt = koti(); rivi = types.SimpleNamespace(disabled_by=None)
+    pt._rek = _rekisteri({e: rivi, f: rivi}); pt.aloita()
+    hass.aseta(e, "on"); hass.aseta(f, "on"); aja(hass)
+    if ensin_kuitattu:
+        aja(hass, pt.kuittaa())
+    hass.states.t[e].state = "unavailable"; hass.services.kutsut.clear(); pt.ilmoitukset.clear()
+    aja(hass, pt.aseta({"kaytossa": False}, vahvistettu=not ensin_kuitattu))
+    assert pt.p.kuitatut == {f} and not _tuuletus(hass), "toinen varoitin havaitsee yhä savua"
+    hass.states.t[f].state = "unavailable"; sekunnit(hass, pt, 70)
+    assert not pt.p.kuitatut and not pt.p.toimet_paalla and _tuuletus(hass) == [{"entity_id": "fan.ilmanvaihto"}]
+    assert not [i for i in pt.ilmoitukset if i["aihe"] == "palo_ohi"]
+
+
+def test_paloturva_pois_palauttaa_heti_kun_ainoa_varoitin_on_tavoittamaton():
+    hass, pt = koti(); e = "binary_sensor.keittio_savu"
+    pt._rek = _rekisteri({e: types.SimpleNamespace(disabled_by=None)}); pt.aloita()
+    hass.aseta(e, "on"); aja(hass); hass.states.t[e].state = "unavailable"
+    aja(hass, pt.aseta({"kuulutus": False}))
+    assert pt.p.aktiivinen and not _tuuletus(hass), "muu asetus ei kuittaa eikä palauta"
+    aja(hass, pt.aseta({"kaytossa": False}, vahvistettu=True))
+    assert not pt.p.aktiivinen and _tuuletus(hass) and P.Store.levy["klevra.paloturva"]["kuitatut"] == []
 
 
 def test_paloturva_pois_vaatii_vahvistuksen_halytyksen_aikana():

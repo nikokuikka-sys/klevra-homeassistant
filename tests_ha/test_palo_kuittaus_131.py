@@ -177,6 +177,25 @@ async def test_vuodon_kuittaus_oikealla_laiterekisterilla(hass, talo):
     assert "vuoto" in [i["aihe"] for i in p.ilmoitukset]                            # uusi vuoto ilmoittaa taas
 
 
+async def test_pois_kaytosta_otettu_varoitin_oikealla_rekisterilla(hass, talo):
+    """Käytöstä otetun entiteetin tila poistuu, mutta rivi jää rekisteriin. Ilmanvaihto ei jää odottamaan sitä."""
+    pt, r = talo.pt, er.async_get(hass)
+    rivi = r.async_get_or_create("binary_sensor", "testi", "savu3", suggested_object_id="olohuone_savu")
+    e = rivi.entity_id
+    hass.states.async_set(e, "on", {"device_class": "smoke"})
+    await kulje(hass)
+    await pt.kuittaa(kuka="Niko")
+    assert pt.p.kuitatut == {e} and pt.p.toimet_paalla
+    hass.states.async_remove(e)
+    assert pt._poistettu(e) is False                    # rivi on yhä käytössä: integraatio latautuu
+    r.async_update_entity(e, disabled_by=er.RegistryEntryDisabler.USER)
+    assert pt._poistettu(e) is True
+    pt._siivottu = 0
+    pt._sekunti(None)
+    await kulje(hass)
+    assert not pt.p.kuitatut and not pt.p.toimet_paalla
+
+
 async def test_kotiverkon_kuittaus_tunnisteella(hass, hass_client_no_auth):
     from custom_components.klevra.paloturva import PALOTURVA_AVAIN, PaloturvaHallinta
 

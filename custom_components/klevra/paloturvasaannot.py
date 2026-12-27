@@ -333,6 +333,13 @@ class Paloturva:
         toimet, self.toimet_paalla = [("palauta", None)] if self.toimet_paalla else [], False
         return toimet
 
+    def unohda(self, eidit, nyt):
+        """Kuitatut varoittimet, joiden palautumista ei enää odoteta. 🔴 Ei ilmoitusta «varoittimet eivät havaitse savua»: sitä ei tiedetä."""
+        for eid in eidit:
+            self.kuitatut.discard(eid)
+            self._kirjaa(nyt, "varoitin_poissa", anturi=eid)
+        return self._paata(nyt) if eidit and self.tapahtuma and not self.kuitatut and not self.laukaisijat else []
+
     def _kerran(self, avain):
         return [("kerran", avain)] if self.asetukset["kuulutus"] else []
 
