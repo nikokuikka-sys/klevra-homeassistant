@@ -248,7 +248,19 @@ async def test_irronnut_sovitin_ei_vie_vanhaa_paritusta(talo, bluez, monkeypatch
     """🔴 Uusi sovitin irtoaa kesken siirron: kaiutin löytyy yhä vanhalta, mutta siirto ei ole valmis eikä ainoa paritus saa kadota."""
     _k, x = await siirrettava(talo, bluez)
     bt, kohta = talo.p.bt, {"ennen_paritusta": "katkaise", "parituksen_jalkeen": "parita", "aanta_odottaessa": "yhdista"}[hetki]
-    oikea, irti = getattr(bt, kohta), []
+    turhat = []                               # irronneelle sovittimelle ei enää pariteta eikä yhdistetä
+
+    def seuraa(nimi):
+        alku = getattr(bt, nimi)
+
+        async def kutsu(o, sovitin=None):
+            if irti and sovitin == HCI1:
+                turhat.append(nimi)
+            await alku(o, sovitin)
+        monkeypatch.setattr(bt, nimi, kutsu)
+    irti = []
+    seuraa("parita"), seuraa("yhdista")
+    oikea = getattr(bt, kohta)
 
     async def ja_irtoaa(*a):
         await oikea(*a)
@@ -259,6 +271,8 @@ async def test_irronnut_sovitin_ei_vie_vanhaa_paritusta(talo, bluez, monkeypatch
     monkeypatch.setattr(bt, kohta, ja_irtoaa)
     t = await talo.valmis(await talo("POST", f"kaiuttimet/{x['tunnus']}/siirra", {"sovitin": "hci1"}), 60)
     assert irti and t["tila"] == "virhe" and t["virhe"]["koodi"] == "ei_vastaa", t
+    # Ääntä odottaessa yhteys uusitaan kerran, kuten aina: viimeinen tarkistus hylkää silti siirron.
+    assert not turhat or hetki == "aanta_odottaessa", turhat
 
     async def palasi():
         y = await talo.kaiutin(x["tunnus"])
