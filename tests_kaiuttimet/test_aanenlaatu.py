@@ -14,7 +14,8 @@ import time
 import pytest
 from conftest import odota
 from kaiuttimet import toisto
-from kaiuttimet.aani import AaniVirhe
+from kaiuttimet.aani import AaniVirhe, Virta
+from kaiuttimet.pito import Pito
 from kaiuttimet.toisto import Aikajana, Jono, Toistin
 from test_soitin import koti, liitetty  # noqa: F401
 from tynka_bluez import Kaiutin, pactl
@@ -89,9 +90,12 @@ def soita(tmp_path):
     """Soittaa samaa ääntä kaikkiin nieluihin oikealla Toistimella ja oikealla PulseAudiolla."""
     kaikki = []
 
-    async def soita(*nielut, pulssit=False):
+    async def soita(*nielut, pulssit=False, ennen=None):
         ns = [BtMalli(tmp_path, f"bt_{os.getpid()}_{i}_{time.monotonic_ns()}", **n) for i, n in enumerate(nielut)]
         ts = [Toistin(n.nimi, nyt, lambda a: a) for n in ns]
+        if ennen:
+            ennen(ns)
+            await asyncio.sleep(2)
         t0 = nyt() + 900_000
         for n, t in zip(ns, ts):
             t.nielu = n.nimi
@@ -133,6 +137,65 @@ async def test_kaksi_kaiutinta_soi_rutisematta(soita):
         m = t.mittaus()
         assert (m["hypyt_min"] <= 1, m["tyhjenemiset_min"], t.patkii()) == (True, 0, False), m
         assert abs(m["ero_ms"]) < 10 and 0 < m["viiveen_vaihtelu_ms"] < 200, m
+
+
+@pytest.mark.parametrize("ensin", [True, False], ids=["pito-ensin", "musiikki-ensin"])
+async def test_pidetty_kaiutin_soi_musiikin_ehjana(soita, ensin):
+    """Pitoääni on samassa nielussa pitkällä puskurilla. Se ei saa viivästyttää, katkoa eikä siirtää musiikkia."""
+    pidot = []
+
+    def pida(ns):
+        for n in ns:
+            pidot.append(p := Pito(n.nimi))
+            p.aseta(n.nimi, 35)
+    try:
+        ns, ts, t0 = await soita(dict(putki=16384, ryoppy=(5, 45), ppm=80), dict(putki=32768, ppm=-80), ennen=pida if ensin else None)
+        if not ensin:
+            await asyncio.sleep(2)
+            pida(ns)
+        await asyncio.sleep(4)
+        assert all(p.soi for p in pidot)
+        alku = time.monotonic()
+        await asyncio.sleep(5)
+        for n, t in zip(ns, ts):
+            x, m = n.naytteet(alku), t.mittaus()
+            assert max(map(abs, x)) > 15000 and napsahdukset(x) <= 3, "musiikki rutisee"
+            assert (m["hypyt_min"] <= 1, m["tyhjenemiset_min"], m["virhe"]) == (True, 0, None) and abs(m["ero_ms"]) < 10, m
+            kaikki = n.naytteet()
+            eka = next(i for i, v in enumerate(kaikki) if abs(v) > 8000)
+            assert (n.alku + eka / T) * 1e6 - t0 < 250_000, "musiikki alkoi myöhässä"
+    finally:
+        for p in pidot:
+            p.aseta(None, 0)
+
+
+async def test_kuulutus_alkaa_heti_pitoaanen_jalkeen(tmp_path):
+    """Kuulutus lopettaa pitoäänen ja avaa oman virtansa: pitoäänen sekunnin puskuri ei saa jäädä sen eteen."""
+    viiveet, pala = {}, b"".join(int(16000 * math.sin(2 * math.pi * HZ * i / T)).to_bytes(2, "little", signed=True) * 2 for i in range(T // 2))
+    for pitoa in (False, True):
+        n, p = BtMalli(tmp_path, f"bt_{os.getpid()}_{pitoa}", putki=16384, ryoppy=(5, 20)), Pito("t")
+        try:
+            if pitoa:
+                p.aseta(n.nimi, 35)
+                await odota(lambda: p.soi)
+            await asyncio.sleep(2)
+            alku = time.monotonic()
+            p.aseta(None, 0)
+            v = Virta(n.nimi, T, 2, "kuulutus")
+            loput = pala
+            while loput or time.monotonic() - alku < 0.8:
+                if osa := loput[:v.vapaata() // 4 * 4]:
+                    v.kirjoita(osa)
+                    loput = loput[len(osa):]
+                await asyncio.sleep(0.005)
+            v.sulje()
+            viiveet[pitoa] = n.viive_ms(alku, lambda h: h > 8000)
+        finally:
+            p.aseta(None, 0)
+            await asyncio.sleep(0.2)
+            n.sulje()
+    print("kuulutuksen alku ms", viiveet)
+    assert viiveet[True] < 400 and viiveet[True] - viiveet[False] < 150, viiveet
 
 
 async def test_kaksi_kaiutinta_pysyy_samassa_tahdissa(soita):
@@ -302,6 +365,37 @@ async def test_puhelutilaan_jaanyt_kaiutin_vaihdetaan_musiikkitilaan(talo, bluez
     await odota(lambda: kutsut, 5, "musiikkiprofiilia pyydettiin")
     await asyncio.sleep(3)
     assert len(kutsut) <= 4, "yritykset harvenevat"
+
+
+async def test_pitoaani_ei_varaa_puhelutilaa(talo, bluez, monkeypatch):
+    """Kaiutin käy puhelutilassa: pitoääni väistää, jotta vaihto musiikkitilaan onnistuu, ja palaa sen jälkeen."""
+    k = bluez.lisaa(Kaiutin("00:00:5E:00:53:A1", "Esimerkki 3"))
+    x = await talo.lisaa(k, "Eteinen")
+    t, avatut = x["tunnus"], []
+    await talo("PATCH", f"kaiuttimet/{t}", {"pida_hereilla": True})
+    pito = talo.p.kaiuttimet[t].pito
+    await odota(lambda: pito.soi)
+    musiikki, aseta = talo.p.kaiuttimet[t].nielu, pito.aseta
+    monkeypatch.setattr(pito, "aseta", lambda nielu, taso: (avatut.append(nielu), aseta(nielu, taso)))
+    puhelu, nielut, oikea = musiikki.rsplit(".", 1)[0] + ".headset_head_unit", talo.p.ohjaus.nielut, []
+
+    async def puhelussa(omat=()):
+        return {o: {**n, "nimi": puhelu} for o, n in (await nielut(omat)).items()}
+
+    async def varmista(osoite):
+        oikea.append(pito.soi)
+    async def aseta_taso(nielu, *a):
+        await taso(musiikki, *a)              # puhelunielua ei ole tässä PulseAudiossa
+    taso = talo.p.ohjaus.aseta
+    monkeypatch.setattr(talo.p.ohjaus, "aseta", aseta_taso)
+    monkeypatch.setattr(talo.p.ohjaus, "varmista_a2dp", varmista)
+    monkeypatch.setattr(talo.p.ohjaus, "nielut", puhelussa)
+    await odota(lambda: talo.p.kaiuttimet[t].nielu == puhelu and not pito.soi, 4, "pitoääni väistää")
+    assert (await talo.kaiutin(t))["hereilla"]["tila"] == "odottaa"
+    await odota(lambda: len(oikea) >= 2, 6)
+    assert puhelu not in avatut and not any(oikea[1:])
+    monkeypatch.setattr(talo.p.ohjaus, "nielut", nielut)
+    await odota(lambda: pito.soi, 4, "pitoääni palaa musiikkitilassa")
 
 
 async def test_avaamaton_virta_nakyy(caplog):

@@ -243,7 +243,7 @@ async def test_tauko_haun_ja_liittamisen_ajan(talo, bluez):
 async def test_tauko_ei_odota_valvontakierrosta(talo, bluez):
     _k, t = await hereille(talo, bluez)
     k, tilat = talo.p.kaiuttimet[t], []
-    k.pida = lambda: tilat.append(talo.p.radiotyo)
+    k.pida = lambda: tilat.append(talo.p._hakee())
     talo.p._pida()
     assert tilat == [False]
     tilat.clear()
@@ -252,7 +252,7 @@ async def test_tauko_ei_odota_valvontakierrosta(talo, bluez):
     tilat.clear()
     loppu = asyncio.Event()
     haku.ajo.add_done_callback(lambda _t: loppu.set())
-    k.pida = lambda: tilat.append((talo.p.radiotyo, haku.ajo.done()))
+    k.pida = lambda: tilat.append((talo.p._hakee(), haku.ajo.done()))
     await loppu.wait()
     assert (False, False) in tilat, "takaisin tehtävän omassa lopussa"
     del k.pida

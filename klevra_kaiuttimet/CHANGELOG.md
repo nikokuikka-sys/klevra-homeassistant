@@ -6,6 +6,7 @@
   virransäästö ei sammuttaisi sitä. Oletuksena pois. Kaikki kaiuttimet eivät pysy hereillä tälläkään.
 - Varoitus, jos kaiuttimen akku laskee, vaikka se pidetään hereillä.
 - Korjaus: palohälytyksen voimakkuus ei käy enää käyttäjän tasolla, kun kaiutin alkaa soida myöhässä.
+- Pitoääni väistää, kun kaiutin on puhelutilassa, jotta vaihto musiikkitilaan onnistuu.
 
 ## 0.1.5 (27.12.2026)
 

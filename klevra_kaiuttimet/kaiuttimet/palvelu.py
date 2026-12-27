@@ -159,7 +159,8 @@ class Kaiutin:
     def pida(self, voimakkuus=None):
         """Pitoääni päälle tai pois nykytilan mukaan. Kutsutaan sekunnin välein ja aina ennen tason muutosta."""
         t = self.tieto
-        soi = t.pida_hereilla and not t.katkaistu and self.vaimennus >= 1 and not self.kuuluttaja.varattu and not self.p._hakee()
+        # 🔴 Ei puhelutilassa: pitoääni pitäisi puhelukanavan auki juuri, kun kaiutinta vaihdetaan musiikkitilaan.
+        soi = t.pida_hereilla and not t.katkaistu and self.nielu and not PUHELU.search(self.nielu) and self.vaimennus >= 1 and not self.kuuluttaja.varattu and not self.p._hakee()
         self.pito.aseta(self.nielu if soi else None, t.voimakkuus if voimakkuus is None else voimakkuus)
 
     def hereilla(self):
