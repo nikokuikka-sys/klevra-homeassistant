@@ -10,6 +10,7 @@ import pytest
 from conftest import Kuuntelija, odota
 from kaiuttimet import kuulutus as km
 from kaiuttimet import kuulutusaanet as K
+from kaiuttimet.aani import AaniVirhe
 from test_kuulutus import huippuvoima, puhe, taso, voima
 from test_kuulutusaanet import kansio, ogg, pcm  # noqa: F401
 from test_kuuntelu import WAV, B, aanet, kokeile, rauha  # noqa: F401
@@ -237,6 +238,26 @@ async def test_vesi_lakkaa_jos_home_assistant_katoaa(talo, bluez, kielet):
     talo.p.vedet = dict.fromkeys(talo.p.vedet, time.monotonic() - 1)
     await odota(lambda: talo.p.kaiuttimet[x["tunnus"]].kuuluttaja.nyt is None, 4, "aikaraja päättää toiston")
     assert not talo.p.vesi_asti
+
+
+@pytest.mark.parametrize("virhe", [AaniVirhe("poissa"), RuntimeError("vika")])
+@pytest.mark.parametrize("laji", ["palo", "vesi"])
+async def test_aikaraja_paattaa_vaikka_valvonta_epaonnistuu(talo, bluez, kielet, laji, virhe):
+    x = await talo.lisaa(bluez.lisaa(Kaiutin(A, "E")), "Olohuone")
+    kk = talo.p.kaiuttimet[x["tunnus"]].kuuluttaja
+    await talo("POST", "kuulutus", HALYTYS[laji])
+    kaadot = []
+
+    async def kaatuu():
+        kaadot.append(1)
+        raise virhe
+    talo.p._tahdista = kaatuu
+    await odota(lambda: kaadot, 5)
+    assert getattr(talo.p, laji + "_asti") and getattr(kk, laji), "virhe ei päätä hälytystä ennen aikarajaa"
+    for d in (talo.p.palot, talo.p.vedet):
+        d.update(dict.fromkeys(d, time.monotonic() - 1))
+    await odota(lambda: not getattr(talo.p, laji + "_asti") and not getattr(kk, laji), 6, "aikaraja päättää hälytyksen")
+    await odota(lambda: kk.nyt is None and kk._luuppi is None, 3, "hiljenee")
 
 
 async def test_ilman_tiedostoa_puhe_ja_merkkiaani(talo, bluez, aanet):  # noqa: F811

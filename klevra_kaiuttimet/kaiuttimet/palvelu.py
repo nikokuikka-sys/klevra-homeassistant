@@ -370,18 +370,19 @@ class Palvelu:
         """Sekunnin välein: ääni valmiiksi, uudelleenyhteydet, kaiuttimen omat voimakkuusnapit ja palovaiheen aikaraja."""
         while True:
             try:
+                # 🔴 Aikarajat ensin: alempana tullut virhe ei saa jättää hälytystä soimaan.
+                if self.vesi_asti and time.monotonic() > self.vesi_asti:
+                    self.vesi_ohi()
+                for tunnus in [t for t, asti in self.palot.items() if time.monotonic() > asti]:
+                    await self.palo_ohi(tunnus)
                 if not self.bt.auki and time.monotonic() >= self._avaus[1]:
                     await self.bt.sulje()
                     await self._avaa_bluetooth()
                 await self._tahdista()
                 self._mittaa()
                 self._lue_signaalit()
-                if self.vesi_asti and time.monotonic() > self.vesi_asti:
-                    self.vesi_ohi()
                 if self.lepaavat and not self._testaa():
                     await self.herata()
-                for tunnus in [t for t, asti in self.palot.items() if time.monotonic() > asti]:
-                    await self.palo_ohi(tunnus)
                 kunnossa("aani")
                 self._siivoa()
             except AaniVirhe as e:
