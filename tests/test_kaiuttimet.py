@@ -84,27 +84,28 @@ class Lisaosa:
 
     kaytossa = True
 
-    def __init__(self, kuuluu=("k_1", "k_2"), virhe=None, samat=None, kesken=None):
+    def __init__(self, kuuluu=("k_1", "k_2"), virhe=None, omat=None, kesken=None, syy="ei_tavoitettavissa", varoitus=None):
         self.tunnetut = [{"tunnus": "k_1", "nimi": "Olohuone", "kuuluu": True, "selite": None}, {"tunnus": "k_2", "nimi": "Kylpyhuone", "kuuluu": True, "selite": None}]
-        self.kuuluu, self.virhe, self._samat, self.kesken = set(kuuluu), virhe, samat, kesken
+        self.tulos = {t: None if t in kuuluu else syy for t in ("k_1", "k_2")}
+        self.virhe, self._omat, self.kesken, self.varoitus = virhe, omat, kesken, varoitus
         self.kutsut = []
 
-    def samat(self):
-        if self._samat is not None:
-            raise self._samat
-        return {"k_1": "media_player.olohuone"}
+    def omat(self):
+        if isinstance(self._omat, Exception):
+            raise self._omat
+        return {"media_player.olohuone": "k_1"} if self._omat is None else self._omat
 
     async def kuuluta(self, laji, t, puhe=None, voimakkuus=None, vain=None, jatkuu=lambda: True):
         if self.kesken == "ennen":
             await self.kuittaa()
         if not jatkuu():
-            return set()
+            return {}
         self.kutsut.append((laji, t, voimakkuus))
         if self.kesken == "aikana":
             await self.kuittaa()
         if self.virhe:
             raise self.virhe
-        return self.kuuluu
+        return self.tulos
 
     async def palo_ohi(self, jatkuu=lambda: True):
         if jatkuu():
@@ -149,8 +150,26 @@ def test_kaiutin_jota_lisaosa_ei_tavoita_saa_kuulutuksen_home_assistantista():
 
 
 def test_tunnistusvirhe_ei_esta_kuulutusta():
-    hass, _pt = palo(Lisaosa(samat=RuntimeError()))
+    hass, _pt = palo(Lisaosa(omat=RuntimeError()))
     assert kohteet(hass) == [["media_player.keittio", "media_player.olohuone"]]
+
+
+def test_tunnistamaton_klevran_kaiutin_vain_yhta_reittia():
+    tuntematon = {"media_player.olohuone": None}
+    assert kohteet(palo(Lisaosa(omat=tuntematon))[0]) == [["media_player.keittio"]]
+    assert kohteet(palo(Lisaosa(omat=tuntematon, kuuluu=["k_2"]))[0]) == [["media_player.keittio"]]
+    # Lisäosa ei soittanut mistään: hiljaisuus olisi pahempi.
+    for l in (Lisaosa(omat=tuntematon, kuuluu=[]), Lisaosa(omat=tuntematon, virhe=K.EiVastaa("x"))):
+        assert kohteet(palo(l)[0]) == [["media_player.keittio"], ["media_player.olohuone"]]
+
+
+def test_varattu_kaiutin_ei_saa_toista_kuulutusta():
+    assert kohteet(palo(Lisaosa(kuuluu=["k_2"], syy="varattu"))[0]) == [["media_player.keittio"]]
+
+
+def test_kelvoton_puhe_nakyy_huomautuksena():
+    assert palo(Lisaosa(varoitus="Ääni ei kelpaa."))[1].viimeisin_virhe["viesti"] == "Hälytysääni soi, mutta puhe ei kelvannut."
+    assert palo(Lisaosa())[1].viimeisin_virhe is None
 
 
 def test_muut_kaiuttimet_eivat_odota_lisaosaa():

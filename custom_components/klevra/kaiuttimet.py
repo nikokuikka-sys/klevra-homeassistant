@@ -34,6 +34,7 @@ PUHE_RAJA_S = 4                # puheen teko; sen jälkeen soitetaan lisäosan o
 ASENNUS_RAJA_S = 20 * 60       # Raspberry rakentaa lisäosan itse
 VASTAUS_ODOTUS_S = 120
 LOYTO_IKA_S = 600
+VALMISTAJA = "Klevra Home"     # lisäosan soittimien valmistaja laiterekisterissä (RAJAPINTA.md: soitin.valmistaja)
 TUNNETUT_VALI = timedelta(minutes=15)
 SAUNA_KERAYS_S = 1.5           # automaatio kutsuu usein jokaista kaiutinta erikseen
 SAUNA_TOISTO_S = 10
@@ -204,11 +205,12 @@ class Kaiuttimet:
         self.hass, self._kello, self._nuku = hass, kello, nuku
         self._varasto = Store(hass, 1, "klevra.kaiuttimet")
         self._avain = None
-        self.tunnetut = []            # [{tunnus, soitin, nimi, kuuluu, selite}]: samojen kaiuttimien tunnistus kuulutuksessa
+        self.tunnetut = []            # [{tunnus, soitin, valmistaja, malli, nimi, kuuluu, selite}]: samojen kaiuttimien tunnistus kuulutuksessa
         self._loydot = {}             # loyto → {osoite, nahty}
         self._tyo, self._vaihe, self._asennusvirhe = None, None, None
         self._kerattavat, self._saunat = {}, {}
         self._purut = []
+        self.varoitus = None          # lisäosan huomautus viimeisimmästä kuulutuksesta
 
     async def lataa(self):
         d = await self._varasto.async_load() or {}
@@ -397,7 +399,11 @@ class Kaiuttimet:
     # ── Sovelluksen toiminnot ──
 
     def _muista(self, data):
-        self.tunnetut = [{"tunnus": str(k["tunnus"]), "soitin": (k.get("soitin") or {}).get("tunnus") if isinstance(k.get("soitin"), dict) else None,
+        def soitin(k, kentta):
+            x = k["soitin"].get(kentta) if isinstance(k.get("soitin"), dict) else None
+            return str(x) if x else None
+
+        self.tunnetut = [{"tunnus": str(k["tunnus"]), "soitin": soitin(k, "tunnus"), "valmistaja": soitin(k, "valmistaja"), "malli": soitin(k, "malli"),
                           "nimi": teksti(k.get("nimi"), 60) or "Kaiutin",
                           "kuuluu": (k.get("halytys") or {}).get("kuuluu") is True, "selite": teksti((k.get("halytys") or {}).get("selite"))}
                          for k in data.get("kaiuttimet") or [] if isinstance(k, dict) and k.get("tunnus")]
@@ -412,9 +418,12 @@ class Kaiuttimet:
             return False
         if tila != 200:
             return False
-        vanhat = {(x["tunnus"], x.get("soitin")) for x in self.tunnetut}
+        def tunnisteet():
+            return {(x["tunnus"], x.get("soitin"), x.get("valmistaja"), x.get("malli")) for x in self.tunnetut}
+
+        vanhat = tunnisteet()
         self._muista(data)
-        if {(x["tunnus"], x.get("soitin")) for x in self.tunnetut} != vanhat:
+        if tunnisteet() != vanhat:
             await self._tallenna()
         return True
 
@@ -426,7 +435,7 @@ class Kaiuttimet:
 
     async def tila(self, _tiedot=None):
         ulos = {"tila": None, "vaihe": self._vaihe, "asennusvirhe": self._asennusvirhe, "kaiuttimet": [],
-                "halytys": {"kaikki_kuuluvat": False, "ei_kuulu": [], "palo_kaynnissa": False}, "musiikki": None, "sovitin": None, "haku": None,
+                "halytys": {"kaikki_kuuluvat": False, "ei_kuulu": [], "palo_kaynnissa": False}, "musiikki": None, "sovitin": None, "haku": None, "bluetooth_virhe": None,
                 "paneelit": self.paneelit()}
         if self._asentaa():
             return {**ulos, "tila": "asennus_kaynnissa"}
@@ -448,7 +457,12 @@ class Kaiuttimet:
         paalla = any(s.get("paalla") is True for s in sovittimet)
         h = d.get("halytys") if isinstance(d.get("halytys"), dict) else {}
         m = d.get("musiikki") if isinstance(d.get("musiikki"), dict) else {}
-        return {**ulos, "tila": "ei_sovitinta" if not sovittimet else "kunnossa" if paalla else "sovitin_pois", "asennusvirhe": None,
+        bt = _virhe(d.get("bluetooth_virhe"))
+        if bt and bt["koodi"] in ("bluetooth_ei_vastaa", "ei_sovitinta", "sovitin_pois"):
+            tila = bt["koodi"]                         # sovitinlista on tyhjä myös silloin, kun Bluetooth-palvelu ei vastaa
+        else:
+            tila = "ei_sovitinta" if not sovittimet else "kunnossa" if paalla else "sovitin_pois"
+        return {**ulos, "tila": tila, "asennusvirhe": None, "bluetooth_virhe": bt,
                 "kaiuttimet": sorted(erottele(rivit), key=lambda k: (k["nimi"].lower(), k["erottelu"] or "")),
                 "halytys": {"kaikki_kuuluvat": h.get("kaikki_kuuluvat") is True, "ei_kuulu": [str(x) for x in h.get("ei_kuulu") or []],
                             "palo_kaynnissa": h.get("palo_kaynnissa") is True},
@@ -542,14 +556,36 @@ class Kaiuttimet:
 
     # ── Kuulutus suoraan kaiuttimiin ──
 
-    def samat(self):
-        """{tunnus: media_player}: kaiutin, joka on Home Assistantissa myös Music Assistantin soittimena.
+    def omat(self):
+        """{media_player: tunnus | None}: lisäosan kaiuttimet Music Assistantin soittimina. None = Klevran kaiutin, mutta ei tiedetä mikä.
 
-        🔴 Vain sama soittimen tunnus kelpaa. Nimestä ei päätellä: väärä pari jättäisi toisen kaiuttimen hiljaiseksi palossa."""
-        soittimet = {str(x["soitin"]): x["tunnus"] for x in self.tunnetut if x.get("soitin")}
-        if not soittimet:
-            return {}
-        return {soittimet[str(e.unique_id)]: e.entity_id for e in self._ma_soittimet() if str(e.unique_id) in soittimet}
+        Music Assistant antaa soittimelle oman tunnuksen, joten `unique_id` ei kelpaa. 1) laiterekisterin valmistaja ja malli (mallissa on
+        kaiuttimen tunnus), 2) Music Assistantin soittimen protokollan tunnus. 🔴 Nimestä ei päätellä: väärä pari jättäisi toisen
+        kaiuttimen hiljaiseksi palossa. Tunnistamatonkin Klevran kaiutin on listalla, jotta sama ääni ei soi kahta reittiä."""
+        from homeassistant.helpers import device_registry
+
+        from .laitetunnus import laitekentta
+
+        dr = device_registry.async_get(self.hass)
+        mallit = {(x["valmistaja"], x["malli"]): x["tunnus"] for x in self.tunnetut if x.get("valmistaja") and x.get("malli")}
+        protokollat = {x["soitin"]: x["tunnus"] for x in self.tunnetut if x.get("soitin")}
+        ulos = {}
+        for e in self._ma_soittimet():
+            laite = dr.async_get(e.device_id) if e.device_id else None
+            valmistaja, malli = (laitekentta(laite, "manufacturer"), laitekentta(laite, "model")) if laite is not None else (None, None)
+            tunnus = mallit.get((valmistaja, malli)) or next((protokollat[p] for p in self._protokollat(e) if p in protokollat), None)
+            if tunnus or valmistaja == VALMISTAJA:
+                ulos[e.entity_id] = tunnus
+        return ulos
+
+    def _protokollat(self, e):
+        """Music Assistantin soittimen protokollien tunnukset. Puuttuva tieto → tyhjä."""
+        try:
+            merkinta = self.hass.config_entries.async_get_entry(e.config_entry_id) if e.config_entry_id else None
+            soitin = merkinta.runtime_data.mass.players[e.unique_id]
+            return [str(p.protocol_id) for p in getattr(soitin, "protocols", None) or []]
+        except Exception:  # noqa: BLE001 — Music Assistant ei ole yhteydessä tai sen malli on toinen
+            return []
 
     def _ma_soittimet(self):
         """Music Assistantin soittimet Home Assistantissa, käytöstä poistetut pois."""
@@ -559,13 +595,13 @@ class Kaiuttimet:
                 if e.platform == "music_assistant" and e.entity_id.startswith("media_player.") and not e.disabled_by]
 
     def _ulos(self, k):
-        soitin = k["soitin"].get("tunnus") if isinstance(k.get("soitin"), dict) else None
         try:
-            media_player = next((e.entity_id for e in self._ma_soittimet() if soitin and str(e.unique_id) == str(soitin)), None)
+            ehdokkaat = [e for e, tunnus in self.omat().items() if tunnus == str(k.get("tunnus"))]
         except Exception as e:  # noqa: BLE001 — lisätieto ei saa kaataa vastausta
             _LOGGER.warning("Klevra-kaiuttimet: soitinta ei voitu tunnistaa (%s)", type(e).__name__)
-            media_player = None
-        return kaiutin_ulos(k, media_player)
+            ehdokkaat = []
+        # Music Assistantiin voi jäädä vanha soitin: tavoitettava ensin.
+        return kaiutin_ulos(k, next(iter([e for e in ehdokkaat if self._soittimet([e])] or ehdokkaat), None))
 
     def paneelit(self):
         """Ohjauspaneelit soittimina, None = ei tiedetä.
@@ -612,13 +648,17 @@ class Kaiuttimet:
             return None
 
     async def kuuluta(self, laji, t, puhe=None, voimakkuus=None, vain=None, jatkuu=lambda: True):
-        """Soittaa kuulutuksen. Palauttaa niiden kaiuttimien tunnukset, joista se kuuluu. Nostaa EiVastaa.
+        """Soittaa kuulutuksen → {tunnus: None = kuuluu, muuten syy}. Nostaa EiVastaa.
 
+        `vain`: tunnukset, None = kaikki. Tyhjä lista = ei yhtään.
         `jatkuu`: False juuri ennen lähetystä (hälytys kuitattiin puheen teon aikana) → ei soiteta."""
+        self.varoitus = None
+        if vain is not None and not vain:
+            return {}
         aani = await self._puhe(puhe, t)
         if not jatkuu():
-            return set()
-        asetukset = {"laji": laji, **({"voimakkuus": int(voimakkuus)} if voimakkuus else {}), **({"kaiuttimet": ",".join(vain)} if vain else {})}
+            return {}
+        asetukset = {"laji": laji, **({"voimakkuus": int(voimakkuus)} if voimakkuus else {}), **({"kaiuttimet": ",".join(vain)} if vain is not None else {})}
         tila, data = 0, {}
         if aani is not None:
             tila, data = await self._http("POST", "/kuulutus", aani=aani, kysely={k: str(v) for k, v in asetukset.items()}, raja=KUULUTUS_RAJA_S)
@@ -626,7 +666,9 @@ class Kaiuttimet:
             tila, data = await self._http("POST", "/kuulutus", runko=asetukset, raja=KUULUTUS_RAJA_S)
         if tila != 200:
             raise EiVastaa(str(tila))
-        return {str(k["tunnus"]) for k in data.get("kaiuttimet") or [] if isinstance(k, dict) and k.get("kuuluu") is True and k.get("tunnus")}
+        self.varoitus = teksti(data.get("varoitus"))       # palossa kelvoton puhe on silti 200: hälytysääni soi, puhe jää pois
+        return {str(k["tunnus"]): None if k.get("kuuluu") is True else str(k.get("syy") or "ei_kuulu")
+                for k in data.get("kaiuttimet") or [] if isinstance(k, dict) and k.get("tunnus")}
 
     async def palo_ohi(self, jatkuu=lambda: True):
         """Hälytys päättyi: musiikki ja voimakkuudet takaisin. Lisäosa palauttaa ne itsekin 90 sekunnissa.
@@ -688,7 +730,11 @@ class Kaiuttimet:
             kohteet = self._soittimet(self._kerattavat.pop(t, set()))
             if not await self._paivita_tunnetut():
                 return
-            jo = {tunnus for tunnus, e in self.samat().items() if e in kohteet}
+            omat = self.omat()
+            jo = {tunnus for e, tunnus in omat.items() if e in kohteet}
+            if None in jo:
+                # Automaatio kuuluttaa jo Klevran kaiuttimeen, jota ei tunnisteta: soitetaan vain niihin, jotka varmasti ovat muita.
+                jo |= {x["tunnus"] for x in self.tunnetut} - set(omat.values())
             vain = [x["tunnus"] for x in self.tunnetut if x["tunnus"] not in jo]
             if not vain:
                 return

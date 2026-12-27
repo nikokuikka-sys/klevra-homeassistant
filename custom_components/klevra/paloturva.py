@@ -488,10 +488,10 @@ class PaloturvaHallinta:
         kl = self.hass.data.get("klevra_kaiuttimet")
         return kl if kl is not None and kl.kaytossa else None
 
-    def _samat(self, kl):
-        """{lisäosan tunnus: media_player}. Virhe → tyhjä: silloin kuulutetaan kuten ilman lisäosaa."""
+    def _omat(self, kl):
+        """{media_player: lisäosan tunnus | None}. Virhe → tyhjä: silloin kuulutetaan kuten ilman lisäosaa."""
         try:
-            return kl.samat() if kl is not None else {}
+            return kl.omat() if kl is not None else {}
         except Exception as e:  # noqa: BLE001 — lisäosa ei saa estää kuulutusta
             _LOGGER.warning("Klevra-paloturva: lisäosan kaiuttimia ei tunnistettu (%s)", type(e).__name__)
             return {}
@@ -500,15 +500,17 @@ class PaloturvaHallinta:
         _k, valitut = self.kaiuttimet()
         puhe = self.puhe()
         kl = self._lisaosa()
-        samat = {t: e for t, e in self._samat(kl).items() if e in valitut}
+        omat = {e: t for e, t in self._omat(kl).items() if e in valitut}
         # 🔴 Muut kaiuttimet heti, kuten ennen. Lisäosan omat kaiuttimet soittaa lisäosa, jotta sama kaiutin ei kuuluta kahdesti.
-        self._soita([e for e in valitut if e not in samat.values()], puhe, teksti, testi)
+        self._soita([e for e in valitut if e not in omat], puhe, teksti, testi)
         if kl is not None:
-            self.hass.async_create_task(self._kuuluta_suoraan(kl, samat, puhe, teksti, testi, self._suora_n))
+            self.hass.async_create_task(self._kuuluta_suoraan(kl, omat, puhe, teksti, testi, self._suora_n))
 
-    async def _kuuluta_suoraan(self, kl, samat, puhe, teksti, testi, n):
-        """Lisäosan kaiuttimet ilman Music Assistantia. Mihin lisäosa ei soittanut, sinne kuulutetaan Home Assistantista."""
-        kuuluvat = set()
+    async def _kuuluta_suoraan(self, kl, omat, puhe, teksti, testi, n):
+        """Lisäosan kaiuttimet ilman Music Assistantia. Mihin lisäosa ei soittanut, sinne kuulutetaan Home Assistantista.
+
+        🔴 Tunnistamaton Klevran kaiutin (tunnus None) saa kuulutuksen Home Assistantista vain, jos lisäosa ei soittanut mistään: muuten se voisi kuulua kahdesti."""
+        tulos = {}
         lahti = False
 
         def jatkuu():
@@ -517,8 +519,10 @@ class PaloturvaHallinta:
             return lahti
         try:
             async with asyncio.timeout(SUORA_RAJA_S):
-                kuuluvat = await kl.kuuluta("muu" if testi else "palo", teksti, puhe=puhe, jatkuu=jatkuu,
+                tulos = await kl.kuuluta("muu" if testi else "palo", teksti, puhe=puhe, jatkuu=jatkuu,
                                             voimakkuus=None if testi else self.p.asetukset["aanenvoimakkuus"])
+            if kl.varoitus:
+                self.viimeisin_virhe = {"aika": int(time.time()), "palvelu": "kaiuttimet", "viesti": "Hälytysääni soi, mutta puhe ei kelvannut."}
         except Exception as e:  # noqa: BLE001 — varatie alla
             self.viimeisin_virhe = {"aika": int(time.time()), "palvelu": "kaiuttimet", "viesti": "Klevra Kaiuttimet ei vastannut."}
             _LOGGER.warning("Klevra-paloturva: kaiutinlisäosa ei kuuluttanut (%s)", type(e).__name__)
@@ -526,7 +530,8 @@ class PaloturvaHallinta:
             if lahti and not testi and not self.p.aktiivinen:
                 await kl.palo_ohi(lambda: not self.p.aktiivinen)        # kuitattiin lähetyksen aikana: lisäosa ei saa jäädä hälytystilaan
             return
-        jaaneet = [e for t, e in samat.items() if t not in kuuluvat]
+        soi = {t for t, syy in tulos.items() if syy in (None, "varattu")}      # varattu: kaiuttimessa on jo tärkeämpi kuulutus
+        jaaneet = [e for e, t in omat.items() if (t not in soi if t is not None else not soi)]
         if not testi:
             self._varalla |= set(jaaneet)
         self._soita(jaaneet, puhe, teksti, testi)
@@ -553,7 +558,7 @@ class PaloturvaHallinta:
         self._suora_n += 1
         if kl is not None:
             # Lisäosa palauttaa omien kaiuttimiensa musiikin itse, joten niitä ei pysäytetä.
-            omat = set(self._samat(kl).values()) - self._varalla
+            omat = set(self._omat(kl)) - self._varalla
             valitut = [e for e in valitut if e not in omat]
             self.hass.async_create_task(kl.palo_ohi(lambda: not self.p.aktiivinen))
         self._varalla = set()
