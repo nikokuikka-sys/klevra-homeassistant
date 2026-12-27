@@ -31,6 +31,8 @@ OLIOT = "org.freedesktop.DBus.ObjectManager"
 A2DP_VASTAANOTIN = "0000110b-0000-1000-8000-00805f9b34fb"
 AGENTTI = "/fi/klevra/kaiuttimet/agentti"
 YHTEYS_YRITYKSET, YHTEYS_TAUKO_S = 5, 1.5
+LOPETUS_YRITYKSET = 10
+LOPETUS_KATTO_S = 8
 OSOITE = re.compile(r"^[0-9A-F]{2}(:[0-9A-F]{2}){5}$")
 
 # BlueZin syy (lokiin) → meidän koodi. Bluetooth ei kerro varmasti, onko kaiutin toisen laitteen käytössä: torjuttu tai
@@ -266,6 +268,21 @@ class Bluetooth:
         p = self.oliot.get(polku, {}).get(AKKU, {}).get("Percentage") if polku else None
         return int(p) if p is not None else None
 
+    def siirto(self, osoite):
+        """Avoinna oleva ääniyhteys: {koodekki, bitpool}. SBC:n asetusten neljäs tavu on suurin bitpool (A2DP 4.3.2)."""
+        polku, _ = self.laite(osoite)
+        for p, o in self.oliot.items():
+            t = o.get(SIIRTO)
+            if polku and t and p.startswith(polku + "/"):
+                koodi, a = t.get("Codec"), bytes(t.get("Configuration") or b"")
+                return {"koodekki": {0: "sbc", 2: "aac"}.get(koodi), "bitpool": a[3] if koodi == 0 and len(a) == 4 else None}
+        return {}
+
+    def haku_kay(self, sovitin_osoite=None):
+        """Hakeeko mikä tahansa ohjelma laitteita (myös Home Assistantin oma Bluetooth)."""
+        return any(bool(o[SOVITIN].get("Discovering")) for o in self.oliot.values()
+                   if SOVITIN in o and sovitin_osoite in (None, "", o[SOVITIN].get("Address")))
+
     # ── Toimet ──
 
     async def _varmista_paalla(self, s):
@@ -281,23 +298,44 @@ class Bluetooth:
         """Etsi kaiuttimia. `tulos(lista)` kutsutaan sekunnin välein. Haku päättyy aina, myös peruttaessa."""
         s = self.sovitin(sovitin)
         await self._varmista_paalla(s)
-        ennen = {p for p in self.oliot}
+        ennen, aloitus = {p for p in self.oliot}, None
         try:
-            await self._kutsu(s["polku"], SOVITIN, "SetDiscoveryFilter", "a{sv}", [{"Transport": Variant("s", "bredr")}])
-            await self._kutsu(s["polku"], SOVITIN, "StartDiscovery")
-        except _BluezVirhe as e:
-            _LOKI.warning("Haku ei käynnistynyt: %s", e)
-            raise Virhe("kaynnissa" if "InProgress" in e.nimi else "bluetooth_ei_vastaa") from None
-        try:
+            # Käynnistys on saman finally-lohkon sisällä: peruutus voi osua hetkeen, jolloin haku jo käy mutta vastaus on matkalla.
+            try:
+                await self._kutsu(s["polku"], SOVITIN, "SetDiscoveryFilter", "a{sv}", [{"Transport": Variant("s", "bredr")}])
+                aloitus = asyncio.ensure_future(self._kutsu(s["polku"], SOVITIN, "StartDiscovery"))
+                await asyncio.shield(aloitus)
+            except _BluezVirhe as e:
+                _LOKI.warning("Haku ei käynnistynyt: %s", e)
+                raise Virhe("kaynnissa" if "InProgress" in e.nimi else "bluetooth_ei_vastaa") from None
             for jaljella in range(int(kesto_s), 0, -1):
                 tulos(self._loydetyt(s, ennen), jaljella)
                 await asyncio.sleep(1)
         finally:
-            try:
-                await asyncio.shield(self._kutsu(s["polku"], SOVITIN, "StopDiscovery", aikaraja=5))
-            except (Virhe, _BluezVirhe) as e:
-                _LOKI.debug("Haun lopetus: %s", e)
+            if aloitus is not None:
+                # Oma tehtävä: lopetus menee loppuun, vaikka tämä peruttaisiin toisen kerran.
+                self._lopetus = asyncio.ensure_future(self._lopeta_haku(s["polku"], aloitus))
+                await asyncio.wait([self._lopetus], timeout=LOPETUS_KATTO_S)      # jumissa oleva BlueZ ei saa varata radiota: loput taustalla
         return self._loydetyt(s, ennen)
+
+    async def _lopeta_haku(self, polku, aloitus):
+        """BlueZ vastaa StopDiscoveryyn InProgress niin kauan kuin StartDiscovery on kesken (5.79 adapter.c, stop_discovery): haku jäisi käyntiin."""
+        await asyncio.wait([aloitus])
+        if not aloitus.cancelled():
+            aloitus.exception()                 # virhe on jo kerrottu tai haku peruttiin
+        for _ in range(LOPETUS_YRITYKSET):
+            try:
+                await self._kutsu(polku, SOVITIN, "StopDiscovery", aikaraja=5)
+                return
+            except _BluezVirhe as e:
+                if "InProgress" not in e.nimi and "NoReply" not in e.nimi:
+                    _LOKI.debug("Haun lopetus: %s", e)      # esimerkiksi «No discovery started»
+                    return
+                await asyncio.sleep(0.5)
+            except Virhe as e:
+                _LOKI.debug("Haun lopetus: %s", e)
+                return
+        _LOKI.warning("Bluetooth-haku ei pysähtynyt.")
 
     def _loydetyt(self, s, ennen):
         ulos = []

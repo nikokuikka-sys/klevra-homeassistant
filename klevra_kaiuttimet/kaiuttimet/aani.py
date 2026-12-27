@@ -44,7 +44,7 @@ class _Ajoitus(c.Structure):
     """pa_timing_info"""
     _fields_ = [("s", c.c_long), ("us", c.c_long), ("kellot_samat", c.c_int), ("nielu_us", c.c_uint64), ("lahde_us", c.c_uint64),
                 ("matka_us", c.c_uint64), ("soi", c.c_int), ("kirjoitus_epavarma", c.c_int), ("kirjoitettu", c.c_int64),
-                ("luku_epavarma", c.c_int), ("luettu", c.c_int64)]
+                ("luku_epavarma", c.c_int), ("luettu", c.c_int64), ("nielu_sovittu_us", c.c_uint64)]
 
 
 _kirjasto = None
@@ -86,6 +86,8 @@ class Virta:
         self._silmukka = pa.pa_mainloop_new()
         self._yhteys = self._virta = None
         self._pyydetty, self._mitattu = 0.0, None
+        self._pyynto_tahtiin = self.mitattu_tahtiin = True
+        self.vajaus_us = None           # paljonko kaiuttimen omassa puskurissa on sovittua vähemmän ääntä (radio jäljessä)
         try:
             self._yhteys = pa.pa_context_new(pa.pa_mainloop_get_api(self._silmukka), b"Klevra Kaiuttimet")
             if pa.pa_context_connect(self._yhteys, None, 1, None) < 0:   # 1 = ei käynnistetä omaa palvelinta
@@ -135,16 +137,24 @@ class Virta:
             return None
         return -us.value if neg.value else us.value
 
-    def uusi_viive_us(self):
+    def uusi_viive_us(self, tahtiin=True):
         """Sama kuin viive_us, mutta vain kun PulseAudiolta on tullut uusi mittaus, muuten None.
 
         pa_stream_get_latency laskee koko virran iän nykyisellä taajuudella, joten nopeuden säätö vääristäisi sen:
-        minuutin soiton jälkeen 0,1 % säätö näyttäisi 60 ms:n erolta."""
+        minuutin soiton jälkeen 0,1 % säätö näyttäisi 60 ms:n erolta.
+
+        `tahtiin` = pyydettävä mittaus kelpaa tahdistukseen. `mitattu_tahtiin` kertoo saman mittauksesta, joka nyt palautettiin."""
         k, nyt = self._k, time.monotonic()
-        if nyt - self._pyydetty > MITTAUSVALI_S:
-            self._pyydetty = nyt
+        tulos, self.mitattu_tahtiin = self._lue_viive(), self._pyynto_tahtiin
+        # Radion mittaus ei saa viedä tahdistuksen vuoroa: harvaan lukevalla kaiuttimella soitto ei muuten alkaisi koskaan.
+        if nyt - self._pyydetty > MITTAUSVALI_S or (tahtiin and not self._pyynto_tahtiin):
+            self._pyydetty, self._pyynto_tahtiin = nyt, tahtiin
             if o := k.pa_stream_update_timing_info(self._virta, None, None):
                 k.pa_operation_unref(o)
+        return tulos
+
+    def _lue_viive(self):
+        k = self._k
         t = k.pa_stream_get_timing_info(self._virta)
         if not t:
             return None
@@ -153,7 +163,7 @@ class Virta:
         ika = time.time_ns() // 1000 - leima
         if leima == self._mitattu or not t.soi or t.kirjoitus_epavarma or t.luku_epavarma or not 0 <= ika < 1_000_000:
             return None
-        self._mitattu = leima
+        self._mitattu, self.vajaus_us = leima, t.nielu_sovittu_us - t.nielu_us
         return (t.kirjoitettu - t.luettu) * 1_000_000 // (self.kehys * self.taajuus) + t.nielu_us - ika
 
     def kirjoita(self, data):
@@ -251,7 +261,9 @@ class Ohjaus:
             for s in kaikki:
                 osoite = _osoite(s)
                 if osoite:
-                    ulos[osoite] = {"nimi": s.name, "voimakkuus": round(s.volume.value_flat * 100), "mykistetty": bool(s.mute)}
+                    ulos[osoite] = {"nimi": s.name, "voimakkuus": round(s.volume.value_flat * 100), "mykistetty": bool(s.mute),
+                                    "taajuus": s.sample_spec.rate if hasattr(s, "sample_spec") else None,
+                                    "profiili": s.proplist.get("bluetooth.protocol"), "koodekki": s.proplist.get("bluetooth.codec")}
             try:
                 self._palauta_oletus(p, kaikki, {ulos[o]["nimi"] for o in omat if o in ulos})
                 kunnossa("oletus")

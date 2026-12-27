@@ -32,7 +32,7 @@ class TynkaBluez:
         self.laitteet = {}            # polku → Kaiutin (maailmassa olevat)
         self.tunnetut = {}            # polku → ominaisuudet (BlueZin muistissa)
         self.kutsut = []
-        self.haku = {}
+        self.haku, self.haku_alkaa = {}, set()
         self.suodatin = None
         self.agentti = None
         self.kysy_agentilta = None    # polku, josta agentilta kysytään (None = paritettava laite)
@@ -120,11 +120,18 @@ class TynkaBluez:
             self.suodatin = {a: b.value for a, b in m.body[0].items()}
         elif m.member == "StartDiscovery":
             self.haku[m.path] = True
+            self.haku_alkaa.add(m.path)
             await asyncio.sleep(0.2)
+            self.haku_alkaa.discard(m.path)
             for p, x in self.laitteet.items():
                 if p.startswith(m.path + "/") and x.virta and not x.varattu:
                     self._nay(p)
         elif m.member == "StopDiscovery":
+            # Oikea BlueZ (5.79 adapter.c, stop_discovery): StartDiscovery on vielä kesken.
+            if m.path in self.haku_alkaa:
+                raise _V("org.bluez.Error.InProgress", "Operation already in progress")
+            if not self.haku.get(m.path):
+                raise _V("org.bluez.Error.Failed", "No discovery started")
             self.haku[m.path] = False
         elif m.member == "Pair":
             if not k.virta or k.varattu:

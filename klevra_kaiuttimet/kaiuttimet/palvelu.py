@@ -14,6 +14,7 @@ from pathlib import Path
 from . import VERSIO
 from .aani import AaniVirhe, Ohjaus, Virta
 from .bluez import OSOITE, Bluetooth
+from .kunto import Mittari, Suoritin, havainnot, teksti, wifi_kaytossa
 from .kuulutus import LAJIT, MERKIT, PALO_PITO_MIN_S, PALO_PITO_S, Kuulutus, Kuuluttaja
 from .loki import harvaan, kunnossa
 from .soitin import VALMISTAJA, Soitin, uusi_tunniste
@@ -25,6 +26,8 @@ _LOKI = logging.getLogger(__name__)
 PUHELU = re.compile(r"headset|handsfree|hfp|hsp", re.I)      # nielun nimi, kun kaiutin on puheluprofiilissa
 
 YRITYSVALIT = (5, 10, 20, 40, 80, 160, 300)     # sekuntia; viimeinen toistuu
+TIHEAT_YRITYKSET = 3                             # näin monta kertaa puuttuvaa kutsutaan tavalliseen tahtiin myös musiikin aikana
+SOITON_AIKANA_S = 300                           # toisen kaiuttimen soidessa puuttuvaa kutsutaan enintään näin usein: kutsu vie radion sekunneiksi
 AANI_ODOTUS_S = 20
 ALKU_ODOTUS_S = 2.5                             # näin kauan kuulutuksen vastaus odottaa, että ääni alkaa
 AVAUSVALIT = (1, 2, 5, 10, 30)                  # Bluetooth-palvelun uudelleenavaus
@@ -72,6 +75,9 @@ class Kaiutin:
         self.yhdistaa = False
         self.virhe = None
         self.kerta = 0
+        self.yritetty = None            # monotoninen aika edellisestä omasta yrityksestä
+        self.nielutieto = {}
+        self.mittari = Mittari()        # säilyy, vaikka yhteys Music Assistantiin alkaisi alusta
         self.seuraava = None            # monotoninen aika seuraavaan yritykseen
         self.lukko = asyncio.Lock()
         self.vaimennus = 1.0
@@ -84,7 +90,7 @@ class Kaiutin:
         self.kuuluttaja = Kuuluttaja(tieto.tunnus, lambda: self.nielu, self._aseta, self.palauta_taso, self._musiikki, palvelu.virta)
 
     def _uusi_toistin(self, nyt, aika):
-        t = Toistin(self.tieto.tunnus, nyt, aika, self.p.virta)
+        t = Toistin(self.tieto.tunnus, nyt, aika, self.p.virta, self.mittari)
         t.vaimennus = self.vaimennus    # kesken palohälytyksen yhdistyvä soitin aloittaa hiljaa
         return t
 
@@ -114,6 +120,8 @@ class Kaiutin:
         t, k = self.tieto, self.p.bt
         polku, d = k.laite(t.osoite, t.sovitin_osoite)
         tila = self.tila
+        odottaa = tila == "ei_tavoitettavissa" and self.seuraava is not None
+        harvennus = self.p._harvennus_s(self) if odottaa else 0
         return {
             "tunnus": t.tunnus, "nimi": t.nimi, "huone": t.huone, "osoite": t.osoite, "osoite_lyhyt": t.osoite[-5:], "malli": t.malli,
             "sovitin": polku.split("/")[-2] if polku else None, "tila": tila,
@@ -124,8 +132,23 @@ class Kaiutin:
             "soitin": {"yhdistetty": self.soitin.yhdistetty, "tunnus": self.soitin.tunnus, "valmistaja": VALMISTAJA, "malli": self.soitin.malli},
             "aani": self.soitin.toistin.mittaus() if self.soitin.toistin else None,
             "halytys": self.halytys(), "virhe": self.virhe,
-            "uusi_yritys_s": max(0, round(self.seuraava - time.monotonic())) if self.seuraava and tila == "ei_tavoitettavissa" else None,
+            "uusi_yritys_s": max(0, round(max(harvennus, self.seuraava - time.monotonic()))) if odottaa else None,
+            "odottaa_musiikkia": harvennus > 0,
         }
+
+    def kunto(self):
+        """Äänen kunto selkokielellä ja kopioitavana tekstinä, ilman osoitteita ja nimiä."""
+        p, n, t = self.p, self.nielutieto, self.soitin.toistin
+        siirto, sov = p.bt.siirto(self.tieto.osoite), self.tieto.sovitin_osoite
+        s = next((x for x in p.sovittimet() if x["osoite"] == sov), {})
+        m, mitattu = self.mittari.yhteenveto(), t.mittaus() if t else {}
+        y = {"taajuus": t.muoto[0] if t and t.muoto else None, "nielun_taajuus": n.get("taajuus"), "profiili": n.get("profiili"),
+             "puhelutila": bool(self.nielu and PUHELU.search(self.nielu)), "koodekki": n.get("koodekki") or siirto.get("koodekki"),
+             "bitpool": siirto.get("bitpool"), "rssi": p.bt.laite(self.tieto.osoite, sov)[1].get("RSSI"), "vayla": s.get("vayla"),
+             "yhdistetty": s.get("yhdistetty", 0), "wifi": wifi_kaytossa(), "voimakkuus": self.tieto.voimakkuus,
+             "viiveen_vaihtelu_ms": mitattu.get("viiveen_vaihtelu_ms"), "nopeus_ppm": mitattu.get("nopeus_ppm")}
+        h = havainnot(m, y)
+        return {"havainnot": [{"taso": a, "teksti": b} for a, b in h], "luvut": {**m, **y}, "teksti": teksti(VERSIO, m, y, h)}
 
     # ── Voimakkuus ──
 
@@ -185,6 +208,7 @@ class Palvelu:
         self.tehtavat: dict[str, Tehtava] = {}
         self.radio = asyncio.Lock()        # yksi haku, paritus tai yhdistäminen kerrallaan
         self.palot = {}                    # hälytyksen tunnus (tai "") → monotoninen aika, johon asti se pidetään
+        self._suoritin = Suoritin()
         self._avaus = (0, 0.0)             # epäonnistuneet avaukset, seuraava yritys
         self._palokuulutus = None
         self._taustat = set()
@@ -261,6 +285,7 @@ class Palvelu:
                     await self.bt.sulje()
                     await self._avaa_bluetooth()
                 await self._tahdista()
+                self._mittaa()
                 for tunnus in [t for t, asti in self.palot.items() if time.monotonic() > asti]:
                     await self.palo_ohi(tunnus)
                 kunnossa("aani")
@@ -278,6 +303,21 @@ class Palvelu:
                 await asyncio.wait_for(self._heraa.wait(), 1.0)
             except TimeoutError:
                 pass
+
+    def _hakee(self):
+        return any(t.tila == "kaynnissa" and t.laji in ("haku", "liita") for t in self.tehtavat.values())
+
+    def _soi_muualla(self, k):
+        """Soiko musiikki toisesta kaiuttimesta, joka käyttää samaa radiota."""
+        return any(x is not k and x.tieto.sovitin_osoite == k.tieto.sovitin_osoite and x.soitin.toistin is not None and x.soitin.toistin.kaynnissa
+                   for x in self.kaiuttimet.values())
+
+    def _mittaa(self):
+        suoritin, oma = self._suoritin.lue(), self._hakee()
+        for k in self.kaiuttimet.values():
+            sov = k.tieto.sovitin_osoite
+            k.mittari.tilanne(suoritin, haku=oma, haku_muu=not oma and self.bt.haku_kay(sov), muita=self._soi_muualla(k),
+                              yhdistys=any(x is not k and x.yhdistaa and x.tieto.sovitin_osoite == sov for x in self.kaiuttimet.values()))
 
     async def _tahdista(self):
         if not self.kaiuttimet:
@@ -311,7 +351,7 @@ class Palvelu:
                 await self._musiikkiprofiili(k)
             return
         if k.nielu != n["nimi"]:
-            k.nielu, k.virhe, k.kerta, k.seuraava = n["nimi"], None, 0, None
+            k.nielu, k.virhe, k.kerta, k.seuraava, k.yritetty = n["nimi"], None, 0, None, None
             _LOKI.info("Kaiutin %s on valmis.", k.tieto.tunnus)
             if self.palo_asti and self._palokuulutus:
                 k.kuuluttaja.lisaa(self._palokuulutus)     # palohälytys on käynnissä: kaiutin mukaan heti
@@ -326,6 +366,7 @@ class Palvelu:
                 self.varasto.tallenna()
                 await k.soitin.ilmoita()
         k.luettu = n
+        k.nielutieto = n or k.nielutieto
         await k.soitin.kaynnista(k.nielu)
         t, oli = k.soitin.toistin, (k.virhe or {}).get("koodi")
         uusi = None if t is None else "musiikki_ei_soi" if t.virhe else "aani_patkii" if t.patkii() else None
@@ -355,9 +396,19 @@ class Palvelu:
         if k.seuraava is None:
             k.seuraava = nyt + (YRITYSVALIT[min(k.kerta, len(YRITYSVALIT) - 1)] if k.kerta or k.virhe else 0)
         elif nyt >= k.seuraava and not self.radio.locked():
-            k.seuraava = None
+            # Kutsu kaiuttimelle, joka ei vastaa, vie radion noin viideksi sekunniksi ja katkoo toisen kaiuttimen musiikin.
+            # Ensimmäiset yritykset tehdään silti tavalliseen tahtiin (kaiutin käynnistyy tai käväisi poissa), ja palohälytys ohittaa rajan.
+            if self._harvennus_s(k):
+                return
+            k.seuraava, k.yritetty = None, nyt
             k.kerta += 1
             self.tausta(self._yrita(k))
+
+    def _harvennus_s(self, k):
+        """Montako sekuntia yhdistäminen odottaa siksi, että musiikki soi toisesta kaiuttimesta. 0 = ei odota."""
+        if k.kerta < TIHEAT_YRITYKSET or not k.yritetty or self.palo_asti or not self._soi_muualla(k):
+            return 0
+        return max(0, k.yritetty + SOITON_AIKANA_S - time.monotonic())
 
     async def _yrita(self, k):
         try:
@@ -434,7 +485,7 @@ class Palvelu:
     def _vapaa(self):
         if self.palo_asti:
             raise Virhe("kaynnissa", "Palohälytys on käynnissä. Yritä sen jälkeen.")
-        if any(t.tila == "kaynnissa" and t.laji in ("haku", "liita") for t in self.tehtavat.values()):
+        if self._hakee():
             raise Virhe("kaynnissa")
 
     async def peru(self, tid):
@@ -451,6 +502,7 @@ class Palvelu:
     def hae(self, kesto_s=30, sovitin=None):
         self._vapaa()
         self.bt.sovitin(sovitin)
+        soi = any(k.soitin.toistin is not None and k.soitin.toistin.kaynnissa for k in self.kaiuttimet.values())
 
         async def tyo(t):
             def tulos(lista, jaljella):
@@ -460,7 +512,7 @@ class Palvelu:
                 tulos(await self.bt.hae(kesto_s, tulos, sovitin), 0)
             n = len(t.tulos["loydetyt"])
             t.selite = "Kaiuttimia ei löytynyt." if not n else f"Löytyi {n} kaiutin{'ta' if n > 1 else ''}."
-        return self._tehtava("haku", "haetaan", "Etsitään kaiuttimia…", tyo)
+        return self._tehtava("haku", "haetaan", "Etsitään kaiuttimia…" + (" Musiikki voi pätkiä haun aikana." if soi else ""), tyo)
 
     def vayla(self, tunnus):
         try:

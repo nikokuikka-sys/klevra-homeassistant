@@ -69,7 +69,7 @@ Kaikki yhdellä kutsulla. Kysy 3–5 s välein, kun näkymä on auki.
 
 ```json
 {
-  "versio": "0.1.4", "rajapinta": 1,
+  "versio": "0.1.5", "rajapinta": 1,
   "sovittimet": [{"tunnus": "hci0", "osoite": "AA:BB:CC:00:00:01", "nimi": "homeassistant", "paalla": true, "vayla": "uart",
                   "yhdistetty": 1, "lisatty": 1, "suositus": 1, "huomautus": null}],
   "musiikki": {"tila": "yhdistetty", "selite": "Music Assistant löytyi."},
@@ -93,14 +93,14 @@ Kaikki yhdellä kutsulla. Kysy 3–5 s välein, kun näkymä on auki.
   "soitin": {"yhdistetty": true, "tunnus": "<Sendspin client_id>", "valmistaja": "Klevra Home", "malli": "Esimerkki 3 (k_5d02c1aa)"},
   "aani": {"virhe": null, "hypyt_min": 0, "tyhjenemiset_min": 0, "viiveen_vaihtelu_ms": 6.5, "ero_ms": 0.4, "nopeus_ppm": -21},
   "halytys": {"kuuluu": true, "syy": null, "selite": "Hälytys kuuluu tästä kaiuttimesta."},
-  "virhe": null, "uusi_yritys_s": null
+  "virhe": null, "uusi_yritys_s": null, "odottaa_musiikkia": false
 }
 ```
 
 - `aani` (0.1.4 alkaen): miten musiikin toisto sujuu, `null` ennen kuin soitin on yhdistynyt. `virhe` = miksi musiikkia ei voitu soittaa (teksti lokia varten) tai `null`. `hypyt_min` ja `tyhjenemiset_min` = montako kertaa ääni on viimeisen
   minuutin aikana kohdistettu uudelleen tai loppunut puskurista (viidestä tulee virhe `aani_patkii`). `viiveen_vaihtelu_ms` = kuinka paljon kaiuttimen ilmoittama viive
   heiluu, `ero_ms` = ero tahdista (positiivinen = edellä) ja `nopeus_ppm` = toiston säätö. Kolme viimeistä ovat `null`, kun musiikki ei soi.
-  Radiossa katkeavaa ääntä nämä eivät näe: jos luvut ovat hyvät ja ääni silti pätkii, vika on Bluetooth-yhteydessä.
+  Bluetoothissa katoavaa ääntä nämä eivät näe: se on `kunto`-polussa.
 - `tunnus` ja `soitin.tunnus` eivät muutu nimen, huoneen tai uudelleenkäynnistyksen vuoksi. Kaksi samannimistä kaiutinta erottuvat `osoite_lyhyt`-kentällä.
 - **Sama kaiutin Home Assistantissa.** `soitin.tunnus` on täsmälleen se tunnus, jonka lisäosa ilmoittaa Music Assistantille, mutta **se ei ole Home Assistantin
   `unique_id`**: Music Assistant 2.11 antaa soittimelle oman tunnuksen (`pl…`) ja pitää meidän tunnuksemme sen `protocols[].protocol_id`-kentässä.
@@ -112,8 +112,15 @@ Kaikki yhdellä kutsulla. Kysy 3–5 s välein, kun näkymä on auki.
 - `tila`: `yhdistetty` | `yhdistaa` | `ei_tavoitettavissa` | `katkaistu` (käyttäjä katkaisi, ei yhdistetä itsestään).
 - `akku`: prosentti tai `null`, jos kaiutin ei kerro sitä.
 - `virhe`: `{koodi, viesti, ohje, aika}` viimeisimmästä virheestä tai `null`. `uusi_yritys_s`: sekunteja seuraavaan automaattiseen yritykseen tai `null`.
+  `odottaa_musiikkia` (0.1.5 alkaen): yritys odottaa, koska musiikki soi toisesta kaiuttimesta. `yhdista` ei odota.
 - `halytys.syy`: `null` | `ei_tavoitettavissa` | `katkaistu` | `aani_ei_valmis`. **Näytä `halytys.selite` aina, kun `kuuluu` on `false`**
   («Ei tavoitettavissa, hälytys ei kuulu tästä kaiuttimesta.»).
+
+
+### `GET /api/v1/kaiuttimet/{tunnus}/kunto` (0.1.5 alkaen)
+Äänen kunto viimeisten kymmenen soittominuutin ajalta: `{"havainnot": [{"taso": "ei", "teksti": "…"}], "luvut": {…}, "teksti": "…"}`.
+`taso`: `ei` = häiriö mitattu, `od` = huomio, `ok` = häiriöitä ei mitattu. `teksti` on kopioitava yhteenveto ilman osoitetta, nimeä ja huonetta.
+`luvut` on kehittäjälle, ja sen kentät voivat muuttua. Tuntematon arvo on `null`: esimerkiksi signaalin voimakkuutta ei saa yhteyden aikana.
 
 ### Lisääminen
 

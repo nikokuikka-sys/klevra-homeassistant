@@ -77,6 +77,26 @@ async def test_koko_polku(koti, bluez, sivu):  # noqa: F811
     await expect(s.get_by_text("Music Assistantia")).to_have_count(0)
     await s.get_by_text("Asetukset", exact=True).click()
     await kuva(s, "07-kaiutin")
+
+    async def odottava(reitti):
+        v = await reitti.fetch()
+        o = await v.json()
+        o["kaiuttimet"][0].update(tila="ei_tavoitettavissa", uusi_yritys_s=230, odottaa_musiikkia=True,
+                                  halytys={"kuuluu": False, "syy": "ei_tavoitettavissa", "selite": "Ei tavoitettavissa."})
+        await reitti.fulfill(response=v, json=o)
+    await s.route("**/api/v1/tila", odottava)
+    await expect(s.get_by_text("noin 4 min kuluttua, ettei musiikki pätki toisessa kaiuttimessa. «Yhdistä nyt» ei odota.")).to_be_visible(timeout=15000)
+    await s.unroute("**/api/v1/tila")
+    await expect(s.get_by_text("«Yhdistä nyt» ei odota")).to_have_count(0, timeout=15000)
+    await s.get_by_role("button", name="Äänen kunto").click()
+    await expect(s.get_by_text("Ei vielä mitattu")).to_be_visible()
+    await s.get_by_text("Kaikki luvut").click()
+    teksti = await s.get_by_role("textbox", name="Kopioitava yhteenveto").input_value()
+    assert "Radio takkusi: 0" in teksti and "Kylpy" not in teksti and "53:A1" not in teksti
+    await kuva(s, "07b-kunto")
+    await s.get_by_role("button", name="Kopioi tiedot").click()
+    await expect(s.get_by_role("button", name="Kopioitu")).to_be_visible()
+    await s.get_by_role("button", name="Sulje").click()
     # Voimakkuus liukusäätimestä kaiuttimeen asti.
     await s.get_by_role("slider").focus()
     await s.keyboard.press("End")

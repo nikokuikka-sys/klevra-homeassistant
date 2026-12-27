@@ -73,11 +73,11 @@ class BtMalli:
         return next((i // 48 for i in range(0, len(x) - 480, 48) if ehto(max(map(abs, x[i:i + 480])))), 9999)
 
 
-def napsahdukset(x):
+def napsahdukset(x, raja=600):
     """Kohdat, joissa siniaalto ei jatku ehjänä. Puhdas sini toteuttaa x[n] = 2cos(w)·x[n−1] − x[n−2]."""
     k, n, viim = 2 * math.cos(2 * math.pi * HZ / T), 0, -T
     for i in range(2, len(x)):
-        if abs(x[i] - k * x[i - 1] + x[i - 2]) > 600:
+        if abs(x[i] - k * x[i - 1] + x[i - 2]) > raja:
             if i - viim > 96:
                 n += 1
             viim = i
@@ -162,6 +162,25 @@ async def test_pythonin_tauko_ei_katkaise_aanta(soita):
         ctypes.PyDLL(None).usleep(180_000)          # koko Python pysähtyy, myös toistosäie
         await asyncio.sleep(1)
     assert napsahdukset(n.naytteet(alku)) <= 2 and t.mittaus()["tyhjenemiset_min"] == 0
+
+
+async def test_nopeuden_paluu_ei_napsahda(soita, monkeypatch):
+    """PulseAudion muunnin napsahtaa, jos taajuudeksi palautetaan täsmälleen kaiuttimen oma taajuus."""
+    from itertools import cycle
+    from kaiuttimet.toisto import Jono as J
+    arvot = cycle((T, T + 40, T, T - 40))
+    tila = {"t": 0.0, "n": T}
+
+    def nopeus(_j):
+        if time.monotonic() - tila["t"] > 1.1:
+            tila.update(t=time.monotonic(), n=next(arvot))
+        return tila["n"]
+    monkeypatch.setattr(J, "nopeus", property(nopeus))
+    (n,), (t,), _ = await soita(dict(putki=32768, ryoppy=(5, 10)))
+    await asyncio.sleep(3)
+    alku = time.monotonic()
+    await asyncio.sleep(9)
+    assert napsahdukset(n.naytteet(alku), 100) == 0
 
 
 async def test_kuulutus_ja_tauko_eivat_odota_pitkaa_puskuria(soita):

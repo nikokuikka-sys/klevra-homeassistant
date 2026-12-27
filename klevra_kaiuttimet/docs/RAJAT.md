@@ -17,6 +17,10 @@ Tarkistettu 27.12.2026. Merkintä **[todettu]** = nähty lähteessä tai ajettu 
 - **Bittinopeus:** SBC-koodekin tavallinen laatu on 328 kbit/s (44,1 kHz, joint stereo, bitpool 53) [todettu,
   [Wikipedia](https://en.wikipedia.org/wiki/SBC_(codec)), [LineageOS](https://lineageos.org/engineering/Bluetooth-SBC-XQ)]. Kolme kaiutinta on siis noin 1 Mbit/s
   ennen Bluetoothin omaa lisäkuormaa ja uudelleenlähetyksiä. Lähdettä sille, miten tarkasti radio jakaa ajan usean kaiuttimen kesken, ei löytynyt.
+- **Kun radio jää jälkeen, PulseAudio heittää ääntä pois** eikä kerro siitä ohjelmille [todettu, `module-bluez5-device.c`: yli kahden lohkon viive ohitetaan].
+  «Äänen kunto» päättelee takkuilun siitä, että kaiuttimen puskurissa on sovittua vähemmän ääntä. Samaa silmukkaa jäljittelevässä mallissa se löysi jokaisen
+  äänen katkaisseen tilanteen eikä antanut vääriä hälytyksiä ehjällä radiolla; oikealla radiolla raja on [mitattava].
+- Haku ja puuttuvan kaiuttimen kutsuminen käyttävät samaa radiota kuin musiikki. Kuinka paljon ne haittaavat Pi 4:llä, on [mitattava].
 - PulseAudion #880:n teksti luettiin vain hakutuloksen tiivistelmästä, koska sivu ei auennut työympäristöstä.
 
 ## Milloin USB-sovitin kannattaa ostaa
@@ -50,6 +54,18 @@ Lisäosa käyttää mitä tahansa sovitinta, jonka Home Assistant OS:n BlueZ nä
 - Hakusuodattimet ovat BlueZissa ohjelmakohtaisia, ja BlueZ yhdistää ne [todettu, [BlueZ](https://github.com/bluez/bluez/blob/master/doc/org.bluez.Adapter.rst)].
   Meidän hakumme pyytää vain perinteistä Bluetoothia (`Transport=bredr`), alkaa vain painalluksesta ja päättyy viimeistään minuutissa [todettu testissä].
 - Lisäosa ei nollaa, sammuta tai nimeä sovitinta uudelleen eikä ryhdy järjestelmän paritusagentiksi [todettu testissä].
+- **Home Assistantin oma haku käyttää samaa radiota** [todettu lähdekoodista 27.12.2026, vaikutus musiikkiin on mitattava]:
+  - Oletustila on **Auto** versiosta 2026.6 alkaen ja sitä ennen **aktiivinen** (`homeassistant/components/bluetooth/const.py`, vertailu 2026.5.0 ja 2026.6.0).
+    Jos asukas on joskus tallentanut asetuksen ilman passiivista hakua, tila pysyy aktiivisena myös uudessa versiossa (`util.py`, `resolve_scanning_mode`).
+  - Aktiivinen haku pitää BlueZin `Discovering`-tilan päällä koko ajan (bleak kutsuu `StartDiscovery`), ja «Äänen kunto» näkee sen.
+  - Auto kuuntelee passiivisesti ja vaihtaa aktiiviseen hetkeksi, oletuksena 10 sekunniksi viiden minuutin välein, jos jokin integraatio pyytää
+    (habluetooth 7.2.1, `const.py`). **Passiivinen haku ei näy `Discovering`-tilassa** (bleak `passive_scan`, BlueZ `AdvertisementMonitor`), joten mittari ei näe sitä.
+  - Ydin pyytää radiolta aktiivisessa haussa LE-kuuntelua 11,25 ms jokaisesta 11,25 ms:sta ja passiivisessa 30 ms jokaisesta 60 ms:sta
+    (Linux 6.12 `hci_core.h`, `hci_core.c`). Passiivinenkaan ei siis ole ilmainen. Miten Pi 4:n piiri jakaa ajan äänen kanssa, ei selviä koodista.
+  - Jos sovitin ei kuule yhtään mainosta 90 sekuntiin, habluetooth käynnistää haun uudelleen ja voi nollata sovittimen (`scanner_bleak.py`). Nollaus
+    katkaisisi kaiuttimen. Onko sitä tapahtunut kotona, on [mitattava].
+  - Lopettaminen: sovittimen Bluetooth-integraatio pois käytöstä. Silloin vain tämän laitteen kautta kuuluvat BLE-anturit lakkaavat päivittymästä.
+    Toisen sovittimen tai Bluetooth-välittimen (ESPHome, Shelly) kautta kuuluvat jatkavat. Lisäosa ei muuta asetusta itse.
 - Kuinka paljon jatkuva musiikki harventaa anturien lukemia Pi 4:llä, on [mitattava].
 
 ## Ääni

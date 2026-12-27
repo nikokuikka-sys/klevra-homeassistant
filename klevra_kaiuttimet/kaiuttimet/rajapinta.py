@@ -206,6 +206,10 @@ def sovellus(palvelu):
     async def lue(p):
         return kaiutin(palvelu.kaiutin(p.match_info["t"]))
 
+    @r.get("/api/v1/kaiuttimet/{t}/kunto")
+    async def kunto(p):
+        return web.json_response(palvelu.kaiutin(p.match_info["t"]).kunto())
+
     @r.patch("/api/v1/kaiuttimet/{t}")
     async def muuta(p):
         o, m = await _runko(p), {}
