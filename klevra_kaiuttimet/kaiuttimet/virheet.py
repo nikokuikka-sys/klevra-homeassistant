@@ -28,6 +28,8 @@ VIRHEET = {
     "sovitin_taynna": (409, "Tällä Bluetooth-sovittimella on jo suositeltu määrä kaiuttimia.",
                        "Useampi kaiutin voi pätkiä. Voit lisätä sen silti ja kokeilla, tai hankkia USB-Bluetooth-sovittimen."),
     "aani_patkii": (409, "Ääni pätkii.", "Tuo kaiutin lähemmäs tai vähennä yhtä aikaa soivia kaiuttimia. Jos se ei auta, tarvitaan USB-Bluetooth-sovitin."),
+    "musiikki_ei_soi": (409, "Musiikkia ei voitu soittaa tästä kaiuttimesta.",
+                        "Katkaise ja yhdistä kaiutin uudelleen. Jos se ei auta, käynnistä Home Assistant -laite uudelleen."),
     "sisainen": (500, "Jokin meni vikaan.", "Yritä uudelleen. Lisäosan loki kertoo lisää."),
 }
 

@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import os
+import re
 import secrets
 import time
 from dataclasses import dataclass, field
@@ -21,6 +22,7 @@ from .varasto import KaiutinTieto, Varasto
 from .virheet import Virhe
 
 _LOKI = logging.getLogger(__name__)
+PUHELU = re.compile(r"headset|handsfree|hfp|hsp", re.I)      # nielun nimi, kun kaiutin on puheluprofiilissa
 
 YRITYSVALIT = (5, 10, 20, 40, 80, 160, 300)     # sekuntia; viimeinen toistuu
 AANI_ODOTUS_S = 20
@@ -120,6 +122,7 @@ class Kaiutin:
             "soi": self.soitin.soi, "voimakkuus": t.voimakkuus, "mykistetty": t.mykistetty, "viive_ms": t.viive_ms,
             "akku": k.akku(t.osoite) if d.get("Connected") else None,
             "soitin": {"yhdistetty": self.soitin.yhdistetty, "tunnus": self.soitin.tunnus, "valmistaja": VALMISTAJA, "malli": self.soitin.malli},
+            "aani": self.soitin.toistin.mittaus() if self.soitin.toistin else None,
             "halytys": self.halytys(), "virhe": self.virhe,
             "uusi_yritys_s": max(0, round(self.seuraava - time.monotonic())) if self.seuraava and tila == "ei_tavoitettavissa" else None,
         }
@@ -295,16 +298,18 @@ class Palvelu:
         await asyncio.gather(*(yksi(t, k) for t, k in list(self.kaiuttimet.items())))
 
     async def _tahdista_yksi(self, k, n, versio):
+        if n is not None and k.bluetooth and PUHELU.search(n["nimi"]):
+            await self._musiikkiprofiili(k)            # puheluprofiilin nielu on olemassa, mutta musiikki ei kuulu siitä kunnolla tai ollenkaan
+        elif n is not None:
+            k.a2dp = (0, 0.0)
         if n is None:
             await self._irrota(k)
             self._aikatauluta(k)
             if not k.bluetooth:
                 k.a2dp = (0, 0.0)
-            elif time.monotonic() >= k.a2dp[1]:        # 1, 2, 4 … 60 s välein, ei joka sekunti
-                k.a2dp = (k.a2dp[0] + 1, time.monotonic() + min(60, 2 ** k.a2dp[0]))
-                await self.ohjaus.varmista_a2dp(k.tieto.osoite)
+            else:
+                await self._musiikkiprofiili(k)
             return
-        k.a2dp = (0, 0.0)
         if k.nielu != n["nimi"]:
             k.nielu, k.virhe, k.kerta, k.seuraava = n["nimi"], None, 0, None
             _LOKI.info("Kaiutin %s on valmis.", k.tieto.tunnus)
@@ -322,11 +327,17 @@ class Palvelu:
                 await k.soitin.ilmoita()
         k.luettu = n
         await k.soitin.kaynnista(k.nielu)
-        patkii, oli = k.soitin.toistin is not None and k.soitin.toistin.patkii(), (k.virhe or {}).get("koodi") == "aani_patkii"
-        if patkii and not oli:
-            k.aseta_virhe(Virhe("aani_patkii"))
-        elif oli and not patkii:
+        t, oli = k.soitin.toistin, (k.virhe or {}).get("koodi")
+        uusi = None if t is None else "musiikki_ei_soi" if t.virhe else "aani_patkii" if t.patkii() else None
+        if uusi and uusi != oli:
+            k.aseta_virhe(Virhe(uusi))
+        elif not uusi and oli in ("musiikki_ei_soi", "aani_patkii"):
             k.virhe = None
+
+    async def _musiikkiprofiili(self, k):
+        if time.monotonic() >= k.a2dp[1]:              # 1, 2, 4 … 60 s välein, ei joka sekunti
+            k.a2dp = (k.a2dp[0] + 1, time.monotonic() + min(60, 2 ** k.a2dp[0]))
+            await self.ohjaus.varmista_a2dp(k.tieto.osoite)
 
     async def _irrota(self, k):
         if k.nielu is not None:

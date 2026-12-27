@@ -22,8 +22,10 @@ _LOKI = logging.getLogger(__name__)
 
 _S16LE = 3
 _LIPUT = 0x2 | 0x8 | 0x200 | 0x2000   # INTERPOLATE_TIMING, AUTO_TIMING_UPDATE, DONT_MOVE, ADJUST_LATENCY
+_SAADETTAVA = 0x400                   # VARIABLE_RATE: PulseAudio muuntaa taajuuden, joten nopeutta voi säätää ilman napsahdusta
 _VALMIS_YHTEYS, _VALMIS_VIRTA = 4, 2
 OHJAUS_RAJA_S = 3
+MITTAUSVALI_S = 0.05
 
 
 class AaniVirhe(Exception):
@@ -36,6 +38,13 @@ class _Muoto(c.Structure):
 
 class _Puskuri(c.Structure):
     _fields_ = [(n, c.c_uint32) for n in ("maxlength", "tlength", "prebuf", "minreq", "fragsize")]
+
+
+class _Ajoitus(c.Structure):
+    """pa_timing_info"""
+    _fields_ = [("s", c.c_long), ("us", c.c_long), ("kellot_samat", c.c_int), ("nielu_us", c.c_uint64), ("lahde_us", c.c_uint64),
+                ("matka_us", c.c_uint64), ("soi", c.c_int), ("kirjoitus_epavarma", c.c_int), ("kirjoitettu", c.c_int64),
+                ("luku_epavarma", c.c_int), ("luettu", c.c_int64)]
 
 
 _kirjasto = None
@@ -55,6 +64,9 @@ def _pa():
             ("pa_stream_connect_playback", i, [p, s, c.POINTER(_Puskuri), i, p, p]),
             ("pa_stream_get_state", i, [p]), ("pa_stream_writable_size", z, [p]),
             ("pa_stream_write", i, [p, c.c_char_p, z, p, c.c_int64, i]),
+            ("pa_stream_get_buffer_attr", c.POINTER(_Puskuri), [p]), ("pa_stream_update_sample_rate", p, [p, u32, p, p]),
+            ("pa_stream_get_timing_info", c.POINTER(_Ajoitus), [p]), ("pa_stream_update_timing_info", p, [p, p, p]),
+            ("pa_operation_unref", None, [p]),
             ("pa_stream_get_latency", i, [p, c.POINTER(c.c_uint64), c.POINTER(i)]),
             ("pa_stream_disconnect", i, [p]), ("pa_stream_unref", None, [p]), ("pa_usec_to_bytes", z, [c.c_uint64, c.POINTER(_Muoto)]),
         ):
@@ -67,12 +79,13 @@ def _pa():
 class Virta:
     """Yksi 16-bittinen toistovirta yhteen nieluun. Yhtä oliota käyttää vain yksi säie."""
 
-    def __init__(self, nielu, taajuus, kanavat, nimi, puskuri_ms=120):
+    def __init__(self, nielu, taajuus, kanavat, nimi, puskuri_ms=120, pyynto_ms=None, saadettava=False):
         self.kehys = 2 * kanavat
         self.taajuus = taajuus
         pa = self._k = _pa()
         self._silmukka = pa.pa_mainloop_new()
         self._yhteys = self._virta = None
+        self._pyydetty, self._mitattu = 0.0, None
         try:
             self._yhteys = pa.pa_context_new(pa.pa_mainloop_get_api(self._silmukka), b"Klevra Kaiuttimet")
             if pa.pa_context_connect(self._yhteys, None, 1, None) < 0:   # 1 = ei käynnistetä omaa palvelinta
@@ -80,14 +93,17 @@ class Virta:
             self._odota(pa.pa_context_get_state, self._yhteys, _VALMIS_YHTEYS, "PulseAudio ei vastaa")
             muoto = _Muoto(_S16LE, taajuus, kanavat)
             tavoite = pa.pa_usec_to_bytes(puskuri_ms * 1000, c.byref(muoto))
-            puskuri = _Puskuri(0xFFFFFFFF, tavoite, 0, tavoite // 6, 0xFFFFFFFF)
+            pyynto = pa.pa_usec_to_bytes(pyynto_ms * 1000, c.byref(muoto)) if pyynto_ms else tavoite // 6
+            puskuri = _Puskuri(0xFFFFFFFF, tavoite, 0, pyynto, 0xFFFFFFFF)
             tiedot = pa.pa_proplist_new()
             pa.pa_proplist_sets(tiedot, b"media.role", b"music")
             self._virta = pa.pa_stream_new_with_proplist(self._yhteys, nimi.encode(), c.byref(muoto), None, tiedot)
             pa.pa_proplist_free(tiedot)
-            if not self._virta or pa.pa_stream_connect_playback(self._virta, nielu.encode(), c.byref(puskuri), _LIPUT, None, None) < 0:
+            if not self._virta or pa.pa_stream_connect_playback(self._virta, nielu.encode(), c.byref(puskuri), _LIPUT | (_SAADETTAVA if saadettava else 0), None, None) < 0:
                 raise AaniVirhe("virtaa ei saatu auki")
             self._odota(pa.pa_stream_get_state, self._virta, _VALMIS_VIRTA, "kaiuttimen ääntä ei löydy")
+            saatu = pa.pa_stream_get_buffer_attr(self._virta)
+            self.tavoite = saatu.contents.tlength if saatu else tavoite      # PulseAudio vähentää tästä kaiuttimen oman puskurin
         except BaseException:
             self.sulje()
             raise
@@ -119,9 +135,44 @@ class Virta:
             return None
         return -us.value if neg.value else us.value
 
+    def uusi_viive_us(self):
+        """Sama kuin viive_us, mutta vain kun PulseAudiolta on tullut uusi mittaus, muuten None.
+
+        pa_stream_get_latency laskee koko virran iän nykyisellä taajuudella, joten nopeuden säätö vääristäisi sen:
+        minuutin soiton jälkeen 0,1 % säätö näyttäisi 60 ms:n erolta."""
+        k, nyt = self._k, time.monotonic()
+        if nyt - self._pyydetty > MITTAUSVALI_S:
+            self._pyydetty = nyt
+            if o := k.pa_stream_update_timing_info(self._virta, None, None):
+                k.pa_operation_unref(o)
+        t = k.pa_stream_get_timing_info(self._virta)
+        if not t:
+            return None
+        t = t.contents
+        leima = t.s * 1_000_000 + t.us
+        ika = time.time_ns() // 1000 - leima
+        if leima == self._mitattu or not t.soi or t.kirjoitus_epavarma or t.luku_epavarma or not 0 <= ika < 1_000_000:
+            return None
+        self._mitattu = leima
+        return (t.kirjoitettu - t.luettu) * 1_000_000 // (self.kehys * self.taajuus) + t.nielu_us - ika
+
     def kirjoita(self, data):
         if data and self._k.pa_stream_write(self._virta, bytes(data), len(data), None, 0, 0) < 0:
             raise AaniVirhe("kirjoitus ei onnistunut")
+
+    def korvaa(self, data):
+        """Kirjoita viimeksi kirjoitetut tavut uudelleen. Jo soinut osa ohitetaan, eikä aikajana siirry."""
+        if data and self._k.pa_stream_write(self._virta, bytes(data), len(data), None, -len(data), 0) < 0:
+            raise AaniVirhe("kirjoitus ei onnistunut")
+
+    def nopeudeksi(self, taajuus):
+        """Soita virta tällä taajuudella. Palauttaa False, jos PulseAudio ei salli sitä."""
+        o = self._k.pa_stream_update_sample_rate(self._virta, taajuus, None, None)
+        if not o:
+            return False
+        self._k.pa_operation_unref(o)
+        self.taajuus = taajuus
+        return True
 
     def sulje(self):
         k = self._k
