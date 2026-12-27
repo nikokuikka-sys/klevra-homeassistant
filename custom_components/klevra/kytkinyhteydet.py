@@ -138,7 +138,8 @@ class Kytkinkuuntelu:
         bus = self.hass.bus
         if self.loki.alkoi is None:
             self.loki.alkoi = time.time()
-        # `lataa` sulki tauon yli auki jääneet katkot: yhä poissa olevat avataan nykyisestä tilasta.
+        # Merkinnän uudelleenlataus ei lue varastoa: tauon yli auki jääneet katkot suljetaan täällä, ja yhä poissa olevat avataan nykyisestä tilasta.
+        self.loki.sulje_katkot(time.time())
         for s in self.hass.states.async_all(VALOT):
             if s.state == "unavailable":
                 self.loki.katko(time.time(), s.entity_id, True)

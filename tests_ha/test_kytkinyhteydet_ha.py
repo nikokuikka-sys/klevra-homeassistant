@@ -384,9 +384,17 @@ async def test_katko_uudelleenkaynnistyksen_yli(hass, koti):
     hass.states.async_remove("light.poistettu")
     await hass.async_block_till_done()
     assert {r[1] for r in k.loki.katkot if r[2] is None} == {"light.palasi", "light.poissa"}
-    await k.talleta()
+    # Pelkkä merkinnän uudelleenlataus: sama olio, varastoa ei lueta.
     k.lopeta()
     hass.states.async_set("light.palasi", "on")   # kuuntelu ei ole käynnissä
+    await k.kaynnista()
+    assert {r[1] for r in k.loki.katkot if r[2] is None} == {"light.poissa"} and k.loki.painallukset == []
+    hass.states.async_set("light.palasi", "unavailable")
+    await hass.async_block_till_done()
+    assert {r[1] for r in k.loki.katkot if r[2] is None} == {"light.palasi", "light.poissa"}
+    await k.talleta()
+    k.lopeta()
+    hass.states.async_set("light.palasi", "on")
     uusi = Y.Kytkinkuuntelu(hass)
     await uusi.kaynnista()
     assert {r[1] for r in uusi.loki.katkot if r[2] is None} == {"light.poissa"}
