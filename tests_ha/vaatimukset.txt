@@ -9,3 +9,7 @@ python-otbr-api==2.8.0
 serialx==0.6.2
 universal-silabs-flasher==0.1.2
 zha==0.0.90
+
+# Puheen teko HA:n omalla tts-komponentilla (kaiuttimet.py): samat versiot kuin HA 2026.2.3:n manifesteissa
+ha-ffmpeg==3.2.2
+mutagen==1.47.0

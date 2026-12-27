@@ -205,13 +205,13 @@ def _supervisor(hass):
     return get_supervisor_client(hass)
 
 
-async def lisaosan_slug(hass, lisaa_varasto: bool) -> str | None:
-    """Etsii lisäosan Supervisorin kaupasta; lisää varaston tarvittaessa."""
+async def lisaosan_slug(hass, lisaa_varasto: bool, lisaosa: str = LISAOSA) -> str | None:
+    """Etsii Klevran lisäosan (oletus: etäyhteys) Supervisorin kaupasta; lisää varaston tarvittaessa."""
     asiakas = _supervisor(hass)
 
     async def _etsi():
         for a in await asiakas.store.addons_list():
-            if str(a.slug).endswith("_" + LISAOSA) or a.slug == LISAOSA:
+            if str(a.slug).endswith("_" + lisaosa) or a.slug == lisaosa:
                 return a.slug
         return None
 
@@ -228,10 +228,10 @@ async def lisaosan_slug(hass, lisaa_varasto: bool) -> str | None:
     return await _etsi()
 
 
-def _hallinta(hass, slug):
+def _hallinta(hass, slug, nimi="Klevra Home etäyhteys"):
     from homeassistant.components.hassio import AddonManager
 
-    return AddonManager(hass, _LOGGER, "Klevra Home etäyhteys", slug)
+    return AddonManager(hass, _LOGGER, nimi, slug)
 
 
 def _tila(info) -> str:

@@ -2505,6 +2505,7 @@ class Hallinta:
         return {**(tulos or {}), "palo": p.kuvaus()}
 
     async def _palo_tila(self, _tiedot):
+        # 🔴 Ei odota kaiutinlisäosaa: kuittaus on samassa jonossa. Kaiuttimien tieto luetaan taustalla minuutin välein.
         return {"palo": self._paloturva_olio().kuvaus()}
 
     async def _palo_kuittaa(self, tiedot):
@@ -6200,6 +6201,59 @@ class Hallinta:
 
     async def _musiikki_tila(self, tiedot):
         return await self._musiikki_tee("tila", tiedot)
+
+    # ── 🔊 Kaiuttimet (Niko 27.12.2026) ──────────────────────────────────────
+    # Logiikka kaiuttimet.py:ssä; tässä vain syykoodin muunto. Osoitteet ja avain eivät koskaan paluuarvossa.
+
+    async def _kaiutin(self, nimi, tiedot):
+        from . import kaiuttimet
+
+        k = self.hass.data.get(kaiuttimet.AVAIN)
+        if k is None:
+            raise Hylatty("lisaosa_ei_vastaa", {"viesti": "Kaiuttimet eivät ole käynnistyneet Home Assistantissa.",
+                                                "ohje": "Käynnistä Home Assistant uudelleen."})
+        try:
+            return await getattr(k, nimi)(tiedot)
+        except kaiuttimet.KaiutinVirhe as e:
+            raise Hylatty(str(e), e.tiedot) from None
+
+    async def _kaiuttimet_tila(self, tiedot):
+        return {"kaiuttimet_tila": await self._kaiutin("tila", tiedot)}
+
+    async def _kaiuttimet_asenna(self, tiedot):
+        if tiedot.get("vahvistettu") is not True:
+            raise Hylatty("vahvista", {"viesti": "Vahvista ensin asennus."})
+        return await self._kaiutin("asenna", tiedot)
+
+    async def _kaiuttimet_asetukset(self, tiedot):
+        return await self._kaiutin("aseta_asetukset", tiedot)
+
+    async def _kaiutin_haku(self, tiedot):
+        return await self._kaiutin("haku", tiedot)
+
+    async def _kaiutin_tehtava(self, tiedot):
+        return await self._kaiutin("tehtava", tiedot)
+
+    async def _kaiutin_liita(self, tiedot):
+        return await self._kaiutin("liita", tiedot)
+
+    async def _kaiutin_aseta(self, tiedot):
+        return await self._kaiutin("aseta", tiedot)
+
+    async def _kaiutin_ohjaa(self, tiedot):
+        return await self._kaiutin("ohjaa", tiedot)
+
+    async def _kaiutin_kokeile(self, tiedot):
+        return await self._kaiutin("kokeile", tiedot)
+
+    async def _kaiutin_yhdista(self, tiedot):
+        return await self._kaiutin("yhdista", tiedot)
+
+    async def _kaiutin_katkaise(self, tiedot):
+        return await self._kaiutin("katkaise", tiedot)
+
+    async def _kaiutin_unohda(self, tiedot):
+        return await self._kaiutin("unohda", tiedot)
 
     # ── 🌐 Etäyhteys (1.28.0, Niko 15.12.2026) ─────────────────────────────
     # Logiikka etayhteys.py:ssä; tässä vain syykoodin muunto. Token ei koskaan paluuarvoon.

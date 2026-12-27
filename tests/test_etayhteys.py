@@ -301,6 +301,17 @@ def test_varasto_tunnistetaan_kummallakin_repon_nimella_ei_lisata_kahdesti(tmp_p
         assert "reload" in vaiheet and "varasto" not in vaiheet, varasto
 
 
+def test_toinen_klevran_lisaosa_samasta_kaupasta(tmp_path):
+    """🔊 Kaiutinlisäosa löytyy samasta varastosta eikä sekoitu etäyhteyteen."""
+    Tila.varastot = ["https://github.com/nikokuikka-sys/klevra-homeassistant"]
+    Tila.kauppa = ["a1b2c3_klevra_etayhteys", "a1b2c3_klevra_kaiuttimet"]
+    h = _Hass(tmp_path)
+    assert _aja(E.lisaosan_slug(h, False)) == "a1b2c3_klevra_etayhteys"
+    assert _aja(E.lisaosan_slug(h, False, lisaosa="klevra_kaiuttimet")) == "a1b2c3_klevra_kaiuttimet"
+    Tila.kauppa = ["a1b2c3_klevra_etayhteys"]
+    assert _aja(E.lisaosan_slug(h, True, lisaosa="klevra_kaiuttimet")) is None
+
+
 def test_varasto_puuttuu_lisataan_vanha_osoite_kunnes_siirto_vahvistettu(tmp_path):
     (tmp_path / "configuration.yaml").write_text("default_config:\n")
     Tila.kauppa = []

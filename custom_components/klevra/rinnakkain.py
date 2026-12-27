@@ -37,6 +37,8 @@ LUKUTOIMINNOT = frozenset({
     "musiikki_soittolistat", "musiikki_tila", "kauppa", "sovellus_tiedot", "sovellus_kuvake",
     # 🔗 Enintään 5 Shellyä ja 8 s laitetta kohden: ei muiden eteen.
     "shelly_tulot",
+    # 🔊 Kaiutinlisäosan tila ja haun eteneminen: sovellus kysyy niitä muutaman sekunnin välein.
+    "kaiuttimet_tila", "kaiutin_tehtava",
     # 🩺 LK-diagnoosi: pelkkiä GET-kokeita LK:n pilveen (kesto jopa minuutteja). Yleisellä kaistalla se esti kaiken muun ja jonotti itsekin (Niko 21.12.2026, build 1213).
     "lk_diagnoosi",
 })
@@ -72,7 +74,7 @@ class Tehtavajako:
         self._luo = luo
         self._raja = asyncio.Semaphore(max(1, int(raja)))
         self.kesken: set = set()
-        self._jonot = {"turva": deque(), "nopea": deque(), "yleinen": deque()}
+        self._jonot = {"turva": deque(), "nopea": deque(), "yleinen": deque(), "kaiuttimet": deque()}
         self._tyontekijat: dict = {}
 
     @staticmethod
@@ -87,6 +89,9 @@ class Tehtavajako:
         t = str(tehtava.get("toiminto") or "") if isinstance(tehtava, dict) else ""
         if t.startswith(TURVA_ETULIITTEET):
             return "turva"
+        # 🔊 Kaiutinlisäosan pyynnöt (enintään muutama sekunti) omassa järjestyksessään: eivät jonota asennuksia eivätkä pidätä muita.
+        if t.startswith("kaiutin_") or t in ("kaiuttimet_asenna", "kaiuttimet_asetukset"):
+            return "kaiuttimet"
         return "nopea" if t in NOPEAT_TOIMINNOT else "yleinen"
 
     async def jaa(self, tehtavat) -> None:
