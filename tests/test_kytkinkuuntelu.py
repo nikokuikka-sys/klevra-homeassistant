@@ -1,0 +1,183 @@
+"""🔘 Kytkinten painallukset (1.168.0): tulkinta, oppiminen ja automaation laukaisimet ilman Home Assistantia. Keksityt laitteet."""
+import random
+import types
+
+from test_silta import _lataa
+
+KK = _lataa("kytkinkuuntelu")
+T0, VRK = 1_800_000_000.0, 86400
+
+
+def loki(alku=T0):
+    x = KK.Loki()
+    x.alkoi = alku
+    return x
+
+
+def rivi(tulos, laite, kanava, tapa):
+    return next((r for r in tulos if (r["laite"], r["kanava"], r["tapa"]) == (laite, kanava, tapa)), None)
+
+
+def vaste(tulos, laite, kanava, tapa, eid):
+    r = rivi(tulos, laite, kanava, tapa)
+    return next((v for v in r["vasteet"] if v["entiteetti"] == eid), None) if r else None
+
+
+def test_eleet_erikseen_eika_toista_arvata():
+    z = lambda c, kl=6: KK.zha_painallus({"command": c, "cluster_id": kl, "endpoint_id": 2})
+    assert z("on") == {"kanava": 2, "tapa": "paalle"} and z("off")["tapa"] == "pois" and z("toggle")["tapa"] == "vaihto"
+    assert z("move_with_on_off", 8)["tapa"] == "himmennys" and z("stop_with_on_off", 8)["tapa"] == "vapautus" and z("step", 8)["tapa"] == "himmennys"
+    assert [z(f"remote_button_{x}_press")["tapa"] for x in ("short", "double", "triple", "long")] == ["lyhyt", "tupla", "tripla", "pitka"]
+    assert z("remote_button_long_release")["tapa"] == "vapautus" and z("remote_button_short_release") is None
+    assert all(z(x) is None for x in ("attribute_updated", "checkin", "status_change_notification", "jokin_uusi", "", None))
+    assert KK.zha_painallus({"command": "on", "cluster_id": 768}) is None and KK.zha_painallus(None) is None
+
+
+def test_z2m_zwave_ja_tapahtumat():
+    assert KK.z2m_painallus("on_l2") == {"kanava": 2, "tapa": "paalle"} and KK.z2m_painallus("3_double") == {"kanava": 3, "tapa": "tupla"}
+    assert KK.z2m_painallus("brightness_move_up") == {"kanava": None, "tapa": "himmennys"} and KK.z2m_painallus("") is None and KK.z2m_painallus("hold_release")["tapa"] == "vapautus"
+    assert KK.zwave_painallus({"command_class": 91, "property_key": "002", "value": "KeyPressed3x"}) == {"kanava": 2, "tapa": "tripla"}
+    assert KK.zwave_painallus({"command_class": 37, "value": "KeyPressed"}) is None
+    shelly = ["btn_down", "btn_up", "single_push", "double_push", "triple_push", "long_push"]
+    assert [KK.tapahtuma_painallus(x, shelly) for x in shelly] == [None, None, "lyhyt", "tupla", "tripla", "pitka"]
+    assert KK.tapahtuma_painallus("initial_press", ["initial_press"]) == "lyhyt" and KK.tapahtuma_painallus("initial_press", ["initial_press", "multi_press_1"]) is None
+
+
+def test_sama_ele_kerran_ja_seitsemän_vuorokautta():
+    x = loki()
+    assert x.painallus(T0, "a", 1, "paalle") and not x.painallus(T0 + .1, "a", 1, "paalle") and x.painallus(T0 + 1, "a", 1, "paalle")
+    assert x.painallus(T0 + 2, "a", 1, "himmennys") and not any(x.painallus(T0 + 2 + i / 2, "a", 1, "himmennys") for i in range(1, 9))
+    x.vaihto(T0, "light.a", True, "suora")
+    x.painallus(T0 + 8 * VRK, "b", 1, "pois")
+    assert [p[1] for p in x.painallukset] == ["b"] and x.vaihdot == []
+    for i in range(KK.PAINALLUKSIA + 50):
+        x.painallus(T0 + 8 * VRK + i, "c", 1, "pois")
+    assert len(x.painallukset) == KK.PAINALLUKSIA
+    for i in range(KK.VAIHTOJA_LAITE * 2):
+        x.vaihto(T0 + 8 * VRK + i, "light.vilkkuva", i % 2 == 0, "suora")
+    assert sum(v[1] == "light.vilkkuva" for v in x.vaihdot) <= KK.VAIHTOJA_LAITE
+
+
+def test_kaksi_samanlaista_kytkinta_ja_taustan_valot():
+    """Kaksi samanmallista kytkintä eri valoissa; käytävän liikevalo vaihtuu usein. Viikko käyttöä."""
+    r, x, t = random.Random(3), loki(), T0 + 100
+    tila = {"light.a": False, "light.b": False}
+    for i in range(60):
+        t += r.uniform(3000, 9000)
+        k = r.choice("ab")
+        v = f"light.{k}"
+        ele = "pois" if tila[v] else "paalle"
+        x.painallus(t, f"kytkin_{k}", 1, ele)
+        tila[v] = not tila[v]
+        x.vaihto(t + r.uniform(.2, 1.4), v, tila[v], "suora")
+        if i % 9 == 0:
+            x.painallus(t + 40, f"kytkin_{k}", 1, ele)      # jo oikeassa tilassa: ei ole huti
+    for i in range(300):
+        x.vaihto(T0 + 100 + i * (t - T0) / 300, "light.kaytava", i % 2 == 0, "suora")
+    o = KK.opi(x, t + 60)
+    for k, muu in ("ab", "ba"):
+        for ele in ("paalle", "pois"):
+            v = vaste(o, f"kytkin_{k}", 1, ele, f"light.{k}")
+            assert v["opittu"] and v["osumia"] == v["mahdollisia"] and v["huteja"] == 0 and 200 <= v["viive_ms"] <= 1400
+            m, c = vaste(o, f"kytkin_{k}", 1, ele, f"light.{muu}"), vaste(o, f"kytkin_{k}", 1, ele, "light.kaytava")
+            assert not (m and m["opittu"]) and not (c and c["opittu"])
+
+
+def test_kaksi_osumaa_ei_riita_eika_usein_vaihtuva():
+    x = loki()
+    for i in range(2):
+        x.painallus(T0 + 1000 * i, "a", None, "lyhyt")
+        x.vaihto(T0 + 1000 * i + 1, "light.a", i == 0, "suora")
+    assert not vaste(KK.opi(x, T0 + 5000), "a", None, "lyhyt", "light.a")["opittu"]
+    x.painallus(T0 + 3000, "a", None, "lyhyt")
+    x.vaihto(T0 + 3001, "light.a", True, "suora")
+    assert vaste(KK.opi(x, T0 + 5000), "a", None, "lyhyt", "light.a")["opittu"]
+    # Vilkkuva valo osuu aina painallukselle, mutta vaihtuu yhtä usein muulloin.
+    for i in range(300):
+        x.vaihto(T0 + 9 + i * 12, "light.vilkku", i % 2 == 0, "suora")
+    v = vaste(KK.opi(x, T0 + 5000), "a", None, "lyhyt", "light.vilkku")
+    assert v is None or not v["opittu"]
+
+
+def test_sovellus_ja_automaatio_eivat_opeta():
+    x = loki()
+    for i in range(5):
+        t = T0 + 1000 * i
+        x.painallus(t, "a", 1, "vaihto")
+        x.vaihto(t + 1, "light.sovellus", i % 2 == 0, "muu")
+        x.vaihto(t + 1, "light.auto", i % 2 == 0, "automaatio", "automation.x", ("a", 1, "vaihto"))
+    o = KK.opi(x, T0 + 9000)
+    assert vaste(o, "a", 1, "vaihto", "light.sovellus") is None
+    v = vaste(o, "a", 1, "vaihto", "light.auto")
+    assert v["reitti"] == "automaatio" and v["automaatio"] == "automation.x" and v["osumia"] == 5 and not v["opittu"]
+
+
+def test_lahekkaiset_painallukset_eivat_opeta_vaaraa():
+    x = loki()
+    for i in range(6):
+        t = T0 + 1000 * i
+        x.painallus(t, "a", 1, "vaihto")
+        x.painallus(t + .8, "b", 1, "vaihto")
+        x.vaihto(t + 1.2, "light.a", i % 2 == 0, "suora")
+    assert not any(v["opittu"] for r in KK.opi(x, T0 + 9000) for v in r["vasteet"])
+
+
+def test_vastaamaton_kohde_ja_hudit():
+    x = loki()
+    for i in range(4):
+        x.painallus(T0 + 1000 * i, "a", 1, "vaihto")
+    o = KK.opi(x, T0 + 9000, {("a", 1): {"light.a"}})
+    v = vaste(o, "a", 1, "vaihto", "light.a")
+    assert (v["osumia"], v["mahdollisia"], v["huteja"], v["hudit_alkaen"], v["viive_ms"]) == (0, 4, 4, T0, None)
+
+
+def test_kontekstiketju():
+    kutsut, pain, au = {"auto": "paino", "skripti": "auto", "sovellus": None}, {"paino": ("a", 1, "paalle")}, {"auto": "automation.x"}
+    R = lambda *a: KK.reitti(*a, kutsut, pain, au)
+    assert R("auto", "paino", None) == ("automaatio", "automation.x", ("a", 1, "paalle")) and R("skripti", "auto", None)[0] == "automaatio"
+    assert R("sovellus", None, None)[0] == "muu" and R("x", None, "kayttaja")[0] == "muu" and R("x", "toinen", None)[0] == "muu"
+    assert R("raportti", None, None) == ("suora", None, None)
+
+
+def test_automaation_laukaisimet_ja_kohteet():
+    trig = {"d1": {("remote_button_short_press", "turn_on"): {"command": "on", "endpoint_id": 3}}}
+    a = {"triggers": [{"trigger": "device", "domain": "zha", "device_id": "d1", "type": "remote_button_short_press", "subtype": "turn_on"},
+                      {"platform": "event", "event_type": "zha_event", "event_data": {"device_ieee": "AA:BB", "command": "off", "endpoint_id": 1}},
+                      {"trigger": "mqtt", "topic": "zigbee2mqtt/Eteinen/action", "payload": "2_single"},
+                      {"trigger": "state", "entity_id": "event.x"}, {"trigger": "device", "domain": "zha", "device_id": "d9", "enabled": False}],
+         "conditions": [], "actions": [{"action": "light.turn_on", "target": {"entity_id": ["light.a", "light.b"], "area_id": "aula"}},
+                                       {"if": [{"condition": "state", "entity_id": "sun.sun"}], "then": [{"device_id": "v1", "domain": "light", "type": "toggle"}]}]}
+    assert KK.laukaisimet(a, trig, {"aa:bb": "d2"}, {"Eteinen": "d3"}) == [
+        {"laite": "d1", "kanava": 3, "tapa": "paalle"}, {"laite": "d2", "kanava": 1, "tapa": "pois"}, {"laite": "d3", "kanava": 2, "tapa": "lyhyt"}]
+    k = KK.kohteet(a)
+    assert k == {"entiteetit": ["light.a", "light.b"], "laitteet": ["v1"], "alueet": ["aula"], "ehdollinen": True}
+    assert KK.laukaisimet({}) == [] and KK.kohteet(None)["entiteetit"] == []
+
+
+def test_yhteystaulukko():
+    r = lambda kl, ep, **d: types.SimpleNamespace(ClusterId=kl, SrcEndpoint=ep, DstAddress=types.SimpleNamespace(**d))
+    t = KK.taulukko([r(6, 1, addrmode=3, ieee="AA", endpoint=1), r(8, 1, addrmode=3, ieee="AA", endpoint=1), r(6, 2, addrmode=1, nwk=5), r(6, 1, addrmode=3, ieee="KO", endpoint=1), r(1, 1, addrmode=3, ieee="AA", endpoint=1), object()], "ko")
+    assert t == [{"kanava": 1, "kohde": "aa", "kohde_ep": 1}, {"kanava": 2, "ryhma": 5}, {"kanava": 1, "koti": True}]
+
+
+def test_vienti_ja_rikkinainen_lataus():
+    x = loki()
+    x.painallus(T0, "a", 1, "paalle")
+    x.vaihto(T0 + 1, "light.a", True, "suora")
+    y = KK.Loki()
+    y.lataa(x.vie(), T0 + 5)
+    assert y.vie() == x.vie()
+    y.lataa({"painallukset": ["x", [None, 1, 2, 3]], "vaihdot": 5 and [], "alkoi": "x"}, T0)
+    assert y.painallukset == [] and y.alkoi is None
+    y.lataa(None, T0)
+
+
+def test_vastakkainen_suunta_ei_ole_osuma():
+    """«Päälle» ei sammuta valoa: samaan aikaan sammunut valo ei ole sen kohde."""
+    x = loki()
+    for i in range(5):
+        x.painallus(T0 + 1000 * i, "a", 1, "paalle")
+        x.vaihto(T0 + 1000 * i + 1, "light.a", False, "suora")
+        x.vaihto(T0 + 1000 * i + 500, "light.a", True, "muu")
+    v = vaste(KK.opi(x, T0 + 9000, {("a", 1): {"light.a"}}), "a", 1, "paalle", "light.a")
+    assert v["osumia"] == 0 and not v["opittu"]

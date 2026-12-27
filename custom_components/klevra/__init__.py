@@ -441,6 +441,15 @@ async def _kaynnista_merkinta(hass, entry):
         hass.data[KAIUTIN_AVAIN] = kaiuttimet
     except Exception as e:  # noqa: BLE001
         _LOGGER.warning("Klevra: kaiuttimet eivät käynnistyneet (%s)", type(e).__name__)
+    # 🔘 Kytkinten painallukset (kytkinyhteydet.py). Pelkkä kuuntelu. Virhe ei saa estää käynnistystä.
+    try:
+        from . import kytkinyhteydet
+
+        kytkinyhteydet.hae(hass).lopeta()               # merkinnän uudelleenlataus: vanhat kuuntelijat pois
+        await kytkinyhteydet.hae(hass).kaynnista()
+        entry.async_on_unload(kytkinyhteydet.hae(hass).lopeta)
+    except Exception as e:  # noqa: BLE001
+        _LOGGER.warning("Klevra: kytkinten kuuntelu ei käynnistynyt (%s)", type(e).__name__)
     # 🔊 «Soi yhdessä»: kesken jäänyt koe palautetaan (yhdessa.py). Taustalla: Music Assistant käynnistyy usein Klevran jälkeen.
     from . import yhdessa
 
@@ -591,6 +600,15 @@ async def async_unload_entry(hass, entry):
         yksimerkinta.vapauta(hass)
         await yksimerkinta.luovuta(hass, entry)
     return purettu
+
+
+async def async_remove_entry(hass, entry):
+    """Klevra poistettiin: kytkinten painallukset pois levyltä (ne kertovat, milloin kotona on oltu). Toinen Klevra-merkintä pitää ne."""
+    if [e for e in hass.config_entries.async_entries(DOMAIN) if e.entry_id != entry.entry_id]:
+        return
+    from . import kytkinyhteydet
+
+    await kytkinyhteydet.hae(hass).poista()
 
 
 async def async_setup(hass, config):

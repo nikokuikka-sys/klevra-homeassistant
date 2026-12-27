@@ -39,6 +39,8 @@ LUKUTOIMINNOT = frozenset({
     "shelly_tulot",
     # 🔊 Kaiutinlisäosan tila ja haun eteneminen: sovellus kysyy niitä muutaman sekunnin välein.
     "kaiuttimet_tila", "kaiutin_tehtava", "kaiutin_kunto", "kaiutin_yhdessa_tila",
+    # 🔘 Kytkinkokeilu odottaa painallusta enintään 5 s: ei muiden eteen.
+    "kytkin_yhteydet", "kytkin_kokeilu", "kytkin_kokeilu_tila",
     "spotify_tila", "musiikki_kunto",
     # 🩺 LK-diagnoosi: pelkkiä GET-kokeita LK:n pilveen (kesto jopa minuutteja). Yleisellä kaistalla se esti kaiken muun ja jonotti itsekin (Niko 21.12.2026, build 1213).
     "lk_diagnoosi",

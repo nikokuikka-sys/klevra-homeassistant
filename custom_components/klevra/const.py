@@ -369,7 +369,9 @@ HUONEEN_VALOT_OHITA_MAX = 50   # huoneen_valot: Varttivahdin ohitettavien valoje
 # 1.167.0 (Niko 27.12.2026, HALLINTA 138 ennallaan): 🔴 palohälytys ja vesivuoto toistuvat, kunnes ne kuitataan. Varoittimen palautuminen ei enää lopeta
 # hälytystä. Vesivuoto kuulutetaan aina, palo ohittaa sen. Kuittauksesta kuulutetaan kerran «kuitattu» ja kerran «ohi». Uudet kentät: palo.normaalit,
 # vuotoanturit[].kuivunut ja odottaa_kuittausta, vuoto_odottaa_kuittausta.
-LISAOSA_VERSIO = "1.167.0"
+# 1.168.0 (Niko 27.12.2026, HALLINTA 138 ennallaan): kytkinten yhteydet ja painallukset (kytkinyhteydet.py): mikä kytkin ohjaa mitäkin (automaatiot,
+# sidonnat, ryhmät), painalluksista opittu yhteys, «Paina nyt kytkintä» -kokeilu ja seurannan kytkin. Vain luku ja kuuntelu. Palvelin tunnistaa nämä versiosta.
+LISAOSA_VERSIO = "1.168.0"
 #    HALLINTA 82 (Home 7, Home 1 18.12.2026; versionumero annetaan julkaisussa): lataus_aikataulu – laturin älylataus kotona
 #    (Shelly EVE01 HA:n kautta): virtaraja (number.*, A) ja latauskytkin (switch.*, SAMA laite) jaksoittain, enintään 6 h, palautus ja käsin-ohitus 2 h.
 #    HALLINTA 83 (Home 9, Home 1 18.12.2026; versionumero annetaan julkaisussa): ilmanvaihto_profiili – Valloxin profiili ajastimella (vallox.set_profile).
@@ -787,6 +789,11 @@ HALLINTA_TOIMINNOT = (
     "kaiutin_yhdessa_tila",   # {} → {yhdessa: {soittimet: [{media_player, nimi, tila: paalla|pois|ei_tue|ei_tarjolla, soi, kaytossa, ryhmassa, viive_ms, sama_laite}], tyo}}; vain luku
     "kaiutin_yhdessa_aseta",  # {media_player, paalla, vahvistettu} → {aloitettu}; koe taustalla, epäonnistunut palautetaan
     "kaiutin_yhdessa_viive",  # {media_player, viive_ms: 0–5000} → {viive_ms}
+    # ── 🔘 Kytkinten yhteydet ja painallukset (1.168.0, kytkinyhteydet.py). Vain luku ja kuuntelu; painallukset enintään 7 vrk ja vain omistajalle. ──
+    "kytkin_yhteydet",        # {} → {kytkin_yhteydet: {kuuntelu, kytkimet, ryhmat, automaatiot, painallukset}}
+    "kytkin_kokeilu",         # {laite_id?, lue_yhteydet?} → {kytkin_kokeilu}: 60 s kuuntelu; lue_yhteydet lukee valitun kytkimen taulukon sen painalluksesta
+    "kytkin_kokeilu_tila",    # {id, versio?} → {kytkin_kokeilu}; sama versio odottaa uutta painallusta enintään 5 s
+    "kytkin_seuranta",        # {kaytossa} → {kytkin_seuranta}; pois poistaa kertyneet painallukset
     "kaiutin_kunto",       # {tunnus} → {kunto: {havainnot: [{taso: ei|od|ok, teksti}], teksti}}; {kaikki: true} → {bluetooth} ilman osoitteita ja nimiä; vain luku
     "kaiutin_yhdista",     # {tunnus} → {tehtava}
     "kaiutin_katkaise",    # {tunnus} → {kaiutin}
