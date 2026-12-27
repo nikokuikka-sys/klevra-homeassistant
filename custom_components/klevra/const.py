@@ -355,7 +355,7 @@ HUONEEN_VALOT_OHITA_MAX = 50   # huoneen_valot: Varttivahdin ohitettavien valoje
 # 1.163.0 (Niko 27.12.2026, HALLINTA 138 ennallaan): kappaleen valinta soittolistalta, albumilta ja jonosta (musiikki_lista, soittovuoro.valinta), sekoitus
 # listan käynnistyksessä, ja «seuraava» ei peru soittoa, joka on vasta alkamassa. Palvelin ja sovellus tunnistavat nämä lisäosan versiosta.
 # 1.164.0 (Niko 27.12.2026, HALLINTA 138 ennallaan): kaiuttimen asetus «Pidä hereillä laturissa» (Klevra Kaiuttimet 0.2.0): kentät pida_hereilla ja
-# hereilla kaiuttimen tietoihin, ja pida_hereilla toimintoon kaiutin_aseta. Palvelin ja sovellus tunnistavat tämän lisäosan versiosta.
+# hereilla kaiuttimen tietoihin, ja pida_hereilla toimintoon kaiutin_aseta. Äänen kunto (kaiutin_kunto, Klevra Kaiuttimet 0.1.5). Palvelin ja sovellus tunnistavat tämän lisäosan versiosta.
 # Kappaleen valinta Home Assistantissa, joka ei tunne kenttiä start_item ja shuffle: tuloksen syy on `ha_vanha`, ja listan toisto
 # alusta toimii silti (start_item tuli versioon 2026.11 ja shuffle versioon 2026.12).
 LISAOSA_VERSIO = "1.164.0"
@@ -764,6 +764,7 @@ HALLINTA_TOIMINNOT = (
     "kaiutin_aseta",       # {tunnus, nimi?, huone?, viive_ms?, pida_hereilla?: true|false} → {kaiutin}
     "kaiutin_ohjaa",       # {tunnus, voimakkuus?, mykistetty?} → {kaiutin}
     "kaiutin_kokeile",     # {tunnus} → {kaiutin}
+    "kaiutin_kunto",       # {tunnus} → {kunto: {havainnot: [{taso: ei|od|ok, teksti}], teksti}}; vain luku
     "kaiutin_yhdista",     # {tunnus} → {tehtava}
     "kaiutin_katkaise",    # {tunnus} → {kaiutin}
     "kaiutin_unohda",      # {tunnus, vahvistus: true} → {poistettu}

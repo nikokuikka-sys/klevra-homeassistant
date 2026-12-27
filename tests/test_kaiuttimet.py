@@ -412,7 +412,7 @@ def test_testi_onnistuu_pelkilla_lisaosan_kaiuttimilla():
 def test_kaista_ei_jonota_asennuksia():
     R = _lataa("rinnakkain")
     f = lambda t: R.Tehtavajako.kaista({"toiminto": t})
-    assert f("kaiuttimet_tila") == f("kaiutin_tehtava") == "luku"
+    assert f("kaiuttimet_tila") == f("kaiutin_tehtava") == f("kaiutin_kunto") == "luku"
     assert f("kaiutin_ohjaa") == f("kaiutin_liita") == f("kaiuttimet_asenna") == f("kaiuttimet_asetukset") == "kaiuttimet"
 
 

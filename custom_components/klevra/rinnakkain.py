@@ -38,7 +38,7 @@ LUKUTOIMINNOT = frozenset({
     # 🔗 Enintään 5 Shellyä ja 8 s laitetta kohden: ei muiden eteen.
     "shelly_tulot",
     # 🔊 Kaiutinlisäosan tila ja haun eteneminen: sovellus kysyy niitä muutaman sekunnin välein.
-    "kaiuttimet_tila", "kaiutin_tehtava",
+    "kaiuttimet_tila", "kaiutin_tehtava", "kaiutin_kunto",
     # 🩺 LK-diagnoosi: pelkkiä GET-kokeita LK:n pilveen (kesto jopa minuutteja). Yleisellä kaistalla se esti kaiken muun ja jonotti itsekin (Niko 21.12.2026, build 1213).
     "lk_diagnoosi",
 })

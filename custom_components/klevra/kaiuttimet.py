@@ -114,6 +114,15 @@ def _hereilla(k):
                                                               "huomautus": teksti(h.get("huomautus")), "varoitus": _virhe(h.get("varoitus"))}}
 
 
+def kunto_ulos(d):
+    """Lisäosan äänen kunto sovellukselle. `luvut` jää pois: sen kentät voivat muuttua."""
+    rivit = d.get("havainnot")
+    if not isinstance(rivit, list):
+        raise KaiutinVirhe("lisaosa_ei_vastaa")
+    rivit = [{"taso": x["taso"], "teksti": teksti(x.get("teksti"), 2000)} for x in rivit if isinstance(x, dict) and x.get("taso") in ("ei", "od", "ok")]
+    return {"havainnot": [x for x in rivit if x["teksti"]][:20], "teksti": teksti(d.get("teksti"), 12000)}
+
+
 def kaiutin_ulos(k, media_player=None):
     """Lisäosan kaiutin → sovelluksen kaiutin. `media_player`: sama kaiutin Home Assistantissa, None = ei tunnistettu. 🔴 Vain nimetyt kentät: `osoite`, `osoite_lyhyt` ja `sovitin` eivät lähde."""
     h = k.get("halytys") if isinstance(k.get("halytys"), dict) else {}
@@ -718,6 +727,19 @@ class Kaiuttimet:
 
     async def ohjaa(self, tiedot):
         return await self.aseta(tiedot, ("voimakkuus", "mykistetty"))
+
+    async def kunto(self, tiedot):
+        """Äänen kunto (lisäosa 0.1.5). Vanhempi lisäosa vastaa tuntemattomaan osoitteeseen samalla koodilla kuin tuntemattomaan kaiuttimeen,
+        joten syy tarkistetaan kysymällä itse kaiutinta."""
+        polku = "/kaiuttimet/" + self._polku(tiedot)
+        try:
+            data = await self._kutsu("GET", polku + "/kunto")
+        except KaiutinVirhe as e:
+            if str(e) != "ei_loydy":
+                raise
+            await self._kutsu("GET", polku)
+            raise KaiutinVirhe("lisaosa_vanha") from None
+        return {"kunto": kunto_ulos(data)}
 
     async def kokeile(self, tiedot):
         return self._yksi(await self._kutsu("POST", f"/kaiuttimet/{self._polku(tiedot)}/kokeile"))
