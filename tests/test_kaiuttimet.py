@@ -29,6 +29,22 @@ def test_osoite_ei_lahde_mistaan_kentasta():
     assert K.teksti("Klo 12:30, 45 %") == "Klo 12:30, 45 %"
 
 
+def test_pida_hereilla_ulos_siivottuna():
+    h = {"tila": "paalla", "selite": f"Pitoääni on päällä {OSOITE}.", "huomautus": "Kuormittaa.", "uusi": 1,
+         "varoitus": {"koodi": "akku_laskee", "viesti": "Akku laskee.", "ohje": "Tarkista laturi.", "osoite": OSOITE}}
+    ulos = K.kaiutin_ulos({"tunnus": "k_1", "pida_hereilla": True, "hereilla": h})
+    assert ulos["pida_hereilla"] is True
+    assert ulos["hereilla"] == {"tila": "paalla", "selite": "Pitoääni on päällä .", "huomautus": "Kuormittaa.",
+                                "varoitus": {"koodi": "akku_laskee", "viesti": "Akku laskee.", "ohje": "Tarkista laturi."}}
+    pois = K.kaiutin_ulos({"tunnus": "k_1", "pida_hereilla": False, "hereilla": {"tila": "pois", "selite": None, "huomautus": None, "varoitus": None}})
+    assert pois["pida_hereilla"] is False and pois["hereilla"] == {"tila": "pois", "selite": None, "huomautus": None, "varoitus": None}
+
+
+@pytest.mark.parametrize("k", [{}, {"pida_hereilla": None}, {"pida_hereilla": "true", "hereilla": {"tila": "paalla"}}, {"hereilla": {"tila": "paalla"}}])
+def test_vanhan_lisaosan_kaiuttimessa_ei_ole_hereilla_kenttia(k):
+    assert not {"pida_hereilla", "hereilla"} & set(K.kaiutin_ulos({"tunnus": "k_1", **k})), "sovellus näyttäisi asetuksen, joka ei toimi"
+
+
 def test_samannimiset_erottuvat_numerolla():
     r = K.erottele([{"nimi": "Koe", "erottelu": None}, {"nimi": "Muu", "erottelu": None}, {"nimi": "koe", "erottelu": None}])
     assert [x["erottelu"] for x in r] == ["1", None, "2"]
@@ -396,7 +412,7 @@ def test_testi_onnistuu_pelkilla_lisaosan_kaiuttimilla():
 def test_kaista_ei_jonota_asennuksia():
     R = _lataa("rinnakkain")
     f = lambda t: R.Tehtavajako.kaista({"toiminto": t})
-    assert f("kaiuttimet_tila") == f("kaiutin_tehtava") == "luku"
+    assert f("kaiuttimet_tila") == f("kaiutin_tehtava") == f("kaiutin_kunto") == "luku"
     assert f("kaiutin_ohjaa") == f("kaiutin_liita") == f("kaiuttimet_asenna") == f("kaiuttimet_asetukset") == "kaiuttimet"
 
 

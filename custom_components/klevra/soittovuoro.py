@@ -34,6 +34,7 @@ JONOSTA = "music_assistant.play_index"        # {tunnus}: Klevran oma nimi, Home
 VARATTU = 29                 # ProviderStreamHeldError
 ODOTUS_S = 10                # näin kauan vastausta odotetaan ennen kuin palvelimelle kerrotaan «kesken»
 KATTO_S = 60                 # vanha asiakas ei tunne koodia 29 eikä vastaa koskaan
+UUSINTA_IKA_S = 60          # hiljaiseksi jäänyttä soittoa ei aloiteta uudelleen, jos painalluksesta on tätä kauemmin
 JUURI_S = 15                 # vanhempi pyyntö ei pysäytä toista huonetta
 KUULUTUS_S = 60              # kuulutuksen palvelukutsusta
 MUISTI_S = 120
@@ -125,7 +126,7 @@ class Soittovuoro:
             domain, palvelu, tiedot = d.get("domain"), d.get("service"), d.get("service_data") or {}
             if on_kuulutus(domain, palvelu, tiedot):
                 self._kuulutus = time.monotonic()
-            elif domain in ("media_player", MA) and not str(palvelu).startswith(("volume_", "get_", "search", "browse")):
+            elif domain in ("media_player", MA) and not str(palvelu).startswith(("volume_", "shuffle_", "get_", "search", "browse")):
                 kohde, media = tiedot.get("entity_id"), tiedot.get("media_content_id") or tiedot.get("media_id")
                 if self._oma and palvelu in ("media_next_track", "media_previous_track") and set(kohde if isinstance(kohde, list) else [kohde]) <= {self._oma[0], self._pyydetty}:
                     return           # «seuraava» samaan kaiuttimeen ei peru soittoa, joka on vasta alkamassa
@@ -183,9 +184,26 @@ class Soittovuoro:
         return eid if eid is not None and jaettu(eid) and self._suojattu(eid) is None else None
 
     # ── Soitto ja siirto ──
-    def _alku(self, eid, kohde, tunnus, media=None):
+    @property
+    def jarjestys(self):
+        """Kasvaa jokaisesta soittimen komennosta: sama luku = uudempaa komentoa ei ole tullut."""
+        return self._n
+
+    def vapaa(self):
+        """Ei palohälytystä eikä kuulutusta: soittimen lähteen saa vaihtaa."""
+        return not self._palo() and not self._kuuluttaa()
+
+    def este(self):
+        """Miksi musiikki ei saa alkaa nyt, tai None. Kuulutukset ja hälytykset eivät kulje tätä kautta."""
+        return "palohalytys" if self._palo() else "kuulutus_kesken" if self._kuuluttaa() else None
+
+    def hylkaa(self, eid, tunnus, syy):
+        """Tulos palvelimelle komennosta, jota ei lähetetty."""
+        self.tulokset.append({"komento": tunnus, "entiteetti": eid, "kohde": eid, "tila": "virhe", "koodi": None, "syy": syy, "siirretty_pois": None, "_aika": time.monotonic(), "_soitto": None})
+
+    def _alku(self, eid, kohde, tunnus, media=None, soitto=None):
         """Uusi tulos ja sen järjestysnumero."""
-        t = {"komento": tunnus, "entiteetti": eid, "kohde": kohde, "tila": "kesken", "koodi": None, "syy": None, "siirretty_pois": None, "_aika": time.monotonic()}
+        t = {"komento": tunnus, "entiteetti": eid, "kohde": kohde, "tila": "kesken", "koodi": None, "syy": None, "siirretty_pois": None, "_aika": time.monotonic(), "_soitto": soitto}
         self.tulokset.append(t)
         self._oma, self._pyydetty = (kohde, media), eid
         self._n += 1
@@ -201,7 +219,7 @@ class Soittovuoro:
             t["tila"] = "ok"
         except BaseException as e:
             tyo.cancel()
-            t["tila"], t["koodi"] = "virhe", virheen_koodi(e)
+            t["tila"], t["koodi"], t["syy"] = "virhe", virheen_koodi(e), t["syy"] or getattr(e, "syy", None)
             raise
         finally:
             if self._n == n:
@@ -210,7 +228,41 @@ class Soittovuoro:
         return t
 
     def _valinnan_este(self, kohde, ika_s):
-        return ("palohalytys" if self._palo() else "kuulutus_kesken" if self._kuuluttaa() else "pyynto_vanhentunut" if isinstance(ika_s, (int, float)) and ika_s > JUURI_S else self._suojattu(kohde))
+        return self.este() or ("pyynto_vanhentunut" if isinstance(ika_s, (int, float)) and ika_s > JUURI_S else self._suojattu(kohde))
+
+    def _tuntee(self, d):
+        """Hyväksyykö tämä Home Assistant kentät start_item ja shuffle? Kysytään palvelun omalta tarkistukselta: mitään ei lähde, eikä versiota arvata.
+        False vain, kun sama soitto kelpaisi ilman niitä. Muu virhe → True, ja oikea kutsu kertoo sen."""
+        kaava = getattr(self.hass.services.async_services_for_domain(MA).get("play_media"), "schema", None)
+
+        def kelpaa(x):
+            try:
+                kaava(x)
+            except Exception:  # noqa: BLE001 — tarkistuksen virheluokka vaihtelee Home Assistantin version mukaan
+                return False
+            return True
+        return kelpaa(dict(d)) or not kelpaa({k: v for k, v in d.items() if k not in ("start_item", "shuffle")})
+
+    def sovita(self, d):
+        """(tiedot, sekoitus erikseen pois) Home Assistantille, joka ei tunne uusia kenttiä. None = vaatii uudemman (`ha_vanha`).
+        «Toista alusta» (shuffle: False ilman kappaletta) toimii myös vanhalla."""
+        if self._tuntee(d):
+            return d, False
+        ilman = {k: v for k, v in d.items() if k != "shuffle"}
+        return (ilman, True) if d.get("shuffle") is False and self._tuntee(ilman) else None
+
+    async def _sekoitus_pois(self, eid):
+        """Ilman shuffle-kenttää Music Assistant noudattaa jonon omaa sekoitusta. Virhe ei estä soittoa."""
+        from . import komentokonteksti
+        from .suojatut import kutsu
+
+        st = self.hass.states.get(eid)
+        if st is None or st.attributes.get("shuffle") is not True:
+            return
+        try:
+            await kutsu(self.hass, "media_player", "shuffle_set", {"entity_id": eid, "shuffle": False}, blocking=True, context=komentokonteksti.uusi(self.hass))
+        except Exception as e:  # noqa: BLE001
+            _LOGGER.info("Klevra: sekoitusta ei saatu pois (%s)", type(e).__name__)     # 🔴 ei tunnusta: siinä on huoneen nimi
 
     async def jonosta(self, tiedot):
         """Soita jonossa oleva kappale. Jono on se, jonka Home Assistant näyttää soittimella (ryhmässä johtajan)."""
@@ -218,15 +270,20 @@ class Soittovuoro:
         q = (await self.hass.services.async_call(MA, "get_queue", {"entity_id": eid}, blocking=True, return_response=True) or {}).get(eid) or {}
         await self.mass(eid).send_command("player_queues/play_index", queue_id=q["queue_id"], index=tiedot["tunnus"])
 
-    async def soita(self, eid, tiedot, laheta, jaettu, ika_s=None, tunnus=None, ilmoita=lambda: None, valittu=False):
+    async def soita(self, eid, tiedot, laheta, jaettu, ika_s=None, tunnus=None, ilmoita=lambda: None, valittu=False, soitto=None):
         """Soita ja odota vastausta. `laheta(tiedot)` ajaa palvelun loppuun. Palauttaa tuloksen; soiton oma virhe heitetään.
 
         `ika_s` = kuinka vanha käyttäjän pyyntö on palvelimen mukaan. Puuttuu → toista huonetta ei pysäytetä.
-        `valittu` = käyttäjä valitsi kappaleen (`valinta`): ei palohälytyksen aikana, vanhentuneena eikä suojattuun laitteeseen."""
+        Mikään musiikki ei ala palohälytyksen tai kuulutuksen aikana. `valittu` = käyttäjä valitsi kappaleen (`valinta`): ei myöskään
+        vanhentuneena eikä suojattuun laitteeseen."""
         kohde = self.johtaja(eid, jaettu)
         tiedot = {**tiedot, "entity_id": kohde}
-        t, n = self._alku(eid, kohde, tunnus, tiedot.get("media_content_id") or tiedot.get("media_id") or tiedot.get("tunnus"))
-        syy = self._valinnan_este(kohde, ika_s) if valittu else None
+        t, n = self._alku(eid, kohde, tunnus, tiedot.get("media_content_id") or tiedot.get("media_id") or tiedot.get("tunnus"), soitto)
+        syy, sekoitus_pois = self._valinnan_este(kohde, ika_s) if valittu else self.este(), False
+        if not syy and valittu and "media_id" in tiedot:
+            sopii = self.sovita(tiedot)
+            tiedot, sekoitus_pois = sopii or (tiedot, False)
+            syy = None if sopii else "ha_vanha"
         if syy:
             t["tila"], t["syy"] = "virhe", syy
             ilmoita()
@@ -236,6 +293,8 @@ class Soittovuoro:
             return isinstance(ika_s, (int, float)) and not isinstance(ika_s, bool) and 0 <= ika_s + time.monotonic() - t["_aika"] <= JUURI_S and self._n == n
 
         async def aja():
+            if sekoitus_pois:
+                await self._sekoitus_pois(kohde)
             try:
                 await laheta(tiedot)
             except Exception as e:
@@ -250,7 +309,7 @@ class Soittovuoro:
 
         return await self._odota(t, n, aja(), ilmoita)
 
-    async def siirra(self, eid, tiedot, laheta, jaettu, ika_s=None, tunnus=None, ilmoita=lambda: None):
+    async def siirra(self, eid, tiedot, laheta, jaettu, ika_s=None, tunnus=None, ilmoita=lambda: None, soitto=None):
         """Soiva musiikki toiseen huoneeseen: koko jono siirtyy soittimelta `source_player` soittimelle `eid`. Palauttaa tuloksen.
 
         Vanhentunut pyyntö (yhteyskatkon jälkeen) ei siirrä musiikkia, eikä siirto katkaise kuulutusta."""
@@ -262,8 +321,8 @@ class Soittovuoro:
         lahde = self.johtaja(lahde, jaettu) if kelpaa else lahde
         syy = ("siirto_ei_kelpaa" if not kelpaa or a.config_entry_id != b.config_entry_id else "sama_ryhma" if kohde == lahde
                else "palohalytys" if self._palo() else "kuulutus_kesken" if self._kuuluttaa()
-               else "pyynto_vanhentunut" if isinstance(ika_s, (int, float)) and ika_s > JUURI_S else self._suojattu(lahde))
-        t, n = self._alku(eid, kohde, tunnus)
+               else "pyynto_vanhentunut" if isinstance(ika_s, (int, float)) and ika_s > JUURI_S else self._suojattu(lahde) or self._sovelluksesta(lahde))
+        t, n = self._alku(eid, kohde, tunnus, soitto=soitto)
         if syy:
             t["tila"], t["syy"] = "virhe", syy
             ilmoita()
@@ -274,6 +333,12 @@ class Soittovuoro:
             t["siirretty_pois"] = lahde
 
         return await self._odota(t, n, aja(), ilmoita)
+
+    def _sovelluksesta(self, eid):
+        """Spotify-sovelluksen musiikki ei ole Klevran jonossa: siirto soittaisi kaiuttimen vanhan jonon. Kaiutin vaihdetaan Spotify-sovelluksessa."""
+        from .soittosyy import puhelin_soittaa
+
+        return "soi_spotify_sovelluksesta" if puhelin_soittaa(self.hass, eid) else None
 
     def _suojattu(self, eid):
         from .suojatut import olio
@@ -291,7 +356,7 @@ class Soittovuoro:
                 return None
             async with asyncio.timeout(ODOTUS_S):
                 await mass.send_command("player_queues/stop", queue_id=jono)
-            _LOGGER.info("Klevra: Spotify siirtyi soittimesta %s soittimeen %s", eid, kohde)
+            _LOGGER.info("Klevra: Spotify siirtyi toiseen soittimeen")
             return eid
         except Exception as e:  # noqa: BLE001 — alkuperäinen virhe kerrotaan
             _LOGGER.warning("Klevra: Spotifyn siirto toiseen soittimeen ei onnistunut (%s)", type(e).__name__)
@@ -299,8 +364,15 @@ class Soittovuoro:
 
     def kuvaus(self):
         """Viimeisimmät tulokset palvelimelle, uusin ensin. Ikä sekunteina: kodin kello voi olla väärässä."""
-        nyt = time.monotonic()
-        return [{**{k: v for k, v in t.items() if k != "_aika"}, "ika_s": int(nyt - t["_aika"])} for t in reversed(self.tulokset) if nyt - t["_aika"] < MUISTI_S]
+        from .soittosyy import soiton_tila
+
+        nyt, ulos = time.monotonic(), []
+        for t in reversed(self.tulokset):
+            # Soiton syy elää pidempään kuin komennon tulos: puhelin voi viedä musiikin tuntien päästä.
+            soitto = soiton_tila(t["_soitto"])
+            if soitto is not None or nyt - t["_aika"] < MUISTI_S:
+                ulos.append({**{k: v for k, v in t.items() if not k.startswith("_")}, "ika_s": int(nyt - t["_aika"]), **({"soitto": soitto} if soitto else {})})
+        return ulos
 
 
 def hae(hass) -> Soittovuoro:
