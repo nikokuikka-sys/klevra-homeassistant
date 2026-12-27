@@ -366,6 +366,9 @@ HUONEEN_VALOT_OHITA_MAX = 50   # huoneen_valot: Varttivahdin ohitettavien valoje
 # 1.166.0 (Niko 27.12.2026, HALLINTA 138 ennallaan): äänitetyt kuulutukset kuunneltavaksi (kaiutin_kokeile: aani, luettelo), saunan ja palohälytyksen
 # äänitetty kuulutus puheen sijaan, valinnaiset tapahtumat (kaiuttimet_asetukset: tapahtumat, oletus pois) ja Bluetoothin luvut Klevran selvityksiin
 # (kaiutin_kunto: kaikki, bluetoothkunto.py). Ilman tiedostoja puhuu kodin puhepalvelu kuten ennen. Palvelin tunnistaa nämä lisäosan versiosta.
+# 1.166.0 (Niko 27.12.2026, HALLINTA 138 ennallaan): 🔴 palohälytys ja vesivuoto toistuvat, kunnes ne kuitataan. Varoittimen palautuminen ei enää lopeta
+# hälytystä. Vesivuoto kuulutetaan aina, palo ohittaa sen. Kuittauksesta kuulutetaan kerran «kuitattu» ja kerran «ohi». Uudet kentät: palo.normaalit,
+# vuotoanturit[].kuivunut ja odottaa_kuittausta, vuoto_odottaa_kuittausta.
 LISAOSA_VERSIO = "1.166.0"
 #    HALLINTA 82 (Home 7, Home 1 18.12.2026; versionumero annetaan julkaisussa): lataus_aikataulu – laturin älylataus kotona
 #    (Shelly EVE01 HA:n kautta): virtaraja (number.*, A) ja latauskytkin (switch.*, SAMA laite) jaksoittain, enintään 6 h, palautus ja käsin-ohitus 2 h.

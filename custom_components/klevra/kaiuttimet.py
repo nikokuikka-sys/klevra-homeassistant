@@ -48,10 +48,9 @@ SAUNA_TOISTO_S = 10
 AANI_MAX_S = 60
 # Tapahtumat, jotka omistaja voi valita kuulutettaviksi. 🔴 Oletus on pois (`tapahtumat` on tyhjä). Sauna ja palohälytys kuuluvat omilla ehdoillaan.
 TAPAHTUMAT = ("pesukone_valmis", "pyykit_pesukone", "kuivausrumpu_valmis", "pyykit_kuivausrumpu", "astianpesukone_valmis", "vika_pesukone", "vika_kuivausrumpu",
-              "vika_astianpesukone", "vika_jaakaappi", "vika_pakastin", "vika_jaakaappi_pakastin", "palo_ohi", "palovaroitin_testi", "vesivuoto")
-HILJAA_TUNNIT_OHI = frozenset({"vesivuoto"})
+              "vika_astianpesukone", "vika_jaakaappi", "vika_pakastin", "vika_jaakaappi_pakastin", "palovaroitin_testi")
 SAUNAN_AANET = {"sauna lämpenee": "sauna_lampenee", "sauna on lämmin": "sauna_lammin"}
-# hiljaiset koskee saunan ja valittujen tapahtumien kuulutusta, ei palohälytystä eikä vesivuotoa
+# hiljaiset koskee saunan ja valittujen tapahtumien kuulutusta, ei palohälytystä eikä vesivuotoa (paloturva.py)
 OLETUKSET = {"sauna_kaikkiin": True, "hiljaiset": {"alku": "23:00", "loppu": "07:00"}, "tapahtumat": []}
 _KELLO = re.compile(r"^(?:[01]\d|2[0-3]):[0-5]\d$")
 
@@ -798,7 +797,7 @@ class Kaiuttimet:
         for r in rivit:
             a = r["avain"]
             g = ryhmat.setdefault(str(r.get("ryhma"))[:20], {"ryhma": str(r.get("ryhma"))[:20], "nimi": teksti(r.get("ryhman_nimi"), 40), "kuulutukset": []})
-            g["kuulutukset"].append({"avain": a, "nimi": teksti(r.get("nimi"), 80), "teksti": teksti(r["teksti"]), "valmis": r.get("valmis") is True,
+            g["kuulutukset"].append({"avain": a, "nimi": teksti(r.get("nimi"), 80), "teksti": teksti(r["teksti"]), "valmis": r.get("valmis") is True, "kriittinen": r.get("kriittinen") is True,
                                      "valittavissa": a in TAPAHTUMAT, "kaytossa": a in self.asetukset["tapahtumat"] if a in TAPAHTUMAT else None})
         return {"kieli": kieli, "kielet": [k for k in d.get("kielet") or [] if isinstance(k, str) and _KIELI.match(k)], "puhepalvelu": bool(self._puhepalvelu()),
                 "ryhmat": list(ryhmat.values())}
@@ -821,7 +820,7 @@ class Kaiuttimet:
         """Kodin tapahtuma kaiuttimiin, jos omistaja on valinnut sen. → syy, miksi ei soinut, tai None = soi. Ei nosta virhettä."""
         if not self.kaytossa or avain not in self.asetukset["tapahtumat"]:
             return "pois"
-        if avain not in HILJAA_TUNNIT_OHI and self._hiljaista():
+        if self._hiljaista():
             return "hiljaiset_tunnit"
         try:
             valmis, aani = await self._kuulutusaani(avain, "fi")
@@ -848,7 +847,8 @@ class Kaiuttimet:
         if not isinstance(x, dict):
             raise KaiutinVirhe("lisaosa_ei_vastaa")
         nimet = {k["tunnus"]: k.get("nimi") for k in self.tunnetut}
-        return {"kokeilu": {"aani": avain, "kieli": kieli, "soi": "valmis" if x.get("soi") == "valmis" else "puhe", "kesto_s": _luku(x.get("kesto_s")),
+        return {"kokeilu": {"aani": avain, "kieli": kieli, "soi": "valmis" if x.get("soi") == "valmis" else "puhe", "harjoitus": x.get("harjoitus") is True,
+                            "kesto_s": _luku(x.get("kesto_s")),
                             "kaiuttimet": [{"tunnus": str(k["tunnus"]), "nimi": teksti(k.get("nimi"), 60) or nimet.get(str(k["tunnus"])) or "Kaiutin", "kuuluu": k.get("kuuluu") is True,
                                             "syy": teksti(k.get("syy"), 40), "selite": teksti(k.get("selite"))}
                                            for k in x.get("kaiuttimet") or [] if isinstance(k, dict) and k.get("tunnus")]}}
@@ -1028,16 +1028,24 @@ class Kaiuttimet:
         """Hälytys `halytys` päättyi: musiikki ja voimakkuudet takaisin. Lisäosa palauttaa ne lopulta itsekin.
 
         `jatkuu`: False, kun sama hälytys on yhä päällä → ei lähetetä. Toiseen hälytykseen tämä ei koske."""
+        return await self._ohi("/palo/ohi", {"halytys": str(halytys)}, jatkuu)
+
+    async def vesi_ohi(self, jatkuu=lambda: True):
+        """Vesivuodon kuulutus seis. Lisäosa ennen versiota 0.3.0 ei tunne osoitetta, eikä se toista kuulutusta itse."""
+        return await self._ohi("/vesi/ohi", {}, jatkuu)
+
+    async def _ohi(self, polku, runko, jatkuu):
         for _ in range(3):
             if not jatkuu():
                 return False
             try:
-                if (await self._http("POST", "/palo/ohi", runko={"halytys": str(halytys)}, raja=KUULUTUS_RAJA_S))[0] == 200:
-                    return True
+                tila = (await self._http("POST", polku, runko=runko, raja=KUULUTUS_RAJA_S))[0]
+                if tila in (200, 404):
+                    return tila == 200
             except EiVastaa:
                 pass
             await self._nuku(2)
-        _LOGGER.warning("Klevra-kaiuttimet: palohälytyksen loppua ei saatu kaiuttimiin")
+        _LOGGER.warning("Klevra-kaiuttimet: hälytyksen loppua ei saatu kaiuttimiin")
         return False
 
     # ── Saunan kuulutus ──

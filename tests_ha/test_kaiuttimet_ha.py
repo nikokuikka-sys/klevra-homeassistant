@@ -653,13 +653,13 @@ def puhuja(hass, monkeypatch):
 async def test_kuulutusten_luettelo(hass, yhdistetty, puhuja):
     t = yhdistetty
     t.l.valmiit = {"pesukone_valmis"}
-    assert (await aja(t, "kaiuttimet_asetukset", tapahtumat=["vesivuoto"]))[1]["asetukset"]["tapahtumat"] == ["vesivuoto"]
+    assert (await aja(t, "kaiuttimet_asetukset", tapahtumat=["pesukone_valmis"]))[1]["asetukset"]["tapahtumat"] == ["pesukone_valmis"]
     ok, d = await aja(t, "kaiutin_kokeile", luettelo=True)
     x = d["kuulutukset"]
     assert ok and (x["kieli"], x["kielet"], x["puhepalvelu"]) == ("fi", ["fi", "sv"], True) and [r["ryhma"] for r in x["ryhmat"]] == ["sauna", "kodinkoneet", "halytykset"]
     rivit = {k["avain"]: (k["valmis"], k["valittavissa"], k["kaytossa"]) for r in x["ryhmat"] for k in r["kuulutukset"]}
-    assert rivit == {"sauna_lammin": (False, False, None), "sauna_lampenee": (False, False, None), "pesukone_valmis": (True, True, False), "palo_savu": (False, False, None),
-                     "vesivuoto": (False, True, True)}
+    assert rivit == {"sauna_lammin": (False, False, None), "sauna_lampenee": (False, False, None), "pesukone_valmis": (True, True, True), "palo_savu": (False, False, None),
+                     "vesivuoto": (False, False, None)}        # kriittinen: kuulutetaan aina, ei valita
     hass.data.pop("klevra_paloturva")
     assert (await aja(t, "kaiutin_kokeile", luettelo=True))[1]["kuulutukset"]["puhepalvelu"] is False
 
@@ -668,7 +668,7 @@ async def test_kuuntelu_aanitteella_tai_puheella(yhdistetty, puhuja):
     t = yhdistetty
     t.l.valmiit = {"sauna_lammin"}
     ok, d = await aja(t, "kaiutin_kokeile", tunnus="kaikki", aani="sauna_lammin")
-    assert ok and d["kokeilu"] == {"aani": "sauna_lammin", "kieli": "fi", "soi": "valmis", "kesto_s": 3.4,
+    assert ok and d["kokeilu"] == {"aani": "sauna_lammin", "kieli": "fi", "soi": "valmis", "harjoitus": False, "kesto_s": 3.4,
                                    "kaiuttimet": [{"tunnus": "k_1", "nimi": "Koe", "kuuluu": True, "syy": None, "selite": None}]}
     assert t.l.pyynnot[-1] == ("POST", "/kaiuttimet/kaikki/kokeile", {"aani": "sauna_lammin", "kieli": "fi"}, None) and puhuja == []
     ok, d = await aja(t, "kaiutin_kokeile", tunnus="k_1", aani="palo_savu", kieli="sv")
@@ -714,17 +714,16 @@ async def test_tapahtuma_vain_valittuna_ja_hiljaisten_tuntien_ulkopuolella(yhdis
         return d["tapahtuma"]["syy"], [x[2:] for x in t.l.kuulutukset()]
     monkeypatch.setattr(t.k, "_hiljaista", lambda: False)
     assert await soi("pesukone_valmis") == ("pois", [])                                  # oletus
-    for vaara in (["palo_savu"], ["sauna_lammin"], "vesivuoto", [1]):
+    for vaara in (["palo_savu"], ["sauna_lammin"], ["vesivuoto"], "pesukone_valmis", [1]):
         assert not (await aja(t, "kaiuttimet_asetukset", tapahtumat=vaara))[0], vaara
-    assert (await aja(t, "kaiuttimet_asetukset", tapahtumat=["vesivuoto", "pesukone_valmis"]))[0]
+    assert (await aja(t, "kaiuttimet_asetukset", tapahtumat=["pesukone_valmis"]))[0]
     assert await soi("palo_savu") == ("pois", [])
     assert await soi("pesukone_valmis") == (None, [({"laji": "muu", "avain": "pesukone_valmis", "kieli": "fi"}, None)]) and puhuja == []
-    assert await soi("vesivuoto") == (None, [({"laji": "muu"}, _wav())]) and puhuja == [("Vesivuoto.", "fi")]
+    assert await soi("vesivuoto") == ("pois", [])                                         # kriittinen ei kulje valinnaisten kautta
     monkeypatch.setattr(t.k, "_hiljaista", lambda: True)
     assert await soi("pesukone_valmis") == ("hiljaiset_tunnit", [])
-    assert (await soi("vesivuoto"))[0] is None
     await t.k.lataa()                                                                    # valinta säilyy
-    assert t.k.asetukset["tapahtumat"] == ["pesukone_valmis", "vesivuoto"] and t.k.asetukset["sauna_kaikkiin"] is True
+    assert t.k.asetukset["tapahtumat"] == ["pesukone_valmis"] and t.k.asetukset["sauna_kaikkiin"] is True
 
 
 async def test_palon_aanite_ja_vanha_lisaosa(yhdistetty):
