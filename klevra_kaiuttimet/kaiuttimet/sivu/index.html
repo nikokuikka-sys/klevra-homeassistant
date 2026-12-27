@@ -101,7 +101,7 @@ function kortti(k){
       el("span",{className:"tila "+l,textContent:k.soi?"Soi":k.tila_selite})),
     !k.halytys.kuuluu&&el("div",{className:"huom ei"},el("p",{},el("strong",{textContent:k.halytys.selite})),
       k.virhe&&el("p",{textContent:k.virhe.viesti+" "+(k.virhe.ohje||"")}),
-      k.uusi_yritys_s>0&&el("p",{textContent:`Yritetään uudelleen ${k.uusi_yritys_s} s kuluttua.`}),
+      k.uusi_yritys_s>0&&el("p",{textContent:k.odottaa_musiikkia?`Yritetään uudelleen noin ${Math.ceil(k.uusi_yritys_s/60)} min kuluttua, ettei musiikki pätki toisessa kaiuttimessa. «Yhdistä nyt» ei odota.`:`Yritetään uudelleen ${k.uusi_yritys_s} s kuluttua.`}),
       k.tila!=="yhdistaa"&&nappi("Yhdistä nyt",()=>yhdista(k),"l")),
     k.halytys.kuuluu&&k.virhe&&virhelaatikko(k.virhe,"od"),
     yhd&&!k.soitin.yhdistetty&&el("div",{className:"huom od"},el("p",{textContent:"Musiikki odottaa Music Assistantia. Kuulutukset ja hälytys toimivat silti."})),

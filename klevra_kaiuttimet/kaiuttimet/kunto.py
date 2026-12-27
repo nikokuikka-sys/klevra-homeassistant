@@ -14,6 +14,9 @@ from pathlib import Path
 
 KOREJA = 600
 RADIO_US = 15_000           # näin paljon sovittua vähemmän ääntä kaiuttimen omassa puskurissa = radio ei ole saanut lähetettyä
+RADIO_KERTAA = 3            # tätä harvempi takkuilu on vain huomio: raja on koeteltu vain jäljitellyllä radiolla
+MYOHASSA_KPL = 3
+JATKUVA_S, JATKUVA_OSUUS = 120, 0.9     # näin pitkään ja näin suuren osan ajasta päällä ollut muu haku on jatkuva, ei hetkellinen
 VAHINTAAN_S = 30            # tätä lyhyemmästä soitosta ei päätellä mitään
 HAITAT = ("hyppy", "tyhjeni", "loppui", "radio")
 TILANTEET = {"haku": "kaiuttimia haettiin", "haku_muu": "jokin muu ohjelma haki Bluetooth-laitteita", "yhdistys": "toiseen kaiuttimeen yhdistettiin",
@@ -120,6 +123,19 @@ def wifi_kaytossa(kansio=Path("/sys/class/net")):
         return None
 
 
+BLE_KOKEILU = ("Voit kokeilla: avaa Home Assistantin asetuksista Bluetooth ja sieltä tämän laitteen sovitin, ja vaihda hakutavaksi (Scanning mode) Auto, "
+               "tai passiivinen haku, jos Autoa ei ole. "
+               "Jos se ei auta, poista tämän sovittimen Bluetooth-integraatio hetkeksi käytöstä ja mittaa uudelleen. Silloin ne Bluetooth-anturit, jotka kuuluvat "
+               "vain tämän laitteen kautta, lakkaavat päivittymästä (esimerkiksi Shelly BLU, Ruuvi ja Xiaomi). Tarkista ensin, ettei niissä ole turvalaitteita. "
+               "WiFi-laitteisiin tämä ei vaikuta.")
+
+
+def haku_jatkuvasti(m):
+    """Pitikö jokin muu ohjelma hakua päällä koko ajan, ei vain hetken (Home Assistantin Auto hakee noin 10 sekuntia kerrallaan)."""
+    x = m["tilanteet"].get("haku_muu", {"s": 0})["s"]
+    return x >= JATKUVA_S and x >= JATKUVA_OSUUS * m["soitto_s"]
+
+
 def _hz(x):
     return "ei tiedossa" if not x else f"{x / 1000:g}".replace(".", ",") + " kHz"
 
@@ -131,24 +147,35 @@ def havainnot(m, y):
     if m["soitto_s"] < VAHINTAAN_S:
         return [("od", "Ei vielä mitattu. Soita musiikkia puoli minuuttia ja avaa tämä uudelleen.")]
     ulos = []
-    if m["radio"]:
-        ulos.append(("ei", f"Bluetooth-yhteys takkusi {m['radio']} kertaa: radio jäi jälkeen, ja silloin osa äänestä voi jäädä pois."))
+    if m["radio"] >= RADIO_KERTAA:
+        ulos.append(("ei", f"Mittaus viittaa siihen, että Bluetooth-yhteys takkusi {m['radio']} kertaa: radio jäi jälkeen, ja silloin osa äänestä voi jäädä pois."))
+    elif m["radio"]:
+        ulos.append(("od", "Mittaus viittaa siihen, että Bluetooth-yhteys takkusi yksittäisen kerran. Se ei yleensä selitä jatkuvasti huonoa ääntä."))
     if m["tyhjeni"]:
         ulos.append(("ei", f"Äänen puskuri tyhjeni {m['tyhjeni']} kertaa: Home Assistant -laite ei ehtinyt syöttää ääntä."))
-    if m["loppui"] > 2 or m["myohassa"]:
+    if m["loppui"] > 2 or m["myohassa"] >= MYOHASSA_KPL:
         ulos.append(("ei", f"Musiikki tuli Music Assistantista myöhässä (paloja myöhässä {m['myohassa']}, ääni loppui kesken {m['loppui']} kertaa)."))
     if m["hyppy"] > 1:
         ulos.append(("ei", f"Musiikki kohdistettiin uudelleen {m['hyppy']} kertaa, ja jokainen kuuluu lyhyenä katkona."))
     muualla = m["soitto_s"], m["hairioita_s"]
     for t, x in m["tilanteet"].items():
         ilman = (muualla[1] - x["hairioita_s"]) / max(1, muualla[0] - x["s"])
-        if x["hairioita_s"] >= 2 and muualla[0] - x["s"] >= VAHINTAAN_S and x["hairioita_s"] / x["s"] > 2 * ilman:
+        if t == "haku_muu" and haku_jatkuvasti(m):
+            continue                                       # ei ole hetkeä ilman hakua, johon verrata
+        if x["hairioita_s"] >= RADIO_KERTAA and muualla[0] - x["s"] >= VAHINTAAN_S and x["hairioita_s"] / x["s"] > 2 * ilman:
             ulos.append(("ei", f"Häiriöitä oli selvästi enemmän silloin, kun {TILANTEET[t]} ({x['hairioita_s']} häiriösekuntia, kaikkiaan {m['hairioita_s']})."))
         elif x["hairioita_s"] >= 2:
             ulos.append(("od", f"Häiriöiden aikana {TILANTEET[t]}. Yhteyttä ei ole varmistettu."))
+    takkuaa = m["radio"] >= RADIO_KERTAA
+    if haku_jatkuvasti(m):
+        ulos.append(("od", "Jokin muu ohjelma haki Bluetooth-laitteita samalla radiolla koko mittauksen ajan. Se on todennäköisesti Home Assistantin oma "
+                           "Bluetooth-integraatio aktiivisessa haussa. Haku voi viedä radiolta aikaa musiikilta, mutta sitä ei ole varmistettu tässä kodissa."
+                           + (" " + BLE_KOKEILU if takkuaa else "")))
+    elif takkuaa:
+        ulos.append(("od", "Home Assistantin Bluetooth-integraatio voi kuunnella antureita samalla radiolla myös tavalla, jota tämä mittaus ei näe. " + BLE_KOKEILU))
     if m["suoritin_ka"] is not None and m["suoritin_ka"] >= 85:
         ulos.append(("od", f"Home Assistant -laitteen suoritin on kuormittunut ({m['suoritin_ka']} %)."))
-    if not any(t == "ei" for t, _ in ulos):
+    if not any(t == "ei" for t, _ in ulos) and not m["radio"]:
         ulos.insert(0, ("ok", "Lisäosa antoi äänen ehjänä eikä mittaus löytänyt häiriöitä. Jos ääni on silti huono, syy on kohdassa, jota ei voi mitata tästä: "
                               "kaiutin itse, sen ja laitteen välinen radio tai musiikin lähde. Kokeile samaa kappaletta puhelimesta samaan kaiuttimeen."))
     return ulos
@@ -166,6 +193,7 @@ def teksti(versio, m, y, h):
              f"Pisin tauko toistossa: {x(m['tauko_max_ms'], ' ms')}",
              f"Suoritin: keskimäärin {x(m['suoritin_ka'], ' %')}, enintään {x(m['suoritin_max'], ' %')}",
              *(f"Kun {TILANTEET[t]}: {v['s']} s, joista häiriöitä {v['hairioita_s']} s" for t, v in m["tilanteet"].items()),
+             f"Muu Bluetooth-haku päällä: {'koko ajan' if haku_jatkuvasti(m) else 'välillä' if 'haku_muu' in m['tilanteet'] else 'ei havaittu'} (passiivista hakua ei näe)",
              f"Viiveen vaihtelu: {x(y.get('viiveen_vaihtelu_ms'), ' ms')}, nopeuden säätö {x(y.get('nopeus_ppm'), ' ppm')}",
              f"Taajuus: musiikki {_hz(y.get('taajuus'))}, kaiutin {_hz(y.get('nielun_taajuus'))}",
              f"Profiili: {y.get('profiili') or 'ei tiedossa'}, koodekki {y.get('koodekki') or 'ei tiedossa'}"

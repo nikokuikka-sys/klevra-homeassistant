@@ -6,9 +6,11 @@
   ja tuliko musiikki ajoissa. Tiedot voi kopioida, eikä niissä ole kaiuttimen nimeä, huonetta eikä osoitetta.
 - Mittaus näkee nyt myös Bluetooth-yhteyden takkuilun. Aiemmat luvut näyttivät hyvää, vaikka ääntä katosi matkalla.
 - Korjattu: tahdistus saattoi napsahtaa hiljaa muutaman kerran minuutissa, kun toiston nopeus palasi tavalliseksi.
-- Kun musiikki soi, puuttuvaan toiseen kaiuttimeen yritetään yhdistää uudelleen enintään viiden minuutin välein, koska yritys voi katkoa musiikkia.
-  Ensimmäinen yritys tehdään heti, ja palohälytys yhdistää aina heti.
-- Korjattu: heti alussa peruttu kaiuttimen haku saattoi jäädä käyntiin ja häiritä musiikkia.
+- Kun musiikki soi, puuttuvaan toiseen kaiuttimeen yritetään yhdistää kolme kertaa tavalliseen tahtiin ja sen jälkeen viiden minuutin välein,
+  koska yritys voi katkoa musiikkia. Sivu kertoo odotuksen, «Yhdistä nyt» ei odota, ja palohälytys yhdistää aina heti.
+- «Äänen kunto» kertoo, jos jokin muu ohjelma, yleensä Home Assistantin oma Bluetooth-integraatio, hakee laitteita samalla radiolla koko ajan,
+  ja mitä voi kokeilla. Lisäosa ei muuta Home Assistantin asetuksia.
+- Korjattu: heti alussa peruttu kaiuttimen haku saattoi jäädä käyntiin ja häiritä musiikkia. Lopetus odottaa nyt, että haku on ehtinyt alkaa.
 - Kaiuttimen haku kertoo, että musiikki voi pätkiä haun aikana.
 
 ## 0.1.4 (27.12.2026)

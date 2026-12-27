@@ -26,6 +26,7 @@ _LOKI = logging.getLogger(__name__)
 PUHELU = re.compile(r"headset|handsfree|hfp|hsp", re.I)      # nielun nimi, kun kaiutin on puheluprofiilissa
 
 YRITYSVALIT = (5, 10, 20, 40, 80, 160, 300)     # sekuntia; viimeinen toistuu
+TIHEAT_YRITYKSET = 3                             # näin monta kertaa puuttuvaa kutsutaan tavalliseen tahtiin myös musiikin aikana
 SOITON_AIKANA_S = 300                           # toisen kaiuttimen soidessa puuttuvaa kutsutaan enintään näin usein: kutsu vie radion sekunneiksi
 AANI_ODOTUS_S = 20
 ALKU_ODOTUS_S = 2.5                             # näin kauan kuulutuksen vastaus odottaa, että ääni alkaa
@@ -119,6 +120,8 @@ class Kaiutin:
         t, k = self.tieto, self.p.bt
         polku, d = k.laite(t.osoite, t.sovitin_osoite)
         tila = self.tila
+        odottaa = tila == "ei_tavoitettavissa" and self.seuraava is not None
+        harvennus = self.p._harvennus_s(self) if odottaa else 0
         return {
             "tunnus": t.tunnus, "nimi": t.nimi, "huone": t.huone, "osoite": t.osoite, "osoite_lyhyt": t.osoite[-5:], "malli": t.malli,
             "sovitin": polku.split("/")[-2] if polku else None, "tila": tila,
@@ -129,7 +132,8 @@ class Kaiutin:
             "soitin": {"yhdistetty": self.soitin.yhdistetty, "tunnus": self.soitin.tunnus, "valmistaja": VALMISTAJA, "malli": self.soitin.malli},
             "aani": self.soitin.toistin.mittaus() if self.soitin.toistin else None,
             "halytys": self.halytys(), "virhe": self.virhe,
-            "uusi_yritys_s": max(0, round(self.seuraava - time.monotonic())) if self.seuraava and tila == "ei_tavoitettavissa" else None,
+            "uusi_yritys_s": max(0, round(max(harvennus, self.seuraava - time.monotonic()))) if odottaa else None,
+            "odottaa_musiikkia": harvennus > 0,
         }
 
     def kunto(self):
@@ -393,12 +397,18 @@ class Palvelu:
             k.seuraava = nyt + (YRITYSVALIT[min(k.kerta, len(YRITYSVALIT) - 1)] if k.kerta or k.virhe else 0)
         elif nyt >= k.seuraava and not self.radio.locked():
             # Kutsu kaiuttimelle, joka ei vastaa, vie radion noin viideksi sekunniksi ja katkoo toisen kaiuttimen musiikin.
-            # Ensimmäinen yritys tehdään silti heti, ja palohälytys ohittaa rajan.
-            if k.yritetty and not self.palo_asti and nyt - k.yritetty < SOITON_AIKANA_S and self._soi_muualla(k):
+            # Ensimmäiset yritykset tehdään silti tavalliseen tahtiin (kaiutin käynnistyy tai käväisi poissa), ja palohälytys ohittaa rajan.
+            if self._harvennus_s(k):
                 return
             k.seuraava, k.yritetty = None, nyt
             k.kerta += 1
             self.tausta(self._yrita(k))
+
+    def _harvennus_s(self, k):
+        """Montako sekuntia yhdistäminen odottaa siksi, että musiikki soi toisesta kaiuttimesta. 0 = ei odota."""
+        if k.kerta < TIHEAT_YRITYKSET or not k.yritetty or self.palo_asti or not self._soi_muualla(k):
+            return 0
+        return max(0, k.yritetty + SOITON_AIKANA_S - time.monotonic())
 
     async def _yrita(self, k):
         try:

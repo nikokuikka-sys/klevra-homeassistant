@@ -60,6 +60,37 @@ def test_lyhyesta_soitosta_ei_paatella():
     assert "Ei vielä mitattu" in tekstit(mittari(10)) and "Ei vielä mitattu" in tekstit(Mittari())
 
 
+def test_yksi_ylitys_ei_ole_punainen_eika_kaikki_kunnossa():
+    def m(n):
+        return mittari(60, lambda m, s: m.laske("radio") if s < n and not m.korit[-1].get("radio") else None).yhteenveto()
+    assert [t for t, _ in havainnot(m(1), {})] == ["od"]
+    assert [t for t, _ in havainnot(m(3), {})][0] == "ei"
+    assert "viittaa siihen" in havainnot(m(3), {})[0][1]
+
+
+@pytest.mark.parametrize("haku,takkuja,jatkuva", ((lambda s: True, 9, True), (lambda s: s % 100 < 10, 9, False), (lambda s: True, 0, True)))
+def test_jatkuva_muu_haku_erotetaan_hetkellisesta(haku, takkuja, jatkuva):
+    def tee(m, s):
+        m.tilanne(20, haku=False, haku_muu=haku(s), muita=False, yhdistys=False)
+        if s < takkuja:
+            m.laske("radio")
+    y = mittari(200, tee).yhteenveto()
+    h = havainnot(y, {})
+    t = " ".join(x for _taso, x in h)
+    assert ("koko mittauksen ajan" in t) is jatkuva
+    assert ("koko ajan" in teksti("0", y, {}, [])) is jatkuva
+    assert ("Voit kokeilla" in t) is bool(takkuja), "neuvo annetaan vain, kun radio takkuaa"
+    assert not any(taso == "ei" and "Bluetooth-integraatio" in x for taso, x in h), "syytä ei väitetä todetuksi"
+    if takkuja:
+        assert "turvalaitteita" in t and "lakkaavat päivittymästä" in t
+
+
+def test_lyhyt_mittaus_ei_vaita_hakua_jatkuvaksi():
+    """Auto-tilan aktiivinen jakso voi osua koko lyhyen mittauksen päälle."""
+    y = mittari(60, lambda m, _s: m.tilanne(20, haku=False, haku_muu=True, muita=False, yhdistys=False)).yhteenveto()
+    assert "koko mittauksen ajan" not in " ".join(t for _x, t in havainnot(y, {}))
+
+
 def test_puhelutila_kerrotaan():
     assert "puhelutilassa" in tekstit(mittari(), puhelutila=True)
 
@@ -210,12 +241,20 @@ async def test_puuttuvaa_kaiutinta_ei_kutsuta_jatkuvasti_musiikin_aikana(koti, b
     ennen = _kutsuja(bluez)
     tynka.virta = False
     bluez.katkea(tynka)
-    await asyncio.sleep(7)
+    await odota(lambda: _kutsuja(bluez) - ennen >= 3, 15, "kolme yritystä tavalliseen tahtiin")
+    await asyncio.sleep(5)
     n = _kutsuja(bluez) - ennen
-    assert n == 1 if soi else n >= 3, n
+    assert n == 3 if soi else n > 4, n
+    x = b.json()
+    assert x["odottaa_musiikkia"] is soi and (not soi or x["uusi_yritys_s"] > 200)
     if soi:
+        n = _kutsuja(bluez)
+        await asyncio.wait([koti.p.yhdista(b.tieto.tunnus).ajo])
+        assert _kutsuja(bluez) > n, "«Yhdistä nyt» ei odota"
+        b.kerta, b.yritetty = 3, time.monotonic()
+        n = _kutsuja(bluez)
         await koti("POST", "kuulutus", {"laji": "palo"})
-        await odota(lambda: _kutsuja(bluez) - ennen >= 3, 8, "palohälytys kutsuu heti ja jatkaa")
+        await odota(lambda: _kutsuja(bluez) - n >= 5, 15, "palohälytys kutsuu heti ja jatkaa")
 
 
 async def test_haku_varoittaa_musiikin_aikana(koti, bluez, monkeypatch):  # noqa: F811

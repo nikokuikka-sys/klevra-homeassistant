@@ -93,7 +93,7 @@ Kaikki yhdellä kutsulla. Kysy 3–5 s välein, kun näkymä on auki.
   "soitin": {"yhdistetty": true, "tunnus": "<Sendspin client_id>", "valmistaja": "Klevra Home", "malli": "Esimerkki 3 (k_5d02c1aa)"},
   "aani": {"virhe": null, "hypyt_min": 0, "tyhjenemiset_min": 0, "viiveen_vaihtelu_ms": 6.5, "ero_ms": 0.4, "nopeus_ppm": -21},
   "halytys": {"kuuluu": true, "syy": null, "selite": "Hälytys kuuluu tästä kaiuttimesta."},
-  "virhe": null, "uusi_yritys_s": null
+  "virhe": null, "uusi_yritys_s": null, "odottaa_musiikkia": false
 }
 ```
 
@@ -112,6 +112,7 @@ Kaikki yhdellä kutsulla. Kysy 3–5 s välein, kun näkymä on auki.
 - `tila`: `yhdistetty` | `yhdistaa` | `ei_tavoitettavissa` | `katkaistu` (käyttäjä katkaisi, ei yhdistetä itsestään).
 - `akku`: prosentti tai `null`, jos kaiutin ei kerro sitä.
 - `virhe`: `{koodi, viesti, ohje, aika}` viimeisimmästä virheestä tai `null`. `uusi_yritys_s`: sekunteja seuraavaan automaattiseen yritykseen tai `null`.
+  `odottaa_musiikkia` (0.1.5 alkaen): yritys odottaa, koska musiikki soi toisesta kaiuttimesta. `yhdista` ei odota.
 - `halytys.syy`: `null` | `ei_tavoitettavissa` | `katkaistu` | `aani_ei_valmis`. **Näytä `halytys.selite` aina, kun `kuuluu` on `false`**
   («Ei tavoitettavissa, hälytys ei kuulu tästä kaiuttimesta.»).
 

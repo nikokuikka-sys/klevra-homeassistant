@@ -122,6 +122,19 @@ async def test_haun_peruutus_heti_alussa_pysayttaa_radion(talo, bluez):
     await odota(lambda: not any(bluez.haku.values()), 3, "haku jäi käyntiin")
 
 
+async def test_haku_pysahtyy_vaikka_bluez_on_varattu(talo, bluez):
+    """BlueZ torjuu lopetuksen vielä kerran, ja koko lisäosan sammutus voi perua haun toisen kerran."""
+    t = talo.p.hae(60)
+    await odota(lambda: any(bluez.haku.values()) and not bluez.haku_alkaa, 3, "haku käy")
+    bluez.haku_alkaa.add("/org/bluez/hci0")
+    t.ajo.cancel()
+    await asyncio.sleep(0.2)
+    t.ajo.cancel()
+    await asyncio.sleep(0.2)
+    bluez.haku_alkaa.clear()
+    await odota(lambda: not any(bluez.haku.values()), 3, "haku jäi käyntiin")
+
+
 async def test_agentti_hylkaa_vieraan(talo, bluez):
     bluez.lisaa(Kaiutin(A, "Esimerkki 3"))
     await talo.p.hae(1).ajo
