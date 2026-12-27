@@ -79,10 +79,10 @@ def test_jatkuva_muu_haku_erotetaan_hetkellisesta(haku, takkuja, jatkuva):
     t = " ".join(x for _taso, x in h)
     assert ("koko mittauksen ajan" in t) is jatkuva
     assert ("koko ajan" in teksti("0", y, {}, [])) is jatkuva
-    assert ("Voit kokeilla" in t) is bool(takkuja), "neuvo annetaan vain, kun radio takkuaa"
+    assert ("voit kokeilla" in t) is bool(takkuja), "neuvo annetaan vain, kun radio takkuaa"
     assert not any(taso == "ei" and "Bluetooth-integraatio" in x for taso, x in h), "syytä ei väitetä todetuksi"
     if takkuja:
-        assert "turvalaitteita" in t and "lakkaavat päivittymästä" in t
+        assert t.index("lukkoja tai palo-, vuoto-") < t.index("poista tämän sovittimen") < t.index("ota se heti takaisin käyttöön")
 
 
 def test_lyhyt_mittaus_ei_vaita_hakua_jatkuvaksi():

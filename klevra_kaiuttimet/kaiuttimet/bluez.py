@@ -32,6 +32,7 @@ A2DP_VASTAANOTIN = "0000110b-0000-1000-8000-00805f9b34fb"
 AGENTTI = "/fi/klevra/kaiuttimet/agentti"
 YHTEYS_YRITYKSET, YHTEYS_TAUKO_S = 5, 1.5
 LOPETUS_YRITYKSET = 10
+LOPETUS_KATTO_S = 8
 OSOITE = re.compile(r"^[0-9A-F]{2}(:[0-9A-F]{2}){5}$")
 
 # BlueZin syy (lokiin) → meidän koodi. Bluetooth ei kerro varmasti, onko kaiutin toisen laitteen käytössä: torjuttu tai
@@ -314,7 +315,7 @@ class Bluetooth:
             if aloitus is not None:
                 # Oma tehtävä: lopetus menee loppuun, vaikka tämä peruttaisiin toisen kerran.
                 self._lopetus = asyncio.ensure_future(self._lopeta_haku(s["polku"], aloitus))
-                await asyncio.shield(self._lopetus)
+                await asyncio.wait([self._lopetus], timeout=LOPETUS_KATTO_S)      # jumissa oleva BlueZ ei saa varata radiota: loput taustalla
         return self._loydetyt(s, ennen)
 
     async def _lopeta_haku(self, polku, aloitus):

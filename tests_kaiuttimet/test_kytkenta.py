@@ -122,6 +122,20 @@ async def test_haun_peruutus_heti_alussa_pysayttaa_radion(talo, bluez):
     await odota(lambda: not any(bluez.haku.values()), 3, "haku jäi käyntiin")
 
 
+async def test_jumissa_oleva_haku_vapauttaa_radion(talo, bluez, monkeypatch):
+    """Lopetus ei onnistu: haun peruminen palaa silti, ja lopetusta jatketaan taustalla."""
+    from kaiuttimet import bluez as B
+    monkeypatch.setattr(B, "LOPETUS_KATTO_S", 0.3)
+    t = talo.p.hae(60)
+    await odota(lambda: any(bluez.haku.values()) and not bluez.haku_alkaa, 3, "haku käy")
+    bluez.haku_alkaa.add("/org/bluez/hci0")
+    t.ajo.cancel()
+    await asyncio.wait([t.ajo], timeout=2)
+    assert t.ajo.done() and any(bluez.haku.values())
+    bluez.haku_alkaa.clear()
+    await odota(lambda: not any(bluez.haku.values()), 3, "haku jäi käyntiin")
+
+
 async def test_haku_pysahtyy_vaikka_bluez_on_varattu(talo, bluez):
     """BlueZ torjuu lopetuksen vielä kerran, ja koko lisäosan sammutus voi perua haun toisen kerran."""
     t = talo.p.hae(60)

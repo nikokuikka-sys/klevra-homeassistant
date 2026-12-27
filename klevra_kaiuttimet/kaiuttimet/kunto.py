@@ -123,10 +123,11 @@ def wifi_kaytossa(kansio=Path("/sys/class/net")):
         return None
 
 
-BLE_KOKEILU = ("Voit kokeilla: avaa Home Assistantin asetuksista Bluetooth ja sieltä tämän laitteen sovitin, ja vaihda hakutavaksi (Scanning mode) Auto, "
-               "tai passiivinen haku, jos Autoa ei ole. "
-               "Jos se ei auta, poista tämän sovittimen Bluetooth-integraatio hetkeksi käytöstä ja mittaa uudelleen. Silloin ne Bluetooth-anturit, jotka kuuluvat "
-               "vain tämän laitteen kautta, lakkaavat päivittymästä (esimerkiksi Shelly BLU, Ruuvi ja Xiaomi). Tarkista ensin, ettei niissä ole turvalaitteita. "
+BLE_KOKEILU = ("Tarkista ensin, onko tämän laitteen Bluetoothin varassa lukkoja tai palo-, vuoto- tai ovivahteja. Jos on, älä muuta asetusta. "
+               "Muuten voit kokeilla: avaa Home Assistantin asetuksista Bluetooth ja sieltä tämän laitteen sovitin, ja vaihda hakutavaksi (Scanning mode) Auto, "
+               "tai passiivinen haku, jos Autoa ei ole. Tarkista sen jälkeen, että anturit päivittyvät. "
+               "Jos se ei auta, poista tämän sovittimen Bluetooth-integraatio hetkeksi käytöstä, mittaa uudelleen ja ota se heti takaisin käyttöön. Sen aikana ne "
+               "Bluetooth-laitteet, jotka kuuluvat vain tämän laitteen kautta, eivät toimi (esimerkiksi Shelly BLU, Ruuvi ja Xiaomi). "
                "WiFi-laitteisiin tämä ei vaikuta.")
 
 
@@ -152,7 +153,8 @@ def havainnot(m, y):
     elif m["radio"]:
         ulos.append(("od", "Mittaus viittaa siihen, että Bluetooth-yhteys takkusi yksittäisen kerran. Se ei yleensä selitä jatkuvasti huonoa ääntä."))
     if m["tyhjeni"]:
-        ulos.append(("ei", f"Äänen puskuri tyhjeni {m['tyhjeni']} kertaa: Home Assistant -laite ei ehtinyt syöttää ääntä."))
+        ulos.append(("ei" if m["tyhjeni"] >= RADIO_KERTAA else "od",
+                     f"Äänen puskuri tyhjeni {m['tyhjeni']} kertaa. Se viittaa siihen, että Home Assistant -laite ei ehtinyt syöttää ääntä ajoissa."))
     if m["loppui"] > 2 or m["myohassa"] >= MYOHASSA_KPL:
         ulos.append(("ei", f"Musiikki tuli Music Assistantista myöhässä (paloja myöhässä {m['myohassa']}, ääni loppui kesken {m['loppui']} kertaa)."))
     if m["hyppy"] > 1:
@@ -175,7 +177,7 @@ def havainnot(m, y):
         ulos.append(("od", "Home Assistantin Bluetooth-integraatio voi kuunnella antureita samalla radiolla myös tavalla, jota tämä mittaus ei näe. " + BLE_KOKEILU))
     if m["suoritin_ka"] is not None and m["suoritin_ka"] >= 85:
         ulos.append(("od", f"Home Assistant -laitteen suoritin on kuormittunut ({m['suoritin_ka']} %)."))
-    if not any(t == "ei" for t, _ in ulos) and not m["radio"]:
+    if not any(t == "ei" for t, _ in ulos) and not m["radio"] and not m["tyhjeni"]:
         ulos.insert(0, ("ok", "Lisäosa antoi äänen ehjänä eikä mittaus löytänyt häiriöitä. Jos ääni on silti huono, syy on kohdassa, jota ei voi mitata tästä: "
                               "kaiutin itse, sen ja laitteen välinen radio tai musiikin lähde. Kokeile samaa kappaletta puhelimesta samaan kaiuttimeen."))
     return ulos
