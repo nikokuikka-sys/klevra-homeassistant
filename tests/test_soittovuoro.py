@@ -371,6 +371,15 @@ def test_valinta_ei_palohalytyksen_aikana_eika_vanhentuneena(koti):
     assert koti.tulos()["syy"] == "laite_suojattu" and koti.kutsut == []
 
 
+def test_valinta_ei_katkaise_kuulutusta(koti):
+    koti.tapahtuma("tts", "speak")
+    koti.soita(**VALITTU)
+    assert (koti.tulos()["tila"], koti.tulos()["syy"]) == ("virhe", "kuulutus_kesken") and koti.kutsut == [] and koti.komennot == []
+    koti.s._kuulutus -= SV.KUULUTUS_S + 1
+    koti.soita(**VALITTU)
+    assert koti.tulos()["tila"] == "ok" and len(koti.kutsut) == 1
+
+
 @pytest.mark.parametrize("palvelu, eid, uusii", [("media_next_track", KEI, True), ("media_previous_track", [KEI], True), ("media_next_track", OLO, False), ("media_next_track", [KEI, OLO], False), ("media_pause", KEI, False)])
 def test_seuraava_ei_peru_alkavaa_soittoa(koti, palvelu, eid, uusii):
     def virhe():

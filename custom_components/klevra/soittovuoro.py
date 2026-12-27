@@ -210,7 +210,7 @@ class Soittovuoro:
         return t
 
     def _valinnan_este(self, kohde, ika_s):
-        return ("palohalytys" if self._palo() else "pyynto_vanhentunut" if isinstance(ika_s, (int, float)) and ika_s > JUURI_S else self._suojattu(kohde))
+        return ("palohalytys" if self._palo() else "kuulutus_kesken" if self._kuuluttaa() else "pyynto_vanhentunut" if isinstance(ika_s, (int, float)) and ika_s > JUURI_S else self._suojattu(kohde))
 
     async def jonosta(self, tiedot):
         """Soita jonossa oleva kappale. Jono on se, jonka Home Assistant näyttää soittimella (ryhmässä johtajan)."""
