@@ -39,6 +39,7 @@ class TynkaBluez:
         self.agentti = None
         self.kysy_agentilta = None    # polku, josta agentilta kysytään (None = paritettava laite)
         self.akku = {}
+        self.avaus_kestaa = 0         # ConnectProfile vastaa vasta näin monen sekunnin kuluttua
 
     async def kaynnista(self):
         self.bus = await MessageBus(bus_type=BusType.SYSTEM).connect()
@@ -168,6 +169,8 @@ class TynkaBluez:
                 return None
             k.polku = m.path
             self.yhdisty(k)
+        elif m.member == "ConnectProfile":
+            await asyncio.sleep(self.avaus_kestaa)
         elif m.member == "Disconnect":
             if m.path == self._polku(k):
                 self.katkea(k)

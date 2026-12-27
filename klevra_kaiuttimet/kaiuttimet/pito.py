@@ -33,7 +33,7 @@ SELITE = {
     "pois": None,
     "odottaa": "Pitoääni alkaa, kun kaiutin on yhteydessä.",
     "tauko": "Kuulutus on käynnissä.",
-    "radio": "Tauolla, kunnes kaiuttimen haku tai liittäminen on valmis.",
+    "radio": "Tauolla, kunnes kaiuttimen haku, liittäminen tai testi on valmis.",
     "akku": "Tauolla, jotta akku ei tyhjene. Laita kaiutin laturiin.",
     "mykistetty": "Kaiutin on mykistetty, joten pitoääni ei kulje. Kaiutin voi sammua itsestään.",
     "hiljaa": "Voimakkuus on niin pieni, että kaiutin voi silti sammua itsestään. Nosta se vähintään 50 prosenttiin.",

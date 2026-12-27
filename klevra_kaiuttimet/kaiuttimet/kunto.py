@@ -258,7 +258,7 @@ def havainnot(m, y):
                      else "Signaali riittää, joten pelkkä siirtäminen lähemmäs ei todennäköisesti auta."))
     if (takkuaa or laskenut) and y.get("yhdistetty", 0) > 1:
         ulos.append(("od", f"Samalla Bluetooth-sovittimella on {y['yhdistetty']} yhdistettyä kaiutinta, ja jokainen kuormittaa sitä myös hiljaa ollessaan. "
-                           "Vertaa: katkaise hetkeksi kaiuttimet, joita et kuuntele, ja yhdistä ne heti sen jälkeen. Katkaistusta kaiuttimesta ei kuulu hälytystä."))
+                           "Valitse Tarkista ääni, niin näet, onko syy siinä."))
     if m["suoritin_ka"] is not None and m["suoritin_ka"] >= 85:
         ulos.append(("od", f"Home Assistant -laitteen suoritin on kuormittunut ({m['suoritin_ka']} %)."))
     if not any(t == "ei" for t, _ in ulos) and not m["radio"] and not m["tyhjeni"]:

@@ -132,6 +132,68 @@ async def test_uusi_pyynto_ei_kasaa_eika_katkaise(talo, bluez, kielet):
         await rauha(talo)
 
 
+async def test_kuittaus_aivan_kuulutuksen_lopussa(talo, bluez, kielet):
+    """Ääni ehti loppua ennen katkaisua: uusi kierros ei silti ala."""
+    x = await talo.lisaa(bluez.lisaa(Kaiutin(A, "E")), "Olohuone")
+    kk, alut = talo.p.kaiuttimet[x["tunnus"]].kuuluttaja, []
+
+    async def yksi(k):
+        alut.append(k)
+        k.kerro(True)
+        await asyncio.sleep(0.05)
+        kk.vesi_ohi()
+        return True
+    kk._yksi = yksi
+    await talo("POST", "kuulutus", {"laji": "vesi", "avain": "vesivuoto"})
+    await asyncio.sleep(0.4)
+    assert len(alut) == 1 and not kk.jono
+
+
+async def test_uusi_halytystieto_korvaa_vanhan(talo, bluez, kielet):
+    x = await talo.lisaa(bluez.lisaa(Kaiutin(A, "E")), "Olohuone")
+    kk, alut = talo.p.kaiuttimet[x["tunnus"]].kuuluttaja, []
+
+    async def yksi(k):
+        alut.append(k.voimakkuus)
+        kk.nyt, kk._valmis_viim = k, time.monotonic() + 5
+        k.kerro(True)
+        await asyncio.sleep(0.3)
+        kk.nyt = None
+        return True
+    kk._yksi = yksi
+    for v in (80, 70):
+        await talo("POST", "kuulutus", {"laji": "vesi", "avain": "vesivuoto", "voimakkuus": v})
+    await odota(lambda: len(alut) >= 5, 5, "toistuu")
+    assert alut[0] == 80 and set(alut[1:]) == {70}, "vanha kuulutus ei palaa uuden väliin"
+    await talo("POST", "vesi/ohi")
+
+
+async def test_epaonnistunut_soitto_ei_jaa_kiertamaan(talo, bluez, kielet):
+    """Kaiutin ei ota ääntä vastaan: seuraava yritys tulee vasta uudesta pyynnöstä."""
+    x = await talo.lisaa(bluez.lisaa(Kaiutin(A, "E")), "Olohuone")
+    kk, alut = talo.p.kaiuttimet[x["tunnus"]].kuuluttaja, []
+
+    async def yksi(k):
+        alut.append(k)
+        k.kerro(False)
+        await asyncio.sleep(0.02)
+        return False
+    kk._yksi = yksi
+    await talo("POST", "kuulutus", {"laji": "vesi", "avain": "vesivuoto"})
+    await asyncio.sleep(0.4)
+    assert len(alut) == 1
+    await talo("POST", "kuulutus", {"laji": "vesi", "avain": "vesivuoto"})
+    assert len(alut) == 2
+
+
+async def test_kuuntelu_ei_keskeyta_testia(talo, bluez, kielet):
+    x = await talo.lisaa(bluez.lisaa(Kaiutin(A, "E")), "Olohuone")
+    talo.p._testaa = lambda: True
+    koodi, o = await kokeile(talo, x["tunnus"], aani="vesivuoto")
+    assert koodi == 409 and o["virhe"]["koodi"] == "kaynnissa"
+    assert (await talo("POST", "kuulutus", {"laji": "vesi", "avain": "vesivuoto"}))[1]["kaiuttimet"][0]["kuuluu"] is True, "oikea hälytys ei odota testiä"
+
+
 async def test_palo_ohittaa_vesivuodon(talo, bluez, kielet):
     x = await talo.lisaa(bluez.lisaa(Kaiutin(A, "E")), "Olohuone")
     kk = talo.p.kaiuttimet[x["tunnus"]].kuuluttaja
@@ -180,6 +242,7 @@ async def test_kuuntelu_on_harjoitus_ja_soi_kerran(talo, bluez, kielet):
             e = (await kokeile(talo, x["tunnus"], aani=avain))[1]["kokeilu"]
             assert e["harjoitus"] is True and e["soi"] == "valmis" and (await taso(talo))[0] == 40
             assert not kk.vesi and not kk.palo and not talo.p.vesi_asti
+            assert e["kesto_s"] == round(sum((K.sarja(a) or K.aani(a, "fi")).kesto_s for a in K.kokeilun_osat(avain)), 1), "merkkiääni on jo äänitteessä"
             await rauha(talo)
             await asyncio.sleep(0.5)
             assert kk.nyt is None and all(huippuvoima(n.data, hz) > 400 for hz in HZ.values())
@@ -191,6 +254,7 @@ async def test_kuitattu_soi_kerran_ja_uusi_halytys_keskeyttaa(talo, bluez, kiele
     k = bluez.lisaa(Kaiutin(A, "E"))
     x = await talo.lisaa(k, "Olohuone")
     kk = talo.p.kaiuttimet[x["tunnus"]].kuuluttaja
+    ennen = await taso(talo)
     kuitattu = {"laji": "muu", "avain": "halytys_kuitattu", "voimakkuus": 60}
     await talo("POST", "kuulutus", {"laji": "palo", "avain": "palo_savu", "halytys": "1"})
     assert (await talo("POST", "kuulutus", kuitattu))[1]["kaiuttimet"][0]["syy"] == "varattu", "luuppi hiljenee ensin"
@@ -201,6 +265,7 @@ async def test_kuitattu_soi_kerran_ja_uusi_halytys_keskeyttaa(talo, bluez, kiele
         await rauha(talo)
         await asyncio.sleep(0.5)
         assert kk.nyt is None and huippuvoima(n.data, 5000) > 400, "kerran, ei toistoa"
+        assert await taso(talo) == ennen
     for uusi, avain, ohi in (("vesi", "vesivuoto", "vesi/ohi"), ("palo", "palo_savu", "palo/ohi")):
         await talo("POST", "kuulutus", kuitattu)
         alku = time.monotonic()

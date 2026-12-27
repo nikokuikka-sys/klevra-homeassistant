@@ -515,3 +515,9 @@ def test_kuvaan_ei_lisata_pakettia():
     """Puuttuva Alpine-paketti kaataisi asennuksen jokaisessa kodissa. Uusi paketti vasta, kun kuva on rakennettu oikeasti."""
     rivit = [r for r in (JUURI / "klevra_kaiuttimet" / "Dockerfile").read_text().splitlines() if "apk add" in r and not r.startswith("#")]
     assert rivit == ["RUN apk add --no-cache libpulse"]
+
+
+def test_evakuointikehotus_on_aina_kriittinen(monkeypatch):
+    monkeypatch.setattr(T, "tekstierot", lambda *_a: [])
+    with pytest.raises(T.Virhe, match="eivät ole kriittisiä: evac"):
+        T.palvelimelta({"kuulutukset": {"evac": {"laji": "muu"}}}, {"kriittiset": []}, {}, None, ["en"], "")
