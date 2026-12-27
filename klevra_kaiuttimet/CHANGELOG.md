@@ -1,5 +1,11 @@
 # Muutokset
 
+## 0.2.2 (27.12.2026)
+
+- Uusi **Tarkista ääni**: kaiutin soittaa testiääntä ensin yksin ja sitten niin, että muut saman Bluetooth-sovittimen kaiuttimet ovat mukana. Tulos kertoo, onko syy paikassa vai kaiuttimien määrässä.
+- Uusi **Siirrä toiselle sovittimelle**, kun laitteessa on kaksi Bluetooth-sovitinta. Nimi, huone ja asetukset säilyvät.
+- Palohälytys ei odota toisen kaiuttimen musiikkikanavan avausta.
+
 ## 0.2.1 (27.12.2026)
 
 - Puhelutilaan jäänyt kaiutin pääsee varmemmin takaisin musiikkitilaan: lisäosa avaa puuttuvan musiikkikanavan itse.

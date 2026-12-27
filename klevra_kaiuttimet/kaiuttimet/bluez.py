@@ -32,6 +32,7 @@ A2DP_VASTAANOTIN = "0000110b-0000-1000-8000-00805f9b34fb"
 AGENTTI = "/fi/klevra/kaiuttimet/agentti"
 YHTEYS_YRITYKSET, YHTEYS_TAUKO_S = 5, 1.5
 LOPETUS_YRITYKSET = 10
+AVAUS_S = 10                    # musiikkikanavan avaus varaa radion: muut kaiuttimet odottavat enintään tämän
 LOPETUS_KATTO_S = 8
 OSOITE = re.compile(r"^[0-9A-F]{2}(:[0-9A-F]{2}){5}$")
 
@@ -263,6 +264,14 @@ class Bluetooth:
         paras = max(ehdokkaat, key=lambda e: e[:3])
         return paras[3], paras[4]
 
+    def sovittimella(self, osoite, sovitin_osoite):
+        """Laitteen tiedot juuri tällä sovittimella tai None. `laite` palauttaisi toisen sovittimen laitteen."""
+        for polku, o in self.oliot.items():
+            d = o.get(LAITE)
+            if d and str(d.get("Address")).upper() == osoite and self.oliot.get(polku.rsplit("/", 1)[0], {}).get(SOVITIN, {}).get("Address") == sovitin_osoite:
+                return d
+        return None
+
     def akku(self, osoite):
         polku, _ = self.laite(osoite)
         p = self.oliot.get(polku, {}).get(AKKU, {}).get("Percentage") if polku else None
@@ -296,7 +305,7 @@ class Bluetooth:
             raise Virhe("sovitin_pois") from None
 
     async def hae(self, kesto_s, tulos, sovitin=None):
-        """Etsi kaiuttimia. `tulos(lista)` kutsutaan sekunnin välein. Haku päättyy aina, myös peruttaessa."""
+        """Etsi kaiuttimia. `tulos(lista)` kutsutaan sekunnin välein, ja tosi arvo lopettaa haun. Haku päättyy aina, myös peruttaessa."""
         s = self.sovitin(sovitin)
         await self._varmista_paalla(s)
         ennen, aloitus = {p for p in self.oliot}, None
@@ -310,7 +319,8 @@ class Bluetooth:
                 _LOKI.warning("Haku ei käynnistynyt: %s", e)
                 raise Virhe("kaynnissa" if "InProgress" in e.nimi else "bluetooth_ei_vastaa") from None
             for jaljella in range(int(kesto_s), 0, -1):
-                tulos(self._loydetyt(s, ennen), jaljella)
+                if tulos(self._loydetyt(s, ennen), jaljella):
+                    break
                 await asyncio.sleep(1)
         finally:
             if aloitus is not None:
@@ -401,7 +411,7 @@ class Bluetooth:
         if not polku or not d.get("Connected"):
             return
         try:
-            await self._kutsu(polku, LAITE, "ConnectProfile", "s", [A2DP_VASTAANOTIN], aikaraja=30)
+            await self._kutsu(polku, LAITE, "ConnectProfile", "s", [A2DP_VASTAANOTIN], aikaraja=AVAUS_S)
         except _BluezVirhe as e:
             if "AlreadyConnected" not in e.nimi:
                 _LOKI.info("Musiikkikanava ei auennut (%s): %s", osoite[-5:], e)
