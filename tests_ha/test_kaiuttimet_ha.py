@@ -28,7 +28,7 @@ def kaiutin(tunnus, osoite, soitin, nimi="Koe", kuuluu=True):
 class Lisaosa:
     def __init__(self):
         self.avain, self.rajapinta, self.pyynnot, self.viive, self.wav_koodi = AVAIN, 1, [], 0, 200
-        self.bt, self.varoitus, self.torjuu = None, None, False
+        self.bt, self.varoitus, self.torjuu, self.kunto = None, None, False, None
         self.sovittimet = [{"tunnus": "hci0", "paalla": True, "huomautus": None}]
         self.kaiuttimet = [kaiutin("k_1", OSOITE_1, "soitin-1"), kaiutin("k_2", OSOITE_2, "soitin-2")]
         self.loydetyt = [{"osoite": OSOITE_1, "osoite_lyhyt": OSOITE_1[-5:], "nimi": "Koe", "kuuluvuus": "hyva", "lisatty": False},
@@ -60,6 +60,8 @@ class Lisaosa:
             return web.json_response({"virhe": {"koodi": "varattu_toisella", "viesti": f"Kaiutin {OSOITE_1} on varattu.", "ohje": "Katkaise yhteys."}}, status=409)
         if polku == "/kaiuttimet/k_1" and p.method == "DELETE":
             return web.json_response({"poistettu": "k_1"})
+        if polku == "/kaiuttimet/k_1/kunto" and self.kunto is not None:       # None = 0.1.4: osoitetta ei ole, koodi ei_loydy
+            return web.json_response(self.kunto, status=502 if "virhe" in self.kunto else 200)
         if polku == "/kaiuttimet/k_1":
             return web.json_response({"kaiutin": self.kaiuttimet[0]})
         return web.json_response({"virhe": {"koodi": "ei_loydy", "viesti": "Kaiutinta ei löydy.", "ohje": None}}, status=404)
@@ -322,6 +324,55 @@ async def test_saato_ja_unohtaminen(yhdistetty):
     assert len(t.l.pyynnot) == n
     assert await aja(t, "kaiutin_unohda", tunnus="k_1", vahvistus=True) == (True, {"poistettu": "k_1"})
     assert (await aja(t, "kaiutin_yhdista", tunnus="k_9"))[1]["syy"] == "ei_loydy"
+
+
+async def test_aanen_kunto(yhdistetty):
+    t = yhdistetty
+    t.l.pyynnot.clear()
+    ok, v = await aja(t, "kaiutin_kunto", tunnus="k_1")
+    assert not ok and (v["syy"], v["viesti"]) == ("lisaosa_vanha", "Klevra Kaiuttimet pitää päivittää.")
+    assert [p[:2] for p in t.l.pyynnot] == [("GET", "/kaiuttimet/k_1/kunto"), ("GET", "/kaiuttimet/k_1")]
+    ok, v = await aja(t, "kaiutin_kunto", tunnus="k_9")
+    assert not ok and v["syy"] == "ei_loydy", "poistettu kaiutin ei ole vanha lisäosa"
+
+    # Muoto kuten kaiuttimet/kunto.py ja palvelu.py (0.1.5)
+    t.l.kunto = {"havainnot": [{"taso": "ei", "teksti": "x" * 1300}, {"taso": "od", "teksti": f"Suoritin on kuormittunut {OSOITE_1}"}, {"taso": "ok", "teksti": "Ehjä."}, {"taso": "uusi", "teksti": "?"}, {"taso": "ok"}],
+                 "luvut": {"rssi": -60}, "teksti": f"Klevra Kaiuttimet 0.1.5, äänen kunto\n- Ehjä. {OSOITE_1}\n\nMitattu soittoa: 60 s"}
+    t.l.pyynnot.clear()
+    ok, v = await aja(t, "kaiutin_kunto", tunnus="k_1")
+    assert ok and v == {"kunto": {"havainnot": [{"taso": "ei", "teksti": "x" * 1300}, {"taso": "od", "teksti": "Suoritin on kuormittunut"}, {"taso": "ok", "teksti": "Ehjä."}],
+                                  "teksti": "Klevra Kaiuttimet 0.1.5, äänen kunto\n- Ehjä. \n\nMitattu soittoa: 60 s"}}
+    assert [p[:2] for p in t.l.pyynnot] == [("GET", "/kaiuttimet/k_1/kunto")]
+    t.l.kunto = {"virhe": {"koodi": "sisainen", "viesti": "Toiminto ei onnistunut.", "ohje": None}}
+    assert (await aja(t, "kaiutin_kunto", tunnus="k_1"))[1]["syy"] == "sisainen", "muu virhe ei ole vanha lisäosa"
+    t.l.kunto = {}
+    assert (await aja(t, "kaiutin_kunto", tunnus="k_1"))[1]["syy"] == "lisaosa_ei_vastaa"
+    n = len(t.l.pyynnot)
+    assert (await aja(t, "kaiutin_kunto", tunnus="../tila"))[1]["syy"] == "vaara_pyynto" and len(t.l.pyynnot) == n
+
+
+async def test_pida_hereilla(yhdistetty):
+    """Asetus sovelluksesta lisäosaan ja tieto takaisin. Vanha lisäosa ohittaisi kentän hiljaa, joten se kerrotaan ennen muutosta."""
+    t = yhdistetty
+    t.l.pyynnot.clear()
+    ok, v = await aja(t, "kaiutin_aseta", tunnus="k_1", nimi="Uusi", pida_hereilla=True)
+    assert not ok and v["syy"] == "lisaosa_vanha" and v["viesti"] == "Klevra Kaiuttimet pitää päivittää."
+    assert [p[0] for p in t.l.pyynnot] == ["GET"], "nimi vaihtui, vaikka asetus ei mennyt läpi"
+    assert "pida_hereilla" not in (await aja(t, "kaiuttimet_tila"))[1]["kaiuttimet_tila"]["kaiuttimet"][0]
+
+    t.l.kaiuttimet[0].update(pida_hereilla=True, hereilla={"tila": "paalla", "selite": "Pitoääni on päällä.", "huomautus": None, "varoitus": None})
+    for arvo in (True, False):
+        ok, v = await aja(t, "kaiutin_aseta", tunnus="k_1", pida_hereilla=arvo)
+        assert ok and v["kaiutin"]["hereilla"]["tila"] == "paalla"
+        assert t.l.pyynnot[-1][:3] == ("PATCH", "/kaiuttimet/k_1", {"pida_hereilla": arvo})
+    assert (await aja(t, "kaiuttimet_tila"))[1]["kaiuttimet_tila"]["kaiuttimet"][0]["pida_hereilla"] is True
+    n = len(t.l.pyynnot)
+    for arvo in ("true", 1, 0, []):
+        assert not (await aja(t, "kaiutin_aseta", tunnus="k_1", pida_hereilla=arvo))[0]
+    assert not (await aja(t, "kaiutin_ohjaa", tunnus="k_1", pida_hereilla=True))[0], "ohjausoikeus ei riitä asetukseen"
+    assert len(t.l.pyynnot) == n
+    assert (await aja(t, "kaiutin_aseta", tunnus="k_1", viive_ms=50))[0] and t.l.pyynnot[-1][2] == {"viive_ms": 50}
+    assert len(t.l.pyynnot) == n + 1, "tavallinen asetus ei kysy ensin"
 
 
 def ma_soitin(hass, uid, valmistaja=None, malli=None, alusta="music_assistant", merkinta=None):

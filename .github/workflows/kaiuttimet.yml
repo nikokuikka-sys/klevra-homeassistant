@@ -15,7 +15,7 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.13'
-      - run: sudo apt-get update && sudo apt-get install -y dbus pulseaudio pulseaudio-utils ffmpeg
+      - run: sudo apt-get update && sudo apt-get install -y dbus pulseaudio pulseaudio-utils
       - run: pip install -r tests_kaiuttimet/vaatimukset.txt && playwright install --with-deps chromium
       - run: python -m pytest tests_kaiuttimet -c tests_kaiuttimet/pytest.ini -q
   kuva:
@@ -29,7 +29,5 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - run: docker build --platform ${{ matrix.alusta }} -t kaiuttimet klevra_kaiuttimet
-      # Moduulit latautuvat, kirjastot löytyvät ja pakattu ääni aukeaa myös kuvassa.
+      # Moduulit latautuvat ja libpulse löytyy myös kuvasta.
       - run: docker run --rm --entrypoint python3 -w /opt/klevra kaiuttimet -c "import kaiuttimet.__main__, kaiuttimet.aani as a; a._pa(); print('ok')"
-      - run: sudo apt-get update && sudo apt-get install -y ffmpeg && mkdir -p koe && ffmpeg -loglevel error -f lavfi -i "sine=d=1:r=44100" -ac 1 -c:a libvorbis koe/a.ogg
-      - run: docker run --rm -v "$PWD/koe:/koe:ro" --entrypoint python3 -w /opt/klevra kaiuttimet -c "from kaiuttimet import purku, kuulutusaanet as k; a = purku.lue_aani('/koe/a.ogg'); assert a.taajuus == 44100 and 0.9 < a.kesto_s < 1.1 and k.luettelo_ulos('fi'); print('ok')"

@@ -87,6 +87,21 @@ class TynkaBluez:
         if self._polku(k) in self.tunnetut:
             self._muuta(self._polku(k), Connected=False)
 
+    def irrota_sovitin(self, nimi):
+        """USB-sovitin vedetään irti: sen laitteet ja lopuksi sovitin itse katoavat."""
+        juuri = f"/org/bluez/{nimi}"
+        for p in [p for p in self.tunnetut if p.startswith(juuri + "/")]:
+            k = self.laitteet[p]
+            if k.polku == p:
+                self.katkea(k)
+                k.polku = None
+            self.tunnetut.pop(p)
+            self.signaali("/", "org.freedesktop.DBus.ObjectManager", "InterfacesRemoved", "oas", [p, ["org.bluez.Device1"]])
+        for p in [p for p in self.laitteet if p.startswith(juuri + "/")]:
+            self.laitteet.pop(p)
+        self.sovittimet.pop(juuri)
+        self.signaali("/", "org.freedesktop.DBus.ObjectManager", "InterfacesRemoved", "oas", [juuri, ["org.bluez.Adapter1"]])
+
     def _tyhja_katkeaa(self, k):
         if not k.aaniyhteys:
             self.katkea(k)

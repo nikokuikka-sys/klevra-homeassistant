@@ -243,6 +243,91 @@ async def test_epaonnistunut_siirto_palaa_entiselle(talo, bluez, monkeypatch, vi
     assert bluez.tunnetut[VANHA]["Paired"] and not bluez.tunnetut.get(UUSI, {}).get("Paired")
 
 
+@pytest.mark.parametrize("hetki", ["ennen_paritusta", "parituksen_jalkeen", "aanta_odottaessa"])
+async def test_irronnut_sovitin_ei_vie_vanhaa_paritusta(talo, bluez, monkeypatch, hetki):
+    """🔴 Uusi sovitin irtoaa kesken siirron: kaiutin löytyy yhä vanhalta, mutta siirto ei ole valmis eikä ainoa paritus saa kadota."""
+    _k, x = await siirrettava(talo, bluez)
+    bt, kohta = talo.p.bt, {"ennen_paritusta": "katkaise", "parituksen_jalkeen": "parita", "aanta_odottaessa": "yhdista"}[hetki]
+    turhat = []                               # irronneelle sovittimelle ei enää pariteta eikä yhdistetä
+
+    def seuraa(nimi):
+        alku = getattr(bt, nimi)
+
+        async def kutsu(o, sovitin=None):
+            if irti and sovitin == HCI1:
+                turhat.append(nimi)
+            await alku(o, sovitin)
+        monkeypatch.setattr(bt, nimi, kutsu)
+    irti = []
+    seuraa("parita"), seuraa("yhdista")
+    oikea = getattr(bt, kohta)
+
+    async def ja_irtoaa(*a):
+        await oikea(*a)
+        if not irti:
+            irti.append(1)
+            bluez.irrota_sovitin("hci1")
+            await odota(lambda: not bt.sovittimella(A, HCI1), 3)
+    monkeypatch.setattr(bt, kohta, ja_irtoaa)
+    t = await talo.valmis(await talo("POST", f"kaiuttimet/{x['tunnus']}/siirra", {"sovitin": "hci1"}), 60)
+    assert irti and t["tila"] == "virhe" and t["virhe"]["koodi"] == "ei_vastaa", t
+    # Ääntä odottaessa yhteys uusitaan kerran, kuten aina: viimeinen tarkistus hylkää silti siirron.
+    assert not turhat or hetki == "aanta_odottaessa", turhat
+
+    async def palasi():
+        y = await talo.kaiutin(x["tunnus"])
+        return y["tila"] == "yhdistetty" and y["sovitin"] == "hci0" and y["halytys"]["kuuluu"]
+    await odota(palasi, 12, "kaiutin palaa entiselle")
+    assert bluez.tunnetut[VANHA]["Paired"] and talo.p.kaiuttimet[x["tunnus"]].tieto.sovitin_osoite == HCI0
+
+
+async def test_sovitin_irtoaa_vanhaa_poistettaessa(talo, bluez):
+    """Siirto on valmis, mutta vanhan parituksen poisto odottaa radiota. Jos uusi sovitin irtoaa silloin, vanha paritus jää."""
+    _k, x = await siirrettava(talo, bluez)
+    k, odotettu = talo.p.kaiuttimet[x["tunnus"]], talo.p._odota_aani
+
+    async def ja_varaa(k):
+        await odotettu(k)
+        await talo.p.radio.acquire()
+    talo.p._odota_aani = ja_varaa
+    v = await talo("POST", f"kaiuttimet/{x['tunnus']}/siirra", {"sovitin": "hci1"})
+    await odota(lambda: talo.p.radio.locked() and k.tieto.sovitin_osoite == HCI1 and not k.yhdistaa)
+    bluez.irrota_sovitin("hci1")
+    await odota(lambda: not talo.p.bt.sovittimella(A, HCI1), 3)
+    talo.p.radio.release()
+    await talo.valmis(v)
+    assert bluez.tunnetut[VANHA]["Paired"]
+
+
+async def test_kaksi_peruutusta_ei_jata_kaiutinta_valvomatta(talo, bluez, monkeypatch):
+    _k, x = await siirrettava(talo, bluez)
+    k, peru, parita, alkoi = talo.p.kaiuttimet[x["tunnus"]], talo.p._peru_siirto, talo.p.bt.parita, asyncio.Event()
+
+    async def hidas(*a):
+        alkoi.set()
+        await asyncio.sleep(1)
+        await peru(*a)
+
+    async def jumissa(*a):
+        await parita(*a)
+        await asyncio.sleep(30)
+    monkeypatch.setattr(talo.p, "_peru_siirto", hidas)
+    monkeypatch.setattr(talo.p.bt, "parita", jumissa)
+    v = await talo("POST", f"kaiuttimet/{x['tunnus']}/siirra", {"sovitin": "hci1"})
+    await odota(lambda: bluez.tunnetut.get(UUSI, {}).get("Paired"))
+    ajo = talo.p.tehtava(v[1]["tehtava"]["id"]).ajo
+    ajo.cancel()
+    await asyncio.wait_for(alkoi.wait(), 3)
+    ajo.cancel()
+    await asyncio.gather(ajo, return_exceptions=True)
+    assert k.yhdistaa is False
+
+    async def palasi():
+        y = await talo.kaiutin(x["tunnus"])
+        return y["tila"] == "yhdistetty" and y["sovitin"] == "hci0"
+    await odota(palasi, 12, "valvonta yhdistää kaiuttimen takaisin")
+
+
 async def test_palohalytys_keskeyttaa_siirron_haun(talo, bluez):
     k, x = await siirrettava(talo, bluez)
     k.paritustila = False

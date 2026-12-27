@@ -126,7 +126,7 @@ def _lisaosa_tiedot(hass, hallinta=None):
     su = hass.data.get("klevra_suojatut")
     if su is not None:
         t["suojatut"] = su.tunniste()
-    # 🎵 Viimeisten soittopyyntöjen tulos ja siirto toisesta huoneesta (soittovuoro.py).
+    # 🎵 Viimeisten soittopyyntöjen tulos, siirto toisesta huoneesta (soittovuoro.py) ja syy, miksi musiikki ei soi (soittosyy.py). Yksi rivi pyyntöä kohden.
     sv = hass.data.get("klevra_soittovuoro")
     if sv is not None:
         vuorot = sv.kuvaus()
@@ -434,6 +434,10 @@ async def _kaynnista_merkinta(hass, entry):
         hass.data[KAIUTIN_AVAIN] = kaiuttimet
     except Exception as e:  # noqa: BLE001
         _LOGGER.warning("Klevra: kaiuttimet eivät käynnistyneet (%s)", type(e).__name__)
+    # 🔊 «Soi yhdessä»: kesken jäänyt koe palautetaan (yhdessa.py). Taustalla: Music Assistant käynnistyy usein Klevran jälkeen.
+    from . import yhdessa
+
+    entry.async_create_background_task(hass, yhdessa.hae(hass).kaynnistys(), "klevra_yhdessa_palautus")
     # ⚡ 1.16.0: arvioitu teho ja energia laitteille ilman omaa mittausta (sensor.py, asetus «Laitteiden tehot»).
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
     # 🌀 1.23.0: oppiva kylpyhuoneen puhallin kotona (puhallin.py, oppiva.py).
@@ -689,6 +693,10 @@ class Klevrasilta:
         self._huoneet = {}
         # 🛠 Hallintakanava [RANTA 17.11.2026]. Tulokset lähtevät SEURAAVALLA
         # havaintokutsulla — ei omaa reittiä, ei omaa yhteyttä.
+        try:
+            hass.data["klevra_jaettu"] = self._jaettu       # spotify.klevran_soittimet
+        except (AttributeError, TypeError):  # puutteellinen hass-olio
+            pass
         self.hallinta = Hallinta(hass, jaettu=self._jaettu, rajattu=lambda: bool(self.suodatin))
         self._tulokset = lahetys.Matkalla()
         # 📦 Koko kodin kuva omalla yhteydellään (lahetys.py).
@@ -1130,6 +1138,20 @@ class Klevrasilta:
 
             if nimi == "play_media" and self._soitto(entiteetti, puhdas, komento):
                 return
+            if domain == "media_player":
+                from . import soittosyy, soittovuoro
+
+                # 🔴 Sama este muillekin soittimille kuin Music Assistantin. Jatko («media_play») estyy vain palohälytyksessä.
+                if nimi in ("play_media", "media_play", "media_play_pause", "media_next_track", "media_previous_track"):
+                    s, tila = soittovuoro.hae(self.hass), self.hass.states.get(entiteetti)
+                    este = None if nimi == "media_play_pause" and tila is not None and tila.state == "playing" else s.este()
+                    if este and (nimi == "play_media" or este == "palohalytys"):
+                        _LOGGER.warning("Klevra: %s hylattiin (%s), ohitetaan", palvelu, este)
+                        s.hylkaa(entiteetti, komento.get("id"), este)
+                        self.hass.async_create_background_task(self.laheta_heti([entiteetti]), "klevra_soiton_tulos")
+                        return
+
+                soittosyy.muu_komento(self.hass, entiteetti, nimi)
             try:
                 await kutsu(self.hass, domain, nimi, puhdas, virta_asetuksista=virta, blocking=False, context=komentokonteksti.uusi(self.hass))
             except SuojattuVirhe:
@@ -1141,7 +1163,7 @@ class Klevrasilta:
     def _soitto(self, entiteetti, tiedot, komento, palvelu="media_player.play_media"):
         """🎵 Music Assistantin soitto tai siirto tai kappaleen valinta taustalla: silta ei odota, mutta virhe ja siirtynyt huone kerrotaan palvelimelle (soittovuoro.py).
         False = muu soitin, tavallinen komento."""
-        from . import komentokonteksti, soittovuoro
+        from . import komentokonteksti, soittosyy, soittovuoro
         from .suojatut import SuojattuVirhe, kutsu
 
         s = soittovuoro.hae(self.hass)
@@ -1151,25 +1173,54 @@ class Klevrasilta:
         if valittu and (tiedot := soittovuoro.valinta(palvelu, tiedot)) is None:
             return False
 
+        kohde, syyt, viime = s.johtaja(entiteetti, self._jaettu), soittosyy.hae(self.hass), []
+        alku = time.monotonic()
+
         async def laheta(d):
+            # Kaiutin takaisin Spotify-sovellukselta vasta, kun soittovuoron esteet on tarkistettu. Hälytykseen ja kuulutukseen ei kosketa.
+            if s.vapaa():
+                n = s.jarjestys
+                await syyt.vapauta(d["entity_id"], d)
+                # 🔴 Vapautus voi kestää sekunteja: sen aikana on voinut tulla hälytys, kuulutus tai uudempi komento.
+                if n != s.jarjestys or not s.vapaa():
+                    raise soittosyy.Ohita(s.este() or "pyynto_vanhentunut")
             if palvelu == soittovuoro.JONOSTA:
                 return await s.jonosta(d)
+            viime.append((dict(d), s.jarjestys))      # ennen lähetystä: sen aikana tullut komento on uudempi
             await kutsu(self.hass, *palvelu.split("."), d, blocking=True, context=komentokonteksti.uusi(self.hass))
 
-        async def aja():
-            valinnat = {"tunnus": komento.get("id"), "ika_s": komento.get("ika_s"),
+        async def uusi():
+            """Sama soitto kerran uudelleen. Vain jonon korvaava soitto: se ei voi tuplata jonoa. Ei hälytykseen, kuulutukseen eikä uudemman komennon päälle."""
+            # Varatun Spotifyn vapautus on jo voinut lähettää sen toisen kerran.
+            ika = komento.get("ika_s")
+            if isinstance(ika, bool) or not isinstance(ika, (int, float)) or not 0 <= ika + time.monotonic() - alku <= soittovuoro.UUSINTA_IKA_S:
+                return False
+            if len(viime) != 1 or viime[0][0].get("enqueue") != "replace" or viime[0][1] != s.jarjestys or not s.vapaa():
+                return False
+            await laheta(dict(viime[0][0]))
+            return True
+
+        async def aja(soitto):
+            valinnat = {"soitto": soitto, "tunnus": komento.get("id"), "ika_s": komento.get("ika_s"),
                         "ilmoita": lambda: self.hass.async_create_background_task(self.laheta_heti([entiteetti]), "klevra_soiton_tulos")}
             try:
                 if palvelu == soittovuoro.SIIRTO:
-                    await s.siirra(entiteetti, tiedot, laheta, self._jaettu, **valinnat)
+                    t = await s.siirra(entiteetti, tiedot, laheta, self._jaettu, **valinnat)
                 else:
-                    await s.soita(entiteetti, tiedot, laheta, self._jaettu, valittu=valittu, **valinnat)
-            except SuojattuVirhe:
-                _LOGGER.warning("Klevra: %s / %s hylattiin (laite_suojattu), ohitetaan", palvelu, entiteetti)
+                    t = await s.soita(entiteetti, tiedot, laheta, self._jaettu, valittu=valittu, **valinnat)
+                if t["tila"] == "virhe":        # este ennen soittoa: syy on jo tuloksessa
+                    raise soittosyy.Ohita
+            except soittosyy.Ohita:
+                raise
+            except SuojattuVirhe as e:
+                _LOGGER.warning("Klevra: %s hylattiin (laite_suojattu), ohitetaan", palvelu)
+                e.klevra_ohita = True           # ei soittimen vika
+                raise
             except Exception as e:  # noqa: BLE001 — koodi on jo tuloksessa; Music Assistantin tekstiä ei kirjata
-                _LOGGER.warning("Klevra: %s / %s ei onnistunut (%s)", palvelu, entiteetti, soittovuoro.virheen_koodi(e) or type(e).__name__)
+                _LOGGER.warning("Klevra: %s ei onnistunut (%s)", palvelu, soittovuoro.virheen_koodi(e) or type(e).__name__)
+                raise
 
-        self.hass.async_create_background_task(aja(), "klevra_soitto")
+        syyt.soita(kohde, tiedot, aja, lambda _eid: self.hass.async_create_background_task(self.laheta_heti([entiteetti]), "klevra_soiton_tulos"), uusi)
         return True
 
     async def _aja_hallinta(self, tehtava):
@@ -1310,6 +1361,11 @@ class Klevrasilta:
         await self._laturivahti(data)
         await self._nettinopeus(data)
         self._mittarit_pois(data)
+        try:
+            from .spotify import aseta_kytkin
+            aseta_kytkin(self.hass, data.get("spotify_liitos"))
+        except Exception as e:  # noqa: BLE001 — liitos on lisä
+            _LOGGER.warning("Klevra-spotify: kytkin ei vaihtunut (%s)", type(e).__name__)
         for komento in data.get("komennot") or []:
             await self._aja_komento(komento)
         if data.get("komennot"):
