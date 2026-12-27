@@ -220,6 +220,8 @@ ja mykistys palautuvat lopuksi.
 - **Soivaa toistoa ei lopeta mikään muu kuin `ohi`** (tai aikaraja). Saman hälytyksen pyyntö ilman avainta, puheella tai silloin, kun tiedoston luku kestää yli 1 s, jatkaa samaa äänitettä
   (`valmis: true`). Jos palon avain vaihtuu eikä uutta tiedostoa ole, `valmis` on `false`: puhe soi kierrosten välissä ja edellinen äänite jatkaa.
 - Jos hälytys kuitataan, ennen kuin sen ääni alkaa, mitään ei soi: `valmis` on `false` ja kaiuttimien `syy` on `kuitattu`.
+- Kun yksi palohälytys kuitataan ja toinen jatkuu, sen oma ääni vaihtuu tilalle heti ja toistuu: äänite, viimeisin puhe tai niiden puuttuessa kova merkkiääni. Puhe vaihtuu, kun lähetät uuden.
+- Väliin soitetun puheen virhe ei lopeta toistuvaa hälytystä: sitä yritetään uudelleen 1, 2 ja 4 s päästä. Vesipyynnön virhe `aani_puuttuu` ei päätä vuotoa, joka jo soi.
 - Palo ilman tiedostoa ja puhetta soittaa kovan merkkiäänen (3 kHz). Pehmeä merkkiääni soi vain äänitteen tai puheen edessä. Palo keskeyttää vesikuulutuksen, ja sen aikana `vesi` saa syyn `varattu`.
 - `muu` avaimella `halytys_kuitattu` tai `halytys_ohi` soi kerran: gongi, suomi, ruotsi ja englanti. Lähetä se vasta `ohi`-kutsun jälkeen. Uusi palo- tai vesihälytys keskeyttää sen heti.
 - Vesikuulutus keskeyttää tavalliset kuulutukset, ja sen aikana ne saavat syyn `varattu`.

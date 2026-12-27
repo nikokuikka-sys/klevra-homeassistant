@@ -7,6 +7,7 @@ tiedoissa eikä muutu, joten se palautuu myös silloin, kun lisäosa käynnistyy
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import io
 import logging
 import math
@@ -33,6 +34,7 @@ VAPAUTUS_S = 1.7           # oma ääni ei ole alkanut: Music Assistant saa kaiu
 VARATIE_S = 30             # näin kauan Music Assistantin kuulutukselle annetaan tilaa palokuulutusten välissä
 KESTO_MAX_S = 60
 JONO_MAX = 3
+UUSI_YRITYS_S = (1, 2, 4)   # väliin soitettu kuulutus epäonnistui: näin pian toistuvaa hälytystä yritetään uudelleen
 YLIAIKA_S = 5             # jumiutunut kaiutin vapautetaan, kun ääni on myöhässä näin paljon
 
 
@@ -53,6 +55,7 @@ class Kuulutus:
     voimakkuus: int | None        # None = kaiuttimen oma taso (kokeiluääni)
     aanet: list
     toisto: bool = False          # palo ja vesi: sama ääni alusta uudelleen, kunnes hälytys päätetään
+    halytys: str = ""             # minkä palohälytyksen ääni tämä on
     id: str = field(default_factory=lambda: "a_" + secrets.token_hex(3))
 
 
@@ -61,7 +64,8 @@ class _Vuoro:
 
     def __init__(self, k, alkoi):
         self.laji, self.voimakkuus, self.aanet, self.alkoi = k.laji, k.voimakkuus, k.aanet, alkoi
-        self.toisto = k.toisto
+        self.toisto, self.halytys = k.toisto, k.halytys
+        self.uusinta = 0              # monesko uusi yritys epäonnistuneen kertakuulutuksen jälkeen
         self.nostettu = True          # muuttuu, jos tason nosto ei onnistunut
 
     def kerro(self, onnistui):
@@ -95,6 +99,10 @@ def _savel(jaksot, taajuus=24000):
             verho = min(1.0, i / reuna, (n - 1 - i) / reuna)
             ulos.append(int(32000 * taso * verho * math.sin(2 * math.pi * hz * i / taajuus)) if hz else 0)
     return Aani(taajuus, 1, ulos.tobytes())
+
+
+def hiljaisuus(kesto_s, taajuus=24000):
+    return Aani(taajuus, 1, bytes(int(taajuus * kesto_s) * 2))
 
 
 def _merkki(pari, huippu, taajuus=44100):
@@ -181,6 +189,7 @@ class Kuuluttaja:
         self.tasolla = False        # vapaana, mutta palon taso on yhä ylhäällä ja musiikki vaimennettu käyttäjän tasolle
         self._lainassa = None
         self._luuppi = None               # toistuva hälytys: jatkuu, vaikka väliin tulisi puhuttu kuulutus samasta lajista
+        self._uutta = asyncio.Event()     # jono muuttui tai hälytys päättyi: uuden yrityksen tauko loppuu heti
         self._loppu = False               # pysäytetty: toistuva hälytys ei enää jatku
         self._tehtava = None
         self._seis = threading.Event()
@@ -207,6 +216,7 @@ class Kuuluttaja:
 
     def lisaa(self, k):
         silmukka, self._loppu = asyncio.get_running_loop(), False
+        self._uutta.set()
         k = _Vuoro(k, silmukka.create_future())
         if k.laji == "palo":
             self.palo = True
@@ -243,6 +253,14 @@ class Kuuluttaja:
             if k.laji == laji:
                 k.kerro(False)
         self.jono = [k for k in self.jono if k.laji != laji]
+        self._uutta.set()
+
+    def palo_vaihda(self, halytys, k, heti):
+        """Yksi palohälytys kuitattiin, mutta toinen jatkuu: kuitatun ääni vaihtuu kuulutukseen `k` ilman hiljaisuutta."""
+        nyt = self.nyt is not None and self.nyt.laji == "palo" and self.nyt.halytys == halytys
+        if (heti or nyt or any(x.halytys == halytys for x in (self._luuppi, *self.jono) if x is not None and x.laji == "palo")) \
+                and self.lisaa(k) is not None and nyt:
+            self._seis.set()
 
     def vesi_ohi(self):
         """Vesikuulutus katkeaa heti. Taso ja musiikki palautuvat jonon lopuksi."""
@@ -261,6 +279,7 @@ class Kuuluttaja:
 
     async def pysayta(self):
         self._loppu = True
+        self._uutta.set()
         for k in self.jono:
             k.kerro(False)
         self.jono = []
@@ -285,14 +304,28 @@ class Kuuluttaja:
                 if self.nyt is None and not self.palo:
                     self.vapaana, self.virhe = False, None
 
+    def _jatkuu(self, laji):
+        """Toistuva hälytys on voimassa, eikä muuta ole jonossa."""
+        return self._luuppi is not None and self._luuppi.laji == laji and not self.jono and not self._loppu and getattr(self, laji)
+
     async def _aja(self):
         while self.jono:
             while self.jono:
                 k = self.jono.pop(0)
                 loppuun = await self._yksi(k)
-                s = self._luuppi
-                if loppuun and s is not None and s.laji == k.laji and not self.jono and not self._loppu and getattr(self, k.laji):
-                    self.jono.append(_Vuoro(s, asyncio.get_running_loop().create_future()))
+                uusinta = 0
+                if not loppuun:
+                    # 🔴 Väliin soitetun kuulutuksen virhe ei lopeta toistuvaa hälytystä. Hälytyksen oma virhe odottaa uutta pyyntöä, ettei se jää kiertämään.
+                    if k.toisto and not k.uusinta or k.uusinta >= len(UUSI_YRITYS_S) or not self._jatkuu(k.laji):
+                        continue
+                    self._uutta.clear()
+                    with contextlib.suppress(TimeoutError):
+                        await asyncio.wait_for(self._uutta.wait(), UUSI_YRITYS_S[k.uusinta])
+                    uusinta = k.uusinta + 1
+                if self._jatkuu(k.laji):
+                    s = _Vuoro(self._luuppi, asyncio.get_running_loop().create_future())
+                    s.uusinta = uusinta
+                    self.jono.append(s)
             if not self.palo:
                 await self._lepo()          # tämän aikana voi tulla uusi kuulutus, siksi jono tarkistetaan uudelleen
 

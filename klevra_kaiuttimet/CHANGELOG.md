@@ -6,6 +6,7 @@
 - Palo-, häkä-, kaasu- ja vesivuotohälytys soi suomeksi, ruotsiksi ja englanniksi peräkkäin ja toistuu, kunnes hälytys kuitataan. Kuittaus katkaisee sen heti.
 - Vesivuodolla on oma merkkiäänensä ja voimakkuutensa (80 %). Palohälytys keskeyttää sen. Merkkiäänet ovat uudet: pehmeät ja puhetta hiljaisemmat. Palohälytyksessä on evakuointimerkin rytmi.
   Jos palohälytykselle ei ole äänitettä eikä puhetta, soi entinen kova hälytysääni.
+- Jos kaksi palohälytystä on päällä ja toinen kuitataan, jatkuvan hälytyksen ääni kuuluu heti. Hetkellinen kaiutinvirhe ei lopeta toistuvaa hälytystä.
 - Kaikkien äänitteiden ei tarvitse olla mukana. Puuttuvat puhutaan kodin puhepalvelulla.
 - Kuulutukset voi kuunnella yhdestä tai kaikista kaiuttimista. Hälytyksen kuuntelu alkaa aina kuulutuksella «Tämä on kuulutusten koekäyttö».
 - Korjattu: kaiuttimen rivillä saattoi lukea yhtä aikaa «Yhdistetty» ja «Kaiutin ei vastaa».
