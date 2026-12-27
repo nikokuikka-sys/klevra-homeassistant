@@ -342,6 +342,20 @@ async def test_palohalytyksessa_ei_kytketa_pois_eika_suljeta_sovellusta(talo):
     assert talo.y.tyo["tila"] == "valmis" and talo.m.paalla is False and talo.pois == ["media_player.tv"]
 
 
+async def test_palautus_odottaa_kunnes_ma_loytaa_laitteen(talo, monkeypatch):
+    """Sähkökatko kesken kokeen: MA käynnistyy hitaammin kuin Klevra eikä tunne laitetta vielä. Merkintä ei saa kadota."""
+    await talo.y._lue()
+    await talo.y._kirjaa(kesken={PID: KYTKIN})
+    talo.m.paalla = True
+    soittimet = talo.m.soittimet
+    monkeypatch.setattr(talo.m, "soittimet", lambda: [])
+    uusi = Y.Yhdessa(talo.hass)
+    await uusi._lue()
+    assert await uusi._palauta(PID, KYTKIN) is False and uusi._muisti["kesken"] == {PID: KYTKIN} and talo.m.paalla is True
+    monkeypatch.setattr(talo.m, "soittimet", soittimet)
+    assert await uusi._palauta(PID, KYTKIN) is True and uusi._muisti["kesken"] == {} and talo.m.paalla is False
+
+
 async def test_kuulutus_kesken_koe_ei_ala(talo):
     from custom_components.klevra import soittovuoro
     soittovuoro.hae(talo.hass)

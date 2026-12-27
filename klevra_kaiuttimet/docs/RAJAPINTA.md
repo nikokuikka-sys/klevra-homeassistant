@@ -70,7 +70,7 @@ Kaikki yhdellä kutsulla. Kysy 3–5 s välein, kun näkymä on auki.
 
 ```json
 {
-  "versio": "0.2.1", "rajapinta": 1,
+  "versio": "0.2.2", "rajapinta": 1,
   "sovittimet": [{"tunnus": "hci0", "osoite": "AA:BB:CC:00:00:01", "nimi": "homeassistant", "paalla": true, "vayla": "uart",
                   "yhdistetty": 1, "lisatty": 1, "suositus": 1, "huomautus": null}],
   "musiikki": {"tila": "yhdistetty", "selite": "Music Assistant löytyi."},
@@ -127,6 +127,8 @@ Kaikki yhdellä kutsulla. Kysy 3–5 s välein, kun näkymä on auki.
   - `laatu_alhaalla_s` / `laatu_mitattu_s`: sekunteja viimeisestä 10 minuutista, jolloin arvio oli alle 40.
   - `signaali_db`: ero hyvään vastaanottoalueeseen (0 = alueella, miinus = heikompi), minuutin mediaani. Ei ole dBm. `linkin_laatu`: 0–255, asteikko riippuu sovittimesta.
   - `yhdistetty`: kaiuttimia samalla sovittimella. `lahetys_kbit`: koko sovittimelle lähtevä määrä; täydellä laadulla noin 420 kaiutinta kohden.
+- `tulos.tarkistus` (0.2.2): `syy` = `ehja` | `yksittaisia` | `signaali` | `hairio` | `sovitin` | `laite` | `puhelutila` | `ei_mitattu`, `taso` = `ok` | `od` | `ei`, `selite` ja `teko` asukkaalle.
+  `yksin` ja `yhdessa`: `{soitto_s, katkoja, puskuri_tyhjeni}`, `yhdessa` on `null`, jos sovittimella ei ole muita. `heratys_ms`: kauanko muiden kaiuttimien herättäminen kesti, `null`, jos muita ei ollut.
 - `pida_hereilla` (0.2.0): asetus, oletus `false`. **Jos kenttä puuttuu, lisäosa on vanhempi: älä näytä asetusta.**
 - `hereilla` (0.2.0): `{tila, selite, huomautus, varoitus}`.
   - `tila`: `pois` | `paalla` | `odottaa` (ei vielä yhteydessä) | `tauko` (kuulutus, haku tai liittäminen käynnissä, tai 0.2.1 alkaen akku vähissä) | `mykistetty` | `hiljaa` (voimakkuus alle 20 %).
@@ -177,6 +179,8 @@ sen laitteen Bluetooth-asetukset ja valitse Unohda tai Katkaise. Laita kaiutin s
 | `GET /api/v1/kaiuttimet/{tunnus}` | | `{"kaiutin": {…}}` |
 | `PATCH /api/v1/kaiuttimet/{tunnus}` | mikä tahansa näistä: `nimi`, `huone`, `voimakkuus` 0–100, `mykistetty`, `viive_ms` 0–2000, `pida_hereilla` (true/false) | `{"kaiutin": {…}}` |
 | `POST /api/v1/kaiuttimet/{tunnus}/yhdista` | `{}` | 202 tehtävä (`laji: "yhdista"`) |
+| `POST /api/v1/kaiuttimet/{tunnus}/siirra` (0.2.2) | `sovitin` (tunnus, esim. `hci1`), `ylita_suositus` | tehtävä. Kaiuttimen on oltava paritustilassa. `tulos.kaiutin`. Epäonnistuessa kaiutin jää entiselle sovittimelle. Virheet: `sama_sovitin`, `sovitin_taynna`, `ei_loytynyt` |
+| `POST /api/v1/kaiuttimet/{tunnus}/tarkista` (0.2.2) | – | tehtävä, noin 20–40 s. `tulos.tarkistus`. Virheet: `musiikki_soi`, `ei_yhteytta`, `kaynnissa`, `testi_keskeytyi` |
 | `POST /api/v1/kaiuttimet/{tunnus}/katkaise` | `{}` | `{"kaiutin": {…}}`; ei yhdistetä itsestään ennen `yhdista`-kutsua |
 | `POST /api/v1/kaiuttimet/{tunnus}/kokeile` | `{}` | `{"kaiutin": {…}}`; soittaa lyhyen kokeiluäänen nykyisellä voimakkuudella |
 | `DELETE /api/v1/kaiuttimet/{tunnus}` | `{"vahvistus": true}` | `{"poistettu": "k_…"}`; poistaa myös Bluetooth-parituksen |

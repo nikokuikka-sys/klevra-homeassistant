@@ -172,3 +172,51 @@ async def test_pida_hereilla(koti, bluez, sivu):  # noqa: F811
     await v.click()
     await expect(s.get_by_text("Kaiuttimen akku laskee")).to_have_count(0)
     await odota(lambda: not p.tieto.pida_hereilla and not p.pito.soi)
+
+
+async def test_tarkista_ja_siirra(koti, bluez, sivu, monkeypatch):  # noqa: F811
+    from kaiuttimet import tarkistus
+    from kaiuttimet.kunto import Mittari
+    aja = tarkistus.aja
+    monkeypatch.setattr(tarkistus, "aja", lambda p, k, t: aja(p, k, t, 6))
+    monkeypatch.setattr(Mittari, "nielu", lambda *_a: None)       # tyhjä nielu näyttää radion takkuilulta
+    s, k = sivu, bluez.lisaa(Kaiutin(A, "Esimerkki 3"))
+    await koti.lisaa(k, "Kylpyhuoneen kaiutin", "Kylpyhuone")
+    await s.get_by_text("Asetukset", exact=True).click(timeout=8000)
+    await expect(s.get_by_text("Siirrä toiselle sovittimelle")).to_have_count(0)      # vain yksi sovitin
+    await s.get_by_role("button", name="Tarkista ääni").click()
+    await expect(s.get_by_text("Kuulutus ja hälytys keskeyttävät testin")).to_be_visible()
+    await kuva(s, "16-tarkista")
+    await s.get_by_role("button", name="Aloita").click()
+    await expect(s.get_by_text("Bluetooth-yhteys toimi testin ajan ehjästi.")).to_be_visible(timeout=20000)
+    await s.get_by_text("Mitatut luvut").click()
+    teksti = await s.get_by_role("textbox", name="Kopioitava tulos").input_value()
+    assert "Yhdessä (1 kaiutinta): ei mitattu" in teksti and "Kylpy" not in teksti and "53:A1" not in teksti and "undefined" not in teksti, teksti
+    print(teksti)
+    await s.get_by_role("button", name="Kopioi tulos").click()
+    await expect(s.get_by_role("button", name="Kopioitu")).to_be_visible()
+    await kuva(s, "17-tarkistettu")
+    await s.get_by_role("button", name="Sulje").click()
+
+    # Ikkunan sulkeminen keskeyttää testin.
+    await s.get_by_role("button", name="Tarkista ääni").click()
+    await s.get_by_role("button", name="Aloita").click()
+    await odota(lambda: koti.p.testit, 5)
+    await s.get_by_role("button", name="Keskeytä").click()
+    await odota(lambda: not koti.p.testit, 4, "testi loppuu, kun ikkuna suljetaan")
+
+    # Toinen sovitin kytketään: siirto tulee näkyviin.
+    polku = "/org/bluez/hci1"
+    bluez.sovittimet[polku] = "00:00:5E:00:53:02"
+    v = __import__("dbus_fast").Variant
+    bluez.signaali("/", "org.freedesktop.DBus.ObjectManager", "InterfacesAdded", "oa{sa{sv}}",
+                   [polku, {"org.bluez.Adapter1": {"Address": v("s", "00:00:5E:00:53:02"), "Alias": v("s", "testi"), "Powered": v("b", True)}}])
+    bluez.lisaa(k, "hci1")
+    await s.get_by_role("button", name="Siirrä toiselle sovittimelle").click(timeout=8000)
+    await expect(s.get_by_text("Siirron aikana kaiuttimesta ei kuulu hälytystä")).to_be_visible()
+    await kuva(s, "18-siirra")
+    await s.get_by_role("button", name="Valo vilkkuu, siirrä kaiutin").click()
+    await expect(s.get_by_text("Kaiutin on siirretty")).to_be_visible(timeout=20000)
+    await kuva(s, "19-siirretty")
+    await s.get_by_role("button", name="Valmis").click()
+    assert next(iter(koti.p.kaiuttimet.values())).tieto.sovitin_osoite == "00:00:5E:00:53:02"

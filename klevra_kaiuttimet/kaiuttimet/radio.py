@@ -150,5 +150,5 @@ def yhteys(db, katkoja, soitto_s, kaiuttimia, laatu_alhaalla_s=0):
     if kaiuttimia > 1:
         return {"taso": taso, "neuvo": "vahemman_kaiuttimia",
                 "selite": f"Yhteys pätkii{', vaikka signaali riittää' if db is not None else ''}. Samalla Bluetooth-sovittimella on {kaiuttimia} kaiutinta, "
-                          "ja jokainen kuormittaa sitä myös hiljaa ollessaan. Avaa Äänen kunto."}
-    return {"taso": taso, "neuvo": "tarkista", "selite": "Yhteys pätkii. Avaa Äänen kunto."}
+                          "ja jokainen kuormittaa sitä myös hiljaa ollessaan. Valitse Tarkista ääni, niin näet, onko syy siinä."}
+    return {"taso": taso, "neuvo": "tarkista", "selite": "Yhteys pätkii. Valitse Tarkista ääni, niin näet todennäköisimmän syyn."}

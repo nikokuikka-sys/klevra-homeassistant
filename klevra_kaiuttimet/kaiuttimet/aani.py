@@ -264,7 +264,8 @@ class Ohjaus:
                     ulos[osoite] = {"nimi": s.name, "voimakkuus": round(s.volume.value_flat * 100), "mykistetty": bool(s.mute),
                                     "taajuus": s.sample_spec.rate if hasattr(s, "sample_spec") else None,
                                     "profiili": s.proplist.get("bluetooth.protocol"), "koodekki": s.proplist.get("bluetooth.codec"),
-                                    "lohko_us": getattr(s, "configured_latency", None)}
+                                    "lohko_us": getattr(s, "configured_latency", None),
+                                    "lepaa": getattr(s, "state", None) == "suspended"}
             try:
                 self._palauta_oletus(p, kaikki, {ulos[o]["nimi"] for o in omat if o in ulos})
                 kunnossa("oletus")
@@ -293,6 +294,12 @@ class Ohjaus:
                 p.volume_set_all_chans(s, max(0, min(100, voimakkuus)) / 100)
             if mykistetty is not None:
                 p.mute(s, mykistetty)
+        await self._aja(nielu, tee)
+
+    async def lepuuta(self, nielu, lepo):
+        """Lopeta tai jatka äänen lähetystä kaiuttimeen. Lepäävä kaiutin on yhdistetty, mutta ei kuormita radiota."""
+        def tee(p):
+            p.sink_suspend(p.get_sink_by_name(nielu).index, lepo)
         await self._aja(nielu, tee)
 
     async def varmista_a2dp(self, osoite):

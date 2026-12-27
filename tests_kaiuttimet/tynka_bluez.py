@@ -39,6 +39,7 @@ class TynkaBluez:
         self.agentti = None
         self.kysy_agentilta = None    # polku, josta agentilta kysytään (None = paritettava laite)
         self.akku = {}
+        self.avaus_kestaa = 0         # ConnectProfile vastaa vasta näin monen sekunnin kuluttua
 
     async def kaynnista(self):
         self.bus = await MessageBus(bus_type=BusType.SYSTEM).connect()
@@ -85,6 +86,21 @@ class TynkaBluez:
             k.moduuli = None
         if self._polku(k) in self.tunnetut:
             self._muuta(self._polku(k), Connected=False)
+
+    def irrota_sovitin(self, nimi):
+        """USB-sovitin vedetään irti: sen laitteet ja lopuksi sovitin itse katoavat."""
+        juuri = f"/org/bluez/{nimi}"
+        for p in [p for p in self.tunnetut if p.startswith(juuri + "/")]:
+            k = self.laitteet[p]
+            if k.polku == p:
+                self.katkea(k)
+                k.polku = None
+            self.tunnetut.pop(p)
+            self.signaali("/", "org.freedesktop.DBus.ObjectManager", "InterfacesRemoved", "oas", [p, ["org.bluez.Device1"]])
+        for p in [p for p in self.laitteet if p.startswith(juuri + "/")]:
+            self.laitteet.pop(p)
+        self.sovittimet.pop(juuri)
+        self.signaali("/", "org.freedesktop.DBus.ObjectManager", "InterfacesRemoved", "oas", [juuri, ["org.bluez.Adapter1"]])
 
     def _tyhja_katkeaa(self, k):
         if not k.aaniyhteys:
@@ -168,6 +184,8 @@ class TynkaBluez:
                 return None
             k.polku = m.path
             self.yhdisty(k)
+        elif m.member == "ConnectProfile":
+            await asyncio.sleep(self.avaus_kestaa)
         elif m.member == "Disconnect":
             if m.path == self._polku(k):
                 self.katkea(k)
