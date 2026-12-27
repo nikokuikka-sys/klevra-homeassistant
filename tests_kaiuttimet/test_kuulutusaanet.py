@@ -392,7 +392,7 @@ def lp(monkeypatch, pieni, tmp_path):
     """Tynkä laskuposti.com. `tiedostot` = {tiiviste: mp3}, `jono` = virheet ennen oikeaa vastausta."""
     class P:
         tiedostot, jono, haut = {}, [], []
-        d = {"vaihe": 2, "valinta": {"kriittinen": "a", "muut": "b"}, "kriittiset": ["palo_savu"], "mallit": ["m1", "m2"], "asetukset": {}, "asetukset_kriittinen": KRIITTISEN_ASETUKSET, "aanet": [{"tunnus": "a", "id": "ID1", "vara_id": "ID2"}, {"tunnus": "b", "id": "ID3", "vara_id": "ID4"}]}
+        d = {"vaihe": 2, "valinta": {"kriittinen": "a", "muut": "a"}, "kriittiset": ["palo_savu"], "mallit": ["m1", "m2"], "asetukset": {}, "asetukset_kriittinen": KRIITTISEN_ASETUKSET, "aanet": [{"tunnus": "a", "id": "ID1", "vara_id": "ID2"}, {"tunnus": "b", "id": "ID3", "vara_id": "ID4"}]}
         mp3 = pakkaa(pcm(3.0, hiljaa=1.0), 24000, "-ar", "44100", "-c:a", "libmp3lame", "-f", "mp3")
 
         @classmethod
@@ -433,10 +433,11 @@ def lp(monkeypatch, pieni, tmp_path):
     s.server_close()
 
 
-def test_aani_ja_saadot_lajeittain():
-    d = {"vaihe": 2, "valinta": {"kriittinen": "a", "muut": "b"}, "kriittiset": ["palo_savu"], "rauhalliset": ["halytys_ohi"], "mallit": ["m"], "aanet": [{"tunnus": "a", "id": "A"}, {"tunnus": "b", "id": "B"}],
+def test_yksi_aani_ja_saadot_lajeittain():
+    d = {"vaihe": 2, "valinta": {"kriittinen": "a", "muut": "a"}, "kriittiset": ["palo_savu"], "rauhalliset": ["halytys_ohi"], "mallit": ["m"], "aanet": [{"tunnus": "a", "id": "A"}, {"tunnus": "b", "id": "B"}],
          "asetukset": {"s": 1}, "asetukset_kriittinen": {"s": 2}, "asetukset_rauhallinen": {"s": 3}}
-    assert [(x["aani"], x["asetukset"]["s"]) for a in ("palo_savu", "halytys_ohi", "sauna_lammin") for x in T.palvelimen_aanet(d, T.aanilaji(d, a))] == [("A", 2), ("A", 3), ("B", 1)]
+    assert [(x["aani"], x["asetukset"]["s"]) for a in ("palo_savu", "halytys_ohi", "sauna_lammin") for x in T.palvelimen_aanet(d, T.aanilaji(d, a))] == [("A", 2), ("A", 3), ("A", 1)]
+    assert T.palvelimen_aanet(d | {"valinta": "b"}, "muut")[0]["aani"] == "B"
 
 
 def test_haku_palvelimelta(lp, pieni, capsys):
@@ -452,7 +453,7 @@ def test_haku_palvelimelta(lp, pieni, capsys):
     assert lp.aja() == 0 and not lp.haut                                     # mikään ei muuttunut
     (pieni.kansio / "fi/palo_savu.ogg").write_bytes(b"OggS")                 # rikkoutunut haetaan uudelleen
     assert lp.aja() == 0 and pieni.aja("--tarkista") == 0
-    lp.d["valinta"] = {"kriittinen": "b", "muut": "a"}                       # hälytysten ääni vaihtui
+    lp.d["valinta"] = {"kriittinen": "b", "muut": "b"}                       # ääni vaihtui
     lp.lisaa("fi", "ID3")
     lp.lisaa("nb", "ID3")
     lp.haut.clear()
@@ -472,7 +473,10 @@ def test_haku_palvelimelta_pysahtyy_ajoissa(lp, pieni):
         lp.aja()
     assert not lp.haut
     lp.d.pop("tekstit")
-    with pytest.raises(T.Virhe, match="ei ole vielä valittu"):               # muiden ääni on yhä auki
+    with pytest.raises(T.Virhe, match="ei ole vielä valittu"):               # vain osalla on ääni
+        lp.aja()
+    lp.d["valinta"] = {"kriittinen": "a", "muut": "b"}
+    with pytest.raises(T.Virhe, match="yhtä ääntä kaikille"):                # kaksi ääntä ei ole enää sallittu
         lp.aja()
     lp.d |= {"valinta": {"kriittinen": "a", "muut": "a"}, "kriittiset": []}
     with pytest.raises(T.Virhe, match="eivät ole kriittisiä: palo_savu"):

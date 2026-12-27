@@ -4,7 +4,7 @@
 
 - Valmiit kuulutukset äänitiedostoina: palohälytys, sauna, kodinkoneet ja muut. Kun tiedosto on olemassa, kuulutus alkaa heti ilman puhepalvelua.
 - Palo-, häkä-, kaasu- ja vesivuotohälytys soi suomeksi, ruotsiksi ja englanniksi peräkkäin ja toistuu, kunnes hälytys kuitataan. Kuittaus katkaisee sen heti.
-- Vesivuodolla on oma merkkiäänensä ja voimakkuutensa (80 %). Palohälytys keskeyttää sen. Palohälytyksen merkkiääni on uusi, evakuointimerkin rytmillä.
+- Vesivuodolla on oma merkkiäänensä ja voimakkuutensa (80 %). Palohälytys keskeyttää sen. Merkkiäänet ovat uudet: pehmeät ja puhetta hiljaisemmat. Palohälytyksessä on evakuointimerkin rytmi.
 - Kuulutukset voi kuunnella yhdestä tai kaikista kaiuttimista. Hälytyksen kuuntelu alkaa aina kuulutuksella «Tämä on kuulutusten koekäyttö».
 - Korjattu: kaiuttimen rivillä saattoi lukea yhtä aikaa «Yhdistetty» ja «Kaiutin ei vastaa».
 

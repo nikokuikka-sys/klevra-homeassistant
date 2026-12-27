@@ -1,7 +1,10 @@
 """Kriittiset kuulutukset (palo, häkä, kaasu, vesivuoto): kolme kieltä yhtenä äänenä, toistuu kunnes kuitataan (Niko 18.12.2026)."""
 
 import asyncio
+import re
+import subprocess
 import time
+import wave
 
 import pytest
 from conftest import Kuuntelija, odota
@@ -44,6 +47,19 @@ def test_yksi_aani_kolmella_kielella(kielet):
     assert v.data.startswith(km.MERKIT["vesi"].data) and km.MERKIT["vesi"].data != m.data, "vesivuodolla ei ole evakuointimerkkiä"
     assert K.sarja("palo_savu") is not a                         # vain viimeisin on muistissa
     assert K.sarja("palo_savu") is K.sarja("palo_savu")     # toisto ei lue levyä
+
+
+@pytest.mark.parametrize("nimi", ["palo", "vesi", "rauhallinen"])
+def test_merkkiaani_on_puhetta_hiljaisempi(nimi, tmp_path):
+    """Niko 27.12.2026: merkkiääni on pehmeä. Puhe on −16 LUFS (tee_aanet.py)."""
+    a = km.MERKIT[nimi]
+    with wave.open(str(tmp_path / "m.wav"), "wb") as w:
+        w.setnchannels(a.kanavat)
+        w.setsampwidth(2)
+        w.setframerate(a.taajuus)
+        w.writeframes(a.data)
+    ulos = subprocess.run(["ffmpeg", "-hide_banner", "-i", str(tmp_path / "m.wav"), "-af", "ebur128", "-f", "null", "-"], capture_output=True, text=True).stderr
+    assert float(re.findall(r"I:\s+(-?[\d.]+) LUFS", ulos)[-1]) == pytest.approx(-24, abs=0.5)
 
 
 def test_evac_vain_palossa_merkkiaanen_jalkeen(kielet):
@@ -230,7 +246,7 @@ async def test_ilman_tiedostoa_puhe_ja_merkkiaani(talo, bluez, aanet):  # noqa: 
         o = (await talo("POST", "kuulutus", data=puhe(), params={"laji": "vesi"}, headers=WAV))[1]
         assert o["valmis"] is False and o["kaiuttimet"][0]["kuuluu"] is True
         await rauha(talo)
-        assert huippuvoima(n.data, 440) > 1000 and huippuvoima(n.data, 300) > 1000
+        assert huippuvoima(n.data, 392) > 500 and huippuvoima(n.data, 300) > 1000
 
 
 async def test_kuuntelu_on_harjoitus_ja_soi_kerran(talo, bluez, kielet):

@@ -97,36 +97,36 @@ def _savel(jaksot, taajuus=24000):
     return Aani(taajuus, 1, ulos.tobytes())
 
 
-def _merkki(pari, taajuus=44100):
+def _merkki(pari, huippu, taajuus=44100):
     """Hälytyksen merkkiääni: 0,4 s hiljaisuutta ja `pari` = [(Hz alussa, Hz lopussa, sekuntia)] kolmesti. 0 Hz on tauko.
 
-    Samat äänet kuin laskuhelpostin tyokalut/evakuointiaani.mjs, jotka Niko kuuli näytesivulla (27.12.2026). Taso on täällä korkeampi, koska hälytyksen on kuuluttava."""
+    Pehmeä ja puhetta hiljaisempi (−24 LUFS, puhe −16; Niko 27.12.2026 klo 19.19). Samat äänet kuin laskuhelpostin tyokalut/evakuointiaani.mjs (pehmea_*)."""
     pala = array("h")
     for hz, loppu, kesto in pari:
         n, vaihe = int(taajuus * kesto), 0.0
         for i in range(n):
             s = i / taajuus
             vaihe += 2 * math.pi * (hz + (loppu - hz) * s / kesto) / taajuus
-            reuna = max(0.0, min(1.0, s / 0.008, (kesto - s) / 0.008))
-            pala.append(int(29000 * reuna * (math.sin(vaihe) + 0.45 * math.sin(2 * vaihe) + 0.3 * math.sin(3 * vaihe)) / 1.75) if hz else 0)
+            r = max(0.0, min(1.0, s / 0.06, (kesto - s) / 0.18))
+            pala.append(int(huippu * r * r * (3 - 2 * r) * (math.sin(vaihe) + 0.12 * math.sin(2 * vaihe)) / 1.12) if hz else 0)
     return Aani(taajuus, 1, bytes(int(0.4 * taajuus) * 2) + pala.tobytes() * 3)
 
 
 def _gongi(taajuus=44100):
-    """Rauhallisten kuulutusten alku: kaksi pehmeää, laskevaa lyöntiä. Sama ääni kuin laskuhelpostin tyokalut/evakuointiaani.mjs."""
+    """Rauhallisten kuulutusten alku: kaksi pehmeää, laskevaa lyöntiä. −24 LUFS. Sama ääni kuin laskuhelpostin tyokalut/evakuointiaani.mjs (pehmea_gong)."""
     ulos = array("h", bytes(int(0.4 * taajuus) * 2))
     for kesto, hz in ((0.6, 587), (1.4, 440)):
         for i in range(int(taajuus * kesto)):
             s = i / taajuus
             soi = sum(v * math.exp(-h * s) * math.sin(2 * math.pi * hz * k * s) for k, v, h in ((1, 1, 3), (2, 0.35, 5), (2.76, 0.2, 7)))
-            ulos.append(int(20000 * max(0.0, min(1.0, s / 0.005, (kesto - s) / 0.05)) * soi / 1.6))
+            ulos.append(int(10400 * max(0.0, min(1.0, s / 0.005, (kesto - s) / 0.05)) * soi / 1.6))
     return Aani(taajuus, 1, ulos.tobytes() + bytes(int(0.2 * taajuus) * 2))
 
 
 # Alku on hiljainen, koska moni Bluetooth-kaiutin herää vasta, kun ääni alkaa, ja nielaisee ensimmäiset sadat millisekunnit.
 MERKIT = {
-    "palo": _merkki([(650, 1150, 0.5), (0, 0, 0.5)]),                        # evakuointimerkin rytmi (ISO 8201)
-    "vesi": _merkki([(660, 660, 0.22), (440, 440, 0.22), (0, 0, 0.26)]),     # ei evakuointimerkki: asunnosta ei tarvitse poistua
+    "palo": _merkki([(440, 587, 0.5), (0, 0, 0.5)], 4980),                         # evakuointimerkin rytmi (ISO 8201)
+    "vesi": _merkki([(523, 523, 0.26), (392, 392, 0.26), (0, 0, 0.3)], 6720),      # ei evakuointimerkki: asunnosta ei tarvitse poistua
     "rauhallinen": _gongi(),
     "sauna": _savel([(0, 0.4, 0), (659, 0.18, 0.5), (880, 0.35, 0.5), (0, 0.2, 0)]),
     "muu": _savel([(0, 0.4, 0), (784, 0.25, 0.5), (0, 0.15, 0)]),

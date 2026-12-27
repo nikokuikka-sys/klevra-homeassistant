@@ -112,7 +112,7 @@ async def test_palo_keskeyttaa_muun_kuulutuksen(talo, bluez):
     async with Kuuntelija(k) as n:
         await odota(lambda: voima(n.data[-9600:], 300) > 200, mita="puhe alkoi")
         await talo("POST", "kuulutus", {"laji": "palo"})
-        await odota(lambda: voima(n.data[-9600:], 900) > 1500, 3, "palohälytys kuuluu heti")
+        await odota(lambda: voima(n.data[-9600:], 520) > 500, 3, "palohälytys kuuluu heti")
         assert voima(n.data[-4800:], 300) < 200
 
 

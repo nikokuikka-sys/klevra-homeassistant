@@ -325,12 +325,15 @@ def aanilaji(palvelin, avain):
 
 
 def palvelimen_aanet(palvelin, laji):
-    """Vaihtoehdot, joilla palvelin on voinut tehdä äänet: lajin (kriittinen, rauhallinen, muut) ääni tai sen vara, ja kukin malli."""
-    tunnus = (palvelin.get("valinta") or {}).get("muut" if laji == "muut" else "kriittinen")
+    """Vaihtoehdot, joilla palvelin on voinut tehdä äänet: valittu ääni tai sen vara, ja kukin malli. Kaikki kuulutukset puhuu sama ääni
+    (Niko 27.12.2026 klo 19.28), säädöt ovat luettelossa lajeittain (kriittinen, rauhallinen, muut)."""
+    valinta = palvelin.get("valinta")
+    valitut = set(valinta.values()) if isinstance(valinta, dict) else {valinta}
+    tunnus = valitut.pop() if len(valitut) == 1 else None
     asetukset = (palvelin.get(f"asetukset_{laji}") if laji != "muut" else None) or palvelin.get("asetukset") or {}
     a = next((x for x in palvelin.get("aanet") or [] if x.get("tunnus") == tunnus), None)
     if palvelin.get("vaihe") != 2 or a is None:
-        raise Virhe("Palvelimen luettelossa ääntä ei ole vielä valittu (vaihe 2, valinta.kriittinen ja valinta.muut).")
+        raise Virhe("Palvelimen luettelossa ei ole vielä valittu yhtä ääntä kaikille kuulutuksille (vaihe 2, valinta).")
     return [{"aani": x, "malli": m, "asetukset": asetukset} for x in (a.get("id"), a.get("vara_id")) if x for m in palvelin["mallit"]]
 
 
