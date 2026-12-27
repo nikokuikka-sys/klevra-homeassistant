@@ -14,7 +14,7 @@ from . import VERSIO
 from .aani import AaniVirhe, Ohjaus, Virta
 from .bluez import OSOITE, Bluetooth
 from .kuulutus import LAJIT, MERKIT, PALO_PITO_S, Kuulutus, Kuuluttaja
-from .soitin import Soitin, uusi_tunniste
+from .soitin import VALMISTAJA, Soitin, uusi_tunniste
 from .toisto import Toistin
 from .varasto import KaiutinTieto, Varasto
 from .virheet import Virhe
@@ -115,7 +115,7 @@ class Kaiutin:
                             "ei_tavoitettavissa": "Ei tavoitettavissa"}[tila],
             "soi": self.soitin.soi, "voimakkuus": t.voimakkuus, "mykistetty": t.mykistetty, "viive_ms": t.viive_ms,
             "akku": k.akku(t.osoite) if d.get("Connected") else None,
-            "soitin": {"yhdistetty": self.soitin.yhdistetty, "tunnus": self.soitin.tunnus},
+            "soitin": {"yhdistetty": self.soitin.yhdistetty, "tunnus": self.soitin.tunnus, "valmistaja": VALMISTAJA, "malli": self.soitin.malli},
             "halytys": self.halytys(), "virhe": self.virhe,
             "uusi_yritys_s": max(0, round(self.seuraava - time.monotonic())) if self.seuraava and tila == "ei_tavoitettavissa" else None,
         }

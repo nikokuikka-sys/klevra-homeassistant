@@ -28,6 +28,7 @@ _LOKI = logging.getLogger(__name__)
 
 # Music Assistant parittaa samassa Home Assistant -laitteessa olevan soittimen itse: se lukee tunnisteen osoitteesta
 # http://172.30.32.1:<portti>/, jonka soitin ilmoittaa tällä roolilla (music_assistant/providers/sendspin/local_pair.py).
+VALMISTAJA = "Klevra Home"
 PARITUSROOLI = "_ohf_local_pairing@v1"
 
 
@@ -65,6 +66,8 @@ class Soitin:
         self.toistin = None
         self.asiakas = None
         self.tunnus = soitintunnus(tieto.identiteetti)
+        # Näkyy Home Assistantin laiterekisterissä mallina: integraatio tunnistaa siitä, mikä media_player on tämä kaiutin.
+        self.malli = f"{tieto.malli or 'Bluetooth-kaiutin'} ({tieto.tunnus})"
         self.yhdistetty = False
         self.soi = False
         self.selite = "Odottaa kaiutinta."
@@ -115,7 +118,7 @@ class Soitin:
         a = SendspinClient(
             Identity.from_private_bytes(b64url_decode(self.tieto.identiteetti)), self.tieto.nimi, [Roles.PLAYER],
             pairing_store=varasto,
-            device_info=DeviceInfo(product_name=self.tieto.malli or "Bluetooth-kaiutin", manufacturer="Klevra Home", software_version=VERSIO),
+            device_info=DeviceInfo(product_name=self.malli, manufacturer=VALMISTAJA, software_version=VERSIO),
             player_support=ClientHelloPlayerSupport(supported_formats=muodot, buffer_capacity=2_000_000),
             output_delay_ms=self.tieto.viive_ms, required_lead_time_ms=700, min_buffer_ms=700,
             initial_volume=self.tieto.voimakkuus, initial_muted=self.tieto.mykistetty,

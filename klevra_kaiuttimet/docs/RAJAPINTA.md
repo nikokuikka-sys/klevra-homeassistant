@@ -88,13 +88,20 @@ Kaikki yhdellä kutsulla. Kysy 3–5 s välein, kun näkymä on auki.
   "osoite": "AA:BB:CC:12:34:56", "osoite_lyhyt": "34:56", "malli": "Esimerkki 3", "sovitin": "hci0",
   "tila": "yhdistetty", "tila_selite": "Yhdistetty",
   "soi": false, "voimakkuus": 35, "mykistetty": false, "viive_ms": 0, "akku": 80,
-  "soitin": {"yhdistetty": true, "tunnus": "<Sendspin client_id>"},
+  "soitin": {"yhdistetty": true, "tunnus": "<Sendspin client_id>", "valmistaja": "Klevra Home", "malli": "Esimerkki 3 (k_5d02c1aa)"},
   "halytys": {"kuuluu": true, "syy": null, "selite": "Hälytys kuuluu tästä kaiuttimesta."},
   "virhe": null, "uusi_yritys_s": null
 }
 ```
 
 - `tunnus` ja `soitin.tunnus` eivät muutu nimen, huoneen tai uudelleenkäynnistyksen vuoksi. Kaksi samannimistä kaiutinta erottuvat `osoite_lyhyt`-kentällä.
+- **Sama kaiutin Home Assistantissa.** `soitin.tunnus` on täsmälleen se tunnus, jonka lisäosa ilmoittaa Music Assistantille, mutta **se ei ole Home Assistantin
+  `unique_id`**: Music Assistant 2.11 antaa soittimelle oman tunnuksen (`pl…`) ja pitää meidän tunnuksemme sen `protocols[].protocol_id`-kentässä.
+  Tunnista `media_player` jommallakummalla, älä koskaan nimellä:
+  1. laiterekisteri: `music_assistant`-laite, jonka `manufacturer` = `soitin.valmistaja` ja `model` = `soitin.malli` (mallissa on kaiuttimen `tunnus`)
+  2. Music Assistantin soitin, jonka `protocols[].protocol_id` = `soitin.tunnus`
+
+  Kun kuulutus lähetetään lisäosan kautta, jätä nämä `media_player`it pois tavallisesta kuulutuksesta, muuten se kuuluu kahdesti.
 - `tila`: `yhdistetty` | `yhdistaa` | `ei_tavoitettavissa` | `katkaistu` (käyttäjä katkaisi, ei yhdistetä itsestään).
 - `akku`: prosentti tai `null`, jos kaiutin ei kerro sitä.
 - `virhe`: `{koodi, viesti, ohje, aika}` viimeisimmästä virheestä tai `null`. `uusi_yritys_s`: sekunteja seuraavaan automaattiseen yritykseen tai `null`.

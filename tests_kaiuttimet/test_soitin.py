@@ -22,6 +22,8 @@ ROOLI = "_ohf_local_pairing@v1_support"
 class Palvelin:
     """Tekee saman kuin Music Assistantin LocalAutoPairer: lukee tunnisteen soittimen portista ja parittaa."""
 
+    isanta = "127.0.0.1"
+
     async def auki(self, portti, identiteetti=None, varasto=None):
         self.identiteetti = identiteetti or Identity.generate()
         self.varasto = varasto or InMemoryServerPairingStore()
@@ -29,7 +31,7 @@ class Palvelin:
         self.paritukset = 0
         self.portit = []
         self.api.add_event_listener(lambda _s, _t: None)
-        await self.api.start_server(port=portti, host="127.0.0.1", discover_clients=False)
+        await self.api.start_server(port=portti, host=self.isanta, discover_clients=False)
         self.tyo = asyncio.create_task(self._parita())
         return self
 
@@ -39,7 +41,7 @@ class Palvelin:
                 tuki = c.info_or_none.application_objects.get(ROOLI) if c.info_or_none and c.is_connected else None
                 if tuki and not c.is_paired:
                     self.portit.append(tuki["port"])
-                    async with aiohttp.ClientSession() as s, s.get(f"http://127.0.0.1:{tuki['port']}/") as v:
+                    async with aiohttp.ClientSession() as s, s.get(f"http://{self.isanta}:{tuki['port']}/") as v:
                         t = decode_psk_token((await v.text()).strip())
                     assert t.client_id == c.client_id
                     await self.api.initiate_pairing(c.client_id, PairingAttempt(PairMethod.PAIRING_PSK, client_id=t.client_id, pairing_psk=t.pairing_psk))
@@ -98,6 +100,11 @@ async def test_paritus_itsestaan_ja_tunniste_suljetaan(koti, bluez):
     _k, x = await liitetty(koti, bluez)
     assert koti.ma.paritukset == 1
     y = await koti.kaiutin(x["tunnus"])
+    # Integraatio tunnistaa kaiuttimen näistä: palvelimen näkemä = rajapinnan palauttama.
+    (c,) = koti.ma.api.clients
+    assert (c.client_id, c.info.device_info.manufacturer, c.info.device_info.product_name) == (
+        y["soitin"]["tunnus"], y["soitin"]["valmistaja"], y["soitin"]["malli"])
+    assert y["tunnus"] in y["soitin"]["malli"]
     assert y["soitin"]["yhdistetty"] is True
     assert (await koti("GET", "tila"))[1]["musiikki"]["tila"] == "yhdistetty"
 
