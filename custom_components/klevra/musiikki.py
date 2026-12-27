@@ -213,6 +213,16 @@ async def tila(hass, tiedot=None, c=None) -> dict:
     if lahde["tila"] in ("kirjautuminen", "virhe", "pois", "puuttuu"):
         spotify = False
     toiminto = None if spotify or not ladattu or valmis is False else {"puuttuu": "spotify_aloita", "kirjautuminen": "spotify_uudelleen", "virhe": "spotify_uudelleen"}.get(lahde["tila"])
+    # Kaiuttimet Spotify-sovelluksen laitelistassa (spotify.py). Nappi vain, kun lähde toimii ja kytkin on päällä.
+    from . import spotify as sp
+
+    connect = None
+    if spotify and hass.data.get(sp.KYTKIN) is True:
+        try:
+            connect = await sp.connect_tila(hass)
+        except Exception:  # noqa: BLE001 — lisätieto ei kaada tilaa
+            connect = {"tila": "ei_tiedossa", "kaiuttimia": 0, "puuttuu": 0}
+    connect_toiminto = "spotify_connect" if connect and connect["puuttuu"] and connect["tila"] in ("puuttuu", "kunnossa") else None
     kaynnissa = bool(_TYO["tehtava"]) and not _TYO["tehtava"].done()
     v = vaihe(asennettu, t, ladattu, valmis, spotify, _TYO["vaihe"] if kaynnissa else None)
     nyt = time.time()
@@ -223,7 +233,8 @@ async def tila(hass, tiedot=None, c=None) -> dict:
     # odottaa tai lataus jäi kesken): sovellus ei näytä sitä käynnissä olevana työnä.
     return {"musiikki": {"vaihe": v, "tyo": kaynnissa, "virhe": _TYO["virhe"] if v != "valmis" else None,
                          "asennettu": asennettu, "tila": t, "integraatio": ladattu, "kayttoonotto": valmis,
-                         "spotify": spotify, "spotify_lahde": lahde, "spotify_toiminto": toiminto, "slug": MA_SLUG,
+                         "spotify": spotify, "spotify_lahde": lahde, "spotify_toiminto": toiminto,
+                         "spotify_connect": connect, "spotify_connect_toiminto": connect_toiminto, "slug": MA_SLUG,
                          "tyo_alku": _TYO["alku"] if kaynnissa else None,
                          "tyo_ika_s": int(max(0, nyt - _TYO["alku"])) if kaynnissa and _TYO["alku"] else None,
                          "vaihe_ika_s": int(max(0, nyt - _TYO["vaihe_alku"])) if kaynnissa and _TYO["vaihe_alku"] else None,

@@ -27,6 +27,7 @@ palaisi. Kesken oleva liitos perutaan taustalla, eikä muiden tehtävien ajo odo
 | `musiikki_kayttoonotto` | `{vahvistettu: true, vahvistettu_aika, vahvistus_id}` | `{kayttoonotto: "valmis" \| "jo_valmis"}` |
 | `spotify_aloita` | `{vahvistettu: true, vahvistettu_aika, vahvistus_id}` | `{spotify: Tila}` |
 | `spotify_uudelleen` | `{vahvistettu: true, vahvistettu_aika, vahvistus_id}` | `{spotify: Tila}`, olemassa oleva lähde uudelleen Soloistilla |
+| `spotify_connect` | `{vahvistettu: true, vahvistettu_aika, vahvistus_id}` | `{spotify: Tila}`, kaiuttimet Spotify-sovellukseen (luku 10) |
 | `musiikki_kunto` | `{}` tai `{vahvistettu: true, vahvistettu_aika, vahvistus_id}` | `{musiikki_kunto}`, vain luku (luku 9) |
 | `spotify_tila` | `{}` | `{spotify: Tila}`, vain luku, kysely 2–3 s välein |
 | `spotify_jatka` | `{liitos, lupa: true}` tai `{liitos, syote: {julkinen, sinetti}}` | `{spotify: Tila}` |
@@ -49,7 +50,8 @@ palaisi. Kesken oleva liitos perutaan taustalla, eikä muiden tehtävien ajo odo
 
 ```json
 {"tila": "kaynnissa", "liitos": "32 heksaa", "vaihe": "avain", "paattyy": 1798300000,
- "osoite": null, "avain_julkinen": "base64, 32 tavua", "laite": null, "huomautus": null, "syy": null}
+ "osoite": null, "avain_julkinen": "base64, 32 tavua", "laite": null, "huomautus": null, "syy": null,
+ "connect": null}
 ```
 
 `tila`: `ei_kaynnissa` | `kaynnissa` | `valmis` | `virhe`. Kaikki kentät ovat aina mukana. `paattyy` on vaiheen takaraja (Unix-sekunnit) tai `null`.
@@ -80,7 +82,7 @@ Toiminnon hylkäys (`syy`):
 | `musiikki_ei_valmis` | Music Assistant puuttuu, ei ole käynnissä tai käyttöönotto on kesken |
 | `spotify_jo_liitetty` | Spotify on jo Music Assistantissa. Olemassa olevaa ei muuteta |
 | `spotify_uudelleen_tarvitaan` | `spotify_aloita`: lähde on jo Music Assistantissa mutta ei käytettävissä. Käytä toimintoa `spotify_uudelleen` |
-| `spotify_puuttuu` | `spotify_uudelleen`: käytössä olevaa Spotify-lähdettä ei ole. Käytä toimintoa `spotify_aloita` |
+| `spotify_puuttuu` | `spotify_uudelleen` ja `spotify_connect`: käytössä olevaa Spotify-lähdettä ei ole |
 | `spotify_useita` | `spotify_uudelleen`: lähteitä on monta, eikä korjattavaa voi päätellä. Korjaa Music Assistantissa |
 | `omistaja_puuttuu`, `omistajalla_ei_tunnusta` | Home Assistantissa ei ole omistajaa, jolla on käyttäjätunnus |
 | `ma_ei_vastaa` | yhteys Music Assistantiin ei auennut |
@@ -145,9 +147,9 @@ Avaimet ovat vain testiä varten (tavut 1–32 ja 33–64, nonce 0–11). Kaikki
 
 - Ingress-istunto luodaan vain vahvistetusta pyynnöstä Home Assistantin omistajalle ja vain Music Assistantin osoitteeseen. Yhteys suljetaan ja tunnus
   unohdetaan heti työn jälkeen. Tunnusta ei tallenneta eikä kirjata. **Supervisorissa ei ole istunnon poistoa**, joten se vanhenee siellä itse 15 minuutissa.
-- Sallitut komennot: `config/onboard_complete`, `config/providers` ja `config/providers/setup` (vain `spotify`), `config/providers/reconfigure` (vain Spotify-lähde), `diagnostics/get`, `config/flows/submit` (vain viisi tunnettua kenttää), `config/flows/get`, `config/flows/abort`.
-- Olemassa olevia Music Assistantin asetuksia ei poisteta. Ainoa muutos on `spotify_uudelleen`, joka vaihtaa omistajan pyynnöstä yhden Spotify-lähteen
-  kirjautumisen ja soittomoottorin. Kirjautuminen itsessään luo Music Assistantiin omistajan käyttäjän tai yhdistää
+- Sallitut komennot: `config/onboard_complete`, `config/providers` ja `config/providers/setup` (vain `spotify` ja `spotify_connect`), `config/providers/get_value` ja `config/providers/save` (vain Spotify Connectin `connected_players`), `config/providers/reconfigure` (vain Spotify-lähde), `diagnostics/get`, `config/flows/submit` (vain tunnetut kentät), `config/flows/get`, `config/flows/abort`.
+- Olemassa olevia Music Assistantin asetuksia ei poisteta. Muutoksia on kaksi: `spotify_uudelleen` vaihtaa omistajan pyynnöstä yhden Spotify-lähteen
+  kirjautumisen ja soittomoottorin, ja Klevran kaiuttimet lisätään Spotify Connectin soittimiin (aiemmin valitut säilyvät). Kirjautuminen itsessään luo Music Assistantiin omistajan käyttäjän tai yhdistää
   samannimisen käyttäjän ja päivittää sen nimen ja kuvan. Sama tapahtuu, kun omistaja avaa Music Assistantin Home Assistantin valikosta.
 - Oletukset: soittomoottori `soloist` ja oma kehittäjäavain pois.
 - Avain on kotona vain muistissa sen ajan, kun se välitetään Music Assistantille, joka tallentaa sen salattuna.
@@ -155,9 +157,9 @@ Avaimet ovat vain testiä varten (tavut 1–32 ja 33–64, nonce 0–11). Kaikki
 ## 9. Soiton syy (`soittosyy.py`)
 
 `media_player.play_media` ajetaan omassa taustatehtävässä. Palvelun virhe luokitellaan, ja Music Assistantin soittimen tilaa seurataan enintään 40 s.
-Havaintokutsun `lisaosa.soitot` sisältää enintään viisi viimeistä yritystä tunnin ajalta, uusin ensin: `{entiteetti, tila, syy, ika_s}`.
+Havaintokutsun `lisaosa.soitot` sisältää enintään viisi viimeistä yritystä tunnin ajalta, uusin ensin: `{entiteetti, tila, syy, soitin, ika_s}`.
 
-`tila`: `kesken` | `soi` | `virhe` | `keskeytyi` (uusi komento samaan soittimeen) | `lahetetty` (muu kuin Music Assistantin soitin tai lisäys jonoon) | `jonossa`.
+`tila`: `kesken` | `soi` | `virhe` | `siirtyi` | `tauolla` | `keskeytyi` (uusi komento samaan soittimeen) | `lahetetty` (muu kuin Music Assistantin soitin tai lisäys jonoon) | `jonossa`.
 Myöhempi tieto voi tarkentaa tulosta: `virhe` voi vaihtua tilaksi `soi`, jos Music Assistant saa kappaleen soimaan vasta 40 s:n jälkeen.
 
 | `syy` | Merkitys | Korjaus |
@@ -165,8 +167,11 @@ Myöhempi tieto voi tarkentaa tulosta: `virhe` voi vaihtua tilaksi `soi`, jos Mu
 | `moottori_vanhentunut` | Spotify ei anna tilin soittaa vanhalla moottorilla (librespot) | `spotify_uudelleen` |
 | `spotify_kirjautuminen_vanhentunut` | kirjautuminen tai paritus on vanhentunut | `spotify_uudelleen` |
 | `moottori_ei_kaynnisty` | moottori ei anna ääntä, ei käynnisty tai jäi jumiin | lähteen uudelleenlataus Music Assistantissa |
-| `soi_muualla` | tili soittaa jo toisessa laitteessa | |
+| `spotify_varattu` | tili soi jo toisessa Music Assistantin soittimessa (virhekoodi 29). `soitin` on sen nimi tai `null` | pysäytä se ensin |
+| `soi_muualla` | tili soi laitteessa, joka ei ole Music Assistantissa. `soitin` on laitteen nimi, jos se tiedetään | |
 | `ei_oikeutta` | kappale ei ole tilin tai maan valikoimassa, tai Premium puuttuu | |
+| `spotify_siirtyi` (`tila` `siirtyi`) | soitto alkoi, mutta Spotify-sovellus siirsi sen toiseen laitteeseen tai samaan kaiuttimeen puhelimen ohjaukseen | |
+| `spotify_tauko` (`tila` `tauolla`) | soitto laitettiin tauolle Spotify-sovelluksesta | |
 | `lista_tyhja` | listassa ei ole soitettavaa | |
 | `soitin_ei_vastaa` | kaiutin ei vastaa tai ei ala soittaa | |
 | `tuntematon` | syytä ei saatu luettua | |
@@ -174,6 +179,9 @@ Myöhempi tieto voi tarkentaa tulosta: `virhe` voi vaihtua tilaksi `soi`, jos Mu
 Music Assistant antaa rajapinnassaan useimmiten vain yleisen virheen. Silloin syy luetaan Spotify-lähteen tilasta ja sen jälkeen Music Assistantin
 sovelluksen lokista Supervisorilta (vain tämän yrityksen aikana kirjatut varoitukset). Lokista lähtee eteenpäin vain syykoodi. Jos syytä ei löydy, lähde on
 kunnossa eikä ääntä tullut 15 sekuntiin, syy on `moottori_ei_kaynnisty`.
+
+Alkanutta Spotify-soittoa seurataan 12 tuntia tai seuraavaan komentoon asti. Kun Spotify-sovellus vie soiton, Music Assistant pysäyttää jonon ilman
+virhettä. Se tunnistetaan Music Assistantin lokirivistä, ja `ika_s` lasketaan silloin siirtymisestä.
 
 `musiikki_kunto`:
 
@@ -187,3 +195,30 @@ kunnossa eikä ääntä tullut 15 sekuntiin, syy on `moottori_ei_kaynnisty`.
   Ne luetaan vain omistajan vahvistamasta pyynnöstä samalla lyhyellä yhteydellä kuin liitos. Muuten `moottori.tila` on `vahvistus_tarvitaan` tai `ei_tiedossa` ja `syy`.
 - Kappaleita, tilitunnuksia, avaimia ja Music Assistantin tekstejä ei palauteta.
 - `musiikki_tila.spotify` on tosi vain, kun lähde on käytettävissä. Lähteen tila on kentässä `spotify_lahde`.
+
+## 10. Kaiuttimet Spotify-sovelluksen laitelistassa (Spotify Connect)
+
+Music Assistantin lisäosa `spotify_connect` näyttää valitut soittimet laitteina puhelimen Spotify-sovelluksessa. Sama kytkin kuin liitoksella.
+
+- **Itsestään:** onnistuneen `spotify_aloita`- tai `spotify_uudelleen`-liitoksen lopuksi samalla omistajan vahvistamalla yhteydellä. Epäonnistuminen ei kaada
+  liitosta: `tila` on silti `valmis`, ja tulos on kentässä `connect`.
+- **Napista:** `spotify_connect`, kun `musiikki_tila.spotify_connect_toiminto` on `spotify_connect`. Ei kysy käyttäjältä mitään. Eteneminen `spotify_tila`ssa.
+- **Uusi kaiutin:** kun palvelin lisää `kaiutin_liita`-tehtävään `vahvistettu`, `vahvistettu_aika` ja `vahvistus_id` (`kaiutin_liita:<32 heksaa>`), kaiutin
+  lisätään myös Connectiin, kun se näkyy Music Assistantissa (enintään 5 minuuttia). Ilman vahvistusta istuntoa ei avata, ja sovellus näyttää napin.
+
+`connect`: `null` tai `{"tila": "kaynnissa" | "valmis" | "virhe", "kaiuttimia": 2, "syy": null}`. Syyt: `ei_kaiuttimia` (Klevralla ei ole kaiutinta
+Music Assistantissa), `connect_avain_puuttuu` (Spotify-lähteellä ei ole Soloist-avainta: `spotify_uudelleen`), `connect_pois` (omistaja on poistanut
+Connectin käytöstä Music Assistantissa, eikä sitä kytketä takaisin), `connect_ei_onnistu`, sekä luvun 5 `soloist_ei_tueta`, `aikaraja`, `peruttu`,
+`yhteys_katkesi`, `tuntematon_vaihe`, `ma_ei_vastaa` ja `ma_virhe`. Toiminnossa `spotify_connect` sama syy on myös kentässä `syy`.
+
+`musiikki_tila.spotify_connect`: `null` (Spotifya ei ole liitetty tai kytkin on pois) tai `{"tila", "kaiuttimia", "puuttuu"}`. `tila` kuten luvun 9
+`spotify.tila`. `puuttuu` on niiden Klevran kaiuttimien määrä, jotka eivät näy Spotifyssa.
+
+**Yksi tili soi yhdessä paikassa.** Lähde ja Connect voivat olla käytössä yhtä aikaa, mutta ne soivat vuorotellen:
+
+- Puhelin ottaa soiton: Klevran aloittama soitto loppuu, ja `soitot` kertoo `spotify_siirtyi`. Jos puhelin valitsi saman kaiuttimen, se jatkaa soimista.
+- Klevra aloittaa soiton: puhelimen soitto loppuu. Jos sama kaiutin soi Connectilla, integraatio vapauttaa sen ensin (`players/cmd/select_source`), koska
+  Music Assistant 2.11.2 pysäyttäisi muuten juuri alkaneen soiton.
+
+Kaiuttimen lisäys tallentaa Connectin asetuksen, mikä katkaisee hetkeksi Connectilla soivan musiikin.
+Spotifyssa laitteen nimi on `<kaiutin> | Music Assistant` (Music Assistantin oletus).

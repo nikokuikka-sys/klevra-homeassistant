@@ -85,6 +85,28 @@ def test_lokin_syy():
         assert S.lokin_syy(x, alku, UTC) is None
 
 
+def test_varattu():
+    lause = "Spotify is already playing on Olohuone 2.0. Stop playback there first."
+    assert S.varaaja(lause) == "Olohuone 2.0" and S.varaaja("Spotify is already playing on Keittiö") == "Keittiö"
+    assert S.varaaja("muu") is None and S.varaaja(None) is None and S.varaaja("x is already playing on " + "a" * 150) == "a" * 60 and S.varaaja("x is already playing on a\nb") == "a b"
+    assert S.luokittele(29, "", True, {"tila": "kunnossa", "syy": None}) == "spotify_varattu" == S.luokittele(29, "premium", None, {})
+    assert S.luokittele(7, "Spotify Soloist did not start", True, {}) == "moottori_ei_kaynnisty"
+
+
+def test_lokin_siirtyma():
+    r = lambda teksti, aika="12:00:01.100", taso="INFO": f"2026-12-27 {aika} {taso} (MainThread) [music_assistant.Spotify] {teksti}"  # noqa: E731
+    UTC = datetime.timezone.utc
+    alku = datetime.datetime(2026, 12, 27, 12, 0, 0, tzinfo=UTC).timestamp()
+    vei, tauko = "Spotify plays elsewhere now, stopping queue x", "Spotify paused spotify:track:abc, stopping queue x"
+    assert S.lokin_siirtyma(r(vei), alku, UTC) == "spotify_siirtyi" and S.lokin_siirtyma(r(tauko), alku, UTC) == "spotify_tauko"
+    assert S.lokin_siirtyma(r(tauko) + "\n" + r(vei, "12:00:02.000"), alku, UTC) == "spotify_siirtyi"
+    assert S.lokin_siirtyma(r(vei, "11:59:59.000"), alku, UTC) is None and S.lokin_siirtyma(r("Kappale: " + vei), alku, UTC) is None
+    assert S.lokin_siirtyma(None, alku, UTC) is None
+    # Music Assistantin uudempi lause samasta asiasta (strings.json soloist_app_took_over, soloist_app_paused)
+    assert S.tekstista("The Spotify app took over playback, so Keittiö stopped playing here. Try again in a moment to bring it back.") == "spotify_siirtyi"
+    assert S.tekstista("Playback was paused from the Spotify app, so Keittiö stopped playing here.") == "spotify_tauko"
+
+
 def test_virheen_koodi_alkuperaisesta():
     class Ma(Exception):
         error_code = 6
@@ -113,4 +135,4 @@ def test_moottorin_kuvaus_vain_nimetyt():
 
 
 def test_korjaus():
-    assert [S.korjaus(x) for x in S.SYYT] == ["lahteen_uudelleenlataus", "spotify_uudelleen"] + [None] * 5 + ["spotify_uudelleen"] and S.korjaus(None) is None
+    assert [S.korjaus(x) for x in S.SYYT] == ["lahteen_uudelleenlataus", "spotify_uudelleen"] + [None] * 5 + ["spotify_uudelleen"] + [None] * 3 and S.korjaus(None) is None

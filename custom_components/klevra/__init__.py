@@ -1149,6 +1149,7 @@ class Klevrasilta:
 
         async def aja():
             try:
+                await s.vapauta(entiteetti, tiedot)
                 await laheta(True)
             except SuojattuVirhe as e:
                 suojattu()

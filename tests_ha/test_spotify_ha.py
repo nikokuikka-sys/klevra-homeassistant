@@ -16,6 +16,7 @@ from pytest_homeassistant_custom_component.common import MockConfigEntry, MockUs
 from custom_components.klevra import autopaivitys, hallinta, kauppa, musiikki, pilvivarmuus as PV, spotify as S
 
 ISTUNTO, INGRESS, FLOW = "ab" * 64, "Ingress_tunnus-0123456789", "0123456789abcdef0123456789abcdef"
+CFLOW = "c" * 32
 KEY = "TESTIAVAIN-ei-oikea-0123456789"
 OSOITE = S.KIRJAUTUMISOSOITE + "client_id=x&state=paikallinen"
 
@@ -28,6 +29,8 @@ class Ma:
         self.virhe, self.vaihe, self.tapahtumat, self.hiljaa, self.lisa = {}, None, True, set(), {}
         self.yhteydet, self.koukku, self.vastaus = [], {}, {}
         self.lahteet, self.loki, self.lokiluvut = [], "", 0
+        # Spotify Connect: rivi, valitut soittimet ja Music Assistantin tarjoamat soittimet
+        self.connect, self.valitut, self.tarjolla, self.cvaihe, self.avain_loytyy = [], [], ["p1", "p2"], None, True
         self.jatko = {"playback_backend": lambda a: self.lomake("soloist_terms") if a == {"playback_backend": "soloist"} else self.loppu("abort", reason="librespot"),
                       "soloist_terms": lambda a: self.lomake("soloist_api_key") if a == {"soloist_download_consent": True} else self.lomake("playback_backend"),
                       "soloist_repair": lambda a: self.lomake("soloist_api_key") if a == {"soloist_repair": True} else None,
@@ -70,7 +73,9 @@ class Ma:
         if k in self.virhe:
             return await self.ws.send_json({"message_id": d["message_id"], "error_code": self.virhe[k], "details": "Salainen teksti"})
         tulos = None
-        if k == "config/providers/setup":
+        if a.get("provider_domain") == "spotify_connect" or str(a.get("instance_id")).startswith("spotify_connect") or a.get("flow_id") == CFLOW:
+            tulos = await self.connectin(k, a)
+        elif k == "config/providers/setup":
             tulos = await self.askel("external", "authenticate", url=OSOITE, expires_at=time.time() + 600)
         elif k == "config/providers":
             tulos = self.lahteet
@@ -84,6 +89,31 @@ class Ma:
             self.onboard = True
         tulos = self.vastaus.get(k, tulos)
         await self.ws.send_json({"message_id": d["message_id"], "result": tulos})
+
+    async def connectin(self, k, a):
+        if k == "config/providers":
+            return self.connect
+        if k == "config/providers/get_value":
+            return self.valitut
+        if k == "config/providers/save":
+            self.valitut = a["values"]["connected_players"]
+            return {}
+        if k == "config/providers/setup":
+            return await self.cvaiheeseen("form", "backend")
+        if k == "config/flows/submit":
+            if self.cvaihe["step_id"] == "backend":
+                return await (self.cvaiheeseen("form", "players", entries=[{"key": "connected_players", "options": [{"value": x} for x in self.tarjolla]}])
+                              if self.avain_loytyy else self.cvaiheeseen("form", "soloist_terms"))
+            self.valitut = a["values"]["connected_players"]
+            self.connect = [{"domain": "spotify_connect", "instance_id": "spotify_connect", "enabled": True, "status": "loaded"}]
+            return await self.cvaiheeseen("finish", "finish")
+        return self.cvaihe
+
+    async def cvaiheeseen(self, laji, nimi, **kentat):
+        self.cvaihe = {"flow_id": CFLOW, "step_id": nimi, "type": laji, "errors": {}, "entries": [], **kentat}
+        for _ in range(2):                                          # sama vaihe voi tulla kahdesti
+            await self.ws.send_json({"event": "setup_flow_updated", "object_id": CFLOW, "data": self.cvaihe})
+        return self.cvaihe
 
     async def askel(self, laji, nimi, **kentat):
         self.vaihe = {"flow_id": FLOW, "step_id": nimi, "type": laji, "errors": {}, "entries": [], **self.lisa.pop(nimi, {}), **kentat}

@@ -7,8 +7,8 @@ ingress-istunto Home Assistantin omistajalle, kuten Home Assistantin oma valikko
 🔴 Rajat:
   · Kytkimen takana (palvelin: `spotify_liitos: true`), oletus pois.
   · Istunto vain omistajan juuri vahvistamasta pyynnöstä, vain Music Assistantiin, ja yhteys suljetaan heti työn jälkeen.
-  · Vain `_sallittu`-komennot. Olemassa olevia asetuksia ei poisteta. Ainoa muutos on `spotify_uudelleen`: omistajan pyytämä Spotify-lähteen
-    uudelleenmääritys, jossa Music Assistant tallentaa vasta onnistuneen lopun ja palauttaa muuten vanhan.
+  · Vain `_sallittu`-komennot. Olemassa olevia asetuksia ei poisteta. Muutoksia on kaksi: `spotify_uudelleen` (Music Assistant tallentaa vasta
+    onnistuneen lopun ja palauttaa muuten vanhan) ja Klevran kaiuttimien lisäys Spotify Connectin soittimiin. Valitut soittimet säilyvät.
   · Istunnon tunnus, osoitteet ja Spotifyn avain eivät mene lokiin, virheisiin eivätkä levylle.
 """
 from __future__ import annotations
@@ -19,6 +19,7 @@ import math
 import os
 import re
 import time
+import uuid
 
 from . import kauppa, musiikki
 from . import pilvivarmuus as salaus
@@ -47,6 +48,14 @@ _INGRESS = re.compile(r"^/api/hassio_ingress/([A-Za-z0-9_-]{16,128})/")
 _LIITOS = re.compile(r"[0-9a-f]{32}")
 _AVAIN = re.compile(r"[\x21-\x7e]{16,512}")
 _LAHDE = re.compile(r"spotify(--[A-Za-z0-9]{1,40})?")
+
+# Kaiuttimet Spotify-sovelluksen laitelistaan: Music Assistantin lisäosa, yksi asennusta kohden.
+CONNECT = "spotify_connect"
+SOITTIMET = "connected_players"
+CONNECT_S = 180             # lisäys kokonaan: Music Assistant tarkistaa Spotifyn moottorin tallennuksessa
+KAIUTIN_S = 300             # uuden kaiuttimen odotus Music Assistantiin
+KAIUTIN_VALI_S = 5
+_CONNECT = re.compile(r"spotify_connect(--[A-Za-z0-9]{1,40})?")
 _VAHVISTUS = re.compile(r"(\w{1,40}):[0-9a-f]{32}", re.ASCII)
 _KOODIT = {12: "ma_versio_ei_tuettu", 20: "ma_kirjautuminen_estetty", 22: "ei_oikeutta"}
 
@@ -76,7 +85,12 @@ def _sallittu(komento, tiedot) -> bool:
     if komento == "diagnostics/get":           # vain luku, ilman lokia
         return not tiedot
     if komento in ("config/providers/setup", "config/providers"):
-        return tiedot == {"provider_domain": "spotify"}
+        return tiedot in ({"provider_domain": "spotify"}, {"provider_domain": CONNECT})
+    if komento == "config/providers/get_value":
+        return set(tiedot) == {"instance_id", "key"} and tiedot["key"] == SOITTIMET and _connectin(tiedot["instance_id"])
+    if komento == "config/providers/save":
+        return set(tiedot) == {"provider_domain", "instance_id", "values"} and tiedot["provider_domain"] == CONNECT and _connectin(tiedot["instance_id"]) \
+            and isinstance(tiedot["values"], dict) and set(tiedot["values"]) == {SOITTIMET} and _soittimet_kelpaa(tiedot["values"][SOITTIMET])
     if komento == "config/providers/reconfigure":
         return set(tiedot) == {"instance_id"} and isinstance(tiedot["instance_id"], str) and _LAHDE.fullmatch(tiedot["instance_id"]) is not None
     if not isinstance(tiedot.get("flow_id"), str) or not _LIITOS.fullmatch(tiedot["flow_id"]):
@@ -86,6 +100,14 @@ def _sallittu(komento, tiedot) -> bool:
     return komento == "config/flows/submit" and set(tiedot) == {"flow_id", "values"} and _arvot_sallittu(tiedot["values"])
 
 
+def _connectin(tunnus) -> bool:
+    return isinstance(tunnus, str) and _CONNECT.fullmatch(tunnus) is not None
+
+
+def _soittimet_kelpaa(arvo) -> bool:
+    return isinstance(arvo, list) and 0 < len(arvo) <= 200 and all(isinstance(x, str) and 0 < len(x) <= 200 for x in arvo)
+
+
 def _arvot_sallittu(arvot) -> bool:
     """Lomakkeelle lähtee täsmälleen yksi tunnettu kenttä, ja muilla kuin avaimella on kiinteä arvo."""
     if not isinstance(arvot, dict) or len(arvot) != 1:
@@ -93,7 +115,9 @@ def _arvot_sallittu(arvot) -> bool:
     (kentta, arvo), = arvot.items()
     if kentta == "soloist_api_key":
         return isinstance(arvo, str) and _AVAIN.fullmatch(arvo) is not None
-    return (kentta, arvo) == ("playback_backend", "soloist") or (kentta in ("soloist_download_consent", "soloist_repair") and arvo is True) or (kentta == "use_developer_key" and arvo is False)
+    if kentta == SOITTIMET:
+        return _soittimet_kelpaa(arvo)
+    return (kentta, arvo) in (("playback_backend", "soloist"), ("backend", "soloist")) or (kentta in ("soloist_download_consent", "soloist_repair") and arvo is True) or (kentta == "use_developer_key" and arvo is False)
 
 
 def _versio(teksti):
@@ -233,6 +257,8 @@ class Spotify:
         self.hass = hass
         self._vahvistukset = self._varasto = None
         self._tyo = self._yhteys = self._sulku = None
+        self.connect = None                # kaiuttimet Spotify-sovellukseen: {tila, kaiuttimia, syy} viimeisestä lisäyksestä
+        self._kaiutintyo, self._kaiuttimia, self._kaiutinraja = None, 0, 0.0
         self._raportti = None              # diagnostiikan oma yhteys: liitos voi olla samaan aikaan kesken
         self._vuoro = 0                    # kasvaa, kun kytkin menee pois: sitä ennen alkanut työ ei jatku, vaikka kytkin palaisi
         self._purettu = False
@@ -258,7 +284,8 @@ class Spotify:
 
     def _kuvaus(self):
         return {"spotify": {"tila": self.tila_, "liitos": self.liitos, "vaihe": self.vaihe,
-                            **{k: self.kentat.get(k) for k in ("paattyy", "osoite", "avain_julkinen", "laite", "huomautus")}, "syy": self.syy}}
+                            **{k: self.kentat.get(k) for k in ("paattyy", "osoite", "avain_julkinen", "laite", "huomautus")}, "syy": self.syy,
+                            "connect": self.connect}}
 
     # ── Ehdot ────────────────────────────────────────────────────────────────
 
@@ -417,6 +444,7 @@ class Spotify:
                 await self._paata(y, flow)
                 raise
             self._nollaa("kaynnissa")
+            self.connect = None
             self.liitos = self._flow = flow
             self._vaihda("tyostaa")
             self._tyo = self._taustalle(self._aja(y, flow, askel), "klevra_spotify_liitos")
@@ -459,6 +487,7 @@ class Spotify:
         if paalla is True:
             return
         self._vuoro += 1
+        self._lopeta_odotus()
         if self.kesken and (self._sulku is None or self._sulku.done()):
             self._sulku = self._taustalle(self._lopeta("peruttu"), "klevra_spotify_sulku")
 
@@ -466,7 +495,10 @@ class Spotify:
         """Integraation purku: mikään ei jatku eikä ala tämän jälkeen."""
         self._purettu = True
         self._vuoro += 1
+        odotus = self._lopeta_odotus()
         await self._lopeta("peruttu")
+        if odotus is not None:
+            await asyncio.wait([odotus], timeout=SULKU_S * 3)
         y, self._yhteys = self._yhteys, None
         for yhteys in (y, self._raportti):      # aloitus, käyttöönotto tai raportti oli kesken: sen odottama vastaus katkeaa
             if yhteys is not None:
@@ -509,7 +541,7 @@ class Spotify:
 
     async def _aja(self, y, flow, askel):
         """Vie liitosta eteenpäin, kunnes se päättyy. Yhteys suljetaan aina."""
-        syy, paattynyt = "ma_virhe", False
+        syy, paattynyt, liitetty = "ma_virhe", False, False
         self._edellinen, self._automaattiset = None, set()
         try:
             async with asyncio.timeout(KOKO_S):
@@ -518,6 +550,11 @@ class Spotify:
                     if paattynyt or syy:
                         break
                     askel = await self._seuraava(y, flow)
+            if paattynyt and not syy:
+                # Lähde on tallessa: kaiuttimet perään samalla omistajan vahvistamalla yhteydellä. Niiden virhe tai peruutus ei kaada liitosta.
+                liitetty = True
+                self._vaihda("tyostaa")
+                await self._connect(y)
         except TimeoutError:
             syy = "aikaraja"
         except asyncio.CancelledError:
@@ -528,6 +565,7 @@ class Spotify:
         except Exception as e:  # noqa: BLE001 — viestissä voisi olla syötettä: vain laji
             _LOGGER.warning("Klevra-spotify: liitos keskeytyi (%s)", type(e).__name__)
         finally:
+            syy = None if liitetty else syy
             self._nollaa("virhe" if syy else "valmis", syy)
             if self._yhteys is y:
                 self._yhteys = None
@@ -543,6 +581,174 @@ class Spotify:
             pass
         finally:
             await y.sulje()
+
+    # ── Kaiuttimet Spotify-sovelluksen laitelistaan (Spotify Connect) ─────────
+
+    async def connect_lisaa(self, tiedot, c=None):
+        """`spotify_connect`: omistajan painallus, kun Spotify on jo liitetty. Ei kysy mitään, eteneminen `spotify_tila`ssa."""
+        self._sallittu()
+        if self.kesken:
+            return self._kuvaus()
+        lupa = self._lupa()
+        await self._vahvistus("spotify_connect", tiedot)
+        async with self._lukko:
+            lupa()
+            if self.kesken:
+                return self._kuvaus()
+            y = await self._avaa_connect(lupa, c)
+            self._yhteys = y
+            self._nollaa("kaynnissa")
+            self.connect, self.liitos = None, uuid.uuid4().hex
+            self._vaihda("tyostaa")
+            self._tyo = self._taustalle(self._aja_connect(y), "klevra_spotify_connect")
+            await asyncio.sleep(0)
+            return self._kuvaus()
+
+    async def _avaa_connect(self, lupa, c=None):
+        ladattu, valmis, _ = musiikki._ma_tiedot(musiikki._merkinta(self.hass))
+        if not ladattu or valmis is False:
+            raise SpotifyVirhe("musiikki_ei_valmis")
+        from . import soittosyy
+
+        if (await soittosyy.spotify_lahde(self.hass))["tila"] != "kunnossa":
+            raise SpotifyVirhe("spotify_puuttuu")
+        lupa()
+        return await MaYhteys.avaa(self.hass, c or kauppa.asiakas(self.hass), lupa)
+
+    async def _aja_connect(self, y):
+        syy = "ma_virhe"
+        try:
+            syy = await self._connect(y)
+        except asyncio.CancelledError:
+            syy = self.syy or "peruttu"
+            raise
+        finally:
+            self._nollaa("virhe" if syy else "valmis", syy)
+            if self._yhteys is y:
+                self._yhteys = None
+            await y.sulje()
+
+    async def _connect(self, y):
+        """Lisää Klevran kaiuttimet Spotify Connectiin. Palauttaa syyn tai None, tulos `connect`-kenttään."""
+        self.connect = {"tila": "kaynnissa", "kaiuttimia": 0, "syy": None}
+        try:
+            async with asyncio.timeout(CONNECT_S):
+                n = await self._lisaa_kaiuttimet(y)
+            self.connect = {"tila": "valmis", "kaiuttimia": n, "syy": None}
+        except asyncio.CancelledError:
+            self.connect = {"tila": "virhe", "kaiuttimia": 0, "syy": "peruttu"}
+            raise
+        except SpotifyVirhe as e:
+            self.connect = {"tila": "virhe", "kaiuttimia": 0, "syy": "peruttu" if str(e) == "ei_kaytossa" else str(e)}
+        except TimeoutError:
+            self.connect = {"tila": "virhe", "kaiuttimia": 0, "syy": "aikaraja"}
+        except Exception as e:  # noqa: BLE001 — viestissä voisi olla Music Assistantin arvoja: vain laji
+            _LOGGER.warning("Klevra-spotify: kaiuttimien lisäys keskeytyi (%s)", type(e).__name__)
+            self.connect = {"tila": "virhe", "kaiuttimia": 0, "syy": "ma_virhe"}
+        return self.connect["syy"]
+
+    async def _lisaa_kaiuttimet(self, y):
+        omat = klevran_soittimet(self.hass)
+        if not omat:
+            raise SpotifyVirhe("ei_kaiuttimia")
+        rivit = await y.komento("config/providers", {"provider_domain": CONNECT})
+        rivi = next((r for r in rivit if isinstance(r, dict) and _connectin(r.get("instance_id"))), None) if isinstance(rivit, list) else None
+        if rivi is None:
+            return await self._uusi_connect(y, omat)
+        if rivi.get("enabled") is False:                       # omistaja on poistanut sen käytöstä: ei kytketä takaisin
+            raise SpotifyVirhe("connect_pois")
+        nyt = await y.komento("config/providers/get_value", {"instance_id": rivi["instance_id"], "key": SOITTIMET})
+        nyt = [x for x in nyt if isinstance(x, str)] if isinstance(nyt, list) else []
+        uudet = [x for x in omat if x not in nyt]
+        if uudet:                                              # tallennus katkaisee Connect-soiton, joten vain tarpeeseen
+            await y.komento("config/providers/save", {"provider_domain": CONNECT, "instance_id": rivi["instance_id"], "values": {SOITTIMET: nyt + uudet}})
+        return len(omat)
+
+    async def _uusi_connect(self, y, omat):
+        askel = await y.komento("config/providers/setup", {"provider_domain": CONNECT})
+        flow = askel.get("flow_id") if isinstance(askel, dict) else None
+        if not isinstance(flow, str) or not _LIITOS.fullmatch(flow):
+            raise SpotifyVirhe("ma_virhe")
+        kesken, tehty, valitut = True, set(), []
+        try:
+            while True:
+                laji, vaihe = askel.get("type"), askel.get("step_id")
+                if laji == "finish":
+                    kesken = False
+                    return len(valitut)
+                if laji == "abort":
+                    kesken = False
+                    raise SpotifyVirhe("connect_ei_onnistu")
+                if laji == "form":
+                    if askel.get("errors"):
+                        raise SpotifyVirhe("soloist_ei_tueta" if vaihe == "backend" and "soloist_unsupported" in str(askel["errors"]) else "connect_ei_onnistu")
+                    if vaihe in ("soloist_terms", "soloist_api_key"):      # Spotify-lähteellä ei ole avainta, jota voisi käyttää
+                        raise SpotifyVirhe("connect_avain_puuttuu")
+                    if vaihe not in ("backend", "players"):
+                        raise SpotifyVirhe("tuntematon_vaihe")
+                    if vaihe not in tehty:                                 # sama vaihe voi tulla kahdesti
+                        tehty.add(vaihe)
+                        arvot = {"backend": "soloist"}
+                        if vaihe == "players":
+                            tarjolla = {o.get("value") for e in askel.get("entries") or [] if isinstance(e, dict) and e.get("key") == SOITTIMET
+                                        for o in e.get("options") or [] if isinstance(o, dict)}
+                            valitut = [x for x in omat if x in tarjolla]
+                            if not valitut:
+                                raise SpotifyVirhe("ei_kaiuttimia")
+                            arvot = {SOITTIMET: valitut}
+                        try:
+                            await y.komento("config/flows/submit", {"flow_id": flow, "values": arvot})
+                        except SpotifyVirhe as e:
+                            if str(e) != "ma_ei_vastaa":                   # hidas tallennus: tulos tulee tapahtumana
+                                raise
+                askel = await self._seuraava(y, flow)
+        finally:
+            if kesken:
+                try:
+                    await y.komento("config/flows/abort", {"flow_id": flow}, SULKU_S)
+                except Exception:  # noqa: BLE001 — Music Assistant siivoaa itse 15 minuutissa
+                    pass
+
+    async def uusi_kaiutin(self, tiedot):
+        """Omistaja liittää kaiutinta: kun se näkyy Music Assistantissa, se lisätään Spotify Connectiin. Virhe ei koske kaiuttimen liitosta."""
+        lupa = self._lupa()
+        await self._vahvistus("kaiutin_liita", tiedot)
+        self._kaiuttimia += 1
+        self._kaiutinraja = asyncio.get_running_loop().time() + KAIUTIN_S
+        if self._kaiutintyo is None or self._kaiutintyo.done():
+            self._kaiuttimia = 1
+            self._kaiutintyo = self._taustalle(self._odota_kaiutinta(lupa, set(klevran_soittimet(self.hass))), "klevra_spotify_kaiutin")
+
+    async def _odota_kaiutinta(self, lupa, vanhat):
+        try:
+            while asyncio.get_running_loop().time() < self._kaiutinraja:
+                await asyncio.sleep(KAIUTIN_VALI_S)
+                lupa()
+                uudet = set(klevran_soittimet(self.hass)) - vanhat
+                if not uudet or self.kesken:                   # kesken oleva liitos lisää kaiuttimet itse lopuksi: tarkistetaan sen jälkeen
+                    continue
+                vanhat |= uudet
+                self._kaiuttimia -= len(uudet)
+                if (await connect_tila(self.hass))["puuttuu"]:
+                    async with self._lukko:
+                        lupa()
+                        y = self._yhteys = await self._avaa_connect(lupa)
+                        try:
+                            await self._connect(y)
+                        finally:
+                            self._yhteys = None
+                            await y.sulje()
+                if self._kaiuttimia <= 0:
+                    return
+        except SpotifyVirhe as e:                              # Spotifya ei ole liitetty tai kytkin meni pois
+            _LOGGER.debug("Klevra-spotify: kaiutinta ei lisätty Spotifyyn (%s)", e)
+
+    def _lopeta_odotus(self):
+        t = self._kaiutintyo
+        if t is None or t.done():
+            return None
+        t.cancel()
+        return t
 
     async def _seuraava(self, y, flow):
         while True:
@@ -604,6 +810,39 @@ class Spotify:
         else:
             return False, "tuntematon_vaihe"
         return False, None
+
+
+def klevran_soittimet(hass) -> list:
+    """Klevran kaiuttimien tunnukset Music Assistantissa."""
+    from homeassistant.helpers import entity_registry
+
+    from . import kaiuttimet
+
+    k = hass.data.get(kaiuttimet.AVAIN)
+    omat = k.omat() if k is not None else {}
+    r = entity_registry.async_get(hass).entities
+    return sorted({str(r[e].unique_id) for e in omat if e in r})
+
+
+async def connect_tila(hass) -> dict:
+    """Spotify Connectin tila integraation omalla yhteydellä, vain luku. `puuttuu`: Klevran kaiuttimet, jotka eivät ole valittuina."""
+    from .soittosyy import _kysy, lahteen_tila
+
+    m = musiikki._merkinta(hass)
+    mass = getattr(getattr(m, "runtime_data", None), "mass", None) if musiikki._ma_tiedot(m)[0] else None
+    omat = klevran_soittimet(hass) if mass is not None else []
+    rivit = await _kysy(mass, "config/providers", provider_domain=CONNECT) if mass is not None else None
+    if not isinstance(rivit, list):
+        return {"tila": "ei_tiedossa", "kaiuttimia": 0, "puuttuu": 0}
+    rivi = next((r for r in rivit if isinstance(r, dict) and _connectin(r.get("instance_id"))), None)
+    if rivi is None:
+        return {"tila": "puuttuu", "kaiuttimia": 0, "puuttuu": len(omat)}
+    tila = lahteen_tila([{**rivi, "domain": "spotify"}])["tila"]
+    valitut = await _kysy(mass, "config/providers/get_value", instance_id=rivi["instance_id"], key=SOITTIMET)
+    if not isinstance(valitut, list):
+        return {"tila": tila, "kaiuttimia": 0, "puuttuu": 0}
+    n = sum(x in valitut for x in omat)
+    return {"tila": tila, "kaiuttimia": n, "puuttuu": len(omat) - n}
 
 
 def hae(hass) -> Spotify:

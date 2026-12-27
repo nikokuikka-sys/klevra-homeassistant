@@ -29,6 +29,16 @@ F = LIITOS = "0123456789abcdef0123456789abcdef"
         ({"playback_backend": "librespot"}, False), ({"soloist_download_consent": 1}, False), ({"soloist_api_key": "x" * 16 + "\n"}, False), ({"soloist_api_key": None}, False),
         ({"use_developer_key": True}, False), ({"use_developer_key": 0}, False), ({"client_id": "x"}, False), ({"playback_backend": "soloist", "client_id": "x"}, False), ([], False))],
     ("config/flows/get", {"flow_id": F + "\n"}, False), ("config/flows/get", {"flow_id": "a"}, False), ("config/flows/get", {"flow_id": 1}, False),
+    ("config/providers/setup", {"provider_domain": "spotify_connect"}, True), ("config/providers", {"provider_domain": "spotify_connect"}, True),
+    ("config/providers/get_value", {"instance_id": "spotify_connect", "key": "connected_players"}, True), ("config/providers/get_value", {"instance_id": "spotify_connect", "key": "soloist_api_key"}, False),
+    ("config/providers/get_value", {"instance_id": "spotify--a", "key": "connected_players"}, False),
+    *[("config/providers/save", {"provider_domain": d, "instance_id": i, "values": v}, saa) for d, i, v, saa in (
+        ("spotify_connect", "spotify_connect", {"connected_players": ["a"]}, True), ("spotify_connect", "spotify_connect--Ab1", {"connected_players": ["a"]}, True),
+        ("spotify", "spotify_connect", {"connected_players": ["a"]}, False), ("spotify_connect", "spotify--a", {"connected_players": ["a"]}, False),
+        ("spotify_connect", "spotify_connect", {"connected_players": []}, False), ("spotify_connect", "spotify_connect", {"connected_players": [1]}, False),
+        ("spotify_connect", "spotify_connect", {"connected_players": ["a"], "enabled": False}, False), ("spotify_connect", "spotify_connect", {"enabled": False}, False))],
+    *[("config/flows/submit", {"flow_id": F, "values": v}, saa) for v, saa in (({"backend": "soloist"}, True), ({"backend": "go_librespot"}, False),
+        ({"connected_players": ["a"]}, True), ({"connected_players": []}, False), ({"connected_players": "a"}, False))],
     ("auth/users", {}, False), ("config/providers", {}, False), ("config/providers", {"provider_domain": "spotify"}, True), ("config/providers", {"provider_domain": "tidal"}, False),
     *[("config/providers/reconfigure", v, saa) for v, saa in (({"instance_id": "spotify--Ab1"}, True), ({"instance_id": "spotify"}, True), ({"instance_id": "tidal--Ab1"}, False),
         ({"instance_id": "spotify--a/../b"}, False), ({"instance_id": "spotify_connect--a"}, False), ({"instance_id": 1}, False), ({}, False), ({"instance_id": "spotify--a", "x": 1}, False))]])

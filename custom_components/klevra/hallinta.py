@@ -6250,6 +6250,9 @@ class Hallinta:
     async def _spotify_uudelleen(self, tiedot):
         return await self._spotify("uudelleen", tiedot)
 
+    async def _spotify_connect(self, tiedot):
+        return await self._spotify("connect_lisaa", tiedot)
+
     async def _spotify_tila(self, tiedot):
         return await self._spotify("tila", tiedot)
 

@@ -99,7 +99,7 @@ async def test_soi_ja_silta_ei_odota(hass, koti):
     await asyncio.sleep(0.5)
     assert koti.kuvaus() == [(koti.eid, "soi", None)] and koti.silta.lahetetyt[-1][1]["tila"] == "soi" and koti.mass.pyynnot == []
     t = K._lisaosa_tiedot(hass)["soitot"]
-    assert set(t[0]) == {"entiteetti", "tila", "syy", "ika_s"}
+    assert set(t[0]) == {"entiteetti", "tila", "syy", "soitin", "ika_s"}
 
 
 @pytest.mark.parametrize("koodi,teksti,syy", [
@@ -112,6 +112,43 @@ async def test_virhe_luokitellaan_eika_teksti_vuoda(hass, koti, caplog, koodi, t
     await asyncio.sleep(0.05)
     omat = " ".join(r.getMessage() for r in caplog.records if "klevra" in r.name)
     assert syy in omat and teksti not in omat and teksti not in json.dumps(K._lisaosa_tiedot(hass)) and koti.silta.lahetetyt[-1][1]["syy"] == syy
+
+
+async def test_tili_soi_jo_toisessa_kaiuttimessa(hass, koti, ma):  # noqa: F811
+    koti.mass.players = [types.SimpleNamespace(name="Olohuone")]
+    for koodi, laite, syy in ((29, "Olohuone", "spotify_varattu"), (7, "Puhelin", "soi_muualla"), (7, "Olohuone", "spotify_varattu")):
+        koti.virhe = MaVirhe(koodi, f"Spotify is already playing on {laite}. Stop playback there first.")
+        await koti.aja()
+        await valmis(hass, koti, "virhe", syy)
+        assert S.hae(hass).kuvaus()[0]["soitin"] == laite
+    koti.virhe, ma.loki = MaVirhe(2, "x"), rivi("Spotify is already playing on Olohuone")
+    await koti.aja()
+    await valmis(hass, koti, "virhe", "spotify_varattu")            # pitkä lista: syy vain lokissa
+    assert S.hae(hass).kuvaus()[0]["soitin"] == "Olohuone"
+    koti.virhe = None
+    await koti.aja()
+    await valmis(hass, koti, "soi")
+    assert S.hae(hass).kuvaus()[0]["soitin"] is None
+
+
+async def test_palvelu_katkeaa_tai_ei_vastaa(hass, koti, ma, monkeypatch):  # noqa: F811
+    """Vanha Home Assistantin asiakas kaatuu tuntemattomaan virhekoodiin: kutsu perutaan tai jää vastaamatta. Tulos ei jää kesken."""
+    ma.loki = rivi("Spotify is already playing on Olohuone")
+    koti.mass.players = [types.SimpleNamespace(name="Olohuone")]
+    async def peru(_kutsu):
+        raise asyncio.CancelledError
+    hass.services.async_register("media_player", "play_media", peru)
+    await koti.aja()
+    await valmis(hass, koti, "virhe", "spotify_varattu")
+
+    async def odota(_kutsu):
+        await asyncio.sleep(99)
+    monkeypatch.setattr(S, "PALVELU_S", 0.1)
+    hass.services.async_register("media_player", "play_media", odota)
+    await koti.aja()
+    await valmis(hass, koti, "virhe", "spotify_varattu")
+    await asyncio.sleep(0.3)
+    assert not S.hae(hass)._tehtavat                       # tehtävä ei jää odottamaan ikuisesti
 
 
 async def test_pitkan_listan_syy_lahteesta(hass, koti):
