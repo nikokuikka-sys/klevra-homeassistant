@@ -414,19 +414,23 @@ class Yhdessa:
         aloitus, self._aloitus = self._aloitus, None
         if aloitus is not None and not aloitus.done():
             await asyncio.wait({aloitus}, timeout=ISTUNTO_RAJA_S)
+            if aloitus.done() and not aloitus.cancelled():
+                aloitus.exception()      # luettu: muuten HA:n lokiin tulee turha virhe
             await self._lopeta_istunto()
 
     async def _palauta(self, pid, avain):
         """Asetus takaisin pois päältä. True, kun se on luettu takaisin tai MA on poistanut ulostulon."""
         try:
             p = await self._soitin(pid)
-            if p is not None and ulostulot(p)[1] is not None:
+            if p is None:
+                return False      # MA ei ole vielä löytänyt laitetta (esim. sähkökatkon jälkeen): merkintä jää, ja palautus yritetään uudelleen
+            if ulostulot(p)[1] is not None:
                 await self._tallenna(pid, avain, False)
                 p = await self._soitin(pid)
                 a = await self._asetukset(p) if p else None
                 if a and a["paalla"]:
                     return False
-            elif p is not None and pid not in self._muisti["ei_tue"]:
+            elif pid not in self._muisti["ei_tue"]:
                 await self._kirjaa(ei_tue=[*self._muisti["ei_tue"], pid])      # MA ehti poistaa vaihtoehdon pysyvästi
             await self._kirjaa(kesken={k: v for k, v in self._muisti["kesken"].items() if k != pid})
             return True
