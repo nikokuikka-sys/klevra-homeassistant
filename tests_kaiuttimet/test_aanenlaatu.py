@@ -169,6 +169,29 @@ async def test_pidetty_kaiutin_soi_musiikin_ehjana(soita, ensin):
             p.aseta(None, 0)
 
 
+async def test_pitoaani_ei_nay_aanen_kunnossa(soita):
+    """Pitoääni alkaa ja loppuu musiikin aikana (kuulutus, haku, asetus). Se ei saa näyttää häiriöltä.
+
+    Radion takkuilua tämä nielu ei ilmoita koskaan. Oikealla Bluetooth-nielulla sovittu viive on kiinteä (PulseAudio 17,
+    module-bluez5-device.c, pa_sink_set_fixed_latency), joten toinen virta ei muuta sitä."""
+    p = Pito("t")
+    try:
+        (n,), (t,), _ = await soita(dict(putki=32768, ryoppy=(5, 10)))
+        await asyncio.sleep(3)
+        t.mittari.korit.clear()
+        ilman = []
+        for kierros in range(4):
+            p.aseta(n.nimi if kierros % 2 else None, 35)
+            await odota(lambda: p.soi is bool(kierros % 2))
+            await asyncio.sleep(2.5)
+            m = t.mittari.yhteenveto()
+            ilman.append((m["hairioita_s"], m["tyhjeni"], m["hyppy"], m["loppui"]))
+        assert ilman[-1] == (0, 0, 0, 0), ilman
+        assert 9 <= m["soitto_s"] <= 13
+    finally:
+        p.aseta(None, 0)
+
+
 async def test_kuulutus_alkaa_heti_pitoaanen_jalkeen(tmp_path):
     """Kuulutus lopettaa pitoäänen ja avaa oman virtansa: pitoäänen sekunnin puskuri ei saa jäädä sen eteen."""
     viiveet, pala = {}, b"".join(int(16000 * math.sin(2 * math.pi * HZ * i / T)).to_bytes(2, "little", signed=True) * 2 for i in range(T // 2))
