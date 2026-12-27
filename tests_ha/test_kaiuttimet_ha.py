@@ -1,0 +1,449 @@
+"""🔊 Kaiutinlisäosa aidolla Home Assistantilla ja oikean HTTP:n yli: asennus ja avain, tilat, haku ja liittäminen ilman osoitteita,
+kuulutus puheella ja ilman, saunan kuulutus kodin omasta automaatiosta. Lisäosa on sopimuksen (RAJAPINTA.md v1) mukainen tynkä."""
+import asyncio
+import io
+import json
+import logging
+import types
+import uuid
+import wave
+
+import pytest
+from aiohttp import web
+from homeassistant.helpers import device_registry as dr, entity_registry as er
+from pytest_homeassistant_custom_component.common import MockConfigEntry
+
+from custom_components.klevra import etayhteys, hallinta, kaiuttimet as K
+
+OSOITE_1, OSOITE_2 = "AA:BB:CC:00:00:01", "AA:BB:CC:00:00:02"
+AVAIN = "k" * 43
+
+
+def kaiutin(tunnus, osoite, soitin, nimi="Koe", kuuluu=True):
+    return {"tunnus": tunnus, "nimi": nimi, "huone": "Sauna", "malli": "Esimerkki", "osoite": osoite, "osoite_lyhyt": osoite[-5:], "sovitin": "hci0",
+            "tila": "yhdistetty", "tila_selite": "Yhdistetty", "soi": False, "voimakkuus": 35, "mykistetty": False, "viive_ms": 0, "akku": None,
+            "soitin": {"tunnus": soitin, "tila": "yhdistetty"}, "halytys": {"kuuluu": kuuluu, "syy": None, "selite": "x"}, "virhe": None, "uusi_yritys_s": None}
+
+
+class Lisaosa:
+    def __init__(self):
+        self.avain, self.rajapinta, self.pyynnot, self.viive, self.wav_koodi = AVAIN, 1, [], 0, 200
+        self.sovittimet = [{"tunnus": "hci0", "paalla": True, "huomautus": None}]
+        self.kaiuttimet = [kaiutin("k_1", OSOITE_1, "soitin-1"), kaiutin("k_2", OSOITE_2, "soitin-2")]
+        self.loydetyt = [{"osoite": OSOITE_1, "osoite_lyhyt": OSOITE_1[-5:], "nimi": "Koe", "kuuluvuus": "hyva", "lisatty": False},
+                         {"osoite": OSOITE_2, "osoite_lyhyt": OSOITE_2[-5:], "nimi": "Koe", "kuuluvuus": "heikko", "lisatty": True}]
+
+    async def kasittele(self, p):
+        polku = p.path.removeprefix("/api/v1")
+        if p.headers.get("Authorization") != f"Bearer {self.avain}":
+            return web.json_response({"virhe": {"koodi": "ei_lupaa", "viesti": "Ei lupaa.", "ohje": None}}, status=401)
+        runko = await p.read()
+        aani = p.content_type == "audio/wav"
+        self.pyynnot.append((p.method, polku, dict(p.query) if aani else json.loads(runko) if runko else None, runko if aani else None))
+        await asyncio.sleep(self.viive)
+        if polku == "/tila":
+            return web.json_response({"rajapinta": self.rajapinta, "sovittimet": self.sovittimet, "kaiuttimet": self.kaiuttimet, "haku": None,
+                                      "musiikki": {"tila": "yhdistetty", "selite": "ok"}, "halytys": {"kaikki_kuuluvat": True, "ei_kuulu": [], "palo_kaynnissa": False}})
+        if polku == "/kuulutus":
+            if aani and self.wav_koodi != 200:
+                return web.json_response({"virhe": {"koodi": "vaara_pyynto", "viesti": "Ei käy.", "ohje": None}}, status=self.wav_koodi)
+            return web.json_response({"kaiuttimet": [{"tunnus": "k_1", "kuuluu": True}, {"tunnus": "k_2", "kuuluu": False}]})
+        if polku == "/palo/ohi":
+            return web.json_response({"palo_kaynnissa": False})
+        if polku == "/haku" or polku.startswith("/tehtavat/"):
+            return web.json_response({"tehtava": {"id": "t_1", "laji": "haku", "tila": "kaynnissa", "vaihe": "haetaan", "selite": "Etsitään", "jaljella_s": 9,
+                                                  "tulos": {"loydetyt": self.loydetyt}, "virhe": None}}, status=202 if polku == "/haku" else 200)
+        if polku == "/kaiuttimet":
+            return web.json_response({"virhe": {"koodi": "varattu_toisella", "viesti": f"Kaiutin {OSOITE_1} on varattu.", "ohje": "Katkaise yhteys."}}, status=409)
+        if polku == "/kaiuttimet/k_1" and p.method == "DELETE":
+            return web.json_response({"poistettu": "k_1"})
+        if polku == "/kaiuttimet/k_1":
+            return web.json_response({"kaiutin": self.kaiuttimet[0]})
+        return web.json_response({"virhe": {"koodi": "ei_loydy", "viesti": "Kaiutinta ei löydy.", "ohje": None}}, status=404)
+
+    def kuulutukset(self):
+        return [x for x in self.pyynnot if x[1] == "/kuulutus"]
+
+
+class Supervisor:
+    """AddonManagerin tilalla: muistaa tilan, asetukset ja kutsut."""
+
+    def __init__(self, lisaosa, tila="not_installed"):
+        self.tila, self.lisaosa, self.kutsut = tila, lisaosa, []
+        self.options = {"music_assistant_osoite": "ws://oma:8927/sendspin", "rajapinta_avain": ""}
+
+    async def async_get_addon_info(self):
+        return types.SimpleNamespace(state=self.tila, options=dict(self.options), update_available=False)
+
+    async def async_install_addon(self):
+        self.kutsut.append("asenna")
+        self.tila = "not_running"
+
+    async def async_update_addon(self):
+        self.kutsut.append("paivita")
+        self.lisaosa.rajapinta = 1
+
+    async def async_set_addon_options(self, o):
+        self.kutsut.append("asetukset")
+        self.options = o
+
+    async def async_start_addon(self):
+        self.kutsut.append("kaynnista")
+        self.tila, self.lisaosa.avain = "running", self.options["rajapinta_avain"]
+
+    async def async_restart_addon(self):
+        self.kutsut.append("uudelleen")
+        self.lisaosa.avain = self.options["rajapinta_avain"]
+
+
+@pytest.fixture
+async def talo(hass, monkeypatch, socket_enabled):
+    lisaosa = Lisaosa()
+    app = web.Application()
+    app.router.add_route("*", "/{x:.*}", lisaosa.kasittele)
+    ajaja = web.AppRunner(app)
+    await ajaja.setup()
+    paikka = web.TCPSite(ajaja, "127.0.0.1", 0)
+    await paikka.start()
+    monkeypatch.setattr(K, "OSOITE", f"http://127.0.0.1:{paikka._server.sockets[0].getsockname()[1]}/api/v1")
+    monkeypatch.setattr(K, "SAUNA_KERAYS_S", 0.05)
+    monkeypatch.setitem(hallinta.KESKEN, "n", 0)
+    sv = Supervisor(lisaosa)
+    sv.slug = "x_klevra_kaiuttimet"
+
+    async def slug(_h, lisaa_varasto, lisaosa="?"):
+        assert lisaosa == "klevra_kaiuttimet"
+        return sv.slug
+    monkeypatch.setattr(etayhteys, "lisaosan_slug", slug)
+
+    async def paivita_kauppa():
+        sv.kutsut.append("kauppa")
+    monkeypatch.setattr(etayhteys, "_supervisor", lambda _h: types.SimpleNamespace(store=types.SimpleNamespace(reload=paivita_kauppa)))
+    monkeypatch.setattr(etayhteys, "_hallinta", lambda _h, _s, _n=None: sv)
+    hass.config.components.add("hassio")
+    kello = [1_800_000_000.0]
+    k = K.Kaiuttimet(hass, kello=lambda: kello[0])
+    await k.lataa()
+    monkeypatch.setitem(hass.data, K.AVAIN, k)
+    yield types.SimpleNamespace(k=k, l=lisaosa, sv=sv, kello=kello, h=hallinta.Hallinta(hass))
+    k.lopeta()
+    await ajaja.cleanup()
+
+
+@pytest.fixture
+async def yhdistetty(talo):
+    talo.k._avain, talo.sv.tila = AVAIN, "running"
+    assert await talo.k._paivita_tunnetut()
+    talo.l.pyynnot.clear()
+    return talo
+
+
+async def aja(t, toiminto, **tiedot):
+    """Sama polku kuin palvelimen tehtävällä. Tarkistaa, ettei vastauksessa ole osoitetta eikä avainta."""
+    ok, tulos = await t.h.suorita(toiminto, tiedot)
+    s = json.dumps(tulos)
+    for x in (OSOITE_1, OSOITE_2, OSOITE_1[-5:], OSOITE_2[-5:], "hci0", t.k._avain or AVAIN):
+        assert x not in s, (toiminto, x)
+    return ok, tulos
+
+
+# ── Asennus ──────────────────────────────────────────────────────────────
+
+async def test_asennus_omistajan_painalluksesta(hass, talo, hass_storage, caplog):
+    caplog.set_level(logging.DEBUG)
+    assert (await aja(talo, "kaiuttimet_tila"))[1]["kaiuttimet_tila"]["tila"] == "lisaosa_puuttuu"
+    ok, v = await aja(talo, "kaiuttimet_asenna")
+    assert not ok and v["syy"] == "vahvista" and talo.sv.kutsut == []
+    assert (await aja(talo, "kaiuttimet_asenna", vahvistettu=True)) == (True, {"aloitettu": True})
+    assert (await aja(talo, "kaiuttimet_tila"))[1]["kaiuttimet_tila"]["tila"] == "asennus_kaynnissa"
+    await talo.k._tyo
+    assert talo.sv.kutsut == ["kauppa", "asenna", "asetukset", "kaynnista"]
+    avain = talo.sv.options["rajapinta_avain"]
+    assert len(avain) >= 32 and avain == hass_storage["klevra.kaiuttimet"]["data"]["avain"]
+    assert talo.sv.options["music_assistant_osoite"] == "ws://oma:8927/sendspin"
+    s = (await aja(talo, "kaiuttimet_tila"))[1]["kaiuttimet_tila"]
+    assert s["tila"] == "kunnossa" and [k["erottelu"] for k in s["kaiuttimet"]] == ["1", "2"]
+    for x in (avain, OSOITE_1, OSOITE_1[-5:]):
+        assert all(x not in r.getMessage() for r in caplog.records if r.name.startswith("custom_components"))
+    assert hallinta.KESKEN["n"] == 0
+    # Uusi painallus ei vaihda avainta eikä käynnistä toimivaa uudelleen.
+    talo.sv.kutsut.clear()
+    await talo.k.asenna()
+    await talo.k._tyo
+    assert talo.sv.kutsut == [] and talo.k._avain == avain
+
+
+async def test_avain_vaihtui_ja_vanha_lisaosa(yhdistetty):
+    yhdistetty.l.avain = "toinen"
+    assert (await aja(yhdistetty, "kaiuttimet_tila"))[1]["kaiuttimet_tila"]["tila"] == "yhdistettava"
+    await yhdistetty.k.asenna()
+    await yhdistetty.k._tyo
+    assert yhdistetty.sv.kutsut == ["asetukset", "uudelleen"]
+    yhdistetty.sv.kutsut.clear()
+    yhdistetty.l.rajapinta = 0
+    assert (await aja(yhdistetty, "kaiuttimet_tila"))[1]["kaiuttimet_tila"]["tila"] == "lisaosa_vanha"
+    await yhdistetty.k.asenna()
+    await yhdistetty.k._tyo
+    assert yhdistetty.sv.kutsut == ["kauppa", "paivita"]
+
+
+async def test_asennuksen_virhe_kerrotaan(talo, caplog):
+    async def rikki():
+        raise RuntimeError("salainen osoite")
+    talo.sv.async_install_addon = rikki
+    await talo.k.asenna()
+    await talo.k._tyo
+    s = (await aja(talo, "kaiuttimet_tila"))[1]["kaiuttimet_tila"]
+    assert s["tila"] == "lisaosa_puuttuu" and s["asennusvirhe"]["viesti"] == "Asennetaan Klevra Kaiuttimia: ei onnistunut."
+    assert "salainen" not in caplog.text
+
+
+@pytest.mark.parametrize("sv_tila,avain,odotus", [("not_running", None, "lisaosa_pois"), ("running", None, "yhdistettava"), ("installing", None, "asennus_kaynnissa"),
+                                                   ("not_running", AVAIN, "lisaosa_pois"), ("running", AVAIN, "lisaosa_ei_vastaa")])
+async def test_tila_kun_rajapinta_ei_vastaa(talo, monkeypatch, sv_tila, avain, odotus):
+    monkeypatch.setattr(K, "OSOITE", "http://127.0.0.1:9/api/v1")
+    talo.sv.tila, talo.k._avain = sv_tila, avain
+    assert (await aja(talo, "kaiuttimet_tila"))[1]["kaiuttimet_tila"]["tila"] == odotus
+    ok, v = await aja(talo, "kaiutin_kokeile", tunnus="k_1")
+    assert not ok and v["syy"] == odotus and v["viesti"]
+
+
+async def test_sovitin(yhdistetty):
+    yhdistetty.l.sovittimet = []
+    assert (await aja(yhdistetty, "kaiuttimet_tila"))[1]["kaiuttimet_tila"]["tila"] == "ei_sovitinta"
+    yhdistetty.l.sovittimet = [{"tunnus": "hci0", "paalla": False}]
+    assert (await aja(yhdistetty, "kaiuttimet_tila"))[1]["kaiuttimet_tila"]["tila"] == "sovitin_pois"
+
+
+# ── Haku ja hallinta ─────────────────────────────────────────────────────
+
+async def test_haku_ja_liittaminen_ilman_osoitetta(yhdistetty):
+    t = yhdistetty
+    ok, v = await aja(t, "kaiutin_haku", kesto_s=20)
+    l = v["tehtava"]["loydetyt"]
+    assert ok and t.l.pyynnot[-1][:3] == ("POST", "/haku", {"kesto_s": 20}) and [x["erottelu"] for x in l] == ["1", "2"]
+    t.l.loydetyt.reverse()                 # järjestys vaihtui kesken haun: numero ja tunnus pysyvät
+    assert (await aja(t, "kaiutin_tehtava", id="t_1"))[1]["tehtava"]["loydetyt"] == l
+    ok, v = await aja(t, "kaiutin_liita", loyto=l[0]["loyto"], nimi="Koe", huone="Sauna")
+    assert t.l.pyynnot[-1][:3] == ("POST", "/kaiuttimet", {"osoite": OSOITE_1, "nimi": "Koe", "huone": "Sauna"})
+    assert not ok and v["syy"] == "varattu_toisella" and v["ohje"] == "Katkaise yhteys."
+    await aja(t, "kaiutin_liita", loyto=l[0]["loyto"], nimi="Koe", huone="", ylita_suositus=True)
+    assert t.l.pyynnot[-1][2]["ylita_suositus"] is True
+    t.kello[0] += K.LOYTO_IKA_S
+    n = len(t.l.pyynnot)
+    ok, v = await aja(t, "kaiutin_liita", loyto=l[0]["loyto"], nimi="Koe", huone="")
+    assert not ok and v["syy"] == "loyto_vanhentunut" and len(t.l.pyynnot) == n
+
+
+async def test_saato_ja_unohtaminen(yhdistetty):
+    t = yhdistetty
+    assert (await aja(t, "kaiutin_ohjaa", tunnus="k_1", voimakkuus=0, nimi="Ei"))[0]
+    assert t.l.pyynnot[-1][:3] == ("PATCH", "/kaiuttimet/k_1", {"voimakkuus": 0})
+    assert (await aja(t, "kaiutin_aseta", tunnus="k_1", huone="", voimakkuus=99))[0]
+    assert t.l.pyynnot[-1][2] == {"huone": ""}
+    n = len(t.l.pyynnot)
+    assert (await aja(t, "kaiutin_unohda", tunnus="k_1"))[1]["syy"] == "vahvista"
+    assert (await aja(t, "kaiutin_kokeile", tunnus="../kuulutus"))[1]["syy"] == "vaara_pyynto"
+    assert len(t.l.pyynnot) == n
+    assert await aja(t, "kaiutin_unohda", tunnus="k_1", vahvistus=True) == (True, {"poistettu": "k_1"})
+    assert (await aja(t, "kaiutin_yhdista", tunnus="k_9"))[1]["syy"] == "ei_loydy"
+
+
+async def test_kaiuttimen_soitin_vain_samalla_tunnuksella(hass, yhdistetty):
+    r = er.async_get(hass)
+    r.async_get_or_create("media_player", "cast", "soitin-2", suggested_object_id="muu")
+    e = r.async_get_or_create("media_player", "music_assistant", "soitin-1", suggested_object_id="kylpyhuone")
+    s = (await aja(yhdistetty, "kaiuttimet_tila"))[1]["kaiuttimet_tila"]
+    assert {k["tunnus"]: k["media_player"] for k in s["kaiuttimet"]} == {"k_1": e.entity_id, "k_2": None}
+    assert (await aja(yhdistetty, "kaiutin_kokeile", tunnus="k_9"))[1]["syy"] == "ei_loydy"
+    assert (await aja(yhdistetty, "kaiutin_ohjaa", tunnus="k_1", voimakkuus=5))[1]["kaiutin"]["media_player"] == e.entity_id
+    r.async_update_entity(e.entity_id, disabled_by=er.RegistryEntryDisabler.USER)
+    assert (await aja(yhdistetty, "kaiuttimet_tila"))[1]["kaiuttimet_tila"]["kaiuttimet"][0]["media_player"] is None
+
+
+async def test_ohjauspaneelit(hass, talo, monkeypatch):
+    """Näkyvät myös ilman lisäosaa. Vain paneelin oma nimi Music Assistantissa kelpaa, eikä kuulumista väitetä."""
+    async def paneelit():
+        return (await aja(talo, "kaiuttimet_tila"))[1]["kaiuttimet_tila"]["paneelit"]
+    assert await paneelit() == []
+    m = MockConfigEntry(domain="music_assistant")
+    m.add_to_hass(hass)
+
+    def soitin(uid, nimi, alusta="music_assistant"):
+        d = dr.async_get(hass).async_get_or_create(config_entry_id=m.entry_id, identifiers={(alusta, uid)}, name=nimi)
+        return er.async_get(hass).async_get_or_create("media_player", alusta, uid, suggested_object_id=uid, config_entry=m, device_id=d.id), d
+    p, laite = soitin("a", "Ohjauspaneeli")
+    soitin("b", "Ohjauspaneelin takana")
+    soitin("c", "Ohjauspaneeli", "cast")
+    soitin("d", "Keittiö")
+    dr.async_get(hass).async_update_device(laite.id, name_by_user="Eteisen paneeli")        # oma nimi Home Assistantissa ei hävitä tunnistusta
+    (x,) = await paneelit()
+    assert (x["tunnus"], x["nimi"], x["media_player"]) == ("p_" + p.id, "Eteisen paneeli", p.entity_id)
+    assert x["halytys"]["kuuluu"] is False and "ei vastaa" in x["halytys"]["selite"]
+    hass.states.async_set(p.entity_id, "idle")
+    assert (await paneelit())[0]["halytys"] == {"kuuluu": None, "selite": "Ei tiedetä, kuuluuko palohälytys paneelista."}
+    pt = types.SimpleNamespace(kaiuttimet=lambda: ([], []), puhe=lambda: ("speak", "tts.x"))
+    monkeypatch.setitem(hass.data, "klevra_paloturva", pt)
+    assert (await paneelit())[0]["halytys"]["kuuluu"] is False
+    pt.kaiuttimet = lambda: ([], [p.entity_id])
+    h = (await paneelit())[0]["halytys"]
+    assert h["kuuluu"] is None and "ei vahvista" in h["selite"]
+    pt.puhe = lambda: None
+    assert (await paneelit())[0]["halytys"]["kuuluu"] is False
+    pt.puhe = lambda: 1 / 0
+    assert await paneelit() is None
+
+
+# ── Kuulutus ─────────────────────────────────────────────────────────────
+
+def _wav():
+    b = io.BytesIO()
+    with wave.open(b, "wb") as w:
+        w.setnchannels(1); w.setsampwidth(2); w.setframerate(16000)
+        w.writeframes(b"\1\0" * 1600)
+    return b.getvalue()
+
+
+async def test_kuulutus_puheella_ja_ilman(yhdistetty, monkeypatch):
+    t = yhdistetty
+
+    async def puhe(*_a):
+        return _wav()
+    monkeypatch.setattr(K, "puhe_wav", puhe)
+    assert await t.k.kuuluta("palo", "Palo", puhe=("speak", "tts.x"), voimakkuus=90) == {"k_1"}
+    (_m, _p, kysely, aani), = t.l.kuulutukset()
+    assert kysely == {"laji": "palo", "voimakkuus": "90"} and aani == _wav()
+    t.l.pyynnot.clear()
+    t.l.wav_koodi = 400                       # ääni ei kelvannut → lisäosan oma ääni
+    assert await t.k.kuuluta("palo", "Palo", puhe=("speak", "tts.x")) == {"k_1"}
+    assert [x[2] for x in t.l.kuulutukset()] == [{"laji": "palo"}, {"laji": "palo"}] and t.l.kuulutukset()[1][3] is None
+    t.l.pyynnot.clear()
+    assert await t.k.kuuluta("palo", "Palo", puhe=("speak", "tts.x"), jatkuu=lambda: False) == set() and t.l.pyynnot == []
+
+
+async def test_hidas_puhe_ei_viivastyta_halytysta(yhdistetty, monkeypatch):
+    async def puhe(*_a):
+        await asyncio.sleep(30)
+    monkeypatch.setattr(K, "puhe_wav", puhe)
+    monkeypatch.setattr(K, "PUHE_RAJA_S", 0.05)
+    async with asyncio.timeout(3):
+        assert await yhdistetty.k.kuuluta("palo", "Palo", puhe=("speak", "tts.x")) == {"k_1"}
+    assert yhdistetty.l.kuulutukset()[0][2] == {"laji": "palo"}
+
+
+async def test_hidas_lisaosa_katkaistaan(yhdistetty, monkeypatch):
+    monkeypatch.setattr(K, "KUULUTUS_RAJA_S", 0.05)
+    yhdistetty.l.viive = 5
+    async with asyncio.timeout(3):
+        with pytest.raises(K.EiVastaa):
+            await yhdistetty.k.kuuluta("palo", "Palo")
+
+
+@pytest.mark.parametrize("kieli", ["fi", "fi-FI"])
+async def test_puhe_home_assistantin_puhepalvelusta(hass, kieli):
+    from homeassistant.components import tts
+    from homeassistant.config_entries import ConfigFlow
+    from homeassistant.setup import async_setup_component
+    from pytest_homeassistant_custom_component.common import MockModule, MockPlatform, mock_integration, mock_platform, mock_config_flow
+
+    puhuttu, teksti = [], f"Sauna on lämmin {uuid.uuid4()}"        # HA tallentaa puheen levylle: sama teksti ei menisi moottorille asti
+
+    class Moottori(tts.TextToSpeechEntity):
+        _attr_name, _attr_unique_id, _attr_default_language, _attr_supported_languages = "Koe", "koe", kieli, [kieli]
+
+        async def async_get_tts_audio(self, message, language, options):
+            puhuttu.append((message, language))
+            return "wav", _wav()
+
+    async def merkinta(h, e):
+        await h.config_entries.async_forward_entry_setups(e, ["tts"])
+        return True
+
+    async def alusta(_h, _e, lisaa):
+        lisaa([Moottori()])
+    assert await async_setup_component(hass, "tts", {})
+    mock_integration(hass, MockModule("koe", async_setup_entry=merkinta))
+    mock_platform(hass, "koe.tts", MockPlatform(async_setup_entry=alusta))
+    mock_platform(hass, "koe.config_flow")
+    e = MockConfigEntry(domain="koe")
+    e.add_to_hass(hass)
+    with mock_config_flow("koe", ConfigFlow):
+        assert await hass.config_entries.async_setup(e.entry_id)
+        await hass.async_block_till_done()
+    data = await K.puhe_wav(hass, ("speak", "tts.koe"), teksti)
+    with wave.open(io.BytesIO(data)) as w:
+        assert w.getframerate() == 24000 and w.getnchannels() == 1 and 0.08 < w.getnframes() / 24000 < 0.15      # HA:n muunnin ajettiin
+    assert puhuttu == [(teksti, kieli)]
+    assert await K.puhe_wav(hass, ("speak", "tts.puuttuu"), "Sauna") is None
+
+
+# ── Sauna ────────────────────────────────────────────────────────────────
+
+@pytest.fixture
+async def sauna(hass, yhdistetty):
+    """k_1 on myös Music Assistantin soitin, k_2 ei. Kodin automaation puhepalvelu on tynkä."""
+    e = er.async_get(hass).async_get_or_create("media_player", "music_assistant", "soitin-1", suggested_object_id="kylpyhuone")
+    er.async_get(hass).async_get_or_create("media_player", "cast", "soitin-2", suggested_object_id="muu")      # sama tunnus eri integraatiossa ei kelpaa
+    hass.states.async_set(e.entity_id, "idle")
+    hass.states.async_set("media_player.ryhma", "idle", {"entity_id": [e.entity_id]})
+    kutsut = []
+
+    async def puhu(kutsu):
+        kutsut.append(kutsu)
+    hass.services.async_register("tts", "speak", puhu)
+    yhdistetty.k.kaynnista()
+    await asyncio.sleep(0.05)
+    yhdistetty.l.pyynnot.clear()
+
+    async def kuuluta(teksti, *kohteet):
+        await hass.services.async_call("tts", "speak", {"entity_id": "tts.x", "media_player_entity_id": list(kohteet), "message": teksti}, blocking=True)
+
+    async def odota():
+        await asyncio.sleep(0.3)
+        return [x[2] for x in yhdistetty.l.kuulutukset()]
+    return types.SimpleNamespace(kuuluta=kuuluta, odota=odota, kutsut=kutsut, t=yhdistetty, soitin=e.entity_id)
+
+
+@pytest.mark.parametrize("teksti", ["Sauna lämpenee", "Sauna on lämmin"])
+async def test_sauna_kuuluu_puuttuvista_kerran(sauna, teksti):
+    # Automaatio kutsuu jokaista kaiutinta erikseen: yksi kuulutus, ja vain kaiuttimeen, johon automaatio ei kuuluta.
+    await sauna.kuuluta(teksti, "media_player.keittio")
+    await sauna.kuuluta(teksti, sauna.soitin)
+    assert await sauna.odota() == [{"laji": "sauna", "kaiuttimet": "k_2"}]
+    assert len(sauna.kutsut) == 2
+    await sauna.kuuluta(teksti, "media_player.keittio")          # toisto hetken päästä ei soi uudelleen
+    assert len(await sauna.odota()) == 1
+    sauna.t.kello[0] += 3600
+    await sauna.kuuluta(teksti, "media_player.keittio")
+    assert len(await sauna.odota()) == 2
+
+
+async def test_sauna_ryhman_kautta_ja_tavoittamaton(hass, sauna):
+    await sauna.kuuluta("Sauna on lämmin", "media_player.ryhma")
+    assert (await sauna.odota())[-1]["kaiuttimet"] == "k_2"
+    hass.states.async_set(sauna.soitin, "unavailable")
+    await sauna.kuuluta("Sauna lämpenee", "media_player.ryhma")
+    assert (await sauna.odota())[-1]["kaiuttimet"] == "k_1,k_2"
+
+
+async def test_sauna_kaikki_jo_kohteena(sauna):
+    sauna.t.l.kaiuttimet.pop()
+    await sauna.kuuluta("Sauna on lämmin", sauna.soitin)
+    assert await sauna.odota() == []
+
+
+async def test_muu_kuulutus_ja_virhe_eivat_hairitse(sauna, monkeypatch, caplog):
+    await sauna.kuuluta("Joku on ovella", "media_player.keittio")
+    await sauna.kuuluta("Palohälytys! Sauna: savua havaittu. Valmistaudu poistumaan.", "media_player.keittio")
+    assert await sauna.odota() == []
+    monkeypatch.setattr(K, "OSOITE", "http://127.0.0.1:9/api/v1")
+    await sauna.kuuluta("Sauna on lämmin", "media_player.keittio")
+    await sauna.odota()
+    assert len(sauna.kutsut) == 3 and "Traceback" not in caplog.text
+
+
+async def test_ilman_lisaosaa_mikaan_ei_muutu(hass, talo):
+    talo.k.kaynnista()
+    hass.bus.async_fire("call_service", {"domain": "tts", "service": "speak", "service_data": {"message": "Sauna on lämmin", "media_player_entity_id": "media_player.a"}})
+    await asyncio.sleep(0.2)
+    assert talo.l.pyynnot == []

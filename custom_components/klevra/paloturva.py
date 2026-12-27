@@ -32,6 +32,8 @@ ILMANVAIHTO_DOMAINIT = ("fan",)
 # kuitattu. LK:n moottori liikkuu 10–30 s, ja pilvi raportoi viiveellä (Home 1 19.12.2026).
 SULKU_KUITTAUS_S = 120
 SULKU_KUITTAUS_VALI_S = 5
+# 🔊 Kaiutinlisäosan kuulutuksen aikaraja (puheen teko ja lähetys). Sen jälkeen samat kaiuttimet saavat kuulutuksen Home Assistantista.
+SUORA_RAJA_S = 12
 _juokseva = itertools.count(1)
 
 
@@ -44,6 +46,8 @@ class PaloturvaHallinta:
         self._purut = []
         self._ennen = {}               # ilmanvaihdon tilat ennen hälytystä (palautus)
         self._volyymit = {}            # kaiuttimien äänenvoimakkuudet ennen kuulutusta
+        self._suora_n = 0              # kasvaa, kun hälytys loppuu: kesken jäänyt kaiutinlisäosan kuulutus ei enää soi
+        self._varalla = set()          # lisäosan kaiuttimet, joihin kuulutettiin Home Assistantista, koska lisäosa ei soittanut
         self.viimeisin_virhe = None
 
     # ── Varasto ja kuuntelu ──────────────────────────────────────────────────
@@ -255,8 +259,12 @@ class PaloturvaHallinta:
         k["venttiili"] = {"entity": v, "nimi": self.nimi(v), "tila": self.venttiilin_tila(v)} if v else None
         k["kaiuttimet"] = [{"entity": x["entity_id"], "nimi": x["nimi"], "tila": x["tila"], "valittu": x["entity_id"] in valitut}
                            for x in _kaikki_k]
-        k["kuulutus_mahdollinen"] = bool(valitut and puhe)
-        k["kuulutus_syy"] = None if valitut and puhe else ("ei_kaiuttimia" if not valitut else "ei_puhetta")
+        kl = self._lisaosa()
+        k["suorat_kaiuttimet"] = [{"tunnus": x["tunnus"], "nimi": x.get("nimi"), "kuuluu": x.get("kuuluu") is True, "selite": x.get("selite")}
+                                  for x in (kl.tunnetut if kl is not None else [])]
+        suora = any(x["kuuluu"] for x in k["suorat_kaiuttimet"])
+        k["kuulutus_mahdollinen"] = bool(valitut and puhe) or suora
+        k["kuulutus_syy"] = None if k["kuulutus_mahdollinen"] else ("ei_kaiuttimia" if not valitut else "ei_puhetta")
         k["lukot"] = [{"entity": t.entity_id, "nimi": t.attributes.get("friendly_name") or t.entity_id, "tila": t.state}
                       for t in self.hass.states.async_all("lock")]
         k["hiljennys_kaikki"] = bool(k["varoittimet"]) and all(x["hiljennys"] for x in k["varoittimet"])
@@ -298,9 +306,11 @@ class PaloturvaHallinta:
         if self.p.aktiivinen:
             raise PaloVirhe("halytys_kaynnissa")
         _k, valitut = self.kaiuttimet()
-        if not valitut:
+        kl = self._lisaosa()
+        suora = kl is not None and bool(kl.tunnetut)
+        if not valitut and not suora:
             raise PaloVirhe("ei_kaiuttimia")
-        if not self.puhe():
+        if not self.puhe() and not suora:
             raise PaloVirhe("ei_puhetta")
         await self._kuuluta(testikuulutus(str(huone)[:40] if huone else None), testi=True)
         self.p._kirjaa(time.time(), "testi")
@@ -473,9 +483,55 @@ class PaloturvaHallinta:
                 self._ennen["_sireeni"] = s
                 self._kutsu(s.split(".", 1)[0], "turn_on", {"entity_id": s})
 
+    def _lisaosa(self):
+        """🔊 Kaiutinlisäosa (kaiuttimet.py), kun se on otettu käyttöön, muuten None."""
+        kl = self.hass.data.get("klevra_kaiuttimet")
+        return kl if kl is not None and kl.kaytossa else None
+
+    def _samat(self, kl):
+        """{lisäosan tunnus: media_player}. Virhe → tyhjä: silloin kuulutetaan kuten ilman lisäosaa."""
+        try:
+            return kl.samat() if kl is not None else {}
+        except Exception as e:  # noqa: BLE001 — lisäosa ei saa estää kuulutusta
+            _LOGGER.warning("Klevra-paloturva: lisäosan kaiuttimia ei tunnistettu (%s)", type(e).__name__)
+            return {}
+
     async def _kuuluta(self, teksti, testi=False):
         _k, valitut = self.kaiuttimet()
         puhe = self.puhe()
+        kl = self._lisaosa()
+        samat = {t: e for t, e in self._samat(kl).items() if e in valitut}
+        # 🔴 Muut kaiuttimet heti, kuten ennen. Lisäosan omat kaiuttimet soittaa lisäosa, jotta sama kaiutin ei kuuluta kahdesti.
+        self._soita([e for e in valitut if e not in samat.values()], puhe, teksti, testi)
+        if kl is not None:
+            self.hass.async_create_task(self._kuuluta_suoraan(kl, samat, puhe, teksti, testi, self._suora_n))
+
+    async def _kuuluta_suoraan(self, kl, samat, puhe, teksti, testi, n):
+        """Lisäosan kaiuttimet ilman Music Assistantia. Mihin lisäosa ei soittanut, sinne kuulutetaan Home Assistantista."""
+        kuuluvat = set()
+        lahti = False
+
+        def jatkuu():
+            nonlocal lahti
+            lahti = n == self._suora_n
+            return lahti
+        try:
+            async with asyncio.timeout(SUORA_RAJA_S):
+                kuuluvat = await kl.kuuluta("muu" if testi else "palo", teksti, puhe=puhe, jatkuu=jatkuu,
+                                            voimakkuus=None if testi else self.p.asetukset["aanenvoimakkuus"])
+        except Exception as e:  # noqa: BLE001 — varatie alla
+            self.viimeisin_virhe = {"aika": int(time.time()), "palvelu": "kaiuttimet", "viesti": "Klevra Kaiuttimet ei vastannut."}
+            _LOGGER.warning("Klevra-paloturva: kaiutinlisäosa ei kuuluttanut (%s)", type(e).__name__)
+        if n != self._suora_n:
+            if lahti and not testi and not self.p.aktiivinen:
+                await kl.palo_ohi(lambda: not self.p.aktiivinen)        # kuitattiin lähetyksen aikana: lisäosa ei saa jäädä hälytystilaan
+            return
+        jaaneet = [e for t, e in samat.items() if t not in kuuluvat]
+        if not testi:
+            self._varalla |= set(jaaneet)
+        self._soita(jaaneet, puhe, teksti, testi)
+
+    def _soita(self, valitut, puhe, teksti, testi):
         if not valitut or not puhe:
             return
         taso = self.p.asetukset["aanenvoimakkuus"] / 100
@@ -493,6 +549,14 @@ class PaloturvaHallinta:
 
     def _hiljaisuus(self, syy):
         _k, valitut = self.kaiuttimet()
+        kl = self._lisaosa()
+        self._suora_n += 1
+        if kl is not None:
+            # Lisäosa palauttaa omien kaiuttimiensa musiikin itse, joten niitä ei pysäytetä.
+            omat = set(self._samat(kl).values()) - self._varalla
+            valitut = [e for e in valitut if e not in omat]
+            self.hass.async_create_task(kl.palo_ohi(lambda: not self.p.aktiivinen))
+        self._varalla = set()
         if valitut:
             self._kutsu("media_player", "media_stop", {"entity_id": valitut})
         for e, taso in list(self._volyymit.items()):

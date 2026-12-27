@@ -413,6 +413,18 @@ async def _kaynnista_merkinta(hass, entry):
         hass.data[NOPEUS_AVAIN] = nettinopeus
     except Exception as e:  # noqa: BLE001
         _LOGGER.warning("Klevra: nopeusmittaus ei käynnistynyt (%s)", type(e).__name__)
+    # 🔊 Kaiutinlisäosa (kaiuttimet.py). Ilman lisäosaa ei tee mitään. Virhe ei saa estää käynnistystä.
+    try:
+        from .kaiuttimet import AVAIN as KAIUTIN_AVAIN, Kaiuttimet
+
+        if hass.data.get(KAIUTIN_AVAIN) is not None:
+            hass.data[KAIUTIN_AVAIN].lopeta()          # merkinnän uudelleenlataus: vanha kuuntelija pois
+        kaiuttimet = Kaiuttimet(hass)
+        await kaiuttimet.lataa()
+        kaiuttimet.kaynnista()
+        hass.data[KAIUTIN_AVAIN] = kaiuttimet
+    except Exception as e:  # noqa: BLE001
+        _LOGGER.warning("Klevra: kaiuttimet eivät käynnistyneet (%s)", type(e).__name__)
     # ⚡ 1.16.0: arvioitu teho ja energia laitteille ilman omaa mittausta (sensor.py, asetus «Laitteiden tehot»).
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
     # 🌀 1.23.0: oppiva kylpyhuoneen puhallin kotona (puhallin.py, oppiva.py).
