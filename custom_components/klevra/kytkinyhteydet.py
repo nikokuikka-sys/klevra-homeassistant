@@ -2,7 +2,7 @@
 
 Kaikki kytkimet: ZHA, Zigbee2MQTT, Z-Wave ja tapahtumaentiteetit (Shelly, Matter, Hue …).
 🔴 Vain luku ja kuuntelu: ei yhtään ohjausta. Ainoa radioliikenne on yhden kytkimen yhteystaulukon luku, ja sekin vain omistajan aloittamassa
-kokeilussa heti sen kytkimen painalluksen jälkeen, kun se on hereillä: enintään TAULUKON_SIVUJA kyselyä peräkkäin, ei uusintoja.
+kokeilussa: heti sen kytkimen painalluksen jälkeen, tai jos painallus ei kuulu kotiin, enintään kolme yksittäistä yritystä minuutin aikana.
 🔴 Painallukset pysyvät kotona: enintään 7 vuorokautta, vain omistajalle, ei lokiin. Asetus pois poistaa ne heti.
 """
 from __future__ import annotations
@@ -22,6 +22,8 @@ AVAIN = "klevra_kytkinkuuntelu"
 VARASTO, TALLENNUS_S = "klevra.kytkinpainallukset", 1800
 VALOT = ("light", "switch", "fan")
 KONTEKSTEJA, KYTKIMIA, AUTOMAATIOITA = 400, 120, 200
+#: Yhteyksien luku, kun kytkimen painallus ei kuulu kotiin (se on sidottu vain valoon): enintään näin monta yksittäistä kyselyä kokeilun aikana.
+HILJAA_YRITYKSET_S = (6, 20, 40)
 KOE_S, KOE_ODOTUS_S, KOE_RIVEJA = 60, 5.0, 50
 TAULUKON_SIVUJA, TAULUKON_AIKA_S = 6, 6.0
 Z2M = "zigbee2mqtt"
@@ -616,7 +618,9 @@ class Kytkinkuuntelu:
             self._koe.kerro()
         if laite_id is not None and self._rekisteri().async_get(laite_id) is None:
             raise KytkinVirhe("laitetta_ei_loydy")
-        self._koe = _Koe(nyt, laite_id, bool(lue and laite_id))
+        k = self._koe = _Koe(nyt, laite_id, bool(lue and laite_id))
+        if k.yhteydet:
+            self.hass.async_create_background_task(self._lue_hiljaa(k), "klevra_kytkimen_yhteydet_hiljaa")
         return self.koe_tila()
 
     def koe_tila(self):
@@ -641,6 +645,21 @@ class Kytkinkuuntelu:
             raise KytkinVirhe("kokeilua_ei_ole")
         return self.koe_tila()
 
+    async def _lue_hiljaa(self, k):
+        """Omistaja pyysi lukua, mutta painallus ei kuulu kotiin: suoraan valoon sidottu kytkin ei lähetä kotiin mitään.
+        Omistajaa pyydetään painamaan toistuvasti, ja kytkin hakee sille odottavan kyselyn herätessään."""
+        for s in HILJAA_YRITYKSET_S:
+            await asyncio.sleep(max(0, k.alku + s - time.time()))
+            if self._koe is not k or k.yhteydet != "odottaa_painallusta" or not self.kaytossa:
+                return
+            try:
+                v = await self.lue_taulukko(k.laite)
+            except Exception:  # noqa: BLE001
+                v = "ei_vastannut"
+            if v != "ei_vastannut" and k.yhteydet == "odottaa_painallusta":
+                k.yhteydet = v
+                k.kerro()
+
     async def _lue_kokeessa(self, k):
         try:
             k.yhteydet = await self.lue_taulukko(k.laite)
@@ -650,7 +669,7 @@ class Kytkinkuuntelu:
         k.kerro()
 
     async def lue_taulukko(self, laite_id):
-        """Kytkimen oma yhteystaulukko (Mgmt_Bind_req). 🔴 Vain heti painalluksen jälkeen. Yksi luku kerrallaan, ei uusintaa."""
+        """Kytkimen oma yhteystaulukko (Mgmt_Bind_req). 🔴 Vain omistajan kokeilussa. Yksi luku kerrallaan, ei uusintaa."""
         from homeassistant.components.zha.helpers import get_zha_gateway
 
         laite = self._rekisteri().async_get(laite_id)

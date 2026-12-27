@@ -185,6 +185,23 @@ async def test_nukkuva_ei_vastaa_eika_uusita(hass, koti):
     assert koti.kuuntelu.koe_tila()["yhteydet"] == "ei_vastannut" and len(koti.zdo["uni"].kutsut) == 1 and koti.kuuntelu.taulut == {}
 
 
+async def test_suoraan_valoon_sidottu_luetaan_ilman_painallusta(hass, koti, monkeypatch):
+    """Painallus ei kuulu kotiin: enintään kolme yksittäistä kyselyä, ja vain omistajan pyytämässä kokeilussa."""
+    monkeypatch.setattr(Y, "HILJAA_YRITYKSET_S", (0, 0, 0))
+    await kaynnista(koti)
+    koti.zdo["k1"].virhe = TimeoutError()
+    await koti.h._kytkin_kokeilu({"laite_id": koti.laite["k1"].id, "lue_yhteydet": True})
+    await hass.async_block_till_done(wait_background_tasks=True)
+    assert len(koti.zdo["k1"].kutsut) == 3 and koti.kuuntelu.koe_tila()["yhteydet"] == "odottaa_painallusta"
+    koti.zdo["k2"].sivut = [[sidos(1, VALO)]]
+    await koti.h._kytkin_kokeilu({"laite_id": koti.laite["k2"].id, "lue_yhteydet": True})
+    await hass.async_block_till_done(wait_background_tasks=True)
+    assert len(koti.zdo["k2"].kutsut) == 1 and koti.kuuntelu.koe_tila()["yhteydet"] == "luettu"
+    await koti.h._kytkin_kokeilu({"laite_id": koti.laite["uni"].id})
+    await hass.async_block_till_done(wait_background_tasks=True)
+    assert not koti.zdo["uni"].kutsut
+
+
 async def test_seuranta_pois_poistaa_ja_sailyy(hass, koti, hass_storage):
     await kaynnista(koti)
     koti.paina("k1", "on")
