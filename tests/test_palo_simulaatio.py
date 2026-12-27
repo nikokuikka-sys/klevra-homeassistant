@@ -935,6 +935,21 @@ def test_marka_kuitattu_ja_kuivunut_kuulutetaan_vuorollaan():
     assert kuulutukset(hass) == [P.KERRAN["halytys_ohi"]]
 
 
+def test_kuittaamattomat_palvelimelle():
+    """Palvelin toistaa puhelinilmoitusta tämän tiedon mukaan: rivi katoaa vasta kuittauksesta."""
+    hass, pt = koti(venttiili=False); e = "binary_sensor.kph_vuoto"
+    assert pt.kuittaamatta() == {"palo": None, "vuodot": []}
+    hass.aseta(e, "on"); aja(hass); hass.aseta(e, "off"); aja(hass)
+    hass.aseta("binary_sensor.keittio_savu", "on"); aja(hass); hass.aseta("binary_sensor.keittio_savu", "off"); aja(hass)
+    k = pt.kuittaamatta()
+    assert k["palo"] == {"alkoi": int(pt.p.alkoi), "laji": "savu", "huoneet": ["Keittiö"], "normaalit": True}
+    assert [(x["entity"], x["huone"], x["kuivunut"]) for x in k["vuodot"]] == [(e, "Kylpyhuone", True)]
+    aja(hass, pt.aseta({"ilmoitus": False})); assert pt.kuittaamatta()["palo"] is None and pt.kuittaamatta()["vuodot"]
+    aja(hass, pt.aseta({"ilmoitus": True}))
+    aja(hass, pt.kuittaa()); assert pt.kuittaamatta()["palo"] is None and pt.kuittaamatta()["vuodot"]
+    aja(hass, pt.kuittaa_vuoto([e])); assert pt.kuittaamatta() == {"palo": None, "vuodot": []}
+
+
 def test_palo_ohittaa_vesivuodon():
     hass, pt = koti(venttiili=False)
     hass.aseta("binary_sensor.kph_vuoto", "on"); aja(hass)

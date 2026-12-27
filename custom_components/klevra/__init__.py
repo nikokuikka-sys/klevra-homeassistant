@@ -126,6 +126,13 @@ def _lisaosa_tiedot(hass, hallinta=None):
     su = hass.data.get("klevra_suojatut")
     if su is not None:
         t["suojatut"] = su.tunniste()
+    # 🔥 1.166.0: kuittaamaton palohälytys ja vesivuoto. Palvelin toistaa ilmoitusta puhelimiin, kunnes tieto muuttuu.
+    pt = hass.data.get("klevra_paloturva")
+    if pt is not None:
+        try:
+            t["kuittaamatta"] = pt.kuittaamatta()
+        except Exception as e:  # noqa: BLE001 – lisätieto ei saa estää havaintoja
+            _LOGGER.warning("Klevra: kuittaamattomia hälytyksiä ei saatu palvelimelle: %s", type(e).__name__)
     # 🎵 Viimeisten soittopyyntöjen tulos, siirto toisesta huoneesta (soittovuoro.py) ja syy, miksi musiikki ei soi (soittosyy.py). Yksi rivi pyyntöä kohden.
     sv = hass.data.get("klevra_soittovuoro")
     if sv is not None:

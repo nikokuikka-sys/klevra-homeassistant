@@ -835,6 +835,14 @@ class PaloturvaHallinta:
                            "teksti": f"Vuoto: {paikka}. Venttiili on kiinni. Avaa vesi Klevra Homesta, kun vuoto on korjattu.",
                            "aika": int(time.time()), "kriittinen": True, "huoneet": [huone] if huone else []}, self.p.asetukset)
 
+    def kuittaamatta(self):
+        """Palvelimelle jokaisessa sillan kutsussa: mikä hälytys odottaa kuittausta. Palvelin toistaa puhelinilmoitusta tästä, kunnes rivi katoaa."""
+        palo = None
+        if self.p.aktiivinen and self.p.asetukset["ilmoitus"]:
+            palo = {"alkoi": int(self.p.alkoi or 0), "laji": self.p.laji(), "huoneet": self.p.huoneet()[:10], "normaalit": self.p.normaalit()}
+        return {"palo": palo, "vuodot": [{"entity": e, "nimi": self.nimi(e), "huone": r.get("huone"), "aika": int(r.get("aika") or 0), "kuivunut": bool(r.get("ohi"))}
+                                         for e, r in sorted(self.p.vuodot.items())][:20]}
+
     def _vuoto_ilmoitus(self, eid):
         """Hälytin (1.56.0) ilmoittaa jo vuodosta, jos anturi on sen vuotoanturi → ei toista ilmoitusta.
         Vesisulusta kerrotaan aina."""
@@ -853,7 +861,7 @@ class PaloturvaHallinta:
             otsikko = "💧 Vesivuoto: " + paikka
             teksti = ("Klevra sulkee veden automaattisesti. Tarkista paikka." if suljettu
                       else "Vuotoanturi havaitsi kosteutta. Tarkista paikka heti.")
-        self._ilmoita({"aihe": "vuoto", "otsikko": otsikko, "teksti": teksti, "aika": int(time.time()),
+        self._ilmoita({"aihe": "vuoto", "anturit": [eid], "otsikko": otsikko, "teksti": teksti, "aika": int(time.time()),
                        "kriittinen": True, "huoneet": [huone] if huone else []}, self.p.asetukset)
 
     def _tapahtuma(self, avain, huoneet=(), viive_s=0):
