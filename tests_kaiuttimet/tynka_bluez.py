@@ -1,0 +1,168 @@
+"""BlueZin tynkä oikealla D-Bus-väylällä. Yhdistetty kaiutin saa PulseAudioon nielun samalla nimellä kuin HAOSissa."""
+
+import asyncio
+import subprocess
+
+from dbus_fast import BusType, Message, MessageType, Variant
+from dbus_fast.aio import MessageBus
+
+A2DP = "0000110b-0000-1000-8000-00805f9b34fb"
+
+
+def pactl(*a):
+    return subprocess.run(["pactl", *a], capture_output=True, text=True, check=True).stdout.strip()
+
+
+class Kaiutin:
+    def __init__(self, osoite, nimi, luokka=0x240414, uuid=(A2DP,), virta=True, varattu=False, torjuu=False, aani=True):
+        self.osoite, self.nimi, self.luokka, self.uuid = osoite, nimi, luokka, list(uuid)
+        self.virta, self.varattu, self.torjuu, self.aani = virta, varattu, torjuu, aani
+        self.moduuli = None
+        self.rssi = -50
+
+    @property
+    def nielu(self):
+        return f"bluez_sink.{self.osoite.replace(':', '_')}.a2dp_sink"
+
+
+class TynkaBluez:
+    def __init__(self, sovittimet=(("hci0", "00:00:5E:00:53:01"),)):
+        self.sovittimet = {f"/org/bluez/{n}": o for n, o in sovittimet}
+        self.laitteet = {}            # polku → Kaiutin (maailmassa olevat)
+        self.tunnetut = {}            # polku → ominaisuudet (BlueZin muistissa)
+        self.kutsut = []
+        self.haku = {}
+        self.suodatin = None
+        self.agentti = None
+        self.kysy_agentilta = None    # polku, josta agentilta kysytään (None = paritettava laite)
+        self.akku = {}
+
+    async def kaynnista(self):
+        self.bus = await MessageBus(bus_type=BusType.SYSTEM).connect()
+        self.bus.add_message_handler(self._viesti)
+        await self.bus.request_name("org.bluez")
+        return self
+
+    def lisaa(self, k, sovitin="hci0"):
+        self.laitteet[f"/org/bluez/{sovitin}/dev_{k.osoite.replace(':', '_')}"] = k
+        return k
+
+    def _polku(self, k):
+        return next(p for p, x in self.laitteet.items() if x is k)
+
+    def signaali(self, polku, raja, jasen, sig, runko):
+        self.bus.send(Message(message_type=MessageType.SIGNAL, path=polku, interface=raja, member=jasen, signature=sig, body=runko))
+
+    def _muuta(self, polku, **o):
+        self.tunnetut[polku].update(o)
+        self.signaali(polku, "org.freedesktop.DBus.Properties", "PropertiesChanged", "sa{sv}as",
+                      ["org.bluez.Device1", {a: _v(a, b) for a, b in o.items()}, []])
+
+    def _nay(self, polku):
+        k = self.laitteet[polku]
+        if polku not in self.tunnetut:
+            self.tunnetut[polku] = {"Address": k.osoite, "Name": k.nimi, "Class": k.luokka, "UUIDs": k.uuid, "Paired": False,
+                                    "Trusted": False, "Connected": False, "RSSI": k.rssi}
+            self.signaali("/", "org.freedesktop.DBus.ObjectManager", "InterfacesAdded", "oa{sa{sv}}",
+                          [polku, {"org.bluez.Device1": {a: _v(a, b) for a, b in self.tunnetut[polku].items()}}])
+        else:
+            self._muuta(polku, RSSI=k.rssi)
+
+    def yhdisty(self, k):
+        """Kaiutin yhdistyy (myös omasta aloitteestaan)."""
+        if k.aani and k.moduuli is None:
+            k.moduuli = pactl("load-module", "module-null-sink", f"sink_name={k.nielu}", "rate=48000")
+        self._muuta(self._polku(k), Connected=True)
+
+    def katkea(self, k):
+        if k.moduuli is not None:
+            pactl("unload-module", k.moduuli)
+            k.moduuli = None
+        if self._polku(k) in self.tunnetut:
+            self._muuta(self._polku(k), Connected=False)
+
+    def _viesti(self, m):
+        if m.message_type is not MessageType.METHOD_CALL or not str(m.path).startswith(("/org/bluez", "/")) or m.interface == "org.freedesktop.DBus":
+            return None
+        if m.destination not in ("org.bluez", self.bus.unique_name):
+            return None
+        self.kutsut.append((m.path, m.member, list(m.body)))
+        asyncio.get_running_loop().create_task(self._vastaa(m))
+        return True
+
+    async def _vastaa(self, m):
+        try:
+            sig, runko = await self._tee(m) or ("", [])
+            self.bus.send(Message.new_method_return(m, sig, runko))
+        except _V as e:
+            self.bus.send(Message.new_error(m, e.nimi, e.teksti))
+
+    async def _tee(self, m):
+        k, t = self.laitteet.get(m.path), self.tunnetut.get(m.path)
+        if m.member == "GetManagedObjects":
+            o = {p: {"org.bluez.Adapter1": {"Address": Variant("s", a), "Alias": Variant("s", "testi"), "Powered": Variant("b", True)}}
+                 for p, a in self.sovittimet.items()}
+            for p, d in self.tunnetut.items():
+                o[p] = {"org.bluez.Device1": {a: _v(a, b) for a, b in d.items()}}
+                if p in self.akku:
+                    o[p]["org.bluez.Battery1"] = {"Percentage": Variant("y", self.akku[p])}
+            return "a{oa{sa{sv}}}", [o]
+        if m.member == "RegisterAgent":
+            self.agentti = (m.sender, m.body[0])
+        elif m.member == "SetDiscoveryFilter":
+            self.suodatin = {a: b.value for a, b in m.body[0].items()}
+        elif m.member == "StartDiscovery":
+            self.haku[m.path] = True
+            await asyncio.sleep(0.2)
+            for p, x in self.laitteet.items():
+                if p.startswith(m.path + "/") and x.virta and not x.varattu:
+                    self._nay(p)
+        elif m.member == "StopDiscovery":
+            self.haku[m.path] = False
+        elif m.member == "Pair":
+            if not k.virta or k.varattu:
+                raise _V("org.bluez.Error.ConnectionAttemptFailed", "Page Timeout")
+            if k.torjuu:
+                raise _V("org.bluez.Error.AuthenticationFailed", "Authentication Failed")
+            v = await self.bus.call(Message(destination=self.agentti[0], path=self.agentti[1], interface="org.bluez.Agent1",
+                                            member="RequestConfirmation", signature="ou", body=[self.kysy_agentilta or m.path, 123456]))
+            if v.message_type is MessageType.ERROR:
+                raise _V("org.bluez.Error.AuthenticationRejected", "Authentication Rejected")
+            self._muuta(m.path, Paired=True)
+        elif m.member == "Connect":
+            if any(self.haku.values()):
+                raise _V("org.bluez.Error.InProgress", "br-connection-busy")
+            if not k.virta:
+                await asyncio.sleep(0.3)
+                raise _V("org.bluez.Error.Failed", "br-connection-page-timeout")
+            if k.varattu:
+                raise _V("org.bluez.Error.Failed", "br-connection-refused")
+            self.yhdisty(k)
+        elif m.member == "Disconnect":
+            self.katkea(k)
+        elif m.member == "RemoveDevice":
+            p = m.body[0]
+            if p in self.laitteet:
+                self.katkea(self.laitteet[p])
+            self.tunnetut.pop(p, None)
+            self.signaali("/", "org.freedesktop.DBus.ObjectManager", "InterfacesRemoved", "oas", [p, ["org.bluez.Device1"]])
+        elif m.member == "Set":
+            if t is not None:
+                self._muuta(m.path, **{m.body[1]: m.body[2].value})
+        return None
+
+    def sulje(self):
+        for k in self.laitteet.values():
+            if k.moduuli is not None:
+                pactl("unload-module", k.moduuli)
+                k.moduuli = None
+        self.bus.disconnect()
+
+
+class _V(Exception):
+    def __init__(self, nimi, teksti):
+        self.nimi, self.teksti = nimi, teksti
+
+
+def _v(a, b):
+    return Variant({"Class": "u", "UUIDs": "as", "RSSI": "n"}.get(a, "b" if isinstance(b, bool) else "s"), b)
