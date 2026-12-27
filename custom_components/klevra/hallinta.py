@@ -6154,6 +6154,22 @@ class Hallinta:
             raise Hylatty("music_assistant_virhe", {"virhe": str(e)[:200]}) from None
         return {"ma": True, "soittolistat": soittolistat(v), "soittimet": soittimet[:50]}
 
+    async def _musiikki_haku(self, tiedot):
+        from . import musiikkihaku
+
+        try:
+            return await musiikkihaku.hae(self.hass, tiedot)
+        except musiikkihaku.HakuVirhe as e:
+            raise Hylatty(str(e)) from None
+
+    async def _musiikki_jono(self, tiedot):
+        from . import musiikkihaku
+
+        try:
+            return await musiikkihaku.jono(self.hass, tiedot, self.jaettu)
+        except musiikkihaku.HakuVirhe as e:
+            raise Hylatty(str(e)) from None
+
     async def _sovellukset(self, _tiedot):
         if "hassio" not in set(getattr(self.hass.config, "components", set()) or set()):
             return {"supervisor": False, "sovellukset": []}

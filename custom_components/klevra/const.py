@@ -722,6 +722,8 @@ HALLINTA_TOIMINNOT = (
     "sovellus_kaynnistys_auto",  # {slug, auto}
     # ── HALLINTA 52: musiikki (Music Assistant) ──
     "musiikki_soittolistat",  # MA:n soittolistat {nimi, uri, kuva} ja MA-soittimet {entity_id, nimi}; ei MA → ma: false
+    "musiikki_haku",          # {haku, raja}: kappaleet, artistit, albumit, listat ja radiot (musiikkihaku.py)
+    "musiikki_jono",          # {entity_id}: nyt soiva ja seuraavat 20
     # ── 🎵 HALLINTA 57: Music Assistant -liitos sovelluksesta (taustatyö + tila) ──
     "musiikki_liita",         # käynnistää liitoksen taustalle (varasto, asennus, käynnistys, integraatio) ja palaa heti
     "musiikki_tila",          # vaihe, viimeisin virhe, asennettu/tila, integraatio, MA:n käyttöönotto, Spotify
