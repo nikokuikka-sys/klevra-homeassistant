@@ -496,14 +496,14 @@ def main(argit=None):
             print("VIRHE " + v)
         if puuttuvat:
             print(f"PUUTTUU {len(puuttuvat)} tiedostoa, esim. {', '.join(puuttuvat[:3])}")
-        if not virheet and not puuttuvat:
-            print("Kaikki kunnossa.")
-        return 1 if virheet or puuttuvat else 0
+        if not virheet:
+            print("Kaikki kunnossa." if not puuttuvat else "Muut ovat kunnossa. Puuttuvat puhutaan kodin puhepalvelulla.")
+        return 1 if virheet else 0
     if o.palvelimelta:
         viat, puuttuu = palvelimelta(luettelo, lue(o.palvelimelta), tehdyt, o.kansio, kielet, PALVELIN)
         if puuttuu:
-            print(f"Palvelimella ei ole vielä {len(puuttuu)} ääntä, esim. {', '.join(puuttuu[:3])}. Aja myöhemmin uudelleen.")
-        return 1 if viat or puuttuu else 0
+            print(f"Palvelimella ei ole vielä {len(puuttuu)} ääntä, esim. {', '.join(puuttuu[:3])}. Ne puhutaan kodin puhepalvelulla. Aja myöhemmin uudelleen.")
+        return 1 if viat else 0
     asetukset = lue(o.asetukset, {})
     if o.nayte:
         nayte(luettelo, o.nayte, *([x for x in (y or "").split(",") if x] for y in (o.aanet, o.mallit)), o.lause, asetukset, o.ulos, o.kuiva, o.haku)

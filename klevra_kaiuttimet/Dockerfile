@@ -11,6 +11,8 @@ RUN pip3 install --no-cache-dir --no-deps --only-binary :all: -r /tmp/requiremen
 
 COPY kaiuttimet /opt/klevra/kaiuttimet
 COPY aanet /opt/klevra/aanet
+# Vain varoitus rakennuslokiin, ei virhettä: ilman Ogg-tukea lisäosa toimii ja kuulutukset puhutaan.
+RUN cd /opt/klevra && python3 -B -c "import sys; from kaiuttimet import purku; sys.exit(not purku.toimii())" || echo "VAROITUS: valmiita kuulutuksia ei voi lukea tässä kuvassa (libsndfile). Kuulutukset puhutaan."
 COPY KOLMANNET-OSAPUOLET.md /opt/klevra/
 COPY run.sh /run.sh
 RUN chmod a+x /run.sh

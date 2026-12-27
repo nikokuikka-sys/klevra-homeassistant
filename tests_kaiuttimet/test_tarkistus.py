@@ -104,7 +104,7 @@ async def test_halytys_kesken_testin(talo, bluez, lyhyt, laji):
     async with Kuuntelija(b) as nb:            # ennen testiä: lepäävää kaiutinta ei voi nauhoittaa
         t = await talo("POST", f"kaiuttimet/{x}/tarkista")
         await odota(lambda: lepaa(talo), 5)
-        hetki, hz = time.monotonic(), 520 if laji == "palo" else 300
+        hetki, hz = time.monotonic(), 3000 if laji == "palo" else 300
         # Vastaus odottaa myös kaiutinta, jota ei nauhoiteta: tyhjä nielu lukee silloin 2 s lohkoina. Siksi aika mitataan äänestä.
         pyynto = asyncio.create_task(talo("POST", "kuulutus", {"laji": "palo"}) if laji == "palo" else talo(
             "POST", "kuulutus", data=puhe(3), params={"laji": "sauna"}, headers={"Content-Type": "audio/wav"}))
@@ -335,7 +335,7 @@ async def test_palohalytys_keskeyttaa_siirron_haun(talo, bluez):
     await odota(lambda: bluez.haku.get("/org/bluez/hci1"))
     async with Kuuntelija(k) as n:
         await talo("POST", "kuulutus", {"laji": "palo"})
-        await odota(lambda: voima(n.data[-9600:], 520) > 500, 3, "hälytys kuuluu entisen sovittimen kautta")
+        await odota(lambda: voima(n.data[-9600:], 3000) > 500, 3, "hälytys kuuluu entisen sovittimen kautta")
     assert (await talo.valmis(t))["tila"] != "valmis"
     await odota(lambda: not bluez.haku.get("/org/bluez/hci1"), 5, "haku pysähtyi")
     assert VANHA in bluez.tunnetut

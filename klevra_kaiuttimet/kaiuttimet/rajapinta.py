@@ -151,6 +151,8 @@ async def _kuulutus(p):
             raise
         voimakkuus = kohteet = None
     huoneet = o.get("huoneet")
+    if isinstance(huoneet, str):               # kyselyssä pilkulla erotettuina, kuten kaiuttimet
+        huoneet = [x.strip() for x in huoneet.split(",") if x.strip()]
     asetukset = {"voimakkuus": voimakkuus, "tunnukset": kohteet, "avain": o["avain"] if isinstance(o.get("avain"), str) else None, "kieli": o.get("kieli") or "fi",
                  "huoneet": [x for x in huoneet if isinstance(x, str)] if isinstance(huoneet, list) else []}
     if palo:

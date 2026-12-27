@@ -291,3 +291,175 @@ async def test_kuitattu_soi_kerran_ja_uusi_halytys_keskeyttaa(talo, bluez, kiele
         assert o["kaiuttimet"][0]["syy"] == "varattu" and kk.nyt.laji == uusi
         await talo("POST", ohi)
         await rauha(talo)
+
+
+# ── Kuittaus ja puutteet lukemisen aikana (katselmus 27.12.2026) ──
+
+def hidas(monkeypatch, viive):
+    """Äänitteen luku kestää `viive` sekuntia. Palauttaa kutsulaskurin."""
+    aito, luettu = K.sarja, []
+
+    def sarja(*a):
+        luettu.append(a)
+        time.sleep(viive[0])
+        return aito(*a)
+    monkeypatch.setattr(K, "sarja", sarja)
+    return luettu
+
+
+HALYTYS = {"palo": {"laji": "palo", "avain": "palo_savu", "vali_s": 30, "halytys": "1"}, "vesi": {"laji": "vesi", "avain": "vesivuoto", "vali_s": 30}}
+
+
+@pytest.mark.parametrize("laji", ["palo", "vesi"])
+@pytest.mark.parametrize("missa", ["luku", "testin_keskeytys"])
+async def test_kuittaus_ennen_kuin_aani_alkaa(talo, bluez, kielet, monkeypatch, laji, missa):
+    x = await talo.lisaa(bluez.lisaa(Kaiutin(A, "E")), "Olohuone")
+    kk, ennen = talo.p.kaiuttimet[x["tunnus"]].kuuluttaja, await taso(talo)
+    if missa == "luku":
+        luettu = hidas(monkeypatch, [0.6])
+    else:
+        luettu = []
+
+        async def keskeyta():
+            luettu.append(1)
+            await asyncio.sleep(0.5)
+        monkeypatch.setattr(talo.p, "_keskeyta_testi", keskeyta)
+    pyynto = asyncio.create_task(talo("POST", "kuulutus", HALYTYS[laji]))
+    await odota(lambda: luettu, 5)
+    assert (await talo("GET", "tila"))[1]["halytys"][f"{laji}_kaynnissa"] is True, "hälytys on kirjattu jo ennen ääntä"
+    assert (await talo("POST", f"{laji}/ohi", {"halytys": "1"}))[0] == 200
+    koodi, o = await pyynto
+    assert koodi == 200 and o["valmis"] is False and [(r["kuuluu"], r["syy"]) for r in o["kaiuttimet"]] == [(False, "kuitattu")]
+    await asyncio.sleep(0.5)
+    assert kk.nyt is None and not kk.jono and not kk.palo and not kk.vesi and await taso(talo) == ennen
+    assert (await talo("GET", "tila"))[1]["halytys"][f"{laji}_kaynnissa"] is False
+    assert (await talo("POST", "kuulutus", HALYTYS[laji] | ({"halytys": "2"} if laji == "palo" else {})))[1]["kaiuttimet"][0]["kuuluu"] is True, "uusi hälytys soi"
+
+
+async def test_toisen_halytyksen_kuittaus_ei_vaienna_uutta(talo, bluez, kielet, monkeypatch):
+    x = await talo.lisaa(bluez.lisaa(Kaiutin(A, "E")), "Olohuone")
+    luettu = hidas(monkeypatch, [0.5])
+    pyynto = asyncio.create_task(talo("POST", "kuulutus", HALYTYS["palo"] | {"halytys": "2"}))
+    await odota(lambda: luettu, 5)
+    await talo("POST", "palo/ohi", {"halytys": "1"})
+    assert (await pyynto)[1]["valmis"] is True and talo.p.kaiuttimet[x["tunnus"]].kuuluttaja.palo
+
+
+async def test_puuttuva_vesiaanite_ei_jata_vaihetta(talo, bluez, aanet):  # noqa: F811
+    await talo.lisaa(bluez.lisaa(Kaiutin(A, "E")), "Olohuone")
+    assert (await talo("POST", "kuulutus", HALYTYS["vesi"]))[1]["virhe"]["koodi"] == "aani_puuttuu"
+    assert (await talo("GET", "tila"))[1]["halytys"]["vesi_kaynnissa"] is False
+
+
+@pytest.mark.parametrize("laji", ["palo", "vesi"])
+async def test_luuppi_jatkuu_pyynnon_puutteista_huolimatta(talo, bluez, kielet, monkeypatch, laji):
+    """Pyyntö ilman avainta, pelkkä puhe ja liian hidas luku: sama äänite jatkaa toistumista."""
+    x = await talo.lisaa(bluez.lisaa(Kaiutin(A, "E")), "Olohuone")
+    kk, alut, aito = talo.p.kaiuttimet[x["tunnus"]].kuuluttaja, [], None
+    aito = kk._yksi
+
+    async def yksi(k):
+        alut.append(k.toisto)
+        return await aito(k)
+    kk._yksi = yksi
+    await talo("POST", "kuulutus", HALYTYS[laji])
+    ilman = {k: v for k, v in HALYTYS[laji].items() if k != "avain"}
+    viive = [0]
+    hidas(monkeypatch, viive)
+    for nimi in ("ilman_avainta", "puhe", "hidas"):
+        if nimi == "puhe":
+            o = (await talo("POST", "kuulutus", data=puhe(), params={k: str(v) for k, v in ilman.items()}, headers=WAV))[1]
+        else:
+            viive[0] = 1.3 if nimi == "hidas" else 0
+            o = (await talo("POST", "kuulutus", HALYTYS[laji] | {"huoneet": ["Keittiö"]} if nimi == "hidas" else ilman))[1]
+        assert o["valmis"] is True and o["kaiuttimet"][0]["kuuluu"] is True, nimi
+        n = len(alut)
+        await odota(lambda: len(alut) >= n + 2, 25, f"{nimi}: toisto jatkuu")
+    assert all(alut), "väliin ei tullut toistumatonta kuulutusta"
+    await talo("POST", f"{laji}/ohi", {"halytys": "1"})
+    await odota(lambda: kk.nyt is None and not kk.jono, 1)
+
+
+async def test_eri_halytyksen_puhe_soi_luupin_valissa(talo, bluez, kielet):
+    """Savuhälytys toistuu, ja kaasulle ei ole äänitettä: kaasun puhe kuuluu, ja savu jatkuu sen jälkeen."""
+    k = bluez.lisaa(Kaiutin(A, "E"))
+    x = await talo.lisaa(k, "Olohuone")
+    kk, alut = talo.p.kaiuttimet[x["tunnus"]].kuuluttaja, []
+    aito = kk._yksi
+
+    async def yksi(v):
+        alut.append(v.toisto)
+        return await aito(v)
+    kk._yksi = yksi
+    await talo("POST", "kuulutus", HALYTYS["palo"])
+    o = (await talo("POST", "kuulutus", HALYTYS["palo"] | {"avain": "palo_kaasu"}))[1]
+    assert o["valmis"] is False and o["kaiuttimet"][0]["kuuluu"] is True, "puhe pyydetään"
+    async with Kuuntelija(k) as n:
+        o = (await talo("POST", "kuulutus", data=puhe(), params={"laji": "palo", "halytys": "1", "vali_s": "30"}, headers=WAV))[1]
+        assert o["valmis"] is False
+        await odota(lambda: False in alut and alut[-1] is True and len(alut) > alut.index(False) + 1, 30, "savuhälytys jatkuu puheen jälkeen")
+        assert huippuvoima(n.data, 300) > 1000, "puhe kuului"
+    await talo("POST", "palo/ohi", {"halytys": "1"})
+    await odota(lambda: kk.nyt is None and not kk.jono, 1)
+
+
+async def test_hitaan_ensiluvun_jalkeen_kaikki_kielet(talo, bluez, kielet, monkeypatch):
+    """Ensimmäinen luku myöhästyy: hälytysääni heti, ja puhe samasta hälytyksestä vaihtuu äänitteeseen, kun se on luettu."""
+    x = await talo.lisaa(bluez.lisaa(Kaiutin(A, "E")), "Olohuone")
+    kk, viive = talo.p.kaiuttimet[x["tunnus"]].kuuluttaja, [1.3]
+    hidas(monkeypatch, viive)
+    o = (await talo("POST", "kuulutus", HALYTYS["palo"]))[1]
+    assert o["valmis"] is False and o["kaiuttimet"][0]["kuuluu"] is True and kk.nyt.aanet == [km.MERKIT["palo_yksin"]]
+    viive[0] = 0
+    o = (await talo("POST", "kuulutus", data=puhe(), params={"laji": "palo", "halytys": "1", "vali_s": "30"}, headers=WAV))[1]
+    assert o["valmis"] is True and talo.p._palokuulutus.toisto
+
+
+async def test_puhe_avaimella_vaihtuu_aanitteeseen(talo, bluez, kielet):
+    """Puheen mukana tullut avain ja huoneet riittävät, vaikka lisäosa olisi käynnistynyt kesken hälytyksen."""
+    await talo.lisaa(bluez.lisaa(Kaiutin(A, "E")), "Olohuone")
+    saatu, aito = [], K.sarja
+    K_sarja = lambda *a: saatu.append(a) or aito(*a)  # noqa: E731
+    K.sarja, vanha = K_sarja, K.sarja
+    try:
+        o = (await talo("POST", "kuulutus", data=puhe(), params={"laji": "palo", "halytys": "1", "avain": "palo_savu", "huoneet": "Keittiö, Eteinen"}, headers=WAV))[1]
+    finally:
+        K.sarja = vanha
+    assert o["valmis"] is True and talo.p._palokuulutus.toisto and list(saatu[0][1]) == ["Keittiö", "Eteinen"]
+
+
+async def test_kova_merkkiaani_vain_ilman_puhetta(talo, bluez, aanet):  # noqa: F811
+    await talo.lisaa(bluez.lisaa(Kaiutin(A, "E")), "Olohuone")
+    soi = []
+    aito = talo.p._soita
+
+    async def soita(ks, k, *a, **kw):
+        soi.append(k.aanet)
+        return await aito(ks, k, *a, **kw)
+    talo.p._soita = soita
+    await talo("POST", "kuulutus", {"laji": "palo", "halytys": "1"})
+    await talo("POST", "kuulutus", data=puhe(), params={"laji": "palo", "halytys": "1"}, headers=WAV)
+    await talo("POST", "kuulutus", data=b"rikki", params={"laji": "palo", "halytys": "1"}, headers=WAV)
+    assert soi[0] == soi[2] == [km.MERKIT["palo_yksin"]] and soi[1][0] is km.MERKIT["palo"] and len(soi[1]) == 2
+    assert huippuvoima(km.MERKIT["palo_yksin"].data, 3000 * 48000 / 24000) > 20000
+
+
+async def test_vajaa_valikoima(talo, bluez, kielet):
+    """Tilanne 27.12.2026: valmiina savu ja häkä kolmella kielellä, kaasu suomeksi ja kuitattu. Muut puhutaan."""
+    for k, hz in HZ.items():
+        ogg(kielet / f"{k}/palo_haka.ogg", pcm(0.6, hz=hz, taso=0.6, taajuus=44100))
+        ogg(kielet / f"{k}/halytys_kuitattu.ogg", pcm(0.6, hz=hz, taso=0.6, taajuus=44100))
+        (kielet / f"{k}/vesivuoto.ogg").unlink()
+    ogg(kielet / "fi/palo_kaasu.ogg", pcm(0.6, hz=5000, taso=0.6, taajuus=44100))
+    ogg(kielet / "en/evac.ogg", pcm(0.5, hz=7000, taso=0.6, taajuus=44100))
+    assert [jarjestys(K.sarja(a)) for a in ("palo_savu", "palo_haka", "palo_kaasu", "halytys_kuitattu")] == [["fi", "sv", "en"], ["fi", "sv", "en"], ["fi"], ["fi", "sv", "en"]]
+    assert K.sarja("vesivuoto") is None and K.sarja("halytys_ohi") is None
+    x = await talo.lisaa(bluez.lisaa(Kaiutin(A, "E")), "Olohuone")
+    r = {a["avain"]: a["valmis"] for a in (await talo("GET", "aanet?kieli=fi"))[1]["aanet"]}
+    assert r["halytys_kuitattu"] and not r["vesivuoto"] and not r["halytys_ohi"] and r["sauna_lammin"]
+    for avain in r:                                     # luettelo ja kuuntelu ovat samaa mieltä jokaisesta
+        koodi, o = await kokeile(talo, x["tunnus"], aani=avain)
+        assert (koodi == 200) is r[avain] and (r[avain] or o["virhe"]["koodi"] == "aani_puuttuu"), avain
+        await talo.p.kaiuttimet[x["tunnus"]].kuuluttaja.pysayta()
+    o = (await talo("POST", "kuulutus", {"laji": "palo", "avain": "palo_kaasu", "halytys": "1"}))[1]
+    assert o["valmis"] is True and talo.p._palokuulutus.toisto

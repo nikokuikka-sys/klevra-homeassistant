@@ -126,6 +126,7 @@ def _gongi(taajuus=44100):
 # Alku on hiljainen, koska moni Bluetooth-kaiutin herää vasta, kun ääni alkaa, ja nielaisee ensimmäiset sadat millisekunnit.
 MERKIT = {
     "palo": _merkki([(440, 587, 0.5), (0, 0, 0.5)], 4980),                         # evakuointimerkin rytmi (ISO 8201)
+    "palo_yksin": _savel([(0, 0.4, 0)] + ([(3000, 0.5, 0.9), (0, 0.5, 0)] * 3)),     # 🔴 kova: soi, kun hälytykselle ei ole äänitettä eikä puhetta
     "vesi": _merkki([(523, 523, 0.26), (392, 392, 0.26), (0, 0, 0.3)], 6720),      # ei evakuointimerkki: asunnosta ei tarvitse poistua
     "rauhallinen": _gongi(),
     "sauna": _savel([(0, 0.4, 0), (659, 0.18, 0.5), (880, 0.35, 0.5), (0, 0.2, 0)]),
@@ -179,6 +180,7 @@ class Kuuluttaja:
         self.vapaana = False        # oma ääni ei kuulu: Music Assistant käyttää kaiutinta, vaikka palovaihe on päällä
         self.tasolla = False        # vapaana, mutta palon taso on yhä ylhäällä ja musiikki vaimennettu käyttäjän tasolle
         self._lainassa = None
+        self._luuppi = None               # toistuva hälytys: jatkuu, vaikka väliin tulisi puhuttu kuulutus samasta lajista
         self._loppu = False               # pysäytetty: toistuva hälytys ei enää jatku
         self._tehtava = None
         self._seis = threading.Event()
@@ -194,15 +196,22 @@ class Kuuluttaja:
 
     @property
     def soi(self):
-        """Oma ääni kuuluu juuri nyt. Myöhässä oleva kuulutus on jumissa, vaikka se alkoikin."""
+        """Oma ääni kuuluu juuri nyt. Myöhässä oleva kuulutus on jumissa, vaikka se alkoikin. Katkaistu on jo loppumassa."""
         k = self.nyt
-        return k is not None and k.alkoi.done() and k.alkoi.result() and time.monotonic() <= self._valmis_viim
+        return k is not None and k.alkoi.done() and k.alkoi.result() and time.monotonic() <= self._valmis_viim and not self._seis.is_set()
+
+    def alkamassa(self, laji):
+        """Saman hälytyksen kierros, joka on juuri alkamassa: odotettava sen alkuun. None, jos sellaista ei ole."""
+        k = self.nyt
+        return k.alkoi if k is not None and k.laji == laji and not k.alkoi.done() and time.monotonic() <= self._valmis_viim and not self._seis.is_set() else None
 
     def lisaa(self, k):
         silmukka, self._loppu = asyncio.get_running_loop(), False
         k = _Vuoro(k, silmukka.create_future())
         if k.laji == "palo":
             self.palo = True
+            if k.toisto or self._luuppi is not None and self._luuppi.laji != "palo":
+                self._luuppi = k if k.toisto else None
             for vanha in self.jono:
                 vanha.kerro(False)
             self.jono = [k]
@@ -212,6 +221,8 @@ class Kuuluttaja:
             return None
         elif k.laji == "vesi":
             self.vesi = True
+            if k.toisto:
+                self._luuppi = k
             for vanha in self.jono:           # toisto korvaa odottavan, muuten samat kuulutukset kasaantuisivat
                 vanha.kerro(False)
             self.jono = [k]
@@ -226,6 +237,8 @@ class Kuuluttaja:
         return k.alkoi
 
     def _poista(self, laji):
+        if self._luuppi is not None and self._luuppi.laji == laji:
+            self._luuppi = None
         for k in self.jono:
             if k.laji == laji:
                 k.kerro(False)
@@ -277,8 +290,9 @@ class Kuuluttaja:
             while self.jono:
                 k = self.jono.pop(0)
                 loppuun = await self._yksi(k)
-                if loppuun and k.toisto and not self.jono and not self._loppu and getattr(self, k.laji):
-                    self.jono.append(_Vuoro(k, asyncio.get_running_loop().create_future()))
+                s = self._luuppi
+                if loppuun and s is not None and s.laji == k.laji and not self.jono and not self._loppu and getattr(self, k.laji):
+                    self.jono.append(_Vuoro(s, asyncio.get_running_loop().create_future()))
             if not self.palo:
                 await self._lepo()          # tämän aikana voi tulla uusi kuulutus, siksi jono tarkistetaan uudelleen
 

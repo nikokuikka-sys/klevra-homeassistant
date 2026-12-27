@@ -208,7 +208,7 @@ ja mykistys palautuvat lopuksi.
   jolloin soitetaan lisäosan oma merkkiääni.
 - Kysely tai JSON-kentät: `laji` = `palo` | `vesi` | `sauna` | `muu` (pakollinen; `vesi` 0.3.0 alkaen, vanhempi vastaa 400), `voimakkuus` 1–100 (oletus palo 100, vesi 80, sauna 45, muu 40), `kaiuttimet` = tunnukset pilkulla erotettuina
   (oletus kaikki; tyhjä lista = ei yhtään; **palossa ohitetaan, aina kaikki**).
-- `avain`, `kieli` (oletus `fi`) ja JSON-rungossa `huoneet` (lista): valmis kuulutus levyltä. Vastauksen `valmis` kertoo, soiko se. Palossa hälytysääni soi heti, vaikka tiedosto
+- `avain`, `kieli` (oletus `fi`) ja `huoneet` (JSON-rungossa lista, kyselyssä pilkulla erotettuina): valmis kuulutus levyltä. Vastauksen `valmis` kertoo, soiko se. Palossa hälytysääni soi heti, vaikka tiedosto
   puuttuu. Muissa lajeissa puuttuva tiedosto ilman puhetta on `aani_puuttuu`, eikä mitään soiteta.
 - `palo` keskeyttää muut kuulutukset, hiljentää musiikin kokonaan ja soittaa hälytysäänen ennen puhetta. Muut odottavat vuoroaan; palon aikana ne hylätään.
   Musiikki pysyy hiljaa ja voimakkuus nostettuna `POST /api/v1/palo/ohi` -kutsuun asti, kuitenkin enintään `2 × vali_s + 30` s viimeisestä palokuulutuksesta (vähintään 90 s, ilman kenttää `vali_s` 630 s).
@@ -216,7 +216,11 @@ ja mykistys palautuvat lopuksi.
 - **Kriittinen kuulutus (0.3.0):** `palo` avaimella `palo_savu`, `palo_haka` tai `palo_kaasu` ja `vesi` avaimella `vesivuoto` soi yhtenä katkottomana äänenä:
   merkkiääni, palossa «Evac! Evac!», sitten suomi, ruotsi ja englanti (`kieli` ei vaikuta), jokaisen perässä huoneet. Se **toistuu 1,5 s tauoin**, kunnes `POST /palo/ohi` tai `POST /vesi/ohi`
   katkaisee sen heti. Jos kutsuja katoaa, toisto päättyy samaan aikarajaan kuin palovaihe: lähetä kuulutus uudelleen `vali_s` välein. Uusi pyyntö ei katkaise soivaa.
-  Jos suomen tiedosto puuttuu, `valmis` on `false`: lähetä puhe, joka soi kerran pyyntöä kohti. Palo keskeyttää vesikuulutuksen, ja sen aikana `vesi` saa syyn `varattu`.
+  Jos suomen tiedosto puuttuu, `valmis` on `false`: lähetä puhe, joka soi kerran pyyntöä kohti. Lähetä `avain` ja `huoneet` myös puheen kanssa: äänite soi puheen sijaan heti, kun se on.
+- **Soivaa toistoa ei lopeta mikään muu kuin `ohi`** (tai aikaraja). Saman hälytyksen pyyntö ilman avainta, puheella tai silloin, kun tiedoston luku kestää yli 1 s, jatkaa samaa äänitettä
+  (`valmis: true`). Jos palon avain vaihtuu eikä uutta tiedostoa ole, `valmis` on `false`: puhe soi kierrosten välissä ja edellinen äänite jatkaa.
+- Jos hälytys kuitataan, ennen kuin sen ääni alkaa, mitään ei soi: `valmis` on `false` ja kaiuttimien `syy` on `kuitattu`.
+- Palo ilman tiedostoa ja puhetta soittaa kovan merkkiäänen (3 kHz). Pehmeä merkkiääni soi vain äänitteen tai puheen edessä. Palo keskeyttää vesikuulutuksen, ja sen aikana `vesi` saa syyn `varattu`.
 - `muu` avaimella `halytys_kuitattu` tai `halytys_ohi` soi kerran: gongi, suomi, ruotsi ja englanti. Lähetä se vasta `ohi`-kutsun jälkeen. Uusi palo- tai vesihälytys keskeyttää sen heti.
 - Vesikuulutus keskeyttää tavalliset kuulutukset, ja sen aikana ne saavat syyn `varattu`.
 - `halytys` (valinnainen, enintään 64 merkkiä, vain palossa): hälytyksen oma tunnus. Kuittaa samalla tunnuksella, niin vanhan hälytyksen kuittaus ei katkaise uutta.

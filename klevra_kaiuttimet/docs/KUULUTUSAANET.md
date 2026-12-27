@@ -31,6 +31,7 @@ Laskuhelposti tekee äänet ElevenLabsilla (sen repo: `doc/KUULUTUSAANET-PALVELI
 1. `tee_aanet.py --palvelimelta <laskuhelposti>/src/data/kuulutusaanet.json` hakee mp3:t osoitteesta `laskuposti.com/aanet/kuulutus/<tiiviste>.mp3`, tasaa äänekkyyden ja tekee Ogg-tiedostot ja `tehdyt.json`:n.
    Avainta ei tarvita, eikä haku maksa. Keskeytynyt haku jatkuu, ja vain muuttuneet haetaan.
 2. `tee_aanet.py --tarkista`, sitten tiedostot repoon.
+3. Kaikkien äänten ei tarvitse olla valmiina. Puuttuvat luetellaan, mutta ne eivät ole virhe: lisäosa puhuu ne kodin puhepalvelulla, kunnes tiedosto tulee.
 
 🔴 Tekstien on oltava samat kummassakin luettelossa. Työkalu vertaa ne ennen hakua, ja kummankin repon testissä on sama tiiviste (`tekstien_tiiviste`): muuta teksti ja tiiviste kumpaankin samalla kertaa.
 

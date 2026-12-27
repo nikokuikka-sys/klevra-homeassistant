@@ -6,6 +6,7 @@ import json
 import math
 import shutil
 import subprocess
+import sys
 import threading
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
@@ -246,7 +247,7 @@ def puheet(palvelu):
 def test_tekee_kelvolliset_tiedostot_ja_vain_muuttuneet(palvelu, pieni, capsys):
     assert pieni.aja("--kuiva") == 0 and not palvelu.pyynnot
     assert "2 tiedostoa, 74 merkkiä" in capsys.readouterr().out
-    assert pieni.aja("--tarkista") == 1
+    assert pieni.aja("--tarkista") == 0 and "PUUTTUU 2" in capsys.readouterr().out
     assert pieni.aja() == 0
     assert [(r["language_code"], r["model_id"]) for r in puheet(palvelu)] == [("fi", "m-kaikki"), ("no", "m-kaikki")]
     assert {k for _p, k, _r in palvelu.pyynnot} == {"salainen-avain"}
@@ -442,8 +443,9 @@ def test_yksi_aani_ja_saadot_lajeittain():
 
 def test_haku_palvelimelta(lp, pieni, capsys):
     lp.lisaa("fi", "ID2", "m2")                                              # palvelin joutui ottamaan varaäänen ja toisen mallin
-    assert lp.aja() == 1 and "ei ole vielä 1 ääntä, esim. nb/palo_savu.ogg" in capsys.readouterr().out
+    assert lp.aja() == 0 and "ei ole vielä 1 ääntä, esim. nb/palo_savu.ogg" in capsys.readouterr().out
     assert T.mittaa(pieni.kansio / "fi/palo_savu.ogg")[2] == (1, 44100) and not (pieni.kansio / "nb").exists()
+    assert pieni.aja("--tarkista") == 0 and "Puuttuvat puhutaan" in capsys.readouterr().out      # vajaa valikoima kelpaa
     lp.lisaa("nb", "ID2", "m2")
     lp.haut.clear()
     lp.jono[:] = [(503, b"x")]
@@ -519,6 +521,20 @@ def test_kuvaan_ei_lisata_pakettia():
     """Puuttuva Alpine-paketti kaataisi asennuksen jokaisessa kodissa. Uusi paketti vasta, kun kuva on rakennettu oikeasti."""
     rivit = [r for r in (JUURI / "klevra_kaiuttimet" / "Dockerfile").read_text().splitlines() if "apk add" in r and not r.startswith("#")]
     assert rivit == ["RUN apk add --no-cache libpulse"]
+
+
+def test_kuvan_tarkistus_varoittaa_mutta_ei_kaada(tmp_path):
+    """Dockerfilen oma komento ajetaan sellaisenaan: toimivana hiljaa, rikkinäisenä varoitus ja paluukoodi 0."""
+    d = (JUURI / "klevra_kaiuttimet" / "Dockerfile").read_text()
+    rivi = next(r for r in d.splitlines() if "purku" in r and r.startswith("RUN"))
+    assert d.index("COPY kaiuttimet") < d.index(rivi) and d.index("COPY aanet") < d.index(rivi)
+    komento = rivi[4:].replace("/opt/klevra", str(tmp_path)).replace("python3", sys.executable)
+    shutil.copytree(JUURI / "klevra_kaiuttimet" / "kaiuttimet", tmp_path / "kaiuttimet")
+    for rikki in (False, True):
+        if rikki:
+            (tmp_path / "kaiuttimet" / "purku.py").write_text("raise OSError")
+        r = subprocess.run(["sh", "-c", komento], capture_output=True, text=True)
+        assert r.returncode == 0 and ("VAROITUS" in r.stdout) is rikki
 
 
 def test_evakuointikehotus_on_aina_kriittinen(monkeypatch):
