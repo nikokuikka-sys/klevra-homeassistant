@@ -138,9 +138,25 @@ class PaloturvaHallinta:
 
     def _ei_palaudu(self, eid):
         """Kuitattua varoitinta ei odoteta: se on poistettu, tai paloturva on pois ja varoitin tavoittamaton."""
-        t = self.hass.states.get(eid)
-        return self._poistettu(eid) or (not self.p.asetukset["kaytossa"] and eid.startswith("binary_sensor.")
-                                        and (t is None or t.state not in ("on", "off")))
+        return self._poistettu(eid) or (not self.p.asetukset["kaytossa"] and self._tavoittamaton(eid))
+
+    def _tavoittamaton(self, eid):
+        """Anturi ei juuri nyt kerro tilaansa. 🔴 Z-Wave-laite ilman savuanturia (`zwave_js.<laite>`) ei näy varoitinluettelossa, mutta se ei
+        tee siitä tavoittamatonta: laitteen omat entiteetit ratkaisevat, ja epäselvä on tavoitettavissa."""
+        if self._poistettu(eid):
+            return True
+        if not eid.startswith("zwave_js."):
+            t = self.hass.states.get(eid)
+            return t is None or t.state not in ("on", "off")
+        tilat = [self.hass.states.get(x["entity_id"]) for x in self._laite_entiteetit(eid.split(".", 1)[1])]
+        # Painike toimii myös kuolleelle laitteelle, joten sen tila ei kerro yhteydestä.
+        tilat = [t.state for t in tilat if t is not None and not t.entity_id.startswith("button.")]
+        return "dead" in tilat or bool(tilat) and set(tilat) == {"unavailable"}
+
+    def _halyttajat_poissa(self):
+        """Jokainen kuittaamattoman hälytyksen anturi on tavoittamaton. Normaaliksi palannut on tavoitettavissa: sen hälytys kuitataan."""
+        kaikki = [*self.p.laukaisijat, *self.p.vuodot]
+        return bool(kaikki) and all(self._tavoittamaton(e) for e in kaikki)
 
     def _siivoa_kuitatut(self, nyt):
         """Kuitattu varoitin, joka ei enää kerro palautumistaan: ilman tätä ilmanvaihto jäisi pois päältä."""
@@ -313,13 +329,13 @@ class PaloturvaHallinta:
             "tila": "marka" if t.entity_id in self.p.vuodot else {"on": "marka", "off": "kuiva"}.get(t.state, t.state),
             "kuivunut": t.entity_id in self.p.vuodot and t.state != "on", "odottaa_kuittausta": t.entity_id in self.p.vuodot, "paristo": self.paristo(t.entity_id),
             "viimeksi": self.p.viimeksi.get(t.entity_id), "ohitettu": t.entity_id in self.p.asetukset["ohitetut"],
-            "kuitattu": t.state == "on" and t.entity_id in self.p.vuoto_kuitatut,
+            "kuitattu": t.state == "on" and t.entity_id in self.p.vuoto_kuitatut, "aika": self.p.vuodot.get(t.entity_id, {}).get("aika"),
         } for t in sorted(self.vuotoanturit_tilat(), key=lambda t: t.entity_id)]
         # 🔴 Myös poistettu anturi on kuitattava: muuten sen hälytystä ei voisi lopettaa sovelluksesta.
         mukana = {x["entity"] for x in k["vuotoanturit"]}
         k["vuotoanturit"] += [{
             "entity": e, "nimi": self._vuodon_nimi(e), "huone": r.get("huone"), "tila": "marka", "kuivunut": True, "odottaa_kuittausta": True,
-            "paristo": None, "viimeksi": self.p.viimeksi.get(e), "ohitettu": False, "kuitattu": False,
+            "paristo": None, "viimeksi": self.p.viimeksi.get(e), "ohitettu": False, "kuitattu": False, "aika": r.get("aika"),
         } for e, r in sorted(self.p.vuodot.items()) if e not in mukana]
         k["vuoto_odottaa_kuittausta"] = bool(self.p.vuodot)
         k["venttiili"] = {"entity": v, "nimi": self.nimi(v), "tila": self.venttiilin_tila(v)} if v else None
@@ -356,9 +372,18 @@ class PaloturvaHallinta:
                 r["ohi"] = True                 # poistettu varoitin ei enää kerro palautuneensa
         return self.p.kuittaa(time.time(), kuka=kuka, vaara=vaara)
 
-    async def kuittaa_vuoto(self, anturit, kuka=None):
-        """💧 HALLINTA 131. Palauttaa kuitatut ja yhä märät anturit. Ei avaa venttiiliä eikä poista vuotolukkoa."""
+    async def kuittaa_vuoto(self, anturit, kuka=None, aika=None):
+        """💧 HALLINTA 131. Palauttaa kuitatut ja yhä märät anturit. Ei avaa venttiiliä eikä poista vuotolukkoa.
+
+        🔴 `aika` = `vuotoanturit`-rivin `aika`: kuitataan vain se vuoto, jonka käyttäjä näki. Ilman sitä kuten ennen (vanha sovellus)."""
         pyydetyt = [str(e) for e in (anturit if isinstance(anturit, (list, tuple)) else []) if isinstance(e, str)][:50]
+        if aika is not None:
+            nahty = [e for e in pyydetyt if e in self.p.vuodot and self.p.vuodot[e].get("aika") == aika]
+            if not nahty:
+                marat = [t.entity_id for t in self.vuotoanturit_tilat() if t.state == "on"]
+                jo = bool(pyydetyt) and all(e not in self.p.vuodot and (e not in marat or e in self.p.vuoto_kuitatut) for e in pyydetyt)
+                return {"kuitattu": jo, "syy": "jo_kuitattu" if jo else "eri_halytys", "anturit": [], "hiljennetyt": [], "marat": marat}
+            pyydetyt = nahty
         marat = [t.entity_id for t in self.vuotoanturit_tilat() if t.state == "on"]
         toimet = self.p.kuittaa_vuoto(time.time(), pyydetyt, marat, kuka=kuka)
         kohteet = next((arvo for laji, arvo in toimet if laji == "vuoto_hiljenna"), [])
@@ -375,7 +400,8 @@ class PaloturvaHallinta:
         if v and self.hass.states.get(str(v)) is None:
             raise PaloVirhe("venttiili_ei_kelpaa")
         kaytossa = self.p.asetukset["kaytossa"]
-        self.p.aseta(asetukset or {}, vahvistettu)
+        # 🔴 Vahvistus kelpaa vain, kun hälytystä ei voi enää seurata. Muuten hälytys kuitataan ensin.
+        self.p.aseta(asetukset or {}, vahvistettu and self._halyttajat_poissa())
         if kaytossa and not self.p.asetukset["kaytossa"]:       # vahvistettu: hälytys kuitataan, joten kuulutus ja ilmoitukset loppuvat heti
             nyt, marat = time.time(), [t.entity_id for t in self.vuotoanturit_tilat() if t.state == "on"]
             self._toimi(self._kuittaa_palo(kuka))

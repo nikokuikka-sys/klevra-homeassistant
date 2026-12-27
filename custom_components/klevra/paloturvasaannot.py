@@ -237,7 +237,7 @@ class Paloturva:
         self.loki = self.loki[-LOKI_MAX:]
 
     def aseta(self, uudet, vahvistettu=False):
-        """🔴 Paloturva ei mene pois käytöstä kuittaamattoman hälytyksen aikana ilman vahvistusta. Vahvistus kuittaa hälytyksen HA-kerroksessa."""
+        """🔴 Paloturva ei mene pois käytöstä kuittaamattoman hälytyksen aikana ilman vahvistusta. HA-kerros tarkistaa vahvistuksen ja kuittaa hälytyksen."""
         uudet = tarkista_asetukset(uudet, self.asetukset)
         if self.asetukset["kaytossa"] and not uudet["kaytossa"] and (self.aktiivinen or self.vuodot) and not vahvistettu:
             raise PaloVirhe("palo_kuittaamatta")

@@ -2526,7 +2526,7 @@ class Hallinta:
 
     async def _vuoto_kuittaa(self, tiedot):
         kuka = str(tiedot.get("kuka") or "").strip()[:40] or None
-        return await self._paloturva_tee(lambda p: p.kuittaa_vuoto(tiedot.get("anturit"), kuka=kuka))
+        return await self._paloturva_tee(lambda p: p.kuittaa_vuoto(tiedot.get("anturit"), kuka=kuka, aika=tiedot.get("aika")))
 
     async def _palo_asetukset(self, tiedot):
         a = tiedot.get("asetukset")

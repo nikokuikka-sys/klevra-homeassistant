@@ -1099,7 +1099,12 @@ def test_paloturva_pois_ja_varoitin_tavoittamaton_palauttaa_ilmanvaihdon(ensin_k
     if ensin_kuitattu:
         aja(hass, pt.kuittaa())
     hass.states.t[e].state = "unavailable"; hass.services.kutsut.clear(); pt.ilmoitukset.clear()
-    aja(hass, pt.aseta({"kaytossa": False}, vahvistettu=not ensin_kuitattu))
+    if not ensin_kuitattu:
+        with pytest.raises(S.PaloVirhe, match="palo_kuittaamatta"):          # toinen varoitin on tavoitettavissa
+            aja(hass, pt.aseta({"kaytossa": False}, vahvistettu=True))
+        assert pt.p.aktiivinen and pt.p.asetukset["kaytossa"]
+        aja(hass, pt.kuittaa()); hass.services.kutsut.clear(); pt.ilmoitukset.clear()
+    aja(hass, pt.aseta({"kaytossa": False}))
     assert pt.p.kuitatut == {f} and not _tuuletus(hass), "toinen varoitin havaitsee yhä savua"
     hass.states.t[f].state = "unavailable"; sekunnit(hass, pt, 70)
     assert not pt.p.kuitatut and not pt.p.toimet_paalla and _tuuletus(hass) == [{"entity_id": "fan.ilmanvaihto"}]
@@ -1128,12 +1133,88 @@ def test_paloturva_pois_vaatii_vahvistuksen_halytyksen_aikana():
     aja(hass, pt.aseta({"valot": False}))                 # muut asetukset saa vaihtaa
     hass.services.kutsut.clear(); sekunnit(hass, pt, 31)
     assert kuulutukset(hass), "kuulutus jatkuu ilman vahvistusta"
+    for tilat in ({}, {e: "unavailable"}, {e: "off", s: "unavailable"}, {e: "unavailable", s: "off"}):
+        for x, tila in tilat.items():
+            hass.aseta(x, tila)
+        aja(hass)
+        with pytest.raises(S.PaloVirhe, match="palo_kuittaamatta"):
+            aja(hass, pt.aseta({"kaytossa": False}, vahvistettu=True))
+        assert pt.p.aktiivinen and pt.p.vuodot, "vahvistus ei riitä, kun yksikin hälyttäjä on tavoitettavissa"
+    hass.aseta(s, "unavailable"); aja(hass)
+    with pytest.raises(S.PaloVirhe, match="palo_kuittaamatta"):          # tavoittamattomuus ei korvaa vahvistusta
+        aja(hass, pt.aseta({"kaytossa": False}))
     aja(hass, pt.aseta({"kaytossa": False}, vahvistettu=True, kuka="Niko"))
     assert not pt.p.aktiivinen and not pt.p.vuodot and pt.kuittaamatta() == {"palo": None, "vuodot": []} and pt.p.kuittaaja == "Niko"
     hass.services.kutsut.clear(); sekunnit(hass, pt, 90)
     assert not kuulutukset(hass)
-    hass.aseta(s, "off"); aja(hass)
-    assert _tuuletus(hass), "ilmanvaihto palautuu, vaikka paloturva on pois"
+    assert hass.states.get("fan.ilmanvaihto").state == "on", "ilmanvaihto palautui"
+
+
+def test_zwave_laukaisija_ei_ole_tavoittamaton_luettelosta_puuttumisen_takia():
+    hass, pt = koti(venttiili=False); l = "zwave_js.a"
+    laitteet = {"a": _Rivi(None)}
+    pt._rek = _rekisteri({}, laitteet)
+    omat = []
+    pt._laite_entiteetit = lambda laite: [{"entity_id": x} for x in omat] if laite == "a" else []
+    pt._toimi(pt.p.savu(l, True, Kello.t, "Eteinen", "savu")); aja(hass)
+
+    def yritys():
+        try:
+            aja(hass, pt.aseta({"kaytossa": False}, vahvistettu=True))
+        except S.PaloVirhe:
+            return False
+        aja(hass, pt.aseta({"kaytossa": True})); pt._toimi(pt.p.savu(l, True, Kello.t, "Eteinen", "savu")); aja(hass)
+        return True
+    assert yritys() is False, "laitteen tilaa ei tiedetä"
+    hass.aseta("sensor.akku", "80"); hass.aseta("sensor.solmu", "alive"); hass.aseta("button.ping", "unknown")
+    omat += ["sensor.akku", "sensor.solmu", "button.ping", "sensor.ilman_tilaa"]
+    assert yritys() is False
+    hass.aseta("sensor.akku", "unavailable")
+    assert yritys() is False, "yksi entiteetti vastaa"
+    hass.aseta("sensor.solmu", "dead")
+    assert yritys() is True
+    hass.aseta("sensor.solmu", "unavailable")
+    assert yritys() is True, "painikkeen tila ei kerro yhteydestä"
+    hass.aseta("sensor.solmu", "alive")
+    assert yritys() is False
+    laitteet["a"] = _Rivi("user")
+    assert yritys() is True
+
+
+def test_vuodon_kuittaus_koskee_vain_nahtya_vuotoa():
+    hass, pt = koti(venttiili=False); e, f = "binary_sensor.kph_vuoto", "binary_sensor.keittio_vuoto"
+    rivi = lambda x: next(r for r in pt.kuvaus()["vuotoanturit"] if r["entity"] == x)  # noqa: E731
+    hass.aseta(e, "on"); aja(hass)
+    eka = rivi(e)["aika"]
+    assert eka == int(Kello.t) and isinstance(eka, int) and rivi(f)["aika"] is None
+    r = aja(hass, pt.kuittaa_vuoto([e], aika=eka))
+    assert r["kuitattu"] is True and r["anturit"] == [e] and rivi(e)["aika"] is None
+    r = aja(hass, pt.kuittaa_vuoto([e], aika=eka))
+    assert (r["kuitattu"], r["syy"], r["anturit"]) == (True, "jo_kuitattu", []), "toistettu kuittaus"
+    pt.p.vuoto_kuitatut.clear()                          # käynnistyksen jälkeen: märkä, mutta kukaan ei ole kuitannut
+    assert aja(hass, pt.kuittaa_vuoto([e], aika=eka))["syy"] == "eri_halytys"
+    hass.aseta(e, "off"); Kello.t += 100; hass.aseta(e, "on"); hass.aseta(f, "on"); aja(hass)
+    for aika in (eka, eka + 1, "x", True, 0, [eka]):
+        r = aja(hass, pt.kuittaa_vuoto([e, f], aika=aika))
+        assert (r["kuitattu"], r["syy"]) == (False, "eri_halytys") and sorted(r["marat"]) == sorted([e, f]) and set(pt.p.vuodot) == {e, f}, aika
+    Kello.t += 50; hass.aseta(f, "off"); aja(hass, pt.kuittaa_vuoto([f])); hass.aseta(f, "on"); aja(hass)
+    r = aja(hass, pt.kuittaa_vuoto([e, f], aika=rivi(e)["aika"]))
+    assert r["anturit"] == [e] and set(pt.p.vuodot) == {f}, "samassa pyynnössä vain ajan mukainen vuoto"
+    del hass.states.t[f]
+    assert rivi(f)["aika"] == int(Kello.t), "myös poistetulla anturilla"
+    assert aja(hass, pt.kuittaa_vuoto([f]))["kuitattu"] is True, "ilman aikaa kuten ennen"
+
+
+def test_vuodon_aika_kulkee_molempia_reitteja():
+    H, saatu = _lataa("hallinta"), []
+
+    async def kuittaa_vuoto(anturit, **k):
+        saatu.append((anturit, k))
+    h = H.Hallinta.__new__(H.Hallinta)
+    h.hass = types.SimpleNamespace(data={"klevra_paloturva": types.SimpleNamespace(kuittaa_vuoto=kuittaa_vuoto, kuvaus=dict)})
+    for lisa in ({"aika": 5}, {}):
+        asyncio.run(h._vuoto_kuittaa({"anturit": ["a"], **lisa}))
+    assert [k["aika"] for _a, k in saatu] == [5, None]
 
 
 def test_hallinta_valittaa_vahvistuksen():

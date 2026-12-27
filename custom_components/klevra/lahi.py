@@ -320,7 +320,7 @@ def rekisteroi(hass, avain: LahiAvain):
                     return self.json({"ok": False, "syy": "paloturva_ei_kaytossa"}, status_code=404)
                 kuka = str(d.get("kuka") or "Klevra Home (kotiverkko)")[:40]
                 if d.get("kyky") == "vuoto_kuittaa":
-                    return self.json({"ok": True, **await pt.kuittaa_vuoto(d.get("anturit"), kuka=kuka)})
+                    return self.json({"ok": True, **await pt.kuittaa_vuoto(d.get("anturit"), kuka=kuka, aika=d.get("aika"))})
                 tulos = await pt.kuittaa(kuka=kuka, vaara=d.get("vaara") is True, halytys=d.get("halytys"))
                 return self.json({"ok": True, **tulos})
             eid = str(d.get("entity_id") or "")
