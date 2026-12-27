@@ -40,6 +40,9 @@ SUORA_UUSINNAT = 2             # kaiuttimille, joihin ei ole muuta reittiä
 SUORA_VALI_S = 1
 TASO_RAJA_S = 1                # varatie: puhe odottaa voimakkuuden asetusta enintään tämän
 SUORA_RAJA_S = 12              # kokeilukuulutus kokonaan
+PALOAANET = {"savu": "palo_savu", "haka": "palo_haka", "kaasu": "palo_kaasu"}      # äänitetyt kuulutukset kaiutinlisäosassa
+TAPAHTUMAN_AANI = {"palo_ohi": "palo_ohi", "palo_testi": "palovaroitin_testi"}
+TAPAHTUMA_VIIVE_S = 3          # lisäosa ehtii päättää hälytyksen: sen aikana muu kuulutus ei soi
 _juokseva = itertools.count(1)
 
 
@@ -319,7 +322,7 @@ class PaloturvaHallinta:
             raise PaloVirhe("ei_kaiuttimia")
         if not self.puhe() and not suora:
             raise PaloVirhe("ei_puhetta")
-        await self._kuuluta(testikuulutus(str(huone)[:40] if huone else None), testi=True)
+        await self._kuuluta(testikuulutus(str(huone)[:40] if huone else None), testi=True, huoneet=[str(huone)[:40]] if huone else [])
         self.p._kirjaa(time.time(), "testi")
         await self.tallenna()
         return {"kaiuttimet": valitut}
@@ -504,7 +507,7 @@ class PaloturvaHallinta:
             _LOGGER.warning("Klevra-paloturva: lisäosan kaiuttimia ei tunnistettu (%s)", type(e).__name__)
             return {}
 
-    async def _kuuluta(self, teksti, testi=False):
+    async def _kuuluta(self, teksti, testi=False, huoneet=()):
         _k, valitut = self.kaiuttimet()
         puhe = self.puhe()
         kl = self._lisaosa()
@@ -512,7 +515,7 @@ class PaloturvaHallinta:
         # 🔴 Muut kaiuttimet heti, kuten ennen. Lisäosan omat kaiuttimet soittaa lisäosa, jotta sama kaiutin ei kuuluta kahdesti.
         self._soita([e for e in valitut if e not in omat], puhe, teksti, testi)
         if kl is not None:
-            self.hass.async_create_task(self._kokeile_suoraan(kl, omat, puhe, teksti) if testi else self._halyta_suoraan(kl, omat, puhe, teksti, self._suora_n))
+            self.hass.async_create_task(self._kokeile_suoraan(kl, omat, puhe, teksti, huoneet) if testi else self._halyta_suoraan(kl, omat, puhe, teksti, self._suora_n))
 
     @staticmethod
     def _jaaneet(omat, tulos):
@@ -526,12 +529,12 @@ class PaloturvaHallinta:
         self.viimeisin_virhe = {"aika": int(time.time()), "palvelu": "kaiuttimet", "viesti": "Klevra Kaiuttimet ei vastannut."}
         _LOGGER.warning("Klevra-paloturva: kaiutinlisäosa ei kuuluttanut (%s)", type(e).__name__)
 
-    async def _kokeile_suoraan(self, kl, omat, puhe, teksti):
+    async def _kokeile_suoraan(self, kl, omat, puhe, teksti, huoneet=()):
         """Kokeilukuulutus lisäosan kaiuttimiin ilman hälytysääntä."""
         tulos = {}
         try:
             async with asyncio.timeout(SUORA_RAJA_S):
-                tulos = await kl.kuuluta("muu", teksti, puhe=puhe)
+                tulos = await kl.kuuluta("muu", teksti, puhe=puhe, avain="palo_testi", huoneet=huoneet)
         except Exception as e:  # noqa: BLE001 — varatie alla
             self._suora_epaonnistui(e)
         if not self.p.aktiivinen:
@@ -566,13 +569,15 @@ class PaloturvaHallinta:
             if aani is None and puhe:
                 puhetyo = asyncio.ensure_future(kl.puhe(puhe, teksti, SUORA_PUHE_S))
             tulos = None
+            # Äänitetty kuulutus soi heti, kun lisäosassa on se. Puhe tehdään silti rinnalla: jos tiedosto puuttuu, puhe lähtee perään kuten ennen.
+            oma = {"avain": PALOAANET.get(self.p.laji()), "huoneet": self.p.huoneet()} if aani is None and self.p.laji() in PALOAANET else {}
             for yritys in range(1 + SUORA_UUSINNAT if ainoat else 1):
                 if yritys:
                     await asyncio.sleep(SUORA_VALI_S)
                 if not jatkuu():
                     return
                 lahti = True
-                tyo = asyncio.ensure_future(kl.laheta("palo", aani, **asetukset))
+                tyo = asyncio.ensure_future(kl.laheta("palo", aani, **asetukset, **oma))
                 if not varalla and not (await asyncio.wait({tyo}, timeout=SUORA_VARA_S))[0]:
                     varalla = True
                     varalle(list(omat))
@@ -590,7 +595,7 @@ class PaloturvaHallinta:
             self._suora_virhe = False
             if not varalla:
                 varalle(self._jaaneet(omat, tulos))
-            if puhetyo is not None:
+            if puhetyo is not None and not getattr(tulos, "valmis", False):
                 aani = await puhetyo
                 if aani is None:
                     return
@@ -731,6 +736,7 @@ class PaloturvaHallinta:
         """Hälytin (1.56.0) ilmoittaa jo vuodosta, jos anturi on sen vuotoanturi → ei toista ilmoitusta.
         Vesisulusta kerrotaan aina."""
         h = getattr(self.hass.data.get("klevra_halytin"), "h", None)
+        self._tapahtuma("vesivuoto", [self.huone(eid)])
         halytin_hoitaa = any(x.get("entity") == eid and x.get("laji") == "vuoto" for x in (getattr(h, "anturit", None) or []))
         suljettu = self.p.vesi.get("suljettu") and self.p.vesi.get("anturi") == eid
         nimi = self.nimi(eid)
@@ -748,7 +754,18 @@ class PaloturvaHallinta:
         self._ilmoita({"aihe": "vuoto", "otsikko": otsikko, "teksti": teksti, "aika": int(time.time()),
                        "kriittinen": True, "huoneet": [huone] if huone else []}, self.p.asetukset)
 
+    def _tapahtuma(self, avain, huoneet=(), viive_s=0):
+        """Valinnainen kuulutus Klevran kaiuttimiin (oletus pois). Ei saa estää ilmoitusta."""
+        try:
+            kl = self._lisaosa()
+            if kl is not None:
+                kl.ilmoita_tapahtuma(avain, [h for h in huoneet if h], viive_s)
+        except Exception as e:  # noqa: BLE001
+            _LOGGER.warning("Klevra-paloturva: tapahtumaa ei kuulutettu (%s)", type(e).__name__)
+
     def _ilmoita(self, ilm, a):
+        if ilm.get("aihe") in TAPAHTUMAN_AANI:
+            self._tapahtuma(TAPAHTUMAN_AANI[ilm["aihe"]], viive_s=TAPAHTUMA_VIIVE_S)
         if not a["ilmoitus"] and ilm.get("aihe") != "vuoto":
             return
         rivi = {"laji": "halytin", "id": next(_juokseva), **ilm}
