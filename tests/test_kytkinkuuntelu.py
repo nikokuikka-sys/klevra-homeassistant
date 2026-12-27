@@ -222,7 +222,47 @@ def test_paivasummat_vain_kokonaisilta_paivilta_eika_sotketuista():
     assert {y["paiva"] for y in r} == {"pv1"} and next(y for y in r if y["kohde"])["arvioituja"] == 0
     y = KK.Loki()
     y.lataa({**x.vie(), "katkot": [[T0, "light.a", None], ["x"]]}, T0 + 3 * VRK)
-    assert y.katkot == [[T0, "light.a", None]]
+    assert y.katkot == [[T0, "light.a", T0 + 3 * VRK]]          # uudelleenkäynnistys: paluuta ei nähty, joten katko ei jää auki
+
+
+def test_liiketunnistimen_valo_ei_opi_kytkimesta():
+    """Kytkimen luo kävellään, jolloin liiketunnistimen valo syttyy joka kerta. Se syttyy myös muulloin."""
+    def koe(muulloin):
+        x = loki()
+        for i in range(10):
+            t = T0 + 5000 + i * 40000
+            x.painallus(t, "a", 1, "paalle")
+            x.vaihto(t + .3, "light.oma", True, "suora")
+            x.vaihto(t + 1, "light.liike", True, "suora")
+            x.vaihto(t + 120, "light.oma", False, "muu")
+            x.vaihto(t + 120, "light.liike", False, "muu")
+            for j in range(muulloin):
+                x.vaihto(t + 3000 * (j + 1), "light.liike", True, "suora")
+                x.vaihto(t + 3000 * (j + 1) + 60, "light.liike", False, "muu")
+        o = KK.opi(x, T0 + 6 * VRK)
+        return vaste(o, "a", 1, "paalle", "light.oma")["opittu"], vaste(o, "a", 1, "paalle", "light.liike")["opittu"]
+    assert koe(3) == (True, False) and koe(0) == (True, True)
+
+
+def test_muu_painettu_vain_samassa_ikkunassa():
+    x = loki()
+    x.painallus(T0, "a", 1, "paalle")
+    x.painallus(T0 + 20, "b", 1, "himmennys")
+    x.painallus(T0 + 21, "a", 1, "pois")
+    assert x.muu_painettu("b", 1, T0 - 5, T0 + 5) and not x.muu_painettu("a", 1, T0 - 5, T0 + 30) and not x.muu_painettu("b", 1, T0 + 5, T0 + 20) and x.muu_painettu("a", 2, T0 + 5, T0 + 30)
+    assert not x.muu_painettu("b", 1, T0 + .5, T0 + 5)          # juuri ennen ikkunaa
+
+
+def test_kaksi_painiketta_samaan_valoon_ja_sovellus_eivat_esta_oppimista():
+    x = loki()
+    for i in range(12):
+        t = T0 + 5000 + i * 20000
+        x.painallus(t, "ab"[i % 2], 1, "vaihto")
+        x.vaihto(t + .3, "light.oma", i % 2 == 0, "suora")
+        for j in range(3):                                        # sovelluksesta: selitetty, ei liiketunnistin
+            x.vaihto(t + 3000 * (j + 1), "light.oma", j % 2 == 0, "muu")
+    o = KK.opi(x, T0 + 6 * VRK)
+    assert vaste(o, "a", 1, "vaihto", "light.oma")["opittu"] and vaste(o, "b", 1, "vaihto", "light.oma")["opittu"]
 
 
 def test_vastakkainen_suunta_ei_ole_osuma():

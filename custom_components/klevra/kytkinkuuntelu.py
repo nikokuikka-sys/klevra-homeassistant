@@ -140,6 +140,21 @@ class Loki:
         if r is not None:
             r[2] = round(t, 2)
 
+    def sulje_katkot(self, t):
+        """Kuuntelussa oli tauko: paluuta ei nähty, joten avoin katko päättyy tähän. Yhä poissa oleva avataan uudelleen nykyisestä tilasta."""
+        for r in self.katkot:
+            if r[2] is None:
+                r[2] = round(t, 2)
+
+    def muu_painettu(self, laite, kanava, alku, loppu):
+        """Painettiinko välillä jotain toista painiketta, josta valo olisi voinut vaihtua."""
+        for r in reversed(self.painallukset):
+            if r[0] < alku - ETUAIKA_S:
+                return False
+            if alku <= r[0] <= loppu and r[1:3] != [laite, kanava] and r[3] in OPITTAVAT:
+                return True
+        return False
+
     def painallus(self, t, laite, kanava, tapa_):
         """True, jos tämä on uusi painallus eikä saman eleen toinen viesti."""
         for r in reversed(self.painallukset[-8:]):
@@ -186,6 +201,7 @@ class Loki:
         self.painallukset = sorted((r for r in d.get("painallukset") or [] if kelpaa(r, 4)), key=lambda r: r[0])
         self.vaihdot = sorted((r for r in d.get("vaihdot") or [] if kelpaa(r, 8)), key=lambda r: r[0])
         self.katkot = [r for r in d.get("katkot") or [] if kelpaa(r, 3)]
+        self.sulje_katkot(nyt)
         self.alkoi = d.get("alkoi") if isinstance(d.get("alkoi"), (int, float)) else None
         self.rajaa(nyt)
 
@@ -301,6 +317,12 @@ def opi(loki, nyt, tunnetut=None, ryhmat=None):
         """Saman kanavan päälle- ja pois-painallukset ovat yhden yhteyden kaksi suuntaa."""
         return [(n[0], n[1], x) for x in ("paalle", "pois")] if n[2] in ("paalle", "pois") else [n]
 
+    # Vaihdot, joita kukaan HA:ssa ei pyytänyt ja joille ei löytynyt mitään painiketta: liiketunnistin, laitteen ajastin, kuulumaton kytkin.
+    selitetyt, selittamatta = set().union(*omat_vaihdot.values()) if omat_vaihdot else set(), {}
+    for i, v in enumerate(V):
+        if v[3] == "suora" and i not in selitetyt:
+            selittamatta[v[1]] = selittamatta.get(v[1], 0) + 1
+
     # Kanavan osumat yhteensä ja kuinka usein valo vaihtuu muulloin.
     def opittu(n, eid):
         os = [o for m in pari(n) for o in osumat.get((m, eid), []) if o[2] == "suora"]
@@ -309,6 +331,9 @@ def opi(loki, nyt, tunnetut=None, ryhmat=None):
             return False
         painalluksia = sum(len(napit.get(m, ())) for m in pari(n))
         muulloin = len(per_valo.get(eid) or []) - len(omat_vaihdot.get((n[:2], eid), ()))
+        # 🔴 Liiketunnistimen valo syttyy, kun kytkimen luo kävellään: osuma ei silloin kerro kytkimestä. Selittämättömiä vaihtoja ei saa olla enempää kuin osumia.
+        if selittamatta.get(eid, 0) > len({o[0] for o in os}):
+            return False
         vapaa = max(60.0, kesto - painalluksia * REAGOI_S)
         return muulloin * REAGOI_S / vapaa < MUULLOIN * len({o[0] for o in os}) / mahd
 

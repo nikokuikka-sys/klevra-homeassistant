@@ -67,7 +67,7 @@ async def koti(hass, monkeypatch):
     nyt = time.time()
     laitteet = {K1: z("k1", (6, 8), last_seen=nyt, lqi=200, rssi=-50), K2: z("k2", (6, 8), last_seen=nyt, lqi=90, rssi=-80), UNI: z("uni", (6, 8), last_seen=nyt - 5 * 86400, lqi=None, rssi=None),
                 VALO: z("valo", ())}
-    gw = types.SimpleNamespace(devices=laitteet, coordinator_device=types.SimpleNamespace(ieee="ko:or"),
+    gw = types.SimpleNamespace(devices=laitteet, coordinator_zha_device=types.SimpleNamespace(ieee="ko:or"),
                                groups={5: types.SimpleNamespace(group_id=5, name="Aula", members=[types.SimpleNamespace(device=types.SimpleNamespace(ieee=VALO))])},
                                application_controller=types.SimpleNamespace(topology=types.SimpleNamespace(neighbors={VALO: [types.SimpleNamespace(ieee=K2, relationship=types.SimpleNamespace(name="Child"))]})))
     monkeypatch.setattr("homeassistant.components.zha.helpers.get_zha_gateway", lambda _h: gw)
@@ -200,6 +200,197 @@ async def test_suoraan_valoon_sidottu_luetaan_ilman_painallusta(hass, koti, monk
     await koti.h._kytkin_kokeilu({"laite_id": koti.laite["uni"].id})
     await hass.async_block_till_done(wait_background_tasks=True)
     assert not koti.zdo["uni"].kutsut
+
+
+def test_koordinaattorin_nimi_on_zhan_oma():
+    """Tynkä ei saa peittää väärää nimeä: kentän pitää olla asennetussa ZHA-kirjastossa ja koodissa."""
+    import inspect
+
+    from zha.application.gateway import Gateway
+    assert "self.coordinator_zha_device" in inspect.getsource(Gateway.__init__)
+    assert '"coordinator_zha_device"' in inspect.getsource(Y) and '"coordinator_device"' not in inspect.getsource(Y)
+
+
+async def test_lukuja_enintaan_kolme_ja_painallus_kesken_luvun(hass, koti, monkeypatch):
+    monkeypatch.setattr(Y, "HILJAA_YRITYKSET_S", (0, 0, .3))
+    await kaynnista(koti)
+    portti, z = asyncio.Event(), koti.zdo["k1"]
+    aito = z.request
+
+    async def hidas(komento, alku):
+        await portti.wait()
+        return await aito(komento, alku)
+
+    z.request, z.sivut = hidas, [[sidos(1, VALO)]]
+    await koti.h._kytkin_kokeilu({"laite_id": koti.laite["k1"].id, "lue_yhteydet": True})
+    await asyncio.sleep(.05)
+    koti.paina("k1", "on")                       # hiljainen luku on kesken
+    await asyncio.sleep(.05)
+    assert koti.kuuntelu.koe_tila()["yhteydet"] == "luetaan"
+    portti.set()
+    await hass.async_block_till_done(wait_background_tasks=True)
+    assert koti.kuuntelu.koe_tila()["yhteydet"] == "luettu" and len(z.kutsut) == 1
+    # Kesken ollut luku epäonnistui: painallus herätti kytkimen, joten yksi uusi luku.
+    portti.clear()
+    vastaukset = [TimeoutError(), None]
+
+    async def eka_pettaa(komento, alku):
+        await portti.wait()
+        v = vastaukset.pop(0)
+        if v:
+            z.kutsut.append("virhe")
+            raise v
+        return await aito(komento, alku)
+
+    z.request, z.kutsut = eka_pettaa, []
+    await koti.h._kytkin_kokeilu({"laite_id": koti.laite["k1"].id, "lue_yhteydet": True})
+    await asyncio.sleep(.05)
+    koti.paina("k1", "off")
+    await asyncio.sleep(.05)
+    portti.set()
+    await hass.async_block_till_done(wait_background_tasks=True)
+    assert koti.kuuntelu.koe_tila()["yhteydet"] == "luettu" and len(z.kutsut) == 2
+    # Kiintiö on yhteinen: kolme hiljaista lukua, eikä painallus enää lisää neljättä.
+    z.request, z.kutsut, z.virhe = aito, [], TimeoutError()
+    await koti.h._kytkin_kokeilu({"laite_id": koti.laite["k1"].id, "lue_yhteydet": True})
+    await hass.async_block_till_done(wait_background_tasks=True)
+    koti.paina("k1", "on")
+    await hass.async_block_till_done(wait_background_tasks=True)
+    assert len(z.kutsut) == 3 and koti.kuuntelu.koe_tila()["yhteydet"] == "ei_vastannut"
+
+
+def test_laiterekisteria_ei_lueta_vanhentuneella_tavalla():
+    import inspect
+    assert "rek.devices" not in inspect.getsource(Y) and "l.config_entries" not in inspect.getsource(Y)
+
+
+async def test_zha_antaa_vuoron(hass, koti, monkeypatch):
+    """Suuri Zigbee-verkko ei saa pysäyttää Home Assistantia: muut tehtävät pääsevät väliin."""
+    await kaynnista(koti)
+    for i in range(60):
+        koti.gw.devices[f"ff:{i}"] = koti.gw.devices[K1]
+    vuorot, kesken = [], True
+
+    async def muu():
+        while kesken:
+            vuorot.append(1)
+            await asyncio.sleep(0)
+    t = hass.async_create_task(muu())
+    await koti.kuuntelu._zha(koti.gw, dr.async_get(hass), lambda *a, **k: None, [], {}, {})
+    kesken = False
+    await t
+    assert len(vuorot) >= 5
+
+
+def test_uusinta_pois_vain_kun_zigpy_tukee():
+    async def uusi(komento, *args, retries=3):
+        return None
+
+    async def vanha(komento, *args, **kwargs):
+        return None
+    assert Y._ilman_uusintaa(uusi) == {"retries": 0} and Y._ilman_uusintaa(vanha) == {}
+
+
+async def test_luku_ilman_uusintaa_ja_korvattu_kokeilu_ei_lue(hass, koti, monkeypatch):
+    monkeypatch.setattr(Y, "HILJAA_YRITYKSET_S", (0,))
+    await kaynnista(koti)
+    portti, uusinnat = asyncio.Event(), []
+
+    async def uusi_zigpy(komento, alku, retries=5):
+        uusinnat.append(retries)
+        await portti.wait()
+        return [0, 1, 0, [sidos(1, VALO)]]
+    koti.zdo["k1"].request = uusi_zigpy
+    for n in ("k1", "k2", "uni"):                # k2 jää odottamaan k1:n lukua, ja kokeilu vaihtuu ennen sen vuoroa
+        await koti.h._kytkin_kokeilu({"laite_id": koti.laite[n].id, "lue_yhteydet": True})
+        await asyncio.sleep(.05)
+    portti.set()
+    await hass.async_block_till_done(wait_background_tasks=True)
+    assert uusinnat == [0] and koti.zdo["k2"].kutsut == [] and len(koti.zdo["uni"].kutsut) == 1
+
+
+async def test_poistettu_ei_palaa_tallentimesta(hass, koti, monkeypatch):
+    koti.paina("k1", "on")
+    await hass.async_block_till_done()
+    await hass.async_add_executor_job(get_instance(hass).block_till_done)
+    k = koti.kuuntelu
+    await kaynnista(koti)
+    assert len(k.loki.painallukset) == 1
+    await koti.h._kytkin_seuranta({"kaytossa": False})
+    koti.paina("k1", "off")                      # seuranta pois: ei saa näkyä koskaan
+    await hass.async_block_till_done()
+    await hass.async_add_executor_job(get_instance(hass).block_till_done)
+    await koti.h._kytkin_seuranta({"kaytossa": True})
+    if k._lukutehtava:
+        await k._lukutehtava
+    assert k.loki.painallukset == [] and k.historia == "tyhjennetty"
+    # «Tyhjennä» ja poiskytkentä kesken luvun.
+    aito = Y._lue_tallennin
+    for teko in ({"tyhjenna": True}, {"kaytossa": False}):
+        import threading
+        alkoi, jatka = threading.Event(), threading.Event()
+
+        def hidas(*a):
+            alkoi.set()
+            jatka.wait(5)
+            return aito(*a)
+        monkeypatch.setattr(Y, "_lue_tallennin", hidas)
+        k.historia = None
+        luku = hass.async_create_task(k.lue_historia())
+        await hass.async_add_executor_job(alkoi.wait, 5)
+        await koti.h._kytkin_seuranta(teko)
+        if "kaytossa" in teko:
+            await koti.h._kytkin_seuranta({"kaytossa": True})
+        jatka.set()
+        await luku
+        assert k.loki.painallukset == [] and k.historia == "tyhjennetty", teko
+
+
+async def test_toinen_painike_samassa_ikkunassa_on_sekava(hass, koti):
+    await kaynnista(koti)
+    await koti.h._kytkin_kokeilu({"laite_id": koti.laite["k1"].id})
+    koti.paina("k2", "on")                       # toinen kytkin, jota kokeilu ei näytä
+    await hass.async_block_till_done()
+    koti.paina("k1", "on")
+    hass.states.async_set(koti.eid["a"], "on")
+    await hass.async_block_till_done()
+    assert [(r["sekava"], len(r["valot"])) for r in koti.kuuntelu.koe_tila()["painallukset"]] == [(True, 1)]
+    koti.kuuntelu.loki.painallukset.clear()
+    await koti.h._kytkin_kokeilu({"laite_id": koti.laite["k1"].id})
+    koti.paina("k1", "off")
+    hass.states.async_set(koti.eid["a"], "off")
+    await hass.async_block_till_done()
+    assert koti.kuuntelu.koe_tila()["painallukset"][0]["sekava"] is False
+    koti.paina("k2", "off")                      # heti valon jälkeen: valo saattoi olla tämän
+    await hass.async_block_till_done()
+    assert koti.kuuntelu.koe_tila()["painallukset"][0]["sekava"] is True
+    # Automaation ketju todistaa painikkeen: toinen painallus ei sotke.
+    await koti.h._kytkin_kokeilu({"laite_id": koti.laite["k1"].id})
+    koti.paina("k2", "on")
+    c = koti.paina("k1", "on")
+    hass.states.async_set(koti.eid["b"], "on", context=Context(parent_id=c.id))
+    await hass.async_block_till_done()
+    r = koti.kuuntelu.koe_tila()["painallukset"][-1]
+    assert r["valot"][0]["reitti"] == "automaatio" and r["sekava"] is False
+
+
+async def test_katko_uudelleenkaynnistyksen_yli(hass, koti):
+    await kaynnista(koti)
+    k = koti.kuuntelu
+    for e in ("light.palasi", "light.poissa", "light.poistettu"):
+        hass.states.async_set(e, "on")
+        hass.states.async_set(e, "unavailable")
+    await hass.async_block_till_done()
+    hass.states.async_remove("light.poistettu")
+    await hass.async_block_till_done()
+    assert {r[1] for r in k.loki.katkot if r[2] is None} == {"light.palasi", "light.poissa"}
+    await k.talleta()
+    k.lopeta()
+    hass.states.async_set("light.palasi", "on")   # kuuntelu ei ole käynnissä
+    uusi = Y.Kytkinkuuntelu(hass)
+    await uusi.kaynnista()
+    assert {r[1] for r in uusi.loki.katkot if r[2] is None} == {"light.poissa"}
+    uusi.lopeta()
 
 
 async def test_seuranta_pois_poistaa_ja_sailyy(hass, koti, hass_storage):

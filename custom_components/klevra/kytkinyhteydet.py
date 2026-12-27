@@ -24,6 +24,10 @@ VALOT = ("light", "switch", "fan")
 KONTEKSTEJA, KYTKIMIA, AUTOMAATIOITA = 400, 120, 200
 #: Yhteyksien luku, kun kytkimen painallus ei kuulu kotiin (se on sidottu vain valoon): enintään näin monta yksittäistä kyselyä kokeilun aikana.
 HILJAA_YRITYKSET_S = (6, 20, 40)
+#: Lukuja yhtä kokeilua kohden yhteensä, painalluksesta alkanut mukaan lukien.
+LUKUJA = 3
+#: Näin monen laitteen välein annetaan Home Assistantille vuoro.
+VUORO = 10
 KOE_S, KOE_ODOTUS_S, KOE_RIVEJA = 60, 5.0, 50
 TAULUKON_SIVUJA, TAULUKON_AIKA_S = 6, 6.0
 Z2M = "zigbee2mqtt"
@@ -40,6 +44,7 @@ class _Koe:
         self.id = f"{int(nyt * 1000):x}"
         self.alku, self.asti, self.laite = nyt, nyt + KOE_S, laite
         self.yhteydet = "odottaa_painallusta" if lue else None
+        self.luvut, self.lukee = 0, False
         self.rivit, self.versio, self.muuttui = [], 0, asyncio.Event()
 
     def kerro(self):
@@ -119,7 +124,8 @@ class Kytkinkuuntelu:
             self.lopeta()
             self.loki.tyhjenna()
             self._painallukset.clear()
-            self.historia, self._koe = None, None
+            # 🔴 Poistettu ei palaa: tallentimen rivejä (myös seurannan poissaolon ajalta) ei lueta, kun seuranta otetaan taas käyttöön.
+            self.historia, self._koe = "tyhjennetty", None
         await self.talleta()
         return {"kaytossa": self.kaytossa}
 
@@ -132,6 +138,10 @@ class Kytkinkuuntelu:
         bus = self.hass.bus
         if self.loki.alkoi is None:
             self.loki.alkoi = time.time()
+        # `lataa` sulki tauon yli auki jääneet katkot: yhä poissa olevat avataan nykyisestä tilasta.
+        for s in self.hass.states.async_all(VALOT):
+            if s.state == "unavailable":
+                self.loki.katko(time.time(), s.entity_id, True)
 
         @callback
         def _suodata(data):
@@ -185,17 +195,26 @@ class Kytkinkuuntelu:
         self._myohemmin()
         k = self._koe
         if k and k.alku - 1 <= t <= k.asti and len(k.rivit) < KOE_RIVEJA and (k.laite is None or k.laite == laite):
-            k.rivit.append({"id": len(k.rivit) + 1, "laite": laite, "kanava": kanava, "tapa": tapa, "t": t, "valot": []})
+            k.rivit.append({"id": len(k.rivit) + 1, "laite": laite, "kanava": kanava, "tapa": tapa, "t": t, "valot": [], "sekava": False})
             if k.yhteydet == "odottaa_painallusta":
                 k.yhteydet = "luetaan"
-                self.hass.async_create_background_task(self._lue_kokeessa(k), "klevra_kytkimen_yhteydet")
+                if not k.lukee:           # hiljainen luku on kesken: sen tulos kelpaa, eikä toista kyselyä lähetetä päälle
+                    self.hass.async_create_background_task(self._lue_kokeessa(k), "klevra_kytkimen_yhteydet")
             k.kerro()
+        # Valon tila voi ehtiä ennen painalluksen tapahtumaa: juuri vaihtunut valo voi olla tämän painalluksen.
+        if k and tapa in KK.OPITTAVAT:
+            for r in k.rivit:
+                if (r["laite"], r["kanava"]) != (laite, kanava) and not r["sekava"] and any(v["reitti"] is None and 0 <= t - r["t"] - v["viive_ms"] / 1000 <= KK.ETUAIKA_S for v in r["valot"]):
+                    r["sekava"] = True
+                    k.kerro()
 
     def _tila(self, e):
         eid, uusi, vanha = e.data["entity_id"], e.data.get("new_state"), e.data.get("old_state")
+        d = eid.partition(".")[0]
+        if uusi is None and vanha is not None and d in VALOT and vanha.state == "unavailable":
+            self.loki.katko(time.time(), eid, False)      # poistettu entiteetti ei jää katkolle
         if uusi is None or vanha is None or uusi.state == vanha.state:
             return
-        d = eid.partition(".")[0]
         if d == "event":
             return self._tapahtuma(eid, uusi, vanha)
         if d in VALOT and "unavailable" in (uusi.state, vanha.state):
@@ -213,6 +232,9 @@ class Kytkinkuuntelu:
         rivi = next((x for x in reversed(k.rivit) if (p is None or (x["laite"], x["kanava"], x["tapa"]) == tuple(p)) and (p is not None or x["tapa"] not in ("himmennys", "vapautus"))
                      and -KK.ETUAIKA_S <= t - x["t"] <= KK.REAGOI_S), None)
         if rivi and len(rivi["valot"]) < 20 and not any(v["entiteetti"] == eid for v in rivi["valot"]):
+            # 🔴 Jos toista painiketta painettiin samassa ajassa, ei tiedetä, kumpi vaihtoi valon.
+            if p is None and self.loki.muu_painettu(rivi["laite"], rivi["kanava"], t - KK.REAGOI_S, t + KK.ETUAIKA_S):
+                rivi["sekava"] = True
             rivi["valot"].append({"entiteetti": eid, "paalla": paalla, "viive_ms": max(0, round(1000 * (t - rivi["t"]))), "reitti": "automaatio" if p else None})
             k.kerro()
         return None
@@ -328,9 +350,10 @@ class Kytkinkuuntelu:
             raise
         except Exception as e:  # noqa: BLE001
             _LOGGER.info("Klevra: tallentimen painalluksia ei saatu (%s)", type(e).__name__)
-            self.historia = "ei_saatu"
+            self.historia = self.historia or "ei_saatu"
             return
-        if not self.kaytossa:
+        # 🔴 Omistaja tyhjensi tai otti seurannan pois luvun aikana: luettu hylätään.
+        if not self.kaytossa or self.historia is not None:
             return
         self.historia = "luettu" if p else "ei_tapahtumia"
         if p:
@@ -369,7 +392,7 @@ class Kytkinkuuntelu:
                 "malli": str(laitekentta(laite, "model") or "")[:60] or None, "kanavat": [], "ulos": {}, "paristo": self._paristo(ereg, laite.id), "sidonnat": [], **x})
 
         if gw is not None:
-            self._zha(gw, rek, lisaa, ryhmat, ieeet, triggerit)
+            await self._zha(gw, rek, lisaa, ryhmat, ieeet, triggerit)
         if z2m == "luettu":
             self._z2m_yhteydet(rek, lisaa, ryhmat)
         await self._zwave(rek, lisaa)
@@ -467,7 +490,7 @@ class Kytkinkuuntelu:
                     return round(v)
         return None
 
-    def _zha(self, gw, rek, lisaa, ryhmat, ieeet, triggerit):
+    async def _zha(self, gw, rek, lisaa, ryhmat, ieeet, triggerit):
         from .sidonta import kanavat
 
         laitteet, naapurit = {}, {}
@@ -475,7 +498,14 @@ class Kytkinkuuntelu:
             naapurit = dict(gw.application_controller.topology.neighbors)
         except Exception:  # noqa: BLE001  verkkokarttaa ei ole vielä luettu
             pass
-        for ieee, z in list(gw.devices.items()):
+        emo = {}                      # lapsi → reititin, kerran: sisäkkäinen haku kävisi koko verkkokartan jokaiselle laitteelle
+        for r_ieee, lista in naapurit.items():
+            for n in lista or []:
+                if getattr(getattr(n, "relationship", None), "name", "") == "Child":
+                    emo[str(getattr(n, "ieee", "")).lower()] = str(r_ieee).lower()
+        for nro, (ieee, z) in enumerate(list(gw.devices.items())):
+            if nro % VUORO == VUORO - 1:
+                await asyncio.sleep(0)
             i = str(ieee).lower()
             laite = laiterekisteri.laite_tunnisteella(rek, "zha", str(ieee)) or laiterekisteri.laite_tunnisteella(rek, "zha", i)
             if laite is None:
@@ -498,11 +528,7 @@ class Kytkinkuuntelu:
                 a = getattr(z, nimi, None)
                 return a if isinstance(a, (int, float)) and not isinstance(a, bool) else None
 
-            reititin = None
-            for r_ieee, lista in naapurit.items():
-                if any(str(getattr(n, "ieee", "")).lower() == i and getattr(getattr(n, "relationship", None), "name", "") == "Child" for n in lista or []):
-                    reititin = str(r_ieee).lower()
-            uusi = lisaa(laite, "zigbee", sidottava=True, kuultu=luku("last_seen"), lqi=luku("lqi"), rssi=luku("rssi"), _reititin=reititin)
+            uusi = lisaa(laite, "zigbee", sidottava=True, kuultu=luku("last_seen"), lqi=luku("lqi"), rssi=luku("rssi"), _reititin=emo.get(i))
             if uusi is not None:
                 # Mitä eleitä kanava voi lähettää: laitteen omat laukaisimet, muuten sen lähtevät komennot.
                 uusi.update(kanavat=kan, ulos={str(ep): sorted(int(x) for x in kl[ep]["out"] if int(x) in (5, 6, 8)) for ep in kan},
@@ -551,10 +577,10 @@ class Kytkinkuuntelu:
                 ohjain = entry.runtime_data.client.driver.controller
                 oma = getattr(ohjain, "own_node_id", None)
                 laite = {}
-                for l in rek.devices.values():
+                for l in laiterekisteri.laitteet_entrylle(rek, entry.entry_id):
                     for t in l.identifiers:
                         m = re.fullmatch(r"\d+-(\d+)", str(t[1])) if t[0] == "zwave_js" else None
-                        if m and entry.entry_id in l.config_entries:
+                        if m:
                             laite[int(m[1])] = l
                 for nid, solmu in list(ohjain.nodes.items())[:80]:
                     if nid == oma or nid not in laite:
@@ -579,7 +605,7 @@ class Kytkinkuuntelu:
 
             solmut = {n.node_id: n for n in get_matter(self.hass).matter_client.get_nodes()}
             laite = {}
-            for l in list(rek.devices.values()):
+            for l in laiterekisteri.kaikki_laitteet(self.hass, rek):
                 if any(t[0] == "matter" for t in l.identifiers):
                     n = get_node_from_device_entry(self.hass, l)
                     if n is not None:
@@ -680,23 +706,32 @@ class Kytkinkuuntelu:
             await asyncio.sleep(max(0, k.alku + s - time.time()))
             if self._koe is not k or k.yhteydet != "odottaa_painallusta" or not self.kaytossa:
                 return
-            try:
-                v = await self.lue_taulukko(k.laite)
-            except Exception:  # noqa: BLE001
-                v = "ei_vastannut"
-            if v != "ei_vastannut" and k.yhteydet == "odottaa_painallusta":
+            v = await self._lue_kerran(k)
+            if k.yhteydet == "luetaan" and v == "ei_vastannut":
+                return await self._lue_kokeessa(k)     # painettiin luvun aikana: kytkin on nyt hereillä
+            if v != "ei_vastannut":
                 k.yhteydet = v
                 k.kerro()
+                return
 
-    async def _lue_kokeessa(self, k):
+    async def _lue_kerran(self, k):
+        """Yksi luku kokeilun kiintiöstä. Kiintiö täynnä tai kokeilu vaihtunut → ei radioliikennettä."""
+        if k.luvut >= LUKUJA:
+            return "ei_vastannut"
+        k.luvut, k.lukee = k.luvut + 1, True
         try:
-            k.yhteydet = await self.lue_taulukko(k.laite)
+            return await self.lue_taulukko(k.laite, lambda: self._koe is k)
         except Exception as e:  # noqa: BLE001
             _LOGGER.debug("Klevra: kytkimen yhteyksiä ei saatu (%s)", type(e).__name__)
-            k.yhteydet = "ei_vastannut"
+            return "ei_vastannut"
+        finally:
+            k.lukee = False
+
+    async def _lue_kokeessa(self, k):
+        k.yhteydet = await self._lue_kerran(k)
         k.kerro()
 
-    async def lue_taulukko(self, laite_id):
+    async def lue_taulukko(self, laite_id, voimassa=lambda: True):
         """Kytkimen oma yhteystaulukko (Mgmt_Bind_req). 🔴 Vain omistajan kokeilussa. Yksi luku kerrallaan, ei uusintaa."""
         from homeassistant.components.zha.helpers import get_zha_gateway
 
@@ -708,13 +743,14 @@ class Kytkinkuuntelu:
         z = next((d for i, d in gw.devices.items() if str(i).lower() == ieee), None)
         if z is None:
             return "ei_tue"
-        if self._lukko.locked():
-            return "ei_vastannut"
-        async with self._lukko:
+        async with self._lukko:           # edellisen kokeilun luku loppuun ensin
+            if not voimassa():
+                return "ei_vastannut"
+            uusinta = _ilman_uusintaa(z.device.zdo.request)
             komento, rivit, alku = _zdo_komento(), [], 0
             for _ in range(TAULUKON_SIVUJA):
                 try:
-                    v = await asyncio.wait_for(z.device.zdo.request(komento, alku), TAULUKON_AIKA_S)
+                    v = await asyncio.wait_for(z.device.zdo.request(komento, alku, **uusinta), TAULUKON_AIKA_S)
                 except Exception:  # noqa: BLE001  nukahti kesken: osittaista taulukkoa ei tallenneta kokonaisena
                     return "ei_vastannut"
                 if not isinstance(v, (list, tuple)) or not v or int(v[0]) != 0:
@@ -726,7 +762,7 @@ class Kytkinkuuntelu:
                     break
             else:
                 return "ei_vastannut"
-        koti = getattr(getattr(gw, "coordinator_device", None), "ieee", None)
+        koti = getattr(getattr(gw, "coordinator_zha_device", None), "ieee", None)
         self.taulut[laite_id] = {"luettu": time.time(), "rivit": KK.taulukko(rivit, koti)[:60]}
         while len(self.taulut) > KYTKIMIA:
             del self.taulut[next(iter(self.taulut))]
@@ -741,6 +777,16 @@ def KK_aika(x):
         return datetime.fromisoformat(str(x)).timestamp()
     except ValueError:
         return None
+
+
+def _ilman_uusintaa(pyynto):
+    """zigpyn oma uusinta pois, jos tämä versio tuntee sen: muuten jokainen luku voisi olla monta radiokyselyä."""
+    import inspect
+
+    try:
+        return {"retries": 0} if "retries" in inspect.signature(pyynto).parameters else {}
+    except (TypeError, ValueError):
+        return {}
 
 
 def _zdo_komento():
