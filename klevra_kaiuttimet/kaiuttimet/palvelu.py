@@ -151,9 +151,12 @@ class Kaiutin:
             arvo = " ".join(str(arvo).split())[:40]
             if not arvo:
                 return
-        if getattr(self.tieto, laji) == arvo:
-            return
+        muuttui = getattr(self.tieto, laji) != arvo
         setattr(self.tieto, laji, arvo)
+        if laji == "voimakkuus":
+            self.kuuluttaja.ma_pyysi()        # myös sama taso uudelleen on merkki varatiestä
+        if not muuttui:
+            return
         self.p.tausta(self._otettu(laji))
 
     async def _otettu(self, laji):
@@ -612,7 +615,7 @@ class Palvelu:
                     k.kerta, k.seuraava = 0, time.monotonic()
                     self._heraa.set()
             else:
-                soi_jo = k.kuuluttaja.nyt is not None and k.kuuluttaja.nyt.alkoi.done() and (not palo or k.kuuluttaja.nyt.laji == "palo")
+                soi_jo = k.kuuluttaja.soi and (not palo or k.kuuluttaja.nyt.laji == "palo")
                 alku = k.kuuluttaja.lisaa(kuulutus)
                 if alku is None:
                     h = {"kuuluu": False, "syy": "varattu", "selite": "Kaiuttimessa on tärkeämpi kuulutus käynnissä."}

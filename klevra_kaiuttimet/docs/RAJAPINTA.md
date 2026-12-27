@@ -68,7 +68,7 @@ Kaikki yhdellä kutsulla. Kysy 3–5 s välein, kun näkymä on auki.
 
 ```json
 {
-  "versio": "0.1.0", "rajapinta": 1,
+  "versio": "0.1.1", "rajapinta": 1,
   "sovittimet": [{"tunnus": "hci0", "osoite": "AA:BB:CC:00:00:01", "nimi": "homeassistant", "paalla": true, "vayla": "uart",
                   "yhdistetty": 1, "lisatty": 1, "suositus": 1, "huomautus": null}],
   "musiikki": {"tila": "yhdistetty", "selite": "Music Assistant löytyi."},
@@ -173,6 +173,10 @@ ja mykistys palautuvat lopuksi.
 
 Vastaus tulee, kun ääni on alkanut tai epäonnistunut, viimeistään noin 2,5 sekunnissa: käytä vähintään 5 s aikarajaa. Jos ääni ei ala, `kuuluu` on `false`
 ja `syy` `aani_ei_valmis`.
+
+**Varatie Music Assistantin kautta.** Jos oma ääni ei ala 1,7 sekunnissa tai se kaatuu, Music Assistant saa kaiuttimen käyttäjän tasolla ja mykistyksellä,
+kunnes oma ääni taas alkaa. Palokuulutusten välissä `volume_set` samaan soittimeen avaa kaiuttimen Music Assistantille 30 sekunniksi. Lähetä se siis
+aina ennen varatien puhetta. Jos oma ääni soi, Music Assistant on sen ajan hiljaa.
 
 `kuuluu: true` tarkoittaa, että kaiutin otti ääntä vastaan tai kuulutus odottaa vuoroaan soivan kuulutuksen perässä. Bluetooth ei kerro, kuuliko sen kukaan. Vastaus on 200, vaikka osa ei kuulu:
 kutsuja näyttää `kuuluu: false` -rivit. Jos yhtään kaiutinta ei ole, lista on tyhjä.

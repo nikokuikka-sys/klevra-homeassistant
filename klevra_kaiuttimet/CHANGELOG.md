@@ -1,5 +1,11 @@
 # Muutokset
 
+## 0.1.1 (27.12.2026)
+
+- Jos palohälytys ei ala soida kaiuttimesta suoraan, Music Assistant saa kaiuttimen heti käyttöönsä. Klevran varalla oleva kuulutus kuuluu silloin,
+  eikä jää mykäksi.
+- Sama koskee kuulutusta, jonka Klevra lähettää Music Assistantin kautta kahden palokuulutuksen välissä.
+
 ## 0.1.0 (27.12.2026)
 
 Ensimmäinen kokeiluversio.

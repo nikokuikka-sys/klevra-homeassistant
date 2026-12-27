@@ -29,6 +29,8 @@ PALO_VALI_MAX_S = 300      # pisin kuulutusväli, jota tuetaan
 PALO_PITO_MIN_S = 90
 PALO_PITO_S = 2 * PALO_VALI_MAX_S + 30   # kun kutsuja ei kerro väliään: yksi kuulutus saa jäädä välistä
 PALO_NOSTO_S = 1.0         # palossa tason nostoa ei odoteta tätä pidempään
+VAPAUTUS_S = 1.7           # oma ääni ei ole alkanut: Music Assistant saa kaiuttimen ennen kuin Klevran varatie lähtee (2 s)
+VARATIE_S = 30             # näin kauan Music Assistantin kuulutukselle annetaan tilaa palokuulutusten välissä
 KESTO_MAX_S = 60
 JONO_MAX = 3
 YLIAIKA_S = 5             # jumiutunut kaiutin vapautetaan, kun ääni on myöhässä näin paljon
@@ -58,6 +60,7 @@ class _Vuoro:
 
     def __init__(self, k, alkoi):
         self.laji, self.voimakkuus, self.aanet, self.alkoi = k.laji, k.voimakkuus, k.aanet, alkoi
+        self.nostettu = True          # muuttuu, jos tason nosto ei onnistunut
 
     def kerro(self, onnistui):
         if not self.alkoi.done():
@@ -142,6 +145,8 @@ class Kuuluttaja:
         self.nyt = None
         self.palo = False           # palovaihe: taso pidetään ylhäällä ja musiikki hiljaa kuulutusten välissä
         self.virhe = None
+        self.vapaana = False        # oma ääni ei kuulu: Music Assistant käyttää kaiutinta, vaikka palovaihe on päällä
+        self._lainassa = None
         self._tehtava = None
         self._seis = threading.Event()
         self._lukko = asyncio.Lock()      # tason nosto ja palautus eivät saa mennä päällekkäin
@@ -152,7 +157,13 @@ class Kuuluttaja:
     @property
     def varattu(self):
         """Kuulutus pitää kaiuttimen tasoa: käyttäjän muutos tallennetaan, mutta otetaan käyttöön vasta lopuksi."""
-        return self.palo or self.nyt is not None
+        return not self.vapaana and (self.palo or self.nyt is not None)
+
+    @property
+    def soi(self):
+        """Oma ääni kuuluu juuri nyt. Myöhässä oleva kuulutus on jumissa, vaikka se alkoikin."""
+        k = self.nyt
+        return k is not None and k.alkoi.done() and k.alkoi.result() and time.monotonic() <= self._valmis_viim
 
     def lisaa(self, k):
         silmukka = asyncio.get_running_loop()
@@ -188,6 +199,8 @@ class Kuuluttaja:
             k.kerro(False)
         self.jono = []
         self._seis.set()
+        if self._lainassa:
+            self._lainassa.cancel()
         if self._tehtava:
             await asyncio.gather(self._tehtava, return_exceptions=True)
 
@@ -202,6 +215,8 @@ class Kuuluttaja:
                 _LOKI.info("Voimakkuutta ei voitu palauttaa (%s): %s", self.nimi, e)
             if not self.varattu:
                 self._musiikki(1.0)
+                if self.nyt is None and not self.palo:
+                    self.vapaana, self.virhe = False, None
 
     async def _aja(self):
         while self.jono:
@@ -223,30 +238,80 @@ class Kuuluttaja:
             _LOKI.warning("Palohälytyksen voimakkuutta ei voitu asettaa (%s): %s", self.nimi, e or "ei vastannut ajoissa")
             return False
 
+    async def _ota(self, k):
+        """Kaiutin kuulutukselle: musiikki hiljaa ja taso ylös."""
+        async with self._lukko:
+            self.vapaana = False
+            self._musiikki(MUSIIKKI.get(k.laji, 0.15), k.voimakkuus)
+            # Puskurissa on vielä vaimentamatonta musiikkia: anna sen kulua, ennen kuin mykistys aukeaa ja taso nousee.
+            await asyncio.sleep(0.2)
+            k.nostettu = await self._nosta(k)
+
+    async def _vapauta(self, saa=lambda: True):
+        """Oma ääni ei kuulu: Music Assistant saa kaiuttimen käyttäjän tasolla, kunnes oma ääni taas alkaa.
+
+        🔴 Ilman tätä Klevran varatie (kuulutus Music Assistantin kautta) soisi mykkänä koko palovaiheen."""
+        async with self._lukko:
+            if not saa():
+                return              # oma kuulutus ehti alkaa lukkoa odotellessa
+            self.vapaana = True
+            try:
+                await asyncio.wait_for(self._palauta(), PALO_NOSTO_S)
+            except (AaniVirhe, TimeoutError) as e:
+                _LOKI.info("Voimakkuutta ei voitu palauttaa (%s): %s", self.nimi, e or "ei vastannut ajoissa")
+            self._musiikki(1.0)
+
+    async def _vahdi(self, k):
+        """Vapauta kaiutin, jos oma ääni ei ala ajoissa, ja ota se takaisin heti, kun ääni alkaa."""
+        if not (await asyncio.wait({k.alkoi}, timeout=VAPAUTUS_S))[0] and not self.vapaana:
+            await self._vapauta()
+        if await asyncio.shield(k.alkoi) and self.vapaana:
+            try:
+                await self._ota(k)
+            except AaniVirhe as e:
+                _LOKI.info("Kuulutuksen tasoa ei voitu asettaa (%s): %s", self.nimi, e)
+
+    def ma_pyysi(self):
+        """Music Assistant asetti voimakkuuden kesken palovaiheen, kun oma ääni ei soi: Klevran varatie on tulossa sitä kautta."""
+        if self.palo and self.nyt is None and not self.vapaana:
+            if self._lainassa:
+                self._lainassa.cancel()          # edellinen laina, jonka oma ääni jo päätti
+            self._lainassa = asyncio.get_running_loop().create_task(self._lainaa())
+
+    async def _lainaa(self):
+        await self._vapauta(lambda: self.nyt is None)
+        await asyncio.sleep(VARATIE_S)
+        async with self._lukko:
+            if self.palo and self.nyt is None and self.vapaana and self.virhe is None:
+                self.vapaana = False
+                self._musiikki(0.0)
+
     async def _yksi(self, k):
         self.nyt = k
         self._seis = seis = threading.Event()
         self._valmis_viim = time.monotonic() + sum(a.kesto_s for a in k.aanet) + 3
+        vahti = asyncio.create_task(self._vahdi(k))
         try:
-            async with self._lukko:
-                self._musiikki(MUSIIKKI.get(k.laji, 0.15), k.voimakkuus)
-                nielu = self.nielu()
-                if not nielu:
-                    raise AaniVirhe("kaiutin ei ole yhteydessä")
-                # Puskurissa on vielä vaimentamatonta musiikkia: anna sen kulua, ennen kuin mykistys aukeaa ja taso nousee.
-                await asyncio.sleep(0.2)
-                nostettu = await self._nosta(k)
+            nielu = self.nielu()
+            if not nielu:
+                raise AaniVirhe("kaiutin ei ole yhteydessä")
+            if self.virhe is None or not self.vapaana:       # epäonnistuneen jälkeen kaiutin otetaan vasta, kun ääni alkaa
+                await self._ota(k)
             for aani in k.aanet:
-                if not nostettu:
-                    nostettu = await self._nosta(k)
+                if not k.nostettu and not self.vapaana:
+                    k.nostettu = await self._nosta(k)
                 if not await self._soita(nielu, aani, seis, k):
                     break
             self.virhe = None
         except AaniVirhe as e:
             self.virhe = str(e)
             _LOKI.warning("Kuulutus (%s) ei kuulunut kaiuttimesta %s: %s", k.laji, self.nimi, e)
+            vahti.cancel()
+            await asyncio.gather(vahti, return_exceptions=True)
+            await self._vapauta()
         finally:
             k.kerro(False)            # ei vaikuta, jos alkaminen on jo kerrottu
+            await asyncio.gather(vahti, return_exceptions=True)
             self.nyt = None
 
     async def _soita(self, nielu, aani, seis, k):
