@@ -38,6 +38,7 @@ SUORA_VARA_S = 2
 SUORA_PUHE_S = 10              # puheen teko palossa: hälytysääni soi jo
 SUORA_UUSINNAT = 2             # kaiuttimille, joihin ei ole muuta reittiä
 SUORA_VALI_S = 1
+TASO_RAJA_S = 1                # varatie: puhe odottaa voimakkuuden asetusta enintään tämän
 SUORA_RAJA_S = 12              # kokeilukuulutus kokonaan
 _juokseva = itertools.count(1)
 
@@ -411,13 +412,14 @@ class PaloturvaHallinta:
     # ── Toimien toteutus ─────────────────────────────────────────────────────
 
     def _kutsu(self, domain, palvelu, data):
-        async def aja():
-            try:
-                await self.hass.services.async_call(domain, palvelu, data, blocking=True)
-            except Exception as e:  # noqa: BLE001 — yksi rikkinäinen laite ei saa estää muita toimia
-                self.viimeisin_virhe = {"aika": int(time.time()), "palvelu": f"{domain}.{palvelu}", "viesti": str(e)[:160]}
-                _LOGGER.warning("Klevra-paloturva: %s.%s epäonnistui: %s", domain, palvelu, e)
-        self.hass.async_create_task(aja())
+        self.hass.async_create_task(self._aja_kutsu(domain, palvelu, data))
+
+    async def _aja_kutsu(self, domain, palvelu, data):
+        try:
+            await self.hass.services.async_call(domain, palvelu, data, blocking=True)
+        except Exception as e:  # noqa: BLE001 — yksi rikkinäinen laite ei saa estää muita toimia
+            self.viimeisin_virhe = {"aika": int(time.time()), "palvelu": f"{domain}.{palvelu}", "viesti": str(e)[:160]}
+            _LOGGER.warning("Klevra-paloturva: %s.%s epäonnistui: %s", domain, palvelu, e)
 
     @callback
     def _toimi(self, toimet):
@@ -551,14 +553,13 @@ class PaloturvaHallinta:
         def varalle(soittimet):
             if soittimet and jatkuu():
                 self._varalla |= set(soittimet)
-                self._soita(soittimet, puhe, teksti, False)
+                self._soita(soittimet, puhe, teksti, False, taso_ensin=True)
 
+        # Edellinen vastaus katosi: varatie heti, mutta kuulutus lähtee silti myös lisäosalle. Lisäosa on voinut soittaa vastauksesta huolimatta
+        # ja pitää kaiutinta: pelkkä varatie jäisi silloin mykäksi. Lisäosa päästää kuuluviin aina toisen äänen (RAJAPINTA.md «Varatie»).
         varalla = self._suora_virhe
         if varalla:
             varalle(list(omat))
-            if not ainoat:
-                self._suora_virhe = not await kl.paivita()       # palautuiko lisäosa: seuraava kuulutus taas sen kautta
-                return
         puhetyo = None
         try:
             aani = self._puheaani[1] if self._puheaani[0] == teksti else None
@@ -614,7 +615,8 @@ class PaloturvaHallinta:
     async def _suora_ohi(self, kl, halytys):
         await kl.palo_ohi(halytys, lambda: not self.p.aktiivinen or self._halytystunnus() != halytys)
 
-    def _soita(self, valitut, puhe, teksti, testi):
+    def _soita(self, valitut, puhe, teksti, testi, taso_ensin=False):
+        """`taso_ensin`: puhe vasta, kun voimakkuus on asetettu. Lisäosa avaa kaiuttimen Music Assistantille siitä."""
         if not valitut or not puhe:
             return
         taso = self.p.asetukset["aanenvoimakkuus"] / 100
@@ -622,13 +624,26 @@ class PaloturvaHallinta:
             t = self.hass.states.get(e)
             if not testi and e not in self._volyymit and t is not None and isinstance(t.attributes.get("volume_level"), (int, float)):
                 self._volyymit[e] = t.attributes["volume_level"]
-        if not testi:
-            self._kutsu("media_player", "volume_set", {"entity_id": valitut, "volume_level": taso})
+        taso_kutsu = ("media_player", "volume_set", {"entity_id": valitut, "volume_level": taso})
         if puhe[0] == "speak":
-            self._kutsu("tts", "speak", {"entity_id": puhe[1], "media_player_entity_id": valitut, "message": teksti,
-                                         "language": "fi", "cache": True})
+            puhe_kutsu = ("tts", "speak", {"entity_id": puhe[1], "media_player_entity_id": valitut, "message": teksti, "language": "fi", "cache": True})
         else:
-            self._kutsu("tts", puhe[1], {"entity_id": valitut, "message": teksti, "language": "fi"})
+            puhe_kutsu = ("tts", puhe[1], {"entity_id": valitut, "message": teksti, "language": "fi"})
+        if taso_ensin and not testi:
+            self.hass.async_create_task(self._taso_ja_puhe(taso_kutsu, puhe_kutsu))
+            return
+        if not testi:
+            self._kutsu(*taso_kutsu)
+        self._kutsu(*puhe_kutsu)
+
+    async def _taso_ja_puhe(self, taso, puhe):
+        try:
+            async with asyncio.timeout(TASO_RAJA_S):
+                await self._aja_kutsu(*taso)
+        except TimeoutError:
+            pass                       # hiljainen puhe on parempi kuin ei mitään
+        if self.p.aktiivinen:
+            await self._aja_kutsu(*puhe)
 
     def _hiljaisuus(self, syy):
         _k, valitut = self.kaiuttimet()

@@ -296,18 +296,61 @@ def test_toisto_lahtee_puheen_kanssa_kerralla():
     assert l.kutsut == [PUHUU]
 
 
-def test_virhe_muistetaan_ja_unohtuu_kun_lisaosa_vastaa():
+def test_kadonnut_vastaus_seuraava_kuulutus_myos_lisaosalle():
+    """Lisäosa voi soittaa, vaikka vastaus katosi. Pelkkä varatie jäisi silloin mykäksi sen pitäessä kaiutinta."""
     molemmat = {"media_player.olohuone": "k_1", "media_player.keittio": "k_2"}
     l = Lisaosa(virhe=K.EiVastaa("x"), omat=molemmat)
     hass, _pt = palo(l)
     assert l.kutsut == [HILJAA] and kohteet(hass) == [sorted(molemmat)]      # muu reitti on: ei uusintoja
     l.kutsut.clear()
-    l.vastaa = False
-    assert toisto(hass) == [sorted(molemmat)] and l.kutsut == ["tila"]       # heti varatie, ei odotusta
-    l.vastaa, l.virhe = True, None
-    assert toisto(hass) == [sorted(molemmat)]
+    assert toisto(hass) == [sorted(molemmat)] and l.kutsut == [HILJAA]       # varatie JA lisäosa, joka ei vieläkään vastaa
+    l.virhe = None
     l.kutsut.clear()
-    assert toisto(hass) == [] and l.kutsut[0] == HILJAA
+    assert toisto(hass) == [sorted(molemmat)] and l.kutsut == [HILJAA, PUHUU]
+    l.kutsut.clear()
+    assert toisto(hass) == [] and l.kutsut == [PUHUU]                        # vastaus tuli: taas vain yksi reitti
+
+
+def test_varatie_lahtee_ennen_lisaosan_vastausta():
+    molemmat = {"media_player.olohuone": "k_1", "media_player.keittio": "k_2"}
+    l = Lisaosa(virhe=K.EiVastaa("x"), omat=molemmat)
+    hass, pt = palo(l)
+    n, nahty, oikea = len(kohteet(hass)), [], l.laheta
+
+    async def laheta(*a, **k):
+        # Varatien tehtävä on jo luotu, kun lisäosaa kutsutaan.
+        nahty.append(len([c for c in hass.tehtavat if c.__name__ == "_taso_ja_puhe"]))
+        return await oikea(*a, **k)
+    l.laheta = laheta
+    toisto(hass)
+    assert nahty == [1] and len(kohteet(hass)) == n + 1
+
+
+def test_varatien_puhe_odottaa_voimakkuutta(monkeypatch):
+    async def aja(koti, hidas, ensin=True):
+        hass, pt = koti
+        pt.p.aktiivinen = True
+        jarjestys = []
+
+        async def kutsu(domain, palvelu, data, blocking=False, context=None):
+            if palvelu == "volume_set":
+                await asyncio.sleep(hidas)
+            jarjestys.append(palvelu)
+        hass.services.async_call = kutsu
+        pt._soita(["media_player.olohuone"], ("speak", "tts.x"), "Palo", False, taso_ensin=ensin)
+        await asyncio.gather(*[hass.tehtavat.pop(0) for _ in list(hass.tehtavat)])
+        return jarjestys
+    assert asyncio.run(aja(T.koti(), 0.05)) == ["volume_set", "speak"]
+    assert asyncio.run(aja(T.koti(), 0.05, ensin=False)) == ["speak", "volume_set"]      # muut kaiuttimet kuten ennen, ei odotusta
+    monkeypatch.setattr(T.P, "TASO_RAJA_S", 0.02)
+    assert asyncio.run(aja(T.koti(), 5)) == ["speak"]                                  # jumiutunut säätö ei estä puhetta
+
+
+def test_kuitattu_halytys_ei_puhu_varatieta():
+    hass, pt = T.koti()
+    pt.p.aktiivinen = False
+    asyncio.run(pt._taso_ja_puhe(("media_player", "volume_set", {"entity_id": [], "volume_level": 1}), ("tts", "speak", {})))
+    assert [k[1] for k in hass.services.kutsut] == ["volume_set"]
 
 
 def test_virheen_jalkeen_vain_lisaosan_kaiutinta_yritetaan_silti():
