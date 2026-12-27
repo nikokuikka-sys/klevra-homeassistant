@@ -28,7 +28,7 @@ def kaiutin(tunnus, osoite, soitin, nimi="Koe", kuuluu=True):
 class Lisaosa:
     def __init__(self):
         self.avain, self.rajapinta, self.pyynnot, self.viive, self.wav_koodi = AVAIN, 1, [], 0, 200
-        self.bt, self.varoitus = None, None
+        self.bt, self.varoitus, self.torjuu = None, None, False
         self.sovittimet = [{"tunnus": "hci0", "paalla": True, "huomautus": None}]
         self.kaiuttimet = [kaiutin("k_1", OSOITE_1, "soitin-1"), kaiutin("k_2", OSOITE_2, "soitin-2")]
         self.loydetyt = [{"osoite": OSOITE_1, "osoite_lyhyt": OSOITE_1[-5:], "nimi": "Koe", "kuuluvuus": "hyva", "lisatty": False},
@@ -38,6 +38,8 @@ class Lisaosa:
         polku = p.path.removeprefix("/api/v1")
         if p.headers.get("Authorization") != f"Bearer {self.avain}":
             return web.json_response({"virhe": {"koodi": "ei_lupaa", "viesti": "Ei lupaa.", "ohje": None}}, status=401)
+        if self.torjuu:                               # lisäosa 0.1.1: väärältä näyttävä lähettäjä
+            return web.json_response({"virhe": {"koodi": "ei_lupaa", "viesti": "Ei lupaa.", "ohje": None}}, status=403)
         runko = await p.read()
         aani = p.content_type == "audio/wav"
         self.pyynnot.append((p.method, polku, dict(p.query) if aani else json.loads(runko) if runko else None, runko if aani else None))
@@ -71,10 +73,11 @@ class Supervisor:
 
     def __init__(self, lisaosa, tila="not_installed"):
         self.tila, self.lisaosa, self.kutsut = tila, lisaosa, []
+        self.kaupassa_uusi = self.uusi_nakyy = False          # uusi versio näkyy vasta, kun kauppa on haettu
         self.options = {"music_assistant_osoite": "ws://oma:8927/sendspin", "rajapinta_avain": ""}
 
     async def async_get_addon_info(self):
-        return types.SimpleNamespace(state=self.tila, options=dict(self.options), update_available=False)
+        return types.SimpleNamespace(state=self.tila, options=dict(self.options), update_available=self.uusi_nakyy)
 
     async def async_install_addon(self):
         self.kutsut.append("asenna")
@@ -82,7 +85,8 @@ class Supervisor:
 
     async def async_update_addon(self):
         self.kutsut.append("paivita")
-        self.lisaosa.rajapinta = 1
+        self.lisaosa.rajapinta, self.lisaosa.torjuu = 1, False
+        self.kaupassa_uusi = self.uusi_nakyy = False
 
     async def async_set_addon_options(self, o):
         self.kutsut.append("asetukset")
@@ -122,6 +126,7 @@ async def talo(hass, monkeypatch, socket_enabled):
     async def post(polku, json=None, timeout=None):
         assert timeout.total >= 120                  # oletus 10 s ei riitä Raspberryllä
         sv.kutsut.append("kauppa" if polku == "store/reload" else json["repository"])
+        sv.uusi_nakyy = sv.kaupassa_uusi
         sv.slug = sv.kauppaan
 
     async def varastot():
@@ -186,13 +191,55 @@ async def test_avain_vaihtui_ja_vanha_lisaosa(yhdistetty):
     assert (await aja(yhdistetty, "kaiuttimet_tila"))[1]["kaiuttimet_tila"]["tila"] == "yhdistettava"
     await yhdistetty.k.asenna()
     await yhdistetty.k._tyo
-    assert yhdistetty.sv.kutsut == ["asetukset", "uudelleen"]
+    assert yhdistetty.sv.kutsut == ["kauppa", "asetukset", "uudelleen"]          # ajan tasalla: lisäosaa ei päivitetä
     yhdistetty.sv.kutsut.clear()
-    yhdistetty.l.rajapinta = 0
+    yhdistetty.l.rajapinta, yhdistetty.sv.kaupassa_uusi = 0, True
     assert (await aja(yhdistetty, "kaiuttimet_tila"))[1]["kaiuttimet_tila"]["tila"] == "lisaosa_vanha"
     await yhdistetty.k.asenna()
     await yhdistetty.k._tyo
     assert yhdistetty.sv.kutsut == ["kauppa", "paivita"]
+
+
+async def test_yhdista_paivittaa_lisaosan_joka_torjuu_klevran(yhdistetty):
+    """Nikon koti 27.12.2026: 0.1.1 vastasi oikeallakin avaimella 403, ja 0.1.2 oli jo kaupassa."""
+    yhdistetty.sv.options["rajapinta_avain"] = AVAIN
+    yhdistetty.l.torjuu, yhdistetty.sv.kaupassa_uusi = True, True
+    assert (await aja(yhdistetty, "kaiuttimet_tila"))[1]["kaiuttimet_tila"]["tila"] == "yhdistettava"
+    await yhdistetty.k.asenna()
+    await yhdistetty.k._tyo
+    assert yhdistetty.sv.kutsut == ["kauppa", "paivita"]
+    s = (await aja(yhdistetty, "kaiuttimet_tila"))[1]["kaiuttimet_tila"]
+    assert s["tila"] not in ("yhdistettava", "lisaosa_vanha") and not s.get("asennusvirhe")
+
+
+async def test_toimivaan_lisaosaan_ei_kosketa(yhdistetty):
+    yhdistetty.sv.options["rajapinta_avain"] = AVAIN
+    yhdistetty.sv.kaupassa_uusi = yhdistetty.sv.uusi_nakyy = True
+    await yhdistetty.k.asenna()
+    await yhdistetty.k._tyo
+    assert yhdistetty.sv.kutsut == []
+
+
+async def test_paivitykset_hakee_uudet_versiot_kaupasta(talo, monkeypatch):
+    monkeypatch.setattr(hallinta, "KAUPPA_LUKU_S", 0)
+    for _ in range(2):
+        ok, v = await aja(talo, "paivitykset")
+        assert ok and "paivitykset" in v
+    assert talo.sv.kutsut == ["kauppa"]                       # toinen avaus heti perään ei hae uudelleen
+
+
+async def test_paivitykset_ei_kaadu_eika_jaa_odottamaan_kauppaa(talo, monkeypatch):
+    async def rikki(_h):
+        raise RuntimeError("ei nettiä")
+
+    async def ikuinen(_h):
+        await asyncio.Event().wait()
+    monkeypatch.setattr(K, "hae_kauppa", rikki)
+    assert (await aja(talo, "paivitykset"))[0]
+    monkeypatch.setattr(K, "hae_kauppa", ikuinen)
+    monkeypatch.setattr(hallinta, "KAUPPA_ODOTUS_S", 0.05)
+    talo.h._kauppa_seuraava = 0
+    assert (await aja(talo, "paivitykset"))[0]
 
 
 async def test_asennuksen_virhe_kerrotaan(talo, caplog):

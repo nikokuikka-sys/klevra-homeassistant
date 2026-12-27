@@ -322,6 +322,9 @@ EI_KAYNNISSA_KATTO = 20
 
 #: 🌙 Käynnissä olevat hallintatehtävät ja viimeisen valmistumisaika (autopaivitys.heti_esteet).
 KESKEN = {"n": 0, "valmis": 0.0}
+KAUPPA_VALI_S = 300              # lisäosien uudet versiot haetaan Päivitykset-sivulta enintään näin usein
+KAUPPA_LUKU_S = 2
+KAUPPA_ODOTUS_S = 8
 
 
 def hallinta_kesken(nyt: float, hiljaa_s: float = 120) -> bool:
@@ -5674,6 +5677,7 @@ class Hallinta:
         # laite, huone ja laitteen entiteetit (sovelluksen laitesivun linkki).
         from .paivitysvahti import lue_rivit
 
+        await self._kauppa_tuoreeksi()
         varmuus = {}
         for st in self.hass.states.async_all():
             if st.entity_id.startswith("sensor.backup_"):
@@ -5681,6 +5685,29 @@ class Hallinta:
         rivit = lue_rivit(self.hass, self._paivitystulokset())
         rivit += self._hacs_paivitysrivit(rivit)
         return {"paivitykset": rivit, "varmuuskopiot": varmuus}
+
+    async def _kauppa_tuoreeksi(self):
+        """1.161.1 (Niko 27.12.2026): Supervisor hakee lisäosien uudet versiot itse vain 3 tunnin välein, joten juuri julkaistu versio ei näkynyt
+        Päivitykset-sivulla. Sivun avaus hakee ne (enintään kerran 5 minuutissa); HA lukee lisäosat uudelleen haun päätteeksi ja luo uuden
+        lisäosan rivin. Lista ei jää odottamaan: haku jatkuu taustalla, eikä sen virhe estä listaa."""
+        if "hassio" not in set(getattr(getattr(self.hass, "config", None), "components", None) or ()):
+            return
+        nyt = time.monotonic()
+        if nyt < getattr(self, "_kauppa_seuraava", float("-inf")):
+            return
+        self._kauppa_seuraava = nyt + KAUPPA_VALI_S
+
+        async def hae():
+            from . import kaiuttimet
+
+            try:
+                await kaiuttimet.hae_kauppa(self.hass)
+            except Exception as e:  # noqa: BLE001 — ei nettiä tai Supervisor varattu: vanha tieto riittää
+                _LOGGER.debug("Klevra: lisäosien uusia versioita ei saatu haettua (%s)", type(e).__name__)
+                return
+            await asyncio.sleep(KAUPPA_LUKU_S)              # HA lukee lisäosat haun jälkeen ja päivittää rivit
+
+        await asyncio.wait({self._tausta(hae(), "klevra_kauppa")}, timeout=KAUPPA_ODOTUS_S)
 
     def _hacs_asennetut(self):
         """[(repo, data)] kaikista HACS-/Marketplace-repoista, jotka on ladattu. Lähde puuttuu tai muuttuu → tyhjä (ei kaada listaa)."""
