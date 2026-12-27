@@ -18,7 +18,7 @@ from .aani import AaniVirhe, Virta
 _LOKI = logging.getLogger(__name__)
 
 TAAJUUS, HZ = 44100, 30              # Bluetooth-kaiuttimen tavallinen taajuus: muunnosta ei yleensä tarvita
-LAHTO = 64                           # tavoite voimakkuuden jälkeen (−54 dBFS)
+LAHTO = 64                           # tavoite voimakkuuden jälkeen (−54 dBFS); alle 50 %:n voimakkuudella KATTO jättää tason tätä pienemmäksi
 KATTO = 512                          # virran suurin taso: jos voimakkuus nousee äkisti, puskurissa oleva ääni jää −36 dBFS:ään
 ALIN = 4                             # tätä pienempi pyöristyisi matkalla pois
 PUSKURI_MS = 1000                    # 400 ms jätti ääneen aukkoja (mitattu)
@@ -34,9 +34,11 @@ SELITE = {
     "odottaa": "Pitoääni alkaa, kun kaiutin on yhteydessä.",
     "tauko": "Kuulutus on käynnissä.",
     "radio": "Tauolla, kunnes kaiuttimen haku tai liittäminen on valmis.",
+    "akku": "Tauolla, jotta akku ei tyhjene. Laita kaiutin laturiin.",
     "mykistetty": "Kaiutin on mykistetty, joten pitoääni ei kulje. Kaiutin voi sammua itsestään.",
-    "hiljaa": "Voimakkuus on niin pieni, että kaiutin voi silti sammua itsestään. Nosta se vähintään 20 prosenttiin.",
-    "paalla": "Pitoääni on päällä.",
+    "hiljaa": "Voimakkuus on niin pieni, että kaiutin voi silti sammua itsestään. Nosta se vähintään 50 prosenttiin.",
+    "heikko": "Pitoääni on päällä, mutta näin pienellä voimakkuudella se on hyvin hiljainen, ja kaiutin voi silti sammua itsestään.",
+    "paalla": "Pitoääni on päällä. Kaikki kaiuttimet eivät pysy hereillä sillä.",
 }
 
 
@@ -48,6 +50,11 @@ def virran_taso(voimakkuus):
 
 def kuuluu_kaiuttimeen(voimakkuus):
     return virran_taso(voimakkuus) * (voimakkuus / 100) ** 3 >= ALIN
+
+
+def heikko(voimakkuus):
+    """Rajoittaako KATTO tasoa: 35 %:n voimakkuudella jää −63,5 dBFS ja 20 %:lla −78 dBFS."""
+    return LAHTO / max(1e-9, (voimakkuus / 100) ** 3) > KATTO
 
 
 def jakso(taso):
@@ -110,22 +117,40 @@ class Pito:
 
 
 class Akkuvahti:
-    """Bluetooth ei kerro latausta, vain prosentin. Laturissa prosentti ei laske, joten selvä lasku kertoo, ettei kaiutin lataudu."""
+    """Bluetooth ei kerro latausta, vain prosentin. Laturissa prosentti ei laske, joten selvä lasku kertoo, ettei kaiutin lataudu.
+
+    🔴 Pitoääni ei saa ajaa akkua loppuun. Kun akku on vähissä eikä sen ole nähty nousevan, pitoääni on tauolla. Lisäosan käynnistyessä
+    suuntaa ei tiedetä, joten vähissä oleva akku tarkoittaa silloinkin taukoa."""
 
     def __init__(self):
         self.huippu = self.pohja = self.viimeksi = None
+        self._matala = None                        # tauon alin prosentti, None = ei taukoa
 
     def lue(self, akku):
         if akku is None:
             return
+        if self._matala is not None:
+            self._matala = min(self._matala, akku)
+            if akku - self._matala >= AKKU_NOUSU:
+                self._matala = None
+        elif akku <= AKKU_VAHISSA and (self.viimeksi is None or akku < self.viimeksi):
+            self._matala = akku
         if self.viimeksi is None or akku > self.huippu or akku - self.pohja >= AKKU_NOUSU:
             self.huippu = self.pohja = akku        # selvä nousu = lataus on alkanut
         self.pohja = min(self.pohja, akku)
         self.viimeksi = akku
 
+    @property
+    def tauko(self):
+        """Tauko päättyy vasta selvään nousuun: prosentin heilahdus rajalla ei käynnistä pitoääntä."""
+        return self._matala is not None
+
     def varoitus(self):
         if self.viimeksi is None:
             return None
+        if self.tauko:
+            return {"koodi": "akku_laskee", "viesti": f"Kaiuttimen akku on vähissä ({self.viimeksi} %), joten pitoääni on tauolla.",
+                    "ohje": "Laita kaiutin laturiin. Pitoääni jatkuu, kun akku on noussut."}
         lasku = self.huippu - self.viimeksi
         if lasku >= AKKU_LASKU or (lasku and self.viimeksi <= AKKU_VAHISSA):
             return {"koodi": "akku_laskee", "viesti": f"Kaiuttimen akku laskee ({self.huippu} → {self.viimeksi} %), vaikka se pidetään hereillä.",

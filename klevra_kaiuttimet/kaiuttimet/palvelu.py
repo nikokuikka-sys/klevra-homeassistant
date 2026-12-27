@@ -7,17 +7,19 @@ import logging
 import os
 import re
 import secrets
+import statistics
 import time
+from collections import deque
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from . import VERSIO
+from . import VERSIO, radio
 from .aani import AaniVirhe, Ohjaus, Virta
 from .bluez import OSOITE, Bluetooth
-from .kunto import Mittari, Suoritin, havainnot, teksti, wifi_kaytossa
+from .kunto import Laatu, Mittari, Suoritin, havainnot, teksti, wifi_kaytossa
 from .kuulutus import LAJIT, MERKIT, PALO_PITO_MIN_S, PALO_PITO_S, Kuulutus, Kuuluttaja
 from .loki import harvaan, kunnossa
-from .pito import SELITE, Akkuvahti, Pito, kuuluu_kaiuttimeen
+from .pito import SELITE, Akkuvahti, Pito, heikko, kuuluu_kaiuttimeen
 from .soitin import VALMISTAJA, Soitin, uusi_tunniste
 from .toisto import Toistin
 from .varasto import KaiutinTieto, Varasto
@@ -32,6 +34,8 @@ SOITON_AIKANA_S = 300                           # toisen kaiuttimen soidessa puu
 AANI_ODOTUS_S = 20
 ALKU_ODOTUS_S = 2.5                             # näin kauan kuulutuksen vastaus odottaa, että ääni alkaa
 AVAUSVALIT = (1, 2, 5, 10, 30)                  # Bluetooth-palvelun uudelleenavaus
+SIGNAALI_VALI_S = 5
+SIGNAALI_TAUKO_S = 300                          # näin kauan ei kysytä uudelleen, kun sovitin tai lupa ei anna lukea signaalia
 TEHTAVA_SAILYY_S = 600
 SUOSITUS = {"uart": 1, "usb": 3}                # samanaikaisia kaiuttimia sovitinta kohden, lähteet docs/RAJAT.md
 EI_KUULU = {"ei_tavoitettavissa": "Ei tavoitettavissa, hälytys ei kuulu tästä kaiuttimesta.",
@@ -84,6 +88,8 @@ class Kaiutin:
         self.vaimennus = 1.0
         self.tasoversio = 0             # kasvaa, kun me itse muutamme tasoa
         self.luettu = None
+        self.signaalit = deque(maxlen=12)   # (dB hyvästä alueesta, linkin laatu) viimeisen minuutin ajalta
+        self.laatu = Laatu()
         self.a2dp = (0, 0.0)            # ääniprofiilin vaihdon yritykset, seuraava yritys
         a = palvelu.asetukset
         self.soitin = Soitin(tieto, a.ma_osoite, a.data, self._uusi_toistin,
@@ -137,18 +143,39 @@ class Kaiutin:
             "aani": self.soitin.toistin.mittaus() if self.soitin.toistin else None,
             "halytys": self.halytys(), "virhe": self.virhe,
             "uusi_yritys_s": max(0, round(max(harvennus, self.seuraava - time.monotonic()))) if odottaa else None,
-            "odottaa_musiikkia": harvennus > 0,
+            "odottaa_musiikkia": harvennus > 0, "yhteys": self.yhteys(),
+            "bluetooth": self.mitattu() if tila == "yhdistetty" else None,
         }
+
+    def signaali(self):
+        """(dB, laatu): viimeisen minuutin mediaani, koska yksittäinen lukema heiluu. (None, None) = ei tiedossa."""
+        def m(i):
+            return round(statistics.median(a)) if (a := [x[i] for x in self.signaalit if x[i] is not None]) else None
+        return m(0), m(1)
+
+    def yhteys(self):
+        """Yhteyden laatu Klevralle: hyvä, heikko tai huono, ja neuvo. None = ei yhteydessä."""
+        if self.tila != "yhdistetty":
+            return None
+        db, laatu = self.signaali()
+        katkoja, soitto = self.mittari.viime("radio")
+        return {**radio.yhteys(db, katkoja, soitto, self.p.yhdistetty_maara(self.tieto.sovitin_osoite), self.laatu.alhaalla_min()), "signaali_db": db, "linkin_laatu": laatu, "katkoja_min": katkoja}
+
+    def mitattu(self):
+        """Radion ja profiilin luvut koneluettavina, myös silloin, kun musiikki ei soi. None = ei tiedossa."""
+        siirto, n, sov = self.p.bt.siirto(self.tieto.osoite), self.nielutieto, self.tieto.sovitin_osoite
+        db, laatu = self.signaali()
+        return {"profiili": n.get("profiili"), "puhelutila": bool(self.nielu and PUHELU.search(self.nielu)), "koodekki": n.get("koodekki") or siirto.get("koodekki"),
+                "bitpool": siirto.get("bitpool"), "bitpool_alaraja": siirto.get("bitpool_alaraja"), **self.laatu.tila(), "signaali_db": db, "linkin_laatu": laatu,
+                "yhdistetty": self.p.yhdistetty_maara(sov), "lahetys_kbit": self.p.lahetys.get(sov)}
 
     def kunto(self):
         """Äänen kunto selkokielellä ja kopioitavana tekstinä, ilman osoitteita ja nimiä."""
         p, n, t = self.p, self.nielutieto, self.soitin.toistin
-        siirto, sov = p.bt.siirto(self.tieto.osoite), self.tieto.sovitin_osoite
+        sov = self.tieto.sovitin_osoite
         s = next((x for x in p.sovittimet() if x["osoite"] == sov), {})
         m, mitattu = self.mittari.yhteenveto(), t.mittaus() if t else {}
-        y = {"taajuus": t.muoto[0] if t and t.muoto else None, "nielun_taajuus": n.get("taajuus"), "profiili": n.get("profiili"),
-             "puhelutila": bool(self.nielu and PUHELU.search(self.nielu)), "koodekki": n.get("koodekki") or siirto.get("koodekki"),
-             "bitpool": siirto.get("bitpool"), "rssi": p.bt.laite(self.tieto.osoite, sov)[1].get("RSSI"), "vayla": s.get("vayla"),
+        y = {"taajuus": t.muoto[0] if t and t.muoto else None, "nielun_taajuus": n.get("taajuus"), **self.mitattu(), "vayla": s.get("vayla"),
              "yhdistetty": s.get("yhdistetty", 0), "wifi": wifi_kaytossa(), "voimakkuus": self.tieto.voimakkuus,
              "viiveen_vaihtelu_ms": mitattu.get("viiveen_vaihtelu_ms"), "nopeus_ppm": mitattu.get("nopeus_ppm")}
         h = havainnot(m, y)
@@ -161,6 +188,7 @@ class Kaiutin:
         t = self.tieto
         # 🔴 Ei puhelutilassa: pitoääni pitäisi puhelukanavan auki juuri, kun kaiutinta vaihdetaan musiikkitilaan.
         soi = t.pida_hereilla and not t.katkaistu and self.nielu and not PUHELU.search(self.nielu) and self.vaimennus >= 1 and not self.kuuluttaja.varattu and not self.p._hakee()
+        soi = soi and not self.akkuvahti.tauko
         self.pito.aseta(self.nielu if soi else None, t.voimakkuus if voimakkuus is None else voimakkuus)
 
     def hereilla(self):
@@ -173,12 +201,15 @@ class Kaiutin:
             tila = "tauko"
         elif self.p._hakee():
             tila, syy = "tauko", "radio"
+        elif self.akkuvahti.tauko:
+            tila, syy = "tauko", "akku"
         elif t.mykistetty:
             tila = "mykistetty"
         elif not self.pito.soi:
             tila = "odottaa"
         else:
             tila = "paalla" if kuuluu_kaiuttimeen(t.voimakkuus) else "hiljaa"
+            syy = "heikko" if tila == "paalla" and heikko(t.voimakkuus) else None
         return {"tila": tila, "selite": SELITE[syy or tila], "huomautus": self.p.pitokuorma(self), "varoitus": self.akkuvahti.varoitus() if t.pida_hereilla and self.bluetooth else None}
 
     # ── Voimakkuus ──
@@ -250,6 +281,10 @@ class Palvelu:
         self._taustat = set()
         self._heraa = asyncio.Event()
         self._tallennus = None
+        self.lue_radio = radio.lue
+        self.lahetys = {}                  # sovittimen osoite → kbit/s sovittimelle
+        self._laskuri = {}                 # sovittimen osoite → (hetki, tavuja)
+        self._signaali = (0.0, None)       # seuraava luku, käynnissä oleva tehtävä
 
     @property
     def palo_asti(self):
@@ -323,6 +358,7 @@ class Palvelu:
                     await self._avaa_bluetooth()
                 await self._tahdista()
                 self._mittaa()
+                self._lue_signaalit()
                 for tunnus in [t for t, asti in self.palot.items() if time.monotonic() > asti]:
                     await self.palo_ohi(tunnus)
                 kunnossa("aani")
@@ -358,6 +394,47 @@ class Palvelu:
             k.mittari.tilanne(suoritin, haku=oma, haku_muu=not oma and self.bt.haku_kay(sov), muita=self._soi_muualla(k),
                               yhdistys=any(x is not k and x.yhdistaa and x.tieto.sovitin_osoite == sov for x in self.kaiuttimet.values()))
 
+    # ── Signaali ──
+
+    def yhdistetty_maara(self, sovitin_osoite):
+        return sum(1 for k in self.kaiuttimet.values() if k.tieto.sovitin_osoite == sovitin_osoite and k.bluetooth)
+
+    def _lue_signaalit(self):
+        """Signaalit taustalla: valvontakierros ei odota radiota. Vain lukua, eikä onnistuminen vaikuta mihinkään muuhun."""
+        aika, ajo = self._signaali
+        if time.monotonic() < aika or (ajo and not ajo.done()):
+            return
+        ryhmat = {}
+        for k in self.kaiuttimet.values():
+            if k.bluetooth:
+                ryhmat.setdefault(k.tieto.sovitin_osoite, []).append(k)
+            else:
+                k.signaalit.clear()
+        if ryhmat:
+            self._signaali = (time.monotonic() + SIGNAALI_VALI_S, self.tausta(self._signaalikierros(ryhmat)))
+
+    async def _signaalikierros(self, ryhmat):
+        tunnukset = {s["osoite"]: s["tunnus"] for s in self.bt.sovittimet()}
+        for sov, ks in ryhmat.items():
+            if sov not in tunnukset:
+                continue
+            try:
+                v = await asyncio.to_thread(self.lue_radio, tunnukset[sov], [k.tieto.osoite for k in ks])
+            except (OSError, ValueError) as e:
+                harvaan(_LOKI, logging.INFO, "signaali", "Bluetooth-signaalia ei voi lukea: %s", e)
+                self._signaali = (time.monotonic() + SIGNAALI_TAUKO_S, None)
+                self.lahetys.pop(sov, None)
+                for k in ks:
+                    k.signaalit.clear()
+                continue
+            for k in ks:
+                if (s := v["signaalit"].get(k.tieto.osoite)) is not None:
+                    k.signaalit.append(s)
+            ennen = self._laskuri.get(sov)
+            self._laskuri[sov] = (v["aika"], v["lahetetty"])
+            if ennen and v["aika"] > ennen[0]:
+                self.lahetys[sov] = round(((v["lahetetty"] - ennen[1]) & 0xFFFFFFFF) * 8 / 1000 / (v["aika"] - ennen[0]))
+
     async def _tahdista(self):
         if not self.kaiuttimet:
             return
@@ -381,6 +458,9 @@ class Palvelu:
             await self._musiikkiprofiili(k)            # puheluprofiilin nielu on olemassa, mutta musiikki ei kuulu siitä kunnolla tai ollenkaan
         elif n is not None:
             k.a2dp = (0, 0.0)
+        if n is not None:
+            siirto = self.bt.siirto(k.tieto.osoite)
+            k.laatu.lue(n.get("lohko_us") if (n.get("profiili") or "a2dp").startswith("a2dp") else None, n.get("taajuus"), siirto.get("bitpool"))
         if n is None:
             await self._irrota(k)
             self._aikatauluta(k)
@@ -406,8 +486,8 @@ class Palvelu:
                 await k.soitin.ilmoita()
         k.luettu = n
         k.nielutieto = n or k.nielutieto
+        k.akkuvahti.lue(self.bt.akku(k.tieto.osoite))      # ennen pitoääntä: vähissä oleva akku ei saa edes hetken pitoa
         k.pida()
-        k.akkuvahti.lue(self.bt.akku(k.tieto.osoite))
         await k.soitin.kaynnista(k.nielu)
         t, oli = k.soitin.toistin, (k.virhe or {}).get("koodi")
         uusi = None if t is None else "musiikki_ei_soi" if t.virhe else "aani_patkii" if t.patkii() else None
@@ -419,12 +499,18 @@ class Palvelu:
     async def _musiikkiprofiili(self, k):
         if time.monotonic() >= k.a2dp[1]:              # 1, 2, 4 … 60 s välein, ei joka sekunti
             k.a2dp = (k.a2dp[0] + 1, time.monotonic() + min(60, 2 ** k.a2dp[0]))
-            await self.ohjaus.varmista_a2dp(k.tieto.osoite)
+            if await self.ohjaus.varmista_a2dp(k.tieto.osoite) is False and k.a2dp[0] > 1 and not self.radio.locked():
+                self.tausta(self._avaa_musiikki(k))     # ensimmäinen kerta odottaa: kanava voi vielä olla aukeamassa itsestään
+
+    async def _avaa_musiikki(self, k):
+        async with self.radio:
+            await self.bt.avaa_musiikki(k.tieto.osoite, k.tieto.sovitin_osoite)
 
     async def _irrota(self, k):
         if k.nielu is not None:
             _LOKI.warning("Kaiutin %s ei ole enää käytettävissä.", k.tieto.tunnus)
             k.nielu = None
+            k.laatu.nollaa()                   # uusi yhteys alkaa taas sovitusta laadusta
             if not k.tieto.katkaistu:
                 k.aseta_virhe(Virhe("aani_ei_valmis" if k.bluetooth else "ei_vastaa"))
         k.pito.aseta(None, 0)
@@ -658,6 +744,8 @@ class Palvelu:
         self.varasto.tallenna()
         if "pida_hereilla" in muutokset:
             k.akkuvahti = Akkuvahti()
+            if k.bluetooth:
+                k.akkuvahti.lue(self.bt.akku(k.tieto.osoite))
             k.pida()
         if "nimi" in muutokset:
             await k.soitin.nimea()

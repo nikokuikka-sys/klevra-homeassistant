@@ -45,3 +45,10 @@ Lisäosa on valmis. Ketjun muut osat pudottavat uudet kentät pois, kunnes näm�
 3. **iOS** (`KaiuttimetMalli.swift`): `pida_hereilla: Bool?` ja `hereilla: {tila, selite, huomautus, varoitus}?`, sekä `Muutos.pida_hereilla: Bool?`. Kaiuttimen asetuksiin kytkin **Pidä hereillä laturissa**
    vain, kun `pida_hereilla` ei ole `nil`. Kytkimen alla `hereilla.selite` ja `hereilla.huomautus` (myös kun kytkin on pois), ja kaiuttimen kohdalla `hereilla.varoitus`. Kun `akku` on `nil`:
    «Kaiutin ei kerro akkuaan, joten Klevra ei voi varoittaa sen tyhjenemisestä.» Kuvakkeen ⓘ teksti: sama kuin lisäosan sivulla (`sivu/index.html`, `hereilla`).
+
+## Yhteyden laatu (lisäosa 0.2.1)
+
+1. **Integraatio**: kaiuttimen siivoukseen `yhteys` ja `bluetooth` (kentät `RAJAPINTA.md`:ssä). Vain nimetyt kentät ja vain luvut, totuusarvot ja tunnetut tekstit. Niissä ei ole osoitetta, nimeä eikä huonetta.
+   Jätä pois, jos lisäosa ei anna niitä.
+2. **Palvelin**: samat kentät kaiuttimen siivoukseen.
+3. **iOS**: kaiuttimen kohdalla `yhteys.selite`, kun `yhteys.taso` on `heikko` tai `huono`. `bluetooth` on vianetsintään, ei asukkaalle.

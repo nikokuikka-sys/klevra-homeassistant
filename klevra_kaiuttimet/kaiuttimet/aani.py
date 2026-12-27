@@ -263,7 +263,8 @@ class Ohjaus:
                 if osoite:
                     ulos[osoite] = {"nimi": s.name, "voimakkuus": round(s.volume.value_flat * 100), "mykistetty": bool(s.mute),
                                     "taajuus": s.sample_spec.rate if hasattr(s, "sample_spec") else None,
-                                    "profiili": s.proplist.get("bluetooth.protocol"), "koodekki": s.proplist.get("bluetooth.codec")}
+                                    "profiili": s.proplist.get("bluetooth.protocol"), "koodekki": s.proplist.get("bluetooth.codec"),
+                                    "lohko_us": getattr(s, "configured_latency", None)}
             try:
                 self._palauta_oletus(p, kaikki, {ulos[o]["nimi"] for o in omat if o in ulos})
                 kunnossa("oletus")
@@ -295,18 +296,24 @@ class Ohjaus:
         await self._aja(nielu, tee)
 
     async def varmista_a2dp(self, osoite):
-        """Kaiutin, jossa on mikrofoni, voi jäädä puheluprofiiliin. Vaihda musiikkiprofiiliin, jos sellainen on tarjolla."""
+        """Kaiutin, jossa on mikrofoni, voi jäädä puheluprofiiliin. Vaihda musiikkiprofiiliin, jos sellainen on tarjolla.
+
+        False = kortti on olemassa, mutta musiikkikanava ei ole auki, joten PulseAudio ei voi vaihtaa siihen."""
         def tee(p):
+            tulos = None
             for kortti in p.card_list():
                 if osoite.replace(":", "_") not in kortti.name and kortti.proplist.get("device.string", "").upper() != osoite:
                     continue
                 nyt = kortti.profile_active.name if kortti.profile_active else ""
                 if nyt.startswith("a2dp"):
-                    return
+                    return True
                 profiili = next((x for x in kortti.profile_list if x.name.replace("-", "_").startswith("a2dp_sink") and getattr(x, "available", 1)), None)
                 if profiili:
                     p.card_profile_set(kortti, profiili)
-        await self._aja(osoite, tee)
+                    return True
+                tulos = False
+            return tulos
+        return await self._aja(osoite, tee)
 
     async def sulje(self):
         saikeet, self._saikeet = self._saikeet, {}

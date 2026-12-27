@@ -12,6 +12,8 @@ import time
 from collections import deque
 from pathlib import Path
 
+from .radio import kuorma
+
 KOREJA = 600
 RADIO_US = 15_000           # näin paljon sovittua vähemmän ääntä kaiuttimen omassa puskurissa = radio ei ole saanut lähetettyä
 RADIO_KERTAA = 3            # tätä harvempi takkuilu on vain huomio: raja on koeteltu vain jäljitellyllä radiolla
@@ -75,6 +77,13 @@ class Mittari:
                 if suoritin is not None:
                     k["suoritin"] = suoritin
 
+    def viime(self, laji, sekuntia=60):
+        """(montako kertaa, montako soittosekuntia) viimeisten sekuntien aikana."""
+        raja = int(self._kello()) - sekuntia
+        with self._lukko:
+            ks = [k for k in self.korit if k["s"] > raja]
+        return sum(k.get(laji, 0) for k in ks), len(ks)
+
     def yhteenveto(self):
         with self._lukko:
             ks = [dict(k) for k in self.korit]
@@ -93,6 +102,56 @@ class Mittari:
                 "puskuri_min_ms": aarella("puskuri", min), "ennakko_min_ms": aarella("ennakko", min),
                 "tauko_max_ms": aarella("tauko", max), "suoritin_ka": aarella("suoritin", lambda x: sum(x) / len(x)),
                 "suoritin_max": aarella("suoritin", max), "tilanteet": tilanteet}
+
+
+PULSE_VIIVE_US = 25_000     # PulseAudion kiinteä osa (FIXED_LATENCY_PLAYBACK_A2DP); loppu on yksi lähetettävä lohko
+LAATU_RAJA = 40             # bitpool, jonka alla äänen laatu lasketaan pudonneeksi (täysi on 53)
+LAATU_KOREJA = 600
+
+
+class Laatu:
+    """Kuinka paljon PulseAudio on pudottanut SBC-äänen laatua. 🔴 Sovittu bitpool on vain yläraja: joka kerta, kun radio jää jälkeen,
+    PulseAudio laskee nykyistä viidellä ja nostaa sitä takaisin yhdellä puolessa sekunnissa (module-bluez5-device.c, a2dp-codec-sbc.c).
+
+    PulseAudio ei kerro nykyistä bitpoolia, mutta kertoo lohkon pituuden. Pienempi bitpool = lyhyempi kehys = enemmän kehyksiä samassa
+    paketissa. Kehysten määrä antaa siis bitpoolille ylärajan. Yhteyden alussa bitpool on aina sovittu, joten pienin määrä on vertailukohta."""
+
+    def __init__(self):
+        self.nollaa()
+
+    def nollaa(self):
+        self.alku = self.nyt = None                # kehyksiä paketissa: vähiten tällä yhteydellä, nyt
+        self.pudotuksia = 0
+        self._arviot = deque(maxlen=LAATU_KOREJA)   # sekunnin välein
+
+    def lue(self, lohko_us, taajuus, sovittu):
+        """Sekunnin välein, myös hiljaa ollessa: PulseAudio lähettää silloinkin."""
+        kehys_us = 128 / taajuus * 1e6 if taajuus else 0
+        n = (lohko_us - PULSE_VIIVE_US) / kehys_us if lohko_us and kehys_us else 0
+        if not sovittu or not 0.8 < n < 15.2 or abs(n - round(n)) > 0.1:
+            return                                 # ei SBC-kaiutin, tai PulseAudio laskee viiveen toisin
+        n = round(n)
+        self.pudotuksia += self.nyt is not None and n > self.nyt
+        self.nyt, self.alku = n, min(n, self.alku or n)
+        self._arviot.append(self.enintaan(sovittu))
+
+    def enintaan(self, sovittu):
+        """Bitpool on nyt enintään tämä, tai None, jos sitä ei voi päätellä (paketti on täynnä jo parhaalla laadulla)."""
+        if self.nyt is None or self.alku >= 15:
+            return None
+        if self.nyt == self.alku:
+            return sovittu
+        return min(sovittu, max(2, int(((13 + 2 * sovittu) * (self.alku + 1) / self.nyt - 13) / 2)))
+
+    def tila(self):
+        a = [x for x in self._arviot if x is not None]
+        return {"bitpool_nyt_enintaan": self._arviot[-1] if self._arviot else None, "bitpool_alin_enintaan": min(a, default=None),
+                "laadun_pudotuksia": self.pudotuksia if a else None, "laatu_alhaalla_s": sum(1 for x in a if x < LAATU_RAJA) if a else None,
+                "laatu_mitattu_s": len(a)}
+
+    def alhaalla_min(self):
+        """Sekunteja viimeisestä minuutista, jolloin laatu oli pudonnut."""
+        return sum(1 for x in list(self._arviot)[-60:] if x is not None and x < LAATU_RAJA)
 
 
 class Suoritin:
@@ -159,6 +218,11 @@ def havainnot(m, y):
         ulos.append(("ei", f"Musiikki tuli Music Assistantista myöhässä (paloja myöhässä {m['myohassa']}, ääni loppui kesken {m['loppui']} kertaa)."))
     if m["hyppy"] > 1:
         ulos.append(("ei", f"Musiikki kohdistettiin uudelleen {m['hyppy']} kertaa, ja jokainen kuuluu lyhyenä katkona."))
+    laskenut = bool(y.get("laatu_alhaalla_s")) and y["laatu_alhaalla_s"] >= max(10, 0.1 * y["laatu_mitattu_s"])
+    if laskenut:
+        ulos.append(("ei", f"Ääni on lähetetty heikennetyllä laadulla {round(100 * y['laatu_alhaalla_s'] / y['laatu_mitattu_s'])} % ajasta "
+                           f"(bitpool alimmillaan enintään {y['bitpool_alin_enintaan']}, sovittu {y['bitpool']}). Home Assistant laskee laatua, kun Bluetooth ei ehdi "
+                           "lähettää, ja nostaa sen takaisin hitaasti. Se voi kuulostaa metalliselta."))
     muualla = m["soitto_s"], m["hairioita_s"]
     for t, x in m["tilanteet"].items():
         ilman = (muualla[1] - x["hairioita_s"]) / max(1, muualla[0] - x["s"])
@@ -175,12 +239,27 @@ def havainnot(m, y):
                            + (" " + BLE_KOKEILU if takkuaa else "")))
     elif takkuaa:
         ulos.append(("od", "Home Assistantin Bluetooth-integraatio voi kuunnella antureita samalla radiolla myös tavalla, jota tämä mittaus ei näe. " + BLE_KOKEILU))
+    if (takkuaa or laskenut) and y.get("signaali_db") is not None:
+        ulos.append(("od", "Signaali on heikko: siirrä kaiutin lähemmäs Home Assistant -laitetta." if y["signaali_db"] < 0
+                     else "Signaali riittää, joten pelkkä siirtäminen lähemmäs ei todennäköisesti auta."))
+    if (takkuaa or laskenut) and y.get("yhdistetty", 0) > 1:
+        ulos.append(("od", f"Samalla Bluetooth-sovittimella on {y['yhdistetty']} yhdistettyä kaiutinta, ja jokainen kuormittaa sitä myös hiljaa ollessaan. "
+                           "Vertaa: katkaise hetkeksi kaiuttimet, joita et kuuntele, ja yhdistä ne heti sen jälkeen. Katkaistusta kaiuttimesta ei kuulu hälytystä."))
     if m["suoritin_ka"] is not None and m["suoritin_ka"] >= 85:
         ulos.append(("od", f"Home Assistant -laitteen suoritin on kuormittunut ({m['suoritin_ka']} %)."))
     if not any(t == "ei" for t, _ in ulos) and not m["radio"] and not m["tyhjeni"]:
         ulos.insert(0, ("ok", "Lisäosa antoi äänen ehjänä eikä mittaus löytänyt häiriöitä. Jos ääni on silti huono, syy on kohdassa, jota ei voi mitata tästä: "
                               "kaiutin itse, sen ja laitteen välinen radio tai musiikin lähde. Kokeile samaa kappaletta puhelimesta samaan kaiuttimeen."))
     return ulos
+
+
+def _kuorma(y):
+    n = y.get("yhdistetty", 0)
+    if not n:
+        return []
+    k = kuorma(n)
+    return ["Radion laskettu kuorma ilman uusintoja: " + ", ".join(f"{round(100 * v)} % ({a})" for a, v in k["radio"].items()),
+            f"Sovittimelle lähtee: {y['lahetys_kbit'] if y.get('lahetys_kbit') is not None else 'ei tiedossa'} kbit/s, täydellä laadulla noin {k['kbit']} kbit/s"]
 
 
 def teksti(versio, m, y, h):
@@ -200,7 +279,10 @@ def teksti(versio, m, y, h):
              f"Taajuus: musiikki {_hz(y.get('taajuus'))}, kaiutin {_hz(y.get('nielun_taajuus'))}",
              f"Profiili: {y.get('profiili') or 'ei tiedossa'}, koodekki {y.get('koodekki') or 'ei tiedossa'}"
              + (f", bitpool enintään {y['bitpool']}" if y.get("bitpool") else ""),
-             f"Signaali: {x(y.get('rssi'), ' dBm (viimeisin haku)') if y.get('rssi') is not None else 'ei saatavilla yhteyden aikana'}",
+             f"Laatu nyt: bitpool enintään {x(y.get('bitpool_nyt_enintaan'))}, alimmillaan enintään {x(y.get('bitpool_alin_enintaan'))}, "
+             f"pudotuksia {x(y.get('laadun_pudotuksia'))}, alhaalla {x(y.get('laatu_alhaalla_s'), ' s')} / {y.get('laatu_mitattu_s', 0)} s",
+             f"Signaali: {x(y.get('signaali_db'), ' dB hyvästä alueesta (0 = hyvä)')}, linkin laatu {x(y.get('linkin_laatu'), '/255')}",
+             *_kuorma(y),
              f"Sovitin: {({'uart': 'laitteen oma', 'usb': 'USB'}).get(y.get('vayla'), 'ei tiedossa')}, kaiuttimia yhteydessä {y.get('yhdistetty', 0)}",
              f"WiFi käytössä laitteessa: {({True: 'kyllä', False: 'ei'}).get(y.get('wifi'), 'ei tiedossa')}",
              f"Voimakkuus: {x(y.get('voimakkuus'), ' %')}"]

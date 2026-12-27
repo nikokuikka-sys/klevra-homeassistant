@@ -76,6 +76,7 @@ const OHJEET={
   "Kaiutin voi olla yhteydessä vain yhteen laitteeseen kerrallaan. "+VAPAUTA,
   "Bluetooth-kaiutin ei ole palovaroitin. Se voi sammua, mennä lepotilaan tai jäädä kuuluvuuden ulkopuolelle, eikä hälytys silloin kuulu siitä. Pidä aina oikeat palovaroittimet käytössä."]],
  hereilla:["Pidä hereillä",["Moni kaiutin sammuu itsestään, kun ääntä ei kuulu. Kun tämä on päällä, kaiutin saa jatkuvasti hyvin hiljaista ääntä, jota ei kuule. Käytä tätä, kun kaiutin on laturissa.",
+  "Alle 50 prosentin voimakkuudella ääni on vielä hiljaisempi, ja kaiutin voi silti sammua. Kun akku on enintään 20 % eikä nouse, ääni on tauolla, jotta akku ei tyhjene.",
   "Ilman laturia akku kuluu nopeammin. Kaikki kaiuttimet eivät pysy hereillä tälläkään: kokeile tunti ilman musiikkia.","Usean kaiuttimen pitäminen hereillä kuormittaa Bluetoothia koko ajan, ja ääni voi pätkiä.","Jos kaiutin on sammunut, kytke siihen virta. Se yhdistyy itsestään."]],
  viive:["Viive",["Jos tämä kaiutin kuuluu muita jäljessä, suurenna viivettä. Ääni lähetetään silloin tälle kaiuttimelle aiemmin.","Kokeile 50 millisekunnin askelin. Yhden kaiuttimen kodissa arvo on 0."]],
 };
@@ -92,6 +93,7 @@ function kortti(k){
   const kokeile=nappi("Kokeile ääntä",e=>tee(e.target,()=>kutsu("POST",`kaiuttimet/${k.tunnus}/kokeile`)));kokeile.disabled=!yhd||k.mykistetty;
   const lisa=el("details",{open:auki.has(k.tunnus),on:{toggle:e=>e.target.open?auki.add(k.tunnus):auki.delete(k.tunnus)}},el("summary",{textContent:"Asetukset"}),
     el("p",{className:"h",textContent:[k.malli,"tunniste "+k.osoite_lyhyt].filter(Boolean).join(" · ")}),
+    k.yhteys&&el("p",{className:"h",textContent:k.yhteys.selite}),
     el("div",{className:"rivi"},el("span",{className:"levea",textContent:"Viive "+k.viive_ms+" ms"}),
       el("button",{className:"i",type:"button",textContent:"ⓘ","aria-label":"Mikä viive on",on:{click:()=>ohje("viive")}}),
       ...[-50,50].map(d=>{const n=nappi(d<0?"−":"+",e=>tee(e.target,()=>kutsu("PATCH","kaiuttimet/"+k.tunnus,{viive_ms:Math.min(2000,Math.max(0,k.viive_ms+d))})));n.setAttribute("aria-label",d<0?"Pienennä viivettä":"Suurenna viivettä");return n})),
@@ -113,6 +115,7 @@ function kortti(k){
       k.tila!=="yhdistaa"&&nappi("Yhdistä nyt",()=>yhdista(k),"l")),
     k.halytys.kuuluu&&k.virhe&&virhelaatikko(k.virhe,"od"),
     k.hereilla.varoitus&&virhelaatikko(k.hereilla.varoitus,"od"),
+    k.yhteys?.taso==="huono"&&virhelaatikko({viesti:k.yhteys.selite},"od"),
     yhd&&!k.soitin.yhdistetty&&el("div",{className:"huom od"},el("p",{textContent:"Musiikki odottaa Music Assistantia. Kuulutukset ja hälytys toimivat silti."})),
     yhd&&el("div",{style:"margin-top:10px"},el("div",{className:"rivi"},el("span",{className:"levea h",textContent:"Äänenvoimakkuus"}),taso),liuku,
       el("div",{className:"napit"},nappi(k.mykistetty?"Poista mykistys":"Mykistä",e=>tee(e.target,()=>kutsu("PATCH","kaiuttimet/"+k.tunnus,{mykistetty:!k.mykistetty}))),kokeile)),

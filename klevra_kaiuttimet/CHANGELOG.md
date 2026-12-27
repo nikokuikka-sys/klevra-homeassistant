@@ -1,5 +1,13 @@
 # Muutokset
 
+## 0.2.1 (27.12.2026)
+
+- Puhelutilaan jäänyt kaiutin pääsee varmemmin takaisin musiikkitilaan: lisäosa avaa puuttuvan musiikkikanavan itse.
+- «Äänen kunto» kertoo, jos äänen laatu on pudonnut, koska Bluetooth ei ehdi lähettää, ja kuinka hyvä signaali on.
+- Rajapinnassa uudet kentät `yhteys` ja `bluetooth`.
+- Pidä hereillä menee tauolle, kun akku on enintään 20 % eikä nouse, jotta kaiutin ei tyhjene.
+- Tekstit kertovat, että pitoääni on hiljaisempi alle 50 %:n voimakkuudella ja ettei se pidä kaikkia kaiuttimia hereillä.
+
 ## 0.2.0 (27.12.2026)
 
 - Uusi asetus **Pidä hereillä laturissa** jokaiselle kaiuttimelle. Kaiutin saa jatkuvasti hyvin hiljaista ääntä, jota ei kuule, jotta sen oma

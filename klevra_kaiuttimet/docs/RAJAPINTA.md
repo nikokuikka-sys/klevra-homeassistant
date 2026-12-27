@@ -70,7 +70,7 @@ Kaikki yhdellä kutsulla. Kysy 3–5 s välein, kun näkymä on auki.
 
 ```json
 {
-  "versio": "0.2.0", "rajapinta": 1,
+  "versio": "0.2.1", "rajapinta": 1,
   "sovittimet": [{"tunnus": "hci0", "osoite": "AA:BB:CC:00:00:01", "nimi": "homeassistant", "paalla": true, "vayla": "uart",
                   "yhdistetty": 1, "lisatty": 1, "suositus": 1, "huomautus": null}],
   "musiikki": {"tila": "yhdistetty", "selite": "Music Assistant löytyi."},
@@ -91,11 +91,15 @@ Kaikki yhdellä kutsulla. Kysy 3–5 s välein, kun näkymä on auki.
   "osoite": "AA:BB:CC:12:34:56", "osoite_lyhyt": "34:56", "malli": "Esimerkki 3", "sovitin": "hci0",
   "tila": "yhdistetty", "tila_selite": "Yhdistetty",
   "soi": false, "voimakkuus": 35, "mykistetty": false, "viive_ms": 0, "akku": 80,
-  "pida_hereilla": true, "hereilla": {"tila": "paalla", "selite": "Pitoääni on päällä.", "huomautus": null, "varoitus": null},
+  "pida_hereilla": true, "hereilla": {"tila": "paalla", "selite": "Pitoääni on päällä. Kaikki kaiuttimet eivät pysy hereillä sillä.", "huomautus": null, "varoitus": null},
   "soitin": {"yhdistetty": true, "tunnus": "<Sendspin client_id>", "valmistaja": "Klevra Home", "malli": "Esimerkki 3 (k_5d02c1aa)"},
   "aani": {"virhe": null, "hypyt_min": 0, "tyhjenemiset_min": 0, "viiveen_vaihtelu_ms": 6.5, "ero_ms": 0.4, "nopeus_ppm": -21},
   "halytys": {"kuuluu": true, "syy": null, "selite": "Hälytys kuuluu tästä kaiuttimesta."},
-  "virhe": null, "uusi_yritys_s": null, "odottaa_musiikkia": false
+  "virhe": null, "uusi_yritys_s": null, "odottaa_musiikkia": false,
+  "yhteys": {"taso": "hyva", "selite": "Yhteys on hyvä.", "neuvo": null, "signaali_db": 0, "linkin_laatu": 255, "katkoja_min": 0},
+  "bluetooth": {"profiili": "a2dp_sink", "puhelutila": false, "koodekki": "sbc", "bitpool": 53, "bitpool_alaraja": 2, "bitpool_nyt_enintaan": 53,
+                "bitpool_alin_enintaan": 53, "laadun_pudotuksia": 0, "laatu_alhaalla_s": 0, "laatu_mitattu_s": 600, "signaali_db": 0, "linkin_laatu": 255,
+                "yhdistetty": 3, "lahetys_kbit": 1210}
 }
 ```
 
@@ -113,12 +117,23 @@ Kaikki yhdellä kutsulla. Kysy 3–5 s välein, kun näkymä on auki.
   Kun kuulutus lähetetään lisäosan kautta, jätä nämä `media_player`it pois tavallisesta kuulutuksesta, muuten se kuuluu kahdesti.
 - `tila`: `yhdistetty` | `yhdistaa` | `ei_tavoitettavissa` | `katkaistu` (käyttäjä katkaisi, ei yhdistetä itsestään).
 - `akku`: prosentti tai `null`, jos kaiutin ei kerro sitä.
+- `yhteys` (0.2.1): `null`, kun kaiutin ei ole yhteydessä. `taso`: `hyva` | `heikko` | `huono` | `null` (ei vielä mitattu). Näytä `selite`.
+  `neuvo`: `lahemmas` | `vahemman_kaiuttimia` | `tarkista` | `null`. `katkoja_min` = radion takkuilut viimeisen minuutin soitossa.
+- `bluetooth` (0.2.1): luvut koneelle, myös kun musiikki ei soi. `null`, kun kaiutin ei ole yhteydessä. Jokainen kenttä voi olla `null` = ei tiedossa.
+  - `profiili`: `a2dp_sink` = musiikki. `puhelutila` = `true`: ääni on kapea ja tunkkainen.
+  - `bitpool` ja `bitpool_alaraja`: kaiuttimen kanssa sovitut rajat. **`bitpool` ei kerro nykyistä laatua.**
+  - `bitpool_nyt_enintaan`: arvio, nykyinen bitpool on enintään tämä. `bitpool_alin_enintaan`: pienin arvio viimeisen 10 minuutin ajalta.
+  - `laadun_pudotuksia`: havaitut pudotukset tämän yhteyden aikana. Todellinen määrä voi olla suurempi, koska mittaus on sekunnin välein.
+  - `laatu_alhaalla_s` / `laatu_mitattu_s`: sekunteja viimeisestä 10 minuutista, jolloin arvio oli alle 40.
+  - `signaali_db`: ero hyvään vastaanottoalueeseen (0 = alueella, miinus = heikompi), minuutin mediaani. Ei ole dBm. `linkin_laatu`: 0–255, asteikko riippuu sovittimesta.
+  - `yhdistetty`: kaiuttimia samalla sovittimella. `lahetys_kbit`: koko sovittimelle lähtevä määrä; täydellä laadulla noin 420 kaiutinta kohden.
 - `pida_hereilla` (0.2.0): asetus, oletus `false`. **Jos kenttä puuttuu, lisäosa on vanhempi: älä näytä asetusta.**
 - `hereilla` (0.2.0): `{tila, selite, huomautus, varoitus}`.
-  - `tila`: `pois` | `paalla` | `odottaa` (ei vielä yhteydessä) | `tauko` (kuulutus, haku tai liittäminen käynnissä) | `mykistetty` | `hiljaa` (voimakkuus alle 20 %).
+  - `tila`: `pois` | `paalla` | `odottaa` (ei vielä yhteydessä) | `tauko` (kuulutus, haku tai liittäminen käynnissä, tai 0.2.1 alkaen akku vähissä) | `mykistetty` | `hiljaa` (voimakkuus alle 20 %).
     Tiloissa `mykistetty` ja `hiljaa` pitoääni ei kulje kunnolla, ja kaiutin voi sammua. Näytä `selite` asetuksen alla.
   - `huomautus`: teksti tai `null`. Samalla sovittimella pidetään hereillä muitakin kaiuttimia. Näytä asetuksen kohdalla myös silloin, kun asetus on pois.
   - `varoitus`: `null` tai `{koodi: "akku_laskee", viesti, ohje}`. Akku on laskenut vähintään 15 prosenttiyksikköä, tai se laskee ja on enintään 20 %.
+    Kun pitoääni on tauolla akun vuoksi, varoitus on aina mukana.
     Bluetooth ei kerro, onko kaiutin laturissa, vain prosentin. Kun `akku` on `null`, varoitusta ei voi tulla: kerro se asetuksen alla.
 - Pitoääni ei vaikuta kenttiin `soi`, `voimakkuus` ja `mykistetty`.
 - `virhe`: `{koodi, viesti, ohje, aika}` viimeisimmästä virheestä tai `null`. `uusi_yritys_s`: sekunteja seuraavaan automaattiseen yritykseen tai `null`.

@@ -146,7 +146,7 @@ async def test_pida_hereilla(koti, bluez, sivu):  # noqa: F811
     v = s.get_by_role("checkbox", name="Pidä hereillä")
     await expect(v).not_to_be_checked()
     await v.click()
-    await expect(s.get_by_text("Pitoääni on päällä.")).to_be_visible(timeout=8000)
+    await expect(s.get_by_text("Pitoääni on päällä, mutta näin pienellä voimakkuudella")).to_be_visible(timeout=8000)
     await expect(v).to_be_checked()
     await expect(s.get_by_text("Kaiutin ei kerro akkuaan")).to_be_visible()
     assert p.tieto.pida_hereilla is True

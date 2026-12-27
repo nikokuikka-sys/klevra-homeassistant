@@ -66,7 +66,7 @@ async def test_soi_koko_ajan_hiljaa_eika_muuta_mitaan(koti, bluez):  # noqa: F81
         assert max(ikkunat) < 40 and n.huippu(S) < 40, "pitoääni on liian kova"
         assert voima(d[:S], 1000) < 1
     y = await koti.kaiutin(t)
-    assert y["hereilla"] == {"tila": "paalla", "selite": "Pitoääni on päällä.", "huomautus": None, "varoitus": None}
+    assert y["hereilla"]["tila"] == "paalla" and "voi silti sammua" in y["hereilla"]["selite"], "35 %:lla pitoääni on tavoitetta hiljaisempi"
     assert (y["soi"], y["voimakkuus"], y["mykistetty"], y["virhe"]) == (False, 35, False, None)
     assert await taso(koti) == (35, False)
     assert ma.available and (await koti("GET", "tila"))[1]["musiikki"]["tila"] == "yhdistetty"
@@ -293,7 +293,7 @@ async def test_varoitus_kun_akku_laskee(talo, bluez):
     assert await akku(20) is None, "varoitus, vaikka asetus on pois"
 
 
-@pytest.mark.parametrize("lukemat,varoittaa", [([80, 70, 80, 70], False), ([100, 95, 90, 86], False), ([100, 95, 90, 85], True), ([20, 20, 20], False), ([25, 20], True), ([90, 80, 81, 71], True), ([90, 80, 84, 74], True), ([90, 70, 75, 65], False), ([60, 61, 62, 63], False), ([None], False)])
+@pytest.mark.parametrize("lukemat,varoittaa", [([80, 70, 80, 70], False), ([100, 95, 90, 86], False), ([100, 95, 90, 85], True), ([20, 20, 20], True), ([25, 20], True), ([90, 80, 81, 71], True), ([90, 80, 84, 74], True), ([90, 70, 75, 65], False), ([60, 61, 62, 63], False), ([None], False)])
 def test_akun_raja(lukemat, varoittaa):
     a = Akkuvahti()
     for x in lukemat:
@@ -339,3 +339,46 @@ async def test_kaatunut_virta_avataan_uudelleen(monkeypatch):
     await odota(lambda: p.soi, 2, "nopea pois–päälle jätti pitoäänen mykäksi")
     p.aseta(None, 0)
     await odota(lambda: not p.soi and len(suljettu) == len(avaukset), 2)
+
+
+@pytest.mark.parametrize("lukemat,tauko", [
+    ([18], True), ([20], True), ([21], False), ([None], False), ([50, 30, 20], True), ([18, 19, 20, 21], True), ([18, 19, 20, 21, 22, 23], False),
+    ([20, 21, 20, 21], True), ([10, 20], False), ([10, 20, 18], True), ([18, 14, 18], True), ([18, 14, 19], False), ([20, 30, 20], True), ([18, None, 18], True)])
+def test_akkutauko(lukemat, tauko):
+    a = Akkuvahti()
+    for x in lukemat:
+        a.lue(x)
+    assert a.tauko is tauko
+
+
+@pytest.mark.parametrize("voimakkuus,dbfs", [(100, -54), (50, -54), (35, -63.5), (20, -78)])
+def test_pitoaanen_todellinen_taso(voimakkuus, dbfs):
+    """RAJAT.md:n luvut: alle 50 %:lla KATTO jättää tason tavoitetta pienemmäksi, ja siitä kerrotaan."""
+    import math
+    assert 20 * math.log10(virran_taso(voimakkuus) * (voimakkuus / 100) ** 3 / 32768) == pytest.approx(dbfs, abs=0.3)
+    assert pi.heikko(voimakkuus) is (voimakkuus < 50)
+
+
+@pytest.mark.parametrize("akku,soi", [(15, False), (60, True)])
+async def test_vahissa_oleva_akku_keskeyttaa_pitoaanen_heti(talo, bluez, monkeypatch, akku, soi):
+    """Lisäosa käynnistyy tai asetus kytketään, kun akku on jo vähissä: pitoääni ei soi hetkeäkään."""
+    k = bluez.lisaa(Kaiutin(A, "E"))
+    x = await talo.lisaa(k, "Kylpyhuone")
+    t, arvo = x["tunnus"], [akku]
+    monkeypatch.setattr(talo.p.bt, "akku", lambda _o: arvo[0])
+    pito, avatut = talo.p.kaiuttimet[t].pito, []
+    aseta = pito.aseta
+    monkeypatch.setattr(pito, "aseta", lambda n, v: (avatut.append(n), aseta(n, v)))
+    await talo("PATCH", f"kaiuttimet/{t}", {"pida_hereilla": True})
+    await asyncio.sleep(2.5)
+    h = await hereilla(talo, t)
+    if soi:
+        assert h["tila"] == "paalla" and any(avatut)
+        arvo[0] = 20
+        await odota(lambda: not pito.soi, 4, "tauko alkaa akun laskiessa")
+        return
+    assert not any(avatut) and virtoja() == 0 and h["tila"] == "tauko" and h["selite"] == "Tauolla, jotta akku ei tyhjene. Laita kaiutin laturiin."
+    assert "tauolla" in h["varoitus"]["viesti"]
+    arvo[0] = 20
+    await odota(lambda: pito.soi, 4, "jatkuu, kun akku nousee")
+    assert (await hereilla(talo, t))["varoitus"] is None
