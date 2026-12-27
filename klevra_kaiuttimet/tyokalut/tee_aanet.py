@@ -1,0 +1,400 @@
+#!/usr/bin/env python3
+"""Tekee kuulutusten äänitiedostot luettelosta aanet/kuulutukset.json ElevenLabsilla. Ohje: docs/KUULUTUSAANET.md.
+
+  tee_aanet.py --kuiva                    mitä tehtäisiin, merkit ja hinta-arvio. Ei verkkoa.
+  tee_aanet.py --listaa-aanet             tilin äänet: tunnus, nimi, kuvaus
+  tee_aanet.py --listaa-mallit            tilin puhemallit ja mitkä viidestä kielestä kukin tukee
+  tee_aanet.py --nayte fi --aanet A,B --mallit X,Y     sama lause eri äänillä ja malleilla kuunneltavaksi (ei repoon)
+  tee_aanet.py [--kieli fi,sv]            tekee puuttuvat ja muuttuneet
+  tee_aanet.py --tarkista                 tarkistaa tiedostot. Ei verkkoa.
+  tee_aanet.py --tiivisteet               laskee luettelon tiivisteet uudelleen, kun tekstiä on muutettu
+
+Avain: ELEVENLABS_API_KEY. Jos sitä ei ole, lähetetään paikkamerkki ja välityspalvelin vaihtaa oikean otsakkeen.
+🔴 Avainta ei tulosteta eikä tallenneta. Äänitunnus ja malli ovat tiedostossa aanet_asetukset.json, joka ei mene repoon.
+"""
+
+from __future__ import annotations
+
+import argparse
+import array
+import hashlib
+import json
+import math
+import os
+import re
+import subprocess
+import sys
+import tempfile
+import time
+import urllib.error
+import urllib.parse
+import urllib.request
+import wave
+from pathlib import Path
+
+TAMA = Path(__file__).resolve().parent
+KANSIO = TAMA.parent / "aanet"
+ASETUKSET = TAMA / "aanet_asetukset.json"
+RAJAPINTA = "https://api.elevenlabs.io"
+KIELET = ("fi", "sv", "da", "nb", "en")
+KIELIKOODIT = {"nb": ("no", "nb", "nor")}       # palvelun kielitunnus: se, jonka malli ilmoittaa
+HAKUTAAJUUS = 24000          # raaka PCM: ei pakkaushäviötä, ei vaadi kalliimpaa tilausta
+TAAJUUS = 16000              # mono 16 bit: lisäosan kuulutus hyväksyy sellaisenaan, 32 kt sekunnissa
+TAVOITE_LUFS = -16.0
+HUIPPU_DB = -1.5
+HUIPPU_MAX_DB = -1.0
+HILJAISUUS_DB = -45
+HINTA_1000 = 0.08            # dollaria / 1000 merkkiä (elevenlabs.io/pricing/api 27.12.2026), vaihda --hinta
+NAYTE_MAX = 9
+MERKKIA_S = (4, 32)          # puheen nopeus, jonka ulkopuolella ääni on katkennut tai siinä on ylimääräistä
+
+
+class Virhe(Exception):
+    pass
+
+
+# ── Luettelo ─────────────────────────────────────────────────────────────
+
+def tiiviste(kieli, teksti):
+    return hashlib.sha256(f"{kieli}\n{teksti}".encode()).hexdigest()[:16]
+
+
+def lue(polku, oletus=None):
+    try:
+        return json.loads(polku.read_text("utf-8"))
+    except FileNotFoundError:
+        if oletus is not None:
+            return oletus
+        raise Virhe(f"{polku.name} puuttuu.") from None
+    except ValueError:
+        raise Virhe(f"{polku.name} ei ole kelvollista JSONia.") from None
+
+
+def kirjoita(polku, d):
+    vali = polku.with_name(polku.name + ".osa")
+    vali.write_text(json.dumps(d, ensure_ascii=False, indent=1) + "\n", "utf-8")
+    vali.replace(polku)
+
+
+def patkat(luettelo, kielet=KIELET):
+    """[(kieli, avain, {teksti, tiedosto, tiiviste})] kaikista tehtävistä tiedostoista."""
+    ulos = []
+    for alku, ryhma in (("", luettelo["kuulutukset"]), ("huone_", luettelo["huoneet"])):
+        for avain, k in ryhma.items():
+            ulos += [(kieli, alku + avain, t) for kieli, t in k.get("tekstit", {}).items() if kieli in kielet]
+    return ulos
+
+
+# ── Asetukset ────────────────────────────────────────────────────────────
+
+def kielen_asetus(asetukset, kieli):
+    oletus, oma = asetukset.get("oletus") or {}, (asetukset.get("kielet") or {}).get(kieli) or {}
+    return {k: oma.get(k) or oletus.get(k) or v for k, v in (("aani", ""), ("malli", ""), ("asetukset", {}))}
+
+
+def aanitiiviste(a):
+    """Muuttuu, kun ääni, malli tai säätö vaihtuu. Repoon menee vain tämä, ei äänen eikä mallin tunnusta."""
+    return hashlib.sha256(json.dumps(a, sort_keys=True).encode()).hexdigest()[:16]
+
+
+def tehtavat(luettelo, tehdyt, asetukset, kansio, kielet=KIELET, kaikki=False):
+    ulos = []
+    for kieli, avain, t in patkat(luettelo, kielet):
+        vanha, a = tehdyt.get(t["tiedosto"]) or {}, kielen_asetus(asetukset, kieli)
+        syy = ("kaikki" if kaikki else "puuttuu" if not (kansio / t["tiedosto"]).is_file()
+               else "teksti" if vanha.get("teksti") != tiiviste(kieli, t["teksti"])
+               else "ääni" if a["aani"] and vanha.get("aani") != aanitiiviste(a) else None)
+        if syy:
+            ulos.append({"kieli": kieli, "avain": avain, **t, "syy": syy})
+    return ulos
+
+
+def arvio(rivit, hinta=HINTA_1000):
+    """{kieli: (tiedostoja, merkkejä)} ja kokonaisuus."""
+    ulos = {}
+    for r in rivit:
+        n, m = ulos.get(r["kieli"], (0, 0))
+        ulos[r["kieli"]] = (n + 1, m + len(r["teksti"]))
+    merkit = sum(m for _n, m in ulos.values())
+    return ulos, merkit, merkit / 1000 * hinta
+
+
+# ── ElevenLabs ───────────────────────────────────────────────────────────
+
+class _EiOhjausta(urllib.request.HTTPRedirectHandler):
+    """Uudelleenohjaus veisi avaimen toiseen osoitteeseen."""
+
+    def redirect_request(self, *_a, **_k):
+        return None
+
+
+def pyyda(polku, runko=None, nuku=time.sleep):
+    """Vastauksen tavut. 🔴 Virheeseen vain tilakoodi ja palvelun lyhyt syykoodi."""
+    pyynto = urllib.request.Request(RAJAPINTA + polku, data=None if runko is None else json.dumps(runko).encode(), headers={
+        "xi-api-key": os.environ.get("ELEVENLABS_API_KEY", "").strip() or "paikkamerkki",
+        "Content-Type": "application/json", "User-Agent": "tee-aanet"})
+    avaaja = urllib.request.build_opener(_EiOhjausta)
+    for yritys in range(4):
+        try:
+            with avaaja.open(pyynto, timeout=60) as v:
+                return v.read()
+        except urllib.error.HTTPError as e:
+            try:
+                d = json.loads(e.read()).get("detail")
+                syy = str((d.get("status") or d.get("code") or "") if isinstance(d, dict) else "")
+            except (ValueError, AttributeError, OSError):
+                syy = ""
+            syy = syy if re.fullmatch(r"[a-z_]{1,60}", syy) else ""
+            if e.code in (429, 500, 502, 503) and syy != "quota_exceeded" and yritys < 3:
+                nuku(5 * 2 ** yritys)
+                continue
+            ohje = {401: "Avain puuttuu, on väärä tai siltä puuttuu oikeus (Text to Speech, Models, Voices).",
+                    403: "Pyyntö estettiin.", 404: "Ääntä tai mallia ei löydy tililtä."}.get(e.code, "")
+            raise Virhe(f"ElevenLabs vastasi {e.code} {syy}. {ohje}".replace(" .", ".").strip()) from None
+        except (urllib.error.URLError, TimeoutError, ConnectionError) as e:
+            if yritys < 3:
+                nuku(5 * 2 ** yritys)
+                continue
+            raise Virhe(f"ElevenLabsiin ei saatu yhteyttä ({type(e).__name__}).") from None
+    raise AssertionError
+
+
+def mallit():
+    """{malli: {kielitunnus, …}} puhetta tekevistä malleista."""
+    return {m["model_id"]: {str(k.get("language_id", "")).lower() for k in m.get("languages") or []}
+            for m in json.loads(pyyda("/v1/models")) if m.get("can_do_text_to_speech")}
+
+
+def kielikoodi(tuetut, malli, kieli):
+    """Kielitunnus, jolla malli tuntee kielen. 🔴 Palvelu ei hylkää kieltä, jota malli ei osaa, vaan lukee tekstin väärällä kielellä."""
+    if malli not in tuetut:
+        raise Virhe(f"Mallia {malli} ei ole tilillä. Katso --listaa-mallit.")
+    koodi = next((k for k in KIELIKOODIT.get(kieli, (kieli,)) if k in tuetut[malli]), None)
+    if koodi is None:
+        raise Virhe(f"Malli {malli} ei tue kieltä {kieli}. Valitse toinen malli, katso --listaa-mallit.")
+    return koodi
+
+
+def puhu(teksti, a, koodi):
+    """Raaka PCM 16 bit mono HAKUTAAJUUS."""
+    return pyyda(f"/v1/text-to-speech/{urllib.parse.quote(a['aani'], safe='')}?output_format=pcm_{HAKUTAAJUUS}", {
+        "text": teksti, "model_id": a["malli"], "language_code": koodi, "seed": int(tiiviste(koodi, teksti)[:8], 16),
+        **({"voice_settings": a["asetukset"]} if a["asetukset"] else {})})
+
+
+# ── Ääni ─────────────────────────────────────────────────────────────────
+
+def ffmpeg(*osat, syote=None):
+    try:
+        v = subprocess.run(["ffmpeg", "-hide_banner", *(["-nostdin"] if syote is None else []), "-y", *osat], input=syote, capture_output=True, timeout=60)
+    except FileNotFoundError:
+        raise Virhe("ffmpeg puuttuu.") from None
+    if v.returncode:
+        raise Virhe("ffmpeg: " + (v.stderr.decode(errors="replace").strip().splitlines() or ["virhe"])[-1][:200])
+    return v.stderr.decode(errors="replace")
+
+
+def viimeistele(pcm, kohde):
+    """Hiljaisuudet pois alusta ja lopusta, sama äänekkyys kaikille, huippu rajattu, lyhyet reunat."""
+    if len(pcm) < HAKUTAAJUUS // 5 * 2:
+        raise Virhe("palvelu palautti tyhjän äänen.")
+    leikkaa = f"silenceremove=start_periods=1:start_threshold={HILJAISUUS_DB}dB:start_silence=0.03"
+    kohde.parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory() as t:
+        raaka = Path(t) / "raaka.wav"
+        ffmpeg("-f", "s16le", "-ar", str(HAKUTAAJUUS), "-ac", "1", "-i", "pipe:0", "-af",
+               f"highpass=f=60,{leikkaa},areverse,{leikkaa},areverse,aresample={TAAJUUS}", "-c:a", "pcm_s16le", str(raaka), syote=pcm)
+        mitta = re.findall(r"I:\s+(-?[\d.]+|-inf|nan) LUFS", ffmpeg("-i", str(raaka), "-af", "apad=pad_dur=0.4,ebur128", "-f", "null", "-"))
+        lufs = float(mitta[-1]) if mitta else math.nan
+        if not math.isfinite(lufs) or lufs <= -60:
+            raise Virhe("ääni on hiljaa.")
+        vali = kohde.with_name(kohde.name + ".osa")
+        try:
+            ffmpeg("-i", str(raaka), "-af", f"volume={TAVOITE_LUFS - lufs:.2f}dB,alimiter=limit={HUIPPU_DB}dB:level=false:attack=2:release=50,"
+                   "afade=t=in:d=0.01,apad=pad_dur=0.12", "-map_metadata", "-1", "-fflags", "+bitexact", "-flags:a", "+bitexact",
+                   "-c:a", "pcm_s16le", "-f", "wav", str(vali))
+            vali.replace(kohde)
+        finally:
+            vali.unlink(missing_ok=True)
+
+
+def mittaa(polku):
+    """(kesto_s, huippu_db, muoto). Nostaa Virheen, jos tiedosto ei ole WAV."""
+    try:
+        with wave.open(str(polku), "rb") as w:
+            muoto, n = (w.getnchannels(), w.getsampwidth(), w.getframerate()), w.getnframes()
+            data = w.readframes(n)
+    except (wave.Error, EOFError, OSError):
+        raise Virhe("ei ole WAV-tiedosto") from None
+    if muoto[1] != 2:
+        raise Virhe("ei ole 16-bittinen")
+    a = array.array("h", data[:len(data) - len(data) % 2])
+    if sys.byteorder == "big":
+        a.byteswap()
+    huippu = max((abs(x) for x in a), default=0)
+    return len(a) / muoto[0] / muoto[2], 20 * math.log10(huippu / 32768) if huippu else -math.inf, muoto
+
+
+def aanivirhe(polku, teksti):
+    """Miksi tiedosto ei kelpaa, tai None."""
+    if polku.stat().st_size <= 44:
+        return "on tyhjä"
+    try:
+        kesto, huippu, muoto = mittaa(polku)
+    except Virhe as e:
+        return str(e)
+    if muoto != (1, 2, TAAJUUS):
+        return f"väärä muoto {muoto}"
+    if huippu > HUIPPU_MAX_DB:
+        return f"huippu {huippu:.1f} dB leikkaa"
+    if huippu < -20:
+        return "on hiljaa"
+    if not max(0.4, len(teksti) / MERKKIA_S[1]) <= kesto <= 1.5 + len(teksti) / MERKKIA_S[0]:
+        return f"kesto {kesto:.1f} s ei sovi tekstiin ({len(teksti)} merkkiä)"
+    return None
+
+
+def tarkista(luettelo, tehdyt, kansio, kielet=KIELET):
+    """(virheet, puuttuvat). Puuttuva tiedosto erikseen: ennen ensimmäistä ajoa ei ole yhtään."""
+    virheet, puuttuvat, tunnetut = [], [], set()
+    for kieli, _avain, t in patkat(luettelo):
+        tunnetut.add(t["tiedosto"])
+        if kieli not in kielet:
+            continue
+        nimi, polku, oikea = t["tiedosto"], kansio / t["tiedosto"], tiiviste(kieli, t["teksti"])
+        if t["tiiviste"] != oikea:
+            virheet.append(f"{nimi}: luettelon tiiviste ei vastaa tekstiä (aja --tiivisteet)")
+        if not polku.is_file():
+            puuttuvat.append(nimi)
+            continue
+        vika, tieto = aanivirhe(polku, t["teksti"]), tehdyt.get(nimi) or {}
+        if vika:
+            virheet.append(f"{nimi}: {vika}")
+        if tieto.get("teksti") != oikea:
+            virheet.append(f"{nimi}: ääni on tehty eri tekstistä")
+        if tieto.get("sha256") != hashlib.sha256(polku.read_bytes()).hexdigest():
+            virheet.append(f"{nimi}: tiedosto ei ole se, jonka työkalu teki")
+    virheet += [f"{p.relative_to(kansio).as_posix()}: ei ole luettelossa" for p in sorted(kansio.rglob("*.wav"))
+                if p.relative_to(kansio).as_posix() not in tunnetut]
+    return virheet, puuttuvat
+
+
+# ── Komennot ─────────────────────────────────────────────────────────────
+
+def tulosta_arvio(rivit, hinta):
+    kielittain, merkit, dollarit = arvio(rivit, hinta)
+    for kieli, (n, m) in kielittain.items():
+        print(f"  {kieli}: {n} tiedostoa, {m} merkkiä")
+    print(f"  yhteensä: {len(rivit)} tiedostoa, {merkit} merkkiä, arviolta {dollarit:.2f} $ (hinta {hinta} $ / 1000 merkkiä)")
+
+
+def tee(rivit, asetukset, tehdyt, kansio):
+    kielet = dict.fromkeys(r["kieli"] for r in rivit)
+    omat = {k: kielen_asetus(asetukset, k) for k in kielet}
+    for k, a in omat.items():
+        if not a["aani"] or not a["malli"]:
+            raise Virhe(f"Kieleltä {k} puuttuu ääni tai malli ({ASETUKSET.name}). Kokeile ensin --nayte.")
+    tuetut = mallit()
+    koodit = {k: kielikoodi(tuetut, a["malli"], k) for k, a in omat.items()}      # kaikki kielet ennen ensimmäistä maksullista pyyntöä
+    viat = []
+    for i, r in enumerate(rivit, 1):
+        a, polku = omat[r["kieli"]], kansio / r["tiedosto"]
+        try:
+            viimeistele(puhu(r["teksti"], a, koodit[r["kieli"]]), polku)
+        except Virhe as e:
+            raise Virhe(f"{r['tiedosto']}: {e} Valmiina {i - 1}/{len(rivit)}, aja uudelleen, niin työ jatkuu tästä.") from None
+        tehdyt[r["tiedosto"]] = {"teksti": tiiviste(r["kieli"], r["teksti"]), "aani": aanitiiviste(a),
+                                 "sha256": hashlib.sha256(polku.read_bytes()).hexdigest(), "kesto_s": round(mittaa(polku)[0], 2)}
+        kirjoita(kansio / "tehdyt.json", dict(sorted(tehdyt.items())))
+        vika = aanivirhe(polku, r["teksti"])
+        viat += [f"{r['tiedosto']}: {vika}"] if vika else []
+        print(f"[{i}/{len(rivit)}] {r['tiedosto']}" + (f"  VIKA: {vika}" if vika else ""))
+    return viat
+
+
+def nayte(luettelo, kieli, aanet, mallit_, avain, asetukset, ulos, kuiva):
+    try:
+        teksti = luettelo["kuulutukset"][avain]["tekstit"][kieli]["teksti"]
+    except KeyError:
+        raise Virhe(f"Kuulutusta {avain} ei ole kielellä {kieli}.") from None
+    a = kielen_asetus(asetukset, kieli)
+    parit = [(x, m) for x in aanet or [a["aani"]] for m in mallit_ or [a["malli"]]]
+    if not all(x and m for x, m in parit):
+        raise Virhe("Anna --aanet ja --mallit (tai täytä asetukset). Tunnukset: --listaa-aanet, --listaa-mallit.")
+    if len(parit) > NAYTE_MAX:
+        raise Virhe(f"Enintään {NAYTE_MAX} näytettä kerralla.")
+    print(f"«{teksti}»\n  {len(parit)} näytettä, {len(parit) * len(teksti)} merkkiä")
+    if kuiva:
+        return
+    tuetut = mallit()
+    koodit = {m: kielikoodi(tuetut, m, kieli) for _x, m in parit}
+    for x, m in parit:
+        polku = ulos / "{}_{}_{}_{}.wav".format(kieli, avain, *(re.sub(r"[^A-Za-z0-9_-]", "", y) for y in (x, m)))
+        viimeistele(puhu(teksti, {"aani": x, "malli": m, "asetukset": a["asetukset"]}, koodit[m]), polku)
+        print(f"  {polku}")
+
+
+def main(argit=None):
+    p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    p.add_argument("--kansio", type=Path, default=KANSIO)
+    p.add_argument("--asetukset", type=Path, default=ASETUKSET)
+    p.add_argument("--kieli", help="esim. fi,sv (oletus kaikki)")
+    p.add_argument("--hinta", type=float, default=HINTA_1000, help="dollaria / 1000 merkkiä")
+    p.add_argument("--kaikki", action="store_true", help="tee myös muuttumattomat")
+    p.add_argument("--aanet", help="näytteen äänitunnukset pilkulla")
+    p.add_argument("--mallit", help="näytteen mallit pilkulla")
+    p.add_argument("--lause", default="palo_savu", help="näytteen kuulutuksen avain")
+    p.add_argument("--ulos", type=Path, default=TAMA / "naytteet", help="näytteiden kansio")
+    p.add_argument("--kuiva", action="store_true")
+    t = p.add_mutually_exclusive_group()
+    for nimi in ("tarkista", "tiivisteet", "listaa-aanet", "listaa-mallit"):
+        t.add_argument("--" + nimi, action="store_true")
+    t.add_argument("--nayte", metavar="KIELI", choices=KIELET)
+    o = p.parse_args(argit)
+    kielet = tuple(x for x in (o.kieli or ",".join(KIELET)).split(",") if x)
+    if not kielet or set(kielet) - set(KIELET):
+        raise Virhe("Kieli on fi, sv, da, nb tai en.")
+
+    if o.listaa_mallit:
+        for m, tuetut in sorted(mallit().items()):
+            osaa = [k for k in KIELET if any(x in tuetut for x in KIELIKOODIT.get(k, (k,)))]
+            print(f"{m}: {', '.join(osaa) or 'ei yhtään viidestä'}{'  ← kaikki viisi' if len(osaa) == len(KIELET) else ''}")
+        return 0
+    if o.listaa_aanet:
+        for v in json.loads(pyyda("/v1/voices")).get("voices") or []:
+            print(f"{v.get('voice_id')}  {v.get('name')}  {', '.join(str(x) for x in (v.get('labels') or {}).values())}")
+        return 0
+
+    luettelo = lue(o.kansio / "kuulutukset.json")
+    if o.tiivisteet:
+        for kieli, _avain, t in patkat(luettelo):
+            t["tiiviste"] = tiiviste(kieli, t["teksti"])
+        kirjoita(o.kansio / "kuulutukset.json", luettelo)
+        return 0
+    tehdyt = lue(o.kansio / "tehdyt.json", {})
+    if o.tarkista:
+        virheet, puuttuvat = tarkista(luettelo, tehdyt, o.kansio, kielet)
+        for v in virheet:
+            print("VIRHE " + v)
+        if puuttuvat:
+            print(f"PUUTTUU {len(puuttuvat)} tiedostoa, esim. {', '.join(puuttuvat[:3])}")
+        if not virheet and not puuttuvat:
+            print("Kaikki kunnossa.")
+        return 1 if virheet or puuttuvat else 0
+    asetukset = lue(o.asetukset, {})
+    if o.nayte:
+        nayte(luettelo, o.nayte, *([x for x in (y or "").split(",") if x] for y in (o.aanet, o.mallit)), o.lause, asetukset, o.ulos, o.kuiva)
+        return 0
+    rivit = tehtavat(luettelo, tehdyt, asetukset, o.kansio, kielet, o.kaikki)
+    tulosta_arvio(rivit, o.hinta)
+    if o.kuiva or not rivit:
+        return 0
+    viat = tee(rivit, asetukset, tehdyt, o.kansio)
+    return 1 if viat else 0
+
+
+if __name__ == "__main__":
+    try:
+        sys.exit(main())
+    except Virhe as e:
+        sys.exit(str(e))

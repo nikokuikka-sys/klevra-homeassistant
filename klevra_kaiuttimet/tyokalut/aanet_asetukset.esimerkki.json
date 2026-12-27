@@ -1,0 +1,11 @@
+{
+ "selite": "Kopioi nimelle aanet_asetukset.json (ei mene repoon). «oletus» koskee kaikkia kieliä, kielen oma arvo ohittaa sen.",
+ "oletus": {"aani": "", "malli": "", "asetukset": {"stability": 0.6, "similarity_boost": 0.75}},
+ "kielet": {
+  "fi": {"aani": "", "malli": ""},
+  "sv": {"aani": "", "malli": ""},
+  "da": {"aani": "", "malli": ""},
+  "nb": {"aani": "", "malli": ""},
+  "en": {"aani": "", "malli": ""}
+ }
+}
