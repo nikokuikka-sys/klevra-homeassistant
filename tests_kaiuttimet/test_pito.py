@@ -23,6 +23,10 @@ def virtoja():
     return pactl("list", "sink-inputs").count("pitoääni")
 
 
+def saikeita():
+    return [s for s in threading.enumerate() if s.name.startswith("pito ")]
+
+
 async def hereille(talo, bluez, **muut):
     k = bluez.lisaa(Kaiutin(A, "E"))
     x = await talo.lisaa(k, "Kylpyhuone")
@@ -39,7 +43,7 @@ async def hereilla(talo, t):
 async def test_oletus_pois(talo, bluez):
     k = bluez.lisaa(Kaiutin(A, "E"))
     x = await talo.lisaa(k, "Kylpyhuone")
-    assert x["pida_hereilla"] is False and x["hereilla"] == {"tila": "pois", "selite": None, "varoitus": None}
+    assert x["pida_hereilla"] is False and x["hereilla"] == {"tila": "pois", "selite": None, "huomautus": None, "varoitus": None}
     async with Kuuntelija(k) as n:
         await asyncio.sleep(2)
     assert n.huippu() == 0 and virtoja() == 0, "kaiuttimeen lähti ääntä ilman lupaa"
@@ -62,14 +66,14 @@ async def test_soi_koko_ajan_hiljaa_eika_muuta_mitaan(koti, bluez):  # noqa: F81
         assert max(ikkunat) < 40 and n.huippu(S) < 40, "pitoääni on liian kova"
         assert voima(d[:S], 1000) < 1
     y = await koti.kaiutin(t)
-    assert y["hereilla"] == {"tila": "paalla", "selite": "Pitoääni on päällä.", "varoitus": None}
+    assert y["hereilla"] == {"tila": "paalla", "selite": "Pitoääni on päällä.", "huomautus": None, "varoitus": None}
     assert (y["soi"], y["voimakkuus"], y["mykistetty"], y["virhe"]) == (False, 35, False, None)
     assert await taso(koti) == (35, False)
     assert ma.available and (await koti("GET", "tila"))[1]["musiikki"]["tila"] == "yhdistetty"
     await koti("PATCH", f"kaiuttimet/{t}", {"pida_hereilla": False})
     await odota(lambda: not virtoja(), 3, "asetus pois lopettaa heti")
     assert (await hereilla(koti, t))["tila"] == "pois"
-    await odota(lambda: not [s for s in threading.enumerate() if s.name.startswith("pito ")], 3, "säie jäi")
+    await odota(lambda: not saikeita(), 3, "säie jäi")
 
 
 async def test_musiikki_ennallaan(koti, bluez):  # noqa: F811
@@ -172,7 +176,7 @@ async def test_sammunut_yhdistyy_itse_ja_asetus_sailyy(talo, bluez, monkeypatch)
     await odota(lambda: talo.p.kaiuttimet[t].pito.soi, 8, "lisäosa yhdistää ja pitoääni jatkuu")
     await talo.kiinni()
     await odota(lambda: not virtoja(), 3, "sammutus lopettaa")
-    assert not [s for s in threading.enumerate() if s.name.startswith("pito ")], "säie jäi elämään"
+    assert not saikeita(), "säie jäi elämään"
     toinen = await Talo(talo.asetukset.data, talo.asetukset.ma_osoite).auki()
     try:
         await odota(virtoja, mita="asetus säilyi uudelleenkäynnistyksen yli")
@@ -182,6 +186,7 @@ async def test_sammunut_yhdistyy_itse_ja_asetus_sailyy(talo, bluez, monkeypatch)
         await odota(virtoja, 4)
         await toinen("DELETE", f"kaiuttimet/{t}", {"vahvistus": True})
         await odota(lambda: not virtoja(), 3)
+        await odota(lambda: not saikeita(), 2, "poistetun kaiuttimen säie jäi")
     finally:
         await toinen.kiinni()
     await talo.auki()
@@ -191,8 +196,77 @@ async def test_sulku_kesken_kuulutuksen_ei_jata_saietta(talo, bluez):
     _k, t = await hereille(talo, bluez)
     await talo("POST", f"kaiuttimet/{t}/kokeile")
     await talo.kiinni()                              # tason palautus ei saa käynnistää pitoääntä uudelleen
-    await odota(lambda: not [s for s in threading.enumerate() if s.name.startswith("pito ")], 2, "säie jäi elämään")
+    await odota(lambda: not saikeita(), 2, "säie jäi elämään")
     await talo.auki()
+
+
+async def test_soittimen_sulku_ei_kaynnista_pitoaanta(talo, bluez):
+    _k, t = await hereille(talo, bluez)
+    k = talo.p.kaiuttimet[t]
+    pysayta = k.soitin.pysayta
+
+    async def tasolla():
+        await pysayta()
+        await k.palauta_taso()                       # Music Assistantin viimeinen tason muutos sulkemisen aikana
+    k.soitin.pysayta = tasolla
+    await talo.kiinni()
+    await odota(lambda: not saikeita(), 2, "säie jäi elämään")
+    k.soitin.pysayta = pysayta
+    await talo.auki()
+
+
+async def test_tauko_haun_ja_liittamisen_ajan(talo, bluez):
+    _k, t = await hereille(talo, bluez)
+    haku = (await talo("POST", "haku", {"kesto_s": 10}))[1]["tehtava"]["id"]
+    await odota(lambda: not virtoja(), 1, "pitoääni tauolle heti haun alkaessa")
+    h = await hereilla(talo, t)
+    assert h["tila"] == "tauko" and "haku" in h["selite"]
+    await asyncio.sleep(2.2)                         # valvontakierros ei käynnistä sitä kesken haun
+    assert not virtoja()
+    await talo("DELETE", f"tehtavat/{haku}")
+    await odota(virtoja, 0.8, "pitoääni palaa heti haun jälkeen")
+    toinen = bluez.lisaa(Kaiutin("00:00:5E:00:53:B2", "E"))
+    await talo.p.hae(1).ajo
+    await odota(virtoja, 0.8)
+    toinen.aani = False                              # liittäminen jää odottamaan ääntä
+    liita = (await talo("POST", "kaiuttimet", {"osoite": toinen.osoite, "nimi": "Eteinen", "ylita_suositus": True}))[1]["tehtava"]["id"]
+    await odota(lambda: not virtoja(), 1, "pitoääni tauolle liittämisen ajaksi")
+    await talo("DELETE", f"tehtavat/{liita}")
+    await odota(virtoja, 1.5, "pitoääni palaa liittämisen jälkeen")
+    # Taustan uudelleenyhteys toiseen kaiuttimeen ei keskeytä.
+    async with talo.p.radio:
+        talo.p.kaiuttimet[t].pida()
+        await asyncio.sleep(1.2)
+        assert virtoja()
+
+
+async def test_tauko_ei_odota_valvontakierrosta(talo, bluez):
+    _k, t = await hereille(talo, bluez)
+    k, tilat = talo.p.kaiuttimet[t], []
+    k.pida = lambda: tilat.append(talo.p.radiotyo)
+    talo.p._pida()
+    assert tilat == [False]
+    tilat.clear()
+    haku = talo.p.hae(1)
+    assert tilat == [True], "tauolle jo ennen kuin haku pääsee radioon"
+    tilat.clear()
+    loppu = asyncio.Event()
+    haku.ajo.add_done_callback(lambda _t: loppu.set())
+    k.pida = lambda: tilat.append((talo.p.radiotyo, haku.ajo.done()))
+    await loppu.wait()
+    assert (False, False) in tilat, "takaisin tehtävän omassa lopussa"
+    del k.pida
+
+
+async def test_usean_kaiuttimen_kuorma(talo, bluez):
+    _k, t = await hereille(talo, bluez)
+    y = await talo.lisaa(bluez.lisaa(Kaiutin("00:00:5E:00:53:B2", "E")), "Eteinen", ylita_suositus=True)
+    assert y["pida_hereilla"] is False and "yhtä muuta kaiutinta" in y["hereilla"]["huomautus"], "kuorma kerrotaan ennen valintaa"
+    assert (await hereilla(talo, t))["huomautus"] is None
+    await talo("PATCH", f"kaiuttimet/{y['tunnus']}", {"pida_hereilla": True})
+    assert "pätkiä" in (await hereilla(talo, t))["huomautus"]
+    talo.p.kaiuttimet[y["tunnus"]].tieto.sovitin_osoite = "00:00:5E:00:53:02"
+    assert (await hereilla(talo, t))["huomautus"] is None, "eri sovitin ei kuormita tätä"
 
 
 async def test_varoitus_kun_akku_laskee(talo, bluez):
@@ -219,7 +293,7 @@ async def test_varoitus_kun_akku_laskee(talo, bluez):
     assert await akku(20) is None, "varoitus, vaikka asetus on pois"
 
 
-@pytest.mark.parametrize("lukemat,varoittaa", [([80, 70, 80, 70], False), ([100, 95, 90, 86], False), ([100, 95, 90, 85], True), ([20, 20, 20], False), ([25, 20], True), ([None], False)])
+@pytest.mark.parametrize("lukemat,varoittaa", [([80, 70, 80, 70], False), ([100, 95, 90, 86], False), ([100, 95, 90, 85], True), ([20, 20, 20], False), ([25, 20], True), ([90, 80, 81, 71], True), ([90, 80, 84, 74], True), ([90, 70, 75, 65], False), ([60, 61, 62, 63], False), ([None], False)])
 def test_akun_raja(lukemat, varoittaa):
     a = Akkuvahti()
     for x in lukemat:

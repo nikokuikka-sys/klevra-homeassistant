@@ -90,7 +90,7 @@ Kaikki yhdellä kutsulla. Kysy 3–5 s välein, kun näkymä on auki.
   "osoite": "AA:BB:CC:12:34:56", "osoite_lyhyt": "34:56", "malli": "Esimerkki 3", "sovitin": "hci0",
   "tila": "yhdistetty", "tila_selite": "Yhdistetty",
   "soi": false, "voimakkuus": 35, "mykistetty": false, "viive_ms": 0, "akku": 80,
-  "pida_hereilla": true, "hereilla": {"tila": "paalla", "selite": "Pitoääni on päällä.", "varoitus": null},
+  "pida_hereilla": true, "hereilla": {"tila": "paalla", "selite": "Pitoääni on päällä.", "huomautus": null, "varoitus": null},
   "soitin": {"yhdistetty": true, "tunnus": "<Sendspin client_id>", "valmistaja": "Klevra Home", "malli": "Esimerkki 3 (k_5d02c1aa)"},
   "aani": {"virhe": null, "hypyt_min": 0, "tyhjenemiset_min": 0, "viiveen_vaihtelu_ms": 6.5, "ero_ms": 0.4, "nopeus_ppm": -21},
   "halytys": {"kuuluu": true, "syy": null, "selite": "Hälytys kuuluu tästä kaiuttimesta."},
@@ -113,9 +113,10 @@ Kaikki yhdellä kutsulla. Kysy 3–5 s välein, kun näkymä on auki.
 - `tila`: `yhdistetty` | `yhdistaa` | `ei_tavoitettavissa` | `katkaistu` (käyttäjä katkaisi, ei yhdistetä itsestään).
 - `akku`: prosentti tai `null`, jos kaiutin ei kerro sitä.
 - `pida_hereilla` (0.2.0): asetus, oletus `false`. **Jos kenttä puuttuu, lisäosa on vanhempi: älä näytä asetusta.**
-- `hereilla` (0.2.0): `{tila, selite, varoitus}`.
-  - `tila`: `pois` | `paalla` | `odottaa` (ei vielä yhteydessä) | `tauko` (kuulutus käynnissä) | `mykistetty` | `hiljaa` (voimakkuus alle 20 %).
+- `hereilla` (0.2.0): `{tila, selite, huomautus, varoitus}`.
+  - `tila`: `pois` | `paalla` | `odottaa` (ei vielä yhteydessä) | `tauko` (kuulutus, haku tai liittäminen käynnissä) | `mykistetty` | `hiljaa` (voimakkuus alle 20 %).
     Tiloissa `mykistetty` ja `hiljaa` pitoääni ei kulje kunnolla, ja kaiutin voi sammua. Näytä `selite` asetuksen alla.
+  - `huomautus`: teksti tai `null`. Samalla sovittimella pidetään hereillä muitakin kaiuttimia. Näytä asetuksen kohdalla myös silloin, kun asetus on pois.
   - `varoitus`: `null` tai `{koodi: "akku_laskee", viesti, ohje}`. Akku on laskenut vähintään 15 prosenttiyksikköä, tai se laskee ja on enintään 20 %.
     Bluetooth ei kerro, onko kaiutin laturissa, vain prosentin. Kun `akku` on `null`, varoitusta ei voi tulla: kerro se asetuksen alla.
 - Pitoääni ei vaikuta kenttiin `soi`, `voimakkuus` ja `mykistetty`.
@@ -196,7 +197,8 @@ Vastaus tulee, kun ääni on alkanut tai epäonnistunut, viimeistään noin 2,5 
 ja `syy` `aani_ei_valmis`.
 
 **Varatie Music Assistantin kautta.** Jos oma ääni ei ala 1,7 sekunnissa tai se kaatuu, Music Assistant saa kaiuttimen käyttäjän tasolla ja mykistyksellä,
-kunnes oma ääni taas alkaa. Palokuulutusten välissä `volume_set` samaan soittimeen avaa kaiuttimen Music Assistantille 30 sekunniksi. Lähetä se siis
+kunnes oma ääni taas alkaa. Palossa kaiuttimen taso pysyy myöhästyneen äänen ajan ylhäällä ja Music Assistantin ääni lasketaan käyttäjän tasolle;
+`volume_set` tai mykistyksen poisto ottaa Music Assistantin tason käyttöön heti. Palokuulutusten välissä `volume_set` samaan soittimeen avaa kaiuttimen Music Assistantille 30 sekunniksi. Lähetä se siis
 aina ennen varatien puhetta. Jos oma ääni soi, Music Assistant on sen ajan hiljaa.
 
 `kuuluu: true` tarkoittaa, että kaiutin otti ääntä vastaan tai kuulutus odottaa vuoroaan soivan kuulutuksen perässä. Bluetooth ei kerro, kuuliko sen kukaan. Vastaus on 200, vaikka osa ei kuulu:

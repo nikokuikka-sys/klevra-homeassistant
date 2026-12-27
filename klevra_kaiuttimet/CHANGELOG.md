@@ -5,6 +5,7 @@
 - Uusi asetus **Pidä hereillä laturissa** jokaiselle kaiuttimelle. Kaiutin saa jatkuvasti hyvin hiljaista ääntä, jota ei kuule, jotta sen oma
   virransäästö ei sammuttaisi sitä. Oletuksena pois. Kaikki kaiuttimet eivät pysy hereillä tälläkään.
 - Varoitus, jos kaiuttimen akku laskee, vaikka se pidetään hereillä.
+- Korjaus: palohälytyksen voimakkuus ei käy enää käyttäjän tasolla, kun kaiutin alkaa soida myöhässä.
 
 ## 0.1.5 (27.12.2026)
 

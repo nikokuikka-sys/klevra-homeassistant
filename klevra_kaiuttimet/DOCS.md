@@ -42,6 +42,7 @@ Moni kaiutin sammuu itsestään, kun ääntä ei kuulu. Jos kaiutin on aina latu
 - Kaiutin saa jatkuvasti hyvin hiljaista ääntä, jota ei kuule. Musiikki, kuulutukset ja voimakkuus toimivat kuten ennen.
 - Kaikki kaiuttimet eivät pysy hereillä tälläkään. Kokeile: odota tunti ilman musiikkia ja valitse **Kokeile ääntä**.
 - Asetus ei toimi, kun kaiutin on mykistetty tai voimakkuus on alle 20 %.
+- Usean kaiuttimen pitäminen hereillä kuormittaa Bluetoothia koko ajan, ja ääni voi pätkiä.
 - Lisäosa ei näe, onko kaiutin laturissa. Se varoittaa, jos akku laskee, mutta vain kun kaiutin kertoo akkunsa.
 - Sammunut kaiutin yhdistyy itsestään, kun kytket siihen virran. Se voi kestää 5 minuuttia. **Yhdistä nyt** nopeuttaa.
 

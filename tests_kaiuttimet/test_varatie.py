@@ -151,3 +151,99 @@ async def test_varatien_taso_ja_vaimennus_oikealla_aanella(talo, bluez):
     await odota(lambda: k.kuuluttaja.nyt is None, 6)
     k._maalta("voimakkuus", 70)                   # sama taso uudelleen
     await odota(lambda: k.vaimennus == 1.0, 2, "varatie kuulutusten välissä")
+
+
+class Tasot:
+    """Kaikki kaiuttimeen asetetut tasot ja niiden aikainen musiikin vaimennus."""
+
+    def __init__(self, talo):
+        self.lista, aseta = [], talo.p.ohjaus.aseta
+
+        async def valvottu(nielu, voimakkuus=None, mykistetty=None):
+            self.lista.append((voimakkuus, mykistetty))
+            await aseta(nielu, voimakkuus, mykistetty)
+        talo.p.ohjaus.aseta = valvottu
+
+
+async def myohassa(talo, bluez, mykistetty=False, laji="palo"):
+    """Palokuulutus, jonka ääni aukeaa vasta `auki`-tapahtumasta."""
+    x = await talo.lisaa(bluez.lisaa(Kaiutin(A, "E")), "Kylpyhuone")
+    k, auki = talo.p.kaiuttimet[x["tunnus"]], threading.Event()
+    await talo("PATCH", f"kaiuttimet/{x['tunnus']}", {"voimakkuus": 30, "mykistetty": mykistetty})
+    oikea = k.kuuluttaja._virta
+
+    def hidas(*a):
+        auki.wait(6)
+        return oikea(*a)
+    k.kuuluttaja._virta = hidas
+    t = Tasot(talo)
+    alku = k.kuuluttaja.lisaa(Kuulutus(laji, 100, [PITKA]))
+    await odota(lambda: k.kuuluttaja.vapaana, 3, "Music Assistant vapautuu")
+    await asyncio.sleep(1.3)                      # ainakin yksi valvontakierros: tasoa ei luulla käyttäjän painallukseksi
+    return k, t, auki, alku
+
+
+async def test_myohassa_alkava_palo_ei_kay_kayttajan_tasolla(talo, bluez):
+    k, t, auki, alku = await myohassa(talo, bluez)
+    assert t.lista == [(100, False)] and await taso(talo) == (100, False), "taso laski ennen kuin palon ääni soi"
+    assert abs(k.vaimennus - 0.3 ** 3) < 1e-6, "Music Assistant soi palon tasolla"
+    assert k.tieto.voimakkuus == 30, "palon taso tallentui käyttäjän tasoksi"
+    auki.set()
+    assert await alku is True
+    await odota(lambda: k.vaimennus == 0.0, 1)
+    await odota(lambda: k.kuuluttaja.nyt is None, 6)
+    assert {v for v, _m in t.lista} == {100}, t.lista
+    await talo("POST", "palo/ohi")
+    assert t.lista[-1] == (30, False) and k.vaimennus == 1.0 and await taso(talo) == (30, False)
+
+
+@pytest.mark.parametrize("mykistetty", [False, True])
+async def test_varatie_saa_tason_myohassa_olevan_palon_aikana(talo, bluez, mykistetty):
+    k, t, auki, _alku = await myohassa(talo, bluez, mykistetty)
+    if mykistetty:
+        assert k.vaimennus == 0.0, "mykistetty musiikki kuuluu palon tasolla"
+        k._maalta("mykistetty", False)
+    k._maalta("voimakkuus", 70)
+    await odota(lambda: t.lista[-1] == (70, False) and k.vaimennus == 1.0, 2, "varatien kuulutus kuuluu omalla tasollaan")
+    auki.set()
+    await odota(lambda: k.vaimennus == 0.0 and t.lista[-1] == (100, False), 5, "oma ääni ottaa kaiuttimen")
+    await talo("POST", "palo/ohi")
+
+
+async def test_kaatunut_myohassa_oleva_palo_palauttaa_tason(talo, bluez, monkeypatch):
+    k, t, auki, alku = await myohassa(talo, bluez)
+    assert k.kuuluttaja.tasolla
+    monkeypatch.setattr(k.kuuluttaja, "nielu", lambda: None)
+
+    def kaatuu(*_a):
+        raise AaniVirhe("ei aukea")
+    k.kuuluttaja._virta = kaatuu
+    k.kuuluttaja._seis.set()
+    auki.set()
+    await odota(lambda: k.kuuluttaja.nyt is None, 4)
+    assert await alku is False
+    k.kuuluttaja.lisaa(palo())
+    await odota(lambda: k.kuuluttaja.nyt is None and not k.kuuluttaja.tasolla, 3)
+    assert t.lista[-1] == (30, False) and k.vaimennus == 1.0
+    await talo("POST", "palo/ohi")
+    assert await taso(talo) == (30, False)
+
+
+async def test_nostamaton_taso_ei_vaimenna_varatieta(talo, bluez, monkeypatch):
+    from kaiuttimet.kuulutus import Kuuluttaja
+
+    async def ei_nouse(_self, _k):
+        return False
+    monkeypatch.setattr(Kuuluttaja, "_nosta", ei_nouse)
+    k, _t, auki, _alku = await myohassa(talo, bluez)
+    assert not k.kuuluttaja.tasolla and k.vaimennus == 1.0, "taso ei noussut: vaimennus tekisi varatiestä liian hiljaisen"
+    auki.set()
+    await talo("POST", "palo/ohi")
+
+
+async def test_myohassa_oleva_saunakuulutus_palauttaa_tason(talo, bluez):
+    """Tason pitäminen ylhäällä koskee vain paloa."""
+    k, t, auki, alku = await myohassa(talo, bluez, laji="sauna")
+    assert not k.kuuluttaja.tasolla and t.lista[-1] == (30, False) and k.vaimennus == 1.0
+    auki.set()
+    assert await alku is True

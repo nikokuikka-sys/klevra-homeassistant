@@ -27,11 +27,13 @@ UUSINTA_S = 5
 
 AKKU_LASKU = 15                      # %-yksikköä: malli, joka kertoo akun 10 %:n askelin, ei varoita yhdestä askeleesta
 AKKU_VAHISSA = 20
+AKKU_NOUSU = 5                       # tätä pienempi nousu on heilahdus, ei latausta
 
 SELITE = {
     "pois": None,
     "odottaa": "Pitoääni alkaa, kun kaiutin on yhteydessä.",
     "tauko": "Kuulutus on käynnissä.",
+    "radio": "Tauolla, kunnes kaiuttimen haku tai liittäminen on valmis.",
     "mykistetty": "Kaiutin on mykistetty, joten pitoääni ei kulje. Kaiutin voi sammua itsestään.",
     "hiljaa": "Voimakkuus on niin pieni, että kaiutin voi silti sammua itsestään. Nosta se vähintään 20 prosenttiin.",
     "paalla": "Pitoääni on päällä.",
@@ -111,13 +113,14 @@ class Akkuvahti:
     """Bluetooth ei kerro latausta, vain prosentin. Laturissa prosentti ei laske, joten selvä lasku kertoo, ettei kaiutin lataudu."""
 
     def __init__(self):
-        self.huippu = self.viimeksi = None
+        self.huippu = self.pohja = self.viimeksi = None
 
     def lue(self, akku):
         if akku is None:
             return
-        if self.viimeksi is None or akku > self.viimeksi or akku > self.huippu:
-            self.huippu = akku        # nousu = lataus on alkanut
+        if self.viimeksi is None or akku > self.huippu or akku - self.pohja >= AKKU_NOUSU:
+            self.huippu = self.pohja = akku        # selvä nousu = lataus on alkanut
+        self.pohja = min(self.pohja, akku)
         self.viimeksi = akku
 
     def varoitus(self):

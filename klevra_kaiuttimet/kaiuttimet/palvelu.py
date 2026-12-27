@@ -159,24 +159,26 @@ class Kaiutin:
     def pida(self, voimakkuus=None):
         """Pitoääni päälle tai pois nykytilan mukaan. Kutsutaan sekunnin välein ja aina ennen tason muutosta."""
         t = self.tieto
-        soi = t.pida_hereilla and not t.katkaistu and self.vaimennus >= 1 and not self.kuuluttaja.varattu
+        soi = t.pida_hereilla and not t.katkaistu and self.vaimennus >= 1 and not self.kuuluttaja.varattu and not self.p._hakee()
         self.pito.aseta(self.nielu if soi else None, t.voimakkuus if voimakkuus is None else voimakkuus)
 
     def hereilla(self):
-        t = self.tieto
+        t, syy = self.tieto, None
         if not t.pida_hereilla:
             tila = "pois"
         elif not self.nielu or t.katkaistu:
             tila = "odottaa"
         elif self.kuuluttaja.varattu:
             tila = "tauko"
+        elif self.p._hakee():
+            tila, syy = "tauko", "radio"
         elif t.mykistetty:
             tila = "mykistetty"
         elif not self.pito.soi:
             tila = "odottaa"
         else:
             tila = "paalla" if kuuluu_kaiuttimeen(t.voimakkuus) else "hiljaa"
-        return {"tila": tila, "selite": SELITE[tila], "varoitus": self.akkuvahti.varoitus() if t.pida_hereilla and self.bluetooth else None}
+        return {"tila": tila, "selite": SELITE[syy or tila], "huomautus": self.p.pitokuorma(self), "varoitus": self.akkuvahti.varoitus() if t.pida_hereilla and self.bluetooth else None}
 
     # ── Voimakkuus ──
 
@@ -200,6 +202,9 @@ class Kaiutin:
     async def palauta_taso(self):
         if self.nielu:
             await self._aseta(self.tieto.voimakkuus, self.tieto.mykistetty)
+            if self.kuuluttaja.tasolla:         # palon taso oli pidetty ylhäällä: musiikin vaimennus pois vasta tason jälkeen
+                self.kuuluttaja.tasolla = False
+                self._musiikki(1.0)
 
     def _maalta(self, laji, arvo):
         """Music Assistantin muutos. Nimi, voimakkuus ja viive kulkevat molempiin suuntiin."""
@@ -303,8 +308,8 @@ class Palvelu:
         for k in self.kaiuttimet.values():
             k.kuuluttaja.palo = False          # taso palautuu ennen sammumista
             await k.kuuluttaja.pysayta()
-            k.pito.aseta(None, 0)              # vasta kuulutuksen jälkeen: tason palautus käynnistäisi sen uudelleen
             await k.soitin.pysayta()
+            k.pito.aseta(None, 0)              # viimeisenä: kuulutuksen tai soittimen tason muutos käynnistäisi sen uudelleen
         await self.bt.sulje()
         await self.ohjaus.sulje()
 
@@ -336,6 +341,8 @@ class Palvelu:
                 pass
 
     def _hakee(self):
+        """Käyttäjän haku tai liittäminen on kesken: se tarvitsee radion. Taustan uudelleenyhteys ei ole mukana, koska poissa oleva
+        kaiutin katkaisisi muuten muiden pitoäänen muutaman minuutin välein."""
         return any(t.tila == "kaynnissa" and t.laji in ("haku", "liita") for t in self.tehtavat.values())
 
     def _soi_muualla(self, k):
@@ -388,7 +395,7 @@ class Palvelu:
                 k.kuuluttaja.lisaa(self._palokuulutus)     # palohälytys on käynnissä: kaiutin mukaan heti
             elif not k.kuuluttaja.varattu:
                 await k.palauta_taso()
-        elif k.kuuluttaja.varattu or versio != k.tasoversio:
+        elif k.kuuluttaja.varattu or k.kuuluttaja.tasolla or versio != k.tasoversio:
             n = None                                       # luettu taso on meidän omamme (kuulutus), ei käyttäjän
         elif (n["voimakkuus"], n["mykistetty"]) != (k.tieto.voimakkuus, k.tieto.mykistetty):
             # Kaiuttimen omat napit. Kaksi samaa lukemaa peräkkäin, ettei oma muutos kesken matkan näytä käyttäjän muutokselta.
@@ -507,7 +514,9 @@ class Palvelu:
                 t.tila, t.virhe, t.selite = "virhe", v.json(), v.viesti
             finally:
                 t.valmis_klo = time.monotonic()
+                self._pida()
         self.tehtavat[t.id] = t
+        self._pida()
         t.ajo = self.tausta(aja())
         return t
 
@@ -515,6 +524,18 @@ class Palvelu:
         if tid not in self.tehtavat:
             raise Virhe("ei_loydy", "Tehtävää ei löydy. Aloita uudelleen.")
         return self.tehtavat[tid]
+
+    def _pida(self):
+        for k in self.kaiuttimet.values():
+            k.pida()
+
+    def pitokuorma(self, k):
+        """Kerrotaan asetuksen kohdalla jo ennen kuin sen laittaa päälle."""
+        n = sum(1 for x in self.varasto.kaiuttimet.values() if x.pida_hereilla and x.tunnus != k.tieto.tunnus and x.sovitin_osoite == k.tieto.sovitin_osoite)
+        if not n:
+            return None
+        return (f"Samalla Bluetooth-sovittimella pidetään hereillä jo {'yhtä muuta kaiutinta' if n == 1 else f'{n} muuta kaiutinta'}. "
+                "Jokainen kuormittaa Bluetoothia koko ajan, joten ääni voi pätkiä.")
 
     def _vapaa(self):
         if self.palo_asti:
@@ -680,10 +701,9 @@ class Palvelu:
         del self.kaiuttimet[tunnus]
         del self.varasto.kaiuttimet[tunnus]
         self.varasto.tallenna()
-        k.tieto.pida_hereilla = False
-        k.pida()
         await k.kuuluttaja.pysayta()
         await k.soitin.pysayta()
+        k.pito.aseta(None, 0)              # kaiutin on jo pois valvonnasta, joten mikään muu ei lopeta säiettä
         await self.bt.poista(k.tieto.osoite, k.tieto.sovitin_osoite)
         (self.asetukset.data / f"sendspin_{tunnus}.json").unlink(missing_ok=True)
 

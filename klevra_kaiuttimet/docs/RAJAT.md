@@ -88,13 +88,13 @@ Lisäosa käyttää mitä tahansa sovitinta, jonka Home Assistant OS:n BlueZ nä
 | **30 Hz jatkuva** | Kanava pysyy auki ja signaali on lähempänä kaiuttimen toistoaluetta. Sama taajuus on [JBLControl](https://github.com/ffrafat/JBLControl)-ohjelmassa, mutta ajoittain [kerrottu]. Tällä tasolla 30 Hz jää ihmisen kuulokynnyksen (noin 60 dB) alle |
 
 - 🔴 **Ei takuuta.** Yksikään lähde ei todista, että jokin ääni pitäisi kaikki mallit hereillä. Kaiutin voi myös laskea aikaa napeistaan tai viimeisestä musiikista. Pi:n ja oikean kaiuttimen koe: asetus
-  päälle, 60 minuuttia ilman musiikkia, sitten **Kokeile ääntä** [mitattava].
+  päälle, tunti ilman musiikkia, sitten **Kokeile ääntä** [mitattava].
 - SBC-koodaus säilyttää 30 Hz:n äänen vielä 4 näytearvon tasolla, ja hiljaisuus pysyy hiljaisuutena [todettu sbcenc- ja sbcdec-ohjelmilla].
 - Voimakkuus pienentää myös pitoääntä. Lisäosa korottaa sitä vastaavasti, mutta rajaa korotuksen, ettei äkkiä nostettu voimakkuus tuo sitä kuuluviin. Alle 20 %:n voimakkuudella se ei
   enää kulje, eikä mykistettynä lainkaan. Voimakkuutta tai mykistystä ei muuteta.
 - Kuulutuksen ja palovaiheen ajan pitoääni on pois, koska kuulutus nostaa voimakkuuden. Musiikin aikana se jatkuu: 440 Hz:n taso muuttui alle prosentin [todettu testissä].
 - **Kuorma:** PulseAudio 0,15 % ja lisäosa 0,18 % yhdestä PC-ytimestä kaiutinta kohden, ilman Bluetoothia [todettu]. Pi 4:n luku on [mitattava].
-- **Radio:** ääni kulkee jatkuvasti, enintään 328 kbit/s kaiutinta kohden, vaikka musiikki ei soi. Laitteen omalla Bluetoothilla se voi harventaa anturien lukemia [mitattava].
+- **Radio:** ääni kulkee jatkuvasti, enintään 328 kbit/s kaiutinta kohden, vaikka musiikki ei soi. Pitoääni on tauolla, kun kaiutinta haetaan tai liitetään. Laitteen omalla Bluetoothilla se voi harventaa anturien lukemia [mitattava].
 - **Akku:** ilman laturia kaiutin kuluu loppuun nopeammin. Bluetooth kertoo vain prosentin, usein 10 %:n askelin, eikä latausta.
 - **Uudelleen käynnistetty kaiutin** yhdistyy heti, jos se ottaa itse yhteyden viimeisimpään laitteeseen [todettu tynkäradiolla]. Muuten lisäosa yrittää itse,
   pitkän sammutuksen jälkeen enintään 5 minuutin välein. **Yhdistä nyt** yrittää heti.

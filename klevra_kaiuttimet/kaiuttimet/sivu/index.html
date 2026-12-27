@@ -76,7 +76,7 @@ const OHJEET={
   "Kaiutin voi olla yhteydessä vain yhteen laitteeseen kerrallaan. "+VAPAUTA,
   "Bluetooth-kaiutin ei ole palovaroitin. Se voi sammua, mennä lepotilaan tai jäädä kuuluvuuden ulkopuolelle, eikä hälytys silloin kuulu siitä. Pidä aina oikeat palovaroittimet käytössä."]],
  hereilla:["Pidä hereillä",["Moni kaiutin sammuu itsestään, kun ääntä ei kuulu. Kun tämä on päällä, kaiutin saa jatkuvasti hyvin hiljaista ääntä, jota ei kuule. Käytä tätä, kun kaiutin on laturissa.",
-  "Ilman laturia akku kuluu nopeammin. Kaikki kaiuttimet eivät pysy hereillä tälläkään: kokeile puoli tuntia ilman musiikkia.","Jos kaiutin on sammunut, kytke siihen virta. Se yhdistyy itsestään."]],
+  "Ilman laturia akku kuluu nopeammin. Kaikki kaiuttimet eivät pysy hereillä tälläkään: kokeile tunti ilman musiikkia.","Usean kaiuttimen pitäminen hereillä kuormittaa Bluetoothia koko ajan, ja ääni voi pätkiä.","Jos kaiutin on sammunut, kytke siihen virta. Se yhdistyy itsestään."]],
  viive:["Viive",["Jos tämä kaiutin kuuluu muita jäljessä, suurenna viivettä. Ääni lähetetään silloin tälle kaiuttimelle aiemmin.","Kokeile 50 millisekunnin askelin. Yhden kaiuttimen kodissa arvo on 0."]],
 };
 function ohje(avain){const [o,p]=OHJEET[avain];nayta(o,p.map(t=>el("p",{textContent:t})),nappi("Selvä",kiinni,"p l"))}
@@ -98,6 +98,7 @@ function kortti(k){
     el("div",{className:"rivi"},el("label",{className:"levea rivi valinta"},el("input",{type:"checkbox",checked:k.pida_hereilla,"aria-label":"Pidä hereillä, "+k.nimi,on:{change:e=>tee(e.target,()=>kutsu("PATCH","kaiuttimet/"+k.tunnus,{pida_hereilla:e.target.checked}))}}),"Pidä hereillä laturissa"),
       el("button",{className:"i",type:"button",textContent:"ⓘ","aria-label":"Mikä Pidä hereillä on",on:{click:()=>ohje("hereilla")}})),
     k.hereilla.selite&&el("p",{className:"h",textContent:k.hereilla.selite}),
+    k.hereilla.huomautus&&el("p",{className:"h",textContent:k.hereilla.huomautus}),
     k.pida_hereilla&&yhd&&k.akku==null&&el("p",{className:"h",textContent:"Kaiutin ei kerro akkuaan, joten Klevra ei voi varoittaa sen tyhjenemisestä."}),
     el("div",{className:"napit"},nappi("Nimi ja huone",()=>nimea(k)),nappi("Äänen kunto",()=>kunto(k)),
       k.tila==="katkaistu"?nappi("Yhdistä",()=>yhdista(k)):nappi("Katkaise",e=>tee(e.target,()=>kutsu("POST",`kaiuttimet/${k.tunnus}/katkaise`))),
