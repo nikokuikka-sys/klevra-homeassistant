@@ -6349,6 +6349,26 @@ class Hallinta:
     async def _kaiutin_kunto(self, tiedot):
         return await self._kaiutin("kunto", tiedot)
 
+    # 🔊 «Soi yhdessä muiden kanssa» (yhdessa.py)
+    async def _yhdessa(self, nimi, tiedot):
+        from . import yhdessa
+
+        if self._koko_koti_estetty():
+            raise Hylatty("vain_omistaja")
+        try:
+            return await getattr(yhdessa.hae(self.hass), nimi)(tiedot)
+        except yhdessa.YhdessaVirhe as e:
+            raise Hylatty(str(e), e.tiedot) from None
+
+    async def _kaiutin_yhdessa_tila(self, tiedot):
+        return {"yhdessa": await self._yhdessa("tila", tiedot)}
+
+    async def _kaiutin_yhdessa_aseta(self, tiedot):
+        return await self._yhdessa("aseta", tiedot)
+
+    async def _kaiutin_yhdessa_viive(self, tiedot):
+        return await self._yhdessa("viive", tiedot)
+
     async def _kaiutin_yhdista(self, tiedot):
         return await self._kaiutin("yhdista", tiedot)
 

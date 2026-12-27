@@ -361,7 +361,9 @@ HUONEEN_VALOT_OHITA_MAX = 50   # huoneen_valot: Varttivahdin ohitettavien valoje
 # 1.165.0 (Niko 27.12.2026, HALLINTA 138 ennallaan): Spotifyn liittäminen sovelluksesta ja lähteen uudelleenmääritys (spotify.py), Klevran kaiuttimet
 # Spotify-sovelluksen laitelistaan (spotify_connect), miksi musiikki ei soi (soittosyy.py, tulos samassa rivissä kuin soittovuoro) ja musiikki_kunto.
 # Liitos toimii vain, kun palvelimen kytkin on päällä kodissa. Palvelin tunnistaa nämä lisäosan versiosta.
-LISAOSA_VERSIO = "1.165.0"
+# 1.166.0 (Niko 27.12.2026, HALLINTA 138 ennallaan): «Soi yhdessä muiden kanssa» (yhdessa.py): Google Cast -laite samaan ryhmään Klevran kaiuttimien
+# kanssa, viiveen säätö ja saman laitteen toiset soitinrivit. Palvelin ja sovellus tunnistavat tämän lisäosan versiosta.
+LISAOSA_VERSIO = "1.166.0"
 #    HALLINTA 82 (Home 7, Home 1 18.12.2026; versionumero annetaan julkaisussa): lataus_aikataulu – laturin älylataus kotona
 #    (Shelly EVE01 HA:n kautta): virtaraja (number.*, A) ja latauskytkin (switch.*, SAMA laite) jaksoittain, enintään 6 h, palautus ja käsin-ohitus 2 h.
 #    HALLINTA 83 (Home 9, Home 1 18.12.2026; versionumero annetaan julkaisussa): ilmanvaihto_profiili – Valloxin profiili ajastimella (vallox.set_profile).
@@ -776,6 +778,9 @@ HALLINTA_TOIMINNOT = (
     "kaiutin_aseta",       # {tunnus, nimi?, huone?, viive_ms?, pida_hereilla?: true|false} → {kaiutin}
     "kaiutin_ohjaa",       # {tunnus, voimakkuus?, mykistetty?} → {kaiutin}
     "kaiutin_kokeile",     # {tunnus} → {kaiutin}
+    "kaiutin_yhdessa_tila",   # {} → {yhdessa: {soittimet: [{media_player, nimi, tila: paalla|pois|ei_tue|ei_tarjolla, soi, kaytossa, ryhmassa, viive_ms, sama_laite}], tyo}}; vain luku
+    "kaiutin_yhdessa_aseta",  # {media_player, paalla, vahvistettu} → {aloitettu}; koe taustalla, epäonnistunut palautetaan
+    "kaiutin_yhdessa_viive",  # {media_player, viive_ms: 0–5000} → {viive_ms}
     "kaiutin_kunto",       # {tunnus} → {kunto: {havainnot: [{taso: ei|od|ok, teksti}], teksti}}; vain luku
     "kaiutin_yhdista",     # {tunnus} → {tehtava}
     "kaiutin_katkaise",    # {tunnus} → {kaiutin}

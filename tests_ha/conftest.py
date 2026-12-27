@@ -8,12 +8,25 @@ import asyncio
 import gc
 import pathlib
 import sys
+import threading
 
 import pytest
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
 import custom_components.klevra as K  # noqa: E402  ennen HA:n omaa testikansiota
 import custom_components.klevra.config_flow as CF  # noqa: E402
+
+
+@pytest.fixture(autouse=True)
+def pysahdysvahti_loppuun(verify_cleanup):
+    """Pysähdysvahdin säie saa lopetuspyynnön, kun merkintä puretaan, mutta kuormitetulla koneella se ehtii loppua vasta hetken päästä.
+    Ilman odotusta verify_cleanup kaatoi satunnaisen testin. Säie, joka ei lopu lainkaan, kaataa testin yhä."""
+    vanhat = set(threading.enumerate())
+    yield
+    for s in set(threading.enumerate()) - vanhat:
+        if s.name == "klevra-pysahdysvahti":
+            s.join(5)
+
 
 VANHA, UUSI, KOLMAS = "klv_vanha" + "a" * 27, "klv_uusi_" + "b" * 27, "klv_kolmas" + "c" * 26
 PUH, KOS = "fan.kylpy", "sensor.kosteus"

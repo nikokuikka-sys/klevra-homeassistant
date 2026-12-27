@@ -434,6 +434,10 @@ async def _kaynnista_merkinta(hass, entry):
         hass.data[KAIUTIN_AVAIN] = kaiuttimet
     except Exception as e:  # noqa: BLE001
         _LOGGER.warning("Klevra: kaiuttimet eivät käynnistyneet (%s)", type(e).__name__)
+    # 🔊 «Soi yhdessä»: kesken jäänyt koe palautetaan (yhdessa.py). Taustalla: Music Assistant käynnistyy usein Klevran jälkeen.
+    from . import yhdessa
+
+    entry.async_create_background_task(hass, yhdessa.hae(hass).kaynnistys(), "klevra_yhdessa_palautus")
     # ⚡ 1.16.0: arvioitu teho ja energia laitteille ilman omaa mittausta (sensor.py, asetus «Laitteiden tehot»).
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
     # 🌀 1.23.0: oppiva kylpyhuoneen puhallin kotona (puhallin.py, oppiva.py).
@@ -1138,7 +1142,7 @@ class Klevrasilta:
                 from . import soittosyy, soittovuoro
 
                 # 🔴 Sama este muillekin soittimille kuin Music Assistantin. Jatko («media_play») estyy vain palohälytyksessä.
-                if nimi in ("play_media", "media_play", "media_play_pause"):
+                if nimi in ("play_media", "media_play", "media_play_pause", "media_next_track", "media_previous_track"):
                     s, tila = soittovuoro.hae(self.hass), self.hass.states.get(entiteetti)
                     este = None if nimi == "media_play_pause" and tila is not None and tila.state == "playing" else s.este()
                     if este and (nimi == "play_media" or este == "palohalytys"):

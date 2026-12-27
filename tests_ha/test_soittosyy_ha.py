@@ -535,10 +535,10 @@ async def test_tavallinen_soitto_odottaa_halytysta_ja_kuulutusta(hass, koti, est
 
 async def test_jatko_ei_ala_palohalytyksessa_mutta_tauko_toimii(hass, koti):
     n = []
-    for p in ("media_play", "media_play_pause", "media_pause"):
+    for p in ("media_play", "media_play_pause", "media_pause", "media_next_track", "media_previous_track"):
         hass.services.async_register("media_player", p, lambda c: n.append(c.service))
     halyta(hass)
-    for tila, palvelu, menee in (("paused", "media_play", 0), ("paused", "media_play_pause", 0), ("playing", "media_play_pause", 1), ("playing", "media_pause", 1)):
+    for tila, palvelu, menee in (("paused", "media_play", 0), ("paused", "media_play_pause", 0), ("playing", "media_next_track", 0), ("playing", "media_previous_track", 0), ("playing", "media_play_pause", 1), ("playing", "media_pause", 1)):
         n.clear()
         hass.states.async_set(koti.eid, tila)
         await koti.aja(palvelu)
@@ -546,9 +546,10 @@ async def test_jatko_ei_ala_palohalytyksessa_mutta_tauko_toimii(hass, koti):
         assert len(n) == menee, palvelu
     hass.data.pop("klevra_paloturva")
     hass.states.async_set(koti.eid, "paused")
-    await koti.aja("media_play")
-    await hass.async_block_till_done()
-    assert n[-1] == "media_play"
+    for p in ("media_play", "media_next_track", "media_previous_track"):
+        await koti.aja(p)
+        await hass.async_block_till_done()
+        assert n[-1] == p
 
 
 @pytest.mark.parametrize("tapahtuma,syy", [("palo", "palohalytys"), ("kuulutus", "kuulutus_kesken"), ("komento", "pyynto_vanhentunut"), (None, None)])

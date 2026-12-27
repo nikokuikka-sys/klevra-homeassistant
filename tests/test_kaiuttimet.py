@@ -412,8 +412,8 @@ def test_testi_onnistuu_pelkilla_lisaosan_kaiuttimilla():
 def test_kaista_ei_jonota_asennuksia():
     R = _lataa("rinnakkain")
     f = lambda t: R.Tehtavajako.kaista({"toiminto": t})
-    assert f("kaiuttimet_tila") == f("kaiutin_tehtava") == f("kaiutin_kunto") == "luku"
-    assert f("kaiutin_ohjaa") == f("kaiutin_liita") == f("kaiuttimet_asenna") == f("kaiuttimet_asetukset") == "kaiuttimet"
+    assert f("kaiuttimet_tila") == f("kaiutin_tehtava") == f("kaiutin_kunto") == f("kaiutin_yhdessa_tila") == "luku"
+    assert f("kaiutin_yhdessa_aseta") == f("kaiutin_yhdessa_viive") == f("kaiutin_ohjaa") == f("kaiutin_liita") == f("kaiuttimet_asenna") == f("kaiuttimet_asetukset") == "kaiuttimet"
 
 
 @pytest.mark.parametrize("nyt,alku,loppu,odotus", [("23:00", "23:00", "07:00", True), ("06:59", "23:00", "07:00", True), ("07:00", "23:00", "07:00", False), ("22:59", "23:00", "07:00", False),
