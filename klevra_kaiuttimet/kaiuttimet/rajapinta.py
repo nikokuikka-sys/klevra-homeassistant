@@ -243,6 +243,18 @@ def sovellus(palvelu):
     async def yhdista(p):
         return tehtava(palvelu.yhdista(p.match_info["t"]))
 
+    @r.post("/api/v1/kaiuttimet/{t}/siirra")
+    async def siirra(p):
+        o = await _runko(p)
+        if not (sovitin := _teksti(o, "sovitin")):
+            raise Virhe("vaara_pyynto", "Valitse sovitin.")
+        return tehtava(palvelu.siirra(p.match_info["t"], sovitin, o.get("ylita_suositus") is True))
+
+    @r.post("/api/v1/kaiuttimet/{t}/tarkista")
+    async def tarkista(p):
+        await _runko(p)
+        return tehtava(palvelu.tarkista(p.match_info["t"]))
+
     @r.post("/api/v1/kaiuttimet/{t}/katkaise")
     async def katkaise(p):
         return kaiutin(await palvelu.katkaise(p.match_info["t"]))

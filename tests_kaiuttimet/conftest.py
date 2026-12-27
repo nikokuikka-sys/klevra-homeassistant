@@ -3,11 +3,13 @@ Vain Bluetooth-radio on tynkä."""
 
 import asyncio
 import array
+import fcntl
 import os
 import shutil
 import socket
 import subprocess
 import sys
+import tempfile
 import time
 from pathlib import Path
 
@@ -31,6 +33,15 @@ def vapaa_portti():
     with socket.socket() as s:
         s.bind(("127.0.0.1", 0))
         return s.getsockname()[1]
+
+
+@pytest.fixture(autouse=True)
+def vuoro(request):
+    """Äänen ehjyyttä mittaavat testit saavat koneen yksin. Testin Bluetooth-malli on säie: kun rinnakkaiset testit vievät suorittimen,
+    se jää itse jälkeen, ja ehjä ääni näyttää rikkinäiseltä. Lukko on yhteinen myös erikseen käynnistetyille ajoille."""
+    with open(Path(tempfile.gettempdir()) / "kaiuttimet-testit.lock", "a") as f:
+        fcntl.flock(f, fcntl.LOCK_EX if request.node.get_closest_marker("yksin") else fcntl.LOCK_SH)
+        yield
 
 
 @pytest.fixture(scope="session", autouse=True)

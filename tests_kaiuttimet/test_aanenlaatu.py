@@ -21,6 +21,7 @@ from test_soitin import koti, liitetty  # noqa: F401
 from tynka_bluez import Kaiutin, pactl
 
 HZ, T = 997, 48000
+pytestmark = pytest.mark.yksin
 
 
 def nyt():

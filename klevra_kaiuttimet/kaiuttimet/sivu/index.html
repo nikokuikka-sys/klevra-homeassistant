@@ -102,7 +102,8 @@ function kortti(k){
     k.hereilla.selite&&el("p",{className:"h",textContent:k.hereilla.selite}),
     k.hereilla.huomautus&&el("p",{className:"h",textContent:k.hereilla.huomautus}),
     k.pida_hereilla&&yhd&&k.akku==null&&el("p",{className:"h",textContent:"Kaiutin ei kerro akkuaan, joten Klevra ei voi varoittaa sen tyhjenemisestä."}),
-    el("div",{className:"napit"},nappi("Nimi ja huone",()=>nimea(k)),nappi("Äänen kunto",()=>kunto(k)),
+    el("div",{className:"napit"},nappi("Nimi ja huone",()=>nimea(k)),nappi("Äänen kunto",()=>kunto(k)),yhd&&nappi("Tarkista ääni",()=>tarkista1(k)),
+      tila.sovittimet.length>1&&nappi("Siirrä toiselle sovittimelle",()=>siirra1(k)),
       k.tila==="katkaistu"?nappi("Yhdistä",()=>yhdista(k)):nappi("Katkaise",e=>tee(e.target,()=>kutsu("POST",`kaiuttimet/${k.tunnus}/katkaise`))),
       nappi("Unohda kaiutin",()=>unohda(k),"v")));
   return el("section",{className:"kortti","aria-label":k.nimi},
@@ -193,18 +194,57 @@ async function lisaa4(x,nimi,huone,ylita){kierros++;const oma=kierros;
     nayta("Liittäminen ei onnistunut",virhelaatikko(v),el("div",{className:"napit"},nappi("Peruuta",kiinni),v.koodi==="ei_loydy"?nappi("Etsi uudelleen",()=>lisaa2(x.sovitin),"p"):nappi("Yritä uudelleen",()=>lisaa4(x,nimi,huone,ylita),"p")))}}
 
 // ── Äänen kunto ──
+function kopiointi(nimi,teksti,luokka){const n=nappi(nimi,async()=>{
+  try{await navigator.clipboard.writeText(teksti.value)}catch{teksti.closest("details").open=true;teksti.select();if(!document.execCommand("copy")){n.textContent="Kopioi teksti alta";return}}
+  n.textContent="Kopioitu"},luokka);return n}
 async function kunto(k){kierros++;const oma=kierros;
   try{const v=await kutsu("GET",`kaiuttimet/${k.tunnus}/kunto`);if(oma!==kierros)return;
     const teksti=el("textarea",{readOnly:true,rows:12,value:v.teksti,"aria-label":"Kopioitava yhteenveto"});
-    const kopioi=nappi("Kopioi tiedot",async()=>{
-      try{await navigator.clipboard.writeText(v.teksti)}catch{teksti.closest("details").open=true;teksti.select();if(!document.execCommand("copy")){kopioi.textContent="Kopioi teksti alta";return}}
-      kopioi.textContent="Kopioitu"},"p");
+    const kopioi=kopiointi("Kopioi tiedot",teksti,"p");
     nayta("Äänen kunto",el("p",{className:"h",textContent:"Mitattu viimeisten kymmenen soittominuutin ajalta."}),
       ...v.havainnot.map(h=>el("div",{className:"huom "+h.taso},el("p",{textContent:h.teksti}))),
       el("details",{},el("summary",{textContent:"Kaikki luvut"}),teksti),
       el("p",{className:"h",textContent:"Tiedoissa ei ole kaiuttimen nimeä, huonetta eikä osoitetta."}),
       el("div",{className:"napit"},nappi("Päivitä",()=>kunto(k)),kopioi),el("div",{style:"height:8px"}),nappi("Sulje",kiinni,"l"));
   }catch(v){nayta("Ei onnistunut",virhelaatikko(v),nappi("Sulje",kiinni,"p l"))}}
+
+// ── Tarkista ääni ──
+function tarkista1(k){nayta("Tarkista ääni",el("p",{textContent:`${k.nimi} soittaa testiääntä noin 15 sekuntia. Jos samalla sovittimella on muita kaiuttimia, testi tehdään myös niiden kanssa. Muista ei kuulu ääntä.`}),
+  el("p",{className:"h",textContent:"Pysäytä musiikki ensin. Kuulutus ja hälytys keskeyttävät testin."}),
+  nappi("Aloita",()=>tarkista2(k),"p l"),el("div",{style:"height:8px"}),nappi("Peruuta",kiinni,"l"))}
+async function tarkista2(k){kierros++;const oma=kierros,selite=el("p",{textContent:"Soitetaan testiääntä…","aria-live":"polite"});
+  nayta("Tarkistetaan ääntä",selite,el("progress"),nappi("Keskeytä",kiinni,"l"));
+  try{const v=await kutsu("POST",`kaiuttimet/${k.tunnus}/tarkista`);const peru=()=>{kutsu("DELETE","tehtavat/"+v.tehtava.id).catch(()=>{})};
+    if(oma!==kierros)return peru();ikkuna.addEventListener("close",peru,{once:true});
+    const t=await odota(v.tehtava.id,t=>selite.textContent=t.selite);if(!t||oma!==kierros)return;ikkuna.removeEventListener("close",peru);
+    if(!t.tulos)throw{viesti:"Testi keskeytyi.",ohje:"Tarkista ääni uudelleen."};
+    const r=t.tulos.tarkistus,x=(a,b="")=>a==null?"ei tiedossa":a+b,vaihe=(n,a)=>a?`${n}: ${a.soitto_s} s, ${a.katkoja} katkoa`:`${n}: ei mitattu`;
+    const rivit=[vaihe("Yksin",r.yksin),vaihe(`Yhdessä (${r.kaiuttimia} kaiutinta)`,r.yhdessa),"Profiili: "+x(r.profiili),"Koodekki: "+x(r.koodekki),"Suurin bitpool: "+x(r.bitpool),
+      "Laatu alimmillaan: bitpool enintään "+x(r.bitpool_alin_enintaan)+", pudotuksia "+x(r.laadun_pudotuksia),"Signaali: "+x(r.signaali_db," dB (0 = hyvä)"),
+      "Sovitin: "+({usb:"USB",uart:"laitteen oma"}[(tila.sovittimet.find(s=>s.tunnus===(tila.kaiuttimet.find(a=>a.tunnus===k.tunnus)||k).sovitin)||{}).vayla]||"ei tiedossa"),"Muiden herätys: "+x(r.heratys_ms," ms")];
+    const teksti=el("textarea",{readOnly:true,rows:10,"aria-label":"Kopioitava tulos",value:[`Klevra Kaiuttimet ${tila.versio}, äänen tarkistus ${new Date().toLocaleString("fi-FI")}`,r.selite,r.teko,"",...rivit].join("\n")});
+    nayta("Äänen tarkistus",el("div",{className:"huom "+r.taso},el("p",{},el("strong",{textContent:r.selite})),el("p",{textContent:r.teko})),
+      el("details",{},el("summary",{textContent:"Mitatut luvut"}),teksti),
+      el("p",{className:"h",textContent:"Tuloksessa ei ole kaiuttimen nimeä, huonetta eikä osoitetta."}),
+      el("div",{className:"napit"},nappi("Uudelleen",()=>tarkista2(k)),kopiointi("Kopioi tulos",teksti,"p")),el("div",{style:"height:8px"}),nappi("Sulje",kiinni,"l"));
+  }catch(v){if(oma===kierros)nayta("Tarkistus ei onnistunut",virhelaatikko(v),el("div",{className:"napit"},nappi("Sulje",kiinni),nappi("Yritä uudelleen",()=>tarkista2(k),"p")))}}
+
+// ── Siirrä toiselle sovittimelle ──
+function siirra1(k,virhe=null,ylita=false,valinta=null){
+  const muut=tila.sovittimet.filter(s=>s.tunnus!==k.sovitin);
+  const sov=muut.length>1&&el("select",{"aria-label":"Uusi sovitin"},muut.map(s=>el("option",{value:s.tunnus,selected:s.tunnus===valinta,textContent:`${s.vayla==="usb"?"USB-sovitin":"Laitteen oma Bluetooth"} ${s.tunnus} (${s.lisatty}/${s.suositus} kaiutinta)`})));
+  if(!muut.length)return nayta("Siirrä kaiutin",virhelaatikko({viesti:"Toista sovitinta ei löydy.",ohje:"Irrota sovitin ja kytke se uudelleen."}),nappi("Sulje",kiinni,"p l"));
+  nayta("Siirrä "+k.nimi,el("p",{textContent:"Kaiutin liitetään uudelleen toiseen Bluetooth-sovittimeen. Nimi, huone ja asetukset säilyvät. Siirron aikana kaiuttimesta ei kuulu hälytystä."}),
+    el("p",{textContent:"Pidä kaiuttimen Bluetooth-painiketta pohjassa, kunnes valo vilkkuu."}),sov&&el("label",{},"Uusi sovitin",sov),virhe&&virhelaatikko(virhe,"od"),
+    nappi(ylita?"Siirrä silti":"Valo vilkkuu, siirrä kaiutin",()=>siirra2(k,sov?sov.value:muut[0].tunnus,ylita),"p l"),el("div",{style:"height:8px"}),nappi("Peruuta",kiinni,"l"))}
+async function siirra2(k,sovitin,ylita){kierros++;const oma=kierros,selite=el("p",{textContent:"Etsitään kaiutinta…","aria-live":"polite"});
+  nayta("Siirretään",selite,el("progress"),el("p",{className:"h",textContent:"Tämä kestää enintään pari minuuttia. Pidä kaiutin lähellä."}));
+  try{const v=await kutsu("POST",`kaiuttimet/${k.tunnus}/siirra`,{sovitin,ylita_suositus:!!ylita});
+    const t=await odota(v.tehtava.id,t=>selite.textContent=t.selite);if(!t||oma!==kierros)return;
+    if(!t.tulos)throw{viesti:"Siirto keskeytyi. Kaiutin jää entiselle sovittimelle."};
+    nayta("Kaiutin on siirretty",el("p",{textContent:"Kokeile vielä, että ääni kuuluu."}),el("div",{className:"napit"},nappi("Tarkista ääni",()=>tarkista1(t.tulos.kaiutin)),nappi("Valmis",kiinni,"p")));
+  }catch(v){if(oma!==kierros)return;if(v.koodi==="sovitin_taynna")return siirra1(k,v,true,sovitin);
+    nayta("Siirto ei onnistunut",virhelaatikko(v),el("p",{textContent:"Kaiutin jää entiselle sovittimelle ja yhdistyy sinne itsestään."}),el("div",{className:"napit"},nappi("Sulje",kiinni),nappi("Yritä uudelleen",()=>siirra1(k),"p")))}}
 
 // ── Muut toimet ──
 function nimea(k){const [n,h,...osat]=kentat(k.nimi,k.huone);

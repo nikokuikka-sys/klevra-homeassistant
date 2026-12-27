@@ -47,7 +47,17 @@ Laskettu, ei mitattu [PulseAudio 17 `a2dp-codec-sbc.c`, Bluetooth Core Specifica
 - **Bitpoolia ei voi säätää lisäosasta** [todettu]: PulseAudion Bluetooth-moduulissa ei ole siihen asetusta eikä komentoa.
 - **Tason nosto ei auta:** pudonnut ääni ei palaa, eikä SBC:n nopeus riipu tasosta. Nosto vain leikkaisi huiput.
 - **AAC ei ole käytössä**, vaikka kaiutin tukisi sitä: Home Assistantin PulseAudiossa on vain SBC.
-- Hiljaisen kaiuttimen lepuutusta (A2DP Suspend) ei ole tehty: se vapauttaisi radiota, mutta hälytyksen olisi ensin herätettävä kaiutin, eikä heräämisen kestoa tai varmuutta ole mitattu oikealla kaiuttimella.
+- **Suurempi puskuri ei auta** [todettu]: PulseAudio heittää äänen pois, kun radio on yli kaksi lohkoa jäljessä, riippumatta siitä, paljonko ääntä odottaa puskurissa.
+- Hiljaisia kaiuttimia ei lepuuteta (A2DP Suspend) musiikin aikana, vaikka se vapauttaisi radiota. 🔴 Herätys kutsuu BlueZin `Acquire`-metodia odottavana kutsuna (`bluez5-util.c`), ja PulseAudio seisoo,
+  kunnes kaiutin vastaa. Jos yksi kaiutin ei herää, hälytys viivästyisi kaikista [todettu lähdekoodista, kesto mitattava].
+
+### Tarkista ääni
+
+- Yhteys mitataan ensin niin, että muut saman sovittimen kaiuttimet lepäävät noin 15 s (PulseAudion `sink suspend`), ja sitten niin, että ne saavat hiljaista ääntä.
+- 🔴 Kuulutus keskeyttää testin ja herättää lepäävät kaiuttimet. Se odottaa heräämistä enintään 1 s. Tyhjällä nielulla hälytys alkoi testin aikana yhtä nopeasti kuin ilman testiä, 0,65 s
+  [todettu testissä]. Oikean Bluetooth-kaiuttimen herääminen on [mitattava]: testi palauttaa sen kentässä `heratys_ms`.
+- Sama riski koskee tätä testiä: jos lepäävä kaiutin ei vastaa herätykseen, muutkin ovat hetken hiljaa. Siksi testi alkaa vain asukkaan omasta valinnasta ja kestää lyhyen ajan.
+- Jos lisäosa sammuu kesken testin, valvonta herättää lepäämään jääneen kaiuttimen, kun lisäosa käynnistyy.
 
 ### Puhelutila
 
@@ -73,6 +83,9 @@ Lähteet ovat malleista eri mieltä:
 |---|---|---|
 | TP-Link UB500 (RTL8761B) | sendspin-bt-bridge suosittelee; [#295](https://github.com/trudenboy/sendspin-bt-bridge/issues/295): UB500 Nano toimi, **UB500 Plus ei** | «frequent connection failures with active connections» |
 | ASUS USB-BT400, StarTech USBBT2EDR4 (Broadcom) | sama projekti neuvoo välttämään Broadcom BCM20702:ta | tehokkaiden listalla |
+
+**Kytkentä ilman uudelleenkäynnistystä** [todettu lähdekoodista, ei oikealla laitteella]: UB500 on Linuxin tuettujen listassa (`btusb.c`, 2357:0604, RTL8761BUV), ja Home Assistant OS:n Pi 4 -asetuksissa on
+sen ajuri ja laiteohjelmisto (`BT_HCIBTUSB_RTL`, `LINUX_FIRMWARE_RTL_87XX_BT`). BlueZ kytkee uuden sovittimen päälle (`AutoEnable`), ja PulseAudio ja lisäosa ottavat sen käyttöön `InterfacesAdded`-viestistä.
 
 Ehdotus: **TP-Link UB500 (tavallinen tai Nano, ei Plus) vain kaiuttimille**, ja anturit jäävät Pi:n omaan Bluetoothiin. Silloin Home Assistantin BLE-varoitus ei koske antureita.
 Älä ota uutta sovitinta käyttöön Home Assistantin Bluetooth-integraatiossa, vaikka se ehdottaa sitä. Kiinnitä se USB 2.0 -porttiin tai jatkojohtoon: USB 3.0

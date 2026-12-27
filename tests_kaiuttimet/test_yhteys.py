@@ -227,6 +227,62 @@ async def test_musiikkikanava_avataan_jos_se_puuttuu(talo, bluez, monkeypatch, a
     assert not [1 for _p, j, _r in bluez.kutsut if j == "DisconnectProfile"], "puhelukanavasta tulee akun prosentti"
 
 
+def _puhelunielu(monkeypatch):
+    monkeypatch.setattr(Kaiutin, "nielu", property(lambda k: f"bluez_sink.{k.osoite.replace(':', '_')}." + ("handsfree_head_unit" if k.osoite == A else "a2dp_sink")))
+
+
+async def _puhelussa(talo, bluez, monkeypatch, **o):
+    _puhelunielu(monkeypatch)
+
+    async def varmista(_osoite):
+        yritykset.append(len(avaukset(bluez)))
+        return False
+    yritykset = []
+    monkeypatch.setattr(talo.p.ohjaus, "varmista_a2dp", varmista)
+    await talo.lisaa(bluez.lisaa(Kaiutin(A, "E")), "Eteinen", **o)
+    return yritykset
+
+
+def avaukset(bluez):
+    return [p for p, j, _r in bluez.kutsut if j == "ConnectProfile"]
+
+
+async def test_ensimmainen_vaihtoyritys_odottaa_kanavaa(talo, bluez, monkeypatch):
+    """Kanava voi olla vielä aukeamassa itsestään: ensimmäisen epäonnistuneen vaihdon jälkeen sitä ei avata, toisen jälkeen avataan."""
+    yritykset = await _puhelussa(talo, bluez, monkeypatch)
+    await odota(lambda: avaukset(bluez), 6)
+    await odota(lambda: len(yritykset) >= 3, 8)
+    assert yritykset[:3] == [0, 0, 1], "avauksia ennen kutakin vaihtoyritystä"
+
+
+async def test_jumittunut_avaus_vapauttaa_radion(talo, bluez, monkeypatch):
+    from kaiuttimet import bluez as bm
+    assert bm.AVAUS_S <= 10
+    monkeypatch.setattr(bm, "AVAUS_S", 1)
+    bluez.avaus_kestaa = 30
+    await _puhelussa(talo, bluez, monkeypatch)
+    await odota(lambda: avaukset(bluez) and talo.p.radio.locked(), 6)
+    await odota(lambda: not talo.p.radio.locked(), 2, "radio vapautuu")
+
+
+async def test_palohalytys_ei_odota_kanavan_avausta(talo, bluez, monkeypatch):
+    """🔴 Puuttuva kaiutin yhdistetään hälytykseen heti, vaikka toisen kaiuttimen kanavaa avataan."""
+    poissa = bluez.lisaa(Kaiutin(B, "E"))
+    y = await talo.lisaa(poissa, "Kylpyhuone")
+    poissa.virta = False
+    bluez.katkea(poissa)
+    bluez.avaus_kestaa = 30
+    await _puhelussa(talo, bluez, monkeypatch, ylita_suositus=True)
+    await odota(lambda: avaukset(bluez) and talo.p.radio.locked(), 12)
+    poissa.virta = True
+    assert talo.p.kaiuttimet[y["tunnus"]].tila != "yhdistetty"
+    await talo("POST", "kuulutus", {"laji": "palo"})
+    await odota(lambda: talo.p.kaiuttimet[y["tunnus"]].kuuluttaja.soi, 4, "puuttuva kaiutin mukaan hälytykseen")
+    n = len(avaukset(bluez))
+    await asyncio.sleep(3)
+    assert len(avaukset(bluez)) == n, "kanavaa ei avata hälytyksen aikana"
+
+
 @pytest.mark.parametrize("nyt,saatavilla,tulos,vaihto", [("a2dp_sink", 1, True, 0), ("handsfree_head_unit", 1, True, 1), ("handsfree_head_unit", 0, False, 0)])
 async def test_profiilin_vaihto_kertoo_onnistuiko(nyt, saatavilla, tulos, vaihto):
     from types import SimpleNamespace as O
