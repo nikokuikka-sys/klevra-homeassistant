@@ -14,10 +14,11 @@ def pactl(*a):
 
 
 class Kaiutin:
-    def __init__(self, osoite, nimi, luokka=0x240414, uuid=(A2DP,), virta=True, varattu=False, torjuu=False, aani=True):
+    def __init__(self, osoite, nimi, luokka=0x240414, uuid=(A2DP,), virta=True, varattu=False, torjuu=False, aani=True, katkoo=0, kesken=0):
         self.osoite, self.nimi, self.luokka, self.uuid = osoite, nimi, luokka, list(uuid)
         self.virta, self.varattu, self.torjuu, self.aani = virta, varattu, torjuu, aani
-        self.moduuli = None
+        self.katkoo, self.kesken = katkoo, kesken      # montako kertaa yhteys katkeaa heti / on kesken
+        self.moduuli, self.aaniyhteys = None, False
         self.rssi = -50
 
     @property
@@ -70,16 +71,22 @@ class TynkaBluez:
 
     def yhdisty(self, k):
         """Kaiutin yhdistyy (myös omasta aloitteestaan)."""
+        k.aaniyhteys = True
         if k.aani and k.moduuli is None:
             k.moduuli = pactl("load-module", "module-null-sink", f"sink_name={k.nielu}", "rate=48000")
         self._muuta(self._polku(k), Connected=True)
 
     def katkea(self, k):
+        k.aaniyhteys = False
         if k.moduuli is not None:
             pactl("unload-module", k.moduuli)
             k.moduuli = None
         if self._polku(k) in self.tunnetut:
             self._muuta(self._polku(k), Connected=False)
+
+    def _tyhja_katkeaa(self, k):
+        if not k.aaniyhteys:
+            self.katkea(k)
 
     def _viesti(self, m):
         if m.message_type is not MessageType.METHOD_CALL or not str(m.path).startswith(("/org/bluez", "/")) or m.interface == "org.freedesktop.DBus":
@@ -128,7 +135,9 @@ class TynkaBluez:
                                             member="RequestConfirmation", signature="ou", body=[self.kysy_agentilta or m.path, 123456]))
             if v.message_type is MessageType.ERROR:
                 raise _V("org.bluez.Error.AuthenticationRejected", "Authentication Rejected")
-            self._muuta(m.path, Paired=True)
+            # Oikea BlueZ: paritus jättää radioyhteyden auki (Connected), mutta ääniyhteyttä ei ole ja kaiutin katkaisee tyhjän yhteyden.
+            self._muuta(m.path, Paired=True, Connected=True)
+            asyncio.get_running_loop().call_later(1.5, self._tyhja_katkeaa, k)
         elif m.member == "Connect":
             if any(self.haku.values()):
                 raise _V("org.bluez.Error.InProgress", "br-connection-busy")
@@ -137,6 +146,16 @@ class TynkaBluez:
                 raise _V("org.bluez.Error.Failed", "br-connection-page-timeout")
             if k.varattu:
                 raise _V("org.bluez.Error.Failed", "br-connection-refused")
+            if k.kesken:
+                k.kesken -= 1
+                raise _V("org.bluez.Error.InProgress", "br-connection-busy")
+            if k.moduuli is not None:
+                raise _V("org.bluez.Error.AlreadyConnected", "Already Connected")
+            if k.katkoo:
+                k.katkoo -= 1
+                self._muuta(m.path, Connected=True)
+                asyncio.get_running_loop().call_later(0.3, self._tyhja_katkeaa, k)
+                return None
             self.yhdisty(k)
         elif m.member == "Disconnect":
             self.katkea(k)

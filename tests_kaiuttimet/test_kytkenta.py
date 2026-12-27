@@ -97,6 +97,22 @@ async def test_liittaminen_epaonnistuu_selkokielella(talo, bluez, vika, koodi, m
     assert not bluez.tunnetut, "epäonnistunut paritus jäi BlueZiin"
 
 
+@pytest.mark.parametrize("vika", [{}, {"katkoo": 1}, {"katkoo": 2}, {"kesken": 2}])
+async def test_aaniyhteys_avataan_parituksen_jalkeen(talo, bluez, vika):
+    """Oikea koti 27.12.2026: paritus jätti laitteen «yhdistetyksi» ilman ääntä, Connect jäi kutsumatta ja kaiutin katkaisi yhteyden."""
+    x = await talo.lisaa(bluez.lisaa(Kaiutin(A, "Esimerkki 3", **vika)), "Kylpyhuone")
+    assert (await talo.kaiutin(x["tunnus"]))["tila"] == "yhdistetty"
+    assert [c for c in bluez.kutsut if c[1] == "Connect"], "ääniyhteyttä ei avattu"
+
+
+async def test_toistuva_katkaisu_kerrotaan_oikein(talo, bluez):
+    k = bluez.lisaa(Kaiutin(A, "Esimerkki 3", katkoo=99))
+    await talo.p.hae(1).ajo
+    t = await talo.valmis(await talo("POST", "kaiuttimet", {"osoite": A, "nimi": "Kaiutin"}))
+    assert t["virhe"]["koodi"] == "yhteys_katkesi" and "toiseen laitteeseen" not in t["virhe"]["viesti"]
+    assert not bluez.tunnetut and k.katkoo == 96
+
+
 async def test_agentti_hylkaa_vieraan(talo, bluez):
     bluez.lisaa(Kaiutin(A, "Esimerkki 3"))
     await talo.p.hae(1).ajo
