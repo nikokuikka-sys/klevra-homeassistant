@@ -236,8 +236,12 @@ class Paloturva:
         self.loki.append({"aika": int(nyt), "teko": teko, **{k: v for k, v in tieto.items() if v is not None}})
         self.loki = self.loki[-LOKI_MAX:]
 
-    def aseta(self, uudet):
-        self.asetukset = tarkista_asetukset(uudet, self.asetukset)
+    def aseta(self, uudet, vahvistettu=False):
+        """🔴 Paloturva ei mene pois käytöstä kuittaamattoman hälytyksen aikana ilman vahvistusta. Vahvistus kuittaa hälytyksen HA-kerroksessa."""
+        uudet = tarkista_asetukset(uudet, self.asetukset)
+        if self.asetukset["kaytossa"] and not uudet["kaytossa"] and (self.aktiivinen or self.vuodot) and not vahvistettu:
+            raise PaloVirhe("palo_kuittaamatta")
+        self.asetukset = uudet
 
     # ── Palo ─────────────────────────────────────────────────────────────────
 
@@ -280,8 +284,8 @@ class Paloturva:
         a = self.asetukset
         if paalla:
             self.viimeksi[eid] = int(nyt)
-        if not a["kaytossa"] or eid in a["ohitetut"]:
-            return []
+        if paalla and (not a["kaytossa"] or eid in a["ohitetut"]):
+            return []      # palautuminen käsitellään aina: muuten ilmanvaihto jäisi pois
         if not paalla:
             self.kuitatut.discard(eid)
             if eid in self.laukaisijat:

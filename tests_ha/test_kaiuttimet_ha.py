@@ -732,8 +732,8 @@ async def test_palon_aanite_ja_vanha_lisaosa(yhdistetty):
     x = await t.k.laheta("palo", avain="palo_savu", huoneet=["Keittiö"], halytys="1")
     assert x.valmis is True and t.l.kuulutukset()[-1][2] == {"laji": "palo", "halytys": "1", "avain": "palo_savu", "kieli": "fi", "huoneet": ["Keittiö"]}
     assert (await t.k.laheta("palo", avain="palo_haka")).valmis is False                 # hälytysääni soi, puhe tulee perään
-    x = await t.k.laheta("palo", _wav(), avain="palo_savu")
-    assert x.valmis is False and "avain" not in t.l.kuulutukset()[-1][2]                 # ääni ja avain eivät koskaan yhdessä
+    await t.k.laheta("palo", _wav(), avain="palo_savu", huoneet=["Keittiö", "Eteinen"], halytys="1")
+    assert t.l.kuulutukset()[-1][2:] == ({"laji": "palo", "halytys": "1", "avain": "palo_savu", "kieli": "fi", "huoneet": "Keittiö,Eteinen"}, _wav())      # avain kyselyssä, puhe rungossa
     t.l.aanet = False
     assert (await t.k.laheta("palo", avain="palo_savu")).valmis is False
 

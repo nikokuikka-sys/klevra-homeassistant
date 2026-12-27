@@ -196,8 +196,8 @@ def test_palo_kuuluu_kaikista_eika_mistaan_kahdesti():
     # Hälytysääni heti, puhe perään.
     assert l.kutsut == [HILJAA, PUHUU]
     pohja = {"voimakkuus": 100, "halytys": str(int(T.Kello.t)), "vali_s": 30}
-    # Äänitetty kuulutus vain ilman puhetta, ettei kuulutus kuulu kahdesti.
-    assert l.tiedot == [{**pohja, "avain": "palo_savu", "huoneet": _pt.p.huoneet()}, pohja]
+    # Avain myös puheen mukana: lisäosa soittaa niistä vain toisen.
+    assert l.tiedot == [{**pohja, "avain": "palo_savu", "huoneet": _pt.p.huoneet()}] * 2
     assert kohteet(hass) == [["media_player.keittio"]]
     assert "media_player.olohuone" not in tasot(hass)      # voimakkuutta ei nosteta kahdesta paikasta
 

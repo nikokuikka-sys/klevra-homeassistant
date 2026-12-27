@@ -2532,7 +2532,8 @@ class Hallinta:
         a = tiedot.get("asetukset")
         if not isinstance(a, dict):
             raise Hylatty("asetus_ei_kelpaa")
-        return await self._paloturva_tee(lambda p: p.aseta(a))
+        kuka = str(tiedot.get("kuka") or "").strip()[:40] or None
+        return await self._paloturva_tee(lambda p: p.aseta(a, vahvistettu=tiedot.get("vahvistettu") is True, kuka=kuka))
 
     async def _palo_testaa(self, tiedot):
         return await self._paloturva_tee(lambda p: p.testaa(huone=tiedot.get("huone")))

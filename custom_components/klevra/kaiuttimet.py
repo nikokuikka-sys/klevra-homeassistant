@@ -1003,16 +1003,18 @@ class Kaiuttimet:
     async def laheta(self, laji, aani=None, voimakkuus=None, vain=None, halytys=None, vali_s=None, avain=None, huoneet=()):
         """Yksi kuulutus heti. Ilman ääntä lisäosa soittaa oman merkkiäänensä. Vastaus kuten `kuuluta`.
 
-        `avain`: äänitetty kuulutus, vain ilman ääntä. Vanha lisäosa ohittaa sen, ja puuttuessa palossa soi silti hälytysääni: `valmis` kertoo, soiko se.
+        `avain`: äänitetty kuulutus. Äänen kanssa se soi äänen sijaan, jos tiedosto on. Vanha lisäosa ohittaa sen, ja puuttuessa palossa soi silti hälytysääni: `valmis` kertoo, soiko se.
         `halytys`: hälytyksen tunnus, jolla se myös päätetään (palo_ohi). `vali_s`: seuraavaan toistoon, musiikki ei palaa välissä."""
         self.varoitus = None
         asetukset = {"laji": laji, **({"voimakkuus": int(voimakkuus)} if voimakkuus else {}), **({"kaiuttimet": ",".join(vain)} if vain is not None else {}),
                      **({"halytys": str(halytys)} if halytys else {}), **({"vali_s": int(vali_s)} if vali_s else {})}
         tila, data = 0, {}
         if aani is not None:
-            tila, data = await self._http("POST", "/kuulutus", aani=aani, kysely={k: str(v) for k, v in asetukset.items()}, raja=KUULUTUS_RAJA_S)
+            # Huoneet pilkulla erotettuina: pilkullista nimeä ei tunnisteta, jolloin soi yleinen kuulutus.
+            oma = {"avain": avain, "kieli": "fi", **({"huoneet": ",".join(str(h) for h in huoneet if h)} if huoneet else {})} if avain else {}
+            tila, data = await self._http("POST", "/kuulutus", aani=aani, kysely={k: str(v) for k, v in {**asetukset, **oma}.items()}, raja=KUULUTUS_RAJA_S)
         if aani is None or tila in (400, 413, 415):         # ääni ei kelvannut: lisäosan oma ääni on parempi kuin hiljaisuus
-            oma = {"avain": avain, "kieli": "fi", **({"huoneet": [str(h) for h in huoneet if h]} if huoneet else {})} if avain and aani is None else {}
+            oma = {"avain": avain, "kieli": "fi", **({"huoneet": [str(h) for h in huoneet if h]} if huoneet else {})} if avain else {}
             tila, data = await self._http("POST", "/kuulutus", runko={**asetukset, **oma}, raja=KUULUTUS_RAJA_S)
             if oma and laji == "palo" and tila in (400, 413, 415):
                 tila, data = await self._http("POST", "/kuulutus", runko=asetukset, raja=KUULUTUS_RAJA_S)
