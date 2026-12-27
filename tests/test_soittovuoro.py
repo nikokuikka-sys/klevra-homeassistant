@@ -55,7 +55,7 @@ def koti(monkeypatch):
         k.komennot.append((nimi, t))
     k.mass.send_command = komento
     k.hass = N(data={}, bus=N(async_listen=lambda _n, f: k.kuuntelijat.append(f) or (lambda: None)),
-               states=N(get=lambda e: N(attributes={"group_members": k.ryhmat.get(e, [e])})),
+               states=N(get=lambda e: N(state="playing", attributes={"group_members": k.ryhmat.get(e, [e])})),
                config_entries=N(async_get_entry=lambda _i: N(runtime_data=N(mass=k.mass))))
     k.s = SV.hae(k.hass)
     k.tapahtuma = lambda domain, palvelu, **t: [f(N(data={"domain": domain, "service": palvelu, "service_data": t})) for f in k.kuuntelijat]
@@ -158,7 +158,7 @@ def test_ei_palohalytyksen_aikana(koti):
     koti.virheet = [ha_virhe()]
     koti.soita()
     assert koti.komennot == []
-    assert koti.siirra()["syy"] == "palohalytys" and len(koti.kutsut) == 1
+    assert koti.siirra()["syy"] == "palohalytys" and koti.kutsut == []      # tavallinenkaan soitto ei lähde
     koti.hass.data["klevra_paloturva"] = N()          # tila epäselvä
     koti.virheet = [ha_virhe()]
     koti.soita()

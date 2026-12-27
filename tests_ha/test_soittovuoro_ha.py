@@ -11,7 +11,7 @@ from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import config_validation as cv, entity_registry as er
 from pytest_homeassistant_custom_component.common import MockConfigEntry
 
-from custom_components.klevra import Klevrasilta, _lisaosa_tiedot, soittovuoro as SV
+from custom_components.klevra import Klevrasilta, _lisaosa_tiedot, soittosyy, soittovuoro as SV
 
 LISTA = {"media_content_id": "spotify://playlist/listaB0000000001", "media_content_type": "playlist", "enqueue": "replace"}
 
@@ -21,7 +21,10 @@ class Varattu(Exception):
 
 
 @pytest.fixture
-async def koti(hass):
+async def koti(hass, monkeypatch):
+    # Soiton seuranta (soittosyy.py) jatkuu taustalla tunteja: tässä odotetaan kaikki taustatehtävät loppuun
+    for k_, v_ in (("SEURANTA_S", .05), ("VALI_S", .01), ("SOITTO_S", .05), ("PALVELU_S", 1)):
+        monkeypatch.setattr(soittosyy, k_, v_)
     e = MockConfigEntry(domain="music_assistant", unique_id="x")
     e.add_to_hass(hass)
     reg = er.async_get(hass)
@@ -67,6 +70,7 @@ async def test_varattu_siirtyy(koti):
     assert koti.silta_s < .05                                         # silta ei odottanut
     assert koti.pysaytetty == [("player_queues/stop", "olo")] and len(koti.kutsut) == 2
     eidit, t = koti.heti[-1]
+    t = {k: v for k, v in t.items() if k != "soitto"}                 # soiton syy: test_soittosyy_ha.py
     assert eidit == [koti.kei] and t == {"komento": "42", "entiteetti": koti.kei, "kohde": koti.kei, "tila": "ok", "koodi": None, "syy": None, "siirretty_pois": koti.olo, "ika_s": 0}
 
 
@@ -82,9 +86,8 @@ async def test_kuulutus_kuullaan_palvelukutsusta(koti):
     koti.hass.services.async_register("tts", "speak", puhu)
     SV.hae(koti.hass)
     await koti.hass.services.async_call("tts", "speak", {"message": "Ovikello"}, blocking=True)
-    koti.virheet = [1]
     await koti.aja("media_player.play_media", ika_s=0)
-    assert koti.pysaytetty == [] and koti.heti[-1][1]["koodi"] == 29
+    assert koti.pysaytetty == [] and koti.kutsut == [] and koti.heti[-1][1]["syy"] == "kuulutus_kesken"
 
 
 async def test_siirto(koti):
@@ -126,8 +129,9 @@ async def test_valittu_kappale_listalta(koti):
 
 
 @pytest.mark.parametrize("sekoitus, virhe", [(True, False), (True, True), (False, False)])
-async def test_vanha_home_assistant_ei_tunne_kappaleen_valintaa(koti, sekoitus, virhe):
+async def test_vanha_home_assistant_ei_tunne_kappaleen_valintaa(koti, sekoitus, virhe, caplog):
     """Palvelun tarkistus ilman kenttiä start_item ja shuffle, kuten Home Assistantissa ennen niitä."""
+    caplog.set_level("INFO")
     sekoitukset = []
 
     async def soita(c):
@@ -155,6 +159,9 @@ async def test_vanha_home_assistant_ei_tunne_kappaleen_valintaa(koti, sekoitus, 
     assert [k[2] for k in koti.kutsut] == [{"entity_id": [koti.kei], "media_id": [LISTA["media_content_id"]], "enqueue": "replace"}] * 2
     assert sekoitukset == ([({"entity_id": koti.kei, "shuffle": False}, 0)] if sekoitus else [])
     assert (koti.heti[-1][1]["komento"], koti.heti[-1][1]["tila"], koti.heti[-1][1]["siirretty_pois"]) == ("6", "ok", koti.olo)
+    omat = [x.getMessage() for x in caplog.records if x.name.startswith("custom_components.klevra")]
+    assert any("siirtyi toiseen" in x for x in omat) and ("sekoitusta ei saatu pois (HomeAssistantError)" in " ".join(omat)) == (sekoitus and virhe)
+    assert not any(x in " ".join(omat) for x in ("olohuone", "keittio"))        # 🔴 lokissa ei ole huoneen nimeä
 
 
 async def test_oikean_home_assistantin_tarkistus_tuntee_kentat(koti):

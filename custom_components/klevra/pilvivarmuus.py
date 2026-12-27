@@ -141,13 +141,13 @@ def _unb64(s, pituus=None) -> bytes:
     return b
 
 
-def _avain(oma_yksityinen, toisen_julkinen: bytes, suola: bytes) -> bytes:
+def _avain(oma_yksityinen, toisen_julkinen: bytes, suola: bytes, info: bytes = HKDF_INFO) -> bytes:
     from cryptography.hazmat.primitives import hashes
     from cryptography.hazmat.primitives.asymmetric.x25519 import X25519PublicKey
     from cryptography.hazmat.primitives.kdf.hkdf import HKDF
 
     jaettu = oma_yksityinen.exchange(X25519PublicKey.from_public_bytes(toisen_julkinen))
-    return HKDF(algorithm=hashes.SHA256(), length=32, salt=suola, info=HKDF_INFO).derive(jaettu)
+    return HKDF(algorithm=hashes.SHA256(), length=32, salt=suola, info=info).derive(jaettu)
 
 
 def salaa(vastaanottajan_julkinen_b64: str, selko: str) -> dict:
@@ -170,8 +170,8 @@ def salaa(vastaanottajan_julkinen_b64: str, selko: str) -> dict:
     return {"julkinen": _b64(oma_julkinen), "suola": _b64(suola), "sinetti": _b64(sinetti)}
 
 
-def avaa(oma_yksityinen, lahettajan_julkinen_b64: str, sinetti_b64: str) -> str:
-    """Puhelimen salaama avain (siirto uudelle laitteelle) auki lisäosan kertakäyttöisellä yksityisellä avaimella."""
+def avaa(oma_yksityinen, lahettajan_julkinen_b64: str, sinetti_b64: str, info: bytes = HKDF_INFO) -> str:
+    """Puhelimen salaama avain auki lisäosan kertakäyttöisellä yksityisellä avaimella. `info` erottaa käyttötarkoitukset toisistaan."""
     from cryptography.exceptions import InvalidTag
     from cryptography.hazmat.primitives.ciphers.aead import AESGCM
     from cryptography.hazmat.primitives.serialization import Encoding, PublicFormat
@@ -182,7 +182,7 @@ def avaa(oma_yksityinen, lahettajan_julkinen_b64: str, sinetti_b64: str) -> str:
         raise EiKelpaa("avain_ei_kelpaa")
     oma_julkinen = oma_yksityinen.public_key().public_bytes(Encoding.Raw, PublicFormat.Raw)
     try:
-        selko = AESGCM(_avain(oma_yksityinen, lahettaja, lahettaja + oma_julkinen)).decrypt(sinetti[:12], sinetti[12:], None)
+        selko = AESGCM(_avain(oma_yksityinen, lahettaja, lahettaja + oma_julkinen, info)).decrypt(sinetti[:12], sinetti[12:], None)
     except InvalidTag:
         raise EiKelpaa("avain_ei_kelpaa") from None
     return selko.decode("utf-8")

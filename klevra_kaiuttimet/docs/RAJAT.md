@@ -23,6 +23,42 @@ Tarkistettu 27.12.2026. Merkintä **[todettu]** = nähty lähteessä tai ajettu 
 - Haku ja puuttuvan kaiuttimen kutsuminen käyttävät samaa radiota kuin musiikki. Kuinka paljon ne haittaavat Pi 4:llä, on [mitattava].
 - PulseAudion #880:n teksti luettiin vain hakutuloksen tiivistelmästä, koska sivu ei auennut työympäristöstä.
 
+### Laskelma: mitä kolme kaiutinta vie
+
+Laskettu, ei mitattu [PulseAudio 17 `a2dp-codec-sbc.c`, Bluetooth Core Specification Vol 2 Part B]. SBC, 44,1 kHz, bitpool 53: kehys 119 tavua, 344,5 kehystä sekunnissa.
+
+- **Sarjaväylä ei ole raja.** Pi 4:n oman Bluetoothin nopeus on 3 Mbit/s (raspberrypi/linux `bcm271x-rpi-bt.dtsi`, `max-speed`). Kolme kaiutinta vie siitä noin 1,3 Mbit/s eli 42 %.
+- **Radio on raja.** Osuus ajasta ilman yhtään uudelleenlähetystä:
+
+| Yhteyden nopeus | 1 kaiutin | 3 kaiutinta |
+|---|---|---|
+| 3 Mbit/s (3-DH5) | 16 % | 48 % |
+| 2 Mbit/s (2-DH5) | 26 % | 78 % |
+| 1 Mbit/s (DH5) | 65 % | ei mahdu |
+
+  Yhteyden nopeutta Bluetooth ei kerro. Uudelleenlähetykset, WiFi ja anturien haku tulevat tämän päälle.
+- **Myös hiljainen kaiutin kuormittaa**, kunhan se on yhdistetty: PulseAudio lähettää hiljaisuutta samalla nopeudella.
+
+### Äänen laatu laskee ruuhkassa
+
+- PulseAudio laskee bitpoolia 5:llä joka kerta, kun radio jää yli kaksi lohkoa jälkeen, ja nostaa sitä 1:llä puolessa sekunnissa [todettu, `module-bluez5-device.c`, `a2dp-codec-sbc.c`].
+  Täysi pudotus palautuu noin 25 sekunnissa, jos uusia takkuiluja ei tule. BlueZin kertoma bitpool on vain sovittu yläraja.
+- PulseAudio ei kerro nykyistä bitpoolia, mutta lisäosa päättelee ylärajan lohkon pituudesta (`configured_latency`). Malli ei antanut koskaan liian pientä arviota [todettu testissä], oikea radio on [mitattava].
+- **Bitpoolia ei voi säätää lisäosasta** [todettu]: PulseAudion Bluetooth-moduulissa ei ole siihen asetusta eikä komentoa.
+- **Tason nosto ei auta:** pudonnut ääni ei palaa, eikä SBC:n nopeus riipu tasosta. Nosto vain leikkaisi huiput.
+- **AAC ei ole käytössä**, vaikka kaiutin tukisi sitä: Home Assistantin PulseAudiossa on vain SBC.
+- Hiljaisen kaiuttimen lepuutusta (A2DP Suspend) ei ole tehty: se vapauttaisi radiota, mutta hälytyksen olisi ensin herätettävä kaiutin, eikä heräämisen kestoa tai varmuutta ole mitattu oikealla kaiuttimella.
+
+### Puhelutila
+
+- Kaiutin, jossa on mikrofoni, voi jäädä puhelutilaan (HFP/HSP), jossa ääni on kapea: PulseAudio odottaa musiikkikanavaa 3 s eikä vaihda sen jälkeen itse [todettu, `bluez5-util.c`, `card.c`].
+- Lisäosa vaihtaa takaisin ja avaa puuttuvan musiikkikanavan (`ConnectProfile`). Puhelukanavaa ei suljeta, koska PulseAudio saa osan kaiuttimien akun prosentista siitä (`backend-native.c`).
+
+### Signaali
+
+- Lisäosa lukee signaalin sovittimelta HCI-komennolla Read RSSI. Arvo on ero hyvään vastaanottoalueeseen: 0 = alueella, miinus = sen alla. Ydin sallii luvun ilman lisäoikeuksia
+  [todettu, Linux 6.12 `hci_sock.c`]. Salliiko lisäosan ympäristö sen Home Assistant OS:ssä, on [mitattava]. Jos ei, arvo on `null`, eikä mikään muu muutu.
+
 ## Milloin USB-sovitin kannattaa ostaa
 
 **Ei ennen ensimmäistä koetta.** Yksi kaiutin toimii laitteen omalla Bluetoothilla. Osta sovitin vasta, jos jokin näistä toteutuu:
@@ -72,7 +108,41 @@ Lisäosa käyttää mitä tahansa sovitinta, jonka Home Assistant OS:n BlueZ nä
 
 - Music Assistantin on oltava **2.11 tai uudempi** (Sendspin 1.0). Vanhempi ei hyväksy soitinta.
 - Kaiuttimen oma viive on yleensä 100–300 ms, eikä kaiutin aina kerro sitä. Siksi useamman huoneen tahdistus säädetään viiveellä käsin.
-- Monen kaiuttimen virta sammuu itsestään, kun ääntä ei kuulu. Lisäosa ei voi estää sitä luotettavasti: yhteisön lisäosassakaan pitoääni ei auttanut
-  ([#636](https://github.com/trudenboy/sendspin-bt-bridge/issues/636)).
+- Monen kaiuttimen virta sammuu itsestään, kun ääntä ei kuulu. Pidä hereillä -asetus voi auttaa, mutta ei varmasti (alla).
 - Home Assistantin PulseAudio tekee yhdistyneestä kaiuttimesta oletusulostulon (`module-switch-on-connect`,
   [plugin-audio](https://github.com/home-assistant/plugin-audio/blob/master/rootfs/etc/pulse/system.pa)). Lisäosa palauttaa aiemman oletuksen noin sekunnissa.
+
+## Pidä hereillä
+
+**Valinta:** jatkuva 30 Hz siniääni, tavoite −54 dBFS voimakkuuden jälkeen (0,2 % täydestä). Oletus pois, kaiutinkohtainen.
+
+**Tavoite täyttyy vain, kun voimakkuus on vähintään 50 %.** Lisäosa rajaa korotuksen, ettei äkkiä nostettu voimakkuus tuo ääntä kuuluviin. Pienemmällä voimakkuudella taso on [todettu testissä]:
+
+| Voimakkuus | Taso kaiuttimelle |
+|---|---|
+| 50–100 % | −54 dBFS |
+| 35 % | −63,5 dBFS |
+| 20 % | −78 dBFS |
+| alle 20 % | ei kulje |
+
+Mikä taso riittää millekin mallille, ei ole tiedossa.
+
+| Vaihtoehto | Miksi ei tai miksi kyllä |
+|---|---|
+| Digitaalinen hiljaisuus | Pitää yhteyden auki, mutta moni kaiutin mittaa äänen tason ja sammuu silti [kerrottu, [SoundSlick](https://github.com/chirag9849/soundslick-keep-alive-public)] |
+| Lyhyt ääni ajoittain | Purske auttanut [#636](https://github.com/trudenboy/sendspin-bt-bridge/issues/636):n kaiutinta [kerrottu] |
+| 2 Hz jatkuva | Sammui #636:ssa 14 minuutissa sekä −50 että −30 dBFS:n tasolla [kerrottu]. Kaiuttimen ylipäästösuodatin voi poistaa näin matalan äänen ennen mittausta |
+| **30 Hz jatkuva** | Signaali on lähempänä kaiuttimen toistoaluetta. Sama taajuus on [JBLControl](https://github.com/ffrafat/JBLControl)-ohjelmassa, mutta ajoittain [kerrottu]. Tällä tasolla 30 Hz jää ihmisen kuulokynnyksen (noin 60 dB) alle |
+
+- 🔴 **Ei takuuta.** Yksikään lähde ei todista, että jokin ääni pitäisi kaikki mallit hereillä. Kaiutin voi myös laskea aikaa napeistaan tai viimeisestä musiikista. Pi:n ja oikean kaiuttimen koe: asetus
+  päälle, tunti ilman musiikkia, sitten **Kokeile ääntä** [mitattava].
+- SBC-koodaus säilyttää 30 Hz:n äänen vielä 4 näytearvon tasolla, ja hiljaisuus pysyy hiljaisuutena [todettu sbcenc- ja sbcdec-ohjelmilla].
+- Voimakkuus pienentää myös pitoääntä. Alle 20 %:n voimakkuudella se ei
+  enää kulje, eikä mykistettynä lainkaan. Voimakkuutta tai mykistystä ei muuteta.
+- Kuulutuksen ja palovaiheen ajan pitoääni on pois, koska kuulutus nostaa voimakkuuden. Musiikin aikana se jatkuu: 440 Hz:n taso muuttui alle prosentin [todettu testissä].
+- **Kuorma:** PulseAudio 0,15 % ja lisäosa 0,18 % yhdestä PC-ytimestä kaiutinta kohden, ilman Bluetoothia [todettu]. Pi 4:n luku on [mitattava].
+- **Radio:** ääni kulkee jatkuvasti, enintään 328 kbit/s kaiutinta kohden, vaikka musiikki ei soi. Sama kuorma tulee jokaisesta yhdistetystä kaiuttimesta ilman pitoääntäkin, koska Home Assistantin `system.pa` ei lataa `module-suspend-on-idle`-moduulia [todettu lähdekoodista]. Pitoääni on tauolla, kun kaiutinta haetaan tai liitetään. Laitteen omalla Bluetoothilla se voi harventaa anturien lukemia [mitattava].
+- **Akku:** ilman laturia kaiutin kuluu loppuun nopeammin. Bluetooth kertoo vain prosentin, usein 10 %:n askelin, eikä latausta. Siksi pitoääni on tauolla, kun akku on enintään 20 % eikä sen ole nähty nousevan
+  vähintään 5 prosenttiyksikköä. Sama koskee lisäosan käynnistystä, jolloin suunta ei ole tiedossa. Kaiutin, joka ei kerro akkuaan, ei saa taukoa eikä varoitusta.
+- **Uudelleen käynnistetty kaiutin** yhdistyy heti, jos se ottaa itse yhteyden viimeisimpään laitteeseen [todettu tynkäradiolla]. Muuten lisäosa yrittää itse,
+  pitkän sammutuksen jälkeen enintään 5 minuutin välein. **Yhdistä nyt** yrittää heti.

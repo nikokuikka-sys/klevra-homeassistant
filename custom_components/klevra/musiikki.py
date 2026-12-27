@@ -122,7 +122,7 @@ def _ma_tiedot(merkinta):
     info = getattr(mass, "server_info", None)
     valmis = getattr(info, "onboard_done", None) if info is not None else None
     try:
-        spotify = any(getattr(p, "domain", None) == "spotify" for p in (getattr(mass, "providers", None) or []))
+        spotify = any(getattr(p, "domain", None) == "spotify" and getattr(p, "available", True) is not False for p in (getattr(mass, "providers", None) or []))
     except Exception:  # noqa: BLE001
         spotify = None
     return True, valmis, spotify
@@ -206,6 +206,23 @@ async def tila(hass, tiedot=None, c=None) -> dict:
     _aikaraja()
     asennettu, t = await _sovellus(c)
     ladattu, valmis, spotify = _ma_tiedot(_merkinta(hass))
+    # Lähde voi olla määritetty mutta pois pelistä (kirjautuminen vanhentunut, moottori estetty): silloin Spotify ei ole liitetty, vaikka listat näkyvät.
+    from . import soittosyy
+
+    lahde = await soittosyy.spotify_lahde(hass) if ladattu else {"tila": "ei_tiedossa", "syy": None}
+    if lahde["tila"] in ("kirjautuminen", "virhe", "pois", "puuttuu"):
+        spotify = False
+    toiminto = None if spotify or not ladattu or valmis is False else {"puuttuu": "spotify_aloita", "kirjautuminen": "spotify_uudelleen", "virhe": "spotify_uudelleen"}.get(lahde["tila"])
+    # Kaiuttimet Spotify-sovelluksen laitelistassa (spotify.py). Nappi vain, kun lähde toimii ja kytkin on päällä.
+    from . import spotify as sp
+
+    connect = None
+    if spotify and (getattr(hass, "data", None) or {}).get(sp.KYTKIN) is True:
+        try:
+            connect = await sp.connect_tila(hass)
+        except Exception:  # noqa: BLE001 — lisätieto ei kaada tilaa
+            connect = {"tila": "ei_tiedossa", "kaiuttimia": 0, "puuttuu": 0}
+    connect_toiminto = "spotify_connect" if connect and connect["puuttuu"] and connect["tila"] in ("puuttuu", "kunnossa") else None
     kaynnissa = bool(_TYO["tehtava"]) and not _TYO["tehtava"].done()
     v = vaihe(asennettu, t, ladattu, valmis, spotify, _TYO["vaihe"] if kaynnissa else None)
     nyt = time.time()
@@ -216,7 +233,8 @@ async def tila(hass, tiedot=None, c=None) -> dict:
     # odottaa tai lataus jäi kesken): sovellus ei näytä sitä käynnissä olevana työnä.
     return {"musiikki": {"vaihe": v, "tyo": kaynnissa, "virhe": _TYO["virhe"] if v != "valmis" else None,
                          "asennettu": asennettu, "tila": t, "integraatio": ladattu, "kayttoonotto": valmis,
-                         "spotify": spotify, "slug": MA_SLUG,
+                         "spotify": spotify, "spotify_lahde": lahde, "spotify_toiminto": toiminto,
+                         "spotify_connect": connect, "spotify_connect_toiminto": connect_toiminto, "slug": MA_SLUG,
                          "tyo_alku": _TYO["alku"] if kaynnissa else None,
                          "tyo_ika_s": int(max(0, nyt - _TYO["alku"])) if kaynnissa and _TYO["alku"] else None,
                          "vaihe_ika_s": int(max(0, nyt - _TYO["vaihe_alku"])) if kaynnissa and _TYO["vaihe_alku"] else None,

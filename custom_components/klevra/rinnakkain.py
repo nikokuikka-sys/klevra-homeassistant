@@ -39,6 +39,7 @@ LUKUTOIMINNOT = frozenset({
     "shelly_tulot",
     # 🔊 Kaiutinlisäosan tila ja haun eteneminen: sovellus kysyy niitä muutaman sekunnin välein.
     "kaiuttimet_tila", "kaiutin_tehtava", "kaiutin_kunto", "kaiutin_yhdessa_tila",
+    "spotify_tila", "musiikki_kunto",
     # 🩺 LK-diagnoosi: pelkkiä GET-kokeita LK:n pilveen (kesto jopa minuutteja). Yleisellä kaistalla se esti kaiken muun ja jonotti itsekin (Niko 21.12.2026, build 1213).
     "lk_diagnoosi",
 })
@@ -74,7 +75,7 @@ class Tehtavajako:
         self._luo = luo
         self._raja = asyncio.Semaphore(max(1, int(raja)))
         self.kesken: set = set()
-        self._jonot = {"turva": deque(), "nopea": deque(), "yleinen": deque(), "kaiuttimet": deque()}
+        self._jonot = {"turva": deque(), "nopea": deque(), "yleinen": deque(), "kaiuttimet": deque(), "spotify": deque()}
         self._tyontekijat: dict = {}
 
     @staticmethod
@@ -92,6 +93,8 @@ class Tehtavajako:
         # 🔊 Kaiutinlisäosan pyynnöt (enintään muutama sekunti) omassa järjestyksessään: eivät jonota asennuksia eivätkä pidätä muita.
         if t.startswith("kaiutin_") or t in ("kaiuttimet_asenna", "kaiuttimet_asetukset"):
             return "kaiuttimet"
+        if t.startswith("spotify_") or t == "musiikki_kayttoonotto":      # vahvistus vanhenee: ei hitaiden tehtävien perään
+            return "spotify"
         return "nopea" if t in NOPEAT_TOIMINNOT else "yleinen"
 
     async def jaa(self, tehtavat) -> None:
