@@ -15,7 +15,7 @@ from tynka_bluez import Kaiutin
 
 B = "00:00:5E:00:53:B2"
 WAV = {"Content-Type": "audio/wav"}
-HZ = {"testi_alku": 1100, "palo_savu": 1500, "testi_loppu": 1900, "sauna_lammin": 500, "huone_keittio": 2300}
+HZ = {"koekaytto": 4200, "palo_savu": 5000, "testi_loppu": 5700, "sauna_lammin": 500, "huone_keittio": 6400}
 
 
 @pytest.fixture
@@ -40,7 +40,7 @@ async def rauha(talo):
 
 async def test_luettelo(talo, aanet):
     koodi, o = await talo("GET", "aanet")
-    assert koodi == 200 and (o["kieli"], o["kielet"]) == ("fi", list(K.KIELET)) and len(o["aanet"]) == 24
+    assert koodi == 200 and (o["kieli"], o["kielet"]) == ("fi", list(K.KIELET)) and len(o["aanet"]) == 25
     assert {r["avain"] for r in o["aanet"] if r["valmis"]} == {"sauna_lammin", "palo_savu"}
     assert not any(r["valmis"] for r in (await talo("GET", "aanet?kieli=sv"))[1]["aanet"])
     assert (await talo("GET", "aanet?kieli=de"))[1]["virhe"]["koodi"] == "vaara_pyynto"
@@ -58,7 +58,7 @@ async def test_kuuntelu_soi_samalla_tasolla_kuin_oikea_ja_taso_palautuu(talo, bl
         assert await taso(talo) == (45, False)                         # sama kuin oikea saunan kuulutus
         assert (await kokeile(talo, x["tunnus"], aani="sauna_lammin"))[1]["virhe"]["koodi"] == "kaynnissa"
         await rauha(talo)
-        assert huippuvoima(n.data, 500) > 500 and huippuvoima(n.data, 1500) < 500
+        assert huippuvoima(n.data, 500) > 500 and huippuvoima(n.data, 5000) < 500
     assert (await taso(talo))[0] == 35
 
 
@@ -74,11 +74,11 @@ async def test_palohalytyksen_kuuntelu_ei_ole_halytys(talo, bluez, aanet):
         await rauha(talo)
         d = bytes(n.data)
 
-    def ensin(hz):
-        return next((i for i in range(0, len(d) - 9600, 4800) if voima(d[i:i + 9600], hz) > 400), None)
-    hetket = [ensin(HZ["testi_alku"]), ensin(3000), ensin(HZ["palo_savu"]), ensin(HZ["testi_loppu"])]
+    def ensin(hz, raja=400):
+        return next((i for i in range(0, len(d) - 9600, 4800) if voima(d[i:i + 9600], hz) > raja), None)
+    hetket = [ensin(HZ["koekaytto"]), ensin(1000, 200), ensin(HZ["palo_savu"]), ensin(HZ["testi_loppu"])]
     assert None not in hetket and hetket == sorted(hetket), "ensin testin alku, sitten hälytysääni, kuulutus ja testin loppu"
-    (aanet / "fi/testi_alku.ogg").unlink()
+    (aanet / "fi/koekaytto.ogg").unlink()
     assert (await kokeile(talo, x["tunnus"], aani="palo_savu"))[1]["virhe"]["koodi"] == "aani_puuttuu"
 
 
@@ -113,7 +113,7 @@ async def test_kaikki_ja_syyt_kaiuttimittain(talo, bluez, aanet):
     bluez.katkea(a)
     await odota(lambda: talo.p.kaiuttimet[x["tunnus"]].tila != "yhdistetty")
     assert (await kokeile(talo, x["tunnus"], aani="sauna_lammin"))[1]["virhe"]["koodi"] == "ei_yhteytta"
-    for o in ({"aani": "keksitty"}, {"aani": "testi_alku"}, {"aani": "sauna_lammin", "kieli": "de"}, {"aani": 5}):
+    for o in ({"aani": "keksitty"}, {"aani": "koekaytto"}, {"aani": "sauna_lammin", "kieli": "de"}, {"aani": 5}):
         assert (await kokeile(talo, x["tunnus"], **o))[1]["virhe"]["koodi"] == "vaara_pyynto", o
     assert (await kokeile(talo, "kaikki"))[1]["virhe"]["koodi"] == "vaara_pyynto"
 

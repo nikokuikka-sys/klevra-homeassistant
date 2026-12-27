@@ -181,7 +181,7 @@ sen laitteen Bluetooth-asetukset ja valitse Unohda tai Katkaise. Laita kaiutin s
 | `POST /api/v1/kaiuttimet/{tunnus}/katkaise` | `{}` | `{"kaiutin": {…}}`; ei yhdistetä itsestään ennen `yhdista`-kutsua |
 | `POST /api/v1/kaiuttimet/{tunnus}/kokeile` | `{}` | `{"kaiutin": {…}}`; soittaa lyhyen kokeiluäänen nykyisellä voimakkuudella |
 | `POST /api/v1/kaiuttimet/{tunnus tai kaikki}/kokeile` | `{"aani": "sauna_lammin", "kieli": "fi"}` tai puhe `audio/wav` ja kentät kyselyssä | `{"kokeilu": {…}}`, katso «Kuulutusten kuuntelu» |
-| `GET /api/v1/aanet?kieli=fi` | | `{"kieli", "kielet", "aanet": [{"avain", "ryhma", "ryhman_nimi", "nimi", "laji", "teksti", "puhuttava", "valmis"}]}` |
+| `GET /api/v1/aanet?kieli=fi` | | `{"kieli", "kielet", "aanet": [{"avain", "ryhma", "ryhman_nimi", "nimi", "laji", "teksti", "puhuttava", "valmis", "kriittinen", "kielet"}]}`, `kielet` = kielet, joilla se soi peräkkäin |
 | `DELETE /api/v1/kaiuttimet/{tunnus}` | `{"vahvistus": true}` | `{"poistettu": "k_…"}`; poistaa myös Bluetooth-parituksen |
 
 Suurempi `viive_ms` tarkoittaa, että ääni lähetetään tälle kaiuttimelle sen verran aiemmin: säädä sitä, jos kaiutin kuuluu muita jäljessä.
@@ -189,10 +189,11 @@ Suurempi `viive_ms` tarkoittaa, että ääni lähetetään tälle kaiuttimelle s
 ### Kuulutusten kuuntelu
 `kokeile` ja `aani` (avain luettelosta `GET /aanet`) soittaa saman merkkiäänen ja kuulutuksen samalla voimakkuudella kuin oikea kuulutus.
 
-- Vastaus `{"kokeilu": {"aani", "kieli", "soi": "valmis" | "puhe", "kesto_s", "kaiuttimet": [rivit kuten kuulutuksessa]}}`, kun ääni alkoi ainakin yhdestä kaiuttimesta.
+- Vastaus `{"kokeilu": {"aani", "kieli", "soi": "valmis" | "puhe", "harjoitus", "kesto_s", "kaiuttimet": [rivit kuten kuulutuksessa]}}`, kun ääni alkoi ainakin yhdestä kaiuttimesta.
+- `harjoitus: true` = kriittinen kuulutus (palo, häkä, kaasu, vesivuoto). Näytä silloin sana «Harjoitus». Sama äänite kuin hälytyksessä, mutta kerran ja tavallisella voimakkuudella.
 - Rungon puhe (`audio/wav`) soi vain, jos valmista ääntä ei ole. Ilman sitä virhe on `aani_puuttuu`.
 - Mykistettyä kaiutinta ei avata (`mykistetty`), eikä kuulutuksen päälle soiteta (`kaynnissa`, rivillä `varattu`). Musiikki vaimenee ja jatkuu.
-- 🔴 Palohälytys alkaa aina sanoilla «Tämä on palohälytyksen testi» ja soi tavallisella voimakkuudella. Se ei aloita palovaihetta. Oikea hälytys keskeyttää kuuntelun.
+- 🔴 Hälytyksen kuuntelu alkaa aina kuulutuksella «Tämä on kuulutusten koekäyttö» ja soi tavallisella voimakkuudella. Se ei aloita palo- eikä vesivaihetta. Oikea hälytys keskeyttää kuuntelun.
 - Vanhempi lisäosa ohittaa kentän `aani` ja soittaa vain kokeiluäänen: tarkista tuki ensin osoitteesta `GET /aanet` (vanhassa 404).
 
 ### `POST /api/v1/kuulutus`
@@ -201,13 +202,19 @@ ja mykistys palautuvat lopuksi.
 
 - Runko on joko ääni `Content-Type: audio/wav` (PCM 16 bit, 1–2 kanavaa, 8–48 kHz, enintään 60 s) ja asetukset kyselyssä, tai JSON ilman ääntä,
   jolloin soitetaan lisäosan oma merkkiääni.
-- Kysely tai JSON-kentät: `laji` = `palo` | `sauna` | `muu` (pakollinen), `voimakkuus` 1–100 (oletus palo 100, sauna 45, muu 40), `kaiuttimet` = tunnukset pilkulla erotettuina
+- Kysely tai JSON-kentät: `laji` = `palo` | `vesi` | `sauna` | `muu` (pakollinen; `vesi` 0.3.0 alkaen, vanhempi vastaa 400), `voimakkuus` 1–100 (oletus palo 100, vesi 80, sauna 45, muu 40), `kaiuttimet` = tunnukset pilkulla erotettuina
   (oletus kaikki; tyhjä lista = ei yhtään; **palossa ohitetaan, aina kaikki**).
 - `avain`, `kieli` (oletus `fi`) ja JSON-rungossa `huoneet` (lista): valmis kuulutus levyltä. Vastauksen `valmis` kertoo, soiko se. Palossa hälytysääni soi heti, vaikka tiedosto
   puuttuu. Muissa lajeissa puuttuva tiedosto ilman puhetta on `aani_puuttuu`, eikä mitään soiteta.
 - `palo` keskeyttää muut kuulutukset, hiljentää musiikin kokonaan ja soittaa hälytysäänen ennen puhetta. Muut odottavat vuoroaan; palon aikana ne hylätään.
   Musiikki pysyy hiljaa ja voimakkuus nostettuna `POST /api/v1/palo/ohi` -kutsuun asti, kuitenkin enintään `2 × vali_s + 30` s viimeisestä palokuulutuksesta (vähintään 90 s, ilman kenttää `vali_s` 630 s).
   Lähetä palokuulutus uudelleen, kunnes hälytys kuitataan, ja kerro väli kentässä `vali_s` (10–300).
+- **Kriittinen kuulutus (0.3.0):** `palo` avaimella `palo_savu`, `palo_haka` tai `palo_kaasu` ja `vesi` avaimella `vesivuoto` soi yhtenä katkottomana äänenä:
+  merkkiääni, palossa «Evac! Evac!», sitten suomi, ruotsi ja englanti (`kieli` ei vaikuta), jokaisen perässä huoneet. Se **toistuu 1,5 s tauoin**, kunnes `POST /palo/ohi` tai `POST /vesi/ohi`
+  katkaisee sen heti. Jos kutsuja katoaa, toisto päättyy samaan aikarajaan kuin palovaihe: lähetä kuulutus uudelleen `vali_s` välein. Uusi pyyntö ei katkaise soivaa.
+  Jos suomen tiedosto puuttuu, `valmis` on `false`: lähetä puhe, joka soi kerran pyyntöä kohti. Palo keskeyttää vesikuulutuksen, ja sen aikana `vesi` saa syyn `varattu`.
+- `muu` avaimella `halytys_kuitattu` tai `halytys_ohi` soi kerran: gongi, suomi, ruotsi ja englanti. Lähetä se vasta `ohi`-kutsun jälkeen. Uusi palo- tai vesihälytys keskeyttää sen heti.
+- Vesikuulutus keskeyttää tavalliset kuulutukset, ja sen aikana ne saavat syyn `varattu`.
 - `halytys` (valinnainen, enintään 64 merkkiä, vain palossa): hälytyksen oma tunnus. Kuittaa samalla tunnuksella, niin vanhan hälytyksen kuittaus ei katkaise uutta.
 - **Palohälytys soi aina.** Jos puhe ei kelpaa (väärä muoto, liian pitkä tai suuri), vastaus on silti 200, hälytysääni soi ja `varoitus` kertoo syyn.
   Myös väärä `Content-Type` (esim. `audio/mpeg`) tuottaa hälytysäänen, ei 415:tä. Selaimen sivulta (ingress) lomaketyypit torjutaan silti.
@@ -237,5 +244,9 @@ kutsuja näyttää `kuuluu: false` -rivit. Jos yhtään kaiutinta ei ole, lista 
 ### `POST /api/v1/palo/ohi`
 `{"halytys": "<tunnus>"}` → `{"palo_kaynnissa": false}`. Kun viimeinenkin hälytys on ohi, voimakkuus, mykistys ja musiikki palautuvat.
 `palo_kaynnissa: true` = toinen hälytys on yhä käynnissä. Ilman tunnusta (`{}`) päättyvät kaikki hälytykset.
+
+### `POST /api/v1/vesi/ohi`
+Vesivuoto kuitattiin → `{"vesi_kaynnissa": false}`. Kuulutus katkeaa heti, ja voimakkuus, mykistys ja musiikki palautuvat. Palohälytykseen tämä ei koske.
+`GET /tila` → `halytys.vesi_kaynnissa`.
 
 🔴 Bluetooth-kaiutin ei ole palovaroitin eikä saa olla ainoa hälytin: se voi sammua, mennä lepotilaan tai katketa.

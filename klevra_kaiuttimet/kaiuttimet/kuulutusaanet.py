@@ -9,13 +9,19 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
-from .kuulutus import KESTO_MAX_S, Aani
+from .kuulutus import KESTO_MAX_S, MERKIT, Aani
 from . import purku
 from .purku import lue_aani
 
 KIELET = ("fi", "sv", "da", "nb", "en")
 HUONEITA_MAX = 3             # useampi huone venyttäisi kuulutusta: silloin yleinen kuulutus
 TAUKO_S = 0.25               # pätkien väliin
+KRIITTISET = ("palo", "vesi")              # toistuvat kuittaukseen asti (Niko 18.12.2026)
+SARJAT = (*KRIITTISET, "rauhallinen")      # lajit, jotka kuulutetaan aina kaikilla näillä kielillä. rauhallinen = kuitattu, ohi ja koekäyttö: kerran
+KRIITTISET_KIELET = ("fi", "sv", "en")
+KIELITAUKO_S = 0.3
+KIERROSTAUKO_S = 0.9         # äänitteen loppuun. Toiston väliin jää 1,5 s: lisäksi tason tarkistus ja merkkiäänen hiljainen alku
+EVAC = "evac"                # «Evac! Evac!» palohälytyksissä merkkiäänen jälkeen, aina englanniksi
 KANSIO = Path(__file__).resolve().parent.parent / "aanet"
 
 
@@ -105,19 +111,60 @@ def aani(avain, kieli, huoneet=(), kansio=None):
     return ulos if ulos.kesto_s <= KESTO_MAX_S else None
 
 
+_viimeisin = (None, None)      # hälytys toistuu samana: levyltä luetaan vain kerran, myös silloin kun ensimmäinen luku ei ehtinyt
+
+
+def kriittiset_kielet(avain, kansio=None):
+    """Kielet, joilla sarja soi valmiina. Ilman suomea [] → puhepalvelu."""
+    kielet = [k for k in KRIITTISET_KIELET if hae(avain, k, kansio=kansio)]
+    return kielet if KRIITTISET_KIELET[0] in kielet else []
+
+
+def sarja(avain, huoneet=(), kansio=None):
+    """Lajien SARJAT kuulutus yhtenä katkottomana äänenä: merkkiääni, palossa «Evac! Evac!», sitten sama kuulutus suomeksi,
+    ruotsiksi ja englanniksi. None, jos suomi puuttuu.
+
+    Evacin, ruotsin tai englannin puuttuminen ei estä suomea."""
+    global _viimeisin
+    if laji(avain, kansio) not in SARJAT:
+        return None
+    try:
+        polut = {k: hae(avain, k, huoneet, kansio) or [] for k in KRIITTISET_KIELET}
+        evac = (hae(EVAC, "en", kansio=kansio) or []) if laji(avain, kansio) == "palo" else []
+        tunnus = (avain, [(str(p), p.stat().st_mtime_ns, p.stat().st_size) for x in (evac, *polut.values()) for p in x])
+    except OSError:
+        return None
+    vanha, ulos = _viimeisin
+    if vanha == tunnus:
+        return ulos
+    merkki = MERKIT[laji(avain, kansio)]
+    osat = [aani(avain, k, huoneet, kansio) for k in KRIITTISET_KIELET]
+    if osat[0] is None:
+        return None
+    osat = [o for o in ([aani(EVAC, "en", kansio=kansio)] if evac else []) + osat if o is not None and (o.taajuus, o.kanavat) == (merkki.taajuus, merkki.kanavat)]
+    tauko = bytes(int(KIELITAUKO_S * merkki.taajuus) * merkki.kanavat * 2)
+    ulos = Aani(merkki.taajuus, merkki.kanavat, merkki.data + tauko.join(o.data for o in osat) + bytes(int(KIERROSTAUKO_S * merkki.taajuus) * merkki.kanavat * 2))
+    if ulos.kesto_s > KESTO_MAX_S:
+        return sarja(avain, (), kansio) if huoneet else None
+    _viimeisin = (tunnus, ulos)
+    return ulos
+
+
 def kokeilun_osat(avain, kansio=None):
     """Kuunneltavan kuulutuksen avaimet soittojärjestyksessä, tai None, jos avain ei ole kuunneltavissa.
 
-    🔴 Palohälytys kuunnellaan aina testinä: alku kertoo sen ennen hälytystä. Jos testin alku puuttuu, mitään ei soiteta."""
+    🔴 Hälytys kuunnellaan aina koekäyttönä: alku kertoo sen ennen hälytystä. Jos alku puuttuu, mitään ei soiteta."""
     luettelo = lue_luettelo(kansio)
     k = luettelo["kuulutukset"].get(avain) if luettelo and isinstance(avain, str) else None
     if not isinstance(k, dict) or not k.get("ryhma"):
         return None
-    return ["testi_alku", avain, "testi_loppu"] if k.get("laji") == "palo" else [avain]
+    return ["koekaytto", avain, "testi_loppu"] if k.get("laji") in KRIITTISET else [avain]
 
 
 def luettelo_ulos(kieli, kansio=None):
-    """Kuunneltavat kuulutukset riveinä: {avain, ryhma, ryhman_nimi, nimi, laji, teksti, puhuttava, valmis}.
+    """Kuunneltavat kuulutukset riveinä: {avain, ryhma, ryhman_nimi, nimi, laji, teksti, puhuttava, valmis, kriittinen, kielet}.
+
+    `kielet` = millä kielillä kuulutus soi peräkkäin. Kriittisissä se ei riipu valitusta kielestä.
 
     `puhuttava` luetaan puhepalvelulla sellaisenaan, jos valmista ei ole. Palohälytyksessä siinä on testin alku ja loppu."""
     luettelo, kieli = lue_luettelo(kansio), kieli_koodi(kieli)
@@ -126,8 +173,10 @@ def luettelo_ulos(kieli, kansio=None):
     kuulutukset, ulos = luettelo["kuulutukset"], []
     for a, k in kuulutukset.items():
         if k.get("ryhma"):
-            osat = kokeilun_osat(a, kansio)
+            osat, kriittinen_ = kokeilun_osat(a, kansio), k["laji"] in KRIITTISET
+            omat = kriittiset_kielet(a, kansio) if k["laji"] in SARJAT else [kieli] if hae(a, kieli, kansio=kansio) else []
+            valmis = bool(omat) and all(hae(x, kieli, kansio=kansio) for x in osat if x != a)
             ulos.append({"avain": a, "ryhma": k["ryhma"], "ryhman_nimi": luettelo["ryhmat"][k["ryhma"]], "nimi": k["nimi"], "laji": k["laji"],
                          "teksti": k["tekstit"][kieli]["teksti"], "puhuttava": " ".join(kuulutukset[x]["tekstit"][kieli]["teksti"] for x in osat),
-                         "valmis": all(hae(x, kieli, kansio=kansio) for x in osat)})
+                         "valmis": valmis, "kriittinen": kriittinen_, "kielet": omat if valmis else [kieli]})
     return ulos

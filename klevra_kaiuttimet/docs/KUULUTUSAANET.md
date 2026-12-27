@@ -51,7 +51,7 @@ Tekstin muutos: muokkaa luetteloa → `--tiivisteet` → aja työkalu. Vain muut
 ```python
 aani("palo_savu", "fi", ["Keittiö"])   # ääni tai None → puhepalvelu
 luettelo_ulos("fi")                     # rivit sovelluksen Kuulutukset-sivulle
-kokeilun_osat("palo_savu")              # ["testi_alku", "palo_savu", "testi_loppu"]
+kokeilun_osat("palo_savu")              # ["koekaytto", "palo_savu", "testi_loppu"]
 ```
 
 - Huoneen pätkä on oma lauseensa («Hälytys tulee keittiöstä.») hälytyksen jälkeen, joten sama pätkä sopii kaikkiin hälytyksiin, ja taivutus on oikein joka kielellä.
@@ -71,6 +71,10 @@ Integraatio lähettää lisäosalle **avaimen**, ja lisäosa soittaa oman tiedos
 | Kuuntelu (Kuulutukset-sivu) | `POST …/kokeile` ja `aani` | puhe, ja vastaus kertoo sen |
 | Valinnaiset tapahtumat (oletus pois) | `asetukset.tapahtumat` integraatiossa | puhe |
 
+- **Kriittiset** (laji `palo` ja `vesi`): merkkiääni, palossa `evac`, sitten fi, sv ja en huoneineen yhtenä äänenä (`kuulutusaanet.sarja`), toistuu kuittaukseen asti.
+  Suomen puuttuessa puhutaan, muun kielen puuttuessa soivat loput. Merkkiäänet lasketaan koodissa (`kuulutus._merkki`), samat kuin laskuhelpostin `tyokalut/evakuointiaani.mjs`.
+- **Rauhalliset** (`halytys_kuitattu`, `halytys_ohi`, `koekaytto`): gongi ja fi, sv, en kerran. `koekaytto` soi ennen hälytyksen kuuntelua ja palohälytyksen testiä.
+- `hissi` on luettelossa, mutta sitä ei soiteta: Klevra ei tiedä, missä kodeissa on hissi.
 - 🔴 Automaatio kuuluttaa edelleen tekstin. Pelkkä tiedosto ei kertoisi saunasta, eikä kuulutus laajenisi muihin kaiuttimiin.
 - «Sauna on lämmin, 72 astetta» ei ole luettelossa, joten se puhutaan.
 - Muut Home Assistantin soittimet ja ohjauspaneelit käyttävät edelleen puhepalvelua.

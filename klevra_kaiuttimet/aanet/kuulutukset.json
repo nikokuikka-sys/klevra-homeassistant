@@ -593,6 +593,18 @@
     }
    }
   },
+  "evac": {
+   "laji": "muu",
+   "tila": "kaytossa",
+   "lahde": "kuulutusaanet.py kriittinen: palohälytyksen merkkiäänen jälkeen",
+   "tekstit": {
+    "en": {
+     "teksti": "Evac! Evac!",
+     "tiedosto": "en/evac.ogg",
+     "tiiviste": "1cdd9a3829666653"
+    }
+   }
+  },
   "palo_savu": {
    "laji": "palo",
    "ryhma": "halytykset",
@@ -602,29 +614,29 @@
    "huone": true,
    "tekstit": {
     "fi": {
-     "teksti": "Palohälytys! Savua havaittu. Poistu heti asunnosta!",
+     "teksti": "Huomio! Huomio! Kiinteistössä on palohälytys! Poistukaa välittömästi lähintä uloskäyntiä käyttäen!",
      "tiedosto": "fi/palo_savu.ogg",
-     "tiiviste": "82954d2e504143b1"
+     "tiiviste": "7488a590a6f741f1"
     },
     "sv": {
-     "teksti": "Brandlarm! Rök har upptäckts. Lämna bostaden genast!",
+     "teksti": "Lystring! Lystring! Det är brandlarm i fastigheten! Utrym omedelbart via närmaste utgång!",
      "tiedosto": "sv/palo_savu.ogg",
-     "tiiviste": "1f0d52ae1d527072"
+     "tiiviste": "8edd45ba47c9bad2"
     },
     "da": {
-     "teksti": "Brandalarm! Der er registreret røg. Forlad straks boligen!",
+     "teksti": "Advarsel! Advarsel! Der er brandalarm i bygningen! Forlad straks bygningen ad nærmeste udgang!",
      "tiedosto": "da/palo_savu.ogg",
-     "tiiviste": "9454385a268f7552"
+     "tiiviste": "7b8609a67c15fc3f"
     },
     "nb": {
-     "teksti": "Brannalarm! Det er oppdaget røyk. Forlat boligen med en gang!",
+     "teksti": "Advarsel! Advarsel! Det er brannalarm i bygningen! Forlat bygningen umiddelbart via nærmeste utgang!",
      "tiedosto": "nb/palo_savu.ogg",
-     "tiiviste": "a7136178384278b6"
+     "tiiviste": "25766a243684b642"
     },
     "en": {
-     "teksti": "Fire alarm! Smoke detected. Leave the home immediately!",
+     "teksti": "Attention! Attention! There is a fire alarm in the building! Leave the building immediately by the nearest exit!",
      "tiedosto": "en/palo_savu.ogg",
-     "tiiviste": "5e8a3622be8ee620"
+     "tiiviste": "85604f9a5c2865e5"
     }
    }
   },
@@ -637,29 +649,29 @@
    "huone": true,
    "tekstit": {
     "fi": {
-     "teksti": "Häkähälytys! Häkää havaittu. Poistu heti asunnosta!",
+     "teksti": "Huomio! Huomio! Kiinteistössä on häkähälytys! Poistukaa välittömästi lähintä uloskäyntiä käyttäen!",
      "tiedosto": "fi/palo_haka.ogg",
-     "tiiviste": "829d15a2eba4a57f"
+     "tiiviste": "4a23ba4719d98089"
     },
     "sv": {
-     "teksti": "Kolmonoxidlarm! Kolmonoxid har upptäckts. Lämna bostaden genast!",
+     "teksti": "Lystring! Lystring! Det är kolmonoxidlarm i fastigheten! Utrym omedelbart via närmaste utgång!",
      "tiedosto": "sv/palo_haka.ogg",
-     "tiiviste": "b87e06d28f616f57"
+     "tiiviste": "1d424e2c215ba0df"
     },
     "da": {
-     "teksti": "Kuliltealarm! Der er registreret kulilte. Forlad straks boligen!",
+     "teksti": "Advarsel! Advarsel! Der er kuliltealarm i bygningen! Forlad straks bygningen ad nærmeste udgang!",
      "tiedosto": "da/palo_haka.ogg",
-     "tiiviste": "6a021a901a014efa"
+     "tiiviste": "0a35cb02b2f5adab"
     },
     "nb": {
-     "teksti": "Kullosalarm! Det er oppdaget kullos. Forlat boligen med en gang!",
+     "teksti": "Advarsel! Advarsel! Det er kullosalarm i bygningen! Forlat bygningen umiddelbart via nærmeste utgang!",
      "tiedosto": "nb/palo_haka.ogg",
-     "tiiviste": "61cbe8279a7e4a05"
+     "tiiviste": "68cfbf089389a569"
     },
     "en": {
-     "teksti": "Carbon monoxide alarm! Carbon monoxide detected. Leave the home immediately!",
+     "teksti": "Attention! Attention! There is a carbon monoxide alarm in the building! Leave the building immediately by the nearest exit!",
      "tiedosto": "en/palo_haka.ogg",
-     "tiiviste": "f8a3d9ceb17d3331"
+     "tiiviste": "4df098b4c36b9308"
     }
    }
   },
@@ -672,38 +684,36 @@
    "huone": true,
    "tekstit": {
     "fi": {
-     "teksti": "Kaasuhälytys! Kaasua havaittu. Poistu heti asunnosta!",
+     "teksti": "Huomio! Huomio! Kiinteistössä on kaasuhälytys! Poistukaa välittömästi lähintä uloskäyntiä käyttäen!",
      "tiedosto": "fi/palo_kaasu.ogg",
-     "tiiviste": "da63afc2bbe99be5"
+     "tiiviste": "2721a56b3b115552"
     },
     "sv": {
-     "teksti": "Gaslarm! Gas har upptäckts. Lämna bostaden genast!",
+     "teksti": "Lystring! Lystring! Det är gaslarm i fastigheten! Utrym omedelbart via närmaste utgång!",
      "tiedosto": "sv/palo_kaasu.ogg",
-     "tiiviste": "04a6b27087abd9e1"
+     "tiiviste": "4dd1e476fe8154dc"
     },
     "da": {
-     "teksti": "Gasalarm! Der er registreret gas. Forlad straks boligen!",
+     "teksti": "Advarsel! Advarsel! Der er gasalarm i bygningen! Forlad straks bygningen ad nærmeste udgang!",
      "tiedosto": "da/palo_kaasu.ogg",
-     "tiiviste": "cb2cd33ad7ffc669"
+     "tiiviste": "22c1c1a4d4aed173"
     },
     "nb": {
-     "teksti": "Gassalarm! Det er oppdaget gass. Forlat boligen med en gang!",
+     "teksti": "Advarsel! Advarsel! Det er gassalarm i bygningen! Forlat bygningen umiddelbart via nærmeste utgang!",
      "tiedosto": "nb/palo_kaasu.ogg",
-     "tiiviste": "bdaefd2e3711a430"
+     "tiiviste": "ca02efa04a546378"
     },
     "en": {
-     "teksti": "Gas alarm! Gas detected. Leave the home immediately!",
+     "teksti": "Attention! Attention! There is a gas alarm in the building! Leave the building immediately by the nearest exit!",
      "tiedosto": "en/palo_kaasu.ogg",
-     "tiiviste": "1b30984198595b34"
+     "tiiviste": "af1bb276c4375b33"
     }
    }
   },
   "palo_ohi": {
    "laji": "muu",
-   "ryhma": "halytykset",
-   "nimi": "Hälytys päättyi",
-   "tila": "tapahtuma",
-   "lahde": "integraatio: paloturvasaannot.py ilmoitus palo_ohi (vain ilmoitus puhelimeen)",
+   "tila": "ehdotus",
+   "lahde": "korvattu: halytys_ohi",
    "tekstit": {
     "fi": {
      "teksti": "Hälytys päättyi. Varoittimet eivät enää hälytä.",
@@ -775,29 +785,29 @@
    "huone": true,
    "tekstit": {
     "fi": {
-     "teksti": "Vesivuoto! Anturi havaitsi vettä. Tarkista paikka heti.",
+     "teksti": "Huomio! Huomio! Kiinteistössä on havaittu vesivuoto! Tarkistakaa vuotokohta heti!",
      "tiedosto": "fi/vesivuoto.ogg",
-     "tiiviste": "6f35c3f4200ea079"
+     "tiiviste": "630e26d5da5a9ffe"
     },
     "sv": {
-     "teksti": "Vattenläcka! En sensor har upptäckt vatten. Kontrollera genast.",
+     "teksti": "Lystring! Lystring! En vattenläcka har upptäckts i fastigheten! Kontrollera läckan omedelbart!",
      "tiedosto": "sv/vesivuoto.ogg",
-     "tiiviste": "9894bb6e2451e0d6"
+     "tiiviste": "2d0d554066d34075"
     },
     "da": {
-     "teksti": "Vandlækage! En sensor har registreret vand. Tjek det straks.",
+     "teksti": "Advarsel! Advarsel! Der er registreret en vandlækage i bygningen! Kontrollér lækagen straks!",
      "tiedosto": "da/vesivuoto.ogg",
-     "tiiviste": "827535bc41c81f37"
+     "tiiviste": "d3f26ed5b9581324"
     },
     "nb": {
-     "teksti": "Vannlekkasje! En sensor har oppdaget vann. Sjekk det med en gang.",
+     "teksti": "Advarsel! Advarsel! Det er oppdaget en vannlekkasje i bygningen! Kontroller lekkasjen umiddelbart!",
      "tiedosto": "nb/vesivuoto.ogg",
-     "tiiviste": "c3cb2d7e0b1f04de"
+     "tiiviste": "f5dfb0219510465c"
     },
     "en": {
-     "teksti": "Water leak! A sensor has detected water. Check it immediately.",
+     "teksti": "Attention! Attention! A water leak has been detected in the building! Check the leak immediately!",
      "tiedosto": "en/vesivuoto.ogg",
-     "tiiviste": "b714e41f247888eb"
+     "tiiviste": "ae4d979c5951d295"
     }
    }
   },
@@ -904,11 +914,143 @@
    "tila": "kaytossa",
    "lahde": "integraatio: paloturvasaannot.py testikuulutus",
    "osat": [
-    "testi_alku",
+    "koekaytto",
     "palo_savu",
     "*huone",
     "testi_loppu"
    ]
+  },
+  "halytys_kuitattu": {
+   "laji": "rauhallinen",
+   "ryhma": "halytykset",
+   "nimi": "Hälytys kuitattu",
+   "tila": "kaytossa",
+   "lahde": "integraatio: paloturva.py, kerran kuittauksesta",
+   "tekstit": {
+    "fi": {
+     "teksti": "Huomio. Hälytys on kuitattu. Varmistakaa, että tilanne on turvallinen.",
+     "tiedosto": "fi/halytys_kuitattu.ogg",
+     "tiiviste": "81201e1092a6a9e6"
+    },
+    "sv": {
+     "teksti": "Lystring. Larmet har kvitterats. Kontrollera att läget är säkert.",
+     "tiedosto": "sv/halytys_kuitattu.ogg",
+     "tiiviste": "57409a9be71e4140"
+    },
+    "da": {
+     "teksti": "Bemærk. Alarmen er kvitteret. Kontrollér, at situationen er sikker.",
+     "tiedosto": "da/halytys_kuitattu.ogg",
+     "tiiviste": "84dc6a1a8e5ef4c6"
+    },
+    "nb": {
+     "teksti": "Obs. Alarmen er kvittert. Kontroller at situasjonen er trygg.",
+     "tiedosto": "nb/halytys_kuitattu.ogg",
+     "tiiviste": "ea69f112daaca137"
+    },
+    "en": {
+     "teksti": "Attention. The alarm has been acknowledged. Make sure the situation is safe.",
+     "tiedosto": "en/halytys_kuitattu.ogg",
+     "tiiviste": "e556ce8856e27bda"
+    }
+   }
+  },
+  "halytys_ohi": {
+   "laji": "rauhallinen",
+   "ryhma": "halytykset",
+   "nimi": "Hälytys ohi",
+   "tila": "kaytossa",
+   "lahde": "integraatio: paloturva.py, kerran kun hälytys on kuitattu ja anturit ovat normaalit",
+   "tekstit": {
+    "fi": {
+     "teksti": "Huomio. Hälytys on päättynyt. Anturit eivät enää havaitse vaaraa.",
+     "tiedosto": "fi/halytys_ohi.ogg",
+     "tiiviste": "058111d24bede971"
+    },
+    "sv": {
+     "teksti": "Lystring. Larmet är över. Sensorerna upptäcker inte längre någon fara.",
+     "tiedosto": "sv/halytys_ohi.ogg",
+     "tiiviste": "3841850a8d55ef18"
+    },
+    "da": {
+     "teksti": "Bemærk. Alarmen er ophørt. Sensorerne registrerer ikke længere nogen fare.",
+     "tiedosto": "da/halytys_ohi.ogg",
+     "tiiviste": "908be5f22fb4d944"
+    },
+    "nb": {
+     "teksti": "Obs. Alarmen er over. Sensorene oppdager ikke lenger noen fare.",
+     "tiedosto": "nb/halytys_ohi.ogg",
+     "tiiviste": "88b0046456b820f4"
+    },
+    "en": {
+     "teksti": "Attention. The alarm has ended. The sensors no longer detect any danger.",
+     "tiedosto": "en/halytys_ohi.ogg",
+     "tiiviste": "66857128f0924459"
+    }
+   }
+  },
+  "koekaytto": {
+   "laji": "rauhallinen",
+   "tila": "kaytossa",
+   "lahde": "kokeilun ja palohälytyksen testin alku",
+   "tekstit": {
+    "fi": {
+     "teksti": "Huomio. Tämä on kuulutusten koekäyttö. Tilanne ei vaadi toimenpiteitä.",
+     "tiedosto": "fi/koekaytto.ogg",
+     "tiiviste": "9d52bc11bd10e38a"
+    },
+    "sv": {
+     "teksti": "Lystring. Detta är ett test av meddelandena. Situationen kräver inga åtgärder.",
+     "tiedosto": "sv/koekaytto.ogg",
+     "tiiviste": "cff2a8a32933d8ac"
+    },
+    "da": {
+     "teksti": "Bemærk. Dette er en test af meddelelserne. Situationen kræver ingen handling.",
+     "tiedosto": "da/koekaytto.ogg",
+     "tiiviste": "4efefa614b89d344"
+    },
+    "nb": {
+     "teksti": "Obs. Dette er en test av meldingene. Situasjonen krever ingen handling.",
+     "tiedosto": "nb/koekaytto.ogg",
+     "tiiviste": "541730b4fd069994"
+    },
+    "en": {
+     "teksti": "Attention. This is a test of the announcements. No action is required.",
+     "tiedosto": "en/koekaytto.ogg",
+     "tiiviste": "d8baebc5cebd99ea"
+    }
+   }
+  },
+  "hissi": {
+   "laji": "muu",
+   "tila": "ehdotus",
+   "lahde": "ei vielä käytössä: missä kodeissa on hissi",
+   "tekstit": {
+    "fi": {
+     "teksti": "Älkää käyttäkö hissiä!",
+     "tiedosto": "fi/hissi.ogg",
+     "tiiviste": "613c66a79673de12"
+    },
+    "sv": {
+     "teksti": "Använd inte hissen!",
+     "tiedosto": "sv/hissi.ogg",
+     "tiiviste": "b7caebefc1162daa"
+    },
+    "da": {
+     "teksti": "Brug ikke elevatoren!",
+     "tiedosto": "da/hissi.ogg",
+     "tiiviste": "32b9b5605d7fc47e"
+    },
+    "nb": {
+     "teksti": "Ikke bruk heisen!",
+     "tiedosto": "nb/hissi.ogg",
+     "tiiviste": "f325926eca498622"
+    },
+    "en": {
+     "teksti": "Do not use the lift!",
+     "tiedosto": "en/hissi.ogg",
+     "tiiviste": "c1340eb91fd428cd"
+    }
+   }
   }
  },
  "huoneet": {

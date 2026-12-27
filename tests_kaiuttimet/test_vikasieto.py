@@ -175,7 +175,7 @@ async def test_palo_soi_vaikka_puhe_ei_kelpaa(talo, bluez):
         async with Kuuntelija(k) as n:
             koodi, o = await talo("POST", "kuulutus", data=data, params={"laji": "palo", **lisa}, headers=WAV)
             assert koodi == 200 and o["varoitus"] and o["kaiuttimet"][0]["kuuluu"] is True
-            await odota(lambda: voima(n.data[-9600:], 3000) > 5000, 5, "hälytysääni soi")
+            await odota(lambda: voima(n.data[-9600:], 900) > 1500, 5, "hälytysääni soi")
         await talo("POST", "palo/ohi")
         await odota(lambda: not next(iter(talo.p.kaiuttimet.values())).kuuluttaja.varattu)
     koodi, o = await talo("POST", "kuulutus", {"laji": "palo", "voimakkuus": "kova", "kaiuttimet": 5})

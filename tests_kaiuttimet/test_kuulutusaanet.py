@@ -12,6 +12,7 @@ from pathlib import Path
 
 import pytest
 
+from kaiuttimet import kuulutus as km
 from kaiuttimet import kuulutusaanet as K
 from kaiuttimet.kuulutus import LAJIT
 from kaiuttimet.purku import lue_aani
@@ -63,15 +64,15 @@ def test_luettelo_on_ehea():
         if "osat" in k:
             assert set(k["osat"]) - {"*huone"} <= set(L["kuulutukset"]), a
             continue
-        assert set(k["tekstit"]) == set(K.KIELET) == set(L["kielet"]), a
+        assert set(k["tekstit"]) == ({"en"} if a == K.EVAC else set(K.KIELET)) and set(K.KIELET) == set(L["kielet"]), a
         for kieli, t in k["tekstit"].items():
             assert t["tiiviste"] == T.tiiviste(kieli, t["teksti"]), (a, kieli)
             assert t["teksti"] == t["teksti"].strip() and t["teksti"][-1] in ".!", (a, kieli)
     for a, k in L["kuulutukset"].items():
-        assert k["laji"] in ("palo", "sauna", "vesi", "muu") and k["tila"] in ("kaytossa", "tapahtuma", "ehdotus") and k["lahde"], a
-        assert k["laji"] in LAJIT or k["laji"] == "vesi", a
+        assert k["laji"] in ("palo", "sauna", "vesi", "rauhallinen", "muu") and k["tila"] in ("kaytossa", "tapahtuma", "ehdotus") and k["lahde"], a
+        assert k["laji"] in (*LAJIT, "rauhallinen"), a
         assert ("ryhma" in k) == ("nimi" in k) and k.get("ryhma", "muut") in L["ryhmat"], a
-    assert {a for a, k in L["kuulutukset"].items() if "ryhma" not in k} == {"testi_alku", "testi_loppu", "palo_testi"}
+    assert {a for a, k in L["kuulutukset"].items() if "ryhma" not in k} == {"evac", "hissi", "koekaytto", "palo_ohi", "testi_alku", "testi_loppu", "palo_testi"}
     assert list(L["ryhmat"].values()) == ["Sauna", "Kodinkoneet", "Hälytykset", "Muut"]
 
 
@@ -80,12 +81,11 @@ def test_huoneen_nimi_kuuluu_yhdelle_huoneelle():
     assert len(nimet) == len(set(nimet))
 
 
-def test_palokuulutus_mahtuu_lyhimpaan_toistovaliin():
-    # Paloturvan lyhin toistoväli on 15 s: merkkiääni 3,4 s, puhe noin 13 merkkiä sekunnissa.
-    for kieli in K.KIELET:
-        huone = max(len(h["tekstit"][kieli]["teksti"]) for h in L["huoneet"].values())
-        for a in ("palo_savu", "palo_haka", "palo_kaasu"):
-            assert 3.4 + (len(L["kuulutukset"][a]["tekstit"][kieli]["teksti"]) + huone) / 13 < 15, (a, kieli)
+def test_halytys_kolmella_kielella_mahtuu_kestoon():
+    # Merkkiääni 3,4 s, puhe noin 13 merkkiä sekunnissa ja kolme huonetta joka kielellä.
+    for a in ("palo_savu", "palo_haka", "palo_kaasu", "vesivuoto"):
+        merkit = sum(len(L["kuulutukset"][a]["tekstit"][k]["teksti"]) + 3 * max(len(h["tekstit"][k]["teksti"]) for h in L["huoneet"].values()) for k in K.KRIITTISET_KIELET)
+        assert 7 + merkit / 13 < km.KESTO_MAX_S, a
 
 
 # ── Haku ──
@@ -104,8 +104,8 @@ def test_haku_huoneella_ja_ilman(kansio):
     assert h("palo_savu", "fi", ["Makuuhuone 2"]) == h("palo_savu", "fi", ["Keittiö", "Papan verstas"]) == ["palo_savu"]
     assert h("palo_savu", "fi", ["Keittiö", "Olohuone", "Sauna", "WC"]) == ["palo_savu"]
     assert h("sauna_lammin", "fi", ["Sauna"]) == ["sauna_lammin"]
-    assert h("palo_testi", "fi", ["Sauna"]) == ["testi_alku", "palo_savu", "huone_sauna", "testi_loppu"]
-    assert h("palo_testi", "fi") == ["testi_alku", "palo_savu", "testi_loppu"]
+    assert h("palo_testi", "fi", ["Sauna"]) == ["koekaytto", "palo_savu", "huone_sauna", "testi_loppu"]
+    assert h("palo_testi", "fi") == ["koekaytto", "palo_savu", "testi_loppu"]
 
 
 def test_puuttuva_on_none_eika_virhe(kansio, tmp_path):
@@ -151,19 +151,22 @@ def test_ilman_purkukirjastoa_ei_kaadu(kansio, monkeypatch):
 def test_luettelo_sovellukselle(kansio):
     rivit = {r["avain"]: r for r in K.luettelo_ulos("fi", kansio)}
     assert rivit["sauna_lammin"] == {"avain": "sauna_lammin", "ryhma": "sauna", "ryhman_nimi": "Sauna", "nimi": "Sauna on lämmin", "laji": "sauna",
-                                     "teksti": "Sauna on lämmin.", "puhuttava": "Sauna on lämmin.", "valmis": True}
+                                     "teksti": "Sauna on lämmin.", "puhuttava": "Sauna on lämmin.", "valmis": True, "kriittinen": False, "kielet": ["fi"]}
     p = rivit["palo_haka"]                                            # puhepalvelu lukee koko testin, sivulla näkyy vain kuulutus
-    assert p["teksti"].startswith("Häkähälytys") and p["puhuttava"].startswith("Tämä on palohälytyksen testi.") and p["teksti"] in p["puhuttava"] and p["puhuttava"].endswith("vain testi.")
-    assert "testi_alku" not in rivit and all(r["valmis"] for r in rivit.values())
-    assert not any(r["valmis"] for r in K.luettelo_ulos("sv", kansio)) and K.luettelo_ulos("de", kansio) == []
-    (kansio / "fi/testi_alku.ogg").unlink()                           # palohälytystä ei voi kuunnella ilman testin alkua
-    assert {r["avain"] for r in K.luettelo_ulos("fi", kansio) if not r["valmis"]} == {"palo_savu", "palo_haka", "palo_kaasu"}
+    assert p["teksti"].startswith("Huomio! Huomio! Kiinteistössä on häkähälytys!") and p["puhuttava"].startswith("Huomio. Tämä on kuulutusten koekäyttö.") and p["teksti"] in p["puhuttava"] and p["puhuttava"].endswith("vain testi.")
+    assert "koekaytto" not in rivit and all(r["valmis"] for r in rivit.values())
+    assert p["kriittinen"] is True and p["kielet"] == ["fi"]
+    # Kriittinen soi samoilla kielillä valinnasta riippumatta, joten rauhallinen on valmis suomen äänellä. Hälytyksen testin loppu tarvitaan omalla kielellä.
+    assert [r["avain"] for r in K.luettelo_ulos("sv", kansio) if r["valmis"]] == ["halytys_kuitattu", "halytys_ohi"] and K.luettelo_ulos("de", kansio) == []
+    (kansio / "fi/koekaytto.ogg").unlink()                            # hälytystä ei voi kuunnella ilman testin alkua
+    assert {r["avain"] for r in K.luettelo_ulos("fi", kansio) if not r["valmis"]} == {"palo_savu", "palo_haka", "palo_kaasu", "vesivuoto"}
 
 
 def test_palohalytys_kuunnellaan_aina_testina(kansio):
-    assert K.kokeilun_osat("palo_haka", kansio) == ["testi_alku", "palo_haka", "testi_loppu"]
+    assert K.kokeilun_osat("palo_haka", kansio) == K.kokeilun_osat("vesivuoto", kansio)[:1] + ["palo_haka", "testi_loppu"]
+    assert K.kokeilun_osat("vesivuoto", kansio) == ["koekaytto", "vesivuoto", "testi_loppu"]
     assert K.kokeilun_osat("sauna_lammin", kansio) == ["sauna_lammin"]
-    assert [K.kokeilun_osat(x, kansio) for x in ("testi_alku", "keksitty", None, ["a"])] == [None] * 4
+    assert [K.kokeilun_osat(x, kansio) for x in ("koekaytto", "keksitty", None, ["a"])] == [None] * 4
 
 
 # ── Tekijätyökalu ──
@@ -362,7 +365,7 @@ def test_asetuksia_eika_tunnuksia_ei_ole_repossa():
 # ── Valmiit äänet palvelimelta ──
 
 #: Sama luku on laskuhelpostin testissä test/kuulutustekstit.mjs. 🔴 Muuta teksti ja tämä kumpaankin repoon: muuten valmista ääntä ei löydy.
-TEKSTIT = "3d27fa8de7079fb4"
+TEKSTIT = "9c827ebbf57247dc"
 
 
 def test_tekstit_ovat_samat_kuin_palvelimella():
@@ -371,13 +374,17 @@ def test_tekstit_ovat_samat_kuin_palvelimella():
     d["sauna_lammin"]["sv"] += " "
     assert T.tekstien_tiiviste(d) != TEKSTIT and T.tekstierot(L, {"tekstit": d}) == ["sauna_lammin (sv)"]
     del d["huone_sauna"]
-    assert len(T.tekstierot(L, {"tekstit": d})) == 6 and len(T.tekstierot(L, {})) == 225
+    assert len(T.tekstierot(L, {"tekstit": d})) == 6 and len(T.tekstierot(L, {})) == 246
 
 
 def test_palvelimen_tiiviste_on_sama_kaava():
     """Arvot on laskettu laskuhelpostin omalla funktiolla (Node)."""
     assert T.palvelintiiviste("Sauna.", "fi", "Aani1", "eleven_v4", {}) == "ccc7a74e78a09c2c168584bab941e7eb"
+    assert T.palvelintiiviste("A.", "fi", "X", "m", {"s": 1.0}) == T.palvelintiiviste("A.", "fi", "X", "m", {"s": 1})      # JavaScript: 1
     assert T.palvelintiiviste("Kök «a»: 5 °C", "sv", "Aani1", "eleven_v4", {"stability": 0.5, "a": True}) == "d8a37a0c3931ce300ebe6946e674423a"
+
+
+KRIITTISEN_ASETUKSET = {"ohjaus": "[firm]", "stability": 1.0}
 
 
 @pytest.fixture
@@ -385,7 +392,7 @@ def lp(monkeypatch, pieni, tmp_path):
     """Tynkä laskuposti.com. `tiedostot` = {tiiviste: mp3}, `jono` = virheet ennen oikeaa vastausta."""
     class P:
         tiedostot, jono, haut = {}, [], []
-        d = {"vaihe": 2, "valinta": {"kaikki": "a"}, "mallit": ["m1", "m2"], "asetukset": {}, "aanet": [{"tunnus": "a", "id": "ID1", "vara_id": "ID2"}, {"tunnus": "b", "id": "ID3", "vara_id": "ID4"}]}
+        d = {"vaihe": 2, "valinta": {"kriittinen": "a", "muut": "b"}, "kriittiset": ["palo_savu"], "mallit": ["m1", "m2"], "asetukset": {}, "asetukset_kriittinen": KRIITTISEN_ASETUKSET, "aanet": [{"tunnus": "a", "id": "ID1", "vara_id": "ID2"}, {"tunnus": "b", "id": "ID3", "vara_id": "ID4"}]}
         mp3 = pakkaa(pcm(3.0, hiljaa=1.0), 24000, "-ar", "44100", "-c:a", "libmp3lame", "-f", "mp3")
 
         @classmethod
@@ -396,7 +403,7 @@ def lp(monkeypatch, pieni, tmp_path):
 
         @classmethod
         def lisaa(cls, kieli, aani="ID1", malli="m1", data=None):
-            cls.tiedostot[T.palvelintiiviste(T.tekstit(pieni.luettelo)["palo_savu"][kieli], kieli, aani, malli, {})] = data or cls.mp3
+            cls.tiedostot[T.palvelintiiviste(T.tekstit(pieni.luettelo)["palo_savu"][kieli], kieli, aani, malli, KRIITTISEN_ASETUKSET)] = data or cls.mp3
 
     class Kasittelija(BaseHTTPRequestHandler):
         def log_message(self, *_a):
@@ -426,6 +433,12 @@ def lp(monkeypatch, pieni, tmp_path):
     s.server_close()
 
 
+def test_aani_ja_saadot_lajeittain():
+    d = {"vaihe": 2, "valinta": {"kriittinen": "a", "muut": "b"}, "kriittiset": ["palo_savu"], "rauhalliset": ["halytys_ohi"], "mallit": ["m"], "aanet": [{"tunnus": "a", "id": "A"}, {"tunnus": "b", "id": "B"}],
+         "asetukset": {"s": 1}, "asetukset_kriittinen": {"s": 2}, "asetukset_rauhallinen": {"s": 3}}
+    assert [(x["aani"], x["asetukset"]["s"]) for a in ("palo_savu", "halytys_ohi", "sauna_lammin") for x in T.palvelimen_aanet(d, T.aanilaji(d, a))] == [("A", 2), ("A", 3), ("B", 1)]
+
+
 def test_haku_palvelimelta(lp, pieni, capsys):
     lp.lisaa("fi", "ID2", "m2")                                              # palvelin joutui ottamaan varaäänen ja toisen mallin
     assert lp.aja() == 1 and "ei ole vielä 1 ääntä, esim. nb/palo_savu.ogg" in capsys.readouterr().out
@@ -433,16 +446,17 @@ def test_haku_palvelimelta(lp, pieni, capsys):
     lp.lisaa("nb", "ID2", "m2")
     lp.haut.clear()
     lp.jono[:] = [(503, b"x")]
-    assert lp.aja() == 0 and all(T.palvelintiiviste(pieni.luettelo["kuulutukset"]["palo_savu"]["tekstit"]["fi"]["teksti"], "fi", "ID2", "m2", {}) not in x for x in lp.haut)
+    assert lp.aja() == 0 and all(T.palvelintiiviste(pieni.luettelo["kuulutukset"]["palo_savu"]["tekstit"]["fi"]["teksti"], "fi", "ID2", "m2", KRIITTISEN_ASETUKSET) not in x for x in lp.haut)
     assert pieni.aja("--tarkista") == 0
     lp.haut.clear()
     assert lp.aja() == 0 and not lp.haut                                     # mikään ei muuttunut
     (pieni.kansio / "fi/palo_savu.ogg").write_bytes(b"OggS")                 # rikkoutunut haetaan uudelleen
     assert lp.aja() == 0 and pieni.aja("--tarkista") == 0
-    lp.d["valinta"] = {"kaikki": "a", "nb": "b"}                             # ääni vaihtui yhdestä kielestä
+    lp.d["valinta"] = {"kriittinen": "b", "muut": "a"}                       # hälytysten ääni vaihtui
+    lp.lisaa("fi", "ID3")
     lp.lisaa("nb", "ID3")
     lp.haut.clear()
-    assert lp.aja() == 0 and len(lp.haut) == 1
+    assert lp.aja() == 0 and len(lp.haut) == 2
     assert not any(x in (pieni.kansio / "tehdyt.json").read_text() for x in ("ID2", "ID3", "m2"))
 
 
@@ -453,11 +467,18 @@ def test_haku_palvelimelta_pysahtyy_ajoissa(lp, pieni):
     lp.d |= {"vaihe": 2, "valinta": None}
     with pytest.raises(T.Virhe, match="ei ole vielä valittu"):
         lp.aja()
-    lp.d |= {"valinta": {"kaikki": "a"}, "tekstit": {"palo_savu": {"fi": "Muu teksti."}}}
+    lp.d |= {"valinta": {"kriittinen": "a", "muut": None}, "tekstit": {"palo_savu": {"fi": "Muu teksti."}}}
     with pytest.raises(T.Virhe, match="Tekstit eivät ole samat"):
         lp.aja()
     assert not lp.haut
     lp.d.pop("tekstit")
+    with pytest.raises(T.Virhe, match="ei ole vielä valittu"):               # muiden ääni on yhä auki
+        lp.aja()
+    lp.d |= {"valinta": {"kriittinen": "a", "muut": "a"}, "kriittiset": []}
+    with pytest.raises(T.Virhe, match="eivät ole kriittisiä: palo_savu"):
+        lp.aja()
+    assert not lp.haut
+    lp.d["kriittiset"] = ["palo_savu"]
     for vastaus, sana in (((200, b"<html>" + bytes(4000)), "ei ole mp3"), ((302, b""), "vastasi 302"), ((403, b""), "vastasi 403"), ((200, b"\xff\xfb" + bytes(T.MP3_MAX)), "ei ole mp3")):
         lp.jono[:] = [vastaus]
         with pytest.raises(T.Virhe, match=sana):

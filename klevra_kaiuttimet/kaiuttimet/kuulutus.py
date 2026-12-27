@@ -23,8 +23,8 @@ from .virheet import Virhe
 
 _LOKI = logging.getLogger(__name__)
 
-LAJIT = {"palo": 100, "sauna": 45, "muu": 40}     # oletusvoimakkuus
-MUSIIKKI = {"palo": 0.0, "kokeilu": 0.15}         # musiikin taso kuulutuksen aikana, muuten 0,15
+LAJIT = {"palo": 100, "vesi": 80, "sauna": 45, "muu": 40}     # oletusvoimakkuus
+MUSIIKKI = {"palo": 0.0, "vesi": 0.0, "kokeilu": 0.15}         # musiikin taso kuulutuksen aikana, muuten 0,15
 PALO_VALI_MAX_S = 300      # pisin kuulutusväli, jota tuetaan
 PALO_PITO_MIN_S = 90
 PALO_PITO_S = 2 * PALO_VALI_MAX_S + 30   # kun kutsuja ei kerro väliään: yksi kuulutus saa jäädä välistä
@@ -52,6 +52,7 @@ class Kuulutus:
     laji: str
     voimakkuus: int | None        # None = kaiuttimen oma taso (kokeiluääni)
     aanet: list
+    toisto: bool = False          # palo ja vesi: sama ääni alusta uudelleen, kunnes hälytys päätetään
     id: str = field(default_factory=lambda: "a_" + secrets.token_hex(3))
 
 
@@ -60,6 +61,7 @@ class _Vuoro:
 
     def __init__(self, k, alkoi):
         self.laji, self.voimakkuus, self.aanet, self.alkoi = k.laji, k.voimakkuus, k.aanet, alkoi
+        self.toisto = k.toisto
         self.nostettu = True          # muuttuu, jos tason nosto ei onnistunut
 
     def kerro(self, onnistui):
@@ -95,9 +97,37 @@ def _savel(jaksot, taajuus=24000):
     return Aani(taajuus, 1, ulos.tobytes())
 
 
+def _merkki(pari, taajuus=44100):
+    """Hälytyksen merkkiääni: 0,4 s hiljaisuutta ja `pari` = [(Hz alussa, Hz lopussa, sekuntia)] kolmesti. 0 Hz on tauko.
+
+    Samat äänet kuin laskuhelpostin tyokalut/evakuointiaani.mjs, jotka Niko kuuli näytesivulla (27.12.2026). Taso on täällä korkeampi, koska hälytyksen on kuuluttava."""
+    pala = array("h")
+    for hz, loppu, kesto in pari:
+        n, vaihe = int(taajuus * kesto), 0.0
+        for i in range(n):
+            s = i / taajuus
+            vaihe += 2 * math.pi * (hz + (loppu - hz) * s / kesto) / taajuus
+            reuna = max(0.0, min(1.0, s / 0.008, (kesto - s) / 0.008))
+            pala.append(int(29000 * reuna * (math.sin(vaihe) + 0.45 * math.sin(2 * vaihe) + 0.3 * math.sin(3 * vaihe)) / 1.75) if hz else 0)
+    return Aani(taajuus, 1, bytes(int(0.4 * taajuus) * 2) + pala.tobytes() * 3)
+
+
+def _gongi(taajuus=44100):
+    """Rauhallisten kuulutusten alku: kaksi pehmeää, laskevaa lyöntiä. Sama ääni kuin laskuhelpostin tyokalut/evakuointiaani.mjs."""
+    ulos = array("h", bytes(int(0.4 * taajuus) * 2))
+    for kesto, hz in ((0.6, 587), (1.4, 440)):
+        for i in range(int(taajuus * kesto)):
+            s = i / taajuus
+            soi = sum(v * math.exp(-h * s) * math.sin(2 * math.pi * hz * k * s) for k, v, h in ((1, 1, 3), (2, 0.35, 5), (2.76, 0.2, 7)))
+            ulos.append(int(20000 * max(0.0, min(1.0, s / 0.005, (kesto - s) / 0.05)) * soi / 1.6))
+    return Aani(taajuus, 1, ulos.tobytes() + bytes(int(0.2 * taajuus) * 2))
+
+
 # Alku on hiljainen, koska moni Bluetooth-kaiutin herää vasta, kun ääni alkaa, ja nielaisee ensimmäiset sadat millisekunnit.
 MERKIT = {
-    "palo": _savel([(0, 0.4, 0)] + ([(3000, 0.5, 0.9), (0, 0.5, 0)] * 3)),   # kolmen piippauksen palohälytyskuvio
+    "palo": _merkki([(650, 1150, 0.5), (0, 0, 0.5)]),                        # evakuointimerkin rytmi (ISO 8201)
+    "vesi": _merkki([(660, 660, 0.22), (440, 440, 0.22), (0, 0, 0.26)]),     # ei evakuointimerkki: asunnosta ei tarvitse poistua
+    "rauhallinen": _gongi(),
     "sauna": _savel([(0, 0.4, 0), (659, 0.18, 0.5), (880, 0.35, 0.5), (0, 0.2, 0)]),
     "muu": _savel([(0, 0.4, 0), (784, 0.25, 0.5), (0, 0.15, 0)]),
     "kokeilu": _savel([(0, 0.4, 0), (523, 0.2, 0.5), (659, 0.2, 0.5), (784, 0.4, 0.5), (0, 0.2, 0)]),
@@ -144,10 +174,12 @@ class Kuuluttaja:
         self.jono = []
         self.nyt = None
         self.palo = False           # palovaihe: taso pidetään ylhäällä ja musiikki hiljaa kuulutusten välissä
+        self.vesi = False           # vesivuotovaihe: vesikuulutus toistuu
         self.virhe = None
         self.vapaana = False        # oma ääni ei kuulu: Music Assistant käyttää kaiutinta, vaikka palovaihe on päällä
         self.tasolla = False        # vapaana, mutta palon taso on yhä ylhäällä ja musiikki vaimennettu käyttäjän tasolle
         self._lainassa = None
+        self._loppu = False               # pysäytetty: toistuva hälytys ei enää jatku
         self._tehtava = None
         self._seis = threading.Event()
         self._lukko = asyncio.Lock()      # tason nosto ja palautus eivät saa mennä päällekkäin
@@ -167,7 +199,7 @@ class Kuuluttaja:
         return k is not None and k.alkoi.done() and k.alkoi.result() and time.monotonic() <= self._valmis_viim
 
     def lisaa(self, k):
-        silmukka = asyncio.get_running_loop()
+        silmukka, self._loppu = asyncio.get_running_loop(), False
         k = _Vuoro(k, silmukka.create_future())
         if k.laji == "palo":
             self.palo = True
@@ -176,7 +208,16 @@ class Kuuluttaja:
             self.jono = [k]
             if self.nyt is not None and (self.nyt.laji != "palo" or time.monotonic() > self._valmis_viim):
                 self._seis.set()
-        elif self.palo or len(self.jono) >= JONO_MAX:
+        elif self.palo:
+            return None
+        elif k.laji == "vesi":
+            self.vesi = True
+            for vanha in self.jono:           # toisto korvaa odottavan, muuten samat kuulutukset kasaantuisivat
+                vanha.kerro(False)
+            self.jono = [k]
+            if self.nyt is not None and self.nyt.laji != "vesi":
+                self._seis.set()              # hälytys ei odota tavallisen kuulutuksen loppua
+        elif self.vesi or len(self.jono) >= JONO_MAX:
             return None
         else:
             self.jono.append(k)
@@ -184,18 +225,29 @@ class Kuuluttaja:
             self._tehtava = silmukka.create_task(self._aja())
         return k.alkoi
 
+    def _poista(self, laji):
+        for k in self.jono:
+            if k.laji == laji:
+                k.kerro(False)
+        self.jono = [k for k in self.jono if k.laji != laji]
+
+    def vesi_ohi(self):
+        """Vesikuulutus katkeaa heti. Taso ja musiikki palautuvat jonon lopuksi."""
+        self.vesi = False
+        self._poista("vesi")
+        if self.nyt is not None and self.nyt.laji == "vesi":
+            self._seis.set()
+
     async def palo_ohi(self):
         self.palo = False
-        for k in self.jono:
-            if k.laji == "palo":
-                k.kerro(False)
-        self.jono = [k for k in self.jono if k.laji != "palo"]
+        self._poista("palo")
         if self.nyt is not None and self.nyt.laji == "palo":
             self._seis.set()
         elif self.nyt is None:
             await self._lepo()
 
     async def pysayta(self):
+        self._loppu = True
         for k in self.jono:
             k.kerro(False)
         self.jono = []
@@ -223,7 +275,10 @@ class Kuuluttaja:
     async def _aja(self):
         while self.jono:
             while self.jono:
-                await self._yksi(self.jono.pop(0))
+                k = self.jono.pop(0)
+                loppuun = await self._yksi(k)
+                if loppuun and k.toisto and not self.jono and not self._loppu and getattr(self, k.laji):
+                    self.jono.append(_Vuoro(k, asyncio.get_running_loop().create_future()))
             if not self.palo:
                 await self._lepo()          # tämän aikana voi tulla uusi kuulutus, siksi jono tarkistetaan uudelleen
 
@@ -301,6 +356,7 @@ class Kuuluttaja:
         self._seis = seis = threading.Event()
         self._valmis_viim = time.monotonic() + sum(a.kesto_s for a in k.aanet) + 3
         vahti = asyncio.create_task(self._vahdi(k))
+        loppuun = False                # soiko koko kuulutus
         try:
             nielu = self.nielu()
             if not nielu:
@@ -312,6 +368,8 @@ class Kuuluttaja:
                     k.nostettu = await self._nosta(k)
                 if not await self._soita(nielu, aani, seis, k):
                     break
+            else:
+                loppuun = True
             self.virhe = None
         except AaniVirhe as e:
             self.virhe = str(e)
@@ -323,6 +381,7 @@ class Kuuluttaja:
             k.kerro(False)            # ei vaikuta, jos alkaminen on jo kerrottu
             await asyncio.gather(vahti, return_exceptions=True)
             self.nyt = None
+        return loppuun
 
     async def _soita(self, nielu, aani, seis, k):
         if self._kesken is not None and not self._kesken.done():

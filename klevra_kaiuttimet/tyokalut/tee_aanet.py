@@ -309,20 +309,29 @@ def tekstierot(luettelo, palvelin):
                   if a.get(avain, {}).get(kieli) != b.get(avain, {}).get(kieli))
 
 
+def _js(x):
+    """JavaScript kirjoittaa luvun 1.0 muodossa 1."""
+    return int(x) if isinstance(x, float) and x.is_integer() else x
+
+
 def palvelintiiviste(teksti, kieli, aani, malli, asetukset):
     """Tiedoston nimi palvelimella. 🔴 Sama kaava kuin laskuhelpostin src/services/kuulutusaanet.js `tiiviste`."""
-    d = [teksti, kieli, aani, malli, [[k, asetukset[k]] for k in sorted(asetukset)], HAKUMUOTO]
+    d = [teksti, kieli, aani, malli, [[k, _js(asetukset[k])] for k in sorted(asetukset)], HAKUMUOTO]
     return hashlib.sha256(json.dumps(d, ensure_ascii=False, separators=(",", ":")).encode()).hexdigest()[:32]
 
 
-def palvelimen_aanet(palvelin, kieli):
-    """Vaihtoehdot, joilla palvelin on voinut tehdä kielen äänet: valittu ääni tai sen vara, ja kukin malli."""
-    valinta = palvelin.get("valinta") or {}
-    tunnus = valinta.get(kieli) or valinta.get("kaikki")
+def aanilaji(palvelin, avain):
+    return next((x for x in ("kriittinen", "rauhallinen") if avain in (palvelin.get("kriittiset" if x == "kriittinen" else "rauhalliset") or [])), "muut")
+
+
+def palvelimen_aanet(palvelin, laji):
+    """Vaihtoehdot, joilla palvelin on voinut tehdä äänet: lajin (kriittinen, rauhallinen, muut) ääni tai sen vara, ja kukin malli."""
+    tunnus = (palvelin.get("valinta") or {}).get("muut" if laji == "muut" else "kriittinen")
+    asetukset = (palvelin.get(f"asetukset_{laji}") if laji != "muut" else None) or palvelin.get("asetukset") or {}
     a = next((x for x in palvelin.get("aanet") or [] if x.get("tunnus") == tunnus), None)
     if palvelin.get("vaihe") != 2 or a is None:
-        raise Virhe("Palvelimen luettelossa ääntä ei ole vielä valittu (vaihe 2 ja valinta).")
-    return [{"aani": x, "malli": m, "asetukset": palvelin.get("asetukset") or {}} for x in (a.get("id"), a.get("vara_id")) if x for m in palvelin["mallit"]]
+        raise Virhe("Palvelimen luettelossa ääntä ei ole vielä valittu (vaihe 2, valinta.kriittinen ja valinta.muut).")
+    return [{"aani": x, "malli": m, "asetukset": asetukset} for x in (a.get("id"), a.get("vara_id")) if x for m in palvelin["mallit"]]
 
 
 def hae_mp3(osoite, tv, nuku=time.sleep):
@@ -352,11 +361,15 @@ def palvelimelta(luettelo, palvelin, tehdyt, kansio, kielet, osoite):
     erot = tekstierot(luettelo, palvelin)
     if erot:
         raise Virhe(f"Tekstit eivät ole samat palvelimen luettelossa: {', '.join(erot[:5])}. Korjaa ensin luettelot.")
-    omat = {k: palvelimen_aanet(palvelin, k) for k in kielet}
+    kriittiset = set(palvelin.get("kriittiset") or [])
+    halytykset = {a for a, k in luettelo["kuulutukset"].items() if k.get("laji") in ("palo", "vesi") or a == "evac"}
+    if halytykset - kriittiset:
+        raise Virhe(f"Palvelimen luettelossa nämä eivät ole kriittisiä: {', '.join(sorted(halytykset - kriittiset))}.")
+    omat = {k: palvelimen_aanet(palvelin, k) for k in ("kriittinen", "rauhallinen", "muut")}
     rivit, viat, puuttuu = patkat(luettelo, kielet), [], []
-    for i, (kieli, _avain, t) in enumerate(rivit, 1):
+    for i, (kieli, avain, t) in enumerate(rivit, 1):
         nimi, polku, vanha = t["tiedosto"], kansio / t["tiedosto"], tehdyt.get(t["tiedosto"]) or {}
-        vaihdot = [(palvelintiiviste(t["teksti"], kieli, **a), a) for a in omat[kieli]]
+        vaihdot = [(palvelintiiviste(t["teksti"], kieli, **a), a) for a in omat[aanilaji(palvelin, avain)]]
         if polku.is_file() and vanha.get("lahde") in [x for x, _a in vaihdot] and vanha.get("sha256") == hashlib.sha256(polku.read_bytes()).hexdigest():
             continue
         try:
@@ -369,7 +382,7 @@ def palvelimelta(luettelo, palvelin, tehdyt, kansio, kielet, osoite):
             viimeistele(data, polku)
         except Virhe as e:
             raise Virhe(f"{nimi}: {e} Aja uudelleen, niin työ jatkuu tästä.") from None
-        omat[kieli].sort(key=lambda x: x != a)              # sama ääni ja malli löytyvät todennäköisesti myös seuraaville
+        omat[aanilaji(palvelin, avain)].sort(key=lambda x: x != a)              # sama ääni ja malli löytyvät todennäköisesti myös seuraaville
         tehdyt[nimi] = {"teksti": tiiviste(kieli, t["teksti"]), "aani": aanitiiviste(a), "lahde": tv,
                         "sha256": hashlib.sha256(polku.read_bytes()).hexdigest(), "kesto_s": round(mittaa(polku)[0], 2)}
         kirjoita(kansio / "tehdyt.json", dict(sorted(tehdyt.items())))

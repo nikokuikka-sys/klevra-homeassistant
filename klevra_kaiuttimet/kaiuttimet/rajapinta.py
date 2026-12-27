@@ -155,6 +155,8 @@ async def _kuulutus(p):
                  "huoneet": [x for x in huoneet if isinstance(x, str)] if isinstance(huoneet, list) else []}
     if palo:
         asetukset.update(_palotiedot(o))
+    elif laji == "vesi":
+        asetukset["vali_s"] = _palotiedot(o)["vali_s"]
     return laji, aani, asetukset
 
 
@@ -292,6 +294,11 @@ def sovellus(palvelu):
         o = await _runko(p)
         await palvelu.palo_ohi(str(o["halytys"])[:64] if o.get("halytys") else None)
         return web.json_response({"palo_kaynnissa": bool(palvelu.palo_asti)})
+
+    @r.post("/api/v1/vesi/ohi")
+    async def vesi_ohi(_p):
+        palvelu.vesi_ohi()
+        return web.json_response({"vesi_kaynnissa": False})
 
     app.add_routes(r)
     return app
