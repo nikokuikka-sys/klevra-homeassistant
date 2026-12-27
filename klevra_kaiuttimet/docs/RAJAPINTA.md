@@ -42,6 +42,7 @@ Virhevastaus on aina samaa muotoa. `viesti` ja `ohje` ovat valmista näytettäv�
 | `ei_yhteytta` | 409 | toiminto vaatii yhdistetyn kaiuttimen |
 | `ei_vastaa` | tehtävässä / tilassa | kaiutin on sammuksissa tai liian kaukana |
 | `varattu_toisella` | tehtävässä / tilassa | kaiutin on **ehkä** kiinni toisessa laitteessa (Bluetooth ei kerro tätä varmasti) |
+| `yhteys_katkesi` | tehtävässä / tilassa | kaiutin hyväksyi liittämisen, mutta katkaisi yhteyden toistuvasti |
 | `paritus_epaonnistui` | tehtävässä / tilassa | kaiutin hylkäsi parituksen tai paritus on vanhentunut |
 | `ei_aanilaite` | tehtävässä | laite ei vastaanota ääntä (A2DP) |
 | `aani_ei_valmis` | tehtävässä / tilassa | Bluetooth yhdistyi, mutta Home Assistantin ääni ei löytänyt kaiutinta |
