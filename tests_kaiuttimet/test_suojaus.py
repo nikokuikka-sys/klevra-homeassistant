@@ -60,3 +60,23 @@ async def test_virheet_ovat_suomea_ja_jsonia(suljettu):
                                       ("/api/v1/kaiuttimet", "POST", '{"osoite":"../x","nimi":"A"}', 400)):
         koodi, runko = await pyyda(suljettu, "127.0.0.2", polku, tapa, data=data, headers=json_)
         assert (koodi, '"virhe"' in runko) == (odotus, True), polku
+
+
+async def test_saman_laitteen_kotiverkon_osoite_kelpaa_vain_avaimella(suljettu, monkeypatch):
+    """Docker vaihtaa Home Assistantin pyynnön lähettäjäksi laitteen oman osoitteen (Niko 27.12.2026)."""
+    from kaiuttimet import verkko
+    monkeypatch.setattr(verkko, "omat_osoitteet", lambda: {"127.0.0.9"})
+    assert (await pyyda(suljettu, "127.0.0.9", headers=BEARER))[0] == 200
+    assert (await pyyda(suljettu, "127.0.0.9"))[0] == 401
+    assert (await pyyda(suljettu, "127.0.0.9", "/", headers=BEARER))[0] == 403      # sivu vain Home Assistantin kautta
+    assert (await pyyda(suljettu, "127.0.0.10", headers=BEARER))[0] == 403          # toinen laite kotiverkossa
+
+
+def test_omat_osoitteet_luetaan_laitteelta(monkeypatch):
+    from types import SimpleNamespace as N
+
+    from kaiuttimet import verkko
+    ip = lambda a, v4=True: N(ip=a, is_IPv4=v4)
+    monkeypatch.setattr(verkko.ifaddr, "get_adapters", lambda: [N(ips=[ip("127.0.0.1")]), N(ips=[ip("198.51.100.5"), ip(("fe80::1", 0, 2), False)])])
+    assert verkko.omat_osoitteet() == {"198.51.100.5"}
+    assert verkko.tama_laite("198.51.100.5") and not verkko.tama_laite("198.51.100.6") and not verkko.tama_laite(None)

@@ -1,5 +1,10 @@
 # Muutokset
 
+## 0.1.2 (27.12.2026)
+
+- Klevra Home saa yhteyden kaiuttimiin heti asennuksen jälkeen. Aiemmin asennus päättyi tekstiin «asennettiin, mutta se ei vastaa».
+- Sama korjaus koskee kaiuttimen liittämistä Music Assistantiin.
+
 ## 0.1.1 (27.12.2026)
 
 - Jos palohälytys ei ala soida kaiuttimesta suoraan, Music Assistant saa kaiuttimen heti käyttöönsä. Klevran varalla oleva kuulutus kuuluu silloin,
