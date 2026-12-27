@@ -32,6 +32,12 @@ def voima(data, hz, taajuus=48000):
     return math.sqrt(max(0, s1 * s1 + s2 * s2 - c * s1 * s2)) / max(1, len(a)) * 2
 
 
+def huippuvoima(data, hz):
+    """Suurin taso 0,1 s ikkunoissa: pitkässä pätkässä tahdistuksen pienet korjaukset kumoaisivat taajuuden.
+    Puheen jyrkkä alku vuotaa muihin taajuuksiin noin 450 verran, vaimennettukin musiikki olisi 2400."""
+    return max(voima(data[i:i + 9600], hz) for i in range(0, len(data) - 9600, 9600))
+
+
 async def taso(talo, osoite=A):
     n = (await talo.p.ohjaus.nielut())[osoite]
     return n["voimakkuus"], n["mykistetty"]
@@ -149,5 +155,5 @@ async def test_mykistetyn_kaiuttimen_musiikki_ei_kuulu_kuulutuksen_alta(koti, bl
         await koti("POST", "kuulutus", data=puhe(3), params={"laji": "sauna", "voimakkuus": "100"}, headers={"Content-Type": "audio/wav"})
         await odota(lambda: voima(n.data[-9600:], 300) > 5000, 10, "puhe kuuluu")
         await asyncio.sleep(3.5)
-    assert voima(n.data, 440) < 100, "mykistetty musiikki kuului kuulutuksen aikana"
+    assert huippuvoima(n.data, 440) < 1000, "mykistetty musiikki kuului kuulutuksen aikana"
     soitto.cancel()

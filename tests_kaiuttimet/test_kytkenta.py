@@ -118,10 +118,11 @@ async def test_katkos_ja_paluu(talo, bluez):
     tila = (await talo("GET", "tila"))[1]
     assert tila["halytys"] == {"kaikki_kuuluvat": False, "ei_kuulu": [x["tunnus"]], "palo_kaynnissa": False}
     assert len(tila["kaiuttimet"]) == 1, "katkennut kaiutin katosi listalta"
-    alku = len([c for c in bluez.kutsut if c[1] == "Connect"])
-    await asyncio.sleep(5)
-    yritykset = len([c for c in bluez.kutsut if c[1] == "Connect"]) - alku
-    assert 1 <= yritykset <= 4, f"yrityksiä {yritykset}: väli ei harvene"
+
+    async def harvenee():
+        return ((await talo.kaiutin(x["tunnus"]))["uusi_yritys_s"] or 0) >= 3
+    await odota(harvenee, mita="yritysten väli harvenee (testissä 1, 2, 4 s)")
+    assert len([c for c in bluez.kutsut if c[1] == "Connect"]) >= 3, "ei yrittänyt itse uudelleen"
     k.virta = True
     await odota(lambda: talo.p.kaiuttimet[x["tunnus"]].tila == "yhdistetty", mita="paluu itsestään")
     assert (await talo.kaiutin(x["tunnus"]))["virhe"] is None

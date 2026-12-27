@@ -11,7 +11,7 @@ from kaiuttimet import kuulutus as km
 from kaiuttimet.aani import AaniVirhe, Ohjaus
 from kaiuttimet.kuulutus import Aani, Kuulutus, Kuuluttaja, soita_aani
 from kaiuttimet.toisto import Jono
-from test_kuulutus import puhe, taso, voima
+from test_kuulutus import huippuvoima, puhe, taso, voima
 from test_soitin import A, koti, liitetty  # noqa: F401
 from tynka_bluez import Kaiutin, pactl
 
@@ -87,7 +87,7 @@ def kuuluttaja():
         tasot.append(v)
 
     async def palauta():
-        await asyncio.sleep(0.3)
+        await asyncio.sleep(0.6)          # pidempi kuin noston 0,2 s, jotta järjestys paljastuu
         tasot.append("oma")
     k = Kuuluttaja("t", lambda: "n", aseta, palauta, lambda *_a: None, Virta)
     k.tasot = tasot
@@ -122,11 +122,14 @@ async def test_palo_kuittauksen_palautuksen_aikana(kuuluttaja):
 async def test_jumiutunut_kaiutin_vapautuu(monkeypatch):
     monkeypatch.setattr(km, "YLIAIKA_S", 0.5)
     Virta.jumi = True
-    alku = time.monotonic()
-    with pytest.raises(AaniVirhe):
-        await asyncio.wait_for(asyncio.to_thread(soita_aani, "n", LYHYT, "t", threading.Event(), Virta), 5)
-    assert time.monotonic() - alku < 2
-    Virta.jumi = False
+    alku, seis = time.monotonic(), threading.Event()
+    try:
+        with pytest.raises(AaniVirhe):
+            await asyncio.wait_for(asyncio.to_thread(soita_aani, "n", LYHYT, "t", seis, Virta), 5)
+        assert time.monotonic() - alku < 2
+    finally:
+        seis.set()
+        Virta.jumi = False
 
 
 async def test_uusi_palo_keskeyttaa_jumiutuneen(kuuluttaja):
@@ -232,7 +235,7 @@ async def test_palon_aikana_yhdistyva_soitin_on_hiljaa(koti, bluez):  # noqa: F8
     await asyncio.sleep(4)
     async with Kuuntelija(k) as n:
         await koti.ma.soita(x["soitin"]["tunnus"], 3)
-    assert voima(n.data, 440) < 100, "musiikki soi palohälytyksen aikana"
+    assert huippuvoima(n.data, 440) < 1000, "musiikki soi palohälytyksen aikana"
 
 
 async def test_kuulutuksen_taso_ei_jaa_kayttajan_tasoksi(talo, bluez):

@@ -132,20 +132,20 @@ async def test_tunniste_vain_omalta_laitteelta(koti, bluez):
 async def test_aani_kuuluu_ajallaan_ja_loppu_ei_leikkaudu(koti, bluez):
     k, x = await liitetty(koti, bluez)
     async with Kuuntelija(k) as n:
-        await koti.ma.soita(x["soitin"]["tunnus"], 4)
+        alku = await koti.ma.soita(x["soitin"]["tunnus"], 4)
         await odota(lambda: koti.p.kaiuttimet[x["tunnus"]].soitin.toistin.tahdistusvirhe_us is not None)
         assert (await koti.kaiutin(x["tunnus"]))["soi"] is True
-        await asyncio.sleep(1.0)
         virheet = []
         for _ in range(5):
             await asyncio.sleep(0.1)
             if (v := koti.p.kaiuttimet[x["tunnus"]].soitin.toistin.tahdistusvirhe_us) is not None:
                 virheet.append(abs(v))
         assert virheet and max(virheet) < 10_000, f"tahdistus {virheet} µs"
-        await asyncio.sleep(0.6)
+        # Palvelin lopettaa virran vähän ennen kuin viimeinen sana on kuulunut: loppu soitetaan silti.
+        await asyncio.sleep(max(0, (alku + 4_000_000 - 300_000 - koti.ma.api.clock.now_us()) / 1e6))
         await koti.ma.asiakas(x["soitin"]["tunnus"]).group.stop()
-        await asyncio.sleep(0.8)
-    assert 3.7 <= n.kesto_yli(3000) <= 4.15, f"kuului {n.kesto_yli(3000):.2f} s neljästä"
+        await asyncio.sleep(1.2)
+    assert 3.85 <= n.kesto_yli(3000) <= 4.15, f"kuului {n.kesto_yli(3000):.2f} s neljästä"
 
 
 async def test_tauko_hiljentaa_heti(koti, bluez):
