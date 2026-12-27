@@ -763,6 +763,13 @@ class Palvelu:
             oli_paritettu = bool((self.bt.sovittimella(osoite, uusi) or {}).get("Paired"))
             k.yhdistaa = True                       # valvonta ei saa kutsua kaiutinta takaisin vanhalle kesken parituksen
             siirtyy = valmis = False
+
+            def uudella(*vaaditaan):
+                # 🔴 laite() palauttaa kaiuttimen toiselta sovittimelta, jos uusi on irronnut. Silloin siirto näyttäisi onnistuvan
+                # vanhan kautta, ja ainoa toimiva paritus poistettaisiin.
+                d = self.bt.sovittimella(osoite, uusi)
+                if not d or not all(d.get(x) for x in vaaditaan):
+                    raise Virhe("ei_vastaa")
             try:
                 async with self.radio:
                     loytyi = []
@@ -780,26 +787,32 @@ class Palvelu:
                     await self.bt.katkaise(osoite, vanha)
                     await self._irrota(k)
                     k.virhe = None
+                    uudella()
                     await self.bt.parita(osoite, uusi)
+                    uudella()
                     k.tieto.sovitin_osoite = uusi
                     t.vaihe, t.selite = "yhteys", "Yhdistetään kaiuttimeen…"
                     await self.bt.yhdista(osoite, uusi)
                 t.vaihe, t.selite = "aani", "Valmistellaan ääntä…"
                 await self._odota_aani(k)
+                uudella("Paired", "Connected")
                 k.tieto.katkaistu, valmis = False, True
                 self.varasto.tallenna()
             finally:
-                if not valmis:
-                    k.tieto.sovitin_osoite = vanha
-                    if siirtyy:
-                        await asyncio.shield(self._peru_siirto(k, uusi, oli_paritettu))
-                    k.kerta, k.seuraava = 0, time.monotonic()      # takaisin entiselle heti
-                k.yhdistaa = False
-                self._heraa.set()
+                try:
+                    if not valmis:
+                        k.tieto.sovitin_osoite = vanha
+                        k.kerta, k.seuraava = 0, time.monotonic()      # takaisin entiselle heti
+                        if siirtyy:
+                            await asyncio.shield(self._peru_siirto(k, uusi, oli_paritettu))
+                finally:                            # toinenkaan peruutus ei saa jättää kaiutinta valvonnan ulkopuolelle
+                    k.yhdistaa = False
+                    self._heraa.set()
             k.signaalit.clear()
             if vanha and self.bt.sovittimella(osoite, vanha):
                 async with self.radio:
-                    await self.bt.poista(osoite, vanha)
+                    if self.bt.sovittimella(osoite, uusi):     # lukkoa odottaessa uusi sovitin on voinut irrota
+                        await self.bt.poista(osoite, vanha)
             t.selite, t.tulos = "Kaiutin on siirretty.", {"kaiutin": k.json()}
         return self._tehtava("siirra", "haku", "Etsitään kaiutinta uudella sovittimella…", tyo)
 
