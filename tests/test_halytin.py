@@ -241,3 +241,22 @@ def test_vuoto_toimi_kasitellaan_kriittisena_ilmoituksena():
     haara = src[src.index('elif laji == "vuoto"'):src.index('elif laji == "ilmoitus"')]
     assert '"Vesivuoto: "' in haara.replace("💧 ", "") or "Vesivuoto: " in haara
     assert '"laji": "halytin"' in haara
+
+
+@pytest.mark.parametrize("vaihe", ["sisaantulo", "halytys"])
+@pytest.mark.parametrize("koodi", [None, "1234"])
+def test_kesken_halytyksen_ei_voi_virittaa_ja_purku_sammuttaa_sireenin(vaihe, koodi):
+    h = valmis()
+    h.virita("poissa", T)
+    h.aika(T + 10_000)
+    h.anturi("binary_sensor.etuovi", True, T + 10_001)
+    assert h.vaihe == "sisaantulo"
+    if vaihe == "halytys":
+        assert ("sireeni", True) in h.aika(h.vaihe_asti + 1)
+    asti = h.vaihe_asti
+    for tila in ("kuorisuoja", "poissa"):
+        with pytest.raises(H.HalytinVirhe, match="halytys_kesken"):
+            h.virita(tila, T + 10_002, koodi=koodi)
+    assert (h.vaihe, h.vaihe_asti, h.tila) == (vaihe, asti, "poissa")
+    assert h.pura("1234", T + 10_003) == ([("sireeni", False)] if vaihe == "halytys" else [])
+    h.virita("poissa", T + 10_004)   # purun jälkeen viritys toimii taas
