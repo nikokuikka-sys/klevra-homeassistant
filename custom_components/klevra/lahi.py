@@ -335,8 +335,11 @@ def rekisteroi(hass, avain: LahiAvain):
             if suojatut.estaa(h, eid, pal):      # 🧊 HALLINTA 127: kodinkoneen virtaa ei katkaista myöskään kotiverkossa
                 return self.json({"ok": False, "syy": suojatut.SYY}, status_code=409)
             if dom == "media_player":
-                from . import soittosyy
+                from . import soittosyy, soittovuoro
 
+                # 🔴 Sama este kuin palvelimen kautta (`_aja_komento`): musiikki ei jatku palohälytyksen aikana. Tauko ja voimakkuus toimivat aina.
+                if pal in ("media_play", "media_next_track", "media_previous_track") and soittovuoro.hae(h).este() == "palohalytys":
+                    return self.json({"ok": False, "syy": "palohalytys"}, status_code=409)
                 soittosyy.muu_komento(h, eid, pal)           # oma pysäytys ei ole soiton vika
             try:
                 await h.services.async_call(dom, pal, data, blocking=True, context=komentokonteksti.uusi(h))
