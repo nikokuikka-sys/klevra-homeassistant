@@ -1,0 +1,295 @@
+"""🎵 Soiton syy aidolla Home Assistantilla: silta ei odota soittoa, virhe luokitellaan ja soittimen tilaa seurataan."""
+import asyncio
+import datetime
+import json
+import types
+
+import pytest
+from homeassistant.config_entries import ConfigEntryState
+from homeassistant.exceptions import HomeAssistantError
+from homeassistant.helpers import entity_registry as er
+from pytest_homeassistant_custom_component.common import MockConfigEntry
+
+import custom_components.klevra as K
+from custom_components.klevra import hallinta, soittosyy as S, yksimerkinta
+from test_spotify_ha import h, lupa, ma, tee  # noqa: F401 – ma: Supervisorin ja Music Assistantin tynkä
+
+LISTA = {"media_content_id": "spotify://playlist/0123456789ABCDEF", "media_content_type": "playlist", "enqueue": "replace"}
+
+
+class MaVirhe(Exception):
+    def __init__(self, koodi, teksti):
+        super().__init__(teksti)
+        self.error_code = koodi
+
+
+class Mass:
+    def __init__(self):
+        self.providers, self.pyynnot = [types.SimpleNamespace(domain="spotify")], []
+        self.server_info = types.SimpleNamespace(onboard_done=True, server_version="2.11.2")
+        self.lahde = [{"domain": "spotify", "enabled": True, "status": "loaded", "last_error": None}]
+        self.kohde = {"provider_mappings": [{"provider_domain": "spotify"}]}
+
+    async def send_command(self, komento, **t):
+        self.pyynnot.append((komento, t))
+        v = {"config/providers": self.lahde, "music/item_by_uri": self.kohde}[komento]
+        if isinstance(v, Exception):
+            raise v
+        return v
+
+
+@pytest.fixture
+async def koti(hass, monkeypatch):
+    monkeypatch.setattr(S, "SEURANTA_S", 0.4)
+    monkeypatch.setattr(S, "VALI_S", 0.02)
+    k = types.SimpleNamespace(mass=Mass(), kutsut=[], virhe=None, portti=None, soi=True)
+    e = MockConfigEntry(domain="music_assistant", state=ConfigEntryState.LOADED)
+    e.add_to_hass(hass)
+    e.runtime_data = types.SimpleNamespace(mass=k.mass)
+    r = er.async_get(hass)
+    k.eid = r.async_get_or_create("media_player", "music_assistant", "x", suggested_object_id="keittio", config_entry=e).entity_id
+    k.muu = r.async_get_or_create("media_player", "sonos", "y", suggested_object_id="olohuone").entity_id
+    hass.states.async_set(k.eid, "idle")
+    hass.states.async_set(k.muu, "idle")
+
+    async def soita(kutsu):
+        k.kutsut.append(kutsu)
+        if k.portti:
+            await k.portti.wait()
+        if k.virhe:
+            raise HomeAssistantError(str(k.virhe)) from k.virhe
+        if k.soi:
+            hass.states.async_set(kutsu.data["entity_id"], "playing")
+    hass.services.async_register("media_player", "play_media", soita)
+
+    async def muu(kutsu):
+        hass.states.async_set(kutsu.data["entity_id"], "idle")
+    for p in ("media_stop", "volume_set"):
+        hass.services.async_register("media_player", p, muu if p == "media_stop" else (lambda _k: None))
+    silta = types.SimpleNamespace(hass=hass, suodatin=False, lahetetyt=[])
+
+    async def laheta_heti(eidit):
+        silta.lahetetyt.append((list(eidit), S.hae(hass).kuvaus()[0]))
+    silta.laheta_heti = laheta_heti
+    silta._soitto = types.MethodType(K.Klevrasilta._soitto, silta)
+
+    async def aja(palvelu="play_media", eid=None, tiedot=None):
+        tiedot = (LISTA if palvelu == "play_media" else {}) if tiedot is None else tiedot
+        await K.Klevrasilta._aja_komento(silta, {"palvelu": f"media_player.{palvelu}", "entiteetti": eid or k.eid, "tiedot": dict(tiedot)})
+    k.aja, k.silta, k.kuvaus = aja, silta, lambda: [(x["entiteetti"], x["tila"], x["syy"]) for x in S.hae(hass).kuvaus()]
+    yield k
+    await S.pysayta(hass)
+    e.mock_state(hass, ConfigEntryState.NOT_LOADED)        # tynkää ei pureta oikealla integraatiolla
+
+
+async def valmis(hass, k, tila, syy=None, n=200):
+    for _ in range(n):
+        if k.kuvaus() and k.kuvaus()[0][1:] == (tila, syy):
+            return
+        await asyncio.sleep(0.01)
+    raise AssertionError(k.kuvaus())
+
+
+async def test_soi_ja_silta_ei_odota(hass, koti):
+    koti.portti = asyncio.Event()
+    await asyncio.wait_for(koti.aja(), 0.2)
+    assert koti.kuvaus() == [(koti.eid, "kesken", None)] and len(koti.kutsut) == 1
+    koti.portti.set()
+    await valmis(hass, koti, "soi")
+    await asyncio.sleep(0.5)
+    assert koti.kuvaus() == [(koti.eid, "soi", None)] and koti.silta.lahetetyt[-1][1]["tila"] == "soi" and koti.mass.pyynnot == []
+    t = K._lisaosa_tiedot(hass)["soitot"]
+    assert set(t[0]) == {"entiteetti", "tila", "syy", "ika_s"}
+
+
+@pytest.mark.parametrize("koodi,teksti,syy", [
+    (2, "Spotify is already streaming somewhere else - an account", "soi_muualla"), (6, "Spotify Soloist pairing lost", "spotify_kirjautuminen_vanhentunut"),
+    (11, "Salainen lause", "soitin_ei_vastaa"), (2, "No playable items found", "lista_tyhja"), (7, "Salainen lause", "tuntematon")])
+async def test_virhe_luokitellaan_eika_teksti_vuoda(hass, koti, caplog, koodi, teksti, syy):
+    koti.virhe = MaVirhe(koodi, teksti)
+    await koti.aja()
+    await valmis(hass, koti, "virhe", syy)
+    await asyncio.sleep(0.05)
+    omat = " ".join(r.getMessage() for r in caplog.records if "klevra" in r.name)
+    assert syy in omat and teksti not in omat and teksti not in json.dumps(K._lisaosa_tiedot(hass)) and koti.silta.lahetetyt[-1][1]["syy"] == syy
+
+
+async def test_pitkan_listan_syy_lahteesta(hass, koti):
+    koti.virhe = MaVirhe(2, "No playable item found to start playback")
+    koti.mass.lahde = [{"domain": "spotify", "status": "auth_required", "last_error": {"error_code": 6, "message": "x"}}]
+    kirjasto = {**LISTA, "media_content_id": "library://playlist/5"}
+    await koti.aja(tiedot=kirjasto)
+    await valmis(hass, koti, "virhe", "spotify_kirjautuminen_vanhentunut")
+    assert ("music/item_by_uri", {"uri": "library://playlist/5"}) in koti.mass.pyynnot
+    koti.mass.kohde = {"provider_mappings": [{"provider_domain": "filesystem_local"}]}
+    await koti.aja(tiedot=kirjasto)
+    await valmis(hass, koti, "virhe", "tuntematon")        # oma tiedosto: Spotifyn vika ei koske sitä
+    koti.mass.kohde = koti.mass.lahde = RuntimeError("yhteys poikki")
+    await koti.aja(tiedot=kirjasto)
+    await valmis(hass, koti, "virhe", "tuntematon")
+
+
+async def test_moottori_ei_anna_aanta(hass, koti, monkeypatch):
+    monkeypatch.setattr(S, "MOOTTORI_S", 0.2)
+    koti.portti = asyncio.Event()
+    await koti.aja()
+    await valmis(hass, koti, "virhe", "moottori_ei_kaynnisty")
+    koti.virhe = MaVirhe(2, "Spotify is already streaming somewhere else")
+    koti.portti.set()                                       # palvelu vastasi seurannan jälkeen: syy tarkentuu
+    await valmis(hass, koti, "virhe", "soi_muualla")
+
+
+async def test_hidas_alku_korjaa_tuloksen(hass, koti):
+    koti.portti = asyncio.Event()
+    await koti.aja()
+    await valmis(hass, koti, "virhe", "tuntematon")
+    koti.portti.set()
+    await valmis(hass, koti, "soi")
+
+
+async def test_soitin_ei_vastaa(hass, koti):
+    koti.soi = False
+    await koti.aja()
+    await valmis(hass, koti, "virhe", "soitin_ei_vastaa")
+    hass.states.async_set(koti.muu, "unavailable")
+    await koti.aja(eid=koti.muu)
+    await valmis(hass, koti, "virhe", "soitin_ei_vastaa")
+    assert koti.kuvaus()[0][0] == koti.muu
+
+
+async def test_loppuu_heti_vaihto_ei(hass, koti):
+    await koti.aja()
+    await valmis(hass, koti, "soi")
+    hass.states.async_set(koti.eid, "idle")
+    await asyncio.sleep(0.03)
+    hass.states.async_set(koti.eid, "playing")
+    await asyncio.sleep(0.1)
+    assert koti.kuvaus()[0][1] == "soi"
+    hass.states.async_set(koti.eid, "idle")
+    await valmis(hass, koti, "virhe", "tuntematon")
+
+
+async def test_oma_pysaytys_ei_ole_vika(hass, koti):
+    await koti.aja()
+    await valmis(hass, koti, "soi")
+    await koti.aja("media_stop")
+    await asyncio.sleep(0.5)
+    assert koti.kuvaus() == [(koti.eid, "soi", None)]
+    koti.soi = False
+    await koti.aja()
+    await koti.aja("volume_set", tiedot={"volume_level": 0.2})
+    await valmis(hass, koti, "virhe", "soitin_ei_vastaa")  # äänenvoimakkuus ei lopeta seurantaa
+
+
+async def test_uusi_soitto_korvaa_vanhan(hass, koti):
+    koti.portti = asyncio.Event()
+    await koti.aja()
+    vanha, koti.portti = koti.portti, None
+    await koti.aja()
+    vanha.set()
+    await valmis(hass, koti, "soi")
+    await asyncio.sleep(0.5)
+    assert [x[1] for x in koti.kuvaus()] == ["soi", "keskeytyi"]
+
+
+async def test_muu_soitin_ja_jono(hass, koti):
+    koti.soi = False
+    await koti.aja(eid=koti.muu)
+    await valmis(hass, koti, "lahetetty")
+    await koti.aja(tiedot={**LISTA, "enqueue": "next"})
+    await valmis(hass, koti, "lahetetty")
+    koti.virhe = MaVirhe(7, "Spotify is already streaming somewhere else")
+    await koti.aja(eid=koti.muu)
+    await valmis(hass, koti, "virhe", "tuntematon")
+
+
+async def test_suojattu_ei_ole_soittimen_vika(hass, koti, monkeypatch, caplog):
+    from custom_components.klevra import suojatut
+
+    async def kutsu(*_a, **_k):
+        raise suojatut.SuojattuVirhe([koti.eid])
+    monkeypatch.setattr(suojatut, "kutsu", kutsu)
+    await koti.aja()
+    await asyncio.sleep(0.05)
+    assert koti.kuvaus() == [] and "laite_suojattu" in caplog.text
+
+
+def rivi(teksti, ero=1.0):
+    from homeassistant.util import dt as dt_util
+
+    a = dt_util.now() + datetime.timedelta(seconds=ero)
+    return f"{a:%Y-%m-%d %H:%M:%S}.{a.microsecond // 1000:03d} WARNING (MainThread) [music_assistant.player_queues] Skipping unplayable item Laulu: {teksti}\n"
+
+
+async def test_syy_lokista(hass, koti, ma, monkeypatch, caplog):
+    """Music Assistant antaa vain yleisen virheen: oikea syy on sen lokissa."""
+    monkeypatch.setattr(S, "LOKI_UUSINTA_S", 0.01)
+    koti.virhe = MaVirhe(2, "The requested media item could not be found.")
+    ma.loki = rivi("Spotify would not play this track: it is unavailable for this account", -60) + rivi("Spotify is already streaming somewhere else")
+    await koti.aja()
+    await valmis(hass, koti, "virhe", "soi_muualla")
+    assert "Laulu" not in " ".join(r.getMessage() for r in caplog.records if "klevra" in r.name)
+    koti.mass.kohde = {"provider_mappings": [{"provider_domain": "filesystem_local"}]}
+    n = ma.lokiluvut
+    await koti.aja(tiedot={**LISTA, "media_content_id": "library://track/5", "media_content_type": "track"})
+    await valmis(hass, koti, "virhe", "tuntematon")
+    assert ma.lokiluvut == n                                # oma tiedosto: Spotifyn rivit eivät koske sitä
+    koti.virhe = None
+    await koti.aja()
+    await valmis(hass, koti, "soi")
+    ma.loki = rivi("Spotify is already streaming somewhere else")
+    hass.states.async_set(koti.eid, "idle")                 # tili otettiin käyttöön toisessa laitteessa
+    await valmis(hass, koti, "virhe", "soi_muualla")
+    ma.loki, koti.virhe = "", MaVirhe(2, "x")
+    await koti.aja()
+    await valmis(hass, koti, "virhe", "tuntematon")
+
+
+async def test_muisti_ja_purku(hass, koti):
+    for _ in range(7):
+        await koti.aja()
+        await valmis(hass, koti, "soi")
+    assert len(koti.kuvaus()) == S.YRITYKSIA
+    koti.portti = asyncio.Event()
+    await koti.aja()
+    await koti.aja()
+    s = S.hae(hass)
+    assert len(s._tehtavat) >= 2
+    await yksimerkinta.pura_hallinnat(hass)
+    assert not s._tehtavat and S.AVAIN not in hass.data
+
+
+async def test_kunto_ilman_vahvistusta(hass, h, koti, ma):
+    koti.virhe = MaVirhe(6, "Spotify Soloist pairing lost")
+    hass.config_entries.async_entries("music_assistant")[0].runtime_data = types.SimpleNamespace(mass=koti.mass)
+    await koti.aja()
+    await valmis(hass, koti, "virhe", "spotify_kirjautuminen_vanhentunut")
+    k = (await tee(h, "musiikki_kunto"))["musiikki_kunto"]
+    assert k["music_assistant"] == {"yhdistetty": True, "versio": "2.11.2"} and k["spotify"] == {"tila": "kunnossa", "syy": None}
+    assert k["moottori"] == {"tila": "vahvistus_tarvitaan"} and k["korjaus"] is None and len(k["soitot"]) == 1      # lähde on jo korjattu
+    koti.mass.lahde = [{"domain": "spotify", "status": "auth_required", "last_error": {"error_code": 6, "message": "x", "translation_key": "librespot_account_refused"}}]
+    k = (await tee(h, "musiikki_kunto"))["musiikki_kunto"]
+    assert k["spotify"] == {"tila": "kirjautuminen", "syy": "moottori_vanhentunut"} and k["korjaus"] == "spotify_uudelleen"
+    koti.mass.lahde, koti.virhe = [{"domain": "spotify", "status": "loaded"}], MaVirhe(7, "Spotify Soloist did not start")
+    await koti.aja()
+    await valmis(hass, koti, "virhe", "moottori_ei_kaynnisty")
+    assert (await tee(h, "musiikki_kunto"))["musiikki_kunto"]["korjaus"] == "lahteen_uudelleenlataus"
+    assert ma.istunnot == []                               # hallinnoijan yhteyttä ei avata ilman omistajan vahvistusta
+
+
+async def test_kunto_moottori_vahvistettuna(hass, h, koti, ma, monkeypatch):
+    raportti = {"sections": {"provider.spotify.spotify--1": {"playback_backend": "soloist", "paired": True, "soloist": {"installed": True, "version": "1.0.9"},
+                "recent_runs": [{"outcome": "failed", "error": "Spotify Soloist did not start", "exit_code": None}]}}}
+    ma.vastaus = {"diagnostics/get": raportti}
+    lu = lupa("musiikki_kunto")
+    m = (await tee(h, "musiikki_kunto", **lu))["musiikki_kunto"]["moottori"]
+    await asyncio.sleep(0.05)
+    assert m["versio"] == "1.0.9" and m["ajot"][0]["syy"] == "moottori_ei_kaynnisty" and ma.komennot == [("diagnostics/get", {})] and ma.auki == 0
+    n = len(ma.istunnot)
+    for vaara, syy in ((lu, "vahvistus_vanhentunut"), (lupa("spotify_aloita"), "vahvistus_tarvitaan"), (lupa("musiikki_kunto", vahvistettu_aika=1), "vahvistus_vanhentunut")):
+        assert (await tee(h, "musiikki_kunto", **vaara))["musiikki_kunto"]["moottori"] == {"tila": "ei_tiedossa", "syy": syy}
+    hass.data["klevra_spotify_sallittu"] = False
+    assert (await tee(h, "musiikki_kunto", **lupa("musiikki_kunto")))["musiikki_kunto"]["moottori"]["syy"] == "ei_kaytossa" and len(ma.istunnot) == n
+    monkeypatch.setattr(hallinta.Hallinta, "_koko_koti_estetty", lambda _s: True)
+    assert await tee(h, "musiikki_kunto", **lupa("musiikki_kunto")) == "vain_omistaja"
+    assert "musiikki_kunto" in await tee(h, "musiikki_kunto")

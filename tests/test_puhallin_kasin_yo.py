@@ -69,5 +69,5 @@ def test_klevran_oma_kaynti_ei_saa_lupaa():
 def test_sovelluksen_komennot_saavat_oman_kontekstin():
     """Kumpikin komentopolku (palvelimen kautta ja kotiverkossa) merkitsee komennon, muuten puhallin näkee sen muuna ohjauksena."""
     k = pathlib.Path(__file__).resolve().parents[1] / "custom_components/klevra"
-    assert "blocking=False, context=komentokonteksti.uusi(self.hass))" in (k / "__init__.py").read_text()
+    assert "blocking=odota, context=komentokonteksti.uusi(self.hass))" in (k / "__init__.py").read_text()
     assert "blocking=True, context=komentokonteksti.uusi(h))" in (k / "lahi.py").read_text()

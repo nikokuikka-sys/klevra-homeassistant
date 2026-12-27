@@ -39,7 +39,7 @@ LUKUTOIMINNOT = frozenset({
     "shelly_tulot",
     # 🔊 Kaiutinlisäosan tila ja haun eteneminen: sovellus kysyy niitä muutaman sekunnin välein.
     "kaiuttimet_tila", "kaiutin_tehtava",
-    "spotify_tila",
+    "spotify_tila", "musiikki_kunto",
     # 🩺 LK-diagnoosi: pelkkiä GET-kokeita LK:n pilveen (kesto jopa minuutteja). Yleisellä kaistalla se esti kaiken muun ja jonotti itsekin (Niko 21.12.2026, build 1213).
     "lk_diagnoosi",
 })

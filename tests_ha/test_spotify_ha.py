@@ -26,9 +26,11 @@ class Ma:
     def __init__(self):
         self.versio, self.onboard, self.istunnot, self.komennot, self.ws, self.auki = "2.11.2", True, [], [], None, 0
         self.virhe, self.vaihe, self.tapahtumat, self.hiljaa, self.lisa = {}, None, True, set(), {}
-        self.yhteydet, self.koukku = [], {}
+        self.yhteydet, self.koukku, self.vastaus = [], {}, {}
+        self.lahteet, self.loki, self.lokiluvut = [], "", 0
         self.jatko = {"playback_backend": lambda a: self.lomake("soloist_terms") if a == {"playback_backend": "soloist"} else self.loppu("abort", reason="librespot"),
                       "soloist_terms": lambda a: self.lomake("soloist_api_key") if a == {"soloist_download_consent": True} else self.lomake("playback_backend"),
+                      "soloist_repair": lambda a: self.lomake("soloist_api_key") if a == {"soloist_repair": True} else None,
                       "soloist_api_key": lambda a: self.askel("progress", "soloist_pairing", expires_at=time.time() + 300),
                       "developer_optin": lambda a: self.loppu("finish", result={"instance_id": "spotify--1"}) if a == {"use_developer_key": False} else None}
 
@@ -36,6 +38,11 @@ class Ma:
         self.istunnot.append((p.headers.get("Authorization"), await p.json()))
         self.koukku.pop("istunto", lambda: None)()
         return web.json_response({"result": "ok", "data": {"session": ISTUNTO}})
+
+    async def lokit(self, p):
+        assert p.headers.get("Authorization") == "Bearer supertunnus"
+        self.lokiluvut += 1
+        return web.Response(text=self.loki)
 
     async def yhteys(self, p):
         if p.cookies.get("ingress_session") != ISTUNTO or p.match_info["tunnus"] != INGRESS:
@@ -57,6 +64,7 @@ class Ma:
         k, a = d["command"], d["args"]
         self.komennot.append((k, a))
         self.koukku.pop("komento", lambda: None)()
+        self.koukku.pop(k, lambda: None)()
         if k in self.hiljaa:
             return
         if k in self.virhe:
@@ -64,12 +72,17 @@ class Ma:
         tulos = None
         if k == "config/providers/setup":
             tulos = await self.askel("external", "authenticate", url=OSOITE, expires_at=time.time() + 600)
+        elif k == "config/providers":
+            tulos = self.lahteet
+        elif k == "config/providers/reconfigure":
+            tulos = await self.askel("external", "authenticate", url=OSOITE, expires_at=time.time() + 600)
         elif k == "config/flows/submit":
             tulos = await self.jatko[self.vaihe["step_id"]](a["values"])
         elif k == "config/flows/get":
             tulos = self.vaihe
         elif k == "config/onboard_complete":
             self.onboard = True
+        tulos = self.vastaus.get(k, tulos)
         await self.ws.send_json({"message_id": d["message_id"], "result": tulos})
 
     async def askel(self, laji, nimi, **kentat):
@@ -96,6 +109,7 @@ async def ma(hass, aiohttp_server, socket_enabled, monkeypatch):
     app = web.Application()
     app.router.add_post("/ingress/session", m.istunto)
     app.router.add_get("/ingress/{tunnus}/ws", m.yhteys)
+    app.router.add_get(f"/addons/{musiikki.MA_SLUG}/logs", m.lokit)
     palvelin = await aiohttp_server(app)
     from homeassistant.helpers.aiohttp_client import async_get_clientsession
 
@@ -204,7 +218,7 @@ async def test_koko_polku(hass, h, ma, caplog):
     assert ma.lahetetyt("config/flows/submit") == [{"flow_id": FLOW, "values": v} for v in (
         {"playback_backend": "soloist"}, {"soloist_download_consent": True}, {"soloist_api_key": KEY}, {"use_developer_key": False})]
     assert ma.auki == 0 and not ma.lahetetyt("config/flows/abort") and not autopaivitys.esteet(hass)
-    assert {k for k, _a in ma.komennot} <= {"config/providers/setup", "config/flows/submit", "config/flows/get"}
+    assert {k for k, _a in ma.komennot} <= {"config/providers", "config/providers/setup", "config/flows/submit", "config/flows/get"}
     # 🔴 Avain, istunto, ingress-tunnus ja osoite eivät jää lokiin, tilaan eivätkä olioon.
     s = hass.data[S.AVAIN]
     omat = " ".join(r.getMessage() for r in caplog.records if r.name.startswith("custom_components"))
@@ -437,14 +451,23 @@ async def test_kytkin_pois_kesken_avauksen(hass, h, ma, monkeypatch, kohta, toim
     elif kohta == "osoite":
         kesken(ma.c.addons, "addon_info")
     else:
-        ma.koukku[kohta] = pois
+        ma.koukku["config/providers/setup" if (kohta, toiminto) == ("komento", "spotify_aloita") else kohta] = pois
     assert await tee(h, toiminto, **lupa(toiminto)) == "ei_kaytossa"
     await asyncio.sleep(0.05)
     maara = {"levy": (0, 0), "osoite": (0, 0), "istunto": (1, 0), "tervehdys": (1, 1), "komento": (1, 1)}[kohta]
     assert (len(ma.istunnot), len(ma.yhteydet)) == maara and ma.auki == 0 and liitot == []
-    eka = "config/providers/setup" if toiminto == "spotify_aloita" else "config/onboard_complete"
-    assert [k for k, _a in ma.komennot] == ([] if kohta != "komento" else [eka] + (["config/flows/abort"] if toiminto == "spotify_aloita" else []))
+    kaikki = ["config/providers", "config/providers/setup", "config/flows/abort"] if toiminto == "spotify_aloita" else ["config/onboard_complete"]
+    assert [k for k, _a in ma.komennot] == ([] if kohta != "komento" else kaikki)
     assert not hass.data[S.AVAIN].kesken
+
+
+@pytest.mark.parametrize("toiminto", ["spotify_aloita", "spotify_uudelleen"])
+async def test_kytkin_pois_lahteiden_luvun_aikana(hass, h, ma, toiminto):
+    ma.lahteet = [RIKKI] if toiminto == "spotify_uudelleen" else []
+    ma.koukku["config/providers"] = lambda: S.aseta_kytkin(hass, None)
+    assert await tee(h, toiminto, **lupa(toiminto)) == "ei_kaytossa"
+    await asyncio.sleep(0.05)
+    assert [k for k, _a in ma.komennot] == ["config/providers"] and ma.auki == 0
 
 
 async def test_kytkin_pois_estaa_jatkon_heti(hass, h, ma):
@@ -577,6 +600,62 @@ async def test_vanha_ja_vastaamaton(hass, h, ma, monkeypatch, caplog):
     hass.data["hassio"].base_url = "http://127.0.0.1:1"
     assert await tee(h, "spotify_aloita", **lupa()) == "ma_ei_vastaa"
     assert INGRESS not in " ".join(r.getMessage() for r in caplog.records if "klevra" in r.name)
+
+
+RIKKI = {"instance_id": "spotify--vanha", "domain": "spotify", "enabled": True, "status": "auth_required", "last_error": {"error_code": 6, "message": "x"}}
+EHJA = {"instance_id": "spotify--ehja", "domain": "spotify", "enabled": True, "status": "loaded", "last_error": None}
+
+
+async def test_uudelleenmaaritys(hass, h, ma):
+    """Rikkinäinen lähde: uutta ei lisätä rinnalle, vaan sama lähde käy samat vaiheet Soloistilla."""
+    ma.lahteet = [RIKKI, EHJA]
+    assert await tee(h, "spotify_aloita", **lupa()) == "spotify_uudelleen_tarvitaan" and not ma.lahetetyt("config/providers/setup")
+    assert await tee(h, "spotify_uudelleen", **lupa()) == "vahvistus_tarvitaan"          # toisen toiminnon vahvistus ei kelpaa
+    ma.providers.append(types.SimpleNamespace(domain="spotify"))                        # ehjä tili ei estä rikkinäisen korjausta
+    t = await tee(h, "spotify_uudelleen", **lupa("spotify_uudelleen"))
+    assert ma.lahetetyt("config/providers/reconfigure") == [{"instance_id": "spotify--vanha"}] and t["tila"] == "kaynnissa"
+    await odota(h, "kirjautuminen")
+    await ma.lomake("playback_backend")
+    t = await odota(h, "lupa")
+    ma.jatko["soloist_terms"] = lambda a: ma.lomake("soloist_repair")
+    await tee(h, "spotify_jatka", liitos=t["liitos"], lupa=True)
+    t = await odota(h, "avain")                                                         # vanha paritus korvataan ilman lisäkysymystä
+    await tee(h, "spotify_jatka", liitos=t["liitos"], syote=salaa(t))
+    await odota(h, "paritus")
+    await ma.lomake("developer_optin")
+    await odota(h, None, "valmis")
+    assert {"playback_backend": "soloist"} in [a["values"] for a in ma.lahetetyt("config/flows/submit")]
+
+
+@pytest.mark.parametrize("lahteet,syy", [([], "spotify_puuttuu"), ([{**RIKKI, "enabled": False}], "spotify_puuttuu"), ([RIKKI, {**RIKKI, "instance_id": "spotify--b"}], "spotify_useita"),
+                                         ([EHJA, {**EHJA, "instance_id": "spotify--b"}], "spotify_useita"), ([{**RIKKI, "domain": "tidal"}], "spotify_puuttuu")])
+async def test_uudelleenmaaritys_ei_arvaa(h, ma, lahteet, syy):
+    ma.lahteet = lahteet
+    assert await tee(h, "spotify_uudelleen", **lupa("spotify_uudelleen")) == syy and not ma.lahetetyt("config/providers/reconfigure")
+    await asyncio.sleep(0.05)
+    assert ma.auki == 0
+
+
+async def test_oma_kehittajaavain_sailyy(h, ma):
+    ma.lahteet = [EHJA]
+    await tee(h, "spotify_uudelleen", **lupa("spotify_uudelleen"))
+    await odota(h, "kirjautuminen")
+    await ma.askel("form", "developer_optin", entries=[{"key": "use_developer_key", "value": True}])
+    assert (await odota(h, None, "virhe"))["syy"] == "oma_kehittajaavain" and not ma.lahetetyt("config/flows/submit")
+
+
+@pytest.mark.parametrize("rivi,liitetty,toiminto", [(RIKKI, False, "spotify_uudelleen"), (EHJA, True, None), (None, False, "spotify_aloita"), ({**EHJA, "enabled": False}, False, None)])
+async def test_rikkinainen_lahde_ei_ole_liitetty(h, ma, rivi, liitetty, toiminto):
+    async def kysy(komento, **_t):
+        assert komento == "config/providers"
+        return [rivi] if rivi else []
+    ma.entry.runtime_data.mass.send_command = kysy
+    ma.providers.append(types.SimpleNamespace(domain="spotify", available=True))        # integraatio näyttää lähteen yhä
+    t = (await h.suorita("musiikki_tila", {}))[1]["musiikki"]
+    assert (t["spotify"], t["spotify_toiminto"], t["vaihe"]) == (liitetty, toiminto, "valmis" if liitetty else "spotify")
+    ma.providers[-1].available = False
+    ma.entry.runtime_data.mass.send_command = None
+    assert (await h.suorita("musiikki_tila", {}))[1]["musiikki"]["spotify"] is False
 
 
 async def test_kayttoonotto(hass, h, ma, monkeypatch):

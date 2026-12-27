@@ -6247,11 +6247,21 @@ class Hallinta:
     async def _spotify_aloita(self, tiedot):
         return await self._spotify("aloita", tiedot)
 
+    async def _spotify_uudelleen(self, tiedot):
+        return await self._spotify("uudelleen", tiedot)
+
     async def _spotify_tila(self, tiedot):
         return await self._spotify("tila", tiedot)
 
     async def _spotify_jatka(self, tiedot):
         return await self._spotify("jatka", tiedot)
+
+    async def _musiikki_kunto(self, tiedot):
+        from . import soittosyy
+
+        if tiedot.get("vahvistettu") is True and self._koko_koti_estetty():
+            raise Hylatty("vain_omistaja")
+        return await soittosyy.kunto(self.hass, tiedot)
 
     async def _spotify_peru(self, tiedot):
         return await self._spotify("peru", tiedot)

@@ -126,6 +126,12 @@ def _lisaosa_tiedot(hass, hallinta=None):
     su = hass.data.get("klevra_suojatut")
     if su is not None:
         t["suojatut"] = su.tunniste()
+    # 🎵 Viimeisten soittoyritysten tulos ja syy (soittosyy.py).
+    so = hass.data.get("klevra_soittosyy")
+    if so is not None:
+        soitot = so.kuvaus()
+        if soitot:
+            t["soitot"] = soitot
     k = hass.data.get("klevra_kuorma")
     if k is not None:
         try:
@@ -1114,13 +1120,44 @@ class Klevrasilta:
 
             virta = puhdas.pop(VIRTA_KENTTA, False)      # aina pois: Home Assistant hylkäisi tuntemattoman kentän
 
-            try:
-                await kutsu(self.hass, domain, nimi, puhdas, virta_asetuksista=virta, blocking=False, context=komentokonteksti.uusi(self.hass))
-            except SuojattuVirhe:
+            async def laheta(odota):
+                await kutsu(self.hass, domain, nimi, puhdas, virta_asetuksista=virta, blocking=odota, context=komentokonteksti.uusi(self.hass))
+
+            def suojattu():
                 _LOGGER.warning("Klevra: %s / %s hylattiin (laite_suojattu), ohitetaan", palvelu, entiteetti)
+
+            if domain == "media_player" and self._soitto(nimi, entiteetti, puhdas, laheta, suojattu):
+                return
+            try:
+                await laheta(False)
+            except SuojattuVirhe:
+                suojattu()
         except Exception as e:  # noqa: BLE001
             # Sivuvaikutus: yhden komennon kaatuminen ei saa pysäyttää siltaa.
             _LOGGER.error("Klevra: komennon suoritus epaonnistui: %s", e)
+
+    def _soitto(self, nimi, entiteetti, tiedot, laheta, suojattu):
+        """🎵 Soiton aloitus omassa taustatehtävässä, jotta virheen syy saadaan talteen (soittosyy.py). False = tavallinen komento."""
+        from . import soittosyy
+        from .suojatut import SuojattuVirhe
+
+        s = soittosyy.hae(self.hass)
+        if nimi != "play_media":
+            if not nimi.startswith("volume_"):
+                s.ohita(entiteetti)
+            return False
+
+        async def aja():
+            try:
+                await laheta(True)
+            except SuojattuVirhe as e:
+                suojattu()
+                e.klevra_ohita = True       # ei soittimen vika
+                raise
+
+        s.soita(entiteetti, tiedot, aja,
+                lambda eid: self.hass.async_create_background_task(self.laheta_heti([eid]), "klevra_soiton_tulos"))
+        return True
 
     async def _aja_hallinta(self, tehtava):
         """Suorita yksi hallintatehtävä ja jätä tulos lähtemään."""

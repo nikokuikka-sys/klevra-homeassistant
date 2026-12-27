@@ -334,6 +334,8 @@ def rekisteroi(hass, avain: LahiAvain):
 
             if suojatut.estaa(h, eid, pal):      # 🧊 HALLINTA 127: kodinkoneen virtaa ei katkaista myöskään kotiverkossa
                 return self.json({"ok": False, "syy": suojatut.SYY}, status_code=409)
+            if dom == "media_player" and pal != "volume_set" and pal != "volume_mute" and h.data.get("klevra_soittosyy") is not None:
+                h.data["klevra_soittosyy"].ohita(eid)        # oma pysäytys ei ole soiton vika
             try:
                 await h.services.async_call(dom, pal, data, blocking=True, context=komentokonteksti.uusi(h))
             except Exception as e:  # noqa: BLE001

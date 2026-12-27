@@ -1,13 +1,14 @@
 """🎧 Spotifyn liitos ilman Home Assistantia: komentolista, salauksen testivektori (sama kuin docs/SPOTIFY-LIITOS.md) ja kytkin."""
 import asyncio
 import pathlib
+import sys
 import types
 
 import pytest
 from test_silta import _lataa
 
 _lataa("kauppa"), _lataa("musiikki")
-PV = _lataa("pilvivarmuus")
+PV = sys.modules.get("klevra.pilvivarmuus") or _lataa("pilvivarmuus")      # uusi lataus vaihtaisi virheluokat test_pilvivarmuus.py:n alta
 S = _lataa("spotify")
 DOC = (pathlib.Path(__file__).resolve().parents[1] / "docs" / "SPOTIFY-LIITOS.md").read_text(encoding="utf-8")
 JULKINEN = "WGmv9FBUlzLLqu1eXfmzCm2jHLDldCutWtShp2jxpns="
@@ -17,16 +18,20 @@ F = LIITOS = "0123456789abcdef0123456789abcdef"
 
 @pytest.mark.parametrize("komento,tiedot,saa", [
     ("config/onboard_complete", {}, True), ("config/onboard_complete", {"x": 1}, False),
+    ("diagnostics/get", {}, True), ("diagnostics/get", {"include_log_tail": True}, False), ("config/providers/reload", {"instance_id": "a"}, False),
     ("config/providers/setup", {"provider_domain": "spotify"}, True), ("config/providers/setup", {"provider_domain": "tidal"}, False),
     ("config/flows/submit", {"flow_id": F, "values": {}}, False), ("config/flows/submit", {"flow_id": F}, False),
     ("config/flows/get", {"flow_id": F}, True), ("config/flows/abort", {"flow_id": F}, True), ("config/flows/abort", {}, False),
-    ("config/providers/remove", {"instance_id": "a"}, False), ("config/providers/save", {}, False), ("config/providers/reconfigure", {"instance_id": "a"}, False),
+    ("config/providers/remove", {"instance_id": "a"}, False), ("config/providers/save", {}, False), ("config/providers/reconfigure", {"instance_id": "a"}, False), ("config/flows/submit", {"flow_id": F, "values": {"soloist_repair": True}}, True),
+    ("config/flows/submit", {"flow_id": F, "values": {"soloist_repair": False}}, False),
     *[("config/flows/submit", {"flow_id": F, "values": v}, saa) for v, saa in (
         ({"playback_backend": "soloist"}, True), ({"soloist_download_consent": True}, True), ({"soloist_api_key": "x" * 16}, True), ({"use_developer_key": False}, True),
         ({"playback_backend": "librespot"}, False), ({"soloist_download_consent": 1}, False), ({"soloist_api_key": "x" * 16 + "\n"}, False), ({"soloist_api_key": None}, False),
         ({"use_developer_key": True}, False), ({"use_developer_key": 0}, False), ({"client_id": "x"}, False), ({"playback_backend": "soloist", "client_id": "x"}, False), ([], False))],
     ("config/flows/get", {"flow_id": F + "\n"}, False), ("config/flows/get", {"flow_id": "a"}, False), ("config/flows/get", {"flow_id": 1}, False),
-    ("auth/users", {}, False), ("config/providers", {}, False)])
+    ("auth/users", {}, False), ("config/providers", {}, False), ("config/providers", {"provider_domain": "spotify"}, True), ("config/providers", {"provider_domain": "tidal"}, False),
+    *[("config/providers/reconfigure", v, saa) for v, saa in (({"instance_id": "spotify--Ab1"}, True), ({"instance_id": "spotify"}, True), ({"instance_id": "tidal--Ab1"}, False),
+        ({"instance_id": "spotify--a/../b"}, False), ({"instance_id": "spotify_connect--a"}, False), ({"instance_id": 1}, False), ({}, False), ({"instance_id": "spotify--a", "x": 1}, False))]])
 def test_vain_sallitut_komennot(komento, tiedot, saa):
     assert S._sallittu(komento, tiedot) is saa
 

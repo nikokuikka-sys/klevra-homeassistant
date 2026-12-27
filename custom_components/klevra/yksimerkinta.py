@@ -71,6 +71,12 @@ async def pura_hallinnat(hass):
         hass.data.pop(avain, None)
     # Viimeisenä, koska yhteyden sulkeminen voi kestää muutaman sekunnin: palovahti ja muut on silloin jo pysäytetty ja tallennettu.
     try:
+        from . import soittosyy
+
+        await soittosyy.pysayta(hass)
+    except Exception as e:  # noqa: BLE001
+        _LOGGER.warning("Klevra: soiton seurannan pysäytys ei onnistunut (%s)", type(e).__name__)
+    try:
         from . import spotify
 
         await spotify.pysayta(hass)
