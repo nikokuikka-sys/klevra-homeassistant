@@ -338,7 +338,7 @@ def rekisteroi(hass, avain: LahiAvain):
                 from . import soittosyy, soittovuoro
 
                 # 🔴 Sama este kuin palvelimen kautta (`_aja_komento`): musiikki ei jatku palohälytyksen aikana. Tauko ja voimakkuus toimivat aina.
-                if pal == "media_play" and soittovuoro.hae(h).este() == "palohalytys":
+                if pal in ("media_play", "media_next_track", "media_previous_track") and soittovuoro.hae(h).este() == "palohalytys":
                     return self.json({"ok": False, "syy": "palohalytys"}, status_code=409)
                 soittosyy.muu_komento(h, eid, pal)           # oma pysäytys ei ole soiton vika
             try:

@@ -32,8 +32,14 @@ KOKEELLINEN, VIIVE = "sendspin_cast_experimental", "sendspin_static_delay"
 VIIVE_MAX_MS = 5000                # MA providers/sendspin/constants.py: MAX_SENDSPIN_STATIC_DELAY
 LUKU_RAJA_S = 6                    # palvelin odottaa koko vastausta 8 s
 KOMENTO_RAJA_S = 10
-KOE_RAJA_S = 25                    # alle MA:n käynnistysrajan (30 s): vaiti olevaa laitetta ei ehditä merkitä pysyvästi sopimattomaksi
+MA_KAYNNISTYS_S = 30               # MA providers/chromecast/constants.py: APP_LAUNCH_TIMEOUT
+#: 🔴 Alle MA:n rajan tarkoituksella. Sen täyttyessä MA poistaa vaihtoehdon pysyvästi, vaikka laite vain nukkui: pidempi odotus veisi uuden yrityksen.
+#: Väli jää istunnon lopetukselle ja asetuksen palautukselle, jotka peruvat MA:n odotuksen (kokeiltu MA 2.11.2:lla).
+KOE_RAJA_S = 20
+KAYNNISTYS_VALI_S = 60             # Home Assistant käynnistyi kesken kokeen: Music Assistant voi vielä olla käynnistymässä
+KAYNNISTYS_YRITYKSIA = 10
 ISTUNTO_RAJA_S = 45                # start_session palaa vasta, kun laite on vastannut tai MA:n oma raja täyttyi
+LOPETUS_RAJA_S = 4
 VALI_S = 0.5
 
 VIRHEET = {
@@ -117,6 +123,7 @@ class Yhdessa:
     def __init__(self, hass, varasto=None, kello=time.monotonic):
         self.hass, self._kello, self._varasto = hass, kello, varasto
         self._muisti = None                # {"kesken": {soitin: asetuksen avain}, "ei_tue": [soitin]}
+        self._aloitus = None
         self.tyo, self._ajo = None, None   # {media_player, paalla, tila: kaynnissa|valmis|virhe, virhe}
 
     # ── Muisti ──
@@ -212,7 +219,10 @@ class Yhdessa:
             return True
 
     async def _sulje_sovellus(self, p):
-        """Kokeen jälkeen laitteen ruudulle jäänyt Sendspin-sovellus kiinni. MA ei sulje sitä itse, ja ilman Cast-integraatiota sen sulkee laite."""
+        """Kokeen jälkeen laitteen ruudulle jäänyt Sendspin-sovellus kiinni. MA ei sulje sitä itse, ja ilman Cast-integraatiota sen sulkee laite.
+        🔴 Ei palohälytyksen aikana: laitteessa voi soida jo hälytyksen kuulutus."""
+        if self._palo():
+            return
         for eid in self.sama_laite(p):
             st, e = self.hass.states.get(eid), self._rekisteri().async_get(eid)
             if e.platform != "cast" or st is None or st.attributes.get("app_id") != SENDSPIN_SOVELLUS:
@@ -297,6 +307,8 @@ class Yhdessa:
         await self._ma("config/players/save", player_id=pid, values={avain: paalla})
 
     async def _pois(self, pid):
+        if self._palo():                          # asetuksen muutos voi katkaista laitteessa soivan kuulutuksen
+            raise YhdessaVirhe("palohalytys")
         p = await self._soitin(pid)
         s = ulostulot(p)[1] if p else None
         if s is None:
@@ -306,6 +318,10 @@ class Yhdessa:
     async def _kytke(self, pid):
         if self._palo():
             raise YhdessaVirhe("palohalytys")
+        from . import soittovuoro
+
+        if soittovuoro.hae(self.hass).este():     # kuulutus on kesken: koe mykistäisi sen
+            raise YhdessaVirhe("soi")
         if self._muisti["kesken"]:
             await self._palauta_vanhat()
         await self._ma("sendspin/calibration/eligible_players")     # vanha Music Assistant selviää ennen muutosta
@@ -319,10 +335,11 @@ class Yhdessa:
             raise YhdessaVirhe("soi")
         if p.get("volume_muted") or p.get("volume_level") == 0:
             raise YhdessaVirhe("mykistetty")
-        avain, oli = f"{ulostulot(p)[1]['output_protocol_id']}||protocol||enabled", a["paalla"]
-        if not oli:
-            await self._kirjaa(kesken={**self._muisti["kesken"], pid: avain})
-            await self._tallenna_varmasti(pid, avain)
+        if a["paalla"]:
+            return                                # jo päällä: koe ei peruuntuisi asetuksen palautuksella, ja MA voisi merkitä laitteen pysyvästi
+        avain = f"{ulostulot(p)[1]['output_protocol_id']}||protocol||enabled"
+        await self._kirjaa(kesken={**self._muisti["kesken"], pid: avain})
+        await self._tallenna_varmasti(pid, avain)
         koodi = "epaonnistui"
         try:
             koodi = await self._koe(pid)
@@ -334,8 +351,13 @@ class Yhdessa:
                 await self._kirjaa(kesken={k: v for k, v in self._muisti["kesken"].items() if k != pid}, ei_tue=[x for x in self._muisti["ei_tue"] if x != pid])
             elif koodi == "ei_tue":
                 await self._kirjaa(ei_tue=[*self._muisti["ei_tue"], pid])
-            if koodi is not None and not oli and not await self._palauta(pid, avain):
-                koodi = "palautus_kesken"
+            if koodi is not None:
+                # 🔴 Vasta asetuksen palautus peruu MA:n oman 30 s odotuksen, joten se tehdään ennen istunnon siivousta
+                if not await self._palauta(pid, avain):
+                    koodi = "palautus_kesken"
+                elif pid in self._muisti["ei_tue"]:
+                    koodi = "ei_tue"
+            await self._istunto_loppuun()
         await self._sulje_sovellus(p)
         if koodi:
             raise YhdessaVirhe(koodi)
@@ -356,7 +378,7 @@ class Yhdessa:
             await asyncio.sleep(VALI_S)
         if self._palo():
             return "palohalytys"
-        aloitus = asyncio.ensure_future(self._ma("sendspin/calibration/start_session", ISTUNTO_RAJA_S, player_ids=[pid]))
+        aloitus = self._aloitus = asyncio.ensure_future(self._ma("sendspin/calibration/start_session", ISTUNTO_RAJA_S, player_ids=[pid]))
         try:
             while True:
                 if self._palo():
@@ -374,23 +396,25 @@ class Yhdessa:
                     return "ei_vastannut"
                 await asyncio.sleep(VALI_S)
         finally:
-            await self._lopeta_istunto(aloitus)
+            await self._lopeta_istunto()
 
     async def _valmiina(self, pid, vain_tarjolla=False):
         r = next((x for x in await self._ma("sendspin/calibration/eligible_players") or [] if x.get("player_id") == pid), None)
         return r is not None and (vain_tarjolla or r.get("adjustable") is True)
 
-    async def _lopeta_istunto(self, aloitus):
-        """Istunto palauttaa mykistyksen ja äänenvoimakkuuden. Jos aloitus on vielä kesken, lopetetaan heti ja uudelleen sen jälkeen."""
-        for kierros in range(2):
-            try:
-                await self._ma("sendspin/calibration/stop_session")
-            except YhdessaVirhe:
-                pass                              # MA lopettaa istunnon itse 3 minuutissa
-            if aloitus.done():
-                return
-            if kierros == 0:
-                await asyncio.wait({aloitus}, timeout=ISTUNTO_RAJA_S)
+    async def _lopeta_istunto(self):
+        """Istunto palauttaa mykistyksen ja äänenvoimakkuuden."""
+        try:
+            await self._ma("sendspin/calibration/stop_session", LOPETUS_RAJA_S)
+        except YhdessaVirhe:
+            pass                                  # MA lopettaa istunnon itse 3 minuutissa
+
+    async def _istunto_loppuun(self):
+        """Aloitus oli vielä kesken, kun istunto lopetettiin: se voi avautua vasta nyt, joten lopetetaan uudelleen."""
+        aloitus, self._aloitus = self._aloitus, None
+        if aloitus is not None and not aloitus.done():
+            await asyncio.wait({aloitus}, timeout=ISTUNTO_RAJA_S)
+            await self._lopeta_istunto()
 
     async def _palauta(self, pid, avain):
         """Asetus takaisin pois päältä. True, kun se on luettu takaisin tai MA on poistanut ulostulon."""
@@ -402,10 +426,23 @@ class Yhdessa:
                 a = await self._asetukset(p) if p else None
                 if a and a["paalla"]:
                     return False
+            elif p is not None and pid not in self._muisti["ei_tue"]:
+                await self._kirjaa(ei_tue=[*self._muisti["ei_tue"], pid])      # MA ehti poistaa vaihtoehdon pysyvästi
             await self._kirjaa(kesken={k: v for k, v in self._muisti["kesken"].items() if k != pid})
             return True
         except YhdessaVirhe:
             return False
+
+    async def kaynnistys(self):
+        """Home Assistant käynnistyi: kesken jäänyt koe palautetaan, vaikka kukaan ei avaisi sivua. Ilman keskeneräistä ei yhtään kutsua."""
+        await self._lue()
+        for kierros in range(KAYNNISTYS_YRITYKSIA):
+            if not self._muisti["kesken"]:
+                return
+            if kierros:
+                await asyncio.sleep(KAYNNISTYS_VALI_S)
+            if not self._kesken() and not self._palo():
+                await self._palauta_vanhat()
 
     async def _palauta_vanhat(self):
         for pid, avain in list(self._muisti["kesken"].items()):

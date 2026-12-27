@@ -6353,6 +6353,8 @@ class Hallinta:
     async def _yhdessa(self, nimi, tiedot):
         from . import yhdessa
 
+        if self._koko_koti_estetty():
+            raise Hylatty("vain_omistaja")
         try:
             return await getattr(yhdessa.hae(self.hass), nimi)(tiedot)
         except yhdessa.YhdessaVirhe as e:

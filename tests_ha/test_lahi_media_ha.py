@@ -17,7 +17,7 @@ async def ohjaa(hass, hass_client_no_auth):
     lahi.rekisteroi(hass, avain)
     hass.states.async_set(EID, "paused")
     kutsut = []
-    for p in ("media_play", "media_pause", "volume_set"):
+    for p in ("media_play", "media_pause", "volume_set", "media_next_track", "media_previous_track"):
         hass.services.async_register("media_player", p, lambda c: kutsut.append(c.service))
     client = await hass_client_no_auth()
 
@@ -33,8 +33,10 @@ async def test_jatko_estyy_vain_palohalytyksessa(hass, ohjaa, palaa):
         hass.data["klevra_paloturva"] = types.SimpleNamespace(p=types.SimpleNamespace(aktiivinen=palaa))
     assert (await ohjaa("media_toisto", "toista"))[:2] == ((409, "palohalytys") if palaa else (200, None))
     assert (await ohjaa("media_toisto", "tauko"))[0] == 200
+    for arvo in ("seuraava", "edellinen"):       # hyppy käynnistää musiikin useimmissa soittimissa
+        assert (await ohjaa("media_toisto", arvo))[:2] == ((409, "palohalytys") if palaa else (200, None))
     s, _, kutsut = await ohjaa("media_aani", 20)
-    assert s == 200 and kutsut == ([] if palaa else ["media_play"]) + ["media_pause", "volume_set"]
+    assert s == 200 and kutsut == ([] if palaa else ["media_play"]) + ["media_pause"] + ([] if palaa else ["media_next_track", "media_previous_track"]) + ["volume_set"]
 
 
 async def test_kuulutus_ei_esta_jatkoa(hass, ohjaa):
