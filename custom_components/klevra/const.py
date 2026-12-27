@@ -354,7 +354,10 @@ HUONEEN_VALOT_OHITA_MAX = 50   # huoneen_valot: Varttivahdin ohitettavien valoje
 # olevaa hälytystä; palohälytyksen varatie kaiuttimiin. 🔴 Palvelin ja sovellus tunnistavat nämä lisäosan versiosta: numero 139 avaisi julkaisemattomia.
 # 1.163.0 (Niko 27.12.2026, HALLINTA 138 ennallaan): kappaleen valinta soittolistalta, albumilta ja jonosta (musiikki_lista, soittovuoro.valinta), sekoitus
 # listan käynnistyksessä, ja «seuraava» ei peru soittoa, joka on vasta alkamassa. Palvelin ja sovellus tunnistavat nämä lisäosan versiosta.
-LISAOSA_VERSIO = "1.163.0"
+# 1.165.0 (Niko 27.12.2026, HALLINTA 138 ennallaan): Spotifyn liittäminen sovelluksesta ja lähteen uudelleenmääritys (spotify.py), Klevran kaiuttimet
+# Spotify-sovelluksen laitelistaan (spotify_connect), miksi musiikki ei soi (soittosyy.py, tulos samassa rivissä kuin soittovuoro) ja musiikki_kunto.
+# Liitos toimii vain, kun palvelimen kytkin on päällä kodissa. Palvelin tunnistaa nämä lisäosan versiosta. 1.164.0 on kaiuttimen «Pidä hereillä».
+LISAOSA_VERSIO = "1.165.0"
 #    HALLINTA 82 (Home 7, Home 1 18.12.2026; versionumero annetaan julkaisussa): lataus_aikataulu – laturin älylataus kotona
 #    (Shelly EVE01 HA:n kautta): virtaraja (number.*, A) ja latauskytkin (switch.*, SAMA laite) jaksoittain, enintään 6 h, palautus ja käsin-ohitus 2 h.
 #    HALLINTA 83 (Home 9, Home 1 18.12.2026; versionumero annetaan julkaisussa): ilmanvaihto_profiili – Valloxin profiili ajastimella (vallox.set_profile).
@@ -734,6 +737,15 @@ HALLINTA_TOIMINNOT = (
     "musiikki_lista",         # {uri, alku, raja}: soittolistan tai albumin kappaleet sivuittain
     # ── 🎵 HALLINTA 57: Music Assistant -liitos sovelluksesta (taustatyö + tila) ──
     "musiikki_liita",         # käynnistää liitoksen taustalle (varasto, asennus, käynnistys, integraatio) ja palaa heti
+    # ── 🎧 Spotifyn liitos (Niko 27.12.2026, spotify.py, docs/SPOTIFY-LIITOS.md). Kytkimen takana, oletus pois. ──
+    "musiikki_kayttoonotto",  # {vahvistettu, vahvistettu_aika} → {kayttoonotto: valmis|jo_valmis}
+    "spotify_aloita",         # {vahvistettu, vahvistettu_aika} → {spotify: tila}
+    "spotify_uudelleen",      # {vahvistettu, vahvistettu_aika, vahvistus_id} → {spotify: tila}; olemassa oleva lähde uudelleen Soloistilla
+    "spotify_connect",        # {vahvistettu, vahvistettu_aika, vahvistus_id} → {spotify: tila}; Klevran kaiuttimet Spotify-sovelluksen laitelistaan
+    "spotify_tila",           # {} → {spotify: tila}; vain luku
+    "spotify_jatka",          # {liitos, lupa: true} | {liitos, syote: {julkinen, sinetti}} → {spotify: tila}; avain vain salattuna
+    "spotify_peru",           # {liitos} → {spotify: tila}
+    "musiikki_kunto",         # {} | {vahvistettu, vahvistettu_aika, vahvistus_id} → {musiikki_kunto}; vain luku, moottori vain vahvistettuna (soittosyy.py)
     "musiikki_tila",          # vaihe, viimeisin virhe, asennettu/tila, integraatio, MA:n käyttöönotto, Spotify
     # ── 🔌 HALLINTA 68 (Home 1 18.12.2026): Shelly-kytkinten paikallistaminen, lähtötieto (shellyasetukset.py) ──
     "shelly_asetukset",       # malli, input-tyypit, in_mode, laitteen paikalliset toiminnot (isäntä+metodi); vain luku, ei salaisuuksia

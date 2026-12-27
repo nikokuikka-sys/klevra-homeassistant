@@ -66,6 +66,7 @@ async def test_varattu_siirtyy(koti):
     assert koti.silta_s < .05                                         # silta ei odottanut
     assert koti.pysaytetty == [("player_queues/stop", "olo")] and len(koti.kutsut) == 2
     eidit, t = koti.heti[-1]
+    t = {k: v for k, v in t.items() if k != "soitto"}                 # soiton syy: test_soittosyy_ha.py
     assert eidit == [koti.kei] and t == {"komento": "42", "entiteetti": koti.kei, "kohde": koti.kei, "tila": "ok", "koodi": None, "syy": None, "siirretty_pois": koti.olo, "ika_s": 0}
 
 
