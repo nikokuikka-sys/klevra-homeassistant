@@ -6346,6 +6346,9 @@ class Hallinta:
     async def _kaiutin_kokeile(self, tiedot):
         return await self._kaiutin("kokeile", tiedot)
 
+    async def _kaiutin_kunto(self, tiedot):
+        return await self._kaiutin("kunto", tiedot)
+
     async def _kaiutin_yhdista(self, tiedot):
         return await self._kaiutin("yhdista", tiedot)
 

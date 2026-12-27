@@ -419,3 +419,27 @@ def test_tauko_jonosta_valinnan_aikana_voittaa(koti, tauko, komentoja):
             pass
     asyncio.run(aja())
     assert len(lahetetty) == komentoja and bool(koti.komennot) is not tauko
+
+
+# ── Home Assistant, joka ei tunne kenttiä start_item ja shuffle ──
+@pytest.mark.parametrize("tuntee, lisa, ulos", [
+    ({"start_item", "shuffle"}, {"start_item": "x", "shuffle": False}, ({"start_item": "x", "shuffle": False}, False)), (set(), {"shuffle": False}, ({}, True)),
+    (set(), {"start_item": "x"}, None), (set(), {"start_item": "x", "shuffle": False}, None), (set(), {"shuffle": True}, None),
+    ({"start_item"}, {"start_item": "x", "shuffle": False}, ({"start_item": "x"}, True)), ({"start_item"}, {"start_item": "x", "shuffle": True}, None),
+    ({"shuffle"}, {"start_item": "x", "shuffle": False}, None), (None, {"start_item": "x"}, ({"start_item": "x"}, False))])
+def test_vanhan_home_assistantin_kentat(koti, tuntee, lisa, ulos):
+    d = {"entity_id": KEI, "media_id": "spotify://playlist/x", "enqueue": "replace"}
+
+    def kaava(x):
+        if set(x) - set(d) - tuntee:
+            raise ValueError("extra keys not allowed")
+    koti.hass.services = N(async_services_for_domain=lambda _d: {} if tuntee is None else {"play_media": N(schema=kaava)})
+    assert koti.s.sovita({**d, **lisa}) == (ulos and ({**d, **ulos[0]}, ulos[1]))
+
+
+def test_muu_tarkistuksen_virhe_ei_ole_vanha_home_assistant(koti):
+    def kaava(_x):
+        raise ValueError("not a valid value for dictionary value @ data['enqueue']")
+    koti.hass.services = N(async_services_for_domain=lambda _d: {"play_media": N(schema=kaava)})
+    d = {"entity_id": KEI, "media_id": "x", "start_item": "y"}
+    assert koti.s.sovita(d) == (d, False)
