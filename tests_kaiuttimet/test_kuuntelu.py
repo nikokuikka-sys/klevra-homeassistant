@@ -122,6 +122,7 @@ async def test_kuuntelu_ei_ala_palohalytyksen_aikana(talo, bluez, aanet):
     x = await talo.lisaa(bluez.lisaa(Kaiutin(A, "E")), "Olohuone")
     await talo("POST", "kuulutus", {"laji": "palo", "halytys": "1"})
     k = talo.p.kaiuttimet[x["tunnus"]].kuuluttaja
+    k._luuppi = None                   # kuin kaiutin, jonka kaikki uudet yritykset epäonnistuivat
     await odota(lambda: k.nyt is None, 10, "hälytysääni loppui, palovaihe jatkuu")
     koodi, o = await kokeile(talo, x["tunnus"], aani="sauna_lammin")
     assert (koodi, o["virhe"]["koodi"]) == (409, "kaynnissa") and "Palohälytys" in o["virhe"]["viesti"]

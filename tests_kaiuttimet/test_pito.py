@@ -115,6 +115,7 @@ async def test_palo_ja_kuulutus_ilman_pitoaanta(talo, bluez):
         assert await taso(talo) == (100, False) and virtoja() == 0
         assert (await hereilla(talo, t))["tila"] == "tauko"
         await odota(lambda: voima(n.data[-9600:], 300) > 5000, mita="puhe kuuluu")
+        talo.p.kaiuttimet[t].kuuluttaja._luuppi = None      # kuin kaiutin, jonka kaikki uudet yritykset epäonnistuivat
         await asyncio.sleep(3)                       # palovaihe jatkuu kuulutusten välissä
         assert virtoja() == 0 and await taso(talo) == (100, False), "pitoääni soi täydellä voimakkuudella"
         assert max(abs(v) for v in array.array("h", bytes(n.data[-S:]))) == 0

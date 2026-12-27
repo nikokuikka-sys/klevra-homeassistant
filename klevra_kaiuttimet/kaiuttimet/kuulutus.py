@@ -34,7 +34,7 @@ VAPAUTUS_S = 1.7           # oma ääni ei ole alkanut: Music Assistant saa kaiu
 VARATIE_S = 30             # näin kauan Music Assistantin kuulutukselle annetaan tilaa palokuulutusten välissä
 KESTO_MAX_S = 60
 JONO_MAX = 3
-UUSI_YRITYS_S = (1, 2, 4)   # väliin soitettu kuulutus epäonnistui: näin pian toistuvaa hälytystä yritetään uudelleen
+UUSI_YRITYS_S = (1, 2, 4)   # soitto epäonnistui: näin pian toistuvaa hälytystä yritetään uudelleen
 YLIAIKA_S = 5             # jumiutunut kaiutin vapautetaan, kun ääni on myöhässä näin paljon
 
 
@@ -56,6 +56,7 @@ class Kuulutus:
     aanet: list
     toisto: bool = False          # palo ja vesi: sama ääni alusta uudelleen, kunnes hälytys päätetään
     halytys: str = ""             # minkä palohälytyksen ääni tämä on
+    kohteet: frozenset | None = None      # kaiuttimien tunnukset, None = kaikki
     id: str = field(default_factory=lambda: "a_" + secrets.token_hex(3))
 
 
@@ -65,7 +66,7 @@ class _Vuoro:
     def __init__(self, k, alkoi):
         self.laji, self.voimakkuus, self.aanet, self.alkoi = k.laji, k.voimakkuus, k.aanet, alkoi
         self.toisto, self.halytys = k.toisto, k.halytys
-        self.uusinta = 0              # monesko uusi yritys epäonnistuneen kertakuulutuksen jälkeen
+        self.uusinta = 0              # monesko uusi yritys epäonnistuneen soiton jälkeen
         self.nostettu = True          # muuttuu, jos tason nosto ei onnistunut
 
     def kerro(self, onnistui):
@@ -136,6 +137,7 @@ MERKIT = {
     "palo": _merkki([(440, 587, 0.5), (0, 0, 0.5)], 4980),                         # evakuointimerkin rytmi (ISO 8201)
     "palo_yksin": _savel([(0, 0.4, 0)] + ([(3000, 0.5, 0.9), (0, 0.5, 0)] * 3)),     # 🔴 kova: soi, kun hälytykselle ei ole äänitettä eikä puhetta
     "vesi": _merkki([(523, 523, 0.26), (392, 392, 0.26), (0, 0, 0.3)], 6720),      # ei evakuointimerkki: asunnosta ei tarvitse poistua
+    "vesi_yksin": _savel([(0, 0.4, 0)] + ([(1047, 0.26, 0.9), (784, 0.26, 0.9), (0, 0.3, 0)] * 3)),     # sama vesivuodolle, ei evakuointimerkin rytmiä
     "rauhallinen": _gongi(),
     "sauna": _savel([(0, 0.4, 0), (659, 0.18, 0.5), (880, 0.35, 0.5), (0, 0.2, 0)]),
     "muu": _savel([(0, 0.4, 0), (784, 0.25, 0.5), (0, 0.15, 0)]),
@@ -269,13 +271,17 @@ class Kuuluttaja:
         if self.nyt is not None and self.nyt.laji == "vesi":
             self._seis.set()
 
-    async def palo_ohi(self):
+    def palo_ohi(self, seuraava=None):
+        """Palokuulutus katkeaa heti. `seuraava` = yhä voimassa oleva vesikuulutus, joka jatkuu palon jälkeen.
+
+        🔴 Tila muuttuu jo kutsussa, ei vasta odotettaessa: muuten juuri tullut uusi palohälytys voisi kadota kuittaukseen."""
         self.palo = False
         self._poista("palo")
         if self.nyt is not None and self.nyt.laji == "palo":
             self._seis.set()
-        elif self.nyt is None:
-            await self._lepo()
+        if seuraava is not None:
+            self.lisaa(seuraava)
+        return self._lepo() if self.nyt is None and not self.jono else asyncio.sleep(0)
 
     async def pysayta(self):
         self._loppu = True
@@ -315,8 +321,8 @@ class Kuuluttaja:
                 loppuun = await self._yksi(k)
                 uusinta = 0
                 if not loppuun:
-                    # 🔴 Väliin soitetun kuulutuksen virhe ei lopeta toistuvaa hälytystä. Hälytyksen oma virhe odottaa uutta pyyntöä, ettei se jää kiertämään.
-                    if k.toisto and not k.uusinta or k.uusinta >= len(UUSI_YRITYS_S) or not self._jatkuu(k.laji):
+                    # 🔴 Hetkellinen virhe ei lopeta toistuvaa hälytystä. Kolmen uuden yrityksen jälkeen odotetaan uutta pyyntöä, ettei se jää kiertämään.
+                    if k.uusinta >= len(UUSI_YRITYS_S) or not self._jatkuu(k.laji):
                         continue
                     self._uutta.clear()
                     with contextlib.suppress(TimeoutError):

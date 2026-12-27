@@ -148,7 +148,8 @@ async def test_varatien_taso_ja_vaimennus_oikealla_aanella(talo, bluez):
     async def taysilla():
         return await taso(talo) == (100, False)
     await odota(taysilla, 2, "oma ääni soi täysillä")
-    await odota(lambda: k.kuuluttaja.nyt is None, 6)
+    k.kuuluttaja._luuppi = None                   # kuin kaiutin, jonka kaikki uudet yritykset epäonnistuivat
+    await odota(lambda: k.kuuluttaja.nyt is None, 12)
     k._maalta("voimakkuus", 70)                   # sama taso uudelleen
     await odota(lambda: k.vaimennus == 1.0, 2, "varatie kuulutusten välissä")
 
