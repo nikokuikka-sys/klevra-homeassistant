@@ -1,7 +1,7 @@
 # 🔊 Klevra Kaiuttimet [Niko 27.12.2026]: Bluetooth-kaiuttimet Home Assistantiin ilman toisen yhteisön lisäosaa.
 # Ketju: Klevra Home → Home Assistant → Music Assistant → Sendspin-soitin (tämä lisäosa) → Bluetooth-kaiutin.
 name: Klevra Kaiuttimet
-version: "0.1.5"
+version: "0.2.1"
 slug: klevra_kaiuttimet
 description: Bluetooth-kaiuttimet Home Assistantiin ja Music Assistantiin. Liitä, nimeä ja säädä.
 url: https://github.com/nikokuikka-sys/klevra-homeassistant

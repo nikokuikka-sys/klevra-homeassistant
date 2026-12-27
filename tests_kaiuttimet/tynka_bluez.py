@@ -20,6 +20,8 @@ class Kaiutin:
         self.katkoo, self.kesken = katkoo, kesken      # montako kertaa yhteys katkeaa heti / on kesken
         self.moduuli, self.aaniyhteys = None, False
         self.rssi = -50
+        self.polku = None              # sovittimen laite, johon ollaan yhteydessä: sama kaiutin voi näkyä kahdella sovittimella
+        self.paritustila = True        # uusi sovitin löytää kaiuttimen vain paritustilassa
 
     @property
     def nielu(self):
@@ -49,7 +51,7 @@ class TynkaBluez:
         return k
 
     def _polku(self, k):
-        return next(p for p, x in self.laitteet.items() if x is k)
+        return k.polku or next(p for p, x in self.laitteet.items() if x is k)
 
     def signaali(self, polku, raja, jasen, sig, runko):
         self.bus.send(Message(message_type=MessageType.SIGNAL, path=polku, interface=raja, member=jasen, signature=sig, body=runko))
@@ -124,7 +126,7 @@ class TynkaBluez:
             await asyncio.sleep(0.2)
             self.haku_alkaa.discard(m.path)
             for p, x in self.laitteet.items():
-                if p.startswith(m.path + "/") and x.virta and not x.varattu:
+                if p.startswith(m.path + "/") and x.virta and not x.varattu and (x.paritustila or p in self.tunnetut):
                     self._nay(p)
         elif m.member == "StopDiscovery":
             # Oikea BlueZ (5.79 adapter.c, stop_discovery): StartDiscovery on vielä kesken.
@@ -143,6 +145,7 @@ class TynkaBluez:
             if v.message_type is MessageType.ERROR:
                 raise _V("org.bluez.Error.AuthenticationRejected", "Authentication Rejected")
             # Oikea BlueZ: paritus jättää radioyhteyden auki (Connected), mutta ääniyhteyttä ei ole ja kaiutin katkaisee tyhjän yhteyden.
+            k.polku = m.path
             self._muuta(m.path, Paired=True, Connected=True)
             asyncio.get_running_loop().call_later(1.5, self._tyhja_katkeaa, k)
         elif m.member == "Connect":
@@ -163,12 +166,14 @@ class TynkaBluez:
                 self._muuta(m.path, Connected=True)
                 asyncio.get_running_loop().call_later(0.3, self._tyhja_katkeaa, k)
                 return None
+            k.polku = m.path
             self.yhdisty(k)
         elif m.member == "Disconnect":
-            self.katkea(k)
+            if m.path == self._polku(k):
+                self.katkea(k)
         elif m.member == "RemoveDevice":
             p = m.body[0]
-            if p in self.laitteet:
+            if p in self.laitteet and p == self._polku(self.laitteet[p]):
                 self.katkea(self.laitteet[p])
             self.tunnetut.pop(p, None)
             self.signaali("/", "org.freedesktop.DBus.ObjectManager", "InterfacesRemoved", "oas", [p, ["org.bluez.Device1"]])

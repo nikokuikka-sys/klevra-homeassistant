@@ -221,6 +221,27 @@ async def test_kunto_rajapinnasta_ilman_osoitteita_ja_nimia(koti, bluez):  # noq
     assert not re.search(r"Kylpy|Esimerkki|5E|k_[0-9a-f]{8}|53[:_]", str(o))
 
 
+async def test_pitoaani_ei_ole_soittoa(koti, bluez):  # noqa: F811
+    """Pitoääni soi tunteja: jos se laskettaisiin soitoksi, se syrjäyttäisi musiikin mittaukset ja harventaisi yhdistämistä."""
+    _k, x = await liitetty(koti, bluez)
+    y = await koti.lisaa(bluez.lisaa(Kaiutin(B, "Esimerkki 3")), "Eteinen", ylita_suositus=True)
+    a, b = koti.p.kaiuttimet[x["tunnus"]], koti.p.kaiuttimet[y["tunnus"]]
+    for k in (a, b):
+        await koti("PATCH", f"kaiuttimet/{k.tieto.tunnus}", {"pida_hereilla": True})
+    await odota(lambda: a.pito.soi and b.pito.soi)
+    await asyncio.sleep(3)
+    for k in (a, b):
+        o = (await koti("GET", f"kaiuttimet/{k.tieto.tunnus}/kunto"))[1]
+        assert (o["luvut"]["soitto_s"], o["luvut"]["hairioita_s"]) == (0, 0) and "Ei vielä mitattu" in o["teksti"]
+        assert (await koti.kaiutin(k.tieto.tunnus))["soi"] is False and not koti.p._soi_muualla(k)
+    soitto = asyncio.create_task(koti.ma.soita(x["soitin"]["tunnus"], 20))
+    await odota(lambda: a.mittari.yhteenveto()["soitto_s"] >= 4, 15, "musiikki mitataan")
+    soitto.cancel()
+    m = a.mittari.yhteenveto()
+    assert "muita" not in m["tilanteet"], "toisen kaiuttimen pitoääni ei ole musiikkia"
+    assert b.mittari.yhteenveto()["soitto_s"] == 0 and (m["tyhjeni"], m["hyppy"]) == (0, 0), m      # radio: null-nielu näyttää takkuilua ilman pitoääntäkin
+
+
 async def _katkennut(koti, bluez):  # noqa: F811
     """Kylpyhuone yhteydessä, eteinen sammunut."""
     _k, x = await liitetty(koti, bluez)

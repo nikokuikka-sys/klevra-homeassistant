@@ -275,7 +275,8 @@ class Bluetooth:
             t = o.get(SIIRTO)
             if polku and t and p.startswith(polku + "/"):
                 koodi, a = t.get("Codec"), bytes(t.get("Configuration") or b"")
-                return {"koodekki": {0: "sbc", 2: "aac"}.get(koodi), "bitpool": a[3] if koodi == 0 and len(a) == 4 else None}
+                sbc = koodi == 0 and len(a) == 4
+                return {"koodekki": {0: "sbc", 2: "aac"}.get(koodi), "bitpool": a[3] if sbc else None, "bitpool_alaraja": a[2] if sbc else None}
         return {}
 
     def haku_kay(self, sovitin_osoite=None):
@@ -392,6 +393,18 @@ class Bluetooth:
                     continue
                 _LOKI.warning("Yhteys ei onnistunut (%s): %s", osoite[-5:], e)
                 raise Virhe("ei_vastaa" if kesken else tulkitse(e.nimi, e.teksti)) from None
+
+    async def avaa_musiikki(self, osoite, sovitin_osoite=None):
+        """Avaa pelkkä musiikkikanava (A2DP) valmiiseen yhteyteen. Kaiutin voi avata itse vain puhelukanavan, eikä Connect silloin aina
+        avaa puuttuvaa. Puhelukanavaa ei suljeta: PulseAudio saa akun prosentin siitä."""
+        polku, d = self.laite(osoite, sovitin_osoite)
+        if not polku or not d.get("Connected"):
+            return
+        try:
+            await self._kutsu(polku, LAITE, "ConnectProfile", "s", [A2DP_VASTAANOTIN], aikaraja=30)
+        except _BluezVirhe as e:
+            if "AlreadyConnected" not in e.nimi:
+                _LOKI.info("Musiikkikanava ei auennut (%s): %s", osoite[-5:], e)
 
     async def katkaise(self, osoite, sovitin_osoite=None):
         polku, d = self.laite(osoite, sovitin_osoite)
