@@ -313,8 +313,6 @@ class PaloturvaHallinta:
             raise PaloVirhe("halytys_kaynnissa")
         _k, valitut = self.kaiuttimet()
         kl = self._lisaosa()
-        if kl is not None:
-            await kl.paivita()
         suora = kl is not None and any(x["kuuluu"] for x in kl.suorat())
         if not valitut and not suora:
             raise PaloVirhe("ei_kaiuttimia")

@@ -90,7 +90,7 @@ class Tehtavajako:
         if t.startswith(TURVA_ETULIITTEET):
             return "turva"
         # 🔊 Kaiutinlisäosan pyynnöt (enintään muutama sekunti) omassa järjestyksessään: eivät jonota asennuksia eivätkä pidätä muita.
-        if t.startswith("kaiutin_") or t == "kaiuttimet_asenna":
+        if t.startswith("kaiutin_") or t in ("kaiuttimet_asenna", "kaiuttimet_asetukset"):
             return "kaiuttimet"
         return "nopea" if t in NOPEAT_TOIMINNOT else "yleinen"
 

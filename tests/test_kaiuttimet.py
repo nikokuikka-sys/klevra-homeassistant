@@ -344,7 +344,7 @@ def test_testi_onnistuu_pelkilla_lisaosan_kaiuttimilla():
     hass, pt = T.koti(kaiuttimet=False)
     hass.data["klevra_kaiuttimet"] = l
     T.aja(hass, pt.testaa("Keittiö"))
-    assert l.kutsut[0] == "tila" and l.kutsut[1][0] == "muu"      # ensin tuore tieto, kuuluuko kaiuttimesta
+    assert [k[0] for k in l.kutsut] == ["muu"]      # ei odota lisäosan tilaa: kuittaus on samassa jonossa
     l.tunnetut = [{**x, "kuuluu": False} for x in l.tunnetut]
     with pytest.raises(Exception, match="ei_kaiuttimia"):
         T.aja(hass, pt.testaa("Keittiö"))
@@ -354,7 +354,7 @@ def test_kaista_ei_jonota_asennuksia():
     R = _lataa("rinnakkain")
     f = lambda t: R.Tehtavajako.kaista({"toiminto": t})
     assert f("kaiuttimet_tila") == f("kaiutin_tehtava") == "luku"
-    assert f("kaiutin_ohjaa") == f("kaiutin_liita") == f("kaiuttimet_asenna") == "kaiuttimet"
+    assert f("kaiutin_ohjaa") == f("kaiutin_liita") == f("kaiuttimet_asenna") == f("kaiuttimet_asetukset") == "kaiuttimet"
 
 
 @pytest.mark.parametrize("nyt,alku,loppu,odotus", [("23:00", "23:00", "07:00", True), ("06:59", "23:00", "07:00", True), ("07:00", "23:00", "07:00", False), ("22:59", "23:00", "07:00", False),

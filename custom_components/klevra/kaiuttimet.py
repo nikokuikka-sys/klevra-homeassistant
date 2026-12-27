@@ -30,6 +30,7 @@ OSOITE = "http://172.30.32.1:8747/api/v1"     # vain Supervisorin sisäverkko, k
 RAJAPINTA = 1
 PYYNTO_RAJA_S = 4              # palvelin odottaa koko vastausta 8 s: lisäosa + syyn selvitys + matka
 ESTE_RAJA_S = 1.5
+ESTE_ILMAN_AVAINTA_S = 5       # lisäosaa ei ole vielä kysytty, joten Supervisorille jää enemmän aikaa
 KUULUTUS_RAJA_S = 5            # lisäosa vastaa, kun ääni on alkanut, viimeistään noin 2,5 sekunnissa
 PUHE_RAJA_S = 4                # puheen teko; sen jälkeen soitetaan lisäosan oma ääni
 ASENNUS_RAJA_S = 20 * 60       # Raspberry rakentaa lisäosan itse
@@ -366,7 +367,7 @@ class Kaiuttimet:
     async def _este(self):
         """Miksi rajapinta ei vastaa: Supervisorin tieto lisäosasta."""
         try:
-            async with asyncio.timeout(ESTE_RAJA_S):
+            async with asyncio.timeout(ESTE_RAJA_S if self.kaytossa else ESTE_ILMAN_AVAINTA_S):
                 slug = await etayhteys.lisaosan_slug(self.hass, lisaa_varasto=False, lisaosa=LISAOSA)
                 if not slug:
                     return "lisaosa_puuttuu"
@@ -418,19 +419,21 @@ class Kaiuttimet:
 
     async def _asenna_vaiheet(self):
         vanha = self.kaytossa and await self._rajapinta() == 0
-        slug = await self._kaupasta()
+        slug, tuore = await self._kaupasta()
         if not slug:
             raise KaiutinVirhe("lisaosa_puuttuu", "Klevra Kaiuttimia ei löytynyt Home Assistantin sovelluskaupasta.", "Yritä myöhemmin uudelleen.")
         m = etayhteys._hallinta(self.hass, slug, "Klevra Kaiuttimet")
         info = await m.async_get_addon_info()
         if etayhteys._tila(info) == "not_installed":
             self._vaihe = "Asennetaan Klevra Kaiuttimia…"
-            await self._kauppa()
+            if not tuore:
+                await self._kauppa()
             await m.async_install_addon()
             info = await m.async_get_addon_info()
         elif vanha:
             self._vaihe = "Päivitetään Klevra Kaiuttimia…"
-            await self._kauppa()
+            if not tuore:
+                await self._kauppa()
             await m.async_update_addon()
             info = await m.async_get_addon_info()
         self._vaihe = "Käynnistetään Klevra Kaiuttimia…"
@@ -469,16 +472,16 @@ class Kaiuttimet:
         await etayhteys._supervisor(self.hass)._client.post(polku, json=runko, timeout=ClientTimeout(total=KAUPPA_RAJA_S))
 
     async def _kaupasta(self):
-        """Lisäosan slug. Jos kauppa ei vielä tunne lisäosaa, luettelo haetaan uudelleen tai varasto lisätään."""
+        """(slug, haettiinko kauppa juuri). Jos kauppa ei vielä tunne lisäosaa, luettelo haetaan uudelleen tai varasto lisätään."""
         slug = await etayhteys.lisaosan_slug(self.hass, lisaa_varasto=False, lisaosa=LISAOSA)
         if slug:
-            return slug
+            return slug, False
         varastot = [str(getattr(r, "source", "")).rstrip("/").lower() for r in await etayhteys._supervisor(self.hass).store.repositories_list()]
         if any(v in etayhteys.VARASTOT for v in varastot):
             await self._pitka("store/reload")
         else:
             await self._pitka("store/repositories", {"repository": etayhteys.VARASTO})
-        return await etayhteys.lisaosan_slug(self.hass, lisaa_varasto=False, lisaosa=LISAOSA)
+        return await etayhteys.lisaosan_slug(self.hass, lisaa_varasto=False, lisaosa=LISAOSA), True
 
     async def _kauppa(self):
         """Supervisor muistaa varaston vanhan version, joten kauppa päivitetään ensin (sama kuin etayhteys.py). Virhe ei estä asennusta."""
@@ -520,15 +523,26 @@ class Kaiuttimet:
     # ── Sovelluksen toiminnot ──
 
     def _muista(self, data):
+        """Kaiutinlista muistiin. False = väärän muotoinen vastaus: sama kuin epäonnistunut luku, vanha lista jää."""
+        try:
+            self.tunnetut = self._lue_tunnetut(data)
+        except Exception as e:  # noqa: BLE001 — paloturvan tila ja kokeilu eivät saa kaatua lisäosan vastaukseen
+            _LOGGER.warning("Klevra-kaiuttimet: lisäosan vastausta ei voitu lukea (%s)", type(e).__name__)
+            self._luettu = None
+            return False
+        self._luettu = self._kello()
+        return True
+
+    @staticmethod
+    def _lue_tunnetut(data):
         def soitin(k, kentta):
             x = k["soitin"].get(kentta) if isinstance(k.get("soitin"), dict) else None
             return str(x) if x else None
 
-        self.tunnetut = [{"tunnus": str(k["tunnus"]), "soitin": soitin(k, "tunnus"), "valmistaja": soitin(k, "valmistaja"), "malli": soitin(k, "malli"),
+        return [{"tunnus": str(k["tunnus"]), "soitin": soitin(k, "tunnus"), "valmistaja": soitin(k, "valmistaja"), "malli": soitin(k, "malli"),
                           "nimi": teksti(k.get("nimi"), 60) or "Kaiutin",
                           "kuuluu": (k.get("halytys") or {}).get("kuuluu") is True, "selite": teksti((k.get("halytys") or {}).get("selite"))}
                          for k in data.get("kaiuttimet") or [] if isinstance(k, dict) and k.get("tunnus")]
-        self._luettu = self._kello()
 
     def suorat(self):
         """Lisäosan kaiuttimet palohälytystä varten. 🔴 Vanha tai epäonnistunut luku = ei kuulu: kaiutin on voinut sammua sen jälkeen."""
@@ -552,7 +566,8 @@ class Kaiuttimet:
             return {(x["tunnus"], x.get("soitin"), x.get("valmistaja"), x.get("malli")) for x in self.tunnetut}
 
         vanhat = tunnisteet()
-        self._muista(data)
+        if not self._muista(data):
+            return False
         if tunnisteet() != vanhat:
             await self._tallenna()
         return True
@@ -587,7 +602,8 @@ class Kaiuttimet:
             return {**ulos, "tila": "lisaosa_vanha"}
         if koodi != 200:
             return {**ulos, "tila": "lisaosa_ei_vastaa"}
-        self._muista(d)
+        if not self._muista(d):
+            return {**ulos, "tila": "lisaosa_ei_vastaa"}
         rivit = sorted((self._ulos(k) for k in d.get("kaiuttimet") or [] if isinstance(k, dict) and k.get("tunnus")), key=lambda k: k["tunnus"])
         sovittimet = [s for s in d.get("sovittimet") or [] if isinstance(s, dict)]
         paalla = any(s.get("paalla") is True for s in sovittimet)

@@ -2505,9 +2505,7 @@ class Hallinta:
         return {**(tulos or {}), "palo": p.kuvaus()}
 
     async def _palo_tila(self, _tiedot):
-        kl = self.hass.data.get("klevra_kaiuttimet")
-        if kl is not None and kl.kaytossa:
-            await kl.paivita()          # kuuluuko hälytys juuri nyt; aikaraja 3 s
+        # 🔴 Ei odota kaiutinlisäosaa: kuittaus on samassa jonossa. Kaiuttimien tieto luetaan taustalla minuutin välein.
         return {"palo": self._paloturva_olio().kuvaus()}
 
     async def _palo_kuittaa(self, tiedot):

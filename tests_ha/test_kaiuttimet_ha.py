@@ -391,20 +391,59 @@ async def test_kuuluu_vain_tuoreesta_tiedosta(hass, yhdistetty, monkeypatch):
     assert kuuluu() == [True, True]
     t.kello[0] += 1
     assert kuuluu() == [False, False] and "ei vastaa" in t.k.suorat()[0]["selite"]
-    # Paloturvan tila lukee ensin tuoreen tiedon.
     from custom_components.klevra.paloturva import PaloturvaHallinta
     monkeypatch.setitem(hass.data, "klevra_paloturva", PaloturvaHallinta(hass))
     t.l.kaiuttimet[1]["halytys"]["kuuluu"] = False
+    assert await t.k.paivita()
+    # Paloturvan tila ei kysy lisäosalta mitään: hidas lisäosa ei saa viivyttää kuittausta.
+    t.l.pyynnot.clear()
+    t.l.viive = 5
+    async with asyncio.timeout(1):
+        assert (await aja(t, "palo_tila"))[0] and t.l.pyynnot == []
     tila = (await aja(t, "palo_tila"))[1]["palo"]
     assert [x["kuuluu"] for x in tila["suorat_kaiuttimet"]] == [True, False] and tila["kuulutus_mahdollinen"] is True
     # Epäonnistunut luku: mitään ei väitetä kuuluvaksi, mutta kaiuttimet tunnetaan yhä.
     monkeypatch.setattr(K, "OSOITE", "http://127.0.0.1:9/api/v1")
+    assert not await t.k.paivita()
     tila = (await aja(t, "palo_tila"))[1]["palo"]
     assert [x["kuuluu"] for x in tila["suorat_kaiuttimet"]] == [False, False] and tila["kuulutus_mahdollinen"] is False
     # Uudelleenkäynnistyksen jälkeen tallennettu lista ei todista mitään.
     uusi = K.Kaiuttimet(hass, kello=lambda: t.kello[0])
     await uusi.lataa()
     assert [x["kuuluu"] for x in uusi.suorat()] == [False, False]
+
+
+@pytest.mark.parametrize("rikki", [{"halytys": "kuuluu"}, {"halytys": ["x"]}])
+async def test_vaaran_muotoinen_vastaus_on_epaonnistunut_luku(hass, yhdistetty, monkeypatch, rikki):
+    from custom_components.klevra.paloturva import PaloturvaHallinta
+    t = yhdistetty
+    monkeypatch.setitem(hass.data, "klevra_paloturva", PaloturvaHallinta(hass))
+    t.l.kaiuttimet[1].update(rikki)
+    assert await t.k.paivita() is False
+    assert [(x["tunnus"], x["kuuluu"]) for x in t.k.suorat()] == [("k_1", False), ("k_2", False)]
+    assert (await aja(t, "kaiuttimet_tila"))[1]["kaiuttimet_tila"]["tila"] == "lisaosa_ei_vastaa"
+    ok, r = await aja(t, "palo_tila")
+    assert ok and r["palo"]["kuulutus_mahdollinen"] is False
+    assert (await aja(t, "palo_testaa"))[1]["syy"] == "ei_kaiuttimia"
+    # Lista, joka ei ole lista, samoin.
+    t.l.kaiuttimet = 5
+    assert await t.k.paivita() is False
+
+
+async def test_hidas_supervisor_nayttaa_silti_asennuksen(talo, monkeypatch):
+    assert K.ESTE_ILMAN_AVAINTA_S <= 6                 # palvelin odottaa 8 s
+    monkeypatch.setattr(K, "ESTE_RAJA_S", 0.05)
+
+    async def hidas():
+        await asyncio.sleep(0.3)
+        return types.SimpleNamespace(state="not_installed", options={})
+    monkeypatch.setattr(talo.sv, "async_get_addon_info", hidas)
+    t = (await aja(talo, "kaiuttimet_tila"))[1]["kaiuttimet_tila"]
+    assert t["tila"] == "lisaosa_puuttuu" and t["seuraava"] == "asenna"
+    # Avaimen kanssa aika on jo kulunut lisäosan kysymiseen: lyhyt raja.
+    talo.k._avain = AVAIN
+    monkeypatch.setattr(K, "OSOITE", "http://127.0.0.1:9/api/v1")
+    assert (await aja(talo, "kaiuttimet_tila"))[1]["kaiuttimet_tila"]["tila"] == "lisaosa_ei_vastaa"
 
 
 async def test_merkinnan_purku_lopettaa_kuuntelun(hass, sauna):
@@ -568,13 +607,13 @@ async def asennettuna(talo):
 async def test_asennus_kun_kauppa_ei_viela_tunne_lisaosaa(talo):
     talo.sv.slug = None                                  # varasto on lisätty etäyhteyttä varten, luettelo on vanha
     assert (await asennettuna(talo))["tila"] == "kunnossa"
-    assert talo.sv.kutsut[0] == "kauppa" and "asenna" in talo.sv.kutsut
+    assert talo.sv.kutsut == ["kauppa", "asenna", "asetukset", "kaynnista"]      # kauppa haetaan kerran
 
 
 async def test_asennus_kun_varastoa_ei_ole(talo):
     talo.sv.slug, talo.sv.varastot = None, ["https://github.com/muu/varasto"]
     assert (await asennettuna(talo))["tila"] == "kunnossa"
-    assert talo.sv.kutsut[0] == etayhteys.VARASTO
+    assert talo.sv.kutsut[:2] == [etayhteys.VARASTO, "asenna"]
 
 
 async def test_asennus_kun_lisaosaa_ei_ole_kaupassa(talo):
