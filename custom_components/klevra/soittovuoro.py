@@ -125,7 +125,7 @@ class Soittovuoro:
             domain, palvelu, tiedot = d.get("domain"), d.get("service"), d.get("service_data") or {}
             if on_kuulutus(domain, palvelu, tiedot):
                 self._kuulutus = time.monotonic()
-            elif domain in ("media_player", MA) and not str(palvelu).startswith(("volume_", "get_", "search", "browse")):
+            elif domain in ("media_player", MA) and not str(palvelu).startswith(("volume_", "shuffle_", "get_", "search", "browse")):
                 kohde, media = tiedot.get("entity_id"), tiedot.get("media_content_id") or tiedot.get("media_id")
                 if self._oma and palvelu in ("media_next_track", "media_previous_track") and set(kohde if isinstance(kohde, list) else [kohde]) <= {self._oma[0], self._pyydetty}:
                     return           # «seuraava» samaan kaiuttimeen ei peru soittoa, joka on vasta alkamassa
@@ -212,6 +212,40 @@ class Soittovuoro:
     def _valinnan_este(self, kohde, ika_s):
         return ("palohalytys" if self._palo() else "kuulutus_kesken" if self._kuuluttaa() else "pyynto_vanhentunut" if isinstance(ika_s, (int, float)) and ika_s > JUURI_S else self._suojattu(kohde))
 
+    def _tuntee(self, d):
+        """Hyväksyykö tämä Home Assistant kentät start_item ja shuffle? Kysytään palvelun omalta tarkistukselta: mitään ei lähde, eikä versiota arvata.
+        False vain, kun sama soitto kelpaisi ilman niitä. Muu virhe → True, ja oikea kutsu kertoo sen."""
+        kaava = getattr(self.hass.services.async_services_for_domain(MA).get("play_media"), "schema", None)
+
+        def kelpaa(x):
+            try:
+                kaava(x)
+            except Exception:  # noqa: BLE001 — tarkistuksen virheluokka vaihtelee Home Assistantin version mukaan
+                return False
+            return True
+        return kelpaa(dict(d)) or not kelpaa({k: v for k, v in d.items() if k not in ("start_item", "shuffle")})
+
+    def sovita(self, d):
+        """(tiedot, sekoitus erikseen pois) Home Assistantille, joka ei tunne uusia kenttiä. None = vaatii uudemman (`ha_vanha`).
+        «Toista alusta» (shuffle: False ilman kappaletta) toimii myös vanhalla."""
+        if self._tuntee(d):
+            return d, False
+        ilman = {k: v for k, v in d.items() if k != "shuffle"}
+        return (ilman, True) if d.get("shuffle") is False and self._tuntee(ilman) else None
+
+    async def _sekoitus_pois(self, eid):
+        """Ilman shuffle-kenttää Music Assistant noudattaa jonon omaa sekoitusta. Virhe ei estä soittoa."""
+        from . import komentokonteksti
+        from .suojatut import kutsu
+
+        st = self.hass.states.get(eid)
+        if st is None or st.attributes.get("shuffle") is not True:
+            return
+        try:
+            await kutsu(self.hass, "media_player", "shuffle_set", {"entity_id": eid, "shuffle": False}, blocking=True, context=komentokonteksti.uusi(self.hass))
+        except Exception as e:  # noqa: BLE001
+            _LOGGER.info("Klevra: sekoitusta ei saatu pois (%s): %s", eid, type(e).__name__)
+
     async def jonosta(self, tiedot):
         """Soita jonossa oleva kappale. Jono on se, jonka Home Assistant näyttää soittimella (ryhmässä johtajan)."""
         eid = tiedot["entity_id"]
@@ -226,7 +260,11 @@ class Soittovuoro:
         kohde = self.johtaja(eid, jaettu)
         tiedot = {**tiedot, "entity_id": kohde}
         t, n = self._alku(eid, kohde, tunnus, tiedot.get("media_content_id") or tiedot.get("media_id") or tiedot.get("tunnus"))
-        syy = self._valinnan_este(kohde, ika_s) if valittu else None
+        syy, sekoitus_pois = self._valinnan_este(kohde, ika_s) if valittu else None, False
+        if not syy and valittu and "media_id" in tiedot:
+            sopii = self.sovita(tiedot)
+            tiedot, sekoitus_pois = sopii or (tiedot, False)
+            syy = None if sopii else "ha_vanha"
         if syy:
             t["tila"], t["syy"] = "virhe", syy
             ilmoita()
@@ -236,6 +274,8 @@ class Soittovuoro:
             return isinstance(ika_s, (int, float)) and not isinstance(ika_s, bool) and 0 <= ika_s + time.monotonic() - t["_aika"] <= JUURI_S and self._n == n
 
         async def aja():
+            if sekoitus_pois:
+                await self._sekoitus_pois(kohde)
             try:
                 await laheta(tiedot)
             except Exception as e:

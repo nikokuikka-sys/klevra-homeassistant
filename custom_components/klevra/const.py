@@ -356,6 +356,8 @@ HUONEEN_VALOT_OHITA_MAX = 50   # huoneen_valot: Varttivahdin ohitettavien valoje
 # listan käynnistyksessä, ja «seuraava» ei peru soittoa, joka on vasta alkamassa. Palvelin ja sovellus tunnistavat nämä lisäosan versiosta.
 # 1.164.0 (Niko 27.12.2026, HALLINTA 138 ennallaan): kaiuttimen asetus «Pidä hereillä laturissa» (Klevra Kaiuttimet 0.2.0): kentät pida_hereilla ja
 # hereilla kaiuttimen tietoihin, ja pida_hereilla toimintoon kaiutin_aseta. Palvelin ja sovellus tunnistavat tämän lisäosan versiosta.
+# Kappaleen valinta Home Assistantissa, joka ei tunne kenttiä start_item ja shuffle: tuloksen syy on `ha_vanha`, ja listan toisto
+# alusta toimii silti (start_item tuli versioon 2026.11 ja shuffle versioon 2026.12).
 LISAOSA_VERSIO = "1.164.0"
 #    HALLINTA 82 (Home 7, Home 1 18.12.2026; versionumero annetaan julkaisussa): lataus_aikataulu – laturin älylataus kotona
 #    (Shelly EVE01 HA:n kautta): virtaraja (number.*, A) ja latauskytkin (switch.*, SAMA laite) jaksoittain, enintään 6 h, palautus ja käsin-ohitus 2 h.
