@@ -324,6 +324,30 @@ async def test_saato_ja_unohtaminen(yhdistetty):
     assert (await aja(t, "kaiutin_yhdista", tunnus="k_9"))[1]["syy"] == "ei_loydy"
 
 
+async def test_pida_hereilla(yhdistetty):
+    """Asetus sovelluksesta lisäosaan ja tieto takaisin. Vanha lisäosa ohittaisi kentän hiljaa, joten se kerrotaan ennen muutosta."""
+    t = yhdistetty
+    t.l.pyynnot.clear()
+    ok, v = await aja(t, "kaiutin_aseta", tunnus="k_1", nimi="Uusi", pida_hereilla=True)
+    assert not ok and v["syy"] == "lisaosa_vanha" and v["viesti"] == "Klevra Kaiuttimet pitää päivittää."
+    assert [p[0] for p in t.l.pyynnot] == ["GET"], "nimi vaihtui, vaikka asetus ei mennyt läpi"
+    assert "pida_hereilla" not in (await aja(t, "kaiuttimet_tila"))[1]["kaiuttimet_tila"]["kaiuttimet"][0]
+
+    t.l.kaiuttimet[0].update(pida_hereilla=True, hereilla={"tila": "paalla", "selite": "Pitoääni on päällä.", "huomautus": None, "varoitus": None})
+    for arvo in (True, False):
+        ok, v = await aja(t, "kaiutin_aseta", tunnus="k_1", pida_hereilla=arvo)
+        assert ok and v["kaiutin"]["hereilla"]["tila"] == "paalla"
+        assert t.l.pyynnot[-1][:3] == ("PATCH", "/kaiuttimet/k_1", {"pida_hereilla": arvo})
+    assert (await aja(t, "kaiuttimet_tila"))[1]["kaiuttimet_tila"]["kaiuttimet"][0]["pida_hereilla"] is True
+    n = len(t.l.pyynnot)
+    for arvo in ("true", 1, 0, []):
+        assert not (await aja(t, "kaiutin_aseta", tunnus="k_1", pida_hereilla=arvo))[0]
+    assert not (await aja(t, "kaiutin_ohjaa", tunnus="k_1", pida_hereilla=True))[0], "ohjausoikeus ei riitä asetukseen"
+    assert len(t.l.pyynnot) == n
+    assert (await aja(t, "kaiutin_aseta", tunnus="k_1", viive_ms=50))[0] and t.l.pyynnot[-1][2] == {"viive_ms": 50}
+    assert len(t.l.pyynnot) == n + 1, "tavallinen asetus ei kysy ensin"
+
+
 def ma_soitin(hass, uid, valmistaja=None, malli=None, alusta="music_assistant", merkinta=None):
     """Music Assistantin soitin sen omalla tunnuksella (pl…) ja laiterekisterin valmistajalla ja mallilla."""
     m = merkinta or MockConfigEntry(domain=alusta)

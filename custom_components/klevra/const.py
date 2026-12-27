@@ -354,7 +354,9 @@ HUONEEN_VALOT_OHITA_MAX = 50   # huoneen_valot: Varttivahdin ohitettavien valoje
 # olevaa hälytystä; palohälytyksen varatie kaiuttimiin. 🔴 Palvelin ja sovellus tunnistavat nämä lisäosan versiosta: numero 139 avaisi julkaisemattomia.
 # 1.163.0 (Niko 27.12.2026, HALLINTA 138 ennallaan): kappaleen valinta soittolistalta, albumilta ja jonosta (musiikki_lista, soittovuoro.valinta), sekoitus
 # listan käynnistyksessä, ja «seuraava» ei peru soittoa, joka on vasta alkamassa. Palvelin ja sovellus tunnistavat nämä lisäosan versiosta.
-LISAOSA_VERSIO = "1.163.0"
+# 1.164.0 (Niko 27.12.2026, HALLINTA 138 ennallaan): kaiuttimen asetus «Pidä hereillä laturissa» (Klevra Kaiuttimet 0.2.0): kentät pida_hereilla ja
+# hereilla kaiuttimen tietoihin, ja pida_hereilla toimintoon kaiutin_aseta. Palvelin ja sovellus tunnistavat tämän lisäosan versiosta.
+LISAOSA_VERSIO = "1.164.0"
 #    HALLINTA 82 (Home 7, Home 1 18.12.2026; versionumero annetaan julkaisussa): lataus_aikataulu – laturin älylataus kotona
 #    (Shelly EVE01 HA:n kautta): virtaraja (number.*, A) ja latauskytkin (switch.*, SAMA laite) jaksoittain, enintään 6 h, palautus ja käsin-ohitus 2 h.
 #    HALLINTA 83 (Home 9, Home 1 18.12.2026; versionumero annetaan julkaisussa): ilmanvaihto_profiili – Valloxin profiili ajastimella (vallox.set_profile).
@@ -757,7 +759,7 @@ HALLINTA_TOIMINNOT = (
     "kaiutin_haku",        # {kesto_s?} → {tehtava}
     "kaiutin_tehtava",     # {id, peru?} → {tehtava}
     "kaiutin_liita",       # {loyto, nimi, huone, ylita_suositus?} → {tehtava}
-    "kaiutin_aseta",       # {tunnus, nimi?, huone?, viive_ms?} → {kaiutin}
+    "kaiutin_aseta",       # {tunnus, nimi?, huone?, viive_ms?, pida_hereilla?: true|false} → {kaiutin}
     "kaiutin_ohjaa",       # {tunnus, voimakkuus?, mykistetty?} → {kaiutin}
     "kaiutin_kokeile",     # {tunnus} → {kaiutin}
     "kaiutin_yhdista",     # {tunnus} → {tehtava}
