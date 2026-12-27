@@ -1,0 +1,84 @@
+"""🎧 Spotifyn liitos ilman Home Assistantia: komentolista, salauksen testivektori (sama kuin docs/SPOTIFY-LIITOS.md) ja kytkin."""
+import asyncio
+import pathlib
+import types
+
+import pytest
+from test_silta import _lataa
+
+_lataa("kauppa"), _lataa("musiikki")
+PV = _lataa("pilvivarmuus")
+S = _lataa("spotify")
+DOC = (pathlib.Path(__file__).resolve().parents[1] / "docs" / "SPOTIFY-LIITOS.md").read_text(encoding="utf-8")
+JULKINEN = "WGmv9FBUlzLLqu1eXfmzCm2jHLDldCutWtShp2jxpns="
+SINETTI = "AAECAwQFBgcICQoL08NS0bGI+OV1qFJfmoOCP3pgdu3WvxC5h2RkVZPl0Q1frAnHH1/iOnZtGfPQAw=="
+LIITOS = "0123456789abcdef0123456789abcdef"
+
+
+@pytest.mark.parametrize("komento,tiedot,saa", [
+    ("config/onboard_complete", {}, True), ("config/onboard_complete", {"x": 1}, False),
+    ("config/providers/setup", {"provider_domain": "spotify"}, True), ("config/providers/setup", {"provider_domain": "tidal"}, False),
+    ("config/flows/submit", {"flow_id": "a", "values": {}}, True), ("config/flows/submit", {"flow_id": "a"}, False),
+    ("config/flows/get", {"flow_id": "a"}, True), ("config/flows/abort", {"flow_id": "a"}, True), ("config/flows/abort", {}, False),
+    ("config/providers/remove", {"instance_id": "a"}, False), ("config/providers/save", {}, False), ("config/providers/reconfigure", {"instance_id": "a"}, False),
+    ("auth/users", {}, False), ("config/providers", {}, False)])
+def test_vain_sallitut_komennot(komento, tiedot, saa):
+    assert S._sallittu(komento, tiedot) is saa
+
+
+def test_kielletty_komento_ei_lahde():
+    async def aja():
+        lahetetyt = []
+
+        class Ws:
+            async def receive_json(self):
+                await asyncio.sleep(9)
+
+            async def send_json(self, d):
+                lahetetyt.append(d)
+
+            async def close(self):
+                pass
+        y = S.MaYhteys(Ws(), {})
+        with pytest.raises(S.SpotifyVirhe, match="komento_ei_sallittu"):
+            await y.komento("config/providers/remove", {"instance_id": "spotify--1"})
+        await y.sulje()
+        return lahetetyt
+    assert asyncio.run(aja()) == []
+
+
+def test_salauksen_testivektori():
+    X = pytest.importorskip("cryptography.hazmat.primitives.asymmetric.x25519").X25519PrivateKey
+    koti = X.from_private_bytes(bytes(range(1, 33)))
+    assert PV.avaa(koti, JULKINEN, SINETTI, S.INFO + LIITOS.encode()) == "TESTIAVAIN-ei-oikea-0123456789"
+    with pytest.raises(PV.EiKelpaa):
+        PV.avaa(koti, JULKINEN, SINETTI)                       # varmuuskopioavaimen käyttötarkoitus
+    with pytest.raises(PV.EiKelpaa):
+        PV.avaa(koti, JULKINEN, SINETTI, S.INFO + b"f" * 32)   # toinen liitos
+    for x in (JULKINEN, SINETTI, LIITOS, "TESTIAVAIN-ei-oikea-0123456789"):
+        assert f"`{x}`" in DOC
+
+
+def test_kytkin_oletus_pois():
+    async def aja():
+        hass = types.SimpleNamespace(data={})
+        await S.aseta_kytkin(hass, None)
+        assert hass.data == {}                                  # koti ilman kytkintä: mitään ei synny
+        for arvo, odotus in ((True, True), ("true", False), (1, False), (True, True), (None, False)):
+            await S.aseta_kytkin(hass, arvo)
+            assert hass.data[S.KYTKIN] is odotus
+    asyncio.run(aja())
+
+
+def test_kaista_ei_jonota_asennuksia():
+    f = lambda t: _lataa("rinnakkain").Tehtavajako.kaista({"toiminto": t})  # noqa: E731
+    assert f("spotify_tila") == "luku" and f("spotify_aloita") == f("spotify_jatka") == f("musiikki_kayttoonotto") == "spotify" and f("musiikki_liita") == "yleinen"
+
+
+def test_sopimuksen_syyt_ovat_koodissa():
+    koodi = (pathlib.Path(S.__file__)).read_text(encoding="utf-8")
+    for _osa, syy in S._LOPUT + S._HUOMAUTUKSET:
+        assert f"`{syy}`" in DOC
+    import re
+    for syy in re.findall(r'SpotifyVirhe\("(\w+)"', koodi):
+        assert f"`{syy}`" in DOC or syy == "komento_ei_sallittu"

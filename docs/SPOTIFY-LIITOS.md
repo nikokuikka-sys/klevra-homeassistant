@@ -79,6 +79,7 @@ Toiminnon hylkäys (`syy`):
 
 Liitos päättyi (`tila: "virhe"`, `syy`): `premium_vaaditaan`, `tili_jo_liitetty`, `soloist_ei_tueta`, `aikaraja`, `peruttu`, `yhteys_katkesi`,
 `tuntematon_vaihe` (Music Assistant on muuttunut) tai `ma_virhe`. Aloita silloin alusta.
+`ma_virhe` tulee myös, jos Music Assistant ei saa Spotifya käyntiin viimeisessä vaiheessa (esim. Soloistin lataus katkeaa). Silloin mitään ei tallentunut.
 
 Music Assistantin omia virhetekstejä ei välitetä, koska niissä voi olla Spotifyn vastauksen sisältöä.
 

@@ -6202,6 +6202,33 @@ class Hallinta:
     async def _musiikki_tila(self, tiedot):
         return await self._musiikki_tee("tila", tiedot)
 
+    # ── 🎧 Spotifyn liitos (spotify.py). Avain tulee salattuna eikä koskaan palaa. ──
+
+    async def _spotify(self, nimi, tiedot):
+        from . import kauppa, spotify
+
+        if self._koko_koti_estetty():
+            raise Hylatty("vain_omistaja")
+        try:
+            return await getattr(spotify.hae(self.hass), nimi)(tiedot)
+        except (kauppa.KauppaVirhe, spotify.SpotifyVirhe) as e:
+            raise Hylatty(str(e), e.tiedot) from None
+
+    async def _musiikki_kayttoonotto(self, tiedot):
+        return await self._spotify("kayttoonotto", tiedot)
+
+    async def _spotify_aloita(self, tiedot):
+        return await self._spotify("aloita", tiedot)
+
+    async def _spotify_tila(self, tiedot):
+        return await self._spotify("tila", tiedot)
+
+    async def _spotify_jatka(self, tiedot):
+        return await self._spotify("jatka", tiedot)
+
+    async def _spotify_peru(self, tiedot):
+        return await self._spotify("peru", tiedot)
+
     # ── 🔊 Kaiuttimet (Niko 27.12.2026) ──────────────────────────────────────
     # Logiikka kaiuttimet.py:ssä; tässä vain syykoodin muunto. Osoitteet ja avain eivät koskaan paluuarvossa.
 

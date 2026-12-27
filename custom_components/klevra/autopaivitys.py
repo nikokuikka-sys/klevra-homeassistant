@@ -222,6 +222,8 @@ def esteet(hass) -> list:
     pt = hass.data.get("klevra_paloturva")
     if pt is not None and getattr(getattr(pt, "p", None), "aktiivinen", False):
         syyt.append("palohalytys")
+    if getattr(hass.data.get("klevra_spotify"), "kesken", False):
+        syyt.append("spotify_liitos")
     for st in hass.states.async_all():
         e, s, a = st.entity_id, st.state, st.attributes
         if e.startswith("alarm_control_panel.") and (s.startswith("armed") or s in ("triggered", "pending", "arming")):
