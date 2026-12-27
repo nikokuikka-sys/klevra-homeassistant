@@ -52,3 +52,8 @@ Lisäosa on valmis. Ketjun muut osat pudottavat uudet kentät pois, kunnes näm�
    Jätä pois, jos lisäosa ei anna niitä.
 2. **Palvelin**: samat kentät kaiuttimen siivoukseen.
 3. **iOS**: kaiuttimen kohdalla `yhteys.selite`, kun `yhteys.taso` on `heikko` tai `huono`. `bluetooth` on vianetsintään, ei asukkaalle.
+
+## Tarkista ääni ja siirto (lisäosa 0.2.2)
+
+1. **Integraatio ja palvelin**: välitä `tarkista` ja `siirra` sekä niiden tehtävän tila ja `tulos.tarkistus`.
+2. **iOS**: **Tarkista ääni** kaiuttimen asetuksiin. Näytä `selite` ja `teko`. **Siirrä toiselle sovittimelle** vain, kun `sovittimet`-listassa on useampi kuin yksi.
