@@ -1,7 +1,8 @@
 """🎵 KAPPALEIDEN HAKU JA SOITTOJONO (Niko 27.12.2026: «hakea kappaleita Klevrasta ja lisätä jonoon»).
 
 `musiikki_haku` {haku: 2–80 merkkiä, raja ≤ 25} → {ma, tulokset: [{uri, nimi, alarivi, laji, kuva|null}]}
-`musiikki_jono` {entity_id} → {nyt: {nimi, alarivi}|null, seuraavat: [{nimi, alarivi}] (≤ 20), yhteensa}
+`musiikki_jono` {entity_id} → {nyt: {nimi, alarivi, tunnus}|null, seuraavat: [{nimi, alarivi, tunnus}] (≤ 20), yhteensa}
+`musiikki_lista` {uri: soittolista tai albumi, alku, raja ≤ 50} → {ma, kappaleet: [{uri, nimi, alarivi, kesto_s|null, kuva|null}], alku, lisaa, yhteensa|null}
 
 Home Assistantin omat palvelut music_assistant.search ja .get_queue (muodot luettu 2026.12.3:n vastauksista). Vain luku.
 🔴 Tulokseen pääsee vain osoite, jonka `play_media` hyväksyisi (MEDIA_URI). 🔴 Hakutekstiä ei kirjata lokiin.
@@ -9,6 +10,7 @@ Home Assistantin omat palvelut music_assistant.search ja .get_queue (muodot luet
 """
 from __future__ import annotations
 
+import asyncio
 import ipaddress
 import re
 from urllib.parse import urlsplit
@@ -17,6 +19,7 @@ from .const import MEDIA_URI
 
 MA = "music_assistant"
 HAKU_MIN, HAKU_MAX, RAJA_MAX, SEURAAVIA = 2, 80, 25, 20
+SIVU_MAX, ALKU_MAX, LISTA_S = 50, 20_000, 11
 LAJIT = (("tracks", "track"), ("artists", "artist"), ("albums", "album"), ("playlists", "playlist"), ("radio", "radio"))
 _LAHDE = re.compile(r"^spotify--[A-Za-z0-9_-]{1,40}://")
 
@@ -89,7 +92,19 @@ def jonorivi(x):
         return None
     r = rivi(x["media_item"]) if isinstance(x.get("media_item"), dict) else {"nimi": "", "alarivi": ""}
     r["nimi"] = r["nimi"] or str(x.get("name") or "")[:120]
-    return r if r["nimi"] else None
+    tunnus = x.get("queue_item_id")
+    return {**r, "tunnus": tunnus if isinstance(tunnus, str) and tunnus else None} if r["nimi"] else None
+
+
+def listarivi(x):
+    """Listan tai albumin kappale → rivi, tai None (ei voi soittaa). Muoto on Music Assistantin oma: kuvat ovat kentässä metadata.images."""
+    u = osoite(x.get("uri")) if isinstance(x, dict) and x.get("name") and x.get("media_type") == "track" else None
+    if u is None or (x.get("provider_mappings") and not any(m.get("available", True) for m in x["provider_mappings"])):
+        return None
+    albumi = x.get("album") if isinstance(x.get("album"), dict) else {}
+    kuvat = [k for o in (x, albumi) for k in (((o.get("metadata") or {}).get("images") or []) + [o.get("image")])]
+    kesto = x.get("duration")
+    return {"uri": u, **rivi(x), "kesto_s": round(kesto) if isinstance(kesto, (int, float)) and kesto > 0 else None, "kuva": next((k for k in map(kuva, kuvat) if k), None)}
 
 
 def _merkinta(hass):
@@ -110,6 +125,30 @@ async def hae(hass, tiedot):
     except Exception:  # noqa: BLE001 — virheessä voi olla hakuteksti
         raise HakuVirhe("music_assistant_virhe") from None
     return {"ma": True, "tulokset": hakutulokset(v, raja)}
+
+
+async def lista(hass, tiedot):
+    """Soittolistan tai albumin kappaleet sivuittain. 🔴 `alku` laskee listan rivejä, ei palautettuja: rivi, jota ei voi soittaa, jää pois."""
+    osat = re.fullmatch(r"(spotify|library):(?://)?(playlist|album)[:/]([A-Za-z0-9_-]+)", str(tiedot.get("uri") or ""))
+    alku, raja = tiedot.get("alku", 0), tiedot.get("raja", SIVU_MAX)
+    luvut = all(isinstance(x, int) and not isinstance(x, bool) for x in (alku, raja))
+    if osat is None or not re.fullmatch(MEDIA_URI, tiedot["uri"]) or not luvut or not 0 <= alku <= ALKU_MAX or not 1 <= raja <= SIVU_MAX:
+        raise HakuVirhe("lista_ei_kelpaa")
+    m = _merkinta(hass)
+    if m is None:
+        return {"ma": False, "kappaleet": [], "alku": alku, "lisaa": False, "yhteensa": None}
+    lahde, laji, tunnus = osat.groups()
+    try:
+        async with asyncio.timeout(LISTA_S):
+            v = await m.runtime_data.mass.send_command(f"music/{laji}s/{laji}_tracks", item_id=tunnus, provider_instance_id_or_domain=lahde, limit=raja + 1, offset=alku)
+    except Exception as e:  # noqa: BLE001 — virheessä voi olla listan nimi
+        raise HakuVirhe("lista_ei_loydy" if getattr(e, "error_code", None) == 2 else "music_assistant_virhe") from None
+    v = v if isinstance(v, list) else []
+    if len(v) > raja + 1:            # vanha Music Assistant ei tunne sivutusta: koko lista tuli kerralla
+        v = v[alku:]
+    lisaa = len(v) > raja
+    return {"ma": True, "kappaleet": [r for r in map(listarivi, v[:raja]) if r], "alku": alku, "lisaa": lisaa,
+            "yhteensa": None if lisaa or (alku and not v) else alku + len(v)}
 
 
 async def jono(hass, tiedot, jaettu=None):

@@ -5,6 +5,7 @@ import time
 from types import MethodType, SimpleNamespace as N
 
 import pytest
+from homeassistant.core import SupportsResponse
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import entity_registry as er
 from pytest_homeassistant_custom_component.common import MockConfigEntry
@@ -27,8 +28,8 @@ async def koti(hass):
     muu = reg.async_get_or_create("media_player", "sonos", "m", suggested_object_id="muu").entity_id
     k = N(hass=hass, olo=olo, kei=kei, muu=muu, kutsut=[], pysaytetty=[], virheet=[], heti=[], viive=0, jaetut={olo, kei, muu})
 
-    async def pysayta(nimi, queue_id):
-        k.pysaytetty.append((nimi, queue_id))
+    async def pysayta(nimi, queue_id, **lisa):
+        k.pysaytetty.append((nimi, queue_id, *lisa.values()))
     e.runtime_data = N(mass=N(
         send_command=pysayta, providers=[N(instance_id="spotify--a", domain="spotify", name="Spotify")],
         player_queues=[N(queue_id="olo", display_name="Olohuone", current_item=N(streamdetails=N(provider="spotify--a")))],
@@ -99,6 +100,31 @@ async def test_siirto(koti):
     koti.jaetut.discard(koti.olo)
     await koti.aja("music_assistant.transfer_queue", tiedot=osat)
     assert koti.kutsut == [] and koti.heti[-1][1]["syy"] == "siirto_ei_kelpaa"
+
+
+async def test_valittu_kappale_listalta(koti):
+    await koti.aja("music_assistant.play_media", tiedot={**LISTA, "aloita": "spotify://track/listaBkpl00003xx", "sekoita": False}, id="5", ika_s=0)
+    assert koti.kutsut == [("music_assistant", "play_media", {"entity_id": koti.kei, "media_id": LISTA["media_content_id"], "enqueue": "replace", "start_item": "listaBkpl00003xx", "shuffle": False})]
+    assert (koti.heti[-1][1]["komento"], koti.heti[-1][1]["tila"]) == ("5", "ok")
+    koti.kutsut.clear()
+    koti.virheet = [1]           # Spotify soi olohuoneessa: valinta siirtää sen kuten tavallinen soitto, eikä oma kutsu näytä uudemmalta komennolta
+    await koti.aja("music_assistant.play_media", tiedot={**LISTA, "sekoita": True}, ika_s=0)
+    assert len(koti.kutsut) == 2 and koti.heti[-1][1]["siirretty_pois"] == koti.olo
+    koti.kutsut.clear()
+    await koti.aja("music_assistant.play_media", eid=koti.muu, tiedot={**LISTA, "sekoita": True})
+    await koti.aja("music_assistant.play_media", tiedot={**LISTA, "aloita": "http://x/a.mp3"})
+    await koti.aja("media_player.play_media", tiedot={**LISTA, "aloita": "spotify://track/listaBkpl00003xx"})
+    assert koti.kutsut == []
+
+
+async def test_valittu_kappale_jonosta(koti):
+    async def jono(c):
+        return {koti.kei: {"queue_id": "kei", "items": 3}}
+    koti.hass.services.async_register("music_assistant", "get_queue", jono, supports_response=SupportsResponse.ONLY)
+    await koti.aja("music_assistant.play_index", tiedot={"tunnus": "abc"}, id="6", ika_s=0)
+    assert koti.pysaytetty == [("player_queues/play_index", "kei", "abc")] and (koti.heti[-1][1]["komento"], koti.heti[-1][1]["tila"]) == ("6", "ok")
+    await koti.aja("music_assistant.play_index", tiedot={"tunnus": "a b"})
+    assert len(koti.pysaytetty) == 1
 
 
 async def test_muu_soitin_kuten_ennen(koti):

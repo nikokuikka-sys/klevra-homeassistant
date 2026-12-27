@@ -1110,8 +1110,8 @@ class Klevrasilta:
             if self.suodatin and not self._jaettu(entiteetti):
                 _LOGGER.warning("Klevra: %s ei ole jaettu Klevraan, komento ohitetaan", entiteetti)
                 return
-            # 🎵 Soivan musiikin siirto huoneesta toiseen: ainoa komento, jonka palvelu on eri lajia kuin laite. Kentät tarkistaa soittovuoro.siirra.
-            if palvelu == "music_assistant.transfer_queue":
+            # 🎵 Musiikin siirto huoneesta toiseen ja kappaleen valinta: ainoat komennot, joiden palvelu on eri lajia kuin laite. Kentät tarkistaa soittovuoro.
+            if palvelu in ("music_assistant.transfer_queue", "music_assistant.play_media", "music_assistant.play_index"):
                 if not str(entiteetti).startswith("media_player.") or not self._soitto(entiteetti, tiedot, komento, palvelu):
                     _LOGGER.warning("Klevra: %s / %s hylattiin (soitin_ei_kelpaa), ohitetaan", palvelu, entiteetti)
                 return
@@ -1139,7 +1139,7 @@ class Klevrasilta:
             _LOGGER.error("Klevra: komennon suoritus epaonnistui: %s", e)
 
     def _soitto(self, entiteetti, tiedot, komento, palvelu="media_player.play_media"):
-        """🎵 Music Assistantin soitto tai siirto taustalla: silta ei odota, mutta virhe ja siirtynyt huone kerrotaan palvelimelle (soittovuoro.py).
+        """🎵 Music Assistantin soitto tai siirto tai kappaleen valinta taustalla: silta ei odota, mutta virhe ja siirtynyt huone kerrotaan palvelimelle (soittovuoro.py).
         False = muu soitin, tavallinen komento."""
         from . import komentokonteksti, soittovuoro
         from .suojatut import SuojattuVirhe, kutsu
@@ -1147,8 +1147,13 @@ class Klevrasilta:
         s = soittovuoro.hae(self.hass)
         if s.merkinta(entiteetti) is None:
             return False
+        valittu = palvelu in (soittovuoro.LISTASTA, soittovuoro.JONOSTA)
+        if valittu and (tiedot := soittovuoro.valinta(palvelu, tiedot)) is None:
+            return False
 
         async def laheta(d):
+            if palvelu == soittovuoro.JONOSTA:
+                return await s.jonosta(d)
             await kutsu(self.hass, *palvelu.split("."), d, blocking=True, context=komentokonteksti.uusi(self.hass))
 
         async def aja():
@@ -1158,7 +1163,7 @@ class Klevrasilta:
                 if palvelu == soittovuoro.SIIRTO:
                     await s.siirra(entiteetti, tiedot, laheta, self._jaettu, **valinnat)
                 else:
-                    await s.soita(entiteetti, tiedot, laheta, self._jaettu, **valinnat)
+                    await s.soita(entiteetti, tiedot, laheta, self._jaettu, valittu=valittu, **valinnat)
             except SuojattuVirhe:
                 _LOGGER.warning("Klevra: %s / %s hylattiin (laite_suojattu), ohitetaan", palvelu, entiteetti)
             except Exception as e:  # noqa: BLE001 — koodi on jo tuloksessa; Music Assistantin tekstiä ei kirjata

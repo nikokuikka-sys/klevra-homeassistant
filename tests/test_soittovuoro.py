@@ -317,3 +317,96 @@ def test_tulos_vanhenee(koti):
     koti.soita()
     koti.s.tulokset[0]["_aika"] -= SV.MUISTI_S + 1
     assert koti.s.kuvaus() == []
+
+
+# ── Kappaleen valinta listalta ja jonosta (Niko 27.12.2026 klo 15.25) ──
+@pytest.mark.parametrize("lisa, ulos", [
+    ({"aloita": "spotify://track/listaBkpl00003xx"}, {"start_item": "listaBkpl00003xx"}), ({"aloita": "spotify:track:listaBkpl00003xx", "sekoita": False}, {"start_item": "listaBkpl00003xx", "shuffle": False}),
+    ({"aloita": "library://track/12", "sekoita": True}, {"start_item": "library://track/12", "shuffle": True}), ({"sekoita": True}, {"shuffle": True}),
+    ({"aloita": "library://track/12", "media_content_id": "library://album/3", "media_content_type": "album", "enqueue": "play"}, {"start_item": "library://track/12", "media_id": "library://album/3", "enqueue": "play"}),
+    ({}, None), ({"aloita": "spotify://album/listaBkpl00003xx"}, None), ({"aloita": "http://x/a.mp3"}, None), ({"aloita": 5}, None), ({"sekoita": "joo"}, None), ({"sekoita": 1}, None),
+    ({"aloita": "library://track/12", "enqueue": "add"}, None), ({"aloita": "library://track/12", "media_content_id": "spotify://track/listaBkpl00003xx", "media_content_type": "track"}, None),
+    ({"sekoita": True, "media_content_id": "http://x/a.mp3"}, None), ({"sekoita": True, "username": "x"}, None)])
+def test_valinta_listalta(lisa, ulos):
+    assert SV.valinta(SV.LISTASTA, {"entity_id": KEI, **LISTA, **lisa}) == (ulos and {"media_id": LISTA["media_content_id"], "enqueue": "replace", **ulos})
+
+
+@pytest.mark.parametrize("tiedot, ok", [({"tunnus": "66e8c210b041431a9dd6104ced500775"}, True), ({"tunnus": "x", "entity_id": KEI}, True), ({}, False), ({"tunnus": 5}, False), ({"tunnus": "a b"}, False),
+                                        ({"tunnus": ""}, False), ({"tunnus": "x", "queue_id": "olo"}, False)])
+def test_valinta_jonosta(tiedot, ok):
+    assert (SV.valinta(SV.JONOSTA, tiedot) == {"tunnus": tiedot.get("tunnus")}) is ok
+
+
+def test_jonosta_johtajan_jonoon(koti):
+    kysytyt = []
+
+    async def palvelu(domain, nimi, d, blocking, return_response):
+        kysytyt.append((domain, nimi, d["entity_id"], blocking, return_response))
+        return {OLO: {"queue_id": "olo", "items": 7}}
+    koti.hass.services = N(async_call=palvelu)
+    koti.ryhmat = {KEI: [OLO, KEI], OLO: [OLO, KEI]}
+    asyncio.run(koti.s.soita(KEI, {"tunnus": "abc"}, koti.s.jonosta, koti.jaettu, ika_s=0, tunnus="9", valittu=True))
+    assert kysytyt == [("music_assistant", "get_queue", OLO, True, True)] and koti.komennot == [("player_queues/play_index", {"queue_id": "olo", "index": "abc"})]
+    assert (koti.tulos()["tila"], koti.tulos()["kohde"], koti.tulos()["komento"]) == ("ok", OLO, "9")
+
+
+VALITTU = {"valittu": True}
+
+
+def test_valinta_siirtaa_spotifyn_kuten_soitto(koti):
+    koti.virheet = [ha_virhe()]
+    koti.soita(**VALITTU)
+    assert koti.komennot == PYSAYTYS and len(koti.kutsut) == 2 and koti.tulos()["siirretty_pois"] == OLO
+
+
+def test_valinta_ei_palohalytyksen_aikana_eika_vanhentuneena(koti):
+    koti.soita(ika_s=16, **VALITTU)
+    assert koti.tulos()["syy"] == "pyynto_vanhentunut" and koti.kutsut == [] and koti.ilmoitukset == 1
+    koti.hass.data["klevra_paloturva"] = N(p=N(aktiivinen=["x"]))
+    koti.soita(**VALITTU)
+    assert (koti.tulos()["tila"], koti.tulos()["syy"]) == ("virhe", "palohalytys") and koti.kutsut == []
+    del koti.hass.data["klevra_paloturva"]
+    koti.s._suojattu = lambda eid: "laite_suojattu" if eid == KEI else None
+    koti.soita(**VALITTU)
+    assert koti.tulos()["syy"] == "laite_suojattu" and koti.kutsut == []
+
+
+@pytest.mark.parametrize("palvelu, eid, uusii", [("media_next_track", KEI, True), ("media_previous_track", [KEI], True), ("media_next_track", OLO, False), ("media_next_track", [KEI, OLO], False), ("media_pause", KEI, False)])
+def test_seuraava_ei_peru_alkavaa_soittoa(koti, palvelu, eid, uusii):
+    def virhe():
+        koti.tapahtuma("media_player", palvelu, entity_id=eid)
+        return ha_virhe()
+    koti.virheet = [virhe]
+    koti.soita()
+    assert (len(koti.kutsut), koti.komennot) == ((2, PYSAYTYS) if uusii else (1, []))
+
+
+def test_seuraava_jasenesta_ei_peru_johtajan_soittoa(koti):
+    koti.ryhmat = {KEI: [MAK, KEI], MAK: [MAK, KEI]}
+
+    def virhe():
+        koti.tapahtuma("media_player", "media_next_track", entity_id=KEI)
+        return ha_virhe()
+    koti.virheet = [virhe]
+    koti.soita()
+    assert len(koti.kutsut) == 2 and koti.kutsut[1]["entity_id"] == MAK
+
+
+@pytest.mark.parametrize("tauko, komentoja", [(False, 2), (True, 1)])
+def test_tauko_jonosta_valinnan_aikana_voittaa(koti, tauko, komentoja):
+    lahetetty = []
+
+    async def laheta(d):
+        lahetetty.append(d)
+        if len(lahetetty) == 1:
+            if tauko:
+                koti.tapahtuma("media_player", "media_pause", entity_id=KEI)
+            raise ha_virhe()
+
+    async def aja():
+        try:
+            await koti.s.soita(KEI, {"tunnus": "abc"}, laheta, koti.jaettu, ika_s=0, valittu=True)
+        except Exception:  # noqa: BLE001
+            pass
+    asyncio.run(aja())
+    assert len(lahetetty) == komentoja and bool(koti.komennot) is not tauko
