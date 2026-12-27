@@ -10,6 +10,7 @@ import json
 from pathlib import Path
 
 from .kuulutus import KESTO_MAX_S, Aani
+from . import purku
 from .purku import lue_aani
 
 KIELET = ("fi", "sv", "da", "nb", "en")
@@ -78,7 +79,7 @@ def hae(avain, kieli, huoneet=(), kansio=None):
                 polut.append(kansio / luettelo["kuulutukset"][osa]["tekstit"][kieli]["tiedosto"])
     except (KeyError, TypeError, AttributeError):
         return None
-    return polut if polut and all(_on(p) for p in polut) else None
+    return polut if polut and all(_on(p) for p in polut) and purku.toimii() else None
 
 
 def _on(polku):

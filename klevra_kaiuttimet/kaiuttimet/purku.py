@@ -1,14 +1,21 @@
-"""Pakatun äänen (Ogg Vorbis) luku libsndfilella. PulseAudion kirjasto tarvitsee samaa kirjastoa, joten kuva ei kasva siitä."""
+"""Pakatun äänen (Ogg Vorbis) luku libsndfilella.
+
+PulseAudion asiakaskirjasto (libpulse → libpulsecommon) on linkitetty siihen, joten se on kuvassa aina, kun lisäosa ylipäätään soittaa.
+🔴 Sitä ei siksi luetella Dockerfilessa: väärä paketin nimi estäisi kuvan rakentamisen jokaisessa kodissa. Jos kirjasto tai sen Ogg-tuki puuttuu,
+`toimii` on epätosi, valmiita ääniä ei tarjota ja kuulutus puhutaan."""
 
 from __future__ import annotations
 
 import ctypes as c
 import ctypes.util
+import logging
 
 from .kuulutus import KESTO_MAX_S, Aani
 
 _LUKU = 0x10          # SFM_READ
 _PALA = 32768         # kehystä kerralla
+_MUOTOJA, _MUOTO, _OGG = 0x1030, 0x1031, 0x200000        # SFC_GET_FORMAT_MAJOR_COUNT, SFC_GET_FORMAT_MAJOR, SF_FORMAT_OGG
+_LOKI = logging.getLogger(__name__)
 
 
 class _Tiedot(c.Structure):
@@ -16,7 +23,13 @@ class _Tiedot(c.Structure):
     _fields_ = [("kehyksia", c.c_int64), ("taajuus", c.c_int), ("kanavat", c.c_int), ("muoto", c.c_int), ("osia", c.c_int), ("haettava", c.c_int)]
 
 
+class _Muoto(c.Structure):
+    """SF_FORMAT_INFO"""
+    _fields_ = [("muoto", c.c_int), ("nimi", c.c_char_p), ("paate", c.c_char_p)]
+
+
 _kirjasto = None
+_toimii = None
 
 
 def _sf():
@@ -26,8 +39,27 @@ def _sf():
         k.sf_open.restype, k.sf_open.argtypes = c.c_void_p, [c.c_char_p, c.c_int, c.POINTER(_Tiedot)]
         k.sf_readf_short.restype, k.sf_readf_short.argtypes = c.c_int64, [c.c_void_p, c.POINTER(c.c_short), c.c_int64]
         k.sf_close.restype, k.sf_close.argtypes = c.c_int, [c.c_void_p]
+        k.sf_command.restype, k.sf_command.argtypes = c.c_int, [c.c_void_p, c.c_int, c.c_void_p, c.c_int]
         _kirjasto = k
     return _kirjasto
+
+
+def toimii():
+    """Voiko tämä laite lukea valmiita ääniä. Selvitetään kerran, ei nosta virhettä."""
+    global _toimii
+    if _toimii is None:
+        try:
+            sf, n, on = _sf(), c.c_int(), False
+            sf.sf_command(None, _MUOTOJA, c.byref(n), c.sizeof(n))
+            for i in range(n.value):
+                m = _Muoto(muoto=i)
+                on = on or (sf.sf_command(None, _MUOTO, c.byref(m), c.sizeof(m)) == 0 and m.muoto == _OGG)
+            _toimii = on
+        except (OSError, AttributeError):
+            _toimii = False
+        if not _toimii:
+            _LOKI.warning("Valmiita kuulutuksia ei voi lukea tällä laitteella. Kuulutukset puhutaan.")
+    return _toimii
 
 
 def lue_aani(polku):

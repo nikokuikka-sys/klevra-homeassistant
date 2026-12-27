@@ -6,6 +6,7 @@
   tee_aanet.py --listaa-mallit            tilin puhemallit ja mitkä viidestä kielestä kukin tukee
   tee_aanet.py --nayte fi --aanet A,B --mallit X,Y     sama lause eri äänillä ja malleilla kuunneltavaksi (ei repoon)
   tee_aanet.py [--kieli fi,sv]            tekee puuttuvat ja muuttuneet
+  tee_aanet.py --palvelimelta LUETTELO    hakee valmiit äänet palvelimelta. LUETTELO = laskuhelpostin src/data/kuulutusaanet.json
   tee_aanet.py --tarkista                 tarkistaa tiedostot. Ei verkkoa.
   tee_aanet.py --tiivisteet               laskee luettelon tiivisteet uudelleen, kun tekstiä on muutettu
 
@@ -18,6 +19,7 @@ from __future__ import annotations
 import argparse
 import array
 import hashlib
+import http.client
 import json
 import math
 import os
@@ -36,6 +38,8 @@ TAMA = Path(__file__).resolve().parent
 KANSIO = TAMA.parent / "aanet"
 ASETUKSET = TAMA / "aanet_asetukset.json"
 RAJAPINTA = "https://api.elevenlabs.io"
+PALVELIN = "https://laskuposti.com"
+MP3_MAX = 3_000_000
 KIELET = ("fi", "sv", "da", "nb", "en")
 KIELIKOODIT = {"nb": ("no", "nb", "nor")}       # palvelun kielitunnus: se, jonka malli ilmoittaa
 HAKUMUOTO = "mp3_44100_128"  # 44,1 kHz ilman kalliimpaa tilausta. Pro-tilauksessa --haku pcm_44100: ei pakkaushäviötä
@@ -283,6 +287,98 @@ def tarkista(luettelo, tehdyt, kansio, kielet=KIELET):
     return virheet, puuttuvat
 
 
+# ── Valmiit äänet palvelimelta ───────────────────────────────────────────
+
+def tekstit(luettelo):
+    """{avain: {kieli: teksti}} samassa muodossa kuin palvelimen luettelossa."""
+    ulos = {}
+    for kieli, avain, t in patkat(luettelo):
+        ulos.setdefault(avain, {})[kieli] = t["teksti"]
+    return ulos
+
+
+def tekstien_tiiviste(d):
+    """Sama luku lisäosan ja palvelimen luettelosta, kun jokainen teksti on sama. Palvelimen testi: test/kuulutustekstit.mjs."""
+    rivit = sorted([a, k, t] for a, x in d.items() for k, t in x.items())
+    return hashlib.sha256(json.dumps(rivit, ensure_ascii=False, separators=(",", ":")).encode()).hexdigest()[:16]
+
+
+def tekstierot(luettelo, palvelin):
+    a, b = tekstit(luettelo), palvelin.get("tekstit") or {}
+    return sorted(f"{avain} ({kieli})" for avain in {*a, *b} for kieli in {*a.get(avain, {}), *b.get(avain, {})}
+                  if a.get(avain, {}).get(kieli) != b.get(avain, {}).get(kieli))
+
+
+def palvelintiiviste(teksti, kieli, aani, malli, asetukset):
+    """Tiedoston nimi palvelimella. 🔴 Sama kaava kuin laskuhelpostin src/services/kuulutusaanet.js `tiiviste`."""
+    d = [teksti, kieli, aani, malli, [[k, asetukset[k]] for k in sorted(asetukset)], HAKUMUOTO]
+    return hashlib.sha256(json.dumps(d, ensure_ascii=False, separators=(",", ":")).encode()).hexdigest()[:32]
+
+
+def palvelimen_aanet(palvelin, kieli):
+    """Vaihtoehdot, joilla palvelin on voinut tehdä kielen äänet: valittu ääni tai sen vara, ja kukin malli."""
+    valinta = palvelin.get("valinta") or {}
+    tunnus = valinta.get(kieli) or valinta.get("kaikki")
+    a = next((x for x in palvelin.get("aanet") or [] if x.get("tunnus") == tunnus), None)
+    if palvelin.get("vaihe") != 2 or a is None:
+        raise Virhe("Palvelimen luettelossa ääntä ei ole vielä valittu (vaihe 2 ja valinta).")
+    return [{"aani": x, "malli": m, "asetukset": palvelin.get("asetukset") or {}} for x in (a.get("id"), a.get("vara_id")) if x for m in palvelin["mallit"]]
+
+
+def hae_mp3(osoite, tv, nuku=time.sleep):
+    """Ääni tavuina tai None, jos palvelimella ei ole sitä."""
+    avaaja = urllib.request.build_opener(_EiOhjausta)
+    for yritys in range(4):
+        try:
+            with avaaja.open(urllib.request.Request(f"{osoite}/aanet/kuulutus/{tv}.mp3", headers={"User-Agent": "tee-aanet"}), timeout=60) as v:
+                data = v.read(MP3_MAX + 1)
+            if len(data) > MP3_MAX or not (data[:3] == b"ID3" or (len(data) > 1 and data[0] == 0xFF and data[1] & 0xE0 == 0xE0)):
+                raise Virhe("palvelin antoi tiedoston, joka ei ole mp3-ääni.")
+            return data
+        except urllib.error.HTTPError as e:
+            if e.code == 404:
+                return None
+            if e.code not in (429, 500, 502, 503, 504) or yritys == 3:
+                raise Virhe(f"palvelin vastasi {e.code}.") from None
+        except (urllib.error.URLError, TimeoutError, ConnectionError, http.client.HTTPException) as e:
+            if yritys == 3:
+                raise Virhe(f"palvelimeen ei saatu yhteyttä ({type(e).__name__}).") from None
+        nuku(5 * 2 ** yritys)
+    raise AssertionError
+
+
+def palvelimelta(luettelo, palvelin, tehdyt, kansio, kielet, osoite):
+    """Hakee puuttuvat ja muuttuneet. → (viat, tekemättä palvelimella). Maksullisia pyyntöjä ei lähde."""
+    erot = tekstierot(luettelo, palvelin)
+    if erot:
+        raise Virhe(f"Tekstit eivät ole samat palvelimen luettelossa: {', '.join(erot[:5])}. Korjaa ensin luettelot.")
+    omat = {k: palvelimen_aanet(palvelin, k) for k in kielet}
+    rivit, viat, puuttuu = patkat(luettelo, kielet), [], []
+    for i, (kieli, _avain, t) in enumerate(rivit, 1):
+        nimi, polku, vanha = t["tiedosto"], kansio / t["tiedosto"], tehdyt.get(t["tiedosto"]) or {}
+        vaihdot = [(palvelintiiviste(t["teksti"], kieli, **a), a) for a in omat[kieli]]
+        if polku.is_file() and vanha.get("lahde") in [x for x, _a in vaihdot] and vanha.get("sha256") == hashlib.sha256(polku.read_bytes()).hexdigest():
+            continue
+        try:
+            for tv, a in vaihdot:
+                if data := hae_mp3(osoite, tv):
+                    break
+            else:
+                puuttuu.append(nimi)
+                continue
+            viimeistele(data, polku)
+        except Virhe as e:
+            raise Virhe(f"{nimi}: {e} Aja uudelleen, niin työ jatkuu tästä.") from None
+        omat[kieli].sort(key=lambda x: x != a)              # sama ääni ja malli löytyvät todennäköisesti myös seuraaville
+        tehdyt[nimi] = {"teksti": tiiviste(kieli, t["teksti"]), "aani": aanitiiviste(a), "lahde": tv,
+                        "sha256": hashlib.sha256(polku.read_bytes()).hexdigest(), "kesto_s": round(mittaa(polku)[0], 2)}
+        kirjoita(kansio / "tehdyt.json", dict(sorted(tehdyt.items())))
+        vika = aanivirhe(polku, t["teksti"])
+        viat += [f"{nimi}: {vika}"] if vika else []
+        print(f"[{i}/{len(rivit)}] {nimi}" + (f"  VIKA: {vika}" if vika else ""))
+    return viat, puuttuu
+
+
 # ── Komennot ─────────────────────────────────────────────────────────────
 
 def tulosta_arvio(rivit, hinta):
@@ -355,6 +451,7 @@ def main(argit=None):
     for nimi in ("tarkista", "tiivisteet", "listaa-aanet", "listaa-mallit"):
         t.add_argument("--" + nimi, action="store_true")
     t.add_argument("--nayte", metavar="KIELI", choices=KIELET)
+    t.add_argument("--palvelimelta", metavar="LUETTELO", type=Path)
     o = p.parse_args(argit)
     kielet = tuple(x for x in (o.kieli or ",".join(KIELET)).split(",") if x)
     if not kielet or set(kielet) - set(KIELET):
@@ -386,6 +483,11 @@ def main(argit=None):
         if not virheet and not puuttuvat:
             print("Kaikki kunnossa.")
         return 1 if virheet or puuttuvat else 0
+    if o.palvelimelta:
+        viat, puuttuu = palvelimelta(luettelo, lue(o.palvelimelta), tehdyt, o.kansio, kielet, PALVELIN)
+        if puuttuu:
+            print(f"Palvelimella ei ole vielä {len(puuttuu)} ääntä, esim. {', '.join(puuttuu[:3])}. Aja myöhemmin uudelleen.")
+        return 1 if viat or puuttuu else 0
     asetukset = lue(o.asetukset, {})
     if o.nayte:
         nayte(luettelo, o.nayte, *([x for x in (y or "").split(",") if x] for y in (o.aanet, o.mallit)), o.lause, asetukset, o.ulos, o.kuiva, o.haku)

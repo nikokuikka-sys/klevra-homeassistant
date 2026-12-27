@@ -70,7 +70,7 @@ Kaikki yhdellä kutsulla. Kysy 3–5 s välein, kun näkymä on auki.
 
 ```json
 {
-  "versio": "0.2.1", "rajapinta": 1,
+  "versio": "0.3.0", "rajapinta": 1,
   "sovittimet": [{"tunnus": "hci0", "osoite": "AA:BB:CC:00:00:01", "nimi": "homeassistant", "paalla": true, "vayla": "uart",
                   "yhdistetty": 1, "lisatty": 1, "suositus": 1, "huomautus": null}],
   "musiikki": {"tila": "yhdistetty", "selite": "Music Assistant löytyi."},

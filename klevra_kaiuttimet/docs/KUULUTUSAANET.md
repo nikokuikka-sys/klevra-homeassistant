@@ -20,10 +20,21 @@ Luettelon `tila`: `kaytossa` = kuulutetaan jo nyt · `tapahtuma` = tapahtuma on 
 
 - 16 kHz:n tiedostossa kaikki yli 8 kHz puuttuu, ja s-äänet kuulostavat musiikkikaiuttimesta puhelimelta. 44,1 kHz riittää koko kuuloalueelle.
 - WAV veisi 88 kt sekunnissa: noin 50 Mt repossa ja levykuvassa. FLAC olisi noin puolet siitä. Vorbis laadulla 6 on noin 10 kt sekunnissa, eikä puheessa kuule eroa.
-- Lisäosa lukee sen libsndfilella, jota PulseAudion kirjasto tarvitsee itsekin. Uutta Python-pakettia ei tule. Jos kirjasto puuttuu, ääntä ei ole ja kuulutus puhutaan.
+- Lisäosa lukee sen libsndfilella, johon PulseAudion asiakaskirjasto on linkitetty. Uutta pakettia ei tule kuvaan eikä Dockerfileen, joten kuvan rakentaminen ei voi kaatua siihen.
+  Jos kirjasto tai sen Ogg-tuki puuttuu, kuulutus puhutaan, luettelossa `valmis` on `false` ja lokissa on yksi varoitus.
 - Muut soittimet eivät saa näitä tiedostoja, joten muodon tarvitsee sopia vain lisäosalle.
 
-## Äänten tekeminen
+## Äänet palvelimelta (tavallinen tapa)
+
+Laskuhelposti tekee äänet ElevenLabsilla (sen repo: `doc/KUULUTUSAANET-PALVELIN.md`). Kun Niko on valinnut äänen ja luettelossa on `"vaihe": 2`:
+
+1. `tee_aanet.py --palvelimelta <laskuhelposti>/src/data/kuulutusaanet.json` hakee mp3:t osoitteesta `laskuposti.com/aanet/kuulutus/<tiiviste>.mp3`, tasaa äänekkyyden ja tekee Ogg-tiedostot ja `tehdyt.json`:n.
+   Avainta ei tarvita, eikä haku maksa. Keskeytynyt haku jatkuu, ja vain muuttuneet haetaan.
+2. `tee_aanet.py --tarkista`, sitten tiedostot repoon.
+
+🔴 Tekstien on oltava samat kummassakin luettelossa. Työkalu vertaa ne ennen hakua, ja kummankin repon testissä on sama tiiviste (`tekstien_tiiviste`): muuta teksti ja tiiviste kumpaankin samalla kertaa.
+
+## Äänten tekeminen itse (varatapa, maksullinen)
 
 1. Avain ympäristömuuttujaan `ELEVENLABS_API_KEY` (oikeudet: Text to Speech, Models, Voices). Ilman muuttujaa lähtee paikkamerkki, jonka välityspalvelin vaihtaa.
 2. `tee_aanet.py --listaa-mallit` ja `--listaa-aanet`. Mallin on tuettava kaikkia viittä kieltä, tai norjalle valitaan oma malli. ElevenLabsin mallisivun mukaan

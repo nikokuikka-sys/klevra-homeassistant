@@ -357,3 +357,140 @@ def test_asetuksia_eika_tunnuksia_ei_ole_repossa():
     assert "aanet_asetukset.json" in (kansio / ".gitignore").read_text().split()
     e = json.loads((kansio / "aanet_asetukset.esimerkki.json").read_text())
     assert not any(x.get("aani") or x.get("malli") for x in (e["oletus"], *e["kielet"].values()))
+
+
+# ── Valmiit äänet palvelimelta ──
+
+#: Sama luku on laskuhelpostin testissä test/kuulutustekstit.mjs. 🔴 Muuta teksti ja tämä kumpaankin repoon: muuten valmista ääntä ei löydy.
+TEKSTIT = "3d27fa8de7079fb4"
+
+
+def test_tekstit_ovat_samat_kuin_palvelimella():
+    assert T.tekstien_tiiviste(T.tekstit(L)) == TEKSTIT
+    d = T.tekstit(L)
+    d["sauna_lammin"]["sv"] += " "
+    assert T.tekstien_tiiviste(d) != TEKSTIT and T.tekstierot(L, {"tekstit": d}) == ["sauna_lammin (sv)"]
+    del d["huone_sauna"]
+    assert len(T.tekstierot(L, {"tekstit": d})) == 6 and len(T.tekstierot(L, {})) == 225
+
+
+def test_palvelimen_tiiviste_on_sama_kaava():
+    """Arvot on laskettu laskuhelpostin omalla funktiolla (Node)."""
+    assert T.palvelintiiviste("Sauna.", "fi", "Aani1", "eleven_v4", {}) == "ccc7a74e78a09c2c168584bab941e7eb"
+    assert T.palvelintiiviste("Kök «a»: 5 °C", "sv", "Aani1", "eleven_v4", {"stability": 0.5, "a": True}) == "d8a37a0c3931ce300ebe6946e674423a"
+
+
+@pytest.fixture
+def lp(monkeypatch, pieni, tmp_path):
+    """Tynkä laskuposti.com. `tiedostot` = {tiiviste: mp3}, `jono` = virheet ennen oikeaa vastausta."""
+    class P:
+        tiedostot, jono, haut = {}, [], []
+        d = {"vaihe": 2, "valinta": {"kaikki": "a"}, "mallit": ["m1", "m2"], "asetukset": {}, "aanet": [{"tunnus": "a", "id": "ID1", "vara_id": "ID2"}, {"tunnus": "b", "id": "ID3", "vara_id": "ID4"}]}
+        mp3 = pakkaa(pcm(3.0, hiljaa=1.0), 24000, "-ar", "44100", "-c:a", "libmp3lame", "-f", "mp3")
+
+        @classmethod
+        def aja(cls, *argit):
+            cls.d.setdefault("tekstit", T.tekstit(pieni.luettelo))
+            (tmp_path / "lp.json").write_text(json.dumps(cls.d))
+            return pieni.aja("--palvelimelta", str(tmp_path / "lp.json"), *argit)
+
+        @classmethod
+        def lisaa(cls, kieli, aani="ID1", malli="m1", data=None):
+            cls.tiedostot[T.palvelintiiviste(T.tekstit(pieni.luettelo)["palo_savu"][kieli], kieli, aani, malli, {})] = data or cls.mp3
+
+    class Kasittelija(BaseHTTPRequestHandler):
+        def log_message(self, *_a):
+            pass
+
+        def do_GET(self):
+            P.haut.append(self.path)
+            koodi, data = P.jono.pop(0) if P.jono else (200, P.tiedostot.get(Path(self.path).stem)) if self.path.startswith("/aanet/kuulutus/") else (404, None)
+            self.send_response(koodi if data is not None else 404)
+            if koodi == 302:
+                self.send_header("Location", "/muualle")
+            self.send_header("Content-Length", str(len(data or b"")))
+            self.end_headers()
+            self.wfile.write(data or b"")
+
+    s = HTTPServer(("127.0.0.1", 0), Kasittelija)
+    threading.Thread(target=s.serve_forever, daemon=True).start()
+    monkeypatch.setattr(T, "PALVELIN", f"http://127.0.0.1:{s.server_port}")
+    monkeypatch.setattr(T.hae_mp3, "__defaults__", (lambda _s: None,))
+    monkeypatch.setattr(T, "pyyda", lambda *_a, **_k: pytest.fail("maksullinen pyyntö"))
+    for n in ("NO_PROXY", "no_proxy"):
+        monkeypatch.setenv(n, "127.0.0.1")
+    P.tiedostot, P.jono, P.haut, P.d = {}, [], [], dict(P.d)
+    P.d.pop("tekstit", None)
+    yield P
+    s.shutdown()
+    s.server_close()
+
+
+def test_haku_palvelimelta(lp, pieni, capsys):
+    lp.lisaa("fi", "ID2", "m2")                                              # palvelin joutui ottamaan varaäänen ja toisen mallin
+    assert lp.aja() == 1 and "ei ole vielä 1 ääntä, esim. nb/palo_savu.ogg" in capsys.readouterr().out
+    assert T.mittaa(pieni.kansio / "fi/palo_savu.ogg")[2] == (1, 44100) and not (pieni.kansio / "nb").exists()
+    lp.lisaa("nb", "ID2", "m2")
+    lp.haut.clear()
+    lp.jono[:] = [(503, b"x")]
+    assert lp.aja() == 0 and all(T.palvelintiiviste(pieni.luettelo["kuulutukset"]["palo_savu"]["tekstit"]["fi"]["teksti"], "fi", "ID2", "m2", {}) not in x for x in lp.haut)
+    assert pieni.aja("--tarkista") == 0
+    lp.haut.clear()
+    assert lp.aja() == 0 and not lp.haut                                     # mikään ei muuttunut
+    (pieni.kansio / "fi/palo_savu.ogg").write_bytes(b"OggS")                 # rikkoutunut haetaan uudelleen
+    assert lp.aja() == 0 and pieni.aja("--tarkista") == 0
+    lp.d["valinta"] = {"kaikki": "a", "nb": "b"}                             # ääni vaihtui yhdestä kielestä
+    lp.lisaa("nb", "ID3")
+    lp.haut.clear()
+    assert lp.aja() == 0 and len(lp.haut) == 1
+    assert not any(x in (pieni.kansio / "tehdyt.json").read_text() for x in ("ID2", "ID3", "m2"))
+
+
+def test_haku_palvelimelta_pysahtyy_ajoissa(lp, pieni):
+    lp.d["vaihe"] = 1
+    with pytest.raises(T.Virhe, match="ei ole vielä valittu"):
+        lp.aja()
+    lp.d |= {"vaihe": 2, "valinta": None}
+    with pytest.raises(T.Virhe, match="ei ole vielä valittu"):
+        lp.aja()
+    lp.d |= {"valinta": {"kaikki": "a"}, "tekstit": {"palo_savu": {"fi": "Muu teksti."}}}
+    with pytest.raises(T.Virhe, match="Tekstit eivät ole samat"):
+        lp.aja()
+    assert not lp.haut
+    lp.d.pop("tekstit")
+    for vastaus, sana in (((200, b"<html>" + bytes(4000)), "ei ole mp3"), ((302, b""), "vastasi 302"), ((403, b""), "vastasi 403"), ((200, b"\xff\xfb" + bytes(T.MP3_MAX)), "ei ole mp3")):
+        lp.jono[:] = [vastaus]
+        with pytest.raises(T.Virhe, match=sana):
+            lp.aja()
+    assert "/muualle" not in lp.haut and not (pieni.kansio / "fi").exists() and not (pieni.kansio / "tehdyt.json").exists()
+
+
+# ── Purku kuvassa ──
+
+def test_purku_toimii_tai_kuulutus_puhutaan(kansio, monkeypatch, caplog):
+    from kaiuttimet import purku
+    assert purku.toimii() is True and K.hae("sauna_lammin", "fi", kansio=kansio)
+
+    class EiOggia:
+        @staticmethod
+        def sf_command(_k, mika, p, _n):
+            if mika == purku._MUOTOJA:
+                p._obj.value = 2
+            else:
+                p._obj.muoto = 0x010000                                       # vain WAV
+            return 0
+
+    def ei():
+        raise OSError("ei löydy")
+    for sf in (ei, lambda: EiOggia):
+        monkeypatch.setattr(purku, "_toimii", None)
+        monkeypatch.setattr(purku, "_sf", sf)
+        caplog.clear()
+        assert K.hae("sauna_lammin", "fi", kansio=kansio) is None and K.aani("palo_savu", "fi", kansio=kansio) is None
+        assert not any(r["valmis"] for r in K.luettelo_ulos("fi", kansio)) and len(caplog.records) == 1
+
+
+def test_kuvaan_ei_lisata_pakettia():
+    """Puuttuva Alpine-paketti kaataisi asennuksen jokaisessa kodissa. Uusi paketti vasta, kun kuva on rakennettu oikeasti."""
+    rivit = [r for r in (JUURI / "klevra_kaiuttimet" / "Dockerfile").read_text().splitlines() if "apk add" in r and not r.startswith("#")]
+    assert rivit == ["RUN apk add --no-cache libpulse"]
