@@ -1159,7 +1159,7 @@ class Klevrasilta:
         if valittu and (tiedot := soittovuoro.valinta(palvelu, tiedot)) is None:
             return False
 
-        kohde, syyt = s.johtaja(entiteetti, self._jaettu), soittosyy.hae(self.hass)
+        kohde, syyt, viime = s.johtaja(entiteetti, self._jaettu), soittosyy.hae(self.hass), []
 
         async def laheta(d):
             # Kaiutin takaisin Spotify-sovellukselta vasta, kun soittovuoron esteet on tarkistettu. Hälytykseen ja kuulutukseen ei kosketa.
@@ -1167,7 +1167,16 @@ class Klevrasilta:
                 await syyt.vapauta(d["entity_id"], d)
             if palvelu == soittovuoro.JONOSTA:
                 return await s.jonosta(d)
+            viime.append((dict(d), s.jarjestys))      # ennen lähetystä: sen aikana tullut komento on uudempi
             await kutsu(self.hass, *palvelu.split("."), d, blocking=True, context=komentokonteksti.uusi(self.hass))
+
+        async def uusi():
+            """Sama soitto kerran uudelleen. Vain jonon korvaava soitto: se ei voi tuplata jonoa. Ei hälytykseen, kuulutukseen eikä uudemman komennon päälle."""
+            # Varatun Spotifyn vapautus on jo voinut lähettää sen toisen kerran.
+            if len(viime) != 1 or viime[0][0].get("enqueue") != "replace" or viime[0][1] != s.jarjestys or not s.vapaa():
+                return False
+            await laheta(dict(viime[0][0]))
+            return True
 
         async def aja(soitto):
             valinnat = {"soitto": soitto, "tunnus": komento.get("id"), "ika_s": komento.get("ika_s"),
@@ -1189,7 +1198,7 @@ class Klevrasilta:
                 _LOGGER.warning("Klevra: %s ei onnistunut (%s)", palvelu, soittovuoro.virheen_koodi(e) or type(e).__name__)
                 raise
 
-        syyt.soita(kohde, tiedot, aja, lambda _eid: self.hass.async_create_background_task(self.laheta_heti([entiteetti]), "klevra_soiton_tulos"))
+        syyt.soita(kohde, tiedot, aja, lambda _eid: self.hass.async_create_background_task(self.laheta_heti([entiteetti]), "klevra_soiton_tulos"), uusi)
         return True
 
     async def _aja_hallinta(self, tehtava):

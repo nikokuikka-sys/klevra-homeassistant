@@ -157,6 +157,8 @@ Avaimet ovat vain testiä varten (tavut 1–32 ja 33–64, nonce 0–11). Kaikki
 ## 9. Soiton syy (`soittosyy.py`)
 
 `media_player.play_media` ajetaan omassa taustatehtävässä. Palvelun virhe luokitellaan, ja Music Assistantin soittimen tilaa seurataan enintään 40 s.
+
+**Yksi uusi yritys.** Jos Music Assistant hyväksyi soiton, mutta kaiutin on yhä hiljaa 18 s:n kuluttua (Spotifyn istunto oli vapautumassa), sama soitto lähetetään kerran uudelleen ja odotetaan vielä 25 s. Heräävää kaiutinta odotetaan 8 s. Uutta yritystä ei tehdä, jos soitto lisättiin jonoon, kaiutin soi tai puskuroi, uudempi komento on tullut, Spotify soi toisessa kaiuttimessa tai puhelimesta, palohälytys tai kuulutus on kesken, tai syy ei korjaannu yrittämällä (kirjautuminen, oikeus, tyhjä lista). Virheeseen päättynyttä palvelua ei yritetä tällä säännöllä uudelleen.
 Pyynnöllä on yksi tulos: havaintokutsun `lisaosa.soittovuorot`-rivi `{komento, entiteetti, kohde, tila, koodi, syy, siirretty_pois, ika_s}` (soittovuoro.py)
 saa kentän `soitto`: `{tila, syy, soitin, ika_s}`. Rivin omat kentät kertovat, menikö komento läpi, ja `soitto`, soiko musiikki ja miksi ei. Rivi lähtee
 kahden minuutin ajan, ja niin kauan kuin sen `soitto` on alle tunnin vanha. `soitto` puuttuu, jos soittoa ei aloitettu (palohälytys, kuulutus, vanhentunut
@@ -175,7 +177,7 @@ Myöhempi tieto voi tarkentaa tulosta: `virhe` voi vaihtua tilaksi `soi`, jos Mu
 | `ei_oikeutta` | kappale ei ole tilin tai maan valikoimassa, tai Premium puuttuu | |
 | `spotify_siirtyi` (`tila` `siirtyi`) | soitto alkoi, mutta Spotify-sovellus siirsi sen toiseen laitteeseen tai samaan kaiuttimeen puhelimen ohjaukseen | |
 | `spotify_tauko` (`tila` `tauolla`) | soitto laitettiin tauolle Spotify-sovelluksesta | |
-| `lista_tyhja` | listassa ei ole soitettavaa | |
+| `lista_tyhja` | listassa ei ole soitettavaa: se on tyhjä, poistettu, kokonaan estetty tai Spotifyn oma, jonka kappaleita rajapinta ei anna | |
 | `soitin_ei_vastaa` | kaiutin ei vastaa tai ei ala soittaa | |
 | `tuntematon` | syytä ei saatu luettua | |
 

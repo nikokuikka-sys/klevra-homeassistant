@@ -183,6 +183,11 @@ class Soittovuoro:
         return eid if eid is not None and jaettu(eid) and self._suojattu(eid) is None else None
 
     # ── Soitto ja siirto ──
+    @property
+    def jarjestys(self):
+        """Kasvaa jokaisesta soittimen komennosta: sama luku = uudempaa komentoa ei ole tullut."""
+        return self._n
+
     def vapaa(self):
         """Ei palohälytystä eikä kuulutusta: soittimen lähteen saa vaihtaa."""
         return not self._palo() and not self._kuuluttaa()

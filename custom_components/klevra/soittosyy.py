@@ -34,6 +34,9 @@ HAKU_S = 5                  # lähteen tilan ja soitettavan luku
 MOOTTORI_S = 15             # Music Assistant odottaa ääntä yhteen kappaleeseen tämän ajan
 YRITYKSIA = 5
 MUISTI_S = 3600
+UUSINTA_S = 18              # soitto hyväksyttiin, mutta mitään ei kuulu: yksi uusi yritys. Yli MOOTTORI_S, jotta hidas alku (n. 9 s) ei ala alusta
+UUSINNAN_ALKU_S = 25        # uuden yrityksen odotus. Yhteensä tavallisesti alle seinätaulun 50 s
+HERAA_S = 8                 # heräävän kaiuttimen odotus ennen syytä
 PALVELU_S = 120             # myöhästyneen palvelun odotus seurannan jälkeen
 LOKI_UUSINTA_S = 1.5
 SOITTO_S = 12 * 3600        # näin kauan alkanutta soittoa seurataan: puhelin voi ottaa sen haltuunsa
@@ -54,7 +57,7 @@ _TEKSTIT = (
     # «could not sign in for this track» tulee myös, kun Spotify on hidas: paritus uudelleen ei auttaisi
     ("could not sign in", MOOTTORI), ("soloist", MOOTTORI), ("spotify stopped", MOOTTORI), ("spotify playback stopped", MOOTTORI),
     ("spotify session is no longer", MOOTTORI), ("spotify did not", MOOTTORI),
-    ("no playable items", TYHJA),
+    ("no playable items", TYHJA), ("nothing to play here", TYHJA),
 )
 _KOODIT = {6: KIRJAUTUMINEN, 8: TYHJA, 10: SOITIN, 11: SOITIN, 18: OIKEUS, 22: OIKEUS, 29: VARATTU}
 _VARAAJA = re.compile(r"is already playing on (.{1,200}?)(?:\. Stop playback there first\.?)?$", re.I | re.S)
@@ -78,6 +81,11 @@ def varaaja(teksti):
     return nimi or None
 
 
+#: Lista ei antanut yhtään kappaletta, tai sitä ei ole (poistettu, tai Spotifyn oma, jonka kappaleita rajapinta ei anna). Asiakas saa vain
+#: yleisen virheen 2. Tunnuksen jälkeinen «not found» vaaditaan: hetkellinen verkkovirhe ei ole tyhjä lista.
+_LISTA = re.compile(r"^(?:player_queues/play_media: no playable items found|skipping \S+://(?:playlist|album|artist)/\S+: \S+ not found)$")
+
+
 def lokin_syy(loki, alku, vyohyke):
     loyto = lokin_loyto(loki, alku, vyohyke)
     return loyto and loyto[0]
@@ -94,7 +102,9 @@ def lokin_loyto(loki, alku, vyohyke):
         aika = datetime.strptime(m[1], "%Y-%m-%d %H:%M:%S").replace(tzinfo=vyohyke).timestamp() + int(m[2]) / 1000
         t = m[3].lower()
         kohta = min((i for i in (t.find("spotify "), t.find("librespot")) if i >= 0), default=-1)
-        if aika >= alku - 0.05 and kohta >= 0:
+        if aika >= alku - 0.05 and _LISTA.match(t):
+            loyto = loyto or (TYHJA, "")                          # Spotifyn oma lause kertoo enemmän
+        elif aika >= alku - 0.05 and kohta >= 0:
             syy = tekstista(t[kohta:])
             loyto = (syy, m[3][kohta:]) if syy else loyto
     return loyto
@@ -251,14 +261,15 @@ class Soittosyy:
         luo = getattr(self.hass, "async_create_background_task", None)
         return luo(tyo, nimi) if luo else asyncio.ensure_future(tyo)
 
-    def soita(self, eid, tiedot, aja, valmis):
-        """Aloita soitto. `aja(yritys)` ajaa palvelun loppuun ja heittää virheen, `valmis(eid)` kertoo uuden tuloksen palvelimelle."""
+    def soita(self, eid, tiedot, aja, valmis, uusi=None):
+        """Aloita soitto. `aja(yritys)` ajaa palvelun loppuun ja heittää virheen, `valmis(eid)` kertoo uuden tuloksen palvelimelle.
+        `uusi()` lähettää saman soiton kerran uudelleen, jos se on turvallista, ja palauttaa, lähtikö se."""
         self.ohita(eid)
         # Jonoon lisätty ei ala heti: vain virhe otetaan talteen.
         alkaa = tiedot.get("enqueue") not in ("next", "add")
         y = {"entiteetti": eid, "tila": "kesken" if alkaa else "jonossa", "syy": None, "soitin": None, "aika": time.time()}
         self.yritykset.append(y)
-        t = self._taustalle(self._aja(y, str(tiedot.get("media_content_id") or tiedot.get("media_id") or ""), aja, valmis, alkaa), "klevra_soitto")
+        t = self._taustalle(self._aja(y, str(tiedot.get("media_content_id") or tiedot.get("media_id") or ""), aja, valmis, alkaa, uusi), "klevra_soitto")
         if not t.done():
             self._seurannat[eid] = (t, y)
             self._tehtavat.add(t)
@@ -328,6 +339,15 @@ class Soittosyy:
             y["soitin"] = varaaja(teksti)
             # Sama lause tulee myös, kun tili soi Music Assistantin ulkopuolella: silloin mitään ei voi pysäyttää sieltä.
             if koodi != 29 and y["soitin"] not in self._soittimien_nimet(mass):
+                return MUUALLA
+        return syy
+
+    async def _loydetty(self, y, mass):
+        """Syy lokista, kun palvelu ei antanut virhettä."""
+        syy, teksti = await self._lokista(y["aika"], lokin_loyto) or (None, "")
+        if syy == VARATTU:
+            y["soitin"] = varaaja(teksti)
+            if y["soitin"] not in self._soittimien_nimet(mass):
                 return MUUALLA
         return syy
 
@@ -402,7 +422,31 @@ class Soittosyy:
         st = self.hass.states.get(eid)
         return getattr(st, "state", None)
 
-    async def _aja(self, y, uri, aja, valmis, alkaa):
+    def _toinen_soi(self, eid):
+        """Soiko Spotify toisessa soittimessa? Joku on voinut aloittaa sen tämän pyynnön jälkeen: sitä ei viedä."""
+        return any(st.entity_id != eid and st.state == "playing" and str(st.attributes.get("media_content_id") or "").startswith(("spotify", "library")) for st in self.hass.states.async_all("media_player"))
+
+    async def _yrita_uudelleen(self, y, uusi):
+        """Soitto hyväksyttiin, mutta kaiutin on hiljaa: Spotifyn istunto oli vapautumassa tai kaiutin heräämässä. (lähtikö uusi, tila, syy)."""
+        eid = y["entiteetti"]
+        if syy := await self._lokista(y["aika"], lokin_siirtyma):
+            return False, "siirtyi" if syy == SIIRTYI else "tauolla", syy
+        syy = await self._lokista(y["aika"])
+        if syy in (KIRJAUTUMINEN, VANHENTUNUT, OIKEUS, TYHJA):        # uusi yritys ei auta
+            return False, "virhe", syy
+        # 🔴 Lokin luku kesti: tila tarkistetaan viimeisenä.
+        if y.get("ohitettu") or self._tilassa(eid) in ("playing", "buffering", "unavailable", None) or puhelin_soittaa(self.hass, eid) or self._toinen_soi(eid):
+            return False, None, None
+        try:
+            lahti = await uusi()
+        except Exception as e:  # noqa: BLE001 — ensimmäisen yrityksen syy kerrotaan
+            _LOGGER.info("Klevra: uusi soittoyritys ei onnistunut (%s)", type(e).__name__)
+            return False, None, None
+        if lahti:
+            _LOGGER.info("Klevra: soitto ei alkanut, yritettiin kerran uudelleen")
+        return lahti, None, None
+
+    async def _aja(self, y, uri, aja, valmis, alkaa, uusi=None):
         eid = y["entiteetti"]
 
         def merkitse(tila, syy=None):
@@ -444,8 +488,14 @@ class Soittosyy:
                 if self._tilassa(eid) in (None, "unavailable"):
                     return merkitse("virhe", SOITIN)
                 return merkitse("virhe", await self._syy(y, mass, uri, virhe))
+            uusinta = asyncio.get_running_loop().time() + UUSINTA_S if uusi is not None and alkaa and mass is not None else None
             if self._tilassa(eid) in (None, "unavailable"):      # Home Assistant ohittaa tällaisen soittimen ilman virhettä
-                return merkitse("virhe", SOITIN)
+                odotus = asyncio.get_running_loop().time() + HERAA_S
+                while uusinta and not y.get("ohitettu") and self._tilassa(eid) == "unavailable" and asyncio.get_running_loop().time() < odotus:
+                    await asyncio.sleep(VALI_S)
+                if not uusinta or self._tilassa(eid) in (None, "unavailable"):
+                    return merkitse("virhe", SOITIN)
+                uusinta = 0                                      # heräsi: komento ei mennyt sille asti
             if mass is None or not alkaa:
                 return merkitse("lahetetty")
             soi, hiljaa = False, 0
@@ -460,11 +510,22 @@ class Soittosyy:
                     if syy := await self._lokista(y["aika"], lokin_siirtyma):
                         return merkitse("siirtyi" if syy == SIIRTYI else "tauolla", syy)
                     return merkitse("virhe", await self._lokista(y["aika"]) or TUNTEMATON)
+                elif not soi and uusinta is not None and asyncio.get_running_loop().time() >= uusinta and tila != "buffering":
+                    uusinta = None                               # 🔴 vain kerran
+                    lahti, tila_, syy = await self._yrita_uudelleen(y, uusi)
+                    if tila_:
+                        return merkitse(tila_, syy)
+                    if lahti:
+                        loppu = asyncio.get_running_loop().time() + UUSINNAN_ALKU_S
                 if jaljella() <= 0:
                     break
                 await asyncio.sleep(min(VALI_S, max(0.01, jaljella())))
             if not soi:
-                return merkitse("virhe", SOITIN)
+                if y.get("ohitettu"):
+                    return
+                if syy := await self._lokista(y["aika"], lokin_siirtyma):
+                    return merkitse("siirtyi" if syy == SIIRTYI else "tauolla", syy)
+                return merkitse("virhe", await self._loydetty(y, mass) or SOITIN)
             if not y.get("ohitettu") and await self._spotifysta(mass, uri) is not False:
                 await self._siirtyma(y, merkitse)
         except asyncio.CancelledError:

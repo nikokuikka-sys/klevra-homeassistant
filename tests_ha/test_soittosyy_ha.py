@@ -42,6 +42,7 @@ class Mass:
 async def koti(hass, monkeypatch):
     monkeypatch.setattr(S, "SEURANTA_S", 0.4)
     monkeypatch.setattr(S, "VALI_S", 0.02)
+    monkeypatch.setattr(S, "HERAA_S", 0.05)
     k = types.SimpleNamespace(mass=Mass(), kutsut=[], virhe=None, portti=None, soi=True)
     e = MockConfigEntry(domain="music_assistant", state=ConfigEntryState.LOADED)
     e.add_to_hass(hass)
@@ -324,7 +325,7 @@ async def test_suojattu_ei_ole_soittimen_vika(hass, koti, monkeypatch, caplog):
     assert koti.kuvaus() == [] and "laite_suojattu" in caplog.text
 
 
-def rivi(teksti, ero=1.0):
+def rivi(teksti, ero=10.0):
     from homeassistant.util import dt as dt_util
 
     a = dt_util.now() + datetime.timedelta(seconds=ero)
@@ -403,3 +404,97 @@ async def test_kunto_moottori_vahvistettuna(hass, h, koti, ma, monkeypatch):
     monkeypatch.setattr(hallinta.Hallinta, "_koko_koti_estetty", lambda _s: True)
     assert await tee(h, "musiikki_kunto", **lupa("musiikki_kunto")) == "vain_omistaja"
     assert "musiikki_kunto" in await tee(h, "musiikki_kunto")
+
+
+# ── Yksi uusi yritys, kun soitto hyväksyttiin mutta mitään ei kuulu (koti, 27.12.2026) ──
+@pytest.fixture
+def hiljaa(hass, koti, monkeypatch):
+    for k_, v_ in (("SEURANTA_S", 1), ("UUSINTA_S", .15), ("UUSINNAN_ALKU_S", .3), ("HERAA_S", .3)):
+        monkeypatch.setattr(S, k_, v_)
+    koti.soi = False
+    return koti
+
+
+async def test_hiljainen_soitto_yritetaan_kerran_uudelleen(hass, hiljaa):
+    await hiljaa.aja()
+    await asyncio.sleep(.05)
+    assert len(hiljaa.kutsut) == 1
+    hiljaa.soi = True                                      # Spotifyn istunto vapautui
+    await valmis(hass, hiljaa, "soi")
+    assert [k.data["media_content_id"] for k in hiljaa.kutsut] == [LISTA["media_content_id"]] * 2 and len(hiljaa.kuvaus()) == 1
+
+
+async def test_uusi_yritys_vain_kerran_ja_syy(hass, hiljaa):
+    await hiljaa.aja()
+    await valmis(hass, hiljaa, "virhe", "soitin_ei_vastaa")
+    assert len(hiljaa.kutsut) == 2
+
+
+async def test_hidas_alku_ei_ala_alusta(hass, hiljaa):
+    await hiljaa.aja()
+    await asyncio.sleep(.05)
+    hass.states.async_set(hiljaa.eid, "playing")
+    await asyncio.sleep(.4)
+    assert len(hiljaa.kutsut) == 1
+
+
+@pytest.mark.parametrize("este", ["komento", "suora", "toinen", "palo", "puskuri", "lisays", "puhelin", "kesken"])
+async def test_ei_uutta_yritysta(hass, hiljaa, monkeypatch, este):
+    tiedot, muu = dict(LISTA), er.async_get(hass).async_get_or_create("media_player", "music_assistant", "z", suggested_object_id="sauna").entity_id
+    if este == "lisays":
+        tiedot["enqueue"] = "play"                         # lisää nykyiseen jonoon: toinen kerta tuplaisi sen
+    if este == "kesken":
+        hiljaa.portti = asyncio.Event()
+    await hiljaa.aja(tiedot=tiedot)
+    await asyncio.sleep(.05)
+    if este == "komento":
+        await hiljaa.aja("media_stop")
+    elif este in ("suora", "kesken"):                      # Home Assistantista, ei Klevrasta. «kesken»: ennen kuin palvelu vastasi
+        await hass.services.async_call("media_player", "media_stop", {"entity_id": hiljaa.eid})
+        if hiljaa.portti:
+            hiljaa.portti.set()
+    elif este == "toinen":
+        hass.states.async_set(muu, "playing", {"media_content_id": "library://track/1"})
+    elif este == "palo":
+        hass.data["klevra_paloturva"] = types.SimpleNamespace(p=types.SimpleNamespace(aktiivinen=True))
+    elif este == "puskuri":
+        hass.states.async_set(hiljaa.eid, "buffering")
+    elif este == "puhelin":
+        monkeypatch.setattr(S, "puhelin_soittaa", lambda *_a: True)
+    await asyncio.sleep(.4)
+    assert len(hiljaa.kutsut) == 1
+
+
+async def test_heraava_kaiutin_saa_soiton(hass, hiljaa):
+    hass.states.async_set(hiljaa.eid, "unavailable")
+    await hiljaa.aja()
+    await asyncio.sleep(.08)
+    hiljaa.soi = True
+    hass.states.async_set(hiljaa.eid, "idle")
+    await valmis(hass, hiljaa, "soi")
+    assert len(hiljaa.kutsut) == 2
+
+
+@pytest.mark.parametrize("lause,syy", [
+    ("player_queues/play_media: No playable items found", "lista_tyhja"),
+    ("Skipping spotify://playlist/0123456789ABCDEF: playlists/0123456789ABCDEF/items not found", "lista_tyhja"),
+    ("Skipping spotify://playlist/0123456789ABCDEF: Connection timeout", "tuntematon")])
+async def test_lista_ilman_kappaleita(hass, hiljaa, ma, lause, syy):  # noqa: F811
+    """Music Assistant 2.11.2: palvelu antaa vain yleisen virheen. Toinen yritys ei auta, joten sitä ei tehdä."""
+    ma.loki = rivi("x").replace("Spotify", "").split("[music_assistant")[0] + "[music_assistant.player_queues] " + lause + "\n"
+    hiljaa.virhe = MaVirhe(2, "The requested media item could not be found.")
+    await hiljaa.aja()
+    await valmis(hass, hiljaa, "virhe", syy)
+    hiljaa.virhe = MaVirhe(2, "There is nothing to play here.")
+    await hiljaa.aja()
+    await valmis(hass, hiljaa, "virhe", "lista_tyhja")
+    await asyncio.sleep(.3)
+    assert len(hiljaa.kutsut) == 2
+
+
+async def test_syy_lokissa_ennen_uutta_yritysta(hass, hiljaa, ma):  # noqa: F811
+    """Palvelu hyväksyi soiton, mutta loki kertoo pysyvän syyn: ei uutta yritystä."""
+    ma.loki = rivi("Spotify would not play this track: it is unavailable for this account", 1)
+    await hiljaa.aja()
+    await valmis(hass, hiljaa, "virhe", "ei_oikeutta")
+    assert len(hiljaa.kutsut) == 1
