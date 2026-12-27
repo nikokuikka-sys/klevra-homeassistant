@@ -182,7 +182,7 @@ class Kaiutin:
              "yhdistetty": s.get("yhdistetty", 0), "wifi": wifi_kaytossa(), "voimakkuus": self.tieto.voimakkuus,
              "viiveen_vaihtelu_ms": mitattu.get("viiveen_vaihtelu_ms"), "nopeus_ppm": mitattu.get("nopeus_ppm")}
         h = havainnot(m, y)
-        return {"havainnot": [{"taso": a, "teksti": b} for a, b in h], "luvut": {**m, **y}, "teksti": teksti(VERSIO, m, y, h)}
+        return {"havainnot": [{"taso": a, "teksti": b} for a, b in h], "luvut": {**m, **y, "vuorokausi": self.mittari.vuorokausi()}, "teksti": teksti(VERSIO, m, y, h)}
 
     # ── Pitoääni ──
 
@@ -518,6 +518,7 @@ class Palvelu:
             k.laatu.nollaa()                   # uusi yhteys alkaa taas sovitusta laadusta
             if not k.tieto.katkaistu:
                 k.aseta_virhe(Virhe("aani_ei_valmis" if k.bluetooth else "ei_vastaa"))
+                k.mittari.katkesi()
         k.pito.aseta(None, 0)
         if k.soitin._tehtava is not None:
             await k.soitin.pysayta()

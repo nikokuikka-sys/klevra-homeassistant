@@ -146,6 +146,7 @@ Kaikki yhdellä kutsulla. Kysy 3–5 s välein, kun näkymä on auki.
 Äänen kunto viimeisten kymmenen soittominuutin ajalta: `{"havainnot": [{"taso": "ei", "teksti": "…"}], "luvut": {…}, "teksti": "…"}`.
 `taso`: `ei` = häiriö mitattu, `od` = huomio, `ok` = häiriöitä ei mitattu. `teksti` on kopioitava yhteenveto ilman osoitetta, nimeä ja huonetta.
 `luvut` on kehittäjälle, ja sen kentät voivat muuttua. Tuntematon arvo on `null`: esimerkiksi signaalin voimakkuutta ei saa yhteyden aikana.
+`luvut.vuorokausi`: `{"katkoja", "soitto_s", "hairioita_s", "seurattu_h"}` viimeisen 24 tunnin ajalta. Laskurit alkavat alusta, kun lisäosa käynnistyy: `seurattu_h` kertoo ajan. Omistajan katkaisu ei ole katko.
 
 ### Lisääminen
 
@@ -180,7 +181,7 @@ sen laitteen Bluetooth-asetukset ja valitse Unohda tai Katkaise. Laita kaiutin s
 | `POST /api/v1/kaiuttimet/{tunnus}/katkaise` | `{}` | `{"kaiutin": {…}}`; ei yhdistetä itsestään ennen `yhdista`-kutsua |
 | `POST /api/v1/kaiuttimet/{tunnus}/kokeile` | `{}` | `{"kaiutin": {…}}`; soittaa lyhyen kokeiluäänen nykyisellä voimakkuudella |
 | `POST /api/v1/kaiuttimet/{tunnus tai kaikki}/kokeile` | `{"aani": "sauna_lammin", "kieli": "fi"}` tai puhe `audio/wav` ja kentät kyselyssä | `{"kokeilu": {…}}`, katso «Kuulutusten kuuntelu» |
-| `GET /api/v1/aanet?kieli=fi` | | `{"kieli", "kielet", "aanet": [{"avain", "ryhma", "ryhman_nimi", "nimi", "laji", "teksti", "valmis"}]}` |
+| `GET /api/v1/aanet?kieli=fi` | | `{"kieli", "kielet", "aanet": [{"avain", "ryhma", "ryhman_nimi", "nimi", "laji", "teksti", "puhuttava", "valmis"}]}` |
 | `DELETE /api/v1/kaiuttimet/{tunnus}` | `{"vahvistus": true}` | `{"poistettu": "k_…"}`; poistaa myös Bluetooth-parituksen |
 
 Suurempi `viive_ms` tarkoittaa, että ääni lähetetään tälle kaiuttimelle sen verran aiemmin: säädä sitä, jos kaiutin kuuluu muita jäljessä.

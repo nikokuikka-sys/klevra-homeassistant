@@ -116,10 +116,17 @@ def kokeilun_osat(avain, kansio=None):
 
 
 def luettelo_ulos(kieli, kansio=None):
-    """Kuunneltavat kuulutukset riveinä: {avain, ryhma, ryhman_nimi, nimi, laji, teksti, valmis}. `teksti` puhutaan sellaisenaan, jos valmista ei ole."""
+    """Kuunneltavat kuulutukset riveinä: {avain, ryhma, ryhman_nimi, nimi, laji, teksti, puhuttava, valmis}.
+
+    `puhuttava` luetaan puhepalvelulla sellaisenaan, jos valmista ei ole. Palohälytyksessä siinä on testin alku ja loppu."""
     luettelo, kieli = lue_luettelo(kansio), kieli_koodi(kieli)
     if luettelo is None or kieli is None:
         return []
-    return [{"avain": a, "ryhma": k["ryhma"], "ryhman_nimi": luettelo["ryhmat"][k["ryhma"]], "nimi": k["nimi"], "laji": k["laji"], "teksti": k["tekstit"][kieli]["teksti"],
-             "valmis": all(hae(x, kieli, kansio=kansio) for x in kokeilun_osat(a, kansio))}
-            for a, k in luettelo["kuulutukset"].items() if k.get("ryhma")]
+    kuulutukset, ulos = luettelo["kuulutukset"], []
+    for a, k in kuulutukset.items():
+        if k.get("ryhma"):
+            osat = kokeilun_osat(a, kansio)
+            ulos.append({"avain": a, "ryhma": k["ryhma"], "ryhman_nimi": luettelo["ryhmat"][k["ryhma"]], "nimi": k["nimi"], "laji": k["laji"],
+                         "teksti": k["tekstit"][kieli]["teksti"], "puhuttava": " ".join(kuulutukset[x]["tekstit"][kieli]["teksti"] for x in osat),
+                         "valmis": all(hae(x, kieli, kansio=kansio) for x in osat)})
+    return ulos

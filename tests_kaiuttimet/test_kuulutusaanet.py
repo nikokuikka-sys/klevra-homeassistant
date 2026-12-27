@@ -151,7 +151,9 @@ def test_ilman_purkukirjastoa_ei_kaadu(kansio, monkeypatch):
 def test_luettelo_sovellukselle(kansio):
     rivit = {r["avain"]: r for r in K.luettelo_ulos("fi", kansio)}
     assert rivit["sauna_lammin"] == {"avain": "sauna_lammin", "ryhma": "sauna", "ryhman_nimi": "Sauna", "nimi": "Sauna on lämmin", "laji": "sauna",
-                                     "teksti": "Sauna on lämmin.", "valmis": True}
+                                     "teksti": "Sauna on lämmin.", "puhuttava": "Sauna on lämmin.", "valmis": True}
+    p = rivit["palo_haka"]                                            # puhepalvelu lukee koko testin, sivulla näkyy vain kuulutus
+    assert p["teksti"].startswith("Häkähälytys") and p["puhuttava"].startswith("Tämä on palohälytyksen testi.") and p["teksti"] in p["puhuttava"] and p["puhuttava"].endswith("vain testi.")
     assert "testi_alku" not in rivit and all(r["valmis"] for r in rivit.values())
     assert not any(r["valmis"] for r in K.luettelo_ulos("sv", kansio)) and K.luettelo_ulos("de", kansio) == []
     (kansio / "fi/testi_alku.ogg").unlink()                           # palohälytystä ei voi kuunnella ilman testin alkua
