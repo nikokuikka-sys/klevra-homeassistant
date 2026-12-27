@@ -223,7 +223,7 @@ async def test_kotiverkon_kuittaus_tunnisteella(hass, hass_client_no_auth):
     assert st == 200 and j["kuitattu"] is False and j["syy"] == "eri_halytys" and pt.p.aktiivinen
     aika = next(x["aika"] for x in pt.kuvaus()["vuotoanturit"] if x["entity"] == VUOTO)
     st, j = await post(kyky="vuoto_kuittaa", anturit=[VUOTO], aika=aika - 100)
-    assert st == 200 and j["kuitattu"] is False and j["syy"] == "eri_halytys" and pt.p.vuodot
+    assert st == 200 and j["kuitattu"] is False and j["syy"] == "eri_halytys" and pt.p.vuodot and j["ajat"] == {VUOTO: aika}
     st, j = await post(kyky="vuoto_kuittaa", anturit=[VUOTO], aika=aika)
     assert st == 200 and j["kuitattu"] is True and pt.p.aktiivinen               # 🔴 vuodon kuittaus ei kuittaa paloa
     st, j = await post(kyky="palo_kuittaa", halytys=pt.p.alkoi)
