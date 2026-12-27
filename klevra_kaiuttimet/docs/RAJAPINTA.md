@@ -1,0 +1,184 @@
+# Klevra Kaiuttimet: JSON-rajapinta v1
+
+Sopimus lisäosan ja muiden Klevran osien välillä (Klevran integraatio Home Assistantissa → Klevra Home -sovellus).
+Kentät voivat lisääntyä v1:ssä, mutta nykyisiä ei poisteta eikä niiden merkitys muutu. Tuntematon kenttä ohitetaan.
+
+## Osoite ja suojaus
+
+| Kutsuja | Osoite | Tunnistus |
+|---|---|---|
+| Lisäosan oma sivu (ingress) | suhteellinen `api/v1/…` | Home Assistant on kirjannut käyttäjän; vain osoite `172.30.32.2` (Supervisorin välityspalvelin) kelpaa ilman avainta |
+| Klevran integraatio (Home Assistant) | `http://172.30.32.1:8747/api/v1/…` | otsake `Authorization: Bearer <avain>` |
+
+- Palvelu kuuntelee **vain** Supervisorin sisäverkon osoitetta `172.30.32.1`, ei kotiverkkoa. Lisäksi lähettäjän osoitteen on oltava
+  verkossa `172.30.32.0/23`; muut saavat 403.
+- Avain on lisäosan asetus `rajapinta_avain` (vähintään 32 merkkiä). Integraatio arpoo sen ja asettaa sen Supervisorin kautta samalla tavalla kuin
+  etäyhteyden tunnelitokenin, ja käynnistää lisäosan uudelleen. **Tyhjä avain = rajapinta kiinni**, vain ingress toimii.
+- Sovellus (iPhone) ei kutsu tätä suoraan eikä saa avainta: pyyntö kulkee integraation kautta.
+- Muuttavat pyynnöt (`POST`, `PATCH`, `DELETE`) vaativat `Content-Type: application/json` (tai `audio/wav` kuulutuksessa), muuten 415.
+  WAV kelpaa myös nimillä `audio/x-wav`, `audio/wave` ja `audio/vnd.wave`. Tämä estää
+  vieraan verkkosivun lomakepyynnöt. Runko enintään 64 kt, kuulutuksen ääni enintään 12 Mt (60 s, 48 kHz, stereo).
+
+## Virheet
+
+Virhevastaus on aina samaa muotoa. `viesti` ja `ohje` ovat valmista näytettävää suomea; BlueZin virhekoodia ei koskaan palauteta.
+
+```json
+{"virhe": {"koodi": "varattu_toisella", "viesti": "Kaiutin on ehkä yhteydessä toiseen laitteeseen.",
+           "ohje": "Avaa sen puhelimen tai tabletin Bluetooth-asetukset, johon kaiutin on liitetty, ja valitse Unohda tai Katkaise. Laita kaiutin sitten paritustilaan ja yritä uudelleen."}}
+```
+
+| koodi | HTTP | Milloin |
+|---|---|---|
+| `ei_lupaa` | 401 / 403 | avain puuttuu tai on väärä / väärä verkko |
+| `vaara_pyynto` | 400 / 415 | kenttä puuttuu tai ei kelpaa (`viesti` kertoo mikä) |
+| `ei_loydy` | 404 | kaiutinta tai tehtävää ei ole |
+| `ei_sovitinta` | 409 | Bluetooth-sovitinta ei löydy |
+| `sovitin_pois` | 409 | sovitin on pois päältä eikä käynnistynyt |
+| `bluetooth_ei_vastaa` | 503 | yhteys isännän Bluetooth-palveluun puuttuu |
+| `kaynnissa` | 409 | haku tai liittäminen on jo käynnissä |
+| `on_jo` | 409 | kaiutin on jo lisätty |
+| `vahvista` | 409 | unohtaminen ilman `vahvistus: true` |
+| `ei_yhteytta` | 409 | toiminto vaatii yhdistetyn kaiuttimen |
+| `ei_vastaa` | tehtävässä / tilassa | kaiutin on sammuksissa tai liian kaukana |
+| `varattu_toisella` | tehtävässä / tilassa | kaiutin on **ehkä** kiinni toisessa laitteessa (Bluetooth ei kerro tätä varmasti) |
+| `paritus_epaonnistui` | tehtävässä / tilassa | kaiutin hylkäsi parituksen tai paritus on vanhentunut |
+| `ei_aanilaite` | tehtävässä | laite ei vastaanota ääntä (A2DP) |
+| `aani_ei_valmis` | tehtävässä / tilassa | Bluetooth yhdistyi, mutta Home Assistantin ääni ei löytänyt kaiutinta |
+| `sovitin_taynna` | 409 | sovittimella on jo suositeltu määrä kaiuttimia; lisää silti kentällä `ylita_suositus: true` |
+| `aani_patkii` | tilassa | ääni myöhästyy toistuvasti; poistuu itsestään, kun toisto on taas ehjä |
+| `sisainen` | 500 | odottamaton virhe, lisäosan loki kertoo |
+
+## Tehtävät (haku ja liittäminen)
+
+Pitkä toiminto vastaa heti `202` ja tehtävällä. Kysy sitä 1 s välein: `GET /api/v1/tehtavat/{id}`. Tehtävä säilyy 10 minuuttia valmistumisesta.
+
+```json
+{"tehtava": {"id": "t_4f1c09", "laji": "haku", "tila": "kaynnissa", "vaihe": "haetaan", "selite": "Etsitään kaiuttimia…",
+             "jaljella_s": 24, "tulos": null, "virhe": null}}
+```
+
+`tila`: `kaynnissa` | `valmis` | `virhe` | `peruttu`. Kun `tila` on `virhe`, `virhe` on samaa muotoa kuin yllä (`koodi`, `viesti`, `ohje`).
+`DELETE /api/v1/tehtavat/{id}` peruu käynnissä olevan.
+
+## Polut
+
+### `GET /api/v1/tila`
+Kaikki yhdellä kutsulla. Kysy 3–5 s välein, kun näkymä on auki.
+
+```json
+{
+  "versio": "0.1.0", "rajapinta": 1,
+  "sovittimet": [{"tunnus": "hci0", "osoite": "AA:BB:CC:00:00:01", "nimi": "homeassistant", "paalla": true, "vayla": "uart",
+                  "yhdistetty": 1, "lisatty": 1, "suositus": 1, "huomautus": null}],
+  "musiikki": {"tila": "yhdistetty", "selite": "Music Assistant löytyi."},
+  "kaiuttimet": [ { "…": "kaiutin, alla" } ],
+  "halytys": {"kaikki_kuuluvat": false, "ei_kuulu": ["k_9b2e7710"], "palo_kaynnissa": false},
+  "haku": null, "bluetooth_virhe": null
+}
+```
+
+`musiikki.tila`: `yhdistetty` | `osittain` | `ei_loydy` | `ei_kaiuttimia`. `haku`: käynnissä olevan haun tehtävän id tai `null`.
+`bluetooth_virhe`: `{koodi, viesti, ohje}` tai `null`, kun Bluetooth ei ole käytettävissä. Näytä `sovittimet[].huomautus` aina, kun se ei ole `null`.
+
+### Kaiutin
+
+```json
+{
+  "tunnus": "k_5d02c1aa", "nimi": "Kylpyhuoneen kaiutin", "huone": "Kylpyhuone",
+  "osoite": "AA:BB:CC:12:34:56", "osoite_lyhyt": "34:56", "malli": "Esimerkki 3", "sovitin": "hci0",
+  "tila": "yhdistetty", "tila_selite": "Yhdistetty",
+  "soi": false, "voimakkuus": 35, "mykistetty": false, "viive_ms": 0, "akku": 80,
+  "soitin": {"yhdistetty": true, "tunnus": "<Sendspin client_id>", "valmistaja": "Klevra Home", "malli": "Esimerkki 3 (k_5d02c1aa)"},
+  "halytys": {"kuuluu": true, "syy": null, "selite": "Hälytys kuuluu tästä kaiuttimesta."},
+  "virhe": null, "uusi_yritys_s": null
+}
+```
+
+- `tunnus` ja `soitin.tunnus` eivät muutu nimen, huoneen tai uudelleenkäynnistyksen vuoksi. Kaksi samannimistä kaiutinta erottuvat `osoite_lyhyt`-kentällä.
+- **Sama kaiutin Home Assistantissa.** `soitin.tunnus` on täsmälleen se tunnus, jonka lisäosa ilmoittaa Music Assistantille, mutta **se ei ole Home Assistantin
+  `unique_id`**: Music Assistant 2.11 antaa soittimelle oman tunnuksen (`pl…`) ja pitää meidän tunnuksemme sen `protocols[].protocol_id`-kentässä.
+  Tunnista `media_player` jommallakummalla, älä koskaan nimellä:
+  1. laiterekisteri: `music_assistant`-laite, jonka `manufacturer` = `soitin.valmistaja` ja `model` = `soitin.malli` (mallissa on kaiuttimen `tunnus`)
+  2. Music Assistantin soitin, jonka `protocols[].protocol_id` = `soitin.tunnus`
+
+  Kun kuulutus lähetetään lisäosan kautta, jätä nämä `media_player`it pois tavallisesta kuulutuksesta, muuten se kuuluu kahdesti.
+- `tila`: `yhdistetty` | `yhdistaa` | `ei_tavoitettavissa` | `katkaistu` (käyttäjä katkaisi, ei yhdistetä itsestään).
+- `akku`: prosentti tai `null`, jos kaiutin ei kerro sitä.
+- `virhe`: `{koodi, viesti, ohje, aika}` viimeisimmästä virheestä tai `null`. `uusi_yritys_s`: sekunteja seuraavaan automaattiseen yritykseen tai `null`.
+- `halytys.syy`: `null` | `ei_tavoitettavissa` | `katkaistu` | `aani_ei_valmis`. **Näytä `halytys.selite` aina, kun `kuuluu` on `false`**
+  («Ei tavoitettavissa, hälytys ei kuulu tästä kaiuttimesta.»).
+
+### Lisääminen
+
+1. `POST /api/v1/haku` `{"kesto_s": 30, "sovitin": "hci0"}` (molemmat valinnaisia, kesto 10–60) → 202 tehtävä. Haku käynnistyy vain käyttäjän painalluksesta.
+   Tulokset näkyvät jo haun aikana:
+
+```json
+{"tehtava": {"id": "t_4f1c09", "laji": "haku", "tila": "valmis", "vaihe": "valmis", "selite": "Löytyi 2 kaiutinta.", "jaljella_s": 0, "virhe": null,
+  "tulos": {"loydetyt": [
+    {"osoite": "AA:BB:CC:12:34:56", "osoite_lyhyt": "34:56", "nimi": "Esimerkki 3", "sovitin": "hci0", "kuuluvuus": "hyva", "lisatty": false},
+    {"osoite": "AA:BB:CC:65:43:21", "osoite_lyhyt": "43:21", "nimi": "Esimerkki 3", "sovitin": "hci0", "kuuluvuus": "heikko", "lisatty": false}]}}}
+```
+
+   `kuuluvuus`: `hyva` | `kohtalainen` | `heikko` | `null`.
+
+2. `POST /api/v1/kaiuttimet` `{"osoite": "AA:BB:CC:12:34:56", "nimi": "Kylpyhuoneen kaiutin", "huone": "Kylpyhuone"}` → 202 tehtävä (`laji: "liita"`).
+   Valinnaiset: `sovitin` (haun tuloksesta) ja `ylita_suositus: true`. Laitteen oman sovittimen suositus on 1 kaiutin ja USB-sovittimen 3
+   (docs/RAJAT.md). Suosituksen täytyttyä vastaus on 409 `sovitin_taynna`: näytä `viesti` ja `ohje` ja tarjoa «Lisää silti».
+   `nimi` 1–40 merkkiä pakollinen, `huone` 0–40. `vaihe`: `paritus` → `yhteys` → `aani` → `valmis`. Kun `valmis`, `tulos` on `{"kaiutin": {…}}`.
+   Virheessä kaiutinta ei jää listalle, ja saman voi yrittää heti uudelleen.
+
+Ohje ennen hakua (näytä aina, myös sovelluksessa): *«Jos kaiutin on ollut käytössä puhelimen tai tabletin kanssa, vapauta se ensin: avaa
+sen laitteen Bluetooth-asetukset ja valitse Unohda tai Katkaise. Laita kaiutin sitten paritustilaan (yleensä Bluetooth-painike pohjassa, kunnes valo vilkkuu).»*
+
+### Muut toiminnot
+
+| Pyyntö | Runko | Vastaus |
+|---|---|---|
+| `GET /api/v1/kaiuttimet/{tunnus}` | | `{"kaiutin": {…}}` |
+| `PATCH /api/v1/kaiuttimet/{tunnus}` | mikä tahansa näistä: `nimi`, `huone`, `voimakkuus` 0–100, `mykistetty`, `viive_ms` 0–2000 | `{"kaiutin": {…}}` |
+| `POST /api/v1/kaiuttimet/{tunnus}/yhdista` | `{}` | 202 tehtävä (`laji: "yhdista"`) |
+| `POST /api/v1/kaiuttimet/{tunnus}/katkaise` | `{}` | `{"kaiutin": {…}}`; ei yhdistetä itsestään ennen `yhdista`-kutsua |
+| `POST /api/v1/kaiuttimet/{tunnus}/kokeile` | `{}` | `{"kaiutin": {…}}`; soittaa lyhyen kokeiluäänen nykyisellä voimakkuudella |
+| `DELETE /api/v1/kaiuttimet/{tunnus}` | `{"vahvistus": true}` | `{"poistettu": "k_…"}`; poistaa myös Bluetooth-parituksen |
+
+Suurempi `viive_ms` tarkoittaa, että ääni lähetetään tälle kaiuttimelle sen verran aiemmin: säädä sitä, jos kaiutin kuuluu muita jäljessä.
+
+### `POST /api/v1/kuulutus`
+Soittaa ilmoituksen **suoraan kaiuttimista ilman Music Assistantia**. Kaikki tai valitut kaiuttimet, mykistys avataan, musiikki vaimenee, ja voimakkuus
+ja mykistys palautuvat lopuksi.
+
+- Runko on joko ääni `Content-Type: audio/wav` (PCM 16 bit, 1–2 kanavaa, 8–48 kHz, enintään 60 s) ja asetukset kyselyssä, tai JSON ilman ääntä,
+  jolloin soitetaan lisäosan oma merkkiääni.
+- Kysely tai JSON-kentät: `laji` = `palo` | `sauna` | `muu` (pakollinen), `voimakkuus` 1–100 (oletus palo 100, sauna 45, muu 40), `kaiuttimet` = tunnukset pilkulla erotettuina
+  (oletus kaikki; tyhjä lista = ei yhtään; **palossa ohitetaan, aina kaikki**).
+- `palo` keskeyttää muut kuulutukset, hiljentää musiikin kokonaan ja soittaa hälytysäänen ennen puhetta. Muut odottavat vuoroaan; palon aikana ne hylätään.
+  Musiikki pysyy hiljaa ja voimakkuus nostettuna `POST /api/v1/palo/ohi` -kutsuun asti, kuitenkin enintään `2 × vali_s + 30` s viimeisestä palokuulutuksesta (vähintään 90 s, ilman kenttää `vali_s` 630 s).
+  Lähetä palokuulutus uudelleen, kunnes hälytys kuitataan, ja kerro väli kentässä `vali_s` (10–300).
+- `halytys` (valinnainen, enintään 64 merkkiä, vain palossa): hälytyksen oma tunnus. Kuittaa samalla tunnuksella, niin vanhan hälytyksen kuittaus ei katkaise uutta.
+- **Palohälytys soi aina.** Jos puhe ei kelpaa (väärä muoto, liian pitkä tai suuri), vastaus on silti 200, hälytysääni soi ja `varoitus` kertoo syyn.
+  Myös väärä `Content-Type` (esim. `audio/mpeg`) tuottaa hälytysäänen, ei 415:tä. Selaimen sivulta (ingress) lomaketyypit torjutaan silti.
+  Anna `laji=palo` kyselyssä, kun lähetät ääntä. Muissa lajeissa kelvoton ääni on 400.
+- Katkenneeseen kaiuttimeen yritetään palossa heti uudelleen yhteyttä.
+
+```json
+{"kuulutus": {"id": "a_77e0", "laji": "palo"}, "varoitus": null,
+ "kaiuttimet": [{"tunnus": "k_5d02c1aa", "nimi": "Kylpyhuoneen kaiutin", "kuuluu": true, "syy": null, "selite": null},
+                {"tunnus": "k_9b2e7710", "nimi": "Eteinen", "kuuluu": false, "syy": "ei_tavoitettavissa",
+                 "selite": "Ei tavoitettavissa, hälytys ei kuulu tästä kaiuttimesta."}]}
+```
+
+`syy` voi olla myös `varattu`: tärkeämpi kuulutus on käynnissä tai jono on täynnä.
+
+Vastaus tulee, kun ääni on alkanut tai epäonnistunut, viimeistään noin 2,5 sekunnissa: käytä vähintään 5 s aikarajaa. Jos ääni ei ala, `kuuluu` on `false`
+ja `syy` `aani_ei_valmis`.
+
+`kuuluu: true` tarkoittaa, että kaiutin otti ääntä vastaan tai kuulutus odottaa vuoroaan soivan kuulutuksen perässä. Bluetooth ei kerro, kuuliko sen kukaan. Vastaus on 200, vaikka osa ei kuulu:
+kutsuja näyttää `kuuluu: false` -rivit. Jos yhtään kaiutinta ei ole, lista on tyhjä.
+
+### `POST /api/v1/palo/ohi`
+`{"halytys": "<tunnus>"}` → `{"palo_kaynnissa": false}`. Kun viimeinenkin hälytys on ohi, voimakkuus, mykistys ja musiikki palautuvat.
+`palo_kaynnissa: true` = toinen hälytys on yhä käynnissä. Ilman tunnusta (`{}`) päättyvät kaikki hälytykset.
+
+🔴 Bluetooth-kaiutin ei ole palovaroitin eikä saa olla ainoa hälytin: se voi sammua, mennä lepotilaan tai katketa.

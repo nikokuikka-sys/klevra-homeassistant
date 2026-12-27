@@ -1,0 +1,7 @@
+-r ../klevra_kaiuttimet/requirements.txt
+aiosendspin[server]==14.0.2
+pytest==9.2.0
+pytest-asyncio==1.5.0
+pyyaml
+pytest-xdist==3.8.0
+playwright==1.66.1

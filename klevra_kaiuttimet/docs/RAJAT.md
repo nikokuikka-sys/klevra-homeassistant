@@ -1,0 +1,62 @@
+# Rajat ja lähteet
+
+Tarkistettu 27.12.2026. Merkintä **[todettu]** = nähty lähteessä tai ajettu testissä, **[kerrottu]** = käyttäjien tai toisen projektin havainto,
+**[mitattava]** = selviää vasta oikealla laitteella.
+
+## Montako kaiutinta yhdellä sovittimella
+
+| Sovitin | Suositus tässä lisäosassa | Miksi |
+|---|---|---|
+| Raspberry Pi 4:n oma (CYW43455) | 1 | [kerrottu] Pi 4 ei pidä kahta A2DP-ääntä yhtä aikaa: [HA-foorumi](https://community.home-assistant.io/t/sendspin-bluetooth-bridge-turn-any-bt-speaker-into-an-ma-player-and-ha/993762), [PulseAudio #880](https://gitlab.freedesktop.org/pulseaudio/pulseaudio/-/issues/880), [sendspin-bt-bridge](https://trudenboy.github.io/sendspin-bt-bridge/bluetooth-adapters/) |
+| USB-sovitin | 3 | [kerrottu] sama projekti suosittelee 1–3 kaiutinta sovitinta kohden, vaikka yhteyksiä mahtuu 7 |
+
+- **Raja on ohje, ei esto.** Toinen kaiutin samaan sovittimeen vaatii painalluksen «Lisää silti», ja huomautus jää näkyviin. Jos yhteys ei synny,
+  siitä tulee selvä virhe. Jos ääni myöhästyy viisi kertaa minuutissa, kaiuttimen kohdalla lukee «Ääni pätkii.»
+- Kaksi kaiutinta voi olla liitettynä, vaikka vain toinen soisi. Palohälytys soi silti kaikista yhtä aikaa, joten **juuri hälytys on se hetki, jolloin Pi:n
+  oma sovitin joutuu koville** [mitattava].
+- **Bittinopeus:** SBC-koodekin tavallinen laatu on 328 kbit/s (44,1 kHz, joint stereo, bitpool 53) [todettu,
+  [Wikipedia](https://en.wikipedia.org/wiki/SBC_(codec)), [LineageOS](https://lineageos.org/engineering/Bluetooth-SBC-XQ)]. Kolme kaiutinta on siis noin 1 Mbit/s
+  ennen Bluetoothin omaa lisäkuormaa ja uudelleenlähetyksiä. Lähdettä sille, miten tarkasti radio jakaa ajan usean kaiuttimen kesken, ei löytynyt.
+- PulseAudion #880:n teksti luettiin vain hakutuloksen tiivistelmästä, koska sivu ei auennut työympäristöstä.
+
+## Milloin USB-sovitin kannattaa ostaa
+
+**Ei ennen ensimmäistä koetta.** Yksi kaiutin toimii laitteen omalla Bluetoothilla. Osta sovitin vasta, jos jokin näistä toteutuu:
+
+1. toinen kaiutin ei yhdisty tai ääni pätkii, kun kaiuttimet soivat yhtä aikaa
+2. Bluetooth-anturien lukemat harvenevat, kun musiikki soi
+3. kuuluvuus ei riitä: sovittimen voi viedä jatkojohdolla lähemmäs kaiuttimia
+
+Lähteet ovat malleista eri mieltä:
+
+| Malli | Kaiuttimiin (A2DP) | Home Assistantin ohje (BLE-anturit) |
+|---|---|---|
+| TP-Link UB500 (RTL8761B) | sendspin-bt-bridge suosittelee; [#295](https://github.com/trudenboy/sendspin-bt-bridge/issues/295): UB500 Nano toimi, **UB500 Plus ei** | «frequent connection failures with active connections» |
+| ASUS USB-BT400, StarTech USBBT2EDR4 (Broadcom) | sama projekti neuvoo välttämään Broadcom BCM20702:ta | tehokkaiden listalla |
+
+Ehdotus: **TP-Link UB500 (tavallinen tai Nano, ei Plus) vain kaiuttimille**, ja anturit jäävät Pi:n omaan Bluetoothiin. Silloin Home Assistantin BLE-varoitus ei koske antureita.
+Älä ota uutta sovitinta käyttöön Home Assistantin Bluetooth-integraatiossa, vaikka se ehdottaa sitä. Kiinnitä se USB 2.0 -porttiin tai jatkojohtoon: USB 3.0
+häiritsee ([Home Assistant](https://www.home-assistant.io/connectivity/bluetooth/)).
+
+## Mitä sovittimia HAOS tukee
+
+Lisäosa käyttää mitä tahansa sovitinta, jonka Home Assistant OS:n BlueZ näyttää. Ajuria ei voi lisätä lisäosasta. Malliluettelo on
+[Home Assistantin Bluetooth-sivulla](https://www.home-assistant.io/connectivity/bluetooth/).
+
+## Yhteiskäyttö Bluetooth-anturien kanssa
+
+- Home Assistantin Bluetooth-integraatio tukee vain BLE-laitteita, ei perinteistä Bluetoothia, jota kaiuttimet käyttävät [todettu, sama sivu]. Ne eivät siis kilpaile samoista
+  laitteista, mutta jakavat saman radion ja saman 2,4 GHz:n taajuuden.
+- Hakusuodattimet ovat BlueZissa ohjelmakohtaisia, ja BlueZ yhdistää ne [todettu, [BlueZ](https://github.com/bluez/bluez/blob/master/doc/org.bluez.Adapter.rst)].
+  Meidän hakumme pyytää vain perinteistä Bluetoothia (`Transport=bredr`), alkaa vain painalluksesta ja päättyy viimeistään minuutissa [todettu testissä].
+- Lisäosa ei nollaa, sammuta tai nimeä sovitinta uudelleen eikä ryhdy järjestelmän paritusagentiksi [todettu testissä].
+- Kuinka paljon jatkuva musiikki harventaa anturien lukemia Pi 4:llä, on [mitattava].
+
+## Ääni
+
+- Music Assistantin on oltava **2.11 tai uudempi** (Sendspin 1.0). Vanhempi ei hyväksy soitinta.
+- Kaiuttimen oma viive on yleensä 100–300 ms, eikä kaiutin aina kerro sitä. Siksi useamman huoneen tahdistus säädetään viiveellä käsin.
+- Monen kaiuttimen virta sammuu itsestään, kun ääntä ei kuulu. Lisäosa ei voi estää sitä luotettavasti: yhteisön lisäosassakaan pitoääni ei auttanut
+  ([#636](https://github.com/trudenboy/sendspin-bt-bridge/issues/636)).
+- Home Assistantin PulseAudio tekee yhdistyneestä kaiuttimesta oletusulostulon (`module-switch-on-connect`,
+  [plugin-audio](https://github.com/home-assistant/plugin-audio/blob/master/rootfs/etc/pulse/system.pa)). Lisäosa palauttaa aiemman oletuksen noin sekunnissa.

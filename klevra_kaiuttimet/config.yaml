@@ -1,0 +1,33 @@
+# 🔊 Klevra Kaiuttimet [Niko 27.12.2026]: Bluetooth-kaiuttimet Home Assistantiin ilman toisen yhteisön lisäosaa.
+# Ketju: Klevra Home → Home Assistant → Music Assistant → Sendspin-soitin (tämä lisäosa) → Bluetooth-kaiutin.
+name: Klevra Kaiuttimet
+version: "0.1.0"
+slug: klevra_kaiuttimet
+description: Bluetooth-kaiuttimet Home Assistantiin ja Music Assistantiin. Liitä, nimeä ja säädä.
+url: https://github.com/nikokuikka-sys/klevra-homeassistant
+# Prototyyppi: ei valmista kuvaa rekisterissä, joten Supervisor rakentaa tämän itse. Ennen julkaisua lisätään image: kuten etäyhteydessä.
+stage: experimental
+arch:
+  - aarch64
+  - amd64
+init: false
+startup: application
+boot: auto
+# ── Oikeudet: vain nämä kolme, perustelut DOCS.md:ssä ──
+host_dbus: true      # BlueZ: kaiuttimen haku, paritus ja yhteys
+audio: true          # Home Assistantin PulseAudio (hassio_audio)
+host_network: true   # Music Assistant hakee paritustunnisteen vain osoitteesta 172.30.32.1; kotiverkkoon ei avata mitään
+hassio_api: false
+homeassistant_api: false
+ingress: true
+ingress_port: 8747
+panel_icon: mdi:speaker-bluetooth
+panel_title: Kaiuttimet
+panel_admin: true
+watchdog: http://[HOST]:[PORT:8747]/terveys
+options:
+  music_assistant_osoite: ws://172.30.32.1:8927/sendspin
+  rajapinta_avain: ""
+schema:
+  music_assistant_osoite: match(^wss?://[^\s/]+(/\S*)?$)
+  rajapinta_avain: password?
