@@ -939,6 +939,9 @@ def test_palo_ohittaa_vesivuodon():
     hass, pt = koti(venttiili=False)
     hass.aseta("binary_sensor.kph_vuoto", "on"); aja(hass)
     hass.aseta("binary_sensor.keittio_savu", "on"); aja(hass)
+    toimet = [x[0] for i in range(1, 91) for x in pt.p.aika(Kello.t + i)]
+    assert toimet == ["kuulutus"] * 3, "palon aikana säännöt eivät pyydä vesikuulutusta"
+    pt.p.seuraava = 0
     hass.services.kutsut.clear(); sekunnit(hass, pt, 60)
     assert len(kuulutukset(hass)) == 2 and not _vesi(hass)
     aja(hass, pt.kuittaa()); assert pt.p.vuodot, "palon kuittaus ei kuittaa vuotoa"

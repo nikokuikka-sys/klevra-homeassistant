@@ -398,6 +398,23 @@ def test_vesivuodon_kuittaus_lahetyksen_aikana_perutaan():
     assert "vesivuoto" not in str([k[2]["message"] for k in T.kutsut(hass, "tts", "speak")][1:])
 
 
+def test_palo_kesken_vesikuulutuksen_lahetyksen():
+    l = Lisaosa()
+    hass, pt = T.koti(venttiili=False)
+    hass.data["klevra_kaiuttimet"] = l
+    vanha = l.laheta
+
+    async def laheta(laji, aani=None, **tiedot):
+        if laji == "vesi":
+            hass.aseta(SAVU, "on")                    # palo syttyy, kun vesikuulutus on matkalla
+        return await vanha(laji, aani, **tiedot)
+    l.laheta = laheta
+    hass.aseta(VUOTO, "on")
+    T.aja(hass)
+    assert pt.p.aktiivinen and pt.p.vuodot
+    assert ("vesi", b"WAV") not in l.kutsut and ("vesi_ohi",) in l.kutsut
+
+
 def test_uusi_halytys_peruu_kuittauksen_kuulutuksen():
     l = Lisaosa()
     hass, pt = palo(l)
