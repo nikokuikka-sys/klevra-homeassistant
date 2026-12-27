@@ -1,32 +1,21 @@
-"""Valmiit kuulutukset äänitiedostoina: avain + kieli + huone → WAV, tai None → käytetään puhepalvelua kuten ennen.
+"""Valmiit kuulutukset äänitiedostoina: avain + kieli + huone → ääni, tai None → integraatio käyttää puhepalvelua.
 
-Sama tiedosto on lisäosassa (`kaiuttimet/`) ja integraatiossa (`custom_components/klevra/`). Muuta molempia:
-tests_kaiuttimet/test_kuulutusaanet.py vertaa ne. Vain Pythonin omat kirjastot, ei verkkoa eikä Home Assistantia.
 🔴 Mikään funktio ei nosta virhettä puuttuvasta tai rikkinäisestä tiedostosta: palohälytys ei saa kaatua ääneen.
-🔴 Luettelo ja tiedostot luetaan levyltä, joten Home Assistantissa kutsu säikeestä (`hass.async_add_executor_job`).
+🔴 Luettelo ja äänet luetaan levyltä: kutsu säikeestä (`asyncio.to_thread`).
 """
 
 from __future__ import annotations
 
-import io
 import json
-import wave
 from pathlib import Path
-from urllib.parse import parse_qs, quote, urlsplit
+
+from .kuulutus import KESTO_MAX_S, Aani
+from .purku import lue_aani
 
 KIELET = ("fi", "sv", "da", "nb", "en")
-PALO = {"savu": "palo_savu", "haka": "palo_haka", "kaasu": "palo_kaasu"}     # paloturvan laji → avain
 HUONEITA_MAX = 3             # useampi huone venyttäisi kuulutusta: silloin yleinen kuulutus
 TAUKO_S = 0.25               # pätkien väliin
-KESTO_MAX_S = 60             # lisäosan rajapinnan raja
-
-
-def _oletuskansio():
-    tama = Path(__file__).resolve().parent
-    return next((k for k in (tama / "aanet", tama.parent / "aanet") if (k / "kuulutukset.json").is_file()), tama / "aanet")
-
-
-KANSIO = _oletuskansio()
+KANSIO = Path(__file__).resolve().parent.parent / "aanet"
 
 
 def kieli_koodi(kieli):
@@ -57,50 +46,11 @@ def huone_avain(luettelo, nimi):
     return next((a for a, h in luettelo["huoneet"].items() if n in map(_siisti, h["nimet"])), None)
 
 
-def avain_tekstista(teksti, kansio=None):
-    """Kodin oman automaation teksti («Sauna on lämmin») → avain. Vain täsmälleen sama teksti millä tahansa kielellä:
-    «Sauna on lämmin, 72 astetta» kertoo enemmän kuin valmis ääni, joten se jää puhepalvelulle."""
-    luettelo, t = lue_luettelo(kansio), _siisti(teksti)
-    if luettelo is None or not t:
-        return None
-    return next((a for a, k in luettelo["kuulutukset"].items()
-                 if any(_siisti(x["teksti"]) == t for x in k.get("tekstit", {}).values())), None)
-
-
 def laji(avain, kansio=None):
-    """palo | sauna | vesi | muu, tai None. Lisäosan rajapinnassa ei ole lajia «vesi»: lähetä se lajina «muu»."""
+    """palo | sauna | vesi | muu, tai None."""
     luettelo = lue_luettelo(kansio)
     k = luettelo["kuulutukset"].get(avain) if luettelo else None
     return k.get("laji") if isinstance(k, dict) else None
-
-
-def teksti(avain, kieli, kansio=None):
-    """Kuulutuksen sanat näytettäväksi ja puhepalvelulle, tai None. Koosteella (palo_testi) ei ole omaa tekstiä."""
-    luettelo = lue_luettelo(kansio)
-    try:
-        return luettelo["kuulutukset"][avain]["tekstit"][kieli_koodi(kieli)]["teksti"]
-    except (KeyError, TypeError):
-        return None
-
-
-def osoite(juuri, avain, kieli, kansio=None):
-    """Mediasoittimen osoite, jossa avain kulkee mukana: `<juuri>/fi/sauna_lammin.wav?klevra_kuulutus=sauna_lammin`.
-
-    🔴 Ilman avainta kuulutuksesta jäisi jäljelle vain tiedosto, eikä integraatio tunnistaisi saunaa eikä laajentaisi sitä
-    muihin kaiuttimiin. Vain yhden tiedoston kuulutus; muille None."""
-    polut = hae(avain, kieli, kansio=kansio)
-    if not polut or len(polut) != 1:
-        return None
-    return f"{str(juuri).rstrip('/')}/{kieli_koodi(kieli)}/{polut[0].name}?klevra_kuulutus={quote(avain)}"
-
-
-def avain_osoitteesta(url, kansio=None):
-    """`osoite`-funktion osoite → avain. Tuntematon avain ja vieras osoite → None."""
-    try:
-        avain = (parse_qs(urlsplit(str(url or "")).query).get("klevra_kuulutus") or [None])[0]
-    except ValueError:
-        return None
-    return avain if avain and laji(avain, kansio) else None
 
 
 def hae(avain, kieli, huoneet=(), kansio=None):
@@ -133,38 +83,43 @@ def hae(avain, kieli, huoneet=(), kansio=None):
 
 def _on(polku):
     try:
-        return polku.is_file() and polku.stat().st_size > 44         # 44 = pelkkä WAV-otsake
+        return polku.is_file() and polku.stat().st_size > 0
     except OSError:
         return False
 
 
 def aani(avain, kieli, huoneet=(), kansio=None):
-    """Kuulutus yhtenä WAV-tiedostona (tavuina), jonka lisäosan `POST /api/v1/kuulutus` ja mediasoittimet hyväksyvät, tai None."""
+    """Kuulutus yhtenä äänenä tai None."""
     polut = hae(avain, kieli, huoneet, kansio)
     if not polut:
         return None
     try:
-        muoto, osat = None, []
-        for p in polut:
-            with wave.open(str(p), "rb") as w:
-                m = (w.getnchannels(), w.getsampwidth(), w.getframerate())
-                if m[1] != 2 or (muoto or m) != m:
-                    return None
-                muoto = m
-                data = w.readframes(w.getnframes())
-                if not data:
-                    return None
-                osat.append(data)
-        kehys = muoto[0] * muoto[1]
-        data = bytes(int(TAUKO_S * muoto[2]) * kehys).join(osat)
-        if len(data) / kehys / muoto[2] > KESTO_MAX_S:
-            return None
-        ulos = io.BytesIO()
-        with wave.open(ulos, "wb") as w:
-            w.setnchannels(muoto[0])
-            w.setsampwidth(muoto[1])
-            w.setframerate(muoto[2])
-            w.writeframes(data)
-        return ulos.getvalue()
-    except (OSError, EOFError, wave.Error):
+        osat = [lue_aani(p) for p in polut]
+    except OSError:
         return None
+    taajuus, kanavat = osat[0].taajuus, osat[0].kanavat
+    if any((o.taajuus, o.kanavat) != (taajuus, kanavat) for o in osat):
+        return None
+    ulos = Aani(taajuus, kanavat, bytes(int(TAUKO_S * taajuus) * kanavat * 2).join(o.data for o in osat))
+    return ulos if ulos.kesto_s <= KESTO_MAX_S else None
+
+
+def kokeilun_osat(avain, kansio=None):
+    """Kuunneltavan kuulutuksen avaimet soittojärjestyksessä, tai None, jos avain ei ole kuunneltavissa.
+
+    🔴 Palohälytys kuunnellaan aina testinä: alku kertoo sen ennen hälytystä. Jos testin alku puuttuu, mitään ei soiteta."""
+    luettelo = lue_luettelo(kansio)
+    k = luettelo["kuulutukset"].get(avain) if luettelo and isinstance(avain, str) else None
+    if not isinstance(k, dict) or not k.get("ryhma"):
+        return None
+    return ["testi_alku", avain, "testi_loppu"] if k.get("laji") == "palo" else [avain]
+
+
+def luettelo_ulos(kieli, kansio=None):
+    """Kuunneltavat kuulutukset riveinä: {avain, ryhma, ryhman_nimi, nimi, laji, teksti, valmis}. `teksti` puhutaan sellaisenaan, jos valmista ei ole."""
+    luettelo, kieli = lue_luettelo(kansio), kieli_koodi(kieli)
+    if luettelo is None or kieli is None:
+        return []
+    return [{"avain": a, "ryhma": k["ryhma"], "ryhman_nimi": luettelo["ryhmat"][k["ryhma"]], "nimi": k["nimi"], "laji": k["laji"], "teksti": k["tekstit"][kieli]["teksti"],
+             "valmis": all(hae(x, kieli, kansio=kansio) for x in kokeilun_osat(a, kansio))}
+            for a, k in luettelo["kuulutukset"].items() if k.get("ryhma")]

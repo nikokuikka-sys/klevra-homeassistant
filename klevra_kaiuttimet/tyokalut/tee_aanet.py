@@ -38,8 +38,9 @@ ASETUKSET = TAMA / "aanet_asetukset.json"
 RAJAPINTA = "https://api.elevenlabs.io"
 KIELET = ("fi", "sv", "da", "nb", "en")
 KIELIKOODIT = {"nb": ("no", "nb", "nor")}       # palvelun kielitunnus: se, jonka malli ilmoittaa
-HAKUTAAJUUS = 24000          # raaka PCM: ei pakkaushäviötä, ei vaadi kalliimpaa tilausta
-TAAJUUS = 16000              # mono 16 bit: lisäosan kuulutus hyväksyy sellaisenaan, 32 kt sekunnissa
+HAKUMUOTO = "mp3_44100_128"  # 44,1 kHz ilman kalliimpaa tilausta. Pro-tilauksessa --haku pcm_44100: ei pakkaushäviötä
+TAAJUUS = 44100              # musiikkikaiutin toistaa puheen s-äänet, 16 kHz:n tiedostossa kaikki yli 8 kHz puuttuisi
+LAATU = 6                    # Ogg Vorbis mono, noin 80 kbit/s eli 10 kt sekunnissa. WAV veisi 88 kt sekunnissa
 TAVOITE_LUFS = -16.0
 HUIPPU_DB = -1.5
 HUIPPU_MAX_DB = -1.0
@@ -175,9 +176,9 @@ def kielikoodi(tuetut, malli, kieli):
     return koodi
 
 
-def puhu(teksti, a, koodi):
-    """Raaka PCM 16 bit mono HAKUTAAJUUS."""
-    return pyyda(f"/v1/text-to-speech/{urllib.parse.quote(a['aani'], safe='')}?output_format=pcm_{HAKUTAAJUUS}", {
+def puhu(teksti, a, koodi, muoto=HAKUMUOTO):
+    """Palvelun ääni tavuina muodossa `muoto`."""
+    return pyyda(f"/v1/text-to-speech/{urllib.parse.quote(a['aani'], safe='')}?output_format={muoto}", {
         "text": teksti, "model_id": a["malli"], "language_code": koodi, "seed": int(tiiviste(koodi, teksti)[:8], 16),
         **({"voice_settings": a["asetukset"]} if a["asetukset"] else {})})
 
@@ -194,16 +195,17 @@ def ffmpeg(*osat, syote=None):
     return v.stderr.decode(errors="replace")
 
 
-def viimeistele(pcm, kohde):
-    """Hiljaisuudet pois alusta ja lopusta, sama äänekkyys kaikille, huippu rajattu, lyhyet reunat."""
-    if len(pcm) < HAKUTAAJUUS // 5 * 2:
+def viimeistele(data, kohde, muoto=HAKUMUOTO):
+    """Hiljaisuudet pois alusta ja lopusta, sama äänekkyys kaikille, huippu rajattu, lyhyet reunat. Tulos Ogg Vorbis, mono."""
+    if len(data) < 1000:
         raise Virhe("palvelu palautti tyhjän äänen.")
+    lahde = ("-f", "s16le", "-ar", muoto.split("_")[1], "-ac", "1") if muoto.startswith("pcm_") else ()
     leikkaa = f"silenceremove=start_periods=1:start_threshold={HILJAISUUS_DB}dB:start_silence=0.03"
     kohde.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory() as t:
         raaka = Path(t) / "raaka.wav"
-        ffmpeg("-f", "s16le", "-ar", str(HAKUTAAJUUS), "-ac", "1", "-i", "pipe:0", "-af",
-               f"highpass=f=60,{leikkaa},areverse,{leikkaa},areverse,aresample={TAAJUUS}", "-c:a", "pcm_s16le", str(raaka), syote=pcm)
+        ffmpeg(*lahde, "-i", "pipe:0", "-ac", "1", "-af",
+               f"highpass=f=60,{leikkaa},areverse,{leikkaa},areverse,aresample={TAAJUUS}", "-c:a", "pcm_s16le", str(raaka), syote=data)
         mitta = re.findall(r"I:\s+(-?[\d.]+|-inf|nan) LUFS", ffmpeg("-i", str(raaka), "-af", "apad=pad_dur=0.4,ebur128", "-f", "null", "-"))
         lufs = float(mitta[-1]) if mitta else math.nan
         if not math.isfinite(lufs) or lufs <= -60:
@@ -212,38 +214,40 @@ def viimeistele(pcm, kohde):
         try:
             ffmpeg("-i", str(raaka), "-af", f"volume={TAVOITE_LUFS - lufs:.2f}dB,alimiter=limit={HUIPPU_DB}dB:level=false:attack=2:release=50,"
                    "afade=t=in:d=0.01,apad=pad_dur=0.12", "-map_metadata", "-1", "-fflags", "+bitexact", "-flags:a", "+bitexact",
-                   "-c:a", "pcm_s16le", "-f", "wav", str(vali))
+                   "-ac", "1", "-c:a", "libvorbis", "-q:a", str(LAATU), "-f", "ogg", str(vali))
             vali.replace(kohde)
         finally:
             vali.unlink(missing_ok=True)
 
 
 def mittaa(polku):
-    """(kesto_s, huippu_db, muoto). Nostaa Virheen, jos tiedosto ei ole WAV."""
+    """(kesto_s, huippu_db, muoto). Nostaa Virheen, jos tiedosto ei ole Ogg-ääni. Pakkaus säilyttää taajuuden ja kanavat."""
     try:
-        with wave.open(str(polku), "rb") as w:
-            muoto, n = (w.getnchannels(), w.getsampwidth(), w.getframerate()), w.getnframes()
-            data = w.readframes(n)
-    except (wave.Error, EOFError, OSError):
-        raise Virhe("ei ole WAV-tiedosto") from None
-    if muoto[1] != 2:
-        raise Virhe("ei ole 16-bittinen")
-    a = array.array("h", data[:len(data) - len(data) % 2])
+        if polku.read_bytes()[:4] != b"OggS":
+            raise Virhe("ei ole Ogg-tiedosto")
+    except OSError:
+        raise Virhe("ei aukea") from None
+    with tempfile.TemporaryDirectory() as t:
+        purettu = Path(t) / "purettu.wav"
+        ffmpeg("-i", str(polku), "-c:a", "pcm_s16le", str(purettu))
+        with wave.open(str(purettu), "rb") as w:
+            muoto, data = (w.getnchannels(), w.getframerate()), w.readframes(w.getnframes())
+    a = array.array("h", data)
     if sys.byteorder == "big":
         a.byteswap()
     huippu = max((abs(x) for x in a), default=0)
-    return len(a) / muoto[0] / muoto[2], 20 * math.log10(huippu / 32768) if huippu else -math.inf, muoto
+    return len(a) / muoto[0] / muoto[1], 20 * math.log10(huippu / 32768) if huippu else -math.inf, muoto
 
 
 def aanivirhe(polku, teksti):
     """Miksi tiedosto ei kelpaa, tai None."""
-    if polku.stat().st_size <= 44:
+    if not polku.stat().st_size:
         return "on tyhjä"
     try:
         kesto, huippu, muoto = mittaa(polku)
     except Virhe as e:
         return str(e)
-    if muoto != (1, 2, TAAJUUS):
+    if muoto != (1, TAAJUUS):
         return f"väärä muoto {muoto}"
     if huippu > HUIPPU_MAX_DB:
         return f"huippu {huippu:.1f} dB leikkaa"
@@ -274,7 +278,7 @@ def tarkista(luettelo, tehdyt, kansio, kielet=KIELET):
             virheet.append(f"{nimi}: ääni on tehty eri tekstistä")
         if tieto.get("sha256") != hashlib.sha256(polku.read_bytes()).hexdigest():
             virheet.append(f"{nimi}: tiedosto ei ole se, jonka työkalu teki")
-    virheet += [f"{p.relative_to(kansio).as_posix()}: ei ole luettelossa" for p in sorted(kansio.rglob("*.wav"))
+    virheet += [f"{p.relative_to(kansio).as_posix()}: ei ole luettelossa" for p in sorted(kansio.rglob("*.ogg"))
                 if p.relative_to(kansio).as_posix() not in tunnetut]
     return virheet, puuttuvat
 
@@ -288,7 +292,7 @@ def tulosta_arvio(rivit, hinta):
     print(f"  yhteensä: {len(rivit)} tiedostoa, {merkit} merkkiä, arviolta {dollarit:.2f} $ (hinta {hinta} $ / 1000 merkkiä)")
 
 
-def tee(rivit, asetukset, tehdyt, kansio):
+def tee(rivit, asetukset, tehdyt, kansio, muoto=HAKUMUOTO):
     kielet = dict.fromkeys(r["kieli"] for r in rivit)
     omat = {k: kielen_asetus(asetukset, k) for k in kielet}
     for k, a in omat.items():
@@ -300,7 +304,7 @@ def tee(rivit, asetukset, tehdyt, kansio):
     for i, r in enumerate(rivit, 1):
         a, polku = omat[r["kieli"]], kansio / r["tiedosto"]
         try:
-            viimeistele(puhu(r["teksti"], a, koodit[r["kieli"]]), polku)
+            viimeistele(puhu(r["teksti"], a, koodit[r["kieli"]], muoto), polku, muoto)
         except Virhe as e:
             raise Virhe(f"{r['tiedosto']}: {e} Valmiina {i - 1}/{len(rivit)}, aja uudelleen, niin työ jatkuu tästä.") from None
         tehdyt[r["tiedosto"]] = {"teksti": tiiviste(r["kieli"], r["teksti"]), "aani": aanitiiviste(a),
@@ -312,7 +316,7 @@ def tee(rivit, asetukset, tehdyt, kansio):
     return viat
 
 
-def nayte(luettelo, kieli, aanet, mallit_, avain, asetukset, ulos, kuiva):
+def nayte(luettelo, kieli, aanet, mallit_, avain, asetukset, ulos, kuiva, muoto=HAKUMUOTO):
     try:
         teksti = luettelo["kuulutukset"][avain]["tekstit"][kieli]["teksti"]
     except KeyError:
@@ -329,8 +333,8 @@ def nayte(luettelo, kieli, aanet, mallit_, avain, asetukset, ulos, kuiva):
     tuetut = mallit()
     koodit = {m: kielikoodi(tuetut, m, kieli) for _x, m in parit}
     for x, m in parit:
-        polku = ulos / "{}_{}_{}_{}.wav".format(kieli, avain, *(re.sub(r"[^A-Za-z0-9_-]", "", y) for y in (x, m)))
-        viimeistele(puhu(teksti, {"aani": x, "malli": m, "asetukset": a["asetukset"]}, koodit[m]), polku)
+        polku = ulos / "{}_{}_{}_{}.ogg".format(kieli, avain, *(re.sub(r"[^A-Za-z0-9_-]", "", y) for y in (x, m)))
+        viimeistele(puhu(teksti, {"aani": x, "malli": m, "asetukset": a["asetukset"]}, koodit[m], muoto), polku, muoto)
         print(f"  {polku}")
 
 
@@ -340,6 +344,7 @@ def main(argit=None):
     p.add_argument("--asetukset", type=Path, default=ASETUKSET)
     p.add_argument("--kieli", help="esim. fi,sv (oletus kaikki)")
     p.add_argument("--hinta", type=float, default=HINTA_1000, help="dollaria / 1000 merkkiä")
+    p.add_argument("--haku", default=HAKUMUOTO, choices=(HAKUMUOTO, "mp3_44100_192", "pcm_44100", "pcm_48000", "pcm_24000"), help="palvelun äänimuoto")
     p.add_argument("--kaikki", action="store_true", help="tee myös muuttumattomat")
     p.add_argument("--aanet", help="näytteen äänitunnukset pilkulla")
     p.add_argument("--mallit", help="näytteen mallit pilkulla")
@@ -383,13 +388,13 @@ def main(argit=None):
         return 1 if virheet or puuttuvat else 0
     asetukset = lue(o.asetukset, {})
     if o.nayte:
-        nayte(luettelo, o.nayte, *([x for x in (y or "").split(",") if x] for y in (o.aanet, o.mallit)), o.lause, asetukset, o.ulos, o.kuiva)
+        nayte(luettelo, o.nayte, *([x for x in (y or "").split(",") if x] for y in (o.aanet, o.mallit)), o.lause, asetukset, o.ulos, o.kuiva, o.haku)
         return 0
     rivit = tehtavat(luettelo, tehdyt, asetukset, o.kansio, kielet, o.kaikki)
     tulosta_arvio(rivit, o.hinta)
     if o.kuiva or not rivit:
         return 0
-    viat = tee(rivit, asetukset, tehdyt, o.kansio)
+    viat = tee(rivit, asetukset, tehdyt, o.kansio, o.haku)
     return 1 if viat else 0
 
 

@@ -5,15 +5,16 @@ import importlib.util
 import json
 import math
 import shutil
+import subprocess
 import threading
-import wave
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
 
 import pytest
 
 from kaiuttimet import kuulutusaanet as K
-from kaiuttimet.kuulutus import LAJIT, lue_wav
+from kaiuttimet.kuulutus import LAJIT
+from kaiuttimet.purku import lue_aani
 
 JUURI = Path(__file__).resolve().parent.parent
 AANET = JUURI / "klevra_kaiuttimet" / "aanet"
@@ -30,23 +31,26 @@ def pcm(s=1.6, hz=300, taso=0.1, taajuus=24000, hiljaa=0.0):
     return n.tobytes()
 
 
-def wav(polku, data, taajuus=16000, kanavat=1):
+def pakkaa(data, taajuus, *muoto):
+    return subprocess.run(["ffmpeg", "-loglevel", "error", "-f", "s16le", "-ar", str(taajuus), "-ac", "1", "-i", "pipe:0", *muoto, "pipe:1"], input=data,
+                          capture_output=True, check=True).stdout
+
+
+def ogg(polku, data, taajuus=44100, kanavat=1):
     polku.parent.mkdir(parents=True, exist_ok=True)
-    with wave.open(str(polku), "wb") as w:
-        w.setnchannels(kanavat)
-        w.setsampwidth(2)
-        w.setframerate(taajuus)
-        w.writeframes(data)
+    polku.write_bytes(pakkaa(data, taajuus, "-ac", str(kanavat), "-c:a", "libvorbis", "-f", "ogg"))
 
 
 @pytest.fixture
 def kansio(tmp_path):
-    """Oikea luettelo ja jokaiselle suomen tiedostolle oma ääni (pituus = järjestys), jotta järjestys näkyy tuloksesta."""
+    """Oikea luettelo ja jokaiselle suomen tiedostolle ääni."""
     k = tmp_path / "aanet"
     k.mkdir()
     shutil.copy(AANET / "kuulutukset.json", k)
+    (k / "fi").mkdir()
+    ogg(k / "malli.ogg", pcm(0.5, taajuus=44100))
     for _kieli, _a, t in T.patkat(L, ("fi",)):
-        wav(k / t["tiedosto"], pcm(0.5, taajuus=16000))
+        shutil.copy(k / "malli.ogg", k / t["tiedosto"])
     return k
 
 
@@ -66,7 +70,9 @@ def test_luettelo_on_ehea():
     for a, k in L["kuulutukset"].items():
         assert k["laji"] in ("palo", "sauna", "vesi", "muu") and k["tila"] in ("kaytossa", "tapahtuma", "ehdotus") and k["lahde"], a
         assert k["laji"] in LAJIT or k["laji"] == "vesi", a
-    assert set(K.PALO.values()) == {a for a, k in L["kuulutukset"].items() if k["laji"] == "palo"}
+        assert ("ryhma" in k) == ("nimi" in k) and k.get("ryhma", "muut") in L["ryhmat"], a
+    assert {a for a, k in L["kuulutukset"].items() if "ryhma" not in k} == {"testi_alku", "testi_loppu", "palo_testi"}
+    assert list(L["ryhmat"].values()) == ["Sauna", "Kodinkoneet", "Hälytykset", "Muut"]
 
 
 def test_huoneen_nimi_kuuluu_yhdelle_huoneelle():
@@ -78,12 +84,8 @@ def test_palokuulutus_mahtuu_lyhimpaan_toistovaliin():
     # Paloturvan lyhin toistoväli on 15 s: merkkiääni 3,4 s, puhe noin 13 merkkiä sekunnissa.
     for kieli in K.KIELET:
         huone = max(len(h["tekstit"][kieli]["teksti"]) for h in L["huoneet"].values())
-        for a in K.PALO.values():
+        for a in ("palo_savu", "palo_haka", "palo_kaasu"):
             assert 3.4 + (len(L["kuulutukset"][a]["tekstit"][kieli]["teksti"]) + huone) / 13 < 15, (a, kieli)
-
-
-def test_moduuli_on_sama_lisaosassa_ja_integraatiossa():
-    assert (JUURI / "custom_components/klevra/kuulutusaanet.py").read_bytes() == (JUURI / "klevra_kaiuttimet/kaiuttimet/kuulutusaanet.py").read_bytes()
 
 
 # ── Haku ──
@@ -112,14 +114,14 @@ def test_puuttuva_on_none_eika_virhe(kansio, tmp_path):
     assert K.hae("palo_savu", None, kansio=kansio) is None
     assert K.hae("ei_ole", "fi", kansio=kansio) is None
     assert K.hae("palo_savu", "fi", kansio=tmp_path / "ei") is None
-    (kansio / "fi/huone_keittio.wav").unlink()                        # huoneen ääni puuttuu: yleinen hälytys riittää
+    (kansio / "fi/huone_keittio.ogg").unlink()                        # huoneen ääni puuttuu: yleinen hälytys riittää
     assert nimet(K.hae("palo_savu", "fi", ["Keittiö"], kansio=kansio)) == ["palo_savu"]
-    (kansio / "fi/testi_loppu.wav").write_bytes(b"x" * 44)            # tyhjä pätkä: koko kooste puheella
+    (kansio / "fi/testi_loppu.ogg").write_bytes(b"")            # tyhjä pätkä: koko kooste puheella
     assert K.hae("palo_testi", "fi", kansio=kansio) is None
-    (kansio / "fi/palo_savu.wav").write_bytes(b"x" * 100)
+    (kansio / "fi/palo_savu.ogg").write_bytes(b"x" * 100)
     assert K.aani("palo_savu", "fi", kansio=kansio) is None
     (kansio / "kuulutukset.json").write_text("{")
-    assert K.hae("palo_haka", "fi", kansio=kansio) is None and K.avain_tekstista("Sauna on lämmin", kansio) is None
+    assert K.hae("palo_haka", "fi", kansio=kansio) is None and K.luettelo_ulos("fi", kansio) == []
 
 
 def test_kielet():
@@ -128,27 +130,38 @@ def test_kielet():
 
 
 def test_aani_kelpaa_lisaosan_kuulutukseen(kansio):
-    a = lue_wav(K.aani("palo_savu", "fi", ["Keittiö"], kansio=kansio))
-    assert (a.taajuus, a.kanavat) == (16000, 1)
-    assert len(a.data) / 32000 == pytest.approx(0.5 + K.TAUKO_S + 0.5, abs=0.01)
-    wav(kansio / "fi/huone_keittio.wav", pcm(0.5), 24000)             # eri taajuus: ei soiteta väärällä nopeudella
+    a = K.aani("palo_savu", "fi", ["Keittiö"], kansio=kansio)
+    assert (a.taajuus, a.kanavat) == (44100, 1)
+    assert a.kesto_s == pytest.approx(0.5 + K.TAUKO_S + 0.5, abs=0.02)
+    huippu = max(abs(x) for x in array.array("h", a.data))
+    assert huippu == pytest.approx(3277, rel=0.15)                    # purku ei muuta tasoa
+    ogg(kansio / "fi/huone_keittio.ogg", pcm(0.5), 24000)             # eri taajuus: ei soiteta väärällä nopeudella
     assert K.aani("palo_savu", "fi", ["Keittiö"], kansio=kansio) is None
-    wav(kansio / "fi/kokeilu.wav", pcm(61, taajuus=16000))
+    ogg(kansio / "fi/kokeilu.ogg", pcm(61, taajuus=16000), 16000)
     assert K.aani("kokeilu", "fi", kansio=kansio) is None
 
 
-def test_teksti_ja_avain_kulkevat_mukana(kansio):
-    assert K.avain_tekstista(" sauna on LÄMMIN ", kansio) == "sauna_lammin"
-    assert K.avain_tekstista("Bastun är varm.", kansio) == "sauna_lammin"
-    assert K.avain_tekstista("Sauna on lämmin, 72 astetta", kansio) is None
-    assert K.avain_tekstista("", kansio) is None
-    url = K.osoite("http://koti:8123/klevra_aanet/", "sauna_lammin", "fi", kansio)
-    assert url == "http://koti:8123/klevra_aanet/fi/sauna_lammin.wav?klevra_kuulutus=sauna_lammin"
-    assert K.avain_osoitteesta(url, kansio) == "sauna_lammin" and K.laji("sauna_lammin", kansio) == "sauna"
-    assert K.teksti("sauna_lammin", "fi", kansio) == "Sauna on lämmin."
-    for vieras in ("http://koti/sauna_lammin.wav", "http://koti/a.wav?klevra_kuulutus=keksitty", "http://[", None):
-        assert K.avain_osoitteesta(vieras, kansio) is None
-    assert K.osoite("http://koti", "palo_testi", "fi", kansio) is None and K.osoite("http://koti", "sauna_lammin", "sv", kansio) is None
+def test_ilman_purkukirjastoa_ei_kaadu(kansio, monkeypatch):
+    def ei():
+        raise OSError("ei löydy")
+    monkeypatch.setattr("kaiuttimet.purku._sf", ei)
+    assert K.aani("sauna_lammin", "fi", kansio=kansio) is None
+
+
+def test_luettelo_sovellukselle(kansio):
+    rivit = {r["avain"]: r for r in K.luettelo_ulos("fi", kansio)}
+    assert rivit["sauna_lammin"] == {"avain": "sauna_lammin", "ryhma": "sauna", "ryhman_nimi": "Sauna", "nimi": "Sauna on lämmin", "laji": "sauna",
+                                     "teksti": "Sauna on lämmin.", "valmis": True}
+    assert "testi_alku" not in rivit and all(r["valmis"] for r in rivit.values())
+    assert not any(r["valmis"] for r in K.luettelo_ulos("sv", kansio)) and K.luettelo_ulos("de", kansio) == []
+    (kansio / "fi/testi_alku.ogg").unlink()                           # palohälytystä ei voi kuunnella ilman testin alkua
+    assert {r["avain"] for r in K.luettelo_ulos("fi", kansio) if not r["valmis"]} == {"palo_savu", "palo_haka", "palo_kaasu"}
+
+
+def test_palohalytys_kuunnellaan_aina_testina(kansio):
+    assert K.kokeilun_osat("palo_haka", kansio) == ["testi_alku", "palo_haka", "testi_loppu"]
+    assert K.kokeilun_osat("sauna_lammin", kansio) == ["sauna_lammin"]
+    assert [K.kokeilun_osat(x, kansio) for x in ("testi_alku", "keksitty", None, ["a"])] == [None] * 4
 
 
 # ── Tekijätyökalu ──
@@ -157,7 +170,7 @@ def test_teksti_ja_avain_kulkevat_mukana(kansio):
 def palvelu(monkeypatch):
     """Tynkä ElevenLabs: kirjaa pyynnöt, `vastaukset` on jono virheitä ennen onnistumista."""
     class P:
-        pyynnot, vastaukset, aani = [], [], pcm(3.0, hiljaa=1.0)
+        pyynnot, vastaukset, aani = [], [], pakkaa(pcm(3.0, hiljaa=1.0), 24000, "-ar", "44100", "-c:a", "libmp3lame", "-f", "mp3")
         mallit = [{"model_id": "m-kaikki", "can_do_text_to_speech": True, "languages": [{"language_id": x} for x in ("fi", "sv", "da", "no", "en")]},
                   {"model_id": "m-ei-norjaa", "can_do_text_to_speech": True, "languages": [{"language_id": x} for x in ("fi", "sv", "da", "en")]},
                   {"model_id": "m-ei-puhetta", "can_do_text_to_speech": False, "languages": [{"language_id": "fi"}]}]
@@ -202,7 +215,7 @@ def palvelu(monkeypatch):
 def pieni(tmp_path):
     """Kahden kuulutuksen luettelo, asetukset ja ajofunktio."""
     def t(kieli, a, teksti):
-        return {"teksti": teksti, "tiedosto": f"{kieli}/{a}.wav", "tiiviste": T.tiiviste(kieli, teksti)}
+        return {"teksti": teksti, "tiedosto": f"{kieli}/{a}.ogg", "tiiviste": T.tiiviste(kieli, teksti)}
     d = {"kuulutukset": {"palo_savu": {"laji": "palo", "tekstit": {"fi": t("fi", "palo_savu", "Palohälytys! Poistu heti asunnosta!"),
                                                                "nb": t("nb", "palo_savu", "Brannalarm! Forlat boligen med en gang!")}}}, "huoneet": {}}
 
@@ -233,9 +246,11 @@ def test_tekee_kelvolliset_tiedostot_ja_vain_muuttuneet(palvelu, pieni, capsys):
     assert [(r["language_code"], r["model_id"]) for r in puheet(palvelu)] == [("fi", "m-kaikki"), ("no", "m-kaikki")]
     assert {k for _p, k, _r in palvelu.pyynnot} == {"salainen-avain"}
     assert pieni.aja("--tarkista") == 0
-    kesto, huippu, muoto = T.mittaa(pieni.kansio / "fi/palo_savu.wav")
-    assert muoto == (1, 2, 16000) and 3.0 <= kesto <= 3.4 and -20 < huippu <= T.HUIPPU_MAX_DB      # sekunnin hiljaisuudet leikattiin
-    lue_wav((pieni.kansio / "fi/palo_savu.wav").read_bytes())
+    kesto, huippu, muoto = T.mittaa(pieni.kansio / "fi/palo_savu.ogg")
+    assert muoto == (1, 44100) and 3.0 <= kesto <= 3.4 and -20 < huippu <= T.HUIPPU_MAX_DB      # sekunnin hiljaisuudet leikattiin
+    a = lue_aani(pieni.kansio / "fi/palo_savu.ogg")
+    assert (a.taajuus, a.kanavat) == (44100, 1) and a.kesto_s == pytest.approx(kesto, abs=0.01)
+    assert {p.split("=")[-1] for p, _k, r in palvelu.pyynnot if r} == {"mp3_44100_128"}
 
     n = len(palvelu.pyynnot)
     assert pieni.aja() == 0 and len(palvelu.pyynnot) == n                    # mikään ei muuttunut
@@ -253,13 +268,13 @@ def test_tekee_kelvolliset_tiedostot_ja_vain_muuttuneet(palvelu, pieni, capsys):
 def test_aanekkyys_on_sama_hiljaisesta_ja_kovasta(tmp_path):
     tasot = []
     for i, taso in enumerate((0.02, 0.9)):
-        T.viimeistele(pcm(2, taso=taso), tmp_path / f"{i}.wav")
-        tasot.append(T.mittaa(tmp_path / f"{i}.wav")[1])
+        T.viimeistele(pcm(2, taso=taso), tmp_path / f"{i}.ogg", "pcm_24000")
+        tasot.append(T.mittaa(tmp_path / f"{i}.ogg")[1])
     assert abs(tasot[0] - tasot[1]) < 0.5
     for huono in (b"", bytes(48000 * 2)):
         with pytest.raises(T.Virhe):
-            T.viimeistele(huono, tmp_path / "x.wav")
-    assert not (tmp_path / "x.wav").exists()
+            T.viimeistele(huono, tmp_path / "x.ogg", "pcm_24000")
+    assert not (tmp_path / "x.ogg").exists()
 
 
 def test_malli_joka_ei_osaa_kielta_pysayttaa_ennen_maksullista(palvelu, pieni):
@@ -296,7 +311,7 @@ def test_nayte_eri_aanilla_ja_malleilla(palvelu, pieni, tmp_path, capsys):
     assert pieni.aja(*argit, "--kuiva") == 0 and not palvelu.pyynnot
     assert "4 näytettä, 140 merkkiä" in capsys.readouterr().out
     assert pieni.aja(*argit) == 0
-    assert len(list((tmp_path / "n").glob("*.wav"))) == len(puheet(palvelu)) == 4
+    assert len(list((tmp_path / "n").glob("*.ogg"))) == len(puheet(palvelu)) == 4
     assert not (pieni.kansio / "fi").exists()                                # näyte ei mene kuulutuksiin
     with pytest.raises(T.Virhe, match="ei tue"):
         pieni.aja("--nayte", "nb", "--aanet", "A", "--mallit", "m-ei-norjaa", "--ulos", str(tmp_path / "n"))
@@ -306,22 +321,22 @@ def test_nayte_eri_aanilla_ja_malleilla(palvelu, pieni, tmp_path, capsys):
 
 def test_tarkistus_loytaa_viat(palvelu, pieni, capsys):
     assert pieni.aja() == 0
-    polku, teksti = pieni.kansio / "fi/palo_savu.wav", "Palohälytys! Poistu heti asunnosta!"
+    polku, teksti = pieni.kansio / "fi/palo_savu.ogg", "Palohälytys! Poistu heti asunnosta!"
     ehja = polku.read_bytes()
     assert T.aanivirhe(polku, teksti) is None
-    for tee, sana in ((lambda: polku.write_bytes(b""), "tyhjä"), (lambda: polku.write_bytes(b"x" * 99), "WAV"),
-                      (lambda: wav(polku, pcm(3, taso=1.0, taajuus=16000)), "leikkaa"), (lambda: wav(polku, pcm(3, taso=0.01, taajuus=16000)), "hiljaa"),
-                      (lambda: wav(polku, pcm(0.2, taso=0.5, taajuus=16000)), "kesto"), (lambda: wav(polku, pcm(30, taso=0.5, taajuus=16000)), "kesto"),
-                      (lambda: wav(polku, pcm(3, taso=0.5), 24000), "muoto")):
+    for tee, sana in ((lambda: polku.write_bytes(b""), "tyhjä"), (lambda: polku.write_bytes(b"x" * 99), "Ogg"),
+                      (lambda: ogg(polku, pcm(3, taso=1.0, taajuus=44100)), "leikkaa"), (lambda: ogg(polku, pcm(3, taso=0.01, taajuus=44100)), "hiljaa"),
+                      (lambda: ogg(polku, pcm(0.2, taso=0.5, taajuus=44100)), "kesto"), (lambda: ogg(polku, pcm(30, taso=0.5, taajuus=44100)), "kesto"),
+                      (lambda: ogg(polku, pcm(3, taso=0.5), 24000), "muoto")):
         tee()
         assert sana in T.aanivirhe(polku, teksti), sana
         assert pieni.aja("--tarkista") == 1
-    wav(polku, pcm(3, taso=0.5, taajuus=16000))                              # kelpaa ääneksi, mutta työkalu ei ole tehnyt sitä
+    ogg(polku, pcm(3, taso=0.5, taajuus=44100))                              # kelpaa ääneksi, mutta työkalu ei ole tehnyt sitä
     capsys.readouterr()
     assert pieni.aja("--tarkista") == 1 and "ei ole se, jonka työkalu teki" in capsys.readouterr().out
     polku.write_bytes(ehja)
     assert pieni.aja("--tarkista") == 0
-    wav(pieni.kansio / "fi/vanha.wav", b"\0\0")
+    ogg(pieni.kansio / "fi/vanha.ogg", pcm(0.1), 24000)
     assert pieni.aja("--tarkista") == 1 and "ei ole luettelossa" in capsys.readouterr().out
 
 
@@ -331,7 +346,7 @@ def test_repon_aanet_ovat_kunnossa_tai_niita_ei_ole():
     tehdyt = T.lue(AANET / "tehdyt.json", {})
     virheet, puuttuvat = T.tarkista(L, tehdyt, AANET)
     assert not virheet
-    kielet = {p.parent.name for p in AANET.rglob("*.wav")}
+    kielet = {p.parent.name for p in AANET.rglob("*.ogg")}
     assert not [p for p in puuttuvat if p.split("/")[0] in kielet], "kieli on kesken"
 
 

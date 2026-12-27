@@ -1,5 +1,11 @@
 # Muutokset
 
+## 0.3.0 (27.12.2026)
+
+- Valmiit kuulutukset äänitiedostoina: palohälytys, sauna, kodinkoneet ja muut. Kun tiedosto on olemassa, kuulutus alkaa heti ilman puhepalvelua.
+- Kuulutukset voi kuunnella yhdestä tai kaikista kaiuttimista. Palohälytyksen kuuntelu alkaa aina sanoilla «Tämä on palohälytyksen testi».
+- Korjattu: kaiuttimen rivillä saattoi lukea yhtä aikaa «Yhdistetty» ja «Kaiutin ei vastaa».
+
 ## 0.2.1 (27.12.2026)
 
 - Puhelutilaan jäänyt kaiutin pääsee varmemmin takaisin musiikkitilaan: lisäosa avaa puuttuvan musiikkikanavan itse.

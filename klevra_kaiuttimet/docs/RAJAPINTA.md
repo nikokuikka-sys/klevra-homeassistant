@@ -179,9 +179,20 @@ sen laitteen Bluetooth-asetukset ja valitse Unohda tai Katkaise. Laita kaiutin s
 | `POST /api/v1/kaiuttimet/{tunnus}/yhdista` | `{}` | 202 tehtävä (`laji: "yhdista"`) |
 | `POST /api/v1/kaiuttimet/{tunnus}/katkaise` | `{}` | `{"kaiutin": {…}}`; ei yhdistetä itsestään ennen `yhdista`-kutsua |
 | `POST /api/v1/kaiuttimet/{tunnus}/kokeile` | `{}` | `{"kaiutin": {…}}`; soittaa lyhyen kokeiluäänen nykyisellä voimakkuudella |
+| `POST /api/v1/kaiuttimet/{tunnus tai kaikki}/kokeile` | `{"aani": "sauna_lammin", "kieli": "fi"}` tai puhe `audio/wav` ja kentät kyselyssä | `{"kokeilu": {…}}`, katso «Kuulutusten kuuntelu» |
+| `GET /api/v1/aanet?kieli=fi` | | `{"kieli", "kielet", "aanet": [{"avain", "ryhma", "ryhman_nimi", "nimi", "laji", "teksti", "valmis"}]}` |
 | `DELETE /api/v1/kaiuttimet/{tunnus}` | `{"vahvistus": true}` | `{"poistettu": "k_…"}`; poistaa myös Bluetooth-parituksen |
 
 Suurempi `viive_ms` tarkoittaa, että ääni lähetetään tälle kaiuttimelle sen verran aiemmin: säädä sitä, jos kaiutin kuuluu muita jäljessä.
+
+### Kuulutusten kuuntelu
+`kokeile` ja `aani` (avain luettelosta `GET /aanet`) soittaa saman merkkiäänen ja kuulutuksen samalla voimakkuudella kuin oikea kuulutus.
+
+- Vastaus `{"kokeilu": {"aani", "kieli", "soi": "valmis" | "puhe", "kesto_s", "kaiuttimet": [rivit kuten kuulutuksessa]}}`, kun ääni alkoi ainakin yhdestä kaiuttimesta.
+- Rungon puhe (`audio/wav`) soi vain, jos valmista ääntä ei ole. Ilman sitä virhe on `aani_puuttuu`.
+- Mykistettyä kaiutinta ei avata (`mykistetty`), eikä kuulutuksen päälle soiteta (`kaynnissa`, rivillä `varattu`). Musiikki vaimenee ja jatkuu.
+- 🔴 Palohälytys alkaa aina sanoilla «Tämä on palohälytyksen testi» ja soi tavallisella voimakkuudella. Se ei aloita palovaihetta. Oikea hälytys keskeyttää kuuntelun.
+- Vanhempi lisäosa ohittaa kentän `aani` ja soittaa vain kokeiluäänen: tarkista tuki ensin osoitteesta `GET /aanet` (vanhassa 404).
 
 ### `POST /api/v1/kuulutus`
 Soittaa ilmoituksen **suoraan kaiuttimista ilman Music Assistantia**. Kaikki tai valitut kaiuttimet, mykistys avataan, musiikki vaimenee, ja voimakkuus
@@ -191,6 +202,8 @@ ja mykistys palautuvat lopuksi.
   jolloin soitetaan lisäosan oma merkkiääni.
 - Kysely tai JSON-kentät: `laji` = `palo` | `sauna` | `muu` (pakollinen), `voimakkuus` 1–100 (oletus palo 100, sauna 45, muu 40), `kaiuttimet` = tunnukset pilkulla erotettuina
   (oletus kaikki; tyhjä lista = ei yhtään; **palossa ohitetaan, aina kaikki**).
+- `avain`, `kieli` (oletus `fi`) ja JSON-rungossa `huoneet` (lista): valmis kuulutus levyltä. Vastauksen `valmis` kertoo, soiko se. Palossa hälytysääni soi heti, vaikka tiedosto
+  puuttuu. Muissa lajeissa puuttuva tiedosto ilman puhetta on `aani_puuttuu`, eikä mitään soiteta.
 - `palo` keskeyttää muut kuulutukset, hiljentää musiikin kokonaan ja soittaa hälytysäänen ennen puhetta. Muut odottavat vuoroaan; palon aikana ne hylätään.
   Musiikki pysyy hiljaa ja voimakkuus nostettuna `POST /api/v1/palo/ohi` -kutsuun asti, kuitenkin enintään `2 × vali_s + 30` s viimeisestä palokuulutuksesta (vähintään 90 s, ilman kenttää `vali_s` 630 s).
   Lähetä palokuulutus uudelleen, kunnes hälytys kuitataan, ja kerro väli kentässä `vali_s` (10–300).

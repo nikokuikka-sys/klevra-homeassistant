@@ -2,13 +2,15 @@
 FROM ghcr.io/home-assistant/base-python:3.13-alpine3.23
 
 # libpulse = asiakaskirjasto Home Assistantin PulseAudioon. BlueZ tai PulseAudio-palvelinta ei asenneta: ne ovat isännässä.
-RUN apk add --no-cache libpulse
+# libsndfile = pakattujen kuulutusten luku (libpulse tarvitsee sitä itsekin).
+RUN apk add --no-cache libpulse libsndfile
 
 COPY requirements.txt /tmp/requirements.txt
 # Vain valmiit paketit: Raspberryssä ei käännetä mitään.
 RUN pip3 install --no-cache-dir --no-deps --only-binary :all: -r /tmp/requirements.txt && rm /tmp/requirements.txt
 
 COPY kaiuttimet /opt/klevra/kaiuttimet
+COPY aanet /opt/klevra/aanet
 COPY KOLMANNET-OSAPUOLET.md /opt/klevra/
 COPY run.sh /run.sh
 RUN chmod a+x /run.sh

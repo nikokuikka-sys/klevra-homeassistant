@@ -13,7 +13,7 @@ from collections import deque
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from . import VERSIO, radio
+from . import VERSIO, kuulutusaanet, radio
 from .aani import AaniVirhe, Ohjaus, Virta
 from .bluez import OSOITE, Bluetooth
 from .kunto import Laatu, Mittari, Suoritin, havainnot, teksti, wifi_kaytossa
@@ -32,6 +32,8 @@ YRITYSVALIT = (5, 10, 20, 40, 80, 160, 300)     # sekuntia; viimeinen toistuu
 TIHEAT_YRITYKSET = 3                             # näin monta kertaa puuttuvaa kutsutaan tavalliseen tahtiin myös musiikin aikana
 SOITON_AIKANA_S = 300                           # toisen kaiuttimen soidessa puuttuvaa kutsutaan enintään näin usein: kutsu vie radion sekunneiksi
 AANI_ODOTUS_S = 20
+LUKU_RAJA_S = 1                                 # valmiin kuulutuksen luku levyltä: hälytysääni ei odota tätä pidempään
+KAIKKI = "kaikki"                               # kokeilun kohde
 SOITTOVIRHEET = ("musiikki_ei_soi", "aani_patkii")      # voivat olla totta, vaikka kaiutin on yhdistetty; muut virheet eivät
 ALKU_ODOTUS_S = 2.5                             # näin kauan kuulutuksen vastaus odottaa, että ääni alkaa
 AVAUSVALIT = (1, 2, 5, 10, 30)                  # Bluetooth-palvelun uudelleenavaus
@@ -809,15 +811,69 @@ class Palvelu:
             raise Virhe("kaynnissa", "Kaiuttimessa on kuulutus käynnissä.")
         return k
 
+    @staticmethod
+    async def _valmis(avain, kieli, huoneet=()):
+        """Valmis kuulutus levyltä tai None."""
+        if not avain:
+            return None
+        try:
+            return await asyncio.wait_for(asyncio.to_thread(kuulutusaanet.aani, avain, kieli, huoneet), LUKU_RAJA_S)
+        except Exception as e:  # noqa: BLE001 — puhepalvelu tai merkkiääni on parempi kuin virhe
+            _LOKI.warning("Kuulutuksen %s ääntä ei voitu lukea (%s)", avain, type(e).__name__)
+            return None
+
+    async def kuuntele(self, kohde, avain, kieli, puhe=None):
+        """Kuulutus kuunneltavaksi samalla merkkiäänellä ja tasolla kuin oikeassa. `puhe` soi, jos valmista ääntä ei ole.
+
+        🔴 Ei koskaan palohälytyksenä: tavallinen laji ja voimakkuus, ei palovaihetta. Mykistettyä kaiutinta ei avata."""
+        osat = kuulutusaanet.kokeilun_osat(avain)
+        if osat is None or kuulutusaanet.kieli_koodi(kieli) is None:
+            raise Virhe("vaara_pyynto", "Kuulutusta ei ole luettelossa.")
+        if self.palo_asti:
+            raise Virhe("kaynnissa", "Palohälytys on käynnissä. Yritä sen jälkeen.")
+        ks = [self.kaiuttimet[t] for t in self.varasto.kaiuttimet] if kohde == KAIKKI else [self.kaiutin(kohde)]
+        if not ks:
+            raise Virhe("ei_loydy", "Yhtään kaiutinta ei ole lisätty.")
+        aanet = [await self._valmis(a, kieli) for a in osat]
+        valmis = None not in aanet
+        if not valmis and puhe is None:
+            raise Virhe("aani_puuttuu")
+        laji = "sauna" if kuulutusaanet.laji(avain) == "sauna" else "muu"
+        if valmis and len(aanet) > 1:
+            aanet.insert(1, MERKIT["palo"])                # testin alku, sitten hälytysääni ja kuulutus kuten hälytyksessä
+        kuulutus = Kuulutus(laji, LAJIT[laji], [MERKIT[laji], *(aanet if valmis else [puhe])])
+
+        def este(k):
+            if k.tieto.mykistetty:
+                return "mykistetty", "Kaiutin on mykistetty."
+            if k.kuuluttaja.varattu:
+                return "varattu", "Kaiuttimessa on kuulutus käynnissä."
+            return None
+        rivit = await self._soita(ks, kuulutus, este)
+        if not any(r["kuuluu"] for r in rivit):
+            syy = next((r["syy"] for r in rivit if r["syy"] in ("varattu", "mykistetty", "aani_ei_valmis")), "ei_yhteytta")
+            raise Virhe("kaynnissa", "Kaiuttimessa on kuulutus käynnissä.") if syy == "varattu" else Virhe(syy)
+        return {"kokeilu": {"aani": avain, "kieli": kuulutusaanet.kieli_koodi(kieli), "soi": "valmis" if valmis else "puhe",
+                            "kesto_s": round(sum(a.kesto_s for a in kuulutus.aanet), 1), "kaiuttimet": rivit}}
+
     # ── Kuulutukset ──
 
-    async def kuuluta(self, laji, voimakkuus=None, tunnukset=None, aani=None, vali_s=None, halytys=""):
+    async def kuuluta(self, laji, voimakkuus=None, tunnukset=None, aani=None, vali_s=None, halytys="", avain=None, kieli="fi", huoneet=()):
+        """`avain` = valmis kuulutus luettelosta. Se soi `aani`-äänen sijaan, jos tiedosto on."""
         if laji not in LAJIT:
             raise Virhe("vaara_pyynto", "Kuulutuksen laji on palo, sauna tai muu.")
         palo = laji == "palo"
         kaikki = [self.kaiuttimet[t] for t in self.varasto.kaiuttimet]
         if tunnukset is not None and not palo:
             kaikki = [self.kaiutin(t) for t in dict.fromkeys(tunnukset)]
+        if avain and (kuulutusaanet.laji(avain) == "palo") != palo:
+            if not palo:                       # hälytyksen kuulutus soi vain hälytyksessä
+                raise Virhe("vaara_pyynto", "Kuulutus ei sovi tähän lajiin.")
+            avain = None                       # hälytysääni soi silti
+        valmis = await self._valmis(avain, kieli, huoneet)
+        if not palo and valmis is None and aani is None and avain:
+            raise Virhe("aani_puuttuu")
+        aani = valmis or aani
         kuulutus = Kuulutus(laji, voimakkuus or LAJIT[laji], [MERKIT[laji]] + ([aani] if aani else []))
         if palo:
             # Musiikki ei saa palata kuulutusten välissä: pito kestää yhden väliin jääneenkin kuulutuksen yli.
@@ -827,13 +883,21 @@ class Palvelu:
             for t in self.tehtavat.values():
                 if t.tila == "kaynnissa" and t.laji == "haku":
                     t.ajo.cancel()             # haku vie radiolta aikaa
+        rivit = await self._soita(kaikki, kuulutus)
+        return {"kuulutus": {"id": kuulutus.id, "laji": laji}, "valmis": valmis is not None, "kaiuttimet": rivit}
+
+    async def _soita(self, ks, kuulutus, este=None):
+        """Kuulutus kaiuttimiin → rivi jokaisesta. `este(kaiutin)` → (syy, selite) tai None."""
+        palo = kuulutus.laji == "palo"
         rivit, odottavat = [], []
-        for k in kaikki:
+        for k in ks:
             h = k.halytys()
             if not h["kuuluu"]:
                 if palo and not k.tieto.katkaistu and not k.yhdistaa:
                     k.kerta, k.seuraava = 0, time.monotonic()
                     self._heraa.set()
+            elif este is not None and (e := este(k)):
+                h = {"kuuluu": False, "syy": e[0], "selite": e[1]}
             else:
                 soi_jo = k.kuuluttaja.soi and (not palo or k.kuuluttaja.nyt.laji == "palo")
                 alku = k.kuuluttaja.lisaa(kuulutus)
@@ -850,7 +914,7 @@ class Palvelu:
             for i, alku, soi_jo in odottavat:
                 if not (alku.result() if alku.done() else soi_jo):
                     rivit[i].update(kuuluu=False, syy="aani_ei_valmis", selite=EI_KUULU["aani_ei_valmis"])
-        return {"kuulutus": {"id": kuulutus.id, "laji": laji}, "kaiuttimet": rivit}
+        return rivit
 
     async def palo_ohi(self, halytys=None):
         """Päätä yksi hälytys, tai kaikki, jos tunnusta ei anneta. Vanhan hälytyksen kuittaus ei koske uutta."""

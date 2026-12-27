@@ -6,15 +6,22 @@ käytetään puhetta kuten ennen, ja jos sekään ei onnistu, lisäosan omaa mer
 | Tiedosto | Mitä |
 |---|---|
 | `aanet/kuulutukset.json` | luettelo: avain, laji (palo, sauna, vesi, muu), tekstit, tiedostonimet, tekstin tiiviste, huoneet |
-| `aanet/<kieli>/<avain>.wav` | ääni: mono, 16 bit, 16 kHz (32 kt/s). Kaikki kielet arviolta 20 Mt |
+| `aanet/<kieli>/<avain>.ogg` | ääni: Ogg Vorbis, 44,1 kHz mono, laatu 6 (noin 10 kt/s). Kaikki kielet arviolta 6 Mt |
 | `aanet/tehdyt.json` | mistä tekstistä ja äänestä tiedosto tehtiin (vain tiivisteitä) |
 | `tyokalut/tee_aanet.py` | tekijätyökalu |
-| `kaiuttimet/kuulutusaanet.py` | haku. Täsmälleen sama tiedosto on `custom_components/klevra/kuulutusaanet.py` (testi vertaa) |
+| `kaiuttimet/kuulutusaanet.py`, `kaiuttimet/purku.py` | haku ja pakatun äänen luku. Vain lisäosassa: integraatio lähettää avaimen, ei ääntä |
 
 Luettelon `tila`: `kaytossa` = kuulutetaan jo nyt · `tapahtuma` = tapahtuma on olemassa, mutta siitä tulee vain ilmoitus puhelimeen (tai ei mitään) ·
 `ehdotus` = tapahtumaa ei vielä ole.
 
-**Tila 27.12.2026: äänitiedostoja ei ole vielä tehty eikä hakua ole kytketty.** Kumpikaan ei muuta nykyistä toimintaa.
+**Tila 27.12.2026: äänitiedostoja ei ole vielä tehty.** Kaikki muu on kytketty. Kun tiedostot tulevat levykuvaan, ne otetaan käyttöön itsestään.
+
+## Miksi 44,1 kHz ja Ogg Vorbis
+
+- 16 kHz:n tiedostossa kaikki yli 8 kHz puuttuu, ja s-äänet kuulostavat musiikkikaiuttimesta puhelimelta. 44,1 kHz riittää koko kuuloalueelle.
+- WAV veisi 88 kt sekunnissa: noin 50 Mt repossa ja levykuvassa. FLAC olisi noin puolet siitä. Vorbis laadulla 6 on noin 10 kt sekunnissa, eikä puheessa kuule eroa.
+- Lisäosa lukee sen libsndfilella, jota PulseAudion kirjasto tarvitsee itsekin. Uutta Python-pakettia ei tule. Jos kirjasto puuttuu, ääntä ei ole ja kuulutus puhutaan.
+- Muut soittimet eivät saa näitä tiedostoja, joten muodon tarvitsee sopia vain lisäosalle.
 
 ## Äänten tekeminen
 
@@ -23,77 +30,44 @@ Luettelon `tila`: `kaytossa` = kuulutetaan jo nyt · `tapahtuma` = tapahtuma on 
    Multilingual v2 ei tue norjaa. Työkalu tarkistaa tuen palvelusta ja pysähtyy ennen maksullista pyyntöä.
 3. Näytteet: `tee_aanet.py --nayte fi --aanet A,B,C --mallit X,Y` (`--lause sauna_lammin` vaihtaa lauseen). Tiedostot tulevat kansioon `tyokalut/naytteet/`, joka ei mene repoon.
 4. Valinta tiedostoon `tyokalut/aanet_asetukset.json` (malli: `aanet_asetukset.esimerkki.json`), ei repoon.
-5. `--kuiva` (merkit ja hinta-arvio), sitten ajo ilman valitsinta. Keskeytynyt ajo jatkuu samasta kohdasta. Lopuksi `--tarkista`.
+5. Palvelun ääni pyydetään muodossa `mp3_44100_128`, joka toimii kaikissa tilauksissa. Pro-tilauksessa `--haku pcm_44100` on häviötön.
+6. `--kuiva` (merkit ja hinta-arvio), sitten ajo ilman valitsinta. Keskeytynyt ajo jatkuu samasta kohdasta. Lopuksi `--tarkista`.
 
 Tekstin muutos: muokkaa luetteloa → `--tiivisteet` → aja työkalu. Vain muuttuneet tehdään.
 
 ## Haku
 
 ```python
-aani("palo_savu", "fi", ["Keittiö"])   # WAV tavuina tai None → nykyinen puhe
-hae(...)                                # samat tiedostot polkuina
-avain_tekstista("Sauna on lämmin")      # "sauna_lammin" tai None
+aani("palo_savu", "fi", ["Keittiö"])   # ääni tai None → puhepalvelu
+luettelo_ulos("fi")                     # rivit sovelluksen Kuulutukset-sivulle
+kokeilun_osat("palo_savu")              # ["testi_alku", "palo_savu", "testi_loppu"]
 ```
 
-- Huoneen pätkä on oma lauseensa («Hälytys tulee keittiöstä.») hälytyksen jälkeen, joten sama pätkä sopii savuun, häkään, kaasuun ja vesivuotoon, ja taivutus on oikein joka kielellä.
+- Huoneen pätkä on oma lauseensa («Hälytys tulee keittiöstä.») hälytyksen jälkeen, joten sama pätkä sopii kaikkiin hälytyksiin, ja taivutus on oikein joka kielellä.
 - Oma huonenimi («Makuuhuone 2») tai yli kolme huonetta → yleinen kuulutus ilman huonetta. Nimeä ei arvata.
 - `palo_testi` on kooste: testin alku, palohälytys, huone, testin loppu.
-- Funktiot lukevat levyä: Home Assistantissa `hass.async_add_executor_job`, lisäosassa `asyncio.to_thread`. Ne eivät nosta virhettä puuttuvasta tai rikkinäisestä tiedostosta.
+- Funktiot lukevat levyä: kutsu säikeestä. Ne eivät nosta virhettä puuttuvasta tai rikkinäisestä tiedostosta.
 
-## Mihin kytketään
+## Kytkentä
 
-### Tiedostojen paikka
+Integraatio lähettää lisäosalle **avaimen**, ja lisäosa soittaa oman tiedostonsa. Ääntä ei kopioida Home Assistantiin, joten hälytys ei odota siirtoa eikä puheen tekoa.
 
-Äänet ovat lisäosan levykuvassa. Integraatio hakee niistä kodin kielen (noin 4 Mt) kerran ja pitää ne Home Assistantin levyllä. Näin integraation paketti ei kasva 20 Mt:lla,
-ja kuulutus toimii silti ilman internetiä. Kodissa ilman lisäosaa kuulutetaan puheella kuten nyt.
+| Kuulutus | Miten | Jos tiedosto puuttuu |
+|---|---|---|
+| Palohälytys | `paloturva.py` lähettää avaimen ja huoneet ensimmäisen hälytysäänen mukana | hälytysääni soi heti ja puhe perään kuten ennen (`valmis: false`) |
+| Palohälytyksen testi | `palo_testi` ja huone | puhe kuten ennen |
+| Sauna | kodin automaatio puhuu edelleen tekstin. Jos teksti on täsmälleen luettelossa, soi valmis ääni | puhe kuten ennen |
+| Kuuntelu (Kuulutukset-sivu) | `POST …/kokeile` ja `aani` | puhe, ja vastaus kertoo sen |
+| Valinnaiset tapahtumat (oletus pois) | `asetukset.tapahtumat` integraatiossa | puhe |
 
-### Lisäosa
+- 🔴 Automaatio kuuluttaa edelleen tekstin. Pelkkä tiedosto ei kertoisi saunasta, eikä kuulutus laajenisi muihin kaiuttimiin.
+- «Sauna on lämmin, 72 astetta» ei ole luettelossa, joten se puhutaan.
+- Muut Home Assistantin soittimet ja ohjauspaneelit käyttävät edelleen puhepalvelua.
+- Kuulutusten kieli on suomi. Muut kielet ovat luettelossa ja kuunneltavissa. Kodin kieliasetusta ei ole vielä, koska myös puhe ja ilmoitukset ovat suomeksi.
 
-1. `Dockerfile`: `COPY aanet /opt/klevra/aanet` rivin `COPY kaiuttimet …` jälkeen. Moduuli löytää kansion itse.
-2. `rajapinta.py`: `GET /api/v1/aanet/{polku}`: `kuulutukset.json` ja luettelossa olevat tiedostot. Vain luettelon nimet kelpaavat, ei polkua pyynnöstä. Lisäys RAJAPINTA.md:hen.
-3. `palvelu.py` `kokeile`: `[MERKIT["kokeilu"]]` + `lue_wav(aani("kokeilu", kieli))`, jos se löytyy. Kieli tulee integraatiolta.
-4. `POST /kuulutus` ei muutu. Lajia `vesi` rajapinta ei tunne: lähetä `laji=muu` ja `voimakkuus` erikseen, koska `muu` soi oletuksena vain 40 %:lla.
+## Kodinkoneiden kuulutukset
 
-### Integraatio
-
-1. `kaiuttimet.py` `kuuluta(...)`: uudet valinnaiset parametrit `avain=None, huoneet=()`. Rivi `aani = await self._puhe(puhe, t)` muuttuu:
-
-   ```python
-   aani = await self._valmis(avain or kuulutusaanet.avain_tekstista(t), huoneet) or await self._puhe(puhe, t)
-   ```
-
-   `_valmis` ajaa `kuulutusaanet.aani(avain, kieli, huoneet, kansio)` säikeessä alle sekunnin aikarajalla ja palauttaa virheestä None. Teksti `t` kulkee edelleen mukana.
-   Myös `avain_tekstista` lukee levyä: aja se samassa säikeessä.
-2. `paloturva.py` `_kuuluta_suoraan`: `avain=kuulutusaanet.PALO[self.p.laji()]`, `huoneet=self.p.huoneet()`. Testissä `avain="palo_testi"`, `huoneet=[huone]`.
-   Arvot luetaan samalla hetkellä kuin `teksti`, jotta ne kertovat samasta hälytyksestä. 🔴 Avainta ei voi päätellä palotekstistä, koska siinä on kodin oma huonenimi.
-3. `paloturva.py` `_soita` (muut Home Assistantin soittimet ja paneelit): jää puheelle, kunnes äänitiedosto on kokeiltu oikealla soittimella. Sen jälkeen
-   `media_player.play_media` osoitteella, jonka integraatio tarjoaa. Jos tiedostoa ei ole, `tts` kuten nyt. Vasta tämä poistaa puhepalvelun tarpeen näistä soittimista.
-4. `paloturva.py` `testaa` ja `kuulutus_mahdollinen`: valmis ääni riittää puhepalvelun sijaan niille kaiuttimille, joihin se soitetaan.
-
-### 🔴 Teksti tai avain kulkee aina mukana
-
-`kaiuttimet.py` laajentaa saunan kuulutuksen muihin kaiuttimiin **tekstin** perusteella (`kuulutuksen_tiedot` → `on_saunakuulutus`). Pelkkä äänitiedosto ei kerro tekstiä,
-joten kuulutus jäisi vain siihen kaiuttimeen, johon automaatio sen lähetti. Säännöt:
-
-1. **Automaatio kuuluttaa edelleen tekstin.** Kodin automaatiota ei muuteta tiedostoksi. Valmis ääni valitaan vasta viimeisessä vaiheessa (`kuuluta`), kun laajennus on jo tehty.
-2. **Jos Klevra soittaa tiedoston soittimeen,** osoite tehdään funktiolla `kuulutusaanet.osoite(...)`: `…/fi/sauna_lammin.wav?klevra_kuulutus=sauna_lammin`.
-   `kuulutuksen_tiedot` lukee avaimen ennen `media-source`-haaraa: `avain_osoitteesta(media)` → `teksti(avain, kieli)`, ja palauttaa tekstin kuten ennen.
-3. **Tunnistus avaimesta ennen tekstiä.** `on_saunakuulutus` tuntee vain suomen sanat, joten «Bastun är varm» ei laajene. Ehto:
-   `avain_tekstista(t) in ("sauna_lampenee", "sauna_lammin") or on_saunakuulutus(t)`.
-4. **Toiston esto avaimella.** `_kerattavat` ja `_saunat` käyttävät avaimena `avain_tekstista(t) or t`, jotta sama kuulutus tekstinä ja tiedostona ei soi kahdesti.
-5. Kodin oma tiedosto (`/local/sauna.mp3`) ei laajene nyt eikä jatkossa: sen sisältöä ei tiedetä.
-
-«Sauna on lämmin, 72 astetta» ei ole luettelossa, joten se laajenee tekstin perusteella ja puhutaan puhepalvelulla.
-
-### Kieli
-
-Uusi asetus paloturvan asetuksiin: `kieli` (fi, sv, da, nb, en), oletus `fi` = nykyinen puhe. 🔴 Ei suoraan `hass.config.language`: se on Home Assistantin käyttöliittymän kieli
-ja voi olla englanti suomenkielisessä kodissa. Sitä voi ehdottaa asetusta valittaessa. Kun kieli vaihtuu, myös puhepalvelun teksti ja `language` pitää kääntää samaan kieleen
-(`teksti(avain, kieli)`), jottei varatie puhu eri kieltä.
-
-## Kodinkoneiden kuulutukset (ehdotus)
-
-Tapahtumat ovat laskuhelposti-palvelimella (`src/services`). Tässä erässä palvelinta ei muutettu.
+Tapahtumat ovat laskuhelposti-palvelimella (`src/services`). Taulukon «Ei ole» -rivejä ei ole tehty.
 
 | Kuulutus | Tapahtuma nyt | Kohta, johon kuulutus tulee |
 |---|---|---|
@@ -109,13 +83,14 @@ Tapahtumat ovat laskuhelposti-palvelimella (`src/services`). Tässä erässä pa
 - `kylmavahti` «valvonta on poikki» (`poissa`, `koti`) ei kuuluta: silloin ei tiedetä, onko laitteessa vikaa.
 - `laheta(owner, kotiId, i)` ei saa koneen lajia. Kuulutus kutsutaan `kasittele`:stä, jossa se on, eikä ilmoituksen tekstistä arvaamalla.
 
-**Matka kotiin:** `haHallinta.js` `jonota(owner, koti, 'kuuluta', { avain, aika })`, uusi rivi `TOIMINNOT`-tauluun ja integraation `const.py`:n sallittuihin, uusi HALLINTA-versio.
-Integraatio hyväksyy vain luettelon avaimen, ei vapaata tekstiä, eikä koskaan `palo`-lajia palvelimelta. Yli 5 minuuttia vanha pyyntö hylätään, jotta katkon jälkeen ei kuuluteta vanhaa.
-Hiljaiset tunnit tarkistetaan kotona juuri ennen soittoa. Kodinkoneen kuulutus vaatii internetin, koska tapahtuma päätellään palvelimella. Palohälytys ja sauna toimivat ilman.
+**Matka kotiin:** palvelin lähettää saman `kaiutin_kokeile`-tehtävän, jossa on `tapahtuma: true`. Integraatio soittaa vain, jos avain on kodin asetuksessa `tapahtumat`, eikä
+koskaan palohälytystä. Hiljaiset tunnit tarkistetaan kotona juuri ennen soittoa. Jos koti ei ole yhteydessä, kuulutusta ei jonoteta: vanhaa ei kuuluteta katkon jälkeen.
 
 ### Asetukset
 
 Kaikki uudet kuulutukset ovat **pois**, kunnes käyttäjä valitsee ne. Nykyinen palohälytyksen ja saunan kuulutus ei muutu.
+
+Tehty: tapahtumien valinta (`tapahtumat`) ja yhteiset hiljaiset tunnit. Muut rivit ovat ehdotuksia.
 
 | Asetus | Arvot | Oletus |
 |---|---|---|
