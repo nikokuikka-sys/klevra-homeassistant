@@ -41,7 +41,7 @@ def test_saunan_kuulutus_tunnistetaan(t):
 
 
 @pytest.mark.parametrize("t", ["Palohälytys! Sauna: savua havaittu. Valmistaudu poistumaan.", "Häkä! Sauna ei ole valmis", "Joku on ovella", "Saunan ovi on auki", "Saunan siivous on valmis", "Sauna ei lämpene", "Sauna ei ole lämmin", "Laita se saunaan kuivumaan",
-                               "Onko sauna lämmin?", "Kun sauna on lämmin, sammuta valot", "Sauna on valmis", "Saunassa on savua, kiuas palaa",
+                               "Onko sauna lämmin?", "Sauna lämpenee?", "Kun sauna on lämmin, sammuta valot", "Sauna on valmis", "Saunassa on savua, kiuas palaa",
                                "Olohuone on lämmin", "", None])
 def test_muu_kuulutus_ei_ole_saunan(t):
     assert not K.on_saunakuulutus(t)

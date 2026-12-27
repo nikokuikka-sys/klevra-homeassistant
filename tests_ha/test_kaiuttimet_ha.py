@@ -590,7 +590,7 @@ async def test_hidas_kaynnistys_ei_ole_virhe_mutta_muu_on(talo, monkeypatch):
         await oikea()
         raise RuntimeError("käynnistys") from syy[0]
     monkeypatch.setattr(talo.sv, "async_start_addon", hidas)
-    assert (await asennettuna(talo))["tila"] == "kunnossa"
+    assert (await asennettuna(talo))["tila"] == "kunnossa" and talo.k._asennusvirhe is None
     talo.sv.tila, talo.k._avain, syy[0] = "not_running", None, ValueError()
     await asennettuna(talo)
     assert talo.k._asennusvirhe["viesti"].startswith("Käynnistetään")
