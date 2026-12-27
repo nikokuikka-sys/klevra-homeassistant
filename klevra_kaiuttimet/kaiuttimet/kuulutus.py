@@ -1,0 +1,181 @@
+"""Kuulutukset suoraan kaiuttimeen: palohälytys, sauna ja muut. Ei riipu Music Assistantista.
+
+Kuulutuksen aikana mykistys avataan, voimakkuus asetetaan ja musiikki vaimenee. Käyttäjän oma voimakkuus on tallessa
+tiedoissa eikä muutu, joten se palautuu myös silloin, kun lisäosa käynnistyy kesken kuulutuksen.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import io
+import logging
+import math
+import secrets
+import threading
+import time
+import wave
+from array import array
+from dataclasses import dataclass, field
+
+from .aani import AaniVirhe, Virta
+from .virheet import Virhe
+
+_LOKI = logging.getLogger(__name__)
+
+LAJIT = {"palo": 100, "sauna": 45, "muu": 40}     # oletusvoimakkuus
+MUSIIKKI = {"palo": 0.0, "kokeilu": 0.15}         # musiikin taso kuulutuksen aikana, muuten 0,15
+PALO_PITO_S = 90
+KESTO_MAX_S = 60
+JONO_MAX = 3
+
+
+@dataclass
+class Aani:
+    taajuus: int
+    kanavat: int
+    data: bytes = field(repr=False)
+
+
+@dataclass
+class Kuulutus:
+    laji: str
+    voimakkuus: int | None        # None = kaiuttimen oma taso (kokeiluääni)
+    aanet: list
+    id: str = field(default_factory=lambda: "a_" + secrets.token_hex(3))
+
+
+def lue_wav(raaka):
+    try:
+        with wave.open(io.BytesIO(raaka)) as w:
+            if w.getsampwidth() != 2 or w.getnchannels() not in (1, 2) or not 8000 <= w.getframerate() <= 48000:
+                raise Virhe("vaara_pyynto", "Äänen on oltava 16-bittinen WAV, 1–2 kanavaa, 8–48 kHz.")
+            data = w.readframes(w.getnframes())
+            data = data[:len(data) - len(data) % (2 * w.getnchannels())]
+            if not data:
+                raise Virhe("vaara_pyynto", "Ääni on tyhjä.")
+            if len(data) / (2 * w.getnchannels()) / w.getframerate() > KESTO_MAX_S:
+                raise Virhe("vaara_pyynto", f"Ääni on liian pitkä (enintään {KESTO_MAX_S} s).")
+            return Aani(w.getframerate(), w.getnchannels(), data)
+    except (wave.Error, EOFError):
+        raise Virhe("vaara_pyynto", "Ääni ei ole WAV-tiedosto.") from None
+
+
+def _savel(jaksot, taajuus=24000):
+    """[(Hz, sekuntia, taso 0–1)] → ääni. 0 Hz on tauko. Reunat pehmennetään, ettei kaiutin napsahda."""
+    ulos = array("h")
+    for hz, s, taso in jaksot:
+        n = int(taajuus * s)
+        reuna = max(1, int(taajuus * 0.008))
+        for i in range(n):
+            verho = min(1.0, i / reuna, (n - 1 - i) / reuna)
+            ulos.append(int(32000 * taso * verho * math.sin(2 * math.pi * hz * i / taajuus)) if hz else 0)
+    return Aani(taajuus, 1, ulos.tobytes())
+
+
+# Alku on hiljainen, koska moni Bluetooth-kaiutin herää vasta, kun ääni alkaa, ja nielaisee ensimmäiset sadat millisekunnit.
+MERKIT = {
+    "palo": _savel([(0, 0.4, 0)] + ([(3000, 0.5, 0.9), (0, 0.5, 0)] * 3)),   # kolmen piippauksen palohälytyskuvio
+    "sauna": _savel([(0, 0.4, 0), (659, 0.18, 0.5), (880, 0.35, 0.5), (0, 0.2, 0)]),
+    "muu": _savel([(0, 0.4, 0), (784, 0.25, 0.5), (0, 0.15, 0)]),
+    "kokeilu": _savel([(0, 0.4, 0), (523, 0.2, 0.5), (659, 0.2, 0.5), (784, 0.4, 0.5), (0, 0.2, 0)]),
+}
+
+
+def soita_aani(nielu, aani, nimi, seis, virta=Virta):
+    """Soita yksi ääni loppuun asti (säikeessä). Palauttaa True, jos kaikki lähetettiin kaiuttimeen."""
+    v = virta(nielu, aani.taajuus, aani.kanavat, nimi, 200)
+    try:
+        ohi = 0
+        while ohi < len(aani.data):
+            if seis.is_set():
+                return False
+            n = min(v.vapaata(), len(aani.data) - ohi)
+            if n:
+                v.kirjoita(aani.data[ohi:ohi + n])
+                ohi += n
+            else:
+                time.sleep(0.005)
+        # Odota, että puskurissa oleva loppu kuuluu, ja täytä perään hiljaisuutta.
+        loppu = time.monotonic() + min(2.0, (v.viive_us() or 200_000) / 1e6 + 0.05)
+        while time.monotonic() < loppu and not seis.is_set():
+            v.kirjoita(bytes(v.vapaata()))
+            time.sleep(0.01)
+        return True
+    finally:
+        v.sulje()
+
+
+class Kuuluttaja:
+    """Yhden kaiuttimen kuulutusjono. `aseta(voimakkuus, mykistetty)` ohjaa kaiutinta, `palauta()` palauttaa käyttäjän tason."""
+
+    def __init__(self, nimi, nielu, aseta, palauta, musiikki, virta=Virta):
+        self.nimi, self.nielu, self._aseta, self._palauta, self._musiikki, self._virta = nimi, nielu, aseta, palauta, musiikki, virta
+        self.jono = []
+        self.nyt = None
+        self.palo = False           # palovaihe: taso pidetään ylhäällä ja musiikki hiljaa kuulutusten välissä
+        self.virhe = None
+        self._tehtava = None
+        self._seis = threading.Event()
+
+    @property
+    def varattu(self):
+        """Kuulutus pitää kaiuttimen tasoa: käyttäjän muutos tallennetaan, mutta otetaan käyttöön vasta lopuksi."""
+        return self.palo or self.nyt is not None
+
+    def lisaa(self, k):
+        if k.laji == "palo":
+            self.palo = True
+            self.jono = [k]
+            if self.nyt is not None and self.nyt.laji != "palo":
+                self._seis.set()
+        elif self.palo or len(self.jono) >= JONO_MAX:
+            return False
+        else:
+            self.jono.append(k)
+        if self._tehtava is None or self._tehtava.done():
+            self._tehtava = asyncio.get_running_loop().create_task(self._aja())
+        return True
+
+    async def palo_ohi(self):
+        self.palo = False
+        self.jono = [k for k in self.jono if k.laji != "palo"]
+        if self.nyt is not None and self.nyt.laji == "palo":
+            self._seis.set()
+        elif self.nyt is None:
+            await self._lepo()
+
+    async def pysayta(self):
+        self.jono = []
+        self._seis.set()
+        if self._tehtava:
+            await asyncio.gather(self._tehtava, return_exceptions=True)
+
+    async def _lepo(self):
+        self._musiikki(1.0)
+        try:
+            await self._palauta()
+        except AaniVirhe as e:
+            _LOKI.info("Voimakkuutta ei voitu palauttaa (%s): %s", self.nimi, e)
+
+    async def _aja(self):
+        while self.jono:
+            k = self.nyt = self.jono.pop(0)
+            self._seis = threading.Event()
+            self._musiikki(MUSIIKKI.get(k.laji, 0.15))
+            try:
+                nielu = self.nielu()
+                if not nielu:
+                    raise AaniVirhe("kaiutin ei ole yhteydessä")
+                if k.voimakkuus is not None:
+                    await self._aseta(k.voimakkuus, False)
+                for aani in k.aanet:
+                    if not await asyncio.to_thread(soita_aani, nielu, aani, f"{self.nimi}: kuulutus", self._seis, self._virta):
+                        break
+                self.virhe = None
+            except AaniVirhe as e:
+                self.virhe = str(e)
+                _LOKI.warning("Kuulutus (%s) ei kuulunut kaiuttimesta %s: %s", k.laji, self.nimi, e)
+            finally:
+                self.nyt = None
+        if not self.palo:
+            await self._lepo()

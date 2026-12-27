@@ -1,0 +1,213 @@
+"""Ääni Home Assistantin PulseAudioon (hassio_audio).
+
+Ohjaus (voimakkuus, mykistys, nielut) tehdään pulsectl-kirjastolla. Virta on oma ohut kerros libpulsen päällä, koska
+tarvitaan kaksi asiaa, joita valmiit kirjastot eivät anna: viiveen mittaus tahdistukseen ja DONT_MOVE, jolloin katkenneen
+kaiuttimen ääni ei siirry toisen huoneen kaiuttimeen.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import ctypes as c
+import ctypes.util
+import logging
+import time
+from concurrent.futures import ThreadPoolExecutor
+
+import pulsectl
+
+_LOKI = logging.getLogger(__name__)
+
+_S16LE = 3
+_LIPUT = 0x2 | 0x8 | 0x200 | 0x2000   # INTERPOLATE_TIMING, AUTO_TIMING_UPDATE, DONT_MOVE, ADJUST_LATENCY
+_VALMIS_YHTEYS, _VALMIS_VIRTA = 4, 2
+
+
+class AaniVirhe(Exception):
+    """Ääniyhteys puuttuu tai katkesi."""
+
+
+class _Muoto(c.Structure):
+    _fields_ = [("format", c.c_int), ("rate", c.c_uint32), ("channels", c.c_uint8)]
+
+
+class _Puskuri(c.Structure):
+    _fields_ = [(n, c.c_uint32) for n in ("maxlength", "tlength", "prebuf", "minreq", "fragsize")]
+
+
+_kirjasto = None
+
+
+def _pa():
+    global _kirjasto
+    if _kirjasto is None:
+        k = c.CDLL(ctypes.util.find_library("pulse") or "libpulse.so.0")
+        p, i, s, z, u32 = c.c_void_p, c.c_int, c.c_char_p, c.c_size_t, c.c_uint32
+        for nimi, tulos, args in (
+            ("pa_mainloop_new", p, []), ("pa_mainloop_free", None, [p]), ("pa_mainloop_get_api", p, [p]),
+            ("pa_mainloop_iterate", i, [p, i, p]), ("pa_context_new", p, [p, s]), ("pa_context_connect", i, [p, s, i, p]),
+            ("pa_context_get_state", i, [p]), ("pa_context_disconnect", None, [p]), ("pa_context_unref", None, [p]),
+            ("pa_proplist_new", p, []), ("pa_proplist_sets", i, [p, s, s]), ("pa_proplist_free", None, [p]),
+            ("pa_stream_new_with_proplist", p, [p, s, c.POINTER(_Muoto), p, p]),
+            ("pa_stream_connect_playback", i, [p, s, c.POINTER(_Puskuri), i, p, p]),
+            ("pa_stream_get_state", i, [p]), ("pa_stream_writable_size", z, [p]),
+            ("pa_stream_write", i, [p, c.c_char_p, z, p, c.c_int64, i]),
+            ("pa_stream_get_latency", i, [p, c.POINTER(c.c_uint64), c.POINTER(i)]),
+            ("pa_stream_disconnect", i, [p]), ("pa_stream_unref", None, [p]), ("pa_usec_to_bytes", z, [c.c_uint64, c.POINTER(_Muoto)]),
+        ):
+            f = getattr(k, nimi)
+            f.restype, f.argtypes = tulos, args
+        _kirjasto = k
+    return _kirjasto
+
+
+class Virta:
+    """Yksi 16-bittinen toistovirta yhteen nieluun. Yhtä oliota käyttää vain yksi säie."""
+
+    def __init__(self, nielu, taajuus, kanavat, nimi, puskuri_ms=120):
+        self.kehys = 2 * kanavat
+        self.taajuus = taajuus
+        pa = self._k = _pa()
+        self._silmukka = pa.pa_mainloop_new()
+        self._yhteys = self._virta = None
+        try:
+            self._yhteys = pa.pa_context_new(pa.pa_mainloop_get_api(self._silmukka), b"Klevra Kaiuttimet")
+            if pa.pa_context_connect(self._yhteys, None, 1, None) < 0:   # 1 = ei käynnistetä omaa palvelinta
+                raise AaniVirhe("PulseAudio ei vastaa")
+            self._odota(pa.pa_context_get_state, self._yhteys, _VALMIS_YHTEYS, "PulseAudio ei vastaa")
+            muoto = _Muoto(_S16LE, taajuus, kanavat)
+            tavoite = pa.pa_usec_to_bytes(puskuri_ms * 1000, c.byref(muoto))
+            puskuri = _Puskuri(0xFFFFFFFF, tavoite, 0, tavoite // 6, 0xFFFFFFFF)
+            tiedot = pa.pa_proplist_new()
+            pa.pa_proplist_sets(tiedot, b"media.role", b"music")
+            self._virta = pa.pa_stream_new_with_proplist(self._yhteys, nimi.encode(), c.byref(muoto), None, tiedot)
+            pa.pa_proplist_free(tiedot)
+            if not self._virta or pa.pa_stream_connect_playback(self._virta, nielu.encode(), c.byref(puskuri), _LIPUT, None, None) < 0:
+                raise AaniVirhe("virtaa ei saatu auki")
+            self._odota(pa.pa_stream_get_state, self._virta, _VALMIS_VIRTA, "kaiuttimen ääntä ei löydy")
+        except BaseException:
+            self.sulje()
+            raise
+
+    def _odota(self, lue, olio, valmis, viesti, aikaraja=5):
+        loppu = time.monotonic() + aikaraja
+        while (tila := lue(olio)) != valmis:
+            if tila > valmis or time.monotonic() > loppu:
+                raise AaniVirhe(viesti)
+            self._kierros()
+            time.sleep(0.002)
+
+    def _kierros(self):
+        while self._k.pa_mainloop_iterate(self._silmukka, 0, None) > 0:
+            pass
+
+    def vapaata(self):
+        """Montako tavua mahtuu nyt. Nostaa virheen, jos kaiutin katkesi."""
+        self._kierros()
+        if self._k.pa_stream_get_state(self._virta) != _VALMIS_VIRTA:
+            raise AaniVirhe("kaiutin katkesi")
+        n = self._k.pa_stream_writable_size(self._virta)
+        return 0 if n == c.c_size_t(-1).value else n - n % self.kehys
+
+    def viive_us(self):
+        """Aika siihen, kun nyt kirjoitettava näyte kuuluu, tai None, jos mittausta ei vielä ole."""
+        us, neg = c.c_uint64(), c.c_int()
+        if self._k.pa_stream_get_latency(self._virta, c.byref(us), c.byref(neg)) < 0:
+            return None
+        return -us.value if neg.value else us.value
+
+    def kirjoita(self, data):
+        if data and self._k.pa_stream_write(self._virta, bytes(data), len(data), None, 0, 0) < 0:
+            raise AaniVirhe("kirjoitus ei onnistunut")
+
+    def sulje(self):
+        k = self._k
+        if self._virta:
+            k.pa_stream_disconnect(self._virta)
+            k.pa_stream_unref(self._virta)
+            self._virta = None
+        if self._yhteys:
+            k.pa_context_disconnect(self._yhteys)
+            k.pa_context_unref(self._yhteys)
+            self._yhteys = None
+        if self._silmukka:
+            k.pa_mainloop_free(self._silmukka)
+            self._silmukka = None
+
+
+class Ohjaus:
+    """Nielut ja voimakkuudet. Kaikki kutsut yhdessä säikeessä, koska pulsectl ei ole säieturvallinen."""
+
+    def __init__(self):
+        self._saie = ThreadPoolExecutor(1, thread_name_prefix="pulse")
+        self._pulse = None
+
+    async def _aja(self, f, *a):
+        return await asyncio.get_running_loop().run_in_executor(self._saie, self._varmista, f, *a)
+
+    def _varmista(self, f, *a):
+        try:
+            if self._pulse is None:
+                p = pulsectl.Pulse("Klevra Kaiuttimet ohjaus", connect=False)
+                p.connect(autospawn=False, timeout=5)
+                self._pulse = p
+            return f(self._pulse, *a)
+        except pulsectl.PulseIndexError:
+            raise AaniVirhe("kaiuttimen ääntä ei löydy") from None
+        except (pulsectl.PulseError, pulsectl.PulseLoopStop, OSError) as e:
+            vanha, self._pulse = self._pulse, None
+            if vanha is not None:
+                try:
+                    vanha.close()
+                except Exception:  # noqa: BLE001
+                    pass
+            raise AaniVirhe(str(e) or type(e).__name__) from None
+
+    async def nielut(self):
+        """{Bluetooth-osoite: {nimi, voimakkuus, mykistetty}}. Vain Bluetooth-nielut."""
+        def lue(p):
+            ulos = {}
+            for s in p.sink_list():
+                osoite = _osoite(s)
+                if osoite:
+                    ulos[osoite] = {"nimi": s.name, "voimakkuus": round(s.volume.value_flat * 100), "mykistetty": bool(s.mute)}
+            return ulos
+        return await self._aja(lue)
+
+    async def aseta(self, nielu, voimakkuus=None, mykistetty=None):
+        def tee(p):
+            s = p.get_sink_by_name(nielu)
+            if voimakkuus is not None:
+                p.volume_set_all_chans(s, max(0, min(100, voimakkuus)) / 100)
+            if mykistetty is not None:
+                p.mute(s, mykistetty)
+        await self._aja(tee)
+
+    async def varmista_a2dp(self, osoite):
+        """Kaiutin, jossa on mikrofoni, voi jäädä puheluprofiiliin. Vaihda musiikkiprofiiliin, jos sellainen on tarjolla."""
+        def tee(p):
+            for kortti in p.card_list():
+                if osoite.replace(":", "_") not in kortti.name and kortti.proplist.get("device.string", "").upper() != osoite:
+                    continue
+                nyt = kortti.profile_active.name if kortti.profile_active else ""
+                if nyt.startswith("a2dp"):
+                    return
+                profiili = next((x for x in kortti.profile_list if x.name.replace("-", "_").startswith("a2dp_sink") and getattr(x, "available", 1)), None)
+                if profiili:
+                    p.card_profile_set(kortti, profiili)
+        await self._aja(tee)
+
+    async def sulje(self):
+        def tee():
+            if self._pulse is not None:
+                self._pulse.close()
+                self._pulse = None
+        await asyncio.get_running_loop().run_in_executor(self._saie, tee)
+        self._saie.shutdown(wait=False)
+
+
+def _osoite(s):
+    if not s.name.startswith("bluez_"):
+        return None
+    osa = s.name.split(".", 1)[-1][:17].replace("_", ":").upper()
+    return osa if osa.count(":") == 5 else s.proplist.get("device.string", "").upper() or None
