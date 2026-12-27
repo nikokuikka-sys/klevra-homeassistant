@@ -69,7 +69,7 @@ Kaikki yhdellä kutsulla. Kysy 3–5 s välein, kun näkymä on auki.
 
 ```json
 {
-  "versio": "0.1.5", "rajapinta": 1,
+  "versio": "0.2.0", "rajapinta": 1,
   "sovittimet": [{"tunnus": "hci0", "osoite": "AA:BB:CC:00:00:01", "nimi": "homeassistant", "paalla": true, "vayla": "uart",
                   "yhdistetty": 1, "lisatty": 1, "suositus": 1, "huomautus": null}],
   "musiikki": {"tila": "yhdistetty", "selite": "Music Assistant löytyi."},
@@ -90,6 +90,7 @@ Kaikki yhdellä kutsulla. Kysy 3–5 s välein, kun näkymä on auki.
   "osoite": "AA:BB:CC:12:34:56", "osoite_lyhyt": "34:56", "malli": "Esimerkki 3", "sovitin": "hci0",
   "tila": "yhdistetty", "tila_selite": "Yhdistetty",
   "soi": false, "voimakkuus": 35, "mykistetty": false, "viive_ms": 0, "akku": 80,
+  "pida_hereilla": true, "hereilla": {"tila": "paalla", "selite": "Pitoääni on päällä.", "varoitus": null},
   "soitin": {"yhdistetty": true, "tunnus": "<Sendspin client_id>", "valmistaja": "Klevra Home", "malli": "Esimerkki 3 (k_5d02c1aa)"},
   "aani": {"virhe": null, "hypyt_min": 0, "tyhjenemiset_min": 0, "viiveen_vaihtelu_ms": 6.5, "ero_ms": 0.4, "nopeus_ppm": -21},
   "halytys": {"kuuluu": true, "syy": null, "selite": "Hälytys kuuluu tästä kaiuttimesta."},
@@ -111,6 +112,13 @@ Kaikki yhdellä kutsulla. Kysy 3–5 s välein, kun näkymä on auki.
   Kun kuulutus lähetetään lisäosan kautta, jätä nämä `media_player`it pois tavallisesta kuulutuksesta, muuten se kuuluu kahdesti.
 - `tila`: `yhdistetty` | `yhdistaa` | `ei_tavoitettavissa` | `katkaistu` (käyttäjä katkaisi, ei yhdistetä itsestään).
 - `akku`: prosentti tai `null`, jos kaiutin ei kerro sitä.
+- `pida_hereilla` (0.2.0): asetus, oletus `false`. **Jos kenttä puuttuu, lisäosa on vanhempi: älä näytä asetusta.**
+- `hereilla` (0.2.0): `{tila, selite, varoitus}`.
+  - `tila`: `pois` | `paalla` | `odottaa` (ei vielä yhteydessä) | `tauko` (kuulutus käynnissä) | `mykistetty` | `hiljaa` (voimakkuus alle 20 %).
+    Tiloissa `mykistetty` ja `hiljaa` pitoääni ei kulje kunnolla, ja kaiutin voi sammua. Näytä `selite` asetuksen alla.
+  - `varoitus`: `null` tai `{koodi: "akku_laskee", viesti, ohje}`. Akku on laskenut vähintään 15 prosenttiyksikköä, tai se laskee ja on enintään 20 %.
+    Bluetooth ei kerro, onko kaiutin laturissa, vain prosentin. Kun `akku` on `null`, varoitusta ei voi tulla: kerro se asetuksen alla.
+- Pitoääni ei vaikuta kenttiin `soi`, `voimakkuus` ja `mykistetty`.
 - `virhe`: `{koodi, viesti, ohje, aika}` viimeisimmästä virheestä tai `null`. `uusi_yritys_s`: sekunteja seuraavaan automaattiseen yritykseen tai `null`.
   `odottaa_musiikkia` (0.1.5 alkaen): yritys odottaa, koska musiikki soi toisesta kaiuttimesta. `yhdista` ei odota.
 - `halytys.syy`: `null` | `ei_tavoitettavissa` | `katkaistu` | `aani_ei_valmis`. **Näytä `halytys.selite` aina, kun `kuuluu` on `false`**
@@ -150,7 +158,7 @@ sen laitteen Bluetooth-asetukset ja valitse Unohda tai Katkaise. Laita kaiutin s
 | Pyyntö | Runko | Vastaus |
 |---|---|---|
 | `GET /api/v1/kaiuttimet/{tunnus}` | | `{"kaiutin": {…}}` |
-| `PATCH /api/v1/kaiuttimet/{tunnus}` | mikä tahansa näistä: `nimi`, `huone`, `voimakkuus` 0–100, `mykistetty`, `viive_ms` 0–2000 | `{"kaiutin": {…}}` |
+| `PATCH /api/v1/kaiuttimet/{tunnus}` | mikä tahansa näistä: `nimi`, `huone`, `voimakkuus` 0–100, `mykistetty`, `viive_ms` 0–2000, `pida_hereilla` (true/false) | `{"kaiutin": {…}}` |
 | `POST /api/v1/kaiuttimet/{tunnus}/yhdista` | `{}` | 202 tehtävä (`laji: "yhdista"`) |
 | `POST /api/v1/kaiuttimet/{tunnus}/katkaise` | `{}` | `{"kaiutin": {…}}`; ei yhdistetä itsestään ennen `yhdista`-kutsua |
 | `POST /api/v1/kaiuttimet/{tunnus}/kokeile` | `{}` | `{"kaiutin": {…}}`; soittaa lyhyen kokeiluäänen nykyisellä voimakkuudella |

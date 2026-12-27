@@ -136,3 +136,31 @@ async def test_koko_polku(koti, bluez, sivu):  # noqa: F811
     await kuva(s, "12-unohda")
     await s.get_by_role("button", name="Unohda", exact=True).click()
     await expect(s.locator("section")).to_have_count(1, timeout=8000)
+
+
+async def test_pida_hereilla(koti, bluez, sivu):  # noqa: F811
+    s, polku = sivu, "/org/bluez/hci0/dev_" + A.replace(":", "_")
+    x = await koti.lisaa(bluez.lisaa(Kaiutin(A, "Esimerkki 3")), "Kylpyhuoneen kaiutin", "Kylpyhuone")
+    p = koti.p.kaiuttimet[x["tunnus"]]
+    await s.get_by_text("Asetukset", exact=True).click(timeout=8000)
+    v = s.get_by_role("checkbox", name="Pidä hereillä")
+    await expect(v).not_to_be_checked()
+    await v.click()
+    await expect(s.get_by_text("Pitoääni on päällä.")).to_be_visible(timeout=8000)
+    await expect(v).to_be_checked()
+    await expect(s.get_by_text("Kaiutin ei kerro akkuaan")).to_be_visible()
+    assert p.tieto.pida_hereilla is True
+    bluez.akku[polku] = 80
+    for arvo in (80, 60):
+        bluez.signaali(polku, "org.freedesktop.DBus.Properties", "PropertiesChanged", "sa{sv}as",
+                       ["org.bluez.Battery1", {"Percentage": __import__("dbus_fast").Variant("y", arvo)}, []])
+        await odota(lambda a=arvo: p.akkuvahti.viimeksi == a, 5)
+    await expect(s.get_by_text("Kaiuttimen akku laskee (80 → 60 %)")).to_be_visible(timeout=8000)
+    await kuva(s, "13-hereilla")
+    await s.get_by_role("button", name="Mikä Pidä hereillä on").click()
+    await expect(s.get_by_text("kokeile puoli tuntia")).to_be_visible()
+    await kuva(s, "14-hereilla-ohje")
+    await s.get_by_role("button", name="Selvä").click()
+    await v.click()
+    await expect(s.get_by_text("Kaiuttimen akku laskee")).to_have_count(0)
+    await odota(lambda: not p.tieto.pida_hereilla and not p.pito.soi)

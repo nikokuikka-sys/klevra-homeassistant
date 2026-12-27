@@ -27,6 +27,7 @@ class KaiutinTieto:
     mykistetty: bool = False
     viive_ms: int = 0
     katkaistu: bool = False     # käyttäjä katkaisi: ei yhdistetä itsestään
+    pida_hereilla: bool = False # pitoääni, ettei kaiuttimen oma virransäästö sammuta sitä (pito.py)
     identiteetti: str = field(default="", repr=False)
     paritusavain: str = field(default="", repr=False)
 

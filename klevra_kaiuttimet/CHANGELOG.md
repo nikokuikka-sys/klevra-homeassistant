@@ -1,5 +1,11 @@
 # Muutokset
 
+## 0.2.0 (27.12.2026)
+
+- Uusi asetus **Pidä hereillä laturissa** jokaiselle kaiuttimelle. Kaiutin saa jatkuvasti hyvin hiljaista ääntä, jota ei kuule, jotta sen oma
+  virransäästö ei sammuttaisi sitä. Oletuksena pois. Kaikki kaiuttimet eivät pysy hereillä tälläkään.
+- Varoitus, jos kaiuttimen akku laskee, vaikka se pidetään hereillä.
+
 ## 0.1.5 (27.12.2026)
 
 - Uusi: kaiuttimen asetuksissa «Äänen kunto». Se kertoo selkokielellä, mitä musiikin aikana mitattiin: takkuiliko Bluetooth, ehtikö laite syöttää ääntä

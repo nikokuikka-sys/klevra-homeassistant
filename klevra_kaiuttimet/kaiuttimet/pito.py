@@ -1,0 +1,130 @@
+"""Pitoääni: laturissa oleva kaiutin pysyy hereillä (kaiutinkohtainen asetus, oletus pois).
+
+Kaiuttimen oma virransäästö sammuttaa sen, kun ääntä ei kuulu 5–30 minuuttiin. Jatkuva virta pitää Bluetoothin äänikanavan auki, ja siinä
+soi 30 Hz siniääni, jota ihminen ei tällä tasolla kuule. Pelkkä digitaalinen hiljaisuus ei riitä kaikille malleille. Valinnan perustelut ja lähteet: docs/RAJAT.md.
+
+🔴 Pitoääni ei koskaan muuta kaiuttimen voimakkuutta tai mykistystä. Se väistää kuulutuksia, koska ne nostavat voimakkuuden.
+"""
+
+from __future__ import annotations
+
+import logging
+import math
+import threading
+from array import array
+
+from .aani import AaniVirhe, Virta
+
+_LOKI = logging.getLogger(__name__)
+
+TAAJUUS, HZ = 44100, 30              # Bluetooth-kaiuttimen tavallinen taajuus: muunnosta ei yleensä tarvita
+LAHTO = 64                           # tavoite voimakkuuden jälkeen (−54 dBFS)
+KATTO = 512                          # virran suurin taso: jos voimakkuus nousee äkisti, puskurissa oleva ääni jää −36 dBFS:ään
+ALIN = 4                             # tätä pienempi pyöristyisi matkalla pois
+PUSKURI_MS = 1000                    # 400 ms jätti ääneen aukkoja (mitattu)
+VALI_S = 0.1
+UUSINTA_S = 5
+
+AKKU_LASKU = 15                      # %-yksikköä: malli, joka kertoo akun 10 %:n askelin, ei varoita yhdestä askeleesta
+AKKU_VAHISSA = 20
+
+SELITE = {
+    "pois": None,
+    "odottaa": "Pitoääni alkaa, kun kaiutin on yhteydessä.",
+    "tauko": "Kuulutus on käynnissä.",
+    "mykistetty": "Kaiutin on mykistetty, joten pitoääni ei kulje. Kaiutin voi sammua itsestään.",
+    "hiljaa": "Voimakkuus on niin pieni, että kaiutin voi silti sammua itsestään. Nosta se vähintään 20 prosenttiin.",
+    "paalla": "Pitoääni on päällä.",
+}
+
+
+def virran_taso(voimakkuus):
+    """Näytteen huippu ennen kaiuttimen voimakkuutta. PulseAudion voimakkuus on kuutiollinen."""
+    v = (max(0, min(100, voimakkuus)) / 100) ** 3
+    return min(KATTO, round(LAHTO / v)) if v else KATTO
+
+
+def kuuluu_kaiuttimeen(voimakkuus):
+    return virran_taso(voimakkuus) * (voimakkuus / 100) ** 3 >= ALIN
+
+
+def jakso(taso):
+    """Yksi täysi 30 Hz:n jakso: alkaa ja päättyy nollaan, joten tason vaihto ei napsahda."""
+    n = TAAJUUS // HZ
+    return array("h", [round(taso * math.sin(2 * math.pi * i / n)) for i in range(n)]).tobytes()
+
+
+class Pito:
+    """Yhden kaiuttimen pitoääni omassa säikeessään. `aseta` ja `pysayta` kutsutaan tapahtumasilmukasta."""
+
+    def __init__(self, nimi, virta=Virta):
+        self.nimi, self._avaa = nimi, virta
+        self.soi = False
+        self._halu = None             # (nielu, taso) tai None
+        self._heraa = threading.Event()
+        self._saie = None
+
+    def aseta(self, nielu, voimakkuus):
+        """Soi tähän nieluun tällä voimakkuudella, tai vaikene (`nielu` = None). Ei odota mitään."""
+        halu = (nielu, virran_taso(voimakkuus)) if nielu else None
+        if halu == self._halu and (halu is None or self._saie.is_alive()):
+            return
+        self._halu = halu
+        if halu and (self._saie is None or not self._saie.is_alive()):
+            self._saie = threading.Thread(target=self._aja, name=f"pito {self.nimi}", daemon=True)
+            self._saie.start()
+        self._heraa.set()
+
+    def _aja(self):
+        virta = auki = pala = tasolla = None
+        try:
+            while (halu := self._halu) is not None:
+                self._heraa.clear()
+                nielu, taso = halu
+                odotus = VALI_S
+                try:
+                    if virta is None or auki != nielu:
+                        if virta is not None:
+                            virta.sulje()
+                            virta = None
+                        virta, auki = self._avaa(nielu, TAAJUUS, 1, f"{self.nimi}: pitoääni", PUSKURI_MS), nielu
+                    if tasolla != taso:
+                        pala, tasolla = jakso(taso), taso
+                    n = virta.vapaata() // len(pala)
+                    if n and self._halu is halu:
+                        virta.kirjoita(pala * n)
+                        self.soi = True
+                except AaniVirhe as e:
+                    _LOKI.info("Pitoääni ei soi (%s): %s", self.nimi, e)
+                    self.soi, odotus = False, UUSINTA_S
+                    if virta is not None:
+                        virta.sulje()
+                        virta = None
+                self._heraa.wait(odotus)
+        finally:
+            self.soi = False
+            if virta is not None:
+                virta.sulje()
+
+
+class Akkuvahti:
+    """Bluetooth ei kerro latausta, vain prosentin. Laturissa prosentti ei laske, joten selvä lasku kertoo, ettei kaiutin lataudu."""
+
+    def __init__(self):
+        self.huippu = self.viimeksi = None
+
+    def lue(self, akku):
+        if akku is None:
+            return
+        if self.viimeksi is None or akku > self.viimeksi or akku > self.huippu:
+            self.huippu = akku        # nousu = lataus on alkanut
+        self.viimeksi = akku
+
+    def varoitus(self):
+        if self.viimeksi is None:
+            return None
+        lasku = self.huippu - self.viimeksi
+        if lasku >= AKKU_LASKU or (lasku and self.viimeksi <= AKKU_VAHISSA):
+            return {"koodi": "akku_laskee", "viesti": f"Kaiuttimen akku laskee ({self.huippu} → {self.viimeksi} %), vaikka se pidetään hereillä.",
+                    "ohje": "Tarkista, että kaiutin on laturissa, tai ota Pidä hereillä pois."}
+        return None

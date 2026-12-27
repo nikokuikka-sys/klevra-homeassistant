@@ -17,6 +17,7 @@ from .bluez import OSOITE, Bluetooth
 from .kunto import Mittari, Suoritin, havainnot, teksti, wifi_kaytossa
 from .kuulutus import LAJIT, MERKIT, PALO_PITO_MIN_S, PALO_PITO_S, Kuulutus, Kuuluttaja
 from .loki import harvaan, kunnossa
+from .pito import SELITE, Akkuvahti, Pito, kuuluu_kaiuttimeen
 from .soitin import VALMISTAJA, Soitin, uusi_tunniste
 from .toisto import Toistin
 from .varasto import KaiutinTieto, Varasto
@@ -87,6 +88,8 @@ class Kaiutin:
         a = palvelu.asetukset
         self.soitin = Soitin(tieto, a.ma_osoite, a.data, self._uusi_toistin,
                              self._maalta, a.isanta, a.omat)
+        self.pito = Pito(tieto.tunnus, palvelu.virta)
+        self.akkuvahti = Akkuvahti()
         self.kuuluttaja = Kuuluttaja(tieto.tunnus, lambda: self.nielu, self._aseta, self.palauta_taso, self._musiikki, palvelu.virta)
 
     def _uusi_toistin(self, nyt, aika):
@@ -127,6 +130,7 @@ class Kaiutin:
             "sovitin": polku.split("/")[-2] if polku else None, "tila": tila,
             "tila_selite": {"yhdistetty": "Yhdistetty", "yhdistaa": "Yhdistetään…", "katkaistu": "Katkaistu",
                             "ei_tavoitettavissa": "Ei tavoitettavissa"}[tila],
+            "pida_hereilla": t.pida_hereilla, "hereilla": self.hereilla(),
             "soi": self.soitin.soi, "voimakkuus": t.voimakkuus, "mykistetty": t.mykistetty, "viive_ms": t.viive_ms,
             "akku": k.akku(t.osoite) if d.get("Connected") else None,
             "soitin": {"yhdistetty": self.soitin.yhdistetty, "tunnus": self.soitin.tunnus, "valmistaja": VALMISTAJA, "malli": self.soitin.malli},
@@ -150,6 +154,30 @@ class Kaiutin:
         h = havainnot(m, y)
         return {"havainnot": [{"taso": a, "teksti": b} for a, b in h], "luvut": {**m, **y}, "teksti": teksti(VERSIO, m, y, h)}
 
+    # ── Pitoääni ──
+
+    def pida(self, voimakkuus=None):
+        """Pitoääni päälle tai pois nykytilan mukaan. Kutsutaan sekunnin välein ja aina ennen tason muutosta."""
+        t = self.tieto
+        soi = t.pida_hereilla and not t.katkaistu and self.vaimennus >= 1 and not self.kuuluttaja.varattu
+        self.pito.aseta(self.nielu if soi else None, t.voimakkuus if voimakkuus is None else voimakkuus)
+
+    def hereilla(self):
+        t = self.tieto
+        if not t.pida_hereilla:
+            tila = "pois"
+        elif not self.nielu or t.katkaistu:
+            tila = "odottaa"
+        elif self.kuuluttaja.varattu:
+            tila = "tauko"
+        elif t.mykistetty:
+            tila = "mykistetty"
+        elif not self.pito.soi:
+            tila = "odottaa"
+        else:
+            tila = "paalla" if kuuluu_kaiuttimeen(t.voimakkuus) else "hiljaa"
+        return {"tila": tila, "selite": SELITE[tila], "varoitus": self.akkuvahti.varoitus() if t.pida_hereilla and self.bluetooth else None}
+
     # ── Voimakkuus ──
 
     def _musiikki(self, kerroin, taso=None):
@@ -160,11 +188,13 @@ class Kaiutin:
         self.vaimennus = kerroin
         if self.soitin.toistin:
             self.soitin.toistin.vaimennus = kerroin
+        self.pida()                     # kuulutus nostaa voimakkuuden: pitoääni pois sitä ennen
 
     async def _aseta(self, voimakkuus, mykistetty):
         if not self.nielu:
             raise AaniVirhe("kaiutin ei ole yhteydessä")
         self.tasoversio += 1
+        self.pida(voimakkuus)
         await self.p.ohjaus.aseta(self.nielu, voimakkuus, mykistetty)
 
     async def palauta_taso(self):
@@ -273,6 +303,7 @@ class Palvelu:
         for k in self.kaiuttimet.values():
             k.kuuluttaja.palo = False          # taso palautuu ennen sammumista
             await k.kuuluttaja.pysayta()
+            k.pito.aseta(None, 0)              # vasta kuulutuksen jälkeen: tason palautus käynnistäisi sen uudelleen
             await k.soitin.pysayta()
         await self.bt.sulje()
         await self.ohjaus.sulje()
@@ -367,6 +398,8 @@ class Palvelu:
                 await k.soitin.ilmoita()
         k.luettu = n
         k.nielutieto = n or k.nielutieto
+        k.pida()
+        k.akkuvahti.lue(self.bt.akku(k.tieto.osoite))
         await k.soitin.kaynnista(k.nielu)
         t, oli = k.soitin.toistin, (k.virhe or {}).get("koodi")
         uusi = None if t is None else "musiikki_ei_soi" if t.virhe else "aani_patkii" if t.patkii() else None
@@ -386,6 +419,7 @@ class Palvelu:
             k.nielu = None
             if not k.tieto.katkaistu:
                 k.aseta_virhe(Virhe("aani_ei_valmis" if k.bluetooth else "ei_vastaa"))
+        k.pito.aseta(None, 0)
         if k.soitin._tehtava is not None:
             await k.soitin.pysayta()
 
@@ -600,6 +634,9 @@ class Palvelu:
         for a, b in muutokset.items():
             setattr(k.tieto, a, b)
         self.varasto.tallenna()
+        if "pida_hereilla" in muutokset:
+            k.akkuvahti = Akkuvahti()
+            k.pida()
         if "nimi" in muutokset:
             await k.soitin.nimea()
         if "viive_ms" in muutokset:
@@ -643,6 +680,8 @@ class Palvelu:
         del self.kaiuttimet[tunnus]
         del self.varasto.kaiuttimet[tunnus]
         self.varasto.tallenna()
+        k.tieto.pida_hereilla = False
+        k.pida()
         await k.kuuluttaja.pysayta()
         await k.soitin.pysayta()
         await self.bt.poista(k.tieto.osoite, k.tieto.sovitin_osoite)
