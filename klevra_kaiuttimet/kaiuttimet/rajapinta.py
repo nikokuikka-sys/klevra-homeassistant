@@ -17,7 +17,7 @@ _LOKI = logging.getLogger(__name__)
 
 SIVU = Path(__file__).parent / "sivu"
 JSON_MAX = 64 * 1024
-AANI_MAX = 6 * 1024 * 1024
+AANI_MAX = 12 * 1024 * 1024       # 60 s, 48 kHz, stereo = 11,5 Mt
 AVAIN_MIN = 32
 
 
@@ -40,7 +40,7 @@ def valikerros(asetukset):
         if not sisalla or not pyynto.path.startswith("/api/"):
             raise Virhe("ei_lupaa")
         annettu = pyynto.headers.get("Authorization", "").removeprefix("Bearer ").strip()
-        if len(asetukset.avain) < AVAIN_MIN or not hmac.compare_digest(annettu.encode(), asetukset.avain.encode()):
+        if len(asetukset.avain) < AVAIN_MIN or not hmac.compare_digest(annettu.encode("utf-8", "surrogateescape"), asetukset.avain.encode()):
             raise Virhe("ei_lupaa", http=401)
 
     @web.middleware
@@ -104,6 +104,31 @@ def _luku(o, kentta, ala, yla):
     if isinstance(arvo, bool) or not isinstance(arvo, int) or not ala <= arvo <= yla:
         raise Virhe("vaara_pyynto", f"Arvo {kentta} on oltava kokonaisluku {ala}–{yla}.")
     return arvo
+
+
+async def _kuulutus(p):
+    """(laji, ääni, voimakkuus, kohteet)."""
+    aani = None
+    if p.content_type == "audio/wav":
+        aani, o = lue_wav(await p.read()), dict(p.query)
+        if "voimakkuus" in o:
+            o["voimakkuus"] = int(o["voimakkuus"]) if o["voimakkuus"].isdecimal() else None
+    else:
+        o = {**p.query, **await _runko(p)}
+    laji = o.get("laji")
+    palo = laji == "palo"
+    try:
+        voimakkuus = _luku(o, "voimakkuus", 1, 100) if "voimakkuus" in o else None
+        kohteet = o.get("kaiuttimet")
+        if isinstance(kohteet, str):
+            kohteet = [x for x in kohteet.split(",") if x]
+        if kohteet is not None and not (isinstance(kohteet, list) and all(isinstance(x, str) for x in kohteet)):
+            raise Virhe("vaara_pyynto", "Kaiuttimet on lista tunnuksia.")
+    except Virhe:
+        if not palo:
+            raise
+        voimakkuus = kohteet = None
+    return laji, aani, voimakkuus, kohteet
 
 
 def sovellus(palvelu):
@@ -197,19 +222,18 @@ def sovellus(palvelu):
 
     @r.post("/api/v1/kuulutus")
     async def kuulutus(p):
-        aani = None
-        if p.content_type == "audio/wav":
-            aani, o = lue_wav(await p.read()), dict(p.query)
-            if "voimakkuus" in o:
-                o["voimakkuus"] = int(o["voimakkuus"]) if o["voimakkuus"].isdecimal() else None
-        else:
-            o = await _runko(p)
-        kohteet = o.get("kaiuttimet") or None
-        if isinstance(kohteet, str):
-            kohteet = [x for x in kohteet.split(",") if x]
-        if kohteet is not None and not (isinstance(kohteet, list) and all(isinstance(x, str) for x in kohteet)):
-            raise Virhe("vaara_pyynto", "Kaiuttimet on lista tunnuksia.")
-        return web.json_response(palvelu.kuuluta(o.get("laji"), _luku(o, "voimakkuus", 1, 100) if "voimakkuus" in o else None, kohteet, aani))
+        # Palohälytys soi aina: jos puhe tai asetukset eivät kelpaa, soitetaan merkkiääni ja kerrotaan siitä vastauksessa.
+        if p.query.get("laji") == "palo":
+            try:
+                _laji, aani, voimakkuus, _kohteet = await _kuulutus(p)
+                varoitus = None
+            except (Virhe, web.HTTPRequestEntityTooLarge) as v:
+                aani = voimakkuus = None
+                varoitus = v.viesti if isinstance(v, Virhe) else "Ääni on liian suuri."
+                _LOKI.warning("Palokuulutuksen ääni ei kelpaa, soitetaan vain hälytysääni: %s", varoitus)
+            return web.json_response({**palvelu.kuuluta("palo", voimakkuus, None, aani), "varoitus": varoitus})
+        laji, aani, voimakkuus, kohteet = await _kuulutus(p)
+        return web.json_response(palvelu.kuuluta(laji, voimakkuus, kohteet, aani))
 
     @r.post("/api/v1/palo/ohi")
     async def palo_ohi(_p):

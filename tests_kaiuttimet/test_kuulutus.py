@@ -132,7 +132,7 @@ async def test_musiikki_vaimenee_ja_palaa(koti, bluez, laji, osuus):  # noqa: F8
 
 async def test_kelvoton_aani_ja_laji(talo, bluez):
     ots = {"Content-Type": "audio/wav"}
-    for data, p in ((b"ei wav", {"laji": "palo"}), (puhe(61, taajuus=8000), {"laji": "muu"}), (puhe(), {"laji": "juhla"}),
+    for data, p in ((b"ei wav", {"laji": "muu"}), (puhe(61, taajuus=8000), {"laji": "muu"}), (puhe(), {"laji": "juhla"}),
                     (puhe(), {"laji": "muu", "voimakkuus": "900"})):
         koodi, o = await talo("POST", "kuulutus", data=data, params=p, headers=ots)
         assert (koodi, o["virhe"]["koodi"]) == (400, "vaara_pyynto")

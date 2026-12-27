@@ -97,8 +97,10 @@ class Soitin:
             except asyncio.CancelledError:
                 raise
             except Exception as e:  # noqa: BLE001 — Music Assistant voi olla vasta käynnistymässä
-                _LOKI.info("Music Assistant ei vastaa (%s): %s", self.tieto.tunnus, type(e).__name__)
-                self.selite = "Music Assistantiin ei saada yhteyttä. Tarkista, että se on asennettu ja käynnissä."
+                selite = "Music Assistantiin ei saada yhteyttä. Tarkista, että se on asennettu ja käynnissä."
+                _LOKI.log(logging.DEBUG if self.selite == selite else logging.INFO, "Music Assistant ei vastaa (%s): %s",
+                          self.tieto.tunnus, type(e).__name__)
+                self.selite = selite
             self.yhdistetty = self.soi = False
             if asyncio.get_running_loop().time() - alku > 60:
                 viive = 1.0

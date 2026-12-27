@@ -21,6 +21,7 @@ _LOKI = logging.getLogger(__name__)
 _S16LE = 3
 _LIPUT = 0x2 | 0x8 | 0x200 | 0x2000   # INTERPOLATE_TIMING, AUTO_TIMING_UPDATE, DONT_MOVE, ADJUST_LATENCY
 _VALMIS_YHTEYS, _VALMIS_VIRTA = 4, 2
+OHJAUS_RAJA_S = 3
 
 
 class AaniVirhe(Exception):
@@ -135,44 +136,79 @@ class Virta:
             self._silmukka = None
 
 
-class Ohjaus:
-    """Nielut ja voimakkuudet. Kaikki kutsut yhdessä säikeessä, koska pulsectl ei ole säieturvallinen."""
+class _Tyosaie:
+    """Yksi säie ja yhteys, koska pulsectl ei ole säieturvallinen."""
 
     def __init__(self):
-        self._saie = ThreadPoolExecutor(1, thread_name_prefix="pulse")
-        self._pulse = None
+        self.saie = ThreadPoolExecutor(1, thread_name_prefix="pulse")
+        self.pulse = None
 
-    async def _aja(self, f, *a):
-        return await asyncio.get_running_loop().run_in_executor(self._saie, self._varmista, f, *a)
-
-    def _varmista(self, f, *a):
+    def aja(self, f, *a):
         try:
-            if self._pulse is None:
+            if self.pulse is None:
                 p = pulsectl.Pulse("Klevra Kaiuttimet ohjaus", connect=False)
-                p.connect(autospawn=False, timeout=5)
-                self._pulse = p
-            return f(self._pulse, *a)
+                p.connect(autospawn=False)      # ei timeout=: pulsectl odottaisi sen aina täyteen. Raja on _aja-metodissa.
+                self.pulse = p
+            return f(self.pulse, *a)
         except pulsectl.PulseIndexError:
             raise AaniVirhe("kaiuttimen ääntä ei löydy") from None
         except (pulsectl.PulseError, pulsectl.PulseLoopStop, OSError) as e:
-            vanha, self._pulse = self._pulse, None
-            if vanha is not None:
-                try:
-                    vanha.close()
-                except Exception:  # noqa: BLE001
-                    pass
+            self.sulje()
             raise AaniVirhe(str(e) or type(e).__name__) from None
 
-    async def nielut(self):
-        """{Bluetooth-osoite: {nimi, voimakkuus, mykistetty}}. Vain Bluetooth-nielut."""
+    def sulje(self):
+        vanha, self.pulse = self.pulse, None
+        if vanha is not None:
+            try:
+                vanha.close()
+            except Exception:  # noqa: BLE001
+                pass
+
+
+class Ohjaus:
+    """Nielut ja voimakkuudet. Jokaisella kaiuttimella on oma säie ja aikaraja, joten jumiutunut kaiutin ei pysäytä muita."""
+
+    def __init__(self):
+        self._saikeet = {}
+        self._aiempi_oletus = None
+
+    async def _aja(self, kohde, f, *a):
+        t = self._saikeet.get(kohde)
+        if t is None:
+            t = self._saikeet[kohde] = _Tyosaie()
+        try:
+            return await asyncio.wait_for(asyncio.get_running_loop().run_in_executor(t.saie, t.aja, f, *a), OHJAUS_RAJA_S)
+        except TimeoutError:
+            # Säie jää odottamaan; seuraava kutsu saa uuden säikeen ja uuden yhteyden.
+            if self._saikeet.get(kohde) is t:
+                del self._saikeet[kohde]
+            t.saie.shutdown(wait=False, cancel_futures=True)
+            raise AaniVirhe("ääni ei vastannut ajoissa") from None
+
+    async def nielut(self, omat=()):
+        """{Bluetooth-osoite: {nimi, voimakkuus, mykistetty}}. `omat` = osoitteet, jotka eivät saa olla järjestelmän oletusulostulo."""
         def lue(p):
-            ulos = {}
-            for s in p.sink_list():
+            ulos, kaikki = {}, p.sink_list()
+            for s in kaikki:
                 osoite = _osoite(s)
                 if osoite:
                     ulos[osoite] = {"nimi": s.name, "voimakkuus": round(s.volume.value_flat * 100), "mykistetty": bool(s.mute)}
+            self._palauta_oletus(p, kaikki, {ulos[o]["nimi"] for o in omat if o in ulos})
             return ulos
-        return await self._aja(lue)
+        return await self._aja(None, lue)
+
+    def _palauta_oletus(self, p, kaikki, omat):
+        """Home Assistantin PulseAudio tekee juuri yhdistyneestä kaiuttimesta oletusulostulon (module-switch-on-connect).
+        Silloin muiden lisäosien äänet siirtyisivät siihen, joten aiempi oletus palautetaan."""
+        nyt = p.server_info().default_sink_name
+        if nyt not in omat:
+            self._aiempi_oletus = nyt
+            return
+        muut = {s.name: s for s in kaikki if s.name not in omat}
+        uusi = muut.get(self._aiempi_oletus) or next((s for s in muut.values() if _osoite(s) is None), None)
+        if uusi is not None:
+            p.sink_default_set(uusi)
+            _LOKI.info("Oletusulostulo palautettu: %s", uusi.name)
 
     async def aseta(self, nielu, voimakkuus=None, mykistetty=None):
         def tee(p):
@@ -181,7 +217,7 @@ class Ohjaus:
                 p.volume_set_all_chans(s, max(0, min(100, voimakkuus)) / 100)
             if mykistetty is not None:
                 p.mute(s, mykistetty)
-        await self._aja(tee)
+        await self._aja(nielu, tee)
 
     async def varmista_a2dp(self, osoite):
         """Kaiutin, jossa on mikrofoni, voi jäädä puheluprofiiliin. Vaihda musiikkiprofiiliin, jos sellainen on tarjolla."""
@@ -195,15 +231,13 @@ class Ohjaus:
                 profiili = next((x for x in kortti.profile_list if x.name.replace("-", "_").startswith("a2dp_sink") and getattr(x, "available", 1)), None)
                 if profiili:
                     p.card_profile_set(kortti, profiili)
-        await self._aja(tee)
+        await self._aja(osoite, tee)
 
     async def sulje(self):
-        def tee():
-            if self._pulse is not None:
-                self._pulse.close()
-                self._pulse = None
-        await asyncio.get_running_loop().run_in_executor(self._saie, tee)
-        self._saie.shutdown(wait=False)
+        saikeet, self._saikeet = self._saikeet, {}
+        for t in saikeet.values():
+            t.saie.submit(t.sulje)
+            t.saie.shutdown(wait=False)
 
 
 def _osoite(s):

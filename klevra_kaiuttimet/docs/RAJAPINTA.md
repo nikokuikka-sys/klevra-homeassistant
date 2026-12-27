@@ -16,7 +16,7 @@ Kentät voivat lisääntyä v1:ssä, mutta nykyisiä ei poisteta eikä niiden me
   etäyhteyden tunnelitokenin, ja käynnistää lisäosan uudelleen. **Tyhjä avain = rajapinta kiinni**, vain ingress toimii.
 - Sovellus (iPhone) ei kutsu tätä suoraan eikä saa avainta: pyyntö kulkee integraation kautta.
 - Muuttavat pyynnöt (`POST`, `PATCH`, `DELETE`) vaativat `Content-Type: application/json` (tai `audio/wav` kuulutuksessa), muuten 415. Tämä estää
-  vieraan verkkosivun lomakepyynnöt. Runko enintään 64 kt, kuulutuksen ääni enintään 6 Mt.
+  vieraan verkkosivun lomakepyynnöt. Runko enintään 64 kt, kuulutuksen ääni enintään 12 Mt (60 s, 48 kHz, stereo).
 
 ## Virheet
 
@@ -44,6 +44,8 @@ Virhevastaus on aina samaa muotoa. `viesti` ja `ohje` ovat valmista näytettäv�
 | `paritus_epaonnistui` | tehtävässä / tilassa | kaiutin hylkäsi parituksen tai paritus on vanhentunut |
 | `ei_aanilaite` | tehtävässä | laite ei vastaanota ääntä (A2DP) |
 | `aani_ei_valmis` | tehtävässä / tilassa | Bluetooth yhdistyi, mutta Home Assistantin ääni ei löytänyt kaiutinta |
+| `sovitin_taynna` | 409 | sovittimella on jo suositeltu määrä kaiuttimia; lisää silti kentällä `ylita_suositus: true` |
+| `aani_patkii` | tilassa | ääni myöhästyy toistuvasti; poistuu itsestään, kun toisto on taas ehjä |
 | `sisainen` | 500 | odottamaton virhe, lisäosan loki kertoo |
 
 ## Tehtävät (haku ja liittäminen)
@@ -67,15 +69,16 @@ Kaikki yhdellä kutsulla. Kysy 3–5 s välein, kun näkymä on auki.
 {
   "versio": "0.1.0", "rajapinta": 1,
   "sovittimet": [{"tunnus": "hci0", "osoite": "AA:BB:CC:00:00:01", "nimi": "homeassistant", "paalla": true, "vayla": "uart",
-                  "yhdistetty": 1, "suositus": 1, "huomautus": null}],
+                  "yhdistetty": 1, "lisatty": 1, "suositus": 1, "huomautus": null}],
   "musiikki": {"tila": "yhdistetty", "selite": "Music Assistant löytyi."},
   "kaiuttimet": [ { "…": "kaiutin, alla" } ],
   "halytys": {"kaikki_kuuluvat": false, "ei_kuulu": ["k_9b2e7710"], "palo_kaynnissa": false},
-  "haku": null
+  "haku": null, "bluetooth_virhe": null
 }
 ```
 
 `musiikki.tila`: `yhdistetty` | `osittain` | `ei_loydy` | `ei_kaiuttimia`. `haku`: käynnissä olevan haun tehtävän id tai `null`.
+`bluetooth_virhe`: `{koodi, viesti, ohje}` tai `null`, kun Bluetooth ei ole käytettävissä. Näytä `sovittimet[].huomautus` aina, kun se ei ole `null`.
 
 ### Kaiutin
 
@@ -113,6 +116,8 @@ Kaikki yhdellä kutsulla. Kysy 3–5 s välein, kun näkymä on auki.
    `kuuluvuus`: `hyva` | `kohtalainen` | `heikko` | `null`.
 
 2. `POST /api/v1/kaiuttimet` `{"osoite": "AA:BB:CC:12:34:56", "nimi": "Kylpyhuoneen kaiutin", "huone": "Kylpyhuone"}` → 202 tehtävä (`laji: "liita"`).
+   Valinnaiset: `sovitin` (haun tuloksesta) ja `ylita_suositus: true`. Laitteen oman sovittimen suositus on 1 kaiutin ja USB-sovittimen 3
+   (docs/RAJAT.md). Suosituksen täytyttyä vastaus on 409 `sovitin_taynna`: näytä `viesti` ja `ohje` ja tarjoa «Lisää silti».
    `nimi` 1–40 merkkiä pakollinen, `huone` 0–40. `vaihe`: `paritus` → `yhteys` → `aani` → `valmis`. Kun `valmis`, `tulos` on `{"kaiutin": {…}}`.
    Virheessä kaiutinta ei jää listalle, ja saman voi yrittää heti uudelleen.
 
@@ -139,18 +144,22 @@ ja mykistys palautuvat lopuksi.
 - Runko on joko ääni `Content-Type: audio/wav` (PCM 16 bit, 1–2 kanavaa, 8–48 kHz, enintään 60 s) ja asetukset kyselyssä, tai JSON ilman ääntä,
   jolloin soitetaan lisäosan oma merkkiääni.
 - Kysely tai JSON-kentät: `laji` = `palo` | `sauna` | `muu` (pakollinen), `voimakkuus` 1–100 (oletus palo 100, sauna 45, muu 40), `kaiuttimet` = tunnukset pilkulla erotettuina
-  (oletus kaikki; **palossa ohitetaan, aina kaikki**).
+  (oletus kaikki; tyhjä lista = ei yhtään; **palossa ohitetaan, aina kaikki**).
 - `palo` keskeyttää muut kuulutukset, hiljentää musiikin kokonaan ja soittaa hälytysäänen ennen puhetta. Muut odottavat vuoroaan; palon aikana ne hylätään.
   Musiikki pysyy hiljaa ja voimakkuus nostettuna `POST /api/v1/palo/ohi` -kutsuun asti, kuitenkin enintään 90 s viimeisestä palokuulutuksesta.
   Lähetä palokuulutus uudelleen 30 s välein, kunnes hälytys kuitataan.
+- **Palohälytys soi aina.** Jos puhe ei kelpaa (väärä muoto, liian pitkä tai suuri), vastaus on silti 200, hälytysääni soi ja `varoitus` kertoo syyn.
+  Anna `laji=palo` kyselyssä, kun lähetät ääntä. Muissa lajeissa kelvoton ääni on 400.
 - Katkenneeseen kaiuttimeen yritetään palossa heti uudelleen yhteyttä.
 
 ```json
-{"kuulutus": {"id": "a_77e0", "laji": "palo"},
+{"kuulutus": {"id": "a_77e0", "laji": "palo"}, "varoitus": null,
  "kaiuttimet": [{"tunnus": "k_5d02c1aa", "nimi": "Kylpyhuoneen kaiutin", "kuuluu": true, "syy": null, "selite": null},
                 {"tunnus": "k_9b2e7710", "nimi": "Eteinen", "kuuluu": false, "syy": "ei_tavoitettavissa",
                  "selite": "Ei tavoitettavissa, hälytys ei kuulu tästä kaiuttimesta."}]}
 ```
+
+`syy` voi olla myös `varattu`: tärkeämpi kuulutus on käynnissä tai jono on täynnä.
 
 `kuuluu: true` tarkoittaa, että ääni lähetettiin yhdistettyyn kaiuttimeen. Bluetooth ei kerro, kuuliko sen kukaan. Vastaus on 200, vaikka osa ei kuulu:
 kutsuja näyttää `kuuluu: false` -rivit. Jos yhtään kaiutinta ei ole, lista on tyhjä.

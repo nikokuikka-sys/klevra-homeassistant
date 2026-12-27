@@ -20,6 +20,8 @@ PALA_MS = 20
 HYPPY_US = 30_000        # tätä isompi ero korjataan kerralla
 HIENO_US = 2_000         # tätä pienempää ei korjata
 LOPPU_US = 400_000       # virran päättyessä soitetaan vielä tämän verran, jotta puheen viimeinen sana ei leikkaudu
+JONO_MAX_US = 20_000_000 # jonossa enintään näin pitkä pätkä: ilman kaiutinta muisti ei saa kasvaa
+JONO_MAX_KPL = 4000
 SULJE_S = 3.0            # hiljainen virta suljetaan, jotta Bluetooth lepää eikä häiritse BLE-antureita
 
 
@@ -50,6 +52,8 @@ class Jono:
         data = data[:len(data) - len(data) % self.kehys]
         if data:
             self.palat.append([aika, data, 0])
+            while len(self.palat) > JONO_MAX_KPL or aika - self.palat[0][0] > JONO_MAX_US:
+                self.palat.popleft()
 
     def tyhjenna(self, alkaen=None):
         """Poista kaikki tai hetkestä `alkaen` (palvelimen aikaa) eteenpäin."""

@@ -69,11 +69,18 @@ class Kaiutin:
         self.kerta = 0
         self.seuraava = None            # monotoninen aika seuraavaan yritykseen
         self.lukko = asyncio.Lock()
+        self.vaimennus = 1.0
+        self.tasoversio = 0             # kasvaa, kun me itse muutamme tasoa
+        self.luettu = None
         a = palvelu.asetukset
-        self.soitin = Soitin(tieto, a.ma_osoite, a.data,
-                             lambda nyt, aika: Toistin(tieto.tunnus, nyt, aika, palvelu.virta),
+        self.soitin = Soitin(tieto, a.ma_osoite, a.data, self._uusi_toistin,
                              self._maalta, a.isanta, a.omat)
         self.kuuluttaja = Kuuluttaja(tieto.tunnus, lambda: self.nielu, self._aseta, self.palauta_taso, self._musiikki, palvelu.virta)
+
+    def _uusi_toistin(self, nyt, aika):
+        t = Toistin(self.tieto.tunnus, nyt, aika, self.p.virta)
+        t.vaimennus = self.vaimennus    # kesken palohälytyksen yhdistyvä soitin aloittaa hiljaa
+        return t
 
     # ── Tila ──
 
@@ -120,12 +127,14 @@ class Kaiutin:
         verran (PulseAudion voimakkuus on kuutiollinen), ja mykistetyn kaiuttimen musiikki pysyy mykkänä."""
         if taso is not None:
             kerroin = 0.0 if self.tieto.mykistetty else kerroin * min(1.0, self.tieto.voimakkuus / taso) ** 3
+        self.vaimennus = kerroin
         if self.soitin.toistin:
             self.soitin.toistin.vaimennus = kerroin
 
     async def _aseta(self, voimakkuus, mykistetty):
         if not self.nielu:
             raise AaniVirhe("kaiutin ei ole yhteydessä")
+        self.tasoversio += 1
         await self.p.ohjaus.aseta(self.nielu, voimakkuus, mykistetty)
 
     async def palauta_taso(self):
@@ -144,7 +153,7 @@ class Kaiutin:
         self.p.tausta(self._otettu(laji))
 
     async def _otettu(self, laji):
-        self.p.varasto.tallenna()
+        self.p.tallenna_pian()
         if laji in ("voimakkuus", "mykistetty"):
             if not self.kuuluttaja.varattu:
                 try:
@@ -169,6 +178,19 @@ class Palvelu:
         self._palokuulutus = None
         self._taustat = set()
         self._heraa = asyncio.Event()
+        self._tallennus = None
+
+    def tallenna_pian(self):
+        """Liukusäädin lähettää kymmeniä muutoksia: kirjoita muistikortille kerran, kun ne ovat tauonneet."""
+        if self._tallennus:
+            self._tallennus.cancel()
+        self._tallennus = asyncio.get_running_loop().call_later(2, self._tallenna_nyt)
+
+    def _tallenna_nyt(self):
+        if self._tallennus:
+            self._tallennus.cancel()
+            self._tallennus = None
+            self.varasto.tallenna()
 
     def tausta(self, kutsu):
         t = asyncio.get_running_loop().create_task(kutsu)
@@ -200,6 +222,7 @@ class Palvelu:
         for t in list(self._taustat):
             t.cancel()
         await asyncio.gather(*self._taustat, return_exceptions=True)
+        self._tallenna_nyt()
         for k in self.kaiuttimet.values():
             k.kuuluttaja.palo = False          # taso palautuu ennen sammumista
             await k.kuuluttaja.pysayta()
@@ -219,7 +242,7 @@ class Palvelu:
                     await self.palo_ohi()
                 self._siivoa()
             except AaniVirhe as e:
-                _LOKI.info("Ääni ei vastaa: %s", e)
+                _LOKI.info("Home Assistantin ääni ei vastaa: %s", e)      # koskee kaikkia: nielujen luku epäonnistui
                 for k in self.kaiuttimet.values():
                     await self._irrota(k)
                 await asyncio.sleep(3)
@@ -235,31 +258,48 @@ class Palvelu:
     async def _tahdista(self):
         if not self.kaiuttimet:
             return
-        nielut = await self.ohjaus.nielut()
-        for k in list(self.kaiuttimet.values()):
-            n = nielut.get(k.tieto.osoite) if k.bluetooth else None
-            if n is None:
+        versiot = {t: k.tasoversio for t, k in self.kaiuttimet.items()}
+        nielut = await self.ohjaus.nielut([k.tieto.osoite for k in self.kaiuttimet.values()])
+
+        async def yksi(t, k):
+            try:
+                await self._tahdista_yksi(k, nielut.get(k.tieto.osoite) if k.bluetooth else None, versiot.get(t))
+            except AaniVirhe as e:
+                _LOKI.warning("Kaiuttimen %s ääni ei vastaa: %s", t, e)
                 await self._irrota(k)
-                if k.bluetooth:
-                    await self.ohjaus.varmista_a2dp(k.tieto.osoite)
-                self._aikatauluta(k)
-                continue
-            if k.nielu != n["nimi"]:
-                k.nielu, k.virhe, k.kerta, k.seuraava = n["nimi"], None, 0, None
+            except Exception:  # noqa: BLE001 — yhden kaiuttimen virhe ei saa koskea muita
+                _LOKI.exception("Kaiuttimen %s valvonta epäonnistui", t)
+        await asyncio.gather(*(yksi(t, k) for t, k in list(self.kaiuttimet.items())))
+
+    async def _tahdista_yksi(self, k, n, versio):
+        if n is None:
+            await self._irrota(k)
+            self._aikatauluta(k)
+            if k.bluetooth:
+                await self.ohjaus.varmista_a2dp(k.tieto.osoite)
+            return
+        if k.nielu != n["nimi"]:
+            k.nielu, k.virhe, k.kerta, k.seuraava = n["nimi"], None, 0, None
+            _LOKI.info("Kaiutin %s on valmis.", k.tieto.tunnus)
+            if self.palo_asti and self._palokuulutus:
+                k.kuuluttaja.lisaa(self._palokuulutus)     # palohälytys on käynnissä: kaiutin mukaan heti
+            elif not k.kuuluttaja.varattu:
                 await k.palauta_taso()
-                _LOKI.info("Kaiutin %s on valmis.", k.tieto.tunnus)
-                if self.palo_asti and self._palokuulutus:
-                    k.kuuluttaja.lisaa(self._palokuulutus)     # palohälytys on käynnissä: kaiutin mukaan heti
-            elif not k.kuuluttaja.varattu and (n["voimakkuus"], n["mykistetty"]) != (k.tieto.voimakkuus, k.tieto.mykistetty):
-                # Kaiuttimen omat napit. Kaksi samaa lukemaa peräkkäin, ettei oma muutos kesken matkan näytä käyttäjän muutokselta.
-                if getattr(k, "_luettu", None) == n:
-                    k.tieto.voimakkuus, k.tieto.mykistetty = n["voimakkuus"], n["mykistetty"]
-                    self.varasto.tallenna()
-                    await k.soitin.ilmoita()
-            k._luettu = n
-            await k.soitin.kaynnista(k.nielu)
-            if k.soitin.soi and k.soitin.toistin and k.soitin.toistin.patkii():
-                k.aseta_virhe(Virhe("aani_patkii"))
+        elif k.kuuluttaja.varattu or versio != k.tasoversio:
+            n = None                                       # luettu taso on meidän omamme (kuulutus), ei käyttäjän
+        elif (n["voimakkuus"], n["mykistetty"]) != (k.tieto.voimakkuus, k.tieto.mykistetty):
+            # Kaiuttimen omat napit. Kaksi samaa lukemaa peräkkäin, ettei oma muutos kesken matkan näytä käyttäjän muutokselta.
+            if k.luettu == n:
+                k.tieto.voimakkuus, k.tieto.mykistetty = n["voimakkuus"], n["mykistetty"]
+                self.varasto.tallenna()
+                await k.soitin.ilmoita()
+        k.luettu = n
+        await k.soitin.kaynnista(k.nielu)
+        patkii, oli = k.soitin.toistin is not None and k.soitin.toistin.patkii(), (k.virhe or {}).get("koodi") == "aani_patkii"
+        if patkii and not oli:
+            k.aseta_virhe(Virhe("aani_patkii"))
+        elif oli and not patkii:
+            k.virhe = None
 
     async def _irrota(self, k):
         if k.nielu is not None:
@@ -529,8 +569,8 @@ class Palvelu:
             raise Virhe("vaara_pyynto", "Kuulutuksen laji on palo, sauna tai muu.")
         palo = laji == "palo"
         kaikki = [self.kaiuttimet[t] for t in self.varasto.kaiuttimet]
-        if tunnukset and not palo:
-            kaikki = [self.kaiutin(t) for t in tunnukset]
+        if tunnukset is not None and not palo:
+            kaikki = [self.kaiutin(t) for t in dict.fromkeys(tunnukset)]
         kuulutus = Kuulutus(laji, voimakkuus or LAJIT[laji], [MERKIT[laji]] + ([aani] if aani else []))
         if palo:
             self.palo_asti = time.monotonic() + PALO_PITO_S
