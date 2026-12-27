@@ -463,3 +463,22 @@ async def test_vajaa_valikoima(talo, bluez, kielet):
         await talo.p.kaiuttimet[x["tunnus"]].kuuluttaja.pysayta()
     o = (await talo("POST", "kuulutus", {"laji": "palo", "avain": "palo_kaasu", "halytys": "1"}))[1]
     assert o["valmis"] is True and talo.p._palokuulutus.toisto
+
+
+@pytest.mark.parametrize("laji", ["palo", "vesi"])
+async def test_kuitattu_kuulutus_ei_palaa_uuden_halytyksen_puheen_peraan(talo, bluez, kielet, laji):
+    x = await talo.lisaa(bluez.lisaa(Kaiutin(A, "E")), "Olohuone")
+    kk = talo.p.kaiuttimet[x["tunnus"]].kuuluttaja
+    await talo("POST", "kuulutus", HALYTYS[laji])
+    await talo("POST", f"{laji}/ohi", {"halytys": "1"})
+    await odota(lambda: kk.nyt is None, 3)
+    alut, aito = [], kk._yksi
+
+    async def yksi(v):
+        alut.append(v.toisto)
+        return await aito(v)
+    kk._yksi = yksi
+    await talo("POST", "kuulutus", data=puhe(1), params={"laji": laji, "halytys": "2", "vali_s": "30"}, headers=WAV)
+    await odota(lambda: alut and kk.nyt is None and not kk.jono, 10, "puhe soi kerran")
+    await asyncio.sleep(1)
+    assert alut == [False], "vanhan hälytyksen äänite ei jatka"
