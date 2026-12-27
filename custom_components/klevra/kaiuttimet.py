@@ -245,6 +245,17 @@ async def puhe_wav(hass, puhe, t):
 
 # ── Home Assistant -kerros ───────────────────────────────────────────────
 
+async def _kauppapyynto(hass, polku, runko=None):
+    from aiohttp import ClientTimeout
+
+    await etayhteys._supervisor(hass)._client.post(polku, json=runko, timeout=ClientTimeout(total=KAUPPA_RAJA_S))
+
+
+async def hae_kauppa(hass):
+    """Supervisor hakee lisäosien uudet versiot. Ei asenna mitään."""
+    await _kauppapyynto(hass, "store/reload")
+
+
 class Kaiuttimet:
     def __init__(self, hass, kello=time.time, nuku=asyncio.sleep):
         from homeassistant.helpers.storage import Store
@@ -418,7 +429,7 @@ class Kaiuttimet:
             KESKEN["valmis"] = time.time()
 
     async def _asenna_vaiheet(self):
-        vanha = self.kaytossa and await self._rajapinta() == 0
+        kunnossa = self.kaytossa and bool(await self._rajapinta())
         slug, tuore = await self._kaupasta()
         if not slug:
             raise KaiutinVirhe("lisaosa_puuttuu", "Klevra Kaiuttimia ei löytynyt Home Assistantin sovelluskaupasta.", "Yritä myöhemmin uudelleen.")
@@ -430,12 +441,19 @@ class Kaiuttimet:
                 await self._kauppa()
             await m.async_install_addon()
             info = await m.async_get_addon_info()
-        elif vanha:
-            self._vaihe = "Päivitetään Klevra Kaiuttimia…"
+        elif not kunnossa:
+            # 1.161.1 (Nikon koti 27.12.2026): lisäosa 0.1.1 torjui Klevran, ja korjaus 0.1.2 olisi pitänyt hakea käsin. Lisäosa, johon ei saada
+            # yhteyttä, päivitetään aina, kun kaupassa on uudempi. Ajan tasalla olevaan ei kosketa.
             if not tuore:
                 await self._kauppa()
-            await m.async_update_addon()
-            info = await m.async_get_addon_info()
+                info = await m.async_get_addon_info()
+            if getattr(info, "update_available", False):
+                self._vaihe = "Päivitetään Klevra Kaiuttimia…"
+                try:
+                    await m.async_update_addon()
+                except Exception as e:  # noqa: BLE001 — vanhakin versio käynnistetään; jos sekään ei vastaa, virhe kerrotaan lopussa
+                    _LOGGER.warning("Klevra-kaiuttimet: lisäosan päivitys ei onnistunut (%s)", type(e).__name__)
+                info = await m.async_get_addon_info()
         self._vaihe = "Käynnistetään Klevra Kaiuttimia…"
         asetukset = dict(getattr(info, "options", None) or {})
         kaynnissa = etayhteys._tila(info) == "running"
@@ -467,9 +485,7 @@ class Kaiuttimet:
 
     async def _pitka(self, polku, runko=None):
         """Kaupan toiminto pitkällä aikarajalla (sama tapa kuin kauppa.lisaa_varasto)."""
-        from aiohttp import ClientTimeout
-
-        await etayhteys._supervisor(self.hass)._client.post(polku, json=runko, timeout=ClientTimeout(total=KAUPPA_RAJA_S))
+        await _kauppapyynto(self.hass, polku, runko)
 
     async def _kaupasta(self):
         """(slug, haettiinko kauppa juuri). Jos kauppa ei vielä tunne lisäosaa, luettelo haetaan uudelleen tai varasto lisätään."""

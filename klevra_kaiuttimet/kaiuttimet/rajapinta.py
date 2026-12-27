@@ -11,6 +11,7 @@ from pathlib import Path
 from aiohttp import web
 
 from .kuulutus import PALO_VALI_MAX_S, lue_wav
+from .verkko import tama_laite
 from .virheet import Virhe
 
 _LOKI = logging.getLogger(__name__)
@@ -40,7 +41,7 @@ def valikerros(asetukset):
     verkko = ipaddress.ip_network(asetukset.sisaverkko)
 
     def sallittu(pyynto):
-        """Vain Supervisorin välityspalvelin, tai sisäverkko oikealla avaimella. Otsakkeisiin (X-Forwarded-For) ei luoteta."""
+        """Vain Supervisorin välityspalvelin, tai sisäverkko ja tämä laite oikealla avaimella. Otsakkeisiin (X-Forwarded-For) ei luoteta."""
         lahde = pyynto.remote or ""
         if lahde in asetukset.ingress:
             return
@@ -48,7 +49,7 @@ def valikerros(asetukset):
             sisalla = ipaddress.ip_address(lahde) in verkko
         except ValueError:
             sisalla = False
-        if not sisalla or not pyynto.path.startswith("/api/"):
+        if not (sisalla or tama_laite(lahde)) or not pyynto.path.startswith("/api/"):
             raise Virhe("ei_lupaa")
         annettu = pyynto.headers.get("Authorization", "").removeprefix("Bearer ").strip()
         if len(asetukset.avain) < AVAIN_MIN or not hmac.compare_digest(annettu.encode("utf-8", "surrogateescape"), asetukset.avain.encode()):

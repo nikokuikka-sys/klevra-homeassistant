@@ -19,6 +19,8 @@ VIRHEET = {
     "ei_vastaa": (504, "Kaiutin ei vastaa. Se on ehkä sammuksissa tai yhteydessä toiseen laitteeseen.",
                   "Kytke kaiuttimeen virta ja tuo se lähemmäs. " + VAPAUTA),
     "varattu_toisella": (409, "Kaiutin on ehkä yhteydessä toiseen laitteeseen.", VAPAUTA + " " + PARITUSTILA),
+    "yhteys_katkesi": (409, "Kaiutin hyväksyi liittämisen, mutta katkaisi yhteyden.",
+                       "Pidä kaiutin päällä ja lähellä ja yritä uudelleen. " + VAPAUTA),
     "paritus_epaonnistui": (409, "Kaiutin ei hyväksynyt liittämistä.", PARITUSTILA + " " + VAPAUTA),
     "ei_aanilaite": (409, "Laite ei ole kaiutin tai kuulokkeet.", "Valitse listalta toinen laite."),
     "aani_ei_valmis": (409, "Kaiutin yhdistyi, mutta ääni ei ole vielä valmis.",

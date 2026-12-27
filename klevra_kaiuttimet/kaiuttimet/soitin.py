@@ -23,6 +23,7 @@ from aiosendspin.noise.pairing_token import PSKPairingToken, encode_psk_token
 from aiosendspin.noise.trust_store import FileClientPairingStore, PairingPsk
 
 from . import VERSIO
+from .verkko import tama_laite
 
 _LOKI = logging.getLogger(__name__)
 
@@ -165,7 +166,7 @@ class Soitin:
         tunniste = encode_psk_token(PSKPairingToken(a.identity.peer_id, b64url_decode(self.tieto.paritusavain)))
 
         async def anna(pyynto):
-            if pyynto.remote not in self.sallitut:
+            if pyynto.remote not in self.sallitut and not tama_laite(pyynto.remote):
                 raise web.HTTPForbidden
             return web.Response(text=tunniste)
 

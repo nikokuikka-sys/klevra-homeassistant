@@ -347,7 +347,9 @@ HUONEEN_VALOT_OHITA_MAX = 50   # huoneen_valot: Varttivahdin ohitettavien valoje
 # 1.161.0 (Niko 27.12.2026, HALLINTA 138 ennallaan): Bluetooth-kaiuttimet sovelluksesta (kaiuttimet.py, lisäosa «Klevra Kaiuttimet»): asennus,
 # haku, liittäminen, nimi, voimakkuus, kokeiluääni ja unohtaminen. Palohälytys kuuluu suoraan näistä kaiuttimista, ja saunan «lämpenee» ja «lämmin»
 # myös niistä kaiuttimista, joihin kodin automaatio ei kuuluta. Palvelin tunnistaa nämä integraation versiosta.
-LISAOSA_VERSIO = "1.161.0"
+# 1.161.1 (Niko 27.12.2026, HALLINTA 138 ennallaan): kaiuttimien «Yhdistä» päivittää Klevra Kaiuttimet -lisäosan, johon ei saada yhteyttä, ja
+# Päivitykset-sivun avaus hakee lisäosien uudet versiot (enintään kerran 5 minuutissa).
+LISAOSA_VERSIO = "1.161.1"
 #    HALLINTA 82 (Home 7, Home 1 18.12.2026; versionumero annetaan julkaisussa): lataus_aikataulu – laturin älylataus kotona
 #    (Shelly EVE01 HA:n kautta): virtaraja (number.*, A) ja latauskytkin (switch.*, SAMA laite) jaksoittain, enintään 6 h, palautus ja käsin-ohitus 2 h.
 #    HALLINTA 83 (Home 9, Home 1 18.12.2026; versionumero annetaan julkaisussa): ilmanvaihto_profiili – Valloxin profiili ajastimella (vallox.set_profile).
