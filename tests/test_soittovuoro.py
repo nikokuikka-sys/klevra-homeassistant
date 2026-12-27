@@ -282,6 +282,37 @@ def test_siirto_vain_jaettujen_ja_saman_music_assistantin_valilla(koti):
     assert koti.siirra()["syy"] == "siirto_ei_kelpaa" and koti.kutsut == [] and koti.ilmoitukset == 3
 
 
+@pytest.mark.parametrize("mika", ["palo", "kuulutus"])
+def test_halytys_tai_kuulutus_pysaytyksen_aikana_estaa_uusinnan(koti, mika):
+    """Pysäytys voi kestää, ja sinä aikana alkanut palohälytys tai kuulutus ei saa jäädä musiikin alle."""
+    async def komento(nimi, **t):
+        koti.komennot.append(nimi)
+        if mika == "palo":
+            koti.hass.data["klevra_paloturva"] = N(p=N(aktiivinen=True))
+        else:
+            koti.tapahtuma("tts", "speak")
+    koti.mass.send_command = komento
+    koti.virheet = [ha_virhe()]
+    koti.soita()
+    assert koti.komennot == ["player_queues/stop"] and len(koti.kutsut) == 1
+
+
+def test_siirto_ei_katkaise_kuulutusta(koti):
+    koti.tapahtuma("tts", "speak")
+    assert koti.siirra()["syy"] == "kuulutus_kesken" and koti.kutsut == []
+    koti.s._kuulutus -= SV.KUULUTUS_S + 1
+    assert koti.siirra()["tila"] == "ok"
+
+
+def test_vanhentunut_siirto_ei_vaihda_huonetta(koti):
+    async def aja(ika):
+        async def laheta(d):
+            koti.kutsut.append(d)
+        return await koti.s.siirra(KEI, OSAT, laheta, koti.jaettu, ika_s=ika)
+    assert asyncio.run(aja(SV.JUURI_S + 1))["syy"] == "pyynto_vanhentunut" and koti.kutsut == []
+    assert asyncio.run(aja(2))["tila"] == "ok"
+
+
 def test_tulos_vanhenee(koti):
     koti.soita()
     koti.s.tulokset[0]["_aika"] -= SV.MUISTI_S + 1

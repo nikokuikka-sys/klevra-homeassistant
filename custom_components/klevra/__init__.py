@@ -1152,13 +1152,13 @@ class Klevrasilta:
             await kutsu(self.hass, *palvelu.split("."), d, blocking=True, context=komentokonteksti.uusi(self.hass))
 
         async def aja():
-            valinnat = {"tunnus": komento.get("id"),
+            valinnat = {"tunnus": komento.get("id"), "ika_s": komento.get("ika_s"),
                         "ilmoita": lambda: self.hass.async_create_background_task(self.laheta_heti([entiteetti]), "klevra_soiton_tulos")}
             try:
                 if palvelu == soittovuoro.SIIRTO:
                     await s.siirra(entiteetti, tiedot, laheta, self._jaettu, **valinnat)
                 else:
-                    await s.soita(entiteetti, tiedot, laheta, self._jaettu, ika_s=komento.get("ika_s"), **valinnat)
+                    await s.soita(entiteetti, tiedot, laheta, self._jaettu, **valinnat)
             except SuojattuVirhe:
                 _LOGGER.warning("Klevra: %s / %s hylattiin (laite_suojattu), ohitetaan", palvelu, entiteetti)
             except Exception as e:  # noqa: BLE001 — koodi on jo tuloksessa; Music Assistantin tekstiä ei kirjata

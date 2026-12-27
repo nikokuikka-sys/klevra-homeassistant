@@ -421,6 +421,9 @@ class Oppiva:
         """🧖 [Niko 27.12.2026: «Poisto käsin ei poistanut tilaa vaan se odotti viilennystä»]. Asukas lopetti saunan: tila päättyy heti.
         Kostea huone kuivataan heti, kuivassa palataan tavalliseen kosteusohjaukseen. Kuuma löylyhuone ei aloita tilaa uudelleen ennen kuin se on
         jäähtynyt. «paalle» = puhallin käyntiin kuivaamaan; None = ei ohjausta."""
+        kuuma = self.sauna_l if self.sauna_anturi else self.lampo
+        if self.tila != "sauna" and (kuuma is None or kuuma < self.aset["sauna_raja"] - 10):
+            return None                      # kylmä sauna: esto jättäisi seuraavan saunan tunnistamatta
         self.sauna_ohi, self.sauna_ohi_huippu = nyt, None
         if self.tila != "sauna":
             return None

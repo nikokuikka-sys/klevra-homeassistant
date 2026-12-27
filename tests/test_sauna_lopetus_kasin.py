@@ -72,6 +72,25 @@ def test_seuraava_sauna_tunnistetaan_jaahtymisen_jalkeen():
     assert o.tila == "sauna"
 
 
+def test_lopetus_kylmana_ei_esta_seuraavaa_saunaa():
+    o = O.Oppiva({})
+    o.sauna_anturi = True
+    for i in range(60):
+        o.havainto(T0 + i * 600, 40.0, 22.0, 24.0)
+    nyt = T0 + 60 * 600
+    assert o.lopeta_sauna(nyt) is None and o.sauna_ohi is None
+    o.havainto(nyt + 300, 40.0, 22.0, 45.0)
+    assert o.tila == "sauna"
+
+
+def test_kuuma_sauna_ilman_tilaa_estetaan():
+    """Puhallin kuivaa jo, kun asukas lopettaa: kuuma löylyhuone ei saa palauttaa saunatilaa."""
+    o, nyt = _sauna()
+    o.tila = "kuivaus"
+    o.lopeta_sauna(nyt + 60)
+    assert o.sauna_ohi is not None
+
+
 def test_esto_paattyy_viimeistaan_ja_sailyy_uudelleenkaynnistyksen_yli():
     o, nyt = _sauna(40.0)
     o.lopeta_sauna(nyt + 60)

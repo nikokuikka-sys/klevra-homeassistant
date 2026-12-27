@@ -349,7 +349,10 @@ HUONEEN_VALOT_OHITA_MAX = 50   # huoneen_valot: Varttivahdin ohitettavien valoje
 # myös niistä kaiuttimista, joihin kodin automaatio ei kuuluta. Palvelin tunnistaa nämä integraation versiosta.
 # 1.161.1 (Niko 27.12.2026, HALLINTA 138 ennallaan): kaiuttimien «Yhdistä» päivittää Klevra Kaiuttimet -lisäosan, johon ei saada yhteyttä, ja
 # Päivitykset-sivun avaus hakee lisäosien uudet versiot (enintään kerran 5 minuutissa).
-LISAOSA_VERSIO = "1.161.1"
+# 1.162.0 (Niko 27.12.2026, HALLINTA 138 ennallaan): musiikki vaihtuu ja siirtyy huoneesta toiseen, vaikka Spotify soi jo toisaalla; kappaleiden haku
+# ja jono (musiikki_haku, musiikki_jono); saunatilan lopetus käsin päättää myös puhaltimen odotuksen (puhallin_sauna_lopeta); viritys ei nollaa kesken
+# olevaa hälytystä; palohälytyksen varatie kaiuttimiin. 🔴 Palvelin ja sovellus tunnistavat nämä lisäosan versiosta: numero 139 avaisi julkaisemattomia.
+LISAOSA_VERSIO = "1.162.0"
 #    HALLINTA 82 (Home 7, Home 1 18.12.2026; versionumero annetaan julkaisussa): lataus_aikataulu – laturin älylataus kotona
 #    (Shelly EVE01 HA:n kautta): virtaraja (number.*, A) ja latauskytkin (switch.*, SAMA laite) jaksoittain, enintään 6 h, palautus ja käsin-ohitus 2 h.
 #    HALLINTA 83 (Home 9, Home 1 18.12.2026; versionumero annetaan julkaisussa): ilmanvaihto_profiili – Valloxin profiili ajastimella (vallox.set_profile).

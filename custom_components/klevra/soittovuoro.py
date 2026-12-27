@@ -138,9 +138,12 @@ class Soittovuoro:
         except Exception:  # noqa: BLE001 — tila epäselvä: mitään ei pysäytetä
             return True
 
+    def _kuuluttaa(self):
+        return time.monotonic() - self._kuulutus < KUULUTUS_S
+
     def _este(self, jono, jaettu):
         """Pitäjän soitin (entity_id), jos sen saa pysäyttää, muuten None."""
-        if self._palo() or time.monotonic() - self._kuulutus < KUULUTUS_S:
+        if self._palo() or self._kuuluttaa():
             return None
         eid = next((e.entity_id for e in self._rekisteri().values() if e.platform == MA and e.domain == "media_player" and e.unique_id == jono), None)
         return eid if eid is not None and jaettu(eid) and self._suojattu(eid) is None else None
@@ -192,14 +195,16 @@ class Soittovuoro:
                     raise
                 # Pitäjä voi olla jo samassa ryhmässä: se soi yhä, joten mistään ei siirrytty pois
                 t["siirretty_pois"] = eka if eka not in self._ryhma(kohde) else None
-                if self._n != n:             # pysäytyksen aikana tuli uudempi komento
+                if self._n != n or self._palo() or self._kuuluttaa():     # pysäytyksen aikana tuli uudempi komento, hälytys tai kuulutus
                     raise
                 await laheta(tiedot)         # 🔴 vain kerran
 
         return await self._odota(t, n, aja(), ilmoita)
 
-    async def siirra(self, eid, tiedot, laheta, jaettu, tunnus=None, ilmoita=lambda: None):
-        """Soiva musiikki toiseen huoneeseen: koko jono siirtyy soittimelta `source_player` soittimelle `eid`. Palauttaa tuloksen."""
+    async def siirra(self, eid, tiedot, laheta, jaettu, ika_s=None, tunnus=None, ilmoita=lambda: None):
+        """Soiva musiikki toiseen huoneeseen: koko jono siirtyy soittimelta `source_player` soittimelle `eid`. Palauttaa tuloksen.
+
+        Vanhentunut pyyntö (yhteyskatkon jälkeen) ei siirrä musiikkia, eikä siirto katkaise kuulutusta."""
         lahde = str(tiedot.get("source_player") or "")
         kelpaa = set(tiedot) - {"entity_id"} == {"source_player", "auto_play"} and tiedot["auto_play"] is True
         kelpaa = kelpaa and all(self.merkinta(x) is not None and jaettu(x) for x in (eid, lahde))
@@ -207,7 +212,8 @@ class Soittovuoro:
         kohde = self.johtaja(eid, jaettu) if kelpaa else eid
         lahde = self.johtaja(lahde, jaettu) if kelpaa else lahde
         syy = ("siirto_ei_kelpaa" if not kelpaa or a.config_entry_id != b.config_entry_id else "sama_ryhma" if kohde == lahde
-               else "palohalytys" if self._palo() else self._suojattu(lahde))
+               else "palohalytys" if self._palo() else "kuulutus_kesken" if self._kuuluttaa()
+               else "pyynto_vanhentunut" if isinstance(ika_s, (int, float)) and ika_s > JUURI_S else self._suojattu(lahde))
         t, n = self._alku(eid, kohde, tunnus)
         if syy:
             t["tila"], t["syy"] = "virhe", syy
