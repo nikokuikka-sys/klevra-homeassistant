@@ -363,6 +363,9 @@ HUONEEN_VALOT_OHITA_MAX = 50   # huoneen_valot: Varttivahdin ohitettavien valoje
 # Liitos toimii vain, kun palvelimen kytkin on päällä kodissa. Palvelin tunnistaa nämä lisäosan versiosta.
 # 1.166.0 (Niko 27.12.2026, HALLINTA 138 ennallaan): «Soi yhdessä muiden kanssa» (yhdessa.py): Google Cast -laite samaan ryhmään Klevran kaiuttimien
 # kanssa, viiveen säätö ja saman laitteen toiset soitinrivit. Palvelin ja sovellus tunnistavat tämän lisäosan versiosta.
+# 1.166.0 (Niko 27.12.2026, HALLINTA 138 ennallaan): äänitetyt kuulutukset kuunneltavaksi (kaiutin_kokeile: aani, luettelo), saunan ja palohälytyksen
+# äänitetty kuulutus puheen sijaan, valinnaiset tapahtumat (kaiuttimet_asetukset: tapahtumat, oletus pois) ja Bluetoothin luvut Klevran selvityksiin
+# (kaiutin_kunto: kaikki, bluetoothkunto.py). Ilman tiedostoja puhuu kodin puhepalvelu kuten ennen. Palvelin tunnistaa nämä lisäosan versiosta.
 LISAOSA_VERSIO = "1.166.0"
 #    HALLINTA 82 (Home 7, Home 1 18.12.2026; versionumero annetaan julkaisussa): lataus_aikataulu – laturin älylataus kotona
 #    (Shelly EVE01 HA:n kautta): virtaraja (number.*, A) ja latauskytkin (switch.*, SAMA laite) jaksoittain, enintään 6 h, palautus ja käsin-ohitus 2 h.
@@ -771,17 +774,17 @@ HALLINTA_TOIMINNOT = (
     # ── 🔊 Kaiuttimet (Niko 27.12.2026, kaiuttimet.py; HALLINTA 138 ennallaan, palvelin tunnistaa integraation versiosta 1.161.0). Ei Bluetooth-osoitteita. ──
     "kaiuttimet_tila",     # {} → {kaiuttimet_tila: {tila, kaiuttimet, halytys, …}}; vain luku
     "kaiuttimet_asenna",   # {vahvistettu: true} → {aloitettu}; asennus, päivitys, käynnistys ja avain taustalla
-    "kaiuttimet_asetukset",  # {sauna_kaikkiin?, hiljaiset?: {alku, loppu}|null} → {asetukset}
+    "kaiuttimet_asetukset",  # {sauna_kaikkiin?, hiljaiset?: {alku, loppu}|null, tapahtumat?: [avain]} → {asetukset}
     "kaiutin_haku",        # {kesto_s?} → {tehtava}
     "kaiutin_tehtava",     # {id, peru?} → {tehtava}
     "kaiutin_liita",       # {loyto, nimi, huone, ylita_suositus?} → {tehtava}
     "kaiutin_aseta",       # {tunnus, nimi?, huone?, viive_ms?, pida_hereilla?: true|false} → {kaiutin}
     "kaiutin_ohjaa",       # {tunnus, voimakkuus?, mykistetty?} → {kaiutin}
-    "kaiutin_kokeile",     # {tunnus} → {kaiutin}
+    "kaiutin_kokeile",     # {tunnus} → {kaiutin}; {luettelo: true, kieli?} → {kuulutukset}; {tunnus|"kaikki", aani, kieli?} → {kokeilu}; {aani, tapahtuma: true} → {tapahtuma}
     "kaiutin_yhdessa_tila",   # {} → {yhdessa: {soittimet: [{media_player, nimi, tila: paalla|pois|ei_tue|ei_tarjolla, soi, kaytossa, ryhmassa, viive_ms, sama_laite}], tyo}}; vain luku
     "kaiutin_yhdessa_aseta",  # {media_player, paalla, vahvistettu} → {aloitettu}; koe taustalla, epäonnistunut palautetaan
     "kaiutin_yhdessa_viive",  # {media_player, viive_ms: 0–5000} → {viive_ms}
-    "kaiutin_kunto",       # {tunnus} → {kunto: {havainnot: [{taso: ei|od|ok, teksti}], teksti}}; vain luku
+    "kaiutin_kunto",       # {tunnus} → {kunto: {havainnot: [{taso: ei|od|ok, teksti}], teksti}}; {kaikki: true} → {bluetooth} ilman osoitteita ja nimiä; vain luku
     "kaiutin_yhdista",     # {tunnus} → {tehtava}
     "kaiutin_katkaise",    # {tunnus} → {kaiutin}
     "kaiutin_unohda",      # {tunnus, vahvistus: true} → {poistettu}

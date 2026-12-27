@@ -109,7 +109,7 @@ class Lisaosa:
         self.tulos = {t: None if t in kuuluu else syy for t in ("k_1", "k_2")}
         self.virhe, self._omat, self.kesken, self.varoitus = virhe, omat, kesken, varoitus
         self._puhe, self.virheita, self.viive, self.vastaa = puhe, virheita, viive, True
-        self.kutsut, self.tiedot = [], []
+        self.kutsut, self.tiedot, self.valmis, self.tapahtumat = [], [], False, []
 
     def omat(self):
         if isinstance(self._omat, Exception):
@@ -129,8 +129,9 @@ class Lisaosa:
             await self.kuittaa()
         return self._puhe
 
-    async def kuuluta(self, laji, t, puhe=None):
+    async def kuuluta(self, laji, t, puhe=None, avain=None, huoneet=()):
         self.kutsut.append((laji, t))
+        self.tiedot.append({"avain": avain, "huoneet": huoneet})
         return await self._vastaus()
 
     async def laheta(self, laji, aani, **tiedot):
@@ -145,7 +146,12 @@ class Lisaosa:
         if self.virhe and self.virheita:
             self.virheita -= 1
             raise self.virhe
-        return self.tulos
+        t = K.Tulos(self.tulos)
+        t.valmis = self.valmis
+        return t
+
+    def ilmoita_tapahtuma(self, avain, huoneet=(), viive_s=0):
+        self.tapahtumat.append((avain, list(huoneet)))
 
     async def palo_ohi(self, halytys, jatkuu=lambda: True):
         if jatkuu():
@@ -182,7 +188,9 @@ def test_palo_kuuluu_kaikista_eika_mistaan_kahdesti():
     hass, _pt = palo(l)
     # Hälytysääni heti, puhe perään.
     assert l.kutsut == [HILJAA, PUHUU]
-    assert l.tiedot == [{"voimakkuus": 100, "halytys": str(int(T.Kello.t)), "vali_s": 30}] * 2
+    pohja = {"voimakkuus": 100, "halytys": str(int(T.Kello.t)), "vali_s": 30}
+    # Äänitetty kuulutus vain ilman puhetta, ettei kuulutus kuulu kahdesti.
+    assert l.tiedot == [{**pohja, "avain": "palo_savu", "huoneet": _pt.p.huoneet()}, pohja]
     assert kohteet(hass) == [["media_player.keittio"]]
     assert "media_player.olohuone" not in tasot(hass)      # voimakkuutta ei nosteta kahdesta paikasta
 
@@ -310,6 +318,35 @@ def test_toisto_lahtee_puheen_kanssa_kerralla():
     l.kutsut.clear()
     toisto(hass)
     assert l.kutsut == [PUHUU]
+
+
+def test_aanitetty_palokuulutus_korvaa_puheen():
+    l = Lisaosa()
+    l.valmis = True
+    hass, _pt = palo(l)
+    assert l.kutsut == [HILJAA] and kohteet(hass) == [["media_player.keittio"]]
+    l.kutsut.clear()
+    toisto(hass)
+    assert l.kutsut == [HILJAA] and l.tiedot[-1]["avain"] == "palo_savu"
+    # Tiedosto katosi: puhe tulee taas perään.
+    l.valmis = False
+    l.kutsut.clear()
+    toisto(hass)
+    assert l.kutsut == [HILJAA, PUHUU]
+
+
+def test_tapahtumat_lahtevat_lisaosalle_mutta_eivat_esta_ilmoitusta():
+    l = Lisaosa()
+    hass, pt = palo(l)
+    hass.aseta(SAVU, "off")
+    T.aja(hass)
+    assert l.tapahtumat == [("palo_ohi", [])]
+    pt._vuoto_ilmoitus("binary_sensor.koe")
+    assert l.tapahtumat[-1][0] == "vesivuoto"
+    l.ilmoita_tapahtuma = None                       # rikki: ilmoitus tehdään silti
+    n = len(pt.ilmoitukset)
+    pt._vuoto_ilmoitus("binary_sensor.koe")
+    assert len(pt.ilmoitukset) == n + 1
 
 
 def test_kadonnut_vastaus_seuraava_kuulutus_myos_lisaosalle():
