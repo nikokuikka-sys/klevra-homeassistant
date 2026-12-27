@@ -217,7 +217,7 @@ async def tila(hass, tiedot=None, c=None) -> dict:
     from . import spotify as sp
 
     connect = None
-    if spotify and hass.data.get(sp.KYTKIN) is True:
+    if spotify and (getattr(hass, "data", None) or {}).get(sp.KYTKIN) is True:
         try:
             connect = await sp.connect_tila(hass)
         except Exception:  # noqa: BLE001 — lisätieto ei kaada tilaa

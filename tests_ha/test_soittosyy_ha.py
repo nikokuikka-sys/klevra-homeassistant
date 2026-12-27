@@ -121,12 +121,18 @@ async def test_tili_soi_jo_toisessa_kaiuttimessa(hass, koti, ma):  # noqa: F811
         await koti.aja()
         await valmis(hass, koti, "virhe", syy)
         assert S.hae(hass).kuvaus()[0]["soitin"] == laite
+    koti.mass.players, koti.virhe = [], MaVirhe(29, "Spotify is already playing on Olohuone")
+    await koti.aja()
+    await valmis(hass, koti, "virhe", "spotify_varattu")            # koodi riittää, vaikka luettelo ei ole vielä tullut
+    koti.mass.players = [types.SimpleNamespace(name="Olohuone")]
     koti.virhe, ma.loki = MaVirhe(2, "x"), rivi("Spotify is already playing on Olohuone")
     await koti.aja()
     await valmis(hass, koti, "virhe", "spotify_varattu")            # pitkä lista: syy vain lokissa
     assert S.hae(hass).kuvaus()[0]["soitin"] == "Olohuone"
-    koti.virhe = None
+    koti.virhe, koti.portti = None, asyncio.Event()
     await koti.aja()
+    await valmis(hass, koti, "virhe", "spotify_varattu")            # Music Assistant yrittää yhä
+    koti.portti.set()
     await valmis(hass, koti, "soi")
     assert S.hae(hass).kuvaus()[0]["soitin"] is None
 
