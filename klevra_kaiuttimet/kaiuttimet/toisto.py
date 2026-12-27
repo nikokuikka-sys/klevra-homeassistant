@@ -22,7 +22,7 @@ HIENO_US = 2_000         # tätä pienempää ei korjata
 LOPPU_US = 400_000       # virran päättyessä soitetaan vielä tämän verran, jotta puheen viimeinen sana ei leikkaudu
 JONO_MAX_US = 20_000_000 # jonossa enintään näin pitkä pätkä: ilman kaiutinta muisti ei saa kasvaa
 JONO_MAX_KPL = 4000
-SULJE_S = 3.0            # hiljainen virta suljetaan, jotta Bluetooth lepää eikä häiritse BLE-antureita
+SULJE_S = 3.0            # hiljainen virta suljetaan, ettei tyhjää ääntä lasketa ja lähetetä turhaan
 
 
 def vaimenna(data, kerroin):

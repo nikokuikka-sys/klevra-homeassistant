@@ -1,0 +1,58 @@
+# Klevra Kaiuttimet
+
+Liittää Bluetooth-kaiuttimet Home Assistantiin. Jokainen kaiutin näkyy omana soittimenaan Music Assistantissa ja Home Assistantissa.
+
+> **Bluetooth-kaiutin ei ole palovaroitin.** Se voi sammua, mennä lepotilaan tai jäädä kuuluvuuden ulkopuolelle, eikä hälytys silloin kuulu siitä.
+> Pidä aina oikeat palovaroittimet käytössä.
+
+## Mitä tarvitset
+
+- Home Assistant OS ja laite, jossa on Bluetooth (esimerkiksi Raspberry Pi 4)
+- Music Assistant 2.11 tai uudempi samassa Home Assistantissa. Kuulutukset ja kokeiluääni toimivat ilman sitäkin.
+- Bluetooth-kaiutin. Yhtä kaiutinta varten ei tarvitse ostaa mitään.
+
+## Lisää kaiutin
+
+1. Jos kaiutin on ollut käytössä puhelimen tai tabletin kanssa, avaa sen laitteen Bluetooth-asetukset ja valitse **Unohda** tai **Katkaise**.
+2. Avaa **Kaiuttimet** Home Assistantin sivupalkista ja valitse **Lisää kaiutin**.
+3. Pidä kaiuttimen Bluetooth-painiketta pohjassa, kunnes valo vilkkuu. Valitse **Valo vilkkuu, etsi kaiutin**.
+4. Valitse kaiutin listalta. Kaksi samanlaista erottuu tunnisteesta, esimerkiksi `34:56`.
+5. Anna nimi ja huone, ja valitse **Liitä kaiutin**.
+6. Valitse **Kokeile ääntä** ja tarkista, että ääni tulee oikeasta kaiuttimesta.
+
+Kaiutin ilmestyy Music Assistantiin itsestään noin puolessa minuutissa.
+
+## Jos jokin ei toimi
+
+| Mitä näet | Mitä teet |
+|---|---|
+| Kaiuttimia ei löytynyt | Kaiutin ei ole paritustilassa tai se on kiinni toisessa laitteessa. Aloita kohdasta 1. |
+| Kaiutin on ehkä yhteydessä toiseen laitteeseen | Unohda tai katkaise kaiutin puhelimesta tai tabletista ja yritä uudelleen. |
+| Ei tavoitettavissa, hälytys ei kuulu tästä kaiuttimesta | Kytke kaiuttimeen virta. Yhteys palaa itsestään, tai valitse **Yhdistä nyt**. |
+| Musiikki odottaa Music Assistantia | Tarkista, että Music Assistant on käynnissä ja versio on vähintään 2.11. |
+| Ääni pätkii | Tuo kaiutin lähemmäs. Jos useampi kaiutin soi yhtä aikaa, tarvitaan ehkä USB-Bluetooth-sovitin. |
+| Kaiutin kuuluu muita jäljessä | Avaa kaiuttimen **Asetukset** ja suurenna viivettä. |
+
+Laitteen omalla Bluetoothilla suositus on yksi kaiutin. Toisen voi lisätä ja kokeilla. Lähteet ja sovitinmallit: `docs/RAJAT.md`.
+
+## Asetukset
+
+| Asetus | Merkitys |
+|---|---|
+| `music_assistant_osoite` | Oletus toimii, kun Music Assistant on samassa Home Assistantissa. |
+| `rajapinta_avain` | Klevran integraation avain, vähintään 32 merkkiä. Tyhjänä rajapinta on kiinni ja vain tämä sivu toimii. |
+
+## Oikeudet ja miksi
+
+| Oikeus | Miksi |
+|---|---|
+| `host_dbus` | Bluetooth-haku, paritus ja yhteys kulkevat Home Assistantin oman Bluetooth-palvelun kautta. |
+| `audio` | Ääni soitetaan Home Assistantin äänipalvelun kautta. |
+| `host_network` | Music Assistant hyväksyy soittimen itsestään vain laitteen sisäisestä osoitteesta. Lisäosa kuuntelee vain osoitetta `172.30.32.1`, ei kotiverkkoa. |
+
+Lisäosa ei pyydä pääsyä Supervisoriin, Home Assistantin rajapintaan, laitteisiin tai verkkoasetuksiin (`hassio_api`, `homeassistant_api`, `privileged`, `devices`).
+Se ei lähetä mitään internetiin.
+
+## Tiedot
+
+Kaiuttimien nimet, osoitteet ja soittimien avaimet ovat lisäosan omassa `/data`-kansiossa ja Home Assistantin varmuuskopiossa.
