@@ -53,8 +53,6 @@ _LAHDE = re.compile(r"spotify(--[A-Za-z0-9]{1,40})?")
 CONNECT = "spotify_connect"
 SOITTIMET = "connected_players"
 CONNECT_S = 180             # lisäys kokonaan: Music Assistant tarkistaa Spotifyn moottorin tallennuksessa
-KAIUTIN_S = 300             # uuden kaiuttimen odotus Music Assistantiin
-KAIUTIN_VALI_S = 5
 _CONNECT = re.compile(r"spotify_connect(--[A-Za-z0-9]{1,40})?")
 _VAHVISTUS = re.compile(r"(\w{1,40}):[0-9a-f]{32}", re.ASCII)
 _KOODIT = {12: "ma_versio_ei_tuettu", 20: "ma_kirjautuminen_estetty", 22: "ei_oikeutta"}
@@ -258,7 +256,6 @@ class Spotify:
         self._vahvistukset = self._varasto = None
         self._tyo = self._yhteys = self._sulku = None
         self.connect = None                # kaiuttimet Spotify-sovellukseen: {tila, kaiuttimia, syy} viimeisestä lisäyksestä
-        self._kaiutintyo, self._kaiuttimia, self._kaiutinraja = None, 0, 0.0
         self._raportti = None              # diagnostiikan oma yhteys: liitos voi olla samaan aikaan kesken
         self._vuoro = 0                    # kasvaa, kun kytkin menee pois: sitä ennen alkanut työ ei jatku, vaikka kytkin palaisi
         self._purettu = False
@@ -487,7 +484,6 @@ class Spotify:
         if paalla is True:
             return
         self._vuoro += 1
-        self._lopeta_odotus()
         if self.kesken and (self._sulku is None or self._sulku.done()):
             self._sulku = self._taustalle(self._lopeta("peruttu"), "klevra_spotify_sulku")
 
@@ -495,10 +491,7 @@ class Spotify:
         """Integraation purku: mikään ei jatku eikä ala tämän jälkeen."""
         self._purettu = True
         self._vuoro += 1
-        odotus = self._lopeta_odotus()
         await self._lopeta("peruttu")
-        if odotus is not None:
-            await asyncio.wait([odotus], timeout=SULKU_S * 3)
         y, self._yhteys = self._yhteys, None
         for yhteys in (y, self._raportti):      # aloitus, käyttöönotto tai raportti oli kesken: sen odottama vastaus katkeaa
             if yhteys is not None:
@@ -541,7 +534,7 @@ class Spotify:
 
     async def _aja(self, y, flow, askel):
         """Vie liitosta eteenpäin, kunnes se päättyy. Yhteys suljetaan aina."""
-        syy, paattynyt, liitetty = "ma_virhe", False, False
+        syy, paattynyt = "ma_virhe", False
         self._edellinen, self._automaattiset = None, set()
         try:
             async with asyncio.timeout(KOKO_S):
@@ -550,11 +543,7 @@ class Spotify:
                     if paattynyt or syy:
                         break
                     askel = await self._seuraava(y, flow)
-            if paattynyt and not syy:
-                # Lähde on tallessa: kaiuttimet perään samalla omistajan vahvistamalla yhteydellä. Niiden virhe tai peruutus ei kaada liitosta.
-                liitetty = True
-                self._vaihda("tyostaa")
-                await self._connect(y)
+            # 🔴 Kaiuttimia ei lisätä Spotify-sovellukseen tässä: se vaatii oman vahvistuksen (`spotify_connect`).
         except TimeoutError:
             syy = "aikaraja"
         except asyncio.CancelledError:
@@ -565,7 +554,6 @@ class Spotify:
         except Exception as e:  # noqa: BLE001 — viestissä voisi olla syötettä: vain laji
             _LOGGER.warning("Klevra-spotify: liitos keskeytyi (%s)", type(e).__name__)
         finally:
-            syy = None if liitetty else syy
             self._nollaa("virhe" if syy else "valmis", syy)
             if self._yhteys is y:
                 self._yhteys = None
@@ -708,47 +696,6 @@ class Spotify:
                     await y.komento("config/flows/abort", {"flow_id": flow}, SULKU_S)
                 except Exception:  # noqa: BLE001 — Music Assistant siivoaa itse 15 minuutissa
                     pass
-
-    async def uusi_kaiutin(self, tiedot):
-        """Omistaja liittää kaiutinta: kun se näkyy Music Assistantissa, se lisätään Spotify Connectiin. Virhe ei koske kaiuttimen liitosta."""
-        lupa = self._lupa()
-        await self._vahvistus("kaiutin_liita", tiedot)
-        self._kaiuttimia += 1
-        self._kaiutinraja = asyncio.get_running_loop().time() + KAIUTIN_S
-        if self._kaiutintyo is None or self._kaiutintyo.done():
-            self._kaiuttimia = 1
-            self._kaiutintyo = self._taustalle(self._odota_kaiutinta(lupa, set(klevran_soittimet(self.hass))), "klevra_spotify_kaiutin")
-
-    async def _odota_kaiutinta(self, lupa, vanhat):
-        try:
-            while asyncio.get_running_loop().time() < self._kaiutinraja:
-                await asyncio.sleep(KAIUTIN_VALI_S)
-                lupa()
-                uudet = set(klevran_soittimet(self.hass)) - vanhat
-                if not uudet or self.kesken:                   # kesken oleva liitos lisää kaiuttimet itse lopuksi: tarkistetaan sen jälkeen
-                    continue
-                vanhat |= uudet
-                self._kaiuttimia -= len(uudet)
-                if (await connect_tila(self.hass))["puuttuu"]:
-                    async with self._lukko:
-                        lupa()
-                        y = self._yhteys = await self._avaa_connect(lupa)
-                        try:
-                            await self._connect(y)
-                        finally:
-                            self._yhteys = None
-                            await y.sulje()
-                if self._kaiuttimia <= 0:
-                    return
-        except SpotifyVirhe as e:                              # Spotifya ei ole liitetty tai kytkin meni pois
-            _LOGGER.debug("Klevra-spotify: kaiutinta ei lisätty Spotifyyn (%s)", e)
-
-    def _lopeta_odotus(self):
-        t = self._kaiutintyo
-        if t is None or t.done():
-            return None
-        t.cancel()
-        return t
 
     async def _seuraava(self, y, flow):
         while True:

@@ -86,9 +86,8 @@ async def test_kuulutus_kuullaan_palvelukutsusta(koti):
     koti.hass.services.async_register("tts", "speak", puhu)
     SV.hae(koti.hass)
     await koti.hass.services.async_call("tts", "speak", {"message": "Ovikello"}, blocking=True)
-    koti.virheet = [1]
     await koti.aja("media_player.play_media", ika_s=0)
-    assert koti.pysaytetty == [] and koti.heti[-1][1]["koodi"] == 29
+    assert koti.pysaytetty == [] and koti.kutsut == [] and koti.heti[-1][1]["syy"] == "kuulutus_kesken"
 
 
 async def test_siirto(koti):

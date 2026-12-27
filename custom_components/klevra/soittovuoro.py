@@ -34,6 +34,7 @@ JONOSTA = "music_assistant.play_index"        # {tunnus}: Klevran oma nimi, Home
 VARATTU = 29                 # ProviderStreamHeldError
 ODOTUS_S = 10                # näin kauan vastausta odotetaan ennen kuin palvelimelle kerrotaan «kesken»
 KATTO_S = 60                 # vanha asiakas ei tunne koodia 29 eikä vastaa koskaan
+UUSINTA_IKA_S = 60          # hiljaiseksi jäänyttä soittoa ei aloiteta uudelleen, jos painalluksesta on tätä kauemmin
 JUURI_S = 15                 # vanhempi pyyntö ei pysäytä toista huonetta
 KUULUTUS_S = 60              # kuulutuksen palvelukutsusta
 MUISTI_S = 120
@@ -192,6 +193,14 @@ class Soittovuoro:
         """Ei palohälytystä eikä kuulutusta: soittimen lähteen saa vaihtaa."""
         return not self._palo() and not self._kuuluttaa()
 
+    def este(self):
+        """Miksi musiikki ei saa alkaa nyt, tai None. Kuulutukset ja hälytykset eivät kulje tätä kautta."""
+        return "palohalytys" if self._palo() else "kuulutus_kesken" if self._kuuluttaa() else None
+
+    def hylkaa(self, eid, tunnus, syy):
+        """Tulos palvelimelle komennosta, jota ei lähetetty."""
+        self.tulokset.append({"komento": tunnus, "entiteetti": eid, "kohde": eid, "tila": "virhe", "koodi": None, "syy": syy, "siirretty_pois": None, "_aika": time.monotonic(), "_soitto": None})
+
     def _alku(self, eid, kohde, tunnus, media=None, soitto=None):
         """Uusi tulos ja sen järjestysnumero."""
         t = {"komento": tunnus, "entiteetti": eid, "kohde": kohde, "tila": "kesken", "koodi": None, "syy": None, "siirretty_pois": None, "_aika": time.monotonic(), "_soitto": soitto}
@@ -210,7 +219,7 @@ class Soittovuoro:
             t["tila"] = "ok"
         except BaseException as e:
             tyo.cancel()
-            t["tila"], t["koodi"] = "virhe", virheen_koodi(e)
+            t["tila"], t["koodi"], t["syy"] = "virhe", virheen_koodi(e), t["syy"] or getattr(e, "syy", None)
             raise
         finally:
             if self._n == n:
@@ -219,7 +228,7 @@ class Soittovuoro:
         return t
 
     def _valinnan_este(self, kohde, ika_s):
-        return ("palohalytys" if self._palo() else "kuulutus_kesken" if self._kuuluttaa() else "pyynto_vanhentunut" if isinstance(ika_s, (int, float)) and ika_s > JUURI_S else self._suojattu(kohde))
+        return self.este() or ("pyynto_vanhentunut" if isinstance(ika_s, (int, float)) and ika_s > JUURI_S else self._suojattu(kohde))
 
     def _tuntee(self, d):
         """Hyväksyykö tämä Home Assistant kentät start_item ja shuffle? Kysytään palvelun omalta tarkistukselta: mitään ei lähde, eikä versiota arvata.
@@ -265,11 +274,12 @@ class Soittovuoro:
         """Soita ja odota vastausta. `laheta(tiedot)` ajaa palvelun loppuun. Palauttaa tuloksen; soiton oma virhe heitetään.
 
         `ika_s` = kuinka vanha käyttäjän pyyntö on palvelimen mukaan. Puuttuu → toista huonetta ei pysäytetä.
-        `valittu` = käyttäjä valitsi kappaleen (`valinta`): ei palohälytyksen aikana, vanhentuneena eikä suojattuun laitteeseen."""
+        Mikään musiikki ei ala palohälytyksen tai kuulutuksen aikana. `valittu` = käyttäjä valitsi kappaleen (`valinta`): ei myöskään
+        vanhentuneena eikä suojattuun laitteeseen."""
         kohde = self.johtaja(eid, jaettu)
         tiedot = {**tiedot, "entity_id": kohde}
         t, n = self._alku(eid, kohde, tunnus, tiedot.get("media_content_id") or tiedot.get("media_id") or tiedot.get("tunnus"), soitto)
-        syy, sekoitus_pois = self._valinnan_este(kohde, ika_s) if valittu else None, False
+        syy, sekoitus_pois = self._valinnan_este(kohde, ika_s) if valittu else self.este(), False
         if not syy and valittu and "media_id" in tiedot:
             sopii = self.sovita(tiedot)
             tiedot, sekoitus_pois = sopii or (tiedot, False)

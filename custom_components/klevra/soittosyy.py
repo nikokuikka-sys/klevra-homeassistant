@@ -221,9 +221,13 @@ async def _lahde(mass):
 
 
 class Ohita(Exception):
-    """Soittoa ei aloitettu (este on jo kerrottu): yritystä ei lasketa."""
+    """Soittoa ei aloitettu: yritystä ei lasketa. `syy` = este, jos se ei ole vielä tuloksessa."""
 
     klevra_ohita = True
+
+    def __init__(self, syy=None):
+        super().__init__(syy)
+        self.syy = syy
 
 
 #: Komennot, joiden jälkeen sama soitto jatkuu: seuranta pysyy. Muu komento (tauko, lopetus) selittää hiljaisuuden itse.
@@ -435,7 +439,7 @@ class Soittosyy:
         if syy in (KIRJAUTUMINEN, VANHENTUNUT, OIKEUS, TYHJA):        # uusi yritys ei auta
             return False, "virhe", syy
         # 🔴 Lokin luku kesti: tila tarkistetaan viimeisenä.
-        if y.get("ohitettu") or self._tilassa(eid) in ("playing", "buffering", "unavailable", None) or puhelin_soittaa(self.hass, eid) or self._toinen_soi(eid):
+        if y.get("ohitettu") or self._tilassa(eid) in ("playing", "paused", "buffering", "unavailable", None) or y.get("soi_kerran") or puhelin_soittaa(self.hass, eid) or self._toinen_soi(eid):
             return False, None, None
         try:
             lahti = await uusi()
@@ -463,6 +467,7 @@ class Soittosyy:
                 _LOGGER.debug("Klevra-soitto: tulos ei lähtenyt heti (%s)", type(e).__name__)
 
         mass = self._ma(eid)
+        lopeta = self._kuuntele_alku(y) if uusi is not None else None
         palvelu = self._taustalle(aja(y), "klevra_soittopalvelu")
         try:
             loppu = asyncio.get_running_loop().time() + SEURANTA_S
@@ -534,6 +539,21 @@ class Soittosyy:
         except Exception as e:  # noqa: BLE001 — seuranta ei saa kaataa mitään
             _LOGGER.warning("Klevra-soitto: seuranta päättyi (%s)", type(e).__name__)
             merkitse("virhe", TUNTEMATON)
+        finally:
+            if lopeta is not None:
+                lopeta()
+
+    def _kuuntele_alku(self, y):
+        """Alkoiko soitto jo palvelukutsun aikana? Jos se sen jälkeen pysäytettiin kaiuttimesta, sitä ei aloiteta uudelleen."""
+        from homeassistant.core import callback
+        from homeassistant.helpers.event import async_track_state_change_event
+
+        @callback
+        def muuttui(t):
+            vanha, nyt = t.data.get("old_state"), t.data.get("new_state")
+            if nyt is not None and nyt.state == "playing" and (vanha is None or vanha.state != "playing"):
+                y["soi_kerran"] = True
+        return async_track_state_change_event(self.hass, [y["entiteetti"]], muuttui)
 
     def kuvaus(self):
         """Yritykset uusin ensin. Ikä sekunteina: kodin kello voi olla väärässä."""

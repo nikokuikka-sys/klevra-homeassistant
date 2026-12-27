@@ -1135,7 +1135,17 @@ class Klevrasilta:
             if nimi == "play_media" and self._soitto(entiteetti, puhdas, komento):
                 return
             if domain == "media_player":
-                from . import soittosyy
+                from . import soittosyy, soittovuoro
+
+                # 🔴 Sama este muillekin soittimille kuin Music Assistantin. Jatko («media_play») estyy vain palohälytyksessä.
+                if nimi in ("play_media", "media_play", "media_play_pause"):
+                    s, tila = soittovuoro.hae(self.hass), self.hass.states.get(entiteetti)
+                    este = None if nimi == "media_play_pause" and tila is not None and tila.state == "playing" else s.este()
+                    if este and (nimi == "play_media" or este == "palohalytys"):
+                        _LOGGER.warning("Klevra: %s hylattiin (%s), ohitetaan", palvelu, este)
+                        s.hylkaa(entiteetti, komento.get("id"), este)
+                        self.hass.async_create_background_task(self.laheta_heti([entiteetti]), "klevra_soiton_tulos")
+                        return
 
                 soittosyy.muu_komento(self.hass, entiteetti, nimi)
             try:
@@ -1160,11 +1170,16 @@ class Klevrasilta:
             return False
 
         kohde, syyt, viime = s.johtaja(entiteetti, self._jaettu), soittosyy.hae(self.hass), []
+        alku = time.monotonic()
 
         async def laheta(d):
             # Kaiutin takaisin Spotify-sovellukselta vasta, kun soittovuoron esteet on tarkistettu. Hälytykseen ja kuulutukseen ei kosketa.
             if s.vapaa():
+                n = s.jarjestys
                 await syyt.vapauta(d["entity_id"], d)
+                # 🔴 Vapautus voi kestää sekunteja: sen aikana on voinut tulla hälytys, kuulutus tai uudempi komento.
+                if n != s.jarjestys or not s.vapaa():
+                    raise soittosyy.Ohita(s.este() or "pyynto_vanhentunut")
             if palvelu == soittovuoro.JONOSTA:
                 return await s.jonosta(d)
             viime.append((dict(d), s.jarjestys))      # ennen lähetystä: sen aikana tullut komento on uudempi
@@ -1173,6 +1188,9 @@ class Klevrasilta:
         async def uusi():
             """Sama soitto kerran uudelleen. Vain jonon korvaava soitto: se ei voi tuplata jonoa. Ei hälytykseen, kuulutukseen eikä uudemman komennon päälle."""
             # Varatun Spotifyn vapautus on jo voinut lähettää sen toisen kerran.
+            ika = komento.get("ika_s")
+            if isinstance(ika, bool) or not isinstance(ika, (int, float)) or not 0 <= ika + time.monotonic() - alku <= soittovuoro.UUSINTA_IKA_S:
+                return False
             if len(viime) != 1 or viime[0][0].get("enqueue") != "replace" or viime[0][1] != s.jarjestys or not s.vapaa():
                 return False
             await laheta(dict(viime[0][0]))

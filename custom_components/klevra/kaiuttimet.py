@@ -704,23 +704,10 @@ class Kaiuttimet:
         x = self._loydot.get(str(tiedot.get("loyto") or ""))
         if x is None or self._kello() - x["nahty"] >= LOYTO_IKA_S:
             raise KaiutinVirhe("loyto_vanhentunut")
-        ulos = self._tehtava(await self._kutsu("POST", "/kaiuttimet", {"osoite": x["osoite"], "nimi": str(tiedot.get("nimi") or "").strip()[:40],
+        return self._tehtava(await self._kutsu("POST", "/kaiuttimet", {"osoite": x["osoite"], "nimi": str(tiedot.get("nimi") or "").strip()[:40],
                                                                     "huone": str(tiedot.get("huone") or "").strip()[:40],
                                                                     # Vasta, kun käyttäjä on nähnyt virheen `sovitin_taynna` ja valinnut lisätä silti.
                                                                     **({"ylita_suositus": True} if tiedot.get("ylita_suositus") is True else {})}))
-        await self._spotifyyn(tiedot)
-        return ulos
-
-    async def _spotifyyn(self, tiedot):
-        """Kaiutin myös Spotify-sovelluksen laitelistaan, kun omistaja vahvisti liitoksen ja Spotify on liitetty (spotify.py)."""
-        from . import spotify
-
-        if tiedot.get("vahvistettu") is not True or self.hass.data.get(spotify.KYTKIN) is not True:
-            return
-        try:
-            await spotify.hae(self.hass).uusi_kaiutin(tiedot)
-        except Exception as e:  # noqa: BLE001 — kaiuttimen liitos on tärkeämpi
-            _LOGGER.warning("Klevra-kaiuttimet: kaiutinta ei lisätä Spotifyyn (%s)", type(e).__name__)
 
     def _yksi(self, data):
         k = data.get("kaiutin")

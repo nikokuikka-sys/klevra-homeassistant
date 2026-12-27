@@ -158,7 +158,7 @@ def test_ei_palohalytyksen_aikana(koti):
     koti.virheet = [ha_virhe()]
     koti.soita()
     assert koti.komennot == []
-    assert koti.siirra()["syy"] == "palohalytys" and len(koti.kutsut) == 1
+    assert koti.siirra()["syy"] == "palohalytys" and koti.kutsut == []      # tavallinenkaan soitto ei lähde
     koti.hass.data["klevra_paloturva"] = N()          # tila epäselvä
     koti.virheet = [ha_virhe()]
     koti.soita()

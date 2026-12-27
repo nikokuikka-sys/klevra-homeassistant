@@ -158,7 +158,7 @@ Avaimet ovat vain testiä varten (tavut 1–32 ja 33–64, nonce 0–11). Kaikki
 
 `media_player.play_media` ajetaan omassa taustatehtävässä. Palvelun virhe luokitellaan, ja Music Assistantin soittimen tilaa seurataan enintään 40 s.
 
-**Yksi uusi yritys.** Jos Music Assistant hyväksyi soiton, mutta kaiutin on yhä hiljaa 18 s:n kuluttua (Spotifyn istunto oli vapautumassa), sama soitto lähetetään kerran uudelleen ja odotetaan vielä 25 s. Heräävää kaiutinta odotetaan 8 s. Uutta yritystä ei tehdä, jos soitto lisättiin jonoon, kaiutin soi tai puskuroi, uudempi komento on tullut, Spotify soi toisessa kaiuttimessa tai puhelimesta, palohälytys tai kuulutus on kesken, tai syy ei korjaannu yrittämällä (kirjautuminen, oikeus, tyhjä lista). Virheeseen päättynyttä palvelua ei yritetä tällä säännöllä uudelleen.
+**Yksi uusi yritys.** Jos Music Assistant hyväksyi soiton, mutta kaiutin on yhä hiljaa 18 s:n kuluttua (Spotifyn istunto oli vapautumassa), sama soitto lähetetään kerran uudelleen ja odotetaan vielä 25 s. Heräävää kaiutinta odotetaan 8 s. Uutta yritystä ei tehdä, jos soitto lisättiin jonoon, kaiutin soi tai puskuroi, uudempi komento on tullut, soitto ehti jo alkaa tai on tauolla, painalluksesta on yli 60 s, Spotify soi toisessa kaiuttimessa tai puhelimesta, palohälytys tai kuulutus on kesken, tai syy ei korjaannu yrittämällä (kirjautuminen, oikeus, tyhjä lista). Virheeseen päättynyttä palvelua ei yritetä tällä säännöllä uudelleen.
 Pyynnöllä on yksi tulos: havaintokutsun `lisaosa.soittovuorot`-rivi `{komento, entiteetti, kohde, tila, koodi, syy, siirretty_pois, ika_s}` (soittovuoro.py)
 saa kentän `soitto`: `{tila, syy, soitin, ika_s}`. Rivin omat kentät kertovat, menikö komento läpi, ja `soitto`, soiko musiikki ja miksi ei. Rivi lähtee
 kahden minuutin ajan, ja niin kauan kuin sen `soitto` on alle tunnin vanha. `soitto` puuttuu, jos soittoa ei aloitettu (palohälytys, kuulutus, vanhentunut
@@ -209,11 +209,9 @@ Music Assistantin lisäosa `spotify_connect` näyttää valitut soittimet laitte
 selainnäyttöjä eikä käytöstä poistettuja. Käsin valitut soittimet säilyvät. Jokainen kaiutin on oma moottoriprosessinsa Music Assistantissa.
 Jos Spotify on jo liitetty Soloistilla, `spotify_connect` käyttää lähteen omaa avainta: mitään ei kysytä, eikä toista lähdettä tehdä.
 
-- **Itsestään:** onnistuneen `spotify_aloita`- tai `spotify_uudelleen`-liitoksen lopuksi samalla omistajan vahvistamalla yhteydellä. Epäonnistuminen ei kaada
-  liitosta: `tila` on silti `valmis`, ja tulos on kentässä `connect`.
-- **Napista:** `spotify_connect`, kun `musiikki_tila.spotify_connect_toiminto` on `spotify_connect`. Ei kysy käyttäjältä mitään. Eteneminen `spotify_tila`ssa.
-- **Uusi kaiutin:** kun palvelin lisää `kaiutin_liita`-tehtävään `vahvistettu`, `vahvistettu_aika` ja `vahvistus_id` (`kaiutin_liita:<32 heksaa>`), kaiutin
-  lisätään myös Connectiin, kun se näkyy Music Assistantissa (enintään 5 minuuttia). Ilman vahvistusta istuntoa ei avata, ja sovellus näyttää napin.
+- **Vain omalla vahvistuksella:** `spotify_connect`, kun `musiikki_tila.spotify_connect_toiminto` on `spotify_connect`. Yksi vahvistus lisää kaikki
+  puuttuvat kaiuttimet, ja niiden määrä on kentässä `musiikki_tila.spotify_connect.puuttuu`. Eteneminen `spotify_tila`ssa.
+- Spotifyn liitos tai kaiuttimen liittäminen ei lisää mitään. Sovellus kysyy vahvistuksen heti liitoksen jälkeen, ja uudesta kaiuttimesta uudelleen.
 
 `connect`: `null` tai `{"tila": "kaynnissa" | "valmis" | "virhe", "kaiuttimia": 2, "syy": null}`. Syyt: `ei_kaiuttimia` (Klevralla ei ole kaiutinta
 Music Assistantissa), `connect_avain_puuttuu` (Spotify-lähteellä ei ole Soloist-avainta: `spotify_uudelleen`), `connect_pois` (omistaja on poistanut

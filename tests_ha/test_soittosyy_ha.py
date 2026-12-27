@@ -43,7 +43,7 @@ async def koti(hass, monkeypatch):
     monkeypatch.setattr(S, "SEURANTA_S", 0.4)
     monkeypatch.setattr(S, "VALI_S", 0.02)
     monkeypatch.setattr(S, "HERAA_S", 0.05)
-    k = types.SimpleNamespace(mass=Mass(), kutsut=[], virhe=None, portti=None, soi=True)
+    k = types.SimpleNamespace(mass=Mass(), kutsut=[], virhe=None, portti=None, soi=True, ika=1)
     e = MockConfigEntry(domain="music_assistant", state=ConfigEntryState.LOADED)
     e.add_to_hass(hass)
     e.runtime_data = types.SimpleNamespace(mass=k.mass)
@@ -78,7 +78,7 @@ async def koti(hass, monkeypatch):
 
     async def aja(palvelu="play_media", eid=None, tiedot=None):
         tiedot = (LISTA if palvelu == "play_media" else {}) if tiedot is None else tiedot
-        await K.Klevrasilta._aja_komento(silta, {"palvelu": f"media_player.{palvelu}", "entiteetti": eid or k.eid, "tiedot": dict(tiedot)})
+        await K.Klevrasilta._aja_komento(silta, {"palvelu": f"media_player.{palvelu}", "entiteetti": eid or k.eid, "tiedot": dict(tiedot), **({} if k.ika is None else {"ika_s": k.ika})})
     k.aja, k.silta, k.kuvaus = aja, silta, lambda: [(x["entiteetti"], x["tila"], x["syy"]) for x in S.hae(hass).kuvaus()]
     yield k
     await S.pysayta(hass)
@@ -264,9 +264,9 @@ async def test_este_ei_ole_soittoyritys(hass, koti, monkeypatch):
     await asyncio.sleep(0.05)
     t = K._lisaosa_tiedot(hass)["soittovuorot"]
     assert [(x["tila"], x["syy"], "soitto" in x) for x in t] == [("virhe", "palohalytys", False)] and koti.kuvaus() == [] and vapautettu == []
-    await koti.aja()                                        # tavallinen soitto: palvelin estää sen palossa, mutta lähdettä ei vaihdeta
+    await koti.aja()                                        # tavallinen soitto: sama este
     await asyncio.sleep(0.05)
-    assert vapautettu == [] and len(koti.kutsut) == 1
+    assert vapautettu == [] and koti.kutsut == []
     monkeypatch.setattr(sv, "_palo", lambda: False)
     await koti.aja()
     await asyncio.sleep(0.05)
@@ -438,13 +438,14 @@ async def test_hidas_alku_ei_ala_alusta(hass, hiljaa):
     assert len(hiljaa.kutsut) == 1
 
 
-@pytest.mark.parametrize("este", ["komento", "suora", "toinen", "palo", "puskuri", "lisays", "puhelin", "kesken"])
+@pytest.mark.parametrize("este", ["komento", "suora", "toinen", "palo", "puskuri", "lisays", "puhelin", "kesken", "tauko", "tauko_kesken", "loppu_kesken", "vanha", "ei_ikaa"])
 async def test_ei_uutta_yritysta(hass, hiljaa, monkeypatch, este):
     tiedot, muu = dict(LISTA), er.async_get(hass).async_get_or_create("media_player", "music_assistant", "z", suggested_object_id="sauna").entity_id
     if este == "lisays":
         tiedot["enqueue"] = "play"                         # lisää nykyiseen jonoon: toinen kerta tuplaisi sen
-    if este == "kesken":
+    if este in ("kesken", "tauko_kesken", "loppu_kesken"):
         hiljaa.portti = asyncio.Event()
+    hiljaa.ika = {"vanha": 59.95, "ei_ikaa": None}.get(este, 1)
     await hiljaa.aja(tiedot=tiedot)
     await asyncio.sleep(.05)
     if este == "komento":
@@ -452,6 +453,13 @@ async def test_ei_uutta_yritysta(hass, hiljaa, monkeypatch, este):
     elif este in ("suora", "kesken"):                      # Home Assistantista, ei Klevrasta. «kesken»: ennen kuin palvelu vastasi
         await hass.services.async_call("media_player", "media_stop", {"entity_id": hiljaa.eid})
         if hiljaa.portti:
+            hiljaa.portti.set()
+    elif este.startswith(("tauko", "loppu")):              # kaiuttimesta tai Music Assistantista: Home Assistantiin ei tule komentoa
+        if hiljaa.portti:
+            hass.states.async_set(hiljaa.eid, "playing")
+        hass.states.async_set(hiljaa.eid, "idle" if este == "loppu_kesken" else "paused")
+        if hiljaa.portti:
+            await asyncio.sleep(.02)
             hiljaa.portti.set()
     elif este == "toinen":
         hass.states.async_set(muu, "playing", {"media_content_id": "library://track/1"})
@@ -498,3 +506,64 @@ async def test_syy_lokissa_ennen_uutta_yritysta(hass, hiljaa, ma):  # noqa: F811
     await hiljaa.aja()
     await valmis(hass, hiljaa, "virhe", "ei_oikeutta")
     assert len(hiljaa.kutsut) == 1
+
+
+# ── Musiikki ei ala palohälytyksen tai kuulutuksen aikana ──
+def halyta(hass):
+    hass.data["klevra_paloturva"] = types.SimpleNamespace(p=types.SimpleNamespace(aktiivinen=True))
+
+
+@pytest.mark.parametrize("este,syy", [("palo", "palohalytys"), ("kuulutus", "kuulutus_kesken")])
+@pytest.mark.parametrize("soitin", ["ma", "muu"])
+async def test_tavallinen_soitto_odottaa_halytysta_ja_kuulutusta(hass, koti, este, syy, soitin):
+    from custom_components.klevra import soittovuoro as V
+    eid, s, puhuttu = koti.eid if soitin == "ma" else koti.muu, V.hae(hass), []
+
+    async def puhu(c):
+        puhuttu.append(dict(c.data))
+    hass.services.async_register("tts", "speak", puhu)
+    if este == "palo":
+        halyta(hass)
+    await hass.services.async_call("tts", "speak", {"entity_id": "tts.x", "media_player_entity_id": eid, "message": "Koe"}, blocking=True)
+    kuulutus = {"entity_id": eid, "media_content_id": "media-source://tts/x?message=Koe", "media_content_type": "music", "announce": True}
+    await hass.services.async_call("media_player", "play_media", kuulutus, blocking=True)
+    assert len(puhuttu) == 1 and len(koti.kutsut) == 1      # hälytyksen ja kuulutuksen oma ääni menee aina läpi
+    await koti.aja(eid=eid)
+    await asyncio.sleep(.05)
+    assert len(koti.kutsut) == 1 and [(t["tila"], t["syy"]) for t in s.kuvaus()][:1] == [("virhe", syy)]
+
+
+async def test_jatko_ei_ala_palohalytyksessa_mutta_tauko_toimii(hass, koti):
+    n = []
+    for p in ("media_play", "media_play_pause", "media_pause"):
+        hass.services.async_register("media_player", p, lambda c: n.append(c.service))
+    halyta(hass)
+    for tila, palvelu, menee in (("paused", "media_play", 0), ("paused", "media_play_pause", 0), ("playing", "media_play_pause", 1), ("playing", "media_pause", 1)):
+        n.clear()
+        hass.states.async_set(koti.eid, tila)
+        await koti.aja(palvelu)
+        await hass.async_block_till_done()
+        assert len(n) == menee, palvelu
+    hass.data.pop("klevra_paloturva")
+    hass.states.async_set(koti.eid, "paused")
+    await koti.aja("media_play")
+    await hass.async_block_till_done()
+    assert n[-1] == "media_play"
+
+
+@pytest.mark.parametrize("tapahtuma,syy", [("palo", "palohalytys"), ("kuulutus", "kuulutus_kesken"), ("komento", "pyynto_vanhentunut"), (None, None)])
+async def test_vapautuksen_aikana_tullut_este(hass, koti, monkeypatch, tapahtuma, syy):
+    from custom_components.klevra import soittovuoro as V
+    hass.services.async_register("tts", "speak", lambda _c: None)
+
+    async def vapauta(_eid, _d):
+        if tapahtuma == "palo":
+            halyta(hass)
+        elif tapahtuma == "kuulutus":
+            await hass.services.async_call("tts", "speak", {}, blocking=True)
+        elif tapahtuma == "komento":
+            await hass.services.async_call("media_player", "media_stop", {"entity_id": koti.eid}, blocking=True)
+    monkeypatch.setattr(S.hae(hass), "vapauta", vapauta)
+    await koti.aja()
+    await asyncio.sleep(.1)
+    assert len(koti.kutsut) == (0 if tapahtuma else 1) and V.hae(hass).kuvaus()[0]["syy"] == syy

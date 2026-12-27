@@ -26,7 +26,6 @@ async def liitetty(hass, ma, monkeypatch):  # noqa: F811
         return ma.valitut
     ma.entry.runtime_data.mass.send_command = kysy
     monkeypatch.setattr(S, "klevran_soittimet", lambda _h: list(ma.omat))
-    monkeypatch.setattr(S, "KAIUTIN_VALI_S", 0.02)
     return ma
 
 
@@ -92,22 +91,26 @@ async def test_lahde_ei_kaytettavissa(hass, h, liitetty):  # noqa: F811
     assert await tila(h) == (None, None) and await tee(h, "spotify_connect", **lupa("spotify_connect")) == "spotify_puuttuu" and liitetty.istunnot == []
 
 
-@pytest.mark.parametrize("onnistuu", [True, False])
-async def test_liitoksen_peraan_samalla_yhteydella(hass, h, ma, monkeypatch, onnistuu):  # noqa: F811
+async def test_liitos_ei_lisaa_kaiuttimia_ilman_omaa_vahvistusta(hass, h, ma, monkeypatch):  # noqa: F811
     monkeypatch.setattr(S, "klevran_soittimet", lambda _h: ["p1", "p2"])
-    ma.avain_loytyy = onnistuu
     t = await avaimeen(h, ma)
     await tee(h, "spotify_jatka", liitos=FLOW, syote=salaa(t))
     await odota(h, "paritus")
     await ma.lomake("developer_optin")
     t = await odota(h, None, "valmis")
-    # Lähde on liitetty, vaikka kaiuttimien lisäys epäonnistuisi.
-    assert t["syy"] is None and t["connect"] == ({"tila": "valmis", "kaiuttimia": 2, "syy": None} if onnistuu
-                                                else {"tila": "virhe", "kaiuttimia": 0, "syy": "connect_avain_puuttuu"})
-    assert len(ma.istunnot) == 1 and ma.valitut == (["p1", "p2"] if onnistuu else [])
+    assert t["syy"] is None and t["connect"] is None and ma.valitut == [] and len(ma.istunnot) == 1
+    assert await tee(h, "spotify_connect") == "vahvistus_tarvitaan" and ma.valitut == []
+
+    async def lahde(_komento, **_t):
+        return [{"domain": "spotify", "enabled": True, "status": "loaded"}]
+    ma.providers.append(types.SimpleNamespace(domain="spotify"))
+    ma.entry.runtime_data.mass.send_command = lahde
+    await tee(h, "spotify_connect", **lupa("spotify_connect"))                   # yksi vahvistus lisää kaikki
+    t = await loppu(h)
+    assert t["connect"] == {"tila": "valmis", "kaiuttimia": 2, "syy": None} and ma.valitut == ["p1", "p2"]
 
 
-async def test_uusi_kaiutin_itsestaan(hass, h, liitetty):  # noqa: F811
+async def test_kaiuttimen_liitos_ei_lisaa_spotifyyn(hass, h, liitetty):  # noqa: F811
     ma = liitetty  # noqa: F811
     ma.connect, ma.valitut = [RIVI], ["p1"]
     k = kaiuttimet.Kaiuttimet(hass)
@@ -116,32 +119,11 @@ async def test_uusi_kaiutin_itsestaan(hass, h, liitetty):  # noqa: F811
         return {"tehtava": {"id": "t", "laji": "liita", "tila": "kaynnissa"}}
     k._kutsu = kutsu
     k._loydot["l1"] = {"osoite": "x", "nahty": k._kello()}
-    await k.liita({"loyto": "l1", "nimi": "Koe"})                              # ilman vahvistusta: vain kaiutin
-    assert S.hae(hass)._kaiutintyo is None
-    assert (await k.liita({"loyto": "l1", "nimi": "Koe", **lupa("spotify_aloita")}))["tehtava"]["id"] == "t"   # väärä vahvistus ei estä kaiutinta
-    assert S.hae(hass)._kaiutintyo is None
-    await k.liita({"loyto": "l1", "nimi": "Koe", **lupa("kaiutin_liita")})
-    await asyncio.sleep(0.1)
-    assert ma.istunnot == []                                                    # istunto vasta, kun kaiutin näkyy Music Assistantissa
+    await k.liita({"loyto": "l1", "nimi": "Koe", **lupa("kaiutin_liita")})       # vanhan palvelimen vahvistus ei riitä
     ma.omat.append("p2")
-    for _ in range(100):
-        await asyncio.sleep(0.01)
-        if S.hae(hass)._kaiutintyo.done():
-            break
-    assert ma.valitut == ["p1", "p2"] and len(ma.istunnot) == 1 and ma.auki == 0 and S.hae(hass)._kaiutintyo.done()
-    # Kytkin pois kesken odotuksen: ei istuntoa.
-    await S.hae(hass).uusi_kaiutin(lupa("kaiutin_liita"))
-    S.aseta_kytkin(hass, False)
-    ma.omat.append("p3")
-    await asyncio.sleep(0.1)
-    assert len(ma.istunnot) == 1 and S.hae(hass)._kaiutintyo.done()
-
-
-async def test_kaiuttimen_odotus_paattyy(hass, liitetty, monkeypatch):  # noqa: F811
-    monkeypatch.setattr(S, "KAIUTIN_S", 0.1)
-    await S.hae(hass).uusi_kaiutin(lupa("kaiutin_liita"))
-    await asyncio.sleep(0.3)
-    assert S.hae(hass)._kaiutintyo.done() and liitetty.istunnot == []
+    await asyncio.sleep(0.2)
+    assert ma.valitut == ["p1"] and ma.istunnot == []
+    assert (await tila(h)) == ({"tila": "kunnossa", "kaiuttimia": 1, "puuttuu": 1}, "spotify_connect")   # sovellus kysyy vahvistuksen
 
 
 def siirto(teksti, ero=0.0, taso="INFO"):
