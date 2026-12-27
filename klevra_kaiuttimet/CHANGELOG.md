@@ -1,0 +1,11 @@
+# Muutokset
+
+## 0.1.0 (27.12.2026)
+
+Ensimmäinen kokeiluversio.
+
+- Bluetooth-kaiuttimen haku, liittäminen ja nimeäminen selaimessa tai puhelimessa.
+- Jokainen kaiutin näkyy Music Assistantissa ja Home Assistantissa omana soittimenaan.
+- Voimakkuus, mykistys, viive, akku ja kokeiluääni.
+- Palohälytys, saunan ilmoitukset ja muut kuulutukset suoraan kaiuttimiin, myös mykistettynä ja musiikin aikana.
+- Katkennut kaiutin näkyy aina ja yhdistyy itsestään uudelleen.
