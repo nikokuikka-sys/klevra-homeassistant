@@ -32,3 +32,23 @@ integraatio on käytössä: `media_player`, jossa on `volume_set`, `volume_mute`
 6. **Muut kaiuttimet:** odota `volume_set` valmiiksi (enintään 2 s) ennen puhetta ja avaa mykistys.
 7. **Sauna.** `POST kuulutus?laji=sauna` puheen kanssa, kun kiuas alkaa lämmetä ja kun tavoite saavutetaan. Oma voimakkuus asetuksiin, oletus 45.
 8. **Kokeilu.** Paloturvan testi käyttää `POST kaiuttimet/{tunnus}/kokeile`, ei palolajia.
+
+## Pidä hereillä (lisäosa 0.2.0)
+
+Lisäosa on valmis. Ketjun muut osat pudottavat uudet kentät pois, kunnes nämä on tehty:
+
+1. **Integraatio** (`custom_components/klevra/kaiuttimet.py`): kaiuttimen siivoukseen `pida_hereilla` ja `hereilla: {tila, selite, huomautus, varoitus: {koodi, viesti, ohje} | null}`.
+   Jätä kentät pois, jos lisäosa ei anna niitä. `aseta`-metodin kenttiin `pida_hereilla` (vain `true` tai `false`), ja `const.py`:n kuvaukseen
+   `kaiutin_aseta {tunnus, nimi?, huone?, viive_ms?, pida_hereilla?}`.
+2. **Palvelin** (laskuhelposti `src/services/kaiuttimet.js`): samat kentät kaiuttimen siivoukseen. `PATCH /api/koti/kaiuttimet/{tunnus}` hyväksyy totuusarvon `pida_hereilla`,
+   sama oikeus kuin viiveellä (omistaja ja Hallinnoija). Uusi integraation versio porttiin: vanha integraatio ohittaa kentän hiljaa. Kuvaus `doc/KAIUTTIMET-RAJAPINTA.md`.
+3. **iOS** (`KaiuttimetMalli.swift`): `pida_hereilla: Bool?` ja `hereilla: {tila, selite, huomautus, varoitus}?`, sekä `Muutos.pida_hereilla: Bool?`. Kaiuttimen asetuksiin kytkin **Pidä hereillä laturissa**
+   vain, kun `pida_hereilla` ei ole `nil`. Kytkimen alla `hereilla.selite` ja `hereilla.huomautus` (myös kun kytkin on pois), ja kaiuttimen kohdalla `hereilla.varoitus`. Kun `akku` on `nil`:
+   «Kaiutin ei kerro akkuaan, joten Klevra ei voi varoittaa sen tyhjenemisestä.» Kuvakkeen ⓘ teksti: sama kuin lisäosan sivulla (`sivu/index.html`, `hereilla`).
+
+## Yhteyden laatu (lisäosa 0.2.1)
+
+1. **Integraatio**: kaiuttimen siivoukseen `yhteys` ja `bluetooth` (kentät `RAJAPINTA.md`:ssä). Vain nimetyt kentät ja vain luvut, totuusarvot ja tunnetut tekstit. Niissä ei ole osoitetta, nimeä eikä huonetta.
+   Jätä pois, jos lisäosa ei anna niitä.
+2. **Palvelin**: samat kentät kaiuttimen siivoukseen.
+3. **iOS**: kaiuttimen kohdalla `yhteys.selite`, kun `yhteys.taso` on `heikko` tai `huono`. `bluetooth` on vianetsintään, ei asukkaalle.

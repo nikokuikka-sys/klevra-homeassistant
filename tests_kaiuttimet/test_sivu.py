@@ -136,3 +136,39 @@ async def test_koko_polku(koti, bluez, sivu):  # noqa: F811
     await kuva(s, "12-unohda")
     await s.get_by_role("button", name="Unohda", exact=True).click()
     await expect(s.locator("section")).to_have_count(1, timeout=8000)
+
+
+async def test_pida_hereilla(koti, bluez, sivu):  # noqa: F811
+    s, polku = sivu, "/org/bluez/hci0/dev_" + A.replace(":", "_")
+    x = await koti.lisaa(bluez.lisaa(Kaiutin(A, "Esimerkki 3")), "Kylpyhuoneen kaiutin", "Kylpyhuone")
+    p = koti.p.kaiuttimet[x["tunnus"]]
+    await s.get_by_text("Asetukset", exact=True).click(timeout=8000)
+    v = s.get_by_role("checkbox", name="Pidä hereillä")
+    await expect(v).not_to_be_checked()
+    await v.click()
+    await expect(s.get_by_text("Pitoääni on päällä, mutta näin pienellä voimakkuudella")).to_be_visible(timeout=8000)
+    await expect(v).to_be_checked()
+    await expect(s.get_by_text("Kaiutin ei kerro akkuaan")).to_be_visible()
+    assert p.tieto.pida_hereilla is True
+    bluez.akku[polku] = 80
+    for arvo in (80, 60):
+        bluez.signaali(polku, "org.freedesktop.DBus.Properties", "PropertiesChanged", "sa{sv}as",
+                       ["org.bluez.Battery1", {"Percentage": __import__("dbus_fast").Variant("y", arvo)}, []])
+        await odota(lambda a=arvo: p.akkuvahti.viimeksi == a, 5)
+    await expect(s.get_by_text("Kaiuttimen akku laskee (80 → 60 %)")).to_be_visible(timeout=8000)
+    await kuva(s, "13-hereilla")
+    muu = await koti.lisaa(bluez.lisaa(Kaiutin(B, "Esimerkki 3")), "Eteisen kaiutin", "Eteinen", ylita_suositus=True)
+    k = s.locator("section", has_text="Eteisen kaiutin")
+    await k.get_by_text("Asetukset", exact=True).click(timeout=8000)
+    await expect(k.get_by_text("pidetään hereillä jo yhtä muuta kaiutinta")).to_be_visible()
+    await k.scroll_into_view_if_needed()
+    await kuva(s, "15-kuorma")
+    await koti("DELETE", f"kaiuttimet/{muu['tunnus']}", {"vahvistus": True})
+    await expect(s.locator("section")).to_have_count(1, timeout=8000)
+    await s.get_by_role("button", name="Mikä Pidä hereillä on").click()
+    await expect(s.get_by_text("kokeile tunti")).to_be_visible()
+    await kuva(s, "14-hereilla-ohje")
+    await s.get_by_role("button", name="Selvä").click()
+    await v.click()
+    await expect(s.get_by_text("Kaiuttimen akku laskee")).to_have_count(0)
+    await odota(lambda: not p.tieto.pida_hereilla and not p.pito.soi)

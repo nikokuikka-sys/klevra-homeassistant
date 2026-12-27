@@ -146,6 +146,7 @@ class Kuuluttaja:
         self.palo = False           # palovaihe: taso pidetään ylhäällä ja musiikki hiljaa kuulutusten välissä
         self.virhe = None
         self.vapaana = False        # oma ääni ei kuulu: Music Assistant käyttää kaiutinta, vaikka palovaihe on päällä
+        self.tasolla = False        # vapaana, mutta palon taso on yhä ylhäällä ja musiikki vaimennettu käyttäjän tasolle
         self._lainassa = None
         self._tehtava = None
         self._seis = threading.Event()
@@ -208,6 +209,7 @@ class Kuuluttaja:
         async with self._lukko:
             if self.varattu:
                 return              # uusi kuulutus ehti väliin: se palauttaa tason itse
+            self.tasolla = False
             # Ensin taso, sitten musiikki: toisin päin musiikki pamahtaisi hetkeksi kuulutuksen tasolla.
             try:
                 await self._palauta()
@@ -241,20 +243,28 @@ class Kuuluttaja:
     async def _ota(self, k):
         """Kaiutin kuulutukselle: musiikki hiljaa ja taso ylös."""
         async with self._lukko:
-            self.vapaana = False
+            self.vapaana = self.tasolla = False
             self._musiikki(MUSIIKKI.get(k.laji, 0.15), k.voimakkuus)
             # Puskurissa on vielä vaimentamatonta musiikkia: anna sen kulua, ennen kuin mykistys aukeaa ja taso nousee.
             await asyncio.sleep(0.2)
             k.nostettu = await self._nosta(k)
 
-    async def _vapauta(self, saa=lambda: True):
+    async def _vapauta(self, saa=lambda: True, palo=None):
         """Oma ääni ei kuulu: Music Assistant saa kaiuttimen käyttäjän tasolla, kunnes oma ääni taas alkaa.
 
-        🔴 Ilman tätä Klevran varatie (kuulutus Music Assistantin kautta) soisi mykkänä koko palovaiheen."""
+        🔴 Ilman tätä Klevran varatie (kuulutus Music Assistantin kautta) soisi mykkänä koko palovaiheen.
+
+        `palo` = kuulutus, jonka ääni on vasta myöhässä. Taso pidetään silloin ylhäällä ja Music Assistantin ääni lasketaan käyttäjän
+        tasolle, jotta hälytys ei ala hiljaa. Taso laskee vasta, kun Music Assistant itse asettaa sen, oma ääni kaatuu tai palo on ohi."""
         async with self._lukko:
             if not saa():
                 return              # oma kuulutus ehti alkaa lukkoa odotellessa
             self.vapaana = True
+            if palo is not None and palo.laji == "palo" and palo.nostettu:
+                self.tasolla = True
+                self._musiikki(1.0, palo.voimakkuus)
+                return
+            self.tasolla = False
             try:
                 await asyncio.wait_for(self._palauta(), PALO_NOSTO_S)
             except (AaniVirhe, TimeoutError) as e:
@@ -264,7 +274,7 @@ class Kuuluttaja:
     async def _vahdi(self, k):
         """Vapauta kaiutin, jos oma ääni ei ala ajoissa, ja ota se takaisin heti, kun ääni alkaa."""
         if not (await asyncio.wait({k.alkoi}, timeout=VAPAUTUS_S))[0] and not self.vapaana:
-            await self._vapauta()
+            await self._vapauta(lambda: not k.alkoi.done(), k)
         if await asyncio.shield(k.alkoi) and self.vapaana:
             try:
                 await self._ota(k)

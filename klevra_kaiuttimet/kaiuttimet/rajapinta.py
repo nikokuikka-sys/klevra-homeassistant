@@ -221,10 +221,11 @@ def sovellus(palvelu):
             m["voimakkuus"] = _luku(o, "voimakkuus", 0, 100)
         if "viive_ms" in o:
             m["viive_ms"] = _luku(o, "viive_ms", 0, 2000)
-        if "mykistetty" in o:
-            if not isinstance(o["mykistetty"], bool):
-                raise Virhe("vaara_pyynto", "Mykistys on true tai false.")
-            m["mykistetty"] = o["mykistetty"]
+        for kentta, nimi in (("mykistetty", "Mykistys"), ("pida_hereilla", "Pidä hereillä")):
+            if kentta in o:
+                if not isinstance(o[kentta], bool):
+                    raise Virhe("vaara_pyynto", f"{nimi} on true tai false.")
+                m[kentta] = o[kentta]
         if not m:
             raise Virhe("vaara_pyynto", "Muutettavaa ei annettu.")
         return kaiutin(await palvelu.muuta(p.match_info["t"], m))
