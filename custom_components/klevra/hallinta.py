@@ -323,8 +323,8 @@ EI_KAYNNISSA_KATTO = 20
 #: 🌙 Käynnissä olevat hallintatehtävät ja viimeisen valmistumisaika (autopaivitys.heti_esteet).
 KESKEN = {"n": 0, "valmis": 0.0}
 KAUPPA_VALI_S = 300              # lisäosien uudet versiot haetaan Päivitykset-sivulta enintään näin usein
-KAUPPA_LUKU_S = 2
-KAUPPA_ODOTUS_S = 8
+KAUPPA_LUKU_S = 1
+KAUPPA_ODOTUS_S = 4             # muut komennot voivat jonottaa tämän ajan
 
 
 def hallinta_kesken(nyt: float, hiljaa_s: float = 120) -> bool:

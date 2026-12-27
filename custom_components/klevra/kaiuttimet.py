@@ -449,7 +449,10 @@ class Kaiuttimet:
                 info = await m.async_get_addon_info()
             if getattr(info, "update_available", False):
                 self._vaihe = "Päivitetään Klevra Kaiuttimia…"
-                await m.async_update_addon()
+                try:
+                    await m.async_update_addon()
+                except Exception as e:  # noqa: BLE001 — vanhakin versio käynnistetään; jos sekään ei vastaa, virhe kerrotaan lopussa
+                    _LOGGER.warning("Klevra-kaiuttimet: lisäosan päivitys ei onnistunut (%s)", type(e).__name__)
                 info = await m.async_get_addon_info()
         self._vaihe = "Käynnistetään Klevra Kaiuttimia…"
         asetukset = dict(getattr(info, "options", None) or {})

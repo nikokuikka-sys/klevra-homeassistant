@@ -212,6 +212,23 @@ async def test_yhdista_paivittaa_lisaosan_joka_torjuu_klevran(yhdistetty):
     assert s["tila"] not in ("yhdistettava", "lisaosa_vanha") and not s.get("asennusvirhe")
 
 
+async def test_epaonnistunut_paivitys_ei_jata_lisaosaa_pysahdyksiin(yhdistetty):
+    async def rikki():
+        raise RuntimeError("levy täynnä")
+    sv = yhdistetty.sv
+    sv.options["rajapinta_avain"], sv.tila, sv.kaupassa_uusi, sv.async_update_addon = AVAIN, "not_running", True, rikki
+    yhdistetty.l.rajapinta = 0
+    kaynnista = sv.async_start_addon
+
+    async def ja_vastaa():
+        await kaynnista()
+        yhdistetty.l.rajapinta = 1
+    sv.async_start_addon = ja_vastaa
+    await yhdistetty.k.asenna()
+    await yhdistetty.k._tyo
+    assert sv.kutsut == ["kauppa", "kaynnista"]
+
+
 async def test_toimivaan_lisaosaan_ei_kosketa(yhdistetty):
     yhdistetty.sv.options["rajapinta_avain"] = AVAIN
     yhdistetty.sv.kaupassa_uusi = yhdistetty.sv.uusi_nakyy = True
