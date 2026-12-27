@@ -35,6 +35,10 @@ PUHE_RAJA_S = 4                # puheen teko; sen jälkeen soitetaan lisäosan o
 ASENNUS_RAJA_S = 20 * 60       # Raspberry rakentaa lisäosan itse
 VASTAUS_ODOTUS_S = 120
 LOYTO_IKA_S = 600
+KAUPPA_RAJA_S = 300            # kauppa noudetaan gitillä: Raspberryllä usein yli Supervisor-asiakkaan oletuksen 10 s
+MUSIIKKI_RAJA_S = 1.5          # sivu ei odota pidempään: hitaan vastauksen saa seuraava kysely
+MUSIIKKI_IKA_S = 15
+MA_VAHINTAAN = (2, 11)         # vanhempi Music Assistant ei hyväksy lisäosan soitinta (klevra_kaiuttimet/docs/RAJAT.md)
 VALMISTAJA = "Klevra Home"     # lisäosan soittimien valmistaja laiterekisterissä (RAJAPINTA.md: soitin.valmistaja)
 TUNNETUT_VALI = timedelta(minutes=1)
 TUORE_S = 150                  # tätä vanhempi tieto ei kerro, kuuluuko hälytys
@@ -140,6 +144,31 @@ def hiljaista(nyt, alku, loppu):
     return alku <= nyt < loppu if alku <= loppu else nyt >= alku or nyt < loppu
 
 
+def seuraava_vaihe(tila, kaiuttimia, m):
+    """Ohjatun käyttöönoton seuraava vaihe koodina. None = ei tiedetä. `m` = musiikki.py:n tila tai None.
+
+    Integraation oman päivityksen kertoo palvelin, koska vanha integraatio ei tunne tätä."""
+    if tila == "asennus_kaynnissa":
+        return "asennus_kesken"
+    if tila in ("lisaosa_puuttuu", "lisaosa_pois", "yhdistettava", "lisaosa_vanha"):
+        return "asenna"
+    if tila != "kunnossa":
+        return "korjaa"                     # tilan oma viesti kertoo, mitä tehdään
+    if not kaiuttimia:
+        return "liita_kaiutin"
+    if not isinstance(m, dict):
+        return None
+    if m.get("tyo"):
+        return "musiikki_kesken"
+    if m.get("vaihe") in ("asentamatta", "pysaytetty"):
+        return "musiikki_liita"
+    versio = re.match(r"(\d+)\.(\d+)", str((m.get("ma") or {}).get("versio") or ""))
+    if versio and tuple(map(int, versio.groups())) < MA_VAHINTAAN and versio.group(1) != "0":
+        return "musiikki_paivita"
+    odottaa = {"ma_onboarding": "musiikki_kayttoonotto", "ma_kirjautuminen": "musiikki_kirjautuminen", "spotify": "spotify"}.get(m.get("odottaa_syy"))
+    return odottaa or {"valmis": "valmis", "integraatio": "musiikki_liita", "kayttoonotto": "musiikki_kayttoonotto", "spotify": "spotify"}.get(m.get("vaihe"))
+
+
 def kuulutuksen_tiedot(domain, palvelu, data):
     """Home Assistantin palvelukutsu → (puhuttu teksti, nimetyt kohdesoittimet) tai (None, []). Tekstiä ei arvata äänitiedoston nimestä."""
     data = data if isinstance(data, dict) else {}
@@ -227,6 +256,8 @@ class Kaiuttimet:
         self._loydot = {}             # loyto → {osoite, nahty}
         self._tyo, self._vaihe, self._asennusvirhe = None, None, None
         self._kerattavat, self._saunat = {}, {}
+        self._musiikki = (None, None)   # (luettu, musiikki.py:n tila)
+        self._musiikkityo = None
         self._purut = []
         self._luettu = None           # milloin lista luettiin lisäosasta; None = ei luettu tai viimeisin luku epäonnistui
         self.varoitus = None          # lisäosan huomautus viimeisimmästä kuulutuksesta
@@ -387,7 +418,7 @@ class Kaiuttimet:
 
     async def _asenna_vaiheet(self):
         vanha = self.kaytossa and await self._rajapinta() == 0
-        slug = await etayhteys.lisaosan_slug(self.hass, lisaa_varasto=True, lisaosa=LISAOSA)
+        slug = await self._kaupasta()
         if not slug:
             raise KaiutinVirhe("lisaosa_puuttuu", "Klevra Kaiuttimia ei löytynyt Home Assistantin sovelluskaupasta.", "Yritä myöhemmin uudelleen.")
         m = etayhteys._hallinta(self.hass, slug, "Klevra Kaiuttimet")
@@ -411,9 +442,9 @@ class Kaiuttimet:
             await m.async_set_addon_options({**asetukset, "rajapinta_avain": uusi})
             self._avain = uusi
             await self._tallenna()
-            await (m.async_restart_addon() if kaynnissa else m.async_start_addon())
+            await (m.async_restart_addon() if kaynnissa else self._kaynnista(m))
         elif not kaynnissa:
-            await m.async_start_addon()
+            await self._kaynnista(m)
         odotettu = 0
         while await self._rajapinta() is None:
             if odotettu >= VASTAUS_ODOTUS_S:
@@ -422,12 +453,59 @@ class Kaiuttimet:
             odotettu += 2
         await self.paivita()
 
+    @staticmethod
+    async def _kaynnista(m):
+        """Käynnistys. Aikarajan ylitys ei ole virhe: lisäosa voi yhä käynnistyä, ja sen vastausta odotetaan erikseen."""
+        try:
+            await m.async_start_addon()
+        except Exception as e:  # noqa: BLE001
+            if not isinstance(e, TimeoutError) and "Timeout" not in type(e.__cause__).__name__:
+                raise
+
+    async def _pitka(self, polku, runko=None):
+        """Kaupan toiminto pitkällä aikarajalla (sama tapa kuin kauppa.lisaa_varasto)."""
+        from aiohttp import ClientTimeout
+
+        await etayhteys._supervisor(self.hass)._client.post(polku, json=runko, timeout=ClientTimeout(total=KAUPPA_RAJA_S))
+
+    async def _kaupasta(self):
+        """Lisäosan slug. Jos kauppa ei vielä tunne lisäosaa, luettelo haetaan uudelleen tai varasto lisätään."""
+        slug = await etayhteys.lisaosan_slug(self.hass, lisaa_varasto=False, lisaosa=LISAOSA)
+        if slug:
+            return slug
+        varastot = [str(getattr(r, "source", "")).rstrip("/").lower() for r in await etayhteys._supervisor(self.hass).store.repositories_list()]
+        if any(v in etayhteys.VARASTOT for v in varastot):
+            await self._pitka("store/reload")
+        else:
+            await self._pitka("store/repositories", {"repository": etayhteys.VARASTO})
+        return await etayhteys.lisaosan_slug(self.hass, lisaa_varasto=False, lisaosa=LISAOSA)
+
     async def _kauppa(self):
         """Supervisor muistaa varaston vanhan version, joten kauppa päivitetään ensin (sama kuin etayhteys.py). Virhe ei estä asennusta."""
         try:
-            await etayhteys._supervisor(self.hass).store.reload()
+            await self._pitka("store/reload")
         except Exception as e:  # noqa: BLE001
             _LOGGER.warning("Klevra-kaiuttimet: sovelluskaupan päivitys ohitettiin (%s)", type(e).__name__)
+
+    async def _musiikin_tila(self):
+        """Music Assistantin liitoksen tila (musiikki.py, vain luku) tai None. Liitoksen tekee `musiikki_liita`."""
+        luettu, m = self._musiikki
+        if luettu is not None and 0 <= self._kello() - luettu < MUSIIKKI_IKA_S:
+            return m
+        if self._musiikkityo is None or self._musiikkityo.done():
+            self._musiikkityo = self._tausta(self._lue_musiikki(), "klevra_kaiuttimet_musiikki")
+        valmis, _kesken = await asyncio.wait({self._musiikkityo}, timeout=MUSIIKKI_RAJA_S)
+        return self._musiikki[1] if valmis else None
+
+    async def _lue_musiikki(self):
+        try:
+            from . import musiikki
+
+            async with asyncio.timeout(PYYNTO_RAJA_S * 3):
+                self._musiikki = (self._kello(), (await musiikki.tila(self.hass)).get("musiikki"))
+        except Exception as e:  # noqa: BLE001 — lisätieto
+            self._musiikki = (None, None)
+            _LOGGER.debug("Klevra-kaiuttimet: Music Assistantin tilaa ei saatu (%s)", type(e).__name__)
 
     async def _rajapinta(self):
         """Rajapinnan versio, 0 = liian vanha, None = ei vastaa tai avain ei kelpaa."""
@@ -486,6 +564,12 @@ class Kaiuttimet:
             _LOGGER.debug("Klevra-kaiuttimet: listan päivitys ei onnistunut (%s)", type(e).__name__)
 
     async def tila(self, _tiedot=None):
+        """Sivun tila ja ohjatun käyttöönoton seuraava vaihe."""
+        t = await self._lisaosan_tila()
+        m = await self._musiikin_tila() if t["tila"] == "kunnossa" and t["kaiuttimet"] else None
+        return {**t, "seuraava": seuraava_vaihe(t["tila"], t["kaiuttimet"], m)}
+
+    async def _lisaosan_tila(self):
         ulos = {"tila": None, "vaihe": self._vaihe, "asennusvirhe": self._asennusvirhe, "kaiuttimet": [],
                 "halytys": {"kaikki_kuuluvat": False, "ei_kuulu": [], "palo_kaynnissa": False}, "musiikki": None, "sovitin": None, "haku": None, "bluetooth_virhe": None,
                 "paneelit": self.paneelit(), "asetukset": self.asetukset}

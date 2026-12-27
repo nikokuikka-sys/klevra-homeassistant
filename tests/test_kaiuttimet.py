@@ -361,3 +361,16 @@ def test_kaista_ei_jonota_asennuksia():
                                                   ("13:00", "12:00", "14:00", True), ("14:00", "12:00", "14:00", False), ("11:59", "12:00", "14:00", False), ("12:00", "12:00", "12:00", False)])
 def test_hiljaiset_tunnit(nyt, alku, loppu, odotus):
     assert K.hiljaista(nyt, alku, loppu) is odotus
+
+
+@pytest.mark.parametrize("tila,kaiuttimia,m,odotus", [
+    ("asennus_kaynnissa", [], None, "asennus_kesken"), ("lisaosa_puuttuu", [], None, "asenna"), ("lisaosa_pois", [], None, "asenna"), ("yhdistettava", [], None, "asenna"),
+    ("lisaosa_vanha", [], None, "asenna"), ("ei_sovitinta", [1], {"vaihe": "valmis"}, "korjaa"), ("lisaosa_ei_vastaa", [], None, "korjaa"),
+    ("kunnossa", [], {"vaihe": "valmis"}, "liita_kaiutin"), ("kunnossa", [1], None, None),
+    ("kunnossa", [1], {"vaihe": "asentamatta"}, "musiikki_liita"), ("kunnossa", [1], {"vaihe": "asennetaan", "tyo": True}, "musiikki_kesken"),
+    ("kunnossa", [1], {"vaihe": "integraatio", "odottaa_syy": None}, "musiikki_liita"), ("kunnossa", [1], {"vaihe": "integraatio", "odottaa_syy": "ma_onboarding"}, "musiikki_kayttoonotto"),
+    ("kunnossa", [1], {"vaihe": "integraatio", "odottaa_syy": "ma_kirjautuminen"}, "musiikki_kirjautuminen"), ("kunnossa", [1], {"vaihe": "spotify", "odottaa_syy": "spotify"}, "spotify"),
+    ("kunnossa", [1], {"vaihe": "valmis", "ma": {"versio": "2.10.4"}}, "musiikki_paivita"), ("kunnossa", [1], {"vaihe": "valmis", "ma": {"versio": "2.11.0b3"}}, "valmis"),
+    ("kunnossa", [1], {"vaihe": "valmis", "ma": {"versio": "0.0.0"}}, "valmis"), ("kunnossa", [1], {"vaihe": "valmis", "ma": {"versio": None}}, "valmis"), ("kunnossa", [1], {"vaihe": "uusi"}, None)])
+def test_kayttoonoton_seuraava_vaihe(tila, kaiuttimia, m, odotus):
+    assert K.seuraava_vaihe(tila, kaiuttimia, m) == odotus

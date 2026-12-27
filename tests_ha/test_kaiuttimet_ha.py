@@ -117,9 +117,16 @@ async def talo(hass, monkeypatch, socket_enabled):
         return sv.slug
     monkeypatch.setattr(etayhteys, "lisaosan_slug", slug)
 
-    async def paivita_kauppa():
-        sv.kutsut.append("kauppa")
-    monkeypatch.setattr(etayhteys, "_supervisor", lambda _h: types.SimpleNamespace(store=types.SimpleNamespace(reload=paivita_kauppa)))
+    sv.varastot, sv.kauppaan = ["https://github.com/R7media/klevra-homeassistant/"], "x_klevra_kaiuttimet"
+
+    async def post(polku, json=None, timeout=None):
+        assert timeout.total >= 120                  # oletus 10 s ei riitä Raspberryllä
+        sv.kutsut.append("kauppa" if polku == "store/reload" else json["repository"])
+        sv.slug = sv.kauppaan
+
+    async def varastot():
+        return [types.SimpleNamespace(source=v) for v in sv.varastot]
+    monkeypatch.setattr(etayhteys, "_supervisor", lambda _h: types.SimpleNamespace(store=types.SimpleNamespace(repositories_list=varastot), _client=types.SimpleNamespace(post=post)))
     monkeypatch.setattr(etayhteys, "_hallinta", lambda _h, _s, _n=None: sv)
     hass.config.components.add("hassio")
     kello = [1_800_000_000.0]
@@ -550,6 +557,78 @@ async def test_sauna_asetus_ja_hiljaiset_tunnit(hass, sauna, monkeypatch):
     for huono in ({}, {"sauna_kaikkiin": "ei"}, {"hiljaiset": {"alku": "25:00", "loppu": "07:00"}}, {"sauna_kaikkiin": True, "muu": 1}):
         assert (await aja(t, "kaiuttimet_asetukset", **huono))[1]["syy"] == "vaara_pyynto"
     assert (await aja(t, "kaiuttimet_asetukset", sauna_kaikkiin=True, hiljaiset=None))[0] and await soi() == 1
+
+
+async def asennettuna(talo):
+    await aja(talo, "kaiuttimet_asenna", vahvistettu=True)
+    await talo.k._tyo
+    return (await aja(talo, "kaiuttimet_tila"))[1]["kaiuttimet_tila"]
+
+
+async def test_asennus_kun_kauppa_ei_viela_tunne_lisaosaa(talo):
+    talo.sv.slug = None                                  # varasto on lisätty etäyhteyttä varten, luettelo on vanha
+    assert (await asennettuna(talo))["tila"] == "kunnossa"
+    assert talo.sv.kutsut[0] == "kauppa" and "asenna" in talo.sv.kutsut
+
+
+async def test_asennus_kun_varastoa_ei_ole(talo):
+    talo.sv.slug, talo.sv.varastot = None, ["https://github.com/muu/varasto"]
+    assert (await asennettuna(talo))["tila"] == "kunnossa"
+    assert talo.sv.kutsut[0] == etayhteys.VARASTO
+
+
+async def test_asennus_kun_lisaosaa_ei_ole_kaupassa(talo):
+    talo.sv.slug = talo.sv.kauppaan = None
+    t = await asennettuna(talo)
+    assert t["tila"] == "lisaosa_puuttuu" and "ei löytynyt" in t["asennusvirhe"]["viesti"] and t["seuraava"] == "asenna"
+
+
+async def test_hidas_kaynnistys_ei_ole_virhe_mutta_muu_on(talo, monkeypatch):
+    oikea, syy = talo.sv.async_start_addon, [TimeoutError()]
+
+    async def hidas():
+        await oikea()
+        raise RuntimeError("käynnistys") from syy[0]
+    monkeypatch.setattr(talo.sv, "async_start_addon", hidas)
+    assert (await asennettuna(talo))["tila"] == "kunnossa"
+    talo.sv.tila, talo.k._avain, syy[0] = "not_running", None, ValueError()
+    await asennettuna(talo)
+    assert talo.k._asennusvirhe["viesti"].startswith("Käynnistetään")
+
+
+async def test_ohjattu_kayttoonotto_kertoo_seuraavan_vaiheen(yhdistetty, monkeypatch):
+    from custom_components.klevra import musiikki
+    luvut, m = [], {"vaihe": "asentamatta", "tyo": False}
+
+    async def tila(_h):
+        luvut.append(1)
+        return {"musiikki": dict(m)}
+    monkeypatch.setattr(musiikki, "tila", tila)
+
+    async def seuraava(s=60):
+        yhdistetty.kello[0] += s
+        return (await aja(yhdistetty, "kaiuttimet_tila"))[1]["kaiuttimet_tila"]["seuraava"]
+    assert await seuraava() == "musiikki_liita"
+    m.update(vaihe="spotify", odottaa_syy="spotify")
+    assert await seuraava(1) == "musiikki_liita" and len(luvut) == 1      # sivua kysytään 5 s välein, Supervisoria harvemmin
+    assert await seuraava() == "spotify"
+
+    # Hidas vastaus ei viivytä sivua, ja seuraava kysely saa sen.
+    async def hidas(_h):
+        await asyncio.sleep(0.3)
+        return {"musiikki": {"vaihe": "valmis"}}
+    monkeypatch.setattr(musiikki, "tila", hidas)
+    monkeypatch.setattr(K, "MUSIIKKI_RAJA_S", 0.05)
+    assert await seuraava() is None
+    await asyncio.sleep(0.4)
+    assert await seuraava(1) == "valmis"
+
+    async def rikki(_h):
+        raise RuntimeError
+    monkeypatch.setattr(musiikki, "tila", rikki)
+    assert await seuraava() is None
+    yhdistetty.l.kaiuttimet.clear()
+    assert await seuraava() == "liita_kaiutin"
 
 
 async def test_hitaan_lisaosan_syy_ehtii_palvelimen_aikarajaan(yhdistetty, monkeypatch):
