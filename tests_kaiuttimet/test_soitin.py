@@ -117,7 +117,7 @@ async def test_paritus_itsestaan_ja_tunniste_suljetaan(koti, bluez):
     await odota(suljettu, mita="paritustunniste ei ole enää luettavissa")
 
 
-async def test_tunniste_vain_omalta_laitteelta(koti, bluez):
+async def test_tunniste_vain_omalta_laitteelta(koti, bluez, monkeypatch):
     koti.asetukset.omat = ("127.0.0.9",)
     k = bluez.lisaa(Kaiutin(A, "E"))
     koti.ma.tyo.cancel()
@@ -127,6 +127,9 @@ async def test_tunniste_vain_omalta_laitteelta(koti, bluez):
     async with koti.http.get(f"http://127.0.0.1:{portti}/") as v:
         assert v.status == 403
         assert "SP:" not in await v.text()
+    monkeypatch.setattr("kaiuttimet.verkko.omat_osoitteet", lambda: {"127.0.0.1"})      # Docker vaihtoi Music Assistantin osoitteen omaksi
+    async with koti.http.get(f"http://127.0.0.1:{portti}/") as v:
+        assert v.status == 200 and "SP:" in await v.text()
 
 
 async def test_aani_kuuluu_ajallaan_ja_loppu_ei_leikkaudu(koti, bluez):
