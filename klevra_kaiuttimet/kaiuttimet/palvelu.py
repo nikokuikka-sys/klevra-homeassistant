@@ -120,6 +120,7 @@ class Kaiutin:
             "soi": self.soitin.soi, "voimakkuus": t.voimakkuus, "mykistetty": t.mykistetty, "viive_ms": t.viive_ms,
             "akku": k.akku(t.osoite) if d.get("Connected") else None,
             "soitin": {"yhdistetty": self.soitin.yhdistetty, "tunnus": self.soitin.tunnus, "valmistaja": VALMISTAJA, "malli": self.soitin.malli},
+            "aani": self.soitin.toistin.mittaus() if self.soitin.toistin else None,
             "halytys": self.halytys(), "virhe": self.virhe,
             "uusi_yritys_s": max(0, round(self.seuraava - time.monotonic())) if self.seuraava and tila == "ei_tavoitettavissa" else None,
         }
@@ -322,10 +323,11 @@ class Palvelu:
                 await k.soitin.ilmoita()
         k.luettu = n
         await k.soitin.kaynnista(k.nielu)
-        patkii, oli = k.soitin.toistin is not None and k.soitin.toistin.patkii(), (k.virhe or {}).get("koodi") == "aani_patkii"
-        if patkii and not oli:
-            k.aseta_virhe(Virhe("aani_patkii"))
-        elif oli and not patkii:
+        t, oli = k.soitin.toistin, (k.virhe or {}).get("koodi")
+        uusi = None if t is None else "musiikki_ei_soi" if t.virhe else "aani_patkii" if t.patkii() else None
+        if uusi and uusi != oli:
+            k.aseta_virhe(Virhe(uusi))
+        elif not uusi and oli in ("musiikki_ei_soi", "aani_patkii"):
             k.virhe = None
 
     async def _irrota(self, k):

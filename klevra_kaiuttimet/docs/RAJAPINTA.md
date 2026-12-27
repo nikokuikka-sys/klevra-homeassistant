@@ -46,6 +46,7 @@ Virhevastaus on aina samaa muotoa. `viesti` ja `ohje` ovat valmista näytettäv�
 | `ei_aanilaite` | tehtävässä | laite ei vastaanota ääntä (A2DP) |
 | `aani_ei_valmis` | tehtävässä / tilassa | Bluetooth yhdistyi, mutta Home Assistantin ääni ei löytänyt kaiutinta |
 | `sovitin_taynna` | 409 | sovittimella on jo suositeltu määrä kaiuttimia; lisää silti kentällä `ylita_suositus: true` |
+| `musiikki_ei_soi` | tilassa | ääniyhteys kaiuttimeen ei aukea; poistuu itsestään, kun musiikki soi |
 | `aani_patkii` | tilassa | ääni myöhästyy toistuvasti; poistuu itsestään, kun toisto on taas ehjä |
 | `sisainen` | 500 | odottamaton virhe, lisäosan loki kertoo |
 
@@ -68,7 +69,7 @@ Kaikki yhdellä kutsulla. Kysy 3–5 s välein, kun näkymä on auki.
 
 ```json
 {
-  "versio": "0.1.3", "rajapinta": 1,
+  "versio": "0.1.4", "rajapinta": 1,
   "sovittimet": [{"tunnus": "hci0", "osoite": "AA:BB:CC:00:00:01", "nimi": "homeassistant", "paalla": true, "vayla": "uart",
                   "yhdistetty": 1, "lisatty": 1, "suositus": 1, "huomautus": null}],
   "musiikki": {"tila": "yhdistetty", "selite": "Music Assistant löytyi."},
@@ -90,11 +91,16 @@ Kaikki yhdellä kutsulla. Kysy 3–5 s välein, kun näkymä on auki.
   "tila": "yhdistetty", "tila_selite": "Yhdistetty",
   "soi": false, "voimakkuus": 35, "mykistetty": false, "viive_ms": 0, "akku": 80,
   "soitin": {"yhdistetty": true, "tunnus": "<Sendspin client_id>", "valmistaja": "Klevra Home", "malli": "Esimerkki 3 (k_5d02c1aa)"},
+  "aani": {"virhe": null, "hypyt_min": 0, "tyhjenemiset_min": 0, "viiveen_vaihtelu_ms": 6.5, "ero_ms": 0.4, "nopeus_ppm": -21},
   "halytys": {"kuuluu": true, "syy": null, "selite": "Hälytys kuuluu tästä kaiuttimesta."},
   "virhe": null, "uusi_yritys_s": null
 }
 ```
 
+- `aani` (0.1.4 alkaen): miten musiikin toisto sujuu, `null` ennen kuin soitin on yhdistynyt. `virhe` = miksi musiikkia ei voitu soittaa (teksti lokia varten) tai `null`. `hypyt_min` ja `tyhjenemiset_min` = montako kertaa ääni on viimeisen
+  minuutin aikana kohdistettu uudelleen tai loppunut puskurista (viidestä tulee virhe `aani_patkii`). `viiveen_vaihtelu_ms` = kuinka paljon kaiuttimen ilmoittama viive
+  heiluu, `ero_ms` = ero tahdista (positiivinen = edellä) ja `nopeus_ppm` = toiston säätö. Kolme viimeistä ovat `null`, kun musiikki ei soi.
+  Radiossa katkeavaa ääntä nämä eivät näe: jos luvut ovat hyvät ja ääni silti pätkii, vika on Bluetooth-yhteydessä.
 - `tunnus` ja `soitin.tunnus` eivät muutu nimen, huoneen tai uudelleenkäynnistyksen vuoksi. Kaksi samannimistä kaiutinta erottuvat `osoite_lyhyt`-kentällä.
 - **Sama kaiutin Home Assistantissa.** `soitin.tunnus` on täsmälleen se tunnus, jonka lisäosa ilmoittaa Music Assistantille, mutta **se ei ole Home Assistantin
   `unique_id`**: Music Assistant 2.11 antaa soittimelle oman tunnuksen (`pl…`) ja pitää meidän tunnuksemme sen `protocols[].protocol_id`-kentässä.
