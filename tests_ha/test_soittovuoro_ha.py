@@ -130,8 +130,9 @@ async def test_valittu_kappale_listalta(koti):
 
 
 @pytest.mark.parametrize("sekoitus, virhe", [(True, False), (True, True), (False, False)])
-async def test_vanha_home_assistant_ei_tunne_kappaleen_valintaa(koti, sekoitus, virhe):
+async def test_vanha_home_assistant_ei_tunne_kappaleen_valintaa(koti, sekoitus, virhe, caplog):
     """Palvelun tarkistus ilman kenttiä start_item ja shuffle, kuten Home Assistantissa ennen niitä."""
+    caplog.set_level("INFO")
     sekoitukset = []
 
     async def soita(c):
@@ -159,6 +160,9 @@ async def test_vanha_home_assistant_ei_tunne_kappaleen_valintaa(koti, sekoitus, 
     assert [k[2] for k in koti.kutsut] == [{"entity_id": [koti.kei], "media_id": [LISTA["media_content_id"]], "enqueue": "replace"}] * 2
     assert sekoitukset == ([({"entity_id": koti.kei, "shuffle": False}, 0)] if sekoitus else [])
     assert (koti.heti[-1][1]["komento"], koti.heti[-1][1]["tila"], koti.heti[-1][1]["siirretty_pois"]) == ("6", "ok", koti.olo)
+    omat = [x.getMessage() for x in caplog.records if x.name.startswith("custom_components.klevra")]
+    assert any("siirtyi toiseen" in x for x in omat) and ("sekoitusta ei saatu pois (HomeAssistantError)" in " ".join(omat)) == (sekoitus and virhe)
+    assert not any(x in " ".join(omat) for x in ("olohuone", "keittio"))        # 🔴 lokissa ei ole huoneen nimeä
 
 
 async def test_oikean_home_assistantin_tarkistus_tuntee_kentat(koti):

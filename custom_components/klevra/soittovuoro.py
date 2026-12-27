@@ -248,7 +248,7 @@ class Soittovuoro:
         try:
             await kutsu(self.hass, "media_player", "shuffle_set", {"entity_id": eid, "shuffle": False}, blocking=True, context=komentokonteksti.uusi(self.hass))
         except Exception as e:  # noqa: BLE001
-            _LOGGER.info("Klevra: sekoitusta ei saatu pois (%s): %s", eid, type(e).__name__)
+            _LOGGER.info("Klevra: sekoitusta ei saatu pois (%s)", type(e).__name__)     # 🔴 ei tunnusta: siinä on huoneen nimi
 
     async def jonosta(self, tiedot):
         """Soita jonossa oleva kappale. Jono on se, jonka Home Assistant näyttää soittimella (ryhmässä johtajan)."""
@@ -341,7 +341,7 @@ class Soittovuoro:
                 return None
             async with asyncio.timeout(ODOTUS_S):
                 await mass.send_command("player_queues/stop", queue_id=jono)
-            _LOGGER.info("Klevra: Spotify siirtyi soittimesta %s soittimeen %s", eid, kohde)
+            _LOGGER.info("Klevra: Spotify siirtyi toiseen soittimeen")
             return eid
         except Exception as e:  # noqa: BLE001 — alkuperäinen virhe kerrotaan
             _LOGGER.warning("Klevra: Spotifyn siirto toiseen soittimeen ei onnistunut (%s)", type(e).__name__)

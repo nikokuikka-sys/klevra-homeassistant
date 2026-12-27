@@ -1182,11 +1182,11 @@ class Klevrasilta:
             except soittosyy.Ohita:
                 raise
             except SuojattuVirhe as e:
-                _LOGGER.warning("Klevra: %s / %s hylattiin (laite_suojattu), ohitetaan", palvelu, entiteetti)
+                _LOGGER.warning("Klevra: %s hylattiin (laite_suojattu), ohitetaan", palvelu)
                 e.klevra_ohita = True           # ei soittimen vika
                 raise
             except Exception as e:  # noqa: BLE001 — koodi on jo tuloksessa; Music Assistantin tekstiä ei kirjata
-                _LOGGER.warning("Klevra: %s / %s ei onnistunut (%s)", palvelu, entiteetti, soittovuoro.virheen_koodi(e) or type(e).__name__)
+                _LOGGER.warning("Klevra: %s ei onnistunut (%s)", palvelu, soittovuoro.virheen_koodi(e) or type(e).__name__)
                 raise
 
         syyt.soita(kohde, tiedot, aja, lambda _eid: self.hass.async_create_background_task(self.laheta_heti([entiteetti]), "klevra_soiton_tulos"))
