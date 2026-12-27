@@ -7,7 +7,7 @@ se.»] Oletukset hyväksytty (AskUserQuestion «Hyväksyn»), jokaisen saa pois 
 
 PALOHÄLYTYS, kun mikä tahansa palovaroitin (binary_sensor, device_class smoke, gas tai carbon_monoxide) laukeaa:
   1. kaiuttimet kuuluttavat «Palohälytys! <Huone>: savua havaittu. Poistu asunnosta.» 30 s välein, kunnes kuitataan.
-     🔴 1.166.0 (Niko 18.12.2026): varoittimen palautuminen ei enää lopeta hälytystä. Vain kuittaus lopettaa.
+     🔴 1.167.0 (Niko 18.12.2026): varoittimen palautuminen ei enää lopeta hälytystä. Vain kuittaus lopettaa.
   2. kaikki valot 100 %
   3. ilmanvaihto ja puhaltimet pois (myös oppivat puhaltimet tauolle)
   4. kriittinen ilmoitus kaikille kodin käyttäjille
@@ -21,7 +21,7 @@ KUITTAUS
   · Kun hälytys on kuitattu eikä yksikään varoitin enää havaitse savua, tila palautuu itsestään: ilmanvaihto takaisin entiseen tilaan ja
     puhaltimet pois tauolta. Valot jäävät päälle (turvallisempi).
 
-VESIVUOTO: kaiuttimet kuuluttavat vuodon, kunnes jokainen vuotanut anturi on kuitattu, vaikka anturi kuivuisi (1.166.0). Palo ohittaa. Jos kodissa on vesiventtiili (valve.* tai venttiiliksi tunnistettu kytkin), vesi suljetaan vuodosta
+VESIVUOTO: kaiuttimet kuuluttavat vuodon, kunnes jokainen vuotanut anturi on kuitattu, vaikka anturi kuivuisi (1.167.0). Palo ohittaa. Jos kodissa on vesiventtiili (valve.* tai venttiiliksi tunnistettu kytkin), vesi suljetaan vuodosta
 automaattisesti. Venttiili pysyy kiinni, kunnes käyttäjä avaa sen (`vesi_avaa`).
 
 Kaikki tämä ajetaan kodissa: toimii myös nettikatkossa. Vain puhelinilmoitukset tarvitsevat internetin.

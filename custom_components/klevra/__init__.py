@@ -126,7 +126,7 @@ def _lisaosa_tiedot(hass, hallinta=None):
     su = hass.data.get("klevra_suojatut")
     if su is not None:
         t["suojatut"] = su.tunniste()
-    # 🔥 1.166.0: kuittaamaton palohälytys ja vesivuoto. Palvelin toistaa ilmoitusta puhelimiin, kunnes tieto muuttuu.
+    # 🔥 1.167.0: kuittaamaton palohälytys ja vesivuoto. Palvelin toistaa ilmoitusta puhelimiin, kunnes tieto muuttuu.
     pt = hass.data.get("klevra_paloturva")
     if pt is not None:
         try:

@@ -366,7 +366,7 @@ def test_hakavaroitin_kuuluttaa_hakahalytyksen():
 # ── 4. Savu pois → palautus ─────────────────────────────────────────────────
 
 def test_savu_pois_ei_lopeta_halytysta_ennen_kuittausta():
-    """Niko 18.12.2026: hälytys toistuu, kunnes se kuitataan. Ennen versiota 1.166.0 varoittimen palautuminen lopetti sen."""
+    """Niko 18.12.2026: hälytys toistuu, kunnes se kuitataan. Ennen versiota 1.167.0 varoittimen palautuminen lopetti sen."""
     hass, pt = koti()
     lahti = hass.data[const.DOMAIN]["entry"].lahetetyt
     hass.aseta("binary_sensor.keittio_savu", "on"); aja(hass)
