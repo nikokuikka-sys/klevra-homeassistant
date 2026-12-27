@@ -1247,6 +1247,8 @@ class Hallinta:
             raise Hylatty(str(e)) from None
 
     async def _kytkin_seuranta(self, tiedot):
+        if tiedot.get("tyhjenna") is True:
+            return {"kytkin_seuranta": await self._kytkinkuuntelu().tyhjenna()}
         if not isinstance(tiedot.get("kaytossa"), bool):
             raise Hylatty("arvo_ei_kelpaa")
         return {"kytkin_seuranta": await self._kytkinkuuntelu().aseta(tiedot["kaytossa"])}

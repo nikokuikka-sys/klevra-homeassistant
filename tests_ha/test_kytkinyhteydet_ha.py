@@ -222,6 +222,35 @@ async def test_seuranta_pois_poistaa_ja_sailyy(hass, koti, hass_storage):
     assert Y.VARASTO not in hass_storage
 
 
+async def test_tyhjennys_ja_paivasummat(hass, koti, hass_storage):
+    await kaynnista(koti)
+    k, nyt = koti.kuuntelu, time.time()
+    k.loki.alkoi = nyt - 6 * 86400
+    k.loki.painallukset = [[nyt - 3 * 86400 + i * 60, koti.laite["k1"].id, 1, "paalle"] for i in range(3)]
+    y = (await koti.h._kytkin_yhteydet({}))["kytkin_yhteydet"]
+    assert sum(r["painalluksia"] for r in y["paivat"] if r["kohde"] is None) == 3 and all(len(r["paiva"]) == 10 for r in y["paivat"])
+    assert (await koti.h._kytkin_seuranta({"tyhjenna": True}))["kytkin_seuranta"] == {"kaytossa": True, "tyhjennetty": True}
+    assert k.loki.painallukset == [] and hass_storage[Y.VARASTO]["data"]["historia"] == "tyhjennetty" and (await koti.h._kytkin_yhteydet({}))["kytkin_yhteydet"]["paivat"] == []
+    koti.paina("k1", "on")
+    await hass.async_block_till_done()
+    assert len(k.loki.painallukset) == 1          # seuranta jatkuu
+
+
+async def test_katko_ei_ole_vaihto_eika_vanha_leima_painallus(hass, koti):
+    await kaynnista(koti)
+    k = koti.kuuntelu
+    for tila in ("on", "unavailable", "off", "on"):
+        hass.states.async_set("light.katko", tila)
+        await hass.async_block_till_done()
+    assert [v[2] for v in k.loki.vaihdot if v[1] == "light.katko"] == [True] and len(k.loki.katkot) == 1 and k.loki.katkot[0][2] is not None
+    from homeassistant.helpers import entity_registry as er
+    ev = er.async_get(hass).async_get_or_create("event", "shelly", "vanha-leima", device_id=koti.laite["k1"].id).entity_id
+    hass.states.async_set(ev, "unknown", {"event_types": ["single_push"]})
+    hass.states.async_set(ev, "2026-12-20T10:00:00.000+00:00", {"event_type": "single_push", "event_types": ["single_push"]})
+    await hass.async_block_till_done()
+    assert not k.loki.painallukset
+
+
 async def test_osin_jaettu_koti_ei_nae(hass, koti):
     koti.h.rajattu = lambda: True
     for x in ("_kytkin_yhteydet", "_kytkin_kokeilu", "_kytkin_kokeilu_tila", "_kytkin_seuranta"):

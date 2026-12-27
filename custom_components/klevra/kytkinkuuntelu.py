@@ -10,7 +10,7 @@ import bisect
 import re
 
 SAILYTYS_S = 7 * 86400
-PAINALLUKSIA, VAIHTOJA, VAIHTOJA_LAITE = 3000, 4000, 400
+PAINALLUKSIA, VAIHTOJA, VAIHTOJA_LAITE, KATKOJA = 3000, 4000, 400, 600
 #: Valo lasketaan painallukselle, jos se vaihtui tässä ajassa. Tilan raportti voi ehtiä hieman ennen painalluksen tapahtumaa.
 REAGOI_S, ETUAIKA_S = 10.0, 1.0
 #: Kahden eri painikkeen painallus näin lähekkäin: ei tiedetä, kumpi vaikutti.
@@ -128,7 +128,17 @@ class Loki:
     Vaihdon reitti: 'automaatio' (HA ketjutti sen painalluksesta), 'muu' (sovellus, muu automaatio tai palvelukutsu), 'suora' (kukaan HA:ssa ei pyytänyt)."""
 
     def __init__(self):
-        self.painallukset, self.vaihdot, self.alkoi = [], [], None
+        self.painallukset, self.vaihdot, self.alkoi, self.katkot = [], [], None, []
+
+    def katko(self, t, entiteetti, alkaa):
+        """Valo katosi tai palasi: [alku, entiteetti, loppu tai None]."""
+        if alkaa:
+            self.katkot.append([round(t, 2), entiteetti, None])
+            del self.katkot[:-KATKOJA]
+            return
+        r = next((x for x in reversed(self.katkot) if x[1] == entiteetti and x[2] is None), None)
+        if r is not None:
+            r[2] = round(t, 2)
 
     def painallus(self, t, laite, kanava, tapa_):
         """True, jos tämä on uusi painallus eikä saman eleen toinen viesti."""
@@ -152,17 +162,20 @@ class Loki:
         raja = nyt - SAILYTYS_S
         for lista, katto in ((self.painallukset, PAINALLUKSIA), (self.vaihdot, VAIHTOJA)):
             n = max(0, len(lista) - katto)
+            if n and self.alkoi is not None:
+                self.alkoi = max(self.alkoi, lista[n - 1][0])    # vanhin osa ei mahtunut: siltä ajalta ei tiedetä kaikkea
             while n < len(lista) and lista[n][0] < raja:
                 n += 1
             del lista[:n]
         if self.alkoi is not None:
             self.alkoi = max(self.alkoi, raja)
+        self.katkot = [r for r in self.katkot if r[2] is None or r[2] >= raja]
 
     def tyhjenna(self):
-        self.painallukset, self.vaihdot, self.alkoi = [], [], None
+        self.painallukset, self.vaihdot, self.alkoi, self.katkot = [], [], None, []
 
     def vie(self):
-        return {"painallukset": self.painallukset, "vaihdot": self.vaihdot, "alkoi": self.alkoi}
+        return {"painallukset": self.painallukset, "vaihdot": self.vaihdot, "alkoi": self.alkoi, "katkot": self.katkot}
 
     def lataa(self, d, nyt):
         d = d if isinstance(d, dict) else {}
@@ -172,6 +185,7 @@ class Loki:
 
         self.painallukset = sorted((r for r in d.get("painallukset") or [] if kelpaa(r, 4)), key=lambda r: r[0])
         self.vaihdot = sorted((r for r in d.get("vaihdot") or [] if kelpaa(r, 8)), key=lambda r: r[0])
+        self.katkot = [r for r in d.get("katkot") or [] if kelpaa(r, 3)]
         self.alkoi = d.get("alkoi") if isinstance(d.get("alkoi"), (int, float)) else None
         self.rajaa(nyt)
 
@@ -317,6 +331,69 @@ def opi(loki, nyt, tunnetut=None, ryhmat=None):
                 v["opittu"] = False   # valoryhmä vaihtuu, koska sen jäsen vaihtuu: jäsenet kerrotaan
         ulos.append({"laite": n[0], "kanava": n[1], "tapa": n[2], "maara": len(idt), "viimeksi": P[idt[-1]][0], "vasteet": vasteet[:40]})
     ulos.sort(key=lambda r: (str(r["laite"]), str(r["kanava"] or ""), TAVAT.index(r["tapa"])))
+    return ulos
+
+
+#: Eleet, joista valon pitäisi vaihtua kerralla. Muista kerrotaan vain määrä.
+ARVIOITAVAT = ("paalle", "pois", "vaihto", "lyhyt")
+
+
+def paivat(loki, vuorokaudet, opitut, nyt):
+    """Kokonaisten vuorokausien summat ilman kellonaikoja: [{paiva, laite, kanava, tapa, kohde, painalluksia, arvioituja, onnistui, ...}]. Puhdas.
+
+    `vuorokaudet` [(«2026-12-27», alku, loppu)] kodin aikavyöhykkeellä, `opitut` {(laite, kanava, tapa): {entiteetti}} = tunnetut ja opitut kohteet.
+    Rivi, jonka kohde on None, on painikkeen kaikki painallukset. 🔴 Arvioitu = valo olisi voinut vaihtua, sen tila tiedettiin, eikä muu kytkin sotkenut."""
+    P, valot = sorted(loki.painallukset, key=lambda r: r[0]), {}
+    for v in sorted(loki.vaihdot, key=lambda r: r[0]):
+        valot.setdefault(v[1], []).append((v[0], v[2]))
+    ajat, ulos = [p[0] for p in P], []
+    for paiva, alku, loppu in vuorokaudet:
+        if loki.alkoi is None or loki.alkoi > alku or nyt < loppu + 2 * REAGOI_S:
+            continue
+        napit = {}
+        for p in P[bisect.bisect_left(ajat, alku):bisect.bisect_left(ajat, loppu)]:
+            napit.setdefault((p[1], p[2], p[3]), []).append(p[0])
+        for n, l in napit.items():
+            avain = {"paiva": paiva, "laite": n[0], "kanava": n[1], "tapa": n[2]}
+            ulos.append({**avain, "kohde": None, "painalluksia": len(l)})
+            if n[2] not in ARVIOITAVAT:
+                continue
+            sarjat = []
+            for t in l:
+                if sarjat and t - sarjat[-1][-1] < SARJA_S:
+                    sarjat[-1].append(t)
+                else:
+                    sarjat.append([t])
+            for eid in sorted(opitut.get(n) or ()):
+                v = valot.get(eid) or []
+                if len(v) >= VAIHTOJA_LAITE and v[0][0] > alku:
+                    continue          # valon vanhimmat vaihdot eivät mahtuneet lokiin
+                r = {**avain, "kohde": eid, "painalluksia": len(l), "arvioituja": 0, "onnistui": 0, "uudelleen": 0, "ei_vastannut": 0, "vilkkui": 0, "katkolla": 0, "viive": [0, 0, 0, 0]}
+                va = [x[0] for x in v]
+                for s in sarjat:
+                    t0, asti = s[0], s[-1] + REAGOI_S
+                    a, b = bisect.bisect_left(va, t0 - ETUAIKA_S), bisect.bisect_right(va, asti)
+                    omat = v[a:b]
+                    if any(i + 2 < len(omat) and omat[i + 2][0] - omat[i][0] <= REAGOI_S for i in range(len(omat))):
+                        r["vilkkui"] += 1
+                    if any(k[1] == eid and k[0] <= asti and (k[2] is None or k[2] >= t0) for k in loki.katkot):
+                        r["katkolla"] += 1
+                        continue
+                    ennen = None if not v else (not v[0][1]) if a == 0 else v[a - 1][1]
+                    muu = any(p[1:4] != list(n) and p[3] in OPITTAVAT for p in P[bisect.bisect_left(ajat, t0 - ETUAIKA_S):bisect.bisect_right(ajat, asti)])
+                    if ennen is None or muu or n[2] == "paalle" and ennen or n[2] == "pois" and not ennen:
+                        continue
+                    r["arvioituja"] += 1
+                    if not omat:
+                        r["ei_vastannut"] += 1
+                    else:
+                        viive = max(0.0, omat[0][0] - t0)
+                        r["viive"][0 if viive < 0.5 else 1 if viive < 1 else 2 if viive <= 2 else 3] += 1
+                        if viive <= REAGOI_S and (len(s) == 1 or omat[0][0] < s[1]):
+                            r["onnistui"] += 1
+                    if any(not any(x[0] < t for x in omat) for t in s[1:]):
+                        r["uudelleen"] += 1
+                ulos.append(r)
     return ulos
 
 

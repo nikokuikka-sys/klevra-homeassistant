@@ -198,6 +198,8 @@ class Kytkinkuuntelu:
         d = eid.partition(".")[0]
         if d == "event":
             return self._tapahtuma(eid, uusi, vanha)
+        if d in VALOT and "unavailable" in (uusi.state, vanha.state):
+            self.loki.katko(uusi.last_updated_timestamp, eid, uusi.state == "unavailable")
         if uusi.state not in ("on", "off") or vanha.state not in ("on", "off"):
             return None       # katkon jälkeinen tila ei ole vaihto
         if d == "binary_sensor":
@@ -399,11 +401,38 @@ class Kytkinkuuntelu:
                 k["reititin"] = self._reitittimet.get(r)
         autot = self._automaatiot_lue(ieeet, triggerit)
         return {"muoto": 1, "kuuntelu": {"kaytossa": self.kaytossa, "alkoi": self.loki.alkoi, "historia": self.historia or "luetaan"}, "zigbee2mqtt": z2m,
-                "kytkimet": list(kytkimet.values()), "ryhmat": ryhmat[:60], "automaatiot": autot, "painallukset": await self._opi(kytkimet, autot)}
+                "kytkimet": list(kytkimet.values()), "ryhmat": ryhmat[:60], "automaatiot": autot, **await self._opi(kytkimet, autot)}
+
+    async def tyhjenna(self):
+        """«Tyhjennä historia»: oma kopio pois, seuranta jatkuu. Tallentimen vanhoja rivejä ei lueta takaisin."""
+        self.loki.tyhjenna()
+        self.loki.alkoi, self.historia, self._koe = time.time(), "tyhjennetty", None
+        await self.talleta()
+        return {"kaytossa": self.kaytossa, "tyhjennetty": True}
+
+    async def _paivat(self, rivit, tunnetut):
+        """Kokonaisten vuorokausien summat palvelimen historiaan. Ei kellonaikoja."""
+        if not self.kaytossa:
+            return []
+        from datetime import timedelta
+
+        from homeassistant.util import dt as dt_util
+
+        nyt, alku = time.time(), dt_util.start_of_local_day()
+        vrk = [(d.date().isoformat(), d.timestamp(), dt_util.start_of_local_day(d.date() + timedelta(days=1)).timestamp())
+               for d in (dt_util.start_of_local_day(alku.date() - timedelta(days=i)) for i in range(1, 8))]
+        opitut = {(r["laite"], r["kanava"], r["tapa"]): {v["entiteetti"] for v in r["vasteet"] if v["opittu"] or v["entiteetti"] in tunnetut.get((r["laite"], r["kanava"]), ())} for r in rivit}
+        loki = self._kopio()
+        return (await self.hass.async_add_executor_job(KK.paivat, loki, vrk, opitut, nyt))[:1500]
+
+    def _kopio(self):
+        kopio = KK.Loki()
+        kopio.painallukset, kopio.vaihdot, kopio.alkoi, kopio.katkot = [list(r) for r in self.loki.painallukset], list(self.loki.vaihdot), self.loki.alkoi, [list(r) for r in self.loki.katkot]
+        return kopio
 
     async def _opi(self, kytkimet, autot):
         if not self.kaytossa:
-            return []
+            return {"painallukset": [], "paivat": []}
         tunnetut = {}
         for k in kytkimet.values():
             for s in k["sidonnat"]:
@@ -413,9 +442,8 @@ class Kytkinkuuntelu:
                 tunnetut.setdefault((l["laite"], l["kanava"]), set()).update(e for e in a["kohteet"] if e.partition(".")[0] in VALOT)
         ryhmat = {s.entity_id: set(s.attributes["entity_id"]) for s in self.hass.states.async_all(VALOT) if isinstance(s.attributes.get("entity_id"), (list, tuple))}
         # 🔴 Ryhmään kohdistuva ohjaus näkyy ryhmässä: jäsenetkin kerrotaan, jos ne vaihtuivat.
-        kopio = KK.Loki()
-        kopio.painallukset, kopio.vaihdot, kopio.alkoi = [list(r) for r in self.loki.painallukset], list(self.loki.vaihdot), self.loki.alkoi
-        return (await self.hass.async_add_executor_job(KK.opi, kopio, time.time(), tunnetut, ryhmat))[:600]
+        rivit = (await self.hass.async_add_executor_job(KK.opi, self._kopio(), time.time(), tunnetut, ryhmat))[:600]
+        return {"painallukset": rivit, "paivat": await self._paivat(rivit, tunnetut)}
 
     def _sidonta(self, k, kanava, lahde, kohde=None, ryhma=None, entiteetit=None, puuttuu=False, nimi=None):
         e = entiteetit if entiteetit is not None else self._laitteen_entiteetit(kohde.id) if kohde is not None else []

@@ -49,10 +49,10 @@ def test_sama_ele_kerran_ja_seitsemän_vuorokautta():
     assert x.painallus(T0 + 2, "a", 1, "himmennys") and not any(x.painallus(T0 + 2 + i / 2, "a", 1, "himmennys") for i in range(1, 9))
     x.vaihto(T0, "light.a", True, "suora")
     x.painallus(T0 + 8 * VRK, "b", 1, "pois")
-    assert [p[1] for p in x.painallukset] == ["b"] and x.vaihdot == []
+    assert [p[1] for p in x.painallukset] == ["b"] and x.vaihdot == [] and x.alkoi == T0 + VRK
     for i in range(KK.PAINALLUKSIA + 50):
         x.painallus(T0 + 8 * VRK + i, "c", 1, "pois")
-    assert len(x.painallukset) == KK.PAINALLUKSIA
+    assert len(x.painallukset) == KK.PAINALLUKSIA and x.alkoi >= T0 + 8 * VRK
     for i in range(KK.VAIHTOJA_LAITE * 2):
         x.vaihto(T0 + 8 * VRK + i, "light.vilkkuva", i % 2 == 0, "suora")
     assert sum(v[1] == "light.vilkkuva" for v in x.vaihdot) <= KK.VAIHTOJA_LAITE
@@ -170,6 +170,59 @@ def test_vienti_ja_rikkinainen_lataus():
     y.lataa({"painallukset": ["x", [None, 1, 2, 3]], "vaihdot": 5 and [], "alkoi": "x"}, T0)
     assert y.painallukset == [] and y.alkoi is None
     y.lataa(None, T0)
+
+
+def test_tallentimen_rivit_vain_ajalta_ennen_omaa_seurantaa():
+    x = loki(T0 + 100)
+    x.painallus(T0 + 200, "a", 1, "paalle")
+    x.yhdista([[T0 + 50, "a", 1, "pois"], [T0 + 200.1, "a", 1, "paalle"]], [[T0 + 51, "light.a", False, "suora", None, None, None, None], [T0 + 201, "light.a", True, "suora", None, None, None, None]], T0 + 50, T0 + 300)
+    assert [p[0] for p in x.painallukset] == [T0 + 50, T0 + 200] and len(x.vaihdot) == 1 and x.alkoi == T0 + 50
+
+
+def _pv(l, nyt, opitut=None, n=1):
+    return KK.paivat(l, [(f"pv{i}", T0 + i * VRK, T0 + (i + 1) * VRK) for i in range(n)], opitut or {("a", 1, "paalle"): {"light.a"}, ("a", 1, "lyhyt"): {"light.a"}}, nyt)
+
+
+def test_paivasummat():
+    x, t = loki(), T0 + 1000
+    x.vaihto(T0 + 1, "light.a", False, "muu")
+    for i, viive in enumerate((0.2, 0.7, 1.5, 4)):          # neljä onnistunutta, eri viiveet
+        x.painallus(t + i * 100, "a", 1, "paalle")
+        x.vaihto(t + i * 100 + viive, "light.a", True, "suora")
+        x.vaihto(t + i * 100 + 50, "light.a", False, "muu")
+    x.painallus(t + 1000, "a", 1, "paalle")                  # ei vastannut
+    x.painallus(t + 2000, "a", 1, "paalle")                  # vasta toinen painallus vaihtoi
+    x.painallus(t + 2004, "a", 1, "paalle")
+    x.vaihto(t + 2005, "light.a", True, "suora")
+    x.painallus(t + 3000, "a", 1, "paalle")                  # jo päällä: ei arvioida
+    for i in range(3):
+        x.vaihto(t + 4000 + i, "light.a", i % 2 == 1, "suora")
+    x.painallus(t + 4000, "a", 1, "paalle")                  # vilkkui; oli päällä
+    x.katko(t + 5000, "light.a", True)
+    x.painallus(t + 5001, "a", 1, "paalle")
+    x.katko(t + 5100, "light.a", False)
+    x.painallus(t + 6000, "a", 1, "himmennys")
+    r = _pv(x, T0 + 2 * VRK)
+    k = next(y for y in r if y["kohde"] == "light.a")
+    assert {y["tapa"]: y["painalluksia"] for y in r if y["kohde"] is None} == {"paalle": 10, "himmennys": 1}
+    assert (k["arvioituja"], k["onnistui"], k["uudelleen"], k["ei_vastannut"], k["vilkkui"], k["katkolla"]) == (6, 4, 1, 1, 1, 1) and k["viive"] == [1, 1, 1, 2]
+    assert [y["kohde"] for y in _pv(x, T0 + 2 * VRK, {("a", 1, "himmennys"): {"light.a"}}) if y["tapa"] == "himmennys"] == [None]
+    assert not any(isinstance(v, float) or isinstance(v, int) and v > 1e6 for y in r for v in y.values())
+
+
+def test_paivasummat_vain_kokonaisilta_paivilta_eika_sotketuista():
+    x = loki(T0 + 10)
+    x.vaihto(T0 + 20, "light.a", False, "muu")
+    for i in range(3):
+        x.painallus(T0 + i * VRK + 5000, "a", 1, "lyhyt")
+        x.painallus(T0 + i * VRK + 5003, "b", 1, "lyhyt")
+    r = _pv(x, T0 + 2 * VRK + 5, n=3)          # päivä 0 alkoi kesken, päivä 1 päättyi juuri, päivä 2 kesken
+    assert r == []
+    r = _pv(x, T0 + 2 * VRK + 60, n=3)
+    assert {y["paiva"] for y in r} == {"pv1"} and next(y for y in r if y["kohde"])["arvioituja"] == 0
+    y = KK.Loki()
+    y.lataa({**x.vie(), "katkot": [[T0, "light.a", None], ["x"]]}, T0 + 3 * VRK)
+    assert y.katkot == [[T0, "light.a", None]]
 
 
 def test_vastakkainen_suunta_ei_ole_osuma():
