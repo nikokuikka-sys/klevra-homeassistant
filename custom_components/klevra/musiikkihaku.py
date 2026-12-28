@@ -22,7 +22,7 @@ from .const import MEDIA_URI
 MA = "music_assistant"
 HAKU_MIN, HAKU_MAX, RAJA_MAX, SEURAAVIA = 2, 80, 25, 20
 SIVU_MAX, ALKU_MAX, LISTA_S = 50, 20_000, 11
-AVAUS_S, PYYNTO_S, TUORE_S, LISTOJA = 300, 20, 120, 200
+AVAUS_S, PYYNTO_S, TUORE_S, LISTOJA, HAKUJA = 300, 20, 300, 200, 2
 LAJIT = (("tracks", "track"), ("artists", "artist"), ("albums", "album"), ("playlists", "playlist"), ("radio", "radio"))
 _LAHDE = re.compile(r"^spotify--[A-Za-z0-9_-]{1,40}://")
 
@@ -144,12 +144,13 @@ class Tuoreus:
 
     🔴 Haku tehdään taustalla: Music Assistant lähettää Spotifyyn yhden pyynnön kahdessa sekunnissa, ja yli 50 kappaleen listassa pyyntöjä on monta.
     🔴 Avaus hakee enintään AVAUS_S:n välein, käyttäjän pyyntö PYYNTO_S:n välein, ja sama lista vain kerran kerrallaan. Spotifyyn ei kirjoiteta mitään.
+    🔴 Kodissa on enintään HAKUJA hakua kerrallaan. Muut odottavat, ja viimeksi avattu lista on ensimmäisenä. Odottavankin tila on "kaynnissa".
     """
 
     AVAIN = "klevra_musiikki_tuoreus"
 
     def __init__(self):
-        self._listat = {}
+        self._listat, self._jono, self._haussa = {}, [], 0
 
     @classmethod
     def hae(cls, hass):
@@ -162,13 +163,36 @@ class Tuoreus:
     def pyyda(self, hass, mass, avain, tuore):
         r = self._listat.get(avain) or {}
         nyt = time.monotonic()
+        if avain in self._jono:
+            self._jono.remove(avain)
+            self._jono.insert(0, avain)
+            return
         if r.get("haku") == "kaynnissa" or ("alku" in r and nyt - r["alku"] < (PYYNTO_S if tuore else AVAUS_S)):
             return
         self._listat.pop(avain, None)                       # viimeksi haettu on viimeisenä: vanhin unohtuu ensin
         self._listat[avain] = r = {"haettu": r.get("haettu"), "alku": nyt, "haku": "kaynnissa"}
         for vanha in [k for k, x in self._listat.items() if x["haku"] != "kaynnissa"][:max(0, len(self._listat) - LISTOJA)]:
             del self._listat[vanha]
-        hass.async_create_background_task(self._hae(mass, avain, r), "klevra_soittolistan_kappaleet")
+        self._jono.insert(0, avain)
+        self._seuraava(hass, mass)
+
+    def _seuraava(self, hass, mass):
+        while self._jono and self._haussa < HAKUJA:
+            avain = self._jono.pop(0)
+            r = self._listat[avain]
+            r["alku"] = time.monotonic()
+            self._haussa += 1
+            hass.async_create_background_task(self._aja(hass, mass, avain, r), "klevra_soittolistan_kappaleet")
+
+    async def _aja(self, hass, mass, avain, r):
+        try:
+            await self._hae(mass, avain, r)
+        except asyncio.CancelledError:                      # Home Assistant sammuu: uutta hakua ei aloiteta
+            self._jono.clear()
+            raise
+        finally:
+            self._haussa -= 1
+            self._seuraava(hass, mass)
 
     @staticmethod
     async def _hae(mass, avain, r):

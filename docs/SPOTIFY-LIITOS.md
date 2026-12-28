@@ -264,4 +264,5 @@ Lukuoikeus riittää, joten kytkintä tai vahvistusta ei tarvita, ja vaihtuu my�
 - Soittolistan ensimmäinen sivu (`alku` 0) kertoo `haku`: `kaynnissa`, `valmis`, `virhe` tai `null`, ja `haettu`: viimeisin onnistunut haku (Unix-sekunnit) tai `null`.
   Sovellus kysyy sivun uudelleen, kunnes `haku` ei ole `kaynnissa`. Aika on vain muistissa, joten uudelleenkäynnistyksen jälkeen se on `null`.
 - Avaus hakee enintään 5 minuutin välein. `tuore: true` (alas vetäminen) hakee heti, enintään 20 sekunnin välein. Sama lista haetaan kerran kerrallaan.
+- Kodissa on enintään kaksi hakua kerrallaan. Muut odottavat, ja viimeksi avattu lista on ensimmäisenä. Yhden haun aikaraja on 5 minuuttia.
 - Vanha sovellus saa uuden sisällön toisella avauksella.

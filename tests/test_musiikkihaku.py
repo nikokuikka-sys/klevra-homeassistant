@@ -377,3 +377,66 @@ def test_listojen_muisti_ei_kasva(kello):
         await k.avaa()
         assert len(MH.Tuoreus.hae(k.hass)._listat) <= MH.LISTOJA + 1 and (await k.avaa())[2] == "valmis"
     asyncio.run(aja())
+
+
+def test_enintaan_kaksi_hakua_ja_viimeksi_avattu_ensin(kello):
+    async def aja():
+        k = Koti()
+        portit, valmiit = {n: asyncio.Event() for n in "12345"}, []
+
+        async def komento(_nimi, item_id, force_refresh=False, **_t):
+            if force_refresh:
+                k.pakotetut.append(item_id)
+                await portit[item_id].wait()
+                valmiit.append(item_id)
+            return k.muisti
+        k.hass.config_entries.async_entries("music_assistant")[0].runtime_data.mass.send_command = komento
+
+        async def avaa(n):
+            r = await k.avaa(valmis=False, uri=f"library://playlist/{n}")
+            for _ in range(5):
+                await asyncio.sleep(0)
+            return r[2]
+        assert [await avaa(n) for n in "12345"] == ["kaynnissa"] * 5 and k.pakotetut == ["1", "2"]
+        await avaa("3")                                 # avattiin uudelleen: ohittaa jonon
+        await avaa("3")
+        for n, seuraavaksi in (("1", "3"), ("2", "5"), ("3", "4")):
+            portit[n].set()
+            for _ in range(20):
+                await asyncio.sleep(0)
+            assert k.pakotetut[-1] == seuraavaksi and len(k.pakotetut) - len(valmiit) == 2
+        portit["4"].set()
+        portit["5"].set()
+        while len(valmiit) < 5:
+            await asyncio.sleep(0)
+        await asyncio.gather(*k.hass.tyot)
+        t = MH.Tuoreus.hae(k.hass)
+        assert sorted(k.pakotetut) == list("12345") and [await avaa(n) for n in "12345"] == ["valmis"] * 5 and (t._haussa, t._jono) == (0, [])
+    asyncio.run(aja())
+
+
+def test_virhe_vapauttaa_paikan_ja_sammutus_ei_aloita_uutta(kello):
+    async def aja():
+        k = Koti()
+        k.virhe = RuntimeError("x")
+        for n in range(4):
+            await k.avaa(valmis=False, uri=f"library://playlist/{n}")
+        while MH.Tuoreus.hae(k.hass)._haussa:
+            await asyncio.sleep(0)
+        assert len(k.pakotetut) == 4
+        k = Koti()
+        k.portti = asyncio.Event()
+        for n in range(4):
+            await k.avaa(valmis=False, uri=f"library://playlist/{n}")
+        await asyncio.sleep(0)
+        for t in k.hass.tyot:
+            t.cancel()
+        await asyncio.gather(*k.hass.tyot, return_exceptions=True)
+        assert len(k.hass.tyot) == 2 and len(k.pakotetut) == 2
+    asyncio.run(aja())
+
+
+def test_pitkan_listan_haulla_on_viisi_minuuttia():
+    """1 400 kappaletta = noin 60 pyyntöä, ja Music Assistant lähettää yhden kahdessa sekunnissa: kaksi rinnakkaista mahtuu aikarajaan."""
+    sivuja = 1400 // 50 + 1
+    assert (1 + 2 * sivuja) * 2 * MH.HAKUJA <= MH.TUORE_S
