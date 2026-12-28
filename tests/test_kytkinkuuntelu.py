@@ -131,6 +131,22 @@ def test_vastaamaton_kohde_ja_hudit():
     assert (v["osumia"], v["mahdollisia"], v["huteja"], v["hudit_alkaen"], v["viive_ms"]) == (0, 4, 4, T0, None)
 
 
+def test_epaselva_painallus_ei_ole_todiste_viasta():
+    """🔴 Niko 28.12.2026: valo syttyi joka kerta, mutta nopeasti vuorotellen painettu painike sai tekstin «kohde ei vaihdu»."""
+    def aja(vali):
+        x = loki()
+        for i in range(4):
+            t = T0 + 100 + i * 100
+            x.painallus(t, "k1", 1, "paalle"); x.vaihto(t + .8, "light.a", True, "suora")
+            x.painallus(t + vali, "k1", 2, "paalle"); x.vaihto(t + vali + .8, "light.b", True, "suora")
+            x.vaihto(t + 50, "light.a", False, "muu"); x.vaihto(t + 50, "light.b", False, "muu")
+        return vaste(KK.opi(x, T0 + 1000, {("k1", 1): {"light.a"}}), "k1", 1, "paalle", "light.a")
+    v = aja(1.5)
+    assert v["mahdollisia"] == 0 and v["osumia"] == 0 and v["huteja"] == 0
+    v = aja(4)
+    assert v["mahdollisia"] == v["osumia"] == 4
+
+
 def test_kontekstiketju():
     kutsut, pain, au = {"auto": "paino", "skripti": "auto", "sovellus": None}, {"paino": ("a", 1, "paalle")}, {"auto": "automation.x"}
     R = lambda *a: KK.reitti(*a, kutsut, pain, au)

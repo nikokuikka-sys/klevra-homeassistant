@@ -15,6 +15,8 @@ PAINALLUKSIA, VAIHTOJA, VAIHTOJA_LAITE, KATKOJA = 3000, 4000, 400, 600
 REAGOI_S, ETUAIKA_S = 10.0, 1.0
 #: Kahden eri painikkeen painallus näin lähekkäin: ei tiedetä, kumpi vaikutti.
 SEKAVA_S = 2.0
+#: Kokeilussa omistaja painaa painikkeita vuorotellen muutaman sekunnin välein: vain näin tuore toinen painallus jättää epäselväksi, kumpi vaihtoi valon.
+KOE_SEKAVA_S = 3.0
 SARJA_S, TUPLARIVI_S, HIMMENNYS_S = 10.0, 0.25, 1.0
 OSUMIA, OSUUS, MUULLOIN = 3, 0.6, 0.2
 TAVAT = ("paalle", "pois", "vaihto", "lyhyt", "tupla", "tripla", "pitka", "vapautus", "himmennys", "tilanne", "muu")
@@ -242,6 +244,10 @@ def opi(loki, nyt, tunnetut=None, ryhmat=None):
         i = bisect.bisect_left(valon_ajat[eid], t - ETUAIKA_S)
         return (not l[0][2]) if i == 0 else l[i - 1][2]
 
+    def sekava(k):
+        """Painettiinko toista painiketta melkein samaan aikaan: painallus ei todista puolesta eikä vastaan."""
+        return any(P[m][1:3] != P[k][1:3] and abs(P[m][0] - P[k][0]) <= SEKAVA_S for m in range(max(0, k - 5), min(len(P), k + 6)) if m != k)
+
     # Jokainen vaihto kuuluu enintään yhdelle painallukselle: viimeisimmälle ennen sitä.
     osumat, omat_vaihdot, j = {}, {}, 0
     ajat = [p[0] for p in P]
@@ -262,7 +268,7 @@ def opi(loki, nyt, tunnetut=None, ryhmat=None):
         if k < 0 or v[0] - ajat[k] > REAGOI_S:
             continue
         p = P[k]
-        if any(P[m][1:3] != p[1:3] and abs(P[m][0] - p[0]) <= SEKAVA_S for m in range(max(0, k - 5), min(len(P), k + 6)) if m != k):
+        if sekava(k):
             continue
         if p[3] == "paalle" and not v[2] or p[3] == "pois" and v[2]:
             continue
@@ -289,7 +295,7 @@ def opi(loki, nyt, tunnetut=None, ryhmat=None):
             ed = t
             if i in osuneet:
                 ulos += 1
-            elif not sarjassa and nyt - t >= REAGOI_S:
+            elif not sarjassa and nyt - t >= REAGOI_S and not sekava(i):
                 e = ennen(eid, t)
                 if n[2] == "paalle" and e is True or n[2] == "pois" and e is False:
                     continue
@@ -306,7 +312,7 @@ def opi(loki, nyt, tunnetut=None, ryhmat=None):
             t = P[i][0]
             if i in osuneet:
                 break
-            if nyt - t < REAGOI_S or (n[2] in ("paalle", "pois") and ennen(eid, t) is (n[2] == "paalle")):
+            if nyt - t < REAGOI_S or sekava(i) or (n[2] in ("paalle", "pois") and ennen(eid, t) is (n[2] == "paalle")):
                 continue
             if ed is None or ed - t >= SARJA_S:
                 m, alkaen = m + 1, t
