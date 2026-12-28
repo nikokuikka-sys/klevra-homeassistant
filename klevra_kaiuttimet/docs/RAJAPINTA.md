@@ -76,9 +76,12 @@ Kaikki yhdellä kutsulla. Kysy 3–5 s välein, kun näkymä on auki.
   "musiikki": {"tila": "yhdistetty", "selite": "Music Assistant löytyi."},
   "kaiuttimet": [ { "…": "kaiutin, alla" } ],
   "halytys": {"kaikki_kuuluvat": false, "ei_kuulu": ["k_9b2e7710"], "palo_kaynnissa": false},
-  "haku": null, "bluetooth_virhe": null
+  "haku": null, "bluetooth_virhe": null,
+  "asetukset": {"pida_laturissa": false}
 }
 ```
+
+`asetukset` (0.5.0): kodin yhteiset valinnat. **Jos kenttä puuttuu, lisäosa on vanhempi: älä näytä asetusta.**
 
 `musiikki.tila`: `yhdistetty` | `osittain` | `ei_loydy` | `ei_kaiuttimia`. `haku`: käynnissä olevan haun tehtävän id tai `null`.
 `bluetooth_virhe`: `{koodi, viesti, ohje}` tai `null`, kun Bluetooth ei ole käytettävissä. Näytä `sovittimet[].huomautus` aina, kun se ei ole `null`.
@@ -137,6 +140,8 @@ Kaikki yhdellä kutsulla. Kysy 3–5 s välein, kun näkymä on auki.
   - `varoitus`: `null` tai `{koodi: "akku_laskee", viesti, ohje}`. Akku on laskenut vähintään 15 prosenttiyksikköä, tai se laskee ja on enintään 20 %.
     Kun pitoääni on tauolla akun vuoksi, varoitus on aina mukana.
     Bluetooth ei kerro, onko kaiutin laturissa, vain prosentin. Kun `akku` on `null`, varoitusta ei voi tulla: kerro se asetuksen alla.
+  - `laturissa` (0.5.0): `true` = akku täynnä tai noussut, `false` = laskenut tai vähissä, `null` = ei tiedetä. Päätelmä prosentista, ei kaiuttimen kertoma.
+  - `kodin_valinta` (0.5.0): yhteinen «Pidä kaiuttimet päällä laturissa» on päällä. Silloin tauko alkaa jo 5 prosenttiyksikön laskusta, ja pitoääni väistää 10 minuuttia, jos samalla sovittimella soiva musiikki pätkii.
 - `sointi` (0.4.0): `{basso, keski, diskantti, valinta, tila, selite, raja}`, arvot kokonaisia desibelejä −`raja`…`raja`. **Jos kenttä puuttuu tai on `null`, älä näytä säätöä.**
   - `valinta`: valmiin valinnan tunnus, jonka kutsuja antoi arvojen kanssa, tai `null`. Lisäosa vain muistaa sen: valintojen nimet ja arvot tulevat Klevran palvelimelta.
   - `tila`: `pois` (tasainen) | `paalla` | `vertailu` («Ennen» kuuluu) | tauolla: `halytys`, `kuulutus`, `yhteys` | kytketty pois: `kuorma`, `vika`. Näytä `selite`, kun se ei ole `null`.
@@ -150,7 +155,17 @@ Kaikki yhdellä kutsulla. Kysy 3–5 s välein, kun näkymä on auki.
 
 
 ### `GET /api/v1/kaiuttimet/{tunnus}/kunto` (0.1.5 alkaen)
-Äänen kunto viimeisten kymmenen soittominuutin ajalta: `{"havainnot": [{"taso": "ei", "teksti": "…"}], "luvut": {…}, "teksti": "…"}`.
+Äänen kunto enintään viimeisten kymmenen soittominuutin ajalta: `{"havainnot": [{"taso": "ei", "teksti": "…"}], "luvut": {…}, "teksti": "…"}`. Lisäksi 0.4.1 alkaen:
+
+- `neuvo`: yksi tärkein neuvo tai `null`. **Sama teksti on myös havainnoissa** (vanha sovellus): jätä se rivi pois listasta, jos näytät neuvon erikseen.
+- `lisatiedot`: `[{"otsikko", "teksti"}]`, voi olla tyhjä. Näytä kohdassa «Lisätietoja».
+- `mittaus`: `{"alkoi", "loppui", "soitto_s", "hairio_s", "hairio_pros", "sovitin", "syy"}`. Ajat ovat Unix-sekunteja, `alkoi` on `null`, kunnes musiikki on soinut. `hairio_pros` on häiriösekuntien osuus soitosta (0–100, yksi desimaali) tai `null`.
+  `syy`: miksi mittaus alkoi alusta, `sovitin` | `omistaja` | `null`.
+- `edellinen`: sama ilman kenttää `syy`, tai `null`. Alle 30 sekunnin mittaus ei korvaa sitä. Vain muistissa: lisäosan käynnistys tyhjentää sen.
+
+`POST /api/v1/kaiuttimet/{tunnus}/kunto/alusta` (0.4.1) aloittaa mittauksen alusta ja vastaa samalla muodolla. Se ei koske ääneen, joten sen voi tehdä myös hälytyksen aikana.
+Mittaus alkaa alusta itsestään, kun siirto toiselle sovittimelle onnistuu.
+
 `taso`: `ei` = häiriö mitattu, `od` = huomio, `ok` = häiriöitä ei mitattu. `teksti` on kopioitava yhteenveto ilman osoitetta, nimeä ja huonetta.
 `luvut` on kehittäjälle, ja sen kentät voivat muuttua. Tuntematon arvo on `null`: esimerkiksi signaalin voimakkuutta ei saa yhteyden aikana.
 `luvut.vuorokausi`: `{"katkoja", "soitto_s", "hairioita_s", "seurattu_h"}` viimeisen 24 tunnin ajalta. Laskurit alkavat alusta, kun lisäosa käynnistyy: `seurattu_h` kertoo ajan. Omistajan katkaisu ei ole katko.
@@ -187,6 +202,8 @@ sen laitteen Bluetooth-asetukset ja valitse Unohda tai Katkaise. Laita kaiutin s
 | `PATCH /api/v1/kaiuttimet/{tunnus}` | mikä tahansa näistä: `nimi`, `huone`, `voimakkuus` 0–100, `mykistetty`, `viive_ms` 0–2000, `pida_hereilla` (true/false) | `{"kaiutin": {…}}` |
 | `POST /api/v1/kaiuttimet/{tunnus}/sointi` (0.4.0) | `{"basso": 4, "keski": 0, "diskantti": -1, "valinta": "bassoa"}`, `valinta` valinnainen (`a-z0-9_`, enintään 30). Tai `{"vertaa": "ennen" \| "nyt"}`: «ennen» on sama taso ilman säätöä ja palaa itsestään 60 s kuluttua | `{"kaiutin": {…}}`. Arvot voivat olla pyydettyä pienempiä: hälytysalueen vaimennus on enintään 6 dB. Silloin `valinta` on null ja `selite` kertoo syyn 60 s ajan. Näytä vastauksen arvot. Virhe `sointi_ei_toimi` |
 | `GET /api/v1/syke` (0.4.0) | | `{"ok": true}`. Integraatio kutsuu 20 s välein, kun jollakin kaiuttimella on sointi |
+| `POST /api/v1/asetukset` (0.5.0) | `{"pida_laturissa": true}` | `{"asetukset": {…}}`. Koskee kaikkia nykyisiä ja uusia kaiuttimia. Ei muuta kaiuttimen omaa `pida_hereilla`-asetusta |
+| `GET /api/v1/aanet/aani?avaimet=a,b&kieli=fi` (0.5.0) | | `audio/wav`: valmiit kuulutukset peräkkäin ilman merkkiääntä, muita soittimia varten. 409 `aani_puuttuu`, jos yksikin puuttuu. Hälytyksiä ei anneta |
 | `POST /api/v1/kaiuttimet/{tunnus}/yhdista` | `{}` | 202 tehtävä (`laji: "yhdista"`) |
 | `POST /api/v1/kaiuttimet/{tunnus}/siirra` (0.2.2) | `sovitin` (tunnus, esim. `hci1`), `ylita_suositus` | tehtävä. `vaihe` (0.3.2): `katkaistaan` → `haku` (enintään 90 s, `jaljella_s`) → `paritus` → `yhteys` → `aani` → `valmis`. Paritustila laitetaan päälle vasta vaiheessa `haku`: näytä `selite`. Kaiuttimen `sovitin_nimi` = «USB-sovitin» tai «Laitteen oma Bluetooth». `tulos.kaiutin`. Epäonnistuessa kaiutin jää entiselle sovittimelle. Virheet: `sama_sovitin`, `sovitin_taynna`, `ei_loytynyt` |
 | `POST /api/v1/kaiuttimet/{tunnus}/tarkista` (0.2.2) | – | tehtävä, noin 20–40 s. `tulos.tarkistus`. Virheet: `musiikki_soi`, `ei_yhteytta`, `kaynnissa`, `testi_keskeytyi` |
@@ -218,6 +235,8 @@ ja mykistys palautuvat lopuksi.
   (oletus kaikki; tyhjä lista = ei yhtään; **palossa ohitetaan, aina kaikki**).
 - `avain`, `kieli` (oletus `fi`) ja `huoneet` (JSON-rungossa lista, kyselyssä pilkulla erotettuina): valmis kuulutus levyltä. Vastauksen `valmis` kertoo, soiko se. Palossa hälytysääni soi heti, vaikka tiedosto
   puuttuu. Muissa lajeissa puuttuva tiedosto ilman puhetta on `aani_puuttuu`, eikä mitään soiteta. Poikkeus on `vesi`: virhe on sama, mutta kova merkkiääni soi ja toistuu.
+- `avaimet` (0.5.0; JSON-rungossa lista, kyselyssä pilkulla erotettuina, enintään 6): valmiit kuulutukset peräkkäin yhdellä merkkiäänellä, vain lajeissa `sauna` ja `muu`. Jos yksikin puuttuu, soi pyynnön puhe,
+  ja ilman puhetta virhe on `aani_puuttuu` eikä mitään soiteta. Vanhempi lisäosa ohittaa kentän.
 - `palo` keskeyttää muut kuulutukset, hiljentää musiikin kokonaan ja soittaa hälytysäänen ennen puhetta. Muut odottavat vuoroaan; palon aikana ne hylätään.
   Musiikki pysyy hiljaa ja voimakkuus nostettuna `POST /api/v1/palo/ohi` -kutsuun asti, kuitenkin enintään 630 s viimeisestä palokuulutuksesta (0.3.1; vesivuoto `2 × vali_s + 30` s, vähintään 90 s).
   Lähetä palokuulutus uudelleen, kunnes hälytys kuitataan, ja kerro väli kentässä `vali_s` (10–300).

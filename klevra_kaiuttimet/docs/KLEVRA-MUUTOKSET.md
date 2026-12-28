@@ -57,3 +57,9 @@ Lisäosa on valmis. Ketjun muut osat pudottavat uudet kentät pois, kunnes näm�
 
 1. **Integraatio ja palvelin**: `siirra` on valmis (Klevra 1.168.5). Välitä vielä `tarkista` sekä sen tehtävän tila ja `tulos.tarkistus`.
 2. **iOS**: **Tarkista ääni** kaiuttimen asetuksiin. Näytä `selite` ja `teko`. **Siirrä toiselle sovittimelle** vain, kun `sovittimet`-listassa on useampi kuin yksi.
+
+## Laturivalinta ja kuulutukset muista laitteista (lisäosa 0.5.0, Klevra 1.170.0)
+
+1. **Integraatio**: valmis. `kaiuttimet_asetukset` vie kentän `hereilla_laturissa` lisäosan osoitteeseen `POST asetukset {pida_laturissa}`. Kuulutukset televisiosta ja paneelista soittaa `kuulutussoittimet.py`,
+   ja äänen se hakee osoitteesta `GET aanet/aani?avaimet=…`. Lisäosa ei anna hälytysääniä tätä kautta.
+2. **Palvelin**: laturivalinnan totuus on palvelimella (`src/services/kaiutinasetukset.js`), koska myös ohjauspaneeli lukee sen. Koti saa saman arvon.

@@ -288,6 +288,47 @@ async def test_kuulutus_ja_tauko_eivat_odota_pitkaa_puskuria(soita):
     assert n.viive_ms(alku, lambda h: h == 0) < 250
 
 
+def _verho(n, alku, kesto_s):
+    """Huiput 20 ms:n ikkunoina hetkestä `alku`."""
+    x = n.naytteet(alku)
+    return [max(map(abs, x[i:i + 960])) for i in range(0, int(kesto_s * T), 960)]
+
+
+async def test_liuku_on_tasainen_ja_samaan_aikaan_kaikissa(soita):
+    """Kuulutuksen liuku: ei napsahda, ei hyppää, ja kaksi kaiutinta hiljenee ja palaa yhdessä. Tahti ei muutu."""
+    ns, ts, _ = await soita(dict(putki=16384, ryoppy=(5, 20)), dict(putki=16384, ryoppy=(5, 20)))
+    await asyncio.sleep(4)
+    hypyt = [t._jono.hypyt for t in ts]
+    for taso, kesto in ((0.2, 0.6), (1.0, 1.5)):
+        alku = time.monotonic()
+        for t in ts:
+            t.liu_uta(taso, kesto)
+        await asyncio.sleep(kesto + 0.8)
+        verhot = [_verho(n, alku, kesto + 0.5) for n in ns]
+        for n, v in zip(ns, verhot):
+            assert v[-1] == pytest.approx(16000 * taso, rel=0.03), "liuku ei päässyt perille"
+            assert all(0.8 < b / a < 1.25 for a, b in zip(v, v[1:])), "taso hyppäsi"
+            puolivali = next(i for i, h in enumerate(v) if (h < 7155) == (taso < 1)) * 0.02
+            assert kesto * 0.35 < puolivali < kesto * 0.5 + 0.3
+            assert napsahdukset(n.naytteet(alku), 200) == 0
+        assert max(abs(20 * math.log10(a / b)) for a, b in zip(*verhot)) < 3, "kaiuttimet liukuvat eri aikaan"
+    assert [t._jono.hypyt for t in ts] == hypyt
+
+
+async def test_halytys_katkaisee_liu_un_heti(soita):
+    (n,), (t,), _ = await soita(dict(putki=16384, ryoppy=(5, 20)))
+    await asyncio.sleep(3)
+    for ensin, kesto in ((0.2, 0.6), (1.0, 1.5)):
+        t.aseta_vaimennus(1.2 - ensin)
+        await asyncio.sleep(0.8)
+        t.liu_uta(ensin, kesto)
+        await asyncio.sleep(0.2)
+        alku = time.monotonic()
+        t.aseta_vaimennus(0.0)
+        await asyncio.sleep(0.8)
+        assert n.viive_ms(alku, lambda h: h == 0) < 200
+
+
 # ── Ilman laitteistoa ──
 
 def _sini(k, n=960):

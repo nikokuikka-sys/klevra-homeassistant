@@ -27,6 +27,7 @@ PUSKURI_MS = 400         # kestää Bluetoothin ryöpyt ja Pythonin tauot; soitt
 JUMI_S = 0.05            # näin kauan täynnä pysynyt puskuri: mitataan, onko radio jumissa
 VARA_MS = 40             # näin läheltä soivaa kohtaa puskuria ei enää kirjoiteta uudelleen
 HAIVYTYS_MS = 10
+PORRAS_MS = 5             # liu'un askel. 0,6 sekunnissa 32 dB on alle 0,3 dB askelta kohden, eikä sitä kuule
 MITTAUS_US = 3_000_000   # aikajana on tämän mittaisen ikkunan mediaani
 HYPPY_US = 80_000        # tätä isompi ero korjataan kerralla
 ALKU_HYPPY_US = 30_000   # soiton alussa mittaus on epätarkka, joten kohdistus tarkistetaan kerran tiukemmin
@@ -60,6 +61,37 @@ def haivyta(data, kanavat, kehyksia, alusta, loppuun):
         for j in range(i * kanavat, (i + 1) * kanavat):
             a[j] = int(a[j] * k)
     return a[:n * kanavat].tobytes() + vaimenna(a[n * kanavat:].tobytes(), loppuun)
+
+
+class Liuku:
+    """Musiikin taso muuttuu hitaasti. Tasaiset 5 ms:n askeleet, koska näytteittäinen laskenta veisi hitaalta koneelta liikaa aikaa."""
+
+    def __init__(self, alku, loppu, kehyksia, taajuus):
+        self.alku, self.loppu, self.kehyksia, self.kohta = alku, loppu, max(1, kehyksia), 0
+        self._porras = max(1, taajuus * PORRAS_MS // 1000)
+
+    def taso(self, kohta):
+        x = max(0.0, min(1.0, kohta / self.kehyksia))
+        if self.alku > 0 and self.loppu > 0:
+            return self.alku * (self.loppu / self.alku) ** x       # tasainen desibeleinä
+        return self.alku + (self.loppu - self.alku) * x
+
+    @property
+    def ohi(self):
+        return self.kohta >= self.kehyksia
+
+    def tee(self, data, kanavat, kohta):
+        """Ääni, jonka ensimmäinen kehys on liu'un kehys `kohta`."""
+        kehys, ulos, i = 2 * kanavat, [], 0
+        maara = len(data) // kehys
+        while i < maara:
+            if kohta + i >= self.kehyksia:
+                ulos.append(vaimenna(data[i * kehys:], self.loppu))
+                break
+            n = min(maara - i, self._porras - (kohta + i) % self._porras)
+            ulos.append(vaimenna(data[i * kehys:(i + n) * kehys], self.taso(kohta + i + n / 2)))
+            i += n
+        return b"".join(ulos)
 
 
 class Aikajana:
@@ -200,12 +232,14 @@ class Jono:
 
 
 class Toistin:
-    def __init__(self, nimi, nyt, soittoaika, virta=Virta, mittari=None, sointi=None):
+    def __init__(self, nimi, nyt, soittoaika, virta=Virta, mittari=None, sointi=None, viite=None):
         self.nimi, self.nyt, self.soittoaika, self._avaa = nimi, nyt, soittoaika, virta
         self.mittari = mittari or Mittari()
+        self._viite = viite or (lambda: None)      # nielun nykyinen viive ja lohko (kunto.Laatu.viite)
         self.sointi = sointi              # sointi.py, None = ei säätöä
         self.nielu = None
-        self.vaimennus = 1.0
+        self.vaimennus = 1.0              # musiikin taso. Suora asetus tulee voimaan heti, `liu_uta` hitaasti
+        self._liuku_s = 0.0
         self.virhe = None
         self._jono = None
         self._muoto = None
@@ -282,6 +316,15 @@ class Toistin:
                 "ero_ms": ms(j.virhe_us) if j and j.kaynnissa else None,
                 "nopeus_ppm": round((self._nopeus / self._muoto[0] - 1) * 1e6) if a and self._nopeus else None}
 
+    def liu_uta(self, taso, sekuntia):
+        """Musiikki tasolle `taso` ajassa `sekuntia`. Vain tasoon vaikuttaa: soittohetket ja tahdistus eivät muutu."""
+        with self._lukko:
+            self._liuku_s, self.vaimennus = (sekuntia if taso != self.vaimennus else self._liuku_s), taso
+
+    def aseta_vaimennus(self, taso):
+        with self._lukko:
+            self._liuku_s, self.vaimennus = 0.0, taso
+
     # ── Säie ──
 
     @property
@@ -354,6 +397,7 @@ class Toistin:
                         self._aikajana, self._nopeus, saadetty = Aikajana(), muoto[0], 0
                         kierros, mitattu = None, 0.0
                         muisti, taso, vajaa = bytearray(), self.vaimennus, False      # puskurissa oleva ääni vaimentamatta ja ilman sointia
+                        liuku = None
                         suodin = self.sointi.nykyinen if self.sointi else None
                         historia = HISTORIA * 2 * muoto[1]
                         with self._lukko:
@@ -373,13 +417,25 @@ class Toistin:
                         # Muutos kuuluu heti eikä vasta pitkän puskurin jälkeen: muuten kuulutus alkaisi täyden musiikin päälle.
                         with self._lukko:
                             leikkaa, self._leikkaa = self._leikkaa, False
-                        uusi = self.vaimennus
+                            uusi, liuku_s = self.vaimennus, 0.0 if leikkaa else self._liuku_s
                         n = virta.tavoite - vapaata - muoto[0] * VARA_MS // 1000 * kehys
                         n = max(0, min(n - n % kehys, len(muisti), virta.tavoite))
                         if n:
                             hv = muoto[0] * HAIVYTYS_MS // 1000
                             loppu = self._vaihda_suodin(suodin, oma, muisti[-n - historia:-n], muisti[-n:], muoto, hv)
-                            virta.korvaa(haivyta(loppu, muoto[1], hv, taso, 0.0 if leikkaa else uusi))
+                            kehyksia = n // kehys
+                            nyt_taso = liuku.taso(liuku.kohta - kehyksia) if liuku else taso
+                            if uusi != taso and liuku_s:
+                                liuku = Liuku(nyt_taso, uusi, int(muoto[0] * liuku_s), muoto[0])
+                                liuku.kohta = kehyksia
+                                virta.korvaa(liuku.tee(loppu, muoto[1], 0))
+                            elif liuku and uusi == taso and not leikkaa:       # vain sointi vaihtui: liuku jatkuu
+                                virta.korvaa(liuku.tee(loppu, muoto[1], liuku.kohta - kehyksia))
+                            else:
+                                liuku = None
+                                virta.korvaa(haivyta(loppu, muoto[1], hv, nyt_taso, 0.0 if leikkaa else uusi))
+                        elif uusi != taso:
+                            liuku = Liuku(liuku.taso(liuku.kohta) if liuku else taso, uusi, int(muoto[0] * liuku_s), muoto[0]) if liuku_s else None
                         if leikkaa:
                             muisti = bytearray(len(muisti))
                         taso, suodin = uusi, oma
@@ -392,7 +448,10 @@ class Toistin:
                         if virta.mitattu_tahtiin:
                             aika.mittaa(nyt, viive)
                         if viive is not None and self._jono.kaynnissa:
-                            self.mittari.nielu(virta.vajaus_us)
+                            # 🔴 Virran oma tieto sovitusta viiveestä on virran avaushetkeltä. PulseAudio muuttaa sitä laadun mukana, joten huonolla
+                            # hetkellä avattu virta näyttäisi takkuavan koko ajan, vaikka ääni on ehjä.
+                            v = self._viite()
+                            self.mittari.nielu(*((virta.vajaus_us,) if v is None or virta.nielu_us is None else (v[0] - virta.nielu_us, v[1])))
                     if not tilaa:
                         time.sleep(0.004)
                         continue
@@ -410,7 +469,15 @@ class Toistin:
                             self._haitta("hyppy")
                         elif soi and not j.kaynnissa and tyhja and not self._loppunut:
                             self.mittari.laske("loppui")
-                    virta.kirjoita(vaimenna(self._suodata(suodin, muisti[-historia:] if suodin else None, data, muoto), taso))
+                    aani = self._suodata(suodin, muisti[-historia:] if suodin else None, data, muoto)
+                    if liuku:
+                        aani = liuku.tee(aani, muoto[1], liuku.kohta)
+                        liuku.kohta += len(data) // kehys
+                        if liuku.ohi:
+                            liuku = None
+                    else:
+                        aani = vaimenna(aani, taso)
+                    virta.kirjoita(aani)
                     aika.kirjoitettu += len(data) / kehys * 1e6 / self._nopeus
                     muisti += data
                     del muisti[:-virta.tavoite - historia]

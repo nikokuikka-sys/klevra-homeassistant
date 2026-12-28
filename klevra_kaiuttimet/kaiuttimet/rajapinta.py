@@ -27,6 +27,8 @@ AANI_MAX = 12 * 1024 * 1024       # 60 s, 48 kHz, stereo = 11,5 Mt
 AVAIN_MIN = 32
 WAV = ("audio/wav", "audio/x-wav", "audio/wave", "audio/vnd.wave")
 VALINTA = re.compile(r"[a-z0-9_]{0,30}")
+AVAIN = re.compile(r"[a-z0-9_]{1,40}")
+AVAIMIA_MAX = 6          # peräkkäin soitettavia kuulutuksia
 LOMAKE = ("text/plain", "application/x-www-form-urlencoded", "multipart/form-data")
 
 
@@ -132,6 +134,14 @@ def _luku(o, kentta, ala, yla):
     return arvo
 
 
+def _avaimet(x):
+    """Peräkkäin soitettavat kuulutukset: lista tai pilkuilla erotettuna."""
+    x = [a.strip() for a in x.split(",")] if isinstance(x, str) else x or []
+    if not isinstance(x, list) or len(x) > AVAIMIA_MAX or not all(isinstance(a, str) and AVAIN.fullmatch(a) for a in x):
+        raise Virhe("vaara_pyynto", "Kuulutusten lista ei kelpaa.")
+    return x
+
+
 async def _kuulutus(p):
     """(laji, ääni, asetukset)."""
     aani = None
@@ -158,6 +168,7 @@ async def _kuulutus(p):
     if isinstance(huoneet, str):               # kyselyssä pilkulla erotettuina, kuten kaiuttimet
         huoneet = [x.strip() for x in huoneet.split(",") if x.strip()]
     asetukset = {"voimakkuus": voimakkuus, "tunnukset": kohteet, "avain": o["avain"] if isinstance(o.get("avain"), str) else None, "kieli": o.get("kieli") or "fi",
+                 "avaimet": _avaimet(o.get("avaimet")) if laji not in ("palo", "vesi") else [],
                  "huoneet": [x for x in huoneet if isinstance(x, str)] if isinstance(huoneet, list) else []}
     if palo:
         asetukset.update(_palotiedot(o))
@@ -205,6 +216,14 @@ def sovellus(palvelu):
     async def tila(_p):
         return web.json_response(palvelu.tila())
 
+    @r.post("/api/v1/asetukset")
+    async def asetukset(p):
+        """Kodin yhteiset valinnat."""
+        o = await _runko(p)
+        if set(o) != {"pida_laturissa"} or not isinstance(o["pida_laturissa"], bool):
+            raise Virhe("vaara_pyynto", "Pidä kaiuttimet päällä laturissa on true tai false.")
+        return web.json_response({"asetukset": await palvelu.aseta_yhteiset(o["pida_laturissa"])})
+
     @r.post("/api/v1/haku")
     async def haku(p):
         o = await _runko(p)
@@ -232,6 +251,12 @@ def sovellus(palvelu):
     @r.get("/api/v1/kaiuttimet/{t}/kunto")
     async def kunto(p):
         return web.json_response(palvelu.kaiutin(p.match_info["t"]).kunto())
+
+    @r.post("/api/v1/kaiuttimet/{t}/kunto/alusta")
+    async def kunto_alusta(p):
+        k = palvelu.kaiutin(p.match_info["t"])
+        k.aloita_mittaus_alusta("omistaja", k.sovittimen_nimi())
+        return web.json_response(k.kunto())
 
     @r.patch("/api/v1/kaiuttimet/{t}")
     async def muuta(p):
@@ -310,6 +335,15 @@ def sovellus(palvelu):
         if kieli is None:
             raise Virhe("vaara_pyynto", "Kieltä ei tunneta.")
         return web.json_response({"kieli": kieli, "kielet": list(kuulutusaanet.KIELET), "aanet": await asyncio.to_thread(kuulutusaanet.luettelo_ulos, kieli)})
+
+    @r.get("/api/v1/aanet/aani")
+    async def aani(p):
+        """Valmiit kuulutukset peräkkäin yhtenä WAV-äänenä muita soittimia varten, ilman merkkiääntä. 409 aani_puuttuu, jos yksikin puuttuu."""
+        avaimet = _avaimet(p.query.get("avaimet"))
+        wav = await asyncio.to_thread(kuulutusaanet.wav, avaimet, p.query.get("kieli") or "fi") if avaimet else None
+        if wav is None:
+            raise Virhe("aani_puuttuu")
+        return web.Response(body=wav, content_type="audio/wav")
 
     @r.post("/api/v1/kuulutus")
     async def kuulutus(p):

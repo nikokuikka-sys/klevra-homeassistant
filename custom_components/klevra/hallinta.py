@@ -6463,6 +6463,9 @@ class Hallinta:
     async def _kaiutin_kunto(self, tiedot):
         return await self._kaiutin("kunto", tiedot)
 
+    async def _kaiutin_kunto_alusta(self, tiedot):
+        return await self._kaiutin("kunto_alusta", tiedot)
+
     # 🔊 «Soi yhdessä muiden kanssa» (yhdessa.py)
     async def _yhdessa(self, nimi, tiedot):
         from . import yhdessa

@@ -94,6 +94,8 @@ class Lisaosa:
             s = {"basso": 0, "keski": 0, "diskantti": 0, "valinta": None, "tila": "paalla", "selite": f"Käytössä {OSOITE_1}", "raja": 6, "uusi": 1}
             self.kaiuttimet[0]["sointi"] = {**s, **(self.kaiuttimet[0].get("sointi") or {}), **{k: v for k, v in r.items() if k != "vertaa"}}
             return web.json_response({"kaiutin": self.kaiuttimet[0]})
+        if polku == "/kaiuttimet/k_1/kunto/alusta" and "mittaus" in (self.kunto or {}):
+            return web.json_response(self.kunto)
         if polku == "/kaiuttimet/k_1/kunto" and self.kunto is not None:       # None = 0.1.4: osoitetta ei ole, koodi ei_loydy
             return web.json_response(self.kunto, status=502 if "virhe" in self.kunto else 200)
         if polku == "/kaiuttimet/k_1":
@@ -448,12 +450,35 @@ async def test_aanen_kunto(yhdistetty):
     assert ok and v == {"kunto": {"havainnot": [{"taso": "ei", "teksti": "x" * 1300}, {"taso": "od", "teksti": "Suoritin on kuormittunut"}, {"taso": "ok", "teksti": "Ehjä."}],
                                   "teksti": "Klevra Kaiuttimet 0.1.5, äänen kunto\n- Ehjä. \n\nMitattu soittoa: 60 s"}}
     assert [p[:2] for p in t.l.pyynnot] == [("GET", "/kaiuttimet/k_1/kunto")]
+    ok, v = await aja(t, "kaiutin_kunto_alusta", tunnus="k_1")
+    assert not ok and v["syy"] == "lisaosa_vanha" and "Mittauksen aloitus" in v["viesti"]
+    assert (await aja(t, "kaiutin_kunto_alusta", tunnus="k_9"))[1]["syy"] == "ei_loydy"
     t.l.kunto = {"virhe": {"koodi": "sisainen", "viesti": "Toiminto ei onnistunut.", "ohje": None}}
     assert (await aja(t, "kaiutin_kunto", tunnus="k_1"))[1]["syy"] == "sisainen", "muu virhe ei ole vanha lisäosa"
     t.l.kunto = {}
     assert (await aja(t, "kaiutin_kunto", tunnus="k_1"))[1]["syy"] == "lisaosa_ei_vastaa"
     n = len(t.l.pyynnot)
     assert (await aja(t, "kaiutin_kunto", tunnus="../tila"))[1]["syy"] == "vaara_pyynto" and len(t.l.pyynnot) == n
+
+
+async def test_mittaus_alusta_ja_vertailu(yhdistetty):
+    """Lisäosa 0.4.1: mittauksen alku, edellinen tulos, neuvo ja lisätiedot nimettyinä kenttinä."""
+    t = yhdistetty
+    nyt = {"alkoi": 1798463220, "loppui": 1798463760, "soitto_s": 540, "hairio_s": 27, "hairio_pros": 5.0, "sovitin": f"USB-sovitin {OSOITE_1}", "syy": "sovitin"}
+    t.l.kunto = {"havainnot": [{"taso": "ok", "teksti": "Ehjä."}], "teksti": "x", "neuvo": f"Siirrä kaiutin. {OSOITE_1}", "mittaus": {**nyt, "osoite": OSOITE_1},
+                 "lisatiedot": [{"otsikko": "Signaali", "teksti": "Riittää.", "osoite": OSOITE_1}, {"otsikko": "", "teksti": "x"}, "x"],
+                 "edellinen": {**nyt, "hairio_pros": True, "osoite": OSOITE_1}, "luvut": {}}
+    siisti = {**nyt, "sovitin": "USB-sovitin"}
+    odotus = {"havainnot": [{"taso": "ok", "teksti": "Ehjä."}], "teksti": "x", "neuvo": "Siirrä kaiutin.", "mittaus": siisti,
+              "lisatiedot": [{"otsikko": "Signaali", "teksti": "Riittää."}], "edellinen": {k: v for k, v in siisti.items() if k != "syy"} | {"hairio_pros": None}}
+    assert await aja(t, "kaiutin_kunto", tunnus="k_1") == (True, {"kunto": odotus})
+    assert await aja(t, "kaiutin_kunto_alusta", tunnus="k_1") == (True, {"kunto": odotus})
+    assert t.l.pyynnot[-1][:2] == ("POST", "/kaiuttimet/k_1/kunto/alusta")
+    t.l.kunto["edellinen"], t.l.kunto["mittaus"]["syy"] = None, "outo"
+    v = (await aja(t, "kaiutin_kunto", tunnus="k_1"))[1]["kunto"]
+    assert v["edellinen"] is None and v["mittaus"]["syy"] is None
+    n = len(t.l.pyynnot)
+    assert (await aja(t, "kaiutin_kunto_alusta", tunnus="../tila"))[1]["syy"] == "vaara_pyynto" and len(t.l.pyynnot) == n
 
 
 async def test_pida_hereilla(yhdistetty):
@@ -1026,14 +1051,15 @@ async def test_sauna_asetus_ja_hiljaiset_tunnit(hass, sauna, monkeypatch):
     nyt = dt.now()
     monkeypatch.setattr(dt, "now", lambda *_a: nyt.replace(hour=23, minute=30))
     ok, r = await aja(t, "kaiuttimet_asetukset", hiljaiset={"alku": "23:00", "loppu": "07:00"})
-    assert ok and r["asetukset"] == {"sauna_kaikkiin": True, "hiljaiset": {"alku": "23:00", "loppu": "07:00"}, "tapahtumat": []} and await soi() == 0
+    assert ok and r["asetukset"] == {"sauna_kaikkiin": True, "hiljaiset": {"alku": "23:00", "loppu": "07:00"}, "tapahtumat": [],
+                                         "kuulutustaso": None, "soittimet": {}, "katselun_aikana": False} and await soi() == 0
     monkeypatch.setattr(dt, "now", lambda *_a: nyt.replace(hour=12, minute=0))
     assert await soi() == 1
     assert (await aja(t, "kaiuttimet_asetukset", sauna_kaikkiin=False))[0] and await soi() == 0
     # Tallentuu, ja näkyy tilassa.
     uusi = K.Kaiuttimet(hass)
     await uusi.lataa()
-    assert uusi.asetukset == {"sauna_kaikkiin": False, "hiljaiset": {"alku": "23:00", "loppu": "07:00"}, "tapahtumat": []}
+    assert uusi.asetukset == {**K.OLETUKSET, "sauna_kaikkiin": False}
     assert (await aja(t, "kaiuttimet_tila"))[1]["kaiuttimet_tila"]["asetukset"]["sauna_kaikkiin"] is False
     for huono in ({}, {"sauna_kaikkiin": "ei"}, {"hiljaiset": {"alku": "25:00", "loppu": "07:00"}}, {"sauna_kaikkiin": True, "muu": 1}):
         assert (await aja(t, "kaiuttimet_asetukset", **huono))[1]["syy"] == "vaara_pyynto"

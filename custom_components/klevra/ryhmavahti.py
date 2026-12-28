@@ -25,6 +25,9 @@ KOMENTO_S = 8            # soittimen komento näin tuoreena: muutos on käyttäj
 PURKU_S = 4              # toisto loppuu ja ryhmä tyhjenee eri tapahtumissa
 ODOTUS_S = 1.5           # Music Assistant ehtii päivittää kaikki soittimet
 RAJA_S = 20
+SEURANTA_S = 2           # Sendspinin tila luetaan näin usein käynnistyksen ajan: VAHTI_S + tämä jää alle Music Assistantin rajan
+SELVA_S = 6              # näin kauan käynnistyksestä ennen kuin «ei käytä Sendspiniä» uskotaan
+UUSI_S = 2               # pysäytetty käynnistys jatkuu: Music Assistant ehtii ottaa laitteen taas käyttöön
 PALUU_S = 1800           # näin pitkän katkon jälkeen huoneessa voi olla jo muu tilanne
 KATKO_S = 30             # ryhmästä poistuminen ja yhteyden katkeaminen näkyvät eri tapahtumissa
 MUUT_ULOSTULOT = ("chromecast", "airplay", "airplay_receiver", "dlna")
@@ -68,8 +71,11 @@ class Ryhmavahti:
         self.hass, self._kello = hass, kello
         self._ryhmat = {}        # johtaja → {"jasenet": [eid], "loppui": aika | None, "jono": bool}
         self._komennot = {}      # eid | "*" → aika
-        self._kaynnistys = {}    # eid | "*" → aika, jolloin laitteen oma käynnistys alkoi
-        self._uusiksi = set()    # pysäytetty tai lähtenyt käynnistyksen jälkeen: seuraava komento on uusi käynnistys
+        self._kaynnistys = {}    # eid → aika, jolloin laitteen oma käynnistys alkoi
+        self._uusiksi = set()    # pysäytetty tai lähtenyt käynnistyksen jälkeen: seuraava komento on uusi käynnistys, jos Sendspin ehti yhdistyä
+        self._muualla = {}       # eid → aika, jolloin soivan laitteen nähtiin viimeksi EI käyttävän Sendspiniä
+        self._sendspin, self._yhdistyi = {}, {}     # eid → aika, jolloin Sendspin nähtiin viimeksi käytössä / yhdistyneenä
+        self._seuranta, self._seuraa_asti = False, 0.0
         self._soineet = set()
         self.pudonneet = {}      # laite, joka lähti itse → aika
         self._poissa = {}        # eid → aika, jolloin yhteys katkesi (poissa yhä)
@@ -120,38 +126,76 @@ class Ryhmavahti:
         self._komennot = {k: v for k, v in self._komennot.items() if nyt - v < KOMENTO_S}
 
     def _kirjaa_kaynnistys(self, palvelu, kohteet, nyt):
-        """Käynnistyksen aika laitekohtaisesti. Music Assistant laskee rajansa ensimmäisestä käynnistyksestä, joten uusi kappale kesken käynnistyksen ei siirrä
-        aikaa. Pysäytyksen, poistumisen tai putoamisen jälkeen komento aloittaa uuden käynnistyksen."""
+        """Sendspinin käynnistyksen aika laitekohtaisesti.
+
+        Music Assistant 2.11 ei peru käynnistystä pysäytyksessä eikä kappaleen vaihdossa: raja MA_KAYNNISTYS_S lasketaan ensimmäisestä käynnistyksestä. Aika
+        alkaa siksi alusta vain, kun raja on ohi, laitteen nähtiin soivan muulla kuin Sendspinillä tai Sendspin ehti yhdistyä ennen pysäytystä tai putoamista."""
         from . import yhdessa
 
-        kaikki = set(kohteet)
-        for e in kohteet:
-            kaikki |= set(_ryhma(self.hass.states.get(e)))      # soitto johtajalle käynnistää koko ryhmän
+        kaikki = {e for e in kohteet if e not in ("*", "all")}
+        if len(kaikki) < len(kohteet):       # huone tai laite kohteena: koskee varmuuden vuoksi kaikkia
+            kaikki |= {st.entity_id for st in self.hass.states.async_all("media_player") if self._merkinta(st.entity_id) is not None}
+        if palvelu in LOPETTAA:
+            self._uusiksi |= kaikki
         if palvelu not in KAYNNISTAA:
-            if palvelu in LOPETTAA:
-                self._uusiksi |= set(kohteet)
             return
-        self._kaynnistys = {e: a for e, a in self._kaynnistys.items() if nyt - a < 2 * yhdessa.VAHTI_S}
+        for e in list(kaikki):
+            kaikki |= set(_ryhma(self.hass.states.get(e)))      # soitto johtajalle käynnistää koko ryhmän
+        self._kaynnistys = {e: a for e, a in self._kaynnistys.items() if nyt - a < 2 * yhdessa.MA_KAYNNISTYS_S}
         for e in kaikki:
-            if e in self._uusiksi or e in self.pudonneet or nyt - self._kaynnistys.get(e, -1e9) >= yhdessa.VAHTI_S:
+            vanha = self._kaynnistys.get(e)
+            yhdistyi = vanha is not None and self._yhdistyi.get(e, -1e9) >= vanha
+            if vanha is None or nyt - vanha >= yhdessa.MA_KAYNNISTYS_S or self._muualla.get(e, -1e9) >= vanha + SELVA_S and self._sendspin.get(e, -1e9) < vanha \
+                    or yhdistyi and (e in self._uusiksi or e in self.pudonneet):
                 self._kaynnistys[e] = nyt
-                self._uusiksi.discard(e)
-        self._aja(self._vahdi_kaynnistys())
+            self._uusiksi.discard(e)
+        for odotus in {max(yhdessa.VAHTI_S - (nyt - self._kaynnistys[e]), min(yhdessa.VAHTI_S, UUSI_S)) for e in kaikki}:
+            self._aja(self._vahdi_kaynnistys(odotus))
+        self._seuraa_asti = nyt + yhdessa.VAHTI_S
+        if not self._seuranta:
+            self._seuranta = True
+            self._aja(self._seuraa())
+
+    async def _seuraa(self):
+        """Mitkä laitteet käynnistyvät Sendspinillä ja mitkä ehtivät yhdistyä. Vain VAHTI_S käynnistyksestä."""
+        from . import yhdessa
+
+        try:
+            while self._kello() < self._seuraa_asti:
+                await asyncio.sleep(SEURANTA_S)
+                try:
+                    kaynnissa, yhdistyneet = await yhdessa.hae(self.hass).sendspin_tila()
+                    tiedetaan = True
+                except yhdessa.YhdessaVirhe:
+                    kaynnissa, yhdistyneet, tiedetaan = set(self._kaynnistys), set(), False       # ei tiedetä: ensimmäinen aika pysyy
+                nyt = self._kello()
+                self._sendspin.update(dict.fromkeys(kaynnissa, nyt))
+                if tiedetaan:       # pysäytetty laite ei kerro, käynnistyikö se Sendspinillä
+                    self._muualla.update({e: nyt for e in self._kaynnistys if e not in kaynnissa | self._uusiksi and e not in self.pudonneet})
+                self._yhdistyi.update(dict.fromkeys(yhdistyneet, nyt))
+        finally:
+            self._seuranta = False
+
+    def _kesken(self, eid):
+        """Sendspin on nähty käynnistymässä, eikä se ole yhdistynyt sen jälkeen."""
+        a = self._kaynnistys.get(eid)
+        return a is not None and self._sendspin.get(eid, -1e9) >= a > self._yhdistyi.get(eid, -1e9)
 
     def _kaynnistys_vanha(self, eid):
         """Alkoiko laitteen oma käynnistys VAHTI_S sitten? Ei tiedetä tai lähti itse → ei peruta."""
         from . import yhdessa
 
-        ajat = [self._kaynnistys[e] for e in (eid, "*", "all") if e in self._kaynnistys]
-        return bool(ajat) and eid not in self.pudonneet and self._kello() - max(ajat) >= yhdessa.VAHTI_S - 0.5
+        a = self._kaynnistys.get(eid)
+        return a is not None and eid not in self.pudonneet and self._kello() - a >= yhdessa.VAHTI_S - 0.5
 
-    async def _vahdi_kaynnistys(self):
+    async def _vahdi_kaynnistys(self, odotus):
         from . import yhdessa
 
-        await asyncio.sleep(yhdessa.VAHTI_S)
-        for eid in await yhdessa.hae(self.hass).vahdi(self._kaynnistys_vanha):
+        await asyncio.sleep(odotus)
+        for eid in await yhdessa.hae(self.hass).vahdi(self._kaynnistys_vanha, self._kesken):
             if eid:
                 self.pudonneet[eid] = self._kello()     # musiikki ei etsi sitä uudelleen
+                self._kaynnistys.pop(eid, None)         # Music Assistantin odotus peruttiin: seuraava on uusi käynnistys
 
     def _pyydetty(self, eidt):
         nyt = self._kello()

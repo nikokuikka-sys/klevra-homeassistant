@@ -246,3 +246,37 @@ async def test_jaaneen_poisto_kun_kaiutin_palasi_listalle(lista, monkeypatch):
     lista.vastaus = [ETEINEN, SAUNA]
     await lista.k.unohda({"tunnus": ETEINEN, "vahvistus": True})
     assert kutsut == ["DELETE"]
+
+
+async def test_viimeisen_unohtaminen_jatkuu_kun_luku_epaonnistui(lista, monkeypatch):
+    """Lisäosa poisti kaiuttimen, mutta seuraava luku epäonnistui: soitin ei jää ikuisesti, vaikka lista on sen jälkeen tyhjä."""
+    lista.hass.states.async_set("media_player.eteinen", "unavailable", {"friendly_name": "Eteinen"})
+    await lista.luku([ETEINEN])
+
+    async def kutsu(*_a, **_k):
+        lista.vastaus = None
+        return {}
+    monkeypatch.setattr(lista.k, "_kutsu", kutsu)
+    monkeypatch.setattr(lista.k, "_musiikin_tila", lambda: asyncio.sleep(0))
+    await lista.k.unohda({"tunnus": ETEINEN, "vahvistus": True})
+    await lista.hass.async_block_till_done(wait_background_tasks=True)
+    assert lista.poistetut == []
+    lista.vastaus = []
+    assert (await lista.k.tila())["jaaneet"] == [{"tunnus": ETEINEN, "nimi": "Eteinen"}]
+    uusi = K.Kaiuttimet(lista.hass)
+    await uusi.lataa()
+    assert uusi._unohdetut == {ETEINEN}, "🔴 muistissa käynnistyksen yli"
+    await lista.luku([])
+    assert lista.poistetut == ["p_ete"] and "p_sau" in nakyvat(lista)
+    await lista.luku([])
+    assert lista.k._unohdetut == set() and (await lista.k.tila())["jaaneet"] == []
+
+
+async def test_poisto_onnistuu_vaikka_toinen_jai_kesken(lista):
+    lista.soittimet["p_sau"]["available"] = True
+    lista.k._omat_tunnukset = {SAUNA}
+    await lista.luku(["k_00000001"])
+    await lista.luku(["k_00000001"], S.VARMA_S)
+    lista.hass.states.async_set("media_player.eteinen", "unavailable")
+    assert await lista.k.unohda({"tunnus": ETEINEN, "vahvistus": True}) == {"poistettu": ETEINEN}
+    assert lista.poistetut == ["p_ete"] and "p_sau" in nakyvat(lista)

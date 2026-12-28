@@ -13,7 +13,7 @@ import time
 from array import array
 
 from .kunto import Mittari
-from .radio import HUONO_KATKOA
+from .radio import HUONO_KATKOA, tulkittava
 from .toisto import Toistin
 from .virheet import Virhe
 
@@ -46,7 +46,8 @@ async def soita(kohde, muut, keskeyta, kesto_s, virta):
     soittimet = {}
     try:
         for k in (kohde, *muut):
-            t = soittimet[k.tieto.tunnus] = Toistin(f"{k.tieto.tunnus} testi", _nyt, lambda a: a, virta, Mittari())
+            t = soittimet[k.tieto.tunnus] = Toistin(f"{k.tieto.tunnus} testi", _nyt, lambda a: a, virta, Mittari(), viite=lambda k=k: k.laatu.viite)
+            k.testimittarit = (t.mittari,)
             t.nielu = k.nielu
             t.aloita(TAAJUUS, 2)
         k.p.testit = list(soittimet.values())
@@ -63,13 +64,15 @@ async def soita(kohde, muut, keskeyta, kesto_s, virta):
         return {tunnus: {**t.mittari.yhteenveto(), "virhe": t.virhe} for tunnus, t in soittimet.items()}
     finally:
         kohde.p.testit = []
+        for k in (kohde, *muut):
+            k.testimittarit = ()
         for t in soittimet.values():
             t.sulje()
 
 
 def paattele(yksin, ryhma, y):
     """(syy, taso, selite, teko). Mittaustulos sanotaan varmasti, sen syy vain niin varmasti kuin mittaus riittää."""
-    db, n = y.get("signaali_db"), y.get("kaiuttimia", 1)
+    db, n = tulkittava(y.get("signaali_db"), y.get("vayla")), y.get("kaiuttimia", 1)
     signaali = "" if db is None else " Signaali on heikko." if db < 0 else " Signaali riittää."
     if y.get("puhelutila"):
         return ("puhelutila", "ei", "Kaiutin on puhelutilassa, jossa ääni kuulostaa tunkkaiselta.", "Katkaise kaiutin ja yhdistä se uudelleen.")
