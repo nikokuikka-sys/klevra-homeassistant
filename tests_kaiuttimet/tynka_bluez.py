@@ -22,6 +22,8 @@ class Kaiutin:
         self.rssi = -50
         self.polku = None              # sovittimen laite, johon ollaan yhteydessä: sama kaiutin voi näkyä kahdella sovittimella
         self.paritustila = True        # uusi sovitin löytää kaiuttimen vain paritustilassa
+        self.palaa_itse = False        # ottaa itse yhteyden luotettuun sovittimeen pian katkaisun jälkeen
+        self.poistuu_paritustilasta = False     # katkaisu lopettaa paritustilan: painiketta on painettava uudelleen
 
     @property
     def nielu(self):
@@ -34,6 +36,7 @@ class TynkaBluez:
         self.laitteet = {}            # polku → Kaiutin (maailmassa olevat)
         self.tunnetut = {}            # polku → ominaisuudet (BlueZin muistissa)
         self.kutsut = []
+        self.jaaneet_estot = []       # paritus poistettiin estettynä: esto jäisi sovittimen muistiin
         self.haku, self.haku_alkaa = {}, set()
         self.suodatin = None
         self.agentti = None
@@ -86,6 +89,29 @@ class TynkaBluez:
             k.moduuli = None
         if self._polku(k) in self.tunnetut:
             self._muuta(self._polku(k), Connected=False)
+        if k.poistuu_paritustilasta:
+            k.paritustila = False
+        if k.palaa_itse:
+            asyncio.get_running_loop().call_later(0.4, self._palaa, k)
+
+    def _yhdistetty(self, k):
+        return any(self.laitteet.get(p) is k and d["Connected"] for p, d in self.tunnetut.items())
+
+    def _palaa(self, k):
+        """Kaiutin ottaa itse yhteyden sovittimeen, johon se on paritettu. Estetty (Blocked) sovitin torjuu sen."""
+        for p, d in self.tunnetut.items():
+            if self.laitteet.get(p) is k and k.virta and d["Trusted"] and not d.get("Blocked") and not self._yhdistetty(k):
+                k.polku = p
+                self.yhdisty(k)
+                return
+
+    async def _kuuluta(self, sovitin):
+        """Haku käy: vastaa vain kaiutin, joka ei ole yhteydessä mihinkään (oikea koti 28.12.2026)."""
+        while self.haku.get(sovitin):
+            for p, x in list(self.laitteet.items()):
+                if p.startswith(sovitin + "/") and x.virta and not x.varattu and not self._yhdistetty(x) and (x.paritustila or self.tunnetut.get(p, {}).get("Paired")):
+                    self._nay(p)
+            await asyncio.sleep(0.3)
 
     def irrota_sovitin(self, nimi):
         """USB-sovitin vedetään irti: sen laitteet ja lopuksi sovitin itse katoavat."""
@@ -141,9 +167,8 @@ class TynkaBluez:
             self.haku_alkaa.add(m.path)
             await asyncio.sleep(0.2)
             self.haku_alkaa.discard(m.path)
-            for p, x in self.laitteet.items():
-                if p.startswith(m.path + "/") and x.virta and not x.varattu and (x.paritustila or p in self.tunnetut):
-                    self._nay(p)
+            self.kuulutus = asyncio.get_running_loop().create_task(self._kuuluta(m.path))
+            await asyncio.sleep(0)
         elif m.member == "StopDiscovery":
             # Oikea BlueZ (5.79 adapter.c, stop_discovery): StartDiscovery on vielä kesken.
             if m.path in self.haku_alkaa:
@@ -165,6 +190,8 @@ class TynkaBluez:
             self._muuta(m.path, Paired=True, Connected=True)
             asyncio.get_running_loop().call_later(1.5, self._tyhja_katkeaa, k)
         elif m.member == "Connect":
+            if t.get("Blocked"):
+                raise _V("org.bluez.Error.Failed", "br-connection-profile-unavailable")
             if any(self.haku.values()):
                 raise _V("org.bluez.Error.InProgress", "br-connection-busy")
             if not k.virta:
@@ -193,11 +220,14 @@ class TynkaBluez:
             p = m.body[0]
             if p in self.laitteet and p == self._polku(self.laitteet[p]):
                 self.katkea(self.laitteet[p])
-            self.tunnetut.pop(p, None)
+            if (self.tunnetut.pop(p, None) or {}).get("Blocked"):
+                self.jaaneet_estot.append(p)
             self.signaali("/", "org.freedesktop.DBus.ObjectManager", "InterfacesRemoved", "oas", [p, ["org.bluez.Device1"]])
         elif m.member == "Set":
             if t is not None:
                 self._muuta(m.path, **{m.body[1]: m.body[2].value})
+                if m.body[1] == "Blocked" and m.body[2].value and t["Connected"]:
+                    self.katkea(k)
         return None
 
     def sulje(self):

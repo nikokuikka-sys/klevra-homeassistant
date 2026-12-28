@@ -40,7 +40,7 @@ Laitteen omalla Bluetoothilla suositus on yksi kaiutin. Toisen voi lisätä ja k
 
 1. Pysäytä musiikki, avaa kaiuttimen **Asetukset** ja valitse **Tarkista ääni**. Testi kestää alle minuutin ja kertoo, mitä kannattaa tehdä.
 2. Jos syy on kaiuttimien määrä, katkaise kaiuttimet, joita et käytä, tai kytke laitteeseen USB-Bluetooth-sovitin.
-3. Kun toinen sovitin on kiinni, valitse **Siirrä toiselle sovittimelle** ja laita kaiutin paritustilaan. Nimi, huone ja asetukset säilyvät. Siirron aikana kaiuttimesta ei kuulu hälytystä.
+3. Kun toinen sovitin on kiinni, valitse **Siirrä toiselle sovittimelle**. Laita kaiutin paritustilaan vasta, kun näyttö pyytää. Nimi, huone ja asetukset säilyvät. Siirron aikana kaiuttimesta ei kuulu hälytystä.
 
 Tarkka ohje: `docs/TESTI-USB-SOVITIN.md`.
 

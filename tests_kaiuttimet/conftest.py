@@ -115,9 +115,9 @@ class Talo:
             await asyncio.sleep(0.1)
         raise AssertionError("tehtävä ei valmistunut")
 
-    async def lisaa(self, k, nimi, huone="", **o):
+    async def lisaa(self, k, nimi, huone="", sovitin=None, **o):
         # Haku lyhennetään testissä: sama koodi, vähemmän sekunteja.
-        t = self.p.hae(1)
+        t = self.p.hae(1, sovitin)
         await t.ajo
         t = await self.valmis(await self("POST", "kaiuttimet", {"osoite": k.osoite, "nimi": nimi, "huone": huone, **o}))
         assert t["tila"] == "valmis", t
