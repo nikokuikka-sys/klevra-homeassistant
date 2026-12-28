@@ -228,10 +228,10 @@ async def test_laite_jota_ei_voi_saataa_saa_luvun_kasin(talo):
     talo.m.kasin = {KEITTIO}
     i = await mittaa(talo, {SAUNA: 100.0, KEITTIO: 160.0})
     r = {x["media_player"]: x for x in (await tila(talo))["tulos"]["rivit"]}
-    assert (r[EID[KEITTIO]]["tapa"], r[EID[KEITTIO]]["vanha_ms"], r[EID[KEITTIO]]["uusi_ms"], r[EID[SAUNA]]["uusi_ms"]) == ("kasin", None, 60, 0)
+    assert (r[EID[KEITTIO]]["tapa"], r[EID[KEITTIO]]["vanha_ms"], r[EID[KEITTIO]]["uusi_ms"], r[EID[SAUNA]]["uusi_ms"]) == ("kasin", None, 210, 150)
     assert (await aja(talo, "kayta", istunto=i))[0]
     await talo.t._muutosajo
-    assert talo.m.viive == {TV: 130, SAUNA: 0, KEITTIO: 0}
+    assert talo.m.viive == ALKU["viive"]
 
 
 @pytest.mark.parametrize("tapahtuma", ["klevra_palohalytys", "klevra_vesivuoto", "klevra_halytys"])
@@ -275,12 +275,14 @@ async def test_muu_kuulutus_keskeyttaa_mutta_tavallinen_komento_ei(talo):
     assert not ok and v["syy"] == "kuulutus"           # kuulutus voi soida vielä
 
 
-async def test_halytys_kesken_aloituksen_ei_jata_ketaan_mykaksi(talo):
+async def test_halytys_kesken_aloituksen_ei_jata_ketaan_mykaksi(talo, monkeypatch):
+    monkeypatch.setattr(T, "VAHTI_VALI_S", 0.5)
     talo.m.aloitus = asyncio.Event()
     await aja(talo, "aloita", media_playerit=list(EID.values()), vahvistettu=True)
     await talo.m.kesken.wait()
     talo.hass.bus.async_fire("klevra_palohalytys", {})
-    await kunnes(lambda: not any(talo.m.mykka.values()))       # heti, vaikka aloitus on yhä kesken
+    await asyncio.sleep(0.1)
+    assert not any(talo.m.mykka.values())                      # heti, ei vasta vahdin kierroksella, vaikka aloitus on yhä kesken
     assert talo.m.istunto is not None
     talo.m.aloitus.set()                                       # aloitus mykistää ne vielä kerran
     await talo.t._ajo
@@ -294,10 +296,21 @@ async def test_puhelimen_katoaminen_palauttaa_kaiken(talo, monkeypatch):
         await tila(talo, istunto=i)
         await asyncio.sleep(0.05)
     assert talo.t.istunto["tila"] == "valmis"
-    await asyncio.sleep(0.15)
-    await tila(talo, istunto="toinen puhelin")                 # toinen puhelin ei pidä sitä auki
-    await asyncio.wait_for(asyncio.shield(talo.t._ajo), 2)
+    for _ in range(20):                                        # toinen puhelin ei pidä sitä auki
+        await tila(talo, istunto="toinen puhelin")
+        await asyncio.sleep(0.05)
     assert ennallaan(talo.m) and talo.t.loppu["syy"] == "puhelin_katosi"
+
+
+def test_viiveen_laskenta():
+    a, b, c = "abc"
+    # Mallikuva: keittiö 0, eteinen +4 (alle mittaustarkkuuden), olohuone +95
+    assert T.laske({a: 0, b: 4, c: 225}, {a: 0, b: 0, c: 130}, {a, b, c}) == ({a: 0, b: 0, c: 225}, {a: 0, b: 4, c: 95})
+    # Uuden viiveen jälkeen sama mittaus ei ehdota enää mitään
+    assert T.laske({a: 0, b: 4, c: 225}, {a: 0, b: 0, c: 225}, {a, b, c}) == ({a: 0, b: 0, c: 225}, {a: 0, b: 4, c: 0})
+    # Lähtöarvoa ei tiedetä tai arvot ovat nousseet liikaa: aikaisin saa nollan
+    assert T.laske({a: 20, b: 60}, {a: None, b: 5}, {a, b})[0] == {a: 0, b: 40}
+    assert T.laske({a: 20, b: 60}, {a: 990, b: 900}, {a, b})[0] == {a: 0, b: 40}
 
 
 def test_puhelimen_raja_on_kolmekymmenta_sekuntia():
@@ -351,7 +364,7 @@ async def test_suljettu_boksi_avataan_viiveen_saatoa_varten(talo):
     talo.m.avoin.discard(TV)                                   # boksin sovellus sulkeutui, kun Niko mietti
     await aja(talo, "kayta", istunto=i)
     await talo.t._muutosajo
-    assert talo.t.muutos["tila"] == "valmis" and talo.m.viive == {TV: 200, SAUNA: 0, KEITTIO: 0} and talo.m.istunto is None and talo.m.mykka == ALKU["mykka"]
+    assert talo.t.muutos["tila"] == "valmis" and talo.m.viive == {TV: 350, SAUNA: 150, KEITTIO: 0} and talo.m.istunto is None and talo.m.mykka == ALKU["mykka"]
     assert [t["player_ids"] for k, t in talo.m.kutsut if k.endswith("start_session")][-1] == [TV]
 
 

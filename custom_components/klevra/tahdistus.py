@@ -40,6 +40,7 @@ LAITTEITA_MAX = 8
 ERO_MAX_MS = 500                   # ääni toistuu sekunnin välein: suurempi ero sekoittuisi seuraavaan ääneen
 HAJONTA_MAX_MS = 20
 EI_KORJATA_MS = 10                 # mittaustarkkuuden sisällä
+NOUSU_MAX_MS = 1000
 TULOS_IKA_S = 3600
 MITTAUKSIA = 20
 MITTAUS_IKA_S = 7 * 86400
@@ -82,13 +83,18 @@ def _luku(x, alin, ylin):
 def laske(erot, vanhat, saadettavat):
     """(uudet, jaljella): uusi viive ja nykyinen myöhästyminen millisekunteina.
 
-    Mittaus tehdään viive nollassa, joten myöhemmin kuuluva tarvitsee enemmän viivettä (se aikaistaa ääntä) ja aikaisin nollan.
+    Mittaus tehdään viive nollassa. Vertailukohta on laite, joka soi nyt eniten edellä: sen viive ei muutu, ja muut aikaistetaan sen tahtiin (suurempi
+    viive aikaistaa). Alle EI_KORJATA_MS:n ero on mittaustarkkuuden sisällä, joten sitä ei korjata.
     Laite, jonka viivettä ei voi säätää täältä, soi mittauksessa jo omalla viiveellään: sille luku on lisäys."""
-    alin = min(erot.values())
-    uudet = {k: round(v - alin) for k, v in erot.items()}
     nyt = {k: v - ((vanhat.get(k) or 0) if k in saadettavat else 0) for k, v in erot.items()}
     eka = min(nyt.values())
-    return uudet, {k: round(v - eka) for k, v in nyt.items()}
+    jaljella = {k: round(v - eka) for k, v in nyt.items()}
+    korjaus = {k: v if v >= EI_KORJATA_MS else 0 for k, v in jaljella.items()}
+    uudet = {k: (vanhat.get(k) or 0) + korjaus[k] if k in saadettavat else korjaus[k] for k in erot}
+    if any(vanhat.get(k) is None for k in saadettavat) or max(uudet.values()) > NOUSU_MAX_MS:
+        alin = min(erot.values())                          # lähtöarvoa ei tiedetä tai toistuvat mittaukset nostivat kaikkia: alusta, aikaisin saa nollan
+        uudet = {k: round(v - alin) for k, v in erot.items()}
+    return uudet, jaljella
 
 
 def vaihtelu(mittaukset, joukko):
@@ -575,7 +581,8 @@ class Tahdistus:
         await self._kirjaa(korjattava=vanhat)              # Home Assistant voi sammua puolivälissä
         try:
             for pid, ms in arvot.items():
-                await self._aseta_yksi(pid, nyt[pid][0], ms)
+                if vanhat[pid] != ms:
+                    await self._aseta_yksi(pid, nyt[pid][0], ms)
         except YhdessaVirhe:
             await self._korjaa()
             raise TahdistusVirhe("palautus_kesken" if self._muisti["korjattava"] else "ei_muuttunut") from None
