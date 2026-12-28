@@ -47,6 +47,8 @@ LUKUTOIMINNOT = frozenset({
     "spotify_tila", "musiikki_kunto",
     # 🩺 LK-diagnoosi: pelkkiä GET-kokeita LK:n pilveen (kesto jopa minuutteja). Yleisellä kaistalla se esti kaiken muun ja jonotti itsekin (Niko 21.12.2026, build 1213).
     "lk_diagnoosi",
+    # 👤 Lukee vain automations.yaml:n: kortti ei odota hitaiden tehtävien perässä.
+    "lasnaolo_tarkista",
 })
 #: Montako lukua yhtä aikaa (HA:n executor-säikeet ja recorder-tietokanta).
 LUKU_RINNAKKAIN = 3
