@@ -376,6 +376,8 @@ HUONEEN_VALOT_OHITA_MAX = 50   # huoneen_valot: Varttivahdin ohitettavien valoje
 # 1.168.3 (Niko 28.12.2026, HALLINTA 138 ennallaan): siirtynyt Shelly löytyy myös viereiseltä osoitealueelta.
 # 1.168.5 (Niko 28.12.2026, HALLINTA 138 ennallaan): kaiutin toiselle Bluetooth-sovittimelle sovelluksesta (kaiutin_siirra), sovittimet kaiuttimien
 # tilaan ilman osoitteita (sovittimet, siirto, kaiuttimen sovitin), ja Shelly-asetusten ehdot kaksoisohjaukselle. Palvelin tunnistaa nämä versiosta.
+# 1.170.0 (Niko 28.12.2026, HALLINTA 138 ennallaan; versionumero nostetaan julkaisussa): läsnäolon tilaehdon kesto (`kesto_s` → `for`), usea
+# tunnistin, ja vanhojen läsnäolojen puuttuva kesto: lasnaolo_tarkista (vain luku), lasnaolo_korjaa ja lasnaolo_korjaus_peru (omistajan vahvistus).
 LISAOSA_VERSIO = "1.168.5"
 #    HALLINTA 82 (Home 7, Home 1 18.12.2026; versionumero annetaan julkaisussa): lataus_aikataulu – laturin älylataus kotona
 #    (Shelly EVE01 HA:n kautta): virtaraja (number.*, A) ja latauskytkin (switch.*, SAMA laite) jaksoittain, enintään 6 h, palautus ja käsin-ohitus 2 h.
@@ -586,6 +588,10 @@ HALLINTA_TOIMINNOT = (
     "poistetut",               # roskakorin rivit (tunnus, nimi, poistoaika; ei YAML:ia)
     "automaatio_palauta",      # poistettu automaatio takaisin samalla tunnuksella
     "poistettu_poista",        # rivi roskakorista pysyvästi
+    # ── 👤 1.170.0: läsnäolon puuttuva kesto (Niko 28.12.2026); palvelin tunnistaa kyvyn versiosta ──
+    "lasnaolo_tarkista",       # {} → korjattavat ja peruttavissa; vain luku
+    "lasnaolo_korjaa",         # {vahvistettu, korjattavat[≤100]: {tunnus, tunniste}}; vain omistajan vahvistuksella
+    "lasnaolo_korjaus_peru",   # {vahvistettu, tunnukset[≤100]}: vain muuttumattomat korjatut rivit ennalleen
     "ha_automaatio_poista",    # HALLINTA 55: HA:n oma automaatio (automations.yaml, id) roskakoriin; palautus automaatio_palauta
     # ── ☁️ Pilvivarmuuskopio (HALLINTA 56; klevra-home, Niko 17.12.2026 klo 7.35) ──
     "pilvivarmuus",             # tila: käytössä, kellonaika, avain asetettu, agentti rekisteröity

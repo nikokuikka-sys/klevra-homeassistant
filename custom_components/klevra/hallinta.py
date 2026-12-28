@@ -4464,6 +4464,166 @@ class Hallinta:
         await self._roskakorivarasto().async_save({"rivit": jaljelle})
         return {"id": kohde, "palautettu": True}
 
+    # ── 👤 Läsnäolon puuttuva kesto (1.170.0, Niko 28.12.2026) ───────────────────────────────────────────────────
+    # 🔴 Mitään ei korjata itsestään: tarkistus vain lukee, ja korjaus sekä peruutus vaativat omistajan vahvistuksen.
+
+    def _lasnaolovarasto(self):
+        """Korjausta edeltävät rivit peruutusta varten: {rivit: {tunnus: {vanha, uusi_tunniste}}}."""
+        if getattr(self, "_lk_varasto", None) is None:
+            from homeassistant.helpers.storage import Store
+
+            self._lk_varasto = Store(self.hass, 1, "klevra.lasnaolo_korjaus")
+        return self._lk_varasto
+
+    async def _lasnaolokopiot(self):
+        d = await self._lasnaolovarasto().async_load()
+        r = d.get("rivit") if isinstance(d, dict) else None
+        return dict(r) if isinstance(r, dict) else {}
+
+    @staticmethod
+    def _lasnaolotunnus(tid):
+        return str(tid)[len("klevra_"):]
+
+    async def _lasnaolo_tarkista(self, _tiedot):
+        """{} → {korjattavat: [{tunnus, tunniste, nimi, kesto_s, tunnistimet, entiteetit}], peruttavissa: [tunnus]}. Vain luku."""
+        from . import lasnaolo_korjaus as L
+
+        rivit = await self.hass.async_add_executor_job(self._lue_automaatiot)
+        kopiot = await self._lasnaolokopiot()
+        korjattavat, peruttavissa = [], []
+        for r in rivit:
+            if not isinstance(r, dict) or not str(r.get("id") or "").startswith(L.ETULIITE):
+                continue
+            tunnus, p = self._lasnaolotunnus(r["id"]), L.puute(r)
+            if p:
+                korjattavat.append({"tunnus": tunnus, "tunniste": L.tunniste(r), "nimi": str(r.get("alias") or "")[:80], **p,
+                                    "entiteetit": automaation_entiteetit(r)})
+            elif (kopiot.get(tunnus) or {}).get("uusi_tunniste") == L.tunniste(r):
+                peruttavissa.append(tunnus)
+        return {"korjattavat": korjattavat, "peruttavissa": peruttavissa}
+
+    def _lasnaolo_ladattu(self, tunnus):
+        st = self._automaatio_entiteetti(self.AUTOMAATIO_ETULIITE + tunnus)
+        return st is not None and st.state != "unavailable"
+
+    async def _lasnaolo_vie(self, rivit, vaihdot):
+        """Vaihtaa rivit {tunnus: rivi}, lataa ja lukee takaisin → {tunnus: (rivi tiedostossa, latautuiko)}.
+
+        🔴 Jos lataus kaatuu, tiedosto palaa ennalleen. Yksittäinen rivi palaa, jos Home Assistant ei enää lataa sitä."""
+        ennen = {t: self._lasnaolo_ladattu(t) for t in vaihdot}
+        vanhat = {self._lasnaolotunnus(r["id"]): r for r in rivit if isinstance(r, dict)
+                  and self._lasnaolotunnus(r.get("id") or "") in vaihdot and str(r["id"]).startswith(self.AUTOMAATIO_ETULIITE)}
+
+        def vaihda(lista, uudet):
+            return [uudet.get(self._lasnaolotunnus(r["id"]), r) if isinstance(r, dict)
+                    and str(r.get("id") or "").startswith(self.AUTOMAATIO_ETULIITE) else r for r in lista]
+
+        uudet = vaihda(rivit, vaihdot)
+        await self.hass.async_add_executor_job(self._kirjoita_automaatiot, uudet)
+        try:
+            await self._lataa_automaatiot()
+        except Exception:
+            await self.hass.async_add_executor_job(self._kirjoita_automaatiot, rivit)
+            raise
+        rikki = {t for t in vaihdot if ennen[t] and not self._lasnaolo_ladattu(t)}
+        if rikki:
+            await self.hass.async_add_executor_job(self._kirjoita_automaatiot, vaihda(uudet, {t: vanhat[t] for t in rikki}))
+            await self._lataa_automaatiot()
+        luettu = await self.hass.async_add_executor_job(self._lue_automaatiot)
+        return {self._lasnaolotunnus(r["id"]): (r, self._lasnaolotunnus(r["id"]) not in rikki) for r in luettu
+                if isinstance(r, dict) and str(r.get("id") or "").startswith(self.AUTOMAATIO_ETULIITE)
+                and self._lasnaolotunnus(r["id"]) in vaihdot}
+
+    @staticmethod
+    def _lasnaolopyynto(tiedot, avain):
+        """Omistajan vahvistama, ei-tyhjä luettelo. 🔴 Ilman vahvistusta tai luetteloa mitään ei kirjoiteta."""
+        if tiedot.get("vahvistettu") is not True:
+            raise Hylatty("vahvistus_tarvitaan")
+        lista = tiedot.get(avain)
+        if not isinstance(lista, list) or not 0 < len(lista) <= 100:
+            raise Hylatty("lasnaolot_ei_kelpaa")
+        return lista
+
+    @_yksi_kerrallaan
+    async def _lasnaolo_korjaa(self, tiedot):
+        """{vahvistettu: true, korjattavat: [{tunnus, tunniste}]} → {tulokset: [{tunnus, tulos}], korjattu}.
+
+        `tunniste` tulee tarkistuksesta: jos automaatio on muuttunut sen jälkeen, sitä ei korjata.
+        Tulos: korjattu | muuttunut | ei_korjattavaa | ei_loydy | ei_latautunut | ei_vahvistunut."""
+        from . import lasnaolo_korjaus as L
+
+        pyydetyt = {}
+        for k in self._lasnaolopyynto(tiedot, "korjattavat"):
+            if not isinstance(k, dict) or not re.fullmatch(r"lp[A-Za-z0-9_-]{1,38}", str(k.get("tunnus") or "")) or not k.get("tunniste"):
+                raise Hylatty("lasnaolot_ei_kelpaa")
+            pyydetyt[k["tunnus"]] = str(k["tunniste"])
+        rivit = await self.hass.async_add_executor_job(self._lue_automaatiot)
+        nykyiset = {self._lasnaolotunnus(r["id"]): r for r in rivit
+                    if isinstance(r, dict) and str(r.get("id") or "").startswith(L.ETULIITE)}
+        tulos, vaihdot = {}, {}
+        for tunnus, nahty in pyydetyt.items():
+            r = nykyiset.get(tunnus)
+            if r is None:
+                tulos[tunnus] = "ei_loydy"
+            elif L.puute(r) is None:
+                tulos[tunnus] = "ei_korjattavaa"
+            elif L.tunniste(r) != nahty:
+                tulos[tunnus] = "muuttunut"
+            else:
+                vaihdot[tunnus] = L.korjaa(r)
+        if vaihdot:
+            varasto, ennen = self._lasnaolovarasto(), await self._lasnaolokopiot()
+            # 🔴 Varmuuskopio ennen kirjoitusta: jos sitä ei voi tallentaa, kodin automaatioihin ei kosketa.
+            await varasto.async_save({"rivit": {**ennen, **{t: {"vanha": nykyiset[t], "uusi_tunniste": L.tunniste(u)}
+                                                             for t, u in vaihdot.items()}}})
+            try:
+                luettu = await self._lasnaolo_vie(rivit, vaihdot)
+            except Exception:
+                await varasto.async_save({"rivit": ennen})
+                raise
+            kopiot = dict(ennen)
+            for t in vaihdot:
+                r, latautui = luettu.get(t) or (None, True)
+                tulos[t] = "ei_latautunut" if not latautui else "korjattu" if r is not None and L.puute(r) is None else "ei_vahvistunut"
+                if tulos[t] == "korjattu":
+                    kopiot[t] = {"vanha": nykyiset[t], "uusi_tunniste": L.tunniste(r)}
+            await varasto.async_save({"rivit": kopiot})
+        return {"tulokset": [{"tunnus": t, "tulos": tulos[t]} for t in pyydetyt],
+                "korjattu": sum(1 for v in tulos.values() if v == "korjattu")}
+
+    @_yksi_kerrallaan
+    async def _lasnaolo_korjaus_peru(self, tiedot):
+        """{vahvistettu: true, tunnukset: [tunnus]} → {tulokset: [{tunnus, tulos}], peruttu}.
+
+        Palauttaa vain Klevran korjaamat rivit, joita ei ole muutettu korjauksen jälkeen. Poistettu automaatio ei palaa.
+        Tulos: peruttu | muuttunut | ei_loydy | ei_peruttavaa | ei_latautunut | ei_vahvistunut."""
+        from . import lasnaolo_korjaus as L
+
+        tunnukset = list(dict.fromkeys(str(t) for t in self._lasnaolopyynto(tiedot, "tunnukset")))
+        rivit = await self.hass.async_add_executor_job(self._lue_automaatiot)
+        nykyiset = {self._lasnaolotunnus(r["id"]): r for r in rivit
+                    if isinstance(r, dict) and str(r.get("id") or "").startswith(L.ETULIITE)}
+        kopiot = await self._lasnaolokopiot()
+        tulos, vaihdot = {}, {}
+        for t in tunnukset:
+            if t not in kopiot:
+                tulos[t] = "ei_peruttavaa"
+            elif t not in nykyiset:
+                tulos[t] = "ei_loydy"
+            elif L.tunniste(nykyiset[t]) != kopiot[t].get("uusi_tunniste"):
+                tulos[t] = "muuttunut"
+            else:
+                vaihdot[t] = kopiot[t]["vanha"]
+        if vaihdot:
+            luettu = await self._lasnaolo_vie(rivit, vaihdot)
+            for t in vaihdot:
+                r, latautui = luettu.get(t) or (None, True)
+                tulos[t] = "ei_latautunut" if not latautui else "peruttu" if r is not None and L.puute(r) is not None else "ei_vahvistunut"
+            # Kopio poistuu vasta, kun peruutus on luettu takaisin tiedostosta.
+            await self._lasnaolovarasto().async_save({"rivit": {t: k for t, k in kopiot.items() if tulos.get(t) != "peruttu"}})
+        return {"tulokset": [{"tunnus": t, "tulos": tulos[t]} for t in tunnukset],
+                "peruttu": sum(1 for v in tulos.values() if v == "peruttu")}
+
     async def _poistettu_poista(self, tiedot):
         from datetime import datetime, timezone
 
