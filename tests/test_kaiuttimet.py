@@ -25,8 +25,24 @@ def test_osoite_ei_lahde_mistaan_kentasta():
     ulos = K.kaiutin_ulos(k)
     teksti = json.dumps(ulos).lower()
     assert "34:56" not in teksti and "12-34" not in teksti and "12_34" not in teksti and "hci0" not in teksti
+    assert ulos["sovitin"] == 0 and K.kaiutin_ulos({**k, "sovitin": OSOITE})["sovitin"] is None
     assert ulos["nimi"] == "Kaiutin" and ulos["voimakkuus"] == 35 and ulos["halytys"]["kuuluu"] is True and ulos["virhe"]["viesti"] == "ei vastaa"
     assert K.teksti("Klo 12:30, 45 %") == "Klo 12:30, 45 %"
+
+
+def test_sovittimet_lajilla_ja_maarilla_ilman_osoitetta():
+    s = {"osoite": OSOITE, "nimi": "kodin-oma-nimi", "paalla": True, "yhdistetty": 1, "huomautus": None}
+    ulos = K.sovittimet_ulos([{**s, "tunnus": "hci1", "vayla": "usb", "lisatty": 0, "suositus": 3}, {**s, "tunnus": "hci0", "vayla": "uart", "lisatty": 2, "suositus": 1}])
+    assert ulos == [{"nro": 0, "laji": "oma", "nimi": "Laitteen oma Bluetooth", "paalla": True, "lisatty": 2, "suositus": 1, "yhdistetty": 1},
+                    {"nro": 1, "laji": "usb", "nimi": "USB-sovitin", "paalla": True, "lisatty": 0, "suositus": 3, "yhdistetty": 1}]
+    kaksi = K.sovittimet_ulos([{"tunnus": "hci2", "vayla": "usb"}, {"tunnus": "hci10", "vayla": "usb"}, {"tunnus": "hci1", "vayla": None}, {"tunnus": OSOITE}, {}])
+    assert [(x["nro"], x["laji"], x["nimi"], x["paalla"]) for x in kaksi] == [
+        (1, "muu", "Bluetooth-sovitin", False), (2, "usb", "USB-sovitin 1", False), (10, "usb", "USB-sovitin 2", False)]
+
+
+@pytest.mark.parametrize("versio,osaa", [("0.2.2", True), ("0.3.1", True), ("0.10.0", True), ("1.0.0", True), ("0.2.1", False), ("0.1.9", False), (None, False), ("dev", False)])
+def test_siirto_vain_lisaosalla_joka_tuntee_sen(versio, osaa):
+    assert K.osaa_siirtaa(versio) is osaa
 
 
 def test_pida_hereilla_ulos_siivottuna():
@@ -523,6 +539,12 @@ def test_testi_onnistuu_pelkilla_lisaosan_kaiuttimilla():
     l.tunnetut = [{**x, "kuuluu": False} for x in l.tunnetut]
     with pytest.raises(Exception, match="ei_kaiuttimia"):
         T.aja(hass, pt.testaa("Keittiö"))
+
+
+def test_siirto_on_muutos_kaiuttimien_omalla_kaistalla():
+    R = _lataa("rinnakkain")
+    kaista = getattr(R, "Rinnakkain", None) or next(v for v in vars(R).values() if hasattr(v, "kaista"))
+    assert kaista.kaista({"toiminto": "kaiutin_siirra"}) == "kaiuttimet"
 
 
 def test_kaista_ei_jonota_asennuksia():

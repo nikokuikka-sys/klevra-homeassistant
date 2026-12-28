@@ -40,6 +40,7 @@ KAUPPA_RAJA_S = 300            # kauppa noudetaan gitillä: Raspberryllä usein 
 MUSIIKKI_RAJA_S = 1.5          # sivu ei odota pidempään: hitaan vastauksen saa seuraava kysely
 MUSIIKKI_IKA_S = 15
 MA_VAHINTAAN = (2, 11)         # vanhempi Music Assistant ei hyväksy lisäosan soitinta (klevra_kaiuttimet/docs/RAJAT.md)
+SIIRTO_VAHINTAAN = (0, 2, 2)   # lisäosan versio, josta alkaen kaiuttimen voi siirtää toiselle sovittimelle
 VALMISTAJA = "Klevra Home"     # lisäosan soittimien valmistaja laiterekisterissä (RAJAPINTA.md: soitin.valmistaja)
 TUNNETUT_VALI = timedelta(minutes=1)
 TUORE_S = 150                  # tätä vanhempi tieto ei kerro, kuuluuko hälytys
@@ -56,6 +57,7 @@ _KELLO = re.compile(r"^(?:[01]\d|2[0-3]):[0-5]\d$")
 
 _MAC = re.compile(r"(?i)(?<![0-9a-f])(?:[0-9a-f]{2}[:_-]){5}[0-9a-f]{2}(?![0-9a-f])")
 _TUNNUS = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
+_SOVITIN = re.compile(r"^hci(\d{1,3})$")
 _AANI = re.compile(r"^[a-z_]{1,40}$")
 _KIELI = re.compile(r"^[a-z]{2}$")
 # 🔴 Saunan kuulutus viedään kaikkiin kaiuttimiin vain, kun lause varmasti kertoo saunan lämpenevän tai olevan lämmin. Sana «sauna» ei
@@ -137,8 +139,39 @@ def kunto_ulos(d):
     return {"havainnot": [x for x in rivit if x["teksti"]][:20], "teksti": teksti(d.get("teksti"), 12000)}
 
 
+def _sovitinnro(x):
+    """Lisäosan sovitintunnus (hci1) → numero sovellukselle (1) tai None."""
+    o = _SOVITIN.match(x) if isinstance(x, str) else None
+    return int(o[1]) if o else None
+
+
+def sovittimet_ulos(rivit):
+    """Lisäosan sovittimet sovellukselle. 🔴 Vain nimetyt kentät: `osoite` ja sovittimen oma `nimi` (usein laitteen verkkonimi) eivät lähde."""
+    ulos = []
+    for s in rivit:
+        nro = _sovitinnro(s.get("tunnus"))
+        if nro is None:
+            continue
+        laji = {"usb": "usb", "uart": "oma"}.get(s.get("vayla"), "muu")
+        ulos.append({"nro": nro, "laji": laji, "nimi": {"usb": "USB-sovitin", "oma": "Laitteen oma Bluetooth"}.get(laji, "Bluetooth-sovitin"),
+                     "paalla": s.get("paalla") is True, "lisatty": _luku(s.get("lisatty")), "suositus": _luku(s.get("suositus")), "yhdistetty": _luku(s.get("yhdistetty"))})
+    ulos.sort(key=lambda s: s["nro"])
+    nimet = [s["nimi"] for s in ulos]
+    for i, s in enumerate(ulos):
+        if nimet.count(s["nimi"]) > 1:
+            s["nimi"] += f" {nimet[:i + 1].count(nimet[i])}"
+    return ulos
+
+
+def osaa_siirtaa(versio):
+    """Tunteeko kaiutinlisäosa siirron toiselle sovittimelle. Puuttuva tai outo versio = ei."""
+    o = re.match(r"(\d+)\.(\d+)\.(\d+)", str(versio or ""))
+    return bool(o) and tuple(map(int, o.groups())) >= SIIRTO_VAHINTAAN
+
+
 def kaiutin_ulos(k, media_player=None):
-    """Lisäosan kaiutin → sovelluksen kaiutin. `media_player`: sama kaiutin Home Assistantissa, None = ei tunnistettu. 🔴 Vain nimetyt kentät: `osoite`, `osoite_lyhyt` ja `sovitin` eivät lähde."""
+    """Lisäosan kaiutin → sovelluksen kaiutin. `media_player`: sama kaiutin Home Assistantissa, None = ei tunnistettu.
+    🔴 Vain nimetyt kentät: `osoite` ja `osoite_lyhyt` eivät lähde. `sovitin` on sovittimen numero (`sovittimet_ulos`), ei osoite."""
     h = k.get("halytys") if isinstance(k.get("halytys"), dict) else {}
     return {
         "tunnus": str(k.get("tunnus") or ""), "nimi": teksti(k.get("nimi"), 60) or "Kaiutin", "huone": teksti(k.get("huone"), 60),
@@ -147,7 +180,7 @@ def kaiutin_ulos(k, media_player=None):
         "soi": k.get("soi") is True, "voimakkuus": _luku(k.get("voimakkuus")), "mykistetty": k.get("mykistetty") is True,
         "viive_ms": _luku(k.get("viive_ms")) or 0, "akku": _luku(k.get("akku")),
         "halytys": {"kuuluu": h.get("kuuluu") is True, "syy": teksti(h.get("syy"), 40), "selite": teksti(h.get("selite"))},
-        "virhe": _virhe(k.get("virhe")), "uusi_yritys_s": _luku(k.get("uusi_yritys_s")),
+        "virhe": _virhe(k.get("virhe")), "uusi_yritys_s": _luku(k.get("uusi_yritys_s")), "sovitin": _sovitinnro(k.get("sovitin")),
         **_hereilla(k),
     }
 
@@ -639,7 +672,7 @@ class Kaiuttimet:
 
     async def _lisaosan_tila(self):
         ulos = {"tila": None, "vaihe": self._vaihe, "asennusvirhe": self._asennusvirhe, "kaiuttimet": [],
-                "halytys": {"kaikki_kuuluvat": False, "ei_kuulu": [], "palo_kaynnissa": False}, "musiikki": None, "sovitin": None, "haku": None, "bluetooth_virhe": None,
+                "halytys": {"kaikki_kuuluvat": False, "ei_kuulu": [], "palo_kaynnissa": False}, "musiikki": None, "sovitin": None, "sovittimet": [], "siirto": False, "haku": None, "bluetooth_virhe": None,
                 "paneelit": self.paneelit(), "asetukset": self.asetukset}
         if self._asentaa():
             return {**ulos, "tila": "asennus_kaynnissa"}
@@ -673,6 +706,7 @@ class Kaiuttimet:
                             "palo_kaynnissa": h.get("palo_kaynnissa") is True},
                 "musiikki": {"tila": teksti(m.get("tila"), 30), "selite": teksti(m.get("selite"))} if m else None,
                 "sovitin": {"paalla": paalla, "huomautus": next((teksti(s.get("huomautus")) for s in sovittimet if s.get("huomautus")), None)} if sovittimet else None,
+                "sovittimet": sovittimet_ulos(sovittimet), "siirto": osaa_siirtaa(d.get("versio")),
                 "haku": str(d["haku"]) if isinstance(d.get("haku"), str) and _TUNNUS.match(d["haku"]) else None}
 
     def _loyto(self, osoite):
@@ -714,7 +748,7 @@ class Kaiuttimet:
 
     async def tehtava(self, tiedot):
         ulos = self._tehtava(await self._kutsu("DELETE" if tiedot.get("peru") is True else "GET", "/tehtavat/" + self._polku(tiedot, "id")))
-        if ulos["tehtava"]["laji"] == "liita" and ulos["tehtava"]["tila"] == "valmis":
+        if ulos["tehtava"]["laji"] in ("liita", "siirra") and ulos["tehtava"]["tila"] == "valmis":
             await self._paivita_ajastettu()
         return ulos
 
@@ -726,6 +760,22 @@ class Kaiuttimet:
                                                                     "huone": str(tiedot.get("huone") or "").strip()[:40],
                                                                     # Vasta, kun käyttäjä on nähnyt virheen `sovitin_taynna` ja valinnut lisätä silti.
                                                                     **({"ylita_suositus": True} if tiedot.get("ylita_suositus") is True else {})}))
+
+    async def siirra(self, tiedot):
+        """Kaiutin toiselle Bluetooth-sovittimelle (lisäosa 0.2.2). Epäonnistunut siirto jättää kaiuttimen entiselle sovittimelle."""
+        nro = tiedot.get("sovitin")
+        polku = "/kaiuttimet/" + self._polku(tiedot)
+        if type(nro) is not int or not 0 <= nro <= 999:
+            raise KaiutinVirhe("vaara_pyynto")
+        try:
+            return self._tehtava(await self._kutsu("POST", polku + "/siirra", {
+                "sovitin": f"hci{nro}", **({"ylita_suositus": True} if tiedot.get("ylita_suositus") is True else {})}))
+        except KaiutinVirhe as e:
+            if str(e) != "ei_loydy":
+                raise
+        # Vanha lisäosa ei tunne osoitetta ja vastaa samalla koodilla kuin poistettuun kaiuttimeen: kysytään itse kaiutinta.
+        await self._kutsu("GET", polku)
+        raise KaiutinVirhe("lisaosa_vanha", "Siirto vaatii uudemman Klevra Kaiuttimet -version.", "Päivitä se: Asetukset → Home Assistant → Tila ja päivitys.")
 
     def _yksi(self, data):
         k = data.get("kaiutin")
