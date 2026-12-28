@@ -6504,9 +6504,9 @@ class Hallinta:
             raise Hylatty(str(e)) from None
 
     async def _portti_8123_tila(self, _tiedot):
-        from . import portti8123
+        from . import http_tallennus, portti8123
 
-        return await portti8123.selvita(self.hass)
+        return {**await portti8123.selvita(self.hass), **await http_tallennus.asetuksen_tila(self.hass, http_tallennus.PORTTI)}
 
     async def _portti_8123_salli(self, tiedot):
         """Sallii portin 8123 välityksen: HA:n http-asetukseen luotettu välityspalvelin 127.0.0.1 (vain HA:n oma koekäyttö)."""
@@ -6516,6 +6516,10 @@ class Hallinta:
             raise Hylatty("vain_omistaja")
         if tiedot.get("vahvistettu") is not True:
             raise Hylatty("vahvistus_tarvitaan")
+        # 🔴 Este ennen kirjoitusta: turha muutos käynnistäisi Home Assistantin ja peruuntuisi viiden minuutin päästä.
+        este = await portti8123.este(self.hass)
+        if este:
+            return {**await portti8123.selvita(self.hass), "tila": este, "uudelleenkaynnistys": False}
         try:
             tulos = await http_tallennus.salli_silmukka(self.hass)
         except http_tallennus.Ristiriita:

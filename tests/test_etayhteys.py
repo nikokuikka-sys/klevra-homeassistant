@@ -235,7 +235,7 @@ def test_tila_ei_sisalla_tokenia(tmp_path):
     (tmp_path / "configuration.yaml").write_text("default_config:\n")
     Tila.kauppa, Tila.lisaosa_tila = ["a1b2c3_klevra_etayhteys"], "running"
     t = _aja(E.tila(_Hass(tmp_path), {}))
-    assert t == {"http_kunnossa": False, "lisaosa": "a1b2c3_klevra_etayhteys", "lisaosa_tila": "running",
+    assert t == {"http_kunnossa": False, "http_vaihe": "vanha_malli", "lisaosa": "a1b2c3_klevra_etayhteys", "lisaosa_tila": "running",
                  "lisaosa_versio": "1.0.0", "supervisor": True}
 
 
@@ -262,7 +262,7 @@ def test_uusi_ha_malli_ei_kirjoita_yamlia_ja_poistaa_vanhan_lohkon(tmp_path, mon
     """1.33.0 [Rukotie, HA 2026.12.2]: uusi malli → asetus koekäyttöön tallennukseen, YAML-lohko pois, uudelleenkäynnistys."""
     import klevra.http_tallennus as HT
 
-    async def varmista(hass):
+    async def varmista(hass, osoite=None):
         return "odottaa"
 
     async def kunnossa(hass):

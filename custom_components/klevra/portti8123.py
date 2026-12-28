@@ -262,6 +262,20 @@ async def selvita(hass) -> dict:
             "yhteyksia": valipalvelin.yhteyksia if valipalvelin is not None else 0}
 
 
+async def este(hass) -> str | None:
+    """Miksi välitystä ei voisi käynnistää, vaikka 127.0.0.1 olisi luotettu? None = ei estettä. Portti kokeillaan avaamalla ja sulkemalla se."""
+    if hass.data.get(AVAIN) is not None:
+        return None
+    ha_portti, ssl = _ha_portti(hass), _ssl(hass)
+    tila = paata(ha_portti=ha_portti, ssl=ssl, luotettu=True)
+    if tila == "kaynnissa":
+        koe = Portti8123(ha_portti)
+        vapaa = await koe.kaynnista() == "kaynnissa"
+        await koe.pysayta()
+        tila = paata(ha_portti=ha_portti, ssl=ssl, luotettu=True, vapaa=vapaa)
+    return None if tila == "kaynnissa" else tila
+
+
 async def kaynnista(hass) -> str:
     """Käynnistää välityksen, jos päätös on kaynnissa ja portti on vapaa. Palauttaa tilan."""
     if hass.data.get(AVAIN) is not None:
