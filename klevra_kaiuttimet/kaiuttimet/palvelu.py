@@ -96,6 +96,7 @@ class Kaiutin:
         self.vaimennus = 1.0
         self.tasoversio = 0             # kasvaa, kun me itse muutamme tasoa
         self.luettu = None
+        self.palautus_kesken = False    # käyttäjän taso ei ole vielä palautunut: kaiuttimesta luettu taso on meidän omamme
         self.signaalit = deque(maxlen=12)   # (dB hyvästä alueesta, linkin laatu) viimeisen minuutin ajalta
         self.laatu = Laatu()
         self.testimittarit = ()             # «Tarkista ääni» mittaa omiin mittareihinsa
@@ -305,8 +306,10 @@ class Kaiutin:
 
     async def palauta_taso(self):
         if self.nielu:
+            uudelleen, self.palautus_kesken = self.palautus_kesken, True
             await self._aseta(self.tieto.voimakkuus, self.tieto.mykistetty)
-            if self.kuuluttaja.tasolla:         # palon taso oli pidetty ylhäällä: musiikin vaimennus pois vasta tason jälkeen
+            self.palautus_kesken = False
+            if self.kuuluttaja.tasolla or uudelleen and not self.kuuluttaja.varattu:     # palon taso oli pidetty ylhäällä tai palautus epäonnistui: musiikin vaimennus pois vasta tason jälkeen
                 self.kuuluttaja.tasolla = False
                 self._musiikki(1.0)
 
@@ -613,6 +616,9 @@ class Palvelu:
                 await k.palauta_taso()
         elif k.kuuluttaja.varattu or k.kuuluttaja.tasolla or versio != k.tasoversio:
             n = None                                       # luettu taso on meidän omamme (kuulutus), ei käyttäjän
+        elif k.palautus_kesken:
+            n = None
+            await k.kuuluttaja.uusi_palautus()
         elif (n["voimakkuus"], n["mykistetty"]) != (k.tieto.voimakkuus, k.tieto.mykistetty):
             # Kaiuttimen omat napit. Kaksi samaa lukemaa peräkkäin, ettei oma muutos kesken matkan näytä käyttäjän muutokselta.
             if k.luettu == n:

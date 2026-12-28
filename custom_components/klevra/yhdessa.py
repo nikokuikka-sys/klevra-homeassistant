@@ -678,8 +678,15 @@ class Yhdessa:
 
     # ── Vastaamaton käynnistys ──
 
-    async def vahdi(self, saa):
-        """Liitos tai soitto lähti VAHTI_S sitten. `saa(entiteetti)`: onko juuri tämän laitteen oma käynnistys niin vanha (ryhmavahti.py). Boksi, jonka Sendspin-sovellus ei ole vieläkään yhteydessä: käynnistys peruutetaan ennen kuin Music Assistant
+    async def sendspin_tila(self):
+        """({entiteetit, joiden toisto kulkee Sendspinillä}, {entiteetit, joiden Sendspin on yhteydessä})."""
+        valmiit = {r.get("player_id") for r in await self._ma("sendspin/calibration/eligible_players") or [] if r.get("adjustable") is True}
+        pid = [p["player_id"] for p in await self._soittimet() if on_cast(p) and (s := ulostulot(p)[1]) is not None and p.get("active_output_protocol") == s["output_protocol_id"]]
+        return {e for p in pid if (e := self._entiteetti(p))}, {e for p in valmiit if (e := self._entiteetti(p))}
+
+    async def vahdi(self, saa, kesken=lambda _e: False):
+        """Liitos tai soitto lähti VAHTI_S sitten. `saa(entiteetti)`: onko juuri tämän laitteen oma käynnistys niin vanha (ryhmavahti.py). `kesken(entiteetti)`: pysäytetty laite, jonka
+        käynnistys jatkuu Music Assistantissa: raja estäisi senkin. Boksi, jonka Sendspin-sovellus ei ole vieläkään yhteydessä: käynnistys peruutetaan ennen kuin Music Assistant
         estää laitteen pysyvästi. Asetus käy pois ja takaisin päälle; mikään muu ei muutu, ja muut soittimet soivat."""
         if self._kesken():
             return []                                 # kokeella on oma rajansa
@@ -692,7 +699,8 @@ class Yhdessa:
         pois = []
         for p in kaikki:
             pid, s, eid = p["player_id"], ulostulot(p)[1], self._entiteetti(p["player_id"])
-            if s is None or p.get("active_output_protocol") != s["output_protocol_id"] or not saa(eid):
+            pysaytetty = p.get("playback_state") not in ("playing", "paused") and kesken(eid)
+            if s is None or not (p.get("active_output_protocol") == s["output_protocol_id"] or pysaytetty) or not saa(eid):
                 continue
             try:
                 if pid in valmiit:

@@ -44,11 +44,21 @@ PALOAANET = {"savu": "palo_savu", "haka": "palo_haka", "kaasu": "palo_kaasu"}   
 TAPAHTUMAN_AANI = {"palo_testi": "palovaroitin_testi"}
 TAPAHTUMA_VIIVE_S = 3          # lisäosa ehtii päättää hälytyksen: sen aikana muu kuulutus ei soi
 VESI_TASO = 80                 # vesivuodon kuulutuksen voimakkuus, enintään paloturvan asetus
-KERRAN_TASO = 60
+KERRAN_TASO, KERRAN_PAIVA = 60, 70          # kello 7–22 vähintään sama kuin tavallinen kuulutus lisäosassa (kuulutus.py LAJIT)
 # Kerran kuittauksen jälkeen. 🔴 Kuitattu ei väitä vaaran olevan ohi. Samat tekstit kuin lisäosan luettelossa.
 KERRAN = {"halytys_kuitattu": "Huomio. Hälytys on kuitattu. Varmistakaa, että tilanne on turvallinen.",
           "halytys_ohi": "Huomio. Hälytys on päättynyt. Anturit eivät enää havaitse vaaraa."}
 _juokseva = itertools.count(1)
+
+
+def _tunti():
+    from homeassistant.util import dt
+
+    return dt.now().hour
+
+
+def _kerran_taso():
+    return KERRAN_PAIVA if 7 <= _tunti() < 22 else KERRAN_TASO
 SIIVOUS_S = 60      # näin usein katsotaan, poistettiinko kuitattu varoitin tai otettiinko se pois käytöstä
 
 
@@ -802,7 +812,7 @@ class PaloturvaHallinta:
             return
         tulos = {}
         try:
-            tulos = await kl.kuuluta("muu", KERRAN[avain], puhe=puhe, avain=avain, voimakkuus=min(KERRAN_TASO, self.p.asetukset["aanenvoimakkuus"]))
+            tulos = await kl.kuuluta("muu", KERRAN[avain], puhe=puhe, avain=avain, voimakkuus=min(_kerran_taso(), self.p.asetukset["aanenvoimakkuus"]))
         except Exception as e:  # noqa: BLE001 — varatie alla
             self._suora_epaonnistui(e)
         if saa():

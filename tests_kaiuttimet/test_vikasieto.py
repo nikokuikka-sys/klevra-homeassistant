@@ -258,6 +258,87 @@ async def test_kuulutuksen_taso_ei_jaa_kayttajan_tasoksi(talo, bluez):
     assert await taso(talo) == (35, False)
 
 
+@pytest.mark.parametrize("laji,tapa", [("sauna", "palautus"), ("vesi", "palautus"), ("palo", "palautus"), ("sauna", "jumi")])
+async def test_epaonnistunut_palautus_ei_muuta_kayttajan_tasoa(koti, bluez, laji, tapa):  # noqa: F811
+    """Palautus epäonnistuu, tai tason nosto jumittaa yli aikarajan ja tulee voimaan myöhässä. Kuulutuksen taso ei jää
+    käyttäjän tasoksi, eikä musiikki soi sillä."""
+    _k, x = await liitetty(koti, bluez)
+    await koti("PATCH", f"kaiuttimet/{x['tunnus']}", {"voimakkuus": 20})
+    k, ohjaus, viat, nostot = koti.p.kaiuttimet[x["tunnus"]], koti.p.ohjaus, [], []
+    soitto = asyncio.create_task(koti.ma.soita(x["soitin"]["tunnus"], 40))
+    await odota(lambda: k.soitin.soi)
+    aseta, aja = ohjaus.aseta, ohjaus._aja
+
+    async def epaonnistuu(nielu, voimakkuus=None, mykistetty=None):
+        if voimakkuus == 20 and nostot and len(viat) < 4:
+            viat.append((k.vaimennus, k.tieto.voimakkuus))
+            raise AaniVirhe("ääni ei vastannut ajoissa")
+        if voimakkuus != 20:
+            nostot.append(voimakkuus)
+        await aseta(nielu, voimakkuus, mykistetty)
+
+    async def jumittaa(kohde, f, *a):
+        if kohde is not None and not viat and k.kuuluttaja.nyt is not None:
+            viat.append((0.0, 20))
+            return await aja(kohde, lambda *b: (time.sleep(3.4), f(*b))[1], *a)
+        return await aja(kohde, f, *a)
+    if tapa == "jumi":
+        ohjaus._aja = jumittaa
+    else:
+        ohjaus.aseta = epaonnistuu
+    pyynto = asyncio.create_task(koti("POST", "kuulutus", data=puhe(0.7), params={"laji": laji}, headers=WAV))
+    if laji != "sauna":
+        await odota(lambda: nostot)
+        await asyncio.sleep(1.5)
+        await koti("POST", f"{laji}/ohi", {})
+    await odota(lambda: viat, 10, "vika osui")
+    await pyynto
+    loppu = time.monotonic() + 9
+    while time.monotonic() < loppu:
+        nyt = await taso(koti)
+        assert k.tieto.voimakkuus == 20, "kuulutuksen taso tallentui käyttäjän tasoksi"
+        assert nyt[0] == 20 or k.vaimennus < 0.5 or k.kuuluttaja.varattu or not k.palautus_kesken, "musiikki soi kuulutuksen tasolla"
+        await asyncio.sleep(0.1)
+    assert await taso(koti) == (20, False) and k.vaimennus == 1.0 and not k.palautus_kesken
+    assert tapa == "jumi" or len(viat) == 4 and all(v < 0.2 for v, _t in viat[1:]), viat
+    await koti("PATCH", f"kaiuttimet/{x['tunnus']}", {"voimakkuus": 45})
+    assert await taso(koti) == (45, False) and k.vaimennus == 1.0
+    soitto.cancel()
+
+
+@pytest.mark.parametrize("laji,varatie", [("sauna", False), ("muu", False), ("vesi", True), ("palo", True)])
+async def test_vapautus_ilman_palautusta(laji, varatie):
+    """Ääni ei alkanut eikä taso palautunut: musiikki pysyy vaimennettuna, mutta hälytyksessä Klevran varatien on kuuluttava."""
+    tasot = []
+
+    async def nosta(*_a):
+        pass
+
+    async def vika(*_a):
+        raise AaniVirhe("ei vastaa")
+
+    def ei_virtaa(*_a):
+        raise AaniVirhe("ei aukea")
+    k = Kuuluttaja("t", lambda: "nielu", nosta, vika, lambda t, _v=None: tasot.append(t), ei_virtaa)
+    k.lisaa(Kuulutus(laji, 70, [Aani(48000, 1, bytes(9600))]))
+    await asyncio.wait({k._tehtava}, timeout=8)
+    assert k._tehtava.done()
+    assert (1.0 in tasot) is varatie, tasot
+    await k.pysayta()
+
+
+async def test_kayttajan_oma_saato_paattaa_kesken_jaaneen_palautuksen(talo, bluez, monkeypatch):
+    x = await talo.lisaa(bluez.lisaa(Kaiutin(A, "E")), "Eteinen")
+    k = talo.p.kaiuttimet[x["tunnus"]]
+
+    async def ei_nyt():
+        pass
+    monkeypatch.setattr(k.kuuluttaja, "uusi_palautus", ei_nyt)
+    k.vaimennus, k.palautus_kesken = 0.1, True
+    await talo("PATCH", f"kaiuttimet/{x['tunnus']}", {"voimakkuus": 40})
+    assert (k.palautus_kesken, k.vaimennus, k.tieto.voimakkuus) == (False, 1.0, 40)
+
+
 async def test_oma_taso_kesken_luvun(talo, bluez):
     """Nielun luku alkoi ennen palautusta ja päättyi sen jälkeen: vanha taso ei ole käyttäjän muutos."""
     x = await talo.lisaa(bluez.lisaa(Kaiutin(A, "E")), "Eteinen")
