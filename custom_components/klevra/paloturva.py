@@ -25,6 +25,7 @@ from .paloturvasaannot import (
     zwave_luokitus,
     valitse_venttiili,
 )
+from .radiotauko import Radiotauko
 
 _LOGGER = logging.getLogger(__name__)
 PALOTURVA_AVAIN = "klevra_paloturva"
@@ -82,6 +83,7 @@ class PaloturvaHallinta:
         self._puheaani = (None, None)  # (teksti, WAV): toisto lähtee kerralla
         self.viimeisin_virhe = None
         self.tv = Palotelevisio(hass, self)
+        self.radio = Radiotauko(hass)  # hälytys pysäyttää radion, eikä radio jatku itsestään
 
     # ── Varasto ja kuuntelu ──────────────────────────────────────────────────
 
@@ -106,6 +108,7 @@ class PaloturvaHallinta:
         self._purut.append(self.hass.bus.async_listen("klevra_palo_kuittaa", self._kuittaa_tapahtumasta))
         # 🔔 Z-Wave-varoittimen Notification CC -tapahtumat (testi, savu ilman smoke-anturia, idle) [Fibaro FGSD-002, 16.12.2026]
         self._purut.append(self.hass.bus.async_listen("zwave_js_notification", self._zwave))
+        self._purut.append(self.hass.bus.async_listen("call_service", self._palvelukutsu))
         self._purut.append(async_track_time_interval(self.hass, self._sekunti, timedelta(seconds=1)))
 
     @callback
@@ -532,7 +535,23 @@ class PaloturvaHallinta:
         self.hass.async_create_task(self.kuittaa(kuka=str((tapahtuma.data or {}).get("kuka") or "Home Assistant")))
 
     @callback
+    def _palvelukutsu(self, tapahtuma):
+        d = tapahtuma.data or {}
+        try:
+            self.radio.kaynnistetty(d.get("domain"), d.get("service"), d.get("service_data") or {}, self.p.aktiivinen)
+        except Exception as e:  # noqa: BLE001 — radio ei saa vaikuttaa hälytykseen
+            _LOGGER.warning("Klevra-paloturva: radion vartiointi epäonnistui (%s)", type(e).__name__)
+
+    def _radio_seis(self, halytys):
+        """🔴 Ei koskaan heitä eikä odota: hälytys on tärkeämpi kuin radio."""
+        try:
+            self.radio.halytys() if halytys else self.radio.sekunti()
+        except Exception as e:  # noqa: BLE001
+            _LOGGER.warning("Klevra-paloturva: radion pysäytys epäonnistui (%s)", type(e).__name__)
+
+    @callback
     def _sekunti(self, _nyt):
+        self._radio_seis(self.p.aktiivinen)
         if self.p.aktiivinen or self.p.vuodot:
             self._toimi(self.p.aika(time.time()))
         if self.p.kuitatut and self._siivottu is not None and time.time() - self._siivottu >= SIIVOUS_S:
@@ -565,6 +584,7 @@ class PaloturvaHallinta:
             tunnus = self._halytystunnus()
         for laji, arvo in toimet or []:
             if laji == "alku":
+                self._radio_seis(True)
                 self._alku(a)
             elif laji == "kuulutus":
                 self.hass.async_create_task(self._kuuluta(arvo))
@@ -573,6 +593,7 @@ class PaloturvaHallinta:
             elif laji == "hiljaisuus":
                 self._hiljaisuus(arvo)
             elif laji == "vuotokuulutus":
+                self._radio_seis(True)
                 self.hass.async_create_task(self._kuuluta_vesi(self._vesi_n))
             elif laji == "vuoto_hiljaisuus":
                 self._vesi_n += 1

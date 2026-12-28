@@ -90,7 +90,7 @@ def _sallittu(komento, tiedot) -> bool:
     if komento == "tasks/get":
         return set(tiedot) == {"task_id"} and isinstance(tiedot["task_id"], str) and _HAKU.fullmatch(tiedot["task_id"]) is not None
     if komento in ("config/providers/setup", "config/providers"):
-        return tiedot in ({"provider_domain": "spotify"}, {"provider_domain": CONNECT})
+        return tiedot in ({"provider_domain": "spotify"}, {"provider_domain": CONNECT}, {"provider_domain": "radiobrowser"})     # radio.py
     if komento == "config/providers/get_value":
         return set(tiedot) == {"instance_id", "key"} and tiedot["key"] == SOITTIMET and _connectin(tiedot["instance_id"])
     if komento == "config/providers/save":
