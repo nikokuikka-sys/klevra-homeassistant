@@ -168,7 +168,7 @@ async def test_katkos_ja_paluu(talo, bluez):
     assert y["halytys"] == {"kuuluu": False, "syy": "ei_tavoitettavissa", "selite": "Ei tavoitettavissa, hälytys ei kuulu tästä kaiuttimesta."}
     assert "yhteydessä toiseen laitteeseen" in y["virhe"]["viesti"]
     tila = (await talo("GET", "tila"))[1]
-    assert tila["halytys"] == {"kaikki_kuuluvat": False, "ei_kuulu": [x["tunnus"]], "palo_kaynnissa": False}
+    assert tila["halytys"] == {"kaikki_kuuluvat": False, "ei_kuulu": [x["tunnus"]], "palo_kaynnissa": False, "vesi_kaynnissa": False}
     assert len(tila["kaiuttimet"]) == 1, "katkennut kaiutin katosi listalta"
 
     async def harvenee():

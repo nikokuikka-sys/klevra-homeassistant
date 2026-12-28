@@ -1,0 +1,1789 @@
+{
+ "versio": 1,
+ "selite": "Valmiiden kuulutusten luettelo. Ohje: ../docs/KUULUTUSAANET.md. tila: kaytossa = kuulutetaan jo nyt, tapahtuma = tapahtuma on olemassa, mutta siitä ei vielä kuuluteta, ehdotus = tapahtumaa ei vielä ole. ryhma ja nimi = rivi sovelluksen Kuulutukset-sivulla tässä järjestyksessä; ilman niitä kuulutus on vain koosteen osa.",
+ "kielet": [
+  "fi",
+  "sv",
+  "da",
+  "nb",
+  "en"
+ ],
+ "ryhmat": {
+  "sauna": "Sauna",
+  "kodinkoneet": "Kodinkoneet",
+  "halytykset": "Hälytykset",
+  "muut": "Muut"
+ },
+ "kuulutukset": {
+  "sauna_lampenee": {
+   "laji": "sauna",
+   "ryhma": "sauna",
+   "nimi": "Sauna lämpenee",
+   "tila": "kaytossa",
+   "lahde": "kodin oma automaatio, integraatio: kaiuttimet.py on_saunakuulutus",
+   "tekstit": {
+    "fi": {
+     "teksti": "Sauna lämpenee.",
+     "tiedosto": "fi/sauna_lampenee.ogg",
+     "tiiviste": "aec17b5d4ecf0be4"
+    },
+    "sv": {
+     "teksti": "Bastun värms upp.",
+     "tiedosto": "sv/sauna_lampenee.ogg",
+     "tiiviste": "02e2899aba9f2752"
+    },
+    "da": {
+     "teksti": "Saunaen varmer op.",
+     "tiedosto": "da/sauna_lampenee.ogg",
+     "tiiviste": "707086823cf646fa"
+    },
+    "nb": {
+     "teksti": "Badstua varmes opp.",
+     "tiedosto": "nb/sauna_lampenee.ogg",
+     "tiiviste": "6d578fe24c51a652"
+    },
+    "en": {
+     "teksti": "The sauna is heating up.",
+     "tiedosto": "en/sauna_lampenee.ogg",
+     "tiiviste": "cccdcf3694db4330"
+    }
+   }
+  },
+  "sauna_lammin": {
+   "laji": "sauna",
+   "ryhma": "sauna",
+   "nimi": "Sauna on lämmin",
+   "tila": "kaytossa",
+   "lahde": "kodin oma automaatio, integraatio: kaiuttimet.py on_saunakuulutus",
+   "tekstit": {
+    "fi": {
+     "teksti": "Sauna on lämmin.",
+     "tiedosto": "fi/sauna_lammin.ogg",
+     "tiiviste": "9d22d61b5ed45da2"
+    },
+    "sv": {
+     "teksti": "Bastun är varm.",
+     "tiedosto": "sv/sauna_lammin.ogg",
+     "tiiviste": "92e6ae78b1731f56"
+    },
+    "da": {
+     "teksti": "Saunaen er varm.",
+     "tiedosto": "da/sauna_lammin.ogg",
+     "tiiviste": "176cec28acabae41"
+    },
+    "nb": {
+     "teksti": "Badstua er varm.",
+     "tiedosto": "nb/sauna_lammin.ogg",
+     "tiiviste": "7df673aebe683ec6"
+    },
+    "en": {
+     "teksti": "The sauna is hot.",
+     "tiedosto": "en/sauna_lammin.ogg",
+     "tiiviste": "0300606dcf62a9cc"
+    }
+   }
+  },
+  "sauna_sammui": {
+   "laji": "sauna",
+   "ryhma": "sauna",
+   "nimi": "Sauna sammui",
+   "tila": "tapahtuma",
+   "lahde": "integraatio: sensor.py KiuasTila → pois (ei kuulutusta)",
+   "tekstit": {
+    "fi": {
+     "teksti": "Sauna sammui.",
+     "tiedosto": "fi/sauna_sammui.ogg",
+     "tiiviste": "150bff73251f326a"
+    },
+    "sv": {
+     "teksti": "Bastun har stängts av.",
+     "tiedosto": "sv/sauna_sammui.ogg",
+     "tiiviste": "72f02b4020a8cbeb"
+    },
+    "da": {
+     "teksti": "Saunaen er slukket.",
+     "tiedosto": "da/sauna_sammui.ogg",
+     "tiiviste": "ae29d428d6d1201d"
+    },
+    "nb": {
+     "teksti": "Badstua er slått av.",
+     "tiedosto": "nb/sauna_sammui.ogg",
+     "tiiviste": "8ab3f53c16a4f0e8"
+    },
+    "en": {
+     "teksti": "The sauna is off.",
+     "tiedosto": "en/sauna_sammui.ogg",
+     "tiiviste": "d193bd59dbf51473"
+    }
+   }
+  },
+  "pesukone_valmis": {
+   "laji": "muu",
+   "ryhma": "kodinkoneet",
+   "nimi": "Pesukone valmis",
+   "tila": "tapahtuma",
+   "lahde": "palvelin: kodinkoneilmoitukset.js valmis (vain ilmoitus puhelimeen)",
+   "tekstit": {
+    "fi": {
+     "teksti": "Pesukone on valmis.",
+     "tiedosto": "fi/pesukone_valmis.ogg",
+     "tiiviste": "887b7d2a6a6b4f9a"
+    },
+    "sv": {
+     "teksti": "Tvättmaskinen är klar.",
+     "tiedosto": "sv/pesukone_valmis.ogg",
+     "tiiviste": "dee07aed0905caa7"
+    },
+    "da": {
+     "teksti": "Vaskemaskinen er færdig.",
+     "tiedosto": "da/pesukone_valmis.ogg",
+     "tiiviste": "ad699e7c0f9ee0d3"
+    },
+    "nb": {
+     "teksti": "Vaskemaskinen er ferdig.",
+     "tiedosto": "nb/pesukone_valmis.ogg",
+     "tiiviste": "07d986f19b3c64c7"
+    },
+    "en": {
+     "teksti": "The washing machine has finished.",
+     "tiedosto": "en/pesukone_valmis.ogg",
+     "tiiviste": "1d6ec3a362de04a2"
+    }
+   }
+  },
+  "pyykit_pesukone": {
+   "laji": "muu",
+   "ryhma": "kodinkoneet",
+   "nimi": "Pyykit pesukoneessa",
+   "tila": "tapahtuma",
+   "lahde": "palvelin: kodinkoneilmoitukset.js tarvitaankoMuistutus (luukku avaamatta 30 min)",
+   "tekstit": {
+    "fi": {
+     "teksti": "Ota pyykit pois pesukoneesta.",
+     "tiedosto": "fi/pyykit_pesukone.ogg",
+     "tiiviste": "da0d0bf304ba31aa"
+    },
+    "sv": {
+     "teksti": "Ta ut tvätten ur tvättmaskinen.",
+     "tiedosto": "sv/pyykit_pesukone.ogg",
+     "tiiviste": "23a7ac90d1be89f4"
+    },
+    "da": {
+     "teksti": "Tag vasketøjet ud af vaskemaskinen.",
+     "tiedosto": "da/pyykit_pesukone.ogg",
+     "tiiviste": "ca3a70a8a133bd48"
+    },
+    "nb": {
+     "teksti": "Ta klærne ut av vaskemaskinen.",
+     "tiedosto": "nb/pyykit_pesukone.ogg",
+     "tiiviste": "13fa2783fa92e449"
+    },
+    "en": {
+     "teksti": "Take the laundry out of the washing machine.",
+     "tiedosto": "en/pyykit_pesukone.ogg",
+     "tiiviste": "83c4b1c8fd2f4716"
+    }
+   }
+  },
+  "pyykit_pesukone_ei_tietoa": {
+   "laji": "muu",
+   "ryhma": "kodinkoneet",
+   "nimi": "Pyykit pesukoneessa, luukku ei tiedossa",
+   "tila": "ehdotus",
+   "lahde": "ei tapahtumaa: ilman luukkutietoa palvelin ei nyt muistuta",
+   "tekstit": {
+    "fi": {
+     "teksti": "Ota pyykit pois pesukoneesta, jos ne ovat vielä siellä. Luukun tilaa ei tiedetä.",
+     "tiedosto": "fi/pyykit_pesukone_ei_tietoa.ogg",
+     "tiiviste": "210c735ce5f3a4de"
+    },
+    "sv": {
+     "teksti": "Ta ut tvätten ur tvättmaskinen, om den är kvar där. Det är okänt om luckan har öppnats.",
+     "tiedosto": "sv/pyykit_pesukone_ei_tietoa.ogg",
+     "tiiviste": "8f175efb6a90d113"
+    },
+    "da": {
+     "teksti": "Tag vasketøjet ud af vaskemaskinen, hvis det stadig ligger der. Det vides ikke, om lågen har været åbnet.",
+     "tiedosto": "da/pyykit_pesukone_ei_tietoa.ogg",
+     "tiiviste": "be7df6e0db789a7c"
+    },
+    "nb": {
+     "teksti": "Ta klærne ut av vaskemaskinen hvis de fortsatt ligger der. Det er ukjent om luken er åpnet.",
+     "tiedosto": "nb/pyykit_pesukone_ei_tietoa.ogg",
+     "tiiviste": "dae6e290e75d80c3"
+    },
+    "en": {
+     "teksti": "Take the laundry out of the washing machine if it is still there. The door status is unknown.",
+     "tiedosto": "en/pyykit_pesukone_ei_tietoa.ogg",
+     "tiiviste": "478388370e7e1758"
+    }
+   }
+  },
+  "kuivausrumpu_valmis": {
+   "laji": "muu",
+   "ryhma": "kodinkoneet",
+   "nimi": "Kuivausrumpu valmis",
+   "tila": "tapahtuma",
+   "lahde": "palvelin: kodinkoneilmoitukset.js valmis (vain ilmoitus puhelimeen)",
+   "tekstit": {
+    "fi": {
+     "teksti": "Kuivausrumpu on valmis.",
+     "tiedosto": "fi/kuivausrumpu_valmis.ogg",
+     "tiiviste": "6d8e9d23b3e3fff3"
+    },
+    "sv": {
+     "teksti": "Torktumlaren är klar.",
+     "tiedosto": "sv/kuivausrumpu_valmis.ogg",
+     "tiiviste": "fa77bbe3f77bb1c9"
+    },
+    "da": {
+     "teksti": "Tørretumbleren er færdig.",
+     "tiedosto": "da/kuivausrumpu_valmis.ogg",
+     "tiiviste": "9eef4c93d03f36ab"
+    },
+    "nb": {
+     "teksti": "Tørketrommelen er ferdig.",
+     "tiedosto": "nb/kuivausrumpu_valmis.ogg",
+     "tiiviste": "ae03ee3208a31284"
+    },
+    "en": {
+     "teksti": "The tumble dryer has finished.",
+     "tiedosto": "en/kuivausrumpu_valmis.ogg",
+     "tiiviste": "ade8776a22d1cb36"
+    }
+   }
+  },
+  "pyykit_kuivausrumpu": {
+   "laji": "muu",
+   "ryhma": "kodinkoneet",
+   "nimi": "Pyykit kuivausrummussa",
+   "tila": "tapahtuma",
+   "lahde": "palvelin: kodinkoneilmoitukset.js tarvitaankoMuistutus (luukku avaamatta 30 min)",
+   "tekstit": {
+    "fi": {
+     "teksti": "Ota pyykit pois kuivausrummusta.",
+     "tiedosto": "fi/pyykit_kuivausrumpu.ogg",
+     "tiiviste": "6eac1e2122590b3a"
+    },
+    "sv": {
+     "teksti": "Ta ut tvätten ur torktumlaren.",
+     "tiedosto": "sv/pyykit_kuivausrumpu.ogg",
+     "tiiviste": "7982e3d96c7d8ed9"
+    },
+    "da": {
+     "teksti": "Tag tøjet ud af tørretumbleren.",
+     "tiedosto": "da/pyykit_kuivausrumpu.ogg",
+     "tiiviste": "0d46d2396b6654f3"
+    },
+    "nb": {
+     "teksti": "Ta klærne ut av tørketrommelen.",
+     "tiedosto": "nb/pyykit_kuivausrumpu.ogg",
+     "tiiviste": "da50c492663896c0"
+    },
+    "en": {
+     "teksti": "Take the laundry out of the tumble dryer.",
+     "tiedosto": "en/pyykit_kuivausrumpu.ogg",
+     "tiiviste": "15ba1b926e17edde"
+    }
+   }
+  },
+  "pyykit_kuivausrumpu_ei_tietoa": {
+   "laji": "muu",
+   "ryhma": "kodinkoneet",
+   "nimi": "Pyykit kuivausrummussa, luukku ei tiedossa",
+   "tila": "ehdotus",
+   "lahde": "ei tapahtumaa: ilman luukkutietoa palvelin ei nyt muistuta",
+   "tekstit": {
+    "fi": {
+     "teksti": "Ota pyykit pois kuivausrummusta, jos ne ovat vielä siellä. Luukun tilaa ei tiedetä.",
+     "tiedosto": "fi/pyykit_kuivausrumpu_ei_tietoa.ogg",
+     "tiiviste": "5e5a2cfca1984de2"
+    },
+    "sv": {
+     "teksti": "Ta ut tvätten ur torktumlaren, om den är kvar där. Det är okänt om luckan har öppnats.",
+     "tiedosto": "sv/pyykit_kuivausrumpu_ei_tietoa.ogg",
+     "tiiviste": "9138b557298cf13a"
+    },
+    "da": {
+     "teksti": "Tag tøjet ud af tørretumbleren, hvis det stadig ligger der. Det vides ikke, om lågen har været åbnet.",
+     "tiedosto": "da/pyykit_kuivausrumpu_ei_tietoa.ogg",
+     "tiiviste": "5e1229d7bc6d107d"
+    },
+    "nb": {
+     "teksti": "Ta klærne ut av tørketrommelen hvis de fortsatt ligger der. Det er ukjent om luken er åpnet.",
+     "tiedosto": "nb/pyykit_kuivausrumpu_ei_tietoa.ogg",
+     "tiiviste": "5e0fb255284f8bff"
+    },
+    "en": {
+     "teksti": "Take the laundry out of the tumble dryer if it is still there. The door status is unknown.",
+     "tiedosto": "en/pyykit_kuivausrumpu_ei_tietoa.ogg",
+     "tiiviste": "bf5a1a3287df7987"
+    }
+   }
+  },
+  "astianpesukone_valmis": {
+   "laji": "muu",
+   "ryhma": "kodinkoneet",
+   "nimi": "Astianpesukone valmis",
+   "tila": "tapahtuma",
+   "lahde": "palvelin: kodinkoneilmoitukset.js valmis (vain ilmoitus puhelimeen)",
+   "tekstit": {
+    "fi": {
+     "teksti": "Astianpesukone on valmis.",
+     "tiedosto": "fi/astianpesukone_valmis.ogg",
+     "tiiviste": "e7c2df3f7a253833"
+    },
+    "sv": {
+     "teksti": "Diskmaskinen är klar.",
+     "tiedosto": "sv/astianpesukone_valmis.ogg",
+     "tiiviste": "cc8121e5611725bf"
+    },
+    "da": {
+     "teksti": "Opvaskemaskinen er færdig.",
+     "tiedosto": "da/astianpesukone_valmis.ogg",
+     "tiiviste": "aa49fd8fbb984784"
+    },
+    "nb": {
+     "teksti": "Oppvaskmaskinen er ferdig.",
+     "tiedosto": "nb/astianpesukone_valmis.ogg",
+     "tiiviste": "24c26d5f2b9c04b4"
+    },
+    "en": {
+     "teksti": "The dishwasher has finished.",
+     "tiedosto": "en/astianpesukone_valmis.ogg",
+     "tiiviste": "c18e086e099bfcc0"
+    }
+   }
+  },
+  "vika_pesukone": {
+   "laji": "muu",
+   "ryhma": "kodinkoneet",
+   "nimi": "Pesukone vaatii huomiota",
+   "tila": "tapahtuma",
+   "lahde": "palvelin: kodinkoneilmoitukset.js virhe (vika tai odottaa toimenpidettä)",
+   "tekstit": {
+    "fi": {
+     "teksti": "Pesukone vaatii huomiota. Tarkista se.",
+     "tiedosto": "fi/vika_pesukone.ogg",
+     "tiiviste": "fddac8ba41201804"
+    },
+    "sv": {
+     "teksti": "Tvättmaskinen behöver ses över. Kontrollera den.",
+     "tiedosto": "sv/vika_pesukone.ogg",
+     "tiiviste": "d470c9a25fcb1d41"
+    },
+    "da": {
+     "teksti": "Vaskemaskinen kræver opmærksomhed. Tjek den.",
+     "tiedosto": "da/vika_pesukone.ogg",
+     "tiiviste": "39fefd431b59f518"
+    },
+    "nb": {
+     "teksti": "Vaskemaskinen trenger tilsyn. Sjekk den.",
+     "tiedosto": "nb/vika_pesukone.ogg",
+     "tiiviste": "0ab8b4e867466f8c"
+    },
+    "en": {
+     "teksti": "The washing machine needs attention. Please check it.",
+     "tiedosto": "en/vika_pesukone.ogg",
+     "tiiviste": "9eb923a7c371ceb4"
+    }
+   }
+  },
+  "vika_kuivausrumpu": {
+   "laji": "muu",
+   "ryhma": "kodinkoneet",
+   "nimi": "Kuivausrumpu vaatii huomiota",
+   "tila": "tapahtuma",
+   "lahde": "palvelin: kodinkoneilmoitukset.js virhe (vika tai odottaa toimenpidettä)",
+   "tekstit": {
+    "fi": {
+     "teksti": "Kuivausrumpu vaatii huomiota. Tarkista se.",
+     "tiedosto": "fi/vika_kuivausrumpu.ogg",
+     "tiiviste": "971cda6a1f65715b"
+    },
+    "sv": {
+     "teksti": "Torktumlaren behöver ses över. Kontrollera den.",
+     "tiedosto": "sv/vika_kuivausrumpu.ogg",
+     "tiiviste": "75f33c09a440d1ec"
+    },
+    "da": {
+     "teksti": "Tørretumbleren kræver opmærksomhed. Tjek den.",
+     "tiedosto": "da/vika_kuivausrumpu.ogg",
+     "tiiviste": "ce901febdb4d2714"
+    },
+    "nb": {
+     "teksti": "Tørketrommelen trenger tilsyn. Sjekk den.",
+     "tiedosto": "nb/vika_kuivausrumpu.ogg",
+     "tiiviste": "813738b44cf33bba"
+    },
+    "en": {
+     "teksti": "The tumble dryer needs attention. Please check it.",
+     "tiedosto": "en/vika_kuivausrumpu.ogg",
+     "tiiviste": "944c971209af2d77"
+    }
+   }
+  },
+  "vika_astianpesukone": {
+   "laji": "muu",
+   "ryhma": "kodinkoneet",
+   "nimi": "Astianpesukone vaatii huomiota",
+   "tila": "tapahtuma",
+   "lahde": "palvelin: kodinkoneilmoitukset.js virhe (vika tai odottaa toimenpidettä)",
+   "tekstit": {
+    "fi": {
+     "teksti": "Astianpesukone vaatii huomiota. Tarkista se.",
+     "tiedosto": "fi/vika_astianpesukone.ogg",
+     "tiiviste": "17a93d4c85902a4c"
+    },
+    "sv": {
+     "teksti": "Diskmaskinen behöver ses över. Kontrollera den.",
+     "tiedosto": "sv/vika_astianpesukone.ogg",
+     "tiiviste": "51b82fd093768714"
+    },
+    "da": {
+     "teksti": "Opvaskemaskinen kræver opmærksomhed. Tjek den.",
+     "tiedosto": "da/vika_astianpesukone.ogg",
+     "tiiviste": "6b648af3f8e11529"
+    },
+    "nb": {
+     "teksti": "Oppvaskmaskinen trenger tilsyn. Sjekk den.",
+     "tiedosto": "nb/vika_astianpesukone.ogg",
+     "tiiviste": "4dfdf43affbdbc71"
+    },
+    "en": {
+     "teksti": "The dishwasher needs attention. Please check it.",
+     "tiedosto": "en/vika_astianpesukone.ogg",
+     "tiiviste": "453e8e109a71ba37"
+    }
+   }
+  },
+  "vika_jaakaappi": {
+   "laji": "muu",
+   "ryhma": "kodinkoneet",
+   "nimi": "Jääkaappi ei ole päällä",
+   "tila": "tapahtuma",
+   "lahde": "palvelin: kylmavahti.js pois ja ei_tehoa (vain ilmoitus puhelimeen)",
+   "tekstit": {
+    "fi": {
+     "teksti": "Jääkaappi ei näytä olevan päällä. Tarkista se heti.",
+     "tiedosto": "fi/vika_jaakaappi.ogg",
+     "tiiviste": "2fdf16548dacfdcf"
+    },
+    "sv": {
+     "teksti": "Kylskåpet verkar vara avstängt. Kontrollera det genast.",
+     "tiedosto": "sv/vika_jaakaappi.ogg",
+     "tiiviste": "12cba2c0ffe555b0"
+    },
+    "da": {
+     "teksti": "Køleskabet ser ud til at være slukket. Tjek det straks.",
+     "tiedosto": "da/vika_jaakaappi.ogg",
+     "tiiviste": "6db27f021692a2c4"
+    },
+    "nb": {
+     "teksti": "Kjøleskapet ser ut til å være av. Sjekk det med en gang.",
+     "tiedosto": "nb/vika_jaakaappi.ogg",
+     "tiiviste": "0e777339dacad4ae"
+    },
+    "en": {
+     "teksti": "The fridge appears to be off. Check it immediately.",
+     "tiedosto": "en/vika_jaakaappi.ogg",
+     "tiiviste": "c167a70a454ac2bf"
+    }
+   }
+  },
+  "vika_pakastin": {
+   "laji": "muu",
+   "ryhma": "kodinkoneet",
+   "nimi": "Pakastin ei ole päällä",
+   "tila": "tapahtuma",
+   "lahde": "palvelin: kylmavahti.js pois ja ei_tehoa (vain ilmoitus puhelimeen)",
+   "tekstit": {
+    "fi": {
+     "teksti": "Pakastin ei näytä olevan päällä. Tarkista se heti.",
+     "tiedosto": "fi/vika_pakastin.ogg",
+     "tiiviste": "2942220a5b5786a6"
+    },
+    "sv": {
+     "teksti": "Frysen verkar vara avstängd. Kontrollera den genast.",
+     "tiedosto": "sv/vika_pakastin.ogg",
+     "tiiviste": "53f6d160cbb356f7"
+    },
+    "da": {
+     "teksti": "Fryseren ser ud til at være slukket. Tjek den straks.",
+     "tiedosto": "da/vika_pakastin.ogg",
+     "tiiviste": "7b971a4fcbf3a24c"
+    },
+    "nb": {
+     "teksti": "Fryseren ser ut til å være av. Sjekk den med en gang.",
+     "tiedosto": "nb/vika_pakastin.ogg",
+     "tiiviste": "295921333f3e7b0c"
+    },
+    "en": {
+     "teksti": "The freezer appears to be off. Check it immediately.",
+     "tiedosto": "en/vika_pakastin.ogg",
+     "tiiviste": "0a07a11083cf3d43"
+    }
+   }
+  },
+  "vika_jaakaappi_pakastin": {
+   "laji": "muu",
+   "ryhma": "kodinkoneet",
+   "nimi": "Jääkaappipakastin ei ole päällä",
+   "tila": "tapahtuma",
+   "lahde": "palvelin: kylmavahti.js pois ja ei_tehoa (vain ilmoitus puhelimeen)",
+   "tekstit": {
+    "fi": {
+     "teksti": "Jääkaappipakastin ei näytä olevan päällä. Tarkista se heti.",
+     "tiedosto": "fi/vika_jaakaappi_pakastin.ogg",
+     "tiiviste": "2d96eb1a833723e3"
+    },
+    "sv": {
+     "teksti": "Kyl och frys verkar vara avstängda. Kontrollera dem genast.",
+     "tiedosto": "sv/vika_jaakaappi_pakastin.ogg",
+     "tiiviste": "fbd047c424f7ece2"
+    },
+    "da": {
+     "teksti": "Kølefryseskabet ser ud til at være slukket. Tjek det straks.",
+     "tiedosto": "da/vika_jaakaappi_pakastin.ogg",
+     "tiiviste": "ed6b8e54e3483dc6"
+    },
+    "nb": {
+     "teksti": "Kombiskapet ser ut til å være av. Sjekk det med en gang.",
+     "tiedosto": "nb/vika_jaakaappi_pakastin.ogg",
+     "tiiviste": "7118a98d4bb6bb24"
+    },
+    "en": {
+     "teksti": "The fridge freezer appears to be off. Check it immediately.",
+     "tiedosto": "en/vika_jaakaappi_pakastin.ogg",
+     "tiiviste": "d400b8b716dae688"
+    }
+   }
+  },
+  "vika": {
+   "laji": "muu",
+   "ryhma": "kodinkoneet",
+   "nimi": "Laite vaatii huomiota",
+   "tila": "tapahtuma",
+   "lahde": "palvelin: kodinkoneilmoitukset.js virhe, kun koneen lajia ei tunnisteta",
+   "tekstit": {
+    "fi": {
+     "teksti": "Jossain laitteessa on vikaa. Se vaatii huomiota.",
+     "tiedosto": "fi/vika.ogg",
+     "tiiviste": "efa06e9a432f1084"
+    },
+    "sv": {
+     "teksti": "Det är fel på en av hemmets apparater. Den behöver ses över.",
+     "tiedosto": "sv/vika.ogg",
+     "tiiviste": "5eff7e5852399e01"
+    },
+    "da": {
+     "teksti": "Der er fejl på et af hjemmets apparater. Det kræver opmærksomhed.",
+     "tiedosto": "da/vika.ogg",
+     "tiiviste": "d57d0d7401c658f3"
+    },
+    "nb": {
+     "teksti": "Det er feil på et av hjemmets apparater. Det trenger tilsyn.",
+     "tiedosto": "nb/vika.ogg",
+     "tiiviste": "fa4d32c62c0538fd"
+    },
+    "en": {
+     "teksti": "One of your appliances has a fault. It needs attention.",
+     "tiedosto": "en/vika.ogg",
+     "tiiviste": "9000b6a584ba3150"
+    }
+   }
+  },
+  "evac": {
+   "laji": "muu",
+   "tila": "kaytossa",
+   "lahde": "kuulutusaanet.py kriittinen: palohälytyksen merkkiäänen jälkeen",
+   "tekstit": {
+    "en": {
+     "teksti": "Evac! Evac!",
+     "tiedosto": "en/evac.ogg",
+     "tiiviste": "1cdd9a3829666653"
+    }
+   }
+  },
+  "palo_savu": {
+   "laji": "palo",
+   "ryhma": "halytykset",
+   "nimi": "Palohälytys, savu",
+   "tila": "kaytossa",
+   "lahde": "integraatio: paloturvasaannot.py kuulutus('savu')",
+   "huone": true,
+   "tekstit": {
+    "fi": {
+     "teksti": "Huomio! Huomio! Kiinteistössä on palohälytys! Poistukaa välittömästi lähintä uloskäyntiä käyttäen!",
+     "tiedosto": "fi/palo_savu.ogg",
+     "tiiviste": "7488a590a6f741f1"
+    },
+    "sv": {
+     "teksti": "Lystring! Lystring! Det är brandlarm i fastigheten! Utrym omedelbart via närmaste utgång!",
+     "tiedosto": "sv/palo_savu.ogg",
+     "tiiviste": "8edd45ba47c9bad2"
+    },
+    "da": {
+     "teksti": "Advarsel! Advarsel! Der er brandalarm i bygningen! Forlad straks bygningen ad nærmeste udgang!",
+     "tiedosto": "da/palo_savu.ogg",
+     "tiiviste": "7b8609a67c15fc3f"
+    },
+    "nb": {
+     "teksti": "Advarsel! Advarsel! Det er brannalarm i bygningen! Forlat bygningen umiddelbart via nærmeste utgang!",
+     "tiedosto": "nb/palo_savu.ogg",
+     "tiiviste": "25766a243684b642"
+    },
+    "en": {
+     "teksti": "Attention! Attention! There is a fire alarm in the building! Leave the building immediately by the nearest exit!",
+     "tiedosto": "en/palo_savu.ogg",
+     "tiiviste": "85604f9a5c2865e5"
+    }
+   }
+  },
+  "palo_haka": {
+   "laji": "palo",
+   "ryhma": "halytykset",
+   "nimi": "Häkähälytys",
+   "tila": "kaytossa",
+   "lahde": "integraatio: paloturvasaannot.py kuulutus('haka')",
+   "huone": true,
+   "tekstit": {
+    "fi": {
+     "teksti": "Huomio! Huomio! Kiinteistössä on häkähälytys! Poistukaa välittömästi lähintä uloskäyntiä käyttäen!",
+     "tiedosto": "fi/palo_haka.ogg",
+     "tiiviste": "4a23ba4719d98089"
+    },
+    "sv": {
+     "teksti": "Lystring! Lystring! Det är kolmonoxidlarm i fastigheten! Utrym omedelbart via närmaste utgång!",
+     "tiedosto": "sv/palo_haka.ogg",
+     "tiiviste": "1d424e2c215ba0df"
+    },
+    "da": {
+     "teksti": "Advarsel! Advarsel! Der er kuliltealarm i bygningen! Forlad straks bygningen ad nærmeste udgang!",
+     "tiedosto": "da/palo_haka.ogg",
+     "tiiviste": "0a35cb02b2f5adab"
+    },
+    "nb": {
+     "teksti": "Advarsel! Advarsel! Det er kullosalarm i bygningen! Forlat bygningen umiddelbart via nærmeste utgang!",
+     "tiedosto": "nb/palo_haka.ogg",
+     "tiiviste": "68cfbf089389a569"
+    },
+    "en": {
+     "teksti": "Attention! Attention! There is a carbon monoxide alarm in the building! Leave the building immediately by the nearest exit!",
+     "tiedosto": "en/palo_haka.ogg",
+     "tiiviste": "4df098b4c36b9308"
+    }
+   }
+  },
+  "palo_kaasu": {
+   "laji": "palo",
+   "ryhma": "halytykset",
+   "nimi": "Kaasuhälytys",
+   "tila": "kaytossa",
+   "lahde": "integraatio: paloturvasaannot.py kuulutus('kaasu')",
+   "huone": true,
+   "tekstit": {
+    "fi": {
+     "teksti": "Huomio! Huomio! Kiinteistössä on kaasuhälytys! Poistukaa välittömästi lähintä uloskäyntiä käyttäen!",
+     "tiedosto": "fi/palo_kaasu.ogg",
+     "tiiviste": "2721a56b3b115552"
+    },
+    "sv": {
+     "teksti": "Lystring! Lystring! Det är gaslarm i fastigheten! Utrym omedelbart via närmaste utgång!",
+     "tiedosto": "sv/palo_kaasu.ogg",
+     "tiiviste": "4dd1e476fe8154dc"
+    },
+    "da": {
+     "teksti": "Advarsel! Advarsel! Der er gasalarm i bygningen! Forlad straks bygningen ad nærmeste udgang!",
+     "tiedosto": "da/palo_kaasu.ogg",
+     "tiiviste": "22c1c1a4d4aed173"
+    },
+    "nb": {
+     "teksti": "Advarsel! Advarsel! Det er gassalarm i bygningen! Forlat bygningen umiddelbart via nærmeste utgang!",
+     "tiedosto": "nb/palo_kaasu.ogg",
+     "tiiviste": "ca02efa04a546378"
+    },
+    "en": {
+     "teksti": "Attention! Attention! There is a gas alarm in the building! Leave the building immediately by the nearest exit!",
+     "tiedosto": "en/palo_kaasu.ogg",
+     "tiiviste": "af1bb276c4375b33"
+    }
+   }
+  },
+  "palo_ohi": {
+   "laji": "muu",
+   "tila": "ehdotus",
+   "lahde": "korvattu: halytys_ohi",
+   "tekstit": {
+    "fi": {
+     "teksti": "Hälytys päättyi. Varoittimet eivät enää hälytä.",
+     "tiedosto": "fi/palo_ohi.ogg",
+     "tiiviste": "c031cb964f876d5d"
+    },
+    "sv": {
+     "teksti": "Larmet är över. Varnarna larmar inte längre.",
+     "tiedosto": "sv/palo_ohi.ogg",
+     "tiiviste": "6ac6d26f3ae31f31"
+    },
+    "da": {
+     "teksti": "Alarmen er slut. Detektorerne giver ikke længere alarm.",
+     "tiedosto": "da/palo_ohi.ogg",
+     "tiiviste": "cc957e4420ed9e83"
+    },
+    "nb": {
+     "teksti": "Alarmen er over. Detektorene varsler ikke lenger.",
+     "tiedosto": "nb/palo_ohi.ogg",
+     "tiiviste": "da39cb0421c1f7b4"
+    },
+    "en": {
+     "teksti": "The alarm is over. The detectors are no longer triggered.",
+     "tiedosto": "en/palo_ohi.ogg",
+     "tiiviste": "7eb22acb3b5655ad"
+    }
+   }
+  },
+  "palovaroitin_testi": {
+   "laji": "muu",
+   "ryhma": "halytykset",
+   "nimi": "Palovaroittimen testi",
+   "tila": "tapahtuma",
+   "lahde": "integraatio: paloturvasaannot.py Paloturva.testi (vain ilmoitus puhelimeen)",
+   "tekstit": {
+    "fi": {
+     "teksti": "Palovaroittimen testi vastaanotettu. Tämä ei ole hälytys.",
+     "tiedosto": "fi/palovaroitin_testi.ogg",
+     "tiiviste": "71f2735c93125cb4"
+    },
+    "sv": {
+     "teksti": "Brandvarnarens test har tagits emot. Detta är inget larm.",
+     "tiedosto": "sv/palovaroitin_testi.ogg",
+     "tiiviste": "47e78a5399f8157b"
+    },
+    "da": {
+     "teksti": "Testen af røgalarmen er modtaget. Dette er ikke en alarm.",
+     "tiedosto": "da/palovaroitin_testi.ogg",
+     "tiiviste": "75b885111ec513fd"
+    },
+    "nb": {
+     "teksti": "Testen av røykvarsleren er mottatt. Dette er ikke en alarm.",
+     "tiedosto": "nb/palovaroitin_testi.ogg",
+     "tiiviste": "399ec7916ab2cfb5"
+    },
+    "en": {
+     "teksti": "Smoke alarm test received. This is not an alarm.",
+     "tiedosto": "en/palovaroitin_testi.ogg",
+     "tiiviste": "816e5e02d0c91c7f"
+    }
+   }
+  },
+  "vesivuoto": {
+   "laji": "vesi",
+   "ryhma": "halytykset",
+   "nimi": "Vesivuoto",
+   "tila": "tapahtuma",
+   "lahde": "integraatio: paloturva.py _vuoto_ilmoitus (vain ilmoitus puhelimeen)",
+   "huone": true,
+   "tekstit": {
+    "fi": {
+     "teksti": "Huomio! Huomio! Kiinteistössä on havaittu vesivuoto! Tarkistakaa vuotokohta heti!",
+     "tiedosto": "fi/vesivuoto.ogg",
+     "tiiviste": "630e26d5da5a9ffe"
+    },
+    "sv": {
+     "teksti": "Lystring! Lystring! En vattenläcka har upptäckts i fastigheten! Kontrollera läckan omedelbart!",
+     "tiedosto": "sv/vesivuoto.ogg",
+     "tiiviste": "2d0d554066d34075"
+    },
+    "da": {
+     "teksti": "Advarsel! Advarsel! Der er registreret en vandlækage i bygningen! Kontrollér lækagen straks!",
+     "tiedosto": "da/vesivuoto.ogg",
+     "tiiviste": "d3f26ed5b9581324"
+    },
+    "nb": {
+     "teksti": "Advarsel! Advarsel! Det er oppdaget en vannlekkasje i bygningen! Kontroller lekkasjen umiddelbart!",
+     "tiedosto": "nb/vesivuoto.ogg",
+     "tiiviste": "f5dfb0219510465c"
+    },
+    "en": {
+     "teksti": "Attention! Attention! A water leak has been detected in the building! Check the leak immediately!",
+     "tiedosto": "en/vesivuoto.ogg",
+     "tiiviste": "ae4d979c5951d295"
+    }
+   }
+  },
+  "kokeilu": {
+   "laji": "muu",
+   "ryhma": "muut",
+   "nimi": "Kaiuttimen kokeilu",
+   "tila": "tapahtuma",
+   "lahde": "lisäosa: palvelu.py kokeile (nyt pelkkä merkkiääni)",
+   "tekstit": {
+    "fi": {
+     "teksti": "Kaiutin toimii.",
+     "tiedosto": "fi/kokeilu.ogg",
+     "tiiviste": "81c5f72a0e3bd854"
+    },
+    "sv": {
+     "teksti": "Högtalaren fungerar.",
+     "tiedosto": "sv/kokeilu.ogg",
+     "tiiviste": "22947fb377a11c27"
+    },
+    "da": {
+     "teksti": "Højttaleren virker.",
+     "tiedosto": "da/kokeilu.ogg",
+     "tiiviste": "069d3a9f7f7f8c31"
+    },
+    "nb": {
+     "teksti": "Høyttaleren virker.",
+     "tiedosto": "nb/kokeilu.ogg",
+     "tiiviste": "630a35aad2b54f08"
+    },
+    "en": {
+     "teksti": "The speaker is working.",
+     "tiedosto": "en/kokeilu.ogg",
+     "tiiviste": "bc30a67b3e3ba2d5"
+    }
+   }
+  },
+  "testi_alku": {
+   "laji": "muu",
+   "tila": "kaytossa",
+   "lahde": "integraatio: paloturvasaannot.py testikuulutus (alku)",
+   "tekstit": {
+    "fi": {
+     "teksti": "Tämä on palohälytyksen testi. Hälytyksessä kuulutus kuuluu näin.",
+     "tiedosto": "fi/testi_alku.ogg",
+     "tiiviste": "c2b5cd7e1bf33225"
+    },
+    "sv": {
+     "teksti": "Detta är ett test av brandlarmet. Vid larm låter det så här.",
+     "tiedosto": "sv/testi_alku.ogg",
+     "tiiviste": "1f4ce7752ea75024"
+    },
+    "da": {
+     "teksti": "Dette er en test af brandalarmen. Ved alarm lyder det sådan her.",
+     "tiedosto": "da/testi_alku.ogg",
+     "tiiviste": "5d5b4c3104f774c7"
+    },
+    "nb": {
+     "teksti": "Dette er en test av brannalarmen. Ved alarm høres det slik ut.",
+     "tiedosto": "nb/testi_alku.ogg",
+     "tiiviste": "e6073778e7738fbd"
+    },
+    "en": {
+     "teksti": "This is a test of the fire alarm. In an alarm, you will hear this.",
+     "tiedosto": "en/testi_alku.ogg",
+     "tiiviste": "c3c44a4e995e8a5f"
+    }
+   }
+  },
+  "testi_loppu": {
+   "laji": "muu",
+   "tila": "kaytossa",
+   "lahde": "integraatio: paloturvasaannot.py testikuulutus (loppu)",
+   "tekstit": {
+    "fi": {
+     "teksti": "Testi päättyi. Tämä oli vain testi.",
+     "tiedosto": "fi/testi_loppu.ogg",
+     "tiiviste": "0023cff79de6206a"
+    },
+    "sv": {
+     "teksti": "Testet är klart. Det var bara ett test.",
+     "tiedosto": "sv/testi_loppu.ogg",
+     "tiiviste": "9a6146c12cea65bf"
+    },
+    "da": {
+     "teksti": "Testen er slut. Det var kun en test.",
+     "tiedosto": "da/testi_loppu.ogg",
+     "tiiviste": "675637545daff101"
+    },
+    "nb": {
+     "teksti": "Testen er ferdig. Det var bare en test.",
+     "tiedosto": "nb/testi_loppu.ogg",
+     "tiiviste": "d85b4f899618d2f1"
+    },
+    "en": {
+     "teksti": "The test is over. This was only a test.",
+     "tiedosto": "en/testi_loppu.ogg",
+     "tiiviste": "22ca46b3ae426827"
+    }
+   }
+  },
+  "palo_testi": {
+   "laji": "muu",
+   "tila": "kaytossa",
+   "lahde": "integraatio: paloturvasaannot.py testikuulutus",
+   "osat": [
+    "koekaytto",
+    "palo_savu",
+    "*huone",
+    "testi_loppu"
+   ]
+  },
+  "halytys_kuitattu": {
+   "laji": "rauhallinen",
+   "ryhma": "halytykset",
+   "nimi": "Hälytys kuitattu",
+   "tila": "kaytossa",
+   "lahde": "integraatio: paloturva.py, kerran kuittauksesta",
+   "tekstit": {
+    "fi": {
+     "teksti": "Huomio. Hälytys on kuitattu. Varmistakaa, että tilanne on turvallinen.",
+     "tiedosto": "fi/halytys_kuitattu.ogg",
+     "tiiviste": "81201e1092a6a9e6"
+    },
+    "sv": {
+     "teksti": "Lystring. Larmet har kvitterats. Kontrollera att läget är säkert.",
+     "tiedosto": "sv/halytys_kuitattu.ogg",
+     "tiiviste": "57409a9be71e4140"
+    },
+    "da": {
+     "teksti": "Bemærk. Alarmen er kvitteret. Kontrollér, at situationen er sikker.",
+     "tiedosto": "da/halytys_kuitattu.ogg",
+     "tiiviste": "84dc6a1a8e5ef4c6"
+    },
+    "nb": {
+     "teksti": "Obs. Alarmen er kvittert. Kontroller at situasjonen er trygg.",
+     "tiedosto": "nb/halytys_kuitattu.ogg",
+     "tiiviste": "ea69f112daaca137"
+    },
+    "en": {
+     "teksti": "Attention. The alarm has been acknowledged. Make sure the situation is safe.",
+     "tiedosto": "en/halytys_kuitattu.ogg",
+     "tiiviste": "e556ce8856e27bda"
+    }
+   }
+  },
+  "halytys_ohi": {
+   "laji": "rauhallinen",
+   "ryhma": "halytykset",
+   "nimi": "Hälytys ohi",
+   "tila": "kaytossa",
+   "lahde": "integraatio: paloturva.py, kerran kun hälytys on kuitattu ja anturit ovat normaalit",
+   "tekstit": {
+    "fi": {
+     "teksti": "Huomio. Hälytys on päättynyt. Anturit eivät enää havaitse vaaraa.",
+     "tiedosto": "fi/halytys_ohi.ogg",
+     "tiiviste": "058111d24bede971"
+    },
+    "sv": {
+     "teksti": "Lystring. Larmet är över. Sensorerna upptäcker inte längre någon fara.",
+     "tiedosto": "sv/halytys_ohi.ogg",
+     "tiiviste": "3841850a8d55ef18"
+    },
+    "da": {
+     "teksti": "Bemærk. Alarmen er ophørt. Sensorerne registrerer ikke længere nogen fare.",
+     "tiedosto": "da/halytys_ohi.ogg",
+     "tiiviste": "908be5f22fb4d944"
+    },
+    "nb": {
+     "teksti": "Obs. Alarmen er over. Sensorene oppdager ikke lenger noen fare.",
+     "tiedosto": "nb/halytys_ohi.ogg",
+     "tiiviste": "88b0046456b820f4"
+    },
+    "en": {
+     "teksti": "Attention. The alarm has ended. The sensors no longer detect any danger.",
+     "tiedosto": "en/halytys_ohi.ogg",
+     "tiiviste": "66857128f0924459"
+    }
+   }
+  },
+  "koekaytto": {
+   "laji": "rauhallinen",
+   "tila": "kaytossa",
+   "lahde": "kokeilun ja palohälytyksen testin alku",
+   "tekstit": {
+    "fi": {
+     "teksti": "Huomio. Tämä on kuulutusten koekäyttö. Tilanne ei vaadi toimenpiteitä.",
+     "tiedosto": "fi/koekaytto.ogg",
+     "tiiviste": "9d52bc11bd10e38a"
+    },
+    "sv": {
+     "teksti": "Lystring. Detta är ett test av meddelandena. Situationen kräver inga åtgärder.",
+     "tiedosto": "sv/koekaytto.ogg",
+     "tiiviste": "cff2a8a32933d8ac"
+    },
+    "da": {
+     "teksti": "Bemærk. Dette er en test af meddelelserne. Situationen kræver ingen handling.",
+     "tiedosto": "da/koekaytto.ogg",
+     "tiiviste": "4efefa614b89d344"
+    },
+    "nb": {
+     "teksti": "Obs. Dette er en test av meldingene. Situasjonen krever ingen handling.",
+     "tiedosto": "nb/koekaytto.ogg",
+     "tiiviste": "541730b4fd069994"
+    },
+    "en": {
+     "teksti": "Attention. This is a test of the announcements. No action is required.",
+     "tiedosto": "en/koekaytto.ogg",
+     "tiiviste": "d8baebc5cebd99ea"
+    }
+   }
+  },
+  "hissi": {
+   "laji": "muu",
+   "tila": "ehdotus",
+   "lahde": "ei vielä käytössä: missä kodeissa on hissi",
+   "tekstit": {
+    "fi": {
+     "teksti": "Älkää käyttäkö hissiä!",
+     "tiedosto": "fi/hissi.ogg",
+     "tiiviste": "613c66a79673de12"
+    },
+    "sv": {
+     "teksti": "Använd inte hissen!",
+     "tiedosto": "sv/hissi.ogg",
+     "tiiviste": "b7caebefc1162daa"
+    },
+    "da": {
+     "teksti": "Brug ikke elevatoren!",
+     "tiedosto": "da/hissi.ogg",
+     "tiiviste": "32b9b5605d7fc47e"
+    },
+    "nb": {
+     "teksti": "Ikke bruk heisen!",
+     "tiedosto": "nb/hissi.ogg",
+     "tiiviste": "f325926eca498622"
+    },
+    "en": {
+     "teksti": "Do not use the lift!",
+     "tiedosto": "en/hissi.ogg",
+     "tiiviste": "c1340eb91fd428cd"
+    }
+   }
+  }
+ },
+ "huoneet": {
+  "keittio": {
+   "nimet": [
+    "Keittiö",
+    "Kök",
+    "Köket",
+    "Køkken",
+    "Køkkenet",
+    "Kjøkken",
+    "Kjøkkenet",
+    "Kitchen"
+   ],
+   "tekstit": {
+    "fi": {
+     "teksti": "Hälytys tulee keittiöstä.",
+     "tiedosto": "fi/huone_keittio.ogg",
+     "tiiviste": "2be6fcbf75c86d5e"
+    },
+    "sv": {
+     "teksti": "Larmet kommer från köket.",
+     "tiedosto": "sv/huone_keittio.ogg",
+     "tiiviste": "e598bdafe8561d3e"
+    },
+    "da": {
+     "teksti": "Alarmen kommer fra køkkenet.",
+     "tiedosto": "da/huone_keittio.ogg",
+     "tiiviste": "5c51b4cc65a02362"
+    },
+    "nb": {
+     "teksti": "Alarmen kommer fra kjøkkenet.",
+     "tiedosto": "nb/huone_keittio.ogg",
+     "tiiviste": "2eb46fc985d32bd7"
+    },
+    "en": {
+     "teksti": "The alarm is coming from the kitchen.",
+     "tiedosto": "en/huone_keittio.ogg",
+     "tiiviste": "3556f16fb4100fc7"
+    }
+   }
+  },
+  "olohuone": {
+   "nimet": [
+    "Olohuone",
+    "Vardagsrum",
+    "Vardagsrummet",
+    "Stue",
+    "Stuen",
+    "Stua",
+    "Living room"
+   ],
+   "tekstit": {
+    "fi": {
+     "teksti": "Hälytys tulee olohuoneesta.",
+     "tiedosto": "fi/huone_olohuone.ogg",
+     "tiiviste": "f062f8f1dd7d023f"
+    },
+    "sv": {
+     "teksti": "Larmet kommer från vardagsrummet.",
+     "tiedosto": "sv/huone_olohuone.ogg",
+     "tiiviste": "8e8222cb9cbfb763"
+    },
+    "da": {
+     "teksti": "Alarmen kommer fra stuen.",
+     "tiedosto": "da/huone_olohuone.ogg",
+     "tiiviste": "ea2922d0efeae9d1"
+    },
+    "nb": {
+     "teksti": "Alarmen kommer fra stua.",
+     "tiedosto": "nb/huone_olohuone.ogg",
+     "tiiviste": "06e7b74972de9df1"
+    },
+    "en": {
+     "teksti": "The alarm is coming from the living room.",
+     "tiedosto": "en/huone_olohuone.ogg",
+     "tiiviste": "62f0f86d04884169"
+    }
+   }
+  },
+  "ruokailutila": {
+   "nimet": [
+    "Ruokailutila",
+    "Ruokailuhuone",
+    "Ruokasali",
+    "Matrum",
+    "Matrummet",
+    "Spisestue",
+    "Spisestuen",
+    "Dining room"
+   ],
+   "tekstit": {
+    "fi": {
+     "teksti": "Hälytys tulee ruokailutilasta.",
+     "tiedosto": "fi/huone_ruokailutila.ogg",
+     "tiiviste": "7f0f4b9fe0db6325"
+    },
+    "sv": {
+     "teksti": "Larmet kommer från matrummet.",
+     "tiedosto": "sv/huone_ruokailutila.ogg",
+     "tiiviste": "22c1ee520008eeb4"
+    },
+    "da": {
+     "teksti": "Alarmen kommer fra spisestuen.",
+     "tiedosto": "da/huone_ruokailutila.ogg",
+     "tiiviste": "45450abc02c4b49f"
+    },
+    "nb": {
+     "teksti": "Alarmen kommer fra spisestuen.",
+     "tiedosto": "nb/huone_ruokailutila.ogg",
+     "tiiviste": "b3fc166246b9df28"
+    },
+    "en": {
+     "teksti": "The alarm is coming from the dining room.",
+     "tiedosto": "en/huone_ruokailutila.ogg",
+     "tiiviste": "d81a68644dfba2e5"
+    }
+   }
+  },
+  "makuuhuone": {
+   "nimet": [
+    "Makuuhuone",
+    "Sovrum",
+    "Sovrummet",
+    "Soveværelse",
+    "Soveværelset",
+    "Soverom",
+    "Soverommet",
+    "Bedroom"
+   ],
+   "tekstit": {
+    "fi": {
+     "teksti": "Hälytys tulee makuuhuoneesta.",
+     "tiedosto": "fi/huone_makuuhuone.ogg",
+     "tiiviste": "893e1e18f4051f28"
+    },
+    "sv": {
+     "teksti": "Larmet kommer från sovrummet.",
+     "tiedosto": "sv/huone_makuuhuone.ogg",
+     "tiiviste": "3498c91bce5f2449"
+    },
+    "da": {
+     "teksti": "Alarmen kommer fra soveværelset.",
+     "tiedosto": "da/huone_makuuhuone.ogg",
+     "tiiviste": "b5de0db45175a911"
+    },
+    "nb": {
+     "teksti": "Alarmen kommer fra soverommet.",
+     "tiedosto": "nb/huone_makuuhuone.ogg",
+     "tiiviste": "339f11a4ebe3193a"
+    },
+    "en": {
+     "teksti": "The alarm is coming from the bedroom.",
+     "tiedosto": "en/huone_makuuhuone.ogg",
+     "tiiviste": "f6712093c690213e"
+    }
+   }
+  },
+  "lastenhuone": {
+   "nimet": [
+    "Lastenhuone",
+    "Barnrum",
+    "Barnrummet",
+    "Børneværelse",
+    "Børneværelset",
+    "Barnerom",
+    "Barnerommet",
+    "Children's room",
+    "Kids room"
+   ],
+   "tekstit": {
+    "fi": {
+     "teksti": "Hälytys tulee lastenhuoneesta.",
+     "tiedosto": "fi/huone_lastenhuone.ogg",
+     "tiiviste": "fedfa31ddb641367"
+    },
+    "sv": {
+     "teksti": "Larmet kommer från barnrummet.",
+     "tiedosto": "sv/huone_lastenhuone.ogg",
+     "tiiviste": "cafe36151147c010"
+    },
+    "da": {
+     "teksti": "Alarmen kommer fra børneværelset.",
+     "tiedosto": "da/huone_lastenhuone.ogg",
+     "tiiviste": "c3f626b01f7710a3"
+    },
+    "nb": {
+     "teksti": "Alarmen kommer fra barnerommet.",
+     "tiedosto": "nb/huone_lastenhuone.ogg",
+     "tiiviste": "0d24d601d71b3524"
+    },
+    "en": {
+     "teksti": "The alarm is coming from the children's room.",
+     "tiedosto": "en/huone_lastenhuone.ogg",
+     "tiiviste": "6527283e24781e0b"
+    }
+   }
+  },
+  "vierashuone": {
+   "nimet": [
+    "Vierashuone",
+    "Gästrum",
+    "Gästrummet",
+    "Gæsteværelse",
+    "Gæsteværelset",
+    "Gjesterom",
+    "Gjesterommet",
+    "Guest room"
+   ],
+   "tekstit": {
+    "fi": {
+     "teksti": "Hälytys tulee vierashuoneesta.",
+     "tiedosto": "fi/huone_vierashuone.ogg",
+     "tiiviste": "e478dd2666dedd8c"
+    },
+    "sv": {
+     "teksti": "Larmet kommer från gästrummet.",
+     "tiedosto": "sv/huone_vierashuone.ogg",
+     "tiiviste": "561b6061a290fb58"
+    },
+    "da": {
+     "teksti": "Alarmen kommer fra gæsteværelset.",
+     "tiedosto": "da/huone_vierashuone.ogg",
+     "tiiviste": "e61cfccc37f8fbf8"
+    },
+    "nb": {
+     "teksti": "Alarmen kommer fra gjesterommet.",
+     "tiedosto": "nb/huone_vierashuone.ogg",
+     "tiiviste": "ad37e9f922e2a948"
+    },
+    "en": {
+     "teksti": "The alarm is coming from the guest room.",
+     "tiedosto": "en/huone_vierashuone.ogg",
+     "tiiviste": "d60fb04945e0bb38"
+    }
+   }
+  },
+  "tyohuone": {
+   "nimet": [
+    "Työhuone",
+    "Arbetsrum",
+    "Arbetsrummet",
+    "Kontor",
+    "Kontoret",
+    "Study",
+    "Home office"
+   ],
+   "tekstit": {
+    "fi": {
+     "teksti": "Hälytys tulee työhuoneesta.",
+     "tiedosto": "fi/huone_tyohuone.ogg",
+     "tiiviste": "686b83566158af53"
+    },
+    "sv": {
+     "teksti": "Larmet kommer från arbetsrummet.",
+     "tiedosto": "sv/huone_tyohuone.ogg",
+     "tiiviste": "24f085bdba6a1762"
+    },
+    "da": {
+     "teksti": "Alarmen kommer fra kontoret.",
+     "tiedosto": "da/huone_tyohuone.ogg",
+     "tiiviste": "da29d6d3c639c6de"
+    },
+    "nb": {
+     "teksti": "Alarmen kommer fra kontoret.",
+     "tiedosto": "nb/huone_tyohuone.ogg",
+     "tiiviste": "dc53b132618371eb"
+    },
+    "en": {
+     "teksti": "The alarm is coming from the study.",
+     "tiedosto": "en/huone_tyohuone.ogg",
+     "tiiviste": "7fc7bc39fa72cabe"
+    }
+   }
+  },
+  "eteinen": {
+   "nimet": [
+    "Eteinen",
+    "Hall",
+    "Hallen",
+    "Entré",
+    "Entréen",
+    "Entre",
+    "Entreen",
+    "Hallway"
+   ],
+   "tekstit": {
+    "fi": {
+     "teksti": "Hälytys tulee eteisestä.",
+     "tiedosto": "fi/huone_eteinen.ogg",
+     "tiiviste": "493002bdae3edb60"
+    },
+    "sv": {
+     "teksti": "Larmet kommer från hallen.",
+     "tiedosto": "sv/huone_eteinen.ogg",
+     "tiiviste": "c970ac712545abd8"
+    },
+    "da": {
+     "teksti": "Alarmen kommer fra entréen.",
+     "tiedosto": "da/huone_eteinen.ogg",
+     "tiiviste": "07fe68e94df3efca"
+    },
+    "nb": {
+     "teksti": "Alarmen kommer fra entreen.",
+     "tiedosto": "nb/huone_eteinen.ogg",
+     "tiiviste": "e0b9e9701faed094"
+    },
+    "en": {
+     "teksti": "The alarm is coming from the hallway.",
+     "tiedosto": "en/huone_eteinen.ogg",
+     "tiiviste": "c512579a485815e6"
+    }
+   }
+  },
+  "kaytava": {
+   "nimet": [
+    "Käytävä",
+    "Korridor",
+    "Korridoren",
+    "Gang",
+    "Gangen",
+    "Corridor"
+   ],
+   "tekstit": {
+    "fi": {
+     "teksti": "Hälytys tulee käytävästä.",
+     "tiedosto": "fi/huone_kaytava.ogg",
+     "tiiviste": "c058e9a45cb43d17"
+    },
+    "sv": {
+     "teksti": "Larmet kommer från korridoren.",
+     "tiedosto": "sv/huone_kaytava.ogg",
+     "tiiviste": "846873f7eb8ebbf8"
+    },
+    "da": {
+     "teksti": "Alarmen kommer fra gangen.",
+     "tiedosto": "da/huone_kaytava.ogg",
+     "tiiviste": "09b0747dc629e9ba"
+    },
+    "nb": {
+     "teksti": "Alarmen kommer fra gangen.",
+     "tiedosto": "nb/huone_kaytava.ogg",
+     "tiiviste": "02e45c2e021daae4"
+    },
+    "en": {
+     "teksti": "The alarm is coming from the corridor.",
+     "tiedosto": "en/huone_kaytava.ogg",
+     "tiiviste": "e0b0ffb14f977392"
+    }
+   }
+  },
+  "kylpyhuone": {
+   "nimet": [
+    "Kylpyhuone",
+    "KPH",
+    "Badrum",
+    "Badrummet",
+    "Badeværelse",
+    "Badeværelset",
+    "Bad",
+    "Badet",
+    "Baderom",
+    "Bathroom"
+   ],
+   "tekstit": {
+    "fi": {
+     "teksti": "Hälytys tulee kylpyhuoneesta.",
+     "tiedosto": "fi/huone_kylpyhuone.ogg",
+     "tiiviste": "190e3ef58bf4cb58"
+    },
+    "sv": {
+     "teksti": "Larmet kommer från badrummet.",
+     "tiedosto": "sv/huone_kylpyhuone.ogg",
+     "tiiviste": "e5bb363ceefb7902"
+    },
+    "da": {
+     "teksti": "Alarmen kommer fra badeværelset.",
+     "tiedosto": "da/huone_kylpyhuone.ogg",
+     "tiiviste": "1b9279b9dbae0cd6"
+    },
+    "nb": {
+     "teksti": "Alarmen kommer fra badet.",
+     "tiedosto": "nb/huone_kylpyhuone.ogg",
+     "tiiviste": "2b6bd06462d9f529"
+    },
+    "en": {
+     "teksti": "The alarm is coming from the bathroom.",
+     "tiedosto": "en/huone_kylpyhuone.ogg",
+     "tiiviste": "9856d1784360f708"
+    }
+   }
+  },
+  "wc": {
+   "nimet": [
+    "WC",
+    "Vessa",
+    "Toalett",
+    "Toaletten",
+    "Toalettet",
+    "Toilet",
+    "Toilettet"
+   ],
+   "tekstit": {
+    "fi": {
+     "teksti": "Hälytys tulee vessasta.",
+     "tiedosto": "fi/huone_wc.ogg",
+     "tiiviste": "b4e9c24210a8d1fa"
+    },
+    "sv": {
+     "teksti": "Larmet kommer från toaletten.",
+     "tiedosto": "sv/huone_wc.ogg",
+     "tiiviste": "2eac546b5e30b811"
+    },
+    "da": {
+     "teksti": "Alarmen kommer fra toilettet.",
+     "tiedosto": "da/huone_wc.ogg",
+     "tiiviste": "c9b66e9bc387f3ff"
+    },
+    "nb": {
+     "teksti": "Alarmen kommer fra toalettet.",
+     "tiedosto": "nb/huone_wc.ogg",
+     "tiiviste": "eb97d84babcfe89c"
+    },
+    "en": {
+     "teksti": "The alarm is coming from the toilet.",
+     "tiedosto": "en/huone_wc.ogg",
+     "tiiviste": "0d8d02bcc8cd537a"
+    }
+   }
+  },
+  "sauna": {
+   "nimet": [
+    "Sauna",
+    "Bastu",
+    "Bastun",
+    "Saunaen",
+    "Badstue",
+    "Badstua",
+    "Badstuen"
+   ],
+   "tekstit": {
+    "fi": {
+     "teksti": "Hälytys tulee saunasta.",
+     "tiedosto": "fi/huone_sauna.ogg",
+     "tiiviste": "aa202ffbf82b85c5"
+    },
+    "sv": {
+     "teksti": "Larmet kommer från bastun.",
+     "tiedosto": "sv/huone_sauna.ogg",
+     "tiiviste": "3b43df5c478b0334"
+    },
+    "da": {
+     "teksti": "Alarmen kommer fra saunaen.",
+     "tiedosto": "da/huone_sauna.ogg",
+     "tiiviste": "7833010fd98646d3"
+    },
+    "nb": {
+     "teksti": "Alarmen kommer fra badstua.",
+     "tiedosto": "nb/huone_sauna.ogg",
+     "tiiviste": "7dedf4ff1f986ba7"
+    },
+    "en": {
+     "teksti": "The alarm is coming from the sauna.",
+     "tiedosto": "en/huone_sauna.ogg",
+     "tiiviste": "de142fd9876563bf"
+    }
+   }
+  },
+  "kodinhoitohuone": {
+   "nimet": [
+    "Kodinhoitohuone",
+    "KHH",
+    "Tvättstuga",
+    "Tvättstugan",
+    "Bryggers",
+    "Bryggerset",
+    "Vaskerom",
+    "Vaskerommet",
+    "Utility room",
+    "Laundry room"
+   ],
+   "tekstit": {
+    "fi": {
+     "teksti": "Hälytys tulee kodinhoitohuoneesta.",
+     "tiedosto": "fi/huone_kodinhoitohuone.ogg",
+     "tiiviste": "cecdddc899b3f88f"
+    },
+    "sv": {
+     "teksti": "Larmet kommer från tvättstugan.",
+     "tiedosto": "sv/huone_kodinhoitohuone.ogg",
+     "tiiviste": "5b69cfa62f1ece18"
+    },
+    "da": {
+     "teksti": "Alarmen kommer fra bryggerset.",
+     "tiedosto": "da/huone_kodinhoitohuone.ogg",
+     "tiiviste": "ee6db6e894ac4cb0"
+    },
+    "nb": {
+     "teksti": "Alarmen kommer fra vaskerommet.",
+     "tiedosto": "nb/huone_kodinhoitohuone.ogg",
+     "tiiviste": "8f8082b4834ad6c5"
+    },
+    "en": {
+     "teksti": "The alarm is coming from the utility room.",
+     "tiedosto": "en/huone_kodinhoitohuone.ogg",
+     "tiiviste": "76c3249aeed3b98f"
+    }
+   }
+  },
+  "vaatehuone": {
+   "nimet": [
+    "Vaatehuone",
+    "Klädkammare",
+    "Klädkammaren",
+    "Garderobe",
+    "Garderoben",
+    "Walk-in closet"
+   ],
+   "tekstit": {
+    "fi": {
+     "teksti": "Hälytys tulee vaatehuoneesta.",
+     "tiedosto": "fi/huone_vaatehuone.ogg",
+     "tiiviste": "3dee69c67ef4ba28"
+    },
+    "sv": {
+     "teksti": "Larmet kommer från klädkammaren.",
+     "tiedosto": "sv/huone_vaatehuone.ogg",
+     "tiiviste": "43962a7a6682e71a"
+    },
+    "da": {
+     "teksti": "Alarmen kommer fra garderoben.",
+     "tiedosto": "da/huone_vaatehuone.ogg",
+     "tiiviste": "ad4e17658deff9d5"
+    },
+    "nb": {
+     "teksti": "Alarmen kommer fra garderoben.",
+     "tiedosto": "nb/huone_vaatehuone.ogg",
+     "tiiviste": "0e2e78c1a7535b77"
+    },
+    "en": {
+     "teksti": "The alarm is coming from the walk-in closet.",
+     "tiedosto": "en/huone_vaatehuone.ogg",
+     "tiiviste": "bac81b4a6473b817"
+    }
+   }
+  },
+  "tekninen_tila": {
+   "nimet": [
+    "Tekninen tila",
+    "Tekninen",
+    "Teknikrum",
+    "Teknikrummet",
+    "Teknisk rom",
+    "Technical room"
+   ],
+   "tekstit": {
+    "fi": {
+     "teksti": "Hälytys tulee teknisestä tilasta.",
+     "tiedosto": "fi/huone_tekninen_tila.ogg",
+     "tiiviste": "75ae77d7131efdbc"
+    },
+    "sv": {
+     "teksti": "Larmet kommer från teknikrummet.",
+     "tiedosto": "sv/huone_tekninen_tila.ogg",
+     "tiiviste": "8554806e3c25a636"
+    },
+    "da": {
+     "teksti": "Alarmen kommer fra teknikrummet.",
+     "tiedosto": "da/huone_tekninen_tila.ogg",
+     "tiiviste": "ba7eef7db806c321"
+    },
+    "nb": {
+     "teksti": "Alarmen kommer fra det tekniske rommet.",
+     "tiedosto": "nb/huone_tekninen_tila.ogg",
+     "tiiviste": "01ad502ddc343da4"
+    },
+    "en": {
+     "teksti": "The alarm is coming from the technical room.",
+     "tiedosto": "en/huone_tekninen_tila.ogg",
+     "tiiviste": "896af1d84d7307bc"
+    }
+   }
+  },
+  "varasto": {
+   "nimet": [
+    "Varasto",
+    "Förråd",
+    "Förrådet",
+    "Depotrum",
+    "Depotrummet",
+    "Bod",
+    "Boden",
+    "Storage room",
+    "Storage"
+   ],
+   "tekstit": {
+    "fi": {
+     "teksti": "Hälytys tulee varastosta.",
+     "tiedosto": "fi/huone_varasto.ogg",
+     "tiiviste": "5eff157beb0e5450"
+    },
+    "sv": {
+     "teksti": "Larmet kommer från förrådet.",
+     "tiedosto": "sv/huone_varasto.ogg",
+     "tiiviste": "5ad2733095cd2cf8"
+    },
+    "da": {
+     "teksti": "Alarmen kommer fra depotrummet.",
+     "tiedosto": "da/huone_varasto.ogg",
+     "tiiviste": "af8e6cbec163347b"
+    },
+    "nb": {
+     "teksti": "Alarmen kommer fra boden.",
+     "tiedosto": "nb/huone_varasto.ogg",
+     "tiiviste": "1f78f177deb16958"
+    },
+    "en": {
+     "teksti": "The alarm is coming from the storage room.",
+     "tiedosto": "en/huone_varasto.ogg",
+     "tiiviste": "98a0334ae61fef8e"
+    }
+   }
+  },
+  "autotalli": {
+   "nimet": [
+    "Autotalli",
+    "Garage",
+    "Garaget",
+    "Garagen",
+    "Garasje",
+    "Garasjen"
+   ],
+   "tekstit": {
+    "fi": {
+     "teksti": "Hälytys tulee autotallista.",
+     "tiedosto": "fi/huone_autotalli.ogg",
+     "tiiviste": "a96c0a4de01936c1"
+    },
+    "sv": {
+     "teksti": "Larmet kommer från garaget.",
+     "tiedosto": "sv/huone_autotalli.ogg",
+     "tiiviste": "34eea71bbf588574"
+    },
+    "da": {
+     "teksti": "Alarmen kommer fra garagen.",
+     "tiedosto": "da/huone_autotalli.ogg",
+     "tiiviste": "fbd3749a8ab28f52"
+    },
+    "nb": {
+     "teksti": "Alarmen kommer fra garasjen.",
+     "tiedosto": "nb/huone_autotalli.ogg",
+     "tiiviste": "15ffa181a6785c22"
+    },
+    "en": {
+     "teksti": "The alarm is coming from the garage.",
+     "tiedosto": "en/huone_autotalli.ogg",
+     "tiiviste": "b840fc5c81e9f394"
+    }
+   }
+  },
+  "kellari": {
+   "nimet": [
+    "Kellari",
+    "Källare",
+    "Källaren",
+    "Kælder",
+    "Kælderen",
+    "Kjeller",
+    "Kjelleren",
+    "Basement"
+   ],
+   "tekstit": {
+    "fi": {
+     "teksti": "Hälytys tulee kellarista.",
+     "tiedosto": "fi/huone_kellari.ogg",
+     "tiiviste": "2bd69b6c2f678158"
+    },
+    "sv": {
+     "teksti": "Larmet kommer från källaren.",
+     "tiedosto": "sv/huone_kellari.ogg",
+     "tiiviste": "0044edaf0c330f28"
+    },
+    "da": {
+     "teksti": "Alarmen kommer fra kælderen.",
+     "tiedosto": "da/huone_kellari.ogg",
+     "tiiviste": "b27e9525614f349a"
+    },
+    "nb": {
+     "teksti": "Alarmen kommer fra kjelleren.",
+     "tiedosto": "nb/huone_kellari.ogg",
+     "tiiviste": "37c458b52b24bd36"
+    },
+    "en": {
+     "teksti": "The alarm is coming from the basement.",
+     "tiedosto": "en/huone_kellari.ogg",
+     "tiiviste": "5ae82df928506534"
+    }
+   }
+  },
+  "ullakko": {
+   "nimet": [
+    "Ullakko",
+    "Vind",
+    "Vinden",
+    "Attic"
+   ],
+   "tekstit": {
+    "fi": {
+     "teksti": "Hälytys tulee ullakolta.",
+     "tiedosto": "fi/huone_ullakko.ogg",
+     "tiiviste": "f9de3c50a3cf052c"
+    },
+    "sv": {
+     "teksti": "Larmet kommer från vinden.",
+     "tiedosto": "sv/huone_ullakko.ogg",
+     "tiiviste": "9fb4d768a565aba1"
+    },
+    "da": {
+     "teksti": "Alarmen kommer fra loftet.",
+     "tiedosto": "da/huone_ullakko.ogg",
+     "tiiviste": "2e88874e90efba1f"
+    },
+    "nb": {
+     "teksti": "Alarmen kommer fra loftet.",
+     "tiedosto": "nb/huone_ullakko.ogg",
+     "tiiviste": "7031c21462249493"
+    },
+    "en": {
+     "teksti": "The alarm is coming from the attic.",
+     "tiedosto": "en/huone_ullakko.ogg",
+     "tiiviste": "3ee4ff6d81b80811"
+    }
+   }
+  }
+ }
+}

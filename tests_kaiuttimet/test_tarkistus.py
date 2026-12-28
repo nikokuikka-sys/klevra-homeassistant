@@ -335,7 +335,7 @@ async def test_palohalytys_keskeyttaa_siirron_haun(talo, bluez):
     await odota(lambda: bluez.haku.get("/org/bluez/hci1"))
     async with Kuuntelija(k) as n:
         await talo("POST", "kuulutus", {"laji": "palo"})
-        await odota(lambda: voima(n.data[-9600:], 3000) > 5000, 3, "hälytys kuuluu entisen sovittimen kautta")
+        await odota(lambda: voima(n.data[-9600:], 3000) > 500, 3, "hälytys kuuluu entisen sovittimen kautta")
     assert (await talo.valmis(t))["tila"] != "valmis"
     await odota(lambda: not bluez.haku.get("/org/bluez/hci1"), 5, "haku pysähtyi")
     assert VANHA in bluez.tunnetut

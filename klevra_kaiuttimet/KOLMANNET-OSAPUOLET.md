@@ -30,7 +30,9 @@ Kuvaan asennetaan alla olevat paketit muuttamattomina. Python-pakettien lisenssi
 | yarl | Apache-2.0 |
 | zeroconf | LGPL-2.1-or-later |
 | libpulse (Alpine-paketti) | LGPL-2.1-or-later |
+| libsndfile (Alpine-paketti) | LGPL-2.1-or-later |
+| libogg, libvorbis (Alpine-paketit) | BSD-3-Clause |
 
-`zeroconf` ja `libpulse` ovat erillisiä, muuttamattomia kirjastoja, jotka käyttäjä voi vaihtaa kuvassa toiseen versioon. Lähdekoodi:
-<https://github.com/python-zeroconf/python-zeroconf> ja <https://gitlab.freedesktop.org/pulseaudio/pulseaudio>.
+`zeroconf`, `libpulse` ja `libsndfile` ovat erillisiä, muuttamattomia kirjastoja, jotka käyttäjä voi vaihtaa kuvassa toiseen versioon. Lähdekoodi:
+<https://github.com/python-zeroconf/python-zeroconf>, <https://github.com/libsndfile/libsndfile> ja <https://gitlab.freedesktop.org/pulseaudio/pulseaudio>.
 Pohjakuva on Home Assistantin `base-python` (<https://github.com/home-assistant/docker-base>, Apache-2.0), jossa on Alpine Linux ja Python.

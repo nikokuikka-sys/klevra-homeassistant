@@ -13,6 +13,7 @@ from collections import deque
 from pathlib import Path
 
 from .radio import kuorma
+from .vuorokausi import Vuorokausi
 
 KOREJA = 600
 RADIO_US = 15_000           # näin paljon sovittua vähemmän ääntä kaiuttimen omassa puskurissa = radio ei ole saanut lähetettyä
@@ -30,18 +31,31 @@ class Mittari:
 
     def __init__(self, kello=time.monotonic):
         self._kello, self._lukko, self.korit = kello, threading.Lock(), deque(maxlen=KOREJA)
+        self._vrk = Vuorokausi(kello)     # viimeiset 24 tuntia: `korit` kattaa vain kymmenen soittominuuttia
         self._poikki = None               # sekunti, jolla radion takkuilu viimeksi laskettiin
 
     def _kori(self, uusi):
         s = int(self._kello())
         if uusi and (not self.korit or self.korit[-1]["s"] != s):
             self.korit.append({"s": s})
+            self._vrk.lisaa("soitto_s")
         return self.korit[-1] if self.korit and s - self.korit[-1]["s"] <= 2 else None
 
     def laske(self, laji):
         with self._lukko:
             if (k := self._kori(False)) is not None:
+                if laji in HAITAT and not any(k.get(h) for h in HAITAT):
+                    self._vrk.lisaa("hairioita_s")
                 k[laji] = k.get(laji, 0) + 1
+
+    def katkesi(self):
+        """Kaiuttimen yhteys tai ääni katkesi ilman omistajan pyyntöä."""
+        with self._lukko:
+            self._vrk.lisaa("katkoja")
+
+    def vuorokausi(self):
+        with self._lukko:
+            return self._vrk.yhteenveto()
 
     def soi(self, puskuri_ms):
         with self._lukko:

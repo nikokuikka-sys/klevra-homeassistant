@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import hmac
 import ipaddress
 import json
@@ -10,7 +11,9 @@ from pathlib import Path
 
 from aiohttp import web
 
+from . import kuulutusaanet
 from .kuulutus import PALO_VALI_MAX_S, lue_wav
+from .palvelu import KAIKKI
 from .verkko import tama_laite
 from .virheet import Virhe
 
@@ -26,6 +29,11 @@ LOMAKE = ("text/plain", "application/x-www-form-urlencoded", "multipart/form-dat
 
 def palohalytys(p):
     return p.path == "/api/v1/kuulutus" and p.method == "POST" and p.query.get("laji") == "palo"
+
+
+def _aania(p):
+    """Polut, joihin saa lähettää äänen."""
+    return p.path == "/api/v1/kuulutus" or p.path.startswith("/api/v1/kaiuttimet/") and p.path.endswith("/kokeile")
 
 
 def lomake(p):
@@ -60,7 +68,7 @@ def valikerros(asetukset):
         try:
             sallittu(pyynto)
             if pyynto.method not in ("GET", "HEAD") and pyynto.content_type not in (
-                    ("application/json", *WAV) if pyynto.path == "/api/v1/kuulutus" else ("application/json",)):
+                    ("application/json", *WAV) if _aania(pyynto) else ("application/json",)):
                 # Palohälytystä ei torjuta äänen muodon vuoksi. Poikkeus on selaimen sivu: tavallinen lomake ei saa laukaista hälytystä.
                 if not (palohalytys(pyynto) and (pyynto.remote not in asetukset.ingress or not lomake(pyynto))):
                     raise Virhe("vaara_pyynto", "Pyynnön sisältötyyppi ei kelpaa.", http=415)
@@ -142,9 +150,15 @@ async def _kuulutus(p):
         if not palo:
             raise
         voimakkuus = kohteet = None
-    asetukset = {"voimakkuus": voimakkuus, "tunnukset": kohteet}
+    huoneet = o.get("huoneet")
+    if isinstance(huoneet, str):               # kyselyssä pilkulla erotettuina, kuten kaiuttimet
+        huoneet = [x.strip() for x in huoneet.split(",") if x.strip()]
+    asetukset = {"voimakkuus": voimakkuus, "tunnukset": kohteet, "avain": o["avain"] if isinstance(o.get("avain"), str) else None, "kieli": o.get("kieli") or "fi",
+                 "huoneet": [x for x in huoneet if isinstance(x, str)] if isinstance(huoneet, list) else []}
     if palo:
         asetukset.update(_palotiedot(o))
+    elif laji == "vesi":
+        asetukset["vali_s"] = _palotiedot(o)["vali_s"]
     return laji, aani, asetukset
 
 
@@ -261,7 +275,18 @@ def sovellus(palvelu):
 
     @r.post("/api/v1/kaiuttimet/{t}/kokeile")
     async def kokeile(p):
-        return kaiutin(palvelu.kokeile(p.match_info["t"]))
+        puhe = lue_wav(await p.read()) if p.content_type in WAV else None
+        o = dict(p.query) if puhe else await _runko(p)
+        if o.get("aani") is None and p.match_info["t"] != KAIKKI:
+            return kaiutin(palvelu.kokeile(p.match_info["t"]))
+        return web.json_response(await palvelu.kuuntele(p.match_info["t"], o.get("aani"), o.get("kieli") or "fi", puhe))
+
+    @r.get("/api/v1/aanet")
+    async def aanet(p):
+        kieli = kuulutusaanet.kieli_koodi(p.query.get("kieli") or "fi")
+        if kieli is None:
+            raise Virhe("vaara_pyynto", "Kieltä ei tunneta.")
+        return web.json_response({"kieli": kieli, "kielet": list(kuulutusaanet.KIELET), "aanet": await asyncio.to_thread(kuulutusaanet.luettelo_ulos, kieli)})
 
     @r.post("/api/v1/kuulutus")
     async def kuulutus(p):
@@ -283,6 +308,11 @@ def sovellus(palvelu):
         o = await _runko(p)
         await palvelu.palo_ohi(str(o["halytys"])[:64] if o.get("halytys") else None)
         return web.json_response({"palo_kaynnissa": bool(palvelu.palo_asti)})
+
+    @r.post("/api/v1/vesi/ohi")
+    async def vesi_ohi(_p):
+        palvelu.vesi_ohi()
+        return web.json_response({"vesi_kaynnissa": False})
 
     app.add_routes(r)
     return app

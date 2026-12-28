@@ -296,3 +296,33 @@ def test_muun_ohjelman_haku_nakyy():
 def test_tyhja_yhteenveto_ei_kaadu():
     m = Mittari().yhteenveto()
     assert "ei tiedossa" in teksti("0", m, {}, havainnot(m, {}))
+
+
+def test_vuorokauden_laskurit_ja_vanhan_tunnin_unohdus():
+    k = Kello()
+    m = Mittari(k)
+    for _ in range(3):
+        m.soi(300)
+        m.laske("radio")
+        m.laske("tyhjeni")                       # sama sekunti on yksi häiriösekunti
+        k.t += 1
+    m.soi(300)
+    m.laske("myohassa")                          # myöhästynyt pala ei vielä kuulu katkona
+    m.katkesi()
+    v = m.vuorokausi()
+    assert (v["soitto_s"], v["hairioita_s"], v["katkoja"], v["seurattu_h"]) == (4, 3, 1, 0)
+    k.t += 23 * 3600
+    m.katkesi()
+    assert (m.vuorokausi()["katkoja"], m.vuorokausi()["hairioita_s"]) == (2, 3)
+    k.t += 3600
+    assert (m.vuorokausi()["katkoja"], m.vuorokausi()["hairioita_s"], m.vuorokausi()["seurattu_h"]) == (1, 0, 24)
+
+
+async def test_katko_lasketaan_mutta_omistajan_katkaisua_ei(koti, bluez):  # noqa: F811
+    a, b, tynka = await _katkennut(koti, bluez)
+    await koti("POST", f"kaiuttimet/{a.tieto.tunnus}/katkaise")
+    tynka.virta = False
+    bluez.katkea(tynka)
+    await odota(lambda: b.nielu is None and a.nielu is None)
+    o = [(await koti("GET", f"kaiuttimet/{k.tieto.tunnus}/kunto"))[1]["luvut"]["vuorokausi"]["katkoja"] for k in (a, b)]
+    assert o == [0, 1]

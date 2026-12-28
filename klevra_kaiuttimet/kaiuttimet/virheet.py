@@ -35,6 +35,8 @@ VIRHEET = {
     "sama_sovitin": (409, "Kaiutin on jo tällä sovittimella.", None),
     "musiikki_ei_soi": (409, "Musiikkia ei voitu soittaa tästä kaiuttimesta.",
                         "Katkaise ja yhdistä kaiutin uudelleen. Jos se ei auta, käynnistä Home Assistant -laite uudelleen."),
+    "mykistetty": (409, "Kaiutin on mykistetty.", "Poista mykistys ja kokeile uudelleen."),
+    "aani_puuttuu": (409, "Kuulutuksen ääntä ei ole vielä tehty.", None),
     "sisainen": (500, "Jokin meni vikaan.", "Yritä uudelleen. Lisäosan loki kertoo lisää."),
 }
 
