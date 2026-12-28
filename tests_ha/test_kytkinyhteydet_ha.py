@@ -222,6 +222,8 @@ async def test_valo_ilman_painallusta(hass, koti):
     assert len(t["painallukset"][0]["valot"]) == 1 and [(x["entiteetti"], x["paalla"]) for x in t["ilman_painallusta"]] == [(b, True), (b, False)]
     assert len({x["id"] for x in t["ilman_painallusta"] + t["painallukset"]}) == 3
     # Painalluksesta käynnistynyt automaatio vaihtaa saman valon kahdesti: toinenkaan vaihto ei ole «ilman painallusta».
+    for x in koti.kuuntelu._koe.irto:
+        x["t"] -= 5
     c = koti.paina("k2", "on")
     au = Context(parent_id=c.id)
     hass.bus.async_fire("automation_triggered", {"entity_id": "automation.y", "name": "y"}, context=au)
@@ -238,14 +240,55 @@ async def test_valo_ilman_painallusta(hass, koti):
         await aseta(a, "off" if i % 2 == 0 else "on")
     irto = koti.kuuntelu.koe_tila()["ilman_painallusta"]
     assert "light.ryhma" not in {x["entiteetti"] for x in irto} and sum(x["entiteetti"] == a for x in irto) == Y.KOE_IRTO_SAMA
+    assert koti.kuuntelu.koe_tila()["irto_katkaistu"] is False
     koti.kuuntelu._koe.irto[:] = [{"id": 100 + i, "entiteetti": f"light.x{i}", "paalla": True, "t": time.time(), "versio": 1} for i in range(Y.KOE_IRTO)]
     await aseta(b, "on")
-    assert len(koti.kuuntelu.koe_tila()["ilman_painallusta"]) == Y.KOE_IRTO
+    t = koti.kuuntelu.koe_tila()
+    assert len(t["ilman_painallusta"]) == Y.KOE_IRTO and t["irto_katkaistu"] is True
     # Kokeilun jälkeen ei kerrota.
     koti.kuuntelu._koe.irto.clear()
     koti.kuuntelu._koe.asti = time.time() - 1
     await aseta(b, "off")
     assert koti.kuuntelu.koe_tila()["ilman_painallusta"] == []
+
+
+async def test_valo_ennen_omaa_painallustaan(hass, koti):
+    """Valon tila ehtii kotiin ennen painalluksen viestiä: enintään ETUAIKA_S vanha irtovalo siirtyy painallukselle, eikä yhteys vahvistu itsestään."""
+    await kaynnista(koti)
+    await koti.h._kytkin_kokeilu({})
+    k = koti.kuuntelu._koe
+    for e in ("a", "b"):
+        hass.states.async_set(koti.eid[e], "on")
+        await hass.async_block_till_done()
+    k.irto[0]["t"] -= KK.ETUAIKA_S + .5          # a vaihtui selvästi aiemmin
+    koti.paina("k1", "stop")
+    await hass.async_block_till_done()
+    assert len(k.irto) == 2                      # vapautus ei selitä valoa
+    koti.paina("k1", "on")
+    await hass.async_block_till_done()
+    t = koti.kuuntelu.koe_tila()
+    r = t["painallukset"][-1]
+    assert [x["entiteetti"] for x in t["ilman_painallusta"]] == [koti.eid["a"]]
+    assert r["tapa"] == "paalle" and r["lahella"] is True and r["valot"] == [{"entiteetti": koti.eid["b"], "paalla": True, "viive_ms": 0, "reitti": None}]
+    # Juuri vaihtunut valo ja painalluksen oma automaatio: automaation vaihto korvaa arvauksen.
+    hass.states.async_set(koti.eid["b"], "off")
+    await hass.async_block_till_done()
+    c = koti.paina("k2", "on")
+    await hass.async_block_till_done()
+    r = koti.kuuntelu.koe_tila()["painallukset"][-1]
+    assert r["lahella"] is True and [(v["paalla"], v["reitti"]) for v in r["valot"]] == [(False, None)]
+    au = Context(parent_id=c.id)
+    hass.bus.async_fire("automation_triggered", {"entity_id": "automation.y", "name": "y"}, context=au)
+    await hass.async_block_till_done()
+    hass.states.async_set(koti.eid["b"], "on", context=au)
+    await hass.async_block_till_done()
+    assert [(v["paalla"], v["reitti"]) for v in koti.kuuntelu.koe_tila()["painallukset"][-1]["valot"]] == [(True, "automaatio")]
+    for x in k.irto:
+        x["t"] -= 5
+    koti.paina("k1", "off")
+    await hass.async_block_till_done()
+    r = koti.kuuntelu.koe_tila()["painallukset"][-1]
+    assert r["lahella"] is False and r["valot"] == []
 
 
 async def test_jatko_ei_katkaise_kuuntelua(hass, koti, monkeypatch):
@@ -628,6 +671,9 @@ async def test_menneet_painallukset_tallentimesta(hass, koti):
     assert k.historia == "luettu"
     assert sorted((p[1], p[2], p[3]) for p in k.loki.painallukset) == sorted([(koti.laite["k1"].id, 1, "paalle"), (l.id, ev, "lyhyt"), (l.id, ev, "tupla")])
     assert {(v[1], v[3]) for v in k.loki.vaihdot} == {(koti.eid["a"], "suora"), (koti.eid["b"], "muu")}
+    # Tallentimen ajat tulevat tarkkoina: raja oman seurannan alkuun lasketaan ennen pyöristystä.
+    p, v = await get_instance(hass).async_add_executor_job(Y._lue_tallennin, hass, time.time() - 3600, {ev: l.id}, list(koti.eid.values()))
+    assert len(p) == 3 and any(r[0] != round(r[0], 2) for r in p) and any(r[0] != round(r[0], 2) for r in v)
     # Uusi käynnistys ei lue samoja kahteen kertaan.
     k.lopeta()
     await kaynnista(koti)

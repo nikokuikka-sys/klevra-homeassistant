@@ -129,7 +129,9 @@ class Loki:
     """Painallukset [t, laite, kanava, tapa] ja vaihdot [t, entiteetti, päällä, reitti, automaatio, laite, kanava, tapa].
     Vaihdon reitti: 'automaatio' (HA ketjutti sen painalluksesta), 'muu' (sovellus, muu automaatio tai palvelukutsu), 'suora' (kukaan HA:ssa ei pyytänyt)."""
 
-    def __init__(self):
+    def __init__(self, tarkka=False):
+        # Tarkka: ajat pyöristämättä. Tallentimen rivit rajataan oman seurannan alkuun, ja pyöristetty aika voisi osua rajan väärälle puolelle.
+        self._aika = (lambda t: t) if tarkka else (lambda t: round(t, 2))
         self.painallukset, self.vaihdot, self.alkoi, self.katkot = [], [], None, []
 
     def katko(self, t, entiteetti, alkaa):
@@ -164,7 +166,7 @@ class Loki:
                 if tapa_ == "himmennys":
                     r[0] = t
                 return False
-        self.painallukset.append([round(t, 2), laite, kanava, tapa_])
+        self.painallukset.append([self._aika(t), laite, kanava, tapa_])
         self.rajaa(t)
         return True
 
@@ -210,8 +212,10 @@ class Loki:
     def yhdista(self, painallukset, vaihdot, alku, nyt):
         """Tallentimesta luetut rivit ajalta ennen omaa seurantaa. Oma seuranta voittaa: samaa painallusta ei lasketa kahteen kertaan."""
         raja = self.alkoi if self.alkoi is not None else nyt
-        self.painallukset = sorted([list(r) for r in painallukset if r[0] < raja], key=lambda r: r[0]) + self.painallukset
-        self.vaihdot = sorted([list(r) for r in vaihdot if r[0] < raja], key=lambda r: r[0]) + self.vaihdot
+        # 🔴 Rajataan tarkalla ajalla ja pyöristetään vasta sitten: ylöspäin pyöristynyt painallus putoaisi, alaspäin pyöristynyt laskettaisiin kahdesti.
+        ennen = lambda rivit: [[round(r[0], 2), *r[1:]] for r in sorted((r for r in rivit if r[0] < raja), key=lambda r: r[0])]  # noqa: E731
+        self.painallukset = ennen(painallukset) + self.painallukset
+        self.vaihdot = ennen(vaihdot) + self.vaihdot
         self.alkoi = min(raja, alku)
         self.rajaa(nyt)
 
