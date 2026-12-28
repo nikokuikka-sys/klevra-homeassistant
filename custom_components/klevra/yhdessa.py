@@ -377,7 +377,9 @@ class Yhdessa:
             raise YhdessaVirhe("vaara_pyynto")
         if paalla and tiedot.get("vahvistettu") is not True:
             raise YhdessaVirhe("vahvista")
-        if self._kesken():
+        from . import tahdistus
+
+        if self._kesken() or tahdistus.hae(self.hass).kesken():
             raise YhdessaVirhe("kaynnissa")
         pid = self._pid(tiedot)
         self.tyo = {"media_player": tiedot["media_player"], "paalla": paalla, "tila": "kaynnissa", "virhe": None}

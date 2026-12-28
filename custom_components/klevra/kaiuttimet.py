@@ -1254,6 +1254,9 @@ class Kaiuttimet:
 
         `avain`: äänitetty kuulutus. Äänen kanssa se soi äänen sijaan, jos tiedosto on. Vanha lisäosa ohittaa sen, ja puuttuessa palossa soi silti hälytysääni: `valmis` kertoo, soiko se.
         `halytys`: hälytyksen tunnus, jolla se myös päätetään (palo_ohi). `vali_s`: seuraavaan toistoon, musiikki ei palaa välissä."""
+        from . import tahdistus
+
+        tahdistus.keskeyta(self.hass, "palohalytys" if laji == "palo" else "kuulutus")
         self.varoitus = None
         asetukset = {"laji": laji, **({"voimakkuus": int(voimakkuus)} if voimakkuus else {}), **({"kaiuttimet": ",".join(vain)} if vain is not None else {}),
                      **({"halytys": str(halytys)} if halytys else {}), **({"vali_s": int(vali_s)} if vali_s else {})}

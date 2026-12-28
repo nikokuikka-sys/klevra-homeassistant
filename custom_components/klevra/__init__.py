@@ -455,6 +455,11 @@ async def _kaynnista_merkinta(hass, entry):
 
     entry.async_create_background_task(hass, yhdessa.hae(hass).kaynnistys(), "klevra_yhdessa_palautus")
     entry.async_on_unload(yhdessa.hae(hass).kuuntele())
+    # 🎯 Kaiuttimien tahdistus: kesken jäänyt mittaus palautetaan, ja hälytykset keskeyttävät sen (tahdistus.py).
+    from . import tahdistus
+
+    entry.async_create_background_task(hass, tahdistus.hae(hass).kaynnistys(), "klevra_tahdistus_palautus")
+    entry.async_on_unload(tahdistus.hae(hass).kuuntele())
     # 🔊 Yhteissoitto jatkuu muissa, kun yksi laite lähtee ryhmästä (ryhmavahti.py). Virhe ei saa estää käynnistystä.
     try:
         from . import ryhmavahti

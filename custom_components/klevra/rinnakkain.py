@@ -38,7 +38,7 @@ LUKUTOIMINNOT = frozenset({
     # 🔗 Enintään 5 Shellyä ja 8 s laitetta kohden: ei muiden eteen.
     "shelly_tulot",
     # 🔊 Kaiutinlisäosan tila ja haun eteneminen: sovellus kysyy niitä muutaman sekunnin välein.
-    "kaiuttimet_tila", "kaiutin_tehtava", "kaiutin_kunto", "kaiutin_yhdessa_tila",
+    "kaiuttimet_tila", "kaiutin_tehtava", "kaiutin_kunto", "kaiutin_yhdessa_tila", "kaiutin_tahdistus_tila",
     # 🔘 Kytkinkokeilu odottaa painallusta enintään 5 s: ei muiden eteen.
     "kytkin_yhteydet", "kytkin_kokeilu", "kytkin_kokeilu_tila",
     # 🌐 Kysyy jokaiselta Shellyltä ja voi hakea kadonnutta laitetta noin minuutin.

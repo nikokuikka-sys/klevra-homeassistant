@@ -6449,6 +6449,38 @@ class Hallinta:
         except yhdessa.YhdessaVirhe as e:
             raise Hylatty(str(e), e.tiedot) from None
 
+    # 🎯 Kaiuttimien tahdistus (tahdistus.py)
+    async def _tahdistus(self, nimi, tiedot):
+        from . import tahdistus, yhdessa
+
+        if self._koko_koti_estetty():
+            raise Hylatty("vain_omistaja")
+        try:
+            return await getattr(tahdistus.hae(self.hass), nimi)(tiedot)
+        except yhdessa.YhdessaVirhe as e:
+            raise Hylatty(str(e), e.tiedot) from None
+
+    async def _kaiutin_tahdistus_tila(self, tiedot):
+        return {"tahdistus": await self._tahdistus("tila", tiedot)}
+
+    async def _kaiutin_tahdistus_aloita(self, tiedot):
+        return await self._tahdistus("aloita", tiedot)
+
+    async def _kaiutin_tahdistus_vuoro(self, tiedot):
+        return await self._tahdistus("vuoro", tiedot)
+
+    async def _kaiutin_tahdistus_tulos(self, tiedot):
+        return await self._tahdistus("tulos", tiedot)
+
+    async def _kaiutin_tahdistus_lopeta(self, tiedot):
+        return await self._tahdistus("lopeta", tiedot)
+
+    async def _kaiutin_tahdistus_kayta(self, tiedot):
+        return await self._tahdistus("kayta", tiedot)
+
+    async def _kaiutin_tahdistus_palauta(self, tiedot):
+        return await self._tahdistus("palauta", tiedot)
+
     async def _kaiutin_yhdessa_tila(self, tiedot):
         return {"yhdessa": await self._yhdessa("tila", tiedot)}
 

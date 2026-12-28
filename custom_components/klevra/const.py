@@ -387,7 +387,9 @@ HUONEEN_VALOT_OHITA_MAX = 50   # huoneen_valot: Varttivahdin ohitettavien valoje
 # 1.169.0 (Niko 28.12.2026 klo 15.15): poistetun kaiuttimen soitin pois myös Music Assistantista (kaiutinsiivous.py).
 # 1.169.1 (Niko 28.12.2026, HALLINTA 138 ennallaan): äänen kunnon mittaus alusta (kaiutin_kunto_alusta), mittauksen alku, vertailu edelliseen, yksi
 # neuvo ja lisätiedot. Kentät puuttuvat, kun Klevra Kaiuttimet on vanhempi kuin 0.4.1: palvelin ja sovellus tunnistavat kyvyn kentästä `mittaus`.
-LISAOSA_VERSIO = "1.169.1"
+# 1.170.0 (Niko 28.12.2026 klo 16.41, HALLINTA 138 ennallaan): kaiuttimien tahdistus puhelimen mikrofonilla (tahdistus.py, kaiutin_tahdistus_*). Mittausääni ja
+# mykistys ovat Music Assistant 2.11:n omia, joten Klevra Kaiuttimet -lisäosa ei muutu.
+LISAOSA_VERSIO = "1.170.0"
 #    HALLINTA 82 (Home 7, Home 1 18.12.2026; versionumero annetaan julkaisussa): lataus_aikataulu – laturin älylataus kotona
 #    (Shelly EVE01 HA:n kautta): virtaraja (number.*, A) ja latauskytkin (switch.*, SAMA laite) jaksoittain, enintään 6 h, palautus ja käsin-ohitus 2 h.
 #    HALLINTA 83 (Home 9, Home 1 18.12.2026; versionumero annetaan julkaisussa): ilmanvaihto_profiili – Valloxin profiili ajastimella (vallox.set_profile).
@@ -809,6 +811,14 @@ HALLINTA_TOIMINNOT = (
     "kaiutin_yhdessa_aseta",  # {media_player, paalla, vahvistettu} → {aloitettu}; koe taustalla, epäonnistunut palautetaan
     "kaiutin_yhdessa_viive",  # {media_player, viive_ms: 0–5000} → {viive_ms}
     "kaiutin_yhdessa_aani",   # {media_player, paalla: bool} tai {media_player, taso: 0–100} → {aani: {paalla, taso}}; Music Assistantin vaimennus
+    # ── 🎯 Tahdistus puhelimen mikrofonilla (1.170.0, tahdistus.py). Ääntä ei tule kotiin: vain laite, ero ja hajonta. ──
+    "kaiutin_tahdistus_tila",    # {istunto?} → {tahdistus: {soittimet, istunto, loppu, muutos, tulos, entiset, vaihtelu}}; istunto kertoo, että puhelin on mukana
+    "kaiutin_tahdistus_aloita",  # {media_playerit: 2–8, vahvistettu, hiljainen_ok?, uusi_vertailu?} → {istunto}
+    "kaiutin_tahdistus_vuoro",   # {istunto, media_player} → {vuoro, kuuluu}
+    "kaiutin_tahdistus_tulos",   # {istunto, mittaukset: [{media_player, ero_ms, hajonta_ms}]} → {istunto}
+    "kaiutin_tahdistus_lopeta",  # {istunto} → {lopetettu}
+    "kaiutin_tahdistus_kayta",   # {istunto} → {aloitettu}; viiveet käyttöön, kaikki tai ei mitään
+    "kaiutin_tahdistus_palauta",  # {} → {aloitettu}; viiveet ennen tahdistusta
     # ── 🔘 Kytkinten yhteydet ja painallukset (1.168.0, kytkinyhteydet.py). Vain luku ja kuuntelu; painallukset enintään 7 vrk ja vain omistajalle. ──
     "kytkin_yhteydet",        # {} → {kytkin_yhteydet: {kuuntelu, kytkimet, ryhmat, automaatiot, painallukset}}
     "kytkin_kokeilu",         # {laite_id?, lue_yhteydet?, jatka?: id, kuitattu?: versio} → {kytkin_kokeilu}: 60 s kuuntelu; lue_yhteydet lukee valitun kytkimen taulukon sen painalluksesta;
