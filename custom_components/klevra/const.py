@@ -396,7 +396,7 @@ HUONEEN_VALOT_OHITA_MAX = 50   # huoneen_valot: Varttivahdin ohitettavien valoje
 # tunnistin, ja vanhojen läsnäolojen puuttuva kesto: lasnaolo_tarkista (vain luku), lasnaolo_korjaa ja lasnaolo_korjaus_peru (omistajan vahvistus).
 # 1.170.0 (Niko 28.12.2026 klo 16.41, HALLINTA 138 ennallaan): kaiuttimien tahdistus puhelimen mikrofonilla (tahdistus.py, kaiutin_tahdistus_*). Mittausääni ja
 # mykistys ovat Music Assistant 2.11:n omia, joten Klevra Kaiuttimet -lisäosa ei muutu.
-# 1.172.0 (Niko 28.12.2026 klo 23.34, HALLINTA 138 ennallaan; 1.171.0 on päivitysjonon ja nopeusmittauksen): Kotona/Poissa-laitteet (poissalaitteet.py):
+# 1.172.0 (Niko 28.12.2026 klo 23.39, HALLINTA 138 ennallaan; 1.171.0 on päivitysjonon ja nopeusmittauksen): Kotona/Poissa-laitteet (poissalaitteet.py):
 # mitä sammuu, jää päälle ja syttyy, «Kokeile» ja palautus, kuvauksen laitteet_tuki, siirtyma ja kokeilu; läsnäolon tapahtuma-aika ja lasnaolo_poista;
 # henkilön seuraajan tunnus (`source`) ei lähde, kun lähteen laji on mukana.
 LISAOSA_VERSIO = "1.172.0"

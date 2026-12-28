@@ -1,4 +1,4 @@
-"""💡 Kotona/Poissa: mitä sammuu, jää päälle ja syttyy (Niko 28.12.2026 klo 23.34, lisäosa 1.172.0). Säännöt ilman Home Assistantia.
+"""💡 Kotona/Poissa: mitä sammuu, jää päälle ja syttyy (Niko 28.12.2026 klo 23.39, lisäosa 1.172.0). Säännöt ilman Home Assistantia.
 
 Sopimus: klevra-home `docs/suunnitelmat/KOTONA-POISSA-LAITTEET-2912.md`. HA-kerros: poissalaitteet_ha.py.
 🔴 VANHAT ASETUKSET ENNALLAAN: kun `sammutus` on None eikä `paalla`- ja `ei_muutu`-listoissa ole mitään, tätä koodia ei ajeta lähdössä, ja saapuminen on pois.

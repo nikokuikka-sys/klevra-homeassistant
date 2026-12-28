@@ -1,4 +1,4 @@
-"""💡 Kotona/Poissa-laitteet kotona (lisäosa 1.172.0, Niko 28.12.2026 klo 23.34). Säännöt: poissalaitteet.py. Omistaja: kotipoissa.py.
+"""💡 Kotona/Poissa-laitteet kotona (lisäosa 1.172.0, Niko 28.12.2026 klo 23.39). Säännöt: poissalaitteet.py. Omistaja: kotipoissa.py.
 
 · Lähtö: valitut sammuvat, «Päällä»-laitteet syttyvät (halutessa vain pimeällä, auringonlaskusta nousuun).
 · Tulo: valitut valot syttyvät puhelimen saapumisesta, ja Klevra sammuttaa halutessa vain ne, jotka se itse sytytti ja joihin kukaan ei ole koskenut.
