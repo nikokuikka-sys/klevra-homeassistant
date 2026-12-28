@@ -153,6 +153,7 @@ Kaikki yhdellä kutsulla. Kysy 3–5 s välein, kun näkymä on auki.
 ### Lisääminen
 
 1. `POST /api/v1/haku` `{"kesto_s": 30, "sovitin": "hci0"}` (molemmat valinnaisia, kesto 10–60) → 202 tehtävä. Haku käynnistyy vain käyttäjän painalluksesta.
+   Ilman sovitinta (0.3.2) käytetään `oletussovitin`-kentän sovitinta (`GET /api/v1/tila`): päällä oleva, jolla on tilaa, USB ensin. Liitos ilman sovitinta käyttää samaa kuin haku.
    Tulokset näkyvät jo haun aikana:
 
 ```json
@@ -180,7 +181,7 @@ sen laitteen Bluetooth-asetukset ja valitse Unohda tai Katkaise. Laita kaiutin s
 | `GET /api/v1/kaiuttimet/{tunnus}` | | `{"kaiutin": {…}}` |
 | `PATCH /api/v1/kaiuttimet/{tunnus}` | mikä tahansa näistä: `nimi`, `huone`, `voimakkuus` 0–100, `mykistetty`, `viive_ms` 0–2000, `pida_hereilla` (true/false) | `{"kaiutin": {…}}` |
 | `POST /api/v1/kaiuttimet/{tunnus}/yhdista` | `{}` | 202 tehtävä (`laji: "yhdista"`) |
-| `POST /api/v1/kaiuttimet/{tunnus}/siirra` (0.2.2) | `sovitin` (tunnus, esim. `hci1`), `ylita_suositus` | tehtävä. Kaiuttimen on oltava paritustilassa. `tulos.kaiutin`. Epäonnistuessa kaiutin jää entiselle sovittimelle. Virheet: `sama_sovitin`, `sovitin_taynna`, `ei_loytynyt` |
+| `POST /api/v1/kaiuttimet/{tunnus}/siirra` (0.2.2) | `sovitin` (tunnus, esim. `hci1`), `ylita_suositus` | tehtävä. `vaihe` (0.3.2): `katkaistaan` → `haku` (enintään 90 s, `jaljella_s`) → `paritus` → `yhteys` → `aani` → `valmis`. Paritustila laitetaan päälle vasta vaiheessa `haku`: näytä `selite`. Kaiuttimen `sovitin_nimi` = «USB-sovitin» tai «Laitteen oma Bluetooth». `tulos.kaiutin`. Epäonnistuessa kaiutin jää entiselle sovittimelle. Virheet: `sama_sovitin`, `sovitin_taynna`, `ei_loytynyt` |
 | `POST /api/v1/kaiuttimet/{tunnus}/tarkista` (0.2.2) | – | tehtävä, noin 20–40 s. `tulos.tarkistus`. Virheet: `musiikki_soi`, `ei_yhteytta`, `kaynnissa`, `testi_keskeytyi` |
 | `POST /api/v1/kaiuttimet/{tunnus}/katkaise` | `{}` | `{"kaiutin": {…}}`; ei yhdistetä itsestään ennen `yhdista`-kutsua |
 | `POST /api/v1/kaiuttimet/{tunnus}/kokeile` | `{}` | `{"kaiutin": {…}}`; soittaa lyhyen kokeiluäänen nykyisellä voimakkuudella |

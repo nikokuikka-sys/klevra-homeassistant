@@ -26,8 +26,8 @@ Aloita kaiuttimesta, josta kuuntelet musiikkia eniten.
 
 1. Tuo kaiutin samaan huoneeseen sovittimen kanssa.
 2. Avaa kaiuttimen **Asetukset** ja valitse **Siirrä toiselle sovittimelle**.
-3. Pidä kaiuttimen Bluetooth-painiketta pohjassa, kunnes valo vilkkuu.
-4. Valitse **Valo vilkkuu, siirrä kaiutin**. Odota tekstiä **Kaiutin on siirretty**.
+3. Valitse **Siirrä kaiutin**. Lisäosa katkaisee ensin nykyisen yhteyden.
+4. Kun näyttö pyytää, pidä kaiuttimen Bluetooth-painiketta pohjassa, kunnes valo vilkkuu. Odota tekstiä **Kaiutin on siirretty**.
 5. Valitse **Valmis** ja sitten **Kokeile ääntä**.
 6. Siirrä seuraava kaiutin. Uusi sovitin sopii enintään kolmelle.
 

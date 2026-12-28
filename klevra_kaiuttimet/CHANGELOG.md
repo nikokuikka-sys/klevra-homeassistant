@@ -1,5 +1,14 @@
 # Muutokset
 
+## 0.3.2 (28.12.2026)
+
+- Korjattu **Siirrä toiselle sovittimelle**: yhdistetty kaiutin ei yleensä näy haussa, joten siirto saattoi päättyä tekstiin «Kaiutinta ei löytynyt uudella sovittimella». Nyt nykyinen yhteys katkaistaan ennen hakua.
+- Lisäosa kertoo, milloin Bluetooth-painiketta painetaan. Haku kestää enintään 90 sekuntia, ja jäljellä oleva aika näkyy.
+- Kaiutin ei pääse palaamaan entiselle sovittimelle kesken siirron. Jos siirto ei onnistu, perutaan tai lisäosa sammuu sen aikana, kaiutin yhdistyy takaisin entiselle itsestään.
+- Palohälytys keskeyttää siirron haun, ja hälytys soi heti, kun kaiutin on yhdistynyt takaisin.
+- Kaiuttimen asetuksissa lukee, kummalla sovittimella se on: **USB-sovitin** vai **Laitteen oma Bluetooth**.
+- Uusi kaiutin liitetään itsestään USB-sovittimeen, kun siinä on tilaa, ja muuten laitteen omaan Bluetoothiin. Tulos kertoo, kummalle se liitettiin.
+
 ## 0.3.1 (28.12.2026)
 
 - Palohälytys soi enintään 10,5 minuuttia, vaikka Home Assistant ei vastaa. Aiemmin raja oli noin 90 sekuntia, ja kaiuttimet saattoivat hiljentyä Home Assistantin käynnistyessä uudelleen. Kuittaus katkaisee äänen edelleen heti.

@@ -1,3 +1,3 @@
 """Klevra Kaiuttimet: Bluetooth-kaiuttimet Home Assistantiin."""
 
-VERSIO = "0.3.1"
+VERSIO = "0.3.2"

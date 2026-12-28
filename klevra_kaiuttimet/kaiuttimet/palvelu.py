@@ -32,6 +32,9 @@ YRITYSVALIT = (5, 10, 20, 40, 80, 160, 300)     # sekuntia; viimeinen toistuu
 TIHEAT_YRITYKSET = 3                             # näin monta kertaa puuttuvaa kutsutaan tavalliseen tahtiin myös musiikin aikana
 SOITON_AIKANA_S = 300                           # toisen kaiuttimen soidessa puuttuvaa kutsutaan enintään näin usein: kutsu vie radion sekunneiksi
 AANI_ODOTUS_S = 20
+SIIRTOHAKU_S = 90                               # siirron haku: käyttäjä painaa Bluetooth-painiketta vasta haun alettua
+KATKO_S = 10                                    # näin kauan vanhan yhteyden katkeamista odotetaan ennen siirron hakua
+PARITUSOHJE = "Pidä nyt kaiuttimen Bluetooth-painiketta pohjassa, kunnes valo vilkkuu. Jos valo jo vilkkuu, odota hetki."
 LUKU_RAJA_S = 1                                 # valmiin kuulutuksen luku levyltä: hälytysääni ei odota tätä pidempään
 KAIKKI = "kaikki"                               # kokeilun kohde
 SOITTOVIRHEET = ("musiikki_ei_soi", "aani_patkii")      # voivat olla totta, vaikka kaiutin on yhdistetty; muut virheet eivät
@@ -82,6 +85,7 @@ class Kaiutin:
         self.tieto, self.p = tieto, palvelu
         self.nielu = None
         self.yhdistaa = False
+        self.siirtyy = False            # siirto toiselle sovittimelle on kesken: katko on tahallinen
         self.virhe = None
         self.kerta = 0
         self.yritetty = None            # monotoninen aika edellisestä omasta yrityksestä
@@ -138,7 +142,7 @@ class Kaiutin:
         harvennus = self.p._harvennus_s(self) if odottaa else 0
         return {
             "tunnus": t.tunnus, "nimi": t.nimi, "huone": t.huone, "osoite": t.osoite, "osoite_lyhyt": t.osoite[-5:], "malli": t.malli,
-            "sovitin": polku.split("/")[-2] if polku else None, "tila": tila,
+            "sovitin": polku.split("/")[-2] if polku else None, "sovitin_nimi": self.p.sovitin_nimi(polku.split("/")[-2]) if polku else None, "tila": tila,
             "tila_selite": {"yhdistetty": "Yhdistetty", "yhdistaa": "Yhdistetään…", "katkaistu": "Katkaistu",
                             "ei_tavoitettavissa": "Ei tavoitettavissa"}[tila],
             "pida_hereilla": t.pida_hereilla, "hereilla": self.hereilla(),
@@ -278,6 +282,7 @@ class Palvelu:
         self.virta = virta
         self.kaiuttimet: dict[str, Kaiutin] = {}
         self.tehtavat: dict[str, Tehtava] = {}
+        self._loytosovitin = {}              # viimeisen haun kaiuttimet: osoite → sovittimen osoite. Liitos käyttää samaa
         self._musiikkiavaus = None           # musiikkikanavan avaus taustalla
         self.radio = asyncio.Lock()        # yksi haku, paritus tai yhdistäminen kerrallaan
         self.vedet = {}                    # vesikuulutuksen pyyntö → aika, johon asti se saa toistua, vaikka Home Assistant katoaisi
@@ -344,6 +349,7 @@ class Palvelu:
             if self.bt.auki:
                 kunnossa("bluetooth")
                 self._avaus = (0, 0.0)
+                await self._siivoa_siirrot()
                 return
             syy = "BlueZ ei kerro yhtään laitetta"
         except Exception as e:  # noqa: BLE001 — sivu toimii ja kertoo syyn, vaikka Bluetooth puuttuu
@@ -553,7 +559,7 @@ class Palvelu:
             _LOKI.warning("Kaiutin %s ei ole enää käytettävissä.", k.tieto.tunnus)
             k.nielu = None
             k.laatu.nollaa()                   # uusi yhteys alkaa taas sovitusta laadusta
-            if not k.tieto.katkaistu:
+            if not k.tieto.katkaistu and not k.siirtyy:
                 k.aseta_virhe(Virhe("aani_ei_valmis" if k.bluetooth else "ei_vastaa"))
                 k.mittari.katkesi()
         k.pito.aseta(None, 0)
@@ -686,12 +692,14 @@ class Palvelu:
 
     def hae(self, kesto_s=30, sovitin=None):
         self._vapaa()
-        self.bt.sovitin(sovitin)
+        sovitin = self.bt.sovitin(sovitin or self.oletussovitin())["osoite"]
+        self._loytosovitin = {}
         soi = any(k.soitin.toistin is not None and k.soitin.toistin.kaynnissa for k in self.kaiuttimet.values())
 
         async def tyo(t):
             def tulos(lista, jaljella):
                 t.jaljella_s = jaljella
+                self._loytosovitin.update({x["osoite"].upper(): sovitin for x in lista})
                 t.tulos = {"loydetyt": [{**x, "lisatty": self.varasto.osoitteella(x["osoite"]) is not None} for x in lista]}
             async with self.radio:
                 tulos(await self.bt.hae(kesto_s, tulos, sovitin), 0)
@@ -706,6 +714,17 @@ class Palvelu:
             return None
         return "usb" if "/usb" in polku else "uart" if "tty" in polku or "serial" in polku or "uart" in polku else None
 
+    def sovitin_nimi(self, tunnus):
+        """«USB-sovitin» tai «Laitteen oma Bluetooth». Numero mukaan vain, jos samanlaisia on useita."""
+        nimet = {s["tunnus"]: {"usb": "USB-sovitin", "uart": "Laitteen oma Bluetooth"}.get(self.vayla(s["tunnus"]), "Bluetooth-sovitin") for s in self.bt.sovittimet()}
+        nimi = nimet.get(tunnus, "Bluetooth-sovitin")
+        return f"{nimi} {tunnus}" if list(nimet.values()).count(nimi) > 1 else nimi
+
+    def oletussovitin(self):
+        """Sovitin, kun käyttäjä ei valitse: päällä oleva, jolla on tilaa, USB ensin. Täysi vasta viimeisenä. None = yksikään ei ole päällä."""
+        paalla = [s for s in self.sovittimet() if s["paalla"]]
+        return min(paalla, key=lambda s: (s["lisatty"] >= s["suositus"], s["vayla"] != "usb"))["osoite"] if paalla else None
+
     def sovittimet(self):
         ulos = []
         for s in self.bt.sovittimet():
@@ -718,7 +737,7 @@ class Palvelu:
             elif omat > suositus:
                 huomautus = (f"Tällä sovittimella on {omat} kaiutinta, suositus on {suositus}. Ääni voi pätkiä, kun ne soivat yhtä aikaa. "
                              + ("Siirrä osa toiselle sovittimelle, jos näin käy." if len(self.bt.sovittimet()) > 1 else "Lisää USB-Bluetooth-sovitin, jos näin käy."))
-            ulos.append({"tunnus": s["tunnus"], "osoite": s["osoite"], "nimi": s["nimi"], "paalla": s["paalla"], "vayla": vayla,
+            ulos.append({"tunnus": s["tunnus"], "osoite": s["osoite"], "nimi": s["nimi"], "nimike": self.sovitin_nimi(s["tunnus"]), "paalla": s["paalla"], "vayla": vayla,
                          "yhdistetty": s["yhdistetty"], "lisatty": omat, "suositus": suositus, "huomautus": huomautus})
         return ulos
 
@@ -729,7 +748,7 @@ class Palvelu:
         self._vapaa()
         if self.varasto.osoitteella(osoite):
             raise Virhe("on_jo")
-        polku, d = self.bt.laite(osoite, self.bt.sovitin(sovitin)["osoite"] if sovitin else None)
+        polku, d = self.bt.laite(osoite, self.bt.sovitin(sovitin)["osoite"] if sovitin else self._loytosovitin.get(osoite) or self.oletussovitin())
         if not polku:
             if not self.bt.auki:
                 raise Virhe("bluetooth_ei_vastaa")
@@ -762,13 +781,17 @@ class Palvelu:
                 self.varasto.kaiuttimet.pop(tieto.tunnus, None)
                 await asyncio.shield(self._peru_liitos(k, oli_paritettu))
                 raise
-            t.selite, t.tulos = "Kaiutin on valmis.", {"kaiutin": k.json()}
+            t.tulos = {"kaiutin": k.json()}
+            t.selite = f"Kaiutin on valmis. Sovitin: {t.tulos['kaiutin']['sovitin_nimi']}."
         return self._tehtava("liita", "paritus", "Liitetään kaiutinta…", tyo)
 
     # ── Siirto toiselle sovittimelle ──
 
     def siirra(self, tunnus, sovitin, ylita_suositus=False):
-        """Paritus uudelleen toiselle sovittimelle. Nimi, huone, asetukset ja soitin säilyvät, ja vanha paritus poistetaan vasta, kun ääni toimii."""
+        """Paritus uudelleen toiselle sovittimelle. Nimi, huone, asetukset ja soitin säilyvät, ja vanha paritus poistetaan vasta, kun ääni toimii.
+
+        🔴 Vanha yhteys katkaistaan ennen hakua: yhdistetty kaiutin ei yleensä vastaa hakuun (oikea koti 28.12.2026). Haun ajaksi estetään
+        myös kaiuttimen oma yhteydenotto vanhaan sovittimeen, koska silloin se katoaisi hausta uudelleen."""
         k = self.kaiutin(tunnus)
         self._vapaa()
         uusi, vanha, osoite = self.bt.sovitin(sovitin)["osoite"], k.tieto.sovitin_osoite, k.tieto.osoite
@@ -780,8 +803,8 @@ class Palvelu:
 
         async def tyo(t):
             oli_paritettu = bool((self.bt.sovittimella(osoite, uusi) or {}).get("Paired"))
-            k.yhdistaa = True                       # valvonta ei saa kutsua kaiutinta takaisin vanhalle kesken parituksen
-            siirtyy = valmis = False
+            k.yhdistaa = k.siirtyy = True           # valvonta ei saa kutsua kaiutinta takaisin vanhalle kesken siirron
+            paritetaan = valmis = False
 
             def uudella(*vaaditaan):
                 # 🔴 laite() palauttaa kaiuttimen toiselta sovittimelta, jos uusi on irronnut. Silloin siirto näyttäisi onnistuvan
@@ -790,22 +813,27 @@ class Palvelu:
                 if not d or not all(d.get(x) for x in vaaditaan):
                     raise Virhe("ei_vastaa")
             try:
+                k.tieto.siirto_vanha = vanha
+                self.varasto.tallenna()             # sähkökatko kesken siirron: käynnistys palauttaa entiselle
                 async with self.radio:
+                    await k.kuuluttaja.pysayta()
+                    await self._katkaise_siirtoa_varten(k, vanha)
+                    await self.bt.esta(osoite, uusi, False)
+                    # Vaihe «haku» vasta nyt: ohje näkyy, kun kaiutin on todella irti. Moni kaiutin poistuu paritustilasta katkaisussa.
+                    t.vaihe, t.selite, t.jaljella_s = "haku", PARITUSOHJE, SIIRTOHAKU_S
                     loytyi = []
 
                     def tulos(lista, jaljella):
                         t.jaljella_s = jaljella
+                        if (self.bt.sovittimella(osoite, vanha) or {}).get("Connected"):
+                            self.tausta(self.bt.katkaise(osoite, vanha))      # esto ei toiminut: kaiutin palasi itse vanhalle
                         loytyi[:] = [x for x in lista if x["osoite"].upper() == osoite]
                         return bool(loytyi)
-                    tulos(await self.bt.hae(60, tulos, uusi), None)
+                    tulos(await self.bt.hae(SIIRTOHAKU_S, tulos, uusi), None)
                     if not loytyi:
                         raise Virhe("ei_loytynyt")
-                    siirtyy = True
-                    t.vaihe, t.selite, t.jaljella_s = "paritus", "Liitetään kaiutinta uudelle sovittimelle…", None
-                    await k.kuuluttaja.pysayta()
-                    await self.bt.katkaise(osoite, vanha)
-                    await self._irrota(k)
-                    k.virhe = None
+                    paritetaan = True
+                    t.vaihe, t.selite, t.jaljella_s = "paritus", "Kaiutin löytyi. Liitetään se uudelle sovittimelle…", None
                     uudella()
                     await self.bt.parita(osoite, uusi)
                     uudella()
@@ -815,31 +843,67 @@ class Palvelu:
                 t.vaihe, t.selite = "aani", "Valmistellaan ääntä…"
                 await self._odota_aani(k)
                 uudella("Paired", "Connected")
-                k.tieto.katkaistu, valmis = False, True
+                k.tieto.katkaistu, k.tieto.siirto_vanha, valmis = False, "", True
                 self.varasto.tallenna()
             finally:
                 try:
                     if not valmis:
                         k.tieto.sovitin_osoite = vanha
                         k.kerta, k.seuraava = 0, time.monotonic()      # takaisin entiselle heti
-                        if siirtyy:
-                            await asyncio.shield(self._peru_siirto(k, uusi, oli_paritettu))
+                        t.jaljella_s = None
+                        await asyncio.shield(self._peru_siirto(k, vanha, uusi, oli_paritettu, paritetaan))
                 finally:                            # toinenkaan peruutus ei saa jättää kaiutinta valvonnan ulkopuolelle
-                    k.yhdistaa = False
+                    k.yhdistaa = k.siirtyy = False
                     self._heraa.set()
             k.signaalit.clear()
             if vanha and self.bt.sovittimella(osoite, vanha):
                 async with self.radio:
+                    await self.bt.esta(osoite, vanha, False)       # esto ei saa jäädä sovittimen muistiin parituksen poistuttua
                     if self.bt.sovittimella(osoite, uusi):     # lukkoa odottaessa uusi sovitin on voinut irrota
                         await self.bt.poista(osoite, vanha)
-            t.selite, t.tulos = "Kaiutin on siirretty.", {"kaiutin": k.json()}
-        return self._tehtava("siirra", "haku", "Etsitään kaiutinta uudella sovittimella…", tyo)
+            t.tulos = {"kaiutin": k.json()}
+            t.selite = f"Kaiutin on siirretty. Sovitin: {t.tulos['kaiutin']['sovitin_nimi']}."
+        return self._tehtava("siirra", "katkaistaan", "Katkaistaan nykyinen yhteys. Älä paina vielä mitään.", tyo)
 
-    async def _peru_siirto(self, k, uusi, oli_paritettu):
+    async def _katkaise_siirtoa_varten(self, k, vanha):
+        """Katkaise ja estä paluu, ja odota, että katko on voimassa. Paritus jää vanhalle sovittimelle."""
+        loppu = time.monotonic() + KATKO_S
+        while True:
+            await self.bt.katkaise(k.tieto.osoite, vanha)
+            await self.bt.esta(k.tieto.osoite, vanha, True)
+            if not (self.bt.sovittimella(k.tieto.osoite, vanha) or {}).get("Connected"):
+                break
+            if time.monotonic() >= loppu:
+                raise Virhe("ei_vastaa", "Kaiuttimen nykyinen yhteys ei katkennut. Kaiutinta ei siirretty.")
+            await asyncio.sleep(0.5)
         await self._irrota(k)
         k.virhe = None
-        if self.bt.sovittimella(k.tieto.osoite, uusi):         # ilman tarkistusta poistuisi vanha paritus
+
+    async def _peru_siirto(self, k, vanha, uusi, oli_paritettu, paritetaan):
+        await self.bt.esta(k.tieto.osoite, vanha, False)
+        if paritetaan or not k.bluetooth:           # peruttiin ennen katkoa: kaiutin soi yhä, eikä sitä vaienneta
+            await self._irrota(k)
+        k.virhe = None
+        if paritetaan and self.bt.sovittimella(k.tieto.osoite, uusi):         # ilman tarkistusta poistuisi vanha paritus
             await (self.bt.katkaise if oli_paritettu else self.bt.poista)(k.tieto.osoite, uusi)
+        k.tieto.siirto_vanha = ""
+        self.varasto.tallenna()
+
+    async def _siivoa_siirrot(self):
+        """Lisäosa sammui kesken siirron: kaiutin palaa entiselle sovittimelle, ja keskeneräinen paritus uudelta poistetaan."""
+        for k in list(self.kaiuttimet.values()):
+            t = k.tieto
+            if not t.siirto_vanha or k.siirtyy:
+                continue
+            _LOKI.warning("Kaiuttimen %s siirto jäi kesken. Palataan entiselle sovittimelle.", t.tunnus)
+            t.sovitin_osoite = t.siirto_vanha
+            await self.bt.esta(t.osoite, t.sovitin_osoite, False)
+            if (self.bt.sovittimella(t.osoite, t.sovitin_osoite) or {}).get("Paired"):      # 🔴 ainoaa paritusta ei poisteta
+                for s in self.bt.sovittimet():
+                    if s["osoite"] != t.sovitin_osoite and self.bt.sovittimella(t.osoite, s["osoite"]):
+                        await self.bt.poista(t.osoite, s["osoite"])
+            t.siirto_vanha = ""
+            self.varasto.tallenna()
 
     # ── Tarkista ääni ──
 
@@ -1058,7 +1122,7 @@ class Palvelu:
             def voimassa():
                 return halytys in self.palot
             for t in self.tehtavat.values():
-                if t.tila == "kaynnissa" and (t.laji == "haku" or t.laji == "siirra" and t.vaihe == "haku"):
+                if t.tila == "kaynnissa" and (t.laji == "haku" or t.laji == "siirra" and t.vaihe in ("katkaistaan", "haku")):
                     t.ajo.cancel()             # haku vie radiolta aikaa; alkanut paritus on nopein tie takaisin ääneen
             if self._musiikkiavaus is not None:
                 self._musiikkiavaus.cancel()           # puuttuva kaiutin tarvitsee radion heti, ja puhelutilassakin oleva kaiutin toistaa hälytyksen
@@ -1208,6 +1272,6 @@ class Palvelu:
             self.bt.sovitin()
         except Virhe as v:
             bt_virhe = v.json()
-        return {"versio": VERSIO, "rajapinta": 1, "sovittimet": self.sovittimet(), "bluetooth_virhe": bt_virhe, "musiikki": musiikki,
+        return {"versio": VERSIO, "rajapinta": 1, "sovittimet": self.sovittimet(), "bluetooth_virhe": bt_virhe, "oletussovitin": next((s["tunnus"] for s in self.sovittimet() if s["osoite"] == self.oletussovitin()), None), "musiikki": musiikki,
                 "kaiuttimet": [k.json() for k in ks], "haku": haku,
                 "halytys": {"kaikki_kuuluvat": bool(ks) and not ei, "ei_kuulu": ei, "palo_kaynnissa": bool(self.palo_asti), "vesi_kaynnissa": bool(self.vesi_asti)}}

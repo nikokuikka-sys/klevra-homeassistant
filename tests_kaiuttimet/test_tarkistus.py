@@ -37,7 +37,7 @@ def lyhyt(monkeypatch):
 
 async def kaksi(talo, bluez):
     a, b = bluez.lisaa(Kaiutin(A, "E")), bluez.lisaa(Kaiutin(B, "E"))
-    x, y = await talo.lisaa(a, "Kylpyhuone"), await talo.lisaa(b, "Eteinen", ylita_suositus=True)
+    x, y = await talo.lisaa(a, "Kylpyhuone"), await talo.lisaa(b, "Eteinen", sovitin="hci0", ylita_suositus=True)
     await odota(lambda: all(k.nielu for k in talo.p.kaiuttimet.values()))
     return a, b, x["tunnus"], y["tunnus"]
 
@@ -270,7 +270,7 @@ async def test_irronnut_sovitin_ei_vie_vanhaa_paritusta(talo, bluez, monkeypatch
             await odota(lambda: not bt.sovittimella(A, HCI1), 3)
     monkeypatch.setattr(bt, kohta, ja_irtoaa)
     t = await talo.valmis(await talo("POST", f"kaiuttimet/{x['tunnus']}/siirra", {"sovitin": "hci1"}), 60)
-    assert irti and t["tila"] == "virhe" and t["virhe"]["koodi"] == "ei_vastaa", t
+    assert irti and t["tila"] == "virhe" and t["virhe"]["koodi"] == ("ei_sovitinta" if hetki == "ennen_paritusta" else "ei_vastaa"), t
     # Ääntä odottaessa yhteys uusitaan kerran, kuten aina: viimeinen tarkistus hylkää silti siirron.
     assert not turhat or hetki == "aanta_odottaessa", turhat
 
@@ -328,17 +328,203 @@ async def test_kaksi_peruutusta_ei_jata_kaiutinta_valvomatta(talo, bluez, monkey
     await odota(palasi, 12, "valvonta yhdistää kaiuttimen takaisin")
 
 
-async def test_palohalytys_keskeyttaa_siirron_haun(talo, bluez):
+@pytest.mark.parametrize("palaa_itse", [False, True])
+async def test_palohalytys_keskeyttaa_siirron_haun(talo, bluez, palaa_itse):
+    """Kaiutin on haun aikana irti: hälytys palauttaa sen entiselle heti ja soi siitä."""
     k, x = await siirrettava(talo, bluez)
-    k.paritustila = False
+    k.paritustila, k.palaa_itse = False, palaa_itse
     t = await talo("POST", f"kaiuttimet/{x['tunnus']}/siirra", {"sovitin": "hci1"})
     await odota(lambda: bluez.haku.get("/org/bluez/hci1"))
+    assert k.moduuli is None
+    alku = time.monotonic()
+    await talo("POST", "kuulutus", {"laji": "palo"})
+    await odota(lambda: k.moduuli is not None, 5, "kaiutin palaa heti")
     async with Kuuntelija(k) as n:
-        await talo("POST", "kuulutus", {"laji": "palo"})
-        await odota(lambda: voima(n.data[-9600:], 3000) > 500, 3, "hälytys kuuluu entisen sovittimen kautta")
+        await odota(lambda: voima(n.data[-9600:], 3000) > 500, 5, "hälytys kuuluu entisen sovittimen kautta")
+    assert time.monotonic() - alku < 7
     assert (await talo.valmis(t))["tila"] != "valmis"
     await odota(lambda: not bluez.haku.get("/org/bluez/hci1"), 5, "haku pysähtyi")
     assert VANHA in bluez.tunnetut
+
+
+# ── Oikean kodin vika 28.12.2026: yhdistetty kaiutin ei vastaa toisen sovittimen hakuun ──
+
+async def tehtava(talo, v):
+    return (await talo("GET", f"tehtavat/{v[1]['tehtava']['id']}"))[1]["tehtava"]
+
+
+def estetty(bluez, polku=VANHA):
+    return bool(bluez.tunnetut.get(polku, {}).get("Blocked"))
+
+
+async def palasi_entiselle(talo, bluez, x):
+    async def palasi():
+        y = await talo.kaiutin(x["tunnus"])
+        return y["tila"] == "yhdistetty" and y["sovitin"] == "hci0" and y["halytys"]["kuuluu"]
+    await odota(palasi, 12, "kaiutin palaa entiselle sovittimelle itsestään")
+    assert bluez.tunnetut[VANHA]["Paired"] and not estetty(bluez) and not bluez.tunnetut.get(UUSI, {}).get("Paired")
+    assert talo.p.kaiuttimet[x["tunnus"]].tieto.siirto_vanha == ""
+
+
+async def test_tynka_yhdistetty_ei_nay_toisen_sovittimen_haussa(talo, bluez):
+    k, _x = await siirrettava(talo, bluez)
+    assert not await talo.p.bt.hae(2, lambda *_: False, HCI1)
+    k.paritustila = True
+    bluez.katkea(k)
+    talo.p.kaiuttimet[_x["tunnus"]].yhdistaa = True
+    assert await talo.p.bt.hae(2, lambda *_: False, HCI1)
+
+
+@pytest.mark.parametrize("palaa_itse", [False, True])
+async def test_siirto_katkaisee_ensin_ja_pyytaa_sitten_paritustilaa(talo, bluez, monkeypatch, palaa_itse):
+    k, x = await siirrettava(talo, bluez)
+    k.palaa_itse, k.poistuu_paritustilasta = palaa_itse, True
+    katkaise, jatka = talo.p.bt.katkaise, asyncio.Event()
+
+    async def hidas(*a):
+        await jatka.wait()
+        await katkaise(*a)
+    monkeypatch.setattr(talo.p.bt, "katkaise", hidas)
+    v = await talo("POST", f"kaiuttimet/{x['tunnus']}/siirra", {"sovitin": "hci1"})
+    await asyncio.sleep(0.5)
+    t = await tehtava(talo, v)
+    assert t["vaihe"] == "katkaistaan" and "vilkkuu" not in t["selite"], "painiketta ei pyydetä ennen kuin yhteys on poikki"
+    assert not bluez.haku.get("/org/bluez/hci1")
+    jatka.set()
+
+    async def haku():
+        t = await tehtava(talo, v)
+        return t if t["vaihe"] == "haku" else None
+    t = await odota(haku, 8)
+    assert "vilkkuu" in t["selite"] and 80 < t["jaljella_s"] <= 90 and not bluez.tunnetut[VANHA]["Connected"]
+    y = await talo.kaiutin(x["tunnus"])
+    assert y["virhe"] is None and not y["halytys"]["kuuluu"] and talo.p.kaiuttimet[x["tunnus"]].pito.soi is False
+    await asyncio.sleep(2.5)                  # valvonta ja kaiutin itse saavat yrittää
+    assert not bluez.tunnetut[VANHA]["Connected"] and bluez.tunnetut[VANHA]["Paired"], "paritus säilyy, yhteys ei palaa"
+    k.paritustila = True                      # käyttäjä painaa painiketta vasta nyt
+    t = await talo.valmis(v)
+    assert t["tila"] == "valmis" and t["selite"] == "Kaiutin on siirretty. Sovitin: Bluetooth-sovitin hci1.", t
+    assert VANHA not in bluez.tunnetut and not bluez.jaaneet_estot and (await talo.kaiutin(x["tunnus"]))["tila"] == "yhdistetty"
+
+
+@pytest.mark.parametrize("paatos", ["aika", "peru"])
+async def test_haun_jalkeen_kaiutin_palaa_ja_esto_poistuu(talo, bluez, monkeypatch, paatos):
+    k, x = await siirrettava(talo, bluez)
+    k.paritustila = False
+    monkeypatch.setattr("kaiuttimet.palvelu.SIIRTOHAKU_S", 2 if paatos == "aika" else 90)
+    v = await talo("POST", f"kaiuttimet/{x['tunnus']}/siirra", {"sovitin": "hci1"})
+    await odota(lambda: bluez.haku.get("/org/bluez/hci1"))
+    assert estetty(bluez)
+    if paatos == "peru":
+        assert (await talo("DELETE", f"tehtavat/{v[1]['tehtava']['id']}"))[1]["tehtava"]["tila"] == "peruttu"
+    else:
+        t = await talo.valmis(v)
+        assert t["virhe"]["koodi"] == "ei_loytynyt" and all(s in t["virhe"]["ohje"] for s in ("laturiin", "käynnistä", "puhelimesta")), t
+    await palasi_entiselle(talo, bluez, x)
+
+
+async def test_yhteys_ei_katkea_ei_haeta(talo, bluez, monkeypatch):
+    _k, x = await siirrettava(talo, bluez)
+    monkeypatch.setattr("kaiuttimet.palvelu.KATKO_S", 1)
+
+    async def ei(*_a):
+        pass
+    monkeypatch.setattr(talo.p.bt, "katkaise", ei)
+    esta = talo.p.bt.esta
+    monkeypatch.setattr(talo.p.bt, "esta", lambda o, s, paalla: ei() if paalla else esta(o, s, paalla))
+    t = await talo.valmis(await talo("POST", f"kaiuttimet/{x['tunnus']}/siirra", {"sovitin": "hci1"}))
+    assert t["tila"] == "virhe" and "ei katkennut" in t["virhe"]["viesti"], t
+    assert not any(p.endswith("hci1") and j == "StartDiscovery" for p, j, _r in bluez.kutsut)
+    await palasi_entiselle(talo, bluez, x)
+
+
+@pytest.mark.parametrize("kohta", ["haku", "paritettu"])
+@pytest.mark.parametrize("tapa", ["hallittu", "virta_poikki"])
+async def test_uudelleenkaynnistys_kesken_siirron(talo, bluez, monkeypatch, tapa, kohta):
+    """Virran katketessa siivousta ei ehditä tehdä: esto, uusi paritus ja siirtomerkintä jäävät levylle ja BlueZiin."""
+    k, x = await siirrettava(talo, bluez)
+    parita = talo.p.bt.parita
+
+    async def jumissa(*a):
+        await parita(*a)
+        await asyncio.sleep(60)
+    monkeypatch.setattr(talo.p.bt, "parita", jumissa)
+    k.paritustila = kohta == "paritettu"
+    await talo("POST", f"kaiuttimet/{x['tunnus']}/siirra", {"sovitin": "hci1"})
+    await odota(lambda: bluez.tunnetut.get(UUSI, {}).get("Paired") if kohta == "paritettu" else bluez.haku.get("/org/bluez/hci1"))
+    assert estetty(bluez)
+    polku = talo.asetukset.data / "kaiuttimet.json"
+    levy = polku.read_text()
+    assert "siirto_vanha" in levy
+    if tapa == "virta_poikki":
+        async def ei(*_a):
+            pass
+        monkeypatch.setattr(talo.p, "_peru_siirto", ei)
+    await talo.kiinni()
+    if tapa == "virta_poikki":
+        polku.write_text(levy.replace(f'"sovitin_osoite": "{HCI0}"', f'"sovitin_osoite": "{HCI1}"'))     # tallennus osui parituksen jälkeen
+        bluez.haku.clear()
+        assert estetty(bluez)
+    await talo.auki()
+    await palasi_entiselle(talo, bluez, x)
+
+
+async def test_kaynnistys_ei_poista_ainoaa_paritusta(talo, bluez):
+    """Merkintä jäi, mutta entisellä sovittimella ei ole paritusta (sovitin irti): toista paritusta ei poisteta."""
+    _k, x = await siirrettava(talo, bluez)
+    tieto = talo.p.kaiuttimet[x["tunnus"]].tieto
+    tieto.siirto_vanha = HCI1
+    talo.p.varasto.tallenna()
+    await talo.kiinni()
+    await talo.auki()
+    assert bluez.tunnetut[VANHA]["Paired"]
+
+
+# ── Lisäys ilman sovittimen valintaa (sovellus ei lähetä sitä) ──
+
+@pytest.mark.parametrize("vaylat,omalla,pois,odotus", [
+    (("uart", "usb"), 0, None, "hci1"), (("usb", "uart"), 0, None, "hci0"),      # USB ensin, järjestyksestä riippumatta
+    (("uart", "usb"), 3, None, "hci0"),                                          # USB täynnä: laitteen oma, jolla on tilaa
+    (("uart", "usb"), 4, None, "hci1"),                                          # kaikki täynnä: USB
+    (("uart", "usb"), 0, "hci1", "hci0"),                                        # USB pois päältä
+])
+async def test_oletussovitin(talo, monkeypatch, vaylat, omalla, pois, odotus):
+    from types import SimpleNamespace as N
+    monkeypatch.setattr(talo.p, "vayla", dict(zip(("hci0", "hci1"), vaylat)).get)
+    aidot = talo.p.bt.sovittimet
+    monkeypatch.setattr(talo.p.bt, "sovittimet", lambda: [{**s, "paalla": s["tunnus"] != pois} for s in aidot()])
+    monkeypatch.setattr(talo.p.varasto, "kaiuttimet", {str(i): N(sovitin_osoite=HCI1 if i < 3 else HCI0) for i in range(omalla)})
+    assert talo.p.oletussovitin() == {"hci0": HCI0, "hci1": HCI1}[odotus]
+    monkeypatch.setattr(talo.p.varasto, "kaiuttimet", {})
+
+
+@pytest.mark.parametrize("muuttuu", [False, True])
+async def test_lisays_ilman_sovitinta_usb_sovittimelle(talo, bluez, monkeypatch, muuttuu):
+    """Kaiutin näkyy kummallakin. Haku ja liitos käyttävät samaa sovitinta, vaikka oletus vaihtuisi niiden välissä."""
+    k = bluez.lisaa(Kaiutin(A, "E"))
+    await talo.p.hae(1, "hci0").ajo                    # vanha havainto jää laitteen omalle sovittimelle
+    bluez.lisaa(k, "hci1")
+    monkeypatch.setattr(talo.p, "vayla", {"hci0": "uart", "hci1": "usb"}.get)
+    assert (await talo("GET", "tila"))[1]["oletussovitin"] == "hci1"
+    bluez.kutsut.clear()
+    t = talo.p.hae(1)
+    await t.ajo
+    assert [p for p, j, _r in bluez.kutsut if j == "StartDiscovery"] == ["/org/bluez/hci1"] and t.tulos["loydetyt"][0]["sovitin"] == "hci1"
+    if muuttuu:
+        monkeypatch.setattr(talo.p, "oletussovitin", lambda: HCI0)
+    t = await talo.valmis(await talo("POST", "kaiuttimet", {"osoite": A, "nimi": "Eteinen"}))
+    assert t["selite"] == "Kaiutin on valmis. Sovitin: USB-sovitin." and t["tulos"]["kaiutin"]["sovitin"] == "hci1", t
+    assert [p for p, j, _r in bluez.kutsut if j == "Pair"] == [UUSI]
+
+
+async def test_sovittimen_nimi_kortissa(talo, bluez, monkeypatch):
+    _k, x = await siirrettava(talo, bluez)
+    monkeypatch.setattr(talo.p, "vayla", {"hci0": "uart", "hci1": "usb"}.get)
+    assert (await talo.kaiutin(x["tunnus"]))["sovitin_nimi"] == "Laitteen oma Bluetooth"
+    t = await talo.valmis(await talo("POST", f"kaiuttimet/{x['tunnus']}/siirra", {"sovitin": "hci1"}))
+    assert t["selite"] == "Kaiutin on siirretty. Sovitin: USB-sovitin." and t["tulos"]["kaiutin"]["sovitin_nimi"] == "USB-sovitin"
+    monkeypatch.setattr(talo.p, "vayla", lambda _t: "usb")
+    assert [s["nimike"] for s in talo.p.sovittimet()] == ["USB-sovitin hci0", "USB-sovitin hci1"]
 
 
 async def test_tayteen_sovittimeen_vain_omalla_valinnalla(talo, bluez):

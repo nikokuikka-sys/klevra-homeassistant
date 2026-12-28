@@ -215,8 +215,14 @@ async def test_tarkista_ja_siirra(koti, bluez, sivu, monkeypatch):  # noqa: F811
     await s.get_by_role("button", name="Siirrä toiselle sovittimelle").click(timeout=8000)
     await expect(s.get_by_text("Siirron aikana kaiuttimesta ei kuulu hälytystä")).to_be_visible()
     await kuva(s, "18-siirra")
-    await s.get_by_role("button", name="Valo vilkkuu, siirrä kaiutin").click()
+    k.poistuu_paritustilasta = True
+    await s.get_by_role("button", name="Siirrä kaiutin", exact=True).click()
+    await expect(s.get_by_text("kunnes valo vilkkuu")).to_be_visible(timeout=8000)
+    await expect(s.get_by_text("Aikaa jäljellä noin")).to_be_visible()
+    await kuva(s, "18b-paina-nyt")
+    k.paritustila = True
     await expect(s.get_by_text("Kaiutin on siirretty")).to_be_visible(timeout=20000)
+    await expect(s.get_by_text("Sovitin: Bluetooth-sovitin hci1. Kokeile vielä")).to_be_visible()
     await kuva(s, "19-siirretty")
     await s.get_by_role("button", name="Valmis").click()
     assert next(iter(koti.p.kaiuttimet.values())).tieto.sovitin_osoite == "00:00:5E:00:53:02"

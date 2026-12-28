@@ -266,11 +266,14 @@ class Bluetooth:
 
     def sovittimella(self, osoite, sovitin_osoite):
         """Laitteen tiedot juuri tällä sovittimella tai None. `laite` palauttaisi toisen sovittimen laitteen."""
+        return self._tarkka(osoite, sovitin_osoite)[1]
+
+    def _tarkka(self, osoite, sovitin_osoite):
         for polku, o in self.oliot.items():
             d = o.get(LAITE)
             if d and str(d.get("Address")).upper() == osoite and self.oliot.get(polku.rsplit("/", 1)[0], {}).get(SOVITIN, {}).get("Address") == sovitin_osoite:
-                return d
-        return None
+                return polku, d
+        return None, None
 
     def akku(self, osoite):
         polku, _ = self.laite(osoite)
@@ -388,6 +391,7 @@ class Bluetooth:
         polku, d = self.laite(osoite, sovitin_osoite)
         if not polku or not d.get("Paired"):
             raise Virhe("paritus_epaonnistui")
+        await self._esto(polku, d, False)      # kesken jäänyt siirto (virta poikki) ei saa jättää kaiutinta estetyksi
         # 🔴 `Connected` ei riitä: heti parituksen jälkeen se on tosi, vaikka ääniyhteyttä ei ole, ja kaiutin katkaisee tyhjän yhteyden parissa
         # sekunnissa (oikea koti 27.12.2026). Connect avaa puuttuvan ääniyhteyden, ja valmiiseen yhteyteen BlueZ vastaa AlreadyConnected.
         for yritys in range(YHTEYS_YRITYKSET):
@@ -423,6 +427,18 @@ class Bluetooth:
                 await self._kutsu(polku, LAITE, "Disconnect", aikaraja=10)
             except _BluezVirhe as e:
                 _LOKI.info("Katkaisu (%s): %s", osoite[-5:], e)
+
+    async def esta(self, osoite, sovitin_osoite, paalla):
+        """Estä tai salli kaiuttimen oma yhteydenotto tähän sovittimeen (Device1.Blocked). Paritus säilyy.
+        🔴 BlueZ muistaa eston uudelleenkäynnistyksen yli, ja estettyyn kaiuttimeen ei saa yhteyttä: `yhdista` purkaa sen aina."""
+        await self._esto(*self._tarkka(osoite, sovitin_osoite), paalla)
+
+    async def _esto(self, polku, d, paalla):
+        if polku and bool(d.get("Blocked")) != paalla:
+            try:
+                await self._kutsu(polku, OMINAISUUDET, "Set", "ssv", [LAITE, "Blocked", Variant("b", paalla)], aikaraja=10)
+            except _BluezVirhe as e:
+                _LOKI.warning("Yhteyden %s ei onnistunut (%s): %s", "esto" if paalla else "salliminen", str(d.get("Address"))[-5:], e)
 
     async def poista(self, osoite, sovitin_osoite=None):
         polku, _ = self.laite(osoite, sovitin_osoite)
