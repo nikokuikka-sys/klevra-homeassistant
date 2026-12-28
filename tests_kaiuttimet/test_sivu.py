@@ -235,7 +235,7 @@ async def test_kunto_alusta_vertailu_ja_lisatiedot(koti, bluez, sivu):  # noqa: 
     m, alku = k.mittari, int(k.mittari._kello()) - 540
     m.korit.extend({"s": alku + i, "klo": 1798470420 + i, "puskuri": 300, **({"radio": 1} if i % 2 else {})} for i in range(540))
     await s.reload()
-    await s.get_by_role("button", name="Asetukset").first.click()
+    await s.get_by_text("Asetukset", exact=True).click(timeout=8000)
     await s.get_by_role("button", name="Äänen kunto").click()
     await expect(s.get_by_text("alkaen, 9 min soittoa")).to_be_visible()
     assert await s.get_by_text("Häiriöt ennen").count() == 0
