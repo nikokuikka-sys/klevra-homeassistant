@@ -59,6 +59,11 @@ Moni kaiutin sammuu itsestään, kun ääntä ei kuulu. Jos kaiutin on aina latu
 - Lisäosa ei näe, onko kaiutin laturissa. Se varoittaa, jos akku laskee, ja pitää pitoäänen tauolla, kun akku on enintään 20 % eikä nouse. Kumpikin toimii vain, kun kaiutin kertoo akkunsa.
 - Sammunut kaiutin yhdistyy itsestään, kun kytket siihen virran. Se voi kestää 5 minuuttia. **Yhdistä nyt** nopeuttaa.
 
+## Säädä sointia
+
+Avaa Klevra Home -sovelluksessa kaiuttimen sivu ja valitse **Sointi**. Säätö koskee vain tästä kaiuttimesta kuuluvaa musiikkia. Hälytykset ja Klevran
+kuulutukset soivat ilman säätöä. Jos yhteys Klevraan katkeaa minuutiksi, sointi on tauolla ja palaa itsestään.
+
 ## Home Assistantin oletusulostulo
 
 Home Assistant valitsee juuri yhdistyneen Bluetooth-kaiuttimen oletusulostuloksi, jolloin muiden lisäosien äänet siirtyisivät siihen. Lisäosa palauttaa

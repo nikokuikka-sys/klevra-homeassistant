@@ -23,6 +23,7 @@ Kuvaan asennetaan alla olevat paketit muuttamattomina. Python-pakettien lisenssi
 | mashumaro | Apache-2.0 |
 | multidict | Apache-2.0 |
 | noiseprotocol | MIT |
+| numpy | BSD-3-Clause, osat 0BSD, MIT, Zlib ja CC0-1.0 |
 | propcache | Apache-2.0 |
 | pulsectl | MIT |
 | pycparser | BSD-3-Clause |

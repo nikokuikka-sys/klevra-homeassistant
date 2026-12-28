@@ -159,3 +159,12 @@ Mikä taso riittää millekin mallille, ei ole tiedossa.
   vähintään 5 prosenttiyksikköä. Sama koskee lisäosan käynnistystä, jolloin suunta ei ole tiedossa. Kaiutin, joka ei kerro akkuaan, ei saa taukoa eikä varoitusta.
 - **Uudelleen käynnistetty kaiutin** yhdistyy heti, jos se ottaa itse yhteyden viimeisimpään laitteeseen [todettu tynkäradiolla]. Muuten lisäosa yrittää itse,
   pitkän sammutuksen jälkeen enintään 5 minuutin välein. **Yhdistä nyt** yrittää heti.
+
+## Sointi (0.4.0)
+
+- Basso on matala hylly 120 Hz, keskiäänet huippu 1 kHz (Q 0,7) ja diskantti korkea hylly 5 kHz, enintään ±6 dB. Tasoa lasketaan ennalta käyrän huipun verran [todettu: täysi siniaalto ei leikkaudu].
+- **Kuorma:** kehityskoneella noin 0,6 % yhdestä ytimestä kaiutinta kohden [todettu]. **Raspberry Pi 4:llä mittaus oikeassa kodissa on tekemättä** [mitattava]; arvio on 2–3 %.
+  Suodin kytkeytyy pois, jos se vie yli 30 % äänen kestosta kuuden sekunnin ajan, tai jos puskuri tyhjenee kolmesti minuutissa ja suotimen osuus on yli 10 %.
+- numpy ladataan vasta, kun ensimmäinen kaiutin saa muun kuin tasaisen soinnin. Muistia kuluu silloin noin 16 Mt lisää kehityskoneella [todettu].
+- **Muun automaation kuulutus** suoraan Music Assistantin kautta kuuluu soinnin läpi kuten musiikki. Klevran omat kuulutukset eivät.
+- Yhteyden katkettua sointi on vielä enintään 60 sekuntia käytössä. Jos hälytys tulee juuri silloin Music Assistantin kautta, se voi soida esivaimennuksen verran hiljempaa.

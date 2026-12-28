@@ -43,6 +43,7 @@ MA_VAHINTAAN = (2, 11)         # vanhempi Music Assistant ei hyväksy lisäosan 
 SIIRTO_VAHINTAAN = (0, 2, 2)   # lisäosan versio, josta alkaen kaiuttimen voi siirtää toiselle sovittimelle
 VALMISTAJA = "Klevra Home"     # lisäosan soittimien valmistaja laiterekisterissä (RAJAPINTA.md: soitin.valmistaja)
 TUNNETUT_VALI = timedelta(minutes=1)
+SYKE_VALI = timedelta(seconds=20)   # lisäosa jättää soinnin pois, kun yhteyttä ei ole ollut 60 sekuntiin (hälytyksen varatie)
 TUORE_S = 150                  # tätä vanhempi tieto ei kerro, kuuluuko hälytys
 SAUNA_KERAYS_S = 1.5           # automaatio kutsuu usein jokaista kaiutinta erikseen
 SAUNA_TOISTO_S = 10
@@ -130,6 +131,26 @@ def _hereilla(k):
                                                               "huomautus": teksti(h.get("huomautus")), "varoitus": _virhe(h.get("varoitus"))}}
 
 
+SOINTI = ("basso", "keski", "diskantti")
+SOINTI_RAJA = 6
+_VALINTA = re.compile(r"^[a-z0-9_]{1,30}$")
+
+
+def _sointi(k):
+    """Basso, keskiäänet ja diskantti (lisäosa 0.4.0). Vanhempi lisäosa ei anna kenttää: se jää pois, eikä sovellus näytä riviä."""
+    s = k.get("sointi")
+    if not isinstance(s, dict) or any(type(s.get(n)) is not int or abs(s[n]) > SOINTI_RAJA for n in SOINTI):
+        return {}
+    v = s.get("valinta")
+    return {"sointi": {**{n: s[n] for n in SOINTI}, "valinta": v if isinstance(v, str) and _VALINTA.match(v) else None,
+                       "tila": teksti(s.get("tila"), 20), "selite": teksti(s.get("selite")), "raja": SOINTI_RAJA}}
+
+
+def _saadetty(k):
+    s = _sointi(k).get("sointi")
+    return bool(s) and any(s[n] for n in SOINTI)
+
+
 def kunto_ulos(d):
     """Lisäosan äänen kunto sovellukselle. `luvut` jää pois: sen kentät voivat muuttua."""
     rivit = d.get("havainnot")
@@ -181,7 +202,7 @@ def kaiutin_ulos(k, media_player=None):
         "viive_ms": _luku(k.get("viive_ms")) or 0, "akku": _luku(k.get("akku")),
         "halytys": {"kuuluu": h.get("kuuluu") is True, "syy": teksti(h.get("syy"), 40), "selite": teksti(h.get("selite"))},
         "virhe": _virhe(k.get("virhe")), "uusi_yritys_s": _luku(k.get("uusi_yritys_s")), "sovitin": _sovitinnro(k.get("sovitin")),
-        **_hereilla(k),
+        **_hereilla(k), **_sointi(k),
     }
 
 
@@ -340,6 +361,7 @@ class Kaiuttimet:
         self._musiikki = (None, None)   # (luettu, musiikki.py:n tila)
         self._musiikkityo = None
         self._purut = []
+        self._soinnit = set()         # kaiuttimet, joilla on muu kuin tasainen sointi: niiden vuoksi ilmoittaudutaan lisäosalle
         self._luettu = None           # milloin lista luettiin lisäosasta; None = ei luettu tai viimeisin luku epäonnistui
         self.varoitus = None          # lisäosan huomautus viimeisimmästä kuulutuksesta
 
@@ -384,6 +406,7 @@ class Kaiuttimet:
 
         self._purut.append(self.hass.bus.async_listen("call_service", kuuntele))
         self._purut.append(async_track_time_interval(self.hass, self._paivita_ajastettu, TUNNETUT_VALI))
+        self._purut.append(async_track_time_interval(self.hass, self._syke, SYKE_VALI))
         self._tausta(self._paivita_ajastettu(), "klevra_kaiuttimet_alku")
 
     def lopeta(self):
@@ -623,6 +646,7 @@ class Kaiuttimet:
             self._luettu = None
             return False
         self._luettu = self._kello()
+        self._soinnit = {str(k["tunnus"]) for k in data.get("kaiuttimet") or [] if isinstance(k, dict) and k.get("tunnus") and _saadetty(k)}
         return True
 
     @staticmethod
@@ -669,6 +693,43 @@ class Kaiuttimet:
             await self.paivita()
         except Exception as e:  # noqa: BLE001 — lista on apu, ei edellytys
             _LOGGER.debug("Klevra-kaiuttimet: listan päivitys ei onnistunut (%s)", type(e).__name__)
+
+    async def _syke(self, _nyt=None):
+        """Ilmoittaudu lisäosalle, kun jollakin kaiuttimella on sointi. Tasaisista ja vanhasta lisäosasta ei synny liikennettä."""
+        if not self.kaytossa or not self._soinnit or self._asentaa():
+            return
+        try:
+            await self._http("GET", "/syke")
+        except EiVastaa:
+            pass                      # lisäosa jättää soinnin itse pois
+
+    def _muista_sointi(self, k):
+        (self._soinnit.add if _saadetty(k) else self._soinnit.discard)(str(k.get("tunnus")))
+
+    async def sointi(self, tiedot):
+        """{tunnus, basso, keski, diskantti, valinta?} tai {tunnus, vertaa: "ennen"|"nyt"}. Koskee vain tämän kaiuttimen musiikkia."""
+        polku = "/kaiuttimet/" + self._polku(tiedot)
+        if tiedot.get("vertaa") is not None:
+            if tiedot["vertaa"] not in ("ennen", "nyt") or any(tiedot.get(n) is not None for n in (*SOINTI, "valinta")):
+                raise KaiutinVirhe("vaara_pyynto")
+            runko = {"vertaa": tiedot["vertaa"]}
+        else:
+            runko = {n: tiedot.get(n) for n in SOINTI}
+            if any(type(x) is not int or abs(x) > SOINTI_RAJA for x in runko.values()):
+                raise KaiutinVirhe("vaara_pyynto")
+            if (v := tiedot.get("valinta")) is not None:
+                if not isinstance(v, str) or not _VALINTA.match(v):
+                    raise KaiutinVirhe("vaara_pyynto")
+                runko["valinta"] = v
+        try:
+            data = await self._kutsu("POST", polku + "/sointi", runko)
+        except KaiutinVirhe as e:
+            if str(e) != "ei_loydy":
+                raise
+            await self._kutsu("GET", polku)             # poistettu kaiutin vai vanha lisäosa
+            raise KaiutinVirhe("lisaosa_vanha", "Sointi vaatii uudemman Klevra Kaiuttimet -version.",
+                               "Päivitä se: Asetukset → Home Assistant → Tila ja päivitys.") from None
+        return self._yksi(data)
 
     async def tila(self, _tiedot=None):
         """Sivun tila ja ohjatun käyttöönoton seuraava vaihe."""
@@ -823,6 +884,7 @@ class Kaiuttimet:
         k = data.get("kaiutin")
         if not isinstance(k, dict):
             raise KaiutinVirhe("lisaosa_ei_vastaa")
+        self._muista_sointi(k)
         return {"kaiutin": self._ulos(k)}
 
     async def aseta(self, tiedot, kentat=("nimi", "huone", "viive_ms", "pida_hereilla")):

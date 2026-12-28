@@ -137,6 +137,11 @@ Kaikki yhdellä kutsulla. Kysy 3–5 s välein, kun näkymä on auki.
   - `varoitus`: `null` tai `{koodi: "akku_laskee", viesti, ohje}`. Akku on laskenut vähintään 15 prosenttiyksikköä, tai se laskee ja on enintään 20 %.
     Kun pitoääni on tauolla akun vuoksi, varoitus on aina mukana.
     Bluetooth ei kerro, onko kaiutin laturissa, vain prosentin. Kun `akku` on `null`, varoitusta ei voi tulla: kerro se asetuksen alla.
+- `sointi` (0.4.0): `{basso, keski, diskantti, valinta, tila, selite, raja}`, arvot kokonaisia desibelejä −`raja`…`raja`. **Jos kenttä puuttuu tai on `null`, älä näytä säätöä.**
+  - `valinta`: valmiin valinnan tunnus, jonka kutsuja antoi arvojen kanssa, tai `null`. Lisäosa vain muistaa sen: valintojen nimet ja arvot tulevat Klevran palvelimelta.
+  - `tila`: `pois` (tasainen) | `paalla` | `vertailu` («Ennen» kuuluu) | tauolla: `halytys`, `kuulutus`, `yhteys` | kytketty pois: `kuorma`, `vika`. Näytä `selite`, kun se ei ole `null`.
+  - 🔴 Sointi koskee vain musiikkivirtaa. Se ohitetaan heti palo- ja vesihälytyksessä, kun viimeisin kuulutus ei kuulunut lisäosan kautta, ja kun hyväksyttyä pyyntöä
+    omalla avaimella ei ole tullut 60 sekuntiin. Hälytys voi silloin tulla Music Assistantin kautta samaa reittiä kuin musiikki. Lisäosan oma sivu ei ole tällainen pyyntö.
 - Pitoääni ei vaikuta kenttiin `soi`, `voimakkuus` ja `mykistetty`.
 - `virhe`: `{koodi, viesti, ohje, aika}` viimeisimmästä virheestä tai `null`. `uusi_yritys_s`: sekunteja seuraavaan automaattiseen yritykseen tai `null`.
   `odottaa_musiikkia` (0.1.5 alkaen): yritys odottaa, koska musiikki soi toisesta kaiuttimesta. `yhdista` ei odota.
@@ -180,6 +185,8 @@ sen laitteen Bluetooth-asetukset ja valitse Unohda tai Katkaise. Laita kaiutin s
 |---|---|---|
 | `GET /api/v1/kaiuttimet/{tunnus}` | | `{"kaiutin": {…}}` |
 | `PATCH /api/v1/kaiuttimet/{tunnus}` | mikä tahansa näistä: `nimi`, `huone`, `voimakkuus` 0–100, `mykistetty`, `viive_ms` 0–2000, `pida_hereilla` (true/false) | `{"kaiutin": {…}}` |
+| `POST /api/v1/kaiuttimet/{tunnus}/sointi` (0.4.0) | `{"basso": 4, "keski": 0, "diskantti": -1, "valinta": "bassoa"}`, `valinta` valinnainen (`a-z0-9_`, enintään 30). Tai `{"vertaa": "ennen" \| "nyt"}`: «ennen» on sama taso ilman säätöä ja palaa itsestään 60 s kuluttua | `{"kaiutin": {…}}`. Virhe `sointi_ei_toimi` |
+| `GET /api/v1/syke` (0.4.0) | | `{"ok": true}`. Integraatio kutsuu 20 s välein, kun jollakin kaiuttimella on sointi |
 | `POST /api/v1/kaiuttimet/{tunnus}/yhdista` | `{}` | 202 tehtävä (`laji: "yhdista"`) |
 | `POST /api/v1/kaiuttimet/{tunnus}/siirra` (0.2.2) | `sovitin` (tunnus, esim. `hci1`), `ylita_suositus` | tehtävä. `vaihe` (0.3.2): `katkaistaan` → `haku` (enintään 90 s, `jaljella_s`) → `paritus` → `yhteys` → `aani` → `valmis`. Paritustila laitetaan päälle vasta vaiheessa `haku`: näytä `selite`. Kaiuttimen `sovitin_nimi` = «USB-sovitin» tai «Laitteen oma Bluetooth». `tulos.kaiutin`. Epäonnistuessa kaiutin jää entiselle sovittimelle. Virheet: `sama_sovitin`, `sovitin_taynna`, `ei_loytynyt` |
 | `POST /api/v1/kaiuttimet/{tunnus}/tarkista` (0.2.2) | – | tehtävä, noin 20–40 s. `tulos.tarkistus`. Virheet: `musiikki_soi`, `ei_yhteytta`, `kaynnissa`, `testi_keskeytyi` |

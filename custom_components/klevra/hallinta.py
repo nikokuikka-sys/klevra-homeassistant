@@ -6455,6 +6455,9 @@ class Hallinta:
     async def _kaiutin_siirra(self, tiedot):
         return await self._kaiutin("siirra", tiedot)
 
+    async def _kaiutin_sointi(self, tiedot):
+        return await self._kaiutin("sointi", tiedot)
+
     async def _kaiutin_katkaise(self, tiedot):
         return await self._kaiutin("katkaise", tiedot)
 
