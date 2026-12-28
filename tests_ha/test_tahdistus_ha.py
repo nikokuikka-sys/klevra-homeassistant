@@ -315,8 +315,8 @@ async def test_vastaamaton_boksi_perutaan_ennen_pysyvaa_estoa(talo, monkeypatch)
     monkeypatch.setattr(T, "KOE_RAJA_S", 0.05)
     vahdittu = []
 
-    async def vahdi(saa):
-        vahdittu.append(saa(EID[TV]))
+    async def vahdi(saa, kesken):
+        vahdittu.append(saa(EID[TV]) and kesken(EID[TV]) and not saa("media_player.muu"))
         talo.m.aloitus.set()
     monkeypatch.setattr(Y.hae(talo.hass), "vahdi", vahdi)
     talo.m.aloitus = asyncio.Event()
@@ -432,3 +432,28 @@ async def test_vanha_music_assistant_kerrotaan(talo):
         raise InvalidCommand(komento)
     talo.m.send_command = vanha
     assert (await aja(talo, "tila"))[1]["syy"] == "ma_vanha"
+
+
+async def test_nollattua_viivetta_ei_opita_boksin_omaksi(talo):
+    y = Y.hae(talo.hass)
+    alku = talo.m.soittimet
+    talo.m.soittimet = lambda: [{**p, "active_output_protocol": SPB if p["player_id"] == TV else None} for p in alku()]
+    talo.m.avoin.add(TV)
+    await y.vahdi(lambda _e: True)
+    assert y._muisti["viive"] == {TV: 130}
+    await aloita(talo)
+    await y.vahdi(lambda _e: True)
+    assert talo.m.viive[TV] == 0 and y._muisti["viive"] == {TV: 130}
+
+
+async def test_viiveita_ei_muuteta_kun_istunto_on_yha_auki(talo):
+    i = await aloita(talo)
+    talo.m.hylkaa = lambda k, _t: k.endswith("stop_session")
+    await aja(talo, "tulos", istunto=i, mittaukset=[{"media_player": e, "ero_ms": 50.0 * n, "hajonta_ms": 1} for n, e in enumerate(EID.values())])
+    await talo.t._ajo
+    assert all(r["vanha_ms"] is None for r in (await tila(talo))["tulos"]["rivit"])
+    await aja(talo, "kayta", istunto=i)
+    await talo.t._muutosajo
+    assert talo.t.muutos["virhe"]["koodi"] == "palautus_kesken" and "config/players/save" not in talo.m.nimet() and talo.t._muisti["entiset"] is None
+    talo.m.hylkaa = None
+    await kunnes(lambda: ennallaan(talo.m) and not talo.t._palautettavaa())

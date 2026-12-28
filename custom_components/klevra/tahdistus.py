@@ -313,7 +313,8 @@ class Tahdistus:
                 return syy
             if cast and self._kello() - alku >= KOE_RAJA_S:
                 # 🔴 Vastaamaton boksi: Music Assistant estäisi sen pysyvästi 30 s:n kohdalla
-                await self._y.vahdi(lambda _eid: True)
+                omat = {self._eid(pid) for pid in i["pidt"]}
+                await self._y.vahdi(omat.__contains__, omat.__contains__)
                 return "ei_vastannut"
             await asyncio.wait({aloitus}, timeout=VAHTI_VALI_S)
         aloitus.result()
@@ -418,6 +419,9 @@ class Tahdistus:
         nyt = self._aika()
         vanhat = {}
         for pid in i["pidt"]:
+            if self._muisti["istunto"]:
+                vanhat[pid] = None                         # istunto ei sulkeutunut: viive näkyy yhä nollana
+                continue
             try:
                 v = await self._viive(pid)
                 vanhat[pid] = v[1] if v else self._y._muisti["viive"].get(pid) if self._y._muisti else None
@@ -557,6 +561,10 @@ class Tahdistus:
 
     async def _aseta(self, arvot):
         """Kaikki tai ei mitään. Palauttaa entiset viiveet. 🔴 Ne luetaan jokaiselta ennen ensimmäistä muutosta."""
+        if self._palautettavaa():
+            await self._palauta_kerran()                   # keskeneräinen istunto näyttäisi entiset viiveet nollina
+            if self._palautettavaa():
+                raise TahdistusVirhe("palautus_kesken")
         nyt = {pid: await self._viive(pid) for pid in arvot}
         if any(v is None for v in nyt.values()):
             await self._yhteys_auki([pid for pid, v in nyt.items() if v is None])
