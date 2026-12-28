@@ -454,6 +454,16 @@ async def _kaynnista_merkinta(hass, entry):
     from . import yhdessa
 
     entry.async_create_background_task(hass, yhdessa.hae(hass).kaynnistys(), "klevra_yhdessa_palautus")
+    entry.async_on_unload(yhdessa.hae(hass).kuuntele())
+    # 🔊 Yhteissoitto jatkuu muissa, kun yksi laite lähtee ryhmästä (ryhmavahti.py). Virhe ei saa estää käynnistystä.
+    try:
+        from . import ryhmavahti
+
+        ryhmavahti.hae(hass).lopeta()                   # merkinnän uudelleenlataus: vanhat kuuntelijat pois
+        ryhmavahti.hae(hass).kaynnista()
+        entry.async_on_unload(ryhmavahti.hae(hass).lopeta)
+    except Exception as e:  # noqa: BLE001
+        _LOGGER.warning("Klevra: yhteissoiton seuranta ei käynnistynyt (%s)", type(e).__name__)
     # ⚡ 1.16.0: arvioitu teho ja energia laitteille ilman omaa mittausta (sensor.py, asetus «Laitteiden tehot»).
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
     # 🌀 1.23.0: oppiva kylpyhuoneen puhallin kotona (puhallin.py, oppiva.py).
@@ -1162,6 +1172,17 @@ class Klevrasilta:
 
             if nimi == "play_media" and self._soitto(entiteetti, puhdas, komento):
                 return
+            if nimi == "join":
+                # 🔴 Boksi, jonka televisio on kiinni, ei vastaa liittämiseen, ja Music Assistant voisi estää sen yhteissoiton pysyvästi (yhdessa.py).
+                from . import soittovuoro, yhdessa
+
+                kiinni = await yhdessa.hae(self.hass).nukkuvat([entiteetti, *puhdas["group_members"]])
+                puhdas["group_members"] = [x for x in puhdas["group_members"] if x not in kiinni]
+                if entiteetti in kiinni or not puhdas["group_members"]:
+                    _LOGGER.warning("Klevra: %s hylattiin (tv_kiinni), ohitetaan", palvelu)
+                    soittovuoro.hae(self.hass).hylkaa(entiteetti, komento.get("id"), "tv_kiinni")
+                    self.hass.async_create_background_task(self.laheta_heti([entiteetti]), "klevra_soiton_tulos")
+                    return
             if domain == "media_player":
                 from . import soittosyy, soittovuoro
 

@@ -14,7 +14,11 @@ from custom_components.klevra import hallinta, yhdessa as Y
 UUID, MAC = "3fa1c2d4-2222-4333-8444-5555aaaa0002", "02:00:00:00:00:02"
 KOE_RAJA_S = Y.KOE_RAJA_S
 PID, SPB = "plkoe1", "spb_020000000002"
+CAST_KYTKIN, ESTO = f"{UUID}||protocol||enabled", f"{UUID}||protocol||sendspin_unsupported"
 KYTKIN, VIIVE = f"{SPB}||protocol||enabled", f"{SPB}||protocol||sendspin_static_delay"
+
+
+DSP = {"enabled": False, "filters": [{"type": "tone_control", "enabled": True}], "input_gain": 3.0, "output_gain": 0.0, "preset_id": None}
 
 
 class InvalidCommand(Exception):
@@ -32,30 +36,46 @@ class Mass:
         self.laite, self.paalla, self.ulostulo, self.kutsut, self.istunto = "ok", None, True, [], False
         self.viive, self.vanha, self.poikki, self.hylkaa, self.tila = 130, False, False, 0, {"playback_state": "idle", "volume_muted": False, "volume_level": 40}
         self.kaynnissa, self.hidas = asyncio.Event(), None
+        self.dsp = dict(DSP)
+        self.cast_paalla, self.esto, self.verkossa, self.server_info, self.poikki_kun = True, False, True, types.SimpleNamespace(server_version="2.11.2"), None
 
     def soittimet(self):
-        u = [{"output_protocol_id": UUID, "protocol_domain": "chromecast", "derived_from": None, "available": True}]
-        if self.ulostulo:
+        yhteys = self.cast_paalla and self.verkossa
+        u = [{"output_protocol_id": UUID, "protocol_domain": "chromecast", "derived_from": None, "available": yhteys}]
+        if self.tarjolla():
             u.append({"output_protocol_id": SPB, "protocol_domain": "sendspin", "derived_from": UUID, "available": self.paalla is True})
-        return [{"player_id": PID, "type": "player", "name": "Boksi", "available": True, "output_protocols": u, "group_members": [], "synced_to": None,
+        return [{"player_id": PID, "type": "player", "name": "Boksi", "available": yhteys, "output_protocols": u, "group_members": [], "synced_to": None,
                  "device_info": {"identifiers": {"mac_address": MAC, "cast_uuid": UUID}}, **self.tila},
                 {"player_id": "klevra1", "type": "player", "name": "Sauna", "available": True, "device_info": {"identifiers": {}}, "playback_state": "idle",
                  "output_protocols": [{"output_protocol_id": "klevra1", "protocol_domain": "sendspin", "derived_from": None}]}]
+
+    def tarjolla(self):
+        return self.ulostulo and self.cast_paalla and not self.esto
 
     def yhteydessa(self):
         return self.istunto and self.paalla is True and self.laite == "ok"
 
     async def send_command(self, komento, **t):
         self.kutsut.append((komento, t))
+        if self.poikki_kun and self.poikki_kun(komento, t):
+            self.poikki = True
         if self.poikki:
             raise ConnectionError("Boksi")
         if komento == "players/all":
             return self.soittimet()
         if komento == "players/cmd/volume_mute":
             return None
+        if komento == "config/players/dsp/get":
+            return dict(self.dsp)
+        if komento == "config/players/dsp/save":
+            if self.hylkaa:
+                self.hylkaa -= 1
+                raise MaVirhe("Boksi")
+            self.dsp = {**t["config"], "preset_id": None}
+            return dict(self.dsp)
         if komento == "config/players/get":
-            r = [{"key": "flow_mode", "value": None, "default_value": False}]
-            if t["player_id"] == PID and self.ulostulo:
+            r = [{"key": "flow_mode", "value": None, "default_value": False}, {"key": CAST_KYTKIN, "value": self.cast_paalla, "default_value": True}]
+            if t["player_id"] == PID and self.tarjolla():
                 r += [{"key": KYTKIN, "value": self.paalla, "default_value": False}, {"key": f"{SPB}||protocol||sendspin_cast_experimental", "value": None, "default_value": None}]
                 if self.yhteydessa():
                     r.append({"key": VIIVE, "value": self.viive, "default_value": 130})
@@ -65,12 +85,17 @@ class Mass:
                 self.hylkaa -= 1
                 raise MaVirhe("Boksi")
             v = t["values"]
+            if ESTO in v and not self.cast_paalla:          # Cast-yhteyden ollessa päällä MA ohittaa tämän hiljaa
+                self.esto = False
+            if self.cast_paalla and v.get(CAST_KYTKIN) is False:
+                self.paalla, self.viive = False, 130        # Sendspin-ulostulo asetuksineen poistuu
+            self.cast_paalla = v.get(CAST_KYTKIN, self.cast_paalla)
             self.paalla, self.viive = v.get(KYTKIN, self.paalla), v.get(VIIVE, self.viive)
             return {}
         if self.vanha:
             raise InvalidCommand(komento)
         if komento == "sendspin/calibration/eligible_players":
-            return [{"player_id": PID, "adjustable": self.yhteydessa()}] if self.ulostulo and self.paalla else []
+            return [{"player_id": PID, "adjustable": self.yhteydessa()}] if self.tarjolla() and self.paalla else []
         if komento == "sendspin/calibration/start_session":
             self.istunto = True
             self.kaynnissa.set()
@@ -95,6 +120,7 @@ class Mass:
 @pytest.fixture
 async def talo(hass, monkeypatch):
     monkeypatch.setattr(Y, "VALI_S", 0.01)
+    monkeypatch.setattr(Y, "ULOSTULO_RAJA_S", 0.1)
     monkeypatch.setattr(Y, "KOE_RAJA_S", 0.15)
     ma, cast = MockConfigEntry(domain="music_assistant"), MockConfigEntry(domain="cast")
     for e in (ma, cast):
@@ -140,7 +166,9 @@ async def rivi(t):
 async def test_vain_cast_soitin_nakyy_ja_luku_ei_muuta_mitaan(talo):
     ok, v = await aja(talo, "kaiutin_yhdessa_tila")
     assert ok and v["yhdessa"] == {"tyo": None, "soittimet": [{"media_player": "media_player.boksi", "nimi": "Boksi", "tila": "pois", "soi": False, "ryhmassa": False,
-                                                              "viive_ms": None, "kaytossa": None, "sama_laite": ["media_player.tv"]}]}
+                                                              "viive_ms": None, "kaytossa": None, "sama_laite": ["media_player.tv"],
+                                                              "aani": {"paalla": False, "taso": None}, "aani_lukittu": None, "pudonnut": False,
+                                                              "tv_kiinni": False, "katkennut": False, "uudelleen": False}]}
     assert set(talo.m.nimet()) == {"players/all", "config/players/get"}
 
 
@@ -159,7 +187,7 @@ async def test_onnistunut_koe_jaa_paalle(talo):
     assert r["tila"] == "paalla" and tyo == {"media_player": "media_player.boksi", "paalla": True, "tila": "valmis", "virhe": None}
     assert talo.m.tallennukset() == [{KYTKIN: True}] and not talo.m.istunto and talo.m.nimet().count("sendspin/calibration/stop_session") == 1
     assert dict(talo.m.kutsut)["sendspin/calibration/start_session"] == {"player_ids": [PID]}, "ei force-kenttää: soiva laite jää rauhaan"
-    assert talo.y._muisti == {"kesken": {}, "ei_tue": []}
+    assert talo.y._muisti == {"kesken": {}, "takaisin": {}, "ei_tue": [], "viive": {}, "aani": {}}
     # pois ilman vahvistusta ja koetta
     assert (await aja(talo, "kaiutin_yhdessa_aseta", media_player="media_player.boksi", paalla=False))[0]
     await talo.y._ajo
@@ -215,6 +243,7 @@ async def test_laite_joka_ei_tue(talo):
     _, tyo = await kokeile(talo)
     assert tyo["virhe"]["koodi"] == "ei_tue"
     talo.y._muisti["ei_tue"] = []
+    talo.m.server_info.server_version = "2.12.0"
     assert (await rivi(talo))[0]["tila"] == "ei_tarjolla", "syy ei ole tiedossa, kun koetta ei ole tehty"
 
 
@@ -261,6 +290,8 @@ async def test_kesken_jaanyt_koe_palautetaan_kaynnistyksen_jalkeen(talo):
     talo.m.poikki = False
     uusi = Y.Yhdessa(talo.hass)              # Home Assistant käynnistyi uudelleen
     talo.hass.data[Y.AVAIN] = talo.y = uusi
+    assert (await rivi(talo))[0]["tila"] == "paalla" and talo.m.paalla is True, "🔴 sivun avaaminen ei kirjoita mitään"
+    await uusi.kaynnistys()
     assert (await rivi(talo))[0]["tila"] == "pois" and talo.m.paalla is False and uusi._muisti["kesken"] == {}
     talo.m.paalla = True                     # käyttäjän oma kytkentä MA:ssa ei muutu
     assert (await rivi(talo))[0]["tila"] == "paalla"
@@ -409,3 +440,271 @@ async def test_palautus_kaynnistyy_klevran_mukana(hass, palvelin, monkeypatch):
     assert await hass.config_entries.async_setup(e.entry_id)
     await hass.async_block_till_done(wait_background_tasks=False)
     assert kutsuttu == [True]
+
+
+# ── Klevran oma äänenvoimakkuus (Niko 28.12.2026: olohuoneen säädin ei muuttanut ääntä) ──
+AANI = "kaiutin_yhdessa_aani"
+BOKSI = {"media_player": "media_player.boksi"}
+
+
+async def aani(t, **x):
+    return await aja(t, AANI, **BOKSI, **x)
+
+
+async def test_aani_paalle_ei_muuta_tasoa_ja_pois_palauttaa_entisen(talo):
+    assert (await rivi(talo))[0]["aani"] == {"paalla": False, "taso": None} and "config/players/dsp/get" not in talo.m.nimet()
+    assert (await aani(talo, taso=50))[1]["syy"] == "ei_paalla" and talo.m.dsp == DSP, "säätö vain omistajan valinnan jälkeen"
+    assert await aani(talo, paalla=True) == (True, {"aani": {"paalla": True, "taso": 100}})
+    assert talo.m.dsp["enabled"] and talo.m.dsp["output_gain"] == 0.0
+    assert talo.m.dsp["filters"] == [] and talo.m.dsp["input_gain"] == 0.0, "pois päältä olleet suotimet eivät ala vaikuttaa"
+    assert await aani(talo, taso=50) == (True, {"aani": {"paalla": True, "taso": 50}}) and talo.m.dsp["output_gain"] == -12.0
+    assert (await rivi(talo))[0]["aani"] == {"paalla": True, "taso": 50}
+    assert (await aani(talo, taso=0))[1]["aani"]["taso"] == 0 and talo.m.dsp["output_gain"] == -60.0
+    assert await aani(talo, paalla=False) == (True, {"aani": {"paalla": False, "taso": None}}) and talo.m.dsp == DSP
+
+
+async def test_aani_sailyttaa_kayttajan_oman_saadon(talo):
+    talo.m.dsp = {**DSP, "enabled": True, "output_gain": -4.0}
+    await aani(talo, paalla=True)
+    await aani(talo, taso=50)
+    assert talo.m.dsp["output_gain"] == -16.0 and talo.m.dsp["filters"] == DSP["filters"]
+    talo.m.dsp = {**talo.m.dsp, "input_gain": 1.0}
+    await aani(talo, paalla=False)
+    assert talo.m.dsp["output_gain"] == -4.0 and talo.m.dsp["input_gain"] == 1.0 and talo.m.dsp["enabled"]
+    # Music Assistantissa muutettu taso on käyttäjän: Klevra ei kirjoita sen päälle
+    await aani(talo, paalla=True)
+    talo.m.dsp = {**talo.m.dsp, "output_gain": -9.0}
+    assert (await rivi(talo))[0]["aani"]["paalla"] is False and (await aani(talo, taso=30))[1]["syy"] == "ei_paalla"
+    await aani(talo, paalla=False)
+    assert talo.m.dsp["output_gain"] == -9.0
+
+
+async def test_aani_hylatty_pyynto_ei_jaa_muistiin(talo):
+    await aani(talo, paalla=True)
+    talo.m.hylkaa = 1
+    assert (await aani(talo, taso=20))[0] is False
+    assert (await rivi(talo))[0]["aani"] == {"paalla": True, "taso": 100}
+    for x in ({}, {"taso": -1}, {"taso": 101}, {"taso": True}, {"taso": 5.5}, {"paalla": "on"}, {"paalla": True, "taso": 5}):
+        assert (await aani(talo, **x))[1]["syy"] == "vaara_pyynto"
+    assert (await aja(talo, AANI, media_player="media_player.sauna", paalla=True))[1]["syy"] == "ei_loydy", "Klevran kaiutin säätää itse"
+
+
+async def test_palohalytys_poistaa_vaimennuksen_ja_palauttaa_sen(talo):
+    pois = talo.y.kuuntele()
+    await aani(talo, paalla=True)
+    await aani(talo, taso=10)
+    assert talo.m.dsp["output_gain"] == -40.0
+    pt = types.SimpleNamespace(p=types.SimpleNamespace(aktiivinen=True))
+    talo.hass.data["klevra_paloturva"] = pt
+    talo.hass.bus.async_fire("klevra_palohalytys", {})
+    await talo.hass.async_block_till_done(wait_background_tasks=True)
+    assert talo.m.dsp["output_gain"] == 0.0, "kuulutus kuuluu täydellä tasolla"
+    assert (await aani(talo, taso=5))[1]["syy"] == "palohalytys" and talo.m.dsp["output_gain"] == 0.0
+    pt.p.aktiivinen = False
+    talo.hass.bus.async_fire("klevra_palohalytys_ohi", {})
+    await talo.hass.async_block_till_done(wait_background_tasks=True)
+    assert talo.m.dsp["output_gain"] == -40.0 and (await rivi(talo))[0]["aani"] == {"paalla": True, "taso": 10}
+    # Home Assistant käynnistyi uudelleen kesken hälytyksen
+    await talo.y.palo(True)
+    monet, Y.KAYNNISTYS_VALI_S = Y.KAYNNISTYS_VALI_S, 0.01
+    try:
+        await Y.Yhdessa(talo.hass, talo.y._varasto).kaynnistys()
+    finally:
+        Y.KAYNNISTYS_VALI_S = monet
+    assert talo.m.dsp["output_gain"] == -40.0
+    pois()
+
+
+async def test_lukittu_aani_vain_laitteen_omasta_tiedosta(talo):
+    assert (await rivi(talo))[0]["aani_lukittu"] is None, "ei tiedetä ilman Google Cast -integraatiota"
+    talo.hass.states.async_set("media_player.tv", "idle", {"supported_features": 4 | 1})
+    assert (await rivi(talo))[0]["aani_lukittu"] is False
+    talo.hass.states.async_set("media_player.tv", "idle", {"supported_features": 1})
+    assert (await rivi(talo))[0]["aani_lukittu"] is True
+    talo.hass.states.async_set("media_player.tv", "unavailable", {})
+    assert (await rivi(talo))[0]["aani_lukittu"] is None
+    # 🔴 Muun integraation soitin (kaukosäädin, DLNA) ei todista, että Cast-ääni on lukittu
+    er.async_get(talo.hass).async_get_or_create("media_player", "dlna_dmr", "muu", suggested_object_id="muu")
+    talo.hass.states.async_set("media_player.muu", "on", {"supported_features": 0})
+    assert Y.hae(talo.hass)._lukittu(["media_player.muu"]) is None
+
+
+async def test_ryhmaan_kertoo_vain_varman_tiedon(talo, monkeypatch):
+    """🔴 Seuraavan ja poissa olevan soittimen lista on Music Assistantissa tyhjä: sitä ei kerrota, tai paneeli kieltäisi turhaan."""
+    r, ma = er.async_get(talo.hass), talo.hass.config_entries.async_entries("music_assistant")[0]
+    eid = {p: r.async_get_or_create("media_player", "music_assistant", p, suggested_object_id="x_" + p, config_entry=ma).entity_id for p in ("a", "b", "c", "tv", "pois")}
+    s = lambda p, voi, **x: {"player_id": p, "type": "player", "available": True, "synced_to": None, "can_group_with": voi, **x}
+    lista = [s("a", ["b", "c", "a", "tuntematon"]), s("b", ["a"]), s("c", [], synced_to="a"), s("tv", []), s("pois", [], available=False), {"player_id": "vanha"}]
+
+    async def soittimet(self):
+        return lista
+    monkeypatch.setattr(Y.Yhdessa, "_soittimet", soittimet)
+    assert await Y.hae(talo.hass).ryhmaan() == {eid["a"]: sorted([eid["b"], eid["c"]]), eid["b"]: [eid["a"]], eid["tv"]: []}
+
+    async def virhe(self):
+        raise Y.YhdessaVirhe("epaonnistui")
+    monkeypatch.setattr(Y.Yhdessa, "_soittimet", virhe)
+    assert await Y.hae(talo.hass).ryhmaan() == {}
+
+
+# ── Pysyvä esto (Niko 28.12.2026 klo 14.38: «ei voi enää koskaan käyttää miten tämän voisi korjata») ──
+def esta(t):
+    t.m.esto, t.m.paalla = True, False
+
+
+async def test_estetty_laite_nayttaa_kytkimen_ja_kytkin_poistaa_eston(talo):
+    """Sovellus 1.50.14 näyttää kytkimen tiloissa pois ja paalla, joten korjaus toimii siinä sellaisenaan."""
+    esta(talo)
+    r = (await rivi(talo))[0]
+    assert r["tila"] == "pois" and r["katkennut"] is True and talo.m.tallennukset() == []
+    r, tyo = await kokeile(talo)
+    assert tyo["tila"] == "valmis" and r["tila"] == "paalla" and r["katkennut"] is False, tyo
+    assert talo.m.tallennukset() == [{CAST_KYTKIN: False}, {ESTO: None}, {CAST_KYTKIN: True}, {KYTKIN: True}]
+    assert talo.y._muisti["takaisin"] == {} and "config/players/remove" not in talo.m.nimet()
+
+
+async def test_viive_palaa_eston_poiston_jalkeen(talo):
+    talo.m.paalla = talo.m.istunto = True
+    assert (await aja(talo, "kaiutin_yhdessa_viive", media_player="media_player.boksi", viive_ms=250))[0]
+    talo.m.istunto = False
+    esta(talo)
+    pysyy = talo.m.yhteydessa
+    talo.m.yhteydessa = lambda: talo.m.paalla is True or pysyy()          # sovellus jää laitteeseen auki kokeen jälkeen
+    await kokeile(talo)
+    assert talo.m.viive == 250 and talo.m.tallennukset()[-1] == {VIIVE: 250}
+
+
+@pytest.mark.parametrize("versio", ["2.12.0", "2.10.4", "0.0.0", ""])
+async def test_vieras_versio_ei_kirjoita_mitaan(talo, versio):
+    esta(talo)
+    talo.m.server_info.server_version = versio
+    assert (await rivi(talo))[0]["tila"] == "ei_tarjolla"
+    _, tyo = await kokeile(talo)
+    assert tyo["virhe"]["koodi"] == "ma_versio" and "tässä Music Assistantin versiossa" in tyo["virhe"]["viesti"] and talo.m.tallennukset() == []
+
+
+async def test_vieras_avain_ei_kirjoita_mitaan(talo, monkeypatch):
+    esta(talo)
+    oma = talo.m.send_command
+
+    async def komento(k, **t):
+        v = await oma(k, **t)
+        return {"values": {}} if k == "config/players/get" else v
+    monkeypatch.setattr(talo.m, "send_command", komento)
+    _, tyo = await kokeile(talo)
+    assert tyo["virhe"]["koodi"] == "ma_versio" and talo.m.tallennukset() == []
+
+
+async def test_poissa_oleva_laite_ei_ole_estetty(talo):
+    esta(talo)
+    talo.m.verkossa = False
+    r, tyo = await kokeile(talo)
+    assert r["tila"] == "ei_vastaa" and r["katkennut"] is False and tyo["virhe"]["koodi"] == "ei_vastaa" and "Avaa televisio" in tyo["virhe"]["ohje"]
+    assert talo.m.tallennukset() == [], "🔴 poissa olevalle laitteelle ei tehdä mitään"
+
+
+def televisio(t, tila):
+    muu = MockConfigEntry(domain="androidtv_remote")
+    muu.add_to_hass(t.hass)
+    l = dr.async_get(t.hass).async_get_or_create(config_entry_id=muu.entry_id, connections={(dr.CONNECTION_NETWORK_MAC, MAC)})
+    t.r.async_get_or_create("media_player", "androidtv_remote", "kauko", suggested_object_id="kauko", device_id=l.id, config_entry=muu)
+    t.hass.states.async_set("media_player.kauko", tila)
+
+
+async def test_kiinni_oleva_televisio(talo):
+    televisio(talo, "off")
+    r, tyo = await kokeile(talo)
+    assert r["tv_kiinni"] is True and tyo["virhe"]["viesti"] == "Televisio on kiinni." and tyo["virhe"]["ohje"] == "Avaa se ensin tai soita muualla."
+    assert talo.m.tallennukset() == [] and await talo.y.nukkuvat(["media_player.boksi", "media_player.sauna"]) == {"media_player.boksi"}
+    assert await talo.y.nukkuvat(["media_player.sauna"]) == set()
+    talo.hass.states.async_set("media_player.kauko", "on")
+    n = len(talo.m.kutsut)
+    assert await talo.y.nukkuvat(["media_player.boksi"]) == set() and len(talo.m.kutsut) == n, "ei turhaa kyselyä"
+    talo.hass.states.async_set("media_player.kauko", "unavailable")
+    talo.hass.states.async_set("media_player.tv", "off")
+    assert (await rivi(talo))[0]["tv_kiinni"] is False, "Google Castin off ei kerro televisiosta"
+    assert (await kokeile(talo))[1]["tila"] == "valmis"
+
+
+@pytest.mark.parametrize("kohta", [1, 2, 3, 4])
+async def test_cast_yhteys_ei_jaa_pois_paalta(talo, monkeypatch, kohta):
+    """Yhteys Music Assistantiin katkeaa eston poiston jokaisessa vaiheessa vuorollaan: Cast-yhteys palautuu silti."""
+    monkeypatch.setattr(Y, "TAKAISIN_VALI_S", 0.01)
+    monkeypatch.setattr(Y, "KAYNNISTYS_VALI_S", 0.02)
+    esta(talo)
+    n = []
+
+    def poikki(komento, t):
+        if komento == "config/players/save" and any(k.startswith(UUID) for k in t["values"]) or n and komento == "config/players/get":
+            n.append(1)
+        return len(n) == kohta
+    talo.m.poikki_kun = poikki
+    _ = await aja(talo, "kaiutin_yhdessa_aseta", media_player="media_player.boksi", paalla=True, vahvistettu=True)
+    await talo.y._ajo
+    assert talo.y.tyo["tila"] == "virhe"
+    if kohta > 1:
+        assert talo.y._muisti["takaisin"] == {PID: [CAST_KYTKIN]}
+    talo.m.poikki_kun, talo.m.poikki = None, False
+    await asyncio.sleep(0.15)
+    assert talo.m.cast_paalla is True and talo.y._muisti["takaisin"] == {}, "🔴 Cast-yhteys ei saa jäädä pois päältä"
+
+
+async def test_cast_yhteys_palaa_home_assistantin_kaynnistyksessa(talo):
+    await talo.y._lue()
+    await talo.y._kirjaa(takaisin={PID: [CAST_KYTKIN]})
+    talo.m.cast_paalla = False
+    halyta(talo)
+    uusi = Y.Yhdessa(talo.hass)
+    await asyncio.wait_for(uusi.kaynnistys(), 1)
+    assert talo.m.cast_paalla is True and uusi._muisti["takaisin"] == {}, "palautuu myös palohälytyksessä: kuulutus kulkee samaa yhteyttä"
+
+
+async def test_peruttu_tyo_palauttaa_cast_yhteyden(talo, monkeypatch):
+    esta(talo)
+    oma, odota = talo.m.send_command, asyncio.Event()
+
+    async def komento(k, **t):
+        if k == "config/players/save" and ESTO in t["values"]:
+            odota.set()
+            await asyncio.sleep(5)
+        return await oma(k, **t)
+    monkeypatch.setattr(talo.m, "send_command", komento)
+    await aja(talo, "kaiutin_yhdessa_aseta", media_player="media_player.boksi", paalla=True, vahvistettu=True)
+    await odota.wait()
+    assert talo.m.cast_paalla is False
+    talo.y._ajo.cancel()
+    await asyncio.gather(talo.y._ajo, return_exceptions=True)
+    assert talo.m.cast_paalla is True
+
+
+async def test_soivan_laitteen_estoa_ei_poisteta(talo):
+    esta(talo)
+    talo.m.tila["playback_state"] = "playing"
+    _, tyo = await kokeile(talo)
+    assert tyo["virhe"]["koodi"] == "soi" and talo.m.tallennukset() == []
+
+
+async def test_laite_jolle_ma_ei_tarjoa_yhteissoittoa_lainkaan(talo, monkeypatch):
+    monkeypatch.setattr(Y, "ULOSTULO_RAJA_S", 0.03)
+    talo.m.ulostulo = False
+    r, tyo = await kokeile(talo)
+    assert tyo["virhe"]["koodi"] == "ei_tue" and r["tila"] == "ei_tue" and r["uudelleen"] is True and talo.m.cast_paalla is True
+
+
+# ── Vastaamaton liitos perutaan ennen Music Assistantin 30 s:n rajaa ──
+async def test_vahti_peruu_vastaamattoman_kaynnistyksen(talo):
+    assert Y.VAHTI_S + 5 <= Y.MA_KAYNNISTYS_S
+    talo.m.paalla, talo.m.tila["active_output_protocol"] = True, SPB
+    assert await talo.y.vahdi({"media_player.boksi"}) == [] and talo.m.tallennukset() == [], "lähti itse: ei käynnistystä kesken"
+    assert await talo.y.vahdi() == ["media_player.boksi"]
+    assert talo.m.tallennukset() == [{KYTKIN: False}, {KYTKIN: True}] and talo.m.paalla is True and talo.y._muisti["takaisin"] == {}
+
+
+async def test_vahti_ei_koske_toimivaan_eika_yksin_soivaan(talo):
+    talo.m.paalla, talo.m.tila["active_output_protocol"], talo.m.viive = True, UUID, 170
+    assert await talo.y.vahdi() == [], "soi tavallisella Castilla"
+    talo.m.tila["active_output_protocol"], talo.m.istunto = SPB, True
+    assert await talo.y.vahdi() == [] and talo.m.tallennukset() == [], "on yhteydessä"
+    assert talo.y._muisti["viive"] == {PID: 170}, "toimivan laitteen viive talteen"
+    talo.m.istunto, talo.m.poikki = False, True
+    assert await talo.y.vahdi() == []

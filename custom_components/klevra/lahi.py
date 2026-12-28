@@ -14,6 +14,7 @@ Tila ja lokit kulkevat edelleen Klevran kautta (silta lähettää havainnot kute
 """
 from __future__ import annotations
 
+import asyncio
 import hmac
 import json
 import re
@@ -51,6 +52,23 @@ TILAT_MAARA_MAX = 1500
 TILAT_ID_MAX = 100
 TILAT_TAHTI = 10                    # pyyntöä sekunnissa per avain
 ID_MUOTO = re.compile(r"[a-z0-9_]{1,40}\.[a-z0-9_]{1,214}")
+
+
+AANI_ODOTUS_S = 1.2                 # sovellus odottaa vastausta 2,5 s
+
+
+async def toteutunut_aani(hass, eid, pyydetty):
+    """Laitteen kertoma taso (0–100) äänenvoimakkuuden pyynnön jälkeen, tai None, jos sitä ei voi verrata: laite ei soi tai ei kerro tasoa.
+    🔴 Lukittu boksi kertoo pyydetyn tason, vaikka kuuluva ääni ei muutu (yhdessa.py `aani_lukittu`)."""
+    loppu = time.monotonic() + AANI_ODOTUS_S
+    while True:
+        t = hass.states.get(eid)
+        v = t.attributes.get("volume_level") if t is not None and t.state == "playing" else None
+        if not isinstance(v, (int, float)) or isinstance(v, bool):
+            return None
+        if abs(v - pyydetty) < 0.015 or time.monotonic() >= loppu:
+            return round(v * 100)
+        await asyncio.sleep(0.1)
 
 
 def _aika(x):
@@ -352,7 +370,10 @@ def rekisteroi(hass, avain: LahiAvain):
             for silta in list((h.data.get(DOMAIN) or {}).values()):
                 if hasattr(silta, "laheta_heti"):
                     h.async_create_task(silta.laheta_heti([eid]))
-            return self.json({"ok": True, "tila": t.state if t else None})
+            vastaus = {"ok": True, "tila": t.state if t else None}
+            if pal == "volume_set":
+                vastaus["aani"] = await toteutunut_aani(h, eid, data["volume_level"])
+            return self.json(vastaus)
 
     class LahiTilatNakyma(HomeAssistantView):
         """📡 HALLINTA 116: tilojen luku kotiverkossa. Sama avain ja otsake kuin POSTissa. Vain luku, vain sallitut domainit."""

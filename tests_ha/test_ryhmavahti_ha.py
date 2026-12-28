@@ -1,0 +1,273 @@
+"""🔊 Yhteissoitto jatkuu, kun tv-boksi lähtee (Niko 28.12.2026). Tilojen järjestys on sama kuin oikean Music Assistant 2.11:n kokeessa."""
+import types
+
+import pytest
+from homeassistant.core import ServiceCall
+from homeassistant.helpers import entity_registry as er
+from pytest_homeassistant_custom_component.common import MockConfigEntry
+
+from custom_components.klevra import ryhmavahti as R
+
+TV, MAKKARI, SAUNA = "media_player.olohuone", "media_player.makuuhuone", "media_player.sauna"
+CAST = {TV: "pl_tv", MAKKARI: "pl_mh"}
+
+
+def ulostulot(pid, cast):
+    return [{"output_protocol_id": pid + "c", "protocol_domain": "chromecast" if cast else "sendspin", "derived_from": None}]
+
+
+@pytest.fixture
+async def koti(hass, monkeypatch):
+    monkeypatch.setattr(R, "ODOTUS_S", 0)
+    monkeypatch.setattr("custom_components.klevra.yhdessa.VAHTI_S", 0)
+    ma = MockConfigEntry(domain="music_assistant")
+    ma.add_to_hass(hass)
+    k = types.SimpleNamespace(hass=hass, kutsut=[], jonokysely=[], cast={"pl_tv", "pl_mh"}, aika=1000.0, jono={"state": "idle", "items": 3, "current_item": {"x": 1}})
+
+    async def send_command(komento, **t):
+        if komento == "players/all":
+            return [{"player_id": p, "type": "player", "output_protocols": ulostulot(p, p in k.cast)} for p in ("pl_tv", "pl_mh", "pl_sauna")]
+        assert komento == "player_queues/get", komento
+        k.jonokysely.append(t["queue_id"])
+        return k.jono
+    ma.runtime_data = types.SimpleNamespace(mass=types.SimpleNamespace(send_command=send_command))
+    r = er.async_get(hass)
+    for eid, pid in ((TV, "pl_tv"), (MAKKARI, "pl_mh"), (SAUNA, "pl_sauna")):
+        r.async_get_or_create("media_player", "music_assistant", pid, suggested_object_id=eid.split(".")[1], config_entry=ma)
+
+    async def kirjaa(c: ServiceCall):
+        k.kutsut.append((c.service, dict(c.data)))
+    for d, p in (("music_assistant", "transfer_queue"), ("media_player", "join"), ("media_player", "unjoin"), ("media_player", "media_pause"), ("media_player", "volume_set")):
+        hass.services.async_register(d, p, kirjaa)
+    k.v = R.Ryhmavahti(hass, kello=lambda: k.aika)
+    hass.data[R.AVAIN] = k.v
+    k.v.kaynnista()
+    yield k
+    k.v.lopeta()
+
+
+async def tilat(k, soi, ryhma, **lisa):
+    """Ryhmän kaikki jäsenet samaan tilaan. Tyhjä ryhmä: jokainen yksin."""
+    for e in (TV, MAKKARI, SAUNA):
+        mukana = e in ryhma
+        k.hass.states.async_set(e, lisa.get(e.split(".")[1]) or (soi if mukana else "idle"), {"group_members": list(ryhma) if mukana else [], "app_id": lisa.get("app", "music_assistant")})
+    await k.hass.async_block_till_done(wait_background_tasks=True)
+
+
+async def test_johtaja_lahti_ja_musiikki_jatkuu_jasenella(koti):
+    await tilat(koti, "playing", [TV, MAKKARI])
+    koti.aika += 600
+    await tilat(koti, "idle", [])
+    assert koti.kutsut == [("transfer_queue", {"entity_id": [MAKKARI], "source_player": TV, "auto_play": True})] \
+        or koti.kutsut == [("transfer_queue", {"entity_id": MAKKARI, "source_player": TV, "auto_play": True})], koti.kutsut
+    assert set(koti.v.pudonneet) == {TV}
+    # 🔴 Televisioon ei lähde mitään, vaikka tilat muuttuvat sen jälkeen
+    await tilat(koti, "playing", [MAKKARI, SAUNA])
+    assert len(koti.kutsut) == 1 and TV in koti.v.pudonneet
+
+
+async def test_oma_kaiutin_johtajaksi_ja_muut_mukaan(koti):
+    await tilat(koti, "playing", [TV, MAKKARI, SAUNA])
+    koti.aika += 60
+    await tilat(koti, "idle", [TV, MAKKARI, SAUNA])      # toisto loppuu ensin, ryhmä tyhjenee heti perään
+    await tilat(koti, "idle", [])
+    assert [(p, d["entity_id"]) for p, d in koti.kutsut] == [("transfer_queue", SAUNA), ("join", SAUNA)] and koti.kutsut[1][1]["group_members"] == [MAKKARI]
+
+
+async def test_kayttajan_pysaytys_ei_kaynnista_mitaan(koti):
+    await tilat(koti, "playing", [TV, MAKKARI])
+    await koti.hass.services.async_call("media_player", "unjoin", {"entity_id": TV}, blocking=True)
+    koti.kutsut.clear()
+    await tilat(koti, "idle", [])
+    assert koti.kutsut == [] and koti.v.pudonneet == {}
+
+
+async def test_tauko_ja_myohempi_purku_eivat_siirra(koti):
+    await tilat(koti, "playing", [TV, MAKKARI])
+    await tilat(koti, "paused", [TV, MAKKARI])
+    koti.aika += R.PURKU_S + 1
+    await tilat(koti, "idle", [])
+    assert koti.kutsut == []
+
+
+async def test_aanenvoimakkuus_ei_ole_pysaytys(koti):
+    await tilat(koti, "playing", [TV, MAKKARI])
+    await koti.hass.services.async_call("media_player", "volume_set", {"entity_id": TV, "volume_level": 0.2}, blocking=True)
+    koti.kutsut.clear()
+    await tilat(koti, "idle", [])
+    assert [p for p, _ in koti.kutsut] == ["transfer_queue"]
+
+
+@pytest.mark.parametrize("syy", ["palo", "tyhja", "soi", "spotify", "poissa", "omakaiutin"])
+async def test_esteet(koti, syy):
+    app, ryhma = "music_assistant", [TV, MAKKARI]
+    if syy == "palo":
+        koti.hass.data["klevra_paloturva"] = types.SimpleNamespace(p=types.SimpleNamespace(aktiivinen=True))
+    elif syy == "tyhja":
+        koti.jono = {"state": "idle", "items": 0, "current_item": None}
+    elif syy == "soi":
+        koti.jono = {**koti.jono, "state": "playing"}
+    elif syy == "spotify":
+        app = "spotify_connect--x"
+    elif syy == "omakaiutin":
+        ryhma = [SAUNA, MAKKARI]
+    await tilat(koti, "playing", ryhma, app=app)
+    koti.aika += 60
+    await tilat(koti, "idle", [], **({"makuuhuone": "unavailable"} if syy == "poissa" else {}))
+    assert koti.kutsut == [], syy
+
+
+async def test_jasen_lahti_johtaja_jatkaa(koti):
+    await tilat(koti, "playing", [SAUNA, MAKKARI, TV])
+    koti.aika += 60
+    await tilat(koti, "playing", [SAUNA, MAKKARI])
+    assert koti.kutsut == [] and set(koti.v.pudonneet) == {TV}
+    await tilat(koti, "playing", [SAUNA])
+    assert koti.kutsut == [] and set(koti.v.pudonneet) == {TV, MAKKARI}
+    # käyttäjä ottaa sen takaisin
+    await koti.hass.services.async_call("media_player", "join", {"entity_id": SAUNA, "group_members": [TV]}, blocking=True)
+    assert set(koti.v.pudonneet) == {MAKKARI}
+
+
+async def test_music_assistant_siirsi_johtajuuden_itse(koti):
+    await tilat(koti, "playing", [TV, MAKKARI, SAUNA])
+    koti.aika += 60
+    koti.hass.states.async_set(MAKKARI, "playing", {"group_members": [MAKKARI, SAUNA], "app_id": "music_assistant"})
+    koti.hass.states.async_set(SAUNA, "playing", {"group_members": [MAKKARI, SAUNA], "app_id": "music_assistant"})
+    koti.hass.states.async_set(TV, "idle", {"group_members": []})
+    await koti.hass.async_block_till_done(wait_background_tasks=True)
+    assert koti.kutsut == [] and set(koti.v.pudonneet) == {TV}
+
+
+async def test_pysaytys_ehtii_odotuksen_aikana(koti):
+    """🔴 Komento, joka tulee juuri ennen siirtoa, estää sen: molemmat tarkistukset mitataan erikseen."""
+    await tilat(koti, "playing", [TV, MAKKARI])
+    koti.v._komennot[MAKKARI] = koti.aika
+    ajetut = []
+    koti.v._aja = lambda tyo: (ajetut.append(tyo), tyo.close())
+    await tilat(koti, "idle", [])
+    assert not ajetut
+
+
+# ── Tavallinen kaiutin katkeaa ja palaa (Niko 28.12.2026: Kylpyhuone jäi pois, vaikka se oli valittuna) ──
+
+async def katkos(koti, kesto=60, valissa=None, palaa="idle", kuka="sauna", ryhma=(TV, MAKKARI, SAUNA)):
+    eid = "media_player." + kuka
+    await tilat(koti, "playing", list(ryhma))
+    koti.aika += 60
+    koti.hass.states.async_set(eid, "unavailable", {})
+    loput = [e for e in ryhma if e != eid]
+    await tilat(koti, "playing", loput, **{kuka: "unavailable"})
+    assert koti.kutsut == []
+    koti.aika += kesto
+    if valissa:
+        await valissa()
+    koti.kutsut.clear()
+    koti.hass.states.async_set(eid, palaa, {"group_members": [], "app_id": "music_assistant"})
+    await koti.hass.async_block_till_done(wait_background_tasks=True)
+    return [(p, d["entity_id"], d.get("group_members")) for p, d in koti.kutsut]
+
+
+async def test_kaiutin_palaa_ryhmaan_katkon_jalkeen_kerran(koti):
+    assert await katkos(koti) == [("join", TV, [SAUNA])]
+    koti.hass.states.async_set(SAUNA, "unavailable", {})
+    koti.hass.states.async_set(SAUNA, "idle", {"group_members": []})
+    await koti.hass.async_block_till_done(wait_background_tasks=True)
+    assert len(koti.kutsut) == 1
+
+
+async def test_lyhyt_katko_ja_kahden_ryhma(koti):
+    await tilat(koti, "playing", [TV, SAUNA])
+    koti.hass.states.async_set(SAUNA, "unavailable", {})
+    koti.hass.states.async_set(SAUNA, "idle", {"group_members": []})
+    koti.hass.states.async_set(TV, "playing", {"group_members": [], "app_id": "music_assistant"})
+    await koti.hass.async_block_till_done(wait_background_tasks=True)
+    assert [(p, d["entity_id"], d["group_members"]) for p, d in koti.kutsut] == [("join", TV, [SAUNA])]
+
+
+async def test_tv_boksi_ei_palaa_itsestaan(koti):
+    assert await katkos(koti, kuka="makuuhuone") == []
+
+
+async def test_tv_boksi_ei_palaa_vaikka_cast_tieto_puuttuu(koti):
+    """🔴 Kerran nähty boksi on aina boksi, myös kun Music Assistant ei juuri nyt kerro sen Cast-ulostuloa."""
+    await koti.v._cast_soittimet()
+    koti.cast = {"pl_tv"}
+    assert await katkos(koti, kuka="makuuhuone") == []
+    assert MAKKARI not in koti.v._katko
+
+
+@pytest.mark.parametrize("syy", ["poisti", "kauan", "soi_itse", "tauko", "palo", "airplay", "muu_lahde"])
+async def test_kaiutin_ei_palaa(koti, monkeypatch, syy):
+    async def valissa():
+        if syy == "poisti":
+            await koti.hass.services.async_call("media_player", "unjoin", {"entity_id": SAUNA}, blocking=True)
+            koti.aika += 60
+        elif syy == "tauko":
+            await tilat(koti, "paused", [TV, MAKKARI], sauna="unavailable")
+        elif syy == "palo":
+            koti.hass.data["klevra_paloturva"] = types.SimpleNamespace(p=types.SimpleNamespace(aktiivinen=True))
+        elif syy == "muu_lahde":
+            await tilat(koti, "playing", [TV, MAKKARI], sauna="unavailable", app="spotify_connect--x")
+        elif syy == "airplay":
+            monkeypatch.setattr(R, "oma_kaiutin", lambda p, vanha=R.oma_kaiutin: vanha({**p, "output_protocols": [*p["output_protocols"], {"protocol_domain": "airplay"}]}))
+    assert await katkos(koti, kesto=R.PALUU_S + 1 if syy == "kauan" else 60, valissa=valissa, palaa="playing" if syy == "soi_itse" else "idle") == [], syy
+
+
+def test_oma_kaiutin():
+    s = {"output_protocols": [{"protocol_domain": "sendspin"}], "type": "player"}
+    assert R.oma_kaiutin(s) and R.oma_kaiutin({"type": "player", "provider": "sendspin--x"})
+    assert not R.oma_kaiutin({"type": "player", "provider": "airplay"}) and not R.oma_kaiutin({**s, "available": False}) and not R.oma_kaiutin({**s, "type": "group"})
+    assert not R.oma_kaiutin({**s, "output_protocols": [*s["output_protocols"], {"protocol_domain": "chromecast"}]})
+
+
+async def test_johtajuus_siirtyi_itse_eika_vapaata_oteta(koti):
+    """🔴 Musiikki jatkui jo yhdellä jäsenellä: jonoa ei siirretä toiselle sen päälle."""
+    await tilat(koti, "playing", [TV, MAKKARI, SAUNA])
+    koti.aika += 60
+    koti.hass.states.async_set(MAKKARI, "playing", {"group_members": [], "app_id": "music_assistant"})
+    koti.hass.states.async_set(SAUNA, "idle", {"group_members": []})
+    koti.hass.states.async_set(TV, "idle", {"group_members": []})
+    await koti.hass.async_block_till_done(wait_background_tasks=True)
+    assert koti.kutsut == []
+
+
+# ── Boksin yhteissoiton pysyvän eston ehkäisy (yhdessa.vahdi) ──
+@pytest.mark.parametrize("palvelu,tiedot,vahditaan", [("join", {"entity_id": SAUNA, "group_members": [TV]}, True), ("media_pause", {"entity_id": TV}, False), ("volume_set", {"entity_id": TV, "volume_level": 0.3}, False)])
+async def test_vastaamaton_liitos_perutaan(koti, monkeypatch, palvelu, tiedot, vahditaan):
+    from custom_components.klevra import yhdessa
+    kerrat = []
+
+    koti.v.pudonneet[MAKKARI] = 1
+
+    async def vahdi(self, ohita):
+        kerrat.append(1)
+        assert ohita == {MAKKARI}, "itse lähtenyt televisio jätetään rauhaan"
+        return [TV]
+    monkeypatch.setattr(yhdessa, "VAHTI_S", 0.01)
+    monkeypatch.setattr(yhdessa.Yhdessa, "vahdi", vahdi)
+    await koti.hass.services.async_call("media_player", palvelu, tiedot, blocking=True)
+    await koti.hass.async_block_till_done(wait_background_tasks=True)
+    assert bool(kerrat) is vahditaan and (TV in koti.v.pudonneet) is vahditaan
+
+
+@pytest.mark.parametrize("kiinni,liitetaan", [(set(), [TV, MAKKARI]), ({TV}, [MAKKARI]), ({TV, MAKKARI}, None), ({SAUNA}, None)])
+async def test_kiinni_olevaa_televisiota_ei_liiteta(koti, monkeypatch, kiinni, liitetaan):
+    from custom_components.klevra import Klevrasilta, soittovuoro, yhdessa
+
+    async def nukkuvat(self, eidt):
+        assert set(eidt) == {SAUNA, TV, MAKKARI}
+        return kiinni
+    monkeypatch.setattr(yhdessa.Yhdessa, "nukkuvat", nukkuvat)
+    heti = []
+
+    async def laheta(eidt):
+        heti.append(eidt)
+    s = types.SimpleNamespace(hass=koti.hass, suodatin=False, laheta_heti=laheta)
+    await Klevrasilta._aja_komento(s, {"id": 7, "palvelu": "media_player.join", "entiteetti": SAUNA, "tiedot": {"group_members": [TV, MAKKARI]}})
+    await koti.hass.async_block_till_done()
+    if liitetaan:
+        assert [(p, d["group_members"]) for p, d in koti.kutsut] == [("join", liitetaan)]
+    else:
+        t = soittovuoro.hae(koti.hass).tulokset[-1]
+        assert koti.kutsut == [] and (t["komento"], t["tila"], t["syy"]) == (7, "virhe", "tv_kiinni")
