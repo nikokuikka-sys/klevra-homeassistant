@@ -9,6 +9,16 @@ from datetime import date, datetime
 PUUTTUU = object()
 
 
+def henkilon_lahde(lahde, tila_haku):
+    """👤 Mistä Home Assistant tietää henkilön sijainnin: seuraajan laji (router, gps, bluetooth, bluetooth_le) tai None.
+
+    🔴 Vain laji: ei sijaintia, verkon nimeä eikä osoitetta. `tila_haku` = hass.states.get."""
+    seuraaja = tila_haku(lahde) if isinstance(lahde, str) and lahde.startswith("device_tracker.") else None
+    laji = seuraaja.attributes.get("source_type") if seuraaja is not None else None
+    laji = str(getattr(laji, "value", laji)) if laji is not None else None
+    return laji if laji in ("router", "gps", "bluetooth", "bluetooth_le") else None
+
+
 def arvo(x, merkki_katto: int):
     """Yksinkertainen arvo sellaisenaan, teksti ja aika katkaistuna, lyhyt lista yksinkertaisia alkioita. Muu → PUUTTUU."""
     if isinstance(x, (int, float, bool)) or x is None:
