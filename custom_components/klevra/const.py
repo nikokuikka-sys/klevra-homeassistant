@@ -794,7 +794,8 @@ HALLINTA_TOIMINNOT = (
     "kaiutin_yhdessa_viive",  # {media_player, viive_ms: 0–5000} → {viive_ms}
     # ── 🔘 Kytkinten yhteydet ja painallukset (1.168.0, kytkinyhteydet.py). Vain luku ja kuuntelu; painallukset enintään 7 vrk ja vain omistajalle. ──
     "kytkin_yhteydet",        # {} → {kytkin_yhteydet: {kuuntelu, kytkimet, ryhmat, automaatiot, painallukset}}
-    "kytkin_kokeilu",         # {laite_id?, lue_yhteydet?} → {kytkin_kokeilu}: 60 s kuuntelu; lue_yhteydet lukee valitun kytkimen taulukon sen painalluksesta
+    "kytkin_kokeilu",         # {laite_id?, lue_yhteydet?, jatka?: id, kuitattu?: versio} → {kytkin_kokeilu}: 60 s kuuntelu; lue_yhteydet lukee valitun kytkimen taulukon sen painalluksesta;
+                              # jatka antaa samalle kokeilulle 60 s lisää (yhteensä enintään 16 min), kuitattu = versio, jonka palvelin on saanut
     "kytkin_kokeilu_tila",    # {id, versio?} → {kytkin_kokeilu}; sama versio odottaa uutta painallusta enintään 5 s
     "kytkin_seuranta",        # {kaytossa} → {kytkin_seuranta}; pois poistaa kertyneet painallukset
     "kaiutin_kunto",       # {tunnus} → {kunto: {havainnot: [{taso: ei|od|ok, teksti}], teksti}}; {kaikki: true} → {bluetooth} ilman osoitteita ja nimiä; vain luku

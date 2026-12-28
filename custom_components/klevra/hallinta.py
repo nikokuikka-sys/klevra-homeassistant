@@ -1234,7 +1234,8 @@ class Hallinta:
 
         try:
             laite = tiedot.get("laite_id")
-            return {"kytkin_kokeilu": await self._kytkinkuuntelu().kokeile(str(laite) if laite else None, tiedot.get("lue_yhteydet") is True)}
+            return {"kytkin_kokeilu": await self._kytkinkuuntelu().kokeile(
+                str(laite) if laite else None, tiedot.get("lue_yhteydet") is True, tiedot.get("jatka"), tiedot.get("kuitattu"))}
         except KytkinVirhe as e:
             raise Hylatty(str(e)) from None
 

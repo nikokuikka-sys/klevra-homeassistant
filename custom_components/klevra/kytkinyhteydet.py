@@ -29,6 +29,12 @@ LUKUJA = 3
 #: Näin monen laitteen välein annetaan Home Assistantille vuoro.
 VUORO = 10
 KOE_S, KOE_ODOTUS_S, KOE_RIVEJA = 60, 5.0, 50
+#: Jatkettu kokeilu («Opeta kytkimet») kestää enintään tämän, ja jokainen jatko antaa korkeintaan KOE_S lisää: ilman palvelimen pyyntöä kuuntelu loppuu.
+KOE_ENINTAAN_S = 960
+#: Valot, jotka vaihtuivat ilman painallusta, yhdessä kokeilussa kerrallaan.
+KOE_IRTO, KOE_IRTO_SAMA = 20, 4
+#: Näin tuore rivi voi vielä muuttua (valo vaihtuu enintään REAGOI_S painalluksen jälkeen): sitä ei poisteta, vaikka palvelin on sen nähnyt.
+KOE_TUORE_S = 15
 #: Muiden kuin valitun kytkimen rivejä yhdessä kokeilussa enintään: valitun painallukset mahtuvat aina.
 KOE_MUITA = 20
 TAULUKON_SIVUJA, TAULUKON_AIKA_S = 6, 6.0
@@ -47,10 +53,23 @@ class _Koe:
         self.alku, self.asti, self.laite = nyt, nyt + KOE_S, laite
         self.yhteydet = "odottaa_painallusta" if lue else None
         self.luvut, self.lukee = 0, False
-        self.rivit, self.versio, self.muuttui = [], 0, asyncio.Event()
+        self.rivit, self.irto, self.nro, self.versio, self.muuttui = [], [], 0, 0, asyncio.Event()
 
-    def kerro(self):
+    def uusi_id(self):
+        """Juokseva numero: sama rivi pitää tunnuksensa, vaikka vanhimmat poistuvat."""
+        self.nro += 1
+        return self.nro
+
+    def kuittaa(self, versio, nyt):
+        """Palvelin on saanut kaiken tähän versioon asti. Vanhimmat valmiit rivit pois, jotta katto ei täyty. Vain alusta: järjestys säilyy."""
+        for l in (self.rivit, self.irto):
+            while l and l[0]["versio"] <= versio and nyt - l[0]["t"] > KOE_TUORE_S:
+                del l[0]
+
+    def kerro(self, rivi=None):
         self.versio += 1
+        if rivi is not None:
+            rivi["versio"] = self.versio
         self.muuttui.set()
         self.muuttui = asyncio.Event()
 
@@ -199,18 +218,18 @@ class Kytkinkuuntelu:
         k = self._koe
         if k and k.alku - 1 <= t <= k.asti and len(k.rivit) < KOE_RIVEJA and (k.laite in (None, laite) or sum(r["laite"] != k.laite for r in k.rivit) < KOE_MUITA):
             # Myös muun kuin valitun kytkimen painallus kerrotaan: omistaja painoi toista kytkintä (Niko 28.12.2026, olohuone). Yhteydet luetaan vain valitulta.
-            k.rivit.append({"id": len(k.rivit) + 1, "laite": laite, "kanava": kanava, "tapa": tapa, "t": t, "valot": [], "sekava": False, "lahella": False})
+            k.rivit.append({"id": k.uusi_id(), "laite": laite, "kanava": kanava, "tapa": tapa, "t": t, "valot": [], "sekava": False, "lahella": False})
             if k.yhteydet == "odottaa_painallusta" and k.laite == laite:
                 k.yhteydet = "luetaan"
                 if not k.lukee:           # hiljainen luku on kesken: sen tulos kelpaa, eikä toista kyselyä lähetetä päälle
                     self.hass.async_create_background_task(self._lue_kokeessa(k), "klevra_kytkimen_yhteydet")
-            k.kerro()
+            k.kerro(k.rivit[-1])
         # Valon tila voi ehtiä ennen painalluksen tapahtumaa: juuri vaihtunut valo voi olla tämän painalluksen.
         if k and tapa in KK.OPITTAVAT:
             for r in k.rivit:
                 if (r["laite"], r["kanava"]) != (laite, kanava) and not r["sekava"] and any(v["reitti"] is None and 0 <= t - r["t"] - v["viive_ms"] / 1000 <= KK.ETUAIKA_S for v in r["valot"]):
                     r["sekava"] = True
-                    k.kerro()
+                    k.kerro(r)
 
     def _tila(self, e):
         eid, uusi, vanha = e.data["entity_id"], e.data.get("new_state"), e.data.get("old_state")
@@ -243,7 +262,14 @@ class Kytkinkuuntelu:
             elif p is None and self.loki.muu_painettu(rivi["laite"], rivi["kanava"], t - KK.REAGOI_S, t + KK.ETUAIKA_S):
                 rivi["lahella"] = True
             rivi["valot"].append({"entiteetti": eid, "paalla": paalla, "viive_ms": max(0, round(1000 * (t - rivi["t"]))), "reitti": "automaatio" if p else None})
-            k.kerro()
+            k.kerro(rivi)
+        elif r == "suora" and k.alku <= t <= k.asti and len(k.irto) < KOE_IRTO and not isinstance(uusi.attributes.get("entity_id"), (list, tuple)) \
+                and sum(x["entiteetti"] == eid for x in k.irto) < KOE_IRTO_SAMA:
+            # Home Assistantin oma ryhmä (entity_id-lista) vaihtuu jäsentensä mukana: kysytään vain itse valosta, eikä vilkkuva laite täytä listaa.
+            # Valo vaihtui, mutta mikään painallus ei selitä sitä: painike voi ohjata valoa suoraan. Vain täällä nähdään, ettei kyse ole sovelluksesta tai automaatiosta.
+            # 🔴 Havainto, ei väite: myös valon oma ajastin tai siltaan liitetty liiketunnistin näyttää tältä. Palvelin kysyy omistajalta.
+            k.irto.append({"id": k.uusi_id(), "entiteetti": eid, "paalla": paalla, "t": t})
+            k.kerro(k.irto[-1])
         return None
 
     def _laite(self, eid):
@@ -416,6 +442,10 @@ class Kytkinkuuntelu:
         for laite_id, x in self.taulut.items():
             if laite_id in kytkimet:
                 kytkimet[laite_id]["taulukko_luettu"] = x.get("luettu")
+                # Kanavat, joilla on jo sidonta kotiin (koordinaattoriin). 🔴 Kenttä puuttuu = ei tiedetä: vanha luku ei kerro, tunnettiinko koordinaattori.
+                kotiin = sorted({s["kanava"] for s in x.get("rivit") or [] if s.get("koti")})
+                if kotiin or x.get("koti_tunnettu") is True:
+                    kytkimet[laite_id]["koti_kanavat"] = kotiin
                 for s in x.get("rivit") or []:
                     if s.get("koti"):
                         continue
@@ -558,6 +588,7 @@ class Kytkinkuuntelu:
             sid = [(int(k), b.get("target") or {}) for k, v in eps.items() if str(k).isdigit() and isinstance(v, dict) for b in v.get("bindings") or []
                    if isinstance(b, dict) and b.get("cluster") in ("genOnOff", "genLevelCtrl")]
             koti = {str(x.get("ieee_address")) for x in self._z2m["devices"] if x.get("type") == "Coordinator"}
+            kotiin = sorted({k for k, t in sid if str(t.get("ieee_address")) in koti})
             sid = [(k, t) for k, t in sid if str(t.get("ieee_address")) not in koti]
             oma = laite(d.get("ieee_address"))
             if oma is None or not (ulos and (not self._laitteen_entiteetit(oma.id)) or sid):
@@ -566,6 +597,8 @@ class Kytkinkuuntelu:
             if k is None:
                 continue
             k["kanavat"] = sorted(ulos)
+            if koti:
+                k["koti_kanavat"] = kotiin
             for kanava, t in sid:
                 if t.get("type") == "group":
                     self._sidonta(k, kanava, "verkko", ryhma=t.get("id"), entiteetit=jasenet.get(t.get("id")) or [])
@@ -670,10 +703,17 @@ class Kytkinkuuntelu:
 
     # ── Kokeilu ja yhteystaulukon luku ─────────────────────────────────────
 
-    async def kokeile(self, laite_id=None, lue=False):
+    async def kokeile(self, laite_id=None, lue=False, jatka=None, kuitattu=None):
+        """Uusi kokeilu, tai `jatka` = käynnissä olevan tunnus: sama kuuntelu saa lisää aikaa eikä painallus katoa välissä. Tuntematon tunnus aloittaa uuden (eri id)."""
         if not self.kaytossa:
             raise KytkinVirhe("seuranta_pois")
-        nyt = time.time()
+        nyt, k = time.time(), self._koe
+        if jatka is not None and k is not None and k.id == str(jatka) and nyt < k.alku + KOE_ENINTAAN_S:
+            if isinstance(kuitattu, int) and not isinstance(kuitattu, bool):
+                k.kuittaa(kuitattu, nyt)
+            k.asti = max(k.asti, min(nyt + KOE_S, k.alku + KOE_ENINTAAN_S))
+            k.kerro()
+            return self.koe_tila()
         if self._koe and self._koe.asti > nyt:
             self._koe.asti = nyt      # uusi kokeilu korvaa vanhan: omistaja avasi sivun uudelleen
             self._koe.kerro()
@@ -690,7 +730,8 @@ class Kytkinkuuntelu:
             raise KytkinVirhe("kokeilua_ei_ole")
         auki = k.asti > nyt or k.yhteydet == "luetaan"
         return {"id": k.id, "tila": "kuuntelee" if auki else "valmis", "jaljella_s": max(0, round(k.asti - nyt)), "versio": k.versio,
-                "yhteydet": k.yhteydet if auki or k.yhteydet != "odottaa_painallusta" else "ei_painallusta", "painallukset": k.rivit}
+                "yhteydet": k.yhteydet if auki or k.yhteydet != "odottaa_painallusta" else "ei_painallusta", "painallukset": k.rivit,
+                "ilman_painallusta": k.irto, "jatkettavissa": True}
 
     async def koe(self, tunnus, versio=None):
         """Kokeilun tila. Kun `versio` on sama kuin nyt, odotetaan hetki uutta painallusta: painallus näkyy heti eikä koti saa turhia kyselyjä."""
@@ -770,7 +811,7 @@ class Kytkinkuuntelu:
             else:
                 return "ei_vastannut"
         koti = getattr(getattr(gw, "coordinator_zha_device", None), "ieee", None)
-        self.taulut[laite_id] = {"luettu": time.time(), "rivit": KK.taulukko(rivit, koti)[:60]}
+        self.taulut[laite_id] = {"luettu": time.time(), "rivit": KK.taulukko(rivit, koti)[:60], "koti_tunnettu": koti is not None}
         while len(self.taulut) > KYTKIMIA:
             del self.taulut[next(iter(self.taulut))]
         await self.talleta()

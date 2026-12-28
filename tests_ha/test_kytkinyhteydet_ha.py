@@ -171,10 +171,131 @@ async def test_kokeilu_vain_kuuntelee_ja_taulukko_vain_painalluksesta(hass, koti
     s = next(x for x in y["kytkimet"] if x["nimi"] == "Kytkin 1")["sidonnat"]
     assert [(x["kanava"], x["lahde"], x["ryhma"], x["kohteet"]) for x in s] == [(1, "kytkin", None, [koti.eid["a"]]), (2, "kytkin", 5, [koti.eid["a"]])]
     assert not any(x["poistettu"] for x in s)
+    # Vain luettu tieto: kanavalla 1 on jo sidonta kotiin. Lukematon kytkin: kenttä puuttuu = ei tiedetä.
+    kk = {x["nimi"]: x for x in y["kytkimet"]}
+    assert kk["Kytkin 1"]["koti_kanavat"] == [1] and "koti_kanavat" not in kk["Kytkin 2"]
+    koti.kuuntelu.taulut[koti.laite["k1"].id]["rivit"] = [{"kanava": 1, "kohde": VALO}]
+    kk = {x["nimi"]: x for x in (await koti.h._kytkin_yhteydet({}))["kytkin_yhteydet"]["kytkimet"]}
+    assert kk["Kytkin 1"]["koti_kanavat"] == []
+    del koti.kuuntelu.taulut[koti.laite["k1"].id]["koti_tunnettu"]       # ennen 1.168.4 luettu taulukko ei todista puuttumista
+    kk = {x["nimi"]: x for x in (await koti.h._kytkin_yhteydet({}))["kytkin_yhteydet"]["kytkimet"]}
+    assert "koti_kanavat" not in kk["Kytkin 1"]
+    koti.kuuntelu.taulut[koti.laite["k1"].id]["rivit"] = [{"kanava": 1, "kohde": VALO}, {"kanava": 2, "ryhma": 5}, {"kanava": 1, "koti": True}]
     # Klevrasta tehty sidonta: poistettu kohde kerrotaan poistettuna, sama yhteys ei tule kahdesti.
     y = await koti.kuuntelu.yhteydet([{"kytkin": koti.laite["k1"].id, "kanava": 1, "kohde": koti.laite["valo"].id}, {"kytkin": koti.laite["k1"].id, "kanava": 2, "kohde": "poissa", "kohde_nimi": "Vanha"}], koti.gw)
     s = next(x for x in y["kytkimet"] if x["nimi"] == "Kytkin 1")["sidonnat"]
     assert [(x["kanava"], x["lahde"], x["poistettu"], x["nimi"]) for x in s] == [(1, "klevra", False, None), (2, "klevra", True, "Vanha"), (2, "kytkin", False, None)]
+
+
+async def test_valo_ilman_painallusta(hass, koti):
+    """Painike, joka on sidottu vain valoon: mikään kytkin ei kuulu kotiin, mutta valon vaihto kerrotaan. Sovellus ja automaatio eivät ole painikkeita."""
+    await kaynnista(koti)
+    a, b = koti.eid["a"], koti.eid["b"]
+
+    async def aseta(e, tila, ctx=None, **x):
+        hass.states.async_set(e, tila, x, context=ctx)
+        await hass.async_block_till_done()
+
+    await aseta(a, "on")                   # ennen kokeilua: ei kuulu siihen
+    k = (await koti.h._kytkin_kokeilu({}))["kytkin_kokeilu"]
+    assert k["ilman_painallusta"] == [] and k["jatkettavissa"] is True
+    await aseta(b, "on")
+    t = koti.kuuntelu.koe_tila()
+    assert [(x["entiteetti"], x["paalla"]) for x in t["ilman_painallusta"]] == [(b, True)] and t["painallukset"] == [] and t["versio"] > k["versio"]
+    assert abs(t["ilman_painallusta"][0]["t"] - time.time()) < 5
+    # Sovellus (käyttäjä) ja automaatio (kutsun konteksti) eivät tule listalle.
+    await aseta(b, "off", Context(user_id="u1"))
+    c = Context()
+    hass.bus.async_fire("automation_triggered", {"entity_id": "automation.x", "name": "x"}, context=c)
+    await hass.async_block_till_done()
+    await aseta(b, "on", c)
+    await aseta(b, "off", Context(parent_id=c.id))
+    assert len(koti.kuuntelu.koe_tila()["ilman_painallusta"]) == 1
+    # Kuultu painallus vie valonsa riville. Saman valon toinen vaihto samalla rivillä ei katoa.
+    koti.paina("k1", "on")
+    await hass.async_block_till_done()
+    await aseta(b, "on")
+    t = koti.kuuntelu.koe_tila()
+    assert [v["entiteetti"] for v in t["painallukset"][0]["valot"]] == [b] and len(t["ilman_painallusta"]) == 1
+    await aseta(b, "off")
+    t = koti.kuuntelu.koe_tila()
+    assert len(t["painallukset"][0]["valot"]) == 1 and [(x["entiteetti"], x["paalla"]) for x in t["ilman_painallusta"]] == [(b, True), (b, False)]
+    assert len({x["id"] for x in t["ilman_painallusta"] + t["painallukset"]}) == 3
+    # Painalluksesta käynnistynyt automaatio vaihtaa saman valon kahdesti: toinenkaan vaihto ei ole «ilman painallusta».
+    c = koti.paina("k2", "on")
+    au = Context(parent_id=c.id)
+    hass.bus.async_fire("automation_triggered", {"entity_id": "automation.y", "name": "y"}, context=au)
+    await hass.async_block_till_done()
+    await aseta(b, "on", au)
+    await aseta(b, "off", au)
+    t = koti.kuuntelu.koe_tila()
+    assert t["painallukset"][-1]["valot"][0]["reitti"] == "automaatio" and len(t["ilman_painallusta"]) == 2
+    # Home Assistantin ryhmä seuraa jäseniään: siitä ei kysytä. Vilkkuva laite ei täytä listaa.
+    koti.kuuntelu._koe.rivit.clear()
+    hass.states.async_set("light.ryhma", "off", {"entity_id": [a, b]})
+    await aseta("light.ryhma", "on", entity_id=[a, b])
+    for i in range(12):
+        await aseta(a, "off" if i % 2 == 0 else "on")
+    irto = koti.kuuntelu.koe_tila()["ilman_painallusta"]
+    assert "light.ryhma" not in {x["entiteetti"] for x in irto} and sum(x["entiteetti"] == a for x in irto) == Y.KOE_IRTO_SAMA
+    koti.kuuntelu._koe.irto[:] = [{"id": 100 + i, "entiteetti": f"light.x{i}", "paalla": True, "t": time.time(), "versio": 1} for i in range(Y.KOE_IRTO)]
+    await aseta(b, "on")
+    assert len(koti.kuuntelu.koe_tila()["ilman_painallusta"]) == Y.KOE_IRTO
+    # Kokeilun jälkeen ei kerrota.
+    koti.kuuntelu._koe.irto.clear()
+    koti.kuuntelu._koe.asti = time.time() - 1
+    await aseta(b, "off")
+    assert koti.kuuntelu.koe_tila()["ilman_painallusta"] == []
+
+
+async def test_jatko_ei_katkaise_kuuntelua(hass, koti, monkeypatch):
+    """`jatka` antaa samalle kokeilulle aikaa: tunnus, rivit ja numerot säilyvät. Vain kuitattu ja valmis rivi poistuu."""
+    await kaynnista(koti)
+    u = koti.kuuntelu
+    k = (await koti.h._kytkin_kokeilu({}))["kytkin_kokeilu"]
+    koti.paina("k1", "on")
+    await hass.async_block_till_done()
+    koe = u._koe
+    koe.asti = time.time() + 3
+    j = (await koti.h._kytkin_kokeilu({"jatka": k["id"], "kuitattu": koe.versio}))["kytkin_kokeilu"]
+    assert j["id"] == k["id"] and u._koe is koe and j["jaljella_s"] >= 59 and [r["id"] for r in j["painallukset"]] == [1]      # tuore rivi voi vielä saada valon
+    koti.paina("k2", "on")
+    await hass.async_block_till_done()
+    hass.states.async_set(koti.eid["b"], "on")
+    await hass.async_block_till_done()
+    assert [(r["id"], len(r["valot"])) for r in u.koe_tila()["painallukset"]] == [(1, 0), (2, 1)]
+    # Vanha rivi: poistuu vasta, kun palvelin on nähnyt sen viimeisen muutoksen, ja vain alusta.
+    nahty = koe.rivit[0]["versio"]
+    for r in koe.rivit:
+        r["t"] -= 30
+    j = await u.kokeile(jatka=k["id"])
+    assert [r["id"] for r in j["painallukset"]] == [1, 2]
+    j = await u.kokeile(jatka=k["id"], kuitattu=True)
+    assert len(j["painallukset"]) == 2
+    j = await u.kokeile(jatka=k["id"], kuitattu=nahty)
+    assert [r["id"] for r in j["painallukset"]] == [2]
+    j = await u.kokeile(jatka=k["id"], kuitattu=koe.versio)
+    assert j["painallukset"] == []
+    koti.paina("k1", "off")
+    await hass.async_block_till_done()
+    assert [r["id"] for r in u.koe_tila()["painallukset"]] == [3]
+    # Juuri päättynyt jatkuu samana. Katto 16 min: sen jälkeen, tuntemattomalla tunnuksella ja ilman tunnusta alkaa uusi.
+    koe.asti = time.time() - 2
+    assert (await u.kokeile(jatka=k["id"]))["tila"] == "kuuntelee" and u._koe is koe
+    koe.alku = time.time() - Y.KOE_ENINTAAN_S + 10
+    koe.asti = time.time() + 1
+    assert (await u.kokeile(jatka=k["id"]))["jaljella_s"] <= 10
+    koe.alku -= 20
+    await asyncio.sleep(.002)
+    uusi = await u.kokeile(jatka=k["id"])
+    assert uusi["id"] != k["id"] and uusi["painallukset"] == [] and koe.asti <= time.time()
+    await asyncio.sleep(.002)
+    assert (await u.kokeile(jatka="abc123"))["id"] != uusi["id"]
+    # Seuranta pois: ei jatku.
+    nyt = u._koe.id
+    await u.aseta(False)
+    with pytest.raises(Hylatty):
+        await koti.h._kytkin_kokeilu({"jatka": nyt})
 
 
 async def test_nukkuva_ei_vastaa_eika_uusita(hass, koti):
@@ -579,5 +700,5 @@ async def test_zigbee2mqtt(hass, koti, mqtt_mock):
     y = (await koti.h._kytkin_yhteydet({}))["kytkin_yhteydet"]
     await t
     x = next(q for q in y["kytkimet"] if q["nimi"] == "Eteinen")
-    assert y["zigbee2mqtt"] == "luettu" and x["kanavat"] == [1, 2] and [(s["kanava"], s["ryhma"], s["kohteet"], s["lahde"]) for s in x["sidonnat"]] == [(1, None, [eid], "verkko"), (2, 7, [eid], "verkko")]
+    assert y["zigbee2mqtt"] == "luettu" and x["kanavat"] == [1, 2] and [(s["kanava"], s["ryhma"], s["kohteet"], s["lahde"]) for s in x["sidonnat"]] == [(1, None, [eid], "verkko"), (2, 7, [eid], "verkko")] and x["koti_kanavat"] == [1]
     assert not any(q["nimi"] == "Lamppu" for q in y["kytkimet"]) and not mqtt_mock.async_publish.called
