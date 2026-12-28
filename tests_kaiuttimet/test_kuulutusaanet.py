@@ -11,6 +11,7 @@ import sys
 import threading
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -369,7 +370,7 @@ def test_asetuksia_eika_tunnuksia_ei_ole_repossa():
 # ── Valmiit äänet palvelimelta ──
 
 #: Sama luku on laskuhelpostin testissä test/kuulutustekstit.mjs. 🔴 Muuta teksti ja tämä kumpaankin repoon: muuten valmista ääntä ei löydy.
-TEKSTIT = "167ff8f32291a9f7"
+TEKSTIT = "503ee45f3a8ca4d2"
 
 
 def test_tekstit_ovat_samat_kuin_palvelimella():
@@ -394,14 +395,20 @@ def test_saunan_ja_hinnan_sarjat_ovat_samat_kuin_palvelimella():
     assert all(L["kuulutukset"][a]["laji"] == "sauna" for a in sauna) and all(L["kuulutukset"][a]["laji"] == "muu" for a in hinta)
     integraatio = JUURI / "custom_components" / "klevra"
     assert hinta == set(re.findall(r'"(sahko_[a-z_]+)"', (integraatio / "kaiuttimet.py").read_text("utf-8")))
-    # Integraation puhuma teksti on sama kuin äänitteen: `lause` tekee avaimen ja tekstin rinnakkain.
-    lause = (integraatio / "saunaoppi.py").read_text("utf-8")
-    for a in sauna:
-        runko, _, m = a.rpartition("_")
-        malli, avain = L["kuulutukset"][a]["tekstit"]["fi"]["teksti"], a
-        if m.isdigit():
-            malli, avain = malli.replace(m, "{m}"), runko + "_{m}"
-        assert re.search(re.escape(f'"{malli}"') + r', \[?f?"' + re.escape(avain) + '"', lause), a
+    # Integraation puhuma teksti on sama kuin äänitteen, eikä se pyydä avainta, jota luettelossa ei ole.
+    s = importlib.util.spec_from_file_location("saunaoppi", integraatio / "saunaoppi.py")
+    O = importlib.util.module_from_spec(s)
+    s.loader.exec_module(O)
+    pyydetyt = {}
+    for m in (*minuutit, 90):
+        O.yleensa = lambda *_a, m=m, **_k: m * 60
+        koe = SimpleNamespace(a={"kuulutukset": {"alku": True, "viisi": True, "yksi": True, "lammin": True, "yleensa": True}, "tavoite": 60}, kerrat=[],
+                              arvio=lambda *_a, m=m, **_k: {"jaljella_s": m * 60})
+        for vaihe in ("alku", "viisi", "yksi", "lammin"):
+            teksti, avaimet = O.lause(vaihe, koe, 0)
+            assert teksti == " ".join(L["kuulutukset"][a]["tekstit"]["fi"]["teksti"] for a in avaimet), avaimet
+            pyydetyt |= dict.fromkeys(avaimet)
+    assert set(pyydetyt) == sauna | {"sauna_lampenee", "sauna_lammin"}
 
 
 def test_palvelimen_tiiviste_on_sama_kaava():
