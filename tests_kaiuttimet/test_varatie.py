@@ -1,11 +1,15 @@
 """Klevran varatie: jos lisäosan oma ääni ei kuulu, Music Assistantin kautta tuleva kuulutus ei saa olla mykkä missään järjestyksessä."""
 
 import asyncio
+import re
 import threading
+import time
+from pathlib import Path
 
 import pytest
 from conftest import odota
 from kaiuttimet import kuulutus as km
+from kaiuttimet import palvelu as pm
 from kaiuttimet.aani import AaniVirhe
 from kaiuttimet.kuulutus import MERKIT, Kuulutus
 from test_kuulutus import taso
@@ -14,6 +18,7 @@ from test_vikasieto import B, LYHYT, Virta, kuuluttaja  # noqa: F401
 from tynka_bluez import Kaiutin
 
 PITKA = MERKIT["palo"]
+KUULUTUS_RAJA_S = float(re.search(r"^KUULUTUS_RAJA_S = ([\d.]+)", (Path(__file__).parents[1] / "custom_components/klevra/kaiuttimet.py").read_text(), re.M)[1])
 
 
 def palo(aani=LYHYT):
@@ -55,6 +60,43 @@ async def test_jumi_vapautuu_ennen_varatieta(kuuluttaja, laji):  # noqa: F811
     Virta.jumi = False                       # hidas kaiutin herää: oma ääni ottaa kaiuttimen
     await odota(lambda: k.ma[-1] < 1.0 and k.tasot[-1] == 60, 2, "myöhässä alkanut oma ääni kuuluu")
     await k.pysayta()
+
+
+@pytest.mark.parametrize("laji", ["palo", "vesi", "sauna"])
+async def test_ei_kuulu_vasta_vapautuksen_jalkeen(talo, bluez, laji):
+    """🔴 «Ei kuulu» käynnistää varatien. Musiikin liuku ja hidas tason palautus eivät saa siirtää vapautusta vastauksen jälkeen."""
+    x = await talo.lisaa(bluez.lisaa(Kaiutin(A, "E")), "Kylpyhuone")
+    k, auki = talo.p.kaiuttimet[x["tunnus"]], threading.Event()
+    k.kuuluttaja._virta = lambda *a: auki.wait(8) and rikki()
+    oikea_musiikki, oikea_palautus = k.kuuluttaja._musiikki, k.kuuluttaja._palauta
+    liu_uttaa = []
+
+    def musiikki(kerroin, taso=None, liuku_s=0.0):
+        oikea_musiikki(kerroin, taso)
+        liu_uttaa.append(liuku_s)
+        return liuku_s > 0 and kerroin < 1.0
+
+    async def hidas_palautus():
+        await asyncio.sleep(0.8)
+        await oikea_palautus()
+    k.kuuluttaja._musiikki, k.kuuluttaja._palauta = musiikki, hidas_palautus
+    alku = time.monotonic()
+    o = (await talo("POST", "kuulutus", {"laji": laji}))[1]
+    kesti = time.monotonic() - alku
+    try:
+        assert o["kaiuttimet"][0]["syy"] == "aani_ei_valmis"
+        assert k.kuuluttaja.vapaana and not k.kuuluttaja._lukko.locked() and k.vaimennus > 0, "varatie lähtee mykkään kaiuttimeen"
+        assert kesti < KUULUTUS_RAJA_S - 1, "Klevra ehtii luovuttaa ennen vastausta"
+        assert liu_uttaa[0] == (km.LIUKU_ALAS_S if laji == "sauna" else 0.0)
+    finally:
+        auki.set()
+        await talo("POST", f"{laji}/ohi")
+
+
+def test_klevran_raja_on_pidempi_kuin_pisin_vastaus():
+    pisin = pm.HERATYS_KATTO_S + pm.ALKU_ODOTUS_S + km.LIUKU_ALAS_S + pm.VAPAUTUS_KATTO_S
+    assert KUULUTUS_RAJA_S >= pisin + 1
+    assert km.VAPAUTUS_S + km.LIUKU_ALAS_S < pm.ALKU_ODOTUS_S + km.LIUKU_ALAS_S and km.PALO_NOSTO_S < pm.VAPAUTUS_KATTO_S
 
 
 async def test_hidas_mutta_alkanut_ei_vapaudu(kuuluttaja):  # noqa: F811
