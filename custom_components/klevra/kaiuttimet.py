@@ -396,6 +396,7 @@ class Kaiuttimet:
         self._omat_tunnukset, self._omat_levylla = set(), set()     # kaikki tämän kodin listalla olleet: Music Assistantissa voi olla toisenkin kodin kaiuttimia
         self.soittimet = Kuulutussoittimet(hass, self)
         self._leikkeet = False        # osaako kaiutinlisäosa monta kuulutusta peräkkäin (0.5.0)
+        self._aanettomat = set()      # (kuulutus, onko puhepalvelua): lokiin kerran
         self._kuulutetut = {}         # tunniste → aika: sama tapahtuma ei soi kahdesti
         self._siirto = False          # osaako kaiutinlisäosa siirtää kaiuttimen toiselle sovittimelle
         self._tyo, self._vaihe, self._asennusvirhe = None, None, None
@@ -1107,6 +1108,11 @@ class Kaiuttimet:
             raise KaiutinVirhe("lisaosa_ei_vastaa")
         return [r for r in d["aanet"] if isinstance(r, dict) and _AANI.match(str(r.get("avain") or "")) and teksti(r.get("teksti"))], d
 
+    async def _soitettavat(self, kieli):
+        """{avain: rivi}: kuunneltavat ja ne, joita lista ei näytä (esim. «Muista pesukone» sähkön hinnan perään)."""
+        rivit, d = await self._aanet(kieli)
+        return {r["avain"]: r for r in (*(d.get("piilossa") or []), *rivit) if isinstance(r, dict) and teksti(r.get("teksti"))}
+
     async def _luettelo(self, kieli):
         rivit, d = await self._aanet(kieli)
         ryhmat = {}
@@ -1145,10 +1151,11 @@ class Kaiuttimet:
         paiva, yo = self.asetukset["kuulutustaso"] or TASO_PAIVA, TASO_YO.get(laji, TASO_YO["muu"])
         return paiva if 7 <= tunti < 22 else min(paiva, yo)
 
-    async def _omiin(self, laji, teksti=None, avaimet=(), aani=None, vain=None, huoneet=(), kieli="fi"):
+    async def _omiin(self, laji, teksti=None, avaimet=(), aani=None, vain=None, huoneet=(), kieli="fi", merkki_riittaa=False):
         """Ilmoitus Klevran omiin kaiuttimiin. Eri voimakkuudet lähtevät yhtä aikaa omina pyyntöinään. Vastaus kuten `laheta`. Nostaa EiVastaa.
 
-        `aani` = valmis puhe. Ilman sitä äänitetty kuulutus tai puhe tekstistä."""
+        `aani` = valmis puhe. Ilman sitä äänitetty kuulutus tai puhe tekstistä.
+        `merkki_riittaa`: kodin oma automaatio kertoo saman muualla, joten ilman puhetta soi pelkkä merkkiääni. Muuten kuulutus jää pois."""
         ryhmat, s = {}, self.asetukset["soittimet"]
         for x in self.tunnetut:
             if (vain is None or x["tunnus"] in vain) and s.get(x["tunnus"], {}).get("kuulutukset") is not False:
@@ -1168,7 +1175,19 @@ class Kaiuttimet:
                     raise
         if aani is None:
             aani = await self.puhe(self._puhepalvelu(), teksti, kieli=kieli) if teksti else None
+            if aani is None and not merkki_riittaa:
+                self._ei_aanta(avaimet)                    # pelkkä merkkiääni ei kertoisi, mistä on kyse
+                raise KaiutinVirhe("aani_puuttuu")
         return await self._ryhmiin(laji, ryhmat, aani=aani)
+
+    def _ei_aanta(self, avaimet):
+        """Kerran kutakin kuulutusta kohti: kodin lokista näkee, miksi mitään ei kuulu. Tekstiä ei kirjata."""
+        mika, on = ", ".join(avaimet) or "oma teksti", self._puhepalvelu() is not None
+        if (mika, on) in self._aanettomat:
+            return
+        self._aanettomat.add((mika, on))
+        _LOGGER.warning("Klevra-kaiuttimet: kuulutus jäi pois (%s). Äänitettä ei ole, ja %s", mika,
+                        "puhepalvelu ei vastannut ajoissa" if on else "kodissa ei ole puhepalvelua. Lisää Home Assistantiin puhepalvelu.")
 
     async def _ryhmiin(self, laji, ryhmat, **mita):
         tulokset = await asyncio.gather(*(self.laheta(laji, voimakkuus=taso, vain=vain, **mita) for taso, vain in ryhmat.items()), return_exceptions=True)
@@ -1195,13 +1214,13 @@ class Kaiuttimet:
             _LOGGER.debug("Klevra-kaiuttimet: äänitettyä kuulutusta ei saatu (%s)", type(e).__name__)
             return None
 
-    async def _kaikkiin(self, laji, teksti, avaimet=(), aani=None, vain=None, pois=(), huoneet=(), kieli="fi"):
+    async def _kaikkiin(self, laji, teksti, avaimet=(), aani=None, vain=None, pois=(), huoneet=(), kieli="fi", merkki_riittaa=False):
         """Klevran kaiuttimet ja valitut muut soittimet yhtä aikaa → (kaiuttimien tulos | virhe, soittimien tulos)."""
         from homeassistant.util import dt
 
         async def hae():
             return await self._soitinaani(avaimet, teksti, aani, kieli)
-        omat = self._omiin(laji, teksti, avaimet, aani, vain, huoneet, kieli)
+        omat = self._omiin(laji, teksti, avaimet, aani, vain, huoneet, kieli, merkki_riittaa)
         return await asyncio.gather(omat, self.soittimet.soita(hae, self._perustaso(laji, dt.now().hour), pois=pois), return_exceptions=True)
 
     @staticmethod
@@ -1226,7 +1245,9 @@ class Kaiuttimet:
             return False
         omat, muut = await self._kaikkiin(laji, teksti, tuple(avaimet), kieli=kieli)
         syy = self._syy(omat, muut)
-        if syy:
+        if syy == "aani_puuttuu":
+            self._ei_aanta(avaimet)
+        elif syy:
             _LOGGER.info("Klevra-kaiuttimet: ilmoitus ei soinut (%s)", syy)
         return syy is None
 
@@ -1246,17 +1267,19 @@ class Kaiuttimet:
             self._kuulutetut[tunniste] = nyt               # heti: rinnakkainen pyyntö ei soi toiseen kertaan
         kieli = self.kuulutuskieli
         try:
-            avaimet, luettelo, aani = (avain, *([lisa] if lisa else [])), {r["avain"]: r for r in (await self._aanet(kieli))[0]}, None
+            avaimet, luettelo, aani = (avain, *([lisa] if lisa else [])), await self._soitettavat(kieli), None
             if any(a not in luettelo for a in avaimet):
                 raise KaiutinVirhe("lisaosa_vanha")
             t = " ".join(teksti(luettelo[a].get("puhuttava"), 600) or teksti(luettelo[a]["teksti"]) for a in avaimet)
             if not all(luettelo[a].get("valmis") is True for a in avaimet) or lisa and not self._leikkeet:
                 aani = await self.puhe(self._puhepalvelu(), t, kieli=kieli)
                 if aani is None:
+                    self._ei_aanta(avaimet)
                     raise KaiutinVirhe("aani_puuttuu")
             syy = self._syy(*await self._kaikkiin("muu", t, avaimet, aani, huoneet=huoneet, kieli=kieli))
         except Exception as e:  # noqa: BLE001 — kuulutus on lisä
-            _LOGGER.warning("Klevra-kaiuttimet: tapahtuman kuulutus ei onnistunut (%s)", type(e).__name__)
+            if str(e) != "aani_puuttuu":
+                _LOGGER.warning("Klevra-kaiuttimet: tapahtuman kuulutus ei onnistunut (%s)", type(e).__name__)
             syy = str(e) if isinstance(e, KaiutinVirhe) else "lisaosa_ei_vastaa"
         if tunniste is not None:
             if syy:
@@ -1460,7 +1483,7 @@ class Kaiuttimet:
         except EiVastaa:
             return False
         r = d.get("aanet") if tila == 200 else None
-        return avain == "palo_testi" and isinstance(r, list) or any(isinstance(x, dict) and x.get("avain") == avain and x.get("valmis") is True for x in r or [])
+        return avain == "palo_testi" and isinstance(r, list) or any(isinstance(x, dict) and x.get("avain") == avain and x.get("valmis") is True for x in (*(r or []), *(d.get("piilossa") or [])))
 
     async def laheta(self, laji, aani=None, voimakkuus=None, vain=None, halytys=None, vali_s=None, avain=None, huoneet=(), avaimet=(), kieli="fi"):
         """Yksi kuulutus heti. Ilman ääntä lisäosa soittaa oman merkkiäänensä. Vastaus kuten `kuuluta`.
@@ -1597,7 +1620,7 @@ class Kaiuttimet:
                 jo |= {x["tunnus"] for x in self.tunnetut} - set(omat.values())
             vain = [x["tunnus"] for x in self.tunnetut if x["tunnus"] not in jo] if tavoitettava else []
             avain = SAUNAN_AANET.get(" ".join(t.lower().split()).rstrip(".! "))
-            omiin, _muut = await self._kaikkiin("sauna", t, (avain,) if avain else (), vain=vain, pois=kohteet)
+            omiin, _muut = await self._kaikkiin("sauna", t, (avain,) if avain else (), vain=vain, pois=kohteet, merkki_riittaa=True)
             if isinstance(omiin, BaseException):
                 raise omiin
         except Exception as e:  # noqa: BLE001 — kuulutus on lisä

@@ -334,7 +334,8 @@ def sovellus(palvelu):
         kieli = kuulutusaanet.kieli_koodi(p.query.get("kieli") or "fi")
         if kieli is None:
             raise Virhe("vaara_pyynto", "Kieltä ei tunneta.")
-        return web.json_response({"kieli": kieli, "kielet": list(kuulutusaanet.KIELET), "aanet": await asyncio.to_thread(kuulutusaanet.luettelo_ulos, kieli)})
+        return web.json_response({"kieli": kieli, "kielet": list(kuulutusaanet.KIELET), "aanet": await asyncio.to_thread(kuulutusaanet.luettelo_ulos, kieli),
+                                  "piilossa": await asyncio.to_thread(kuulutusaanet.piilossa_ulos, kieli)})
 
     @r.get("/api/v1/aanet/aani")
     async def aani(p):

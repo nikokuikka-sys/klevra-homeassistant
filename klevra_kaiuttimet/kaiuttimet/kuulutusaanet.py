@@ -179,6 +179,15 @@ def kokeilun_osat(avain, kansio=None):
     return ["koekaytto", avain, "testi_loppu"] if k.get("laji") in KRIITTISET else [avain]
 
 
+def piilossa_ulos(kieli, kansio=None):
+    """Tavalliset kuulutukset, joita ei näytetä kuunneltavien listalla: {avain, laji, teksti, valmis}. Integraatio soittaa ne muiden kanssa."""
+    luettelo, kieli = lue_luettelo(kansio), kieli_koodi(kieli)
+    if luettelo is None or kieli is None:
+        return []
+    return [{"avain": a, "laji": k["laji"], "teksti": k["tekstit"][kieli]["teksti"], "valmis": hae(a, kieli, kansio=kansio) is not None}
+            for a, k in luettelo["kuulutukset"].items() if not k.get("ryhma") and k.get("laji") not in SARJAT and kieli in (k.get("tekstit") or {})]
+
+
 def luettelo_ulos(kieli, kansio=None):
     """Kuunneltavat kuulutukset riveinä: {avain, ryhma, ryhman_nimi, nimi, laji, teksti, puhuttava, valmis, kriittinen, kielet}.
 

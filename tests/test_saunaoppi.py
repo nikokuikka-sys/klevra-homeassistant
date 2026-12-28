@@ -281,3 +281,11 @@ def test_lauseet_ovat_samat_kuin_aanitteissa():
     for avain, x in O.LAUSEET.items():
         assert x == {k: luettelo[avain]["tekstit"][k]["teksti"] for k in O.KIELET}, avain
     assert not any(c.isdigit() for x in O.LAUSEET.values() for c in x["fi"]), "suomen luvut taipuvat: sanoina"
+
+
+def test_jokaiselle_pyoristykselle_on_lause():
+    """62,5 minuuttia oli 65, jolle ei ole lausetta: saunan alkukuulutus jäi pois."""
+    assert [O.pyorista5(s) for s in (449, 450, 3749, 3750, 3751)] == [None, 10, 60, 61, 61]
+    for s in range(0, 7200, 10):
+        m = O.pyorista5(s)
+        assert m in (None, 61) or {f"sauna_arvio_{m}", f"sauna_yleensa_{m}"} <= set(O.LAUSEET), s

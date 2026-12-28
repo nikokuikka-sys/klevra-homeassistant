@@ -167,7 +167,7 @@ def pyorista5(s):
     m = s / 60.0
     if m < 7.5:
         return None
-    return 61 if m > 62.5 else max(10, int((m + 2.5) // 5) * 5)
+    return 61 if m >= 62.5 else max(10, int((m + 2.5) // 5) * 5)
 
 
 # ── Yksi lämmitys kerrallaan ──

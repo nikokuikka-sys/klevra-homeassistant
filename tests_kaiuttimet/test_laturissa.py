@@ -131,6 +131,21 @@ async def test_puuttuva_aanite_ei_pysayta_muita(talo, bluez, leikkeet, monkeypat
     assert (await talo("POST", "kuulutus", {"laji": "palo", "halytys": "h1", "avain": "palo_savu"}))[0] == 200
 
 
+async def test_lisaosa_ilman_yhtaan_aanitetta(talo, bluez, monkeypatch, tmp_path):
+    """Pelkkä luettelo: lisäosa vastaa, hälytysääni soi ja puhe kelpaa. Tavallinen kuulutus pyytää puheen."""
+    (tmp_path / "kuulutukset.json").write_bytes((kuulutusaanet.KANSIO / "kuulutukset.json").read_bytes())
+    monkeypatch.setattr(kuulutusaanet, "KANSIO", tmp_path)
+    await talo.lisaa(bluez.lisaa(Kaiutin(A, "E")), "Eteinen")
+    koodi, d = await talo("GET", "aanet")
+    assert koodi == 200 and len(d["aanet"]) == 33 and not any(r["valmis"] for r in (*d["aanet"], *d["piilossa"]))
+    assert (await talo("GET", "tila"))[0] == 200
+    koodi, d = await talo("POST", "kuulutus", {"laji": "sauna", "avaimet": ["sauna_lampenee", "sauna_arvio_10"]})
+    assert (koodi, d["virhe"]["koodi"]) == (409, "aani_puuttuu")
+    assert (await talo("POST", "kuulutus", data=puhe(0.3), params={"laji": "sauna", "avaimet": "sauna_lampenee,sauna_arvio_10"}, headers=WAV))[0] == 200
+    koodi, d = await talo("POST", "kuulutus", {"laji": "palo", "halytys": "h1", "avain": "palo_savu"})
+    assert koodi == 200 and d["valmis"] is False and d["kaiuttimet"], "hälytysääni soi ilman äänitettä"
+
+
 async def test_aani_muille_soittimille(talo, leikkeet):
     v = await talo.http.get(talo.osoite + "/api/v1/aanet/aani?avaimet=sauna_lammin,pesukone_valmis")
     raaka = kuulutusaanet.wav(["sauna_lammin", "pesukone_valmis"], "fi")

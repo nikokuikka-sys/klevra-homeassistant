@@ -40,7 +40,7 @@ async def rauha(talo):
 
 async def test_luettelo(talo, aanet):
     koodi, o = await talo("GET", "aanet")
-    assert koodi == 200 and (o["kieli"], o["kielet"]) == ("fi", list(K.KIELET)) and len(o["aanet"]) == 55
+    assert koodi == 200 and (o["kieli"], o["kielet"]) == ("fi", list(K.KIELET)) and len(o["aanet"]) == 33 and len(o["piilossa"]) == 30
     assert {r["avain"] for r in o["aanet"] if r["valmis"]} == {"sauna_lammin", "palo_savu"}
     assert not any(r["valmis"] for r in (await talo("GET", "aanet?kieli=sv"))[1]["aanet"])
     assert (await talo("GET", "aanet?kieli=de"))[1]["virhe"]["koodi"] == "vaara_pyynto"

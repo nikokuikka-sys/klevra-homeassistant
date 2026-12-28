@@ -76,7 +76,8 @@ def test_luettelo_on_ehea():
         assert k["laji"] in (*LAJIT, "rauhallinen"), a
         assert ("ryhma" in k) == ("nimi" in k) and k.get("ryhma", "muut") in L["ryhmat"], a
     assert {a for a, k in L["kuulutukset"].items() if "ryhma" not in k} == {"evac", "hissi", "koekaytto", "palo_ohi", "testi_alku", "testi_loppu", "palo_testi",
-                                                                                   "sahko_muista_pesukone", "sahko_muista_astianpesukone", "sahko_muista_auto", "sahko_siirra"}
+                                                                                   "sahko_muista_pesukone", "sahko_muista_astianpesukone", "sahko_muista_auto", "sahko_siirra",
+                                                                                   "sauna_yksi", "sauna_arvio_yli", *(f"sauna_{x}_{m}" for x in ("arvio", "yleensa") for m in range(10, 61, 5) if m != 30)}
     assert list(L["ryhmat"].values()) == ["Sauna", "Kodinkoneet", "Sähkön hinta", "Hälytykset", "Muut"]
 
 
@@ -165,6 +166,15 @@ def test_luettelo_sovellukselle(kansio):
     assert [r["avain"] for r in K.luettelo_ulos("sv", kansio) if r["valmis"]] == ["halytys_kuitattu", "halytys_ohi"] and K.luettelo_ulos("de", kansio) == []
     (kansio / "fi/koekaytto.ogg").unlink()                            # hälytystä ei voi kuunnella ilman testin alkua
     assert {r["avain"] for r in K.luettelo_ulos("fi", kansio) if not r["valmis"]} == {"palo_savu", "palo_haka", "palo_kaasu", "vesivuoto"}
+
+
+def test_saunasta_naytetaan_vain_edustavat_ja_loput_ovat_piilossa(kansio):
+    assert [r["avain"] for r in K.luettelo_ulos("fi", kansio) if r["ryhma"] == "sauna"] == ["sauna_lampenee", "sauna_lammin", "sauna_sammui", "sauna_arvio_30", "sauna_yleensa_30", "sauna_viisi"]
+    (kansio / "fi/sauna_arvio_10.ogg").unlink()
+    p = {r["avain"]: r for r in K.piilossa_ulos("fi", kansio)}
+    assert p["sahko_siirra"] == {"avain": "sahko_siirra", "laji": "muu", "teksti": L["kuulutukset"]["sahko_siirra"]["tekstit"]["fi"]["teksti"], "valmis": True}
+    assert p["sauna_arvio_10"]["valmis"] is False and p["sauna_arvio_yli"]["valmis"] is True
+    assert not {"palo_savu", "vesivuoto", "koekaytto", "sauna_arvio_30", "palo_testi"} & set(p) and K.piilossa_ulos("de", kansio) == []
 
 
 def test_palohalytys_kuunnellaan_aina_testina(kansio):
@@ -574,3 +584,17 @@ def test_evakuointikehotus_on_aina_kriittinen(monkeypatch):
     monkeypatch.setattr(T, "tekstierot", lambda *_a: [])
     with pytest.raises(T.Virhe, match="eivät ole kriittisiä: evac"):
         T.palvelimelta({"kuulutukset": {"evac": {"laji": "muu"}}}, {"kriittiset": []}, {}, None, ["en"], "")
+
+
+def test_luettelo_ilman_yhtaan_aanitetta(tmp_path, capsys):
+    """Lisäosa julkaistaan ennen äänitteitä: tarkistus on vihreä, luettelo toimii ja jokainen kuulutus puhutaan."""
+    k = tmp_path / "aanet"
+    k.mkdir()
+    shutil.copy(AANET / "kuulutukset.json", k)
+    assert T.tarkista(L, {}, k) == ([], [t["tiedosto"] for _k, _a, t in T.patkat(L)])
+    assert T.main(["--kansio", str(k), "--tarkista"]) == 0 and "PUUTTUU" in capsys.readouterr().out
+    for kieli in K.KIELET:
+        rivit = [*K.luettelo_ulos(kieli, k), *K.piilossa_ulos(kieli, k)]
+        assert len(rivit) == 63 + ("evac" in {r["avain"] for r in rivit}) and not any(r["valmis"] for r in rivit) and all(r["teksti"] for r in rivit)
+    for a in L["kuulutukset"]:
+        assert K.hae(a, "fi", kansio=k) is None and K.aani(a, "fi", kansio=k) is None and K.sarja(a, kansio=k) is None and K.wav([a], "fi", k) is None

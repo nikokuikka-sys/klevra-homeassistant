@@ -256,6 +256,25 @@ async def test_sama_tunniste_soi_kerran_myos_kaynnistyksen_yli(koti, hass):
     assert not (await aja(koti.t, "kaiutin_kokeile", aani="pesukone_valmis", tapahtuma=True, lisa="palo_savu"))[0]
 
 
+async def test_listalta_piilotettu_lisa_soi_perassa(koti, monkeypatch):
+    """Lisäosa ei näytä «Siirrä koneet» -lausetta kuunneltavien listalla, mutta se soi tapahtuman perään."""
+    await valitse(koti)
+    puhutut = []
+
+    async def puhe(self, _moottori, t, *_a, **_k):
+        puhutut.append(t)
+        return wav()
+    monkeypatch.setattr(K.Kaiuttimet, "puhe", puhe)
+    assert await koti.k.tapahtuma("pesukone_valmis", lisa="sahko_siirra") == "lisaosa_vanha", "avainta ei ole lisäosassa"
+    koti.l.piilossa = [("sahko_siirra", "Käynnistä koneet myöhemmin, jos voit.")]
+    assert await koti.k.tapahtuma("pesukone_valmis", lisa="sahko_siirra") is None and puhutut == ["Pesukone on valmis. Käynnistä koneet myöhemmin, jos voit."]
+    koti.l.valmiit = {"pesukone_valmis", "sahko_siirra"}
+    koti.l.pyynnot.clear()
+    assert await koti.k.tapahtuma("pesukone_valmis", lisa="sahko_siirra") is None and len(puhutut) == 1
+    assert [x[2]["avaimet"] for x in koti.l.kuulutukset()] == [["pesukone_valmis", "sahko_siirra"]]
+    assert "sahko_siirra" not in str((await aja(koti.t, "kaiutin_kokeile", luettelo=True))[1])
+
+
 async def test_epaonnistunut_ei_merkitse_kuulutetuksi(koti, monkeypatch):
     await valitse(koti)
     oma = K.OSOITE
@@ -280,6 +299,24 @@ async def test_puuttuva_aanite_ei_viivasta_muita_kuulutuksia(koti, monkeypatch):
     assert await koti.k.ilmoita("muu", "Pesukone on valmis.", ("pesukone_valmis",)) is True
     assert time.monotonic() - alku < 0.5 and not hidas.done()
     assert await hidas is True and puhutut == ["Se on lämmin noin 10 minuutin kuluttua."], "puuttuva äänite puhutaan"
+
+
+async def test_ilman_aanitetta_ja_puhepalvelua_ei_soi_ja_loki_kertoo_syyn(koti, monkeypatch, caplog):
+    """🔴 Pelkkä merkkiääni ei kertoisi mitään: tavallinen kuulutus jää pois. Hälytysääni soi silti."""
+    koti.l.valmiit = {"pesukone_valmis"}
+    monkeypatch.setattr(K.Kaiuttimet, "_puhepalvelu", lambda self: None)
+    await aja(koti.t, "kaiuttimet_asetukset", tapahtumat=["kuivausrumpu_valmis", "pesukone_valmis"])
+    koti.l.piilossa = [("kuivausrumpu_valmis", "Kuivausrumpu on valmis.")]
+    for _ in range(2):
+        assert await koti.k.ilmoita("sauna", "Sauna lämpenee. Se on lämmin noin tunnin kuluttua.", ("sauna_lampenee", "sauna_arvio_60")) is False
+        assert await koti.k.tapahtuma("kuivausrumpu_valmis", tunniste="a:9") == "aani_puuttuu"
+    assert [x for x in koti.l.kuulutukset() if "avaimet" not in x[2] and "avain" not in x[2]] == [], "pelkkä merkkiääni soi"
+    rivit = [r.getMessage() for r in caplog.records if "kuulutus jäi pois" in r.getMessage()]
+    assert len(rivit) == 2 and all("kodissa ei ole puhepalvelua" in r for r in rivit) and "(sauna_lampenee, sauna_arvio_60)" in rivit[0] and "(kuivausrumpu_valmis)" in rivit[1]
+    assert not [r for r in caplog.records if "Se on lämmin" in r.getMessage()], "tekstiä ei kirjata"
+    assert await koti.k.tapahtuma("pesukone_valmis") is None, "muu kuulutus soi"
+    koti.l.pyynnot.clear()
+    assert (await koti.k.laheta("palo", None, halytys="h", avain="palo_savu"))["k_1"] is None and len(koti.l.kuulutukset()) == 1
 
 
 async def test_kuuntele_yhdesta_laitteesta(koti):

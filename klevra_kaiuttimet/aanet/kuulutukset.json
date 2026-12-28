@@ -120,8 +120,6 @@
   },
   "sauna_arvio_10": {
    "laji": "sauna",
-   "ryhma": "sauna",
-   "nimi": "Sauna: aikaa 10 minuuttia",
    "tila": "tapahtuma",
    "lahde": "integraatio: saunaoppi.py lause",
    "tekstit": {
@@ -154,8 +152,6 @@
   },
   "sauna_arvio_15": {
    "laji": "sauna",
-   "ryhma": "sauna",
-   "nimi": "Sauna: aikaa 15 minuuttia",
    "tila": "tapahtuma",
    "lahde": "integraatio: saunaoppi.py lause",
    "tekstit": {
@@ -188,8 +184,6 @@
   },
   "sauna_arvio_20": {
    "laji": "sauna",
-   "ryhma": "sauna",
-   "nimi": "Sauna: aikaa 20 minuuttia",
    "tila": "tapahtuma",
    "lahde": "integraatio: saunaoppi.py lause",
    "tekstit": {
@@ -222,8 +216,6 @@
   },
   "sauna_arvio_25": {
    "laji": "sauna",
-   "ryhma": "sauna",
-   "nimi": "Sauna: aikaa 25 minuuttia",
    "tila": "tapahtuma",
    "lahde": "integraatio: saunaoppi.py lause",
    "tekstit": {
@@ -290,8 +282,6 @@
   },
   "sauna_arvio_35": {
    "laji": "sauna",
-   "ryhma": "sauna",
-   "nimi": "Sauna: aikaa 35 minuuttia",
    "tila": "tapahtuma",
    "lahde": "integraatio: saunaoppi.py lause",
    "tekstit": {
@@ -324,8 +314,6 @@
   },
   "sauna_arvio_40": {
    "laji": "sauna",
-   "ryhma": "sauna",
-   "nimi": "Sauna: aikaa 40 minuuttia",
    "tila": "tapahtuma",
    "lahde": "integraatio: saunaoppi.py lause",
    "tekstit": {
@@ -358,8 +346,6 @@
   },
   "sauna_arvio_45": {
    "laji": "sauna",
-   "ryhma": "sauna",
-   "nimi": "Sauna: aikaa 45 minuuttia",
    "tila": "tapahtuma",
    "lahde": "integraatio: saunaoppi.py lause",
    "tekstit": {
@@ -392,8 +378,6 @@
   },
   "sauna_arvio_50": {
    "laji": "sauna",
-   "ryhma": "sauna",
-   "nimi": "Sauna: aikaa 50 minuuttia",
    "tila": "tapahtuma",
    "lahde": "integraatio: saunaoppi.py lause",
    "tekstit": {
@@ -426,8 +410,6 @@
   },
   "sauna_arvio_55": {
    "laji": "sauna",
-   "ryhma": "sauna",
-   "nimi": "Sauna: aikaa 55 minuuttia",
    "tila": "tapahtuma",
    "lahde": "integraatio: saunaoppi.py lause",
    "tekstit": {
@@ -460,8 +442,6 @@
   },
   "sauna_arvio_60": {
    "laji": "sauna",
-   "ryhma": "sauna",
-   "nimi": "Sauna: aikaa 60 minuuttia",
    "tila": "tapahtuma",
    "lahde": "integraatio: saunaoppi.py lause",
    "tekstit": {
@@ -494,8 +474,6 @@
   },
   "sauna_arvio_yli": {
    "laji": "sauna",
-   "ryhma": "sauna",
-   "nimi": "Sauna: aikaa yli tunti",
    "tila": "tapahtuma",
    "lahde": "integraatio: saunaoppi.py lause",
    "tekstit": {
@@ -528,8 +506,6 @@
   },
   "sauna_yleensa_10": {
    "laji": "sauna",
-   "ryhma": "sauna",
-   "nimi": "Sauna: yleensä 10 minuuttia",
    "tila": "tapahtuma",
    "lahde": "integraatio: saunaoppi.py lause",
    "tekstit": {
@@ -562,8 +538,6 @@
   },
   "sauna_yleensa_15": {
    "laji": "sauna",
-   "ryhma": "sauna",
-   "nimi": "Sauna: yleensä 15 minuuttia",
    "tila": "tapahtuma",
    "lahde": "integraatio: saunaoppi.py lause",
    "tekstit": {
@@ -596,8 +570,6 @@
   },
   "sauna_yleensa_20": {
    "laji": "sauna",
-   "ryhma": "sauna",
-   "nimi": "Sauna: yleensä 20 minuuttia",
    "tila": "tapahtuma",
    "lahde": "integraatio: saunaoppi.py lause",
    "tekstit": {
@@ -630,8 +602,6 @@
   },
   "sauna_yleensa_25": {
    "laji": "sauna",
-   "ryhma": "sauna",
-   "nimi": "Sauna: yleensä 25 minuuttia",
    "tila": "tapahtuma",
    "lahde": "integraatio: saunaoppi.py lause",
    "tekstit": {
@@ -698,8 +668,6 @@
   },
   "sauna_yleensa_35": {
    "laji": "sauna",
-   "ryhma": "sauna",
-   "nimi": "Sauna: yleensä 35 minuuttia",
    "tila": "tapahtuma",
    "lahde": "integraatio: saunaoppi.py lause",
    "tekstit": {
@@ -732,8 +700,6 @@
   },
   "sauna_yleensa_40": {
    "laji": "sauna",
-   "ryhma": "sauna",
-   "nimi": "Sauna: yleensä 40 minuuttia",
    "tila": "tapahtuma",
    "lahde": "integraatio: saunaoppi.py lause",
    "tekstit": {
@@ -766,8 +732,6 @@
   },
   "sauna_yleensa_45": {
    "laji": "sauna",
-   "ryhma": "sauna",
-   "nimi": "Sauna: yleensä 45 minuuttia",
    "tila": "tapahtuma",
    "lahde": "integraatio: saunaoppi.py lause",
    "tekstit": {
@@ -800,8 +764,6 @@
   },
   "sauna_yleensa_50": {
    "laji": "sauna",
-   "ryhma": "sauna",
-   "nimi": "Sauna: yleensä 50 minuuttia",
    "tila": "tapahtuma",
    "lahde": "integraatio: saunaoppi.py lause",
    "tekstit": {
@@ -834,8 +796,6 @@
   },
   "sauna_yleensa_55": {
    "laji": "sauna",
-   "ryhma": "sauna",
-   "nimi": "Sauna: yleensä 55 minuuttia",
    "tila": "tapahtuma",
    "lahde": "integraatio: saunaoppi.py lause",
    "tekstit": {
@@ -868,8 +828,6 @@
   },
   "sauna_yleensa_60": {
    "laji": "sauna",
-   "ryhma": "sauna",
-   "nimi": "Sauna: yleensä 60 minuuttia",
    "tila": "tapahtuma",
    "lahde": "integraatio: saunaoppi.py lause",
    "tekstit": {
@@ -936,8 +894,6 @@
   },
   "sauna_yksi": {
    "laji": "sauna",
-   "ryhma": "sauna",
-   "nimi": "Sauna: yksi minuutti",
    "tila": "tapahtuma",
    "lahde": "integraatio: saunaoppi.py lause",
    "tekstit": {
