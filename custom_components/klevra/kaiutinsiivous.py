@@ -5,8 +5,12 @@ Music Assistant pitää kadonneen soittimen asetuksissaan, joten Home Assistanti
 🔴 Vain Klevra Kaiuttimien tekemä soitin: laiterekisterissä valmistaja VALMISTAJA ja mallin lopussa kaiuttimen oma satunnainen tunnus (k_xxxxxxxx),
    joka ei ole enää lisäosan listalla. Nimestä ei päätellä. Ohjauspaneeli on samaa valmistajaa, mutta sillä ei ole tätä tunnusta.
 🔴 Ei soitinta, johon Music Assistantilla on yhteys tai jolla on muukin ulostulo kuin Sendspin.
-🔴 Vain tuoreesta ja onnistuneesta lisäosan vastauksesta. Aiemmin poistettu poistetaan vasta, kun se on puuttunut VARMA_S ajan: käynnistyvä lisäosa voi
-   vastata hetken tyhjällä listalla.
+🔴 Vain tuoreesta ja onnistuneesta lisäosan vastauksesta. Aiemmin poistettu poistetaan vasta, kun se on puuttunut jokaisesta luvusta VARMA_S ajan.
+   Epäonnistunut luku, puuttuva tai vajaa lista ja tyhjä lista aloittavat odotuksen alusta: tyhjä lista ei poista mitään ajastetusti, koska
+   käynnistyvä tai tallennuksensa menettänyt lisäosa vastaa samoin. Vain nimenomainen «unohda» poistaa viimeisenkin.
+🔴 Kaksi kotia voi käyttää samaa Music Assistantia. Ajastetusti poistetaan kaiutin, joka on ollut tämän kodin listalla (muistissa). Ennen tätä versiota
+   poistetusta ei ole muistia: se poistetaan vasta VIERAS_S:n kuluttua ja vain, kun Music Assistant on tämän kodin oma lisäosa eikä yhtään
+   toisen kodin Klevra-kaiutinta ole näkynyt.
 Music Assistant ei vastaa → uusi yritys minuutin välein kaiutinlistan päivityksessä. Mitään ei tarvitse muistaa: jäänyt soitin tunnistetaan uudelleen.
 """
 from __future__ import annotations
@@ -15,14 +19,17 @@ import asyncio
 import logging
 import re
 import time
+from urllib.parse import urlsplit
 
 from .kaiuttimet import VALMISTAJA
 
 _LOGGER = logging.getLogger(__name__)
 
 VARMA_S = 900
+VIERAS_S = 3600
 YRITYKSET_S = (2, 5, 15)           # heti unohtamisen jälkeen: kaiuttimen yhteys katkeaa hetken päästä
 SIIVOUS_S = 2                      # Home Assistantin integraatio poistaa entiteetin yleensä itse
+_SISAINEN = re.compile(r"[a-z0-9-]*music-assistant|172\.30\.3[23]\.\d{1,3}")
 _MALLI = re.compile(r"\((k_[0-9a-f]{8})\)$")
 
 
@@ -42,8 +49,36 @@ def saa_poistaa(p):
 class Kaiutinsiivous:
     def __init__(self, hass, kello=time.monotonic):
         self.hass, self._kello = hass, kello
-        self._puuttunut = {}               # tunnus → aika, jolloin se puuttui lisäosasta ensimmäisen kerran
+        self._puuttunut = {}               # tunnus → aika, josta alkaen se on puuttunut jokaisesta luvusta
+        self._vieraat = set()              # toisen kodin kaiuttimet: Music Assistantilla on niihin yhteys, mutta ne eivät ole olleet tämän kodin listalla
         self._lukko = asyncio.Lock()
+
+    def havaitse(self, listattu, omat=()):
+        """Jokaisesta luvusta. `listattu`: tunnukset täydestä luettelosta. None = luku epäonnistui tai luettelo oli vajaa."""
+        if not listattu:
+            self._puuttunut = {}
+            return
+        nyt, jaaneet = self._kello(), self.jaaneet(listattu)
+        self._puuttunut = {t: self._puuttunut.get(t, nyt) for t, _ in jaaneet}
+        for t, e in jaaneet:
+            st = self.hass.states.get(e.entity_id)
+            if t not in omat and st is not None and st.state not in ("unavailable", "unknown"):
+                self._vieraat.add(t)
+
+    def _vanhentunut(self, t, omat):
+        if t not in self._puuttunut:
+            return False
+        ika = self._kello() - self._puuttunut[t]
+        return ika >= VARMA_S if t in omat else ika >= VIERAS_S and not self._vieraat - set(omat) and self._oma_ma()
+
+    def _oma_ma(self):
+        """Onko Music Assistant tämän Home Assistantin lisäosa? Lisäosan osoite on Supervisorin sisäverkossa. Muu on epävarma."""
+        for m in self.hass.config_entries.async_entries("music_assistant"):
+            mass = getattr(getattr(m, "runtime_data", None), "mass", None)
+            isanta = urlsplit(str(m.data.get("url") or "")).hostname or ""
+            if getattr(getattr(mass, "server_info", None), "homeassistant_addon", None) is not True or not _SISAINEN.fullmatch(isanta):
+                return False
+        return True
 
     def jaaneet(self, nykyiset):
         """[(tunnus, entiteetti)]: Klevra Kaiuttimien tekemät soittimet, joiden kaiutinta ei ole enää."""
@@ -60,12 +95,11 @@ class Kaiutinsiivous:
                 ulos.append((t, e))
         return ulos
 
-    async def siivoa(self, nykyiset, heti=()):
-        """`nykyiset`: lisäosan kaiuttimien tunnukset tuoreesta vastauksesta. `heti`: juuri unohdetut, joita ei odoteta. → jäikö jokin poistamatta."""
+    async def siivoa(self, nykyiset, heti=(), omat=()):
+        """`nykyiset`: lisäosan kaiuttimien tunnukset tuoreesta vastauksesta. `heti`: juuri unohdetut, joita ei odoteta. `omat`: tämän kodin listalla
+        joskus olleet. → jäikö jokin poistamatta."""
         async with self._lukko:
-            nyt, jaaneet = self._kello(), self.jaaneet(nykyiset)
-            self._puuttunut = {t: self._puuttunut.get(t, nyt) for t, _ in jaaneet}
-            tyo = [(t, e) for t, e in jaaneet if t in heti or nyt - self._puuttunut[t] >= VARMA_S]
+            tyo = [(t, e) for t, e in self.jaaneet(nykyiset) if t in heti or nykyiset and self._vanhentunut(t, omat)]
             if not tyo:
                 return False
             from . import yhdessa

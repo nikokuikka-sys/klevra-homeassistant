@@ -122,6 +122,7 @@ async def talo(hass, monkeypatch):
     monkeypatch.setattr(Y, "VALI_S", 0.01)
     monkeypatch.setattr(Y, "ULOSTULO_RAJA_S", 0.1)
     monkeypatch.setattr(Y, "KOE_RAJA_S", 0.15)
+    monkeypatch.setattr(Y, "VARMISTUS_S", 0.02)
     ma, cast = MockConfigEntry(domain="music_assistant"), MockConfigEntry(domain="cast")
     for e in (ma, cast):
         e.add_to_hass(hass)
@@ -491,6 +492,7 @@ async def test_aani_hylatty_pyynto_ei_jaa_muistiin(talo):
 
 async def test_palohalytys_poistaa_vaimennuksen_ja_palauttaa_sen(talo):
     pois = talo.y.kuuntele()
+    talo.m.paalla, talo.m.tila = True, {**talo.m.tila, "playback_state": "playing", "active_output_protocol": SPB}
     await aani(talo, paalla=True)
     await aani(talo, taso=10)
     assert talo.m.dsp["output_gain"] == -40.0
@@ -560,6 +562,7 @@ async def test_estetty_laite_nayttaa_kytkimen_ja_kytkin_poistaa_eston(talo):
     r, tyo = await kokeile(talo)
     assert tyo["tila"] == "valmis" and r["tila"] == "paalla" and r["katkennut"] is False, tyo
     assert talo.m.tallennukset() == [{CAST_KYTKIN: False}, {ESTO: None}, {CAST_KYTKIN: True}, {KYTKIN: True}]
+    await asyncio.sleep(0.06)
     assert talo.y._muisti["takaisin"] == {} and "config/players/remove" not in talo.m.nimet()
 
 
@@ -645,15 +648,16 @@ async def test_cast_yhteys_ei_jaa_pois_paalta(talo, monkeypatch, kohta):
     if kohta > 1:
         assert talo.y._muisti["takaisin"] == {PID: [CAST_KYTKIN]}
     talo.m.poikki_kun, talo.m.poikki = None, False
-    await asyncio.sleep(0.15)
+    await asyncio.sleep(0.25)
     assert talo.m.cast_paalla is True and talo.y._muisti["takaisin"] == {}, "🔴 Cast-yhteys ei saa jäädä pois päältä"
 
 
-async def test_cast_yhteys_palaa_home_assistantin_kaynnistyksessa(talo):
+async def test_cast_yhteys_palaa_home_assistantin_kaynnistyksessa(talo, monkeypatch):
     await talo.y._lue()
     await talo.y._kirjaa(takaisin={PID: [CAST_KYTKIN]})
     talo.m.cast_paalla = False
     halyta(talo)
+    monkeypatch.setattr(Y, "KAYNNISTYS_VALI_S", 0.05)
     uusi = Y.Yhdessa(talo.hass)
     await asyncio.wait_for(uusi.kaynnistys(), 1)
     assert talo.m.cast_paalla is True and uusi._muisti["takaisin"] == {}, "palautuu myös palohälytyksessä: kuulutus kulkee samaa yhteyttä"
@@ -695,16 +699,167 @@ async def test_laite_jolle_ma_ei_tarjoa_yhteissoittoa_lainkaan(talo, monkeypatch
 async def test_vahti_peruu_vastaamattoman_kaynnistyksen(talo):
     assert Y.VAHTI_S + 5 <= Y.MA_KAYNNISTYS_S
     talo.m.paalla, talo.m.tila["active_output_protocol"] = True, SPB
-    assert await talo.y.vahdi({"media_player.boksi"}) == [] and talo.m.tallennukset() == [], "lähti itse: ei käynnistystä kesken"
-    assert await talo.y.vahdi() == ["media_player.boksi"]
-    assert talo.m.tallennukset() == [{KYTKIN: False}, {KYTKIN: True}] and talo.m.paalla is True and talo.y._muisti["takaisin"] == {}
+    assert await talo.y.vahdi(lambda e: e != "media_player.boksi") == [] and talo.m.tallennukset() == [], "oma käynnistys on tuore"
+    assert await talo.y.vahdi(lambda _e: True) == ["media_player.boksi"]
+    assert talo.m.tallennukset() == [{KYTKIN: False}, {KYTKIN: True}] and talo.m.paalla is True
+    await asyncio.sleep(0.06)
+    assert talo.y._muisti["takaisin"] == {}
 
 
 async def test_vahti_ei_koske_toimivaan_eika_yksin_soivaan(talo):
     talo.m.paalla, talo.m.tila["active_output_protocol"], talo.m.viive = True, UUID, 170
-    assert await talo.y.vahdi() == [], "soi tavallisella Castilla"
+    assert await talo.y.vahdi(lambda _e: True) == [], "soi tavallisella Castilla"
     talo.m.tila["active_output_protocol"], talo.m.istunto = SPB, True
-    assert await talo.y.vahdi() == [] and talo.m.tallennukset() == [], "on yhteydessä"
+    assert await talo.y.vahdi(lambda _e: True) == [] and talo.m.tallennukset() == [], "on yhteydessä"
     assert talo.y._muisti["viive"] == {PID: 170}, "toimivan laitteen viive talteen"
     talo.m.istunto, talo.m.poikki = False, True
-    assert await talo.y.vahdi() == []
+    assert await talo.y.vahdi(lambda _e: True) == []
+
+
+# ── Merkintä levyllä, kunnes MA on tallentanut asetuksen (katselmus 28.12.2026) ──
+def levylla(hass_storage):
+    return ((hass_storage.get("klevra.yhdessa") or {}).get("data") or {}).get("takaisin")
+
+
+@pytest.mark.parametrize("tapa", ["esto", "vahti"])
+async def test_merkinta_on_levylla_ennen_katkaisua_ja_kunnes_ma_on_tallentanut(talo, hass_storage, monkeypatch, tapa):
+    monkeypatch.setattr(Y, "VARMISTUS_S", 0.2)
+    avain, hetkella = CAST_KYTKIN if tapa == "esto" else KYTKIN, []
+    alkup = talo.m.send_command
+
+    async def komento(k, **t):
+        if k == "config/players/save" and t["values"].get(avain) is False:
+            hetkella.append(levylla(hass_storage))
+        return await alkup(k, **t)
+    monkeypatch.setattr(talo.m, "send_command", komento)
+    if tapa == "esto":
+        esta(talo)
+        assert (await kokeile(talo))[1]["tila"] == "valmis"
+    else:
+        talo.m.paalla, talo.m.tila["active_output_protocol"] = True, SPB
+        assert await talo.y.vahdi(lambda _e: True) == ["media_player.boksi"]
+    assert hetkella == [{PID: [avain]}], "🔴 levyllä jo katkaisun hetkellä"
+    assert levylla(hass_storage) == {PID: [avain]}, "🔴 MA ei ole vielä tallentanut paluuta"
+    await asyncio.sleep(0.4)
+    assert levylla(hass_storage) == {}
+
+
+async def test_ma_kaatui_ennen_tallennusta(talo, hass_storage, monkeypatch):
+    monkeypatch.setattr(Y, "VARMISTUS_S", 0.05)
+    esta(talo)
+    await kokeile(talo)
+    talo.m.cast_paalla = False                        # MA käynnistyi ja luki levyltä katkaisun
+    await asyncio.sleep(0.07)
+    assert talo.m.cast_paalla is True and levylla(hass_storage) == {PID: [CAST_KYTKIN]}
+    await asyncio.sleep(0.12)
+    assert levylla(hass_storage) == {} and talo.m.cast_paalla is True
+
+
+async def test_vanha_varmistus_ei_poista_uutta_merkintaa(talo, monkeypatch):
+    monkeypatch.setattr(Y, "VARMISTUS_S", 0.05)
+    await talo.y._lue()
+    await talo.y._merkitse_katkaisu(PID, CAST_KYTKIN)
+    assert await talo.y._takaisin(PID) is True
+    await talo.y._merkitse_katkaisu(PID, CAST_KYTKIN)
+    await asyncio.sleep(0.1)
+    assert talo.y._muisti["takaisin"] == {PID: [CAST_KYTKIN]}
+
+
+async def test_pois_kytkettya_ei_kytketa_takaisin(talo, monkeypatch):
+    monkeypatch.setattr(Y, "VARMISTUS_S", 0.03)
+    talo.m.paalla, talo.m.tila["active_output_protocol"] = True, SPB
+    await talo.y.vahdi(lambda _e: True)
+    await aja(talo, "kaiutin_yhdessa_aseta", media_player="media_player.boksi", paalla=False)
+    await talo.y._ajo
+    await asyncio.sleep(0.1)
+    assert talo.m.paalla is False and talo.y._muisti["takaisin"] == {}
+
+
+def test_palautusta_yritetaan_vahintaan_viiden_minuutin_valein():
+    assert Y.KAYNNISTYS_VALI_MAX_S == 300
+
+
+async def test_palautuksen_vali_kasvaa_vain_kattoon(talo, monkeypatch):
+    valit, aito = [], asyncio.sleep
+
+    async def nuku(s):
+        valit.append(s)
+        await aito(0)
+        if len(valit) == 6:
+            raise asyncio.CancelledError
+    await talo.y._lue()
+    await talo.y._kirjaa(takaisin={PID: [CAST_KYTKIN]})
+    talo.m.poikki = True
+    monkeypatch.setattr(Y.asyncio, "sleep", nuku)
+    with pytest.raises(asyncio.CancelledError):
+        await talo.y.kaynnistys()
+    assert valit == [60, 120, 240, 300, 300, 300]
+
+
+# ── Säätöä ei tallenneta kuulutuksen aikana: MA käynnistäisi musiikin uudelleen (kokeiltu 2.11.2:lla) ──
+async def kuuluta(t):
+    from custom_components.klevra import soittovuoro
+    soittovuoro.hae(t.hass)
+    t.hass.services.async_register("tts", "speak", lambda _c: None)
+    await t.hass.services.async_call("tts", "speak", {"message": "Koe"}, blocking=True)
+
+
+def dsp_tallennuksia(t):
+    return t.m.nimet().count("config/players/dsp/save")
+
+
+@pytest.mark.parametrize("pyynto", [{"taso": 30}, {"paalla": False}, {"paalla": True}])
+async def test_kuulutuksen_aikana_ei_saadeta(talo, pyynto):
+    if "paalla" not in pyynto or not pyynto["paalla"]:
+        await aani(talo, paalla=True)
+    n = dsp_tallennuksia(talo)
+    await kuuluta(talo)
+    ok, v = await aani(talo, **pyynto)
+    assert not ok and v["syy"] == "soi" and "Kuulutus" in v["viesti"] and dsp_tallennuksia(talo) == n
+
+
+async def test_kuulutus_alkaa_saadon_lukemisen_aikana(talo, monkeypatch):
+    await aani(talo, paalla=True)
+    n, alkup = dsp_tallennuksia(talo), talo.m.send_command
+
+    async def komento(k, **t):
+        v = await alkup(k, **t)
+        if k == "config/players/dsp/get":
+            await kuuluta(talo)
+        return v
+    monkeypatch.setattr(talo.m, "send_command", komento)
+    assert (await aani(talo, taso=30))[1]["syy"] == "soi" and dsp_tallennuksia(talo) == n
+    assert talo.y._muisti["aani"][PID]["taso"] == 100
+
+
+@pytest.mark.parametrize("tila", [{"playback_state": "idle"}, {"playback_state": "playing", "active_output_protocol": UUID}, {"active_output_protocol": SPB, "group_members": [PID, "klevra1"]}, {"active_output_protocol": SPB, "synced_to": "klevra1"}])
+async def test_palohalytys_ei_koske_saatoon_kun_kuulutus_ei_kulje_sen_kautta(talo, tila):
+    talo.m.paalla = True
+    await aani(talo, paalla=True)
+    await aani(talo, taso=10)
+    n = dsp_tallennuksia(talo)
+    talo.m.tila.update(tila)
+    halyta(talo)
+    await talo.y.palo(True)
+    halyta(talo, False)
+    await talo.y.palo(False)
+    assert dsp_tallennuksia(talo) == n and talo.m.dsp["output_gain"] == -40.0
+
+
+async def test_vaimennus_palaa_vasta_kun_ohi_kuulutus_on_loppunut(talo, monkeypatch):
+    from custom_components.klevra import soittovuoro
+    monkeypatch.setattr(Y, "KAYNNISTYS_VALI_S", 0.02)
+    talo.m.paalla, talo.m.tila["active_output_protocol"] = True, SPB
+    await aani(talo, paalla=True)
+    await aani(talo, taso=10)
+    await kuuluta(talo)
+    halyta(talo)
+    await talo.y.palo(True)
+    assert talo.m.dsp["output_gain"] == 0.0, "vaimennettu kuulutus ei kuuluisi"
+    halyta(talo, False)
+    await talo.y.palo(False)
+    await asyncio.sleep(0.05)
+    assert talo.m.dsp["output_gain"] == 0.0
+    soittovuoro.hae(talo.hass)._kuulutus = -1e9
+    await asyncio.sleep(0.15)
+    assert talo.m.dsp["output_gain"] == -40.0 and not talo.y._palautettavaa()

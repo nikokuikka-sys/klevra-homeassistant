@@ -43,13 +43,14 @@ MA_KAYNNISTYS_S = 30               # MA providers/chromecast/constants.py: APP_L
 #: Väli jää istunnon lopetukselle ja asetuksen palautukselle, jotka peruvat MA:n odotuksen (kokeiltu MA 2.11.2:lla).
 KOE_RAJA_S = 20
 KAYNNISTYS_VALI_S = 60             # Home Assistant käynnistyi kesken kokeen: Music Assistant voi vielä olla käynnistymässä
-KAYNNISTYS_VALI_MAX_S = 3600
+KAYNNISTYS_VALI_MAX_S = 300        # Cast-yhteys tai kokeen asetus ei saa jäädä odottamaan tuntia
 #: Eston poisto käyttää Music Assistantin sisäistä avainta. Muussa versiossa siihen ei kosketa.
 YHDISTA_VERSIO = re.compile(r"2\.11\.\d+")
 ESTO = "sendspin_unsupported"        # MA providers/chromecast/constants.py: CONF_SENDSPIN_UNSUPPORTED
 ULOSTULO_RAJA_S = 20               # Cast-yhteys ja Sendspin-ulostulo palaavat muutamassa sekunnissa
 VAHTI_S = 24                       # liitoskomennosta; alle MA_KAYNNISTYS_S, ja muutokselle jää aikaa
 TAKAISIN_VALI_S = 2
+VARMISTUS_S = 10                   # MA kirjoittaa asetuksen levylle vasta 5 s:n kuluttua (DEFAULT_SAVE_DELAY): sitä ennen kaatunut MA muistaisi katkaisun
 ISTUNTO_RAJA_S = 45                # start_session palaa vasta, kun laite on vastannut tai MA:n oma raja täyttyi
 LOPETUS_RAJA_S = 4
 VALI_S = 0.5
@@ -80,13 +81,18 @@ VIRHEET = {
 class YhdessaVirhe(Exception):
     """Syykoodi hallinnalle. `tiedot`: valmis viesti ja ohje."""
 
-    def __init__(self, koodi):
+    def __init__(self, koodi, viesti=None, ohje=None):
         super().__init__(koodi)
-        viesti, ohje = VIRHEET[koodi]
+        viesti, ohje = (viesti, ohje) if viesti else VIRHEET[koodi]
         self.tiedot = {"viesti": viesti, "ohje": ohje}
 
 
 # ── Puhtaat funktiot ─────────────────────────────────────────────────────
+
+def soi_yksin_sendspinilla(p):
+    s = ulostulot(p)[1]
+    return s is not None and p.get("active_output_protocol") == s["output_protocol_id"] and not p.get("synced_to") and len(p.get("group_members") or []) <= 1
+
 
 def ulostulot(p):
     """(cast, sendspin) soittimen ulostulot tai None. Vain laitteen oma Sendspin, joka kulkee Castin päällä."""
@@ -157,6 +163,7 @@ class Yhdessa:
         self._aloitus = None
         self._lukko = asyncio.Lock()
         self._palauttaja, self._sendspin = None, False
+        self._varmistukset = {}            # soitin → työ, joka poistaa takaisin-merkinnän levyltä
         self.tyo, self._ajo = None, None   # {media_player, paalla, tila: kaynnissa|valmis|virhe, virhe}
 
     # ── Muisti ──
@@ -418,8 +425,23 @@ class Yhdessa:
             raise YhdessaVirhe("epaonnistui")
         return d
 
-    async def _aseta_db(self, pid, nyt, db):
-        await self._ma("config/players/dsp/save", player_id=pid, config={**nyt, "enabled": True, "output_gain": db})
+    async def _aseta_dsp(self, pid, asetus, palossa=False):
+        """🔴 Ei kuulutuksen aikana. MA 2.11.2 aloittaa jonon alusta, kun säätö muuttuu soivassa laitteessa: kuulutuksen aikana tallennettu säätö käynnisti
+        sen jälkeen musiikin, jonka käyttäjä oli pysäyttänyt, ja pudotti laitteen ryhmästä (kokeiltu). `palossa`: ks. palo()."""
+        if not palossa:
+            self._ei_kuulutusta()
+        await self._ma("config/players/dsp/save", player_id=pid, config=asetus)
+
+    async def _aseta_db(self, pid, nyt, db, palossa=False):
+        await self._aseta_dsp(pid, {**nyt, "enabled": True, "output_gain": db}, palossa)
+
+    def _ei_kuulutusta(self):
+        from . import soittovuoro
+
+        if self._palo():
+            raise YhdessaVirhe("palohalytys")
+        if soittovuoro.hae(self.hass).este():
+            raise YhdessaVirhe("soi", "Kuulutus on kesken.", "Yritä minuutin päästä uudelleen.")
 
     async def _aanitila(self, pid):
         """{paalla, taso}. Music Assistantissa muutettu arvo on käyttäjän oma: silloin Klevran säätö ei ole päällä."""
@@ -442,8 +464,7 @@ class Yhdessa:
             raise YhdessaVirhe("vaara_pyynto")
         pid = self._pid(tiedot)
         async with self._lukko:
-            if self._palo():
-                raise YhdessaVirhe("palohalytys")
+            self._ei_kuulutusta()
             await self._lue()
             p = await self._soitin(pid)
             if p is None or not on_cast(p):
@@ -452,7 +473,7 @@ class Yhdessa:
             oma = r is not None and bool(nyt.get("enabled")) and _sama_db(nyt.get("output_gain"), r["db"])
             if paalla is False:
                 if oma:
-                    await self._ma("config/players/dsp/save", player_id=pid, config=self._alkuun(nyt, r["alku"]))
+                    await self._aseta_dsp(pid, self._alkuun(nyt, r["alku"]))
                 await self._kirjaa(aani={k: v for k, v in self._muisti["aani"].items() if k != pid})
             elif paalla and oma:
                 pass
@@ -483,20 +504,33 @@ class Yhdessa:
         return {**nyt, "output_gain": alku.get("output_gain", 0.0)} if alku.get("enabled") else alku
 
     async def palo(self, alkoi):
-        """Palohälytys alkoi: vaimennus pois. Ohi tai kuitattu: takaisin, jos kukaan ei ole muuttanut sitä sillä välin."""
+        """Palohälytys alkoi: vaimennus pois. Ohi tai kuitattu ja kuulutukset loppu: takaisin, jos kukaan ei ole muuttanut sitä sillä välin.
+
+        Kokeiltu MA 2.11.2:lla: vaimennus koskee kuulutusta vain, kun laite soi yksin Sendspinillä (kuulutus sekoitetaan musiikkiin). Silloin säätö pois heti,
+        eikä musiikki ala kuulutuksen päälle. Muuten MA soittaa kuulutuksen Castilla ilman säätöä, eikä säätöön kosketa."""
         async with self._lukko:
             await self._lue()
-            for pid, r in list(self._muisti["aani"].items()):
-                if (r.get("palo") is True) is alkoi:
-                    continue
+            muutettavat = [(pid, r) for pid, r in self._muisti["aani"].items() if (r.get("palo") is True) is not alkoi]
+            if not muutettavat:
+                return
+            if alkoi:
                 try:
+                    yksin = {p["player_id"] for p in await self._soittimet() if soi_yksin_sendspinilla(p)}
+                except YhdessaVirhe:
+                    yksin = {pid for pid, _ in muutettavat}       # ei tiedetä: hälytyksen on kuuluttava
+                muutettavat = [(pid, r) for pid, r in muutettavat if pid in yksin]
+            for pid, r in muutettavat:
+                try:
+                    if not alkoi:
+                        self._ei_kuulutusta()                     # «hälytys on ohi» soi vielä
                     nyt, ilman = await self._dsp(pid), max(0.0, self._alku_db(r["alku"]))
                     odotettu = r["db"] if alkoi else ilman
                     if nyt.get("enabled") and _sama_db(nyt.get("output_gain"), odotettu):
-                        await self._aseta_db(pid, nyt, ilman if alkoi else r["db"])
+                        await self._aseta_db(pid, nyt, ilman if alkoi else r["db"], palossa=alkoi)
                     await self._kirjaa(aani={**self._muisti["aani"], pid: {**r, "palo": alkoi}})
                 except YhdessaVirhe:
-                    continue
+                    if not alkoi:
+                        self._jatka_palautusta()
 
     def kuuntele(self):
         """Palohälytyksen tapahtumat (paloturva.py). Palauttaa lopetuksen."""
@@ -538,7 +572,9 @@ class Yhdessa:
         s = ulostulot(p)[1] if p else None
         if s is None:
             raise YhdessaVirhe("ei_loydy")
-        await self._tallenna(pid, f"{s['output_protocol_id']}||protocol||enabled", False)
+        avain = f"{s['output_protocol_id']}||protocol||enabled"
+        await self._unohda_katkaisu(pid, avain)             # odottava varmistus kytkisi sen takaisin
+        await self._tallenna(pid, avain, False)
 
     def _esteet(self, p=None):
         from . import soittovuoro
@@ -565,7 +601,7 @@ class Yhdessa:
         if not isinstance(r, dict) or (r.get("default_value") if r.get("value") is None else r.get("value")) is not True:
             raise YhdessaVirhe("ma_versio")
         self._esteet(p)
-        await self._kirjaa(takaisin={**self._muisti["takaisin"], pid: [avain]})
+        await self._merkitse_katkaisu(pid, avain)
         try:
             await self._tallenna(pid, avain, False)
             await self._ma("config/players/save", player_id=pid, values={alku + ESTO: None})      # Cast-yhteyden ollessa päällä MA ohittaisi tämän
@@ -583,17 +619,56 @@ class Yhdessa:
             await asyncio.sleep(VALI_S)
         return p
 
+    async def _merkitse_katkaisu(self, pid, avain):
+        """🔴 Levylle ennen katkaisua. Edellisen katkaisun varmistus ei saa poistaa uutta merkintää."""
+        self._peru_varmistus(pid)
+        await self._kirjaa(takaisin={**self._muisti["takaisin"], pid: sorted({*(self._muisti["takaisin"].get(pid) or []), avain})})
+
+    async def _unohda_katkaisu(self, pid, avain):
+        loput = [a for a in self._muisti["takaisin"].get(pid) or [] if a != avain]
+        if loput != (self._muisti["takaisin"].get(pid) or []):
+            await self._kirjaa(takaisin={k: v for k, v in {**self._muisti["takaisin"], pid: loput}.items() if v})
+
+    def _peru_varmistus(self, pid):
+        if (t := self._varmistukset.pop(pid, None)) is not None:
+            t.cancel()
+
+    def _varmistus_kesken(self, pid):
+        t = self._varmistukset.get(pid)
+        return t is not None and not t.done()
+
+    def _varmista_myohemmin(self, pid):
+        if not self._varmistus_kesken(pid):
+            self._varmistukset[pid] = self.hass.async_create_background_task(self._varmista(pid), "klevra_yhdessa_varmistus")
+
+    async def _varmista(self, pid):
+        """Merkintä pois levyltä vasta, kun yhteys on yhä päällä VARMISTUS_S:n kuluttua: silloin myös MA on tallentanut sen."""
+        while self._muisti["takaisin"].get(pid):
+            await asyncio.sleep(VARMISTUS_S)
+            try:
+                if await self._yhteydet_paalla(pid):
+                    await self._kirjaa(takaisin={k: v for k, v in self._muisti["takaisin"].items() if k != pid})
+                    return
+            except YhdessaVirhe:
+                pass
+            if not await self._takaisin(pid, 1):
+                self._jatka_palautusta()
+                return
+
+    async def _yhteydet_paalla(self, pid):
+        r = (await self._ma("config/players/get", player_id=pid) or {}).get("values") or {}
+        return all((r.get(a) or {}).get("value") is True for a in self._muisti["takaisin"].get(pid) or [])
+
     async def _takaisin(self, pid, yrityksia=3):
-        """Katkaistut yhteydet takaisin päälle ja luettu. Ei onnistu → muistissa, ja taustatyö jatkaa."""
+        """Katkaistut yhteydet takaisin päälle ja luettu. Merkintä jää levylle, kunnes _varmista poistaa sen. Ei onnistu → taustatyö jatkaa."""
         for n in range(yrityksia):
             if n:
                 await asyncio.sleep(TAKAISIN_VALI_S)
             try:
                 for avain in self._muisti["takaisin"].get(pid) or []:
                     await self._tallenna(pid, avain, True)
-                r = (await self._ma("config/players/get", player_id=pid) or {}).get("values") or {}
-                if all((r.get(a) or {}).get("value") is True for a in self._muisti["takaisin"].get(pid) or []):
-                    await self._kirjaa(takaisin={k: v for k, v in self._muisti["takaisin"].items() if k != pid})
+                if await self._yhteydet_paalla(pid):
+                    self._varmista_myohemmin(pid)
                     return True
             except YhdessaVirhe:
                 continue
@@ -603,9 +678,9 @@ class Yhdessa:
 
     # ── Vastaamaton käynnistys ──
 
-    async def vahdi(self, ohita=()):
-        """Liitos tai soitto lähti VAHTI_S sitten. Boksi, jonka Sendspin-sovellus ei ole vieläkään yhteydessä: käynnistys peruutetaan ennen kuin Music Assistant
-        estää laitteen pysyvästi. `ohita`: laitteet, jotka lähtivät itse, joten niissä ei ole käynnistystä kesken. Asetus käy pois ja takaisin päälle; mikään muu ei muutu, ja muut soittimet soivat."""
+    async def vahdi(self, saa):
+        """Liitos tai soitto lähti VAHTI_S sitten. `saa(entiteetti)`: onko juuri tämän laitteen oma käynnistys niin vanha (ryhmavahti.py). Boksi, jonka Sendspin-sovellus ei ole vieläkään yhteydessä: käynnistys peruutetaan ennen kuin Music Assistant
+        estää laitteen pysyvästi. Asetus käy pois ja takaisin päälle; mikään muu ei muutu, ja muut soittimet soivat."""
         if self._kesken():
             return []                                 # kokeella on oma rajansa
         try:
@@ -616,20 +691,22 @@ class Yhdessa:
             return []
         pois = []
         for p in kaikki:
-            pid, s = p["player_id"], ulostulot(p)[1]
-            if s is None or p.get("active_output_protocol") != s["output_protocol_id"] or self._entiteetti(pid) in ohita:
+            pid, s, eid = p["player_id"], ulostulot(p)[1], self._entiteetti(p["player_id"])
+            if s is None or p.get("active_output_protocol") != s["output_protocol_id"] or not saa(eid):
                 continue
             try:
                 if pid in valmiit:
                     await self._muista_viive(pid, (await self._asetukset(p))["viive_ms"])
                     continue
                 avain = f"{s['output_protocol_id']}||protocol||enabled"
-                await self._kirjaa(takaisin={**self._muisti["takaisin"], pid: [avain]})
+                if not saa(eid):
+                    continue                          # käynnistettiin juuri uudelleen
+                await self._merkitse_katkaisu(pid, avain)
                 try:
                     await self._tallenna(pid, avain, False)
                 finally:
                     await self._takaisin(pid)
-                pois.append(self._entiteetti(pid))
+                pois.append(eid)
                 _LOGGER.warning("Klevra: laite ei vastannut yhteissoiton käynnistykseen, joten liittäminen peruttiin")
             except YhdessaVirhe:
                 continue
@@ -795,7 +872,8 @@ class Yhdessa:
 
     async def _palauta_vanhat(self):
         for pid in list(self._muisti["takaisin"]):
-            await self._takaisin(pid, 1)
+            if not self._varmistus_kesken(pid):
+                await self._takaisin(pid, 1)
         if self._palo():                      # Cast-yhteys takaisin myös hälytyksessä; koe perutaan vasta sen jälkeen
             return
         for pid, avain in list(self._muisti["kesken"].items()):

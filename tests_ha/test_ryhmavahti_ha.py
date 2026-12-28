@@ -233,22 +233,91 @@ async def test_johtajuus_siirtyi_itse_eika_vapaata_oteta(koti):
 
 
 # ── Boksin yhteissoiton pysyvän eston ehkäisy (yhdessa.vahdi) ──
-@pytest.mark.parametrize("palvelu,tiedot,vahditaan", [("join", {"entity_id": SAUNA, "group_members": [TV]}, True), ("media_pause", {"entity_id": TV}, False), ("volume_set", {"entity_id": TV, "volume_level": 0.3}, False)])
-async def test_vastaamaton_liitos_perutaan(koti, monkeypatch, palvelu, tiedot, vahditaan):
+async def kutsu(koti, palvelu, eid, *mukaan, s=0):
+    koti.aika += s
+    await koti.hass.services.async_call("music_assistant" if palvelu == "transfer_queue" else "media_player", palvelu, {"entity_id": eid, **({"group_members": list(mukaan)} if mukaan else {})}, blocking=True)
+
+
+@pytest.fixture
+async def vahti(koti, monkeypatch):
+    """Vahdin kierrokset ajetaan käsin: `koti.peruttavat()` kertoo, mitkä laitteet kierros perusi juuri nyt."""
     from custom_components.klevra import yhdessa
-    kerrat = []
+    monkeypatch.setattr(yhdessa, "VAHTI_S", 24)
+    koti.kierroksia = 0
 
-    koti.v.pudonneet[MAKKARI] = 1
+    def aja(tyo):
+        koti.kierroksia += 1
+        tyo.close()
+    monkeypatch.setattr(koti.v, "_aja", aja)
+    koti.peruttavat = lambda: {e for e in (TV, MAKKARI, SAUNA) if koti.v._kaynnistys_vanha(e)}
+    return koti
 
-    async def vahdi(self, ohita):
-        kerrat.append(1)
-        assert ohita == {MAKKARI}, "itse lähtenyt televisio jätetään rauhaan"
-        return [TV]
+
+async def test_vanhan_komennon_vahti_ei_peru_juuri_alkanutta_liitosta(vahti):
+    await kutsu(vahti, "join", SAUNA, TV)
+    await kutsu(vahti, "join", SAUNA, MAKKARI, s=20)
+    vahti.aika += 4
+    assert vahti.peruttavat() == {TV, SAUNA}, "🔴 makuuhuoneen käynnistys on vasta 4 s vanha"
+    vahti.aika += 20
+    assert MAKKARI in vahti.peruttavat() and vahti.kierroksia == 2
+
+
+async def test_uusi_kappale_ei_siirra_kesken_olevan_kaynnistyksen_rajaa(vahti):
+    vahti.hass.services.async_register("media_player", "play_media", lambda _c: None)
+    vahti.hass.states.async_set(SAUNA, "playing", {"group_members": [SAUNA, TV]})
+    await kutsu(vahti, "join", SAUNA, TV)
+    await kutsu(vahti, "play_media", SAUNA, s=10)
+    vahti.aika += 14
+    assert TV in vahti.peruttavat(), "Music Assistant laskee 30 s ensimmäisestä käynnistyksestä"
+
+
+async def test_soitto_johtajalle_koskee_koko_ryhmaa(vahti):
+    vahti.hass.services.async_register("media_player", "play_media", lambda _c: None)
+    vahti.hass.states.async_set(SAUNA, "idle", {"group_members": [SAUNA, TV]})
+    await kutsu(vahti, "play_media", SAUNA)
+    vahti.aika += 24
+    assert vahti.peruttavat() == {SAUNA, TV}
+
+
+@pytest.mark.parametrize("syy", ["unjoin", "media_pause", "putosi", "hiljeni"])
+async def test_pysaytyksen_jalkeen_kaynnistys_alkaa_alusta(vahti, syy):
+    await kutsu(vahti, "join", SAUNA, TV)
+    if syy == "putosi":
+        vahti.v.pudonneet[TV] = vahti.aika
+    elif syy == "hiljeni":
+        for tila in ("playing", "idle"):
+            vahti.hass.states.async_set(TV, tila, {"group_members": []})
+    else:
+        await kutsu(vahti, syy, TV, s=5)
+    await vahti.hass.async_block_till_done()
+    await kutsu(vahti, "join", SAUNA, TV, s=5)
+    vahti.aika += 19
+    assert TV not in vahti.peruttavat()
+    vahti.aika += 5
+    assert TV in vahti.peruttavat()
+
+
+async def test_vain_kaynnistava_komento_vahditaan(vahti):
+    await kutsu(vahti, "media_pause", TV)
+    await vahti.hass.services.async_call("media_player", "volume_set", {"entity_id": TV, "volume_level": 0.3}, blocking=True)
+    vahti.aika += 24
+    assert vahti.kierroksia == 0 and vahti.peruttavat() == set(), "tuntematonta käynnistystä ei peruta"
+    await kutsu(vahti, "join", SAUNA, TV)
+    vahti.v.pudonneet[TV] = vahti.aika
+    vahti.aika += 24
+    assert vahti.peruttavat() == {SAUNA}, "itse lähtenyt televisio jätetään rauhaan"
+
+
+async def test_vastaamaton_liitos_perutaan(koti, monkeypatch):
+    from custom_components.klevra import yhdessa
+
+    async def vahdi(self, saa):
+        return [e for e in (TV, MAKKARI) if saa(e)]
     monkeypatch.setattr(yhdessa, "VAHTI_S", 0.01)
     monkeypatch.setattr(yhdessa.Yhdessa, "vahdi", vahdi)
-    await koti.hass.services.async_call("media_player", palvelu, tiedot, blocking=True)
+    await kutsu(koti, "join", SAUNA, TV)
     await koti.hass.async_block_till_done(wait_background_tasks=True)
-    assert bool(kerrat) is vahditaan and (TV in koti.v.pudonneet) is vahditaan
+    assert TV in koti.v.pudonneet and MAKKARI not in koti.v.pudonneet
 
 
 @pytest.mark.parametrize("kiinni,liitetaan", [(set(), [TV, MAKKARI]), ({TV}, [MAKKARI]), ({TV, MAKKARI}, None), ({SAUNA}, None)])
