@@ -198,15 +198,20 @@ async function lisaa4(x,nimi,huone,ylita){kierros++;const oma=kierros;
 function kopiointi(nimi,teksti,luokka){const n=nappi(nimi,async()=>{
   try{await navigator.clipboard.writeText(teksti.value)}catch{teksti.closest("details").open=true;teksti.select();if(!document.execCommand("copy")){n.textContent="Kopioi teksti alta";return}}
   n.textContent="Kopioitu"},luokka);return n}
-async function kunto(k){kierros++;const oma=kierros;
-  try{const v=await kutsu("GET",`kaiuttimet/${k.tunnus}/kunto`);if(oma!==kierros)return;
+const pros=x=>x==null?"ei mitattu":x>0&&x<1?"alle 1 %":x>99&&x<100?"yli 99 %":Math.round(x)+" %";
+const soitto=s=>s<60?s+" s soittoa":Math.round(s/60)+" min soittoa";
+const mitattu=m=>pros(m.hairio_pros)+" soittoajasta ("+[m.sovitin,soitto(m.soitto_s)].filter(Boolean).join(", ")+")";
+async function kunto(k,alusta){kierros++;const oma=kierros;
+  try{const v=await kutsu(alusta?"POST":"GET",`kaiuttimet/${k.tunnus}/kunto${alusta?"/alusta":""}`);if(oma!==kierros)return;
     const teksti=el("textarea",{readOnly:true,rows:12,value:v.teksti,"aria-label":"Kopioitava yhteenveto"});
     const kopioi=kopiointi("Kopioi tiedot",teksti,"p");
-    nayta("Äänen kunto",el("p",{className:"h",textContent:"Mitattu viimeisten kymmenen soittominuutin ajalta."}),
+    nayta("Äänen kunto",el("p",{className:"h",textContent:v.mittaus.alkoi?`Mitattu klo ${new Date(v.mittaus.alkoi*1000).toLocaleTimeString("fi-FI",{hour:"numeric",minute:"2-digit"})} alkaen, ${soitto(v.mittaus.soitto_s)}. Enintään viimeiset 10 min.`:"Mittaus alkaa, kun musiikki soi."}),
+      v.edellinen&&el("p",{},"Häiriöt ennen: "+mitattu(v.edellinen),el("br"),"Häiriöt nyt: "+mitattu(v.mittaus)),
       ...v.havainnot.map(h=>el("div",{className:"huom "+h.taso},el("p",{textContent:h.teksti}))),
+      v.lisatiedot.length&&el("details",{},el("summary",{textContent:"Lisätietoja"}),...v.lisatiedot.map(x=>el("p",{},el("strong",{textContent:x.otsikko}),el("br"),x.teksti))),
       el("details",{},el("summary",{textContent:"Kaikki luvut"}),teksti),
       el("p",{className:"h",textContent:"Tiedoissa ei ole kaiuttimen nimeä, huonetta eikä osoitetta."}),
-      el("div",{className:"napit"},nappi("Päivitä",()=>kunto(k)),kopioi),el("div",{style:"height:8px"}),nappi("Sulje",kiinni,"l"));
+      el("div",{className:"napit"},nappi("Päivitä",()=>kunto(k)),kopioi),el("div",{style:"height:8px"}),nappi("Aloita mittaus alusta",()=>kunto(k,true),"l"),el("div",{style:"height:8px"}),nappi("Sulje",kiinni,"l"));
   }catch(v){nayta("Ei onnistunut",virhelaatikko(v),nappi("Sulje",kiinni,"p l"))}}
 
 // ── Tarkista ääni ──
@@ -221,7 +226,7 @@ async function tarkista2(k){kierros++;const oma=kierros,selite=el("p",{textConte
     if(!t.tulos)throw{viesti:"Testi keskeytyi.",ohje:"Tarkista ääni uudelleen."};
     const r=t.tulos.tarkistus,x=(a,b="")=>a==null?"ei tiedossa":a+b,vaihe=(n,a)=>a?`${n}: ${a.soitto_s} s, ${a.katkoja} katkoa`:`${n}: ei mitattu`;
     const rivit=[vaihe("Yksin",r.yksin),vaihe(`Yhdessä (${r.kaiuttimia} kaiutinta)`,r.yhdessa),"Profiili: "+x(r.profiili),"Koodekki: "+x(r.koodekki),"Suurin bitpool: "+x(r.bitpool),
-      "Laatu alimmillaan: bitpool enintään "+x(r.bitpool_alin_enintaan)+", pudotuksia "+x(r.laadun_pudotuksia),"Signaali: "+x(r.signaali_db," dB (0 = hyvä)"),
+      "Laatu alimmillaan: bitpool enintään "+x(r.bitpool_alin_enintaan)+", pudotuksia "+x(r.laadun_pudotuksia),"Signaali: "+x(r.signaali_db," dB"),
       "Sovitin: "+({usb:"USB",uart:"laitteen oma"}[(tila.sovittimet.find(s=>s.tunnus===(tila.kaiuttimet.find(a=>a.tunnus===k.tunnus)||k).sovitin)||{}).vayla]||"ei tiedossa"),"Muiden herätys: "+x(r.heratys_ms," ms")];
     const teksti=el("textarea",{readOnly:true,rows:10,"aria-label":"Kopioitava tulos",value:[`Klevra Kaiuttimet ${tila.versio}, äänen tarkistus ${new Date().toLocaleString("fi-FI")}`,r.selite,r.teko,"",...rivit].join("\n")});
     nayta("Äänen tarkistus",el("div",{className:"huom "+r.taso},el("p",{},el("strong",{textContent:r.selite})),el("p",{textContent:r.teko})),

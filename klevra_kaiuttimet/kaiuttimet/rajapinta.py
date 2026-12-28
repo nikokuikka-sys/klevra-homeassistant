@@ -7,6 +7,7 @@ import hmac
 import ipaddress
 import json
 import logging
+import re
 from pathlib import Path
 
 from aiohttp import web
@@ -14,6 +15,7 @@ from aiohttp import web
 from . import kuulutusaanet
 from .kuulutus import PALO_VALI_MAX_S, lue_wav
 from .palvelu import KAIKKI
+from .sointi import KENTAT, RAJA_DB
 from .verkko import tama_laite
 from .virheet import Virhe
 
@@ -24,6 +26,7 @@ JSON_MAX = 64 * 1024
 AANI_MAX = 12 * 1024 * 1024       # 60 s, 48 kHz, stereo = 11,5 Mt
 AVAIN_MIN = 32
 WAV = ("audio/wav", "audio/x-wav", "audio/wave", "audio/vnd.wave")
+VALINTA = re.compile(r"[a-z0-9_]{0,30}")
 LOMAKE = ("text/plain", "application/x-www-form-urlencoded", "multipart/form-data")
 
 
@@ -45,7 +48,7 @@ def _virhe(v):
     return web.json_response({"virhe": v.json()}, status=v.http)
 
 
-def valikerros(asetukset):
+def valikerros(asetukset, kavi=lambda: None):
     verkko = ipaddress.ip_network(asetukset.sisaverkko)
 
     def sallittu(pyynto):
@@ -62,6 +65,7 @@ def valikerros(asetukset):
         annettu = pyynto.headers.get("Authorization", "").removeprefix("Bearer ").strip()
         if len(asetukset.avain) < AVAIN_MIN or not hmac.compare_digest(annettu.encode("utf-8", "surrogateescape"), asetukset.avain.encode()):
             raise Virhe("ei_lupaa", http=401)
+        kavi()
 
     @web.middleware
     async def kerros(pyynto, handler):
@@ -172,7 +176,7 @@ def _palotiedot(o):
 
 
 def sovellus(palvelu):
-    app = web.Application(middlewares=[valikerros(palvelu.asetukset)], client_max_size=AANI_MAX)
+    app = web.Application(middlewares=[valikerros(palvelu.asetukset, palvelu.integraatio_kavi)], client_max_size=AANI_MAX)
     r = web.RouteTableDef()
 
     def kaiutin(k):
@@ -190,6 +194,11 @@ def sovellus(palvelu):
 
     @r.get("/terveys")
     async def terveys(_p):
+        return web.json_response({"ok": True})
+
+    @r.get("/api/v1/syke")
+    async def syke(_p):
+        """Integraatio ilmoittautuu. Ilman tätä sointi menee tauolle (sointi.py)."""
         return web.json_response({"ok": True})
 
     @r.get("/api/v1/tila")
@@ -224,6 +233,12 @@ def sovellus(palvelu):
     async def kunto(p):
         return web.json_response(palvelu.kaiutin(p.match_info["t"]).kunto())
 
+    @r.post("/api/v1/kaiuttimet/{t}/kunto/alusta")
+    async def kunto_alusta(p):
+        k = palvelu.kaiutin(p.match_info["t"])
+        k.aloita_mittaus_alusta("omistaja", k.sovittimen_nimi())
+        return web.json_response(k.kunto())
+
     @r.patch("/api/v1/kaiuttimet/{t}")
     async def muuta(p):
         o, m = await _runko(p), {}
@@ -243,6 +258,20 @@ def sovellus(palvelu):
         if not m:
             raise Virhe("vaara_pyynto", "Muutettavaa ei annettu.")
         return kaiutin(await palvelu.muuta(p.match_info["t"], m))
+
+    @r.post("/api/v1/kaiuttimet/{t}/sointi")
+    async def sointi_aseta(p):
+        o, t = await _runko(p), p.match_info["t"]
+        if "vertaa" in o:
+            if o["vertaa"] not in ("ennen", "nyt") or len(o) != 1:
+                raise Virhe("vaara_pyynto", "Vertailu on ennen tai nyt.")
+            return kaiutin(palvelu.vertaa_sointia(t, o["vertaa"] == "ennen"))
+        if set(o) - {*KENTAT, "valinta"} or not set(KENTAT) <= set(o):
+            raise Virhe("vaara_pyynto", "Anna basso, keskiäänet ja diskantti.")
+        valinta = o.get("valinta") or ""
+        if not isinstance(valinta, str) or not VALINTA.fullmatch(valinta):
+            raise Virhe("vaara_pyynto", "Valinta ei kelpaa.")
+        return kaiutin(await palvelu.saada_sointi(t, tuple(_luku(o, n, -RAJA_DB, RAJA_DB) for n in KENTAT), valinta))
 
     @r.delete("/api/v1/kaiuttimet/{t}")
     async def unohda(p):

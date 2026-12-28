@@ -6225,6 +6225,12 @@ class Hallinta:
             st = self.hass.states.get(e.entity_id)
             nimi = (st.name if st is not None else None) or e.name or e.original_name or e.entity_id
             soittimet.append({"entity_id": e.entity_id, "nimi": str(nimi)[:80]})
+        from . import yhdessa
+
+        for eid, muut in (await yhdessa.hae(self.hass).ryhmaan()).items():
+            for x in soittimet:
+                if x["entity_id"] == eid:
+                    x["ryhmaan"] = muut
         try:
             v = await self.hass.services.async_call(
                 "music_assistant", "get_library",
@@ -6232,7 +6238,13 @@ class Hallinta:
                 blocking=True, return_response=True)
         except Exception as e:  # noqa: BLE001  MA:n virhe näkyy syynä, ei kaada siltaa
             raise Hylatty("music_assistant_virhe", {"virhe": str(e)[:200]}) from None
-        return {"ma": True, "soittolistat": soittolistat(v), "soittimet": soittimet[:50]}
+        from . import soittolistahaku
+
+        try:
+            haku = None if self._koko_koti_estetty() else await soittolistahaku.kuvaus(self.hass)
+        except Exception:  # noqa: BLE001 — lisätieto ei kaada listoja
+            haku = None
+        return {"ma": True, "soittolistat": soittolistat(v), "soittimet": soittimet[:50], "haku": haku}
 
     async def _musiikki_haku(self, tiedot):
         from . import musiikkihaku
@@ -6357,6 +6369,9 @@ class Hallinta:
     async def _spotify_connect(self, tiedot):
         return await self._spotify("connect_lisaa", tiedot)
 
+    async def _musiikki_synkkaa(self, tiedot):
+        return await self._spotify("synkkaa", tiedot)
+
     async def _spotify_tila(self, tiedot):
         return await self._spotify("tila", tiedot)
 
@@ -6420,6 +6435,9 @@ class Hallinta:
     async def _kaiutin_kunto(self, tiedot):
         return await self._kaiutin("kunto", tiedot)
 
+    async def _kaiutin_kunto_alusta(self, tiedot):
+        return await self._kaiutin("kunto_alusta", tiedot)
+
     # 🔊 «Soi yhdessä muiden kanssa» (yhdessa.py)
     async def _yhdessa(self, nimi, tiedot):
         from . import yhdessa
@@ -6440,11 +6458,17 @@ class Hallinta:
     async def _kaiutin_yhdessa_viive(self, tiedot):
         return await self._yhdessa("viive", tiedot)
 
+    async def _kaiutin_yhdessa_aani(self, tiedot):
+        return await self._yhdessa("aani", tiedot)
+
     async def _kaiutin_yhdista(self, tiedot):
         return await self._kaiutin("yhdista", tiedot)
 
     async def _kaiutin_siirra(self, tiedot):
         return await self._kaiutin("siirra", tiedot)
+
+    async def _kaiutin_sointi(self, tiedot):
+        return await self._kaiutin("sointi", tiedot)
 
     async def _kaiutin_katkaise(self, tiedot):
         return await self._kaiutin("katkaise", tiedot)
@@ -6495,9 +6519,9 @@ class Hallinta:
             raise Hylatty(str(e)) from None
 
     async def _portti_8123_tila(self, _tiedot):
-        from . import portti8123
+        from . import http_tallennus, portti8123
 
-        return await portti8123.selvita(self.hass)
+        return {**await portti8123.selvita(self.hass), **await http_tallennus.asetuksen_tila(self.hass, http_tallennus.PORTTI)}
 
     async def _portti_8123_salli(self, tiedot):
         """Sallii portin 8123 välityksen: HA:n http-asetukseen luotettu välityspalvelin 127.0.0.1 (vain HA:n oma koekäyttö)."""
@@ -6507,6 +6531,10 @@ class Hallinta:
             raise Hylatty("vain_omistaja")
         if tiedot.get("vahvistettu") is not True:
             raise Hylatty("vahvistus_tarvitaan")
+        # 🔴 Este ennen kirjoitusta: turha muutos käynnistäisi Home Assistantin ja peruuntuisi viiden minuutin päästä.
+        este = await portti8123.este(self.hass)
+        if este:
+            return {**await portti8123.selvita(self.hass), "tila": este, "uudelleenkaynnistys": False}
         try:
             tulos = await http_tallennus.salli_silmukka(self.hass)
         except http_tallennus.Ristiriita:

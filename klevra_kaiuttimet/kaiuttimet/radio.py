@@ -127,11 +127,18 @@ HUONO_KATKOA = 3
 HUONO_LAATU_S = 10       # sekuntia minuutissa heikennetyllä laadulla
 
 
+def tulkittava(db, vayla):
+    """Ero hyvään alueeseen tai None, jos lukema ei ole se.
+
+    🔴 USB-sovittimen lukemaa ei tulkita: kotimittauksessa 28.12.2026 (Realtek, UB500) kaiutin soi 10 minuuttia ilman yhtään häiriötä lukemalla −30,
+    joka olisi erona hyvään alueeseen lähes kuulumaton. Sovitin kertoo siis jotain muuta."""
+    return db if db is not None and db >= TULKITTAVA_DB and vayla != "usb" else None
+
+
 def yhteys(db, katkoja, soitto_s, kaiuttimia, laatu_alhaalla_s=0):
     """Kaiuttimen yhteys sanoina. `db` = ero hyvään vastaanottoalueeseen (0 = alueella, miinus = sen alla; Core Specification, Read RSSI),
     `katkoja` = radion takkuilut viime minuutin soitossa. Taso tulee ensin mitatuista katkoista, koska pieni miinus ei vielä kuulu."""
-    if db is not None and db < TULKITTAVA_DB:
-        db = None
+    db = tulkittava(db, None)
     heikko = db is not None and db <= HEIKKO_DB
     if katkoja >= HUONO_KATKOA or laatu_alhaalla_s >= HUONO_LAATU_S:
         taso = "huono"

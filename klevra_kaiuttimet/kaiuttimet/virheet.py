@@ -38,6 +38,7 @@ VIRHEET = {
                         "Katkaise ja yhdistä kaiutin uudelleen. Jos se ei auta, käynnistä Home Assistant -laite uudelleen."),
     "mykistetty": (409, "Kaiutin on mykistetty.", "Poista mykistys ja kokeile uudelleen."),
     "aani_puuttuu": (409, "Kuulutuksen ääntä ei ole vielä tehty.", None),
+    "sointi_ei_toimi": (409, "Sointia ei voi säätää tässä kodin laitteessa.", None),
     "sisainen": (500, "Jokin meni vikaan.", "Yritä uudelleen. Lisäosan loki kertoo lisää."),
 }
 

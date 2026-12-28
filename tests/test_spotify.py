@@ -39,6 +39,12 @@ F = LIITOS = "0123456789abcdef0123456789abcdef"
         ("spotify_connect", "spotify_connect", {"connected_players": ["a"], "enabled": False}, False), ("spotify_connect", "spotify_connect", {"enabled": False}, False))],
     *[("config/flows/submit", {"flow_id": F, "values": v}, saa) for v, saa in (({"backend": "soloist"}, True), ({"backend": "go_librespot"}, False),
         ({"connected_players": ["a"]}, True), ({"connected_players": []}, False), ({"connected_players": "a"}, False))],
+    *[("music/sync", {"media_types": l, "providers": p}, saa) for l, p, saa in (
+        (["playlist"], ["spotify--Ab1"], True), (["playlist"], ["spotify", "spotify--a"], True), (["track"], ["spotify"], False), (["playlist", "track"], ["spotify"], False),
+        (["playlist"], [], False), (["playlist"], ["tidal--a"], False), (["playlist"], ["spotify", 1], False), (["playlist"], "spotify", False), (None, ["spotify"], False))],
+    ("music/sync", {}, False), ("music/sync", {"media_types": ["playlist"]}, False), ("music/sync", {"media_types": ["playlist"], "providers": ["spotify"], "x": 1}, False),
+    ("tasks/get", {"task_id": "music_sync_spotify--Ab1_playlist"}, True), ("tasks/get", {"task_id": "music_sync_spotify_track"}, False), ("tasks/get", {}, False),
+    ("tasks/run", {"task_id": "music_sync_spotify_playlist"}, False), ("tasks/list", {}, False), ("music/playlists/remove", {"item_id": 1}, False),
     ("auth/users", {}, False), ("config/providers", {}, False), ("config/providers", {"provider_domain": "spotify"}, True), ("config/providers", {"provider_domain": "tidal"}, False),
     *[("config/providers/reconfigure", v, saa) for v, saa in (({"instance_id": "spotify--Ab1"}, True), ({"instance_id": "spotify"}, True), ({"instance_id": "tidal--Ab1"}, False),
         ({"instance_id": "spotify--a/../b"}, False), ({"instance_id": "spotify_connect--a"}, False), ({"instance_id": 1}, False), ({}, False), ({"instance_id": "spotify--a", "x": 1}, False))]])

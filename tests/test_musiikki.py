@@ -164,6 +164,7 @@ def _hass(merkinnat, entiteetit, vastaus):
 
     tilat = {e.entity_id: types.SimpleNamespace(name=e.nimi) for e in entiteetit}
     hass = types.SimpleNamespace(
+        data={},
         config_entries=types.SimpleNamespace(async_entries=lambda d: merkinnat if d == "music_assistant" else []),
         services=types.SimpleNamespace(async_call=kutsu),
         states=types.SimpleNamespace(get=lambda e: tilat.get(e)))

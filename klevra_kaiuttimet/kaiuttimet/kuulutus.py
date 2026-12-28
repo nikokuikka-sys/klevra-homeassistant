@@ -24,7 +24,9 @@ from .virheet import Virhe
 
 _LOKI = logging.getLogger(__name__)
 
-LAJIT = {"palo": 100, "vesi": 80, "sauna": 45, "muu": 40}     # oletusvoimakkuus
+LAJIT = {"palo": 100, "vesi": 80, "sauna": 70, "muu": 70}     # oletusvoimakkuus. PulseAudion asteikko on kuutiollinen: 40 % = −24 dB, 70 % = −9 dB
+YOLLA = {"sauna": 45, "muu": 40}                               # kello 22–07 entiset tasot
+YO = (22, 7)
 MUSIIKKI = {"palo": 0.0, "vesi": 0.0, "kokeilu": 0.15}         # musiikin taso kuulutuksen aikana, muuten 0,15
 PALO_VALI_MAX_S = 300      # pisin kuulutusväli, jota tuetaan
 PITO_MIN_S = 90             # vesivuoto: lyhin raja viimeisestä pyynnöstä
@@ -36,6 +38,16 @@ KESTO_MAX_S = 60
 JONO_MAX = 3
 UUSI_YRITYS_S = (1, 2, 4)   # soitto epäonnistui: näin pian toistuvaa hälytystä yritetään uudelleen
 YLIAIKA_S = 5             # jumiutunut kaiutin vapautetaan, kun ääni on myöhässä näin paljon
+
+
+def _tunti():
+    return time.localtime().tm_hour
+
+
+def oletustaso(laji):
+    """Kuulutuksen voimakkuus, kun pyytäjä ei anna sitä. Kello on kodin aika (Supervisor antaa lisäosalle aikavyöhykkeen)."""
+    tunti = _tunti()
+    return YOLLA.get(laji, LAJIT[laji]) if tunti >= YO[0] or tunti < YO[1] else LAJIT[laji]
 
 
 @dataclass
@@ -295,20 +307,28 @@ class Kuuluttaja:
         if self._tehtava:
             await asyncio.gather(self._tehtava, return_exceptions=True)
 
-    async def _lepo(self):
+    async def _lepo(self, raja=None):
         async with self._lukko:
             if self.varattu:
                 return              # uusi kuulutus ehti väliin: se palauttaa tason itse
             self.tasolla = False
             # Ensin taso, sitten musiikki: toisin päin musiikki pamahtaisi hetkeksi kuulutuksen tasolla.
             try:
-                await self._palauta()
-            except AaniVirhe as e:
-                _LOKI.info("Voimakkuutta ei voitu palauttaa (%s): %s", self.nimi, e)
+                await asyncio.wait_for(self._palauta(), raja)
+                onnistui = True
+            except (AaniVirhe, TimeoutError) as e:
+                onnistui = False
+                _LOKI.info("Voimakkuutta ei voitu palauttaa (%s): %s", self.nimi, e or "ei vastannut ajoissa")
             if not self.varattu:
-                self._musiikki(1.0)
+                if onnistui:
+                    self._musiikki(1.0)       # 🔴 muuten musiikki soisi kuulutuksen tasolla. `uusi_palautus` yrittää kohta uudelleen
                 if self.nyt is None and not self.palo:
                     self.vapaana, self.virhe = False, None
+
+    async def uusi_palautus(self):
+        """Tason palautus jäi kesken: valvonta yrittää uudelleen joka kierroksella."""
+        if not self._lukko.locked():
+            await self._lepo(PALO_NOSTO_S)        # lyhyt raja: uusi hälytys odottaa samaa lukkoa
 
     def _jatkuu(self, laji):
         """Toistuva hälytys on voimassa, eikä muuta ole jonossa."""
@@ -377,6 +397,8 @@ class Kuuluttaja:
                 await asyncio.wait_for(self._palauta(), PALO_NOSTO_S)
             except (AaniVirhe, TimeoutError) as e:
                 _LOKI.info("Voimakkuutta ei voitu palauttaa (%s): %s", self.nimi, e or "ei vastannut ajoissa")
+                if not (self.palo or self.vesi):
+                    return          # musiikki pysyy vaimennettuna, kunnes `uusi_palautus` onnistuu. 🔴 Hälytyksessä varatien on kuuluttava
             self._musiikki(1.0)
 
     async def _vahdi(self, k):

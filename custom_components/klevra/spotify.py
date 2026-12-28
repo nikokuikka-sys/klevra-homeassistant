@@ -23,6 +23,7 @@ import uuid
 
 from . import kauppa, musiikki
 from . import pilvivarmuus as salaus
+from .soittolistahaku import Soittolistahaku
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -48,6 +49,7 @@ _INGRESS = re.compile(r"^/api/hassio_ingress/([A-Za-z0-9_-]{16,128})/")
 _LIITOS = re.compile(r"[0-9a-f]{32}")
 _AVAIN = re.compile(r"[\x21-\x7e]{16,512}")
 _LAHDE = re.compile(r"spotify(--[A-Za-z0-9]{1,40})?")
+_HAKU = re.compile(r"music_sync_spotify(--[A-Za-z0-9]{1,40})?_playlist")     # soittolistahaku.py
 
 # Kaiuttimet Spotify-sovelluksen laitelistaan: Music Assistantin lisäosa, yksi asennusta kohden.
 CONNECT = "spotify_connect"
@@ -82,6 +84,11 @@ def _sallittu(komento, tiedot) -> bool:
         return not tiedot
     if komento == "diagnostics/get":           # vain luku, ilman lokia
         return not tiedot
+    if komento == "music/sync":                # vain Spotifyn soittolistat Music Assistantiin (soittolistahaku.py)
+        return set(tiedot) == {"media_types", "providers"} and tiedot["media_types"] == ["playlist"] and isinstance(tiedot["providers"], list) \
+            and 0 < len(tiedot["providers"]) <= 10 and all(isinstance(x, str) and _LAHDE.fullmatch(x) for x in tiedot["providers"])
+    if komento == "tasks/get":
+        return set(tiedot) == {"task_id"} and isinstance(tiedot["task_id"], str) and _HAKU.fullmatch(tiedot["task_id"]) is not None
     if komento in ("config/providers/setup", "config/providers"):
         return tiedot in ({"provider_domain": "spotify"}, {"provider_domain": CONNECT})
     if komento == "config/providers/get_value":
@@ -256,6 +263,7 @@ class Spotify:
         self._vahvistukset = self._varasto = None
         self._tyo = self._yhteys = self._sulku = None
         self.connect = None                # kaiuttimet Spotify-sovellukseen: {tila, kaiuttimia, syy} viimeisestä lisäyksestä
+        self.haku = Soittolistahaku(self)
         self._raportti = None              # diagnostiikan oma yhteys: liitos voi olla samaan aikaan kesken
         self._vuoro = 0                    # kasvaa, kun kytkin menee pois: sitä ennen alkanut työ ei jatku, vaikka kytkin palaisi
         self._purettu = False
@@ -448,6 +456,10 @@ class Spotify:
             await asyncio.sleep(0)             # ensimmäinen vaihe mukaan vastaukseen
             return self._kuvaus()
 
+    async def synkkaa(self, tiedot):
+        """`musiikki_synkkaa`: Spotifyn soittolistat Music Assistantiin heti."""
+        return {"soittolistahaku": await self.haku.synkkaa(tiedot)}
+
     async def tila(self, _tiedot):
         self._sallittu()
         return self._kuvaus()
@@ -496,6 +508,7 @@ class Spotify:
         for yhteys in (y, self._raportti):      # aloitus, käyttöönotto tai raportti oli kesken: sen odottama vastaus katkeaa
             if yhteys is not None:
                 await yhteys.sulje()
+        await self.haku.pysayta()
 
     def _taustalle(self, tyo, nimi):
         luo = getattr(self.hass, "async_create_background_task", None)

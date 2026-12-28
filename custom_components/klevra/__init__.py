@@ -56,7 +56,7 @@ from .const import (
 from .hallinta import Hallinta, puhdista_tiedot, tarkista_palvelu
 from .liitos import vahdi
 from .kanavanimi import emon_tunniste, kanava_avain, kanava_numero, kanavan_nimi
-from .laitetunnus import emo_id, laitekentta, laitetunnus, laitteen_alue_id, nimi_oma
+from .laitetunnus import emo_id, laitekentta, laitetunnus, laitteen_alue_id, ma_soittimen_tunnukset, nimi_oma, soitin_tunnus
 from .tunnuskierto import kierra as kierra_tunnus
 from .vainha import vain_ha
 from . import attribuutit, lahetys, laiterekisteri, tilatyonto, yksimerkinta
@@ -454,6 +454,16 @@ async def _kaynnista_merkinta(hass, entry):
     from . import yhdessa
 
     entry.async_create_background_task(hass, yhdessa.hae(hass).kaynnistys(), "klevra_yhdessa_palautus")
+    entry.async_on_unload(yhdessa.hae(hass).kuuntele())
+    # 🔊 Yhteissoitto jatkuu muissa, kun yksi laite lähtee ryhmästä (ryhmavahti.py). Virhe ei saa estää käynnistystä.
+    try:
+        from . import ryhmavahti
+
+        ryhmavahti.hae(hass).lopeta()                   # merkinnän uudelleenlataus: vanhat kuuntelijat pois
+        ryhmavahti.hae(hass).kaynnista()
+        entry.async_on_unload(ryhmavahti.hae(hass).lopeta)
+    except Exception as e:  # noqa: BLE001
+        _LOGGER.warning("Klevra: yhteissoiton seuranta ei käynnistynyt (%s)", type(e).__name__)
     # ⚡ 1.16.0: arvioitu teho ja energia laitteille ilman omaa mittausta (sensor.py, asetus «Laitteiden tehot»).
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
     # 🌀 1.23.0: oppiva kylpyhuoneen puhallin kotona (puhallin.py, oppiva.py).
@@ -482,15 +492,11 @@ async def _kaynnista_merkinta(hass, entry):
         rekisteroi(hass, lahi)
     except Exception as e:  # noqa: BLE001 — lähiverkko on nopeutus, ei saa estää sillan käynnistystä
         _LOGGER.warning("Klevra: lähiverkko-ohjausta ei saatu käyttöön: %s", e)
-    # 🌐 1.33.0: etäyhteyden http-asetus on HA:n uudessa mallissa koekäytössä viisi minuuttia. Vahvistetaan Klevran
-    # oma muutos heti, kun HA on käynnistynyt (silta toimii = HA toimii). Käyttäjän omaan koekäyttöön ei kosketa.
-    async def _vahvista_http(_e=None):
-        from . import http_tallennus
+    # 🌐 Etäyhteyden http-asetus on HA:n uudessa mallissa koekäytössä viisi minuuttia. Klevra vahvistaa vain oman muutoksensa ja
+    # vasta, kun yhteys toimii (28.12.2026). Vahti alkaa heti eikä odota käynnistyksen loppua: hidas koti ehtisi muuten yli viiden minuutin.
+    from . import http_tallennus
 
-        try:
-            await http_tallennus.vahvista(hass)
-        except Exception as e:  # noqa: BLE001  vahvistus ei saa kaataa siltaa
-            _LOGGER.warning("Klevra-etäyhteys: http-asetuksen vahvistus epäonnistui: %s", e)
+    http_tallennus.aloita_vahvistus(hass)
 
     # 🔌 Portti 8123 rinnalle (Niko 21.12.2026): jos HA kuuntelee muuta porttia (HAOS: 80), välitetään 8123 sinne, kun
     # 127.0.0.1 on luotettu välityspalvelin (oikea asiakas-IP säilyy) ja portti on vapaa. Ei kosketa HA:n omaan asetukseen.
@@ -505,10 +511,8 @@ async def _kaynnista_merkinta(hass, entry):
             _LOGGER.warning("Klevra: portin 8123 välitystä ei saatu käyntiin: %s", e)
 
     if getattr(hass, "is_running", False):
-        hass.async_create_task(_vahvista_http())
         hass.async_create_task(_kaynnista_portti8123())
     else:
-        entry.async_on_unload(hass.bus.async_listen_once("homeassistant_started", _vahvista_http))
         entry.async_on_unload(hass.bus.async_listen_once("homeassistant_started", _kaynnista_portti8123))
     return True
 
@@ -984,6 +988,11 @@ class Klevrasilta:
             avain = getattr(merkinta, "translation_key", None)
             if isinstance(avain, str) and 0 < len(avain) <= 80:
                 ulos["translation_key"] = avain
+            # 🔊 Music Assistantin soittimen tiiviste: palvelin tunnistaa siitä ohjauspaneelin (laitetunnus.py). Palvelin ohittaa vanhana.
+            if getattr(merkinta, "platform", None) == "music_assistant" and eid.startswith("media_player."):
+                tunnus = soitin_tunnus(ma_soittimen_tunnukset(self.hass, merkinta))
+                if tunnus:
+                    ulos["soitin_tunnus"] = tunnus
             laite = device_registry.async_get(self.hass).async_get(merkinta.device_id) if merkinta.device_id else None
             if laite is not None:
                 if _laitekentta(laite, "sw_version", 40):
@@ -1163,6 +1172,17 @@ class Klevrasilta:
 
             if nimi == "play_media" and self._soitto(entiteetti, puhdas, komento):
                 return
+            if nimi == "join":
+                # 🔴 Boksi, jonka televisio on kiinni, ei vastaa liittämiseen, ja Music Assistant voisi estää sen yhteissoiton pysyvästi (yhdessa.py).
+                from . import soittovuoro, yhdessa
+
+                kiinni = await yhdessa.hae(self.hass).nukkuvat([entiteetti, *puhdas["group_members"]])
+                puhdas["group_members"] = [x for x in puhdas["group_members"] if x not in kiinni]
+                if entiteetti in kiinni or not puhdas["group_members"]:
+                    _LOGGER.warning("Klevra: %s hylattiin (tv_kiinni), ohitetaan", palvelu)
+                    soittovuoro.hae(self.hass).hylkaa(entiteetti, komento.get("id"), "tv_kiinni")
+                    self.hass.async_create_background_task(self.laheta_heti([entiteetti]), "klevra_soiton_tulos")
+                    return
             if domain == "media_player":
                 from . import soittosyy, soittovuoro
 

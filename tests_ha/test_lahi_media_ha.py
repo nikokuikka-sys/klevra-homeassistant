@@ -46,3 +46,27 @@ async def test_kuulutus_ei_esta_jatkoa(hass, ohjaa):
     hass.services.async_register("tts", "speak", lambda _c: None)
     await hass.services.async_call("tts", "speak", {"message": "Ovikello"}, blocking=True)
     assert soittovuoro.hae(hass).este() == "kuulutus_kesken" and (await ohjaa("media_toisto", "toista"))[0] == 200
+
+
+@pytest.mark.parametrize("tila,ottaa,odotus", [("playing", True, 20), ("playing", False, 6), ("paused", False, None)])
+async def test_vastaus_kertoo_laitteen_tason_eika_pyydettya(hass, hass_client_no_auth, monkeypatch, tila, ottaa, odotus):
+    """Niko 28.12.2026: säädin ei muuttanut ääntä, ja vastaus oli silti pelkkä «ok»."""
+    monkeypatch.setattr(lahi, "AANI_ODOTUS_S", 0.2)
+    assert await async_setup_component(hass, "http", {})
+    avain = lahi.LahiAvain(hass)
+    await avain.lataa()
+    lahi.rekisteroi(hass, avain)
+    hass.states.async_set(EID, tila, {"volume_level": 0.06})
+
+    async def saada(c):
+        if ottaa:
+            hass.loop.call_later(0.05, lambda: hass.states.async_set(EID, tila, {"volume_level": c.data["volume_level"]}))
+    hass.services.async_register("media_player", "volume_set", saada)
+    hass.services.async_register("media_player", "media_pause", saada)
+    client = await hass_client_no_auth()
+
+    async def laheta(kyky, arvo):
+        return await (await client.post(lahi.POLKU, json={"entity_id": EID, "kyky": kyky, "arvo": arvo}, headers={lahi.OTSAKE: avain.avain})).json()
+    v = await laheta("media_aani", 20)
+    assert v["ok"] is True and v["aani"] == odotus
+    assert "aani" not in await laheta("media_toisto", "tauko")

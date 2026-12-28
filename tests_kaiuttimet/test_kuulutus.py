@@ -51,7 +51,7 @@ async def test_sauna_kuuluu_mykistettyna_ja_hiljaa_ja_tasot_palautuvat(talo, blu
         koodi, o = await talo("POST", "kuulutus", data=puhe(), params={"laji": "sauna"}, headers={"Content-Type": "audio/wav"})
         assert (koodi, o["kaiuttimet"][0]["kuuluu"]) == (200, True)
         await odota(lambda: voima(n.data[-9600:], 300) > 500, mita="puhe kuuluu")
-        assert await taso(talo) == (45, False)
+        assert await taso(talo) == (70, False)
 
         async def palautui():
             return await taso(talo) == (3, True)

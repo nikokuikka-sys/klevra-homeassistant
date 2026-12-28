@@ -118,7 +118,7 @@ async def test_kaiuttimen_liitos_ei_lisaa_spotifyyn(hass, h, liitetty):  # noqa:
     async def kutsu(metodi, polku, runko=None):
         return {"tehtava": {"id": "t", "laji": "liita", "tila": "kaynnissa"}}
     k._kutsu = kutsu
-    k._loydot["l1"] = {"osoite": "x", "nahty": k._kello()}
+    k._loydot["l1"] = {"osoite": "x", "nahty": k._kello(), "sovitin": None}
     await k.liita({"loyto": "l1", "nimi": "Koe", **lupa("kaiutin_liita")})       # vanhan palvelimen vahvistus ei riitä
     ma.omat.append("p2")
     await asyncio.sleep(0.2)

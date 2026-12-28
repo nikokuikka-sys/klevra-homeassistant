@@ -1,0 +1,2 @@
+# Uusin julkaistu lisäke: vaatii vanhemman Home Assistantin, joten homeassistant==2026.12.3 asennetaan sen päälle (testit.yml, tests_ha/ha_uusi.py).
+pytest-homeassistant-custom-component==0.13.375

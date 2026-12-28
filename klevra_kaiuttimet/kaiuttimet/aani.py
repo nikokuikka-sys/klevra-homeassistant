@@ -87,6 +87,7 @@ class Virta:
         self._yhteys = self._virta = None
         self._pyydetty, self._mitattu = 0.0, None
         self._pyynto_tahtiin = self.mitattu_tahtiin = True
+        self.nielu_us = None            # ääntä kaiuttimen puskurissa viimeisimmässä mittauksessa
         self.vajaus_us = None           # paljonko kaiuttimen omassa puskurissa on sovittua vähemmän ääntä (radio jäljessä)
         try:
             self._yhteys = pa.pa_context_new(pa.pa_mainloop_get_api(self._silmukka), b"Klevra Kaiuttimet")
@@ -163,7 +164,7 @@ class Virta:
         ika = time.time_ns() // 1000 - leima
         if leima == self._mitattu or not t.soi or t.kirjoitus_epavarma or t.luku_epavarma or not 0 <= ika < 1_000_000:
             return None
-        self._mitattu, self.vajaus_us = leima, t.nielu_sovittu_us - t.nielu_us
+        self._mitattu, self.nielu_us, self.vajaus_us = leima, t.nielu_us, t.nielu_sovittu_us - t.nielu_us
         return (t.kirjoitettu - t.luettu) * 1_000_000 // (self.kehys * self.taajuus) + t.nielu_us - ika
 
     def kirjoita(self, data):
@@ -262,7 +263,8 @@ class Ohjaus:
                 osoite = _osoite(s)
                 if osoite:
                     ulos[osoite] = {"nimi": s.name, "voimakkuus": round(s.volume.value_flat * 100), "mykistetty": bool(s.mute),
-                                    "taajuus": s.sample_spec.rate if hasattr(s, "sample_spec") else None,
+                                    # pulsectl antaa viitteen muistiin, jonka PulseAudio on jo vapauttanut: kodissa arvo on 0
+                                    "taajuus": (s.sample_spec.rate if hasattr(s, "sample_spec") else 0) or None,
                                     "profiili": s.proplist.get("bluetooth.protocol"), "koodekki": s.proplist.get("bluetooth.codec"),
                                     "lohko_us": getattr(s, "configured_latency", None),
                                     "lepaa": getattr(s, "state", None) == "suspended"}

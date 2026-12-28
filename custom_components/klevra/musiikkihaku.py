@@ -1,18 +1,20 @@
 """🎵 KAPPALEIDEN HAKU JA SOITTOJONO (Niko 27.12.2026: «hakea kappaleita Klevrasta ja lisätä jonoon»).
 
 `musiikki_haku` {haku: 2–80 merkkiä, raja ≤ 25} → {ma, tulokset: [{uri, nimi, alarivi, laji, kuva|null}]}
-`musiikki_jono` {entity_id} → {nyt: {nimi, alarivi, tunnus}|null, seuraavat: [{nimi, alarivi, tunnus}] (≤ 20), yhteensa}
+`musiikki_jono` {entity_id} → {nyt: {nimi, alarivi, tunnus, kuva|null}|null, seuraavat: [sama muoto] (≤ 20), yhteensa}
 `musiikki_lista` {uri: soittolista tai albumi, alku, raja ≤ 50} → {ma, kappaleet: [{uri, nimi, alarivi, kesto_s|null, kuva|null}], alku, lisaa, yhteensa|null}
+  Soittolistan alku (`alku` 0) kertoo myös `haettu` (Unix-sekunnit|null) ja `haku` ("kaynnissa"|"valmis"|"virhe"|null), ks. `Tuoreus`. `tuore: true` pyytää uuden haun.
 
 Home Assistantin omat palvelut music_assistant.search ja .get_queue (muodot luettu 2026.12.3:n vastauksista). Vain luku.
 🔴 Tulokseen pääsee vain osoite, jonka `play_media` hyväksyisi (MEDIA_URI). 🔴 Hakutekstiä ei kirjata lokiin.
-🔴 Kuva vain julkisesta https-osoitteesta: Music Assistantin oma kuvaosoite on kodin sisäverkossa.
+🔴 Kuva vain julkisesta https-osoitteesta: Music Assistantin oma kuvaosoite (/imageproxy) on kodin sisäverkossa ja kertoo tiedostopolun ja tilin tunnuksen.
 """
 from __future__ import annotations
 
 import asyncio
 import ipaddress
 import re
+import time
 from urllib.parse import urlsplit
 
 from .const import MEDIA_URI
@@ -20,6 +22,7 @@ from .const import MEDIA_URI
 MA = "music_assistant"
 HAKU_MIN, HAKU_MAX, RAJA_MAX, SEURAAVIA = 2, 80, 25, 20
 SIVU_MAX, ALKU_MAX, LISTA_S = 50, 20_000, 11
+AVAUS_S, PYYNTO_S, TUORE_S, LISTOJA, HAKUJA = 300, 20, 300, 200, 2
 LAJIT = (("tracks", "track"), ("artists", "artist"), ("albums", "album"), ("playlists", "playlist"), ("radio", "radio"))
 _LAHDE = re.compile(r"^spotify--[A-Za-z0-9_-]{1,40}://")
 
@@ -42,7 +45,7 @@ def kuva(x):
     try:
         o = urlsplit(x)
         nimi = o.hostname or ""
-        if o.scheme != "https" or o.username or o.port not in (None, 443) or "." not in nimi or nimi.endswith((".local", ".lan", ".home", ".internal", ".arpa")):
+        if "/imageproxy" in o.path or o.scheme != "https" or o.username or o.port not in (None, 443) or "." not in nimi or nimi.endswith((".local", ".lan", ".home", ".internal", ".arpa")):
             return None
         try:
             ipaddress.ip_address(nimi)
@@ -51,6 +54,12 @@ def kuva(x):
             return x
     except ValueError:
         return None
+
+
+def kansi(x):
+    """Rivin kuva Home Assistantin palvelun vastauksesta. Kappaleella ei aina ole omaa kuvaa: albumin kansi."""
+    albumi = x.get("album") if isinstance(x.get("album"), dict) else {}
+    return kuva(x.get("image")) or kuva(albumi.get("image"))
 
 
 def _nimet(x):
@@ -76,9 +85,7 @@ def hakutulokset(vastaus, raja):
             if u is None or u in nahty:
                 continue
             nahty.add(u)
-            # Kappaleella ei aina ole omaa kuvaa: albumin kansi
-            k = kuva(x.get("image")) or kuva((x.get("album") or {}).get("image") if isinstance(x.get("album"), dict) else None)
-            rivit.append({"uri": u, **rivi(x), "laji": laji, "kuva": k})
+            rivit.append({"uri": u, **rivi(x), "laji": laji, "kuva": kansi(x)})
     muut = [r for _a, laji in LAJIT[1:] for r in lajit[laji][:3]][:raja // 2]
     kappaleet = lajit["track"][:raja - len(muut)]
     ulos = kappaleet + muut
@@ -90,10 +97,11 @@ def jonorivi(x):
     """Jonon alkio → rivi. Tiedot ovat kappaleessa (media_item); radiossa vain alkion nimi."""
     if not isinstance(x, dict):
         return None
-    r = rivi(x["media_item"]) if isinstance(x.get("media_item"), dict) else {"nimi": "", "alarivi": ""}
+    media = x["media_item"] if isinstance(x.get("media_item"), dict) else {}
+    r = rivi(media)
     r["nimi"] = r["nimi"] or str(x.get("name") or "")[:120]
     tunnus = x.get("queue_item_id")
-    return {**r, "tunnus": tunnus if isinstance(tunnus, str) and tunnus else None} if r["nimi"] else None
+    return {**r, "tunnus": tunnus if isinstance(tunnus, str) and tunnus else None, "kuva": kansi(media)} if r["nimi"] else None
 
 
 def listarivi(x):
@@ -127,11 +135,93 @@ async def hae(hass, tiedot):
     return {"ma": True, "tulokset": hakutulokset(v, raja)}
 
 
+class Tuoreus:
+    """Soittolistan kappaleet Spotifysta (Niko 28.12.2026: «näyttää vanhaa vaikka olen muokannut soittolistan erilaiseksi»).
+
+    Music Assistant pitää kappaleet omassa välimuistissaan: 15 minuuttia koko listan ja 3 tuntia Spotifyn sivut. Kolmen tunnin jälkeenkin ensimmäinen
+    avaus saa vanhat, ja `music/sync` tuo vain listan nimen ja kuvan (todettu Music Assistant 2.11.2:lla). Vain `force_refresh` hakee kappaleet uudelleen,
+    ja se korvaa myös soiton käyttämän välimuistin.
+
+    🔴 Haku tehdään taustalla: Music Assistant lähettää Spotifyyn yhden pyynnön kahdessa sekunnissa, ja yli 50 kappaleen listassa pyyntöjä on monta.
+    🔴 Avaus hakee enintään AVAUS_S:n välein, käyttäjän pyyntö PYYNTO_S:n välein, ja sama lista vain kerran kerrallaan. Spotifyyn ei kirjoiteta mitään.
+    🔴 Kodissa on enintään HAKUJA hakua kerrallaan. Muut odottavat, ja viimeksi avattu lista on ensimmäisenä. Odottavankin tila on "kaynnissa".
+    """
+
+    AVAIN = "klevra_musiikki_tuoreus"
+
+    def __init__(self):
+        self._listat, self._jono, self._haussa = {}, [], 0
+
+    @classmethod
+    def hae(cls, hass):
+        return hass.data.setdefault(cls.AVAIN, cls())
+
+    def tila(self, avain):
+        r = self._listat.get(avain) or {}
+        return {"haettu": int(r["haettu"]) if r.get("haettu") else None, "haku": r.get("haku")}
+
+    def pyyda(self, hass, mass, avain, tuore):
+        r = self._listat.get(avain) or {}
+        nyt = time.monotonic()
+        if avain in self._jono:
+            self._jono.remove(avain)
+            self._jono.insert(0, avain)
+            return
+        if r.get("haku") == "kaynnissa" or ("alku" in r and nyt - r["alku"] < (PYYNTO_S if tuore else AVAUS_S)):
+            return
+        self._listat.pop(avain, None)                       # viimeksi haettu on viimeisenä: vanhin unohtuu ensin
+        self._listat[avain] = r = {"haettu": r.get("haettu"), "alku": nyt, "haku": "kaynnissa"}
+        for vanha in [k for k, x in self._listat.items() if x["haku"] != "kaynnissa"][:max(0, len(self._listat) - LISTOJA)]:
+            del self._listat[vanha]
+        self._jono.insert(0, avain)
+        self._seuraava(hass, mass)
+
+    def _seuraava(self, hass, mass):
+        while self._jono and self._haussa < HAKUJA:
+            avain = self._jono.pop(0)
+            r = self._listat[avain]
+            r["alku"] = time.monotonic()
+            self._haussa += 1
+            hass.async_create_background_task(self._aja(hass, mass, avain, r), "klevra_soittolistan_kappaleet")
+
+    async def _aja(self, hass, mass, avain, r):
+        try:
+            await self._hae(mass, avain, r)
+        except asyncio.CancelledError:                      # Home Assistant sammuu: uutta hakua ei aloiteta
+            self._jono.clear()
+            raise
+        finally:
+            self._haussa -= 1
+            self._seuraava(hass, mass)
+
+    @staticmethod
+    async def _hae(mass, avain, r):
+        lahde, tunnus = avain
+        kysymys = {"item_id": tunnus, "provider_instance_id_or_domain": lahde, "limit": SIVU_MAX + 1, "offset": 0}
+        r_haku = "virhe"
+        try:
+            async with asyncio.timeout(TUORE_S):
+                uusi = await mass.send_command("music/playlists/playlist_tracks", **kysymys, force_refresh=True)
+                # Kesken jäänyttä hakua Music Assistant ei tallenna: silloin seuraava luku antaisi yhä vanhan.
+                luettu = await mass.send_command("music/playlists/playlist_tracks", **kysymys)
+            if isinstance(uusi, list) and _osoitteet(uusi) == _osoitteet(luettu):
+                r["haettu"], r_haku = time.time(), "valmis"
+        except Exception:  # noqa: BLE001 — virheessä voi olla listan nimi. Vanha sisältö jää näkyviin.
+            pass
+        finally:
+            r["haku"] = r_haku
+
+
+def _osoitteet(lista):
+    return [x.get("uri") for x in lista if isinstance(x, dict)] if isinstance(lista, list) else None
+
+
 async def lista(hass, tiedot):
     """Soittolistan tai albumin kappaleet sivuittain. 🔴 `alku` laskee listan rivejä, ei palautettuja: rivi, jota ei voi soittaa, jää pois."""
     osat = re.fullmatch(r"(spotify|library):(?://)?(playlist|album)[:/]([A-Za-z0-9_-]+)", str(tiedot.get("uri") or ""))
     alku, raja = tiedot.get("alku", 0), tiedot.get("raja", SIVU_MAX)
-    luvut = all(isinstance(x, int) and not isinstance(x, bool) for x in (alku, raja))
+    tuore = tiedot.get("tuore", False)
+    luvut = isinstance(tuore, bool) and all(isinstance(x, int) and not isinstance(x, bool) for x in (alku, raja))
     if osat is None or not re.fullmatch(MEDIA_URI, tiedot["uri"]) or not luvut or not 0 <= alku <= ALKU_MAX or not 1 <= raja <= SIVU_MAX:
         raise HakuVirhe("lista_ei_kelpaa")
     m = _merkinta(hass)
@@ -147,7 +237,12 @@ async def lista(hass, tiedot):
     if len(v) > raja + 1:            # vanha Music Assistant ei tunne sivutusta: koko lista tuli kerralla
         v = v[alku:]
     lisaa = len(v) > raja
-    return {"ma": True, "kappaleet": [r for r in map(listarivi, v[:raja]) if r], "alku": alku, "lisaa": lisaa,
+    tuoreus = {}
+    if laji == "playlist" and alku == 0:
+        t = Tuoreus.hae(hass)
+        t.pyyda(hass, m.runtime_data.mass, (lahde, tunnus), tuore)      # vasta luvun jälkeen: tämä vastaus ei odota hakua
+        tuoreus = t.tila((lahde, tunnus))
+    return {"ma": True, **tuoreus, "kappaleet": [r for r in map(listarivi, v[:raja]) if r], "alku": alku, "lisaa": lisaa,
             "yhteensa": None if lisaa or (alku and not v) else alku + len(v)}
 
 

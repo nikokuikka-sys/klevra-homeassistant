@@ -386,7 +386,9 @@ def vesi(lisaosa, **koti):
     return hass, pt
 
 
-def test_vesivuoto_lisaosan_aanitteena_ja_kuittaus_hiljentaa_ennen_kuulutusta():
+@pytest.mark.parametrize("tunti,taso", [(6, 60), (7, 70), (21, 70), (22, 60)])
+def test_vesivuoto_lisaosan_aanitteena_ja_kuittaus_hiljentaa_ennen_kuulutusta(monkeypatch, tunti, taso):
+    monkeypatch.setattr(T.P, "_tunti", lambda: tunti)
     l = Lisaosa(); l.valmis = True
     hass, pt = vesi(l)
     assert l.kutsut == [("vesi", None)] and l.tiedot == [{"avain": "vesivuoto", "huoneet": ["Kylpyhuone"], "voimakkuus": 80, "vali_s": 30}]
@@ -395,7 +397,7 @@ def test_vesivuoto_lisaosan_aanitteena_ja_kuittaus_hiljentaa_ennen_kuulutusta():
     assert l.kutsut == [("vesi", None)] * 2
     l.kutsut.clear()
     T.aja(hass, pt.kuittaa_vuoto([VUOTO]))
-    assert l.kutsut == [("vesi_ohi",), ("muu", T.P.KERRAN["halytys_kuitattu"])] and l.tiedot[-1]["avain"] == "halytys_kuitattu" and l.tiedot[-1]["voimakkuus"] == 60
+    assert l.kutsut == [("vesi_ohi",), ("muu", T.P.KERRAN["halytys_kuitattu"])] and l.tiedot[-1]["avain"] == "halytys_kuitattu" and l.tiedot[-1]["voimakkuus"] == taso
 
 
 def test_vesivuoto_puheella_kun_aanite_tai_laji_puuttuu():
@@ -545,13 +547,14 @@ def test_siirto_on_muutos_kaiuttimien_omalla_kaistalla():
     R = _lataa("rinnakkain")
     kaista = getattr(R, "Rinnakkain", None) or next(v for v in vars(R).values() if hasattr(v, "kaista"))
     assert kaista.kaista({"toiminto": "kaiutin_siirra"}) == "kaiuttimet"
+    assert kaista.kaista({"toiminto": "kaiutin_kunto_alusta"}) == "kaiuttimet"
 
 
 def test_kaista_ei_jonota_asennuksia():
     R = _lataa("rinnakkain")
     f = lambda t: R.Tehtavajako.kaista({"toiminto": t})
     assert f("kaiuttimet_tila") == f("kaiutin_tehtava") == f("kaiutin_kunto") == f("kaiutin_yhdessa_tila") == "luku"
-    assert f("kaiutin_yhdessa_aseta") == f("kaiutin_yhdessa_viive") == f("kaiutin_ohjaa") == f("kaiutin_liita") == f("kaiuttimet_asenna") == f("kaiuttimet_asetukset") == "kaiuttimet"
+    assert f("kaiutin_yhdessa_aseta") == f("kaiutin_yhdessa_aani") == f("kaiutin_yhdessa_viive") == f("kaiutin_ohjaa") == f("kaiutin_liita") == f("kaiuttimet_asenna") == f("kaiuttimet_asetukset") == "kaiuttimet"
 
 
 @pytest.mark.parametrize("nyt,alku,loppu,odotus", [("23:00", "23:00", "07:00", True), ("06:59", "23:00", "07:00", True), ("07:00", "23:00", "07:00", False), ("22:59", "23:00", "07:00", False),

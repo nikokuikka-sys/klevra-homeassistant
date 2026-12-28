@@ -31,7 +31,7 @@ Kaiutin ilmestyy Music Assistantiin itsestään noin puolessa minuutissa.
 | Ei tavoitettavissa, hälytys ei kuulu tästä kaiuttimesta | Kytke kaiuttimeen virta. Yhteys palaa itsestään, tai valitse **Yhdistä nyt**. |
 | Musiikki odottaa Music Assistantia | Tarkista, että Music Assistant on käynnissä ja versio on vähintään 2.11. |
 | Ääni pätkii | Tuo kaiutin lähemmäs. Jos useampi kaiutin soi yhtä aikaa, tarvitaan ehkä USB-Bluetooth-sovitin. |
-| Ääni on tunkkainen, metallinen tai ilman bassoa | Avaa **Asetukset** ja **Äänen kunto**. Se kertoo, onko kaiutin puhelutilassa tai onko äänen laatu pudonnut Bluetoothin ruuhkan vuoksi. Myös yhdistetty, hiljainen kaiutin kuormittaa Bluetoothia. |
+| Ääni on tunkkainen, metallinen tai ilman bassoa | Avaa **Asetukset** ja **Äänen kunto**. Se kertoo, onko kaiutin puhelutilassa tai onko äänen laatu pudonnut Bluetoothin ruuhkan vuoksi. Kun olet muuttanut jotain, valitse **Aloita mittaus alusta** ja vertaa. Myös yhdistetty, hiljainen kaiutin kuormittaa Bluetoothia. |
 | Kaiutin kuuluu muita jäljessä | Avaa kaiuttimen **Asetukset** ja suurenna viivettä. |
 
 Laitteen omalla Bluetoothilla suositus on yksi kaiutin. Toisen voi lisätä ja kokeilla. Lähteet ja sovitinmallit: `docs/RAJAT.md`.
@@ -58,6 +58,11 @@ Moni kaiutin sammuu itsestään, kun ääntä ei kuulu. Jos kaiutin on aina latu
 - Usean kaiuttimen pitäminen hereillä kuormittaa Bluetoothia koko ajan, ja ääni voi pätkiä.
 - Lisäosa ei näe, onko kaiutin laturissa. Se varoittaa, jos akku laskee, ja pitää pitoäänen tauolla, kun akku on enintään 20 % eikä nouse. Kumpikin toimii vain, kun kaiutin kertoo akkunsa.
 - Sammunut kaiutin yhdistyy itsestään, kun kytket siihen virran. Se voi kestää 5 minuuttia. **Yhdistä nyt** nopeuttaa.
+
+## Säädä sointia
+
+Avaa Klevra Home -sovelluksessa kaiuttimen sivu ja valitse **Sointi**. Säätö koskee vain tästä kaiuttimesta kuuluvaa musiikkia. Hälytykset ja Klevran
+kuulutukset soivat ilman säätöä. Jos yhteys Klevraan katkeaa 45 sekunniksi, sointi on tauolla ja palaa itsestään.
 
 ## Home Assistantin oletusulostulo
 

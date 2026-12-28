@@ -3,6 +3,7 @@ FROM ghcr.io/home-assistant/base-python:3.13-alpine3.23
 
 # libpulse = asiakaskirjasto Home Assistantin PulseAudioon. BlueZ tai PulseAudio-palvelinta ei asenneta: ne ovat isännässä.
 # Valmiit kuulutukset luetaan libsndfilella, joka tulee libpulsen mukana (kaiuttimet/purku.py). Älä lisää sitä tähän: puuttuva paketti kaataisi rakentamisen.
+# Kodin kellonaika (yöllä tavalliset kuulutukset ovat hiljaisempia) tulee pohjakuvan omasta tzdata-paketista ja Supervisorin TZ-muuttujasta.
 RUN apk add --no-cache libpulse
 
 COPY requirements.txt /tmp/requirements.txt

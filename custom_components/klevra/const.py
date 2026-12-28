@@ -376,7 +376,18 @@ HUONEEN_VALOT_OHITA_MAX = 50   # huoneen_valot: Varttivahdin ohitettavien valoje
 # 1.168.3 (Niko 28.12.2026, HALLINTA 138 ennallaan): siirtynyt Shelly löytyy myös viereiseltä osoitealueelta.
 # 1.168.5 (Niko 28.12.2026, HALLINTA 138 ennallaan): kaiutin toiselle Bluetooth-sovittimelle sovelluksesta (kaiutin_siirra), sovittimet kaiuttimien
 # tilaan ilman osoitteita (sovittimet, siirto, kaiuttimen sovitin), ja Shelly-asetusten ehdot kaksoisohjaukselle. Palvelin tunnistaa nämä versiosta.
-LISAOSA_VERSIO = "1.168.5"
+# 1.169.0 (Niko 28.12.2026, HALLINTA 138 ennallaan): sovittimen valinta kaiutinta lisättäessä (kaiutin_haku ja kaiutin_liita: sovitin) ja jo lisätyn
+# kaiuttimen tunnistus haussa. Palvelin tunnistaa nämä versiosta.
+# 1.169.0 (Niko 28.12.2026, HALLINTA 138 ennallaan): kaiuttimen sointi (kaiutin_sointi; basso, keskiäänet, diskantti) ja sointi kaiuttimen tietoihin.
+# Kenttä puuttuu, kun Klevra Kaiuttimet on vanhempi kuin 0.4.0: palvelin ja sovellus tunnistavat kyvyn kentästä.
+# 1.169.0 (Niko 28.12.2026, HALLINTA 138 ennallaan): yhteissoitto jatkuu muissa, kun tv-boksi lähtee ryhmästä (ryhmavahti.py), Klevran oma
+# äänenvoimakkuus Cast-laitteelle, jonka oma ääni on lukittu (kaiutin_yhdessa_aani), ja kotiverkon äänenvoimakkuuden vastaus kertoo laitteen tason (lahi.py).
+# Yhteissoiton kytkin poistaa Music Assistantin pysyvän eston (tila pois + katkennut), poissa oleva boksi on ei_vastaa, ja vastaamaton liitos perutaan ajoissa.
+# Verkosta hetkeksi kadonnut kaiutin palaa ryhmään itse (ei tv-boksi), ja musiikki_soittolistat kertoo, ketkä voivat soida yhdessä (soittimet[].ryhmaan).
+# 1.169.0 (Niko 28.12.2026 klo 15.15): poistetun kaiuttimen soitin pois myös Music Assistantista (kaiutinsiivous.py).
+# 1.169.1 (Niko 28.12.2026, HALLINTA 138 ennallaan): äänen kunnon mittaus alusta (kaiutin_kunto_alusta), mittauksen alku, vertailu edelliseen, yksi
+# neuvo ja lisätiedot. Kentät puuttuvat, kun Klevra Kaiuttimet on vanhempi kuin 0.4.1: palvelin ja sovellus tunnistavat kyvyn kentästä `mittaus`.
+LISAOSA_VERSIO = "1.169.1"
 #    HALLINTA 82 (Home 7, Home 1 18.12.2026; versionumero annetaan julkaisussa): lataus_aikataulu – laturin älylataus kotona
 #    (Shelly EVE01 HA:n kautta): virtaraja (number.*, A) ja latauskytkin (switch.*, SAMA laite) jaksoittain, enintään 6 h, palautus ja käsin-ohitus 2 h.
 #    HALLINTA 83 (Home 9, Home 1 18.12.2026; versionumero annetaan julkaisussa): ilmanvaihto_profiili – Valloxin profiili ajastimella (vallox.set_profile).
@@ -623,7 +634,7 @@ HALLINTA_TOIMINNOT = (
     # ── 1.28.0 (HALLINTA_VERSIO 18): etäyhteys Cloudflaren tunnelilla [Niko 15.12.2026] ──
     "etayhteys_kaynnista",     # http-asetus (varmuuskopio + tarkistus), token Aulalta koodilla, lisäosa käyntiin
     "etayhteys_pura",          # lisäosa seis ja token pois (tunnelin poistaa Aula)
-    "etayhteys_tila",          # http-asetus kunnossa?, lisäosan tila; ei tokenia
+    "etayhteys_tila",          # http-asetus kunnossa?, http_vaihe (odottaa_vahvistusta, peruuntunut…), lisäosan tila; ei tokenia
     # ── 1.30.0 (HALLINTA_VERSIO 19): hälyttimen purku iPhonen Face ID:llä [Niko 15.12.2026] ──
     "halytin_avain_lisaa",     # laitteen julkinen avain, vain oikealla hälytinkoodilla
     "halytin_avain_poista",    # avaimen poisto koodilla
@@ -761,6 +772,7 @@ HALLINTA_TOIMINNOT = (
     "spotify_aloita",         # {vahvistettu, vahvistettu_aika} → {spotify: tila}
     "spotify_uudelleen",      # {vahvistettu, vahvistettu_aika, vahvistus_id} → {spotify: tila}; olemassa oleva lähde uudelleen Soloistilla
     "spotify_connect",        # {vahvistettu, vahvistettu_aika, vahvistus_id} → {spotify: tila}; Klevran kaiuttimet Spotify-sovelluksen laitelistaan
+    "musiikki_synkkaa",       # {vahvistettu, vahvistettu_aika, vahvistus_id} → {soittolistahaku: {aloitettu, haku}}; Spotifyn soittolistat heti, enintään kerran 5 minuutissa
     "spotify_tila",           # {} → {spotify: tila}; vain luku
     "spotify_jatka",          # {liitos, lupa: true} | {liitos, syote: {julkinen, sinetti}} → {spotify: tila}; avain vain salattuna
     "spotify_peru",           # {liitos} → {spotify: tila}
@@ -785,15 +797,18 @@ HALLINTA_TOIMINNOT = (
     "kaiuttimet_tila",     # {} → {kaiuttimet_tila: {tila, kaiuttimet, halytys, …}}; vain luku
     "kaiuttimet_asenna",   # {vahvistettu: true} → {aloitettu}; asennus, päivitys, käynnistys ja avain taustalla
     "kaiuttimet_asetukset",  # {sauna_kaikkiin?, hiljaiset?: {alku, loppu}|null, tapahtumat?: [avain]} → {asetukset}
-    "kaiutin_haku",        # {kesto_s?} → {tehtava}
+    "kaiutin_haku",        # {kesto_s?, sovitin?: nro} → {tehtava}; sovitin 1.169.0
     "kaiutin_tehtava",     # {id, peru?} → {tehtava}
-    "kaiutin_liita",       # {loyto, nimi, huone, ylita_suositus?} → {tehtava}
+    "kaiutin_liita",       # {loyto, nimi, huone, sovitin?: nro, ylita_suositus?} → {tehtava}
     "kaiutin_aseta",       # {tunnus, nimi?, huone?, viive_ms?, pida_hereilla?: true|false} → {kaiutin}
     "kaiutin_ohjaa",       # {tunnus, voimakkuus?, mykistetty?} → {kaiutin}
     "kaiutin_kokeile",     # {tunnus} → {kaiutin}; {luettelo: true, kieli?} → {kuulutukset}; {tunnus|"kaikki", aani, kieli?} → {kokeilu}; {aani, tapahtuma: true} → {tapahtuma}
-    "kaiutin_yhdessa_tila",   # {} → {yhdessa: {soittimet: [{media_player, nimi, tila: paalla|pois|ei_tue|ei_tarjolla, soi, kaytossa, ryhmassa, viive_ms, sama_laite}], tyo}}; vain luku
+    "kaiutin_yhdessa_tila",   # {} → {yhdessa: {soittimet: [{media_player, nimi, tila: paalla|pois|ei_tue|ei_tarjolla|ei_vastaa, soi, kaytossa, ryhmassa, viive_ms,
+                              # sama_laite, katkennut: esto poistuu kytkimestä, uudelleen: ei_tue voi kokeilla uudelleen, tv_kiinni,
+                              # aani: {paalla, taso}, aani_lukittu: true|false|null, pudonnut}], tyo}}; vain luku
     "kaiutin_yhdessa_aseta",  # {media_player, paalla, vahvistettu} → {aloitettu}; koe taustalla, epäonnistunut palautetaan
     "kaiutin_yhdessa_viive",  # {media_player, viive_ms: 0–5000} → {viive_ms}
+    "kaiutin_yhdessa_aani",   # {media_player, paalla: bool} tai {media_player, taso: 0–100} → {aani: {paalla, taso}}; Music Assistantin vaimennus
     # ── 🔘 Kytkinten yhteydet ja painallukset (1.168.0, kytkinyhteydet.py). Vain luku ja kuuntelu; painallukset enintään 7 vrk ja vain omistajalle. ──
     "kytkin_yhteydet",        # {} → {kytkin_yhteydet: {kuuntelu, kytkimet, ryhmat, automaatiot, painallukset}}
     "kytkin_kokeilu",         # {laite_id?, lue_yhteydet?, jatka?: id, kuitattu?: versio} → {kytkin_kokeilu}: 60 s kuuntelu; lue_yhteydet lukee valitun kytkimen taulukon sen painalluksesta;
@@ -805,8 +820,10 @@ HALLINTA_TOIMINNOT = (
     "kaiutin_kunto",       # {tunnus} → {kunto: {havainnot: [{taso: ei|od|ok, teksti}], teksti}}; {kaikki: true} → {bluetooth} ilman osoitteita ja nimiä; vain luku
     "kaiutin_yhdista",     # {tunnus} → {tehtava}
     "kaiutin_siirra",      # {tunnus, sovitin: nro, ylita_suositus?} → {tehtava}; toiselle Bluetooth-sovittimelle (1.168.5, Klevra Kaiuttimet 0.2.2)
+    "kaiutin_kunto_alusta",  # {tunnus} → {kunto}; mittaus alkaa alusta, ääni ei katkea (1.169.1, Klevra Kaiuttimet 0.4.1)
+    "kaiutin_sointi",      # {tunnus, basso, keski, diskantti: −6…6, valinta?} tai {tunnus, vertaa: ennen|nyt} → {kaiutin}; vain musiikki (1.169.0, Klevra Kaiuttimet 0.4.0)
     "kaiutin_katkaise",    # {tunnus} → {kaiutin}
-    "kaiutin_unohda",      # {tunnus, vahvistus: true} → {poistettu}
+    "kaiutin_unohda",      # {tunnus, vahvistus: true} → {poistettu}. Myös tilan `jaaneet`-rivin tunnus
     "saunaohitukset",      # {entiteetti: automation.*} → {saunaohitukset [{alku, loppu|null}]} uusin ensin, ≤20; vain luku
 )
 
