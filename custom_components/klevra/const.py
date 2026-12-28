@@ -798,6 +798,8 @@ HALLINTA_TOIMINNOT = (
                               # jatka antaa samalle kokeilulle 60 s lisää (yhteensä enintään 16 min), kuitattu = versio, jonka palvelin on saanut
     "kytkin_kokeilu_tila",    # {id, versio?} → {kytkin_kokeilu}; sama versio odottaa uutta painallusta enintään 5 s
     "kytkin_seuranta",        # {kaytossa} → {kytkin_seuranta}; pois poistaa kertyneet painallukset
+    # ── 🌐 Verkko-osoitteet (verkkoosoitteet.py). Vain luku ja vain omistajalle; ei MAC-osoitteita. ──
+    "verkko_osoitteet",       # {} → {verkko_osoitteet: {alueet, haku, laitteet: [{laite_id, nimi, huone, ip, uusi_ip, kiintea, wifi, rssi, vastaa, ha_alue, ongelmat}]}}
     "kaiutin_kunto",       # {tunnus} → {kunto: {havainnot: [{taso: ei|od|ok, teksti}], teksti}}; {kaikki: true} → {bluetooth} ilman osoitteita ja nimiä; vain luku
     "kaiutin_yhdista",     # {tunnus} → {tehtava}
     "kaiutin_katkaise",    # {tunnus} → {kaiutin}
