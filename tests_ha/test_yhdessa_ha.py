@@ -863,3 +863,22 @@ async def test_vaimennus_palaa_vasta_kun_ohi_kuulutus_on_loppunut(talo, monkeypa
     soittovuoro.hae(talo.hass)._kuulutus = -1e9
     await asyncio.sleep(0.15)
     assert talo.m.dsp["output_gain"] == -40.0 and not talo.y._palautettavaa()
+
+
+async def test_vahti_peruu_myos_pysaytetyn_jonka_kaynnistys_jatkuu(talo):
+    """Pysäytetty laite palaa Castille, mutta Music Assistantin 30 s juoksee yhä."""
+    talo.m.paalla, talo.m.tila["active_output_protocol"] = True, UUID
+    assert await talo.y.vahdi(lambda _e: True) == []
+    talo.m.tila["playback_state"] = "playing"
+    assert await talo.y.vahdi(lambda _e: True, lambda _e: True) == [], "soi Castilla"
+    talo.m.tila["playback_state"] = "idle"
+    assert await talo.y.vahdi(lambda _e: True, lambda e: e == "media_player.boksi") == ["media_player.boksi"]
+
+
+async def test_sendspin_tila(talo):
+    talo.m.paalla, talo.m.tila["active_output_protocol"] = True, SPB
+    assert await talo.y.sendspin_tila() == ({"media_player.boksi"}, set())
+    talo.m.istunto = True
+    assert await talo.y.sendspin_tila() == ({"media_player.boksi"}, {"media_player.boksi"})
+    talo.m.tila["active_output_protocol"] = UUID
+    assert (await talo.y.sendspin_tila())[0] == set()

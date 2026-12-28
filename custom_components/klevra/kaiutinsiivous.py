@@ -59,12 +59,12 @@ class Kaiutinsiivous:
     def _vanhentunut(self, t):
         return t in self._puuttunut and self._kello() - self._puuttunut[t] >= VARMA_S
 
-    def tilaan(self, nykyiset):
-        """[{tunnus, nimi}]: varmasti puuttuneet, joiden soitin on yhä Home Assistantissa eikä vastaa. Soiva tai toisen kodin käytössä oleva ei ole jäänyt."""
+    def tilaan(self, nykyiset, unohdetut=()):
+        """[{tunnus, nimi}]: varmasti puuttuneet tai unohdetut, joiden soitin on yhä Home Assistantissa eikä vastaa. Soiva tai toisen kodin käytössä oleva ei ole jäänyt."""
         ulos = {}
         for t, e in self.jaaneet(nykyiset):
             st = self.hass.states.get(e.entity_id)
-            if self._vanhentunut(t) and st is not None and st.state == "unavailable":
+            if (self._vanhentunut(t) or t in unohdetut) and st is not None and st.state == "unavailable":
                 ulos[t] = {"tunnus": t, "nimi": str(st.name)[:60]}
         return sorted(ulos.values(), key=lambda x: x["nimi"].lower())
 
