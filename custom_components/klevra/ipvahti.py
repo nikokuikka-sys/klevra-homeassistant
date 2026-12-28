@@ -19,6 +19,7 @@ import time
 SEURATTAVAT = ("vallox", "shelly")
 EI_KAYNNISSA_MIN = 10
 HAUN_VALI_MIN = 30
+HAUN_VALI_POISSA_MIN = 120   # yli vuorokauden poissa ollut laite: harvemmin, jotta pysyvästi poistettu ei kuormita verkkoa
 LOKI_MAX = 20
 ODOTUS_MAX_S = 7 * 86400   # suorien toimintojen osoitepäivitystä yritetään enintään viikon
 _MAC = re.compile(r"^[0-9a-f]{2}(:[0-9a-f]{2}){5}$")
@@ -49,7 +50,7 @@ def tarvitaanko_haku(kirjaus, tila, ei_kaynnissa_s, viime_haku_s, nyt_s):
         return False
     if tila == "loaded" or ei_kaynnissa_s is None or ei_kaynnissa_s < EI_KAYNNISSA_MIN * 60:
         return False
-    return viime_haku_s is None or nyt_s - viime_haku_s >= HAUN_VALI_MIN * 60
+    return viime_haku_s is None or nyt_s - viime_haku_s >= (HAUN_VALI_POISSA_MIN if ei_kaynnissa_s > 86400 else HAUN_VALI_MIN) * 60
 
 
 def valitse_uusi_osoite(kirjaus, loydetyt, arp):
@@ -98,7 +99,7 @@ VERKKOJA_MAX = 4
 async def shelly_aliverkot(hass):
     """Kuten `aliverkot`, ja lisäksi alueet, joilla kodin muut Shellyt ovat juuri nyt käynnissä (Niko 28.12.2026, koti B: osa Shellyistä
     sai reitittimeltä osoitteen viereisestä /24:stä, eikä haku HA:n omasta /24:stä löytänyt siirtynyttä kytkintä)."""
-    import ipaddress
+    from . import laitehaku
 
     ulos = list(await aliverkot(hass))
     nahdyt = set()
@@ -108,18 +109,13 @@ async def shelly_aliverkot(hass):
         if str(getattr(e.state, "value", e.state)) != "loaded":
             continue
         host = str((e.data or {}).get("host") or "")
-        try:
-            if ipaddress.ip_address(host).version != 4:
-                continue
-        except ValueError:
-            continue
         alue = host.rpartition(".")[0]
-        if alue in nahdyt:
-            continue
+        if alue in nahdyt or not laitehaku.aliverkon_osoitteet(host, 24):
+            continue   # sama alue, nimi osoitteen sijaan, julkinen tai Dockerin osoite
         if len(nahdyt) >= VERKKOJA_MAX:
             break
         nahdyt.add(alue)
-        ulos.append((host, 24))
+        ulos.append((f"{alue}.0", 24))   # koko alue: siirtynyt laite voi olla saanut juuri tämän Shellyn vanhan osoitteen
     return ulos
 
 
