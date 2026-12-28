@@ -391,6 +391,7 @@ HUONEEN_VALOT_OHITA_MAX = 50   # huoneen_valot: Varttivahdin ohitettavien valoje
 # (kuulutussoittimet.py; kaiuttimet_tila: kuulutussoittimet, kaiuttimet_asetukset: soittimet, kuulutustaso, katselun_aikana, hereilla_laturissa),
 # palohälytys ja vesivuoto saavat käynnistää valitun television ja palauttavat sen (palotelevisio.py; palo_asetukset: televisiot, kaiuttimet_pois),
 # sähkön hinnan kuulutukset ja kerran soiva tapahtuma (kaiutin_kokeile: lisa, tunniste). Klevra Kaiuttimet 0.5.0.
+# 1.170.0 (Niko 28.12.2026, HALLINTA 138 ennallaan): jumiin jääneen liiketunnistimen palautus (tunnistin_tila, tunnistin_kysy, tunnistin_kaynnista; tunnistinpalautus.py).
 LISAOSA_VERSIO = "1.170.0"
 #    HALLINTA 82 (Home 7, Home 1 18.12.2026; versionumero annetaan julkaisussa): lataus_aikataulu – laturin älylataus kotona
 #    (Shelly EVE01 HA:n kautta): virtaraja (number.*, A) ja latauskytkin (switch.*, SAMA laite) jaksoittain, enintään 6 h, palautus ja käsin-ohitus 2 h.
@@ -828,6 +829,10 @@ HALLINTA_TOIMINNOT = (
     "kaiutin_sointi",      # {tunnus, basso, keski, diskantti: −6…6, valinta?} tai {tunnus, vertaa: ennen|nyt} → {kaiutin}; vain musiikki (1.169.0, Klevra Kaiuttimet 0.4.0)
     "kaiutin_katkaise",    # {tunnus} → {kaiutin}
     "kaiutin_unohda",      # {tunnus, vahvistus: true} → {poistettu}. Myös tilan `jaaneet`-rivin tunnus
+    # ── 🚶 Tunnistimen palautus (tunnistinpalautus.py, 1.170.0). Kaikki: {entiteetti: binary_sensor.*} → {tunnistin: {tila, muuttunut, kuultu, lqi, paristo, esto, kaynnistyy, muut}} ──
+    "tunnistin_tila",         # vain luku
+    "tunnistin_kysy",         # pyytää tilan taustalla; vastaus on tila ennen kyselyä
+    "tunnistin_kaynnista",    # {vahvistus: true}; vain Shelly, ei suojattua laitetta; vastaus on tila ennen käynnistystä
     "saunaohitukset",      # {entiteetti: automation.*} → {saunaohitukset [{alku, loppu|null}]} uusin ensin, ≤20; vain luku
 )
 
