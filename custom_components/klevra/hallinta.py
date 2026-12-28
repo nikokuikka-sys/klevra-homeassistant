@@ -5960,10 +5960,34 @@ class Hallinta:
             tulokset.loppu(eid, False, "peruttu", time.time())
             raise
 
+    async def _asenna_vuorollaan(self, eid, data, tulokset, PT):
+        """🔴 YKSI VARMUUSKOPIO KERRALLAAN (Niko 28.12.2026: kolme sovellusta peräkkäin napista, kaksi «ei onnistunut»).
+        Home Assistant ottaa kopion ennen sovelluksen päivitystä ja hylkää muut päivitykset, kunnes kopio on valmis. Klevran omat
+        päivitykset kulkevat siksi jonossa, ja muualta aloitettua kopiota (yöllinen varmuuskopio) odotetaan."""
+        if getattr(self, "_kopiojono", None) is None:
+            self._kopiojono = asyncio.Lock()
+        if self._kopiojono.locked():
+            tulokset.odottaa(eid, True, time.time())
+        async with self._kopiojono:
+            raja = time.monotonic() + PT.KOPIO_ODOTUS_S
+            while True:
+                tulokset.odottaa(eid, False, time.time())
+                try:
+                    await asyncio.wait_for(self.hass.services.async_call("update", "install", dict(data), blocking=True), PT.AIKARAJA_S)
+                    return
+                except Exception as e:  # noqa: BLE001 — vain «kopio kesken» odotetaan, muu virhe kirjataan heti
+                    if not PT.kopio_varattu(e) or time.monotonic() >= raja:
+                        raise
+                tulokset.odottaa(eid, True, time.time())
+                await asyncio.sleep(PT.KOPIO_VALI_S)
+
     async def _asenna_odota(self, eid, data, tulokset, PT):
         tavoite = (tulokset.hae(eid) or {}).get("tavoite")
         try:
-            await asyncio.wait_for(self.hass.services.async_call("update", "install", data, blocking=True), PT.AIKARAJA_S)
+            if data.get("backup"):
+                await self._asenna_vuorollaan(eid, data, tulokset, PT)
+            else:
+                await asyncio.wait_for(self.hass.services.async_call("update", "install", data, blocking=True), PT.AIKARAJA_S)
         except Exception as e:  # noqa: BLE001 — palvelukutsun virhe = epäonnistunut asennus, syy koodina
             _LOGGER.warning("Klevra: päivitys %s epäonnistui (%s)", eid, PT.syykoodi(e))
             tulokset.loppu(eid, False, PT.syykoodi(e), time.time())

@@ -226,6 +226,70 @@ def test_peruttu_tehtava_ei_jaa_kaynnissa_tilaan():
     assert r["tila"] == "epaonnistui" and r["syy"] == "peruttu"
 
 
+class KopioPalvelut(Palvelut):
+    """Kuten Home Assistant: toinen varmuuskopio samaan aikaan hylätään heti (kääritty virhe)."""
+
+    def __init__(self, tilat, varattu=0):
+        super().__init__(tilat, {})
+        self.kesken, self.varattu, self.jarjestys = False, varattu, []
+
+    async def async_call(self, d, p, data, blocking=False):
+        if data.get("backup") and (self.kesken or self.varattu > 0):
+            self.varattu -= 1
+            try:
+                raise RuntimeError("Backup manager busy: create_backup")
+            except RuntimeError as e:
+                raise ValueError("Error creating backup") from e
+        if data.get("backup"):
+            self.kesken = True
+            await asyncio.sleep(0.02)
+            self.kesken = False
+        self.jarjestys.append(data["entity_id"])
+        await super().async_call(d, p, data, blocking)
+
+
+def test_kolme_sovellusta_perakkain_napista_onnistuvat_jonossa(monkeypatch):
+    """🔴 Niko 28.12.2026 klo 8.06: Kaiuttimet, Matter Server ja Music Assistant peräkkäin → kaksi hylättiin."""
+    monkeypatch.setattr(PT, "KOPIO_VALI_S", 0)
+    async def aja():
+        h, hass = _koti([fw(e, features=1 | 4 | 8) for e in (E, E2, E3)])
+        hass.services = KopioPalvelut(hass.services.tilat)
+        for e in (E, E2, E3):
+            await h._paivita({"entiteetti": e})
+        await asyncio.sleep(0.005)
+        t = h._paivitystulokset()
+        assert [bool(t.hae(e).get("odottaa")) for e in (E, E2, E3)] == [False, True, True]
+        loput = [await _valmis(h, e) for e in (E, E2, E3)]
+        assert [x["tila"] for x in loput] == ["onnistui"] * 3 and not any("odottaa" in x for x in loput)
+        assert hass.services.jarjestys == [E, E2, E3]
+    asyncio.run(aja())
+
+
+def test_muualta_aloitettu_varmuuskopio_odotetaan_ja_raja_kertoo_syyn(monkeypatch):
+    monkeypatch.setattr(PT, "KOPIO_VALI_S", 0)
+    async def aja(varattu):
+        h, hass = _koti([fw(E, features=1 | 4 | 8)])
+        hass.services = KopioPalvelut(hass.services.tilat, varattu)
+        await h._paivita({"entiteetti": E})
+        return await _valmis(h, E)
+    assert asyncio.run(aja(3))["tila"] == "onnistui"
+    monkeypatch.setattr(PT, "KOPIO_ODOTUS_S", -1)
+    t = asyncio.run(aja(3))
+    assert (t["tila"], t["syy"]) == ("epaonnistui", "varmuuskopio_kesken")
+
+
+def test_laitteen_paivitys_ei_odota_sovelluksen_kopiota():
+    async def aja():
+        h, hass = _koti([fw(E, features=1 | 4 | 8), fw(E2)])
+        hass.services = KopioPalvelut(hass.services.tilat)
+        await h._paivita({"entiteetti": E})
+        await h._paivita({"entiteetti": E2})
+        await _valmis(h, E2)
+        assert h._paivitystulokset().kaynnissa(E)
+        await _valmis(h, E)
+    asyncio.run(aja())
+
+
 def test_paivitykset_rivilla_asennettavissa_ja_asennus():
     async def aja():
         h, _ = _koti([fw(E), fw(E2, features=16)])
