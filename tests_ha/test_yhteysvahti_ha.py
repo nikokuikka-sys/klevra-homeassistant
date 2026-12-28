@@ -162,11 +162,18 @@ async def test_este_lykkaa(hass, palvelin, y):
     assert y.versio() == VANHA and y.restart == [1]
 
 
-async def test_palautus_ei_odota_toista_asennusta(hass, palvelin, y):
+async def test_palautus_ei_odota_toista_asennusta(hass, palvelin, y, monkeypatch):
     """🔴 Katselmus 28.12.2026: vanhentunut `in_progress` ei saa estää palautusta eikä sen käynnistystä."""
     await alku(hass, palvelin, y)
     hass.states.async_set("update.shelly_firmware", "on", {"in_progress": True})
     y.este = ["paivitys_kesken"]
+    heti, kerrat = AP.AutoPaivitys._restart_myohemmin, []
+
+    def enintaan_kolme(s, *args, **kw):                     # viive on testissä nolla: lykkäys ei saa jäädä ikuiseksi silmukaksi
+        kerrat.append(1)
+        if len(kerrat) <= 3:
+            heti(s, *args, **kw)
+    monkeypatch.setattr(AP.AutoPaivitys, "_restart_myohemmin", enintaan_kolme)
     await y.minuutit(16)
     await hass.async_block_till_done()
     assert y.versio() == VANHA and y.restart == [1]

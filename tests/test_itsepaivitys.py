@@ -303,7 +303,7 @@ def test_init_vahvistaa_ja_palauttaa_vain_tuoreen_paivityksen_kaatuessa():
     s = (POLKU / "__init__.py").read_text()
     kaare = s[s.index("async def async_setup_entry(hass, entry):"):s.index("async def _async_setup_entry_sisus(hass, entry):")]
     assert "tulos = await _async_setup_entry_sisus(hass, entry)" in kaare
-    assert "except (ConfigEntryNotReady, ConfigEntryAuthFailed):\n        raise" in kaare           # verkko ei palauta mitään
+    assert "except (ConfigEntryNotReady, ConfigEntryAuthFailed):\n        await merkitse()\n        raise\n" in kaare           # verkko ei palauta mitään
     assert kaare.index("I.tuore_paivitys") < kaare.index("I.palauta") < kaare.index('"homeassistant", "restart"')
     assert kaare.rstrip().endswith("return tulos") and "await hass.async_add_executor_job(I.vahvista, tyo)\n    return tulos" in kaare
 
