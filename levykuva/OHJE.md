@@ -9,7 +9,8 @@ satunnaisen salasanan, kun otat laitteen käyttöön.
 ## Tarvitset
 
 - Raspberry Pi 5 tai Raspberry Pi 4, jossa on vähintään 4 Gt muistia, ja sen virtalähde.
-- Muistikortin: A2-luokka ja vähintään 32 Gt. Kortin aiempi sisältö häviää.
+- Muistikortin: vähintään 32 Gt, luokka A1 tai A2 (merkintä kortissa). A1 riittää. Kortin aiempi sisältö häviää.
+  Tavallinen kortti kuluu jatkuvassa käytössä, joten ota varmuuskopiot käyttöön heti.
   Pitkäaikaiseen käyttöön suositellaan USB-SSD:tä. Sen voi ottaa käyttöön myöhemmin
   Home Assistantissa (*Asetukset → Järjestelmä → Tallennustila → Siirrä datalevy*).
 - Verkkopiuhan reitittimeen. Ensimmäinen käynnistys ei toimi WLANilla.
@@ -22,8 +23,11 @@ Avaa GitHubin julkaisu `levykuva-v…` (Releases) ja lataa kortille sopiva zip:
 
 | Laite | Tiedosto |
 |---|---|
-| Raspberry Pi 5 | `klevra-home-pi_rpi5-64_<versio>.zip` |
-| Raspberry Pi 4 | `klevra-home-pi_rpi4-64_<versio>.zip` |
+| Raspberry Pi 5 | `klevra-home-os_rpi5-64_1.3.1.zip` |
+| Raspberry Pi 4 | `klevra-home-os_rpi4-64_1.3.1.zip` |
+
+Versiosta 1.3.1 seuraavien julkaisujen tiedostot alkavat `klevra-home-pi_`. Laitteen tunnus
+(`rpi5-64` tai `rpi4-64`) on nimessä aina. Raspberry Pi 4:n lyhyt ohje: [PIKAOHJE-PI4.md](PIKAOHJE-PI4.md).
 
 **Zipiä ei pureta, eikä tiedostoja kopioida kortille.** Kuva kirjoitetaan kortille
 ohjelmalla, joka rakentaa kortille osiot. Pelkkä kopio ei käynnisty.
@@ -103,7 +107,8 @@ Ilman hyväksyntää Klevra ei lataa mitään, vaan kertoo, mitä puuttuu.
 
 Kuvaa ei tarvitse kirjoittaa uudelleen päivityksiä varten. Home Assistant OS ja
 Home Assistant päivittyvät HA:n omalla päivityksellä (*Asetukset → Päivitykset*).
-Klevra-integraatio päivittää itsensä. Uusi levykuva tarvitaan vain uusiin laitteisiin.
+Klevra-integraatio päivittää itsensä. Tee ensimmäinen päivitys käsin heti liittämisen jälkeen
+(*Asetukset → Home Assistant → Päivitykset* Klevra-sovelluksessa), koska vanha versio odottaa muuten noin viikon. Uusi levykuva tarvitaan vain uusiin laitteisiin.
 
 ## Ongelmia
 
