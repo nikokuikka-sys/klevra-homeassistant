@@ -171,14 +171,16 @@ def _laite(hass, entry):
     """(laite_id, nimi, huone, mac) rekisteristä. Keskittimen (monta laitetta) nimi on integraation nimi, eikä sen MAC ole tiedossa."""
     from homeassistant.helpers import area_registry, device_registry
 
+    from .laitetunnus import emo_id, laitekentta
+
     dr = device_registry.async_get(hass)
     kaikki = device_registry.async_entries_for_config_entry(dr, entry.entry_id)
-    emot = [d for d in kaikki if not d.via_device_id]
+    emot = [d for d in kaikki if not emo_id(d)]
     d = emot[0] if emot and (len(emot) == 1 or entry.domain == "shelly") else None
     if d is None:
         return None, str(entry.title)[:80], None, None
     alue = area_registry.async_get(hass).async_get_area(d.area_id) if d.area_id else None
-    macit = [a for k, a in d.connections if k == device_registry.CONNECTION_NETWORK_MAC]
+    macit = [a for k, a in laitekentta(d, "connections") or () if k == device_registry.CONNECTION_NETWORK_MAC]
     return d.id, str(d.name_by_user or d.name or entry.title)[:80], alue.name if alue else None, heksa(macit[0]) if len(macit) == 1 else None
 
 
