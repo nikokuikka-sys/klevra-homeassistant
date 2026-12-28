@@ -20,6 +20,18 @@ VANHA_S = 6 * 3600         # tätä vanhempi merkintä ei sammuta mitään
 VALI_S = 1
 
 
+def oma_taso(hass, eid, nyt):
+    """Voimakkuus, joka palautetaan hälytyksen jälkeen: kaiuttimien mittauksen aikana mittausta edeltävä taso (tahdistus.py). `nyt` = tason tila nyt.
+
+    🔴 Ei tuo mittauksen koodia paloturvaan, ei odota eikä nosta virhettä."""
+    try:
+        t = hass.data.get("klevra_tahdistus")
+        return nyt if t is None or nyt is None else t.taso_ennen(eid, nyt)
+    except Exception as e:  # noqa: BLE001
+        _LOGGER.warning("Klevra-paloturva: mittausta edeltävää voimakkuutta ei saatu (%s)", type(e).__name__)
+        return nyt
+
+
 class Palotelevisio:
     def __init__(self, hass, paloturva, nuku=asyncio.sleep):
         self.hass, self.pt, self._nuku = hass, paloturva, nuku
@@ -83,7 +95,8 @@ class Palotelevisio:
     def _merkitse(self, e, kaynnisti):
         s, tv = self._tila(e), self._tila(self.parit[e])
         self.merkinnat[e] = {"tv": self.parit[e], "kaynnisti": kaynnisti, "aika": int(time.time()), "sovellus": None,
-                             "taso": s.attributes.get("volume_level") if s is not None else None, "lahde": tv.attributes.get("source") if tv is not None else None}
+                             "taso": oma_taso(self.hass, e, s.attributes.get("volume_level")) if s is not None else None,
+                             "lahde": tv.attributes.get("source") if tv is not None else None}
 
     async def _heraa(self, e, soita):
         tv = self.parit[e]
@@ -130,6 +143,16 @@ class Palotelevisio:
         return (s := self._tila(e)) is not None and s.state in ("playing", "buffering")
 
     async def _palauta_yksi(self, e, m):
+        if (tyo := self._tyot.get(e)) is not None and not tyo.done():
+            await asyncio.wait({tyo}, timeout=KAYNNISTYS_S + VALMIS_S + 5)     # 🔴 kuitattiin ennen kuin televisio heräsi: muuten se jäisi päälle
+        if m.get("kaynnisti") is True and ((s := self._tila(m["tv"])) is None or s.state == "off"):
+            for _ in range(int(KAYNNISTYS_S / VALI_S)):    # käynnistyskomento lähti, mutta televisio herää vielä hitaammin
+                if self._halytys():
+                    return
+                if (s := self._tila(m["tv"])) is not None and s.state != "off":
+                    await self._nuku(VALMIS_S)             # sovelluksen nimi tulee hetken päästä: ilman sitä televisiota ei sammuteta
+                    break
+                await self._nuku(VALI_S)
         for _ in range(int(LEPO_S / VALI_S)):
             if self._halytys():
                 return

@@ -395,6 +395,32 @@ async def test_voimakkuuteen_ei_kosketa_palohalytyksen_aikana_eika_jos_kayttaja_
     assert talo.m.taso[SAUNA] == 90
 
 
+async def test_voimakkuus_palautuu_vasta_vesivuodon_kuittauksen_jalkeen(talo, monkeypatch):
+    await aloita(talo)
+    p = types.SimpleNamespace(aktiivinen=False, vuodot={"binary_sensor.vuoto": {}})
+    monkeypatch.setitem(talo.hass.data, "klevra_paloturva", types.SimpleNamespace(p=p))
+    talo.t.keskeyta("halytys")
+    await talo.t._ajo
+    talo.m.taso[SAUNA] = 75                                    # vesikuulutuksen voimakkuus
+    await asyncio.sleep(0.15)
+    assert talo.t._muisti["tasot"] == {SAUNA: 60}, "merkintä jää vuodon ajaksi"
+    talo.m.taso[SAUNA] = 40                                    # paloturva palautti tason, jonka se näki mittauksen aikana
+    p.vuodot = {}
+    await kunnes(lambda: not talo.t._palautettavaa())
+    assert talo.m.taso[SAUNA] == 60
+
+
+async def test_taso_ennen_mittausta(talo):
+    e, k = EID[SAUNA], EID[KEITTIO]
+    assert talo.t.taso_ennen(e, 0) == 0, "ei mittausta"
+    await aloita(talo)
+    assert [talo.t.taso_ennen(e, x) for x in (0, 0.4, 0.75)] == [0.6, 0.6, 0.75] and talo.t.taso_ennen(k, 0) == 0.25
+    assert talo.t.taso_ennen("media_player.muu", 0) == 0
+    talo.t._pyynto = "lopetettu"
+    await talo.t._ajo
+    assert talo.t.taso_ennen(e, 0) == 0
+
+
 async def test_esteet_ennen_aloitusta(talo, monkeypatch):
     async def syy(**l):
         return (await aja(talo, "aloita", **{"media_playerit": list(EID.values()), "vahvistettu": True, **l}))[1].get("syy")

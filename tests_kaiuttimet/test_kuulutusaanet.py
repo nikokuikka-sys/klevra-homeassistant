@@ -4,6 +4,7 @@ import array
 import importlib.util
 import json
 import math
+import re
 import shutil
 import subprocess
 import sys
@@ -147,6 +148,7 @@ def test_ilman_purkukirjastoa_ei_kaadu(kansio, monkeypatch):
     def ei():
         raise OSError("ei löydy")
     monkeypatch.setattr("kaiuttimet.purku._sf", ei)
+    monkeypatch.setattr("kaiuttimet.purku._toimii", None)             # tulos on muistissa: se ei saa jäädä seuraaville testeille
     assert K.aani("sauna_lammin", "fi", kansio=kansio) is None
 
 
@@ -367,7 +369,7 @@ def test_asetuksia_eika_tunnuksia_ei_ole_repossa():
 # ── Valmiit äänet palvelimelta ──
 
 #: Sama luku on laskuhelpostin testissä test/kuulutustekstit.mjs. 🔴 Muuta teksti ja tämä kumpaankin repoon: muuten valmista ääntä ei löydy.
-TEKSTIT = "f38eee68ce1f90ce"
+TEKSTIT = "167ff8f32291a9f7"
 
 
 def test_tekstit_ovat_samat_kuin_palvelimella():
@@ -376,7 +378,30 @@ def test_tekstit_ovat_samat_kuin_palvelimella():
     d["sauna_lammin"]["sv"] += " "
     assert T.tekstien_tiiviste(d) != TEKSTIT and T.tekstierot(L, {"tekstit": d}) == ["sauna_lammin (sv)"]
     del d["huone_sauna"]
-    assert len(T.tekstierot(L, {"tekstit": d})) == 6 and len(T.tekstierot(L, {})) == 291
+    assert len(T.tekstierot(L, {"tekstit": d})) == 6 and len(T.tekstierot(L, {})) == 416
+
+
+def test_saunan_ja_hinnan_sarjat_ovat_samat_kuin_palvelimella():
+    """Palvelimen SARJAT (laskuhelposti, src/services/kuulutusaanet.js): hinta 9 × 5 = 45 ja sauna 25 × 5 = 125 tiedostoa. Avaimet ovat ne, joita integraatio pyytää."""
+    minuutit = range(10, 61, 5)
+    sauna = {"sauna_viisi", "sauna_yksi", "sauna_arvio_yli", *(f"sauna_{x}_{m}" for x in ("arvio", "yleensa") for m in minuutit)}
+    hinta = {"sahko_halpa_pian", "sahko_halpa_nyt", "sahko_kallis_pian", "sahko_kallis_nyt", "sahko_halpa_yo",
+             "sahko_muista_pesukone", "sahko_muista_astianpesukone", "sahko_muista_auto", "sahko_siirra"}
+    for kuvio, avaimet, maara in ((r"sahko_", hinta, 45), (r"sauna_(?:viisi|yksi|arvio_(?:yli|\d\d)|yleensa_\d\d)$", sauna, 125)):
+        assert {a for a in L["kuulutukset"] if re.match(kuvio, a)} == avaimet
+        tiedostot = [t["tiedosto"] for _k, a, t in T.patkat(L) if a in avaimet]
+        assert len(tiedostot) == maara and set(tiedostot) == {f"{k}/{a}.ogg" for k in K.KIELET for a in avaimet}
+    assert all(L["kuulutukset"][a]["laji"] == "sauna" for a in sauna) and all(L["kuulutukset"][a]["laji"] == "muu" for a in hinta)
+    integraatio = JUURI / "custom_components" / "klevra"
+    assert hinta == set(re.findall(r'"(sahko_[a-z_]+)"', (integraatio / "kaiuttimet.py").read_text("utf-8")))
+    # Integraation puhuma teksti on sama kuin äänitteen: `lause` tekee avaimen ja tekstin rinnakkain.
+    lause = (integraatio / "saunaoppi.py").read_text("utf-8")
+    for a in sauna:
+        runko, _, m = a.rpartition("_")
+        malli, avain = L["kuulutukset"][a]["tekstit"]["fi"]["teksti"], a
+        if m.isdigit():
+            malli, avain = malli.replace(m, "{m}"), runko + "_{m}"
+        assert re.search(re.escape(f'"{malli}"') + r', \[?f?"' + re.escape(avain) + '"', lause), a
 
 
 def test_palvelimen_tiiviste_on_sama_kaava():

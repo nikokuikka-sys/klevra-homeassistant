@@ -12,7 +12,7 @@ from homeassistant.setup import async_setup_component
 from pytest_homeassistant_custom_component.common import MockConfigEntry
 from test_kaiuttimet_ha import AVAIN, aja, talo, yhdistetty  # noqa: F401
 
-from custom_components.klevra import kaiuttimet as K, kuulutussoittimet as M, palotelevisio as T, yhdessa
+from custom_components.klevra import kaiuttimet as K, kuulutussoittimet as M, palotelevisio as T, tahdistus, yhdessa
 from custom_components.klevra.paloturva import PALOTURVA_AVAIN, PaloturvaHallinta
 from custom_components.klevra.paloturvasaannot import PaloVirhe
 
@@ -223,6 +223,23 @@ async def test_epaonnistunut_ei_merkitse_kuulutetuksi(koti, monkeypatch):
     assert await koti.k.tapahtuma("pesukone_valmis", tunniste="a:2") is None
 
 
+async def test_puuttuva_aanite_ei_viivasta_muita_kuulutuksia(koti, monkeypatch):
+    """Saunan ja sähkön äänitteitä ei vielä ole: teksti puhutaan, ja hidas puhepalvelu koskee vain sitä kuulutusta."""
+    koti.l.valmiit, puhutut = {"pesukone_valmis"}, []
+
+    async def puhe(self, _moottori, t, *_a):
+        puhutut.append(t)
+        await asyncio.sleep(0.6)
+        return wav()
+    monkeypatch.setattr(K.Kaiuttimet, "puhe", puhe)
+    alku = time.monotonic()
+    hidas = asyncio.create_task(koti.k.ilmoita("sauna", "Se on lämmin noin 10 minuutin kuluttua.", ("sauna_arvio_10",)))
+    await asyncio.sleep(0.05)
+    assert await koti.k.ilmoita("muu", "Pesukone on valmis.", ("pesukone_valmis",)) is True
+    assert time.monotonic() - alku < 0.5 and not hidas.done()
+    assert await hidas is True and puhutut == ["Se on lämmin noin 10 minuutin kuluttua."], "puuttuva äänite puhutaan"
+
+
 async def test_kuuntele_yhdesta_laitteesta(koti):
     r = (await aja(koti.t, "kaiutin_kokeile", aani="sauna_lammin", media_player=PANEELI))[1]["kokeilu"]["soittimet"]
     assert [(x["media_player"], x["kuuluu"]) for x in r] == [(PANEELI, True)] and koti.l.kuulutukset() == []
@@ -295,6 +312,23 @@ async def test_televisio_joka_ei_heraa_saa_kuulutuksen_silti(tv, hass):
     assert [TV] in [e for _n, e in tv.nimet("speak")]
 
 
+@pytest.mark.parametrize("viive,sovellus", [(0.3, "com.esimerkki.kaynnistin"), (0.7, KOTI)])
+async def test_kuittaus_ennen_heraamista_ei_jata_televisiota_paalle(tv, hass, monkeypatch, viive, sovellus):
+    """Televisio herää vasta kuittauksen jälkeen: käynnistyksen aikarajan (0,5 s) sisällä tai vasta sen yli."""
+    monkeypatch.setattr(T, "VALMIS_S", 0.1)
+    tv.tila.heraa = False
+    await halyta(tv.pt, hass)
+    assert tv.nimet("turn_on") == [("turn_on", TV_OMA)]
+    if viive < 0.5:
+        hass.states.async_set(TV, "unavailable")               # Music Assistant tavoittaa television vasta myöhemmin: herätystyö on yhä kesken
+    await loppuu(tv.pt, hass, viive - 0.15)
+    hass.states.async_set(TV_OMA, "on", {})
+    await asyncio.sleep(0.05)
+    hass.states.async_set(TV_OMA, "on", {"app_id": sovellus})  # sovelluksen nimi tulee tilan jälkeen
+    await asyncio.sleep(0.8)
+    assert tv.nimet("turn_off") == [("turn_off", TV_OMA)] and tv.pt.tv.merkinnat == {}
+
+
 @pytest.mark.parametrize("muutos", ["sovellus", "ei_sovellusta", "soi", "uusi_halytys"])
 async def test_kaytettya_televisiota_ei_sammuteta(tv, hass, muutos):
     await halyta(tv.pt, hass)
@@ -358,3 +392,118 @@ async def test_halytyksen_laitevalinta(koti, hass):
     with pytest.raises(PaloVirhe, match="televisio_ei_kaynnisty"):
         await koti.pt.aseta({"televisiot": [PANEELI]})
     assert koti.pt.p.asetukset["televisiot"] == []
+
+
+# ── 📺📻🎯 Televisio, radio ja kaiuttimien mittaus samassa hälytyksessä ─────
+
+class Mittaus:
+    """Music Assistant 2.11: soittimella ei ole omaa mykistystä, joten mykistys on voimakkuus 0. Purku ei tee mitään, jos soitin ei ole mykkänä."""
+    PIDT = {"p_paneeli": PANEELI, "p_nest": NEST}
+
+    def __init__(self, hass):
+        self.hass, self.taso, self.mykka, self.istunto = hass, {"p_paneeli": 60, "p_nest": 25}, {}, None
+
+    def aseta(self, pid, taso):
+        self.mykka.pop(pid, None)
+        self.taso[pid] = taso
+        self._nayta(pid)
+
+    def _nayta(self, pid):
+        t = self.hass.states.get(self.PIDT[pid])
+        self.hass.states.async_set(t.entity_id, t.state, {**t.attributes, "volume_level": self.taso[pid] / 100})
+
+    def mykista(self, pid, paalle):
+        if paalle and pid not in self.mykka:
+            ennen = self.taso[pid]
+            self.aseta(pid, 0)
+            self.mykka[pid] = ennen
+        elif not paalle and pid in self.mykka:
+            self.aseta(pid, self.mykka[pid])
+
+    def soittimet(self):
+        return [{"player_id": pid, "type": "player", "name": pid, "available": True, "group_members": [], "synced_to": None, "device_info": {"identifiers": {}},
+                 "playback_state": "idle", "volume_muted": pid in self.mykka, "volume_level": self.taso[pid],
+                 "output_protocols": [{"output_protocol_id": pid, "protocol_domain": "sendspin", "derived_from": None, "available": True}]} for pid in self.PIDT]
+
+    async def send_command(self, komento, **t):
+        if komento == "players/all":
+            return self.soittimet()
+        if komento == "sendspin/calibration/eligible_players":
+            return [{"player_id": pid, "adjustable": True, "silent": self.taso[pid] == 0} for pid in self.PIDT]
+        if komento == "players/cmd/volume_set":
+            self.aseta(t["player_id"], t["volume_level"])
+        elif komento == "players/cmd/volume_mute":
+            self.mykista(t["player_id"], t["muted"])
+        elif komento == "sendspin/calibration/start_session":
+            self.istunto = list(t["player_ids"])
+            for pid in self.istunto:
+                self.mykista(pid, True)
+        elif komento == "sendspin/calibration/stop_session":
+            for pid in self.istunto or []:
+                self.mykista(pid, False)
+            self.istunto = None
+        elif komento == "sendspin/calibration/keep_alive":
+            return {"streaming": True}
+        return None
+
+
+@pytest.mark.parametrize("laji", ["palo", "vesi"])
+async def test_televisio_radio_ja_mittaus_samassa_halytyksessa(tv, hass, monkeypatch, laji):
+    for n, v in (("VAHTI_VALI_S", 0.01), ("SYKE_VALI_S", 0.02), ("PALAUTUS_VALI_S", 0.02), ("PALAUTUS_VALI_MAX_S", 0.05)):
+        monkeypatch.setattr(tahdistus, n, v)
+    m = Mittaus(hass)
+    hass.config_entries.async_entries("music_assistant")[0].runtime_data = types.SimpleNamespace(mass=m)
+
+    async def lue(_):
+        return m.soittimet()
+    monkeypatch.setattr(yhdessa.Yhdessa, "_soittimet", lue)
+    for eid in (PANEELI, NEST):
+        hass.states.async_set(eid, "idle", {"volume_level": m.taso[{v: k for k, v in m.PIDT.items()}[eid]] / 100})
+    radio = "media_player.radio_ma"
+    hass.states.async_set(radio, "playing", {"volume_level": 0.35, "media_content_id": "library://radio/1"})
+
+    async def voimakkuus(c):
+        for e in [c.data["entity_id"]] if isinstance(c.data["entity_id"], str) else c.data["entity_id"]:
+            tasot.append((e, c.data["volume_level"]))
+            pid = next((k for k, v in m.PIDT.items() if v == e), None)
+            if pid:
+                m.aseta(pid, round(c.data["volume_level"] * 100))
+    tasot = []
+    hass.services.async_register("media_player", "volume_set", voimakkuus)
+    await tv.pt.aseta({"kaiuttimet": [TV, PANEELI, NEST, radio], "televisiot": [TV]})
+    t = tahdistus.hae(hass)
+    pois = t.kuuntele()
+    try:
+        await t.aloita({"media_playerit": [PANEELI, NEST], "vahvistettu": True})
+        for _ in range(200):
+            if t.istunto and t.istunto["tila"] == "valmis":
+                break
+            await asyncio.sleep(0.01)
+        assert t.istunto["tila"] == "valmis" and m.taso == {"p_paneeli": 0, "p_nest": 0}, "mittaus on kesken"
+        alku = time.monotonic()
+        if laji == "palo":
+            await halyta(tv.pt, hass)
+        else:
+            hass.states.async_set("binary_sensor.vuoto", "on", {"device_class": "moisture"})
+            tv.pt._toimi(tv.pt.p.vuoto("binary_sensor.vuoto", True, time.time(), None, "Keittiö"))
+            tv.pt._toimi(tv.pt.p.aika(time.time()))
+            await asyncio.sleep(0.15)
+        puheet = [e for _n, e in tv.nimet("speak")]
+        assert puheet[0] == [PANEELI, NEST, radio] and [TV] in puheet and time.monotonic() - alku < 1
+        assert tv.nimet("media_stop") == [("media_stop", radio)], "vain radio pysäytetään"
+        await asyncio.sleep(0.1)
+        assert t.istunto is None and not m.mykka and min(m.taso.values()) >= 70, "kuulutus kuuluu täydellä tasolla mittauksen purkamisen jälkeen"
+        hass.states.async_set(radio, "idle", {"volume_level": 0.7})
+        alku = time.monotonic()
+        if laji == "palo":
+            await loppuu(tv.pt, hass, 0)
+        else:
+            hass.states.async_set("binary_sensor.vuoto", "off", {"device_class": "moisture"})
+            tv.pt._toimi(tv.pt.p.vuoto("binary_sensor.vuoto", False, time.time(), None, "Keittiö"))
+            assert (await tv.pt.kuittaa_vuoto(["binary_sensor.vuoto"], "Koe"))["kuitattu"] is True
+        assert not tv.pt.p.aktiivinen and not tv.pt.p.vuodot and time.monotonic() - alku < 0.3, "kuittaus ei odota palautusta"
+        await asyncio.sleep(0.8)
+        assert m.taso == {"p_paneeli": 60, "p_nest": 25} and not t._palautettavaa() and (radio, 0.35) in tasot
+        assert tv.nimet("turn_off") == [("turn_off", TV_OMA)] and tv.pt.tv.merkinnat == {}
+    finally:
+        pois()

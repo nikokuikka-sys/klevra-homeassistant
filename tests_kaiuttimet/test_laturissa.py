@@ -1,7 +1,9 @@
 """Kodin yhteinen «Pidä kaiuttimet päällä laturissa» (Niko 28.12.2026) ja monta valmista kuulutusta yhdellä merkkiäänellä."""
 
+import asyncio
 import io
 import json
+import time
 import wave
 
 import pytest
@@ -115,6 +117,18 @@ async def test_monta_kuulutusta_yhdella_merkkiaanella(talo, bluez, leikkeet, mon
     assert koodi == 200 and d["valmis"] is False and soi[1] == [0.3]
     assert (await talo("POST", "kuulutus", {"laji": "muu", "avaimet": ["palo_savu"]}))[0] == 400
     assert (await talo("POST", "kuulutus", {"laji": "muu", "avaimet": ["../x"]}))[0] == 400
+
+
+async def test_puuttuva_aanite_ei_pysayta_muita(talo, bluez, leikkeet, monkeypatch):
+    """Luettelossa oleva kuulutus ilman tiedostoa: heti 409, eikä muu kuulutus tai hälytys odota."""
+    await talo.lisaa(bluez.lisaa(Kaiutin(A, "E")), "Eteinen")
+    alku = time.monotonic()
+    puuttuva, _toinen, hyva = await asyncio.gather(talo("POST", "kuulutus", {"laji": "sauna", "avain": "sauna_arvio_10"}),
+                                                   talo("POST", "kuulutus", {"laji": "muu", "avaimet": ["sahko_halpa_nyt", "sahko_siirra"]}),
+                                                   talo("POST", "kuulutus", {"laji": "muu", "avain": "pesukone_valmis"}))
+    assert [(x[0], x[1]["virhe"]["koodi"]) for x in (puuttuva, _toinen)] == [(409, "aani_puuttuu")] * 2
+    assert hyva[0] == 200 and hyva[1]["valmis"] is True and time.monotonic() - alku < 4
+    assert (await talo("POST", "kuulutus", {"laji": "palo", "halytys": "h1", "avain": "palo_savu"}))[0] == 200
 
 
 async def test_aani_muille_soittimille(talo, leikkeet):

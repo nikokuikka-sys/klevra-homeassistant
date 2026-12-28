@@ -30,7 +30,9 @@ class Radiotauko:
     Music Assistantille hälytyksen loputtua. Pysäytetty jono ei jatku kummastakaan. Kuulutus on voinut ehtiä alkaa ennen pysäytystä, joten tilaa
     katsotaan sekunnin välein koko hälytyksen ajan ja vielä VARTIO_S sen jälkeen.
 
-    🔴 Pysäytys lähtee kuulutuksen rinnalla, ei sen edellä: hälytysääni ei odota sitä, eikä virhe täällä vaikuta hälytykseen.
+    🔴 Klevra ei odota pysäytystä: kuulutus lähetetään heti, eikä virhe täällä vaikuta hälytykseen. Radiota soittavassa soittimessa Music Assistant
+    ajaa pysäytyksen ja kuulutuksen samassa jonossa. Ensimmäinen pysäytys lähtee juuri ennen kuulutusta, joten kuulutus alkaa siinä soittimessa vasta
+    pysäytyksen jälkeen (Google Cast -ryhmässä muutama sekunti). Muut soittimet eivät odota.
     🔴 Hälytyksen jälkeen käyttäjä saa käynnistää radion heti: soittokomento lopettaa vartioinnin. Muu musiikki kuin radio jää ennalleen.
     """
 

@@ -119,6 +119,7 @@ class Tahdistus:
         self.muutos = None           # {laji: kayta|palauta, tila: kaynnissa|valmis|virhe, virhe}
         self._aloitus = self._ajo = self._muutosajo = self._palauttaja = None
         self._pyynto = None          # syy, johon istunto lopetetaan
+        self._ennen = {}             # {eid: voimakkuus 1–100} juuri ennen istuntoa
         self._lukko = asyncio.Lock()
 
     # ── Muisti ──
@@ -238,7 +239,7 @@ class Tahdistus:
         # Varattu ennen ensimmäistä odotusta: kaksi puhelinta ei saa aloittaa yhtä aikaa
         i = self.istunto = {"id": secrets.token_hex(8), "pidt": list(pidt), "eidt": pidt, "tila": "aloittaa", "kuuluu": None, "vuoro": 0,
                             "saadettavat": [], "alkoi": nyt, "puhelin": nyt, "ma": nyt}
-        self._pyynto, self.loppu = None, None
+        self._pyynto, self.loppu, self._ennen = None, None, {}
         try:
             await self._lue()
             if self._palautettavaa():
@@ -280,6 +281,7 @@ class Tahdistus:
         syy, virhe, i["oma"] = "epaonnistui", None, True
         try:
             tasot = {pid: p["volume_level"] for pid, p in soittimet.items() if _luku(p.get("volume_level"), TASO_MAX + 1, 100)}
+            self._ennen = {i["eidt"][pid]: p["volume_level"] for pid, p in soittimet.items() if _luku(p.get("volume_level"), 1, 100)}
             await self._kirjaa(istunto=i["pidt"], tasot={**tasot, **self._muisti["tasot"]})     # 🔴 levylle ennen muutosta
             for pid in tasot:
                 await self._y._ma("players/cmd/volume_set", player_id=pid, volume_level=TASO_MAX)
@@ -464,11 +466,25 @@ class Tahdistus:
                 await self._kirjaa(istunto=[])
             except YhdessaVirhe:
                 return
-        if self._y._palo():
+        if self._y._palo() or self._vesivuoto():
             return                                         # 🔴 hälytys käyttää voimakkuutta: vasta sen jälkeen
         await self._tasot_takaisin()
         if self._muisti["korjattava"]:
             await self._korjaa()
+
+    def _vesivuoto(self):
+        try:
+            pt = self.hass.data.get("klevra_paloturva")
+            return pt is not None and bool(pt.p.vuodot)
+        except Exception:  # noqa: BLE001 — tila epäselvä: voimakkuuteen ei kosketa
+            return True
+
+    def taso_ennen(self, eid, nyt):
+        """Soittimen oma voimakkuus (0–1), kun `nyt` on mittauksen asettama: 0 (mykistys ilman laitteen omaa mykistystä) tai TASO_MAX."""
+        if self._muisti is None or not (self.istunto or self._palautettavaa()) or round(nyt * 100) not in (0, TASO_MAX):
+            return nyt
+        ennen = self._ennen.get(eid) or next((v for pid, v in self._muisti["tasot"].items() if self._eid(pid) == eid), None)
+        return ennen / 100 if ennen else nyt
 
     async def _tasot_takaisin(self):
         if not self._muisti["tasot"]:

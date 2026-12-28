@@ -19,7 +19,7 @@ from homeassistant.core import callback
 from homeassistant.helpers.event import async_track_time_interval
 from homeassistant.helpers.storage import Store
 
-from .palotelevisio import Palotelevisio
+from .palotelevisio import Palotelevisio, oma_taso
 from .paloturvasaannot import (
     PALO_LUOKAT, VUOTO_LUOKAT, Paloturva, PaloVirhe, hiljennys, onko_testi, testikuulutus, valitse_kaiuttimet, valitse_puhe, vesikuulutus,
     zwave_luokitus,
@@ -878,7 +878,7 @@ class PaloturvaHallinta:
         for e in valitut:
             t = self.hass.states.get(e)
             if not testi and e not in self._volyymit and t is not None and isinstance(t.attributes.get("volume_level"), (int, float)):
-                self._volyymit[e] = t.attributes["volume_level"]
+                self._volyymit[e] = oma_taso(self.hass, e, t.attributes["volume_level"])
         taso_kutsu = ("media_player", "volume_set", {"entity_id": valitut, "volume_level": taso})
         if puhe[0] == "speak":
             puhe_kutsu = ("tts", "speak", {"entity_id": puhe[1], "media_player_entity_id": valitut, "message": teksti, "language": "fi", "cache": True})

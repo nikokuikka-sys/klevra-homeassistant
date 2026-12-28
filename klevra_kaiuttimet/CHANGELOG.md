@@ -9,7 +9,7 @@
 - **Musiikki hiljenee pehmeästi** tavallisen kuulutuksen ajaksi: 0,6 sekunnissa ennen puhetta ja takaisin 1,5 sekunnissa sen jälkeen. Musiikki jää kuulumaan taustalle. Palo- ja vesihälytys hiljentävät musiikin heti kuten ennen.
 - Jos kaiutin herää hitaasti, musiikkireitti vapautuu aina ennen kuin Klevra kuuluttaa sen kautta. Kuulutus ei jää mykäksi.
 - Monta kuulutusta soi peräkkäin yhdellä merkkiäänellä.
-- Uusia kuulutuksia: sähkön hinta. Niiden äänitteitä ei vielä ole, joten ne puhuu kodin puhepalvelu.
+- Uusia kuulutuksia: sähkön hinta ja saunan lämpenemisen aika-arviot. Niiden äänitteitä ei vielä ole, joten ne puhuu kodin puhepalvelu.
 
 ## 0.4.1 (28.12.2026)
 
