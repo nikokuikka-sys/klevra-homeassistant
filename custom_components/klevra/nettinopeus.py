@@ -5,8 +5,8 @@ Home Assistantin silmukka ei odota sitä. Asetukset tulevat palvelimelta havaint
 poistuvat jonosta vasta, kun palvelin kuittaa ne.
 
 🔴 Mitään ei mitata, ennen kuin palvelin on antanut asetukset. `pois: true` lopettaa mittaukset.
-🔴 Yksi mittaus kerrallaan, aikaraja AIKARAJA_S, ei koskaan `esteet_nyt`-tilanteessa (hälytys, palo, vuoto, sauna, päivitys, varmuuskopio …).
-🔴 Viritetty hälytin ei estä mittausta (Niko 28.12.2026: tyhjässä mökissä ei voinut mitata koskaan). Mittaus täyttää nettiyhteyden, ja hälytyksen
+🔴 Yksi mittaus kerrallaan, aikaraja AIKARAJA_S, ei koskaan `esteet_nyt`-tilanteessa (hälytys, palo, vuoto, päivitys, varmuuskopio …).
+🔴 Viritetty hälytin ja sauna eivät estä mittausta (Niko 28.12.2026: tyhjässä mökissä ei voinut mitata koskaan). Mittaus täyttää nettiyhteyden, ja hälytyksen
    ilmoitus kulkee samaa yhteyttä, joten alkava hälytys lopettaa mittauksen heti (`_mittaa_vahdittuna`).
 🔴 Vain luvut: ei IP-osoitetta, operaattoria eikä mittauspalvelimen sijaintia. 🔴 Epäonnistunut mittaus ei ole nolla: tulosta ei synny, vain syy.
 """
@@ -47,8 +47,11 @@ ODOTA_TEHTAVAA_S = 5
 ASENNUKSET_RAJA_S = 2
 #: Hälytys huomataan tilan muutoksesta heti. Klevran oma palo- ja hälytintila luetaan lisäksi näin usein.
 HALYTYS_VALI_S = 0.5
+#: Päivityksen ja uudelleenkäynnistyksen esteet, jotka eivät koske mittausta (Niko 28.12.2026): mittaus ei vaikuta saunaan eikä viritykseen, ja
+#: nimeen perustuva saunaeste tai aina viritetty hälytin voi olla päällä pysyvästi.
+EI_ESTA = {"halytin_viritetty", "saunatila", "sauna"}
 #: Esteet tärkeysjärjestyksessä: vastauksen ensimmäinen on se, joka kerrotaan käyttäjälle.
-ESTEET = ("palohalytys", "vuoto_tai_palo", "halytys", "saunatila", "sauna", "paivitys_kesken", "varmuuskopiointi", "spotify_liitos",
+ESTEET = ("palohalytys", "vuoto_tai_palo", "halytys", "paivitys_kesken", "varmuuskopiointi", "spotify_liitos",
           "hallintatehtava", "komento_aivan_aiemmin")
 LAJIT = ("yo", "lisa", "nyt")
 SYYT = ("aikaraja", "ei_yhteytta", "mittauspiste_hylkasi", "virhe")
@@ -225,10 +228,10 @@ class Nettinopeus:
 
     # ── Mittaus ──
     def _esteet(self, hiljaa_s=None) -> list:
-        """Päivityksen esteet ilman viritettyä hälytintä, käynnissä olevat hälytykset mukana."""
+        """Päivityksen esteet ilman viritettyä hälytintä ja saunaa, käynnissä olevat hälytykset mukana."""
         from .autopaivitys import HETI_HILJAA_S, halytykset, heti_esteet
 
-        syyt = set(heti_esteet(self.hass, hiljaa_s=HETI_HILJAA_S if hiljaa_s is None else hiljaa_s)) - {"halytin_viritetty"}
+        syyt = set(heti_esteet(self.hass, hiljaa_s=HETI_HILJAA_S if hiljaa_s is None else hiljaa_s)) - EI_ESTA
         return sorted(syyt | set(halytykset(self.hass)), key=lambda x: (ESTEET.index(x) if x in ESTEET else len(ESTEET), x))
 
     async def esteet_nyt(self, hiljaa_s=None) -> list:

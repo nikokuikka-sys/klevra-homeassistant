@@ -71,8 +71,8 @@ valmistuiko asennus, jatkuuko se vai keskeytyikö se.
 Klevran oma päivitys odottaa vuoroaan ennen tiedostojen vaihtoa ja käynnistää Home Assistantin heti sen jälkeen. Edellisen version palautus
 ei odota muita asennuksia.
 
-Nettiyhteyden nopeusmittaus ei ala hälytyksen, palon, vuodon, saunan, asennuksen tai varmuuskopion aikana, ja alkava hälytys lopettaa sen
-heti. Viritetty hälytin ei estä mittausta.
+Nettiyhteyden nopeusmittaus ei ala hälytyksen, palon, vuodon, asennuksen tai varmuuskopion aikana, ja alkava hälytys lopettaa sen
+heti. Viritetty hälytin ja sauna eivät estä mittausta.
 
 Rajat ovat tässä lisäosassa, eivät palvelimella: vain nimetyt toiminnot
 (`hallinta.py`), käyttäjän aloittama lisäys vain luettelon integraatioille, eikä

@@ -73,6 +73,18 @@ def _luku(tila):
         return None
 
 
+#: Kuuma lukema, jota anturi ei ole ilmoittanut uudelleen näin pitkään aikaan, on jäänyt jumiin (sama enimmäisaika kuin saunatilalla).
+KUUMA_VANHENEE_S = 6 * 3600
+
+
+def _lampo(tila, raja):
+    """Lämpötila. Jumiin jäänyt kuuma lukema on sama kuin puuttuva anturi; viileä ja vakaa lukema kelpaa vanhanakin."""
+    c, aika = _luku(tila), getattr(tila, "last_reported", None)
+    if c is not None and c >= raja - 10 and aika is not None and time.time() - aika.timestamp() > KUUMA_VANHENEE_S:
+        return None
+    return c
+
+
 class OppivatPuhaltimet:
     def __init__(self, hass):
         self.hass = hass
@@ -359,12 +371,12 @@ class OppivatPuhaltimet:
         o = self.oppivat[pid]
         kos = r.get("kosteus")
         kosteus = None if (ajastettu or not kos) else _luku(self.hass.states.get(kos))
-        lampo = _luku(self.hass.states.get(r["lampo"])) if r.get("lampo") else None
+        lampo = _lampo(self.hass.states.get(r["lampo"]), o.aset["sauna_raja"]) if r.get("lampo") else None
         if ajastettu and o.viimeisin is None and kos:
             kosteus = _luku(self.hass.states.get(kos))
         o.vyohyke = _vyohyke()
         o.sauna_anturi = bool(r.get("sauna_lampo"))
-        sauna = _luku(self.hass.states.get(r["sauna_lampo"])) if r.get("sauna_lampo") else None
+        sauna = _lampo(self.hass.states.get(r["sauna_lampo"]), o.aset["sauna_raja"]) if r.get("sauna_lampo") else None
         toimi = o.havainto(time.time(), kosteus, lampo, sauna)
         self._kirjaa_odotus(pid)
         if toimi == "paalle":

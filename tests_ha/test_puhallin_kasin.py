@@ -115,3 +115,37 @@ async def test_sammutuksen_uusinta_ajetaan_silmukassa(hass, koti, freezer):
     assert [r for r in p.loki["kylpy"] if r["tulos"] == "ei_pysahtynyt"]
     assert hass.states.get(PUH).state == "off"   # uusinta meni perille
     p.lopeta()
+
+
+def test_jumiin_jaanyt_kuuma_lukema_on_puuttuva():
+    """Anturi näyttää olevan paikalla, mutta sama kuuma lukema on vanha. Viileän huoneen vakaa lukema kelpaa vanhanakin."""
+    import time
+    from datetime import datetime, timedelta, timezone
+    from types import SimpleNamespace as N
+
+    from custom_components.klevra.puhallin import _lampo
+
+    def st(c, tuntia):
+        return N(state=str(c), last_reported=datetime.fromtimestamp(time.time(), timezone.utc) - timedelta(hours=tuntia))
+    assert (_lampo(st(80, 5), 70), _lampo(st(80, 7), 70), _lampo(st(22, 70), 70), _lampo(st("unavailable", 0), 70), _lampo(None, 70)) == (80, None, 22, None, None)
+    assert _lampo(N(state="80"), 70) == 80
+
+
+async def test_kadonnut_loylyanturi_paattaa_saunatilan_kodissa(hass, koti, freezer):
+    p = await _puhaltimet(hass)
+    pid = next(iter(p.data))
+    p.data[pid]["sauna_lampo"] = "sensor.loyly"
+    o = p.oppivat[pid]
+    o.viimeisin = 50.0
+    hass.states.async_set("sensor.loyly", "80")
+    p._arvioi(pid, ajastettu=True)
+    assert o.tila == "sauna"
+    hass.states.async_set("sensor.loyly", "unavailable")
+    p._arvioi(pid, ajastettu=True)
+    freezer.tick(29 * 60)
+    p._arvioi(pid, ajastettu=True)
+    assert o.tila == "sauna"
+    freezer.tick(2 * 60)
+    p._arvioi(pid, ajastettu=True)
+    assert o.tila == "kuivaus"
+    p.lopeta()

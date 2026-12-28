@@ -150,6 +150,7 @@ def _kvantiili(arvot, q):
 
 SAUNA_NOUSU = 10.0   # °C 20 minuutissa löylyhuoneessa: sauna lämpenee
 SAUNA_LASKU = 5.0    # °C huipusta: sauna jäähtyy
+SAUNA_KATKO_S = 30 * 60   # saunan anturi poissa näin kauan: viimeisin lukema ei enää kerro lämmöstä (sama raja kuin saunaoppi.KATKO_S)
 SAUNA_OHI_S = 8 * 3600   # käsin lopetetun saunan esto enintään
 
 
@@ -181,6 +182,8 @@ class Oppiva:
         # `sauna_anturi` asetetaan puhaltimelta joka arviolla (ei talteen): ilman sitä vanha yhden anturin sääntö.
         self.sauna_anturi = False
         self.sauna_l = t.get("sauna_l")
+        # Milloin saunan lämpötilan anturi katosi (None = lukee). Ei talteen: uudelleenkäynnistyksen jälkeen anturi saa palata rauhassa.
+        self.sauna_puuttuu = None
         # Käyrän saunasarja omana listanaan [aika, °C]: vanha sovellus hylkää 5 arvon käyräpisteet (r.count == 4).
         self.kayra_s = [list(x) for x in (t.get("kayra_s") or []) if isinstance(x, (list, tuple)) and len(x) == 2][-KAYRA_PISTEITA:]
         # Löylyhuoneen lyhyt ikkuna (nousu 20 min) ja saunakerran huippu (jäähtymisen tunnistus).
@@ -383,7 +386,11 @@ class Oppiva:
     def havainto(self, nyt, kosteus=None, lampo=None, sauna_lampo=None):
         """Uusi lukema tai ajastettu tarkistus (kosteus None). Palauttaa 'paalle', 'pois' tai None.
         `sauna_lampo` = löylyhuoneen anturi (#412); huomioidaan vain, kun `sauna_anturi` on asetettu."""
-        if not self.sauna_anturi:
+        if (sauna_lampo if self.sauna_anturi else lampo) is not None:
+            self.sauna_puuttuu = None
+        elif self.sauna_puuttuu is None:
+            self.sauna_puuttuu = nyt
+        if not self.sauna_anturi or self._sauna_kadonnut(nyt):
             self.sauna_l = None
         elif sauna_lampo is not None:
             self.sauna_l = sauna_lampo
@@ -411,6 +418,10 @@ class Oppiva:
             else:
                 self.kayra_s.append([lokero, self.sauna_l])
                 self.kayra_s = self.kayra_s[-KAYRA_PISTEITA:]
+
+    def _sauna_kadonnut(self, nyt):
+        """🔴 Kuumana kadonnut anturi (paristo, verkko) piti saunatilan päällä loputtomiin. Lyhyt katko ei muuta mitään."""
+        return self.sauna_puuttuu is not None and nyt - self.sauna_puuttuu >= SAUNA_KATKO_S
 
     def _sauna_jaahtynyt(self, sauna_l):
         """Löylyhuone jäähtynyt: alle raja − 10 JA laskenut huipusta (lämpenevä sauna ei ole «jäähtynyt»)."""
@@ -504,7 +515,7 @@ class Oppiva:
         if not self.profiili["sauna"]:
             lampo = None
         # 🧖 #412: «Sauna, kun lämpö yli 70 °C» lukee löylyhuoneen anturia, jos se on; muuten vanhaan tapaan ainoaa anturia.
-        sauna_l = (self.sauna_l if self.sauna_anturi else lampo) if self.profiili["sauna"] else None
+        sauna_l = (self.sauna_l if self.sauna_anturi else lampo) if self.profiili["sauna"] and not self._sauna_kadonnut(nyt) else None
         if self._sauna_ohitettu(nyt, sauna_l):
             lampo = sauna_l = None
         # 🧖 Löylyhuone lämpenee (≥ SAUNA_NOUSU °C 20 minuutissa) → saunatila jo lämmityksen aikana, ennen 70 °C:ta. Muuten

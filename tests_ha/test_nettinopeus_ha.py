@@ -91,8 +91,8 @@ async def test_este_lykkaa_eika_peru(koti, hass):
 
 @pytest.mark.parametrize("eid,tila,attr,koodi", [
     ("binary_sensor.vuoto", "on", {"device_class": "moisture"}, "vuoto_tai_palo"), ("binary_sensor.savu", "on", {"device_class": "smoke"}, "vuoto_tai_palo"),
-    ("switch.sauna", "on", {}, "sauna"), ("update.jokin", "on", {"in_progress": True}, "paivitys_kesken"),
-    ("sensor.klevra_puhallin_1_tila", "sauna", {}, "saunatila"), ("alarm_control_panel.koti", "triggered", {}, "halytys"),
+    ("update.jokin", "on", {"in_progress": True}, "paivitys_kesken"),
+    ("alarm_control_panel.koti", "triggered", {}, "halytys"),
     ("alarm_control_panel.koti", "pending", {}, "halytys"), ("sensor.backup_backup_manager_state", "create_backup", {}, "varmuuskopiointi")])
 async def test_jokainen_este(koti, hass, eid, tila, attr, koodi):
     n, m, _ = koti
@@ -126,6 +126,27 @@ async def test_viritetty_halytin_ei_esta_mittausta_mutta_estaa_paivityksen(koti,
     await (n.pyyda() if nyt else n.kierros())
     await asyncio.sleep(0.01)
     assert m.n == 1 and "halytin_viritetty" in autopaivitys.esteet(hass) and "halytin_viritetty" in autopaivitys.heti_esteet(hass)
+
+
+@pytest.mark.parametrize("nyt", [True, False])
+@pytest.mark.parametrize("eid,tila,koodi", [("switch.sauna_valo", "on", "sauna"), ("switch.kiuas", "on", "sauna"), ("climate.sauna_lattia", "heat", "sauna"),
+                                            ("sensor.klevra_puhallin_1_tila", "sauna", "saunatila")])
+async def test_sauna_ei_esta_mittausta_mutta_estaa_paivityksen(koti, hass, eid, tila, koodi, nyt):
+    n, m, _ = koti
+    n.asetukset = N.asetukset(AS)
+    hass.states.async_set(eid, tila)
+    await (n.pyyda() if nyt else n.kierros())
+    await asyncio.sleep(0.01)
+    assert m.n == 1 and koodi in autopaivitys.esteet(hass) and koodi in autopaivitys.heti_esteet(hass)
+
+
+async def test_hallintatehtava_estaa(koti, monkeypatch):
+    n, m, _ = koti
+    monkeypatch.setattr(N, "ODOTA_TEHTAVAA_S", 1)
+    monkeypatch.setitem(hallinta.KESKEN, "n", 1)
+    with pytest.raises(N.NettinopeusVirhe) as e:
+        await n.pyyda()
+    assert e.value.tiedot == {"este": ["hallintatehtava"]} and m.n == 0
 
 
 OMAT_HALYTYKSET = [(_klevran_halytin("poissa", "sisaantulo"), "halytys"), (_klevran_halytin("poissa", "halytys"), "halytys"),
@@ -227,7 +248,7 @@ async def test_tarkein_este_ensin_ja_hidas_supervisor_ei_pida_vastausta(koti, ha
         hass.states.async_set(eid, tila, a)
     with pytest.raises(N.NettinopeusVirhe) as e:
         await asyncio.wait_for(n.pyyda(), 1)
-    assert e.value.tiedot == {"este": ["vuoto_tai_palo", "sauna", "paivitys_kesken"]}
+    assert e.value.tiedot == {"este": ["vuoto_tai_palo", "paivitys_kesken"]}
 
 
 async def test_jalkirauha_koskee_vain_ajastettua(koti, hass, monkeypatch):

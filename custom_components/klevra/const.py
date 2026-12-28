@@ -397,7 +397,8 @@ HUONEEN_VALOT_OHITA_MAX = 50   # huoneen_valot: Varttivahdin ohitettavien valoje
 # 1.170.0 (Niko 28.12.2026 klo 16.41, HALLINTA 138 ennallaan): kaiuttimien tahdistus puhelimen mikrofonilla (tahdistus.py, kaiutin_tahdistus_*). Mittausääni ja
 # mykistys ovat Music Assistant 2.11:n omia, joten Klevra Kaiuttimet -lisäosa ei muutu.
 # 1.171.0 (Niko 28.12.2026, HALLINTA 138 ennallaan): päivitykset jonossa ja kesken jääneen asennuksen selvitys (paivitysjono.py), nopeusmittauksen tarkka
-# este (`este`), ja hälytys lopettaa mittauksen (viritetty hälytin ei estä sitä), Kotona/Poissa kertoo edellisen vaihtonsa.
+# este (`este`), ja hälytys lopettaa mittauksen (viritetty hälytin ja sauna eivät estä sitä), kadonnut
+# saunan anturi ei pidä saunatilaa päällä, Kotona/Poissa kertoo edellisen vaihtonsa.
 LISAOSA_VERSIO = "1.171.0"
 #    HALLINTA 82 (Home 7, Home 1 18.12.2026; versionumero annetaan julkaisussa): lataus_aikataulu – laturin älylataus kotona
 #    (Shelly EVE01 HA:n kautta): virtaraja (number.*, A) ja latauskytkin (switch.*, SAMA laite) jaksoittain, enintään 6 h, palautus ja käsin-ohitus 2 h.
