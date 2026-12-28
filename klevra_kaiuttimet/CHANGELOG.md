@@ -1,5 +1,17 @@
 # Muutokset
 
+## 0.4.1 (28.12.2026)
+
+- **Äänen kunto** alkaa alusta, kun kaiuttimen sovitin vaihtuu. Sen voi aloittaa myös napista «Aloita mittaus alusta». Musiikki ja hälytykset eivät katkea.
+- Sivu näyttää, mistä hetkestä mittaus alkaa, ja edellisen tuloksen vertailuun: häiriöt ennen ja nyt, sovitin kummallekin. Edellinen tulos häviää, kun lisäosa käynnistyy uudelleen.
+- Häiriöt kerrotaan osuutena soittoajasta.
+- Yksi tärkein neuvo ensin, muut kohdassa **Lisätietoja**. USB-sovittimella neuvo puhuu sovittimesta eikä Home Assistant -laitteesta.
+- Jos toinen saman sovittimen kaiutin takkuaa selvästi enemmän, se kerrotaan. Jos toisella sovittimella on tilaa, neuvo ehdottaa siirtoa sinne.
+- **Mittarin virhe korjattu:** ehjä ääni saattoi näkyä takkuiluna joka sekunti, kun musiikki oli alkanut huonolla hetkellä. Nyt takkuiluksi lasketaan se, että lähetys juuttuu tai ääntä jää pois.
+  Jos lähetys on pitkään myöhässä mutta ääntä ei jää pois, se kerrotaan erikseen.
+- Äänen laadun putoamista ei kodeissa mitattu lainkaan. Nyt se mitataan.
+- USB-sovittimen signaalilukua ei enää tulkita heikoksi signaaliksi, koska luvun asteikkoa ei tunneta.
+
 ## 0.4.0 (28.12.2026)
 
 - Uusi **Sointi**: jokaisen kaiuttimen bassoa, keskiääniä ja diskanttia voi säätää erikseen Klevra Home -sovelluksesta. Muut kaiuttimet eivät muutu.
@@ -8,6 +20,7 @@
 - Säädöt eivät voi yhdessä vaimentaa puheen ja hälytysten aluetta yli 6 desibeliä. Säädin pysähtyy silloin viimeiseen sallittuun arvoon, ja sovellus kertoo syyn.
 - Tasainen sointi ei muuta ääntä eikä kuormita laitetta.
 - **Tavalliset kuulutukset kuuluvat selvemmin**: saunan, kodinkoneiden ja muiden kuulutusten taso on päivällä 70 % (ennen 40–45 %). Kello 22–07 taso on entinen. Kuulutus ei ole hiljaisempi kuin kaiuttimessa soiva musiikki, ja musiikin taso palautuu kuulutuksen jälkeen. Palo- ja vesihälytys ennallaan.
+- Jos kaiuttimen voimakkuuden palautus kuulutuksen jälkeen ei onnistu heti, sitä yritetään sekunnin välein ja musiikki pysyy hiljaisella. Kuulutuksen taso ei enää voi jäädä kaiuttimen omaksi tasoksi.
 - Jos kodin laite ei ehdi laskea sointia, se kytkeytyy pois ja sovellus kertoo sen. Musiikki ei katkea.
 
 ## 0.3.2 (28.12.2026)

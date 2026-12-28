@@ -16,7 +16,7 @@ from pathlib import Path
 from . import VERSIO, kuulutusaanet, radio, sointi, tarkistus
 from .aani import AaniVirhe, Ohjaus, Virta
 from .bluez import OSOITE, Bluetooth
-from .kunto import Laatu, Mittari, Suoritin, havainnot, teksti, wifi_kaytossa
+from .kunto import VAHINTAAN_S, Laatu, Mittari, Suoritin, havainnot, lisatiedot, neuvo, teksti, wifi_kaytossa
 from .kuulutus import LAJIT, MERKIT, PALO_PITO_S, PITO_MIN_S, YOLLA, Kuulutus, Kuuluttaja, hiljaisuus, oletustaso
 from .loki import harvaan, kunnossa
 from .pito import SELITE, Akkuvahti, Pito, heikko, kuuluu_kaiuttimeen
@@ -96,8 +96,10 @@ class Kaiutin:
         self.vaimennus = 1.0
         self.tasoversio = 0             # kasvaa, kun me itse muutamme tasoa
         self.luettu = None
+        self.palautus_kesken = False    # käyttäjän taso ei ole vielä palautunut: kaiuttimesta luettu taso on meidän omamme
         self.signaalit = deque(maxlen=12)   # (dB hyvästä alueesta, linkin laatu) viimeisen minuutin ajalta
         self.laatu = Laatu()
+        self.testimittarit = ()             # «Tarkista ääni» mittaa omiin mittareihinsa
         self.heratys = (0, 0.0)         # lepäämään jääneen kaiuttimen herätykset, seuraava yritys
         self.a2dp = (0, 0.0)            # ääniprofiilin vaihdon yritykset, seuraava yritys
         a = palvelu.asetukset
@@ -110,7 +112,7 @@ class Kaiutin:
         self.kuuluttaja = Kuuluttaja(tieto.tunnus, lambda: self.nielu, self._aseta, self.palauta_taso, self._musiikki, palvelu.virta)
 
     def _uusi_toistin(self, nyt, aika):
-        t = Toistin(self.tieto.tunnus, nyt, aika, self.p.virta, self.mittari, self.sointi)
+        t = Toistin(self.tieto.tunnus, nyt, aika, self.p.virta, self.mittari, self.sointi, lambda: self.laatu.viite)
         t.vaimennus = self.vaimennus    # kesken palohälytyksen yhdistyvä soitin aloittaa hiljaa
         return t
 
@@ -170,7 +172,7 @@ class Kaiutin:
             return None
         db, laatu = self.signaali()
         katkoja, soitto = self.mittari.viime("radio")
-        return {**radio.yhteys(db, katkoja, soitto, self.p.yhdistetty_maara(self.tieto.sovitin_osoite), self.laatu.alhaalla_min()), "signaali_db": db, "linkin_laatu": laatu, "katkoja_min": katkoja}
+        return {**radio.yhteys(radio.tulkittava(db, self.vayla()), katkoja, soitto, self.p.yhdistetty_maara(self.tieto.sovitin_osoite), self.laatu.alhaalla_min()), "signaali_db": db, "linkin_laatu": laatu, "katkoja_min": katkoja}
 
     def mitattu(self):
         """Radion ja profiilin luvut koneluettavina, myös silloin, kun musiikki ei soi. None = ei tiedossa."""
@@ -186,11 +188,43 @@ class Kaiutin:
         sov = self.tieto.sovitin_osoite
         s = next((x for x in p.sovittimet() if x["osoite"] == sov), {})
         m, mitattu = self.mittari.yhteenveto(), t.mittaus() if t else {}
-        y = {"taajuus": t.muoto[0] if t and t.muoto else None, "nielun_taajuus": n.get("taajuus"), **self.mitattu(), "vayla": s.get("vayla"),
+        y = {"taajuus": t.muoto[0] if t and t.muoto else None, "nielun_taajuus": p.bt.siirto(self.tieto.osoite).get("taajuus") or n.get("taajuus"), **self.mitattu(),
+             "vayla": s.get("vayla"), "vapaa_sovitin": self._vapaa_sovitin(),
              "yhdistetty": s.get("yhdistetty", 0), "wifi": wifi_kaytossa(), "voimakkuus": self.tieto.voimakkuus,
-             "viiveen_vaihtelu_ms": mitattu.get("viiveen_vaihtelu_ms"), "nopeus_ppm": mitattu.get("nopeus_ppm")}
-        h = havainnot(m, y)
-        return {"havainnot": [{"taso": a, "teksti": b} for a, b in h], "luvut": {**m, **y, "vuorokausi": self.mittari.vuorokausi()}, "teksti": teksti(VERSIO, m, y, h)}
+             "viiveen_vaihtelu_ms": mitattu.get("viiveen_vaihtelu_ms"), "nopeus_ppm": mitattu.get("nopeus_ppm"), "naapuri_pros": p.naapurin_hairiot(self)}
+        h, ohje = havainnot(m, y), neuvo(m, y)
+        nyt, ennen = {**self.mittari.mittaus(), "sovitin": self.sovittimen_nimi(), "syy": self.mittari.syy}, self.mittari.edellinen
+        # Neuvo on myös havainnoissa, jotta vanha sovellus näyttää sen. Uusi jättää saman rivin pois havainnoista.
+        rivit = h[:1] + ([("od", ohje)] if ohje else []) + h[1:]
+        return {"havainnot": [{"taso": a, "teksti": b} for a, b in rivit], "neuvo": ohje, "lisatiedot": [{"otsikko": a, "teksti": b} for a, b in lisatiedot(m, y)],
+                "mittaus": nyt, "edellinen": ennen, "luvut": {**m, **y, "vuorokausi": self.mittari.vuorokausi()},
+                "teksti": teksti(VERSIO, m, y, h, ohje, nyt, ennen)}
+
+    def _vapaa_sovitin(self):
+        """Toinen sovitin, jolla on tilaa suosituksen mukaan, tai None. Ei ehdoteta paikkaa, jossa edellinen mittaus oli nykyistä huonompi."""
+        nyt, ennen = self.mittari.mittaus(), self.mittari.edellinen
+        for s in self.p.sovittimet():
+            if s["paalla"] and s["osoite"] != self.tieto.sovitin_osoite and s["lisatty"] < s["suositus"]:
+                if not (ennen and ennen["sovitin"] == s["nimike"] and ennen["hairio_pros"] >= (nyt["hairio_pros"] or 0)):
+                    return s["nimike"]
+        return None
+
+    def _sovitintunnus(self):
+        return next((x["tunnus"] for x in self.p.bt.sovittimet() if x["osoite"] == self.tieto.sovitin_osoite), None)
+
+    def vayla(self):
+        s = self._sovitintunnus()
+        return self.p.vayla(s) if s else None
+
+    def sovittimen_nimi(self):
+        """«USB-sovitin» tai «Laitteen oma Bluetooth», ei osoitetta. None = sovitin ei ole nyt paikalla."""
+        s = self._sovitintunnus()
+        return self.p.sovitin_nimi(s) if s else None
+
+    def aloita_mittaus_alusta(self, syy, sovitin):
+        """🔴 Vain mittarin luvut. Soitin, nielu, pitoääni ja kuuluttaja jäävät rauhaan: musiikki ja hälytys eivät katkea."""
+        self.mittari.aloita_alusta(syy, sovitin)
+        self.laatu.aloita_alusta()
 
     # ── Sointi ──
 
@@ -272,8 +306,10 @@ class Kaiutin:
 
     async def palauta_taso(self):
         if self.nielu:
+            uudelleen, self.palautus_kesken = self.palautus_kesken, True
             await self._aseta(self.tieto.voimakkuus, self.tieto.mykistetty)
-            if self.kuuluttaja.tasolla:         # palon taso oli pidetty ylhäällä: musiikin vaimennus pois vasta tason jälkeen
+            self.palautus_kesken = False
+            if self.kuuluttaja.tasolla or uudelleen and not self.kuuluttaja.varattu:     # palon taso oli pidetty ylhäällä tai palautus epäonnistui: musiikin vaimennus pois vasta tason jälkeen
                 self.kuuluttaja.tasolla = False
                 self._musiikki(1.0)
 
@@ -469,6 +505,11 @@ class Palvelu:
         return any(x is not k and x.tieto.sovitin_osoite == k.tieto.sovitin_osoite and x.soitin.toistin is not None and x.soitin.toistin.kaynnissa
                    for x in self.kaiuttimet.values())
 
+    def naapurin_hairiot(self, k):
+        """Saman sovittimen eniten takkuavan toisen kaiuttimen häiriöt prosentteina sen omasta soittoajasta. None = ei ole tai ei mitattu."""
+        t = [x.mittari.mittaus() for x in self.kaiuttimet.values() if x is not k and x.bluetooth and x.tieto.sovitin_osoite == k.tieto.sovitin_osoite]
+        return max((x["hairio_pros"] for x in t if x["soitto_s"] >= VAHINTAAN_S), default=None)
+
     def _mittaa(self):
         suoritin, oma = self._suoritin.lue(), self._kay("haku", "liita", "siirra")
         for k in self.kaiuttimet.values():
@@ -542,7 +583,10 @@ class Palvelu:
             k.a2dp = (0, 0.0)
         if n is not None:
             siirto = self.bt.siirto(k.tieto.osoite)
-            k.laatu.lue(n.get("lohko_us") if (n.get("profiili") or "a2dp").startswith("a2dp") else None, n.get("taajuus"), siirto.get("bitpool"))
+            if k.laatu.lue(n.get("lohko_us") if (n.get("profiili") or "a2dp").startswith("a2dp") else None, siirto.get("taajuus") or n.get("taajuus"), siirto.get("bitpool")):
+                k.mittari.laske("radio")
+                for m in k.testimittarit:
+                    m.laske("radio")
         if n is None:
             await self._irrota(k)
             self._aikatauluta(k)
@@ -572,6 +616,9 @@ class Palvelu:
                 await k.palauta_taso()
         elif k.kuuluttaja.varattu or k.kuuluttaja.tasolla or versio != k.tasoversio:
             n = None                                       # luettu taso on meidän omamme (kuulutus), ei käyttäjän
+        elif k.palautus_kesken:
+            n = None
+            await k.kuuluttaja.uusi_palautus()
         elif (n["voimakkuus"], n["mykistetty"]) != (k.tieto.voimakkuus, k.tieto.mykistetty):
             # Kaiuttimen omat napit. Kaksi samaa lukemaa peräkkäin, ettei oma muutos kesken matkan näytä käyttäjän muutokselta.
             if k.luettu == n:
@@ -845,6 +892,7 @@ class Palvelu:
         if self.vesi_asti > time.monotonic():       # 🔴 siirto vaientaisi vesihälytyksen
             raise Virhe("kaynnissa", "Vesihälytys on käynnissä. Kuittaa se ja siirrä kaiutin sen jälkeen.")
         uusi, vanha, osoite = self.bt.sovitin(sovitin)["osoite"], k.tieto.sovitin_osoite, k.tieto.osoite
+        vanhan_nimi = k.sovittimen_nimi()
         if uusi == vanha:
             raise Virhe("sama_sovitin")
         s = next(x for x in self.sovittimet() if x["osoite"] == uusi)
@@ -897,6 +945,7 @@ class Palvelu:
                 await self._odota_aani(k)
                 uudella("Paired", "Connected")
                 k.tieto.katkaistu, k.tieto.siirto_vanha, valmis = False, "", True
+                k.aloita_mittaus_alusta("sovitin", vanhan_nimi)
                 self.varasto.tallenna()
             finally:
                 try:

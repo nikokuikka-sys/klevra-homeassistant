@@ -233,6 +233,12 @@ def sovellus(palvelu):
     async def kunto(p):
         return web.json_response(palvelu.kaiutin(p.match_info["t"]).kunto())
 
+    @r.post("/api/v1/kaiuttimet/{t}/kunto/alusta")
+    async def kunto_alusta(p):
+        k = palvelu.kaiutin(p.match_info["t"])
+        k.aloita_mittaus_alusta("omistaja", k.sovittimen_nimi())
+        return web.json_response(k.kunto())
+
     @r.patch("/api/v1/kaiuttimet/{t}")
     async def muuta(p):
         o, m = await _runko(p), {}

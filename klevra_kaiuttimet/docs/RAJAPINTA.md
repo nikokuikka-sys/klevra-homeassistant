@@ -150,7 +150,17 @@ Kaikki yhdellä kutsulla. Kysy 3–5 s välein, kun näkymä on auki.
 
 
 ### `GET /api/v1/kaiuttimet/{tunnus}/kunto` (0.1.5 alkaen)
-Äänen kunto viimeisten kymmenen soittominuutin ajalta: `{"havainnot": [{"taso": "ei", "teksti": "…"}], "luvut": {…}, "teksti": "…"}`.
+Äänen kunto enintään viimeisten kymmenen soittominuutin ajalta: `{"havainnot": [{"taso": "ei", "teksti": "…"}], "luvut": {…}, "teksti": "…"}`. Lisäksi 0.4.1 alkaen:
+
+- `neuvo`: yksi tärkein neuvo tai `null`. **Sama teksti on myös havainnoissa** (vanha sovellus): jätä se rivi pois listasta, jos näytät neuvon erikseen.
+- `lisatiedot`: `[{"otsikko", "teksti"}]`, voi olla tyhjä. Näytä kohdassa «Lisätietoja».
+- `mittaus`: `{"alkoi", "loppui", "soitto_s", "hairio_s", "hairio_pros", "sovitin", "syy"}`. Ajat ovat Unix-sekunteja, `alkoi` on `null`, kunnes musiikki on soinut. `hairio_pros` on häiriösekuntien osuus soitosta (0–100, yksi desimaali) tai `null`.
+  `syy`: miksi mittaus alkoi alusta, `sovitin` | `omistaja` | `null`.
+- `edellinen`: sama ilman kenttää `syy`, tai `null`. Alle 30 sekunnin mittaus ei korvaa sitä. Vain muistissa: lisäosan käynnistys tyhjentää sen.
+
+`POST /api/v1/kaiuttimet/{tunnus}/kunto/alusta` (0.4.1) aloittaa mittauksen alusta ja vastaa samalla muodolla. Se ei koske ääneen, joten sen voi tehdä myös hälytyksen aikana.
+Mittaus alkaa alusta itsestään, kun siirto toiselle sovittimelle onnistuu.
+
 `taso`: `ei` = häiriö mitattu, `od` = huomio, `ok` = häiriöitä ei mitattu. `teksti` on kopioitava yhteenveto ilman osoitetta, nimeä ja huonetta.
 `luvut` on kehittäjälle, ja sen kentät voivat muuttua. Tuntematon arvo on `null`: esimerkiksi signaalin voimakkuutta ei saa yhteyden aikana.
 `luvut.vuorokausi`: `{"katkoja", "soitto_s", "hairioita_s", "seurattu_h"}` viimeisen 24 tunnin ajalta. Laskurit alkavat alusta, kun lisäosa käynnistyy: `seurattu_h` kertoo ajan. Omistajan katkaisu ei ole katko.

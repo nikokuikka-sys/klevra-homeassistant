@@ -200,9 +200,10 @@ class Jono:
 
 
 class Toistin:
-    def __init__(self, nimi, nyt, soittoaika, virta=Virta, mittari=None, sointi=None):
+    def __init__(self, nimi, nyt, soittoaika, virta=Virta, mittari=None, sointi=None, viite=None):
         self.nimi, self.nyt, self.soittoaika, self._avaa = nimi, nyt, soittoaika, virta
         self.mittari = mittari or Mittari()
+        self._viite = viite or (lambda: None)      # nielun nykyinen viive ja lohko (kunto.Laatu.viite)
         self.sointi = sointi              # sointi.py, None = ei säätöä
         self.nielu = None
         self.vaimennus = 1.0
@@ -392,7 +393,10 @@ class Toistin:
                         if virta.mitattu_tahtiin:
                             aika.mittaa(nyt, viive)
                         if viive is not None and self._jono.kaynnissa:
-                            self.mittari.nielu(virta.vajaus_us)
+                            # 🔴 Virran oma tieto sovitusta viiveestä on virran avaushetkeltä. PulseAudio muuttaa sitä laadun mukana, joten huonolla
+                            # hetkellä avattu virta näyttäisi takkuavan koko ajan, vaikka ääni on ehjä.
+                            v = self._viite()
+                            self.mittari.nielu(*((virta.vajaus_us,) if v is None or virta.nielu_us is None else (v[0] - virta.nielu_us, v[1])))
                     if not tilaa:
                         time.sleep(0.004)
                         continue
