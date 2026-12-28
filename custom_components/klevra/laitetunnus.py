@@ -6,6 +6,7 @@ Home Assistantin laiterekisterissä laitteella on `connections` ({("mac" | "blue
 Bluetooth-osoite ensin, sitten Zigbee-IEEE tai muu heksaosoite tunnisteista. Puhdas funktio, testattavissa ilman HA:ta.
 🔴 Ei salaisuuksia: osoite on laitteen julkinen radio-osoite, joka näkyy myös HA:n laitesivulla.
 """
+import hashlib
 import re
 
 _OSOITE = re.compile(r"^[0-9A-Fa-f]{2}([:\-]?[0-9A-Fa-f]{2}){5,7}$")
@@ -49,6 +50,27 @@ def laitekentta(laite, nimi):
 def emo_id(laite):
     """Emolaitteen tunnus: alilaitteella parent_device_id, muuten via_device_id. Puhdas."""
     return (getattr(laite, "parent_device_id", None) or laitekentta(laite, "via_device_id")) if laite is not None else None
+
+
+#: Sendspin-soittimen client_id: 32 tavun julkinen avain, base64url ilman täytettä.
+_SOITIN_ID = re.compile(r"[A-Za-z0-9_-]{43}")
+
+
+def soitin_tunnus(tunnukset):
+    """🔊 Ohjauspaneelin tunnistus Mediassa (Niko 28.12.2026): tiiviste soittimen client_id:stä. Paneelin sovellus laskee saman (SoitinSalaus.soitinTunnus),
+    joten palvelin yhdistää paneelin ja soittimen arvaamatta nimestä. None, jos client_id:n muotoisia tunnuksia ei ole täsmälleen yksi. Puhdas."""
+    osumat = {t for t in tunnukset or () if isinstance(t, str) and _SOITIN_ID.fullmatch(t)}
+    return hashlib.sha256(("klevra-soitin:" + osumat.pop()).encode()).hexdigest()[:32] if len(osumat) == 1 else None
+
+
+def ma_soittimen_tunnukset(hass, merkinta):
+    """Music Assistantin soittimen oma tunnus ja sen protokollien tunnukset. Music Assistant ei ole yhteydessä → vain oma tunnus."""
+    oma = [merkinta.unique_id]
+    try:
+        ma = hass.config_entries.async_get_entry(merkinta.config_entry_id) if merkinta.config_entry_id else None
+        return oma + [p.protocol_id for p in getattr(ma.runtime_data.mass.players[merkinta.unique_id], "protocols", None) or []]
+    except Exception:  # noqa: BLE001 — Music Assistant ei ole yhteydessä tai sen malli on toinen
+        return oma
 
 
 def nimi_oma(laite):
