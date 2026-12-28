@@ -363,7 +363,15 @@ HUONEEN_VALOT_OHITA_MAX = 50   # huoneen_valot: Varttivahdin ohitettavien valoje
 # Liitos toimii vain, kun palvelimen kytkin on päällä kodissa. Palvelin tunnistaa nämä lisäosan versiosta.
 # 1.166.0 (Niko 27.12.2026, HALLINTA 138 ennallaan): «Soi yhdessä muiden kanssa» (yhdessa.py): Google Cast -laite samaan ryhmään Klevran kaiuttimien
 # kanssa, viiveen säätö ja saman laitteen toiset soitinrivit. Palvelin ja sovellus tunnistavat tämän lisäosan versiosta.
-LISAOSA_VERSIO = "1.166.0"
+# 1.167.0 (Niko 27.12.2026, HALLINTA 138 ennallaan): äänitetyt kuulutukset kuunneltavaksi (kaiutin_kokeile: aani, luettelo), saunan ja palohälytyksen
+# äänitetty kuulutus puheen sijaan, valinnaiset tapahtumat (kaiuttimet_asetukset: tapahtumat, oletus pois) ja Bluetoothin luvut Klevran selvityksiin
+# (kaiutin_kunto: kaikki, bluetoothkunto.py). Ilman tiedostoja puhuu kodin puhepalvelu kuten ennen. Palvelin tunnistaa nämä lisäosan versiosta.
+# 1.167.0 (Niko 27.12.2026, HALLINTA 138 ennallaan): 🔴 palohälytys ja vesivuoto toistuvat, kunnes ne kuitataan. Varoittimen palautuminen ei enää lopeta
+# hälytystä. Vesivuoto kuulutetaan aina, palo ohittaa sen. Kuittauksesta kuulutetaan kerran «kuitattu» ja kerran «ohi». Uudet kentät: palo.normaalit,
+# vuotoanturit[].kuivunut ja odottaa_kuittausta, vuoto_odottaa_kuittausta.
+# 1.168.0 (Niko 27.12.2026, HALLINTA 138 ennallaan): kytkinten yhteydet ja painallukset (kytkinyhteydet.py): mikä kytkin ohjaa mitäkin (automaatiot,
+# sidonnat, ryhmät), painalluksista opittu yhteys, «Paina nyt kytkintä» -kokeilu ja seurannan kytkin. Vain luku ja kuuntelu. Palvelin tunnistaa nämä versiosta.
+LISAOSA_VERSIO = "1.168.0"
 #    HALLINTA 82 (Home 7, Home 1 18.12.2026; versionumero annetaan julkaisussa): lataus_aikataulu – laturin älylataus kotona
 #    (Shelly EVE01 HA:n kautta): virtaraja (number.*, A) ja latauskytkin (switch.*, SAMA laite) jaksoittain, enintään 6 h, palautus ja käsin-ohitus 2 h.
 #    HALLINTA 83 (Home 9, Home 1 18.12.2026; versionumero annetaan julkaisussa): ilmanvaihto_profiili – Valloxin profiili ajastimella (vallox.set_profile).
@@ -668,8 +676,8 @@ HALLINTA_TOIMINNOT = (
     "palo_tila",       # hälytyksen tila, varoittimet (tila, paristo, hiljennyskyky), vuotoanturit, venttiili, kaiuttimet, lukot
     "palo_kuittaa",    # {vaara?, kuka?, halytys?} Klevran hälytys seis heti + varoittimen oma hiljennys, jos laitteessa on sellainen
                        #   131: `halytys` = palo.alkoi (s). Eri hälytystä ei kuitata: kuitattu false, syy eri_halytys | halytys_ohi
-    "vuoto_kuittaa",   # 131: {anturit: [märät, jotka käyttäjä näki], kuka?} ääni ja toistuvat ilmoitukset pois; ei venttiiliä eikä vuotolukkoa
-    "palo_asetukset",  # {asetukset: {kuulutus, valot, ilmanvaihto, ilmoitus, ha_ilmoitus, sireeni, vesi_sulku, kaiuttimet, venttiili, ohitetut, kuulutus_vali_s, aanenvoimakkuus}}
+    "vuoto_kuittaa",   # 131: {anturit: [märät, jotka käyttäjä näki], aika? (1.167.0: rivin aika, muu vuoto → eri_halytys ja ajat {anturi: nykyinen aika}), kuka?} ääni ja toistuvat ilmoitukset pois; ei venttiiliä eikä vuotolukkoa
+    "palo_asetukset",  # {asetukset: {kuulutus, valot, ilmanvaihto, ilmoitus, ha_ilmoitus, sireeni, vesi_sulku, kaiuttimet, venttiili, ohitetut, kuulutus_vali_s, aanenvoimakkuus}, vahvistettu? (1.167.0: pois kesken hälytyksen, vain kun kaikki hälyttäjät ovat tavoittamattomia)}
     "palo_testaa",     # {huone?} testikuulutus kaiuttimiin ilman hälytystä
     "vesi_avaa",       # vesiventtiili auki (vuodon jälkeen)
     "vesi_sulje",      # vesiventtiili kiinni käsin
@@ -771,17 +779,22 @@ HALLINTA_TOIMINNOT = (
     # ── 🔊 Kaiuttimet (Niko 27.12.2026, kaiuttimet.py; HALLINTA 138 ennallaan, palvelin tunnistaa integraation versiosta 1.161.0). Ei Bluetooth-osoitteita. ──
     "kaiuttimet_tila",     # {} → {kaiuttimet_tila: {tila, kaiuttimet, halytys, …}}; vain luku
     "kaiuttimet_asenna",   # {vahvistettu: true} → {aloitettu}; asennus, päivitys, käynnistys ja avain taustalla
-    "kaiuttimet_asetukset",  # {sauna_kaikkiin?, hiljaiset?: {alku, loppu}|null} → {asetukset}
+    "kaiuttimet_asetukset",  # {sauna_kaikkiin?, hiljaiset?: {alku, loppu}|null, tapahtumat?: [avain]} → {asetukset}
     "kaiutin_haku",        # {kesto_s?} → {tehtava}
     "kaiutin_tehtava",     # {id, peru?} → {tehtava}
     "kaiutin_liita",       # {loyto, nimi, huone, ylita_suositus?} → {tehtava}
     "kaiutin_aseta",       # {tunnus, nimi?, huone?, viive_ms?, pida_hereilla?: true|false} → {kaiutin}
     "kaiutin_ohjaa",       # {tunnus, voimakkuus?, mykistetty?} → {kaiutin}
-    "kaiutin_kokeile",     # {tunnus} → {kaiutin}
+    "kaiutin_kokeile",     # {tunnus} → {kaiutin}; {luettelo: true, kieli?} → {kuulutukset}; {tunnus|"kaikki", aani, kieli?} → {kokeilu}; {aani, tapahtuma: true} → {tapahtuma}
     "kaiutin_yhdessa_tila",   # {} → {yhdessa: {soittimet: [{media_player, nimi, tila: paalla|pois|ei_tue|ei_tarjolla, soi, kaytossa, ryhmassa, viive_ms, sama_laite}], tyo}}; vain luku
     "kaiutin_yhdessa_aseta",  # {media_player, paalla, vahvistettu} → {aloitettu}; koe taustalla, epäonnistunut palautetaan
     "kaiutin_yhdessa_viive",  # {media_player, viive_ms: 0–5000} → {viive_ms}
-    "kaiutin_kunto",       # {tunnus} → {kunto: {havainnot: [{taso: ei|od|ok, teksti}], teksti}}; vain luku
+    # ── 🔘 Kytkinten yhteydet ja painallukset (1.168.0, kytkinyhteydet.py). Vain luku ja kuuntelu; painallukset enintään 7 vrk ja vain omistajalle. ──
+    "kytkin_yhteydet",        # {} → {kytkin_yhteydet: {kuuntelu, kytkimet, ryhmat, automaatiot, painallukset}}
+    "kytkin_kokeilu",         # {laite_id?, lue_yhteydet?} → {kytkin_kokeilu}: 60 s kuuntelu; lue_yhteydet lukee valitun kytkimen taulukon sen painalluksesta
+    "kytkin_kokeilu_tila",    # {id, versio?} → {kytkin_kokeilu}; sama versio odottaa uutta painallusta enintään 5 s
+    "kytkin_seuranta",        # {kaytossa} → {kytkin_seuranta}; pois poistaa kertyneet painallukset
+    "kaiutin_kunto",       # {tunnus} → {kunto: {havainnot: [{taso: ei|od|ok, teksti}], teksti}}; {kaikki: true} → {bluetooth} ilman osoitteita ja nimiä; vain luku
     "kaiutin_yhdista",     # {tunnus} → {tehtava}
     "kaiutin_katkaise",    # {tunnus} → {kaiutin}
     "kaiutin_unohda",      # {tunnus, vahvistus: true} → {poistettu}

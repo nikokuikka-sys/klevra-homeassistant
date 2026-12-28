@@ -114,3 +114,7 @@ def test_lisaosan_tiedoissa_on_kodin_vyohyke():
     koti = types.SimpleNamespace(data={}, config=types.SimpleNamespace(time_zone="Europe/Helsinki"))
     assert ns["_lisaosa_tiedot"](koti)["aikavyohyke"] == "Europe/Helsinki"
     assert "aikavyohyke" not in ns["_lisaosa_tiedot"](types.SimpleNamespace(data={}))
+    assert "kuittaamatta" not in ns["_lisaosa_tiedot"](koti)
+    tieto = {"palo": None, "vuodot": []}
+    koti.data["klevra_paloturva"] = types.SimpleNamespace(kuittaamatta=lambda: tieto)
+    assert ns["_lisaosa_tiedot"](koti)["kuittaamatta"] == tieto

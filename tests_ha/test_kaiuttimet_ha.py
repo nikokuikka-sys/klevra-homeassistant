@@ -25,11 +25,17 @@ def kaiutin(tunnus, osoite, soitin, nimi="Koe", kuuluu=True):
             "soitin": {"yhdistetty": True, "tunnus": soitin, "valmistaja": "Klevra Home", "malli": f"Esimerkki ({tunnus})"}, "halytys": {"kuuluu": kuuluu, "syy": None, "selite": "x"}, "virhe": None, "uusi_yritys_s": None}
 
 
+AANET = [("sauna_lammin", "sauna", "Sauna", "Sauna on lämmin", "sauna"), ("sauna_lampenee", "sauna", "Sauna", "Sauna lämpenee", "sauna"),
+         ("pesukone_valmis", "kodinkoneet", "Kodinkoneet", "Pesukone on valmis", "muu"), ("palo_savu", "halytykset", "Hälytykset", "Palohälytys! Savua havaittu", "palo"),
+         ("vesivuoto", "halytykset", "Hälytykset", "Vesivuoto", "vesi")]
+
+
 class Lisaosa:
     def __init__(self):
         self.avain, self.rajapinta, self.pyynnot, self.viive, self.wav_koodi = AVAIN, 1, [], 0, 200
         self.bt, self.varoitus, self.torjuu, self.kunto = None, None, False, None
         self.sovittimet = [{"tunnus": "hci0", "paalla": True, "huomautus": None}]
+        self.aanet, self.valmiit, self.kokeiluvirhe, self.puhuttava = True, set(), None, True        # aanet False = vanha lisäosa: 404 ei_loydy
         self.kaiuttimet = [kaiutin("k_1", OSOITE_1, "soitin-1"), kaiutin("k_2", OSOITE_2, "soitin-2")]
         self.loydetyt = [{"osoite": OSOITE_1, "osoite_lyhyt": OSOITE_1[-5:], "nimi": "Koe", "kuuluvuus": "hyva", "lisatty": False},
                          {"osoite": OSOITE_2, "osoite_lyhyt": OSOITE_2[-5:], "nimi": "Koe", "kuuluvuus": "heikko", "lisatty": True}]
@@ -47,10 +53,24 @@ class Lisaosa:
         if polku == "/tila":
             return web.json_response({"rajapinta": self.rajapinta, "bluetooth_virhe": self.bt, "sovittimet": self.sovittimet, "kaiuttimet": self.kaiuttimet, "haku": None,
                                       "musiikki": {"tila": "yhdistetty", "selite": "ok"}, "halytys": {"kaikki_kuuluvat": True, "ei_kuulu": [], "palo_kaynnissa": False}})
+        if polku == "/aanet" and self.aanet:
+            return web.json_response({"kieli": p.query["kieli"], "kielet": ["fi", "sv"], "aanet": [
+                {"avain": a, "ryhma": r, "ryhman_nimi": n, "nimi": t, "laji": laji, "teksti": t + ".", **({"puhuttava": f"Tämä on palohälytyksen testi. {t}." if laji == "palo" else t + "."} if self.puhuttava else {}),
+                 "valmis": a in self.valmiit} for a, r, n, t, laji in AANET]})
+        if self.aanet and polku.endswith("/kokeile") and (p.query.get("aani") or not aani and runko and json.loads(runko).get("aani")):
+            if self.kokeiluvirhe:
+                return web.json_response({"virhe": {"koodi": self.kokeiluvirhe, "viesti": "Kaiuttimessa on kuulutus käynnissä.", "ohje": None}}, status=409)
+            avain = p.query.get("aani") or json.loads(runko)["aani"]
+            return web.json_response({"kokeilu": {"aani": avain, "kieli": "fi", "soi": "valmis" if avain in self.valmiit else "puhe", "kesto_s": 3.4,
+                                                  "kaiuttimet": [{"tunnus": "k_1", "nimi": "Koe", "kuuluu": True, "syy": None, "selite": None}]}})
         if polku == "/kuulutus":
+            avain = not aani and self.aanet and json.loads(runko).get("avain")
+            if avain and avain not in self.valmiit and json.loads(runko)["laji"] != "palo":
+                return web.json_response({"virhe": {"koodi": "aani_puuttuu", "viesti": "Ääntä ei ole.", "ohje": None}}, status=409)
             if aani and self.wav_koodi != 200:
                 return web.json_response({"virhe": {"koodi": "vaara_pyynto", "viesti": "Ei käy.", "ohje": None}}, status=self.wav_koodi)
-            return web.json_response({"kaiuttimet": [{"tunnus": "k_1", "kuuluu": True}, {"tunnus": "k_2", "kuuluu": False, "syy": "varattu"}], "varoitus": self.varoitus})
+            return web.json_response({"kaiuttimet": [{"tunnus": "k_1", "kuuluu": True}, {"tunnus": "k_2", "kuuluu": False, "syy": "varattu"}], "varoitus": self.varoitus,
+                                      **({"valmis": bool(avain) and avain in self.valmiit} if self.aanet else {})})
         if polku == "/palo/ohi":
             return web.json_response({"palo_kaynnissa": False})
         if polku == "/haku" or polku.startswith("/tehtavat/"):
@@ -615,6 +635,186 @@ async def test_puhe_home_assistantin_puhepalvelusta(hass, kieli):
     assert await K.puhe_wav(hass, ("speak", "tts.puuttuu"), "Sauna") is None
 
 
+# ── Valmiit kuulutukset ──────────────────────────────────────────────────
+
+@pytest.fixture
+def puhuja(hass, monkeypatch):
+    """Kodin puhepalvelu: kirjaa puhutut tekstit."""
+    puhutut = []
+
+    async def puhe(_hass, moottori, t, kieli):
+        puhutut.append((t, kieli))
+        return _wav() if moottori else None
+    monkeypatch.setattr(K, "puhe_wav", puhe)
+    monkeypatch.setitem(hass.data, "klevra_paloturva", types.SimpleNamespace(puhe=lambda: ("speak", "tts.x"), kaiuttimet=lambda: ([], []), p=types.SimpleNamespace(aktiivinen=False)))
+    return puhutut
+
+
+async def test_kuulutusten_luettelo(hass, yhdistetty, puhuja):
+    t = yhdistetty
+    t.l.valmiit = {"pesukone_valmis"}
+    assert (await aja(t, "kaiuttimet_asetukset", tapahtumat=["pesukone_valmis"]))[1]["asetukset"]["tapahtumat"] == ["pesukone_valmis"]
+    ok, d = await aja(t, "kaiutin_kokeile", luettelo=True)
+    x = d["kuulutukset"]
+    assert ok and (x["kieli"], x["kielet"], x["puhepalvelu"]) == ("fi", ["fi", "sv"], True) and [r["ryhma"] for r in x["ryhmat"]] == ["sauna", "kodinkoneet", "halytykset"]
+    rivit = {k["avain"]: (k["valmis"], k["valittavissa"], k["kaytossa"]) for r in x["ryhmat"] for k in r["kuulutukset"]}
+    assert rivit == {"sauna_lammin": (False, False, None), "sauna_lampenee": (False, False, None), "pesukone_valmis": (True, True, True), "palo_savu": (False, False, None),
+                     "vesivuoto": (False, False, None)}        # kriittinen: kuulutetaan aina, ei valita
+    hass.data.pop("klevra_paloturva")
+    assert (await aja(t, "kaiutin_kokeile", luettelo=True))[1]["kuulutukset"]["puhepalvelu"] is False
+
+
+async def test_kuuntelu_aanitteella_tai_puheella(yhdistetty, puhuja):
+    t = yhdistetty
+    t.l.valmiit = {"sauna_lammin"}
+    ok, d = await aja(t, "kaiutin_kokeile", tunnus="kaikki", aani="sauna_lammin")
+    assert ok and d["kokeilu"] == {"aani": "sauna_lammin", "kieli": "fi", "soi": "valmis", "harjoitus": False, "kesto_s": 3.4,
+                                   "kaiuttimet": [{"tunnus": "k_1", "nimi": "Koe", "kuuluu": True, "syy": None, "selite": None}]}
+    assert t.l.pyynnot[-1] == ("POST", "/kaiuttimet/kaikki/kokeile", {"aani": "sauna_lammin", "kieli": "fi"}, None) and puhuja == []
+    ok, d = await aja(t, "kaiutin_kokeile", tunnus="k_1", aani="palo_savu", kieli="sv")
+    assert ok and d["kokeilu"]["soi"] == "puhe" and puhuja == [("Tämä on palohälytyksen testi. Palohälytys! Savua havaittu.", "sv")]
+    assert t.l.pyynnot[-1] == ("POST", "/kaiuttimet/k_1/kokeile", {"aani": "palo_savu", "kieli": "sv"}, _wav())
+    assert t.l.kuulutukset() == []                    # kuuntelu ei koskaan ole hälytys eikä oikea kuulutus
+
+
+async def test_kuuntelun_virheet(hass, yhdistetty, puhuja):
+    t = yhdistetty
+    for tiedot in ({"tunnus": "k_1", "aani": "ei_ole"}, {"tunnus": "k_1", "aani": "../x"}, {"tunnus": "k_1", "aani": "sauna_lammin", "kieli": "suomi"}, {"aani": "sauna_lammin"}):
+        ok, d = await aja(t, "kaiutin_kokeile", **tiedot)
+        assert not ok and d["syy"] == "vaara_pyynto", tiedot
+    t.l.kokeiluvirhe = "kaynnissa"
+    ok, d = await aja(t, "kaiutin_kokeile", tunnus="k_1", aani="sauna_lammin")
+    assert not ok and d["syy"] == "kaynnissa"
+    hass.data["klevra_paloturva"].puhe = lambda: None
+    ok, d = await aja(t, "kaiutin_kokeile", tunnus="k_1", aani="sauna_lammin")
+    assert not ok and d["syy"] == "aani_puuttuu" and d["viesti"]
+    # Palohälytystä ei lueta ilman testin alkua.
+    hass.data["klevra_paloturva"].puhe = lambda: ("speak", "tts.x")
+    t.l.puhuttava = False
+    puhuja.clear()
+    ok, d = await aja(t, "kaiutin_kokeile", tunnus="k_1", aani="palo_savu")
+    assert not ok and d["syy"] == "aani_puuttuu" and puhuja == []
+    # Vanha lisäosa soittaisi pelkän merkkiäänen: sitä ei kutsuta.
+    t.l.aanet = False
+    t.l.pyynnot.clear()
+    ok, d = await aja(t, "kaiutin_kokeile", tunnus="k_1", aani="sauna_lammin")
+    assert not ok and d["syy"] == "lisaosa_vanha" and [x[1] for x in t.l.pyynnot] == ["/aanet"]
+    ok, d = await aja(t, "kaiutin_kokeile", luettelo=True)
+    assert not ok and d["syy"] == "lisaosa_vanha"
+
+
+async def test_tapahtuma_vain_valittuna_ja_hiljaisten_tuntien_ulkopuolella(yhdistetty, puhuja, monkeypatch):
+    t = yhdistetty
+    t.l.valmiit = {"pesukone_valmis"}
+
+    async def soi(avain):
+        t.l.pyynnot.clear()
+        ok, d = await aja(t, "kaiutin_kokeile", aani=avain, tapahtuma=True)
+        assert ok
+        return d["tapahtuma"]["syy"], [x[2:] for x in t.l.kuulutukset()]
+    monkeypatch.setattr(t.k, "_hiljaista", lambda: False)
+    assert await soi("pesukone_valmis") == ("pois", [])                                  # oletus
+    for vaara in (["palo_savu"], ["sauna_lammin"], ["vesivuoto"], "pesukone_valmis", [1]):
+        assert not (await aja(t, "kaiuttimet_asetukset", tapahtumat=vaara))[0], vaara
+    assert (await aja(t, "kaiuttimet_asetukset", tapahtumat=["pesukone_valmis"]))[0]
+    assert await soi("palo_savu") == ("pois", [])
+    assert await soi("pesukone_valmis") == (None, [({"laji": "muu", "avain": "pesukone_valmis", "kieli": "fi"}, None)]) and puhuja == []
+    assert await soi("vesivuoto") == ("pois", [])                                         # kriittinen ei kulje valinnaisten kautta
+    monkeypatch.setattr(t.k, "_hiljaista", lambda: True)
+    assert await soi("pesukone_valmis") == ("hiljaiset_tunnit", [])
+    await t.k.lataa()                                                                    # valinta säilyy
+    assert t.k.asetukset["tapahtumat"] == ["pesukone_valmis"] and t.k.asetukset["sauna_kaikkiin"] is True
+
+
+async def test_palon_aanite_ja_vanha_lisaosa(yhdistetty):
+    t = yhdistetty
+    t.l.valmiit = {"palo_savu"}
+    x = await t.k.laheta("palo", avain="palo_savu", huoneet=["Keittiö"], halytys="1")
+    assert x.valmis is True and t.l.kuulutukset()[-1][2] == {"laji": "palo", "halytys": "1", "avain": "palo_savu", "kieli": "fi", "huoneet": ["Keittiö"]}
+    assert (await t.k.laheta("palo", avain="palo_haka")).valmis is False                 # hälytysääni soi, puhe tulee perään
+    await t.k.laheta("palo", _wav(), avain="palo_savu", huoneet=["Keittiö", "Eteinen"], halytys="1")
+    assert t.l.kuulutukset()[-1][2:] == ({"laji": "palo", "halytys": "1", "avain": "palo_savu", "kieli": "fi", "huoneet": "Keittiö,Eteinen"}, _wav())      # avain kyselyssä, puhe rungossa
+    t.l.aanet = False
+    assert (await t.k.laheta("palo", avain="palo_savu")).valmis is False
+
+
+async def test_palon_testikuulutus_ilman_tiedostoja_puhuu_kerran(yhdistetty, puhuja):
+    t = yhdistetty
+    for vanha in (False, True):
+        t.l.aanet = not vanha
+        t.l.pyynnot.clear()
+        assert (await t.k.kuuluta("muu", "Testi", puhe=("speak", "tts.x"), avain="palo_testi", huoneet=["Eteinen"]))["k_1"] is None
+        assert [x[3] for x in t.l.kuulutukset()][-1] == _wav() and len(t.l.kuulutukset()) == (1 if vanha else 2)     # uusi vastasi ensin 409: mitään ei soinut
+
+
+async def test_sauna_aanitteella(sauna):
+    sauna.t.l.valmiit = {"sauna_lammin"}
+    await sauna.kuuluta("Sauna on lämmin!", "media_player.keittio")
+    assert await sauna.odota() == [{"laji": "sauna", "kaiuttimet": "k_1,k_2", "avain": "sauna_lammin", "kieli": "fi"}]
+    # Oma teksti, jolla ei ole äänitettä, luetaan puhepalvelulla sellaisenaan.
+    await sauna.kuuluta("Sauna on nyt lämmin, tule saunaan", "media_player.keittio")
+    assert (await sauna.odota())[-1] == {"laji": "sauna", "kaiuttimet": "k_1,k_2"}
+
+
+# ── Bluetoothin luvut ────────────────────────────────────────────────────
+
+async def test_bluetoothin_luvut_ilman_osoitteita_ja_nimia(hass, yhdistetty, monkeypatch):
+    from homeassistant.components import bluetooth
+    from homeassistant.helpers import device_registry
+
+    t = yhdistetty
+    t.l.sovittimet = [{"tunnus": "hci0", "osoite": "00:00:5E:00:53:01", "nimi": "Koti", "vayla": "uart", "paalla": True, "yhdistetty": 1, "lisatty": 2, "suositus": 1}]
+    t.l.kaiuttimet[0]["sovitin"], t.l.kaiuttimet[0]["akku"], t.l.kaiuttimet[0]["nimi"], t.l.kaiuttimet[1]["nimi"] = "hci0", 80, "Nikon sauna", "Bluetooth kaiutin"
+    t.l.kaiuttimet[1] |= {"yhteys": {"taso": "heikko", "selite": "x", "neuvo": "lahemmas", "signaali_db": -8, "linkin_laatu": 200, "katkoja_min": 3},
+                          "bluetooth": {"profiili": "a2dp_sink", "puhelutila": False, "koodekki": "sbc", "bitpool": 53, "bitpool_nyt_enintaan": 38, "lahetys_kbit": 400, "signaali_db": None}}
+    t.l.kunto = {"havainnot": [{"taso": "ok", "teksti": "Kunnossa."}, {"taso": "od", "teksti": "Kaiutin Nikon sauna on kaukana."}], "teksti": "x", "luvut": {
+        "profiili": "a2dp-sink", "koodekki": "sbc", "bitpool": 35, "rssi": None, "vayla": "uart", "wifi": True, "soitto_s": 600, "radio": "outo", "osoite": OSOITE_1,
+        "tilanteet": {"haku": {"s": 1}}, "vuorokausi": {"katkoja": 2, "soitto_s": 3600, "hairioita_s": 5, "seurattu_h": 24}}}
+
+    def skanneri(source, adapter, nimi, haku):
+        return types.SimpleNamespace(source=source, adapter=adapter, name=nimi, current_mode=types.SimpleNamespace(value=haku), requested_mode=None, scanning=True, discovered_devices=[1, 2])
+    oma, slzb = skanneri("00:00:5E:00:53:01", "hci0", "hci0 (00:00:5E:00:53:01)", "active"), skanneri("00:00:5E:00:53:09", "00:00:5E:00:53:09", "SLZB-06 Nikon koti", "passive")
+    anturi = "00:00:5E:00:53:77"
+    monkeypatch.setattr(bluetooth, "async_current_scanners", lambda _h: [slzb, oma])
+    monkeypatch.setattr(bluetooth, "async_scanner_devices_by_address", lambda _h, a, c: [
+        types.SimpleNamespace(scanner=s, advertisement=types.SimpleNamespace(rssi=r)) for s, r in ((oma, -90), (slzb, -61))] if (a, c) == (anturi, False) else [])
+    e = MockConfigEntry(domain="koe")
+    e.add_to_hass(hass)
+    dr = device_registry.async_get(hass)
+    d = dr.async_get_or_create(config_entry_id=e.entry_id, connections={("bluetooth", anturi)}, name="Nikon anturi")
+    dr.async_get_or_create(config_entry_id=e.entry_id, connections={("bluetooth", "00:00:5E:00:53:78")}, name="Ei kuulu")
+    ok, x = await aja_bt(t)
+    assert ok and "00:5" not in json.dumps(x).upper() and "Nikon" not in json.dumps(x)
+    assert x["sovittimet"] == [{"nro": 1, "vayla": "uart", "paalla": True, "yhdistetty": 1, "lisatty": 2, "suositus": 1}]
+    a, b = x["kaiuttimet"]
+    assert (a["tunnus"], a["akku"], a["sovitin"], a["tila"], a["koodekki"], a["luvut"]["bitpool"], a["luvut"]["rssi"], a["luvut"]["radio"], a["luvut"]["signaali_db"]) \
+        == ("k_1", 80, 1, "musiikki", "sbc", 35, None, None, None)
+    assert a["vuorokausi"] == {"katkoja": 2, "soitto_s": 3600, "hairioita_s": 5, "seurattu_h": 24} and a["havainnot"] == [{"taso": "ok", "teksti": "Kunnossa."}]
+    from custom_components.klevra.bluetoothkunto import nimeton
+    assert nimeton("Kaiutin on kaukana.", ["Kaiutin", "Bluetooth kaiutin", "", None]) and not nimeton("nikon SAUNA katkesi", ["Nikon sauna"])
+    assert (a["yhteys"], a["neuvo"]) == (None, None) and (b["yhteys"], b["neuvo"], b["tila"], b["koodekki"]) == ("heikko", "lahemmas", "musiikki", "sbc")       # lisäosa 0.2.1
+    assert [b["luvut"][n] for n in ("bitpool", "bitpool_nyt_enintaan", "lahetys_kbit", "signaali_db", "katkoja_min", "laadun_pudotuksia")] == [53, 38, 400, -8, 3, None]
+    assert b["havainnot"] is None and set(b["vuorokausi"].values()) == {None}          # mittausta ei saatu: ei tiedossa
+    assert x["kuuntelijat"] == [
+        {"nro": 1, "laji": "oma", "sovitin": "hci0", "merkki": None, "haku": "active", "kuuntelee": True, "kaiuttimien_sovitin": 1, "laitteita": 2},
+        {"nro": 2, "laji": "verkossa", "sovitin": None, "merkki": "slzb", "haku": "passive", "kuuntelee": True, "kaiuttimien_sovitin": None, "laitteita": 2}]
+    assert x["anturit"] == [{"laite_id": d.id, "rssi": {"1": -90, "2": -61}}]
+    # Lisäosa ei vastaa: kuuntelijat tulevat silti, kaiuttimista ei väitetä mitään.
+    t.k._avain = None
+    ok, x = await aja_bt(t)
+    assert ok and x["kaiuttimet"] is None and x["sovittimet"] is None and len(x["kuuntelijat"]) == 2
+
+    def rikki(_h):
+        raise RuntimeError
+    monkeypatch.setattr(bluetooth, "async_current_scanners", rikki)
+    assert (await aja_bt(t))[1]["kuuntelijat"] is None
+
+
+async def aja_bt(t):
+    ok, d = await t.h.suorita("kaiutin_kunto", {"kaikki": True})
+    return ok, d["bluetooth"]
+
+
 # ── Sauna ────────────────────────────────────────────────────────────────
 
 @pytest.fixture
@@ -699,14 +899,14 @@ async def test_sauna_asetus_ja_hiljaiset_tunnit(hass, sauna, monkeypatch):
     nyt = dt.now()
     monkeypatch.setattr(dt, "now", lambda *_a: nyt.replace(hour=23, minute=30))
     ok, r = await aja(t, "kaiuttimet_asetukset", hiljaiset={"alku": "23:00", "loppu": "07:00"})
-    assert ok and r["asetukset"] == {"sauna_kaikkiin": True, "hiljaiset": {"alku": "23:00", "loppu": "07:00"}} and await soi() == 0
+    assert ok and r["asetukset"] == {"sauna_kaikkiin": True, "hiljaiset": {"alku": "23:00", "loppu": "07:00"}, "tapahtumat": []} and await soi() == 0
     monkeypatch.setattr(dt, "now", lambda *_a: nyt.replace(hour=12, minute=0))
     assert await soi() == 1
     assert (await aja(t, "kaiuttimet_asetukset", sauna_kaikkiin=False))[0] and await soi() == 0
     # Tallentuu, ja näkyy tilassa.
     uusi = K.Kaiuttimet(hass)
     await uusi.lataa()
-    assert uusi.asetukset == {"sauna_kaikkiin": False, "hiljaiset": {"alku": "23:00", "loppu": "07:00"}}
+    assert uusi.asetukset == {"sauna_kaikkiin": False, "hiljaiset": {"alku": "23:00", "loppu": "07:00"}, "tapahtumat": []}
     assert (await aja(t, "kaiuttimet_tila"))[1]["kaiuttimet_tila"]["asetukset"]["sauna_kaikkiin"] is False
     for huono in ({}, {"sauna_kaikkiin": "ei"}, {"hiljaiset": {"alku": "25:00", "loppu": "07:00"}}, {"sauna_kaikkiin": True, "muu": 1}):
         assert (await aja(t, "kaiuttimet_asetukset", **huono))[1]["syy"] == "vaara_pyynto"

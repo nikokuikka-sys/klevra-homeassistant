@@ -109,7 +109,7 @@ class Lisaosa:
         self.tulos = {t: None if t in kuuluu else syy for t in ("k_1", "k_2")}
         self.virhe, self._omat, self.kesken, self.varoitus = virhe, omat, kesken, varoitus
         self._puhe, self.virheita, self.viive, self.vastaa = puhe, virheita, viive, True
-        self.kutsut, self.tiedot = [], []
+        self.kutsut, self.tiedot, self.valmis, self.tapahtumat, self.ei_lajit = [], [], False, [], ()
 
     def omat(self):
         if isinstance(self._omat, Exception):
@@ -129,11 +129,15 @@ class Lisaosa:
             await self.kuittaa()
         return self._puhe
 
-    async def kuuluta(self, laji, t, puhe=None):
+    async def kuuluta(self, laji, t, puhe=None, avain=None, huoneet=(), voimakkuus=None):
         self.kutsut.append((laji, t))
+        self.tiedot.append({"avain": avain, "huoneet": huoneet, "voimakkuus": voimakkuus})
         return await self._vastaus()
 
-    async def laheta(self, laji, aani, **tiedot):
+    async def laheta(self, laji, aani=None, **tiedot):
+        if laji in self.ei_lajit or (laji == "vesi" and aani is None and not self.valmis):
+            self.kutsut.append((laji, "ei"))
+            raise K.EiVastaa("409")
         self.kutsut.append((laji, aani))
         self.tiedot.append(tiedot)
         return await self._vastaus()
@@ -145,11 +149,20 @@ class Lisaosa:
         if self.virhe and self.virheita:
             self.virheita -= 1
             raise self.virhe
-        return self.tulos
+        t = K.Tulos(self.tulos)
+        t.valmis = self.valmis
+        return t
+
+    def ilmoita_tapahtuma(self, avain, huoneet=(), viive_s=0):
+        self.tapahtumat.append((avain, list(huoneet)))
 
     async def palo_ohi(self, halytys, jatkuu=lambda: True):
         if jatkuu():
             self.kutsut.append(("ohi", halytys))
+
+    async def vesi_ohi(self, jatkuu=lambda: True):
+        if jatkuu():
+            self.kutsut.append(("vesi_ohi",))
 
 
 @pytest.fixture(autouse=True)
@@ -182,7 +195,9 @@ def test_palo_kuuluu_kaikista_eika_mistaan_kahdesti():
     hass, _pt = palo(l)
     # Hälytysääni heti, puhe perään.
     assert l.kutsut == [HILJAA, PUHUU]
-    assert l.tiedot == [{"voimakkuus": 100, "halytys": str(int(T.Kello.t)), "vali_s": 30}] * 2
+    pohja = {"voimakkuus": 100, "halytys": str(int(T.Kello.t)), "vali_s": 30}
+    # Avain myös puheen mukana: lisäosa soittaa niistä vain toisen.
+    assert l.tiedot == [{**pohja, "avain": "palo_savu", "huoneet": _pt.p.huoneet()}] * 2
     assert kohteet(hass) == [["media_player.keittio"]]
     assert "media_player.olohuone" not in tasot(hass)      # voimakkuutta ei nosteta kahdesta paikasta
 
@@ -251,7 +266,7 @@ def test_kuittaus_palauttaa_lisaosan_eika_pysayta_sen_musiikkia():
     l = Lisaosa()
     hass, pt = palo(l)
     T.aja(hass, pt.kuittaa())
-    assert l.kutsut[-1] == ("ohi", str(int(T.Kello.t)))
+    assert l.kutsut[-2] == ("ohi", str(int(T.Kello.t))) and l.kutsut[-1] == ("muu", T.P.KERRAN["halytys_kuitattu"])
     assert T.kutsut(hass, "media_player", "media_stop")[0][2]["entity_id"] == ["media_player.keittio"]
 
 
@@ -265,13 +280,16 @@ def test_varatien_kaiutin_pysaytetaan_ja_voimakkuus_palaa():
 def test_kuittaus_puheen_teon_aikana_ei_soita_puhetta():
     l = Lisaosa(kesken="puhe")
     hass, _pt = palo(l)
-    assert PUHUU not in l.kutsut and l.kutsut[-1][0] == "ohi" and kohteet(hass) == [["media_player.keittio"]]
+    assert PUHUU not in l.kutsut and "ohi" in [k[0] for k in l.kutsut] and kohteet(hass) == [["media_player.keittio"]] * 2       # toinen on «kuitattu»
+    assert l.kutsut.index(("muu", T.P.KERRAN["halytys_kuitattu"])) > [k[0] for k in l.kutsut].index("ohi")
 
 
 def test_kuittaus_lahetyksen_aikana_perutaan_uudelleen():
     l = Lisaosa(kesken="aikana", virhe=K.EiVastaa("x"))
     hass, _pt = palo(l)
-    assert l.kutsut[0] == HILJAA and [k[0] for k in l.kutsut].count("ohi") == 2 and kohteet(hass) == [["media_player.keittio"]]
+    assert l.kutsut[0] == HILJAA and [k[0] for k in l.kutsut].count("ohi") == 2
+    assert kohteet(hass) == [["media_player.keittio"], ["media_player.keittio"], ["media_player.olohuone"]]       # palo, sitten «kuitattu», jota lisäosa ei soittanut
+    assert [k[2]["message"] for k in T.kutsut(hass, "tts", "speak")][1:] == [T.P.KERRAN["halytys_kuitattu"]] * 2
 
 
 def test_hidas_lisaosa_varatie_alkaa_ennen_vastausta(monkeypatch):
@@ -310,6 +328,104 @@ def test_toisto_lahtee_puheen_kanssa_kerralla():
     l.kutsut.clear()
     toisto(hass)
     assert l.kutsut == [PUHUU]
+
+
+def test_aanitetty_palokuulutus_korvaa_puheen():
+    l = Lisaosa()
+    l.valmis = True
+    hass, _pt = palo(l)
+    assert l.kutsut == [HILJAA] and kohteet(hass) == [["media_player.keittio"]]
+    l.kutsut.clear()
+    toisto(hass)
+    assert l.kutsut == [HILJAA] and l.tiedot[-1]["avain"] == "palo_savu"
+    # Tiedosto katosi: puhe tulee taas perään.
+    l.valmis = False
+    l.kutsut.clear()
+    toisto(hass)
+    assert l.kutsut == [HILJAA, PUHUU]
+
+
+def test_tapahtumat_lahtevat_lisaosalle_mutta_eivat_esta_ilmoitusta():
+    l = Lisaosa()
+    hass, pt = T.koti()
+    hass.data["klevra_kaiuttimet"] = l
+    testi = {"aihe": "palo_testi", "otsikko": "x", "teksti": "y", "kriittinen": False}
+    pt._ilmoita(testi, pt.p.asetukset)
+    assert l.tapahtumat == [("palovaroitin_testi", [])]
+    l.ilmoita_tapahtuma = None                       # rikki: ilmoitus tehdään silti
+    n = len(pt.ilmoitukset)
+    pt._ilmoita(testi, pt.p.asetukset)
+    assert len(pt.ilmoitukset) == n + 1
+
+
+VUOTO = "binary_sensor.kph_vuoto"
+
+
+def vesi(lisaosa, **koti):
+    hass, pt = T.koti(venttiili=False, **koti)
+    hass.data["klevra_kaiuttimet"] = lisaosa
+    lisaosa.kuittaa = lambda: pt.kuittaa_vuoto([VUOTO])
+    hass.aseta(VUOTO, "on")
+    T.aja(hass)
+    return hass, pt
+
+
+def test_vesivuoto_lisaosan_aanitteena_ja_kuittaus_hiljentaa_ennen_kuulutusta():
+    l = Lisaosa(); l.valmis = True
+    hass, pt = vesi(l)
+    assert l.kutsut == [("vesi", None)] and l.tiedot == [{"avain": "vesivuoto", "huoneet": ["Kylpyhuone"], "voimakkuus": 80, "vali_s": 30}]
+    assert kohteet(hass) == [["media_player.keittio"]] and "media_player.olohuone" not in tasot(hass)
+    T.sekunnit(hass, pt, 30)
+    assert l.kutsut == [("vesi", None)] * 2
+    l.kutsut.clear()
+    T.aja(hass, pt.kuittaa_vuoto([VUOTO]))
+    assert l.kutsut == [("vesi_ohi",), ("muu", T.P.KERRAN["halytys_kuitattu"])] and l.tiedot[-1]["avain"] == "halytys_kuitattu" and l.tiedot[-1]["voimakkuus"] == 60
+
+
+def test_vesivuoto_puheella_kun_aanite_tai_laji_puuttuu():
+    l = Lisaosa()
+    assert kohteet(vesi(l)[0]) == [["media_player.keittio"]] and l.kutsut == [("vesi", "ei"), ("vesi", b"WAV")]
+    l = Lisaosa(); l.ei_lajit = ("vesi",)                          # lisäosa ennen versiota 0.3.0
+    assert kohteet(vesi(l)[0]) == [["media_player.keittio"]] and l.kutsut == [("vesi", "ei")] * 2 + [("muu", b"WAV")]
+    l = Lisaosa(); l.ei_lajit = ("vesi", "muu")                    # lisäosa ei vastaa: Home Assistant kuuluttaa
+    assert kohteet(vesi(l)[0]) == [["media_player.keittio"], ["media_player.olohuone"]]
+
+
+def test_vesivuodon_kuittaus_lahetyksen_aikana_perutaan():
+    l = Lisaosa(kesken="aikana"); l.valmis = True
+    hass, _pt = vesi(l)
+    assert l.kutsut.count(("vesi_ohi",)) == 2 and kohteet(hass)[0] == ["media_player.keittio"]
+    assert "vesivuoto" not in str([k[2]["message"] for k in T.kutsut(hass, "tts", "speak")][1:])
+
+
+def test_palo_kesken_vesikuulutuksen_lahetyksen():
+    l = Lisaosa()
+    hass, pt = T.koti(venttiili=False)
+    hass.data["klevra_kaiuttimet"] = l
+    vanha = l.laheta
+
+    async def laheta(laji, aani=None, **tiedot):
+        if laji == "vesi":
+            hass.aseta(SAVU, "on")                    # palo syttyy, kun vesikuulutus on matkalla
+        return await vanha(laji, aani, **tiedot)
+    l.laheta = laheta
+    hass.aseta(VUOTO, "on")
+    T.aja(hass)
+    assert pt.p.aktiivinen and pt.p.vuodot
+    assert ("vesi", b"WAV") not in l.kutsut and ("vesi_ohi",) in l.kutsut
+
+
+def test_uusi_halytys_peruu_kuittauksen_kuulutuksen():
+    l = Lisaosa()
+    hass, pt = palo(l)
+    l.kutsut.clear()
+
+    async def ohi(*_a, **_k):
+        l.kutsut.append("ohi")
+        hass.aseta("binary_sensor.makuuhuone_savu", "on")          # uusi hälytys ehtii väliin
+    l.palo_ohi = ohi
+    T.aja(hass, pt.kuittaa())
+    assert pt.p.aktiivinen and T.P.KERRAN["halytys_kuitattu"] not in [k[1] for k in l.kutsut if len(k) > 1] and T.P.KERRAN["halytys_kuitattu"] not in T.kuulutukset(hass)
 
 
 def test_kadonnut_vastaus_seuraava_kuulutus_myos_lisaosalle():

@@ -6,7 +6,8 @@ paremmin jos tulee palohälytys voisiko nämä varoittimet saada puhumaan että 
 se.»] Oletukset hyväksytty (AskUserQuestion «Hyväksyn»), jokaisen saa pois asetuksista.
 
 PALOHÄLYTYS, kun mikä tahansa palovaroitin (binary_sensor, device_class smoke, gas tai carbon_monoxide) laukeaa:
-  1. kaiuttimet kuuluttavat «Palohälytys! <Huone>: savua havaittu. Poistu asunnosta.» 30 s välein, kunnes kuitataan
+  1. kaiuttimet kuuluttavat «Palohälytys! <Huone>: savua havaittu. Poistu asunnosta.» 30 s välein, kunnes kuitataan.
+     🔴 1.167.0 (Niko 18.12.2026): varoittimen palautuminen ei enää lopeta hälytystä. Vain kuittaus lopettaa.
   2. kaikki valot 100 %
   3. ilmanvaihto ja puhaltimet pois (myös oppivat puhaltimet tauolle)
   4. kriittinen ilmoitus kaikille kodin käyttäjille
@@ -17,10 +18,10 @@ KUITTAUS
     vielä soisi. Varoittimen oma hiljennys tehdään laitteen omilla entiteeteillä, jos niitä on (`hiljennys()`).
   · Kuitattu varoitin ei laukaise uudelleen saman tapahtuman aikana. Tapahtuma päättyy, kun varoitin palaa tilaan
     «off». Uusi savuhavainto TOISESSA varoittimessa laukaisee hälytyksen uudelleen.
-  · Kun yksikään varoitin ei enää havaitse savua, tila palautuu itsestään: ilmanvaihto takaisin entiseen tilaan ja
+  · Kun hälytys on kuitattu eikä yksikään varoitin enää havaitse savua, tila palautuu itsestään: ilmanvaihto takaisin entiseen tilaan ja
     puhaltimet pois tauolta. Valot jäävät päälle (turvallisempi).
 
-VESIVUOTO: jos kodissa on vesiventtiili (valve.* tai venttiiliksi tunnistettu kytkin), vesi suljetaan vuodosta
+VESIVUOTO: kaiuttimet kuuluttavat vuodon, kunnes jokainen vuotanut anturi on kuitattu, vaikka anturi kuivuisi (1.167.0). Palo ohittaa. Jos kodissa on vesiventtiili (valve.* tai venttiiliksi tunnistettu kytkin), vesi suljetaan vuodosta
 automaattisesti. Venttiili pysyy kiinni, kunnes käyttäjä avaa sen (`vesi_avaa`).
 
 Kaikki tämä ajetaan kodissa: toimii myös nettikatkossa. Vain puhelinilmoitukset tarvitsevat internetin.
@@ -167,6 +168,12 @@ def kuulutus(laji, huoneet):
     return f"{OTSIKKO[laji]}! {huoneet_teksti(huoneet)}: {HAVAINTO[laji]}. Poistu asunnosta."
 
 
+def vesikuulutus(huoneet):
+    """Puhepalvelulle. Lisäosan äänite sanoo saman ja lisää huoneen omana lauseenaan."""
+    h = [x for x in huoneet if x]
+    return "Huomio! Huomio! Kiinteistössä on havaittu vesivuoto! " + (f"{huoneet_teksti(h)}. " if h else "") + "Tarkistakaa vuotokohta heti!"
+
+
 def testikuulutus(huone=None):
     return ("Tämä on Klevran palohälytyksen testi. Hälytyksessä kuulutus kuuluu näin: "
             + kuulutus("savu", [huone] if huone else []) + " Testi päättyi.")
@@ -185,6 +192,9 @@ class Paloturva:
       ("vesi_sulje", eid|None)  venttiili kiinni (eid = vuotanut anturi, None = käsin)
       ("vesi_avaa", None)       venttiili auki
       ("vuoto_hiljenna", [eid]) kuitattujen vuotoantureiden oma ääni pois (ei venttiiliä)
+      ("vuotokuulutus", None)   vesivuodon kuulutus
+      ("vuoto_hiljaisuus", None) vesivuodon kuulutus seis
+      ("kerran", avain)         kuittauksen jälkeen kerran: halytys_kuitattu tai halytys_ohi
       ("vuoto", eid)            vuotoanturi kastui (ilmoitus, ellei hälytin jo ilmoita siitä)
     """
 
@@ -211,20 +221,27 @@ class Paloturva:
         # 💧 HALLINTA 131: kuitatut vuotoanturit {eid: {aika, kuka}}. 🔴 Ei talteen: käynnistyksen jälkeen märkä anturi ilmoittaa uudelleen,
         # koska vuoto on voinut kuivua ja alkaa uudestaan sillä välin.
         self.vuoto_kuitatut = {}
+        # Kuittaamattomat vuodot {eid: {huone, aika, ohi}}. Talteen: hälytys jatkuu käynnistyksen jälkeen, kunnes se kuitataan. ohi = anturi on jo kuiva.
+        self.vuodot = {k: v for k, v in (t.get("vuodot") or {}).items() if isinstance(v, dict)} if isinstance(t.get("vuodot"), dict) else {}
+        self.vuoto_seuraava = 0.0
 
     def talteen(self):
         return {"asetukset": self.asetukset, "aktiivinen": self.aktiivinen, "alkoi": self.alkoi,
                 "laukaisijat": self.laukaisijat, "kuitatut": sorted(self.kuitatut), "kuitattu": self.kuitattu,
                 "kuittaaja": self.kuittaaja, "vaara": self.vaara, "toimet_paalla": self.toimet_paalla,
                 "tapahtuma": self.tapahtuma, "viimeksi": self.viimeksi, "vesi": self.vesi, "loki": self.loki[-LOKI_MAX:],
-                "testit": self.testit}
+                "testit": self.testit, "vuodot": self.vuodot}
 
     def _kirjaa(self, nyt, teko, **tieto):
         self.loki.append({"aika": int(nyt), "teko": teko, **{k: v for k, v in tieto.items() if v is not None}})
         self.loki = self.loki[-LOKI_MAX:]
 
-    def aseta(self, uudet):
-        self.asetukset = tarkista_asetukset(uudet, self.asetukset)
+    def aseta(self, uudet, vahvistettu=False):
+        """🔴 Paloturva ei mene pois käytöstä kuittaamattoman hälytyksen aikana ilman vahvistusta. HA-kerros tarkistaa vahvistuksen ja kuittaa hälytyksen."""
+        uudet = tarkista_asetukset(uudet, self.asetukset)
+        if self.asetukset["kaytossa"] and not uudet["kaytossa"] and (self.aktiivinen or self.vuodot) and not vahvistettu:
+            raise PaloVirhe("palo_kuittaamatta")
+        self.asetukset = uudet
 
     # ── Palo ─────────────────────────────────────────────────────────────────
 
@@ -253,7 +270,7 @@ class Paloturva:
             teksti = f"{HAVAINTO[laji].capitalize()}. Poistu asunnosta. Avaa Klevra Home kuitataksesi hälytyksen."
         elif aihe == "palo_kuitattu":
             otsikko = "🔕 Palohälytys kuitattu" + (" (väärä hälytys)" if self.vaara else "")
-            teksti = (f"Kuittasi: {self.kuittaaja}. " if self.kuittaaja else "") + "Kuulutus ja Klevran hälytys loppuivat."
+            teksti = (f"Kuittasi: {self.kuittaaja}. " if self.kuittaaja else "") + "Kuulutus ja Klevran hälytys loppuivat." + ("" if self.kuitatut else " Varoittimet eivät enää hälytä.")
         else:
             otsikko = "✅ Palohälytys päättyi"
             teksti = "Varoittimet eivät enää havaitse savua." + (" Ilmanvaihto palautettiin." if self.toimet_paalla else "")
@@ -267,25 +284,24 @@ class Paloturva:
         a = self.asetukset
         if paalla:
             self.viimeksi[eid] = int(nyt)
-        if not a["kaytossa"] or eid in a["ohitetut"]:
-            return []
+        if paalla and (not a["kaytossa"] or eid in a["ohitetut"]):
+            return []      # palautuminen käsitellään aina: muuten ilmanvaihto jäisi pois
         if not paalla:
             self.kuitatut.discard(eid)
-            oli = self.laukaisijat.pop(eid, None)
-            toimet = []
-            if oli is not None and self.aktiivinen and not self.laukaisijat:
-                self.aktiivinen = False
-                self._kirjaa(nyt, "savu_poistui", anturi=eid)
-                toimet.append(("hiljaisuus", "savu_poistui"))
-            if not self.laukaisijat and not self.kuitatut and self.tapahtuma:
-                self.tapahtuma = False
-                self._kirjaa(nyt, "palautettu")
-                if self.toimet_paalla:
-                    toimet.append(("palauta", None))
-                if a["ilmoitus"]:
-                    toimet.append(self._ilmoitus("palo_ohi", nyt))
-                self.toimet_paalla = False
-            return toimet
+            if eid in self.laukaisijat:
+                # 🔴 Hälytys jatkuu, kunnes se kuitataan (Niko 18.12.2026). Huone pysyy kuulutuksessa.
+                self.laukaisijat[eid]["ohi"] = True
+                if self.normaalit():
+                    self._kirjaa(nyt, "savu_poistui", anturi=eid)
+                return []
+            if self.laukaisijat or self.kuitatut or not self.tapahtuma:
+                return []
+            toimet = self._paata(nyt)
+            if a["ilmoitus"]:
+                toimet.append(self._ilmoitus("palo_ohi", nyt))
+            return toimet + self._kerran("halytys_ohi")
+        if eid in self.laukaisijat:
+            self.laukaisijat[eid].pop("ohi", None)
         if eid in self.kuitatut or eid in self.laukaisijat:
             return []      # sama tapahtuma: kuitattu ei laukea uudelleen, laukaissut jo hälyttää
         self.laukaisijat[eid] = {"huone": huone, "laji": laji if laji in OTSIKKO else "savu", "aika": int(nyt)}
@@ -305,6 +321,27 @@ class Paloturva:
         if a["ilmoitus"]:
             toimet.append(self._ilmoitus("palo", nyt, huone=huone))
         return toimet
+
+    def normaalit(self):
+        """Hälytys odottaa kuittausta, mutta yksikään sen varoittimista ei enää hälytä."""
+        return bool(self.laukaisijat) and all(r.get("ohi") for r in self.laukaisijat.values())
+
+    def _paata(self, nyt):
+        """Kuitattu ja kaikki varoittimet normaalit: ilmanvaihto ja puhaltimet takaisin."""
+        self.tapahtuma = False
+        self._kirjaa(nyt, "palautettu")
+        toimet, self.toimet_paalla = [("palauta", None)] if self.toimet_paalla else [], False
+        return toimet
+
+    def unohda(self, eidit, nyt):
+        """Kuitatut varoittimet, joiden palautumista ei enää odoteta. 🔴 Ei ilmoitusta «varoittimet eivät havaitse savua»: sitä ei tiedetä."""
+        for eid in eidit:
+            self.kuitatut.discard(eid)
+            self._kirjaa(nyt, "varoitin_poissa", anturi=eid)
+        return self._paata(nyt) if eidit and self.tapahtuma and not self.kuitatut and not self.laukaisijat else []
+
+    def _kerran(self, avain):
+        return [("kerran", avain)] if self.asetukset["kuulutus"] else []
 
     def testi(self, eid, nyt, huone=None, nimi=None):
         """Varoittimen testi kuultiin. 🔴 EI hälytysketjua: vain kirjaus, «viimeksi kuultu» ja tavallinen ilmoitus."""
@@ -331,7 +368,13 @@ class Paloturva:
         if self.aktiivinen and self.asetukset["kuulutus"] and nyt >= self.seuraava:
             self.seuraava = nyt + self.asetukset["kuulutus_vali_s"]
             return [("kuulutus", self.teksti())]
+        if self.vuodot and not self.aktiivinen and self.asetukset["kuulutus"] and nyt >= self.vuoto_seuraava:      # palo ohittaa vesivuodon
+            self.vuoto_seuraava = nyt + self.asetukset["kuulutus_vali_s"]
+            return [("vuotokuulutus", None)]
         return []
+
+    def vuotohuoneet(self):
+        return list(dict.fromkeys(r["huone"] for r in sorted(self.vuodot.values(), key=lambda r: r.get("aika") or 0) if r.get("huone")))
 
     def kuittauksen_este(self, halytys):
         """🔴 HALLINTA 131: kuittaus koskee vain hälytystä, jonka käyttäjä näki. `halytys` = sen `alkoi` (sekunnit, kokonaisluku).
@@ -347,36 +390,44 @@ class Paloturva:
         return "jo_kuitattu" if self.kuitattu else "halytys_ohi"
 
     def kuittaa_vuoto(self, nyt, anturit, marat, kuka=None):
-        """💧 Vuodon kuittaus: laitteen ääni ja saman vuodon toistuvat ilmoitukset loppuvat. 🔴 Venttiiliin ja vuotolukkoon ei kosketa, ja
-        vuoto näkyy, kunnes anturi on kuiva. Vain anturit, jotka käyttäjä näki ja jotka ovat yhä märkiä."""
-        kohteet = [e for e in marat if e in set(anturit or []) and e not in self.vuoto_kuitatut]
+        """💧 Vuodon kuittaus: kuulutus, laitteen ääni ja saman vuodon toistuvat ilmoitukset loppuvat. 🔴 Venttiiliin ja vuotolukkoon ei kosketa,
+        ja vuoto näkyy, kunnes anturi on kuiva. Vain anturit, jotka käyttäjä näki ja jotka ovat yhä märkiä tai kuivuneet kuittaamatta."""
+        kohteet = [e for e in dict.fromkeys([*marat, *self.vuodot]) if e in set(anturit or []) and e not in self.vuoto_kuitatut]
         if not kohteet:
             return []
-        kuka = str(kuka)[:40] if kuka else None
+        kuka, kuulutettiin = str(kuka)[:40] if kuka else None, bool(self.vuodot)
         for e in kohteet:
-            self.vuoto_kuitatut[e] = {"aika": int(nyt), "kuka": kuka}
+            self.vuodot.pop(e, None)
+            if e in marat:
+                self.vuoto_kuitatut[e] = {"aika": int(nyt), "kuka": kuka}
             self._kirjaa(nyt, "vuoto_kuitattu", anturi=e, kuka=kuka)
-        return [("vuoto_hiljenna", kohteet)]
+        toimet = []
+        if kuulutettiin and not self.vuodot:
+            toimet = [("vuoto_hiljaisuus", None), *self._kerran("halytys_kuitattu" if self.vuoto_kuitatut else "halytys_ohi")]
+        return [*toimet, ("vuoto_hiljenna", kohteet)]
 
     def kuittaa(self, nyt, kuka=None, vaara=False):
         """Klevran hälytys seis heti. Palauttaa toimet; varoittimet, jotka yhä soivat, hiljennetään laitteen omin keinoin."""
         if not self.aktiivinen:
             return []
-        soivat = [e for e, _r in self._jarjestys()]
+        soivat = [e for e, r in self._jarjestys() if not r.get("ohi")]
         self.kuitatut |= set(soivat)
         huoneet = self.huoneet()
         self.laukaisijat = {}
         self.aktiivinen = False
         self.kuitattu, self.kuittaaja, self.vaara = int(nyt), (str(kuka)[:40] if kuka else None), bool(vaara)
         self._kirjaa(nyt, "kuitattu", kuka=self.kuittaaja, vaara=True if vaara else None, huoneet=huoneet)
-        toimet = [("hiljaisuus", "kuitattu"), ("hiljenna", soivat)]
+        toimet, ohi = [("hiljaisuus", "kuitattu"), ("hiljenna", soivat)], not self.kuitatut
+        if ohi:
+            toimet += self._paata(nyt)          # varoittimet ovat jo normaalit: vain «ohi», ei «kuitattu» ja «ohi»
         if self.asetukset["ilmoitus"]:
             toimet.append(self._ilmoitus("palo_kuitattu", nyt))
-        return toimet
+        self.vuoto_seuraava = 0.0               # vesivuoto odotti palon ajan
+        return toimet + self._kerran("halytys_ohi" if ohi else "halytys_kuitattu")
 
     def kuvaus(self):
         return {"aktiivinen": self.aktiivinen, "alkoi": self.alkoi, "laji": self.laji() if self.aktiivinen else None,
-                "huoneet": self.huoneet(), "kuulutus": self.teksti() if self.aktiivinen else None,
+                "normaalit": self.normaalit(), "huoneet": self.huoneet(), "kuulutus": self.teksti() if self.aktiivinen else None,
                 "laukaisijat": [{"entity": e, **r} for e, r in self._jarjestys()],
                 "kuitatut": sorted(self.kuitatut), "kuitattu": self.kuitattu, "kuittaaja": self.kuittaaja,
                 "vaara": self.vaara, "toimet_paalla": self.toimet_paalla, "vesi": dict(self.vesi),
@@ -385,16 +436,24 @@ class Paloturva:
 
     # ── Vesi ─────────────────────────────────────────────────────────────────
 
-    def vuoto(self, eid, paalla, nyt, venttiili=None):
-        """Vuotoanturi muuttui. Kastuminen → ilmoitus ja (asetuksella, venttiilin ollessa) sulku."""
+    def vuoto(self, eid, paalla, nyt, venttiili=None, huone=None):
+        """Vuotoanturi muuttui. Kastuminen → kuulutus, ilmoitus ja (asetuksella, venttiilin ollessa) sulku."""
         if not paalla:
-            self.vuoto_kuitatut.pop(eid, None)      # kuiva: seuraava kastuminen on uusi vuoto ja ilmoittaa taas
-            return []
+            if eid in self.vuodot:
+                self.vuodot[eid]["ohi"] = True      # 🔴 kuulutus jatkuu, kunnes vuoto kuitataan (Niko 18.12.2026)
+            oli = self.vuoto_kuitatut.pop(eid, None)      # kuiva: seuraava kastuminen on uusi vuoto ja ilmoittaa taas
+            return self._kerran("halytys_ohi") if oli is not None and not self.vuoto_kuitatut and not self.vuodot and not self.aktiivinen else []
         self.viimeksi[eid] = int(nyt)
         a = self.asetukset
         if not a["kaytossa"] or eid in a["ohitetut"]:
             return []
         toimet = []
+        if eid not in self.vuoto_kuitatut:
+            uusi = eid not in self.vuodot
+            self.vuodot[eid] = {"huone": huone, "aika": int(nyt) if uusi else self.vuodot[eid].get("aika")}
+            if uusi and a["kuulutus"] and not self.aktiivinen:
+                self.vuoto_seuraava = nyt + a["kuulutus_vali_s"]
+                toimet.append(("vuotokuulutus", None))
         if venttiili and a["vesi_sulku"] and not self.vesi.get("suljettu"):
             self.vesi = {"suljettu": True, "auto": True, "anturi": eid, "aika": int(nyt), "venttiili": venttiili}
             self._kirjaa(nyt, "vesi_suljettu", anturi=eid, venttiili=venttiili)

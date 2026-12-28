@@ -20,7 +20,7 @@ from homeassistant.helpers.event import async_track_time_interval
 from homeassistant.helpers.storage import Store
 
 from .paloturvasaannot import (
-    PALO_LUOKAT, VUOTO_LUOKAT, Paloturva, PaloVirhe, hiljennys, onko_testi, testikuulutus, valitse_kaiuttimet, valitse_puhe,
+    PALO_LUOKAT, VUOTO_LUOKAT, Paloturva, PaloVirhe, hiljennys, onko_testi, testikuulutus, valitse_kaiuttimet, valitse_puhe, vesikuulutus,
     zwave_luokitus,
     valitse_venttiili,
 )
@@ -40,7 +40,16 @@ SUORA_UUSINNAT = 2             # kaiuttimille, joihin ei ole muuta reittiä
 SUORA_VALI_S = 1
 TASO_RAJA_S = 1                # varatie: puhe odottaa voimakkuuden asetusta enintään tämän
 SUORA_RAJA_S = 12              # kokeilukuulutus kokonaan
+PALOAANET = {"savu": "palo_savu", "haka": "palo_haka", "kaasu": "palo_kaasu"}      # äänitetyt kuulutukset kaiutinlisäosassa
+TAPAHTUMAN_AANI = {"palo_testi": "palovaroitin_testi"}
+TAPAHTUMA_VIIVE_S = 3          # lisäosa ehtii päättää hälytyksen: sen aikana muu kuulutus ei soi
+VESI_TASO = 80                 # vesivuodon kuulutuksen voimakkuus, enintään paloturvan asetus
+KERRAN_TASO = 60
+# Kerran kuittauksen jälkeen. 🔴 Kuitattu ei väitä vaaran olevan ohi. Samat tekstit kuin lisäosan luettelossa.
+KERRAN = {"halytys_kuitattu": "Huomio. Hälytys on kuitattu. Varmistakaa, että tilanne on turvallinen.",
+          "halytys_ohi": "Huomio. Hälytys on päättynyt. Anturit eivät enää havaitse vaaraa."}
 _juokseva = itertools.count(1)
+SIIVOUS_S = 60      # näin usein katsotaan, poistettiinko kuitattu varoitin tai otettiinko se pois käytöstä
 
 
 class PaloturvaHallinta:
@@ -55,6 +64,10 @@ class PaloturvaHallinta:
         self._suora_n = 0              # kasvaa, kun hälytys loppuu: kesken jäänyt kaiutinlisäosan kuulutus ei enää soi
         self._varalla = set()          # lisäosan kaiuttimet, joihin kuulutettiin Home Assistantista, koska lisäosa ei soittanut
         self._suora_virhe = False      # lisäosa ei vastannut viimeksi: samat kaiuttimet kuulutetaan heti Home Assistantista
+        self._vesi_n = 0               # kasvaa, kun vesivuodon kuulutus loppuu
+        self._kerran_n = 0             # vain viimeisin kuittauksen kuulutus soi
+        self._vesiaani = (None, None)
+        self._siivottu = None          # None = Home Assistant ei ole vielä käynnissä, joten puuttuva tila ei kerro mitään
         self._puheaani = (None, None)  # (teksti, WAV): toisto lähtee kerralla
         self.viimeisin_virhe = None
 
@@ -92,11 +105,63 @@ class PaloturvaHallinta:
             t = self.hass.states.get(eid)
             if t is not None and t.state == "off":
                 toimet += self.p.savu(eid, False, nyt)
+        toimet += self._siivoa_kuitatut(nyt)
         for eid in sorted(paalla):
             toimet += self.p.savu(eid, True, nyt, self.huone(eid), self.laji(eid))
+        for eid in list(self.p.vuodot):
+            t = self.hass.states.get(eid)
+            if t is not None and t.state == "off":
+                toimet += self.p.vuoto(eid, False, nyt)
         if toimet:
             self._toimi(toimet)
             self.hass.async_create_task(self.tallenna())
+
+    def _poistettu(self, eid):
+        """Laite on poistettu Home Assistantista tai otettu siellä pois käytöstä (`disabled_by`): se ei enää kerro tilaansa.
+        Tavoittamaton ei ole poistettu: sillä on tila «unavailable» tai käytössä oleva rivi rekisterissä."""
+        t = self.hass.states.get(eid)
+        if t is not None and t.state in ("on", "off"):
+            return False
+        er, dr, _ar = self._rek()
+        if er is None:
+            return t is None
+        if eid.startswith("zwave_js."):                 # varoitin ilman savuanturia: tunnus on laitteen, eikä sillä ole tilaa
+            laite = eid.split(".", 1)[1]
+            if laite.isdigit():                         # pelkkä solmun numero ei kerro laitetta
+                return False
+            rivi = dr.async_get(laite)
+        else:
+            rivi = er.async_get(eid)
+            if rivi is None and t is not None:          # anturi ilman rekisteririviä (esim. YAML): tila kertoo, että se on olemassa
+                return False
+        return rivi is None or bool(getattr(rivi, "disabled_by", None))
+
+    def _ei_palaudu(self, eid):
+        """Kuitattua varoitinta ei odoteta: se on poistettu, tai paloturva on pois ja varoitin tavoittamaton."""
+        return self._poistettu(eid) or (not self.p.asetukset["kaytossa"] and self._tavoittamaton(eid))
+
+    def _tavoittamaton(self, eid):
+        """Anturi ei juuri nyt kerro tilaansa. 🔴 Z-Wave-laite ilman savuanturia (`zwave_js.<laite>`) ei näy varoitinluettelossa, mutta se ei
+        tee siitä tavoittamatonta: laitteen omat entiteetit ratkaisevat, ja epäselvä on tavoitettavissa."""
+        if self._poistettu(eid):
+            return True
+        if not eid.startswith("zwave_js."):
+            t = self.hass.states.get(eid)
+            return t is None or t.state not in ("on", "off")
+        tilat = [self.hass.states.get(x["entity_id"]) for x in self._laite_entiteetit(eid.split(".", 1)[1])]
+        # Painike toimii myös kuolleelle laitteelle, joten sen tila ei kerro yhteydestä.
+        tilat = [t.state for t in tilat if t is not None and not t.entity_id.startswith("button.")]
+        return "dead" in tilat or bool(tilat) and set(tilat) == {"unavailable"}
+
+    def _halyttajat_poissa(self):
+        """Jokainen kuittaamattoman hälytyksen anturi on tavoittamaton. Normaaliksi palannut on tavoitettavissa: sen hälytys kuitataan."""
+        kaikki = [*self.p.laukaisijat, *self.p.vuodot]
+        return bool(kaikki) and all(self._tavoittamaton(e) for e in kaikki)
+
+    def _siivoa_kuitatut(self, nyt):
+        """Kuitattu varoitin, joka ei enää kerro palautumistaan: ilman tätä ilmanvaihto jäisi pois päältä."""
+        self._siivottu = nyt
+        return self.p.unohda([e for e in sorted(self.p.kuitatut) if self._ei_palaudu(e)], nyt)
 
     # ── Laitteet ─────────────────────────────────────────────────────────────
 
@@ -260,10 +325,19 @@ class PaloturvaHallinta:
             k["viimeisin_testi"]["nimi"] = self.nimi(k["viimeisin_testi"]["entity"])
         k["vuotoanturit"] = [{
             "entity": t.entity_id, "nimi": t.attributes.get("friendly_name") or t.entity_id, "huone": self.huone(t.entity_id),
-            "tila": {"on": "marka", "off": "kuiva"}.get(t.state, t.state), "paristo": self.paristo(t.entity_id),
+            # 🔴 Kuittaamaton vuoto on «marka», vaikka anturi on jo kuivunut: muuten vanha sovellus ei näyttäisi kuittausta, ja kuulutus jatkuisi.
+            "tila": "marka" if t.entity_id in self.p.vuodot else {"on": "marka", "off": "kuiva"}.get(t.state, t.state),
+            "kuivunut": t.entity_id in self.p.vuodot and t.state != "on", "odottaa_kuittausta": t.entity_id in self.p.vuodot, "paristo": self.paristo(t.entity_id),
             "viimeksi": self.p.viimeksi.get(t.entity_id), "ohitettu": t.entity_id in self.p.asetukset["ohitetut"],
-            "kuitattu": t.state == "on" and t.entity_id in self.p.vuoto_kuitatut,
+            "kuitattu": t.state == "on" and t.entity_id in self.p.vuoto_kuitatut, "aika": self.p.vuodot.get(t.entity_id, {}).get("aika"),
         } for t in sorted(self.vuotoanturit_tilat(), key=lambda t: t.entity_id)]
+        # 🔴 Myös poistettu anturi on kuitattava: muuten sen hälytystä ei voisi lopettaa sovelluksesta.
+        mukana = {x["entity"] for x in k["vuotoanturit"]}
+        k["vuotoanturit"] += [{
+            "entity": e, "nimi": self._vuodon_nimi(e), "huone": r.get("huone"), "tila": "marka", "kuivunut": True, "odottaa_kuittausta": True,
+            "paristo": None, "viimeksi": self.p.viimeksi.get(e), "ohitettu": False, "kuitattu": False, "aika": r.get("aika"),
+        } for e, r in sorted(self.p.vuodot.items()) if e not in mukana]
+        k["vuoto_odottaa_kuittausta"] = bool(self.p.vuodot)
         k["venttiili"] = {"entity": v, "nimi": self.nimi(v), "tila": self.venttiilin_tila(v)} if v else None
         k["kaiuttimet"] = [{"entity": x["entity_id"], "nimi": x["nimi"], "tila": x["tila"], "valittu": x["entity_id"] in valitut}
                            for x in _kaikki_k]
@@ -278,35 +352,63 @@ class PaloturvaHallinta:
         k["viimeisin_virhe"] = self.viimeisin_virhe
         return k
 
+    def _vuodon_nimi(self, eid):
+        return self.nimi(eid) if self.hass.states.get(eid) is not None else self.p.vuodot.get(eid, {}).get("nimi") or "Poistettu vuotoanturi"
+
     # ── Teot (hallintakanava, lähiverkko, HA-palvelu) ────────────────────────
 
     async def kuittaa(self, kuka=None, vaara=False, halytys=None):
         este = self.p.kuittauksen_este(halytys)
         if este:
             return {"hiljennetyt": [], "kuitattu": este == "jo_kuitattu", "syy": este}
-        toimet = self.p.kuittaa(time.time(), kuka=kuka, vaara=vaara)
+        toimet = self._kuittaa_palo(kuka, vaara)
         hiljennetyt = self._toimi(toimet)
         await self.tallenna()
         return {"hiljennetyt": hiljennetyt or [], "kuitattu": bool(toimet)}
 
-    async def kuittaa_vuoto(self, anturit, kuka=None):
-        """💧 HALLINTA 131. Palauttaa kuitatut ja yhä märät anturit. Ei avaa venttiiliä eikä poista vuotolukkoa."""
+    def _kuittaa_palo(self, kuka=None, vaara=False):
+        for eid, r in self.p.laukaisijat.items():
+            if self._poistettu(eid):
+                r["ohi"] = True                 # poistettu varoitin ei enää kerro palautuneensa
+        return self.p.kuittaa(time.time(), kuka=kuka, vaara=vaara)
+
+    async def kuittaa_vuoto(self, anturit, kuka=None, aika=None):
+        """💧 HALLINTA 131. Palauttaa kuitatut ja yhä märät anturit. Ei avaa venttiiliä eikä poista vuotolukkoa.
+
+        🔴 `aika` = `vuotoanturit`-rivin `aika`: kuitataan vain se vuoto, jonka käyttäjä näki. Ilman sitä kuten ennen (vanha sovellus)."""
         pyydetyt = [str(e) for e in (anturit if isinstance(anturit, (list, tuple)) else []) if isinstance(e, str)][:50]
+        if aika is not None:
+            nahty = [e for e in pyydetyt if e in self.p.vuodot and self.p.vuodot[e].get("aika") == aika]
+            if not nahty:
+                marat = [t.entity_id for t in self.vuotoanturit_tilat() if t.state == "on"]
+                jo = bool(pyydetyt) and all(e not in self.p.vuodot and (e not in marat or e in self.p.vuoto_kuitatut) for e in pyydetyt)
+                # `ajat` = pyydettyjen anturien nykyiset vuodot: sovellus voi kuitata ne seuraavalla painalluksella myös nettikatkossa.
+                return {"kuitattu": jo, "syy": "jo_kuitattu" if jo else "eri_halytys", "anturit": [], "hiljennetyt": [], "marat": marat,
+                        **({} if jo else {"ajat": {e: self.p.vuodot[e]["aika"] for e in pyydetyt if self.p.vuodot.get(e, {}).get("aika")}})}
+            pyydetyt = nahty
         marat = [t.entity_id for t in self.vuotoanturit_tilat() if t.state == "on"]
         toimet = self.p.kuittaa_vuoto(time.time(), pyydetyt, marat, kuka=kuka)
+        kohteet = next((arvo for laji, arvo in toimet if laji == "vuoto_hiljenna"), [])
         hiljennetyt = self._toimi(toimet) or []
         await self.tallenna()
-        kuitatut = [e for e in pyydetyt if e in marat and e in self.p.vuoto_kuitatut]
+        kuitatut = [e for e in pyydetyt if e in kohteet or (e in marat and e in self.p.vuoto_kuitatut)]
         return {"kuitattu": bool(kuitatut), "anturit": kuitatut, "hiljennetyt": hiljennetyt, "marat": marat}
 
-    async def aseta(self, asetukset):
+    async def aseta(self, asetukset, vahvistettu=False, kuka=None):
         for e in (asetukset or {}).get("kaiuttimet") or []:
             if self.hass.states.get(str(e)) is None:
                 raise PaloVirhe("kaiutin_ei_kelpaa")
         v = (asetukset or {}).get("venttiili")
         if v and self.hass.states.get(str(v)) is None:
             raise PaloVirhe("venttiili_ei_kelpaa")
-        self.p.aseta(asetukset or {})
+        kaytossa = self.p.asetukset["kaytossa"]
+        # 🔴 Vahvistus kelpaa vain, kun hälytystä ei voi enää seurata. Muuten hälytys kuitataan ensin.
+        self.p.aseta(asetukset or {}, vahvistettu and self._halyttajat_poissa())
+        if kaytossa and not self.p.asetukset["kaytossa"]:       # vahvistettu: hälytys kuitataan, joten kuulutus ja ilmoitukset loppuvat heti
+            nyt, marat = time.time(), [t.entity_id for t in self.vuotoanturit_tilat() if t.state == "on"]
+            self._toimi(self._kuittaa_palo(kuka))
+            self._toimi(self.p.kuittaa_vuoto(nyt, list(self.p.vuodot), marat, kuka=kuka))
+            self._toimi(self._siivoa_kuitatut(nyt))
         await self.tallenna()
 
     async def testaa(self, huone=None):
@@ -319,7 +421,7 @@ class PaloturvaHallinta:
             raise PaloVirhe("ei_kaiuttimia")
         if not self.puhe() and not suora:
             raise PaloVirhe("ei_puhetta")
-        await self._kuuluta(testikuulutus(str(huone)[:40] if huone else None), testi=True)
+        await self._kuuluta(testikuulutus(str(huone)[:40] if huone else None), testi=True, huoneet=[str(huone)[:40]] if huone else [])
         self.p._kirjaa(time.time(), "testi")
         await self.tallenna()
         return {"kaiuttimet": valitut}
@@ -367,7 +469,9 @@ class PaloturvaHallinta:
                 return
             toimet = self.p.savu(eid, uusi.state == "on", nyt, self.huone(eid), PALO_LUOKAT[luokka])
         elif luokka in VUOTO_LUOKAT:
-            toimet = self.p.vuoto(eid, uusi.state == "on", nyt, self.venttiili())
+            toimet = self.p.vuoto(eid, uusi.state == "on", nyt, self.venttiili(), self.huone(eid))
+            if eid in self.p.vuodot:
+                self.p.vuodot[eid]["nimi"] = self.nimi(eid)        # säilyy, vaikka laite poistettaisiin ennen kuittausta
         else:
             return
         self._toimi(toimet)
@@ -406,8 +510,13 @@ class PaloturvaHallinta:
 
     @callback
     def _sekunti(self, _nyt):
-        if self.p.aktiivinen:
+        if self.p.aktiivinen or self.p.vuodot:
             self._toimi(self.p.aika(time.time()))
+        if self.p.kuitatut and self._siivottu is not None and time.time() - self._siivottu >= SIIVOUS_S:
+            toimet = self._siivoa_kuitatut(time.time())
+            if toimet:
+                self._toimi(toimet)
+                self.hass.async_create_task(self.tallenna())
 
     # ── Toimien toteutus ─────────────────────────────────────────────────────
 
@@ -426,6 +535,11 @@ class PaloturvaHallinta:
         """Toteuta toimet. Palauttaa kuittauksessa hiljennetyt varoittimet [{entity, keinot}]."""
         a = self.p.asetukset
         hiljennetyt = None
+        kerran = next((arvo for laji, arvo in toimet or [] if laji == "kerran"), None)
+        lopetus = next((laji for laji, _arvo in toimet or [] if laji in ("hiljaisuus", "vuoto_hiljaisuus")), None)
+        if kerran or lopetus:
+            self._kerran_n += 1
+            tunnus = self._halytystunnus()
         for laji, arvo in toimet or []:
             if laji == "alku":
                 self._alku(a)
@@ -435,6 +549,12 @@ class PaloturvaHallinta:
                 self._ilmoita(arvo, a)
             elif laji == "hiljaisuus":
                 self._hiljaisuus(arvo)
+            elif laji == "vuotokuulutus":
+                self.hass.async_create_task(self._kuuluta_vesi(self._vesi_n))
+            elif laji == "vuoto_hiljaisuus":
+                self._vesi_n += 1
+                if not self.p.aktiivinen:
+                    self._kaiuttimet_takaisin()
             elif laji == "hiljenna":
                 hiljennetyt = []
                 for eid in arvo:
@@ -453,9 +573,9 @@ class PaloturvaHallinta:
                     for dom, pal, data in keinot:
                         self._kutsu(dom, pal, data)
                     hiljennetyt.append({"entity": eid, "nimi": self.nimi(eid), "etana": bool(keinot)})
-                kuka = (self.p.vuoto_kuitatut.get(arvo[0]) or {}).get("kuka")
+                kuka = next((r.get("kuka") for r in reversed(self.p.loki) if r.get("teko") == "vuoto_kuitattu" and r.get("anturi") == arvo[0]), None)
                 self._ilmoita({"aihe": "vuoto_kuitattu", "otsikko": "🔕 Vuoto kuitattu: " + ", ".join(self.nimi(e) for e in arvo),
-                               "teksti": (f"Kuittasi: {kuka}. " if kuka else "") + "Anturi on yhä märkä. Vesiventtiiliin ei koskettu.",
+                               "teksti": (f"Kuittasi: {kuka}. " if kuka else "") + ("Anturi on yhä märkä." if any(e in self.p.vuoto_kuitatut for e in arvo) else "Anturi on kuiva.") + " Vesiventtiiliin ei koskettu.",
                                "aika": int(time.time()), "kriittinen": False, "huoneet": []}, a)
             elif laji == "palauta":
                 self._palauta()
@@ -463,6 +583,8 @@ class PaloturvaHallinta:
                 self._venttiili(laji == "vesi_avaa", arvo)
             elif laji == "vuoto":
                 self._vuoto_ilmoitus(arvo)
+        if kerran or lopetus:
+            self.hass.async_create_task(self._lopeta_ja_kerro(lopetus, tunnus, kerran, self._kerran_n))
         return hiljennetyt
 
     def _alku(self, a):
@@ -504,7 +626,7 @@ class PaloturvaHallinta:
             _LOGGER.warning("Klevra-paloturva: lisäosan kaiuttimia ei tunnistettu (%s)", type(e).__name__)
             return {}
 
-    async def _kuuluta(self, teksti, testi=False):
+    async def _kuuluta(self, teksti, testi=False, huoneet=()):
         _k, valitut = self.kaiuttimet()
         puhe = self.puhe()
         kl = self._lisaosa()
@@ -512,7 +634,7 @@ class PaloturvaHallinta:
         # 🔴 Muut kaiuttimet heti, kuten ennen. Lisäosan omat kaiuttimet soittaa lisäosa, jotta sama kaiutin ei kuuluta kahdesti.
         self._soita([e for e in valitut if e not in omat], puhe, teksti, testi)
         if kl is not None:
-            self.hass.async_create_task(self._kokeile_suoraan(kl, omat, puhe, teksti) if testi else self._halyta_suoraan(kl, omat, puhe, teksti, self._suora_n))
+            self.hass.async_create_task(self._kokeile_suoraan(kl, omat, puhe, teksti, huoneet) if testi else self._halyta_suoraan(kl, omat, puhe, teksti, self._suora_n))
 
     @staticmethod
     def _jaaneet(omat, tulos):
@@ -526,12 +648,12 @@ class PaloturvaHallinta:
         self.viimeisin_virhe = {"aika": int(time.time()), "palvelu": "kaiuttimet", "viesti": "Klevra Kaiuttimet ei vastannut."}
         _LOGGER.warning("Klevra-paloturva: kaiutinlisäosa ei kuuluttanut (%s)", type(e).__name__)
 
-    async def _kokeile_suoraan(self, kl, omat, puhe, teksti):
+    async def _kokeile_suoraan(self, kl, omat, puhe, teksti, huoneet=()):
         """Kokeilukuulutus lisäosan kaiuttimiin ilman hälytysääntä."""
         tulos = {}
         try:
             async with asyncio.timeout(SUORA_RAJA_S):
-                tulos = await kl.kuuluta("muu", teksti, puhe=puhe)
+                tulos = await kl.kuuluta("muu", teksti, puhe=puhe, avain="palo_testi", huoneet=huoneet)
         except Exception as e:  # noqa: BLE001 — varatie alla
             self._suora_epaonnistui(e)
         if not self.p.aktiivinen:
@@ -566,13 +688,16 @@ class PaloturvaHallinta:
             if aani is None and puhe:
                 puhetyo = asyncio.ensure_future(kl.puhe(puhe, teksti, SUORA_PUHE_S))
             tulos = None
+            # Äänitetty kuulutus soi heti, kun lisäosassa on se. Puhe tehdään silti rinnalla: jos tiedosto puuttuu, puhe lähtee perään kuten ennen.
+            # Avain kulkee myös puheen mukana: lisäosa toistaa äänitettä, kun se on, ja puhuu muuten.
+            oma = {"avain": PALOAANET[self.p.laji()], "huoneet": self.p.huoneet()} if self.p.laji() in PALOAANET else {}
             for yritys in range(1 + SUORA_UUSINNAT if ainoat else 1):
                 if yritys:
                     await asyncio.sleep(SUORA_VALI_S)
                 if not jatkuu():
                     return
                 lahti = True
-                tyo = asyncio.ensure_future(kl.laheta("palo", aani, **asetukset))
+                tyo = asyncio.ensure_future(kl.laheta("palo", aani, **asetukset, **oma))
                 if not varalla and not (await asyncio.wait({tyo}, timeout=SUORA_VARA_S))[0]:
                     varalla = True
                     varalle(list(omat))
@@ -590,7 +715,7 @@ class PaloturvaHallinta:
             self._suora_virhe = False
             if not varalla:
                 varalle(self._jaaneet(omat, tulos))
-            if puhetyo is not None:
+            if puhetyo is not None and not getattr(tulos, "valmis", False):
                 aani = await puhetyo
                 if aani is None:
                     return
@@ -599,7 +724,7 @@ class PaloturvaHallinta:
                     if not jatkuu():
                         return
                     try:
-                        await kl.laheta("palo", aani, **asetukset)
+                        await kl.laheta("palo", aani, **asetukset, **oma)
                         break
                     except Exception as e:  # noqa: BLE001 — hälytysääni soi jo
                         self._suora_epaonnistui(e)
@@ -612,14 +737,85 @@ class PaloturvaHallinta:
             if lahti and not jatkuu():
                 await self._suora_ohi(kl, halytys)        # kuitattiin lähetyksen aikana: lisäosa ei saa jäädä hälytystilaan
 
+    async def _kuuluta_vesi(self, n):
+        """Vesivuoto kaiuttimiin. Lisäosa toistaa äänitettä itse, ja tämä uusii pyynnön `kuulutus_vali_s` välein, kunnes vuoto kuitataan."""
+        def jatkuu():
+            return n == self._vesi_n and bool(self.p.vuodot) and not self.p.aktiivinen
+
+        if not jatkuu():
+            return
+        huoneet, taso = self.p.vuotohuoneet(), min(VESI_TASO, self.p.asetukset["aanenvoimakkuus"])
+        teksti = vesikuulutus(huoneet)
+        _k, valitut = self.kaiuttimet()
+        puhe, kl = self.puhe(), self._lisaosa()
+        omat = {e: t for e, t in self._omat(kl).items() if e in valitut}
+        self._soita([e for e in valitut if e not in omat], puhe, teksti, False, taso=taso)
+        if kl is None:
+            return
+        tulos = {}
+        try:
+            tulos = await self._vesi_lisaosaan(kl, puhe, teksti, huoneet, taso, jatkuu)
+        except Exception as e:  # noqa: BLE001 — varatie alla
+            self._suora_epaonnistui(e)
+        if not jatkuu():
+            await kl.vesi_ohi(lambda: not self.p.vuodot or self.p.aktiivinen)         # kuitattiin lähetyksen aikana
+            return
+        jaaneet = self._jaaneet(omat, tulos)
+        self._varalla |= set(jaaneet)
+        self._soita(jaaneet, puhe, teksti, False, taso=taso)
+
+    async def _vesi_lisaosaan(self, kl, puhe, teksti, huoneet, taso, jatkuu):
+        asetukset = {"voimakkuus": taso, "vali_s": self.p.asetukset["kuulutus_vali_s"]}
+        try:
+            return await kl.laheta("vesi", avain="vesivuoto", huoneet=huoneet, **asetukset)
+        except Exception as e:  # noqa: BLE001 — äänite puuttuu tai lisäosa on vanha: puhe
+            _LOGGER.debug("Klevra-paloturva: vesivuodon äänite ei soinut (%s)", type(e).__name__)
+        if self._vesiaani[0] != teksti and puhe:
+            self._vesiaani = (teksti, await kl.puhe(puhe, teksti, SUORA_PUHE_S))
+        aani = self._vesiaani[1] if self._vesiaani[0] == teksti else None
+        if aani is None:
+            self._vesiaani = (None, None)
+            return {}
+        if not jatkuu():
+            return {}
+        try:
+            return await kl.laheta("vesi", aani, **asetukset)
+        except Exception:  # noqa: BLE001 — lisäosa ennen versiota 0.3.0 ei tunne lajia
+            return await kl.laheta("muu", aani, voimakkuus=taso)
+
+    async def _lopeta_ja_kerro(self, lopetus, halytys, avain, n):
+        """Ensin toistuva kuulutus seis, sitten kerran «kuitattu» tai «ohi». Uusi hälytys peruu jälkimmäisen."""
+        kl = self._lisaosa()
+        if kl is not None and lopetus == "hiljaisuus":
+            await self._suora_ohi(kl, halytys)
+        elif kl is not None and lopetus:
+            await kl.vesi_ohi(lambda: not self.p.vuodot)
+
+        def saa():
+            return n == self._kerran_n and not self.p.aktiivinen and not self.p.vuodot
+        if avain is None or not saa():
+            return
+        _k, valitut = self.kaiuttimet()
+        puhe, omat = self.puhe(), {e: t for e, t in self._omat(kl).items() if e in valitut}
+        self._soita([e for e in valitut if e not in omat], puhe, KERRAN[avain], True)
+        if kl is None:
+            return
+        tulos = {}
+        try:
+            tulos = await kl.kuuluta("muu", KERRAN[avain], puhe=puhe, avain=avain, voimakkuus=min(KERRAN_TASO, self.p.asetukset["aanenvoimakkuus"]))
+        except Exception as e:  # noqa: BLE001 — varatie alla
+            self._suora_epaonnistui(e)
+        if saa():
+            self._soita(self._jaaneet(omat, tulos), puhe, KERRAN[avain], True)
+
     async def _suora_ohi(self, kl, halytys):
         await kl.palo_ohi(halytys, lambda: not self.p.aktiivinen or self._halytystunnus() != halytys)
 
-    def _soita(self, valitut, puhe, teksti, testi, taso_ensin=False):
+    def _soita(self, valitut, puhe, teksti, testi, taso_ensin=False, taso=None):
         """`taso_ensin`: puhe vasta, kun voimakkuus on asetettu. Lisäosa avaa kaiuttimen Music Assistantille siitä."""
         if not valitut or not puhe:
             return
-        taso = self.p.asetukset["aanenvoimakkuus"] / 100
+        taso = (self.p.asetukset["aanenvoimakkuus"] if taso is None else taso) / 100
         for e in valitut:
             t = self.hass.states.get(e)
             if not testi and e not in self._volyymit and t is not None and isinstance(t.attributes.get("volume_level"), (int, float)):
@@ -645,21 +841,24 @@ class PaloturvaHallinta:
         if self.p.aktiivinen:
             await self._aja_kutsu(*puhe)
 
-    def _hiljaisuus(self, syy):
+    def _kaiuttimet_takaisin(self):
+        """Muut kuin lisäosan kaiuttimet hiljaa ja omalle tasolleen. Lisäosa palauttaa omansa itse."""
         _k, valitut = self.kaiuttimet()
         kl = self._lisaosa()
-        self._suora_n += 1
         if kl is not None:
             # Lisäosa palauttaa omien kaiuttimiensa musiikin itse, joten niitä ei pysäytetä.
             omat = set(self._omat(kl)) - self._varalla
             valitut = [e for e in valitut if e not in omat]
-            self.hass.async_create_task(self._suora_ohi(kl, self._halytystunnus()))
         self._varalla = set()
         if valitut:
             self._kutsu("media_player", "media_stop", {"entity_id": valitut})
         for e, taso in list(self._volyymit.items()):
             self._kutsu("media_player", "volume_set", {"entity_id": e, "volume_level": taso})
         self._volyymit = {}
+
+    def _hiljaisuus(self, syy):
+        self._suora_n += 1
+        self._kaiuttimet_takaisin()
         s = self._ennen.pop("_sireeni", None)
         if s:
             self._kutsu(s.split(".", 1)[0], "turn_off", {"entity_id": s})
@@ -727,6 +926,16 @@ class PaloturvaHallinta:
                            "teksti": f"Vuoto: {paikka}. Venttiili on kiinni. Avaa vesi Klevra Homesta, kun vuoto on korjattu.",
                            "aika": int(time.time()), "kriittinen": True, "huoneet": [huone] if huone else []}, self.p.asetukset)
 
+    def kuittaamatta(self):
+        """Palvelimelle jokaisessa sillan kutsussa: mikä hälytys odottaa kuittausta. Palvelin toistaa puhelinilmoitusta tästä, kunnes rivi katoaa."""
+        palo = None
+        if self.p.aktiivinen:           # 🔴 `ilmoita` koskee vain puhelimia: paneeli ja sovellus näyttävät hälytyksen aina
+            palo = {"alkoi": int(self.p.alkoi or 0), "laji": self.p.laji(), "huoneet": self.p.huoneet()[:10], "normaalit": self.p.normaalit(),
+                    "ilmoita": bool(self.p.asetukset["ilmoitus"])}
+        return {"palo": palo, "vuodot": [{"entity": e, "nimi": self._vuodon_nimi(e), "huone": r.get("huone"), "aika": int(r.get("aika") or 0),
+                                          "kuivunut": bool(r.get("ohi")) or self.hass.states.get(e) is None}
+                                         for e, r in sorted(self.p.vuodot.items())][:20]}
+
     def _vuoto_ilmoitus(self, eid):
         """Hälytin (1.56.0) ilmoittaa jo vuodosta, jos anturi on sen vuotoanturi → ei toista ilmoitusta.
         Vesisulusta kerrotaan aina."""
@@ -745,10 +954,21 @@ class PaloturvaHallinta:
             otsikko = "💧 Vesivuoto: " + paikka
             teksti = ("Klevra sulkee veden automaattisesti. Tarkista paikka." if suljettu
                       else "Vuotoanturi havaitsi kosteutta. Tarkista paikka heti.")
-        self._ilmoita({"aihe": "vuoto", "otsikko": otsikko, "teksti": teksti, "aika": int(time.time()),
+        self._ilmoita({"aihe": "vuoto", "anturit": [eid], "otsikko": otsikko, "teksti": teksti, "aika": int(time.time()),
                        "kriittinen": True, "huoneet": [huone] if huone else []}, self.p.asetukset)
 
+    def _tapahtuma(self, avain, huoneet=(), viive_s=0):
+        """Valinnainen kuulutus Klevran kaiuttimiin (oletus pois). Ei saa estää ilmoitusta."""
+        try:
+            kl = self._lisaosa()
+            if kl is not None:
+                kl.ilmoita_tapahtuma(avain, [h for h in huoneet if h], viive_s)
+        except Exception as e:  # noqa: BLE001
+            _LOGGER.warning("Klevra-paloturva: tapahtumaa ei kuulutettu (%s)", type(e).__name__)
+
     def _ilmoita(self, ilm, a):
+        if ilm.get("aihe") in TAPAHTUMAN_AANI:
+            self._tapahtuma(TAPAHTUMAN_AANI[ilm["aihe"]], viive_s=TAPAHTUMA_VIIVE_S)
         if not a["ilmoitus"] and ilm.get("aihe") != "vuoto":
             return
         rivi = {"laji": "halytin", "id": next(_juokseva), **ilm}

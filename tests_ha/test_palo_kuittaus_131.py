@@ -162,7 +162,9 @@ async def test_vuodon_kuittaus_oikealla_laiterekisterilla(hass, talo):
     await kulje(hass)
     assert hass.states.get("valve.vesi").state == "closed"
     p.ilmoitukset.clear()
-    p.anna(teht(3, "vuoto_kuittaa", anturit=[VUOTO], kuka="Niko"))
+    p.anna(teht(5, "vuoto_kuittaa", anturit=[VUOTO], kuka="Niko", aika=p.pt.p.vuodot[VUOTO]["aika"] - 60))
+    assert (await tulos(hass, p, 5))["tulos"]["syy"] == "eri_halytys" and p.pt.p.vuodot
+    p.anna(teht(3, "vuoto_kuittaa", anturit=[VUOTO], kuka="Niko", aika=p.pt.p.vuodot[VUOTO]["aika"]))
     t = (await tulos(hass, p, 3))["tulos"]
     a = next(x for x in t["palo"]["vuotoanturit"] if x["entity"] == VUOTO)
     assert t["kuitattu"] is True and a["tila"] == "marka" and a["kuitattu"] is True and t["palo"]["venttiili"]["tila"] == "kiinni"
@@ -175,6 +177,25 @@ async def test_vuodon_kuittaus_oikealla_laiterekisterilla(hass, talo):
     hass.states.async_set(VUOTO, "on", {"device_class": "moisture"})
     await kulje(hass)
     assert "vuoto" in [i["aihe"] for i in p.ilmoitukset]                            # uusi vuoto ilmoittaa taas
+
+
+async def test_pois_kaytosta_otettu_varoitin_oikealla_rekisterilla(hass, talo):
+    """Käytöstä otetun entiteetin tila poistuu, mutta rivi jää rekisteriin. Ilmanvaihto ei jää odottamaan sitä."""
+    pt, r = talo.pt, er.async_get(hass)
+    rivi = r.async_get_or_create("binary_sensor", "testi", "savu3", suggested_object_id="olohuone_savu")
+    e = rivi.entity_id
+    hass.states.async_set(e, "on", {"device_class": "smoke"})
+    await kulje(hass)
+    await pt.kuittaa(kuka="Niko")
+    assert pt.p.kuitatut == {e} and pt.p.toimet_paalla
+    hass.states.async_remove(e)
+    assert pt._poistettu(e) is False                    # rivi on yhä käytössä: integraatio latautuu
+    r.async_update_entity(e, disabled_by=er.RegistryEntryDisabler.USER)
+    assert pt._poistettu(e) is True
+    pt._siivottu = 0
+    pt._sekunti(None)
+    await kulje(hass)
+    assert not pt.p.kuitatut and not pt.p.toimet_paalla
 
 
 async def test_kotiverkon_kuittaus_tunnisteella(hass, hass_client_no_auth):
@@ -200,7 +221,10 @@ async def test_kotiverkon_kuittaus_tunnisteella(hass, hass_client_no_auth):
     assert (await post("vaara", kyky="palo_kuittaa"))[0] == 401
     st, j = await post(kyky="palo_kuittaa", halytys=pt.p.alkoi - 100)
     assert st == 200 and j["kuitattu"] is False and j["syy"] == "eri_halytys" and pt.p.aktiivinen
-    st, j = await post(kyky="vuoto_kuittaa", anturit=[VUOTO])
+    aika = next(x["aika"] for x in pt.kuvaus()["vuotoanturit"] if x["entity"] == VUOTO)
+    st, j = await post(kyky="vuoto_kuittaa", anturit=[VUOTO], aika=aika - 100)
+    assert st == 200 and j["kuitattu"] is False and j["syy"] == "eri_halytys" and pt.p.vuodot and j["ajat"] == {VUOTO: aika}
+    st, j = await post(kyky="vuoto_kuittaa", anturit=[VUOTO], aika=aika)
     assert st == 200 and j["kuitattu"] is True and pt.p.aktiivinen               # 🔴 vuodon kuittaus ei kuittaa paloa
     st, j = await post(kyky="palo_kuittaa", halytys=pt.p.alkoi)
     assert st == 200 and j["kuitattu"] is True and not pt.p.aktiivinen

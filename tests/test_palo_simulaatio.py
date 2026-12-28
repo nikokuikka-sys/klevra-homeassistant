@@ -10,6 +10,7 @@ tilat, palvelukutsut (jotka muuttavat tilaa kuten HA), tapahtumaväylä, tehtäv
   nettikatko · ei kaiuttimia · ei venttiiliä · vuoto → sulku → avaa (+ uudelleenkäynnistys kesken hälytyksen).
 """
 import asyncio
+import collections
 import sys
 import types
 
@@ -292,6 +293,7 @@ def test_kuittaus_hiljentaa_heti_vaikka_varoitin_soi_yha():
     assert kutsut(hass, "media_player", "media_stop")
     palautetut = {k[2]["entity_id"]: k[2]["volume_level"] for k in kutsut(hass, "media_player", "volume_set")}
     assert palautetut == {"media_player.olohuone": 0.3, "media_player.keittio": 0.5}
+    assert kuulutukset(hass) == [P.KERRAN["halytys_kuitattu"]] and "ohi" not in P.KERRAN["halytys_kuitattu"] and "päättynyt" not in P.KERRAN["halytys_kuitattu"]
     hass.services.kutsut.clear()
     sekunnit(hass, pt, 120)
     assert kuulutukset(hass) == []
@@ -364,17 +366,29 @@ def test_hakavaroitin_kuuluttaa_hakahalytyksen():
 
 # ── 4. Savu pois → palautus ─────────────────────────────────────────────────
 
-def test_savu_pois_palauttaa_ilman_kuittausta():
+def test_savu_pois_ei_lopeta_halytysta_ennen_kuittausta():
+    """Niko 18.12.2026: hälytys toistuu, kunnes se kuitataan. Ennen versiota 1.167.0 varoittimen palautuminen lopetti sen."""
     hass, pt = koti()
+    lahti = hass.data[const.DOMAIN]["entry"].lahetetyt
     hass.aseta("binary_sensor.keittio_savu", "on"); aja(hass)
     hass.services.kutsut.clear()
     hass.aseta("binary_sensor.keittio_savu", "off"); aja(hass)
-    assert not pt.p.aktiivinen and kutsut(hass, "media_player", "media_stop")
+    k = pt.kuvaus()
+    assert k["aktiivinen"] is True and k["normaalit"] is True and k["huoneet"] == ["Keittiö"]
+    assert not hass.services.kutsut and [i["aihe"] for i in lahti] == ["palo"]            # ilmanvaihtokin pysyy pois
+    sekunnit(hass, pt, 60)
+    assert kuulutukset(hass) == ["Palohälytys! Keittiö: savua havaittu. Poistu asunnosta."] * 2
+    hass.aseta("binary_sensor.keittio_savu", "on"); aja(hass)
+    assert pt.kuvaus()["normaalit"] is False and [i["aihe"] for i in lahti] == ["palo"]    # sama hälytys jatkuu
+    hass.aseta("binary_sensor.keittio_savu", "off"); aja(hass)
+    hass.services.kutsut.clear()
+    t = aja(hass, pt.kuittaa(kuka="Niko", halytys=k["alkoi"]))
+    assert t == {"hiljennetyt": [], "kuitattu": True} and not pt.p.aktiivinen and not pt.p.kuitatut and kutsut(hass, "media_player", "media_stop")
     assert kutsut(hass, "fan", "turn_on") == [("fan", "turn_on", {"entity_id": "fan.ilmanvaihto"})]  # vain ennen päällä ollut
     assert hass.data["klevra_puhaltimet"].tauko == [True, False]
-    assert hass.data[const.DOMAIN]["entry"].lahetetyt[-1]["aihe"] == "palo_ohi"
+    assert [i["aihe"] for i in lahti] == ["palo", "palo_kuitattu"] and "eivät enää hälytä" in lahti[-1]["teksti"]
     sekunnit(hass, pt, 60)
-    assert kuulutukset(hass) == []
+    assert kuulutukset(hass) == [P.KERRAN["halytys_ohi"]], "varoittimet normaalit: vain ohi, kerran"
     # Valot jäävät päälle.
     assert not kutsut(hass, "light", "turn_off")
 
@@ -383,7 +397,9 @@ def test_kuitattu_tapahtuma_paattyy_kun_savu_poistuu_ja_seuraava_savu_laukaisee_
     hass, pt = koti()
     hass.aseta("binary_sensor.keittio_savu", "on"); aja(hass)
     aja(hass, pt.kuittaa())
+    hass.services.kutsut.clear()
     hass.aseta("binary_sensor.keittio_savu", "off"); aja(hass)
+    assert kuulutukset(hass) == [P.KERRAN["halytys_ohi"]] and hass.data[const.DOMAIN]["entry"].lahetetyt[-1]["aihe"] == "palo_ohi"
     assert not pt.p.kuitatut and not pt.p.toimet_paalla and hass.data["klevra_puhaltimet"].tauko == [True, False]
     hass.services.kutsut.clear()
     Kello.t += 600
@@ -403,12 +419,14 @@ def test_uudelleenkaynnistys_kesken_halytyksen_jatkaa_kuulutusta():
     hass.services.kutsut.clear()
     sekunnit(hass, uusi, 1)
     assert uusi.p.aktiivinen and kuulutukset(hass) == ["Palohälytys! Keittiö: savua havaittu. Poistu asunnosta."]
-    # Savu poistui katkon aikana → aloitus palauttaa.
+    # Savu poistui katkon aikana → hälytys odottaa yhä kuittausta.
     pt.lopeta(); uusi.lopeta()
     hass.states.t["binary_sensor.keittio_savu"].state = "off"
     kolmas = P.PaloturvaHallinta(hass)
     kolmas.huone = pt.huone
     aja(hass, uusi.tallenna()); aja(hass, kolmas.lataa()); kolmas.aloita(); aja(hass)
+    assert kolmas.p.aktiivinen and kolmas.p.normaalit()
+    aja(hass, kolmas.kuittaa())
     assert not kolmas.p.aktiivinen and not kolmas.p.tapahtuma
 
 
@@ -708,7 +726,7 @@ def test_zwave_tapahtuma_testi_ja_savu_ilman_smoke_anturia():
     assert pt.p.aktiivinen and kuulutukset(hass) == ["Palohälytys! Makuuhuone: savua havaittu. Poistu asunnosta."]
     hass.bus.async_fire("zwave_js_notification", {"command_class": 113, "type": 1, "event": 0, "device_id": "zw-dev"})
     aja(hass)
-    assert not pt.p.aktiivinen
+    assert pt.p.aktiivinen and pt.p.normaalit()
 
 
 def test_zwave_savu_ei_tuplaa_kun_smoke_anturi_on():
@@ -775,7 +793,7 @@ def test_kuittaus_vain_samalle_halytykselle():
     _savu(hass, "binary_sensor.keittio_savu")
     eka = pt.kuvaus()["alkoi"]
     _savu(hass, "binary_sensor.keittio_savu", "off")
-    assert aja(hass, pt.kuittaa(halytys=eka)) == {"hiljennetyt": [], "kuitattu": False, "syy": "halytys_ohi"}
+    aja(hass, pt.kuittaa())
     Kello.t += 60
     _savu(hass, "binary_sensor.makuuhuone_savu")
     # 🔴 Vanha tunniste ei hiljennä uutta hälytystä, ei myöskään kelvoton tunniste.
@@ -825,7 +843,8 @@ def test_vuodon_kuittaus_hiljentaa_mutta_ei_koske_veteen():
     t = aja(hass, pt.kuittaa_vuoto(["binary_sensor.kph_vuoto"], kuka="Niko"))
     assert t["kuitattu"] is True and t["anturit"] == ["binary_sensor.kph_vuoto"] and t["hiljennetyt"][0]["etana"] is True
     # 🔴 Vain nappi ja sireeni: ei venttiiliä, kytkintä eikä valintaa.
-    assert {(d, p) for d, p, _x in hass.services.kutsut} == {("button", "press"), ("siren", "turn_off")}
+    assert {(d, p) for d, p, _x in hass.services.kutsut} == {("button", "press"), ("siren", "turn_off"), ("media_player", "media_stop"), ("media_player", "volume_set"), ("tts", "speak")}
+    assert kuulutukset(hass) == [P.KERRAN["halytys_kuitattu"]]
     k = pt.kuvaus()
     a = next(x for x in k["vuotoanturit"] if x["entity"] == "binary_sensor.kph_vuoto")
     assert a["tila"] == "marka" and a["kuitattu"] is True and k["venttiili"]["tila"] == "kiinni" and k["vesi"]["suljettu"] is True
@@ -856,8 +875,10 @@ def test_vuodon_kuittaus_vain_nahdyille_ja_marille():
     assert "binary_sensor.keittio_vuoto" not in pt.p.vuoto_kuitatut
     for roska in (None, "binary_sensor.keittio_vuoto", []):
         assert aja(hass, pt.kuittaa_vuoto(roska))["kuitattu"] is False
-    # Kuivaa ei voi kuitata ennalta.
+    # Kuivunut mutta kuittaamaton vuoto kuitataan kerran. Kuivaa ei voi kuitata ennalta.
     hass.aseta("binary_sensor.keittio_vuoto", "off"); aja(hass)
+    assert aja(hass, pt.kuittaa_vuoto(["binary_sensor.keittio_vuoto"]))["anturit"] == ["binary_sensor.keittio_vuoto"]
+    assert not pt.p.vuodot and "binary_sensor.keittio_vuoto" not in pt.p.vuoto_kuitatut
     assert aja(hass, pt.kuittaa_vuoto(["binary_sensor.keittio_vuoto"]))["kuitattu"] is False
 
 
@@ -875,6 +896,342 @@ def test_vuodon_kuittaus_ei_kuittaa_paloa_eika_sailyy_kaynnistyksen_yli():
     aja(hass, pt.kuittaa_vuoto(["binary_sensor.kph_vuoto"]))
     assert pt.p.aktiivinen
     assert "vuoto_kuitatut" not in pt.p.talteen()
+
+
+def _vesi(hass):
+    return [m for m in kuulutukset(hass) if "vesivuoto" in m]
+
+
+def test_vesivuoto_kuulutetaan_kunnes_kuitataan_vaikka_anturi_kuivuu():
+    hass, pt = koti(venttiili=False); e = "binary_sensor.kph_vuoto"
+    hass.aseta(e, "on"); aja(hass)
+    assert len(_vesi(hass)) == 1 and "Kylpyhuone" in _vesi(hass)[0] and kutsut(hass, "media_player", "volume_set")[0][2]["volume_level"] == 0.8
+    hass.aseta(e, "off"); aja(hass); sekunnit(hass, pt, 90)
+    assert len(_vesi(hass)) == 4
+    a = next(x for x in pt.kuvaus()["vuotoanturit"] if x["entity"] == e)
+    assert (a["tila"], a["kuivunut"], a["odottaa_kuittausta"]) == ("marka", True, True) and pt.kuvaus()["vuoto_odottaa_kuittausta"] is True
+    hass.services.kutsut.clear()
+    t = aja(hass, pt.kuittaa_vuoto([e], kuka="Niko"))
+    assert t["kuitattu"] is True and t["anturit"] == [e] and kutsut(hass, "media_player", "media_stop")
+    assert {k[2]["entity_id"]: k[2]["volume_level"] for k in kutsut(hass, "media_player", "volume_set")} == {"media_player.olohuone": 0.3, "media_player.keittio": 0.5}
+    assert "Kuittasi: Niko" in hass.data[const.DOMAIN]["entry"].lahetetyt[-1]["teksti"] and "kuiva" in hass.data[const.DOMAIN]["entry"].lahetetyt[-1]["teksti"]
+    sekunnit(hass, pt, 90)
+    assert kuulutukset(hass) == [P.KERRAN["halytys_ohi"]]
+    assert next(x for x in pt.kuvaus()["vuotoanturit"] if x["entity"] == e)["tila"] == "kuiva"
+
+
+def test_marka_kuitattu_ja_kuivunut_kuulutetaan_vuorollaan():
+    hass, pt = koti(venttiili=False); e, f = "binary_sensor.kph_vuoto", "binary_sensor.keittio_vuoto"
+    hass.aseta(e, "on"); hass.aseta(f, "on"); aja(hass)
+    aja(hass, pt.kuittaa_vuoto([e]))
+    assert P.KERRAN["halytys_kuitattu"] not in kuulutukset(hass) and pt.p.vuodot, "toinen vuoto on yhä kuittaamatta"
+    hass.services.kutsut.clear(); sekunnit(hass, pt, 30)
+    assert len(_vesi(hass)) == 1 and "Keittiö" in _vesi(hass)[0] and "Kylpyhuone" not in _vesi(hass)[0]
+    aja(hass, pt.kuittaa_vuoto([f]))
+    assert kuulutukset(hass)[-1] == P.KERRAN["halytys_kuitattu"]
+    hass.services.kutsut.clear()
+    hass.aseta(e, "off"); aja(hass)
+    assert kuulutukset(hass) == []                       # toinen on yhä märkä
+    hass.aseta(f, "off"); aja(hass)
+    assert kuulutukset(hass) == [P.KERRAN["halytys_ohi"]]
+
+
+def test_kuittaamattomat_palvelimelle():
+    """Palvelin toistaa puhelinilmoitusta tämän tiedon mukaan: rivi katoaa vasta kuittauksesta."""
+    hass, pt = koti(venttiili=False); e = "binary_sensor.kph_vuoto"
+    assert pt.kuittaamatta() == {"palo": None, "vuodot": []}
+    hass.aseta(e, "on"); aja(hass); hass.aseta(e, "off"); aja(hass)
+    hass.aseta("binary_sensor.keittio_savu", "on"); aja(hass); hass.aseta("binary_sensor.keittio_savu", "off"); aja(hass)
+    k = pt.kuittaamatta()
+    assert k["palo"] == {"alkoi": int(pt.p.alkoi), "laji": "savu", "huoneet": ["Keittiö"], "normaalit": True, "ilmoita": True}
+    assert [(x["entity"], x["huone"], x["kuivunut"]) for x in k["vuodot"]] == [(e, "Kylpyhuone", True)]
+    aja(hass, pt.aseta({"ilmoitus": False}))
+    assert pt.kuittaamatta()["palo"] == {**k["palo"], "ilmoita": False} and pt.kuittaamatta()["vuodot"], "puhelinilmoitukset pois: paneeli näyttää hälytyksen silti"
+    aja(hass, pt.aseta({"ilmoitus": True}))
+    aja(hass, pt.kuittaa()); assert pt.kuittaamatta()["palo"] is None and pt.kuittaamatta()["vuodot"]
+    aja(hass, pt.kuittaa_vuoto([e])); assert pt.kuittaamatta() == {"palo": None, "vuodot": []}
+
+
+def test_palo_ohittaa_vesivuodon():
+    hass, pt = koti(venttiili=False)
+    hass.aseta("binary_sensor.kph_vuoto", "on"); aja(hass)
+    hass.aseta("binary_sensor.keittio_savu", "on"); aja(hass)
+    toimet = [x[0] for i in range(1, 91) for x in pt.p.aika(Kello.t + i)]
+    assert toimet == ["kuulutus"] * 3, "palon aikana säännöt eivät pyydä vesikuulutusta"
+    pt.p.seuraava = 0
+    hass.services.kutsut.clear(); sekunnit(hass, pt, 60)
+    assert len(kuulutukset(hass)) == 2 and not _vesi(hass)
+    aja(hass, pt.kuittaa()); assert pt.p.vuodot, "palon kuittaus ei kuittaa vuotoa"
+    hass.services.kutsut.clear(); sekunnit(hass, pt, 1)
+    assert len(_vesi(hass)) == 1 and P.KERRAN["halytys_kuitattu"] not in kuulutukset(hass)
+
+
+def test_vuotokuulutus_asetukset_ja_kaynnistys():
+    hass, pt = koti(venttiili=False); e = "binary_sensor.kph_vuoto"
+    aja(hass, pt.aseta({"kuulutus": False}))
+    hass.aseta(e, "on"); aja(hass); sekunnit(hass, pt, 60); aja(hass, pt.kuittaa_vuoto([e])); hass.aseta(e, "off"); aja(hass)
+    assert kuulutukset(hass) == []
+    aja(hass, pt.aseta({"kuulutus": True}))
+    hass.aseta(e, "on"); aja(hass); aja(hass, pt.tallenna()); pt.lopeta()
+    hass.states.t[e].state = "off"
+    uusi = P.PaloturvaHallinta(hass); uusi.huone = pt.huone
+    aja(hass, uusi.lataa()); uusi.aloita(); hass.services.kutsut.clear()
+    sekunnit(hass, uusi, 1)
+    assert len(_vesi(hass)) == 1 and uusi.p.vuodot[e]["ohi"] is True
+
+
+def test_poistettu_vuotoanturi_nakyy_ja_kuitataan():
+    """Anturi poistettiin Home Assistantista, ennen kuin vuoto kuitattiin: sovelluksen on yhä voitava lopettaa hälytys."""
+    hass, pt = koti(venttiili=False); e = "binary_sensor.kph_vuoto"
+    hass.aseta(e, "on"); aja(hass)
+    del hass.states.t[e]
+    for h in (pt, None):
+        if h is None:                                    # sama käynnistyksen jälkeen
+            aja(hass, pt.tallenna()); pt.lopeta()
+            h = P.PaloturvaHallinta(hass); h.huone = pt.huone; aja(hass, h.lataa()); h.aloita()
+        rivi, = [x for x in h.kuvaus()["vuotoanturit"] if x["entity"] == e]
+        assert (rivi["nimi"], rivi["huone"], rivi["tila"], rivi["kuivunut"], rivi["odottaa_kuittausta"], rivi["kuitattu"]) == ("Suihkun vuotoanturi", "Kylpyhuone", "marka", True, True, False)
+        assert [(x["nimi"], x["kuivunut"]) for x in h.kuittaamatta()["vuodot"]] == [("Suihkun vuotoanturi", True)]
+    assert set(rivi) == set(h.kuvaus()["vuotoanturit"][0]), "samat kentät kuin muilla antureilla"
+    assert aja(hass, h.kuittaa_vuoto([rivi["entity"]]))["kuitattu"] is True
+    assert e not in [x["entity"] for x in h.kuvaus()["vuotoanturit"]] and h.kuittaamatta()["vuodot"] == []
+
+
+def _uudelleen(hass, pt):
+    aja(hass, pt.tallenna()); pt.lopeta(); hass.services.kutsut.clear()
+    uusi = P.PaloturvaHallinta(hass); uusi.huone = pt.huone; uusi._rek = pt._rek
+    aja(hass, uusi.lataa()); uusi.aloita(); aja(hass)
+    return uusi
+
+
+def _tuuletus(hass):
+    return [k[2] for k in kutsut(hass, "fan", "turn_on")]
+
+
+def test_poistettu_varoitin_ei_jata_ilmanvaihtoa_pois():
+    hass, pt = koti(); e, f = "binary_sensor.keittio_savu", "binary_sensor.olohuone_savu"
+    hass.aseta(e, "on"); hass.aseta(f, "on"); aja(hass); aja(hass, pt.kuittaa())
+    hass.states.t[e].state = "unavailable"                # tavoittamaton ei ole poistettu
+    hass.states.t[f].state = "off"
+    uusi = _uudelleen(hass, pt)
+    assert uusi.p.kuitatut == {e} and uusi.p.toimet_paalla and not _tuuletus(hass)
+    del hass.states.t[e]
+    rek = types.SimpleNamespace(async_get=lambda eid: eid == e or None)
+    uusi._rek = lambda: (rek, rek, None)                  # yhä rekisterissä: integraatio ei ole vielä latautunut
+    uusi = _uudelleen(hass, uusi)
+    assert uusi.p.kuitatut == {e} and not _tuuletus(hass)
+    uusi._rek = lambda: (None, None, None)
+    uusi = _uudelleen(hass, uusi)
+    assert not uusi.p.kuitatut and not uusi.p.tapahtuma and _tuuletus(hass) == [{"entity_id": "fan.ilmanvaihto"}]
+
+
+def test_poistettu_varoitin_kuitataan_kerralla():
+    hass, pt = koti(); e = "binary_sensor.keittio_savu"
+    hass.aseta(e, "on"); aja(hass)
+    del hass.states.t[e]
+    uusi = _uudelleen(hass, pt)
+    assert uusi.p.aktiivinen, "poistaminen ei ole kuittaus"
+    aja(hass, uusi.kuittaa())
+    assert not uusi.p.kuitatut and _tuuletus(hass)
+
+
+def test_zwave_varoitin_ilman_anturia_ei_ole_poistettu():
+    hass, pt = koti()
+    dr = types.SimpleNamespace(async_get=lambda i: i == "laite1" or None)
+    pt._rek = lambda: (types.SimpleNamespace(async_get=lambda e: None), dr, None)
+    assert [pt._poistettu("zwave_js." + x) for x in ("laite1", "laite2", "14")] == [False, True, False]
+
+
+_Rivi = collections.namedtuple("Rivi", "disabled_by")
+
+
+def _rekisteri(rivit, laitteet=None):
+    er = types.SimpleNamespace(async_get=lambda e: rivit.get(e))
+    return lambda: (er, types.SimpleNamespace(async_get=lambda i: (laitteet or {}).get(i)), None)
+
+
+def test_pois_kaytosta_otettu_varoitin_on_poistettu():
+    """Home Assistant poistaa käytöstä otetun entiteetin tilan, mutta rekisteririvi jää (`disabled_by`)."""
+    e, rivi = "binary_sensor.keittio_savu", types.SimpleNamespace(disabled_by=None)
+    hass, pt = koti(); pt._rek = _rekisteri({e: rivi}, {"a": rivi}); pt.aloita()
+    hass.aseta(e, "on"); aja(hass)
+    rivi.disabled_by = "user"
+    assert not pt._poistettu(e), "tila on yhä voimassa: savu on totta, kunnes Home Assistant poistaa sen"
+    aja(hass, pt.kuittaa()); hass.services.kutsut.clear(); pt.ilmoitukset.clear()
+    rivi.disabled_by = None; hass.states.t[e].state = "unavailable"
+    sekunnit(hass, pt, 130)
+    assert pt.p.kuitatut == {e} and not _tuuletus(hass) and not pt._poistettu("zwave_js.a"), "tavoittamaton, mutta käytössä: odotetaan"
+    del hass.states.t[e]; sekunnit(hass, pt, 130)
+    assert pt.p.kuitatut == {e} and not _tuuletus(hass)
+    rivi.disabled_by = "user"; sekunnit(hass, pt, 70)
+    assert pt._poistettu("zwave_js.a") and not pt.p.kuitatut and _tuuletus(hass) == [{"entity_id": "fan.ilmanvaihto"}], "palautuu ilman uudelleenkäynnistystä"
+    assert not kuulutukset(hass) and not pt.ilmoitukset, "ei väitettä, että savu on poissa"
+
+
+def test_poistettu_paatellaan_tilasta_ja_rekisterista():
+    e = "binary_sensor.keittio_savu"; hass, pt = koti()
+    kaytossa, pois = (_Rivi(None), _Rivi("device"))
+    odotus = {("on", None): False, ("on", pois): False, ("unavailable", kaytossa): False, ("unavailable", pois): True,
+              ("unavailable", None): False,             # YAML-anturilla ei ole rekisteririviä
+              (None, kaytossa): False, (None, pois): True, (None, None): True}
+    for (tila, rivi), tulos in odotus.items():
+        hass.states.t.pop(e, None)
+        if tila:
+            hass.states.t[e] = Tila(e, tila, {"device_class": "smoke"})
+        pt._rek = _rekisteri({e: rivi})
+        assert pt._poistettu(e) is tulos, (tila, rivi)
+
+
+def test_ennen_kaynnistysta_ei_siivota():
+    hass, pt = koti(); e = "binary_sensor.keittio_savu"
+    hass.aseta(e, "on"); aja(hass); aja(hass, pt.kuittaa()); aja(hass, pt.tallenna()); pt.lopeta()
+    del hass.states.t[e]; hass.services.kutsut.clear()
+    uusi = P.PaloturvaHallinta(hass); aja(hass, uusi.lataa()); sekunnit(hass, uusi, 130)
+    assert uusi.p.kuitatut == {e} and not _tuuletus(hass)
+
+
+@pytest.mark.parametrize("ensin_kuitattu", [False, True])
+def test_paloturva_pois_ja_varoitin_tavoittamaton_palauttaa_ilmanvaihdon(ensin_kuitattu):
+    e, f = "binary_sensor.keittio_savu", "binary_sensor.olohuone_savu"
+    hass, pt = koti(); rivi = types.SimpleNamespace(disabled_by=None)
+    pt._rek = _rekisteri({e: rivi, f: rivi}); pt.aloita()
+    hass.aseta(e, "on"); hass.aseta(f, "on"); aja(hass)
+    if ensin_kuitattu:
+        aja(hass, pt.kuittaa())
+    hass.states.t[e].state = "unavailable"; hass.services.kutsut.clear(); pt.ilmoitukset.clear()
+    if not ensin_kuitattu:
+        with pytest.raises(S.PaloVirhe, match="palo_kuittaamatta"):          # toinen varoitin on tavoitettavissa
+            aja(hass, pt.aseta({"kaytossa": False}, vahvistettu=True))
+        assert pt.p.aktiivinen and pt.p.asetukset["kaytossa"]
+        aja(hass, pt.kuittaa()); hass.services.kutsut.clear(); pt.ilmoitukset.clear()
+    aja(hass, pt.aseta({"kaytossa": False}))
+    assert pt.p.kuitatut == {f} and not _tuuletus(hass), "toinen varoitin havaitsee yhä savua"
+    hass.states.t[f].state = "unavailable"; sekunnit(hass, pt, 70)
+    assert not pt.p.kuitatut and not pt.p.toimet_paalla and _tuuletus(hass) == [{"entity_id": "fan.ilmanvaihto"}]
+    assert not [i for i in pt.ilmoitukset if i["aihe"] == "palo_ohi"]
+
+
+def test_paloturva_pois_palauttaa_heti_kun_ainoa_varoitin_on_tavoittamaton():
+    hass, pt = koti(); e = "binary_sensor.keittio_savu"
+    pt._rek = _rekisteri({e: types.SimpleNamespace(disabled_by=None)}); pt.aloita()
+    hass.aseta(e, "on"); aja(hass); hass.states.t[e].state = "unavailable"
+    aja(hass, pt.aseta({"kuulutus": False}))
+    assert pt.p.aktiivinen and not _tuuletus(hass), "muu asetus ei kuittaa eikä palauta"
+    aja(hass, pt.aseta({"kaytossa": False}, vahvistettu=True))
+    assert not pt.p.aktiivinen and _tuuletus(hass) and P.Store.levy["klevra.paloturva"]["kuitatut"] == []
+
+
+def test_paloturva_pois_vaatii_vahvistuksen_halytyksen_aikana():
+    hass, pt = koti(venttiili=False); s, e = "binary_sensor.keittio_savu", "binary_sensor.kph_vuoto"
+    hass.aseta(e, "on"); aja(hass)
+    for vaihe in ("vuoto", "palo"):
+        if vaihe == "palo":
+            hass.aseta(s, "on"); aja(hass)
+        with pytest.raises(S.PaloVirhe, match="palo_kuittaamatta"):
+            aja(hass, pt.aseta({"kaytossa": False}))
+        assert pt.p.asetukset["kaytossa"] is True and pt.p.vuodot
+    aja(hass, pt.aseta({"valot": False}))                 # muut asetukset saa vaihtaa
+    hass.services.kutsut.clear(); sekunnit(hass, pt, 31)
+    assert kuulutukset(hass), "kuulutus jatkuu ilman vahvistusta"
+    for tilat in ({}, {e: "unavailable"}, {e: "off", s: "unavailable"}, {e: "unavailable", s: "off"}):
+        for x, tila in tilat.items():
+            hass.aseta(x, tila)
+        aja(hass)
+        with pytest.raises(S.PaloVirhe, match="palo_kuittaamatta"):
+            aja(hass, pt.aseta({"kaytossa": False}, vahvistettu=True))
+        assert pt.p.aktiivinen and pt.p.vuodot, "vahvistus ei riitä, kun yksikin hälyttäjä on tavoitettavissa"
+    hass.aseta(s, "unavailable"); aja(hass)
+    with pytest.raises(S.PaloVirhe, match="palo_kuittaamatta"):          # tavoittamattomuus ei korvaa vahvistusta
+        aja(hass, pt.aseta({"kaytossa": False}))
+    aja(hass, pt.aseta({"kaytossa": False}, vahvistettu=True, kuka="Niko"))
+    assert not pt.p.aktiivinen and not pt.p.vuodot and pt.kuittaamatta() == {"palo": None, "vuodot": []} and pt.p.kuittaaja == "Niko"
+    hass.services.kutsut.clear(); sekunnit(hass, pt, 90)
+    assert not kuulutukset(hass)
+    assert hass.states.get("fan.ilmanvaihto").state == "on", "ilmanvaihto palautui"
+
+
+def test_zwave_laukaisija_ei_ole_tavoittamaton_luettelosta_puuttumisen_takia():
+    hass, pt = koti(venttiili=False); l = "zwave_js.a"
+    laitteet = {"a": _Rivi(None)}
+    pt._rek = _rekisteri({}, laitteet)
+    omat = []
+    pt._laite_entiteetit = lambda laite: [{"entity_id": x} for x in omat] if laite == "a" else []
+    pt._toimi(pt.p.savu(l, True, Kello.t, "Eteinen", "savu")); aja(hass)
+
+    def yritys():
+        try:
+            aja(hass, pt.aseta({"kaytossa": False}, vahvistettu=True))
+        except S.PaloVirhe:
+            return False
+        aja(hass, pt.aseta({"kaytossa": True})); pt._toimi(pt.p.savu(l, True, Kello.t, "Eteinen", "savu")); aja(hass)
+        return True
+    assert yritys() is False, "laitteen tilaa ei tiedetä"
+    hass.aseta("sensor.akku", "80"); hass.aseta("sensor.solmu", "alive"); hass.aseta("button.ping", "unknown")
+    omat += ["sensor.akku", "sensor.solmu", "button.ping", "sensor.ilman_tilaa"]
+    assert yritys() is False
+    hass.aseta("sensor.akku", "unavailable")
+    assert yritys() is False, "yksi entiteetti vastaa"
+    hass.aseta("sensor.solmu", "dead")
+    assert yritys() is True
+    hass.aseta("sensor.solmu", "unavailable")
+    assert yritys() is True, "painikkeen tila ei kerro yhteydestä"
+    hass.aseta("sensor.solmu", "alive")
+    assert yritys() is False
+    laitteet["a"] = _Rivi("user")
+    assert yritys() is True
+
+
+def test_vuodon_kuittaus_koskee_vain_nahtya_vuotoa():
+    hass, pt = koti(venttiili=False); e, f = "binary_sensor.kph_vuoto", "binary_sensor.keittio_vuoto"
+    rivi = lambda x: next(r for r in pt.kuvaus()["vuotoanturit"] if r["entity"] == x)  # noqa: E731
+    hass.aseta(e, "on"); aja(hass)
+    eka = rivi(e)["aika"]
+    assert eka == int(Kello.t) and isinstance(eka, int) and rivi(f)["aika"] is None
+    r = aja(hass, pt.kuittaa_vuoto([e], aika=eka))
+    assert r["kuitattu"] is True and r["anturit"] == [e] and rivi(e)["aika"] is None
+    r = aja(hass, pt.kuittaa_vuoto([e], aika=eka))
+    assert (r["kuitattu"], r["syy"], r["anturit"]) == (True, "jo_kuitattu", []) and "ajat" not in r, "toistettu kuittaus"
+    pt.p.vuoto_kuitatut.clear()                          # käynnistyksen jälkeen: märkä, mutta kukaan ei ole kuitannut
+    r = aja(hass, pt.kuittaa_vuoto([e], aika=eka))
+    assert r["syy"] == "eri_halytys" and r["ajat"] == {}, "ei kuittaamatonta vuotoa: ei aikaa"
+    hass.aseta(e, "off"); Kello.t += 100; hass.aseta(e, "on"); hass.aseta(f, "on"); aja(hass)
+    for aika in (eka, eka + 1, "x", True, 0, [eka]):
+        r = aja(hass, pt.kuittaa_vuoto([e, f], aika=aika))
+        assert (r["kuitattu"], r["syy"]) == (False, "eri_halytys") and sorted(r["marat"]) == sorted([e, f]) and set(pt.p.vuodot) == {e, f}, aika
+    r = aja(hass, pt.kuittaa_vuoto([e, "binary_sensor.etuovi"], aika=eka))
+    assert r["ajat"] == {e: int(Kello.t)}, "vain pyydetyt, joilla on vuoto"
+    assert aja(hass, pt.kuittaa_vuoto([f], aika=aja(hass, pt.kuittaa_vuoto([f], aika=eka))["ajat"][f]))["kuitattu"] is True, "uusi yritys kerrotulla ajalla"
+    hass.aseta(f, "off"); hass.aseta(f, "on"); aja(hass)
+    Kello.t += 50; hass.aseta(f, "off"); aja(hass, pt.kuittaa_vuoto([f])); hass.aseta(f, "on"); aja(hass)
+    r = aja(hass, pt.kuittaa_vuoto([e, f], aika=rivi(e)["aika"]))
+    assert r["anturit"] == [e] and set(pt.p.vuodot) == {f}, "samassa pyynnössä vain ajan mukainen vuoto"
+    del hass.states.t[f]
+    assert rivi(f)["aika"] == int(Kello.t), "myös poistetulla anturilla"
+    assert aja(hass, pt.kuittaa_vuoto([f]))["kuitattu"] is True, "ilman aikaa kuten ennen"
+
+
+def test_vuodon_aika_kulkee_molempia_reitteja():
+    H, saatu = _lataa("hallinta"), []
+
+    async def kuittaa_vuoto(anturit, **k):
+        saatu.append((anturit, k))
+    h = H.Hallinta.__new__(H.Hallinta)
+    h.hass = types.SimpleNamespace(data={"klevra_paloturva": types.SimpleNamespace(kuittaa_vuoto=kuittaa_vuoto, kuvaus=dict)})
+    for lisa in ({"aika": 5}, {}):
+        asyncio.run(h._vuoto_kuittaa({"anturit": ["a"], **lisa}))
+    assert [k["aika"] for _a, k in saatu] == [5, None]
+
+
+def test_hallinta_valittaa_vahvistuksen():
+    H, saatu = _lataa("hallinta"), []
+
+    async def aseta(a, **k):
+        saatu.append((a, k))
+    h = H.Hallinta.__new__(H.Hallinta)
+    h.hass = types.SimpleNamespace(data={"klevra_paloturva": types.SimpleNamespace(aseta=aseta, kuvaus=dict)})
+    for lisa in ({}, {"vahvistettu": "true"}, {"vahvistettu": True, "kuka": "Niko"}):
+        asyncio.run(h._palo_asetukset({"asetukset": {"kaytossa": False}, **lisa}))
+    assert [k for _a, k in saatu] == [{"vahvistettu": False, "kuka": None}] * 2 + [{"vahvistettu": True, "kuka": "Niko"}]
 
 
 def test_vuoto_kuittaa_on_hallinnassa_ja_turvakaistalla():

@@ -1212,6 +1212,47 @@ class Hallinta:
         ulos.sort(key=lambda x: x["nimi"].lower())
         return {"kytkimet": ulos[:HALLINTA_LAITE_KATTO]}
 
+    # ── 🔘 1.168.0: kytkinten yhteydet, painallukset ja kokeilu (kytkinyhteydet.py). Vain luku ja kuuntelu. ──
+
+    def _kytkinkuuntelu(self):
+        from . import kytkinyhteydet
+
+        if self._koko_koti_estetty():
+            raise Hylatty("vain_omistaja")     # painallukset kertovat, milloin kotona on oltu
+        return kytkinyhteydet.hae(self.hass)
+
+    async def _kytkin_yhteydet(self, _tiedot):
+        k = self._kytkinkuuntelu()
+        try:
+            gw = self._zha()
+        except Hylatty:
+            gw = None
+        return {"kytkin_yhteydet": await k.yhteydet(await self._sidontalista(), gw)}
+
+    async def _kytkin_kokeilu(self, tiedot):
+        from .kytkinyhteydet import KytkinVirhe
+
+        try:
+            laite = tiedot.get("laite_id")
+            return {"kytkin_kokeilu": await self._kytkinkuuntelu().kokeile(str(laite) if laite else None, tiedot.get("lue_yhteydet") is True)}
+        except KytkinVirhe as e:
+            raise Hylatty(str(e)) from None
+
+    async def _kytkin_kokeilu_tila(self, tiedot):
+        from .kytkinyhteydet import KytkinVirhe
+
+        try:
+            return {"kytkin_kokeilu": await self._kytkinkuuntelu().koe(tiedot.get("id"), tiedot.get("versio"))}
+        except KytkinVirhe as e:
+            raise Hylatty(str(e)) from None
+
+    async def _kytkin_seuranta(self, tiedot):
+        if tiedot.get("tyhjenna") is True:
+            return {"kytkin_seuranta": await self._kytkinkuuntelu().tyhjenna()}
+        if not isinstance(tiedot.get("kaytossa"), bool):
+            raise Hylatty("arvo_ei_kelpaa")
+        return {"kytkin_seuranta": await self._kytkinkuuntelu().aseta(tiedot["kaytossa"])}
+
     async def _sidonnat(self, tiedot):
         rivit = await self._sidontalista()
         kohde = tiedot.get("kohde")
@@ -2526,13 +2567,14 @@ class Hallinta:
 
     async def _vuoto_kuittaa(self, tiedot):
         kuka = str(tiedot.get("kuka") or "").strip()[:40] or None
-        return await self._paloturva_tee(lambda p: p.kuittaa_vuoto(tiedot.get("anturit"), kuka=kuka))
+        return await self._paloturva_tee(lambda p: p.kuittaa_vuoto(tiedot.get("anturit"), kuka=kuka, aika=tiedot.get("aika")))
 
     async def _palo_asetukset(self, tiedot):
         a = tiedot.get("asetukset")
         if not isinstance(a, dict):
             raise Hylatty("asetus_ei_kelpaa")
-        return await self._paloturva_tee(lambda p: p.aseta(a))
+        kuka = str(tiedot.get("kuka") or "").strip()[:40] or None
+        return await self._paloturva_tee(lambda p: p.aseta(a, vahvistettu=tiedot.get("vahvistettu") is True, kuka=kuka))
 
     async def _palo_testaa(self, tiedot):
         return await self._paloturva_tee(lambda p: p.testaa(huone=tiedot.get("huone")))
