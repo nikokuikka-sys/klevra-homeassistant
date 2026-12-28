@@ -790,7 +790,7 @@ HALLINTA_TOIMINNOT = (
     "kaiuttimet_tila",     # {} → {kaiuttimet_tila: {tila, kaiuttimet, halytys, …}}; vain luku
     "kaiuttimet_asenna",   # {vahvistettu: true} → {aloitettu}; asennus, päivitys, käynnistys ja avain taustalla
     "kaiuttimet_asetukset",  # {sauna_kaikkiin?, hiljaiset?: {alku, loppu}|null, tapahtumat?: [avain]} → {asetukset}
-    "kaiutin_haku",        # {kesto_s?, sovitin?: nro} → {tehtava}; sovitin 1.168.6
+    "kaiutin_haku",        # {kesto_s?, sovitin?: nro} → {tehtava}; sovitin 1.169.0
     "kaiutin_tehtava",     # {id, peru?} → {tehtava}
     "kaiutin_liita",       # {loyto, nimi, huone, sovitin?: nro, ylita_suositus?} → {tehtava}
     "kaiutin_aseta",       # {tunnus, nimi?, huone?, viive_ms?, pida_hereilla?: true|false} → {kaiutin}
