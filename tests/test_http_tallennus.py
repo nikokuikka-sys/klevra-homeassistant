@@ -44,16 +44,17 @@ class _Hass:
 
     def __init__(self):
         self.data = {}
+        self.config = types.SimpleNamespace(external_url=None)
 
 
 HASS = _Hass()
 
 
 class _Varasto:
-    levy: dict = {}
+    levy: dict | None = {}
 
     async def async_load(self):
-        return dict(self.levy)
+        return None if self.levy is None else dict(self.levy)
 
     async def async_save(self, d):
         type(self).levy = dict(d)
@@ -154,6 +155,25 @@ def test_jo_kaytossa_oleva_sama_asetus_vahvistetaan_vasta_kun_yhteys_toimii(monk
     assert _vahvista() is False and k.loki == []            # ei Klevran merkkiä: ei kosketa
     assert _aja(H.varmista(HASS)) == "ok" and k.loki == [] and HASS.data.get("vahti") is True
     assert _vahvista() is True and k.loki == [("promote",)]
+
+
+def test_merkiton_on_ehdokas_vain_kun_merkkia_ei_ole_koskaan_ollut(monkeypatch):
+    k = _Kauppa(STABLE, pending={**H.tavoite(STABLE), "error": None, "created_at": "vanha"}, aktiivinen="pending")
+    _kayta(monkeypatch, k)
+    _Varasto.levy = None
+    m = _aja(H._koekayton_merkki(HASS, k))
+    assert m["merkiton"] is True and m["osoite"] is None and m["kaytot"] == ["etayhteys"]
+    assert _aja(H._toimii(HASS, m)) is False                # osoite puuttuu
+    k.pending["server_port"] = 8124
+    assert _aja(H._koekayton_merkki(HASS, k)) is None
+
+
+def test_uudet_http_testit_ajetaan_uudella_home_assistantilla():
+    """Vanha HA ohittaa ne: CI:ssä on oltava ajo, joka kaatuu, jos uutta mallia ei ole."""
+    juuri = POLKU.parents[1]
+    ci = (juuri / ".github/workflows/testit.yml").read_text(encoding="utf-8")
+    assert "homeassistant==2026.12." in ci and "pytest tests_ha/test_http_vahvistus_ha.py -p tests_ha.ha_uusi" in ci
+    assert "from homeassistant.components.http.config import HTTPConfigStore" in (juuri / "tests_ha/ha_uusi.py").read_text(encoding="utf-8")
 
 
 def test_oma_yaml_lohko_poistetaan_vain_muuttamattomana():

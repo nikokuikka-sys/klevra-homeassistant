@@ -311,6 +311,15 @@ async def kaynnista(hass, tiedot: dict) -> dict:
             "uudelleenkaynnistys": http_muutettu}
 
 
+async def lisaosa_kaynnissa(hass) -> bool:
+    """Klevran etäyhteyslisäosa on asennettu ja käynnissä. Virhe tai epävarmuus = ei."""
+    try:
+        slug = await lisaosan_slug(hass, lisaa_varasto=False)
+        return bool(slug) and _tila(await _hallinta(hass, slug).async_get_addon_info()) == "running"
+    except Exception:  # noqa: BLE001  Supervisor ei vastaa vielä käynnistyksen aikana
+        return False
+
+
 def ajastaa_uudelleenkaynnistys(hass) -> None:
     """Yksi uudelleenkäynnistys vasta, kun hallinnan kuittaus on ehtinyt lähteä."""
     def _kaynnista():
@@ -332,8 +341,13 @@ async def pura(hass, _tiedot: dict) -> dict:
     return {"purettu": True, "lisaosa": slug}
 
 
-async def tila(hass, _tiedot: dict) -> dict:
+async def tila(hass, tiedot: dict) -> dict:
     from . import http_tallennus
+
+    # Vanha lisäosa ei tallentanut julkista osoitetta. Palvelin voi kertoa sen, ja se kelpaa vain kokeiltavaksi: osoitteen on vietävä tähän kotiin.
+    osoite = str((tiedot or {}).get("osoite") or "")
+    if OSOITE.match(osoite):
+        hass.data[http_tallennus.OSOITE_AVAIN] = osoite
 
     ulos = {"http_kunnossa": await http_kunnossa(hass), **await http_tallennus.asetuksen_tila(hass), "lisaosa": None, "lisaosa_tila": "ei_asennettu", **ha_kohde(hass)}
     try:

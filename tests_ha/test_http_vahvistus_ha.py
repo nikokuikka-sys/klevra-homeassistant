@@ -99,7 +99,7 @@ async def test_yhteys_ei_toimi_ha_perii_ja_tila_kertoo_sen(hass, kauppa):
     assert await H.varmista(hass, OSOITE) == "odottaa" and await _vaihe(hass) == "odottaa_kaynnistysta"   # uusi yritys
 
 
-async def test_kayttajan_muutosta_ei_vahvisteta_eika_korvata(hass, kauppa):
+async def test_kayttajan_muutosta_ei_vahvisteta_eika_korvata(hass, kauppa, monkeypatch):
     from homeassistant.components.http.config import HTTP_STORAGE_SCHEMA
 
     # Käyttäjän oma portti, ja käyttäjän käsin kirjoittama täsmälleen sama asetus kuin Klevran: kumpikaan ei ole Klevran.
@@ -107,8 +107,9 @@ async def test_kayttajan_muutosta_ei_vahvisteta_eika_korvata(hass, kauppa):
         k = await _kaynnista_uudelleen(hass)
         await k.async_set_pending(HTTP_STORAGE_SCHEMA(oma))
         k = await _kaynnista_uudelleen(hass)
-        koe = _vastaa(True)
-        assert await H.vahvista_kun_toimii(hass, toimii=koe, odota=_heti) is False and not koe.loki
+        _ymparisto(monkeypatch, lisaosa=False)                    # täsmälleen sama asetus ei riitä ilman käynnissä olevaa etäyhteyttä
+        hass.data[H.OSOITE_AVAIN] = OSOITE
+        assert await _vahvista(hass) is False
         assert k.pending is not None and k.active_config_type.value == "pending"
         assert await _vaihe(hass) == "muu_muutos_odottaa"
         k.async_cancel_revert()
@@ -180,7 +181,7 @@ async def test_kaksi_kayttoa_molempien_on_toimittava(hass, kauppa, monkeypatch):
         return "kaynnissa"
     monkeypatch.setattr(H, "_vastaako", vastaako)
     monkeypatch.setattr(P, "kaynnista", portti)
-    ulko, sisa = OSOITE + "/manifest.json", "http://127.0.0.1:8123/manifest.json"
+    ulko, sisa = OSOITE, "http://127.0.0.1:8123"
     tulos[ulko] = True
     assert await H._toimii(hass, m) is False
     tulos.update({ulko: False, sisa: True})
@@ -192,15 +193,191 @@ async def test_kaksi_kayttoa_molempien_on_toimittava(hass, kauppa, monkeypatch):
         assert await H._toimii(hass, rikki) is False
 
 
-async def test_vastaus_on_home_assistantin(hass, aioclient_mock):
-    url = OSOITE + "/manifest.json"
-    for tila, runko, odotus in ((200, {"start_url": "/"}, True), (400, {"start_url": "/"}, False), (502, {}, False), (302, {"start_url": "/"}, False), (200, {"muu": 1}, False)):
+@pytest.fixture
+async def oma_koti(hass, socket_enabled):
+    """Oikea HTTP-palvelin HA:n omalla sovelluksella; julkisen osoitteen tilalla 127.0.0.1."""
+    from aiohttp.test_utils import TestServer
+    from homeassistant.setup import async_setup_component
+
+    assert await async_setup_component(hass, "http", {})
+    hass.http.app._router.freeze = lambda: None                   # sama kuin HA:n omassa käynnistyksessä: reittejä voi lisätä myöhemmin
+    p = TestServer(hass.http.app, host="127.0.0.1")
+    await p.start_server()
+    yield str(p.make_url("")).rstrip("/")
+    await p.close()
+
+
+async def test_osoite_vie_omaan_kotiin(hass, oma_koti):
+    assert await H._vastaako(hass, oma_koti) is True
+    assert hass.data[H.KOE_AVAIN] == {}                          # tunniste on käytetty
+
+
+async def test_vieras_vastaus_ei_kelpaa(hass, aioclient_mock, monkeypatch):
+    monkeypatch.setattr(H, "_rekisteroi_koe", lambda h: h.data.setdefault(H.KOE_AVAIN, {}))
+    monkeypatch.setattr(H.secrets, "token_urlsafe", lambda n: "satunnainen")
+    url = OSOITE + H.KOE_POLKU + "/satunnainen"
+    for tila, runko, odotus in ((200, "satunnainen", True), (200, "muu", False), (200, "", False), (200, '{"start_url": "/"}', False),
+                                (400, "satunnainen", False), (404, "", False), (502, "satunnainen", False), (302, "satunnainen", False)):
         aioclient_mock.clear_requests()
-        aioclient_mock.get(url, status=tila, json=runko)
-        assert await H._vastaako(hass, url) is odotus
+        aioclient_mock.get(url, status=tila, text=runko)
+        assert await H._vastaako(hass, OSOITE) is odotus, (tila, runko)
     aioclient_mock.clear_requests()
     aioclient_mock.get(url, exc=asyncio.TimeoutError())
-    assert await H._vastaako(hass, url) is False
+    assert await H._vastaako(hass, OSOITE) is False and hass.data[H.KOE_AVAIN] == {}
+
+
+async def test_kokeen_tunniste_on_kertakayttoinen_lyhytikainen_eika_paljasta_mitaan(hass, oma_koti):
+    from homeassistant.helpers.aiohttp_client import async_get_clientsession
+
+    async def hae(tunniste):
+        async with async_get_clientsession(hass).get(f"{oma_koti}{H.KOE_POLKU}/{tunniste}") as v:
+            return v.status, await v.text(), v.headers.get("Cache-Control")
+    async with async_get_clientsession(hass).get(oma_koti + "/api/klevra/olematon") as v:
+        olematon = (v.status, await v.text(), v.headers.get("Cache-Control"))
+    H._rekisteroi_koe(hass)
+    H._rekisteroi_koe(hass)
+    kokeet = hass.data[H.KOE_AVAIN]
+    assert await hae("arvattu") == olematon and olematon[0] == 404
+    kokeet["t"] = ("luku", hass.loop.time() + 5)
+    assert await hae("t") == (200, "luku", "no-store")
+    assert await hae("t") == olematon                             # toinen kerta
+    kokeet["t"] = ("luku", hass.loop.time() - 1)
+    assert await hae("t") == olematon and kokeet == {}            # vanhentunut
+
+
+# ── Merkitön koekäyttö: vanha lisäosa kirjoitti asetuksen, uusi versio käynnistyy samalla ──
+
+async def _merkiton(hass, silmukka=False, **muuta):
+    from homeassistant.components.http.config import HTTP_STORAGE_SCHEMA
+
+    k = await async_get_and_load_store(hass)
+    await k.async_set_pending(HTTP_STORAGE_SCHEMA({**(H.tavoite_silmukka if silmukka else H.tavoite)(k.stable), **muuta}))
+    return await _kaynnista_uudelleen(hass)
+
+
+def _ymparisto(monkeypatch, *, lisaosa=True, osoite=True):
+    kysytyt = []
+
+    async def vastaako(_h, url):
+        kysytyt.append(url)
+        return osoite
+
+    async def kaynnissa(_h):
+        return lisaosa
+
+    async def portti(_h):
+        return "kaynnissa"
+    monkeypatch.setattr(H, "_vastaako", vastaako)
+    monkeypatch.setattr(E, "lisaosa_kaynnissa", kaynnissa)
+    monkeypatch.setattr(P, "kaynnista", portti)
+    return kysytyt
+
+
+async def _vahvista(hass):
+    """Kello kulkee odotusten mukana: kieltävä tulos tulee koko koekäytön kokeilemisen jälkeen."""
+    kello = [dt_util.utcnow()]
+
+    async def odota(s):
+        kello[0] += timedelta(seconds=s)
+    return await H.vahvista_kun_toimii(hass, odota=odota, nyt=lambda: kello[0])
+
+
+async def test_merkiton_oma_asetus_vahvistetaan_kun_julkinen_osoite_toimii(hass, kauppa, monkeypatch):
+    k = await _merkiton(hass)
+    kysytyt = _ymparisto(monkeypatch)
+    hass.data[H.OSOITE_AVAIN] = OSOITE
+    assert await _vahvista(hass) is True and kysytyt == [OSOITE]
+    assert k.pending is None and H.riittaa(k.stable)
+    m = await H._merkki(hass)
+    assert m["vahvistettu"] is True and m["kaytot"] == [H.ETAYHTEYS] and "merkiton" not in m
+
+
+@pytest.mark.parametrize("vika", ["lisaosa", "osoite", "ei_osoitetta", "vieras_osoite", "muu_asetus", "merkki_on_ollut"])
+async def test_merkitonta_ei_vahvisteta_ilman_naytettya_yhteytta(hass, kauppa, monkeypatch, vika):
+    if vika == "merkki_on_ollut":                                 # uusi versio on jo ollut käytössä: asetus on käyttäjän oma
+        await H.varmista(hass, OSOITE)
+        await H.peru_oma(hass)
+    k = await _merkiton(hass, **({"server_port": 8124} if vika == "muu_asetus" else {}))
+    _ymparisto(monkeypatch, lisaosa=vika != "lisaosa", osoite=vika != "osoite")
+    if vika != "ei_osoitetta":
+        hass.data[H.OSOITE_AVAIN] = "https://vieras.example.com" if vika == "vieras_osoite" else OSOITE
+    assert await _vahvista(hass) is False
+    assert k.pending is not None and k.revert_deadline is not None and not H.riittaa(k.stable)
+
+
+async def test_merkiton_osoite_asetuksista_ja_portti_mukana(hass, kauppa, monkeypatch):
+    hass.config.external_url = OSOITE + "/"
+    k = await _merkiton(hass, silmukka=True)
+    kysytyt = _ymparisto(monkeypatch)
+    assert await _vahvista(hass) is True and kysytyt == [OSOITE, "http://127.0.0.1:8123"]
+    assert H.riittaa_silmukka(k.stable) and (await H._merkki(hass))["kaytot"] == [H.ETAYHTEYS, H.PORTTI]
+
+
+async def test_osoite_tulee_kesken_koekayton(hass, kauppa, monkeypatch):
+    """Vanha lisäosa ei tallentanut osoitetta: palvelin kertoo sen etayhteys_tila-pyynnössä."""
+    k = await _merkiton(hass)
+    _ymparisto(monkeypatch)
+
+    async def odota(_s):
+        with pytest.raises(E.EtayhteysVirhe):
+            E._supervisor(hass)
+        await E.tila(hass, {"osoite": "https://vieras.example.com"})
+        assert H.OSOITE_AVAIN not in hass.data
+        await E.tila(hass, {"osoite": OSOITE})
+    assert await H.vahvista_kun_toimii(hass, odota=odota) is True and k.pending is None
+
+
+@pytest.mark.parametrize("tila,odotus", [("running", True), ("not_running", False), (None, False)])
+async def test_lisaosa_kaynnissa(hass, monkeypatch, tila, odotus):
+    async def slug(_h, lisaa_varasto):
+        assert lisaa_varasto is False
+        return "x_klevra_etayhteys" if tila else None
+
+    class Hallinta:
+        async def async_get_addon_info(self):
+            return type("I", (), {"state": tila})()
+    assert await E.lisaosa_kaynnissa(hass) is False               # ei Supervisoria
+    monkeypatch.setattr(E, "lisaosan_slug", slug)
+    monkeypatch.setattr(E, "_hallinta", lambda h, s: Hallinta())
+    assert await E.lisaosa_kaynnissa(hass) is odotus
+
+
+async def test_etayhteyden_peruminen_sailyttaa_portin_osuuden(hass, kauppa, monkeypatch):
+    assert await H.salli_silmukka(hass) == "odottaa"
+    assert await H.varmista(hass, OSOITE) == "odottaa"
+    ennen = dict(kauppa.pending)
+    assert await H.peru_oma(hass) is True and kauppa.pending == ennen
+    m = await H._merkki(hass)
+    assert m["kaytot"] == [H.PORTTI] and m["osoite"] is None and m["luotu"] == ennen["created_at"]
+    assert await _vaihe(hass, H.PORTTI) == "odottaa_kaynnistysta"
+    k = await _kaynnista_uudelleen(hass)
+    kysytyt = _ymparisto(monkeypatch)
+    assert await _vahvista(hass) is True and kysytyt == ["http://127.0.0.1:8123"] and H.riittaa_silmukka(k.stable)
+
+
+@pytest.mark.parametrize("este", ["ei_tarvita", "ei_ssl", "varattu", "ei_tietoa", None])
+async def test_portin_este_ennen_kirjoitusta(hass, kauppa, monkeypatch, este, socket_enabled):
+    from custom_components.klevra import hallinta
+
+    varaaja = await asyncio.start_server(lambda *_a: None, "0.0.0.0", 0)
+    portti = varaaja.sockets[0].getsockname()[1]
+    if este != "varattu":
+        varaaja.close()
+        await varaaja.wait_closed()
+    monkeypatch.setattr(P, "PORTTI", portti)
+    monkeypatch.setattr(P.Portti8123.__init__, "__kwdefaults__", {"kuuntele_portti": portti, "osoite": "0.0.0.0"})
+    hass.http = type("Http", (), {"server_port": {"ei_tarvita": portti, "ei_tietoa": None}.get(este, 80), "ssl_certificate": "x" if este == "ei_ssl" else None})()
+    h = object.__new__(hallinta.Hallinta)
+    h.hass = hass
+    monkeypatch.setattr(hallinta.Hallinta, "_koko_koti_estetty", lambda self: False)
+    t = await h._portti_8123_salli({"vahvistettu": True})
+    if este:
+        assert t["tila"] == este and t["uudelleenkaynnistys"] is False and kauppa.pending is None
+        assert await H._merkkivarasto(hass).async_load() is None
+    else:
+        assert t["tila"] == "tarvitsee_valipalvelimen" and t["uudelleenkaynnistys"] is True and H.riittaa_silmukka(kauppa.pending)
+        assert await P.Portti8123(80).kaynnista() == "kaynnissa"  # kokeilu vapautti portin
+    varaaja.close()
 
 
 @pytest.mark.parametrize("onnistuu", [True, False])
@@ -251,3 +428,12 @@ async def test_vahti_on_taustalla_ja_yksi(hass, monkeypatch):
     assert kerrat == [1]
     portti.set()
     await hass.data[H.VAHTI_AVAIN]
+
+
+async def test_kaynnissa_oleva_valitys_ei_ole_este(hass):
+    """Klevra pitää itse porttia 8123 auki: porttia ei kokeilla toista kertaa eikä sitä ilmoiteta varatuksi."""
+    hass.data[P.AVAIN] = object()
+    try:
+        assert await P.este(hass) is None
+    finally:
+        hass.data.pop(P.AVAIN)

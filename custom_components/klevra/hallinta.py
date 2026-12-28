@@ -6507,6 +6507,10 @@ class Hallinta:
             raise Hylatty("vain_omistaja")
         if tiedot.get("vahvistettu") is not True:
             raise Hylatty("vahvistus_tarvitaan")
+        # 🔴 Este ennen kirjoitusta: turha muutos käynnistäisi Home Assistantin ja peruuntuisi viiden minuutin päästä.
+        este = await portti8123.este(self.hass)
+        if este:
+            return {**await portti8123.selvita(self.hass), "tila": este, "uudelleenkaynnistys": False}
         try:
             tulos = await http_tallennus.salli_silmukka(self.hass)
         except http_tallennus.Ristiriita:

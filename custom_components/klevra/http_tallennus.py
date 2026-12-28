@@ -17,6 +17,8 @@ Tämä moduuli:
                       🔴 Vahvistetaan vain koekäyttö, jonka Klevra on itse kirjoittanut: tallennettu `created_at` (HA:n
                       leima) täsmää JA sisältö on täsmälleen stable + Klevran kentät. Käyttäjän muutosta ei koskaan
                       vahvisteta eikä korvata.
+                      Merkitön, mutta täsmälleen Klevran asetus (vanha lisäosa kirjoitti sen, ja uusi versio tuli samassa
+                      käynnistyksessä) vahvistetaan vain, kun etäyhteyslisäosa on käynnissä ja julkinen osoite vie tähän kotiin.
   · `asetuksen_tila(hass)`  vaihe sovellukselle: odottaa vahvistusta, peruuntunut, kunnossa…
   Vahvistus on sama kutsu kuin HA:n oma websocket-komento `http/config/promote` (`async_promote_pending`).
   · `kunnossa(hass)`  onko käynnissä oleva asetus etäyhteydelle kelpaava.
@@ -24,8 +26,10 @@ Tämä moduuli:
 from __future__ import annotations
 
 import asyncio
+import hmac
 import ipaddress
 import logging
+import secrets
 from datetime import datetime, timedelta, timezone
 
 _LOGGER = logging.getLogger(__name__)
@@ -51,6 +55,10 @@ UUSI_AVAIN = "klevra_http_kirjoitettu"   # tällä käynnistyksellä kirjoitetun
 ETAYHTEYS, PORTTI = "etayhteys", "portti8123"
 KOKEILUVALI_S = 5
 VARA_S = 5                   # viimeinen kokeilu ennen HA:n omaa palautusta
+KOE_POLKU = "/api/klevra/yhteyskoe"
+KOE_AVAIN = "klevra_yhteyskoe"             # {tunniste: (vastaus, vanhenee)}, vain muistissa
+KOE_IKA_S = 15
+OSOITE_AVAIN = "klevra_etayhteys_osoite"  # palvelimen kertoma julkinen osoite, vain muistissa
 OLETUSAIKA_S = 285           # jos HA ei kerro palautuksen hetkeä (HA:n raja on 5 min)
 
 
@@ -63,6 +71,21 @@ def _merkkivarasto(hass):
 async def _merkki(hass) -> dict:
     m = await _merkkivarasto(hass).async_load()
     return m if isinstance(m, dict) else {}
+
+
+async def _koekayton_merkki(hass, kauppa) -> dict | None:
+    """Käytössä olevan koekäytön merkki, jos Klevra saa vahvistaa sen. `merkiton` = tässä kodissa ei ole koskaan ollut merkkiä, mutta
+    sisältö on täsmälleen Klevran muutos: vanha lisäosa kirjoitti sen. Kun merkki on kerran tallennettu, merkitön on käyttäjän oma."""
+    if not _kaytossa(hass, kauppa):
+        return None
+    m = await _merkkivarasto(hass).async_load()
+    if m is None:
+        kaytot = [ETAYHTEYS]
+        if riittaa_silmukka(kauppa.pending) and not riittaa_silmukka(kauppa.stable):
+            kaytot.append(PORTTI)
+        m = {"luotu": kauppa.pending.get("created_at"), "kaytot": kaytot, "vahvistettu": False, "merkiton": True,
+             "osoite": hass.data.get(OSOITE_AVAIN) or str(getattr(hass.config, "external_url", None) or "").rstrip("/") or None}
+    return m if isinstance(m, dict) and on_oma(kauppa, m) else None
 
 
 async def _merkitse(hass, kauppa, kaytto: str, osoite: str | None = None, korvattu: str | None = None) -> None:
@@ -239,32 +262,64 @@ async def varmista(hass, osoite: str | None = None) -> str | None:
 
 async def peru_oma(hass) -> bool:
     """Käyttöönotto epäonnistui ennen uudelleenkäynnistystä: Klevran oma, vielä käyttämätön muutos pois.
+    Jos sama muutos odottaa myös portin 8123 käyttöön, se jää, ja vain etäyhteyden osuus poistuu.
     True = uutta mallia käyttävä HA, uudelleenkäynnistystä ei tarvita."""
     hae = _kauppa_hakija()
     if hae is None:
         return False
     kauppa = await hae(hass)
-    if on_oma(kauppa, await _merkki(hass)) and not _kaytossa(hass, kauppa):
-        await kauppa.async_set_pending(None)
-        await _merkkivarasto(hass).async_save({})
+    merkki = await _merkki(hass)
+    if on_oma(kauppa, merkki) and not _kaytossa(hass, kauppa):
+        if PORTTI in (merkki.get("kaytot") or []):
+            await _merkkivarasto(hass).async_save({**merkki, "kaytot": [PORTTI], "osoite": None})
+        else:
+            await kauppa.async_set_pending(None)
+            await _merkkivarasto(hass).async_save({})
     return True
 
 
 # ── Vahvistus vasta, kun yhteys toimii ──────────────────────────────────────
 
-async def _vastaako(hass, url: str) -> bool:
-    """HA:n julkinen manifest.json tulee perille. Jos HA ei luota välityspalvelimeen, se vastaa 400; suljettu tunneli antaa 5xx."""
+def _rekisteroi_koe(hass) -> None:
+    """Kirjautumaton polku yhteyden kokeiluun. Vastaa vain juuri nyt kokeiltavaan kertakäyttöiseen tunnisteeseen; muuten 404, sama kuin olematon polku."""
+    if hass.data.get(KOE_AVAIN) is not None:
+        return
+    from aiohttp import web
+    from homeassistant.components.http import HomeAssistantView
+
+    kokeet: dict = {}
+
+    class YhteyskoeNakyma(HomeAssistantView):
+        url = KOE_POLKU + "/{tunniste}"
+        name = "api:klevra:yhteyskoe"
+        requires_auth = False  # kokeilija on Home Assistant itse julkisen osoitteen kautta; vastauksessa vain kokeilun oma satunnaisluku
+
+        async def get(self, request, tunniste):
+            vastaus, vanhenee = kokeet.pop(tunniste, (None, 0))
+            if vastaus is None or hass.loop.time() > vanhenee:
+                raise web.HTTPNotFound
+            return web.Response(text=vastaus, headers={"Cache-Control": "no-store"})
+
+    hass.http.register_view(YhteyskoeNakyma())
+    hass.data[KOE_AVAIN] = kokeet
+
+
+async def _vastaako(hass, perus: str) -> bool:
+    """Osoite vie juuri tähän Home Assistantiin: se palauttaa satunnaisluvun, jonka vain tämä käynnistys tietää.
+    Jos HA ei luota välityspalvelimeen, se vastaa 400; suljettu tunneli antaa 5xx ja vieras koti 404."""
     import aiohttp
     from homeassistant.helpers.aiohttp_client import async_get_clientsession
 
+    _rekisteroi_koe(hass)
+    kokeet, tunniste, odotettu = hass.data[KOE_AVAIN], secrets.token_urlsafe(24), secrets.token_urlsafe(24)
+    kokeet[tunniste] = (odotettu, hass.loop.time() + KOE_IKA_S)
     try:
-        async with async_get_clientsession(hass).get(url, allow_redirects=False, timeout=aiohttp.ClientTimeout(total=10)) as v:
-            if v.status != 200:
-                return False
-            data = await v.json(content_type=None)
-            return isinstance(data, dict) and "start_url" in data
+        async with async_get_clientsession(hass).get(f"{perus}{KOE_POLKU}/{tunniste}", allow_redirects=False, timeout=aiohttp.ClientTimeout(total=10)) as v:
+            return v.status == 200 and hmac.compare_digest(await v.content.read(200), odotettu.encode())
     except (aiohttp.ClientError, asyncio.TimeoutError, OSError, ValueError):
         return False
+    finally:
+        kokeet.pop(tunniste, None)
 
 
 async def _toimii(hass, merkki: dict) -> bool:
@@ -275,15 +330,19 @@ async def _toimii(hass, merkki: dict) -> bool:
             from .etayhteys import OSOITE
 
             osoite = str(merkki.get("osoite") or "")
-            if not OSOITE.match(osoite) or not await _vastaako(hass, osoite + "/manifest.json"):
+            if not OSOITE.match(osoite) or not await _vastaako(hass, osoite):
                 return False
         elif k == PORTTI:
             from . import portti8123
 
-            if await portti8123.kaynnista(hass) != "kaynnissa" or not await _vastaako(hass, f"http://127.0.0.1:{portti8123.PORTTI}/manifest.json"):
+            if await portti8123.kaynnista(hass) != "kaynnissa" or not await _vastaako(hass, f"http://127.0.0.1:{portti8123.PORTTI}"):
                 return False
         else:
             return False
+    if merkki.get("merkiton"):
+        from .etayhteys import lisaosa_kaynnissa
+
+        return bool(kaytot) and await lisaosa_kaynnissa(hass)
     return bool(kaytot)
 
 
@@ -295,14 +354,14 @@ async def vahvista_kun_toimii(hass, *, toimii=None, odota=asyncio.sleep, nyt=lam
     toimii = toimii or _toimii
     kauppa = await hae(hass)
     varalta = nyt() + timedelta(seconds=OLETUSAIKA_S)
-    alussa = await _merkki(hass)
-    if not (on_oma(kauppa, alussa) and _kaytossa(hass, kauppa)):
+    if await _koekayton_merkki(hass, kauppa) is None:
+        alussa = await _merkki(hass)
         if (kauppa.pending or {}).get("error") and kauppa.pending.get("created_at") == alussa.get("luotu"):
             _LOGGER.warning("Klevra: Home Assistant perui http-asetuksen (%s), etäyhteys tai portti 8123 ei toimi", kauppa.pending["error"])
         return False
     while True:
-        merkki = await _merkki(hass)
-        if not (on_oma(kauppa, merkki) and _kaytossa(hass, kauppa)):
+        merkki = await _koekayton_merkki(hass, kauppa)
+        if merkki is None:
             return False                        # käyttäjä vahvisti, perui tai muutti asetusta itse
         if nyt() >= (getattr(kauppa, "revert_deadline", None) or varalta) - timedelta(seconds=VARA_S):
             _LOGGER.warning("Klevra: yhteys ei toiminut koekäytön aikana, http-asetusta ei vahvistettu. Home Assistant palauttaa vanhan")
@@ -312,7 +371,7 @@ async def vahvista_kun_toimii(hass, *, toimii=None, odota=asyncio.sleep, nyt=lam
             if not (on_oma(kauppa, merkki) and _kaytossa(hass, kauppa)):
                 return False
             await kauppa.async_promote_pending()
-            await _merkkivarasto(hass).async_save({**merkki, "vahvistettu": True})
+            await _merkkivarasto(hass).async_save({**{k: v for k, v in merkki.items() if k != "merkiton"}, "vahvistettu": True})
             _LOGGER.info("Klevra: yhteys toimii, http-asetus vahvistettu")
             return True
         await odota(KOKEILUVALI_S)
