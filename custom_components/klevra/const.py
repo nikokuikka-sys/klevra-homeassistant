@@ -385,7 +385,9 @@ HUONEEN_VALOT_OHITA_MAX = 50   # huoneen_valot: Varttivahdin ohitettavien valoje
 # Yhteissoiton kytkin poistaa Music Assistantin pysyvän eston (tila pois + katkennut), poissa oleva boksi on ei_vastaa, ja vastaamaton liitos perutaan ajoissa.
 # Verkosta hetkeksi kadonnut kaiutin palaa ryhmään itse (ei tv-boksi), ja musiikki_soittolistat kertoo, ketkä voivat soida yhdessä (soittimet[].ryhmaan).
 # 1.169.0 (Niko 28.12.2026 klo 15.15): poistetun kaiuttimen soitin pois myös Music Assistantista (kaiutinsiivous.py).
-LISAOSA_VERSIO = "1.169.0"
+# 1.169.1 (Niko 28.12.2026, HALLINTA 138 ennallaan): äänen kunnon mittaus alusta (kaiutin_kunto_alusta), mittauksen alku, vertailu edelliseen, yksi
+# neuvo ja lisätiedot. Kentät puuttuvat, kun Klevra Kaiuttimet on vanhempi kuin 0.4.1: palvelin ja sovellus tunnistavat kyvyn kentästä `mittaus`.
+LISAOSA_VERSIO = "1.169.1"
 #    HALLINTA 82 (Home 7, Home 1 18.12.2026; versionumero annetaan julkaisussa): lataus_aikataulu – laturin älylataus kotona
 #    (Shelly EVE01 HA:n kautta): virtaraja (number.*, A) ja latauskytkin (switch.*, SAMA laite) jaksoittain, enintään 6 h, palautus ja käsin-ohitus 2 h.
 #    HALLINTA 83 (Home 9, Home 1 18.12.2026; versionumero annetaan julkaisussa): ilmanvaihto_profiili – Valloxin profiili ajastimella (vallox.set_profile).
@@ -818,6 +820,7 @@ HALLINTA_TOIMINNOT = (
     "kaiutin_kunto",       # {tunnus} → {kunto: {havainnot: [{taso: ei|od|ok, teksti}], teksti}}; {kaikki: true} → {bluetooth} ilman osoitteita ja nimiä; vain luku
     "kaiutin_yhdista",     # {tunnus} → {tehtava}
     "kaiutin_siirra",      # {tunnus, sovitin: nro, ylita_suositus?} → {tehtava}; toiselle Bluetooth-sovittimelle (1.168.5, Klevra Kaiuttimet 0.2.2)
+    "kaiutin_kunto_alusta",  # {tunnus} → {kunto}; mittaus alkaa alusta, ääni ei katkea (1.169.1, Klevra Kaiuttimet 0.4.1)
     "kaiutin_sointi",      # {tunnus, basso, keski, diskantti: −6…6, valinta?} tai {tunnus, vertaa: ennen|nyt} → {kaiutin}; vain musiikki (1.169.0, Klevra Kaiuttimet 0.4.0)
     "kaiutin_katkaise",    # {tunnus} → {kaiutin}
     "kaiutin_unohda",      # {tunnus, vahvistus: true} → {poistettu}. Myös tilan `jaaneet`-rivin tunnus

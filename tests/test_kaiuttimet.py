@@ -547,6 +547,7 @@ def test_siirto_on_muutos_kaiuttimien_omalla_kaistalla():
     R = _lataa("rinnakkain")
     kaista = getattr(R, "Rinnakkain", None) or next(v for v in vars(R).values() if hasattr(v, "kaista"))
     assert kaista.kaista({"toiminto": "kaiutin_siirra"}) == "kaiuttimet"
+    assert kaista.kaista({"toiminto": "kaiutin_kunto_alusta"}) == "kaiuttimet"
 
 
 def test_kaista_ei_jonota_asennuksia():
