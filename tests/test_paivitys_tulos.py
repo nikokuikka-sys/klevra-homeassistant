@@ -231,10 +231,11 @@ class KopioPalvelut(Palvelut):
 
     def __init__(self, tilat, varattu=0):
         super().__init__(tilat, {})
-        self.kesken, self.varattu, self.jarjestys = False, varattu, []
+        self.kesken, self.varattu, self.jarjestys, self.hylatty = False, varattu, [], 0
 
     async def async_call(self, d, p, data, blocking=False):
         if data.get("backup") and (self.kesken or self.varattu > 0):
+            self.hylatty += 1
             self.varattu -= 1
             try:
                 raise RuntimeError("Backup manager busy: create_backup")
@@ -262,6 +263,7 @@ def test_kolme_sovellusta_perakkain_napista_onnistuvat_jonossa(monkeypatch):
         loput = [await _valmis(h, e) for e in (E, E2, E3)]
         assert [x["tila"] for x in loput] == ["onnistui"] * 3 and not any("odottaa" in x for x in loput)
         assert hass.services.jarjestys == [E, E2, E3]
+        assert hass.services.hylatty == 0                       # jono, ei uusintayrityksiä törmäyksen jälkeen
     asyncio.run(aja())
 
 
@@ -276,6 +278,19 @@ def test_muualta_aloitettu_varmuuskopio_odotetaan_ja_raja_kertoo_syyn(monkeypatc
     monkeypatch.setattr(PT, "KOPIO_ODOTUS_S", -1)
     t = asyncio.run(aja(3))
     assert (t["tila"], t["syy"]) == ("epaonnistui", "varmuuskopio_kesken")
+
+
+def test_jonossa_oleva_joka_paivittyi_muualta_on_onnistunut():
+    async def aja():
+        h, hass = _koti([fw(e, features=1 | 4 | 8) for e in (E, E2)])
+        hass.services = KopioPalvelut(hass.services.tilat)
+        await h._paivita({"entiteetti": E})
+        await h._paivita({"entiteetti": E2})
+        await asyncio.sleep(0.005)
+        t = hass.states.get(E2)
+        t.attributes["installed_version"], t.state = t.attributes["latest_version"], "off"
+        assert (await _valmis(h, E2))["tila"] == "onnistui" and hass.services.jarjestys == [E]
+    asyncio.run(aja())
 
 
 def test_laitteen_paivitys_ei_odota_sovelluksen_kopiota():

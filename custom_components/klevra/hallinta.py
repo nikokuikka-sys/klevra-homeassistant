@@ -5972,6 +5972,10 @@ class Hallinta:
             raja = time.monotonic() + PT.KOPIO_ODOTUS_S
             while True:
                 tulokset.odottaa(eid, False, time.time())
+                # Kohde ehti päivittyä muualta (Home Assistantin oma näkymä, autopäivitys) jonotuksen aikana: ei uutta asennusta.
+                st, tavoite = self.hass.states.get(eid), (tulokset.hae(eid) or {}).get("tavoite")
+                if st is not None and tavoite is not None and str(st.attributes.get("installed_version")) == tavoite:
+                    return
                 try:
                     await asyncio.wait_for(self.hass.services.async_call("update", "install", dict(data), blocking=True), PT.AIKARAJA_S)
                     return
