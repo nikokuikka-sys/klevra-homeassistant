@@ -12,9 +12,9 @@ SA = _lataa("shellyasetukset")
 
 def test_url_kohde_ei_salaisuuksia():
     k = SA.url_kohde("http://admin:salainen@192.168.1.50:8080/rpc/Switch.Set?id=0&on=true&auth=tokeni123")
-    assert k == {"isanta": "192.168.1.50", "metodi": "Switch.Set", "parametrit": {"id": "0", "on": "true"}}
+    assert k == {"isanta": "192.168.1.50", "metodi": "Switch.Set", "parametrit": {"id": "0", "on": "true"}, "muita_parametreja": True}
     assert "salainen" not in json.dumps(k) and "tokeni123" not in json.dumps(k) and "8080" not in json.dumps(k)
-    assert SA.url_kohde("http://10.0.0.7/relay/0?turn=toggle") == {"isanta": "10.0.0.7", "metodi": "relay/0", "parametrit": {"turn": "toggle"}}
+    assert SA.url_kohde("http://10.0.0.7/relay/0?turn=toggle") == {"isanta": "10.0.0.7", "metodi": "relay/0", "parametrit": {"turn": "toggle"}, "muita_parametreja": False}
     assert SA.url_kohde("ftp://x/y") is None and SA.url_kohde("") is None and SA.url_kohde(None) is None
 
 
@@ -48,8 +48,43 @@ def test_block_kooste_gen1():
                            "out_off_url": [{"index": 0, "enabled": False, "urls": []}]}}
     k = SA.block_kooste("Sauna", "SHSW-25", "E8DB84AABBCC", "192.168.1.61", settings, actions)
     assert k["gen"] == 1 and k["kytkimet"][0] == {"id": 0, "in_mode": "detached", "nimi": "Valo"} and k["kytkimet"][1]["in_mode"] == "toggle"
-    assert k["toiminnot"] == [{"tapahtuma": "btn1_on_url", "cid": 0, "kaytossa": True, "kohteet": [{"isanta": "192.168.1.60", "metodi": "relay/0", "parametrit": {"turn": "on"}}]}]
+    assert k["toiminnot"] == [{"tapahtuma": "btn1_on_url", "cid": 0, "kaytossa": True, "ehtoja": False, "muita_parametreja": False,
+                               "kohteet": [{"isanta": "192.168.1.60", "metodi": "relay/0", "parametrit": {"turn": "on"}, "muita_parametreja": False}]}]
     assert "salainen" not in json.dumps(k)
+
+
+def _hook(**x):
+    return SA.rpc_kooste("x", "m", 3, None, None, {}, {"hooks": [{"id": 1, "cid": 0, "enable": True, "event": "input.button_push", "name": "valo", "ssl_ca": "*",
+                                                                  "urls": ["http://192.168.1.51/rpc/Light.Toggle?id=0"], **x}]})["toiminnot"][0]
+
+
+def test_ehdot_ja_muut_parametrit_kerrotaan_ilman_arvoja():
+    """🔀 Kaksoisohjaus (Niko 28.12.2026): palvelin ei saa pitää ehdollista tai muuta tekevää toimintoa pilviautomaation vastineena."""
+    t = _hook()
+    assert t["ehtoja"] is False and t["muita_parametreja"] is False
+    assert _hook(condition=None, active_between=[], repeat_period=0)["ehtoja"] is False, "tyhjä ehto ei ole ehto"
+    for x in ({"condition": "ev.tC > 21.7"}, {"active_between": ["21:43", "06:17"]}, {"repeat_period": 37}, {"uusi_kentta": "salasana1"}):
+        t = _hook(**x)
+        assert t["ehtoja"] is True, x
+        assert not any(a in json.dumps(t) for a in ("21.7", "21:43", "37", "salasana1", "uusi_kentta")), "arvoja ei palauteta"
+    for u in ("http://192.168.1.51/rpc/Light.Set?id=0&on=true&brightness=31", "http://192.168.1.51/rpc/Light.Set?id=0&on=true&toggle_after=31",
+              "http://192.168.1.51:8131/rpc/Light.Toggle?id=0", "http://192.168.1.51/rpc/Light.Toggle?id=0&id=1", "http://192.168.1.51/rpc/Light.Set?id=0&on="):
+        t = _hook(urls=[u])
+        assert t["muita_parametreja"] is True and t["kohteet"][0]["muita_parametreja"] is True, u
+        assert "31" not in json.dumps(t["kohteet"][0]["parametrit"]) and "brightness" not in json.dumps(t) and "8131" not in json.dumps(t)
+    assert _hook(urls=["http://192.168.1.51/rpc/Light.Toggle?id=0", "coap://muu"])["muita_parametreja"] is True, "lukematon osoite kerrotaan"
+    assert _hook(urls=["http://192.168.1.51/rpc/Light.Toggle?id=0"] * 6)["muita_parametreja"] is True, "kuudes osoite ei mahdu listaan"
+    assert _hook(urls=["http://192.168.1.51:80/rpc/Light.Toggle?id=0"])["muita_parametreja"] is False, "oletusportti ei ole muuta"
+
+
+def test_gen1_aikavali_on_ehto():
+    def t(urls, **x):
+        return SA.block_kooste("x", "m", None, None, {}, {"actions": {"btn1_shortpush_url": [{"index": 0, "enabled": True, "urls": urls, **x}]}})["toiminnot"][0]
+    u = "http://192.168.1.60/relay/0?turn=toggle"
+    assert t([u])["ehtoja"] is False and t([{"url": u}])["ehtoja"] is False
+    k = t([{"url": u, "int": "2143-0617"}])
+    assert k["ehtoja"] is True and "2143" not in json.dumps(k) and k["muita_parametreja"] is False
+    assert t([u + "&timer=31"])["muita_parametreja"] is True
 
 
 class Rpc:

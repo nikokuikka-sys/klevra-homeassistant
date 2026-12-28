@@ -55,5 +55,5 @@ Lisäosa on valmis. Ketjun muut osat pudottavat uudet kentät pois, kunnes näm�
 
 ## Tarkista ääni ja siirto (lisäosa 0.2.2)
 
-1. **Integraatio ja palvelin**: välitä `tarkista` ja `siirra` sekä niiden tehtävän tila ja `tulos.tarkistus`.
+1. **Integraatio ja palvelin**: `siirra` on valmis (Klevra 1.168.5). Välitä vielä `tarkista` sekä sen tehtävän tila ja `tulos.tarkistus`.
 2. **iOS**: **Tarkista ääni** kaiuttimen asetuksiin. Näytä `selite` ja `teko`. **Siirrä toiselle sovittimelle** vain, kun `sovittimet`-listassa on useampi kuin yksi.

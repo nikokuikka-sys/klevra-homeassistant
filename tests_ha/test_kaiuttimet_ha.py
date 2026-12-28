@@ -34,6 +34,7 @@ class Lisaosa:
     def __init__(self):
         self.avain, self.rajapinta, self.pyynnot, self.viive, self.wav_koodi = AVAIN, 1, [], 0, 200
         self.bt, self.varoitus, self.torjuu, self.kunto = None, None, False, None
+        self.versio, self.siirto, self.laji = "0.3.1", None, "haku"         # siirto None = vanha lisäosa: osoitetta ei ole
         self.sovittimet = [{"tunnus": "hci0", "paalla": True, "huomautus": None}]
         self.aanet, self.valmiit, self.kokeiluvirhe, self.puhuttava = True, set(), None, True        # aanet False = vanha lisäosa: 404 ei_loydy
         self.kaiuttimet = [kaiutin("k_1", OSOITE_1, "soitin-1"), kaiutin("k_2", OSOITE_2, "soitin-2")]
@@ -51,7 +52,7 @@ class Lisaosa:
         self.pyynnot.append((p.method, polku, dict(p.query) if aani else json.loads(runko) if runko else None, runko if aani else None))
         await asyncio.sleep(self.viive)
         if polku == "/tila":
-            return web.json_response({"rajapinta": self.rajapinta, "bluetooth_virhe": self.bt, "sovittimet": self.sovittimet, "kaiuttimet": self.kaiuttimet, "haku": None,
+            return web.json_response({"versio": self.versio, "rajapinta": self.rajapinta, "bluetooth_virhe": self.bt, "sovittimet": self.sovittimet, "kaiuttimet": self.kaiuttimet, "haku": None,
                                       "musiikki": {"tila": "yhdistetty", "selite": "ok"}, "halytys": {"kaikki_kuuluvat": True, "ei_kuulu": [], "palo_kaynnissa": False}})
         if polku == "/aanet" and self.aanet:
             return web.json_response({"kieli": p.query["kieli"], "kielet": ["fi", "sv"], "aanet": [
@@ -74,12 +75,14 @@ class Lisaosa:
         if polku == "/palo/ohi":
             return web.json_response({"palo_kaynnissa": False})
         if polku == "/haku" or polku.startswith("/tehtavat/"):
-            return web.json_response({"tehtava": {"id": "t_1", "laji": "haku", "tila": "kaynnissa", "vaihe": "haetaan", "selite": "Etsitään", "jaljella_s": 9,
+            return web.json_response({"tehtava": {"id": "t_1", "laji": self.laji, "tila": "kaynnissa" if self.laji == "haku" else "valmis", "vaihe": "haetaan", "selite": "Etsitään", "jaljella_s": 9,
                                                   "tulos": {"loydetyt": self.loydetyt}, "virhe": None}}, status=202 if polku == "/haku" else 200)
         if polku == "/kaiuttimet":
             return web.json_response({"virhe": {"koodi": "varattu_toisella", "viesti": f"Kaiutin {OSOITE_1} on varattu.", "ohje": "Katkaise yhteys."}}, status=409)
         if polku == "/kaiuttimet/k_1" and p.method == "DELETE":
             return web.json_response({"poistettu": "k_1"})
+        if polku == "/kaiuttimet/k_1/siirra" and self.siirto is not None:
+            return web.json_response(self.siirto, status=409 if "virhe" in self.siirto else 202)
         if polku == "/kaiuttimet/k_1/kunto" and self.kunto is not None:       # None = 0.1.4: osoitetta ei ole, koodi ei_loydy
             return web.json_response(self.kunto, status=502 if "virhe" in self.kunto else 200)
         if polku == "/kaiuttimet/k_1":
@@ -344,6 +347,38 @@ async def test_saato_ja_unohtaminen(yhdistetty):
     assert len(t.l.pyynnot) == n
     assert await aja(t, "kaiutin_unohda", tunnus="k_1", vahvistus=True) == (True, {"poistettu": "k_1"})
     assert (await aja(t, "kaiutin_yhdista", tunnus="k_9"))[1]["syy"] == "ei_loydy"
+
+
+async def test_siirto_toiselle_sovittimelle(yhdistetty):
+    t = yhdistetty
+    t.l.sovittimet = [{"tunnus": "hci0", "osoite": OSOITE_1, "nimi": "x", "vayla": "uart", "paalla": True, "yhdistetty": 2, "lisatty": 2, "suositus": 1, "huomautus": None},
+                      {"tunnus": "hci1", "osoite": OSOITE_2, "nimi": "x", "vayla": "usb", "paalla": True, "yhdistetty": 0, "lisatty": 0, "suositus": 3, "huomautus": None}]
+    s = (await aja(t, "kaiuttimet_tila"))[1]["kaiuttimet_tila"]
+    assert s["siirto"] is True and [(x["nro"], x["laji"], x["lisatty"], x["suositus"]) for x in s["sovittimet"]] == [(0, "oma", 2, 1), (1, "usb", 0, 3)]
+    assert s["kaiuttimet"][0]["sovitin"] == 0
+    t.l.versio = "0.2.1"
+    assert (await aja(t, "kaiuttimet_tila"))[1]["kaiuttimet_tila"]["siirto"] is False
+
+    t.l.pyynnot.clear()                    # vanha lisäosa: osoitetta ei ole, mutta kaiutin on
+    ok, v = await aja(t, "kaiutin_siirra", tunnus="k_1", sovitin=1)
+    assert not ok and v["syy"] == "lisaosa_vanha" and "uudemman" in v["viesti"] and "Tila ja päivitys" in v["ohje"]
+    assert [p[:2] for p in t.l.pyynnot] == [("POST", "/kaiuttimet/k_1/siirra"), ("GET", "/kaiuttimet/k_1")]
+    assert (await aja(t, "kaiutin_siirra", tunnus="k_9", sovitin=1))[1]["syy"] == "ei_loydy", "poistettu kaiutin ei ole vanha lisäosa"
+
+    t.l.siirto = {"virhe": {"koodi": "sovitin_taynna", "viesti": "Täynnä.", "ohje": "Voit silti."}}
+    ok, v = await aja(t, "kaiutin_siirra", tunnus="k_1", sovitin=1)
+    assert not ok and (v["syy"], v["ohje"]) == ("sovitin_taynna", "Voit silti.") and t.l.pyynnot[-1][2] == {"sovitin": "hci1"}
+    t.l.siirto = {"tehtava": {"id": "t_2", "laji": "siirra", "tila": "kaynnissa", "vaihe": "haku", "selite": f"Etsitään {OSOITE_1}", "jaljella_s": 60, "tulos": None, "virhe": None}}
+    ok, v = await aja(t, "kaiutin_siirra", tunnus="k_1", sovitin=1, ylita_suositus=True)
+    assert ok and v["tehtava"] == {"id": "t_2", "laji": "siirra", "tila": "kaynnissa", "vaihe": "haku", "selite": "Etsitään", "jaljella_s": 60, "loydetyt": [], "kaiutin": None, "virhe": None}
+    assert t.l.pyynnot[-1][:3] == ("POST", "/kaiuttimet/k_1/siirra", {"sovitin": "hci1", "ylita_suositus": True})
+    n = len(t.l.pyynnot)
+    for vaara in ({"tunnus": "k_1"}, {"tunnus": "k_1", "sovitin": OSOITE_2}, {"tunnus": "k_1", "sovitin": "1"}, {"tunnus": "k_1", "sovitin": True}, {"tunnus": "k_1", "sovitin": -1}, {"tunnus": "../tila", "sovitin": 1}):
+        assert (await aja(t, "kaiutin_siirra", **vaara))[1]["syy"] == "vaara_pyynto"
+    assert len(t.l.pyynnot) == n
+    t.l.laji = "siirra"                    # valmis siirto: kaiutinlista luetaan heti uudelleen
+    await aja(t, "kaiutin_tehtava", id="t_2")
+    assert [p[1] for p in t.l.pyynnot[n:]] == ["/tehtavat/t_2", "/tila"]
 
 
 async def test_aanen_kunto(yhdistetty):
