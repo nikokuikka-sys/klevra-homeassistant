@@ -332,7 +332,9 @@ class Kaiuttimet:
         self.asetukset = dict(OLETUKSET)
         self._avain = None
         self.tunnetut = []            # [{tunnus, soitin, valmistaja, malli, nimi, kuuluu, selite}]: samojen kaiuttimien tunnistus kuulutuksessa
-        self._loydot = {}             # loyto → {osoite, nahty}
+        self._loydot = {}             # loyto → {osoite, sovitin, nahty}
+        self._lisatyt = {}            # Bluetooth-osoite → {tunnus, nimi, malli, sovitin}. 🔴 Vain muistissa, ei levylle eikä sovellukselle
+        self._siirto = False          # osaako kaiutinlisäosa siirtää kaiuttimen toiselle sovittimelle
         self._tyo, self._vaihe, self._asennusvirhe = None, None, None
         self._kerattavat, self._saunat = {}, {}
         self._musiikki = (None, None)   # (luettu, musiikki.py:n tila)
@@ -612,6 +614,10 @@ class Kaiuttimet:
         """Kaiutinlista muistiin. False = väärän muotoinen vastaus: sama kuin epäonnistunut luku, vanha lista jää."""
         try:
             self.tunnetut = self._lue_tunnetut(data)
+            self._lisatyt = {str(k["osoite"]).upper(): {"tunnus": str(k["tunnus"]), "nimi": teksti(k.get("nimi"), 60) or "Kaiutin", "malli": teksti(k.get("malli"), 60),
+                                                        "sovitin": _sovitinnro(k.get("sovitin"))}
+                             for k in data.get("kaiuttimet") or [] if isinstance(k, dict) and k.get("tunnus") and k.get("osoite")}
+            self._siirto = osaa_siirtaa(data.get("versio"))
         except Exception as e:  # noqa: BLE001 — paloturvan tila ja kokeilu eivät saa kaatua lisäosan vastaukseen
             _LOGGER.warning("Klevra-kaiuttimet: lisäosan vastausta ei voitu lukea (%s)", type(e).__name__)
             self._luettu = None
@@ -672,7 +678,7 @@ class Kaiuttimet:
 
     async def _lisaosan_tila(self):
         ulos = {"tila": None, "vaihe": self._vaihe, "asennusvirhe": self._asennusvirhe, "kaiuttimet": [],
-                "halytys": {"kaikki_kuuluvat": False, "ei_kuulu": [], "palo_kaynnissa": False}, "musiikki": None, "sovitin": None, "sovittimet": [], "siirto": False, "haku": None, "bluetooth_virhe": None,
+                "halytys": {"kaikki_kuuluvat": False, "ei_kuulu": [], "palo_kaynnissa": False}, "musiikki": None, "sovitin": None, "sovittimet": [], "siirto": False, "lisays_sovitin": False, "haku": None, "bluetooth_virhe": None,
                 "paneelit": self.paneelit(), "asetukset": self.asetukset}
         if self._asentaa():
             return {**ulos, "tila": "asennus_kaynnissa"}
@@ -706,26 +712,39 @@ class Kaiuttimet:
                             "palo_kaynnissa": h.get("palo_kaynnissa") is True},
                 "musiikki": {"tila": teksti(m.get("tila"), 30), "selite": teksti(m.get("selite"))} if m else None,
                 "sovitin": {"paalla": paalla, "huomautus": next((teksti(s.get("huomautus")) for s in sovittimet if s.get("huomautus")), None)} if sovittimet else None,
-                "sovittimet": sovittimet_ulos(sovittimet), "siirto": osaa_siirtaa(d.get("versio")),
+                "sovittimet": sovittimet_ulos(sovittimet), "siirto": self._siirto, "lisays_sovitin": True,
                 "haku": str(d["haku"]) if isinstance(d.get("haku"), str) and _TUNNUS.match(d["haku"]) else None}
 
-    def _loyto(self, osoite):
+    def _loyto(self, osoite, sovitin=None):
         """Osoitteen lyhytikäinen tunnus. Sama osoite pitää tunnuksensa haun ajan."""
         nyt = self._kello()
         self._loydot = {k: v for k, v in self._loydot.items() if nyt - v["nahty"] < LOYTO_IKA_S}
         for k, v in self._loydot.items():
             if v["osoite"] == osoite:
                 v["nahty"] = nyt
+                v["sovitin"] = sovitin
                 return k
         k = "l_" + secrets.token_hex(8)
-        self._loydot[k] = {"osoite": osoite, "nahty": nyt}
+        self._loydot[k] = {"osoite": osoite, "sovitin": sovitin, "nahty": nyt}
         return k
+
+    def _lisatty(self, r, nimi, sovitin):
+        """Onko löytynyt kaiutin jo lisätty. `kaiutin` = sama laite (sama Bluetooth-osoite). `samanniminen` = eri osoite mutta sama Bluetooth-nimi:
+        voi olla toinen samanlainen kaiutin, joten se vain kerrotaan eikä lisäämistä estetä."""
+        lisatty = r.get("lisatty") is True                 # kaiutinlisäosa tietää tämän heti; oma muisti voi olla minuutin vanha
+        oma = self._lisatyt.get(str(r["osoite"]).upper()) if lisatty else None
+        sama = next((x for x in self._lisatyt.values() if nimi and (x["malli"] or "").lower() == nimi.lower()), None) if not lisatty else None
+
+        def ulos(x):
+            return {"tunnus": x["tunnus"], "nimi": x["nimi"], "sovitin": x["sovitin"]} if x else None
+        return {"lisatty": lisatty, "sovitin": sovitin, "kaiutin": ulos(oma), "samanniminen": ulos(sama),
+                "siirrettavissa": bool(oma and self._siirto and None not in (sovitin, oma["sovitin"]) and sovitin != oma["sovitin"])}
 
     def _tehtava(self, data):
         x = data.get("tehtava") if isinstance(data.get("tehtava"), dict) else {}
         tulos = x.get("tulos") if isinstance(x.get("tulos"), dict) else {}
-        loydetyt = [{"loyto": self._loyto(str(r["osoite"])), "nimi": teksti(r.get("nimi"), 60) or "Nimetön kaiutin", "erottelu": None,
-                     "kuuluvuus": teksti(r.get("kuuluvuus"), 20), "lisatty": r.get("lisatty") is True}
+        loydetyt = [{"loyto": self._loyto(str(r["osoite"]), _sovitinnro(r.get("sovitin"))), "nimi": teksti(r.get("nimi"), 60) or "Nimetön kaiutin", "erottelu": None,
+                     "kuuluvuus": teksti(r.get("kuuluvuus"), 20), **self._lisatty(r, teksti(r.get("nimi"), 60), _sovitinnro(r.get("sovitin")))}
                     for r in tulos.get("loydetyt") or [] if isinstance(r, dict) and r.get("osoite")]
         jarjestys = list(self._loydot)                 # ensin löytynyt pysyy ensimmäisenä, jotta numero ei vaihdu haun aikana
         loydetyt.sort(key=lambda r: jarjestys.index(r["loyto"]))
@@ -742,9 +761,18 @@ class Kaiuttimet:
             raise KaiutinVirhe("vaara_pyynto")
         return t
 
+    @staticmethod
+    def _valittu_sovitin(tiedot):
+        """Käyttäjän valitsema sovittimen numero tai None = kaiutinlisäosa valitsee."""
+        nro = tiedot.get("sovitin")
+        if nro is not None and (type(nro) is not int or not 0 <= nro <= 999):
+            raise KaiutinVirhe("vaara_pyynto")
+        return nro
+
     async def haku(self, tiedot):
-        kesto = _luku(tiedot.get("kesto_s"))
-        return self._tehtava(await self._kutsu("POST", "/haku", {"kesto_s": int(min(60, max(10, kesto)))} if kesto else {}))
+        kesto, nro = _luku(tiedot.get("kesto_s")), self._valittu_sovitin(tiedot)
+        return self._tehtava(await self._kutsu("POST", "/haku", {**({"kesto_s": int(min(60, max(10, kesto)))} if kesto else {}),
+                                                                 **({"sovitin": f"hci{nro}"} if nro is not None else {})}))
 
     async def tehtava(self, tiedot):
         ulos = self._tehtava(await self._kutsu("DELETE" if tiedot.get("peru") is True else "GET", "/tehtavat/" + self._polku(tiedot, "id")))
@@ -756,8 +784,22 @@ class Kaiuttimet:
         x = self._loydot.get(str(tiedot.get("loyto") or ""))
         if x is None or self._kello() - x["nahty"] >= LOYTO_IKA_S:
             raise KaiutinVirhe("loyto_vanhentunut")
+        nro = self._valittu_sovitin(tiedot)
+        if None not in (nro, x["sovitin"]) and nro != x["sovitin"]:
+            raise KaiutinVirhe("loyto_vanhentunut")        # löytyi toisella sovittimella: valittu ei välttämättä näe kaiutinta
+        nro = x["sovitin"] if nro is None else nro         # liitos samalle sovittimelle, jolla kaiutin löytyi
+        try:
+            return await self._liita(x, nro, tiedot)
+        except KaiutinVirhe as e:
+            oma = self._lisatyt.get(x["osoite"].upper())
+            if str(e) != "on_jo" or not oma:
+                raise
+        raise KaiutinVirhe("on_jo", f"Kaiutin on jo lisätty nimellä {oma['nimi']}.", "Voit siirtää sen toiselle sovittimelle kaiuttimen kortista." if self._siirto else None)
+
+    async def _liita(self, x, nro, tiedot):
         return self._tehtava(await self._kutsu("POST", "/kaiuttimet", {"osoite": x["osoite"], "nimi": str(tiedot.get("nimi") or "").strip()[:40],
                                                                     "huone": str(tiedot.get("huone") or "").strip()[:40],
+                                                                    **({"sovitin": f"hci{nro}"} if nro is not None else {}),
                                                                     # Vasta, kun käyttäjä on nähnyt virheen `sovitin_taynna` ja valinnut lisätä silti.
                                                                     **({"ylita_suositus": True} if tiedot.get("ylita_suositus") is True else {})}))
 
