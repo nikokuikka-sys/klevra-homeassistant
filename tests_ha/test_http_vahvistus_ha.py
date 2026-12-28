@@ -103,7 +103,8 @@ async def test_kayttajan_muutosta_ei_vahvisteta_eika_korvata(hass, kauppa, monke
     from homeassistant.components.http.config import HTTP_STORAGE_SCHEMA
 
     # Käyttäjän oma portti, ja käyttäjän käsin kirjoittama täsmälleen sama asetus kuin Klevran: kumpikaan ei ole Klevran.
-    for oma in ({"server_port": 8124}, H.tavoite(kauppa.stable)):
+    # Sama asetus ilman merkkiä on vahdille silti ehdokas (vanhan lisäosan kirjoittama näyttää samalta), joten tila kertoo saman kuin vahti.
+    for oma, vaihe in (({"server_port": 8124}, "muu_muutos_odottaa"), (H.tavoite(kauppa.stable), "odottaa_vahvistusta")):
         k = await _kaynnista_uudelleen(hass)
         await k.async_set_pending(HTTP_STORAGE_SCHEMA(oma))
         k = await _kaynnista_uudelleen(hass)
@@ -111,7 +112,7 @@ async def test_kayttajan_muutosta_ei_vahvisteta_eika_korvata(hass, kauppa, monke
         hass.data[H.OSOITE_AVAIN] = OSOITE
         assert await _vahvista(hass) is False
         assert k.pending is not None and k.active_config_type.value == "pending"
-        assert await _vaihe(hass) == "muu_muutos_odottaa"
+        assert await _vaihe(hass) == vaihe
         k.async_cancel_revert()
     await k.async_set_pending(HTTP_STORAGE_SCHEMA({"server_port": 8124}))
     ennen = dict(k.pending)
