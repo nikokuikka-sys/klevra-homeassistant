@@ -2658,12 +2658,23 @@ class Hallinta:
 
     async def _kotipoissa_tee(self, teko):
         from .kotipoissasaannot import KotiPoissaVirhe
+        from .poissalaitteet import LaiteVirhe
 
         k = self._kotipoissa_olio()
         try:
             return {"kotipoissa": await teko(k)}
         except KotiPoissaVirhe as e:
             raise Hylatty(str(e)) from None
+        except LaiteVirhe as e:
+            raise Hylatty(str(e), {"kohde": e.kohde} if e.kohde else None) from None
+
+    async def _kotipoissa_kokeile(self, tiedot):
+        if tiedot.get("vahvistettu") is not True:
+            raise Hylatty("vahvistus_puuttuu")
+        return await self._kotipoissa_tee(lambda k: k.kokeile(tiedot.get("suunta")))
+
+    async def _kotipoissa_kokeile_lopeta(self, _tiedot):
+        return await self._kotipoissa_tee(lambda k: k.kokeile_lopeta())
 
     async def _kotipoissa(self, _tiedot):
         return {"kotipoissa": self._kotipoissa_olio().kuvaus()}
@@ -2722,7 +2733,10 @@ class Hallinta:
         return {"asetettu": True, "palautettavissa": False}
 
     async def _lasnaolo(self, tiedot):
-        return await self._kotipoissa_tee(lambda k: k.lasnaolo(tiedot.get("laite_id"), tiedot.get("nimi"), tiedot.get("tila")))
+        return await self._kotipoissa_tee(lambda k: k.lasnaolo(tiedot.get("laite_id"), tiedot.get("nimi"), tiedot.get("tila"), tiedot.get("aika")))
+
+    async def _lasnaolo_poista(self, tiedot):
+        return await self._kotipoissa_tee(lambda k: k.poista(tiedot.get("laite_id")))
 
     # ── 🔥 Lämmityksen aikataulu kotona (1.55.0, Niko 16.12.2026, klevra-home LAMMITYS-OHJAUS.md erä B) ──
     #

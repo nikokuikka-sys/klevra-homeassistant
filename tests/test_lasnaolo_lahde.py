@@ -1,17 +1,8 @@
 """📍 Läsnäolon analyysin tiedot kodista (Niko 28.12.2026): edellinen Kotona/Poissa-vaihto ja henkilön lähteen laji."""
-import importlib.util
 import pathlib
 from types import SimpleNamespace as NS
 
-K = pathlib.Path(__file__).resolve().parent.parent / "custom_components" / "klevra"
-
-
-def _lataa(nimi):
-    s = importlib.util.spec_from_file_location("lahde_" + nimi, K / f"{nimi}.py")
-    m = importlib.util.module_from_spec(s)
-    s.loader.exec_module(m)
-    return m
-
+from test_silta import _lataa
 
 KP, AT = _lataa("kotipoissasaannot"), _lataa("attribuutit")
 
@@ -44,7 +35,13 @@ def test_vain_lahteen_laji_lahtee_kotoa():
     assert [f(e) for e in ("device_tracker.verkko", "device_tracker.gps", "device_tracker.outo", "device_tracker.puuttuu", "sensor.x", None)] == ["router", "gps", None, None, None, None]
 
 
+def test_seuraajan_tunnus_ei_lahde_kun_laji_on_mukana():
+    lahde = (pathlib.Path(__file__).resolve().parent.parent / "custom_components" / "klevra" / "__init__.py").read_text(encoding="utf-8")
+    ehto = lahde.index("if laji:\n                ulos[\"klevra_lahde\"] = laji")
+    assert 'ulos.pop("source", None)' in lahde[ehto:ehto + 160] and lahde.count('ulos.pop("source"') == 1
+
+
 def test_lahde_liitetaan_vain_henkiloon():
-    lahde = (K / "__init__.py").read_text(encoding="utf-8")
+    lahde = (pathlib.Path(__file__).resolve().parent.parent / "custom_components" / "klevra" / "__init__.py").read_text(encoding="utf-8")
     kohta = lahde.index('ulos["klevra_lahde"]')
     assert 'startswith("person.")' in lahde[kohta - 300:kohta] and lahde.count("klevra_lahde") == 1

@@ -259,7 +259,7 @@ RYHMA_MAX = 10
 # HALLINTA_VERSIO 138 (Home 9, Home 1 varasi 24.12.2026): sijainti_aseta {latitude, longitude} ja sijainti_palauta {} → {asetettu, palautettavissa}.
 #    Koordinaatteja ei palauteta eikä lokiteta; alkuperäinen sijainti jää kotiin talteen.
 # Nopeusmittaus (nettinopeus_mittaa ja lisäosan tietojen `nettinopeus`) ei nosta numeroa: palvelin tunnistaa sen lisäosan versiosta (1.160.3).
-#    🔴 Numerot 139 (kaynnistystila, laiteanturit), 140 (lasnaolo_poista) ja 141 (shelly_verkkokartta) ovat yhä julkaisematta. Suurempi numero
+#    🔴 Numerot 139 (kaynnistystila, laiteanturit) ja 141 (shelly_verkkokartta) ovat yhä julkaisematta. Suurempi numero
 #    avaisi ne palvelimella ja sovelluksessa, vaikka koti ei osaa niitä.
 HALLINTA_VERSIO = 138
 HUONEEN_VALOT_OHITA_MAX = 50   # huoneen_valot: Varttivahdin ohitettavien valojen enimmäismäärä
@@ -399,7 +399,10 @@ HUONEEN_VALOT_OHITA_MAX = 50   # huoneen_valot: Varttivahdin ohitettavien valoje
 # 1.171.0 (Niko 28.12.2026, HALLINTA 138 ennallaan): päivitykset jonossa ja kesken jääneen asennuksen selvitys (paivitysjono.py), nopeusmittauksen tarkka
 # este (`este`), ja hälytys lopettaa mittauksen (viritetty hälytin ja sauna eivät estä sitä), kadonnut
 # saunan anturi ei pidä saunatilaa päällä, Kotona/Poissa kertoo edellisen vaihtonsa.
-LISAOSA_VERSIO = "1.171.0"
+# 1.172.0 (Niko 28.12.2026 klo 23.39, HALLINTA 138 ennallaan; 1.171.0 on päivitysjonon ja nopeusmittauksen): Kotona/Poissa-laitteet (poissalaitteet.py):
+# mitä sammuu, jää päälle ja syttyy, «Kokeile» ja palautus, kuvauksen laitteet_tuki, siirtyma ja kokeilu; läsnäolon tapahtuma-aika ja lasnaolo_poista;
+# henkilön seuraajan tunnus (`source`) ei lähde, kun lähteen laji on mukana.
+LISAOSA_VERSIO = "1.172.0"
 #    HALLINTA 82 (Home 7, Home 1 18.12.2026; versionumero annetaan julkaisussa): lataus_aikataulu – laturin älylataus kotona
 #    (Shelly EVE01 HA:n kautta): virtaraja (number.*, A) ja latauskytkin (switch.*, SAMA laite) jaksoittain, enintään 6 h, palautus ja käsin-ohitus 2 h.
 #    HALLINTA 83 (Home 9, Home 1 18.12.2026; versionumero annetaan julkaisussa): ilmanvaihto_profiili – Valloxin profiili ajastimella (vallox.set_profile).
@@ -601,8 +604,11 @@ HALLINTA_TOIMINNOT = (
     # ── 1.25.0 (HALLINTA_VERSIO 15): Kotona/Poissa ja läsnäolo [Niko 15.12.2026] ──
     "kotipoissa",              # paikan tila, jäsenet (puhelimet), asetukset, viimeisin toimenpide
     "kotipoissa_aseta",        # käsin Kotona/Poissa (+ paluuaika); väistyy jäsenen seuraavasta muutoksesta
-    "kotipoissa_asetukset",    # lähtöviive, valot, poissaololämpö, termostaatit, hälytin, esilämmitys
+    "kotipoissa_asetukset",    # lähtöviive, valot, poissaololämpö, termostaatit, hälytin, esilämmitys; 1.172.0: sammutus, paalla, ei_muutu, paalla_pimealla, tulo
+    "kotipoissa_kokeile",      # 1.172.0: {suunta: lahto|tulo, vahvistettu: true} → tallennetut asetukset minuutiksi, sitten entinen tila takaisin
+    "kotipoissa_kokeile_lopeta",  # 1.172.0: {} → palautus heti
     "lasnaolo",                # puhelimen ilmoitus kotona/poissa (laite_id, nimi; ei sijaintia)
+    "lasnaolo_poista",         # 1.172.0: {laite_id} → puhelin pois jäsenistä (ei toimia); palvelin tunnistaa kyvyn kuvauksesta (laitteet_tuki)
     "sijainti_aseta",          # HALLINTA 138: {latitude, longitude} → HA:n kodin sijainti (omistajan vahvistus sovelluksessa)
     "sijainti_palauta",        # HALLINTA 138: {} → alkuperäinen sijainti takaisin
     # ── 1.26.0 (HALLINTA_VERSIO 16): poistettujen automaatioiden roskakori [Niko 15.12.2026] ──
