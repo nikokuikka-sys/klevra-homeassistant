@@ -6,6 +6,8 @@
   Pitoääni taukoaa, kun akku laskee 5 prosenttiyksikköä, ja jatkuu, kun se nousee. Kaiutinkohtainen Pidä hereillä säilyy ennallaan.
 - Jos samalla Bluetooth-sovittimella soiva musiikki alkaa pätkiä, muiden kaiuttimien pitoääni taukoaa 10 minuutiksi.
 - Ilmoitukset saadaan soimaan myös televisiosta ja ohjauspaneelista, kun ne valitaan Klevra Home -sovelluksessa (vaatii Klevran 1.170.0).
+- **Musiikki hiljenee pehmeästi** tavallisen kuulutuksen ajaksi: 0,6 sekunnissa ennen puhetta ja takaisin 1,5 sekunnissa sen jälkeen. Musiikki jää kuulumaan taustalle. Palo- ja vesihälytys hiljentävät musiikin heti kuten ennen.
+- Jos kaiutin herää hitaasti, musiikkireitti vapautuu aina ennen kuin Klevra kuuluttaa sen kautta. Kuulutus ei jää mykäksi.
 - Monta kuulutusta soi peräkkäin yhdellä merkkiäänellä.
 - Uusia kuulutuksia: sähkön hinta. Niiden äänitteitä ei vielä ole, joten ne puhuu kodin puhepalvelu.
 
@@ -29,7 +31,6 @@
 - Säädöt eivät voi yhdessä vaimentaa puheen ja hälytysten aluetta yli 6 desibeliä. Säädin pysähtyy silloin viimeiseen sallittuun arvoon, ja sovellus kertoo syyn.
 - Tasainen sointi ei muuta ääntä eikä kuormita laitetta.
 - **Tavalliset kuulutukset kuuluvat selvemmin**: saunan, kodinkoneiden ja muiden kuulutusten taso on päivällä 70 % (ennen 40–45 %). Kello 22–07 taso on entinen. Kuulutus ei ole hiljaisempi kuin kaiuttimessa soiva musiikki, ja musiikin taso palautuu kuulutuksen jälkeen. Palo- ja vesihälytys ennallaan.
-- **Musiikki hiljenee pehmeästi** tavallisen kuulutuksen ajaksi: 0,6 sekunnissa ennen puhetta ja takaisin 1,5 sekunnissa sen jälkeen. Musiikki jää kuulumaan taustalle. Palo- ja vesihälytys hiljentävät musiikin heti kuten ennen.
 - Jos kaiuttimen voimakkuuden palautus kuulutuksen jälkeen ei onnistu heti, sitä yritetään sekunnin välein ja musiikki pysyy hiljaisella. Kuulutuksen taso ei enää voi jäädä kaiuttimen omaksi tasoksi.
 - Jos kodin laite ei ehdi laskea sointia, se kytkeytyy pois ja sovellus kertoo sen. Musiikki ei katkea.
 
