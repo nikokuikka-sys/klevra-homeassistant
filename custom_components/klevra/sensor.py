@@ -76,6 +76,12 @@ async def async_setup_entry(hass, entry, async_add_entities):
 
         ajastetut_tilanteet(hass, entry, async_add_entities, skene)
 
+    # 🧖 Saunan lämpeneminen ja arvio (saunaoppi_ha.py): sovellus ja ohjauspaneeli lukevat tilanteen tästä.
+    if (getattr(hass, "data", None) or {}).get("klevra_saunaoppi") is not None and on_omistaja(hass, entry):
+        from .saunaoppi_ha import luo_anturi
+
+        luo_anturi(hass, entry, async_add_entities)
+
     # 🌡 Home Assistant -laitteen lämpötila, levy ja muisti (laiteanturit.py).
     mittari = (getattr(hass, "data", None) or {}).get("klevra_laitemittari")
     if mittari is not None and on_omistaja(hass, entry):

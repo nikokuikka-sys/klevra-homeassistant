@@ -1516,7 +1516,7 @@ class Kaiuttimet:
                 return
             d = tapahtuma.data
             t, kohteet = kuulutuksen_tiedot(d.get("domain"), d.get("service"), d.get("service_data"))
-            if not on_saunakuulutus(t) or self._hiljaista():
+            if not on_saunakuulutus(t) or self._klevra_sanoi(t, tapahtuma) or self._hiljaista():
                 return
             kohteet = set(kohteet) | self._alueen_soittimet(d.get("service_data"))
             if t in self._kerattavat:
@@ -1531,6 +1531,11 @@ class Kaiuttimet:
             self._tausta(self._sauna(t), "klevra_kaiuttimet_sauna")
         except Exception as e:  # noqa: BLE001 — kuuntelija ei saa häiritä Home Assistantin palvelukutsuja
             _LOGGER.warning("Klevra-kaiuttimet: saunan kuulutus ohitettiin (%s)", type(e).__name__)
+
+    def _klevra_sanoi(self, t, tapahtuma):
+        """Klevran oma saunakuulutus (saunaoppi_ha.py) on jo kertonut saman: automaation lausetta ei toisteta."""
+        o = self.hass.data.get("klevra_saunaoppi")
+        return o is not None and o.koti_sanoo(t, getattr(tapahtuma, "context", None))
 
     def _hiljaista(self):
         from homeassistant.util import dt

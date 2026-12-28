@@ -469,6 +469,19 @@ async def _kaynnista_merkinta(hass, entry):
         entry.async_on_unload(ryhmavahti.hae(hass).lopeta)
     except Exception as e:  # noqa: BLE001
         _LOGGER.warning("Klevra: yhteissoiton seuranta ei käynnistynyt (%s)", type(e).__name__)
+    # 🧖 Milloin sauna on lämmin (saunaoppi_ha.py): vain lukee mittaria ja kuuluttaa. Ennen antureita. Virhe ei saa estää käynnistystä.
+    try:
+        from .saunaoppi_ha import AVAIN as SAUNA_AVAIN, SaunaOppi
+
+        if hass.data.get(SAUNA_AVAIN) is not None:
+            hass.data[SAUNA_AVAIN].lopeta()             # merkinnän uudelleenlataus: vanhat kuuntelijat pois
+        saunaoppi = SaunaOppi(hass)
+        await saunaoppi.lataa()
+        saunaoppi.kaynnista()
+        hass.data[SAUNA_AVAIN] = saunaoppi
+        entry.async_on_unload(saunaoppi.lopeta)
+    except Exception as e:  # noqa: BLE001
+        _LOGGER.warning("Klevra: saunan lämpenemisen seuranta ei käynnistynyt (%s)", type(e).__name__)
     # ⚡ 1.16.0: arvioitu teho ja energia laitteille ilman omaa mittausta (sensor.py, asetus «Laitteiden tehot»).
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
     # 🌀 1.23.0: oppiva kylpyhuoneen puhallin kotona (puhallin.py, oppiva.py).
@@ -561,6 +574,14 @@ def _kytke_tilatyonto(hass, entry, silta):
             return
         if d.get("old_state") is None and d.get("new_state") is not None:
             silta.pyyda_kuva()              # uusi laite sovellukseen sekunneissa; pyynnöt kootaan yhdeksi kuvaksi
+        if eid == getattr(hass.data.get("klevra_saunaoppi"), "entiteetti", None):      # 🧖 saunan kuulutus näkyy paneelissa samaan aikaan kuin se kuuluu
+            from .saunaoppi_ha import uutinen
+
+            if uutinen(d.get("old_state"), d.get("new_state")) and silta._jaettu(eid, d.get("new_state")):
+                viive = tyonto.tapahtuma(eid, False)
+                if viive is not None:
+                    _ajasta(viive)
+            return
         if eid.startswith("sensor."):       # 🌡️ mittaukset kootusti (≤ 1 / 10 s, vain merkittävä muutos)
             if not silta.suodatin or silta._jaettu(eid):
                 _ajasta_arvot(arvot.tapahtuma(d.get("old_state"), d.get("new_state")))
@@ -804,7 +825,7 @@ class Klevrasilta:
         # 💧 HALLINTA 62: CubicSecure-vuotoanturi samoin (lähteenä ha-lksystemsin vuototila).
         # ♨️ HALLINTA 84: varaajan «lämmittää» samoin (lähteenä water_heater).
         return bool((tila.attributes.get("arvio") or tila.attributes.get("kiuas_tila_anturi") or tila.attributes.get("cubicsecure")
-                     or tila.attributes.get("varaaja_tila_anturi"))
+                     or tila.attributes.get("varaaja_tila_anturi") or tila.attributes.get("klevra_sauna"))
                     and isinstance(lahde, str) and lahde in self.suodatin)
 
     # ── Havainnot ────────────────────────────────────────────────────────────
