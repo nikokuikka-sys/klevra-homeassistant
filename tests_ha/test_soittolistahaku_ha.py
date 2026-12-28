@@ -1,0 +1,146 @@
+"""🎵 «Hae uudet Spotifysta» (Niko 28.12.2026) aidolla Home Assistantilla. Music Assistantin vastaukset ovat 2.11.2:n lähdekoodin muotoa
+(controllers/music/controller.py start_sync, controllers/tasks/controller.py)."""
+import asyncio
+import types
+
+import pytest
+
+from custom_components.klevra import soittolistahaku as SH, spotify as S
+from test_spotify_ha import h, lupa, ma  # noqa: F401
+
+LAHDE = {"domain": "spotify", "instance_id": "spotify--Ab1", "enabled": True, "status": "loaded"}
+TEHTAVA = "music_sync_spotify--Ab1_playlist"
+LUPA = "musiikki_synkkaa"
+
+
+@pytest.fixture
+async def liitetty(hass, ma, monkeypatch):  # noqa: F811
+    monkeypatch.setattr(SH, "KYSELY_S", 0.01)
+    ma.lahteet = [LAHDE]
+    ma.providers.append(types.SimpleNamespace(domain="spotify"))
+    ma.vastaus = {"music/sync": [{"id": TEHTAVA, "status": "pending"}], "tasks/get": {"id": TEHTAVA, "status": "running"}}
+
+    async def kirjasto(_kutsu):
+        return {"items": [{"name": "Aamu", "uri": "library://playlist/1"}]}
+    from homeassistant.core import SupportsResponse
+
+    hass.services.async_register("music_assistant", "get_library", kirjasto, supports_response=SupportsResponse.ONLY)
+    return ma
+
+
+async def tee(h, **tiedot):  # noqa: F811
+    ok, t = await h.suorita(LUPA, tiedot)
+    return t["soittolistahaku"] if ok else t["syy"]
+
+
+async def haku(h):  # noqa: F811
+    ok, t = await h.suorita("musiikki_soittolistat", {})
+    assert ok and t["soittolistat"] == [{"nimi": "Aamu", "uri": "library://playlist/1"}]
+    return t["haku"]
+
+
+async def loppu(h):  # noqa: F811
+    for _ in range(300):
+        t = await haku(h)
+        if t["tila"] != "kaynnissa":
+            return t
+        await asyncio.sleep(0.01)
+    raise AssertionError(t)
+
+
+async def test_haku_heti_ja_viimeksi(hass, h, liitetty, hass_storage):  # noqa: F811
+    ma = liitetty  # noqa: F811
+    assert await haku(h) == {"tila": "ei_tiedossa", "viimeksi": None, "uudelleen_s": 0, "syy": None} and ma.istunnot == []
+    t = await tee(h, **lupa(LUPA))
+    assert t["aloitettu"] is True and t["haku"]["tila"] == "kaynnissa" and t["haku"]["viimeksi"] is None and 290 <= t["haku"]["uudelleen_s"] <= 300
+    assert ma.lahetetyt("music/sync") == [{"media_types": ["playlist"], "providers": ["spotify--Ab1"]}]
+    await asyncio.sleep(0.05)
+    assert (await haku(h))["tila"] == "kaynnissa" and ma.lahetetyt("tasks/get")[0] == {"task_id": TEHTAVA}
+    ma.vastaus["tasks/get"] = {"id": TEHTAVA, "status": "success"}
+    t = await loppu(h)
+    assert t["tila"] == "valmis" and t["viimeksi"] > 1.7e9 and t["syy"] is None
+    await asyncio.sleep(0.05)
+    assert ma.auki == 0 and {k for k, _ in ma.komennot} == {"config/providers", "music/sync", "tasks/get"}
+    # Uudelleenkäynnistys: viimeinen haku ja väli muistetaan.
+    await S.pysayta(hass)
+    hass.data[S.KYTKIN] = True
+    u = await haku(h)
+    assert u["viimeksi"] == t["viimeksi"] and u["uudelleen_s"] > 290 and u["tila"] == "ei_tiedossa"
+    assert (await tee(h, **lupa(LUPA)))["aloitettu"] is False and len(ma.lahetetyt("music/sync")) == 1
+
+
+async def test_enintaan_kerran_viidessa_minuutissa(hass, h, liitetty, monkeypatch):  # noqa: F811
+    ma = liitetty  # noqa: F811
+    ma.vastaus["tasks/get"] = {"status": "success"}
+    tulokset = await asyncio.gather(*(tee(h, **lupa(LUPA)) for _ in range(3)))
+    assert sorted(t["aloitettu"] for t in tulokset) == [False, False, True] and len(ma.lahetetyt("music/sync")) == 1
+    await loppu(h)
+    assert (await tee(h, **lupa(LUPA)))["aloitettu"] is False and len(ma.istunnot) == 1
+    k = hass.data[S.AVAIN].haku
+    k._muisti["alku"] -= SH.VALI_S - 5
+    assert (await tee(h, **lupa(LUPA)))["aloitettu"] is False
+    k._muisti["alku"] -= 6
+    assert (await haku(h))["uudelleen_s"] == 0 and (await tee(h, **lupa(LUPA)))["aloitettu"] is True and len(ma.lahetetyt("music/sync")) == 2
+    await loppu(h)
+    k._muisti["alku"] += 9000                              # kello siirtyi taaksepäin: ei esty pysyvästi
+    assert (await haku(h))["uudelleen_s"] == 0
+
+
+async def test_vain_omistajan_vahvistuksella_ja_kytkimella(hass, h, liitetty):  # noqa: F811
+    ma = liitetty  # noqa: F811
+    assert await tee(h) == "vahvistus_tarvitaan" and await tee(h, **lupa("spotify_aloita")) == "vahvistus_tarvitaan"
+    assert await tee(h, **lupa(LUPA, vahvistettu_aika=1)) == "vahvistus_vanhentunut"
+    h.rajattu = lambda: True
+    assert await tee(h, **lupa(LUPA)) == "vain_omistaja" and await haku(h) is None
+    h.rajattu = lambda: False
+    hass.data[S.KYTKIN] = False
+    assert await tee(h, **lupa(LUPA)) == "ei_kaytossa" and await haku(h) is None
+    assert ma.istunnot == [] and ma.komennot == []
+
+
+@pytest.mark.parametrize("muutos,syy,haettu", [
+    ({"lahteet": []}, "spotify_puuttuu", False), ({"lahteet": [{**LAHDE, "enabled": False}]}, "spotify_puuttuu", False),
+    ({"lahteet": [{**LAHDE, "status": "auth_required"}]}, "spotify_puuttuu", False),
+    ({"virhe": {"music/sync": 22}}, "ei_oikeutta", True), ({"vastaus": {"music/sync": []}}, "soittolistahaku_pois", True), ({"versio": "2.10.9"}, "ma_versio_ei_tuettu", False)])
+async def test_ei_alkanut(hass, h, liitetty, muutos, syy, haettu):  # noqa: F811
+    ma = liitetty  # noqa: F811
+    for k, v in muutos.items():
+        setattr(ma, k, v)
+    assert await tee(h, **lupa(LUPA)) == syy
+    await asyncio.sleep(0.05)
+    t = await haku(h)
+    assert ma.auki == 0 and t["tila"] == "ei_tiedossa" and t["viimeksi"] is None and (t["uudelleen_s"] > 0) is haettu
+
+
+@pytest.mark.parametrize("vastaus,syy", [({"status": "failed", "last_error": "Salainen teksti"}, "ma_virhe"), ({"status": "cancelled"}, "ma_virhe"), (None, "ma_virhe")])
+async def test_epaonnistunut_haku_ei_ole_viimeisin(hass, h, liitetty, vastaus, syy):  # noqa: F811
+    liitetty.vastaus["tasks/get"] = vastaus
+    await tee(h, **lupa(LUPA))
+    t = await loppu(h)
+    assert (t["tila"], t["syy"], t["viimeksi"]) == ("virhe", syy, None) and "Salainen" not in str(t)
+
+
+async def test_seuranta_loppuu(hass, h, liitetty, monkeypatch):  # noqa: F811
+    monkeypatch.setattr(SH, "KESTO_S", 0.05)
+    await tee(h, **lupa(LUPA))
+    assert (await loppu(h))["syy"] == "aikaraja"
+    await asyncio.sleep(0.05)
+    assert liitetty.auki == 0
+
+
+@pytest.mark.parametrize("purku", [True, False])
+async def test_kytkin_pois_tai_purku_sulkee_yhteyden(hass, h, liitetty, purku):  # noqa: F811
+    ma = liitetty  # noqa: F811
+    await tee(h, **lupa(LUPA))
+    await asyncio.sleep(0.03)
+    assert ma.auki == 1
+    s = hass.data[S.AVAIN]
+    if purku:
+        await S.pysayta(hass)
+        assert not s.haku.kesken                           # purku odottaa seurannan loppuun
+    else:
+        S.aseta_kytkin(hass, False)
+    await asyncio.sleep(0.1)
+    n = len(ma.komennot)
+    await asyncio.sleep(0.05)
+    assert ma.auki == 0 and len(ma.komennot) == n and s.haku.syy == "peruttu"

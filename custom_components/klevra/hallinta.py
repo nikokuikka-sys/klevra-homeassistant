@@ -6232,7 +6232,13 @@ class Hallinta:
                 blocking=True, return_response=True)
         except Exception as e:  # noqa: BLE001  MA:n virhe näkyy syynä, ei kaada siltaa
             raise Hylatty("music_assistant_virhe", {"virhe": str(e)[:200]}) from None
-        return {"ma": True, "soittolistat": soittolistat(v), "soittimet": soittimet[:50]}
+        from . import soittolistahaku
+
+        try:
+            haku = None if self._koko_koti_estetty() else await soittolistahaku.kuvaus(self.hass)
+        except Exception:  # noqa: BLE001 — lisätieto ei kaada listoja
+            haku = None
+        return {"ma": True, "soittolistat": soittolistat(v), "soittimet": soittimet[:50], "haku": haku}
 
     async def _musiikki_haku(self, tiedot):
         from . import musiikkihaku
@@ -6356,6 +6362,9 @@ class Hallinta:
 
     async def _spotify_connect(self, tiedot):
         return await self._spotify("connect_lisaa", tiedot)
+
+    async def _musiikki_synkkaa(self, tiedot):
+        return await self._spotify("synkkaa", tiedot)
 
     async def _spotify_tila(self, tiedot):
         return await self._spotify("tila", tiedot)
