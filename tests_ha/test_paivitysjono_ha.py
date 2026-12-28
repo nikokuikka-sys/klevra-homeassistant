@@ -271,7 +271,7 @@ async def test_itsepaivitys_odottaa_ennen_tiedostojen_vaihtoa(itse):
     itse.tyot.append(PAIVITYSTYO)
     h = Hallinta(itse.hass)
     ok, t = await h.suorita("itsepaivita", itse.pyynto)
-    assert not ok and t["syy"] == "asennus_kaynnissa" and t["odottaa"] and "paivitetty" not in t and "kaynnistyy_s" not in t
+    assert not ok and "syy" not in t and t["viesti"].endswith("Klevra päivittyy, kun se on valmis.") and t["odottaa"] and "paivitetty" not in t and "kaynnistyy_s" not in t
     assert (await h.suorita("itsepaivita", itse.pyynto))[1] == {"syy": "asennus_kaynnissa"}      # jo jonossa
     ok, t = await h.suorita("kaynnista_uudelleen", {})                                           # käynnistys odottaa myös päivitystä
     assert not ok
@@ -281,6 +281,75 @@ async def test_itsepaivitys_odottaa_ennen_tiedostojen_vaihtoa(itse):
     await _kunnes(lambda: itse.kutsut)
     assert itse.kutsut[0] == ("restart", None) and itse.levylla() == "99.0.0" and I.lue_merkki(itse.tyo)["versio"] == "99.0.0"
     assert J.jono(itse.hass).tulokset.hae(PT.ITSE) is None
+
+
+def _halytys(hass, laji, paalla):
+    if laji == "halytin":
+        hass.states.async_set("alarm_control_panel.koti", "triggered" if paalla else "armed_away")
+    elif laji in ("palo", "vuoto"):
+        hass.states.async_set("binary_sensor.anturi", "on" if paalla else "off", {"device_class": "smoke" if laji == "palo" else "moisture"})
+    elif laji == "oma":
+        hass.data["klevra_halytin"] = N(h=N(tila="poissa", vaihe="sisaantulo" if paalla else None), pura=lambda: None)
+    else:
+        hass.data["klevra_paloturva"] = N(p=N(aktiivinen=False, vuodot={"x": {}} if paalla else {}))
+
+
+LAJIT = ["halytin", "palo", "vuoto", "oma", "kuittaamaton"]
+
+
+@pytest.mark.parametrize("raja", [3600, 0])
+@pytest.mark.parametrize("laji", LAJIT)
+async def test_halytys_odotuksen_aikana_lykkaa_kaynnistysta(itse, monkeypatch, laji, raja):
+    """🔴 Katselmus 29.12.2026: hälytin laukesi, kun käynnistys odotti vuoroaan. Asennus valmistui, ja koti käynnistyi kesken hälytyksen."""
+    hass = itse.hass
+    I.kirjoita_merkki(itse.tyo, "99.0.0", LISAOSA_VERSIO, 1000)
+    itse.tyot.append(PAIVITYSTYO)
+    await Hallinta(hass).suorita("kaynnista_uudelleen", {})
+    await asyncio.sleep(0.03)
+    _halytys(hass, laji, True)
+    if raja:
+        itse.tyot.clear()
+    monkeypatch.setattr(J, "ODOTUS_MAX_S", raja)            # 0 = enimmäisaika on jo täynnä
+    await asyncio.sleep(0.05)
+    I.kirjoita_merkki(itse.tyo, "99.0.0", LISAOSA_VERSIO, 1000)
+    await _kunnes(lambda: I.tuore_paivitys(itse.tyo, "99.0.0"))
+    assert not itse.kutsut
+    _halytys(hass, laji, False)
+    await _kunnes(lambda: ("restart", None) in itse.kutsut)
+
+
+@pytest.mark.parametrize("laji", LAJIT)
+async def test_halytys_odotuksen_aikana_lykkaa_tiedostojen_vaihtoa(itse, laji):
+    itse.tyot.append(PAIVITYSTYO)
+    await Hallinta(itse.hass).suorita("itsepaivita", itse.pyynto)
+    _halytys(itse.hass, laji, True)
+    itse.tyot.clear()
+    await asyncio.sleep(0.08)
+    assert itse.levylla() == LISAOSA_VERSIO and not itse.kutsut
+    itse.tyot.append(PAIVITYSTYO)                           # hälytyksen aikana alkoi uusi asennus: vuoro tarkistetaan uudelleen
+    _halytys(itse.hass, laji, False)
+    await asyncio.sleep(0.05)
+    assert itse.levylla() == LISAOSA_VERSIO and not itse.kutsut
+    itse.tyot.clear()
+    await _kunnes(lambda: itse.kutsut)
+    assert itse.levylla() == "99.0.0" and itse.kutsut == [("restart", None)]
+
+
+async def test_halytyksen_aikana_pyydetty_odottaa_ja_kertoo_syyn(itse):
+    _halytys(itse.hass, "palo", True)
+    h = Hallinta(itse.hass)
+    for toiminto, tiedot in (("kaynnista_uudelleen", {}), ("itsepaivita", itse.pyynto)):
+        ok, t = await h.suorita(toiminto, tiedot)
+        assert not ok and "syy" not in t and t["odottaa"][0] == "vuoto_tai_palo" and t["odottaa_max_s"] is None and t["viesti"].startswith("Hälytys on käynnissä.")
+    await asyncio.sleep(0.05)
+    assert not itse.kutsut and itse.levylla() == LISAOSA_VERSIO
+    _halytys(itse.hass, "palo", False)
+    await _kunnes(lambda: itse.kutsut)
+
+
+async def test_viritetty_halytin_ei_lykkaa_kayttajan_kaynnistysta(koti):
+    koti.hass.states.async_set("alarm_control_panel.koti", "armed_away")
+    assert await J.kaynnista_vuorollaan(koti.hass) is True
 
 
 async def test_vaihdon_jalkeen_kaynnistetaan_heti(itse):
@@ -324,6 +393,7 @@ async def test_palautus_ei_odota_asennuksia(itse):
     (vanha / "manifest.json").write_text(json.dumps({"domain": "klevra", "version": "1.0.0"}))
     itse.tyot.append(PAIVITYSTYO)
     itse.tila(SHELLY, kaynnissa=True)                       # vanhentunut in_progress
+    _halytys(itse.hass, "halytin", True)                    # hälytyslykkäys ei koske palautuksen reittiä
     ok, t = await Hallinta(itse.hass).suorita("itsepaivita_palauta", {})
     assert ok and t == {"palautettu": "1.0.0", "kaynnistyy_s": 5} and itse.levylla() == "1.0.0"
     await _kunnes(lambda: itse.kutsut)

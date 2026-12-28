@@ -166,6 +166,17 @@ async def kesken(hass, tulokset=None, oma=None, vain_jarjestelma=False) -> list:
     return sorted(set(ulos))
 
 
+def halytykset(hass) -> list:
+    """Laukeamassa tai lauennut hälytys, palo ja vuoto. 🔴 Uudelleenkäynnistys katkaisisi sireenin, kuulutuksen ja ilmoituksen. Ei koskaan heitä."""
+    from .autopaivitys import halytykset as lue
+
+    try:
+        return lue(hass)
+    except Exception as e:  # noqa: BLE001 — tarkistuksen virhe ei saa estää käynnistystä
+        _LOGGER.warning("Klevra: hälytyksiä ei voitu tarkistaa (%s)", type(e).__name__)
+        return []
+
+
 def varaa_kaynnistys(hass, varaa=True) -> None:
     """Käynnistys tulee heti: `odota_vuoroa` ei päästä uutta asennusta alkamaan. Raukeaa itse, jos Home Assistant ei käynnistynytkään."""
     data = getattr(hass, "data", None)
@@ -217,7 +228,8 @@ async def odota_vuoroa(hass, tulokset, eid: str) -> bool:
 async def kaynnista_vuorollaan(hass, tulokset=None) -> bool:
     """Home Assistantin uudelleenkäynnistys, kun mikään asennus ei ole kesken. False = toinen pyyntö odottaa jo vuoroaan.
 
-    Enimmäisajan jälkeen käynnistetään silti: käyttäjä pyysi sitä, eikä Home Assistantin käynnistys keskeytä Supervisorin työtä."""
+    Enimmäisajan jälkeen käynnistetään silti: käyttäjä pyysi sitä, eikä Home Assistantin käynnistys keskeytä Supervisorin työtä.
+    🔴 Hälytyksen, palon ja vuodon aikana ei käynnistetä koskaan, ei myöskään enimmäisajan jälkeen."""
     data = getattr(hass, "data", None)
     if isinstance(data, dict):
         if data.get(KAYNNISTYS):
@@ -232,13 +244,13 @@ async def kaynnista_vuorollaan(hass, tulokset=None) -> bool:
             except Exception as e:  # noqa: BLE001 — tarkistuksen virhe ei saa estää käyttäjän pyytämää käynnistystä
                 _LOGGER.warning("Klevra: keskeneräisiä asennuksia ei voitu tarkistaa (%s)", type(e).__name__)
                 muut = []
-            if not muut:
-                break
-            if time.monotonic() - alku >= ODOTUS_MAX_S:
-                _LOGGER.warning("Klevra: asennus on yhä kesken, mutta Home Assistant käynnistetään uudelleen")
-                break
+            if not halytykset(hass):              # viimeisenä: tämän ja käynnistyksen välissä ei odoteta mitään
+                if not muut:
+                    break
+                if time.monotonic() - alku >= ODOTUS_MAX_S:
+                    _LOGGER.warning("Klevra: asennus on yhä kesken, mutta Home Assistant käynnistetään uudelleen")
+                    break
             await asyncio.sleep(ODOTUS_VALI_S)
-        await virkista(hass)
         await hass.services.async_call("homeassistant", "restart", {}, blocking=False)
         return True
     finally:
