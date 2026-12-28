@@ -298,7 +298,7 @@ myöhemmin lokissa.
 ### 🪪 Vaihtoehto: liittyminen ilman tätä dialogia (1.4.0)
 
 Klevra HUB -laite liittyy **itse**, eikä kukaan avaa Home Assistantia. Ketju on:
-QR-koodi Klevra-sovelluksessa → Owella Hub → laite saa siltatunnuksen → tämä
+QR-koodi Klevra-sovelluksessa → Klevran palvelu → laite saa siltatunnuksen → tämä
 integraatio huomaa sen ≤ 10 s ja luo asennuksen itse.
 
 Kortille kirjoitetaan tämä kansio ja `configuration.yaml`:iin **yksi rivi**:
