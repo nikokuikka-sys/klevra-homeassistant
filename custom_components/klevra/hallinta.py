@@ -2032,7 +2032,7 @@ class Hallinta:
         try:
             return await o.pyyda()
         except NettinopeusVirhe as e:
-            raise Hylatty(str(e)) from None
+            raise Hylatty(str(e), e.tiedot) from None
 
     async def _saunaohitukset(self, tiedot):
         """🧖 HALLINTA 132: milloin saunatila piti yhden automaation pois (vain luku)."""

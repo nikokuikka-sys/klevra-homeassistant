@@ -44,6 +44,8 @@ _VERSIO = re.compile(r"^\d{1,3}\.\d{1,3}\.\d{1,3}$")
 _SHA = re.compile(r"^[0-9a-f]{64}$")
 HA_ENTITEETIT = ("update.home_assistant_core_update", "update.home_assistant_operating_system_update",
                  "update.home_assistant_supervisor_update")
+#: Palo-, kaasu- ja vuotoanturien luokat.
+VAARA_LUOKAT = ("moisture", "smoke", "gas", "carbon_monoxide")
 RYHMAT = ("klevra", "laite", "sovellus", "ha")
 OLETUS = {"ryhmat": {"klevra": True, "laite": True, "sovellus": False, "ha": False},
           "alku": "03:00", "loppu": "05:00", "odota_paivaa": 7}
@@ -214,6 +216,28 @@ def virheilmoitus(x: dict, nyt=None, syy=None) -> dict:
 
 # ── Home Assistant -kerros ───────────────────────────────────────────────────
 
+def _halyttaa(st) -> str | None:
+    """Kertooko tämä tila hälytyksestä juuri nyt? Viritetty tai virittyvä hälytin ei ole hälytys."""
+    if st.entity_id.startswith("alarm_control_panel.") and st.state in ("triggered", "pending"):
+        return "halytys"
+    if st.entity_id.startswith("binary_sensor.") and st.state == "on" and st.attributes.get("device_class") in VAARA_LUOKAT:
+        return "vuoto_tai_palo"
+    return None
+
+
+def halytykset(hass) -> list:
+    """Käynnissä olevat hälytykset syykoodeina: laukeamassa tai lauennut hälytin, palo ja vuoto (myös kuivunut, jota ei ole kuitattu)."""
+    syyt = {x for x in map(_halyttaa, hass.states.async_all()) if x}
+    if getattr(getattr(hass.data.get("klevra_halytin"), "h", None), "vaihe", None) in ("sisaantulo", "halytys"):
+        syyt.add("halytys")
+    p = getattr(hass.data.get("klevra_paloturva"), "p", None)
+    if getattr(p, "aktiivinen", False):
+        syyt.add("palohalytys")
+    if getattr(p, "vuodot", None):
+        syyt.add("vuoto_tai_palo")
+    return sorted(syyt)
+
+
 def esteet(hass) -> list:
     """Miksi päivitystä ei nyt ajeta. Tyhjä = saa ajaa."""
     syyt = []
@@ -229,7 +253,7 @@ def esteet(hass) -> list:
         e, s, a = st.entity_id, st.state, st.attributes
         if e.startswith("alarm_control_panel.") and (s.startswith("armed") or s in ("triggered", "pending", "arming")):
             syyt.append("halytin_viritetty")
-        elif e.startswith("binary_sensor.") and s == "on" and a.get("device_class") in ("moisture", "smoke", "gas", "carbon_monoxide"):
+        elif e.startswith("binary_sensor.") and s == "on" and a.get("device_class") in VAARA_LUOKAT:
             syyt.append("vuoto_tai_palo")
         elif e.startswith("sensor.klevra_puhallin_") and e.endswith("_tila") and s == "sauna":
             syyt.append("saunatila")

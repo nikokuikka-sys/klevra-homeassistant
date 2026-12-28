@@ -69,6 +69,9 @@ Päivitykset kulkevat jonossa: Home Assistantin uudelleenkäynnistys ja sen vaat
 varmuuskopiot ovat valmiit (enintään tunnin). Jos Home Assistant käynnistyy silti kesken asennuksen, Klevra selvittää käynnistyksen jälkeen,
 valmistuiko asennus, jatkuuko se vai keskeytyikö se.
 
+Nettiyhteyden nopeusmittaus ei ala hälytyksen, palon, vuodon, saunan, asennuksen tai varmuuskopion aikana, ja alkava hälytys lopettaa sen
+heti. Viritetty hälytin ei estä mittausta.
+
 Rajat ovat tässä lisäosassa, eivät palvelimella: vain nimetyt toiminnot
 (`hallinta.py`), käyttäjän aloittama lisäys vain luettelon integraatioille, eikä
 Klevra koske lisäykseen, joka aloitettiin Home Assistantin omassa näkymässä.
