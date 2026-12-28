@@ -6414,6 +6414,34 @@ class Hallinta:
     async def _kaiuttimet_asetukset(self, tiedot):
         return await self._kaiutin("aseta_asetukset", tiedot)
 
+    # ── 🧖 Milloin sauna on lämmin (Niko 28.12.2026, saunaoppi_ha.py). Ei ohjaa kiuasta. ──
+    async def _saunaoppi(self, nimi, tiedot):
+        from . import saunaoppi_ha
+
+        o = self.hass.data.get(saunaoppi_ha.AVAIN)
+        if o is None:
+            raise Hylatty("sauna_ei_kaynnissa", {"viesti": "Saunan seuranta ei ole käynnistynyt Home Assistantissa."})
+        try:
+            r = getattr(o, nimi)(tiedot)
+            return r if isinstance(r, dict) else await r
+        except saunaoppi_ha.SaunaVirhe as e:
+            raise Hylatty(str(e), e.tiedot) from None
+
+    async def _sauna_tila(self, tiedot):
+        return await self._saunaoppi("sivu", tiedot)
+
+    async def _sauna_aseta(self, tiedot):
+        return await self._saunaoppi("aseta", tiedot)
+
+    async def _sauna_puhuja(self, tiedot):
+        return await self._saunaoppi("aseta_puhuja", tiedot)
+
+    async def _sauna_unohda(self, tiedot):
+        return await self._saunaoppi("unohda", tiedot)
+
+    async def _sauna_kokeile(self, tiedot):
+        return await self._saunaoppi("kokeile", tiedot)
+
     async def _kaiutin_haku(self, tiedot):
         return await self._kaiutin("haku", tiedot)
 

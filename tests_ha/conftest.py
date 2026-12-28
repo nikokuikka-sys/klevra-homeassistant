@@ -153,7 +153,7 @@ LUOKAT = [("halytin", "HalytinHallinta"), ("paloturva", "PaloturvaHallinta"), ("
           ("paivitysvahti", "PaivitysVahti"), ("ipvahti", "IpVahti"), ("autopaivitys", "AutoPaivitys"),
           ("kotipoissa", "KotiPoissaHallinta"), ("lampopiiri_ha", "LampopiiriHallinta"),
           ("lammitysaikataulu_ha", "LammitysHallinta"), ("lataus_aikataulu_ha", "LatausHallinta"),
-          ("skeneajastus_ha", "SkeneHa"), ("kuormanhallinta_ha", "KuormaHa"), ("puhallin", "OppivatPuhaltimet")]
+          ("skeneajastus_ha", "SkeneHa"), ("kuormanhallinta_ha", "KuormaHa"), ("puhallin", "OppivatPuhaltimet"), ("saunaoppi_ha", "SaunaOppi")]
 
 
 def elavat(hass):
