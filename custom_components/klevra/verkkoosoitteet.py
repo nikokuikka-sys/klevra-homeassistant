@@ -6,11 +6,13 @@ Osoitteita haetaan muualta vain, kun hereillä oleva Shelly ei vastaa omassa oso
 🔴 MAC ei mene tulokseen eikä mikään osoite lokiin. 🔴 Epävarmaa ei väitetä: puuttuva tieto on None.
 
 Havainnot (`ongelmat`):
-  · sama_osoite        kahdella laitteella on Home Assistantissa sama osoite (laitteet varmasti eri: eri MAC)
+  · sama_osoite        kahdella Shellyllä on Home Assistantissa sama osoite ja portti (laitteet varmasti eri: eri MAC)
   · toinen_laite       osoitteessa vastasi toinen Shelly
   · toinen_laite_ehka  laite ei vastaa, ja verkon mukaan osoite on toisella laitteella (toistin voi näyttää samalta, siksi «ehkä»)
   · osoite_muuttunut   laite löytyi toisesta osoitteesta (`uusi_ip`), jota Home Assistant ei tiedä
-  · ei_vastaa          laite ei vastannut eikä sitä löytynyt
+  · ei_vastaa          laite ei vastannut eikä sitä löytynyt (keskeytynyt haku ei todista tätä: `haku` = kesken)
+Toisen Shellyn takana (toistin) oleva laite on Home Assistantissa toistimen osoitteessa ja omassa portissaan (`portti` ei ole 80, `kautta` True): se kysytään omasta
+portistaan, eikä sen omaa osoitetta, joka on toistimen sisäverkossa, tulkita kodin verkon osoitteeksi.
 Eri osoitealue (`ha_alue` False) ei ole vika, vaan tieto. Reitittimen jakoaluetta ei saada mistään: kiinteän osoitteen riskiä ei voi laskea.
 """
 from __future__ import annotations
@@ -23,6 +25,7 @@ from .shellyip import yksityinen_ipv4
 
 MAKS_LAITTEITA = 250
 RINNAKKAIN = 6
+KYSELYITA = 24   # pelkkä GET /shelly: vastaamattomat eivät saa hidastaa lukua
 RPC_AIKARAJA = 8
 HAKU_AIKARAJA = 45
 SAMA_OSOITE, TOINEN_LAITE, TOINEN_LAITE_EHKA, OSOITE_MUUTTUNUT, EI_VASTAA = "sama_osoite", "toinen_laite", "toinen_laite_ehka", "osoite_muuttunut", "ei_vastaa"
@@ -46,6 +49,11 @@ def entryn_osoite(data) -> str | None:
         if ip:
             return ip
     return None
+
+
+def portti(data) -> int:
+    p = (data or {}).get("port")
+    return p if isinstance(p, int) and not isinstance(p, bool) and 1 <= p <= 65535 else 80
 
 
 def heksa(x) -> str | None:
@@ -99,11 +107,11 @@ def _osa(x, k) -> dict:
 
 
 def rpc_tiedot(tila, konf, eth_tila=None, eth_konf=None, ip=None) -> dict:
-    """Gen2+: WiFi.GetStatus + WiFi.GetConfig (ja Eth) → {liitanta, wifi, rssi, kiintea, kiinnitettavissa}. Puuttuva = None."""
+    """Gen2+: WiFi.GetStatus + WiFi.GetConfig (ja Eth) → {liitanta, wifi, rssi, kiintea, kiinnitettavissa, palautettavissa}. Puuttuva = None."""
     tila = tila if isinstance(tila, dict) else {}
     eth_ip = (eth_tila or {}).get("ip") if isinstance(eth_tila, dict) else None
     if eth_ip and (eth_ip == ip or not tila.get("sta_ip")):
-        return {"liitanta": "lan", "wifi": None, "rssi": None, "kiintea": _kiintea((eth_konf or {}).get("ipv4mode")), "kiinnitettavissa": False}
+        return {"liitanta": "lan", "wifi": None, "rssi": None, "kiintea": _kiintea((eth_konf or {}).get("ipv4mode")), "kiinnitettavissa": False, "palautettavissa": False}
     if not tila.get("sta_ip"):
         return {}
     ssid, sta, sta1 = _nimi(tila.get("ssid")), _osa(konf, "sta"), _osa(konf, "sta1")
@@ -113,7 +121,8 @@ def rpc_tiedot(tila, konf, eth_tila=None, eth_konf=None, ip=None) -> dict:
         kaytossa = [sta]
     kiintea = {_kiintea(x.get("ipv4mode")) for x in kaytossa}
     kiintea = kiintea.pop() if len(kiintea) == 1 else None
-    return {"liitanta": "wifi", "wifi": ssid, "rssi": _rssi(tila.get("rssi")), "kiintea": kiintea, "kiinnitettavissa": kiintea is False and kaytossa[0] is sta}
+    return {"liitanta": "wifi", "wifi": ssid, "rssi": _rssi(tila.get("rssi")), "kiintea": kiintea, "kiinnitettavissa": kiintea is False and kaytossa[0] is sta,
+            "palautettavissa": kiintea is True and kaytossa[0] is sta}
 
 
 def block_tiedot(tila, asetukset) -> dict:
@@ -121,10 +130,10 @@ def block_tiedot(tila, asetukset) -> dict:
     t, a = _osa(tila, "wifi_sta"), _osa(asetukset, "wifi_sta")
     if not t.get("ip"):
         return {}
-    return {"liitanta": "wifi", "wifi": _nimi(t.get("ssid")), "rssi": _rssi(t.get("rssi")), "kiintea": _kiintea(a.get("ipv4_method")), "kiinnitettavissa": False}
+    return {"liitanta": "wifi", "wifi": _nimi(t.get("ssid")), "rssi": _rssi(t.get("rssi")), "kiintea": _kiintea(a.get("ipv4_method")), "kiinnitettavissa": False, "palautettavissa": False}
 
 
-def arvioi(r, *, vastaajat=(), arp_mac=None, uusi=None) -> list[str]:
+def arvioi(r, *, vastaajat=(), arp_mac=None, uusi=None, haku_kesken=False) -> list[str]:
     """Yhden hereillä olevan Shellyn havainnot. `vastaajat` = osoitteessa vastanneiden Shellyjen MACit, `arp_mac` = verkon MAC osoitteelle,
     `uusi` = osoite, josta sama laite löytyi. `r["vastaa"]` asetetaan tässä."""
     oma = r["mac"]
@@ -140,25 +149,26 @@ def arvioi(r, *, vastaajat=(), arp_mac=None, uusi=None) -> list[str]:
         return ulos + [OSOITE_MUUTTUNUT]
     if not toinen and heksa(arp_mac) and not sama_mac(arp_mac, oma):
         return [TOINEN_LAITE_EHKA]
-    return ulos or [EI_VASTAA]
+    return ulos or ([] if haku_kesken else [EI_VASTAA])
 
 
 def samat_osoitteet(rivit) -> set[int]:
-    """Rivit, joilla on sama osoite kuin toisella, varmasti eri laitteella. Kaksi integraatiota samasta laitteesta ei ole ristiriita."""
+    """Shelly-rivit, joilla on sama osoite ja portti kuin toisella Shellyllä. 🔴 Muista laitteista ei väitetä: samalla laitteella (esim. televisio) voi olla
+    kaksi integraatiota ja kaksi MACia."""
     ulos = set()
     for i, a in enumerate(rivit):
         for j in range(i + 1, len(rivit)):
             b = rivit[j]
-            if a["ip"] == b["ip"] and a["mac"] and b["mac"] and not sama_mac(a["mac"], b["mac"]):
+            if a["laji"] == b["laji"] == "shelly" and (a["ip"], a["portti"]) == (b["ip"], b["portti"]) and a["mac"] and b["mac"] and not sama_mac(a["mac"], b["mac"]):
                 ulos |= {i, j}
     return ulos
 
 
 def yhdista_samat(rivit) -> list[dict]:
-    """Saman osoitteen rivit yhdeksi, kun niitä ei voi osoittaa eri laitteiksi. Shelly-rivi voittaa muut."""
+    """Saman osoitteen rivit yhdeksi, kun niitä ei voi osoittaa eri laitteiksi. Shelly-rivi voittaa muut, paitsi toisen Shellyn takana oleva: osoite on toistimen."""
     ulos = []
     for r in sorted(rivit, key=lambda x: x["laji"] != "shelly"):
-        pari = next((x for x in ulos if x["ip"] == r["ip"] and r["laji"] != "shelly" and (not x["mac"] or not r["mac"] or sama_mac(x["mac"], r["mac"]))), None)
+        pari = next((x for x in ulos if x["ip"] == r["ip"] and r["laji"] != "shelly" and (x["laji"] != "shelly" or (x["portti"] == 80 and (not x["mac"] or not r["mac"] or sama_mac(x["mac"], r["mac"]))))), None)
         if pari is None:
             ulos.append(r)
         elif pari["laji"] != "shelly":
@@ -206,10 +216,11 @@ async def lue(hass, arp_teksti) -> dict:
         shelly, ladattu = e.domain == "shelly", str(getattr(e.state, "value", e.state)) == "loaded"
         laite_id, nimi, huone, mac = _laite(hass, e)
         n, saatavilla = ipvahti.entry_mykka(hass, e.entry_id)
-        r = {"laite_id": laite_id, "nimi": nimi, "huone": huone, "laji": "shelly" if shelly else "muu", "integraatio": e.domain, "ip": ip, "uusi_ip": None,
-             "kiintea": None, "kiinnitettavissa": False, "wifi": None, "rssi": None, "liitanta": None, "nukkuu": False,
+        r = {"laite_id": laite_id, "nimi": nimi, "huone": huone, "laji": "shelly" if shelly else "muu", "integraatio": e.domain, "ip": ip, "portti": portti(e.data) if shelly else 80, "uusi_ip": None,
+             "kiintea": None, "kiinnitettavissa": False, "palautettavissa": False, "wifi": None, "rssi": None, "liitanta": None, "nukkuu": False, "kautta": False,
              "vastaa": None if shelly else (ladattu and (n == 0 or saatavilla > 0)), "ongelmat": [], "mac": ipvahti.shelly_mac_entrysta(e.unique_id) if shelly else mac}
         if shelly:
+            r["kautta"] = r["portti"] != 80
             r["nukkuu"] = bool((e.data or {}).get("sleep_period"))
             if not r["nukkuu"] and r["mac"]:
                 luettavat.append((r, e))
@@ -217,14 +228,15 @@ async def lue(hass, arp_teksti) -> dict:
         if len(rivit) >= MAKS_LAITTEITA:
             break
 
-    raja, vastaajat = asyncio.Semaphore(RINNAKKAIN), {}
+    raja, kyselyraja, vastaajat = asyncio.Semaphore(RINNAKKAIN), asyncio.Semaphore(KYSELYITA), {}
 
     async def yksi(r, e):
-        async with raja:
-            loyto = [await laitehaku.shelly_info(r["ip"])]
+        async with kyselyraja:
+            loyto = [await laitehaku.shelly_info(r["ip"], portti=r["portti"])]
             if loyto[0] is None or not sama_mac(loyto[0], r["mac"]):
-                loyto.append(await laitehaku.shelly_info(r["ip"]))   # yksi uusinta: hetkellinen katko ei ole vika
-            vastaajat[id(r)] = loyto
+                loyto.append(await laitehaku.shelly_info(r["ip"], portti=r["portti"]))   # yksi uusinta: hetkellinen katko ei ole vika
+        vastaajat[id(r)] = loyto
+        async with raja:
             data = getattr(e, "runtime_data", None)
             rpc, block = (getattr(getattr(data, k, None), "device", None) for k in ("rpc", "block"))
             try:
@@ -235,9 +247,12 @@ async def lue(hass, arp_teksti) -> dict:
                     r.update(block_tiedot(getattr(block, "status", None), getattr(block, "settings", None)))
             except Exception:  # noqa: BLE001  laite ei vastannut lukuun: tieto jää puuttumaan
                 pass
+            if r["kautta"]:   # toistimen sisäverkon asetus: ei kerro tästä osoitteesta mitään
+                r["kiintea"], r["kiinnitettavissa"], r["palautettavissa"] = None, False, False
 
     await asyncio.gather(*(yksi(r, e) for r, e in luettavat))
-    kadonneet = [r for r, _e in luettavat if r["vastaa"] is not True and not any(sama_mac(m, r["mac"]) for m in vastaajat[id(r)] if m)]
+    # Toisen Shellyn takana olevaa ei löydy portista 80, eikä osoitteen vaihto korjaisi sen porttia.
+    kadonneet = [r for r, _e in luettavat if not r["kautta"] and r["vastaa"] is not True and not any(sama_mac(m, r["mac"]) for m in vastaajat[id(r)] if m)]
     haku, muualla = "ei_tarvittu", {}
     if kadonneet:
         haku = "ei_mahdollinen"
@@ -251,7 +266,7 @@ async def lue(hass, arp_teksti) -> dict:
     arp = ipvahti.lue_arp(await hass.async_add_executor_job(arp_teksti))
     for r, _e in luettavat:
         uusi = ipvahti.valitse_shelly_osoite({"mac": r["mac"], "host": r["ip"]}, muualla) if r in kadonneet else None
-        r["ongelmat"] = arvioi(r, vastaajat=vastaajat[id(r)], arp_mac=arp.get(r["ip"]), uusi=uusi)
+        r["ongelmat"] = arvioi(r, vastaajat=vastaajat[id(r)], arp_mac=None if r["kautta"] else arp.get(r["ip"]), uusi=uusi, haku_kesken=haku == "kesken" and not r["kautta"])
     rivit = yhdista_samat(rivit)
     for i in samat_osoitteet(rivit):
         rivit[i]["ongelmat"].insert(0, SAMA_OSOITE)

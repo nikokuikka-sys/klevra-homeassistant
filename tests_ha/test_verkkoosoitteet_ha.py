@@ -1,4 +1,5 @@
 """🌐 Verkko-osoitteet oikealla Home Assistantilla: rekisterit, haku vain tarvittaessa, ei MACia, ei lokia, vain omistaja."""
+import asyncio
 import json
 import logging
 from types import SimpleNamespace as N
@@ -32,7 +33,7 @@ class Rpc:
 
 @pytest.fixture
 def koti(hass, monkeypatch):
-    k = N(rpc=[], haut=0, verkossa={}, muualla={}, arp="", h=Hallinta(hass))
+    k = N(rpc=[], haut=0, verkossa={}, muualla={}, arp="", nyt=0, enintaan=0, h=Hallinta(hass))
     alue = ar.async_get(hass).async_create("Eteinen")
 
     def lisaa(n, ip, rpc=None, **data):
@@ -47,8 +48,13 @@ def koti(hass, monkeypatch):
         return d
 
     async def info(host, *a, **kw):
+        p = kw.get("portti", 80)
         k.kysytyt.append(host)
-        return k.verkossa.get(host)
+        k.nyt += 1
+        k.enintaan = max(k.enintaan, k.nyt)
+        await asyncio.sleep(0)
+        k.nyt -= 1
+        return k.verkossa.get(host if p == 80 else f"{host}:{p}")
 
     async def hae(alueet, *a, **kw):
         k.haut += 1
@@ -121,3 +127,40 @@ async def test_rajattu_jako_ja_virhe_eivat_vuoda(hass, koti, monkeypatch, caplog
 
     monkeypatch.setattr(laitehaku, "shelly_info", rikki)
     assert await koti.h.suorita("verkko_osoitteet", {}) == (False, {"syy": "osoitteita_ei_saatu"}) and "192.168.1.10" not in caplog.text
+
+
+async def test_toisen_shellyn_takana(hass, koti):
+    """Toistin ja kaksi sen takana olevaa: sama osoite, omat portit. Ei ristiriitaa, ei hakua, ei kiinteää osoitetta."""
+    koti.lisaa(10, "192.168.1.10", "dhcp")
+    koti.lisaa(20, "192.168.1.10", "static", port=8001)
+    koti.lisaa(30, "192.168.1.10", port=8002)
+    koti.verkossa = {"192.168.1.10": MACIT[10].lower(), "192.168.1.10:8001": MACIT[20].lower()}
+    koti.arp = "IP HW Flags MAC Mask Dev\n192.168.1.10 0x1 0x2 aa:bb:cc:00:00:10 * eth0\n"
+    v, l = await _aja(koti)
+    a, b, c = l["Laite 10"], l["Laite 20"], l["Laite 30"]
+    assert (a["portti"], a["kautta"], a["ongelmat"], a["kiinnitettavissa"]) == (80, False, [], True)
+    assert (b["portti"], b["kautta"], b["ongelmat"], b["vastaa"]) == (8001, True, [], True) and (b["kiintea"], b["kiinnitettavissa"], b["palautettavissa"]) == (None, False, False)
+    assert c["ongelmat"] == ["ei_vastaa"] and koti.haut == 0
+
+
+async def test_keskeytynyt_haku(hass, koti, monkeypatch):
+    koti.lisaa(10, "192.168.1.10")
+
+    async def hidas(*a, **kw):
+        await asyncio.sleep(5)
+
+    from custom_components.klevra import verkkoosoitteet as VO
+    monkeypatch.setattr(VO, "HAKU_AIKARAJA", 0.01)
+    monkeypatch.setattr(laitehaku, "hae_shelly_macit", hidas)
+    v, l = await _aja(koti)
+    assert v["haku"] == "kesken" and l["Laite 10"]["ongelmat"] == [] and l["Laite 10"]["vastaa"] is False
+
+
+async def test_vastaamattomat_kysytaan_rinnakkain(hass, koti):
+    for i, n in enumerate(MACIT):
+        koti.lisaa(n, f"192.168.1.{n}")
+    for i in range(40):
+        MockConfigEntry(domain="shelly", title=f"Muu {i}", unique_id=f"DDEEFF0000{i:02d}", data={"host": f"192.168.1.{100 + i}"}).add_to_hass(hass)
+    await _aja(koti)
+    from custom_components.klevra import verkkoosoitteet as VO
+    assert 12 <= koti.enintaan <= VO.KYSELYITA

@@ -9,7 +9,7 @@ A, B = "AABBCC000010", "AABBCC000080"
 
 
 def rivi(ip="192.168.1.20", mac=A, **kw):
-    return {"ip": ip, "mac": mac, "laji": "shelly", "vastaa": None, "uusi_ip": None, "huone": None, "ongelmat": [], **kw}
+    return {"ip": ip, "mac": mac, "laji": "shelly", "portti": 80, "vastaa": None, "uusi_ip": None, "huone": None, "ongelmat": [], **kw}
 
 
 def test_osoite_kentasta():
@@ -38,14 +38,17 @@ def test_kiintea_vai_automaattinen_luetaan_kaytossa_olevasta_verkosta():
     vara = f({"ssid": "Eka", "ipv4mode": "static"}, {"ssid": "Verkko", "ipv4mode": "dhcp", "enable": True})
     assert vara["kiintea"] is False and vara["kiinnitettavissa"] is False
     assert f({"ssid": "Eka", "ipv4mode": "static"})["kiintea"] is None and f({"ssid": "Verkko", "ipv4mode": "outo"})["kiintea"] is None
+    # Palautus automaattiseksi koskee vain sta-asetusta: varaverkon, kaapelin ja Gen1:n osoitetta se ei muuttaisi.
+    assert f({"ssid": "Verkko", "ipv4mode": "static"})["palautettavissa"] is True and d["palautettavissa"] is False
+    assert f({"ssid": "Eka", "ipv4mode": "dhcp"}, {"ssid": "Verkko", "ipv4mode": "static", "enable": True})["palautettavissa"] is False
     assert VO.rpc_tiedot(None, None) == {} and VO.rpc_tiedot({"sta_ip": "192.168.1.20", "rssi": True}, None)["rssi"] is None
     lan = VO.rpc_tiedot({"sta_ip": None}, {}, {"ip": "192.168.1.30"}, {"ipv4mode": "static"}, "192.168.1.30")
-    assert lan["liitanta"] == "lan" and lan["kiintea"] is True and lan["kiinnitettavissa"] is False
+    assert lan["liitanta"] == "lan" and lan["kiintea"] is True and lan["kiinnitettavissa"] is False and lan["palautettavissa"] is False
 
 
 def test_gen1():
     d = VO.block_tiedot({"wifi_sta": {"ip": "192.168.1.7", "ssid": "Verkko", "rssi": -70}}, {"wifi_sta": {"ipv4_method": "static"}})
-    assert d["kiintea"] is True and d["kiinnitettavissa"] is False and VO.block_tiedot({}, {}) == {}
+    assert d["kiintea"] is True and d["kiinnitettavissa"] is False and d["palautettavissa"] is False and VO.block_tiedot({}, {}) == {}
 
 
 def test_havainnot():
@@ -64,11 +67,27 @@ def test_havainnot():
     assert VO.arvioi(rivi(vastaa=True), vastaajat=[None]) == []
 
 
+def test_keskeytynyt_haku_ei_todista_puuttumista():
+    r = rivi()
+    assert VO.arvioi(r, vastaajat=[None], haku_kesken=True) == [] and r["vastaa"] is False
+    assert VO.arvioi(rivi(), vastaajat=[B], haku_kesken=True) == [VO.TOINEN_LAITE]
+
+
+def test_portti():
+    assert [VO.portti(x) for x in (None, {}, {"port": 80}, {"port": 8001}, {"port": 0}, {"port": 65536}, {"port": True}, {"port": "8001"})] == [80, 80, 80, 8001, 80, 80, 80, 80]
+
+
 def test_sama_osoite_vain_varmasti_eri_laitteilla():
     assert VO.samat_osoitteet([rivi(), rivi(mac=B), rivi("192.168.1.21")]) == {0, 1}
     assert VO.samat_osoitteet([rivi(), rivi()]) == set() and VO.samat_osoitteet([rivi(), rivi(mac=None)]) == set()
     muu = rivi(mac=None, laji="muu", vastaa=True)
     assert VO.yhdista_samat([muu, rivi()]) == [rivi()]
+    # Televisio kahdella integraatiolla (langallinen ja langaton MAC): yksi rivi, ei ristiriitaa. Shelly ja muu: ei varmaa väitettä.
+    tv = [rivi(laji="muu"), rivi(mac=B, laji="muu")]
+    assert VO.samat_osoitteet(tv) == set() and len(VO.yhdista_samat(tv)) == 1 and VO.samat_osoitteet([rivi(mac=B, laji="muu"), rivi()]) == set()
+    # Toistimen takana olevat: sama osoite, oma portti.
+    assert VO.samat_osoitteet([rivi(), rivi(mac=B, portti=8001)]) == set() and VO.samat_osoitteet([rivi(portti=8001), rivi(mac=B, portti=8001)]) == {0, 1}
+    assert len(VO.yhdista_samat([rivi(portti=8001), rivi(mac=None, laji="muu")])) == 2
     assert len(VO.yhdista_samat([rivi(mac=B, laji="muu"), rivi()])) == 2 and len(VO.yhdista_samat([rivi(), rivi(mac=B)])) == 2
 
 
