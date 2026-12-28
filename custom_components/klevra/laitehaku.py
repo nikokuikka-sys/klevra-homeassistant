@@ -386,7 +386,6 @@ async def hae_shelly_macit(osoitteet_ja_prefixit, skanneri=None, tunnistaja=None
     for ip, prefix in osoitteet_ja_prefixit:
         os_ = [h for h in aliverkon_osoitteet(ip, prefix) if h not in nahdyt]
         nahdyt.update(os_)
-        nahdyt.add(str(ip))
         if os_:
             haettavat.append(os_)
     ulos, auki = {}, []

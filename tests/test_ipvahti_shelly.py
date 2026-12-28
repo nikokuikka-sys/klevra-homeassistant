@@ -146,7 +146,8 @@ def test_shellyjen_oma_osoitealue_haetaan_myos(monkeypatch):
     monkeypatch.setattr(V, "aliverkot", omat)
     e = lambda host, state="loaded": N(data={"host": host}, state=state)
     haku = lambda *l: asyncio.run(V.shelly_aliverkot(_koti(*l)))
-    assert haku(e("10.0.1.9"), e("10.0.0.57"), e("10.0.0.58")) == [("10.0.1.2", 24), ("10.0.0.57", 24)]
+    assert haku(e("10.0.1.9"), e("10.0.0.57"), e("10.0.0.58")) == [("10.0.1.2", 24), ("10.0.0.0", 24)]
+    assert haku(e("100.100.1.5"), e("8.8.8.8"), e("9.9.9.9"), e("172.30.32.9"), e("10.0.0.57")) == [("10.0.1.2", 24), ("10.0.0.0", 24)]   # kelpaamaton ei vie kiintiötä
     assert haku(e("10.0.0.57", "setup_retry"), e("shelly.local"), e(None), e("::1")) == [("10.0.1.2", 24)]   # vain nyt toimiva osoite todistaa alueen
     assert len(haku(*[e(f"10.0.{i}.5") for i in range(2, 20)])) == V.VERKKOJA_MAX
 
@@ -161,8 +162,14 @@ def test_haku_kay_alueet_yksi_kerrallaan():
     async def tunnista(_host):
         return MAC
 
-    r = asyncio.run(LH.hae_shelly_macit([("10.0.1.2", 24), ("10.0.0.57", 24), ("10.0.1.3", 24), ("8.8.8.8", 24)], skanneri, tunnista))
-    assert r == {"10.0.0.53": MAC} and erat == [253, 253]
+    r = asyncio.run(LH.hae_shelly_macit([("10.0.1.2", 24), ("10.0.0.0", 24), ("8.8.8.8", 24)], skanneri, tunnista))
+    assert r == {"10.0.0.53": MAC} and erat == [253, 254]
+
+
+def test_pitkaan_poissa_ollutta_haetaan_harvemmin():
+    k = {"mac": MAC}
+    assert V.tarvitaanko_haku(k, "setup_retry", 3600, 0, 31 * 60) and not V.tarvitaanko_haku(k, "setup_retry", 90000, 0, 31 * 60)
+    assert V.tarvitaanko_haku(k, "setup_retry", 90000, 0, 121 * 60)
 
 
 def test_vahti_loytaa_kytkimen_viereiselta_alueelta(monkeypatch):
