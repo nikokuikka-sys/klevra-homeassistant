@@ -26,6 +26,7 @@ PURKU_S = 4              # toisto loppuu ja ryhmä tyhjenee eri tapahtumissa
 ODOTUS_S = 1.5           # Music Assistant ehtii päivittää kaikki soittimet
 RAJA_S = 20
 SEURANTA_S = 2           # Sendspinin tila luetaan näin usein käynnistyksen ajan: VAHTI_S + tämä jää alle Music Assistantin rajan
+SELVA_S = 6              # näin kauan käynnistyksestä ennen kuin «ei käytä Sendspiniä» uskotaan
 UUSI_S = 2               # pysäytetty käynnistys jatkuu: Music Assistant ehtii ottaa laitteen taas käyttöön
 PALUU_S = 1800           # näin pitkän katkon jälkeen huoneessa voi olla jo muu tilanne
 KATKO_S = 30             # ryhmästä poistuminen ja yhteyden katkeaminen näkyvät eri tapahtumissa
@@ -72,6 +73,7 @@ class Ryhmavahti:
         self._komennot = {}      # eid | "*" → aika
         self._kaynnistys = {}    # eid → aika, jolloin laitteen oma käynnistys alkoi
         self._uusiksi = set()    # pysäytetty tai lähtenyt käynnistyksen jälkeen: seuraava komento on uusi käynnistys, jos Sendspin ehti yhdistyä
+        self._muualla = {}       # eid → aika, jolloin soivan laitteen nähtiin viimeksi EI käyttävän Sendspiniä
         self._sendspin, self._yhdistyi = {}, {}     # eid → aika, jolloin Sendspin nähtiin viimeksi käytössä / yhdistyneenä
         self._seuranta, self._seuraa_asti = False, 0.0
         self._soineet = set()
@@ -127,7 +129,7 @@ class Ryhmavahti:
         """Sendspinin käynnistyksen aika laitekohtaisesti.
 
         Music Assistant 2.11 ei peru käynnistystä pysäytyksessä eikä kappaleen vaihdossa: raja MA_KAYNNISTYS_S lasketaan ensimmäisestä käynnistyksestä. Aika
-        alkaa siksi alusta vain, kun raja on ohi, Sendspin ei ole ollut käynnistymässä tai se ehti yhdistyä ennen pysäytystä tai putoamista."""
+        alkaa siksi alusta vain, kun raja on ohi, laitteen nähtiin soivan muulla kuin Sendspinillä tai Sendspin ehti yhdistyä ennen pysäytystä tai putoamista."""
         from . import yhdessa
 
         kaikki = {e for e in kohteet if e not in ("*", "all")}
@@ -143,7 +145,7 @@ class Ryhmavahti:
         for e in kaikki:
             vanha = self._kaynnistys.get(e)
             yhdistyi = vanha is not None and self._yhdistyi.get(e, -1e9) >= vanha
-            if vanha is None or nyt - vanha >= yhdessa.MA_KAYNNISTYS_S or self._sendspin.get(e, -1e9) < vanha \
+            if vanha is None or nyt - vanha >= yhdessa.MA_KAYNNISTYS_S or self._muualla.get(e, -1e9) >= vanha + SELVA_S and self._sendspin.get(e, -1e9) < vanha \
                     or yhdistyi and (e in self._uusiksi or e in self.pudonneet):
                 self._kaynnistys[e] = nyt
             self._uusiksi.discard(e)
@@ -163,10 +165,13 @@ class Ryhmavahti:
                 await asyncio.sleep(SEURANTA_S)
                 try:
                     kaynnissa, yhdistyneet = await yhdessa.hae(self.hass).sendspin_tila()
+                    tiedetaan = True
                 except yhdessa.YhdessaVirhe:
-                    kaynnissa, yhdistyneet = set(self._kaynnistys), set()       # ei tiedetä: ensimmäinen aika pysyy
+                    kaynnissa, yhdistyneet, tiedetaan = set(self._kaynnistys), set(), False       # ei tiedetä: ensimmäinen aika pysyy
                 nyt = self._kello()
                 self._sendspin.update(dict.fromkeys(kaynnissa, nyt))
+                if tiedetaan:       # pysäytetty laite ei kerro, käynnistyikö se Sendspinillä
+                    self._muualla.update({e: nyt for e in self._kaynnistys if e not in kaynnissa | self._uusiksi and e not in self.pudonneet})
                 self._yhdistyi.update(dict.fromkeys(yhdistyneet, nyt))
         finally:
             self._seuranta = False

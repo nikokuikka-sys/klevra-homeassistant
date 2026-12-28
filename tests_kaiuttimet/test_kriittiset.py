@@ -273,14 +273,15 @@ async def test_ilman_tiedostoa_puhe_ja_merkkiaani(talo, bluez, aanet):  # noqa: 
         await talo("POST", "vesi/ohi")
 
 
-async def test_kuuntelu_on_harjoitus_ja_soi_kerran(talo, bluez, kielet):
+async def test_kuuntelu_on_harjoitus_ja_soi_kerran(talo, bluez, kielet, monkeypatch):
+    monkeypatch.setattr(km, "_tunti", lambda: 12)
     k = bluez.lisaa(Kaiutin(A, "E"))
     x = await talo.lisaa(k, "Olohuone")
     kk = talo.p.kaiuttimet[x["tunnus"]].kuuluttaja
     for avain in ("vesivuoto", "palo_savu"):
         async with Kuuntelija(k) as n:
             e = (await kokeile(talo, x["tunnus"], aani=avain))[1]["kokeilu"]
-            assert e["harjoitus"] is True and e["soi"] == "valmis" and (await taso(talo))[0] == 70
+            assert e["harjoitus"] is True and e["soi"] == "valmis" and (await taso(talo))[0] == 70, "sama taso kuin tavallisessa kuulutuksessa"
             assert not kk.vesi and not kk.palo and not talo.p.vesi_asti
             assert e["kesto_s"] == round(sum((K.sarja(a) or K.aani(a, "fi")).kesto_s for a in K.kokeilun_osat(avain)), 1), "merkkiääni on jo äänitteessä"
             await rauha(talo)
