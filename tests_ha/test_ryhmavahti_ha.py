@@ -249,7 +249,10 @@ async def vahti(koti, monkeypatch):
     monkeypatch.setattr(koti.v, "_vahdi_kaynnistys", lambda s: koti.odotukset.append(s) or asyncio.sleep(0))
     monkeypatch.setattr(koti.v, "_seuraa", lambda: asyncio.sleep(0))
 
-    def havainto(eid, yhdistyi=False):
+    def havainto(eid, yhdistyi=False, muualla=False):
+        if muualla:
+            koti.v._muualla[eid] = koti.aika
+            return
         koti.v._sendspin[eid] = koti.aika
         if yhdistyi:
             koti.v._yhdistyi[eid] = koti.aika
@@ -349,9 +352,41 @@ async def test_uusi_soitto_juuri_ennen_rajaa_ja_sen_jalkeen(vahti):
 async def test_castilla_soineen_liitos_on_uusi_kaynnistys(vahti):
     vahti.hass.services.async_register("media_player", "play_media", lambda _c: None)
     await kutsu(vahti, "play_media", TV)
-    await kutsu(vahti, "join", SAUNA, TV, s=14)
+    vahti.aika += 12
+    vahti.havainto(TV, muualla=True)
+    await kutsu(vahti, "join", SAUNA, TV, s=2)
     vahti.aika += 23
     assert TV not in vahti.peruttavat(), "Sendspin ei ollut käynnistymässä ennen liitosta"
+
+
+@pytest.mark.parametrize("kysely", [None, 2])
+async def test_pysaytys_ennen_ensimmaista_kyselya_pitaa_ajan(vahti, kysely):
+    """🔴 Soita 0 s, pysäytä 1 s, soita 10 s: Sendspiniä ei ehditty nähdä. Myös liian varhainen «ei Sendspiniä» jätetään uskomatta."""
+    vahti.hass.services.async_register("media_player", "play_media", lambda _c: None)
+    await kutsu(vahti, "play_media", TV)
+    if kysely:
+        vahti.aika += kysely
+        vahti.havainto(TV, muualla=True)
+    await kutsu(vahti, "media_pause", TV, s=1)
+    vahti.odotukset.clear()
+    await kutsu(vahti, "play_media", TV, s=7)
+    assert vahti.v._kaynnistys[TV] == 1000.0 and vahti.odotukset == [24 - (8 + (kysely or 0))]
+
+
+async def test_pysaytetyn_tila_ei_kerro_kaynnistyksesta(koti, monkeypatch):
+    from custom_components.klevra import yhdessa
+    monkeypatch.setattr(R, "SEURANTA_S", 0)
+    monkeypatch.setattr(yhdessa, "VAHTI_S", 24)
+
+    async def tila(self):
+        koti.aika += 12
+        return set(), set()
+    monkeypatch.setattr(yhdessa.Yhdessa, "sendspin_tila", tila)
+    monkeypatch.setattr(koti.v, "_vahdi_kaynnistys", lambda _s: asyncio.sleep(0))
+    koti.v._komento("media_player", "join", {"entity_id": SAUNA, "group_members": [TV, MAKKARI]})
+    koti.v._uusiksi.add(TV)
+    await koti.hass.async_block_till_done(wait_background_tasks=True)
+    assert TV not in koti.v._muualla and MAKKARI in koti.v._muualla
 
 
 async def test_huone_kohteena_koskee_kaikkia(vahti):

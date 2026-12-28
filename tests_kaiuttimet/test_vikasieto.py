@@ -98,7 +98,7 @@ def kuuluttaja():
         await asyncio.sleep(0.6)          # pidempi kuin noston 0,2 s, jotta järjestys paljastuu
         tasot.append("oma")
     ma = []
-    k = Kuuluttaja("t", lambda: "n", aseta, palauta, lambda kerroin, _taso=None: ma.append(kerroin), Virta)
+    k = Kuuluttaja("t", lambda: "n", aseta, palauta, lambda kerroin, _taso=None, **_l: ma.append(kerroin), Virta)
     k.tasot, k.ma = tasot, ma
     return k
 
@@ -319,7 +319,7 @@ async def test_vapautus_ilman_palautusta(laji, varatie):
 
     def ei_virtaa(*_a):
         raise AaniVirhe("ei aukea")
-    k = Kuuluttaja("t", lambda: "nielu", nosta, vika, lambda t, _v=None: tasot.append(t), ei_virtaa)
+    k = Kuuluttaja("t", lambda: "nielu", nosta, vika, lambda t, _v=None, **_l: tasot.append(t), ei_virtaa)
     k.lisaa(Kuulutus(laji, 70, [Aani(48000, 1, bytes(9600))]))
     await asyncio.wait({k._tehtava}, timeout=8)
     assert k._tehtava.done()

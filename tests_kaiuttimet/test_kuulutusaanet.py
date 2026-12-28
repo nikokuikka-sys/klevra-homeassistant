@@ -520,7 +520,7 @@ def test_purku_toimii_tai_kuulutus_puhutaan(kansio, monkeypatch, caplog):
 def test_kuvaan_ei_lisata_pakettia():
     """Puuttuva Alpine-paketti kaataisi asennuksen jokaisessa kodissa. Uusi paketti vasta, kun kuva on rakennettu oikeasti."""
     rivit = [r for r in (JUURI / "klevra_kaiuttimet" / "Dockerfile").read_text().splitlines() if "apk add" in r and not r.startswith("#")]
-    assert rivit == ["RUN apk add --no-cache libpulse tzdata"]      # tzdata on Alpinen päävarastossa (kuulutuksen yötaso, 1.169.0)
+    assert rivit == ["RUN apk add --no-cache libpulse"]
 
 
 def test_kuvan_tarkistus_varoittaa_mutta_ei_kaada(tmp_path):
