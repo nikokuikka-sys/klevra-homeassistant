@@ -376,7 +376,9 @@ HUONEEN_VALOT_OHITA_MAX = 50   # huoneen_valot: Varttivahdin ohitettavien valoje
 # 1.168.3 (Niko 28.12.2026, HALLINTA 138 ennallaan): siirtynyt Shelly löytyy myös viereiseltä osoitealueelta.
 # 1.168.5 (Niko 28.12.2026, HALLINTA 138 ennallaan): kaiutin toiselle Bluetooth-sovittimelle sovelluksesta (kaiutin_siirra), sovittimet kaiuttimien
 # tilaan ilman osoitteita (sovittimet, siirto, kaiuttimen sovitin), ja Shelly-asetusten ehdot kaksoisohjaukselle. Palvelin tunnistaa nämä versiosta.
-LISAOSA_VERSIO = "1.168.5"
+# 1.168.6 (Niko 28.12.2026, HALLINTA 138 ennallaan): sovittimen valinta kaiutinta lisättäessä (kaiutin_haku ja kaiutin_liita: sovitin) ja jo lisätyn
+# kaiuttimen tunnistus haussa. Palvelin tunnistaa nämä versiosta.
+LISAOSA_VERSIO = "1.168.6"
 #    HALLINTA 82 (Home 7, Home 1 18.12.2026; versionumero annetaan julkaisussa): lataus_aikataulu – laturin älylataus kotona
 #    (Shelly EVE01 HA:n kautta): virtaraja (number.*, A) ja latauskytkin (switch.*, SAMA laite) jaksoittain, enintään 6 h, palautus ja käsin-ohitus 2 h.
 #    HALLINTA 83 (Home 9, Home 1 18.12.2026; versionumero annetaan julkaisussa): ilmanvaihto_profiili – Valloxin profiili ajastimella (vallox.set_profile).
@@ -785,9 +787,9 @@ HALLINTA_TOIMINNOT = (
     "kaiuttimet_tila",     # {} → {kaiuttimet_tila: {tila, kaiuttimet, halytys, …}}; vain luku
     "kaiuttimet_asenna",   # {vahvistettu: true} → {aloitettu}; asennus, päivitys, käynnistys ja avain taustalla
     "kaiuttimet_asetukset",  # {sauna_kaikkiin?, hiljaiset?: {alku, loppu}|null, tapahtumat?: [avain]} → {asetukset}
-    "kaiutin_haku",        # {kesto_s?} → {tehtava}
+    "kaiutin_haku",        # {kesto_s?, sovitin?: nro} → {tehtava}; sovitin 1.168.6
     "kaiutin_tehtava",     # {id, peru?} → {tehtava}
-    "kaiutin_liita",       # {loyto, nimi, huone, ylita_suositus?} → {tehtava}
+    "kaiutin_liita",       # {loyto, nimi, huone, sovitin?: nro, ylita_suositus?} → {tehtava}
     "kaiutin_aseta",       # {tunnus, nimi?, huone?, viive_ms?, pida_hereilla?: true|false} → {kaiutin}
     "kaiutin_ohjaa",       # {tunnus, voimakkuus?, mykistetty?} → {kaiutin}
     "kaiutin_kokeile",     # {tunnus} → {kaiutin}; {luettelo: true, kieli?} → {kuulutukset}; {tunnus|"kaikki", aani, kieli?} → {kokeilu}; {aani, tapahtuma: true} → {tapahtuma}
