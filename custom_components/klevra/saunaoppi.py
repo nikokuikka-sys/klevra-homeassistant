@@ -363,30 +363,60 @@ class Sauna:
 
 # ── Lauseet ──
 
-def lause(vaihe, sauna, nyt, koti_sanoo=False):
+KIELET = ("fi", "sv", "da", "nb", "en")
+_KYMMENET = ("kaksi", "kolme", "neljä", "viisi")
+_GEN = {"kaksi": "kahden", "kolme": "kolmen", "neljä": "neljän", "viisi": "viiden"}
+_INE = {"kaksi": "kahdessa", "kolme": "kolmessa", "neljä": "neljässä", "viisi": "viidessä"}
+# 🔴 Suomessa luku taipuu, ja puhe voi lukea numeron väärin: minuutit sanoina. Muissa kielissä luku ei taivu.
+SANAT_GEN = {10: "kymmenen", 15: "viidentoista", **{(i + 2) * 10 + v: _GEN[k] + "kymmenen" + ("viiden" if v else "") for i, k in enumerate(_KYMMENET) for v in (0, 5)}}
+SANAT_INE = {10: "kymmenessä", 15: "viidessätoista", **{(i + 2) * 10 + v: _INE[k] + "kymmenessä" + ("viidessä" if v else "") for i, k in enumerate(_KYMMENET) for v in (0, 5)}}
+# 🔴 Samat lauseet kuin äänitteissä (klevra_kaiuttimet/aanet/kuulutukset.json ja palvelimen kuulutusaanet.json): muuta kaikki yhtä aikaa.
+LAUSEET = {
+    "sauna_lampenee": {"fi": "Sauna lämpenee.", "sv": "Bastun värms upp.", "da": "Saunaen varmer op.", "nb": "Badstua varmes opp.", "en": "The sauna is heating up."},
+    "sauna_lammin": {"fi": "Sauna on lämmin.", "sv": "Bastun är varm.", "da": "Saunaen er varm.", "nb": "Badstua er varm.", "en": "The sauna is hot."},
+    "sauna_viisi": {"fi": "Sauna on lämmin noin viiden minuutin kuluttua.", "sv": "Bastun är varm om cirka fem minuter.", "da": "Saunaen er varm om cirka fem minutter.",
+                    "nb": "Badstua er varm om cirka fem minutter.", "en": "The sauna will be hot in about five minutes."},
+    "sauna_yksi": {"fi": "Sauna on lämmin noin minuutin kuluttua.", "sv": "Bastun är varm om cirka en minut.", "da": "Saunaen er varm om cirka et minut.",
+                   "nb": "Badstua er varm om cirka ett minutt.", "en": "The sauna will be hot in about a minute."},
+    "sauna_arvio_yli": {"fi": "Se on lämmin yli tunnin kuluttua.", "sv": "Den är varm om över en timme.", "da": "Den er varm om over en time.",
+                        "nb": "Den er varm om over en time.", "en": "It'll be hot in over an hour."},
+    "sauna_arvio_60": {"fi": "Se on lämmin noin tunnin kuluttua.", "sv": "Den är varm om cirka en timme.", "da": "Den er varm om cirka en time.",
+                       "nb": "Den er varm om cirka en time.", "en": "It'll be hot in about an hour."},
+    "sauna_yleensa_60": {"fi": "Sauna lämpenee yleensä noin tunnissa.", "sv": "Bastun är oftast varm på cirka en timme.", "da": "Saunaen er normalt varm på cirka en time.",
+                         "nb": "Badstua er normalt varm på cirka en time.", "en": "The sauna usually heats up in about an hour."},
+    **{f"sauna_arvio_{m}": {"fi": f"Se on lämmin noin {SANAT_GEN[m]} minuutin kuluttua.", "sv": f"Den är varm om cirka {m} minuter.", "da": f"Den er varm om cirka {m} minutter.",
+                            "nb": f"Den er varm om cirka {m} minutter.", "en": f"It'll be hot in about {m} minutes."} for m in SANAT_GEN},
+    **{f"sauna_yleensa_{m}": {"fi": f"Sauna lämpenee yleensä noin {SANAT_INE[m]} minuutissa.", "sv": f"Bastun är oftast varm på cirka {m} minuter.",
+                              "da": f"Saunaen er normalt varm på cirka {m} minutter.", "nb": f"Badstua er normalt varm på cirka {m} minutter.",
+                              "en": f"The sauna usually heats up in about {m} minutes."} for m in SANAT_INE},
+}
+
+
+def lauseet(avaimet, kieli="fi"):
+    """Leikkeiden teksti kodin kuulutuskielellä. Tuntematon kieli → suomi."""
+    return " ".join(LAUSEET[a][kieli if kieli in KIELET else "fi"] for a in avaimet)
+
+
+def lause(vaihe, sauna, nyt, koti_sanoo=False, kieli="fi"):
     """(teksti, leikkeiden avaimet) tai None. `koti_sanoo`: kodin oma automaatio kertoo itse, että sauna lämpenee ja on lämmin."""
-    k = {**OLETUS["kuulutukset"], **(sauna.a.get("kuulutukset") or {})}
+    k, osat = {**OLETUS["kuulutukset"], **(sauna.a.get("kuulutukset") or {})}, []
     if vaihe == "lammin":
-        return ("Sauna on lämmin.", ["sauna_lammin"]) if k["lammin"] and not koti_sanoo else None
-    if vaihe == "viisi":
-        return ("Sauna on lämmin noin viiden minuutin kuluttua.", ["sauna_viisi"]) if k["viisi"] else None
-    if vaihe == "yksi":
-        return ("Sauna on lämmin noin minuutin kuluttua.", ["sauna_yksi"]) if k["yksi"] else None
-    osat = []
-    if k["alku"]:
-        a = sauna.arvio(nyt)
-        m = pyorista5(a["jaljella_s"]) if a else None
-        if not koti_sanoo:
-            osat.append(("Sauna lämpenee.", "sauna_lampenee"))
-        if m == 61:
-            osat.append(("Se on lämmin yli tunnin kuluttua.", "sauna_arvio_yli"))
-        elif m:
-            osat.append((f"Se on lämmin noin {m} minuutin kuluttua.", f"sauna_arvio_{m}"))
-    y = yleensa(sauna.kerrat, sauna.a["tavoite"])
-    m = pyorista5(y) if y is not None and k["yleensa"] else None
-    if m and m != 61:
-        osat.append((f"Sauna lämpenee yleensä noin {m} minuutissa.", f"sauna_yleensa_{m}"))
-    return (" ".join(t for t, _ in osat), [a for _, a in osat]) if osat else None
+        osat = ["sauna_lammin"] if k["lammin"] and not koti_sanoo else []
+    elif vaihe in ("viisi", "yksi"):
+        osat = [f"sauna_{vaihe}"] if k[vaihe] else []
+    else:
+        if k["alku"]:
+            a = sauna.arvio(nyt)
+            m = pyorista5(a["jaljella_s"]) if a else None
+            if not koti_sanoo:
+                osat.append("sauna_lampenee")
+            if m:
+                osat.append("sauna_arvio_yli" if m == 61 else f"sauna_arvio_{m}")
+        y = yleensa(sauna.kerrat, sauna.a["tavoite"])
+        m = pyorista5(y) if y is not None and k["yleensa"] else None
+        if m and m != 61:
+            osat.append(f"sauna_yleensa_{m}")
+    return (lauseet(osat, kieli), osat) if osat else None
 
 
 def kerrat_historiasta(rivit, asetukset, ulko=None):

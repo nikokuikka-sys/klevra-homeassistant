@@ -812,7 +812,7 @@ HALLINTA_TOIMINNOT = (
     # ── 🔊 Kaiuttimet (Niko 27.12.2026, kaiuttimet.py; HALLINTA 138 ennallaan, palvelin tunnistaa integraation versiosta 1.161.0). Ei Bluetooth-osoitteita. ──
     "kaiuttimet_tila",     # {} → {kaiuttimet_tila: {tila, kaiuttimet, halytys, …}}; vain luku
     "kaiuttimet_asenna",   # {vahvistettu: true} → {aloitettu}; asennus, päivitys, käynnistys ja avain taustalla
-    "kaiuttimet_asetukset",  # {sauna_kaikkiin?, hiljaiset?: {alku, loppu}|null, tapahtumat?: [avain], 1.170.0: kuulutustaso?: 10–100|null, soittimet?: {tunnus|media_player: {kuulutukset?, ero?: −20…20}}, katselun_aikana?, hereilla_laturissa?} → {asetukset}
+    "kaiuttimet_asetukset",  # {sauna_kaikkiin?, hiljaiset?: {alku, loppu}|null, tapahtumat?: [avain], 1.170.0: kuulutuskieli?: fi|sv|da|nb|en, kuulutustaso?: 10–100|null, soittimet?: {tunnus|media_player: {kuulutukset?, ero?: −20…20}}, katselun_aikana?, hereilla_laturissa?} → {asetukset}
     # ── 🧖 Milloin sauna on lämmin (Niko 28.12.2026, saunaoppi_ha.py; HALLINTA 138 ennallaan, palvelin tunnistaa versiosta 1.171.0). Ei ohjaa kiuasta. ──
     "sauna_tila",          # {} → {sauna: {asetukset, nyt, mittarit, automaatiot, kerrat, vuorot, ehdotus}}; vain luku
     "sauna_aseta",         # {paalla?, anturi?, tavoite?: 50–90, kuulutukset?: {alku?, yleensa?, viisi?, yksi?, lammin?}} → {sauna}

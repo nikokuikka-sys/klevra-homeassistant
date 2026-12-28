@@ -253,24 +253,31 @@ class SaunaOppi:
         p = self.asetukset["puhuja"]
         return p == "koti" or (p is None and bool(self.automaatiot()))
 
+    def _kieli(self):
+        """Kodin kuulutuskieli (kaiuttimet.py). Kaiuttimet ilman kielivalintaa → suomi."""
+        from .kaiuttimet import AVAIN as KAIUTIN_AVAIN
+
+        k = getattr(self.hass.data.get(KAIUTIN_AVAIN), "kuulutuskieli", "fi")
+        return k if k in O.KIELET else "fi"
+
     def _kuuluta(self, vaihe):
         nyt = self._kello()
-        x = O.lause(vaihe, self.sauna, nyt, self.koti_puhuu() or vaihe in self.koti_sanoi)
+        x = O.lause(vaihe, self.sauna, nyt, self.koti_puhuu() or vaihe in self.koti_sanoi, self._kieli())
         if x is None:
             return
         teksti, avaimet = x
         if "sauna_lampenee" in avaimet or "sauna_lammin" in avaimet:
             self.klevra_sanoi[vaihe] = nyt
         self.viesti, self._oma = {"teksti": teksti, "aika": nyt}, nyt
-        self._tausta(self._soita_vaihe(vaihe, teksti, avaimet, nyt), "klevra_sauna_kuulutus")
+        self._tausta(self._soita_vaihe(vaihe, teksti, avaimet, nyt, self._kieli()), "klevra_sauna_kuulutus")
 
-    async def _soita_vaihe(self, vaihe, teksti, avaimet, nyt):
-        if await self._soita(teksti, avaimet):
+    async def _soita_vaihe(self, vaihe, teksti, avaimet, nyt, kieli="fi"):
+        if await self._soita(teksti, avaimet, kieli):
             self.kerrottu[vaihe] = nyt
             await self._tallenna()
             self._ilmoita_kuuntelijoille()
 
-    async def _soita(self, teksti, avaimet):
+    async def _soita(self, teksti, avaimet, kieli="fi"):
         """→ True = ainakin yhteen lähetettiin. Hiljaiset tunnit, laitteet ja äänentaso ovat kaikkien kuulutusten yhteiset (kaiuttimet.py)."""
         from .kaiuttimet import AVAIN as KAIUTIN_AVAIN
 
@@ -280,7 +287,7 @@ class SaunaOppi:
             if k is None:
                 return False
             if hasattr(k, "ilmoita"):
-                return bool(await k.ilmoita("sauna", teksti, avaimet))
+                return bool(await k.ilmoita("sauna", teksti, avaimet, kieli=kieli))
             if not k.kaytossa or k._hiljaista():
                 return False
             pt = self.hass.data.get("klevra_paloturva")
@@ -410,8 +417,8 @@ class SaunaOppi:
         return self.sivu()
 
     async def kokeile(self, _tiedot=None):
-        ok = await self._soita("Sauna lämpenee. Se on lämmin noin 30 minuutin kuluttua. Sauna lämpenee yleensä noin 30 minuutissa.",
-                               ["sauna_lampenee", "sauna_arvio_30", "sauna_yleensa_30"])
+        avaimet, kieli = ["sauna_lampenee", "sauna_arvio_30", "sauna_yleensa_30"], self._kieli()
+        ok = await self._soita(O.lauseet(avaimet, kieli), avaimet, kieli)
         return {"kuului": ok}
 
     # ── historia ──
