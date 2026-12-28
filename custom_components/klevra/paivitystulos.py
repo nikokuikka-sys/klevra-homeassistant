@@ -17,14 +17,28 @@ AIKARAJA_S = 1800
 #: Palvelukutsun jälkeen odotetaan, että laite ilmoittaa uuden version (laite käynnistyy OTA:n jälkeen uudelleen).
 VARMISTUS_ODOTUS_S = 180
 VARMISTUS_VALI_S = 5
+#: Home Assistant tekee yhden varmuuskopion kerrallaan ja hylkää muut heti. Kopion ottava päivitys odottaa vuoroaan näin kauan.
+KOPIO_ODOTUS_S = 1800
+KOPIO_VALI_S = 10
 #: Erässä enintään näin monta laitetta (peräkkäin, yksi kerrallaan).
 ERA_MAX = 30
 ENTITEETTEJA_MAX = 200
 
 SYYT = ("aikaraja", "laite_ei_vastaa", "laite_nukkuu", "tunnistautuminen", "asennus_epaonnistui", "versio_ei_vaihtunut",
-        "ei_asennettavissa", "peruttu")
+        "ei_asennettavissa", "peruttu", "varmuuskopio_kesken")
 
 _juokseva = itertools.count(1)
+
+
+def kopio_varattu(poikkeus) -> bool:
+    """Hylkäsikö Home Assistant päivityksen siksi, että toinen varmuuskopio on kesken? Virhe voi olla kääritty toisen sisään."""
+    for _ in range(5):
+        if poikkeus is None:
+            return False
+        if "backup manager busy" in str(poikkeus).lower():
+            return True
+        poikkeus = poikkeus.__cause__ or poikkeus.__context__
+    return False
 
 
 def syykoodi(poikkeus) -> str:
@@ -34,6 +48,8 @@ def syykoodi(poikkeus) -> str:
     nimi = type(poikkeus).__name__.lower()
     teksti = str(poikkeus).lower()
     h = nimi + " " + teksti
+    if kopio_varattu(poikkeus):
+        return "varmuuskopio_kesken"
     if "timeout" in h or "timed out" in h or "aikaraja" in h:
         return "aikaraja"
     if any(k in h for k in ("sleep", "battery", "nukku", "paristo")):
@@ -65,10 +81,22 @@ class Tulokset:
                         "ennen": None if ennen is None else str(ennen), "tavoite": None if tavoite is None else str(tavoite), "jalkeen": None}
         return True
 
+    def odottaa(self, eid: str, arvo: bool, nyt: float) -> None:
+        """Päivitys odottaa edellisen päivityksen tai varmuuskopion valmistumista. Kun vuoro tulee, asennuksen alkuaika on silloin."""
+        t = self._t.get(eid)
+        if t is None or t["tila"] != "kaynnissa" or bool(t.get("odottaa")) == arvo:
+            return
+        if arvo:
+            t["odottaa"] = True
+        else:
+            t.pop("odottaa", None)
+            t["alkoi"] = int(nyt)
+
     def loppu(self, eid: str, onnistui: bool, syy, nyt: float, jalkeen=None) -> None:
         t = self._t.get(eid)
         if t is None:
             return
+        t.pop("odottaa", None)
         t.update(tila="onnistui" if onnistui else "epaonnistui", syy=None if onnistui else (syy if syy in SYYT else "asennus_epaonnistui"),
                  paattyi=int(nyt), jalkeen=None if jalkeen is None else str(jalkeen))
 
