@@ -209,7 +209,9 @@ def _lista(kappaleet, sivutus=True, ladattu=True):
             raise kappaleet
         return kappaleet[t["offset"]:t["offset"] + t["limit"]] if sivutus else kappaleet
     e = N(state=N(value="loaded" if ladattu else "setup_retry"), entry_id="ma1", runtime_data=N(mass=N(send_command=komento)))
-    return N(config_entries=N(async_entries=lambda d: [e] if d == "music_assistant" else []), data={}), kutsut
+    hass = N(config_entries=N(async_entries=lambda d: [e] if d == "music_assistant" else []), data={}, tyot=[])
+    hass.async_create_background_task = lambda tyo, _nimi: hass.tyot.append(asyncio.ensure_future(tyo))
+    return hass, kutsut
 
 
 def test_listan_sivut():
@@ -217,7 +219,7 @@ def test_listan_sivut():
     ok, r = suorita(hass, "musiikki_lista", {"uri": LISTA})
     assert ok and len(r["kappaleet"]) == 50 and (r["ma"], r["alku"], r["lisaa"], r["yhteensa"]) == (True, 0, True, None)
     assert r["kappaleet"][0] == {"uri": "spotify://track/listaAkpl00000xx", "nimi": "Kappale 0", "alarivi": "Artisti · Levy", "kesto_s": 180, "kuva": KUVA}
-    assert kutsut == [("music/playlists/playlist_tracks", {"item_id": "listaA0000000001", "provider_instance_id_or_domain": "spotify", "limit": 51, "offset": 0})]
+    assert kutsut[:1] == [("music/playlists/playlist_tracks", {"item_id": "listaA0000000001", "provider_instance_id_or_domain": "spotify", "limit": 51, "offset": 0})]
     r = suorita(hass, "musiikki_lista", {"uri": LISTA, "alku": 100, "raja": 20})[1]
     assert r["kappaleet"][0]["nimi"] == "Kappale 100" and len(r["kappaleet"]) == 20 and (r["alku"], r["lisaa"], r["yhteensa"]) == (100, False, 120)
     assert suorita(hass, "musiikki_lista", {"uri": LISTA, "alku": 200})[1] == {"ma": True, "kappaleet": [], "alku": 200, "lisaa": False, "yhteensa": None}
@@ -251,7 +253,8 @@ def test_listan_kuva_ja_kesto():
 
 
 @pytest.mark.parametrize("tiedot", [{}, {"uri": "spotify://track/listaAkpl00001xx"}, {"uri": "library://artist/1"}, {"uri": "http://x/playlist"}, {"uri": "spotify://playlist/x"}, {"uri": LISTA, "alku": -1},
-                                    {"uri": LISTA, "alku": True}, {"uri": LISTA, "alku": "0"}, {"uri": LISTA, "alku": 20_001}, {"uri": LISTA, "raja": 0}, {"uri": LISTA, "raja": 51}])
+                                    {"uri": LISTA, "alku": True}, {"uri": LISTA, "alku": "0"}, {"uri": LISTA, "alku": 20_001}, {"uri": LISTA, "raja": 0}, {"uri": LISTA, "raja": 51},
+                                    {"uri": LISTA, "tuore": "true"}, {"uri": LISTA, "tuore": 1}])
 def test_kelvoton_lista(tiedot):
     hass, kutsut = _lista([kappale(0)])
     assert suorita(hass, "musiikki_lista", tiedot) == (False, {"syy": "lista_ei_kelpaa"}) and kutsut == []
@@ -264,3 +267,176 @@ def test_listan_virheet(caplog):
     puuttuu.error_code = 2
     assert suorita(_lista(puuttuu)[0], "musiikki_lista", {"uri": LISTA}) == (False, {"syy": "lista_ei_loydy"}) and "salainenlista" not in caplog.text
     assert suorita(_lista([], ladattu=False)[0], "musiikki_lista", {"uri": LISTA})[1]["ma"] is False
+
+
+# ── Kappaleet uudelleen Spotifysta (Niko 28.12.2026 klo 16.22). Music Assistantin välimuisti kuten 2.11.2:ssa: vain force_refresh vaihtaa sisällön ──
+class Koti:
+    def __init__(self, kpl=3):
+        self.spotify, self.muisti = [kappale(n) for n in range(kpl)], [kappale(n) for n in range(kpl)]
+        self.pakotetut, self.virhe, self.vajaa, self.portti = [], None, False, None
+        self.hass, _ = _lista([])
+        self.hass.config_entries.async_entries("music_assistant")[0].runtime_data.mass.send_command = self.komento
+
+    async def komento(self, nimi, item_id, limit, offset, force_refresh=False, **_t):
+        if force_refresh:
+            self.pakotetut.append((nimi, item_id, offset))
+            if self.portti:
+                await self.portti.wait()
+            if self.virhe:
+                raise self.virhe
+            if self.vajaa:
+                return self.spotify[:1]
+            self.muisti = list(self.spotify)
+        return self.muisti[offset:offset + limit]
+
+    async def avaa(self, valmis=True, **t):
+        ok, r = await hallinta.Hallinta(self.hass, lambda _e: True).suorita("musiikki_lista", {"uri": LISTA, **t})
+        if valmis:
+            await asyncio.gather(*self.hass.tyot)
+        return [x["nimi"][8:] for x in r["kappaleet"]], r.get("haettu"), r.get("haku")
+
+
+@pytest.fixture
+def kello(monkeypatch):
+    k = N(nyt=1000.0)
+    monkeypatch.setattr(MH, "time", N(monotonic=lambda: k.nyt, time=lambda: 1_798_460_000 + k.nyt))
+    return k
+
+
+def test_muokattu_soittolista_paivittyy(kello):
+    async def aja():
+        k = Koti()
+        k.spotify = [k.spotify[2], k.spotify[0], kappale(9)]
+        assert await k.avaa() == (["0", "1", "2"], None, "kaynnissa")       # vastaus ei odota Spotifya
+        assert await k.avaa() == (["2", "0", "9"], 1_798_461_000, "valmis")
+        assert k.pakotetut == [("music/playlists/playlist_tracks", "listaA0000000001", 0)]
+    asyncio.run(aja())
+
+
+def test_spotifya_ei_kysyta_turhaan(kello):
+    async def aja():
+        k = Koti()
+        await k.avaa()
+        kello.nyt += 299
+        await k.avaa()
+        assert len(k.pakotetut) == 1                    # avaus: 5 minuutin välein
+        await k.avaa(tuore=True)
+        assert len(k.pakotetut) == 2                    # käyttäjän pyyntö hakee heti
+        kello.nyt += 19
+        await k.avaa(tuore=True)
+        assert len(k.pakotetut) == 2
+        kello.nyt += 1
+        await k.avaa(tuore=True)
+        kello.nyt += 300
+        await k.avaa()
+        assert len(k.pakotetut) == 4
+        for t in ({"alku": 50, "tuore": True}, {"uri": "library://album/12", "tuore": True}):
+            assert (await k.avaa(**t))[1:] == (None, None)
+        assert len(k.pakotetut) == 4                    # seuraava sivu ja albumi eivät hae
+    asyncio.run(aja())
+
+
+def test_sama_lista_vain_kerran_kerrallaan(kello):
+    async def aja():
+        k = Koti()
+        k.portti = asyncio.Event()
+        await k.avaa(valmis=False)
+        kello.nyt += 1000
+        assert (await k.avaa(valmis=False, tuore=True))[2] == "kaynnissa"
+        await asyncio.sleep(0)
+        assert len(k.pakotetut) == 1
+        k.portti.set()
+        kello.nyt = 1010.0
+        assert (await k.avaa(valmis=False))[2] == "kaynnissa"
+        await asyncio.gather(*k.hass.tyot)
+        assert (await k.avaa())[2] == "valmis" and len(k.pakotetut) == 1
+    asyncio.run(aja())
+
+
+def test_epaonnistunut_haku_ei_vaita_tuoretta(kello, caplog):
+    caplog.set_level(logging.DEBUG)
+
+    async def aja():
+        k = Koti()
+        await k.avaa()
+        eka = (await k.avaa())[1]
+        for lisa in ({"virhe": RuntimeError("salainenlista")}, {"virhe": None, "vajaa": True}):
+            vars(k).update(lisa)
+            kello.nyt += 400
+            await k.avaa()
+            assert await k.avaa() == (["0", "1", "2"], eka, "virhe")        # vanha sisältö ja sen oma aika jäävät
+    asyncio.run(aja())
+    assert "salainenlista" not in caplog.text
+
+
+def test_listojen_muisti_ei_kasva(kello):
+    async def aja():
+        k = Koti()
+        for n in range(MH.LISTOJA + 30):
+            await k.avaa(uri=f"library://playlist/{n}")
+        await k.avaa()
+        assert len(MH.Tuoreus.hae(k.hass)._listat) <= MH.LISTOJA + 1 and (await k.avaa())[2] == "valmis"
+    asyncio.run(aja())
+
+
+def test_enintaan_kaksi_hakua_ja_viimeksi_avattu_ensin(kello):
+    async def aja():
+        k = Koti()
+        portit, valmiit = {n: asyncio.Event() for n in "12345"}, []
+
+        async def komento(_nimi, item_id, force_refresh=False, **_t):
+            if force_refresh:
+                k.pakotetut.append(item_id)
+                await portit[item_id].wait()
+                valmiit.append(item_id)
+            return k.muisti
+        k.hass.config_entries.async_entries("music_assistant")[0].runtime_data.mass.send_command = komento
+
+        async def avaa(n):
+            r = await k.avaa(valmis=False, uri=f"library://playlist/{n}")
+            for _ in range(5):
+                await asyncio.sleep(0)
+            return r[2]
+        assert [await avaa(n) for n in "12345"] == ["kaynnissa"] * 5 and k.pakotetut == ["1", "2"]
+        await avaa("3")                                 # avattiin uudelleen: ohittaa jonon
+        await avaa("3")
+        for n, seuraavaksi in (("1", "3"), ("2", "5"), ("3", "4")):
+            portit[n].set()
+            for _ in range(20):
+                await asyncio.sleep(0)
+            assert k.pakotetut[-1] == seuraavaksi and len(k.pakotetut) - len(valmiit) == 2
+        portit["4"].set()
+        portit["5"].set()
+        while len(valmiit) < 5:
+            await asyncio.sleep(0)
+        await asyncio.gather(*k.hass.tyot)
+        t = MH.Tuoreus.hae(k.hass)
+        assert sorted(k.pakotetut) == list("12345") and [await avaa(n) for n in "12345"] == ["valmis"] * 5 and (t._haussa, t._jono) == (0, [])
+    asyncio.run(aja())
+
+
+def test_virhe_vapauttaa_paikan_ja_sammutus_ei_aloita_uutta(kello):
+    async def aja():
+        k = Koti()
+        k.virhe = RuntimeError("x")
+        for n in range(4):
+            await k.avaa(valmis=False, uri=f"library://playlist/{n}")
+        while MH.Tuoreus.hae(k.hass)._haussa:
+            await asyncio.sleep(0)
+        assert len(k.pakotetut) == 4
+        k = Koti()
+        k.portti = asyncio.Event()
+        for n in range(4):
+            await k.avaa(valmis=False, uri=f"library://playlist/{n}")
+        await asyncio.sleep(0)
+        for t in k.hass.tyot:
+            t.cancel()
+        await asyncio.gather(*k.hass.tyot, return_exceptions=True)
+        assert len(k.hass.tyot) == 2 and len(k.pakotetut) == 2
+    asyncio.run(aja())
+
+
+def test_pitkan_listan_haulla_on_viisi_minuuttia():
+    """1 400 kappaletta = noin 60 pyyntöä, ja Music Assistant lähettää yhden kahdessa sekunnissa: kaksi rinnakkaista mahtuu aikarajaan."""
+    sivuja = 1400 // 50 + 1
+    assert (1 + 2 * sivuja) * 2 * MH.HAKUJA <= MH.TUORE_S
