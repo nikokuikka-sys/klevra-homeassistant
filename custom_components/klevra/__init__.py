@@ -1085,6 +1085,10 @@ class Klevrasilta:
             a = attribuutit.arvo(arvo, ATTR_MERKKI_KATTO)
             if a is not attribuutit.PUUTTUU:
                 ulos[avain] = a
+        if tila.entity_id.startswith("person."):
+            laji = attribuutit.henkilon_lahde(tila.attributes.get("source"), self.hass.states.get)
+            if laji:
+                ulos["klevra_lahde"] = laji
         if tila.entity_id.startswith("media_player."):
             # 🖼 HALLINTA 113: kesto/positio/sovellus/kuva-merkintä tarkistettuina; kuvaosoite ei lähde (mediakuva.kentat)
             from . import mediakuva

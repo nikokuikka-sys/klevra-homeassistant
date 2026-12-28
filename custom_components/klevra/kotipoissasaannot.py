@@ -112,11 +112,14 @@ class KotiPoissa:
         self.muistetut = {k: v for k, v in (d.get("muistetut") or {}).items() if isinstance(v, (int, float))}
         self.esilammitetty = bool(d.get("esilammitetty"))
         self.viimeisin = d.get("viimeisin") if isinstance(d.get("viimeisin"), dict) else None
+        # 📍 Edellinen tila ja milloin se alkoi: paluun vastaus kertoo palvelimelle, milloin koti siirtyi Poissa-tilaan (lähtöviive kuluu kotona).
+        e = d.get("edellinen")
+        self.edellinen = e if isinstance(e, dict) and e.get("tila") in TILAT and isinstance(e.get("muutettu"), (int, float)) else None
 
     def talteen(self):
         return {"tila": self.tila, "lahde": self.lahde, "muutettu": self.muutettu, "paluu_aika": self.paluu_aika,
                 "jasenet": self.jasenet, "asetukset": self.asetukset, "muistetut": self.muistetut,
-                "esilammitetty": self.esilammitetty, "viimeisin": self.viimeisin}
+                "esilammitetty": self.esilammitetty, "viimeisin": self.viimeisin, "edellinen": self.edellinen}
 
     # ── Siirtymä ─────────────────────────────────────────────────────────────
 
@@ -124,6 +127,8 @@ class KotiPoissa:
         if uusi == self.tila:
             self.lahde = lahde
             return []
+        if self.muutettu is not None:
+            self.edellinen = {"tila": self.tila, "muutettu": self.muutettu}
         self.tila, self.lahde, self.muutettu = uusi, lahde, nyt
         a = self.asetukset
         toimet = []
@@ -222,6 +227,7 @@ class KotiPoissa:
             "tila": self.tila,
             "lahde": self.lahde,
             "muutettu": iso(self.muutettu),
+            "edellinen": None if not self.edellinen else {"tila": self.edellinen["tila"], "muutettu": iso(self.edellinen["muutettu"])},
             "paluu_aika": iso(self.paluu_aika),
             "automaattinen": bool(self.jasenet),
             "jasenet": [{"id": k, "nimi": v.get("nimi"), "tila": v.get("tila"), "muutettu": iso(v.get("muutettu"))}
