@@ -1,5 +1,9 @@
 # Muutokset
 
+## 0.3.1 (28.12.2026)
+
+- Palohälytys soi enintään 10,5 minuuttia, vaikka Home Assistant ei vastaa. Aiemmin raja oli noin 90 sekuntia, ja kaiuttimet saattoivat hiljentyä Home Assistantin käynnistyessä uudelleen. Kuittaus katkaisee äänen edelleen heti.
+
 ## 0.3.0 (27.12.2026)
 
 - Valmiit kuulutukset äänitiedostoina: palohälytys, sauna, kodinkoneet ja muut. Kun tiedosto on olemassa, kuulutus alkaa heti ilman puhepalvelua.

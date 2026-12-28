@@ -201,7 +201,7 @@ async def test_kaiutin_joka_ei_kuluta_aanta_ei_kuulu(kuuluttaja):  # noqa: F811
 
 # ── 7 ja 8: palovaihe ──
 
-@pytest.mark.parametrize("vali,pito", [(None, 630), (30, 90), (300, 630), (99999, 630), ("x", 630)])
+@pytest.mark.parametrize("vali,pito", [(None, 630), (10, 630), (30, 630), (300, 630), (99999, 630), ("x", 630)])
 async def test_palovaihe_kestaa_kuulutusvalin_yli(talo, vali, pito):
     import time
     await talo("POST", "kuulutus", {"laji": "palo", **({} if vali is None else {"vali_s": vali})})
@@ -223,3 +223,10 @@ async def test_vanha_kuittaus_ei_katkaise_uutta(talo, bluez):
     assert (await talo("POST", "palo/ohi", {"halytys": "h2"}))[1] == {"palo_kaynnissa": False}
     await talo("POST", "kuulutus", {"laji": "palo", "halytys": "h3"})
     assert (await talo("POST", "palo/ohi"))[1] == {"palo_kaynnissa": False}, "ilman tunnusta päättyvät kaikki"
+
+
+async def test_vesivuodon_raja_on_lyhyempi_kuin_palon(talo):
+    """Palon pidempi raja (Niko 28.12.2026) ei koske vesivuotoa."""
+    import time
+    await talo("POST", "kuulutus", {"laji": "vesi", "vali_s": 30})
+    assert abs(max(talo.p.vedet.values()) - time.monotonic() - 90) < 3
