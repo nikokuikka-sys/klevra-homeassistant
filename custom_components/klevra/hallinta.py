@@ -1234,7 +1234,8 @@ class Hallinta:
 
         try:
             laite = tiedot.get("laite_id")
-            return {"kytkin_kokeilu": await self._kytkinkuuntelu().kokeile(str(laite) if laite else None, tiedot.get("lue_yhteydet") is True)}
+            return {"kytkin_kokeilu": await self._kytkinkuuntelu().kokeile(
+                str(laite) if laite else None, tiedot.get("lue_yhteydet") is True, tiedot.get("jatka"), tiedot.get("kuitattu"))}
         except KytkinVirhe as e:
             raise Hylatty(str(e)) from None
 
@@ -7759,6 +7760,17 @@ class Hallinta:
             except Exception as virhe:  # noqa: BLE001 — yksi laite ei kaada listaa
                 ohitetut.append({"nimi": e.title, "syy": type(virhe).__name__})
         return {"laitteet": laitteet, "ohitetut": ohitetut, "shelly_integraatio": bool(self.hass.config_entries.async_entries("shelly"))}
+
+    async def _verkko_osoitteet(self, _tiedot):
+        """🌐 Kodin laitteiden verkko-osoitteet ja ristiriidat (verkkoosoitteet.py). Vain luku. Osoitteet vain tulokseen, ei lokiin; ei MACia."""
+        from . import verkkoosoitteet as VO
+
+        if self._koko_koti_estetty():
+            raise Hylatty("vain_omistaja")
+        try:
+            return {"verkko_osoitteet": await VO.lue(self.hass, self._arp_teksti)}
+        except Exception as e:  # noqa: BLE001  virheen tekstissä voi olla osoite: vain tyyppi
+            raise Hylatty("osoitteita_ei_saatu") from e
 
     async def _shelly_tulot(self, tiedot):
         """🔗 Shelly-kytkinten yhteydet erissä, enintään 5 laitetta kerralla (shellytulot.py). Vain luku, ei herätystä, ei osoitteita."""
