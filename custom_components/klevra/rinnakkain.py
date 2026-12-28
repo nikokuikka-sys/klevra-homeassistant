@@ -43,7 +43,7 @@ LUKUTOIMINNOT = frozenset({
     "kytkin_yhteydet", "kytkin_kokeilu", "kytkin_kokeilu_tila",
     # 🌐 Kysyy jokaiselta Shellyltä ja voi hakea kadonnutta laitetta noin minuutin.
     "verkko_osoitteet",
-    "spotify_tila", "musiikki_kunto",
+    "spotify_tila", "musiikki_kunto", "radio_kanavat",
     # 🩺 LK-diagnoosi: pelkkiä GET-kokeita LK:n pilveen (kesto jopa minuutteja). Yleisellä kaistalla se esti kaiken muun ja jonotti itsekin (Niko 21.12.2026, build 1213).
     "lk_diagnoosi",
 })
@@ -97,7 +97,7 @@ class Tehtavajako:
         # 🔊 Kaiutinlisäosan pyynnöt (enintään muutama sekunti) omassa järjestyksessään: eivät jonota asennuksia eivätkä pidätä muita.
         if t.startswith("kaiutin_") or t in ("kaiuttimet_asenna", "kaiuttimet_asetukset"):
             return "kaiuttimet"
-        if t.startswith("spotify_") or t == "musiikki_kayttoonotto":      # vahvistus vanhenee: ei hitaiden tehtävien perään
+        if t.startswith("spotify_") or t in ("musiikki_kayttoonotto", "radio_aloita"):      # vahvistus vanhenee: ei hitaiden tehtävien perään
             return "spotify"
         return "nopea" if t in NOPEAT_TOIMINNOT else "yleinen"
 

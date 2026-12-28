@@ -1411,6 +1411,11 @@ class Klevrasilta:
             aseta_kytkin(self.hass, data.get("spotify_liitos"))
         except Exception as e:  # noqa: BLE001 — liitos on lisä
             _LOGGER.warning("Klevra-spotify: kytkin ei vaihtunut (%s)", type(e).__name__)
+        try:
+            from . import radio
+            radio.aseta_kytkin(self.hass, data.get("radio"))
+        except Exception as e:  # noqa: BLE001 — radio on lisä
+            _LOGGER.warning("Klevra-radio: kytkin ei vaihtunut (%s)", type(e).__name__)
         for komento in data.get("komennot") or []:
             await self._aja_komento(komento)
         if data.get("komennot"):

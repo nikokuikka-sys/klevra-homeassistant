@@ -497,7 +497,7 @@ def soittolistat(vastaus, katto=200):
 def tarkista_kentat(domain, nimi, tiedot):
     """🎵 HALLINTA 52: palvelut, joiden kaikki kentät tarkistetaan. None = kunnossa, muuten syy.
 
-    play_media: vain Spotify- ja Music Assistantin kirjaston URI (ei URL-osoitteita), tunnettu tyyppi ja jonotapa.
+    play_media: vain Spotifyn, Music Assistantin kirjaston ja radiokanavan (tunnus) URI, ei URL-osoitteita, tunnettu tyyppi ja jonotapa.
     join: 1–RYHMA_MAX media_player-jäsentä. unjoin: ei kenttiä. Tuntematon kenttä → hylätään."""
     if domain != "media_player" or nimi not in ("play_media", "join", "unjoin"):
         return None
@@ -2358,7 +2358,7 @@ class Hallinta:
     async def _media_kuva(self, tiedot):
         """🖼 HALLINTA 113 (Home 3, Niko 20.12.2026): mediasoittimen kansikuva pienennettynä base64:nä. Vain luku; kuvaa ei tallenneta eikä lokiteta
         (mediakuva.py). 🔴 Vain `media_player.*`, olemassa oleva ja jaettu entiteetti; kuva haetaan HA:n sisällä, tokenia ei välitetä ulos."""
-        from . import mediakuva
+        from . import mediakuva, radiotauko
 
         eid = str(tiedot.get("entiteetti") or "").strip()
         if not mediakuva.TUNNUS.fullmatch(eid):
@@ -2367,6 +2367,8 @@ class Hallinta:
             raise Hylatty("laitetta_ei_loydy")
         if self.jaettu is not None and not self.jaettu(eid):
             raise Hylatty("laite_ei_jaettu")
+        if radiotauko.on_radio(self.hass.states.get(eid).attributes.get("media_content_id")):     # kanavan logoa ei näytetä
+            raise Hylatty("ei_kuvaa")
         try:
             return {"media_kuva": await mediakuva.hae(self.hass, eid)}
         except ValueError as e:
@@ -6359,6 +6361,23 @@ class Hallinta:
 
     async def _musiikki_kayttoonotto(self, tiedot):
         return await self._spotify("kayttoonotto", tiedot)
+
+    # ── 📻 Radiokanavat (radio.py) ──
+
+    async def _radio_aloita(self, tiedot):
+        from . import kauppa, radio, spotify
+
+        if self._koko_koti_estetty():
+            raise Hylatty("vain_omistaja")
+        try:
+            return await radio.aloita(self.hass, tiedot)
+        except (kauppa.KauppaVirhe, spotify.SpotifyVirhe) as e:
+            raise Hylatty(str(e), e.tiedot) from None
+
+    async def _radio_kanavat(self, _tiedot):
+        from . import radio
+
+        return await radio.lue(self.hass)
 
     async def _spotify_aloita(self, tiedot):
         return await self._spotify("aloita", tiedot)

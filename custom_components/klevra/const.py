@@ -141,7 +141,7 @@ KIELLETYT_KENTAT = {"entity_id", "device_id", "area_id", "label_id"}
 
 # 🎵 HALLINTA 52: palvelut, joiden KAIKKI kentät tarkistetaan (muut kentät → hylätään). Ilman tätä play_media
 # soittaisi minkä tahansa URL-osoitteen kodin kaiuttimista, ja join liittäisi minkä tahansa entiteetin.
-MEDIA_URI = r"^(spotify:(playlist|album|track|artist):[A-Za-z0-9]{10,40}|spotify://(playlist|album|track|artist)/[A-Za-z0-9]{10,40}|library://(playlist|album|track|artist|radio)/[A-Za-z0-9_-]{1,64})$"
+MEDIA_URI = r"^(spotify:(playlist|album|track|artist):[A-Za-z0-9]{10,40}|spotify://(playlist|album|track|artist)/[A-Za-z0-9]{10,40}|library://(playlist|album|track|artist|radio)/[A-Za-z0-9_-]{1,64}|radiobrowser://radio/[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12})$"
 MEDIA_TYYPIT = ("music", "playlist", "album", "track", "artist")
 MEDIA_JONO = ("play", "replace", "next", "add")
 RYHMA_MAX = 10
@@ -774,6 +774,9 @@ HALLINTA_TOIMINNOT = (
     "spotify_tila",           # {} → {spotify: tila}; vain luku
     "spotify_jatka",          # {liitos, lupa: true} | {liitos, syote: {julkinen, sinetti}} → {spotify: tila}; avain vain salattuna
     "spotify_peru",           # {liitos} → {spotify: tila}
+    # ── 📻 Radiokanavat (Niko 28.12.2026, radio.py, docs/RADIO.md). Käyttöönotto kytkimen takana, oletus pois. ──
+    "radio_aloita",           # {vahvistettu, vahvistettu_aika, vahvistus_id} → {radio: {tila, lisatty}}; lisää vain RadioBrowser-lähteen
+    "radio_kanavat",          # {} → {radio: {ma, tila, kanavat, viimeksi}}; vain luku, ei logoja
     "musiikki_kunto",         # {} | {vahvistettu, vahvistettu_aika, vahvistus_id} → {musiikki_kunto}; vain luku, moottori vain vahvistettuna (soittosyy.py)
     "musiikki_tila",          # vaihe, viimeisin virhe, asennettu/tila, integraatio, MA:n käyttöönotto, Spotify
     # ── 🔌 HALLINTA 68 (Home 1 18.12.2026): Shelly-kytkinten paikallistaminen, lähtötieto (shellyasetukset.py) ──

@@ -79,6 +79,7 @@ async def pura_hallinnat(hass):
     try:
         from . import spotify
 
+        hass.data.pop("klevra_radio_sallittu", None)     # radio.py: sama sääntö kuin Spotifyn kytkimellä
         await spotify.pysayta(hass)
     except Exception as e:  # noqa: BLE001
         _LOGGER.warning("Klevra: Spotifyn liitoksen pysäytys ei onnistunut (%s)", type(e).__name__)

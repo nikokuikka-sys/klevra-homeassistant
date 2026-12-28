@@ -12,6 +12,7 @@ import base64
 import re
 
 from . import kamerakuva
+from .radiotauko import on_radio
 
 TUNNUS = re.compile(r"media_player\.[a-z0-9_]{1,250}")
 VERSIO = re.compile(r"[A-Za-z0-9_-]{1,32}")
@@ -46,7 +47,8 @@ def kentat(attr):
     alb = attr.get("media_album_name")
     if isinstance(alb, str) and alb:
         ulos["media_album_name"] = alb[:120]
-    on_kuva = bool(attr.get("entity_picture") or attr.get("entity_picture_local"))
+    # 📻 Radiokanavan kuva on kanavan logo, jota Klevra ei näytä (docs/RADIO.md).
+    on_kuva = bool(attr.get("entity_picture") or attr.get("entity_picture_local")) and not on_radio(attr.get("media_content_id"))
     ulos["kuva"] = on_kuva
     h = attr.get("media_image_hash")
     ulos["kuva_v"] = h if on_kuva and isinstance(h, str) and VERSIO.fullmatch(h) else ""
