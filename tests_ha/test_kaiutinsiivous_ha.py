@@ -1,4 +1,5 @@
 """🧹 Poistetun kaiuttimen soitin pois Music Assistantista (Niko 28.12.2026 klo 15.15). Tiedot samaa muotoa kuin oikean Music Assistant 2.11.2:n kokeessa."""
+import asyncio
 import types
 
 import pytest
@@ -18,7 +19,7 @@ def soitin(pid, saatavilla=False, laajat=("sendspin",), tyyppi="player"):
 async def koti(hass, monkeypatch):
     monkeypatch.setattr(S, "SIIVOUS_S", 0)
     monkeypatch.setattr(S, "YRITYKSET_S", (0, 0))
-    ma = MockConfigEntry(domain="music_assistant", data={"url": "http://172.30.32.1:8094"})
+    ma = MockConfigEntry(domain="music_assistant")
     ma.add_to_hass(hass)
     k = types.SimpleNamespace(hass=hass, ma=ma, poistetut=[], poikki=False, hylkaa=False, aika=0.0, soittimet={}, r=er.async_get(hass), d=dr.async_get(hass))
 
@@ -32,7 +33,7 @@ async def koti(hass, monkeypatch):
             raise RuntimeError("x")
         k.poistetut.append(t["player_id"])
         k.soittimet.pop(t["player_id"])
-    ma.runtime_data = types.SimpleNamespace(mass=types.SimpleNamespace(send_command=send_command, server_info=types.SimpleNamespace(homeassistant_addon=True)))
+    ma.runtime_data = types.SimpleNamespace(mass=types.SimpleNamespace(send_command=send_command))
     k.eidt = {}
     for pid, nimi, valmistaja, malli in (("p_ete", "eteinen", "Klevra Home", f"JBL Go ({ETEINEN})"), ("p_sau", "sauna", "Klevra Home", f"JBL Go ({SAUNA})"),
                                          ("p_muu", "muu", "Toinen", f"JBL Go ({ETEINEN})"), ("p_pan", "paneeli", "Klevra Home", "Ohjauspaneeli")):
@@ -187,13 +188,10 @@ async def test_viimeisen_kaiuttimen_unohtaminen_poistaa_vain_sen(lista, monkeypa
 
 
 async def test_toisen_kodin_kaiuttimeen_ei_kosketa(lista):
-    """Sama Music Assistant kahdessa kodissa: naapurin kaiutin ei ole koskaan ollut tällä listalla. Muisti säilyy käynnistyksen yli."""
-    sauna = "media_player.sauna"
-    lista.hass.states.async_set(sauna, "idle")
+    """Sama Music Assistant kahdessa kodissa: naapurin kaiutin ei ole koskaan ollut tällä listalla."""
     await lista.luku([ETEINEN])
-    lista.hass.states.async_set(sauna, "unavailable")
-    for _ in range(3):
-        await lista.luku([ETEINEN], S.VIERAS_S)
+    for _ in range(9):
+        await lista.luku([ETEINEN], S.VARMA_S)
     assert lista.poistetut == [], "🔴 toisen kodin kaiutin"
 
 
@@ -205,15 +203,46 @@ async def test_muisti_omista_kaiuttimista_sailyy_kaynnistyksen_yli(lista):
     assert uusi._omat_tunnukset == {ETEINEN, SAUNA}
 
 
-@pytest.mark.parametrize("muutos", [None, "osoite", "ei_lisaosa"])
-async def test_ennen_paivitysta_poistettu(lista, muutos):
-    """Kaiutin poistettiin ennen kuin Klevra muisti omansa («Eteinen»). Vain, kun toista kotia ei voi olla."""
-    if muutos == "osoite":
-        lista.hass.config_entries.async_update_entry(lista.ma, data={"url": "http://ma.esimerkki.invalid:8095"})
-    elif muutos == "ei_lisaosa":
-        lista.ma.runtime_data.mass.server_info.homeassistant_addon = False
+async def test_tuntematon_alkupera_nakyy_tilassa_ja_poistuu_vain_pyynnosta(lista, monkeypatch):
+    """Ennen tätä versiota poistettu («Eteinen»): ei koskaan itsestään, mutta omistaja voi poistaa sen."""
+    async def kutsu(*_a, **_k):
+        raise AssertionError("lisäosa ei tunne kaiutinta")
+    monkeypatch.setattr(lista.k, "_kutsu", kutsu)
+    monkeypatch.setattr(lista.k, "_musiikin_tila", lambda: asyncio.sleep(0))
+    eteinen = "media_player.eteinen"
+    lista.hass.states.async_set(eteinen, "unavailable", {"friendly_name": "Eteinen"})
     await lista.luku([SAUNA])
-    await lista.luku([SAUNA], S.VIERAS_S - 1)
-    assert lista.poistetut == []
-    await lista.luku([SAUNA], 1)
-    assert lista.poistetut == ([] if muutos else ["p_ete"])
+    await lista.luku([SAUNA], S.VARMA_S - 60)
+    assert (await lista.k.tila())["jaaneet"] == [], "ei vielä varma"
+    for _ in range(5):
+        await lista.luku([SAUNA], S.VARMA_S)
+    assert lista.poistetut == [], "🔴 ei poisteta kysymättä"
+    assert (await lista.k.tila())["jaaneet"] == [{"tunnus": ETEINEN, "nimi": "Eteinen"}]
+    lista.hass.states.async_set(eteinen, "idle", {"friendly_name": "Eteinen"})
+    assert (await lista.k.tila())["jaaneet"] == [], "toisen kodin käytössä oleva kaiutin ei ole jäänyt"
+    lista.hass.states.async_set(eteinen, "unavailable", {"friendly_name": "Eteinen"})
+    with pytest.raises(K.KaiutinVirhe):
+        await lista.k.unohda({"tunnus": ETEINEN})
+    lista.soittimet["p_ete"]["available"] = True
+    with pytest.raises(K.KaiutinVirhe, match="epaonnistui"):
+        await lista.k.unohda({"tunnus": ETEINEN, "vahvistus": True})
+    assert lista.poistetut == [], "🔴 yhteydessä oleva soitin jää"
+    lista.soittimet["p_ete"]["available"] = False
+    assert await lista.k.unohda({"tunnus": ETEINEN, "vahvistus": True}) == {"poistettu": ETEINEN}
+    assert lista.poistetut == ["p_ete"] and nakyvat(lista) == ["p_muu", "p_pan", "p_sau"] and (await lista.k.tila())["jaaneet"] == []
+
+
+async def test_jaaneen_poisto_kun_kaiutin_palasi_listalle(lista, monkeypatch):
+    """Luettelo luetaan uudelleen ennen poistoa: palannut kaiutin kulkee tavallista reittiä."""
+    kutsut = []
+
+    async def kutsu(metodi, polku, *_a, **_k):
+        kutsut.append(metodi)
+        return {}
+    monkeypatch.setattr(lista.k, "_kutsu", kutsu)
+    lista.hass.states.async_set("media_player.eteinen", "unavailable")
+    await lista.luku([SAUNA])
+    await lista.luku([SAUNA], S.VARMA_S)
+    lista.vastaus = [ETEINEN, SAUNA]
+    await lista.k.unohda({"tunnus": ETEINEN, "vahvistus": True})
+    assert kutsut == ["DELETE"]
