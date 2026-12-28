@@ -27,7 +27,9 @@ _LOKI = logging.getLogger(__name__)
 LAJIT = {"palo": 100, "vesi": 80, "sauna": 70, "muu": 70}     # oletusvoimakkuus. PulseAudion asteikko on kuutiollinen: 40 % = −24 dB, 70 % = −9 dB
 YOLLA = {"sauna": 45, "muu": 40}                               # kello 22–07 entiset tasot
 YO = (22, 7)
-MUSIIKKI = {"palo": 0.0, "vesi": 0.0, "kokeilu": 0.15}         # musiikin taso kuulutuksen aikana, muuten 0,15
+MUSIIKKI = {"palo": 0.0, "vesi": 0.0}                         # musiikin taso hälytyksen aikana
+TAUSTALLE = 0.2                                                # muuten −14 dB: musiikki kuuluu taustalla, ja puhe (−16 LUFS) on noin 12 dB tavallista musiikkia (−14 LUFS) voimakkaampi
+LIUKU_ALAS_S, LIUKU_YLOS_S = 0.6, 1.5                          # tavallinen kuulutus. Hälytys hiljentää musiikin heti
 PALO_VALI_MAX_S = 300      # pisin kuulutusväli, jota tuetaan
 PITO_MIN_S = 90             # vesivuoto: lyhin raja viimeisestä pyynnöstä
 PALO_PITO_S = 2 * PALO_VALI_MAX_S + 30   # palo aina, ja vesi kun kutsuja ei kerro väliään: yksi kuulutus saa jäädä välistä
@@ -307,7 +309,7 @@ class Kuuluttaja:
         if self._tehtava:
             await asyncio.gather(self._tehtava, return_exceptions=True)
 
-    async def _lepo(self, raja=None):
+    async def _lepo(self, raja=None, liuku_s=0.0):
         async with self._lukko:
             if self.varattu:
                 return              # uusi kuulutus ehti väliin: se palauttaa tason itse
@@ -321,7 +323,7 @@ class Kuuluttaja:
                 _LOKI.info("Voimakkuutta ei voitu palauttaa (%s): %s", self.nimi, e or "ei vastannut ajoissa")
             if not self.varattu:
                 if onnistui:
-                    self._musiikki(1.0)       # 🔴 muuten musiikki soisi kuulutuksen tasolla. `uusi_palautus` yrittää kohta uudelleen
+                    self._musiikki(1.0, liuku_s=liuku_s)       # 🔴 muuten musiikki soisi kuulutuksen tasolla. `uusi_palautus` yrittää kohta uudelleen
                 if self.nyt is None and not self.palo:
                     self.vapaana, self.virhe = False, None
 
@@ -353,7 +355,7 @@ class Kuuluttaja:
                     s.uusinta = uusinta
                     self.jono.append(s)
             if not self.palo:
-                await self._lepo()          # tämän aikana voi tulla uusi kuulutus, siksi jono tarkistetaan uudelleen
+                await self._lepo(liuku_s=0.0 if k.laji in MUSIIKKI else LIUKU_YLOS_S)          # tämän aikana voi tulla uusi kuulutus, siksi jono tarkistetaan uudelleen
 
     async def _nosta(self, k):
         """Taso ylös. Palohälytys soi, vaikka tason asetus ei onnistuisi: hiljainen hälytys on parempi kuin ei mitään."""
@@ -371,8 +373,13 @@ class Kuuluttaja:
     async def _ota(self, k):
         """Kaiutin kuulutukselle: musiikki hiljaa ja taso ylös."""
         async with self._lukko:
-            self.vapaana = self.tasolla = False
-            self._musiikki(MUSIIKKI.get(k.laji, 0.15), k.voimakkuus)
+            soi_jo, self.vapaana, self.tasolla = self.vapaana, False, False       # kuulutus soi jo käyttäjän tasolla: ei aikaa liukua
+            if self._musiikki(MUSIIKKI.get(k.laji, TAUSTALLE), k.voimakkuus, 0.0 if soi_jo or k.laji in MUSIIKKI else LIUKU_ALAS_S):
+                loppu = time.monotonic() + LIUKU_ALAS_S
+                while time.monotonic() < loppu:
+                    if self._seis.is_set():
+                        return                    # hälytys tuli: se ei odota liukua
+                    await asyncio.sleep(0.02)
             # Puskurissa on vielä vaimentamatonta musiikkia: anna sen kulua, ennen kuin mykistys aukeaa ja taso nousee.
             await asyncio.sleep(0.2)
             k.nostettu = await self._nosta(k)
@@ -403,7 +410,7 @@ class Kuuluttaja:
 
     async def _vahdi(self, k):
         """Vapauta kaiutin, jos oma ääni ei ala ajoissa, ja ota se takaisin heti, kun ääni alkaa."""
-        if not (await asyncio.wait({k.alkoi}, timeout=VAPAUTUS_S))[0] and not self.vapaana:
+        if not (await asyncio.wait({k.alkoi}, timeout=VAPAUTUS_S + (0 if k.laji in MUSIIKKI else LIUKU_ALAS_S)))[0] and not self.vapaana:
             await self._vapauta(lambda: not k.alkoi.done(), k)
         if await asyncio.shield(k.alkoi) and self.vapaana:
             try:

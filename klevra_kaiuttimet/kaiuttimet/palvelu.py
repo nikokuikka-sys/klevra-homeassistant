@@ -287,15 +287,20 @@ class Kaiutin:
 
     # ── Voimakkuus ──
 
-    def _musiikki(self, kerroin, taso=None):
+    def _musiikki(self, kerroin, taso=None, liuku_s=0.0):
         """Musiikin taso kuulutuksen aikana. Kuulutus nostaa koko kaiuttimen voimakkuuden, joten musiikkia lasketaan saman
-        verran (PulseAudion voimakkuus on kuutiollinen), ja mykistetyn kaiuttimen musiikki pysyy mykkänä."""
+        verran (PulseAudion voimakkuus on kuutiollinen), ja mykistetyn kaiuttimen musiikki pysyy mykkänä.
+
+        → True, kun musiikki soi ja liukuu, joten kuulutus odottaa liu'un ajan."""
         if taso is not None:
             kerroin = 0.0 if self.tieto.mykistetty else kerroin * min(1.0, self.tieto.voimakkuus / taso) ** 3
         self.vaimennus = kerroin
-        if self.soitin.toistin:
-            self.soitin.toistin.vaimennus = kerroin
+        t = self.soitin.toistin
+        liukuu = bool(t and liuku_s and kerroin and self.soitin.soi and not self.tieto.mykistetty)
+        if t:
+            t.liu_uta(kerroin, liuku_s) if liukuu else t.aseta_vaimennus(kerroin)
         self.pida()                     # kuulutus nostaa voimakkuuden: pitoääni pois sitä ennen
+        return liukuu
 
     async def _aseta(self, voimakkuus, mykistetty):
         if not self.nielu:
@@ -1055,7 +1060,7 @@ class Palvelu:
             if t.tila == "kaynnissa" and t.laji == "tarkistus":
                 t.ajo.cancel()
         for t in self.testit:
-            t.vaimennus = 0.0
+            t.aseta_vaimennus(0.0)
             t.sulje()
         if self.lepaavat:
             await asyncio.wait([self.tausta(self.herata())], timeout=HERATYS_KATTO_S)
