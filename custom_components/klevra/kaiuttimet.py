@@ -683,7 +683,7 @@ class Kaiuttimet:
 
             self._siivous = Kaiutinsiivous(self.hass, self._kello)
         try:
-            self._siivous.havaitse(self._listattu, self._omat_tunnukset)
+            self._siivous.havaitse(self._listattu)
         except Exception as e:  # noqa: BLE001 — siivous ei saa estää kaiutinlistan päivitystä
             _LOGGER.debug("Klevra-kaiuttimet: siivouksen tietoa ei saatu (%s)", type(e).__name__)
 
@@ -737,6 +737,20 @@ class Kaiuttimet:
                 self._tausta(self._siivoustyo(heti), "klevra_kaiuttimet_siivous")
         except Exception as e:  # noqa: BLE001 — siivous ei saa estää kaiutinlistan päivitystä
             _LOGGER.debug("Klevra-kaiuttimet: siivous ei onnistunut (%s)", type(e).__name__)
+
+    def _jaaneet_tilaan(self):
+        """[{tunnus, nimi}]: kaiuttimet, joita ei ole enää, mutta joiden soitin jäi. Omistaja voi poistaa ne (kaiutin_unohda)."""
+        try:
+            return self._siivous.tilaan(self._listattu) if self._siivous is not None and self._listattu else []
+        except Exception as e:  # noqa: BLE001 — sivu näkyy silti
+            _LOGGER.debug("Klevra-kaiuttimet: jääneitä soittimia ei saatu (%s)", type(e).__name__)
+            return []
+
+    async def _poista_jaanyt(self, tunnus):
+        """Omistajan vahvistama poisto, kun lisäosa ei enää tunne kaiutinta. Yhteydessä olevaan soittimeen ei kosketa."""
+        if await self._siivous.siivoa(self._listattu, {tunnus}, set(self._omat_tunnukset)):
+            raise KaiutinVirhe("epaonnistui", "Kaiutinta ei poistettu. Se on käytössä, tai Music Assistant ei vastaa.", "Yritä hetken päästä uudelleen.")
+        return {"poistettu": tunnus}
 
     async def _siivoustyo(self, heti):
         from .kaiutinsiivous import YRITYKSET_S
@@ -801,7 +815,7 @@ class Kaiuttimet:
     async def _lisaosan_tila(self):
         ulos = {"tila": None, "vaihe": self._vaihe, "asennusvirhe": self._asennusvirhe, "kaiuttimet": [],
                 "halytys": {"kaikki_kuuluvat": False, "ei_kuulu": [], "palo_kaynnissa": False}, "musiikki": None, "sovitin": None, "sovittimet": [], "siirto": False, "lisays_sovitin": False, "haku": None, "bluetooth_virhe": None,
-                "paneelit": self.paneelit(), "asetukset": self.asetukset}
+                "jaaneet": [], "paneelit": self.paneelit(), "asetukset": self.asetukset}
         if self._asentaa():
             return {**ulos, "tila": "asennus_kaynnissa"}
         if not self.kaytossa:
@@ -832,6 +846,7 @@ class Kaiuttimet:
         else:
             tila = "ei_sovitinta" if not sovittimet else "kunnossa" if paalla else "sovitin_pois"
         return {**ulos, "tila": tila, "asennusvirhe": None, "bluetooth_virhe": bt,
+                "jaaneet": self._jaaneet_tilaan(),
                 "kaiuttimet": sorted(erottele(rivit), key=lambda k: (k["nimi"].lower(), k["erottelu"] or "")),
                 "halytys": {"kaikki_kuuluvat": h.get("kaikki_kuuluvat") is True, "ei_kuulu": [str(x) for x in h.get("ei_kuulu") or []],
                             "palo_kaynnissa": h.get("palo_kaynnissa") is True},
@@ -1107,6 +1122,8 @@ class Kaiuttimet:
         tunnus = self._polku(tiedot)
         if tiedot.get("vahvistus") is not True:
             raise KaiutinVirhe("vahvista", "Vahvista ensin, että kaiutin unohdetaan.")
+        if tunnus in {x["tunnus"] for x in self._jaaneet_tilaan()} and await self.paivita() and tunnus not in (self._listattu or {tunnus}):
+            return await self._poista_jaanyt(tunnus)
         await self._kutsu("DELETE", "/kaiuttimet/" + tunnus, {"vahvistus": True})
         await self._paivita_ajastettu()
         self._siivoa_poistetut((tunnus,))

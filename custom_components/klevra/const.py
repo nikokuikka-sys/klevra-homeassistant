@@ -823,7 +823,7 @@ HALLINTA_TOIMINNOT = (
     "kaiutin_kunto_alusta",  # {tunnus} → {kunto}; mittaus alkaa alusta, ääni ei katkea (1.169.1, Klevra Kaiuttimet 0.4.1)
     "kaiutin_sointi",      # {tunnus, basso, keski, diskantti: −6…6, valinta?} tai {tunnus, vertaa: ennen|nyt} → {kaiutin}; vain musiikki (1.169.0, Klevra Kaiuttimet 0.4.0)
     "kaiutin_katkaise",    # {tunnus} → {kaiutin}
-    "kaiutin_unohda",      # {tunnus, vahvistus: true} → {poistettu}
+    "kaiutin_unohda",      # {tunnus, vahvistus: true} → {poistettu}. Myös tilan `jaaneet`-rivin tunnus
     "saunaohitukset",      # {entiteetti: automation.*} → {saunaohitukset [{alku, loppu|null}]} uusin ensin, ≤20; vain luku
 )
 
