@@ -31,11 +31,52 @@ class _Kauppa:
 
     async def async_set_pending(self, c):
         self.loki.append(("pending", H.ilman_meta(c)))
-        self.pending = {**c, "error": None}
+        self.leima = getattr(self, "leima", 0) + 1
+        self.pending = {**c, "error": None, "created_at": f"leima-{self.leima}"}
 
     async def async_promote_pending(self):
         self.loki.append(("promote",))
         self.stable, self.pending, self.active_config_type = self.pending, None, "stable"
+
+
+class _Hass:
+    """Sama levy (merkki) yli käynnistyksen, muisti tyhjenee."""
+
+    def __init__(self):
+        self.data = {}
+
+
+HASS = _Hass()
+
+
+class _Varasto:
+    levy: dict = {}
+
+    async def async_load(self):
+        return dict(self.levy)
+
+    async def async_save(self, d):
+        type(self).levy = dict(d)
+
+
+@pytest.fixture(autouse=True)
+def _tyhja_levy(monkeypatch):
+    _Varasto.levy = {}
+    HASS.data.clear()
+    monkeypatch.setattr(H, "_merkkivarasto", lambda hass: _Varasto())
+    monkeypatch.setattr(H, "aloita_vahvistus", lambda hass: HASS.data.setdefault("vahti", True))
+
+
+def _vahvista(toimii=True):
+    async def koe(_h, _m):
+        return toimii
+
+    async def odota(_s):
+        raise TimeoutError
+    try:
+        return _aja(H.vahvista_kun_toimii(HASS, toimii=koe, odota=odota))
+    except TimeoutError:
+        return "odottaa"
 
 
 def _kayta(monkeypatch, kauppa):
@@ -56,7 +97,7 @@ def _aja(c):
 
 def test_vanha_ha_ilman_uutta_mallia_kayttaa_yamlia(monkeypatch):
     monkeypatch.setattr(H, "_kauppa_hakija", lambda: None)
-    assert _aja(H.varmista(None)) is None and _aja(H.kunnossa(None)) is None and _aja(H.vahvista(None)) is False
+    assert _aja(H.varmista(HASS)) is None and _aja(H.kunnossa(HASS)) is None and _vahvista() is False
 
 
 def test_tavoite_lisaa_vain_etayhteyden_kentat():
@@ -74,26 +115,28 @@ def test_tavoite_lisaa_vain_etayhteyden_kentat():
 def test_koekayttoon_ja_vahvistus_kaynnistyksen_jalkeen(monkeypatch):
     k = _Kauppa(STABLE)
     _kayta(monkeypatch, k)
-    assert _aja(H.varmista(None)) == "odottaa"
+    assert _aja(H.varmista(HASS)) == "odottaa"
     assert k.loki[0][0] == "pending" and k.loki[0][1]["use_x_forwarded_for"] is True
-    assert _aja(H.kunnossa(None)) is False                 # ei vielä käytössä ennen uudelleenkäynnistystä
-    assert _aja(H.vahvista(None)) is False                 # ei vahvisteta ennen kuin se on käytössä
+    assert _aja(H.kunnossa(HASS)) is False                 # ei vielä käytössä ennen uudelleenkäynnistystä
+    assert _vahvista() is False                 # ei vahvisteta ennen kuin se on käytössä
     k.active_config_type = "pending"                       # HA käynnistyi koekäytöllä
-    assert _aja(H.kunnossa(None)) is True
-    assert _aja(H.vahvista(None)) is True and k.loki[-1] == ("promote",)
+    HASS.data.clear()
+    assert _aja(H.kunnossa(HASS)) is True
+    assert _vahvista(toimii=False) == "odottaa" and k.pending is not None   # yhteys ei toimi: ei vahvisteta
+    assert _vahvista() is True and k.loki[-1] == ("promote",)
     assert H.riittaa(k.stable) and k.pending is None
-    assert _aja(H.varmista(None)) == "ok"                  # toinen kerta: ei mitään
+    assert _aja(H.varmista(HASS)) == "ok"                  # toinen kerta: ei mitään
 
 
 def test_kayttajan_omaa_koekayttoa_ei_vahvisteta(monkeypatch):
     oma = {**STABLE, "server_port": 8124, "error": None}
     k = _Kauppa(STABLE, pending=oma, aktiivinen="pending")
     _kayta(monkeypatch, k)
-    assert _aja(H.vahvista(None)) is False and ("promote",) not in k.loki
+    assert _vahvista() is False and ("promote",) not in k.loki
     sekoitus = {**H.tavoite(STABLE), "server_port": 8124, "error": None}
     k2 = _Kauppa(STABLE, pending=sekoitus, aktiivinen="pending")
     _kayta(monkeypatch, k2)
-    assert _aja(H.vahvista(None)) is False
+    assert _vahvista() is False
 
 
 def test_rukotien_tilanne_epaonnistunut_koekaytto_yritetaan_uudelleen(monkeypatch):
@@ -101,14 +144,16 @@ def test_rukotien_tilanne_epaonnistunut_koekaytto_yritetaan_uudelleen(monkeypatc
     epaonnistunut = {**H.tavoite(STABLE), "error": "not_promoted"}
     k = _Kauppa(STABLE, pending=epaonnistunut, aktiivinen="stable")
     _kayta(monkeypatch, k)
-    assert _aja(H.vahvista(None)) is False                 # virheellistä ei vahvisteta
-    assert _aja(H.varmista(None)) == "odottaa" and k.loki[0][0] == "pending"
+    assert _vahvista() is False                 # virheellistä ei vahvisteta
+    assert _aja(H.varmista(HASS)) == "odottaa" and k.loki[0][0] == "pending"
 
 
-def test_jo_kaytossa_oleva_klevran_koekaytto_vahvistetaan_varmistuksessa(monkeypatch):
-    k = _Kauppa(STABLE, pending={**H.tavoite(STABLE), "error": None}, aktiivinen="pending")
+def test_jo_kaytossa_oleva_sama_asetus_vahvistetaan_vasta_kun_yhteys_toimii(monkeypatch):
+    k = _Kauppa(STABLE, pending={**H.tavoite(STABLE), "error": None, "created_at": "vanha"}, aktiivinen="pending")
     _kayta(monkeypatch, k)
-    assert _aja(H.varmista(None)) == "ok" and k.loki == [("promote",)]
+    assert _vahvista() is False and k.loki == []            # ei Klevran merkkiä: ei kosketa
+    assert _aja(H.varmista(HASS)) == "ok" and k.loki == [] and HASS.data.get("vahti") is True
+    assert _vahvista() is True and k.loki == [("promote",)]
 
 
 def test_oma_yaml_lohko_poistetaan_vain_muuttamattomana():
@@ -118,3 +163,24 @@ def test_oma_yaml_lohko_poistetaan_vain_muuttamattomana():
     muokattu = teksti.replace("  login_attempts_threshold: 5", "  login_attempts_threshold: 5\n  cors_allowed_origins: x")
     assert Y.poista_oma(muokattu) is None
     assert Y.poista_oma("http:\n  use_x_forwarded_for: true\n") is None
+
+
+def test_vahti_kaynnistyy_heti_eika_odota_kaynnistyksen_loppua():
+    """Hidas koti voi käynnistyä yli viisi minuuttia: homeassistant_started tulisi HA:n palautuksen jälkeen."""
+    lahde = (POLKU / "__init__.py").read_text(encoding="utf-8")
+    assert lahde.count("http_tallennus.aloita_vahvistus(hass)") == 1 and "_vahvista_http" not in lahde
+
+
+def test_epaonnistunut_kaytto_perii_vain_oman_kayttamattoman_muutoksen(monkeypatch):
+    k = _Kauppa(STABLE)
+    _kayta(monkeypatch, k)
+
+    async def aseta(c):
+        k.pending = {**c, "created_at": "l", "error": None} if c else None
+    k.async_set_pending = aseta
+    _aja(H.varmista(HASS))
+    assert _aja(H.peru_oma(HASS)) is True and k.pending is None
+    k.pending = {**STABLE, "server_port": 8124, "created_at": "oma"}
+    assert _aja(H.peru_oma(HASS)) is True and k.pending is not None
+    monkeypatch.setattr(H, "_kauppa_hakija", lambda: None)
+    assert _aja(H.peru_oma(HASS)) is False                  # vanha HA: YAML-muutos tarvitsee uudelleenkäynnistyksen

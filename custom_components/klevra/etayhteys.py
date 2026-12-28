@@ -100,7 +100,7 @@ def _poista_oma_lohko(polku: Path) -> bool:
     return True
 
 
-async def varmista_http(hass) -> bool:
+async def varmista_http(hass, osoite: str | None = None) -> bool:
     """Täydentää http-asetuksen. Palauttaa True, jos uudelleenkäynnistys tarvitaan.
 
     1.33.0: HA 2026.12 ja uudemmat pitävät asetuksen omassa tallennuksessaan (http_tallennus.py); YAML-lohko
@@ -111,7 +111,10 @@ async def varmista_http(hass) -> bool:
 
     polku = Path(hass.config.path("configuration.yaml"))
     try:
-        uusi_malli = await http_tallennus.varmista(hass)
+        uusi_malli = await http_tallennus.varmista(hass, osoite)
+    except http_tallennus.MuuMuutos as e:
+        raise EtayhteysVirhe("ha_asetus_puuttuu", {"viesti": "Home Assistantin verkkoasetuksissa odottaa vahvistamaton muutos. "
+                                                             "Vahvista tai hylkää se ensin Home Assistantissa."}) from e
     except http_tallennus.Ristiriita as e:
         raise EtayhteysVirhe("ha_asetus_puuttuu") from e
     if uusi_malli is not None:
@@ -137,6 +140,16 @@ async def varmista_http(hass) -> bool:
         _LOGGER.warning("Klevra-etäyhteys: http-asetus palautettiin, tarkistus epäonnistui: %s", str(virhe)[:300])
         raise EtayhteysVirhe("ha_asetus_puuttuu")
     return True
+
+
+async def _peru_http(hass) -> bool:
+    from . import http_tallennus
+
+    try:
+        return await http_tallennus.peru_oma(hass)
+    except Exception as e:  # noqa: BLE001  alkuperäinen virhe kerrotaan käyttäjälle, ei tätä
+        _LOGGER.warning("Klevra-etäyhteys: http-asetuksen peruminen epäonnistui: %s", type(e).__name__)
+        return False
 
 
 async def http_kunnossa(hass) -> bool:
@@ -248,7 +261,8 @@ async def kaynnista(hass, tiedot: dict) -> dict:
 
     koodi, osoite, sovellus = tarkista_pyynto(tiedot)
     _supervisor(hass)
-    http_muutettu = await varmista_http(hass)
+    http_muutettu = await varmista_http(hass, osoite)
+    onnistui = False
     try:
         try:
             slug = await lisaosan_slug(hass, lisaa_varasto=True)
@@ -287,9 +301,11 @@ async def kaynnista(hass, tiedot: dict) -> dict:
             await asyncio.sleep(2)
         else:
             raise EtayhteysVirhe("lisaosa_ei_kaynnisty", {"viesti": "Lisäosa ei käynnistynyt kahdessa minuutissa."})
+        onnistui = True
     finally:
         # 🔴 Muutettu http-asetus ei ole voimassa ennen uudelleenkäynnistystä: ilman sitä tunnelin pyynnöt hylätään.
-        if http_muutettu:
+        # Epäonnistunut käyttöönotto: uuden mallin HA perisi toimimattoman koekäytön ja käynnistyisi kahdesti, joten oma muutos perutaan.
+        if http_muutettu and (onnistui or not await _peru_http(hass)):
             ajastaa_uudelleenkaynnistys(hass)
     return {"osoite": osoite, "lisaosa": slug, "http_muutettu": http_muutettu,
             "uudelleenkaynnistys": http_muutettu}
@@ -317,7 +333,9 @@ async def pura(hass, _tiedot: dict) -> dict:
 
 
 async def tila(hass, _tiedot: dict) -> dict:
-    ulos = {"http_kunnossa": await http_kunnossa(hass), "lisaosa": None, "lisaosa_tila": "ei_asennettu", **ha_kohde(hass)}
+    from . import http_tallennus
+
+    ulos = {"http_kunnossa": await http_kunnossa(hass), **await http_tallennus.asetuksen_tila(hass), "lisaosa": None, "lisaosa_tila": "ei_asennettu", **ha_kohde(hass)}
     try:
         slug = await lisaosan_slug(hass, lisaa_varasto=False)
     except EtayhteysVirhe:

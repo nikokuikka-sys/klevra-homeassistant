@@ -482,15 +482,11 @@ async def _kaynnista_merkinta(hass, entry):
         rekisteroi(hass, lahi)
     except Exception as e:  # noqa: BLE001 — lähiverkko on nopeutus, ei saa estää sillan käynnistystä
         _LOGGER.warning("Klevra: lähiverkko-ohjausta ei saatu käyttöön: %s", e)
-    # 🌐 1.33.0: etäyhteyden http-asetus on HA:n uudessa mallissa koekäytössä viisi minuuttia. Vahvistetaan Klevran
-    # oma muutos heti, kun HA on käynnistynyt (silta toimii = HA toimii). Käyttäjän omaan koekäyttöön ei kosketa.
-    async def _vahvista_http(_e=None):
-        from . import http_tallennus
+    # 🌐 Etäyhteyden http-asetus on HA:n uudessa mallissa koekäytössä viisi minuuttia. Klevra vahvistaa vain oman muutoksensa ja
+    # vasta, kun yhteys toimii (28.12.2026). Vahti alkaa heti eikä odota käynnistyksen loppua: hidas koti ehtisi muuten yli viiden minuutin.
+    from . import http_tallennus
 
-        try:
-            await http_tallennus.vahvista(hass)
-        except Exception as e:  # noqa: BLE001  vahvistus ei saa kaataa siltaa
-            _LOGGER.warning("Klevra-etäyhteys: http-asetuksen vahvistus epäonnistui: %s", e)
+    http_tallennus.aloita_vahvistus(hass)
 
     # 🔌 Portti 8123 rinnalle (Niko 21.12.2026): jos HA kuuntelee muuta porttia (HAOS: 80), välitetään 8123 sinne, kun
     # 127.0.0.1 on luotettu välityspalvelin (oikea asiakas-IP säilyy) ja portti on vapaa. Ei kosketa HA:n omaan asetukseen.
@@ -505,10 +501,8 @@ async def _kaynnista_merkinta(hass, entry):
             _LOGGER.warning("Klevra: portin 8123 välitystä ei saatu käyntiin: %s", e)
 
     if getattr(hass, "is_running", False):
-        hass.async_create_task(_vahvista_http())
         hass.async_create_task(_kaynnista_portti8123())
     else:
-        entry.async_on_unload(hass.bus.async_listen_once("homeassistant_started", _vahvista_http))
         entry.async_on_unload(hass.bus.async_listen_once("homeassistant_started", _kaynnista_portti8123))
     return True
 

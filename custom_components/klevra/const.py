@@ -623,7 +623,7 @@ HALLINTA_TOIMINNOT = (
     # ── 1.28.0 (HALLINTA_VERSIO 18): etäyhteys Cloudflaren tunnelilla [Niko 15.12.2026] ──
     "etayhteys_kaynnista",     # http-asetus (varmuuskopio + tarkistus), token Aulalta koodilla, lisäosa käyntiin
     "etayhteys_pura",          # lisäosa seis ja token pois (tunnelin poistaa Aula)
-    "etayhteys_tila",          # http-asetus kunnossa?, lisäosan tila; ei tokenia
+    "etayhteys_tila",          # http-asetus kunnossa?, http_vaihe (odottaa_vahvistusta, peruuntunut…), lisäosan tila; ei tokenia
     # ── 1.30.0 (HALLINTA_VERSIO 19): hälyttimen purku iPhonen Face ID:llä [Niko 15.12.2026] ──
     "halytin_avain_lisaa",     # laitteen julkinen avain, vain oikealla hälytinkoodilla
     "halytin_avain_poista",    # avaimen poisto koodilla
