@@ -30,7 +30,7 @@ integraatio on käytössä: `media_player`, jossa on `volume_set`, `volume_mute`
 5. **Ei hiljaista pudotusta.** Palauta `palo_tila`-vastauksessa jokaiselle kaiuttimelle `kuuluu` ja `selite`, myös `unavailable`-soittimille, ja näytä
    sovelluksessa «Ei tavoitettavissa, hälytys ei kuulu tästä kaiuttimesta.»
 6. **Muut kaiuttimet:** odota `volume_set` valmiiksi (enintään 2 s) ennen puhetta ja avaa mykistys.
-7. **Sauna.** `POST kuulutus?laji=sauna` puheen kanssa, kun kiuas alkaa lämmetä ja kun tavoite saavutetaan. Oma voimakkuus asetuksiin, oletus 45.
+7. **Sauna.** `POST kuulutus?laji=sauna` puheen kanssa, kun kiuas alkaa lämmetä ja kun tavoite saavutetaan. Oma voimakkuus asetuksiin, oletus 70 ja kello 22–07 45.
 8. **Kokeilu.** Paloturvan testi käyttää `POST kaiuttimet/{tunnus}/kokeile`, ei palolajia.
 
 ## Pidä hereillä (lisäosa 0.2.0)
