@@ -3468,8 +3468,13 @@ class Hallinta:
             tila = str(e.get("on") or "").strip()
             if not re.fullmatch(r"[A-Za-z0-9_.\- ]{1,60}", tila):
                 raise Hylatty("tilaehto_ei_kelpaa")
-            return {"condition": "state",
+            ulos = {"condition": "state",
                     "entity_id": self._entiteetti(e.get("id")), "state": tila}
+            # 👤 `for`: tila on kestänyt näin kauan. Usean tunnistimen läsnäolossa juuri hiljentynyt tunnistin estää sammutuksen.
+            kesto = self._kesto(e.get("kesto_s"))
+            if kesto:
+                ulos["for"] = kesto
+            return ulos
 
         if laji == "lukuarvo":
             yli = self._desimaali(e.get("yli"), "yli")
