@@ -81,6 +81,7 @@ class _Vuoro:
         self.laji, self.voimakkuus, self.aanet, self.alkoi = k.laji, k.voimakkuus, k.aanet, alkoi
         self.toisto, self.halytys = k.toisto, k.halytys
         self.uusinta = 0              # monesko uusi yritys epäonnistuneen soiton jälkeen
+        self.liuku = False            # musiikki soi ja liukuu taustalle, joten oma ääni alkaa liu'un verran myöhemmin
         self.nostettu = True          # muuttuu, jos tason nosto ei onnistunut
 
     def kerro(self, onnistui):
@@ -375,6 +376,7 @@ class Kuuluttaja:
         async with self._lukko:
             soi_jo, self.vapaana, self.tasolla = self.vapaana, False, False       # kuulutus soi jo käyttäjän tasolla: ei aikaa liukua
             if self._musiikki(MUSIIKKI.get(k.laji, TAUSTALLE), k.voimakkuus, liuku_s=0.0 if soi_jo or k.laji in MUSIIKKI else LIUKU_ALAS_S):
+                k.liuku = True
                 loppu = time.monotonic() + LIUKU_ALAS_S
                 while time.monotonic() < loppu:
                     if self._seis.is_set():
@@ -408,9 +410,17 @@ class Kuuluttaja:
                     return          # musiikki pysyy vaimennettuna, kunnes `uusi_palautus` onnistuu. 🔴 Hälytyksessä varatien on kuuluttava
             self._musiikki(1.0)
 
+    async def vapautettu(self, alkoi):
+        """Odottaa, että oma ääni alkaa tai Music Assistant on saanut kaiuttimen. Vasta sitten saa vastata «ei kuulu»: vastaus käynnistää Klevran varatien."""
+        while not (alkoi.done() or self.soi or not self._lukko.locked() and (self.vapaana or self.nyt is None)):
+            await asyncio.sleep(0.02)
+
     async def _vahdi(self, k):
         """Vapauta kaiutin, jos oma ääni ei ala ajoissa, ja ota se takaisin heti, kun ääni alkaa."""
-        if not (await asyncio.wait({k.alkoi}, timeout=VAPAUTUS_S + (0 if k.laji in MUSIIKKI else LIUKU_ALAS_S)))[0] and not self.vapaana:
+        alkoi = (await asyncio.wait({k.alkoi}, timeout=VAPAUTUS_S))[0]
+        if not alkoi and k.liuku:
+            alkoi = (await asyncio.wait({k.alkoi}, timeout=LIUKU_ALAS_S))[0]
+        if not alkoi and not self.vapaana:
             await self._vapauta(lambda: not k.alkoi.done(), k)
         if await asyncio.shield(k.alkoi) and self.vapaana:
             try:

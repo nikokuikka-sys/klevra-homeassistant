@@ -17,7 +17,7 @@ from . import VERSIO, kuulutusaanet, radio, sointi, tarkistus
 from .aani import AaniVirhe, Ohjaus, Virta
 from .bluez import OSOITE, Bluetooth
 from .kunto import VAHINTAAN_S, Laatu, Mittari, Suoritin, havainnot, lisatiedot, neuvo, teksti, wifi_kaytossa
-from .kuulutus import LAJIT, MERKIT, PALO_PITO_S, PITO_MIN_S, YOLLA, Kuulutus, Kuuluttaja, hiljaisuus, oletustaso
+from .kuulutus import LAJIT, LIUKU_ALAS_S, MERKIT, PALO_PITO_S, PITO_MIN_S, YOLLA, Kuulutus, Kuuluttaja, hiljaisuus, oletustaso
 from .loki import harvaan, kunnossa
 from .pito import SELITE, Akkuvahti, Pito, heikko, kuuluu_kaiuttimeen
 from .soitin import VALMISTAJA, Soitin, uusi_tunniste
@@ -39,7 +39,8 @@ LUKU_RAJA_S = 1                                 # valmiin kuulutuksen luku levyl
 KAIKKI = "kaikki"                               # kokeilun kohde
 SOITTOVIRHEET = ("musiikki_ei_soi", "aani_patkii")      # voivat olla totta, vaikka kaiutin on yhdistetty; muut virheet eivät
 KUORMATAUKO_S = 600                             # näin kauan yhteinen pitoääni väistää pätkinyttä musiikkia
-ALKU_ODOTUS_S = 2.5                             # näin kauan kuulutuksen vastaus odottaa, että ääni alkaa
+ALKU_ODOTUS_S = 2.5                             # näin kauan kuulutuksen vastaus odottaa, että ääni alkaa. Tavallinen kuulutus lisäksi musiikin liu'un ajan
+VAPAUTUS_KATTO_S = 1.5                          # sen jälkeen vastaus odottaa enintään tämän, että Music Assistant on saanut kaiuttimen (tason palautus enintään 1 s)
 AVAUSVALIT = (1, 2, 5, 10, 30)                  # Bluetooth-palvelun uudelleenavaus
 SIGNAALI_VALI_S = 5
 SIGNAALI_TAUKO_S = 300                          # näin kauan ei kysytä uudelleen, kun sovitin tai lupa ei anna lukea signaalia
@@ -1380,14 +1381,19 @@ class Palvelu:
                 if alku is None:
                     h = {"kuuluu": False, "syy": "varattu", "selite": "Kaiuttimessa on tärkeämpi kuulutus käynnissä."}
                 else:
-                    odottavat.append((len(rivit), alku, soi_jo))
+                    odottavat.append((len(rivit), alku, soi_jo, k.kuuluttaja))
             rivit.append({"tunnus": k.tieto.tunnus, "nimi": k.tieto.nimi, "kuuluu": h["kuuluu"], "syy": h["syy"],
                           "selite": None if h["kuuluu"] else h["selite"]})
         if odottavat:
             # Vastaa vasta, kun tiedetään, alkoiko ääni. Vuoroaan odottava kuulutus lasketaan kuuluvaksi, jos edellinen jo soi.
-            await asyncio.wait([a for _i, a, _s in odottavat if not _s] or [a for _i, a, _s in odottavat],
-                               timeout=ALKU_ODOTUS_S if not all(s for _i, _a, s in odottavat) else 0)
-            for i, alku, soi_jo in odottavat:
+            uudet = [(a, kuuluttaja) for _i, a, soi_jo, kuuluttaja in odottavat if not soi_jo]
+            if uudet:
+                await asyncio.wait([a for a, _k in uudet], timeout=ALKU_ODOTUS_S + (0 if kuulutus.laji in kuulutusaanet.KRIITTISET else LIUKU_ALAS_S))
+                # 🔴 «Ei kuulu» käynnistää varatien, joten Music Assistant saa kaiuttimen aina ennen vastausta.
+                if kesken := [asyncio.ensure_future(kuuluttaja.vapautettu(a)) for a, kuuluttaja in uudet if not a.done()]:
+                    for t in (await asyncio.wait(kesken, timeout=VAPAUTUS_KATTO_S))[1]:
+                        t.cancel()
+            for i, alku, soi_jo, _k in odottavat:
                 if not (alku.result() if alku.done() else soi_jo):
                     rivit[i].update(kuuluu=False, syy="aani_ei_valmis", selite=EI_KUULU["aani_ei_valmis"])
         return rivit

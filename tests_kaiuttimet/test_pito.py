@@ -43,7 +43,7 @@ async def hereilla(talo, t):
 async def test_oletus_pois(talo, bluez):
     k = bluez.lisaa(Kaiutin(A, "E"))
     x = await talo.lisaa(k, "Kylpyhuone")
-    assert x["pida_hereilla"] is False and x["hereilla"] == {"tila": "pois", "selite": None, "huomautus": None, "varoitus": None}
+    assert x["pida_hereilla"] is False and x["hereilla"] == {"tila": "pois", "selite": None, "huomautus": None, "varoitus": None, "laturissa": None, "kodin_valinta": False}
     async with Kuuntelija(k) as n:
         await asyncio.sleep(2)
     assert n.huippu() == 0 and virtoja() == 0, "kaiuttimeen lähti ääntä ilman lupaa"
