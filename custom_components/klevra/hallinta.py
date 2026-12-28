@@ -6225,6 +6225,12 @@ class Hallinta:
             st = self.hass.states.get(e.entity_id)
             nimi = (st.name if st is not None else None) or e.name or e.original_name or e.entity_id
             soittimet.append({"entity_id": e.entity_id, "nimi": str(nimi)[:80]})
+        from . import yhdessa
+
+        for eid, muut in (await yhdessa.hae(self.hass).ryhmaan()).items():
+            for x in soittimet:
+                if x["entity_id"] == eid:
+                    x["ryhmaan"] = muut
         try:
             v = await self.hass.services.async_call(
                 "music_assistant", "get_library",
@@ -6451,6 +6457,9 @@ class Hallinta:
 
     async def _kaiutin_yhdessa_viive(self, tiedot):
         return await self._yhdessa("viive", tiedot)
+
+    async def _kaiutin_yhdessa_aani(self, tiedot):
+        return await self._yhdessa("aani", tiedot)
 
     async def _kaiutin_yhdista(self, tiedot):
         return await self._kaiutin("yhdista", tiedot)

@@ -62,7 +62,7 @@ Moni kaiutin sammuu itsestään, kun ääntä ei kuulu. Jos kaiutin on aina latu
 ## Säädä sointia
 
 Avaa Klevra Home -sovelluksessa kaiuttimen sivu ja valitse **Sointi**. Säätö koskee vain tästä kaiuttimesta kuuluvaa musiikkia. Hälytykset ja Klevran
-kuulutukset soivat ilman säätöä. Jos yhteys Klevraan katkeaa minuutiksi, sointi on tauolla ja palaa itsestään.
+kuulutukset soivat ilman säätöä. Jos yhteys Klevraan katkeaa 45 sekunniksi, sointi on tauolla ja palaa itsestään.
 
 ## Home Assistantin oletusulostulo
 

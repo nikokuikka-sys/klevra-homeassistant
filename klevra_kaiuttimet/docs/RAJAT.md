@@ -195,4 +195,5 @@ Mikä taso riittää millekin mallille, ei ole tiedossa.
   Suodin kytkeytyy pois, jos se vie yli 30 % äänen kestosta kuuden sekunnin ajan, tai jos puskuri tyhjenee kolmesti minuutissa ja suotimen osuus on yli 10 %.
 - numpy ladataan vasta, kun ensimmäinen kaiutin saa muun kuin tasaisen soinnin. Muistia kuluu silloin noin 16 Mt lisää kehityskoneella [todettu].
 - **Muun automaation kuulutus** suoraan Music Assistantin kautta kuuluu soinnin läpi kuten musiikki. Klevran omat kuulutukset eivät.
-- Yhteyden katkettua sointi on vielä enintään 60 sekuntia käytössä. Jos hälytys tulee juuri silloin Music Assistantin kautta, se voi soida esivaimennuksen verran hiljempaa.
+- Yhteyden katkettua sointi on vielä enintään 45 sekuntia käytössä. Jos hälytys tulee juuri silloin Music Assistantin kautta, se voi soida hiljempaa, mutta 300–4 000 Hz:n alueella enintään 6 dB [todettu laskemalla kaikki 2 197 säätöyhdistelmää].
+- **Rajaus:** jos säätö vaimentaisi enemmän, liikutettu säädin pysähtyy viimeiseen sallittuun arvoon. Esimerkiksi basso +6 ja keskiäänet −6 eivät sovi yhteen. Sovellus näyttää todellisen arvon ja syyn.

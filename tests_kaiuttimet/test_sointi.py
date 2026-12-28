@@ -63,6 +63,31 @@ def test_taysi_taso_ei_leikkaudu(arvot):
         assert max(map(abs, ulos)) < 32767, hz
 
 
+def _pahin(arvot):
+    """Vaimennus hälytysalueella tiheämmin ja muilla taajuuksilla kuin koodin oma tarkistus."""
+    return max(-sointi.vahvistus_db(arvot, hz, t) - e for t in sointi.TAAJUUDET for e in (sointi.esivaimennus_db(arvot, t),) for hz in range(300, 4001, 90))
+
+
+def test_halytysalue_vaimenee_enintaan_kuusi_desibelia():
+    """🔴 Varatie tai kodin oma automaatio voi soittaa hälytyksen musiikkivirtana: mikään säätö ei saa hiljentää sitä enempää."""
+    assert _pahin((6, -6, 6)) > 8, "ilman rajausta vaimennus olisi liian suuri"
+    arvot = range(-6, 7)
+    kaikki = [(b, k, d) for b in arvot for k in arvot for d in arvot]
+    rajatut = {a: sointi.rajaa(a) for a in kaikki}
+    assert max(map(_pahin, set(rajatut.values()))) <= 6.1
+    assert all(abs(u) <= abs(v) and u * v >= 0 for a, t in rajatut.items() for u, v in zip(t, a)), "rajaus vain pienentää"
+    assert all(sointi.rajaa(t) == t for t in set(rajatut.values())), "rajattu arvo säilyy uudelleenkäynnistyksessä"
+    for valmis in ((0, 0, 0), BASSOA, (2, -1, -4), (-4, 3, 1), (6, 0, 0), (0, 6, 0), (0, 0, 6), (-6, 0, 0), (0, -6, 0), (0, 0, -6), (6, 0, 6), AARI):
+        assert rajatut[valmis] == valmis
+
+
+def test_vain_liikutettu_saadin_pysahtyy():
+    b, k, d = sointi.rajaa((6, -6, 0), (6, 0, 0))
+    assert (b, d) == (6, 0) and -6 < k <= 0
+    b, k, d = sointi.rajaa((6, -6, 0), (0, -6, 0))
+    assert (k, d) == (-6, 0) and 0 <= b < 6
+
+
 def test_palat_jatkuvat_ehjina_ja_pituus_sailyy():
     """Vaihtelevat palat = sama ääni kuin yhtenä palana, eikä yhtään näytettä lisää tai vähemmän."""
     r = random.Random(1)
@@ -238,7 +263,7 @@ async def test_rajapinta_tallennus_ja_ohitus(talo, bluez):
             ("halytys", lambda: setattr(palvelun.kuuluttaja, "palo", True), lambda: setattr(palvelun.kuuluttaja, "palo", False)),
             ("halytys", lambda: setattr(palvelun.kuuluttaja, "vesi", True), lambda: setattr(palvelun.kuuluttaja, "vesi", False)),
             ("kuulutus", lambda: setattr(palvelun.kuuluttaja, "virhe", "x"), lambda: setattr(palvelun.kuuluttaja, "virhe", None)),
-            ("yhteys", lambda: setattr(p, "_integraatio", time.monotonic() - 61), p.integraatio_kavi)):
+            ("yhteys", lambda: setattr(p, "_integraatio", time.monotonic() - 46), p.integraatio_kavi)):
         paalle()
         assert palvelun.sointi.nykyinen is None and palvelun.sointi_json()["tila"] == tila
         pois()
@@ -248,6 +273,15 @@ async def test_rajapinta_tallennus_ja_ohitus(talo, bluez):
         assert (await talo("POST", polku, vaara, **oikea))[0] == 400, vaara
     assert (await talo("POST", polku, {"vertaa": "ennen"}, **oikea))[1]["kaiutin"]["sointi"]["tila"] == "vertailu"
     assert (await talo("POST", polku, {"vertaa": "nyt"}, **oikea))[1]["kaiutin"]["sointi"]["tila"] == "paalla"
+    # 🔴 Liikaa vaimentava säätö: vastaus, tallennus ja soiva ääni ovat samat rajatut arvot, ja syy kerrotaan.
+    s = (await talo("POST", polku, {"basso": 6, "keski": -6, "diskantti": 6, "valinta": "bassoa"}, **oikea))[1]["kaiutin"]["sointi"]
+    saatu = tuple(s[n] for n in sointi.KENTAT)
+    assert saatu != (6, -6, 6) and _pahin(saatu) <= 6.1 and s["valinta"] is None and s["selite"] == sointi.RAJATTU
+    assert saatu == tuple(getattr(palvelun.tieto, n) for n in sointi.KENTAT) == palvelun._sointiarvot()
+    palvelun.rajattu_asti = 0.0
+    assert palvelun.sointi_json()["selite"] is None
+    s = (await talo("POST", polku, {**arvot, "valinta": "bassoa"}, **oikea))[1]["kaiutin"]["sointi"]
+    assert {n: s[n] for n in arvot} == arvot and s["valinta"] == "bassoa" and s["selite"] is None
     # Uudelleenkäynnistys muistaa soinnin.
     p._tallenna_nyt()
     p.asetukset.ingress = ("127.0.0.1",)
@@ -257,6 +291,8 @@ async def test_rajapinta_tallennus_ja_ohitus(talo, bluez):
     await odota(lambda: k2.sointi.tila == "yhteys", 5, "sointi ladattiin")
     talo.p.integraatio_kavi()
     assert k2.sointi.nykyinen is not None and k2.tieto.sointi_valinta == "bassoa"
+    k2.tieto.basso, k2.tieto.keski, k2.tieto.diskantti = 6, -6, 6      # tiedostossa vanha tai käsin muutettu arvo
+    assert _pahin(k2._sointiarvot()) <= 6.1
     k2.tieto.basso = "rikki"
     assert k2._sointiarvot() == (0, 0, 0)
 

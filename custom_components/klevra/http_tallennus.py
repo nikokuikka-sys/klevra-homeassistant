@@ -403,9 +403,10 @@ async def asetuksen_tila(hass, kaytto: str = ETAYHTEYS) -> dict:
     oma_kaytto = kaytto in (merkki.get("kaytot") or [])
     if (riittaa if kaytto == ETAYHTEYS else riittaa_silmukka)(kauppa.stable):
         return {"http_vaihe": "kunnossa"}
-    if on_oma(kauppa, merkki) and oma_kaytto:
-        if not _kaytossa(hass, kauppa):
-            return {"http_vaihe": "odottaa_kaynnistysta"}
+    if on_oma(kauppa, merkki) and oma_kaytto and not _kaytossa(hass, kauppa):
+        return {"http_vaihe": "odottaa_kaynnistysta"}
+    koe = await _koekayton_merkki(hass, kauppa)       # 🔴 sama tarkistus kuin vahvistuksessa: tila ei saa väittää muuta kuin vahti tekee
+    if koe is not None and kaytto in koe["kaytot"]:
         raja = getattr(kauppa, "revert_deadline", None)
         return {"http_vaihe": "odottaa_vahvistusta", "http_peruuntuu": raja.isoformat() if raja else None}
     if pending and not pending.get("error"):
