@@ -386,7 +386,9 @@ def vesi(lisaosa, **koti):
     return hass, pt
 
 
-def test_vesivuoto_lisaosan_aanitteena_ja_kuittaus_hiljentaa_ennen_kuulutusta():
+@pytest.mark.parametrize("tunti,taso", [(6, 60), (7, 70), (21, 70), (22, 60)])
+def test_vesivuoto_lisaosan_aanitteena_ja_kuittaus_hiljentaa_ennen_kuulutusta(monkeypatch, tunti, taso):
+    monkeypatch.setattr(T.P, "_tunti", lambda: tunti)
     l = Lisaosa(); l.valmis = True
     hass, pt = vesi(l)
     assert l.kutsut == [("vesi", None)] and l.tiedot == [{"avain": "vesivuoto", "huoneet": ["Kylpyhuone"], "voimakkuus": 80, "vali_s": 30}]
@@ -395,7 +397,7 @@ def test_vesivuoto_lisaosan_aanitteena_ja_kuittaus_hiljentaa_ennen_kuulutusta():
     assert l.kutsut == [("vesi", None)] * 2
     l.kutsut.clear()
     T.aja(hass, pt.kuittaa_vuoto([VUOTO]))
-    assert l.kutsut == [("vesi_ohi",), ("muu", T.P.KERRAN["halytys_kuitattu"])] and l.tiedot[-1]["avain"] == "halytys_kuitattu" and l.tiedot[-1]["voimakkuus"] == 60
+    assert l.kutsut == [("vesi_ohi",), ("muu", T.P.KERRAN["halytys_kuitattu"])] and l.tiedot[-1]["avain"] == "halytys_kuitattu" and l.tiedot[-1]["voimakkuus"] == taso
 
 
 def test_vesivuoto_puheella_kun_aanite_tai_laji_puuttuu():

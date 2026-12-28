@@ -253,3 +253,16 @@ Syyt: luvun 5 hylkäykset sekä `soittolistahaku_pois` (soittolistojen haku on o
 3 minuutissa, haku voi yhä jatkua), `peruttu`, `yhteys_katkesi`, `ma_ei_vastaa` ja `ma_virhe`.
 
 Spotifyn rajapinta antaa soittolistat ilman kansioita (`me/playlists`), joten Spotifyssa tehtyjä kansioita ei voi hakea.
+
+### Listan kappaleet (`musiikki_lista`, Niko 28.12.2026 klo 16.22)
+
+`music/sync` tuo listojen määrän, nimet ja kuvat, mutta ei kappaleita. Music Assistant 2.11.2 pitää kappaleet välimuistissa: koko listan 15 minuuttia ja
+Spotifyn sivut 3 tuntia, ja vanhentunutkin sivu annetaan vielä kerran. Klevra pyytää ne uudelleen (`playlist_tracks`, `force_refresh`), kun soittolista avataan.
+Lukuoikeus riittää, joten kytkintä tai vahvistusta ei tarvita, ja vaihtuu myös se, mitä lista soittaa.
+
+- Vastaus tulee heti nykyisestä muistista, ja haku tehdään taustalla: Music Assistant lähettää Spotifyyn yhden pyynnön kahdessa sekunnissa (ilman omaa Client ID:tä).
+- Soittolistan ensimmäinen sivu (`alku` 0) kertoo `haku`: `kaynnissa`, `valmis`, `virhe` tai `null`, ja `haettu`: viimeisin onnistunut haku (Unix-sekunnit) tai `null`.
+  Sovellus kysyy sivun uudelleen, kunnes `haku` ei ole `kaynnissa`. Aika on vain muistissa, joten uudelleenkäynnistyksen jälkeen se on `null`.
+- Avaus hakee enintään 5 minuutin välein. `tuore: true` (alas vetäminen) hakee heti, enintään 20 sekunnin välein. Sama lista haetaan kerran kerrallaan.
+- Kodissa on enintään kaksi hakua kerrallaan. Muut odottavat, ja viimeksi avattu lista on ensimmäisenä. Yhden haun aikaraja on 5 minuuttia.
+- Vanha sovellus saa uuden sisällön toisella avauksella.

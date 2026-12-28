@@ -61,6 +61,7 @@ class Kello:
 
 
 P.time = types.SimpleNamespace(time=lambda: Kello.t)
+P._tunti = lambda: 12
 
 
 class Tila:
