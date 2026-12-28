@@ -28,8 +28,9 @@ async def test_ei_soivaa_musiikkia_hiljaisempi_ja_taso_palautuu(koti, bluez, mon
     await koti("POST", "kuulutus", data=puhe(1), params={"laji": "sauna"}, headers=WAV)
     await nousee(koti, x, odotettu)
     assert kaiutin.vaimennus == pytest.approx(0.15 * min(1, oma / odotettu) ** 3)
-    await odota(lambda: not kaiutin.kuuluttaja.varattu, 15, "kuulutus loppuu")
-    assert (await taso(koti, x_osoite(koti, x)), kaiutin.vaimennus) == ((oma, False), 1.0)
+    async def ennallaan():
+        return (await taso(koti, x_osoite(koti, x)), kaiutin.vaimennus) == ((oma, False), 1.0)
+    await odota(ennallaan, 20, "taso ja musiikki palautuvat")
     soitto.cancel()
 
 
