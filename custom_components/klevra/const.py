@@ -384,6 +384,7 @@ HUONEEN_VALOT_OHITA_MAX = 50   # huoneen_valot: Varttivahdin ohitettavien valoje
 # äänenvoimakkuus Cast-laitteelle, jonka oma ääni on lukittu (kaiutin_yhdessa_aani), ja kotiverkon äänenvoimakkuuden vastaus kertoo laitteen tason (lahi.py).
 # Yhteissoiton kytkin poistaa Music Assistantin pysyvän eston (tila pois + katkennut), poissa oleva boksi on ei_vastaa, ja vastaamaton liitos perutaan ajoissa.
 # Verkosta hetkeksi kadonnut kaiutin palaa ryhmään itse (ei tv-boksi), ja musiikki_soittolistat kertoo, ketkä voivat soida yhdessä (soittimet[].ryhmaan).
+# 1.169.0 (Niko 28.12.2026 klo 15.15): poistetun kaiuttimen soitin pois myös Music Assistantista (kaiutinsiivous.py).
 LISAOSA_VERSIO = "1.169.0"
 #    HALLINTA 82 (Home 7, Home 1 18.12.2026; versionumero annetaan julkaisussa): lataus_aikataulu – laturin älylataus kotona
 #    (Shelly EVE01 HA:n kautta): virtaraja (number.*, A) ja latauskytkin (switch.*, SAMA laite) jaksoittain, enintään 6 h, palautus ja käsin-ohitus 2 h.

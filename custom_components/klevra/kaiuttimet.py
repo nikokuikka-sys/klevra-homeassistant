@@ -355,6 +355,7 @@ class Kaiuttimet:
         self.tunnetut = []            # [{tunnus, soitin, valmistaja, malli, nimi, kuuluu, selite}]: samojen kaiuttimien tunnistus kuulutuksessa
         self._loydot = {}             # loyto → {osoite, sovitin, nahty}
         self._lisatyt = {}            # Bluetooth-osoite → {tunnus, nimi, malli, sovitin}. 🔴 Vain muistissa, ei levylle eikä sovellukselle
+        self._siivous = None
         self._siirto = False          # osaako kaiutinlisäosa siirtää kaiuttimen toiselle sovittimelle
         self._tyo, self._vaihe, self._asennusvirhe = None, None, None
         self._kerattavat, self._saunat = {}, {}
@@ -686,7 +687,30 @@ class Kaiuttimet:
             return False
         if tunnisteet() != vanhat:
             await self._tallenna()
+        self._siivoa_poistetut()
         return True
+
+    # ── Poistetun kaiuttimen soitin pois Music Assistantista (kaiutinsiivous.py) ──
+    def _siivoa_poistetut(self, heti=()):
+        if self._siivous is None:
+            from .kaiutinsiivous import Kaiutinsiivous
+
+            self._siivous = Kaiutinsiivous(self.hass)
+        nykyiset = {x["tunnus"] for x in self.tunnetut}
+        try:
+            if heti or self._siivous.jaaneet(nykyiset):
+                self._tausta(self._siivoustyo(heti), "klevra_kaiuttimet_siivous")
+        except Exception as e:  # noqa: BLE001 — siivous ei saa estää kaiutinlistan päivitystä
+            _LOGGER.debug("Klevra-kaiuttimet: siivous ei onnistunut (%s)", type(e).__name__)
+
+    async def _siivoustyo(self, heti):
+        from .kaiutinsiivous import YRITYKSET_S
+
+        for odotus in YRITYKSET_S if heti else (0,):
+            await self._nuku(odotus)
+            nykyiset = {x["tunnus"] for x in self.tunnetut}
+            if self._luettu is None or not 0 <= self._kello() - self._luettu < TUORE_S or not await self._siivous.siivoa(nykyiset, set(heti) - nykyiset):
+                return
 
     async def _paivita_ajastettu(self, _nyt=None):
         try:
@@ -1032,6 +1056,7 @@ class Kaiuttimet:
             raise KaiutinVirhe("vahvista", "Vahvista ensin, että kaiutin unohdetaan.")
         await self._kutsu("DELETE", "/kaiuttimet/" + tunnus, {"vahvistus": True})
         await self._paivita_ajastettu()
+        self._siivoa_poistetut((tunnus,))
         return {"poistettu": tunnus}
 
     # ── Kuulutus suoraan kaiuttimiin ──

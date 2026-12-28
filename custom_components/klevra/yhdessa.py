@@ -206,6 +206,10 @@ class Yhdessa:
     async def soittimet(self):
         return await self._soittimet()
 
+    async def poista_soitin(self, pid):
+        """Soitin pois Music Assistantista (kaiutinsiivous.py). 🔴 Kutsuja on varmistanut, että se on Klevran oma ja poissa."""
+        await self._ma("config/players/remove", player_id=pid)
+
     async def jono(self, pid):
         return await self._ma("player_queues/get", queue_id=pid)
 
