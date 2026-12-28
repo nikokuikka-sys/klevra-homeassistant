@@ -128,7 +128,11 @@ def test_ei_sijaintia_kuvauksessa_eika_talteen():
     k.jasen("a", "Niko" * 20, "kotona", T)
     d = k.talteen()
     kuvaus = k.kuvaus()
-    assert set(kuvaus) == {"tila", "lahde", "muutettu", "paluu_aika", "automaattinen", "jasenet", "asetukset", "viimeisin"}
+    assert set(kuvaus) == {"tila", "lahde", "muutettu", "paluu_aika", "automaattinen", "jasenet", "asetukset", "viimeisin", "edellinen"}
+    k.jasen("a", "Niko", "poissa", T + 60)
+    k.aika(T + 86400)
+    k.jasen("a", "Niko", "kotona", T + 90000)
+    assert set(k.kuvaus()["edellinen"]) == {"tila", "muutettu"}  # vain tila ja aika
     assert set(kuvaus["jasenet"][0]) == {"id", "nimi", "tila", "muutettu"} and len(kuvaus["jasenet"][0]["nimi"]) == 40
     assert set(d["jasenet"]["a"]) == {"nimi", "tila", "muutettu"}
 
