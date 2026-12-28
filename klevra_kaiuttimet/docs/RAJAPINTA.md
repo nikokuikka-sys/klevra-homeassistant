@@ -211,7 +211,7 @@ ja mykistys palautuvat lopuksi.
 - `avain`, `kieli` (oletus `fi`) ja `huoneet` (JSON-rungossa lista, kyselyssä pilkulla erotettuina): valmis kuulutus levyltä. Vastauksen `valmis` kertoo, soiko se. Palossa hälytysääni soi heti, vaikka tiedosto
   puuttuu. Muissa lajeissa puuttuva tiedosto ilman puhetta on `aani_puuttuu`, eikä mitään soiteta. Poikkeus on `vesi`: virhe on sama, mutta kova merkkiääni soi ja toistuu.
 - `palo` keskeyttää muut kuulutukset, hiljentää musiikin kokonaan ja soittaa hälytysäänen ennen puhetta. Muut odottavat vuoroaan; palon aikana ne hylätään.
-  Musiikki pysyy hiljaa ja voimakkuus nostettuna `POST /api/v1/palo/ohi` -kutsuun asti, kuitenkin enintään `2 × vali_s + 30` s viimeisestä palokuulutuksesta (vähintään 90 s, ilman kenttää `vali_s` 630 s).
+  Musiikki pysyy hiljaa ja voimakkuus nostettuna `POST /api/v1/palo/ohi` -kutsuun asti, kuitenkin enintään 630 s viimeisestä palokuulutuksesta (0.3.1; vesivuoto `2 × vali_s + 30` s, vähintään 90 s).
   Lähetä palokuulutus uudelleen, kunnes hälytys kuitataan, ja kerro väli kentässä `vali_s` (10–300).
 - **Kriittinen kuulutus (0.3.0):** `palo` avaimella `palo_savu`, `palo_haka` tai `palo_kaasu` ja `vesi` avaimella `vesivuoto` soi yhtenä katkottomana äänenä:
   merkkiääni, palossa «Evac! Evac!», sitten suomi, ruotsi ja englanti (`kieli` ei vaikuta), jokaisen perässä huoneet. Se **toistuu 1,5 s tauoin**, kunnes `POST /palo/ohi` tai `POST /vesi/ohi`

@@ -17,7 +17,7 @@ from . import VERSIO, kuulutusaanet, radio, tarkistus
 from .aani import AaniVirhe, Ohjaus, Virta
 from .bluez import OSOITE, Bluetooth
 from .kunto import Laatu, Mittari, Suoritin, havainnot, teksti, wifi_kaytossa
-from .kuulutus import LAJIT, MERKIT, PALO_PITO_MIN_S, PALO_PITO_S, Kuulutus, Kuuluttaja, hiljaisuus
+from .kuulutus import LAJIT, MERKIT, PALO_PITO_S, PITO_MIN_S, Kuulutus, Kuuluttaja, hiljaisuus
 from .loki import harvaan, kunnossa
 from .pito import SELITE, Akkuvahti, Pito, heikko, kuuluu_kaiuttimeen
 from .soitin import VALMISTAJA, Soitin, uusi_tunniste
@@ -1027,8 +1027,9 @@ class Palvelu:
     # ── Kuulutukset ──
 
     @staticmethod
-    def _pito(vali_s):
-        return PALO_PITO_S if vali_s is None else max(PALO_PITO_MIN_S, 2 * vali_s + 30)
+    def _pito(vali_s, palo=False):
+        # 🔴 Palo soi Home Assistantin uudelleenkäynnistyksen yli (Niko 28.12.2026). Vesivuodolla on lyhyt raja.
+        return PALO_PITO_S if palo or vali_s is None else max(PITO_MIN_S, 2 * vali_s + 30)
 
     async def kuuluta(self, laji, voimakkuus=None, tunnukset=None, aani=None, vali_s=None, halytys="", avain=None, kieli="fi", huoneet=()):
         """`avain` = valmis kuulutus luettelosta. Se soi `aani`-äänen sijaan, jos tiedosto on."""
@@ -1048,7 +1049,7 @@ class Palvelu:
         voimassa = None
         if palo:
             # Musiikki ei saa palata kuulutusten välissä: pito kestää yhden väliin jääneenkin kuulutuksen yli.
-            self.palot[halytys] = time.monotonic() + self._pito(vali_s)
+            self.palot[halytys] = time.monotonic() + self._pito(vali_s, palo=True)
             if avain:
                 self._palotieto[halytys] = (avain, huoneet)
             else:
