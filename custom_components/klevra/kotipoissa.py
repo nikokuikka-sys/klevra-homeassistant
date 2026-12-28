@@ -21,14 +21,16 @@ from homeassistant.helpers.event import async_track_time_interval
 from homeassistant.helpers.storage import Store
 
 from . import suojatut
-from .kotipoissasaannot import KotiPoissa, KotiPoissaVirhe
+from .poissalaitteet_ha import PoissaLaitteet
+from . import poissalaitteet
+from .kotipoissasaannot import KotiPoissa, KotiPoissaVirhe, iso, tarkista_asetukset
 
 KOTIPOISSA_AVAIN = "klevra_kotipoissa"
 TILA_SANA = {"kotona": "Kotona", "poissa": "Poissa"}
 TOIMI_TAPAHTUMA = "klevra_kotipoissa_toimi"
 VALINTA_ID = "select.klevra_kotona_poissa"
 TOIMI_SANA = {"valot_pois": "valot pois", "lampo_alas": "lämpö alas", "lampo_palauta": "lämpö takaisin",
-              "halytin_poissa": "hälytin Poissa"}
+              "halytin_poissa": "hälytin Poissa", "laitteet_lahto": "valot", "laitteet_tulo": "valot päälle"}
 
 
 def toimien_viesti(tila, toimet):
@@ -51,21 +53,25 @@ class KotiPoissaHallinta:
         self.seuraajat = {}             # laite_id → device_tracker-entiteetti
         self.lisaa_seuraajat = None     # device_tracker-alustan async_add_entities
         self._purut = []
+        self.laitteet = PoissaLaitteet(hass, lambda: self.k, self.tallenna)
+        self._tila_ennen = self.k.tila
 
     async def lataa(self):
         self.k = KotiPoissa(await self._varasto.async_load())
+        self._tila_ennen = self.k.tila
         self._purut.append(async_track_time_interval(self.hass, self._tick, timedelta(seconds=30)))
 
     async def tallenna(self):
         await self._varasto.async_save(self.k.talteen())
 
     def lopeta(self):
+        self.laitteet.lopeta()
         for p in self._purut:
             p()
         self._purut = []
 
     def kuvaus(self):
-        return self.k.kuvaus(time.time())
+        return {**self.k.kuvaus(time.time()), **self.laitteet.kuvaus(iso)}
 
     # ── Pyynnöt ──────────────────────────────────────────────────────────────
 
@@ -74,14 +80,42 @@ class KotiPoissaHallinta:
         return self.kuvaus()
 
     async def aseta(self, asetukset):
+        if isinstance(asetukset, dict) and ({"valot"} | set(poissalaitteet.UUDET)) & set(asetukset):
+            self.laitteet.tarkista(tarkista_asetukset(asetukset, self.k.asetukset), self.k.asetukset)
         self.k.aseta(asetukset)
         await self.tallenna()
         return self.kuvaus()
 
-    async def lasnaolo(self, laite_id, nimi, tila):
-        toimet, uusi = self.k.jasen(laite_id, nimi, tila, time.time())
+    async def kokeile(self, suunta):
+        await self.laitteet.kokeile(suunta)
+        return self.kuvaus()
+
+    async def kokeile_lopeta(self):
+        await self.laitteet.palauta("keskeytetty")
+        return self.kuvaus()
+
+    async def lasnaolo(self, laite_id, nimi, tila, aika=None):
+        toimet, uusi = self.k.jasen(laite_id, nimi, tila, time.time(), aika)
         self._seuraaja(laite_id, uusi)
         await self._tee(toimet)
+        return self.kuvaus()
+
+    async def poista(self, laite_id):
+        """Omistaja poistaa vanhan puhelimen: jäsen ja sen `device_tracker` pois, ei toimia."""
+        from homeassistant.helpers import entity_registry as er
+
+        from .const import DOMAIN
+
+        self.k.poista_jasen(laite_id)
+        await self.tallenna()
+        e = self.seuraajat.pop(laite_id, None)
+        rekisteri = er.async_get(self.hass)
+        eid = rekisteri.async_get_entity_id("device_tracker", DOMAIN, "klevra_lasnaolo_" + laite_id)
+        if eid:
+            rekisteri.async_remove(eid)          # poistaa myös käynnissä olevan entiteetin
+        elif e is not None and e.hass is not None:
+            await e.async_remove()
+        self._paivita()
         return self.kuvaus()
 
     # ── Sisäiset ─────────────────────────────────────────────────────────────
@@ -99,6 +133,9 @@ class KotiPoissaHallinta:
 
     async def _tee(self, toimet):
         oli = self.k.tila
+        if self.k.tila != self._tila_ennen:
+            self._tila_ennen = self.k.tila
+            await self.laitteet.vaihtui(self.k.tila, any(laji.startswith("laitteet_") for laji, _ in toimet or []))
         tekstit, ok = [], True
         konteksti = Context()
         if toimet:
@@ -121,6 +158,8 @@ class KotiPoissaHallinta:
     async def _toimi(self, laji, arvo, konteksti=None):
         h = self.hass
         a = self.k.asetukset
+        if laji in ("laitteet_lahto", "laitteet_tulo"):
+            return await self.laitteet.siirtyma(laji.split("_")[1], konteksti)
         if laji == "valot_pois":
             kohteet = a["valot"] or [s.entity_id for s in h.states.async_all("light")]
             for domain in ("light", "switch"):
@@ -172,6 +211,8 @@ class KotiPoissaHallinta:
         toimet = self.k.aika(time.time())
         if toimet or (self.valinta is not None and self.valinta.current_option != TILA_SANA[self.k.tila]):
             self.hass.async_create_task(self._tee(toimet))
+        else:
+            self.hass.async_create_task(self.laitteet.tick(time.time()))
 
     @callback
     def _paivita(self):

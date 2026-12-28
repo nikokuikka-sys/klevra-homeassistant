@@ -1074,6 +1074,7 @@ class Klevrasilta:
             laji = attribuutit.henkilon_lahde(tila.attributes.get("source"), self.hass.states.get)
             if laji:
                 ulos["klevra_lahde"] = laji
+                ulos.pop("source", None)      # seuraajan tunnusta ei lueta missään
         if tila.entity_id.startswith("media_player."):
             # 🖼 HALLINTA 113: kesto/positio/sovellus/kuva-merkintä tarkistettuina; kuvaosoite ei lähde (mediakuva.kentat)
             from . import mediakuva
