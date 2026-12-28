@@ -378,23 +378,19 @@ async def shelly_tiedot(host, aikaraja=SHELLY_TUNNISTUS_AIKARAJA, portti=80):
 
 
 async def hae_shelly_macit(osoitteet_ja_prefixit, skanneri=None, tunnistaja=None):
-    """Shelly-haku kodin /24-aliverkosta: portti 80 auki → /shelly kertoo MAC:n. Palauttaa {osoite: mac} (vain sisäiseen vertailuun,
+    """Shelly-haku annetuista /24-aliverkoista, yksi kerrallaan: portti 80 auki → /shelly kertoo MAC:n. Palauttaa {osoite: mac} (vain sisäiseen vertailuun,
     ei sillan vastaukseen eikä lokiin)."""
     skanneri = skanneri or skannaa
     tunnistaja = tunnistaja or shelly_info
-    osoitteet, aliverkot, omat = [], [], set()
+    haettavat, nahdyt = [], set()
     for ip, prefix in osoitteet_ja_prefixit:
-        os_ = aliverkon_osoitteet(ip, prefix)
-        if not os_:
-            continue
-        omat.add(str(ip))
-        verkko = str(ipaddress.ip_network(f"{ip}/{max(24, min(int(prefix or 24), 30))}", strict=False))
-        if verkko not in aliverkot:
-            aliverkot.append(verkko)
-            osoitteet.extend(h for h in os_ if h not in omat and h not in osoitteet)
-    osoitteet = osoitteet[:ALIVERKKO_MAX * 2]
-    auki = await skanneri(osoitteet, 80, None, kokeile=_portti_auki) if osoitteet else []
-    ulos = {}
+        os_ = [h for h in aliverkon_osoitteet(ip, prefix) if h not in nahdyt]
+        nahdyt.update(os_)
+        if os_:
+            haettavat.append(os_)
+    ulos, auki = {}, []
+    for os_ in haettavat[:4]:
+        auki.extend(await skanneri(os_, 80, None, kokeile=_portti_auki))
     for host in auki:
         mac = await tunnistaja(host)
         if mac:

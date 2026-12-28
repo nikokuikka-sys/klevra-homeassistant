@@ -4,6 +4,7 @@ Kun laite (`SEURATTAVAT`: Vallox ja Shelly) saa reitittimeltä uuden IP-osoittee
 cannot_connect. Vahti toimii näin:
   1. Kun entry on ladattuna ja laite vastaa, vahti kirjaa laitteen tunnisteen (MAC /proc/net/arp:sta) ja osoitteen muistiin.
   2. Jos entry on ollut kauemmin kuin `EI_KAYNNISSA_MIN` minuuttia ei-ladattuna, tehdään YKSI haku kodin /24-aliverkkoon (laitehaku.hae).
+     Shelly haetaan myös niistä /24-alueista, joilla kodin muut Shellyt ovat käynnissä.
   3. Vain löytö, jonka MAC on SAMA kuin kirjattu, kelpaa: silloin entryn `host` vaihdetaan, entry ladataan uudelleen ja muutos kirjataan lokiin.
      Ei tunnistetta tai ei täsmäävää löytöä → ei tehdä mitään (ei arvata laitetta).
 🔴 Haku enintään kerran per entry `HAUN_VALI_MIN` minuutissa; ei taustaskannausta muuten. MAC ei lähde kodista (ei lokiin, ei sillan vastaukseen).
@@ -18,6 +19,7 @@ import time
 SEURATTAVAT = ("vallox", "shelly")
 EI_KAYNNISSA_MIN = 10
 HAUN_VALI_MIN = 30
+HAUN_VALI_POISSA_MIN = 120   # yli vuorokauden poissa ollut laite: harvemmin, jotta pysyvästi poistettu ei kuormita verkkoa
 LOKI_MAX = 20
 ODOTUS_MAX_S = 7 * 86400   # suorien toimintojen osoitepäivitystä yritetään enintään viikon
 _MAC = re.compile(r"^[0-9a-f]{2}(:[0-9a-f]{2}){5}$")
@@ -48,7 +50,7 @@ def tarvitaanko_haku(kirjaus, tila, ei_kaynnissa_s, viime_haku_s, nyt_s):
         return False
     if tila == "loaded" or ei_kaynnissa_s is None or ei_kaynnissa_s < EI_KAYNNISSA_MIN * 60:
         return False
-    return viime_haku_s is None or nyt_s - viime_haku_s >= HAUN_VALI_MIN * 60
+    return viime_haku_s is None or nyt_s - viime_haku_s >= (HAUN_VALI_POISSA_MIN if ei_kaynnissa_s > 86400 else HAUN_VALI_MIN) * 60
 
 
 def valitse_uusi_osoite(kirjaus, loydetyt, arp):
@@ -88,6 +90,33 @@ async def aliverkot(hass):
     except Exception:  # noqa: BLE001
         return []
     return osoitteet
+
+
+#: Osoitealueita yhdessä Shelly-haussa enintään (HA:n oma ja kodin muiden Shellyjen).
+VERKKOJA_MAX = 4
+
+
+async def shelly_aliverkot(hass):
+    """Kuten `aliverkot`, ja lisäksi alueet, joilla kodin muut Shellyt ovat juuri nyt käynnissä (Niko 28.12.2026, koti B: osa Shellyistä
+    sai reitittimeltä osoitteen viereisestä /24:stä, eikä haku HA:n omasta /24:stä löytänyt siirtynyttä kytkintä)."""
+    from . import laitehaku
+
+    ulos = list(await aliverkot(hass))
+    nahdyt = set()
+    for ip, _p in ulos:
+        nahdyt.add(str(ip).rpartition(".")[0])
+    for e in hass.config_entries.async_entries("shelly"):
+        if str(getattr(e.state, "value", e.state)) != "loaded":
+            continue
+        host = str((e.data or {}).get("host") or "")
+        alue = host.rpartition(".")[0]
+        if alue in nahdyt or not laitehaku.aliverkon_osoitteet(host, 24):
+            continue   # sama alue, nimi osoitteen sijaan, julkinen tai Dockerin osoite
+        if len(nahdyt) >= VERKKOJA_MAX:
+            break
+        nahdyt.add(alue)
+        ulos.append((f"{alue}.0", 24))   # koko alue: siirtynyt laite voi olla saanut juuri tämän Shellyn vanhan osoitteen
+    return ulos
 
 
 def entry_mykka(hass, entry_id):
@@ -267,7 +296,7 @@ class IpVahti:
                 self.hass.async_create_task(self.hass.config_entries.async_reload(entry.entry_id))
                 tapahtuma = "ladattu_uudelleen"
             else:
-                osoitteet = await aliverkot(self.hass)
+                osoitteet = await shelly_aliverkot(self.hass)
                 if osoitteet and valitse_shelly_osoite(kirjaus, await laitehaku.hae_shelly_macit(osoitteet)):
                     tapahtuma = "osoite_muuttunut"
             if tapahtuma:
@@ -281,7 +310,7 @@ class IpVahti:
     async def _vaihda(self, entry, kirjaus):
         from . import laitehaku
 
-        osoitteet = await aliverkot(self.hass)
+        osoitteet = await (shelly_aliverkot if entry.domain == "shelly" else aliverkot)(self.hass)
         if not osoitteet:
             return False
         if entry.domain == "shelly":
