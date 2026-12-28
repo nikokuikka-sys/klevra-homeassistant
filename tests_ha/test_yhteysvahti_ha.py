@@ -53,7 +53,7 @@ def y(hass, tmp_path, monkeypatch, koti, palvelin, pika):
     monkeypatch.setattr(V.Yhteysvahti, "_hae", lambda s, *a: e.hae(s, *a))
     monkeypatch.setattr(V, "_kello", lambda: e.kello)
     monkeypatch.setattr(V.Yhteysvahti, "_aja", lambda s: asyncio.sleep(0))      # tikit ajetaan testistä
-    monkeypatch.setattr(AP.AutoPaivitys, "_restart_myohemmin", lambda s, alku, viive=0, heti=False: hass.async_create_task(s._restart_jos_saa(alku, heti)))
+    monkeypatch.setattr(AP.AutoPaivitys, "_restart_myohemmin", lambda s, alku, viive=0, heti=False, palautus=False: hass.async_create_task(s._restart_jos_saa(alku, heti, palautus)))
 
     async def levylle(s):
         Path(hass.config.path(".storage", "klevra.autopaivitys")).write_text(json.dumps({"data": {"asetukset": s.asetukset, **s.tila}}))
@@ -158,6 +158,16 @@ async def test_este_lykkaa(hass, palvelin, y):
     assert y.versio() == NYT and not y.restart
     y.este = []
     await y.minuutit(1)
+    await hass.async_block_till_done()
+    assert y.versio() == VANHA and y.restart == [1]
+
+
+async def test_palautus_ei_odota_toista_asennusta(hass, palvelin, y):
+    """🔴 Katselmus 28.12.2026: vanhentunut `in_progress` ei saa estää palautusta eikä sen käynnistystä."""
+    await alku(hass, palvelin, y)
+    hass.states.async_set("update.shelly_firmware", "on", {"in_progress": True})
+    y.este = ["paivitys_kesken"]
+    await y.minuutit(16)
     await hass.async_block_till_done()
     assert y.versio() == VANHA and y.restart == [1]
 

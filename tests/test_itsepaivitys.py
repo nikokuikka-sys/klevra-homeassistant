@@ -233,10 +233,10 @@ def _h(tmp_path, monkeypatch, data, status=200, content_length=None):
     h = hallinta.Hallinta(hass)
     kaynnistykset = []
 
-    async def kaynnista(_t):
+    def kaynnista():
         kaynnistykset.append(1)
-        return {}
-    h._kaynnista_uudelleen = kaynnista
+        return {"kaynnistyy_s": 5}
+    h._kaynnista_heti = kaynnista
     monkeypatch.setattr(I, "tuontitesti", lambda juuri: None)
     return h, haetut, kaynnistykset
 
@@ -331,10 +331,10 @@ def _h_osoitteittain(tmp_path, monkeypatch, data, tilat):
     h = hallinta.Hallinta(hass)
     kaynnistykset = []
 
-    async def kaynnista(_t):
+    def kaynnista():
         kaynnistykset.append(1)
-        return {}
-    h._kaynnista_uudelleen = kaynnista
+        return {"kaynnistyy_s": 5}
+    h._kaynnista_heti = kaynnista
     monkeypatch.setattr(I, "tuontitesti", lambda juuri: None)
     return h, haetut, kaynnistykset
 
@@ -365,6 +365,20 @@ def test_itsepaivita_kumpikaan_osoite_ei_vastaa_ei_muutoksia(tmp_path, monkeypat
     with pytest.raises(hallinta.Hylatty) as e:
         asyncio.run(h._itsepaivita({"versio": "9.0.0", "sha256": sha(d)}))
     assert str(e.value) == "paketti_ei_saatavilla" and e.value.tiedot == {"status": 404} and len(haetut) == 2 and k == []
+
+
+def test_palautuksen_aika_alkaa_uuden_version_ensimmaisesta_kaynnistyksesta(tmp_path):
+    """🔴 Home Assistant käynnistyi vasta tuntien päästä vaihdosta (este tai sähkökatko): automaattinen palautus on yhä päällä."""
+    I.kirjoita_merkki(tmp_path, "9.0.0", "8.0.0", 1000)
+    I.merkitse_kaynnistys(tmp_path, "8.0.0", 90000)                          # vanha koodi ladattiin uudelleen: ei vaikutusta
+    assert not I.tuore_paivitys(tmp_path, "9.0.0", 90000)
+    I.merkitse_kaynnistys(tmp_path, "9.0.0", 90000)
+    assert I.tuore_paivitys(tmp_path, "9.0.0", 90000) and I.lue_merkki(tmp_path)["edellinen"] == "8.0.0"
+    I.merkitse_kaynnistys(tmp_path, "9.0.0", 90000 + 3600)                   # vain ensimmäinen: aikaraja ei veny loputtomiin
+    assert not I.tuore_paivitys(tmp_path, "9.0.0", 90000 + 3600)
+    I.virkista_merkki(tmp_path, 90000 + 3600)
+    I.merkitse_kaynnistys(tmp_path, "9.0.0", 90000 + 7200)
+    assert not I.tuore_paivitys(tmp_path, "9.0.0", 90000 + 7200)
 
 
 def test_merkin_virkistys_siirtaa_vain_ajan(tmp_path):

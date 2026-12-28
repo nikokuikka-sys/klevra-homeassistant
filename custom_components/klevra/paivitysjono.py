@@ -7,6 +7,8 @@ käynnistyi uudelleen kesken Kaiuttimien asennuksen, ja Päivitykset-sivulle jä
   · `odota_vuoroa()`: uudelleenkäynnistyksen vaativa asennus (Home Assistant, käyttöjärjestelmä, Supervisor, HACS) odottaa muita, ja muut
     odottavat käynnissä olevaa Home Assistantin päivitystä.
   · `kaynnista_vuorollaan()`: Home Assistantin uudelleenkäynnistys odottaa keskeneräisiä asennuksia, enintään ODOTUS_MAX_S.
+  · Klevran oma päivitys odottaa vuoroaan ENNEN tiedostojen vaihtoa (hallinta._itsepaivita), ja vaihdon jälkeen käynnistetään heti
+    (`kaynnista_heti`). Edellisen version palautus ei odota.
   · `Paivitysjono`: jonon lukot ja asennusten tila myös levyllä. `selvita()` ratkaisee uudelleenkäynnistyksen jälkeen jokaisen kesken jääneen:
     valmistui, jatkuu yhä tai keskeytyi («peruttu», jolloin rivillä on syy ja päivityksen voi aloittaa uudelleen).
 
@@ -26,6 +28,9 @@ _LOGGER = logging.getLogger(__name__)
 
 AVAIN = "klevra_paivitysjono"
 KAYNNISTYS = "klevra_kaynnistys_odottaa"
+#: Uudelleenkäynnistys on juuri tulossa (Klevran tiedostot vaihdetaan tai vaihdettiin): uusia asennuksia ei aloiteta. Arvo = voimassa asti.
+KAYNNISTYY = "klevra_kaynnistyy"
+KAYNNISTYY_S = 180
 #: Näin kauan toista asennusta odotetaan (laitteessa rakennettava sovellus voi kestää kymmeniä minuutteja).
 ODOTUS_MAX_S = 3600
 ODOTUS_VALI_S = 10
@@ -107,7 +112,7 @@ def kopio_kaynnissa(hass) -> bool:
 
 def kaynnistava(hass, eid: str) -> bool:
     """Vaatiiko kohteen päivitys Home Assistantin uudelleenkäynnistyksen (tai tekeekö se sen itse)?"""
-    if eid.startswith("hacs:"):
+    if eid.startswith("hacs:") or eid == PT.ITSE:
         return True
     k = kohde(hass, eid)
     if k is not None:
@@ -161,11 +166,44 @@ async def kesken(hass, tulokset=None, oma=None, vain_jarjestelma=False) -> list:
     return sorted(set(ulos))
 
 
+def varaa_kaynnistys(hass, varaa=True) -> None:
+    """Käynnistys tulee heti: `odota_vuoroa` ei päästä uutta asennusta alkamaan. Raukeaa itse, jos Home Assistant ei käynnistynytkään."""
+    data = getattr(hass, "data", None)
+    if isinstance(data, dict):
+        data.pop(KAYNNISTYY, None)
+        if varaa:
+            data[KAYNNISTYY] = time.monotonic() + KAYNNISTYY_S
+
+
+def kaynnistyy(hass) -> bool:
+    data = getattr(hass, "data", None)
+    return isinstance(data, dict) and time.monotonic() < data.get(KAYNNISTYY, 0)
+
+
+async def virkista(hass) -> None:
+    """Itsepäivityksen palautus (itsepaivitys.tuore_paivitys) laskee aikaa merkistä: odotus ei saa kuluttaa sitä. Ei koskaan heitä."""
+    from pathlib import Path
+
+    from . import itsepaivitys as I
+
+    try:
+        await hass.async_add_executor_job(I.virkista_merkki, Path(hass.config.path(".klevra_paivitys")))
+    except Exception as e:  # noqa: BLE001 — merkin virhe ei saa estää käynnistystä
+        _LOGGER.debug("Klevra: itsepäivityksen merkkiä ei virkistetty (%s)", type(e).__name__)
+
+
+async def kaynnista_heti(hass) -> None:
+    """Uudelleenkäynnistys ilman jonoa: tiedostot on jo vaihdettu, tai edellinen versio palautettiin."""
+    varaa_kaynnistys(hass)
+    await virkista(hass)
+    await hass.services.async_call("homeassistant", "restart", {}, blocking=False)
+
+
 async def odota_vuoroa(hass, tulokset, eid: str) -> bool:
     """Odota, kunnes asennus saa alkaa. False = Supervisorin työ oli yhä kesken enimmäisajan jälkeen."""
     jarj, alku = kaynnistava(hass, eid), time.monotonic()
     while True:
-        muut = await kesken(hass, tulokset, eid, vain_jarjestelma=not jarj)
+        muut = await kesken(hass, tulokset, eid, vain_jarjestelma=not jarj) or (["kaynnistys"] if kaynnistyy(hass) else [])
         if not muut:
             tulokset.odottaa(eid, False, time.time())
             return True
@@ -176,7 +214,7 @@ async def odota_vuoroa(hass, tulokset, eid: str) -> bool:
         await asyncio.sleep(ODOTUS_VALI_S)
 
 
-async def kaynnista_vuorollaan(hass, tulokset=None, ennen=None) -> bool:
+async def kaynnista_vuorollaan(hass, tulokset=None) -> bool:
     """Home Assistantin uudelleenkäynnistys, kun mikään asennus ei ole kesken. False = toinen pyyntö odottaa jo vuoroaan.
 
     Enimmäisajan jälkeen käynnistetään silti: käyttäjä pyysi sitä, eikä Home Assistantin käynnistys keskeytä Supervisorin työtä."""
@@ -188,6 +226,7 @@ async def kaynnista_vuorollaan(hass, tulokset=None, ennen=None) -> bool:
     try:
         alku = time.monotonic()
         while True:
+            await virkista(hass)          # joka kierroksella: Home Assistant voi käynnistyä odotuksen aikana muualta
             try:
                 muut = await kesken(hass, tulokset)
             except Exception as e:  # noqa: BLE001 — tarkistuksen virhe ei saa estää käyttäjän pyytämää käynnistystä
@@ -199,8 +238,7 @@ async def kaynnista_vuorollaan(hass, tulokset=None, ennen=None) -> bool:
                 _LOGGER.warning("Klevra: asennus on yhä kesken, mutta Home Assistant käynnistetään uudelleen")
                 break
             await asyncio.sleep(ODOTUS_VALI_S)
-        if ennen is not None:
-            await ennen()
+        await virkista(hass)
         await hass.services.async_call("homeassistant", "restart", {}, blocking=False)
         return True
     finally:
@@ -260,7 +298,8 @@ class Paivitysjono:
         self._varasto.async_delay_save(lambda: {"asennukset": self.tulokset.levylle()}, 0)
 
     async def selvita(self, eid: str, versio=None):
-        """Yksi kesken jäänyt asennus: onnistui, jatkuu (odotetaan) tai keskeytyi. `versio(eid)` = asennettu versio (HACS-repot)."""
+        """Yksi kesken jäänyt asennus: onnistui, jatkuu (odotetaan niin kauan kuin Supervisor tekee työtä) tai keskeytyi.
+        🔴 Supervisorin tilaa ei saada → tilaa ei tiedetä, eikä asennusta sanota keskeytyneeksi. Pitkän epätietoisuuden jälkeen tieto unohtuu. `versio(eid)` = asennettu versio (HACS-repot)."""
         t = self.tulokset
         tavoite = (t.hae(eid) or {}).get("tavoite")
         alku = hiljaa = time.monotonic()
@@ -273,12 +312,22 @@ class Paivitysjono:
                 return
             tyot = await supervisorin_tyot(self.hass)
             k = kohde(self.hass, eid)
-            jatkuu = k in tyot if (tyot is not None and k is not None) else _paalla(st)
+            sovellus = k is not None
+            tuntematon = sovellus and tyot is None
+            jatkuu = k in tyot if (sovellus and not tuntematon) else _paalla(st)
             kello = time.monotonic()
             if not getattr(self.hass, "is_running", True):
                 alku = hiljaa = kello                       # Home Assistant käynnistyy yhä: laitteet ja HACS eivät ole vielä mukana
+            elif tuntematon:
+                hiljaa = kello
+                if kello - alku >= PT.AIKARAJA_S:
+                    _LOGGER.warning("Klevra: päivityksen %s lopputulosta ei saatu selville, koska Supervisor ei vastaa", eid)
+                    t.unohda(eid)
+                    return
             elif jatkuu and kello - alku < PT.AIKARAJA_S:
                 hiljaa, jatkui = kello, True
+                if sovellus:
+                    alku = kello                            # Supervisorin työ on aito: seuranta jatkuu, kunnes se päättyy
             elif kello - hiljaa >= PALUU_ODOTUS_S or kello - alku >= PT.AIKARAJA_S:
                 _LOGGER.warning("Klevra: päivitys %s jäi kesken Home Assistantin uudelleenkäynnistyksessä", eid)
                 t.loppu(eid, False, "aikaraja" if jatkuu else "peruttu", time.time(), nyt)

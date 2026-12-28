@@ -224,7 +224,7 @@ def test_itse_tieto_tarkistetaan_ja_rivi_vain_ilman_entiteettia():
 def _itse(monkeypatch, koti, hylkaa=None):
     kutsut = []
 
-    async def itsepaivita(self, tiedot, kaynnista=None):
+    async def itsepaivita(self, tiedot, kaynnista=None, esteet=None):
         kutsut.append(dict(tiedot))
         if kaynnista:
             kaynnista()

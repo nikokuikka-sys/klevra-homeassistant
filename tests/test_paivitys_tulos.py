@@ -327,9 +327,9 @@ def _era_koti(kaytos=None):
     PV = _lataa("paivitysvahti")
     alku = PV.lue_rivit
 
-    def ryhmilla(hass, tulokset=None):
+    def ryhmilla(hass, tulokset=None, levylla=None):
         # Testissä ei ole rekisteriä (alusta puuttuu), joten HA:n oma rivi merkitään kuten rekisteri tekisi (platform hassio → «ha»).
-        return [{**r, "ryhma": "ha"} if r["entiteetti"] == "update.home_assistant_core_update" else r for r in alku(hass, tulokset)]
+        return [{**r, "ryhma": "ha"} if r["entiteetti"] == "update.home_assistant_core_update" else r for r in alku(hass, tulokset, levylla)]
     PV.lue_rivit = ryhmilla
     # laitteen muut entiteetit: E2:n kytkin on päällä (varattu), E:llä ja E3:lla ei kuormaa, vain luku -rivi ohitetaan ennen tilatarkistusta
     laitteet = {E: [("switch.lammitin", "off", {})], E2: [("switch.sauna", "on", {})], E3: [("switch.vapaa", "off", {})],

@@ -187,9 +187,9 @@ class Yhteysvahti:
         return await self._palauta()
 
     def _esteet(self):
-        from .autopaivitys import heti_esteet
+        from .autopaivitys import palautuksen_esteet
 
-        return heti_esteet(self.hass)
+        return palautuksen_esteet(self.hass)
 
     async def _palauta(self) -> bool:
         if self._valmis:
@@ -217,7 +217,8 @@ class Yhteysvahti:
             await self._peru_kirjaus(auto)
             return True
         _LOGGER.warning("Klevra %s ei saanut yhteyttä palvelimeen %d minuutissa: palautettiin %s, Home Assistant käynnistyy uudelleen", uusi, RAJA_S // 60, palautettu)
-        auto._restart_myohemmin(time.time(), 5, heti=True)      # esteet tarkistetaan vielä kerran juuri ennen käynnistystä
+        # esteet tarkistetaan vielä kerran juuri ennen käynnistystä, mutta palautus ei odota muita asennuksia
+        auto._restart_myohemmin(time.time(), 5, heti=True, palautus=True)
         return True
 
     async def _kirjaa(self, auto, uusi, vanha):

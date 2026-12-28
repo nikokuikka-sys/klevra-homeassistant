@@ -283,6 +283,11 @@ def heti_esteet(hass, nyt: float | None = None, hiljaa_s: float = HETI_HILJAA_S)
     return sorted(set(syyt))
 
 
+def palautuksen_esteet(hass) -> list:
+    """Edellisen version palautus ei odota muita asennuksia, ja vanhentunut `in_progress` estäisi sen pysyvästi. Muut esteet ennallaan."""
+    return [x for x in heti_esteet(hass) if x != "paivitys_kesken"]
+
+
 async def esteet_ja_asennukset(hass, syyt: list) -> list:
     """`esteet()` + keskeneräiset asennukset (paivitysjono.kesken): myös Supervisorin työt, Klevran omat asennukset ja varmuuskopio.
     Vanhentunut `in_progress` (Supervisorilla ei ole työtä) ei estä. Tarkistuksen virhe jättää alkuperäiset esteet voimaan."""
@@ -451,8 +456,8 @@ class AutoPaivitys:
             # HACS lataa tiedostot; uusi koodi tulee käyttöön vasta uudelleenkäynnistyksessä (ks. hallinta._paivita).
             self._restart_myohemmin(_nyt(), heti=k["tapa"] == "heti")
 
-    def _restart_myohemmin(self, alku: float, viive: float = RESTART_VIIVE_S, heti: bool = False):
-        self.hass.loop.call_later(viive, lambda: self.hass.async_create_task(self._restart_jos_saa(alku, heti)))
+    def _restart_myohemmin(self, alku: float, viive: float = RESTART_VIIVE_S, heti: bool = False, palautus: bool = False):
+        self.hass.loop.call_later(viive, lambda: self.hass.async_create_task(self._restart_jos_saa(alku, heti, palautus)))
 
     async def _hacs_tarkistus(self, rivit, tieto):
         """⚡ HACS-koti: HACS tarkistaa uudet versiot harvoin, joten heti-päivitys pyytää sen kerran per versio (homeassistant.update_entity)."""
@@ -467,31 +472,44 @@ class AutoPaivitys:
         except Exception:  # noqa: BLE001 — HACS ei vastaa: seuraava versio yrittää uudelleen
             pass
 
-    async def _restart_jos_saa(self, alku: float, heti: bool = False):
+    async def _restart_jos_saa(self, alku: float, heti: bool = False, palautus: bool = False):
         """🔴 Esteet tarkistetaan UUDESTAAN juuri ennen HA:n uudelleenkäynnistystä (Home 1 19.12.2026): 90 s asennuksen jälkeen voi olla
         viritetty hälytin, sauna tai käynnissä oleva hallintatehtävä. Este → yritetään uudelleen LYKKAYS_S välein; max LYKKAYS_MAX_S, sitten
         ei käynnistetä (uusi koodi tulee käyttöön seuraavassa käynnistyksessä, eikä tämä pakota sitä)."""
-        syyt = await esteet_ja_asennukset(self.hass, heti_esteet(self.hass) if heti else esteet(self.hass))
+        from . import paivitysjono as J
+
+        await J.virkista(self.hass)           # tiedostot on voitu jo vaihtaa: palautuksen aikaraja ei kulu lykkäyksen aikana
+        if palautus:
+            syyt = palautuksen_esteet(self.hass)
+        else:
+            syyt = await esteet_ja_asennukset(self.hass, heti_esteet(self.hass) if heti else esteet(self.hass))
         if syyt:
             self.viimeisin_este = syyt
             if _nyt() - alku < RESTART_LYKKAYS_MAX_S:
-                self._restart_myohemmin(alku, RESTART_LYKKAYS_S, heti)
+                self._restart_myohemmin(alku, RESTART_LYKKAYS_S, heti, palautus)
             return
-        from .hallinta import Hallinta
-
-        await Hallinta(self.hass)._virkista_merkki()
-        await self.hass.services.async_call("homeassistant", "restart", {}, blocking=False)
+        await J.kaynnista_heti(self.hass)
 
     async def _itsepaivita(self, k, tieto, nyt):
         """🌙 Oma itsepäivitys (hallinta._itsepaivita): samat tarkistukset kuin käsin, ja se käynnistää HA:n itse (5 s).
         Hylkäys (mikä tahansa syykoodi) = epäonnistunut versio: ei uutta yritystä samalle versiolle, ilmoitus heti."""
         from .hallinta import Hallinta
 
+        heti = k.get("tapa") == "heti"
+
+        def esteet_nyt():
+            """Lataus ja tuontitesti kestävät minuutteja: esteet uudelleen ennen tiedostojen vaihtoa. Asennukset tarkistaa _itsepaivita itse."""
+            return [x for x in (heti_esteet(self.hass) if heti else esteet(self.hass)) if x != "paivitys_kesken"]
+
         try:
             await Hallinta(self.hass)._itsepaivita({"versio": tieto["versio"], "sha256": tieto["sha256"]},
-                                                   kaynnista=lambda: self._restart_myohemmin(_nyt(), 5, k.get("tapa") == "heti"))
+                                                   kaynnista=lambda: self._restart_myohemmin(_nyt(), 5, heti), esteet=esteet_nyt)
         except Exception as e:  # noqa: BLE001 — Hylatty tai odottamaton virhe: ei asennettu
             self.tila["kesken"] = None
+            if str(e) == "asennus_kaynnissa":      # este alkoi latauksen aikana: tiedostoja ei vaihdettu, seuraava kierros yrittää uudelleen
+                self.viimeisin_este = esteet_nyt() or ["paivitys_kesken"]
+                await self.tallenna()
+                return
             self._kirjaa({**k, "syy": str(e)[:60]}, "virhe")
             self.tila["epaonnistuneet"][k["entiteetti"]] = k["uusi"]
             self.ilmoitukset = (self.ilmoitukset + [virheilmoitus(k, nyt, str(e))])[-10:]

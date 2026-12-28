@@ -27,6 +27,9 @@ ENTITEETTEJA_MAX = 200
 SYYT = ("aikaraja", "laite_ei_vastaa", "laite_nukkuu", "tunnistautuminen", "asennus_epaonnistui", "versio_ei_vaihtunut",
         "ei_asennettavissa", "peruttu", "varmuuskopio_kesken")
 
+#: Klevran oma itsepäivitys tulosmuistissa: vain muistissa, ei levyllä eikä rivinä.
+ITSE = "klevra.itsepaivitys"
+
 _juokseva = itertools.count(1)
 
 
@@ -75,6 +78,8 @@ class Tulokset:
         """Keskeneräiset ja epäonnistuneet. 🔴 «peruttu» tallentuu keskeneräisenä: Home Assistant sammuu, ja asennus voi jatkua Supervisorissa."""
         ulos = {}
         for eid, t in self._t.items():
+            if eid == ITSE:
+                continue
             if t["tila"] == "kaynnissa" or (t["syy"] == "peruttu" and not t.get("palautettu")):
                 ulos[eid] = {**t, "tila": "kaynnissa", "syy": None, "paattyi": None}
             elif t["tila"] == "epaonnistui":
@@ -128,6 +133,11 @@ class Tulokset:
         t.update(tila="onnistui" if onnistui else "epaonnistui", syy=None if onnistui else (syy if syy in SYYT else "asennus_epaonnistui"),
                  paattyi=int(nyt), jalkeen=None if jalkeen is None else str(jalkeen))
         self.muuttui()
+
+    def unohda(self, eid: str) -> None:
+        """Lopputulosta ei tiedetä tai sitä ei näytetä: rivi kertoo vain entiteetin oman tilan."""
+        if self._t.pop(eid, None) is not None:
+            self.muuttui()
 
     def hae(self, eid: str):
         t = self._t.get(eid)

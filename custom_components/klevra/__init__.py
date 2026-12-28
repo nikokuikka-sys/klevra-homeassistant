@@ -174,11 +174,22 @@ async def async_setup_entry(hass, entry):
     from .const import LISAOSA_VERSIO as _VERSIO
 
     tyo = Path(hass.config.path(".klevra_paivitys"))
+
+    async def merkitse():
+        """Palautuksen aikaraja alkaa ensimmäisestä käynnistysyrityksestä. 🔴 Vasta yrityksen jälkeen: odotus ennen sitä vaihtaisi, kumpi
+        kahdesta merkinnästä ehtii hallintojen omistajaksi (yksimerkinta.py)."""
+        try:
+            await hass.async_add_executor_job(I.merkitse_kaynnistys, tyo, _VERSIO)
+        except Exception as e:  # noqa: BLE001 — esim. levy täynnä: palautuksen aika lasketaan vaihdosta
+            _LOGGER.warning("Klevra: päivityksen merkkiä ei voitu kirjoittaa (%s)", type(e).__name__)
+
     try:
         tulos = await _async_setup_entry_sisus(hass, entry)
     except (ConfigEntryNotReady, ConfigEntryAuthFailed):
+        await merkitse()
         raise
     except Exception:
+        await merkitse()
         if await hass.async_add_executor_job(I.tuore_paivitys, tyo, _VERSIO):
             try:
                 await hass.async_add_executor_job(I.palauta, Path(hass.config.path("custom_components")), tyo)

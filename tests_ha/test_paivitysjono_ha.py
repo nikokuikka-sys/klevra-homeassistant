@@ -1,17 +1,23 @@
 """⏳ Päivitysten jono oikealla Home Assistantilla (Niko 28.12.2026: Klevra ja Klevra Kaiuttimet yhtä aikaa, Home Assistant käynnistyi kesken
 asennuksen ja riville jäi «Päivitetään 0 %»). Supervisorin työlista on korvattu, muu on oikeaa: rekisteri, tallennus, palvelut."""
 import asyncio
+import hashlib
+import io
+import json
+import zipfile
 from types import SimpleNamespace as N
 
 import pytest
 from homeassistant.helpers import entity_registry as er
+from pytest_homeassistant_custom_component.common import async_mock_service
 
 from custom_components.klevra import autopaivitys as A
+from custom_components.klevra import itsepaivitys as I
 from custom_components.klevra import paivitysjono as J
 from custom_components.klevra import paivitystulos as PT
 from custom_components.klevra import paivitysvahti as PV
 from custom_components.klevra.const import ETENEMINEN, LISAOSA_VERSIO
-from custom_components.klevra.hallinta import Hallinta
+from custom_components.klevra.hallinta import KESKEN, Hallinta
 
 SLUG = "a1b2c3_klevra_kaiuttimet"
 KAIUTIN = "update.klevra_kaiuttimet_update"
@@ -30,6 +36,7 @@ PAIVITYSTYO = tyo("app_manager_update", SLUG)
 @pytest.fixture
 def koti(hass, monkeypatch):
     k = N(hass=hass, tyot=[], kutsut=[], virhe=None)
+    monkeypatch.setitem(KESKEN, "n", 0), monkeypatch.setitem(KESKEN, "valmis", 0.0)     # edellisen testin toiminto ei ole este
     k.asenna = {}
 
     class Tyot:
@@ -66,11 +73,7 @@ def koti(hass, monkeypatch):
     async def kaynnista(c):
         k.kutsut.append(("restart", None))
 
-    async def ohita(c):
-        k.kutsut.append(("skip", c.data["entity_id"]))
-
     hass.services.async_register("update", "install", asenna)
-    hass.services.async_register("update", "skip", ohita)
     hass.services.async_register("homeassistant", "restart", kaynnista)
     hass.services.async_register("homeassistant", "update_entity", lambda c: k.kutsut.append(("lue", c.data["entity_id"])))
     return k
@@ -110,7 +113,8 @@ async def test_kaynnistys_odottaa_keskeneraista_asennusta(koti, monkeypatch, lah
     else:
         hass.states.async_set("sensor.backup_backup_manager_state", "create_backup")
     ok, t = await h.suorita("kaynnista_uudelleen", {})
-    assert ok and t["odottaa"] and "kaynnistyy_s" not in t
+    # 🔴 Vanha sovellus näyttää jokaisesta onnistuneesta vastauksesta «käynnistyy uudelleen» ja syykoodin sijaan viestin.
+    assert not ok and t["odottaa"] and "kaynnistyy_s" not in t and "syy" not in t and "käynnistyy uudelleen itse, kun" in t["viesti"]
     await asyncio.sleep(0.1)
     assert ("restart", None) not in koti.kutsut
     vapauta()
@@ -220,6 +224,187 @@ def test_supervisorin_tyot_vanhat_ja_uudet_nimet():
     assert f([tyo("supervisor_auto_update", lapset=[tyo("supervisor_update")])]) == [("supervisor", None)]
 
 
+# ── Klevran oma päivitys ja palautus ─────────────────────────────────────────
+
+def _paketti(versio):
+    b = io.BytesIO()
+    with zipfile.ZipFile(b, "w") as z:
+        z.writestr("klevra/manifest.json", json.dumps({"domain": "klevra", "version": versio}))
+        z.writestr("klevra/__init__.py", ""), z.writestr("klevra/const.py", "")
+    return b.getvalue()
+
+
+@pytest.fixture
+def itse(koti, tmp_path, monkeypatch):
+    """Oikea lataus, tarkistus ja vaihto väliaikaisessa kansiossa. Viiden sekunnin viive on lyhennetty."""
+    hass, data = koti.hass, _paketti("99.0.0")
+    _levylle(koti, tmp_path, monkeypatch, LISAOSA_VERSIO)
+    (tmp_path / "custom_components/klevra/__init__.py").write_text("")
+    monkeypatch.setattr(I, "tuontitesti", lambda juuri: None)
+
+    class Vastaus:
+        status, content_length = 200, len(data)
+
+        def __init__(self):
+            self.content = N(iter_chunked=self._palat)
+
+        async def _palat(self, _n):
+            yield data
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *a):
+            return False
+
+    monkeypatch.setattr("homeassistant.helpers.aiohttp_client.async_get_clientsession", lambda _h: N(get=lambda *a, **k: Vastaus()))
+    aito = hass.loop.call_later
+    monkeypatch.setattr(hass.loop, "call_later", lambda s, f, *a, **k: aito(0.01 if s == 5 else s, f, *a, **k))
+    koti.tyo = tmp_path / ".klevra_paivitys"
+    koti.levylla = lambda: json.loads((tmp_path / "custom_components/klevra/manifest.json").read_text())["version"]
+    koti.pyynto = {"versio": "99.0.0", "sha256": hashlib.sha256(data).hexdigest()}
+    return koti
+
+
+async def test_itsepaivitys_odottaa_ennen_tiedostojen_vaihtoa(itse):
+    """🔴 Katselmus 28.12.2026: tiedostot vaihtuivat heti, ja vanha koodi ajoi tunnin uusien tiedostojen päällä."""
+    itse.tyot.append(PAIVITYSTYO)
+    h = Hallinta(itse.hass)
+    ok, t = await h.suorita("itsepaivita", itse.pyynto)
+    assert not ok and t["syy"] == "asennus_kaynnissa" and t["odottaa"] and "paivitetty" not in t and "kaynnistyy_s" not in t
+    assert (await h.suorita("itsepaivita", itse.pyynto))[1] == {"syy": "asennus_kaynnissa"}      # jo jonossa
+    ok, t = await h.suorita("kaynnista_uudelleen", {})                                           # käynnistys odottaa myös päivitystä
+    assert not ok
+    await asyncio.sleep(0.1)
+    assert itse.levylla() == LISAOSA_VERSIO and I.lue_merkki(itse.tyo) is None and not itse.kutsut
+    itse.tyot.clear()
+    await _kunnes(lambda: itse.kutsut)
+    assert itse.kutsut[0] == ("restart", None) and itse.levylla() == "99.0.0" and I.lue_merkki(itse.tyo)["versio"] == "99.0.0"
+    assert J.jono(itse.hass).tulokset.hae(PT.ITSE) is None
+
+
+async def test_vaihdon_jalkeen_kaynnistetaan_heti(itse):
+    """Vaihdon jälkeen alkanut asennus ei enää siirrä käynnistystä, eikä Klevra itse aloita uutta."""
+    ok, t = await Hallinta(itse.hass).suorita("itsepaivita", itse.pyynto)
+    assert ok and t == {"paivitetty": "99.0.0", "edellinen": LISAOSA_VERSIO, "kaynnistyy_s": 5}
+    itse.tyot.append(PAIVITYSTYO)
+    itse.tila(SHELLY)
+    await Hallinta(itse.hass)._paivita({"entiteetti": SHELLY})
+    await _kunnes(lambda: ("restart", None) in itse.kutsut)
+    assert ("alku", SHELLY) not in itse.kutsut
+
+
+async def test_epaonnistunut_vaihto_ei_kaynnista_eika_jata_jonoa_kiinni(itse, monkeypatch):
+    def rikki(*_a):
+        raise OSError("levy täynnä")
+    monkeypatch.setattr(I, "vaihda", rikki)
+    ok, _ = await Hallinta(itse.hass).suorita("itsepaivita", itse.pyynto)
+    assert not ok and not J.kaynnistyy(itse.hass) and J.jono(itse.hass).tulokset.hae(PT.ITSE) is None and not itse.kutsut
+
+
+async def test_autopaivitys_ei_jaa_jonoon_eika_merkitse_epaonnistuneeksi(itse):
+    a = A.AutoPaivitys(itse.hass)
+    k = {"entiteetti": A.ITSE_ENTITEETTI, "nimi": "Klevra Home", "uusi": "99.0.0", "tapa": "heti"}
+    for este in ("asennus", "sauna"):
+        itse.tyot[:] = [PAIVITYSTYO] if este == "asennus" else []
+        if este == "sauna":
+            itse.hass.states.async_set("switch.sauna", "on")
+        a.tila["kesken"] = k
+        await a._itsepaivita(k, itse.pyynto, 1)
+        assert a.tila["kesken"] is None and a.tila["epaonnistuneet"] == {} and itse.levylla() == LISAOSA_VERSIO
+    itse.hass.states.async_set("switch.sauna", "off")
+    await a._itsepaivita(k, itse.pyynto, 1)
+    await _kunnes(lambda: itse.kutsut)
+    assert itse.levylla() == "99.0.0" and itse.kutsut == [("restart", None)]
+
+
+async def test_palautus_ei_odota_asennuksia(itse):
+    vanha = itse.tyo / "vanha/klevra"
+    vanha.mkdir(parents=True)
+    (vanha / "manifest.json").write_text(json.dumps({"domain": "klevra", "version": "1.0.0"}))
+    itse.tyot.append(PAIVITYSTYO)
+    itse.tila(SHELLY, kaynnissa=True)                       # vanhentunut in_progress
+    ok, t = await Hallinta(itse.hass).suorita("itsepaivita_palauta", {})
+    assert ok and t == {"palautettu": "1.0.0", "kaynnistyy_s": 5} and itse.levylla() == "1.0.0"
+    await _kunnes(lambda: itse.kutsut)
+    assert itse.kutsut == [("restart", None)]
+
+
+async def test_kaatuva_versio_palautetaan_vaikka_kaynnistys_viipyi_tunteja(itse, monkeypatch):
+    """Tiedostot vaihdettiin, mutta Home Assistant käynnistyi vasta paljon myöhemmin muualta: automaattinen palautus on yhä päällä."""
+    import custom_components.klevra as K
+
+    vanha = itse.tyo / "vanha/klevra"
+    vanha.mkdir(parents=True)
+    (vanha / "manifest.json").write_text(json.dumps({"domain": "klevra", "version": "1.0.0"}))
+    I.kirjoita_merkki(itse.tyo, LISAOSA_VERSIO, "1.0.0", 1000)
+
+    async def kaatuu(*_a):
+        raise RuntimeError("rikki")
+    monkeypatch.setattr(K, "_async_setup_entry_sisus", kaatuu)
+    with pytest.raises(RuntimeError):
+        await K.async_setup_entry(itse.hass, N(entry_id="x"))
+    await _kunnes(lambda: itse.kutsut)
+    assert itse.levylla() == "1.0.0" and itse.kutsut == [("restart", None)]
+
+
+async def test_verkon_odotus_aloittaa_palautuksen_ajan_vain_kerran(itse, monkeypatch):
+    """«Ei vielä valmis» on ensimmäinen käynnistysyritys: tunteja myöhempi virhe ei enää palauta vanhaa versiota."""
+    from homeassistant.exceptions import ConfigEntryNotReady
+
+    import custom_components.klevra as K
+
+    I.kirjoita_merkki(itse.tyo, LISAOSA_VERSIO, "1.0.0", 1000)
+
+    async def ei_valmis(*_a):
+        raise ConfigEntryNotReady
+    monkeypatch.setattr(K, "_async_setup_entry_sisus", ei_valmis)
+    with pytest.raises(ConfigEntryNotReady):
+        await K.async_setup_entry(itse.hass, N(entry_id="x"))
+    m = I.lue_merkki(itse.tyo)
+    assert m["kaynnistyi"] is True and I.tuore_paivitys(itse.tyo, LISAOSA_VERSIO)
+    I.merkitse_kaynnistys(itse.tyo, LISAOSA_VERSIO, m["aika"] + 7200)
+    assert not I.tuore_paivitys(itse.tyo, LISAOSA_VERSIO, m["aika"] + 7200)
+
+
+async def test_yhteysvahdin_palautus_ei_odota_asennuksia(itse):
+    itse.tyot.append(PAIVITYSTYO)
+    itse.tila(SHELLY, kaynnissa=True)
+    assert A.palautuksen_esteet(itse.hass) == [] and "paivitys_kesken" in A.heti_esteet(itse.hass)
+    a = A.AutoPaivitys(itse.hass)
+    a._restart_myohemmin(A._nyt(), 5, heti=True, palautus=True)
+    await _kunnes(lambda: itse.kutsut)
+    itse.hass.states.async_set("switch.sauna", "on")
+    assert A.palautuksen_esteet(itse.hass) == ["sauna"]     # muut esteet ennallaan
+
+
+@pytest.mark.parametrize("pyytaja", ["sovellus", "etayhteys", "autopaivitys"])
+async def test_merkki_pysyy_tuoreena_koko_odotuksen(itse, monkeypatch, pyytaja):
+    """🔴 Automaattinen palautus ei saa kytkeytyä pois, vaikka Home Assistant käynnistyisi odotuksen aikana muualta."""
+    from custom_components.klevra import etayhteys
+
+    itse.tyot.append(PAIVITYSTYO)
+    I.kirjoita_merkki(itse.tyo, "99.0.0", LISAOSA_VERSIO, 1000)
+    if pyytaja == "sovellus":
+        await Hallinta(itse.hass).suorita("kaynnista_uudelleen", {})
+    elif pyytaja == "etayhteys":
+        monkeypatch.setattr(etayhteys, "UUDELLEENKAYNNISTYS_VIIVE_S", 0)
+        etayhteys.ajastaa_uudelleenkaynnistys(itse.hass)
+    else:
+        monkeypatch.setattr(A, "RESTART_LYKKAYS_S", 0.02)
+        A.AutoPaivitys(itse.hass)._restart_myohemmin(A._nyt(), 0)
+    for _ in range(2):                                      # joka kierros, ei vain ensimmäinen
+        await _kunnes(lambda: I.tuore_paivitys(itse.tyo, "99.0.0"))
+        await asyncio.sleep(0.03)
+        I.kirjoita_merkki(itse.tyo, "99.0.0", LISAOSA_VERSIO, 1000)
+    if pyytaja != "autopaivitys":
+        assert await J.kaynnista_vuorollaan(itse.hass) is False      # toinen pyyntö ehti ensin
+    await _kunnes(lambda: I.tuore_paivitys(itse.tyo, "99.0.0"))
+    assert not itse.kutsut
+    itse.tyot.clear()
+    await _kunnes(lambda: ("restart", None) in itse.kutsut)
+
+
 # ── 2. Kesken jäänyt asennus ─────────────────────────────────────────────────
 
 async def _uudelleen(koti, hass_storage, eid=KAIUTIN, tavoite="2"):
@@ -280,6 +465,48 @@ async def test_kesken_jaanyt_keskeytyi_ja_uusi_yritys_onnistuu(koti, hass_storag
     assert t.hae(KAIUTIN)["tila"] == "onnistui"
 
 
+async def test_supervisorin_tila_ei_tiedossa_ei_ole_keskeytynyt(koti, hass_storage):
+    """🔴 Supervisor ei vastaa: asennusta ei sanota keskeytyneeksi, ja seuranta jatkuu, kunnes tila selviää."""
+    await _uudelleen(koti, hass_storage)
+    koti.tila(KAIUTIN)
+    koti.tyot = None
+    await J.kaynnista(koti.hass)
+    t = J.jono(koti.hass).tulokset
+    await asyncio.sleep(0.3)                                        # selvästi yli PALUU_ODOTUS_S
+    assert t.kaynnissa(KAIUTIN)
+    koti.tila(KAIUTIN, "2", "2")
+    await _kunnes(lambda: not t.kaynnissa(KAIUTIN))
+    assert t.hae(KAIUTIN)["tila"] == "onnistui"
+
+
+async def test_pysyvasti_tuntematon_unohtuu_ilman_vaitetta(koti, hass_storage, monkeypatch):
+    monkeypatch.setattr(PT, "AIKARAJA_S", 0.1)
+    await _uudelleen(koti, hass_storage)
+    koti.tila(KAIUTIN)
+    koti.tyot = None
+    await J.kaynnista(koti.hass)
+    t = J.jono(koti.hass).tulokset
+    await _kunnes(lambda: t.hae(KAIUTIN) is None)
+    assert "asennus" not in _rivi(await Hallinta(koti.hass)._paivitykset({}), KAIUTIN) and t.levylle() == {}
+
+
+async def test_seuranta_jatkuu_niin_kauan_kuin_tyo(koti, hass_storage, monkeypatch):
+    monkeypatch.setattr(PT, "AIKARAJA_S", 0.05)
+    await _uudelleen(koti, hass_storage)
+    koti.tila(KAIUTIN)
+    koti.tyot.append(PAIVITYSTYO)
+    await J.kaynnista(koti.hass)
+    t = J.jono(koti.hass).tulokset
+    await asyncio.sleep(0.3)
+    assert t.kaynnissa(KAIUTIN)
+    koti.tyot = None                                                # Supervisor käynnistyy välissä uudelleen
+    await asyncio.sleep(0.02)
+    koti.tyot = []
+    koti.tila(KAIUTIN, "2", "2")
+    await _kunnes(lambda: not t.kaynnissa(KAIUTIN))
+    assert t.hae(KAIUTIN)["tila"] == "onnistui"
+
+
 async def test_hacs_lataus_selvitetaan_repon_versiosta(koti, hass_storage):
     await _uudelleen(koti, hass_storage, "hacs:a/b")
     await J.kaynnista(koti.hass, lambda eid: "2")
@@ -319,10 +546,49 @@ async def test_kaytossa_oleva_klevra_ei_ole_paivitys(koti):
     assert (r["saatavilla"], r["versio"], r["uusin"]) == (False, "v" + LISAOSA_VERSIO, "v" + LISAOSA_VERSIO)
     ok, t = await h.suorita("paivita", {"entiteetti": OMA})
     assert not ok and t["syy"] == "ei_paivitettavaa"
+    ohitukset = async_mock_service(koti.hass, "update", "skip")
     v = PV.PaivitysVahti(koti.hass)
     assert await v.tarkista() is None                               # ei ilmoitusta
-    await v.tarkista()
-    assert [k[0] for k in koti.kutsut] == ["skip"]                  # kerran per versio
+    await koti.hass.async_block_till_done()
+    assert ohitukset == [] and koti.kutsut == []                    # 🔴 kodin pysyvää tilaa ei muuteta ilman lupaa
+
+
+def _levylle(koti, tmp_path, monkeypatch, versio):
+    monkeypatch.setattr(koti.hass.config, "config_dir", str(tmp_path))
+    p = tmp_path / "custom_components/klevra/manifest.json"
+    p.parent.mkdir(parents=True, exist_ok=True)
+    p.write_text(json.dumps({"domain": "klevra", "version": versio}))
+
+
+@pytest.mark.parametrize("hacs,levylla,saatavilla,versio", [
+    ("v1.0.0", LISAOSA_VERSIO, True, "v" + LISAOSA_VERSIO),         # itsepäivitys palautettiin: HACS muistaa vielä vanhemman
+    ("v99.0.0", LISAOSA_VERSIO, True, "v" + LISAOSA_VERSIO),        # HACSin lataama palautettiin: HACS luulee uusimman olevan käytössä
+    ("v99.0.0", "99.0.0", False, "v99.0.0"),                        # ladattu, odottaa uudelleenkäynnistystä
+    ("v99.0.0", None, False, "v99.0.0")])                           # levyn versio ei tiedossa: HACSin tieto ennallaan
+async def test_palautettu_vanhempi_versio(koti, tmp_path, monkeypatch, hacs, levylla, saatavilla, versio):
+    if levylla:
+        _levylle(koti, tmp_path, monkeypatch, levylla)
+    else:
+        monkeypatch.setattr(koti.hass.config, "config_dir", str(tmp_path))
+    koti.tila(OMA, hacs, "v99.0.0")
+    h = Hallinta(koti.hass)
+    monkeypatch.setattr(h, "_hacs_asennetut", lambda: [])
+    r = _rivi(await h._paivitykset({}), OMA)
+    assert (r["saatavilla"], r["versio"], r["uusin"]) == (saatavilla, versio, "v99.0.0")
+    monkeypatch.setattr(h, "_hacs_asennetut", lambda: [("R7media/klevra-homeassistant", N(installed_version=hacs, last_version="v99.0.0"))])
+    r = next(x for x in h._hacs_paivitysrivit([], levylla) if x["entiteetti"].startswith("hacs:"))
+    assert (r["saatavilla"], r["versio"]) == (saatavilla, versio)
+    # Rivin «Päivitä» toimii myös, kun HACSin oma entiteetti ei tarjoa päivitystä.
+    monkeypatch.setattr(h, "_hacs_lahde", lambda: ("hacs", N()))
+    monkeypatch.setattr(h, "_hacs_repo", lambda _h, _r: N(data=N(installed=True, installed_version=hacs, last_version="v99.0.0")))
+    ladatut = []
+
+    async def asenna(*a):
+        ladatut.append(a[0])
+    monkeypatch.setattr(h, "_asenna_hacs", asenna)
+    ok, t = await h.suorita("paivita", {"entiteetti": OMA})
+    await asyncio.sleep(0.01)
+    assert ok is saatavilla and (bool(ladatut) is (saatavilla and hacs == "v99.0.0"))
 
 
 async def test_uudempi_klevra_ja_muut_rivit_ennallaan(koti):

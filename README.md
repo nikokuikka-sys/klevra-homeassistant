@@ -68,6 +68,8 @@ Mosquitto, OpenThread Border Router).
 Päivitykset kulkevat jonossa: Home Assistantin uudelleenkäynnistys ja sen vaativat asennukset odottavat, kunnes muut asennukset ja
 varmuuskopiot ovat valmiit (enintään tunnin). Jos Home Assistant käynnistyy silti kesken asennuksen, Klevra selvittää käynnistyksen jälkeen,
 valmistuiko asennus, jatkuuko se vai keskeytyikö se.
+Klevran oma päivitys odottaa vuoroaan ennen tiedostojen vaihtoa ja käynnistää Home Assistantin heti sen jälkeen. Edellisen version palautus
+ei odota muita asennuksia.
 
 Nettiyhteyden nopeusmittaus ei ala hälytyksen, palon, vuodon, saunan, asennuksen tai varmuuskopion aikana, ja alkava hälytys lopettaa sen
 heti. Viritetty hälytin ei estä mittausta.
