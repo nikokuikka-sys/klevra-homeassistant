@@ -46,6 +46,8 @@ OLETUS = {
     "sireeni": False,         # hälyttimen sireeni päälle palohälytyksessä (ei hyväksytyissä oletuksissa → pois)
     "vesi_sulku": True,       # vesiventtiili kiinni vuodosta
     "kaiuttimet": [],         # tyhjä = kaikki kaiuttimet
+    "kaiuttimet_pois": [],    # näistä hälytys ei kuulu. Tyhjä = ennallaan: hälytystä ei oteta pois laitteista, joihin se on aina lähtenyt
+    "televisiot": [],         # nämä hälytys saa käynnistää (Niko 28.12.2026). Vain omistajan valitsemat
     "venttiili": "",          # tyhjä = tunnistetaan automaattisesti
     "ohitetut": [],           # anturit, joita paloturva ei käytä (esim. rikkinäinen)
     "kuulutus_vali_s": 30,
@@ -140,7 +142,7 @@ def tarkista_asetukset(uudet, vanhat=None):
             if not lo <= n <= hi:
                 raise PaloVirhe("asetus_ei_kelpaa")
             a[k] = n
-        elif k == "kaiuttimet":
+        elif k in ("kaiuttimet", "kaiuttimet_pois", "televisiot"):
             a[k] = _lista(v, ("media_player",))
         elif k == "ohitetut":
             a[k] = _lista(v, ("binary_sensor",))
@@ -551,9 +553,9 @@ def hiljennys(laitteen_entiteetit, varoitin=None):
     return ulos
 
 
-def valitse_kaiuttimet(kaiuttimet, asetus):
-    """`kaiuttimet`: [{entity_id, tila}]. Asetus rajaa; tyhjä = kaikki tavoitettavat."""
-    tavoitettavat = [k["entity_id"] for k in kaiuttimet if k.get("tila") not in ("unavailable", "unknown", None)]
+def valitse_kaiuttimet(kaiuttimet, asetus, pois=()):
+    """`kaiuttimet`: [{entity_id, tila}]. Asetus rajaa; tyhjä = kaikki tavoitettavat. `pois`: omistaja on ottanut hälytyksen pois."""
+    tavoitettavat = [k["entity_id"] for k in kaiuttimet if k.get("tila") not in ("unavailable", "unknown", None) and k["entity_id"] not in pois]
     if asetus:
         return [e for e in asetus if e in tavoitettavat]
     return tavoitettavat

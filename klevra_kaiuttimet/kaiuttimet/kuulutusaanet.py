@@ -6,7 +6,9 @@
 
 from __future__ import annotations
 
+import io
 import json
+import wave
 from pathlib import Path
 
 from .kuulutus import KESTO_MAX_S, MERKIT, Aani
@@ -109,6 +111,22 @@ def aani(avain, kieli, huoneet=(), kansio=None):
         return None
     ulos = Aani(taajuus, kanavat, bytes(int(TAUKO_S * taajuus) * kanavat * 2).join(o.data for o in osat))
     return ulos if ulos.kesto_s <= KESTO_MAX_S else None
+
+
+def wav(avaimet, kieli, kansio=None):
+    """Tavalliset kuulutukset peräkkäin yhtenä WAV-tiedostona tai None. Hälytystä ei anneta ulos: se soi vain hälytyksessä."""
+    if not avaimet or any(laji(a, kansio) in (None, *KRIITTISET) for a in avaimet):
+        return None
+    osat = [aani(a, kieli, kansio=kansio) for a in avaimet]
+    if None in osat or any((o.taajuus, o.kanavat) != (osat[0].taajuus, osat[0].kanavat) for o in osat):
+        return None
+    ulos, tauko = io.BytesIO(), bytes(int(TAUKO_S * osat[0].taajuus) * osat[0].kanavat * 2)
+    with wave.open(ulos, "wb") as w:
+        w.setnchannels(osat[0].kanavat)
+        w.setsampwidth(2)
+        w.setframerate(osat[0].taajuus)
+        w.writeframes(tauko.join(o.data for o in osat))
+    return ulos.getvalue()
 
 
 _viimeisin = (None, None)      # hälytys toistuu samana: levyltä luetaan vain kerran, myös silloin kun ensimmäinen luku ei ehtinyt

@@ -11,6 +11,7 @@
  "ryhmat": {
   "sauna": "Sauna",
   "kodinkoneet": "Kodinkoneet",
+  "sahko": "Sähkön hinta",
   "halytykset": "Hälytykset",
   "muut": "Muut"
  },
@@ -1049,6 +1050,304 @@
      "teksti": "Do not use the lift!",
      "tiedosto": "en/hissi.ogg",
      "tiiviste": "c1340eb91fd428cd"
+    }
+   }
+  },
+  "sahko_halpa_pian": {
+   "laji": "muu",
+   "ryhma": "sahko",
+   "nimi": "Sähkö halpenee tunnin päästä",
+   "tila": "tapahtuma",
+   "lahde": "palvelin: hintakuulutus",
+   "tekstit": {
+    "fi": {
+     "teksti": "Tunnin päästä sähkö on selvästi halvempaa.",
+     "tiedosto": "fi/sahko_halpa_pian.ogg",
+     "tiiviste": "c583733f8aecfc5d"
+    },
+    "sv": {
+     "teksti": "Om en timme blir elen klart billigare.",
+     "tiedosto": "sv/sahko_halpa_pian.ogg",
+     "tiiviste": "e3179f7e80c99694"
+    },
+    "da": {
+     "teksti": "Om en time bliver strømmen klart billigere.",
+     "tiedosto": "da/sahko_halpa_pian.ogg",
+     "tiiviste": "d1f1047704d1bd10"
+    },
+    "nb": {
+     "teksti": "Om en time blir strømmen klart billigere.",
+     "tiedosto": "nb/sahko_halpa_pian.ogg",
+     "tiiviste": "c1c9fc106b5ff5ce"
+    },
+    "en": {
+     "teksti": "In one hour, electricity will be clearly cheaper.",
+     "tiedosto": "en/sahko_halpa_pian.ogg",
+     "tiiviste": "9195d6d165da2839"
+    }
+   }
+  },
+  "sahko_halpa_nyt": {
+   "laji": "muu",
+   "ryhma": "sahko",
+   "nimi": "Sähkö on nyt halpaa",
+   "tila": "tapahtuma",
+   "lahde": "palvelin: hintakuulutus",
+   "tekstit": {
+    "fi": {
+     "teksti": "Sähkö on nyt selvästi halvempaa.",
+     "tiedosto": "fi/sahko_halpa_nyt.ogg",
+     "tiiviste": "2a8b8ef6037980a6"
+    },
+    "sv": {
+     "teksti": "Elen är nu klart billigare.",
+     "tiedosto": "sv/sahko_halpa_nyt.ogg",
+     "tiiviste": "6244e689edd2e88b"
+    },
+    "da": {
+     "teksti": "Strømmen er nu klart billigere.",
+     "tiedosto": "da/sahko_halpa_nyt.ogg",
+     "tiiviste": "9ed9a62d6880e121"
+    },
+    "nb": {
+     "teksti": "Strømmen er nå klart billigere.",
+     "tiedosto": "nb/sahko_halpa_nyt.ogg",
+     "tiiviste": "18d35792f1a2b2fd"
+    },
+    "en": {
+     "teksti": "Electricity is now clearly cheaper.",
+     "tiedosto": "en/sahko_halpa_nyt.ogg",
+     "tiiviste": "9f0c6b80bbfb083e"
+    }
+   }
+  },
+  "sahko_kallis_pian": {
+   "laji": "muu",
+   "ryhma": "sahko",
+   "nimi": "Sähkö kallistuu tunnin päästä",
+   "tila": "tapahtuma",
+   "lahde": "palvelin: hintakuulutus",
+   "tekstit": {
+    "fi": {
+     "teksti": "Tunnin päästä sähkö on erittäin kallista.",
+     "tiedosto": "fi/sahko_kallis_pian.ogg",
+     "tiiviste": "51261b9083b51fa3"
+    },
+    "sv": {
+     "teksti": "Om en timme blir elen mycket dyr.",
+     "tiedosto": "sv/sahko_kallis_pian.ogg",
+     "tiiviste": "632c14ec37a927e0"
+    },
+    "da": {
+     "teksti": "Om en time bliver strømmen meget dyr.",
+     "tiedosto": "da/sahko_kallis_pian.ogg",
+     "tiiviste": "511f078016b95fe7"
+    },
+    "nb": {
+     "teksti": "Om en time blir strømmen svært dyr.",
+     "tiedosto": "nb/sahko_kallis_pian.ogg",
+     "tiiviste": "1a9768298edbf660"
+    },
+    "en": {
+     "teksti": "In one hour, electricity will be very expensive.",
+     "tiedosto": "en/sahko_kallis_pian.ogg",
+     "tiiviste": "e422767cb1c93949"
+    }
+   }
+  },
+  "sahko_kallis_nyt": {
+   "laji": "muu",
+   "ryhma": "sahko",
+   "nimi": "Sähkö on nyt kallista",
+   "tila": "tapahtuma",
+   "lahde": "palvelin: hintakuulutus",
+   "tekstit": {
+    "fi": {
+     "teksti": "Sähkö on nyt erittäin kallista.",
+     "tiedosto": "fi/sahko_kallis_nyt.ogg",
+     "tiiviste": "75458be49d356e91"
+    },
+    "sv": {
+     "teksti": "Elen är nu mycket dyr.",
+     "tiedosto": "sv/sahko_kallis_nyt.ogg",
+     "tiiviste": "26f61860b0d83335"
+    },
+    "da": {
+     "teksti": "Strømmen er nu meget dyr.",
+     "tiedosto": "da/sahko_kallis_nyt.ogg",
+     "tiiviste": "51a0dc00e02be7d4"
+    },
+    "nb": {
+     "teksti": "Strømmen er nå svært dyr.",
+     "tiedosto": "nb/sahko_kallis_nyt.ogg",
+     "tiiviste": "f979422bab173722"
+    },
+    "en": {
+     "teksti": "Electricity is now very expensive.",
+     "tiedosto": "en/sahko_kallis_nyt.ogg",
+     "tiiviste": "fe1d6d6939cc43ab"
+    }
+   }
+  },
+  "sahko_halpa_yo": {
+   "laji": "muu",
+   "ryhma": "sahko",
+   "nimi": "Sähkö on halpaa ensi yönä",
+   "tila": "tapahtuma",
+   "lahde": "palvelin: hintakuulutus",
+   "tekstit": {
+    "fi": {
+     "teksti": "Ensi yönä sähkö on selvästi halvempaa.",
+     "tiedosto": "fi/sahko_halpa_yo.ogg",
+     "tiiviste": "0da2b2132e4b8fc7"
+    },
+    "sv": {
+     "teksti": "I natt är elen klart billigare.",
+     "tiedosto": "sv/sahko_halpa_yo.ogg",
+     "tiiviste": "715f9727de248525"
+    },
+    "da": {
+     "teksti": "I nat er strømmen klart billigere.",
+     "tiedosto": "da/sahko_halpa_yo.ogg",
+     "tiiviste": "bcc319697bba139b"
+    },
+    "nb": {
+     "teksti": "I natt er strømmen klart billigere.",
+     "tiedosto": "nb/sahko_halpa_yo.ogg",
+     "tiiviste": "d305ffcd0c4a73c8"
+    },
+    "en": {
+     "teksti": "Tonight, electricity will be clearly cheaper.",
+     "tiedosto": "en/sahko_halpa_yo.ogg",
+     "tiiviste": "758ad20bbf78837c"
+    }
+   }
+  },
+  "sahko_muista_pesukone": {
+   "laji": "muu",
+   "tila": "tapahtuma",
+   "lahde": "palvelin: hintakuulutus",
+   "tekstit": {
+    "fi": {
+     "teksti": "Muista pesukone.",
+     "tiedosto": "fi/sahko_muista_pesukone.ogg",
+     "tiiviste": "8dcd9a755dda9cab"
+    },
+    "sv": {
+     "teksti": "Kom ihåg tvättmaskinen.",
+     "tiedosto": "sv/sahko_muista_pesukone.ogg",
+     "tiiviste": "9816dbe316940452"
+    },
+    "da": {
+     "teksti": "Husk vaskemaskinen.",
+     "tiedosto": "da/sahko_muista_pesukone.ogg",
+     "tiiviste": "04326545b47089c3"
+    },
+    "nb": {
+     "teksti": "Husk vaskemaskinen.",
+     "tiedosto": "nb/sahko_muista_pesukone.ogg",
+     "tiiviste": "c8c932ca1204c0c9"
+    },
+    "en": {
+     "teksti": "Remember the washing machine.",
+     "tiedosto": "en/sahko_muista_pesukone.ogg",
+     "tiiviste": "ed55a8f99a8e09fc"
+    }
+   }
+  },
+  "sahko_muista_astianpesukone": {
+   "laji": "muu",
+   "tila": "tapahtuma",
+   "lahde": "palvelin: hintakuulutus",
+   "tekstit": {
+    "fi": {
+     "teksti": "Muista astianpesukone.",
+     "tiedosto": "fi/sahko_muista_astianpesukone.ogg",
+     "tiiviste": "2aa29f55c28679ba"
+    },
+    "sv": {
+     "teksti": "Kom ihåg diskmaskinen.",
+     "tiedosto": "sv/sahko_muista_astianpesukone.ogg",
+     "tiiviste": "6727628e750fed8a"
+    },
+    "da": {
+     "teksti": "Husk opvaskemaskinen.",
+     "tiedosto": "da/sahko_muista_astianpesukone.ogg",
+     "tiiviste": "c68ec163d9d87a33"
+    },
+    "nb": {
+     "teksti": "Husk oppvaskmaskinen.",
+     "tiedosto": "nb/sahko_muista_astianpesukone.ogg",
+     "tiiviste": "c683b7308887b88d"
+    },
+    "en": {
+     "teksti": "Remember the dishwasher.",
+     "tiedosto": "en/sahko_muista_astianpesukone.ogg",
+     "tiiviste": "65c1a47d7e1a0416"
+    }
+   }
+  },
+  "sahko_muista_auto": {
+   "laji": "muu",
+   "tila": "tapahtuma",
+   "lahde": "palvelin: hintakuulutus",
+   "tekstit": {
+    "fi": {
+     "teksti": "Muista auton lataus.",
+     "tiedosto": "fi/sahko_muista_auto.ogg",
+     "tiiviste": "f28f784a1a15ad90"
+    },
+    "sv": {
+     "teksti": "Kom ihåg att ladda bilen.",
+     "tiedosto": "sv/sahko_muista_auto.ogg",
+     "tiiviste": "6fff0a0798c1cf25"
+    },
+    "da": {
+     "teksti": "Husk at lade bilen.",
+     "tiedosto": "da/sahko_muista_auto.ogg",
+     "tiiviste": "0a8d52c95efb1357"
+    },
+    "nb": {
+     "teksti": "Husk å lade bilen.",
+     "tiedosto": "nb/sahko_muista_auto.ogg",
+     "tiiviste": "603ff4d95ab20489"
+    },
+    "en": {
+     "teksti": "Remember to charge the car.",
+     "tiedosto": "en/sahko_muista_auto.ogg",
+     "tiiviste": "ca3380d2069a0826"
+    }
+   }
+  },
+  "sahko_siirra": {
+   "laji": "muu",
+   "tila": "tapahtuma",
+   "lahde": "palvelin: hintakuulutus",
+   "tekstit": {
+    "fi": {
+     "teksti": "Käynnistä koneet myöhemmin, jos voit.",
+     "tiedosto": "fi/sahko_siirra.ogg",
+     "tiiviste": "887bdb225b4ce3d0"
+    },
+    "sv": {
+     "teksti": "Starta maskinerna senare, om du kan.",
+     "tiedosto": "sv/sahko_siirra.ogg",
+     "tiiviste": "f3e8a6b862a55a42"
+    },
+    "da": {
+     "teksti": "Start maskinerne senere, hvis du kan.",
+     "tiedosto": "da/sahko_siirra.ogg",
+     "tiiviste": "6118c2b8be3da615"
+    },
+    "nb": {
+     "teksti": "Start maskinene senere hvis du kan.",
+     "tiedosto": "nb/sahko_siirra.ogg",
+     "tiiviste": "075df67b65af45fc"
+    },
+    "en": {
+     "teksti": "Run your appliances later if you can.",
+     "tiedosto": "en/sahko_siirra.ogg",
+     "tiiviste": "75b0375412fbb8f5"
     }
    }
   }

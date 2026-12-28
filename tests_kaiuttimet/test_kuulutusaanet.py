@@ -73,8 +73,9 @@ def test_luettelo_on_ehea():
         assert k["laji"] in ("palo", "sauna", "vesi", "rauhallinen", "muu") and k["tila"] in ("kaytossa", "tapahtuma", "ehdotus") and k["lahde"], a
         assert k["laji"] in (*LAJIT, "rauhallinen"), a
         assert ("ryhma" in k) == ("nimi" in k) and k.get("ryhma", "muut") in L["ryhmat"], a
-    assert {a for a, k in L["kuulutukset"].items() if "ryhma" not in k} == {"evac", "hissi", "koekaytto", "palo_ohi", "testi_alku", "testi_loppu", "palo_testi"}
-    assert list(L["ryhmat"].values()) == ["Sauna", "Kodinkoneet", "Hälytykset", "Muut"]
+    assert {a for a, k in L["kuulutukset"].items() if "ryhma" not in k} == {"evac", "hissi", "koekaytto", "palo_ohi", "testi_alku", "testi_loppu", "palo_testi",
+                                                                                   "sahko_muista_pesukone", "sahko_muista_astianpesukone", "sahko_muista_auto", "sahko_siirra"}
+    assert list(L["ryhmat"].values()) == ["Sauna", "Kodinkoneet", "Sähkön hinta", "Hälytykset", "Muut"]
 
 
 def test_huoneen_nimi_kuuluu_yhdelle_huoneelle():
@@ -366,7 +367,7 @@ def test_asetuksia_eika_tunnuksia_ei_ole_repossa():
 # ── Valmiit äänet palvelimelta ──
 
 #: Sama luku on laskuhelpostin testissä test/kuulutustekstit.mjs. 🔴 Muuta teksti ja tämä kumpaankin repoon: muuten valmista ääntä ei löydy.
-TEKSTIT = "9c827ebbf57247dc"
+TEKSTIT = "f38eee68ce1f90ce"
 
 
 def test_tekstit_ovat_samat_kuin_palvelimella():
@@ -375,7 +376,7 @@ def test_tekstit_ovat_samat_kuin_palvelimella():
     d["sauna_lammin"]["sv"] += " "
     assert T.tekstien_tiiviste(d) != TEKSTIT and T.tekstierot(L, {"tekstit": d}) == ["sauna_lammin (sv)"]
     del d["huone_sauna"]
-    assert len(T.tekstierot(L, {"tekstit": d})) == 6 and len(T.tekstierot(L, {})) == 246
+    assert len(T.tekstierot(L, {"tekstit": d})) == 6 and len(T.tekstierot(L, {})) == 291
 
 
 def test_palvelimen_tiiviste_on_sama_kaava():

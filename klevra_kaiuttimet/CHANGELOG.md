@@ -1,5 +1,14 @@
 # Muutokset
 
+## 0.5.0 (28.12.2026)
+
+- **Pidä kaiuttimet päällä laturissa**: yksi valinta koskee kodin kaikkia kaiuttimia, myös myöhemmin lisättyjä. Kaiutin tulkitaan olevan laturissa, kun akku pysyy täynnä tai nousee.
+  Pitoääni taukoaa, kun akku laskee 5 prosenttiyksikköä, ja jatkuu, kun se nousee. Kaiutinkohtainen Pidä hereillä säilyy ennallaan.
+- Jos samalla Bluetooth-sovittimella soiva musiikki alkaa pätkiä, muiden kaiuttimien pitoääni taukoaa 10 minuutiksi.
+- Ilmoitukset saadaan soimaan myös televisiosta ja ohjauspaneelista, kun ne valitaan Klevra Home -sovelluksessa (vaatii Klevran 1.170.0).
+- Monta kuulutusta soi peräkkäin yhdellä merkkiäänellä.
+- Uusia kuulutuksia: sähkön hinta. Niiden äänitteitä ei vielä ole, joten ne puhuu kodin puhepalvelu.
+
 ## 0.4.1 (28.12.2026)
 
 - **Äänen kunto** alkaa alusta, kun kaiuttimen sovitin vaihtuu. Sen voi aloittaa myös napista «Aloita mittaus alusta». Musiikki ja hälytykset eivät katkea.

@@ -387,7 +387,11 @@ HUONEEN_VALOT_OHITA_MAX = 50   # huoneen_valot: Varttivahdin ohitettavien valoje
 # 1.169.0 (Niko 28.12.2026 klo 15.15): poistetun kaiuttimen soitin pois myös Music Assistantista (kaiutinsiivous.py).
 # 1.169.1 (Niko 28.12.2026, HALLINTA 138 ennallaan): äänen kunnon mittaus alusta (kaiutin_kunto_alusta), mittauksen alku, vertailu edelliseen, yksi
 # neuvo ja lisätiedot. Kentät puuttuvat, kun Klevra Kaiuttimet on vanhempi kuin 0.4.1: palvelin ja sovellus tunnistavat kyvyn kentästä `mittaus`.
-LISAOSA_VERSIO = "1.169.1"
+# 1.170.0 (Niko 28.12.2026, HALLINTA 138 ennallaan): tavalliset ilmoitukset myös muihin Music Assistantin soittimiin (televisio, ohjauspaneeli), oletus pois
+# (kuulutussoittimet.py; kaiuttimet_tila: kuulutussoittimet, kaiuttimet_asetukset: soittimet, kuulutustaso, katselun_aikana, hereilla_laturissa),
+# palohälytys ja vesivuoto saavat käynnistää valitun television ja palauttavat sen (palotelevisio.py; palo_asetukset: televisiot, kaiuttimet_pois),
+# sähkön hinnan kuulutukset ja kerran soiva tapahtuma (kaiutin_kokeile: lisa, tunniste). Klevra Kaiuttimet 0.5.0.
+LISAOSA_VERSIO = "1.170.0"
 #    HALLINTA 82 (Home 7, Home 1 18.12.2026; versionumero annetaan julkaisussa): lataus_aikataulu – laturin älylataus kotona
 #    (Shelly EVE01 HA:n kautta): virtaraja (number.*, A) ja latauskytkin (switch.*, SAMA laite) jaksoittain, enintään 6 h, palautus ja käsin-ohitus 2 h.
 #    HALLINTA 83 (Home 9, Home 1 18.12.2026; versionumero annetaan julkaisussa): ilmanvaihto_profiili – Valloxin profiili ajastimella (vallox.set_profile).
@@ -693,7 +697,7 @@ HALLINTA_TOIMINNOT = (
     "palo_kuittaa",    # {vaara?, kuka?, halytys?} Klevran hälytys seis heti + varoittimen oma hiljennys, jos laitteessa on sellainen
                        #   131: `halytys` = palo.alkoi (s). Eri hälytystä ei kuitata: kuitattu false, syy eri_halytys | halytys_ohi
     "vuoto_kuittaa",   # 131: {anturit: [märät, jotka käyttäjä näki], aika? (1.167.0: rivin aika, muu vuoto → eri_halytys ja ajat {anturi: nykyinen aika}), kuka?} ääni ja toistuvat ilmoitukset pois; ei venttiiliä eikä vuotolukkoa
-    "palo_asetukset",  # {asetukset: {kuulutus, valot, ilmanvaihto, ilmoitus, ha_ilmoitus, sireeni, vesi_sulku, kaiuttimet, venttiili, ohitetut, kuulutus_vali_s, aanenvoimakkuus}, vahvistettu? (1.167.0: pois kesken hälytyksen, vain kun kaikki hälyttäjät ovat tavoittamattomia)}
+    "palo_asetukset",  # {asetukset: {kuulutus, valot, ilmanvaihto, ilmoitus, ha_ilmoitus, sireeni, vesi_sulku, kaiuttimet, venttiili, ohitetut, kuulutus_vali_s, aanenvoimakkuus, kaiuttimet_pois, televisiot (1.170.0)}, vahvistettu? (1.167.0: pois kesken hälytyksen, vain kun kaikki hälyttäjät ovat tavoittamattomia)}
     "palo_testaa",     # {huone?} testikuulutus kaiuttimiin ilman hälytystä
     "vesi_avaa",       # vesiventtiili auki (vuodon jälkeen)
     "vesi_sulje",      # vesiventtiili kiinni käsin
@@ -796,13 +800,13 @@ HALLINTA_TOIMINNOT = (
     # ── 🔊 Kaiuttimet (Niko 27.12.2026, kaiuttimet.py; HALLINTA 138 ennallaan, palvelin tunnistaa integraation versiosta 1.161.0). Ei Bluetooth-osoitteita. ──
     "kaiuttimet_tila",     # {} → {kaiuttimet_tila: {tila, kaiuttimet, halytys, …}}; vain luku
     "kaiuttimet_asenna",   # {vahvistettu: true} → {aloitettu}; asennus, päivitys, käynnistys ja avain taustalla
-    "kaiuttimet_asetukset",  # {sauna_kaikkiin?, hiljaiset?: {alku, loppu}|null, tapahtumat?: [avain]} → {asetukset}
+    "kaiuttimet_asetukset",  # {sauna_kaikkiin?, hiljaiset?: {alku, loppu}|null, tapahtumat?: [avain], 1.170.0: kuulutustaso?: 10–100|null, soittimet?: {tunnus|media_player: {kuulutukset?, ero?: −20…20}}, katselun_aikana?, hereilla_laturissa?} → {asetukset}
     "kaiutin_haku",        # {kesto_s?, sovitin?: nro} → {tehtava}; sovitin 1.169.0
     "kaiutin_tehtava",     # {id, peru?} → {tehtava}
     "kaiutin_liita",       # {loyto, nimi, huone, sovitin?: nro, ylita_suositus?} → {tehtava}
     "kaiutin_aseta",       # {tunnus, nimi?, huone?, viive_ms?, pida_hereilla?: true|false} → {kaiutin}
     "kaiutin_ohjaa",       # {tunnus, voimakkuus?, mykistetty?} → {kaiutin}
-    "kaiutin_kokeile",     # {tunnus} → {kaiutin}; {luettelo: true, kieli?} → {kuulutukset}; {tunnus|"kaikki", aani, kieli?} → {kokeilu}; {aani, tapahtuma: true} → {tapahtuma}
+    "kaiutin_kokeile",     # {tunnus} → {kaiutin}; {luettelo: true, kieli?} → {kuulutukset}; {tunnus|"kaikki", aani, kieli?} → {kokeilu}; {aani, tapahtuma: true, lisa?, tunniste?} → {tapahtuma}; {media_player, aani, kieli?} → {kokeilu: {soittimet}} (1.170.0)
     "kaiutin_yhdessa_tila",   # {} → {yhdessa: {soittimet: [{media_player, nimi, tila: paalla|pois|ei_tue|ei_tarjolla|ei_vastaa, soi, kaytossa, ryhmassa, viive_ms,
                               # sama_laite, katkennut: esto poistuu kytkimestä, uudelleen: ei_tue voi kokeilla uudelleen, tv_kiinni,
                               # aani: {paalla, taso}, aani_lukittu: true|false|null, pudonnut}], tyo}}; vain luku

@@ -38,6 +38,7 @@ PARITUSOHJE = "Pidä nyt kaiuttimen Bluetooth-painiketta pohjassa, kunnes valo v
 LUKU_RAJA_S = 1                                 # valmiin kuulutuksen luku levyltä: hälytysääni ei odota tätä pidempään
 KAIKKI = "kaikki"                               # kokeilun kohde
 SOITTOVIRHEET = ("musiikki_ei_soi", "aani_patkii")      # voivat olla totta, vaikka kaiutin on yhdistetty; muut virheet eivät
+KUORMATAUKO_S = 600                             # näin kauan yhteinen pitoääni väistää pätkinyttä musiikkia
 ALKU_ODOTUS_S = 2.5                             # näin kauan kuulutuksen vastaus odottaa, että ääni alkaa
 AVAUSVALIT = (1, 2, 5, 10, 30)                  # Bluetooth-palvelun uudelleenavaus
 SIGNAALI_VALI_S = 5
@@ -108,7 +109,8 @@ class Kaiutin:
         self.soitin = Soitin(tieto, a.ma_osoite, a.data, self._uusi_toistin,
                              self._maalta, a.isanta, a.omat)
         self.pito = Pito(tieto.tunnus, palvelu.virta)
-        self.akkuvahti = Akkuvahti()
+        self.akkuvahti = Akkuvahti(palvelu.varasto.pida_laturissa)
+        self.kuorma_asti = 0.0          # yhteinen pitoääni väistää saman sovittimen pätkivää musiikkia
         self.kuuluttaja = Kuuluttaja(tieto.tunnus, lambda: self.nielu, self._aseta, self.palauta_taso, self._musiikki, palvelu.virta)
 
     def _uusi_toistin(self, nyt, aika):
@@ -256,17 +258,34 @@ class Kaiutin:
 
     # ── Pitoääni ──
 
+    @property
+    def pidetaan(self):
+        """Kodin yhteinen «Pidä kaiuttimet päällä laturissa» tai tämän kaiuttimen oma asetus."""
+        return self.tieto.pida_hereilla or self.p.varasto.pida_laturissa
+
+    def _vaistaa(self):
+        """Yhteinen valinta kuormittaa kaikkia sovittimia. 🔴 Soiva musiikki on tärkeämpi: hiljaisten kaiuttimien pitoääni väistää, jos se pätkii."""
+        if self.tieto.pida_hereilla or not self.p.varasto.pida_laturissa or self.soitin.soi:
+            return False
+        nyt = time.monotonic()
+        for k in self.p.kaiuttimet.values():
+            t = k.soitin.toistin
+            if k is not self and k.tieto.sovitin_osoite == self.tieto.sovitin_osoite and k.soitin.soi and t is not None and t.patkii():
+                self.kuorma_asti = nyt + KUORMATAUKO_S
+                break
+        return nyt < self.kuorma_asti
+
     def pida(self, voimakkuus=None):
         """Pitoääni päälle tai pois nykytilan mukaan. Kutsutaan sekunnin välein ja aina ennen tason muutosta."""
         t = self.tieto
         # 🔴 Ei puhelutilassa: pitoääni pitäisi puhelukanavan auki juuri, kun kaiutinta vaihdetaan musiikkitilaan.
-        soi = t.pida_hereilla and not t.katkaistu and self.nielu and not PUHELU.search(self.nielu) and self.vaimennus >= 1 and not self.kuuluttaja.varattu and not self.p._hakee()
-        soi = soi and not self.akkuvahti.tauko
+        soi = self.pidetaan and not t.katkaistu and self.nielu and not PUHELU.search(self.nielu) and self.vaimennus >= 1 and not self.kuuluttaja.varattu and not self.p._hakee()
+        soi = soi and not self.akkuvahti.tauko and not self._vaistaa()
         self.pito.aseta(self.nielu if soi else None, t.voimakkuus if voimakkuus is None else voimakkuus)
 
     def hereilla(self):
         t, syy = self.tieto, None
-        if not t.pida_hereilla:
+        if not self.pidetaan:
             tila = "pois"
         elif not self.nielu or t.katkaistu:
             tila = "odottaa"
@@ -274,6 +293,8 @@ class Kaiutin:
             tila = "tauko"
         elif self.p._hakee():
             tila, syy = "tauko", "radio"
+        elif self._vaistaa():
+            tila, syy = "tauko", "kuorma"
         elif self.akkuvahti.tauko:
             tila, syy = "tauko", "akku"
         elif t.mykistetty:
@@ -283,7 +304,8 @@ class Kaiutin:
         else:
             tila = "paalla" if kuuluu_kaiuttimeen(t.voimakkuus) else "hiljaa"
             syy = "heikko" if tila == "paalla" and heikko(t.voimakkuus) else None
-        return {"tila": tila, "selite": SELITE[syy or tila], "huomautus": self.p.pitokuorma(self), "varoitus": self.akkuvahti.varoitus() if t.pida_hereilla and self.bluetooth else None}
+        return {"tila": tila, "selite": SELITE[syy or tila], "huomautus": self.p.pitokuorma(self), "varoitus": self.akkuvahti.varoitus() if self.pidetaan and self.bluetooth else None,
+                "laturissa": self.akkuvahti.laturissa if self.bluetooth else None, "kodin_valinta": self.p.varasto.pida_laturissa}
 
     # ── Voimakkuus ──
 
@@ -767,7 +789,7 @@ class Palvelu:
 
     def pitokuorma(self, k):
         """Kerrotaan asetuksen kohdalla jo ennen kuin sen laittaa päälle."""
-        n = sum(1 for x in self.varasto.kaiuttimet.values() if x.pida_hereilla and x.tunnus != k.tieto.tunnus and x.sovitin_osoite == k.tieto.sovitin_osoite)
+        n = sum(1 for x in self.varasto.kaiuttimet.values() if (x.pida_hereilla or self.varasto.pida_laturissa) and not x.katkaistu and x.tunnus != k.tieto.tunnus and x.sovitin_osoite == k.tieto.sovitin_osoite)
         if not n:
             return None
         return (f"Samalla Bluetooth-sovittimella pidetään hereillä jo {'yhtä muuta kaiutinta' if n == 1 else f'{n} muuta kaiutinta'}. "
@@ -1080,13 +1102,25 @@ class Palvelu:
             raise Virhe("ei_loydy")
         return self.kaiuttimet[tunnus]
 
+    async def aseta_yhteiset(self, pida_laturissa):
+        """Kodin yhteinen valinta kaikkiin kaiuttimiin, myös myöhemmin lisättäviin."""
+        if self.varasto.pida_laturissa != pida_laturissa:
+            self.varasto.pida_laturissa = pida_laturissa
+            self.varasto.tallenna()
+            for k in self.kaiuttimet.values():
+                k.akkuvahti, k.kuorma_asti = Akkuvahti(pida_laturissa), 0.0
+                if k.bluetooth:
+                    k.akkuvahti.lue(self.bt.akku(k.tieto.osoite))
+                k.pida()
+        return {"pida_laturissa": self.varasto.pida_laturissa}
+
     async def muuta(self, tunnus, muutokset):
         k = self.kaiutin(tunnus)
         for a, b in muutokset.items():
             setattr(k.tieto, a, b)
         self.varasto.tallenna()
         if "pida_hereilla" in muutokset:
-            k.akkuvahti = Akkuvahti()
+            k.akkuvahti = Akkuvahti(self.varasto.pida_laturissa)
             if k.bluetooth:
                 k.akkuvahti.lue(self.bt.akku(k.tieto.osoite))
             k.pida()
@@ -1228,8 +1262,10 @@ class Palvelu:
         # 🔴 Palo soi Home Assistantin uudelleenkäynnistyksen yli (Niko 28.12.2026). Vesivuodolla on lyhyt raja.
         return PALO_PITO_S if palo or vali_s is None else max(PITO_MIN_S, 2 * vali_s + 30)
 
-    async def kuuluta(self, laji, voimakkuus=None, tunnukset=None, aani=None, vali_s=None, halytys="", avain=None, kieli="fi", huoneet=()):
-        """`avain` = valmis kuulutus luettelosta. Se soi `aani`-äänen sijaan, jos tiedosto on."""
+    async def kuuluta(self, laji, voimakkuus=None, tunnukset=None, aani=None, vali_s=None, halytys="", avain=None, kieli="fi", huoneet=(), avaimet=()):
+        """`avain` = valmis kuulutus luettelosta. Se soi `aani`-äänen sijaan, jos tiedosto on.
+
+        `avaimet` = monta valmista kuulutusta peräkkäin yhdellä merkkiäänellä. Jos yksikin puuttuu, soi `aani`. Vain tavallisissa kuulutuksissa."""
         if laji not in LAJIT:
             raise Virhe("vaara_pyynto", "Kuulutuksen laji on palo, vesi, sauna tai muu.")
         palo = laji == "palo"
@@ -1268,6 +1304,14 @@ class Palvelu:
 
             def voimassa():
                 return oma in self.vedet
+        if avaimet:
+            if laji not in YOLLA or any(kuulutusaanet.laji(a) not in YOLLA for a in avaimet):
+                raise Virhe("vaara_pyynto", "Kuulutukset eivät sovi tähän lajiin.")
+            osat = [await self._valmis(a, kieli) for a in avaimet]
+            if None in osat and aani is None:
+                raise Virhe("aani_puuttuu")
+            kuulutus = Kuulutus(laji, voimakkuus or oletustaso(laji), [MERKIT[laji], *([aani] if None in osat else osat)], kohteet=None if tunnukset is None else frozenset(tunnukset))
+            return {"kuulutus": {"id": kuulutus.id, "laji": laji}, "valmis": None not in osat, "kaiuttimet": await self._soita(kaikki, kuulutus)}
         valmis = await self._valmis(avain, kieli, huoneet)
         yhtena = valmis is not None and kuulutusaanet.laji(avain) in kuulutusaanet.SARJAT          # merkkiääni on jo äänitteessä
         kriittinen = laji in kuulutusaanet.KRIITTISET
@@ -1415,6 +1459,6 @@ class Palvelu:
             self.bt.sovitin()
         except Virhe as v:
             bt_virhe = v.json()
-        return {"versio": VERSIO, "rajapinta": 1, "sovittimet": self.sovittimet(), "bluetooth_virhe": bt_virhe, "oletussovitin": next((s["tunnus"] for s in self.sovittimet() if s["osoite"] == self.oletussovitin()), None), "musiikki": musiikki,
+        return {"versio": VERSIO, "rajapinta": 1, "asetukset": {"pida_laturissa": self.varasto.pida_laturissa}, "sovittimet": self.sovittimet(), "bluetooth_virhe": bt_virhe, "oletussovitin": next((s["tunnus"] for s in self.sovittimet() if s["osoite"] == self.oletussovitin()), None), "musiikki": musiikki,
                 "kaiuttimet": [k.json() for k in ks], "haku": haku,
                 "halytys": {"kaikki_kuuluvat": bool(ks) and not ei, "ei_kuulu": ei, "palo_kaynnissa": bool(self.palo_asti), "vesi_kaynnissa": bool(self.vesi_asti)}}

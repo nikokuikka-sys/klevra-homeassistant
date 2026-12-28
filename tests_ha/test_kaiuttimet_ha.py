@@ -1051,14 +1051,15 @@ async def test_sauna_asetus_ja_hiljaiset_tunnit(hass, sauna, monkeypatch):
     nyt = dt.now()
     monkeypatch.setattr(dt, "now", lambda *_a: nyt.replace(hour=23, minute=30))
     ok, r = await aja(t, "kaiuttimet_asetukset", hiljaiset={"alku": "23:00", "loppu": "07:00"})
-    assert ok and r["asetukset"] == {"sauna_kaikkiin": True, "hiljaiset": {"alku": "23:00", "loppu": "07:00"}, "tapahtumat": []} and await soi() == 0
+    assert ok and r["asetukset"] == {"sauna_kaikkiin": True, "hiljaiset": {"alku": "23:00", "loppu": "07:00"}, "tapahtumat": [],
+                                         "kuulutustaso": None, "soittimet": {}, "katselun_aikana": False} and await soi() == 0
     monkeypatch.setattr(dt, "now", lambda *_a: nyt.replace(hour=12, minute=0))
     assert await soi() == 1
     assert (await aja(t, "kaiuttimet_asetukset", sauna_kaikkiin=False))[0] and await soi() == 0
     # Tallentuu, ja näkyy tilassa.
     uusi = K.Kaiuttimet(hass)
     await uusi.lataa()
-    assert uusi.asetukset == {"sauna_kaikkiin": False, "hiljaiset": {"alku": "23:00", "loppu": "07:00"}, "tapahtumat": []}
+    assert uusi.asetukset == {**K.OLETUKSET, "sauna_kaikkiin": False}
     assert (await aja(t, "kaiuttimet_tila"))[1]["kaiuttimet_tila"]["asetukset"]["sauna_kaikkiin"] is False
     for huono in ({}, {"sauna_kaikkiin": "ei"}, {"hiljaiset": {"alku": "25:00", "loppu": "07:00"}}, {"sauna_kaikkiin": True, "muu": 1}):
         assert (await aja(t, "kaiuttimet_asetukset", **huono))[1]["syy"] == "vaara_pyynto"

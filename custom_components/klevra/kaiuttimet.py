@@ -25,6 +25,7 @@ from . import etayhteys
 _LOGGER = logging.getLogger(__name__)
 
 AVAIN = "klevra_kaiuttimet"
+KAIKKI = "kaikki"              # kuuntelun kohde: jokainen kaiutin ja valitut muut soittimet
 LISAOSA = "klevra_kaiuttimet"
 OSOITE = "http://172.30.32.1:8747/api/v1"     # vain Supervisorin sisäverkko, kiinteä: palvelin ei voi ohjata pyyntöä muualle
 RAJAPINTA = 1
@@ -50,10 +51,22 @@ SAUNA_TOISTO_S = 10
 AANI_MAX_S = 60
 # Tapahtumat, jotka omistaja voi valita kuulutettaviksi. 🔴 Oletus on pois (`tapahtumat` on tyhjä). Sauna ja palohälytys kuuluvat omilla ehdoillaan.
 TAPAHTUMAT = ("pesukone_valmis", "pyykit_pesukone", "kuivausrumpu_valmis", "pyykit_kuivausrumpu", "astianpesukone_valmis", "vika_pesukone", "vika_kuivausrumpu",
-              "vika_astianpesukone", "vika_jaakaappi", "vika_pakastin", "vika_jaakaappi_pakastin", "palovaroitin_testi")
+              "vika_astianpesukone", "vika_jaakaappi", "vika_pakastin", "vika_jaakaappi_pakastin", "palovaroitin_testi",
+              "sahko_halpa_pian", "sahko_halpa_nyt", "sahko_kallis_pian", "sahko_kallis_nyt", "sahko_halpa_yo")
+# Sähkön hinnan kuulutuksen perään: soi vain toisen kanssa, joten sitä ei valita erikseen.
+LISAT = ("sahko_muista_pesukone", "sahko_muista_astianpesukone", "sahko_muista_auto", "sahko_siirra")
+KUULUTETTU_S = 24 * 3600          # sama `tunniste` ei soi uudelleen tänä aikana
+_KUULUTUSTUNNISTE = re.compile(r"^[a-z0-9_:-]{1,60}$")
+_SOITIN = re.compile(r"^(?:media_player\.[a-z0-9_]{1,200}|[A-Za-z0-9_-]{1,64})$")
 SAUNAN_AANET = {"sauna lämpenee": "sauna_lampenee", "sauna on lämmin": "sauna_lammin"}
 # hiljaiset koskee saunan ja valittujen tapahtumien kuulutusta, ei palohälytystä eikä vesivuotoa (paloturva.py)
-OLETUKSET = {"sauna_kaikkiin": True, "hiljaiset": {"alku": "23:00", "loppu": "07:00"}, "tapahtumat": []}
+# `kuulutustaso`: tavallisten ilmoitusten voimakkuus päivällä, None = oletus. `soittimet`: {tunnus tai media_player: {kuulutukset, ero}}. 🔴 Muu soitin
+# (televisio, ohjauspaneeli) on mukana vain omistajan valinnasta. `katselun_aikana`: ilmoitus saa sulkea television sovelluksen.
+OLETUKSET = {"sauna_kaikkiin": True, "hiljaiset": {"alku": "23:00", "loppu": "07:00"}, "tapahtumat": [],
+             "kuulutustaso": None, "soittimet": {}, "katselun_aikana": False}
+TASO_PAIVA, TASO_YO = 70, {"sauna": 45, "muu": 40}        # samat kuin kaiutinlisäosan kuulutus.py; yö 22–07
+ERO_MAX = 20
+LEIKKEET_VAHINTAAN = (0, 5, 0)    # lisäosan versio, josta alkaen monta kuulutusta peräkkäin, ääni muille soittimille ja yhteinen laturiasetus
 _KELLO = re.compile(r"^(?:[01]\d|2[0-3]):[0-5]\d$")
 
 _MAC = re.compile(r"(?i)(?<![0-9a-f])(?:[0-9a-f]{2}[:_-]){5}[0-9a-f]{2}(?![0-9a-f])")
@@ -127,7 +140,8 @@ def _hereilla(k):
     if not isinstance(k.get("pida_hereilla"), bool):
         return {}
     h = k.get("hereilla") if isinstance(k.get("hereilla"), dict) else {}
-    return {"pida_hereilla": k["pida_hereilla"], "hereilla": {"tila": teksti(h.get("tila"), 20), "selite": teksti(h.get("selite")),
+    lisa = {"laturissa": h["laturissa"] if isinstance(h["laturissa"], bool) else None, "kodin_valinta": h.get("kodin_valinta") is True} if "laturissa" in h else {}
+    return {"pida_hereilla": k["pida_hereilla"], "hereilla": {**lisa, "tila": teksti(h.get("tila"), 20), "selite": teksti(h.get("selite")),
                                                               "huomautus": teksti(h.get("huomautus")), "varoitus": _virhe(h.get("varoitus"))}}
 
 
@@ -201,10 +215,10 @@ def sovittimet_ulos(rivit):
     return ulos
 
 
-def osaa_siirtaa(versio):
+def osaa_siirtaa(versio, vahintaan=SIIRTO_VAHINTAAN):
     """Tunteeko kaiutinlisäosa siirron toiselle sovittimelle. Puuttuva tai outo versio = ei."""
     o = re.match(r"(\d+)\.(\d+)\.(\d+)", str(versio or ""))
-    return bool(o) and tuple(map(int, o.groups())) >= SIIRTO_VAHINTAAN
+    return bool(o) and tuple(map(int, o.groups())) >= vahintaan
 
 
 def kaiutin_ulos(k, media_player=None):
@@ -365,6 +379,8 @@ class Kaiuttimet:
     def __init__(self, hass, kello=time.time, nuku=asyncio.sleep):
         from homeassistant.helpers.storage import Store
 
+        from .kuulutussoittimet import Kuulutussoittimet       # vasta tässä: yhdessa.py tuo tämän tiedoston
+
         self.hass, self._kello, self._nuku = hass, kello, nuku
         self._varasto = Store(hass, 1, "klevra.kaiuttimet")
         self.asetukset = dict(OLETUKSET)
@@ -376,6 +392,9 @@ class Kaiuttimet:
         self._listattu = None         # tunnukset viimeisimmästä luvusta; None = luku epäonnistui tai luettelo oli vajaa
         self._unohdetut = set()       # omistaja unohti, mutta soitin jäi: poisto jatkuu seuraavasta onnistuneesta luvusta
         self._omat_tunnukset, self._omat_levylla = set(), set()     # kaikki tämän kodin listalla olleet: Music Assistantissa voi olla toisenkin kodin kaiuttimia
+        self.soittimet = Kuulutussoittimet(hass, self)
+        self._leikkeet = False        # osaako kaiutinlisäosa monta kuulutusta peräkkäin (0.5.0)
+        self._kuulutetut = {}         # tunniste → aika: sama tapahtuma ei soi kahdesti
         self._siirto = False          # osaako kaiutinlisäosa siirtää kaiuttimen toiselle sovittimelle
         self._tyo, self._vaihe, self._asennusvirhe = None, None, None
         self._kerattavat, self._saunat = {}, {}
@@ -394,6 +413,7 @@ class Kaiuttimet:
         self._unohdetut = {str(x) for x in d.get("unohdetut") or []}
         self._omat_tunnukset = self._omat_levylla | {str(x["tunnus"]) for x in self.tunnetut}
         self.asetukset = {**OLETUKSET, **self._asetukset(d.get("asetukset"))}
+        self._kuulutetut = {str(k): v for k, v in (d.get("kuulutetut") or {}).items() if isinstance(v, (int, float))}
 
     @staticmethod
     def _asetukset(x):
@@ -409,15 +429,38 @@ class Kaiuttimet:
         t = x.get("tapahtumat")
         if isinstance(t, list) and all(isinstance(a, str) and a in TAPAHTUMAT for a in t):
             ulos["tapahtumat"] = [a for a in TAPAHTUMAT if a in t]
+        if "kuulutustaso" in x and (x["kuulutustaso"] is None or type(x["kuulutustaso"]) is int and 10 <= x["kuulutustaso"] <= 100):
+            ulos["kuulutustaso"] = x["kuulutustaso"]
+        if isinstance(x.get("katselun_aikana"), bool):
+            ulos["katselun_aikana"] = x["katselun_aikana"]
+        s = x.get("soittimet")
+        if isinstance(s, dict) and len(s) <= 100 and all(
+                isinstance(k, str) and _SOITIN.match(k) and isinstance(v, dict) and v and not set(v) - {"kuulutukset", "ero"} and isinstance(v.get("kuulutukset", False), bool)
+                and type(v.get("ero", 0)) is int and abs(v.get("ero", 0)) <= ERO_MAX for k, v in s.items()):
+            ulos["soittimet"] = {k: dict(v) for k, v in s.items()}
         return ulos
 
     async def aseta_asetukset(self, tiedot):
+        """Yksi tai useampi asetus. `soittimet` yhdistetään laitteittain. `hereilla_laturissa` on kaiutinlisäosan asetus: se koskee myös uusia kaiuttimia."""
+        tiedot = dict(tiedot)
+        laturissa = tiedot.pop("hereilla_laturissa", None)
         uudet = self._asetukset(tiedot)
-        if not uudet or set(tiedot) - set(uudet):
+        if laturissa is None and not uudet or set(tiedot) - set(uudet) or not isinstance(laturissa, (bool, type(None))):
             raise KaiutinVirhe("vaara_pyynto")
-        self.asetukset = {**self.asetukset, **uudet}
-        await self._tallenna()
-        return {"asetukset": self.asetukset}
+        if laturissa is not None:
+            try:
+                await self._kutsu("POST", "/asetukset", {"pida_laturissa": laturissa})
+            except KaiutinVirhe as e:
+                if str(e) not in ("ei_loydy", "lisaosa_vanha"):
+                    raise
+                raise KaiutinVirhe("lisaosa_vanha", "Pidä kaiuttimet päällä laturissa vaatii uudemman Klevra Kaiuttimet -version.",
+                                   "Päivitä se: Asetukset → Home Assistant → Tila ja päivitys.") from None
+        if "soittimet" in uudet:
+            uudet["soittimet"] = {**self.asetukset["soittimet"], **{k: {**self.asetukset["soittimet"].get(k, {}), **v} for k, v in uudet["soittimet"].items()}}
+        if uudet:
+            self.asetukset = {**self.asetukset, **uudet}
+            await self._tallenna()
+        return {"asetukset": {**self.asetukset, **({"hereilla_laturissa": laturissa} if laturissa is not None else {})}}
 
     def kaynnista(self):
         from homeassistant.core import callback
@@ -448,7 +491,7 @@ class Kaiuttimet:
     async def _tallenna(self):
         self._omat_levylla = set(self._omat_tunnukset)
         await self._varasto.async_save({"avain": self._avain, "tunnetut": self.tunnetut, "asetukset": self.asetukset, "omat": sorted(self._omat_levylla),
-                                         "unohdetut": sorted(self._unohdetut)})
+                                         "unohdetut": sorted(self._unohdetut), "kuulutetut": self._kuulutetut})
 
     # ── Rajapinta ──
 
@@ -666,6 +709,7 @@ class Kaiuttimet:
                                                         "sovitin": _sovitinnro(k.get("sovitin"))}
                              for k in data.get("kaiuttimet") or [] if isinstance(k, dict) and k.get("tunnus") and k.get("osoite")}
             self._siirto = osaa_siirtaa(data.get("versio"))
+            self._leikkeet = osaa_siirtaa(data.get("versio"), LEIKKEET_VAHINTAAN)
         except Exception as e:  # noqa: BLE001 — paloturvan tila ja kokeilu eivät saa kaatua lisäosan vastaukseen
             _LOGGER.warning("Klevra-kaiuttimet: lisäosan vastausta ei voitu lukea (%s)", type(e).__name__)
             self._luettu = None
@@ -826,13 +870,17 @@ class Kaiuttimet:
     async def tila(self, _tiedot=None):
         """Sivun tila ja ohjatun käyttöönoton seuraava vaihe."""
         t = await self._lisaosan_tila()
-        m = await self._musiikin_tila() if t["tila"] == "kunnossa" and t["kaiuttimet"] else None
+        async def musiikki():
+            return await self._musiikin_tila() if t["tila"] == "kunnossa" and t["kaiuttimet"] else None
+        m, _ = await asyncio.gather(musiikki(), self.soittimet.lue_laitteet())
+        t["kuulutussoittimet"] = self.soittimet.rivit()
         return {**t, "seuraava": seuraava_vaihe(t["tila"], t["kaiuttimet"], m)}
 
     async def _lisaosan_tila(self):
         ulos = {"tila": None, "vaihe": self._vaihe, "asennusvirhe": self._asennusvirhe, "kaiuttimet": [],
                 "halytys": {"kaikki_kuuluvat": False, "ei_kuulu": [], "palo_kaynnissa": False}, "musiikki": None, "sovitin": None, "sovittimet": [], "siirto": False, "lisays_sovitin": False, "haku": None, "bluetooth_virhe": None,
-                "jaaneet": [], "paneelit": self.paneelit(), "asetukset": self.asetukset}
+                "jaaneet": [], "paneelit": self.paneelit(),
+                "asetukset": {**self.asetukset, "hereilla_laturissa": None}}       # None = kaiutinlisäosa ei kerro sitä (ennen versiota 0.5.0)
         if self._asentaa():
             return {**ulos, "tila": "asennus_kaynnissa"}
         if not self.kaytossa:
@@ -862,7 +910,8 @@ class Kaiuttimet:
             tila = bt["koodi"]                         # sovitinlista on tyhjä myös silloin, kun Bluetooth-palvelu ei vastaa
         else:
             tila = "ei_sovitinta" if not sovittimet else "kunnossa" if paalla else "sovitin_pois"
-        return {**ulos, "tila": tila, "asennusvirhe": None, "bluetooth_virhe": bt,
+        laturissa = (d.get("asetukset") or {}).get("pida_laturissa") if isinstance(d.get("asetukset"), dict) else None
+        return {**ulos, "asetukset": {**self.asetukset, "hereilla_laturissa": laturissa if isinstance(laturissa, bool) else None}, "tila": tila, "asennusvirhe": None, "bluetooth_virhe": bt,
                 "jaaneet": self._jaaneet_tilaan(),
                 "kaiuttimet": sorted(erottele(rivit), key=lambda k: (k["nimi"].lower(), k["erottelu"] or "")),
                 "halytys": {"kaikki_kuuluvat": h.get("kaikki_kuuluvat") is True, "ei_kuulu": [str(x) for x in h.get("ei_kuulu") or []],
@@ -1079,19 +1128,131 @@ class Kaiuttimet:
             raise KaiutinVirhe("aani_puuttuu")
         return False, aani
 
-    async def tapahtuma(self, avain, huoneet=()):
-        """Kodin tapahtuma kaiuttimiin, jos omistaja on valinnut sen. → syy, miksi ei soinut, tai None = soi. Ei nosta virhettä."""
+    def _taso(self, laji, tunnus=None):
+        """Tavallisen ilmoituksen voimakkuus tässä laitteessa. None = kaiutinlisäosan oma oletus. Yöllä ei koskaan entistä yötasoa kovempaa."""
+        from homeassistant.util import dt
+
+        oma, ero = self.asetukset["kuulutustaso"], self.asetukset["soittimet"].get(tunnus, {}).get("ero", 0) if tunnus else 0
+        if oma is None and not ero:
+            return None
+        return max(1, min(100, self._perustaso(laji, dt.now().hour) + ero))
+
+    def _perustaso(self, laji, tunti):
+        paiva, yo = self.asetukset["kuulutustaso"] or TASO_PAIVA, TASO_YO.get(laji, TASO_YO["muu"])
+        return paiva if 7 <= tunti < 22 else min(paiva, yo)
+
+    async def _omiin(self, laji, teksti=None, avaimet=(), aani=None, vain=None, huoneet=()):
+        """Ilmoitus Klevran omiin kaiuttimiin. Eri voimakkuudet lähtevät yhtä aikaa omina pyyntöinään. Vastaus kuten `laheta`. Nostaa EiVastaa.
+
+        `aani` = valmis puhe. Ilman sitä äänitetty kuulutus tai puhe tekstistä."""
+        ryhmat, s = {}, self.asetukset["soittimet"]
+        for x in self.tunnetut:
+            if (vain is None or x["tunnus"] in vain) and s.get(x["tunnus"], {}).get("kuulutukset") is not False:
+                ryhmat.setdefault(self._taso(laji, x["tunnus"]), []).append(x["tunnus"])
+        if not self.tunnetut and vain is None:
+            ryhmat = {self._taso(laji): None}
+        elif vain is None and len(ryhmat) == 1 and len(next(iter(ryhmat.values()))) == len(self.tunnetut):
+            ryhmat = {next(iter(ryhmat)): None}            # kaikki samalla tasolla: lisäosa tuntee myös juuri lisätyt kaiuttimet
+        if not ryhmat:
+            return {}
+        if aani is None and avaimet and (self._leikkeet or len(avaimet) == 1 and await self._valmiina(avaimet[0])):      # vanha lisäosa ohittaisi avaimen hiljaa
+            oma = {"avain": avaimet[0], "huoneet": huoneet} if len(avaimet) == 1 else {"avaimet": avaimet}
+            try:
+                return await self._ryhmiin(laji, ryhmat, **oma)
+            except EiVastaa as e:
+                if str(e) != "409" or not teksti:          # 409: tiedosto puuttui eikä mitään soinut
+                    raise
+        if aani is None:
+            aani = await self.puhe(self._puhepalvelu(), teksti) if teksti else None
+        return await self._ryhmiin(laji, ryhmat, aani=aani)
+
+    async def _ryhmiin(self, laji, ryhmat, **mita):
+        tulokset = await asyncio.gather(*(self.laheta(laji, voimakkuus=taso, vain=vain, **mita) for taso, vain in ryhmat.items()), return_exceptions=True)
+        ulos = {k: v for t in tulokset if isinstance(t, dict) for k, v in t.items()}
+        virhe = next((t for t in tulokset if isinstance(t, BaseException)), None)
+        if virhe is not None and not ulos:
+            raise virhe
+        return ulos
+
+    async def _soitinaani(self, avaimet, teksti, aani=None):
+        """Sama ilmoitus WAV-äänenä muille soittimille: puhe, äänitetty kuulutus tai None."""
+        if aani is None and avaimet and self._leikkeet:
+            aani = await self._leike(avaimet)
+        return aani if aani is not None else await self.puhe(self._puhepalvelu(), teksti) if teksti else None
+
+    async def _leike(self, avaimet):
+        from homeassistant.helpers.aiohttp_client import async_get_clientsession
+
+        try:
+            async with asyncio.timeout(PYYNTO_RAJA_S), async_get_clientsession(self.hass).get(
+                    OSOITE + "/aanet/aani", params={"avaimet": ",".join(avaimet), "kieli": "fi"}, headers={"Authorization": f"Bearer {self._avain}"}, allow_redirects=False) as v:
+                return wav_kuntoon(await v.read()) if v.status == 200 else None
+        except Exception as e:  # noqa: BLE001 — lisäosa ei vastaa: puhe
+            _LOGGER.debug("Klevra-kaiuttimet: äänitettyä kuulutusta ei saatu (%s)", type(e).__name__)
+            return None
+
+    async def _kaikkiin(self, laji, teksti, avaimet=(), aani=None, vain=None, pois=(), huoneet=()):
+        """Klevran kaiuttimet ja valitut muut soittimet yhtä aikaa → (kaiuttimien tulos | virhe, soittimien tulos)."""
+        from homeassistant.util import dt
+
+        async def hae():
+            return await self._soitinaani(avaimet, teksti, aani)
+        omat = self._omiin(laji, teksti, avaimet, aani, vain, huoneet)
+        return await asyncio.gather(omat, self.soittimet.soita(hae, self._perustaso(laji, dt.now().hour), pois=pois), return_exceptions=True)
+
+    @staticmethod
+    def _syy(omat, muut):
+        """None = soi ainakin yhdessä laitteessa, muuten syy."""
+        if isinstance(muut, list) and any(x["kuuluu"] is not False for x in muut) or isinstance(omat, dict) and any(s is None for s in omat.values()):
+            return None
+        if isinstance(omat, BaseException):
+            return str(omat) if isinstance(omat, KaiutinVirhe) else "lisaosa_ei_vastaa"
+        return next(iter(omat.values()), None) or (muut[0]["syy"] if isinstance(muut, list) and muut else "ei_kaiuttimia")
+
+    async def ilmoita(self, laji, teksti, avaimet=(), tapahtuma=None):
+        """Tavallinen ilmoitus Klevran kaiuttimiin ja omistajan valitsemiin muihin soittimiin. True = soi ainakin yhdessä. Ei nosta virhettä.
+
+        `avaimet`: äänitetyt kuulutukset peräkkäin; jos jokin puuttuu, `teksti` puhutaan. `tapahtuma`: TAPAHTUMAT-avain, joka omistajan pitää olla valinnut."""
+        if not self.kaytossa or tapahtuma is not None and tapahtuma not in self.asetukset["tapahtumat"] or self._hiljaista():
+            return False
+        omat, muut = await self._kaikkiin(laji, teksti, tuple(avaimet))
+        syy = self._syy(omat, muut)
+        if syy:
+            _LOGGER.info("Klevra-kaiuttimet: ilmoitus ei soinut (%s)", syy)
+        return syy is None
+
+    async def tapahtuma(self, avain, huoneet=(), lisa=None, tunniste=None):
+        """Kodin tapahtuma kaiuttimiin, jos omistaja on valinnut sen. → syy, miksi ei soinut, tai None = soi. Ei nosta virhettä.
+
+        `lisa`: LISAT-kuulutus perään samalla merkkiäänellä. `tunniste`: sama tapahtuma soi vain kerran vuorokaudessa, myös uudelleenkäynnistyksen yli."""
         if not self.kaytossa or avain not in self.asetukset["tapahtumat"]:
             return "pois"
         if self._hiljaista():
             return "hiljaiset_tunnit"
+        nyt = self._kello()
+        self._kuulutetut = {k: v for k, v in self._kuulutetut.items() if nyt - v < KUULUTETTU_S}
+        if tunniste is not None:
+            if tunniste in self._kuulutetut:
+                return "jo_kuulutettu"
+            self._kuulutetut[tunniste] = nyt               # heti: rinnakkainen pyyntö ei soi toiseen kertaan
         try:
-            valmis, aani = await self._kuulutusaani(avain, "fi")
-            t = await self.laheta("muu", **({"avain": avain, "huoneet": huoneet} if valmis else {"aani": aani}))
-            return None if any(s is None for s in t.values()) else next(iter(t.values()), "ei_kaiuttimia")
+            avaimet, luettelo, aani = (avain, *([lisa] if lisa else [])), {r["avain"]: r for r in (await self._aanet("fi"))[0]}, None
+            if any(a not in luettelo for a in avaimet):
+                raise KaiutinVirhe("lisaosa_vanha")
+            t = " ".join(teksti(luettelo[a].get("puhuttava"), 600) or teksti(luettelo[a]["teksti"]) for a in avaimet)
+            if not all(luettelo[a].get("valmis") is True for a in avaimet) or lisa and not self._leikkeet:
+                aani = await self.puhe(self._puhepalvelu(), t)
+                if aani is None:
+                    raise KaiutinVirhe("aani_puuttuu")
+            syy = self._syy(*await self._kaikkiin("muu", t, avaimet, aani, huoneet=huoneet))
         except Exception as e:  # noqa: BLE001 — kuulutus on lisä
             _LOGGER.warning("Klevra-kaiuttimet: tapahtuman kuulutus ei onnistunut (%s)", type(e).__name__)
-            return str(e) if isinstance(e, KaiutinVirhe) else "lisaosa_ei_vastaa"
+            syy = str(e) if isinstance(e, KaiutinVirhe) else "lisaosa_ei_vastaa"
+        if tunniste is not None:
+            if syy:
+                self._kuulutetut.pop(tunniste, None)       # ei soinut mistään: saa yrittää uudelleen
+            await self._tallenna()
+        return syy
 
     def ilmoita_tapahtuma(self, avain, huoneet=(), viive_s=0):
         """Sama taustalla: kutsuja ei odota eikä kaadu."""
@@ -1100,6 +1261,18 @@ class Kaiuttimet:
             await self.tapahtuma(avain, huoneet)
         if self.kaytossa and avain in self.asetukset["tapahtumat"]:
             self._tausta(aja(), "klevra_kaiuttimet_tapahtuma")
+
+    async def _kuuntele_soittimesta(self, avain, kieli, kohteet):
+        """Kuuntele valituista muista soittimista. Samat ehdot kuin oikeassa ilmoituksessa. 🔴 Hälytysääni ei soi näin: sitä kokeillaan Paloturvasta."""
+        from homeassistant.util import dt
+
+        r = next((r for r in (await self._aanet(kieli))[0] if r["avain"] == avain), None)
+        if r is None or r.get("laji") in ("palo", "vesi"):
+            raise KaiutinVirhe("vaara_pyynto", "Hälytystä voi kokeilla tästä laitteesta Paloturvasta." if r else None)
+
+        async def hae():
+            return await self._soitinaani((avain,) if kieli == "fi" else (), teksti(r["teksti"]))
+        return await self.soittimet.soita(hae, self._perustaso(str(r.get("laji")), dt.now().hour), kohteet)
 
     async def _kuuntele(self, tiedot, avain, kieli):
         """Kuulutus kuunneltavaksi: sama merkkiääni ja taso kuin oikeassa. 🔴 Palohälytys soi testinä eikä aloita hälytystä missään."""
@@ -1123,10 +1296,22 @@ class Kaiuttimet:
             raise KaiutinVirhe("vaara_pyynto")
         if tiedot.get("luettelo") is True:
             return {"kuulutukset": await self._luettelo(kieli)}
+        lisa, tunniste, mp = tiedot.get("lisa"), tiedot.get("tunniste"), tiedot.get("media_player")
         if avain is not None and tiedot.get("tapahtuma") is True:
-            return {"tapahtuma": {"aani": avain, "syy": await self.tapahtuma(avain)}}
+            if lisa is not None and lisa not in LISAT or tunniste is not None and not _KUULUTUSTUNNISTE.match(str(tunniste)):
+                raise KaiutinVirhe("vaara_pyynto")
+            return {"tapahtuma": {"aani": avain, "syy": await self.tapahtuma(avain, lisa=lisa, tunniste=tunniste)}}
+        if avain is not None and mp is not None:
+            if mp not in {e.entity_id for e in self.soittimet._soittimet()}:
+                raise KaiutinVirhe("vaara_pyynto")
+            return {"kokeilu": {"aani": avain, "kieli": kieli, "soittimet": await self._kuuntele_soittimesta(avain, kieli, [mp])}}
         if avain is not None:
-            return await self._kuuntele(tiedot, avain, kieli)
+            if tiedot.get("tunnus") != KAIKKI or not self.soittimet.valitut():
+                return await self._kuuntele(tiedot, avain, kieli)
+            omat, muut = await asyncio.gather(self._kuuntele(tiedot, avain, kieli), self._kuuntele_soittimesta(avain, kieli, None), return_exceptions=True)
+            if isinstance(omat, BaseException):
+                raise omat
+            return {"kokeilu": {**omat["kokeilu"], "soittimet": muut if isinstance(muut, list) else []}}
         return self._yksi(await self._kutsu("POST", f"/kaiuttimet/{self._polku(tiedot)}/kokeile"))
 
     async def katkaise(self, tiedot):
@@ -1267,10 +1452,11 @@ class Kaiuttimet:
         r = d.get("aanet") if tila == 200 else None
         return avain == "palo_testi" and isinstance(r, list) or any(isinstance(x, dict) and x.get("avain") == avain and x.get("valmis") is True for x in r or [])
 
-    async def laheta(self, laji, aani=None, voimakkuus=None, vain=None, halytys=None, vali_s=None, avain=None, huoneet=()):
+    async def laheta(self, laji, aani=None, voimakkuus=None, vain=None, halytys=None, vali_s=None, avain=None, huoneet=(), avaimet=()):
         """Yksi kuulutus heti. Ilman ääntä lisäosa soittaa oman merkkiäänensä. Vastaus kuten `kuuluta`.
 
         `avain`: äänitetty kuulutus. Äänen kanssa se soi äänen sijaan, jos tiedosto on. Vanha lisäosa ohittaa sen, ja puuttuessa palossa soi silti hälytysääni: `valmis` kertoo, soiko se.
+        `avaimet`: äänitetyt kuulutukset peräkkäin (lisäosa 0.5.0). Jos jokin puuttuu, mitään ei soi: EiVastaa("409").
         `halytys`: hälytyksen tunnus, jolla se myös päätetään (palo_ohi). `vali_s`: seuraavaan toistoon, musiikki ei palaa välissä."""
         self.varoitus = None
         asetukset = {"laji": laji, **({"voimakkuus": int(voimakkuus)} if voimakkuus else {}), **({"kaiuttimet": ",".join(vain)} if vain is not None else {}),
@@ -1282,6 +1468,7 @@ class Kaiuttimet:
             tila, data = await self._http("POST", "/kuulutus", aani=aani, kysely={k: str(v) for k, v in {**asetukset, **oma}.items()}, raja=KUULUTUS_RAJA_S)
         if aani is None or tila in (400, 413, 415):         # ääni ei kelvannut: lisäosan oma ääni on parempi kuin hiljaisuus
             oma = {"avain": avain, "kieli": "fi", **({"huoneet": [str(h) for h in huoneet if h]} if huoneet else {})} if avain else {}
+            oma = {"avaimet": list(avaimet), "kieli": "fi"} if avaimet else oma
             tila, data = await self._http("POST", "/kuulutus", runko={**asetukset, **oma}, raja=KUULUTUS_RAJA_S)
             if oma and laji == "palo" and tila in (400, 413, 415):
                 tila, data = await self._http("POST", "/kuulutus", runko=asetukset, raja=KUULUTUS_RAJA_S)
@@ -1385,19 +1572,16 @@ class Kaiuttimet:
         try:
             await self._nuku(SAUNA_KERAYS_S)
             kohteet = self._soittimet(self._kerattavat.pop(t, set()))
-            if not await self.paivita():
-                return
-            omat = self.omat()
+            tavoitettava, omat = await self.paivita(), self.omat()
             jo = {tunnus for e, tunnus in omat.items() if e in kohteet}
             if None in jo:
                 # Automaatio kuuluttaa jo Klevran kaiuttimeen, jota ei tunnisteta: soitetaan vain niihin, jotka varmasti ovat muita.
                 jo |= {x["tunnus"] for x in self.tunnetut} - set(omat.values())
-            vain = [x["tunnus"] for x in self.tunnetut if x["tunnus"] not in jo]
-            if not vain:
-                return
-            pt = self.hass.data.get("klevra_paloturva")
-            await self.kuuluta("sauna", t, puhe=pt.puhe() if pt is not None else None, vain=vain,
-                               avain=SAUNAN_AANET.get(" ".join(t.lower().split()).rstrip(".! ")))
+            vain = [x["tunnus"] for x in self.tunnetut if x["tunnus"] not in jo] if tavoitettava else []
+            avain = SAUNAN_AANET.get(" ".join(t.lower().split()).rstrip(".! "))
+            omiin, _muut = await self._kaikkiin("sauna", t, (avain,) if avain else (), vain=vain, pois=kohteet)
+            if isinstance(omiin, BaseException):
+                raise omiin
         except Exception as e:  # noqa: BLE001 — kuulutus on lisä
             _LOGGER.warning("Klevra-kaiuttimet: saunan kuulutus ei onnistunut (%s)", type(e).__name__)
         finally:
