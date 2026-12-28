@@ -102,6 +102,7 @@ class Kaiutin:
         self.a2dp = (0, 0.0)            # ääniprofiilin vaihdon yritykset, seuraava yritys
         a = palvelu.asetukset
         self.sointi = sointi.Sointi(self._sointieste)
+        self.rajattu_asti = 0.0         # näin kauan kerrotaan, että viimeisin säätö rajautui
         self.soitin = Soitin(tieto, a.ma_osoite, a.data, self._uusi_toistin,
                              self._maalta, a.isanta, a.omat)
         self.pito = Pito(tieto.tunnus, palvelu.virta)
@@ -202,9 +203,9 @@ class Kaiutin:
         return None if self.p.integraatio_tavoittaa() else "yhteys"
 
     def _sointiarvot(self):
-        """Tallennetut arvot, tai tasainen, jos tiedostossa on jotain muuta."""
+        """Tallennetut arvot, tai tasainen, jos tiedostossa on jotain muuta. 🔴 Sama arvo soi ja näytetään."""
         a = tuple(getattr(self.tieto, n) for n in sointi.KENTAT)
-        return a if all(type(x) is int and abs(x) <= sointi.RAJA_DB for x in a) else (0, 0, 0)
+        return sointi.rajaa(a) if all(type(x) is int and abs(x) <= sointi.RAJA_DB for x in a) else (0, 0, 0)
 
     async def lataa_sointi(self):
         a = self._sointiarvot()
@@ -215,7 +216,8 @@ class Kaiutin:
         if not sointi.tuettu():
             return None
         t = self.sointi.tila
-        return {**dict(zip(sointi.KENTAT, self._sointiarvot())), "valinta": self.tieto.sointi_valinta or None, "tila": t, "selite": sointi.SELITE[t],
+        rajattu = t in ("paalla", "pois") and time.monotonic() < self.rajattu_asti
+        return {**dict(zip(sointi.KENTAT, self._sointiarvot())), "valinta": self.tieto.sointi_valinta or None, "tila": t, "selite": sointi.RAJATTU if rajattu else sointi.SELITE[t],
                 "raja": sointi.RAJA_DB}
 
     # ── Pitoääni ──
@@ -1048,13 +1050,16 @@ class Palvelu:
         return k
 
     async def saada_sointi(self, tunnus, arvot, valinta=""):
-        """Tallenna sointi. Musiikki ei katkea, ja muut kaiuttimet eivät muutu."""
+        """Tallenna sointi. Musiikki ei katkea, ja muut kaiuttimet eivät muutu. Liian vaimentava säätö rajataan, ja vastaus kertoo todelliset arvot."""
         k = self.kaiutin(tunnus)
         if any(arvot) and not await asyncio.to_thread(sointi.lataa):
             raise Virhe("sointi_ei_toimi")
-        for n, x in zip(sointi.KENTAT, arvot):
+        sallitut = await asyncio.to_thread(sointi.rajaa, arvot, k._sointiarvot())
+        rajattu = sallitut != tuple(arvot)
+        k.rajattu_asti = time.monotonic() + sointi.RAJATTU_S if rajattu else 0.0
+        for n, x in zip(sointi.KENTAT, sallitut):
             setattr(k.tieto, n, x)
-        k.tieto.sointi_valinta = valinta
+        k.tieto.sointi_valinta = "" if rajattu else valinta       # valmiin valinnan nimi vain sen omille arvoille
         self.tallenna_pian()
         await k.lataa_sointi()
         return k

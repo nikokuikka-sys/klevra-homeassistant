@@ -4,7 +4,8 @@
 
 - Uusi **Sointi**: jokaisen kaiuttimen bassoa, keskiääniä ja diskanttia voi säätää erikseen Klevra Home -sovelluksesta. Muut kaiuttimet eivät muutu.
 - Kun jotain aluetta nostetaan, musiikin tasoa lasketaan saman verran, jotta ääni ei säröydy.
-- Hälytykset, kuulutukset ja pitoääni soivat ilman säätöä. Palo- ja vesihälytyksen aikana sointi on kokonaan pois, samoin kun yhteys Klevraan on ollut poikki minuutin.
+- Hälytykset, kuulutukset ja pitoääni soivat ilman säätöä. Palo- ja vesihälytyksen aikana sointi on kokonaan pois, samoin kun yhteys Klevraan on ollut poikki 45 sekuntia.
+- Säädöt eivät voi yhdessä vaimentaa puheen ja hälytysten aluetta yli 6 desibeliä. Säädin pysähtyy silloin viimeiseen sallittuun arvoon, ja sovellus kertoo syyn.
 - Tasainen sointi ei muuta ääntä eikä kuormita laitetta.
 - Jos kodin laite ei ehdi laskea sointia, se kytkeytyy pois ja sovellus kertoo sen. Musiikki ei katkea.
 

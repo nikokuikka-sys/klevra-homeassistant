@@ -10,6 +10,7 @@ kun Klevran integraatio ei ole ottanut yhteyttä hetkeen: silloin lisäosa ei vo
 from __future__ import annotations
 
 import cmath
+import functools
 import importlib.util
 import logging
 import math
@@ -27,7 +28,10 @@ VASTE = 2049                         # suotimen vasteen pituus näytteinä
 HISTORIA = VASTE - 1                 # näin monta edeltävää kehystä suodin tarvitsee
 _LOHKO = 4096
 _UUTTA = _LOHKO - HISTORIA           # kerralla laskettavat uudet kehykset
-YHTEYS_S = 60                        # integraatio ilmoittautuu 20 s välein
+YHTEYS_S = 45                        # integraatio ilmoittautuu 20 s välein: yksi menetetty ilmoitus mahtuu väliin
+VAIMENNUS_MAX_DB = 6                 # 🔴 hälytysalueella enintään näin paljon hiljempaa: varatie voi tulla musiikkivirtana ohituksesta huolimatta
+HALYTYSALUE = (300, 4000)            # Hz: hälytyksen merkkiäänet ja puhe
+RAJATTU_S = 60                       # rajauksen selite näkyy näin kauan
 VERTAILU_S = 60                      # «Ennen» palaa itsestään
 KUORMA_OSUUS = 0.3                   # suodin saa viedä enintään tämän osan äänen kestosta
 KUORMA_S = 2.0                       # näin pitkältä ääneltä keskiarvo lasketaan
@@ -39,7 +43,7 @@ _ON = importlib.util.find_spec("numpy") is not None
 
 SELITE = {
     "pois": None,
-    "paalla": "Sointi on käytössä.",
+    "paalla": None,
     "vertailu": "Kuuntelet ääntä ilman säätöä.",
     "halytys": "Hälytys on käynnissä, joten sointi on tauolla.",
     "kuulutus": "Sointi on tauolla, koska viimeisin kuulutus ei kuulunut tästä kaiuttimesta tavalliseen tapaan.",
@@ -47,6 +51,9 @@ SELITE = {
     "kuorma": "Sointi kytkettiin pois, koska kodin laite ei ehtinyt laskea sitä. Musiikki soi ilman säätöä. Voit valita soinnin uudelleen.",
     "vika": "Sointi kytkettiin pois virheen takia. Musiikki soi ilman säätöä.",
 }
+
+
+RAJATTU = "Säätöä rajoitettiin, jotta hälytys kuuluu varmasti. Pienennä ensin muita säätöjä."
 
 
 def tuettu():
@@ -100,6 +107,28 @@ def vahvistus_db(arvot, hz, taajuus=48000):
 def esivaimennus_db(arvot, taajuus=48000):
     """Käyrän huipun verran alas, jotta täysi taso ei leikkaudu. Pelkkä vähentäminen ei vaimenna."""
     return -max(0.0, *(vahvistus_db(arvot, 20 * 1000 ** (i / 200), taajuus) for i in range(201)))
+
+
+@functools.lru_cache(maxsize=256)
+def vaimennus_db(arvot):
+    """Suurin kokonaisvaimennus hälytysalueella, esivaimennus mukana."""
+    a, b = HALYTYSALUE
+    return max(-vahvistus_db(arvot, a * (b / a) ** (i / 48), t) - e for t in TAAJUUDET for e in (esivaimennus_db(arvot, t),) for i in range(49))
+
+
+def _sallittu(arvot):
+    return vaimennus_db(arvot) <= VAIMENNUS_MAX_DB + 0.05      # pyöristysvara: pelkkä −6 dB on sallittu
+
+
+def rajaa(uudet, vanhat=(0, 0, 0)):
+    """Lähimmät sallitut arvot. Yksi muuttunut säädin pysähtyy matkalla uuteen arvoonsa, eivätkä muut liiku. Muuten pienennetään suurinta."""
+    uudet, vanhat = list(uudet), tuple(vanhat)
+    muuttui = [i for i in range(3) if uudet[i] != vanhat[i]]
+    yksi = len(muuttui) == 1 and _sallittu(vanhat)
+    while not _sallittu(tuple(uudet)):
+        i = muuttui[0] if yksi else max(range(3), key=lambda n: abs(uudet[n]))
+        uudet[i] += 1 if uudet[i] < (vanhat[i] if yksi else 0) else -1
+    return tuple(uudet)
 
 
 class Suodin:

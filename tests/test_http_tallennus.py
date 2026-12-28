@@ -168,6 +168,28 @@ def test_merkiton_on_ehdokas_vain_kun_merkkia_ei_ole_koskaan_ollut(monkeypatch):
     assert _aja(H._koekayton_merkki(HASS, k)) is None
 
 
+def test_tila_kertoo_saman_kuin_vahvistus(monkeypatch):
+    """Vanhan lisäosan merkitön koekäyttö: vahti vahvistaa sen, joten tila ei saa sanoa sitä toisen tekemäksi. Ja toisin päin."""
+    k = _Kauppa(STABLE, pending={**H.tavoite(STABLE), "error": None, "created_at": "vanha"}, aktiivinen="pending")
+    _kayta(monkeypatch, k)
+
+    def vaihe(kaytto=H.ETAYHTEYS):
+        return _aja(H.asetuksen_tila(HASS, kaytto))["http_vaihe"]
+    _Varasto.levy = None
+    assert _aja(H._koekayton_merkki(HASS, k)) is not None and vaihe() == "odottaa_vahvistusta"
+    _Varasto.levy = {}                                      # merkki on joskus ollut: muutos on käyttäjän oma
+    assert _aja(H._koekayton_merkki(HASS, k)) is None and vaihe() == "muu_muutos_odottaa"
+    _Varasto.levy = {"luotu": "vanha", "kaytot": [H.PORTTI]}
+    assert vaihe() == "muu_muutos_odottaa"                   # oma, mutta toiseen käyttöön
+    _Varasto.levy = {"luotu": "vanha", "kaytot": [H.ETAYHTEYS]}
+    assert vaihe() == "odottaa_vahvistusta"
+    k.active_config_type = "stable"
+    assert vaihe() == "odottaa_kaynnistysta"
+    _Varasto.levy = None
+    k.active_config_type, k.pending["server_port"] = "pending", 8124
+    assert vaihe() == "muu_muutos_odottaa"
+
+
 def test_uudet_http_testit_ajetaan_uudella_home_assistantilla():
     """Vanha HA ohittaa ne: CI:ssä on oltava ajo, joka kaatuu, jos uutta mallia ei ole."""
     juuri = POLKU.parents[1]

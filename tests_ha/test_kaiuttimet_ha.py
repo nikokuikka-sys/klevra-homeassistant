@@ -516,10 +516,10 @@ async def test_sointi(yhdistetty):
 
 
 def test_syke_ehtii_ennen_lisaosan_rajaa():
-    """Lisäosa ohittaa soinnin 60 s hiljaisuudesta: kaksi menetettyä ilmoitusta peräkkäin mahtuu väliin."""
+    """Lisäosa ohittaa soinnin 45 s hiljaisuudesta: yksi menetetty ilmoitus ja seuraavan pisin vastausaika mahtuvat väliin."""
     from pathlib import Path
     lahde = (Path(__file__).parents[1] / "klevra_kaiuttimet/kaiuttimet/sointi.py").read_text()
-    assert "\nYHTEYS_S = 60 " in lahde and K.SYKE_VALI.total_seconds() * 3 <= 60
+    assert "\nYHTEYS_S = 45 " in lahde and K.SYKE_VALI.total_seconds() * 2 + K.PYYNTO_RAJA_S < 45
 
 
 def ma_soitin(hass, uid, valmistaja=None, malli=None, alusta="music_assistant", merkinta=None):

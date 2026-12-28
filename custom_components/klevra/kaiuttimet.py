@@ -43,7 +43,7 @@ MA_VAHINTAAN = (2, 11)         # vanhempi Music Assistant ei hyväksy lisäosan 
 SIIRTO_VAHINTAAN = (0, 2, 2)   # lisäosan versio, josta alkaen kaiuttimen voi siirtää toiselle sovittimelle
 VALMISTAJA = "Klevra Home"     # lisäosan soittimien valmistaja laiterekisterissä (RAJAPINTA.md: soitin.valmistaja)
 TUNNETUT_VALI = timedelta(minutes=1)
-SYKE_VALI = timedelta(seconds=20)   # lisäosa jättää soinnin pois, kun yhteyttä ei ole ollut 60 sekuntiin (hälytyksen varatie)
+SYKE_VALI = timedelta(seconds=20)   # lisäosa jättää soinnin pois, kun yhteyttä ei ole ollut 45 sekuntiin (hälytyksen varatie)
 TUORE_S = 150                  # tätä vanhempi tieto ei kerro, kuuluuko hälytys
 SAUNA_KERAYS_S = 1.5           # automaatio kutsuu usein jokaista kaiutinta erikseen
 SAUNA_TOISTO_S = 10
