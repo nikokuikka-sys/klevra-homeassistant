@@ -214,7 +214,7 @@ ja mykistys palautuvat lopuksi.
 
 - Runko on joko ääni `Content-Type: audio/wav` (PCM 16 bit, 1–2 kanavaa, 8–48 kHz, enintään 60 s) ja asetukset kyselyssä, tai JSON ilman ääntä,
   jolloin soitetaan lisäosan oma merkkiääni.
-- Kysely tai JSON-kentät: `laji` = `palo` | `vesi` | `sauna` | `muu` (pakollinen; `vesi` 0.3.0 alkaen, vanhempi vastaa 400), `voimakkuus` 1–100 (oletus palo 100, vesi 80, sauna 45, muu 40), `kaiuttimet` = tunnukset pilkulla erotettuina
+- Kysely tai JSON-kentät: `laji` = `palo` | `vesi` | `sauna` | `muu` (pakollinen; `vesi` 0.3.0 alkaen, vanhempi vastaa 400), `voimakkuus` 1–100 (oletus palo 100, vesi 80, sauna ja muu 70; kello 22–07 sauna 45 ja muu 40. 0.4.0: sauna ja muu ovat vähintään soivan musiikin tasolla), `kaiuttimet` = tunnukset pilkulla erotettuina
   (oletus kaikki; tyhjä lista = ei yhtään; **palossa ohitetaan, aina kaikki**).
 - `avain`, `kieli` (oletus `fi`) ja `huoneet` (JSON-rungossa lista, kyselyssä pilkulla erotettuina): valmis kuulutus levyltä. Vastauksen `valmis` kertoo, soiko se. Palossa hälytysääni soi heti, vaikka tiedosto
   puuttuu. Muissa lajeissa puuttuva tiedosto ilman puhetta on `aani_puuttuu`, eikä mitään soiteta. Poikkeus on `vesi`: virhe on sama, mutta kova merkkiääni soi ja toistuu.
