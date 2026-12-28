@@ -374,7 +374,7 @@ class Kuuluttaja:
         """Kaiutin kuulutukselle: musiikki hiljaa ja taso ylös."""
         async with self._lukko:
             soi_jo, self.vapaana, self.tasolla = self.vapaana, False, False       # kuulutus soi jo käyttäjän tasolla: ei aikaa liukua
-            if self._musiikki(MUSIIKKI.get(k.laji, TAUSTALLE), k.voimakkuus, 0.0 if soi_jo or k.laji in MUSIIKKI else LIUKU_ALAS_S):
+            if self._musiikki(MUSIIKKI.get(k.laji, TAUSTALLE), k.voimakkuus, liuku_s=0.0 if soi_jo or k.laji in MUSIIKKI else LIUKU_ALAS_S):
                 loppu = time.monotonic() + LIUKU_ALAS_S
                 while time.monotonic() < loppu:
                     if self._seis.is_set():
