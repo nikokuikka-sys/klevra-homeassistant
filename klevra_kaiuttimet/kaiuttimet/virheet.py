@@ -30,7 +30,7 @@ VIRHEET = {
     "aani_patkii": (409, "Ääni pätkii.", "Tuo kaiutin lähemmäs tai vähennä yhtä aikaa soivia kaiuttimia. Jos se ei auta, tarvitaan USB-Bluetooth-sovitin."),
     "musiikki_soi": (409, "Kaiuttimissa soi musiikki.", "Pysäytä musiikki ja tarkista ääni uudelleen."),
     "testi_keskeytyi": (409, "Testi keskeytyi.", "Tarkista ääni uudelleen."),
-    "ei_loytynyt": (404, "Kaiutinta ei löytynyt uudella sovittimella. Se jää entiselle.",
+    "ei_loytynyt": (404, "Kaiutinta ei löytynyt uudella sovittimella. Se palaa entiselle, kun siihen saadaan yhteys.",
                     "Kytke kaiutin laturiin. Sammuta se ja käynnistä uudelleen. Katkaise sen Bluetooth-yhteys puhelimesta ja tabletista. "
                     "Yritä sitten uudelleen ja paina Bluetooth-painiketta vasta, kun Klevra pyytää."),
     "sama_sovitin": (409, "Kaiutin on jo tällä sovittimella.", None),

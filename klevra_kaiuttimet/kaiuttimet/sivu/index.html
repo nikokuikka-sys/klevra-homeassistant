@@ -242,10 +242,10 @@ async function siirra2(k,sovitin,ylita){kierros++;const oma=kierros,selite=el("p
   nayta("Siirretään",selite,el("progress"),aika,el("p",{className:"h",textContent:"Pidä kaiutin päällä ja lähellä. Siirron aikana kaiuttimesta ei kuulu hälytystä."}));
   try{const v=await kutsu("POST",`kaiuttimet/${k.tunnus}/siirra`,{sovitin,ylita_suositus:!!ylita});
     const t=await odota(v.tehtava.id,t=>{if(selite.textContent!==t.selite)selite.textContent=t.selite;aika.textContent=t.vaihe==="haku"&&t.jaljella_s!=null?`Etsitään kaiutinta. Aikaa jäljellä noin ${t.jaljella_s} s.`:""});if(!t||oma!==kierros)return;
-    if(!t.tulos)throw{viesti:"Siirto keskeytyi. Kaiutin jää entiselle sovittimelle."};
+    if(!t.tulos)throw{viesti:"Siirto keskeytyi."};
     nayta("Kaiutin on siirretty",el("p",{textContent:`Sovitin: ${t.tulos.kaiutin.sovitin_nimi}. Kokeile vielä, että ääni kuuluu.`}),el("div",{className:"napit"},nappi("Tarkista ääni",()=>tarkista1(t.tulos.kaiutin)),nappi("Valmis",kiinni,"p")));
   }catch(v){if(oma!==kierros)return;if(v.koodi==="sovitin_taynna")return siirra1(k,v,true,sovitin);
-    nayta("Siirto ei onnistunut",virhelaatikko(v),el("p",{textContent:"Kaiutin jää entiselle sovittimelle ja yhdistyy sinne itsestään."}),el("div",{className:"napit"},nappi("Sulje",kiinni),nappi("Yritä uudelleen",()=>siirra1(k),"p")))}}
+    nayta("Siirto ei onnistunut",virhelaatikko(v),el("p",{textContent:"Kaiutin yhdistyy entiselle sovittimelle itsestään, kun se on päällä ja lähellä."}),el("div",{className:"napit"},nappi("Sulje",kiinni),nappi("Yritä uudelleen",()=>siirra1(k),"p")))}}
 
 // ── Muut toimet ──
 function nimea(k){const [n,h,...osat]=kentat(k.nimi,k.huone);

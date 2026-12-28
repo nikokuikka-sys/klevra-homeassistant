@@ -794,6 +794,8 @@ class Palvelu:
         myös kaiuttimen oma yhteydenotto vanhaan sovittimeen, koska silloin se katoaisi hausta uudelleen."""
         k = self.kaiutin(tunnus)
         self._vapaa()
+        if self.vesi_asti > time.monotonic():       # 🔴 siirto vaientaisi vesihälytyksen
+            raise Virhe("kaynnissa", "Vesihälytys on käynnissä. Kuittaa se ja siirrä kaiutin sen jälkeen.")
         uusi, vanha, osoite = self.bt.sovitin(sovitin)["osoite"], k.tieto.sovitin_osoite, k.tieto.osoite
         if uusi == vanha:
             raise Virhe("sama_sovitin")
@@ -805,6 +807,7 @@ class Palvelu:
             oli_paritettu = bool((self.bt.sovittimella(osoite, uusi) or {}).get("Paired"))
             k.yhdistaa = k.siirtyy = True           # valvonta ei saa kutsua kaiutinta takaisin vanhalle kesken siirron
             paritetaan = valmis = False
+            mukana = {uusi, vanha} & {x["osoite"] for x in self.bt.sovittimet()}
 
             def uudella(*vaaditaan):
                 # 🔴 laite() palauttaa kaiuttimen toiselta sovittimelta, jos uusi on irronnut. Silloin siirto näyttäisi onnistuvan
@@ -825,6 +828,8 @@ class Palvelu:
 
                     def tulos(lista, jaljella):
                         t.jaljella_s = jaljella
+                        if not mukana <= {x["osoite"] for x in self.bt.sovittimet()}:
+                            raise Virhe("ei_sovitinta", "Bluetooth-sovitin irtosi kesken siirron.")
                         if (self.bt.sovittimella(osoite, vanha) or {}).get("Connected"):
                             self.tausta(self.bt.katkaise(osoite, vanha))      # esto ei toiminut: kaiutin palasi itse vanhalle
                         loytyi[:] = [x for x in lista if x["osoite"].upper() == osoite]
@@ -864,6 +869,12 @@ class Palvelu:
             t.tulos = {"kaiutin": k.json()}
             t.selite = f"Kaiutin on siirretty. Sovitin: {t.tulos['kaiutin']['sovitin_nimi']}."
         return self._tehtava("siirra", "katkaistaan", "Katkaistaan nykyinen yhteys. Älä paina vielä mitään.", tyo)
+
+    def _keskeyta_siirto(self):
+        """🔴 Hälytys alkoi: siirron takia irti oleva kaiutin palaa entiselle. Alkanut paritus on nopein tie takaisin ääneen."""
+        for t in self.tehtavat.values():
+            if t.tila == "kaynnissa" and t.laji == "siirra" and t.vaihe in ("katkaistaan", "haku"):
+                t.ajo.cancel()
 
     async def _katkaise_siirtoa_varten(self, k, vanha):
         """Katkaise ja estä paluu, ja odota, että katko on voimassa. Paritus jää vanhalle sovittimelle."""
@@ -1122,14 +1133,16 @@ class Palvelu:
             def voimassa():
                 return halytys in self.palot
             for t in self.tehtavat.values():
-                if t.tila == "kaynnissa" and (t.laji == "haku" or t.laji == "siirra" and t.vaihe in ("katkaistaan", "haku")):
-                    t.ajo.cancel()             # haku vie radiolta aikaa; alkanut paritus on nopein tie takaisin ääneen
+                if t.tila == "kaynnissa" and t.laji == "haku":
+                    t.ajo.cancel()             # haku vie radiolta aikaa
+            self._keskeyta_siirto()
             if self._musiikkiavaus is not None:
                 self._musiikkiavaus.cancel()           # puuttuva kaiutin tarvitsee radion heti, ja puhelutilassakin oleva kaiutin toistaa hälytyksen
         elif laji == "vesi":
             # Jokainen pyyntö pitää vaihetta itse: yhden virhe ei päätä toisen hälytystä.
             oma, nyt = object(), time.monotonic()
             self.vedet = {p: asti for p, asti in self.vedet.items() if asti > nyt} | {oma: nyt + self._pito(vali_s)}
+            self._keskeyta_siirto()
 
             def voimassa():
                 return oma in self.vedet

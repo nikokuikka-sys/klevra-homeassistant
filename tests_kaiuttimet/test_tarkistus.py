@@ -328,8 +328,8 @@ async def test_kaksi_peruutusta_ei_jata_kaiutinta_valvomatta(talo, bluez, monkey
     await odota(palasi, 12, "valvonta yhdistää kaiuttimen takaisin")
 
 
-@pytest.mark.parametrize("palaa_itse", [False, True])
-async def test_palohalytys_keskeyttaa_siirron_haun(talo, bluez, palaa_itse):
+@pytest.mark.parametrize("laji,palaa_itse", [("palo", False), ("palo", True), ("vesi", False), ("vesi", True)])
+async def test_halytys_keskeyttaa_siirron_haun(talo, bluez, laji, palaa_itse):
     """Kaiutin on haun aikana irti: hälytys palauttaa sen entiselle heti ja soi siitä."""
     k, x = await siirrettava(talo, bluez)
     k.paritustila, k.palaa_itse = False, palaa_itse
@@ -337,10 +337,10 @@ async def test_palohalytys_keskeyttaa_siirron_haun(talo, bluez, palaa_itse):
     await odota(lambda: bluez.haku.get("/org/bluez/hci1"))
     assert k.moduuli is None
     alku = time.monotonic()
-    await talo("POST", "kuulutus", {"laji": "palo"})
+    await talo("POST", "kuulutus", {"laji": laji})
     await odota(lambda: k.moduuli is not None, 5, "kaiutin palaa heti")
     async with Kuuntelija(k) as n:
-        await odota(lambda: voima(n.data[-9600:], 3000) > 500, 5, "hälytys kuuluu entisen sovittimen kautta")
+        await odota(lambda: n.huippu() > 1500, 5, "hälytys kuuluu entisen sovittimen kautta")
     assert time.monotonic() - alku < 7
     assert (await talo.valmis(t))["tila"] != "valmis"
     await odota(lambda: not bluez.haku.get("/org/bluez/hci1"), 5, "haku pysähtyi")
@@ -421,6 +421,58 @@ async def test_haun_jalkeen_kaiutin_palaa_ja_esto_poistuu(talo, bluez, monkeypat
         t = await talo.valmis(v)
         assert t["virhe"]["koodi"] == "ei_loytynyt" and all(s in t["virhe"]["ohje"] for s in ("laturiin", "käynnistä", "puhelimesta")), t
     await palasi_entiselle(talo, bluez, x)
+
+
+async def test_vesihalytys_keskeyttaa_katkaisun(talo, bluez, monkeypatch):
+    _k, x = await siirrettava(talo, bluez)
+    v = None
+    async with talo.p.radio:                  # siirto odottaa vielä vaiheessa «katkaistaan»
+        v = await talo("POST", f"kaiuttimet/{x['tunnus']}/siirra", {"sovitin": "hci1"})
+        assert (await tehtava(talo, v))["vaihe"] == "katkaistaan"
+        await talo("POST", "kuulutus", {"laji": "vesi"})
+        await odota(lambda: talo.p.tehtava(v[1]["tehtava"]["id"]).tila == "peruttu", 3)
+    await palasi_entiselle(talo, bluez, x)
+    assert talo.p.kaiuttimet[x["tunnus"]].kuuluttaja.nyt.laji == "vesi"
+
+
+async def test_siirto_ei_ala_vesihalytyksen_aikana(talo, bluez):
+    _k, x = await siirrettava(talo, bluez)
+    await talo("POST", "kuulutus", {"laji": "vesi"})
+    koodi, o = await talo("POST", f"kaiuttimet/{x['tunnus']}/siirra", {"sovitin": "hci1"})
+    assert koodi == 409 and "Vesihälytys on käynnissä" in o["virhe"]["viesti"] and bluez.tunnetut[VANHA]["Connected"]
+    talo.p.vesi_ohi()
+    assert (await talo.valmis(await talo("POST", f"kaiuttimet/{x['tunnus']}/siirra", {"sovitin": "hci1"})))["tila"] == "valmis"
+
+
+async def test_esto_poistuu_heti_vaikka_kaiutin_on_sammuksissa(talo, bluez, monkeypatch):
+    """Sammutettuun kaiuttimeen ei saada yhteyttä, joten eston purku ei saa jäädä yhdistämisen varaan."""
+    k, x = await siirrettava(talo, bluez)
+    k.paritustila = False
+    v = await talo("POST", f"kaiuttimet/{x['tunnus']}/siirra", {"sovitin": "hci1"})
+    await odota(lambda: bluez.haku.get("/org/bluez/hci1"))
+    assert estetty(bluez)
+    k.virta = False
+
+    async def ei_vastaa(*_a):
+        raise Virhe("ei_vastaa")
+    yhdista = talo.p.bt.yhdista
+    monkeypatch.setattr(talo.p.bt, "yhdista", ei_vastaa)
+    await talo("DELETE", f"tehtavat/{v[1]['tehtava']['id']}")
+    assert not estetty(bluez) and bluez.tunnetut[VANHA]["Paired"]
+    monkeypatch.setattr(talo.p.bt, "yhdista", yhdista)
+    k.virta = True
+    await palasi_entiselle(talo, bluez, x)
+
+
+@pytest.mark.parametrize("irtoaa", ["hci0", "hci1"])
+async def test_sovitin_irtoaa_haun_aikana(talo, bluez, irtoaa):
+    k, x = await siirrettava(talo, bluez)
+    k.paritustila = False
+    v = await talo("POST", f"kaiuttimet/{x['tunnus']}/siirra", {"sovitin": "hci1"})
+    await odota(lambda: bluez.haku.get("/org/bluez/hci1"))
+    bluez.irrota_sovitin(irtoaa)
+    t = await talo.valmis(v, 12)
+    assert t["virhe"]["koodi"] == "ei_sovitinta" and "irtosi" in t["virhe"]["viesti"], t
 
 
 async def test_yhteys_ei_katkea_ei_haeta(talo, bluez, monkeypatch):

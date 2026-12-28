@@ -5,7 +5,7 @@
 - Korjattu **Siirrä toiselle sovittimelle**: yhdistetty kaiutin ei yleensä näy haussa, joten siirto saattoi päättyä tekstiin «Kaiutinta ei löytynyt uudella sovittimella». Nyt nykyinen yhteys katkaistaan ennen hakua.
 - Lisäosa kertoo, milloin Bluetooth-painiketta painetaan. Haku kestää enintään 90 sekuntia, ja jäljellä oleva aika näkyy.
 - Kaiutin ei pääse palaamaan entiselle sovittimelle kesken siirron. Jos siirto ei onnistu, perutaan tai lisäosa sammuu sen aikana, kaiutin yhdistyy takaisin entiselle itsestään.
-- Palohälytys keskeyttää siirron haun, ja hälytys soi heti, kun kaiutin on yhdistynyt takaisin.
+- Palo- ja vesihälytys keskeyttävät siirron haun, ja hälytys soi heti, kun kaiutin on yhdistynyt takaisin. Siirtoa ei voi aloittaa hälytyksen aikana.
 - Kaiuttimen asetuksissa lukee, kummalla sovittimella se on: **USB-sovitin** vai **Laitteen oma Bluetooth**.
 - Uusi kaiutin liitetään itsestään USB-sovittimeen, kun siinä on tilaa, ja muuten laitteen omaan Bluetoothiin. Tulos kertoo, kummalle se liitettiin.
 
