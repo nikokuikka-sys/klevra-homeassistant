@@ -56,7 +56,7 @@ from .const import (
 from .hallinta import Hallinta, puhdista_tiedot, tarkista_palvelu
 from .liitos import vahdi
 from .kanavanimi import emon_tunniste, kanava_avain, kanava_numero, kanavan_nimi
-from .laitetunnus import emo_id, laitekentta, laitetunnus, laitteen_alue_id, nimi_oma
+from .laitetunnus import emo_id, laitekentta, laitetunnus, laitteen_alue_id, ma_soittimen_tunnukset, nimi_oma, soitin_tunnus
 from .tunnuskierto import kierra as kierra_tunnus
 from .vainha import vain_ha
 from . import attribuutit, lahetys, laiterekisteri, tilatyonto, yksimerkinta
@@ -978,6 +978,11 @@ class Klevrasilta:
             avain = getattr(merkinta, "translation_key", None)
             if isinstance(avain, str) and 0 < len(avain) <= 80:
                 ulos["translation_key"] = avain
+            # 🔊 Music Assistantin soittimen tiiviste: palvelin tunnistaa siitä ohjauspaneelin (laitetunnus.py). Palvelin ohittaa vanhana.
+            if getattr(merkinta, "platform", None) == "music_assistant" and eid.startswith("media_player."):
+                tunnus = soitin_tunnus(ma_soittimen_tunnukset(self.hass, merkinta))
+                if tunnus:
+                    ulos["soitin_tunnus"] = tunnus
             laite = device_registry.async_get(self.hass).async_get(merkinta.device_id) if merkinta.device_id else None
             if laite is not None:
                 if _laitekentta(laite, "sw_version", 40):
