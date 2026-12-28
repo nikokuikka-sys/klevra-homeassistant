@@ -4,6 +4,7 @@ Kun laite (`SEURATTAVAT`: Vallox ja Shelly) saa reitittimeltä uuden IP-osoittee
 cannot_connect. Vahti toimii näin:
   1. Kun entry on ladattuna ja laite vastaa, vahti kirjaa laitteen tunnisteen (MAC /proc/net/arp:sta) ja osoitteen muistiin.
   2. Jos entry on ollut kauemmin kuin `EI_KAYNNISSA_MIN` minuuttia ei-ladattuna, tehdään YKSI haku kodin /24-aliverkkoon (laitehaku.hae).
+     Shelly haetaan myös niistä /24-alueista, joilla kodin muut Shellyt ovat käynnissä.
   3. Vain löytö, jonka MAC on SAMA kuin kirjattu, kelpaa: silloin entryn `host` vaihdetaan, entry ladataan uudelleen ja muutos kirjataan lokiin.
      Ei tunnistetta tai ei täsmäävää löytöä → ei tehdä mitään (ei arvata laitetta).
 🔴 Haku enintään kerran per entry `HAUN_VALI_MIN` minuutissa; ei taustaskannausta muuten. MAC ei lähde kodista (ei lokiin, ei sillan vastaukseen).
@@ -88,6 +89,38 @@ async def aliverkot(hass):
     except Exception:  # noqa: BLE001
         return []
     return osoitteet
+
+
+#: Osoitealueita yhdessä Shelly-haussa enintään (HA:n oma ja kodin muiden Shellyjen).
+VERKKOJA_MAX = 4
+
+
+async def shelly_aliverkot(hass):
+    """Kuten `aliverkot`, ja lisäksi alueet, joilla kodin muut Shellyt ovat juuri nyt käynnissä (Niko 28.12.2026, koti B: osa Shellyistä
+    sai reitittimeltä osoitteen viereisestä /24:stä, eikä haku HA:n omasta /24:stä löytänyt siirtynyttä kytkintä)."""
+    import ipaddress
+
+    ulos = list(await aliverkot(hass))
+    nahdyt = set()
+    for ip, _p in ulos:
+        nahdyt.add(str(ip).rpartition(".")[0])
+    for e in hass.config_entries.async_entries("shelly"):
+        if str(getattr(e.state, "value", e.state)) != "loaded":
+            continue
+        host = str((e.data or {}).get("host") or "")
+        try:
+            if ipaddress.ip_address(host).version != 4:
+                continue
+        except ValueError:
+            continue
+        alue = host.rpartition(".")[0]
+        if alue in nahdyt:
+            continue
+        if len(nahdyt) >= VERKKOJA_MAX:
+            break
+        nahdyt.add(alue)
+        ulos.append((host, 24))
+    return ulos
 
 
 def entry_mykka(hass, entry_id):
@@ -267,7 +300,7 @@ class IpVahti:
                 self.hass.async_create_task(self.hass.config_entries.async_reload(entry.entry_id))
                 tapahtuma = "ladattu_uudelleen"
             else:
-                osoitteet = await aliverkot(self.hass)
+                osoitteet = await shelly_aliverkot(self.hass)
                 if osoitteet and valitse_shelly_osoite(kirjaus, await laitehaku.hae_shelly_macit(osoitteet)):
                     tapahtuma = "osoite_muuttunut"
             if tapahtuma:
@@ -281,7 +314,7 @@ class IpVahti:
     async def _vaihda(self, entry, kirjaus):
         from . import laitehaku
 
-        osoitteet = await aliverkot(self.hass)
+        osoitteet = await (shelly_aliverkot if entry.domain == "shelly" else aliverkot)(self.hass)
         if not osoitteet:
             return False
         if entry.domain == "shelly":

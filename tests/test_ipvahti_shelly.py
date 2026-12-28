@@ -132,3 +132,57 @@ def test_vahti_vaihtaa_shellyn_hostin_ja_ei_vuoda_macia(monkeypatch):
         assert v.loki and v.loki[-1]["domain"] == "shelly"
 
     asyncio.run(aja())
+
+
+def _koti(*entryt):
+    return N(config_entries=N(async_entries=lambda *a: list(entryt)))
+
+
+def test_shellyjen_oma_osoitealue_haetaan_myos(monkeypatch):
+    """🔴 Niko 28.12.2026 (koti B): seinäkytkin siirtyi viereiselle osoitealueelle, jolla oli jo toinen kodin Shelly."""
+    async def omat(_h):
+        return [("10.0.1.2", 24)]
+
+    monkeypatch.setattr(V, "aliverkot", omat)
+    e = lambda host, state="loaded": N(data={"host": host}, state=state)
+    haku = lambda *l: asyncio.run(V.shelly_aliverkot(_koti(*l)))
+    assert haku(e("10.0.1.9"), e("10.0.0.57"), e("10.0.0.58")) == [("10.0.1.2", 24), ("10.0.0.57", 24)]
+    assert haku(e("10.0.0.57", "setup_retry"), e("shelly.local"), e(None), e("::1")) == [("10.0.1.2", 24)]   # vain nyt toimiva osoite todistaa alueen
+    assert len(haku(*[e(f"10.0.{i}.5") for i in range(2, 20)])) == V.VERKKOJA_MAX
+
+
+def test_haku_kay_alueet_yksi_kerrallaan():
+    erat = []
+
+    async def skanneri(osoitteet, portti, polku, kokeile=None):
+        erat.append(len(osoitteet))
+        return [h for h in osoitteet if h == "10.0.0.53"]
+
+    async def tunnista(_host):
+        return MAC
+
+    r = asyncio.run(LH.hae_shelly_macit([("10.0.1.2", 24), ("10.0.0.57", 24), ("10.0.1.3", 24), ("8.8.8.8", 24)], skanneri, tunnista))
+    assert r == {"10.0.0.53": MAC} and erat == [253, 253]
+
+
+def test_vahti_loytaa_kytkimen_viereiselta_alueelta(monkeypatch):
+    async def aja():
+        kytkin = N(domain="shelly", entry_id="e1", title="Kytkin", unique_id="E4B3233F8960", data={"host": "10.0.0.5"}, state="setup_retry")
+        naytto = N(domain="shelly", entry_id="e2", title="Näyttö", unique_id="AABBCCDDEEFF", data={"host": "10.0.9.57"}, state="loaded")
+        v, paivitykset, _t = _vahti(monkeypatch, kytkin, {})
+        v.hass.config_entries.async_entries = lambda *a: [kytkin, naytto]
+        haetut = []
+
+        async def hae(osoitteet, *a, **k):
+            haetut.append(osoitteet)
+            return {"10.0.9.53": MAC} if any(str(o).startswith("10.0.9.") for o, _p in osoitteet) else {}
+
+        monkeypatch.setattr(sys.modules["klevra.laitehaku"], "hae_shelly_macit", hae)
+        monkeypatch.setattr(V, "_arp_nyt", lambda: {})
+        monkeypatch.setattr(V.IpVahti, "_mykka_kasittely", lambda self, e, n: asyncio.sleep(0, False))
+        await v.lataa()
+        v._ei_kaynnissa["e1"] = 1
+        await v.tarkista()
+        assert haetut and paivitykset[-1]["host"] == "10.0.9.53" and naytto.data["host"] == "10.0.9.57"
+
+    asyncio.run(aja())

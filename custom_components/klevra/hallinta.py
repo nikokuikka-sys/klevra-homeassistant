@@ -7559,7 +7559,7 @@ class Hallinta:
                     pass
                 ladattu = str(_arvo(entry.state)) == "loaded"
             else:
-                osoitteet = await ipvahti.aliverkot(self.hass)
+                osoitteet = await ipvahti.shelly_aliverkot(self.hass)
                 if osoitteet:
                     uusi = ipvahti.valitse_shelly_osoite({"mac": mac, "host": host}, await laitehaku.hae_shelly_macit(osoitteet))
                     if uusi:
