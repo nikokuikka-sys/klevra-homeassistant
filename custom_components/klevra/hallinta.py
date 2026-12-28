@@ -7819,6 +7819,46 @@ class Hallinta:
             idt[e.entry_id] = emo.id if emo is not None else None
         return {"shelly_tulot": await ST.lue_era(entryt, idt, tiedot)}
 
+    # ── 🚶 Tunnistimen palautus (tunnistinpalautus.py) ──
+
+    def _tunnistin_luku(self, tiedot):
+        from . import tunnistinpalautus as TP
+
+        eid = str(tiedot.get("entiteetti") or "")
+        if not eid.startswith("binary_sensor.") or self.hass.states.get(eid) is None:
+            raise Hylatty("tunnistinta_ei_loydy")
+        return eid, lambda: {"tunnistin": TP.tila(self.hass, eid, self._zha_gateway(), self._leima, self._luku)}
+
+    async def _tunnistin_tila(self, tiedot):
+        return self._tunnistin_luku(tiedot)[1]()
+
+    async def _tunnistin_kysy(self, tiedot):
+        """Vastaus on tila ENNEN kyselyä: palvelin vertaa siihen, siirtyikö `kuultu`."""
+        from . import tunnistinpalautus as TP
+
+        if self.rajattu is not None and self.rajattu():
+            raise Hylatty("vain_omistaja")
+        eid, lue = self._tunnistin_luku(tiedot)
+        ennen = lue()
+        try:
+            TP.kysy(self.hass, eid)
+        except TP.PalautusVirhe as e:
+            raise Hylatty(str(e)) from None
+        return ennen
+
+    async def _tunnistin_kaynnista(self, tiedot):
+        from . import tunnistinpalautus as TP
+
+        if self.rajattu is not None and self.rajattu():
+            raise Hylatty("vain_omistaja")
+        eid, lue = self._tunnistin_luku(tiedot)
+        ennen = lue()
+        try:
+            await TP.kaynnista(self.hass, eid, tiedot.get("vahvistus"))
+        except TP.PalautusVirhe as e:
+            raise Hylatty(str(e)) from None
+        return ennen
+
     async def _pilvivarmuus(self, _tiedot):
         m = self._varmuus_manageri()
         c = m.config.data

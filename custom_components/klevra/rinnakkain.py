@@ -37,6 +37,7 @@ LUKUTOIMINNOT = frozenset({
     "musiikki_soittolistat", "musiikki_haku", "musiikki_jono", "musiikki_lista", "musiikki_tila", "kauppa", "sovellus_tiedot", "sovellus_kuvake",
     # 🔗 Enintään 5 Shellyä ja 8 s laitetta kohden: ei muiden eteen.
     "shelly_tulot",
+    "tunnistin_tila",
     # 🔊 Kaiutinlisäosan tila ja haun eteneminen: sovellus kysyy niitä muutaman sekunnin välein.
     "kaiuttimet_tila", "kaiutin_tehtava", "kaiutin_kunto", "kaiutin_yhdessa_tila",
     # 🔘 Kytkinkokeilu odottaa painallusta enintään 5 s: ei muiden eteen.
@@ -62,7 +63,8 @@ TURVA_ETULIITTEET = ("palo_", "vuoto_kuittaa", "halytin", "kotipoissa")
 #: päättelee niistä, onko integraatio jo asennettu. Yleisellä kaistalla ne jonottivat hitaiden tehtävien perässä (hacs_tila 29 s, etayhteys 58 s),
 #: 20 s aikaraja ylittyi ja asennettu LK Systems näytti «Vaatii HACS-latauksen…» (Niko 21.12.2026, build 1209).
 NOPEAT_TOIMINNOT = frozenset({"nimea_laite", "alue_tallenna", "alue_poista", "kerros_tallenna", "alueet", "tila", "laitteet",
-                               "nettinopeus_mittaa"})   # vain aloittaa mittauksen
+                               "nettinopeus_mittaa",   # vain aloittaa mittauksen
+                               "tunnistin_kysy", "tunnistin_kaynnista"})   # asukas kävelee juuri nyt tunnistimen edessä: ei hitaiden perään
 
 
 class Tehtavajako:
