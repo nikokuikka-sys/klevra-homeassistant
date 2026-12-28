@@ -69,7 +69,9 @@ Päivitykset kulkevat jonossa: Home Assistantin uudelleenkäynnistys ja sen vaat
 varmuuskopiot ovat valmiit (enintään tunnin). Jos Home Assistant käynnistyy silti kesken asennuksen, Klevra selvittää käynnistyksen jälkeen,
 valmistuiko asennus, jatkuuko se vai keskeytyikö se.
 Klevran oma päivitys odottaa vuoroaan ennen tiedostojen vaihtoa ja käynnistää Home Assistantin heti sen jälkeen. Edellisen version palautus
-ei odota muita asennuksia. Hälytyksen, palon ja vuodon aikana odottava päivitys tai käynnistys lykkääntyy.
+ei odota muita asennuksia. Hälytyksen, palon ja vuodon aikana odottava päivitys tai käynnistys lykkääntyy, kunnes
+hälytys on kuitattu. Paloturvan ohitetut anturit (esim. sadeanturi) eivät estä. Jos paloturva ei ole käytössä, päällä oleva palo- tai
+vuotoanturi lykkää enintään tunnin.
 
 Nettiyhteyden nopeusmittaus ei ala hälytyksen, palon, vuodon, asennuksen tai varmuuskopion aikana, ja alkava hälytys lopettaa sen
 heti. Viritetty hälytin ja sauna eivät estä mittausta.

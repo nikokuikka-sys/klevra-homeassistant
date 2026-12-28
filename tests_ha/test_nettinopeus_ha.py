@@ -189,6 +189,29 @@ async def test_halytys_lopettaa_mittauksen_heti(koti, hass, monkeypatch, eid, ti
     assert hass.bus.async_listeners().get("state_changed", 0) == 0
 
 
+@pytest.mark.parametrize("kuitattu", [False, True])
+@pytest.mark.parametrize("luokka", ["moisture", "smoke"])
+async def test_paloturvan_ohittama_tai_kuittaama_anturi_ei_esta(koti, hass, monkeypatch, luokka, kuitattu):
+    """🔴 Sadeanturi ei estä mittausta eikä katkaise sitä. Toinen anturi katkaisee yhä."""
+    from custom_components.klevra.paloturvasaannot import Paloturva
+
+    n, m, _ = koti
+    n.asetukset, eid = N.asetukset(AS), "binary_sensor.sade"
+    p = Paloturva({} if kuitattu else {"asetukset": {"ohitetut": [eid]}})
+    monkeypatch.setitem(hass.data, "klevra_paloturva", _Oma(p=p))
+    if kuitattu:
+        p.kuitatut.add(eid) if luokka == "smoke" else p.vuoto_kuitatut.update({eid: {}})
+    hass.states.async_set(eid, "on", {"device_class": luokka})
+    await n.pyyda()
+    await asyncio.sleep(0.01)
+    hass.states.async_set(eid, "on", {"device_class": luokka, "x": 1})
+    await asyncio.sleep(0.01)
+    assert m.yhta_aikaa == 1
+    hass.states.async_set("binary_sensor.toinen", "on", {"device_class": luokka})
+    await asyncio.wait_for(valmis(n), 1)
+    assert m.yhta_aikaa == 0 and n.virhe["syy"] == "halytys"
+
+
 async def test_halytys_lopettaa_oikean_prosessin(koti, hass, tmp_path):
     n, _, _ = koti
     merkki = tmp_path / "pid"

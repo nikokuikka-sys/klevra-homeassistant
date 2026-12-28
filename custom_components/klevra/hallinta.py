@@ -5900,13 +5900,14 @@ class Hallinta:
             return self._kaynnista_heti()
 
         async def vuorollaan():
+            alku = time.monotonic()
             try:
                 async with jono.lukko:
                     while vuoro := await J.odota_vuoroa(self.hass, tulokset, PT.ITSE):
-                        if not J.halytykset(self.hass):
+                        if not J.halytykset(self.hass, alku):
                             break
                         await J.virkista(self.hass)                 # aiemman vaihdon merkki, jos sellainen on
-                        await asyncio.sleep(J.ODOTUS_VALI_S)         # hälytys lykkää ilman ylärajaa, ja vuoro tarkistetaan sen jälkeen uudelleen
+                        await asyncio.sleep(J.ODOTUS_VALI_S)         # varma hälytys lykkää ilman ylärajaa, ja vuoro tarkistetaan sen jälkeen uudelleen
                     if vuoro:
                         await vaihda_ja_kaynnista()
                     else:
@@ -5925,9 +5926,9 @@ class Hallinta:
             raise Hylatty("asennus_kaynnissa", {"odottaa": halyttaa + muut})
         taustalla.append(self._tausta(vuorollaan(), "klevra_itsepaivitys"))
         # Ei syykoodia, jotta sovellus näyttää viestin (kuten _kaynnista_uudelleen).
-        raise Hylatty("", {"odottaa": halyttaa + muut, "odottaa_max_s": None if halyttaa else J.ODOTUS_MAX_S,
-                           "viesti": "Hälytys on käynnissä. Klevra päivittyy, kun se on ohi ja kuitattu." if halyttaa
-                           else "Toinen päivitys on kesken. Klevra päivittyy, kun se on valmis."})
+        raja, viesti = J.halytysviesti(self.hass, "Klevra päivittyy") if halyttaa else (
+            J.ODOTUS_MAX_S, "Toinen päivitys on kesken. Klevra päivittyy, kun se on valmis.")
+        raise Hylatty("", {"odottaa": halyttaa + muut, "odottaa_max_s": raja, "viesti": viesti})
 
     async def _muut_asennukset(self, tulokset, oma=None):
         from . import paivitysjono as J
@@ -5975,9 +5976,9 @@ class Hallinta:
             return {"kaynnistyy_s": 5}
         # 🔴 Sovelluksen vanha versio kertoo jokaisesta onnistuneesta vastauksesta, että Home Assistant käynnistyy. Odottava käynnistys ei siksi ole
         # onnistunut vastaus. Syykoodia ei ole, jolloin sekä sovellus että selain näyttävät tämän viestin sellaisenaan.
-        raise Hylatty("", {"odottaa": halyttaa + muut, "odottaa_max_s": None if halyttaa else J.ODOTUS_MAX_S,
-                           "viesti": "Hälytys on käynnissä. Home Assistant käynnistyy uudelleen itse, kun se on ohi ja kuitattu." if halyttaa
-                           else "Toinen päivitys on kesken. Home Assistant käynnistyy uudelleen itse, kun se on valmis."})
+        raja, viesti = J.halytysviesti(self.hass, "Home Assistant käynnistyy uudelleen itse") if halyttaa else (
+            J.ODOTUS_MAX_S, "Toinen päivitys on kesken. Home Assistant käynnistyy uudelleen itse, kun se on valmis.")
+        raise Hylatty("", {"odottaa": halyttaa + muut, "odottaa_max_s": raja, "viesti": viesti})
 
     # ═══ VAIHE 3: PÄIVITYKSET, SOVELLUKSET, VARMUUSKOPIOT ═══════════════════
 

@@ -228,7 +228,7 @@ def _h(tmp_path, monkeypatch, data, status=200, content_length=None):
 
     async def executor(f, *a):
         return f(*a)
-    hass = types.SimpleNamespace(config=types.SimpleNamespace(components=set(), path=lambda *p: str(tmp_path.joinpath(*p))),
+    hass = types.SimpleNamespace(data={}, states=types.SimpleNamespace(async_all=lambda *_: []), config=types.SimpleNamespace(components=set(), path=lambda *p: str(tmp_path.joinpath(*p))),
                                  async_add_executor_job=executor)
     h = hallinta.Hallinta(hass)
     kaynnistykset = []
@@ -326,7 +326,7 @@ def _h_osoitteittain(tmp_path, monkeypatch, data, tilat):
 
     async def executor(f, *a):
         return f(*a)
-    hass = types.SimpleNamespace(config=types.SimpleNamespace(components=set(), path=lambda *p: str(tmp_path.joinpath(*p))),
+    hass = types.SimpleNamespace(data={}, states=types.SimpleNamespace(async_all=lambda *_: []), config=types.SimpleNamespace(components=set(), path=lambda *p: str(tmp_path.joinpath(*p))),
                                  async_add_executor_job=executor)
     h = hallinta.Hallinta(hass)
     kaynnistykset = []

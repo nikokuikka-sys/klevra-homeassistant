@@ -166,15 +166,31 @@ async def kesken(hass, tulokset=None, oma=None, vain_jarjestelma=False) -> list:
     return sorted(set(ulos))
 
 
-def halytykset(hass) -> list:
-    """Laukeamassa tai lauennut hälytys, palo ja vuoto. 🔴 Uudelleenkäynnistys katkaisisi sireenin, kuulutuksen ja ilmoituksen. Ei koskaan heitä."""
+def halytykset(hass, alku: float | None = None) -> list:
+    """Laukeamassa tai lauennut hälytys, palo ja vuoto. 🔴 Uudelleenkäynnistys katkaisisi sireenin, kuulutuksen ja ilmoituksen. Ei koskaan heitä.
+
+    `alku` = milloin odotus alkoi: enimmäisajan jälkeen estää vain varma hälytys, ei anturi, jonka hälytystä paloturva ei tunne."""
+    from .autopaivitys import halytykset as lue
+
+    yli = alku is not None and time.monotonic() - alku >= ODOTUS_MAX_S
+    try:
+        return lue(hass, vain_varmat=yli)
+    except Exception as e:  # noqa: BLE001 — varovasti: tarkistuksen virhe estää, mutta ei enimmäisajan jälkeen
+        _LOGGER.warning("Klevra: hälytyksiä ei voitu tarkistaa (%s)", type(e).__name__)
+        return [] if yli else ["halytys"]
+
+
+def halytysviesti(hass, mita: str) -> tuple:
+    """(odotuksen yläraja, viesti käyttäjälle), kun `halytykset` estää. Vain paloturvan tuntema hälytys odottaa kuittausta ilman ylärajaa."""
     from .autopaivitys import halytykset as lue
 
     try:
-        return lue(hass)
-    except Exception as e:  # noqa: BLE001 — tarkistuksen virhe ei saa estää käynnistystä
-        _LOGGER.warning("Klevra: hälytyksiä ei voitu tarkistaa (%s)", type(e).__name__)
-        return []
+        varma = bool(lue(hass, vain_varmat=True))
+    except Exception:  # noqa: BLE001 — syy on jo lokissa
+        return ODOTUS_MAX_S, "Hälytyksiä ei voitu tarkistaa. %s viimeistään tunnin kuluttua." % mita
+    if varma:
+        return None, "Hälytys on käynnissä. %s, kun se on ohi ja kuitattu." % mita
+    return ODOTUS_MAX_S, "Palo- tai vuotovaroitin on päällä. %s, kun se on ohi, viimeistään tunnin kuluttua." % mita
 
 
 def varaa_kaynnistys(hass, varaa=True) -> None:
@@ -229,7 +245,7 @@ async def kaynnista_vuorollaan(hass, tulokset=None) -> bool:
     """Home Assistantin uudelleenkäynnistys, kun mikään asennus ei ole kesken. False = toinen pyyntö odottaa jo vuoroaan.
 
     Enimmäisajan jälkeen käynnistetään silti: käyttäjä pyysi sitä, eikä Home Assistantin käynnistys keskeytä Supervisorin työtä.
-    🔴 Hälytyksen, palon ja vuodon aikana ei käynnistetä koskaan, ei myöskään enimmäisajan jälkeen."""
+    🔴 Hälytyksen, palon ja vuodon aikana ei käynnistetä koskaan, ei myöskään enimmäisajan jälkeen. Paloturvan ohittama tai kuitattu anturi ei estä."""
     data = getattr(hass, "data", None)
     if isinstance(data, dict):
         if data.get(KAYNNISTYS):
@@ -244,7 +260,7 @@ async def kaynnista_vuorollaan(hass, tulokset=None) -> bool:
             except Exception as e:  # noqa: BLE001 — tarkistuksen virhe ei saa estää käyttäjän pyytämää käynnistystä
                 _LOGGER.warning("Klevra: keskeneräisiä asennuksia ei voitu tarkistaa (%s)", type(e).__name__)
                 muut = []
-            if not halytykset(hass):              # viimeisenä: tämän ja käynnistyksen välissä ei odoteta mitään
+            if not halytykset(hass, alku):        # viimeisenä: tämän ja käynnistyksen välissä ei odoteta mitään
                 if not muut:
                     break
                 if time.monotonic() - alku >= ODOTUS_MAX_S:

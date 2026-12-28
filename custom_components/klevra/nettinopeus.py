@@ -231,7 +231,8 @@ class Nettinopeus:
         """Päivityksen esteet ilman viritettyä hälytintä ja saunaa, käynnissä olevat hälytykset mukana."""
         from .autopaivitys import HETI_HILJAA_S, halytykset, heti_esteet
 
-        syyt = set(heti_esteet(self.hass, hiljaa_s=HETI_HILJAA_S if hiljaa_s is None else hiljaa_s)) - EI_ESTA
+        # Palo ja vuoto vain `halytykset`-listasta: siellä kuitattu anturi ei enää estä.
+        syyt = set(heti_esteet(self.hass, hiljaa_s=HETI_HILJAA_S if hiljaa_s is None else hiljaa_s)) - EI_ESTA - {"vuoto_tai_palo"}
         return sorted(syyt | set(halytykset(self.hass)), key=lambda x: (ESTEET.index(x) if x in ESTEET else len(ESTEET), x))
 
     async def esteet_nyt(self, hiljaa_s=None) -> list:
@@ -256,7 +257,7 @@ class Nettinopeus:
         @callback
         def muuttui(e):
             st = e.data.get("new_state")
-            if st is not None and _halyttaa(st):
+            if st is not None and _halyttaa(self.hass, st):
                 seis.set()
 
         async def vahti():

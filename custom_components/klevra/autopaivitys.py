@@ -34,6 +34,8 @@ import itertools
 import re
 import time
 
+from .paloturvasaannot import PALO_LUOKAT, VUOTO_LUOKAT
+
 AUTO_AVAIN = "klevra_autopaivitys"
 KLEVRA_ENTITEETTI = "update.klevra_home"
 #: 🌙 Näennäisrivi omalle itsepäivitykselle, kun KLEVRA_ENTITEETTIÄ ei ole. Ei HA:n entiteetti.
@@ -44,8 +46,8 @@ _VERSIO = re.compile(r"^\d{1,3}\.\d{1,3}\.\d{1,3}$")
 _SHA = re.compile(r"^[0-9a-f]{64}$")
 HA_ENTITEETIT = ("update.home_assistant_core_update", "update.home_assistant_operating_system_update",
                  "update.home_assistant_supervisor_update")
-#: Palo-, kaasu- ja vuotoanturien luokat.
-VAARA_LUOKAT = ("moisture", "smoke", "gas", "carbon_monoxide")
+#: Palo-, kaasu- ja vuotoanturien luokat: samat kuin paloturvalla.
+VAARA_LUOKAT = (*PALO_LUOKAT, *VUOTO_LUOKAT)
 RYHMAT = ("klevra", "laite", "sovellus", "ha")
 OLETUS = {"ryhmat": {"klevra": True, "laite": True, "sovellus": False, "ha": False},
           "alku": "03:00", "loppu": "05:00", "odota_paivaa": 7}
@@ -216,18 +218,43 @@ def virheilmoitus(x: dict, nyt=None, syy=None) -> dict:
 
 # ── Home Assistant -kerros ───────────────────────────────────────────────────
 
-def _halyttaa(st) -> str | None:
+def _ohitettu(hass, eid) -> bool:
+    """Onko anturi paloturvan `ohitetut`-listalla (esim. sadeanturi)? Jos listaa ei saada luettua, ei ole."""
+    try:
+        return eid in hass.data["klevra_paloturva"].p.asetukset["ohitetut"]
+    except Exception:  # noqa: BLE001 — paloturva ei ole vielä käynnissä
+        return False
+
+
+def _varoitin(hass, eid) -> bool | None:
+    """Päällä oleva palo- tai vuotoanturi paloturvan mukaan. True = kuittaamaton hälytys, None = ohitettu tai kuitattu. False = paloturva ei
+    kerro sitä (pois käytöstä, ei vielä käynnissä tai ei nähnyt muutosta): kuittausta ei ole tulossa, joten odotuksella on yläraja."""
+    if _ohitettu(hass, eid):
+        return None
+    try:
+        p = hass.data["klevra_paloturva"].p
+        if eid in p.laukaisijat or eid in p.vuodot:
+            return True
+        return None if eid in p.kuitatut or eid in p.vuoto_kuitatut else False
+    except Exception:  # noqa: BLE001 — varovasti: anturi estää
+        return False
+
+
+def _halyttaa(hass, st, vain_varmat=False) -> str | None:
     """Kertooko tämä tila hälytyksestä juuri nyt? Viritetty tai virittyvä hälytin ei ole hälytys."""
     if st.entity_id.startswith("alarm_control_panel.") and st.state in ("triggered", "pending"):
         return "halytys"
     if st.entity_id.startswith("binary_sensor.") and st.state == "on" and st.attributes.get("device_class") in VAARA_LUOKAT:
-        return "vuoto_tai_palo"
+        varma = _varoitin(hass, st.entity_id)
+        if varma or (varma is False and not vain_varmat):
+            return "vuoto_tai_palo"
     return None
 
 
-def halytykset(hass) -> list:
-    """Käynnissä olevat hälytykset syykoodeina: laukeamassa tai lauennut hälytin, palo ja vuoto (myös kuivunut, jota ei ole kuitattu)."""
-    syyt = {x for x in map(_halyttaa, hass.states.async_all()) if x}
+def halytykset(hass, vain_varmat=False) -> list:
+    """Käynnissä olevat hälytykset syykoodeina: laukeamassa tai lauennut hälytin, palo ja vuoto (myös kuivunut, jota ei ole kuitattu).
+    `vain_varmat`: ilman antureita, joiden hälytystä paloturva ei tunne (`_varoitin`)."""
+    syyt = {x for x in (_halyttaa(hass, st, vain_varmat) for st in hass.states.async_all()) if x}
     if getattr(getattr(hass.data.get("klevra_halytin"), "h", None), "vaihe", None) in ("sisaantulo", "halytys"):
         syyt.add("halytys")
     p = getattr(hass.data.get("klevra_paloturva"), "p", None)
@@ -253,7 +280,7 @@ def esteet(hass) -> list:
         e, s, a = st.entity_id, st.state, st.attributes
         if e.startswith("alarm_control_panel.") and (s.startswith("armed") or s in ("triggered", "pending", "arming")):
             syyt.append("halytin_viritetty")
-        elif e.startswith("binary_sensor.") and s == "on" and a.get("device_class") in VAARA_LUOKAT:
+        elif e.startswith("binary_sensor.") and s == "on" and a.get("device_class") in VAARA_LUOKAT and not _ohitettu(hass, e):
             syyt.append("vuoto_tai_palo")
         elif e.startswith("sensor.klevra_puhallin_") and e.endswith("_tila") and s == "sauna":
             syyt.append("saunatila")

@@ -18,6 +18,8 @@ from custom_components.klevra import paivitystulos as PT
 from custom_components.klevra import paivitysvahti as PV
 from custom_components.klevra.const import ETENEMINEN, LISAOSA_VERSIO
 from custom_components.klevra.hallinta import KESKEN, Hallinta
+from custom_components.klevra.paloturva import PaloturvaHallinta
+from custom_components.klevra.paloturvasaannot import Paloturva
 
 SLUG = "a1b2c3_klevra_kaiuttimet"
 KAIUTIN = "update.klevra_kaiuttimet_update"
@@ -283,11 +285,42 @@ async def test_itsepaivitys_odottaa_ennen_tiedostojen_vaihtoa(itse):
     assert J.jono(itse.hass).tulokset.hae(PT.ITSE) is None
 
 
+ANTURI = "binary_sensor.anturi"
+
+
+def _paloturva(hass, monkeypatch, **asetukset):
+    """Oikea paloturva kuuntelee kodin tiloja. Vain toimet (kuulutus, valot, ilmoitus) on jätetty pois."""
+    pt = PaloturvaHallinta(hass)
+    pt.p = Paloturva({"asetukset": asetukset})
+    monkeypatch.setattr(pt, "_toimi", lambda *_a, **_k: None)
+
+    async def tallenna():
+        pass
+    monkeypatch.setattr(pt, "tallenna", tallenna)
+    hass.data["klevra_paloturva"] = pt
+    pt._purut.append(hass.bus.async_listen("state_changed", pt._muuttui))
+    return pt
+
+
+def _anturi(hass, luokka, tila="on"):
+    hass.states.async_set(ANTURI, tila, {"device_class": luokka})
+
+
+def _kuittaa(pt, luokka):
+    if luokka == "moisture":
+        pt.p.kuittaa_vuoto(1, [ANTURI], [t.entity_id for t in pt.vuotoanturit_tilat() if t.state == "on"])
+    else:
+        pt.p.kuittaa(1)
+
+
 def _halytys(hass, laji, paalla):
     if laji == "halytin":
         hass.states.async_set("alarm_control_panel.koti", "triggered" if paalla else "armed_away")
     elif laji in ("palo", "vuoto"):
-        hass.states.async_set("binary_sensor.anturi", "on" if paalla else "off", {"device_class": "smoke" if laji == "palo" else "moisture"})
+        luokka = "smoke" if laji == "palo" else "moisture"
+        _anturi(hass, luokka, "on" if paalla else "off")
+        if not paalla:
+            _kuittaa(hass.data["klevra_paloturva"], luokka)
     elif laji == "oma":
         hass.data["klevra_halytin"] = N(h=N(tila="poissa", vaihe="sisaantulo" if paalla else None), pura=lambda: None)
     else:
@@ -302,6 +335,7 @@ LAJIT = ["halytin", "palo", "vuoto", "oma", "kuittaamaton"]
 async def test_halytys_odotuksen_aikana_lykkaa_kaynnistysta(itse, monkeypatch, laji, raja):
     """🔴 Katselmus 29.12.2026: hälytin laukesi, kun käynnistys odotti vuoroaan. Asennus valmistui, ja koti käynnistyi kesken hälytyksen."""
     hass = itse.hass
+    pt = _paloturva(hass, monkeypatch)
     I.kirjoita_merkki(itse.tyo, "99.0.0", LISAOSA_VERSIO, 1000)
     itse.tyot.append(PAIVITYSTYO)
     await Hallinta(hass).suorita("kaynnista_uudelleen", {})
@@ -316,10 +350,12 @@ async def test_halytys_odotuksen_aikana_lykkaa_kaynnistysta(itse, monkeypatch, l
     assert not itse.kutsut
     _halytys(hass, laji, False)
     await _kunnes(lambda: ("restart", None) in itse.kutsut)
+    pt.lopeta()
 
 
 @pytest.mark.parametrize("laji", LAJIT)
-async def test_halytys_odotuksen_aikana_lykkaa_tiedostojen_vaihtoa(itse, laji):
+async def test_halytys_odotuksen_aikana_lykkaa_tiedostojen_vaihtoa(itse, monkeypatch, laji):
+    pt = _paloturva(itse.hass, monkeypatch)
     itse.tyot.append(PAIVITYSTYO)
     await Hallinta(itse.hass).suorita("itsepaivita", itse.pyynto)
     _halytys(itse.hass, laji, True)
@@ -333,18 +369,95 @@ async def test_halytys_odotuksen_aikana_lykkaa_tiedostojen_vaihtoa(itse, laji):
     itse.tyot.clear()
     await _kunnes(lambda: itse.kutsut)
     assert itse.levylla() == "99.0.0" and itse.kutsut == [("restart", None)]
+    pt.lopeta()
 
 
-async def test_halytyksen_aikana_pyydetty_odottaa_ja_kertoo_syyn(itse):
+# Sama määritelmä kuin paloturvalla: ohitetut anturit ja kuittaus.
+LUOKAT = ["moisture", "smoke", "gas", "carbon_monoxide"]
+
+
+@pytest.mark.parametrize("luokka", LUOKAT)
+async def test_ohitettu_anturi_ei_lykkaa(itse, monkeypatch, luokka):
+    """🔴 Sadeanturi on moisture-anturi: sateella käynnistys ja päivitys eivät olisi koskaan alkaneet."""
+    hass, pt = itse.hass, _paloturva(itse.hass, monkeypatch, ohitetut=[ANTURI])
+    _anturi(hass, luokka)
+    await asyncio.sleep(0)
+    assert J.halytykset(hass) == [] and A.esteet(hass) == [] and not pt.p.vuodot and not pt.p.aktiivinen
+    hass.states.async_set("binary_sensor.toinen", "on", {"device_class": luokka})         # muut anturit estävät yhä
+    assert J.halytykset(hass) and "vuoto_tai_palo" in A.esteet(hass)
+    hass.states.async_set("binary_sensor.toinen", "off", {"device_class": luokka})
+    await asyncio.sleep(0)
+    _kuittaa(pt, luokka), pt.p.vuodot.clear()
+    ok, t = await Hallinta(hass).suorita("itsepaivita", itse.pyynto)
+    assert ok and t["paivitetty"] == "99.0.0"
+    pt.lopeta()
+
+
+@pytest.mark.parametrize("luokka", LUOKAT)
+async def test_aito_halytys_lykkaa_kuittaukseen_asti(itse, monkeypatch, luokka):
+    """Kuiva tai savuton anturi ei riitä, ja kuitattu riittää, vaikka anturi olisi yhä päällä. Enimmäisaika ei auta."""
+    hass, pt = itse.hass, _paloturva(itse.hass, monkeypatch)
+    monkeypatch.setattr(J, "ODOTUS_MAX_S", 0)
+    _anturi(hass, luokka)
+    ok, t = await Hallinta(hass).suorita("kaynnista_uudelleen", {})
+    assert not ok and t["odottaa_max_s"] is None and t["viesti"].endswith("kun se on ohi ja kuitattu.")
+    await asyncio.sleep(0.05)
+    assert not itse.kutsut
+    _anturi(hass, luokka, "off")
+    await asyncio.sleep(0.05)
+    assert not itse.kutsut
+    _anturi(hass, luokka)
+    monkeypatch.setattr(J, "ODOTUS_MAX_S", 3600)            # vain kuittaus vapauttaa, ei yläraja
+    _kuittaa(pt, luokka)
+    assert hass.states.get(ANTURI).state == "on"
+    await _kunnes(lambda: ("restart", None) in itse.kutsut)
+    assert A.esteet(hass) == ["vuoto_tai_palo"]             # automaattinen päivitys odottaa yhä kuivaa anturia
+    pt.lopeta()
+
+
+def _rikki(_hass):
+    raise RuntimeError("tilat puuttuvat")
+
+
+@pytest.mark.parametrize("toiminto", ["kaynnista_uudelleen", "itsepaivita"])
+@pytest.mark.parametrize("syy", ["ei_paloturvaa", "kesken", "pois", "ei_nahnyt", "virhe"])
+async def test_epaselva_halytys_estaa_vain_ylarajaan_asti(itse, monkeypatch, toiminto, syy):
+    """Paloturva ei kerro anturista, joten kuittausta ei tule: varovasti odotetaan, mutta ei loputtomiin."""
+    hass, pt = itse.hass, None
+    if syy == "kesken":
+        hass.data["klevra_paloturva"] = N(p=None)
+    elif syy in ("pois", "ei_nahnyt"):
+        if syy == "ei_nahnyt":
+            _anturi(hass, "moisture")                       # märkä jo ennen kuin paloturva alkoi kuunnella
+            await hass.async_block_till_done()
+        pt = _paloturva(hass, monkeypatch, kaytossa=syy != "pois")
+    if syy == "virhe":
+        monkeypatch.setattr(A, "halytykset", lambda h, vain_varmat=False: _rikki(h))
+    else:
+        _anturi(hass, "moisture")
+    ok, t = await Hallinta(hass).suorita(toiminto, itse.pyynto if toiminto == "itsepaivita" else {})
+    assert not ok and "syy" not in t and t["odottaa"] and t["odottaa_max_s"] == J.ODOTUS_MAX_S and t["viesti"].endswith("viimeistään tunnin kuluttua.")
+    await asyncio.sleep(0.05)
+    assert not itse.kutsut and itse.levylla() == LISAOSA_VERSIO
+    monkeypatch.setattr(J, "ODOTUS_MAX_S", 0)
+    await _kunnes(lambda: ("restart", None) in itse.kutsut)
+    assert itse.levylla() == ("99.0.0" if toiminto == "itsepaivita" else LISAOSA_VERSIO)
+    if pt:
+        pt.lopeta()
+
+
+async def test_halytyksen_aikana_pyydetty_odottaa_ja_kertoo_syyn(itse, monkeypatch):
+    pt = _paloturva(itse.hass, monkeypatch)
     _halytys(itse.hass, "palo", True)
     h = Hallinta(itse.hass)
     for toiminto, tiedot in (("kaynnista_uudelleen", {}), ("itsepaivita", itse.pyynto)):
         ok, t = await h.suorita(toiminto, tiedot)
-        assert not ok and "syy" not in t and t["odottaa"][0] == "vuoto_tai_palo" and t["odottaa_max_s"] is None and t["viesti"].startswith("Hälytys on käynnissä.")
+        assert not ok and "syy" not in t and t["odottaa"][:2] == ["palohalytys", "vuoto_tai_palo"] and t["odottaa_max_s"] is None and t["viesti"].startswith("Hälytys on käynnissä.")
     await asyncio.sleep(0.05)
     assert not itse.kutsut and itse.levylla() == LISAOSA_VERSIO
     _halytys(itse.hass, "palo", False)
     await _kunnes(lambda: itse.kutsut)
+    pt.lopeta()
 
 
 async def test_viritetty_halytin_ei_lykkaa_kayttajan_kaynnistysta(koti):
