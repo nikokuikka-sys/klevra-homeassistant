@@ -199,6 +199,21 @@ def _pv(l, nyt, opitut=None, n=1):
     return KK.paivat(l, [(f"pv{i}", T0 + i * VRK, T0 + (i + 1) * VRK) for i in range(n)], opitut or {("a", 1, "paalle"): {"light.a"}, ("a", 1, "lyhyt"): {"light.a"}}, nyt)
 
 
+def test_tallentimen_raja_on_tarkka_eika_pyoristetty():
+    """Pyöristys ylöspäin ei pudota rajan alla olevaa painallusta, eikä pyöristys alaspäin laske oman seurannan painallusta kahdesti."""
+    x = KK.Loki()
+    x.alkoi = T0 + 100.0065
+    x.yhdista([[T0 + 100.006, "a", 1, "paalle"], [T0 + 100.0075, "b", 1, "paalle"]], [[T0 + 100.006, "light.a", True, "suora", None, None, None, None], [T0 + 100.0075, "light.b", True, "suora", None, None, None, None]], T0 + 50, T0 + 300)
+    assert [(r[0], r[1]) for r in x.painallukset] == [(round(T0 + 100.01, 2), "a")] and [r[1] for r in x.vaihdot] == ["light.a"]
+    y = KK.Loki()
+    y.alkoi = T0 + 100.003
+    y.yhdista([[T0 + 100.004, "a", 1, "paalle"]], [], T0 + 50, T0 + 300)        # oma seuranta kuuli tämän jo
+    assert y.painallukset == []
+    z = KK.Loki(tarkka=True)
+    z.painallus(T0 + .0061234, "a", 1, "paalle")
+    assert z.painallukset[0][0] == T0 + .0061234
+
+
 def test_paivasummat():
     x, t = loki(), T0 + 1000
     x.vaihto(T0 + 1, "light.a", False, "muu")
