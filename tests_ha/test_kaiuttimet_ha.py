@@ -1052,7 +1052,7 @@ async def test_sauna_asetus_ja_hiljaiset_tunnit(hass, sauna, monkeypatch):
     monkeypatch.setattr(dt, "now", lambda *_a: nyt.replace(hour=23, minute=30))
     ok, r = await aja(t, "kaiuttimet_asetukset", hiljaiset={"alku": "23:00", "loppu": "07:00"})
     assert ok and r["asetukset"] == {"sauna_kaikkiin": True, "hiljaiset": {"alku": "23:00", "loppu": "07:00"}, "tapahtumat": [],
-                                         "kuulutustaso": None, "soittimet": {}, "katselun_aikana": False} and await soi() == 0
+                                         "kuulutustaso": None, "soittimet": {}, "katselun_aikana": False, "kuulutuskieli": "fi"} and await soi() == 0
     monkeypatch.setattr(dt, "now", lambda *_a: nyt.replace(hour=12, minute=0))
     assert await soi() == 1
     assert (await aja(t, "kaiuttimet_asetukset", sauna_kaikkiin=False))[0] and await soi() == 0

@@ -57,7 +57,7 @@ async def koti(hass, yhdistetty, monkeypatch):  # noqa: F811
     monkeypatch.setattr(yhdessa.Yhdessa, "_soittimet", lue)
     monkeypatch.setattr(M, "VASTAUS_S", 0.3)
     monkeypatch.setattr(K.Kaiuttimet, "_hiljaista", lambda self: False)
-    monkeypatch.setattr(K.Kaiuttimet, "_leike", lambda self, a: _valmis(wav()))
+    monkeypatch.setattr(K.Kaiuttimet, "_leike", lambda self, a, kieli="fi": _valmis(wav()))
     kutsut, tila = [], types.SimpleNamespace(viive={}, rikki=set())
 
     async def kuuluta(c):
@@ -95,7 +95,7 @@ async def test_oletus_pois_ja_rivit(koti):
 
 
 @pytest.mark.parametrize("arvo", [{"kuulutustaso": 9}, {"kuulutustaso": True}, {"kuulutustaso": "70"}, {"soittimet": {"light.x": {"ero": 1}}}, {"soittimet": {TV: {"ero": 21}}},
-                                  {"soittimet": {TV: {"muu": 1}}}, {"katselun_aikana": 1}, {"hereilla_laturissa": "on"}, {}])
+                                  {"soittimet": {TV: {"muu": 1}}}, {"katselun_aikana": 1}, {"kuulutuskieli": "de"}, {"kuulutuskieli": None}, {"kuulutuskieli": ["sv"]}, {"hereilla_laturissa": "on"}, {}])
 async def test_kelvoton_asetus(koti, arvo):
     ennen = dict(koti.k.asetukset)
     assert not (await aja(koti.t, "kaiuttimet_asetukset", **arvo))[0] and koti.k.asetukset == ennen
@@ -160,7 +160,7 @@ async def test_ei_halytyksen_paalle_eika_pitkaa(koti, monkeypatch):
     await koti.k.ilmoita("muu", "x", ("pesukone_valmis",))
     assert koti.kutsut == [] and koti.k.soittimet.tulokset[PANEELI]["syy"] == "halytys"
     koti.pt.p.aktiivinen = False
-    monkeypatch.setattr(K.Kaiuttimet, "_leike", lambda self, a: _valmis(wav(9)))
+    monkeypatch.setattr(K.Kaiuttimet, "_leike", lambda self, a, kieli="fi": _valmis(wav(9)))
     await koti.k.ilmoita("muu", "x", ("pesukone_valmis",))
     assert koti.kutsut == [] and koti.k.soittimet.tulokset[PANEELI]["syy"] == "pitka"
 
@@ -202,6 +202,48 @@ async def test_ilmoita_monta_leiketta(koti):
     assert [x[2]["avaimet"] for x in koti.l.kuulutukset()] == [["sauna_lammin", "pesukone_valmis"]]
 
 
+async def test_kuulutuskieli(koti, hass, monkeypatch):
+    """🔴 Yksi kieli kaikille tavallisille ilmoituksille. Oletus on suomi, eikä Home Assistantin kieli vaikuta."""
+    leikkeet, puheet = [], []
+    monkeypatch.setattr(K.Kaiuttimet, "_leike", lambda self, a, kieli="fi": leikkeet.append(kieli) or _valmis(wav()))
+    hass.config.language = "en"
+    await valitse(koti, PANEELI)
+    assert koti.k.kuulutuskieli == "fi" and await koti.k.tapahtuma("pesukone_valmis") is None
+    assert {x[2]["kieli"] for x in koti.l.kuulutukset()} == {"fi"} and leikkeet == ["fi"]
+    ok, r = await aja(koti.t, "kaiuttimet_asetukset", kuulutuskieli="sv")
+    assert ok and r["asetukset"]["kuulutuskieli"] == "sv" and koti.k.asetukset["tapahtumat"] == ["pesukone_valmis"], "muut asetukset säilyvät"
+    koti.l.pyynnot.clear(), leikkeet.clear()
+    assert await koti.k.tapahtuma("pesukone_valmis") is None
+    assert {x[2]["kieli"] for x in koti.l.kuulutukset()} == {"sv"} and leikkeet == ["sv"]
+    koti.l.pyynnot.clear(), leikkeet.clear()
+    assert await koti.k.ilmoita("sauna", "Ett. Två.", ("sauna_lammin", "pesukone_valmis"), kieli=koti.k.kuulutuskieli) is True
+    assert [(x[2]["avaimet"], x[2]["kieli"]) for x in koti.l.kuulutukset()] == [(["sauna_lammin", "pesukone_valmis"], "sv")] and leikkeet == ["sv"]
+    # Äänite puuttuu: sama teksti puhutaan samalla kielellä.
+    async def puhe(self, _puhe, t, raja=None, kieli="fi"):
+        puheet.append((t, kieli))
+        return wav()
+    monkeypatch.setattr(K.Kaiuttimet, "puhe", puhe)
+    monkeypatch.setattr(K.Kaiuttimet, "_leike", lambda self, a, kieli="fi": _valmis(None))
+    koti.l.valmiit = set()
+    assert await koti.k.ilmoita("sauna", "Bastun är varm.", ("sauna_lammin",), kieli="sv") is True and set(puheet) == {("Bastun är varm.", "sv")} and len(puheet) == 2
+    uusi = K.Kaiuttimet(hass)
+    await uusi.lataa()
+    assert uusi.kuulutuskieli == "sv", "säilyy uudelleenkäynnistyksen yli"
+
+
+async def test_halytys_ei_seuraa_kuulutuskielta(koti):
+    """Kaiutinlisäosa soittaa hälytyksen aina fi, sv ja en: kodin kieli ei muuta pyyntöä."""
+    await aja(koti.t, "kaiuttimet_asetukset", kuulutuskieli="da")
+    koti.l.pyynnot.clear()
+    await koti.k.laheta("palo", avain="palo_savu")
+    assert [x[2]["kieli"] for x in koti.l.kuulutukset()] == ["fi"]
+
+
+@pytest.mark.parametrize("avain,ok", [("sauna_arvio_10", True), ("sauna_lammin", True), ("1sauna", False), ("a" * 41, False), ("Sauna", False), ("../x", False)])
+def test_avain_saa_sisaltaa_numeron(avain, ok):
+    assert bool(K._AANI.match(avain)) is ok
+
+
 async def test_sama_tunniste_soi_kerran_myos_kaynnistyksen_yli(koti, hass):
     await valitse(koti)
     assert (await aja(koti.t, "kaiutin_kokeile", aani="pesukone_valmis", tapahtuma=True, tunniste="a:1"))[1]["tapahtuma"]["syy"] is None
@@ -227,7 +269,7 @@ async def test_puuttuva_aanite_ei_viivasta_muita_kuulutuksia(koti, monkeypatch):
     """Saunan ja sähkön äänitteitä ei vielä ole: teksti puhutaan, ja hidas puhepalvelu koskee vain sitä kuulutusta."""
     koti.l.valmiit, puhutut = {"pesukone_valmis"}, []
 
-    async def puhe(self, _moottori, t, *_a):
+    async def puhe(self, _moottori, t, *_a, **_k):
         puhutut.append(t)
         await asyncio.sleep(0.6)
         return wav()

@@ -18,13 +18,14 @@ class Kaiutin:
     """Kaiutinlisäosan tilalla: muistaa, mitä soitettiin. Sama rajapinta kuin Kaiuttimet.ilmoita."""
 
     def __init__(self):
-        self.puheet, self.hiljaa = [], False
+        self.puheet, self.hiljaa, self.kuulutuskieli, self.kielet = [], False, "fi", []
 
-    async def ilmoita(self, laji, teksti, avaimet=(), tapahtuma=None):
+    async def ilmoita(self, laji, teksti, avaimet=(), tapahtuma=None, kieli="fi"):
         assert laji == "sauna" and tapahtuma is None
         if self.hiljaa:
             return False
         self.puheet.append((teksti, list(avaimet)))
+        self.kielet.append(kieli)
         return True
 
 
@@ -104,7 +105,7 @@ async def test_koko_lammitys_opitulla_ajalla(hass, s):
     s.o.sauna.kerrat = [kerta(s.kello[0] - i * 86400) for i in (6, 4, 2)]
     await nousu(s)
     tekstit = [t for t, _ in s.k.puheet]
-    assert tekstit[0].startswith("Sauna lämpenee.") and "25 minuutissa" in tekstit[0] and tekstit[-1] == "Sauna on lämmin."
+    assert tekstit[0].startswith("Sauna lämpenee.") and "kahdessakymmenessäviidessä minuutissa" in tekstit[0] and tekstit[-1] == "Sauna on lämmin."
     assert len(tekstit) == len(set(tekstit)) >= 3 and s.k.puheet[-1][1] == ["sauna_lammin"]
     n = s.o.nyt()
     assert n["tila"] == "lammin" and n["opittu"] >= 3 and {x.split(":")[0] for x in n["kerrottu"]} >= {"alku", "lammin"}
@@ -303,3 +304,17 @@ async def test_kokeilu_ja_kaistat(hass, s):
         assert rinnakkain.Tehtavajako.kaista({"toiminto": t}) == "kaiuttimet"
     hass.data.pop(H.AVAIN)
     assert (await s.aja("sauna_tila"))[1]["syy"] == "sauna_ei_kaynnissa"
+
+
+async def test_kuulutus_kodin_kielella(s):
+    """🔴 Teksti, leikkeet ja kieli kulkevat yhdessä. Tuntematon kieli → suomi."""
+    for kieli, odotus in (("sv", "sv"), ("en", "en"), ("de", "fi")):
+        s.k.puheet, s.k.kielet, s.k.kuulutuskieli = [], [], kieli
+        assert await s.o.kokeile() == {"kuului": True}
+        avaimet = ["sauna_lampenee", "sauna_arvio_30", "sauna_yleensa_30"]
+        assert s.k.puheet == [(O.lauseet(avaimet, odotus), avaimet)] and s.k.kielet == [odotus]
+    s.k.puheet, s.k.kielet, s.k.kuulutuskieli = [], [], "nb"
+    s.o.asetukset["paalla"], s.o.asetukset["anturi"] = True, ANT
+    s.o._kuuluta("viisi")
+    await s.odota()
+    assert s.k.puheet == [("Badstua er varm om cirka fem minutter.", ["sauna_viisi"])] and s.k.kielet == ["nb"] and s.o.viesti["teksti"].startswith("Badstua")

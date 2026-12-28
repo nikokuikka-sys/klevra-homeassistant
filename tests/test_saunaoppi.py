@@ -187,11 +187,13 @@ def test_lauseet_ja_leikkeet():
     s = O.Sauna(ASET, KERRAT)
     aja(s, lampo, 6)
     teksti, avaimet = O.lause("alku", s, T0 + 360)
-    assert teksti == "Sauna lämpenee. Se on lämmin noin 25 minuutin kuluttua. Sauna lämpenee yleensä noin 30 minuutissa."
+    assert teksti == "Sauna lämpenee. Se on lämmin noin kahdenkymmenenviiden minuutin kuluttua. Sauna lämpenee yleensä noin kolmessakymmenessä minuutissa."
     assert avaimet == ["sauna_lampenee", "sauna_arvio_25", "sauna_yleensa_30"]
     # kodin oma automaatio puhuu: Klevra ei toista sen lauseita, mutta kertoo ajan
     assert O.lause("alku", s, T0 + 360, True)[1] == ["sauna_arvio_25", "sauna_yleensa_30"] and O.lause("lammin", s, T0, True) is None
     assert O.lause("lammin", s, T0) == ("Sauna on lämmin.", ["sauna_lammin"])
+    assert O.lause("alku", s, T0 + 360, kieli="sv") == ("Bastun värms upp. Den är varm om cirka 25 minuter. Bastun är oftast varm på cirka 30 minuter.", avaimet)
+    assert O.lause("lammin", s, T0, kieli="de")[0] == "Sauna on lämmin."
     s.a["kuulutukset"] = {k: False for k in O.OLETUS["kuulutukset"]}
     assert all(O.lause(v, s, T0 + 360) is None for v in ("alku", "viisi", "yksi", "lammin"))
     s.a["kuulutukset"] = {"alku": False, "yleensa": True}
@@ -267,3 +269,15 @@ def test_historiasta_jo_opittu_kerta_ei_tule_kahdesti():
     aja(s, lampo, 45)
     aja(s, lambda m: 80 - m, 15, alku=T0 + 46 * 60)
     assert s.tila == "lepo" and len(s.kerrat) == len(KERRAT) + 1
+
+
+def test_lauseet_ovat_samat_kuin_aanitteissa():
+    """🔴 Puhe ja äänite sanovat saman viidellä kielellä, ja jokaisella leikkeellä on teksti."""
+    import json
+    from pathlib import Path
+
+    luettelo = json.loads((Path(__file__).parents[1] / "klevra_kaiuttimet/aanet/kuulutukset.json").read_text("utf-8"))["kuulutukset"]
+    assert set(O.LAUSEET) == {a for a in luettelo if a.startswith("sauna_") and a != "sauna_sammui"} and len(O.LAUSEET) == 27
+    for avain, x in O.LAUSEET.items():
+        assert x == {k: luettelo[avain]["tekstit"][k]["teksti"] for k in O.KIELET}, avain
+    assert not any(c.isdigit() for x in O.LAUSEET.values() for c in x["fi"]), "suomen luvut taipuvat: sanoina"
