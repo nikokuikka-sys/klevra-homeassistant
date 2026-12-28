@@ -29,6 +29,7 @@ palaisi. Kesken oleva liitos perutaan taustalla, eikä muiden tehtävien ajo odo
 | `spotify_uudelleen` | `{vahvistettu: true, vahvistettu_aika, vahvistus_id}` | `{spotify: Tila}`, olemassa oleva lähde uudelleen Soloistilla |
 | `spotify_connect` | `{vahvistettu: true, vahvistettu_aika, vahvistus_id}` | `{spotify: Tila}`, kaiuttimet Spotify-sovellukseen (luku 10) |
 | `musiikki_kunto` | `{}` tai `{vahvistettu: true, vahvistettu_aika, vahvistus_id}` | `{musiikki_kunto}`, vain luku (luku 9) |
+| `musiikki_synkkaa` | `{vahvistettu: true, vahvistettu_aika, vahvistus_id}` | `{soittolistahaku: {aloitettu, haku}}`, Spotifyn soittolistat heti (luku 11) |
 | `spotify_tila` | `{}` | `{spotify: Tila}`, vain luku, kysely 2–3 s välein |
 | `spotify_jatka` | `{liitos, lupa: true}` tai `{liitos, syote: {julkinen, sinetti}}` | `{spotify: Tila}` |
 | `spotify_peru` | `{liitos}` | `{spotify: Tila}` |
@@ -147,7 +148,7 @@ Avaimet ovat vain testiä varten (tavut 1–32 ja 33–64, nonce 0–11). Kaikki
 
 - Ingress-istunto luodaan vain vahvistetusta pyynnöstä Home Assistantin omistajalle ja vain Music Assistantin osoitteeseen. Yhteys suljetaan ja tunnus
   unohdetaan heti työn jälkeen. Tunnusta ei tallenneta eikä kirjata. **Supervisorissa ei ole istunnon poistoa**, joten se vanhenee siellä itse 15 minuutissa.
-- Sallitut komennot: `config/onboard_complete`, `config/providers` ja `config/providers/setup` (vain `spotify` ja `spotify_connect`), `config/providers/get_value` ja `config/providers/save` (vain Spotify Connectin `connected_players`), `config/providers/reconfigure` (vain Spotify-lähde), `diagnostics/get`, `config/flows/submit` (vain tunnetut kentät), `config/flows/get`, `config/flows/abort`.
+- Sallitut komennot: `config/onboard_complete`, `config/providers` ja `config/providers/setup` (vain `spotify` ja `spotify_connect`), `config/providers/get_value` ja `config/providers/save` (vain Spotify Connectin `connected_players`), `config/providers/reconfigure` (vain Spotify-lähde), `diagnostics/get`, `music/sync` (vain Spotify-lähteet ja vain soittolistat), `tasks/get` (vain saman haun tila), `config/flows/submit` (vain tunnetut kentät), `config/flows/get`, `config/flows/abort`.
 - Olemassa olevia Music Assistantin asetuksia ei poisteta. Muutoksia on kaksi: `spotify_uudelleen` vaihtaa omistajan pyynnöstä yhden Spotify-lähteen
   kirjautumisen ja soittomoottorin, ja Klevran kaiuttimet lisätään Spotify Connectin soittimiin (aiemmin valitut säilyvät). Kirjautuminen itsessään luo Music Assistantiin omistajan käyttäjän tai yhdistää
   samannimisen käyttäjän ja päivittää sen nimen ja kuvan. Sama tapahtuu, kun omistaja avaa Music Assistantin Home Assistantin valikosta.
@@ -235,3 +236,20 @@ Kuulutus ja palohälytys keskeyttävät soiton, joka jatkuu niiden jälkeen. Hä
 
 Kaiuttimen lisäys tallentaa Connectin asetuksen, mikä katkaisee hetkeksi Connectilla soivan musiikin.
 Spotifyssa laitteen nimi on `<kaiutin> | Music Assistant` (Music Assistantin oletus).
+
+## 11. Uudet soittolistat Spotifysta heti (`soittolistahaku.py`)
+
+Music Assistant hakee soittolistat Spotifysta itse 12 tunnin välein. `musiikki_synkkaa` käynnistää saman haun heti: komento `music/sync`, vain käytössä
+olevat Spotify-lähteet ja vain soittolistat. Komento vaatii hallinnoijan oikeudet, joita Home Assistantin integraation tunnuksella ei ole. Siksi kytkin,
+omistajan vahvistus ja yhteyden rajat ovat samat kuin liitoksella. Spotifyyn ei kirjoiteta mitään.
+
+- **Enintään kerran 5 minuutissa**, myös uudelleenkäynnistyksen yli. Liian aikainen tai kesken oleva pyyntö palauttaa tilan ja `aloitettu: false`.
+- Eteneminen luetaan `musiikki_soittolistat`-vastauksen kentästä `haku`. `null` = hakua ei voi käynnistää (kytkin on pois tai koti on rajattu).
+
+`haku`: `{"tila": "ei_tiedossa" | "kaynnissa" | "valmis" | "virhe", "viimeksi": 1798460000 | null, "uudelleen_s": 0, "syy": null}`.
+`viimeksi` on viimeisin tällä toiminnolla onnistunut haku (Unix-sekunnit). Music Assistantin omien hakujen aikaa integraation tunnus ei näe, joten sovellus
+ei saa väittää, että listoja ei ole haettu sen jälkeen. `uudelleen_s` kertoo, milloin uusi haku on sallittu.
+Syyt: luvun 5 hylkäykset sekä `soittolistahaku_pois` (soittolistojen haku on otettu pois Music Assistantissa). Kentässä `syy`: `aikaraja` (seuranta päättyi
+3 minuutissa, haku voi yhä jatkua), `peruttu`, `yhteys_katkesi`, `ma_ei_vastaa` ja `ma_virhe`.
+
+Spotifyn rajapinta antaa soittolistat ilman kansioita (`me/playlists`), joten Spotifyssa tehtyjä kansioita ei voi hakea.
