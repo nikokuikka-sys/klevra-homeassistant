@@ -27,6 +27,10 @@ class KaiutinTieto:
     mykistetty: bool = False
     viive_ms: int = 0
     katkaistu: bool = False     # käyttäjä katkaisi: ei yhdistetä itsestään
+    basso: int = 0              # sointi, dB (sointi.py); kaikki 0 = tasainen, ääntä ei muuteta
+    keski: int = 0
+    diskantti: int = 0
+    sointi_valinta: str = ""    # valmiin valinnan tunnus Klevran palvelimelta, "" = omat arvot
     pida_hereilla: bool = False # pitoääni, ettei kaiuttimen oma virransäästö sammuta sitä (pito.py)
     siirto_vanha: str = ""      # siirto kesken: sovitin, jolle palataan, jos lisäosa sammuu ennen kuin siirto on valmis
     identiteetti: str = field(default="", repr=False)

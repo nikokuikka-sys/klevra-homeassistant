@@ -376,7 +376,9 @@ HUONEEN_VALOT_OHITA_MAX = 50   # huoneen_valot: Varttivahdin ohitettavien valoje
 # 1.168.3 (Niko 28.12.2026, HALLINTA 138 ennallaan): siirtynyt Shelly löytyy myös viereiseltä osoitealueelta.
 # 1.168.5 (Niko 28.12.2026, HALLINTA 138 ennallaan): kaiutin toiselle Bluetooth-sovittimelle sovelluksesta (kaiutin_siirra), sovittimet kaiuttimien
 # tilaan ilman osoitteita (sovittimet, siirto, kaiuttimen sovitin), ja Shelly-asetusten ehdot kaksoisohjaukselle. Palvelin tunnistaa nämä versiosta.
-LISAOSA_VERSIO = "1.168.5"
+# 1.169.0 (Niko 28.12.2026, HALLINTA 138 ennallaan): kaiuttimen sointi (kaiutin_sointi; basso, keskiäänet, diskantti) ja sointi kaiuttimen tietoihin.
+# Kenttä puuttuu, kun Klevra Kaiuttimet on vanhempi kuin 0.4.0: palvelin ja sovellus tunnistavat kyvyn kentästä.
+LISAOSA_VERSIO = "1.169.0"
 #    HALLINTA 82 (Home 7, Home 1 18.12.2026; versionumero annetaan julkaisussa): lataus_aikataulu – laturin älylataus kotona
 #    (Shelly EVE01 HA:n kautta): virtaraja (number.*, A) ja latauskytkin (switch.*, SAMA laite) jaksoittain, enintään 6 h, palautus ja käsin-ohitus 2 h.
 #    HALLINTA 83 (Home 9, Home 1 18.12.2026; versionumero annetaan julkaisussa): ilmanvaihto_profiili – Valloxin profiili ajastimella (vallox.set_profile).
@@ -805,6 +807,7 @@ HALLINTA_TOIMINNOT = (
     "kaiutin_kunto",       # {tunnus} → {kunto: {havainnot: [{taso: ei|od|ok, teksti}], teksti}}; {kaikki: true} → {bluetooth} ilman osoitteita ja nimiä; vain luku
     "kaiutin_yhdista",     # {tunnus} → {tehtava}
     "kaiutin_siirra",      # {tunnus, sovitin: nro, ylita_suositus?} → {tehtava}; toiselle Bluetooth-sovittimelle (1.168.5, Klevra Kaiuttimet 0.2.2)
+    "kaiutin_sointi",      # {tunnus, basso, keski, diskantti: −6…6, valinta?} tai {tunnus, vertaa: ennen|nyt} → {kaiutin}; vain musiikki (1.169.0, Klevra Kaiuttimet 0.4.0)
     "kaiutin_katkaise",    # {tunnus} → {kaiutin}
     "kaiutin_unohda",      # {tunnus, vahvistus: true} → {poistettu}
     "saunaohitukset",      # {entiteetti: automation.*} → {saunaohitukset [{alku, loppu|null}]} uusin ensin, ≤20; vain luku

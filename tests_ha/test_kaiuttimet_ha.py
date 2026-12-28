@@ -35,6 +35,7 @@ class Lisaosa:
         self.avain, self.rajapinta, self.pyynnot, self.viive, self.wav_koodi = AVAIN, 1, [], 0, 200
         self.bt, self.varoitus, self.torjuu, self.kunto = None, None, False, None
         self.versio, self.siirto, self.laji = "0.3.1", None, "haku"         # siirto None = vanha lisäosa: osoitetta ei ole
+        self.sointi = False                       # False = vanhempi kuin 0.4.0
         self.sovittimet = [{"tunnus": "hci0", "paalla": True, "huomautus": None}]
         self.aanet, self.valmiit, self.kokeiluvirhe, self.puhuttava = True, set(), None, True        # aanet False = vanha lisäosa: 404 ei_loydy
         self.kaiuttimet = [kaiutin("k_1", OSOITE_1, "soitin-1"), kaiutin("k_2", OSOITE_2, "soitin-2")]
@@ -83,6 +84,13 @@ class Lisaosa:
             return web.json_response({"poistettu": "k_1"})
         if polku == "/kaiuttimet/k_1/siirra" and self.siirto is not None:
             return web.json_response(self.siirto, status=409 if "virhe" in self.siirto else 202)
+        if self.sointi and polku == "/syke":
+            return web.json_response({"ok": True})
+        if self.sointi and polku == "/kaiuttimet/k_1/sointi":
+            r = json.loads(runko)
+            s = {"basso": 0, "keski": 0, "diskantti": 0, "valinta": None, "tila": "paalla", "selite": f"Käytössä {OSOITE_1}", "raja": 6, "uusi": 1}
+            self.kaiuttimet[0]["sointi"] = {**s, **(self.kaiuttimet[0].get("sointi") or {}), **{k: v for k, v in r.items() if k != "vertaa"}}
+            return web.json_response({"kaiutin": self.kaiuttimet[0]})
         if polku == "/kaiuttimet/k_1/kunto" and self.kunto is not None:       # None = 0.1.4: osoitetta ei ole, koodi ei_loydy
             return web.json_response(self.kunto, status=502 if "virhe" in self.kunto else 200)
         if polku == "/kaiuttimet/k_1":
@@ -428,6 +436,48 @@ async def test_pida_hereilla(yhdistetty):
     assert len(t.l.pyynnot) == n
     assert (await aja(t, "kaiutin_aseta", tunnus="k_1", viive_ms=50))[0] and t.l.pyynnot[-1][2] == {"viive_ms": 50}
     assert len(t.l.pyynnot) == n + 1, "tavallinen asetus ei kysy ensin"
+
+
+async def test_sointi(yhdistetty):
+    """Sointi sovelluksesta lisäosaan. Vanha lisäosa: kenttää ei ole, ja säätö kertoo päivityksestä."""
+    t = yhdistetty
+    arvot = {"basso": 4, "keski": 0, "diskantti": -1}
+    assert "sointi" not in (await aja(t, "kaiuttimet_tila"))[1]["kaiuttimet_tila"]["kaiuttimet"][0]
+    ok, v = await aja(t, "kaiutin_sointi", tunnus="k_1", **arvot)
+    assert not ok and v["syy"] == "lisaosa_vanha" and "Sointi vaatii" in v["viesti"]
+    t.l.pyynnot.clear()
+    await t.k._syke()
+    assert not t.l.pyynnot, "vanhaan lisäosaan ei ilmoittauduta"
+
+    t.l.sointi = True
+    ok, v = await aja(t, "kaiutin_sointi", tunnus="k_1", valinta="bassoa", **arvot)
+    assert ok and v["kaiutin"]["sointi"] == {**arvot, "valinta": "bassoa", "tila": "paalla", "selite": "Käytössä", "raja": 6}
+    assert t.l.pyynnot[-1][:3] == ("POST", "/kaiuttimet/k_1/sointi", {**arvot, "valinta": "bassoa"})
+    await t.k._syke()
+    assert t.l.pyynnot[-1][:2] == ("GET", "/syke")
+    assert (await aja(t, "kaiutin_sointi", tunnus="k_1", vertaa="ennen"))[0] and t.l.pyynnot[-1][2] == {"vertaa": "ennen"}
+    # Home Assistantin käynnistyksen jälkeen lista kertoo soinnista.
+    t.k._soinnit = set()
+    assert await t.k.paivita() and t.k._soinnit == {"k_1"}
+    n = len(t.l.pyynnot)
+    for vaara in ({}, {"basso": 1}, {**arvot, "basso": 7}, {**arvot, "basso": 1.0}, {**arvot, "keski": True}, {**arvot, "valinta": "../x"}, {"vertaa": "muu"},
+                  {"vertaa": "ennen", "basso": 1}):
+        assert (await aja(t, "kaiutin_sointi", tunnus="k_1", **vaara))[1]["syy"] == "vaara_pyynto", vaara
+    assert len(t.l.pyynnot) == n
+    assert (await aja(t, "kaiutin_sointi", tunnus="k_1", basso=0, keski=0, diskantti=0))[0] and not t.k._soinnit
+    n = len(t.l.pyynnot)
+    await t.k._syke()
+    assert len(t.l.pyynnot) == n, "tasaisesta ei synny liikennettä"
+    # Rikkinäinen sointi ei vie kaiutinta hälytyslistalta.
+    t.l.kaiuttimet[0]["sointi"] = "rikki"
+    assert await t.k.paivita() and [x["kuuluu"] for x in t.k.suorat()] == [True, True]
+
+
+def test_syke_ehtii_ennen_lisaosan_rajaa():
+    """Lisäosa ohittaa soinnin 60 s hiljaisuudesta: kaksi menetettyä ilmoitusta peräkkäin mahtuu väliin."""
+    from pathlib import Path
+    lahde = (Path(__file__).parents[1] / "klevra_kaiuttimet/kaiuttimet/sointi.py").read_text()
+    assert "\nYHTEYS_S = 60 " in lahde and K.SYKE_VALI.total_seconds() * 3 <= 60
 
 
 def ma_soitin(hass, uid, valmistaja=None, malli=None, alusta="music_assistant", merkinta=None):

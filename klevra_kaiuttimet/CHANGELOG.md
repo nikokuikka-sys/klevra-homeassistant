@@ -1,5 +1,13 @@
 # Muutokset
 
+## 0.4.0 (28.12.2026)
+
+- Uusi **Sointi**: jokaisen kaiuttimen bassoa, keskiääniä ja diskanttia voi säätää erikseen Klevra Home -sovelluksesta. Muut kaiuttimet eivät muutu.
+- Kun jotain aluetta nostetaan, musiikin tasoa lasketaan saman verran, jotta ääni ei säröydy.
+- Hälytykset, kuulutukset ja pitoääni soivat ilman säätöä. Palo- ja vesihälytyksen aikana sointi on kokonaan pois, samoin kun yhteys Klevraan on ollut poikki minuutin.
+- Tasainen sointi ei muuta ääntä eikä kuormita laitetta.
+- Jos kodin laite ei ehdi laskea sointia, se kytkeytyy pois ja sovellus kertoo sen. Musiikki ei katkea.
+
 ## 0.3.2 (28.12.2026)
 
 - Korjattu **Siirrä toiselle sovittimelle**: yhdistetty kaiutin ei yleensä näy haussa, joten siirto saattoi päättyä tekstiin «Kaiutinta ei löytynyt uudella sovittimella». Nyt nykyinen yhteys katkaistaan ennen hakua.

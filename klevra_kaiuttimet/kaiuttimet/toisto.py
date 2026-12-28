@@ -18,6 +18,7 @@ from statistics import median
 from .aani import AaniVirhe, Virta
 from .kunto import Mittari
 from .loki import harvaan, kunnossa
+from .sointi import HISTORIA, ristihaivyta
 
 _LOKI = logging.getLogger(__name__)
 
@@ -199,9 +200,10 @@ class Jono:
 
 
 class Toistin:
-    def __init__(self, nimi, nyt, soittoaika, virta=Virta, mittari=None):
+    def __init__(self, nimi, nyt, soittoaika, virta=Virta, mittari=None, sointi=None):
         self.nimi, self.nyt, self.soittoaika, self._avaa = nimi, nyt, soittoaika, virta
         self.mittari = mittari or Mittari()
+        self.sointi = sointi              # sointi.py, None = ei säätöä
         self.nielu = None
         self.vaimennus = 1.0
         self.virhe = None
@@ -298,6 +300,31 @@ class Toistin:
         if self.patkii():
             harvaan(_LOKI, logging.WARNING, ("patkii", self.nimi), "Ääni pätkii (%s): %s", self.nimi, self.mittaus())
 
+    def _suodata(self, suodin, historia, data, muoto):
+        """Ääni soinnilla. Virheessä ja ilman suodinta sama ääni takaisin."""
+        if suodin is None:
+            return data
+        alku = time.perf_counter()
+        try:
+            ulos = suodin(historia, data, *muoto)
+        except Exception as e:  # noqa: BLE001 — 🔴 suotimen virhe ei saa hiljentää ääntä
+            self.sointi.vika(e)
+            return data
+        self.sointi.kului(time.perf_counter() - alku, len(data) / (2 * muoto[1] * muoto[0]))
+        return ulos
+
+    def _vaihda_suodin(self, vanha, uusi, historia, data, muoto, kehyksia):
+        """Puskurissa oleva ääni uudella soinnilla, alku ristihäivytettynä vanhasta."""
+        ulos = self._suodata(uusi, historia, data, muoto)
+        if vanha is uusi:
+            return ulos
+        alku = self._suodata(vanha, historia, data[:kehyksia * 2 * muoto[1]], muoto)
+        try:
+            return ristihaivyta(alku, ulos, muoto[1], kehyksia)
+        except Exception as e:  # noqa: BLE001 — vaihto saa napsahtaa, mutta ei katketa
+            self.sointi.vika(e)
+            return ulos
+
     def _aja(self):
         virta = auki = None
         hiljaa_alkaen = None
@@ -326,7 +353,9 @@ class Toistin:
                         kunnossa(("virta", self.nimi))
                         self._aikajana, self._nopeus, saadetty = Aikajana(), muoto[0], 0
                         kierros, mitattu = None, 0.0
-                        muisti, taso, vajaa = bytearray(), self.vaimennus, False      # puskurissa oleva ääni vaimentamatta
+                        muisti, taso, vajaa = bytearray(), self.vaimennus, False      # puskurissa oleva ääni vaimentamatta ja ilman sointia
+                        suodin = self.sointi.nykyinen if self.sointi else None
+                        historia = HISTORIA * 2 * muoto[1]
                         with self._lukko:
                             self._leikkaa = False
                             self._jono.uusi_virta()
@@ -339,18 +368,21 @@ class Toistin:
                         if kierros is not None:
                             self.mittari.suurin("tauko", (hetki - kierros) * 1000)
                     kierros = hetki
-                    if self._leikkaa or self.vaimennus != taso:
+                    oma = self.sointi.nykyinen if self.sointi else None
+                    if self._leikkaa or self.vaimennus != taso or oma is not suodin:
                         # Muutos kuuluu heti eikä vasta pitkän puskurin jälkeen: muuten kuulutus alkaisi täyden musiikin päälle.
                         with self._lukko:
                             leikkaa, self._leikkaa = self._leikkaa, False
                         uusi = self.vaimennus
                         n = virta.tavoite - vapaata - muoto[0] * VARA_MS // 1000 * kehys
-                        n = max(0, min(n - n % kehys, len(muisti)))
+                        n = max(0, min(n - n % kehys, len(muisti), virta.tavoite))
                         if n:
-                            virta.korvaa(haivyta(muisti[-n:], muoto[1], muoto[0] * HAIVYTYS_MS // 1000, taso, 0.0 if leikkaa else uusi))
+                            hv = muoto[0] * HAIVYTYS_MS // 1000
+                            loppu = self._vaihda_suodin(suodin, oma, muisti[-n - historia:-n], muisti[-n:], muoto, hv)
+                            virta.korvaa(haivyta(loppu, muoto[1], hv, taso, 0.0 if leikkaa else uusi))
                         if leikkaa:
                             muisti = bytearray(len(muisti))
-                        taso = uusi
+                        taso, suodin = uusi, oma
                     nyt, aika = self.nyt(), self._aikajana
                     tilaa = vapaata >= pala
                     # Tahdistus mittaa vain kirjoittaessaan, aina samassa kohdassa kaiuttimen lukurytmiä. Jos puskuri pysyy täynnä,
@@ -369,6 +401,8 @@ class Toistin:
                         oli, vajaa = vajaa, j.kaynnissa and vapaata >= virta.tavoite
                         if vajaa and not oli:
                             self._haitta("tyhjeni")
+                            if suodin is not None:
+                                self.sointi.tyhjeni()
                         hypyt, soi = j.hypyt, j.kaynnissa
                         data = j.ota(pala, aika.seuraava())
                         tyhja, nopeus = not j.palat, j.nopeus
@@ -376,10 +410,10 @@ class Toistin:
                             self._haitta("hyppy")
                         elif soi and not j.kaynnissa and tyhja and not self._loppunut:
                             self.mittari.laske("loppui")
-                    virta.kirjoita(vaimenna(data, taso))
+                    virta.kirjoita(vaimenna(self._suodata(suodin, muisti[-historia:] if suodin else None, data, muoto), taso))
                     aika.kirjoitettu += len(data) / kehys * 1e6 / self._nopeus
                     muisti += data
-                    del muisti[:-virta.tavoite]
+                    del muisti[:-virta.tavoite - historia]
                     if abs(nopeus - self._nopeus) >= NOPEUS_ASKEL and nyt - saadetty > 1_000_000:
                         saadetty = nyt
                         # Paluu täsmälleen kaiuttimen taajuuteen vaihtaa PulseAudion muuntimen tilaa ja napsahtaa. 1 Hz:n päässä ei.
