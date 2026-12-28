@@ -569,6 +569,14 @@ def _kytke_tilatyonto(hass, entry, silta):
             return
         if d.get("old_state") is None and d.get("new_state") is not None:
             silta.pyyda_kuva()              # uusi laite sovellukseen sekunneissa; pyynnöt kootaan yhdeksi kuvaksi
+        if eid == getattr(hass.data.get("klevra_saunaoppi"), "entiteetti", None):      # 🧖 saunan kuulutus näkyy paneelissa samaan aikaan kuin se kuuluu
+            from .saunaoppi_ha import uutinen
+
+            if uutinen(d.get("old_state"), d.get("new_state")) and silta._jaettu(eid, d.get("new_state")):
+                viive = tyonto.tapahtuma(eid, False)
+                if viive is not None:
+                    _ajasta(viive)
+            return
         if eid.startswith("sensor."):       # 🌡️ mittaukset kootusti (≤ 1 / 10 s, vain merkittävä muutos)
             if not silta.suodatin or silta._jaettu(eid):
                 _ajasta_arvot(arvot.tapahtuma(d.get("old_state"), d.get("new_state")))

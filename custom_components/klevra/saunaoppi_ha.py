@@ -85,6 +85,14 @@ def _iso(t):
     return datetime.fromtimestamp(t, timezone.utc).isoformat(timespec="seconds") if t is not None else None
 
 
+def uutinen(vanha, uusi):
+    """Kannattaako tilanne lähettää sovellukselle heti: vaihe, kuulutus tai jäljellä oleva minuutti muuttui."""
+    def k(s):
+        a = getattr(s, "attributes", None) or {}
+        return getattr(s, "state", None), a.get("viesti_aika"), a.get("jaljella_min")
+    return vanha is not None and uusi is not None and k(vanha) != k(uusi)
+
+
 class SaunaVirhe(Exception):
     """Syy sovellukselle (hallinta kääntää Hylatyksi)."""
 
@@ -112,6 +120,7 @@ class SaunaOppi:
         self.kuuntelijat, self._purut, self._mittari = [], [], None
         self._nahty = None
         self._valmis = False
+        self.entiteetti = None       # Klevran oman anturin tunnus
 
     # ── elinkaari ──
 
@@ -496,7 +505,7 @@ class SaunaOppi:
         pisteet = pisteet[:-1][::askel] + pisteet[-1:]
         return {**ulos, "lampo": round(s.viime[1], 1), "lukema_aika": _iso(s.viime[0]), "alkoi": _iso(s.alku), "kerrottu": [f"{k}:{int(v)}" for k, v in sorted(self.kerrottu.items())],
                 "paikallaan_min": int((t - s.huippu_t) // 60),
-                "jaljella_min": -(-int(a["jaljella_s"]) // 60) if a else None, "valmis": _iso(t + a["jaljella_s"]) if a else None,
+                "jaljella_min": -(-int(a["jaljella_s"]) // 60) if a else None, "valmis": _iso(round((t + a["jaljella_s"]) / 60) * 60) if a else None,
                 "virhe_min": -(-int(a["virhe_s"]) // 60) if a else None,
                 "kayra": [f"{x / 60:.1f}:{c:.1f}" for c, x in pisteet], "aiemmat": [f"{c}:{n / 60:.1f}:{h / 60:.1f}" for c, n, h in O.kaistale(s.kerrat, tav)]}
 
@@ -550,6 +559,7 @@ def luo_anturi(hass, entry, async_add_entities):
     def paivita():
         if luotu:
             if luotu[0].hass is not None:
+                o.entiteetti = luotu[0].entity_id
                 luotu[0].async_write_ha_state()
         elif o.asetukset["paalla"]:
             luotu.append(SaunaAnturi())
