@@ -347,6 +347,32 @@ async def test_poistettu_ei_palaa_tallentimesta(hass, koti, monkeypatch):
         assert k.loki.painallukset == [] and k.historia == "tyhjennetty", teko
 
 
+async def test_hidas_valo_ei_vahvista_vaaraa_painiketta(hass, koti):
+    """🔴 k2:n valo vaihtuu 4 s kuluttua, ja k1 painettiin juuri ennen: rivi näkyy, mutta sitä ei saa vahvistaa itsestään."""
+    await kaynnista(koti)
+    await koti.h._kytkin_kokeilu({"laite_id": koti.laite["k1"].id})
+    koti.paina("k2", "on")
+    await hass.async_block_till_done()
+    for r in koti.kuuntelu.loki.painallukset:
+        r[0] -= 4
+    koti.paina("k1", "on")
+    hass.states.async_set(koti.eid["a"], "on")
+    await hass.async_block_till_done()
+    r = koti.kuuntelu.koe_tila()["painallukset"][-1]
+    assert len(r["valot"]) == 1 and r["sekava"] is False and r["lahella"] is True
+    koti.kuuntelu.loki.painallukset.clear()
+    await koti.h._kytkin_kokeilu({"laite_id": koti.laite["k1"].id})
+    koti.paina("k1", "off")
+    hass.states.async_set(koti.eid["a"], "off")
+    await hass.async_block_till_done()
+    assert koti.kuuntelu.koe_tila()["painallukset"][-1]["lahella"] is False
+    # Toinen kytkin ei täytä listaa.
+    await koti.h._kytkin_kokeilu({"laite_id": koti.laite["k1"].id})
+    for i in range(30):
+        koti.kuuntelu._painettu(time.time() + i * 0.3 / 30 + i, koti.laite["k2"].id, 1, "paalle")
+    assert len(koti.kuuntelu.koe_tila()["painallukset"]) == 20
+
+
 async def test_toinen_painike_samassa_ikkunassa_on_sekava(hass, koti):
     await kaynnista(koti)
     await koti.h._kytkin_kokeilu({"laite_id": koti.laite["k1"].id})

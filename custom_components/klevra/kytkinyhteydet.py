@@ -29,6 +29,8 @@ LUKUJA = 3
 #: Näin monen laitteen välein annetaan Home Assistantille vuoro.
 VUORO = 10
 KOE_S, KOE_ODOTUS_S, KOE_RIVEJA = 60, 5.0, 50
+#: Muiden kuin valitun kytkimen rivejä yhdessä kokeilussa enintään: valitun painallukset mahtuvat aina.
+KOE_MUITA = 20
 TAULUKON_SIVUJA, TAULUKON_AIKA_S = 6, 6.0
 Z2M = "zigbee2mqtt"
 #: Tallentimesta luettavat rivit: Pi 4:n levy ja muisti.
@@ -195,9 +197,9 @@ class Kytkinkuuntelu:
             return
         self._myohemmin()
         k = self._koe
-        if k and k.alku - 1 <= t <= k.asti and len(k.rivit) < KOE_RIVEJA:
+        if k and k.alku - 1 <= t <= k.asti and len(k.rivit) < KOE_RIVEJA and (k.laite in (None, laite) or sum(r["laite"] != k.laite for r in k.rivit) < KOE_MUITA):
             # Myös muun kuin valitun kytkimen painallus kerrotaan: omistaja painoi toista kytkintä (Niko 28.12.2026, olohuone). Yhteydet luetaan vain valitulta.
-            k.rivit.append({"id": len(k.rivit) + 1, "laite": laite, "kanava": kanava, "tapa": tapa, "t": t, "valot": [], "sekava": False})
+            k.rivit.append({"id": len(k.rivit) + 1, "laite": laite, "kanava": kanava, "tapa": tapa, "t": t, "valot": [], "sekava": False, "lahella": False})
             if k.yhteydet == "odottaa_painallusta" and k.laite == laite:
                 k.yhteydet = "luetaan"
                 if not k.lukee:           # hiljainen luku on kesken: sen tulos kelpaa, eikä toista kyselyä lähetetä päälle
@@ -237,6 +239,9 @@ class Kytkinkuuntelu:
             # 🔴 Jos toista painiketta painettiin samassa ajassa, ei tiedetä, kumpi vaihtoi valon.
             if p is None and self.loki.muu_painettu(rivi["laite"], rivi["kanava"], t - KK.KOE_SEKAVA_S, t + KK.ETUAIKA_S):
                 rivi["sekava"] = True
+            # Hidas valo voi vaihtua vasta 3–10 s painalluksesta: silloin yhteyttä ei saa vahvistaa itsestään, mutta omistaja voi.
+            elif p is None and self.loki.muu_painettu(rivi["laite"], rivi["kanava"], t - KK.REAGOI_S, t + KK.ETUAIKA_S):
+                rivi["lahella"] = True
             rivi["valot"].append({"entiteetti": eid, "paalla": paalla, "viive_ms": max(0, round(1000 * (t - rivi["t"]))), "reitti": "automaatio" if p else None})
             k.kerro()
         return None

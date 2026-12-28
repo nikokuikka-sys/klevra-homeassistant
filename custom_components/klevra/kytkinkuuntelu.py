@@ -312,7 +312,7 @@ def opi(loki, nyt, tunnetut=None, ryhmat=None):
             t = P[i][0]
             if i in osuneet:
                 break
-            if nyt - t < REAGOI_S or (n[2] in ("paalle", "pois") and ennen(eid, t) is (n[2] == "paalle")):
+            if nyt - t < REAGOI_S or sekava(i) or (n[2] in ("paalle", "pois") and ennen(eid, t) is (n[2] == "paalle")):
                 continue
             if ed is None or ed - t >= SARJA_S:
                 m, alkaen = m + 1, t

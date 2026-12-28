@@ -142,7 +142,7 @@ def test_epaselva_painallus_ei_ole_todiste_viasta():
             x.vaihto(t + 50, "light.a", False, "muu"); x.vaihto(t + 50, "light.b", False, "muu")
         return vaste(KK.opi(x, T0 + 1000, {("k1", 1): {"light.a"}}), "k1", 1, "paalle", "light.a")
     v = aja(1.5)
-    assert v["mahdollisia"] == 0 and v["osumia"] == 0
+    assert v["mahdollisia"] == 0 and v["osumia"] == 0 and v["huteja"] == 0
     v = aja(4)
     assert v["mahdollisia"] == v["osumia"] == 4
 
