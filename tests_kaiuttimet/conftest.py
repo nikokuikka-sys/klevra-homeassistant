@@ -184,3 +184,11 @@ class Kuuntelija:
 @pytest.fixture(autouse=True)
 def nopeat_yritykset(monkeypatch):
     monkeypatch.setattr(palvelu_moduuli, "YRITYSVALIT", (1, 2, 4))
+
+
+@pytest.fixture(autouse=True)
+def paiva(monkeypatch):
+    """Kuulutuksen oletustaso riippuu kellosta: testit ajetaan päivällä, ellei testi sano muuta."""
+    from kaiuttimet import kuulutus
+
+    monkeypatch.setattr(kuulutus, "_tunti", lambda: 12)

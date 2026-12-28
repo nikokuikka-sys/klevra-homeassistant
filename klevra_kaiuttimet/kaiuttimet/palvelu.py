@@ -10,14 +10,14 @@ import secrets
 import statistics
 import time
 from collections import deque
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 
 from . import VERSIO, kuulutusaanet, radio, sointi, tarkistus
 from .aani import AaniVirhe, Ohjaus, Virta
 from .bluez import OSOITE, Bluetooth
 from .kunto import VAHINTAAN_S, Laatu, Mittari, Suoritin, havainnot, lisatiedot, neuvo, teksti, wifi_kaytossa
-from .kuulutus import LAJIT, MERKIT, PALO_PITO_S, PITO_MIN_S, Kuulutus, Kuuluttaja, hiljaisuus
+from .kuulutus import LAJIT, MERKIT, PALO_PITO_S, PITO_MIN_S, YOLLA, Kuulutus, Kuuluttaja, hiljaisuus, oletustaso
 from .loki import harvaan, kunnossa
 from .pito import SELITE, Akkuvahti, Pito, heikko, kuuluu_kaiuttimeen
 from .soitin import VALMISTAJA, Soitin, uusi_tunniste
@@ -1195,7 +1195,7 @@ class Palvelu:
         laji, harjoitus = "sauna" if oma == "sauna" else "muu", oma in kuulutusaanet.KRIITTISET
         # Sarjan alussa on jo oma merkkiäänensä. Hälytystä ennen soi koekäytön kuulutus.
         alku = [] if valmis and oma in kuulutusaanet.SARJAT else [MERKIT[laji if oma not in kuulutusaanet.SARJAT else "rauhallinen"]]
-        kuulutus = Kuulutus(laji, LAJIT[laji], alku + (aanet if valmis else [puhe]))
+        kuulutus = Kuulutus(laji, oletustaso(laji), alku + (aanet if valmis else [puhe]))
 
         def este(k):
             if k.tieto.mykistetty:
@@ -1279,12 +1279,20 @@ class Palvelu:
             if kriittinen and not toisto and (luuppi is None or puheluuppi):
                 # 🔴 Ilman äänitettä toistuu puhe, ja ilman puhetta lisäosan oma kova merkkiääni. Se ei tarvitse nettiä eikä uusia pyyntöjä.
                 aanet, toisto = [*aanet, hiljaisuus(kuulutusaanet.KIERROSTAUKO_S)], True
-            kuulutus, valmis_ = Kuulutus(laji, voimakkuus or LAJIT[laji], aanet, toisto=toisto, halytys=halytys,
+            kuulutus, valmis_ = Kuulutus(laji, voimakkuus or oletustaso(laji), aanet, toisto=toisto, halytys=halytys,
                                          kohteet=None if tunnukset is None or palo else frozenset(tunnukset)), valmis is not None
         rivit = await self._soita(kaikki, kuulutus, voimassa=voimassa, avain=avain if yhtena else None)
         if puuttuu and laji == "vesi" and (luuppi is None or puheluuppi) and voimassa():
             raise Virhe("aani_puuttuu")        # merkkiääni tai aiempi puhe toistuu jo. Virhe pyytää lähettäjältä puheen.
         return {"kuulutus": {"id": kuulutus.id, "laji": laji}, "valmis": valmis_ and (voimassa is None or voimassa()), "kaiuttimet": rivit}
+
+    @staticmethod
+    def _musiikin_yli(k, kuulutus):
+        """Tavallinen kuulutus ei jää hiljaisemmaksi kuin kaiuttimessa soiva musiikki. Hälytysten tasoon tämä ei koske."""
+        t = k.tieto
+        if kuulutus.laji not in YOLLA or not kuulutus.voimakkuus or not k.soitin.soi or t.mykistetty or t.voimakkuus <= kuulutus.voimakkuus:
+            return kuulutus
+        return replace(kuulutus, voimakkuus=t.voimakkuus)
 
     async def _soita(self, ks, kuulutus, este=None, voimassa=None, avain=None):
         """Kuulutus kaiuttimiin → rivi jokaisesta. `este(kaiutin)` → (syy, selite) tai None. `voimassa()` epätosi = hälytys ehdittiin päättää."""
@@ -1311,7 +1319,7 @@ class Palvelu:
             else:
                 soi_jo = k.kuuluttaja.soi and (kuulutus.laji not in kuulutusaanet.KRIITTISET or k.kuuluttaja.nyt.laji == kuulutus.laji)
                 alkava = k.kuuluttaja.alkamassa(kuulutus.laji) if kuulutus.laji in kuulutusaanet.KRIITTISET else None
-                alku = k.kuuluttaja.lisaa(kuulutus)
+                alku = k.kuuluttaja.lisaa(self._musiikin_yli(k, kuulutus))
                 if alku is not None and alkava is not None:
                     alku = alkava              # toistuvan hälytyksen kierros alkaa juuri: oma vuoro tulisi vasta sen jälkeen
                 if alku is None:

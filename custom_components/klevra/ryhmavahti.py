@@ -31,6 +31,8 @@ MUUT_ULOSTULOT = ("chromecast", "airplay", "airplay_receiver", "dlna")
 POISSA = ("unavailable", "unknown")
 #: Nämä voivat käynnistää boksissa Sendspin-sovelluksen. Vastaamaton käynnistys perutaan (yhdessa.vahdi).
 KAYNNISTAA = ("join", "play_media", "play_index", "transfer_queue", "media_play", "media_play_pause", "play_announcement")
+#: Näiden jälkeen seuraava komento käynnistää laitteen uudelleen.
+LOPETTAA = ("unjoin", "media_stop", "media_pause", "turn_off", "clear_playlist")
 #: Nämä eivät muuta sitä, mikä soi ja missä.
 SIVUUTA = ("volume_", "shuffle_", "repeat_", "get_", "search", "browse")
 
@@ -66,6 +68,9 @@ class Ryhmavahti:
         self.hass, self._kello = hass, kello
         self._ryhmat = {}        # johtaja → {"jasenet": [eid], "loppui": aika | None, "jono": bool}
         self._komennot = {}      # eid | "*" → aika
+        self._kaynnistys = {}    # eid | "*" → aika, jolloin laitteen oma käynnistys alkoi
+        self._uusiksi = set()    # pysäytetty tai lähtenyt käynnistyksen jälkeen: seuraava komento on uusi käynnistys
+        self._soineet = set()
         self.pudonneet = {}      # laite, joka lähti itse → aika
         self._poissa = {}        # eid → aika, jolloin yhteys katkesi (poissa yhä)
         self._paluu = {}         # eid → aika, jolloin yhteys palasi viimeksi
@@ -100,13 +105,12 @@ class Ryhmavahti:
     def _komento(self, domain, palvelu, d):
         if domain not in ("media_player", MA) or palvelu.startswith(SIVUUTA):
             return
-        if palvelu in KAYNNISTAA:
-            self._aja(self._vahdi_kaynnistys())
         kohteet = set()
         for avain in ("entity_id", "group_members", "source_player"):
             x = d.get(avain)
             kohteet |= {str(y) for y in (x if isinstance(x, (list, tuple, set)) else [x] if x else [])}
         nyt = self._kello()
+        self._kirjaa_kaynnistys(palvelu, kohteet or {"*"}, nyt)
         for e in kohteet or {"*"}:          # huone tai laite kohteena: koskee varmuuden vuoksi kaikkia
             self._komennot[e] = nyt
             self.pudonneet.pop(e, None)     # käyttäjä otti laitteen taas käyttöön
@@ -115,11 +119,37 @@ class Ryhmavahti:
             self._katko.clear()
         self._komennot = {k: v for k, v in self._komennot.items() if nyt - v < KOMENTO_S}
 
+    def _kirjaa_kaynnistys(self, palvelu, kohteet, nyt):
+        """Käynnistyksen aika laitekohtaisesti. Music Assistant laskee rajansa ensimmäisestä käynnistyksestä, joten uusi kappale kesken käynnistyksen ei siirrä
+        aikaa. Pysäytyksen, poistumisen tai putoamisen jälkeen komento aloittaa uuden käynnistyksen."""
+        from . import yhdessa
+
+        kaikki = set(kohteet)
+        for e in kohteet:
+            kaikki |= set(_ryhma(self.hass.states.get(e)))      # soitto johtajalle käynnistää koko ryhmän
+        if palvelu not in KAYNNISTAA:
+            if palvelu in LOPETTAA:
+                self._uusiksi |= set(kohteet)
+            return
+        self._kaynnistys = {e: a for e, a in self._kaynnistys.items() if nyt - a < 2 * yhdessa.VAHTI_S}
+        for e in kaikki:
+            if e in self._uusiksi or e in self.pudonneet or nyt - self._kaynnistys.get(e, -1e9) >= yhdessa.VAHTI_S:
+                self._kaynnistys[e] = nyt
+                self._uusiksi.discard(e)
+        self._aja(self._vahdi_kaynnistys())
+
+    def _kaynnistys_vanha(self, eid):
+        """Alkoiko laitteen oma käynnistys VAHTI_S sitten? Ei tiedetä tai lähti itse → ei peruta."""
+        from . import yhdessa
+
+        ajat = [self._kaynnistys[e] for e in (eid, "*", "all") if e in self._kaynnistys]
+        return bool(ajat) and eid not in self.pudonneet and self._kello() - max(ajat) >= yhdessa.VAHTI_S - 0.5
+
     async def _vahdi_kaynnistys(self):
         from . import yhdessa
 
         await asyncio.sleep(yhdessa.VAHTI_S)
-        for eid in await yhdessa.hae(self.hass).vahdi(set(self.pudonneet)):
+        for eid in await yhdessa.hae(self.hass).vahdi(self._kaynnistys_vanha):
             if eid:
                 self.pudonneet[eid] = self._kello()     # musiikki ei etsi sitä uudelleen
 
@@ -134,6 +164,11 @@ class Ryhmavahti:
 
     def _tila(self, eid, st):
         ryhma, nyt = _ryhma(st), self._kello()
+        if _soi(st):
+            self._soineet.add(eid)
+        elif eid in self._soineet:
+            self._soineet.discard(eid)
+            self._uusiksi.add(eid)
         if st is not None and st.state in POISSA:
             self._poissa.setdefault(eid, nyt)
         elif eid in self._poissa:

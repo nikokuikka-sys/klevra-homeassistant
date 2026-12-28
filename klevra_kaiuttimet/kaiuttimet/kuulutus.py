@@ -24,7 +24,9 @@ from .virheet import Virhe
 
 _LOKI = logging.getLogger(__name__)
 
-LAJIT = {"palo": 100, "vesi": 80, "sauna": 45, "muu": 40}     # oletusvoimakkuus
+LAJIT = {"palo": 100, "vesi": 80, "sauna": 70, "muu": 70}     # oletusvoimakkuus. PulseAudion asteikko on kuutiollinen: 40 % = −24 dB, 70 % = −9 dB
+YOLLA = {"sauna": 45, "muu": 40}                               # kello 22–07 entiset tasot
+YO = (22, 7)
 MUSIIKKI = {"palo": 0.0, "vesi": 0.0, "kokeilu": 0.15}         # musiikin taso kuulutuksen aikana, muuten 0,15
 PALO_VALI_MAX_S = 300      # pisin kuulutusväli, jota tuetaan
 PITO_MIN_S = 90             # vesivuoto: lyhin raja viimeisestä pyynnöstä
@@ -36,6 +38,16 @@ KESTO_MAX_S = 60
 JONO_MAX = 3
 UUSI_YRITYS_S = (1, 2, 4)   # soitto epäonnistui: näin pian toistuvaa hälytystä yritetään uudelleen
 YLIAIKA_S = 5             # jumiutunut kaiutin vapautetaan, kun ääni on myöhässä näin paljon
+
+
+def _tunti():
+    return time.localtime().tm_hour
+
+
+def oletustaso(laji):
+    """Kuulutuksen voimakkuus, kun pyytäjä ei anna sitä. Kello on kodin aika (Supervisor antaa lisäosalle aikavyöhykkeen)."""
+    tunti = _tunti()
+    return YOLLA.get(laji, LAJIT[laji]) if tunti >= YO[0] or tunti < YO[1] else LAJIT[laji]
 
 
 @dataclass

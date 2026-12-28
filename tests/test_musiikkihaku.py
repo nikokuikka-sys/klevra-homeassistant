@@ -66,7 +66,7 @@ def test_vain_soitettavat_osoitteet(uri, ulos):
 @pytest.mark.parametrize("osoite, ulos", [
     (KUVA, KUVA), ({"path": KUVA}, KUVA), ("http://i.scdn.co/a.jpg", None), ("https://192.168.1.5/imageproxy?path=x", None), ("http://192.168.1.5:8095/imageproxy", None),
     ("https://homeassistant.local/x.png", None), ("https://ha/x.png", None), ("https://[fe80::1]/x", None), ("https://koti.example.com:8123/x", None), ("https://a:b@x.fi/y", None),
-    ("https://x.fi:abc/", None), (None, None), ("https://x.fi/" + "a" * 500, None)])
+    ("https://musiikki.example.com/imageproxy?path=%252Fdata%252Fa.jpg&provider=spotify--abc&size=0", None), ("https://x.fi:abc/", None), (None, None), ("https://x.fi/" + "a" * 500, None)])
 def test_kuva_vain_julkisesta_osoitteesta(osoite, ulos):
     assert MH.kuva(osoite) == ulos
 
@@ -144,7 +144,7 @@ def jonovastaus(n=30, i=0, kohde=EID, uusi=True):
 def test_jono(monkeypatch):
     hass, kutsut = _jono(monkeypatch, jonovastaus(i=4))
     ok, r = suorita(hass, "musiikki_jono", {"entity_id": EID})
-    assert ok and r["nyt"] == {"nimi": "track 4", "alarivi": "Artisti · Levy", "tunnus": "4"} and r["seuraavat"][0]["tunnus"] == "5" and r["yhteensa"] == 30
+    assert ok and r["nyt"] == {"nimi": "track 4", "alarivi": "Artisti · Levy", "tunnus": "4", "kuva": KUVA} and r["seuraavat"][0]["tunnus"] == "5" and r["yhteensa"] == 30
     assert [x["nimi"] for x in r["seuraavat"]] == [f"track {k}" for k in range(5, 25)]
     assert [k[2] for k in kutsut] == [{"entity_id": EID}, {"entity_id": EID, "limit": 20, "offset": 5}] and all(k[1] == "get_queue" and k[4] for k in kutsut)
 
@@ -171,8 +171,20 @@ def test_jono_vain_jaetusta_music_assistantin_soittimesta(monkeypatch):
 
 
 def test_radion_nimi_ilman_kappaletta():
-    assert MH.jonorivi(jonoalkio(1, media=False)) == {"nimi": "Artisti - track 1", "alarivi": "", "tunnus": "1"} and MH.jonorivi(None) is None
+    assert MH.jonorivi(jonoalkio(1, media=False)) == {"nimi": "Artisti - track 1", "alarivi": "", "tunnus": "1", "kuva": None} and MH.jonorivi(None) is None
     assert MH.jonorivi({"name": "x", "queue_item_id": 5})["tunnus"] is None
+
+
+SISAINEN = "http://192.168.1.5:8095/imageproxy?path=%252Fdata%252Fa.jpg&provider=filesystem_local--abc&size=0"
+
+
+@pytest.mark.parametrize("oma, albumin, ulos", [(KUVA, None, KUVA), (None, KUVA, KUVA), (SISAINEN, KUVA, KUVA), (SISAINEN, SISAINEN, None),
+                                                 (SISAINEN.replace("http://192.168.1.5:8095", "https://musiikki.example.com"), None, None), (None, None, None)])
+def test_jonon_kuva_vain_julkisesta_osoitteesta(oma, albumin, ulos):
+    """🔴 Kodin sisäinen osoite, tiedostopolku tai tilin tunnus ei lähde jonon mukana (Niko 28.12.2026: soivan kappaleen varakansi)."""
+    a = jonoalkio(1)
+    a["media_item"].update(image=oma, album={"name": "Levy", "image": albumin})
+    assert MH.jonorivi(a)["kuva"] == ulos
 
 
 # ── Listan kappaleet: rivin muoto on Music Assistant 2.11.2:n vastaus komentoon music/playlists/playlist_tracks (27.12.2026) ──

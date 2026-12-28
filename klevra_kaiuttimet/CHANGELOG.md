@@ -19,6 +19,7 @@
 - Hälytykset, kuulutukset ja pitoääni soivat ilman säätöä. Palo- ja vesihälytyksen aikana sointi on kokonaan pois, samoin kun yhteys Klevraan on ollut poikki 45 sekuntia.
 - Säädöt eivät voi yhdessä vaimentaa puheen ja hälytysten aluetta yli 6 desibeliä. Säädin pysähtyy silloin viimeiseen sallittuun arvoon, ja sovellus kertoo syyn.
 - Tasainen sointi ei muuta ääntä eikä kuormita laitetta.
+- **Tavalliset kuulutukset kuuluvat selvemmin**: saunan, kodinkoneiden ja muiden kuulutusten taso on päivällä 70 % (ennen 40–45 %). Kello 22–07 taso on entinen. Kuulutus ei ole hiljaisempi kuin kaiuttimessa soiva musiikki, ja musiikin taso palautuu kuulutuksen jälkeen. Palo- ja vesihälytys ennallaan.
 - Jos kodin laite ei ehdi laskea sointia, se kytkeytyy pois ja sovellus kertoo sen. Musiikki ei katkea.
 
 ## 0.3.2 (28.12.2026)

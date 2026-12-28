@@ -1,12 +1,12 @@
 """🎵 KAPPALEIDEN HAKU JA SOITTOJONO (Niko 27.12.2026: «hakea kappaleita Klevrasta ja lisätä jonoon»).
 
 `musiikki_haku` {haku: 2–80 merkkiä, raja ≤ 25} → {ma, tulokset: [{uri, nimi, alarivi, laji, kuva|null}]}
-`musiikki_jono` {entity_id} → {nyt: {nimi, alarivi, tunnus}|null, seuraavat: [{nimi, alarivi, tunnus}] (≤ 20), yhteensa}
+`musiikki_jono` {entity_id} → {nyt: {nimi, alarivi, tunnus, kuva|null}|null, seuraavat: [sama muoto] (≤ 20), yhteensa}
 `musiikki_lista` {uri: soittolista tai albumi, alku, raja ≤ 50} → {ma, kappaleet: [{uri, nimi, alarivi, kesto_s|null, kuva|null}], alku, lisaa, yhteensa|null}
 
 Home Assistantin omat palvelut music_assistant.search ja .get_queue (muodot luettu 2026.12.3:n vastauksista). Vain luku.
 🔴 Tulokseen pääsee vain osoite, jonka `play_media` hyväksyisi (MEDIA_URI). 🔴 Hakutekstiä ei kirjata lokiin.
-🔴 Kuva vain julkisesta https-osoitteesta: Music Assistantin oma kuvaosoite on kodin sisäverkossa.
+🔴 Kuva vain julkisesta https-osoitteesta: Music Assistantin oma kuvaosoite (/imageproxy) on kodin sisäverkossa ja kertoo tiedostopolun ja tilin tunnuksen.
 """
 from __future__ import annotations
 
@@ -42,7 +42,7 @@ def kuva(x):
     try:
         o = urlsplit(x)
         nimi = o.hostname or ""
-        if o.scheme != "https" or o.username or o.port not in (None, 443) or "." not in nimi or nimi.endswith((".local", ".lan", ".home", ".internal", ".arpa")):
+        if "/imageproxy" in o.path or o.scheme != "https" or o.username or o.port not in (None, 443) or "." not in nimi or nimi.endswith((".local", ".lan", ".home", ".internal", ".arpa")):
             return None
         try:
             ipaddress.ip_address(nimi)
@@ -51,6 +51,12 @@ def kuva(x):
             return x
     except ValueError:
         return None
+
+
+def kansi(x):
+    """Rivin kuva Home Assistantin palvelun vastauksesta. Kappaleella ei aina ole omaa kuvaa: albumin kansi."""
+    albumi = x.get("album") if isinstance(x.get("album"), dict) else {}
+    return kuva(x.get("image")) or kuva(albumi.get("image"))
 
 
 def _nimet(x):
@@ -76,9 +82,7 @@ def hakutulokset(vastaus, raja):
             if u is None or u in nahty:
                 continue
             nahty.add(u)
-            # Kappaleella ei aina ole omaa kuvaa: albumin kansi
-            k = kuva(x.get("image")) or kuva((x.get("album") or {}).get("image") if isinstance(x.get("album"), dict) else None)
-            rivit.append({"uri": u, **rivi(x), "laji": laji, "kuva": k})
+            rivit.append({"uri": u, **rivi(x), "laji": laji, "kuva": kansi(x)})
     muut = [r for _a, laji in LAJIT[1:] for r in lajit[laji][:3]][:raja // 2]
     kappaleet = lajit["track"][:raja - len(muut)]
     ulos = kappaleet + muut
@@ -90,10 +94,11 @@ def jonorivi(x):
     """Jonon alkio → rivi. Tiedot ovat kappaleessa (media_item); radiossa vain alkion nimi."""
     if not isinstance(x, dict):
         return None
-    r = rivi(x["media_item"]) if isinstance(x.get("media_item"), dict) else {"nimi": "", "alarivi": ""}
+    media = x["media_item"] if isinstance(x.get("media_item"), dict) else {}
+    r = rivi(media)
     r["nimi"] = r["nimi"] or str(x.get("name") or "")[:120]
     tunnus = x.get("queue_item_id")
-    return {**r, "tunnus": tunnus if isinstance(tunnus, str) and tunnus else None} if r["nimi"] else None
+    return {**r, "tunnus": tunnus if isinstance(tunnus, str) and tunnus else None, "kuva": kansi(media)} if r["nimi"] else None
 
 
 def listarivi(x):

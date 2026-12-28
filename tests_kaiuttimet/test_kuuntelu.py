@@ -55,7 +55,7 @@ async def test_kuuntelu_soi_samalla_tasolla_kuin_oikea_ja_taso_palautuu(talo, bl
         e = o["kokeilu"]
         assert (e["aani"], e["kieli"], e["soi"]) == ("sauna_lammin", "fi", "valmis") and 1.5 < e["kesto_s"] < 3
         assert e["kaiuttimet"] == [{"tunnus": x["tunnus"], "nimi": "Olohuone", "kuuluu": True, "syy": None, "selite": None}]
-        assert await taso(talo) == (45, False)                         # sama kuin oikea saunan kuulutus
+        assert await taso(talo) == (70, False)                         # sama kuin oikea saunan kuulutus
         assert (await kokeile(talo, x["tunnus"], aani="sauna_lammin"))[1]["virhe"]["koodi"] == "kaynnissa"
         await rauha(talo)
         assert huippuvoima(n.data, 500) > 500 and huippuvoima(n.data, 5000) < 500
@@ -76,7 +76,7 @@ async def test_palohalytyksen_kuuntelu_ei_ole_halytys(talo, bluez, aanet):
 
     def ensin(hz, raja=400):
         return next((i for i in range(0, len(d) - 9600, 4800) if voima(d[i:i + 9600], hz) > raja), None)
-    hetket = [ensin(HZ["koekaytto"]), ensin(510, 60), ensin(HZ["palo_savu"]), ensin(HZ["testi_loppu"])]
+    hetket = [ensin(HZ["koekaytto"]), ensin(510, 320), ensin(HZ["palo_savu"]), ensin(HZ["testi_loppu"])]
     assert None not in hetket and hetket == sorted(hetket), "ensin testin alku, sitten hälytysääni, kuulutus ja testin loppu"
     (aanet / "fi/koekaytto.ogg").unlink()
     assert (await kokeile(talo, x["tunnus"], aani="palo_savu"))[1]["virhe"]["koodi"] == "aani_puuttuu"

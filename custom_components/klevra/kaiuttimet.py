@@ -373,6 +373,8 @@ class Kaiuttimet:
         self._loydot = {}             # loyto → {osoite, sovitin, nahty}
         self._lisatyt = {}            # Bluetooth-osoite → {tunnus, nimi, malli, sovitin}. 🔴 Vain muistissa, ei levylle eikä sovellukselle
         self._siivous = None
+        self._listattu = None         # tunnukset viimeisimmästä luvusta; None = luku epäonnistui tai luettelo oli vajaa
+        self._omat_tunnukset, self._omat_levylla = set(), set()     # kaikki tämän kodin listalla olleet: Music Assistantissa voi olla toisenkin kodin kaiuttimia
         self._siirto = False          # osaako kaiutinlisäosa siirtää kaiuttimen toiselle sovittimelle
         self._tyo, self._vaihe, self._asennusvirhe = None, None, None
         self._kerattavat, self._saunat = {}, {}
@@ -387,7 +389,8 @@ class Kaiuttimet:
         d = await self._varasto.async_load() or {}
         self._avain = d.get("avain") if isinstance(d.get("avain"), str) and len(d["avain"]) >= 32 else None
         self.tunnetut = [x for x in d.get("tunnetut") or [] if isinstance(x, dict) and x.get("tunnus")]
-
+        self._omat_levylla = {str(x) for x in d.get("omat") or []}
+        self._omat_tunnukset = self._omat_levylla | {str(x["tunnus"]) for x in self.tunnetut}
         self.asetukset = {**OLETUKSET, **self._asetukset(d.get("asetukset"))}
 
     @staticmethod
@@ -441,7 +444,8 @@ class Kaiuttimet:
         return luo(coro, nimi) if luo is not None else asyncio.get_running_loop().create_task(coro)
 
     async def _tallenna(self):
-        await self._varasto.async_save({"avain": self._avain, "tunnetut": self.tunnetut, "asetukset": self.asetukset})
+        self._omat_levylla = set(self._omat_tunnukset)
+        await self._varasto.async_save({"avain": self._avain, "tunnetut": self.tunnetut, "asetukset": self.asetukset, "omat": sorted(self._omat_levylla)})
 
     # ── Rajapinta ──
 
@@ -662,10 +666,26 @@ class Kaiuttimet:
         except Exception as e:  # noqa: BLE001 — paloturvan tila ja kokeilu eivät saa kaatua lisäosan vastaukseen
             _LOGGER.warning("Klevra-kaiuttimet: lisäosan vastausta ei voitu lukea (%s)", type(e).__name__)
             self._luettu = None
+            self._havaitse(None)
             return False
         self._luettu = self._kello()
+        self._havaitse(data.get("kaiuttimet"))
         self._soinnit = {str(k["tunnus"]) for k in data.get("kaiuttimet") or [] if isinstance(k, dict) and k.get("tunnus") and _saadetty(k)}
         return True
+
+    def _havaitse(self, rivit):
+        """Lisäosan luettelo siivousta varten jokaisesta luvusta. None = luku epäonnistui."""
+        ehja = isinstance(rivit, list) and all(isinstance(k, dict) and k.get("tunnus") for k in rivit)
+        self._listattu = {str(k["tunnus"]) for k in rivit} if ehja else None
+        self._omat_tunnukset |= self._listattu or set()
+        if self._siivous is None:
+            from .kaiutinsiivous import Kaiutinsiivous
+
+            self._siivous = Kaiutinsiivous(self.hass, self._kello)
+        try:
+            self._siivous.havaitse(self._listattu, self._omat_tunnukset)
+        except Exception as e:  # noqa: BLE001 — siivous ei saa estää kaiutinlistan päivitystä
+            _LOGGER.debug("Klevra-kaiuttimet: siivouksen tietoa ei saatu (%s)", type(e).__name__)
 
     @staticmethod
     def _lue_tunnetut(data):
@@ -694,6 +714,7 @@ class Kaiuttimet:
             tila = None
         if tila != 200:
             self._luettu = None
+            self._havaitse(None)
             return False
 
         def tunnisteet():
@@ -702,20 +723,17 @@ class Kaiuttimet:
         vanhat = tunnisteet()
         if not self._muista(data):
             return False
-        if tunnisteet() != vanhat:
+        if tunnisteet() != vanhat or self._omat_tunnukset != self._omat_levylla:
             await self._tallenna()
         self._siivoa_poistetut()
         return True
 
     # ── Poistetun kaiuttimen soitin pois Music Assistantista (kaiutinsiivous.py) ──
     def _siivoa_poistetut(self, heti=()):
-        if self._siivous is None:
-            from .kaiutinsiivous import Kaiutinsiivous
-
-            self._siivous = Kaiutinsiivous(self.hass)
-        nykyiset = {x["tunnus"] for x in self.tunnetut}
+        if self._listattu is None or not heti and not self._listattu:
+            return                    # 🔴 tyhjä tai puuttuva luettelo ei poista mitään ajastetusti
         try:
-            if heti or self._siivous.jaaneet(nykyiset):
+            if heti or self._siivous.jaaneet(self._listattu):
                 self._tausta(self._siivoustyo(heti), "klevra_kaiuttimet_siivous")
         except Exception as e:  # noqa: BLE001 — siivous ei saa estää kaiutinlistan päivitystä
             _LOGGER.debug("Klevra-kaiuttimet: siivous ei onnistunut (%s)", type(e).__name__)
@@ -725,14 +743,16 @@ class Kaiuttimet:
 
         for odotus in YRITYKSET_S if heti else (0,):
             await self._nuku(odotus)
-            nykyiset = {x["tunnus"] for x in self.tunnetut}
-            if self._luettu is None or not 0 <= self._kello() - self._luettu < TUORE_S or not await self._siivous.siivoa(nykyiset, set(heti) - nykyiset):
+            nykyiset = self._listattu
+            if nykyiset is None or self._luettu is None or not 0 <= self._kello() - self._luettu < TUORE_S \
+                    or not await self._siivous.siivoa(nykyiset, set(heti) - nykyiset, set(self._omat_tunnukset)):
                 return
 
     async def _paivita_ajastettu(self, _nyt=None):
         try:
             await self.paivita()
         except Exception as e:  # noqa: BLE001 — lista on apu, ei edellytys
+            self._havaitse(None)
             _LOGGER.debug("Klevra-kaiuttimet: listan päivitys ei onnistunut (%s)", type(e).__name__)
 
     async def _syke(self, _nyt=None):
@@ -789,7 +809,10 @@ class Kaiuttimet:
         try:
             koodi, d = await self._http("GET", "/tila")
         except EiVastaa:
+            self._havaitse(None)
             return {**ulos, "tila": await self._este()}
+        if koodi != 200 or (_luku(d.get("rajapinta")) or 0) < RAJAPINTA:
+            self._havaitse(None)
         if koodi in (401, 403):
             return {**ulos, "tila": "yhdistettava"}
         if koodi in (404, 405) or (koodi == 200 and (_luku(d.get("rajapinta")) or 0) < RAJAPINTA):
