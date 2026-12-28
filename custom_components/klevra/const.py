@@ -797,6 +797,8 @@ HALLINTA_TOIMINNOT = (
     "kytkin_kokeilu",         # {laite_id?, lue_yhteydet?} → {kytkin_kokeilu}: 60 s kuuntelu; lue_yhteydet lukee valitun kytkimen taulukon sen painalluksesta
     "kytkin_kokeilu_tila",    # {id, versio?} → {kytkin_kokeilu}; sama versio odottaa uutta painallusta enintään 5 s
     "kytkin_seuranta",        # {kaytossa} → {kytkin_seuranta}; pois poistaa kertyneet painallukset
+    # ── 🌐 Verkko-osoitteet (verkkoosoitteet.py). Vain luku ja vain omistajalle; ei MAC-osoitteita. ──
+    "verkko_osoitteet",       # {} → {verkko_osoitteet: {alueet, haku, laitteet: [{laite_id, nimi, huone, ip, uusi_ip, kiintea, wifi, rssi, vastaa, ha_alue, ongelmat}]}}
     "kaiutin_kunto",       # {tunnus} → {kunto: {havainnot: [{taso: ei|od|ok, teksti}], teksti}}; {kaikki: true} → {bluetooth} ilman osoitteita ja nimiä; vain luku
     "kaiutin_yhdista",     # {tunnus} → {tehtava}
     "kaiutin_katkaise",    # {tunnus} → {kaiutin}
