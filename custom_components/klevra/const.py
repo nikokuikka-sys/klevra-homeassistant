@@ -1003,3 +1003,6 @@ LAITE_KAYTTO_SUOJATUT = ("zha", "zwave_js", "otbr", "thread", "matter", "mqtt", 
 
 # Tuloksen katto. Yksi laiterekisteri voi olla satoja laitteita.
 HALLINTA_LAITE_KATTO = 500
+
+# Päivitysrivin teksti, kun asennuksen edistyminen ei ole tiedossa: laitteessa rakennettava sovellus ilmoittaa 0 % koko ajan (Niko 28.12.2026).
+ETENEMINEN = "Asennetaan, tämä voi kestää useita minuutteja"

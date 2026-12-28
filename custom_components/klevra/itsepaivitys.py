@@ -148,6 +148,13 @@ def kirjoita_merkki(tyo: Path, versio: str, edellinen: str, nyt: float | None = 
     _merkki(tyo).write_text(json.dumps({"versio": versio, "edellinen": edellinen, "aika": nyt or time.time()}), encoding="utf-8")
 
 
+def virkista_merkki(tyo: Path, nyt: float | None = None) -> None:
+    """Uudelleenkäynnistys odotti toista asennusta: palautuksen aikaraja (TUORE_S) alkaa vasta käynnistyksestä. Ilman merkkiä ei tehdä mitään."""
+    m = lue_merkki(tyo)
+    if m and m.get("versio"):
+        kirjoita_merkki(tyo, m["versio"], m.get("edellinen"), nyt)
+
+
 def lue_merkki(tyo: Path) -> dict | None:
     try:
         return json.loads(_merkki(tyo).read_text(encoding="utf-8"))

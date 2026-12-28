@@ -188,7 +188,8 @@ def tulos(kesken: dict, rivi, nyt: float) -> str | None:
         return "ok"
     if rivi.get("kaynnissa"):
         return "virhe" if nyt - kesken["aika"] > AIKARAJA_S else None
-    return "virhe" if nyt - kesken["aika"] > PALUU_S else None
+    # Paluuaika alkaa, kun asennus lakkasi: laitteessa rakennettu sovellus voi olla valmis vasta kymmenien minuuttien päästä.
+    return "virhe" if nyt - max(kesken["aika"], kesken.get("kaynnissa_viimeksi") or 0) > PALUU_S else None
 
 
 def yhteenveto(onnistuneet: list, nyt=None, otsikko: str = "Päivitetty yöllä") -> dict | None:
@@ -256,6 +257,23 @@ def heti_esteet(hass, nyt: float | None = None, hiljaa_s: float = HETI_HILJAA_S)
         if e.startswith("sensor.backup_") and e.endswith("_manager_state") and str(st.state) not in ("idle", "unknown", "unavailable"):
             syyt.append("varmuuskopiointi")
     return sorted(set(syyt))
+
+
+async def esteet_ja_asennukset(hass, syyt: list) -> list:
+    """`esteet()` + keskeneräiset asennukset (paivitysjono.kesken): myös Supervisorin työt, Klevran omat asennukset ja varmuuskopio.
+    Vanhentunut `in_progress` (Supervisorilla ei ole työtä) ei estä. Tarkistuksen virhe jättää alkuperäiset esteet voimaan."""
+    from . import paivitysjono as J
+
+    try:
+        muut = await J.kesken(hass, J.jono(hass).tulokset)
+    except Exception:  # noqa: BLE001
+        return syyt
+    ulos = set(syyt) - {"paivitys_kesken"}
+    if "varmuuskopio" in muut or "supervisor:kopio" in muut:
+        ulos.add("varmuuskopiointi")
+    if set(muut) - {"varmuuskopio", "supervisor:kopio"}:
+        ulos.add("paivitys_kesken")
+    return sorted(ulos)
 
 
 class AutoPaivitys:
@@ -345,7 +363,13 @@ class AutoPaivitys:
                         "saatavilla": LISAOSA_VERSIO != k["uusi"], "kaynnissa": LISAOSA_VERSIO != k["uusi"]}
             else:
                 rivi = next((r for r in rivit if r["entiteetti"] == k["entiteetti"]), None)
+                if rivi is not None:
+                    from . import paivitysjono as J
+
+                    rivi = (await J.oikaise(self.hass, [rivi], J.jono(self.hass).tulokset))[0]
             t = tulos(k, rivi, nyt)
+            if rivi is not None and rivi.get("kaynnissa"):
+                k["kaynnissa_viimeksi"] = int(nyt)
             if t is None:
                 await self.tallenna()
                 return
@@ -368,7 +392,7 @@ class AutoPaivitys:
                 return
         if heti:
             await self._hacs_tarkistus(rivit, tieto)
-        self.viimeisin_este = heti_esteet(self.hass, nyt) if (heti and not sisalla) else esteet(self.hass)
+        self.viimeisin_este = await esteet_ja_asennukset(self.hass, heti_esteet(self.hass, nyt) if (heti and not sisalla) else esteet(self.hass))
         if self.viimeisin_este or self.tila["kesken"] is not None:
             await self.tallenna()
             return
@@ -423,12 +447,15 @@ class AutoPaivitys:
         """🔴 Esteet tarkistetaan UUDESTAAN juuri ennen HA:n uudelleenkäynnistystä (Home 1 19.12.2026): 90 s asennuksen jälkeen voi olla
         viritetty hälytin, sauna tai käynnissä oleva hallintatehtävä. Este → yritetään uudelleen LYKKAYS_S välein; max LYKKAYS_MAX_S, sitten
         ei käynnistetä (uusi koodi tulee käyttöön seuraavassa käynnistyksessä, eikä tämä pakota sitä)."""
-        syyt = heti_esteet(self.hass) if heti else esteet(self.hass)
+        syyt = await esteet_ja_asennukset(self.hass, heti_esteet(self.hass) if heti else esteet(self.hass))
         if syyt:
             self.viimeisin_este = syyt
             if _nyt() - alku < RESTART_LYKKAYS_MAX_S:
                 self._restart_myohemmin(alku, RESTART_LYKKAYS_S, heti)
             return
+        from .hallinta import Hallinta
+
+        await Hallinta(self.hass)._virkista_merkki()
         await self.hass.services.async_call("homeassistant", "restart", {}, blocking=False)
 
     async def _itsepaivita(self, k, tieto, nyt):

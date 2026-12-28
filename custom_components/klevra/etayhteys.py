@@ -323,7 +323,9 @@ async def lisaosa_kaynnissa(hass) -> bool:
 def ajastaa_uudelleenkaynnistys(hass) -> None:
     """Yksi uudelleenkäynnistys vasta, kun hallinnan kuittaus on ehtinyt lähteä."""
     def _kaynnista():
-        hass.async_create_task(hass.services.async_call("homeassistant", "restart", {}, blocking=False))
+        from . import paivitysjono as J
+
+        hass.async_create_background_task(J.kaynnista_vuorollaan(hass, J.jono(hass).tulokset), "klevra_kaynnistys")   # kesken oleva asennus ensin loppuun
 
     hass.loop.call_later(UUDELLEENKAYNNISTYS_VIIVE_S, _kaynnista)
 

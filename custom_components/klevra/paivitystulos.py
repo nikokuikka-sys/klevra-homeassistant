@@ -62,10 +62,37 @@ def syykoodi(poikkeus) -> str:
 
 
 class Tulokset:
-    """Entiteettikohtainen asennuksen tila muistissa (uudelleenkäynnistys nollaa: HA:n omakin tila alkaa alusta)."""
+    """Entiteettikohtainen asennuksen tila. `muuttui` kutsutaan muutoksesta (paivitysjono.py tallentaa keskeneräiset levylle)."""
 
     def __init__(self):
         self._t: dict[str, dict] = {}
+        self.muuttui = lambda: None
+
+    def kaikki(self) -> dict:
+        return {k: dict(v) for k, v in self._t.items()}
+
+    def levylle(self) -> dict:
+        """Keskeneräiset ja epäonnistuneet. 🔴 «peruttu» tallentuu keskeneräisenä: Home Assistant sammuu, ja asennus voi jatkua Supervisorissa."""
+        ulos = {}
+        for eid, t in self._t.items():
+            if t["tila"] == "kaynnissa" or (t["syy"] == "peruttu" and not t.get("palautettu")):
+                ulos[eid] = {**t, "tila": "kaynnissa", "syy": None, "paattyi": None}
+            elif t["tila"] == "epaonnistui":
+                ulos[eid] = dict(t)
+        return ulos
+
+    def palauta(self, d, nyt: float, muisti_s: float) -> list:
+        """Levyltä luettu tila muistiin. Palauttaa keskeneräiset. Tässä ajossa jo alkanut asennus voittaa levyn tiedon."""
+        kesken = []
+        for eid, t in (d.items() if isinstance(d, dict) else ()):
+            if eid in self._t or len(self._t) >= ENTITEETTEJA_MAX or not isinstance(t, dict) or t.get("tila") not in ("kaynnissa", "epaonnistui"):
+                continue
+            if t["tila"] == "epaonnistui" and nyt - (t.get("paattyi") or 0) > muisti_s:
+                continue
+            self._t[eid] = {**{k: t.get(k) for k in ("tila", "syy", "alkoi", "paattyi", "ennen", "tavoite", "jalkeen")}, "palautettu": True}
+            if t["tila"] == "kaynnissa":
+                kesken.append(eid)
+        return kesken
 
     def kaynnissa(self, eid: str) -> bool:
         t = self._t.get(eid)
@@ -79,6 +106,7 @@ class Tulokset:
             self._t.pop(next(iter(self._t)))
         self._t[eid] = {"tila": "kaynnissa", "syy": None, "alkoi": int(nyt), "paattyi": None,
                         "ennen": None if ennen is None else str(ennen), "tavoite": None if tavoite is None else str(tavoite), "jalkeen": None}
+        self.muuttui()
         return True
 
     def odottaa(self, eid: str, arvo: bool, nyt: float) -> None:
@@ -99,6 +127,7 @@ class Tulokset:
         t.pop("odottaa", None)
         t.update(tila="onnistui" if onnistui else "epaonnistui", syy=None if onnistui else (syy if syy in SYYT else "asennus_epaonnistui"),
                  paattyi=int(nyt), jalkeen=None if jalkeen is None else str(jalkeen))
+        self.muuttui()
 
     def hae(self, eid: str):
         t = self._t.get(eid)

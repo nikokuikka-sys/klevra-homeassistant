@@ -365,3 +365,13 @@ def test_itsepaivita_kumpikaan_osoite_ei_vastaa_ei_muutoksia(tmp_path, monkeypat
     with pytest.raises(hallinta.Hylatty) as e:
         asyncio.run(h._itsepaivita({"versio": "9.0.0", "sha256": sha(d)}))
     assert str(e.value) == "paketti_ei_saatavilla" and e.value.tiedot == {"status": 404} and len(haetut) == 2 and k == []
+
+
+def test_merkin_virkistys_siirtaa_vain_ajan(tmp_path):
+    """Uudelleenkäynnistys voi odottaa toista asennusta tunnin: palautuksen 30 min alkaa vasta käynnistyksestä."""
+    I.virkista_merkki(tmp_path, 9000)
+    assert I.lue_merkki(tmp_path) is None                                    # ei merkkiä → ei luoda sellaista
+    I.kirjoita_merkki(tmp_path, "9.0.0", "8.0.0", 1000)
+    assert not I.tuore_paivitys(tmp_path, "9.0.0", 1000 + 3600)
+    I.virkista_merkki(tmp_path, 1000 + 3500)
+    assert I.tuore_paivitys(tmp_path, "9.0.0", 1000 + 3600) and I.lue_merkki(tmp_path)["edellinen"] == "8.0.0"

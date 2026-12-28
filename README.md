@@ -65,6 +65,10 @@ Home Assistantin **uudelleenkäynnistys**, **päivitykset** (`update.install`, v
 kun tuettu), **varmuuskopio nyt** ja Home Assistantin omat **sovellukset** (Matter Server,
 Mosquitto, OpenThread Border Router).
 
+Päivitykset kulkevat jonossa: Home Assistantin uudelleenkäynnistys ja sen vaativat asennukset odottavat, kunnes muut asennukset ja
+varmuuskopiot ovat valmiit (enintään tunnin). Jos Home Assistant käynnistyy silti kesken asennuksen, Klevra selvittää käynnistyksen jälkeen,
+valmistuiko asennus, jatkuuko se vai keskeytyikö se.
+
 Rajat ovat tässä lisäosassa, eivät palvelimella: vain nimetyt toiminnot
 (`hallinta.py`), käyttäjän aloittama lisäys vain luettelon integraatioille, eikä
 Klevra koske lisäykseen, joka aloitettiin Home Assistantin omassa näkymässä.

@@ -13,7 +13,13 @@ Kaksi osaa:
 from __future__ import annotations
 
 import itertools
+import logging
+import re
 import time
+
+from .const import ETENEMINEN, LISAOSA_VERSIO, OMAT_REPOT
+
+_LOGGER = logging.getLogger(__name__)
 
 PAIVITYS_AVAIN = "klevra_paivitysvahti"
 TIIVISTELMA_MAX = 500
@@ -48,6 +54,8 @@ def rivi(eid: str, tila: str, a: dict, alusta=None, laite=None, huone=None, enti
     prosentti = _luku(a.get("update_percentage"))
     if prosentti is None and not isinstance(kaynnissa, bool):
         prosentti = _luku(kaynnissa)           # vanha HA: in_progress oli prosenttiluku
+    # 0 % ei kerro mitään: paikallisesti rakennettava sovellus ilmoittaa sen koko asennuksen ajan (Niko 28.12.2026: «Päivitetään 0 %»).
+    prosentti = prosentti or None
     tiivistelma = a.get("release_summary")
     return {
         "entiteetti": eid,
@@ -57,6 +65,7 @@ def rivi(eid: str, tila: str, a: dict, alusta=None, laite=None, huone=None, enti
         "uusin": a.get("latest_version"),
         "kaynnissa": bool(kaynnissa),
         "prosentti": prosentti,
+        "eteneminen": ETENEMINEN if kaynnissa and prosentti is None else None,
         "ohitettu": a.get("skipped_version"),
         "tiedotteet": a.get("release_url"),
         "tiivistelma": str(tiivistelma)[:TIIVISTELMA_MAX] if tiivistelma else None,
@@ -158,6 +167,38 @@ def karsi_kaksoiset(rivit: list, hacs_rivit: list) -> list:
     return ulos
 
 
+# ── 🏠 Klevran oma rivi ───────────────────────────────────────────────────────
+# Itsepäivitys vaihtaa lisäosan ohi HACSin, joten HACS muistaa vanhan version ja tarjoaa samaa päivitystä uudelleen (Niko 28.12.2026: käytössä
+# 1.169.1, rivillä «Asennettu v1.168.5, saatavilla v1.169.1»). HACS lukee asennetun version vain omasta tallennuksestaan, eikä sillä ole
+# julkista tapaa lukea sitä uudelleen; ainoa on ladata lisäosa toiseen kertaan. Totuus on siksi käynnissä oleva versio.
+_OMA_ENTITEETTI = re.compile(r"^update\.klevra_home(?:_update)?(?:_\d+)?$")
+_VERSIO = re.compile(r"^v?(\d+)\.(\d+)\.(\d+)$")
+
+
+def on_oma(eid) -> bool:
+    e = str(eid or "")
+    return bool(_OMA_ENTITEETTI.match(e)) or any(e.lower() == HACS_TUNNUS + r.lower() for r in OMAT_REPOT)
+
+
+def _osat(v):
+    m = _VERSIO.match(str(v or "").strip())
+    return tuple(int(x) for x in m.groups()) if m else None
+
+
+def oma_ajan_tasalla(eid, asennettu, uusin, kaytossa: str = LISAOSA_VERSIO) -> bool:
+    """HACS tarjoaa Klevralle versiota, joka on jo käytössä. Lukukelvoton versio → False (rivi näkyy)."""
+    k, u, a = _osat(kaytossa), _osat(uusin), _osat(asennettu)
+    return on_oma(eid) and None not in (k, u, a) and a < u <= k
+
+
+def oikaise_oma(r: dict, kaytossa: str = LISAOSA_VERSIO) -> dict:
+    """Klevran oma rivi käytössä olevan version mukaan: jo asennettu versio ei ole päivitys."""
+    if not oma_ajan_tasalla(r["entiteetti"], r.get("versio"), r.get("uusin"), kaytossa):
+        return r
+    versio = r["uusin"] if _osat(r["uusin"]) == _osat(kaytossa) else kaytossa
+    return {**r, "saatavilla": False, "versio": versio, "uusin": versio, "ohitettu": None, "ohitettavissa": False}
+
+
 # ── Home Assistant -kerros ───────────────────────────────────────────────────
 
 def lue_rivit(hass, tulokset=None) -> list:
@@ -189,9 +230,12 @@ def lue_rivit(hass, tulokset=None) -> list:
                     entiteetit = [x.entity_id for x in entity_registry.async_entries_for_device(er, d.id)]
         except Exception:  # noqa: BLE001 — rivi näytetään ilman laitetietoja
             pass
-        r = rivi(eid, st.state, dict(st.attributes), alusta, laite, huone, entiteetit)
-        if tulokset is not None and tulokset.hae(eid) is not None:
-            r["asennus"] = tulokset.hae(eid)       # ⬆️ Home 5: asennuksen lopputulos (kaynnissa / onnistui / epaonnistui + syykoodi)
+        r = oikaise_oma(rivi(eid, st.state, dict(st.attributes), alusta, laite, huone, entiteetit))
+        asennus = tulokset.hae(eid) if tulokset is not None else None
+        # Ennen uudelleenkäynnistystä epäonnistunut koskee vain sitä versiota, jota yhä tarjotaan.
+        if asennus is not None and not (asennus.get("palautettu") and asennus["tila"] == "epaonnistui"
+                                        and not (r["saatavilla"] and str(r["uusin"]) == asennus["tavoite"])):
+            r["asennus"] = asennus       # ⬆️ Home 5: asennuksen lopputulos (kaynnissa / onnistui / epaonnistui + syykoodi)
         rivit.append(r)
     rivit.sort(key=lambda x: (not x["saatavilla"], x["nimi"].lower()))
     return rivit
@@ -199,6 +243,8 @@ def lue_rivit(hass, tulokset=None) -> list:
 
 class PaivitysVahti:
     """Ilmoittaa uudesta päivityksestä kerran per entiteetti ja versio. Ilmoitukset lähtevät sillan kautta."""
+
+    _ohitettu = None        # versio, jonka oma rivi on jo merkitty ohitetuksi (ohita_oma)
 
     def __init__(self, hass):
         from homeassistant.helpers.storage import Store
@@ -228,7 +274,22 @@ class PaivitysVahti:
             p()
         self._purut = []
 
+    async def ohita_oma(self):
+        """Home Assistantin oma näkymä: jo käytössä oleva Klevran versio merkitään ohitetuksi julkisella `update.skip`-palvelulla, jotta samaa ei
+        asenneta toiseen kertaan. Ei muuta tiedostoja eikä HACSin tallennusta, ja käyttäjä voi perua sen. Kerran per versio: peruttua ei toisteta."""
+        for st in self.hass.states.async_all():
+            a = st.attributes
+            if (not st.entity_id.startswith("update.") or st.state != "on" or self._ohitettu == a.get("latest_version")
+                    or not oma_ajan_tasalla(st.entity_id, a.get("installed_version"), a.get("latest_version"))):
+                continue
+            self._ohitettu = a.get("latest_version")
+            try:
+                await self.hass.services.async_call("update", "skip", {"entity_id": st.entity_id}, blocking=True)
+            except Exception as e:  # noqa: BLE001 — Klevran oma lista on oikein ilman tätäkin
+                _LOGGER.debug("Klevra: oman päivitysrivin ohitus ei onnistunut (%s)", type(e).__name__)
+
     async def tarkista(self, _nyt=None):
+        await self.ohita_oma()
         rivit = lue_rivit(self.hass)
         lista = uudet(self.ilmoitetut, rivit)
         olemassa = {r["entiteetti"] for r in rivit}

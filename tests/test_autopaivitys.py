@@ -451,3 +451,20 @@ def test_hallinta_kesken_laskee_tehtavat_mutta_ei_paivityksia():
     asyncio.run(h.suorita("itsepaivita_testi", {}))
     assert nahty == [1, 0] and hm.KESKEN["n"] == 0 and hm.hallinta_kesken(hm.KESKEN["valmis"] + 1) is True
     assert hm.hallinta_kesken(hm.KESKEN["valmis"] + 121) is False
+
+
+def test_paluuaika_alkaa_vasta_kun_asennus_lakkasi(monkeypatch):
+    """Laitteessa rakennettava sovellus on kesken yli 10 min: versio saa vaihtua vielä asennuksen päätyttyä, eikä sitä kirjata virheeksi."""
+    koti = Koti([rivi(SAUNA, "laite", kaynnissa=True)])
+    _kytke(monkeypatch, koti)
+    auto = _auto(koti)
+    auto.tila["kesken"] = {"entiteetti": SAUNA, "nimi": "x", "uusi": "2", "vanha": "1", "aika": 1000}
+    A._nyt = lambda: 1000 + 20 * 60
+    asyncio.run(auto.kierros())
+    koti.rivit[SAUNA]["kaynnissa"] = False
+    A._nyt = lambda: 1000 + 25 * 60
+    asyncio.run(auto.kierros())
+    assert auto.tila["kesken"] is not None and auto.tila["epaonnistuneet"] == {}
+    A._nyt = lambda: 1000 + 31 * 60
+    asyncio.run(auto.kierros())
+    assert auto.tila["kesken"] is None and auto.tila["epaonnistuneet"] == {SAUNA: "2"}

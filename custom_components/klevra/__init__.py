@@ -332,6 +332,10 @@ async def _kaynnista_merkinta(hass, entry):
         hass.async_create_task(_paivitykset_alussa())
     else:
         entry.async_on_unload(hass.bus.async_listen_once("homeassistant_started", _paivitykset_alussa))
+    # ⏳ Ennen uudelleenkäynnistystä kesken jääneet asennukset: valmistui, jatkuu tai keskeytyi (paivitysjono.py).
+    from . import paivitysjono
+
+    await paivitysjono.kaynnista(hass, Hallinta(hass).hacs_versio)
     # 🌙 1.71.0: automaattiset päivitykset yöllä (autopaivitys.py).
     from .autopaivitys import AUTO_AVAIN, AutoPaivitys
 
