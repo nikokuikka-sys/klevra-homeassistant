@@ -281,14 +281,16 @@ class Bluetooth:
         return int(p) if p is not None else None
 
     def siirto(self, osoite):
-        """Avoinna oleva ääniyhteys: {koodekki, bitpool}. SBC:n asetusten neljäs tavu on suurin bitpool (A2DP 4.3.2)."""
+        """Avoinna oleva ääniyhteys: {koodekki, bitpool, taajuus}. SBC:n asetusten neljäs tavu on suurin bitpool ja ensimmäisen ylemmät bitit
+        taajuus (A2DP 4.3.2)."""
         polku, _ = self.laite(osoite)
         for p, o in self.oliot.items():
             t = o.get(SIIRTO)
             if polku and t and p.startswith(polku + "/"):
                 koodi, a = t.get("Codec"), bytes(t.get("Configuration") or b"")
                 sbc = koodi == 0 and len(a) == 4
-                return {"koodekki": {0: "sbc", 2: "aac"}.get(koodi), "bitpool": a[3] if sbc else None, "bitpool_alaraja": a[2] if sbc else None}
+                return {"koodekki": {0: "sbc", 2: "aac"}.get(koodi), "bitpool": a[3] if sbc else None, "bitpool_alaraja": a[2] if sbc else None,
+                        "taajuus": {1: 48000, 2: 44100, 4: 32000, 8: 16000}.get(a[0] >> 4) if sbc else None}
         return {}
 
     def haku_kay(self, sovitin_osoite=None):

@@ -54,7 +54,7 @@ def m(radio=0, tyhjeni=0, soitto=15, virhe=None):
 
 @pytest.mark.parametrize("yksin,ryhma,y,syy,taso", [
     (m(), m(), {}, "ehja", "ok"), (m(), None, {"signaali_db": 0}, "ehja", "ok"), (m(), m(3), {"kaiuttimia": 3}, "sovitin", "ei"),
-    (m(3), m(9), {"signaali_db": -8}, "signaali", "ei"), (m(3), None, {"signaali_db": 0}, "hairio", "ei"), (m(3), None, {}, "hairio", "ei"),
+    (m(3), m(9), {"signaali_db": -8}, "signaali", "ei"), (m(3), None, {"signaali_db": -8, "vayla": "usb"}, "hairio", "ei"), (m(3), None, {"signaali_db": 0}, "hairio", "ei"), (m(3), None, {}, "hairio", "ei"),
     (m(1), m(2), {}, "yksittaisia", "od"), (m(tyhjeni=3), None, {}, "laite", "ei"), (m(soitto=2), None, {}, "ei_mitattu", "od"),
     (m(), m(virhe="x"), {}, "ei_mitattu", "od"), (m(9), m(9), {"puhelutila": True}, "puhelutila", "ei")])
 def test_syy_ja_teko(yksin, ryhma, y, syy, taso):
@@ -208,14 +208,26 @@ async def siirrettava(talo, bluez):
     return k, x
 
 
+def mitattu(k):
+    """Minuutin mittaus, joka takkuaa koko ajan."""
+    for i in range(60):
+        k.mittari.korit.append({"s": i, "klo": 1000 + i, "radio": 1})
+
+
 async def test_siirto_sailyttaa_asetukset_ja_poistaa_vanhan(talo, bluez):
     _k, x = await siirrettava(talo, bluez)
+    k = talo.p.kaiuttimet[x["tunnus"]]
+    mitattu(k)
+    vanhalla = k.sovittimen_nimi()
     t = await talo.valmis(await talo("POST", f"kaiuttimet/{x['tunnus']}/siirra", {"sovitin": "hci1"}))
     assert t["tila"] == "valmis", t
     y = await talo.kaiutin(x["tunnus"])
     assert (y["sovitin"], y["nimi"], y["huone"], y["voimakkuus"], y["viive_ms"], y["pida_hereilla"], y["tila"], y["soitin"]["tunnus"]) == (
         "hci1", "Kylpyhuone", "Pesuhuone", 42, 120, True, "yhdistetty", x["soitin"]["tunnus"])
     assert VANHA not in bluez.tunnetut and bluez.tunnetut[UUSI]["Paired"] and y["halytys"]["kuuluu"]
+    o = (await talo("GET", f"kaiuttimet/{x['tunnus']}/kunto"))[1]          # mittaus alkoi alusta, ja entinen tulos jäi vertailuun entisen sovittimen nimellä
+    assert (o["mittaus"]["soitto_s"], o["mittaus"]["syy"], o["edellinen"]["hairio_pros"], o["edellinen"]["sovitin"]) == (0, "sovitin", 100.0, vanhalla)
+    assert o["mittaus"]["sovitin"] == k.sovittimen_nimi() != vanhalla
     assert (await talo("POST", f"kaiuttimet/{x['tunnus']}/siirra", {"sovitin": "hci1"}))[1]["virhe"]["koodi"] == "sama_sovitin"
     assert (await talo("POST", f"kaiuttimet/{x['tunnus']}/siirra", {}))[0] == 400
 
@@ -223,6 +235,7 @@ async def test_siirto_sailyttaa_asetukset_ja_poistaa_vanhan(talo, bluez):
 @pytest.mark.parametrize("vika", ["ei_loydy", "torjuu", "ei_yhdisty"])
 async def test_epaonnistunut_siirto_palaa_entiselle(talo, bluez, monkeypatch, vika):
     k, x = await siirrettava(talo, bluez)
+    mitattu(talo.p.kaiuttimet[x["tunnus"]])
     hae = talo.p.bt.hae
     monkeypatch.setattr(talo.p.bt, "hae", lambda _s, *a: hae(2, *a))
     k.paritustila, k.torjuu = vika != "ei_loydy", vika == "torjuu"
@@ -240,6 +253,8 @@ async def test_epaonnistunut_siirto_palaa_entiselle(talo, bluez, monkeypatch, vi
         y = await talo.kaiutin(x["tunnus"])
         return y["tila"] == "yhdistetty" and y["sovitin"] == "hci0" and y["halytys"]["kuuluu"]
     await odota(palasi, 10, "kaiutin palaa entiselle sovittimelle itsestään")
+    m = talo.p.kaiuttimet[x["tunnus"]].mittari
+    assert m.mittaus()["soitto_s"] == 60 and m.edellinen is None, "sovitin ei vaihtunut, joten mittaus jatkuu"
     assert bluez.tunnetut[VANHA]["Paired"] and not bluez.tunnetut.get(UUSI, {}).get("Paired")
 
 

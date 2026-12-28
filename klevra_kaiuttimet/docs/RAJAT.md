@@ -18,8 +18,8 @@ Tarkistettu 27.12.2026. Merkintä **[todettu]** = nähty lähteessä tai ajettu 
   [Wikipedia](https://en.wikipedia.org/wiki/SBC_(codec)), [LineageOS](https://lineageos.org/engineering/Bluetooth-SBC-XQ)]. Kolme kaiutinta on siis noin 1 Mbit/s
   ennen Bluetoothin omaa lisäkuormaa ja uudelleenlähetyksiä. Lähdettä sille, miten tarkasti radio jakaa ajan usean kaiuttimen kesken, ei löytynyt.
 - **Kun radio jää jälkeen, PulseAudio heittää ääntä pois** eikä kerro siitä ohjelmille [todettu, `module-bluez5-device.c`: yli kahden lohkon viive ohitetaan].
-  «Äänen kunto» päättelee takkuilun siitä, että kaiuttimen puskurissa on sovittua vähemmän ääntä. Samaa silmukkaa jäljittelevässä mallissa se löysi jokaisen
-  äänen katkaisseen tilanteen eikä antanut vääriä hälytyksiä ehjällä radiolla; oikealla radiolla raja on [mitattava].
+  «Äänen kunto» päättelee takkuilun siitä, että kaiuttimen puskurissa on sovittua vähemmän ääntä. Mittarin
+  tarkkuus: kohta «Äänen kunnon mittari».
 - Haku ja puuttuvan kaiuttimen kutsuminen käyttävät samaa radiota kuin musiikki. Kuinka paljon ne haittaavat Pi 4:llä, on [mitattava].
 - PulseAudion #880:n teksti luettiin vain hakutuloksen tiivistelmästä, koska sivu ei auennut työympäristöstä.
 
@@ -68,6 +68,34 @@ Laskettu, ei mitattu [PulseAudio 17 `a2dp-codec-sbc.c`, Bluetooth Core Specifica
 
 - Lisäosa lukee signaalin sovittimelta HCI-komennolla Read RSSI. Arvo on ero hyvään vastaanottoalueeseen: 0 = alueella, miinus = sen alla. Ydin sallii luvun ilman lisäoikeuksia
   [todettu, Linux 6.12 `hci_sock.c`]. Salliiko lisäosan ympäristö sen Home Assistant OS:ssä, on [mitattava]. Jos ei, arvo on `null`, eikä mikään muu muutu.
+
+### Kaksi kaiutinta samalla sovittimella, toinen kaukana
+
+Kotihavainto 28.12.2026 (USB-sovitin, bitpool 53, versio 0.4.0): toinen kaiutin 613 takkua ja toinen 0 kymmenen soittominuutin aikana. Klo 15.45 omistaja kuuli pätkimistä, ja luvut olivat 634 ja 16.
+Suuri osa ensimmäisen luvuista on todennäköisesti mittarin virhettä (seuraava kohta), mutta kuultu pätkiminen on totta. Sen syytä ei ole todennettu.
+
+- **Kaukainen vie aikaa läheiseltä** [todettu lähdekoodista]. Linux ei aseta äänelle aikarajaa (`L2CAP_DEFAULT_FLUSH_TO 0xFFFF`, Linux 6.12 `l2cap.h`), joten paketti lähetetään uudelleen, kunnes
+  se menee perille. Yhteyksillä on yhteinen määrä paikkoja sovittimen puskurissa (`hdev->acl_cnt`, `hci_core.c`). Ydin suosii yhteyttä, jolla on vähiten paketteja kesken (`hci_chan_sent`), mikä suojaa läheistä osittain.
+  Miten sovittimen piiri jakaa lähetysajan, ei selviä koodista [mitattava].
+- PulseAudiossa kaiuttimilla on omat säikeet ja puskurit (`module-bluez5-device.c`): kaukaisen kaiuttimen täysi puskuri ei pysäytä toista [todettu lähdekoodista].
+- **Pidä hereillä ei lisää radion kuormaa musiikin aikana** [todettu lähdekoodista]. Pitoääni sekoitetaan samaan virtaan, ja PulseAudio lähettää yhtä monta yhtä pitkää SBC-pakettia, soi siinä mitä tahansa
+  (`bt_process_render`, `pa_sink_render_full`). Hiljaa oleva yhdistetty kaiutin lähettää saman verran ilman pitoääntäkin (kohta Pidä hereillä).
+- **Pienempi bittinopeus:** PulseAudio laskee sitä jo itse, bitpool 5 askelta jokaisesta hylätystä äänestä, ja nostaa yhdellä puolessa sekunnissa (`a2dp-codec-sbc.c`). Se palaa siis aina täyteen ja
+  takkuaa uudelleen. Kokeessa (oikea PulseAudio 16.1, jäljitelty kaiutin, 45 s) pysyvä katto 35 poisti jatkuvan häiriön: 75 % paketeista katosi → sekunteja, joilta puuttui ääntä, 12 katolla 53 ja 0 katolla 35;
+  ruuhka 17 → 0. Se ei auttanut 80 %:n häviöön (14 → 12, koe kuormitetulla koneella) eikä 250 ms:n katkoihin (9 → 9). Oikealla radiolla [mitattava].
+  PulseAudio 17:ssä ei ole asetusta katolle. Se vaatisi muutoksen Home Assistantin ääniosaan, joten lisäosa ei voi tehdä sitä.
+
+### Äänen kunnon mittari: mitä se näkee
+
+Koe 28.12.2026: oikea PulseAudio 16.1 ja `module-bluez5-device`, jäljitelty BlueZ ja kaiutin. Totuus = aukot RTP-aikaleimoissa eli ääni, jonka PulseAudio heitti pois.
+
+- **Vanha mittari (0.4.0 ja vanhemmat) erehtyi** [todettu kokeella]. Virta saa nielun kiinteän viiveen vain avautuessaan (`protocol-native.c`), mutta PulseAudio muuttaa viivettä laadun mukana. Kun virta avattiin
+  laadun ollessa alhaalla, ehjä ääni näkyi takkuiluna joka sekunti (18 s / 18 s, totuus 0). Myös täyden puskurin pysyvä jälkeenjääneisyys laskettiin takuksi (21 s, totuus 0). Nyt molemmat antavat 0–1.
+- **Oikeat häiriöt löytyvät yhä:** 250 ms:n katkot 9 sekunnilla → 10, 400 ms 8 → 12, häviö 75 % 12 → 8, ruuhka 17 → 15. Luku on suuntaa antava, ei tarkka.
+- **Laadun putoaminen on suora näyttö hylätystä äänestä:** PulseAudio laskee bitpoolia vain silloin. Se näkyy lohkon pituudesta. Kodissa se jäi mittaamatta, koska `pulsectl` antoi taajuudeksi 0
+  (viite jo vapautettuun muistiin); taajuus luetaan nyt yhteyden SBC-asetuksista.
+- 🔴 **Mittari ei näe kaiuttimen sisälle.** Sovittimen puskurissa ja kaiuttimessa voi olla katko, jota PulseAudio ei huomaa. Siksi pitkään myöhässä ollut lähetys kerrotaan, vaikka ääntä ei jäänyt pois.
+- USB-sovittimen signaaliluku näytetään muttei tulkita: kaiutin soi kymmenen minuuttia ilman häiriöitä luvulla −30, joten se ei todennäköisesti ole ero hyvään alueeseen.
 
 ## Milloin USB-sovitin kannattaa ostaa
 

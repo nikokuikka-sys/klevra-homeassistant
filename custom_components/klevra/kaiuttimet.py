@@ -157,7 +157,24 @@ def kunto_ulos(d):
     if not isinstance(rivit, list):
         raise KaiutinVirhe("lisaosa_ei_vastaa")
     rivit = [{"taso": x["taso"], "teksti": teksti(x.get("teksti"), 2000)} for x in rivit if isinstance(x, dict) and x.get("taso") in ("ei", "od", "ok")]
-    return {"havainnot": [x for x in rivit if x["teksti"]][:20], "teksti": teksti(d.get("teksti"), 12000)}
+    return {"havainnot": [x for x in rivit if x["teksti"]][:20], "teksti": teksti(d.get("teksti"), 12000), **_mittaus_ulos(d)}
+
+
+def _mittaus(x):
+    """Yksi mittaus: ajat Unix-sekunteina ja häiriöiden osuus soitosta. Kelvoton → None."""
+    if not isinstance(x, dict) or type(x.get("soitto_s")) is not int:
+        return None
+    return {**{n: _luku(x.get(n)) for n in ("alkoi", "loppui", "soitto_s", "hairio_s", "hairio_pros")}, "sovitin": teksti(x.get("sovitin"), 40)}
+
+
+def _mittaus_ulos(d):
+    """Mittauksen alku, vertailu ja neuvo (lisäosa 0.4.1). Vanhempi lisäosa ei anna kenttiä: ne jäävät pois, eikä sovellus näytä nappia."""
+    if (m := _mittaus(d.get("mittaus"))) is None:
+        return {}
+    syy = d["mittaus"].get("syy")
+    lisat = [{"otsikko": teksti(x.get("otsikko"), 60), "teksti": teksti(x.get("teksti"), 2000)} for x in d.get("lisatiedot") or [] if isinstance(x, dict)]
+    return {"mittaus": {**m, "syy": syy if syy in ("sovitin", "omistaja") else None}, "edellinen": _mittaus(d.get("edellinen")),
+            "neuvo": teksti(d.get("neuvo")), "lisatiedot": [x for x in lisat if x["otsikko"] and x["teksti"]][:10]}
 
 
 def _sovitinnro(x):
@@ -913,6 +930,19 @@ class Kaiuttimet:
                 raise
             await self._kutsu("GET", polku)
             raise KaiutinVirhe("lisaosa_vanha") from None
+        return {"kunto": kunto_ulos(data)}
+
+    async def kunto_alusta(self, tiedot):
+        """Äänen kunnon mittaus alkaa alusta (lisäosa 0.4.1). Vain luvut: ääni ja hälytykset eivät katkea."""
+        polku = "/kaiuttimet/" + self._polku(tiedot)
+        try:
+            data = await self._kutsu("POST", polku + "/kunto/alusta", {})
+        except KaiutinVirhe as e:
+            if str(e) != "ei_loydy":
+                raise
+            await self._kutsu("GET", polku)             # poistettu kaiutin vai vanha lisäosa
+            raise KaiutinVirhe("lisaosa_vanha", "Mittauksen aloitus alusta vaatii uudemman Klevra Kaiuttimet -version.",
+                               "Päivitä se: Asetukset → Home Assistant → Tila ja päivitys.") from None
         return {"kunto": kunto_ulos(data)}
 
     async def _bluetooth(self):

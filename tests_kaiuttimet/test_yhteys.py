@@ -10,7 +10,7 @@ import pytest
 from conftest import odota
 from kaiuttimet import palvelu as pm
 from kaiuttimet import radio
-from kaiuttimet.kunto import Laatu, Mittari, havainnot
+from kaiuttimet.kunto import Laatu, Mittari, havainnot, lisatiedot
 from tynka_bluez import A2DP, Kaiutin
 
 A, B = "00:00:5E:00:53:A1", "00:00:5E:00:53:B2"
@@ -128,8 +128,8 @@ def test_laatu_kerrotaan_selkokielella():
         m.soi(300)
     y = {"laatu_alhaalla_s": 30, "laatu_mitattu_s": 60, "bitpool": 53, "bitpool_alin_enintaan": 17, "yhdistetty": 3, "signaali_db": 0}
     h = havainnot(m.yhteenveto(), y)
-    t = " ".join(x for _a, x in h)
-    assert h[0][0] == "ei" and "50 % ajasta" in t and "3 yhdistettyä kaiutinta" in t and "Signaali riittää" in t and "ehjänä" not in t
+    t = " ".join(x for _a, x in [*h, *lisatiedot(m.yhteenveto(), y)])
+    assert h[0][0] == "ei" and "50 % ajasta" in t and "3 yhdistettyä kaiutinta" in t and "Signaali riittää" in t and "ei mitattu" not in t
     h = havainnot(m.yhteenveto(), {**y, "laatu_alhaalla_s": 5})
     assert h[0][0] == "ok" and "heikennetyllä" not in " ".join(x for _a, x in h)
 

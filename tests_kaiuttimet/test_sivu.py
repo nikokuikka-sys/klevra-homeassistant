@@ -226,3 +226,24 @@ async def test_tarkista_ja_siirra(koti, bluez, sivu, monkeypatch):  # noqa: F811
     await kuva(s, "19-siirretty")
     await s.get_by_role("button", name="Valmis").click()
     assert next(iter(koti.p.kaiuttimet.values())).tieto.sovitin_osoite == "00:00:5E:00:53:02"
+
+
+async def test_kunto_alusta_vertailu_ja_lisatiedot(koti, bluez, sivu):  # noqa: F811
+    s, a = sivu, bluez.lisaa(Kaiutin(A, "Esimerkki 3"))
+    x = await koti.lisaa(a, "Kylpyhuone")
+    k = koti.p.kaiuttimet[x["tunnus"]]
+    m, alku = k.mittari, int(k.mittari._kello()) - 540
+    m.korit.extend({"s": alku + i, "klo": 1798470420 + i, "puskuri": 300, **({"radio": 1} if i % 2 else {})} for i in range(540))
+    await s.reload()
+    await s.get_by_role("button", name="Asetukset").first.click()
+    await s.get_by_role("button", name="Äänen kunto").click()
+    await expect(s.get_by_text("alkaen, 9 min soittoa")).to_be_visible()
+    assert await s.get_by_text("Häiriöt ennen").count() == 0
+    await s.get_by_text("Lisätietoja").click()
+    await expect(s.get_by_text("Home Assistantin anturit")).to_be_visible()
+    await kuva(s, "20-kunto")
+    await s.get_by_role("button", name="Aloita mittaus alusta").click()
+    await expect(s.get_by_text("Mittaus alkaa, kun musiikki soi.")).to_be_visible()
+    await expect(s.get_by_text("Häiriöt ennen: 50 % soittoajasta")).to_be_visible()
+    await expect(s.get_by_text("Häiriöt nyt: ei mitattu")).to_be_visible()
+    await kuva(s, "21-kunto-alusta")
