@@ -374,7 +374,7 @@ HUONEEN_VALOT_OHITA_MAX = 50   # huoneen_valot: Varttivahdin ohitettavien valoje
 # 1.168.1 (Niko 28.12.2026, HALLINTA 138 ennallaan): sovellusten päivitykset jonossa, yksi varmuuskopio kerrallaan.
 # 1.168.2 (Niko 28.12.2026, HALLINTA 138 ennallaan): kytkinkokeilu kertoo myös toisen kytkimen painalluksen, ja epäselvä painallus ei ole enää vika.
 # 1.168.3 (Niko 28.12.2026, HALLINTA 138 ennallaan): siirtynyt Shelly löytyy myös viereiseltä osoitealueelta.
-LISAOSA_VERSIO = "1.168.3"
+LISAOSA_VERSIO = "1.168.4"
 #    HALLINTA 82 (Home 7, Home 1 18.12.2026; versionumero annetaan julkaisussa): lataus_aikataulu – laturin älylataus kotona
 #    (Shelly EVE01 HA:n kautta): virtaraja (number.*, A) ja latauskytkin (switch.*, SAMA laite) jaksoittain, enintään 6 h, palautus ja käsin-ohitus 2 h.
 #    HALLINTA 83 (Home 9, Home 1 18.12.2026; versionumero annetaan julkaisussa): ilmanvaihto_profiili – Valloxin profiili ajastimella (vallox.set_profile).
