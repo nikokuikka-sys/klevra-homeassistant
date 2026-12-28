@@ -195,9 +195,10 @@ class Kytkinkuuntelu:
             return
         self._myohemmin()
         k = self._koe
-        if k and k.alku - 1 <= t <= k.asti and len(k.rivit) < KOE_RIVEJA and (k.laite is None or k.laite == laite):
+        if k and k.alku - 1 <= t <= k.asti and len(k.rivit) < KOE_RIVEJA:
+            # Myös muun kuin valitun kytkimen painallus kerrotaan: omistaja painoi toista kytkintä (Niko 28.12.2026, olohuone). Yhteydet luetaan vain valitulta.
             k.rivit.append({"id": len(k.rivit) + 1, "laite": laite, "kanava": kanava, "tapa": tapa, "t": t, "valot": [], "sekava": False})
-            if k.yhteydet == "odottaa_painallusta":
+            if k.yhteydet == "odottaa_painallusta" and k.laite == laite:
                 k.yhteydet = "luetaan"
                 if not k.lukee:           # hiljainen luku on kesken: sen tulos kelpaa, eikä toista kyselyä lähetetä päälle
                     self.hass.async_create_background_task(self._lue_kokeessa(k), "klevra_kytkimen_yhteydet")
@@ -234,7 +235,7 @@ class Kytkinkuuntelu:
                      and -KK.ETUAIKA_S <= t - x["t"] <= KK.REAGOI_S), None)
         if rivi and len(rivi["valot"]) < 20 and not any(v["entiteetti"] == eid for v in rivi["valot"]):
             # 🔴 Jos toista painiketta painettiin samassa ajassa, ei tiedetä, kumpi vaihtoi valon.
-            if p is None and self.loki.muu_painettu(rivi["laite"], rivi["kanava"], t - KK.REAGOI_S, t + KK.ETUAIKA_S):
+            if p is None and self.loki.muu_painettu(rivi["laite"], rivi["kanava"], t - KK.KOE_SEKAVA_S, t + KK.ETUAIKA_S):
                 rivi["sekava"] = True
             rivi["valot"].append({"entiteetti": eid, "paalla": paalla, "viive_ms": max(0, round(1000 * (t - rivi["t"]))), "reitti": "automaatio" if p else None})
             k.kerro()

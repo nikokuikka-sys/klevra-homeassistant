@@ -152,14 +152,15 @@ async def test_kokeilu_vain_kuuntelee_ja_taulukko_vain_painalluksesta(hass, koti
     koti.zdo["k1"].sivut = [[sidos(1, VALO), sidos(1, VALO, kl=8)], [sidos(2, ryhma=5), sidos(1, "ko:or")]]
     k = (await koti.h._kytkin_kokeilu({"laite_id": koti.laite["k1"].id, "lue_yhteydet": True}))["kytkin_kokeilu"]
     assert k["yhteydet"] == "odottaa_painallusta" and k["tila"] == "kuuntelee" and 58 <= k["jaljella_s"] <= 60
-    koti.paina("k2", "on")            # toinen kytkin: ei tulokseen eikä taulukon lukua
+    koti.paina("k2", "on")            # toinen kytkin: kerrotaan, mutta ei taulukon lukua
     await hass.async_block_till_done()
-    assert not koti.kuuntelu.koe_tila()["painallukset"] and not koti.zdo["k1"].kutsut and not koti.zdo["k2"].kutsut
-    odota = hass.async_create_task(koti.h._kytkin_kokeilu_tila({"id": k["id"], "versio": k["versio"]}))
+    assert [r["laite"] for r in koti.kuuntelu.koe_tila()["painallukset"]] == [koti.laite["k2"].id] and koti.kuuntelu.koe_tila()["yhteydet"] == "odottaa_painallusta"
+    assert not koti.zdo["k1"].kutsut and not koti.zdo["k2"].kutsut
+    odota = hass.async_create_task(koti.h._kytkin_kokeilu_tila({"id": k["id"], "versio": koti.kuuntelu.koe_tila()["versio"]}))
     await asyncio.sleep(0)
     koti.paina("k1", "off", 2)
     t = (await odota)["kytkin_kokeilu"]
-    assert t["painallukset"][0]["kanava"] == 2 and t["painallukset"][0]["tapa"] == "pois"
+    assert t["painallukset"][1]["kanava"] == 2 and t["painallukset"][1]["tapa"] == "pois"
     await hass.async_block_till_done(wait_background_tasks=True)
     assert koti.kuuntelu.koe_tila()["yhteydet"] == "luettu"
     assert koti.zdo["k1"].kutsut == [(zdo_t.ZDOCmd.Mgmt_Bind_req, 0), (zdo_t.ZDOCmd.Mgmt_Bind_req, 2)] and not koti.zdo["k2"].kutsut
@@ -354,7 +355,7 @@ async def test_toinen_painike_samassa_ikkunassa_on_sekava(hass, koti):
     koti.paina("k1", "on")
     hass.states.async_set(koti.eid["a"], "on")
     await hass.async_block_till_done()
-    assert [(r["sekava"], len(r["valot"])) for r in koti.kuuntelu.koe_tila()["painallukset"]] == [(True, 1)]
+    assert [(r["sekava"], len(r["valot"])) for r in koti.kuuntelu.koe_tila()["painallukset"]] == [(False, 0), (True, 1)]   # toisen kytkimen painallus näkyy myös
     koti.kuuntelu.loki.painallukset.clear()
     await koti.h._kytkin_kokeilu({"laite_id": koti.laite["k1"].id})
     koti.paina("k1", "off")
