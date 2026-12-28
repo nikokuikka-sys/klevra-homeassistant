@@ -377,7 +377,9 @@ class Yhdessa:
             raise YhdessaVirhe("vaara_pyynto")
         if paalla and tiedot.get("vahvistettu") is not True:
             raise YhdessaVirhe("vahvista")
-        if self._kesken():
+        from . import tahdistus
+
+        if self._kesken() or tahdistus.hae(self.hass).kesken():
             raise YhdessaVirhe("kaynnissa")
         pid = self._pid(tiedot)
         self.tyo = {"media_player": tiedot["media_player"], "paalla": paalla, "tila": "kaynnissa", "virhe": None}
@@ -688,6 +690,8 @@ class Yhdessa:
         """Liitos tai soitto lähti VAHTI_S sitten. `saa(entiteetti)`: onko juuri tämän laitteen oma käynnistys niin vanha (ryhmavahti.py). `kesken(entiteetti)`: pysäytetty laite, jonka
         käynnistys jatkuu Music Assistantissa: raja estäisi senkin. Boksi, jonka Sendspin-sovellus ei ole vieläkään yhteydessä: käynnistys peruutetaan ennen kuin Music Assistant
         estää laitteen pysyvästi. Asetus käy pois ja takaisin päälle; mikään muu ei muutu, ja muut soittimet soivat."""
+        from . import tahdistus
+
         if self._kesken():
             return []                                 # kokeella on oma rajansa
         try:
@@ -704,6 +708,8 @@ class Yhdessa:
                 continue
             try:
                 if pid in valmiit:
+                    if tahdistus.hae(self.hass).kesken():
+                        continue                      # viive on mittauksen ajan nollassa: sitä ei opita
                     await self._muista_viive(pid, (await self._asetukset(p))["viive_ms"])
                     continue
                 avain = f"{s['output_protocol_id']}||protocol||enabled"

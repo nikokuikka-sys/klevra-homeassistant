@@ -198,6 +198,10 @@ class Ryhmavahti:
                 self._kaynnistys.pop(eid, None)         # Music Assistantin odotus peruttiin: seuraava on uusi käynnistys
 
     def _pyydetty(self, eidt):
+        from . import tahdistus
+
+        if tahdistus.hae(self.hass).kesken():
+            return True                     # mittaus ryhmittää ja pysäyttää kaiuttimet tarkoituksella, ja palauttaa ne itse
         nyt = self._kello()
         return any(nyt - self._komennot.get(e, -1e9) < KOMENTO_S for e in (*eidt, "*", "all"))
 
