@@ -420,6 +420,17 @@ async def _kaynnista_merkinta(hass, entry):
         hass.data[HERATYS_AVAIN] = heratys
     except Exception:  # noqa: BLE001
         _LOGGER.exception("ajastettu musiikki ei käynnistynyt")
+    # 🚿 Kovemmalle suihkun ajaksi (suihkuaani_ha.py). Virhe ei saa estää käynnistystä.
+    try:
+        from .suihkuaani_ha import AVAIN as SUIHKU_AVAIN, SuihkuaaniHa
+
+        if hass.data.get(SUIHKU_AVAIN) is not None:
+            hass.data[SUIHKU_AVAIN].lopeta()
+        suihku = SuihkuaaniHa(hass)
+        await suihku.lataa()
+        hass.data[SUIHKU_AVAIN] = suihku
+    except Exception:  # noqa: BLE001
+        _LOGGER.exception("suihkuääni ei käynnistynyt")
     # ❄️ HALLINTA 126: vahdit automaatioina (vahtiautomaatio_ha.py). Automaatiot toimivat ilman tätä, joten virhe ei saa estää käynnistystä.
     try:
         from .vahtiautomaatio_ha import VAHTI_AVAIN, VahtiAutomaatiot
