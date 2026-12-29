@@ -955,3 +955,17 @@ async def test_kiukaan_kytkin_vain_estaa(koti):
     assert koti.o.saunan_tila() == "sauna_ei_mittaria"
     koti.tila("switch.harvia_remote", "on")
     assert koti.o.saunan_tila() == "sauna_paalla"
+
+
+@pytest.mark.parametrize("kiuas", [None, "off", "unavailable"])
+@pytest.mark.parametrize("ika,harva", [(50 * 60, False), (70 * 60, True)])
+async def test_mykistynyt_ainoa_mittari(koti, kiuas, ika, harva):
+    """🔴 Mittari jäi 21 asteeseen juuri ennen saunaa. Ilman kiukaan tietoa lukema kelpaa vain tunnin."""
+    m = "sensor.sauna"
+    koti.tila(m, "21", **LAMPO)
+    if kiuas:
+        koti.tila("climate.kiuas", kiuas)
+    await koti.tee("sauna", omistaja=True, sauna=m)
+    koti.kauan()
+    koti.hass.states.async_set(m, "21.5", LAMPO, timestamp=dt.utcnow().timestamp() - ika)
+    assert koti.o.saunan_tila() == ("sauna_mittari_harva" if harva and kiuas != "off" else None)

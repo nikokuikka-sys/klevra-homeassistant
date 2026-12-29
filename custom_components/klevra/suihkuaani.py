@@ -39,6 +39,7 @@ SAUNA_JAAHTYY_S = 3 * 3600                   # kiukaan tai seurannan katkon jäl
 SEURANTAKATKO_S = 5 * 60                     # saunaa seurataan minuutin välein
 LAMMITYS_TAUKO_S = 3 * 60                    # näin pitkän tauon jälkeen «päällä» on uusi lämmitys
 TUORE_S = 15 * 60
+AINOA_S = 60 * 60                            # valittu mittari on kodin ainoa saunatieto: mykistynyt mittari ei saa todistaa saunaa kylmäksi
 HUONE_NOUSU = 6.0                            # °C: kodissa, jossa ei omistajan mukaan ole saunaa. Lämmin suihku nostaa huonetta vähemmän.
 SAUNA_NOUSU, SAUNA_NOUSU_S = 3.0, 20 * 60    # °C: sama raja kuin puhaltimen saunan tunnistuksessa
 

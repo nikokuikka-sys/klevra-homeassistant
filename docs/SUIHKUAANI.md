@@ -28,9 +28,9 @@ Jokainen palvelimen vastaus kertoo kentällä `suihkuaani: true`, että toiminto
   - *«On»:* ääni saa nousta vain, kun kiukaan teho, termostaatti tai Klevran kiuastieto näyttää kylmää, tai kun löylyhuoneen lämpömittari on valittu. Muuten `sauna_ei_mittaria`. Nimestä arvattu mittari, «Sauna»-termostaatti ja kiukaan kytkin voivat vain estää.
   - *«Ei saunaa»:* saunan nimiset laitteet eivät estä. Asukkaan itse ottama saunatoiminto (puhallin, «Milloin sauna on lämmin», kiuas, saunatila) ja valittu kuuma mittari estävät silti, ja 3 tuntia sen jälkeen.
   - *Lähde katoaa:* 3 tunnin esto jatkuu, vaikka viimeinen «päällä»-tieto katoaa («Lopeta sauna», kuivauksen loppu, poistettu laite).
-  - *Katko:* Home Assistantin käynnistys, Klevran uudelleenlataus, yli 5 minuutin tauko seurannassa, ja valitun mittarin tai kiukaan katko aloittavat 3 tunnin eston alusta. Mitään ei muisteta käynnistyksen yli.
+  - *Katko:* Home Assistantin käynnistys, Klevran uudelleenlataus, yli 5 minuutin tauko seurannassa, ja valitun mittarin tai kiukaan katko aloittavat 3 tunnin eston alusta. Mitään ei muisteta käynnistyksen yli. 🔴 Rajaus: «ei saunaa» -kodissa käynnistys unohtaa myös juuri päättyneen oman saunatoiminnon, joten esto ei jatku.
   - *Ei saada luettua:* laite ilman lukemaa estää, kunnes se palaa tai asukas valitsee mittarin. Kun mittari on valittu, muiden puuttuvat lukemat eivät estä.
-  - *Harva mittari:* valittu mittari, joka ei ole ilmoittanut 3 tuntiin, estää syyllä `sauna_mittari_harva`. Se ei aloita estoa alusta: uusi lukema vapauttaa heti.
+  - *Harva mittari:* valittu mittari, joka ei ole ilmoittanut 3 tuntiin (60 minuuttiin, jos kiukaan omaa tietoa ei ole), estää syyllä `sauna_mittari_harva`. Se ei aloita estoa alusta: uusi lukema vapauttaa heti.
   - *Ei kelpaa tiedoksi:* kiukaan valo, tuuletin, lukitus, höyrystin tai tuoksu, saunan lattialämmitys ja pois oleva saunatilan valitsin.
   - Lisäksi kosteusanturin oman huoneen nopea lämpeneminen: 3 °C 20 minuutissa, tai 6 °C kodissa, jossa ei ole saunaa. Ei koske kotia, jossa valittu saunan mittari näyttää viileää.
 - 🔴 **Käyttäjän oma säätö** voittaa saman suihkun loppuun asti: sovellus, ohjauspaneeli, automaatio ja kaiuttimen nappi. Napin painallus tunnistetaan tasosta, joka on pysynyt 8 sekuntia.
