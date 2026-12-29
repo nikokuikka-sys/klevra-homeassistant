@@ -113,6 +113,9 @@ class Musiikkiajastus:
 
         self.tulo, self.lahto_pysayta = lue_tulo(d.get("tulo")), d.get("lahto_pysayta") is True
         self.tulo_tulos = d.get("tulo_tulos") if isinstance(d.get("tulo_tulos"), dict) else None
+        from .tilannemusiikki import lue_muisti
+
+        self.tilanteet = lue_muisti(d.get("tilanteet"))       # tilanteiden aloittama musiikki (tilannemusiikki.py)
 
     @staticmethod
     def _luku(x):
@@ -143,7 +146,7 @@ class Musiikkiajastus:
         """Levylle. Kopio: tallennus kestää hetken, ja tila voi muuttua sen aikana."""
         return copy.deepcopy({"ajastukset": list(self.ajastukset.values()), "ajetut": self.ajetut[-AJETUT_MAX:], "viimeksi": self.viimeksi, "torkut": self.torkut,
                               "kesken": self.kesken, "ilmoitukset": self.ilmoitukset[-5:], "tulos": self.tulos,
-                              "tulo": self.tulo, "lahto_pysayta": self.lahto_pysayta, "tulo_tulos": self.tulo_tulos})
+                              "tulo": self.tulo, "lahto_pysayta": self.lahto_pysayta, "tulo_tulos": self.tulo_tulos, "tilanteet": self.tilanteet})
 
     # ── Muutokset ──
 

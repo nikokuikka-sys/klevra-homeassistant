@@ -297,6 +297,7 @@ async def test_jaon_poisto_piilottaa(talo):
 
 async def test_ovi_heratyksen_tallennuksen_aikana(talo):
     """🔴 Herätys on alkamassa samassa kaiuttimessa: kotiintulo ei korvaa sitä."""
+    talo.o._ajasta = lambda: None                                     # oikea kello voi olla jo yli 18.00: ajastin ajaisi kierroksen toiseen kertaan ja jäisi odottamaan porttia
     await talo.ota()
     await talo.tee("tallenna", ajastus={**AIKA, "kello": "18:00", "kohteet": [{"id": talo.olo, "taso": 40}]})
     await talo.lahde()

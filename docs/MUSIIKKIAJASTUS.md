@@ -50,3 +50,22 @@ Niko 29.12.2026 noin klo 13.22. Säännöt: `tulomusiikki.py`. Saapuminen: `koti
 - **Lähtö:** kun koti siirtyy Poissa-tilaan eikä yhtään puhelinta ole kotona, soivat Music Assistantin soittimet ja kaiuttimet pysäytetään. Televisio ja kaiutin, jota ei ole jaettu Klevralle, jäävät. Kun lähtöviive on 10 minuuttia, musiikki pysähtyy sen jälkeen.
 
 Testit: `tests/test_tulomusiikki.py` ja `tests_ha/test_tulomusiikki_ha.py`.
+
+## Musiikki tilanteessa
+
+Niko 29.12.2026 klo 19.33, mallikuva hyväksytty samana iltana. Säännöt: `tilannemusiikki.py`, ajo: `tilannemusiikki_ha.py` (lisäosa 1.179.0, kytkinkohteiden `tuki: 4`). Soitto on sama kuin herätyksellä, mutta ilman varaääntä ja puhelinilmoitusta.
+
+`musiikki`: `{teko: "soita", lista: {uri, nimi}, sekoita, kohteet: [{id, taso}], voimistuu, uudelleen}` tai `{teko: "pysayta", kohteet: [media_player.x] | null}` (null = kaikki kodin kaiuttimet). Kenttä kuuluu tilanteen sisältöön: `kytkinkohde_kirjoita` ja `kytkinkohde_kokeile` (`tilanteen_sisalto`), `kytkinkohde_tilanne`, `skene_ajastus_aseta`, `tilanne_ajastus_kirjoita` ja `tilanne_ajastus_sisalto`. Tilanteessa voi olla pelkkä musiikki.
+
+`tilannemusiikki` `{teko: vaihda | soita | pysayta, id, musiikki}` → `{tilannemusiikki: {tulos: soi | pysaytetty | ei_soinut}}`: sovelluksen nappi. `musiikkiajastus_tila` kertoo lisäksi `tilanteet: {id: {aika, laji, syy, ei_vastaa}}`.
+
+- **Toinen painallus** (`uudelleen`, oletus päällä) pysäyttää tämän tilanteen aloittaman musiikin, ja valot palaavat, jos painikkeella on `palauta`. Jos kumpi tahansa oli voimassa, mitään ei aloiteta uudelleen.
+- 🔴 **Oma musiikki** tunnistetaan Music Assistantin jonon riveistä (`queue_item_id`). Kun joku aloittaa muun musiikin, rivit vaihtuvat. Jos jonoa ei voi lukea, musiikkia ei pysäytetä, vaan tilanne ajetaan uudelleen.
+- 🔴 **Hälytys** (palo, vesivuoto, murto): musiikki ei ala, ja alkanut väistyy kuten herätyksessä.
+- 🔴 **Televisio** ei kelpaa kaiuttimeksi. Kaiutin, joka ei vastaa, ei estä muita eikä valoja.
+- **Hiljainen aika:** kaiuttimien hiljaisina tunteina voimakkuus on enintään 40 %.
+- **Kodin ajastus:** musiikki alkaa tilanteen alussa, ja lopussa pysähtyy vain sen aloittama musiikki.
+- **Uudelleenkäynnistys:** alkamatta jäänyt musiikki ei ala. Soimaan ehtinyt voimistuu loppuun, ja toinen painallus tunnistaa sen yhä.
+- **«Pysäytä myös musiikki»:** `valot.musiikki: true` pysäyttää musiikin samoista huoneista kuin valot. Jos sama ryhmä soi myös muualla, se jatkaa siellä: jäsen irrotetaan, ja johtajan jono siirtyy huoneeseen, joka jatkaa. Valot palauttava painallus ei aloita musiikkia uudelleen.
+
+Kokeilematta oikeilla kaiuttimilla. Testit: `tests/test_tilannemusiikki.py` ja `tests_ha/test_tilannemusiikki_ha.py`.

@@ -825,6 +825,7 @@ HALLINTA_TOIMINNOT = (
     "ajastusseuranta_aseta",  # {lupa_s, valot}: uuden yrityksen lupa vanhenee itsestään, 0 = pois
     "ajastusseuranta_lopeta", # {id}: palaavaa valoa ei enää sytytetä
     "shelly_ajastukset",      # {entity_id}: yhden Shellyn omat ajastukset (vain luku)
+    "tilannemusiikki",        # {teko: vaihda|soita|pysayta, id, musiikki} → {tulos: soi|pysaytetty|ei_soinut}; tilanteen musiikki sovelluksen napista (1.179.0)
     "musiikkiajastus_tee",    # {teko: tallenna|paalle|poista|kokeile|lopeta|torkku|tulo_tallenna|tulo_paalle|lahto_tallenna, ajastus?, tulo?, id?, paalla?, pysayta?} → sama vastaus
     # ── 🚿 Kovemmalle suihkun ajaksi (Niko 29.12.2026 klo 18.29, suihkuaani.py, docs/SUIHKUAANI.md) ──
     "suihkuaani_tila",        # {} → {suihkuaani: {kaiuttimet, anturit}}; vain luku

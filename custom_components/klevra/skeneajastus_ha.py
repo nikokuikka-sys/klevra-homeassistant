@@ -122,9 +122,25 @@ class SkeneHa:
         for e in erat:
             await self._ajaa_era(e)
 
+    async def _musiikki(self, e):
+        """Tilanteen musiikki alkaa tilanteen alussa, ja sen oma soitto pysähtyy lopussa. False = ei onnistunut; valot eivät riipu siitä."""
+        o = self.hass.data.get("klevra_musiikkiajastus")
+        try:
+            if o is None:
+                return False
+            if e["hetki"] == "alku":
+                await o.tilanne_aja(e["id"], e["musiikki"])
+            elif e["musiikki"]["teko"] == "soita":
+                await o.tilanne_pysayta(e["id"])
+            return True
+        except Exception as x:  # noqa: BLE001
+            _LOGGER.info("skene-ajastus: musiikki ei onnistunut (%s)", type(x).__name__)
+            return False
+
     async def _ajaa_era(self, e):
         kutsut, ohitetut = suunnittele(e["toiminnot"], set(e["ohita"]))
         ok = virhe = 0
+        aani = self.hass.async_create_task(self._musiikki(e)) if e.get("musiikki") else None
         for dom, palv, data in kutsut:
             try:
                 await suojatut.kutsu(self.hass, dom, palv, data, blocking=True)
@@ -133,6 +149,9 @@ class SkeneHa:
                 ohitetut += [(eid, suojatut.SYY) for eid in x.estetyt]
             except Exception:  # noqa: BLE001
                 virhe += 1
+        if aani is not None:
+            soi = await aani
+            ok, virhe = ok + soi, virhe + (not soi)
         t, syy = tulos(ok, ohitetut, virhe, e["myohassa_s"])
         self.a.kirjaa(e, t, syy, ok, len(ohitetut) + virhe)
         _LOGGER.info("skene-ajastus %s %s %s: %s", e["id"], e["hetki"], e["paiva"], t)

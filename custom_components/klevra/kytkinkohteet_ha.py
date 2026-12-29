@@ -21,7 +21,8 @@ from homeassistant.core import callback
 from homeassistant.helpers.event import async_track_time_interval
 from homeassistant.helpers.storage import Store
 
-from . import kytkinkohteet as K, kytkinkuuntelu as KK, kytkinoppi as O, poissalaitteet as P, suojatut, viisinappi as V
+from . import kytkinkohteet as K, kytkinkuuntelu as KK, kytkinoppi as O, poissalaitteet as P, suojatut, tilannemusiikki as TM, viisinappi as V
+from .musiikkiajastus import AjastusVirhe
 
 _LOGGER = logging.getLogger(__name__)
 AVAIN, hae = K.AVAIN, K.hae
@@ -140,6 +141,33 @@ class KytkinKohteet:
             self._tarkista_kohde(p, e, releet, valoksi, polku, ulos)
         return ulos
 
+    def _musiikki(self, t):
+        """Tilanteen musiikki (tilannemusiikki.py) tai None. Vain kaiuttimet, joita Klevra saa ohjata, eikä televisiota."""
+        try:
+            m = TM.puhdista(t.get("musiikki") if isinstance(t, dict) else None)
+        except AjastusVirhe as e:
+            raise K.KohdeVirhe(str(e)) from None
+        o = self._soittaja()
+        for e in TM.kaiuttimet(m):
+            if suojatut.estaa(self.hass, e, "play_media" if m["teko"] == "soita" else "media_stop") or o is not None and o._on_tv(e):
+                raise K.KohdeVirhe("sisalto_kielletty", kohde=e)
+        return m
+
+    def _soittaja(self):
+        return self.hass.data.get("klevra_musiikkiajastus")
+
+    async def _musiikkiin(self, tee):
+        """Musiikin osuus. Virhe palautetaan eikä nosteta: se ei saa estää valoja."""
+        try:
+            if (o := self._soittaja()) is None:
+                return None, "musiikki_ei_kaytossa"
+            return await tee(o), None
+        except AjastusVirhe as e:
+            return None, str(e)
+        except Exception as e:  # noqa: BLE001
+            _LOGGER.warning("Klevra: painikkeen musiikki ei onnistunut (%s)", type(e).__name__)
+            return None, "musiikki_ei_onnistunut"
+
     def _tilanne(self, t, releet, valoksi):
         """Sovelluksen tilanne {nimi, toiminnot} → [(domain, palvelu, data)]. Jokainen toiminto tarkistetaan, eikä mitään jätetä hiljaa pois."""
         from .skeneajastus import SkeneVirhe, puhdista, suunnittele
@@ -149,7 +177,7 @@ class KytkinKohteet:
         except (SkeneVirhe, TypeError, ValueError):
             raise K.KohdeVirhe("sisalto_ei_luettavissa") from None
         kutsut, ohitetut = suunnittele(t["toiminnot"], set())
-        if ohitetut or not kutsut:
+        if ohitetut or not kutsut and self._musiikki(t) is None:
             raise K.KohdeVirhe("sisalto_kielletty" if ohitetut else "sisalto_ei_luettavissa", kohde=ohitetut[0][0] if ohitetut else None)
         for _d, p, data in kutsut:
             self._tarkista_kohde(p if p in K.PAALLE_POIS else "turn_on", data["entity_id"], releet, valoksi, (), [])
@@ -277,7 +305,8 @@ class KytkinKohteet:
                 continue
             try:
                 kutsut = self._tilanne(t, releet, valoksi)
-                omat.append({"id": t.get("id"), "ok": True, "sisalto": K.kuvaus([(p, d["entity_id"]) for _d, p, d in kutsut])})
+                m = self._musiikki(t)
+                omat.append({"id": t.get("id"), "ok": True, "sisalto": K.kuvaus([(p, d["entity_id"]) for _d, p, d in kutsut]) + ([{"laji": "musiikki", "teko": m["teko"], "n": len(m["kohteet"] or [])}] if m else [])})
             except K.KohdeVirhe as e:
                 omat.append({"id": t.get("id"), **self._syy(e)})
         valot = [{"id": e, "nimi": self._nimi(e), **({"huone": str(a.name)[:80], "alue": a.id} if a is not None else {})} for e, a in self._valoehdokkaat().items()][:K.VALOJA]
@@ -289,6 +318,7 @@ class KytkinKohteet:
         a = self.ajastukset.get(s.get("kohde"))
         return {**s, "laukaisimet": [{**{a: b for a, b in x.items() if a != "laite"}, **({"laite_id": laitteet.get(x["ieee"])} if x.get("ieee") else {}), **({"laitelaukaisin": bool(x.get("laite"))} if x.get("painike") else {})} for x in s.get("laukaisimet") or []],
                 "paalla": t.state == "on" if t is not None else None, "entity_id": t.entity_id if t is not None else None, "tulos": self.tulokset.get(s["tunnus"]),
+                **({"musiikki": {n: m.get(n) for n in ("aika", "laji", "syy", "ei_vastaa")}} if (m := getattr(getattr(self._soittaja(), "m", None), "tilanteet", {}).get(str(s.get("tilanne")))) else {}),
                 "sammuu": int(a["asti"]) if a and a.get("saanto") == s["tunnus"] else None}
 
     # ── Ajo ─────────────────────────────────────────────────────────────
@@ -338,9 +368,10 @@ class KytkinKohteet:
             if tilanne is not None and str(tilanne) not in self.tilanteet:
                 raise K.KohdeVirhe("kohdetta_ei_loydy")
             sis = self.tarkista(kohde, self.tilanteet[str(tilanne)] if tilanne is not None else None)
+            musiikki = self._musiikki(self.tilanteet[str(tilanne)]) if tilanne is not None else None
             laitteet = [(p, d["entity_id"]) for _x, p, d in sis] if tilanne is not None else sis
             mika = json.dumps([kohde, tilanne, sis], sort_keys=True, default=str)       # painikkeen tilanne voi vaihtua: vanhan tilanteen edellistä tilaa ei palauteta
-            if palauta and await self._palauta_edellinen(tunnus, mika):
+            if await self._toinen_painallus(tunnus, tilanne, mika, musiikki, palauta):
                 return None
             if self._palohalytys() and any(p != "turn_off" and self._on_puhallin(e) for p, e in laitteet):
                 raise K.KohdeVirhe("palohalytys")          # 🔥 savu ei saa levitä
@@ -348,14 +379,16 @@ class KytkinKohteet:
                 await self._muista_edellinen(tunnus, laitteet, mika)
             if tilanne is None:
                 return await suojatut.kutsu(self.hass, kohde.split(".", 1)[0], "turn_on", {"entity_id": kohde}, blocking=True, context=ctx)
+            aani = self.hass.async_create_task(self._musiikkiin(lambda o: o.tilanne_aja(tilanne, musiikki))) if musiikki else None
             virhe = 0
             for dom, palv, data in sis:
                 try:
                     await suojatut.kutsu(self.hass, dom, palv, data, blocking=True, context=ctx)
                 except Exception:  # noqa: BLE001 – yksi vastaamaton laite ei jätä muita ohjaamatta
                     virhe += 1
-            if virhe:
-                raise K.KohdeVirhe("osa_ei_vastannut")
+            syy = (await aani)[1] if aani is not None else None
+            if virhe or syy:
+                raise K.KohdeVirhe("osa_ei_vastannut" if virhe else syy)
             return None
         self.tarkista(kohde)
         if teko in K.HIMMENNYS:
@@ -511,12 +544,19 @@ class KytkinKohteet:
             m = m if m is not None and m.get("mika") == mika and valot["palautus_min"] and 0 <= time.time() - m["aika"] <= valot["palautus_min"] * 60 else None
             palavat = [s for s in tilat if s.state == "on"]
             if palavat:
-                await self._sammuta_palavat(palavat, valot, tunnus, mika, m, ctx)
+                aani = self.hass.async_create_task(self._musiikki_pois(valot)) if valot.get("musiikki") else None
+                try:
+                    await self._sammuta_palavat(palavat, valot, tunnus, mika, m, ctx)
+                finally:
+                    syy = await aani if aani is not None else None
+                if syy:
+                    raise K.KohdeVirhe(syy)
                 return
-            if self.ennen.pop(tunnus, None) is None:
-                return
-            await self._tallenna()              # muisti käytetään kerran, myös jos virta katkeaa kesken
-            if m is None:
+            if self.ennen.pop(tunnus, None) is not None:
+                await self._tallenna()          # muisti käytetään kerran, myös jos virta katkeaa kesken
+            if m is None:                       # mitään ei palauteta: musiikki voi silti soida pimeässä
+                if valot.get("musiikki") and (syy := await self._musiikki_pois(valot)):
+                    raise K.KohdeVirhe(syy)
                 return
             # Valo, jonka «Sammuta itsestään» -aika ehti täyttyä pimeänä, olisi jo sammunut: sitä ei sytytetä, ettei se jää palamaan.
             takaisin = {x["id"]: x for x in m["laitteet"] if x["id"] in idt and (x.get("ajastus") or {}).get("asti", 1e12) > time.time()}
@@ -538,6 +578,12 @@ class KytkinKohteet:
                 raise K.KohdeVirhe("valo_ei_vastannut")
         finally:
             self._sammutettu[tunnus] = time.monotonic()
+
+    async def _musiikki_pois(self, valot):
+        """«Pysäytä myös musiikki»: kaiuttimet samoista huoneista kuin valot. Palauttaa syyn, jos jokin jäi soimaan."""
+        async def tee(o):
+            await o.musiikki_pois(None if valot["huoneet"] is None else [e for e in o._soivat() if (a := self._alue(e)) is not None and a.id in valot["huoneet"]])
+        return (await self._musiikkiin(tee))[1]
 
     async def _sammuta_palavat(self, palavat, valot, tunnus, mika, m, ctx):
         """Muisti levylle ja sitten komennot. Valo, joka ei totellut edellistä sammutusta, yritetään uudelleen: muiden muisti säilyy."""
@@ -587,7 +633,7 @@ class KytkinKohteet:
         self.hass.async_create_task(self._tallenna())
 
     async def _muista_edellinen(self, tunnus, laitteet, mika):
-        """Valojen, pistorasioiden ja puhaltimien tila ennen tilannetta. Musiikkia ei palauteta. 🔴 Levyllä ennen ensimmäistä komentoa."""
+        """Valojen, pistorasioiden ja puhaltimien tila ennen tilannetta. Musiikki ei kuulu tähän (`_toinen_painallus`). 🔴 Levyllä ennen ensimmäistä komentoa."""
         kuvat, odotettu = [], {}
         for p, e in laitteet:
             s = self.hass.states.get(e)
@@ -603,6 +649,17 @@ class KytkinKohteet:
             self.ennen[tunnus] = {"aika": time.time(), "mika": mika, "laitteet": kuvat, "odotettu": odotettu}
             self.ennen = dict(list(self.ennen.items())[-TULOKSIA:])
         await self._tallenna()
+
+    async def _toinen_painallus(self, tunnus, tilanne, mika, musiikki, palauta):
+        """True, jos tilanne oli voimassa: valot palasivat tai tilanteen oma musiikki pysähtyi. Silloin mitään ei ajeta uudelleen."""
+        pysaytys = self.hass.async_create_task(self._musiikkiin(lambda o: o.tilanne_pysayta(tilanne))) if musiikki and musiikki.get("uudelleen") else None
+        try:
+            palasi = palauta and await self._palauta_edellinen(tunnus, mika)
+        finally:
+            hiljeni, syy = await pysaytys if pysaytys is not None else (False, None)
+        if syy == "musiikki_ei_pysahtynyt":
+            raise K.KohdeVirhe(syy)
+        return bool(palasi or hiljeni)
 
     async def _palauta_edellinen(self, tunnus, mika):
         """True, jos tilanne oli yhä voimassa ja edellinen tila palautettiin. Jos asukas on jo muuttanut valoja, tilanne ajetaan uudelleen."""
@@ -887,7 +944,8 @@ class KytkinKohteet:
     async def aseta_tilanne(self, tunnus, tilanne):
         """Painikkeen ajaman tilanteen sisältö: tallennetaan ennen automaatiota ja päivitetään, kun asukas muuttaa tilannetta. Kielletty sisältö ei tallennu."""
         self.tarkista(tilanne=tilanne)
-        self.tilanteet[str(tunnus)] = {"nimi": str(tilanne.get("nimi") or "")[:60], "toiminnot": tilanne["toiminnot"]}
+        m = self._musiikki(tilanne)
+        self.tilanteet[str(tunnus)] = {"nimi": str(tilanne.get("nimi") or "")[:60], "toiminnot": tilanne["toiminnot"], **({"musiikki": m} if m else {})}
         await self._tallenna()
 
     async def poista_tilanne(self, tunnus):
