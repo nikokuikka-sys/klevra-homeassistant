@@ -147,7 +147,7 @@ async def test_yritys_on_levylla_ennen_komentoa_ja_sailyy_kaynnistyksen_yli(koti
     levylla = []
     alkup = Hallinta._asenna
 
-    async def asenna(h, eid, data):
+    async def asenna(h, eid, data, ennen=None):
         levylla.append(koti.varasto.d["tilaukset"][UP])
         koti.tila(poissa=True)
         h._paivitystulokset().loppu(eid, False, "laite_ei_vastaa", 1)
@@ -268,17 +268,17 @@ async def test_esteet(koti, monkeypatch, este):
 
 async def test_yksi_asennus_kerrallaan(koti):
     koti.laite()
-    koti.laite("Toinen", tunnus="toinen")
+    koti.laite("Toinen valo", tunnus="toinen")
     koti.tila()
     koti.tila("update.toinen_firmware")
     await tilaa(koti)
     await tilaa(koti, "update.toinen_firmware")
     yhta_aikaa, alkup = [], Hallinta._asenna
 
-    async def asenna(h, eid, data):
+    async def asenna(h, eid, data, ennen=None):
         await koti.p.kierros()                      # ajastin kesken asennuksen
         yhta_aikaa.append([e for e, t in h._paivitystulokset().kaikki().items() if t["tila"] == "kaynnissa"])
-        await alkup(h, eid, data)
+        await alkup(h, eid, data, ennen)
 
     Hallinta._asenna = asenna
     try:
@@ -293,6 +293,9 @@ KIELLETYT = [
     dict(nimi="Lattialämmitys"), dict(nimi="Vesiventtiili"), dict(nimi="Kylpyhuone", alilaite="Pakastin"), dict(nimi="Kiuas", alilaite="Kanava 1"),
     dict(osat=(("climate", None),)), dict(osat=(("valve", None),)), dict(osat=(("lock", None),)), dict(osat=(("cover", "garage"),)),
     dict(sleep_period=3600),
+    # Käyttö ei näy nimestä vaan mallista tai tehdasnimestä. Valosana ei pelasta.
+    dict(nimi="Autokatoksen valo", malli="Shelly Pro 3EM EV Charger"), dict(nimi="Valo", malli="Top EV Charger EVE01"), dict(nimi="shellyevse-1234 valo", malli=None),
+    dict(nimi="Valo", malli="Shelly FRANKEVER Water Valve"), dict(nimi="Valo", malli="Shelly Thermostat"),
 ]
 
 
@@ -360,7 +363,7 @@ async def test_estettya_versiota_ei_asenneta(koti):
     await koti.kulu(60)
     assert koti.asennukset == [] and rivi(koti)["esteet"] == ["versio_estetty"]
     koti.tila(uusin="2.2.1")
-    koti.uusi = "2.2.1"
+    koti.uusi, koti.vastaus = "2.2.1", {"stable": {"version": "2.2.1"}}
     await koti.kulu(10)
     assert koti.asennukset == [UP] and rivi(koti)["versio"] == "2.2.1"
 
@@ -384,6 +387,8 @@ async def test_laite_on_jo_ajan_tasalla(koti):
     await tilaa(koti)
     await koti.kulu(40)
     assert (rivi(koti)["tila"], rivi(koti)["syy"]) == ("valmis", "jo_ajan_tasalla") and koti.asennukset == []
+    i, = koti.p.ilmoitukset
+    assert "→" not in i["teksti"] and "Päivitetty" not in i["otsikko"] and "jo uusin" in i["teksti"] and VANHA in i["teksti"]
 
 
 async def test_kysely_epaonnistuu(koti):
@@ -428,3 +433,121 @@ async def test_jakamaton_laite(koti):
     for f in (koti.h._paivita_palatessa, koti.h._paivita_palatessa_peru):
         with pytest.raises(Hylatty, match="laite_ei_jaettu"):
             await f({"entiteetti": UP, "vahvistettu": True})
+
+
+@pytest.mark.parametrize("nimi", ["Rele 0", "Autokatos", "shelly1pmminig4-1234", "Olohuone", "Pistorasia"])
+async def test_epaselva_rele_on_kielletty_ja_syy_neuvoo(koti, nimi):
+    koti.laite(nimi)
+    koti.tila()
+    with pytest.raises(Hylatty, match="kaytto_epaselva"):
+        await tilaa(koti)
+    d = dr.async_get(koti.hass)
+    laite = d.async_get_device(identifiers={("shelly", "lamppu")})
+    d.async_update_device(laite.id, name_by_user="Eteisen valo")          # «Nimeä laitteet»
+    assert koti.p.kielto(UP) is None
+
+
+async def test_kayttajan_merkinta_valoksi_riittaa(koti):
+    koti.laite("Rele 0", tunnus="rele")
+    assert koti.p.kielto("update.rele_firmware") == "kaytto_epaselva"
+    koti.kp.laitteet._k().asetukset["valoksi"] = ["switch.rele"]
+    assert koti.p.kielto("update.rele_firmware") is None
+
+
+async def test_huone_kieltaa(koti):
+    from homeassistant.helpers import area_registry as ar
+
+    koti.laite("Valo", tunnus="valo")
+    d = dr.async_get(koti.hass)
+    laite = d.async_get_device(identifiers={("shelly", "valo")})
+    assert koti.p.kielto("update.valo_firmware") is None
+    d.async_update_device(laite.id, area_id=ar.async_get(koti.hass).async_create("Sauna").id)
+    assert koti.p.kielto("update.valo_firmware") == "suojattu"
+
+
+@pytest.mark.parametrize("tapa", ["asetus", "yaml", "ryhma"])
+async def test_termostaatin_kohde_on_kielletty(koti, tapa):
+    koti.laite()
+    assert koti.p.kielto(UP) is None
+    if tapa == "yaml":
+        koti.hass.data.setdefault("entity_components", {})["climate"] = N(entities=[N(heater_entity_id=KYTKIN)])
+    else:
+        kohde = KYTKIN if tapa == "asetus" else "switch.ryhma"
+        koti.hass.states.async_set("switch.ryhma", "on", {"entity_id": [KYTKIN]})
+        MockConfigEntry(domain="generic_thermostat", options={"heater": kohde, "target_sensor": "sensor.x"}).add_to_hass(koti.hass)
+    assert koti.p.kielto(UP) == "suojattu"
+    koti.hass.data.get("entity_components", {}).pop("climate", None)
+
+
+async def test_peruminen_versiokyselyn_aikana_jaa_voimaan(koti):
+    koti.laite()
+    koti.tila(uusin=VANHA)
+    await tilaa(koti)
+
+    alkup = koti.p._kysy_versio
+
+    async def kysy(eid):
+        await alkup(eid)
+        await koti.p.peru({"entiteetti": UP})
+        return ""
+
+    koti.p._kysy_versio = kysy
+    await koti.kulu(60)
+    assert rivi(koti)["tila"] == "peruttu" and koti.p.ilmoitukset == [] and koti.asennukset == []
+
+
+@pytest.mark.parametrize("muutos", ["nimi", "palo", "poissa", "versio"])
+async def test_viimeinen_tarkistus_vuoron_odotuksen_jalkeen(koti, monkeypatch, muutos):
+    """Tilanne muuttuu, kun asennus odottaa vuoroaan: komento ei lähde eikä yritystä kulu."""
+    koti.laite()
+    koti.tila()
+    await tilaa(koti)
+    laite_id = rivi(koti)["laite_id"]
+
+    async def vuoro(*_a):
+        if muutos == "nimi":
+            dr.async_get(koti.hass).async_update_device(laite_id, name_by_user="Kiuas")
+        elif muutos == "palo":
+            koti.hass.data["klevra_paloturva"] = N(p=N(aktiivinen=True))
+        elif muutos == "versio":
+            koti.tila(uusin="2.2.0")
+        else:
+            koti.tila(poissa=True)
+        return True
+
+    monkeypatch.setattr(J, "odota_vuoroa", vuoro)
+    await koti.kulu(35)
+    koti.hass.data.pop("klevra_paloturva", None)
+    assert koti.asennukset == [] and rivi(koti)["tila"] == "odottaa" and rivi(koti)["yrityksia"] == 0
+    assert koti.varasto.d["tilaukset"][UP]["tila"] == "odottaa"
+
+
+async def test_laitteelta_varmistettu_versio_ratkaisee(koti):
+    """Home Assistant näyttää 2.2.2:n, mutta laite hakisi 2.2.0:n."""
+    koti.laite()
+    koti.tila()
+    koti.vastaus = {"stable": {"version": "2.2.0"}}
+    await tilaa(koti)
+    await koti.kulu(60)
+    assert koti.asennukset == [] and rivi(koti)["esteet"] == ["versio_estetty"]
+    koti.vastaus = TimeoutError()
+    await koti.kulu(120)
+    assert koti.asennukset == []
+
+
+async def test_versio_220_estetaan_joka_tiella(koti):
+    """Päivitykset-sivun nappi, luettelo (yöpäivitys, ilmoitus ja «Päivitä kaikki» lukevat sen) ja asennus itse."""
+    from custom_components.klevra import paivitysvahti as V
+
+    koti.laite("Kiuas")                                         # nimi ei vaikuta: esto koskee versiota
+    koti.tila(uusin="2.2.0")
+    with pytest.raises(Hylatty, match="versio_estetty"):
+        await koti.h._paivita({"entiteetti": UP})
+    r = next(x for x in V.lue_rivit(koti.hass) if x["entiteetti"] == UP)
+    assert (r["saatavilla"], r["estetty"], V.uudet({}, [r])) == (False, "versio_estetty", [])
+    koti.h._paivitystulokset().alku(UP, VANHA, "2.2.0", 1)
+    await koti.h._asenna(UP, {"entity_id": UP})
+    assert koti.asennukset == [] and koti.h._paivitystulokset().hae(UP)["syy"] == "versio_estetty"
+    koti.tila(uusin="2.2.1")
+    r = next(x for x in V.lue_rivit(koti.hass) if x["entiteetti"] == UP)
+    assert r["saatavilla"] is True and "estetty" not in r

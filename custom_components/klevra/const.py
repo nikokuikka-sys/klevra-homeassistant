@@ -406,9 +406,9 @@ HUONEEN_VALOT_OHITA_MAX = 50   # huoneen_valot: Varttivahdin ohitettavien valoje
 # 1.173.0 (Niko 29.12.2026 klo 9.31, HALLINTA 138 ennallaan): ohjauspaneeli tunnistetaan soittimen pysyvästä tunnuksesta eikä nimestä (kaiuttimet_tila: paneelit),
 # paneelin viive (paneelit[].viive_ms, kaiutin_yhdessa_viive) ja sointi Google Cast -laitteille Music Assistantin suotimilla (kaiutin_yhdessa_sointi).
 # Boksin vaimennus siirtyy kerran lähtötasosta suotimeksi: Music Assistant 2.12 ei enää käytä lähtötasoa. Sointi ja vaimennus pois myös vesivuodon ajaksi.
-# 1.174.0 (Niko 29.12.2026 klo 9.58, HALLINTA 138 ennallaan): «Päivitä, kun laite palaa» (paivitapalatessa.py): omistajan kertatilaus Shellylle,
+# 1.175.0 (Niko 29.12.2026 klo 9.58, HALLINTA 138 ennallaan): «Päivitä, kun laite palaa» (paivitapalatessa.py): omistajan kertatilaus Shellylle,
 # joka putoaa verkosta. paivita_palatessa, paivita_palatessa_peru ja paivita_palatessa_tila.
-LISAOSA_VERSIO = "1.174.0"
+LISAOSA_VERSIO = "1.175.0"
 #    HALLINTA 82 (Home 7, Home 1 18.12.2026; versionumero annetaan julkaisussa): lataus_aikataulu – laturin älylataus kotona
 #    (Shelly EVE01 HA:n kautta): virtaraja (number.*, A) ja latauskytkin (switch.*, SAMA laite) jaksoittain, enintään 6 h, palautus ja käsin-ohitus 2 h.
 #    HALLINTA 83 (Home 9, Home 1 18.12.2026; versionumero annetaan julkaisussa): ilmanvaihto_profiili – Valloxin profiili ajastimella (vallox.set_profile).
@@ -511,9 +511,9 @@ HALLINTA_TOIMINNOT = (
     "paivita_era_tila",  # erän edistyminen ja kunkin laitteen lopputulos
     "autopaivitys",        # 1.71.0 (HALLINTA 49): automaattisten päivitysten asetukset, loki ja esteet
     "autopaivitys_aseta",  # 1.71.0 (HALLINTA 49): ryhmät, ajoikkuna ja odotus (päivää)
-    "paivita_palatessa",       # 1.174.0: {entiteetti, vahvistettu} → kertatilaus: Shelly päivitetään, kun se palaa verkkoon (paivitapalatessa.py)
-    "paivita_palatessa_peru",  # 1.174.0: {entiteetti}
-    "paivita_palatessa_tila",  # 1.174.0: {tilaukset}
+    "paivita_palatessa",       # 1.175.0: {entiteetti, vahvistettu} → kertatilaus: Shelly päivitetään, kun se palaa verkkoon (paivitapalatessa.py)
+    "paivita_palatessa_peru",  # 1.175.0: {entiteetti}
+    "paivita_palatessa_tila",  # 1.175.0: {tilaukset}
     "sovellukset",     # luettelon sovellusten (entiset lisäosat) tila
     "asenna_sovellus", # asenna ja käynnistä luettelon sovellus
     "varmuuskopio",    # luo varmuuskopio nyt

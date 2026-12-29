@@ -7,10 +7,11 @@ Omistajan kertatilaus yhdelle Shellylle. Kun laite on ollut taas yhteydessä VAK
   · Laite voi pudota heti asennuksen jälkeen. Tulos ratkeaa vasta, kun laite on palannut ja kertoo versionsa («varmistaa»).
 
 🔴 Ei koskaan laitteelle, jonka nimi on kiellettyjen listalla (poissalaitteet-sanat.json) tai joka ohjaa kiuasta, lämmitystä, laturia, lukkoa, venttiiliä tai
-   kylmälaitetta: rele voi vaihtaa tilaa, kun laite käynnistyy päivityksen jälkeen. Epäselvä laite on kielletty.
+   kylmälaitetta: rele voi vaihtaa tilaa, kun laite käynnistyy päivityksen jälkeen. Käyttö luetaan nimistä, huoneesta, mallista, termostaattien kohteista ja
+   Klevran omista ohjauksista. 🔴 Epäselvä rele on kielletty: nimen (esim. «Eteisen valo») tai käyttäjän merkinnän on kerrottava, että se ohjaa valoa.
 🔴 Mitä rele tekee päivityksen käynnistyksessä: Shellyn dokumentaatio kertoo asetuksen `initial_state` tilaksi, joka asetetaan virran kytkeytyessä, ja
    muutosluettelo (1.2.0) kertoo Mini-mallien säilyttävän tilan ohjelmallisessa käynnistyksessä. Gen4-mallille lupausta ei löytynyt, joten Klevra ei lupaa sitä.
-🔴 Laiteohjelmistoa 2.2.0 ei asenneta malleihin 1PM Mini Gen3 ja Gen4: se vaihtoi laitteen tunnuksen (Shellyn muutosluettelo, korjattu 2.2.1:ssä).
+🔴 Laiteohjelmistoa 2.2.0 ei asenneta malleihin 1PM Mini Gen3 ja Gen4 mitään kautta (myös Päivitykset-sivu ja yöpäivitys, `estetty_paivitys`): se vaihtoi laitteen tunnuksen (Shellyn muutosluettelo, korjattu 2.2.1:ssä).
 
 Home Assistantin päivitysentiteetti käyttää samaa avointa yhteyttä ja samaa komentoa (Shelly.Update) kuin suora kutsu, joten suora kutsu ei ole nopeampi.
 Laite ei kuitenkaan aina muista käynnistyksen jälkeen, että uusi versio on olemassa. Silloin sitä pyydetään tarkistamaan (Shelly.CheckForUpdate).
@@ -45,6 +46,9 @@ _nyt = time.time
 _mono = time.monotonic
 
 _MINI = re.compile(r"1\s*pm\s*mini", re.I)
+#: Laitemalli tai tehdasnimi, joka kertoo käytön: laturi, venttiili, termostaatti, lämmitin. «shellyevse-1234» kirjoitetaan yhteen.
+_MALLIKIELTO = re.compile(r"\bev\b|evse|charg|valve|thermostat|\btrv|heat|boiler|sprinkler|irrigation|\block\b|flood", re.I)
+_TERMOSTAATTI = re.compile(r"thermostat|hygrostat|climate|heating|evse|charger", re.I)
 
 
 class TilausVirhe(Exception):
@@ -55,6 +59,23 @@ def estetty_versio(malli, versio) -> bool:
     """Versio, jota ei koskaan asenneta tähän malliin. Tuntematon malli → varmuuden vuoksi estetty. Puhdas."""
     v = re.sub(r"^v", "", str(versio or "").strip().lower())
     return re.fullmatch(r"2\.2\.0(?:[-+.].*)?", v) is not None and (not malli or _MINI.search(str(malli)) is not None)
+
+
+def estetty_paivitys(hass, eid, versio) -> bool:
+    """Sama esto jokaiselle asennustielle: Päivitykset-sivu, «Päivitä kaikki», yöpäivitys ja tilaus. Vain Shellyn päivitysentiteetit."""
+    if not re.match(r"v?2\.2\.0", str(versio or "").strip(), re.I):
+        return False
+    try:
+        from homeassistant.helpers import device_registry as dr, entity_registry as er
+    except ImportError:                                       # vain testien riisuttu Home Assistant: rekisteriä ei ole
+        return False
+    from .laitetunnus import laitekentta
+
+    rivi = er.async_get(hass).async_get(eid)
+    if rivi is None or rivi.platform != "shelly":
+        return False
+    laite = dr.async_get(hass).async_get(rivi.device_id) if rivi.device_id else None
+    return estetty_versio(laitekentta(laite, "model") if laite is not None else None, versio)
 
 
 def onnistui(t: dict, versio, uusin) -> bool:
@@ -89,7 +110,9 @@ def lue(d, nyt: float) -> dict:
 def ilmoitus(t: dict, nyt: float) -> dict:
     """Yksi ilmoitus tilauksen päättyessä. Syy lähtee koodina, ei poikkeuksen tekstinä."""
     ok, nimi = t["tila"] == "valmis", t["nimi"]
-    if ok:
+    if ok and t.get("syy") == "jo_ajan_tasalla":
+        otsikko, teksti = f"Ei päivitettävää: {nimi}", f"Laite palasi verkkoon, ja sen ohjelmisto {t['versio']} on jo uusin. Jos laite putoaa yhä, syy on muualla."
+    elif ok:
         otsikko, teksti = f"Päivitetty: {nimi}", f"Laite palasi verkkoon, ja sen ohjelmisto päivittyi: {t.get('ennen') or '?'} → {t['versio']}. Klevra vertaa katkoja ennen ja jälkeen."
     elif t["tila"] == "vanhentunut":
         otsikko, teksti = f"Päivitys jäi tekemättä: {nimi}", "Laite ei ollut 14 päivän aikana yhteydessä tarpeeksi kauan. Tilaa päivitys uudelleen laitteen sivulta."
@@ -106,6 +129,7 @@ class PaivitaPalatessa:
         self.ilmoitukset = []              # silta hakee (Silta._ilmoitukset_ulos)
         self._yhteys = {}                  # entiteetti → monotoninen hetki, josta laite on ollut yhteydessä yhtäjaksoisesti
         self._kysytty = {}
+        self._vastaus = {}                 # entiteetti → laitteen itse kertoma uusin versio (viimeisin kysely)
         self._purut, self._ajossa = [], None
 
     # ── Elinkaari ──
@@ -165,8 +189,47 @@ class PaivitaPalatessa:
         # Pois käytöstä otettukin rele on kiinni laitteessa.
         return d.async_get(rivi.device_id), [x for i in idt for x in er.async_entries_for_device(r, i, include_disabled_entities=True)]
 
+    def _termostaatin_kohteet(self, saannot) -> set:
+        """Releet, joita jokin Home Assistantin termostaatti, kosteudensäädin tai laturi ohjaa: asetuksista (käyttöliittymä) ja entiteeteistä (YAML)."""
+        r, idt = self._rekisterit()[0], set()
+
+        def kay(x, syvyys=0):
+            if isinstance(x, dict) and syvyys < 6:
+                for v in x.values():
+                    kay(v, syvyys + 1)
+            elif isinstance(x, (list, tuple, set)) and syvyys < 6:
+                for v in x:
+                    kay(v, syvyys + 1)
+            elif isinstance(x, str) and (e := r.async_get(x) or r.entities.get_entry(x)) is not None:
+                idt.add(e.entity_id)
+            elif isinstance(x, str) and re.fullmatch(r"[a-z_]+\.[a-z0-9_]+", x):
+                idt.add(x)
+
+        for m in self.hass.config_entries.async_entries():
+            if m.domain != "shelly" and _TERMOSTAATTI.search(m.domain):
+                kay(dict(m.data))
+                kay(dict(m.options))
+        for laji in ("climate", "humidifier", "water_heater"):
+            osa = (self.hass.data.get("entity_components") or {}).get(laji)
+            for e in getattr(osa, "entities", None) or ():
+                kay([getattr(e, k, None) for k in ("heater_entity_id", "cooler_entity_id", "_heater_entity_id", "_switch_entity_id")])
+        puu = {y for e in idt for y in saannot._puu(e)}
+        return puu | {k for e in puu for k in saannot._kopion_kytkimet(e)}
+
+    def _valona(self, saannot, rivi, nimet, valoksi) -> bool:
+        """Kertooko nimi, laji, käyttäjän merkintä tai valokopio, että rele ohjaa valoa? 🔴 Tunnus ei kelpaa: se jää vanhaksi, kun laite nimetään uudelleen."""
+        from . import poissalaitteet as P
+
+        if rivi.domain == "light" or rivi.entity_id in valoksi:
+            return True
+        if P.valosana(f"{saannot._nimi(rivi.entity_id)} {nimet.get(rivi.device_id, '')}"):
+            return True
+        return any(e.startswith("light.") for e in saannot._samat([rivi.entity_id]))
+
     def kielto(self, eid) -> str | None:
-        """Miksi laitetta ei saa päivittää itsestään. None = saa. 🔴 Epäselvä = kielletty."""
+        """Miksi laitetta ei saa päivittää itsestään. None = saa. 🔴 Epäselvä = kielletty («kaytto_epaselva»)."""
+        from homeassistant.helpers import area_registry as ar
+
         from . import poissalaitteet as P
 
         laite, rivit = self._laite(eid)
@@ -179,19 +242,36 @@ class PaivitaPalatessa:
         merkinta = self.hass.config_entries.async_get_entry(r.async_get(eid).config_entry_id)
         if merkinta is None or merkinta.data.get("sleep_period"):
             return "paristolaite"                             # herää vain hetkeksi: vakaata yhteyttä ei tule
+        from . import suojatut
+        from .laitetunnus import laitekentta
+
         nimet = {i: x.name_by_user or x.name or "" for i in {laite.id, *(e.device_id for e in rivit)} if (x := d.async_get(i)) is not None}
         releet = [e for e in rivit if e.domain in P.DOMAINIT and e.entity_category is None]
         valoksi = saannot._k().asetukset["valoksi"]
         # Laitteen oma nimi kertoo, mitä se ohjaa, vaikka releen nimi olisi vain «Rele 0».
         if any(P.nimen_kielto("light.x" if releet and all(e.domain == "light" for e in releet) else "switch.x", n) == "a" for n in nimet.values()):
             return "suojattu"
+        alueet = ar.async_get(self.hass)
+        huone = {e.entity_id: a.name for e in rivit if (d_ := d.async_get(e.device_id)) is not None
+                 and (a := alueet.async_get_area(e.area_id or d_.area_id or laite.area_id or "")) is not None}
+        if any(P.nimen_kielto(e.entity_id if e.domain == "light" else "switch.x", f"{saannot._nimi(e.entity_id)} {huone.get(e.entity_id, '')}", e.entity_id in valoksi) for e in releet):
+            return "suojattu"
+        mallit = [laitekentta(x, k) for i in nimet if (x := d.async_get(i)) is not None for k in ("model", "model_id")]
+        if any(_MALLIKIELTO.search(str(x or "")) for x in (*mallit, *nimet.values())) or any(P.nimen_kielto("switch.x", str(x or "")) for x in mallit):
+            return "suojattu"
+        if self._termostaatin_kohteet(saannot) & {e.entity_id for e in rivit}:
+            return "suojattu"
         for e in rivit:
+            if e.domain in ("cover", *P.DOMAINIT) and any(suojatut.estaa(self.hass, e.entity_id, p) for p in ("turn_on", "turn_off", "open_cover", "close_cover")):
+                return "suojattu"
             s = self.hass.states.get(e.entity_id)
             luokka = e.device_class or e.original_device_class or (s.attributes.get("device_class") if s is not None else None)
             if e.domain in KIELLETYT_LAJIT or (e.domain == "cover" and (str(luokka) in KIELLETYT_VERHOT or P.nimen_kielto("switch.x", f"{saannot._nimi(e.entity_id)} {nimet.get(e.device_id, '')}"))):
                 return "suojattu"
         if any(saannot.kielletty(e.entity_id) or P.nimen_kielto(e.entity_id, nimet.get(e.device_id, ""), e.entity_id in valoksi) for e in releet):
             return "suojattu"
+        if not all(self._valona(saannot, e, nimet, valoksi) for e in releet):
+            return "kaytto_epaselva"
         return None
 
     def _malli(self, eid):
@@ -230,8 +310,9 @@ class PaivitaPalatessa:
         laite, _ = self._laite(eid)
         if laite is None:
             raise TilausVirhe("paivitysta_ei_loydy")
-        if self.kielto(eid):
-            raise TilausVirhe("laite_ei_sallittu")
+        kielto = self.kielto(eid)
+        if kielto:
+            raise TilausVirhe("kaytto_epaselva" if kielto == "kaytto_epaselva" else "laite_ei_sallittu")
         vanha = self.tilaukset.get(eid)
         if vanha is None or vanha["tila"] not in AVOIMET:
             if sum(t["tila"] in AVOIMET for t in self.tilaukset.values()) >= TILAUKSIA_MAX:
@@ -333,45 +414,76 @@ class PaivitaPalatessa:
         if rpc is None or _mono() - self._kysytty.get(eid, -1e9) < TARKISTUS_S:
             return None
         self._kysytty[eid] = _mono()
+        self._vastaus.pop(eid, None)
         try:
             v = await asyncio.wait_for(rpc.call_rpc("Shelly.CheckForUpdate"), RPC_RAJA_S)
         except Exception as e:  # noqa: BLE001 — laite putosi taas tai ei pääse nettiin
             _LOGGER.info("Klevra: laite ei kertonut uutta versiota (%s)", type(e).__name__)
             return None
         vakaa = v.get("stable") if isinstance(v, dict) else None
-        return str(vakaa["version"]) if isinstance(vakaa, dict) and vakaa.get("version") else ""
+        self._vastaus[eid] = str(vakaa["version"]) if isinstance(vakaa, dict) and vakaa.get("version") else ""
+        return self._vastaus[eid]
+
+    def _yha(self, eid, t):
+        """Onko tilaus yhä odottamassa? Omistaja voi perua sen, kun laitetta tai esteitä tarkistetaan."""
+        return self.tilaukset.get(eid) is t and t["tila"] == "odottaa"
+
+    def _syy_odottaa(self, eid, t):
+        """Viimeinen tarkistus juuri ennen komentoa, myös jonossa odottamisen jälkeen. Synkroninen: mitään ei ehdi väliin. None = saa asentaa."""
+        from .autopaivitys import esteet
+
+        try:
+            if not self._tila(eid)[0]:
+                return ["laite_ei_vastaa"]
+            if estetty_paivitys(self.hass, eid, self._tila(eid)[2]):
+                return ["versio_estetty"]
+            if self.kielto(eid):
+                return ["laite_ei_sallittu"]
+            return sorted(set(esteet(self.hass)) - {"paivitys_kesken"}) or None
+        except Exception as e:  # noqa: BLE001
+            _LOGGER.warning("Klevra: päivityksen viimeinen tarkistus ei onnistunut (%s)", type(e).__name__)
+            return ["ei_tiedossa"]
 
     async def _yrita(self, eid, t, versio, uusin) -> bool:
         """Asennus, jos se on nyt sallittu. True = asennus tehtiin."""
         kielto = self.kielto(eid)                             # nimi tai käyttö on voinut muuttua tilauksen jälkeen
         if kielto:
             if kielto != "ei_tiedossa":
-                await self._paata(eid, {**t, "tila": "epaonnistui", "syy": "laite_ei_sallittu", "paattyi": int(_nyt())})
+                await self._paata(eid, {**t, "tila": "epaonnistui", "syy": "kaytto_epaselva" if kielto == "kaytto_epaselva" else "laite_ei_sallittu", "paattyi": int(_nyt())})
             return False
         if not uusin and versio and self._gen(eid) == 1:       # vanha malli kertoo uuden version aina tilassaan
             await self._paata(eid, {**t, "tila": "valmis", "syy": "jo_ajan_tasalla", "versio": str(versio), "paattyi": int(_nyt())})
             return False
         if not uusin:
             kysytty = await self._kysy_versio(eid)
+            if not self._yha(eid, t):
+                return False                                  # peruttiin kyselyn aikana
             if kysytty == "" and versio:                      # laite vastasi: uudempaa ei ole
                 await self._paata(eid, {**t, "tila": "valmis", "syy": "jo_ajan_tasalla", "versio": str(versio), "paattyi": int(_nyt())})
                 return False
             paalla, versio, uusin = self._tila(eid)           # Home Assistant päivittää entiteetin laitteen ilmoituksesta
             if not paalla or not uusin:
                 return False
-        if estetty_versio(self._malli(eid), uusin):
+        malli = self._malli(eid)
+        if (not malli or _MINI.search(malli)) and self._gen(eid) != 1 and not estetty_versio(malli, uusin):
+            # Laite hakee sen version, jonka se itse tietää uusimmaksi. Home Assistantin tieto voi olla vanha, joten 2.2.0 varmistetaan laitteelta.
+            await self._kysy_versio(eid)
+            if not self._yha(eid, t) or not self._vastaus.get(eid):
+                return False                                  # ei vastausta: uusi yritys, kun kyselystä on kulunut TARKISTUS_S
+            uusin = self._vastaus[eid]
+        if estetty_versio(malli, uusin):
             await self._esta(eid, t, ["versio_estetty"])      # odotetaan seuraavaa versiota
             return False
         syyt = await self._esteet()
         if syyt:
             await self._esta(eid, t, syyt)
             return False
-        if self.tilaukset.get(eid) is not t or t["tila"] != "odottaa" or not self._tila(eid)[0]:
+        if not self._yha(eid, t) or not self._tila(eid)[0]:
             return False                                      # peruttiin tai laite putosi tarkistuksen aikana
         return await self._asenna(eid, t, str(versio) if versio else None, str(uusin))
 
     async def _esta(self, eid, t, syyt):
-        if t.get("esteet") != syyt:
+        if self._yha(eid, t) and t.get("esteet") != syyt:
             t["esteet"] = syyt
             await self.tallenna()
 
@@ -390,7 +502,17 @@ class PaivitaPalatessa:
             tulokset.loppu(eid, False, "asennus_epaonnistui", _nyt())
             t.update(tila="odottaa")
             raise
-        await h._asenna(eid, {"entity_id": eid})
+        esti = []
+
+        def ennen_komentoa():
+            esti[:] = self._syy_odottaa(eid, t) or []
+            return None if not esti else "versio_estetty" if "versio_estetty" in esti else "peruttu"
+
+        await h._asenna(eid, {"entity_id": eid}, ennen_komentoa)
+        if esti:                                              # komento ei lähtenyt: yritystä ei kulu
+            t.update(tila="odottaa", tavoite=None, yrityksia=t["yrityksia"] - 1, esteet=[e for e in esti if e not in ("laite_ei_vastaa", "laite_ei_sallittu")])
+            await self.tallenna()
+            return True
         self._yhteys.pop(eid, None)
         t = {**t, "syy": (tulokset.hae(eid) or {}).get("syy"), "tila": "varmistaa"}
         paalla, versio, seuraava = self._tila(eid)

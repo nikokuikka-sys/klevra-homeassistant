@@ -133,7 +133,7 @@ def _lisaosa_tiedot(hass, hallinta=None):
             t["kuittaamatta"] = pt.kuittaamatta()
         except Exception as e:  # noqa: BLE001 – lisätieto ei saa estää havaintoja
             _LOGGER.warning("Klevra: kuittaamattomia hälytyksiä ei saatu palvelimelle: %s", type(e).__name__)
-    # 🔁 1.174.0: «Päivitä, kun laite palaa» -tilaukset, jotta sovellus näkee tilan kysymättä.
+    # 🔁 1.175.0: «Päivitä, kun laite palaa» -tilaukset, jotta sovellus näkee tilan kysymättä.
     pp = hass.data.get("klevra_paivita_palatessa")
     if pp is not None:
         jaettu = getattr(hallinta, "jaettu", None)
