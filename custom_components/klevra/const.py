@@ -431,7 +431,9 @@ HUONEEN_VALOT_OHITA_MAX = 50   # huoneen_valot: Varttivahdin ohitettavien valoje
 #   ja «Kuuntele ja hienosäädä» soittaa mittausäänen kaikista yhtä aikaa ja muuttaa viivettä 5 tai 20 ms kerrallaan.
 #   Hälytys tarkistetaan ennen jokaista voimakkuus-, pysäytys- ja aloituskomentoa (aukko versioissa 1.175.0 ja 1.176.0).
 # 1.177.0 (Niko 29.12.2026 klo 18.29, HALLINTA 138 ennallaan): kaiuttimen ääni nousee suihkun ajaksi ja palaa (suihkuaani.py). Oletus pois. Sauna estää noston.
-LISAOSA_VERSIO = "1.177.0"
+# 1.177.1 (29.12.2026, HALLINTA 138 ennallaan): palohälytyksen ja vesivuodon kuulutus alkaa Music Assistantin ryhmässä kaikissa soittimissa yhtä aikaa,
+#   yksikään ei hiljene kesken hälytyksen eikä jää täysille kuittauksen jälkeen, ei myöskään käynnistyksen yli (halytystasot.py). Vika oli vanhempi kuin 1.175.0.
+LISAOSA_VERSIO = "1.177.1"
 #    HALLINTA 82 (Home 7, Home 1 18.12.2026; versionumero annetaan julkaisussa): lataus_aikataulu – laturin älylataus kotona
 #    (Shelly EVE01 HA:n kautta): virtaraja (number.*, A) ja latauskytkin (switch.*, SAMA laite) jaksoittain, enintään 6 h, palautus ja käsin-ohitus 2 h.
 #    HALLINTA 83 (Home 9, Home 1 18.12.2026; versionumero annetaan julkaisussa): ilmanvaihto_profiili – Valloxin profiili ajastimella (vallox.set_profile).
