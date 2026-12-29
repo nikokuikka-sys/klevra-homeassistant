@@ -8372,6 +8372,16 @@ class Hallinta:
 
         return await self._shelly_suora(toimi)
 
+    async def _shelly_tulo_kaanteinen(self, tiedot):
+        """🔁 {mac, tulo, kaanteinen, ennen} → {tulos: muutettu|jo_oikein, kaanteinen}. Yksi asetus omistajan luvalla, luetaan takaisin."""
+        from . import shellysuora as SS
+
+        async def toimi():
+            mac, tulo, kaanteinen, ennen = SS.pyynto_kaanteinen(tiedot)
+            return await SS.tulo_kaanteinen(self._shelly_suora_rpc(mac), tulo, kaanteinen, ennen)
+
+        return await self._shelly_suora(toimi)
+
     async def _shelly_suora_poista(self, tiedot):
         from . import shellysuora as SS
 
@@ -8406,7 +8416,7 @@ class Hallinta:
             block = getattr(getattr(data, "block", None), "device", None)
             laite = rpc or block
             if laite is None or not getattr(laite, "initialized", False):
-                ohitetut.append({"nimi": e.title, "syy": "ei_yhteytta_tai_nukkuu"})
+                ohitetut.append(SA.ohitettu(e, "ei_yhteytta_tai_nukkuu"))
                 continue
             try:
                 shelly = getattr(laite, "shelly", None) or {}
@@ -8426,7 +8436,7 @@ class Hallinta:
                     laitteet.append(SA.block_kooste(e.title, getattr(block, "model", None), shelly.get("mac"), ip,
                                                     getattr(block, "settings", None), vastaus))
             except Exception as virhe:  # noqa: BLE001 — yksi laite ei kaada listaa
-                ohitetut.append({"nimi": e.title, "syy": type(virhe).__name__})
+                ohitetut.append(SA.ohitettu(e, type(virhe).__name__))
         return {"laitteet": laitteet, "ohitetut": ohitetut, "shelly_integraatio": bool(self.hass.config_entries.async_entries("shelly"))}
 
     async def _verkko_osoitteet(self, _tiedot):

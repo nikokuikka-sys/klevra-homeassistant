@@ -5,7 +5,7 @@ Säännöt:
   · vain Klevran nimeämiin toimintoihin kosketaan (`klv <kohdemac> <kanava><s|l> <toiminto>`); käyttäjän omat jäävät ennalleen
   · uusi tai muutettu toiminto on aina pois päältä; päälle erillisellä kutsulla, ja jokainen muutos luetaan takaisin
   · keskeytys tai virhe palauttaa edellisen tilan (kesken jäänyt uusi toiminto on pois päältä eikä siis ohjaa mitään)
-  · laitteen pilviyhteyteen ja tulotyyppiin ei kosketa
+  · laitteen pilviyhteyteen ja tulotyyppiin ei kosketa; tulon käänteisyys muuttuu vain omalla kutsullaan (tulo_kaanteinen)
   · kohteen osoite tulee HA:n Shelly-merkinnästä (vain yksityinen IPv4), ei koskaan sovellukselta; osoitteita ei lokiteta
 Puhdas moduuli: ei Home Assistant -tuontia. `rpc` = olio, jolla on `call_rpc(metodi, runko)` ja `config`."""
 from __future__ import annotations
@@ -330,3 +330,41 @@ async def paivita_osoite(rpc, kohde_mac, host) -> int:
         if any(luettu.get(i) != u for i, u in muutettu.items()):
             raise Virhe("vahvistus_epaonnistui")
     return len(muutettu)
+
+
+def pyynto_kaanteinen(tiedot) -> tuple:
+    """{mac, tulo, kaanteinen, ennen} → (mac, tulo, kaanteinen, ennen). `ennen` = arvo, jonka omistaja näki hyväksyessään."""
+    t = tiedot or {}
+    if not isinstance(t.get("kaanteinen"), bool) or not isinstance(t.get("ennen"), bool):
+        raise Virhe("tiedot_puutteelliset")
+    return _mac(t.get("mac")), _kokonaisluku(t.get("tulo")), t["kaanteinen"], t["ennen"]
+
+
+async def _tulon_kaanteinen(rpc, tulo) -> bool:
+    """Tuore arvo laitteelta: HA:n muistissa oleva asetus voi olla vanha."""
+    v = await _kutsu(rpc, "Input.GetConfig", {"id": tulo})
+    if not isinstance(v, dict) or not isinstance(v.get("invert"), bool):
+        raise Virhe("ei_tuettu")
+    return v["invert"]
+
+
+async def tulo_kaanteinen(rpc, tulo, kaanteinen, ennen) -> dict:
+    """🔁 Tulon asetus «käänteinen» (Input invert, Niko 29.12.2026): vain tämä yksi kenttä, omistajan luvalla. Käännetty painonappi näyttää olevan
+    aina pohjassa, joten jokainen lyhyt painallus kuuluu pitkänä. Tulotyyppi, nimi ja toiminnot säilyvät. Asetus luetaan takaisin, ja virhe palauttaa entisen."""
+    tulotyyppi(rpc, tulo)
+    nyt = await _tulon_kaanteinen(rpc, tulo)
+    if nyt == kaanteinen:
+        return {"tulos": "jo_oikein", "kaanteinen": nyt}
+    if nyt != ennen:
+        raise Virhe("asetus_muuttunut")
+    try:
+        await _kutsu(rpc, "Input.SetConfig", {"id": tulo, "config": {"invert": kaanteinen}})
+        if await _tulon_kaanteinen(rpc, tulo) is not kaanteinen:
+            raise Virhe("vahvistus_epaonnistui")
+    except BaseException:
+        try:
+            await _kutsu(rpc, "Input.SetConfig", {"id": tulo, "config": {"invert": nyt}})
+        except Exception:  # noqa: BLE001 — yhteys poikki: seuraava luku kertoo arvon
+            pass
+        raise
+    return {"tulos": "muutettu", "kaanteinen": kaanteinen}

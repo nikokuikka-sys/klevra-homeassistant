@@ -82,6 +82,13 @@ def _mac(arvo) -> str | None:
     return s if len(s) in (6, 12) else None
 
 
+def ohitettu(entry, syy) -> dict:
+    """Laite, jota ei voitu lukea. Tunnus ja osoite HA:n merkinnästä: muuten toisen laitteen toiminto tänne näyttäisi menevän tuntemattomaan
+    laitteeseen aina, kun kohde on poissa verkosta (Niko 29.12.2026). Osoite kulkee vain palvelimen vertailuun kuten luetuilla laitteilla."""
+    osoite = (getattr(entry, "data", None) or {}).get("host")
+    return {"nimi": entry.title, "syy": syy, "mac": _mac(getattr(entry, "unique_id", None)), "ip": str(osoite)[:64] if osoite else None}
+
+
 def rpc_kooste(nimi, malli, gen, mac, ip, config, webhookit) -> dict:
     """Gen2+ (RPC): config = Shelly.GetConfig (aioshelly RpcDevice.config), webhookit = Webhook.List-vastaus."""
     config = config if isinstance(config, dict) else {}
@@ -93,7 +100,8 @@ def rpc_kooste(nimi, malli, gen, mac, ip, config, webhookit) -> dict:
         if not numero.isdigit():
             continue
         if laji == "input":
-            inputit.append({"id": int(numero), "tyyppi": arvo.get("type"), "nimi": arvo.get("name"), "kaytossa": arvo.get("enable", True)})
+            inputit.append({"id": int(numero), "tyyppi": arvo.get("type"), "nimi": arvo.get("name"), "kaytossa": arvo.get("enable", True),
+                            **({"kaanteinen": arvo["invert"]} if isinstance(arvo.get("invert"), bool) else {})})
         elif laji in ("switch", "light"):   # himmennin on light-kohde, ei switch
             kytkimet.append({"id": int(numero), "laji": laji, "in_mode": arvo.get("in_mode"), "nimi": arvo.get("name")})
     hookit = []
