@@ -14,7 +14,7 @@ from . import kytkinoppi as O, viisinappi as V
 from .suojatut import _kohdelista, _malli
 
 AVAIN = "klevra_kytkinkohteet"         # hass.data: KytkinKohteet (kytkinkohteet_ha.py)
-KYKY = 2                               # vastauksen `tuki`: palvelin tunnistaa ominaisuuden tästä. 2 (1.175.0) = huone, liukuva himmennys, tilanteen palautus ja monta sääntöä kerralla
+KYKY = 3                               # vastauksen `tuki`: palvelin tunnistaa ominaisuuden tästä. 2 (1.175.0) = huone, liukuva himmennys, tilanteen palautus ja monta sääntöä kerralla. 3 (1.178.0) = sammuta kaikki valot
 TUNNUS_ALKU = "kohde_"
 RIVI_ALKU = "klevra_" + TUNNUS_ALKU
 PALVELU = "kytkinkohde"
@@ -28,9 +28,16 @@ LAITTEET = ("light", "switch", "fan")
 SISALTAVAT = ("scene", "script")
 ALUE = "area"                          # huoneen valot: area.<alueen tunnus>. Valot haetaan joka painalluksella, joten uusi valo tulee mukaan
 KOHDE = re.compile(r"(light|switch|fan|scene|script|area)\.[a-z0-9_]{1,200}")
+VALOT = "valot.kaikki"                 # «Sammuta kaikki valot»: alue ja pois jätetyt valot ovat kentässä `valot`
+VALO = re.compile(r"(light|switch)\.[a-z0-9_]{1,200}")
+HUONE = re.compile(r"[a-z0-9_]{1,200}")
+SAMMUTA = "sammuta"
+#: «Sama painallus palauttaa valot»: raja minuutteina, None = ei palauteta. Toinen painallus lasketaan vasta tämän jälkeen edellisen KÄSITTELYN lopusta.
+PALAUTUSAJAT, SAMMUTA_TUPLA_S = (None, 10, 60, 720), 2.0
+VALOJA, KOMENTO_S, RINNAN, KUITTAUS_S = 200, 10.0, 8, 5.0      # yksi jumiutunut valo ei pidä muita odottamassa
 TILANNE = re.compile(r"[A-Za-z0-9_-]{1,40}")
 HIMMENNYS = ("kirkkaammaksi", "himmeammaksi")
-TEOT = ("paalle", "pois", "vaihto", "aja", *HIMMENNYS)
+TEOT = ("paalle", "pois", "vaihto", "aja", SAMMUTA, *HIMMENNYS)
 PARIT = ({"paalle", "pois"}, set(HIMMENNYS))
 #: Pitkä painallus liukuu: porras prosentteina, porrasten väli ja katto, jos vapautus ei kuulu.
 LIUKU, LIUKU_S, LIUKU_VALO_S, LIUKU_ENINTAAN_S = 8, 0.4, 0.15, 8.0
@@ -113,7 +120,28 @@ def _laukaisin(x, ieee, tarjoaa, oppi=lambda _l, _p, _t: None):
     return {"ieee": i, "kanava": k, "komento": c, "teko": x["teko"]}
 
 
+def tarkista_valot(v):
+    """«Sammuta kaikki valot» → {huoneet: [alue] | None (koko koti), pois: [valo], palautus_min} tai KohdeVirhe. Vakiojärjestys: sama valinta on aina sama teksti. Puhdas."""
+    v = v if isinstance(v, dict) else {}
+    h, p, m = v.get("huoneet"), v.get("pois"), v.get("palautus_min")
+    if h is not None and (not isinstance(h, list) or not 1 <= len(h) <= 50 or not all(isinstance(x, str) and HUONE.fullmatch(x) for x in h)):
+        raise KohdeVirhe("kohde_ei_kelpaa")
+    if p is not None and (not isinstance(p, list) or len(p) > VALOJA or not all(isinstance(x, str) and VALO.fullmatch(x) for x in p)):
+        raise KohdeVirhe("kohde_ei_kelpaa")
+    if isinstance(m, bool) or m not in PALAUTUSAJAT:
+        raise KohdeVirhe("aika_ei_kelpaa")
+    return {"huoneet": sorted(set(h)) if h is not None else None, "pois": sorted(set(p or [])), "palautus_min": m}
+
+
+def _keskeksi(x):
+    """Kaukosäätimen (viisinappi.py) keskipainike ennen painikkeiden tunnistusta: kanavan 1 `toggle`."""
+    return {"ieee": x.get("ieee"), "painike": "keski", "tapa": "lyhyt"} if not x.get("painike") and x.get("kanava") == V.KANAVA and x.get("komento") == V.ELEET[("keski", "lyhyt")][2] else x
+
+
 def sama_painike(a, b):
+    """🔴 Vanha kanavasääntö ja saman laitteen keskipainike ovat sama painallus: muuten se ohjaisi kahta asiaa (Niko 29.12.2026 klo 19.36)."""
+    if a.get("ieee") is not None and "keski" in (a.get("painike"), b.get("painike")):
+        a, b = _keskeksi(a), _keskeksi(b)
     return all(a.get(k) == b.get(k) for k in ("ieee", "kanava", "komento", "entity_id", "painike", "tapa")) and (
         a.get("tyyppi") == b.get("tyyppi") or a.get("tyyppi") is None or b.get("tyyppi") is None)
 
@@ -127,8 +155,18 @@ def tarkista(t, ieee=lambda _l: None, tarjoaa=lambda _l, _e: False, oppi=lambda 
     l = [_laukaisin(x, ieee, tarjoaa, oppi) for x in l]
     if len(l) == 2 and (sama_painike(*l) or {x["teko"] for x in l} not in PARIT):
         raise KohdeVirhe("laukaisin_ei_kelpaa")
-    kohde, tilanne = t.get("kohde"), t.get("tilanne")
-    if tilanne is not None:
+    kohde, tilanne, valot = t.get("kohde"), t.get("tilanne"), None
+    if kohde == VALOT:
+        if tilanne is not None or len(l) != 1 or l[0]["teko"] != SAMMUTA:
+            raise KohdeVirhe("teko_ei_kelpaa")
+        if (l[0].get("painike"), l[0].get("tapa")) == ("keski", "pitka"):
+            raise KohdeVirhe("keskipainike_ei_sovi")        # kaukosäädin lähettää ennen pitkää painallusta aina myös lyhyen
+        if t.get("sammuu_min") is not None or t.get("palauta"):
+            raise KohdeVirhe("teko_ei_kelpaa")
+        valot = tarkista_valot(t.get("valot"))
+    elif any(x["teko"] == SAMMUTA for x in l) or t.get("valot") is not None:
+        raise KohdeVirhe("teko_ei_kelpaa")
+    elif tilanne is not None:
         tilanne = str(tilanne)
         if kohde is not None or not TILANNE.fullmatch(tilanne):
             raise KohdeVirhe("kohde_ei_kelpaa")
@@ -136,7 +174,7 @@ def tarkista(t, ieee=lambda _l: None, tarjoaa=lambda _l, _e: False, oppi=lambda 
         raise KohdeVirhe("kohde_ei_kelpaa")
     alue = kohde is not None and kohde.startswith(ALUE + ".")
     laite = alue or (kohde is not None and kohde.split(".", 1)[0] in LAITTEET)
-    if any((x["teko"] == "aja") == laite for x in l) or (len(l) == 1 and laite and l[0]["teko"] not in ("vaihto", *HIMMENNYS)):
+    if valot is None and any((x["teko"] == "aja") == laite for x in l) or (len(l) == 1 and laite and l[0]["teko"] not in ("vaihto", *HIMMENNYS)):
         raise KohdeVirhe("teko_ei_kelpaa")
     himmennys = l[0]["teko"] in HIMMENNYS
     if himmennys and not (alue or kohde.startswith("light.")):
@@ -152,7 +190,7 @@ def tarkista(t, ieee=lambda _l: None, tarjoaa=lambda _l, _e: False, oppi=lambda 
     nimi = re.sub(r"[\x00-\x1f{}%]+", " ", str(t.get("nimi") or "")).strip()[:120]
     if not nimi:
         raise KohdeVirhe("nimi_puuttuu")
-    return {"tunnus": tunnus(l[0]), "nimi": nimi, "laukaisimet": l, "kohde": kohde, "tilanne": tilanne, "sammuu_min": aika, "kosteus_jatkaa": bool(jatkaa) and aika is not None, **({"palauta": True} if palauta else {})}
+    return {"tunnus": tunnus(l[0]), "nimi": nimi, "laukaisimet": l, "kohde": kohde, "tilanne": tilanne, "sammuu_min": aika, "kosteus_jatkaa": bool(jatkaa) and aika is not None, **({"palauta": True} if palauta else {}), **({"valot": valot} if valot else {})}
 
 
 _TEKO_MALLI = "{{ trigger.id if trigger is defined and trigger.id is defined and trigger.id in ['paalle', 'pois', 'vaihto', 'aja', 'kirkkaammaksi', 'himmeammaksi'] else '%s' }}"
@@ -179,7 +217,9 @@ def rivi(s):
             ehdot.append({"condition": "trigger", "id": x["teko"]})
     tyypillinen = any(x.get("tyyppi") for x in s["laukaisimet"])
     data = {"saanto": s["tunnus"], "teko": _TEKO_MALLI % (s["laukaisimet"][0]["teko"] if s["laukaisimet"][0]["teko"] in ("aja", *HIMMENNYS) else "vaihto")}
-    if s["kohde"] and s["kohde"].startswith(ALUE + "."):
+    if s["kohde"] == VALOT:
+        data |= {"teko": SAMMUTA, "valot": s["valot"]}
+    elif s["kohde"] and s["kohde"].startswith(ALUE + "."):
         data["huone"] = s["kohde"].split(".", 1)[1]        # ei entity_id: Home Assistant etsisi olematonta laitetta
     elif s["kohde"]:
         data["entity_id"] = s["kohde"]
@@ -222,11 +262,11 @@ def lue(r):
                 if x.get("attribute") == "event_type":
                     next(y for y in l if y.get("entity_id") == x["entity_id"] and y["teko"] == e["conditions"][0]["id"])["tyyppi"] = x["state"]
         d = r["actions"][0]["data"]
-        s = {**pohja, "laukaisimet": l, "kohde": f"{ALUE}.{d['huone']}" if d.get("huone") else d.get("entity_id"), "tilanne": d.get("tilanne"), "sammuu_min": d.get("sammuu_min"), "kosteus_jatkaa": bool(d.get("kosteus_jatkaa")), **({"palauta": True} if d.get("palauta") is True else {})}
+        s = {**pohja, "laukaisimet": l, "kohde": VALOT if "valot" in d else f"{ALUE}.{d['huone']}" if d.get("huone") else d.get("entity_id"), "tilanne": d.get("tilanne"), "sammuu_min": d.get("sammuu_min"), "kosteus_jatkaa": bool(d.get("kosteus_jatkaa")), **({"palauta": True} if d.get("palauta") is True else {}), **({"valot": tarkista_valot(d["valot"])} if "valot" in d else {})}
         odotettu = rivi(s)
         s["muokattu"] = any(r.get(k) != odotettu[k] for k in ("triggers", "conditions", "actions"))
         return s
-    except (KeyError, TypeError, AttributeError, IndexError, StopIteration, ValueError):
+    except (KeyError, TypeError, AttributeError, IndexError, StopIteration, ValueError, KohdeVirhe):
         return pohja
 
 

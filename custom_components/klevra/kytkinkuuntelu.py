@@ -86,9 +86,15 @@ def z2m_painallus(toiminto) -> dict | None:
 
 
 #: Tapahtumaentiteetin (Shelly, Matter, Hue …) laji, jonka jälkeen laite lähettää vielä oman tulkintansa.
-_ALUT = ("btn_down", "initial_press", "press_down")
+_ALUT = ("btn_down", "initial_press", "press_down", "press_start")
 _TULKINNAT = {"single_push": "lyhyt", "multi_press_1": "lyhyt", "double_push": "tupla", "multi_press_2": "tupla", "long_push": "pitka", "single_long": "pitka",
-              "long_single": "pitka", "triple_push": "tripla", "multi_press_3": "tripla", "sss": "tripla", "short_press": "lyhyt", "s": "lyhyt", "l": "pitka", "ss": "tupla"}
+              "long_single": "pitka", "triple_push": "tripla", "multi_press_3": "tripla", "sss": "tripla", "short_press": "lyhyt", "s": "lyhyt", "l": "pitka", "ss": "tupla",
+              # Home Assistant 2026.12:n yhteiset painiketyypit (ButtonEventType).
+              "single_press": "lyhyt", "press_end": "lyhyt", "multi_press": "tupla", "long_press_start": "pitka", "long_press_end": "vapautus"}
+#: Pelkkä pitkä painallus ei kerro lyhyttä: silloin painalluksen alku on ainoa merkki lyhyestä.
+_LYHYET = tuple(k for k, v in _TULKINNAT.items() if v == "lyhyt")
+#: 🔴 ZHA kertoo saman painalluksen myös tapahtumana zha_event, josta painike tunnistetaan: entiteettiä ei lasketa toiseksi painallukseksi.
+MUUTA_KAUTTA = ("ring", "unifiprotect", "zha")
 
 
 def tapahtuma_painallus(tyyppi, tyypit=None) -> str | None:
@@ -97,7 +103,7 @@ def tapahtuma_painallus(tyyppi, tyypit=None) -> str | None:
     if s in _TULKINNAT:
         return _TULKINNAT[s]
     if s in _ALUT:
-        return None if any(str(x).lower() in _TULKINNAT for x in tyypit or ()) else "lyhyt"
+        return None if any(str(x).lower() in (_LYHYET if s == "press_start" else _TULKINNAT) for x in tyypit or ()) else "lyhyt"
     return tapa(s)
 
 
