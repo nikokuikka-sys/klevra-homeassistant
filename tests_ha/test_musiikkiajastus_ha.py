@@ -753,3 +753,14 @@ async def test_katkennut_yhteys_music_assistantin_omissa_kyselyissa():
     assert await soittosyy._kysy(mass, "config/providers") is None
     with pytest.raises(yhdessa.YhdessaVirhe, match="ma_ei_vastaa"):
         await yhdessa.Yhdessa._ma(N(_mass=lambda: mass), "players/all")
+
+
+async def test_kokeilu_ei_muista_suihkun_nostamaa_aanta(koti):
+    """🚿 Kaiutin on suihkun takia tasolla 50, tavallisesti 30: kokeilun jälkeen palaa 30."""
+    from custom_components.klevra.suihkuaani_ha import AVAIN, SuihkuaaniHa
+    from custom_components.klevra.suihkuaani import Ohjain
+    s = koti.hass.data[AVAIN] = SuihkuaaniHa(koti.hass)
+    s.ohjaimet = {koti.olo: Ohjain({"ennen": 30, "tavoite": 50})}
+    await koti.tee("kokeile", ajastus={**AIKA, "kohteet": [{"id": koti.olo, "taso": 20}]})
+    await koti.odota(koti.loppui)
+    assert koti.hass.states.get(koti.olo).attributes["volume_level"] == .3

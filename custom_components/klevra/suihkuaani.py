@@ -25,6 +25,7 @@ KATTO_S = 30 * 60
 HILJENI_S = 30                               # kappaleiden väli ei ole musiikin loppu
 KOE_S = 10
 
+KATKO_S = 15 * 60                             # anturia ei ole luettu näin pitkään: nousu mitataan alusta (sama kuin oppiva.ANTURIKATKO_S)
 AKILLINEN, AKILLINEN_LIIKE = 4.0, 2.5        # %-yksikköä
 LIIKE_S = 10 * 60
 LOPPU_LASKU = 2.0                            # kosteus on laskenut huipustaan näin paljon: suihku on ohi
@@ -33,6 +34,8 @@ NAYTTEET_S = 60 * 60
 NAYTTEITA = 720
 
 SAUNA_KUUMA = 35.0                           # löylyhuone on vielä lämmin
+SAUNA_TAUKO_S = 20 * 60                      # kiukaan termostaatin tauko: mittari voi olla viileässä kohdassa
+SAUNA_JAAHTYY_S = 3 * 3600                   # ilman luettavaa lämpöä sauna on kuuma vielä näin kauan
 SAUNA_NOUSU, SAUNA_NOUSU_S = 3.0, 20 * 60    # °C: sama raja kuin puhaltimen saunan tunnistuksessa
 
 
@@ -62,10 +65,19 @@ class Suihku:
     def __init__(self, alkoi):
         self._alkoi = alkoi                  # oppiva.suihku_alkoi
         self.naytteet, self.kaynnissa, self.huippu, self.huippu_t = [], False, None, None
+        self.luettu = None                   # milloin anturilla oli viimeksi luku
+
+    def _katko(self, nyt):
+        """Poissa ollut anturi näyttäisi palatessaan äkillistä nousua, vaikka kukaan ei ole suihkussa."""
+        katko = self.luettu is not None and nyt - self.luettu > KATKO_S
+        self.luettu = nyt
+        return katko
 
     def havainto(self, nyt, kosteus, liike_t=None):
         if not 0 <= kosteus <= 100:
             return self.kaynnissa
+        if self._katko(nyt):
+            self.naytteet = []
         vanhat = [x for x in self.naytteet if x[0] < nyt]
         ikkuna = [x for x in vanhat if x[0] >= nyt - NAYTTEET_S]
         self.naytteet = [*vanhat[:len(vanhat) - len(ikkuna)][-1:], *ikkuna[-NAYTTEITA:], [nyt, kosteus]]      # yksi ikkunaa vanhempi: harva anturi tarvitsee sen
@@ -75,8 +87,10 @@ class Suihku:
             return self.tarkista(nyt)
         return self.arvioi(nyt, liike_t)
 
-    def arvioi(self, nyt, liike_t=None):
-        """Alkoiko suihku? Myös minuutin välein ilman uutta lukemaa: iso hyppy vahvistuu vasta, kun se on pysynyt."""
+    def arvioi(self, nyt, liike_t=None, kosteus=None):
+        """Alkoiko suihku? Myös minuutin välein ilman uutta lukemaa (`kosteus` = anturin nykyinen luku): iso hyppy vahvistuu vasta, kun se on pysynyt."""
+        if kosteus is not None and self._katko(nyt):
+            self.naytteet = [[nyt, kosteus]]
         if self.kaynnissa or not self.naytteet:
             return self.kaynnissa
         liike = liike_t is not None and nyt - liike_t <= LIIKE_S
@@ -98,12 +112,21 @@ def nousi(naytteet, nyt, asteita=SAUNA_NOUSU, aika=SAUNA_NOUSU_S):
     return len(x) > 1 and x[-1] - min(x) >= asteita
 
 
-def sauna(lahteet, loydetty):
-    """Saunan tila yhdeksi syyksi. `lahteet` [{varma, tila: paalla | pois | None}], `loydetty` = kodissa on sauna, vaikka lähteitä ei olisi.
-    → «sauna_paalla», «sauna_ei_tietoa» tai None. 🔴 Yksikin «päällä» riittää, ja asukkaan valitsema lähde, jota ei saada luettua, estää."""
+def sauna(lahteet, loydetty, kuuma_s=None, seurattu_s=None):
+    """Saunan tila yhdeksi syyksi. `lahteet` [{tila: paalla | pois | None, lampo, varma}]: `lampo` = mitattu löylyhuoneen lämpö tai termostaatti.
+    `loydetty` = kodissa on sauna, vaikka lähteitä ei olisi. `kuuma_s` = sekunteja viimeisestä «päällä»-tiedosta, `seurattu_s` = kuinka kauan saunaa on seurattu.
+    → «sauna_paalla», «sauna_ei_tietoa» tai None. 🔴 Yksikin «päällä» riittää. Kiukaan «pois» ei yksin riitä: termostaatti pitää taukoja, ja sauna jäähtyy
+    tunteja. Lämpö, jota ei saada luettua, estää aina."""
     if any(x["tila"] == "paalla" for x in lahteet):
         return "sauna_paalla"
-    if any(x["varma"] and x["tila"] is None for x in lahteet) or loydetty and not any(x["tila"] == "pois" for x in lahteet):
+    if any(x["tila"] is None and (x["lampo"] or x["varma"]) for x in lahteet):
+        return "sauna_ei_tietoa"
+    viilea = any(x["lampo"] and x["tila"] == "pois" for x in lahteet)
+    if kuuma_s is not None and kuuma_s < (SAUNA_TAUKO_S if viilea else SAUNA_JAAHTYY_S):
+        return "sauna_paalla"
+    if viilea or not loydetty and not lahteet:
+        return None
+    if not lahteet or any(x["tila"] is None for x in lahteet) or seurattu_s is None or seurattu_s < SAUNA_JAAHTYY_S:
         return "sauna_ei_tietoa"
     return None
 

@@ -730,3 +730,16 @@ def test_estajat_pisin_nimi_ensin():
         return T.estajat(v, s)
     assert e("Player Sauna 2 could not be silenced") == ["b2"] and e("Player Sauna could not be silenced") == ["a1"]
     assert sorted(e("Sauna, Kylpyhuone is muted or turned all the way down")) == ["a1", "c3"] and e("Saunatupa") == [] and e("") == []
+
+
+async def test_suihkun_ajaksi_nostettu_aani_ei_ole_tavallinen(talo):
+    """🚿 Mittaus palauttaa tavallisen tason (45), ei suihkun nostamaa (60), ja suihkuääni luovuttaa kaiuttimen mittaukselle."""
+    from custom_components.klevra.suihkuaani_ha import AVAIN, SuihkuaaniHa
+    from custom_components.klevra.suihkuaani import Ohjain
+    s = talo.hass.data[AVAIN] = SuihkuaaniHa(talo.hass)
+    s.ohjaimet = {EID[SAUNA]: Ohjain({"ennen": 45, "tavoite": 60}), EID[TV]: Ohjain()}
+    i = await aloita(talo)
+    assert not s.ohjaimet[EID[SAUNA]].nostettu and s.ohjaimet[EID[SAUNA]].lukko
+    assert (await aja(talo, "lopeta", istunto=i))[0]
+    await talo.t._ajo
+    assert talo.m.taso == {TV: 30, SAUNA: 45, KEITTIO: 25}

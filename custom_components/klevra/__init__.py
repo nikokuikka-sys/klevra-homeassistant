@@ -1524,6 +1524,12 @@ class Klevrasilta:
             radio.aseta_kytkin(self.hass, data.get("radio"))
         except Exception as e:  # noqa: BLE001 — radio on lisä
             _LOGGER.warning("Klevra-radio: kytkin ei vaihtunut (%s)", type(e).__name__)
+        try:
+            from .suihkuaani_ha import hae as suihkuaani
+            if (o := suihkuaani(self.hass)) is not None:
+                o.aseta_lupa(data.get("suihkuaani") is True)
+        except Exception as e:  # noqa: BLE001 — suihkuääni on lisä
+            _LOGGER.warning("Klevra-suihkuääni: kytkin ei vaihtunut (%s)", type(e).__name__)
         for komento in data.get("komennot") or []:
             await self._aja_komento(komento)
         if data.get("komennot"):

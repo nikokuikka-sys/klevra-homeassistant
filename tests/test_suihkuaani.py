@@ -265,8 +265,23 @@ def test_vahvistuu_ilman_uutta_lukemaa_ja_vanhin_naytte_sailyy():
     s = S.Suihku(hidas)
     for t in (0, 60, 5000, 5060):
         s.havainto(t, 45)
+        for m in range(t + 60, 5000 if t == 60 else 0, 60):
+            s.luettu = m                                             # anturi on luettavissa, vaikka uutta lukemaa ei tule
     assert nahty[-1] == [60, 5000, 5060]
     assert not s.arvioi(5100) and s.arvioi(5180) and s.huippu_t == 5180
+
+
+def test_anturikatko_aloittaa_nousun_alusta():
+    s = S.Suihku(lambda n, *_a: n[-1][1] - n[0][1] >= 4)
+    s.havainto(0, 45)
+    assert not s.havainto(S.KATKO_S + 1, 60) and s.naytteet == [[S.KATKO_S + 1, 60]]
+    s = S.Suihku(lambda n, *_a: n[-1][1] - n[0][1] >= 4)
+    s.havainto(0, 45)
+    assert not s.arvioi(S.KATKO_S + 1, None, 60) and s.naytteet == [[S.KATKO_S + 1, 60]]
+    s = S.Suihku(lambda n, *_a: n[-1][1] - n[0][1] >= 4)
+    s.havainto(0, 45)
+    s.arvioi(S.KATKO_S, None, 45)
+    assert s.naytteet == [[0, 45]]
 
 
 def test_liike_vain_laskee_kynnysta():
@@ -287,12 +302,20 @@ def test_mahdoton_kosteus_ohitetaan():
 # ── Sauna ──
 
 def test_saunan_tila():
-    p, e, n = ({"varma": True, "tila": x} for x in ("paalla", "pois", None))
-    arvaus = {"varma": False, "tila": None}
-    assert S.sauna([], False) is None and S.sauna([], True) == "sauna_ei_tietoa"
-    assert S.sauna([e], True) is None and S.sauna([e, p], True) == "sauna_paalla" and S.sauna([n, p], True) == "sauna_paalla"
-    assert S.sauna([e, n], True) == "sauna_ei_tietoa"
-    assert S.sauna([e, arvaus], True) is None and S.sauna([arvaus], True) == "sauna_ei_tietoa"
+    def x(tila, lampo=False, varma=False):
+        return {"tila": tila, "lampo": lampo, "varma": varma}
+    p, e, n, viilea, mykka = x("paalla"), x("pois"), x(None), x("pois", True), x(None, True)
+    pitkaan = S.SAUNA_JAAHTYY_S
+    assert S.sauna([], False) is None and S.sauna([], True, None, pitkaan) == "sauna_ei_tietoa"
+    assert all(S.sauna(l, True, None, pitkaan) == "sauna_paalla" for l in ([p], [e, p], [mykka, p], [viilea, p]))
+    # Lämpö, jota ei saada luettua, estää aina. Kiukaan tehon katko ei estä, jos löylyhuone mitataan viileäksi.
+    assert S.sauna([e, mykka], True, None, pitkaan) == S.sauna([viilea, mykka], True, None, pitkaan) == S.sauna([viilea, x(None, varma=True)], True, None, pitkaan) == "sauna_ei_tietoa"
+    assert S.sauna([viilea, n], True) is None and S.sauna([e, n], True, None, pitkaan) == "sauna_ei_tietoa"
+    # Kiuas juuri pois: termostaatin tauko tai jäähtyminen
+    assert S.sauna([e], True, pitkaan - 1, pitkaan) == "sauna_paalla" and S.sauna([e], True, pitkaan, pitkaan) is None
+    assert S.sauna([e, viilea], True, S.SAUNA_TAUKO_S - 1, 0) == "sauna_paalla" and S.sauna([e, viilea], True, S.SAUNA_TAUKO_S, 0) is None
+    # Kiuasta ei ole seurattu tarpeeksi kauan
+    assert S.sauna([e], True, None, pitkaan - 1) == S.sauna([e], True) == "sauna_ei_tietoa" and S.sauna([e], True, None, pitkaan) is None
 
 
 def test_nopea_lampeneminen():
