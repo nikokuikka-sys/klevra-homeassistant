@@ -553,8 +553,7 @@ class PaloturvaHallinta:
 
             tiedot = d.get("service_data") or {}
             if self.tasot.ryhmat and not on_kuulutus(d.get("domain"), d.get("service"), tiedot):
-                kohde = tiedot.get("entity_id")
-                self.tasot.kaskettiin(d.get("domain"), d.get("service"), [kohde] if isinstance(kohde, str) else list(kohde or []))
+                self.tasot.kaskettiin(d.get("domain"), d.get("service"), tiedot)
         except Exception as e:  # noqa: BLE001 — ryhmän kokoaminen on toissijaista
             _LOGGER.warning("Klevra-paloturva: soitinryhmän seuranta epäonnistui (%s)", type(e).__name__)
 
@@ -582,8 +581,10 @@ class PaloturvaHallinta:
         try:
             nyt = time.time()
             if self.p.aktiivinen or self.p.vuodot:
-                self.tasot.halytys_sekunti(nyt)
-            elif (self.tasot.tasot or self.tasot.ryhmat) and self.tasot.palautus_sekunti(nyt, self._kesken(nyt)):
+                muuttui = self.tasot.halytys_sekunti(nyt, self._kesken(nyt))
+            else:
+                muuttui = bool(self.tasot.tasot or self.tasot.ryhmat) and self.tasot.palautus_sekunti(nyt, self._kesken(nyt))
+            if muuttui:
                 self.hass.async_create_task(self.tallenna())
         except Exception as e:  # noqa: BLE001
             _LOGGER.warning("Klevra-paloturva: soittimien voimakkuuksia ei tarkistettu (%s)", type(e).__name__)
@@ -598,6 +599,7 @@ class PaloturvaHallinta:
             await self.hass.services.async_call(domain, palvelu, data, blocking=True)
         except Exception as e:  # noqa: BLE001 — yksi rikkinäinen laite ei saa estää muita toimia
             self.viimeisin_virhe = {"aika": int(time.time()), "palvelu": f"{domain}.{palvelu}", "viesti": str(e)[:160]}
+            return False
             _LOGGER.warning("Klevra-paloturva: %s.%s epäonnistui: %s", domain, palvelu, e)
 
     @callback
@@ -905,24 +907,31 @@ class PaloturvaHallinta:
 
     def _soita(self, valitut, puhe, teksti, testi, taso_ensin=False, taso=None):
         """Kuulutus Home Assistantin soittimiin. `testi`: kerran soittimen omalla tasolla, ei hälytystä.
-        `taso_ensin`: puhe vasta, kun voimakkuus on asetettu. Lisäosa avaa kaiuttimen Music Assistantille siitä."""
+        `taso_ensin`: puhe vasta, kun voimakkuus on asetettu. Lisäosa avaa kaiuttimen Music Assistantille siitä.
+        `taso` annetaan vain vesivuodolle: palo kuuluu aina asetetulla voimakkuudella ja ohittaa vesivuodon."""
         if not valitut or not puhe:
             return
         if testi:
             self.hass.async_create_task(self._puhu(valitut, puhe, teksti))
             return
+        vesi = taso is not None
         taso = (self.p.asetukset["aanenvoimakkuus"] if taso is None else taso) / 100
-        irti = self.tasot.aseta(valitut, taso)
-        ma = [e for e in valitut if self._on_ma(e)]
-        if muut := [e for e in valitut if e not in ma]:
+        yksin, ryhmat = self.tasot.puhereitit(valitut, self.kaiuttimet()[1])
+        irti = self.tasot.aseta([*yksin, *(e for r in ryhmat.values() for e in r)], taso)
+        ma = [e for e in yksin if self._on_ma(e)]
+        if muut := [e for e in yksin if e not in ma]:
             tasokutsu, puhekutsu = self._tasokutsu(muut, taso), self._puhekutsu(muut, puhe, teksti)
             if taso_ensin:
                 self.hass.async_create_task(self._taso_ja_puhe(tasokutsu, puhekutsu))
             else:
                 self._kutsu(*tasokutsu)
                 self._kutsu(*puhekutsu)
+        irrotus = {e: self.hass.async_create_task(self._irrota(e)) for e in irti}
         for e in ma:
-            self.hass.async_create_task(self._halyta(e, e in irti, taso, puhe, teksti, self._puhe_n))
+            odota = [irrotus[x] for x in ([e] if e in irrotus else self.tasot.jasenet(e, irti))]
+            self.hass.async_create_task(self._halyta(e, odota, taso, puhe, teksti, (self._puhe_n, vesi)))
+        for g, jasenet in ryhmat.items():
+            self.hass.async_create_task(self._halyta(g, [], taso, puhe, teksti, (self._puhe_n, vesi), jasenet))
         self.hass.async_create_task(self.tallenna())       # 🔴 oma taso levylle: käynnistys kesken hälytyksen
 
     async def tasot_uudelleen(self, soittimet):
@@ -951,26 +960,31 @@ class PaloturvaHallinta:
         if self.p.aktiivinen:
             await self._aja_kutsu(*puhe)
 
-    async def _halyta(self, e, irti, taso, puhe, teksti, n):
-        """Yksi Music Assistantin soitin: voimakkuus ja irrotus ryhmästä rinnakkain, sitten puhe. Jokainen soitin on omassa työssään, joten hidas
+    def _voimassa(self, n, vesi):
+        """Saako hälytyksen kuulutus yhä alkaa: sitä ei ole kuitattu, eikä palo ole ohittanut vesivuotoa."""
+        return n == self._puhe_n and (bool(self.p.vuodot) and not self.p.aktiivinen if vesi else self.p.aktiivinen)
+
+    async def _halyta(self, e, irrotus, taso, puhe, teksti, laji, ryhma=None):
+        """Yksi Music Assistantin soitin: voimakkuus ja irrotus ryhmästä rinnakkain (johtaja: jäsenten irrotus), sitten puhe.
+        `ryhma` = käytössä olevan pysyvän ryhmän jäsenet: tasot niille, puhe ryhmälle. Jokainen soitin on omassa työssään, joten hidas
         soitin ei pidätä muita. 🔴 Tasoa odotetaan soittimen omasta luvusta, ei komennon paluusta: Music Assistant ottaa luvun talteen kuulutuksen
         alkaessa ja palauttaa sen kuulutuksen jälkeen. Odotus on enintään TASO_RAJA_S: hiljainen puhe on parempi kuin ei mitään."""
-        tyot = [asyncio.ensure_future(self._aja_kutsu(*self._tasokutsu([e], taso)))]
-        if irti:
-            tyot.append(asyncio.ensure_future(self._irrota(e)))
+        soittimet = [e] if ryhma is None else ryhma
+        tyot = [*(asyncio.ensure_future(self._aja_kutsu(*self._tasokutsu([x], taso))) for x in soittimet), *irrotus]
         try:
             async with asyncio.timeout(TASO_RAJA_S):
-                await asyncio.wait(tyot)                   # aikarajan jälkeen kesken jäänyt komento saa mennä perille puheen aikana
-                while not self.tasot.tasolla(e):
+                if tyot:
+                    await asyncio.wait(tyot)               # aikarajan jälkeen kesken jäänyt komento saa mennä perille puheen aikana
+                while not all(self.tasot.tasolla(x) for x in soittimet):
                     await asyncio.sleep(TASO_VALI_S)
         except TimeoutError:
             pass
-        if n != self._puhe_n or not (self.p.aktiivinen or self.p.vuodot):
+        if not self._voimassa(*laji):
             return
         if e in self._kesken(time.time()):
-            self._odottaa[e] = (puhe, teksti, n)           # Music Assistant ei katkaise kuulutusta: uusin lähtee heti sen perään, eikä jonoa synny
+            self._odottaa[e] = (puhe, teksti, laji, ryhma)   # Music Assistant ei katkaise kuulutusta: uusin lähtee heti sen perään, eikä jonoa synny
         else:
-            await self._puhu_yksi(e, puhe, teksti)
+            await self._puhu_yksi(e, puhe, teksti, ryhma, lambda: self._voimassa(*laji))
 
     async def _irrota(self, e):
         if (tyo := self.tasot.mittaus_alkamassa(e)) is not None:
@@ -990,19 +1004,23 @@ class PaloturvaHallinta:
         muut = [e for e in soittimet if e not in ma]
         await asyncio.gather(*([self._aja_kutsu(*self._puhekutsu(muut, puhe, teksti))] if muut else []), *(self._puhu_yksi(e, puhe, teksti) for e in ma))
 
-    async def _puhu_yksi(self, e, puhe, teksti):
-        tunnus = object()
-        self._puhuvat[e] = (time.time(), tunnus)
+    async def _puhu_yksi(self, e, puhe, teksti, ryhma=None, saa=None):
+        """`ryhma` = käytössä olevan pysyvän ryhmän `e` jäsenet: puhe kuuluu niissä. Jos ryhmä ei ota kuulutusta, jäsenet kuuluttavat itse."""
+        tunnus, soittimet, ok = object(), [e, *(ryhma or [])], None
+        self._puhuvat.update(dict.fromkeys(soittimet, (time.time(), tunnus)))
         try:
-            await self._aja_kutsu(*self._puhekutsu([e], puhe, teksti))
+            ok = await self._aja_kutsu(*self._puhekutsu([e], puhe, teksti))
         finally:
-            if self._puhuvat.get(e, (0, None))[1] is tunnus:
-                del self._puhuvat[e]
-        self.tasot.puhui(e)                                # Music Assistant palautti juuri tason: tarkistus heti eikä vasta seuraavalla sekunnilla
+            for x in soittimet:
+                if self._puhuvat.get(x, (0, None))[1] is tunnus:
+                    del self._puhuvat[x]
+        if ok is False and ryhma and saa():
+            await asyncio.gather(*(self._puhu_yksi(x, puhe, teksti) for x in ryhma))
+        for x in soittimet:
+            self.tasot.puhui(x)                            # Music Assistant palautti juuri tason: tarkistus heti eikä vasta seuraavalla sekunnilla
         self._tasovahti()
-        odottava = self._odottaa.pop(e, None)
-        if odottava is not None and odottava[2] == self._puhe_n and (self.p.aktiivinen or self.p.vuodot):
-            await self._puhu_yksi(e, *odottava[:2])
+        odottavat = [(x, *o) for x in soittimet if (o := self._odottaa.pop(x, None)) is not None and self._voimassa(*o[2])]
+        await asyncio.gather(*(self._puhu_yksi(x, p, t, r, lambda laji=laji: self._voimassa(*laji)) for x, p, t, laji, r in odottavat))
 
     async def _kerro_kerran(self, soittimet, puhe, teksti, saa):
         """Kuittauksen kuulutus vasta, kun hälytyksen viimeinen kuulutus on loppunut ja oma taso on takaisin: Music Assistant palauttaa kuulutuksen
@@ -1017,8 +1035,13 @@ class PaloturvaHallinta:
                 for e, m in list(self.tasot.tasot.items()) if e in soittimet and m["oma"] is not None and self._on_ma(e)]
         if omat:
             await asyncio.wait([asyncio.ensure_future(x) for x in omat], timeout=TASO_RAJA_S)
+        yksin, ryhmat = self.tasot.puhereitit(soittimet, self.kaiuttimet()[1])
+        irti = self.tasot.kerran([e for e in yksin if self._on_ma(e)], time.time()) if saa() else []
+        if irti:
+            await asyncio.wait([self.hass.async_create_task(self._irrota(e)) for e in irti], timeout=TASO_RAJA_S)
+            self.hass.async_create_task(self.tallenna())
         if saa():
-            await self._puhu(soittimet, puhe, teksti)
+            await asyncio.gather(self._puhu(yksin, puhe, teksti), *(self._puhu_yksi(g, puhe, teksti, r, saa) for g, r in ryhmat.items()))
 
     def _kaiuttimet_takaisin(self):
         """Muut kuin lisäosan kaiuttimet hiljaa ja omalle tasolleen. Lisäosa palauttaa omansa itse."""
