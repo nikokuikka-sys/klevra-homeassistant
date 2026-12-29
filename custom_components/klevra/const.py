@@ -421,6 +421,8 @@ HUONEEN_VALOT_OHITA_MAX = 50   # huoneen_valot: Varttivahdin ohitettavien valoje
 # 1.176.0 (Niko 29.12.2026 klo 16.40, HALLINTA 138 ennallaan): ajastusten seuranta (ajastusseuranta.py): syttyivätkö ja sammuivatko valot ajallaan. Uusi yritys vain palvelimen
 #    määräaikaisella luvalla, oletuksena pois. Shellyn omat ajastukset (shellyajastukset.py) vain luettavissa.
 # 1.176.0 (Niko 29.12.2026, HALLINTA 138 ennallaan): Shellyn tulon käänteisyys luetaan, ja se muutetaan vain omistajan luvalla (shelly_tulo_kaanteinen).
+# 1.176.0 (Niko 29.12.2026 klo 18.05, HALLINTA 138 ennallaan): oppivan puhaltimen oma komento odottaa laitteen vahvistusta (puhallin.py `_odottaa`), joten oma sammutus ei
+# kirjaudu käsin tehdyksi eikä käynnistä uutta käyntiä.
 LISAOSA_VERSIO = "1.176.0"
 #    HALLINTA 82 (Home 7, Home 1 18.12.2026; versionumero annetaan julkaisussa): lataus_aikataulu – laturin älylataus kotona
 #    (Shelly EVE01 HA:n kautta): virtaraja (number.*, A) ja latauskytkin (switch.*, SAMA laite) jaksoittain, enintään 6 h, palautus ja käsin-ohitus 2 h.
