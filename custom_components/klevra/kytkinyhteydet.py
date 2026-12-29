@@ -14,7 +14,7 @@ import re
 import time
 from collections import OrderedDict
 
-from . import kytkinkuuntelu as KK, laiterekisteri, viisinappi as V
+from . import kytkinkuuntelu as KK, kytkinoppi as O, laiterekisteri, viisinappi as V
 from .laitetunnus import laitekentta
 
 _LOGGER = logging.getLogger(__name__)
@@ -28,6 +28,7 @@ HILJAA_YRITYKSET_S = (6, 20, 40)
 LUKUJA = 3
 #: Näin monen laitteen välein annetaan Home Assistantille vuoro.
 VUORO = 10
+LAUKAISIMIA_MAX = 60  # enemmän kuin 12 painiketta ja 5 elettä: ei ole kytkin
 KOE_S, KOE_ODOTUS_S, KOE_RIVEJA = 60, 5.0, 50
 #: Jatkettu kokeilu («Opeta kytkimet») kestää enintään tämän, ja jokainen jatko antaa korkeintaan KOE_S lisää: ilman palvelimen pyyntöä kuuntelu loppuu.
 KOE_ENINTAAN_S = 960
@@ -48,7 +49,8 @@ class KytkinVirhe(Exception):
 
 
 class _Koe:
-    def __init__(self, nyt, laite, lue):
+    def __init__(self, nyt, laite, lue, opeta=False):
+        self.opeta = opeta and laite is not None      # opettaminen: valitun kytkimen rivit saavat raakalaukaisimen, myös tuntematon komento
         self.id = f"{int(nyt * 1000):x}"
         self.alku, self.asti, self.laite = nyt, nyt + KOE_S, laite
         self.yhteydet = "odottaa_painallusta" if lue else None
@@ -81,10 +83,12 @@ class Kytkinkuuntelu:
         self.hass, self.loki = hass, KK.Loki()
         self.varasto = Store(hass, 1, VARASTO, private=True)
         self.kaytossa, self.taulut, self.historia = True, {}, None
+        self.opit, self.opit_tiiviste = {}, None      # opetetut kytkinmallit (kytkinoppi.py)
         self._irrota, self._kutsut, self._painallukset, self._automaatiot = [], OrderedDict(), OrderedDict(), OrderedDict()
         self._z2m_nimet, self._z2m, self._z2m_koe = {}, None, None
         self._koe, self._ladattu, self._tallennus = None, False, None
         self._lukko, self._lukutehtava = asyncio.Lock(), None
+        self._levy = asyncio.Lock()           # sisältö luetaan lukon sisällä: viivästetty tallennus ei kirjoita vanhaa karttaa uuden päälle
 
     # ── Elinkaari ──────────────────────────────────────────────────────────
 
@@ -98,6 +102,9 @@ class Kytkinkuuntelu:
             self.kaytossa = d.get("kaytossa") is not False
             self.taulut = d.get("taulut") if isinstance(d.get("taulut"), dict) else {}
             self.historia = d.get("historia")
+            o = d.get("opit") if isinstance(d.get("opit"), dict) else {}
+            self.opit = O.tarkista(o.get("mallit")) or {}
+            self.opit_tiiviste = o.get("tiiviste") if self.opit or o.get("mallit") == [] else None      # hylätty varasto: palvelin lähettää uudelleen
             if self.kaytossa:
                 self.loki.lataa(d.get("loki"), time.time())
             self._ladattu = True
@@ -113,17 +120,56 @@ class Kytkinkuuntelu:
             self._lukutehtava = None
 
     async def talleta(self):
-        await self.varasto.async_save(self._sisalto())
+        async with self._levy:
+            await self.varasto.async_save(self._sisalto())
 
     async def poista(self):
         self.lopeta()
         self.loki.tyhjenna()
         self.taulut, self.historia, self._koe, self._ladattu = {}, None, None, False
+        self.opit, self.opit_tiiviste = {}, None
         await self.varasto.async_remove()
 
-    def _sisalto(self):
+    def _opit_laitteille(self, rek):
+        """{laite_id: opetettu kartta}. Rekisteri käydään läpi vain, kun kodissa on opetettuja malleja."""
+        return {x.id: o for x in laiterekisteri.kaikki_laitteet(self.hass, rek) if (o := self._oppi(x.id))} if self.opit else {}
+
+    def _sisalto(self, opit=None, tiiviste=None):
+        o, t = (self.opit, self.opit_tiiviste) if opit is None else (opit, tiiviste)
         self.loki.rajaa(time.time())
-        return {"kaytossa": self.kaytossa, "taulut": self.taulut, "historia": self.historia, "loki": self.loki.vie() if self.kaytossa else None}
+        return {"kaytossa": self.kaytossa, "taulut": self.taulut, "historia": self.historia, "loki": self.loki.vie() if self.kaytossa else None,
+                "opit": {"tiiviste": t, "mallit": [{"avain": k, "painikkeet": v} for k, v in o.items()]}}
+
+    @staticmethod
+    def tarkista_mallit(mallit, tiiviste):
+        uudet = O.tarkista(mallit)
+        if uudet is None or not re.fullmatch(r"[0-9a-f]{8,64}", str(tiiviste or "")):
+            raise KytkinVirhe("arvo_ei_kelpaa")
+        return uudet
+
+    async def aseta_mallit(self, mallit, tiiviste):
+        """Kodin opetetut kytkinmallit palvelimelta. Korvaa edelliset. Ei ohjaa eikä lähetä laitteille mitään.
+
+        🔴 Levy ensin, muisti vasta sitten: muuten uudelleenkäynnistys palauttaisi vanhat painikkeet, vaikka palvelin sai uuden tiivisteen.
+        Home Assistantin varasto vain kirjaa kirjoitusvirheen lokiin, joten tallennus luetaan takaisin."""
+        uudet, tiiviste = self.tarkista_mallit(mallit, tiiviste), str(tiiviste)
+        async with self._levy:
+            await self.varasto.async_save(self._sisalto(uudet, tiiviste))
+            o = (await self.varasto.async_load() or {}).get("opit")
+            if not isinstance(o, dict) or o.get("tiiviste") != tiiviste or O.tarkista(o.get("mallit")) != uudet:
+                raise KytkinVirhe("tallennus_ei_onnistunut")
+            self.opit, self.opit_tiiviste = uudet, tiiviste
+        return {"tiiviste": self.opit_tiiviste, "malleja": len(self.opit)}
+
+    def _oppi(self, laite_id, opit=None):
+        """Laitteen opetettu kartta tai None. IKEAn viisipainikkeinen tunnetaan ilmankin. `opit` = vielä tallentamaton kartta."""
+        opit = self.opit if opit is None else opit
+        if not opit:
+            return None
+        laite = self._rekisteri().async_get(str(laite_id or ""))
+        if laite is None or V.onko(laitekentta(laite, "model")):
+            return None
+        return next((opit[a] for a in O.avaimet(laite.id, laitekentta(laite, "manufacturer"), laitekentta(laite, "model")) if a in opit), None)
 
     def _myohemmin(self):
         # 🔴 async_delay_save siirtää kirjoitusta joka kutsulla: vain yksi odottava tallennus, jotta ahkera koti tallentuu, mutta levyä säästetään.
@@ -170,7 +216,7 @@ class Kytkinkuuntelu:
             return data["entity_id"].partition(".")[0] in ("light", "switch", "fan", "event", "binary_sensor")
 
         self._irrota = [
-            bus.async_listen("zha_event", callback(lambda e: self._viesti(e, KK.zha_painallus(e.data, self._viisi(e.data.get("device_id")))))),
+            bus.async_listen("zha_event", callback(lambda e: self._viesti(e, KK.zha_painallus(e.data, self._viisi(e.data.get("device_id")), self._oppi(e.data.get("device_id"))), O.raaka(e.data)))),
             bus.async_listen("zwave_js_value_notification", callback(lambda e: self._viesti(e, KK.zwave_painallus(e.data)))),
             bus.async_listen(EVENT_CALL_SERVICE, callback(lambda e: self._kutsu(e))),
             bus.async_listen("automation_triggered", callback(lambda e: self._automaatio(e))),
@@ -208,12 +254,21 @@ class Kytkinkuuntelu:
         """Onko laite IKEAn viisipainikkeinen kaukosäädin (viisinappi.py)?"""
         return V.onko(laitekentta(self._rekisteri().async_get(str(laite_id or "")), "model"))
 
-    def _viesti(self, e, p):
+    def _viesti(self, e, p, raaka=None):
         laite = e.data.get("device_id")
         if p and laite:
-            self._painettu(e.time_fired_timestamp, str(laite), p["kanava"], p["tapa"], e.context.id)
+            self._painettu(e.time_fired_timestamp, str(laite), p["kanava"], p["tapa"], e.context.id, raaka)
+        elif laite:
+            self._opetettava(e.time_fired_timestamp, str(laite), raaka)
 
-    def _painettu(self, t, laite, kanava, tapa, ctx=None):
+    def _opetettava(self, t, laite, raaka):
+        """Opetettavan kytkimen tuntematon painallus: vain kokeilun riville, ei historiaan eikä oppimiseen."""
+        k = self._koe
+        if raaka and k and k.opeta and k.laite == laite and k.alku - 1 <= t <= k.asti and len(k.rivit) < KOE_RIVEJA:
+            k.rivit.append({"id": k.uusi_id(), "laite": laite, "kanava": raaka.get("kanava"), "tapa": "muu", "t": t, "valot": [], "sekava": False, "lahella": False, "raaka": raaka})
+            k.kerro(k.rivit[-1])
+
+    def _painettu(self, t, laite, kanava, tapa, ctx=None, raaka=None):
         if ctx:
             self._muista(self._painallukset, ctx, (laite, kanava, tapa))
         if not self.loki.painallus(t, laite, kanava, tapa):
@@ -222,7 +277,7 @@ class Kytkinkuuntelu:
         k = self._koe
         if k and k.alku - 1 <= t <= k.asti and len(k.rivit) < KOE_RIVEJA and (k.laite in (None, laite) or sum(r["laite"] != k.laite for r in k.rivit) < KOE_MUITA):
             # Myös muun kuin valitun kytkimen painallus kerrotaan: omistaja painoi toista kytkintä (Niko 28.12.2026, olohuone). Yhteydet luetaan vain valitulta.
-            k.rivit.append({"id": k.uusi_id(), "laite": laite, "kanava": kanava, "tapa": tapa, "t": t, "valot": [], "sekava": False, "lahella": False})
+            k.rivit.append({"id": k.uusi_id(), "laite": laite, "kanava": kanava, "tapa": tapa, "t": t, "valot": [], "sekava": False, "lahella": False, **({"raaka": raaka} if raaka and k.opeta and k.laite == laite else {})})
             if tapa not in ("himmennys", "vapautus"):
                 # Valo ehti kotiin juuri ennen omaa painallustaan: se on tämän painalluksen valo eikä «ilman painallusta».
                 # 🔴 Vain ajallisesti lähellä: yhteys ei vahvistu itsestään (lahella), omistaja voi vahvistaa sen.
@@ -336,9 +391,13 @@ class Kytkinkuuntelu:
                 if v.retain:
                     return
                 nimi = v.topic[len(Z2M) + 1:-len("/action")]
-                laite, p = self._z2m_nimet.get(nimi), KK.z2m_painallus(v.payload)
+                laite, toiminto = self._z2m_nimet.get(nimi), str(v.payload or "").strip()
+                p = O.painallus(O.tunnista_z2m(self._oppi(laite), toiminto)) or KK.z2m_painallus(toiminto)
+                raaka = {"lahde": "z2m", "toiminto": toiminto} if O.KOMENTO.fullmatch(toiminto) else None
                 if laite and p:
-                    self._painettu(time.time(), laite, p["kanava"], p["tapa"])
+                    self._painettu(time.time(), laite, p["kanava"], p["tapa"], raaka=raaka)
+                elif laite:
+                    self._opetettava(time.time(), laite, raaka)
 
             await self._z2m_lue()
             self._irrota.append(await mqtt.async_subscribe(self.hass, f"{Z2M}/+/action", _paino, 0))
@@ -399,8 +458,9 @@ class Kytkinkuuntelu:
                           if x.domain == "event" and x.device_id and (x.device_class or x.original_device_class) not in ("doorbell", "motion") and x.platform not in ("ring", "unifiprotect")}
             valot = [s.entity_id for s in self.hass.states.async_all(VALOT)][:300]
             viidet = frozenset(x.id for x in self._rekisteri().devices.values() if V.onko(laitekentta(x, "model")))
+            opit = self._opit_laitteille(self._rekisteri())
             nyt, alku = time.time(), time.time() - KK.SAILYTYS_S
-            p, v = await get_instance(self.hass).async_add_executor_job(_lue_tallennin, self.hass, alku, dict(list(tapahtumat.items())[:80]), valot, viidet)
+            p, v = await get_instance(self.hass).async_add_executor_job(_lue_tallennin, self.hass, alku, dict(list(tapahtumat.items())[:80]), valot, viidet, opit)
         except asyncio.CancelledError:
             raise
         except Exception as e:  # noqa: BLE001
@@ -444,7 +504,7 @@ class Kytkinkuuntelu:
                 return None
             return kytkimet.setdefault(laite.id, {
                 "laite_id": laite.id, "tekniikka": tekniikka, "nimi": str(laite.name_by_user or laite.name or "")[:80], "huone": alueet.get(laite.area_id),
-                "malli": str(laitekentta(laite, "model") or "")[:60] or None, "kanavat": [], "ulos": {}, "paristo": self._paristo(ereg, laite.id), "sidonnat": [], **x})
+                "malli": str(laitekentta(laite, "model") or "")[:60] or None, "valmistaja": str(laitekentta(laite, "manufacturer") or "")[:80] or None, "kanavat": [], "ulos": {}, "paristo": self._paristo(ereg, laite.id), "sidonnat": [], **x})
 
         if gw is not None:
             await self._zha(gw, rek, lisaa, ryhmat, ieeet, triggerit)
@@ -456,6 +516,12 @@ class Kytkinkuuntelu:
         for laite_id in {p[1] for p in self.loki.painallukset}:
             if laite_id not in kytkimet:
                 lisaa(rek.async_get(laite_id), "muu")
+        # Opetettu kytkin: omat painikkeet, vaikka kanavat eivät erota niitä.
+        opit = self._opit_laitteille(rek)
+        for laite_id, o in opit.items():
+            k = kytkimet.get(laite_id) or lisaa(rek.async_get(laite_id), "zigbee")
+            if k is not None:
+                k.update(painikkeet=O.painikkeet(o), laitteen_eleet=O.eleet(o))
         for r in klevran or []:
             k = kytkimet.get(r.get("kytkin"))
             if k is not None:
@@ -481,8 +547,8 @@ class Kytkinkuuntelu:
             r = k.pop("_reititin", None)
             if r:
                 k["reititin"] = self._reitittimet.get(r)
-        autot = self._automaatiot_lue(ieeet, triggerit)
-        return {"muoto": 1, "kuuntelu": {"kaytossa": self.kaytossa, "alkoi": self.loki.alkoi, "historia": self.historia or "luetaan"}, "zigbee2mqtt": z2m,
+        autot = self._automaatiot_lue(ieeet, triggerit, opit)
+        return {"muoto": 1, "mallit": self.opit_tiiviste, "kuuntelu": {"kaytossa": self.kaytossa, "alkoi": self.loki.alkoi, "historia": self.historia or "luetaan"}, "zigbee2mqtt": z2m,
                 "kytkimet": list(kytkimet.values()), "ryhmat": ryhmat[:60], "automaatiot": autot, **await self._opi(kytkimet, autot)}
 
     async def tyhjenna(self):
@@ -519,7 +585,8 @@ class Kytkinkuuntelu:
         for k in kytkimet.values():
             for s in k["sidonnat"]:
                 tunnetut.setdefault((k["laite_id"], s["kanava"]), set()).update(s["kohteet"])
-                for n in V.SIDOTTAVAT if k.get("painikkeet") else ():
+                omat = k.get("painikkeet") or []
+                for n in [p["kanava"] for p in omat if p.get("sidottava") and p["oikea"] == s["kanava"]] if omat and "oikea" in omat[0] else V.SIDOTTAVAT if omat else ():
                     tunnetut.setdefault((k["laite_id"], n), set()).update(s["kohteet"])
         for a in autot:
             for l in a["laukaisimet"]:
@@ -594,6 +661,9 @@ class Kytkinkuuntelu:
                 # Mitä eleitä kanava voi lähettää: laitteen omat laukaisimet, muuten sen lähtevät komennot.
                 uusi.update(kanavat=kan, ulos={str(ep): sorted(int(x) for x in kl[ep]["out"] if int(x) in (5, 6, 8)) for ep in kan},
                             laitteen_eleet=[{"kanava": t.get("endpoint_id"), "tapa": KK.tapa(t.get("command")) or KK.tapa(n[0])} for n, t in triggerit[laite.id].items() if KK.tapa(t.get("command")) or KK.tapa(n[0])][:80])
+                # Laitteen omat laukaisimet: palvelin päättelee niistä painikkeet, kun mallia ei ole kirjastossa.
+                if len(triggerit[laite.id]) <= LAUKAISIMIA_MAX:
+                    uusi["laukaisimet"] = [[str(n[0])[:60], str(n[1])[:60], r] for n, t in triggerit[laite.id].items() if isinstance(n, tuple) and len(n) == 2 and (r := O.raaka(t))]
                 if V.onko(laitekentta(laite, "model")):
                     uusi.update(painikkeet=[{"kanava": n, "nimi": p} for p, n in V.NUMERO.items()], laitteen_eleet=[{"kanava": V.NUMERO[p], "tapa": t} for p, t in V.ELEET])
         for g in list((getattr(gw, "groups", None) or {}).values())[:60]:
@@ -687,7 +757,7 @@ class Kytkinkuuntelu:
         except Exception as e:  # noqa: BLE001
             _LOGGER.debug("Klevra: Matterin yhteyksiä ei saatu (%s)", type(e).__name__)
 
-    def _automaatiot_lue(self, ieeet, triggerit):
+    def _automaatiot_lue(self, ieeet, triggerit, opit=None):
         """Automaatiot, jotka kytkin laukaisee: laukaisin, kohteet, päälläolo, virhe ja puuttuvat kohteet."""
         from homeassistant.helpers import entity_registry as er
 
@@ -698,7 +768,7 @@ class Kytkinkuuntelu:
             asetus = getattr(a, "raw_config", None)
             try:
                 asetus = dict(asetus or {})
-                la = KK.laukaisimet(asetus, triggerit, ieeet, self._z2m_nimet, viidet)
+                la = KK.laukaisimet(asetus, triggerit, ieeet, self._z2m_nimet, viidet, opit)
                 if not la:
                     continue
                 k = KK.kohteet(asetus)
@@ -730,7 +800,7 @@ class Kytkinkuuntelu:
 
     # ── Kokeilu ja yhteystaulukon luku ─────────────────────────────────────
 
-    async def kokeile(self, laite_id=None, lue=False, jatka=None, kuitattu=None):
+    async def kokeile(self, laite_id=None, lue=False, jatka=None, kuitattu=None, opeta=False):
         """Uusi kokeilu, tai `jatka` = käynnissä olevan tunnus: sama kuuntelu saa lisää aikaa eikä painallus katoa välissä. Tuntematon tunnus aloittaa uuden (eri id)."""
         if not self.kaytossa:
             raise KytkinVirhe("seuranta_pois")
@@ -746,7 +816,7 @@ class Kytkinkuuntelu:
             self._koe.kerro()
         if laite_id is not None and self._rekisteri().async_get(laite_id) is None:
             raise KytkinVirhe("laitetta_ei_loydy")
-        k = self._koe = _Koe(nyt, laite_id, bool(lue and laite_id))
+        k = self._koe = _Koe(nyt, laite_id, bool(lue and laite_id), opeta)
         if k.yhteydet:
             self.hass.async_create_background_task(self._lue_hiljaa(k), "klevra_kytkimen_yhteydet_hiljaa")
         return self.koe_tila()
@@ -758,7 +828,7 @@ class Kytkinkuuntelu:
         auki = k.asti > nyt or k.yhteydet == "luetaan"
         return {"id": k.id, "tila": "kuuntelee" if auki else "valmis", "jaljella_s": max(0, round(k.asti - nyt)), "versio": k.versio,
                 "yhteydet": k.yhteydet if auki or k.yhteydet != "odottaa_painallusta" else "ei_painallusta", "painallukset": k.rivit,
-                "ilman_painallusta": k.irto, "irto_katkaistu": k.irto_katkaistu, "jatkettavissa": True}
+                "ilman_painallusta": k.irto, "irto_katkaistu": k.irto_katkaistu, "jatkettavissa": True, "opeta": k.opeta}
 
     async def koe(self, tunnus, versio=None):
         """Kokeilun tila. Kun `versio` on sama kuin nyt, odotetaan hetki uutta painallusta: painallus näkyy heti eikä koti saa turhia kyselyjä."""
@@ -876,7 +946,7 @@ def _zwave_osoite(ohjain, solmu):
     return AssociationAddress(ohjain, node_id=solmu.node_id)
 
 
-def _lue_tallennin(hass, alku, tapahtumat, valot, viidet=frozenset()):
+def _lue_tallennin(hass, alku, tapahtumat, valot, viidet=frozenset(), opit=None):
     """(painallukset, vaihdot) tallentimesta. Vain SELECT. Ajetaan tallentimen omassa säikeessä."""
     from homeassistant.components.recorder.db_schema import EventData, Events, EventTypes, StateAttributes, States, StatesMeta
     from homeassistant.components.recorder.util import session_scope
@@ -894,7 +964,7 @@ def _lue_tallennin(hass, alku, tapahtumat, valot, viidet=frozenset()):
                 d = json.loads(data or "{}")
             except ValueError:
                 continue
-            p = KK.zha_painallus(d, d.get("device_id") in viidet) if tyyppi == "zha_event" else KK.zwave_painallus(d)
+            p = KK.zha_painallus(d, d.get("device_id") in viidet, (opit or {}).get(d.get("device_id"))) if tyyppi == "zha_event" else KK.zwave_painallus(d)
             if p and d.get("device_id"):
                 painallukset.append([t, str(d["device_id"]), p["kanava"], p["tapa"]])
                 p_ctx[ctx] = (str(d["device_id"]), p["kanava"], p["tapa"])

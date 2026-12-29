@@ -1237,9 +1237,79 @@ class Hallinta:
         try:
             laite = tiedot.get("laite_id")
             return {"kytkin_kokeilu": await self._kytkinkuuntelu().kokeile(
-                str(laite) if laite else None, tiedot.get("lue_yhteydet") is True, tiedot.get("jatka"), tiedot.get("kuitattu"))}
+                str(laite) if laite else None, tiedot.get("lue_yhteydet") is True, tiedot.get("jatka"), tiedot.get("kuitattu"), tiedot.get("opeta") is True)}
         except KytkinVirhe as e:
             raise Hylatty(str(e)) from None
+
+    @_yksi_kerrallaan
+    async def _kytkin_mallit(self, tiedot):
+        """{tiiviste, mallit, esikatselu?, vahvistus?}. Kartta ja sen painikkeiden säännöt vaihtuvat yhdessä tai eivät lainkaan.
+
+        🔴 Jos uusi kartta muuttaisi sääntöä, mitään ei tapahdu ilman omistajan vahvistusta: `esikatselu` kertoo muuttuvat ja tunnuksen `vahvistus`, joka
+        palautetaan sellaisenaan. Jos säännöt ehtivät muuttua välissä, tunnus ei täsmää ja omistajalta kysytään uudelleen."""
+        import hashlib
+
+        from . import kytkinkohteet as K, kytkinoppi as O
+        from .kytkinkohteet_ha import hae
+        from .kytkinyhteydet import KytkinVirhe
+
+        ku = self._kytkinkuuntelu()
+        try:
+            opit = ku.tarkista_mallit(tiedot.get("mallit"), tiedot.get("tiiviste"))
+            laitteet = self._zha_osoitteet()
+            try:
+                ennen = await self.hass.async_add_executor_job(self._lue_automaatiot)
+            except Hylatty:
+                # 🔴 Tiedosto ei ole juuri nyt lista (omistaja muokkaa sitä). Jos kodissa on opetettu kartta, siinä voi olla myös sääntöjä, joita ei nyt nähdä.
+                if ku.opit:
+                    raise
+                ennen = []
+            uudet, muuttuvat = [], []
+            for r in ennen:
+                if isinstance(r, dict) and str(r.get("id") or "").startswith(K.RIVI_ALKU):
+                    uusi, m = O.siirra(r, lambda i: ku._oppi(laitteet[i], opit) if i in laitteet else False)
+                    muuttuvat += [{"tunnus": str(r["id"])[len("klevra_"):], "nimi": str(r.get("alias") or "")[:120], "laite_id": laitteet[x["ieee"]], **{k: x[k] for k in ("painike", "tapa", "muutos")}} for x in m]
+                    if uusi is None:
+                        continue
+                    r = uusi
+                uudet.append(r)
+            vahvistus = hashlib.sha256(repr([str(tiedot.get("tiiviste")), sorted((x["tunnus"], x["laite_id"], x["painike"], str(x["tapa"]), x["muutos"]) for x in muuttuvat)]).encode()).hexdigest()[:16] if muuttuvat else None
+            if tiedot.get("esikatselu") is True:
+                return {"kytkin_mallit": {"muuttuvat": muuttuvat, "vahvistus": vahvistus}}
+            if not muuttuvat:
+                return {"kytkin_mallit": {**await ku.aseta_mallit(tiedot.get("mallit"), tiedot.get("tiiviste")), "siirretty": 0}}
+            if tiedot.get("vahvistus") != vahvistus:
+                raise Hylatty("saannot_muuttuvat")
+            k = hae(self.hass)
+            if k is not None:
+                await k.kokeile_lopeta()
+
+            async def vaihda():
+                try:
+                    await self.hass.async_add_executor_job(self._kirjoita_automaatiot, uudet)
+                    await self._lataa_automaatiot()
+                    return await ku.aseta_mallit(tiedot.get("mallit"), tiedot.get("tiiviste"))
+                except Exception:
+                    await self.hass.async_add_executor_job(self._kirjoita_automaatiot, ennen)
+                    await self._lataa_automaatiot()
+                    raise
+
+            tulos = await self._loppuun(vaihda())
+            if k is not None:
+                await k.siivoa(await self._kohdesaannot())
+            return {"kytkin_mallit": {**tulos, "siirretty": len({x["tunnus"] for x in muuttuvat})}}
+        except KytkinVirhe as e:
+            raise Hylatty(str(e)) from None
+
+    async def _loppuun(self, tyo):
+        """Usean kirjoituksen vaihto, jota pyynnön peruutus ei katkaise: se valmistuu tai palautuu ennen kuin peruutus jatkuu (ja automaatiolukko vapautuu)."""
+        t = self.hass.async_create_task(tyo)
+        try:
+            return await asyncio.shield(t)
+        except asyncio.CancelledError:
+            if not t.done():
+                await asyncio.wait({t})
+            raise
 
     async def _kytkin_kokeilu_tila(self, tiedot):
         from .kytkinyhteydet import KytkinVirhe
@@ -1277,10 +1347,11 @@ class Hallinta:
             return False
 
     def _kohdesaanto(self, tiedot):
-        from . import kytkinkohteet as K
+        from . import kytkinkohteet as K, kytkinoppi as O
 
         osoitteet = {v: k for k, v in self._zha_osoitteet().items()}
-        s = K.tarkista(tiedot, lambda l: osoitteet.get(l) if isinstance(l, str) else None, lambda l, e: self._laitelaukaisin(osoitteet.get(l), e))
+        s = K.tarkista(tiedot, lambda l: osoitteet.get(l) if isinstance(l, str) else None, lambda l, e: self._laitelaukaisin(osoitteet.get(l), e),
+                        lambda l, p, t: O.laukaisin(self._kytkinkuuntelu()._oppi(l), p, t))
         t = tiedot.get("tilanteen_sisalto")
         if s["tilanne"] is not None and not isinstance(t, dict):
             raise K.KohdeVirhe("sisalto_ei_luettavissa")
@@ -1350,7 +1421,7 @@ class Hallinta:
                 raise
             return {"saannot": [x["saanto"] for x in ulos], "korvattu": sorted({t for x in ulos for t in x["korvattu"]})}
 
-        return await self._kohde_tee(tee)
+        return await self._loppuun(self._kohde_tee(tee))
 
     async def _kohde_kirjoita(self, k, tiedot):
         from . import kytkinkohteet as K
