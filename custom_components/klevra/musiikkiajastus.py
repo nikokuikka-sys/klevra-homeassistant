@@ -3,10 +3,11 @@
 Ajastukset ovat kodissa, ja koti soittaa ne itse: ne toimivat myös nettikatkossa. Palvelin vain välittää pyynnöt.
 
 🔴 Kello on kodin paikallinen aika. Kesäajan alkaessa puuttuva tunti soi tuntia myöhemmin, talviajan alkaessa kaksi kertaa tuleva tunti soi vain ensimmäisellä.
-🔴 Sama herätys soi kerran päivässä (avain id:päivä, levyllä ennen soittoa). Yli MYOHASSA_S myöhässä ei soiteta, vaan se kerrotaan.
+🔴 Sama herätys soi kerran päivässä (avain id:päivä:kello, levyllä ennen soittoa). Yli MYOHASSA_S myöhässä ei soiteta, vaan se kerrotaan.
 """
 from __future__ import annotations
 
+import copy
 import re
 import time
 from datetime import date, datetime, timedelta
@@ -73,6 +74,16 @@ def hetki(kello, paiva, vyohyke):
     return datetime(paiva.year, paiva.month, paiva.day, int(h), int(m), tzinfo=vyohyke)
 
 
+def yhteisia(a, b):
+    return bool({x["id"] for x in a["kohteet"]} & {x["id"] for x in b["kohteet"]})
+
+
+def yhdista(uusi, vanha):
+    """Samassa kaiuttimessa soi yksi herätys kerrallaan: myöhempi jatkaa myös edellisen muissa huoneissa, jotta mikään huone ei hiljene."""
+    omat = {x["id"] for x in uusi["kohteet"]}
+    return {**uusi, "kohteet": [*uusi["kohteet"], *(x for x in vanha["kohteet"] if x["id"] not in omat)][:KOHTEITA_MAX]}
+
+
 def taso_nyt(taso, kulunut_s, kesto_s=VOIMISTUU_S):
     """Hitaasti voimistuva taso: viidesosasta täyteen."""
     if kulunut_s >= kesto_s:
@@ -82,7 +93,7 @@ def taso_nyt(taso, kulunut_s, kesto_s=VOIMISTUU_S):
 
 
 class Musiikkiajastus:
-    """Ajastukset, ajetut hetket, torkku, kesken oleva soitto ja kerrottavat viat."""
+    """Ajastukset, ajetut hetket, torkut, kesken olevat soitot ja kerrottavat viat. `torkut` ja `kesken`: {id: {aika, ajastus, …}}."""
 
     def __init__(self, data=None):
         d = data if isinstance(data, dict) else {}
@@ -95,8 +106,7 @@ class Musiikkiajastus:
             self.ajastukset[a["id"]] = {**a, "pvm": x.get("pvm") if self._pvm(x.get("pvm")) else None, "muutettu": self._luku(x.get("muutettu"))}
         self.ajetut = [k for k in d.get("ajetut") or [] if isinstance(k, str)][-AJETUT_MAX:]
         self.viimeksi = self._luku(d.get("viimeksi")) or None
-        self.torkku = d["torkku"] if self._soitto_ok(d.get("torkku")) else None
-        self.kesken = d["kesken"] if self._soitto_ok(d.get("kesken")) else None
+        self.torkut, self.kesken = self._soitot(d.get("torkut")), self._soitot(d.get("kesken"))
         self.ilmoitukset = [x for x in d.get("ilmoitukset") or [] if isinstance(x, dict) and self._luku(x.get("aika"))][-5:]
         self.tulos = d.get("tulos") if isinstance(d.get("tulos"), dict) else None
 
@@ -112,6 +122,10 @@ class Musiikkiajastus:
             return None
 
     @classmethod
+    def _soitot(cls, d):
+        return {k: x for k, x in d.items() if cls._soitto_ok(x)} if isinstance(d, dict) else {}
+
+    @classmethod
     def _soitto_ok(cls, x):
         if not isinstance(x, dict) or not cls._luku(x.get("aika")):
             return False
@@ -122,8 +136,9 @@ class Musiikkiajastus:
         return True
 
     def talteen(self):
-        return {"ajastukset": [dict(a) for a in self.ajastukset.values()], "ajetut": self.ajetut[-AJETUT_MAX:], "viimeksi": self.viimeksi, "torkku": self.torkku,
-                "kesken": self.kesken, "ilmoitukset": self.ilmoitukset[-5:], "tulos": self.tulos}
+        """Levylle. Kopio: tallennus kestää hetken, ja tila voi muuttua sen aikana."""
+        return copy.deepcopy({"ajastukset": list(self.ajastukset.values()), "ajetut": self.ajetut[-AJETUT_MAX:], "viimeksi": self.viimeksi, "torkut": self.torkut,
+                              "kesken": self.kesken, "ilmoitukset": self.ilmoitukset[-5:], "tulos": self.tulos})
 
     # ── Muutokset ──
 
@@ -139,11 +154,14 @@ class Musiikkiajastus:
         if a is None or not isinstance(paalla, bool):
             raise AjastusVirhe("ajastusta_ei_loydy")
         a["paalla"], a["muutettu"] = paalla, nyt.timestamp()
+        if not paalla:
+            self.torkut.pop(tunnus, None)
         self._paivaa(a, nyt)
 
     def poista(self, tunnus):
         if not isinstance(tunnus, str) or self.ajastukset.pop(tunnus, None) is None:
             raise AjastusVirhe("ajastusta_ei_loydy")
+        self.torkut.pop(tunnus, None)
 
     @staticmethod
     def _paivaa(a, nyt):
@@ -162,8 +180,13 @@ class Musiikkiajastus:
                 if d.isoweekday() % 7 in a["paivat"]:
                     yield d
                 d += timedelta(days=1)
-        elif (d := self._pvm(a.get("pvm"))) is not None and alku <= d <= loppu:
+        elif (d := self._pvm(a.get("pvm"))) is not None and d <= loppu:
             yield d
+
+    @staticmethod
+    def _avain(a, d):
+        """Kellonaika kuuluu avaimeen: samana päivänä myöhemmäksi siirretty herätys soi."""
+        return f"{a['id']}:{d.isoformat()}:{a['kello']}"
 
     def seuraava(self, a, nyt):
         """Seuraava soitto (datetime) tai None."""
@@ -171,15 +194,14 @@ class Musiikkiajastus:
             return None
         for d in self._paivat(a, nyt.date(), nyt.date() + timedelta(days=8)):
             h = hetki(a["kello"], d, nyt.tzinfo)
-            if h.timestamp() > nyt.timestamp() and f"{a['id']}:{d.isoformat()}" not in self.ajetut:
+            if h.timestamp() > nyt.timestamp() and self._avain(a, d) not in self.ajetut:
                 return h
         return None
 
     def herate(self, nyt):
         """Seuraava hetki, jolloin jotain on tehtävä (Unix-sekunnit), tai None."""
         ajat = [h.timestamp() for a in self.ajastukset.values() if (h := self.seuraava(a, nyt))]
-        if self.torkku:
-            ajat.append(self.torkku["aika"])
+        ajat += [t["aika"] for t in self.torkut.values()]
         return min(ajat) if ajat else None
 
     def erat(self, nyt):
@@ -190,7 +212,7 @@ class Musiikkiajastus:
             if not a["paalla"]:
                 continue
             for d in self._paivat(a, nyt.date() - timedelta(days=2), nyt.date()):
-                h, avain = hetki(a["kello"], d, nyt.tzinfo).timestamp(), f"{a['id']}:{d.isoformat()}"
+                h, avain = hetki(a["kello"], d, nyt.tzinfo).timestamp(), self._avain(a, d)
                 if not max(alku, a["muutettu"]) < h <= ts or avain in self.ajetut:
                     continue
                 self.ajetut = [*self.ajetut, avain][-AJETUT_MAX:]
@@ -201,8 +223,8 @@ class Musiikkiajastus:
                 else:
                     ulos.append((h, dict(a)))
         self.viimeksi = ts
-        if self.torkku and self.torkku["aika"] <= ts:
-            t, self.torkku = self.torkku, None
+        for tunnus in [k for k, t in self.torkut.items() if t["aika"] <= ts]:
+            t = self.torkut.pop(tunnus)
             if ts - t["aika"] > MYOHASSA_S:
                 self.ilmoita(t["ajastus"], "myohassa", t["aika"], ts)
             else:
@@ -216,6 +238,12 @@ class Musiikkiajastus:
         nyt = nyt or time.time()
         self.tulos = {"id": a["id"], "aika": int(nyt), "laji": None, "syy": syy}
         self.ilmoitukset = [*self.ilmoitukset, {"laji": "heratys", "id": a["id"], "aika": int(aika or nyt), "luotu": int(nyt), "kello": a["kello"], "syy": syy}][-5:]
+
+    def ilmoita_kadonneet(self, nyt=None):
+        """Kodin tiedosto vioittui, ja herätykset ovat poissa."""
+        nyt = int(nyt or time.time())
+        self.tulos = {"id": None, "aika": nyt, "laji": None, "syy": "kadonnut"}
+        self.ilmoitukset = [*self.ilmoitukset, {"laji": "heratys", "id": None, "aika": nyt, "luotu": nyt, "kello": None, "syy": "kadonnut"}][-5:]
 
     def ilmoitettavat(self, nyt):
         return [x for x in self.ilmoitukset if 0 <= nyt - self._luku(x.get("luotu")) < ILMOITUS_S]

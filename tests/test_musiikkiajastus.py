@@ -116,11 +116,11 @@ def test_pois_oleva_ja_poistettu_eivat_soi():
 def test_torkku_sailyy_ja_soi_kerran():
     m, t = M.Musiikkiajastus(), aika(2026, 12, 29, 7, 1)
     m.erat(t)
-    m.torkku = {"aika": t.timestamp() + M.TORKKU_S, "ajastus": M.puhdista(a())}
+    m.torkut = {"a1": {"aika": t.timestamp() + M.TORKKU_S, "ajastus": M.puhdista(a())}}
     m = M.Musiikkiajastus(json.loads(json.dumps(m.talteen())))
     assert m.herate(t) == t.timestamp() + 540 and m.erat(t + timedelta(seconds=539)) == []
     e, m = aja(m, t + timedelta(seconds=541))
-    assert len(e) == 1 and m.torkku is None
+    assert len(e) == 1 and m.torkut == {}
 
 
 @pytest.mark.parametrize("muutos,syy", [
@@ -135,8 +135,8 @@ def test_kelvoton_hylataan(muutos, syy):
 
 
 def test_ajastuksia_on_rajallisesti_ja_rikkinainen_levy_ei_kaada():
-    m, t = M.Musiikkiajastus({"ajastukset": [{"id": 1}, None], "torkku": {"aika": 1}, "kesken": "x", "viimeksi": True}), aika(2026, 12, 29, 7, 0)
-    assert m.ajastukset == {} and m.torkku is None and m.kesken is None and m.viimeksi is None
+    m, t = M.Musiikkiajastus({"ajastukset": [{"id": 1}, None], "torkut": {"a1": {"aika": 1}}, "kesken": "x", "viimeksi": True}), aika(2026, 12, 29, 7, 0)
+    assert m.ajastukset == {} and m.torkut == {} and m.kesken == {} and m.viimeksi is None
     for i in range(M.AJASTUKSIA_MAX):
         m.aseta(a(id=f"x{i}"), t)
     with pytest.raises(M.AjastusVirhe):
@@ -146,3 +146,37 @@ def test_ajastuksia_on_rajallisesti_ja_rikkinainen_levy_ei_kaada():
 
 def test_voimistuu_hiljaisesta_tayteen():
     assert [M.taso_nyt(50, s) for s in (0, 150, 299, 300, 900)] == [10, 30, 49, 50, 50] and M.taso_nyt(1, 0) == 1
+
+
+def test_samana_paivana_siirretty_soi():
+    """a1260 29.12.2026: klo 7.00 soinut ja klo 14.00:een siirretty herätys ei soinut koskaan."""
+    for paivat in ([], [2]):
+        m, t = M.Musiikkiajastus(), aika(2026, 12, 29, 6, 0)
+        m.erat(t)
+        m.aseta(a(paivat=paivat), t)
+        assert len(m.erat(aika(2026, 12, 29, 7, 0))) == 1
+        t = aika(2026, 12, 29, 8, 0)
+        m.aseta(a(paivat=paivat, kello="14:00"), t)
+        assert m.seuraava(m.ajastukset["a1"], t) == aika(2026, 12, 29, 14, 0) and len(m.erat(aika(2026, 12, 29, 14, 0))) == 1
+
+
+def test_poisto_ja_pois_vievat_torkun():
+    for teko in (lambda m: m.poista("a1"), lambda m: m.paalle("a1", False, aika(2026, 12, 29, 8, 0))):
+        m = M.Musiikkiajastus()
+        m.aseta(a(), aika(2026, 12, 29, 6, 0))
+        m.torkut = {"a1": {"aika": 1.0, "ajastus": M.puhdista(a())}, "a2": {"aika": 1.0, "ajastus": M.puhdista(a())}}
+        teko(m)
+        assert list(m.torkut) == ["a2"]
+
+
+def test_kerran_soiva_pitkan_katkon_jalkeen():
+    m = M.Musiikkiajastus()
+    m.erat(aika(2026, 12, 29, 6, 0))
+    m.aseta(a(paivat=[]), aika(2026, 12, 29, 6, 0))
+    assert m.erat(aika(2027, 1, 5, 12, 0)) == [] and m.ajastukset["a1"]["paalla"] is False and [x["syy"] for x in m.ilmoitukset] == ["myohassa"]
+
+
+def test_yhdistys():
+    x, y = a(kohteet=[{"id": "media_player.a", "taso": 1}]), a(kohteet=[{"id": "media_player.a", "taso": 9}, {"id": "media_player.b", "taso": 5}])
+    assert M.yhteisia(x, y) and not M.yhteisia(x, a(kohteet=[{"id": "media_player.c", "taso": 1}]))
+    assert M.yhdista(x, y)["kohteet"] == [{"id": "media_player.a", "taso": 1}, {"id": "media_player.b", "taso": 5}]

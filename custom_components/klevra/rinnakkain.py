@@ -83,7 +83,7 @@ class Tehtavajako:
         self._luo = luo
         self._raja = asyncio.Semaphore(max(1, int(raja)))
         self.kesken: set = set()
-        self._jonot = {"turva": deque(), "nopea": deque(), "yleinen": deque(), "kaiuttimet": deque(), "spotify": deque()}
+        self._jonot = {"turva": deque(), "nopea": deque(), "yleinen": deque(), "kaiuttimet": deque(), "spotify": deque(), "heratys": deque()}
         self._tyontekijat: dict = {}
 
     @staticmethod
@@ -103,6 +103,8 @@ class Tehtavajako:
             return "kaiuttimet"
         if t.startswith("spotify_") or t in ("musiikki_kayttoonotto", "radio_aloita"):      # vahvistus vanhenee: ei hitaiden tehtävien perään
             return "spotify"
+        if t == "musiikkiajastus_tee":      # ⏰ «Lopeta» ja «Torkku» heti: herätys soi
+            return "heratys"
         return "nopea" if t in NOPEAT_TOIMINNOT else "yleinen"
 
     async def jaa(self, tehtavat) -> None:
