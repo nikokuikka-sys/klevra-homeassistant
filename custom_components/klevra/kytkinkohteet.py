@@ -10,6 +10,7 @@ import hashlib
 import re
 import time
 
+from . import viisinappi as V
 from .suojatut import _kohdelista, _malli
 
 AVAIN = "klevra_kytkinkohteet"         # hass.data: KytkinKohteet (kytkinkohteet_ha.py)
@@ -27,7 +28,10 @@ LAITTEET = ("light", "switch", "fan")
 SISALTAVAT = ("scene", "script")
 KOHDE = re.compile(r"(light|switch|fan|scene|script)\.[a-z0-9_]{1,200}")
 TILANNE = re.compile(r"[A-Za-z0-9_-]{1,40}")
-TEOT = ("paalle", "pois", "vaihto", "aja")
+HIMMENNYS = ("kirkkaammaksi", "himmeammaksi")
+TEOT = ("paalle", "pois", "vaihto", "aja", *HIMMENNYS)
+PARIT = ({"paalle", "pois"}, set(HIMMENNYS))
+PORRAS, HIMMEIN, PORRAS_MUISTI_S = 20, 5, 3.0      # prosenttia; valon oma tila voi tulla vasta seuraavan painalluksen jälkeen
 IEEE = re.compile(r"([0-9a-f]{2}:){7}[0-9a-f]{2}")
 KOMENTO = re.compile(r"[a-z0-9_]{1,40}")
 
@@ -73,11 +77,11 @@ class KohdeVirhe(Exception):
 
 def tunnus(laukaisin):
     """Sama painike → sama tunnus: uusi sääntö korvaa vanhan eikä jää sen rinnalle."""
-    x = [laukaisin.get(k) for k in ("ieee", "kanava", "komento", "entity_id", "tyyppi")]
+    x = [laukaisin.get(k) for k in ("ieee", "kanava", "komento", "entity_id", "tyyppi")] + ([laukaisin["painike"], laukaisin["tapa"]] if laukaisin.get("painike") else [])
     return TUNNUS_ALKU + hashlib.sha256(repr(x).encode()).hexdigest()[:16]
 
 
-def _laukaisin(x, ieee):
+def _laukaisin(x, ieee, tarjoaa):
     if not isinstance(x, dict) or x.get("teko") not in TEOT:
         raise KohdeVirhe("laukaisin_ei_kelpaa")
     if x.get("entity_id") is not None:
@@ -89,24 +93,29 @@ def _laukaisin(x, ieee):
     k, c = x.get("kanava"), x.get("komento")
     if not i or not IEEE.fullmatch(i):
         raise KohdeVirhe("kytkinta_ei_loydy")
+    if x.get("painike") is not None:        # IKEAn viisipainikkeinen: painike komennosta ja argumenteista
+        e = (x["painike"], x.get("tapa")) if isinstance(x["painike"], str) and isinstance(x.get("tapa"), str) else None
+        if e is None or V.laukaisin(*e) is None:
+            raise KohdeVirhe("laukaisin_ei_kelpaa")
+        return {"ieee": i, "painike": e[0], "tapa": e[1], "laite": x["laite_id"] if tarjoaa(x["laite_id"], V.laukaisin(*e)) else None, "teko": x["teko"]}
     if isinstance(k, bool) or not isinstance(k, int) or not 0 < k < 241 or not isinstance(c, str) or not KOMENTO.fullmatch(c):
         raise KohdeVirhe("laukaisin_ei_kelpaa")
     return {"ieee": i, "kanava": k, "komento": c, "teko": x["teko"]}
 
 
 def sama_painike(a, b):
-    return all(a.get(k) == b.get(k) for k in ("ieee", "kanava", "komento", "entity_id")) and (
+    return all(a.get(k) == b.get(k) for k in ("ieee", "kanava", "komento", "entity_id", "painike", "tapa")) and (
         a.get("tyyppi") == b.get("tyyppi") or a.get("tyyppi") is None or b.get("tyyppi") is None)
 
 
-def tarkista(t, ieee=lambda _l: None):
-    """Palvelimen pyyntö → sääntö tai KohdeVirhe. `ieee(laite_id)` = Zigbee-osoite laiterekisteristä. Puhdas."""
+def tarkista(t, ieee=lambda _l: None, tarjoaa=lambda _l, _e: False):
+    """Palvelimen pyyntö → sääntö tai KohdeVirhe. `ieee(laite_id)` = Zigbee-osoite laiterekisteristä, `tarjoaa(laite_id, (type, subtype))` = onko laitteella tämä laitelaukaisin. Puhdas."""
     t = t if isinstance(t, dict) else {}
     l = t.get("laukaisimet")
     if not isinstance(l, list) or not 1 <= len(l) <= 2:
         raise KohdeVirhe("laukaisin_ei_kelpaa")
-    l = [_laukaisin(x, ieee) for x in l]
-    if len(l) == 2 and (sama_painike(*l) or {x["teko"] for x in l} != {"paalle", "pois"}):
+    l = [_laukaisin(x, ieee, tarjoaa) for x in l]
+    if len(l) == 2 and (sama_painike(*l) or {x["teko"] for x in l} not in PARIT):
         raise KohdeVirhe("laukaisin_ei_kelpaa")
     kohde, tilanne = t.get("kohde"), t.get("tilanne")
     if tilanne is not None:
@@ -116,12 +125,15 @@ def tarkista(t, ieee=lambda _l: None):
     elif not isinstance(kohde, str) or not KOHDE.fullmatch(kohde):
         raise KohdeVirhe("kohde_ei_kelpaa")
     laite = kohde is not None and kohde.split(".", 1)[0] in LAITTEET
-    if any((x["teko"] == "aja") == laite for x in l) or (len(l) == 1 and laite and l[0]["teko"] != "vaihto"):
+    if any((x["teko"] == "aja") == laite for x in l) or (len(l) == 1 and laite and l[0]["teko"] not in ("vaihto", *HIMMENNYS)):
+        raise KohdeVirhe("teko_ei_kelpaa")
+    himmennys = l[0]["teko"] in HIMMENNYS
+    if himmennys and not kohde.startswith("light."):
         raise KohdeVirhe("teko_ei_kelpaa")
     aika, jatkaa = t.get("sammuu_min"), t.get("kosteus_jatkaa")
     if isinstance(aika, bool) or aika not in AJAT or (jatkaa is not None and not isinstance(jatkaa, bool)):
         raise KohdeVirhe("aika_ei_kelpaa")
-    if aika is not None and not laite:
+    if aika is not None and (not laite or himmennys):
         raise KohdeVirhe("aika_ei_kelpaa")
     nimi = re.sub(r"[\x00-\x1f{}%]+", " ", str(t.get("nimi") or "")).strip()[:120]
     if not nimi:
@@ -129,7 +141,7 @@ def tarkista(t, ieee=lambda _l: None):
     return {"tunnus": tunnus(l[0]), "nimi": nimi, "laukaisimet": l, "kohde": kohde, "tilanne": tilanne, "sammuu_min": aika, "kosteus_jatkaa": bool(jatkaa) and aika is not None}
 
 
-_TEKO_MALLI = "{{ trigger.id if trigger is defined and trigger.id is defined and trigger.id in ['paalle', 'pois', 'vaihto', 'aja'] else '%s' }}"
+_TEKO_MALLI = "{{ trigger.id if trigger is defined and trigger.id is defined and trigger.id in ['paalle', 'pois', 'vaihto', 'aja', 'kirkkaammaksi', 'himmeammaksi'] else '%s' }}"
 
 
 def rivi(s):
@@ -140,11 +152,16 @@ def rivi(s):
             laukaisimet.append({"trigger": "state", "entity_id": x["entity_id"], "not_from": ["unavailable", "unknown"], "not_to": ["unavailable", "unknown"], "id": x["teko"]})
             ehdot.append({"condition": "and", "conditions": [{"condition": "trigger", "id": x["teko"]}, *(
                 [{"condition": "state", "entity_id": x["entity_id"], "attribute": "event_type", "state": x["tyyppi"]}] if x["tyyppi"] else [])]})
+        elif x.get("painike"):
+            ty, su = V.laukaisin(x["painike"], x["tapa"])
+            laukaisimet.append({"trigger": "device", "domain": "zha", "device_id": x["laite"], "type": ty, "subtype": su, "variables": {"klevra_ieee": x["ieee"]}, "id": x["teko"]} if x.get("laite")
+                               else {"trigger": "event", "event_type": "zha_event", "event_data": V.tapahtuma(x["ieee"], x["painike"], x["tapa"]), "id": x["teko"]})
+            ehdot.append({"condition": "trigger", "id": x["teko"]})
         else:
             laukaisimet.append({"trigger": "event", "event_type": "zha_event", "event_data": {"device_ieee": x["ieee"], "endpoint_id": x["kanava"], "command": x["komento"]}, "id": x["teko"]})
             ehdot.append({"condition": "trigger", "id": x["teko"]})
     tyypillinen = any(x.get("tyyppi") for x in s["laukaisimet"])
-    data = {"saanto": s["tunnus"], "teko": _TEKO_MALLI % ("aja" if s["laukaisimet"][0]["teko"] == "aja" else "vaihto")}
+    data = {"saanto": s["tunnus"], "teko": _TEKO_MALLI % (s["laukaisimet"][0]["teko"] if s["laukaisimet"][0]["teko"] in ("aja", *HIMMENNYS) else "vaihto")}
     if s["kohde"]:
         data["entity_id"] = s["kohde"]
     else:
@@ -164,7 +181,13 @@ def lue(r):
     try:
         l = []
         for x in r.get("triggers") or r.get("trigger") or []:
-            if x.get("event_type") == "zha_event":
+            if x.get("trigger") == "device":
+                p = V.laukaisimesta(x["type"], x["subtype"])
+                l.append({"ieee": x["variables"]["klevra_ieee"], "painike": p[0], "tapa": p[1], "laite": x["device_id"], "teko": x["id"]})
+            elif x.get("event_type") == "zha_event" and "cluster_id" in x["event_data"]:
+                p = V.tunnista(x["event_data"])
+                l.append({"ieee": x["event_data"]["device_ieee"], "painike": p[0], "tapa": p[1], "laite": None, "teko": x["id"]})
+            elif x.get("event_type") == "zha_event":
                 d = x["event_data"]
                 l.append({"ieee": d["device_ieee"], "kanava": d["endpoint_id"], "komento": d["command"], "teko": x["id"]})
             else:

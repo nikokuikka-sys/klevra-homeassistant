@@ -1269,11 +1269,18 @@ class Hallinta:
 
         return {str(i[1]).lower(): d.id for d in dr.async_get(self.hass).devices.values() for i in d.identifiers if len(i) == 2 and i[0] == "zha"}
 
+    def _laitelaukaisin(self, ieee, laukaisin):
+        """Tarjoaako ZHA-laite tämän laitelaukaisimen (type, subtype)? Ei tietoa → False: sääntö kuuntelee silloin zha_event-tapahtumaa."""
+        try:
+            return any(str(i).lower() == ieee and laukaisin in (getattr(z, "device_automation_triggers", None) or {}) for i, z in list(self._zha_gateway().devices.items()))
+        except Exception:  # noqa: BLE001
+            return False
+
     def _kohdesaanto(self, tiedot):
         from . import kytkinkohteet as K
 
         osoitteet = {v: k for k, v in self._zha_osoitteet().items()}
-        s = K.tarkista(tiedot, lambda l: osoitteet.get(l) if isinstance(l, str) else None)
+        s = K.tarkista(tiedot, lambda l: osoitteet.get(l) if isinstance(l, str) else None, lambda l, e: self._laitelaukaisin(osoitteet.get(l), e))
         t = tiedot.get("tilanteen_sisalto")
         if s["tilanne"] is not None and not isinstance(t, dict):
             raise K.KohdeVirhe("sisalto_ei_luettavissa")
@@ -1325,7 +1332,7 @@ class Hallinta:
             if s["tilanne"] is not None:
                 await k.aseta_tilanne(s["tilanne"], sisalto)
             else:
-                k.tarkista(s["kohde"])
+                k.tarkista_saanto(s)
             await self._kirjoita_klevran(K.rivi(s), ["klevra_" + x["tunnus"] for x in muut])
             saannot = await self._kohdesaannot()
             await k.siivoa(saannot)

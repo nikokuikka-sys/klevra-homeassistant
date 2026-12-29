@@ -305,3 +305,26 @@ def test_vastakkainen_suunta_ei_ole_osuma():
         x.vaihto(T0 + 1000 * i + 500, "light.a", True, "muu")
     v = vaste(KK.opi(x, T0 + 9000, {("a", 1): {"light.a"}}), "a", 1, "paalle", "light.a")
     assert v["osumia"] == 0 and not v["opittu"]
+
+
+# ── 🎛️ IKEAn viisipainikkeinen ──
+
+def test_viisinappisen_painikkeet_erottuvat():
+    V = _lataa("viisinappi")
+    e = lambda komento, kl, **p: {"endpoint_id": 1, "cluster_id": kl, "command": komento, "args": list(p.values()), "params": p}
+    nahty = [KK.zha_painallus(e(*x[:2], **x[2]), True) for x in (("press", 5, {"param1": 257, "param2": 13, "param3": 0}), ("press", 5, {"param1": 256, "param2": 13, "param3": 0}), ("toggle", 6, {}),
+             ("step_with_on_off", 8, {"step_mode": 0, "step_size": 43, "transition_time": 5}), ("step", 8, {"step_mode": 1, "step_size": 43}), ("release", 5, {"param1": 0}), ("stop", 8, {}))]
+    assert nahty == [{"kanava": V.NUMERO[p], "tapa": t} for p, t in (("vasen", "lyhyt"), ("oikea", "lyhyt"), ("keski", "lyhyt"), ("ylos", "lyhyt"), ("alas", "lyhyt"), ("keski", "pitka"), ("alas", "vapautus"))]
+    assert min(V.NIMI) > 240                    # ei osu oikeaan Zigbee-kanavaan
+    for x in (e("press", 5, param1=99), e("press", 5), e("release", 5, param1=812), e("move_to_level_with_on_off", 8, level=1), e("toggle", 5), None, {}):
+        assert KK.zha_painallus(x, True) is None
+    assert KK.zha_painallus(e("press", 5, param1=257)) == {"kanava": 1, "tapa": "lyhyt"}       # muiden laitteiden tulkinta ennallaan
+
+
+def test_viisinappinen_automaatiossa():
+    V = _lataa("viisinappi")
+    a = {"triggers": [{"trigger": "device", "domain": "zha", "device_id": "k", "type": "remote_button_short_press", "subtype": "left"},
+                      {"trigger": "event", "event_type": "zha_event", "event_data": V.tapahtuma("a:b", "oikea", "pitka")},
+                      {"trigger": "event", "event_type": "zha_event", "event_data": {"device_ieee": "a:b", "command": "press"}}]}
+    assert KK.laukaisimet(a, {"k": {("remote_button_short_press", "left"): {"command": "press", "endpoint_id": 1}}}, {"a:b": "k"}, viidet={"k"}) == [
+        {"laite": "k", "kanava": V.NUMERO["vasen"], "tapa": "lyhyt"}, {"laite": "k", "kanava": V.NUMERO["oikea"], "tapa": "pitka"}, {"laite": "k", "kanava": None, "tapa": None}]

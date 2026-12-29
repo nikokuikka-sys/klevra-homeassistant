@@ -405,6 +405,7 @@ HUONEEN_VALOT_OHITA_MAX = 50   # huoneen_valot: Varttivahdin ohitettavien valoje
 # henkilön seuraajan tunnus (`source`) ei lähde, kun lähteen laji on mukana.
 # 1.174.0 (Niko 29.12.2026 klo 10.0x, HALLINTA 138 ennallaan; 1.173.0 on ohjauspaneelin ja soiton): kytkimen kohteet (kytkinkohteet.py): painike ohjaa valoa,
 #   pistorasiaa, puhallinta tai tilannetta kodin omalla automaatiolla, sammutus itsestään ja kokeilu. Palvelin tunnistaa kyvyn vastauksen kentästä `tuki`.
+#   IKEA TRÅDFRI E1524/E1810 (klo 10.44, viisinappi.py): viisi painiketta yhdestä kanavasta komennon ja argumenttien mukaan, himmennys portaittain.
 LISAOSA_VERSIO = "1.174.0"
 #    HALLINTA 82 (Home 7, Home 1 18.12.2026; versionumero annetaan julkaisussa): lataus_aikataulu – laturin älylataus kotona
 #    (Shelly EVE01 HA:n kautta): virtaraja (number.*, A) ja latauskytkin (switch.*, SAMA laite) jaksoittain, enintään 6 h, palautus ja käsin-ohitus 2 h.

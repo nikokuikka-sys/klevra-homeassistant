@@ -52,6 +52,8 @@ kytkinkohde:
             - pois
             - vaihto
             - aja
+            - kirkkaammaksi
+            - himmeammaksi
     entity_id:
       name: Kohde
       description: Ohjattava laite, tilanne tai skripti.

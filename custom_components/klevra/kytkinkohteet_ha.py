@@ -18,7 +18,7 @@ from homeassistant.core import callback
 from homeassistant.helpers.event import async_track_time_interval
 from homeassistant.helpers.storage import Store
 
-from . import kytkinkohteet as K, kytkinkuuntelu as KK, poissalaitteet as P, suojatut
+from . import kytkinkohteet as K, kytkinkuuntelu as KK, poissalaitteet as P, suojatut, viisinappi as V
 
 _LOGGER = logging.getLogger(__name__)
 AVAIN, hae = K.AVAIN, K.hae
@@ -38,6 +38,7 @@ class KytkinKohteet:
         self.tulokset = {}          # sääntö → viimeisin painallus {aika, ok, syy, kohde}
         self.koe = None
         self._viimeksi = {}
+        self._portaat = {}          # valo → (aika, prosentti): nopeat painallukset kertyvät, vaikka valon tila tulee myöhässä
         self._purut, self._lukot, self._koepurku = [], {}, None
         self._ajossa = False
 
@@ -145,6 +146,16 @@ class KytkinKohteet:
             self._tarkista_kohde(p if p in K.PAALLE_POIS else "turn_on", data["entity_id"], releet, valoksi, (), [])
         return kutsut
 
+    @staticmethod
+    def _himmenee(s):
+        return s is not None and s.domain == "light" and any(str(getattr(m, "value", m)) not in ("onoff", "unknown") for m in s.attributes.get("supported_color_modes") or [])
+
+    def tarkista_saanto(self, s, tilanne=None):
+        """Sääntö ennen tallennusta ja kokeilua: kohteen kiellot ja himmennyksen tuki."""
+        self.tarkista(s["kohde"], tilanne)
+        if s["laukaisimet"][0]["teko"] in K.HIMMENNYS and not self._himmenee(self.hass.states.get(s["kohde"])):
+            raise K.KohdeVirhe("ei_himmenny")
+
     def tarkista(self, kohde=None, tilanne=None):
         """Saako tämän valita ja ajaa juuri nyt? KohdeVirhe kertoo syyn."""
         releet, valoksi = self._laitteet()._releet(), self._valoksi()
@@ -191,6 +202,8 @@ class KytkinKohteet:
                     rivi_["poissa"] = True
                 if self._puhallin(eid) is not None:
                     rivi_["kosteus"] = True
+                if self._himmenee(s):
+                    rivi_["himmenee"] = True
             else:
                 try:
                     rivi_["sisalto"] = K.kuvaus(self._avaa(eid, releet, valoksi))
@@ -212,7 +225,7 @@ class KytkinKohteet:
         """Automaatiosta luettu sääntö palvelimelle. `laitteet` = {ieee: laite_id}."""
         t = next((x for x in self.hass.states.async_all("automation") if x.attributes.get("id") == "klevra_" + s["tunnus"]), None)
         a = self.ajastukset.get(s.get("kohde"))
-        return {**s, "laukaisimet": [{**x, **({"laite_id": laitteet.get(x["ieee"])} if x.get("ieee") else {})} for x in s.get("laukaisimet") or []],
+        return {**s, "laukaisimet": [{**{a: b for a, b in x.items() if a != "laite"}, **({"laite_id": laitteet.get(x["ieee"])} if x.get("ieee") else {}), **({"laitelaukaisin": bool(x.get("laite"))} if x.get("painike") else {})} for x in s.get("laukaisimet") or []],
                 "paalla": t.state == "on" if t is not None else None, "entity_id": t.entity_id if t is not None else None, "tulos": self.tulokset.get(s["tunnus"]),
                 "sammuu": int(a["asti"]) if a and a.get("saanto") == s["tunnus"] else None}
 
@@ -273,6 +286,8 @@ class KytkinKohteet:
         s = self.hass.states.get(kohde)
         if s is None or s.state in SULJETTU:
             raise K.KohdeVirhe("laite_ei_tavoitettavissa")
+        if teko in K.HIMMENNYS:
+            return await self._himmenna(kohde, s, teko, ctx)
         paalle = s.state != "on" if teko == "vaihto" else teko == "paalle"
         if paalle and self._on_puhallin(kohde) and self._palohalytys():
             raise K.KohdeVirhe("palohalytys")
@@ -284,6 +299,19 @@ class KytkinKohteet:
         await suojatut.kutsu(self.hass, kohde.split(".", 1)[0], "turn_on" if paalle else "turn_off", {"entity_id": kohde}, blocking=True, context=ctx)
         if not paalle:
             self.ajastukset.pop(kohde, None)
+
+    async def _himmenna(self, eid, s, teko, ctx=None):
+        """Yksi porras. Palauttaa, onko valo päällä. Himmennys ei sammuta eikä sytytä valoa, kirkastus sytyttää pimeän valon himmeimpään portaaseen."""
+        if not self._himmenee(s):
+            raise K.KohdeVirhe("ei_himmenny")
+        ylos, nyt, m = teko == "kirkkaammaksi", time.monotonic(), self._portaat.get(eid)
+        if s.state != "on" and not ylos:
+            return False
+        taso = m[1] if m and nyt - m[0] < K.PORRAS_MUISTI_S else 0 if s.state != "on" else round((s.attributes.get("brightness") or 255) / 2.55)
+        uusi = min(100, taso + K.PORRAS) if ylos else max(min(taso, K.HIMMEIN), taso - K.PORRAS)
+        await suojatut.kutsu(self.hass, "light", "turn_on", {"entity_id": eid, "brightness_pct": max(1, uusi)}, blocking=True, context=ctx)
+        self._portaat[eid] = (nyt, max(1, uusi))
+        return True
 
     # ── Sammutus itsestään ──────────────────────────────────────────────
 
@@ -365,7 +393,7 @@ class KytkinKohteet:
     async def kokeile(self, s, tilanne=None):
         """Sääntö minuutiksi kokeeseen. Vain yksi kerrallaan: uusi kokeilu päättää vanhan ja palauttaa laitteen."""
         await self.kokeile_lopeta()
-        self.tarkista(s["kohde"], tilanne if s["tilanne"] is not None else None)
+        self.tarkista_saanto(s, tilanne if s["tilanne"] is not None else None)
         laite = s["kohde"] if s["kohde"] and s["kohde"].split(".", 1)[0] in K.LAITTEET else None
         if laite:
             st = self.hass.states.get(laite)
@@ -393,11 +421,20 @@ class KytkinKohteet:
     @callback
     def _koe_zha(self, ev):
         k, p = self.koe, KK.zha_painallus(ev.data)
-        if k is None or not k["kesken"] or p is None:
+        if k is None or not k["kesken"]:
             return
         d = ev.data
         for i, x in enumerate(k["saanto"]["laukaisimet"]):
             if x.get("ieee") == str(d.get("device_ieee") or "").lower():
+                if x.get("painike"):
+                    v = V.tunnista(d)
+                    if v == (x["painike"], x["tapa"]):
+                        return self._koe_kuultu(i)
+                    if v and v[1] != "vapautus" and not any((y.get("painike"), y.get("tapa")) == v for y in k["saanto"]["laukaisimet"]):
+                        k["muu"] = {"painike": v[0], "tapa": v[1]}
+                    continue
+                if p is None:
+                    continue
                 if x["kanava"] == d.get("endpoint_id") and x["komento"] == d.get("command"):
                     return self._koe_kuultu(i)
                 if not any(y.get("ieee") == x["ieee"] and y["kanava"] == d.get("endpoint_id") and y["komento"] == d.get("command") for y in k["saanto"]["laukaisimet"]):
@@ -450,7 +487,10 @@ class KytkinKohteet:
                 paalle = s.state != "on" if p["teko"] == "vaihto" else p["teko"] == "paalle"
                 if paalle and self._on_puhallin(eid) and self._palohalytys():
                     raise K.KohdeVirhe("palohalytys")
-                await suojatut.kutsu(self.hass, eid.split(".", 1)[0], "turn_on" if paalle else "turn_off", {"entity_id": eid}, blocking=True)
+                if p["teko"] in K.HIMMENNYS:
+                    paalle = await self._himmenna(eid, s, p["teko"])
+                else:
+                    await suojatut.kutsu(self.hass, eid.split(".", 1)[0], "turn_on" if paalle else "turn_off", {"entity_id": eid}, blocking=True)
                 if not await self._odota(eid, paalle):
                     raise K.KohdeVirhe("laite_ei_vastannut")
                 p["tulos"], p["syy"] = "paalla" if paalle else "pois", None

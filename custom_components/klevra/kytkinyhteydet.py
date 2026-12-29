@@ -14,7 +14,7 @@ import re
 import time
 from collections import OrderedDict
 
-from . import kytkinkuuntelu as KK, laiterekisteri
+from . import kytkinkuuntelu as KK, laiterekisteri, viisinappi as V
 from .laitetunnus import laitekentta
 
 _LOGGER = logging.getLogger(__name__)
@@ -170,7 +170,7 @@ class Kytkinkuuntelu:
             return data["entity_id"].partition(".")[0] in ("light", "switch", "fan", "event", "binary_sensor")
 
         self._irrota = [
-            bus.async_listen("zha_event", callback(lambda e: self._viesti(e, KK.zha_painallus(e.data)))),
+            bus.async_listen("zha_event", callback(lambda e: self._viesti(e, KK.zha_painallus(e.data, self._viisi(e.data.get("device_id")))))),
             bus.async_listen("zwave_js_value_notification", callback(lambda e: self._viesti(e, KK.zwave_painallus(e.data)))),
             bus.async_listen(EVENT_CALL_SERVICE, callback(lambda e: self._kutsu(e))),
             bus.async_listen("automation_triggered", callback(lambda e: self._automaatio(e))),
@@ -203,6 +203,10 @@ class Kytkinkuuntelu:
     def _automaatio(self, e):
         self._muista(self._kutsut, e.context.id, e.context.parent_id)
         self._muista(self._automaatiot, e.context.id, e.data.get("entity_id"))
+
+    def _viisi(self, laite_id):
+        """Onko laite IKEAn viisipainikkeinen kaukosäädin (viisinappi.py)?"""
+        return V.onko(laitekentta(self._rekisteri().async_get(str(laite_id or "")), "model"))
 
     def _viesti(self, e, p):
         laite = e.data.get("device_id")
@@ -394,8 +398,9 @@ class Kytkinkuuntelu:
             tapahtumat = {x.entity_id: x.device_id for x in rek.entities.values()
                           if x.domain == "event" and x.device_id and (x.device_class or x.original_device_class) not in ("doorbell", "motion") and x.platform not in ("ring", "unifiprotect")}
             valot = [s.entity_id for s in self.hass.states.async_all(VALOT)][:300]
+            viidet = frozenset(x.id for x in self._rekisteri().devices.values() if V.onko(laitekentta(x, "model")))
             nyt, alku = time.time(), time.time() - KK.SAILYTYS_S
-            p, v = await get_instance(self.hass).async_add_executor_job(_lue_tallennin, self.hass, alku, dict(list(tapahtumat.items())[:80]), valot)
+            p, v = await get_instance(self.hass).async_add_executor_job(_lue_tallennin, self.hass, alku, dict(list(tapahtumat.items())[:80]), valot, viidet)
         except asyncio.CancelledError:
             raise
         except Exception as e:  # noqa: BLE001
@@ -514,6 +519,8 @@ class Kytkinkuuntelu:
         for k in kytkimet.values():
             for s in k["sidonnat"]:
                 tunnetut.setdefault((k["laite_id"], s["kanava"]), set()).update(s["kohteet"])
+                for n in V.SIDOTTAVAT if k.get("painikkeet") else ():
+                    tunnetut.setdefault((k["laite_id"], n), set()).update(s["kohteet"])
         for a in autot:
             for l in a["laukaisimet"]:
                 tunnetut.setdefault((l["laite"], l["kanava"]), set()).update(e for e in a["kohteet"] if e.partition(".")[0] in VALOT)
@@ -587,6 +594,8 @@ class Kytkinkuuntelu:
                 # Mitä eleitä kanava voi lähettää: laitteen omat laukaisimet, muuten sen lähtevät komennot.
                 uusi.update(kanavat=kan, ulos={str(ep): sorted(int(x) for x in kl[ep]["out"] if int(x) in (5, 6, 8)) for ep in kan},
                             laitteen_eleet=[{"kanava": t.get("endpoint_id"), "tapa": KK.tapa(t.get("command")) or KK.tapa(n[0])} for n, t in triggerit[laite.id].items() if KK.tapa(t.get("command")) or KK.tapa(n[0])][:80])
+                if V.onko(laitekentta(laite, "model")):
+                    uusi.update(painikkeet=[{"kanava": n, "nimi": p} for p, n in V.NUMERO.items()], laitteen_eleet=[{"kanava": V.NUMERO[p], "tapa": t} for p, t in V.ELEET])
         for g in list((getattr(gw, "groups", None) or {}).values())[:60]:
             idt = {str(getattr(getattr(m, "device", None), "ieee", "")).lower() for m in getattr(g, "members", None) or []}
             ryhmat.append({"id": int(g.group_id), "nimi": str(getattr(g, "name", "") or "")[:80], "kohteet": [e for i in sorted(idt) if i in laitteet for e in self._laitteen_entiteetit(laitteet[i].id)][:40]})
@@ -684,11 +693,12 @@ class Kytkinkuuntelu:
 
         komponentti = (self.hass.data.get("entity_components") or {}).get("automation") or self.hass.data.get("automation")
         ereg, rek, ulos = er.async_get(self.hass), self._rekisteri(), []
+        viidet = {i for i in ieeet.values() if self._viisi(i)}
         for a in list(getattr(komponentti, "entities", None) or []):
             asetus = getattr(a, "raw_config", None)
             try:
                 asetus = dict(asetus or {})
-                la = KK.laukaisimet(asetus, triggerit, ieeet, self._z2m_nimet)
+                la = KK.laukaisimet(asetus, triggerit, ieeet, self._z2m_nimet, viidet)
                 if not la:
                     continue
                 k = KK.kohteet(asetus)
@@ -866,7 +876,7 @@ def _zwave_osoite(ohjain, solmu):
     return AssociationAddress(ohjain, node_id=solmu.node_id)
 
 
-def _lue_tallennin(hass, alku, tapahtumat, valot):
+def _lue_tallennin(hass, alku, tapahtumat, valot, viidet=frozenset()):
     """(painallukset, vaihdot) tallentimesta. Vain SELECT. Ajetaan tallentimen omassa säikeessä."""
     from homeassistant.components.recorder.db_schema import EventData, Events, EventTypes, StateAttributes, States, StatesMeta
     from homeassistant.components.recorder.util import session_scope
@@ -884,7 +894,7 @@ def _lue_tallennin(hass, alku, tapahtumat, valot):
                 d = json.loads(data or "{}")
             except ValueError:
                 continue
-            p = KK.zha_painallus(d) if tyyppi == "zha_event" else KK.zwave_painallus(d)
+            p = KK.zha_painallus(d, d.get("device_id") in viidet) if tyyppi == "zha_event" else KK.zwave_painallus(d)
             if p and d.get("device_id"):
                 painallukset.append([t, str(d["device_id"]), p["kanava"], p["tapa"]])
                 p_ctx[ctx] = (str(d["device_id"]), p["kanava"], p["tapa"])

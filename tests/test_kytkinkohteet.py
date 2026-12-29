@@ -40,6 +40,43 @@ def test_event_entiteetti():
     assert K.lue(K.rivi(s)) == {**s, "muokattu": False}
 
 
+def viisi(painike, teko="vaihto", tapa="lyhyt", **x):
+    return {"laite_id": "d", "painike": painike, "tapa": tapa, "teko": teko, **x}
+
+
+@pytest.mark.parametrize("tarjoaa", (True, False))
+def test_viisinappinen_laukaisin(tarjoaa):
+    """Laitelaukaisin, jos laite tarjoaa sen, muuten zha_event argumentteineen. Kumpikin luetaan takaisin samaksi painikkeeksi."""
+    s = K.tarkista(pyynto(laukaisimet=[viisi("vasen")]), lambda _l: IEEE, lambda l, e: tarjoaa and (l, e) == ("d", ("remote_button_short_press", "left")))
+    r = K.rivi(s)
+    assert r["triggers"] == [{"trigger": "device", "domain": "zha", "device_id": "d", "type": "remote_button_short_press", "subtype": "left", "variables": {"klevra_ieee": IEEE}, "id": "vaihto"} if tarjoaa else
+                             {"trigger": "event", "event_type": "zha_event", "event_data": {"device_ieee": IEEE, "endpoint_id": 1, "cluster_id": 5, "command": "press", "params": {"param1": 257, "param2": 13, "param3": 0}}, "id": "vaihto"}]
+    assert K.lue(r) == {**s, "muokattu": False}
+
+
+def test_viisinappisen_painikkeet_ovat_eri_painikkeita():
+    s = [tark(laukaisimet=[viisi(p, tapa=t)]) for p in ("keski", "ylos", "alas", "vasen", "oikea") for t in ("lyhyt", "pitka")]
+    assert len({x["tunnus"] for x in s}) == 10
+    assert sum(K.sama_painike(a["laukaisimet"][0], b["laukaisimet"][0]) for a in s for b in s) == 10
+    assert K.sama_painike({**s[0]["laukaisimet"][0], "laite": "d"}, s[0]["laukaisimet"][0])        # laite- ja tapahtumalaukaisin ovat sama painike
+    for x in ({"painike": "muu"}, {"tapa": "vapautus"}, {"tapa": None}, {"painike": ["keski"]}, {"tapa": "tupla"}):
+        hylkaa("laukaisin_ei_kelpaa", laukaisimet=[{**viisi("keski"), **x}])
+    hylkaa("laukaisin_ei_kelpaa", laukaisimet=[viisi("alas", tapa="vapautus")])
+    hylkaa("kytkinta_ei_loydy", laukaisimet=[viisi("keski", laite_id="muu")])
+
+
+def test_himmennys_portaittain():
+    pari = [viisi("ylos", "kirkkaammaksi"), viisi("alas", "himmeammaksi")]
+    s = tark(kohde="light.a", laukaisimet=pari, sammuu_min=None)
+    assert K.lue(K.rivi(s)) == {**s, "muokattu": False} and "himmeammaksi" in K.rivi(s)["actions"][0]["data"]["teko"]
+    yksi = tark(kohde="light.a", laukaisimet=pari[:1], sammuu_min=None)
+    assert K.rivi(yksi)["actions"][0]["data"]["teko"].endswith("else 'kirkkaammaksi' }}")
+    for k in ("fan.a", "switch.a", "scene.a"):
+        hylkaa("teko_ei_kelpaa", kohde=k, laukaisimet=pari, sammuu_min=None)
+    hylkaa("aika_ei_kelpaa", kohde="light.a", laukaisimet=pari)
+    hylkaa("laukaisin_ei_kelpaa", kohde="light.a", laukaisimet=[viisi("ylos", "kirkkaammaksi"), viisi("alas", "pois")], sammuu_min=None)
+
+
 def test_sama_painike_sama_tunnus():
     yksi = [{**PARI[0], "teko": "vaihto"}]
     assert tark()["tunnus"] == tark(kohde="switch.x")["tunnus"] == tark(laukaisimet=yksi)["tunnus"] != tark(laukaisimet=[{**PARI[1], "teko": "vaihto"}])["tunnus"]
