@@ -540,6 +540,18 @@ async def _kaynnista_merkinta(hass, entry):
         entry.async_on_unload(kohteet.lopeta)
     except Exception as e:  # noqa: BLE001
         _LOGGER.warning("Klevra: kytkimen kohteet eivät käynnistyneet (%s)", type(e).__name__)
+    # 🕘 Ajastusten seuranta (ajastusseuranta_ha.py): vain kuuntelee, uusi yritys tarvitsee palvelimen luvan. Virhe ei saa estää käynnistystä.
+    try:
+        from . import ajastusseuranta_ha
+
+        if hass.data.get(ajastusseuranta_ha.AVAIN) is not None:
+            hass.data[ajastusseuranta_ha.AVAIN].lopeta()
+        seuranta = ajastusseuranta_ha.AjastusSeuranta(hass, Hallinta(hass)._lue_automaatiot)
+        hass.data[ajastusseuranta_ha.AVAIN] = seuranta
+        await seuranta.kaynnista()
+        entry.async_on_unload(seuranta.lopeta)
+    except Exception as e:  # noqa: BLE001
+        _LOGGER.warning("Klevra: ajastusten seuranta ei käynnistynyt (%s)", type(e).__name__)
     # 🧖 HALLINTA 132: saunatilan keskeyttämät automaatiot (saunaohitukset.py). Kirjaus on lisä, virhe ei saa estää käynnistystä.
     try:
         from .saunaohitukset import AVAIN as OHITUS_AVAIN, SaunaOhitukset

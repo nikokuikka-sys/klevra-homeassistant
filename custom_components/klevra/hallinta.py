@@ -6813,6 +6813,61 @@ class Hallinta:
             raise Hylatty("ajastus_ei_kaytossa")
         return {"musiikkiajastus": o.kuvaus()}
 
+    # ── 🕘 Ajastusten seuranta (ajastusseuranta_ha.py) ja Shellyn omat ajastukset (shellyajastukset.py) ──
+
+    def _seuranta(self):
+        o = self.hass.data.get("klevra_ajastusseuranta")
+        if o is None:
+            raise Hylatty("ajastusseuranta_ei_kaytossa")
+        return o
+
+    async def _ajastusseuranta_tila(self, _tiedot):
+        return {"ajastusseuranta": self._seuranta().kuvaus(self.jaettu)}
+
+    async def _ajastusseuranta_aseta(self, tiedot):
+        o = self._seuranta()
+        try:
+            o.aseta(tiedot)
+        except ValueError as e:
+            raise Hylatty(str(e)) from None
+        return {"ajastusseuranta": o.kuvaus(self.jaettu)}
+
+    async def _ajastusseuranta_lopeta(self, tiedot):
+        o = self._seuranta()
+        if not o.lopeta_odotus(tiedot.get("id")):
+            raise Hylatty("ei_odota")
+        return {"ajastusseuranta": o.kuvaus(self.jaettu)}
+
+    async def _shelly_ajastukset(self, tiedot):
+        """Yhden Shellyn omat ajastukset kanavittain. Vastaamaton laite → ei_yhteytta, ei tyhjä luettelo."""
+        from homeassistant.helpers import entity_registry
+
+        from . import shellyajastukset as SA
+
+        er = entity_registry.async_get(self.hass)
+        r = er.async_get(str(tiedot.get("entity_id") or ""))
+        if r is None or (self.jaettu is not None and not self.jaettu(r.entity_id)):
+            raise Hylatty("laitetta_ei_loydy")
+        # Kytkimestä tehty valo: laite on sen kytkimen takana.
+        merkinnat = {r.config_entry_id} | ({x.config_entry_id for x in entity_registry.async_entries_for_device(er, r.device_id)} if r.device_id else set())
+        e = next((x for x in map(self.hass.config_entries.async_get_entry, filter(None, merkinnat)) if x is not None and x.domain == "shelly"), None)
+        if e is None:
+            raise Hylatty("ei_shelly")
+        data = getattr(e, "runtime_data", None)
+        rpc, block = (getattr(getattr(data, k, None), "device", None) for k in ("rpc", "block"))
+        if not getattr(rpc or block, "initialized", False):
+            raise Hylatty("ei_yhteytta")
+        try:
+            rivit = await SA.lue(rpc=rpc, block=block)
+        except SA.Virhe as v:
+            raise Hylatty(str(v)) from None
+        kanavat = {}
+        for x in entity_registry.async_entries_for_config_entry(er, e.entry_id):
+            m = re.search(r"-(?:(switch|light):|(relay|light)_)(\d+)$", str(x.unique_id))
+            if m and x.domain in ("switch", "light") and x.entity_category is None:
+                kanavat[("light" if "light" in (m[1], m[2]) else "switch", int(m[3]))] = x.entity_id
+        return {"shelly_ajastukset": [{**x, "entity_id": kanavat.get((x["laji"], x["kanava"]))} for x in rivit]}
+
     async def _musiikkiajastus_tee(self, tiedot):
         from .musiikkiajastus import AjastusVirhe
 

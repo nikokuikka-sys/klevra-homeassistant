@@ -805,6 +805,10 @@ HALLINTA_TOIMINNOT = (
     "musiikki_lista",         # {uri, alku, raja}: soittolistan tai albumin kappaleet sivuittain
     # ── ⏰ Ajastettu musiikki ja herätys (Niko 29.12.2026, musiikkiajastus.py, docs/MUSIIKKIAJASTUS.md) ──
     "musiikkiajastus_tila",   # {} → {musiikkiajastus: {ajastukset, soi, torkku, tulos, koe}}; vain luku
+    "ajastusseuranta_tila",   # {} → {ajastusseuranta: {tuki, alkaen, uusinta, rivit, kesken, ajastukset}}: syttyivätkö valot ajallaan (1.176.0, docs/AJASTUSSEURANTA.md)
+    "ajastusseuranta_aseta",  # {lupa_s, valot}: uuden yrityksen lupa vanhenee itsestään, 0 = pois
+    "ajastusseuranta_lopeta", # {id}: palaavaa valoa ei enää sytytetä
+    "shelly_ajastukset",      # {entity_id}: yhden Shellyn omat ajastukset (vain luku)
     "musiikkiajastus_tee",    # {teko: tallenna|paalle|poista|kokeile|lopeta|torkku, ajastus?, id?, paalla?} → sama vastaus
     # ── 🎵 HALLINTA 57: Music Assistant -liitos sovelluksesta (taustatyö + tila) ──
     "musiikki_liita",         # käynnistää liitoksen taustalle (varasto, asennus, käynnistys, integraatio) ja palaa heti
