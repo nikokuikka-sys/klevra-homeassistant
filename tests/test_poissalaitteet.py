@@ -1,5 +1,7 @@
 """💡 Kotona/Poissa-laitteiden säännöt (lisäosa 1.172.0). Ilman Home Assistantia."""
+import hashlib
 import json
+import pathlib
 
 import pytest
 
@@ -142,24 +144,50 @@ def test_tulo_pois_tai_tyhja_ei_tee_mitaan():
         assert not tulot(ilm(k, "a", "kotona", T + 2))
 
 
-# ── Kielletyt nimet: sama taulukko palvelimen testissä (test/poissa-laitteet.mjs) ──
-KIELLETYT = ["switch.ulko_ovi", "switch.etuoven_lukko", "switch.autotallin_portti", "switch.halytin", "switch.sireeni", "switch.vesiventtiili", "switch.kiuas", "switch.lammitys", "switch.olohuoneen_lammitin",
-             "switch.patteri_makuuhuone", "switch.lamminvesivaraaja", "switch.ilmalampopumppu", "switch.laturi", "switch.autolaturi", "switch.jaakaappi", "switch.pakastin", "switch.front_door_lock", "switch.car_charger", "switch.fridge", "light.kiuas", "light.laturi", "light.lammitys"]
-SALLITUT = ["light.ulko_oven_valo", "light.portin_valot", "switch.takan_valo", "switch.kahvinkeitin", "light.olohuone", "light.kaapin_led", "switch.joulukuusi", "light.varaston_valo", "switch.radio", "light.ulko_ovi", "light.kaapin_ovivalo", "switch.ulko_oven_valo", "switch.autotallin_portin_valot", "light.kiukaan_valo"]
+# ── Kielletyt nimet: sama tiedosto ja tiiviste palvelimen testissä (test/poissa-laitteet.mjs) ──
+TIEDOSTO = pathlib.Path(P.__file__).with_name("poissalaitteet-sanat.json")
+ESIMERKIT = json.loads(TIEDOSTO.read_text(encoding="utf-8"))["esimerkit"]
 
 
-@pytest.mark.parametrize("e", KIELLETYT)
-def test_kielletty_nimi(e):
-    assert P.nimi_kieltaa(e)
+def test_sanalista_on_sama_kuin_palvelimella():
+    """🔴 Jos tiedosto muuttuu, muuta se tavulleen samaksi palvelimelle ja vaihda tiiviste kummankin repon testiin."""
+    assert hashlib.sha256(TIEDOSTO.read_bytes()).hexdigest() == P.SANAT_SHA256 == "85bb6e024159e7f4d028e9136a75413df13674aa2fd066b5fa623f4c624f975e"
+    assert P.SANAT == json.loads(TIEDOSTO.read_text(encoding="utf-8")) and len(ESIMERKIT) == 151 and {x["kielto"] for x in ESIMERKIT} == {"a", "b", None}
 
 
-@pytest.mark.parametrize("e", SALLITUT)
-def test_sallittu_nimi(e):
-    assert not P.nimi_kieltaa(e)
+@pytest.mark.parametrize("x", ESIMERKIT, ids=lambda x: f"{x['id']}-{x['nimi']}-{x['valoksi']}")
+def test_nimen_kielto(x):
+    assert P.nimen_kielto(x["id"], x["nimi"], x["valoksi"]) == x["kielto"]
 
 
-def test_kielletty_nayttonimesta():
-    assert P.nimi_kieltaa("switch.rele_4", "Kiuas") and P.nimi_kieltaa("switch.rele_4", "Vedenlämmitin") and not P.nimi_kieltaa("switch.rele_4", "Kahvinkeitin")
+def test_valosana_ei_salli_kytkinta():
+    """🔴 Löydös 29.12.2026: valosana nimessä päästi kiukaan ja lukon läpi."""
+    for nimi in ("Kiuas ja valot", "Ulko-oven lukko ja valo", "Kiuas Light"):
+        assert P.nimen_kielto("switch.rele", nimi) == P.nimen_kielto("switch.rele", nimi, True) == "a"
+
+
+@pytest.mark.parametrize("sisalto", [None, b"{", b"[]", b'{"a": {}}'])
+def test_puuttuva_tai_rikkinainen_lista_kieltaa_kaiken(monkeypatch, sisalto):
+    class Lataaja:
+        def get_data(self, _polku):
+            if sisalto is None:
+                raise OSError
+            return sisalto
+    monkeypatch.setattr(P.__spec__, "loader", Lataaja())
+    assert P._lue_sanat() is None
+    monkeypatch.setattr(P, "SANAT", None)
+    assert P.nimen_kielto("light.olohuone") == P.nimen_kielto("switch.radio", "", True) == "a"
+
+
+def test_valoksi_kentta():
+    k = koti(valoksi=["switch.ovi", "switch.ovi"])
+    assert k.asetukset["valoksi"] == ["switch.ovi"] and not P.kaytossa(k.asetukset)
+    assert K.KotiPoissa(json.loads(json.dumps(k.talteen()))).asetukset["valoksi"] == ["switch.ovi"]
+    k.aseta({"paalla_pimealla": True})
+    assert k.asetukset["valoksi"] == ["switch.ovi"]          # puuttuva kenttä ei muutu
+    for v in (None, "switch.ovi", ["light.a"], ["switch.a", 1], [f"switch.a{i}" for i in range(101)]):
+        with pytest.raises(K.KotiPoissaVirhe, match="asetus_ei_kelpaa"):
+            k.aseta({"valoksi": v})
 
 
 def test_kirkkauden_vertailu():

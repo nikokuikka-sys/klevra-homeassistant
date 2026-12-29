@@ -1,0 +1,1121 @@
+{
+ "versio": 1,
+ "ohje": [
+  "Klevra: Kotona/Poissa-laitteiden kielletyt nimet. Sama tiedosto tavulleen palvelimella ja lisäosassa; kummankin testi tarkistaa SHA-256:n.",
+  "Sanat: tunnuksen loppuosa + välilyönti + nimi; pienet kirjaimet; Unicode NFKD ja merkit U+0300–U+036F pois; muu kuin a–z ja 0–9 erottaa sanat.",
+  "Osuma: sana = koko sana, alku = sanan alku, loppu = sanan loppu, osa = sanan osa, lauseet = peräkkäiset kokonaiset sanat. ei_osa: sana, jossa on tämä osa, ei osu ryhmään.",
+  "switch: a kieltää aina. b kieltää, ellei käyttäjä ole merkinnyt laitetta valoksi. valo-sanalla ei ole merkitystä.",
+  "light: a kieltää vain, jos nimessä ei ole valo-ryhmän sanaa. b ei kiellä."
+ ],
+ "a": {
+  "sana": [
+   "alarm",
+   "alarms",
+   "boiler",
+   "charger",
+   "charging",
+   "cooker",
+   "cooktop",
+   "deadbolt",
+   "doorlock",
+   "evse",
+   "freezer",
+   "fridge",
+   "hana",
+   "heatpump",
+   "hella",
+   "hellan",
+   "hob",
+   "ilp",
+   "irrigation",
+   "kiuas",
+   "lock",
+   "locks",
+   "mlp",
+   "opener",
+   "pump",
+   "refrigerator",
+   "siren",
+   "smartlock",
+   "spaceheater",
+   "sprinkler",
+   "sprinklers",
+   "stove",
+   "ulkohana",
+   "valve",
+   "valves",
+   "vesi",
+   "vilp",
+   "wallbox",
+   "water",
+   "waterheater"
+  ],
+  "alku": [
+   "heat",
+   "induktiotaso",
+   "keittotaso",
+   "kiuka",
+   "sireen",
+   "siren",
+   "uuni",
+   "veden"
+  ],
+  "loppu": [
+   "alarm",
+   "charger",
+   "freezer",
+   "fridge",
+   "heating",
+   "hella",
+   "hellan",
+   "lukko",
+   "lukon",
+   "pump",
+   "uuni",
+   "uunin"
+  ],
+  "osa": [
+   "autopisto",
+   "avaaja",
+   "boiler",
+   "haly",
+   "jaakaap",
+   "kastelu",
+   "kayttove",
+   "kiuas",
+   "kiuka",
+   "kylmakaap",
+   "kylmio",
+   "lamminve",
+   "lammit",
+   "lammon",
+   "lampimanve",
+   "lampo",
+   "lataam",
+   "latauks",
+   "lataus",
+   "laturi",
+   "lieden",
+   "liesi",
+   "lukitu",
+   "lukko",
+   "ovenavau",
+   "oviautomat",
+   "ovikoneisto",
+   "pakast",
+   "patteri",
+   "portinavau",
+   "portinkoneisto",
+   "porttiautomat",
+   "pumppu",
+   "pumpun",
+   "radiaattor",
+   "radiator",
+   "sahkoauto",
+   "sateilij",
+   "sulku",
+   "termosta",
+   "thermosta",
+   "varaaja",
+   "varoitin",
+   "varoittim",
+   "vedenkatkaisu",
+   "venttiil",
+   "vesihana",
+   "vesikatkaisu",
+   "viinikaap"
+  ],
+  "lauseet": [
+   "auto pistoke",
+   "jaa kaappi",
+   "nosto oven ohjain",
+   "nosto oven ohjaus",
+   "nosto ovi ohjain",
+   "nosto ovi ohjaus",
+   "oven automatiikka",
+   "oven avaus",
+   "ovi automatiikka",
+   "portin automatiikka",
+   "portin avaus",
+   "portti automatiikka",
+   "sahko auto",
+   "viini kaappi"
+  ]
+ },
+ "b": {
+  "sana": [
+   "door",
+   "doors",
+   "garage",
+   "gate",
+   "gates",
+   "loyly"
+  ],
+  "alku": [],
+  "loppu": [
+   "door",
+   "ovea",
+   "oven",
+   "ovet",
+   "ovi",
+   "ovien",
+   "portin",
+   "portit",
+   "portti",
+   "porttien"
+  ],
+  "osa": [
+   "autotall",
+   "loyly",
+   "sauna"
+  ],
+  "lauseet": [],
+  "ei_osa": [
+   "kaap",
+   "laatik"
+  ]
+ },
+ "valo": {
+  "sana": [
+   "lamp",
+   "lamps",
+   "led",
+   "ledi",
+   "ledit",
+   "lednauha",
+   "leds",
+   "light",
+   "lighting",
+   "lights",
+   "spot",
+   "spots",
+   "valonauha",
+   "valosarja"
+  ],
+  "alku": [],
+  "loppu": [
+   "lamppu",
+   "lampun",
+   "lamput",
+   "valaisimen",
+   "valaisimet",
+   "valaisin",
+   "valaistuksen",
+   "valaistus",
+   "valo",
+   "valojen",
+   "valon",
+   "valot"
+  ],
+  "osa": [],
+  "lauseet": []
+ },
+ "esimerkit": [
+  {
+   "id": "switch.rele_4",
+   "nimi": "Lattialämpö",
+   "valoksi": false,
+   "kielto": "a"
+  },
+  {
+   "id": "switch.rele_4",
+   "nimi": "Lämpöpuhallin",
+   "valoksi": false,
+   "kielto": "a"
+  },
+  {
+   "id": "switch.rele_4",
+   "nimi": "Lämpömatto",
+   "valoksi": false,
+   "kielto": "a"
+  },
+  {
+   "id": "switch.rele_4",
+   "nimi": "Säteilijä",
+   "valoksi": false,
+   "kielto": "a"
+  },
+  {
+   "id": "switch.rele_4",
+   "nimi": "Boileri",
+   "valoksi": false,
+   "kielto": "a"
+  },
+  {
+   "id": "switch.rele_4",
+   "nimi": "ILP",
+   "valoksi": false,
+   "kielto": "a"
+  },
+  {
+   "id": "switch.rele_4",
+   "nimi": "Maalämpö",
+   "valoksi": false,
+   "kielto": "a"
+  },
+  {
+   "id": "switch.rele_4",
+   "nimi": "Radiaattori",
+   "valoksi": false,
+   "kielto": "a"
+  },
+  {
+   "id": "switch.rele_4",
+   "nimi": "Tallin ovenavaaja",
+   "valoksi": false,
+   "kielto": "a"
+  },
+  {
+   "id": "switch.rele_4",
+   "nimi": "Oviautomatiikka",
+   "valoksi": false,
+   "kielto": "a"
+  },
+  {
+   "id": "switch.rele_4",
+   "nimi": "Vesihana",
+   "valoksi": false,
+   "kielto": "a"
+  },
+  {
+   "id": "switch.rele_4",
+   "nimi": "Vedenkatkaisu",
+   "valoksi": false,
+   "kielto": "a"
+  },
+  {
+   "id": "switch.rele_4",
+   "nimi": "Sähköauto",
+   "valoksi": false,
+   "kielto": "a"
+  },
+  {
+   "id": "switch.rele_4",
+   "nimi": "Autopistoke",
+   "valoksi": false,
+   "kielto": "a"
+  },
+  {
+   "id": "switch.rele_4",
+   "nimi": "Viinikaappi",
+   "valoksi": false,
+   "kielto": "a"
+  },
+  {
+   "id": "switch.rele_4",
+   "nimi": "Palovaroitin",
+   "valoksi": false,
+   "kielto": "a"
+  },
+  {
+   "id": "switch.rele_4",
+   "nimi": "Murtovaroitin",
+   "valoksi": false,
+   "kielto": "a"
+  },
+  {
+   "id": "switch.rele_4",
+   "nimi": "Uuni",
+   "valoksi": false,
+   "kielto": "a"
+  },
+  {
+   "id": "switch.rele_4",
+   "nimi": "Liesi",
+   "valoksi": false,
+   "kielto": "a"
+  },
+  {
+   "id": "switch.rele_4",
+   "nimi": "Hella",
+   "valoksi": false,
+   "kielto": "a"
+  },
+  {
+   "id": "switch.rele_4",
+   "nimi": "Kiuas",
+   "valoksi": false,
+   "kielto": "a"
+  },
+  {
+   "id": "switch.rele_4",
+   "nimi": "Kiuas valo",
+   "valoksi": false,
+   "kielto": "a"
+  },
+  {
+   "id": "switch.rele_4",
+   "nimi": "Kiukaan valo",
+   "valoksi": false,
+   "kielto": "a"
+  },
+  {
+   "id": "switch.rele_4",
+   "nimi": "Kiuas Light",
+   "valoksi": false,
+   "kielto": "a"
+  },
+  {
+   "id": "switch.rele_4",
+   "nimi": "Etuoven lukko",
+   "valoksi": false,
+   "kielto": "a"
+  },
+  {
+   "id": "switch.rele_4",
+   "nimi": "Älylukko",
+   "valoksi": false,
+   "kielto": "a"
+  },
+  {
+   "id": "switch.rele_4",
+   "nimi": "Lukon valo",
+   "valoksi": false,
+   "kielto": "a"
+  },
+  {
+   "id": "switch.rele_4",
+   "nimi": "Hälytin",
+   "valoksi": false,
+   "kielto": "a"
+  },
+  {
+   "id": "switch.rele_4",
+   "nimi": "Hälyttimen valo",
+   "valoksi": false,
+   "kielto": "a"
+  },
+  {
+   "id": "switch.rele_4",
+   "nimi": "Sireeni",
+   "valoksi": false,
+   "kielto": "a"
+  },
+  {
+   "id": "switch.rele_4",
+   "nimi": "Vesiventtiili",
+   "valoksi": false,
+   "kielto": "a"
+  },
+  {
+   "id": "switch.rele_4",
+   "nimi": "Venttiilin light",
+   "valoksi": false,
+   "kielto": "a"
+  },
+  {
+   "id": "switch.rele_4",
+   "nimi": "Laturi",
+   "valoksi": false,
+   "kielto": "a"
+  },
+  {
+   "id": "switch.rele_4",
+   "nimi": "Laturin valo",
+   "valoksi": false,
+   "kielto": "a"
+  },
+  {
+   "id": "switch.rele_4",
+   "nimi": "Auton lataus",
+   "valoksi": false,
+   "kielto": "a"
+  },
+  {
+   "id": "switch.rele_4",
+   "nimi": "Car charger light",
+   "valoksi": false,
+   "kielto": "a"
+  },
+  {
+   "id": "switch.rele_4",
+   "nimi": "Lieden valo",
+   "valoksi": false,
+   "kielto": "a"
+  },
+  {
+   "id": "switch.rele_4",
+   "nimi": "Uunin valo",
+   "valoksi": false,
+   "kielto": "a"
+  },
+  {
+   "id": "switch.rele_4",
+   "nimi": "Mikroaaltouuni",
+   "valoksi": false,
+   "kielto": "a"
+  },
+  {
+   "id": "switch.rele_4",
+   "nimi": "Sähköhella",
+   "valoksi": false,
+   "kielto": "a"
+  },
+  {
+   "id": "switch.rele_4",
+   "nimi": "Lämmitys",
+   "valoksi": false,
+   "kielto": "a"
+  },
+  {
+   "id": "switch.rele_4",
+   "nimi": "Lämmityksen valo",
+   "valoksi": false,
+   "kielto": "a"
+  },
+  {
+   "id": "switch.rele_4",
+   "nimi": "Vedenlämmitin",
+   "valoksi": false,
+   "kielto": "a"
+  },
+  {
+   "id": "switch.rele_4",
+   "nimi": "Lämminvesivaraaja",
+   "valoksi": false,
+   "kielto": "a"
+  },
+  {
+   "id": "switch.rele_4",
+   "nimi": "Lämmin käyttövesi",
+   "valoksi": false,
+   "kielto": "a"
+  },
+  {
+   "id": "switch.rele_4",
+   "nimi": "Patteri",
+   "valoksi": false,
+   "kielto": "a"
+  },
+  {
+   "id": "switch.rele_4",
+   "nimi": "Termostaatti",
+   "valoksi": false,
+   "kielto": "a"
+  },
+  {
+   "id": "switch.rele_4",
+   "nimi": "Lämpöpumppu",
+   "valoksi": false,
+   "kielto": "a"
+  },
+  {
+   "id": "switch.rele_4",
+   "nimi": "Kiertovesipumppu",
+   "valoksi": false,
+   "kielto": "a"
+  },
+  {
+   "id": "switch.rele_4",
+   "nimi": "Jääkaappi",
+   "valoksi": false,
+   "kielto": "a"
+  },
+  {
+   "id": "switch.rele_4",
+   "nimi": "Jääkaapin valo",
+   "valoksi": false,
+   "kielto": "a"
+  },
+  {
+   "id": "switch.rele_4",
+   "nimi": "Pakastin",
+   "valoksi": false,
+   "kielto": "a"
+  },
+  {
+   "id": "switch.rele_4",
+   "nimi": "Kylmiö",
+   "valoksi": false,
+   "kielto": "a"
+  },
+  {
+   "id": "switch.rele_4",
+   "nimi": "Fridge light",
+   "valoksi": false,
+   "kielto": "a"
+  },
+  {
+   "id": "switch.rele_4",
+   "nimi": "Nosto-ovi-ohjaus",
+   "valoksi": false,
+   "kielto": "a"
+  },
+  {
+   "id": "switch.rele_4",
+   "nimi": "Portin avaaja",
+   "valoksi": false,
+   "kielto": "a"
+  },
+  {
+   "id": "switch.rele_4",
+   "nimi": "Garage opener",
+   "valoksi": false,
+   "kielto": "a"
+  },
+  {
+   "id": "switch.rele_4",
+   "nimi": "Heater light",
+   "valoksi": false,
+   "kielto": "a"
+  },
+  {
+   "id": "switch.rele_4",
+   "nimi": "Kasteluventtiili",
+   "valoksi": false,
+   "kielto": "a"
+  },
+  {
+   "id": "switch.rele_4",
+   "nimi": "Sauna heater",
+   "valoksi": false,
+   "kielto": "a"
+  },
+  {
+   "id": "switch.rele_4",
+   "nimi": "Autotallin oven avaus",
+   "valoksi": false,
+   "kielto": "a"
+  },
+  {
+   "id": "switch.rele_4",
+   "nimi": "Kiuas",
+   "valoksi": true,
+   "kielto": "a"
+  },
+  {
+   "id": "switch.rele_4",
+   "nimi": "Kiuas valo",
+   "valoksi": true,
+   "kielto": "a"
+  },
+  {
+   "id": "switch.rele_4",
+   "nimi": "Laturin valo",
+   "valoksi": true,
+   "kielto": "a"
+  },
+  {
+   "id": "switch.rele_4",
+   "nimi": "Heater light",
+   "valoksi": true,
+   "kielto": "a"
+  },
+  {
+   "id": "switch.rele_4",
+   "nimi": "Sähköauto",
+   "valoksi": true,
+   "kielto": "a"
+  },
+  {
+   "id": "switch.rele_4",
+   "nimi": "Tallin ovenavaaja",
+   "valoksi": true,
+   "kielto": "a"
+  },
+  {
+   "id": "switch.rele_4",
+   "nimi": "Ulko-ovi",
+   "valoksi": false,
+   "kielto": "b"
+  },
+  {
+   "id": "switch.rele_4",
+   "nimi": "Ulko-ovi",
+   "valoksi": true,
+   "kielto": null
+  },
+  {
+   "id": "light.rele_4",
+   "nimi": "Ulko-ovi",
+   "valoksi": false,
+   "kielto": null
+  },
+  {
+   "id": "switch.rele_4",
+   "nimi": "Ulko-oven valo",
+   "valoksi": false,
+   "kielto": "b"
+  },
+  {
+   "id": "switch.rele_4",
+   "nimi": "Ulko-oven valo",
+   "valoksi": true,
+   "kielto": null
+  },
+  {
+   "id": "light.rele_4",
+   "nimi": "Ulko-oven valo",
+   "valoksi": false,
+   "kielto": null
+  },
+  {
+   "id": "switch.rele_4",
+   "nimi": "Autotallin portin valot",
+   "valoksi": false,
+   "kielto": "b"
+  },
+  {
+   "id": "switch.rele_4",
+   "nimi": "Autotallin portin valot",
+   "valoksi": true,
+   "kielto": null
+  },
+  {
+   "id": "light.rele_4",
+   "nimi": "Autotallin portin valot",
+   "valoksi": false,
+   "kielto": null
+  },
+  {
+   "id": "switch.rele_4",
+   "nimi": "Autotalli",
+   "valoksi": false,
+   "kielto": "b"
+  },
+  {
+   "id": "switch.rele_4",
+   "nimi": "Autotalli",
+   "valoksi": true,
+   "kielto": null
+  },
+  {
+   "id": "light.rele_4",
+   "nimi": "Autotalli",
+   "valoksi": false,
+   "kielto": null
+  },
+  {
+   "id": "switch.rele_4",
+   "nimi": "Sauna",
+   "valoksi": false,
+   "kielto": "b"
+  },
+  {
+   "id": "switch.rele_4",
+   "nimi": "Sauna",
+   "valoksi": true,
+   "kielto": null
+  },
+  {
+   "id": "light.rele_4",
+   "nimi": "Sauna",
+   "valoksi": false,
+   "kielto": null
+  },
+  {
+   "id": "switch.rele_4",
+   "nimi": "Saunan valo",
+   "valoksi": false,
+   "kielto": "b"
+  },
+  {
+   "id": "switch.rele_4",
+   "nimi": "Saunan valo",
+   "valoksi": true,
+   "kielto": null
+  },
+  {
+   "id": "light.rele_4",
+   "nimi": "Saunan valo",
+   "valoksi": false,
+   "kielto": null
+  },
+  {
+   "id": "switch.rele_4",
+   "nimi": "Löyly",
+   "valoksi": false,
+   "kielto": "b"
+  },
+  {
+   "id": "switch.rele_4",
+   "nimi": "Löyly",
+   "valoksi": true,
+   "kielto": null
+  },
+  {
+   "id": "light.rele_4",
+   "nimi": "Löyly",
+   "valoksi": false,
+   "kielto": null
+  },
+  {
+   "id": "switch.rele_4",
+   "nimi": "Löylyhuoneen valo",
+   "valoksi": false,
+   "kielto": "b"
+  },
+  {
+   "id": "switch.rele_4",
+   "nimi": "Löylyhuoneen valo",
+   "valoksi": true,
+   "kielto": null
+  },
+  {
+   "id": "light.rele_4",
+   "nimi": "Löylyhuoneen valo",
+   "valoksi": false,
+   "kielto": null
+  },
+  {
+   "id": "switch.rele_4",
+   "nimi": "Garage door light",
+   "valoksi": false,
+   "kielto": "b"
+  },
+  {
+   "id": "switch.rele_4",
+   "nimi": "Garage door light",
+   "valoksi": true,
+   "kielto": null
+  },
+  {
+   "id": "light.rele_4",
+   "nimi": "Garage door light",
+   "valoksi": false,
+   "kielto": null
+  },
+  {
+   "id": "switch.rele_4",
+   "nimi": "Nosto-oven valo",
+   "valoksi": false,
+   "kielto": "b"
+  },
+  {
+   "id": "switch.rele_4",
+   "nimi": "Nosto-oven valo",
+   "valoksi": true,
+   "kielto": null
+  },
+  {
+   "id": "light.rele_4",
+   "nimi": "Nosto-oven valo",
+   "valoksi": false,
+   "kielto": null
+  },
+  {
+   "id": "switch.rele_4",
+   "nimi": "Kahvinkeitin",
+   "valoksi": false,
+   "kielto": null
+  },
+  {
+   "id": "switch.rele_4",
+   "nimi": "Joulukuusi",
+   "valoksi": false,
+   "kielto": null
+  },
+  {
+   "id": "switch.rele_4",
+   "nimi": "Radio",
+   "valoksi": false,
+   "kielto": null
+  },
+  {
+   "id": "switch.rele_4",
+   "nimi": "Takan valo",
+   "valoksi": false,
+   "kielto": null
+  },
+  {
+   "id": "switch.rele_4",
+   "nimi": "Kaapin ovivalo",
+   "valoksi": false,
+   "kielto": null
+  },
+  {
+   "id": "switch.rele_4",
+   "nimi": "Kaapinovi",
+   "valoksi": false,
+   "kielto": null
+  },
+  {
+   "id": "switch.rele_4",
+   "nimi": "Olohuoneen valo",
+   "valoksi": false,
+   "kielto": null
+  },
+  {
+   "id": "switch.rele_4",
+   "nimi": "Kivilamppu",
+   "valoksi": false,
+   "kielto": null
+  },
+  {
+   "id": "switch.rele_4",
+   "nimi": "Tuuletin",
+   "valoksi": false,
+   "kielto": null
+  },
+  {
+   "id": "switch.rele_4",
+   "nimi": "Pistorasia",
+   "valoksi": false,
+   "kielto": null
+  },
+  {
+   "id": "switch.rele_4",
+   "nimi": "Suihkulähde",
+   "valoksi": false,
+   "kielto": null
+  },
+  {
+   "id": "switch.rele_4",
+   "nimi": "Teatteri",
+   "valoksi": false,
+   "kielto": null
+  },
+  {
+   "id": "switch.rele_4",
+   "nimi": "Theater",
+   "valoksi": false,
+   "kielto": null
+  },
+  {
+   "id": "switch.rele_4",
+   "nimi": "Vaasi",
+   "valoksi": false,
+   "kielto": null
+  },
+  {
+   "id": "switch.rele_4",
+   "nimi": "Puhallin",
+   "valoksi": false,
+   "kielto": null
+  },
+  {
+   "id": "light.rele_4",
+   "nimi": "Kiuas",
+   "valoksi": false,
+   "kielto": "a"
+  },
+  {
+   "id": "light.rele_4",
+   "nimi": "Lattialämpö",
+   "valoksi": false,
+   "kielto": "a"
+  },
+  {
+   "id": "light.rele_4",
+   "nimi": "Laturi",
+   "valoksi": false,
+   "kielto": "a"
+  },
+  {
+   "id": "light.rele_4",
+   "nimi": "Liesi",
+   "valoksi": false,
+   "kielto": "a"
+  },
+  {
+   "id": "light.rele_4",
+   "nimi": "Jääkaappi",
+   "valoksi": false,
+   "kielto": "a"
+  },
+  {
+   "id": "light.rele_4",
+   "nimi": "Palovaroitin",
+   "valoksi": false,
+   "kielto": "a"
+  },
+  {
+   "id": "light.rele_4",
+   "nimi": "Ovenavaaja",
+   "valoksi": false,
+   "kielto": "a"
+  },
+  {
+   "id": "light.rele_4",
+   "nimi": "Heater light",
+   "valoksi": false,
+   "kielto": null
+  },
+  {
+   "id": "light.rele_4",
+   "nimi": "Kiukaan valo",
+   "valoksi": false,
+   "kielto": null
+  },
+  {
+   "id": "light.rele_4",
+   "nimi": "Lieden valo",
+   "valoksi": false,
+   "kielto": null
+  },
+  {
+   "id": "light.rele_4",
+   "nimi": "Jääkaapin valo",
+   "valoksi": false,
+   "kielto": null
+  },
+  {
+   "id": "light.rele_4",
+   "nimi": "Saunan valo",
+   "valoksi": false,
+   "kielto": null
+  },
+  {
+   "id": "light.rele_4",
+   "nimi": "Ulko-oven valo",
+   "valoksi": false,
+   "kielto": null
+  },
+  {
+   "id": "light.rele_4",
+   "nimi": "Lämmin valo",
+   "valoksi": false,
+   "kielto": null
+  },
+  {
+   "id": "light.rele_4",
+   "nimi": "Kaapin led",
+   "valoksi": false,
+   "kielto": null
+  },
+  {
+   "id": "light.rele_4",
+   "nimi": "Eteinen",
+   "valoksi": false,
+   "kielto": null
+  },
+  {
+   "id": "switch.ulko_ovi",
+   "nimi": "",
+   "valoksi": false,
+   "kielto": "b"
+  },
+  {
+   "id": "switch.ulko_oven_valo",
+   "nimi": "",
+   "valoksi": false,
+   "kielto": "b"
+  },
+  {
+   "id": "switch.autotallin_portin_valot",
+   "nimi": "",
+   "valoksi": false,
+   "kielto": "b"
+  },
+  {
+   "id": "switch.etuoven_lukko",
+   "nimi": "",
+   "valoksi": false,
+   "kielto": "a"
+  },
+  {
+   "id": "switch.halytin",
+   "nimi": "",
+   "valoksi": false,
+   "kielto": "a"
+  },
+  {
+   "id": "switch.lammitys",
+   "nimi": "",
+   "valoksi": false,
+   "kielto": "a"
+  },
+  {
+   "id": "switch.olohuoneen_lammitin",
+   "nimi": "",
+   "valoksi": false,
+   "kielto": "a"
+  },
+  {
+   "id": "switch.jaakaappi",
+   "nimi": "",
+   "valoksi": false,
+   "kielto": "a"
+  },
+  {
+   "id": "switch.lamminvesivaraaja",
+   "nimi": "",
+   "valoksi": false,
+   "kielto": "a"
+  },
+  {
+   "id": "switch.ilmalampopumppu",
+   "nimi": "",
+   "valoksi": false,
+   "kielto": "a"
+  },
+  {
+   "id": "switch.front_door_lock",
+   "nimi": "",
+   "valoksi": false,
+   "kielto": "a"
+  },
+  {
+   "id": "switch.lattialampo_kylpyhuone",
+   "nimi": "",
+   "valoksi": false,
+   "kielto": "a"
+  },
+  {
+   "id": "switch.sahkoauto",
+   "nimi": "",
+   "valoksi": false,
+   "kielto": "a"
+  },
+  {
+   "id": "switch.kiuas_light",
+   "nimi": "",
+   "valoksi": false,
+   "kielto": "a"
+  },
+  {
+   "id": "light.kiuas",
+   "nimi": "",
+   "valoksi": false,
+   "kielto": "a"
+  },
+  {
+   "id": "light.lammitys",
+   "nimi": "",
+   "valoksi": false,
+   "kielto": "a"
+  },
+  {
+   "id": "light.ulko_ovi",
+   "nimi": "",
+   "valoksi": false,
+   "kielto": null
+  },
+  {
+   "id": "light.sauna",
+   "nimi": "",
+   "valoksi": false,
+   "kielto": null
+  },
+  {
+   "id": "light.kiukaan_valo",
+   "nimi": "",
+   "valoksi": false,
+   "kielto": null
+  },
+  {
+   "id": "switch.takan_valo",
+   "nimi": "",
+   "valoksi": false,
+   "kielto": null
+  },
+  {
+   "id": "switch.kahvinkeitin",
+   "nimi": "",
+   "valoksi": false,
+   "kielto": null
+  },
+  {
+   "id": "switch.kiuas",
+   "nimi": "Seinävalo",
+   "valoksi": true,
+   "kielto": "a"
+  },
+  {
+   "id": "switch.sahko_x",
+   "nimi": "Sa\u0308hko\u0308auto",
+   "valoksi": false,
+   "kielto": "a"
+  }
+ ]
+}

@@ -2,39 +2,72 @@
 
 Sopimus: klevra-home `docs/suunnitelmat/KOTONA-POISSA-LAITTEET-2912.md`. HA-kerros: poissalaitteet_ha.py.
 🔴 VANHAT ASETUKSET ENNALLAAN: kun `sammutus` on None eikä `paalla`- ja `ei_muutu`-listoissa ole mitään, tätä koodia ei ajeta lähdössä, ja saapuminen on pois.
+🔴 Lisäosa on viimeinen este: se ei luota palvelimen tarkistukseen.
 🔴 EI KOSKAAN lukkoja, ovia, hälyttimiä, venttiileitä, kiuasta, lämmitystä, laturia eikä kylmälaitteita. Palvelimella on sama sääntö (poissaLaitteet.js).
 """
 import copy
+import json
+import logging
+import pathlib
 import re
+import unicodedata
+
+_LOGGER = logging.getLogger(__name__)
 
 KYKY = 1                      # kuvauksen `laitteet_tuki`: palvelin ja sovellus tunnistavat ominaisuuden tästä, ei versiosta
 KOKEILU_S = 60
 SEURANTA_S = 10
 PALAUTUS_YRITYS_S = 600       # laite, joka ei vastaa palautuksessa (HA käynnistyy): näin kauan yritetään
 TUORE_S = 600                 # vanhempi «kotona»-tieto ei sytytä valoja: se on voinut odottaa kodin paluuta
-UUDET = {"sammutus": None, "paalla": [], "ei_muutu": [], "paalla_pimealla": False,
+UUDET = {"sammutus": None, "paalla": [], "ei_muutu": [], "paalla_pimealla": False, "valoksi": [],
          "tulo": {"paalla": False, "valot": [], "pimealla": True, "kuka": "ensimmainen", "sammuu_min": None}}
 DOMAINIT = ("light", "switch")
 ID = re.compile(r"(light|switch)\.[a-z0-9_]{1,200}")
 
-# Nimestä tai tunnuksesta. Sama lista palvelimella (poissaLaitteet.js KIELLETTY): muuta molempiin.
-# Ovet ja portit koskevat vain kytkimiä: valo nimeltä «Ulko-ovi» on oven valo. Kiuas, lämmitys, laturi ja kylmälaite kielletään myös valona näkyvästä releestä.
-OVI = re.compile(r"\b((?!\w*(?:kaap|laatik))\w*ov(?:i|en|et)|\w*port(?:ti|in)|gate|garage|door)\b")
-KIELLETTY = re.compile(
-    r"\b(\w*lukko|\w*lukon|\w*lukitus|lock|locks|doorlock|deadbolt|\w*häly\w*|\w*haly(?:t|tin|ttimen)\w*|alarm|siren|sireen\w*|sireeni\w*"
-    r"|\w*venttiil\w*|valve|\w*sulku\w*|kiuas|kiuka\w*|sauna heater|\w*lämm(?:ity|in|ön|it)\w*|\w*lamm(?:ity|in|on|it)\w*|heat\w*|heater|\w*patteri\w*|radiator|\w*termosta\w*|thermostat|\w*varaaja\w*|boiler|\w*pumppu|\w*pumpun|pump"
-    r"|\w*laturi\w*|charger|charging|wallbox|\w*lataus\w*|\w*latauks\w*|evse|\w*jääkaap\w*|\w*jaakaap\w*|\w*pakast\w*|\w*kylmiö|fridge|freezer|refrigerator|kylmäkaap\w*)\b")
-VALO = re.compile(r"\b(\w*valo|\w*valot|\w*valon|\w*lamppu|\w*lampun|light|lights|lamp|led|\w*valaisin|\w*valaistus)\b")
+# ── Kielletyt nimet ──
+# Sanat ovat tiedostossa poissalaitteet-sanat.json, joka on tavulleen sama palvelimella (src/data). Kummankin testi vaatii tiivisteen SANAT_SHA256.
+# a = aina kielletyt (kiuas, lukko, hälytin, vesi, laturi, liesi, lämmitys, kylmälaite, ovenavaaja), b = paikat (ovi, portti, autotalli, sauna), valo = valosanat.
+SANAT_TIEDOSTO = "poissalaitteet-sanat.json"
+SANAT_SHA256 = "85bb6e024159e7f4d028e9136a75413df13674aa2fd066b5fa623f4c624f975e"
+
+
+def _lue_sanat():
+    """Moduulin omalla lataajalla: tiedosto luetaan tuonnissa kuten koodi. None = lista puuttuu tai on rikki."""
+    try:
+        d = json.loads(__spec__.loader.get_data(str(pathlib.Path(__file__).with_name(SANAT_TIEDOSTO))))
+        return d if all(isinstance(x, str) for r in ("a", "b", "valo") for k in ("sana", "alku", "loppu", "osa", "lauseet") for x in d[r][k]) else None
+    except Exception:  # noqa: BLE001 – rikkinäinen lista ei estä Klevraa käynnistymästä, mutta yhtäkään laitetta ei silloin ohjata
+        _LOGGER.error("Klevra: tiedostoa %s ei voitu lukea. Kotona/Poissa-laitteita ei ohjata.", SANAT_TIEDOSTO)
+        return None
+
+
+SANAT = _lue_sanat()
 
 
 def sanat(*osat):
-    return re.sub(r"[^a-z0-9åäö]+", " ", " ".join(str(x or "") for x in osat).lower()).strip()
+    """Pienet kirjaimet, ä=a, ö=o ja å=a. Muu kuin a–z ja 0–9 erottaa sanat."""
+    s = unicodedata.normalize("NFKD", " ".join(str(x or "") for x in osat).lower())
+    return re.sub(r"[^a-z0-9]+", " ", re.sub("[\u0300-\u036f]", "", s)).split()
 
 
-def nimi_kieltaa(eid, nimi=""):
-    """Viittaako nimi tai tunnus kiellettyyn laitteeseen? «Ulko-oven valo» on valo. Puhdas."""
-    s = sanat(eid.split(".", 1)[-1], nimi)
-    return bool(KIELLETTY.search(s) or (eid.startswith("switch.") and OVI.search(s))) and not VALO.search(s)
+def _osuu(ryhma, idt):
+    def yksi(x):
+        return not any(e in x for e in ryhma.get("ei_osa", ())) and (
+            x in ryhma["sana"] or x.startswith(tuple(ryhma["alku"])) or x.endswith(tuple(ryhma["loppu"])) or any(o in x for o in ryhma["osa"]))
+
+    teksti = f" {' '.join(idt)} "
+    return any(yksi(x) for x in idt) or any(f" {l} " in teksti for l in ryhma["lauseet"])
+
+
+def nimen_kielto(eid, nimi="", valoksi=False):
+    """"a", "b" tai None. Kytkimellä a kieltää aina ja b, ellei käyttäjä ole merkinnyt kytkintä valoksi. 🔴 Kytkimen nimessä oleva valosana ei salli
+    mitään: «Kiuas ja valot» sammuttaisi kiukaan. Valolla a kieltää, ellei nimessä ole valosanaa, eikä b kiellä. Puhdas."""
+    if SANAT is None:
+        return "a"
+    s, valo = sanat(eid.split(".", 1)[-1], nimi), eid.startswith("light.")
+    if _osuu(SANAT["a"], s) and not (valo and _osuu(SANAT["valo"], s)):
+        return "a"
+    return "b" if not valo and not valoksi and _osuu(SANAT["b"], s) else None
 
 
 class LaiteVirhe(Exception):
@@ -86,6 +119,10 @@ def tarkista(k, v):
     if k == "paalla":
         return _kirkkaudet(v)
     if k == "ei_muutu":
+        return _idt(v, 100)
+    if k == "valoksi":             # kytkimet, jotka käyttäjä on merkinnyt valoiksi: palvelin laskee listan
+        if any(not e.startswith("switch.") for e in _idt(v, 100)):
+            raise _ei()
         return _idt(v, 100)
     if k == "paalla_pimealla":
         return _totuus(v)

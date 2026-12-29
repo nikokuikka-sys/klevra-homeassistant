@@ -401,6 +401,7 @@ HUONEEN_VALOT_OHITA_MAX = 50   # huoneen_valot: Varttivahdin ohitettavien valoje
 # saunan anturi ei pidä saunatilaa päällä, Kotona/Poissa kertoo edellisen vaihtonsa.
 # 1.172.0 (Niko 28.12.2026 klo 23.39, HALLINTA 138 ennallaan; 1.171.0 on päivitysjonon ja nopeusmittauksen): Kotona/Poissa-laitteet (poissalaitteet.py):
 # mitä sammuu, jää päälle ja syttyy, «Kokeile» ja palautus, kuvauksen laitteet_tuki, siirtyma ja kokeilu; läsnäolon tapahtuma-aika ja lasnaolo_poista;
+# kielletyt laitteet yhteisestä sanalistasta (poissalaitteet-sanat.json) ja käyttäjän valoiksi merkitsemät kytkimet (`valoksi`);
 # henkilön seuraajan tunnus (`source`) ei lähde, kun lähteen laji on mukana.
 LISAOSA_VERSIO = "1.172.0"
 #    HALLINTA 82 (Home 7, Home 1 18.12.2026; versionumero annetaan julkaisussa): lataus_aikataulu – laturin älylataus kotona

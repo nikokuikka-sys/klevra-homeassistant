@@ -125,8 +125,9 @@ class PoissaLaitteet:
                 kay(o.talteen())
         return ulos
 
-    def kielletty(self, eid, releet=None, syvyys=0):
-        """Saako tätä valita tai ohjata täällä? Tuntematon laite ei kelpaa."""
+    def kielletty(self, eid, releet=None, syvyys=0, valoksi=None):
+        """Onko laite kielletty täällä? Tuntematon laite on. `valoksi` = käyttäjän valoiksi merkitsemät kytkimet (oletus: tallennetut)."""
+        valoksi = self._k().asetukset["valoksi"] if valoksi is None else valoksi
         if not isinstance(eid, str) or not P.ID.fullmatch(eid):
             return True
         releet = self._releet() if releet is None else releet
@@ -134,13 +135,13 @@ class PoissaLaitteet:
         if s is None and rivi is None:
             return True
         nimi = (s.attributes.get("friendly_name") if s is not None else None) or getattr(rivi, "name", None) or getattr(rivi, "original_name", None) or ""
-        if eid in releet or P.nimi_kieltaa(eid, nimi) or (rivi is not None and rivi.entity_category is not None):
+        if eid in releet or P.nimen_kielto(eid, nimi, eid in valoksi) or (rivi is not None and rivi.entity_category is not None):
             return True
         if any(suojatut.estaa(self.hass, eid, p) for p in ("turn_on", "turn_off")):
             return True
         if any(e in releet for e in self._samat([eid]) - {eid}):
             return True
-        return syvyys < 4 and any(self.kielletty(j, releet, syvyys + 1) for j in self._jasenet(eid))
+        return syvyys < 4 and any(self.kielletty(j, releet, syvyys + 1, valoksi) for j in self._jasenet(eid))
 
     def himmentyy(self, eid):
         """True / False / None (tilaa ei ole juuri nyt)."""
@@ -153,12 +154,12 @@ class PoissaLaitteet:
         return any(str(getattr(x, "value", x)) not in ("onoff", "unknown") for x in m)
 
     def tarkista(self, uudet, vanhat):
-        """Laitesääntö ennen tallennusta. 🔴 Jo valittu laite, joka on hetken poissa kodista, ei kaada tallennusta; kielletty kaataa aina."""
+        """Laitesääntö ennen tallennusta. 🔴 Jo tallennettu laite ei kaada muuta tallennusta, vaikka se olisi kielletty tai poissa kodista:
+        se ei saa komentoja, ja siirtymä kertoo syyn (`_rivi`: ei_sallittu). Uusi kielletty laite hylätään."""
         P.ristiriita(uudet)
         ennen, releet = {e for e, _ in P.valitut(vanhat)}, self._releet()
         for eid, kirkkaus in P.valitut(uudet):
-            poissa = self.hass.states.get(eid) is None and self._rekisteri(eid) is None
-            if (poissa and (eid not in ennen or P.nimi_kieltaa(eid) or eid in releet)) or (not poissa and self.kielletty(eid, releet)):
+            if eid not in ennen and self.kielletty(eid, releet, valoksi=uudet["valoksi"]):
                 raise P.LaiteVirhe("laite_ei_sallittu", eid)
             if kirkkaus is not None and self.himmentyy(eid) is False:
                 raise P.LaiteVirhe("kirkkaus_ei_kelpaa", eid)

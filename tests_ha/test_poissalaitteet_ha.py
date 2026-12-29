@@ -309,6 +309,43 @@ async def test_myohemmin_kielletyksi_muuttunut_ei_saa_komentoa(hass, talo):
     assert talo.lamput.kutsut == [] and rivit(talo) == {"switch.rele": ("paalle", "ei_sallittu", None)}
 
 
+async def test_tallennettu_kielletty_ei_kaada_muuta_tallennusta(hass, talo):
+    """Lista tiukkenee päivityksessä: vanha valinta jää, mutta laite ei saa yhtään komentoa. Uusi kielletty hylätään yhä."""
+    talo.lamput.lisaa("switch.rele", "off", friendly_name="Radio"), talo.lamput.lisaa("switch.toinen", "off", friendly_name="Kiuas")
+    await talo.aseta({"paalla": [{"id": "switch.rele", "kirkkaus": None}]})
+    talo.lamput.lisaa("switch.rele", "off", friendly_name="Kiuas")
+    await talo.aseta({"ei_muutu": [B], "tulo": TULO})
+    assert talo.k.asetukset["ei_muutu"] == [B] and talo.k.asetukset["paalla"][0]["id"] == "switch.rele"
+    with pytest.raises(P.LaiteVirhe, match="laite_ei_sallittu") as v:
+        await talo.aseta({"ei_muutu": [B, "switch.toinen"]})
+    assert v.value.kohde == "switch.toinen"
+    await lahto(hass, talo)
+    assert all(x[0] != "switch.rele" for x in talo.lamput.kutsut) and rivit(talo)["switch.rele"] == ("paalle", "ei_sallittu", None)
+
+
+async def test_paikkakytkin_vain_valoksi_merkittyna(hass, talo):
+    """Merkintä on voimassa samassa tallennuksessa, koskee myös ryhmän jäseniä, ja sen poisto estää komennot heti."""
+    talo.lamput.lisaa("switch.rele", "on", friendly_name="Ulko-oven valo"), talo.lamput.lisaa("switch.kiuas", "on", friendly_name="Kiuas ja valot")
+    talo.lamput.lisaa("light.piha", "on", entity_id=[A, "switch.rele"]), talo.lamput.lisaa("light.sekaisin", "on", entity_id=[A, "switch.kiuas"])
+    valitut = lambda *x: {"sammutus": "valitut", "valot": list(x)}
+    for x in ("switch.rele", "light.piha"):
+        with pytest.raises(P.LaiteVirhe, match="laite_ei_sallittu"):
+            await talo.aseta(valitut(x))
+    for x in ("switch.kiuas", "light.sekaisin"):             # merkintä ei salli kiuasta
+        with pytest.raises(P.LaiteVirhe, match="laite_ei_sallittu"):
+            await talo.aseta({**valitut(x), "valoksi": ["switch.kiuas"]})
+    assert talo.k.asetukset["valoksi"] == []
+    await talo.aseta({**valitut("switch.rele", "light.piha"), "valoksi": ["switch.rele"]})
+    await lahto(hass, talo)
+    assert talo.lamput.tila("switch.rele")[0] == "off" and rivit(talo)["switch.rele"] == ("pois", "ok", None)
+    await tulo(hass, talo)
+    talo.lamput.lisaa("switch.rele", "on", friendly_name="Ulko-oven valo")
+    await talo.aseta({"valoksi": []})                        # merkintä yksinään: tallennettu valinta ei kaada sitä
+    n = len(talo.lamput.kutsut)
+    await lahto(hass, talo)
+    assert all(x[0] != "switch.rele" for x in talo.lamput.kutsut[n:]) and rivit(talo)["switch.rele"] == ("pois", "ei_sallittu", None)
+
+
 async def test_poissa_oleva_valittu_laite_ei_kaada_tallennusta(hass, talo):
     await talo.aseta({"paalla": [{"id": A, "kirkkaus": 30}]})
     hass.states.async_remove(A)
