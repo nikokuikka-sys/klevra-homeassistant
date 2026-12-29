@@ -80,6 +80,13 @@ def lisayksen_tulos(t):
     return "ei_lisatty" if re.match(r"Added (?:0|-\d+) ", teksti) else "lisatty"
 
 
+def nimeksi(nimi):
+    nimi = " ".join(nimi.split()) if isinstance(nimi, str) else ""
+    if not 1 <= len(nimi) <= NIMI_MAX or not nimi.isprintable():
+        raise HakuVirhe("nimi_ei_kelpaa")
+    return nimi
+
+
 class Kirjasto:
     """Yksi pyyntö. Kaikki komennot kulkevat Home Assistantin Music Assistant -integraation omalla yhteydellä."""
 
@@ -116,14 +123,22 @@ class Kirjasto:
         return t if isinstance(t, dict) else {}
 
     async def _lisaa(self, lista, uri):
-        t = await self.mass.send_command("music/playlists/add_playlist_tracks", db_playlist_id=LISTA.match(lista).group(1), uris=[uri])
+        return await self._seuraa(await self.mass.send_command("music/playlists/add_playlist_tracks", db_playlist_id=LISTA.match(lista).group(1), uris=[uri]))
+
+    async def uusi_nimi(self, nimi):
+        if any(x["nimi"].casefold() == nimi.casefold() for x in await self.listat()):          # myös uusinta, kun edellinen vastaus ei ehtinyt perille
+            raise HakuVirhe("nimi_varattu")
+
+    async def _seuraa(self, t):
+        """Lisäyksen tehtävä → {tulos, maara?, tehtava?}."""
         if not isinstance(t, dict) or not TEHTAVA.match(str(t.get("id"))):       # vanha Music Assistant palaa vasta lisättyään
             return {"tulos": "lisatty"}
         loppu = asyncio.get_running_loop().time() + SEURANTA_S
         while (tulos := lisayksen_tulos(t)) == "kesken" and asyncio.get_running_loop().time() < loppu:
             await asyncio.sleep(KYSELY_S)
             t = {**await self._tehtava(t["id"]), "id": t["id"]}
-        return {"tulos": tulos, **({"tehtava": t["id"]} if tulos == "kesken" else {})}
+        maara = re.match(r"Added (\d+) ", str(t.get("progress_text") or "")) if tulos == "lisatty" else None
+        return {"tulos": tulos, **({"tehtava": t["id"]} if tulos == "kesken" else {}), **({"maara": int(maara.group(1))} if maara else {})}
 
     async def _luo(self, nimi):
         """(lista, Spotifyn tila). Spotifyyn, jos se onnistuu, muuten Music Assistantiin."""
@@ -149,9 +164,7 @@ class Kirjasto:
         if teko not in ("suosikki", "listalle", "uusi") or (kappale is None and (teko != "uusi" or uri is not None)):
             raise HakuVirhe("kappale_ei_kelpaa")
         if teko == "uusi":
-            nimi = " ".join(nimi.split()) if isinstance(nimi, str) else ""
-            if not 1 <= len(nimi) <= NIMI_MAX or not nimi.isprintable():
-                raise HakuVirhe("nimi_ei_kelpaa")
+            nimi = nimeksi(nimi)
         if self.mass is None:
             raise HakuVirhe("musiikki_ei_valmis")
         await self._avaa()
@@ -165,14 +178,12 @@ class Kirjasto:
             except TimeoutError:
                 return {"tulos": "kesken", "spotify": self.spotify}
             return {"tulos": "lisatty", "spotify": self.spotify}
-        listat = await self.listat()
         if teko == "listalle":
-            lista = next((x for x in listat if x["uri"] == tiedot.get("lista")), None)
+            lista = next((x for x in await self.listat() if x["uri"] == tiedot.get("lista")), None)
             if lista is None:
                 raise HakuVirhe("lista_ei_loydy")
             return {**await self._lisaa(lista["uri"], kappale), "lista": lista, "spotify": self.spotify}
-        if any(x["nimi"].casefold() == nimi.casefold() for x in listat):          # myös uusinta, kun edellinen vastaus ei ehtinyt perille
-            raise HakuVirhe("nimi_varattu")
+        await self.uusi_nimi(nimi)
         lista, tila = await self._luo(nimi)
         tulos = {"tulos": "lista_tehty"}
         if kappale:

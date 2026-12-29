@@ -1,7 +1,8 @@
 """🎵 KAPPALEIDEN HAKU JA SOITTOJONO (Niko 27.12.2026: «hakea kappaleita Klevrasta ja lisätä jonoon»).
 
 `musiikki_haku` {haku: 2–80 merkkiä, raja ≤ 25} → {ma, tulokset: [{uri, nimi, alarivi, laji, kuva|null}]}
-`musiikki_jono` {entity_id} → {nyt: {nimi, alarivi, tunnus, kuva|null, uri|null}|null, seuraavat: [sama muoto] (≤ 20), yhteensa}
+`musiikki_jono` {entity_id, raja?} → {nyt: {nimi, alarivi, tunnus, kuva|null, uri|null}|null, seuraavat: [sama muoto] (≤ 20, tai `raja` ≤ 100), yhteensa}
+  Kun `raja` on annettu, myös `varattu`: montako seuraavaa soitin on jo ladannut, eikä niitä voi siirtää (null = ei tiedossa).
 `musiikki_lista` {uri: soittolista tai albumi, alku, raja ≤ 50} → {ma, kappaleet: [{uri, nimi, alarivi, kesto_s|null, kuva|null}], alku, lisaa, yhteensa|null}
   Soittolistan alku (`alku` 0) kertoo myös `haettu` (Unix-sekunnit|null) ja `haku` ("kaynnissa"|"valmis"|"virhe"|null), ks. `Tuoreus`. `tuore: true` pyytää uuden haun.
 
@@ -20,7 +21,7 @@ from urllib.parse import urlsplit
 from .const import MEDIA_URI
 
 MA = "music_assistant"
-HAKU_MIN, HAKU_MAX, RAJA_MAX, SEURAAVIA = 2, 80, 25, 20
+HAKU_MIN, HAKU_MAX, RAJA_MAX, SEURAAVIA, JONOA_ENINTAAN = 2, 80, 25, 20, 100
 SIVU_MAX, ALKU_MAX, LISTA_S = 50, 20_000, 11
 AVAUS_S, PYYNTO_S, TUORE_S, LISTOJA, HAKUJA = 300, 20, 300, 200, 2
 RADIOT = "radiobrowser://"
@@ -257,6 +258,17 @@ async def lista(hass, tiedot):
             "yhteensa": None if lisaa or (alku and not v) else alku + len(v)}
 
 
+async def _varattu(hass, q, nyt):
+    """Montako seuraavaa kappaletta soitin on jo varannut, eikä niitä voi siirtää. None = ei tiedossa."""
+    from .jononmuutos import lukittu
+
+    try:
+        v = await _merkinta(hass).runtime_data.mass.send_command("player_queues/get", queue_id=q["queue_id"])
+        return max(0, lukittu(v) - nyt) if isinstance(nyt, int) else 0
+    except Exception:  # noqa: BLE001 — järjestys jää näkyviin, ja siirto kertoo itse esteen
+        return None
+
+
 async def jono(hass, tiedot, jaettu=None):
     from . import soittovuoro
 
@@ -266,6 +278,8 @@ async def jono(hass, tiedot, jaettu=None):
         raise HakuVirhe("soitin_ei_kelpaa")
     # Ryhmän jono on johtajalla.
     eid = s.johtaja(eid, jaettu or (lambda _e: True))
+
+    raja = min(max(int(tiedot["raja"]), 1), JONOA_ENINTAAN) if isinstance(tiedot.get("raja"), int) else SEURAAVIA
 
     async def kysy(**lisa):
         v = await hass.services.async_call(MA, "get_queue", {"entity_id": eid, **lisa}, blocking=True, return_response=True)
@@ -279,10 +293,11 @@ async def jono(hass, tiedot, jaettu=None):
     i = q.get("current_index")
     rivit = None
     try:
-        rivit = (await kysy(limit=SEURAAVIA, offset=i + 1 if isinstance(i, int) else 0)).get("queue_items")
+        rivit = (await kysy(limit=raja, offset=i + 1 if isinstance(i, int) else 0)).get("queue_items")
     except Exception:  # noqa: BLE001 — vanha Home Assistant ei tunne rajausta: vain seuraava kappale
         pass
     if rivit is None:
         rivit = [q.get("next_item")]
     maara = q.get("items")
-    return {"nyt": nyt, "seuraavat": [r for r in map(jonorivi, rivit[:SEURAAVIA]) if r], "yhteensa": maara if isinstance(maara, int) else 0}
+    return {"nyt": nyt, "seuraavat": [r for r in map(jonorivi, rivit[:raja]) if r], "yhteensa": maara if isinstance(maara, int) else 0,
+            **({"varattu": await _varattu(hass, q, i)} if "raja" in tiedot else {})}

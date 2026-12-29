@@ -18,4 +18,22 @@ Niko 29.12.2026 klo 10.45: «Rakenna Media mallikuvien mukaan», osa C. Koodi: `
 - **Tykkäyksen vienti Spotifyyn** tapahtuu Music Assistantissa taustalla, eikä se kerro epäonnistumista. Vastaus kertoo siksi lähteen tilan.
 - **Kappaleiden määrää** Music Assistant ei kerro lukematta koko listaa, joten sitä ei ole vastauksessa.
 
-Testit: `tests_ha/test_omatlistat_ha.py`. Kokeiltu 29.12.2026 myös oikealla Music Assistant 2.11.2 -palvelimella omilla listoilla. Spotifylla kokeilematta.
+## Soittojonon järjestys ja tallennus (osa D)
+
+Koodi: `custom_components/klevra/jononmuutos.py`. Muutokset kulkevat samalla kaistalla kuin listat.
+
+| Toiminto | Tiedot | Vastaus |
+|---|---|---|
+| `musiikki_jono` | `{entity_id, raja ≤ 100}` | entinen vastaus ja `varattu`: montako seuraavaa ei voi siirtää |
+| `musiikki_jono_tee` | `{teko: siirra, entity_id, tunnus, jalkeen \| null}` | `{siirretty}` |
+| `musiikki_jono_tee` | `{teko: tallenna, entity_id, nimi}` | kuten `uusi` ja `maara`: montako kappaletta tuli |
+
+Omat hylkäykset: `soitin_ei_kelpaa`, `kappale_ei_jonossa`, `jo_varattu`, `jono_tyhja`.
+
+- **Soivaa ja jo ladattua kappaletta ei voi siirtää.** Music Assistant ohittaa sellaisen siirron ääneti, joten raja (`last_locked_index`) tarkistetaan lisäosassa.
+- **Siirto kertoo kappaleen, jonka perään siirretään, ei paikan numeroa.** Kappaleen vaihtuminen raahauksen aikana ei siis siirrä väärää riviä.
+- **Koko jono tallentuu, myös jo soineet.** Sama kappale tulee listalle vain kerran.
+
+Testit: `tests_ha/test_jononmuutos_ha.py`, `tests_ha/test_omatlistat_ha.py`. Kokeiltu 29.12.2026 myös oikealla Music Assistant 2.11.2 -palvelimella omilla listoilla. Spotifylla kokeilematta.
+
+Järjestys ja tallennus kokeiltu 29.12.2026 oikealla Music Assistant 2.11.2 -palvelimella viiden tiedoston jonolla.

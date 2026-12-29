@@ -103,7 +103,7 @@ class Tehtavajako:
             return "kaiuttimet"
         if t.startswith("spotify_") or t in ("musiikki_kayttoonotto", "radio_aloita"):      # vahvistus vanhenee: ei hitaiden tehtävien perään
             return "spotify"
-        if t == "musiikki_omat_tee":        # 🎶 Spotify voi vastata hitaasti: ei muiden eteen
+        if t in ("musiikki_omat_tee", "musiikki_jono_tee"):        # 🎶 Spotify voi vastata hitaasti: ei muiden eteen
             return "lista"
         if t == "musiikkiajastus_tee":      # ⏰ «Lopeta» ja «Torkku» heti: herätys soi
             return "heratys"

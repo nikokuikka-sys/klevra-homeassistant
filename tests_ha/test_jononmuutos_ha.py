@@ -1,0 +1,145 @@
+"""🎉 Soittojonon järjestys ja tallennus soittolistaksi (jononmuutos.py). Jono siirtää kuten Music Assistant 2.11.2: mahdoton siirto ohitetaan ääneti."""
+import asyncio
+from types import SimpleNamespace as N
+
+import pytest
+from homeassistant.config_entries import ConfigEntryState
+from homeassistant.core import SupportsResponse
+from homeassistant.helpers import entity_registry as er
+from pytest_homeassistant_custom_component.common import MockConfigEntry
+
+from custom_components.klevra import hallinta, omatlistat as O, rinnakkain, spotify
+
+VIENTI = {"id": "a" * 32, "status": "success", "progress_text": "Added 3 item(s) to playlist", "logs": []}
+
+
+@pytest.fixture
+def koti(hass, monkeypatch):
+    e = MockConfigEntry(domain="music_assistant", unique_id="x")
+    e.add_to_hass(hass)
+    reg = er.async_get(hass)
+    kei, piilo = (reg.async_get_or_create("media_player", "music_assistant", x, suggested_object_id=x, config_entry=e).entity_id for x in ("keittio", "piilo"))
+    k = N(kei=kei, piilo=piilo, jono=list("abcdef"), q={"queue_id": "q1", "current_index": 1, "index_in_buffer": 2, "last_locked_index": 2, "items": 6}, kutsut=[],
+          vienti=VIENTI, uusi=lambda t: {"item_id": "9", "name": t["name"]})
+
+    async def komento(nimi, **t):
+        k.kutsut.append((nimi, t))
+        if nimi == "player_queues/get":
+            assert t == {"queue_id": "q1"}
+            return k.q
+        if nimi == "player_queues/items":
+            return [{"queue_item_id": x} for x in k.jono[t["offset"]:t["offset"] + t["limit"]]]
+        if nimi == "player_queues/move_item":
+            i = k.jono.index(t["queue_item_id"])
+            raja = k.q.get("last_locked_index", 2) + 1
+            uusi = raja if t["pos_shift"] == 0 else i + t["pos_shift"]
+            if raja <= uusi <= len(k.jono):
+                k.jono.insert(uusi, k.jono.pop(i))
+            return None
+        if nimi in ("player_queues/add_to_playlist", "tasks/get", "music/playlists/create_playlist"):
+            v = k.uusi(t) if nimi.endswith("create_playlist") else k.vienti
+            if isinstance(v, Exception):
+                raise v
+            return v
+        return {"config/providers": [{"domain": "spotify", "instance_id": "spotify--a", "status": "loaded"}],
+                "music/playlists/library_items": [{"item_id": "1", "name": "Juhlat", "is_editable": True, "provider_mappings": [{"provider_domain": "builtin", "provider_instance": "builtin"}]}],
+                "auth/me": None}[nimi]
+
+    async def get_queue(c):
+        return {kei: {"queue_id": k.q["queue_id"], "items": len(k.jono), "current_index": 1, "current_item": {"queue_item_id": "b", "name": "B"},
+                      **({"queue_items": [{"queue_item_id": x, "name": x} for x in k.jono[c.data["offset"]:][:c.data["limit"]]]} if "limit" in c.data else {})}}
+    # Home Assistant tuntee rajauksen vain uudemmissa versioissa: tässä kaava on avoin
+    hass.services.async_register("music_assistant", "get_queue", get_queue, supports_response=SupportsResponse.ONLY)
+    monkeypatch.setattr(O, "SEURANTA_S", .05)
+    monkeypatch.setattr(O, "KYSELY_S", .01)
+    e.runtime_data = N(mass=N(send_command=komento))
+    e.mock_state(hass, ConfigEntryState.LOADED)
+    hass.data[spotify.KYTKIN] = True
+    h = hallinta.Hallinta(hass, lambda x: x != piilo)
+
+    async def aja(teko, eid=kei, toiminto="musiikki_jono_tee", **t):
+        ok, v = await h.suorita(toiminto, {"teko": teko, "entity_id": eid, **t})
+        assert "SALAINEN" not in str(v)
+        return v if ok else v["syy"]
+    k.aja, k.nimet = aja, lambda n: [t for x, t in k.kutsut if x.endswith(n)]
+    yield k
+    e.mock_state(hass, ConfigEntryState.NOT_LOADED)
+
+
+@pytest.mark.parametrize("tunnus, jalkeen, tulos", [("f", None, "abcfde"), ("d", "f", "abcefd"), ("f", "d", "abcdfe"), ("e", "c", "abcedf"), ("d", "e", "abcedf")])
+async def test_siirto(koti, tunnus, jalkeen, tulos):
+    assert await koti.aja("siirra", tunnus=tunnus, jalkeen=jalkeen) == {"siirretty": True}
+    assert "".join(koti.jono) == tulos
+
+
+async def test_paikallaan_ei_siirry(koti):
+    """🔴 pos_shift 0 olisi Music Assistantille «ensimmäiseksi»."""
+    for tunnus, jalkeen in (("d", None), ("e", "d"), ("e", "e")):
+        assert await koti.aja("siirra", tunnus=tunnus, jalkeen=jalkeen) == {"siirretty": False}
+    assert "".join(koti.jono) == "abcdef" and not koti.nimet("move_item")
+
+
+async def test_varattu_ei_siirry(koti):
+    for tunnus, jalkeen in (("c", "e"), ("b", None), ("e", "b")):
+        assert await koti.aja("siirra", tunnus=tunnus, jalkeen=jalkeen) == "jo_varattu"
+    del koti.q["last_locked_index"]                       # vanha Music Assistant: soittimen lataama kappale on raja
+    assert await koti.aja("siirra", tunnus="c", jalkeen="e") == "jo_varattu"
+    assert not koti.nimet("move_item")
+    koti.q["last_locked_index"] = None                    # loppuun soinut jono: mikään ei ole varattu
+    assert await koti.aja("siirra", tunnus="c", jalkeen="b") == {"siirretty": False}
+
+
+async def test_kelvottomat(koti):
+    for t in ({"tunnus": "zz"}, {"tunnus": "d", "jalkeen": "zz"}, {"tunnus": "a"}, {"tunnus": None}, {"tunnus": "d", "jalkeen": 1}, {"tunnus": "d e"}):
+        assert await koti.aja("siirra", **t) == "kappale_ei_jonossa"
+    assert await koti.aja("tyhjenna", tunnus="d") == "kappale_ei_jonossa"
+    assert await koti.aja("siirra", eid=koti.piilo, tunnus="d") == "soitin_ei_kelpaa"
+    assert await koti.aja("siirra", eid="media_player.muu", tunnus="d") == "soitin_ei_kelpaa"
+    assert not koti.nimet("move_item")
+
+
+async def test_tallennus(koti):
+    v = await koti.aja("tallenna", nimi=" Juhlien  jono ")
+    assert v == {"tulos": "lisatty", "maara": 3, "spotify": "kunnossa", "lista": {"uri": "library://playlist/9", "nimi": "Juhlien jono", "lahde": "spotify", "kuva": None}}
+    assert koti.nimet("add_to_playlist") == [{"queue_id": "q1", "db_playlist_id": "9"}]
+    assert await koti.aja("tallenna", nimi="juhlat") == "nimi_varattu" and await koti.aja("tallenna", nimi=" ") == "nimi_ei_kelpaa"
+    assert len(koti.nimet("create_playlist")) == 1
+
+
+async def test_tyhja_jono_ei_tee_listaa(koti):
+    koti.q["items"] = 0
+    assert await koti.aja("tallenna", nimi="Uusi") == "jono_tyhja"
+    koti.q["queue_id"] = None
+    assert await koti.aja("tallenna", nimi="Uusi") == "jono_tyhja" and not koti.nimet("create_playlist")
+
+
+async def test_tallennus_kesken_ja_katkos(koti):
+    koti.vienti = {**VIENTI, "status": "running"}
+    v = await koti.aja("tallenna", nimi="Uusi")
+    assert (v["tulos"], v["maara"], v["tehtava"]) == ("kesken", None, "a" * 32)
+    koti.vienti = ValueError("SALAINEN")
+    v = await koti.aja("tallenna", nimi="Uusi 2")
+    assert (v["tulos"], v["maara"], v["lista"]["nimi"]) == ("lista_tehty", None, "Uusi 2")
+    koti.uusi = lambda _t: ConnectionError("SALAINEN")
+    assert await koti.aja("tallenna", nimi="Uusi 3") == "ei_varmaa"
+
+
+async def test_ilman_spotify_lupaa_music_assistantiin(koti, hass):
+    hass.data[spotify.KYTKIN] = False
+    v = await koti.aja("tallenna", nimi="Uusi")
+    assert v["lista"]["lahde"] == "ma" and koti.nimet("create_playlist") == [{"name": "Uusi"}]
+
+
+async def test_jono_kertoo_varatut(koti):
+    async def lue(**t):
+        return await koti.aja(None, toiminto="musiikki_jono", **t)
+    v = await lue(raja=2)
+    assert ([x["tunnus"] for x in v["seuraavat"]], v["varattu"], v["yhteensa"]) == (["c", "d"], 1, 6)
+    assert "varattu" not in await lue() and not [x for x in (await lue(raja=0))["seuraavat"][1:]]      # vanha palvelin saa entisen vastauksen
+    koti.q["queue_id"] = "q1"
+    koti.q["last_locked_index"] = 1
+    assert (await lue(raja=100))["varattu"] == 0
+
+
+async def test_oma_kaista():
+    assert rinnakkain.Tehtavajako.kaista({"toiminto": "musiikki_jono_tee"}) == "lista"

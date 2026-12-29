@@ -6607,6 +6607,14 @@ class Hallinta:
         except musiikkihaku.HakuVirhe as e:
             raise Hylatty(str(e)) from None
 
+    async def _musiikki_jono_tee(self, tiedot):
+        from . import jononmuutos, musiikkihaku
+
+        try:
+            return await jononmuutos.tee(self.hass, tiedot, self.jaettu)
+        except musiikkihaku.HakuVirhe as e:
+            raise Hylatty(str(e)) from None
+
     async def _musiikki_omat_tee(self, tiedot):
         from . import musiikkihaku, omatlistat
 

@@ -135,7 +135,7 @@ async def test_vain_oma_lista(koti):
 
 async def test_uusi_lista_spotifyyn(koti):
     v = await koti.aja(teko="uusi", nimi="  Uusi   lista ", uri=KAPPALE)
-    assert v == {"tulos": "lisatty", "lista": {"uri": "library://playlist/9", "nimi": "Uusi lista", "lahde": "spotify", "kuva": None}, "spotify": "kunnossa"}
+    assert v == {"tulos": "lisatty", "maara": 1, "lista": {"uri": "library://playlist/9", "nimi": "Uusi lista", "lahde": "spotify", "kuva": None}, "spotify": "kunnossa"}
     assert koti.nimet("create_playlist") == [{"name": "Uusi lista", "provider_instance_or_domain": "spotify--a", "strict_provider_instance": True}]
     assert await koti.aja(teko="uusi", nimi="iltalista") == "nimi_varattu"
 
