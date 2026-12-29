@@ -125,6 +125,10 @@ class PoissaLaitteet:
                 kay(o.talteen())
         return ulos
 
+    def _puu(self, eid, syvyys=0):
+        """Laite ja sen ryhmän kaikki jäsenet, myös sisäkkäisten ryhmien."""
+        return [eid, *(x for j in (self._jasenet(eid) if syvyys < 4 else ()) for x in self._puu(j, syvyys + 1))]
+
     def _kopion_kytkimet(self, eid):
         """Kytkin, jonka kopio (switch_as_x) tämä on. Kopion oma asetus kertoo sen; ellei, laitteen kaikki kytkimet paitsi asetuskytkimet."""
         from homeassistant.helpers import entity_registry as er
@@ -158,7 +162,7 @@ class PoissaLaitteet:
         if any(e in releet for e in self._samat([eid]) - {eid}):
             return True
         # 🔴 Sama rele toisella tunnuksella: kytkin «Kiuas» on kiuas, vaikka sen valokopion nimi olisi «Kiuas valo».
-        if any(e in releet or P.nimen_kielto(e, self._nimi(e)) == "a" for e in self._kopion_kytkimet(eid)):
+        if any(e in releet or P.nimen_kielto(e, self._nimi(e)) == "a" for k in self._kopion_kytkimet(eid) for e in self._puu(k)):
             return True
         return syvyys < 4 and any(self.kielletty(j, releet, syvyys + 1, valoksi) for j in self._jasenet(eid))
 

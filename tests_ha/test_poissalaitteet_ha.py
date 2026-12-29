@@ -394,6 +394,13 @@ async def test_kopion_kytkin_luetaan_kopion_asetuksista(hass, talo):
     assert talo.laitteet.kielletty(irrallinen)               # Klevran oma kuorma
     hass.data.pop("klevra_kuorma")
     assert not talo.laitteet.kielletty(irrallinen) and kytkin
+    # 🔴 Katselmus 29.12.2026: kopion kytkin voi olla ryhmä, jonka jäsen on kiuas.
+    ryhma, ryhman_valo = kopio("pesutilat", "Pesutilat", False, True)
+    for jasen, nimi, kielto in (("switch.sahko", "Kiuas", True), ("switch.sahko", "Ulko-oven valo", False)):
+        talo.lamput.lisaa(jasen, "on", friendly_name=nimi), talo.lamput.lisaa("switch.sisempi", "on", entity_id=[jasen])
+        for jasenet in ([jasen], ["switch.sisempi"]):
+            talo.lamput.lisaa(ryhma, "on", entity_id=jasenet)
+            assert talo.laitteet.kielletty(ryhman_valo) is kielto, (nimi, jasenet)
 
 
 async def test_poissa_oleva_valittu_laite_ei_kaada_tallennusta(hass, talo):
