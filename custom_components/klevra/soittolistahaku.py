@@ -57,9 +57,11 @@ class Soittolistahaku:
             return
         from homeassistant.helpers.storage import Store
 
+        from .tallennus import lue
+
         varasto = Store(self._s.hass, 1, VARASTO)
         try:
-            luettu = await varasto.async_load()
+            luettu, self._ei_luettu = await lue(varasto)
         except Exception as e:  # noqa: BLE001 — rikkinäinen tiedosto ei estä hakua
             _LOGGER.warning("Klevra-soittolistat: edellistä hakua ei voitu lukea (%s)", type(e).__name__)
             luettu, self._ei_luettu = None, True
@@ -80,9 +82,10 @@ class Soittolistahaku:
     async def _valitse(self, itse):
         """Omistajan valinta. Voimaan vasta, kun se on levyllä."""
         from .spotify import SpotifyVirhe
+        from .tallennus import varma
 
         try:
-            await self._varasto.async_save({**self._muisti, "itse": itse})
+            await varma(self._varasto, {**self._muisti, "itse": itse})
         except Exception as e:  # noqa: BLE001
             _LOGGER.warning("Klevra-soittolistat: valintaa ei voitu tallentaa (%s)", type(e).__name__)
             raise SpotifyVirhe("tallennus_ei_onnistunut") from None
