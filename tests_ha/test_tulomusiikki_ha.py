@@ -5,7 +5,6 @@ from datetime import datetime
 from types import SimpleNamespace as N
 
 import pytest
-from homeassistant.core import Context
 
 from custom_components.klevra import kotipoissa as KP, musiikkiajastus_ha as H, tulomusiikki as T
 from test_musiikkiajastus_ha import AIKA, HKI, LISTA, koti  # noqa: F401 — sama koti ja samat soittimet

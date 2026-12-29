@@ -9,7 +9,7 @@ Ajastukset ovat kodissa (`.storage/klevra.musiikkiajastus`) ja koti soittaa ne i
 | Toiminto | Tiedot | Vastaus |
 |---|---|---|
 | `musiikkiajastus_tila` | `{}` | `{musiikkiajastus: tila}`, vain luku |
-| `musiikkiajastus_tee` | `{teko, ajastus?, id?, paalla?}` | sama |
+| `musiikkiajastus_tee` | `{teko, ajastus?, tulo?, id?, paalla?, pysayta?}` | sama |
 
 `teko`: `tallenna` ja `kokeile` (`ajastus`), `paalle` (`id`, `paalla`), `poista` (`id`), `lopeta` ja `torkku` (`id` tai ilman sitä kaikki soivat).
 
@@ -32,3 +32,21 @@ Ajastukset ovat kodissa (`.storage/klevra.musiikkiajastus`) ja koti soittaa ne i
 - **Klevran äänen osoite** on satunnainen ja lakkaa toimimasta, kun herätys loppuu.
 
 Kokeilematta oikeilla kaiuttimilla. Testit: `tests/test_musiikkiajastus.py` ja `tests_ha/test_musiikkiajastus_ha.py` (soittimet ovat tynkiä).
+
+## Kun tulen kotiin ja kun lähden
+
+Niko 29.12.2026 noin klo 13.22. Säännöt: `tulomusiikki.py`. Saapuminen: `kotipoissasaannot.py`. Soitto on sama kuin herätyksellä, mutta ilman varaääntä ja puhelinilmoitusta.
+
+`teko`: `tulo_tallenna` (`tulo`), `tulo_paalle` (`paalla`), `lahto_tallenna` (`pysayta`), `kokeile` (`tulo`). `lopeta` tunnuksella `tulo` lopettaa vain kokeilun.
+
+`tulo`: `{paalla, aloitus: ovi | liike | heti, tunnistin: binary_sensor.x | null, alku, loppu, kuka: [puhelimen tunnus], lista, sekoita, kohteet, nousu_s: 0 | 10 | 30 | 60, lopeta_min}`. Tyhjä `kuka` = kuka tahansa. `tila` lisäksi: `tulo`, `lahto: {pysayta}`, `tulo_tulos: {aika, laji, syy}`, `tunnistimet: [{id, nimi, huone, laji, vastaa}]`.
+
+- **Tallennus:** sama tiedosto kuin herätyksillä. Kotona/Poissa-asetuksissa vanha Klevra tai sovellus kadottaisi kentät.
+- 🔴 **Oletuksena pois**, sekä tulo että lähtö.
+- 🔴 **Saapuminen** on puhelimen vaihto poissa → kotona, kuten valoissa. Kotona-nappi, uusi puhelin ja vanha tieto eivät kelpaa. Muita ei saa olla kotona, eikä kotia saa olla asetettu käsin Kotona-tilaan. Puhelimen pitää olla ollut poissa vähintään 10 minuuttia. Paluu ennen lähtöviivettä kelpaa.
+- **Ovi tai liike** 10 minuutissa saapumisesta tai enintään 2 minuuttia ennen sitä, koska puhelin voi huomata saapumisen myöhässä. Vain vaihto suljettu → auki kelpaa, ei yhteyden paluu.
+- 🔴 **Yksi soitto saapumista kohti.** Odotus ei säily uudelleenkäynnistyksen yli, eikä alkamatta jäänyt musiikki ala sen jälkeen. Lähtö tai asetuksen muutos peruu odotuksen.
+- **Ei ala:** hälytys (palo, vesivuoto, murto), väärä kellonaika, kaiuttimien hiljainen aika, jokin soitin soi tai televisio on päällä. Hälyttimen koodia odotetaan 10 minuutin ikkunan sisällä. Jos jokin soi oven avautuessa, tilanne katsotaan uudelleen 8 sekunnin päästä, jotta oven kuulutus ei estä musiikkia.
+- **Lähtö:** kun koti siirtyy Poissa-tilaan eikä yhtään puhelinta ole kotona, soivat Music Assistantin soittimet ja kaiuttimet pysäytetään. Televisio jää. Kun lähtöviive on 10 minuuttia, musiikki pysähtyy sen jälkeen.
+
+Testit: `tests/test_tulomusiikki.py` ja `tests_ha/test_tulomusiikki_ha.py`.
