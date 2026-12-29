@@ -1105,17 +1105,18 @@ async def test_halytys_jokaisen_komennon_valissa(talo, monkeypatch, laji):
 
 
 async def test_paloturva_asettaa_tason_uudelleen_vain_halytyksen_aikana(talo):
-    from custom_components.klevra import paloturva
+    from custom_components.klevra import halytystasot, paloturva
 
     pt, kutsut = paloturva.PaloturvaHallinta.__new__(paloturva.PaloturvaHallinta), []
-    pt.hass, pt._volyymit, pt._halytystasot, pt._varalla = talo.hass, {}, {}, set()
+    pt.hass, pt._varalla, pt._puhe_n, pt._odottaa = talo.hass, set(), 0, {}
+    pt.tasot = halytystasot.Halytystasot(talo.hass, lambda *k: None)
     pt.p = types.SimpleNamespace(aktiivinen=True, vuodot={}, asetukset={"aanenvoimakkuus": 90})
     pt._kutsu, pt.kaiuttimet, pt._lisaosa = lambda *k: None, lambda: (None, [EID[TV]]), lambda: None
 
     async def kutsu(*k):
         kutsut.append(k)
     pt._aja_kutsu = kutsu
-    pt._soita([EID[TV]], ("speak", "tts.x"), "Palo", False)
+    pt.tasot.aseta([EID[TV]], 0.9)
     await pt.tasot_uudelleen(list(EID.values()))
     assert kutsut == [("media_player", "volume_set", {"entity_id": EID[TV], "volume_level": 0.9})]      # vain se, jonka hälytys nosti
     pt.p.aktiivinen = False
