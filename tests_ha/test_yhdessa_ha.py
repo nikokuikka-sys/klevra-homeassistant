@@ -50,6 +50,19 @@ class Mass:
                 {"player_id": "klevra1", "type": "player", "name": "Sauna", "available": True, "device_info": {"identifiers": {}}, "playback_state": "idle",
                  "output_protocols": [{"output_protocol_id": "klevra1", "protocol_domain": "sendspin", "derived_from": None}]}]
 
+    def db(self):
+        """Äänen todellinen vahvistus. Music Assistant 2.12 ei enää käytä lähtötasoa (2.12.0b2, controllers/streams/audio.py)."""
+        d, vanha = self.dsp, self.server_info.server_version.startswith("2.11.")
+        return round(sum([f["gain"] for f in d["filters"] if f["type"] == "gain" and f["enabled"]] + [d["output_gain"] if vanha else 0]), 1) + 0.0 if d["enabled"] else 0.0
+
+    def paivita(self):
+        """Music Assistant 2.12 siirtää tasot suotimiksi (2.12.0b3, controllers/config/migrations.py: _move_dsp_gains_to_filters)."""
+        self.server_info.server_version, d = "2.12.0", dict(self.dsp)
+        f = [{"type": "gain", "enabled": True, "gain": float(d["input_gain"])}, *d["filters"]]
+        if d["output_gain"]:
+            f.insert(len(f) - (f[-1]["type"] == "safety_limiter"), {"type": "gain", "enabled": True, "gain": float(d["output_gain"])})
+        self.dsp = {**d, "filters": f, "input_gain": 0.0, "output_gain": 0.0}
+
     def tarjolla(self):
         return self.ulostulo and self.cast_paalla and not self.esto
 
@@ -355,8 +368,8 @@ async def test_lokiin_ei_laitteen_nimea(talo, caplog):
     assert "Boksi" not in caplog.text
 
 
-def halyta(t, paalla=True):
-    t.hass.data["klevra_paloturva"] = types.SimpleNamespace(p=types.SimpleNamespace(aktiivinen={"x": 1} if paalla else {}))
+def halyta(t, paalla=True, vuoto=False):
+    t.hass.data["klevra_paloturva"] = types.SimpleNamespace(p=types.SimpleNamespace(aktiivinen={"x": 1} if paalla else {}, vuodot={"x": 1} if vuoto else {}))
 
 
 async def test_palohalytyksessa_ei_kytketa_pois_eika_suljeta_sovellusta(talo):
@@ -457,11 +470,11 @@ async def test_aani_paalle_ei_muuta_tasoa_ja_pois_palauttaa_entisen(talo):
     assert (await rivi(talo))[0]["aani"] == {"paalla": False, "taso": None} and "config/players/dsp/get" not in talo.m.nimet()
     assert (await aani(talo, taso=50))[1]["syy"] == "ei_paalla" and talo.m.dsp == DSP, "säätö vain omistajan valinnan jälkeen"
     assert await aani(talo, paalla=True) == (True, {"aani": {"paalla": True, "taso": 100}})
-    assert talo.m.dsp["enabled"] and talo.m.dsp["output_gain"] == 0.0
-    assert talo.m.dsp["filters"] == [] and talo.m.dsp["input_gain"] == 0.0, "pois päältä olleet suotimet eivät ala vaikuttaa"
-    assert await aani(talo, taso=50) == (True, {"aani": {"paalla": True, "taso": 50}}) and talo.m.dsp["output_gain"] == -12.0
+    assert talo.m.dsp["enabled"] and talo.m.db() == 0.0
+    assert lajit(talo) == ["gain"] and talo.m.dsp["input_gain"] == 0.0, "pois päältä olleet suotimet eivät ala vaikuttaa"
+    assert await aani(talo, taso=50) == (True, {"aani": {"paalla": True, "taso": 50}}) and talo.m.db() == -12.0
     assert (await rivi(talo))[0]["aani"] == {"paalla": True, "taso": 50}
-    assert (await aani(talo, taso=0))[1]["aani"]["taso"] == 0 and talo.m.dsp["output_gain"] == -60.0
+    assert (await aani(talo, taso=0))[1]["aani"]["taso"] == 0 and talo.m.db() == -60.0
     assert await aani(talo, paalla=False) == (True, {"aani": {"paalla": False, "taso": None}}) and talo.m.dsp == DSP
 
 
@@ -469,16 +482,16 @@ async def test_aani_sailyttaa_kayttajan_oman_saadon(talo):
     talo.m.dsp = {**DSP, "enabled": True, "output_gain": -4.0}
     await aani(talo, paalla=True)
     await aani(talo, taso=50)
-    assert talo.m.dsp["output_gain"] == -16.0 and talo.m.dsp["filters"] == DSP["filters"]
+    assert talo.m.db() == -16.0 and talo.m.dsp["filters"][:-1] == DSP["filters"]
     talo.m.dsp = {**talo.m.dsp, "input_gain": 1.0}
     await aani(talo, paalla=False)
-    assert talo.m.dsp["output_gain"] == -4.0 and talo.m.dsp["input_gain"] == 1.0 and talo.m.dsp["enabled"]
+    assert talo.m.db() == -4.0 and talo.m.dsp["input_gain"] == 1.0 and talo.m.dsp["enabled"]
     # Music Assistantissa muutettu taso on käyttäjän: Klevra ei kirjoita sen päälle
     await aani(talo, paalla=True)
-    talo.m.dsp = {**talo.m.dsp, "output_gain": -9.0}
+    talo.m.dsp = {**talo.m.dsp, "filters": [*DSP["filters"], {"type": "gain", "enabled": True, "gain": -9.0}]}
     assert (await rivi(talo))[0]["aani"]["paalla"] is False and (await aani(talo, taso=30))[1]["syy"] == "ei_paalla"
     await aani(talo, paalla=False)
-    assert talo.m.dsp["output_gain"] == -9.0
+    assert talo.m.db() == -9.0
 
 
 async def test_aani_hylatty_pyynto_ei_jaa_muistiin(talo):
@@ -496,17 +509,17 @@ async def test_palohalytys_poistaa_vaimennuksen_ja_palauttaa_sen(talo):
     talo.m.paalla, talo.m.tila = True, {**talo.m.tila, "playback_state": "playing", "active_output_protocol": SPB}
     await aani(talo, paalla=True)
     await aani(talo, taso=10)
-    assert talo.m.dsp["output_gain"] == -40.0
+    assert talo.m.db() == -40.0
     pt = types.SimpleNamespace(p=types.SimpleNamespace(aktiivinen=True))
     talo.hass.data["klevra_paloturva"] = pt
     talo.hass.bus.async_fire("klevra_palohalytys", {})
     await talo.hass.async_block_till_done(wait_background_tasks=True)
-    assert talo.m.dsp["output_gain"] == 0.0, "kuulutus kuuluu täydellä tasolla"
-    assert (await aani(talo, taso=5))[1]["syy"] == "palohalytys" and talo.m.dsp["output_gain"] == 0.0
+    assert talo.m.db() == 0.0, "kuulutus kuuluu täydellä tasolla"
+    assert (await aani(talo, taso=5))[1]["syy"] == "palohalytys" and talo.m.db() == 0.0
     pt.p.aktiivinen = False
     talo.hass.bus.async_fire("klevra_palohalytys_ohi", {})
     await talo.hass.async_block_till_done(wait_background_tasks=True)
-    assert talo.m.dsp["output_gain"] == -40.0 and (await rivi(talo))[0]["aani"] == {"paalla": True, "taso": 10}
+    assert talo.m.db() == -40.0 and (await rivi(talo))[0]["aani"] == {"paalla": True, "taso": 10}
     # Home Assistant käynnistyi uudelleen kesken hälytyksen
     await talo.y.palo(True)
     monet, Y.KAYNNISTYS_VALI_S = Y.KAYNNISTYS_VALI_S, 0.01
@@ -514,7 +527,7 @@ async def test_palohalytys_poistaa_vaimennuksen_ja_palauttaa_sen(talo):
         await Y.Yhdessa(talo.hass, talo.y._varasto).kaynnistys()
     finally:
         Y.KAYNNISTYS_VALI_S = monet
-    assert talo.m.dsp["output_gain"] == -40.0
+    assert talo.m.db() == -40.0
     pois()
 
 
@@ -844,7 +857,7 @@ async def test_palohalytys_ei_koske_saatoon_kun_kuulutus_ei_kulje_sen_kautta(tal
     await talo.y.palo(True)
     halyta(talo, False)
     await talo.y.palo(False)
-    assert dsp_tallennuksia(talo) == n and talo.m.dsp["output_gain"] == -40.0
+    assert dsp_tallennuksia(talo) == n and talo.m.db() == -40.0
 
 
 async def test_vaimennus_palaa_vasta_kun_ohi_kuulutus_on_loppunut(talo, monkeypatch):
@@ -856,14 +869,14 @@ async def test_vaimennus_palaa_vasta_kun_ohi_kuulutus_on_loppunut(talo, monkeypa
     await kuuluta(talo)
     halyta(talo)
     await talo.y.palo(True)
-    assert talo.m.dsp["output_gain"] == 0.0, "vaimennettu kuulutus ei kuuluisi"
+    assert talo.m.db() == 0.0, "vaimennettu kuulutus ei kuuluisi"
     halyta(talo, False)
     await talo.y.palo(False)
     await asyncio.sleep(0.05)
-    assert talo.m.dsp["output_gain"] == 0.0
+    assert talo.m.db() == 0.0
     soittovuoro.hae(talo.hass)._kuulutus = -1e9
     await asyncio.sleep(0.15)
-    assert talo.m.dsp["output_gain"] == -40.0 and not talo.y._palautettavaa()
+    assert talo.m.db() == -40.0 and not talo.y._palautettavaa()
 
 
 async def test_vahti_peruu_myos_pysaytetyn_jonka_kaynnistys_jatkuu(talo):
@@ -913,7 +926,7 @@ async def test_sointi_paalle_ja_tasainen_palauttaa_entisen(talo):
 async def test_sointi_sailyttaa_kayttajan_suotimet(talo):
     talo.m.dsp = {**DSP, "enabled": True, "filters": OMAT, "output_gain": -4.0}
     await sointi(talo, 6)
-    assert talo.m.dsp["filters"][2:] == OMAT and talo.m.dsp["output_gain"] == -4.0 and talo.m.dsp["input_gain"] == 3.0
+    assert talo.m.dsp["filters"][2:] == OMAT and talo.m.db() == -4.0 and talo.m.dsp["input_gain"] == 3.0
     talo.m.dsp = {**talo.m.dsp, "filters": [*talo.m.dsp["filters"], {"type": "gain", "enabled": True, "gain": 1.0}]}
     assert (await rivi(talo))[0]["sointi"]["tila"] == "paalla"
     await sointi(talo)
@@ -940,7 +953,7 @@ async def test_sointi_ja_aanenvoimakkuus_yhdessa(talo, ensin, pois, oma):
         await f()
     r = (await rivi(talo))[0]
     assert r["aani"] == {"paalla": True, "taso": 50} and r["sointi"]["basso"] == 6
-    assert talo.m.dsp["output_gain"] == (-16.0 if oma else -12.0) and lajit(talo) == ["parametric_eq", "safety_limiter"] + ([f["type"] for f in OMAT] if oma else [])
+    assert talo.m.db() == (-16.0 if oma else -12.0) and lajit(talo) == ["parametric_eq", "safety_limiter"] + ([f["type"] for f in OMAT] if oma else []) + ["gain"]
     ne = [("aani", lambda: aani(talo, paalla=False)), ("sointi", lambda: sointi(talo))]
     for nimi, f in sorted(ne, key=lambda x: x[0] != pois):
         await f()
@@ -981,7 +994,7 @@ async def test_palohalytys_ottaa_soinnin_pois_ja_palauttaa_sen(talo, oma, taso):
     ennen, n = dict(talo.m.dsp), dsp_tallennuksia(talo)
     halyta(talo)
     await talo.y.palo(True)
-    assert talo.m.dsp["filters"] == (OMAT if oma else []) and talo.m.dsp["output_gain"] == 0.0 and dsp_tallennuksia(talo) == n + 1, "yksi tallennus"
+    assert talo.m.dsp["filters"] == (OMAT if oma else []) and talo.m.db() == 0.0 and dsp_tallennuksia(talo) == n + 1, "yksi tallennus"
     v = (await rivi(talo))[0]["sointi"]
     assert v["tila"] == "halytys" and v["basso"] == -6 and v["selite"]
     halyta(talo, False)
@@ -1017,6 +1030,177 @@ async def test_soinnin_palautus_uudelleenkaynnistyksen_jalkeen(talo, monkeypatch
     uusi = Y.Yhdessa(talo.hass, talo.y._varasto)
     await uusi.kaynnistys()
     assert talo.m.dsp == ennen and not uusi._palautettavaa()
+
+
+# ── Vaimennus lähtötasosta suotimeksi (Music Assistant 2.12 ei enää käytä lähtötasoa) ──
+
+async def vanha_vaimennus(talo, taso=10, oma=0.0, sointi_db=None):
+    """Tila, jonka Klevra 1.169–1.172 jätti: taso lähtötasossa, muistissa ei suodinta."""
+    talo.m.dsp = alku = {**DSP, "enabled": True, "filters": OMAT, "input_gain": 0.0, "output_gain": oma} if oma else dict(DSP)
+    if sointi_db:
+        await sointi(talo, sointi_db)
+    db = Y.vaimennus(taso, oma)
+    talo.m.dsp = {**talo.m.dsp, "enabled": True, "output_gain": db, **({} if oma or sointi_db else {"filters": [], "input_gain": 0.0})}
+    await talo.y._lue()
+    await talo.y._kirjaa(aani={PID: {"taso": taso, "db": db, "alku": alku}})
+    return alku, db
+
+
+@pytest.mark.parametrize("paivitys", ["ei", "ennen", "jalkeen"])
+@pytest.mark.parametrize("taso", [100, 75, 10, 0])
+@pytest.mark.parametrize("oma", [0.0, -4.0, 5.0])
+async def test_vanha_vaimennus_siirtyy_kerran_eika_taso_muutu(talo, paivitys, taso, oma):
+    alku, db = await vanha_vaimennus(talo, taso, oma)
+    if paivitys == "ennen":
+        talo.m.paivita()
+    assert talo.m.db() == db and (await rivi(talo))[0]["aani"] == {"paalla": True, "taso": taso}, "vanhakin merkintä tunnistetaan"
+    n, tasot, alkup = dsp_tallennuksia(talo), [], talo.m.send_command
+
+    async def komento(k, **t):
+        v = await alkup(k, **t)
+        tasot.append(talo.m.db())
+        return v
+    talo.m.send_command = komento
+    await talo.y.kaynnistys()
+    await talo.y.kaynnistys()
+    assert dsp_tallennuksia(talo) == n + 1 and set(tasot) == {db}, "yksi tallennus, eikä taso muutu missään vaiheessa"
+    assert talo.m.dsp["output_gain"] == 0.0 and not talo.y._palautettavaa()
+    if paivitys == "jalkeen":
+        talo.m.paivita()
+        assert talo.m.db() == db, "päivitys ei muuta tasoa"
+    assert (await Y.Yhdessa(talo.hass, talo.y._varasto).tila())["soittimet"][0]["aani"] == {"paalla": True, "taso": taso}
+    # Säädin toimii ja käyttäjän oma taso palaa kummassakin versiossa
+    await aani(talo, taso=50)
+    assert talo.m.db() == round(oma - 12, 1)
+    await aani(talo, paalla=False)
+    assert talo.m.db() == oma and (oma or talo.m.dsp == alku)
+
+
+@pytest.mark.parametrize("uusi_ma", [False, True])
+@pytest.mark.parametrize("siirretty", [False, True])
+@pytest.mark.parametrize("sointi_db", [None, 4])
+async def test_halytys_ottaa_vaimennuksen_pois_ennen_siirtoa_ja_sen_jalkeen(talo, uusi_ma, siirretty, sointi_db):
+    talo.m.paalla, talo.m.tila["active_output_protocol"] = True, SPB
+    _, db = await vanha_vaimennus(talo, 10, -4.0, sointi_db)
+    if uusi_ma:
+        talo.m.paivita()
+    if siirretty:
+        await talo.y.kaynnistys()
+    ennen = await rivi(talo)
+    halyta(talo)
+    await talo.y.palo(True)
+    assert talo.m.db() == 0.0 and "parametric_eq" not in lajit(talo), "hälytys kuuluu täydellä tasolla"
+    await talo.y._siirra()
+    assert talo.m.db() == 0.0, "siirto ei vaimenna hälytystä"
+    halyta(talo, False)
+    await talo.y.palo(False)
+    assert talo.m.db() == db and (await rivi(talo))[0] == ennen[0] and not talo.y._palautettavaa()
+
+
+async def test_siirto_odottaa_toiston_loppua_ja_yhteytta(talo):
+    _, db = await vanha_vaimennus(talo)
+    n, talo.m.tila["playback_state"] = dsp_tallennuksia(talo), "playing"
+    await talo.y._siirra()
+    assert dsp_tallennuksia(talo) == n and talo.y._palautettavaa(), "tallennus aloittaisi toiston uudelleen"
+    talo.m.tila["playback_state"] = "idle"
+    await kuuluta(talo)
+    await talo.y._siirra()
+    assert dsp_tallennuksia(talo) == n and talo.y._palautettavaa()
+    from custom_components.klevra import soittovuoro
+    soittovuoro.hae(talo.hass)._kuulutus = -1e9
+    talo.m.hylkaa = 1
+    await talo.y._siirra()
+    assert talo.m.db() == db and talo.y._palautettavaa(), "hylätty tallennus yritetään uudelleen"
+    await talo.y._siirra()
+    assert talo.m.db() == db and lajit(talo) == ["gain"] and not talo.y._palautettavaa()
+
+
+async def test_kesken_jaanyt_siirto_ei_vaimenna_kahdesti(talo):
+    """Music Assistant tallensi suotimen, mutta Home Assistant sammui ennen muistin kirjausta."""
+    _, db = await vanha_vaimennus(talo)
+    vanha = dict(talo.y._muisti["aani"])
+    await talo.y._siirra()
+    await talo.y._kirjaa(aani=vanha)
+    await talo.y._siirra()
+    assert talo.m.db() == db and lajit(talo) == ["gain"]
+
+
+async def test_kayttajan_muuttama_taso_ei_siirry(talo):
+    await vanha_vaimennus(talo)
+    talo.m.dsp = oma = {**talo.m.dsp, "output_gain": -9.0}
+    await talo.y._siirra()
+    assert talo.m.dsp == oma and not talo.y._palautettavaa() and (await rivi(talo))[0]["aani"]["paalla"] is False
+
+
+async def test_soinnin_muutos_siirtaa_vanhan_vaimennuksen_samalla(talo):
+    alku, db = await vanha_vaimennus(talo)
+    n = dsp_tallennuksia(talo)
+    await sointi(talo, 4)
+    assert dsp_tallennuksia(talo) == n + 1 and talo.m.db() == db and lajit(talo) == ["parametric_eq", "safety_limiter", "gain"]
+    assert not talo.y._siirrettavat() and (await rivi(talo))[0]["aani"]["taso"] == 10
+    await sointi(talo)
+    await aani(talo, paalla=False)
+    assert talo.m.dsp == alku
+
+
+async def test_musiikin_oma_vahvistus_ei_mene_sekaisin(talo):
+    """Music Assistant 2.12 lisää jokaiseen asetukseen oman 0 dB:n suotimen: se ei ole Klevran."""
+    nolla = {"type": "gain", "enabled": True, "gain": 0.0}
+    talo.m.server_info.server_version, talo.m.dsp = "2.12.0", {**DSP, "enabled": True, "filters": [nolla], "input_gain": 0.0}
+    await aani(talo, paalla=True)
+    talo.m.dsp = {**talo.m.dsp, "filters": [nolla]}
+    assert (await rivi(talo))[0]["aani"]["paalla"] is False
+
+
+async def test_vesivuoto_ottaa_soinnin_ja_vaimennuksen_pois(talo, monkeypatch):
+    monkeypatch.setattr(Y, "KAYNNISTYS_VALI_S", 0.02)
+    lopeta = talo.y.kuuntele()
+    talo.m.paalla, talo.m.tila["active_output_protocol"] = True, SPB
+    await sointi(talo, 6)
+    await aani(talo, paalla=True)
+    await aani(talo, taso=10)
+    ennen = dict(talo.m.dsp)
+
+    async def tapahtuma(nimi):
+        talo.hass.bus.async_fire(nimi, {})
+        await talo.hass.async_block_till_done(wait_background_tasks=True)
+    halyta(talo, False, vuoto=True)
+    await tapahtuma("klevra_vuotokuulutus")
+    assert talo.m.db() == 0.0 and lajit(talo) == [] and (await rivi(talo))[0]["sointi"]["tila"] == "halytys"
+    n = dsp_tallennuksia(talo)
+    await tapahtuma("klevra_vuotokuulutus")
+    assert dsp_tallennuksia(talo) == n, "toistuva kuulutus ei aloita toistoa uudelleen"
+    assert (await sointi(talo, 2))[1]["syy"] == "palohalytys" and (await aani(talo, taso=5))[1]["syy"] == "palohalytys"
+    # Palohälytys kuitataan vuodon aikana: vuodon kuulutus jatkuu, joten säätö ei palaa
+    talo.hass.bus.async_fire("klevra_palohalytys_kuitattu", {})
+    await asyncio.sleep(0.05)
+    assert talo.m.db() == 0.0 and dsp_tallennuksia(talo) == n
+    halyta(talo, False)
+    await tapahtuma("klevra_vuotokuulutus_ohi")
+    assert talo.m.dsp == ennen and not talo.y._palautettavaa()
+    lopeta()
+
+
+@pytest.mark.parametrize("oma", [0.0, -4.0, 5.0])
+@pytest.mark.parametrize("uusi_ma", [False, True])
+async def test_oma_taso_sailyy_kun_vaimennusta_muutetaan_ennen_palautusta(talo, oma, uusi_ma):
+    """Katselmus 29.12.2026: hälytys on ohi, mutta «hälytys on ohi» soi vielä. Käyttäjän oma taso ei saa jäädä nollaan."""
+    talo.m.paalla, talo.m.tila["active_output_protocol"] = True, SPB
+    talo.m.dsp = {**DSP, "enabled": True, "filters": OMAT, "input_gain": 0.0, "output_gain": oma}
+    await aani(talo, paalla=True)
+    if uusi_ma:
+        talo.m.paivita()
+
+    async def halytys():
+        halyta(talo)
+        await talo.y.palo(True)
+        halyta(talo, False)
+    await halytys()
+    assert (await aani(talo, taso=50))[0] and talo.m.db() == round(oma - 12, 1) and not talo.y._palautettavaa()
+    await halytys()
+    assert talo.m.db() == max(0.0, oma)
+    await aani(talo, paalla=False)
+    assert talo.m.db() == oma and not talo.y._palautettavaa()
 
 
 # ── Ohjauspaneelin viive ──

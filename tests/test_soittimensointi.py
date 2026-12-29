@@ -57,3 +57,11 @@ def test_oma_suodin_loytyy_ja_muut_sailyvat():
     assert S.ilman(luetut, omat) == ([muu, omat[1]], 2), "käyttäjän samanlainen suodin jää"
     assert S.ilman([{**omat[0], "enabled": False}], omat)[1] == 0 and S.ilman(None, omat) == ([], 0)
     assert not S.kelpaa((7, 0, 0)) and not S.kelpaa((1.0, 0, 0)) and not S.kelpaa((True, 0, 0)) and S.kelpaa((-6, 0, 6))
+
+
+def test_vaimennin_on_tunnistettava_ja_music_assistantin_rajoissa():
+    assert S.vaimennin(-12.0) == {"type": "gain", "enabled": True, "gain": -12.001}
+    for db in (0.0, -0.1, -12.0, -60.0, 60.0):
+        g = S.vaimennin(db)["gain"]
+        assert -60 <= g <= 60 and abs(g - db) <= 0.0011
+        assert S.ilman([{"type": "gain", "enabled": True, "gain": db}], [S.vaimennin(db)])[1] == 0, "käyttäjän oma vahvistus ei ole Klevran"

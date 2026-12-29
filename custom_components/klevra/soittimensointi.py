@@ -3,9 +3,9 @@
 Käyrä, arvot ja rajat ovat samat kuin Klevran kaiuttimilla (klevra_kaiuttimet/kaiuttimet/sointi.py, vartija tests/test_soittimensointi.py).
 Koskee vain Music Assistantin soittamaa ääntä, ei television omia ohjelmia.
 
-🔴 Kuulutus kuuluu yhtä hyvin kuin ilman säätöä. Music Assistant sekoittaa kuulutuksen soivaan musiikkiin ennen suotimia, joten säätö koskee myös sitä,
+🔴 Kuulutuksen keskitaso ei muutu, mutta yksi taajuus voi vaimentua enintään 4,4 dB (4000 Hz; hyväksytty 29.12.2026). Music Assistant sekoittaa kuulutuksen soivaan musiikkiin ennen suotimia, joten säätö koskee myös sitä,
 eikä säätöä voi ottaa kuulutuksen ajaksi pois: muutos aloittaisi toiston uudelleen. Siksi kokonaistaso korjataan niin, että hälytysten ja puheen alueen
-keskimääräinen taso ei muutu. Palohälytyksessä säätö otetaan silti pois (yhdessa.py). Rajoitin estää korostetun äänen leikkautumisen.
+keskimääräinen taso ei muutu. Palohälytyksessä ja vesivuodossa säätö otetaan pois (yhdessa.py). Rajoitin estää korostetun äänen leikkautumisen.
 """
 from __future__ import annotations
 
@@ -55,6 +55,12 @@ def suotimet(arvot):
     return [{"type": "parametric_eq", "enabled": True, "preamp": tasokorjaus_db(arvot), "per_channel_preamp": {},
              "bands": [{"frequency": hz, "q": round(q, 6), "gain": float(db), "type": laji, "enabled": True, "channel": "ALL"} for (laji, hz, q), db in zip(_KAISTAT, arvot)]},
             {"type": "safety_limiter", "enabled": True, "ceiling": KATTO_DB}]
+
+
+def vaimennin(db):
+    """Klevran äänenvoimakkuus suotimena. Music Assistantin lähtötaso (`output_gain`) lakkaa vaikuttamasta versiossa 2.12, mutta tämä toimii myös 2.11:ssä.
+    Tuhannesosa on tunniste: käyttäjän tai Music Assistantin oma vahvistus (esimerkiksi 0 dB) ei mene sekaisin Klevran suotimen kanssa."""
+    return {"type": "gain", "enabled": True, "gain": round(max(-59.999, min(59.999, db - 0.001)), 3)}
 
 
 def _sama(oma, luettu):
