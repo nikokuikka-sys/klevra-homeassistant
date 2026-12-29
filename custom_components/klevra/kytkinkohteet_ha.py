@@ -415,8 +415,8 @@ class KytkinKohteet:
         Huoneessa säädetään palavia valoja. Jos kaikki ovat pois, kirkastus sytyttää ne himmeimpään portaaseen."""
         pito = self._pohjassa.get(tunnus)
         if pito is None:
-            return await self._liuku(kohde, teko, tunnus, ctx, vain, None, {})
-        ctx, sammutetut, alku = ctx or Context(), {}, time.monotonic()         # sammutetut: valo → sammutuksen konteksti, None = hoidettu
+            return await self._liuku(kohde, teko, tunnus, ctx, vain, None, {}, set())
+        ctx, sammutetut, matkalla, alku = ctx or Context(), {}, set(), time.monotonic()         # sammutetut: valo → (konteksti, aika, oliko oma porras matkalla), None = hoidettu
         palanut = {s.entity_id for s in self._tavoitettavat(kohde, vain) if s.state == "on"}
 
         @callback
@@ -426,13 +426,15 @@ class KytkinKohteet:
             if uusi is None or vanha is None or uusi.state == vanha.state:
                 return
             if uusi.state == "off" and vanha.state == "on" and uusi.context.id != ctx.id and (eid in palanut or time.monotonic() - alku > K.LIUKU_SYTTYY_S):
-                sammutetut[eid] = uusi.context.id
-            elif uusi.state == "on" and eid in sammutetut and uusi.context.user_id and uusi.context.id not in (ctx.id, sammutetut[eid]):
-                sammutetut[eid] = None                              # asukas sytytti sen itse uudelleen: jää palamaan
+                sammutetut[eid] = (uusi.context.id, time.monotonic(), eid in matkalla)
+            elif uusi.state == "on" and (m := sammutetut.get(eid)):
+                oma = m[2] or eid in matkalla or time.monotonic() - m[1] < K.LIUKU_KAIKU_S
+                if not oma or uusi.context.user_id and uusi.context.id not in (ctx.id, m[0]):
+                    sammutetut[eid] = None                          # sytytetty uudelleen sovelluksesta tai seinästä: jää palamaan
 
         lopeta = async_track_state_change_event(self.hass, self.kohteet(kohde), muuttui)
         try:
-            return await self._liuku(kohde, teko, tunnus, ctx, vain, pito, sammutetut)
+            return await self._liuku(kohde, teko, tunnus, ctx, vain, pito, sammutetut, matkalla)
         finally:
             lopeta()
             await self._pida_sammuksissa(sammutetut, ctx)
@@ -446,7 +448,7 @@ class KytkinKohteet:
         if idt and not self._halytys():
             await asyncio.gather(*(suojatut.kutsu(self.hass, "light", "turn_off", {"entity_id": e}, blocking=True, context=ctx) for e in idt), return_exceptions=True)
 
-    async def _liuku(self, kohde, teko, tunnus, ctx, vain, pito, sammutetut):
+    async def _liuku(self, kohde, teko, tunnus, ctx, vain, pito, sammutetut, matkalla):
         alku, ennen, paalla = time.monotonic(), None, False
         while True:
             await self._pida_sammuksissa(sammutetut, ctx)           # huoneen muut valot liukuvat, sammutettu ei jää palamaan
@@ -462,7 +464,11 @@ class KytkinKohteet:
             l = palavat or l
             vali = max(K.LIUKU_S, K.LIUKU_VALO_S * len(l))          # monta valoa: harvemmin ja isommin, jottei Zigbee-verkko tukkeudu
             liuku = (min(K.PORRAS + 5, round(K.LIUKU * vali / K.LIUKU_S)), vali) if pito is not None else None
-            paalla = any(await asyncio.gather(*(self._himmenna(s.entity_id, s, teko, ctx, liuku) for s in l)))
+            matkalla.update(s.entity_id for s in l)
+            try:
+                paalla = any(await asyncio.gather(*(self._himmenna(s.entity_id, s, teko, ctx, liuku) for s in l)))
+            finally:
+                matkalla.clear()
             tasot = {s.entity_id: self._portaat.get(s.entity_id, (0, 0))[1] for s in l}
             if pito is None or not paalla or tasot == ennen or time.monotonic() - alku > K.LIUKU_ENINTAAN_S:
                 return paalla
