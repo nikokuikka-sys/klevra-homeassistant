@@ -429,6 +429,7 @@ HUONEEN_VALOT_OHITA_MAX = 50   # huoneen_valot: Varttivahdin ohitettavien valoje
 # Harvoin ilmoittava anturi kelpaa. Uusi huomio `nousu_ohitettu` kertoo, miksi nousu ei käynnistänyt puhallinta.
 # 1.177.0 (Niko 29.12.2026 klo 19.20, HALLINTA 138 ennallaan): kaiuttimien tahdistus jatkuu ilman estävää tai epävarmaa kaiutinta, mittausääntä voi nostaa portaittain,
 #   ja «Kuuntele ja hienosäädä» soittaa mittausäänen kaikista yhtä aikaa ja muuttaa viivettä 5 tai 20 ms kerrallaan.
+#   Hälytys tarkistetaan ennen jokaista voimakkuus-, pysäytys- ja aloituskomentoa (aukko versioissa 1.175.0 ja 1.176.0).
 # 1.177.0 (Niko 29.12.2026 klo 18.29, HALLINTA 138 ennallaan): kaiuttimen ääni nousee suihkun ajaksi ja palaa (suihkuaani.py). Oletus pois. Sauna estää noston.
 LISAOSA_VERSIO = "1.177.0"
 #    HALLINTA 82 (Home 7, Home 1 18.12.2026; versionumero annetaan julkaisussa): lataus_aikataulu – laturin älylataus kotona
