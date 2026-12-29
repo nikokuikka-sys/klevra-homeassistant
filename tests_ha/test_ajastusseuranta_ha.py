@@ -351,6 +351,23 @@ async def test_huoneen_valot_ja_viive(piha):
     assert set(piha.tulokset()) == {ETU}
 
 
+async def test_ajastuksen_tila_kerrotaan(piha):
+    """Pilven ajastusta ei kytketä pois, jos Klevran ajastus on pois päältä: tila luetaan automaatiosta, ei oleteta."""
+    await piha.kirjoita(rivi(), rivi("ulko_pois", "23:00:00", "turn_off"))
+    tila = lambda: {a["tunnus"]: a["paalla"] for a in piha.o.kuvaus()["ajastukset"]}  # noqa: E731
+    assert len(tila()) == 2 and set(tila().values()) == {True}
+    alku = {a["tunnus"]: a["alkaen"] for a in piha.o.kuvaus()["ajastukset"]}
+    await piha.kulu(120)
+    await piha.kirjoita(rivi(), rivi("ulko_pois", "22:00:00", "turn_off"))
+    nyt = {a["tunnus"]: a["alkaen"] for a in piha.o.kuvaus()["ajastukset"]}
+    assert [t for t in nyt if nyt[t] != alku[t]] == [t for t in nyt if t.endswith("ulko_pois")] and all(nyt[t] >= alku[t] > 0 for t in nyt)
+    s = next(s for s in piha.hass.states.async_all("automation") if s.attributes["id"].endswith("ulko_pois"))
+    piha.hass.states.async_set(s.entity_id, "off", s.attributes)
+    assert sorted(tila().values()) == [False, True]
+    piha.hass.states.async_remove(s.entity_id)
+    assert sorted(tila().values()) == [False, True]
+
+
 async def test_aseta_tarkistetaan(piha):
     for t in ({}, {"lupa_s": True, "valot": []}, {"lupa_s": AH.LUPA_ENINT_S + 1, "valot": []}, {"lupa_s": -1, "valot": []}, {"lupa_s": 1, "valot": ["lock.ovi"]}, {"lupa_s": 1}):
         with pytest.raises(ValueError):
