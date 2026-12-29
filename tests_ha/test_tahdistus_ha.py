@@ -995,3 +995,151 @@ async def test_kuuntelu_kysyy_samat_luvat_kuin_mittaus(talo, monkeypatch):
     talo.h.jaettu = "vieras"
     talo.h.rajattu = {"x"}
     assert (await aja(talo, "kuuntele", media_playerit=list(EID.values()), vahvistettu=True))[0] is False and talo.m.istunto is None
+
+
+# ── Hälytys kesken aloituksen: jokainen komentoväli vuorollaan (katselmus 29.12.2026, aukko versioissa 1.175.0 ja 1.176.0) ──
+
+class Palo:
+    """Paloturvan osuus: hälytys asettaa tasoksi 100, muistaa kaiuttimen oman tason ja palauttaa sen."""
+    def __init__(self, t):
+        self.t, self.p, self.volyymit = t, types.SimpleNamespace(aktiivinen=False, vuodot={}), {}
+
+    def alkaa(self):
+        self.p.aktiivinen = True
+        self.t.hass.bus.async_fire("klevra_palohalytys", {})
+        self.volyymit = {pid: round(self.t.t.taso_ennen(EID[pid], self.t.m.taso[pid] / 100) * 100) for pid in EID}
+        self.t.m.taso.update(dict.fromkeys(EID, 100))
+
+    async def tasot_uudelleen(self, eidt):
+        if self.p.aktiivinen:
+            self.t.m.taso.update({pid: 100 for pid, e in EID.items() if e in eidt})
+
+    def ohi(self):
+        self.p.aktiivinen = False
+        self.t.m.taso.update(self.volyymit)
+
+
+KIELLETYT = {"players/cmd/volume_set", "players/cmd/resume", "players/cmd/stop", "sendspin/calibration/start_session", "sendspin/calibration/solo_player"}
+
+
+@pytest.mark.parametrize("laji", ["aloita", "kuuntele", "ryhma", "vuoro"])
+async def test_halytys_jokaisen_komennon_valissa(talo, monkeypatch, laji):
+    """Hälytys alkaa komennon n kohdalla, ennen kuin se ehtii perille (`kesken`) tai heti sen jälkeen. Kumpikaan ei jätä ketään hiljaiseksi."""
+    aito, valit = talo.m.send_command, 0
+    for n in range(80):
+        for kesken in (True, False):
+            talo.m.avoin, talo.m.ryhma, talo.m.soi = {SAUNA, KEITTIO}, {}, {}
+            talo.m.taso = {TV: 80, SAUNA: 60, KEITTIO: 25} if laji != "vuoro" else dict(ALKU["taso"])
+            if laji == "ryhma":
+                talo.m.ryhma, talo.m.soi = {SAUNA: [KEITTIO]}, {SAUNA: "playing"}
+            alku, palo, laskuri, jalkeen = dict(talo.m.taso), Palo(talo), [0], []
+            monkeypatch.setitem(talo.hass.data, "klevra_paloturva", palo)
+
+            async def lahde(komento, **t):
+                oma = laskuri[0]
+                laskuri[0] += 1
+                if palo.p.aktiivinen:
+                    jalkeen.append(komento)
+                if oma == n and kesken:
+                    palo.alkaa()
+                    await asyncio.sleep(0)
+                v = await aito(komento, **t)
+                if oma == n and not kesken:
+                    palo.alkaa()
+                return v
+            monkeypatch.setattr(talo.m, "send_command", lahde)
+            pidt = [TV, SAUNA] if laji == "ryhma" else list(EID)
+            ok, v = await aja(talo, "kuuntele" if laji == "kuuntele" else "aloita", media_playerit=[EID[p] for p in pidt], vahvistettu=True)
+            if ok:
+                await kunnes(lambda: talo.t.istunto is None or talo.t.istunto["tila"] == "valmis")
+                if laji == "vuoro" and talo.t.istunto and not palo.p.aktiivinen:
+                    await aja(talo, "vuoro", istunto=v["istunto"], media_player=EID[KEITTIO])
+                    await aja(talo, "taso", istunto=v["istunto"], media_player=EID[KEITTIO])
+                    await aja(talo, "vuoro", istunto=v["istunto"], media_player=EID[KEITTIO])
+            if talo.t.istunto:
+                if not palo.p.aktiivinen:
+                    talo.t._pyynto = "lopetettu"           # hälytys voi alkaa myös kesken lopetuksen ja palautuksen
+                await talo.t._ajo
+            await asyncio.sleep(0.03)
+            osui = palo.p.aktiivinen
+            if osui:
+                missa = f"{laji}, komento {n}, {'ennen' if kesken else 'jälkeen'}"
+                assert not KIELLETYT & set(jalkeen), (missa, jalkeen)
+                assert set(talo.m.taso.values()) == {100} and not any(talo.m.mykka.values()) and talo.m.istunto is None, (missa, talo.m.taso)
+                assert 100 not in talo.t._muisti["tasot"].values(), (missa, "hälytyksen taso ei ole kaiuttimen oma")
+                palo.ohi()
+                valit += 1
+            await kunnes(lambda: not talo.t._palautettavaa())
+            assert talo.m.taso == alku and talo.m.viive == ALKU["viive"], (laji, n, kesken, talo.m.taso, alku)
+            monkeypatch.setattr(talo.m, "send_command", aito)
+        if not osui:
+            break
+    assert valit >= 10 and not osui
+
+
+async def test_paloturva_asettaa_tason_uudelleen_vain_halytyksen_aikana(talo):
+    from custom_components.klevra import paloturva
+
+    pt, kutsut = paloturva.PaloturvaHallinta.__new__(paloturva.PaloturvaHallinta), []
+    pt.hass, pt._volyymit, pt._halytystasot, pt._varalla = talo.hass, {}, {}, set()
+    pt.p = types.SimpleNamespace(aktiivinen=True, vuodot={}, asetukset={"aanenvoimakkuus": 90})
+    pt._kutsu, pt.kaiuttimet, pt._lisaosa = lambda *k: None, lambda: (None, [EID[TV]]), lambda: None
+
+    async def kutsu(*k):
+        kutsut.append(k)
+    pt._aja_kutsu = kutsu
+    pt._soita([EID[TV]], ("speak", "tts.x"), "Palo", False)
+    await pt.tasot_uudelleen(list(EID.values()))
+    assert kutsut == [("media_player", "volume_set", {"entity_id": EID[TV], "volume_level": 0.9})]      # vain se, jonka hälytys nosti
+    pt.p.aktiivinen = False
+    await pt.tasot_uudelleen([EID[TV]])
+    pt.p.aktiivinen = True
+    pt._kaiuttimet_takaisin()
+    await pt.tasot_uudelleen([EID[TV]])
+    assert len(kutsut) == 1
+
+
+async def test_vastaamaton_boksi_jaa_pois_kuuntelusta(talo, monkeypatch):
+    monkeypatch.setattr(T, "KOE_RAJA_S", 0.05)
+
+    async def vahdi(_saa, _kesken):
+        talo.m.aloitus.set()
+        talo.m.aloitus = None
+        return [EID[TV]]
+    monkeypatch.setattr(Y.hae(talo.hass), "vahdi", vahdi)
+    talo.m.aloitus = asyncio.Event()
+    monkeypatch.setattr(talo.m, "avoin", {SAUNA, KEITTIO})
+    i = await kuuntele(talo, jatka_muilla=True)
+    t = (await tila(talo, istunto=i))["istunto"]
+    assert [(x["nimi"], x["syy"]) for x in t["pois"]] == [("Boksi", "ei_vastannut")] and [r["media_player"] for r in t["viiveet"]] == [EID[SAUNA], EID[KEITTIO]]
+
+
+async def test_hiljainen_aika_alkaa_kesken_mittauksen(talo, monkeypatch):
+    i = await aloita(talo)
+    await aja(talo, "vuoro", istunto=i, media_player=EID[SAUNA])
+    await aja(talo, "taso", istunto=i, media_player=EID[SAUNA])
+    assert talo.m.taso[SAUNA] == 55
+    monkeypatch.setattr(T.Tahdistus, "_hiljaista", lambda _s: True)
+    await kunnes(lambda: talo.m.taso[SAUNA] == 40)
+    await aja(talo, "vuoro", istunto=i, media_player=EID[SAUNA])
+    assert talo.m.taso[SAUNA] == 40
+    await aja(talo, "lopeta", istunto=i)
+    await talo.t._ajo
+    assert ennallaan(talo.m)
+
+
+async def test_kayttajan_oma_porrastaso_jaa(talo):
+    i = await aloita(talo)
+    talo.m.taso[SAUNA] = 70                                    # Klevra asetti vain 40: tämä on käyttäjän oma
+    await aja(talo, "lopeta", istunto=i)
+    await talo.t._ajo
+    assert talo.m.taso[SAUNA] == 70 and talo.t._muisti["asetetut"] == {}
+
+
+async def test_valmis_on_levylla_ennen_vastausta_ja_viive_opitaan(talo):
+    talo.m.viive[TV] = 0
+    i = await kuuntele(talo, TV, KEITTIO)
+    await saada(talo, i, TV, "aikaisemmaksi", 20)
+    assert (await aja(talo, "valmis", istunto=i))[0] and talo.t._muisti["korjattava"][TV] == 20
+    await talo.t._ajo
+    assert talo.m.viive[TV] == 20 and Y.hae(talo.hass)._muisti["viive"][TV] == 20

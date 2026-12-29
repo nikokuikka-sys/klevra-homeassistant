@@ -72,6 +72,7 @@ class PaloturvaHallinta:
         self.ilmoitukset = []          # Klevraan lähtevät (silta poimii havaintokutsuun tai lähettää heti)
         self._purut = []
         self._ennen = {}               # ilmanvaihdon tilat ennen hälytystä (palautus)
+        self._halytystasot = {}        # kuulutuksen asettama voimakkuus, kunnes kaiuttimet palautetaan
         self._volyymit = {}            # kaiuttimien äänenvoimakkuudet ennen kuulutusta
         self._suora_n = 0              # kasvaa, kun hälytys loppuu: kesken jäänyt kaiutinlisäosan kuulutus ei enää soi
         self._varalla = set()          # lisäosan kaiuttimet, joihin kuulutettiin Home Assistantista, koska lisäosa ei soittanut
@@ -881,6 +882,8 @@ class PaloturvaHallinta:
             t = self.hass.states.get(e)
             if not testi and e not in self._volyymit and t is not None and isinstance(t.attributes.get("volume_level"), (int, float)):
                 self._volyymit[e] = oma_taso(self.hass, e, t.attributes["volume_level"])
+        if not testi:
+            self._halytystasot.update(dict.fromkeys(valitut, taso))
         taso_kutsu = ("media_player", "volume_set", {"entity_id": valitut, "volume_level": taso})
         if puhe[0] == "speak":
             puhe_kutsu = ("tts", "speak", {"entity_id": puhe[1], "media_player_entity_id": valitut, "message": teksti, "language": "fi", "cache": True})
@@ -892,6 +895,13 @@ class PaloturvaHallinta:
         if not testi:
             self._kutsu(*taso_kutsu)
         self._kutsu(*puhe_kutsu)
+
+    async def tasot_uudelleen(self, soittimet):
+        """🔴 Kaiuttimien tahdistus keskeytyi hälytykseen: sen viimeinen voimakkuuskomento on voinut mennä perille hälytyksen oman jälkeen."""
+        for e in soittimet:
+            taso = self._halytystasot.get(e)
+            if taso is not None and (self.p.aktiivinen or self.p.vuodot):
+                await self._aja_kutsu("media_player", "volume_set", {"entity_id": e, "volume_level": taso})
 
     async def _taso_ja_puhe(self, taso, puhe):
         try:
@@ -910,7 +920,7 @@ class PaloturvaHallinta:
             # Lisäosa palauttaa omien kaiuttimiensa musiikin itse, joten niitä ei pysäytetä.
             omat = set(self._omat(kl)) - self._varalla
             valitut = [e for e in valitut if e not in omat]
-        self._varalla = set()
+        self._varalla, self._halytystasot = set(), {}
         if valitut:
             self._kutsu("media_player", "media_stop", {"entity_id": valitut})
         for e, taso in list(self._volyymit.items()):
