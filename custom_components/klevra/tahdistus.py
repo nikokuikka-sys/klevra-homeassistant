@@ -561,7 +561,7 @@ class Tahdistus:
 
     def taso_ennen(self, eid, nyt):
         """Soittimen oma voimakkuus (0–1), kun `nyt` on mittauksen asettama: 0 (mykistys ilman laitteen omaa mykistystä) tai TASO_MAX."""
-        if self._muisti is None or not (self.istunto or self._palautettavaa()) or round(nyt * 100) not in (0, TASO_MAX):
+        if self._muisti is None or not (self.istunto or self._estaa()) or round(nyt * 100) not in (0, TASO_MAX):
             return nyt
         ennen = self._ennen.get(eid) or next((v for pid, v in self._muisti["tasot"].items() if self._eid(pid) == eid), None)
         return ennen / 100 if ennen else nyt

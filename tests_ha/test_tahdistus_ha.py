@@ -657,6 +657,18 @@ async def test_poissa_oleva_johtaja_ei_esta_uutta_mittausta_ja_jasenta_odotetaan
     assert paikalla == [True]
 
 
+async def test_odottava_musiikki_ei_muuta_kayttajan_voimakkuutta(talo, monkeypatch):
+    """Palohälytys kysyy tason ennen mittausta. Mittaus on ohi, vaikka johtaja on yhä poissa verkosta: 40 % on käyttäjän oma."""
+    ryhmassa(talo, TV)
+    i = await aloita(talo, SAUNA, KEITTIO)
+    assert talo.t.taso_ennen(EID[SAUNA], 0.4) == 0.6
+    assert (await aja(talo, "lopeta", istunto=i))[0]
+    monkeypatch.setattr(talo.t, "_musiikki_takaisin", lambda: asyncio.sleep(0))
+    await talo.t._ajo
+    assert talo.t._palautettavaa() and talo.t.taso_ennen(EID[SAUNA], 0.4) == 0.4
+    monkeypatch.undo()
+
+
 async def test_vanha_merkinta_ei_kaynnista_musiikkia(talo):
     ryhmassa(talo, TV)
     await aloita(talo, SAUNA, KEITTIO)
