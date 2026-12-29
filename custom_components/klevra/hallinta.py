@@ -2386,7 +2386,7 @@ class Hallinta:
         sallitut = [e for e in pyydetyt if self.hass.states.get(e) is not None and (self.jaettu is None or self.jaettu(e))]
         if not sallitut:
             raise Hylatty("laitetta_ei_loydy")
-        return {"ha_historia": await kehittajahistoria.hae(self.hass, sallitut, tiedot.get("alku"), tiedot.get("loppu"), tiedot.get("logbook") is not False)}
+        return {"ha_historia": await kehittajahistoria.hae(self.hass, sallitut, tiedot.get("alku"), tiedot.get("loppu"), tiedot.get("logbook") is not False, self.jaettu)}
 
     async def _vaihe_analyysi(self, tiedot):
         """🔌 Vaiheen tunnistus kytkentähypyistä (Home 1 20.12.2026): päämittarin vaihevirrat ja kodin tehoanturit HA:n tallentimesta.

@@ -1241,6 +1241,10 @@ class Klevrasilta:
                     soittovuoro.hae(self.hass).hylkaa(entiteetti, komento.get("id"), "tv_kiinni")
                     self.hass.async_create_background_task(self.laheta_heti([entiteetti]), "klevra_soiton_tulos")
                     return
+                from . import ryhmavahti
+
+                entiteetti, puhdas["group_members"] = await ryhmavahti.hae(self.hass).johtajaksi(entiteetti, puhdas["group_members"])
+                puhdas["entity_id"] = entiteetti
             if domain == "media_player":
                 from . import soittosyy, soittovuoro
 

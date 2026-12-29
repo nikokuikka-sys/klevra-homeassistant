@@ -310,6 +310,12 @@ class Yhdessa:
                 return True
         return False
 
+    def sammui(self, p, aika_s):
+        """Sammuiko laite juuri: sen oma Android TV -yhteys vaihtui kiinni enintään `aika_s` sitten. Ei tiedetä → False."""
+        from homeassistant.util import dt as dt_util
+
+        return any(self._tv_kiinni([e]) and (dt_util.utcnow() - self.hass.states.get(e).last_changed).total_seconds() <= aika_s for e in self.sama_laite(p))
+
     async def nukkuvat(self, eidt):
         """{entity_id}: näistä soittimista ne, joiden televisio on kiinni. Ei tiedetä tai virhe → tyhjä."""
         if not any(e.domain == "media_player" and e.platform in ("androidtv_remote", "androidtv") and self._tv_kiinni([e.entity_id]) for e in self._rekisteri().entities.values()):
@@ -326,6 +332,10 @@ class Yhdessa:
             return YHDISTA_VERSIO.fullmatch(str(getattr(self._mass().server_info, "server_version", ""))) is not None
         except (YhdessaVirhe, AttributeError):
             return False
+
+    def halytys(self):
+        """Soiko palohälytys tai odottaako vesivuoto kuittausta? Silloin musiikki ei ala itsestään."""
+        return self._palo()
 
     def _palo(self):
         """Palohälytys tai kuittaamaton vesivuoto: kummankin kuulutus toistuu, kunnes se kuitataan."""

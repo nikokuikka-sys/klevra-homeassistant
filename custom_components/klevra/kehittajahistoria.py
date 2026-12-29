@@ -87,10 +87,10 @@ def koosta_historia(sanakirja) -> list:
     return ulos
 
 
-def koosta_logbook(rivit) -> list:
+def koosta_logbook(rivit, nakyy=None) -> list:
     """Logbookin rivit [{when, name, message, entity_id, context_user_id, context_domain, context_service, context_entity_id…}] →
     [{e, t, viesti, nimi, kuka}]. `kuka` on palvelu (domain.service), automaatio (context_entity_id), «käyttäjä» tai null; käyttäjän tunnistetta
-    EI palauteta (ei henkilötietoja)."""
+    EI palauteta (ei henkilötietoja). `nakyy(entiteetti)`: tekijä, jota ei ole pyydetty eikä jaettu, on «muu». None = ei rajausta."""
     ulos = []
     for r in rivit or []:
         t = _epoch(r.get("when"))
@@ -99,7 +99,10 @@ def koosta_logbook(rivit) -> list:
         palvelu = ""
         if r.get("context_domain") and r.get("context_service"):
             palvelu = f"{r['context_domain']}.{r['context_service']}"
-        kuka = palvelu or (str(r["context_entity_id"]) if r.get("context_entity_id") else None) or ("kayttaja" if r.get("context_user_id") else None)
+        tekija = str(r["context_entity_id"]) if r.get("context_entity_id") else None
+        if tekija and nakyy is not None and not nakyy(tekija):
+            tekija = "muu"          # 🔴 ketjun alku voi olla laite, jota ei ole jaettu: sen nimeä ei kerrota
+        kuka = palvelu or tekija or ("kayttaja" if r.get("context_user_id") else None)
         ulos.append({"e": r.get("entity_id"), "t": round(t, 3), "viesti": str(r.get("message") or "")[:160],
                      "nimi": str(r.get("name") or "")[:80], "kuka": (str(kuka)[:80] if kuka else None)})
     ulos.sort(key=lambda r: (r["t"], str(r["e"])))
@@ -113,8 +116,8 @@ def katkaise(rivit: list, enintaan: int = MAX_RIVIT):
     return rivit[-enintaan:], True
 
 
-async def hae(hass, eidt: list, alku, loppu, logbook: bool = True) -> dict:
-    """Historia ja (valinnaisesti) logbook entiteeteille aikaväliltä. `eidt` on jo suodatettu jaettuihin entiteetteihin."""
+async def hae(hass, eidt: list, alku, loppu, logbook: bool = True, jaettu=None) -> dict:
+    """Historia ja (valinnaisesti) logbook entiteeteille aikaväliltä. `eidt` on jo suodatettu jaettuihin entiteetteihin. `jaettu` rajaa myös tekijän (`kuka`)."""
     from homeassistant.components.recorder import get_instance, history
 
     rec = get_instance(hass)
@@ -127,7 +130,7 @@ async def hae(hass, eidt: list, alku, loppu, logbook: bool = True) -> dict:
             "historia": hist, "historia_katkaistu": hist_kats, "logbook": None, "logbook_virhe": None}
     if logbook:
         try:
-            ulos["logbook"], ulos["logbook_katkaistu"] = katkaise(koosta_logbook(await _logbook(hass, rec, eidt, a, l)))
+            ulos["logbook"], ulos["logbook_katkaistu"] = katkaise(koosta_logbook(await _logbook(hass, rec, eidt, a, l), None if jaettu is None else lambda e: e in eidt or jaettu(e)))
         except Exception as e:  # noqa: BLE001 — logbookin sisäinen rajapinta vaihtelee HA-versioittain; historia riittää vertailuun
             ulos["logbook_virhe"] = type(e).__name__
     return ulos
@@ -135,10 +138,14 @@ async def hae(hass, eidt: list, alku, loppu, logbook: bool = True) -> dict:
 
 async def _logbook(hass, rec, eidt, a, l) -> list:
     """Logbookin oma EventProcessor (sama kuin sen websocket-rajapinta). Ajetaan tallentimen executorissa."""
+    from homeassistant.components.logbook.helpers import async_determine_event_types
     from homeassistant.components.logbook.processor import EventProcessor
 
+    # 🔴 Tapahtumalajit ovat pakolliset: None kaatoi haun aina (TypeError) ja lokikirja jäi tyhjäksi. Haetaan silmukassa kuten HA:n oma websocket.
+    lajit = async_determine_event_types(hass, list(eidt), None)
+
     def _aja():
-        p = EventProcessor(hass, None, list(eidt), None, None, timestamp=True, include_entity_name=True)
+        p = EventProcessor(hass, lajit, list(eidt), None, None, timestamp=True, include_entity_name=True)
         return list(p.get_events(a, l))
 
     return await rec.async_add_executor_job(_aja)

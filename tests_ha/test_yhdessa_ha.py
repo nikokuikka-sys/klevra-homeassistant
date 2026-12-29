@@ -1393,3 +1393,16 @@ async def test_paneelin_viive(talo, monkeypatch):
         assert (await aja(talo, "kaiutin_yhdessa_viive", **pyynto))[1]["syy"] == "ei_saadettavissa" and await talo.y.paneelin_viive("media_player.sauna") is None
     finally:
         del talo.hass.data["klevra_kaiuttimet"]
+
+
+async def test_televisio_sammui_juuri(talo, freezer):
+    """Ryhmävahti: vain juuri tapahtunut sammutus kertoo, että boksi pysäytti musiikin itse. Kauan kiinni ollut tai katkennut yhteys ei kerro."""
+    televisio(talo, "on")
+    p = next(x for x in await talo.y.soittimet() if talo.y.entiteetti(x["player_id"]) == "media_player.boksi")
+    assert talo.y.sammui(p, 15) is False
+    talo.hass.states.async_set("media_player.kauko", "off")
+    assert talo.y.sammui(p, 15) is True
+    freezer.tick(16)
+    assert talo.y.sammui(p, 15) is False
+    talo.hass.states.async_set("media_player.kauko", "unavailable")
+    assert talo.y.sammui(p, 15) is False

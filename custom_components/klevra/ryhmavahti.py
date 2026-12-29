@@ -6,7 +6,14 @@ Assistant 2.11 purkaa silloin johtajan ryhmän ja pysäyttää kaikki muutkin. J
 
 🔴 Lähteneeseen laitteeseen ei lähetetä mitään: sen käyttäjä katsoo jo muuta. Se jää pois ryhmästä, eikä sitä käynnistetä uudelleen.
 🔴 Vain kun kukaan ei ole pyytänyt pysäytystä: tauko ja pysäytys säilyttävät ryhmän, ja soittimen komento KOMENTO_S:n sisällä estää siirron.
-🔴 Vain Google Cast -laitteelle. Klevran kaiutin, joka lähtee ryhmästä, käsitellään kuten ennenkin.
+🔴 Tavallinen kaiutin johtajana (Niko 29.12.2026: «jos jostain kaiuttimesta häviää virta, musiikki sammuu kaikista»): Music Assistant 2.11 pysäyttää koko
+   ryhmän myös silloin, kun johtajakaiutin sammutetaan tai sen yhteys katkeaa. Musiikki jatkuu muissa samasta kohdasta, kun johtaja on todella poissa
+   verkosta. Pysähtynyt mutta tavoitettava kaiutin ei riitä: sen on voinut pysäyttää käyttäjä Music Assistantissa.
+🔴 Boksi sammutetaan kaukosäätimestä (Niko 29.12.2026: «kun sammutin Elisa Viihteen, kaikki musiikki loppui»). Oikealla Music Assistant 2.11.2:lla mitattu järjestys:
+   boksin sovellus sulkeutuu → johtaja lähtee ryhmästä ja kaikki hiljenevät alle 0,2 s:ssa, ja loput jäävät ryhmäksi, jolla on uusi johtaja. Boksi voi ennen sitä
+   lähettää pysäytyksen tai tauon: silloin koko ryhmä pysähtyy ensin ehjänä. Se erotetaan käyttäjän tauosta siitä, että boksi lähtee LAHTO_S:n sisällä (sovellus kiinni,
+   poissa verkosta tai boksin oma Android TV -yhteys kertoo sen sammuneen; `_sammui`) eikä kukaan ole pyytänyt pysäytystä Home Assistantissa. Muuten musiikki pysyy tauolla.
+🔴 Boksi ei johda, jos ryhmässä on kaiutin, jota kukaan ei sammuta kaukosäätimestä (`johtajaksi`): silloin sen lähtö ei hiljennä muita hetkeksikään.
 🔴 Tavallinen kaiutin (vain Sendspin, ei tv-boksi) palaa itsestään ryhmään, jos se katosi verkosta kesken yhteissoiton, palaa PALUU_S:n sisällä, muut
    soivat yhä eikä kukaan ole ohjannut sitä välissä. Tv-boksi ei palaa koskaan itsestään: sen käyttäjä katsoo muuta.
 🔴 Ei palohälytyksen eikä kuulutuksen aikana. Yksi yritys kerrallaan, ei uusintaa.
@@ -23,6 +30,8 @@ AVAIN = "klevra_ryhmavahti"
 MA = "music_assistant"
 KOMENTO_S = 8            # soittimen komento näin tuoreena: muutos on käyttäjän oma
 PURKU_S = 4              # toisto loppuu ja ryhmä tyhjenee eri tapahtumissa
+LAHTO_S = 10             # tv-boksi: pysäytyksestä sammumiseen. Pidempi väli voi olla käyttäjän oma tauko ja television sammutus sen jälkeen
+VAHTAA_S, KIERROKSIA = 0.5, 20
 ODOTUS_S = 1.5           # Music Assistant ehtii päivittää kaikki soittimet
 RAJA_S = 20
 SEURANTA_S = 2           # Sendspinin tila luetaan näin usein käynnistyksen ajan: VAHTI_S + tämä jää alle Music Assistantin rajan
@@ -37,6 +46,9 @@ KAYNNISTAA = ("join", "play_media", "play_index", "transfer_queue", "media_play"
 #: Näiden jälkeen seuraava komento käynnistää laitteen uudelleen.
 LOPETTAA = ("unjoin", "media_stop", "media_pause", "turn_off", "clear_playlist")
 #: Nämä eivät muuta sitä, mikä soi ja missä.
+#: Kappaleen vaihto ei ole pysäytys: jos boksi sammuu heti sen jälkeen, muut jatkavat.
+EI_PYSAYTA = ("media_next_track", "media_previous_track", "media_seek", "media_play")
+SAMALLA_S = 3            # boksin oma sammutustieto voi tulla näin paljon ennen pysähtymistä. Aiemmin sammutettu televisio ei selitä taukoa
 SIVUUTA = ("volume_", "shuffle_", "repeat_", "get_", "search", "browse")
 
 
@@ -71,6 +83,7 @@ class Ryhmavahti:
         self.hass, self._kello = hass, kello
         self._ryhmat = {}        # johtaja → {"jasenet": [eid], "loppui": aika | None, "jono": bool}
         self._komennot = {}      # eid | "*" → aika
+        self._pysaytykset = {}   # samat ilman kappaleen vaihtoa ja jatkamista
         self._kaynnistys = {}    # eid → aika, jolloin laitteen oma käynnistys alkoi
         self._uusiksi = set()    # pysäytetty tai lähtenyt käynnistyksen jälkeen: seuraava komento on uusi käynnistys, jos Sendspin ehti yhdistyä
         self._muualla = {}       # eid → aika, jolloin soivan laitteen nähtiin viimeksi EI käyttävän Sendspiniä
@@ -119,11 +132,14 @@ class Ryhmavahti:
         self._kirjaa_kaynnistys(palvelu, kohteet or {"*"}, nyt)
         for e in kohteet or {"*"}:          # huone tai laite kohteena: koskee varmuuden vuoksi kaikkia
             self._komennot[e] = nyt
+            if palvelu not in EI_PYSAYTA:
+                self._pysaytykset[e] = nyt
             self.pudonneet.pop(e, None)     # käyttäjä otti laitteen taas käyttöön
             self._katko.pop(e, None)        # 🔴 käyttäjä päätti itse: ei paluuta itsestään
         if "*" in self._komennot or "all" in kohteet:
             self._katko.clear()
         self._komennot = {k: v for k, v in self._komennot.items() if nyt - v < KOMENTO_S}
+        self._pysaytykset = {k: v for k, v in self._pysaytykset.items() if k in self._komennot and nyt - v < KOMENTO_S}
 
     def _kirjaa_kaynnistys(self, palvelu, kohteet, nyt):
         """Sendspinin käynnistyksen aika laitekohtaisesti.
@@ -197,13 +213,15 @@ class Ryhmavahti:
                 self.pudonneet[eid] = self._kello()     # musiikki ei etsi sitä uudelleen
                 self._kaynnistys.pop(eid, None)         # Music Assistantin odotus peruttiin: seuraava on uusi käynnistys
 
-    def _pyydetty(self, eidt):
+    def _pyydetty(self, eidt, lahto=False):
+        """Ohjasiko joku näitä juuri? `lahto`: kun boksi lähtee, vain pysäyttävä komento estää jatkamisen."""
         from . import tahdistus
 
         if tahdistus.hae(self.hass).kesken():
             return True                     # mittaus ryhmittää ja pysäyttää kaiuttimet tarkoituksella, ja palauttaa ne itse
         nyt = self._kello()
-        return any(nyt - self._komennot.get(e, -1e9) < KOMENTO_S for e in (*eidt, "*", "all"))
+        komennot = self._pysaytykset if lahto else self._komennot
+        return any(nyt - komennot.get(e, -1e9) < KOMENTO_S for e in (*eidt, "*", "all"))
 
     def _merkinta(self, eid):
         from . import soittovuoro
@@ -246,14 +264,15 @@ class Ryhmavahti:
             return
         if len(ryhma) > 1:                  # tauko, pysäytys tai listan loppu: ryhmä on tallella
             if oma["loppui"] is None:
-                oma["loppui"] = nyt
+                oma["loppui"], oma["pyydetty"] = nyt, self._pyydetty([eid, *oma["jasenet"]], lahto=True)
+                if oma["jono"]:
+                    self._aja(self._vahdi_lahto(eid, oma))
             return
         self._ryhmat.pop(eid)
-        if oma["loppui"] is not None and nyt - oma["loppui"] > PURKU_S:
+        vali = 0 if oma["loppui"] is None else nyt - oma["loppui"]
+        if vali > LAHTO_S or oma.get("pyydetty") or self._pyydetty([eid, *oma["jasenet"]], lahto=True):
             return
-        if self._pyydetty([eid, *oma["jasenet"]]):
-            return
-        self._aja(self._jatka(eid, oma["jasenet"], oma["jono"]))
+        self._aja(self._jatka(eid, oma["jasenet"], oma["jono"], tauko=oma if vali > PURKU_S else None))
 
     def _aja(self, tyo):
         t = self.hass.async_create_background_task(tyo, "klevra_ryhmavahti")
@@ -322,38 +341,127 @@ class Ryhmavahti:
         st = self.hass.states.get(eid)
         return st is not None and st.state not in POISSA and not _soi(st) and len(_ryhma(st)) <= 1
 
-    def _este(self, eidt):
+    def _jatkaja(self, eid, jasenet):
+        """Voiko musiikki jatkua tästä? Music Assistant jättää loput joskus valmiiksi ryhmäksi, jolla on uusi johtaja: silloin siirretään sille."""
+        st = self.hass.states.get(eid)
+        ryhma = _ryhma(st)
+        return self._vapaa(eid) or st is not None and st.state not in POISSA and not _soi(st) and ryhma[:1] == [eid] and set(ryhma) <= set(jasenet)
+
+    def _poissa_verkosta(self, eid):
+        st = self.hass.states.get(eid)
+        return st is None or st.state in POISSA or self._kello() - self._paluu.get(eid, -1e9) < KATKO_S
+
+    def _este(self, eidt, lahto=False):
         from . import soittovuoro, yhdessa
 
-        return soittovuoro.hae(self.hass).este() is not None or yhdessa.hae(self.hass).kesken() or self._pyydetty(eidt)
+        y = yhdessa.hae(self.hass)
+        return soittovuoro.hae(self.hass).este() is not None or y.halytys() or y.kesken() or self._pyydetty(eidt, lahto)
 
-    async def _jatka(self, johtaja, jasenet, jono):
+    async def _sammui(self, johtaja, oma):
+        """🔴 Todiste siitä, että tauolla ollut boksi sammui: poissa verkosta, oma Android TV -yhteys kiinni pysähtymisen aikaan tai Sendspin-sovellus sulkeutui tauon aikana.
+        Pelkkä poistuminen ryhmästä ei riitä: käyttäjä voi poistaa boksin ryhmästä Music Assistantissa."""
+        from . import yhdessa
+
+        st = self.hass.states.get(johtaja)
+        if st is None or st.state in POISSA:
+            return True
+        y = yhdessa.hae(self.hass)
+        try:
+            p = next((x for x in await y.soittimet() if y.entiteetti(x["player_id"]) == johtaja), None)
+            return p is not None and (y.sammui(p, self._kello() - oma["loppui"] + SAMALLA_S) or oma.get("yhteydessa") is True and johtaja not in (await y.sendspin_tila())[1])
+        except yhdessa.YhdessaVirhe:
+            return False
+
+    async def _vahdi_lahto(self, johtaja, oma):
+        """Koko ryhmä pysähtyi ehjänä, eikä kukaan pyytänyt sitä. Jos boksi sammui samalla, se irrotetaan ryhmästä, ja muut jatkavat (`_jatka`)."""
+        from . import suojatut, yhdessa
+
+        y, p = yhdessa.hae(self.hass), None
+        for _ in range(KIERROKSIA):
+            await asyncio.sleep(VAHTAA_S)
+            if self._ryhmat.get(johtaja) is not oma or oma["loppui"] is None or self._este([johtaja, *oma["jasenet"]], lahto=True):
+                return                      # ryhmä purkautui itse, musiikki soi taas, joku ohjasi sitä tai hälytys alkoi
+            if p is None:
+                try:
+                    p = next((x for x in await y.soittimet() if y.entiteetti(x["player_id"]) == johtaja), {})
+                except yhdessa.YhdessaVirhe:
+                    continue
+            if not p or yhdessa.ulostulot(p)[0] is None:
+                return                      # vain tv-boksi
+            if "yhteydessa" not in oma:
+                try:
+                    oma["yhteydessa"] = johtaja in (await y.sendspin_tila())[1]
+                except yhdessa.YhdessaVirhe:
+                    pass
+            if self._ryhmat.get(johtaja) is not oma:
+                return
+            if not y.sammui(p, self._kello() - oma["loppui"] + SAMALLA_S):
+                continue
+            self._ryhmat.pop(johtaja)      # oma irrotus ei ole käyttäjän pysäytys
+            try:
+                async with asyncio.timeout(RAJA_S):
+                    await suojatut.kutsu(self.hass, "media_player", "unjoin", {"entity_id": johtaja}, blocking=True)
+            except Exception as e:  # noqa: BLE001 — virheen tekstissä voi olla soittimen nimi
+                _LOGGER.warning("Klevra: sammunut boksi ei irronnut ryhmästä (%s)", type(e).__name__)
+                return
+            self._oma([johtaja])
+            await self._jatka(johtaja, oma["jasenet"], oma["jono"])
+            return
+
+    async def johtajaksi(self, johtaja, jasenet):
+        """(johtaja, jäsenet) uudelle ryhmälle. Tv-boksi vaihtuu jäseneksi, jos mukana on tavallinen kaiutin eikä kumpikaan soi: boksin sammutus ei silloin hiljennä muita."""
+        from . import yhdessa
+
+        st = self.hass.states.get(johtaja)
+        if st is None or _soi(st) or st.state == "paused" or len(_ryhma(st)) > 1 or len(jasenet) < 1:
+            return johtaja, jasenet         # soiva tai tauolla oleva jono on johtajan oma
+        y = yhdessa.hae(self.hass)
+        try:
+            p = {e: x for x in await y.soittimet() if (e := y.entiteetti(x["player_id"]))}
+        except yhdessa.YhdessaVirhe:
+            return johtaja, jasenet
+        if johtaja not in p or yhdessa.ulostulot(p[johtaja])[0] is None:
+            return johtaja, jasenet
+        uusi = next((e for e in jasenet if e in p and oma_kaiutin(p[e]) and self._vapaa(e) and self.hass.states.get(e).state != "paused"), None)
+        return (uusi, [johtaja, *(e for e in jasenet if e != uusi)]) if uusi else (johtaja, jasenet)
+
+    async def _jatka(self, johtaja, jasenet, jono, tauko=None):
         from . import soittovuoro, suojatut
 
         await asyncio.sleep(ODOTUS_S)
         kaikki = [johtaja, *jasenet]
         cast = await self._cast_soittimet()
         st = self.hass.states.get(johtaja)
-        if johtaja not in cast or _soi(st) or len(_ryhma(st)) > 1 or self._este(kaikki):
+        boksi = johtaja in cast or johtaja in self._cast
+        if not boksi and (tauko or not self._poissa_verkosta(johtaja)) or _soi(st) or len(_ryhma(st)) > 1 or self._este(kaikki, lahto=True):
             return
-        self.pudonneet[johtaja] = self._kello()
+        if tauko and not await self._sammui(johtaja, tauko):
+            return
+        if boksi:
+            self.pudonneet[johtaja] = self._kello()
         if not jono:
             return                          # puhelimen Spotify tai muu lähde: jonossa on vanhaa musiikkia
         # Klevran oma kaiutin johtajaksi ennen toista tv-boksia: sitä ei kukaan vaihda kanavalta toiselle.
-        vapaat = sorted((e for e in jasenet if self._vapaa(e)), key=lambda e: e in cast)
+        vapaat = sorted((e for e in jasenet if self._jatkaja(e, jasenet)), key=lambda e: e in cast)
         if any(_soi(self.hass.states.get(e)) for e in jasenet):
             return                          # Music Assistant siirsi johtajuuden itse
         vapaat = [e for e in vapaat if not suojatut.estaa(self.hass, e, "media_play")]
-        if not vapaat or not await self._jono_tallella(johtaja) or self._este(kaikki):
+        if not vapaat or not await self._jono_tallella(johtaja) or self._este(kaikki, lahto=True):
             return
         try:
             async with asyncio.timeout(RAJA_S):
                 await suojatut.kutsu(self.hass, MA, "transfer_queue", {"entity_id": vapaat[0], "source_player": johtaja, "auto_play": True}, blocking=True)
                 self._oma([johtaja, *vapaat])
-                if vapaat[1:] and soittovuoro.hae(self.hass).este() is None:
-                    await suojatut.kutsu(self.hass, "media_player", "join", {"entity_id": vapaat[0], "group_members": vapaat[1:]}, blocking=True)
+                muut = [e for e in vapaat[1:] if e not in _ryhma(self.hass.states.get(vapaat[0]))]
+                if muut and soittovuoro.hae(self.hass).este() is None:
+                    await suojatut.kutsu(self.hass, "media_player", "join", {"entity_id": vapaat[0], "group_members": muut}, blocking=True)
                     self._oma(vapaat)
-            self.pudonneet[johtaja] = self._kello()
+            if boksi:
+                self.pudonneet[johtaja] = self._kello()
+            else:                           # virta tai yhteys palaa: kaiutin saa liittyä takaisin kerran, kuten jäsenkin
+                self._katko[johtaja] = {"aika": self._kello(), "ryhma": list(jasenet)}
+                if (st := self.hass.states.get(johtaja)) is not None and st.state not in POISSA:
+                    self._aja(self._palauta(johtaja))
             _LOGGER.info("Klevra: yhteissoitto jatkuu muissa kaiuttimissa, yksi laite lähti")
         except Exception as e:  # noqa: BLE001 — virheen tekstissä voi olla soittimen nimi
             _LOGGER.warning("Klevra: yhteissoitto ei jatkunut muissa kaiuttimissa (%s)", type(e).__name__)
@@ -362,6 +470,7 @@ class Ryhmavahti:
         """Oma komento ei ole käyttäjän pysäytys."""
         for e in eidt:
             self._komennot.pop(e, None)
+            self._pysaytykset.pop(e, None)
 
     async def _jono_tallella(self, eid):
         """Johtajan jono: pysähtynyt ja siinä on kappaleita. Tyhjän jonon siirto tyhjentäisi vain kohteen jonon."""

@@ -64,6 +64,12 @@ def test_logbook_kuka_palvelu_automaatio_kayttaja_eika_tunnistetta():
     assert "abc123" not in repr(k)
 
 
+def test_tekija_jota_ei_ole_jaettu_on_muu():
+    rivit = [{"when": T0, "entity_id": "light.a", "context_entity_id": "lock.salainen"}, {"when": T0 + 1, "entity_id": "light.a", "context_entity_id": "light.a"}]
+    k = K.koosta_logbook(rivit, lambda e: e == "light.a")
+    assert [r["kuka"] for r in k] == ["muu", "light.a"] and "salainen" not in repr(k)
+
+
 def test_katkaisu_pitaa_uusimmat():
     r, kats = K.katkaise(list(range(10)), 4)
     assert r == [6, 7, 8, 9] and kats is True and K.katkaise([1, 2], 4) == ([1, 2], False)
