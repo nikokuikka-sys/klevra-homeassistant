@@ -132,7 +132,7 @@ async def test_pari_ohjaa_puhallinta_ja_nakyy_listoissa(hass, talo):
     await talo.paina("on", kanava=3), await talo.paina("on", ieee="00:11:22:33:44:55:66:99")
     assert talo.tila(PUH) == "off", "muut painikkeet eivät ohjaa"
     l = await talo.tee("kytkinkohteet")
-    assert l["tuki"] == 2 and {x["id"] for x in l["kohteet"]} == {PUH, LAMPPU, RASIA} and next(x for x in l["kohteet"] if x["id"] == PUH)["kosteus"] is True
+    assert l["tuki"] == 3 and {x["id"] for x in l["kohteet"]} == {PUH, LAMPPU, RASIA} and next(x for x in l["kohteet"] if x["id"] == PUH)["kosteus"] is True
     assert l["saannot"][0]["kohde"] == PUH and l["saannot"][0]["muokattu"] is False
     a = (await talo.h._automaatiot({}))["klevran"]
     assert len(a) == 1 and a[0]["tunnus"] == r["saanto"]["tunnus"] and PUH in a[0]["entiteetit"]
