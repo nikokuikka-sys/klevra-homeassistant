@@ -58,6 +58,18 @@ def alkupera(tila, hass=None):
     return "HA:n ulkopuolelta (laite itse tai pilvi, esim. Shelly tai Varttivahti)"
 
 
+def ohitetun_selite(x):
+    """Ohjauslokin rivi: äkillinen nousu havaittiin, mutta puhallin ei käynnistynyt (Niko 29.12.2026)."""
+    def luku(a):
+        return f"{a:.1f}".rstrip("0").rstrip(".").replace(".", ",")
+    raja = f", suihkuun vaaditaan {luku(x['raja'])}" if x.get("raja") else ""
+    miksi = {"pieni": f"nousu oli liian pieni tai lyhyt{raja}", "pomppaus": f"edellinen käynti päättyi alle 2 h sitten{raja}",
+             "virhelukema": "yksi poikkeava lukema, odotettiin vahvistusta", "tauko": "puhallin oli tauolla", "sauna": "sauna oli käynnissä",
+             "hiljainen_aika": "hiljainen aika", "jaatymisraja": "lämpötila oli alle jäätymisrajan",
+             "kasin_pois": "puhallin sammutettiin käsin samasta kosteudesta"}.get(x["syy"], "ehto ei täyttynyt")
+    return f"Kosteus nousi äkillisesti {luku(x['nousu'])} %-yks. ({luku(x['kosteus'])} %), mutta puhallinta ei käynnistetty: {miksi}."
+
+
 def _vyohyke():
     """Home Assistantin asetettu aikavyöhyke; None (= prosessin vyöhyke), jos sitä ei saada."""
     try:
@@ -458,6 +470,9 @@ class OppivatPuhaltimet:
         sauna = _lampo(self.hass.states.get(r["sauna_lampo"]), o.aset["sauna_raja"]) if r.get("sauna_lampo") else None
         toimi = o.havainto(time.time(), kosteus, lampo, sauna)
         self._kirjaa_odotus(pid)
+        if o.ohitettu:
+            self._huomio(pid, "nousu_ohitettu", o.ohitettu["syy"], ohitetun_selite(o.ohitettu))
+            o.ohitettu = None
         if toimi == "paalle":
             p = self.hass.states.get(r["puhallin"])
             if p is not None and self._tuleva_tila(pid) != "on":
