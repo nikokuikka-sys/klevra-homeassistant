@@ -1366,8 +1366,12 @@ class Hallinta:
         return await self._kohde_tee(tee)
 
     async def _kytkinkohde_kokeile(self, tiedot):
+        from . import kytkinkohteet as K
+
         async def tee(k):
-            return {"koe": await k.kokeile(*self._kohdesaanto(tiedot))}
+            s, sisalto = self._kohdesaanto(tiedot)
+            samat = [x["tunnus"] for x in await self._kohdesaannot() if any(K.sama_painike(a, b) for a in x.get("laukaisimet") or [] for b in s["laukaisimet"])]
+            return {"koe": await k.kokeile(s, sisalto, samat)}
 
         return await self._kohde_tee(tee)
 

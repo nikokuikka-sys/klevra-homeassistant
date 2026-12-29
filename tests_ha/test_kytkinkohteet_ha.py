@@ -6,6 +6,7 @@ import pytest
 import yaml
 from conftest import KOS, PUH
 from homeassistant.const import EntityCategory
+from homeassistant.core import Context
 from homeassistant.helpers import device_registry as dr, entity_registry as er
 from homeassistant.setup import async_setup_component
 from pytest_homeassistant_custom_component.common import MockConfigEntry
@@ -415,6 +416,100 @@ async def test_kokeilun_aikana_vanha_saanto_ei_ohjaa(hass, talo):
     await talo.tee("kytkinkohde_kokeile_lopeta")
     await talo.paina("on")
     assert talo.tila(RASIA) == "on"
+
+
+async def test_kokeilun_aikana_muut_painikkeet_toimivat(hass, talo):
+    """Katselmus 29.12.2026: kokeilu pysäytti koko kodin painikkeet minuutiksi."""
+    await talo.tee("kytkinkohde_kirjoita", talo.p(RASIA, laukaisimet=[{"laite_id": talo.laite, "kanava": 2, "komento": "on", "teko": "vaihto"}]))
+    await talo.tee("kytkinkohde_kokeile", talo.p(LAMPPU))
+    await talo.paina("on", kanava=2)
+    assert talo.tila(RASIA) == "on" and talo.tulos()["ok"]
+    await talo.tee("kytkinkohde_kokeile", talo.p(RASIA))
+    await talo.paina("off")
+    assert talo.tila(RASIA) == "off"
+    await talo.paina("on", kanava=2)
+    assert talo.tila(RASIA) == "off", "kokeiltavaa laitetta ei ohjaa muu painike"
+    await talo.tee("kytkinkohde_kokeile_lopeta")
+    assert talo.tila(RASIA) == "on"
+
+
+async def test_toinen_kokeilu_palautuu_vaikka_edellinen_odottaa(hass, talo):
+    """Katselmus 29.12.2026: edellisen kokeilun laite ei ole tavoitettavissa → uuden laitteen tila jäi tallentamatta."""
+    await talo.tee("kytkinkohde_kokeile", talo.p(RASIA))
+    await talo.paina("on")
+    talo.aseta(RASIA, "unavailable")
+    await talo.tee("kytkinkohde_kokeile", talo.p(LAMPPU))
+    await talo.paina("on")
+    await talo.k._tick()
+    assert talo.tila(LAMPPU) == "on" and (await _koe(talo))["kesken"], "odottava palautus ei päätä uutta kokeilua"
+    talo.aseta(RASIA, "on")
+    await talo.k._tick()
+    assert talo.tila(RASIA) == "off" and talo.tila(LAMPPU) == "on" and (await _koe(talo))["kesken"]
+    await talo.tee("kytkinkohde_kokeile_lopeta")
+    assert talo.tila(LAMPPU) == "off" and talo.k.palautus == {}
+
+
+async def test_kokeilu_sailyttaa_ajastuksen(hass, talo):
+    """Katselmus 29.12.2026: kokeilu sammutti ajastetun valon, jolloin «Sammuta itsestään» katosi."""
+    await talo.tee("kytkinkohde_kirjoita", talo.p(LAMPPU))
+    await talo.paina("on")
+    asti = talo.k.ajastukset[LAMPPU]["asti"]
+    await talo.tee("kytkinkohde_kokeile", talo.p(LAMPPU))
+    await talo.paina("off")
+    assert talo.tila(LAMPPU) == "off"
+    await talo.tee("kytkinkohde_kokeile_lopeta")
+    assert talo.tila(LAMPPU) == "on" and talo.k.ajastukset[LAMPPU]["asti"] == asti
+    await talo.tee("kytkinkohde_kokeile", talo.p(LAMPPU))
+    await talo.paina("on")
+    n = len(talo.kutsut)
+    await talo.aikaa(31)
+    assert talo.tila(LAMPPU) == "on" and len(talo.kutsut) == n, "ei sammutusta kesken kokeilun"
+    await talo.tee("kytkinkohde_kokeile_lopeta")
+    await talo.k._tick()
+    await valmis(hass)
+    assert talo.tila(LAMPPU) == "off" and talo.k.ajastukset == {}
+
+
+async def test_hetkellinen_kielto_ei_havita_ajastusta(hass, talo, monkeypatch):
+    await talo.tee("kytkinkohde_kirjoita", talo.p(RASIA))
+    await talo.paina("on")
+    aito = talo.k.kielletty
+    monkeypatch.setattr(talo.k, "kielletty", lambda *a, **k: True)
+    await talo.aikaa(31)
+    assert talo.tila(RASIA) == "on" and (RASIA, "turn_off") not in talo.kutsut
+    monkeypatch.setattr(talo.k, "kielletty", aito)
+    await talo.aikaa(0)
+    assert talo.tila(RASIA) == "off"
+
+
+@pytest.mark.parametrize("valissa, tila", [("ei", "off"), ("uudelleen", "on"), ("poissa", "on"), ("asukas", "on")])
+async def test_pitkan_katkon_jalkeen_sammutus_vain_varmasti(hass, talo, valissa, tila):
+    """Päätös 29.12.2026: yli 6 tunnin jälkeen sammutetaan vain, jos laite on ollut päällä koko ajan eikä kukaan ole ohjannut sitä."""
+    loki = []
+    hass.bus.async_listen("logbook_entry", lambda e: loki.append(e.data))
+    await talo.tee("kytkinkohde_kirjoita", talo.p(LAMPPU))
+    await talo.paina("on")
+    if valissa == "uudelleen":
+        await talo.uudelleen()
+    if valissa == "poissa":
+        talo.aseta(LAMPPU, "unavailable"), talo.aseta(LAMPPU, "on")
+    if valissa == "asukas":
+        talo.aseta(LAMPPU, "on", Context(user_id="a" * 32), brightness=9)
+    await valmis(hass)
+    await talo.aikaa(30 + 6 * 60 + 5)
+    assert talo.tila(LAMPPU) == tila and talo.k.ajastukset == {}
+    assert (talo.tulos()["syy"] == "sammutus_jai" and loki[0]["entity_id"] == LAMPPU) if tila == "on" else (talo.tulos()["ok"] and not loki)
+
+
+async def test_saannon_ajan_poisto_peruu_ajastuksen(hass, talo):
+    s = (await talo.tee("kytkinkohde_kirjoita", talo.p(LAMPPU)))["saanto"]
+    await talo.paina("on")
+    asti = talo.k.ajastukset[LAMPPU]["asti"]
+    s = (await talo.tee("kytkinkohde_kirjoita", talo.p(LAMPPU, sammuu_min=60, korvaa=[s["tunnus"]])))["saanto"]
+    await talo.tee("kytkinkohde_kirjoita", talo.p(RASIA, sammuu_min=None, korvaa=[s["tunnus"]]))
+    assert talo.k.ajastukset[LAMPPU]["asti"] == asti, "muutettu aika koskee seuraavaa käynnistystä, eikä kohteen vaihto jätä vanhaa laitetta päälle"
+    await talo.tee("kytkinkohde_kirjoita", talo.p(LAMPPU, sammuu_min=None, korvaa=[s["tunnus"]]))
+    assert talo.k.ajastukset == {} and talo.tila(LAMPPU) == "on"
 
 
 async def test_tilannetta_ei_ajeta_kokeessa(hass, talo):

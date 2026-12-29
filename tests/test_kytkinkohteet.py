@@ -113,6 +113,7 @@ def test_skriptin_sisalto():
     ({"event": "avaa_ovi"}, "sisalto_tuntematon"), ({"device_id": "x", "domain": "lock", "type": "unlock", "entity_id": "y"}, "sisalto_tuntematon"),
     ({"action": "{{ x }}"}, "sisalto_ei_luettavissa"), ({"action": "light.turn_on", "target": {"entity_id": "{{ x }}"}}, "sisalto_ei_luettavissa"),
     ({"action": "switch.turn_on", "target": "{{ x }}"}, "sisalto_ei_luettavissa"), ({"action": "switch.turn_on", "target": {"label_id": "x"}}, "sisalto_ei_luettavissa"),
+    ({"action": "switch.turn_on", "target": {"entity_id": "switch.a", "label_id": "x"}}, "sisalto_ei_luettavissa"), ({"action": "switch.turn_on", "target": {"entity_id": "switch.a", "floor_id": "x"}}, "sisalto_ei_luettavissa"),
     ({"action": "switch.turn_on", "target": {"entity_id": "all"}}, "sisalto_ei_luettavissa"), ({"action": "switch.turn_on"}, "sisalto_ei_luettavissa"),
     ({"action": "script.reload"}, "sisalto_tuntematon"), ("x", "sisalto_ei_luettavissa")])
 def test_skripti_hylataan_myos_haaran_sisalla(askel, syy):
