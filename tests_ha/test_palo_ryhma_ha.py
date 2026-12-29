@@ -544,18 +544,21 @@ async def test_palo_heti_vesivuodon_peraan_ohittaa_vesitekstin(koti):
     assert len({x[2] for x in koti.ma.alut}) == 1 and "palo" in koti.ma.alut[0][2].lower(), "vesiteksti ei ehdi ensin eikä jää jonoon"
 
 
-async def test_johtaja_odottaa_jasenten_irrotusta(koti):
+async def test_johtaja_odottaa_jasenten_irrotusta(koti, monkeypatch):
     if not koti.ma.ryhma:
         return
-    alkup = koti.ma.irti
+    monkeypatch.setattr(paloturva, "TASO_RAJA_S", 30)
+    alkup, lupa = koti.ma.irti, asyncio.Event()
 
     async def hidas(k):
-        await asyncio.sleep(0.05)
+        await lupa.wait()
         await alkup(k)
     koti.hass.services.async_register("media_player", "unjoin", hidas)
     await koti.halyta()
-    assert not koti.ma.alut, "johtajan kuulutus varaisi ryhmän lukon ja pidättäisi irrotuksia"
-    await asyncio.sleep(0.05)
+    tasot, alut = set(koti.ma.tasot.values()), list(koti.ma.alut)
+    lupa.set()
+    assert tasot == {1.0} and not alut, "johtajan kuulutus varaisi ryhmän lukon ja pidättäisi irrotuksia"
+    await asyncio.sleep(0.03)
     assert len(koti.ma.alut) == 5
     await koti.hiljaa()
 
