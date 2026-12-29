@@ -434,7 +434,9 @@ HUONEEN_VALOT_OHITA_MAX = 50   # huoneen_valot: Varttivahdin ohitettavien valoje
 # 1.177.1 (29.12.2026, HALLINTA 138 ennallaan): palohälytyksen ja vesivuodon kuulutus alkaa Music Assistantin ryhmässä kaikissa soittimissa yhtä aikaa,
 #   yksikään ei hiljene kesken hälytyksen eikä jää täysille kuittauksen jälkeen, ei myöskään käynnistyksen yli (halytystasot.py). Vika oli vanhempi kuin 1.175.0.
 #   Music Assistantin tallennettu ryhmä, joka soi, kuuluttaa itse kaikissa jäsenissään. Palo ohittaa vesivuodon tekstin.
-LISAOSA_VERSIO = "1.177.1"
+# 1.178.0 (Niko 29.12.2026, HALLINTA 138 ennallaan): «Sammuta kaikki valot»: huone, huoneet tai koko koti. Sama painallus palauttaa vain ne valot, jotka paloivat.
+#   Liukuvasti himmenevä valo ei syty uudelleen, kun se sammutetaan kesken liukuman. Energia-apuria ei luoda, jos emolaite mittaa jo saman kanavan (energiaapuri.py).
+LISAOSA_VERSIO = "1.178.0"
 #    HALLINTA 82 (Home 7, Home 1 18.12.2026; versionumero annetaan julkaisussa): lataus_aikataulu – laturin älylataus kotona
 #    (Shelly EVE01 HA:n kautta): virtaraja (number.*, A) ja latauskytkin (switch.*, SAMA laite) jaksoittain, enintään 6 h, palautus ja käsin-ohitus 2 h.
 #    HALLINTA 83 (Home 9, Home 1 18.12.2026; versionumero annetaan julkaisussa): ilmanvaihto_profiili – Valloxin profiili ajastimella (vallox.set_profile).
