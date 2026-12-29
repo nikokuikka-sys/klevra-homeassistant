@@ -11,7 +11,8 @@ Omistajan kertatilaus yhdelle Shellylle. Kun laite on ollut taas yhteydessä VAK
    Klevran omista ohjauksista. 🔴 Epäselvä rele on kielletty: nimen (esim. «Eteisen valo») tai käyttäjän merkinnän on kerrottava, että se ohjaa valoa.
 🔴 Mitä rele tekee päivityksen käynnistyksessä: Shellyn dokumentaatio kertoo asetuksen `initial_state` tilaksi, joka asetetaan virran kytkeytyessä, ja
    muutosluettelo (1.2.0) kertoo Mini-mallien säilyttävän tilan ohjelmallisessa käynnistyksessä. Gen4-mallille lupausta ei löytynyt, joten Klevra ei lupaa sitä.
-🔴 Laiteohjelmistoa 2.2.0 ei asenneta malleihin 1PM Mini Gen3 ja Gen4 mitään kautta (myös Päivitykset-sivu ja yöpäivitys, `estetty_paivitys`): se vaihtoi laitteen tunnuksen (Shellyn muutosluettelo, korjattu 2.2.1:ssä).
+🔴 Laiteohjelmistoa 2.2.0 ei asenneta malleihin 1PM Mini Gen3 ja Gen4 (myös Päivitykset-sivu ja yöpäivitys, `estetty_paivitys`; niissä versio
+   luetaan Home Assistantista, jonka tieto voi olla vanha, ja vain tilaus kysyy sen laitteelta): se vaihtoi laitteen tunnuksen (Shellyn muutosluettelo, korjattu 2.2.1:ssä).
 
 Home Assistantin päivitysentiteetti käyttää samaa avointa yhteyttä ja samaa komentoa (Shelly.Update) kuin suora kutsu, joten suora kutsu ei ole nopeampi.
 Laite ei kuitenkaan aina muista käynnistyksen jälkeen, että uusi versio on olemassa. Silloin sitä pyydetään tarkistamaan (Shelly.CheckForUpdate).

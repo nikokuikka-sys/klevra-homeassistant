@@ -551,3 +551,28 @@ async def test_versio_220_estetaan_joka_tiella(koti):
     koti.tila(uusin="2.2.1")
     r = next(x for x in V.lue_rivit(koti.hass) if x["entiteetti"] == UP)
     assert r["saatavilla"] is True and "estetty" not in r
+
+
+@pytest.mark.parametrize("vaihtuu", ["2.2.0", None])
+async def test_yopaivitys_tarkistaa_version_viela_ennen_komentoa(koti, monkeypatch, vaihtuu):
+    """Tarjottu versio vaihtuu 2.2.0:ksi, kun yöpäivitys tarkistaa esteitä."""
+    from custom_components.klevra import autopaivitys as A
+
+    koti.laite()
+    koti.tila()
+    a = A.AutoPaivitys(koti.hass)
+    a._varasto = Varasto()
+    a.tila["nahty"] = {UP: {"versio": UUSI, "aika": 0}}
+
+    async def ei_esteita(*_a):
+        if vaihtuu:
+            koti.tila(uusin=vaihtuu)
+        return []
+
+    monkeypatch.setattr(A, "ikkunassa", lambda *_a: True)
+    monkeypatch.setattr(A, "esteet", lambda _h: [])
+    monkeypatch.setattr(A, "esteet_ja_asennukset", ei_esteita)
+    await a.kierros()
+    await koti.hass.async_block_till_done()
+    assert koti.asennukset == ([] if vaihtuu else [UP])
+    assert (a.tila["kesken"] is None) == bool(vaihtuu) and a.tila["epaonnistuneet"] == {}
