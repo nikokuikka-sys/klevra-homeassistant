@@ -173,21 +173,22 @@ class AjastusSeuranta:
         if p not in A.PALVELUT and p != "toggle":
             return
         ajo, (idt, kaikki) = self.ajot.get(t.context.id), self._idt(dom, data)
-        if kaikki:
-            idt = idt | {e for e in self._seuratut() if dom == "homeassistant" or e.startswith(dom + ".")}
+        # 🔴 Kohde, jota ei saatu luettua, voi olla mikä tahansa seurattu valo: muille se on kosketus, mutta ajastuksen omaksi kohteeksi vain varmasti luettu.
+        koskee = idt | {e for e in self._seuratut() if dom == "homeassistant" or e.startswith(dom + ".")} if kaikki else idt
         for c, muu in self.ajot.items():
             if c != t.context.id:
-                muu["kosketut"] |= idt
+                muu["kosketut"] |= koskee
         if ajo is not None and p in A.PALVELUT:
             # Saman ajon uusi komento samalle valolle korvaa edellisen, ja uusi ajastus vanhan.
             self._pois(idt, t.context.id)
             ajo["kutsutut"].update(idt)
             for e in idt:
                 self._seuraa(ajo["tunnus"], e, A.PALVELUT[p], {k: v for k, v in data.items() if k not in ("entity_id", "area_id", "floor_id", "device_id", "label_id")}, t.context.id)
-            return
+            if kaikki:
+                ajo["tarkistettu"] = True       # osa kohteista jäi lukematta: puuttuvista ei väitetä mitään
         # Muu kuin ajastuksen oma komento samalle valolle: joku tai jokin muu ohjaa sitä nyt.
         for x in [*self.avoimet.values(), *self.odottavat.values()]:
-            if x["laite"] in idt and t.context.id not in x["omat"]:
+            if x["laite"] in koskee and t.context.id not in x["omat"]:
                 x["koskettu"] = True
 
     def _seuratut(self):
@@ -201,16 +202,27 @@ class AjastusSeuranta:
         ulos = [y.strip().lower() for e in ([ulos] if isinstance(ulos, str) else ulos if isinstance(ulos, (list, tuple, set)) else ["?"]) for y in str(e).split(",") if y.strip()]
         kaikki = any("." not in e and e != "none" for e in ulos)
         if any(data.get(k) for k in ("area_id", "floor_id", "device_id", "label_id")):
-            from homeassistant.core import ServiceCall
             try:
-                from homeassistant.helpers import service
-
-                r = service.async_extract_referenced_entity_ids(self.hass, ServiceCall(self.hass, dom, "turn_on", dict(data)))
-                ulos += [*r.referenced, *r.indirectly_referenced]
+                ulos += self._kohdevalinta(dom, data)
             except Exception as e:  # noqa: BLE001 — uusi Home Assistant: kohdetta ei saatu
                 kaikki = True
                 _LOGGER.debug("Klevra: ajastuksen kohdetta ei voitu purkaa (%s)", type(e).__name__)
         return {e for e in ulos if A.VALO.fullmatch(e) and (dom == "homeassistant" or e.startswith(dom + "."))}, kaikki
+
+    def _kohdevalinta(self, dom, data):
+        """Alueen, kerroksen, laitteen ja tunnisteen entiteetit. Uusi moduuli ensin: `helpers.service`-funktio on Home Assistantissa merkitty poistuvaksi."""
+        valinta = {k: data[k] for k in ("area_id", "floor_id", "device_id", "label_id") if data.get(k)}
+        try:
+            from homeassistant.helpers import target
+
+            luokka = getattr(target, "TargetSelection", None) or target.TargetSelectorData
+            r = target.async_extract_referenced_entity_ids(self.hass, luokka(valinta))
+        except (ImportError, AttributeError):
+            from homeassistant.core import ServiceCall
+            from homeassistant.helpers import service
+
+            r = service.async_extract_referenced_entity_ids(self.hass, ServiceCall(self.hass, dom, "turn_on", valinta))
+        return [*r.referenced, *r.indirectly_referenced]
 
     def _valoksi(self):
         k = self.hass.data.get("klevra_kotipoissa")

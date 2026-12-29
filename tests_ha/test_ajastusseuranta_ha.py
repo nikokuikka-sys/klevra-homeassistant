@@ -508,3 +508,53 @@ async def test_epavarma_syttyminen_yrityksen_jalkeen(piha):
     piha.aseta(ETU, "on")
     await piha.kulu(60)
     assert piha.tulokset()[ETU] == ("myohassa", None)
+
+
+def huone(piha):
+    """Alue, jossa on vain takapihan valo."""
+    alue = ar.async_get(piha.hass).async_create("Takapiha")
+    piha.hass.states.async_remove(TAKA)
+    r = er.async_get(piha.hass).async_get_or_create("switch", "koe", "2", suggested_object_id="takapihan_valo")
+    er.async_get(piha.hass).async_update_entity(r.entity_id, area_id=alue.id)
+    piha.aseta(TAKA, "off")
+    return alue.id
+
+
+@pytest.fixture
+def purku_rikki(monkeypatch):
+    def rikki(*_a, **_k):
+        raise RuntimeError("uusi Home Assistant")
+    monkeypatch.setattr("homeassistant.helpers.target.async_extract_referenced_entity_ids", rikki)
+
+
+async def test_lukematon_kohde_ei_ole_ajastuksen_oma(piha, purku_rikki):
+    """🔴 Toisen ajastuksen aluekomento, jonka kohteita ei saatu luettua, ei tee etupihasta sen kohdetta."""
+    piha.lupa(6 * 3600)
+    alue = huone(piha)
+    await piha.kirjoita(rivi(idt=(ETU,)), rivi("sisa", "18:30:00", action=[{"service": "switch.turn_off", "target": {"area_id": alue}, "data": {}}, {"service": "light.turn_off", "target": {"area_id": alue}, "data": {}}]))
+    await piha.kulu(3600)
+    assert piha.hass.states.get(ETU).state == "on" and [k[:2] for k in piha.kutsut if k[0] == ETU] == [(ETU, "turn_on")]
+    assert [r["laite"] for r in piha.o.rivit if r["tunnus"] == "sisa"] == []
+
+
+async def test_kayttajan_lukematon_aluekomento_on_kosketus(piha, purku_rikki):
+    piha.lupa()
+    piha.mykat.add(ETU)
+    await piha.kulu(310)
+    piha.hass.bus.async_fire("call_service", {"domain": "light", "service": "turn_off", "service_data": {"area_id": "mika_tahansa"}}, context=Context())
+    n = len(piha.kutsut)
+    await piha.kulu(600)
+    assert len(piha.kutsut) == n and piha.tulokset()[ETU] == ("muutettu", None)
+
+
+@pytest.mark.parametrize("poissa", ["service", "target"])
+async def test_alueen_purku_ilman_toista_moduulia(piha, monkeypatch, poissa):
+    alue = huone(piha)
+    if poissa == "target":
+        from homeassistant.helpers import target
+        aito = target.async_extract_referenced_entity_ids      # vanha Home Assistant: sama luku on vielä service-moduulissa
+        monkeypatch.setattr("homeassistant.helpers.service.async_extract_referenced_entity_ids", lambda h, call, *_: aito(h, target.TargetSelection(call.data)))
+        monkeypatch.delattr("homeassistant.helpers.target.async_extract_referenced_entity_ids")
+    else:
+        monkeypatch.delattr("homeassistant.helpers.service.async_extract_referenced_entity_ids")
+    assert piha.o._idt("switch", {"area_id": alue}) == ({TAKA}, False) and piha.o._idt("light", {"area_id": [alue]}) == (set(), False)
