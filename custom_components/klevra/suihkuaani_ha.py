@@ -69,7 +69,7 @@ class SuihkuaaniHa:
             self._seuraa()
             self._ajasta()
         self._purut += [self.hass.bus.async_listen(EVENT_CALL_SERVICE, _callback(komento)), async_at_started(self.hass, alkoi),
-                        async_track_time_interval(self.hass, _callback(self._minuutti), timedelta(seconds=KIERROS_S))]
+                        async_track_time_interval(self.hass, _callback(lambda _nyt: self._minuutti()), timedelta(seconds=KIERROS_S))]
 
     def lopeta(self):
         for f in [*self._purut, self._anturit, self._ajastin]:
@@ -115,7 +115,7 @@ class SuihkuaaniHa:
                 s.havainto(nyt, c, self._liike(eid) if tunnistus == "liike" else None)
         self._ajasta()
 
-    def _minuutti(self, _nyt=None):
+    def _minuutti(self):
         self._lampokierros()
         for (anturi, tunnistus), s in self.suihkut.items():
             if _luku(self.hass.states.get(anturi)) is not None:
