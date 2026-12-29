@@ -585,10 +585,82 @@ async def test_musiikki_jatkuu_vaikka_yhteys_katkeaa_hetkeksi(talo):
     await kunnes(lambda: talo.m.soi == {SAUNA: "playing"} and not talo.t._palautettavaa())
 
 
+@pytest.mark.parametrize("koodi,hylkayksia,jatkuu", [(10, 1, True), (10, 99, False), (8, 1, False)])
+async def test_hetkellinen_hylkays_ei_jata_musiikkia_pois(talo, koodi, hylkayksia, jatkuu):
+    """Poissa oleva tai varattu soitin yritetään uudelleen, tyhjä jono (8) ei."""
+    ryhmassa(talo, TV)
+    i, n = await aloita(talo, SAUNA, KEITTIO), []
+
+    def hylkaa(k, _t):
+        if k == "players/cmd/resume" and len(n) < hylkayksia:
+            n.append(1)
+            e = MaVirhe("x")
+            e.error_code = koodi
+            raise e
+    talo.m.hylkaa = hylkaa
+    assert (await aja(talo, "lopeta", istunto=i))[0]
+    await talo.t._ajo
+    await kunnes(lambda: not talo.t._palautettavaa())
+    assert talo.m.soi == {SAUNA: "playing" if jatkuu else "idle"} and len(n) == min(hylkayksia, T.MUSIIKKI_YRITYKSIA)
+
+
+async def test_halytys_kesken_palautuksen_ei_kaynnista_musiikkia(talo, monkeypatch):
+    ryhmassa(talo, TV)
+    i, palo = await aloita(talo, SAUNA, KEITTIO), [False]
+    monkeypatch.setattr(Y.hae(talo.hass), "_palo", lambda: palo[0])
+    oma = talo.t._tasot_takaisin
+
+    async def tasot():
+        await oma()
+        palo[0] = True
+    monkeypatch.setattr(talo.t, "_tasot_takaisin", tasot)
+    assert (await aja(talo, "lopeta", istunto=i))[0]
+    await talo.t._ajo
+    assert talo.m.soi == {SAUNA: "idle"} and talo.t._muisti["musiikki"]
+    monkeypatch.setattr(talo.t, "_tasot_takaisin", oma)
+    palo[0] = False
+    await kunnes(lambda: talo.m.soi == {SAUNA: "playing"})
+
+
+async def test_kayttajan_tauko_mittauksen_aikana_pitaa(talo):
+    ryhmassa(talo, TV)
+    i = await aloita(talo, SAUNA, KEITTIO)
+    talo.m.soi[SAUNA] = "paused"
+    assert (await aja(talo, "lopeta", istunto=i))[0]
+    await talo.t._ajo
+    assert talo.m.soi == {SAUNA: "paused"} and not talo.t._palautettavaa()
+
+
+async def test_poissa_oleva_johtaja_ei_esta_uutta_mittausta_ja_jasenta_odotetaan(talo, monkeypatch):
+    ryhmassa(talo, TV)
+    i, oma, poissa = await aloita(talo, SAUNA, KEITTIO), talo.m.soittimet, {SAUNA}
+    monkeypatch.setattr(talo.m, "soittimet", lambda: [{**p, "available": p["player_id"] not in poissa} for p in oma()])
+    talo.t._muisti["tasot"] = {}
+    assert (await aja(talo, "lopeta", istunto=i))[0]
+    await talo.t._ajo
+    assert talo.t._muisti["musiikki"] and talo.m.soi == {SAUNA: "idle"}
+    i = await aloita(talo, KEITTIO, TV)
+    assert talo.t.istunto["tila"] == "valmis"
+    poissa.clear()
+    poissa.add(TV)                                             # ryhmän jäsen hetken poissa
+    asyncio.get_running_loop().call_later(0.015, poissa.clear)
+    paikalla, laheta = [], talo.m.send_command
+
+    async def kuuntele(k, **t):
+        if k == "players/cmd/resume":
+            paikalla.append(TV not in poissa)
+        return await laheta(k, **t)
+    monkeypatch.setattr(talo.m, "send_command", kuuntele)
+    assert (await aja(talo, "lopeta", istunto=i))[0]
+    await talo.t._ajo
+    await kunnes(lambda: talo.m.soi == {SAUNA: "playing"})
+    assert paikalla == [True]
+
+
 async def test_vanha_merkinta_ei_kaynnista_musiikkia(talo):
     ryhmassa(talo, TV)
     await aloita(talo, SAUNA, KEITTIO)
-    talo.t._muisti["musiikki"] = dict.fromkeys(talo.t._muisti["musiikki"], talo.t._aika() - T.MUSIIKKI_IKA_S - 1)
+    talo.t._muisti["musiikki"][SAUNA]["aika"] -= T.MUSIIKKI_IKA_S + 1
     talo.t._pyynto = "lopetettu"
     await talo.t._ajo
     assert talo.m.soi == {SAUNA: "idle"} and not talo.t._palautettavaa()
