@@ -50,8 +50,13 @@ class TilanneMusiikki:
         r = self.m.tilanteet.get(s["a"]["tilanne"])
         if r is None or self._soitot.get(s["avain"]) is not s:
             return
+        jatkaa = [x["id"] for x in s["a"]["kohteet"] if x["id"] not in s["pois"] and self._soi(x["id"])] if s["pois"] else [s["johtaja"]]
+        lahteet = [j for j in dict.fromkeys([*(self._ryhma(e)[0] for e in jatkaa), *jatkaa]) if j not in s["pois"]]     # hiljennetyn johtajan jono on tyhjä
+        rivit = []
         for _ in range(JONO_LUKUJA):
-            if rivit := await self._jonon_rivit(self._ryhma(s["johtaja"])[0]):
+            for j in lahteet:
+                rivit = rivit or await self._jonon_rivit(j)
+            if rivit:
                 break
         r.update(laji=s["laji"], syy=None, ei_vastaa=sorted(set(s["ei_vastaa"])), jono=rivit[:TM.JONOSTA])        # laji vasta nyt: siihen asti toinen painallus pysäyttää varmasti oman
 
@@ -125,6 +130,13 @@ class TilanneMusiikki:
         pois = {e for e in self._soivat() if eidt is None or e in eidt}
         ryhmat = {r[0]: r for r in (self._ryhma(e) for e in pois)}
         ctx, ok = {"ctx": Context()}, True
+        for s in self._soitot.values():                            # osa soiton huoneista jatkaa: tämä ei ole käyttäjän pysäytys, ja muiden voimistuminen jatkuu
+            omat = {x["id"] for x in s["a"]["kohteet"]}
+            if omat & pois and omat - pois:
+                s["sallitut"].add(ctx["ctx"].id)
+                s["ohi"] |= omat & pois
+                if (k := self.m.kesken.get(s["avain"])) is not None:
+                    k["ohi"] = sorted(s["ohi"])
         for r in ryhmat.values():
             tapa, hiljenee, jatkaa = TM.jaa_ryhma(r, pois)
             if tapa == "siirra":                                   # johtaja hiljenee: jono siirtyy huoneeseen, joka jatkaa

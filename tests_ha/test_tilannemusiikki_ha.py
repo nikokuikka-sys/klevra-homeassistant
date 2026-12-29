@@ -38,6 +38,7 @@ async def talo(koti, monkeypatch):  # noqa: F811
         uusi, vanha = c.data["entity_id"], c.data["source_player"]
         k.kutsut.append(("siirra", uusi, {"mista": vanha}))
         jasenet = [e for e in hass.states.get(vanha).attributes["group_members"] if e != vanha]
+        k.rivit["kei" if uusi == k.kei else "olo"], k.rivit["kei" if vanha == k.kei else "olo"] = k.rivit["kei" if vanha == k.kei else "olo"], []
         k.tila(vanha, "idle", group_members=[vanha])
         for e in jasenet:
             k.tila(e, "playing", group_members=jasenet)
@@ -270,6 +271,30 @@ async def test_alkava_osuu_osaan_huoneista(talo):
     await talo.o.musiikki_pois([talo.kei])
     await talo.odota(lambda: talo.o.m.tilanteet["41"]["laji"])
     assert talo.soiko(talo.olo) and ("unjoin", talo.kei) in {x[:2] for x in talo.kutsut}
+
+
+async def test_alkavan_johtaja_hiljenee(talo):
+    """🔴 Johtajan huone hiljennetään, kun musiikki on vasta alkamassa: toinen painallus pysäyttää muut huoneet."""
+    talo.viive = .1
+    await talo.tilanne(talo.musiikki(voimistuu=True))
+    await talo.paina()
+    await talo.o.musiikki_pois([talo.olo])
+    await talo.odota(lambda: talo.o.m.tilanteet["41"]["jono"])
+    assert talo.soiko(talo.kei) and not talo.soiko(talo.olo)
+    await talo.odota(talo.loppui)
+    assert talo.taso(talo.kei) == .15
+    await talo.paina()
+    assert not talo.soiko(talo.kei) and len(talo.nimet("play")) == 1
+
+
+async def test_johtaja_hiljenee_voimistuessa(talo):
+    """🔴 Muiden huoneiden musiikki voimistuu loppuun asti, eikä hiljennetyn huoneen voimakkuutta enää nosteta."""
+    await talo.soimaan(voimistuu=True)
+    await talo.o.musiikki_pois([talo.olo])
+    taso = talo.taso(talo.olo)
+    assert talo.taso(talo.kei) < .15 and taso < .25 and talo.o.m.kesken["tilanne:41" if "tilanne:41" in talo.o.m.kesken else next(iter(talo.o.m.kesken))]["ohi"] == [talo.olo]
+    await talo.odota(talo.loppui)
+    assert talo.taso(talo.kei) == .15 and talo.taso(talo.olo) == taso and talo.soiko(talo.kei)
 
 
 async def test_hiljaisen_ajan_loppu_ei_hyppaa(talo):

@@ -246,6 +246,69 @@ async def test_lahto(talo, paalla):
     assert talo.nimet("media_stop") == ([("media_stop", talo.olo, {})] if paalla else [])
 
 
+async def test_lahto_poissa_napin_jalkeen(talo):
+    """Asukas valitsee ovella Poissa, ja puhelin lähtee vasta sitten: musiikki pysähtyy kerran."""
+    await talo.tee("lahto_tallenna", pysayta=True)
+    talo.tila(talo.olo, "playing")
+    await talo.kp.lasnaolo("p1", "Puhelin", "kotona")
+    await talo.kp.kasin("poissa")
+    await asyncio.sleep(.05)
+    assert not talo.nimet("media_stop")                               # joku on vielä kotona
+    for _ in range(2):                                                 # toinen ilmoitus ei ole uusi lähtö
+        await talo.kp.lasnaolo("p1", "Puhelin", "poissa")
+        await asyncio.sleep(.05)
+        talo.tila(talo.olo, "playing")
+    assert talo.nimet("media_stop") == [("media_stop", talo.olo, {})]
+
+
+async def test_lahto_estaa_alkavan(talo):
+    """Lähtö ehtii, kun musiikki on vasta alkamassa: se ei jää soimaan tyhjään kotiin."""
+    talo.viive = .1
+    await talo.ota(aloitus="heti")
+    await talo.tee("lahto_tallenna", pysayta=True)
+    await talo.lahde()
+    await talo.saavu()
+    await talo.odota(lambda: talo.o._soitot)
+    talo.o.lahdettiin()
+    await talo.odota(lambda: not talo.o._soitot)
+    await asyncio.sleep(.2)
+    assert talo.hass.states.get(talo.olo).state != "playing"
+
+
+async def test_spotify_autossa_ei_esta(talo):
+    from homeassistant.helpers import entity_registry as er
+    r = er.async_get(talo.hass).async_get_or_create("media_player", "spotify", "tili", suggested_object_id="tili")
+    talo.hass.states.async_set(r.entity_id, "playing")
+    await talo.ota(aloitus="heti")
+    await talo.lahde()
+    await talo.saavu()
+    await talo.odota(lambda: talo.nimet("play"))
+
+
+async def test_heti_odottaa_halyttimen_purkua(talo):
+    """🔴 Hälytin on päällä: «heti» ei ala pihalla, vaan vasta kun koodi on annettu."""
+    talo.halytin.h.tila = "poissa"
+    await talo.ota(aloitus="heti")
+    await talo.lahde()
+    await talo.saavu()
+    await talo.hiljaa(.15)
+    talo.halytin.h.tila = "kotona"
+    await talo.odota(lambda: talo.nimet("play"))
+
+
+async def test_murto_soiton_alkaessa(talo):
+    """🔴 Murtohälytys laukeaa, kun musiikki on vasta alkamassa."""
+    talo.viive = .1
+    await talo.ota(aloitus="heti")
+    await talo.lahde()
+    await talo.saavu()
+    await talo.odota(lambda: talo.o._soitot)
+    talo.halytin.h.vaihe = "halytys"
+    await talo.odota(lambda: not talo.o._soitot)
+    await asyncio.sleep(.2)
+    assert talo.hass.states.get(talo.olo).state != "playing" and talo.o.m.tulo_tulos["laji"] is None
+
+
 async def test_heratys_ei_laajene(talo):
     """Herätys korvaa kotiintulon musiikin omassa kaiuttimessaan eikä ota sen muita huoneita."""
     await talo.ota(aloitus="heti", lopeta_min=30)

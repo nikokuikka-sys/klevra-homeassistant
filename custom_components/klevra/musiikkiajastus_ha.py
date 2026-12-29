@@ -371,7 +371,7 @@ class MusiikkiajastusHa(TilanneMusiikki):
 
     def _uusi(self, a, avain, koe=False, laji=None, alku=None):
         return {"a": a, "avain": avain, "koe": koe, "laji": laji, "alku": alku or time.time(), "ei_vastaa": [], "seis": asyncio.Event(), "kayttaja": False, "tasot": {}, "omat": set(), "ctx": Context(), "ohi": set(),
-                "aani": None, "televisiot": set(), "pois": set(), "johtaja": None, "rajattu": False, "suorat": set(), "korvattu": False, "tyo": None, "palautus": None, "vanhat": []}
+                "aani": None, "televisiot": set(), "pois": set(), "johtaja": None, "rajattu": False, "sallitut": set(), "suorat": set(), "korvattu": False, "tyo": None, "palautus": None, "vanhat": []}
 
     def _aloita(self, a, koe=False, odota=0, omat=()):
         """Uusi soitto korvaa samoissa kaiuttimissa soivan. Muissa kaiuttimissa soiva jatkuu.
@@ -497,7 +497,7 @@ class MusiikkiajastusHa(TilanneMusiikki):
     def _komento(self, s, t):
         """Käyttäjän komento samaan kaiuttimeen. Omat komennot tunnistetaan kontekstista."""
         d = t.data
-        if d.get("domain") not in (MP, MA) or t.context.id == s["ctx"].id:
+        if d.get("domain") not in (MP, MA) or t.context.id == s["ctx"].id or t.context.id in s["sallitut"]:
             return
         osuu = self._osuvat(d.get("service_data") or {}, {x["id"] for x in s["a"]["kohteet"]})
         if osuu and d.get("service") in _KAYTTAJA:
@@ -657,7 +657,7 @@ class MusiikkiajastusHa(TilanneMusiikki):
         if v.sovita(d) != (d, False):                              # vanha Home Assistant: sekoitus omana komentonaan
             d.pop("shuffle")
             await self._kutsu(s, "shuffle_set", {"entity_id": johtaja, "shuffle": a["sekoita"]})
-        if self._lopetettu(s) or self._halytys():
+        if self._lopetettu(s) or self._halytys() or _ei_heratys(a) and self._murto():
             return False
         tyo = self._taustalle(self._kutsu(s, "play_media", d, MA, raja))
         try:
@@ -819,6 +819,10 @@ class MusiikkiajastusHa(TilanneMusiikki):
     def _vaihe(self):
         return getattr(getattr(self.hass.data.get("klevra_halytin"), "h", None), "vaihe", None)
 
+    def _viritetty(self):
+        """Hälytin on päällä, eikä ovea ole vielä avattu tai koodia annettu."""
+        return self._vaihe() is None and getattr(getattr(self.hass.data.get("klevra_halytin"), "h", None), "tila", None) in ("kuorisuoja", "poissa")
+
     def _murto(self):
         return self._vaihe() == "halytys"
 
@@ -885,7 +889,7 @@ class MusiikkiajastusHa(TilanneMusiikki):
         self._tulo_tyo = self._taustalle(self._tulo_soita(self.m.tulo, asti))
 
     async def _koodi(self, asti):
-        while self._vaihe() == "sisaantulo" and time.time() < asti:
+        while (self._vaihe() == "sisaantulo" or self._viritetty()) and time.time() < asti:
             await self._nuku(VALI_S)
 
     async def _tulo_soita(self, t, asti):
@@ -910,7 +914,7 @@ class MusiikkiajastusHa(TilanneMusiikki):
 
     def _tulo_este(self, t):
         nyt = dt_util.now().strftime("%H:%M")
-        if self._halytys() or self._vaihe() in ("sisaantulo", "halytys"):
+        if self._halytys() or self._vaihe() in ("sisaantulo", "halytys") or self._viritetty():
             return "halytys"
         if not T.kellossa(nyt, t["alku"], t["loppu"]):
             return "kello"
@@ -919,7 +923,10 @@ class MusiikkiajastusHa(TilanneMusiikki):
         return "jo_soi" if self._soitot or self._jokin_soi() else None
 
     def _jokin_soi(self):
-        return any(s.state in SOI or s.attributes.get("device_class") == "tv" and s.state in ("on", "paused") for s in self.hass.states.async_all(MP))
+        from homeassistant.helpers import entity_registry
+
+        reg = entity_registry.async_get(self.hass)                 # Spotifyn tilin rivi soi myös, kun asukas kuuntelee autossa
+        return any((e := reg.async_get(s.entity_id)) is None or e.platform != "spotify" for s in self.hass.states.async_all(MP) if s.state in SOI or s.attributes.get("device_class") == "tv" and s.state in ("on", "paused"))
 
     @callback
     def lahdettiin(self):
@@ -929,6 +936,9 @@ class MusiikkiajastusHa(TilanneMusiikki):
             self._taustalle(self._lahto_pysayta())
 
     async def _lahto_pysayta(self):
+        for s in list(self._soitot.values()):                      # vasta alkamassa oleva ei saa alkaa tyhjässä kodissa
+            if s["laji"] is None and (s["a"].get("tilanne") or s["a"].get("tulo")):
+                s["seis"].set()
         await self._pysayta(self._soivat())
 
     # ── Kokeilu: entinen musiikki ja voimakkuudet takaisin ──

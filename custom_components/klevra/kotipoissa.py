@@ -97,10 +97,13 @@ class KotiPoissaHallinta:
         return self.kuvaus()
 
     async def lasnaolo(self, laite_id, nimi, tila, aika=None):
+        oli_joku, oli_poissa = not self._tyhja(), self.k.tila == "poissa"
         toimet, uusi = self.k.jasen(laite_id, nimi, tila, time.time(), aika)
         self._seuraaja(laite_id, uusi)
         saapuminen = self.k.saapuminen
         await self._tee(toimet)
+        if oli_poissa and oli_joku and self._tyhja() and self.k.tila == "poissa":      # Poissa valittiin ovella, ja viimeinen puhelin lähti vasta nyt
+            self._musiikki(lambda m: m.lahdettiin())
         self._musiikki(lambda m: (m.saapui(saapuminen) if (self.k.jasenet.get(laite_id) or {}).get("tila") == "kotona" else None) if saapuminen else m.tulo_peru() if tila == "poissa" and self._tyhja() else None)
         return self.kuvaus()
 
