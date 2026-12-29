@@ -700,3 +700,56 @@ async def test_music_assistant_sammuu_itse(koti):
     for x in (koti.olo, koti.kei):
         koti.tila(x, "idle")
     await koti.odota(lambda: koti.laji() == "klevra")
+
+
+@pytest.mark.parametrize("palvelu", ["play_media", "volume_set", "join"])
+async def test_katkennut_yhteys_ei_vaienna_heratysta(koti, palvelu):
+    """🔴 Music Assistantin kirjasto peruu odottavat vastaukset, kun yhteys katkeaa. Se ei ole Home Assistantin sammuminen: varaääni soi."""
+    alue = "music_assistant" if palvelu == "play_media" else "media_player"
+    s = koti.hass.services.async_services_for_domain(alue)[palvelu]
+    vanha, katkot = s.job.target, []
+
+    async def katkeaa(c):
+        if palvelu != "play_media" and not katkot or LISTA in (c.data.get("media_id") or []):
+            katkot.append(1)
+            f = asyncio.get_running_loop().create_future()
+            asyncio.get_running_loop().call_later(.01, f.cancel)
+            await f
+        await vanha(c)
+    koti.hass.services.async_register(alue, palvelu, katkeaa, schema=s.schema)
+    await koti.soi()
+    await koti.odota(lambda: koti.laji() is not None)
+    assert katkot and koti.laji() == ("klevra" if palvelu == "play_media" else "musiikki") and koti.o.m.tulos["laji"] == koti.laji()
+
+
+async def test_yhteyden_katko_ja_oma_peruutus():
+    from custom_components.klevra.peruutus import vastaus
+
+    async def odota(raja=None):
+        f = asyncio.get_running_loop().create_future()
+        if raja is None:
+            asyncio.get_running_loop().call_soon(f.cancel)
+        async with asyncio.timeout(raja):
+            await vastaus(f)
+    with pytest.raises(ConnectionError):
+        await odota()
+    with pytest.raises(TimeoutError):
+        await odota(.01)
+    t = asyncio.ensure_future(odota(5))
+    await asyncio.sleep(0)
+    t.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await t
+
+
+async def test_katkennut_yhteys_music_assistantin_omissa_kyselyissa():
+    from custom_components.klevra import soittosyy
+
+    async def send_command(_komento, **_t):
+        f = asyncio.get_running_loop().create_future()
+        asyncio.get_running_loop().call_soon(f.cancel)
+        await f
+    mass = N(send_command=send_command)
+    assert await soittosyy._kysy(mass, "config/providers") is None
+    with pytest.raises(yhdessa.YhdessaVirhe, match="ma_ei_vastaa"):
+        await yhdessa.Yhdessa._ma(N(_mass=lambda: mass), "players/all")
