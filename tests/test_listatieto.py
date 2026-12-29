@@ -84,3 +84,31 @@ def test_hidas_vastaus_ei_viivyta_listoja(monkeypatch):
 def test_kuunteluhistoria_vain_kodin_omille():
     v, kutsut = aja(molemmat, historia=False)
     assert "viimeksi_soitetut" not in v and len(kutsut) == 1 and v["soittolistat"][0]["spotify"] is True
+
+
+def test_yhteyden_katkos_ei_hukkaa_listoja():
+    """Music Assistantin asiakas peruu odottavat kyselyt katkoksessa: CancelledError, ei ConnectionError."""
+    m, _ = merkinta(molemmat)
+
+    async def katkos(komento, **t):
+        f = asyncio.get_running_loop().create_future()
+        asyncio.get_running_loop().call_soon(f.cancel)
+        return await f
+    m.runtime_data.mass.send_command = katkos
+    assert asyncio.run(L.lisaa(m, LISTAT)) == {"soittolistat": LISTAT}
+
+
+def test_oma_peruutus_menee_lapi():
+    m, _ = merkinta(molemmat)
+
+    async def hidas(komento, **t):
+        await asyncio.sleep(5)
+    m.runtime_data.mass.send_command = hidas
+
+    async def koe():
+        t = asyncio.ensure_future(L.lisaa(m, LISTAT))
+        await asyncio.sleep(0.01)
+        t.cancel()
+        await asyncio.gather(t, return_exceptions=True)
+        return t.cancelled()
+    assert asyncio.run(koe())

@@ -15,6 +15,8 @@ import asyncio
 import logging
 import re
 
+from .peruutus import vastaus
+
 _LOGGER = logging.getLogger(__name__)
 VIIMEKSI, LISTOJA = 12, 500
 SOITETUT_VERSIO = (2, 10)
@@ -45,7 +47,7 @@ def yhdista(listat, omistajat, soitetut) -> dict:
 async def _kysy(mass, **tiedot):
     try:
         async with asyncio.timeout(RAJA_S):
-            return await mass.send_command("music/playlists/library_items", **tiedot)
+            return await vastaus(mass.send_command("music/playlists/library_items", **tiedot))   # katkos peruu kyselyn: se ei saa hukata listoja
     except Exception as e:  # noqa: BLE001 — lisätieto puuttuu, virheen tekstissä voi olla osoite
         _LOGGER.debug("Klevra-soittolistat: lisätietoa ei saatu (%s)", type(e).__name__)
         return None
