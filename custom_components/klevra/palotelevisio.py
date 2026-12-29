@@ -21,12 +21,17 @@ VALI_S = 1
 
 
 def oma_taso(hass, eid, nyt):
-    """Voimakkuus, joka palautetaan hälytyksen jälkeen: kaiuttimien mittauksen aikana mittausta edeltävä taso (tahdistus.py). `nyt` = tason tila nyt.
+    """Voimakkuus, joka palautetaan hälytyksen jälkeen: kaiuttimien mittauksen aikana mittausta edeltävä taso (tahdistus.py)
+    ja suihkun aikana tavallinen taso (suihkuaani_ha.py). `nyt` = tason tila nyt.
 
     🔴 Ei tuo mittauksen koodia paloturvaan, ei odota eikä nosta virhettä."""
     try:
         t = hass.data.get("klevra_tahdistus")
-        return nyt if t is None or nyt is None else t.taso_ennen(eid, nyt)
+        if nyt is None:
+            return nyt
+        ennen = nyt if t is None else t.taso_ennen(eid, nyt)
+        s = hass.data.get("klevra_suihkuaani")
+        return ennen if s is None else s.taso_ennen(eid, ennen)
     except Exception as e:  # noqa: BLE001
         _LOGGER.warning("Klevra-paloturva: mittausta edeltävää voimakkuutta ei saatu (%s)", type(e).__name__)
         return nyt
@@ -115,7 +120,7 @@ class Palotelevisio:
         if m is not None:
             m["sovellus"] = m["sovellus"] or (s.attributes.get("app_id") if s is not None else None)
             if m["taso"] is None and (ma := self._tila(e)) is not None:
-                m["taso"] = ma.attributes.get("volume_level")
+                m["taso"] = oma_taso(self.hass, e, ma.attributes.get("volume_level"))
         if self._halytys():
             soita(e)
         await self.pt.tallenna()

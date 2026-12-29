@@ -427,7 +427,11 @@ HUONEEN_VALOT_OHITA_MAX = 50   # huoneen_valot: Varttivahdin ohitettavien valoje
 # kirjaudu käsin tehdyksi eikä käynnistä uutta käyntiä.
 # 1.176.0 (Niko 29.12.2026 klo 18.27, HALLINTA 138 ennallaan): äkillinen kosteuden nousu tunnistetaan jyrkkyydestä ja koosta (oppiva.py `suihku_alkoi`), ei Kosteusrajasta.
 # Harvoin ilmoittava anturi kelpaa. Uusi huomio `nousu_ohitettu` kertoo, miksi nousu ei käynnistänyt puhallinta.
-LISAOSA_VERSIO = "1.176.0"
+# 1.177.0 (Niko 29.12.2026 klo 19.20, HALLINTA 138 ennallaan): kaiuttimien tahdistus jatkuu ilman estävää tai epävarmaa kaiutinta, mittausääntä voi nostaa portaittain,
+#   ja «Kuuntele ja hienosäädä» soittaa mittausäänen kaikista yhtä aikaa ja muuttaa viivettä 5 tai 20 ms kerrallaan.
+#   Hälytys tarkistetaan ennen jokaista voimakkuus-, pysäytys- ja aloituskomentoa (aukko versioissa 1.175.0 ja 1.176.0).
+# 1.177.0 (Niko 29.12.2026 klo 18.29, HALLINTA 138 ennallaan): kaiuttimen ääni nousee suihkun ajaksi ja palaa (suihkuaani.py). Oletus pois. Sauna estää noston.
+LISAOSA_VERSIO = "1.177.0"
 #    HALLINTA 82 (Home 7, Home 1 18.12.2026; versionumero annetaan julkaisussa): lataus_aikataulu – laturin älylataus kotona
 #    (Shelly EVE01 HA:n kautta): virtaraja (number.*, A) ja latauskytkin (switch.*, SAMA laite) jaksoittain, enintään 6 h, palautus ja käsin-ohitus 2 h.
 #    HALLINTA 83 (Home 9, Home 1 18.12.2026; versionumero annetaan julkaisussa): ilmanvaihto_profiili – Valloxin profiili ajastimella (vallox.set_profile).
@@ -822,6 +826,9 @@ HALLINTA_TOIMINNOT = (
     "ajastusseuranta_lopeta", # {id}: palaavaa valoa ei enää sytytetä
     "shelly_ajastukset",      # {entity_id}: yhden Shellyn omat ajastukset (vain luku)
     "musiikkiajastus_tee",    # {teko: tallenna|paalle|poista|kokeile|lopeta|torkku, ajastus?, id?, paalla?} → sama vastaus
+    # ── 🚿 Kovemmalle suihkun ajaksi (Niko 29.12.2026 klo 18.29, suihkuaani.py, docs/SUIHKUAANI.md) ──
+    "suihkuaani_tila",        # {} → {suihkuaani: {kaiuttimet, anturit}}; vain luku
+    "suihkuaani_tee",         # {teko: aseta|kokeile|palauta, id, asetukset?} tai {teko: sauna, sauna, omistaja} → sama vastaus
     # ── 🎵 HALLINTA 57: Music Assistant -liitos sovelluksesta (taustatyö + tila) ──
     "musiikki_liita",         # käynnistää liitoksen taustalle (varasto, asennus, käynnistys, integraatio) ja palaa heti
     # ── 🎧 Spotifyn liitos (Niko 27.12.2026, spotify.py, docs/SPOTIFY-LIITOS.md). Kytkimen takana, oletus pois. ──
@@ -879,9 +886,13 @@ HALLINTA_TOIMINNOT = (
     "kaiutin_yhdessa_sointi", # {media_player, basso, keski, diskantti: −6…6, valinta?} → {sointi: {basso, keski, diskantti, valinta, tila: pois|paalla|halytys, selite, raja}} (1.173.0)
     # ── 🎯 Tahdistus puhelimen mikrofonilla (1.170.0, tahdistus.py). Ääntä ei tule kotiin: vain laite, ero ja hajonta. ──
     "kaiutin_tahdistus_tila",    # {istunto?} → {tahdistus: {soittimet, istunto, loppu, muutos, tulos, entiset, vaihtelu}}; istunto kertoo, että puhelin on mukana
-    "kaiutin_tahdistus_aloita",  # {media_playerit: 2–8, vahvistettu, hiljainen_ok?, uusi_vertailu?} → {istunto}
+    "kaiutin_tahdistus_aloita",  # {media_playerit: 2–8, vahvistettu, hiljainen_ok?, uusi_vertailu?, jatka_muilla?} → {istunto}; jatka_muilla: estävä kaiutin jää pois (istunto.pois) (1.177.0)
     "kaiutin_tahdistus_vuoro",   # {istunto, media_player} → {vuoro, kuuluu}
-    "kaiutin_tahdistus_tulos",   # {istunto, mittaukset: [{media_player, ero_ms, hajonta_ms}]} → {istunto}
+    "kaiutin_tahdistus_tulos",   # {istunto, mittaukset: [{media_player, ero_ms, hajonta_ms}], mittaamatta?: [{media_player, syy: ei_kuulu|vaihtelee|muuttui, muutos_ms?}]} → {istunto}
+    "kaiutin_tahdistus_taso",    # {istunto, media_player?} → {taso, katossa}; mittausääni portaan kovemmaksi, katto 70, hiljaisena aikana 40 (1.177.0)
+    "kaiutin_tahdistus_kuuntele",  # kuten aloita → {istunto}; mittausääni kaikista yhtä aikaa, viiveet voimassa (1.177.0)
+    "kaiutin_tahdistus_saada",   # {istunto, media_player, suunta: aikaisemmaksi|myohemmaksi, askel_ms: 5|20} tai {istunto, peru: true} → {viiveet} (1.177.0)
+    "kaiutin_tahdistus_valmis",  # {istunto} → {istunto}; säädetyt viiveet jäävät, muu palautetaan (1.177.0)
     "kaiutin_tahdistus_lopeta",  # {istunto} → {lopetettu}
     "kaiutin_tahdistus_kayta",   # {istunto} → {aloitettu}; viiveet käyttöön, kaikki tai ei mitään
     "kaiutin_tahdistus_palauta",  # {} → {aloitettu}; viiveet ennen tahdistusta
