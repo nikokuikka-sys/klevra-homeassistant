@@ -403,9 +403,16 @@ class Tahdistus:
         try:
             if i["laji"] == "hienosaato" and (syy := await self._viiveet_talteen(i, soittimet)):
                 return
+            # 🚿 Suihkun ajaksi nostettu ääni ei ole kaiuttimen oma taso (suihkuaani_ha.py)
+            suihku = self.hass.data.get("klevra_suihkuaani")
+            if suihku is not None:
+                soittimet = {pid: {**p, "volume_level": round(suihku.taso_ennen(i["eidt"][pid], p["volume_level"] / 100) * 100)} if _luku(p.get("volume_level"), 1, 100) else p
+                             for pid, p in soittimet.items()}
             tasot = {pid: p["volume_level"] for pid, p in soittimet.items() if _luku(p.get("volume_level"), TASO_MAX + 1, 100)}
             self._ennen = {i["eidt"][pid]: p["volume_level"] for pid, p in soittimet.items() if _luku(p.get("volume_level"), 1, 100)}
             await self._kirjaa(istunto=i["pidt"], tasot={**tasot, **self._muisti["tasot"]})     # 🔴 levylle ennen muutosta
+            if suihku is not None:
+                await suihku.luovuta(set(i["eidt"].values()))
             for pid in tasot:
                 await self._y._ma("players/cmd/volume_set", player_id=pid, volume_level=TASO_MAX)
             syy = await self._kaynnista_kaikki(i, soittimet) or i["laji"] == "hienosaato" and await self._kaikki_kuuluviin(i) or None

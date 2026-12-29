@@ -995,3 +995,30 @@ async def test_kuuntelu_kysyy_samat_luvat_kuin_mittaus(talo, monkeypatch):
     talo.h.jaettu = "vieras"
     talo.h.rajattu = {"x"}
     assert (await aja(talo, "kuuntele", media_playerit=list(EID.values()), vahvistettu=True))[0] is False and talo.m.istunto is None
+
+
+async def test_suihkun_ajaksi_nostettu_aani_ei_ole_tavallinen(talo):
+    """🚿 Mittaus palauttaa tavallisen tason (45), ei suihkun nostamaa (60), ja suihkuääni luovuttaa kaiuttimen mittaukselle."""
+    from custom_components.klevra.suihkuaani_ha import AVAIN, SuihkuaaniHa
+    from custom_components.klevra.suihkuaani import Ohjain
+    s = talo.hass.data[AVAIN] = SuihkuaaniHa(talo.hass)
+    s.ohjaimet = {EID[SAUNA]: Ohjain({"ennen": 45, "tavoite": 60}), EID[TV]: Ohjain()}
+    i = await aloita(talo)
+    assert not s.ohjaimet[EID[SAUNA]].nostettu and s.ohjaimet[EID[SAUNA]].lukko
+    assert (await aja(talo, "lopeta", istunto=i))[0]
+    await talo.t._ajo
+    assert talo.m.taso == {TV: 30, SAUNA: 45, KEITTIO: 25}
+
+
+async def test_hienosaato_muistaa_tavallisen_tason_tuoreen_luvun_jalkeen(talo):
+    """🚿 Suljettu tv-boksi avataan ensin, ja tasot luetaan uudelleen: suihkun nostama 60 ei silti jää tavalliseksi."""
+    from custom_components.klevra.suihkuaani_ha import AVAIN, SuihkuaaniHa
+    from custom_components.klevra.suihkuaani import Ohjain
+    s = talo.hass.data[AVAIN] = SuihkuaaniHa(talo.hass)
+    s.ohjaimet = {EID[TV]: Ohjain({"ennen": 45, "tavoite": 60})}
+    talo.m.avoin, talo.m.taso[TV] = {SAUNA, KEITTIO}, 60
+    i = await kuuntele(talo, TV, KEITTIO)
+    assert not s.ohjaimet[EID[TV]].nostettu and talo.t.taso_ennen(EID[TV], .4) == .45
+    await aja(talo, "lopeta", istunto=i)
+    await talo.t._ajo
+    assert talo.m.taso[TV] == 45

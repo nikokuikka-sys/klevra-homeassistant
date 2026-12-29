@@ -333,10 +333,13 @@ class Oppiva:
         return kosteus - _ikkunan_pohja(self.lyhyt, nyt - ikkuna_s) if self.lyhyt else 0.0
 
     def anturi_luettu(self, nyt):
-        """Anturilla on nyt luku. Katkon jälkeen nousu mitataan alusta: muuten poissa ollut anturi näyttäisi äkillistä nousua, kun se palaa."""
-        if self.luettu is not None and nyt - self.luettu > ANTURIKATKO_S:
+        """Anturilla on nyt luku. Katkon jälkeen nousu mitataan alusta: muuten poissa ollut anturi näyttäisi äkillistä nousua, kun se palaa.
+        True = katko päättyi: anturin nykyinen luku on kirjattava uudeksi lähtötasoksi."""
+        katko = self.luettu is not None and nyt - self.luettu > ANTURIKATKO_S
+        if katko:
             self.lyhyt = []
         self.luettu = nyt
+        return katko
 
     def _suihku(self, nyt, perus):
         """`suihkun_arvio` tämän puhaltimen lukemista."""

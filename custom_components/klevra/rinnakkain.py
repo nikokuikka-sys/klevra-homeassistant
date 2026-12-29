@@ -34,7 +34,7 @@ from collections import deque
 LUKUTOIMINNOT = frozenset({
     "puhallin_historia", "laite_historia", "liike_selvitys", "anturi_historia", "ha_historia", "vaihe_analyysi", "paikka_tila", "energia_tunnit", "energia_jakso",
     "energia_historia",
-    "musiikki_soittolistat", "musiikki_haku", "musiikki_jono", "musiikki_lista", "musiikkiajastus_tila", "ajastusseuranta_tila", "shelly_ajastukset", "musiikki_tila", "kauppa", "sovellus_tiedot", "sovellus_kuvake",
+    "musiikki_soittolistat", "musiikki_haku", "musiikki_jono", "musiikki_lista", "musiikkiajastus_tila", "suihkuaani_tila", "ajastusseuranta_tila", "shelly_ajastukset", "musiikki_tila", "kauppa", "sovellus_tiedot", "sovellus_kuvake",
     # 🔗 Enintään 5 Shellyä ja 8 s laitetta kohden: ei muiden eteen.
     "shelly_tulot",
     "tunnistin_tila",
@@ -103,7 +103,7 @@ class Tehtavajako:
             return "kaiuttimet"
         if t.startswith("spotify_") or t in ("musiikki_kayttoonotto", "radio_aloita"):      # vahvistus vanhenee: ei hitaiden tehtävien perään
             return "spotify"
-        if t == "musiikkiajastus_tee":      # ⏰ «Lopeta» ja «Torkku» heti: herätys soi
+        if t in ("musiikkiajastus_tee", "suihkuaani_tee"):      # ⏰ «Lopeta» ja «Torkku» heti: herätys soi; 🚿 «Palauta tavallinen ääni»
             return "heratys"
         return "nopea" if t in NOPEAT_TOIMINNOT else "yleinen"
 

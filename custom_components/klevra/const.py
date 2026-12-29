@@ -429,6 +429,7 @@ HUONEEN_VALOT_OHITA_MAX = 50   # huoneen_valot: Varttivahdin ohitettavien valoje
 # Harvoin ilmoittava anturi kelpaa. Uusi huomio `nousu_ohitettu` kertoo, miksi nousu ei käynnistänyt puhallinta.
 # 1.177.0 (Niko 29.12.2026 klo 19.20, HALLINTA 138 ennallaan): kaiuttimien tahdistus jatkuu ilman estävää tai epävarmaa kaiutinta, mittausääntä voi nostaa portaittain,
 #   ja «Kuuntele ja hienosäädä» soittaa mittausäänen kaikista yhtä aikaa ja muuttaa viivettä 5 tai 20 ms kerrallaan.
+# 1.177.0 (Niko 29.12.2026 klo 18.29, HALLINTA 138 ennallaan): kaiuttimen ääni nousee suihkun ajaksi ja palaa (suihkuaani.py). Oletus pois. Sauna estää noston.
 LISAOSA_VERSIO = "1.177.0"
 #    HALLINTA 82 (Home 7, Home 1 18.12.2026; versionumero annetaan julkaisussa): lataus_aikataulu – laturin älylataus kotona
 #    (Shelly EVE01 HA:n kautta): virtaraja (number.*, A) ja latauskytkin (switch.*, SAMA laite) jaksoittain, enintään 6 h, palautus ja käsin-ohitus 2 h.
@@ -824,6 +825,9 @@ HALLINTA_TOIMINNOT = (
     "ajastusseuranta_lopeta", # {id}: palaavaa valoa ei enää sytytetä
     "shelly_ajastukset",      # {entity_id}: yhden Shellyn omat ajastukset (vain luku)
     "musiikkiajastus_tee",    # {teko: tallenna|paalle|poista|kokeile|lopeta|torkku, ajastus?, id?, paalla?} → sama vastaus
+    # ── 🚿 Kovemmalle suihkun ajaksi (Niko 29.12.2026 klo 18.29, suihkuaani.py, docs/SUIHKUAANI.md) ──
+    "suihkuaani_tila",        # {} → {suihkuaani: {kaiuttimet, anturit}}; vain luku
+    "suihkuaani_tee",         # {teko: aseta|kokeile|palauta, id, asetukset?} tai {teko: sauna, sauna, omistaja} → sama vastaus
     # ── 🎵 HALLINTA 57: Music Assistant -liitos sovelluksesta (taustatyö + tila) ──
     "musiikki_liita",         # käynnistää liitoksen taustalle (varasto, asennus, käynnistys, integraatio) ja palaa heti
     # ── 🎧 Spotifyn liitos (Niko 27.12.2026, spotify.py, docs/SPOTIFY-LIITOS.md). Kytkimen takana, oletus pois. ──
