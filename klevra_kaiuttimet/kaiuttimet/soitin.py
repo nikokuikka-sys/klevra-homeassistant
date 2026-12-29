@@ -137,7 +137,7 @@ class Soitin:
         a.add_stream_end_listener(self._paattyi)
         a.add_audio_chunk_listener(lambda aika, data, _muoto, _ennakko: self.toistin.lisaa(aika, data))
         a.add_server_command_listener(self._komento)
-        a.add_output_delay_listener(lambda ms: self.komento("viive_ms", round(ms)))
+        a.add_output_delay_listener(self._viive_muuttui)
         a.add_client_name_listener(lambda nimi: self.komento("nimi", nimi))
         paritus = None
         try:
@@ -195,6 +195,12 @@ class Soitin:
         if self._koskee(roolit):
             self.soi = False
             self.toistin.lopeta()
+
+    def _viive_muuttui(self, ms):
+        """Music Assistantin tai lisäosan sivun muutos: kirjasto on jo siirtänyt soittoajat."""
+        if self.toistin:
+            self.toistin.kohdista()
+        self.komento("viive_ms", round(ms))
 
     def _komento(self, runko):
         p = runko.player

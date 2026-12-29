@@ -380,6 +380,67 @@ def test_pieni_ero_kurotaan_nopeudella_oikeaan_suuntaan(siirto, nopeammin):
     assert (nopeudet[-1] > T) is nopeammin and abs(nopeudet[-1] / T - 1) == pytest.approx(0.002, abs=0.0001)
 
 
+def _pyydetty(siirto_us, sekuntia=12, muutos_s=8):
+    """Viive muuttuu kesken soiton: soittoajat siirtyvät. Palauttaa äänen, jonon ja jäljellä olevan eron muutoksen jälkeen (µs)."""
+    s = [0]
+    j, a, ulos, erot = Jono(lambda t: t - s[0], T, 2), Aikajana(), bytearray(), []
+    for k in range(sekuntia * 50 + 100):
+        j.lisaa(1_000_000 + k * 20_000, _sini(k))
+    for k in range(sekuntia * 50):
+        if k == muutos_s * 50:
+            s[0] = siirto_us
+            j.kohdista()
+        a.mittaa(k * 20_000, 400_000 + a.kirjoitettu - k * 20_000)
+        d = j.ota(3840, a.seuraava())
+        ulos += d
+        a.kirjoitettu += len(d) / 4 / T * 1e6
+        if k > muutos_s * 50 + 15:
+            erot.append(j.virhe_us)
+    return array.array("h", bytes(ulos))[::2], j, erot
+
+
+@pytest.mark.parametrize("siirto", (60_000, -60_000, 5_000, -5_000, 250_000))
+def test_pyydetty_viive_heti_voimaan_ja_haivytettyna(siirto):
+    """🔴 Ilman tätä 60 ms kuroutui 2 ms sekunnissa: korvalla säätävä ei kuullut muutosta eikä osunut oikeaan (Niko 29.12.2026)."""
+    x, j, erot = _pyydetty(siirto)
+    assert j.kaynnissa and max(map(abs, erot)) < 100
+    assert j.hypyt == 0, "pyydetty muutos ei ole häiriö"
+    assert max(abs(b - a) for a, b in zip(x, x[1:])) < 2200, "muutos napsahtaa"            # sini itse: enintään 2087
+    hiljaa = max(len(o) for o in re.findall(r"0+", "".join("0" if abs(max(x[i:i + 48], key=abs)) < 200 else "1" for i in range(T * 8, T * 9, 48))) or [""])
+    assert hiljaa <= max(0, -siirto) / 1000 + 4, "katko on enintään muutoksen mittainen"
+
+
+def test_olematon_muutos_ei_katkaise_aanta():
+    x, j, _ = _pyydetty(0)
+    assert napsahdukset(x[T * 2:], 60) == 0 and j.hypyt == 0
+
+
+async def test_pyydetty_viive_kuuluu_kaiuttimesta_sekunnissa(soita):
+    """Mitattu nauhalta: pulssit siirtyvät 60 ms aiemmaksi seuraavaan pulssiin mennessä."""
+    ns, ts, t0 = await soita(dict(putki=16384, ryoppy=(5, 45)), pulssit=True)
+    s, n = [0], ns[0]
+    ts[0].soittoaika = ts[0]._jono.soittoaika = lambda a: a - s[0]
+    await asyncio.sleep(6)
+    s[0] = 60_000
+    ts[0].kohdista()
+    muutos = time.monotonic()
+    await asyncio.sleep(5)
+    x, ennen, jalkeen, i = n.naytteet(), [], [], 0
+    while i < len(x):
+        if x[i] > 6000:
+            h = n.alku + i / T
+            ero = (h * 1000 - t0 / 1000 + 500) % 1000 - 500
+            if muutos - 4 < h < muutos:
+                ennen.append(ero)
+            elif h > muutos + 1:
+                jalkeen.append(ero)
+            i += T // 2
+        i += 1
+    assert len(ennen) >= 3 and len(jalkeen) >= 3
+    pohja = sum(ennen) / len(ennen)
+    assert all(abs(pohja - e - 60) < 12 for e in jalkeen), (ennen, jalkeen)
+
+
 def test_aukko_musiikissa_pitaa_ajan():
     """Music Assistant jätti 0,5 s väliin: jatko soi omalla hetkellään, ei etuajassa."""
     j, a = Jono(lambda t: t, T, 2), Aikajana()
