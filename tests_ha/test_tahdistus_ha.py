@@ -1039,7 +1039,7 @@ async def test_halytys_jokaisen_komennon_valissa(talo, monkeypatch, laji):
     if laji.endswith("_nolla"):
         talo.m.nollattavat, laji = {KEITTIO}, laji.split("_")[0]
     for n in range(80):
-        for kesken in (True, False):
+        for kesken in ("ennen", "tausta ehtii", None):      # «tausta ehtii»: hälytyksen oma työ ajetaan ennen kuin keskeneräinen komento menee perille
             talo.m.avoin, talo.m.ryhma, talo.m.soi = {SAUNA, KEITTIO}, {}, {}
             talo.m.taso = {TV: 80, SAUNA: 60, KEITTIO: 25} if laji != "vuoro" else dict(ALKU["taso"])
             if laji == "ryhma":
@@ -1054,6 +1054,8 @@ async def test_halytys_jokaisen_komennon_valissa(talo, monkeypatch, laji):
                     jalkeen.append(komento)
                 if oma == n and kesken:
                     palo.alkaa()
+                    if kesken == "tausta ehtii":
+                        await asyncio.sleep(0)
                 v = await aito(komento, **t)
                 if oma == n and not kesken:
                     palo.alkaa()
@@ -1080,7 +1082,7 @@ async def test_halytys_jokaisen_komennon_valissa(talo, monkeypatch, laji):
             await asyncio.sleep(0.03)
             osui = palo.p.aktiivinen
             if osui:
-                missa = f"{laji}, komento {n}, {'ennen' if kesken else 'jälkeen'}"
+                missa = f"{laji}, komento {n}, {kesken or 'jälkeen'}"
                 assert not KIELLETYT & set(jalkeen), (missa, jalkeen)
                 assert set(talo.m.taso.values()) == {100} and not any(talo.m.mykka.values()) and talo.m.istunto is None, (missa, talo.m.taso)
                 assert 100 not in talo.t._muisti["tasot"].values(), (missa, "hälytyksen taso ei ole kaiuttimen oma")
