@@ -450,6 +450,35 @@ async def test_kayttoa_ei_voi_kirjata(h, ma, monkeypatch):
     assert await tee(h, "spotify_aloita", **lupa()) == "vahvistus_tarvitaan" and ma.istunnot == []
 
 
+async def test_kayttoa_ei_voi_kirjata_ja_home_assistant_vaikenee(h, ma, monkeypatch):
+    """Levyvirhe, jonka Home Assistant ottaa itse kiinni ja vain kirjaa lokiin: työtä ei silti aloiteta."""
+    from homeassistant.helpers.storage import Store
+    from homeassistant.util.file import WriteError
+
+    async def kaatuu(*_a):
+        raise WriteError
+    with monkeypatch.context() as mp:
+        mp.setattr(Store, "_async_write_data", kaatuu)
+        assert await tee(h, "spotify_aloita", **lupa()) == "vahvistus_tarvitaan" and ma.istunnot == []
+
+
+async def test_kaksi_eri_vahvistusta_yhta_aikaa(hass, h, ma, monkeypatch):
+    """Eri kaistojen vahvistukset samalla hetkellä: kumpikin kelpaa ja kumpikin jää levylle."""
+    from homeassistant.helpers.storage import Store
+
+    await tee(h, "spotify_tila")
+    s, aito = S.Spotify(hass), Store.async_load
+
+    async def hidas(self):
+        await asyncio.sleep(0.02)                                      # toinen ehtii kirjata ennen takaisinlukua
+        return await aito(self)
+    a, b = lupa("spotify_aloita"), lupa("musiikki_synkkaa")
+    with monkeypatch.context() as mp:
+        mp.setattr(Store, "async_load", hidas)
+        await asyncio.gather(s._vahvistus("spotify_aloita", a), s._vahvistus("musiikki_synkkaa", b))
+    assert {a["vahvistus_id"], b["vahvistus_id"]} <= set(await Store(hass, 1, S.VARASTO).async_load())
+
+
 @pytest.mark.parametrize("takaisin", [False, True])
 @pytest.mark.parametrize("toiminto", ["spotify_aloita", "musiikki_kayttoonotto"])
 @pytest.mark.parametrize("kohta", ["levy", "osoite", "istunto", "tervehdys", "komento"])

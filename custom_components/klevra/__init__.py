@@ -409,6 +409,17 @@ async def _kaynnista_merkinta(hass, entry):
     skene = SkeneHa(hass)
     await skene.lataa()
     hass.data[SKENE_AVAIN] = skene
+    # ⏰ Ajastettu musiikki ja herätys (musiikkiajastus_ha.py). Virhe ei saa estää käynnistystä.
+    try:
+        from .musiikkiajastus_ha import AVAIN as HERATYS_AVAIN, MusiikkiajastusHa
+
+        if hass.data.get(HERATYS_AVAIN) is not None:
+            hass.data[HERATYS_AVAIN].lopeta()          # merkinnän uudelleenlataus: vanha ajastin pois, ettei herätys soi kahdesti
+        heratys = MusiikkiajastusHa(hass)
+        await heratys.lataa()
+        hass.data[HERATYS_AVAIN] = heratys
+    except Exception:  # noqa: BLE001
+        _LOGGER.exception("ajastettu musiikki ei käynnistynyt")
     # ❄️ HALLINTA 126: vahdit automaatioina (vahtiautomaatio_ha.py). Automaatiot toimivat ilman tätä, joten virhe ei saa estää käynnistystä.
     try:
         from .vahtiautomaatio_ha import VAHTI_AVAIN, VahtiAutomaatiot
@@ -1563,7 +1574,7 @@ class Klevrasilta:
         if not hasattr(self, "_matkalla"):
             self._matkalla = set()
         ulos = []
-        for avain in ("klevra_paloturva", "klevra_halytin", "klevra_paivitysvahti", "klevra_autopaivitys", "klevra_paivita_palatessa"):
+        for avain in ("klevra_paloturva", "klevra_halytin", "klevra_paivitysvahti", "klevra_autopaivitys", "klevra_paivita_palatessa", "klevra_musiikkiajastus"):
             lahde = self.hass.data.get(avain)
             for i in list(getattr(lahde, "ilmoitukset", None) or []):
                 if id(i) not in self._matkalla and len(ulos) < 5:
@@ -1575,7 +1586,7 @@ class Klevrasilta:
         self._matkalla = getattr(self, "_matkalla", set()) - {id(i) for i in lahteneet}
         if not ok or not lahteneet:
             return
-        for avain in ("klevra_paloturva", "klevra_halytin", "klevra_paivitysvahti", "klevra_autopaivitys", "klevra_paivita_palatessa"):
+        for avain in ("klevra_paloturva", "klevra_halytin", "klevra_paivitysvahti", "klevra_autopaivitys", "klevra_paivita_palatessa", "klevra_musiikkiajastus"):
             lahde = self.hass.data.get(avain)
             if lahde is not None:
                 lahde.ilmoitukset = [i for i in lahde.ilmoitukset if not any(i is l for l in lahteneet)]

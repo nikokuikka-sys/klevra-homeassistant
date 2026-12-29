@@ -49,9 +49,6 @@ LOPETTAA = ("unjoin", "media_stop", "media_pause", "turn_off", "clear_playlist")
 EI_PYSAYTA = ("media_next_track", "media_previous_track", "media_seek", "media_play")
 SAMALLA_S = 3            # boksin oma sammutustieto voi tulla näin paljon ennen pysähtymistä. Aiemmin sammutettu televisio ei selitä taukoa
 #: Nämä eivät muuta sitä, mikä soi ja missä.
-#: Kappaleen vaihto ei ole pysäytys: jos boksi sammuu heti sen jälkeen, muut jatkavat.
-EI_PYSAYTA = ("media_next_track", "media_previous_track", "media_seek", "media_play")
-SAMALLA_S = 3            # boksin oma sammutustieto voi tulla näin paljon ennen pysähtymistä. Aiemmin sammutettu televisio ei selitä taukoa
 SIVUUTA = ("volume_", "shuffle_", "repeat_", "get_", "search", "browse")
 
 

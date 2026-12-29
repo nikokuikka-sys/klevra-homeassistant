@@ -8,6 +8,7 @@
 from __future__ import annotations
 
 import asyncio
+import json
 import logging
 import time
 import uuid
@@ -26,6 +27,8 @@ RYTMI_S = 10
 VASTAUS_S = 5.0
 SULJETTU = ("unavailable", "unknown")
 TULOKSIA = 100
+PALAUTUVAT = ("light", "switch", "fan")
+VARIT = {"color_temp": "color_temp_kelvin", "hs": "hs_color", "xy": "xy_color", "rgb": "rgb_color", "rgbw": "rgbw_color", "rgbww": "rgbww_color"}
 
 
 class KytkinKohteet:
@@ -36,6 +39,8 @@ class KytkinKohteet:
         self.palautus = {}          # kokeilun palautus: {asti, laitteet: [{id, tila, kirkkaus, teho, ajastus, alkoi}]}
         self.tilanteet = {}         # sovelluksen tilanteet, joita jokin painike ajaa: tunnus → {nimi, toiminnot}
         self.tulokset = {}          # sääntö → viimeisin painallus {aika, ok, syy, kohde}
+        self.ennen = {}             # tilannepainike → tila ennen tilannetta {aika, laitteet, odotettu}: toinen painallus palauttaa
+        self._pohjassa = {}         # säännön tunnus → painallus, joka on yhä pohjassa (kaukosäätimen pitkä Ylös tai Alas)
         self.koe = None
         self._kaynnistys = uuid.uuid4().hex     # ajastus tietää, onko Klevra seurannut laitetta koko ajan
         self._viimeksi = {}
@@ -49,13 +54,13 @@ class KytkinKohteet:
         from .const import DOMAIN
 
         d = await self._varasto.async_load() or {}
-        for k in ("ajastukset", "palautus", "tilanteet", "tulokset"):
+        for k in ("ajastukset", "palautus", "tilanteet", "tulokset", "ennen"):
             if isinstance(d.get(k), dict):
                 setattr(self, k, d[k])
         if self.palautus:
             self.palautus["asti"] = 0           # kokeilu katkesi uudelleenkäynnistykseen: palautus heti
         self.hass.services.async_register(DOMAIN, K.PALVELU, self._palvelu)
-        self._purut = [self.hass.bus.async_listen(EVENT_STATE_CHANGED, self._muuttui, event_filter=self._oma), async_track_time_interval(self.hass, self._tick, timedelta(seconds=RYTMI_S))]
+        self._purut = [self.hass.bus.async_listen(EVENT_STATE_CHANGED, self._muuttui, event_filter=self._oma), self.hass.bus.async_listen("zha_event", self._pito), async_track_time_interval(self.hass, self._tick, timedelta(seconds=RYTMI_S))]
         if self.hass.is_running:
             await self._tick()
         else:
@@ -67,11 +72,11 @@ class KytkinKohteet:
                 p()
             except ValueError:      # kertakuuntelija on jo lauennut
                 pass
-        self._purut = []
+        self._purut, self._pohjassa = [], {}        # liukuva himmennys pysähtyy
         self._koepurku_pois()
 
     async def _tallenna(self):
-        await self._varasto.async_save({"ajastukset": self.ajastukset, "palautus": self.palautus, "tilanteet": self.tilanteet, "tulokset": self.tulokset})
+        await self._varasto.async_save({"ajastukset": self.ajastukset, "palautus": self.palautus, "tilanteet": self.tilanteet, "tulokset": self.tulokset, "ennen": self.ennen})
 
     # ── Kiellot ─────────────────────────────────────────────────────────
 
@@ -154,7 +159,7 @@ class KytkinKohteet:
     def tarkista_saanto(self, s, tilanne=None):
         """Sääntö ennen tallennusta ja kokeilua: kohteen kiellot ja himmennyksen tuki."""
         self.tarkista(s["kohde"], tilanne)
-        if s["laukaisimet"][0]["teko"] in K.HIMMENNYS and not self._himmenee(self.hass.states.get(s["kohde"])):
+        if s["laukaisimet"][0]["teko"] in K.HIMMENNYS and not any(self._himmenee(self.hass.states.get(e)) for e in self.kohteet(s["kohde"])):
             raise K.KohdeVirhe("ei_himmenny")
 
     def tarkista(self, kohde=None, tilanne=None):
@@ -166,19 +171,42 @@ class KytkinKohteet:
             if self.hass.states.get(kohde) is None:
                 raise K.KohdeVirhe("kohdetta_ei_loydy")
             return self._avaa(kohde, releet, valoksi)
+        if kohde.startswith(K.ALUE + "."):
+            if not self.kohteet(kohde):
+                raise K.KohdeVirhe("kohdetta_ei_loydy")
+            return []
         if self.kielletty(kohde, releet, valoksi):
             raise K.KohdeVirhe("kohde_kielletty")
         return []
 
     # ── Luettelo ────────────────────────────────────────────────────────
 
-    def _huone(self, eid):
+    def _alue(self, eid):
         from homeassistant.helpers import area_registry as ar, device_registry as dr
 
         r = self._laitteet()._rekisteri(eid)
         d = dr.async_get(self.hass).async_get(r.device_id) if r is not None and r.device_id else None
-        a = ar.async_get(self.hass).async_get_area((r.area_id if r is not None else None) or (d.area_id if d is not None else None) or "")
+        return ar.async_get(self.hass).async_get_area((r.area_id if r is not None else None) or (d.area_id if d is not None else None) or "")
+
+    def _huone(self, eid):
+        a = self._alue(eid)
         return a.name if a is not None else None
+
+    def _huoneen_valot(self, releet, valoksi):
+        """{alueen tunnus: (nimi, [valot])}. Vain valot, joita painike saa ohjata. Piilotettu valo ja merkkivalo eivät kuulu huoneeseen."""
+        l, ulos = self._laitteet(), {}
+        for s in sorted(self.hass.states.async_all("light"), key=lambda x: x.entity_id):
+            r, a = l._rekisteri(s.entity_id), self._alue(s.entity_id)
+            if a is None or (r is not None and (r.hidden_by is not None or r.entity_category is not None)) or self.kielletty(s.entity_id, releet, valoksi):
+                continue
+            ulos.setdefault(a.id, (a.name, []))[1].append(s.entity_id)
+        return ulos
+
+    def kohteet(self, kohde):
+        """Laitteet, joita kohde tarkoittaa juuri nyt. Huone = sen sallitut valot."""
+        if not kohde.startswith(K.ALUE + "."):
+            return [kohde]
+        return list(self._huoneen_valot(self._laitteet()._releet(), self._valoksi()).get(kohde.split(".", 1)[1], ("", []))[1])
 
     def _nimi(self, eid):
         return str(self._laitteet()._nimi(eid) or eid.split(".", 1)[-1])[:80]
@@ -211,6 +239,9 @@ class KytkinKohteet:
                 except K.KohdeVirhe as e:
                     rivi_ |= self._syy(e)
             ulos.append(rivi_)
+        for tunnus, (nimi, valot) in sorted(self._huoneen_valot(releet, valoksi).items()):
+            if len(valot) > 1 and K.KOHDE.fullmatch(f"{K.ALUE}.{tunnus}"):         # yksi valo valitaan laitteena
+                ulos.append({"id": f"{K.ALUE}.{tunnus}", "laji": K.ALUE, "nimi": str(nimi)[:80], "huone": str(nimi)[:80], "ok": True, "valot": valot[:50], **({"himmenee": True} if any(self._himmenee(self.hass.states.get(e)) for e in valot) else {})})
         omat = []
         for t in tilanteet if isinstance(tilanteet, list) else []:
             if not isinstance(t, dict):
@@ -237,7 +268,9 @@ class KytkinKohteet:
         tunnus, teko = str(d.get("saanto") or "")[:60], d.get("teko")
         kohde, tilanne, aika = d.get("entity_id"), d.get("tilanne"), d.get("sammuu_min")
         kohde = kohde[0] if isinstance(kohde, list) and len(kohde) == 1 else kohde
-        if self.koe is not None and self.koe["kesken"] and (tunnus in self.koe["samat"] or (kohde is not None and kohde == self.koe["laite"])):
+        if kohde is None and isinstance(d.get("huone"), str):
+            kohde = f"{K.ALUE}.{d['huone']}"
+        if self.koe is not None and self.koe["kesken"] and (tunnus in self.koe["samat"] or (isinstance(kohde, str) and set(self.kohteet(kohde)) & set(self.koe["laitteet"]))):
             return              # kokeilu kuuntelee samaa painiketta ja ohjaa samaa laitetta itse; muut painikkeet toimivat
         try:
             if teko not in K.TEOT or (kohde is None) == (tilanne is None) or (kohde is not None and not (isinstance(kohde, str) and K.KOHDE.fullmatch(kohde))):
@@ -248,7 +281,7 @@ class KytkinKohteet:
                 if nyt - ennen < K.TUPLA_S:
                     return
             async with self._lukot.setdefault(kohde or tilanne, asyncio.Lock()):
-                await self._aja(kohde, tilanne, teko, tunnus, aika if aika in K.AJAT and not isinstance(aika, bool) else None, d.get("kosteus_jatkaa") is True, kutsu.context)
+                await self._aja(kohde, tilanne, teko, tunnus, aika if aika in K.AJAT and not isinstance(aika, bool) else None, d.get("kosteus_jatkaa") is True, kutsu.context, d.get("palauta") is True)
             tulos = {"ok": True}
         except K.KohdeVirhe as e:
             tulos = self._syy(e)
@@ -264,14 +297,19 @@ class KytkinKohteet:
         p = self.hass.data.get("klevra_puhaltimet")
         return getattr(p, "palotauko", False) or bool(getattr(getattr(self.hass.data.get("klevra_paloturva"), "p", None), "aktiivinen", False))
 
-    async def _aja(self, kohde, tilanne, teko, tunnus, aika, jatkaa, ctx):
+    async def _aja(self, kohde, tilanne, teko, tunnus, aika, jatkaa, ctx, palauta=False):
         if tilanne is not None or kohde.split(".", 1)[0] in K.SISALTAVAT:
             if tilanne is not None and str(tilanne) not in self.tilanteet:
                 raise K.KohdeVirhe("kohdetta_ei_loydy")
             sis = self.tarkista(kohde, self.tilanteet[str(tilanne)] if tilanne is not None else None)
             laitteet = [(p, d["entity_id"]) for _x, p, d in sis] if tilanne is not None else sis
+            mika = json.dumps([kohde, tilanne, sis], sort_keys=True, default=str)       # painikkeen tilanne voi vaihtua: vanhan tilanteen edellistä tilaa ei palauteta
+            if palauta and await self._palauta_edellinen(tunnus, mika):
+                return None
             if self._palohalytys() and any(p != "turn_off" and self._on_puhallin(e) for p, e in laitteet):
                 raise K.KohdeVirhe("palohalytys")          # 🔥 savu ei saa levitä
+            if palauta:
+                await self._muista_edellinen(tunnus, laitteet, mika)
             if tilanne is None:
                 return await suojatut.kutsu(self.hass, kohde.split(".", 1)[0], "turn_on", {"entity_id": kohde}, blocking=True, context=ctx)
             virhe = 0
@@ -284,11 +322,13 @@ class KytkinKohteet:
                 raise K.KohdeVirhe("osa_ei_vastannut")
             return None
         self.tarkista(kohde)
+        if teko in K.HIMMENNYS:
+            return await self._himmennys(kohde, teko, tunnus, ctx)
+        if kohde.startswith(K.ALUE + "."):
+            return await self._huone_paalle_pois(kohde, teko, ctx)
         s = self.hass.states.get(kohde)
         if s is None or s.state in SULJETTU:
             raise K.KohdeVirhe("laite_ei_tavoitettavissa")
-        if teko in K.HIMMENNYS:
-            return await self._himmenna(kohde, s, teko, ctx)
         paalle = s.state != "on" if teko == "vaihto" else teko == "paalle"
         if paalle and self._on_puhallin(kohde) and self._palohalytys():
             raise K.KohdeVirhe("palohalytys")
@@ -301,7 +341,63 @@ class KytkinKohteet:
         if not paalle:
             self.ajastukset.pop(kohde, None)
 
-    async def _himmenna(self, eid, s, teko, ctx=None):
+    def _tavoitettavat(self, kohde, vain=None):
+        """Kohteen laitteiden tilat. `vain` = kokeilun laitteet, joiden entinen tila on tallessa."""
+        l = [s for s in map(self.hass.states.get, self.kohteet(kohde)) if s is not None and s.state not in SULJETTU and (vain is None or s.entity_id in vain)]
+        if not l:
+            raise K.KohdeVirhe("laite_ei_tavoitettavissa")
+        return l
+
+    async def _huone_paalle_pois(self, kohde, teko, ctx=None, vain=None):
+        """Huoneen valot. Vaihto sammuttaa kaikki, jos yksikin palaa. Palauttaa (laitteet, päälle)."""
+        l = self._tavoitettavat(kohde, vain)
+        paalle = not any(s.state == "on" for s in l) if teko == "vaihto" else teko == "paalle"
+        idt = [s.entity_id for s in l]
+        if paalle:
+            for e in idt:
+                self.ajastukset.pop(e, None)
+        await suojatut.kutsu(self.hass, "light", "turn_on" if paalle else "turn_off", {"entity_id": idt}, blocking=True, context=ctx)
+        if not paalle:                          # vasta komennon jälkeen: jos valo ei sammunut, sen ajastettu sammutus jää voimaan
+            for e in idt:
+                self.ajastukset.pop(e, None)
+        return idt, paalle
+
+    @callback
+    def _pito(self, ev):
+        """Kaukosäätimen pitkä painallus alkoi tai loppui. Mikä tahansa saman kaukosäätimen uusi tapahtuma päättää edellisen pidon."""
+        v, ieee = V.tunnista(ev.data), str(ev.data.get("device_ieee") or "").lower()
+        if v is None:
+            return
+        self._pohjassa = {k: x for k, x in self._pohjassa.items() if x["ieee"] != ieee}
+        if v[1] == "pitka" and v[0] in ("ylos", "alas"):
+            pito = {"ieee": ieee}
+            for p in ("ylos", "alas"):          # säännön tunnus tulee parin ensimmäisestä painikkeesta
+                self._pohjassa[K.tunnus({"ieee": ieee, "painike": p, "tapa": "pitka"})] = pito
+
+    async def _himmennys(self, kohde, teko, tunnus, ctx=None, vain=None):
+        """Lyhyt painallus = yksi porras. Pitkä painallus liukuu, kunnes painike vapautetaan. Palauttaa, onko valo päällä.
+        Huoneessa säädetään palavia valoja. Jos kaikki ovat pois, kirkastus sytyttää ne himmeimpään portaaseen."""
+        pito, alku, ennen, paalla = self._pohjassa.get(tunnus), time.monotonic(), None, False
+        while True:
+            l = [s for s in self._tavoitettavat(kohde, vain) if self._himmenee(s)]
+            if not l:
+                raise K.KohdeVirhe("ei_himmenny")
+            palavat = [s for s in l if s.state == "on"]
+            if ennen is not None and not palavat and time.monotonic() - alku > 1.5:
+                return False                # joku sammutti valon kesken liu’un: ei sytytetä uudelleen
+            l = palavat or l
+            vali = max(K.LIUKU_S, K.LIUKU_VALO_S * len(l))          # monta valoa: harvemmin ja isommin, jottei Zigbee-verkko tukkeudu
+            liuku = (min(K.PORRAS + 5, round(K.LIUKU * vali / K.LIUKU_S)), vali) if pito is not None else None
+            paalla = any(await asyncio.gather(*(self._himmenna(s.entity_id, s, teko, ctx, liuku) for s in l)))
+            tasot = {s.entity_id: self._portaat.get(s.entity_id, (0, 0))[1] for s in l}
+            if pito is None or not paalla or tasot == ennen or time.monotonic() - alku > K.LIUKU_ENINTAAN_S:
+                return paalla
+            ennen = tasot
+            await asyncio.sleep(vali)
+            if self._pohjassa.get(tunnus) is not pito:
+                return paalla
+
+    async def _himmenna(self, eid, s, teko, ctx=None, liuku=None):
         """Yksi porras. Palauttaa, onko valo päällä. Himmennys ei sammuta eikä sytytä valoa, kirkastus sytyttää pimeän valon himmeimpään portaaseen."""
         if not self._himmenee(s):
             raise K.KohdeVirhe("ei_himmenny")
@@ -309,9 +405,54 @@ class KytkinKohteet:
         if s.state != "on" and not ylos:
             return False
         taso = m[1] if m and nyt - m[0] < K.PORRAS_MUISTI_S else 0 if s.state != "on" else round((s.attributes.get("brightness") or 255) / 2.55)
-        uusi = min(100, taso + K.PORRAS) if ylos else max(min(taso, K.HIMMEIN), taso - K.PORRAS)
-        await suojatut.kutsu(self.hass, "light", "turn_on", {"entity_id": eid, "brightness_pct": max(1, uusi)}, blocking=True, context=ctx)
+        porras = liuku[0] if liuku else K.PORRAS          # liuku = (porras, porrasten väli)
+        uusi = min(100, taso + porras) if ylos else max(min(taso, K.HIMMEIN), taso - porras)
+        siirtyma = {"transition": liuku[1]} if liuku and int(s.attributes.get("supported_features") or 0) & 32 else {}
+        await suojatut.kutsu(self.hass, "light", "turn_on", {"entity_id": eid, "brightness_pct": max(1, uusi), **siirtyma}, blocking=True, context=ctx)
         self._portaat[eid] = (nyt, max(1, uusi))
+        return True
+
+    # ── Toinen painallus palauttaa edellisen tilan ──────────────────────
+
+    @staticmethod
+    def _tilakuva(s):
+        a = s.attributes
+        vari = VARIT.get(str(getattr(a.get("color_mode"), "value", a.get("color_mode"))))
+        return {"id": s.entity_id, "tila": s.state, "kirkkaus": a.get("brightness"), "teho": a.get("percentage"),
+                **({"vari": [vari, list(a[vari]) if isinstance(a[vari], (list, tuple)) else a[vari]]} if vari and a.get(vari) is not None else {})}
+
+    async def _muista_edellinen(self, tunnus, laitteet, mika):
+        """Valojen, pistorasioiden ja puhaltimien tila ennen tilannetta. Musiikkia ei palauteta. 🔴 Levyllä ennen ensimmäistä komentoa."""
+        kuvat, odotettu = [], {}
+        for p, e in laitteet:
+            s = self.hass.states.get(e)
+            if e.split(".", 1)[0] not in PALAUTUVAT or s is None or s.state in SULJETTU:
+                continue
+            if not any(x["id"] == e for x in kuvat):
+                kuvat.append(self._tilakuva(s))
+            odotettu.pop(e, None)
+            if p in ("turn_on", "turn_off"):
+                odotettu[e] = "on" if p == "turn_on" else "off"
+        self.ennen.pop(tunnus, None)
+        if kuvat:
+            self.ennen[tunnus] = {"aika": time.time(), "mika": mika, "laitteet": kuvat, "odotettu": odotettu}
+            self.ennen = dict(list(self.ennen.items())[-TULOKSIA:])
+        await self._tallenna()
+
+    async def _palauta_edellinen(self, tunnus, mika):
+        """True, jos tilanne oli yhä voimassa ja edellinen tila palautettiin. Jos asukas on jo muuttanut valoja, tilanne ajetaan uudelleen."""
+        e = self.ennen.get(tunnus)
+        if e is None:
+            return False
+        ika = time.time() - e["aika"]
+        voimassa = e.get("mika") == mika and 0 <= ika < K.PALAUTA_S and (ika < K.PALAUTA_HETI_S or (e["odotettu"] and all(
+            s is None or s.state in SULJETTU or s.state == t for s, t in ((self.hass.states.get(x), t) for x, t in e["odotettu"].items()))))
+        self.ennen.pop(tunnus, None)
+        if not voimassa:
+            return False
+        await self._tallenna()
+        if not all(await asyncio.gather(*(self._palauta_laite(x) for x in e["laitteet"]))):
+            raise K.KohdeVirhe("osa_ei_vastannut")
         return True
 
     # ── Sammutus itsestään ──────────────────────────────────────────────
@@ -350,7 +491,7 @@ class KytkinKohteet:
                 await self.kokeile_lopeta()
             elif self.palautus and nyt >= self.palautus.get("asti", 0):
                 await self._palauta()
-            kokeessa = {x["id"] for x in self.palautus.get("laitteet") or []} | ({self.koe["laite"]} if self.koe is not None and self.koe["kesken"] else set())
+            kokeessa = {x["id"] for x in self.palautus.get("laitteet") or []} | (set(self.koe["laitteet"]) if self.koe is not None and self.koe["kesken"] else set())
             for eid, a in list(self.ajastukset.items()):
                 if eid in kokeessa or nyt < a["asti"] or nyt - a.get("yritetty", 0) < K.YRITYS_S:
                     continue
@@ -410,13 +551,10 @@ class KytkinKohteet:
         """Sääntö minuutiksi kokeeseen. Vain yksi kerrallaan: uusi kokeilu päättää vanhan ja palauttaa laitteen. `samat` = saman painikkeen säännöt, jotka odottavat kokeilun ajan."""
         await self.kokeile_lopeta()
         self.tarkista_saanto(s, tilanne if s["tilanne"] is not None else None)
-        laite = s["kohde"] if s["kohde"] and s["kohde"].split(".", 1)[0] in K.LAITTEET else None
-        if laite:
-            st = self.hass.states.get(laite)
-            if st is None or st.state in SULJETTU:
-                raise K.KohdeVirhe("laite_ei_tavoitettavissa")
+        laite = s["kohde"] if s["kohde"] and s["kohde"].split(".", 1)[0] in (*K.LAITTEET, K.ALUE) else None
+        laitteet = [x.entity_id for x in self._tavoitettavat(laite)] if laite else []
         nyt = time.time()
-        self.koe = {"id": uuid.uuid4().hex[:12], "saanto": s, "laite": laite, "alkoi": int(nyt), "asti": nyt + K.KOKEILU_S, "kesken": True, "muu": None, "samat": set(samat),
+        self.koe = {"id": uuid.uuid4().hex[:12], "saanto": s, "laite": laite, "laitteet": laitteet, "alkoi": int(nyt), "asti": nyt + K.KOKEILU_S, "kesken": True, "muu": None, "samat": set(samat),
                     "painikkeet": [{"teko": x["teko"], "kuultu": None, "tulos": None, "syy": None} for x in s["laukaisimet"]]}
         kuunnellut = [x["entity_id"] for x in s["laukaisimet"] if x.get("entity_id")]
         purut = [self.hass.bus.async_listen("zha_event", self._koe_zha)]
@@ -492,23 +630,26 @@ class KytkinKohteet:
             if not k["kesken"]:
                 return
             try:
-                s = self.hass.states.get(eid)
-                if s is None or s.state in SULJETTU:
-                    raise K.KohdeVirhe("laite_ei_tavoitettavissa")
                 self.tarkista(eid)
+                tilat = self._tavoitettavat(eid, k["laitteet"])
                 laitteet = self.palautus.get("laitteet") or []
-                if not any(x["id"] == eid for x in laitteet):       # aiemman kokeilun laite voi odottaa vielä palautusta
-                    a, ajastus = s.attributes, self.ajastukset.get(eid)
-                    self.palautus = {"asti": self.palautus.get("asti", k["asti"]), "laitteet": [*laitteet, {"id": eid, "tila": s.state, "kirkkaus": a.get("brightness"), "teho": a.get("percentage"), **({"ajastus": dict(ajastus)} if ajastus else {})}]}
+                uudet = [s for s in tilat if not any(x["id"] == s.entity_id for x in laitteet)]       # aiemman kokeilun laite voi odottaa vielä palautusta
+                if uudet:
+                    kuvat = [{**self._tilakuva(s), **({"ajastus": dict(self.ajastukset[s.entity_id])} if self.ajastukset.get(s.entity_id) else {})} for s in uudet]
+                    self.palautus = {"asti": self.palautus.get("asti", k["asti"]), "laitteet": [*laitteet, *kuvat]}
                     await self._tallenna()      # 🔴 ennen ensimmäistä komentoa
+                s, odotettavat = tilat[0], [eid]
                 paalle = s.state != "on" if p["teko"] == "vaihto" else p["teko"] == "paalle"
                 if paalle and self._on_puhallin(eid) and self._palohalytys():
                     raise K.KohdeVirhe("palohalytys")
                 if p["teko"] in K.HIMMENNYS:
-                    paalle = await self._himmenna(eid, s, p["teko"])
+                    paalle = await self._himmennys(eid, p["teko"], k["saanto"]["tunnus"], vain=k["laitteet"])
+                    odotettavat = [] if eid.startswith(K.ALUE + ".") else odotettavat       # huoneessa osa valoista voi olla pois
+                elif eid.startswith(K.ALUE + "."):
+                    odotettavat, paalle = await self._huone_paalle_pois(eid, p["teko"], vain=k["laitteet"])
                 else:
                     await suojatut.kutsu(self.hass, eid.split(".", 1)[0], "turn_on" if paalle else "turn_off", {"entity_id": eid}, blocking=True)
-                if not await self._odota(eid, paalle):
+                if not all([await self._odota(e, paalle) for e in odotettavat]):
                     raise K.KohdeVirhe("laite_ei_vastannut")
                 p["tulos"], p["syy"] = "paalla" if paalle else "pois", None
             except K.KohdeVirhe as e:
@@ -518,15 +659,21 @@ class KytkinKohteet:
 
     async def kokeile_lopeta(self, tunnus=None):
         if self.koe is not None and (tunnus is None or tunnus == self.koe["id"]):
-            self.koe["kesken"] = False
+            k = self.koe
+            k["kesken"] = False
             self._koepurku_pois()
-            await self._palauta()
+            self._pohjassa.pop(k["saanto"]["tunnus"], None)         # painike voi olla yhä pohjassa: liuku loppuu ennen palautusta
+            if k["laite"] and k["laite"].startswith(K.ALUE + "."):
+                async with self._lukot.setdefault(k["laite"], asyncio.Lock()):      # `_palauta` lukitsee yksittäiset valot, ei huonetta
+                    await self._palauta()
+            else:
+                await self._palauta()
         return self.koe_ulos()
 
     async def _palauta(self):
         """Kokeilun laite entiseen tilaansa. Laite, joka ei ole tavoitettavissa, odottaa seuraavaa kierrosta."""
-        kesken = self.koe["laite"] if self.koe is not None and self.koe["kesken"] else None     # käynnissä olevan kokeilun laite palautetaan vasta sen lopuksi
-        for x in [x for x in self.palautus.get("laitteet") or [] if x["id"] != kesken]:
+        kesken = self.koe["laitteet"] if self.koe is not None and self.koe["kesken"] else ()     # käynnissä olevan kokeilun laite palautetaan vasta sen lopuksi
+        for x in [x for x in self.palautus.get("laitteet") or [] if x["id"] not in kesken]:
             async with self._lukot.setdefault(x["id"], asyncio.Lock()):
                 if not await self._palauta_laite(x):
                     x.setdefault("alkoi", time.time())
@@ -551,6 +698,8 @@ class KytkinKohteet:
             return True
         if paalle and dom == "light" and x.get("kirkkaus"):
             data["brightness"] = x["kirkkaus"]
+        if paalle and dom == "light" and x.get("vari"):
+            data[x["vari"][0]] = x["vari"][1]
         if paalle and dom == "fan" and x.get("teho") and int(s.attributes.get("supported_features") or 0) & 1:
             data["percentage"] = x["teho"]
         if (s.state == "on") != paalle or len(data) > 1:
@@ -581,4 +730,5 @@ class KytkinKohteet:
         t, r = {s["tunnus"] for s in saannot}, {str(s.get("tilanne")) for s in saannot}
         self.tulokset = {k: v for k, v in self.tulokset.items() if k in t}
         self.tilanteet = {k: v for k, v in self.tilanteet.items() if k in r}
+        self.ennen = {k: v for k, v in self.ennen.items() if any(s["tunnus"] == k and s.get("palauta") for s in saannot)}
         await self._tallenna()

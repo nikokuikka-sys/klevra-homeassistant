@@ -47,6 +47,7 @@ class Soittolistahaku:
         self._muisti = self._varasto = self._tyo = self._yhteys = self._itse_tyo = None
         self._itse_yritys = None
         self._ei_luettu = False
+        self._levylukko = asyncio.Lock()      # omistajan valinta ja haun kirjaus eivät kirjoita toistensa yli
 
     @property
     def kesken(self):
@@ -84,21 +85,23 @@ class Soittolistahaku:
         from .spotify import SpotifyVirhe
         from .tallennus import varma
 
-        try:
-            await varma(self._varasto, {**self._muisti, "itse": itse})
-        except Exception as e:  # noqa: BLE001
-            _LOGGER.warning("Klevra-soittolistat: valintaa ei voitu tallentaa (%s)", type(e).__name__)
-            raise SpotifyVirhe("tallennus_ei_onnistunut") from None
-        self._muisti["itse"], self._ei_luettu = itse, False
+        async with self._levylukko:
+            try:
+                await varma(self._varasto, {**self._muisti, "itse": itse})
+            except Exception as e:  # noqa: BLE001
+                _LOGGER.warning("Klevra-soittolistat: valintaa ei voitu tallentaa (%s)", type(e).__name__)
+                raise SpotifyVirhe("tallennus_ei_onnistunut") from None
+            self._muisti["itse"], self._ei_luettu = itse, False
 
     async def _kirjaa(self, **arvot):
-        self._muisti.update(arvot)
-        if self._ei_luettu:                # levyllä voi olla omistajan «ei»: sitä ei kirjoiteta yli
-            return
-        try:
-            await self._varasto.async_save(dict(self._muisti))
-        except Exception as e:  # noqa: BLE001 — tieto pysyy muistissa
-            _LOGGER.warning("Klevra-soittolistat: hakua ei voitu kirjata (%s)", type(e).__name__)
+        async with self._levylukko:
+            self._muisti.update(arvot)
+            if self._ei_luettu:                # levyllä voi olla omistajan «ei»: sitä ei kirjoiteta yli
+                return
+            try:
+                await self._varasto.async_save(dict(self._muisti))
+            except Exception as e:  # noqa: BLE001 — tieto pysyy muistissa
+                _LOGGER.warning("Klevra-soittolistat: hakua ei voitu kirjata (%s)", type(e).__name__)
 
     def _odota(self) -> int:
         """Sekunteja seuraavaan hakuun. Tulevaisuudessa oleva alku (kello siirtyi) ei estä."""

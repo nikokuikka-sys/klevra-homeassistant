@@ -59,11 +59,21 @@ kytkinkohde:
       description: Ohjattava laite, tilanne tai skripti.
       selector:
         entity:
+    huone:
+      name: Huone
+      description: Huoneen kaikki valot. Alueen tunnus.
+      selector:
+        text:
     tilanne:
       name: Tilanne
       description: Klevran tilanteen tunnus.
       selector:
         text:
+    palauta:
+      name: Toinen painallus palauttaa
+      description: Uusi painallus palauttaa valot siihen, miten ne olivat ennen tilannetta.
+      selector:
+        boolean:
     sammuu_min:
       name: Sammuta itsestään
       description: Minuutteja käynnistyksestä. Tyhjä pitää laitteen päällä.
