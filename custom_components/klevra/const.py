@@ -421,6 +421,8 @@ HUONEEN_VALOT_OHITA_MAX = 50   # huoneen_valot: Varttivahdin ohitettavien valoje
 # 1.176.0 (Niko 29.12.2026 klo 16.40, HALLINTA 138 ennallaan): ajastusten seuranta (ajastusseuranta.py): syttyivätkö ja sammuivatko valot ajallaan. Uusi yritys vain palvelimen
 #    määräaikaisella luvalla, oletuksena pois. Shellyn omat ajastukset (shellyajastukset.py) vain luettavissa.
 # 1.176.0 (Niko 29.12.2026, HALLINTA 138 ennallaan): Shellyn tulon käänteisyys luetaan, ja se muutetaan vain omistajan luvalla (shelly_tulo_kaanteinen).
+# 1.176.0 (Niko 29.12.2026, HALLINTA 138 ennallaan): soittolistojen tiedot Media-sivulle (listatieto.py). Kaiuttimien tahdistus toimii myös, kun kaiuttimet soivat jo ryhmässä,
+#   ja mittauksen estävä kaiutin nimetään.
 # 1.176.0 (Niko 29.12.2026 klo 18.05, HALLINTA 138 ennallaan): oppivan puhaltimen oma komento odottaa laitteen vahvistusta (puhallin.py `_odottaa`), joten oma sammutus ei
 # kirjaudu käsin tehdyksi eikä käynnistä uutta käyntiä.
 # 1.176.0 (Niko 29.12.2026 klo 18.27, HALLINTA 138 ennallaan): äkillinen kosteuden nousu tunnistetaan jyrkkyydestä ja koosta (oppiva.py `suihku_alkoi`), ei Kosteusrajasta.
