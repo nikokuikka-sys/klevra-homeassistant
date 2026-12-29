@@ -420,7 +420,10 @@ async def test_jakamaton_laite(koti):
     koti.laite()
     koti.tila()
     await tilaa(koti)
+    from custom_components.klevra import _lisaosa_tiedot
+    assert [x["tila"] for x in _lisaosa_tiedot(koti.hass, koti.h)["paivita_palatessa"]] == ["odottaa"]
     koti.h.jaettu = lambda e: e != UP
+    assert _lisaosa_tiedot(koti.hass, koti.h)["paivita_palatessa"] == []
     assert (await koti.h._paivita_palatessa_tila({}))["tilaukset"] == []
     for f in (koti.h._paivita_palatessa, koti.h._paivita_palatessa_peru):
         with pytest.raises(Hylatty, match="laite_ei_jaettu"):

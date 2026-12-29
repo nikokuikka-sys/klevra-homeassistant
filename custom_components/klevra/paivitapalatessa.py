@@ -155,11 +155,13 @@ class PaivitaPalatessa:
         """(laite, laitteen ja sen osien entiteettirivit). Shellyn kanavat ovat omia laitteitaan päälaitteen alla."""
         from homeassistant.helpers import entity_registry as er
 
+        from .laitetunnus import emo_id
+
         r, d = self._rekisterit()
         rivi = r.async_get(eid)
         if rivi is None or rivi.platform != "shelly" or rivi.domain != "update" or not rivi.device_id or "beta" in str(rivi.unique_id).lower():
             return None, []
-        idt = {rivi.device_id, *(x.id for x in d.devices.values() if x.via_device_id == rivi.device_id and rivi.config_entry_id in x.config_entries)}
+        idt = {rivi.device_id, *(x.id for x in d.devices.values() if emo_id(x) == rivi.device_id and rivi.config_entry_id in x.config_entries)}
         # Pois käytöstä otettukin rele on kiinni laitteessa.
         return d.async_get(rivi.device_id), [x for i in idt for x in er.async_entries_for_device(r, i, include_disabled_entities=True)]
 
@@ -192,6 +194,12 @@ class PaivitaPalatessa:
             return "suojattu"
         return None
 
+    def _malli(self, eid):
+        from .laitetunnus import laitekentta
+
+        malli = laitekentta(self._laite(eid)[0], "model")
+        return str(malli)[:60] if malli else None
+
     def _tila(self, eid):
         """(yhteydessä, asennettu versio, tarjottu versio)."""
         s = self.hass.states.get(eid)
@@ -214,6 +222,8 @@ class PaivitaPalatessa:
 
     async def tilaa(self, tiedot):
         """{entiteetti, vahvistettu} → {tilaukset}."""
+        from .laitetunnus import laitekentta
+
         eid = str(tiedot.get("entiteetti") or "")
         if tiedot.get("vahvistettu") is not True:
             raise TilausVirhe("vahvista")
@@ -227,11 +237,11 @@ class PaivitaPalatessa:
             if sum(t["tila"] in AVOIMET for t in self.tilaukset.values()) >= TILAUKSIA_MAX:
                 raise TilausVirhe("tilauksia_liikaa")
             paalla, versio, uusin = self._tila(eid)
-            if paalla and versio and uusin and estetty_versio(laite.model, uusin):
+            if paalla and versio and uusin and estetty_versio(self._malli(eid), uusin):
                 raise TilausVirhe("versio_estetty")
             nyt = int(_nyt())
-            self.tilaukset[eid] = {"laite_id": laite.id, "nimi": str(laite.name_by_user or laite.name or "Shelly")[:60], "malli": str(laite.model)[:60] if laite.model else None,
-                                   "tila": "odottaa", "syy": None, "esteet": [], "ennen": str(versio) if versio else laite.sw_version, "versio": None, "tavoite": None,
+            self.tilaukset[eid] = {"laite_id": laite.id, "nimi": str(laite.name_by_user or laite.name or "Shelly")[:60], "malli": self._malli(eid),
+                                   "tila": "odottaa", "syy": None, "esteet": [], "ennen": str(versio) if versio else laitekentta(laite, "sw_version"), "versio": None, "tavoite": None,
                                    "tilattu": nyt, "vanhenee": nyt + VOIMASSA_S, "yrityksia": 0, "paattyi": None}
             self._yhteys.pop(eid, None)
             await self.tallenna()
@@ -349,8 +359,7 @@ class PaivitaPalatessa:
             paalla, versio, uusin = self._tila(eid)           # Home Assistant päivittää entiteetin laitteen ilmoituksesta
             if not paalla or not uusin:
                 return False
-        laite, _ = self._laite(eid)
-        if estetty_versio(laite.model if laite is not None else None, uusin):
+        if estetty_versio(self._malli(eid), uusin):
             await self._esta(eid, t, ["versio_estetty"])      # odotetaan seuraavaa versiota
             return False
         syyt = await self._esteet()
