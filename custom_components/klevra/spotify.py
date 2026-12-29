@@ -320,6 +320,8 @@ class Spotify:
         if not -KELLOERO_S <= nyt - aika <= VAHVISTUS_S:
             raise SpotifyVirhe("vahvistus_vanhentunut")
         try:
+            from .tallennus import varma
+
             if self._vahvistukset is None:
                 from homeassistant.helpers.storage import Store
 
@@ -330,7 +332,7 @@ class Spotify:
             if tunniste in self._vahvistukset:
                 raise SpotifyVirhe("vahvistus_vanhentunut")
             self._vahvistukset = {k: v for k, v in self._vahvistukset.items() if abs(nyt - v) < MUISTI_S} | {tunniste: nyt}
-            await self._varasto.async_save(dict(self._vahvistukset))
+            await varma(self._varasto, dict(self._vahvistukset))
         except SpotifyVirhe:
             raise
         except Exception as e:  # noqa: BLE001 — jos käyttöä ei saada kirjattua, työtä ei aloiteta

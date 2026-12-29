@@ -251,22 +251,36 @@ async def test_itsestaan_lukuvirhe_ei_hae_eika_havita_valintaa(hass, h, liitetty
     assert (await haku(h))["itse"] is False
 
 
+async def test_itsestaan_vioittunut_tiedosto_ei_hae(hass, h, liitetty, monkeypatch, tmp_path):  # noqa: F811
+    """🔴 Home Assistant siirtää vioittuneen tiedoston sivuun ja palauttaa None: valinta voi olla «ei»."""
+    from homeassistant.helpers.storage import Store
+
+    (tmp_path / f"{SH.VARASTO}.corrupt.2026").write_text("{")
+    with monkeypatch.context() as mp:
+        mp.setattr(Store, "path", property(lambda self: str(tmp_path / self.key)))
+        assert (await haku(h))["itse"] is False
+        await asyncio.sleep(0.05)
+        assert liitetty.istunnot == []
+
+
 async def test_itsestaan_tallennusvirhe_kerrotaan(hass, h, liitetty, monkeypatch):  # noqa: F811
     from homeassistant.helpers.storage import Store
+    from homeassistant.util.file import WriteError
 
     ma = liitetty  # noqa: F811
     ma.vastaus["tasks/get"] = {"status": "success"}
     await haku(h)
     await loppu(h)
 
-    aito = Store.async_save
+    aito = Store._async_write_data
 
     async def kaatuu(self, d):
+        """Home Assistant ottaa tämän itse kiinni ja vain kirjaa sen lokiin."""
         if self.key == SH.VARASTO:
-            raise OSError
+            raise WriteError
         await aito(self, d)
     with monkeypatch.context() as mp:
-        mp.setattr(Store, "async_save", kaatuu)
+        mp.setattr(Store, "_async_write_data", kaatuu)
         assert await tee(h, **lupa(LUPA, itse=False)) == "tallennus_ei_onnistunut" and (await haku(h))["itse"] is True
     assert (await tee(h, **lupa(LUPA, itse=False)))["haku"]["itse"] is False
 
