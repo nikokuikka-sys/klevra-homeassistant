@@ -6,7 +6,7 @@ ja vesiventtiili. Tila tallennetaan `.storage/klevra.paloturva`-varastoon, joten
 jatkaa siitä. Kaikki ajetaan kodissa: toimii nettikatkossa (vain puhelinilmoitus tarvitsee internetin).
 
 Tapahtumat Home Assistantiin (omat automaatiot): `klevra_palohalytys`, `klevra_palohalytys_kuitattu`,
-`klevra_palohalytys_ohi`, `klevra_vesi_suljettu`. Paikallinen kuittaus: palvelu `klevra.palo_kuittaa`,
+`klevra_palohalytys_ohi`, `klevra_vesi_suljettu`, `klevra_vuotokuulutus` (toistuu), `klevra_vuotokuulutus_ohi`. Paikallinen kuittaus: palvelu `klevra.palo_kuittaa`,
 tapahtuma `klevra_palo_kuittaa` tai lähiverkon `palo_kuittaa` (lahi.py).
 """
 from datetime import timedelta
@@ -594,9 +594,11 @@ class PaloturvaHallinta:
                 self._hiljaisuus(arvo)
             elif laji == "vuotokuulutus":
                 self._radio_seis(True)
+                self.hass.bus.async_fire("klevra_vuotokuulutus", {})         # vaimennus ja sointi pois (yhdessa.py)
                 self.hass.async_create_task(self._kuuluta_vesi(self._vesi_n))
             elif laji == "vuoto_hiljaisuus":
                 self._vesi_n += 1
+                self.hass.bus.async_fire("klevra_vuotokuulutus_ohi", {})
                 if not self.p.aktiivinen:
                     self._kaiuttimet_takaisin()
             elif laji == "hiljenna":

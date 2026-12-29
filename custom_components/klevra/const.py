@@ -403,6 +403,9 @@ HUONEEN_VALOT_OHITA_MAX = 50   # huoneen_valot: Varttivahdin ohitettavien valoje
 # mitä sammuu, jää päälle ja syttyy, «Kokeile» ja palautus, kuvauksen laitteet_tuki, siirtyma ja kokeilu; läsnäolon tapahtuma-aika ja lasnaolo_poista;
 # kielletyt laitteet yhteisestä sanalistasta (poissalaitteet-sanat.json) ja käyttäjän valoiksi merkitsemät kytkimet (`valoksi`);
 # henkilön seuraajan tunnus (`source`) ei lähde, kun lähteen laji on mukana.
+# 1.173.0 (Niko 29.12.2026 klo 9.31, HALLINTA 138 ennallaan): ohjauspaneeli tunnistetaan soittimen pysyvästä tunnuksesta eikä nimestä (kaiuttimet_tila: paneelit),
+# paneelin viive (paneelit[].viive_ms, kaiutin_yhdessa_viive) ja sointi Google Cast -laitteille Music Assistantin suotimilla (kaiutin_yhdessa_sointi).
+# Boksin vaimennus siirtyy kerran lähtötasosta suotimeksi: Music Assistant 2.12 ei enää käytä lähtötasoa. Sointi ja vaimennus pois myös vesivuodon ajaksi.
 # 1.174.0 (Niko 29.12.2026 klo 10.0x, HALLINTA 138 ennallaan; 1.173.0 on ohjauspaneelin ja soiton): kytkimen kohteet (kytkinkohteet.py): painike ohjaa valoa,
 #   pistorasiaa, puhallinta tai tilannetta kodin omalla automaatiolla, sammutus itsestään ja kokeilu. Palvelin tunnistaa kyvyn vastauksen kentästä `tuki`.
 #   IKEA TRÅDFRI E1524/E1810 (klo 10.44, viisinappi.py): viisi painiketta yhdestä kanavasta komennon ja argumenttien mukaan, himmennys portaittain.
@@ -844,6 +847,7 @@ HALLINTA_TOIMINNOT = (
     "kaiutin_yhdessa_aseta",  # {media_player, paalla, vahvistettu} → {aloitettu}; koe taustalla, epäonnistunut palautetaan
     "kaiutin_yhdessa_viive",  # {media_player, viive_ms: 0–5000} → {viive_ms}
     "kaiutin_yhdessa_aani",   # {media_player, paalla: bool} tai {media_player, taso: 0–100} → {aani: {paalla, taso}}; Music Assistantin vaimennus
+    "kaiutin_yhdessa_sointi", # {media_player, basso, keski, diskantti: −6…6, valinta?} → {sointi: {basso, keski, diskantti, valinta, tila: pois|paalla|halytys, selite, raja}} (1.173.0)
     # ── 🎯 Tahdistus puhelimen mikrofonilla (1.170.0, tahdistus.py). Ääntä ei tule kotiin: vain laite, ero ja hajonta. ──
     "kaiutin_tahdistus_tila",    # {istunto?} → {tahdistus: {soittimet, istunto, loppu, muutos, tulos, entiset, vaihtelu}}; istunto kertoo, että puhelin on mukana
     "kaiutin_tahdistus_aloita",  # {media_playerit: 2–8, vahvistettu, hiljainen_ok?, uusi_vertailu?} → {istunto}

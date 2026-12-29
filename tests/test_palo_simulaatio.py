@@ -967,6 +967,18 @@ def test_palo_ohittaa_vesivuodon():
     assert len(_vesi(hass)) == 1 and P.KERRAN["halytys_kuitattu"] not in kuulutukset(hass)
 
 
+def test_vuotokuulutus_kertoo_alun_ennen_kuulutusta_ja_lopun():
+    """Boksin vaimennus ja sointi otetaan pois näistä tapahtumista (yhdessa.py)."""
+    hass, pt = koti(venttiili=False); e = "binary_sensor.kph_vuoto"
+    hetket = []
+    hass.bus.async_listen("klevra_vuotokuulutus", lambda _t: hetket.append(len(_vesi(hass))))
+    ohi = lambda: [t[0] for t in hass.bus.tapahtumat].count("klevra_vuotokuulutus_ohi")
+    hass.aseta(e, "on"); aja(hass); hass.aseta(e, "off"); aja(hass)
+    assert hetket == [0] and len(_vesi(hass)) == 1 and ohi() == 0, "ennen kuulutusta, ja kuivunut vuoto jatkuu kuittaukseen"
+    aja(hass, pt.kuittaa_vuoto([e]))
+    assert ohi() == 1
+
+
 def test_vuotokuulutus_asetukset_ja_kaynnistys():
     hass, pt = koti(venttiili=False); e = "binary_sensor.kph_vuoto"
     aja(hass, pt.aseta({"kuulutus": False}))

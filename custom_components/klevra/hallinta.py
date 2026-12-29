@@ -7006,6 +7006,9 @@ class Hallinta:
     async def _kaiutin_yhdessa_aani(self, tiedot):
         return await self._yhdessa("aani", tiedot)
 
+    async def _kaiutin_yhdessa_sointi(self, tiedot):
+        return await self._yhdessa("sointi", tiedot)
+
     async def _kaiutin_yhdista(self, tiedot):
         return await self._kaiutin("yhdista", tiedot)
 

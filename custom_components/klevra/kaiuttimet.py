@@ -82,8 +82,11 @@ _SAUNA = re.compile(r"\b(?:(?:sauna|kiuas)(?: (?:on|nyt|jo|taas|pian|kohta|juuri
                     r" (?:lämpenee|lämpiää|lämmennyt|lämmin|lämpenemään|lämpiämään|lämmetä|lämpenemässä|lämpiämässä)"
                     r"|(?:saunan|kiukaan) (?:lämmitys|lämpeneminen) (?:on )?(?:alkoi|alkaa|alkanut|käynnistyi|käynnistynyt|aloitettu))\b")
 _EHTO = re.compile(r"\b(?:jos|kun|kunnes|onko|ettei|ei|eikä|milloin|koska|ennen kuin)\b")
-# Klevran paneelisovellus ilmoittautuu Music Assistantiin tällä nimellä (Soitin.java OLETUSNIMI).
+# Klevran paneelisovellus ilmoittautuu Music Assistantiin tällä nimellä (Soitin.java OLETUSNIMI), kunnes nimi vaihdetaan. Vain varalla: ks. paneelit().
 _PANEELI = re.compile(r"(?i)^ohjauspaneeli(?: \S.*)?$")
+_TIIVISTE = re.compile(r"^[0-9a-f]{32}$")        # laitetunnus.soitin_tunnus
+PANEELEJA_MAX = 50
+VIIVE_RAJA_S = 1.5
 
 VIRHEET = {
     "ei_supervisoria": ("Tämä Home Assistant ei tue lisäosia.", None),
@@ -405,6 +408,9 @@ class Kaiuttimet:
         self._musiikkityo = None
         self._purut = []
         self._soinnit = set()         # kaiuttimet, joilla on muu kuin tasainen sointi: niiden vuoksi ilmoittaudutaan lisäosalle
+        self._paneelitunnukset = set()   # ohjauspaneelien soitintiivisteet palvelimelta: ne eivät muutu, vaikka paneelin nimi vaihtuu
+        self._paneelisoittimet = set()   # paneeleiksi todetut soittimet (Music Assistantin tunnus)
+        self._paneelit_levylla = None
         self._luettu = None           # milloin lista luettiin lisäosasta; None = ei luettu tai viimeisin luku epäonnistui
         self.varoitus = None          # lisäosan huomautus viimeisimmästä kuulutuksesta
 
@@ -415,6 +421,9 @@ class Kaiuttimet:
         self._omat_levylla = {str(x) for x in d.get("omat") or []}
         self._unohdetut = {str(x) for x in d.get("unohdetut") or []}
         self._omat_tunnukset = self._omat_levylla | {str(x["tunnus"]) for x in self.tunnetut}
+        self._paneelitunnukset = {x for x in d.get("paneelitunnukset") or [] if isinstance(x, str) and _TIIVISTE.match(x)}
+        self._paneelisoittimet = {str(x) for x in d.get("paneelisoittimet") or []}
+        self._paneelit_levylla = self._paneelimuisti()
         self.asetukset = {**OLETUKSET, **self._asetukset(d.get("asetukset"))}
         self._kuulutetut = {str(k): v for k, v in (d.get("kuulutetut") or {}).items() if isinstance(v, (int, float))}
 
@@ -495,7 +504,8 @@ class Kaiuttimet:
 
     async def _tallenna(self):
         self._omat_levylla = set(self._omat_tunnukset)
-        await self._varasto.async_save({"avain": self._avain, "tunnetut": self.tunnetut, "asetukset": self.asetukset, "omat": sorted(self._omat_levylla),
+        self._paneelit_levylla = self._paneelimuisti()
+        await self._varasto.async_save({**self._paneelit_levylla, "avain": self._avain, "tunnetut": self.tunnetut, "asetukset": self.asetukset, "omat": sorted(self._omat_levylla),
                                          "unohdetut": sorted(self._unohdetut), "kuulutetut": self._kuulutetut})
 
     # ── Rajapinta ──
@@ -830,6 +840,8 @@ class Kaiuttimet:
 
     async def _paivita_ajastettu(self, _nyt=None):
         try:
+            self.paneelit()                  # oletusniminen paneeli opitaan ennen kuin sen nimi vaihdetaan
+            await self._tallenna_paneelit()
             await self.paivita()
         except Exception as e:  # noqa: BLE001 — lista on apu, ei edellytys
             self._havaitse(None)
@@ -872,13 +884,18 @@ class Kaiuttimet:
                                "Päivitä se: Asetukset → Home Assistant → Tila ja päivitys.") from None
         return self._yksi(data)
 
-    async def tila(self, _tiedot=None):
-        """Sivun tila ja ohjatun käyttöönoton seuraava vaihe."""
+    async def tila(self, tiedot=None):
+        """Sivun tila ja ohjatun käyttöönoton seuraava vaihe. `paneelit`: palvelimen tuntemien ohjauspaneelien soitintiivisteet."""
+        self._opi_paneelit((tiedot or {}).get("paneelit"))
         t = await self._lisaosan_tila()
         async def musiikki():
             return await self._musiikin_tila() if t["tila"] == "kunnossa" and t["kaiuttimet"] else None
-        m, _ = await asyncio.gather(musiikki(), self.soittimet.lue_laitteet())
+        paneelit = t["paneelit"] or []
+        m, _, *viiveet = await asyncio.gather(musiikki(), self.soittimet.lue_laitteet(), *(self._paneelin_viive(p["media_player"]) for p in paneelit))
+        for p, ms in zip(paneelit, viiveet):
+            p["viive_ms"] = ms
         t["kuulutussoittimet"] = self.soittimet.rivit()
+        await self._tallenna_paneelit()
         return {**t, "seuraava": seuraava_vaihe(t["tila"], t["kaiuttimet"], m)}
 
     async def _lisaosan_tila(self):
@@ -1414,10 +1431,56 @@ class Kaiuttimet:
         # Music Assistantiin voi jäädä vanha soitin: tavoitettava ensin.
         return kaiutin_ulos(k, next(iter([e for e in ehdokkaat if self._soittimet([e])] or ehdokkaat), None))
 
-    def paneelit(self):
-        """Ohjauspaneelit soittimina, None = ei tiedetä.
+    def _paneelimuisti(self):
+        return {"paneelitunnukset": sorted(self._paneelitunnukset), "paneelisoittimet": sorted(self._paneelisoittimet)}
 
-        Tunnistus: paneelisovelluksen oma nimi Music Assistantin soittimessa. Paneelissa vaihdettu nimi ei tunnistu, eikä sitä arvata.
+    def _opi_paneelit(self, tunnukset):
+        """Palvelin tuntee paneelit niiden omasta ilmoituksesta. Opittua ei unohdeta: palvelimen vajaa lista ei saa piilottaa paneelia."""
+        if isinstance(tunnukset, list):
+            uudet = {x for x in tunnukset[:PANEELEJA_MAX] if isinstance(x, str) and _TIIVISTE.match(x)}
+            if len(self._paneelitunnukset | uudet) <= PANEELEJA_MAX:
+                self._paneelitunnukset |= uudet
+
+    async def _tallenna_paneelit(self):
+        if self._paneelit_levylla is not None and self._paneelimuisti() != self._paneelit_levylla:
+            await self._tallenna()
+
+    def _on_paneeli(self, e, laite, omat):
+        """Onko Music Assistantin soitin ohjauspaneeli. Pysyvä tunniste ensin, nimi vain varalla. 🔴 Todettu paneeli muistetaan soittimen
+        tunnuksesta: varoitus palohälytyksestä ei katoa, vaikka nimi vaihtuu tai Music Assistant ei ole yhteydessä."""
+        from .laitetunnus import ma_soittimen_tunnukset, soitin_tunnus
+
+        if e.entity_id in omat:
+            return False                       # Klevran Bluetooth-kaiutin on samanlainen soitin, ja sen voi nimetä miten vain
+        if e.unique_id in self._paneelisoittimet:
+            return True
+        tiiviste = soitin_tunnus(ma_soittimen_tunnukset(self.hass, e))
+        if tiiviste in self._paneelitunnukset:
+            self._paneelisoittimet.add(e.unique_id)
+            return True
+        if not _PANEELI.match(str((laite.name if laite is not None else None) or e.original_name or "")):
+            return False
+        if tiiviste is not None:               # paneelisovelluksen soitin, ei vain samanniminen laite
+            self._paneelisoittimet.add(e.unique_id)
+        return True
+
+    def on_paneeli(self, media_player):
+        return any(p["media_player"] == media_player for p in self.paneelit() or [])
+
+    async def _paneelin_viive(self, eid):
+        """Paneelin viive Music Assistantissa, None = ei säädettävissä nyt."""
+        from . import yhdessa
+
+        try:
+            async with asyncio.timeout(VIIVE_RAJA_S):
+                return await yhdessa.hae(self.hass).paneelin_viive(eid)
+        except Exception as e:  # noqa: BLE001 — lisätieto
+            _LOGGER.debug("Klevra-kaiuttimet: paneelin viivettä ei luettu (%s)", type(e).__name__)
+            return None
+
+    def paneelit(self):
+        """Ohjauspaneelit soittimina, None = ei tiedetä. Tunnistus: _on_paneeli.
+
         🔴 `kuuluu` on False, kun palohälytyksen kuulutus ei varmasti lähde paneeliin. True:ta ei anneta: paneeli ei kuittaa soittaneensa."""
         try:
             from homeassistant.helpers import device_registry
@@ -1425,10 +1488,10 @@ class Kaiuttimet:
             dr = device_registry.async_get(self.hass)
             pt = self.hass.data.get("klevra_paloturva")
             valitut, puhe = (pt.kaiuttimet()[1], pt.puhe()) if pt is not None else ([], None)
-            ulos = []
+            ulos, omat = [], self.omat()
             for e in self._ma_soittimet():
                 laite = dr.async_get(e.device_id) if e.device_id else None
-                if not _PANEELI.match(str((laite.name if laite is not None else None) or e.original_name or "")):
+                if not self._on_paneeli(e, laite, omat):
                     continue
                 s = self.hass.states.get(e.entity_id)
                 kuuluu, selite = False, None
@@ -1442,7 +1505,7 @@ class Kaiuttimet:
                     selite = "Palohälytyksen kuulutus ei kuulu paneelista, koska Home Assistantissa ei ole puhepalvelua."
                 else:
                     kuuluu, selite = None, "Palohälytys lähetetään paneeliin, mutta paneeli ei vahvista, että se kuuluu."
-                nimi = (laite.name_by_user if laite is not None else None) or e.name or (s.attributes.get("friendly_name") if s is not None else None)
+                nimi = (laite.name_by_user if laite is not None else None) or e.name or (s.attributes.get("friendly_name") if s is not None else None) or (laite.name if laite is not None else None)
                 ulos.append({"tunnus": "p_" + e.id, "nimi": teksti(nimi, 60) or "Ohjauspaneeli", "media_player": e.entity_id,
                              "halytys": {"kuuluu": kuuluu, "selite": selite}})
             return sorted(ulos, key=lambda p: (p["nimi"].lower(), p["tunnus"]))
