@@ -24,11 +24,13 @@ async def koti(hass, monkeypatch):
     monkeypatch.setattr("custom_components.klevra.yhdessa.VAHTI_S", 0)
     ma = MockConfigEntry(domain="music_assistant")
     ma.add_to_hass(hass)
-    k = types.SimpleNamespace(hass=hass, kutsut=[], jonokysely=[], cast={"pl_tv", "pl_mh"}, aika=1000.0, jono={"state": "idle", "items": 3, "current_item": {"x": 1}})
+    k = types.SimpleNamespace(hass=hass, kutsut=[], jonokysely=[], cast={"pl_tv", "pl_mh"}, aika=1000.0, valmiit={"pl_tv", "pl_mh"}, jono={"state": "idle", "items": 3, "current_item": {"x": 1}})
 
     async def send_command(komento, **t):
         if komento == "players/all":
             return [{"player_id": p, "type": "player", "output_protocols": ulostulot(p, p in k.cast)} for p in ("pl_tv", "pl_mh", "pl_sauna")]
+        if komento == "sendspin/calibration/eligible_players":
+            return [{"player_id": p, "adjustable": True} for p in k.valmiit]
         assert komento == "player_queues/get", komento
         k.jonokysely.append(t["queue_id"])
         return k.jono
@@ -39,7 +41,7 @@ async def koti(hass, monkeypatch):
 
     async def kirjaa(c: ServiceCall):
         k.kutsut.append((c.service, dict(c.data)))
-    for d, p in (("music_assistant", "transfer_queue"), ("media_player", "join"), ("media_player", "unjoin"), ("media_player", "media_pause"), ("media_player", "volume_set")):
+    for d, p in (("music_assistant", "transfer_queue"), ("media_player", "join"), ("media_player", "unjoin"), ("media_player", "media_pause"), ("media_player", "media_next_track"), ("media_player", "volume_set")):
         hass.services.async_register(d, p, kirjaa)
     k.v = R.Ryhmavahti(hass, kello=lambda: k.aika)
     hass.data[R.AVAIN] = k.v
@@ -99,6 +101,7 @@ async def boksi_sammui(k, ensin=None, vali=0, ryhma=(TV, MAKKARI, SAUNA)):
     if ensin:
         await tilat(k, ensin, list(ryhma))
         k.aika += vali
+    k.valmiit.discard("pl_tv")                # sovellus sulkeutui: Sendspin ei ole enää yhteydessä
     loput = [e for e in ryhma if e != ryhma[0]]
     k.hass.states.async_set(ryhma[0], ensin or "idle", {"group_members": [], "app_id": "music_assistant"})
     for e in loput:
@@ -131,6 +134,39 @@ async def test_boksi_pysaytti_ryhman_ennen_sammumista(koti, ensin, vali, jatkuu)
     assert await boksi_sammui(koti, ensin, vali) == (SIIRTO if jatkuu else [])
 
 
+@pytest.mark.parametrize("vali,jatkuu", [(1, True), (6, False)])
+@pytest.mark.parametrize("yhteydessa", [True, False])
+async def test_boksi_poistettiin_ryhmasta_tauon_jalkeen(koti, vali, jatkuu, yhteydessa):
+    """🔴 Tauko, ja 6 s myöhemmin boksi poistetaan ryhmästä Music Assistantissa: boksi ei sammunut, joten musiikki ei ala. Myös silloin, kun boksi ei ollut Sendspinissä alun perinkään."""
+    if not yhteydessa:
+        koti.valmiit.discard("pl_tv")
+    await tilat(koti, "playing", [TV, MAKKARI, SAUNA])
+    koti.aika += 600
+    await tilat(koti, "paused", [TV, MAKKARI, SAUNA])
+    koti.aika += vali
+    await tilat(koti, "idle", [])
+    assert bool(koti.kutsut) is jatkuu
+
+
+@pytest.mark.parametrize("palvelu,vali,jatkuu", [("media_next_track", 0, True), ("media_next_track", 1, True), ("media_pause", 0, False), ("media_pause", 1, False)])
+async def test_komento_juuri_ennen_boksin_sammutusta(koti, palvelu, vali, jatkuu):
+    """Kappaleen vaihto Klevrassa ei ole pysäytys. Tauko on."""
+    await tilat(koti, "playing", [TV, MAKKARI, SAUNA])
+    koti.aika += 600
+    await koti.hass.services.async_call("media_player", palvelu, {"entity_id": TV}, blocking=True)
+    koti.kutsut.clear()
+    koti.aika += 3
+    assert await boksi_sammui(koti, "idle" if vali else None, vali) == (SIIRTO if jatkuu else [])
+
+
+async def test_vesivuoto_estaa_jatkamisen(koti):
+    """🔴 Kuittaamaton vesivuoto: kuulutus toistuu, joten musiikki ei ala itsestään."""
+    koti.hass.data["klevra_paloturva"] = types.SimpleNamespace(p=types.SimpleNamespace(aktiivinen=False, vuodot={"binary_sensor.vuoto": {}}))
+    await tilat(koti, "playing", [TV, MAKKARI, SAUNA])
+    koti.aika += 600
+    assert await boksi_sammui(koti) == []
+
+
 @pytest.mark.parametrize("syy", ["klevran_tauko", "palo", "kaiutin"])
 async def test_tauko_ja_boksin_sammutus_heti_peraan(koti, syy):
     """🔴 Käyttäjän tauko Klevrassa ja television sammutus 9 s myöhemmin: musiikki ei ala. Ei myöskään hälytyksessä eikä tavallisen kaiuttimen perässä."""
@@ -153,8 +189,9 @@ async def boksin_yhteys(koti, monkeypatch):
     koti.sammui, koti.kierros = 3, 0
 
     def sammui(self, p, aika_s):
-        assert p["player_id"] == "pl_tv" and aika_s == R.LAHTO_S + 5
+        assert p["player_id"] == "pl_tv" and aika_s == R.SAMALLA_S + koti.kierros      # pysähtymisestä kulunut aika + SAMALLA_S
         koti.kierros += 1
+        koti.aika += 1
         return koti.sammui is not None and koti.kierros >= koti.sammui
     monkeypatch.setattr(yhdessa.Yhdessa, "sammui", sammui)
 
@@ -321,7 +358,7 @@ async def test_music_assistant_siirsi_johtajuuden_itse(koti):
 async def test_pysaytys_ehtii_odotuksen_aikana(koti):
     """🔴 Komento, joka tulee juuri ennen siirtoa, estää sen: molemmat tarkistukset mitataan erikseen."""
     await tilat(koti, "playing", [TV, MAKKARI])
-    koti.v._komennot[MAKKARI] = koti.aika
+    koti.v._komento("media_player", "media_pause", {"entity_id": MAKKARI})
     ajetut = []
     koti.v._aja = lambda tyo: (ajetut.append(tyo), tyo.close())
     await tilat(koti, "idle", [])
