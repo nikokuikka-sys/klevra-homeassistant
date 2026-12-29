@@ -414,6 +414,7 @@ HUONEEN_VALOT_OHITA_MAX = 50   # huoneen_valot: Varttivahdin ohitettavien valoje
 # joka putoaa verkosta. paivita_palatessa, paivita_palatessa_peru ja paivita_palatessa_tila.
 # 1.175.0 (Niko 29.12.2026 klo 11.27, HALLINTA 138 ennallaan): kytkimen kohteena huoneen valot, kaukosäätimen pitkä painallus
 #   liu’uttaa kirkkautta vapautukseen asti, tilannepainikkeen toinen painallus palauttaa edellisen tilan (valinta) ja monta painiketta kerralla (kytkinkohde_kirjoita_monta). `tuki` 2.
+#   + ajastettu musiikki ja herätys (musiikkiajastus_ha.py, Niko 29.12.2026 klo 10.45)
 LISAOSA_VERSIO = "1.175.0"
 #    HALLINTA 82 (Home 7, Home 1 18.12.2026; versionumero annetaan julkaisussa): lataus_aikataulu – laturin älylataus kotona
 #    (Shelly EVE01 HA:n kautta): virtaraja (number.*, A) ja latauskytkin (switch.*, SAMA laite) jaksoittain, enintään 6 h, palautus ja käsin-ohitus 2 h.
@@ -802,6 +803,9 @@ HALLINTA_TOIMINNOT = (
     "musiikki_haku",          # {haku, raja}: kappaleet, artistit, albumit, listat ja radiot (musiikkihaku.py)
     "musiikki_jono",          # {entity_id}: nyt soiva ja seuraavat 20
     "musiikki_lista",         # {uri, alku, raja}: soittolistan tai albumin kappaleet sivuittain
+    # ── ⏰ Ajastettu musiikki ja herätys (Niko 29.12.2026, musiikkiajastus.py, docs/MUSIIKKIAJASTUS.md) ──
+    "musiikkiajastus_tila",   # {} → {musiikkiajastus: {ajastukset, soi, torkku, tulos, koe}}; vain luku
+    "musiikkiajastus_tee",    # {teko: tallenna|paalle|poista|kokeile|lopeta|torkku, ajastus?, id?, paalla?} → sama vastaus
     # ── 🎵 HALLINTA 57: Music Assistant -liitos sovelluksesta (taustatyö + tila) ──
     "musiikki_liita",         # käynnistää liitoksen taustalle (varasto, asennus, käynnistys, integraatio) ja palaa heti
     # ── 🎧 Spotifyn liitos (Niko 27.12.2026, spotify.py, docs/SPOTIFY-LIITOS.md). Kytkimen takana, oletus pois. ──

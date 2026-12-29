@@ -6805,6 +6805,28 @@ class Hallinta:
         except musiikkihaku.HakuVirhe as e:
             raise Hylatty(str(e)) from None
 
+    # ── ⏰ Ajastettu musiikki ja herätys (musiikkiajastus_ha.py) ──
+
+    async def _musiikkiajastus_tila(self, _tiedot):
+        o = self.hass.data.get("klevra_musiikkiajastus")
+        if o is None:
+            raise Hylatty("ajastus_ei_kaytossa")
+        return {"musiikkiajastus": o.kuvaus()}
+
+    async def _musiikkiajastus_tee(self, tiedot):
+        from .musiikkiajastus import AjastusVirhe
+
+        o, a = self.hass.data.get("klevra_musiikkiajastus"), tiedot.get("ajastus")
+        if o is None:
+            raise Hylatty("ajastus_ei_kaytossa")
+        kohteet = a.get("kohteet") if isinstance(a, dict) else None
+        if self.jaettu is not None and not all(isinstance(k, dict) and self.jaettu(str(k.get("id"))) for k in (kohteet if isinstance(kohteet, list) else [])):
+            raise Hylatty("laite_ei_jaettu")
+        try:
+            return {"musiikkiajastus": await o.tee(tiedot)}
+        except AjastusVirhe as e:
+            raise Hylatty(str(e)) from None
+
     async def _sovellukset(self, _tiedot):
         if "hassio" not in set(getattr(self.hass.config, "components", set()) or set()):
             return {"supervisor": False, "sovellukset": []}
