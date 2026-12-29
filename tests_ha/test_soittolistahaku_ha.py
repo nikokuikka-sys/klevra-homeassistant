@@ -285,6 +285,55 @@ async def test_itsestaan_tallennusvirhe_kerrotaan(hass, h, liitetty, monkeypatch
     assert (await tee(h, **lupa(LUPA, itse=False)))["haku"]["itse"] is False
 
 
+async def test_itsestaan_valinta_ja_kirjaus_yhta_aikaa(hass, h, liitetty, hass_storage, monkeypatch):  # noqa: F811
+    """🔴 a1260 29.12.2026: taustahaku kirjaa ajan samalla, kun omistaja ottaa haun pois. Levy on hidas."""
+    from homeassistant.helpers.storage import Store
+
+    liitetty.vastaus["tasks/get"] = {"status": "success"}
+    await haku(h)
+    await loppu(h)
+    k, aito = hass.data[S.AVAIN].haku, Store._async_write_data
+
+    async def hidas(self, d):
+        if self.key == SH.VARASTO:
+            await asyncio.sleep(0.02)
+        await aito(self, d)
+    with monkeypatch.context() as mp:
+        mp.setattr(Store, "_async_write_data", hidas)
+        for viive in (0, 0.005, 0.015):
+            async def kirjaa():
+                await asyncio.sleep(viive)
+                await k._kirjaa(viimeksi=1.0)
+            await k._valitse(True)
+            await asyncio.gather(k._valitse(False), kirjaa())
+            assert k.itse is False and hass_storage[SH.VARASTO]["data"] == {**k._muisti, "itse": False}
+            await k._valitse(True)
+            await asyncio.gather(k._kirjaa(viimeksi=2.0), k._valitse(False))
+            assert k.itse is False and hass_storage[SH.VARASTO]["data"]["itse"] is False
+
+
+async def test_vahvistus_levylla(hass, h, liitetty, hass_storage, monkeypatch):  # noqa: F811
+    from homeassistant.helpers.storage import Store
+    from homeassistant.util.file import WriteError
+
+    s, lataus = S.hae(hass), Store.async_load
+    a, b, c = (lupa(LUPA) for _ in range(3))
+
+    async def hidas(self):
+        await asyncio.sleep(0.03)                 # toinen ehtii kirjoittaa ennen kuin ensimmäinen lukee takaisin
+        return await lataus(self)
+
+    async def kaatuu(self, d):
+        raise WriteError
+    with monkeypatch.context() as mp:
+        mp.setattr(Store, "async_load", hidas)
+        await asyncio.gather(s._vahvistus(LUPA, a), s._vahvistus(LUPA, b))         # kaksi eri painallusta yhtä aikaa
+        assert {a["vahvistus_id"], b["vahvistus_id"]} <= set(hass_storage[S.VARASTO]["data"])
+        mp.setattr(Store, "_async_write_data", kaatuu)
+        with pytest.raises(S.SpotifyVirhe, match="vahvistus_tarvitaan"):              # käyttöä ei saatu levylle: työtä ei aloiteta
+            await s._vahvistus(LUPA, c)
+
+
 async def test_itsestaan_ei_tuen_luvusta_eika_kesken_liitoksen(hass, h, liitetty):  # noqa: F811
     ma = liitetty  # noqa: F811
     ma.vastaus["tasks/get"] = {"status": "success"}

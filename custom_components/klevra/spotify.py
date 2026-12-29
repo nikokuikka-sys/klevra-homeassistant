@@ -261,6 +261,7 @@ class Spotify:
     def __init__(self, hass):
         self.hass = hass
         self._vahvistukset = self._varasto = None
+        self._vahvistuslukko = asyncio.Lock()
         self._tyo = self._yhteys = self._sulku = None
         self.connect = None                # kaiuttimet Spotify-sovellukseen: {tila, kaiuttimia, syy} viimeisestä lisäyksestä
         self.haku = Soittolistahaku(self)
@@ -322,17 +323,17 @@ class Spotify:
         try:
             from .tallennus import varma
 
-            if self._vahvistukset is None:
-                from homeassistant.helpers.storage import Store
+            async with self._vahvistuslukko:                    # kaksi eri painallusta yhtä aikaa: kumpikin tallentuu
+                if self._vahvistukset is None:
+                    from homeassistant.helpers.storage import Store
 
-                varasto = Store(self.hass, 1, VARASTO)
-                luettu = await varasto.async_load() or {}
-                if self._vahvistukset is None:        # toinen pyyntö ehti lukea sen odotuksen aikana
+                    varasto = Store(self.hass, 1, VARASTO)
+                    luettu = await varasto.async_load() or {}
                     self._varasto, self._vahvistukset = varasto, {k: v for k, v in luettu.items() if isinstance(v, (int, float))}
-            if tunniste in self._vahvistukset:
-                raise SpotifyVirhe("vahvistus_vanhentunut")
-            self._vahvistukset = {k: v for k, v in self._vahvistukset.items() if abs(nyt - v) < MUISTI_S} | {tunniste: nyt}
-            await varma(self._varasto, dict(self._vahvistukset))
+                if tunniste in self._vahvistukset:
+                    raise SpotifyVirhe("vahvistus_vanhentunut")
+                self._vahvistukset = {k: v for k, v in self._vahvistukset.items() if abs(nyt - v) < MUISTI_S} | {tunniste: nyt}
+                await varma(self._varasto, dict(self._vahvistukset))
         except SpotifyVirhe:
             raise
         except Exception as e:  # noqa: BLE001 — jos käyttöä ei saada kirjattua, työtä ei aloiteta
