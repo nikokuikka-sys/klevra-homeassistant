@@ -6506,6 +6506,29 @@ class Hallinta:
         except AsetusVirhe as e:
             raise Hylatty(str(e)) from None
 
+    async def _paivita_palatessa_kutsu(self, nimi, *a):
+        from . import paivitapalatessa as PP
+
+        p = PP.hae(self.hass)
+        if p is None:
+            raise Hylatty("autopaivitys_ei_kaytossa")
+        if a and self.jaettu is not None and not self.jaettu(str(a[0].get("entiteetti") or "")):
+            raise Hylatty("laite_ei_jaettu")
+        try:
+            v = await getattr(p, nimi)(*a) if a else {"tilaukset": p.kuvaus()}
+            return {"tilaukset": [t for t in v["tilaukset"] if self.jaettu is None or self.jaettu(t["entiteetti"])]}
+        except PP.TilausVirhe as e:
+            raise Hylatty(str(e)) from None
+
+    async def _paivita_palatessa(self, tiedot):
+        return await self._paivita_palatessa_kutsu("tilaa", tiedot)
+
+    async def _paivita_palatessa_peru(self, tiedot):
+        return await self._paivita_palatessa_kutsu("peru", tiedot)
+
+    async def _paivita_palatessa_tila(self, _tiedot):
+        return await self._paivita_palatessa_kutsu("kuvaus")
+
     async def _paivita_ohita(self, tiedot):
         """⬆️ 1.71.0: «Ohita tämä versio» → update.skip. Vain update-entiteetti, jolla on päivitys saatavilla."""
         eid = str(tiedot.get("entiteetti") or "")

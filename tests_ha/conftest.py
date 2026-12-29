@@ -150,7 +150,7 @@ def koti(hass, hass_storage):
 
 # Yhteiset hallinnat: moduuli, luokka ja kenttä, jossa elävän olion ajastimet ovat.
 LUOKAT = [("halytin", "HalytinHallinta"), ("paloturva", "PaloturvaHallinta"), ("radioosoite", "RadioOsoite"),
-          ("paivitysvahti", "PaivitysVahti"), ("ipvahti", "IpVahti"), ("autopaivitys", "AutoPaivitys"),
+          ("paivitysvahti", "PaivitysVahti"), ("ipvahti", "IpVahti"), ("autopaivitys", "AutoPaivitys"), ("paivitapalatessa", "PaivitaPalatessa"),
           ("kotipoissa", "KotiPoissaHallinta"), ("lampopiiri_ha", "LampopiiriHallinta"),
           ("lammitysaikataulu_ha", "LammitysHallinta"), ("lataus_aikataulu_ha", "LatausHallinta"),
           ("skeneajastus_ha", "SkeneHa"), ("kuormanhallinta_ha", "KuormaHa"), ("puhallin", "OppivatPuhaltimet"), ("saunaoppi_ha", "SaunaOppi")]

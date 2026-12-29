@@ -354,6 +354,13 @@ async def _kaynnista_merkinta(hass, entry):
     await autopaivitys.lataa()
     hass.data[AUTO_AVAIN] = autopaivitys
     autopaivitys.kaynnista()
+    # 🔁 «Päivitä, kun laite palaa»: omistajan kertatilaus laitteelle, joka putoaa verkosta (paivitapalatessa.py).
+    from .paivitapalatessa import AVAIN as PALATESSA_AVAIN, PaivitaPalatessa
+
+    palatessa = PaivitaPalatessa(hass)
+    await palatessa.lataa()
+    hass.data[PALATESSA_AVAIN] = palatessa
+    palatessa.kaynnista()
     # 🏠 1.25.0: Kotona/Poissa ja läsnäolo (kotipoissa.py). Ennen alustoja: valinta ja seuraajat tarvitsevat sen.
     from .kotipoissa import KOTIPOISSA_AVAIN, KotiPoissaHallinta
 
@@ -1535,7 +1542,7 @@ class Klevrasilta:
         if not hasattr(self, "_matkalla"):
             self._matkalla = set()
         ulos = []
-        for avain in ("klevra_paloturva", "klevra_halytin", "klevra_paivitysvahti", "klevra_autopaivitys"):
+        for avain in ("klevra_paloturva", "klevra_halytin", "klevra_paivitysvahti", "klevra_autopaivitys", "klevra_paivita_palatessa"):
             lahde = self.hass.data.get(avain)
             for i in list(getattr(lahde, "ilmoitukset", None) or []):
                 if id(i) not in self._matkalla and len(ulos) < 5:
@@ -1547,7 +1554,7 @@ class Klevrasilta:
         self._matkalla = getattr(self, "_matkalla", set()) - {id(i) for i in lahteneet}
         if not ok or not lahteneet:
             return
-        for avain in ("klevra_paloturva", "klevra_halytin", "klevra_paivitysvahti", "klevra_autopaivitys"):
+        for avain in ("klevra_paloturva", "klevra_halytin", "klevra_paivitysvahti", "klevra_autopaivitys", "klevra_paivita_palatessa"):
             lahde = self.hass.data.get(avain)
             if lahde is not None:
                 lahde.ilmoitukset = [i for i in lahde.ilmoitukset if not any(i is l for l in lahteneet)]
