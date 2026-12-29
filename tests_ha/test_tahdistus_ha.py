@@ -28,19 +28,33 @@ class Mass:
         self.istunto = self.nollatut = None
         self.kutsut, self.hylkaa, self.poikki, self.aloitus, self.kesken, self.vaiti = [], None, False, None, asyncio.Event(), False
         self.kasin = set()
+        self.ryhma, self.soi, self.ryhmasoitin = {}, {}, None     # {johtaja: [jäsenet]}, {soitin: tila}
         self.server_info = types.SimpleNamespace(server_version="2.11.2")
 
     def soittimet(self):
         def p(pid, nimi, u, **l):
             return {"player_id": pid, "type": "player", "name": nimi, "available": True, "output_protocols": u, "group_members": [], "synced_to": None,
-                    "device_info": {"identifiers": {}}, "playback_state": "idle", "volume_muted": self.mykka[pid], "volume_level": self.taso[pid], **l}
+                    "device_info": {"identifiers": {}}, "playback_state": self.tila(pid), "volume_muted": self.mykka[pid], "volume_level": self.taso[pid], **l,
+                    **({"group_members": [pid, *self.ryhma[pid]]} if self.ryhma.get(pid) else {}), **({"active_group": "ryhma1"} if self.ryhmasoitin else {})}
         u = [{"output_protocol_id": UUID, "protocol_domain": "chromecast", "derived_from": None, "available": True}]
         if self.yhdessa:
             u.append({"output_protocol_id": SPB, "protocol_domain": "sendspin", "derived_from": UUID, "available": True})
         return [p(TV, "Boksi", u), *(p(i, n, [{"output_protocol_id": i, "protocol_domain": "sendspin", "derived_from": None, "available": True}]) for i, n in ((SAUNA, "Sauna"), (KEITTIO, "Keittiö")))]
 
+    def tila(self, pid):
+        return self.soi.get(next((j for j, js in self.ryhma.items() if pid in js), pid), "idle")
+
+    def liita(self, pid):
+        """Music Assistant 2.11.2: models/player_state.py `_can_group_with` ja helpers/shared_playback.py `add_guest_listener`."""
+        if self.ryhma.get(pid) and self.tila(pid) in ("playing", "paused"):
+            raise MaVirhe(f"Player {pid} can not listen in on this session")
+        for js in self.ryhma.values():
+            if pid in js:
+                js.remove(pid)
+
     def lopeta(self):
         if self.istunto:
+            self.ryhma = {j: list(js) for j, js in self.ennen.items()}
             for p in self.istunto:
                 self.viive[p], self.mykka[p] = self.nollatut[p], False
         self.istunto = self.nollatut = None
@@ -58,6 +72,10 @@ class Mass:
             self.mykka[pid] = t["muted"]
         elif komento == "players/cmd/volume_set":
             self.taso[pid] = t["volume_level"]
+        elif komento == "players/cmd/stop":
+            self.soi[pid] = "idle"
+        elif komento == "players/cmd/resume":
+            self.soi[pid] = "playing"
         elif komento == "config/players/get":
             arvot = {TVK: {"value": self.viive[TV], "default_value": 130}} if pid == TV else {"sendspin_static_delay": {"value": self.viive[pid] or None, "default_value": 0}}
             return {"values": arvot if pid in self.avoin else {}}
@@ -69,6 +87,13 @@ class Mass:
             return [{"player_id": p, "adjustable": p in self.avoin and p not in self.kasin, "silent": self.mykka[p] or self.taso[p] == 0} for p in self.viive if p != TV or self.yhdessa]
         elif komento == "sendspin/calibration/start_session":
             assert t["force"] is True and self.istunto is None
+            self.ennen = {j: list(js) for j, js in self.ryhma.items()}
+            try:
+                for p in t["player_ids"]:
+                    self.liita(p)
+            except MaVirhe:
+                self.ryhma = self.ennen
+                raise
             self.istunto, self.nollatut = list(t["player_ids"]), dict(self.viive)
             self.kesken.set()
             for p in self.istunto:
@@ -496,3 +521,128 @@ async def test_viiveita_ei_muuteta_kun_istunto_on_yha_auki(talo):
     assert talo.t.muutos["virhe"]["koodi"] == "palautus_kesken" and "config/players/save" not in talo.m.nimet() and talo.t._muisti["entiset"] is None
     talo.m.hylkaa = None
     await kunnes(lambda: ennallaan(talo.m) and not talo.t._palautettavaa())
+
+
+# ── Soiva ryhmä (Niko 29.12.2026 klo 18.09: tahdistus kaatui aina, kun Klevran kaiutin johti soivaa ryhmää) ──
+
+def ryhmassa(t, *jasenet, tila="playing"):
+    t.m.ryhma, t.m.soi = {SAUNA: list(jasenet)}, {SAUNA: tila}
+
+
+@pytest.mark.parametrize("tila_", ["playing", "paused"])
+async def test_soivan_ryhman_johtaja_otetaan_jasentensa_jalkeen(talo, tila_):
+    ryhmassa(talo, KEITTIO, TV, tila=tila_)
+    i = await aloita(talo, SAUNA, KEITTIO, TV)
+    assert talo.t.istunto and talo.t.istunto["tila"] == "valmis", talo.t.loppu
+    assert next(t for k, t in talo.m.kutsut if k.endswith("start_session"))["player_ids"] == [KEITTIO, TV, SAUNA]
+    assert (await aja(talo, "lopeta", istunto=i))[0]
+    await talo.t._ajo
+    assert ennallaan(talo.m) and talo.m.ryhma == {SAUNA: [KEITTIO, TV]} and talo.m.soi == {SAUNA: tila_}
+    assert not {"players/cmd/stop", "players/cmd/resume"} & set(talo.m.nimet()), "Music Assistant jatkaa musiikin itse"
+
+
+@pytest.mark.parametrize("tila_", ["playing", "paused"])
+async def test_ryhmassa_joku_mittauksen_ulkopuolelta(talo, tila_):
+    ryhmassa(talo, KEITTIO, TV, tila=tila_)
+    i = await aloita(talo, SAUNA, KEITTIO)
+    assert talo.t.istunto and talo.t.istunto["tila"] == "valmis", talo.t.loppu
+    assert (await aja(talo, "lopeta", istunto=i))[0]
+    await talo.t._ajo
+    assert ennallaan(talo.m) and talo.m.ryhma == {SAUNA: [KEITTIO, TV]} and not talo.t._palautettavaa()
+    assert talo.m.soi == {SAUNA: "playing" if tila_ == "playing" else "idle"}, "tauolla ollut ei ala soida itsestään"
+
+
+async def test_pysaytetty_musiikki_jatkuu_virheen_ja_uudelleenkaynnistyksen_jalkeen(talo):
+    ryhmassa(talo, KEITTIO, TV)
+    talo.m.hylkaa = lambda k, t: k.endswith("start_session")
+    await aloita(talo, SAUNA, KEITTIO)
+    await talo.t._ajo
+    assert talo.t.loppu["virhe"] and talo.m.soi == {SAUNA: "playing"}
+    talo.m.hylkaa = None
+    await aloita(talo, SAUNA, KEITTIO)
+    assert talo.m.soi == {SAUNA: "idle"}
+    talo.t._ajo.cancel()                                       # Home Assistant sammui
+    await asyncio.gather(talo.t._ajo, return_exceptions=True)
+    uusi = T.Tahdistus(talo.hass)
+    uusi._varasto = talo.t._varasto
+    talo.hass.data[T.AVAIN] = talo.t = uusi
+    await uusi.kaynnistys()
+    assert ennallaan(talo.m) and talo.m.soi == {SAUNA: "playing"} and not uusi._palautettavaa()
+
+
+async def test_musiikki_jatkuu_vaikka_yhteys_katkeaa_hetkeksi(talo):
+    ryhmassa(talo, TV)
+    i, n = await aloita(talo, SAUNA, KEITTIO), []
+
+    def hylkaa(k, _t):
+        if k == "players/cmd/resume" and len(n) < 4:
+            n.append(1)
+            raise ConnectionError
+    talo.m.hylkaa = hylkaa
+    assert (await aja(talo, "lopeta", istunto=i))[0]
+    await talo.t._ajo
+    assert talo.m.soi == {SAUNA: "idle"}
+    await kunnes(lambda: talo.m.soi == {SAUNA: "playing"} and not talo.t._palautettavaa())
+
+
+async def test_vanha_merkinta_ei_kaynnista_musiikkia(talo):
+    ryhmassa(talo, TV)
+    await aloita(talo, SAUNA, KEITTIO)
+    talo.t._muisti["musiikki"] = dict.fromkeys(talo.t._muisti["musiikki"], talo.t._aika() - T.MUSIIKKI_IKA_S - 1)
+    talo.t._pyynto = "lopetettu"
+    await talo.t._ajo
+    assert talo.m.soi == {SAUNA: "idle"} and not talo.t._palautettavaa()
+
+
+async def test_ryhmasoitin_jatkaa_vaikka_se_nayttaa_viela_soivan(talo, monkeypatch):
+    ryhmassa(talo, KEITTIO)
+    talo.m.ryhmasoitin, oma, lukuja = True, talo.m.soittimet, []
+
+    def soittimet():
+        lukuja.append(1)
+        return [*oma(), {"player_id": "ryhma1", "type": "group", "name": "Alakerta", "available": True, "group_members": [], "playback_state": talo.m.soi.get("ryhma1", "playing")}]
+    monkeypatch.setattr(talo.m, "soittimet", soittimet)
+    i = await aloita(talo, SAUNA, KEITTIO)
+    assert (await aja(talo, "lopeta", istunto=i))[0]
+    lukuja.clear()
+    asyncio.get_running_loop().call_later(0.012, talo.m.soi.update, {"ryhma1": "idle"})      # tila tulee perässä
+    await talo.t._ajo
+    assert talo.m.soi["ryhma1"] == "playing" and ("players/cmd/resume", {"player_id": "ryhma1"}) in talo.m.kutsut
+
+
+@pytest.mark.parametrize("teksti,tunnus,ohje", [
+    ("Player Keittiö could not be silenced for calibration", "ei_vaimennu", "mittaa muut"),
+    ("Player klevra2 can not listen in on this session", "ryhman_johtaja", "Pysäytä musiikki"),
+])
+async def test_virhe_nimeaa_kaiuttimen_naytolle_mutta_ei_lokiin(talo, caplog, teksti, tunnus, ohje):
+    def hylkaa(k, _t):
+        if k.endswith("start_session"):
+            raise MaVirhe(teksti)
+    talo.m.hylkaa = hylkaa
+    caplog.set_level("DEBUG")
+    await aloita(talo)
+    await talo.t._ajo
+    v = (await tila(talo))["loppu"]["virhe"]
+    assert v["koodi"] == "kaiutin_esti" and v["viesti"] == "Keittiö ei päässyt mukaan mittaukseen." and ohje in v["ohje"] and v["estaneet"] == [EID[KEITTIO]]
+    assert v["tekninen"] == {"komento": "sendspin/calibration/start_session", "tyyppi": "MaVirhe", "error_code": 999, "tunnus": tunnus}
+    omat = [r.getMessage() for r in caplog.records if r.name.startswith("custom_components.klevra")]
+    assert any("999" in x and tunnus in x for x in omat) and not any("Keittiö" in x or "klevra2" in x for x in omat)
+    assert ennallaan(talo.m)
+
+
+async def test_voimakkuuden_hylkays_nimeaa_kaiuttimen(talo):
+    talo.m.hylkaa = lambda k, t: k == "players/cmd/volume_set" and t["volume_level"] == T.TASO_MAX
+    await aloita(talo)
+    await talo.t._ajo
+    assert talo.t.loppu["virhe"]["viesti"] == "Sauna ei päässyt mukaan mittaukseen." and ennallaan(talo.m)
+
+
+def test_estajat_pisin_nimi_ensin():
+    s = {"a1": {"name": "Sauna"}, "b2": {"name": "Sauna 2"}, "c3": {"name": "Kylpyhuone"}}
+
+    def e(t):
+        v = Y.YhdessaVirhe("epaonnistui")
+        v.ma_teksti = t
+        return T.estajat(v, s)
+    assert e("Player Sauna 2 could not be silenced") == ["b2"] and e("Player Sauna could not be silenced") == ["a1"]
+    assert sorted(e("Sauna, Kylpyhuone is muted or turned all the way down")) == ["a1", "c3"] and e("Saunatupa") == [] and e("") == []

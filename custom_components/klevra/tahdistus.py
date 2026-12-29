@@ -8,12 +8,15 @@ sekunnissa samaa reittiä kuin musiikin ja palauttaa lopuksi mykistykset, ryhmä
 🔴 Puhelin ei ole kuulunut 30 sekuntiin → kaikki palautetaan ilman puhelinta. Music Assistantin oma raja olisi kolme minuuttia.
 🔴 Keskeytynyt Home Assistant: istunto ja voimakkuudet ovat levyllä ennen muutosta, ja käynnistys palauttaa ne.
 🔴 Viiveet muuttuvat vain erillisellä pyynnöllä mittauksen jälkeen, kaikki tai ei mitään. Entiset arvot ovat levyllä.
+🔴 Music Assistant ei ota mittaukseen ryhmän johtajaa, jolla on jäseniä ja musiikki soi tai on tauolla (models/player_state.py `_can_group_with`).
+Siksi johtaja otetaan viimeisenä, ja jos ryhmään jää joku mittauksen ulkopuolelta, johtajan musiikki pysäytetään mittauksen ajaksi.
 🔴 Ääntä ei tule tänne: puhelimesta tulevat vain laite, ero ja hajonta.
 """
 from __future__ import annotations
 
 import asyncio
 import logging
+import re
 import secrets
 import time
 
@@ -36,6 +39,8 @@ LOPETUS_YRITYKSIA = 9              # × 20 s: sen jälkeen Music Assistant on lo
 PALAUTUS_VALI_S = 20
 PALAUTUS_VALI_MAX_S = 300
 TASO_MAX = 40                      # mittausääni ei soi tätä kovempaa
+MUSIIKKI_IKA_S = 1800              # näin vanha merkintä ei enää käynnistä musiikkia
+MUSIIKKI_LUKUJA = 3
 LAITTEITA_MAX = 8
 ERO_MAX_MS = 500                   # ääni toistuu sekunnin välein: suurempi ero sekoittuisi seuraavaan ääneen
 HAJONTA_MAX_MS = 20
@@ -63,6 +68,7 @@ VIRHEET = {
     "ei_tulosta": ("Tulosta ei ole tai se on vanhentunut.", "Mittaa uudelleen."),
     "ei_entisia": ("Entisiä viiveitä ei ole tallessa.", None),
     "ei_muuttunut": ("Viiveitä ei saatu muutettua.", "Entiset viiveet ovat voimassa. Yritä uudelleen."),
+    "kaiutin_esti": ("Kaiutin ei päässyt mukaan mittaukseen.", "Poista se valinnasta ja mittaa muut kaiuttimet."),
     "palautus_kesken": ("Osa viiveistä jäi muuttamatta.", "Klevra palauttaa entiset viiveet itse."),
 }
 
@@ -74,7 +80,40 @@ class TahdistusVirhe(YhdessaVirhe):
         super().__init__(koodi, *(VIRHEET.get(koodi) or yhdessa.VIRHEET[koodi]))
 
 
+ESTON_OHJE = {                      # Music Assistantin kieltäytymisen syy → mitä käyttäjä tekee
+    "ryhman_johtaja": "Pysäytä musiikki ja yritä uudelleen, tai poista kaiutin valinnasta ja mittaa muut.",
+    "mykistetty": "Nosta sen äänenvoimakkuutta ja yritä uudelleen, tai poista se valinnasta ja mittaa muut.",
+    "ei_yhteytta": "Tarkista, että siinä on virta, tai poista se valinnasta ja mittaa muut.",
+}
+
 # ── Puhtaat funktiot ─────────────────────────────────────────────────────
+
+def johtajat(soittimet):
+    """{pid: [jäsenet]} soittimista, joiden ryhmä soi tai on tauolla. Pysähtyneen ryhmän johtajan Music Assistant ottaa mittaukseen."""
+    ulos = {}
+    for pid, p in soittimet.items():
+        jasenet = [x for x in p.get("group_members") or [] if x != pid]
+        if jasenet and p.get("playback_state") in ("playing", "paused"):
+            ulos[pid] = jasenet
+    return ulos
+
+
+def estajat(virhe, soittimet):
+    """Soittimet, joista Music Assistantin virhe kertoo: komennon soitin, tunnus tai nimi virheen tekstissä. Tyhjä = ei tiedossa."""
+    if virhe.ma_soitin in soittimet:
+        return [virhe.ma_soitin]
+    t = virhe.ma_teksti
+    osumat = [pid for pid in soittimet if pid in t]
+    if osumat:
+        return osumat
+    # Pisin nimi ensin ja pois tekstistä: «Sauna» ei osu nimeen «Sauna 2»
+    for pid, nimi in sorted(((pid, str(p.get("name") or "")) for pid, p in soittimet.items()), key=lambda x: -len(x[1])):
+        if nimi and re.search(rf"(?<!\w){re.escape(nimi)}(?!\w)", t):
+            osumat.append(pid)
+            if not any(p.get("name") == nimi for x, p in soittimet.items() if x not in osumat):
+                t = t.replace(nimi, " ")
+    return osumat
+
 
 def _luku(x, alin, ylin):
     return isinstance(x, (int, float)) and not isinstance(x, bool) and alin <= x <= ylin
@@ -113,7 +152,7 @@ def vaihtelu(mittaukset, joukko):
 class Tahdistus:
     def __init__(self, hass, varasto=None, kello=time.monotonic, aika=time.time):
         self.hass, self._varasto, self._kello, self._aika = hass, varasto, kello, aika
-        self._muisti = None          # {"istunto": [pid], "tasot": {pid: ennen}, "korjattava": {pid: ms}, "tulos", "entiset", "mittaukset"}
+        self._muisti = None          # {"istunto": [pid], "tasot": {pid: ennen}, "korjattava": {pid: ms}, "musiikki": {pid: aika}, "tulos", "entiset", "mittaukset"}
         self.istunto = None          # {id, pidt, eidt: {pid: eid}, tila: aloittaa|valmis|lopettaa, kuuluu, vuoro, saadettavat, alkoi, puhelin, ma}
         self.loppu = None            # {istunto, syy, virhe}
         self.muutos = None           # {laji: kayta|palauta, tila: kaynnissa|valmis|virhe, virhe}
@@ -137,6 +176,7 @@ class Tahdistus:
                 return {str(k): v for k, v in x.items() if _luku(v, 0, VIIVE_MAX_MS)} if isinstance(x, dict) else {}
             e = d.get("entiset")
             self._muisti = {"istunto": [str(x) for x in d.get("istunto") or []], "tasot": luvut(d.get("tasot")), "korjattava": luvut(d.get("korjattava")),
+                            "musiikki": {str(k): v for k, v in d["musiikki"].items() if _luku(v, 0, 1e12)} if isinstance(d.get("musiikki"), dict) else {},
                             "tulos": d.get("tulos") if isinstance(d.get("tulos"), dict) else None,
                             "entiset": {"aika": e.get("aika"), "viiveet": luvut(e.get("viiveet"))} if isinstance(e, dict) and e.get("viiveet") else None,
                             "mittaukset": [m for m in d.get("mittaukset") or [] if isinstance(m, dict) and isinstance(m.get("erot"), dict)]}
@@ -278,7 +318,7 @@ class Tahdistus:
 
     async def _aja(self, i, soittimet):
         """Istunto alusta loppuun. Kaikki palautukset kulkevat tätä kautta, myös virheen ja perutun työn jälkeen."""
-        syy, virhe, i["oma"] = "epaonnistui", None, True
+        syy, virhe, i["oma"], esto = "epaonnistui", None, True, None
         try:
             tasot = {pid: p["volume_level"] for pid, p in soittimet.items() if _luku(p.get("volume_level"), TASO_MAX + 1, 100)}
             self._ennen = {i["eidt"][pid]: p["volume_level"] for pid, p in soittimet.items() if _luku(p.get("volume_level"), 1, 100)}
@@ -287,11 +327,13 @@ class Tahdistus:
                 await self._y._ma("players/cmd/volume_set", player_id=pid, volume_level=TASO_MAX)
             syy = await self._kaynnista(i, soittimet) or await self._valvo(i)
         except YhdessaVirhe as e:
-            syy = str(e)
+            syy, esto = str(e), e
+            _LOGGER.warning("Klevra: kaiuttimien mittaus ei alkanut (%s, %s)", syy, e.tekninen)       # ilman nimiä: tekninen on vain tunnuksia
         except asyncio.CancelledError:
             syy = "sammui"
             raise
         except Exception as e:  # noqa: BLE001 — sovellus saa aina vastauksen; virheen tekstissä voi olla soittimen nimi
+            esto = e
             _LOGGER.warning("Klevra: kaiuttimien mittaus ei onnistunut (%s)", type(e).__name__)
         finally:
             i["tila"] = "lopettaa"
@@ -303,17 +345,43 @@ class Tahdistus:
                         self.hass.async_create_background_task(self._aanet_takaisin(i), "klevra_tahdistus_keskeytys")
                 await self._sulje()
                 if koodi:
-                    t = VIRHEET.get(koodi) or yhdessa.VIRHEET.get(koodi)
-                    virhe = {"koodi": koodi, "viesti": t[0], "ohje": t[1]} if t else None
+                    virhe = self._virhe_ulos(koodi, esto, soittimet)
                 if i.get("mittaus"):
                     await self._laske(i)
             self.loppu = {"istunto": i["id"], "syy": syy, "virhe": virhe}
             self.istunto = None
 
+    def _virhe_ulos(self, koodi, esto, soittimet):
+        """Sovellukselle: viesti nimineen, estäneet kaiuttimet ja Music Assistantin syy ilman nimiä."""
+        t = VIRHEET.get(koodi) or yhdessa.VIRHEET.get(koodi)
+        if not t:
+            return None
+        ulos = {"koodi": koodi, "viesti": t[0], "ohje": t[1]}
+        if isinstance(esto, YhdessaVirhe):
+            tekninen = esto.tekninen
+            estaneet = estajat(esto, soittimet) if koodi == "epaonnistui" and tekninen else []
+            if estaneet:
+                nimet = ", ".join(teksti(soittimet[pid].get("name"), 60) or "Kaiutin" for pid in estaneet)
+                paate = "eivät päässeet" if len(estaneet) > 1 else "ei päässyt"
+                ulos = {"koodi": "kaiutin_esti", "viesti": f"{nimet} {paate} mukaan mittaukseen.", "ohje": ESTON_OHJE.get(tekninen["tunnus"], VIRHEET["kaiutin_esti"][1]),
+                        "estaneet": [e for pid in estaneet if (e := self._eid(pid))]}
+        else:
+            tekninen = {"komento": None, "tyyppi": type(esto).__name__, "error_code": None, "tunnus": None} if esto is not None else None
+        return {**ulos, "tekninen": tekninen} if tekninen else ulos
+
     async def _kaynnista(self, i, soittimet):
         """None = mittausääni soi ja kaikki ovat hiljaa. Muuten syy."""
-        # Tv-boksi viimeisenä: sen kieltäytyminen ei ehdi pitää muita mykkinä
-        jarjestys = sorted(i["pidt"], key=lambda pid: cast_laite(soittimet[pid]))
+        johtaa = johtajat(soittimet)
+        # Vain jos ryhmään jää joku mittauksen ulkopuolelta: muuten kaikki jäsenet lähtevät ennen johtajaa
+        seis = [pid for pid, jasenet in johtaa.items() if not set(jasenet) <= set(soittimet)]
+        # Näiden musiikkia Music Assistant ei jatka itse: pysäytetty johtaja ja Music Assistantin oma ryhmäsoitin
+        jatkuu = {p.get("active_group") or pid for pid, p in soittimet.items() if p.get("playback_state") == "playing" and (pid in seis or p.get("active_group"))}
+        if jatkuu:
+            await self._kirjaa(musiikki={**self._muisti["musiikki"], **dict.fromkeys(jatkuu, self._aika())})     # 🔴 levylle ennen pysäytystä
+        for pid in seis:
+            await self._y._ma("players/cmd/stop", player_id=pid)
+        # Johtaja jäsentensä jälkeen. Tv-boksi viimeisenä: sen kieltäytyminen ei ehdi pitää muita mykkinä
+        jarjestys = sorted(i["pidt"], key=lambda pid: (pid in johtaa, cast_laite(soittimet[pid])))
         aloitus = self._aloitus = asyncio.ensure_future(self._y._ma("sendspin/calibration/start_session", ALOITUS_RAJA_S, player_ids=jarjestys, force=True))
         alku, cast = self._kello(), any(cast_laite(p) for p in soittimet.values())
         while not aloitus.done():
@@ -452,7 +520,7 @@ class Tahdistus:
             self._jatka_palautusta()
 
     def _palautettavaa(self):
-        return bool(self._muisti["istunto"] or self._muisti["tasot"] or self._muisti["korjattava"])
+        return bool(self._muisti["istunto"] or self._muisti["tasot"] or self._muisti["korjattava"] or self._muisti["musiikki"])
 
     async def _palauta_kerran(self):
         if self._muisti["istunto"]:
@@ -469,6 +537,7 @@ class Tahdistus:
         if self._y._palo() or self._vesivuoto():
             return                                         # 🔴 hälytys käyttää voimakkuutta: vasta sen jälkeen
         await self._tasot_takaisin()
+        await self._musiikki_takaisin()
         if self._muisti["korjattava"]:
             await self._korjaa()
 
@@ -503,6 +572,34 @@ class Tahdistus:
                 await self._kirjaa(tasot={k: v for k, v in self._muisti["tasot"].items() if k != pid})
             except YhdessaVirhe:
                 continue
+
+    async def _musiikki_takaisin(self):
+        """Mittauksen ajaksi pysäytetty ryhmä jatkaa samasta kohdasta. Music Assistant on koonnut ryhmän jo istunnon lopetuksessa."""
+        if not self._muisti["musiikki"]:
+            return
+        # Ryhmäsoitin näyttää soivan vielä hetken istunnon lopetuksen jälkeen: yksi «soi» ei riitä
+        for kerta in range(MUSIIKKI_LUKUJA):
+            if kerta:
+                await asyncio.sleep(VAHTI_VALI_S)
+            try:
+                kaikki = {p["player_id"]: p for p in await self._y.soittimet()}
+            except YhdessaVirhe:
+                return
+            for pid, aika in list(self._muisti["musiikki"].items()):
+                p = kaikki.get(pid)
+                if 0 <= self._aika() - aika <= MUSIIKKI_IKA_S:
+                    if p is None or p.get("available") is False or p.get("playback_state") == "playing" and kerta < MUSIIKKI_LUKUJA - 1:
+                        continue
+                    if p.get("playback_state") != "playing":
+                        try:
+                            await self._y._ma("players/cmd/resume", player_id=pid)
+                        except YhdessaVirhe as e:
+                            if str(e) != "epaonnistui":
+                                continue
+                            # Music Assistant kieltäytyi (jono on tyhjennetty): uusi yritys ei auttaisi, ja merkintä estäisi seuraavan mittauksen
+                await self._kirjaa(musiikki={k: v for k, v in self._muisti["musiikki"].items() if k != pid})
+            if not self._muisti["musiikki"]:
+                return
 
     def _jatka_palautusta(self):
         if self._palauttaja is None or self._palauttaja.done():
