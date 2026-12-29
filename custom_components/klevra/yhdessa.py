@@ -83,6 +83,9 @@ VIRHEET = {
 SOINTI_HALYTYS = "Hälytys on käynnissä, joten sointi on tauolla."
 
 
+KESKEN_MAX = 5                 # tallennuksia, joiden vastaus katosi peräkkäin
+
+
 class YhdessaVirhe(Exception):
     """Syykoodi hallinnalle. `tiedot`: valmis viesti ja ohje."""
 
@@ -156,6 +159,11 @@ def vaimennus(taso, alku=0.0):
     return VAIMENNUS_MAX_DB if taso <= 0 else round(max(VAIMENNUS_MAX_DB, min(60.0, alku + 40 * math.log10(taso / 100))), 1)
 
 
+def _ehdokkaat(r):
+    """Merkinnät, joista jokin on laitteessa: varmin ensin, viimeksi yritetty viimeisenä (_voimassa)."""
+    return [] if r is None else [{k: v for k, v in r.items() if k not in ("kesken", "uusi")}, *r.get("kesken", [])]
+
+
 def _sama_db(a, b):
     return isinstance(a, (int, float)) and abs(a - b) < 0.05
 
@@ -166,6 +174,7 @@ class Yhdessa:
         self._muisti = None                # {"kesken": {soitin: avain, joka palautetaan pois}, "takaisin": {soitin: [avain, joka palautetaan päälle]},
                                            #  "ei_tue": [soitin], "viive": {soitin: ms}, "aani": {soitin: {taso, db, alku, palo, suodin}},
                                            #  "sointi": {soitin: {basso, keski, diskantti, valinta, suotimet, alku, palo}}}
+                                           # Kummassakin myös `kesken` ja `uusi`, ks. _voimassa()
         self._aloitus = None
         self._lukko = asyncio.Lock()
         self._palauttaja, self._sendspin = None, False
@@ -513,30 +522,60 @@ class Yhdessa:
     def _aani_on(self, r, d):
         return self._aani_pois(r, d) is not None
 
+    def _voimassa(self, laji, pid, d):
+        """Merkintä, jonka säätö laitteessa on nyt. `d` = luettu asetus tai None (ei saatu).
+
+        🔴 Music Assistant voi tallentaa säädön, vaikka vastaus katoaa tai Home Assistant sammuu ennen kirjausta. Siksi muistissa ovat ennen tallennusta
+        sekä entinen merkintä että uusi (`kesken`), ja luettu asetus ratkaisee. Muuten Klevra ei tunnistaisi omaa vaimennustaan, ja hälytys jäisi vaimeaksi.
+        `uusi` = ennen tätä ei ollut merkintää."""
+        r = self._muisti[laji].get(pid)
+        if r is None:
+            return None
+        paikallaan = self._aani_on if laji == "aani" else self._sointi_on
+        for x in reversed(_ehdokkaat(r)) if d is not None else ():
+            if paikallaan(x, d):
+                return x
+        return None if r.get("uusi") else _ehdokkaat(r)[0]
+
+    async def _kirjaa_kesken(self, laji, pid, entinen, uusi):
+        """Ennen tallennusta: entinen, uusi ja aiemmat, joiden tallennuksesta ei tiedetä."""
+        muut = [x for x in _ehdokkaat(self._muisti[laji].get(pid)) if x != entinen and x != uusi][-KESKEN_MAX:]
+        r = {**entinen, "kesken": [*muut, uusi]} if entinen is not None else {**uusi, "uusi": True, "kesken": muut}
+        await self._kirjaa(**{laji: {**self._muisti[laji], pid: r}})
+
+    async def _kirjaa_varmat(self, pid, **m):
+        """Tallennus on varma: yksi merkintä kumpaakin lajia kohden. None = ei säätöä."""
+        await self._kirjaa(**{laji: {**{k: v for k, v in self._muisti[laji].items() if k != pid}, **({pid: r} if r is not None else {})} for laji, r in m.items()})
+
+    @staticmethod
+    def _suotimeksi(a):
+        """Merkintä sen jälkeen, kun vaimennus on suotimena (_siirra)."""
+        return a if a is None or a.get("suodin") else {**a, "suodin": S.vaimennin(a["db"])}
+
+    def _vahditaan(self):
+        """Yhteysvahti voi vielä palauttaa edellisen Klevran, joka ei tunnista suodinta: hälytys jäisi vaimeaksi."""
+        return self.hass.data.get("klevra_yhteysvahti") is not None
+
     async def _siirra(self):
         """Kerran: ennen 1.173.0:aa asetettu vaimennus lähtötasosta suotimeksi. Taso ei muutu.
 
         🔴 Yksi tallennus, joten ääni ei ole hetkeäkään täydellä. Soivaan laitteeseen ei kosketa, koska tallennus aloittaisi toiston uudelleen."""
         async with self._lukko:
             vanhat = self._siirrettavat()
-            if not vanhat or self._palo():
+            if not vanhat or self._palo() or self._vahditaan():
                 return
             try:
                 soi = {p["player_id"] for p in await self._soittimet() if p.get("playback_state") == "playing"}
                 for pid in [x for x in vanhat if x not in soi]:
-                    r, nyt = self._muisti["aani"][pid], await self._dsp(pid)
+                    nyt = await self._dsp(pid)
+                    r = self._voimassa("aani", pid, nyt)
                     ilman = self._aani_pois(r, nyt)
                     if ilman is not None:
                         await self._aseta_dsp(pid, self._aani_paalle(r, ilman))
                     # Vasta tallennuksen jälkeen: jos tämä jää kesken, vanha merkintä tunnistaa myös uuden suotimen. Käyttäjän muuttama taso jää hänen.
-                    await self._merkitse_siirretyksi(pid)
+                    await self._kirjaa_varmat(pid, aani=self._suotimeksi(r))
             except YhdessaVirhe:
                 pass                          # yritetään uudelleen (kaynnistys)
-
-    async def _merkitse_siirretyksi(self, pid):
-        r = self._muisti["aani"].get(pid)
-        if r is not None and not r.get("suodin"):
-            await self._kirjaa(aani={**self._muisti["aani"], pid: {**r, "suodin": S.vaimennin(r["db"])}})
 
     def _siirrettavat(self):
         return [pid for pid, r in self._muisti["aani"].items() if not r.get("suodin") and r.get("palo") is not True]
@@ -547,13 +586,13 @@ class Yhdessa:
 
     async def _saatotila(self, pid):
         """(aani, sointi). Music Assistantissa muutettu arvo on käyttäjän oma: silloin Klevran säätö ei ole päällä."""
-        a, s = self._muisti["aani"].get(pid), self._muisti["sointi"].get(pid)
         d = None
-        if a is not None or s is not None:
+        if pid in self._muisti["aani"] or pid in self._muisti["sointi"]:
             try:
                 d = await self._dsp(pid)
             except YhdessaVirhe:          # muu sivu näkyy silti
                 pass
+        a, s = self._voimassa("aani", pid, d), self._voimassa("sointi", pid, d)
         aani = a is not None and (d is None or a.get("palo") is True or self._aani_on(a, d))
         tila = "pois" if s is None else "halytys" if s.get("palo") is True else "paalla" if d is None or self._sointi_on(s, d) else "pois"
         return ({"paalla": aani, "taso": a["taso"] if aani else None},
@@ -574,7 +613,8 @@ class Yhdessa:
             p = await self._soitin(pid)
             if p is None or not on_cast(p):
                 raise YhdessaVirhe("ei_loydy")
-            r, nyt, sointi = self._muisti["aani"].get(pid), await self._dsp(pid), self._muisti["sointi"].get(pid)
+            nyt = await self._dsp(pid)
+            r, sointi = self._voimassa("aani", pid, nyt), self._voimassa("sointi", pid, nyt)
             ilman, sointi_on = self._aani_pois(r, nyt), self._sointi_on(sointi, nyt)
             if ilman is None and r is not None and r.get("palo") is True and nyt.get("enabled"):
                 ilman = self._taso_pois(nyt, max(0.0, self._alku_db(r["alku"])))       # hälytys on ohi, mutta vaimennusta ei ole vielä palautettu
@@ -594,13 +634,9 @@ class Yhdessa:
                 # Käytöstä poistetun säädön suotimet eivät saa tulla päälle Klevran vaimennuksen mukana.
                 pohja = ilman if oma else {**nyt, "output_gain": 0.0} if nyt.get("enabled") else {**nyt, "filters": [], "input_gain": 0.0, "output_gain": 0.0}
                 uusi = {"taso": taso, "db": db, "alku": alku, "suodin": S.vaimennin(db)}
-                await self._kirjaa(aani={**self._muisti["aani"], pid: uusi})
-                try:
-                    await self._aseta_dsp(pid, self._aani_paalle(uusi, pohja))
-                except YhdessaVirhe:
-                    if r is not None:      # vanha taso on yhä voimassa
-                        await self._kirjaa(aani={**self._muisti["aani"], pid: r})
-                    raise
+                await self._kirjaa_kesken("aani", pid, r, uusi)
+                await self._aseta_dsp(pid, self._aani_paalle(uusi, pohja))
+                await self._kirjaa_varmat(pid, aani=uusi, sointi=sointi)
             return {"aani": (await self._saatotila(pid))[0]}
 
     # ── Sointi (soittimensointi.py) ──
@@ -622,7 +658,8 @@ class Yhdessa:
                 raise YhdessaVirhe("ei_sointia")      # Klevran kaiuttimella ja ohjauspaneelilla on oma sointinsa: kaksi säätöä laskettaisiin päällekkäin
             if not on_cast(p):
                 raise YhdessaVirhe("ei_vastaa")
-            r, a, nyt = self._muisti["sointi"].get(pid), self._muisti["aani"].get(pid), await self._dsp(pid)
+            nyt = await self._dsp(pid)
+            r, a = self._voimassa("sointi", pid, nyt), self._voimassa("aani", pid, nyt)
             muut, omia = S.ilman(nyt.get("filters"), r["suotimet"] if r else [])
             puhdas, taso_on = {**nyt, "filters": muut}, self._aani_on(a, nyt)
             if taso_on and not a.get("suodin"):
@@ -632,21 +669,19 @@ class Yhdessa:
             if not any(arvot):
                 if omia:
                     await self._aseta_dsp(pid, puhdas if taso_on or alku.get("enabled") else alku)
-                    await self._merkitse_siirretyksi(pid)
+                    await self._kirjaa_varmat(pid, aani=self._suotimeksi(a))
                 await self._kirjaa(sointi={k: v for k, v in self._muisti["sointi"].items() if k != pid})
             else:
                 uusi = {**dict(zip(S.SOINTI, arvot)), "valinta": valinta, "suotimet": S.suotimet(arvot), "alku": alku}
                 samat = self._sointi_on(r, nyt) and all(r[n] == uusi[n] for n in S.SOINTI)
                 # Käytöstä poistetun säädön suotimet ja tasot eivät saa tulla päälle Klevran soinnin mukana.
                 pohja = puhdas if nyt.get("enabled") else {**nyt, "filters": [], "input_gain": 0.0, "output_gain": 0.0}
-                await self._kirjaa(sointi={**self._muisti["sointi"], pid: uusi})
-                try:
-                    if not samat:          # turha tallennus aloittaisi toiston uudelleen
-                        await self._aseta_dsp(pid, {**pohja, "enabled": True, "filters": [*uusi["suotimet"], *pohja["filters"]]})
-                        await self._merkitse_siirretyksi(pid)
-                except YhdessaVirhe:
-                    await self._kirjaa(sointi={**{k: v for k, v in self._muisti["sointi"].items() if k != pid}, **({pid: r} if r else {})})
-                    raise
+                if samat:                  # turha tallennus aloittaisi toiston uudelleen
+                    await self._kirjaa_varmat(pid, sointi=uusi)
+                else:
+                    await self._kirjaa_kesken("sointi", pid, r, uusi)
+                    await self._aseta_dsp(pid, {**pohja, "enabled": True, "filters": [*uusi["suotimet"], *pohja["filters"]]})
+                    await self._kirjaa_varmat(pid, sointi=uusi, aani=self._suotimeksi(a))
             return {"sointi": (await self._saatotila(pid))[1]}
 
     @staticmethod
@@ -661,7 +696,8 @@ class Yhdessa:
         eikä musiikki ala kuulutuksen päälle. Muuten MA soittaa kuulutuksen Castilla ilman säätöä, eikä säätöön kosketa."""
         async with self._lukko:
             await self._lue()
-            muutettavat = sorted({pid for laji in ("aani", "sointi") for pid, r in self._muisti[laji].items() if (r.get("palo") is True) is not alkoi})
+            muutettavat = sorted({pid for laji in ("aani", "sointi") for pid, r in self._muisti[laji].items()
+                                  if any((x.get("palo") is True) is not alkoi for x in (_ehdokkaat(r) if alkoi else [r]))})
             if not muutettavat:
                 return
             if alkoi:
@@ -674,18 +710,25 @@ class Yhdessa:
                 try:
                     if not alkoi:
                         self._ei_kuulutusta()                     # «hälytys on ohi» soi vielä
+                        if self._vahditaan():                     # edellinenkin versio osaa palauttaa merkinnästä `palo`
+                            raise YhdessaVirhe("epaonnistui")
                     nyt = await self._dsp(pid)
                     uusi = self._palo_saadot(pid, nyt, alkoi)
                     if uusi != nyt:                               # yksi tallennus: jokainen aloittaa toiston uudelleen
                         await self._aseta_dsp(pid, uusi, palossa=alkoi)
-                    await self._kirjaa(**{laji: {**self._muisti[laji], pid: {**r, "palo": alkoi, **({} if alkoi or laji == "sointi" or r.get("palo") is not True else {"suodin": S.vaimennin(r["db"])})}} for laji in ("aani", "sointi") if (r := self._muisti[laji].get(pid))})
+                    a, s = self._voimassa("aani", pid, nyt), self._voimassa("sointi", pid, nyt)
+                    if alkoi:                                     # vain se, mikä otettiin pois, palautetaan
+                        varmat = {n: {**r, "palo": True} for n, r, on in (("aani", a, self._aani_on(a, nyt)), ("sointi", s, self._sointi_on(s, nyt))) if on}
+                    else:
+                        varmat = {n: r and {**(self._suotimeksi(r) if n == "aani" and r.get("palo") is True else r), "palo": False} for n, r in (("aani", a), ("sointi", s))}
+                    await self._kirjaa_varmat(pid, **varmat)
                 except YhdessaVirhe:
                     if not alkoi:
                         self._jatka_palautusta()
 
     def _palo_saadot(self, pid, nyt, alkoi):
         """Säätö ilman Klevran vaimennusta ja sointia, tai niiden kanssa. Käyttäjän muuttamaan osaan ei kosketa."""
-        a, s = self._muisti["aani"].get(pid), self._muisti["sointi"].get(pid)
+        a, s = self._voimassa("aani", pid, nyt), self._voimassa("sointi", pid, nyt)
         if not nyt.get("enabled"):
             return nyt
         uusi = dict(nyt)
