@@ -79,7 +79,7 @@ Integraatio lähettää lisäosalle **avaimen**, ja lisäosa soittaa oman tiedos
 - 🔴 Automaatio kuuluttaa edelleen tekstin. Pelkkä tiedosto ei kertoisi saunasta, eikä kuulutus laajenisi muihin kaiuttimiin.
 - «Sauna on lämmin, 72 astetta» ei ole luettelossa, joten se puhutaan.
 - Muut Home Assistantin soittimet ja ohjauspaneelit käyttävät edelleen puhepalvelua.
-- Kuulutusten kieli on suomi. Muut kielet ovat luettelossa ja kuunneltavissa. Kodin kieliasetusta ei ole vielä, koska myös puhe ja ilmoitukset ovat suomeksi.
+- Tavallisten kuulutusten kieli on kodin asetus `kuulutuskieli` (integraatio 1.170.0, `kaiuttimet_asetukset`; fi, sv, da, nb, en, oletus fi). Sovelluksessa ei ole vielä valintaa. Home Assistantin omaa kieltä ei käytetä. Kriittiset hälytykset soivat aina suomeksi, ruotsiksi ja englanniksi. Kodin oman automaation saunalause toistetaan suomeksi.
 
 ## Kodinkoneiden kuulutukset
 

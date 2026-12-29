@@ -19,11 +19,13 @@ from homeassistant.core import callback
 from homeassistant.helpers.event import async_track_time_interval
 from homeassistant.helpers.storage import Store
 
+from .palotelevisio import Palotelevisio, oma_taso
 from .paloturvasaannot import (
     PALO_LUOKAT, VUOTO_LUOKAT, Paloturva, PaloVirhe, hiljennys, onko_testi, testikuulutus, valitse_kaiuttimet, valitse_puhe, vesikuulutus,
     zwave_luokitus,
     valitse_venttiili,
 )
+from .radiotauko import Radiotauko
 
 _LOGGER = logging.getLogger(__name__)
 PALOTURVA_AVAIN = "klevra_paloturva"
@@ -80,6 +82,8 @@ class PaloturvaHallinta:
         self._siivottu = None          # None = Home Assistant ei ole vielä käynnissä, joten puuttuva tila ei kerro mitään
         self._puheaani = (None, None)  # (teksti, WAV): toisto lähtee kerralla
         self.viimeisin_virhe = None
+        self.tv = Palotelevisio(hass, self)
+        self.radio = Radiotauko(hass)  # hälytys pysäyttää radion, eikä radio jatku itsestään
 
     # ── Varasto ja kuuntelu ──────────────────────────────────────────────────
 
@@ -87,10 +91,11 @@ class PaloturvaHallinta:
         d = await self._varasto.async_load() or {}
         self.p = Paloturva(d)
         self._ennen = d.get("ennen") if isinstance(d.get("ennen"), dict) else {}
+        self.tv.lataa(d.get("televisiot_tila"))
         self._kuuntele()
 
     async def tallenna(self):
-        await self._varasto.async_save({**self.p.talteen(), "ennen": self._ennen})
+        await self._varasto.async_save({**self.p.talteen(), "ennen": self._ennen, "televisiot_tila": self.tv.talteen()})
 
     def lopeta(self):
         for p in self._purut:
@@ -103,6 +108,7 @@ class PaloturvaHallinta:
         self._purut.append(self.hass.bus.async_listen("klevra_palo_kuittaa", self._kuittaa_tapahtumasta))
         # 🔔 Z-Wave-varoittimen Notification CC -tapahtumat (testi, savu ilman smoke-anturia, idle) [Fibaro FGSD-002, 16.12.2026]
         self._purut.append(self.hass.bus.async_listen("zwave_js_notification", self._zwave))
+        self._purut.append(self.hass.bus.async_listen("call_service", self._palvelukutsu))
         self._purut.append(async_track_time_interval(self.hass, self._sekunti, timedelta(seconds=1)))
 
     @callback
@@ -125,6 +131,7 @@ class PaloturvaHallinta:
         if toimet:
             self._toimi(toimet)
             self.hass.async_create_task(self.tallenna())
+        self.tv.ohi()                 # hälytys päättyi ennen uudelleenkäynnistystä, mutta televisio jäi palauttamatta
 
     def _poistettu(self, eid):
         """Laite on poistettu Home Assistantista tai otettu siellä pois käytöstä (`disabled_by`): se ei enää kerro tilaansa.
@@ -298,7 +305,12 @@ class PaloturvaHallinta:
     def kaiuttimet(self):
         kaikki = [{"entity_id": t.entity_id, "tila": t.state, "nimi": t.attributes.get("friendly_name") or t.entity_id}
                   for t in self.hass.states.async_all("media_player")]
-        return kaikki, valitse_kaiuttimet(kaikki, self.p.asetukset.get("kaiuttimet") or [])
+        return kaikki, valitse_kaiuttimet(kaikki, self.p.asetukset.get("kaiuttimet") or [], self.p.asetukset["kaiuttimet_pois"])
+
+    def halytyslaitteet(self):
+        """Soittimet, joihin hälytys lähtee nyt tai kun ne vastaavat: tavoittamaton laite ei ole poissa valinnasta."""
+        a = self.p.asetukset
+        return {t.entity_id for t in self.hass.states.async_all("media_player") if (not a["kaiuttimet"] or t.entity_id in a["kaiuttimet"]) and t.entity_id not in a["kaiuttimet_pois"]}
 
     def puhe(self):
         palvelut = (self.hass.services.async_services() or {}).get("tts", {})
@@ -405,9 +417,13 @@ class PaloturvaHallinta:
         return {"kuitattu": bool(kuitatut), "anturit": kuitatut, "hiljennetyt": hiljennetyt, "marat": marat}
 
     async def aseta(self, asetukset, vahvistettu=False, kuka=None):
-        for e in (asetukset or {}).get("kaiuttimet") or []:
-            if self.hass.states.get(str(e)) is None:
+        for e in [x for k in ("kaiuttimet", "kaiuttimet_pois", "televisiot") for x in (asetukset or {}).get(k) or []]:
+            if self.hass.states.get(str(e)) is None and e not in self.p.asetukset["kaiuttimet_pois"] + self.p.asetukset["televisiot"]:
                 raise PaloVirhe("kaiutin_ei_kelpaa")
+        if set((asetukset or {}).get("kaiuttimet_pois") or []) & set(self._omat(self._lisaosa())):
+            raise PaloVirhe("kaiutin_ei_kelpaa")            # 🔴 Klevran omista kaiuttimista hälytys kuuluu aina
+        if (asetukset or {}).get("televisiot") and await self.tv.aseta([str(e) for e in asetukset["televisiot"]]):
+            raise PaloVirhe("televisio_ei_kaynnisty")
         v = (asetukset or {}).get("venttiili")
         if v and self.hass.states.get(str(v)) is None:
             raise PaloVirhe("venttiili_ei_kelpaa")
@@ -519,7 +535,23 @@ class PaloturvaHallinta:
         self.hass.async_create_task(self.kuittaa(kuka=str((tapahtuma.data or {}).get("kuka") or "Home Assistant")))
 
     @callback
+    def _palvelukutsu(self, tapahtuma):
+        d = tapahtuma.data or {}
+        try:
+            self.radio.kaynnistetty(d.get("domain"), d.get("service"), d.get("service_data") or {}, self.p.aktiivinen)
+        except Exception as e:  # noqa: BLE001 — radio ei saa vaikuttaa hälytykseen
+            _LOGGER.warning("Klevra-paloturva: radion vartiointi epäonnistui (%s)", type(e).__name__)
+
+    def _radio_seis(self, halytys):
+        """🔴 Ei koskaan heitä eikä odota: hälytys on tärkeämpi kuin radio."""
+        try:
+            self.radio.halytys() if halytys else self.radio.sekunti()
+        except Exception as e:  # noqa: BLE001
+            _LOGGER.warning("Klevra-paloturva: radion pysäytys epäonnistui (%s)", type(e).__name__)
+
+    @callback
     def _sekunti(self, _nyt):
+        self._radio_seis(self.p.aktiivinen)
         if self.p.aktiivinen or self.p.vuodot:
             self._toimi(self.p.aika(time.time()))
         if self.p.kuitatut and self._siivottu is not None and time.time() - self._siivottu >= SIIVOUS_S:
@@ -552,6 +584,7 @@ class PaloturvaHallinta:
             tunnus = self._halytystunnus()
         for laji, arvo in toimet or []:
             if laji == "alku":
+                self._radio_seis(True)
                 self._alku(a)
             elif laji == "kuulutus":
                 self.hass.async_create_task(self._kuuluta(arvo))
@@ -560,6 +593,7 @@ class PaloturvaHallinta:
             elif laji == "hiljaisuus":
                 self._hiljaisuus(arvo)
             elif laji == "vuotokuulutus":
+                self._radio_seis(True)
                 self.hass.async_create_task(self._kuuluta_vesi(self._vesi_n))
             elif laji == "vuoto_hiljaisuus":
                 self._vesi_n += 1
@@ -642,9 +676,17 @@ class PaloturvaHallinta:
         kl = self._lisaosa()
         omat = {e: t for e, t in self._omat(kl).items() if e in valitut}
         # 🔴 Muut kaiuttimet heti, kuten ennen. Lisäosan omat kaiuttimet soittaa lisäosa, jotta sama kaiutin ei kuuluta kahdesti.
-        self._soita([e for e in valitut if e not in omat], puhe, teksti, testi)
+        hoidetut = [] if testi else self._televisiot(puhe, lambda: self.p.aktiivinen and self.p.teksti(), None)
+        self._soita([e for e in valitut if e not in omat and e not in hoidetut], puhe, teksti, testi)
         if kl is not None:
             self.hass.async_create_task(self._kokeile_suoraan(kl, omat, puhe, teksti, huoneet) if testi else self._halyta_suoraan(kl, omat, puhe, teksti, self._suora_n))
+
+    def _televisiot(self, puhe, teksti, taso):
+        """Valitut televisiot käyntiin. → soittimet, joiden kuulutus lähtee vasta käynnistyksen jälkeen. `teksti()`: hälytys voi muuttua sillä välin."""
+        def soita(e):
+            if t := teksti():
+                self._soita([e], puhe, t, False, taso=taso)
+        return self.tv.kuuluta(soita) if puhe else []
 
     @staticmethod
     def _jaaneet(omat, tulos):
@@ -759,7 +801,8 @@ class PaloturvaHallinta:
         _k, valitut = self.kaiuttimet()
         puhe, kl = self.puhe(), self._lisaosa()
         omat = {e: t for e, t in self._omat(kl).items() if e in valitut}
-        self._soita([e for e in valitut if e not in omat], puhe, teksti, False, taso=taso)
+        hoidetut = self._televisiot(puhe, lambda: jatkuu() and teksti, taso)
+        self._soita([e for e in valitut if e not in omat and e not in hoidetut], puhe, teksti, False, taso=taso)
         if kl is None:
             return
         tulos = {}
@@ -795,6 +838,12 @@ class PaloturvaHallinta:
 
     async def _lopeta_ja_kerro(self, lopetus, halytys, avain, n):
         """Ensin toistuva kuulutus seis, sitten kerran «kuitattu» tai «ohi». Uusi hälytys peruu jälkimmäisen."""
+        try:
+            await self._lopeta_ja_kerro_kerran(lopetus, halytys, avain, n)
+        finally:
+            self.tv.ohi()
+
+    async def _lopeta_ja_kerro_kerran(self, lopetus, halytys, avain, n):
         kl = self._lisaosa()
         if kl is not None and lopetus == "hiljaisuus":
             await self._suora_ohi(kl, halytys)
@@ -829,7 +878,7 @@ class PaloturvaHallinta:
         for e in valitut:
             t = self.hass.states.get(e)
             if not testi and e not in self._volyymit and t is not None and isinstance(t.attributes.get("volume_level"), (int, float)):
-                self._volyymit[e] = t.attributes["volume_level"]
+                self._volyymit[e] = oma_taso(self.hass, e, t.attributes["volume_level"])
         taso_kutsu = ("media_player", "volume_set", {"entity_id": valitut, "volume_level": taso})
         if puhe[0] == "speak":
             puhe_kutsu = ("tts", "speak", {"entity_id": puhe[1], "media_player_entity_id": valitut, "message": teksti, "language": "fi", "cache": True})

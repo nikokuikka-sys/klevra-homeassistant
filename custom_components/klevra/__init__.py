@@ -455,6 +455,11 @@ async def _kaynnista_merkinta(hass, entry):
 
     entry.async_create_background_task(hass, yhdessa.hae(hass).kaynnistys(), "klevra_yhdessa_palautus")
     entry.async_on_unload(yhdessa.hae(hass).kuuntele())
+    # 🎯 Kaiuttimien tahdistus: kesken jäänyt mittaus palautetaan, ja hälytykset keskeyttävät sen (tahdistus.py).
+    from . import tahdistus
+
+    entry.async_create_background_task(hass, tahdistus.hae(hass).kaynnistys(), "klevra_tahdistus_palautus")
+    entry.async_on_unload(tahdistus.hae(hass).kuuntele())
     # 🔊 Yhteissoitto jatkuu muissa, kun yksi laite lähtee ryhmästä (ryhmavahti.py). Virhe ei saa estää käynnistystä.
     try:
         from . import ryhmavahti
@@ -464,6 +469,19 @@ async def _kaynnista_merkinta(hass, entry):
         entry.async_on_unload(ryhmavahti.hae(hass).lopeta)
     except Exception as e:  # noqa: BLE001
         _LOGGER.warning("Klevra: yhteissoiton seuranta ei käynnistynyt (%s)", type(e).__name__)
+    # 🧖 Milloin sauna on lämmin (saunaoppi_ha.py): vain lukee mittaria ja kuuluttaa. Ennen antureita. Virhe ei saa estää käynnistystä.
+    try:
+        from .saunaoppi_ha import AVAIN as SAUNA_AVAIN, SaunaOppi
+
+        if hass.data.get(SAUNA_AVAIN) is not None:
+            hass.data[SAUNA_AVAIN].lopeta()             # merkinnän uudelleenlataus: vanhat kuuntelijat pois
+        saunaoppi = SaunaOppi(hass)
+        await saunaoppi.lataa()
+        saunaoppi.kaynnista()
+        hass.data[SAUNA_AVAIN] = saunaoppi
+        entry.async_on_unload(saunaoppi.lopeta)
+    except Exception as e:  # noqa: BLE001
+        _LOGGER.warning("Klevra: saunan lämpenemisen seuranta ei käynnistynyt (%s)", type(e).__name__)
     # ⚡ 1.16.0: arvioitu teho ja energia laitteille ilman omaa mittausta (sensor.py, asetus «Laitteiden tehot»).
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
     # 🌀 1.23.0: oppiva kylpyhuoneen puhallin kotona (puhallin.py, oppiva.py).
@@ -556,6 +574,14 @@ def _kytke_tilatyonto(hass, entry, silta):
             return
         if d.get("old_state") is None and d.get("new_state") is not None:
             silta.pyyda_kuva()              # uusi laite sovellukseen sekunneissa; pyynnöt kootaan yhdeksi kuvaksi
+        if eid == getattr(hass.data.get("klevra_saunaoppi"), "entiteetti", None):      # 🧖 saunan kuulutus näkyy paneelissa samaan aikaan kuin se kuuluu
+            from .saunaoppi_ha import uutinen
+
+            if uutinen(d.get("old_state"), d.get("new_state")) and silta._jaettu(eid, d.get("new_state")):
+                viive = tyonto.tapahtuma(eid, False)
+                if viive is not None:
+                    _ajasta(viive)
+            return
         if eid.startswith("sensor."):       # 🌡️ mittaukset kootusti (≤ 1 / 10 s, vain merkittävä muutos)
             if not silta.suodatin or silta._jaettu(eid):
                 _ajasta_arvot(arvot.tapahtuma(d.get("old_state"), d.get("new_state")))
@@ -799,7 +825,7 @@ class Klevrasilta:
         # 💧 HALLINTA 62: CubicSecure-vuotoanturi samoin (lähteenä ha-lksystemsin vuototila).
         # ♨️ HALLINTA 84: varaajan «lämmittää» samoin (lähteenä water_heater).
         return bool((tila.attributes.get("arvio") or tila.attributes.get("kiuas_tila_anturi") or tila.attributes.get("cubicsecure")
-                     or tila.attributes.get("varaaja_tila_anturi"))
+                     or tila.attributes.get("varaaja_tila_anturi") or tila.attributes.get("klevra_sauna"))
                     and isinstance(lahde, str) and lahde in self.suodatin)
 
     # ── Havainnot ────────────────────────────────────────────────────────────
@@ -1411,6 +1437,11 @@ class Klevrasilta:
             aseta_kytkin(self.hass, data.get("spotify_liitos"))
         except Exception as e:  # noqa: BLE001 — liitos on lisä
             _LOGGER.warning("Klevra-spotify: kytkin ei vaihtunut (%s)", type(e).__name__)
+        try:
+            from . import radio
+            radio.aseta_kytkin(self.hass, data.get("radio"))
+        except Exception as e:  # noqa: BLE001 — radio on lisä
+            _LOGGER.warning("Klevra-radio: kytkin ei vaihtunut (%s)", type(e).__name__)
         for komento in data.get("komennot") or []:
             await self._aja_komento(komento)
         if data.get("komennot"):

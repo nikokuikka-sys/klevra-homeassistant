@@ -42,6 +42,7 @@ class Varasto:
         self.kansio = Path(kansio)
         self.polku = self.kansio / "kaiuttimet.json"
         self.kaiuttimet: dict[str, KaiutinTieto] = {}
+        self.pida_laturissa = False     # kodin yhteinen valinta: koskee kaikkia nykyisiä ja uusia kaiuttimia
 
     def lataa(self):
         for polku in (self.polku, self.polku.with_suffix(".bak")):
@@ -51,6 +52,7 @@ class Varasto:
                 raaka = json.loads(polku.read_text("utf-8"))
                 tunnetut = {f.name for f in fields(KaiutinTieto)}
                 self.kaiuttimet = {k["tunnus"]: KaiutinTieto(**{a: b for a, b in k.items() if a in tunnetut}) for k in raaka["kaiuttimet"]}
+                self.pida_laturissa = raaka.get("pida_laturissa") is True
                 return
             except (ValueError, KeyError, TypeError) as e:
                 _LOKI.error("Tiedosto %s on rikki (%s), kokeillaan varakopiota.", polku.name, type(e).__name__)
@@ -58,7 +60,7 @@ class Varasto:
     def tallenna(self):
         self.kansio.mkdir(parents=True, exist_ok=True)
         uusi = self.polku.with_suffix(".uusi")
-        sisalto = json.dumps({"versio": 1, "kaiuttimet": [asdict(k) for k in self.kaiuttimet.values()]}, ensure_ascii=False, indent=1)
+        sisalto = json.dumps({"versio": 1, "pida_laturissa": self.pida_laturissa, "kaiuttimet": [asdict(k) for k in self.kaiuttimet.values()]}, ensure_ascii=False, indent=1)
         kahva = os.open(uusi, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
         with os.fdopen(kahva, "w", encoding="utf-8") as f:
             f.write(sisalto)

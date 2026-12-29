@@ -23,6 +23,7 @@ MA = "music_assistant"
 HAKU_MIN, HAKU_MAX, RAJA_MAX, SEURAAVIA = 2, 80, 25, 20
 SIVU_MAX, ALKU_MAX, LISTA_S = 50, 20_000, 11
 AVAUS_S, PYYNTO_S, TUORE_S, LISTOJA, HAKUJA = 300, 20, 300, 200, 2
+RADIOT = "radiobrowser://"
 LAJIT = (("tracks", "track"), ("artists", "artist"), ("albums", "album"), ("playlists", "playlist"), ("radio", "radio"))
 _LAHDE = re.compile(r"^spotify--[A-Za-z0-9_-]{1,40}://")
 
@@ -57,7 +58,9 @@ def kuva(x):
 
 
 def kansi(x):
-    """Rivin kuva Home Assistantin palvelun vastauksesta. Kappaleella ei aina ole omaa kuvaa: albumin kansi."""
+    """Rivin kuva Home Assistantin palvelun vastauksesta. Kappaleella ei aina ole omaa kuvaa: albumin kansi. 🔴 Radiokanavan logoa ei näytetä."""
+    if x.get("media_type") == "radio":
+        return None
     albumi = x.get("album") if isinstance(x.get("album"), dict) else {}
     return kuva(x.get("image")) or kuva(albumi.get("image"))
 
@@ -82,7 +85,7 @@ def hakutulokset(vastaus, raja):
         rivit = lajit[laji] = []
         for x in (vastaus or {}).get(avain) or []:
             u = osoite(x.get("uri")) if isinstance(x, dict) and x.get("name") else None
-            if u is None or u in nahty:
+            if u is None or u in nahty or u.startswith(RADIOT):          # koko maailman radiot: Klevra tarjoaa vain suomalaiset (radio.py)
                 continue
             nahty.add(u)
             rivit.append({"uri": u, **rivi(x), "laji": laji, "kuva": kansi(x)})
@@ -119,6 +122,13 @@ def _merkinta(hass):
     return next((e for e in hass.config_entries.async_entries(MA) if str(getattr(e.state, "value", e.state)) == "loaded"), None)
 
 
+def _haettavat(m):
+    """🔴 Kun radio on käytössä, Music Assistant lähettäisi jokaisen musiikkihaun sanat myös kanavaluetteloon. Klevra hakee kanavat erikseen."""
+    lahteet = getattr(getattr(getattr(m, "runtime_data", None), "mass", None), "providers", None) or []
+    radio = any(getattr(p, "domain", None) == "radiobrowser" for p in lahteet)
+    return [laji for _a, laji in LAJIT if laji != "radio" or not radio]
+
+
 async def hae(hass, tiedot):
     haku = " ".join(tiedot["haku"].split()) if isinstance(tiedot.get("haku"), str) else ""
     raja = tiedot.get("raja", RAJA_MAX)
@@ -128,7 +138,7 @@ async def hae(hass, tiedot):
     if m is None:
         return {"ma": False, "tulokset": []}
     try:
-        v = await hass.services.async_call(MA, "search", {"config_entry_id": m.entry_id, "name": haku, "media_type": [laji for _a, laji in LAJIT], "limit": raja},
+        v = await hass.services.async_call(MA, "search", {"config_entry_id": m.entry_id, "name": haku, "media_type": _haettavat(m), "limit": raja},
                                            blocking=True, return_response=True)
     except Exception:  # noqa: BLE001 — virheessä voi olla hakuteksti
         raise HakuVirhe("music_assistant_virhe") from None

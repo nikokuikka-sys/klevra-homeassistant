@@ -6,7 +6,9 @@
 
 from __future__ import annotations
 
+import io
 import json
+import wave
 from pathlib import Path
 
 from .kuulutus import KESTO_MAX_S, MERKIT, Aani
@@ -111,6 +113,22 @@ def aani(avain, kieli, huoneet=(), kansio=None):
     return ulos if ulos.kesto_s <= KESTO_MAX_S else None
 
 
+def wav(avaimet, kieli, kansio=None):
+    """Tavalliset kuulutukset peräkkäin yhtenä WAV-tiedostona tai None. Hälytystä ei anneta ulos: se soi vain hälytyksessä."""
+    if not avaimet or any(laji(a, kansio) in (None, *KRIITTISET) for a in avaimet):
+        return None
+    osat = [aani(a, kieli, kansio=kansio) for a in avaimet]
+    if None in osat or any((o.taajuus, o.kanavat) != (osat[0].taajuus, osat[0].kanavat) for o in osat):
+        return None
+    ulos, tauko = io.BytesIO(), bytes(int(TAUKO_S * osat[0].taajuus) * osat[0].kanavat * 2)
+    with wave.open(ulos, "wb") as w:
+        w.setnchannels(osat[0].kanavat)
+        w.setsampwidth(2)
+        w.setframerate(osat[0].taajuus)
+        w.writeframes(tauko.join(o.data for o in osat))
+    return ulos.getvalue()
+
+
 _viimeisin = (None, None)      # hälytys toistuu samana: levyltä luetaan vain kerran, myös silloin kun ensimmäinen luku ei ehtinyt
 
 
@@ -159,6 +177,15 @@ def kokeilun_osat(avain, kansio=None):
     if not isinstance(k, dict) or not k.get("ryhma"):
         return None
     return ["koekaytto", avain, "testi_loppu"] if k.get("laji") in KRIITTISET else [avain]
+
+
+def piilossa_ulos(kieli, kansio=None):
+    """Tavalliset kuulutukset, joita ei näytetä kuunneltavien listalla: {avain, laji, teksti, valmis}. Integraatio soittaa ne muiden kanssa."""
+    luettelo, kieli = lue_luettelo(kansio), kieli_koodi(kieli)
+    if luettelo is None or kieli is None:
+        return []
+    return [{"avain": a, "laji": k["laji"], "teksti": k["tekstit"][kieli]["teksti"], "valmis": hae(a, kieli, kansio=kansio) is not None}
+            for a, k in luettelo["kuulutukset"].items() if not k.get("ryhma") and k.get("laji") not in SARJAT and kieli in (k.get("tekstit") or {})]
 
 
 def luettelo_ulos(kieli, kansio=None):

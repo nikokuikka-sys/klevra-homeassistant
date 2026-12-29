@@ -4,12 +4,14 @@ import array
 import importlib.util
 import json
 import math
+import re
 import shutil
 import subprocess
 import sys
 import threading
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -73,8 +75,10 @@ def test_luettelo_on_ehea():
         assert k["laji"] in ("palo", "sauna", "vesi", "rauhallinen", "muu") and k["tila"] in ("kaytossa", "tapahtuma", "ehdotus") and k["lahde"], a
         assert k["laji"] in (*LAJIT, "rauhallinen"), a
         assert ("ryhma" in k) == ("nimi" in k) and k.get("ryhma", "muut") in L["ryhmat"], a
-    assert {a for a, k in L["kuulutukset"].items() if "ryhma" not in k} == {"evac", "hissi", "koekaytto", "palo_ohi", "testi_alku", "testi_loppu", "palo_testi"}
-    assert list(L["ryhmat"].values()) == ["Sauna", "Kodinkoneet", "Hälytykset", "Muut"]
+    assert {a for a, k in L["kuulutukset"].items() if "ryhma" not in k} == {"evac", "hissi", "koekaytto", "palo_ohi", "testi_alku", "testi_loppu", "palo_testi",
+                                                                                   "sahko_muista_pesukone", "sahko_muista_astianpesukone", "sahko_muista_auto", "sahko_siirra",
+                                                                                   "sauna_yksi", "sauna_arvio_yli", *(f"sauna_{x}_{m}" for x in ("arvio", "yleensa") for m in range(10, 61, 5) if m != 30)}
+    assert list(L["ryhmat"].values()) == ["Sauna", "Kodinkoneet", "Sähkön hinta", "Hälytykset", "Muut"]
 
 
 def test_huoneen_nimi_kuuluu_yhdelle_huoneelle():
@@ -146,6 +150,7 @@ def test_ilman_purkukirjastoa_ei_kaadu(kansio, monkeypatch):
     def ei():
         raise OSError("ei löydy")
     monkeypatch.setattr("kaiuttimet.purku._sf", ei)
+    monkeypatch.setattr("kaiuttimet.purku._toimii", None)             # tulos on muistissa: se ei saa jäädä seuraaville testeille
     assert K.aani("sauna_lammin", "fi", kansio=kansio) is None
 
 
@@ -161,6 +166,15 @@ def test_luettelo_sovellukselle(kansio):
     assert [r["avain"] for r in K.luettelo_ulos("sv", kansio) if r["valmis"]] == ["halytys_kuitattu", "halytys_ohi"] and K.luettelo_ulos("de", kansio) == []
     (kansio / "fi/koekaytto.ogg").unlink()                            # hälytystä ei voi kuunnella ilman testin alkua
     assert {r["avain"] for r in K.luettelo_ulos("fi", kansio) if not r["valmis"]} == {"palo_savu", "palo_haka", "palo_kaasu", "vesivuoto"}
+
+
+def test_saunasta_naytetaan_vain_edustavat_ja_loput_ovat_piilossa(kansio):
+    assert [r["avain"] for r in K.luettelo_ulos("fi", kansio) if r["ryhma"] == "sauna"] == ["sauna_lampenee", "sauna_lammin", "sauna_sammui", "sauna_arvio_30", "sauna_yleensa_30", "sauna_viisi"]
+    (kansio / "fi/sauna_arvio_10.ogg").unlink()
+    p = {r["avain"]: r for r in K.piilossa_ulos("fi", kansio)}
+    assert p["sahko_siirra"] == {"avain": "sahko_siirra", "laji": "muu", "teksti": L["kuulutukset"]["sahko_siirra"]["tekstit"]["fi"]["teksti"], "valmis": True}
+    assert p["sauna_arvio_10"]["valmis"] is False and p["sauna_arvio_yli"]["valmis"] is True
+    assert not {"palo_savu", "vesivuoto", "koekaytto", "sauna_arvio_30", "palo_testi"} & set(p) and K.piilossa_ulos("de", kansio) == []
 
 
 def test_palohalytys_kuunnellaan_aina_testina(kansio):
@@ -366,7 +380,7 @@ def test_asetuksia_eika_tunnuksia_ei_ole_repossa():
 # ── Valmiit äänet palvelimelta ──
 
 #: Sama luku on laskuhelpostin testissä test/kuulutustekstit.mjs. 🔴 Muuta teksti ja tämä kumpaankin repoon: muuten valmista ääntä ei löydy.
-TEKSTIT = "9c827ebbf57247dc"
+TEKSTIT = "503ee45f3a8ca4d2"
 
 
 def test_tekstit_ovat_samat_kuin_palvelimella():
@@ -375,7 +389,36 @@ def test_tekstit_ovat_samat_kuin_palvelimella():
     d["sauna_lammin"]["sv"] += " "
     assert T.tekstien_tiiviste(d) != TEKSTIT and T.tekstierot(L, {"tekstit": d}) == ["sauna_lammin (sv)"]
     del d["huone_sauna"]
-    assert len(T.tekstierot(L, {"tekstit": d})) == 6 and len(T.tekstierot(L, {})) == 246
+    assert len(T.tekstierot(L, {"tekstit": d})) == 6 and len(T.tekstierot(L, {})) == 416
+
+
+def test_saunan_ja_hinnan_sarjat_ovat_samat_kuin_palvelimella():
+    """Palvelimen SARJAT (laskuhelposti, src/services/kuulutusaanet.js): hinta 9 × 5 = 45 ja sauna 25 × 5 = 125 tiedostoa. Avaimet ovat ne, joita integraatio pyytää."""
+    minuutit = range(10, 61, 5)
+    sauna = {"sauna_viisi", "sauna_yksi", "sauna_arvio_yli", *(f"sauna_{x}_{m}" for x in ("arvio", "yleensa") for m in minuutit)}
+    hinta = {"sahko_halpa_pian", "sahko_halpa_nyt", "sahko_kallis_pian", "sahko_kallis_nyt", "sahko_halpa_yo",
+             "sahko_muista_pesukone", "sahko_muista_astianpesukone", "sahko_muista_auto", "sahko_siirra"}
+    for kuvio, avaimet, maara in ((r"sahko_", hinta, 45), (r"sauna_(?:viisi|yksi|arvio_(?:yli|\d\d)|yleensa_\d\d)$", sauna, 125)):
+        assert {a for a in L["kuulutukset"] if re.match(kuvio, a)} == avaimet
+        tiedostot = [t["tiedosto"] for _k, a, t in T.patkat(L) if a in avaimet]
+        assert len(tiedostot) == maara and set(tiedostot) == {f"{k}/{a}.ogg" for k in K.KIELET for a in avaimet}
+    assert all(L["kuulutukset"][a]["laji"] == "sauna" for a in sauna) and all(L["kuulutukset"][a]["laji"] == "muu" for a in hinta)
+    integraatio = JUURI / "custom_components" / "klevra"
+    assert hinta == set(re.findall(r'"(sahko_[a-z_]+)"', (integraatio / "kaiuttimet.py").read_text("utf-8")))
+    # Integraation puhuma teksti on sama kuin äänitteen, eikä se pyydä avainta, jota luettelossa ei ole.
+    s = importlib.util.spec_from_file_location("saunaoppi", integraatio / "saunaoppi.py")
+    O = importlib.util.module_from_spec(s)
+    s.loader.exec_module(O)
+    pyydetyt = {}
+    for m in (*minuutit, 90):
+        O.yleensa = lambda *_a, m=m, **_k: m * 60
+        koe = SimpleNamespace(a={"kuulutukset": {"alku": True, "viisi": True, "yksi": True, "lammin": True, "yleensa": True}, "tavoite": 60}, kerrat=[],
+                              arvio=lambda *_a, m=m, **_k: {"jaljella_s": m * 60})
+        for vaihe in ("alku", "viisi", "yksi", "lammin"):
+            teksti, avaimet = O.lause(vaihe, koe, 0)
+            assert teksti == " ".join(L["kuulutukset"][a]["tekstit"]["fi"]["teksti"] for a in avaimet), avaimet
+            pyydetyt |= dict.fromkeys(avaimet)
+    assert set(pyydetyt) == sauna | {"sauna_lampenee", "sauna_lammin"}
 
 
 def test_palvelimen_tiiviste_on_sama_kaava():
@@ -541,3 +584,17 @@ def test_evakuointikehotus_on_aina_kriittinen(monkeypatch):
     monkeypatch.setattr(T, "tekstierot", lambda *_a: [])
     with pytest.raises(T.Virhe, match="eivät ole kriittisiä: evac"):
         T.palvelimelta({"kuulutukset": {"evac": {"laji": "muu"}}}, {"kriittiset": []}, {}, None, ["en"], "")
+
+
+def test_luettelo_ilman_yhtaan_aanitetta(tmp_path, capsys):
+    """Lisäosa julkaistaan ennen äänitteitä: tarkistus on vihreä, luettelo toimii ja jokainen kuulutus puhutaan."""
+    k = tmp_path / "aanet"
+    k.mkdir()
+    shutil.copy(AANET / "kuulutukset.json", k)
+    assert T.tarkista(L, {}, k) == ([], [t["tiedosto"] for _k, _a, t in T.patkat(L)])
+    assert T.main(["--kansio", str(k), "--tarkista"]) == 0 and "PUUTTUU" in capsys.readouterr().out
+    for kieli in K.KIELET:
+        rivit = [*K.luettelo_ulos(kieli, k), *K.piilossa_ulos(kieli, k)]
+        assert len(rivit) == 63 + ("evac" in {r["avain"] for r in rivit}) and not any(r["valmis"] for r in rivit) and all(r["teksti"] for r in rivit)
+    for a in L["kuulutukset"]:
+        assert K.hae(a, "fi", kansio=k) is None and K.aani(a, "fi", kansio=k) is None and K.sarja(a, kansio=k) is None and K.wav([a], "fi", k) is None

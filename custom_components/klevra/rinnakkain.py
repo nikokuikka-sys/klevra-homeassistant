@@ -37,15 +37,18 @@ LUKUTOIMINNOT = frozenset({
     "musiikki_soittolistat", "musiikki_haku", "musiikki_jono", "musiikki_lista", "musiikki_tila", "kauppa", "sovellus_tiedot", "sovellus_kuvake",
     # 🔗 Enintään 5 Shellyä ja 8 s laitetta kohden: ei muiden eteen.
     "shelly_tulot",
+    "tunnistin_tila",
     # 🔊 Kaiutinlisäosan tila ja haun eteneminen: sovellus kysyy niitä muutaman sekunnin välein.
-    "kaiuttimet_tila", "kaiutin_tehtava", "kaiutin_kunto", "kaiutin_yhdessa_tila",
+    "sauna_tila", "kaiuttimet_tila", "kaiutin_tehtava", "kaiutin_kunto", "kaiutin_yhdessa_tila", "kaiutin_tahdistus_tila",
     # 🔘 Kytkinkokeilu odottaa painallusta enintään 5 s: ei muiden eteen.
     "kytkin_yhteydet", "kytkin_kokeilu", "kytkin_kokeilu_tila",
     # 🌐 Kysyy jokaiselta Shellyltä ja voi hakea kadonnutta laitetta noin minuutin.
     "verkko_osoitteet",
-    "spotify_tila", "musiikki_kunto",
+    "spotify_tila", "musiikki_kunto", "radio_kanavat",
     # 🩺 LK-diagnoosi: pelkkiä GET-kokeita LK:n pilveen (kesto jopa minuutteja). Yleisellä kaistalla se esti kaiken muun ja jonotti itsekin (Niko 21.12.2026, build 1213).
     "lk_diagnoosi",
+    # 👤 Lukee vain automations.yaml:n: kortti ei odota hitaiden tehtävien perässä.
+    "lasnaolo_tarkista",
 })
 #: Montako lukua yhtä aikaa (HA:n executor-säikeet ja recorder-tietokanta).
 LUKU_RINNAKKAIN = 3
@@ -62,7 +65,8 @@ TURVA_ETULIITTEET = ("palo_", "vuoto_kuittaa", "halytin", "kotipoissa")
 #: päättelee niistä, onko integraatio jo asennettu. Yleisellä kaistalla ne jonottivat hitaiden tehtävien perässä (hacs_tila 29 s, etayhteys 58 s),
 #: 20 s aikaraja ylittyi ja asennettu LK Systems näytti «Vaatii HACS-latauksen…» (Niko 21.12.2026, build 1209).
 NOPEAT_TOIMINNOT = frozenset({"nimea_laite", "alue_tallenna", "alue_poista", "kerros_tallenna", "alueet", "tila", "laitteet",
-                               "nettinopeus_mittaa"})   # vain aloittaa mittauksen
+                               "nettinopeus_mittaa",   # vain aloittaa mittauksen
+                               "tunnistin_kysy", "tunnistin_kaynnista"})   # asukas kävelee juuri nyt tunnistimen edessä: ei hitaiden perään
 
 
 class Tehtavajako:
@@ -95,9 +99,9 @@ class Tehtavajako:
         if t.startswith(TURVA_ETULIITTEET):
             return "turva"
         # 🔊 Kaiutinlisäosan pyynnöt (enintään muutama sekunti) omassa järjestyksessään: eivät jonota asennuksia eivätkä pidätä muita.
-        if t.startswith("kaiutin_") or t in ("kaiuttimet_asenna", "kaiuttimet_asetukset"):
+        if t.startswith("kaiutin_") or t in ("kaiuttimet_asenna", "kaiuttimet_asetukset", "sauna_aseta", "sauna_puhuja", "sauna_unohda", "sauna_kokeile"):
             return "kaiuttimet"
-        if t.startswith("spotify_") or t == "musiikki_kayttoonotto":      # vahvistus vanhenee: ei hitaiden tehtävien perään
+        if t.startswith("spotify_") or t in ("musiikki_kayttoonotto", "radio_aloita"):      # vahvistus vanhenee: ei hitaiden tehtävien perään
             return "spotify"
         return "nopea" if t in NOPEAT_TOIMINNOT else "yleinen"
 

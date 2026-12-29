@@ -11,6 +11,7 @@
  "ryhmat": {
   "sauna": "Sauna",
   "kodinkoneet": "Kodinkoneet",
+  "sahko": "Sähkön hinta",
   "halytykset": "Hälytykset",
   "muut": "Muut"
  },
@@ -114,6 +115,812 @@
      "teksti": "The sauna is off.",
      "tiedosto": "en/sauna_sammui.ogg",
      "tiiviste": "d193bd59dbf51473"
+    }
+   }
+  },
+  "sauna_arvio_10": {
+   "laji": "sauna",
+   "tila": "tapahtuma",
+   "lahde": "integraatio: saunaoppi.py lause",
+   "tekstit": {
+    "fi": {
+     "teksti": "Se on lämmin noin kymmenen minuutin kuluttua.",
+     "tiedosto": "fi/sauna_arvio_10.ogg",
+     "tiiviste": "31b472ce2227d0a1"
+    },
+    "sv": {
+     "teksti": "Den är varm om cirka 10 minuter.",
+     "tiedosto": "sv/sauna_arvio_10.ogg",
+     "tiiviste": "52defdb77a355c37"
+    },
+    "da": {
+     "teksti": "Den er varm om cirka 10 minutter.",
+     "tiedosto": "da/sauna_arvio_10.ogg",
+     "tiiviste": "6a4962e2c0736dc8"
+    },
+    "nb": {
+     "teksti": "Den er varm om cirka 10 minutter.",
+     "tiedosto": "nb/sauna_arvio_10.ogg",
+     "tiiviste": "ca4c43cb65f8853d"
+    },
+    "en": {
+     "teksti": "It'll be hot in about 10 minutes.",
+     "tiedosto": "en/sauna_arvio_10.ogg",
+     "tiiviste": "1bf633c13f0f03fe"
+    }
+   }
+  },
+  "sauna_arvio_15": {
+   "laji": "sauna",
+   "tila": "tapahtuma",
+   "lahde": "integraatio: saunaoppi.py lause",
+   "tekstit": {
+    "fi": {
+     "teksti": "Se on lämmin noin viidentoista minuutin kuluttua.",
+     "tiedosto": "fi/sauna_arvio_15.ogg",
+     "tiiviste": "f33a36a262aec219"
+    },
+    "sv": {
+     "teksti": "Den är varm om cirka 15 minuter.",
+     "tiedosto": "sv/sauna_arvio_15.ogg",
+     "tiiviste": "d3548074c7f181bc"
+    },
+    "da": {
+     "teksti": "Den er varm om cirka 15 minutter.",
+     "tiedosto": "da/sauna_arvio_15.ogg",
+     "tiiviste": "6367791631a36ffd"
+    },
+    "nb": {
+     "teksti": "Den er varm om cirka 15 minutter.",
+     "tiedosto": "nb/sauna_arvio_15.ogg",
+     "tiiviste": "7ad5f53b11aa371a"
+    },
+    "en": {
+     "teksti": "It'll be hot in about 15 minutes.",
+     "tiedosto": "en/sauna_arvio_15.ogg",
+     "tiiviste": "d0900cf5267916d4"
+    }
+   }
+  },
+  "sauna_arvio_20": {
+   "laji": "sauna",
+   "tila": "tapahtuma",
+   "lahde": "integraatio: saunaoppi.py lause",
+   "tekstit": {
+    "fi": {
+     "teksti": "Se on lämmin noin kahdenkymmenen minuutin kuluttua.",
+     "tiedosto": "fi/sauna_arvio_20.ogg",
+     "tiiviste": "ae64706d72b731cd"
+    },
+    "sv": {
+     "teksti": "Den är varm om cirka 20 minuter.",
+     "tiedosto": "sv/sauna_arvio_20.ogg",
+     "tiiviste": "4c2970b0c5540967"
+    },
+    "da": {
+     "teksti": "Den er varm om cirka 20 minutter.",
+     "tiedosto": "da/sauna_arvio_20.ogg",
+     "tiiviste": "648c5423511aa039"
+    },
+    "nb": {
+     "teksti": "Den er varm om cirka 20 minutter.",
+     "tiedosto": "nb/sauna_arvio_20.ogg",
+     "tiiviste": "7d1c74604b58faa6"
+    },
+    "en": {
+     "teksti": "It'll be hot in about 20 minutes.",
+     "tiedosto": "en/sauna_arvio_20.ogg",
+     "tiiviste": "e18e420b752a4345"
+    }
+   }
+  },
+  "sauna_arvio_25": {
+   "laji": "sauna",
+   "tila": "tapahtuma",
+   "lahde": "integraatio: saunaoppi.py lause",
+   "tekstit": {
+    "fi": {
+     "teksti": "Se on lämmin noin kahdenkymmenenviiden minuutin kuluttua.",
+     "tiedosto": "fi/sauna_arvio_25.ogg",
+     "tiiviste": "93906c08c4de40d3"
+    },
+    "sv": {
+     "teksti": "Den är varm om cirka 25 minuter.",
+     "tiedosto": "sv/sauna_arvio_25.ogg",
+     "tiiviste": "6a313a877ab726c9"
+    },
+    "da": {
+     "teksti": "Den er varm om cirka 25 minutter.",
+     "tiedosto": "da/sauna_arvio_25.ogg",
+     "tiiviste": "51cfd830556a42fd"
+    },
+    "nb": {
+     "teksti": "Den er varm om cirka 25 minutter.",
+     "tiedosto": "nb/sauna_arvio_25.ogg",
+     "tiiviste": "84447d52279e098d"
+    },
+    "en": {
+     "teksti": "It'll be hot in about 25 minutes.",
+     "tiedosto": "en/sauna_arvio_25.ogg",
+     "tiiviste": "f3ba0934ee1707ea"
+    }
+   }
+  },
+  "sauna_arvio_30": {
+   "laji": "sauna",
+   "ryhma": "sauna",
+   "nimi": "Sauna: aikaa 30 minuuttia",
+   "tila": "tapahtuma",
+   "lahde": "integraatio: saunaoppi.py lause",
+   "tekstit": {
+    "fi": {
+     "teksti": "Se on lämmin noin kolmenkymmenen minuutin kuluttua.",
+     "tiedosto": "fi/sauna_arvio_30.ogg",
+     "tiiviste": "5ced0ed7709f2ea9"
+    },
+    "sv": {
+     "teksti": "Den är varm om cirka 30 minuter.",
+     "tiedosto": "sv/sauna_arvio_30.ogg",
+     "tiiviste": "e23fce515b0504f1"
+    },
+    "da": {
+     "teksti": "Den er varm om cirka 30 minutter.",
+     "tiedosto": "da/sauna_arvio_30.ogg",
+     "tiiviste": "d6624dc1d6d85d46"
+    },
+    "nb": {
+     "teksti": "Den er varm om cirka 30 minutter.",
+     "tiedosto": "nb/sauna_arvio_30.ogg",
+     "tiiviste": "f059efdcd3506928"
+    },
+    "en": {
+     "teksti": "It'll be hot in about 30 minutes.",
+     "tiedosto": "en/sauna_arvio_30.ogg",
+     "tiiviste": "334098b7852c8a34"
+    }
+   }
+  },
+  "sauna_arvio_35": {
+   "laji": "sauna",
+   "tila": "tapahtuma",
+   "lahde": "integraatio: saunaoppi.py lause",
+   "tekstit": {
+    "fi": {
+     "teksti": "Se on lämmin noin kolmenkymmenenviiden minuutin kuluttua.",
+     "tiedosto": "fi/sauna_arvio_35.ogg",
+     "tiiviste": "fe561adc878390df"
+    },
+    "sv": {
+     "teksti": "Den är varm om cirka 35 minuter.",
+     "tiedosto": "sv/sauna_arvio_35.ogg",
+     "tiiviste": "27beb845f6fc37ed"
+    },
+    "da": {
+     "teksti": "Den er varm om cirka 35 minutter.",
+     "tiedosto": "da/sauna_arvio_35.ogg",
+     "tiiviste": "1c999a26a421dcc7"
+    },
+    "nb": {
+     "teksti": "Den er varm om cirka 35 minutter.",
+     "tiedosto": "nb/sauna_arvio_35.ogg",
+     "tiiviste": "1b79f1775c40987a"
+    },
+    "en": {
+     "teksti": "It'll be hot in about 35 minutes.",
+     "tiedosto": "en/sauna_arvio_35.ogg",
+     "tiiviste": "96af079c294196c7"
+    }
+   }
+  },
+  "sauna_arvio_40": {
+   "laji": "sauna",
+   "tila": "tapahtuma",
+   "lahde": "integraatio: saunaoppi.py lause",
+   "tekstit": {
+    "fi": {
+     "teksti": "Se on lämmin noin neljänkymmenen minuutin kuluttua.",
+     "tiedosto": "fi/sauna_arvio_40.ogg",
+     "tiiviste": "f5e832a21dba0394"
+    },
+    "sv": {
+     "teksti": "Den är varm om cirka 40 minuter.",
+     "tiedosto": "sv/sauna_arvio_40.ogg",
+     "tiiviste": "2bb355ec8c80ea6d"
+    },
+    "da": {
+     "teksti": "Den er varm om cirka 40 minutter.",
+     "tiedosto": "da/sauna_arvio_40.ogg",
+     "tiiviste": "e558231248072a7c"
+    },
+    "nb": {
+     "teksti": "Den er varm om cirka 40 minutter.",
+     "tiedosto": "nb/sauna_arvio_40.ogg",
+     "tiiviste": "fb04abbb05f6ac5d"
+    },
+    "en": {
+     "teksti": "It'll be hot in about 40 minutes.",
+     "tiedosto": "en/sauna_arvio_40.ogg",
+     "tiiviste": "aa5f0b36541ba014"
+    }
+   }
+  },
+  "sauna_arvio_45": {
+   "laji": "sauna",
+   "tila": "tapahtuma",
+   "lahde": "integraatio: saunaoppi.py lause",
+   "tekstit": {
+    "fi": {
+     "teksti": "Se on lämmin noin neljänkymmenenviiden minuutin kuluttua.",
+     "tiedosto": "fi/sauna_arvio_45.ogg",
+     "tiiviste": "9207043db6d382e0"
+    },
+    "sv": {
+     "teksti": "Den är varm om cirka 45 minuter.",
+     "tiedosto": "sv/sauna_arvio_45.ogg",
+     "tiiviste": "e8fd7dc8959f2e58"
+    },
+    "da": {
+     "teksti": "Den er varm om cirka 45 minutter.",
+     "tiedosto": "da/sauna_arvio_45.ogg",
+     "tiiviste": "6806228c2efb127d"
+    },
+    "nb": {
+     "teksti": "Den er varm om cirka 45 minutter.",
+     "tiedosto": "nb/sauna_arvio_45.ogg",
+     "tiiviste": "7a63e5a517cffa2a"
+    },
+    "en": {
+     "teksti": "It'll be hot in about 45 minutes.",
+     "tiedosto": "en/sauna_arvio_45.ogg",
+     "tiiviste": "209834b5cab446cb"
+    }
+   }
+  },
+  "sauna_arvio_50": {
+   "laji": "sauna",
+   "tila": "tapahtuma",
+   "lahde": "integraatio: saunaoppi.py lause",
+   "tekstit": {
+    "fi": {
+     "teksti": "Se on lämmin noin viidenkymmenen minuutin kuluttua.",
+     "tiedosto": "fi/sauna_arvio_50.ogg",
+     "tiiviste": "8bafae3a7fa6a9c4"
+    },
+    "sv": {
+     "teksti": "Den är varm om cirka 50 minuter.",
+     "tiedosto": "sv/sauna_arvio_50.ogg",
+     "tiiviste": "9b55bd391de9f04b"
+    },
+    "da": {
+     "teksti": "Den er varm om cirka 50 minutter.",
+     "tiedosto": "da/sauna_arvio_50.ogg",
+     "tiiviste": "aeed4aa42827e1d1"
+    },
+    "nb": {
+     "teksti": "Den er varm om cirka 50 minutter.",
+     "tiedosto": "nb/sauna_arvio_50.ogg",
+     "tiiviste": "1d8511e706c2f70e"
+    },
+    "en": {
+     "teksti": "It'll be hot in about 50 minutes.",
+     "tiedosto": "en/sauna_arvio_50.ogg",
+     "tiiviste": "97f758808827514b"
+    }
+   }
+  },
+  "sauna_arvio_55": {
+   "laji": "sauna",
+   "tila": "tapahtuma",
+   "lahde": "integraatio: saunaoppi.py lause",
+   "tekstit": {
+    "fi": {
+     "teksti": "Se on lämmin noin viidenkymmenenviiden minuutin kuluttua.",
+     "tiedosto": "fi/sauna_arvio_55.ogg",
+     "tiiviste": "05cbfa493b1460b6"
+    },
+    "sv": {
+     "teksti": "Den är varm om cirka 55 minuter.",
+     "tiedosto": "sv/sauna_arvio_55.ogg",
+     "tiiviste": "5eb15b0d0dcb1198"
+    },
+    "da": {
+     "teksti": "Den er varm om cirka 55 minutter.",
+     "tiedosto": "da/sauna_arvio_55.ogg",
+     "tiiviste": "8dd33db6ab46db57"
+    },
+    "nb": {
+     "teksti": "Den er varm om cirka 55 minutter.",
+     "tiedosto": "nb/sauna_arvio_55.ogg",
+     "tiiviste": "dc2b4181ac56ef60"
+    },
+    "en": {
+     "teksti": "It'll be hot in about 55 minutes.",
+     "tiedosto": "en/sauna_arvio_55.ogg",
+     "tiiviste": "1ce4f67ea3a6b925"
+    }
+   }
+  },
+  "sauna_arvio_60": {
+   "laji": "sauna",
+   "tila": "tapahtuma",
+   "lahde": "integraatio: saunaoppi.py lause",
+   "tekstit": {
+    "fi": {
+     "teksti": "Se on lämmin noin tunnin kuluttua.",
+     "tiedosto": "fi/sauna_arvio_60.ogg",
+     "tiiviste": "b634acbbc1a65eb6"
+    },
+    "sv": {
+     "teksti": "Den är varm om cirka en timme.",
+     "tiedosto": "sv/sauna_arvio_60.ogg",
+     "tiiviste": "aadab93b3e599a77"
+    },
+    "da": {
+     "teksti": "Den er varm om cirka en time.",
+     "tiedosto": "da/sauna_arvio_60.ogg",
+     "tiiviste": "6f66f8022a93be90"
+    },
+    "nb": {
+     "teksti": "Den er varm om cirka en time.",
+     "tiedosto": "nb/sauna_arvio_60.ogg",
+     "tiiviste": "2bfb0efcff546802"
+    },
+    "en": {
+     "teksti": "It'll be hot in about an hour.",
+     "tiedosto": "en/sauna_arvio_60.ogg",
+     "tiiviste": "8a66b0bb31d97297"
+    }
+   }
+  },
+  "sauna_arvio_yli": {
+   "laji": "sauna",
+   "tila": "tapahtuma",
+   "lahde": "integraatio: saunaoppi.py lause",
+   "tekstit": {
+    "fi": {
+     "teksti": "Se on lämmin yli tunnin kuluttua.",
+     "tiedosto": "fi/sauna_arvio_yli.ogg",
+     "tiiviste": "fdebf11d72295801"
+    },
+    "sv": {
+     "teksti": "Den är varm om över en timme.",
+     "tiedosto": "sv/sauna_arvio_yli.ogg",
+     "tiiviste": "47343e10728d6dbd"
+    },
+    "da": {
+     "teksti": "Den er varm om over en time.",
+     "tiedosto": "da/sauna_arvio_yli.ogg",
+     "tiiviste": "3a5f12ff66465f43"
+    },
+    "nb": {
+     "teksti": "Den er varm om over en time.",
+     "tiedosto": "nb/sauna_arvio_yli.ogg",
+     "tiiviste": "86f69233117a25d1"
+    },
+    "en": {
+     "teksti": "It'll be hot in over an hour.",
+     "tiedosto": "en/sauna_arvio_yli.ogg",
+     "tiiviste": "30e839b655d5d1d7"
+    }
+   }
+  },
+  "sauna_yleensa_10": {
+   "laji": "sauna",
+   "tila": "tapahtuma",
+   "lahde": "integraatio: saunaoppi.py lause",
+   "tekstit": {
+    "fi": {
+     "teksti": "Sauna lämpenee yleensä noin kymmenessä minuutissa.",
+     "tiedosto": "fi/sauna_yleensa_10.ogg",
+     "tiiviste": "081590a9f0691c14"
+    },
+    "sv": {
+     "teksti": "Bastun är oftast varm på cirka 10 minuter.",
+     "tiedosto": "sv/sauna_yleensa_10.ogg",
+     "tiiviste": "b8e017b5ae3c641f"
+    },
+    "da": {
+     "teksti": "Saunaen er normalt varm på cirka 10 minutter.",
+     "tiedosto": "da/sauna_yleensa_10.ogg",
+     "tiiviste": "1a3b9abd2a7315b6"
+    },
+    "nb": {
+     "teksti": "Badstua er normalt varm på cirka 10 minutter.",
+     "tiedosto": "nb/sauna_yleensa_10.ogg",
+     "tiiviste": "5a4b08236dd4a177"
+    },
+    "en": {
+     "teksti": "The sauna usually heats up in about 10 minutes.",
+     "tiedosto": "en/sauna_yleensa_10.ogg",
+     "tiiviste": "6dd56b084f076995"
+    }
+   }
+  },
+  "sauna_yleensa_15": {
+   "laji": "sauna",
+   "tila": "tapahtuma",
+   "lahde": "integraatio: saunaoppi.py lause",
+   "tekstit": {
+    "fi": {
+     "teksti": "Sauna lämpenee yleensä noin viidessätoista minuutissa.",
+     "tiedosto": "fi/sauna_yleensa_15.ogg",
+     "tiiviste": "d703f33a5cd5d496"
+    },
+    "sv": {
+     "teksti": "Bastun är oftast varm på cirka 15 minuter.",
+     "tiedosto": "sv/sauna_yleensa_15.ogg",
+     "tiiviste": "49193416d30fd2b4"
+    },
+    "da": {
+     "teksti": "Saunaen er normalt varm på cirka 15 minutter.",
+     "tiedosto": "da/sauna_yleensa_15.ogg",
+     "tiiviste": "0caf7b70ccc26551"
+    },
+    "nb": {
+     "teksti": "Badstua er normalt varm på cirka 15 minutter.",
+     "tiedosto": "nb/sauna_yleensa_15.ogg",
+     "tiiviste": "3025703011a3fea0"
+    },
+    "en": {
+     "teksti": "The sauna usually heats up in about 15 minutes.",
+     "tiedosto": "en/sauna_yleensa_15.ogg",
+     "tiiviste": "60dd879eabfade41"
+    }
+   }
+  },
+  "sauna_yleensa_20": {
+   "laji": "sauna",
+   "tila": "tapahtuma",
+   "lahde": "integraatio: saunaoppi.py lause",
+   "tekstit": {
+    "fi": {
+     "teksti": "Sauna lämpenee yleensä noin kahdessakymmenessä minuutissa.",
+     "tiedosto": "fi/sauna_yleensa_20.ogg",
+     "tiiviste": "8e8e9a53b463af0e"
+    },
+    "sv": {
+     "teksti": "Bastun är oftast varm på cirka 20 minuter.",
+     "tiedosto": "sv/sauna_yleensa_20.ogg",
+     "tiiviste": "9521da8314029fae"
+    },
+    "da": {
+     "teksti": "Saunaen er normalt varm på cirka 20 minutter.",
+     "tiedosto": "da/sauna_yleensa_20.ogg",
+     "tiiviste": "289a3825a3fcf838"
+    },
+    "nb": {
+     "teksti": "Badstua er normalt varm på cirka 20 minutter.",
+     "tiedosto": "nb/sauna_yleensa_20.ogg",
+     "tiiviste": "59defc3d45d94b16"
+    },
+    "en": {
+     "teksti": "The sauna usually heats up in about 20 minutes.",
+     "tiedosto": "en/sauna_yleensa_20.ogg",
+     "tiiviste": "f171840363ee8078"
+    }
+   }
+  },
+  "sauna_yleensa_25": {
+   "laji": "sauna",
+   "tila": "tapahtuma",
+   "lahde": "integraatio: saunaoppi.py lause",
+   "tekstit": {
+    "fi": {
+     "teksti": "Sauna lämpenee yleensä noin kahdessakymmenessäviidessä minuutissa.",
+     "tiedosto": "fi/sauna_yleensa_25.ogg",
+     "tiiviste": "51e5e11a207d396d"
+    },
+    "sv": {
+     "teksti": "Bastun är oftast varm på cirka 25 minuter.",
+     "tiedosto": "sv/sauna_yleensa_25.ogg",
+     "tiiviste": "74831e23273fe395"
+    },
+    "da": {
+     "teksti": "Saunaen er normalt varm på cirka 25 minutter.",
+     "tiedosto": "da/sauna_yleensa_25.ogg",
+     "tiiviste": "d55c60ec7410380e"
+    },
+    "nb": {
+     "teksti": "Badstua er normalt varm på cirka 25 minutter.",
+     "tiedosto": "nb/sauna_yleensa_25.ogg",
+     "tiiviste": "ecb38ded6e064efe"
+    },
+    "en": {
+     "teksti": "The sauna usually heats up in about 25 minutes.",
+     "tiedosto": "en/sauna_yleensa_25.ogg",
+     "tiiviste": "7e39a02b62a83622"
+    }
+   }
+  },
+  "sauna_yleensa_30": {
+   "laji": "sauna",
+   "ryhma": "sauna",
+   "nimi": "Sauna: yleensä 30 minuuttia",
+   "tila": "tapahtuma",
+   "lahde": "integraatio: saunaoppi.py lause",
+   "tekstit": {
+    "fi": {
+     "teksti": "Sauna lämpenee yleensä noin kolmessakymmenessä minuutissa.",
+     "tiedosto": "fi/sauna_yleensa_30.ogg",
+     "tiiviste": "be5bfcf0f08b8c7e"
+    },
+    "sv": {
+     "teksti": "Bastun är oftast varm på cirka 30 minuter.",
+     "tiedosto": "sv/sauna_yleensa_30.ogg",
+     "tiiviste": "c96c3aad4f152a48"
+    },
+    "da": {
+     "teksti": "Saunaen er normalt varm på cirka 30 minutter.",
+     "tiedosto": "da/sauna_yleensa_30.ogg",
+     "tiiviste": "b36a56e2455201ad"
+    },
+    "nb": {
+     "teksti": "Badstua er normalt varm på cirka 30 minutter.",
+     "tiedosto": "nb/sauna_yleensa_30.ogg",
+     "tiiviste": "4671f41912273947"
+    },
+    "en": {
+     "teksti": "The sauna usually heats up in about 30 minutes.",
+     "tiedosto": "en/sauna_yleensa_30.ogg",
+     "tiiviste": "7d7e344a846d8d8c"
+    }
+   }
+  },
+  "sauna_yleensa_35": {
+   "laji": "sauna",
+   "tila": "tapahtuma",
+   "lahde": "integraatio: saunaoppi.py lause",
+   "tekstit": {
+    "fi": {
+     "teksti": "Sauna lämpenee yleensä noin kolmessakymmenessäviidessä minuutissa.",
+     "tiedosto": "fi/sauna_yleensa_35.ogg",
+     "tiiviste": "108d532fe96c028a"
+    },
+    "sv": {
+     "teksti": "Bastun är oftast varm på cirka 35 minuter.",
+     "tiedosto": "sv/sauna_yleensa_35.ogg",
+     "tiiviste": "f4a63c38e170f685"
+    },
+    "da": {
+     "teksti": "Saunaen er normalt varm på cirka 35 minutter.",
+     "tiedosto": "da/sauna_yleensa_35.ogg",
+     "tiiviste": "d5cf34614a863541"
+    },
+    "nb": {
+     "teksti": "Badstua er normalt varm på cirka 35 minutter.",
+     "tiedosto": "nb/sauna_yleensa_35.ogg",
+     "tiiviste": "8fdd613d91a85f39"
+    },
+    "en": {
+     "teksti": "The sauna usually heats up in about 35 minutes.",
+     "tiedosto": "en/sauna_yleensa_35.ogg",
+     "tiiviste": "5dd5938a4ffd9238"
+    }
+   }
+  },
+  "sauna_yleensa_40": {
+   "laji": "sauna",
+   "tila": "tapahtuma",
+   "lahde": "integraatio: saunaoppi.py lause",
+   "tekstit": {
+    "fi": {
+     "teksti": "Sauna lämpenee yleensä noin neljässäkymmenessä minuutissa.",
+     "tiedosto": "fi/sauna_yleensa_40.ogg",
+     "tiiviste": "4d6162d771953d5a"
+    },
+    "sv": {
+     "teksti": "Bastun är oftast varm på cirka 40 minuter.",
+     "tiedosto": "sv/sauna_yleensa_40.ogg",
+     "tiiviste": "4a97c490a1a7012a"
+    },
+    "da": {
+     "teksti": "Saunaen er normalt varm på cirka 40 minutter.",
+     "tiedosto": "da/sauna_yleensa_40.ogg",
+     "tiiviste": "859df0f71f845339"
+    },
+    "nb": {
+     "teksti": "Badstua er normalt varm på cirka 40 minutter.",
+     "tiedosto": "nb/sauna_yleensa_40.ogg",
+     "tiiviste": "e43ced01c4097bf9"
+    },
+    "en": {
+     "teksti": "The sauna usually heats up in about 40 minutes.",
+     "tiedosto": "en/sauna_yleensa_40.ogg",
+     "tiiviste": "97c99218aa000228"
+    }
+   }
+  },
+  "sauna_yleensa_45": {
+   "laji": "sauna",
+   "tila": "tapahtuma",
+   "lahde": "integraatio: saunaoppi.py lause",
+   "tekstit": {
+    "fi": {
+     "teksti": "Sauna lämpenee yleensä noin neljässäkymmenessäviidessä minuutissa.",
+     "tiedosto": "fi/sauna_yleensa_45.ogg",
+     "tiiviste": "126c8ecfb3c69d77"
+    },
+    "sv": {
+     "teksti": "Bastun är oftast varm på cirka 45 minuter.",
+     "tiedosto": "sv/sauna_yleensa_45.ogg",
+     "tiiviste": "8f006b3568cacb31"
+    },
+    "da": {
+     "teksti": "Saunaen er normalt varm på cirka 45 minutter.",
+     "tiedosto": "da/sauna_yleensa_45.ogg",
+     "tiiviste": "bdf408aa6ec0422f"
+    },
+    "nb": {
+     "teksti": "Badstua er normalt varm på cirka 45 minutter.",
+     "tiedosto": "nb/sauna_yleensa_45.ogg",
+     "tiiviste": "f5fea99db623d443"
+    },
+    "en": {
+     "teksti": "The sauna usually heats up in about 45 minutes.",
+     "tiedosto": "en/sauna_yleensa_45.ogg",
+     "tiiviste": "938a3fde64332e1d"
+    }
+   }
+  },
+  "sauna_yleensa_50": {
+   "laji": "sauna",
+   "tila": "tapahtuma",
+   "lahde": "integraatio: saunaoppi.py lause",
+   "tekstit": {
+    "fi": {
+     "teksti": "Sauna lämpenee yleensä noin viidessäkymmenessä minuutissa.",
+     "tiedosto": "fi/sauna_yleensa_50.ogg",
+     "tiiviste": "4b7e67f8a7e5736d"
+    },
+    "sv": {
+     "teksti": "Bastun är oftast varm på cirka 50 minuter.",
+     "tiedosto": "sv/sauna_yleensa_50.ogg",
+     "tiiviste": "34caed53aaa11919"
+    },
+    "da": {
+     "teksti": "Saunaen er normalt varm på cirka 50 minutter.",
+     "tiedosto": "da/sauna_yleensa_50.ogg",
+     "tiiviste": "1425d4d467f11c5e"
+    },
+    "nb": {
+     "teksti": "Badstua er normalt varm på cirka 50 minutter.",
+     "tiedosto": "nb/sauna_yleensa_50.ogg",
+     "tiiviste": "fce9546ef983e367"
+    },
+    "en": {
+     "teksti": "The sauna usually heats up in about 50 minutes.",
+     "tiedosto": "en/sauna_yleensa_50.ogg",
+     "tiiviste": "48b9615243bb5b44"
+    }
+   }
+  },
+  "sauna_yleensa_55": {
+   "laji": "sauna",
+   "tila": "tapahtuma",
+   "lahde": "integraatio: saunaoppi.py lause",
+   "tekstit": {
+    "fi": {
+     "teksti": "Sauna lämpenee yleensä noin viidessäkymmenessäviidessä minuutissa.",
+     "tiedosto": "fi/sauna_yleensa_55.ogg",
+     "tiiviste": "193f888334c1a6a0"
+    },
+    "sv": {
+     "teksti": "Bastun är oftast varm på cirka 55 minuter.",
+     "tiedosto": "sv/sauna_yleensa_55.ogg",
+     "tiiviste": "346dd396a8025a7f"
+    },
+    "da": {
+     "teksti": "Saunaen er normalt varm på cirka 55 minutter.",
+     "tiedosto": "da/sauna_yleensa_55.ogg",
+     "tiiviste": "06a06c138c09ad82"
+    },
+    "nb": {
+     "teksti": "Badstua er normalt varm på cirka 55 minutter.",
+     "tiedosto": "nb/sauna_yleensa_55.ogg",
+     "tiiviste": "f4d7e642022fb3ae"
+    },
+    "en": {
+     "teksti": "The sauna usually heats up in about 55 minutes.",
+     "tiedosto": "en/sauna_yleensa_55.ogg",
+     "tiiviste": "433d063072998289"
+    }
+   }
+  },
+  "sauna_yleensa_60": {
+   "laji": "sauna",
+   "tila": "tapahtuma",
+   "lahde": "integraatio: saunaoppi.py lause",
+   "tekstit": {
+    "fi": {
+     "teksti": "Sauna lämpenee yleensä noin tunnissa.",
+     "tiedosto": "fi/sauna_yleensa_60.ogg",
+     "tiiviste": "7463339ebb713b2b"
+    },
+    "sv": {
+     "teksti": "Bastun är oftast varm på cirka en timme.",
+     "tiedosto": "sv/sauna_yleensa_60.ogg",
+     "tiiviste": "bccbbc8096dab2dd"
+    },
+    "da": {
+     "teksti": "Saunaen er normalt varm på cirka en time.",
+     "tiedosto": "da/sauna_yleensa_60.ogg",
+     "tiiviste": "0fdb4e57ad9ac4e7"
+    },
+    "nb": {
+     "teksti": "Badstua er normalt varm på cirka en time.",
+     "tiedosto": "nb/sauna_yleensa_60.ogg",
+     "tiiviste": "0f31bb3c98363f1f"
+    },
+    "en": {
+     "teksti": "The sauna usually heats up in about an hour.",
+     "tiedosto": "en/sauna_yleensa_60.ogg",
+     "tiiviste": "f07db78d24c48947"
+    }
+   }
+  },
+  "sauna_viisi": {
+   "laji": "sauna",
+   "ryhma": "sauna",
+   "nimi": "Sauna: viisi minuuttia",
+   "tila": "tapahtuma",
+   "lahde": "integraatio: saunaoppi.py lause",
+   "tekstit": {
+    "fi": {
+     "teksti": "Sauna on lämmin noin viiden minuutin kuluttua.",
+     "tiedosto": "fi/sauna_viisi.ogg",
+     "tiiviste": "f0d785ae84064b61"
+    },
+    "sv": {
+     "teksti": "Bastun är varm om cirka fem minuter.",
+     "tiedosto": "sv/sauna_viisi.ogg",
+     "tiiviste": "8c62aedf2968a73a"
+    },
+    "da": {
+     "teksti": "Saunaen er varm om cirka fem minutter.",
+     "tiedosto": "da/sauna_viisi.ogg",
+     "tiiviste": "2fa84a48e188a7a8"
+    },
+    "nb": {
+     "teksti": "Badstua er varm om cirka fem minutter.",
+     "tiedosto": "nb/sauna_viisi.ogg",
+     "tiiviste": "2fee59bc0ebdbad8"
+    },
+    "en": {
+     "teksti": "The sauna will be hot in about five minutes.",
+     "tiedosto": "en/sauna_viisi.ogg",
+     "tiiviste": "ba96ea8cf3747997"
+    }
+   }
+  },
+  "sauna_yksi": {
+   "laji": "sauna",
+   "tila": "tapahtuma",
+   "lahde": "integraatio: saunaoppi.py lause",
+   "tekstit": {
+    "fi": {
+     "teksti": "Sauna on lämmin noin minuutin kuluttua.",
+     "tiedosto": "fi/sauna_yksi.ogg",
+     "tiiviste": "7da6cf9f75df699a"
+    },
+    "sv": {
+     "teksti": "Bastun är varm om cirka en minut.",
+     "tiedosto": "sv/sauna_yksi.ogg",
+     "tiiviste": "4671d1335373d23f"
+    },
+    "da": {
+     "teksti": "Saunaen er varm om cirka et minut.",
+     "tiedosto": "da/sauna_yksi.ogg",
+     "tiiviste": "8bc55bb08cc4bdb3"
+    },
+    "nb": {
+     "teksti": "Badstua er varm om cirka ett minutt.",
+     "tiedosto": "nb/sauna_yksi.ogg",
+     "tiiviste": "a31e84437726e2a6"
+    },
+    "en": {
+     "teksti": "The sauna will be hot in about a minute.",
+     "tiedosto": "en/sauna_yksi.ogg",
+     "tiiviste": "ed4259bad10b54fb"
     }
    }
   },
@@ -1049,6 +1856,304 @@
      "teksti": "Do not use the lift!",
      "tiedosto": "en/hissi.ogg",
      "tiiviste": "c1340eb91fd428cd"
+    }
+   }
+  },
+  "sahko_halpa_pian": {
+   "laji": "muu",
+   "ryhma": "sahko",
+   "nimi": "Sähkö halpenee tunnin päästä",
+   "tila": "tapahtuma",
+   "lahde": "palvelin: hintakuulutus",
+   "tekstit": {
+    "fi": {
+     "teksti": "Tunnin päästä sähkö on selvästi halvempaa.",
+     "tiedosto": "fi/sahko_halpa_pian.ogg",
+     "tiiviste": "c583733f8aecfc5d"
+    },
+    "sv": {
+     "teksti": "Om en timme blir elen klart billigare.",
+     "tiedosto": "sv/sahko_halpa_pian.ogg",
+     "tiiviste": "e3179f7e80c99694"
+    },
+    "da": {
+     "teksti": "Om en time bliver strømmen klart billigere.",
+     "tiedosto": "da/sahko_halpa_pian.ogg",
+     "tiiviste": "d1f1047704d1bd10"
+    },
+    "nb": {
+     "teksti": "Om en time blir strømmen klart billigere.",
+     "tiedosto": "nb/sahko_halpa_pian.ogg",
+     "tiiviste": "c1c9fc106b5ff5ce"
+    },
+    "en": {
+     "teksti": "Electricity will be much cheaper in an hour.",
+     "tiedosto": "en/sahko_halpa_pian.ogg",
+     "tiiviste": "f3cc17fc95415e0d"
+    }
+   }
+  },
+  "sahko_halpa_nyt": {
+   "laji": "muu",
+   "ryhma": "sahko",
+   "nimi": "Sähkö on nyt halpaa",
+   "tila": "tapahtuma",
+   "lahde": "palvelin: hintakuulutus",
+   "tekstit": {
+    "fi": {
+     "teksti": "Sähkö on nyt selvästi halvempaa.",
+     "tiedosto": "fi/sahko_halpa_nyt.ogg",
+     "tiiviste": "2a8b8ef6037980a6"
+    },
+    "sv": {
+     "teksti": "Elen är klart billigare nu.",
+     "tiedosto": "sv/sahko_halpa_nyt.ogg",
+     "tiiviste": "d9928a6d4abc35de"
+    },
+    "da": {
+     "teksti": "Strømmen er klart billigere nu.",
+     "tiedosto": "da/sahko_halpa_nyt.ogg",
+     "tiiviste": "326a8ea5aba780c1"
+    },
+    "nb": {
+     "teksti": "Strømmen er klart billigere nå.",
+     "tiedosto": "nb/sahko_halpa_nyt.ogg",
+     "tiiviste": "debfb4ddba0e85b3"
+    },
+    "en": {
+     "teksti": "Electricity is much cheaper now.",
+     "tiedosto": "en/sahko_halpa_nyt.ogg",
+     "tiiviste": "d63f9828dcdd4042"
+    }
+   }
+  },
+  "sahko_kallis_pian": {
+   "laji": "muu",
+   "ryhma": "sahko",
+   "nimi": "Sähkö kallistuu tunnin päästä",
+   "tila": "tapahtuma",
+   "lahde": "palvelin: hintakuulutus",
+   "tekstit": {
+    "fi": {
+     "teksti": "Tunnin päästä sähkö on erittäin kallista.",
+     "tiedosto": "fi/sahko_kallis_pian.ogg",
+     "tiiviste": "51261b9083b51fa3"
+    },
+    "sv": {
+     "teksti": "Om en timme blir elen mycket dyr.",
+     "tiedosto": "sv/sahko_kallis_pian.ogg",
+     "tiiviste": "632c14ec37a927e0"
+    },
+    "da": {
+     "teksti": "Om en time bliver strømmen meget dyr.",
+     "tiedosto": "da/sahko_kallis_pian.ogg",
+     "tiiviste": "511f078016b95fe7"
+    },
+    "nb": {
+     "teksti": "Om en time blir strømmen svært dyr.",
+     "tiedosto": "nb/sahko_kallis_pian.ogg",
+     "tiiviste": "1a9768298edbf660"
+    },
+    "en": {
+     "teksti": "Electricity will be very expensive in an hour.",
+     "tiedosto": "en/sahko_kallis_pian.ogg",
+     "tiiviste": "a312aff2f104f610"
+    }
+   }
+  },
+  "sahko_kallis_nyt": {
+   "laji": "muu",
+   "ryhma": "sahko",
+   "nimi": "Sähkö on nyt kallista",
+   "tila": "tapahtuma",
+   "lahde": "palvelin: hintakuulutus",
+   "tekstit": {
+    "fi": {
+     "teksti": "Sähkö on nyt erittäin kallista.",
+     "tiedosto": "fi/sahko_kallis_nyt.ogg",
+     "tiiviste": "75458be49d356e91"
+    },
+    "sv": {
+     "teksti": "Elen är mycket dyr nu.",
+     "tiedosto": "sv/sahko_kallis_nyt.ogg",
+     "tiiviste": "a663a44af15a4131"
+    },
+    "da": {
+     "teksti": "Strømmen er meget dyr nu.",
+     "tiedosto": "da/sahko_kallis_nyt.ogg",
+     "tiiviste": "a34dc0f2e22b206b"
+    },
+    "nb": {
+     "teksti": "Strømmen er svært dyr nå.",
+     "tiedosto": "nb/sahko_kallis_nyt.ogg",
+     "tiiviste": "16ff1657b516c836"
+    },
+    "en": {
+     "teksti": "Electricity is very expensive now.",
+     "tiedosto": "en/sahko_kallis_nyt.ogg",
+     "tiiviste": "ed86f2b32c6d747e"
+    }
+   }
+  },
+  "sahko_halpa_yo": {
+   "laji": "muu",
+   "ryhma": "sahko",
+   "nimi": "Sähkö on halpaa ensi yönä",
+   "tila": "tapahtuma",
+   "lahde": "palvelin: hintakuulutus",
+   "tekstit": {
+    "fi": {
+     "teksti": "Ensi yönä sähkö on selvästi halvempaa.",
+     "tiedosto": "fi/sahko_halpa_yo.ogg",
+     "tiiviste": "0da2b2132e4b8fc7"
+    },
+    "sv": {
+     "teksti": "I natt blir elen klart billigare.",
+     "tiedosto": "sv/sahko_halpa_yo.ogg",
+     "tiiviste": "1db0ae93e5784da4"
+    },
+    "da": {
+     "teksti": "I nat bliver strømmen klart billigere.",
+     "tiedosto": "da/sahko_halpa_yo.ogg",
+     "tiiviste": "895d3633d8dd4637"
+    },
+    "nb": {
+     "teksti": "I natt blir strømmen klart billigere.",
+     "tiedosto": "nb/sahko_halpa_yo.ogg",
+     "tiiviste": "2fe7b83b14f9b7db"
+    },
+    "en": {
+     "teksti": "Electricity will be much cheaper overnight.",
+     "tiedosto": "en/sahko_halpa_yo.ogg",
+     "tiiviste": "31fc7bdfd7339a1f"
+    }
+   }
+  },
+  "sahko_muista_pesukone": {
+   "laji": "muu",
+   "tila": "tapahtuma",
+   "lahde": "palvelin: hintakuulutus",
+   "tekstit": {
+    "fi": {
+     "teksti": "Muista pesukone.",
+     "tiedosto": "fi/sahko_muista_pesukone.ogg",
+     "tiiviste": "8dcd9a755dda9cab"
+    },
+    "sv": {
+     "teksti": "Kom ihåg tvättmaskinen.",
+     "tiedosto": "sv/sahko_muista_pesukone.ogg",
+     "tiiviste": "9816dbe316940452"
+    },
+    "da": {
+     "teksti": "Husk vaskemaskinen.",
+     "tiedosto": "da/sahko_muista_pesukone.ogg",
+     "tiiviste": "04326545b47089c3"
+    },
+    "nb": {
+     "teksti": "Husk vaskemaskinen.",
+     "tiedosto": "nb/sahko_muista_pesukone.ogg",
+     "tiiviste": "c8c932ca1204c0c9"
+    },
+    "en": {
+     "teksti": "Remember the washing machine.",
+     "tiedosto": "en/sahko_muista_pesukone.ogg",
+     "tiiviste": "ed55a8f99a8e09fc"
+    }
+   }
+  },
+  "sahko_muista_astianpesukone": {
+   "laji": "muu",
+   "tila": "tapahtuma",
+   "lahde": "palvelin: hintakuulutus",
+   "tekstit": {
+    "fi": {
+     "teksti": "Muista astianpesukone.",
+     "tiedosto": "fi/sahko_muista_astianpesukone.ogg",
+     "tiiviste": "2aa29f55c28679ba"
+    },
+    "sv": {
+     "teksti": "Kom ihåg diskmaskinen.",
+     "tiedosto": "sv/sahko_muista_astianpesukone.ogg",
+     "tiiviste": "6727628e750fed8a"
+    },
+    "da": {
+     "teksti": "Husk opvaskemaskinen.",
+     "tiedosto": "da/sahko_muista_astianpesukone.ogg",
+     "tiiviste": "c68ec163d9d87a33"
+    },
+    "nb": {
+     "teksti": "Husk oppvaskmaskinen.",
+     "tiedosto": "nb/sahko_muista_astianpesukone.ogg",
+     "tiiviste": "c683b7308887b88d"
+    },
+    "en": {
+     "teksti": "Remember the dishwasher.",
+     "tiedosto": "en/sahko_muista_astianpesukone.ogg",
+     "tiiviste": "65c1a47d7e1a0416"
+    }
+   }
+  },
+  "sahko_muista_auto": {
+   "laji": "muu",
+   "tila": "tapahtuma",
+   "lahde": "palvelin: hintakuulutus",
+   "tekstit": {
+    "fi": {
+     "teksti": "Muista auton lataus.",
+     "tiedosto": "fi/sahko_muista_auto.ogg",
+     "tiiviste": "f28f784a1a15ad90"
+    },
+    "sv": {
+     "teksti": "Kom ihåg att ladda bilen.",
+     "tiedosto": "sv/sahko_muista_auto.ogg",
+     "tiiviste": "6fff0a0798c1cf25"
+    },
+    "da": {
+     "teksti": "Husk at lade bilen op.",
+     "tiedosto": "da/sahko_muista_auto.ogg",
+     "tiiviste": "32fcdfef0aa65452"
+    },
+    "nb": {
+     "teksti": "Husk å lade bilen.",
+     "tiedosto": "nb/sahko_muista_auto.ogg",
+     "tiiviste": "603ff4d95ab20489"
+    },
+    "en": {
+     "teksti": "Remember to charge the car.",
+     "tiedosto": "en/sahko_muista_auto.ogg",
+     "tiiviste": "ca3380d2069a0826"
+    }
+   }
+  },
+  "sahko_siirra": {
+   "laji": "muu",
+   "tila": "tapahtuma",
+   "lahde": "palvelin: hintakuulutus",
+   "tekstit": {
+    "fi": {
+     "teksti": "Käynnistä koneet myöhemmin, jos voit.",
+     "tiedosto": "fi/sahko_siirra.ogg",
+     "tiiviste": "887bdb225b4ce3d0"
+    },
+    "sv": {
+     "teksti": "Starta maskinerna senare om du kan.",
+     "tiedosto": "sv/sahko_siirra.ogg",
+     "tiiviste": "8187f63b939ffb6d"
+    },
+    "da": {
+     "teksti": "Start maskinerne senere, hvis du kan.",
+     "tiedosto": "da/sahko_siirra.ogg",
+     "tiiviste": "6118c2b8be3da615"
+    },
+    "nb": {
+     "teksti": "Start maskinene senere hvis du kan.",
+     "tiedosto": "nb/sahko_siirra.ogg",
+     "tiiviste": "075df67b65af45fc"
+    },
+    "en": {
+     "teksti": "Run your appliances later if you can.",
+     "tiedosto": "en/sahko_siirra.ogg",
+     "tiiviste": "75b0375412fbb8f5"
     }
    }
   }

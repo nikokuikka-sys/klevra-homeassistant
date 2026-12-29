@@ -35,7 +35,7 @@ class Lisaosa:
         self.avain, self.rajapinta, self.pyynnot, self.viive, self.wav_koodi = AVAIN, 1, [], 0, 200
         self.bt, self.varoitus, self.torjuu, self.kunto = None, None, False, None
         self.versio, self.siirto, self.laji = "0.3.1", None, "haku"         # siirto None = vanha lisäosa: osoitetta ei ole
-        self.on_jo = False
+        self.on_jo, self.piilossa = False, []
         self.sointi = False                       # False = vanhempi kuin 0.4.0
         self.sovittimet = [{"tunnus": "hci0", "paalla": True, "huomautus": None}]
         self.aanet, self.valmiit, self.kokeiluvirhe, self.puhuttava = True, set(), None, True        # aanet False = vanha lisäosa: 404 ei_loydy
@@ -59,7 +59,8 @@ class Lisaosa:
         if polku == "/aanet" and self.aanet:
             return web.json_response({"kieli": p.query["kieli"], "kielet": ["fi", "sv"], "aanet": [
                 {"avain": a, "ryhma": r, "ryhman_nimi": n, "nimi": t, "laji": laji, "teksti": t + ".", **({"puhuttava": f"Tämä on palohälytyksen testi. {t}." if laji == "palo" else t + "."} if self.puhuttava else {}),
-                 "valmis": a in self.valmiit} for a, r, n, t, laji in AANET]})
+                 "valmis": a in self.valmiit} for a, r, n, t, laji in AANET],
+                "piilossa": [{"avain": a, "laji": "muu", "teksti": t, "valmis": a in self.valmiit} for a, t in self.piilossa]})
         if self.aanet and polku.endswith("/kokeile") and (p.query.get("aani") or not aani and runko and json.loads(runko).get("aani")):
             if self.kokeiluvirhe:
                 return web.json_response({"virhe": {"koodi": self.kokeiluvirhe, "viesti": "Kaiuttimessa on kuulutus käynnissä.", "ohje": None}}, status=409)
@@ -68,7 +69,8 @@ class Lisaosa:
                                                   "kaiuttimet": [{"tunnus": "k_1", "nimi": "Koe", "kuuluu": True, "syy": None, "selite": None}]}})
         if polku == "/kuulutus":
             avain = not aani and self.aanet and json.loads(runko).get("avain")
-            if avain and avain not in self.valmiit and json.loads(runko)["laji"] != "palo":
+            monta = [] if aani else json.loads(runko).get("avaimet") or []
+            if (avain and avain not in self.valmiit or set(monta) - set(self.valmiit)) and json.loads(runko)["laji"] != "palo":
                 return web.json_response({"virhe": {"koodi": "aani_puuttuu", "viesti": "Ääntä ei ole.", "ohje": None}}, status=409)
             if aani and self.wav_koodi != 200:
                 return web.json_response({"virhe": {"koodi": "vaara_pyynto", "viesti": "Ei käy.", "ohje": None}}, status=self.wav_koodi)
@@ -1051,14 +1053,15 @@ async def test_sauna_asetus_ja_hiljaiset_tunnit(hass, sauna, monkeypatch):
     nyt = dt.now()
     monkeypatch.setattr(dt, "now", lambda *_a: nyt.replace(hour=23, minute=30))
     ok, r = await aja(t, "kaiuttimet_asetukset", hiljaiset={"alku": "23:00", "loppu": "07:00"})
-    assert ok and r["asetukset"] == {"sauna_kaikkiin": True, "hiljaiset": {"alku": "23:00", "loppu": "07:00"}, "tapahtumat": []} and await soi() == 0
+    assert ok and r["asetukset"] == {"sauna_kaikkiin": True, "hiljaiset": {"alku": "23:00", "loppu": "07:00"}, "tapahtumat": [],
+                                         "kuulutustaso": None, "soittimet": {}, "katselun_aikana": False, "kuulutuskieli": "fi"} and await soi() == 0
     monkeypatch.setattr(dt, "now", lambda *_a: nyt.replace(hour=12, minute=0))
     assert await soi() == 1
     assert (await aja(t, "kaiuttimet_asetukset", sauna_kaikkiin=False))[0] and await soi() == 0
     # Tallentuu, ja näkyy tilassa.
     uusi = K.Kaiuttimet(hass)
     await uusi.lataa()
-    assert uusi.asetukset == {"sauna_kaikkiin": False, "hiljaiset": {"alku": "23:00", "loppu": "07:00"}, "tapahtumat": []}
+    assert uusi.asetukset == {**K.OLETUKSET, "sauna_kaikkiin": False}
     assert (await aja(t, "kaiuttimet_tila"))[1]["kaiuttimet_tila"]["asetukset"]["sauna_kaikkiin"] is False
     for huono in ({}, {"sauna_kaikkiin": "ei"}, {"hiljaiset": {"alku": "25:00", "loppu": "07:00"}}, {"sauna_kaikkiin": True, "muu": 1}):
         assert (await aja(t, "kaiuttimet_asetukset", **huono))[1]["syy"] == "vaara_pyynto"
