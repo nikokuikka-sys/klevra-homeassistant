@@ -405,3 +405,33 @@ async def test_nousu_paattyy_tayteen_hitaalla_yhteydella(talo, monkeypatch):
     await talo.odota(talo.laji)
     await talo.odota(talo.loppui)
     assert talo.hass.states.get(talo.olo).attributes["volume_level"] == .25
+
+
+@pytest.mark.parametrize("vika", [False, True])
+async def test_boksi_ei_kaynnisty_kotiin_tullessa(talo, vika):
+    b = talo.boksi()
+    talo.ma_vika = vika
+    await talo.ota(aloitus="heti", kohteet=[{"id": talo.olo, "taso": 25}, {"id": b, "taso": 25}])
+    await talo.lahde()
+    await talo.saavu()
+    if vika:                                                           # ei tiedetä, mikä on televisio
+        assert await talo.hiljaa() == "ei_vastaa"
+        return
+    await talo.odota(lambda: talo.hass.states.get(talo.olo).state == "playing")
+    assert b not in {x[1] for x in talo.kutsut}
+
+
+async def test_pelkka_boksi_kotiin_tullessa(talo):
+    await talo.ota(aloitus="heti", kohteet=[{"id": talo.boksi(), "taso": 25}])
+    await talo.lahde()
+    await talo.saavu()
+    assert await talo.hiljaa() == "televisio"
+
+
+async def test_lahto_jattaa_muun_sovelluksen(talo):
+    """Boksissa katsotaan elokuvaa: Music Assistantin rivi soi, mutta lähde on muu sovellus."""
+    b = talo.boksi()
+    await talo.tee("lahto_tallenna", pysayta=True)
+    talo.tila(b, "playing", app_id="com.elokuvat"), talo.tila(talo.olo, "playing"), talo.tila(talo.kei, "playing", app_id="line_in")
+    await talo.o._lahto_pysayta()
+    assert talo.nimet("media_stop") == [("media_stop", talo.olo, {})]

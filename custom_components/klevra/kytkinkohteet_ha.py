@@ -21,7 +21,7 @@ from homeassistant.core import callback
 from homeassistant.helpers.event import async_track_time_interval
 from homeassistant.helpers.storage import Store
 
-from . import kytkinkohteet as K, kytkinkuuntelu as KK, kytkinoppi as O, poissalaitteet as P, suojatut, tilannemusiikki as TM, viisinappi as V
+from . import kytkinkohteet as K, kytkinkuuntelu as KK, kytkinoppi as O, musiikkisoitin as MS, poissalaitteet as P, suojatut, tilannemusiikki as TM, viisinappi as V
 from .musiikkiajastus import AjastusVirhe
 
 _LOGGER = logging.getLogger(__name__)
@@ -147,9 +147,8 @@ class KytkinKohteet:
             m = TM.puhdista(t.get("musiikki") if isinstance(t, dict) else None)
         except AjastusVirhe as e:
             raise K.KohdeVirhe(str(e)) from None
-        o = self._soittaja()
         for e in TM.kaiuttimet(m):
-            if suojatut.estaa(self.hass, e, "play_media" if m["teko"] == "soita" else "media_stop") or o is not None and o._on_tv(e):
+            if suojatut.estaa(self.hass, e, "play_media" if m["teko"] == "soita" else "media_stop") or MS.on_tv(self.hass, e):
                 raise K.KohdeVirhe("sisalto_kielletty", kohde=e)
         return m
 
@@ -538,7 +537,9 @@ class KytkinKohteet:
                 raise K.KohdeVirhe("halytys_valot")       # 🚨 hälytyksen valoihin ei kosketa
             idt = self._valot(valot)
             tilat = [s for s in map(self.hass.states.get, idt) if s is not None and s.state not in SULJETTU]
-            if not tilat:
+            if not tilat:                       # valot ilman virtaa: musiikki pysähtyy silti
+                if idt and valot.get("musiikki"):
+                    await self._musiikki_pois(valot)
                 raise K.KohdeVirhe("laite_ei_tavoitettavissa" if idt else "kohdetta_ei_loydy")
             mika, m = json.dumps(valot, sort_keys=True), self.ennen.get(tunnus)
             m = m if m is not None and m.get("mika") == mika and valot["palautus_min"] and 0 <= time.time() - m["aika"] <= valot["palautus_min"] * 60 else None

@@ -6892,6 +6892,7 @@ class Hallinta:
         o = self.hass.data.get("klevra_musiikkiajastus")
         if o is None:
             raise Hylatty("ajastus_ei_kaytossa")
+        await o.televisiot()
         return {"musiikkiajastus": self._jaetut_tunnistimet(o.kuvaus())}
 
     def _jaetut_tunnistimet(self, v):
@@ -6900,7 +6901,8 @@ class Hallinta:
         t = v["tulo"]
         if t is not None:                                          # jako on voitu poistaa tallennuksen jälkeen
             t = {**t, "tunnistin": t["tunnistin"] if t["tunnistin"] and self.jaettu(t["tunnistin"]) else None, "kohteet": [x for x in t["kohteet"] if self.jaettu(x["id"])]}
-        return {**v, "tulo": t, "tunnistimet": [x for x in v["tunnistimet"] if self.jaettu(x["id"])]}
+        return {**v, "tulo": t, "tunnistimet": [x for x in v["tunnistimet"] if self.jaettu(x["id"])],
+                "televisiot": None if v["televisiot"] is None else [e for e in v["televisiot"] if self.jaettu(e)]}
 
     # ── 🕘 Ajastusten seuranta (ajastusseuranta_ha.py) ja Shellyn omat ajastukset (shellyajastukset.py) ──
 

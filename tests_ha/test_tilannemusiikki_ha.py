@@ -180,13 +180,105 @@ async def test_kaiutin_ei_vastaa(talo):
     assert talo.palaa(VALO) and not talo.o.ilmoitukset
 
 
-async def test_televisiota_ei_kaynnisteta(talo):
-    talo.tila(talo.kei, device_class="tv")
+@pytest.mark.parametrize("tapa", ["mac", "cast", "malli"])
+async def test_televisiota_ei_kaynnisteta(talo, tapa):
+    """🔴 Music Assistantin rivi on aina «speaker»: boksi tunnistetaan saman laitteen Android TV -rivistä, Cast-tunnuksesta tai mallista."""
+    if tapa == "cast":
+        b = talo.boksi(rivi=False, cast="0" * 31 + "1")
+        reg = er.async_get(talo.hass)
+        c = reg.async_get_or_create("media_player", "cast", "00000000-0000-0000-0000-000000000001", suggested_object_id="boksin_cast")
+        reg.async_update_entity(c.entity_id, device_class="tv")
+    else:
+        b = talo.boksi(rivi=tapa == "mac", malli="Streamer" if tapa == "mac" else "Google TV Streamer")
+    await talo.soimaan(kohteet=[{"id": talo.olo, "taso": 25}, {"id": b, "taso": 25}])
+    assert talo.palaa(VALO) and talo.soiko(talo.olo) and b not in {x[1] for x in talo.kutsut}
+    await talo.tilanne(talo.musiikki(kohteet=[{"id": b, "taso": 25}]), valot=(), tunnus="42")
+    await talo.paina(tunnus="42", saanto="kohde_b")
+    await talo.odota(lambda: talo.o.m.tilanteet["42"]["syy"] == "televisio")
+    assert b not in {x[1] for x in talo.kutsut} and not talo.soiko(b)
+
+
+async def test_ei_tiedeta_televisiota(talo):
+    talo.ma_vika = True
+    await talo.tilanne(talo.musiikki())
+    await talo.paina()
+    await talo.odota(lambda: talo.o.m.tilanteet["41"]["syy"] == "ei_vastaa")
+    assert talo.palaa(VALO) and not talo.nimet("play")
+
+
+async def test_television_oma_rivi_ei_kelpaa(talo):
+    talo.boksi()
     with pytest.raises(K.KohdeVirhe, match="sisalto_kielletty"):
-        await talo.tilanne(talo.musiikki())
-    assert await talo.tm("soita", talo.musiikki()) == "soi"             # suoraan pyydettynäkin televisio jää pois
-    await talo.odota(lambda: talo.soiko(talo.olo))
-    assert not talo.soiko(talo.kei) and talo.kei not in {x[1] for x in talo.kutsut}
+        await talo.tilanne(talo.musiikki(kohteet=[{"id": "media_player.boksin_tv", "taso": 20}]))
+
+
+async def test_muu_sovellus_jatkuu(talo):
+    """🔴 Valot pois elokuvaa varten ei pysäytä elokuvaa: ei pysäytystä, irrotusta eikä jonon siirtoa."""
+    b = talo.boksi()
+    talo.tila(b, "playing", app_id="com.elokuvat", group_members=[b, talo.kei]), talo.tila(talo.kei, "playing", app_id="com.elokuvat", group_members=[b, talo.kei]), talo.tila(talo.olo, "playing")
+    talo.hass.states.async_set(VALO, "on", talo.hass.states.get(VALO).attributes)
+    assert (await talo.paina(saanto="kohde_s", teko="sammuta", valot={"huoneet": None, "pois": [], "palautus_min": 60, "musiikki": True}))["ok"]
+    assert not talo.palaa(VALO) and talo.kutsut == [("media_stop", talo.olo, {})] and talo.soiko(b)
+
+
+async def test_oma_jono_jai_muun_sovelluksen_alle(talo):
+    """Tilanteen jono on yhä boksissa tallessa, mutta siinä soi jo muu sovellus."""
+    await talo.soimaan()
+    await talo.odota(talo.loppui)
+    talo.tila(talo.olo, app_id="line_in"), talo.tila(talo.kei, app_id="line_in")
+    assert await talo.tm("pysayta") == "ei_soinut" and talo.soiko(talo.olo)
+
+
+async def test_jonoa_ei_saatu_muistiin(talo):
+    """🔴 Epävarma ei ole oma: seurannan aikana vaihtunut musiikki jää soimaan."""
+    talo.jono_vika = True
+    await talo.tilanne(talo.musiikki(voimistuu=True))
+    await talo.paina()
+    await talo.odota(lambda: talo.o.m.tilanteet["41"]["laji"] == "musiikki")
+    assert talo.o._soitot and await talo.tm("pysayta") == "ei_soinut" and talo.soiko(talo.olo) and not talo.nimet("media_stop")
+
+
+async def test_kolmas_huone_jatkaa(talo):
+    """Johtaja hiljenee, ja Home Assistant näyttää siirron jälkeen vielä vanhan ryhmän: kolmas huone liitetään silti."""
+    reg = er.async_get(talo.hass)
+    ma = talo.hass.config_entries.async_entries("music_assistant")[0]
+    kyl = reg.async_get_or_create("media_player", "music_assistant", "kyl", suggested_object_id="kylpy", config_entry=ma).entity_id
+    talo.hass.states.async_set(kyl, "idle", dict(talo.hass.states.get(talo.olo).attributes))
+    r = [talo.olo, talo.kei, kyl]
+    for e in r:
+        talo.tila(e, "playing", group_members=r)
+
+    async def myohassa(c):
+        talo.kutsut.append(("siirra", c.data["entity_id"], {}))
+    talo.hass.services.async_register("music_assistant", "transfer_queue", myohassa)
+    await talo.o.musiikki_pois([talo.olo])
+    assert ("join", talo.kei, {"group_members": [kyl]}) in talo.kutsut
+
+
+async def test_valoilla_ei_virtaa(talo):
+    talo.tila(talo.olo, "playing")
+    for e in (VALO, KEITTIOVALO):
+        talo.hass.states.async_set(e, "unavailable")
+    r = await talo.paina(saanto="kohde_s", teko="sammuta", valot={"huoneet": None, "pois": [], "palautus_min": 60, "musiikki": True})
+    assert r["syy"] == "laite_ei_tavoitettavissa" and not talo.soiko(talo.olo)
+
+
+async def test_alkava_osuu_osaan_huoneista(talo):
+    talo.viive = .1
+    await talo.tilanne(talo.musiikki())
+    await talo.paina()
+    await talo.o.musiikki_pois([talo.kei])
+    await talo.odota(lambda: talo.o.m.tilanteet["41"]["laji"])
+    assert talo.soiko(talo.olo) and ("unjoin", talo.kei) in {x[:2] for x in talo.kutsut}
+
+
+async def test_hiljaisen_ajan_loppu_ei_hyppaa(talo):
+    talo.rauha = True
+    talo.hass.data["klevra_kaiuttimet"] = N(_hiljaista=lambda: talo.rauha, kaytossa=False)
+    await talo.soimaan(kohteet=[{"id": talo.olo, "taso": 80}], voimistuu=True)
+    talo.rauha = False
+    await talo.odota(talo.loppui)
+    assert talo.taso(talo.olo) == .4
 
 
 async def test_hiljainen_aika_rajaa(talo):

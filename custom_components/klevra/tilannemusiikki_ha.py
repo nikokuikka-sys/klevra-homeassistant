@@ -11,7 +11,7 @@ import time
 
 from homeassistant.core import Context
 
-from . import suojatut, tilannemusiikki as TM
+from . import musiikkisoitin as MS, suojatut, tilannemusiikki as TM
 from .musiikkiajastus import AjastusVirhe
 
 _LOGGER = logging.getLogger(__name__)
@@ -19,15 +19,10 @@ MP = "media_player"
 JONO_S = 3                            # toinen painallus ei jää odottamaan Music Assistantia
 LOPPU_S = 8
 JONON_RIVIT = 500
+JONO_LUKUJA = 2
 
 
 class TilanneMusiikki:
-    def _on_tv(self, eid):
-        from homeassistant.helpers import entity_registry
-
-        st, r = self.hass.states.get(eid), entity_registry.async_get(self.hass).async_get(eid)
-        return "tv" in (st.attributes.get("device_class") if st is not None else None, r and (r.device_class or r.original_device_class))
-
     async def tilanne_aja(self, tunnus, m):
         """Tilanteen musiikki. Palaa heti, kun soitto on käynnistymässä: valot eivät odota sitä."""
         if m["teko"] == "pysayta":
@@ -37,9 +32,7 @@ class TilanneMusiikki:
 
     async def tilanne_soita(self, tunnus, m):
         tunnus = str(tunnus)
-        kohteet = [x for x in m["kohteet"] if not self._on_tv(x["id"])]
-        if not kohteet:
-            raise AjastusVirhe("kaiuttimet_puuttuvat")
+        kohteet = m["kohteet"]                                     # televisio jää pois soiton alussa (_soittimet)
         async with self._lukko:
             if not self._valmis or not self._luettu:
                 raise AjastusVirhe("musiikki_ei_kaytossa")
@@ -57,11 +50,10 @@ class TilanneMusiikki:
         r = self.m.tilanteet.get(s["a"]["tilanne"])
         if r is None or self._soitot.get(s["avain"]) is not s:
             return
-        r.update(laji=s["laji"], syy=None, ei_vastaa=sorted(set(s["ei_vastaa"])))
-        for e in r["kohteet"]:
-            if self._soi(e) and (rivit := await self._jonon_rivit(self._ryhma(e)[0])):
-                r["jono"] = rivit[:TM.JONOSTA]
-                return
+        for _ in range(JONO_LUKUJA):
+            if rivit := await self._jonon_rivit(self._ryhma(s["johtaja"])[0]):
+                break
+        r.update(laji=s["laji"], syy=None, ei_vastaa=sorted(set(s["ei_vastaa"])), jono=rivit[:TM.JONOSTA])        # laji vasta nyt: siihen asti toinen painallus pysäyttää varmasti oman
 
     def tilanne_ei_alkanut(self, s, syy):
         r = self.m.tilanteet.get(s["a"]["tilanne"])
@@ -85,13 +77,13 @@ class TilanneMusiikki:
         r, s = self.m.tilanteet.get(tunnus), self._soitot.get(TM.avain(tunnus))
         if s is not None and self._lopetettu(s):
             s = None
-        if s is not None and (s["laji"] is None or r is None or not r["jono"]):
+        if s is not None and (s["laji"] is None or r is None or r["laji"] is None):
             s["seis"].set()                                        # vasta alkamassa: soitto lopettaa itse sen, minkä ehti aloittaa
             await asyncio.wait([s["tyo"]], timeout=LOPPU_S)
             return True
         if r is None or not r["jono"]:
             return False
-        omat = [j for j in dict.fromkeys(self._ryhma(e)[0] for e in r["kohteet"] if self._soi(e)) if set(await self._jonon_rivit(j)) & set(r["jono"])]
+        omat = [j for j in dict.fromkeys(self._ryhma(e)[0] for e in r["kohteet"] if MS.omaa_musiikkia(self._tila(e))) if set(await self._jonon_rivit(j)) & set(r["jono"])]
         if not omat:
             return False
         if s is not None:
@@ -113,9 +105,9 @@ class TilanneMusiikki:
     # ── Pysäytys valituista kaiuttimista tai huoneista ──
 
     def _soivat(self):
-        """Kaiuttimet, jotka soivat ja joita Klevra saa ohjata. Televisio ei kuulu tähän."""
+        """Kaiuttimet, joissa soi Music Assistantin oma musiikki ja joita Klevra saa ohjata. 🔴 Elokuva tai muu sovellus ei kuulu tähän."""
         o, jaot = suojatut.olio(self.hass), [j for x in (self.hass.data.get("klevra") or {}).values() if (j := getattr(getattr(x, "hallinta", None), "jaettu", None)) is not None]
-        return [s.entity_id for s in self.hass.states.async_all(MP) if self._soi(s.entity_id) and (not jaot or any(j(s.entity_id) for j in jaot)) and (self._pid(s.entity_id) or s.attributes.get("device_class") == "speaker")
+        return [s.entity_id for s in self.hass.states.async_all(MP) if self._pid(s.entity_id) and MS.omaa_musiikkia(s) and (not jaot or any(j(s.entity_id) for j in jaot))
                 and not (o is not None and o.laitteet and o.estetty(s.entity_id, "media_stop"))]
 
     async def musiikki_pois(self, eidt=None):
@@ -124,9 +116,13 @@ class TilanneMusiikki:
             raise AjastusVirhe("musiikki_halytys")
         for s in list(self._soitot.values()):                      # alkamassa oleva ei saa alkaa pysäytyksen jälkeen
             omat = {x["id"] for x in s["a"]["kohteet"]}
-            if s["laji"] is None and s["a"].get("tilanne") and (eidt is None or omat <= set(eidt)):
+            if s["laji"] is not None or not (s["a"].get("tilanne") or s["a"].get("tulo")):
+                continue
+            if eidt is None or omat <= set(eidt):
                 s["seis"].set()
-        pois = {e for e in self._soivat() if (eidt is None or e in eidt) and not self._on_tv(e)}
+            else:
+                s["pois"] |= omat & set(eidt)                      # muut huoneet alkavat, nämä hiljenevät heti alussa (_aja)
+        pois = {e for e in self._soivat() if eidt is None or e in eidt}
         ryhmat = {r[0]: r for r in (self._ryhma(e) for e in pois)}
         ctx, ok = {"ctx": Context()}, True
         for r in ryhmat.values():
@@ -135,9 +131,8 @@ class TilanneMusiikki:
                 if not await self._kutsu(ctx, "transfer_queue", {"entity_id": jatkaa[0], "source_player": r[0], "auto_play": True}, "music_assistant"):
                     ok = False                                     # ei tiedetä, kumpi soi: muuta ei tehdä
                     continue
-                muut = [e for e in jatkaa[1:] if e not in self._ryhma(jatkaa[0])]
-                if muut:
-                    ok = await self._kutsu(ctx, "join", {"entity_id": jatkaa[0], "group_members": muut}) and ok
+                if jatkaa[1:]:                                     # 🔴 aina: Home Assistant voi vielä näyttää vanhan ryhmän
+                    ok = await self._kutsu(ctx, "join", {"entity_id": jatkaa[0], "group_members": jatkaa[1:]}) and ok
             if tapa in ("siirra", "irrota"):
                 irti = [e for e in hiljenee if jatkaa[0] in self._ryhma(e)]
                 ok = all(await asyncio.gather(*(self._kutsu(ctx, "unjoin", {"entity_id": e}) for e in irti))) and ok
