@@ -74,6 +74,9 @@
    "latch",
    "lock",
    "locks",
+   "lohko",
+   "lohkon",
+   "lvv",
    "mikrougn",
    "mikrovagsugn",
    "mlp",
@@ -162,6 +165,9 @@
    "heating",
    "hella",
    "hellan",
+   "kattila",
+   "kattilan",
+   "kattilat",
    "larm",
    "larmet",
    "lukko",
@@ -212,6 +218,7 @@
    "hottub",
    "induksjon",
    "induktio",
+   "infrapuna",
    "jaakaap",
    "jacuzzi",
    "kastelu",
@@ -221,6 +228,7 @@
    "kogeplade",
    "kokeplate",
    "komfyr",
+   "konvektor",
    "kuumaves",
    "kylfrys",
    "kylmahuone",
@@ -282,12 +290,14 @@
    "radiaattor",
    "radiator",
    "rapner",
+   "raystaskaapel",
    "sahkoauto",
    "sateilij",
    "saunaaggregat",
    "spabad",
    "spishall",
    "suihkuhana",
+   "sulanapi",
    "sulku",
    "svalskap",
    "tabner",
@@ -2875,6 +2885,150 @@
   {
    "id": "light.kylskapslampa",
    "nimi": "",
+   "valoksi": false,
+   "kielto": null
+  },
+  {
+   "id": "switch.rele_4",
+   "nimi": "Kattila",
+   "valoksi": false,
+   "kielto": "a"
+  },
+  {
+   "id": "switch.rele_4",
+   "nimi": "Kattila",
+   "valoksi": true,
+   "kielto": "a"
+  },
+  {
+   "id": "switch.rele_4",
+   "nimi": "Puukattilan ohjaus",
+   "valoksi": false,
+   "kielto": "a"
+  },
+  {
+   "id": "switch.rele_4",
+   "nimi": "Konvektori",
+   "valoksi": false,
+   "kielto": "a"
+  },
+  {
+   "id": "switch.rele_4",
+   "nimi": "Konvektorin valo",
+   "valoksi": true,
+   "kielto": "a"
+  },
+  {
+   "id": "switch.rele_4",
+   "nimi": "LVV",
+   "valoksi": false,
+   "kielto": "a"
+  },
+  {
+   "id": "switch.rele_4",
+   "nimi": "Auton lohko",
+   "valoksi": false,
+   "kielto": "a"
+  },
+  {
+   "id": "switch.rele_4",
+   "nimi": "Sulanapito",
+   "valoksi": false,
+   "kielto": "a"
+  },
+  {
+   "id": "switch.rele_4",
+   "nimi": "Räystäskaapeli",
+   "valoksi": false,
+   "kielto": "a"
+  },
+  {
+   "id": "switch.rele_4",
+   "nimi": "Räystäskaapelin valo",
+   "valoksi": true,
+   "kielto": "a"
+  },
+  {
+   "id": "switch.rele_4",
+   "nimi": "Infrapunapaneeli",
+   "valoksi": false,
+   "kielto": "a"
+  },
+  {
+   "id": "switch.kattila",
+   "nimi": "",
+   "valoksi": false,
+   "kielto": "a"
+  },
+  {
+   "id": "light.rele_4",
+   "nimi": "Konvektori",
+   "valoksi": false,
+   "kielto": "a"
+  },
+  {
+   "id": "light.rele_4",
+   "nimi": "Kattila",
+   "valoksi": false,
+   "kielto": "a"
+  },
+  {
+   "id": "switch.rele_4",
+   "nimi": "Kattilahuoneen valo",
+   "valoksi": true,
+   "kielto": null
+  },
+  {
+   "id": "switch.rele_4",
+   "nimi": "Kattilahuone",
+   "valoksi": false,
+   "kielto": null
+  },
+  {
+   "id": "switch.rele_4",
+   "nimi": "Valolohko 2",
+   "valoksi": false,
+   "kielto": null
+  },
+  {
+   "id": "light.rele_4",
+   "nimi": "Kattilahuone",
+   "valoksi": false,
+   "kielto": null
+  },
+  {
+   "id": "light.rele_4",
+   "nimi": "Kattilahuoneen valo",
+   "valoksi": false,
+   "kielto": null
+  },
+  {
+   "id": "light.rele_4",
+   "nimi": "Valolohko 2",
+   "valoksi": false,
+   "kielto": null
+  },
+  {
+   "id": "light.rele_4",
+   "nimi": "Lohko 2 valo",
+   "valoksi": false,
+   "kielto": null
+  },
+  {
+   "id": "light.rele_4",
+   "nimi": "Infrapunavalo",
+   "valoksi": false,
+   "kielto": null
+  },
+  {
+   "id": "light.rele_4",
+   "nimi": "Räystäsvalo",
+   "valoksi": false,
+   "kielto": null
+  },
+  {
+   "id": "light.rele_4",
+   "nimi": "Terassin räystäs",
    "valoksi": false,
    "kielto": null
   }
