@@ -299,23 +299,50 @@ def test_mahdoton_kosteus_ohitetaan():
     assert not s.havainto(60, 655) and len(s.naytteet) == 1
 
 
-# ── Sauna ──
+def _l(laji, tila, **a):
+    return {"laji": laji, "tila": tila, **a}
 
-def test_saunan_tila():
-    def x(tila, lampo=False, varma=False):
-        return {"tila": tila, "lampo": lampo, "varma": varma}
-    p, e, n, viilea, mykka = x("paalla"), x("pois"), x(None), x("pois", True), x(None, True)
-    pitkaan = S.SAUNA_JAAHTYY_S
-    assert S.sauna([], False) is None and S.sauna([], True, None, pitkaan) == "sauna_ei_tietoa"
-    assert all(S.sauna(l, True, None, pitkaan) == "sauna_paalla" for l in ([p], [e, p], [mykka, p], [viilea, p]))
-    # Lämpö, jota ei saada luettua, estää aina. Kiukaan tehon katko ei estä, jos löylyhuone mitataan viileäksi.
-    assert S.sauna([e, mykka], True, None, pitkaan) == S.sauna([viilea, mykka], True, None, pitkaan) == S.sauna([viilea, x(None, varma=True)], True, None, pitkaan) == "sauna_ei_tietoa"
-    assert S.sauna([viilea, n], True) is None and S.sauna([e, n], True, None, pitkaan) == "sauna_ei_tietoa"
-    # Kiuas juuri pois: termostaatin tauko tai jäähtyminen
-    assert S.sauna([e], True, pitkaan - 1, pitkaan) == "sauna_paalla" and S.sauna([e], True, pitkaan, pitkaan) is None
-    assert S.sauna([e, viilea], True, S.SAUNA_TAUKO_S - 1, 0) == "sauna_paalla" and S.sauna([e, viilea], True, S.SAUNA_TAUKO_S, 0) is None
-    # Kiuasta ei ole seurattu tarpeeksi kauan
-    assert S.sauna([e], True, None, pitkaan - 1) == S.sauna([e], True) == "sauna_ei_tietoa" and S.sauna([e], True, None, pitkaan) is None
+
+def _vahti(kierrokset, askel=60):
+    """[(minuutteja, lähteet)] → viimeinen syy."""
+    v, nyt, syy = S.Saunavahti(), 0., None
+    for minuutit, lahteet in kierrokset:
+        for _ in range(minuutit):
+            nyt += askel
+            syy = v.arvioi(nyt, lahteet, True)
+    return syy
+
+
+def test_saunavahti():
+    kiuas, pois = {"k": _l("kiuas", "paalla")}, {"k": _l("kiuas", "pois")}
+    kuuma = {"m": _l("valittu", "paalla", kuuma=True, tuore=True)}
+    lammin = {"m": _l("valittu", "paalla", kuuma=False, tuore=True)}               # nousee nopeasti, mutta ei vielä kuuma
+    viilea, vanha, kadonnut = ({"m": _l("valittu", t, kuuma=False, tuore=u)} for t, u in (("pois", True), ("pois", False), (None, False)))
+    assert S.Saunavahti().arvioi(0, {}, False) is None
+    assert _vahti([(300, {})]) == _vahti([(300, {"a": _l("arvattu", "pois")})]) == "sauna_ei_mittaria"
+    assert _vahti([(180, pois)]) == "sauna_seurataan" and _vahti([(181, pois)]) is None
+    assert _vahti([(200, pois), (1, kiuas), (179, pois)]) == "sauna_paalla" and _vahti([(200, pois), (1, kiuas), (180, pois)]) is None
+    assert _vahti([(5, kiuas | kuuma), (19, pois | viilea)]) == "sauna_paalla" and _vahti([(5, kiuas | kuuma), (20, pois | viilea)]) is None
+    assert _vahti([(5, kiuas | kuuma), (30, pois | vanha)]) == _vahti([(5, kiuas | lammin), (30, pois | viilea)]) == _vahti([(5, kiuas | viilea), (30, pois | viilea)]) == "sauna_paalla"
+    assert _vahti([(5, kuuma), (9, viilea), (5, kiuas | viilea), (30, viilea)]) == "sauna_paalla"                       # uusi lämmitys
+    assert _vahti([(5, kuuma), (2, viilea), (5, kiuas | viilea), (30, viilea)]) is None                                  # termostaatin tauko
+    assert _vahti([(5, kuuma), (1, kadonnut)]) == "sauna_ei_tietoa" and _vahti([(5, kuuma), (1, kadonnut), (30, viilea)]) == "sauna_seurataan"
+    assert _vahti([(200, viilea | {"a": _l("arvattu", None), "k": _l("kiuas", None)})]) is None                          # valittu mittari riittää
+    assert _vahti([(200, pois | {"a": _l("arvattu", None)})]) == "sauna_ei_tietoa"
+    assert _vahti([(200, viilea), (1, viilea | {"a": _l("arvattu", "paalla")})]) == "sauna_paalla"
+    assert _vahti([(200, pois), (1, pois | viilea)]) == "sauna_seurataan"                                                # uusi mittari
+
+
+def test_saunavahdin_katko_ja_laite():
+    v, pois = S.Saunavahti(), {"k": _l("kiuas", "pois")}
+    for i in range(181):
+        syy = v.arvioi(i * 60., pois, True)
+    assert syy is None and v.arvioi(180 * 60. + S.SEURANTAKATKO_S, pois, True) is None
+    assert v.arvioi(180 * 60. + 2 * S.SEURANTAKATKO_S + 1, pois, True) == "sauna_seurataan" and v.laite is None
+    v.arvioi(1, pois | {"x": _l("arvattu", None)}, True)
+    assert v.laite == "x"
+    v.arvioi(2, pois | {"x": _l("arvattu", None), "y": _l("arvattu", "paalla")}, True)
+    assert v.laite == "y"
 
 
 def test_nopea_lampeneminen():

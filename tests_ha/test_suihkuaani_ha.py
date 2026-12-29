@@ -44,7 +44,6 @@ async def koti(hass, monkeypatch):
             k.kutsut.append((y, round(c.data["volume_level"] * 100)))
             tila(y, volume_level=c.data["volume_level"])
     hass.services.async_register("media_player", "volume_set", volume_set)
-    monkeypatch.setattr(H, "time", N(time=lambda: 1.7e9 + k.t, monotonic=None))
     monkeypatch.setattr(yhdessa, "hae", lambda _h: N(halytys=lambda: k.halytys))
     monkeypatch.setattr(soittovuoro, "hae", lambda _h: N(_kuuluttaa=lambda: k.kuulutus))
 
@@ -55,8 +54,14 @@ async def koti(hass, monkeypatch):
         await hass.async_block_till_done()
         k.o._alku = k.t - H.ALKU_S
         if not tuore:                                                  # Home Assistant on ollut käynnissä pitkään
-            k.o._seuranta_t, k.o._seurattu_t = k.t - H.SAUNA_JAAHTYY_S, k.t
+            kauan()
         return k.o
+
+    def kauan():
+        """Nykyisiä saunan laitteita on seurattu katkotta yli 3 tuntia ilman kuumaa."""
+        k.o.saunan_tila()
+        k.o.vahti.esto_t, k.o.vahti.paalla_t, k.o._saunasyy = k.t - H.SAUNA_JAAHTYY_S, None, {}
+    k.kauan = kauan
 
     def vanhenna(s=660):
         for _ in range(s // 60):
@@ -197,7 +202,7 @@ async def test_sauna(koti, lahde, kesken, monkeypatch):
             koti.tila("switch.kiuas", "on")
         elif lahde == "huone":
             koti.t += 1
-            koti.tila(koti.lampo, "26")
+            koti.tila(koti.lampo, "28")
             koti.o._lampokierros()
             syy = "huone_lampenee"
         elif lahde == "mittari_poissa":
@@ -205,7 +210,7 @@ async def test_sauna(koti, lahde, kesken, monkeypatch):
             syy = "sauna_ei_tietoa"
         else:
             koti.alueet.async_create("Sauna")
-            syy = "sauna_ei_tietoa"
+            syy = "sauna_ei_mittaria"
         koti.t += H.SAUNA_VALI_S
         return syy
     if kesken:
@@ -232,6 +237,7 @@ async def test_kylma_sauna_ei_esta(koti):
     koti.tila("automation.a", "on", id="klevra_psaunatila1", last_triggered=dt.utcnow() - timedelta(hours=5))
     koti.tila("automation.b", "on", id="klevra_psaunatila1_pois", last_triggered=dt.utcnow() - timedelta(hours=3))
     koti.vanhenna()
+    koti.kauan()
     await koti.suihku()
     await koti.aja(40)
     assert koti.taso() == 60
@@ -243,7 +249,7 @@ async def test_kaynnistyksen_jalkeen_saunan_nousua_ei_tiedeta(koti):
     koti.o._alku = koti.t
     await koti.suihku()
     await koti.aja(40)
-    assert koti.kutsut == [] and koti.rivi()["este"] == "sauna_ei_tietoa"
+    assert koti.kutsut == [] and koti.rivi()["este"] == "sauna_ei_mittaria"
 
 
 async def test_virhe_saunan_luvussa_ei_nosta(koti, monkeypatch):
@@ -608,19 +614,6 @@ async def test_kiuas_juuri_pois_estaa(koti, lahde):
     assert koti.taso() == 40
 
 
-async def test_viilea_loylyhuone_vapauttaa_tauon_jalkeen(koti):
-    koti.kosteus_nyt = 60
-    await paalle(koti)
-    koti.tila("sensor.sauna", "22", device_class="temperature")
-    koti.tila("switch.kiuas", "on")
-    koti.vanhenna()
-    koti.tila("switch.kiuas", "off")
-    koti.vanhenna(300)
-    assert not await kokeile_suihku(koti)
-    koti.vanhenna(1200)
-    assert await kokeile_suihku(koti)
-
-
 @pytest.mark.parametrize("lahde", ["saunatila", "valo", "termostaatti", "teho"])
 async def test_saunan_tilaa_ei_saada_luettua(koti, lahde):
     await paalle(koti)
@@ -637,7 +630,7 @@ async def test_saunan_tilaa_ei_saada_luettua(koti, lahde):
     koti.vanhenna(4 * 3600)
     await koti.suihku()
     await koti.aja(40)
-    assert koti.kutsut == [] and koti.rivi()["este"] == "sauna_ei_tietoa"
+    assert koti.kutsut == [] and koti.rivi()["este"] == ("sauna_ei_mittaria" if lahde == "saunatila" else "sauna_ei_tietoa")
 
 
 async def test_kiukaan_valo_ja_lattialammitys_eivat_ole_kiuas(koti):
@@ -647,6 +640,7 @@ async def test_kiukaan_valo_ja_lattialammitys_eivat_ole_kiuas(koti):
     koti.tila("climate.sauna_lattia", "heat", friendly_name="Saunan lattialämmitys", current_temperature=27)
     koti.tila("sensor.sauna_lattia", "38", device_class="temperature", friendly_name="Saunan lattia")
     koti.vanhenna()
+    koti.kauan()
     await koti.suihku()
     await koti.aja(40)
     assert koti.taso() == 60
@@ -655,52 +649,7 @@ async def test_kiukaan_valo_ja_lattialammitys_eivat_ole_kiuas(koti):
 @pytest.mark.parametrize("c,este", [(24, None), (60, "sauna_paalla")])
 async def test_termostaatin_lampo(koti, c, este):
     koti.tila("climate.harvia_sauna", "off", current_temperature=c)
-    assert koti.o.saunan_tila() == este
-
-
-async def test_toiminto_paalle_kesken_lampenemisen(koti):
-    """Lämpö 24 → 32 °C ennen kuin toiminto otettiin käyttöön: seuranta on jo käynnissä, ja uusi mittari odottaa lukemia."""
-    for c in range(24, 33):
-        koti.tila("sensor.sauna", str(c), device_class="temperature")
-        koti.vanhenna(60)
-    await paalle(koti)
-    assert koti.rivi()["este"] == "sauna_paalla"
-    koti.o._lammot = {}
-    koti.o._saunasyy = {}
-    koti.o._lampokierros()
-    koti.o._kuuma_t = None
-    assert koti.o._lue_sauna(koti.o.kaiuttimet[koti.kph]) == "sauna_ei_tietoa"
-    koti.tila("sensor.sauna", "20", device_class="temperature")
-    koti.o._lammot = {"sensor.sauna": [[koti.t - H.ALKU_S, 20.]]}                    # huoneen oma lämpö vasta alkaa kertyä
-    assert koti.o._lue_sauna(koti.o.kaiuttimet[koti.kph]) == "sauna_ei_tietoa"
-
-
-async def test_saunan_muisti_kestaa_kaynnistyksen(koti, hass):
-    koti.kosteus_nyt = 60
-    await paalle(koti)
-    koti.tila("switch.kiuas", "on")
-    koti.vanhenna()
-    viimeksi = koti.t
-    koti.tila("switch.kiuas", "off")
-    koti.vanhenna(60)
-    await hass.async_block_till_done(wait_background_tasks=True)
-    assert (await koti.o._varasto.async_load())["sauna"]["kuuma"] == round(1.7e9 + viimeksi)      # sammuminen heti levylle
-    koti.o.lopeta()
-    await koti.uusi(tuore=True)
-    assert koti.o.saunan_tila() == "sauna_paalla"
-    koti.vanhenna(3 * 3600 + 60)
-    assert await kokeile_suihku(koti)
-
-
-@pytest.mark.parametrize("katko,este", [(600, None), (2 * 3600, "sauna_ei_tietoa")])
-async def test_pitka_seurannan_katko(koti, hass, katko, este):
-    """Sammuksissa ollut Home Assistant ei tiedä, lämpenikö sauna sillä välin."""
-    koti.tila("switch.kiuas", "off")
-    koti.vanhenna(2 * H.MUISTI_S + 60)
-    await hass.async_block_till_done(wait_background_tasks=True)
-    koti.o.lopeta()
-    koti.t += katko
-    await koti.uusi(tuore=True)
+    koti.kauan()
     assert koti.o.saunan_tila() == este
 
 
@@ -711,23 +660,213 @@ async def test_jakamaton_anturi_ei_nay(koti):
     assert koti.o.kaiuttimet[koti.kph]["anturi"] == koti.kosteus
 
 
-async def test_kaynnistyksessa_saunan_laitteet_puuttuvat_viela(koti):
-    """Kiuas näkyy jo, mutta löylyhuoneen mittarin integraatio ei ole vielä latautunut."""
+# ── Eston sääntö (koordinaattorin linjaus 29.12.2026): 3 h aina, 20 min vain asukkaan valitsemalla kuumenneella mittarilla ──
+
+LAMPO = {"device_class": "temperature"}
+
+
+async def lammita(k, *mittarit, c="80", minuutit=60, jalkeen="25"):
+    """Kiuas päällä ja pois. Annetut mittarit kuumenevat ja jäähtyvät."""
+    k.tila("switch.kiuas", "on")
+    for m in mittarit:
+        k.tila(m, c)
+    k.vanhenna(minuutit * 60)
+    k.tila("switch.kiuas", "off")
+    for m in mittarit:
+        k.tila(m, jalkeen)
+
+
+@pytest.mark.parametrize("valinta,kuumeni,vapaa_min", [(None, False, 180), (None, True, 180), ("valittu", False, 180), ("valittu", True, 21), ("option", True, 21), ("puhallin", True, 21), ("oppi", True, 21)])
+async def test_eston_kesto(koti, valinta, kuumeni, vapaa_min):
+    """«Saunan pukuhuone» 23 °C ei lyhennä estoa, eikä nimestä arvattu kuuma mittarikaan."""
+    m = "sensor.saunan_pukuhuone"
+    koti.tila(m, "23", **LAMPO)
     koti.tila("switch.kiuas", "off")
-    koti.o._alku = koti.t - H.ALKU_S + 1
+    if valinta == "valittu":
+        assert (await koti.tee("sauna", sauna=m))["sauna"]["valinta"] == m
+    elif valinta == "option":
+        MockConfigEntry(domain="klevra", options={"kiukaat": {m: {}}}).add_to_hass(koti.hass)
+    elif valinta == "puhallin":
+        koti.hass.data["klevra_puhaltimet"] = N(oppivat={}, data={"x": {"sauna_lampo": m}})
+    elif valinta == "oppi":
+        koti.hass.data["klevra_saunaoppi"] = N(asetukset={"paalla": True, "anturi": m}, sauna=N(tila="lepo"))
+    await lammita(koti, *([m] if kuumeni else []))
+    koti.vanhenna(19 * 60)
+    assert koti.o.saunan_tila() == "sauna_paalla"
+    koti.vanhenna((vapaa_min - 21) * 60)
+    assert koti.o.saunan_tila() == ("sauna_paalla" if vapaa_min > 21 else None) or vapaa_min == 21
+    koti.vanhenna(3 * 60)
+    assert koti.o.saunan_tila() is None
+    koti.hass.data.pop("klevra_puhaltimet", None), koti.hass.data.pop("klevra_saunaoppi", None)
+
+
+async def test_uusi_lammitys_vaatii_mittarin_kuumenemisen(koti):
+    m = "sensor.sauna"
+    koti.tila(m, "23", **LAMPO)
+    await koti.tee("sauna", sauna=m)
+    await lammita(koti, m)
+    koti.vanhenna(3600)
+    assert koti.o.saunan_tila() is None
+    await lammita(koti, minuutit=10)
+    koti.vanhenna(3600)
+    assert koti.o.saunan_tila() == "sauna_paalla"
+
+
+@pytest.mark.parametrize("ika,odotus", [(0, None), (20 * 60, "sauna_paalla"), (4 * 3600, "sauna_ei_tietoa")])
+async def test_vanha_viilea_lukema_ei_lyhenna(koti, ika, odotus):
+    m = "sensor.sauna"
+    koti.tila(m, "23", **LAMPO)
+    await koti.tee("sauna", sauna=m)
+    await lammita(koti, m)
+    koti.hass.states.async_set(m, "24", LAMPO, timestamp=dt.utcnow().timestamp() - ika)
+    koti.vanhenna(3600)
+    assert koti.o.saunan_tila() == odotus
+
+
+@pytest.mark.parametrize("kohde", ["mittari", "kiuas"])
+async def test_mittarin_katko_alkaa_alusta(koti, kohde):
+    """Löylyhuoneen mittari tai kiuas oli hetken poissa: sauna on voinut lämmetä sillä välin."""
+    eid = "sensor.sauna" if kohde == "mittari" else "switch.kiuas"
+    koti.tila(eid, "23" if kohde == "mittari" else "off", **(LAMPO if kohde == "mittari" else {}))
+    if kohde == "mittari":
+        await koti.tee("sauna", sauna=eid)
+    koti.kauan()
+    assert koti.o.saunan_tila() is None
+    vanha = koti.hass.states.get(eid).state
+    koti.tila(eid, "unavailable")
+    koti.vanhenna(60)
     assert koti.o.saunan_tila() == "sauna_ei_tietoa"
+    koti.tila(eid, vanha)
+    koti.vanhenna(3 * 3600 - 120)
+    assert koti.o.saunan_tila() == "sauna_seurataan"
+    koti.vanhenna(120)
+    assert koti.o.saunan_tila() is None
+
+
+async def test_kaynnistys_alkaa_alusta(koti, hass):
+    koti.tila("switch.kiuas", "off")
+    koti.kauan()
+    assert koti.o.saunan_tila() is None
+    koti.o.lopeta()
+    await koti.uusi(tuore=True)
+    assert koti.o.saunan_tila() == "sauna_seurataan"
+    koti.vanhenna(3 * 3600 - 60)
+    assert koti.o.saunan_tila() == "sauna_seurataan"
+    koti.vanhenna(60)
+    assert koti.o.saunan_tila() is None
+
+
+async def test_kaynnistyksessa_laitteet_latautuvat_myohemmin(koti):
+    """Kodista ei näy vielä saunaa: 10 minuuttia ei nosteta. «Ei saunaa» ei odota."""
+    koti.o._alku = koti.t - H.ALKU_S + 1
+    assert koti.o.saunan_tila() == "sauna_seurataan"
+    koti.o.saunamittari = H.EI_SAUNAA
+    assert koti.o.saunan_tila() is None
+    koti.o.saunamittari = None
     koti.t += 1
     assert koti.o.saunan_tila() is None
+    koti.tila("switch.kiuas", "off")                                   # laite tuli vasta nyt
+    assert koti.o.saunan_tila() == "sauna_seurataan"
 
 
-@pytest.mark.parametrize("lahde", ["uusi_mittari", "termostaatti"])
-async def test_yksikin_lukematon_lampo_estaa(koti, lahde):
-    koti.tila("sensor.sauna", "21", device_class="temperature")
-    koti.vanhenna()
+async def test_arvattu_mittari_ei_salli(koti):
+    """Kodista löytyy vain nimestä arvattu mittari tai «Sauna»-termostaatti: asukas valitsee mittarin."""
+    koti.tila("sensor.sauna", "21", **LAMPO)
+    koti.tila("climate.sauna", "off", current_temperature=21)
+    koti.kauan()
+    assert koti.o.saunan_tila() == "sauna_ei_mittaria"
+    await koti.tee("sauna", sauna="sensor.sauna")
+    koti.kauan()
     assert koti.o.saunan_tila() is None
-    if lahde == "uusi_mittari":
-        koti.tila("sensor.loylyhuone", "24", device_class="temperature")             # voi olla jo lämpenemässä
-        koti.o._lampokierros()
-    else:
-        koti.tila("climate.sauna", "unavailable")
-    assert koti.o.saunan_tila() == "sauna_ei_tietoa"
+
+
+async def test_kuollut_vanha_mittari_vaihdetaan(koti):
+    await paalle(koti)
+    koti.tila("sensor.vanha_sauna", "unavailable", friendly_name="Vanha sauna", **LAMPO)
+    koti.tila("sensor.uusi", "21", friendly_name="Löylyhuone", **LAMPO)
+    koti.tila("switch.kiuas", "off")
+    koti.kauan()
+    k = koti.o.kuvaus()
+    assert next(x for x in k["kaiuttimet"] if x["id"] == koti.kph)["este"] == "sauna_ei_tietoa" and k["sauna"]["laite"] == "Vanha sauna" and k["sauna"]["valinta"] is None
+    assert [m["id"] for m in k["sauna"]["mittarit"]] == ["sensor.uusi", "sensor.vanha_sauna", koti.lampo] and k["sauna"]["mittarit"][0]["lampo"] == 21
+    assert koti.o.kuvaus(lambda e: e != "sensor.vanha_sauna")["sauna"]["laite"] is None          # jakamaton laite ei näy
+    await koti.tee("sauna", sauna="sensor.uusi")
+    koti.kauan()
+    assert koti.o.saunan_tila() is None
+    koti.tila("sensor.vanha_sauna", "70")                              # arvattu saa yhä estää
+    assert koti.o.saunan_tila() == "sauna_paalla"
+
+
+async def test_ei_saunaa(koti, hass):
+    """Asukas merkitsee, ettei saunaa ole. Hänen itse ottamansa saunatoiminto estää silti."""
+    await paalle(koti)
+    koti.tila("switch.harvia_muu", "on")
+    koti.tila("sensor.sauna", "unavailable", **LAMPO)
+    koti.tila("input_boolean.saunatila", "on")
+    assert koti.o.saunan_tila() == "sauna_paalla"
+    await koti.tee("sauna", sauna="ei_saunaa")
+    assert koti.o.saunan_tila() is None
+    await koti.suihku()
+    await koti.aja(40)
+    assert koti.taso() == 60
+    koti.tila("sensor.k", "lampenee", kiuas_tila_anturi=True)
+    assert koti.o.saunan_tila() == "sauna_paalla"
+    koti.o.lopeta()
+    await koti.uusi()
+    assert koti.o.saunamittari == "ei_saunaa"
+    await koti.tee("sauna", sauna=None)
+    assert koti.o.saunamittari is None and koti.o.saunan_tila() == "sauna_paalla"
+
+
+async def test_saunan_valinta_hylatyt(koti, monkeypatch):
+    assert await koti.tee("sauna", sauna=koti.kosteus) == await koti.tee("sauna", sauna="x") == await koti.tee("sauna", sauna=["x"]) == "mittaria_ei_loydy"
+    koti.jaettu = lambda e, *_: e != koti.lampo
+    assert await koti.tee("sauna", sauna=koti.lampo) == "mittaria_ei_loydy"
+    koti.jaettu = None
+    assert (await koti.tee("sauna", sauna=koti.lampo))["sauna"]["valinta"] == koti.lampo
+    assert koti.o.kuvaus(lambda e: e != koti.lampo)["sauna"]["valinta"] is None
+
+    async def taynna(*_a):
+        raise tallennus.TallennusVirhe
+    monkeypatch.setattr(tallennus, "varma", taynna)
+    assert await koti.tee("sauna", sauna=None) == "ei_tallentunut" and koti.o.saunamittari == koti.lampo
+    koti.lupa(False)
+    assert await koti.tee("sauna", sauna=None) == "suihkuaani_ei_kaytossa"
+
+
+@pytest.mark.parametrize("sauna", [False, "arvattu", "valittu"])
+async def test_lammin_suihku_lammittaa_huonetta(koti, sauna):
+    """22 → 25 °C suihkun aikana. Saunakodissa se voi olla sauna, ellei valittu löylyhuoneen mittari näytä viileää."""
+    if sauna:
+        koti.tila("switch.kiuas", "off")
+        koti.tila("sensor.sauna", "21", **LAMPO)
+    if sauna == "valittu":
+        await koti.tee("sauna", sauna="sensor.sauna")
+    await paalle(koti)
+    koti.kauan()
+    await koti.suihku()
+    await koti.aja(40)
+    assert koti.taso() == 60
+    koti.tila(koti.lampo, "25")
+    koti.o._lampokierros()
+    koti.t += H.SAUNA_VALI_S
+    await koti.aja(60)
+    assert (koti.taso() == 40) is (sauna == "arvattu")
+
+
+async def test_huoneen_lammon_katko_saunakodissa(koti, monkeypatch):
+    monkeypatch.setattr(H, "KIERROS_S", 60)
+    await paalle(koti)
+    koti.tila("switch.kiuas", "off")
+    koti.kauan()
+    a = koti.o.kaiuttimet[koti.kph]
+    assert koti.o._lue_sauna(a) is None
+    koti.o._lammot = {koti.lampo: [[koti.t - 1500, 22.], [koti.t, 24.]]}
+    assert koti.o._lue_sauna(a) == "sauna_seurataan"
+
+
+@pytest.mark.parametrize("nimi", ["harvia_steamer", "harvia_aroma", "kiuas_valo"])
+async def test_kiukaan_muu_kytkin_ei_esta(koti, nimi):
+    koti.tila(f"switch.{nimi}", "on")
+    koti.kauan()
+    assert koti.o.saunan_tila() is None

@@ -7,11 +7,11 @@ Niko 29.12.2026 klo 18.29. Kaiuttimen ääni nousee, kun suihku alkaa, ja palaa 
 | Toiminto | Tiedot | Vastaus |
 |---|---|---|
 | `suihkuaani_tila` | `{}` | `{suihkuaani: tila}`, vain luku |
-| `suihkuaani_tee` | `{teko: aseta \| kokeile \| palauta, id, asetukset?}` | sama |
+| `suihkuaani_tee` | `{teko: aseta \| kokeile \| palauta, id, asetukset?}` tai `{teko: sauna, sauna}` | sama |
 
 `asetukset`: `{paalla, lisaa: 5–40, enintaan: 20–100, tunnistus: kosteus | liike, anturi: sensor.x}`. Puuttuva kenttä säilyy ennallaan. `kokeile` käyttää annettuja asetuksia tallentamatta niitä.
 
-`tila`: `kaiuttimet` `[{id, huone, asetukset, suihku, nostettu, koe, palautuu, ennen, taso, syy, este}]` ja `anturit` `[{id, nimi, huone, kosteus, liike}]`. `este` on saunan syy juuri nyt, myös ennen suihkua. `syy` kertoo, miksi ääntä ei nostettu tai miksi se palautettiin: `sauna_paalla`, `sauna_ei_tietoa`, `huone_lampenee`, `hiljaiset_tunnit`, `halytys`, `kuulutus`, `varattu`, `mykistetty`, `musiikki_ei_soi`, `jo_kovalla`, `oma_saato`, `aika_tayttyi`, `ei_vastaa`.
+`tila`: `kaiuttimet` `[{id, huone, asetukset, suihku, nostettu, koe, palautuu, ennen, taso, syy, este}]` ja `anturit` `[{id, nimi, huone, kosteus, liike}]`. `sauna` `{valinta, laite, mittarit: [{id, nimi, huone, lampo}]}`: asukkaan valinta, juuri nyt estävä laite ja kodin lämpömittarit. `este` on saunan syy juuri nyt, myös ennen suihkua. `syy` kertoo, miksi ääntä ei nostettu tai miksi se palautettiin: `sauna_paalla`, `sauna_ei_tietoa`, `sauna_seurataan` (3 tuntia ei ole vielä kulunut), `sauna_ei_mittaria`, `huone_lampenee`, `hiljaiset_tunnit`, `halytys`, `kuulutus`, `varattu`, `mykistetty`, `musiikki_ei_soi`, `jo_kovalla`, `oma_saato`, `aika_tayttyi`, `ei_vastaa`.
 
 ## Palvelimen kytkin
 
@@ -23,11 +23,13 @@ Jokainen palvelimen vastaus kertoo kentällä `suihkuaani: true`, että toiminto
 - **Ääni** nousee 5 %-yksikköä kerrallaan vähintään 3 sekunnin välein, enintään arvoon `enintaan`, ja palaa samoin. Vain, kun musiikki soi. Ryhmän muut kaiuttimet eivät muutu, eikä ryhmäsoitinta voi valita.
 - 🔴 **Sauna** (Nikon ehto): ääntä ei nosteta, kun sauna lämpenee, on päällä tai jäähtyy, eikä silloin, kun kodissa on sauna mutta sen tilaa ei saada luettua. Nostettu ääni palautetaan.
   - *Päällä:* puhaltimen saunatila ja kuivaus, «Milloin sauna on lämmin», kiukaan tila, Klevran saunatilan automaatiot, kiukaan kytkin, termostaatti tai teho, ja löylyhuoneen lämpö (vähintään 35 °C tai nousu 3 °C 20 minuutissa).
-  - *Jäähtyy:* kiukaan «pois» ei yksin riitä, koska termostaatti pitää taukoja. Esto kestää 3 tuntia viimeisestä «päällä»-tiedosta, tai 20 minuuttia, jos löylyhuoneen lämpö on luettavissa ja alle 35 °C.
-  - *Ei saada luettua:* löylyhuoneen lämpömittari tai saunan termostaatti ilman lukemaa estää aina. Mittarilla pitää olla lukemia 10 minuutin ajalta, jotta nousu tiedetään. Ilman lämpömittaria kiuasta pitää olla seurattu 3 tuntia.
-  - *Ei kelpaa tiedoksi:* kiukaan valo, tuuletin tai lukitus, saunan lattialämmitys ja pois oleva saunatilan valitsin.
-  - Saunaa seurataan minuutin välein aina, kun palvelimen kytkin on auki, ja muisti on levyllä. Yli 45 minuutin katko aloittaa seurannan alusta.
-  - Lisäksi kosteusanturin oman huoneen nopea lämpeneminen.
+  - *Jälkeen:* 🔴 esto kestää aina 3 tuntia viimeisestä «päällä»-tiedosta. 20 minuuttia riittää vain, kun asukas on itse valinnut saunan lämpömittarin ja sama mittari on ollut tämän lämmityksen aikana vähintään 35 °C ja näyttää nyt alle 35 °C lukemalla, joka on enintään 15 minuuttia vanha.
+  - *Nimestä arvattu* mittari tai termostaatti («Saunan pukuhuone») voi vain estää, ei koskaan sallia. Jos kodista löytyy sauna mutta ei kiukaan kytkintä, tehoa tai valittua mittaria, ääntä ei nosteta ennen kuin asukas valitsee mittarin.
+  - *Katko:* Home Assistantin käynnistys, yli 5 minuutin tauko seurannassa, ja valitun mittarin tai kiukaan katko aloittavat 3 tunnin eston alusta. Mitään ei muisteta käynnistyksen yli. Käynnistyksen jälkeen ääntä ei nosteta 10 minuuttiin missään kodissa, koska saunan laitteet voivat latautua myöhemmin.
+  - *Ei saada luettua:* laite ilman lukemaa estää, kunnes se palaa tai asukas valitsee mittarin. Kun mittari on valittu, muiden puuttuvat lukemat eivät estä. Valittu mittari, joka ei ole ilmoittanut 3 tuntiin, on jumissa ja estää.
+  - *Ei kelpaa tiedoksi:* kiukaan valo, tuuletin, lukitus, höyrystin tai tuoksu, saunan lattialämmitys ja pois oleva saunatilan valitsin. Muu Harvian kytkin estää, ja sovellus kertoo sen nimen.
+  - *Asukkaan valinta* (`suihkuaani_tee`, `teko: sauna`): `null` = Klevra etsii, `ei_saunaa` tai lämpömittari. «Ei saunaa» ohittaa nimet, mutta asukkaan itse ottama saunatoiminto (puhallin, «Milloin sauna on lämmin», kiuas, saunatila) estää silti päällä ollessaan.
+  - Lisäksi kosteusanturin oman huoneen nopea lämpeneminen: 3 °C 20 minuutissa, tai 6 °C kodissa, josta ei löydy saunaa. Ei koske kotia, jossa valittu saunan mittari näyttää viileää.
 - 🔴 **Käyttäjän oma säätö** voittaa saman suihkun loppuun asti: sovellus, ohjauspaneeli, automaatio ja kaiuttimen nappi. Napin painallus tunnistetaan tasosta, joka on pysynyt 8 sekuntia.
 - 🔴 **Palohälytys ja vesivuoto** käyttävät omaa voimakkuuttaan, eikä siihen kosketa. Hälytyksen jälkeen ääni palaa tavalliseen eikä nouse enää saman suihkun aikana.
 - **Ilmoitukset:** Klevra odottaa ilmoituksen loppuun. Jos soitin palauttaa ilmoituksen jälkeen nostetun tason, Klevra palauttaa tavallisen.

@@ -34,8 +34,12 @@ NAYTTEET_S = 60 * 60
 NAYTTEITA = 720
 
 SAUNA_KUUMA = 35.0                           # löylyhuone on vielä lämmin
-SAUNA_TAUKO_S = 20 * 60                      # kiukaan termostaatin tauko: mittari voi olla viileässä kohdassa
-SAUNA_JAAHTYY_S = 3 * 3600                   # ilman luettavaa lämpöä sauna on kuuma vielä näin kauan
+SAUNA_TAUKO_S = 20 * 60                      # vain asukkaan valitseman mittarin tuoreella viileällä lukemalla
+SAUNA_JAAHTYY_S = 3 * 3600                   # kiukaan tai seurannan katkon jälkeen
+SEURANTAKATKO_S = 5 * 60                     # saunaa seurataan minuutin välein
+LAMMITYS_TAUKO_S = 3 * 60                    # näin pitkän tauon jälkeen «päällä» on uusi lämmitys
+TUORE_S = 15 * 60
+HUONE_NOUSU = 6.0                            # °C: kodissa, josta ei ole löytynyt saunaa. Lämmin suihku nostaa huonetta vähemmän.
 SAUNA_NOUSU, SAUNA_NOUSU_S = 3.0, 20 * 60    # °C: sama raja kuin puhaltimen saunan tunnistuksessa
 
 
@@ -112,23 +116,47 @@ def nousi(naytteet, nyt, asteita=SAUNA_NOUSU, aika=SAUNA_NOUSU_S):
     return len(x) > 1 and x[-1] - min(x) >= asteita
 
 
-def sauna(lahteet, loydetty, kuuma_s=None, seurattu_s=None):
-    """Saunan tila yhdeksi syyksi. `lahteet` [{tila: paalla | pois | None, lampo, varma}]: `lampo` = mitattu löylyhuoneen lämpö tai termostaatti.
-    `loydetty` = kodissa on sauna, vaikka lähteitä ei olisi. `kuuma_s` = sekunteja viimeisestä «päällä»-tiedosta, `seurattu_s` = kuinka kauan saunaa on seurattu.
-    → «sauna_paalla», «sauna_ei_tietoa» tai None. 🔴 Yksikin «päällä» riittää. Kiukaan «pois» ei yksin riitä: termostaatti pitää taukoja, ja sauna jäähtyy
-    tunteja. Lämpö, jota ei saada luettua, estää aina."""
-    if any(x["tila"] == "paalla" for x in lahteet):
-        return "sauna_paalla"
-    if any(x["tila"] is None and (x["lampo"] or x["varma"]) for x in lahteet):
-        return "sauna_ei_tietoa"
-    viilea = any(x["lampo"] and x["tila"] == "pois" for x in lahteet)
-    if kuuma_s is not None and kuuma_s < (SAUNA_TAUKO_S if viilea else SAUNA_JAAHTYY_S):
-        return "sauna_paalla"
-    if viilea or not loydetty and not lahteet:
+class Saunavahti:
+    """Estääkö sauna äänen noston? 🔴 Yksinkertainen sääntö (koordinaattori 29.12.2026): esto kestää aina SAUNA_JAAHTYY_S viimeisestä «päällä»-tiedosta ja jokaisesta
+    seurannan katkosta. SAUNA_TAUKO_S riittää vain, kun asukkaan itse valitsema mittari on ollut kuuma tämän lämmityksen aikana ja näyttää nyt tuoreesti viileää.
+
+    Lähde: {laji, tila, kuuma?, tuore?}. laji: valittu (asukkaan valitsema saunan lämpömittari) | kiuas | arvattu (nimen mukaan: voi vain estää, ei koskaan sallia).
+    tila: paalla | pois | None (ei saada luettua)."""
+
+    def __init__(self):
+        self.esto_t = self.paalla_t = self.seurattu_t = self.laite = None      # laite = lähde, joka estää juuri nyt
+        self.kuumeni, self.luvat = False, set()
+
+    def arvioi(self, nyt, lahteet, loydetty):
+        """→ sauna_paalla | sauna_ei_tietoa | sauna_seurataan | sauna_ei_mittaria | None (saa nostaa)."""
+        katko = self.seurattu_t is None or nyt - self.seurattu_t > SEURANTAKATKO_S
+        self.seurattu_t, self.laite = nyt, None
+        if not loydetty and not lahteet:
+            self.luvat = set()
+            return None
+        valitut = {e for e, x in lahteet.items() if x["laji"] == "valittu"}
+        luvat = valitut or {e for e, x in lahteet.items() if x["laji"] == "kiuas"}
+        puuttuu = [e for e, x in lahteet.items() if x["tila"] is None and (not valitut or e in valitut)]
+        paalla = [e for e, x in lahteet.items() if x["tila"] == "paalla"]
+        if katko or puuttuu or luvat - self.luvat:
+            self.esto_t, self.paalla_t, self.kuumeni = nyt, None, False
+        self.luvat = luvat
+        if paalla:
+            if self.paalla_t is None or nyt - self.paalla_t > LAMMITYS_TAUKO_S:
+                self.kuumeni = False                                 # uusi lämmitys: mittarin pitää kuumeta uudelleen
+            self.esto_t = self.paalla_t = nyt
+            self.kuumeni = self.kuumeni or any(lahteet[e].get("kuuma") for e in valitut)
+            self.laite = paalla[0]
+            return "sauna_paalla"
+        if puuttuu:
+            self.laite = puuttuu[0]
+            return "sauna_ei_tietoa"
+        if not luvat:
+            return "sauna_ei_mittaria"
+        lyhyt = self.kuumeni and bool(valitut) and all(lahteet[e].get("tuore") for e in valitut)
+        if nyt - self.esto_t < (SAUNA_TAUKO_S if lyhyt else SAUNA_JAAHTYY_S):
+            return "sauna_paalla" if self.paalla_t is not None else "sauna_seurataan"
         return None
-    if not lahteet or any(x["tila"] is None for x in lahteet) or seurattu_s is None or seurattu_s < SAUNA_JAAHTYY_S:
-        return "sauna_ei_tietoa"
-    return None
 
 
 class Ohjain:
