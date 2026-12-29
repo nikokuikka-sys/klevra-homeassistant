@@ -969,3 +969,56 @@ async def test_mykistynyt_mittari(koti, kiuas, ika, harva):
     koti.kauan()
     koti.hass.states.async_set(m, "21.5", LAMPO, timestamp=dt.utcnow().timestamp() - ika)
     assert koti.o.saunan_tila() == ("sauna_mittari_harva" if harva else None)
+
+
+# ── Sabotaasien jättämät aukot (29.12.2026) ──
+
+async def test_arvatun_mittarin_kuumuus_ei_lyhenna_valitun_estoa(koti):
+    """🔴 Valittu mittari pysyi viileänä koko lämmityksen: se ei ole löylyhuoneessa, vaikka nimestä arvattu kuumeni."""
+    koti.tila("sensor.anturi_7", "23", **LAMPO)
+    koti.tila("sensor.sauna", "23", **LAMPO)
+    await koti.tee("sauna", omistaja=True, sauna="sensor.anturi_7")
+    await lammita(koti, "sensor.sauna")
+    koti.vanhenna(3600)
+    assert koti.o.saunan_tila() == "sauna_paalla"
+    koti.vanhenna(2 * 3600)
+    assert koti.o.saunan_tila() is None
+
+
+async def test_uusi_valinta_syrjayttaa_vanhan_valinnan(koti):
+    """Saunatoiminnon rikkoutunut mittari ei estä, kun omistaja on valinnut tähän toisen."""
+    koti.tila("sensor.vanha", "unavailable", **LAMPO)
+    koti.tila("sensor.uusi", "21", **LAMPO)
+    MockConfigEntry(domain="klevra", options={"kiukaat": {"sensor.vanha": {}}}).add_to_hass(koti.hass)
+    koti.o.saunamittari = "on"
+    koti.kauan()
+    assert koti.o.saunan_tila() == "sauna_ei_tietoa"
+    await koti.tee("sauna", omistaja=True, sauna="sensor.uusi")
+    koti.kauan()
+    assert koti.o.saunan_tila() is None
+
+
+async def test_arvattu_vanha_kuuma_lukema_estaa(koti):
+    """🔴 Tunnin raja koskee vain valitun mittarin viileää lukemaa: arvatun mittarin vanha 70 °C estää yhä."""
+    koti.tila("sensor.anturi_7", "21", **LAMPO)
+    koti.tila("sensor.sauna", "21", **LAMPO)
+    await koti.tee("sauna", omistaja=True, sauna="sensor.anturi_7")
+    koti.kauan()
+    assert koti.o.saunan_tila() is None
+    koti.hass.states.async_set("sensor.sauna", "70", LAMPO, timestamp=dt.utcnow().timestamp() - 70 * 60)
+    assert koti.o.saunan_tila() == "sauna_paalla"
+
+
+@pytest.mark.parametrize("ika,este", [(0, None), (30 * 60, "huone_lampenee")])
+async def test_vain_tuore_viilea_lukema_selittaa_huoneen_lampenemisen(koti, ika, este):
+    """🔴 Puoli tuntia vanha viileä lukema ei todista, että kylpyhuonetta lämmittää suihku eikä sauna."""
+    koti.tila("sensor.sauna", "21", **LAMPO)
+    await koti.tee("sauna", omistaja=True, sauna="sensor.sauna")
+    await paalle(koti)
+    koti.kauan()
+    koti.hass.states.async_set("sensor.sauna", "21.5", LAMPO, timestamp=dt.utcnow().timestamp() - ika)
+    koti.o._lampokierros()
+    koti.t += 1
+    koti.tila(koti.lampo, "26")
+    koti.o._lampokierros()
+    assert koti.o._lue_sauna(koti.o.kaiuttimet[koti.kph]) == este
