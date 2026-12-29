@@ -218,3 +218,82 @@ async def test_itsestaan_kytkin_pois_ja_virhe(hass, h, liitetty):  # noqa: F811
     await asyncio.sleep(0.05)
     t = await haku(h)                                              # oikea vika näkyy syynä
     assert (t["tila"], t["syy"]) == ("virhe", "soittolistahaku_pois")
+
+
+async def _alusta(hass):
+    await S.pysayta(hass)
+    hass.data[S.KYTKIN] = True
+
+
+async def test_itsestaan_lukuvirhe_ei_hae_eika_havita_valintaa(hass, h, liitetty, hass_storage, monkeypatch):  # noqa: F811
+    """🔴 a1260 29.12.2026: omistajan «ei» on levyllä, mutta sitä ei voi lukea."""
+    from homeassistant.helpers.storage import Store
+
+    ma = liitetty  # noqa: F811
+    ma.vastaus["tasks/get"] = {"status": "success"}
+    hass_storage[SH.VARASTO] = {"version": 1, "minor_version": 1, "key": SH.VARASTO, "data": {"itse": False}}
+    await _alusta(hass)
+    aito = Store.async_load
+
+    async def kaatuu(self):
+        if self.key == SH.VARASTO:
+            raise OSError
+        return await aito(self)
+    with monkeypatch.context() as mp:
+        mp.setattr(Store, "async_load", kaatuu)
+        assert (await haku(h))["itse"] is False
+        await asyncio.sleep(0.05)
+        assert ma.istunnot == []
+        assert (await tee(h, **lupa(LUPA)))["aloitettu"] is True               # omistajan oma painallus toimii
+        await loppu(h)
+    assert hass_storage[SH.VARASTO]["data"] == {"itse": False}
+    await _alusta(hass)
+    assert (await haku(h))["itse"] is False
+
+
+async def test_itsestaan_tallennusvirhe_kerrotaan(hass, h, liitetty, monkeypatch):  # noqa: F811
+    from homeassistant.helpers.storage import Store
+
+    ma = liitetty  # noqa: F811
+    ma.vastaus["tasks/get"] = {"status": "success"}
+    await haku(h)
+    await loppu(h)
+
+    aito = Store.async_save
+
+    async def kaatuu(self, d):
+        if self.key == SH.VARASTO:
+            raise OSError
+        await aito(self, d)
+    with monkeypatch.context() as mp:
+        mp.setattr(Store, "async_save", kaatuu)
+        assert await tee(h, **lupa(LUPA, itse=False)) == "tallennus_ei_onnistunut" and (await haku(h))["itse"] is True
+    assert (await tee(h, **lupa(LUPA, itse=False)))["haku"]["itse"] is False
+
+
+async def test_itsestaan_ei_tuen_luvusta_eika_kesken_liitoksen(hass, h, liitetty):  # noqa: F811
+    ma = liitetty  # noqa: F811
+    ma.vastaus["tasks/get"] = {"status": "success"}
+    ok, t = await h.suorita("musiikki_soittolistat", {"ei_hakua": True})
+    await asyncio.sleep(0.05)
+    assert ok and t["haku"]["tila"] == "ei_tiedossa" and ma.istunnot == []
+    s = hass.data[S.AVAIN]
+    s.tila_ = "kaynnissa"
+    await haku(h)
+    await asyncio.sleep(0.05)
+    assert ma.istunnot == []
+    s.tila_ = "ei_kaynnissa"
+    assert (await haku(h))["tila"] == "kaynnissa"
+    await loppu(h)
+
+
+@pytest.mark.parametrize("syy,vika", [("omistajalla_ei_tunnusta", False), ("omistaja_puuttuu", False), ("ma_versio_ei_tuettu", False), ("ma_ei_vastaa", True)])
+async def test_itsestaan_puute_ei_ole_avaajan_vika(hass, h, liitetty, monkeypatch, syy, vika):  # noqa: F811
+    async def ei(*_a, **_k):
+        raise S.SpotifyVirhe(syy)
+    monkeypatch.setattr(S.MaYhteys, "avaa", ei)
+    await haku(h)
+    await asyncio.sleep(0.05)
+    t = await haku(h)
+    assert (t["tila"], t["syy"]) == (("virhe", syy) if vika else ("ei_tiedossa", None))
+    assert await tee(h, **lupa(LUPA)) == syy                       # omistajan painallus kertoo syyn aina

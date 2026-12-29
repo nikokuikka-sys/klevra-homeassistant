@@ -6536,8 +6536,9 @@ class Hallinta:
         return AddonManager(self.hass, _LOGGER, slug, slug)
 
     # ── 🎵 Musiikki (HALLINTA 52, Niko 16.12.2026: Spotify-soittolista Elisa Viihde -soundbareissa) ──────────────
-    async def _musiikki_soittolistat(self, _tiedot):
-        """Music Assistantin soittolistat (Spotify mukaan lukien) ja MA-soittimet. Ei MA:ta → {ma: false}."""
+    async def _musiikki_soittolistat(self, tiedot):
+        """Music Assistantin soittolistat (Spotify mukaan lukien) ja MA-soittimet. Ei MA:ta → {ma: false}.
+        `ei_hakua` = Klevran tuki tai vieras lukee: se ei saa käynnistää hakua omistajan oikeuksilla."""
         merkinnat = [e for e in self.hass.config_entries.async_entries("music_assistant")
                      if str(_arvo(getattr(e, "state", ""))) == "loaded"]
         if not merkinnat:
@@ -6567,7 +6568,7 @@ class Hallinta:
         from . import soittolistahaku
 
         try:
-            haku = None if self._koko_koti_estetty() else await soittolistahaku.kuvaus(self.hass, avattu=True)
+            haku = None if self._koko_koti_estetty() else await soittolistahaku.kuvaus(self.hass, avattu=(tiedot or {}).get("ei_hakua") is not True)
         except Exception:  # noqa: BLE001 — lisätieto ei kaada listoja
             haku = None
         return {"ma": True, "soittolistat": soittolistat(v), "soittimet": soittimet[:50], "haku": haku}
