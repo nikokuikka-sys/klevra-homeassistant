@@ -1241,11 +1241,56 @@ class Hallinta:
         except KytkinVirhe as e:
             raise Hylatty(str(e)) from None
 
+    @_yksi_kerrallaan
     async def _kytkin_mallit(self, tiedot):
+        """{tiiviste, mallit, esikatselu?, vahvistus?}. Kartta ja sen painikkeiden säännöt vaihtuvat yhdessä tai eivät lainkaan.
+
+        🔴 Jos uusi kartta muuttaisi sääntöä, mitään ei tapahdu ilman omistajan vahvistusta: `esikatselu` kertoo muuttuvat ja tunnuksen `vahvistus`, joka
+        palautetaan sellaisenaan. Jos säännöt ehtivät muuttua välissä, tunnus ei täsmää ja omistajalta kysytään uudelleen."""
+        import hashlib
+
+        from . import kytkinkohteet as K, kytkinoppi as O
+        from .kytkinkohteet_ha import hae
         from .kytkinyhteydet import KytkinVirhe
 
+        ku = self._kytkinkuuntelu()
         try:
-            return {"kytkin_mallit": await self._kytkinkuuntelu().aseta_mallit(tiedot.get("mallit"), tiedot.get("tiiviste"))}
+            opit = ku.tarkista_mallit(tiedot.get("mallit"), tiedot.get("tiiviste"))
+            laitteet = self._zha_osoitteet()
+            try:
+                ennen = await self.hass.async_add_executor_job(self._lue_automaatiot)
+            except Hylatty:
+                ennen = []           # tiedosto ei ole lista: Klevra ei ole kirjoittanut siihen yhtään sääntöä
+            uudet, muuttuvat = [], []
+            for r in ennen:
+                if isinstance(r, dict) and str(r.get("id") or "").startswith(K.RIVI_ALKU):
+                    uusi, m = O.siirra(r, lambda i: ku._oppi(laitteet[i], opit) if i in laitteet else False)
+                    muuttuvat += [{"tunnus": str(r["id"])[len("klevra_"):], "nimi": str(r.get("alias") or "")[:120], "laite_id": laitteet[x["ieee"]], **{k: x[k] for k in ("painike", "tapa", "muutos")}} for x in m]
+                    if uusi is None:
+                        continue
+                    r = uusi
+                uudet.append(r)
+            vahvistus = hashlib.sha256(repr([str(tiedot.get("tiiviste")), sorted((x["tunnus"], x["laite_id"], x["painike"], str(x["tapa"]), x["muutos"]) for x in muuttuvat)]).encode()).hexdigest()[:16] if muuttuvat else None
+            if tiedot.get("esikatselu") is True:
+                return {"kytkin_mallit": {"muuttuvat": muuttuvat, "vahvistus": vahvistus}}
+            if not muuttuvat:
+                return {"kytkin_mallit": {**await ku.aseta_mallit(tiedot.get("mallit"), tiedot.get("tiiviste")), "siirretty": 0}}
+            if tiedot.get("vahvistus") != vahvistus:
+                raise Hylatty("saannot_muuttuvat")
+            k = hae(self.hass)
+            if k is not None:
+                await k.kokeile_lopeta()
+            try:
+                await self.hass.async_add_executor_job(self._kirjoita_automaatiot, uudet)
+                await self._lataa_automaatiot()
+                tulos = await ku.aseta_mallit(tiedot.get("mallit"), tiedot.get("tiiviste"))
+            except Exception:
+                await self.hass.async_add_executor_job(self._kirjoita_automaatiot, ennen)
+                await self._lataa_automaatiot()
+                raise
+            if k is not None:
+                await k.siivoa(await self._kohdesaannot())
+            return {"kytkin_mallit": {**tulos, "siirretty": len({x["tunnus"] for x in muuttuvat})}}
         except KytkinVirhe as e:
             raise Hylatty(str(e)) from None
 

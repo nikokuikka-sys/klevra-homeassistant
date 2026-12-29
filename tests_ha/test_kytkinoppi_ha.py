@@ -70,7 +70,7 @@ async def test_kartta_muistiin_ja_painikkeet(hass, oppi):
     with pytest.raises(Hylatty):
         await oppi.h2._kytkin_mallit({"tiiviste": "", "mallit": []})
     r = await oppi.h2._kytkin_mallit({"tiiviste": "ab" * 8, "mallit": [{"avain": "acme|x4", "painikkeet": KARTTA}]})
-    assert r == {"kytkin_mallit": {"tiiviste": "ab" * 8, "malleja": 1}}
+    assert r == {"kytkin_mallit": {"tiiviste": "ab" * 8, "malleja": 1, "siirretty": 0}}
     await oppi.paina("outo_2", klusteri=64512, nappi=3)
     await oppi.paina("on", MUU)
     y = (await oppi.h2._kytkin_yhteydet({}))["kytkin_yhteydet"]
@@ -105,6 +105,97 @@ async def test_opetettu_painike_ohjaa_valoa(hass, oppi):
     assert len(oppi.kutsut) == 1
     a = (await oppi.h2._kytkin_yhteydet({}))["kytkin_yhteydet"]["automaatiot"]
     assert [x["laukaisimet"] for x in a] == [[{"laite": oppi.d[OMA].id, "kanava": 203, "tapa": "lyhyt"}]]
+
+
+def saanto(oppi, painike, tapa="lyhyt", kohde=LAMPPU):
+    return {"nimi": f"Kytkin · {painike} → Valo", "laukaisimet": [{"laite_id": oppi.d[OMA].id, "painike": painike, "tapa": tapa, "teko": "vaihto"}], "kohde": kohde, "sammuu_min": None, "kosteus_jatkaa": False}
+
+
+def malli(kartta, t="ab"):
+    return {"tiiviste": t * 8, "mallit": [{"avain": "acme|x4", "painikkeet": kartta}]}
+
+
+async def test_toinen_painike_ei_laukaise_saantoa(oppi):
+    """🔴 o2:n tapahtuma täyttää myös o1:n ehdon: o1 ei ole ohjattavissa, eikä o2 laukaise mitään muuta kuin omansa."""
+    await oppi.h2._kytkin_mallit(malli([{"paikka": 1, "laukaisimet": [z("lyhyt", "step", 8)]}, {"paikka": 2, "laukaisimet": [z("lyhyt", "step", 8, params={"step_mode": 1})]}]))
+    oppi.aseta(LAMPPU, "off")
+    with pytest.raises(Hylatty):
+        await oppi.h2._kytkinkohde_kirjoita(saanto(oppi, "o1"))
+    await oppi.h2._kytkinkohde_kirjoita(saanto(oppi, "o2"))
+    await oppi.paina("step", klusteri=8, step_mode=0)
+    assert oppi.kutsut == []
+    await oppi.paina("step", klusteri=8, step_mode=1)
+    assert len(oppi.kutsut) == 1
+
+
+UUSI = [{"paikka": 1, "laukaisimet": [z("lyhyt", "on")]}, {"paikka": 2, "laukaisimet": [z("lyhyt", "outo_2", 64512, params={"nappi": 3})]}, {"paikka": 3, "laukaisimet": [z("lyhyt", "outo_2", 64512, params={"nappi": 2})]}]
+
+
+async def test_uudelleenopetus_kysyy_ja_siirtaa_saannon(hass, oppi):
+    await oppi.h2._kytkin_mallit(malli(KARTTA))
+    oppi.aseta(LAMPPU, "off")
+    for p in ("o1", "o3"):
+        await oppi.h2._kytkinkohde_kirjoita(saanto(oppi, p))
+    ennen = oppi.rivit()
+    # Muuttumaton kartta ei kysy mitään.
+    assert (await oppi.h2._kytkin_mallit({**malli(KARTTA, "cd"), "esikatselu": True}))["kytkin_mallit"] == {"muuttuvat": [], "vahvistus": None}
+    e = (await oppi.h2._kytkin_mallit({**malli(UUSI, "cd"), "esikatselu": True}))["kytkin_mallit"]
+    assert [(x["painike"], x["tapa"], x["muutos"], x["laite_id"], x["nimi"]) for x in e["muuttuvat"]] == [("o3", "lyhyt", "siirtyy", oppi.d[OMA].id, "Kytkin · o3 → Valo")]
+    # Ilman vahvistusta tai väärällä tunnuksella mikään ei muutu.
+    for x in ({}, {"vahvistus": "0" * 16}):
+        with pytest.raises(Hylatty) as v:
+            await oppi.h2._kytkin_mallit({**malli(UUSI, "cd"), **x})
+        assert str(v.value) == "saannot_muuttuvat"
+    assert oppi.rivit() == ennen and oppi.k.opit_tiiviste == "ab" * 8
+    await oppi.paina("outo_2", klusteri=64512, nappi=3)
+    assert len(oppi.kutsut) == 1
+    r = (await oppi.h2._kytkin_mallit({**malli(UUSI, "cd"), "vahvistus": e["vahvistus"]}))["kytkin_mallit"]
+    await valmis(hass)
+    assert r == {"tiiviste": "cd" * 8, "malleja": 1, "siirretty": 1} and oppi.rivit()[0] == ennen[0]
+    await oppi.paina("outo_2", klusteri=64512, nappi=3)
+    assert len(oppi.kutsut) == 1
+    await oppi.paina("outo_2", klusteri=64512, nappi=2)
+    assert len(oppi.kutsut) == 2
+    s = (await oppi.h2._kytkinkohde_saannot({}))["kytkinkohteet"]["saannot"]
+    assert [(x["laukaisimet"][0]["painike"], x["muokattu"]) for x in s] == [("o1", False), ("o3", False)]
+    # Sama painike korvaa siirretyn säännön, ei jää sen rinnalle.
+    r = (await oppi.h2._kytkinkohde_kirjoita({**saanto(oppi, "o3"), "korvaa": [s[1]["tunnus"]]}))["kytkinkohteet"]
+    assert r["korvattu"] == [s[1]["tunnus"]] and len(oppi.rivit()) == 2
+
+
+async def test_poistuva_painike_vie_saantonsa(hass, oppi):
+    await oppi.h2._kytkin_mallit(malli(KARTTA))
+    oppi.aseta(LAMPPU, "off")
+    await oppi.h2._kytkinkohde_kirjoita(saanto(oppi, "o3"))
+    tyhja = {"tiiviste": "cd" * 8, "mallit": []}
+    e = (await oppi.h2._kytkin_mallit({**tyhja, "esikatselu": True}))["kytkin_mallit"]
+    assert [x["muutos"] for x in e["muuttuvat"]] == ["poistuu"]
+    await oppi.h2._kytkin_mallit({**tyhja, "vahvistus": e["vahvistus"]})
+    await valmis(hass)
+    await oppi.paina("outo_2", klusteri=64512, nappi=3)
+    assert oppi.kutsut == [] and oppi.rivit() == []
+
+
+@pytest.mark.parametrize("vika", ["virhe", "hiljaa"])
+async def test_levyvirhe_jattaa_vanhan_kartan_ja_saannot(hass, oppi, monkeypatch, vika):
+    """Home Assistantin varasto voi nostaa virheen tai vain kirjata sen lokiin."""
+    await oppi.h2._kytkin_mallit(malli(KARTTA))
+    oppi.aseta(LAMPPU, "off")
+    await oppi.h2._kytkinkohde_kirjoita(saanto(oppi, "o3"))
+    ennen, kartta = oppi.rivit(), oppi.k.opit
+    e = (await oppi.h2._kytkin_mallit({**malli(UUSI, "cd"), "esikatselu": True}))["kytkin_mallit"]
+
+    async def rikki(_d):
+        if vika == "virhe":
+            raise OSError("levy täynnä")
+
+    monkeypatch.setattr(oppi.k.varasto, "async_save", rikki)
+    with pytest.raises(Hylatty if vika == "hiljaa" else OSError):
+        await oppi.h2._kytkin_mallit({**malli(UUSI, "cd"), "vahvistus": e["vahvistus"]})
+    await valmis(hass)
+    assert oppi.k.opit is kartta and oppi.k.opit_tiiviste == "ab" * 8 and oppi.rivit() == ennen
+    await oppi.paina("outo_2", klusteri=64512, nappi=3)
+    assert len(oppi.kutsut) == 1
 
 
 async def test_opetetun_painikkeen_kokeilu(hass, oppi):

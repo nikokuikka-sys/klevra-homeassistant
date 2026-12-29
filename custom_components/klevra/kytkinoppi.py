@@ -135,10 +135,14 @@ def painallus(v):
 
 
 def laukaisin(kartta, painike, tapa) -> dict | None:
-    """Automaation laukaisin painikkeelle «o3». 🔴 Listana tulevaa args-arvoa ei voi verrata automaatiossa tarkasti: silloin ei mitään."""
+    """Automaation laukaisin painikkeelle «o3». 🔴 Listana tulevaa args-arvoa ei voi verrata automaatiossa tarkasti: silloin ei mitään.
+
+    🔴 Automaatio ei tunne tarkinta ehtoa niin kuin `tunnista`: jos jokin muu kartan tapahtuma täyttää tämänkin ehdon, sääntö laukeaisi väärästä painalluksesta. Silloin ei mitään."""
     m = NAPPI.fullmatch(painike) if isinstance(painike, str) else None
     x = next((x for p in kartta or () if m and p["paikka"] == int(m[1]) for x in p["laukaisimet"] if x["ele"] == tapa and x["lahde"] == "zha"), None)
     if x is None or isinstance(x.get("args"), list):
+        return None
+    if any(y is not x and y["lahde"] == "zha" and osuu(x, tapahtuma("", y)) for p in kartta for y in p["laukaisimet"]):
         return None
     return {k: x[k] for k in ("kanava", "klusteri", "komento", "params", "args") if k in x}
 
@@ -146,6 +150,29 @@ def laukaisin(kartta, painike, tapa) -> dict | None:
 def tapahtuma(ieee, x) -> dict:
     """Automaation event_data."""
     return {"device_ieee": ieee, **{n: x[k] for k, n in (("kanava", "endpoint_id"), ("klusteri", "cluster_id"), ("komento", "command"), ("params", "params"), ("args", "args")) if k in x}}
+
+
+def siirra(r, kartta_laitteelle):
+    """Kodin automaation rivi uuden kartan mukaan → (rivi | None, [{ieee, painike, tapa, muutos}]). Puhdas.
+
+    Sääntö kuuluu painikkeelle (`klevra_painike`), ei vanhalle tapahtumalle: kun painike opetetaan uudelleen, sen tapahtuma vaihtuu. Painike, jota uusi kartta ei
+    tunnista tarkasti, menettää laukaisimensa, ja rivi ilman laukaisimia on None. `kartta_laitteelle(ieee)` → kartta, tai False, kun laitetta ei löydy (rivi pysyy)."""
+    nimi = "triggers" if "triggers" in r else "trigger"
+    uudet, muutokset = [], []
+    for t in r.get(nimi) if isinstance(r.get(nimi), list) else []:
+        v, d = (t.get("variables"), t.get("event_data")) if isinstance(t, dict) else (None, None)
+        p = v.get("klevra_painike") if isinstance(v, dict) else None
+        kartta = kartta_laitteelle(d.get("device_ieee")) if isinstance(d, dict) and isinstance(d.get("device_ieee"), str) and isinstance(p, str) and NAPPI.fullmatch(p) else False
+        if kartta is False:
+            uudet.append(t)
+            continue
+        x = laukaisin(kartta, p, v.get("klevra_tapa"))
+        e = tapahtuma(d["device_ieee"], x) if x else None
+        if e != d:
+            muutokset.append({"ieee": d["device_ieee"], "painike": p, "tapa": v.get("klevra_tapa"), "muutos": "siirtyy" if e else "poistuu"})
+        if e:
+            uudet.append({**t, "event_data": e})
+    return (r, []) if not muutokset else ({**r, nimi: uudet} if uudet else None, muutokset)
 
 
 def painikkeet(kartta) -> list:

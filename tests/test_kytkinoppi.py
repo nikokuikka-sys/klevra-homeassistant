@@ -32,6 +32,35 @@ def test_tarkin_ehto_voittaa():
     assert O.tunnista(k, ev("step", params={"step_mode": 1})) == (2, "lyhyt") and O.tunnista(k, ev("step", params={"step_mode": 0})) == (1, "lyhyt")
 
 
+def test_sisakkaista_ehtoa_ei_vieda_automaatioon():
+    """🔴 Automaatio ei valitse tarkinta ehtoa: väljempi laukeaisi myös toisesta painikkeesta."""
+    k = [{"paikka": 1, "laukaisimet": [zha("lyhyt", "step", params={"a": 1})]}, {"paikka": 2, "laukaisimet": [zha("lyhyt", "step", params={"a": 1, "b": 2}), zha("pitka", "hold")]}]
+    assert O.laukaisin(k, "o1", "lyhyt") is None and [p["ohjaa"] for p in O.painikkeet(k)] == [[], ["lyhyt", "pitka"]]
+    # Myös saman painikkeen pitkä painallus, ja kanava, jota toinen laukaisin ei kerro.
+    k = [{"paikka": 1, "laukaisimet": [zha("lyhyt", "press"), zha("pitka", "press", params={"pohjassa": 1})]}]
+    assert O.painikkeet(k)[0]["ohjaa"] == ["pitka"]
+    # Eri arvo, eri klusteri ja eri komento erottavat.
+    assert all(O.painikkeet(NELJA)[i]["ohjaa"] for i in range(4))
+
+
+def test_kirjaston_mallien_ohjaus_sailyy():
+    """Zigbee2MQTT:n toiminnot eivät sekoitu Zigbee-tapahtumiin."""
+    k = [{"paikka": 1, "laukaisimet": [zha("lyhyt", "on"), {"ele": "lyhyt", "lahde": "z2m", "toiminto": "on"}]}, {"paikka": 2, "laukaisimet": [zha("lyhyt", "off"), {"ele": "lyhyt", "lahde": "z2m", "toiminto": "off"}]}]
+    assert [p["ohjaa"] for p in O.painikkeet(k)] == [["lyhyt"], ["lyhyt"]]
+
+
+def test_siirra_koskee_vain_opetettua_painiketta():
+    t = {"trigger": "event", "event_type": "zha_event", "event_data": O.tapahtuma(IEEE, O.laukaisin(NELJA, "o3", "lyhyt")), "variables": {"klevra_painike": "o3", "klevra_tapa": "lyhyt"}, "id": "vaihto"}
+    oma = {"trigger": "event", "event_type": "zha_event", "event_data": {"device_ieee": IEEE, "endpoint_id": 1, "command": "on"}, "id": "vaihto"}
+    r = {"id": "klevra_kohde_x", "triggers": [t, oma]}
+    assert O.siirra(r, lambda _i: NELJA) == (r, []) and O.siirra(r, lambda _i: False) == (r, [])
+    uusi, m = O.siirra(r, lambda _i: None)
+    assert uusi["triggers"] == [oma] and m == [{"ieee": IEEE, "painike": "o3", "tapa": "lyhyt", "muutos": "poistuu"}]
+    assert O.siirra({**r, "triggers": [t]}, lambda _i: None)[0] is None
+    uusi, m = O.siirra(r, lambda _i: [{"paikka": 3, "laukaisimet": [zha("lyhyt", "uusi")]}])
+    assert uusi["triggers"][0]["event_data"]["command"] == "uusi" and m[0]["muutos"] == "siirtyy" and r["triggers"][0] is t
+
+
 @pytest.mark.parametrize("rikki", [
     None, {}, [{"avain": "a|b"}], [{"avain": "a|b", "painikkeet": []}], [{"avain": "a|b", "painikkeet": [{"paikka": 13, "laukaisimet": [zha("lyhyt", "on")]}]}],
     [{"avain": "a|b", "painikkeet": [{"paikka": True, "laukaisimet": [zha("lyhyt", "on")]}]}], [{"avain": "a|b", "painikkeet": [{"paikka": 1, "laukaisimet": [zha("muu", "on")]}]}],

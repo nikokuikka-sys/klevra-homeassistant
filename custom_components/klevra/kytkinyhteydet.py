@@ -88,6 +88,7 @@ class Kytkinkuuntelu:
         self._z2m_nimet, self._z2m, self._z2m_koe = {}, None, None
         self._koe, self._ladattu, self._tallennus = None, False, None
         self._lukko, self._lukutehtava = asyncio.Lock(), None
+        self._levy = asyncio.Lock()           # sisältö luetaan lukon sisällä: viivästetty tallennus ei kirjoita vanhaa karttaa uuden päälle
 
     # ── Elinkaari ──────────────────────────────────────────────────────────
 
@@ -119,7 +120,8 @@ class Kytkinkuuntelu:
             self._lukutehtava = None
 
     async def talleta(self):
-        await self.varasto.async_save(self._sisalto())
+        async with self._levy:
+            await self.varasto.async_save(self._sisalto())
 
     async def poista(self):
         self.lopeta()
@@ -132,28 +134,42 @@ class Kytkinkuuntelu:
         """{laite_id: opetettu kartta}. Rekisteri käydään läpi vain, kun kodissa on opetettuja malleja."""
         return {x.id: o for x in laiterekisteri.kaikki_laitteet(self.hass, rek) if (o := self._oppi(x.id))} if self.opit else {}
 
-    def _sisalto(self):
+    def _sisalto(self, opit=None, tiiviste=None):
+        o, t = (self.opit, self.opit_tiiviste) if opit is None else (opit, tiiviste)
         self.loki.rajaa(time.time())
         return {"kaytossa": self.kaytossa, "taulut": self.taulut, "historia": self.historia, "loki": self.loki.vie() if self.kaytossa else None,
-                "opit": {"tiiviste": self.opit_tiiviste, "mallit": [{"avain": k, "painikkeet": v} for k, v in self.opit.items()]}}
+                "opit": {"tiiviste": t, "mallit": [{"avain": k, "painikkeet": v} for k, v in o.items()]}}
 
-    async def aseta_mallit(self, mallit, tiiviste):
-        """Kodin opetetut kytkinmallit palvelimelta. Korvaa edelliset. Ei ohjaa eikä lähetä laitteille mitään."""
+    @staticmethod
+    def tarkista_mallit(mallit, tiiviste):
         uudet = O.tarkista(mallit)
         if uudet is None or not re.fullmatch(r"[0-9a-f]{8,64}", str(tiiviste or "")):
             raise KytkinVirhe("arvo_ei_kelpaa")
-        self.opit, self.opit_tiiviste = uudet, str(tiiviste)
-        await self.talleta()
+        return uudet
+
+    async def aseta_mallit(self, mallit, tiiviste):
+        """Kodin opetetut kytkinmallit palvelimelta. Korvaa edelliset. Ei ohjaa eikä lähetä laitteille mitään.
+
+        🔴 Levy ensin, muisti vasta sitten: muuten uudelleenkäynnistys palauttaisi vanhat painikkeet, vaikka palvelin sai uuden tiivisteen.
+        Home Assistantin varasto vain kirjaa kirjoitusvirheen lokiin, joten tallennus luetaan takaisin."""
+        uudet, tiiviste = self.tarkista_mallit(mallit, tiiviste), str(tiiviste)
+        async with self._levy:
+            await self.varasto.async_save(self._sisalto(uudet, tiiviste))
+            o = (await self.varasto.async_load() or {}).get("opit")
+            if not isinstance(o, dict) or o.get("tiiviste") != tiiviste or O.tarkista(o.get("mallit")) != uudet:
+                raise KytkinVirhe("tallennus_ei_onnistunut")
+            self.opit, self.opit_tiiviste = uudet, tiiviste
         return {"tiiviste": self.opit_tiiviste, "malleja": len(self.opit)}
 
-    def _oppi(self, laite_id):
-        """Laitteen opetettu kartta tai None. IKEAn viisipainikkeinen tunnetaan ilmankin."""
-        if not self.opit:
+    def _oppi(self, laite_id, opit=None):
+        """Laitteen opetettu kartta tai None. IKEAn viisipainikkeinen tunnetaan ilmankin. `opit` = vielä tallentamaton kartta."""
+        opit = self.opit if opit is None else opit
+        if not opit:
             return None
         laite = self._rekisteri().async_get(str(laite_id or ""))
         if laite is None or V.onko(laitekentta(laite, "model")):
             return None
-        return next((self.opit[a] for a in O.avaimet(laite.id, laitekentta(laite, "manufacturer"), laitekentta(laite, "model")) if a in self.opit), None)
+        return next((opit[a] for a in O.avaimet(laite.id, laitekentta(laite, "manufacturer"), laitekentta(laite, "model")) if a in opit), None)
 
     def _myohemmin(self):
         # 🔴 async_delay_save siirtää kirjoitusta joka kutsulla: vain yksi odottava tallennus, jotta ahkera koti tallentuu, mutta levyä säästetään.

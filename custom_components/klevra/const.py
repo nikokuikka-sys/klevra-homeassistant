@@ -417,6 +417,7 @@ HUONEEN_VALOT_OHITA_MAX = 50   # huoneen_valot: Varttivahdin ohitettavien valoje
 #   + ajastettu musiikki ja herätys (musiikkiajastus_ha.py, Niko 29.12.2026 klo 10.45)
 # 1.176.0 (Niko 29.12.2026 klo 16.11, HALLINTA 138 ennallaan; versionumero nostetaan julkaisussa): opetettu kytkinmalli (kytkinoppi.py): painike tunnistetaan omistajan opettamasta laukaisimesta,
 #   kytkin_kokeilu {opeta} kertoo valitun kytkimen raakalaukaisimen, kytkin_mallit tallentaa kartan kotiin, kytkin_yhteydet kertoo valmistajan.
+#   Uudelleenopetus siirtää painikkeen säännöt vain omistajan vahvistuksella (kytkin_mallit {esikatselu} → muuttuvat ja vahvistus).
 LISAOSA_VERSIO = "1.175.0"
 #    HALLINTA 82 (Home 7, Home 1 18.12.2026; versionumero annetaan julkaisussa): lataus_aikataulu – laturin älylataus kotona
 #    (Shelly EVE01 HA:n kautta): virtaraja (number.*, A) ja latauskytkin (switch.*, SAMA laite) jaksoittain, enintään 6 h, palautus ja käsin-ohitus 2 h.
@@ -883,7 +884,7 @@ HALLINTA_TOIMINNOT = (
     "kytkinkohde_kokeile_tila",
     "kytkinkohde_kokeile_lopeta",
     "kytkin_kokeilu_tila",    # {id, versio?} → {kytkin_kokeilu}; sama versio odottaa uutta painallusta enintään 5 s
-    "kytkin_mallit",          # {tiiviste, mallit: [{avain, painikkeet: [{paikka, laukaisimet}]}]} → {kytkin_mallit}: opetettujen kytkinten painikkeet kodin muistiin, ei ohjausta (1.176.0)
+    "kytkin_mallit",          # {tiiviste, mallit: [{avain, painikkeet: [{paikka, laukaisimet}]}], esikatselu?, vahvistus?} → {kytkin_mallit}: opetettujen kytkinten painikkeet kodin muistiin, ei ohjausta (1.176.0)
     "kytkin_seuranta",        # {kaytossa} → {kytkin_seuranta}; pois poistaa kertyneet painallukset
     # ── 🌐 Verkko-osoitteet (verkkoosoitteet.py). Vain luku ja vain omistajalle; ei MAC-osoitteita. ──
     "verkko_osoitteet",       # {} → {verkko_osoitteet: {alueet, haku, laitteet: [{laite_id, nimi, huone, ip, uusi_ip, kiintea, wifi, rssi, vastaa, ha_alue, ongelmat}]}}
