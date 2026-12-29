@@ -131,7 +131,10 @@ def hetket(a, alku, loppu, kello):
 def tulos(x, tila, nyt):
     """Valon tulos: (tulos, syy) tai None, kun seuranta on vielä kesken. x = seurattava valo, tila = laitteen tila nyt. Puhdas."""
     if x["saavutti"] is not None:
-        if x["yrityksia"]:
+        if x.get("muun"):
+            return "muutettu", None
+        # Klevran uusi yritys vain, kun muutos tuli varmasti sen komennosta.
+        if x["yrityksia"] and x["oma"]:
             return "uudella", None
         return ("ajallaan" if x["saavutti"] - x["aika"] <= AJALLAAN_S else "myohassa"), None
     if x["koskettu"]:

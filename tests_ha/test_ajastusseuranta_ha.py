@@ -385,3 +385,126 @@ async def test_shellyn_ajastukset(piha):
         await h._shelly_ajastukset({"entity_id": "switch.ei"})
     with pytest.raises(Hylatty, match="laitetta_ei_loydy"):
         await Hallinta(piha.hass, jaettu=lambda _e: False)._shelly_ajastukset({"entity_id": r[0]})
+
+
+# ── Katselmoinnin löydökset 29.12.2026 ──
+
+async def poissa(piha):
+    """Etupiha putosi verkosta juuri ennen ajastusta, ja Klevra odottaa sen paluuta."""
+    piha.lupa(20 * 3600)
+    await piha.kirjoita(rivi(), rivi("ulko_pois", "23:50:00", "turn_off"))
+    await piha.kulu(130)
+    piha.aseta(ETU, "unavailable")
+    await piha.kulu(700)
+    assert len(piha.o.odottavat) == 1
+
+
+@pytest.mark.parametrize("kosketaan", [False, True])
+async def test_kosketus_nakyy_viela_tuntien_paasta(piha, kosketaan):
+    await poissa(piha)
+    await piha.kulu(4 * 3600, 60)
+    assert not piha.o.ajot and len(piha.o.odottavat) == 1
+    if kosketaan:
+        await piha.hass.services.async_call("light", "turn_off", {"entity_id": ETU}, blocking=True)
+    n = len(piha.kutsut)
+    piha.aseta(ETU, "off")
+    await piha.kulu(120)
+    assert len(piha.kutsut) == n + (0 if kosketaan else 1)
+
+
+@pytest.mark.parametrize("dom,kohde", [("light", "all"), ("light", ["all"]), ("homeassistant", "all"), ("light", "Light.Etupiha, light.muu"), ("light", "0123456789abcdef0123456789abcdef")])
+async def test_epaselva_tai_kaikkia_koskeva_komento_on_kosketus(piha, dom, kohde):
+    piha.lupa()
+    piha.mykat.add(ETU)
+    await piha.kulu(310)
+    piha.hass.bus.async_fire("call_service", {"domain": dom, "service": "turn_off", "service_data": {"entity_id": kohde}}, context=Context())
+    n = len(piha.kutsut)
+    await piha.kulu(600)
+    assert len(piha.kutsut) == n and piha.tulokset()[ETU] == ("muutettu", None)
+
+
+async def test_muun_lajin_komento_ei_ole_kosketus(piha):
+    piha.lupa()
+    piha.mykat.add(ETU)
+    await piha.kulu(310)
+    piha.hass.bus.async_fire("call_service", {"domain": "switch", "service": "turn_off", "service_data": {"entity_id": "all"}}, context=Context())
+    await piha.kulu(600)
+    assert len(piha.kutsut) == 5
+
+
+@pytest.mark.parametrize("tapa", ["poisto", "pois", "muutos"])
+async def test_ajastuksen_muutos_peruu_odotuksen(piha, tapa):
+    await poissa(piha)
+    if tapa == "pois":
+        await piha.hass.services.async_call("automation", "turn_off", {"entity_id": "automation.ulko"}, blocking=True)
+    else:
+        await piha.kirjoita(*([rivi(kello="21:00:00")] if tapa == "muutos" else []), rivi("ulko_pois", "23:50:00", "turn_off"))
+    n = len(piha.kutsut)
+    piha.aseta(ETU, "off")
+    await piha.kulu(120)
+    assert len(piha.kutsut) == n and piha.o.odottavat == {}
+
+
+async def test_pois_kytketty_ajastus_ei_yrita(piha):
+    piha.lupa()
+    piha.mykat.add(ETU)
+    await piha.kulu(310)
+    await piha.hass.services.async_call("automation", "turn_off", {"entity_id": "automation.ulko"}, blocking=True)
+    await piha.kulu(600)
+    assert len(piha.kutsut) == 2
+
+
+@pytest.mark.parametrize("tapa", ["komento", "seina", "kaikki"])
+async def test_muutos_heti_keskeytyneen_ajon_jalkeen_ei_katoa(piha, tapa):
+    piha.lupa()
+    piha.rikki.add(ETU)
+    await piha.kulu(300)
+    assert len(piha.kutsut) == 1
+    if tapa == "komento":
+        for p in ("turn_on", "turn_off"):
+            await piha.hass.services.async_call("switch", p, {"entity_id": TAKA}, blocking=True)
+    elif tapa == "seina":
+        piha.aseta(TAKA, "on"), piha.aseta(TAKA, "off")
+        await piha.hass.async_block_till_done()
+    else:
+        piha.hass.bus.async_fire("call_service", {"domain": "homeassistant", "service": "turn_off", "service_data": {"entity_id": "all"}}, context=Context())
+    n = [k[0] for k in piha.kutsut].count(TAKA)
+    await piha.kulu(600)
+    assert [k[0] for k in piha.kutsut].count(TAKA) == n and piha.tulokset()[TAKA] == ("muutettu", None)
+
+
+async def test_sammutus_kesken_kierroksen_peruu_vanhan_komennon(piha):
+    """Ensimmäisen valon komento kestää. Sen aikana ajastus sammuttaa toisen valon."""
+    piha.lupa()
+    piha.mykat |= {ETU, TAKA}
+    await piha.kulu(300)
+    alkup, tehty = piha.o._komento, []
+
+    async def hidas(x):
+        tehty.append((x["laite"], x["suunta"]))
+        if len(tehty) == 1:
+            piha.o._pois({TAKA}, "uusi ajo")
+        await alkup(x)
+
+    piha.o._komento = hidas
+    await piha.kulu(30)
+    assert tehty == [(ETU, "on")]
+
+
+async def test_kayttajan_sytytys_yrityksen_jalkeen_ei_ole_klevran(piha):
+    piha.lupa()
+    piha.mykat.add(ETU)
+    await piha.kulu(330)
+    piha.mykat.clear()
+    await piha.hass.services.async_call("light", "turn_on", {"entity_id": ETU}, blocking=True, context=Context())
+    await piha.kulu(60)
+    assert piha.tulokset()[ETU] == ("muutettu", None)
+
+
+async def test_epavarma_syttyminen_yrityksen_jalkeen(piha):
+    piha.lupa()
+    piha.mykat.add(ETU)
+    await piha.kulu(400)
+    piha.aseta(ETU, "on")
+    await piha.kulu(60)
+    assert piha.tulokset()[ETU] == ("myohassa", None)

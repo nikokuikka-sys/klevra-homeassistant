@@ -89,11 +89,12 @@ def test_hetket():
 
 
 def x(**k):
-    return {"aika": 1000.0, "saavutti": None, "koskettu": False, "yrityksia": 0, "suunta": "on", **k}
+    return {"aika": 1000.0, "saavutti": None, "koskettu": False, "yrityksia": 0, "oma": False, "suunta": "on", **k}
 
 
 @pytest.mark.parametrize("valo,tila,nyt,odotettu", [
-    (x(saavutti=1002), "on", 1010, ("ajallaan", None)), (x(saavutti=1100), "on", 1110, ("myohassa", None)), (x(saavutti=1030, yrityksia=1), "on", 1040, ("uudella", None)),
+    (x(saavutti=1002), "on", 1010, ("ajallaan", None)), (x(saavutti=1100), "on", 1110, ("myohassa", None)), (x(saavutti=1030, yrityksia=1, oma=True), "on", 1040, ("uudella", None)), (x(saavutti=1100, yrityksia=1), "on", 1140, ("myohassa", None)),
+    (x(saavutti=1100, yrityksia=1, koskettu=True, muun=True), "on", 1140, ("muutettu", None)),
     (x(), "off", 1200, None), (x(), "off", 1300, ("tekematta", "ei_vastannut")), (x(), "unavailable", 1300, ("tekematta", "poissa_verkosta")), (x(), None, 1300, ("tekematta", "laite_puuttuu")),
     (x(koskettu=True), "off", 1010, ("muutettu", None)), (x(koskettu=True, saavutti=1002), "off", 1010, ("ajallaan", None)), (x(syy="ajo_keskeytyi"), "off", 1300, ("tekematta", "ajo_keskeytyi")),
 ])

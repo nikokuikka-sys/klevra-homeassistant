@@ -124,7 +124,7 @@ class AjastusSeuranta:
         self.ajastukset = {a["tunnus"]: a for a in map(A.lue, rivit or []) if a is not None}
         nahty = {}
         for t, a in self.ajastukset.items():
-            muoto = repr((a["laukaisimet"], sorted(a["paivat"]) if a["paivat"] is not None else None, a["kerta"], sorted(a["kohteet"])))
+            muoto = repr((a["laukaisimet"], sorted(a["paivat"]) if a["paivat"] is not None else None, a["kerta"], sorted((e, k["suunta"]) for e, k in a["kohteet"].items())))
             v = self.nahty.get(t)
             nahty[t] = v if v and v.get("muoto") == muoto else {"muoto": muoto, "alkaen": nyt}
         self.nahty = nahty
@@ -160,18 +160,24 @@ class AjastusSeuranta:
         a = self._automaatio(t.data.get("entity_id")) if t.data.get("source") else None
         if a is None:
             return
-        self.ajot[t.context.id] = {"tunnus": a["tunnus"], "aika": self._nyt(), "kutsutut": set(), "tarkistettu": False}
+        self.ajot[t.context.id] = {"tunnus": a["tunnus"], "aika": self._nyt(), "kutsutut": set(), "kosketut": set(), "tarkistettu": False}
         while len(self.ajot) > AJOJA:
             self.ajot.popitem(last=False)
 
     @callback
     def _kutsuttu(self, t):
         dom, p, data = t.data.get("domain"), t.data.get("service"), t.data.get("service_data") or {}
-        if dom not in OHJAA or not self.ajot:
+        # Odottava valo elää ajoa pidempään: käyttäjän komento pitää nähdä niin kauan kuin yksikin valo odottaa.
+        if dom not in OHJAA or not (self.ajot or self.avoimet or self.odottavat):
             return
         if p not in A.PALVELUT and p != "toggle":
             return
-        ajo, idt = self.ajot.get(t.context.id), self._idt(dom, data)
+        ajo, (idt, kaikki) = self.ajot.get(t.context.id), self._idt(dom, data)
+        if kaikki:
+            idt = idt | {e for e in self._seuratut() if dom == "homeassistant" or e.startswith(dom + ".")}
+        for c, muu in self.ajot.items():
+            if c != t.context.id:
+                muu["kosketut"] |= idt
         if ajo is not None and p in A.PALVELUT:
             # Saman ajon uusi komento samalle valolle korvaa edellisen, ja uusi ajastus vanhan.
             self._pois(idt, t.context.id)
@@ -184,20 +190,27 @@ class AjastusSeuranta:
             if x["laite"] in idt and t.context.id not in x["omat"]:
                 x["koskettu"] = True
 
+    def _seuratut(self):
+        """Valot, joita koskeva komento pitää huomata: kesken olevat, odottavat ja käynnissä olevien ajojen kohteet."""
+        return {x["laite"] for x in [*self.avoimet.values(), *self.odottavat.values()]} | {e for ajo in self.ajot.values() for e in (self.ajastukset.get(ajo["tunnus"]) or {}).get("kohteet", ())}
+
     def _idt(self, dom, data):
-        """Kutsun kohteet entiteetteinä. Alue, kerros ja laite puretaan rekisteristä samalla säännöllä kuin Home Assistant."""
+        """(kohteet, voiko koskea kaikkia). Tapahtumassa kohde on niin kuin se kirjoitettiin: «all», pilkkulista tai isot kirjaimet. Alue, kerros ja laite puretaan
+        rekisteristä samalla säännöllä kuin Home Assistant. 🔴 Kohde, jota ei osata lukea, koskee jokaista: epäselvässä ei ohjata."""
         ulos = data.get("entity_id") or []
-        ulos = [ulos] if isinstance(ulos, str) else [e for e in ulos if isinstance(e, str)]
+        ulos = [y.strip().lower() for e in ([ulos] if isinstance(ulos, str) else ulos if isinstance(ulos, (list, tuple, set)) else ["?"]) for y in str(e).split(",") if y.strip()]
+        kaikki = any("." not in e and e != "none" for e in ulos)
         if any(data.get(k) for k in ("area_id", "floor_id", "device_id", "label_id")):
             from homeassistant.core import ServiceCall
             try:
                 from homeassistant.helpers import service
 
                 r = service.async_extract_referenced_entity_ids(self.hass, ServiceCall(self.hass, dom, "turn_on", dict(data)))
-                ulos = [*r.referenced, *r.indirectly_referenced]
-            except Exception as e:  # noqa: BLE001 — uusi Home Assistant: kohdetta ei saatu, joten siitä ei väitetä mitään
+                ulos += [*r.referenced, *r.indirectly_referenced]
+            except Exception as e:  # noqa: BLE001 — uusi Home Assistant: kohdetta ei saatu
+                kaikki = True
                 _LOGGER.debug("Klevra: ajastuksen kohdetta ei voitu purkaa (%s)", type(e).__name__)
-        return {e for e in ulos if A.VALO.fullmatch(e) and (dom == "homeassistant" or e.startswith(dom + "."))}
+        return {e for e in ulos if A.VALO.fullmatch(e) and (dom == "homeassistant" or e.startswith(dom + "."))}, kaikki
 
     def _valoksi(self):
         k = self.hass.data.get("klevra_kotipoissa")
@@ -226,7 +239,8 @@ class AjastusSeuranta:
         s, nyt = self.hass.states.get(eid), self._nyt()
         tila = s.state if s is not None else None
         x = {"id": uuid.uuid4().hex[:12], "tunnus": tunnus, "laite": eid, "suunta": suunta, "aika": nyt, "data": data, "omat": {ctx} if ctx else set(), "saavutti": nyt if tila == suunta else None,
-             "jo": tila == suunta, "oma": False, "koskettu": False, "yrityksia": 0, "viimeksi": self._yhteydessa(s), "syy": syy}
+             "jo": tila == suunta, "oma": False, "koskettu": False, "yrityksia": 0, "viimeksi": self._yhteydessa(s), "syy": syy,
+             "muoto": self.nahty.get(tunnus, {}).get("muoto")}
         self.avoimet[x["id"]] = x
         self._talteen()
         return x
@@ -240,11 +254,15 @@ class AjastusSeuranta:
 
     @callback
     def _muuttui(self, t):
-        if not self.avoimet and not self.odottavat:
+        if not (self.ajot or self.avoimet or self.odottavat):
             return
         eid, uusi, vanha = t.data.get("entity_id"), t.data.get("new_state"), t.data.get("old_state")
         if uusi is None:
             return
+        if vanha is not None and vanha.state != uusi.state and not {vanha.state, uusi.state} & set(A.SULJETTU):
+            for c, ajo in self.ajot.items():
+                if c != t.context.id:
+                    ajo["kosketut"].add(eid)
         for x in [*self.avoimet.values(), *self.odottavat.values()]:
             if x["laite"] != eid or (vanha is not None and vanha.state == uusi.state):
                 continue
@@ -253,7 +271,7 @@ class AjastusSeuranta:
                 x["viimeksi"], x["palasi"] = (self._nyt() if vanha is not None and vanha.state not in A.SULJETTU else x["viimeksi"]), None
             elif uusi.state == x["suunta"]:
                 if x["saavutti"] is None:
-                    x["saavutti"], x["oma"] = self._nyt(), oma
+                    x["saavutti"], x["oma"], x["muun"] = self._nyt(), oma, x["koskettu"] and not oma
             elif vanha is not None and vanha.state not in A.SULJETTU:
                 if not oma:
                     x["koskettu"] = True
@@ -277,14 +295,19 @@ class AjastusSeuranta:
         nyt = self._nyt()
         self._ajojen_kohteet(nyt)
         self._kaynnistymatta(nyt)
+        # Edellinen komento voi kestää: ajastus tai käyttäjä on voinut sillä välin ohjata seuraavaa valoa, joten luettelo ja aika luetaan joka kerta uudelleen.
         for x in list(self.avoimet.values()):
-            await self._yrita(x, nyt)
+            if x["id"] in self.avoimet:
+                await self._yrita(x, self._nyt())
+            nyt = self._nyt()
             s = self.hass.states.get(x["laite"])
             v = A.tulos(x, s.state if s is not None else None, nyt)
             if v is not None and self.avoimet.pop(x["id"], None) is not None:
                 self._valmis(x, *v)
         for x in list(self.odottavat.values()):
-            await self._palasi(x, nyt)
+            if x["id"] in self.odottavat:
+                await self._palasi(x, self._nyt())
+        nyt = self._nyt()
         for c, ajo in list(self.ajot.items()):
             if nyt - ajo["aika"] > AJO_S:
                 self.ajot.pop(c)
@@ -303,7 +326,7 @@ class AjastusSeuranta:
                 if e not in ajo["kutsutut"] and not any(x["laite"] == e for x in self.avoimet.values()):
                     x = self._seuraa(a["tunnus"], e, k["suunta"], k["data"], syy="ajo_keskeytyi")
                     if x is not None:
-                        x["aika"] = ajo["aika"]
+                        x["aika"], x["koskettu"] = ajo["aika"], e in ajo["kosketut"]
 
     def _paalla(self, tunnus):
         """(onko automaatio päällä, viimeksi ajettu). None = automaatiota ei ole ladattu."""
@@ -354,6 +377,10 @@ class AjastusSeuranta:
 
     # ── Uusi yritys ──
 
+    def voimassa(self, x):
+        """Onko valon ajastus yhä sama kuin silloin, kun se ohjasi valoa. Poistettu, pois kytketty tai muutettu ajastus ei sytytä mitään."""
+        return x.get("muoto") is not None and self.nahty.get(x["tunnus"], {}).get("muoto") == x["muoto"] and self._paalla(x["tunnus"])[0] is True
+
     def saa_yrittaa(self, eid):
         if self._nyt() >= self.lupa_asti:
             return False
@@ -386,7 +413,7 @@ class AjastusSeuranta:
 
     async def _yrita(self, x, nyt):
         s = self.hass.states.get(x["laite"])
-        if A.yritetaanko(x, s.state if s is not None else None, nyt) and self.saa_yrittaa(x["laite"]):
+        if A.yritetaanko(x, s.state if s is not None else None, nyt) and self.voimassa(x) and self.saa_yrittaa(x["laite"]):
             await self._komento(x)
 
     def jakson_loppu(self, x):
@@ -398,11 +425,11 @@ class AjastusSeuranta:
     async def _palasi(self, x, nyt):
         """Poissa verkosta ollut valo: sytytys kerran, kun se palaa ja ajastuksen jakso on yhä kesken."""
         s = self.hass.states.get(x["laite"])
-        if x["koskettu"] or s is None or nyt >= x["loppu"]:
+        if x["koskettu"] or s is None or nyt >= x["loppu"] or not self.voimassa(x):
             self.odottavat.pop(x["id"], None)
         elif x["saavutti"] is not None:
             self.odottavat.pop(x["id"], None)
-            if x["yrityksia"]:
+            if x["oma"]:
                 self._korjaa(x)
         elif s.state not in A.SULJETTU and x.get("palasi") and nyt - x["palasi"] >= VAKAA_S and not x.get("palautettu") and self.saa_yrittaa(x["laite"]):
             x["palautettu"] = True

@@ -21,7 +21,7 @@ Rivi: `{id, tunnus, nimi, laite, laite_nimi, suunta: on|off, aika, tulos, syy, h
 | `tulos` | Merkitys |
 |---|---|
 | `ajallaan` | tila vaihtui minuutin sisällä |
-| `myohassa` | vaihtui 1–5 minuutissa ilman uutta yritystä |
+| `myohassa` | vaihtui 1–5 minuutissa. Jos `yrityksia` > 0, ei ole varmaa, tuliko muutos Klevran yrityksestä |
 | `uudella` | vaihtui Klevran uudella yrityksellä |
 | `tekematta` | `syy`: `poissa_verkosta`, `ei_vastannut`, `laite_puuttuu`, `ei_kaynnistynyt`, `ajo_keskeytyi`, `ha_poissa` |
 | `muutettu` | joku tai jokin muu ohjasi valoa ennen kuin se ehti vaihtua. Ei vika |
@@ -32,7 +32,7 @@ Rivi: `{id, tunnus, nimi, laite, laite_nimi, suunta: on|off, aika, tulos, syy, h
 ## Uusi yritys
 
 Oletuksena pois. Palvelin antaa luvan (`lupa_s`, enintään 26 h), ja lupa vanhenee itsestään. Yritykset 20, 80 ja 200 sekuntia ajastuksesta, vain samalle valolle ja samalla
-komennolla. Ei, jos joku on koskenut valoon, jos laite on kielletty tai suojattu, tai palohälytyksen ja vesivuodon aikana. Verkosta kadonnut valo sytytetään kerran sen
+komennolla. Ei, jos joku on koskenut valoon (myös «sammuta kaikki» ja kohde, jota ei osata lukea), jos ajastus on poistettu, kytketty pois tai muutettu, jos laite on kielletty tai suojattu, tai palohälytyksen ja vesivuodon aikana. Verkosta kadonnut valo sytytetään kerran sen
 palatessa, jos saman valon ajastettu sammutus on vielä edessä. Odotus ei säily uudelleenkäynnistyksen yli, koska silloin ei tiedetä, onko valoon koskettu.
 
 ## Shellyn omat ajastukset
