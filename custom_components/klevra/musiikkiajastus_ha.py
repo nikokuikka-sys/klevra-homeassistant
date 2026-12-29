@@ -20,7 +20,7 @@ from datetime import timedelta
 from homeassistant.core import Context, callback
 from homeassistant.util import dt as dt_util
 
-from . import suojatut
+from . import peruutus, suojatut
 from .musiikkiajastus import MYOHASSA_S, TORKKU_S, VOIMISTUU_S, AjastusVirhe, Musiikkiajastus, puhdista, taso_nyt, yhdista, yhteisia
 from .tallennus import lue, varma
 
@@ -489,7 +489,7 @@ class MusiikkiajastusHa:
             return False
         try:
             async with asyncio.timeout(raja):
-                await suojatut.kutsu(self.hass, domain, palvelu, data, blocking=True, context=s["ctx"] if s else None)
+                await peruutus.vastaus(suojatut.kutsu(self.hass, domain, palvelu, data, blocking=True, context=s["ctx"] if s else None))
             return True
         except Exception as e:  # noqa: BLE001 — tekstissä voi olla kaiuttimen nimi
             _LOGGER.info("Klevra-herätys: %s ei onnistunut (%s)", palvelu, type(e).__name__)
