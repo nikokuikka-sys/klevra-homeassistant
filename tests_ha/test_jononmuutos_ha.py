@@ -23,11 +23,13 @@ def koti(hass, monkeypatch):
     e.add_to_hass(hass)
     reg = er.async_get(hass)
     kei, piilo = (reg.async_get_or_create("media_player", "music_assistant", x, suggested_object_id=x, config_entry=e).entity_id for x in ("keittio", "piilo"))
-    k = N(kei=kei, piilo=piilo, jono=list("abcdef"), q={"queue_id": "q1", "current_index": 1, "index_in_buffer": 2, "last_locked_index": 2, "items": 6}, kutsut=[], katko=None, jumissa=None, valissa=None, haettu=[],
+    k = N(kei=kei, piilo=piilo, jono=list("abcdef"), q={"queue_id": "q1", "current_index": 1, "index_in_buffer": 2, "last_locked_index": 2, "items": 6}, kutsut=[], katko=None, virhe=None, jumissa=None, valissa=None, haettu=[],
           vienti=VIENTI, uusi=lambda t: {"item_id": "9", "name": t["name"]})
 
     async def komento(nimi, **t):
         k.kutsut.append((nimi, t))
+        if nimi == k.virhe:
+            raise ValueError("SALAINEN")
         if nimi == k.katko:                  # music_assistant_client peruu odottavat vastaukset, kun yhteys katkeaa
             f = asyncio.get_running_loop().create_future()
             asyncio.get_running_loop().call_soon(f.cancel)
@@ -110,6 +112,12 @@ async def test_siirron_tulos_ei_tiedossa(koti):
     def katkeaa():
         koti.katko = "player_queues/items"
     koti.valissa = katkeaa
+    assert await koti.aja("siirra", tunnus="f", jalkeen="d") == "ei_varmaa"
+    koti.katko, koti.jono = None, list("abcdef")
+
+    def virhe():
+        koti.virhe = "player_queues/items"
+    koti.valissa = virhe
     assert await koti.aja("siirra", tunnus="f", jalkeen="d") == "ei_varmaa"
 
 
