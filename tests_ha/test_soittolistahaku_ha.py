@@ -50,7 +50,7 @@ async def loppu(h):  # noqa: F811
 
 async def test_haku_heti_ja_viimeksi(hass, h, liitetty, hass_storage):  # noqa: F811
     ma = liitetty  # noqa: F811
-    assert await haku(h) == {"tila": "ei_tiedossa", "viimeksi": None, "uudelleen_s": 0, "syy": None} and ma.istunnot == []
+    assert await haku(h) == {"tila": "ei_tiedossa", "viimeksi": None, "uudelleen_s": 0, "syy": None, "itse": False} and ma.istunnot == []
     t = await tee(h, **lupa(LUPA))
     assert t["aloitettu"] is True and t["haku"]["tila"] == "kaynnissa" and t["haku"]["viimeksi"] is None and 290 <= t["haku"]["uudelleen_s"] <= 300
     assert ma.lahetetyt("music/sync") == [{"media_types": ["playlist"], "providers": ["spotify--Ab1"]}]
@@ -144,3 +144,62 @@ async def test_kytkin_pois_tai_purku_sulkee_yhteyden(hass, h, liitetty, purku): 
     n = len(ma.komennot)
     await asyncio.sleep(0.05)
     assert ma.auki == 0 and len(ma.komennot) == n and s.haku.syy == "peruttu"
+
+
+async def test_itsestaan_vain_omistajan_pysyvalla_luvalla(hass, h, liitetty):  # noqa: F811
+    """🔴 Oletus pois. Luvan jälkeen avaus hakee taustalla enintään puolen tunnin välein, ja lupa säilyy uudelleenkäynnistyksen yli."""
+    ma = liitetty  # noqa: F811
+    ma.vastaus["tasks/get"] = {"status": "success"}
+
+    async def avaa():
+        t = await haku(h)
+        await asyncio.sleep(0.05)
+        return t
+    await avaa()
+    assert ma.istunnot == []                                       # ilman lupaa yhteyttä ei avata
+    assert await tee(h, itse=True) == "vahvistus_tarvitaan" and (await avaa())["itse"] is False and ma.istunnot == []
+    t = await tee(h, **lupa(LUPA, itse=True))
+    assert t["aloitettu"] is True and t["haku"]["itse"] is True
+    await loppu(h)
+    await avaa()
+    assert len(ma.lahetetyt("music/sync")) == 1                    # juuri haettu
+    await S.pysayta(hass)
+    hass.data[S.KYTKIN] = True
+    assert (await avaa())["itse"] is True and len(ma.lahetetyt("music/sync")) == 1
+    k = hass.data[S.AVAIN].haku
+    k._muisti["alku"] -= SH.ITSE_S - 5
+    await avaa()
+    assert len(ma.lahetetyt("music/sync")) == 1
+    k._muisti["alku"] -= 10
+    await asyncio.gather(haku(h), haku(h))                         # kaksi avausta, yksi haku
+    await loppu(h)
+    await asyncio.sleep(0.05)
+    assert len(ma.lahetetyt("music/sync")) == 2 and ma.auki == 0
+    # Lupa pois: ei hakua nyt eikä avattaessa.
+    k._muisti["alku"] -= 2 * SH.ITSE_S
+    k._itse_yritys = None
+    t = await tee(h, **lupa(LUPA, itse=False))
+    assert t["aloitettu"] is False and t["haku"]["itse"] is False
+    await avaa()
+    assert len(ma.lahetetyt("music/sync")) == 2
+
+
+async def test_itsestaan_kytkin_pois_ja_virhe(hass, h, liitetty):  # noqa: F811
+    ma = liitetty  # noqa: F811
+    ma.vastaus["tasks/get"] = {"status": "success"}
+    await tee(h, **lupa(LUPA, itse=True))
+    await loppu(h)
+    k = hass.data[S.AVAIN].haku
+    k._muisti["alku"] -= 2 * SH.ITSE_S
+    hass.data[S.KYTKIN] = False
+    assert await haku(h) is None
+    await asyncio.sleep(0.05)
+    assert len(ma.lahetetyt("music/sync")) == 1
+    hass.data[S.KYTKIN] = True
+    ma.lahteet = []
+    await haku(h)
+    await asyncio.sleep(0.05)
+    n = len(ma.istunnot)
+    t = await haku(h)                                              # syy näkyy, eikä jokainen avaus yritä uudelleen
+    await asyncio.sleep(0.05)
+    assert (t["tila"], t["syy"]) == ("virhe", "spotify_puuttuu") and len(ma.istunnot) == n

@@ -244,9 +244,11 @@ olevat Spotify-lähteet ja vain soittolistat. Komento vaatii hallinnoijan oikeud
 omistajan vahvistus ja yhteyden rajat ovat samat kuin liitoksella. Spotifyyn ei kirjoiteta mitään.
 
 - **Enintään kerran 5 minuutissa**, myös uudelleenkäynnistyksen yli. Liian aikainen tai kesken oleva pyyntö palauttaa tilan ja `aloitettu: false`.
+- **Haku avattaessa** (Niko 29.12.2026): kenttä `itse: true` samassa vahvistetussa pyynnössä on omistajan pysyvä lupa hakea itsestään, kun `musiikki_soittolistat` luetaan,
+  enintään puolen tunnin välein. Lukija saa nykyiset listat heti. `itse: false` ottaa luvan pois eikä hae mitään. Oletus pois. Lupa säilyy uudelleenkäynnistyksen yli.
 - Eteneminen luetaan `musiikki_soittolistat`-vastauksen kentästä `haku`. `null` = hakua ei voi käynnistää (kytkin on pois tai koti on rajattu).
 
-`haku`: `{"tila": "ei_tiedossa" | "kaynnissa" | "valmis" | "virhe", "viimeksi": 1798460000 | null, "uudelleen_s": 0, "syy": null}`.
+`haku`: `{"tila": "ei_tiedossa" | "kaynnissa" | "valmis" | "virhe", "viimeksi": 1798460000 | null, "uudelleen_s": 0, "syy": null, "itse": false}`.
 `viimeksi` on viimeisin tällä toiminnolla onnistunut haku (Unix-sekunnit). Music Assistantin omien hakujen aikaa integraation tunnus ei näe, joten sovellus
 ei saa väittää, että listoja ei ole haettu sen jälkeen. `uudelleen_s` kertoo, milloin uusi haku on sallittu.
 Syyt: luvun 5 hylkäykset sekä `soittolistahaku_pois` (soittolistojen haku on otettu pois Music Assistantissa). Kentässä `syy`: `aikaraja` (seuranta päättyi

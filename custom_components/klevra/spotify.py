@@ -6,7 +6,7 @@ ingress-istunto Home Assistantin omistajalle, kuten Home Assistantin oma valikko
 
 🔴 Rajat:
   · Kytkimen takana (palvelin: `spotify_liitos: true`), oletus pois.
-  · Istunto vain omistajan juuri vahvistamasta pyynnöstä, vain Music Assistantiin, ja yhteys suljetaan heti työn jälkeen.
+  · Istunto vain omistajan juuri vahvistamasta pyynnöstä (soittolistojen haku myös omistajan antamalla pysyvällä luvalla: soittolistahaku.py), vain Music Assistantiin, ja yhteys suljetaan heti työn jälkeen.
   · Vain `_sallittu`-komennot. Olemassa olevia asetuksia ei poisteta. Muutoksia on kaksi: `spotify_uudelleen` (Music Assistant tallentaa vasta
     onnistuneen lopun ja palauttaa muuten vanhan) ja Klevran kaiuttimien lisäys Spotify Connectin soittimiin. Valitut soittimet säilyvät.
   · Istunnon tunnus, osoitteet ja Spotifyn avain eivät mene lokiin, virheisiin eivätkä levylle.

@@ -6567,7 +6567,7 @@ class Hallinta:
         from . import soittolistahaku
 
         try:
-            haku = None if self._koko_koti_estetty() else await soittolistahaku.kuvaus(self.hass)
+            haku = None if self._koko_koti_estetty() else await soittolistahaku.kuvaus(self.hass, avattu=True)
         except Exception:  # noqa: BLE001 — lisätieto ei kaada listoja
             haku = None
         return {"ma": True, "soittolistat": soittolistat(v), "soittimet": soittimet[:50], "haku": haku}
