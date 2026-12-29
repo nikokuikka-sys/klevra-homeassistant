@@ -177,6 +177,27 @@ async def test_voimakkuus_kumpaankin_suuntaan(koti, bluez):
     await odota(lambda: (rooli.volume, rooli.muted) == (27, True), mita="kaiutin → Music Assistant")
 
 
+@pytest.mark.parametrize("mista", ("ma", "sivu"))
+async def test_viiveen_muutos_kohdistaa_soiton_heti(koti, bluez, mista):
+    """Music Assistantin SET_OUTPUT_DELAY ja lisäosan sivu: sama polku, ja soittoaika on jo siirtynyt, kun kohdistus pyydetään."""
+    _k, x = await liitetty(koti, bluez)
+    s = koti.p.kaiuttimet[x["tunnus"]].soitin
+    soitto = asyncio.create_task(koti.ma.soita(x["soitin"]["tunnus"], 20))
+    await odota(lambda: s.toistin.kaynnissa, mita="ääni alkaa")
+    ennen, kutsut, oma = s.toistin.soittoaika(10**12), [], s.toistin.kohdista
+    s.toistin.kohdista = lambda: (kutsut.append(ennen - s.toistin.soittoaika(10**12)), oma())
+    if mista == "ma":
+        koti.ma.asiakas(x["soitin"]["tunnus"]).roles_by_family("player")[0].set_output_delay(60)
+    else:
+        await koti("PATCH", f"kaiuttimet/{x['tunnus']}", {"viive_ms": 60})
+    await odota(lambda: kutsut, mita="kohdistus")
+    assert len(kutsut) == 1 and abs(kutsut[0] - 60_000) < 5_000
+    await odota(lambda: s.tieto.viive_ms == 60, mita="viive talteen")
+    await asyncio.sleep(1)
+    assert s.toistin.kaynnissa and abs(s.toistin.tahdistusvirhe_us) < 15_000
+    soitto.cancel()
+
+
 async def test_nimen_vaihto_ei_luo_uutta_soitinta(koti, bluez):
     _k, x = await liitetty(koti, bluez)
     await koti("PATCH", f"kaiuttimet/{x['tunnus']}", {"nimi": "Sauna", "viive_ms": 120})

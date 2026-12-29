@@ -3,7 +3,8 @@
 Music Assistant antaa jokaiselle äänipalalle hetken, jolloin sen pitää kuulua. Ehjä ääni on tärkeämpi kuin tarkka tahti:
 kaiuttimen ilmoittama viive heiluu Bluetoothilla kymmeniä millisekunteja, joten yksittäiseen mittaukseen ei reagoida.
 Aikajana on mittausten mediaani, pieni ero korjataan muuttamalla toiston nopeutta enintään 0,2 % (PulseAudio muuntaa taajuuden)
-ja vasta iso, pysyvä ero kerralla, häivytettynä. Näytteitä ei koskaan lisätä eikä poisteta yksitellen: se kuuluu rutinana.
+ja vasta iso, pysyvä ero kerralla, häivytettynä. Poikkeus on pyydetty viiveen muutos: se kohdistetaan heti, koska muuten 60 ms
+kuroutuisi yli puoli minuuttia eikä säätöä voisi tehdä korvalla. Näytteitä ei koskaan lisätä eikä poisteta yksitellen: se kuuluu rutinana.
 """
 
 from __future__ import annotations
@@ -33,6 +34,7 @@ HYPPY_US = 80_000        # tätä isompi ero korjataan kerralla
 ALKU_HYPPY_US = 30_000   # soiton alussa mittaus on epätarkka, joten kohdistus tarkistetaan kerran tiukemmin
 ALKU_US = (500_000, 3_000_000)
 HYPPYVALI_US = 5_000_000
+KASIN_US = 1_500         # pyydetty muutos kohdistetaan heti, jos ero on vähintään tämän
 KORJAUS_US = 8_000_000   # ero kurotaan umpeen tässä ajassa
 NOPEUS_MAX = 0.002       # 0,2 % on alle neljä senttiä, ei kuulu sävelkorkeudessa
 NOPEUS_ASKEL = 3         # Hz: pienempää muutosta ei viedä PulseAudiolle asti
@@ -132,6 +134,7 @@ class Jono:
         self.kaynnissa = False
         self.hypyt = 0                    # montako kertaa soiva ääni on kohdistettu uudelleen
         self._alkoi = self._hyppy = None
+        self._kohdista = False            # viivettä muutettiin: soittoaika siirtyi tarkoituksella
         self._hv = taajuus * HAIVYTYS_MS // 1000
 
     def _us(self, tavut):
@@ -162,6 +165,10 @@ class Jono:
     def jata(self, nyt, us):
         """Virta päättyi: jätä vain hetken `nyt + us` alkuun mennessä alkavat palat."""
         self.palat = deque(p for p in self.palat if self.soittoaika(p[0]) < nyt + us)
+
+    def kohdista(self):
+        """Käyttäjä tai Music Assistant muutti viivettä: seuraava pala häivytetään pois ja jatko alkaa uudesta kohdasta."""
+        self._kohdista = True
 
     def uusi_virta(self):
         """Virta avattiin uudelleen: kohdistus alkaa alusta."""
@@ -198,6 +205,7 @@ class Jono:
                 return bytes(min(tavut, hiljaa))
             self.kaynnissa = True
             self._alkoi = kuuluu if self._alkoi is None else self._alkoi
+            self._kohdista = False
             self.virhe_us = ero
             ulos, _ehja = self._lue(tavut)
             return haivyta(ulos, self.kanavat, self._hv, 0.0, 1.0)
@@ -206,7 +214,10 @@ class Jono:
             return bytes(tavut)
         self.virhe_us = ero = self._ero(kuuluu)
         ulos, ehja = self._lue(tavut)
-        if self._liian_iso(ero, kuuluu):
+        pyydetty, self._kohdista = self._kohdista and abs(ero) >= KASIN_US, False
+        if pyydetty:
+            pass                          # tarkoituksella: ei hyppy, joka kertoisi pätkivästä äänestä
+        elif self._liian_iso(ero, kuuluu):
             self.hypyt += 1
             self._hyppy = kuuluu
         elif ehja:
@@ -282,6 +293,12 @@ class Toistin:
             if self._jono is not None:
                 self._jono.tyhjenna(alkaen)
                 self._leikkaa = self._leikkaa or alkaen is None
+
+    def kohdista(self):
+        """Viive muuttui: uusi soittohetki voimaan heti eikä hitaasti kuroen."""
+        with self._lukko:
+            if self._jono is not None:
+                self._jono.kohdista()
 
     def lopeta(self):
         with self._lukko:
