@@ -118,6 +118,56 @@ async def test_esteet(koti, syy):
     assert koti.kutsut == [], syy
 
 
+async def johtaja_katosi(koti, jaa_ryhma=False, palaa=False):
+    """Tilojen järjestys on oikean Music Assistant 2.11:n kokeesta 29.12.2026: johtajakaiutin sammutetaan, kaikki hiljenevät, ja loput jäävät joskus ryhmäksi."""
+    await tilat(koti, "playing", [SAUNA, MAKKARI, TV])
+    koti.aika += 600
+    koti.hass.states.async_set(SAUNA, "unavailable", {})
+    for e in (MAKKARI, TV):
+        koti.hass.states.async_set(e, "idle", {"group_members": [MAKKARI, TV] if jaa_ryhma else [], "app_id": "music_assistant"})
+    if palaa:
+        koti.hass.states.async_set(SAUNA, "idle", {"group_members": []})
+    await koti.hass.async_block_till_done(wait_background_tasks=True)
+    return [(p, d["entity_id"], d.get("source_player") or d.get("group_members")) for p, d in koti.kutsut]
+
+
+@pytest.mark.parametrize("jaa_ryhma", [False, True])
+async def test_johtajakaiuttimesta_havisi_virta(koti, jaa_ryhma):
+    """🔴 Niko 29.12.2026: yhden kaiuttimen sammuminen ei saa pysäyttää muita."""
+    assert await johtaja_katosi(koti, jaa_ryhma) == [("transfer_queue", MAKKARI, SAUNA)] + ([] if jaa_ryhma else [("join", MAKKARI, [TV])])
+    assert koti.v.pudonneet == {}
+    # virta palaa: kaiutin liittyy takaisin kerran
+    await tilat(koti, "playing", [MAKKARI, TV], sauna="unavailable")
+    koti.aika += 60
+    koti.kutsut.clear()
+    koti.hass.states.async_set(SAUNA, "idle", {"group_members": []})
+    await koti.hass.async_block_till_done(wait_background_tasks=True)
+    assert [(p, d["entity_id"], d["group_members"]) for p, d in koti.kutsut] == [("join", MAKKARI, [SAUNA])]
+
+
+async def test_johtaja_kavi_poissa_hetken(koti):
+    assert (await johtaja_katosi(koti, palaa=True))[0] == ("transfer_queue", MAKKARI, SAUNA)
+
+
+@pytest.mark.parametrize("syy", ["pysaytys", "palo", "spotify", "tauolla"])
+async def test_johtajakaiutin_katosi_mutta_musiikki_ei_jatku(koti, syy):
+    """🔴 Käyttäjän pysäytys, hälytys, puhelimen Spotify ja ennestään tauolla ollut musiikki: mitään ei käynnistetä."""
+    await tilat(koti, "playing", [SAUNA, MAKKARI], app="spotify_connect--x" if syy == "spotify" else "music_assistant")
+    koti.aika += 600
+    if syy == "pysaytys":
+        await koti.hass.services.async_call("media_player", "media_pause", {"entity_id": SAUNA}, blocking=True)
+    elif syy == "palo":
+        koti.hass.data["klevra_paloturva"] = types.SimpleNamespace(p=types.SimpleNamespace(aktiivinen=True))
+    elif syy == "tauolla":
+        await tilat(koti, "paused", [SAUNA, MAKKARI])
+        koti.aika += 60
+    koti.kutsut.clear()
+    koti.hass.states.async_set(SAUNA, "unavailable", {})
+    koti.hass.states.async_set(MAKKARI, "idle", {"group_members": [], "app_id": "music_assistant"})
+    await koti.hass.async_block_till_done(wait_background_tasks=True)
+    assert koti.kutsut == [], syy
+
+
 async def test_jasen_lahti_johtaja_jatkaa(koti):
     await tilat(koti, "playing", [SAUNA, MAKKARI, TV])
     koti.aika += 60
