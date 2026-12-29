@@ -27,7 +27,7 @@ class Mass:
         self.avoin, self.yhdessa = {SAUNA, KEITTIO}, True      # `avoin`: Sendspin-yhteys on auki, viivettä voi säätää
         self.istunto = self.nollatut = None
         self.kutsut, self.hylkaa, self.poikki, self.aloitus, self.kesken, self.vaiti = [], None, False, None, asyncio.Event(), False
-        self.kasin = set()
+        self.kasin, self.nollattavat, self.tasot_ennen = set(), set(), {}      # `nollattavat`: ei omaa mykistystä, joten istunto hiljentää tason nollaan
         self.ryhma, self.soi, self.ryhmasoitin = {}, {}, None     # {johtaja: [jäsenet]}, {soitin: tila}
         self.server_info = types.SimpleNamespace(server_version="2.11.2")
 
@@ -40,6 +40,11 @@ class Mass:
         if self.yhdessa:
             u.append({"output_protocol_id": SPB, "protocol_domain": "sendspin", "derived_from": UUID, "available": True})
         return [p(TV, "Boksi", u), *(p(i, n, [{"output_protocol_id": i, "protocol_domain": "sendspin", "derived_from": None, "available": True}]) for i, n in ((SAUNA, "Sauna"), (KEITTIO, "Keittiö")))]
+
+    def hiljenna(self, pid, hiljaa):
+        if pid in self.nollattavat:
+            self.tasot_ennen.setdefault(pid, self.taso[pid])
+            self.taso[pid] = 0 if hiljaa else self.tasot_ennen[pid]
 
     def tila(self, pid):
         return self.soi.get(next((j for j, js in self.ryhma.items() if pid in js), pid), "idle")
@@ -56,8 +61,10 @@ class Mass:
         if self.istunto:
             self.ryhma = {j: list(js) for j, js in self.ennen.items()}
             for p in self.istunto:
+                self.hiljenna(p, False)
                 self.viive[p], self.mykka[p] = self.nollatut[p] or self.viive[p], False      # calibration_session.py: nollaa ei palauteta, koska sitä ei nollattu
         self.istunto = self.nollatut = None
+        self.tasot_ennen = {}
 
     async def send_command(self, komento, **t):
         self.kutsut.append((komento, t))
@@ -97,7 +104,8 @@ class Mass:
             self.istunto, self.nollatut = list(t["player_ids"]), dict(self.viive)
             self.kesken.set()
             for p in self.istunto:
-                self.mykka[p] = True
+                self.mykka[p] = p not in self.nollattavat
+                self.hiljenna(p, True)
                 if p not in self.kasin:
                     self.viive[p] = 0
             if self.aloitus:
@@ -110,7 +118,9 @@ class Mass:
         elif self.istunto is None:
             raise MaVirhe("ei istuntoa")
         elif komento == "sendspin/calibration/solo_player":
-            self.mykka.update({p: p != pid for p in self.istunto})
+            self.mykka.update({p: p != pid and p not in self.nollattavat for p in self.istunto})
+            for p in self.istunto:
+                self.hiljenna(p, p != pid)
         elif komento == "sendspin/calibration/keep_alive":
             return {"streaming": not self.vaiti}
         else:
@@ -1007,7 +1017,8 @@ class Palo:
     def alkaa(self):
         self.p.aktiivinen = True
         self.t.hass.bus.async_fire("klevra_palohalytys", {})
-        self.volyymit = {pid: round(self.t.t.taso_ennen(EID[pid], self.t.m.taso[pid] / 100) * 100) for pid in EID}
+        from custom_components.klevra.palotelevisio import oma_taso
+        self.volyymit = {pid: round(oma_taso(self.t.hass, EID[pid], self.t.m.taso[pid] / 100) * 100) for pid in EID}
         self.t.m.taso.update(dict.fromkeys(EID, 100))
 
     async def tasot_uudelleen(self, eidt):
@@ -1022,17 +1033,26 @@ class Palo:
 KIELLETYT = {"players/cmd/volume_set", "players/cmd/resume", "players/cmd/stop", "sendspin/calibration/start_session", "sendspin/calibration/solo_player"}
 
 
-@pytest.mark.parametrize("laji", ["aloita", "kuuntele", "ryhma", "vuoro"])
+@pytest.mark.parametrize("laji", ["aloita", "kuuntele", "ryhma", "vuoro", "vuoro_nolla", "kuuntele_nolla", "valmis_nolla", "tulos_nolla", "aloita_suihku", "kuuntele_suihku", "aloita_suihkukova"])
 async def test_halytys_jokaisen_komennon_valissa(talo, monkeypatch, laji):
     """Hälytys alkaa komennon n kohdalla, ennen kuin se ehtii perille (`kesken`) tai heti sen jälkeen. Kumpikaan ei jätä ketään hiljaiseksi."""
-    aito, valit = talo.m.send_command, 0
+    aito, valit, suihku = talo.m.send_command, 0, {"suihku": (25, 45), "suihkukova": (60, 75)}.get(laji.split("_")[-1])
+    talo.hass.data["klevra_tahdistus"] = talo.t
+    if suihku:
+        laji = laji.split("_")[0]
+    if laji.endswith("_nolla"):
+        talo.m.nollattavat, laji = {KEITTIO}, laji.split("_")[0]
     for n in range(80):
         for kesken in (True, False):
             talo.m.avoin, talo.m.ryhma, talo.m.soi = {SAUNA, KEITTIO}, {}, {}
             talo.m.taso = {TV: 80, SAUNA: 60, KEITTIO: 25} if laji != "vuoro" else dict(ALKU["taso"])
             if laji == "ryhma":
                 talo.m.ryhma, talo.m.soi = {SAUNA: [KEITTIO]}, {SAUNA: "playing"}
+            if suihku:
+                talo.m.taso[KEITTIO] = suihku[0]
             alku, palo, laskuri, jalkeen = dict(talo.m.taso), Palo(talo), [0], []
+            if suihku:                                     # suihku on nostanut kaiuttimen: tavallinen taso on silti `alku`
+                suihku_nosti(talo, *suihku)
             monkeypatch.setitem(talo.hass.data, "klevra_paloturva", palo)
 
             async def lahde(komento, **t):
@@ -1042,22 +1062,27 @@ async def test_halytys_jokaisen_komennon_valissa(talo, monkeypatch, laji):
                     jalkeen.append(komento)
                 if oma == n and kesken:
                     palo.alkaa()
-                    await asyncio.sleep(0)
                 v = await aito(komento, **t)
                 if oma == n and not kesken:
                     palo.alkaa()
                 return v
             monkeypatch.setattr(talo.m, "send_command", lahde)
             pidt = [TV, SAUNA] if laji == "ryhma" else list(EID)
-            ok, v = await aja(talo, "kuuntele" if laji == "kuuntele" else "aloita", media_playerit=[EID[p] for p in pidt], vahvistettu=True)
+            ok, v = await aja(talo, "kuuntele" if laji in ("kuuntele", "valmis") else "aloita", media_playerit=[EID[p] for p in pidt], vahvistettu=True)
             if ok:
                 await kunnes(lambda: talo.t.istunto is None or talo.t.istunto["tila"] == "valmis")
                 if laji == "vuoro" and talo.t.istunto and not palo.p.aktiivinen:
                     await aja(talo, "vuoro", istunto=v["istunto"], media_player=EID[KEITTIO])
                     await aja(talo, "taso", istunto=v["istunto"], media_player=EID[KEITTIO])
                     await aja(talo, "vuoro", istunto=v["istunto"], media_player=EID[KEITTIO])
+                if laji == "valmis" and talo.t.istunto and not palo.p.aktiivinen:
+                    await saada(talo, v["istunto"], SAUNA, "aikaisemmaksi")
+                    await saada(talo, v["istunto"], SAUNA, "myohemmaksi")
+                    await aja(talo, "valmis", istunto=v["istunto"])
+                if laji == "tulos" and talo.t.istunto and not palo.p.aktiivinen:
+                    await aja(talo, "tulos", istunto=v["istunto"], mittaukset=[{"media_player": e, "ero_ms": 0, "hajonta_ms": 1} for e in EID.values()])
             if talo.t.istunto:
-                if not palo.p.aktiivinen:
+                if not palo.p.aktiivinen and talo.t._pyynto is None:
                     talo.t._pyynto = "lopetettu"           # hälytys voi alkaa myös kesken lopetuksen ja palautuksen
                 await talo.t._ajo
             await asyncio.sleep(0.03)
@@ -1145,6 +1170,22 @@ async def test_valmis_on_levylla_ennen_vastausta_ja_viive_opitaan(talo):
     assert talo.m.viive[TV] == 20 and Y.hae(talo.hass)._muisti["viive"][TV] == 20
 
 
+async def test_hiljainen_aika_ei_nosta_vuorottomia(talo, monkeypatch):
+    talo.m.nollattavat = {KEITTIO}
+    i = await aloita(talo)
+    for pid in (KEITTIO, SAUNA):
+        await aja(talo, "vuoro", istunto=i, media_player=EID[pid])
+        await aja(talo, "taso", istunto=i, media_player=EID[pid])
+        await aja(talo, "taso", istunto=i, media_player=EID[pid])
+    monkeypatch.setattr(T.Tahdistus, "_hiljaista", lambda _s: True)
+    await kunnes(lambda: talo.m.taso[SAUNA] == 40)
+    await asyncio.sleep(0.05)
+    assert talo.m.taso[KEITTIO] == 0
+    await aja(talo, "lopeta", istunto=i)
+    await talo.t._ajo
+    assert ennallaan(talo.m)
+
+
 async def test_suihkun_ajaksi_nostettu_aani_ei_ole_tavallinen(talo):
     """🚿 Mittaus palauttaa tavallisen tason (45), ei suihkun nostamaa (60), ja suihkuääni luovuttaa kaiuttimen mittaukselle."""
     from custom_components.klevra.suihkuaani_ha import AVAIN, SuihkuaaniHa
@@ -1216,27 +1257,72 @@ async def test_suihkuaani_pitaa_merkinnan_jos_mittaus_ei_ehdi_laskea(talo, monke
     assert nahty == ([25] if este == "sammui" else [])             # laskettu ennen luovutusta
 
 
+async def suihku_loppuu(talo, s):
+    """Suihkuäänen omat kierrokset, kun vesi ei enää juokse: viisi minuuttia sekunnin kellolla."""
+    kello = [s._kello()]
+    s._kello = lambda: kello[0]
+
+    async def volyymi(kutsu):
+        talo.m.taso[KEITTIO] = round(kutsu.data["volume_level"] * 100)
+    talo.hass.services.async_register("media_player", "volume_set", volyymi)
+    for _ in range(300):
+        kello[0] += 1
+        talo.hass.states.async_set(EID[KEITTIO], "playing", {"volume_level": talo.m.taso[KEITTIO] / 100})
+        await s._yksi(EID[KEITTIO])
+        if s._tyot.get(EID[KEITTIO]):
+            await s._tyot[EID[KEITTIO]]
+
+
 @pytest.mark.parametrize("este", ["virhe", "halytys"])
 async def test_kovemman_kaiuttimen_nostettu_aani_palaa_jos_mittaus_katkeaa(talo, monkeypatch, este):
-    """🔴 Tavallinen 60, suihku nosti 75:een, ja mittaus katkeaa ennen ensimmäistä voimakkuuskomentoa. Mittaus ei tunne 75:tä omakseen, joten suihkuääni pitää merkintänsä."""
-    from custom_components.klevra.palotelevisio import oma_taso
-    s, nahty = suihku_nosti(talo, 60, 75), []
+    """🔴 Tavallinen 60, suihku nosti 75:een, ja mittaus katkeaa ennen ensimmäistä voimakkuuskomentoa. Suihkuääni palauttaa tason itse."""
+    s, nahty, palo = suihku_nosti(talo, 60, 75), [], Palo(talo)
     talo.hass.data["klevra_tahdistus"] = talo.t
+    monkeypatch.setitem(talo.hass.data, "klevra_paloturva", palo)
     aito = T.Tahdistus._aseta_taso
 
     async def aseta(self, i, pid, taso):
-        if pid == KEITTIO:
-            nahty.append((talo.m.taso[KEITTIO], oma_taso(talo.hass, EID[KEITTIO], .75)))
-            if este == "halytys":
-                return "palohalytys"
-            raise T.TahdistusVirhe("epaonnistui")
+        if pid == KEITTIO and not nahty:
+            nahty.append((talo.m.taso[KEITTIO], dict(s._kesken())))
+            if este == "virhe":
+                raise T.TahdistusVirhe("epaonnistui")
+            palo.alkaa()                                            # oikea tapahtuma: komento ei saa enää lähteä
         return await aito(self, i, pid, taso)
     monkeypatch.setattr(T.Tahdistus, "_aseta_taso", aseta)
     await aja(talo, "aloita", media_playerit=list(EID.values()), vahvistettu=True)
     if talo.t._ajo is not None:
         await asyncio.gather(talo.t._ajo, return_exceptions=True)
-    assert nahty == [(75, .6)]                                  # hälytys muistaa 60, ei 75
-    assert talo.m.istunto is None and s._kesken() == {EID[KEITTIO]: {"ennen": 60, "tavoite": 75}} and s.taso_ennen(EID[KEITTIO], talo.m.taso[KEITTIO] / 100) == .6
+    assert nahty == [(75, {EID[KEITTIO]: {"ennen": 60, "tavoite": 75}})] and talo.m.istunto is None
+    if este == "halytys":
+        assert talo.m.taso[KEITTIO] == 100 and palo.volyymit[KEITTIO] == 60      # hälytys muistaa 60, ei 75
+        palo.ohi()
+    else:
+        assert talo.m.taso[KEITTIO] == 75 and s.ohjaimet[EID[KEITTIO]].nostettu
+    await kunnes(lambda: not talo.t._palautettavaa())
+    await suihku_loppuu(talo, s)
+    assert talo.m.taso[KEITTIO] == 60 and not s.ohjaimet[EID[KEITTIO]].nostettu
+
+
+@pytest.mark.parametrize("suihku", [(25, 45), (60, 75)])
+async def test_halytys_kesken_levylle_kirjoituksen(talo, monkeypatch, suihku):
+    """🔴 Hälytys alkaa, kun tasoja kirjoitetaan levylle: yksikään voimakkuuskomento ei saa enää lähteä, ei myöskään suihkun nostamaan kaiuttimeen."""
+    suihku_nosti(talo, *suihku)
+    talo.hass.data["klevra_tahdistus"], palo, aito = talo.t, Palo(talo), T.Tahdistus._kirjaa
+    monkeypatch.setitem(talo.hass.data, "klevra_paloturva", palo)
+
+    async def kirjaa(self, **t):
+        if t.get("istunto") and not palo.p.aktiivinen:
+            palo.alkaa()
+            talo.m.kutsut.clear()
+        await aito(self, **t)
+    monkeypatch.setattr(T.Tahdistus, "_kirjaa", kirjaa)
+    await aja(talo, "aloita", media_playerit=list(EID.values()), vahvistettu=True)
+    if talo.t._ajo is not None:
+        await asyncio.gather(talo.t._ajo, return_exceptions=True)
+    assert palo.p.aktiivinen and not KIELLETYT & {k for k, _ in talo.m.kutsut} and set(talo.m.taso.values()) == {100}
+    palo.ohi()
+    await kunnes(lambda: not talo.t._palautettavaa())
+    assert talo.m.taso[KEITTIO] == suihku[0]
 
 
 async def test_kovempi_nostettu_kaiutin_palaa_mittauksen_jalkeen(talo):
