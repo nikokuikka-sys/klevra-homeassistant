@@ -324,6 +324,10 @@ class Yhdessa:
         except (YhdessaVirhe, AttributeError):
             return False
 
+    def halytys(self):
+        """Soiko palohälytys tai odottaako vesivuoto kuittausta? Silloin musiikki ei ala itsestään."""
+        return self._palo()
+
     def _palo(self):
         """Palohälytys tai kuittaamaton vesivuoto: kummankin kuulutus toistuu, kunnes se kuitataan."""
         try:
