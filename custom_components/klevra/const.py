@@ -801,7 +801,7 @@ HALLINTA_TOIMINNOT = (
     "spotify_aloita",         # {vahvistettu, vahvistettu_aika} → {spotify: tila}
     "spotify_uudelleen",      # {vahvistettu, vahvistettu_aika, vahvistus_id} → {spotify: tila}; olemassa oleva lähde uudelleen Soloistilla
     "spotify_connect",        # {vahvistettu, vahvistettu_aika, vahvistus_id} → {spotify: tila}; Klevran kaiuttimet Spotify-sovelluksen laitelistaan
-    "musiikki_synkkaa",       # {vahvistettu, vahvistettu_aika, vahvistus_id} → {soittolistahaku: {aloitettu, haku}}; Spotifyn soittolistat heti, enintään kerran 5 minuutissa
+    "musiikki_synkkaa",       # {vahvistettu, vahvistettu_aika, vahvistus_id, itse?} → {soittolistahaku: {aloitettu, haku}}; Spotifyn soittolistat heti, enintään kerran 5 minuutissa
     "spotify_tila",           # {} → {spotify: tila}; vain luku
     "spotify_jatka",          # {liitos, lupa: true} | {liitos, syote: {julkinen, sinetti}} → {spotify: tila}; avain vain salattuna
     "spotify_peru",           # {liitos} → {spotify: tila}
