@@ -27,7 +27,7 @@ def koti(hass, monkeypatch):
     e.add_to_hass(hass)
     reg = er.async_get(hass)
     kei, piilo = (reg.async_get_or_create("media_player", "music_assistant", x, suggested_object_id=x, config_entry=e).entity_id for x in ("keittio", "piilo"))
-    k = N(kei=kei, piilo=piilo, jono=list("abcdef"), q={"queue_id": "q1", "current_index": 1, "index_in_buffer": 2, "last_locked_index": 2, "items": 6}, kutsut=[], katko=None, virhe=None, jumissa=None, valissa=None, haettu=[],
+    k = N(kei=kei, piilo=piilo, jono=list("abcdef"), q={"queue_id": "keittio", "current_index": 1, "index_in_buffer": 2, "last_locked_index": 2, "items": 6}, kutsut=[], katko=None, virhe=None, jumissa=None, valissa=None, haettu=[],
           vienti=VIENTI, uusi=lambda t: {"item_id": "9", "name": t["name"]})
 
     async def komento(nimi, **t):
@@ -39,7 +39,7 @@ def koti(hass, monkeypatch):
             asyncio.get_running_loop().call_soon(f.cancel)
             await f
         if nimi == "player_queues/get":
-            assert t == {"queue_id": "q1"}
+            assert t == {"queue_id": "keittio"}
             return k.q
         if nimi == "player_queues/items":
             return [{"queue_item_id": x} for x in k.jono[t["offset"]:t["offset"] + t["limit"]]]
@@ -136,6 +136,13 @@ async def test_ryhman_jono_on_johtajalla(koti, hass):
     assert await koti.aja("tallenna", eid=jasen, nimi="Uusi") == "johtaja_ei_jaettu" and len(koti.kutsut) == n and set(koti.haettu) == {koti.kei}
 
 
+@pytest.mark.parametrize("jono", ["piilo", "ryhmasoitin"])
+async def test_jonon_omistaja_ratkaisee(koti, jono):
+    """🔴 Ryhmälista ei kerro johtajaa, mutta jono on jakamattoman tai tuntemattoman soittimen."""
+    koti.q["queue_id"] = jono
+    assert await koti.aja("siirra", tunnus="f", jalkeen="d") == "johtaja_ei_jaettu" and not koti.kutsut
+
+
 async def test_soittimen_oma_music_assistant(koti, hass, monkeypatch):
     from custom_components.klevra import musiikkihaku
     monkeypatch.setattr(O, "_merkinta", lambda _h: N(runtime_data=N(mass=N(send_command=None))))
@@ -181,7 +188,7 @@ async def test_kelvottomat(koti):
 async def test_tallennus(koti):
     v = await koti.aja("tallenna", nimi=" Juhlien  jono ")
     assert v == {"tulos": "lisatty", "maara": 3, "spotify": "kunnossa", "lista": {"uri": "library://playlist/9", "nimi": "Juhlien jono", "lahde": "spotify", "kuva": None}}
-    assert koti.nimet("add_to_playlist") == [{"queue_id": "q1", "db_playlist_id": "9"}]
+    assert koti.nimet("add_to_playlist") == [{"queue_id": "keittio", "db_playlist_id": "9"}]
     assert await koti.aja("tallenna", nimi="juhlat") == "nimi_varattu" and await koti.aja("tallenna", nimi=" ") == "nimi_ei_kelpaa"
     assert len(koti.nimet("create_playlist")) == 1
 
@@ -216,7 +223,7 @@ async def test_jono_kertoo_varatut(koti):
     v = await lue(raja=2)
     assert ([x["tunnus"] for x in v["seuraavat"]], v["varattu"], v["yhteensa"]) == (["c", "d"], 1, 6)
     assert "varattu" not in await lue() and not [x for x in (await lue(raja=0))["seuraavat"][1:]]      # vanha palvelin saa entisen vastauksen
-    koti.q["queue_id"] = "q1"
+    koti.q["queue_id"] = "keittio"
     koti.q["last_locked_index"] = 1
     assert (await lue(raja=100))["varattu"] == 0
 

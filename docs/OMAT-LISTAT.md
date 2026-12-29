@@ -10,7 +10,7 @@ Niko 29.12.2026 klo 10.45: «Rakenna Media mallikuvien mukaan», osa C. Koodi: `
 | `musiikki_omat_tee` | `{teko: listalle, lista, uri}` | `{tulos, tehtava?, lista, spotify}` |
 | `musiikki_omat_tee` | `{teko: uusi, nimi, uri?}` | sama |
 
-`tulos`: `lisatty`, `jo_listalla`, `ei_lisatty` (on jo listalla tai puuttuu Spotifysta), `kesken`, `lista_tehty` (lista syntyi ilman kappaletta). Hylkäykset: `kappale_ei_kelpaa`, `nimi_ei_kelpaa`, `nimi_varattu`, `lista_ei_loydy`, `ei_kaytossa`, `musiikki_ei_valmis`, `spotify_uudelleen`, `music_assistant_virhe`, `ei_varmaa`, `tehtava_ei_kelpaa`.
+`tulos`: `lisatty`, `jo_listalla`, `ei_lisatty` (on jo listalla tai puuttuu Spotifysta), `kesken` (voi tulla ilman tehtävää, jos aika loppui listan luomisen jälkeen), `lista_tehty` (lista syntyi ilman kappaletta). Hylkäykset: `kappale_ei_kelpaa`, `nimi_ei_kelpaa`, `nimi_varattu`, `lista_ei_loydy`, `ei_kaytossa`, `musiikki_ei_valmis`, `spotify_uudelleen`, `music_assistant_virhe`, `ei_varmaa`, `tehtava_ei_kelpaa`.
 
 - 🔴 **Spotifyyn kirjoitetaan vain kodissa, jossa Spotify-liitos on sallittu.** Muualla näkyvät vain Music Assistantin omat listat. Suosikkia ei silloin voi lisätä, jos kodissa on Spotify-lähde, koska Music Assistant veisi sen tykättyihin.
 - **Oikeudet (Music Assistant 2.11.2):** `library.write`, joka integraation tunnuksella on. Spotifyn `playlist-modify-public`, `playlist-modify-private` ja `user-library-modify` kuuluvat Music Assistantin tavalliseen kirjautumiseen.
@@ -28,7 +28,7 @@ Koodi: `custom_components/klevra/jononmuutos.py`. Muutokset kulkevat samalla kai
 | `musiikki_jono_tee` | `{teko: siirra, entity_id, tunnus, jalkeen \| null}` | `{siirretty}` |
 | `musiikki_jono_tee` | `{teko: tallenna, entity_id, nimi}` | kuten `uusi` ja `maara`: montako kappaletta tuli |
 
-Omat hylkäykset: `soitin_ei_kelpaa`, `kappale_ei_jonossa`, `jo_varattu`, `jono_tyhja`.
+Omat hylkäykset: `soitin_ei_kelpaa`, `kappale_ei_jonossa`, `jo_varattu`, `jono_tyhja`, `johtaja_ei_jaettu` (jono on ryhmän, jonka pääkaiutinta ei ole jaettu Klevralle).
 
 - **Soivaa ja jo ladattua kappaletta ei voi siirtää.** Music Assistant ohittaa sellaisen siirron ääneti, joten raja (`last_locked_index`) tarkistetaan lisäosassa.
 - **Siirto kertoo kappaleen, jonka perään siirretään, ei paikan numeroa.** Kappaleen vaihtuminen raahauksen aikana ei siis siirrä väärää riviä.

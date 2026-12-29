@@ -72,6 +72,9 @@ class Jono(O.Kirjasto):
         q = ((v or {}).get(eid) or {}).get("queue_id")
         if not isinstance(q, str) or not q:
             raise HakuVirhe("jono_tyhja")
+        # Ryhmälista ei kerro kaikkea (Music Assistantin oma ryhmäsoitin): jonon tunnus on sen soittimen tunnus, jolle jono kuuluu.
+        if jaettu is not None and not any(jaettu(e.entity_id) for e in s._rekisteri().values() if s.merkinta(e.entity_id) and e.unique_id == q):
+            raise HakuVirhe("johtaja_ei_jaettu")
         return q
 
     async def siirra(self, jono, tiedot):
