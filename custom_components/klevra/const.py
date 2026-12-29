@@ -825,7 +825,7 @@ HALLINTA_TOIMINNOT = (
     "musiikkiajastus_tee",    # {teko: tallenna|paalle|poista|kokeile|lopeta|torkku, ajastus?, id?, paalla?} → sama vastaus
     # ── 🚿 Kovemmalle suihkun ajaksi (Niko 29.12.2026 klo 18.29, suihkuaani.py, docs/SUIHKUAANI.md) ──
     "suihkuaani_tila",        # {} → {suihkuaani: {kaiuttimet, anturit}}; vain luku
-    "suihkuaani_tee",         # {teko: aseta|kokeile|palauta, id, asetukset?} → sama vastaus
+    "suihkuaani_tee",         # {teko: aseta|kokeile|palauta, id, asetukset?} tai {teko: sauna, sauna, omistaja} → sama vastaus
     # ── 🎵 HALLINTA 57: Music Assistant -liitos sovelluksesta (taustatyö + tila) ──
     "musiikki_liita",         # käynnistää liitoksen taustalle (varasto, asennus, käynnistys, integraatio) ja palaa heti
     # ── 🎧 Spotifyn liitos (Niko 27.12.2026, spotify.py, docs/SPOTIFY-LIITOS.md). Kytkimen takana, oletus pois. ──

@@ -21,7 +21,7 @@ MP = "media_player"
 VALI_S = 1                   # suihkun tai palautuksen aikana
 KIERROS_S = 60               # lämpötilat saunan tunnistukseen
 KUTSU_S = 8
-ALKU_S = 10 * 60             # käynnistyksen jälkeen lämmön nousua ei vielä tiedetä
+ALKU_S = 10 * 60             # näin pitkältä ajalta tarvitaan lukemia, ennen kuin huoneen lämmön nousu tiedetään
 SAUNA_VALI_S = 5
 SAUNATILA_S = 12 * 3600      # jumiin jäänyt saunatila ei ole enää käynnissä (sama raja kuin palvelimella)
 SAUNA_NIMI = re.compile(r"(?i)saun|bastu|löyly|loyly|kiua")
@@ -29,7 +29,7 @@ KIUAS_NIMI = re.compile(r"(?i)kiua|bastuaggregat|sauna.?heater|harvia")
 # Laitteen muu osa kuin kiuas: sen «pois» ei kerro kylmästä saunasta
 MUU_NIMI = re.compile(r"(?i)((valo|valot|valaistus|lamppu|belysning|tuuletin|puhallin|fläkt|flakt|vifte|lukko|steamer|höyrystin|aroma|fragrance|tuoksu)|(?<![a-zåäöæø])(light|lights|lamp|lamps|lys|fan|lock))(?![a-zåäöæø])")
 LATTIA_NIMI = re.compile(r"(?i)lattia|floor|golv|gulv")          # saunan lattialämmitys on päällä koko talven
-EI_SAUNAA = "ei_saunaa"
+ON_SAUNA, EI_SAUNAA = "on", "ei_saunaa"
 SAATO = ("volume_set", "volume_up", "volume_down")
 
 
@@ -43,12 +43,12 @@ class SuihkuaaniHa:
         self.kaiuttimet, self.ohjaimet, self.suihkut = {}, {}, {}      # {eid: asetukset}, {eid: Ohjain}, {(anturi, tunnistus): Suihku}
         self.lupa = False                                                # palvelimen kytkin (KLEVRA_SUIHKUAANI), viimeisin tieto levyllä
         self.ctx = Context()
-        self.saunamittari = None                                         # asukkaan valinta: None (Klevra etsii), EI_SAUNAA tai lämpöanturi
-        self.vahti, self._loydetty, self._viilea = Saunavahti(), False, False
+        self.saunamittari = None                                         # omistajan vastaus: None (ei vastattu, 🔴 estää), ON_SAUNA, EI_SAUNAA tai löylyhuoneen lämpöanturi
+        self.vahti, self._viilea, self._oma_t = Saunavahti(), False, None      # _oma_t = asukkaan itse ottama saunatoiminto viimeksi päällä
         self._saunasyy = {}                                              # {kosteusanturi: (aika, syy)}
         self._lammot = {}                                                # {lämpöanturi: [[aika, °C]]}
         self._purut, self._anturit, self._ajastin, self._levylla = [], None, None, {}
-        self._alku, self._lukko, self._tyot = kello(), asyncio.Lock(), {}
+        self._lukko, self._tyot = asyncio.Lock(), {}
 
     # ── Elinkaari ──
 
@@ -60,7 +60,7 @@ class SuihkuaaniHa:
         d, _vioittunut = await tallennus.lue(self._varasto)            # vioittunut tiedosto = oletus pois
         d = d if isinstance(d, dict) else {}
         self.lupa = d.get("lupa") is True                               # nettikatko tai käynnistys ei sammuta toimintoa
-        self.saunamittari = m if isinstance(m := d.get("saunamittari"), str) and (m == EI_SAUNAA or m.startswith("sensor.")) else None
+        self.saunamittari = m if isinstance(m := d.get("saunamittari"), str) and (m in (ON_SAUNA, EI_SAUNAA) or m.startswith("sensor.")) else None
         for eid, a in (d.get("kaiuttimet") or {}).items():
             try:
                 self.kaiuttimet[eid] = asetukset(a)
@@ -213,7 +213,7 @@ class SuihkuaaniHa:
         for r in getattr(puhaltimet, "data", {}).values():
             if r.get("sauna_lampo"):
                 ulos[r["sauna_lampo"]] = True
-        if self.saunamittari not in (None, EI_SAUNAA):
+        if self.saunamittari not in (None, ON_SAUNA, EI_SAUNAA):
             ulos = {**dict.fromkeys(ulos, False), self.saunamittari: True}
         return ulos
 
@@ -232,11 +232,12 @@ class SuihkuaaniHa:
         s = self.hass.states.get(eid)
         c = _lampo(s, SAUNA_KUUMA + 10)                                # jumiin jäänyt kuuma lukema = ei tietoa
         ika = (dt.utcnow() - s.last_reported).total_seconds() if s is not None else None
-        if c is None or valittu and ika > SAUNA_JAAHTYY_S:
+        vanha = valittu and c is not None and ika > SAUNA_JAAHTYY_S
+        if c is None or vanha:
             tila = None
         else:
             tila = "paalla" if c >= SAUNA_KUUMA or nousi(self._lammot.get(eid, []), self._kello()) else "pois"
-        return {"laji": "valittu" if valittu else "arvattu", "tila": tila, "kuuma": tila is not None and c >= SAUNA_KUUMA, "tuore": tila is not None and ika <= TUORE_S}
+        return {"laji": "valittu" if valittu else "arvattu", "tila": tila, "vanha": vanha, "kuuma": tila is not None and c >= SAUNA_KUUMA, "tuore": tila is not None and ika <= TUORE_S}
 
     def _nousu_tiedossa(self, eid):
         """Onko huoneen lämpötilasta lukemia yhtenäisesti ALKU_S:n ajalta?"""
@@ -246,23 +247,23 @@ class SuihkuaaniHa:
         return bool(ajat) and all(b - a <= 3 * KIERROS_S for a, b in zip(ajat, [*ajat[1:], nyt]))
 
     def _saunatila(self):
-        """Klevran saunatilan automaatiot: (löytyikö, onko käynnissä)."""
+        """Onko Klevran saunatilan automaatio käynnissä?"""
         from homeassistant.util import dt
 
         l = {str(s.attributes["id"])[7:]: s for s in self.hass.states.async_all("automation") if str(s.attributes.get("id") or "").startswith("klevra_psaunatila")}
         for t, s in l.items():
             if t.endswith("_liike"):
                 if s.state == "on":
-                    return True, True
+                    return True
             elif not t.endswith("_pois"):
                 pois = l.get(f"{t}_pois")
                 alku, loppu = (dt.parse_datetime(str(x.attributes.get("last_triggered") or "")) if x is not None else None for x in (s, pois))
                 if alku is not None and (dt.utcnow() - alku).total_seconds() < SAUNATILA_S and (loppu is None or loppu < alku):
-                    return True, True
-        return bool(l), False
+                    return True
+        return False
 
     def _kiukaat(self):
-        """Kiukaan omat tiedot ja saunan termostaatit nimen mukaan."""
+        """Kiukaan omat tiedot ja saunan termostaatit nimen mukaan. Kytkin voi olla laitteen muu osa (etäkäytön salliva): se vain estää."""
         ulos = {}
         for s in self.hass.states.async_all(("sensor", "switch", "climate")):
             nimi, alue = f"{s.attributes.get('friendly_name') or ''} {s.entity_id}", s.entity_id.split(".", 1)[0]
@@ -282,32 +283,26 @@ class SuihkuaaniHa:
                 c = s.attributes.get("current_temperature")
                 if alue == "climate" and tila is not None and isinstance(c, (int, float)):
                     tila = "paalla" if c >= SAUNA_KUUMA else tila
-            ulos[s.entity_id] = {"laji": "kiuas" if kiuas else "arvattu", "tila": tila}
+            ulos[s.entity_id] = {"laji": "kiuas" if kiuas and alue != "switch" else "arvattu", "tila": tila}
         return ulos
 
     def saunan_tila(self):
         """Miksi sauna estää äänen noston, tai None."""
-        from homeassistant.helpers import area_registry
-
-        lahteet = {e: self._lampolahde(e, v) for e, v in self._saunan_mittarit().items()} | self._kiukaat()
-        loydetty, kaynnissa = self._saunatila()
+        nyt, lahteet = self._kello(), {e: self._lampolahde(e, v) for e, v in self._saunan_mittarit().items()} | self._kiukaat()
         oppi, puhaltimet = self.hass.data.get("klevra_saunaoppi"), self.hass.data.get("klevra_puhaltimet")
-        if kaynnissa or oppi is not None and oppi.asetukset.get("paalla") and oppi.sauna.tila != "lepo" \
+        if self._saunatila() or oppi is not None and oppi.asetukset.get("paalla") and oppi.sauna.tila != "lepo" \
                 or any(o.tila in ("sauna", "kuivaus") for o in getattr(puhaltimet, "oppivat", {}).values()):
             lahteet[""] = {"laji": "arvattu", "tila": "paalla", "oma": True}
-        if ei := self.saunamittari == EI_SAUNAA:                       # nimet eivät estä, mutta asukkaan itse ottama saunatoiminto on yhä totta
-            lahteet = {e: x for e, x in lahteet.items() if x["tila"] == "paalla" and (x.get("oma") or x["laji"] == "valittu")}
-        for s in () if ei else self.hass.states.async_all("input_boolean"):
-            if re.search(r"(?i)saunatila|sauna_?(mode|paalla|on)\b", f"{s.attributes.get('friendly_name') or ''} {s.entity_id}"):
-                loydetty = True                                         # «pois» ei kerro, onko kiuas päällä
-                if s.state == "on":
-                    lahteet[s.entity_id] = {"laji": "arvattu", "tila": "paalla"}
-        self._loydetty = bool(lahteet) or not ei and (loydetty or any(SAUNA_NIMI.search(a.name) for a in area_registry.async_get(self.hass).async_list_areas()))
+        for s in self.hass.states.async_all("input_boolean"):          # «pois» ei kerro, onko kiuas päällä
+            if s.state == "on" and re.search(r"(?i)saunatila|sauna_?(mode|paalla|on)\b", f"{s.attributes.get('friendly_name') or ''} {s.entity_id}"):
+                lahteet[s.entity_id] = {"laji": "arvattu", "tila": "paalla"}
+        if any(x["tila"] == "paalla" and (x.get("oma") or x["laji"] == "valittu") for x in lahteet.values()):
+            self._oma_t = nyt
         self._viilea = any(x["laji"] == "valittu" and x["tila"] == "pois" and x["tuore"] for x in lahteet.values())
-        syy = self.vahti.arvioi(self._kello(), lahteet, self._loydetty)
-        if ei:
-            return "sauna_paalla" if lahteet else None
-        return syy or ("sauna_seurataan" if self._kello() - self._alku < ALKU_S else None)      # saunan laitteet voivat latautua vasta hetken päästä
+        syy = self.vahti.arvioi(nyt, lahteet)
+        if self.saunamittari == EI_SAUNAA:                             # nimet eivät estä, mutta asukkaan itse ottama saunatoiminto on yhä totta
+            return "sauna_paalla" if self._oma_t is not None and nyt - self._oma_t < SAUNA_JAAHTYY_S else None
+        return "sauna_kysymatta" if self.saunamittari is None and syy != "sauna_paalla" else syy
 
     def _este_sauna(self, a):
         """Saunan tila tai huoneen nopea lämpeneminen. Koko kodin tilat luetaan enintään SAUNA_VALI_S:n välein."""
@@ -321,9 +316,9 @@ class SuihkuaaniHa:
             lampo = self._huoneen_lampo(a["anturi"])
             if (syy := self.saunan_tila()) is not None or lampo is None or self._viilea:      # viileä löylyhuone: huonetta lämmittää suihku
                 return syy
-            if nousi(self._lammot.get(lampo, []), self._kello(), SAUNA_NOUSU if self._loydetty else HUONE_NOUSU):
+            if nousi(self._lammot.get(lampo, []), self._kello(), HUONE_NOUSU if self.saunamittari == EI_SAUNAA else SAUNA_NOUSU):
                 return "huone_lampenee"
-            return "sauna_seurataan" if self._loydetty and not self._nousu_tiedossa(lampo) else None
+            return "sauna_seurataan" if self.saunamittari != EI_SAUNAA and not self._nousu_tiedossa(lampo) else None
         except Exception as e:  # noqa: BLE001 — 🔴 epäselvä tila ei nosta ääntä
             _LOGGER.warning("Klevra-suihkuääni: saunan tilaa ei saatu (%s)", type(e).__name__)
             return "sauna_ei_tietoa"
@@ -460,7 +455,7 @@ class SuihkuaaniHa:
         mittarit = sorted(({"id": s.entity_id, "nimi": nimi(s), "huone": self._huoneen_nimi(s.entity_id) or None, "lampo": round(c) if (c := _luku(s)) is not None else None} for s in l), key=lambda x: x["nimi"].lower())
         e = self.vahti.laite if self._paalla() and self.saunamittari != EI_SAUNAA else None
         s = self.hass.states.get(e) if e and (jaettu is None or jaettu(e)) else None
-        return {"valinta": self.saunamittari if self.saunamittari in (None, EI_SAUNAA) or jaettu is None or jaettu(self.saunamittari) else None,
+        return {"valinta": self.saunamittari if self.saunamittari in (None, ON_SAUNA, EI_SAUNAA) or jaettu is None or jaettu(self.saunamittari) else ON_SAUNA,
                 "laite": nimi(s) if s is not None else None, "mittarit": sorted(mittarit, key=lambda x: not SAUNA_NIMI.search(f"{x['nimi']} {x['huone']} {x['id']}"))[:80]}
 
     def kuvaus(self, jaettu=None):
@@ -480,6 +475,8 @@ class SuihkuaaniHa:
     async def tee(self, tiedot, jaettu=None):
         eid, teko = tiedot.get("id"), tiedot.get("teko")
         if teko == "sauna":
+            if tiedot.get("omistaja") is not True:                       # palvelin kertoo, kuka pyytää. `jaettu` rajaa laitteet, ei käyttäjiä
+                raise SuihkuaaniVirhe("vain_omistaja")
             return await self._valitse_sauna(tiedot.get("sauna"), jaettu)
         if eid not in self._soittimet() or jaettu is not None and not jaettu(eid):
             raise SuihkuaaniVirhe("kaiutinta_ei_loydy")
@@ -491,6 +488,8 @@ class SuihkuaaniHa:
             raise SuihkuaaniVirhe("ei_kelpaa")
         vanhat = self.kaiuttimet.get(eid)
         a = asetukset(tiedot.get("asetukset") or {}, vanhat)
+        if a["paalla"] and teko == "aseta" and self.saunamittari is None:
+            raise SuihkuaaniVirhe("sauna_kysymatta")
         if a["anturi"] is not None and a["anturi"] != (vanhat or {}).get("anturi") and a["anturi"] not in {x["id"] for x in self.anturit(jaettu)}:
             raise SuihkuaaniVirhe("anturia_ei_loydy")
         if a["tunnistus"] == "liike" and a["paalla"] and not self.liikeanturit(a["anturi"]):
@@ -510,7 +509,7 @@ class SuihkuaaniHa:
         self._seuraa()
 
     async def _valitse_sauna(self, x, jaettu):
-        if x not in (None, EI_SAUNAA) and (not isinstance(x, str) or x not in {m["id"] for m in self._saunakuvaus(jaettu)["mittarit"]}):
+        if x not in (ON_SAUNA, EI_SAUNAA) and (not isinstance(x, str) or x not in {m["id"] for m in self._saunakuvaus(jaettu)["mittarit"]}):
             raise SuihkuaaniVirhe("mittaria_ei_loydy")
         async with self._lukko:
             if not self.lupa:

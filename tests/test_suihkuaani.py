@@ -309,7 +309,7 @@ def _vahti(kierrokset, askel=60):
     for minuutit, lahteet in kierrokset:
         for _ in range(minuutit):
             nyt += askel
-            syy = v.arvioi(nyt, lahteet, True)
+            syy = v.arvioi(nyt, lahteet)
     return syy
 
 
@@ -318,8 +318,10 @@ def test_saunavahti():
     kuuma = {"m": _l("valittu", "paalla", kuuma=True, tuore=True)}
     lammin = {"m": _l("valittu", "paalla", kuuma=False, tuore=True)}               # nousee nopeasti, mutta ei vielä kuuma
     viilea, vanha, kadonnut = ({"m": _l("valittu", t, kuuma=False, tuore=u)} for t, u in (("pois", True), ("pois", False), (None, False)))
-    assert S.Saunavahti().arvioi(0, {}, False) is None
     assert _vahti([(300, {})]) == _vahti([(300, {"a": _l("arvattu", "pois")})]) == "sauna_ei_mittaria"
+    assert _vahti([(5, kiuas), (179, {})]) == "sauna_paalla" and _vahti([(5, kiuas), (180, {})]) == "sauna_ei_mittaria"      # lähde katosi
+    harva = {"m": _l("valittu", None, vanha=True)}
+    assert _vahti([(200, viilea), (300, harva)]) == "sauna_mittari_harva" and _vahti([(200, viilea), (300, harva), (1, viilea)]) is None
     assert _vahti([(180, pois)]) == "sauna_seurataan" and _vahti([(181, pois)]) is None
     assert _vahti([(200, pois), (1, kiuas), (179, pois)]) == "sauna_paalla" and _vahti([(200, pois), (1, kiuas), (180, pois)]) is None
     assert _vahti([(5, kiuas | kuuma), (19, pois | viilea)]) == "sauna_paalla" and _vahti([(5, kiuas | kuuma), (20, pois | viilea)]) is None
@@ -336,12 +338,12 @@ def test_saunavahti():
 def test_saunavahdin_katko_ja_laite():
     v, pois = S.Saunavahti(), {"k": _l("kiuas", "pois")}
     for i in range(181):
-        syy = v.arvioi(i * 60., pois, True)
-    assert syy is None and v.arvioi(180 * 60. + S.SEURANTAKATKO_S, pois, True) is None
-    assert v.arvioi(180 * 60. + 2 * S.SEURANTAKATKO_S + 1, pois, True) == "sauna_seurataan" and v.laite is None
-    v.arvioi(1, pois | {"x": _l("arvattu", None)}, True)
+        syy = v.arvioi(i * 60., pois)
+    assert syy is None and v.arvioi(180 * 60. + S.SEURANTAKATKO_S, pois) is None
+    assert v.arvioi(180 * 60. + 2 * S.SEURANTAKATKO_S + 1, pois) == "sauna_seurataan" and v.laite is None
+    v.arvioi(1, pois | {"x": _l("arvattu", None)})
     assert v.laite == "x"
-    v.arvioi(2, pois | {"x": _l("arvattu", None), "y": _l("arvattu", "paalla")}, True)
+    v.arvioi(2, pois | {"x": _l("arvattu", None), "y": _l("arvattu", "paalla")})
     assert v.laite == "y"
 
 

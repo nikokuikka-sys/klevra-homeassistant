@@ -39,7 +39,7 @@ SAUNA_JAAHTYY_S = 3 * 3600                   # kiukaan tai seurannan katkon jäl
 SEURANTAKATKO_S = 5 * 60                     # saunaa seurataan minuutin välein
 LAMMITYS_TAUKO_S = 3 * 60                    # näin pitkän tauon jälkeen «päällä» on uusi lämmitys
 TUORE_S = 15 * 60
-HUONE_NOUSU = 6.0                            # °C: kodissa, josta ei ole löytynyt saunaa. Lämmin suihku nostaa huonetta vähemmän.
+HUONE_NOUSU = 6.0                            # °C: kodissa, jossa ei omistajan mukaan ole saunaa. Lämmin suihku nostaa huonetta vähemmän.
 SAUNA_NOUSU, SAUNA_NOUSU_S = 3.0, 20 * 60    # °C: sama raja kuin puhaltimen saunan tunnistuksessa
 
 
@@ -121,22 +121,19 @@ class Saunavahti:
     seurannan katkosta. SAUNA_TAUKO_S riittää vain, kun asukkaan itse valitsema mittari on ollut kuuma tämän lämmityksen aikana ja näyttää nyt tuoreesti viileää.
 
     Lähde: {laji, tila, kuuma?, tuore?}. laji: valittu (asukkaan valitsema saunan lämpömittari) | kiuas | arvattu (nimen mukaan: voi vain estää, ei koskaan sallia).
-    tila: paalla | pois | None (ei saada luettua)."""
+    tila: paalla | pois | None (ei saada luettua). vanha = valittu mittari ilmoittaa liian harvoin."""
 
     def __init__(self):
         self.esto_t = self.paalla_t = self.seurattu_t = self.laite = None      # laite = lähde, joka estää juuri nyt
         self.kuumeni, self.luvat = False, set()
 
-    def arvioi(self, nyt, lahteet, loydetty):
-        """→ sauna_paalla | sauna_ei_tietoa | sauna_seurataan | sauna_ei_mittaria | None (saa nostaa)."""
+    def arvioi(self, nyt, lahteet):
+        """→ sauna_paalla | sauna_ei_tietoa | sauna_mittari_harva | sauna_seurataan | sauna_ei_mittaria | None (saa nostaa)."""
         katko = self.seurattu_t is None or nyt - self.seurattu_t > SEURANTAKATKO_S
         self.seurattu_t, self.laite = nyt, None
-        if not loydetty and not lahteet:
-            self.luvat = set()
-            return None
         valitut = {e for e, x in lahteet.items() if x["laji"] == "valittu"}
         luvat = valitut or {e for e, x in lahteet.items() if x["laji"] == "kiuas"}
-        puuttuu = [e for e, x in lahteet.items() if x["tila"] is None and (not valitut or e in valitut)]
+        puuttuu = [e for e, x in lahteet.items() if x["tila"] is None and not x.get("vanha") and (not valitut or e in valitut)]
         paalla = [e for e, x in lahteet.items() if x["tila"] == "paalla"]
         if katko or puuttuu or luvat - self.luvat:
             self.esto_t, self.paalla_t, self.kuumeni = nyt, None, False
@@ -151,12 +148,16 @@ class Saunavahti:
         if puuttuu:
             self.laite = puuttuu[0]
             return "sauna_ei_tietoa"
-        if not luvat:
-            return "sauna_ei_mittaria"
+        if vanhat := [e for e in valitut if lahteet[e].get("vanha")]:      # estää, mutta ei aloita estoa alusta: muuten esto ei päättyisi koskaan
+            self.laite = vanhat[0]
+            return "sauna_mittari_harva"
         lyhyt = self.kuumeni and bool(valitut) and all(lahteet[e].get("tuore") for e in valitut)
         if nyt - self.esto_t < (SAUNA_TAUKO_S if lyhyt else SAUNA_JAAHTYY_S):
-            return "sauna_paalla" if self.paalla_t is not None else "sauna_seurataan"
-        return None
+            if self.paalla_t is not None:
+                return "sauna_paalla"
+            if luvat:
+                return "sauna_seurataan"
+        return None if luvat else "sauna_ei_mittaria"
 
 
 class Ohjain:
