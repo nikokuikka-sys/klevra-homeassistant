@@ -379,6 +379,18 @@ async def test_palauta_ja_pois_kytkenta(koti):
     assert koti.taso() == 40
 
 
+async def test_minuuttikierros_vahvistaa(koti, monkeypatch):
+    monkeypatch.setattr(H, "suihku_alkoi", lambda n, nyt, *_a: n[-1][1] == 60 and nyt - n[-1][0] >= 120)
+    await paalle(koti)
+    await koti.suihku()
+    await koti.aja(120)
+    assert koti.kutsut == [] and koti.o._ajastin is None
+    koti.o._minuutti()
+    assert koti.o._ajastin is not None
+    await koti.aja(40)
+    assert koti.taso() == 60
+
+
 async def test_liike(koti):
     assert await koti.tee("aseta", asetukset={"paalla": True, "anturi": koti.kosteus, "tunnistus": "liike"}) == "ei_liiketunnistinta"
     koti.reg.async_update_entity(koti.liike, area_id=koti.reg.async_get(koti.kph).area_id)

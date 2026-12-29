@@ -69,7 +69,7 @@ class SuihkuaaniHa:
             self._seuraa()
             self._ajasta()
         self._purut += [self.hass.bus.async_listen(EVENT_CALL_SERVICE, _callback(komento)), async_at_started(self.hass, alkoi),
-                        async_track_time_interval(self.hass, self._lampokierros, timedelta(seconds=KIERROS_S))]
+                        async_track_time_interval(self.hass, _callback(self._minuutti), timedelta(seconds=KIERROS_S))]
 
     def lopeta(self):
         for f in [*self._purut, self._anturit, self._ajastin]:
@@ -113,6 +113,13 @@ class SuihkuaaniHa:
         for (anturi, tunnistus), s in self.suihkut.items():
             if anturi == eid:
                 s.havainto(nyt, c, self._liike(eid) if tunnistus == "liike" else None)
+        self._ajasta()
+
+    def _minuutti(self, _nyt=None):
+        self._lampokierros()
+        for (anturi, tunnistus), s in self.suihkut.items():
+            if _luku(self.hass.states.get(anturi)) is not None:
+                s.arvioi(self._kello(), self._liike(anturi) if tunnistus == "liike" else None)
         self._ajasta()
 
     def _huone(self, eid):
@@ -252,7 +259,7 @@ class SuihkuaaniHa:
             _LOGGER.warning("Klevra-suihkuääni: saunan tilaa ei saatu (%s)", type(e).__name__)
             return "sauna_ei_tietoa"
 
-    def _lampokierros(self, _nyt=None):
+    def _lampokierros(self):
         """Lämpötilat muistiin nousun tunnistusta varten. Vain, kun toiminto on käytössä."""
         antureita = [a["anturi"] for a in self.kaiuttimet.values() if a["paalla"]]
         if not antureita:

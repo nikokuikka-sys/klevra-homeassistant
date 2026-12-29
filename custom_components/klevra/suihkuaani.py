@@ -66,14 +66,22 @@ class Suihku:
     def havainto(self, nyt, kosteus, liike_t=None):
         if not 0 <= kosteus <= 100:
             return self.kaynnissa
-        self.naytteet = [x for x in self.naytteet if nyt - NAYTTEET_S <= x[0] < nyt][-NAYTTEITA:] + [[nyt, kosteus]]
+        vanhat = [x for x in self.naytteet if x[0] < nyt]
+        ikkuna = [x for x in vanhat if x[0] >= nyt - NAYTTEET_S]
+        self.naytteet = [*vanhat[:len(vanhat) - len(ikkuna)][-1:], *ikkuna[-NAYTTEITA:], [nyt, kosteus]]      # yksi ikkunaa vanhempi: harva anturi tarvitsee sen
         if self.kaynnissa:
             if kosteus > self.huippu + .5:
                 self.huippu, self.huippu_t = kosteus, nyt
             return self.tarkista(nyt)
+        return self.arvioi(nyt, liike_t)
+
+    def arvioi(self, nyt, liike_t=None):
+        """Alkoiko suihku? Myös minuutin välein ilman uutta lukemaa: iso hyppy vahvistuu vasta, kun se on pysynyt."""
+        if self.kaynnissa or not self.naytteet:
+            return self.kaynnissa
         liike = liike_t is not None and nyt - liike_t <= LIIKE_S
         if self._alkoi(self.naytteet, nyt, AKILLINEN_LIIKE if liike else AKILLINEN):
-            self.kaynnissa, self.huippu, self.huippu_t = True, kosteus, nyt
+            self.kaynnissa, self.huippu, self.huippu_t = True, self.naytteet[-1][1], nyt
         return self.kaynnissa
 
     def tarkista(self, nyt):

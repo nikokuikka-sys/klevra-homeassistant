@@ -256,6 +256,19 @@ def test_suihku_loppuu_ilman_uutta_lukemaa():
     assert s.tarkista(60 + S.LOPPU_TASAINEN_S - 1) and not s.tarkista(60 + S.LOPPU_TASAINEN_S)
 
 
+def test_vahvistuu_ilman_uutta_lukemaa_ja_vanhin_naytte_sailyy():
+    nahty = []
+
+    def hidas(naytteet, nyt, *_a):
+        nahty.append([t for t, _c in naytteet])
+        return nyt - naytteet[-1][0] >= 120
+    s = S.Suihku(hidas)
+    for t in (0, 60, 5000, 5060):
+        s.havainto(t, 45)
+    assert nahty[-1] == [60, 5000, 5060]
+    assert not s.arvioi(5100) and s.arvioi(5180) and s.huippu_t == 5180
+
+
 def test_liike_vain_laskee_kynnysta():
     def nousu(x, liike):
         s = S.Suihku(alkoi)
