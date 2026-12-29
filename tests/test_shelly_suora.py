@@ -512,3 +512,67 @@ def test_nimi_naytetaan_ilman_urlia():
         assert SS.naytettava_nimi(tyhja) is None
     k = SA.rpc_kooste("Kytkin", "i4", 3, KYTKIN, IP, {}, {"hooks": [OMA, {**OMA, "id": 2, "name": None}]})
     assert [t["nimi"] for t in k["toiminnot"]] == ["Oma sääntö", None]
+
+
+# ── Tulon käänteisyys (Input invert, Niko 29.12.2026) ────────────────────────────────────────────────
+
+class TuloRpc:
+    def __init__(self, invert=True, tyyppi="button", katkea=None, ei_ota=False, tuore=None):
+        self.config, self.initialized = {"input:0": {"type": tyyppi}, "input:1": {"type": "button"}}, True
+        self.arvo, self.kirjoitukset, self.katkea, self.ei_ota, self.tuore, self.luvut = invert, [], katkea, ei_ota, tuore or tyyppi, 0
+
+    async def call_rpc(self, metodi, runko=None):
+        if metodi == "Input.GetConfig":
+            self.luvut += 1
+            if (self.katkea == "luku" and self.luvut == 2) or (self.katkea == "kaikki" and self.kirjoitukset):
+                raise ConnectionError("192.168.7.40")
+            return {"id": runko["id"], "type": self.tuore, **({"invert": self.arvo} if self.arvo is not None else {})}
+        assert metodi == "Input.SetConfig"
+        self.kirjoitukset.append(runko)
+        if self.katkea == "palautus" and len(self.kirjoitukset) == 2:
+            raise ConnectionError("192.168.7.40")
+        if not self.ei_ota:
+            self.arvo = runko["config"]["invert"]
+        if self.katkea == "palautus" or (self.katkea == "vastaus" and len(self.kirjoitukset) == 1):
+            raise ConnectionError("192.168.7.40")
+        return {"restart_required": False}
+
+
+def _kaanna(monkeypatch, rpc, **x):
+    h, _, _ = _ymparisto(monkeypatch, kytkin=rpc)
+    return asyncio.run(h.suorita("shelly_tulo_kaanteinen", {"mac": KYTKIN, "tulo": 0, "kaanteinen": False, "ennen": True, **x}))
+
+
+def test_kaanteisyys_pois_vain_se_kentta(monkeypatch):
+    rpc = TuloRpc()
+    assert _kaanna(monkeypatch, rpc) == (True, {"tulos": "muutettu", "kaanteinen": False})
+    assert rpc.kirjoitukset == [{"id": 0, "config": {"invert": False}}]
+    assert _kaanna(monkeypatch, rpc) == (True, {"tulos": "jo_oikein", "kaanteinen": False}) and len(rpc.kirjoitukset) == 1
+    assert _kaanna(monkeypatch, rpc, kaanteinen=True, ennen=False)[1]["kaanteinen"] is True   # peruutus
+
+
+def test_kaanteisyys_hylkaa_kirjoittamatta(monkeypatch):
+    for rpc, x, syy in ((TuloRpc(), {"ennen": None}, "tiedot_puutteelliset"), (TuloRpc(), {"kaanteinen": "false"}, "tiedot_puutteelliset"), (TuloRpc(), {"tulo": 7}, "tuloa_ei_ole"),
+                        (TuloRpc(invert=False), {"kaanteinen": True}, "tiedot_puutteelliset"), (TuloRpc(tyyppi="switch"), {}, "vain_painonappi"), (TuloRpc(tuore="switch"), {}, "vain_painonappi"), (TuloRpc(invert=None), {}, "ei_tuettu"), (TuloRpc(tyyppi="analog"), {}, "tapahtuma_ei_tuettu")):
+        ok, r = _kaanna(monkeypatch, rpc, **x)
+        assert not ok and r["syy"] == syy and rpc.kirjoitukset == [], (syy, r)
+
+
+def test_kaanteisyys_palautuu_virheessa(monkeypatch, caplog):
+    for rpc, syy in ((TuloRpc(ei_ota=True), "vahvistus_epaonnistui"), (TuloRpc(katkea="luku"), "ei_yhteytta"), (TuloRpc(katkea="vastaus"), "ei_yhteytta")):
+        with caplog.at_level(logging.DEBUG):
+            ok, r = _kaanna(monkeypatch, rpc)
+        assert not ok and r == {"syy": syy} and rpc.arvo is True and rpc.kirjoitukset[-1] == {"id": 0, "config": {"invert": True}}
+    assert "192.168" not in caplog.text
+
+
+def test_kaanteisyys_kertoo_jos_palautusta_ei_vahvistettu(monkeypatch, caplog):
+    for katkea in ("kaikki", "palautus"):
+        with caplog.at_level(logging.DEBUG):
+            ok, r = _kaanna(monkeypatch, TuloRpc(katkea=katkea))
+        assert not ok and r == {"syy": "palautus_epaonnistui", "tila": "epaselva"}, (katkea, r)
+    assert "192.168" not in caplog.text
+
+
+def test_kaanteisyys_sallittujen_listalla():
+    assert "shelly_tulo_kaanteinen" in const.HALLINTA_TOIMINNOT

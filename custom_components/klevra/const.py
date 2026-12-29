@@ -835,6 +835,7 @@ HALLINTA_TOIMINNOT = (
     "shelly_suora_muu_tila",    # {mac, tulo, toiminnot:[{id, tapahtuma}], paalle} → {tulos: paalla|pois}; VAIN käyttäjän oman toiminnon enable, käyttäjän luvalla
     "shelly_sammutusaika",      # {mac, kanava, sekunnit?: 0 = pois | 30..86400} → {tulos: luettu|asetettu, paalla, sekunnit, in_mode}; ilman sekunteja vain luku
     "shelly_suora_poista",      # {mac, toiminto_idt} → {tulos: poistettu}
+    "shelly_tulo_kaanteinen",   # {mac, tulo, kaanteinen, ennen} → {tulos: muutettu|jo_oikein, kaanteinen}; vain Input invert, omistajan luvalla, luetaan takaisin (lisäosa 1.176.0)
     # ── 🧹 Tyhjien laitteiden siivous (HALLINTA 121, siivous.py): vain Klevran merkintöjen laitteet ilman yhtään entiteettiä ──
     "tyhjat_laitteet_tila",     # → {tyhjat_laitteet: {maara, laitteet:[{id, nimi}]}}; vain luku
     "tyhjat_laitteet_siivoa",   # {laitteet:[id], vahvistettu:true} → {tyhjat_laitteet: {poistettu, ohitettu}}; ehdot tarkistetaan uudelleen
