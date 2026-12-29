@@ -398,7 +398,29 @@ async def test_liike(koti):
     await paalle(koti, tunnistus="liike")
     await koti.aja(40)
     assert koti.kutsut == []                                            # liike yksin ei nosta ääntä
-    await koti.suihku(48)
+    await koti.suihku(51)                                              # kosteudella yksin vasta 53
+    await koti.aja(40)
+    assert koti.taso() == 60
+
+
+async def test_ilman_liiketta_pieni_nousu_ei_riita(koti):
+    await paalle(koti)
+    await koti.suihku(51)
+    await koti.aja(40)
+    assert koti.kutsut == []
+    await koti.suihku(54)
+    await koti.aja(40)
+    assert koti.taso() == 60
+
+
+async def test_anturin_hyppy_odottaa_vahvistusta(koti):
+    """Yhteinen tunnistus: yhden lukeman yli 25 %-yksikön hyppy voi olla virhe. Toista lukemaa ei tarvita, jos arvo pysyy."""
+    await paalle(koti)
+    await koti.suihku(75)
+    await koti.aja(40)
+    assert koti.kutsut == []
+    koti.t += 120
+    koti.o._minuutti()
     await koti.aja(40)
     assert koti.taso() == 60
 

@@ -29,6 +29,7 @@ TALLENNUS_S = 300
 LOKI_MAX = 60
 TARKISTUS_S = 120   # 1.42.0: näin kauan käynnistyksestä tarkistetaan, että laite oikeasti käy
 EI_SAMMU_JARRU_S = 3600   # sammutus epäonnistui kahdesti: puhallinta ei oteta uudelleen «käsin käynnistettynä» tämän ajan
+VAHVISTUS_S = TARKISTUS_S + 30   # oma komento odottaa laitteen tilailmoitusta: pidempi kuin sammutuksen tarkistus, jotta uusinta ehtii ennen hoitoonottoa
 PYSAYTYS_YRITYKSIA = 2   # Home 1 / Niko 16.12.2026: sammutus tarkistetaan; yksi uusintayritys, sitten ilmoitus
 
 
@@ -55,6 +56,18 @@ def alkupera(tila, hass=None):
     if getattr(c, "parent_id", None):
         return "Home Assistantin automaatio tai skripti"
     return "HA:n ulkopuolelta (laite itse tai pilvi, esim. Shelly tai Varttivahti)"
+
+
+def ohitetun_selite(x):
+    """Ohjauslokin rivi: äkillinen nousu havaittiin, mutta puhallin ei käynnistynyt (Niko 29.12.2026)."""
+    def luku(a):
+        return f"{a:.1f}".rstrip("0").rstrip(".").replace(".", ",")
+    raja = f", suihkuun vaaditaan {luku(x['raja'])}" if x.get("raja") else ""
+    miksi = {"pieni": f"nousu oli liian pieni tai lyhyt{raja}", "pomppaus": f"edellinen käynti päättyi alle 2 h sitten{raja}",
+             "virhelukema": "yksi poikkeava lukema, odotettiin vahvistusta", "tauko": "puhallin oli tauolla", "sauna": "sauna oli käynnissä",
+             "hiljainen_aika": "hiljainen aika", "jaatymisraja": "lämpötila oli alle jäätymisrajan",
+             "kasin_pois": "puhallin sammutettiin käsin samasta kosteudesta"}.get(x["syy"], "ehto ei täyttynyt")
+    return f"Kosteus nousi äkillisesti {luku(x['nousu'])} %-yks. ({luku(x['kosteus'])} %), mutta puhallinta ei käynnistetty: {miksi}."
 
 
 def _vyohyke():
@@ -102,6 +115,7 @@ class OppivatPuhaltimet:
         self.loki = {}            # id → ohjausloki [{aika, teko, syy, tulos, viesti}] (1.42.0)
         # Muu kuin ohjaus (odotus, käsin sammutus, jo päällä) omana listanaan: vanha sovellus näyttäisi ne ohjauslokissa virheinä.
         self.huomiot = {}         # id → [{aika, laji, syy, viesti}]
+        self._odottaa = {}        # id → [[tavoite, asti]]: omat komennot, joiden tilailmoitus ei ole vielä tullut (vanhin ensin)
         self._odotti = {}         # id → mitä odotettiin viimeksi (kirjataan vain muutos)
 
     # ── Varasto ──────────────────────────────────────────────────────────────
@@ -122,6 +136,11 @@ class OppivatPuhaltimet:
             self.huomiot[pid] = [x for x in (r.get("huomiot") or []) if isinstance(x, dict)][-LOKI_MAX:]
             o = self.oppivat[pid]
             self._odotti[pid] = o.tila if o.tila in ("sauna", "tauko") else None   # uudelleenkäynnistys ei kirjaa samaa uudelleen
+            nyt = time.time()
+            self._odottaa[pid] = [[x[0], nyt + VAHVISTUS_S] for x in (r.get("odottaa_vahvistusta") or [])
+                                  if isinstance(x, (list, tuple)) and len(x) == 2 and x[0] in ("on", "off") and x[1] > nyt]
+            if self._odotettu(pid) == "off":      # sammutuksen tarkistus hävisi uudelleenkäynnistyksessä
+                self._tarkista_myohemmin(lambda pid=pid: self._tarkista_pysahtyi(pid, 1))
         self._kuuntele()
 
     async def tallenna(self, pakota=True):
@@ -131,7 +150,7 @@ class OppivatPuhaltimet:
         self._tallennettu = nyt
         await self._varasto.async_save({"puhaltimet": {
             pid: {**r, "tila": self.oppivat[pid].talteen(), "oma": self.omat.get(pid, False), "loki": self.loki.get(pid, []),
-                  "huomiot": self.huomiot.get(pid, [])}
+                  "huomiot": self.huomiot.get(pid, []), "odottaa_vahvistusta": self._odottaa.get(pid, [])}
             for pid, r in self.data.items()}})
 
     # ── Hallinta ─────────────────────────────────────────────────────────────
@@ -234,7 +253,7 @@ class OppivatPuhaltimet:
         if self.omat.get(pid):
             await self._ohjaa(pid, False)
         self.data.pop(pid); self.oppivat.pop(pid, None); self.omat.pop(pid, None)
-        self.huomiot.pop(pid, None); self._odotti.pop(pid, None)
+        self.huomiot.pop(pid, None); self._odotti.pop(pid, None); self._odottaa.pop(pid, None)
         for loppu in ("perustaso", "tila"):
             self.hass.states.async_remove(f"sensor.klevra_puhallin_{pid}_{loppu}")
         self._kuuntele()
@@ -299,6 +318,53 @@ class OppivatPuhaltimet:
             self._arvioi(pid, ajastettu=True)
         self.hass.async_create_task(self.tallenna(pakota=False))
 
+    # ── Oman komennon vahvistus ──────────────────────────────────────────────
+    # 🔴 Niko 29.12.2026: laite (Shelly) ilmoittaa uuden tilan vasta sekunteja palvelukutsun jälkeen. Kutsun ajan tosi, kaikille puhaltimille
+    # yhteinen lippu ei kattanut tätä: oma sammutus kirjautui «käsin», ja vielä päällä näkyvä puhallin otettiin hoitoon ja käynnistettiin uudelleen.
+
+    def _odotettu(self, pid):
+        """Tila, johon viimeisin vahvistamaton oma komento vie puhaltimen; None = mitään ei odoteta."""
+        jono = [x for x in self._odottaa.get(pid, []) if x[1] > time.time()]
+        self._odottaa[pid] = jono
+        return jono[-1][0] if jono else None
+
+    def _tuleva_tila(self, pid):
+        t = self.hass.states.get(self.data[pid]["puhallin"])
+        return self._odotettu(pid) or (t.state if t is not None else None)
+
+    def _odota_vahvistusta(self, pid, paalle):
+        """Merkitse oma komento odottamaan tilailmoitusta. Palauttaa jonon rivin tai None, kun tila on jo oikea (ilmoitusta ei tule)."""
+        tavoite, asti = "on" if paalle else "off", time.time() + VAHVISTUS_S
+        if self._odotettu(pid) == tavoite:
+            rivi = self._odottaa[pid][-1]
+            rivi[1] = asti
+            return rivi
+        if self._tuleva_tila(pid) == tavoite:
+            return None
+        rivi = [tavoite, asti]
+        self._odottaa[pid].append(rivi)
+        return rivi
+
+    def _oma_muutos(self, pid, vanha, uusi):
+        """Onko tilamuutos odotettu vahvistus omalle komennolle. Vastakkainen aito muutos (asukas painoi) päättää odotuksen."""
+        self._odotettu(pid)      # vanhentuneet pois
+        jono = self._odottaa[pid]
+        if not jono:
+            return False
+        for i, (tavoite, _asti) in enumerate(jono):
+            if tavoite == uusi.state:
+                del jono[:i + 1]
+                return True
+        if vanha.state in ("on", "off") and uusi.state in ("on", "off"):
+            jono.clear()
+            return False
+        return True      # yhteys katkesi tai palasi kesken komennon: laitteen vanha tila ei ole asukkaan painallus
+
+    def _komenna(self, pid, paalle):
+        """Ohjaus taustalle. Odotus merkitään heti, jottei samalla hetkellä tuleva toinen anturilukema tulkitse vanhaa tilaa."""
+        self._odota_vahvistusta(pid, paalle)
+        self.hass.async_create_task(self._ohjaa(pid, paalle))
+
     @callback
     def _kasin(self, pid, vanha, uusi):
         """Asukas sammutti Klevran käynnistämän puhaltimen → tauko, ei heti uudelleen.
@@ -307,10 +373,12 @@ class OppivatPuhaltimet:
             return
         if kytkinkohteet.kokeilussa(self.hass, self.data[pid]["puhallin"]):
             return      # 🔘 painikkeen kokeilu palauttaa tilan itse: se ei ole asukkaan käynnistys eikä sammutus
+        if self._oma_muutos(pid, vanha, uusi):
+            return
         o = self.oppivat[pid]
-        if uusi.state == "off" and vanha.state == "on" and not getattr(self, "_oma_ohjaus", False):
+        if uusi.state == "off" and vanha.state == "on":
             self._huomio(pid, "kasin_pois", None, f"Puhallin sammutettiin: {alkupera(uusi, self.hass)}.")
-        if uusi.state == "on" and not getattr(self, "_oma_ohjaus", False) and not self.omat.get(pid):
+        if uusi.state == "on" and not self.omat.get(pid):
             if not self._jarru(pid) and o.kasin_kaynnissa(time.time()):
                 self.omat[pid] = True
                 a = alkupera(uusi, self.hass)
@@ -318,7 +386,7 @@ class OppivatPuhaltimet:
                 self._kirjaa(pid, True, "kasin_paalle", "havaittu", f"Puhallin käynnistettiin: {a}. Klevra sammuttaa sen, kun tila on kuiva.")
                 self._paivita_anturit(pid)
             return
-        if uusi.state == "off" and self.omat.get(pid) and o.tila in ("kay", "kuivaus") and not getattr(self, "_oma_ohjaus", False):
+        if uusi.state == "off" and self.omat.get(pid) and o.tila in ("kay", "kuivaus"):
             o.sammutettu_kasin(time.time())
             self.omat[pid] = False
             self._paivita_anturit(pid)
@@ -350,7 +418,8 @@ class OppivatPuhaltimet:
             return
         for pid in list(self.data):
             p = self.hass.states.get(self.data[pid]["puhallin"])
-            if p is not None and p.state == "on":
+            # Oma käynnistys voi olla matkalla, vaikka laite näyttää vielä «off»: sammutus lähtee silloinkin.
+            if p is not None and (p.state == "on" or self._odotettu(pid) == "on"):
                 self.omat[pid] = False
                 await self._ohjaa(pid, False)
 
@@ -377,9 +446,8 @@ class OppivatPuhaltimet:
         self._kirjaa_odotus(pid)
         if toimi == "paalle" and not getattr(self, "palotauko", False):
             self.omat[pid] = True
-            p = self.hass.states.get(self.data[pid]["puhallin"])
-            if p is None or p.state != "on":
-                self.hass.async_create_task(self._ohjaa(pid, True))
+            if self._tuleva_tila(pid) != "on":
+                self._komenna(pid, True)
         self._paivita_anturit(pid)
         self.hass.async_create_task(self.tallenna())
         return {"id": pid, "tila": o.tila, "syy": o.syy}
@@ -402,11 +470,14 @@ class OppivatPuhaltimet:
         sauna = _lampo(self.hass.states.get(r["sauna_lampo"]), o.aset["sauna_raja"]) if r.get("sauna_lampo") else None
         toimi = o.havainto(time.time(), kosteus, lampo, sauna)
         self._kirjaa_odotus(pid)
+        if o.ohitettu:
+            self._huomio(pid, "nousu_ohitettu", o.ohitettu["syy"], ohitetun_selite(o.ohitettu))
+            o.ohitettu = None
         if toimi == "paalle":
             p = self.hass.states.get(r["puhallin"])
-            if p is not None and p.state != "on":
+            if p is not None and self._tuleva_tila(pid) != "on":
                 self.omat[pid] = True
-                self.hass.async_create_task(self._ohjaa(pid, True))
+                self._komenna(pid, True)
             elif p is not None and o.aset.get("kasin_sammutus"):
                 self._huomio(pid, "jo_paalla", o.syy)
                 # 🔴 1.43.0 [Niko 15.12.2026 «se käy aika pitkään»]: puhallin oli jo päällä (edellinen ohjaus tai käsin),
@@ -415,11 +486,12 @@ class OppivatPuhaltimet:
         elif toimi == "pois" and self.omat.get(pid):
             self.omat[pid] = False
             if not kytkinkohteet.ajastettu(self.hass, r["puhallin"]):      # 🔘 painikkeen «Sammuta itsestään» sammuttaa vasta ajallaan
-                self.hass.async_create_task(self._ohjaa(pid, False))
+                self._komenna(pid, False)
         elif toimi is None and o.tila == "odottaa" and not self.omat.get(pid):
             # 1.43.0: puhallin käy jo (esim. edellinen ohjaus jätti sen päälle) → hoitoon kuten käsin käynnistetty.
             p = self.hass.states.get(r["puhallin"])
-            if p is not None and p.state == "on" and not self._jarru(pid) and o.kasin_kaynnissa(time.time()):
+            # Oma, vielä vahvistamaton sammutus: päällä näkyvä tila on vanha, ei asukkaan käynnistys.
+            if p is not None and p.state == "on" and self._odotettu(pid) != "off" and not self._jarru(pid) and o.kasin_kaynnissa(time.time()):
                 o.kasin_yo_asti = None   # valmiiksi päällä ollut (ajastus, edellinen ohjaus): ei hiljaisen ajan lupaa
                 self.omat[pid] = True
                 a = alkupera(p, self.hass)
@@ -431,7 +503,7 @@ class OppivatPuhaltimet:
             # Nyt yritetään minuutin välein niin kauan kuin käynnin pitäisi jatkua.
             p = self.hass.states.get(r["puhallin"])
             if p is not None and p.state != "on" and time.time() - self._yritetty.get(pid, 0) >= 60:
-                self.hass.async_create_task(self._ohjaa(pid, True))
+                self._komenna(pid, True)
         self._paivita_anturit(pid)
         if toimi:
             self.hass.async_create_task(self.tallenna())
@@ -440,14 +512,18 @@ class OppivatPuhaltimet:
         r = self.data.get(pid)
         if not r:
             return
+        if paalle and getattr(self, "palotauko", False):
+            return      # 🔥 jonossa ollut käynnistys ei lähde palohälytyksen alettua
         domain = r["puhallin"].split(".", 1)[0]
-        self._oma_ohjaus = True
+        odotus = self._odota_vahvistusta(pid, paalle)
         if paalle:
             self._yritetty[pid] = time.time()
         o = self.oppivat.get(pid)
         syy = o.syy if o else None
         try:
             await suojatut.kutsu(self.hass, domain, "turn_on" if paalle else "turn_off", {"entity_id": r["puhallin"]}, blocking=True)
+            if odotus:
+                odotus[1] = time.time() + VAHVISTUS_S      # kutsu voi kestää: aika alkaa sen lopusta
             self.ohjausvirheet.pop(pid, None)
             self._kirjaa(pid, paalle, syy, "ok")
             if paalle:
@@ -461,8 +537,6 @@ class OppivatPuhaltimet:
             viesti = str(e)[:160] or type(e).__name__
             self.ohjausvirheet[pid] = {"aika": int(time.time()), "viesti": viesti}
             self._kirjaa(pid, paalle, syy, "virhe", viesti)
-        finally:
-            self._oma_ohjaus = False
 
     def _huomio(self, pid, laji, syy, viesti=None):
         rivi = {"aika": int(time.time()), "laji": laji, "syy": syy}
@@ -515,7 +589,9 @@ class OppivatPuhaltimet:
         o, r = self.oppivat.get(pid), self.data.get(pid)
         if not o or not r:
             return
-        if o.tila in ("kay", "kuivaus"):
+        if self._odotettu(pid) != "off":
+            return   # laite sammui jo: jos se on taas päällä, joku muu käynnisti sen
+        if o.tila in ("kay", "kuivaus") and not getattr(self, "palotauko", False):
             return   # Klevra haluaa puhaltimen nyt käyntiin (uusi käynti alkoi): ei ristiriitaa
         t = self.hass.states.get(r["puhallin"])
         if t is None or t.state != "on":

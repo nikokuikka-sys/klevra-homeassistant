@@ -100,7 +100,14 @@ KAYRA_S = 600                # käyrän piste 10 min
 KAYRA_PISTEITA = 48 * 6      # 48 h
 TAUKO_NOUSU = 10.0           # %-yks. tauon alimmasta lukemasta: uusi suihku tauon aikana (Niko 22.12.2026)
 KASIN_TAUKO_S = 10 * 60      # käsin sammutuksen jälkeen uusi suihku voi käynnistää aikaisintaan näin pitkän ajan päästä
-JALKI_S = 2 * 3600           # käynnin jälkeen äkillinen nousu käynnistää vasta kosteusrajan yli (pomppaus, ei suihku)
+JALKI_S = 2 * 3600           # käynnin jälkeen äkillinen nousu on oltava suurempi (pomppaus, ei suihku)
+JALKI_NOUSU = 10.0           # %-yks. pohjasta: käynnin jälkeinen pomppaus jää tämän alle
+JALKI_TASO = 12.0            # %-yks. yli tavallisen: sama
+SUIHKU_POHJA_S = 15 * 60     # suihkun koko mitataan tämän ajan pohjasta
+HYPPAYS_S = 15 * 60          # harva anturi: kahden lukeman välinen muutos on tapahtunut enintään näin pitkässä ajassa ennen uutta lukemaa
+VIRHELUKEMA = 25.0           # %-yks. yhdessä lukemassa: odotetaan vahvistus
+VIRHELUKEMA_S = 120
+LYHYT_VANHIN_S = 12 * 3600   # ikkunaa vanhempi viimeinen lukema on voimassa enintään näin kauan
 TAPAHTUMIA = 500             # 1.42.0: pitkän historian käynnit ja lajikorjaukset
 
 
@@ -146,6 +153,71 @@ def _kvantiili(arvot, q):
     alempi = int(i)
     ylempi = min(alempi + 1, len(a) - 1)
     return a[alempi] + (a[ylempi] - a[alempi]) * (i - alempi)
+
+
+def arvo_hetkella(naytteet, t, porras=False):
+    """Kosteus hetkellä t. Anturi ilmoittaa vain muuttuneen arvon, joten edellinen on voimassa uuteen lukemaan asti; muutos jaetaan tasan
+    enintään HYPPAYS_S:n matkalle, jottei yksi harva lukema näytä nousseen hetkessä. Ennen ensimmäistä lukemaa = ensimmäinen.
+    `porras` = vain oikeasti ilmoitettu arvo ilman jakamista."""
+    edellinen = None
+    for x in naytteet:
+        if x[0] > t:
+            if edellinen is None:
+                return x[1]
+            if porras:
+                return edellinen[1]
+            alku = max(edellinen[0], x[0] - HYPPAYS_S)
+            return edellinen[1] if t <= alku else edellinen[1] + (x[1] - edellinen[1]) * (t - alku) / (x[0] - alku)
+        edellinen = x
+    return edellinen[1] if edellinen else None
+
+
+def _ikkunan_pohja(naytteet, alku):
+    """Alin kosteus hetkestä `alku` eteenpäin. Yksittäinen alaspäin poikkeava lukema (anturivirhe) ohitetaan."""
+    arvot = [arvo_hetkella(naytteet, alku, True)]
+    for i, x in enumerate(naytteet):
+        if x[0] < alku:
+            continue
+        if 0 < i < len(naytteet) - 1 and min(naytteet[i - 1][1], naytteet[i + 1][1]) - x[1] > VIRHELUKEMA:
+            continue
+        arvot.append(x[1])
+    return min(arvot)
+
+
+def suihkun_arvio(naytteet, nyt, akillinen, perus=None, loppu=0):
+    """None = kosteus ei nouse jyrkästi. Muuten {syy, nousu, raja}; syy None = suihku, muuten miksi jyrkkä nousu ei ole suihku:
+    «virhelukema», «pomppaus» (juuri päättynyt käynti), «pieni» (käsien pesu, oven avaus, pyykki)."""
+    if not naytteet:
+        return None
+    k = naytteet[-1][1]
+    ennen = arvo_hetkella(naytteet, nyt - 300)
+    if k - ennen < akillinen:
+        return None
+    if len(naytteet) > 1 and k - naytteet[-2][1] > VIRHELUKEMA and nyt - naytteet[-1][0] < VIRHELUKEMA_S:
+        return {"syy": "virhelukema", "nousu": round(k - ennen, 1), "raja": None}
+    pohja = _ikkunan_pohja(naytteet, nyt - SUIHKU_POHJA_S)
+    koko, taso = k - pohja, None if perus is None else k - perus
+    suuri = akillinen + min(akillinen, 4.0)               # oletuksella 8 %-yks.
+    kestava = akillinen + min(akillinen / 2, 2.0)         # oletuksella 6 %-yks., kun nousu on jatkunut yli 5 min ja jatkuu yhä
+    if nyt - (loppu or 0) < JALKI_S:
+        if koko >= max(JALKI_NOUSU, suuri) and (taso is None or taso >= max(JALKI_TASO, suuri)):
+            return {"syy": None, "nousu": round(koko, 1), "raja": None}
+        return {"syy": "pomppaus", "nousu": round(koko, 1), "raja": max(JALKI_NOUSU, suuri)}
+    # Nousun jatkuminen todetaan vain ilmoitetuista arvoista: jaettu muutos näyttäisi oven avauksen alkaneen aiemmin.
+    jatkuu = (arvo_hetkella(naytteet, nyt - 300, True) >= pohja + akillinen * 0.375
+              and k - arvo_hetkella(naytteet, nyt - 120, True) >= akillinen * 0.25)
+    if (koko >= suuri or (jatkuu and koko >= kestava)) and (taso is None or taso >= kestava):
+        return {"syy": None, "nousu": round(koko, 1), "raja": None}
+    return {"syy": "pieni", "nousu": round(koko, 1), "raja": suuri}
+
+
+def suihku_alkoi(naytteet, nyt, akillinen, perus=None, loppu=0) -> bool:
+    """🚿 Äkillinen kosteuden nousu = suihku (Niko 29.12.2026: «äkillinen kosteuden nousu lyhyessä ajassa»). Jyrkkyys JA koko, riippumatta
+    puhaltimen Kosteusrajasta. `naytteet` = [[epoch, kosteus], …] vanhin ensin, uusin mukana; `nyt` voi olla uusinta lukemaa myöhemmin, ja
+    ikkunaa vanhempi viimeinen lukema kannattaa säilyttää (harva anturi). `perus` = tavallinen taso tai None, `loppu` = edellisen käynnin loppu.
+    Yhteinen: oppiva puhallin ja suihkun ajan kaiutin."""
+    a = suihkun_arvio(naytteet, nyt, akillinen, perus, loppu)
+    return a is not None and a["syy"] is None
 
 
 SAUNA_NOUSU = 10.0   # °C 20 minuutissa löylyhuoneessa: sauna lämpenee
@@ -203,6 +275,9 @@ class Oppiva:
         self.sauna_ohi_huippu = t.get("sauna_ohi_huippu")
         # 🕚 1.153.5: Home Assistantin aikavyöhyke (puhallin.py asettaa). None = prosessin vyöhyke.
         self.vyohyke = None
+        # 🚿 Jyrkkä nousu, joka ei käynnistänyt puhallinta: `_jyrkka` kesken, `ohitettu` valmis ohjauslokiin (puhallin.py ottaa sen). Ei talteen.
+        self._jyrkka = None
+        self.ohitettu = None
 
     # ── Tila talteen ──────────────────────────────────────────────────────────
 
@@ -223,7 +298,9 @@ class Oppiva:
     def _kirjaa(self, nyt, kosteus):
         """Raakanäyte lyhyeen ikkunaan ja 5 min lokeroon (lokeron viimeisin arvo)."""
         self.lyhyt.append([nyt, kosteus])
-        self.lyhyt = [x for x in self.lyhyt if x[0] >= nyt - LYHYT_S]
+        # Yksi ikkunaa vanhempi lukema jää: se oli voimassa ikkunan alussa.
+        vanhat = [x for x in self.lyhyt if nyt - LYHYT_VANHIN_S <= x[0] < nyt - LYHYT_S]
+        self.lyhyt = vanhat[-1:] + [x for x in self.lyhyt if x[0] >= nyt - LYHYT_S]
         lokero = int(nyt // LOKERO_S) * LOKERO_S
         # 🔴 Puhaltimen käydessä mitattu kosteus ei ole «tavallinen taso»: suihkun ja saunan lukemat jäisivät
         # perustasoon ja nostaisivat käynnistysrajaa. Lokero kirjataan vain levossa.
@@ -250,8 +327,35 @@ class Oppiva:
         return round(p, 1), len(arvot) < 36
 
     def _nousu(self, nyt, kosteus, ikkuna_s):
-        vanhat = [x[1] for x in self.lyhyt if x[0] >= nyt - ikkuna_s]
-        return kosteus - min(vanhat) if vanhat else 0.0
+        return kosteus - _ikkunan_pohja(self.lyhyt, nyt - ikkuna_s) if self.lyhyt else 0.0
+
+    def _suihku(self, nyt, perus):
+        """`suihkun_arvio` tämän puhaltimen lukemista."""
+        loppu = (self.tapahtumat[-1].get("loppu") or 0) if self.tapahtumat else 0
+        return suihkun_arvio(self.lyhyt, nyt, self.aset["akillinen"], perus, loppu)
+
+    def _seuraa_jyrkkaa(self, nyt, kaynnistyi):
+        """Jyrkkä nousu, joka päättyi ilman käynnistystä → yksi rivi ohjauslokiin. Kirjataan vasta nousun päätyttyä, koska suihku ylittää
+        ensin pienen nousun rajan."""
+        if kaynnistyi or self.tila in ("kay", "kuivaus") or not self.lyhyt or self.profiili["jatkuva"]:
+            self._jyrkka = None
+            return
+        perus, _ = self.perustaso(nyt)
+        a = self._suihku(nyt, perus)
+        if a is None:
+            # Käsien pesu ja muu pieni heilahdus ei tuo riviä: rivi kertoo nousut, joita asukas voisi luulla suihkuksi.
+            if self._jyrkka and self._jyrkka["nousu"] >= self.aset["akillinen"] * 1.5:
+                self.ohitettu = self._jyrkka
+            self._jyrkka = None
+            return
+        if self.tila in ("sauna", "tauko"):
+            syy = self.tila
+        elif self.syy in ("hiljainen_aika", "jaatymisraja", "kasin_pois"):
+            syy = self.syy
+        else:
+            syy = a["syy"] or "pieni"
+        if self._jyrkka is None or a["nousu"] >= self._jyrkka["nousu"]:
+            self._jyrkka = {"syy": syy, "nousu": a["nousu"], "raja": a["raja"], "kosteus": self.viimeisin}
 
     def _paikallinen(self, t):
         """🕚 1.153.5 (Niko 21.12.2026 «yö on 23 eteenpäin määritelty ja silti se käy»): kellonaika Home Assistantin
@@ -271,21 +375,12 @@ class Oppiva:
 
     def _suihku_tauolla(self, nyt, kosteus, perus):
         """🚿 [Niko 22.12.2026 klo 8.47: kosteus 83 %, puhallin tauolla klo 9.06 asti]. Uusi suihku tauon aikana: kosteus nousee
-        äkillisesti, vähintään TAUKO_NOUSU yli tauon alimman lukeman ja yli kosteusrajan. Tasaisen kostea tila ei katkaise taukoa."""
+        äkillisesti (`suihkun_arvio`), vähintään TAUKO_NOUSU yli tauon alimman lukeman. Tasaisen kostea tila ei katkaise taukoa."""
         self.tauko_pohja = kosteus if self.tauko_pohja is None else min(self.tauko_pohja, kosteus)
         if self.kasin_pois and nyt - (self.tauko_alkoi or nyt) < KASIN_TAUKO_S:
             return False
-        a = self.aset
-        return (kosteus >= self.tauko_pohja + TAUKO_NOUSU and self._nousu(nyt, kosteus, 5 * 60) >= a["akillinen"]
-                and (perus is None or kosteus >= perus + a["nousu"]))
-
-    def _akillisen_raja(self, nyt, perus):
-        """🔁 [Niko 22.12.2026 «alkaa huutamaan vähän väliä»]. Kun puhallin pysähtyy, kosteus pomppaa hetkeksi muutaman prosentin.
-        Kaksi tuntia käynnin jälkeen äkillinen nousu käynnistää vasta asukkaan kosteusrajan yli, muulloin rajan puolivälistä."""
-        if perus is None:
-            return 0.0
-        loppu = (self.tapahtumat[-1].get("loppu") or 0) if self.tapahtumat else 0
-        return perus + self.aset["nousu"] * (1.0 if nyt - loppu < JALKI_S else 0.5)
+        suihku = self._suihku(nyt, perus)
+        return kosteus >= self.tauko_pohja + TAUKO_NOUSU and suihku is not None and suihku["syy"] is None
 
     def hiljaista(self, nyt):
         """🌙 1.47.0: onko nyt hiljainen aika (asukkaan asettama yö)."""
@@ -299,7 +394,7 @@ class Oppiva:
     def _vaihtelu(self, nyt, ikkuna_s):
         """1.45.0: suurimman ja pienimmän lukeman ero koko ikkunassa. None, jos lukemia ei ole ikkunan alusta asti."""
         rivit = [x for x in self.lyhyt if x[0] >= nyt - ikkuna_s]
-        if not rivit or not any(x[0] <= nyt - ikkuna_s * 0.8 for x in self.lyhyt):
+        if not rivit or not any(nyt - LYHYT_S <= x[0] <= nyt - ikkuna_s * 0.8 for x in self.lyhyt):
             return None
         arvot = [x[1] for x in rivit]
         return max(arvot) - min(arvot)
@@ -317,7 +412,8 @@ class Oppiva:
         tunnit = {}
         for e in self.tapahtumat:
             # 1.42.0: asukkaan «Ei tapahtuma» -korjaus jätetään pois opituista piikeistä (kuten Varttivahdissa).
-            if (e.get("alku") or 0) < raja or e.get("laji") == "ei":
+            # 29.12.2026: «käsin käynnistetty» ei ole kosteuden toistuva hetki. Osa niistä syntyi omasta sammutuksesta (puhallin.py `_odottaa`).
+            if (e.get("alku") or 0) < raja or e.get("laji") == "ei" or e.get("syy") == "kasin_paalle":
                 continue
             d = self._paikallinen(e["alku"])
             r = tunnit.setdefault(d.hour, {"paivat": set(), "kestot": [], "lajit": {}})
@@ -398,6 +494,7 @@ class Oppiva:
             self.lyhyt_s = [x for x in self.lyhyt_s if x[0] >= nyt - 30 * 60]
         r = self._havainto(nyt, kosteus, lampo)
         self._kayraan(nyt)
+        self._seuraa_jyrkkaa(nyt, r == "paalle")
         return r
 
     def _kayraan(self, nyt):
@@ -592,12 +689,14 @@ class Oppiva:
             self.kasin_pois = False   # tila on taas tavallinen: seuraava kosteus on uusi tapahtuma
 
         if self.tila == "odottaa":
-            if self.kasin_pois and self._nousu(nyt, kosteus, 5 * 60) < a["akillinen"]:
+            suihku = self._suihku(nyt, perus)
+            suihku = suihku is not None and suihku["syy"] is None
+            if self.kasin_pois and not suihku:
                 self.syy = "kasin_pois"
                 return None
             if a["yla"] is not None and kosteus >= a["yla"]:
                 return self._aloita(nyt, "kay", "yli_rajan", kosteus)
-            if self._nousu(nyt, kosteus, 5 * 60) >= a["akillinen"] and kosteus >= self._akillisen_raja(nyt, perus):
+            if suihku:
                 return self._aloita(nyt, "kay", "akillinen_nousu", kosteus)
             if perus is not None and kosteus >= perus + a["nousu"]:
                 # 🧠 1.45.0 [Niko 15.12.2026: «puhallin huutaa kokoajan … ymmärtää paremmin mikä on suihkusta tullutta

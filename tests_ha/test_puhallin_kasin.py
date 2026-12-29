@@ -104,9 +104,13 @@ async def test_sammutuksen_uusinta_ajetaan_silmukassa(hass, koti, freezer):
     """Ajastimen työ ajetaan HA:n silmukassa: säikeestä `async_create_task` kaatuisi eikä uutta sammutusta yritettäisi."""
     p = await _puhaltimet(hass)
     await p._ohjaa("kylpy", True)
+    palvelu = hass.services.async_services_internal()["fan"]["turn_off"].job.target
+
+    async def ei_tottele(_kutsu):
+        return None
+    hass.services.async_register("fan", "turn_off", ei_tottele)
     await p._ohjaa("kylpy", False)
-    await hass.async_block_till_done()
-    hass.states.async_set(PUH, "on")          # laite ei totellut
+    hass.services.async_register("fan", "turn_off", palvelu)
     await hass.async_block_till_done()
     p.oppivat["kylpy"].tila = "odottaa"
     freezer.tick(121)
