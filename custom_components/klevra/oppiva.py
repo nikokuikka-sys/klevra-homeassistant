@@ -317,7 +317,8 @@ class Oppiva:
         tunnit = {}
         for e in self.tapahtumat:
             # 1.42.0: asukkaan «Ei tapahtuma» -korjaus jätetään pois opituista piikeistä (kuten Varttivahdissa).
-            if (e.get("alku") or 0) < raja or e.get("laji") == "ei":
+            # 29.12.2026: «käsin käynnistetty» ei ole kosteuden toistuva hetki. Osa niistä syntyi omasta sammutuksesta (puhallin.py `_odottaa`).
+            if (e.get("alku") or 0) < raja or e.get("laji") == "ei" or e.get("syy") == "kasin_paalle":
                 continue
             d = self._paikallinen(e["alku"])
             r = tunnit.setdefault(d.hour, {"paivat": set(), "kestot": [], "lajit": {}})
