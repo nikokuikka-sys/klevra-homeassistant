@@ -1,0 +1,122 @@
+"""🔘 Kytkimen opettaminen aidolla Home Assistantilla: raakalaukaisin vain opetettavalta, kartta kodin muistiin ja painike yhteyksiin. Keksityt laitteet."""
+import json
+import types
+
+import pytest
+from homeassistant.config_entries import ConfigEntryState
+from homeassistant.helpers import device_registry as dr
+from test_kytkinkohteet_ha import LAMPPU, talo, valmis  # noqa: F401
+
+from custom_components.klevra import kytkinyhteydet as Y
+from custom_components.klevra.hallinta import Hallinta, Hylatty
+
+OMA, MUU = "00:0d:6f:ff:fe:00:00:20", "00:0d:6f:ff:fe:00:00:21"
+
+
+def z(ele, komento, klusteri=6, **x):
+    return {"ele": ele, "lahde": "zha", "komento": komento, "kanava": 1, "klusteri": klusteri, **x}
+
+
+KARTTA = [{"paikka": 1, "laukaisimet": [z("lyhyt", "on")]}, {"paikka": 2, "laukaisimet": [z("lyhyt", "outo_2", 64512, params={"nappi": 2})]}, {"paikka": 3, "laukaisimet": [z("lyhyt", "outo_2", 64512, params={"nappi": 3})]}]
+
+
+@pytest.fixture
+async def oppi(hass, talo, monkeypatch):  # noqa: F811
+    talo.alusta.mock_state(hass, ConfigEntryState.LOADED)
+    d = {i: dr.async_get(hass).async_get_or_create(config_entry_id=talo.alusta.entry_id, identifiers={("zha", i)}, name="Kytkin", manufacturer=v, model="X4") for i, v in ((OMA, "ACME"), (MUU, "Muu"))}
+    kl = {1: {"in": {0: 1}, "out": {6: 1}}}
+    zl = lambda: types.SimpleNamespace(is_coordinator=False, async_get_std_clusters=lambda: kl, device_automation_triggers={}, last_seen=1.0, lqi=100, rssi=-50)  # noqa: E731
+    gw = types.SimpleNamespace(devices={OMA: zl(), MUU: zl()}, groups={}, application_controller=types.SimpleNamespace(topology=types.SimpleNamespace(neighbors={})))
+    monkeypatch.setattr("homeassistant.components.zha.helpers.get_zha_gateway", lambda _h: gw)
+    monkeypatch.setattr(Y, "KOE_ODOTUS_S", .1)
+    k = Y.hae(hass)
+    await k.kaynnista()
+    talo.k, talo.d, talo.h2 = k, d, Hallinta(hass)
+
+    async def paina(komento, ieee=OMA, klusteri=6, **p):
+        hass.bus.async_fire("zha_event", {"device_ieee": ieee, "device_id": d[ieee].id, "endpoint_id": 1, "cluster_id": klusteri, "command": komento, "args": list(p.values()), "params": p})
+        await valmis(hass)
+
+    talo.paina = paina
+    yield talo
+    k.lopeta()
+
+
+async def test_raaka_vain_opettaessa_ja_vain_valitulta(oppi):
+    k = (await oppi.h2._kytkin_kokeilu({"laite_id": oppi.d[OMA].id}))["kytkin_kokeilu"]
+    assert k["opeta"] is False
+    await oppi.paina("outo_2", klusteri=64512, nappi=2)
+    await oppi.paina("on")
+    r = oppi.k.koe_tila()["painallukset"]
+    assert len(r) == 1 and "raaka" not in r[0]
+    k = (await oppi.h2._kytkin_kokeilu({"laite_id": oppi.d[OMA].id, "opeta": True}))["kytkin_kokeilu"]
+    assert k["opeta"] is True
+    await oppi.paina("outo_2", klusteri=64512, nappi=2)
+    await oppi.paina("outo_2", MUU, 64512, nappi=2)
+    await oppi.paina("attribute_updated")
+    await oppi.paina("off")
+    await oppi.paina("off", MUU)
+    r = oppi.k.koe_tila()["painallukset"]
+    assert [(x["laite"] == oppi.d[OMA].id, x["tapa"], x.get("raaka", {}).get("komento")) for x in r] == [(True, "muu", "outo_2"), (True, "pois", "off"), (False, "pois", None)]
+    assert r[0]["raaka"] == {"lahde": "zha", "komento": "outo_2", "kanava": 1, "klusteri": 64512, "params": {"nappi": 2}}
+    # Tuntematon komento ei jää painallushistoriaan, eikä opettaminen ohjannut mitään.
+    assert [p[3] for p in oppi.k.loki.painallukset] == ["paalle", "pois", "pois"] and oppi.kutsut == []
+
+
+async def test_kartta_muistiin_ja_painikkeet(hass, oppi):
+    with pytest.raises(Hylatty):
+        await oppi.h2._kytkin_mallit({"tiiviste": "ab" * 8, "mallit": [{"avain": "acme|x4", "painikkeet": [{"paikka": 1, "laukaisimet": []}]}]})
+    with pytest.raises(Hylatty):
+        await oppi.h2._kytkin_mallit({"tiiviste": "", "mallit": []})
+    r = await oppi.h2._kytkin_mallit({"tiiviste": "ab" * 8, "mallit": [{"avain": "acme|x4", "painikkeet": KARTTA}]})
+    assert r == {"kytkin_mallit": {"tiiviste": "ab" * 8, "malleja": 1}}
+    await oppi.paina("outo_2", klusteri=64512, nappi=3)
+    await oppi.paina("on", MUU)
+    y = (await oppi.h2._kytkin_yhteydet({}))["kytkin_yhteydet"]
+    json.dumps(y)
+    k = {x["laite_id"]: x for x in y["kytkimet"]}
+    oma, muu = k[oppi.d[OMA].id], k[oppi.d[MUU].id]
+    assert y["mallit"] == "ab" * 8 and oma["valmistaja"] == "ACME" and [(p["kanava"], p["nimi"], p["sidottava"], p["ohjaa"]) for p in oma["painikkeet"]] == [
+        (201, "o1", True, ["lyhyt"]), (202, "o2", False, ["lyhyt"]), (203, "o3", False, ["lyhyt"])]
+    assert "painikkeet" not in muu and {(p["laite"], p["kanava"]) for p in y["painallukset"]} == {(oppi.d[OMA].id, 203), (oppi.d[MUU].id, 1)}
+    # Säilyy uudelleenkäynnistyksen yli.
+    uusi = Y.Kytkinkuuntelu(hass)
+    await uusi.kaynnista()
+    uusi.lopeta()
+    assert uusi.opit == oppi.k.opit and uusi.opit_tiiviste == "ab" * 8
+    # Laitteen oma opetus voittaa mallin, ja tyhjä lista poistaa kartan.
+    await oppi.h2._kytkin_mallit({"tiiviste": "cd" * 8, "mallit": [{"avain": "acme|x4", "painikkeet": KARTTA}, {"avain": "laite:" + oppi.d[OMA].id, "painikkeet": KARTTA[:1]}]})
+    assert len(oppi.k._oppi(oppi.d[OMA].id)) == 1
+    await oppi.h2._kytkin_mallit({"tiiviste": "ef" * 8, "mallit": []})
+    assert oppi.k._oppi(oppi.d[OMA].id) is None
+
+
+async def test_opetettu_painike_ohjaa_valoa(hass, oppi):
+    await oppi.h2._kytkin_mallit({"tiiviste": "ab" * 8, "mallit": [{"avain": "acme|x4", "painikkeet": KARTTA}]})
+    oppi.aseta(LAMPPU, "off")
+    s = {"nimi": "Valo", "laukaisimet": [{"laite_id": oppi.d[OMA].id, "painike": "o3", "tapa": "lyhyt", "teko": "vaihto"}], "kohde": LAMPPU, "sammuu_min": None, "kosteus_jatkaa": False}
+    r = (await oppi.h2._kytkinkohde_kirjoita(s))["kytkinkohteet"]["saanto"]
+    assert r["laukaisimet"][0]["painike"] == "o3" and r["laukaisimet"][0]["laite_id"] == oppi.d[OMA].id and not r["muokattu"]
+    await valmis(hass)
+    await oppi.paina("outo_2", klusteri=64512, nappi=2)
+    assert oppi.kutsut == []
+    await oppi.paina("outo_2", klusteri=64512, nappi=3)
+    assert len(oppi.kutsut) == 1
+    a = (await oppi.h2._kytkin_yhteydet({}))["kytkin_yhteydet"]["automaatiot"]
+    assert [x["laukaisimet"] for x in a] == [[{"laite": oppi.d[OMA].id, "kanava": 203, "tapa": "lyhyt"}]]
+
+
+async def test_opetetun_painikkeen_kokeilu(hass, oppi):
+    await oppi.h2._kytkin_mallit({"tiiviste": "ab" * 8, "mallit": [{"avain": "acme|x4", "painikkeet": KARTTA}]})
+    oppi.aseta(LAMPPU, "off")
+    s = {"nimi": "Valo", "laukaisimet": [{"laite_id": oppi.d[OMA].id, "painike": "o3", "tapa": "lyhyt", "teko": "vaihto"}], "kohde": LAMPPU, "sammuu_min": None, "kosteus_jatkaa": False}
+    await oppi.h2._kytkinkohde_kokeile(s)
+    await oppi.paina("outo_2", klusteri=64512, nappi=2)
+    k = (await oppi.h2._kytkinkohde_kokeile_tila({}))["kytkinkohteet"]["koe"]
+    assert k["painikkeet"][0]["kuultu"] is None and oppi.kutsut == []
+    await oppi.paina("on")
+    assert (await oppi.h2._kytkinkohde_kokeile_tila({}))["kytkinkohteet"]["koe"]["muu"]["komento"] == "on"
+    await oppi.paina("outo_2", klusteri=64512, nappi=3)
+    k = (await oppi.h2._kytkinkohde_kokeile_tila({}))["kytkinkohteet"]["koe"]
+    assert k["painikkeet"][0]["kuultu"] is not None and len(oppi.kutsut) == 1
+    await oppi.h2._kytkinkohde_kokeile_lopeta({"id": k["id"]})

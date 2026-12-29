@@ -1237,7 +1237,15 @@ class Hallinta:
         try:
             laite = tiedot.get("laite_id")
             return {"kytkin_kokeilu": await self._kytkinkuuntelu().kokeile(
-                str(laite) if laite else None, tiedot.get("lue_yhteydet") is True, tiedot.get("jatka"), tiedot.get("kuitattu"))}
+                str(laite) if laite else None, tiedot.get("lue_yhteydet") is True, tiedot.get("jatka"), tiedot.get("kuitattu"), tiedot.get("opeta") is True)}
+        except KytkinVirhe as e:
+            raise Hylatty(str(e)) from None
+
+    async def _kytkin_mallit(self, tiedot):
+        from .kytkinyhteydet import KytkinVirhe
+
+        try:
+            return {"kytkin_mallit": await self._kytkinkuuntelu().aseta_mallit(tiedot.get("mallit"), tiedot.get("tiiviste"))}
         except KytkinVirhe as e:
             raise Hylatty(str(e)) from None
 
@@ -1277,10 +1285,11 @@ class Hallinta:
             return False
 
     def _kohdesaanto(self, tiedot):
-        from . import kytkinkohteet as K
+        from . import kytkinkohteet as K, kytkinoppi as O
 
         osoitteet = {v: k for k, v in self._zha_osoitteet().items()}
-        s = K.tarkista(tiedot, lambda l: osoitteet.get(l) if isinstance(l, str) else None, lambda l, e: self._laitelaukaisin(osoitteet.get(l), e))
+        s = K.tarkista(tiedot, lambda l: osoitteet.get(l) if isinstance(l, str) else None, lambda l, e: self._laitelaukaisin(osoitteet.get(l), e),
+                        lambda l, p, t: O.laukaisin(self._kytkinkuuntelu()._oppi(l), p, t))
         t = tiedot.get("tilanteen_sisalto")
         if s["tilanne"] is not None and not isinstance(t, dict):
             raise K.KohdeVirhe("sisalto_ei_luettavissa")
