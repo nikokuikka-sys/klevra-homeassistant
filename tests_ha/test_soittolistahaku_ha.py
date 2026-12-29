@@ -14,7 +14,10 @@ LUPA = "musiikki_synkkaa"
 
 
 @pytest.fixture
-async def liitetty(hass, ma, monkeypatch):  # noqa: F811
+async def liitetty(hass, ma, monkeypatch, request, hass_storage):  # noqa: F811
+    """Napin testeissä haku avattaessa on pois, jotta avaus ei hae itse. `test_itsestaan_*` käyttää oletusta."""
+    if not request.node.name.startswith("test_itsestaan"):
+        hass_storage[SH.VARASTO] = {"version": 1, "minor_version": 1, "key": SH.VARASTO, "data": {"itse": False}}
     monkeypatch.setattr(SH, "KYSELY_S", 0.01)
     ma.lahteet = [LAHDE]
     ma.providers.append(types.SimpleNamespace(domain="spotify"))
@@ -50,7 +53,7 @@ async def loppu(h):  # noqa: F811
 
 async def test_haku_heti_ja_viimeksi(hass, h, liitetty, hass_storage):  # noqa: F811
     ma = liitetty  # noqa: F811
-    assert await haku(h) == {"tila": "ei_tiedossa", "viimeksi": None, "uudelleen_s": 0, "syy": None} and ma.istunnot == []
+    assert await haku(h) == {"tila": "ei_tiedossa", "viimeksi": None, "uudelleen_s": 0, "syy": None, "itse": False} and ma.istunnot == []
     t = await tee(h, **lupa(LUPA))
     assert t["aloitettu"] is True and t["haku"]["tila"] == "kaynnissa" and t["haku"]["viimeksi"] is None and 290 <= t["haku"]["uudelleen_s"] <= 300
     assert ma.lahetetyt("music/sync") == [{"media_types": ["playlist"], "providers": ["spotify--Ab1"]}]
@@ -144,3 +147,167 @@ async def test_kytkin_pois_tai_purku_sulkee_yhteyden(hass, h, liitetty, purku): 
     n = len(ma.komennot)
     await asyncio.sleep(0.05)
     assert ma.auki == 0 and len(ma.komennot) == n and s.haku.syy == "peruttu"
+
+
+async def test_itsestaan_oletuksena_ja_omistaja_ottaa_pois(hass, h, liitetty):  # noqa: F811
+    """🔴 Oletus päällä: avaus hakee taustalla enintään puolen tunnin välein. Omistajan «ei» pysyy uudelleenkäynnistyksen yli."""
+    ma = liitetty  # noqa: F811
+    ma.vastaus["tasks/get"] = {"status": "success"}
+
+    async def avaa():
+        t = await haku(h)
+        await asyncio.sleep(0.05)
+        return t
+    t = await avaa()
+    assert t["itse"] is True and t["tila"] == "kaynnissa" and len(ma.lahetetyt("music/sync")) == 1     # lukija jää seuraamaan
+    assert (await loppu(h))["tila"] == "valmis"
+    await avaa()
+    assert len(ma.lahetetyt("music/sync")) == 1                    # juuri haettu
+    await S.pysayta(hass)
+    hass.data[S.KYTKIN] = True
+    assert (await avaa())["itse"] is True and len(ma.lahetetyt("music/sync")) == 1
+    k = hass.data[S.AVAIN].haku
+    k._muisti["alku"] -= SH.ITSE_S - 5
+    await avaa()
+    assert len(ma.lahetetyt("music/sync")) == 1
+    k._muisti["alku"] -= 10
+    await asyncio.gather(haku(h), haku(h))                         # kaksi avausta, yksi haku
+    await loppu(h)
+    await asyncio.sleep(0.05)
+    assert len(ma.lahetetyt("music/sync")) == 2 and ma.auki == 0
+    # Omistaja ottaa pois, vain vahvistettuna: ei hakua nyt, avattaessa eikä uudelleenkäynnistyksen jälkeen.
+    k._muisti["alku"] -= 2 * SH.ITSE_S
+    k._itse_yritys = None
+    assert await tee(h, itse=False) == "vahvistus_tarvitaan" and k.itse is True
+    t = await tee(h, **lupa(LUPA, itse=False))
+    assert t["aloitettu"] is False and t["haku"]["itse"] is False
+    await avaa()
+    await S.pysayta(hass)
+    hass.data[S.KYTKIN] = True
+    assert (await avaa())["itse"] is False and len(ma.lahetetyt("music/sync")) == 2
+    t = await tee(h, **lupa(LUPA, itse=True))                      # takaisin päälle hakee heti
+    assert t["aloitettu"] is True and t["haku"]["itse"] is True
+    await loppu(h)
+
+
+async def test_itsestaan_kytkin_pois_ja_virhe(hass, h, liitetty):  # noqa: F811
+    ma = liitetty  # noqa: F811
+    ma.vastaus["tasks/get"] = {"status": "success"}
+    await haku(h)
+    await loppu(h)
+    k = hass.data[S.AVAIN].haku
+    k._muisti["alku"] -= 2 * SH.ITSE_S
+    hass.data[S.KYTKIN] = False
+    assert await haku(h) is None
+    await asyncio.sleep(0.05)
+    assert len(ma.lahetetyt("music/sync")) == 1
+    hass.data[S.KYTKIN] = True
+    lahteet = ma.lahteet
+    ma.lahteet = []
+    k._itse_yritys = None
+    n0 = len(ma.istunnot)
+    await haku(h)
+    await asyncio.sleep(0.05)
+    n = len(ma.istunnot)
+    t = await haku(h)                                              # jokainen avaus ei yritä uudelleen, eikä liittämätön Spotify ole vika
+    await asyncio.sleep(0.05)
+    assert (t["tila"], t["syy"]) == ("valmis", None) and len(ma.istunnot) == n == n0 + 1
+    k._itse_yritys = None
+    ma.vastaus["music/sync"], ma.lahteet = [], lahteet
+    await haku(h)
+    await asyncio.sleep(0.05)
+    t = await haku(h)                                              # oikea vika näkyy syynä
+    assert (t["tila"], t["syy"]) == ("virhe", "soittolistahaku_pois")
+
+
+async def _alusta(hass):
+    await S.pysayta(hass)
+    hass.data[S.KYTKIN] = True
+
+
+async def test_itsestaan_lukuvirhe_ei_hae_eika_havita_valintaa(hass, h, liitetty, hass_storage, monkeypatch):  # noqa: F811
+    """🔴 a1260 29.12.2026: omistajan «ei» on levyllä, mutta sitä ei voi lukea."""
+    from homeassistant.helpers.storage import Store
+
+    ma = liitetty  # noqa: F811
+    ma.vastaus["tasks/get"] = {"status": "success"}
+    hass_storage[SH.VARASTO] = {"version": 1, "minor_version": 1, "key": SH.VARASTO, "data": {"itse": False}}
+    await _alusta(hass)
+    aito = Store.async_load
+
+    async def kaatuu(self):
+        if self.key == SH.VARASTO:
+            raise OSError
+        return await aito(self)
+    with monkeypatch.context() as mp:
+        mp.setattr(Store, "async_load", kaatuu)
+        assert (await haku(h))["itse"] is False
+        await asyncio.sleep(0.05)
+        assert ma.istunnot == []
+        assert (await tee(h, **lupa(LUPA)))["aloitettu"] is True               # omistajan oma painallus toimii
+        await loppu(h)
+    assert hass_storage[SH.VARASTO]["data"] == {"itse": False}
+    await _alusta(hass)
+    assert (await haku(h))["itse"] is False
+
+
+async def test_itsestaan_vioittunut_tiedosto_ei_hae(hass, h, liitetty, monkeypatch, tmp_path):  # noqa: F811
+    """🔴 Home Assistant siirtää vioittuneen tiedoston sivuun ja palauttaa None: valinta voi olla «ei»."""
+    from homeassistant.helpers.storage import Store
+
+    (tmp_path / f"{SH.VARASTO}.corrupt.2026").write_text("{")
+    with monkeypatch.context() as mp:
+        mp.setattr(Store, "path", property(lambda self: str(tmp_path / self.key)))
+        assert (await haku(h))["itse"] is False
+        await asyncio.sleep(0.05)
+        assert liitetty.istunnot == []
+
+
+async def test_itsestaan_tallennusvirhe_kerrotaan(hass, h, liitetty, monkeypatch):  # noqa: F811
+    from homeassistant.helpers.storage import Store
+    from homeassistant.util.file import WriteError
+
+    ma = liitetty  # noqa: F811
+    ma.vastaus["tasks/get"] = {"status": "success"}
+    await haku(h)
+    await loppu(h)
+
+    aito = Store._async_write_data
+
+    async def kaatuu(self, d):
+        """Home Assistant ottaa tämän itse kiinni ja vain kirjaa sen lokiin."""
+        if self.key == SH.VARASTO:
+            raise WriteError
+        await aito(self, d)
+    with monkeypatch.context() as mp:
+        mp.setattr(Store, "_async_write_data", kaatuu)
+        assert await tee(h, **lupa(LUPA, itse=False)) == "tallennus_ei_onnistunut" and (await haku(h))["itse"] is True
+    assert (await tee(h, **lupa(LUPA, itse=False)))["haku"]["itse"] is False
+
+
+async def test_itsestaan_ei_tuen_luvusta_eika_kesken_liitoksen(hass, h, liitetty):  # noqa: F811
+    ma = liitetty  # noqa: F811
+    ma.vastaus["tasks/get"] = {"status": "success"}
+    ok, t = await h.suorita("musiikki_soittolistat", {"ei_hakua": True})
+    await asyncio.sleep(0.05)
+    assert ok and t["haku"]["tila"] == "ei_tiedossa" and ma.istunnot == []
+    s = hass.data[S.AVAIN]
+    s.tila_ = "kaynnissa"
+    await haku(h)
+    await asyncio.sleep(0.05)
+    assert ma.istunnot == []
+    s.tila_ = "ei_kaynnissa"
+    assert (await haku(h))["tila"] == "kaynnissa"
+    await loppu(h)
+
+
+@pytest.mark.parametrize("syy,vika", [("omistajalla_ei_tunnusta", False), ("omistaja_puuttuu", False), ("ma_versio_ei_tuettu", False), ("ma_ei_vastaa", True)])
+async def test_itsestaan_puute_ei_ole_avaajan_vika(hass, h, liitetty, monkeypatch, syy, vika):  # noqa: F811
+    async def ei(*_a, **_k):
+        raise S.SpotifyVirhe(syy)
+    monkeypatch.setattr(S.MaYhteys, "avaa", ei)
+    await haku(h)
+    await asyncio.sleep(0.05)
+    t = await haku(h)
+    assert (t["tila"], t["syy"]) == (("virhe", syy) if vika else ("ei_tiedossa", None))
+    assert await tee(h, **lupa(LUPA)) == syy                       # omistajan painallus kertoo syyn aina

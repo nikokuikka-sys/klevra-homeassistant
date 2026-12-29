@@ -563,7 +563,9 @@ class Yhdessa:
         return a if a is None or a.get("suodin") else {**a, "suodin": S.vaimennin(a["db"])}
 
     def _vahditaan(self):
-        """Yhteysvahti voi vielä palauttaa edellisen Klevran, joka ei tunnista suodinta: hälytys jäisi vaimeaksi."""
+        """Yhteysvahti voi vielä palauttaa edellisen Klevran, joka ei tunnista suodinta: hälytys jäisi vaimeaksi.
+
+        Jos koti ei saa yhteyttä palvelimeen, hälytyksen poistama säätö palaa vasta yhteyden palattua. Siihen asti musiikki soi täydellä tasolla."""
         return self.hass.data.get("klevra_yhteysvahti") is not None
 
     async def _siirra(self):

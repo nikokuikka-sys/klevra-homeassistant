@@ -470,6 +470,14 @@ class AutoPaivitys:
         if r["entiteetti"] == ITSE_ENTITEETTI:
             await self._itsepaivita(k, tieto, nyt)
             return
+        # 🔴 Tarjottu versio on voinut vaihtua esteiden tarkistuksen ja tallennuksen aikana: 2.2.0-esto vielä juuri ennen komentoa.
+        from .paivitapalatessa import estetty_paivitys
+
+        st = getattr(getattr(self.hass, "states", None), "get", lambda e: None)(r["entiteetti"])
+        if estetty_paivitys(self.hass, r["entiteetti"], st.attributes.get("latest_version") if st is not None else r["uusin"]):
+            self.tila["kesken"] = None
+            await self.tallenna()
+            return
         try:
             await self.hass.services.async_call("update", "install", data, blocking=False)
         except Exception:  # noqa: BLE001 — palvelukutsun virhe = epäonnistunut päivitys

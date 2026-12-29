@@ -1249,6 +1249,144 @@ class Hallinta:
         except KytkinVirhe as e:
             raise Hylatty(str(e)) from None
 
+    # ── 🔘 Kytkimen kohteet (kytkinkohteet.py, kytkinkohteet_ha.py; 1.174.0) ──
+
+    def _kohteet_olio(self):
+        from .kytkinkohteet_ha import hae
+
+        k = hae(self.hass)
+        if k is None:
+            raise Hylatty("kytkinkohteet_ei_kaytossa")
+        return k
+
+    async def _kohdesaannot(self):
+        from . import kytkinkohteet as K
+
+        return [s for s in map(K.lue, await self.hass.async_add_executor_job(self._lue_automaatiot)) if s]
+
+    def _zha_osoitteet(self):
+        from homeassistant.helpers import device_registry as dr
+
+        return {str(i[1]).lower(): d.id for d in dr.async_get(self.hass).devices.values() for i in d.identifiers if len(i) == 2 and i[0] == "zha"}
+
+    def _laitelaukaisin(self, ieee, laukaisin):
+        """Tarjoaako ZHA-laite tämän laitelaukaisimen (type, subtype)? Ei tietoa → False: sääntö kuuntelee silloin zha_event-tapahtumaa."""
+        try:
+            return any(str(i).lower() == ieee and laukaisin in (getattr(z, "device_automation_triggers", None) or {}) for i, z in list(self._zha_gateway().devices.items()))
+        except Exception:  # noqa: BLE001
+            return False
+
+    def _kohdesaanto(self, tiedot):
+        from . import kytkinkohteet as K
+
+        osoitteet = {v: k for k, v in self._zha_osoitteet().items()}
+        s = K.tarkista(tiedot, lambda l: osoitteet.get(l) if isinstance(l, str) else None, lambda l, e: self._laitelaukaisin(osoitteet.get(l), e))
+        t = tiedot.get("tilanteen_sisalto")
+        if s["tilanne"] is not None and not isinstance(t, dict):
+            raise K.KohdeVirhe("sisalto_ei_luettavissa")
+        return s, t
+
+    async def _kohde_tee(self, teko):
+        from .kytkinkohteet import KohdeVirhe
+
+        try:
+            return {"kytkinkohteet": await teko(self._kohteet_olio())}
+        except KohdeVirhe as e:
+            raise Hylatty(str(e), e.tiedot or None) from None
+
+    async def _saannot_ulos(self, k):
+        osoitteet = self._zha_osoitteet()
+        return [k.saanto_ulos(s, osoitteet) for s in await self._kohdesaannot()]
+
+    async def _kytkinkohteet(self, tiedot):
+        """{tilanteet?: [{id, nimi, toiminnot}]} → valittavat laitteet ja tilanteet sekä voimassa olevat painikkeet."""
+        async def tee(k):
+            from .kytkinkohteet import KYKY
+
+            return {"tuki": KYKY, **k.luettelo(tiedot.get("tilanteet")), "saannot": await self._saannot_ulos(k)}
+
+        return await self._kohde_tee(tee)
+
+    async def _kytkinkohde_saannot(self, _tiedot):
+        return await self._kohde_tee(lambda k: self._kohde_lista(k))
+
+    async def _kohde_lista(self, k):
+        from .kytkinkohteet import KYKY
+
+        return {"tuki": KYKY, "saannot": await self._saannot_ulos(k)}
+
+    @_yksi_kerrallaan
+    async def _kytkinkohde_kirjoita(self, tiedot):
+        """Painikkeen sääntö kodin automaatioksi. Toinen sääntö samalla painikkeella → `painike_varattu`, ellei sen tunnus ole `korvaa`-listalla."""
+        from . import kytkinkohteet as K
+
+        async def tee(k):
+            s, sisalto = self._kohdesaanto(tiedot)
+            korvaa = [x for x in (tiedot.get("korvaa") or []) if isinstance(x, str)] if isinstance(tiedot.get("korvaa"), list) else []
+            muut = [x for x in await self._kohdesaannot() if any(K.sama_painike(a, b) for a in x.get("laukaisimet") or [] for b in s["laukaisimet"])]
+            muut += [x for x in await self._kohdesaannot() if x["tunnus"] == s["tunnus"] and x not in muut]
+            esto = [x["tunnus"] for x in muut if x["tunnus"] not in korvaa]
+            if esto:
+                raise K.KohdeVirhe("painike_varattu", tunnukset=esto)
+            await k.kokeile_lopeta()
+            if s["tilanne"] is not None:
+                await k.aseta_tilanne(s["tilanne"], sisalto)
+            else:
+                k.tarkista_saanto(s)
+            await self._kirjoita_klevran(K.rivi(s), ["klevra_" + x["tunnus"] for x in muut])
+            saannot = await self._kohdesaannot()
+            await k.siivoa(saannot)
+            luettu = next((x for x in saannot if x["tunnus"] == s["tunnus"]), None)
+            if luettu is None or luettu["muokattu"]:
+                raise K.KohdeVirhe("takaisinluku_ei_tasmaa")
+            ulos = k.saanto_ulos(luettu, self._zha_osoitteet())
+            if ulos["entity_id"] is None:
+                raise K.KohdeVirhe("automaatio_ei_latautunut")
+            return {"saanto": ulos, "korvattu": [x["tunnus"] for x in muut]}
+
+        return await self._kohde_tee(tee)
+
+    async def _kytkinkohde_tilanne(self, tiedot):
+        """Asukas muutti tai poisti tilanteen, jota painike ajaa: {id, tilanne: {nimi, toiminnot} | null}. Kielletyn sisällön vanha versio poistuu, joten painike ei aja sitä."""
+        from .kytkinkohteet import KohdeVirhe
+
+        async def tee(k):
+            if str(tiedot.get("id")) not in k.tilanteet and not any(str(s.get("tilanne")) == str(tiedot.get("id")) for s in await self._kohdesaannot()):
+                return {"kaytossa": False}
+            if not isinstance(tiedot.get("tilanne"), dict):
+                await k.poista_tilanne(tiedot.get("id"))
+                return {"kaytossa": True, "poistettu": True}
+            try:
+                await k.aseta_tilanne(tiedot["id"], tiedot["tilanne"])
+            except KohdeVirhe:
+                await k.poista_tilanne(tiedot["id"])
+                raise
+            return {"kaytossa": True}
+
+        return await self._kohde_tee(tee)
+
+    async def _kytkinkohde_kokeile(self, tiedot):
+        from . import kytkinkohteet as K
+
+        async def tee(k):
+            s, sisalto = self._kohdesaanto(tiedot)
+            samat = [x["tunnus"] for x in await self._kohdesaannot() if any(K.sama_painike(a, b) for a in x.get("laukaisimet") or [] for b in s["laukaisimet"])]
+            return {"koe": await k.kokeile(s, sisalto, samat)}
+
+        return await self._kohde_tee(tee)
+
+    async def _kytkinkohde_kokeile_tila(self, _tiedot):
+        async def tee(k):
+            return {"koe": k.koe_ulos()}
+
+        return await self._kohde_tee(tee)
+
+    async def _kytkinkohde_kokeile_lopeta(self, tiedot):
+        async def tee(k):
+            return {"koe": await k.kokeile_lopeta(tiedot.get("id"))}
+
+        return await self._kohde_tee(tee)
+
     async def _kytkin_seuranta(self, tiedot):
         if tiedot.get("tyhjenna") is True:
             return {"kytkin_seuranta": await self._kytkinkuuntelu().tyhjenna()}
@@ -2248,7 +2386,7 @@ class Hallinta:
         sallitut = [e for e in pyydetyt if self.hass.states.get(e) is not None and (self.jaettu is None or self.jaettu(e))]
         if not sallitut:
             raise Hylatty("laitetta_ei_loydy")
-        return {"ha_historia": await kehittajahistoria.hae(self.hass, sallitut, tiedot.get("alku"), tiedot.get("loppu"), tiedot.get("logbook") is not False)}
+        return {"ha_historia": await kehittajahistoria.hae(self.hass, sallitut, tiedot.get("alku"), tiedot.get("loppu"), tiedot.get("logbook") is not False, self.jaettu)}
 
     async def _vaihe_analyysi(self, tiedot):
         """🔌 Vaiheen tunnistus kytkentähypyistä (Home 1 20.12.2026): päämittarin vaihevirrat ja kodin tehoanturit HA:n tallentimesta.
@@ -4035,13 +4173,17 @@ class Hallinta:
 
     @_yksi_kerrallaan
     async def _automaatio_kirjoita(self, tiedot):
-        uusi = self._automaatio_yaml(tiedot)
+        return await self._kirjoita_klevran(self._automaatio_yaml(tiedot))
+
+    async def _kirjoita_klevran(self, uusi, pois=()):
+        """Klevran oma automaatio tiedostoon ja lataus. `pois` = samalla poistuvat Klevran automaatiot (saman painikkeen vanhat säännöt)."""
         # 🧊 HALLINTA 127: automaatio ajetaan myöhemmin Home Assistantissa, jossa Klevra ei voi enää estää sitä. Siksi esto on kirjoituksessa.
         self._tarkista_suojatut(uusi)
         rivit = await self.hass.async_add_executor_job(self._lue_automaatiot)
         # 🔴 SIIVOUS ENNEN KATON TARKISTUSTA. Muuten sata kuollutta riviä
         # estäisi uuden kirjoittamisen, vaikka siivous teki juuri tilaa.
         rivit, siivotut = self._siivoa_vanhentuneet(rivit)
+        rivit = [r for r in rivit if not (isinstance(r, dict) and r.get("id") in pois and r.get("id") != uusi["id"])]
         omat = [r for r in rivit if isinstance(r, dict)
                 and str(r.get("id") or "").startswith(self.AUTOMAATIO_ETULIITE)]
         korvattu = False
@@ -6233,6 +6375,10 @@ class Hallinta:
                 return await self._paivita_hacs(repo)
         if st.state != "on" or oma_ajan_tasalla(*oma):
             raise Hylatty("ei_paivitettavaa")
+        from .paivitapalatessa import estetty_paivitys
+
+        if estetty_paivitys(self.hass, eid, st.attributes.get("latest_version")):
+            raise Hylatty("versio_estetty")
         data = {"entity_id": eid}
         # 🔴 Entiteetti, joka ei tue asennusta (INSTALL = 1), ei asennu: virhe heti, ei «aloitettu». Puuttuva tieto ei estä.
         sf = st.attributes.get("supported_features")
@@ -6266,16 +6412,17 @@ class Hallinta:
             return luo(coro, nimi)
         return asyncio.get_running_loop().create_task(coro)
 
-    async def _asenna(self, eid, data):
+    async def _asenna(self, eid, data, ennen=None):
         """Yksi asennus loppuun: palvelukutsu (blocking), sitten odotetaan, että asennettu versio on tavoite. Tallentaa tuloksen.
 
+        `ennen` = viimeinen tarkistus juuri ennen komentoa (vuoron odotuksen jälkeen): syykoodi estää asennuksen.
         🔴 ONNISTUI VASTA KUN VERSIO VAIHTUI. Palvelukutsun palaaminen ei vielä todista mitään: Shelly käynnistyy OTA:n jälkeen uudelleen
         ja ilmoittaa uuden version vasta kun se on taas verkossa. Aikaraja ja virheet kirjataan syykoodina (ei poikkeuksen tekstiä)."""
         from . import paivitystulos as PT
 
         tulokset = self._paivitystulokset()
         try:
-            await self._vuorollaan(eid, self._asenna_odota, data, tulokset, PT)
+            await self._vuorollaan(eid, self._asenna_odota, data, tulokset, PT, ennen)
         except asyncio.CancelledError:
             # 🔴 Taustatehtävä peruttiin (HA sammuu tai integraatio ladataan uudelleen): tila ei jää «käynnissä»-arvoon.
             tulokset.loppu(eid, False, "peruttu", time.time())
@@ -6307,11 +6454,17 @@ class Hallinta:
                 tulokset.odottaa(eid, True, time.time())
                 await asyncio.sleep(PT.KOPIO_VALI_S)
 
-    async def _asenna_odota(self, eid, data, tulokset, PT):
+    async def _asenna_odota(self, eid, data, tulokset, PT, ennen=None):
         tavoite = (tulokset.hae(eid) or {}).get("tavoite")
         st = self.hass.states.get(eid)
         if st is not None and tavoite is not None and str(st.attributes.get("installed_version")) == tavoite:
             tulokset.loppu(eid, True, None, time.time(), tavoite)           # päivittyi muualta, kun tämä odotti vuoroaan
+            return
+        from .paivitapalatessa import estetty_paivitys
+
+        este = "versio_estetty" if estetty_paivitys(self.hass, eid, tavoite) else ennen() if ennen is not None else None
+        if este:
+            tulokset.loppu(eid, False, este, time.time())
             return
         try:
             if data.get("backup"):
@@ -6506,6 +6659,29 @@ class Hallinta:
         except AsetusVirhe as e:
             raise Hylatty(str(e)) from None
 
+    async def _paivita_palatessa_kutsu(self, nimi, *a):
+        from . import paivitapalatessa as PP
+
+        p = PP.hae(self.hass)
+        if p is None:
+            raise Hylatty("autopaivitys_ei_kaytossa")
+        if a and self.jaettu is not None and not self.jaettu(str(a[0].get("entiteetti") or "")):
+            raise Hylatty("laite_ei_jaettu")
+        try:
+            v = await getattr(p, nimi)(*a) if a else {"tilaukset": p.kuvaus()}
+            return {"tilaukset": [t for t in v["tilaukset"] if self.jaettu is None or self.jaettu(t["entiteetti"])]}
+        except PP.TilausVirhe as e:
+            raise Hylatty(str(e)) from None
+
+    async def _paivita_palatessa(self, tiedot):
+        return await self._paivita_palatessa_kutsu("tilaa", tiedot)
+
+    async def _paivita_palatessa_peru(self, tiedot):
+        return await self._paivita_palatessa_kutsu("peru", tiedot)
+
+    async def _paivita_palatessa_tila(self, _tiedot):
+        return await self._paivita_palatessa_kutsu("kuvaus")
+
     async def _paivita_ohita(self, tiedot):
         """⬆️ 1.71.0: «Ohita tämä versio» → update.skip. Vain update-entiteetti, jolla on päivitys saatavilla."""
         eid = str(tiedot.get("entiteetti") or "")
@@ -6536,8 +6712,9 @@ class Hallinta:
         return AddonManager(self.hass, _LOGGER, slug, slug)
 
     # ── 🎵 Musiikki (HALLINTA 52, Niko 16.12.2026: Spotify-soittolista Elisa Viihde -soundbareissa) ──────────────
-    async def _musiikki_soittolistat(self, _tiedot):
-        """Music Assistantin soittolistat (Spotify mukaan lukien) ja MA-soittimet. Ei MA:ta → {ma: false}."""
+    async def _musiikki_soittolistat(self, tiedot):
+        """Music Assistantin soittolistat (Spotify mukaan lukien) ja MA-soittimet. Ei MA:ta → {ma: false}.
+        `ei_hakua` = Klevran tuki tai vieras lukee: se ei saa käynnistää hakua omistajan oikeuksilla."""
         merkinnat = [e for e in self.hass.config_entries.async_entries("music_assistant")
                      if str(_arvo(getattr(e, "state", ""))) == "loaded"]
         if not merkinnat:
@@ -6567,7 +6744,7 @@ class Hallinta:
         from . import soittolistahaku
 
         try:
-            haku = None if self._koko_koti_estetty() else await soittolistahaku.kuvaus(self.hass)
+            haku = None if self._koko_koti_estetty() else await soittolistahaku.kuvaus(self.hass, avattu=(tiedot or {}).get("ei_hakua") is not True)
         except Exception:  # noqa: BLE001 — lisätieto ei kaada listoja
             haku = None
         return {"ma": True, "soittolistat": soittolistat(v), "soittimet": soittimet[:50], "haku": haku}

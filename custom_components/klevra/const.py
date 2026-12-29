@@ -406,7 +406,13 @@ HUONEEN_VALOT_OHITA_MAX = 50   # huoneen_valot: Varttivahdin ohitettavien valoje
 # 1.173.0 (Niko 29.12.2026 klo 9.31, HALLINTA 138 ennallaan): ohjauspaneeli tunnistetaan soittimen pysyvästä tunnuksesta eikä nimestä (kaiuttimet_tila: paneelit),
 # paneelin viive (paneelit[].viive_ms, kaiutin_yhdessa_viive) ja sointi Google Cast -laitteille Music Assistantin suotimilla (kaiutin_yhdessa_sointi).
 # Boksin vaimennus siirtyy kerran lähtötasosta suotimeksi: Music Assistant 2.12 ei enää käytä lähtötasoa. Sointi ja vaimennus pois myös vesivuodon ajaksi.
-LISAOSA_VERSIO = "1.173.0"
+# 1.174.0 (Niko 29.12.2026 klo 10.0x, HALLINTA 138 ennallaan; 1.173.0 on ohjauspaneelin ja soiton): kytkimen kohteet (kytkinkohteet.py): painike ohjaa valoa,
+#   pistorasiaa, puhallinta tai tilannetta kodin omalla automaatiolla, sammutus itsestään ja kokeilu. Palvelin tunnistaa kyvyn vastauksen kentästä `tuki`.
+#   IKEA TRÅDFRI E1524/E1810 (klo 10.44, viisinappi.py): viisi painiketta yhdestä kanavasta komennon ja argumenttien mukaan, himmennys portaittain.
+# 1.174.0 (Niko 29.12.2026): boksin sammutus kaukosäätimestä ei hiljennä muita kaiuttimia, ja soittolistat haetaan Spotifysta avattaessa (omistaja voi ottaa haun pois).
+# 1.174.0 (Niko 29.12.2026 klo 9.58): «Päivitä, kun laite palaa» (paivitapalatessa.py): omistajan kertatilaus Shellylle,
+# joka putoaa verkosta. paivita_palatessa, paivita_palatessa_peru ja paivita_palatessa_tila.
+LISAOSA_VERSIO = "1.174.0"
 #    HALLINTA 82 (Home 7, Home 1 18.12.2026; versionumero annetaan julkaisussa): lataus_aikataulu – laturin älylataus kotona
 #    (Shelly EVE01 HA:n kautta): virtaraja (number.*, A) ja latauskytkin (switch.*, SAMA laite) jaksoittain, enintään 6 h, palautus ja käsin-ohitus 2 h.
 #    HALLINTA 83 (Home 9, Home 1 18.12.2026; versionumero annetaan julkaisussa): ilmanvaihto_profiili – Valloxin profiili ajastimella (vallox.set_profile).
@@ -509,6 +515,9 @@ HALLINTA_TOIMINNOT = (
     "paivita_era_tila",  # erän edistyminen ja kunkin laitteen lopputulos
     "autopaivitys",        # 1.71.0 (HALLINTA 49): automaattisten päivitysten asetukset, loki ja esteet
     "autopaivitys_aseta",  # 1.71.0 (HALLINTA 49): ryhmät, ajoikkuna ja odotus (päivää)
+    "paivita_palatessa",       # 1.174.0: {entiteetti, vahvistettu} → kertatilaus: Shelly päivitetään, kun se palaa verkkoon (paivitapalatessa.py)
+    "paivita_palatessa_peru",  # 1.174.0: {entiteetti}
+    "paivita_palatessa_tila",  # 1.174.0: {tilaukset}
     "sovellukset",     # luettelon sovellusten (entiset lisäosat) tila
     "asenna_sovellus", # asenna ja käynnistä luettelon sovellus
     "varmuuskopio",    # luo varmuuskopio nyt
@@ -798,7 +807,7 @@ HALLINTA_TOIMINNOT = (
     "spotify_aloita",         # {vahvistettu, vahvistettu_aika} → {spotify: tila}
     "spotify_uudelleen",      # {vahvistettu, vahvistettu_aika, vahvistus_id} → {spotify: tila}; olemassa oleva lähde uudelleen Soloistilla
     "spotify_connect",        # {vahvistettu, vahvistettu_aika, vahvistus_id} → {spotify: tila}; Klevran kaiuttimet Spotify-sovelluksen laitelistaan
-    "musiikki_synkkaa",       # {vahvistettu, vahvistettu_aika, vahvistus_id} → {soittolistahaku: {aloitettu, haku}}; Spotifyn soittolistat heti, enintään kerran 5 minuutissa
+    "musiikki_synkkaa",       # {vahvistettu, vahvistettu_aika, vahvistus_id, itse?} → {soittolistahaku: {aloitettu, haku}}; Spotifyn soittolistat heti, enintään kerran 5 minuutissa
     "spotify_tila",           # {} → {spotify: tila}; vain luku
     "spotify_jatka",          # {liitos, lupa: true} | {liitos, syote: {julkinen, sinetti}} → {spotify: tila}; avain vain salattuna
     "spotify_peru",           # {liitos} → {spotify: tila}
@@ -857,6 +866,13 @@ HALLINTA_TOIMINNOT = (
     "kytkin_yhteydet",        # {} → {kytkin_yhteydet: {kuuntelu, kytkimet, ryhmat, automaatiot, painallukset}}
     "kytkin_kokeilu",         # {laite_id?, lue_yhteydet?, jatka?: id, kuitattu?: versio} → {kytkin_kokeilu}: 60 s kuuntelu; lue_yhteydet lukee valitun kytkimen taulukon sen painalluksesta;
                               # jatka antaa samalle kokeilulle 60 s lisää (yhteensä enintään 16 min), kuitattu = versio, jonka palvelin on saanut
+    "kytkinkohteet",          # {tilanteet?} → {kytkinkohteet: {tuki, kohteet, tilanteet, saannot}} (vain luku, 1.174.0)
+    "kytkinkohde_saannot",    # {} → pelkät säännöt (vain luku)
+    "kytkinkohde_kirjoita",   # {nimi, laukaisimet: [{laite_id, kanava, komento, teko}], kohde | tilanne + tilanteen_sisalto, sammuu_min?, kosteus_jatkaa?, korvaa?}
+    "kytkinkohde_tilanne",    # {id, tilanne | null}: tilanteen uusi sisältö, jos jokin painike ajaa sitä
+    "kytkinkohde_kokeile",    # sama kuin kirjoita: minuutin kokeilu, laite palaa entiseen tilaansa
+    "kytkinkohde_kokeile_tila",
+    "kytkinkohde_kokeile_lopeta",
     "kytkin_kokeilu_tila",    # {id, versio?} → {kytkin_kokeilu}; sama versio odottaa uutta painallusta enintään 5 s
     "kytkin_seuranta",        # {kaytossa} → {kytkin_seuranta}; pois poistaa kertyneet painallukset
     # ── 🌐 Verkko-osoitteet (verkkoosoitteet.py). Vain luku ja vain omistajalle; ei MAC-osoitteita. ──

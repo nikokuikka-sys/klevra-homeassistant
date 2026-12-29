@@ -6,7 +6,7 @@ ingress-istunto Home Assistantin omistajalle, kuten Home Assistantin oma valikko
 
 🔴 Rajat:
   · Kytkimen takana (palvelin: `spotify_liitos: true`), oletus pois.
-  · Istunto vain omistajan juuri vahvistamasta pyynnöstä, vain Music Assistantiin, ja yhteys suljetaan heti työn jälkeen.
+  · Istunto vain omistajan juuri vahvistamasta pyynnöstä (poikkeus: soittolistojen haku avattaessa, jonka omistaja voi ottaa pois: soittolistahaku.py), vain Music Assistantiin, ja yhteys suljetaan heti työn jälkeen.
   · Vain `_sallittu`-komennot. Olemassa olevia asetuksia ei poisteta. Muutoksia on kaksi: `spotify_uudelleen` (Music Assistant tallentaa vasta
     onnistuneen lopun ja palauttaa muuten vanhan) ja Klevran kaiuttimien lisäys Spotify Connectin soittimiin. Valitut soittimet säilyvät.
   · Istunnon tunnus, osoitteet ja Spotifyn avain eivät mene lokiin, virheisiin eivätkä levylle.
@@ -320,6 +320,8 @@ class Spotify:
         if not -KELLOERO_S <= nyt - aika <= VAHVISTUS_S:
             raise SpotifyVirhe("vahvistus_vanhentunut")
         try:
+            from .tallennus import varma
+
             if self._vahvistukset is None:
                 from homeassistant.helpers.storage import Store
 
@@ -330,7 +332,7 @@ class Spotify:
             if tunniste in self._vahvistukset:
                 raise SpotifyVirhe("vahvistus_vanhentunut")
             self._vahvistukset = {k: v for k, v in self._vahvistukset.items() if abs(nyt - v) < MUISTI_S} | {tunniste: nyt}
-            await self._varasto.async_save(dict(self._vahvistukset))
+            await varma(self._varasto, dict(self._vahvistukset))
         except SpotifyVirhe:
             raise
         except Exception as e:  # noqa: BLE001 — jos käyttöä ei saada kirjattua, työtä ei aloiteta

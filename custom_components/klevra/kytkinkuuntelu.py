@@ -9,6 +9,8 @@ from __future__ import annotations
 import bisect
 import re
 
+from . import viisinappi as V
+
 SAILYTYS_S = 7 * 86400
 PAINALLUKSIA, VAIHTOJA, VAIHTOJA_LAITE, KATKOJA = 3000, 4000, 400, 600
 #: Valo lasketaan painallukselle, jos se vaihtui tässä ajassa. Tilan raportti voi ehtiä hieman ennen painalluksen tapahtumaa.
@@ -49,10 +51,13 @@ def tapa(komento) -> str | None:
     return None
 
 
-def zha_painallus(data) -> dict | None:
-    """zha_event → {kanava, tapa} tai None."""
+def zha_painallus(data, viisi=False) -> dict | None:
+    """zha_event → {kanava, tapa} tai None. `viisi` = IKEAn viisipainikkeinen: painike komennosta ja argumenteista (viisinappi.py)."""
     if not isinstance(data, dict):
         return None
+    if viisi:
+        v = V.tunnista(data)
+        return {"kanava": V.NUMERO[v[0]], "tapa": v[1]} if v else None
     kl = data.get("cluster_id")
     k = tapa(data.get("command"))
     if k is None or (isinstance(kl, int) and kl not in _ZIGBEE_KLUSTERIT and k in ("paalle", "pois", "vaihto", "vapautus")):
@@ -442,7 +447,7 @@ def _malli(x):
     return isinstance(x, str) and ("{{" in x or "{%" in x)
 
 
-def laukaisimet(asetus, laitetriggerit=None, ieeet=None, z2m=None):
+def laukaisimet(asetus, laitetriggerit=None, ieeet=None, z2m=None, viidet=()):
     """Automaation kytkinlaukaisimet [{laite, kanava, tapa}], `tapa` None = mikä tahansa tai ei tiedetä. Puhdas.
 
     laitetriggerit: {laite_id: {(type, subtype): {command, endpoint_id}}} (ZHA), ieeet: {ieee: laite_id}, z2m: {laitteen nimi: laite_id}."""
@@ -465,7 +470,10 @@ def laukaisimet(asetus, laitetriggerit=None, ieeet=None, z2m=None):
             if laji == "device":
                 d, ty, su = x.get("device_id"), x.get("type"), x.get("subtype")
                 o = (laitetriggerit.get(d) or {}).get((ty, su))
-                if o:
+                v = V.laukaisimesta(ty, su) if d in viidet else None
+                if v:
+                    lisaa(d, V.NUMERO[v[0]], v[1])
+                elif o:
                     lisaa(d, o.get("endpoint_id"), tapa(o.get("command")) or tapa(ty))
                 elif x.get("domain") == "mqtt":
                     p = z2m_painallus(su) or z2m_painallus(ty) or {}
@@ -480,7 +488,11 @@ def laukaisimet(asetus, laitetriggerit=None, ieeet=None, z2m=None):
                     laite = d.get("device_id") or ieeet.get(str(d.get("device_ieee") or "").lower())
                     if not laite and d.get("unique_id"):
                         laite = ieeet.get(":".join(str(d["unique_id"]).lower().split(":")[:8]))
-                    lisaa(laite, d.get("endpoint_id"), None if _malli(d.get("command")) else tapa(d.get("command")))
+                    if laite in viidet:             # tunnistamaton ehto voi koskea mitä tahansa painiketta: kanava jää auki
+                        v = zha_painallus(d, True) or {}
+                        lisaa(laite, v.get("kanava"), v.get("tapa"))
+                    else:
+                        lisaa(laite, d.get("endpoint_id"), None if _malli(d.get("command")) else tapa(d.get("command")))
                 elif "zwave_js_value_notification" in tyypit:
                     p = zwave_painallus({"command_class": 91, **d}) or {}
                     lisaa(d.get("device_id"), p.get("kanava"), p.get("tapa"))

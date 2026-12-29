@@ -44,3 +44,28 @@ async def test_lokikirja_luetaan_ja_tekija_nakyy(hass):
     assert "automation.liike" in kuka, v["logbook"]
     assert kuka[0] is None
     assert "kayttaja" in kuka
+
+
+@pytest.mark.parametrize(("jaettu", "odotettu"), [(lambda e: e == "light.a", "muu"), (lambda e: True, "lock.salainen"), (None, "lock.salainen")])
+async def test_tekija_jota_ei_ole_jaettu_ei_paljastu(hass, jaettu, odotettu):
+    """Pyydetään light.a, ketjun alku on lock.salainen. Haku tehdään hallinnan kautta, joten jaettujen rajaus on mukana."""
+    from custom_components.klevra.hallinta import Hallinta
+
+    assert await async_setup_component(hass, "homeassistant", {})
+    mock_component(hass, "frontend")
+    assert await async_setup_component(hass, "logbook", {})
+    alku = dt_util.utcnow() - timedelta(seconds=5)
+    hass.states.async_set("lock.salainen", "locked")
+    hass.states.async_set("light.a", "off")
+    await hass.async_block_till_done()
+    c = Context()
+    hass.states.async_set("lock.salainen", "unlocked", context=c)
+    hass.states.async_set("light.a", "on", context=c)
+    await hass.async_block_till_done()
+    await get_instance(hass).async_block_till_done()
+    h = object.__new__(Hallinta)
+    h.hass, h.jaettu = hass, jaettu
+    v = (await h._ha_historia({"entiteetit": ["light.a"], "alku": alku.timestamp(), "loppu": dt_util.utcnow().timestamp() + 1}))["ha_historia"]
+    kuka = [r["kuka"] for r in v["logbook"] if r["e"] == "light.a"]
+    assert odotettu in kuka, v
+    assert ("salainen" in repr(v)) == (odotettu != "muu")
