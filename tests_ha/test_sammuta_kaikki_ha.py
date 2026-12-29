@@ -303,3 +303,64 @@ async def test_taaksepain_siirtynyt_kello_ei_palauta(hass, koti4):
     await t.pitka()
     t.nyt[1] -= 7200
     assert await t.pitka() == []
+
+
+async def test_halytys_kesken_ajon(hass, koti4, monkeypatch):
+    """🔴 Palohälytys alkaa ensimmäisen komennon aikana: jono pysähtyy, ja jo sammutettu valo syttyy täysille."""
+    import types
+
+    t = koti4
+    lisaa = [f"light.lisa{i}" for i in range(12)]
+    for e in lisaa:
+        er.async_get(hass).async_get_or_create("light", "testi", e, suggested_object_id=e.split(".")[1])
+        t.aseta(e, "on", brightness=50, friendly_name=e, supported_color_modes=["brightness"], color_mode="brightness")
+    s = await t.ota()
+    palo, vanha = types.SimpleNamespace(aktiivinen=False, vuodot=None, asetukset={"valot": True}), t._kutsu
+
+    async def sammutus(call):
+        palo.aktiivinen = True                      # hälytys: paloturva sytytti valot juuri nyt
+        await vanha(call)
+
+    tasot = {}
+
+    async def sytytys(call):
+        tasot[call.data["entity_id"]] = call.data.get("brightness_pct")
+        await vanha(call)
+
+    hass.data["klevra_paloturva"] = types.SimpleNamespace(p=palo)
+    hass.services.async_register("light", "turn_on", sytytys)
+    hass.services.async_register("light", "turn_off", sammutus)
+    k = await t.pitka()
+    pois, paalle = [e for e, x in k if x == "turn_off"], [e for e, x in k if x == "turn_on"]
+    assert 1 <= len(pois) <= K.RINNAN and sorted(paalle) == sorted(pois) and set(lisaa) <= {x.entity_id for x in hass.states.async_all("light") if x.state == "on"}
+    assert tasot == dict.fromkeys(pois, 100)
+    assert t.tulos()["syy"] == "halytys_valot" and s["tunnus"] not in t.k.ennen
+    hass.data.pop("klevra_paloturva")
+
+
+async def test_taytetty_ajastus_ei_sytyta(hass, koti4):
+    t = koti4
+    await t.ota()
+    t.aseta(OLO, "on"), t.aseta(LAMPPU, "on")
+    t.k.ajastukset[OLO] = {"asti": t.nyt[1] + 300, "jatkaa": False, "saanto": "x", "kaynnistys": "x"}
+    await t.pitka()
+    await t.pitka(600)
+    assert t.palaa() == {LAMPPU}
+
+
+async def test_vanha_ajastus_ei_jaa_valolle(hass, koti4):
+    t = koti4
+    s = await t.ota()
+    t.aseta(OLO, "on")
+    t.k.ajastukset[OLO] = {"asti": t.nyt[1] + 1800, "jatkaa": False, "saanto": "x", "kaynnistys": "x"}
+    await t.pitka()
+    await t.k.siivoa([s, {"tunnus": "x", "kohde": OLO}])                # säännöltä x poistettiin aika
+    assert "ajastus" not in t.k.ennen[s["tunnus"]]["laitteet"][0]
+    t.k.ennen[s["tunnus"]]["laitteet"][0]["ajastus"] = {"asti": t.nyt[1] + 1800, "jatkaa": False, "saanto": "x", "kaynnistys": "x"}
+
+    async def vika(_call):
+        raise RuntimeError("ei vastaa")
+
+    hass.services.async_register("light", "turn_on", vika)
+    await t.pitka()
+    assert t.tulos()["syy"] == "valo_ei_vastannut" and OLO not in t.k.ajastukset
