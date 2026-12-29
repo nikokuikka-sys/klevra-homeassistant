@@ -404,7 +404,7 @@ class Tahdistus:
             if i["laji"] == "hienosaato" and (syy := await self._viiveet_talteen(i, soittimet)):
                 return
             # 🚿 Suihkun ajaksi nostettu ääni ei ole kaiuttimen oma taso (suihkuaani_ha.py)
-            suihku = self.hass.data.get("klevra_suihkuaani")
+            suihku, nostetut = self.hass.data.get("klevra_suihkuaani"), {pid: p.get("volume_level") for pid, p in soittimet.items()}
             if suihku is not None:
                 soittimet = {pid: {**p, "volume_level": round(suihku.taso_ennen(i["eidt"][pid], p["volume_level"] / 100) * 100)} if _luku(p.get("volume_level"), 1, 100) else p
                              for pid, p in soittimet.items()}
@@ -412,6 +412,11 @@ class Tahdistus:
             self._ennen = {i["eidt"][pid]: p["volume_level"] for pid, p in soittimet.items() if _luku(p.get("volume_level"), 1, 100)}
             await self._kirjaa(istunto=i["pidt"], tasot={**tasot, **self._muisti["tasot"]})     # 🔴 levylle ennen muutosta
             if suihku is not None:
+                for pid, p in soittimet.items():                   # yli TASO_MAX:n tasot ovat jo mittauksen omassa muistissa
+                    if p.get("volume_level") != nostetut[pid] and pid not in tasot:
+                        if (syy := self._keskeytys(i)) is not None:
+                            return
+                        await self._y._ma("players/cmd/volume_set", player_id=pid, volume_level=p["volume_level"])      # 🔴 ennen luovutusta: virheessä suihkuääni palauttaa itse
                 await suihku.luovuta(set(i["eidt"].values()))
             for pid in tasot:
                 await self._y._ma("players/cmd/volume_set", player_id=pid, volume_level=TASO_MAX)

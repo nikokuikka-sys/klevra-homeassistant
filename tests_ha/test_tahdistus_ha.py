@@ -1022,3 +1022,47 @@ async def test_hienosaato_muistaa_tavallisen_tason_tuoreen_luvun_jalkeen(talo):
     await aja(talo, "lopeta", istunto=i)
     await talo.t._ajo
     assert talo.m.taso[TV] == 45
+
+
+def suihku_nosti(talo, ennen=25, nyt=45):
+    from custom_components.klevra.suihkuaani_ha import AVAIN, SuihkuaaniHa
+    from custom_components.klevra.suihkuaani import Ohjain
+    s = talo.hass.data[AVAIN] = SuihkuaaniHa(talo.hass)
+    s.ohjaimet = {EID[KEITTIO]: Ohjain({"ennen": ennen, "tavoite": nyt})}
+    talo.m.taso[KEITTIO] = nyt
+    return s
+
+
+@pytest.mark.parametrize("laji", ["mittaus", "hienosaato"])
+@pytest.mark.parametrize("loppu", ["lopeta", "halytys"])
+async def test_hiljaisen_kaiuttimen_nostettu_aani_palaa(talo, laji, loppu):
+    """🔴 Tavallinen 25, suihku nosti 45:een: taso on alle mittauksen rajan, joten mittaus ei muista sitä itse."""
+    s = suihku_nosti(talo)
+    i = await (aloita(talo) if laji == "mittaus" else kuuntele(talo))
+    assert not s.ohjaimet[EID[KEITTIO]].nostettu and talo.m.taso[KEITTIO] == 25
+    if loppu == "halytys":
+        talo.hass.bus.async_fire("klevra_halytys", {})
+    else:
+        await aja(talo, "lopeta", istunto=i)
+    await talo.t._ajo
+    assert ennallaan(talo.m)
+
+
+@pytest.mark.parametrize("este", ["virhe", "halytys", "sammui"])
+async def test_suihkuaani_pitaa_merkinnan_jos_mittaus_ei_ehdi_laskea(talo, monkeypatch, este):
+    """🔴 Merkintä poistuu vasta, kun kaiutin on tavallisella tasolla. Muuten suihkuääni palauttaa sen itse."""
+    s, nahty = suihku_nosti(talo), []
+    if este == "virhe":
+        talo.m.hylkaa = lambda k, t: k == "players/cmd/volume_set" and t["player_id"] == KEITTIO
+    elif este == "halytys":
+        monkeypatch.setattr(T.Tahdistus, "_keskeytys", lambda _s, _i: "palohalytys")
+    else:
+        async def sammuu(_e):
+            nahty.append(talo.m.taso[KEITTIO])
+            raise asyncio.CancelledError
+        monkeypatch.setattr(s, "luovuta", sammuu)
+    await aja(talo, "aloita", media_playerit=list(EID.values()), vahvistettu=True)
+    if talo.t._ajo is not None:
+        await asyncio.gather(talo.t._ajo, return_exceptions=True)
+    assert s.ohjaimet[EID[KEITTIO]].nostettu and s._kesken() == {EID[KEITTIO]: {"ennen": 25, "tavoite": 45}} and talo.m.istunto is None
+    assert nahty == ([25] if este == "sammui" else [])             # laskettu ennen luovutusta
