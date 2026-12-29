@@ -14,6 +14,10 @@ class Lukittu(Exception):
     error_code = 12
 
 
+class Muu(Exception):
+    error_code = 3
+
+
 VIENTI = {"id": "a" * 32, "status": "success", "progress_text": "Added 3 item(s) to playlist", "logs": []}
 
 
@@ -29,7 +33,7 @@ def koti(hass, monkeypatch):
     async def komento(nimi, **t):
         k.kutsut.append((nimi, t))
         if nimi == k.virhe:
-            raise ValueError("SALAINEN")
+            raise Muu("SALAINEN")
         if nimi == k.katko:                  # music_assistant_client peruu odottavat vastaukset, kun yhteys katkeaa
             f = asyncio.get_running_loop().create_future()
             asyncio.get_running_loop().call_soon(f.cancel)
