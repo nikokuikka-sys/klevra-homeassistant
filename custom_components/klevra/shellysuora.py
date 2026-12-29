@@ -333,19 +333,35 @@ async def paivita_osoite(rpc, kohde_mac, host) -> int:
 
 
 def pyynto_kaanteinen(tiedot) -> tuple:
-    """{mac, tulo, kaanteinen, ennen} → (mac, tulo, kaanteinen, ennen). `ennen` = arvo, jonka omistaja näki hyväksyessään."""
+    """{mac, tulo, kaanteinen, ennen} → (mac, tulo, kaanteinen, ennen). `ennen` = arvo, jonka omistaja näki hyväksyessään;
+    arvoja on kaksi, joten sen on oltava uuden vastakohta. Jos laitteessa on jo uusi arvo, vastaus on jo_oikein."""
     t = tiedot or {}
-    if not isinstance(t.get("kaanteinen"), bool) or not isinstance(t.get("ennen"), bool):
+    if not isinstance(t.get("kaanteinen"), bool) or not isinstance(t.get("ennen"), bool) or t["ennen"] == t["kaanteinen"]:
         raise Virhe("tiedot_puutteelliset")
     return _mac(t.get("mac")), _kokonaisluku(t.get("tulo")), t["kaanteinen"], t["ennen"]
 
 
 async def _tulon_kaanteinen(rpc, tulo) -> bool:
-    """Tuore arvo laitteelta: HA:n muistissa oleva asetus voi olla vanha."""
+    """Tuore arvo laitteelta: HA:n muistissa oleva asetus voi olla vanha. Vain painonappi: kytkintyyppisen tulon käännös vaihtaa tulon
+    tilan ja voisi sytyttää tai sammuttaa valon."""
     v = await _kutsu(rpc, "Input.GetConfig", {"id": tulo})
     if not isinstance(v, dict) or not isinstance(v.get("invert"), bool):
         raise Virhe("ei_tuettu")
+    if v.get("type") != "button":
+        raise Virhe("vain_painonappi")
     return v["invert"]
+
+
+async def _palauta_kaanteinen(rpc, tulo, vanha) -> bool:
+    """Vanha arvo takaisin ja luettu laitteelta. False = laitteen arvosta ei ole varmuutta."""
+    try:
+        await _kutsu(rpc, "Input.SetConfig", {"id": tulo, "config": {"invert": vanha}})
+    except Exception:  # noqa: BLE001 — vastaus voi kadota, vaikka kirjoitus onnistui: luku ratkaisee
+        pass
+    try:
+        return await _tulon_kaanteinen(rpc, tulo) is vanha
+    except Exception:  # noqa: BLE001
+        return False
 
 
 async def tulo_kaanteinen(rpc, tulo, kaanteinen, ennen) -> dict:
@@ -355,16 +371,12 @@ async def tulo_kaanteinen(rpc, tulo, kaanteinen, ennen) -> dict:
     nyt = await _tulon_kaanteinen(rpc, tulo)
     if nyt == kaanteinen:
         return {"tulos": "jo_oikein", "kaanteinen": nyt}
-    if nyt != ennen:
-        raise Virhe("asetus_muuttunut")
     try:
         await _kutsu(rpc, "Input.SetConfig", {"id": tulo, "config": {"invert": kaanteinen}})
         if await _tulon_kaanteinen(rpc, tulo) is not kaanteinen:
             raise Virhe("vahvistus_epaonnistui")
-    except BaseException:
-        try:
-            await _kutsu(rpc, "Input.SetConfig", {"id": tulo, "config": {"invert": nyt}})
-        except Exception:  # noqa: BLE001 — yhteys poikki: seuraava luku kertoo arvon
-            pass
+    except BaseException as e:
+        if not await _palauta_kaanteinen(rpc, tulo, nyt) and isinstance(e, Exception):
+            raise Virhe("palautus_epaonnistui", {"tila": "epaselva"}) from e
         raise
     return {"tulos": "muutettu", "kaanteinen": kaanteinen}

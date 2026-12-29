@@ -84,7 +84,7 @@ def _mac(arvo) -> str | None:
 
 def ohitettu(entry, syy) -> dict:
     """Laite, jota ei voitu lukea. Tunnus ja osoite HA:n merkinnästä: muuten toisen laitteen toiminto tänne näyttäisi menevän tuntemattomaan
-    laitteeseen aina, kun kohde on poissa verkosta (Niko 29.12.2026). Osoite kulkee vain palvelimen vertailuun kuten luetuilla laitteilla."""
+    laitteeseen aina, kun kohde on poissa verkosta (Niko 29.12.2026). Samat kentät kuin luetuilla laitteilla, ei lokiin."""
     osoite = (getattr(entry, "data", None) or {}).get("host")
     return {"nimi": entry.title, "syy": syy, "mac": _mac(getattr(entry, "unique_id", None)), "ip": str(osoite)[:64] if osoite else None}
 
