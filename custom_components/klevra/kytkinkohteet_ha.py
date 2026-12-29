@@ -482,16 +482,16 @@ class KytkinKohteet:
 
         await asyncio.gather(*(yksi(e) for e in idt))
         if kesken[0] or self._halytys():
-            await asyncio.gather(*(self._halytysvalo(e, kuvat[e], ctx) for e in annetut), return_exceptions=True)
+            await asyncio.gather(*(self._halytysvalo(e, kuvat.get(e), ctx) for e in annetut), return_exceptions=True)
             raise K.KohdeVirhe("halytys_valot")
         return jaivat
 
     async def _halytysvalo(self, e, kuva, ctx):
-        """Palohälytys valoineen: täysi kirkkaus. Muu hälytys: valo niin kuin se oli ennen tätä painallusta."""
+        """Palohälytys valoineen: täysi kirkkaus. Muuten tämän painalluksen sammuttama valo palaa ennalleen. Muuhun valoon ei kosketa: hälytyksen oma automaatio on voinut sytyttää sen."""
         p = getattr(self.hass.data.get("klevra_paloturva"), "p", None)
         if getattr(p, "aktiivinen", False) and (getattr(p, "asetukset", None) or {}).get("valot") and e.startswith("light."):
             await asyncio.wait_for(suojatut.kutsu(self.hass, "light", "turn_on", {"entity_id": e, "brightness_pct": 100}, blocking=True, context=ctx), K.KOMENTO_S)
-        else:
+        elif kuva is not None and kuva["tila"] == "on":
             await asyncio.wait_for(self._palauta_laite(kuva), K.KOMENTO_S)
 
     async def _sammuta_kaikki(self, valot, tunnus, ctx=None):
@@ -525,12 +525,16 @@ class KytkinKohteet:
                     self.ajastukset[e] = x["ajastus"]       # «Sammuta itsestään» jatkuu alkuperäisellä määräajalla
             if takaisin:
                 await self._tallenna()
-            jaivat = await self._valoille(takaisin, lambda e: self._palauta_laite(takaisin[e]), {s.entity_id: self._tilakuva(s) for s in tilat}, ctx)
-            for e in jaivat:
-                if getattr(self.hass.states.get(e), "state", None) != "on":
-                    self.ajastukset.pop(e, None)       # ei syttynyt: asukkaan myöhempi sytytys ei saa vanhaa määräaikaa
+            jaivat = list(takaisin)                 # hälytys voi keskeyttää: silloin yksikään ei ole varmasti syttynyt
+            try:
+                jaivat = await self._valoille(takaisin, lambda e: self._palauta_laite(takaisin[e]), {s.entity_id: self._tilakuva(s) for s in tilat}, ctx)
+            finally:
+                for e in jaivat:
+                    if getattr(self.hass.states.get(e), "state", None) != "on":
+                        self.ajastukset.pop(e, None)       # ei syttynyt: asukkaan myöhempi sytytys ei saa vanhaa määräaikaa
+                if jaivat:
+                    await self._tallenna()
             if jaivat:
-                await self._tallenna()
                 raise K.KohdeVirhe("valo_ei_vastannut")
         finally:
             self._sammutettu[tunnus] = time.monotonic()
@@ -550,9 +554,11 @@ class KytkinKohteet:
         async def pois(e):
             await suojatut.kutsu(self.hass, e.split(".", 1)[0], "turn_off", {"entity_id": e}, blocking=True, context=ctx)
 
+        ajat = {s.entity_id: dict(self.ajastukset[s.entity_id]) for s in palavat if s.entity_id in self.ajastukset}
         try:
             jaivat = await self._valoille([s.entity_id for s in palavat], pois, {s.entity_id: self._tilakuva(s) for s in palavat}, ctx)
         except K.KohdeVirhe:
+            self.ajastukset.update({e: a for e, a in ajat.items() if getattr(self.hass.states.get(e), "state", None) == "on"})
             self.ennen.pop(tunnus, None)           # hälytys keskeytti ja valot palautettiin: seuraava painallus ei sytytä mitään vanhasta muistista
             await self._tallenna()
             raise

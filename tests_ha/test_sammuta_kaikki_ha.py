@@ -364,3 +364,55 @@ async def test_vanha_ajastus_ei_jaa_valolle(hass, koti4):
     hass.services.async_register("light", "turn_on", vika)
     await t.pitka()
     assert t.tulos()["syy"] == "valo_ei_vastannut" and OLO not in t.k.ajastukset
+
+
+@pytest.mark.parametrize("palo", [True, False])
+async def test_halytys_kesken_palautuksen(hass, koti4, palo):
+    """Yksi muistetuista valoista ei vastaa. Palohälytys → täysille, muu hälytys → tämän sytyttämään ei kosketa uudelleen."""
+    import types
+
+    t = koti4
+    s = await t.ota()
+    t.aseta(OLO, "on", brightness=50), t.aseta(LAMPPU, "on", brightness=50)
+    t.k.ajastukset[LAMPPU] = {"asti": t.nyt[1] + 1800, "jatkaa": False, "saanto": "x", "kaynnistys": "x"}
+    await t.pitka()
+    t.aseta(LAMPPU, "unavailable")
+    p, vanha, tasot = types.SimpleNamespace(aktiivinen=False, vuodot=None, asetukset={"valot": True}), t._kutsu, []
+    hass.data["klevra_paloturva"] = types.SimpleNamespace(p=p)
+
+    async def sytytys(call):
+        if palo:
+            p.aktiivinen = True
+        else:
+            p.vuodot = ["vuoto"]
+        tasot.append((call.data["entity_id"], call.data.get("brightness_pct")))
+        if call.data["entity_id"] == LAMPPU:
+            raise RuntimeError("ei vastaa")
+        await vanha(call)
+
+    hass.services.async_register("light", "turn_on", sytytys)
+    k = await t.pitka()
+    assert t.tulos()["syy"] == "halytys_valot" and OLO in t.palaa() and not [x for x in k if x[1] == "turn_off"]
+    assert ((OLO, 100) in tasot) is palo and ((LAMPPU, 100) in tasot) is palo
+    assert LAMPPU not in t.k.ajastukset and s["tunnus"] not in t.k.ennen
+    hass.data.pop("klevra_paloturva")
+
+
+async def test_halytys_kesken_sammutuksen_palauttaa_ajastuksen(hass, koti4):
+    import types
+
+    t = koti4
+    await t.ota()
+    t.aseta(OLO, "on", brightness=50)
+    t.k.ajastukset[OLO] = {"asti": t.nyt[1] + 1800, "jatkaa": False, "saanto": "x", "kaynnistys": "x"}
+    p, vanha = types.SimpleNamespace(aktiivinen=False, vuodot=None, asetukset={"valot": True}), t._kutsu
+    hass.data["klevra_paloturva"] = types.SimpleNamespace(p=p)
+
+    async def sammutus(call):
+        p.vuodot = ["vuoto"]
+        await vanha(call)
+
+    hass.services.async_register("light", "turn_off", sammutus)
+    await t.pitka()
+    assert t.palaa() == {OLO} and hass.states.get(OLO).attributes["brightness"] == 50 and OLO in t.k.ajastukset
+    hass.data.pop("klevra_paloturva")
