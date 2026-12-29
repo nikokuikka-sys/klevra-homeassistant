@@ -468,8 +468,9 @@ class OppivatPuhaltimet:
         o.vyohyke = _vyohyke()
         o.sauna_anturi = bool(r.get("sauna_lampo"))
         sauna = _lampo(self.hass.states.get(r["sauna_lampo"]), o.aset["sauna_raja"]) if r.get("sauna_lampo") else None
-        if kos and _luku(self.hass.states.get(kos)) is not None:
-            o.anturi_luettu(time.time())
+        luku = _luku(self.hass.states.get(kos)) if kos else None
+        if luku is not None and o.anturi_luettu(time.time()):
+            kosteus = luku      # myös minuuttiajossa: harvan anturin seuraava lukema tarvitsee vertailukohdan
         toimi = o.havainto(time.time(), kosteus, lampo, sauna)
         self._kirjaa_odotus(pid)
         if o.ohitettu:
