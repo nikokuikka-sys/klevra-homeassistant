@@ -26,6 +26,7 @@ import time
 
 from . import soittimensointi as S
 from .kaiuttimet import teksti
+from .peruutus import vastaus
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -208,7 +209,7 @@ class Yhdessa:
         mass = self._mass()
         try:
             async with asyncio.timeout(raja):
-                return await mass.send_command(komento, **tiedot)
+                return await vastaus(mass.send_command(komento, **tiedot))
         except Exception as e:  # noqa: BLE001 — yhteys, aikaraja tai MA:n oma virhe
             koodi = getattr(e, "error_code", None)
             _LOGGER.info("Klevra: Music Assistant hylkäsi komennon %s (%s, %s)", komento, type(e).__name__, koodi)

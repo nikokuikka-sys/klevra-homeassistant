@@ -33,7 +33,7 @@ import logging
 import re
 import time
 
-from . import laiterekisteri
+from . import laiterekisteri, peruutus
 from .laitetunnus import emo_id, laitekentta
 from .const import (
     VARMUUS_VIIMEISIN,
@@ -634,7 +634,7 @@ class Hallinta:
                 raise Hylatty("toiminto_ei_sallittu")
             tiedot = tiedot if isinstance(tiedot, dict) else {}
             f = getattr(self, "_" + toiminto)
-            return True, _json_turvallinen(await f(tiedot))
+            return True, _json_turvallinen(await peruutus.vastaus(f(tiedot)))          # 🔴 katkennut yhteys ei saa pysäyttää koko kaistaa
         except Hylatty as e:
             # Ilman syykoodia: `viesti` näytetään sellaisenaan myös sovelluksen vanhassa versiossa (_kaynnista_uudelleen).
             return False, {**_json_turvallinen(getattr(e, "tiedot", {}) or {}), **({"syy": str(e)} if str(e) else {})}

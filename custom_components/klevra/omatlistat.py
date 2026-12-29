@@ -20,6 +20,7 @@ import asyncio
 import re
 
 from .musiikkihaku import HakuVirhe, _merkinta, kuva, osoite
+from .peruutus import vastaus
 
 KATTO_S, SUOSIKKI_S, SEURANTA_S, KYSELY_S = 9, 6, 2.5, 0.4
 LISTOJA, NIMI_MAX = 500, 80
@@ -29,6 +30,10 @@ TEHTAVA = re.compile(r"^[A-Za-z0-9_-]{1,80}$")
 _KESKEN, _VALMIS = ("pending", "running"), ("success", "partial_success")
 #: Kirjautuminen tai lupa puuttuu: LoginFailed, ProviderPermissionDenied, AuthenticationRequired, AuthenticationFailed, InvalidToken.
 _LUPA_KOODIT = (6, 18, 20, 21, 23)
+#: Hylätty ennen kirjoitusta: ProviderUnavailable ja InsufficientPermissions. 🔴 RetriesExhausted (16) ei kuulu tänne: se kattaa myös 502-vastauksen, jonka jälkeen lista on voinut syntyä.
+_EI_KIRJOITETTU = (1, 22)
+#: Tulos ei ole tiedossa: tuntematon virhe palvelimella (999 → 0), uusinnat loppuivat ja palvelu ei juuri nyt vastaa. None = yhteys katkesi.
+_EPASELVA = (None, 0, 16, 17)
 _LUPA_TEKSTI = re.compile(r"\b40[13]\b|insufficient client scope|token (?:expired|revoked)|login failed", re.I)
 
 
@@ -88,6 +93,9 @@ class Kirjasto:
         m = _merkinta(hass)
         self.mass = getattr(getattr(m, "runtime_data", None), "mass", None)
 
+    async def _ma(self, komento, **tiedot):
+        return await vastaus(self.mass.send_command(komento, **tiedot))
+
     async def _avaa(self):
         from . import soittosyy, spotify
 
@@ -98,7 +106,7 @@ class Kirjasto:
     async def listat(self):
         from . import soittosyy
 
-        v, mina = await self.mass.send_command("music/playlists/library_items", limit=LISTOJA, order_by="name"), None
+        v, mina = await self._ma("music/playlists/library_items", limit=LISTOJA, order_by="name"), None
         if any(isinstance(x, dict) and x.get("access") for x in v or []):        # integraatio voi olla liitetty myös tavallisella käyttäjällä: sen luomat listat ovat sen omia
             mina = (await soittosyy._kysy(self.mass, "auth/me") or {}).get("user_id")
         return omat(v, self.lahteet, mina)
@@ -112,17 +120,21 @@ class Kirjasto:
         return {"ma": True, "listat": await self.listat(), "suosikki": self.suosikki, "spotify": self.spotify}
 
     async def _tehtava(self, tunnus):
-        t = await self.mass.send_command("tasks/get", task_id=tunnus)
+        t = await self._ma("tasks/get", task_id=tunnus)
         return t if isinstance(t, dict) else {}
 
     async def _lisaa(self, lista, uri):
-        t = await self.mass.send_command("music/playlists/add_playlist_tracks", db_playlist_id=LISTA.match(lista).group(1), uris=[uri])
+        t = await self._ma("music/playlists/add_playlist_tracks", db_playlist_id=LISTA.match(lista).group(1), uris=[uri])
         if not isinstance(t, dict) or not TEHTAVA.match(str(t.get("id"))):       # vanha Music Assistant palaa vasta lisättyään
             return {"tulos": "lisatty"}
         loppu = asyncio.get_running_loop().time() + SEURANTA_S
         while (tulos := lisayksen_tulos(t)) == "kesken" and asyncio.get_running_loop().time() < loppu:
             await asyncio.sleep(KYSELY_S)
-            t = {**await self._tehtava(t["id"]), "id": t["id"]}
+            try:
+                uusi = await self._tehtava(t["id"])
+            except Exception:  # noqa: BLE001 — lisäys on jo jonossa, ja se voi mennä listalle: kysytään myöhemmin uudelleen
+                uusi = {}
+            t = {**(uusi or t), "id": t["id"]}
         return {"tulos": tulos, **({"tehtava": t["id"]} if tulos == "kesken" else {})}
 
     async def _luo(self, nimi):
@@ -130,15 +142,15 @@ class Kirjasto:
         tila, lahde = self.spotify, "ma"
         if self.lahteet:
             try:
-                x = await self.mass.send_command("music/playlists/create_playlist", name=nimi, provider_instance_or_domain=self.lahteet[0], strict_provider_instance=True)
+                x = await self._ma("music/playlists/create_playlist", name=nimi, provider_instance_or_domain=self.lahteet[0], strict_provider_instance=True)
                 lahde = "spotify"
             except Exception as e:  # noqa: BLE001 — viestissä voi olla listan nimi
                 koodi = getattr(e, "error_code", None)
-                if koodi is None:            # yhteys katkesi: lista on voinut syntyä, joten toista ei tehdä
-                    raise
+                if koodi not in _EI_KIRJOITETTU and not lupa_puuttuu(koodi, e):      # lista on voinut syntyä, joten toista ei tehdä
+                    raise HakuVirhe("ei_varmaa") from None
                 tila = "uudelleen" if lupa_puuttuu(koodi, e) else "virhe"
         if lahde == "ma":
-            x = await self.mass.send_command("music/playlists/create_playlist", name=nimi)
+            x = await self._ma("music/playlists/create_playlist", name=nimi)
         if not isinstance(x, dict) or not LISTA.match(f"library://playlist/{x.get('item_id')}"):
             raise HakuVirhe("music_assistant_virhe")
         return {"uri": f"library://playlist/{x['item_id']}", "nimi": nimi, "lahde": lahde, "kuva": None}, tila
@@ -161,7 +173,7 @@ class Kirjasto:
             # Uudelle kappaleelle Music Assistant hakee ensin sanat ja kuvat netistä, ja vastaus voi tulla vasta sen jälkeen. Työ jatkuu, vaikka emme odota.
             try:
                 async with asyncio.timeout(SUOSIKKI_S):
-                    await self.mass.send_command("music/favorites/add_item", item=kappale)
+                    await self._ma("music/favorites/add_item", item=kappale)
             except TimeoutError:
                 return {"tulos": "kesken", "spotify": self.spotify}
             return {"tulos": "lisatty", "spotify": self.spotify}
@@ -193,7 +205,7 @@ async def _aja(tyo, tee):
         raise HakuVirhe("ei_varmaa" if tee else "music_assistant_virhe") from None
     except Exception as e:  # noqa: BLE001 — viestissä voi olla nimiä
         koodi = getattr(e, "error_code", None)
-        if koodi is None and tee:
+        if tee and koodi in _EPASELVA and not lupa_puuttuu(koodi, e):
             raise HakuVirhe("ei_varmaa") from None
         raise HakuVirhe("spotify_uudelleen" if lupa_puuttuu(koodi, e) else "music_assistant_virhe") from None
 

@@ -40,6 +40,10 @@ def koti(hass, monkeypatch):
             raise v
         if v == "jumissa":
             await asyncio.sleep(5)
+        if v == "katko":                     # music_assistant_client peruu odottavat vastaukset, kun yhteys katkeaa
+            f = asyncio.get_running_loop().create_future()
+            asyncio.get_running_loop().call_soon(f.cancel)
+            await f
         return v
     monkeypatch.setattr(O, "SEURANTA_S", .05)
     monkeypatch.setattr(O, "KYSELY_S", .01)
@@ -140,7 +144,7 @@ async def test_uusi_lista_spotifyyn(koti):
     assert await koti.aja(teko="uusi", nimi="iltalista") == "nimi_varattu"
 
 
-@pytest.mark.parametrize("virhe, tila", [(Virhe(6), "uudelleen"), (Virhe(0, "403, message='Forbidden'"), "uudelleen"), (Virhe(16), "virhe")])
+@pytest.mark.parametrize("virhe, tila", [(Virhe(6), "uudelleen"), (Virhe(0, "403, message='Forbidden'"), "uudelleen"), (Virhe(1), "virhe"), (Virhe(22), "virhe")])
 async def test_varalla_music_assistantiin(koti, virhe, tila):
     koti.vastaus["music/playlists/create_playlist"] = lambda t: virhe if "strict_provider_instance" in t else lista(9, t["name"])
     v = await koti.aja(teko="uusi", nimi="Uusi", uri=KAPPALE)
@@ -154,6 +158,52 @@ async def test_epaselva_ei_tee_toista_listaa(koti, monkeypatch):
     monkeypatch.setattr(O, "KATTO_S", .05)
     koti.vastaus["music/playlists/create_playlist"] = "jumissa"
     assert await koti.aja(teko="uusi", nimi="Uusi") == "ei_varmaa" and len(koti.nimet("create_playlist")) == 2
+
+
+@pytest.mark.parametrize("virhe", ["katko", Virhe(0), Virhe(16), Virhe(17)])
+async def test_epaselva_luominen(koti, virhe):
+    """🔴 Music Assistant palauttaa verkkovirheenkin virhekoodilla (999 → 0, 16, 17). Lista on voinut syntyä, joten toista ei tehdä."""
+    koti.vastaus["music/playlists/create_playlist"] = virhe
+    assert await koti.aja(teko="uusi", nimi="Uusi", uri=KAPPALE) == "ei_varmaa"
+    assert len(koti.nimet("create_playlist")) == 1 and not koti.nimet("add_playlist_tracks")
+
+
+@pytest.mark.parametrize("virhe", ["katko", Virhe(17)])
+async def test_epaselva_lisays(koti, virhe):
+    koti.vastaus["music/playlists/add_playlist_tracks"] = virhe
+    assert await koti.aja(teko="listalle", lista="library://playlist/1", uri=KAPPALE) == "ei_varmaa"
+
+
+@pytest.mark.parametrize("virhe", ["katko", Virhe(3), None])
+async def test_jonossa_oleva_lisays_ei_ole_virhe(koti, virhe):
+    """Lisäys on jo Music Assistantin jonossa: tilan kysymisen virhe ei tarkoita, ettei kappale mene listalle."""
+    koti.vastaus.update({"music/playlists/add_playlist_tracks": {**VIENTI, "status": "pending"}, "tasks/get": virhe})
+    v = await koti.aja(teko="listalle", lista="library://playlist/1", uri=KAPPALE)
+    assert (v["tulos"], v["tehtava"]) == ("kesken", TEHTAVA)
+
+
+async def test_katko_ei_pysayta_kaistaa(koti):
+    """🔴 Kaikki hallinnan toiminnot: katkennut yhteys on virhe, ei kaistan peruutus."""
+    tulokset = []
+
+    async def aja(t):
+        tulokset.append(await koti.aja(t["toiminto"], **t["tiedot"]))
+
+    async def laheta():
+        pass
+    koti.vastaus["music/playlists/library_items"] = "katko"
+    j = rinnakkain.Tehtavajako(aja, laheta, asyncio.ensure_future, 2)
+    t = {"toiminto": "musiikki_omat_tee", "tiedot": {"teko": "uusi", "nimi": "Uusi"}}
+    await j.jaa([t, t])
+    await asyncio.wait(set(j.kesken), timeout=2)
+    assert tulokset == ["ei_varmaa", "ei_varmaa"]
+
+    h = hallinta.Hallinta(koti.hass)
+
+    async def _musiikki_omat(_t):
+        await koti.hass.config_entries.async_entries("music_assistant")[0].runtime_data.mass.send_command("music/playlists/library_items")
+    h._musiikki_omat = _musiikki_omat
+    assert (await h.suorita("musiikki_omat", {}))[1]["syy"] == "virhe"
 
 
 async def test_lista_syntyi_ilman_kappaletta(koti):
