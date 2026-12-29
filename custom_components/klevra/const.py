@@ -415,10 +415,13 @@ HUONEEN_VALOT_OHITA_MAX = 50   # huoneen_valot: Varttivahdin ohitettavien valoje
 # 1.175.0 (Niko 29.12.2026 klo 11.27, HALLINTA 138 ennallaan): kytkimen kohteena huoneen valot, kaukosäätimen pitkä painallus
 #   liu’uttaa kirkkautta vapautukseen asti, tilannepainikkeen toinen painallus palauttaa edellisen tilan (valinta) ja monta painiketta kerralla (kytkinkohde_kirjoita_monta). `tuki` 2.
 #   + ajastettu musiikki ja herätys (musiikkiajastus_ha.py, Niko 29.12.2026 klo 10.45)
-# 1.176.0 (Niko 29.12.2026 klo 16.11, HALLINTA 138 ennallaan; versionumero nostetaan julkaisussa): opetettu kytkinmalli (kytkinoppi.py): painike tunnistetaan omistajan opettamasta laukaisimesta,
+# 1.176.0 (Niko 29.12.2026 klo 16.11, HALLINTA 138 ennallaan): opetettu kytkinmalli (kytkinoppi.py): painike tunnistetaan omistajan opettamasta laukaisimesta,
 #   kytkin_kokeilu {opeta} kertoo valitun kytkimen raakalaukaisimen, kytkin_mallit tallentaa kartan kotiin, kytkin_yhteydet kertoo valmistajan.
 #   Uudelleenopetus siirtää painikkeen säännöt vain omistajan vahvistuksella (kytkin_mallit {esikatselu} → muuttuvat ja vahvistus).
-LISAOSA_VERSIO = "1.175.0"
+# 1.176.0 (Niko 29.12.2026 klo 16.40, HALLINTA 138 ennallaan): ajastusten seuranta (ajastusseuranta.py): syttyivätkö ja sammuivatko valot ajallaan. Uusi yritys vain palvelimen
+#    määräaikaisella luvalla, oletuksena pois. Shellyn omat ajastukset (shellyajastukset.py) vain luettavissa.
+# 1.176.0 (Niko 29.12.2026, HALLINTA 138 ennallaan): Shellyn tulon käänteisyys luetaan, ja se muutetaan vain omistajan luvalla (shelly_tulo_kaanteinen).
+LISAOSA_VERSIO = "1.176.0"
 #    HALLINTA 82 (Home 7, Home 1 18.12.2026; versionumero annetaan julkaisussa): lataus_aikataulu – laturin älylataus kotona
 #    (Shelly EVE01 HA:n kautta): virtaraja (number.*, A) ja latauskytkin (switch.*, SAMA laite) jaksoittain, enintään 6 h, palautus ja käsin-ohitus 2 h.
 #    HALLINTA 83 (Home 9, Home 1 18.12.2026; versionumero annetaan julkaisussa): ilmanvaihto_profiili – Valloxin profiili ajastimella (vallox.set_profile).

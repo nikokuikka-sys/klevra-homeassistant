@@ -1,7 +1,11 @@
 """🔘 Opetettu kytkinmalli: laukaisimen tarkistus, tunnistus ja automaation rivi (kytkinoppi.py). Keksityt arvot."""
 import pytest
 
-from custom_components.klevra import kytkinkohteet as K, kytkinkuuntelu as KK, kytkinoppi as O
+from test_silta import _lataa
+
+# Ilman Home Assistantia: CI:n tests-ajossa ei ole voluptuousia, jonka paketin __init__ tuo.
+_lataa("suojatut")
+O, K, KK = (_lataa(x) for x in ("kytkinoppi", "kytkinkohteet", "kytkinkuuntelu"))
 
 IEEE = "00:11:22:33:44:55:66:77"
 
