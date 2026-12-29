@@ -38,6 +38,7 @@ async def oppi(hass, talo, monkeypatch):  # noqa: F811
         await valmis(hass)
 
     talo.paina = paina
+    talo.zl = gw.devices
     yield talo
     k.lopeta()
 
@@ -120,3 +121,12 @@ async def test_opetetun_painikkeen_kokeilu(hass, oppi):
     k = (await oppi.h2._kytkinkohde_kokeile_tila({}))["kytkinkohteet"]["koe"]
     assert k["painikkeet"][0]["kuultu"] is not None and len(oppi.kutsut) == 1
     await oppi.h2._kytkinkohde_kokeile_lopeta({"id": k["id"]})
+
+
+async def test_laitteen_omat_laukaisimet(oppi):
+    """Palvelin päättelee painikkeet niistä, kun mallia ei ole kirjastossa. Liian pitkä lista ei ole kytkin."""
+    oppi.zl[OMA].device_automation_triggers = {("remote_button_short_press", "button_1"): {"command": "on", "endpoint_id": 1, "cluster_id": 6}, ("remote_button_long_press", "button_2"): {"command": "outo_2", "params": {"nappi": 2}}, ("remote_button_short_press", "button_3"): {"endpoint_id": 1}, ("device_offline", "device_offline"): {"device_event_type": "device_offline"}}
+    oppi.zl[MUU].device_automation_triggers = {("remote_button_short_press", f"button_{i}"): {"command": f"p{i}"} for i in range(61)}
+    k = {x["laite_id"]: x for x in (await oppi.h2._kytkin_yhteydet({}))["kytkin_yhteydet"]["kytkimet"]}
+    assert k[oppi.d[OMA].id]["laukaisimet"] == [["remote_button_short_press", "button_1", {"lahde": "zha", "komento": "on", "kanava": 1, "klusteri": 6}], ["remote_button_long_press", "button_2", {"lahde": "zha", "komento": "outo_2", "params": {"nappi": 2}}]]
+    assert "laukaisimet" not in k[oppi.d[MUU].id]

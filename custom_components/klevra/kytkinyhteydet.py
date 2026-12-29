@@ -28,6 +28,7 @@ HILJAA_YRITYKSET_S = (6, 20, 40)
 LUKUJA = 3
 #: Näin monen laitteen välein annetaan Home Assistantille vuoro.
 VUORO = 10
+LAUKAISIMIA_MAX = 60  # enemmän kuin 12 painiketta ja 5 elettä: ei ole kytkin
 KOE_S, KOE_ODOTUS_S, KOE_RIVEJA = 60, 5.0, 50
 #: Jatkettu kokeilu («Opeta kytkimet») kestää enintään tämän, ja jokainen jatko antaa korkeintaan KOE_S lisää: ilman palvelimen pyyntöä kuuntelu loppuu.
 KOE_ENINTAAN_S = 960
@@ -644,6 +645,9 @@ class Kytkinkuuntelu:
                 # Mitä eleitä kanava voi lähettää: laitteen omat laukaisimet, muuten sen lähtevät komennot.
                 uusi.update(kanavat=kan, ulos={str(ep): sorted(int(x) for x in kl[ep]["out"] if int(x) in (5, 6, 8)) for ep in kan},
                             laitteen_eleet=[{"kanava": t.get("endpoint_id"), "tapa": KK.tapa(t.get("command")) or KK.tapa(n[0])} for n, t in triggerit[laite.id].items() if KK.tapa(t.get("command")) or KK.tapa(n[0])][:80])
+                # Laitteen omat laukaisimet: palvelin päättelee niistä painikkeet, kun mallia ei ole kirjastossa.
+                if len(triggerit[laite.id]) <= LAUKAISIMIA_MAX:
+                    uusi["laukaisimet"] = [[str(n[0])[:60], str(n[1])[:60], r] for n, t in triggerit[laite.id].items() if isinstance(n, tuple) and len(n) == 2 and (r := O.raaka(t))]
                 if V.onko(laitekentta(laite, "model")):
                     uusi.update(painikkeet=[{"kanava": n, "nimi": p} for p, n in V.NUMERO.items()], laitteen_eleet=[{"kanava": V.NUMERO[p], "tapa": t} for p, t in V.ELEET])
         for g in list((getattr(gw, "groups", None) or {}).values())[:60]:
