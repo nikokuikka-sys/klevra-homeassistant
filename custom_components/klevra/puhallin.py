@@ -406,7 +406,8 @@ class OppivatPuhaltimet:
             return
         for pid in list(self.data):
             p = self.hass.states.get(self.data[pid]["puhallin"])
-            if p is not None and p.state == "on":
+            # Oma käynnistys voi olla matkalla, vaikka laite näyttää vielä «off»: sammutus lähtee silloinkin.
+            if p is not None and (p.state == "on" or self._odotettu(pid) == "on"):
                 self.omat[pid] = False
                 await self._ohjaa(pid, False)
 
@@ -496,6 +497,8 @@ class OppivatPuhaltimet:
         r = self.data.get(pid)
         if not r:
             return
+        if paalle and getattr(self, "palotauko", False):
+            return      # 🔥 jonossa ollut käynnistys ei lähde palohälytyksen alettua
         domain = r["puhallin"].split(".", 1)[0]
         odotus = self._odota_vahvistusta(pid, paalle)
         if paalle:
@@ -571,7 +574,9 @@ class OppivatPuhaltimet:
         o, r = self.oppivat.get(pid), self.data.get(pid)
         if not o or not r:
             return
-        if o.tila in ("kay", "kuivaus"):
+        if self._odotettu(pid) != "off":
+            return   # laite sammui jo: jos se on taas päällä, joku muu käynnisti sen
+        if o.tila in ("kay", "kuivaus") and not getattr(self, "palotauko", False):
             return   # Klevra haluaa puhaltimen nyt käyntiin (uusi käynti alkoi): ei ristiriitaa
         t = self.hass.states.get(r["puhallin"])
         if t is None or t.state != "on":

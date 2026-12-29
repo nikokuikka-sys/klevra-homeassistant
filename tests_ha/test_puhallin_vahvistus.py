@@ -239,3 +239,60 @@ async def test_palohalytys_vahvistamattoman_kaynnistyksen_perassa(hass, laite):
     await laite.ilmoita(PUH, "on")
     await laite.ilmoita(PUH, "off")
     assert p.oppivat["kylpy"].tila == "odottaa" and p.omat["kylpy"] is False and laite.huomiot() == []
+
+
+async def _kaynnistys_matkalla(hass, laite):
+    """Klevran käynnistys on lähetetty, laite näyttää vielä «off»."""
+    p = laite.p
+    await laite.kuivaksi()
+    await laite.ilmoita(PUH, "off")
+    await laite.kulu(180)                                    # edellisen sammutuksen tarkistus on ohi
+    p.oppivat["kylpy"]._aloita(time.time(), "kay", "akillinen_nousu", 60.0)
+    p.omat["kylpy"] = True
+    hass.states.async_set(PUH2, "off")
+    await hass.async_block_till_done()
+    laite.kutsut.clear()
+    return p
+
+
+async def test_palohalytys_kun_oma_kaynnistys_on_matkalla(hass, laite):
+    p = await _kaynnistys_matkalla(hass, laite)
+    p._komenna("kylpy", True)
+    await hass.async_block_till_done()
+    await p.aseta_palotauko(True)                            # laitteen tila on vielä «off»
+    assert laite.kutsut == [(PUH, "turn_on"), (PUH, "turn_off")]
+    await laite.ilmoita(PUH, "on")
+    await laite.ilmoita(PUH, "off")
+    await laite.kulu(5 * 60)
+    assert len(laite.kutsut) == 2 and laite.huomiot() == [] and p.omat["kylpy"] is False
+
+
+async def test_palohalytys_ennen_jonossa_olevaa_kaynnistysta(hass, laite):
+    p = await _kaynnistys_matkalla(hass, laite)
+    jonossa = p._ohjaa("kylpy", True)
+    p._odota_vahvistusta("kylpy", True)
+    await p.aseta_palotauko(True)
+    await jonossa
+    assert laite.kutsut == [(PUH, "turn_off")]
+
+
+async def test_palohalytyksen_sammutus_uusitaan_jos_laite_ei_tottele(hass, laite):
+    p = await _kaynnistys_matkalla(hass, laite)
+    p._komenna("kylpy", True)
+    await hass.async_block_till_done()
+    await p.aseta_palotauko(True)
+    await laite.ilmoita(PUH, "on")
+    await laite.kulu(125)
+    assert laite.kutsut == [(PUH, "turn_on"), (PUH, "turn_off"), (PUH, "turn_off")]
+
+
+async def test_asukkaan_kaynnistysta_ei_sammuteta_tarkistuksessa(hass, laite):
+    """«Sammuta käsin käynnistetty» on pois: asukas käynnistää puhaltimen alle 2 min oman sammutuksen jälkeen."""
+    p = laite.p
+    p.oppivat["kylpy"].aset["kasin_sammutus"] = 0.0
+    await laite.kuivaksi()
+    await laite.ilmoita(PUH, "off")
+    await laite.kulu(60)
+    await laite.ilmoita(PUH, "on")
+    await laite.kulu(5 * 60)
+    assert laite.kutsut == [(PUH, "turn_off")] and [x["tulos"] for x in p.loki["kylpy"]] == ["ok"]
