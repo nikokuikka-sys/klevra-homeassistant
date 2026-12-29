@@ -99,6 +99,7 @@ class Kirjasto:
         self.hass = hass
         m = _merkinta(hass)
         self.mass = getattr(getattr(m, "runtime_data", None), "mass", None)
+        self.luotu = None               # tässä pyynnössä syntynyt lista
 
     async def _ma(self, komento, **tiedot):
         return await vastaus(self.mass.send_command(komento, **tiedot))
@@ -168,7 +169,9 @@ class Kirjasto:
             x = await self._ma("music/playlists/create_playlist", name=nimi)
         if not isinstance(x, dict) or not LISTA.match(f"library://playlist/{x.get('item_id')}"):
             raise HakuVirhe("music_assistant_virhe")
-        return {"uri": f"library://playlist/{x['item_id']}", "nimi": nimi, "lahde": lahde, "kuva": None}, tila
+        lista = {"uri": f"library://playlist/{x['item_id']}", "nimi": nimi, "lahde": lahde, "kuva": None}
+        self.luotu = {"lista": lista, "spotify": tila}
+        return lista, tila
 
     async def tee(self, tiedot):
         teko, uri, nimi = tiedot.get("teko"), tiedot.get("uri"), tiedot.get("nimi")
@@ -206,13 +209,15 @@ class Kirjasto:
         return {**tulos, "lista": lista, "spotify": tila}
 
 
-async def _aja(tyo, tee):
+async def _aja(tyo, tee, kirjasto=None):
     try:
         async with asyncio.timeout(KATTO_S):
             return await tyo
     except HakuVirhe:
         raise
     except TimeoutError:
+        if kirjasto is not None and kirjasto.luotu:          # lista on jo olemassa: uusi yritys törmäisi sen nimeen
+            return {"tulos": "kesken", **kirjasto.luotu}
         raise HakuVirhe("ei_varmaa" if tee else "music_assistant_virhe") from None
     except Exception as e:  # noqa: BLE001 — viestissä voi olla nimiä
         koodi = getattr(e, "error_code", None)
@@ -229,4 +234,5 @@ async def tila(hass, tiedot):
 
 
 async def tee(hass, tiedot):
-    return await _aja(Kirjasto(hass).tee(tiedot or {}), True)
+    k = Kirjasto(hass)
+    return await _aja(k.tee(tiedot or {}), True, k)

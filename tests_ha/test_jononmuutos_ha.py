@@ -10,6 +10,10 @@ from pytest_homeassistant_custom_component.common import MockConfigEntry
 
 from custom_components.klevra import hallinta, omatlistat as O, rinnakkain, spotify
 
+class Lukittu(Exception):
+    error_code = 12
+
+
 VIENTI = {"id": "a" * 32, "status": "success", "progress_text": "Added 3 item(s) to playlist", "logs": []}
 
 
@@ -19,7 +23,7 @@ def koti(hass, monkeypatch):
     e.add_to_hass(hass)
     reg = er.async_get(hass)
     kei, piilo = (reg.async_get_or_create("media_player", "music_assistant", x, suggested_object_id=x, config_entry=e).entity_id for x in ("keittio", "piilo"))
-    k = N(kei=kei, piilo=piilo, jono=list("abcdef"), q={"queue_id": "q1", "current_index": 1, "index_in_buffer": 2, "last_locked_index": 2, "items": 6}, kutsut=[], katko=None,
+    k = N(kei=kei, piilo=piilo, jono=list("abcdef"), q={"queue_id": "q1", "current_index": 1, "index_in_buffer": 2, "last_locked_index": 2, "items": 6}, kutsut=[], katko=None, jumissa=None, valissa=None, haettu=[],
           vienti=VIENTI, uusi=lambda t: {"item_id": "9", "name": t["name"]})
 
     async def komento(nimi, **t):
@@ -34,12 +38,18 @@ def koti(hass, monkeypatch):
         if nimi == "player_queues/items":
             return [{"queue_item_id": x} for x in k.jono[t["offset"]:t["offset"] + t["limit"]]]
         if nimi == "player_queues/move_item":
+            if k.valissa:                    # kappale vaihtui juuri ennen siirtoa
+                k.valissa()
             i = k.jono.index(t["queue_item_id"])
+            if i <= k.q.get("last_locked_index", 2):
+                raise Lukittu
             raja = k.q.get("last_locked_index", 2) + 1
             uusi = raja if t["pos_shift"] == 0 else i + t["pos_shift"]
             if raja <= uusi <= len(k.jono):
                 k.jono.insert(uusi, k.jono.pop(i))
             return None
+        if nimi == k.jumissa:
+            await asyncio.sleep(5)
         if nimi in ("player_queues/add_to_playlist", "tasks/get", "music/playlists/create_playlist"):
             v = k.uusi(t) if nimi.endswith("create_playlist") else k.vienti
             if isinstance(v, Exception):
@@ -50,7 +60,9 @@ def koti(hass, monkeypatch):
                 "auth/me": None}[nimi]
 
     async def get_queue(c):
-        return {kei: {"queue_id": k.q["queue_id"], "items": len(k.jono), "current_index": 1, "current_item": {"queue_item_id": "b", "name": "B"},
+        eid = c.data["entity_id"]
+        k.haettu.append(eid)
+        return {eid: {"queue_id": k.q["queue_id"], "items": len(k.jono), "current_index": 1, "current_item": {"queue_item_id": "b", "name": "B"},
                       **({"queue_items": [{"queue_item_id": x, "name": x} for x in k.jono[c.data["offset"]:][:c.data["limit"]]]} if "limit" in c.data else {})}}
     # Home Assistant tuntee rajauksen vain uudemmissa versioissa: tässä kaava on avoin
     hass.services.async_register("music_assistant", "get_queue", get_queue, supports_response=SupportsResponse.ONLY)
@@ -74,6 +86,58 @@ def koti(hass, monkeypatch):
 async def test_siirto(koti, tunnus, jalkeen, tulos):
     assert await koti.aja("siirra", tunnus=tunnus, jalkeen=jalkeen) == {"siirretty": True}
     assert "".join(koti.jono) == tulos
+
+
+async def test_kappale_vaihtuu_siirron_aikana(koti):
+    """🔴 Music Assistant ohittaa siirron ääneti, kun raja ehti siirtyä. Onnistumista ei väitetä."""
+    def vaihtui():
+        koti.q["last_locked_index"] = 3
+    koti.valissa = vaihtui
+    assert await koti.aja("siirra", tunnus="f", jalkeen="c") == "jo_varattu" and "".join(koti.jono) == "abcdef"
+    koti.q["last_locked_index"] = 2
+    assert await koti.aja("siirra", tunnus="f", jalkeen=None) == {"siirretty": True} and "".join(koti.jono) == "abcdfe"      # ensimmäiseksi, johon voi
+    koti.jono, koti.q["last_locked_index"] = list("abcdef"), 2
+    assert await koti.aja("siirra", tunnus="d", jalkeen="f") == "jo_varattu" and "".join(koti.jono) == "abcdef"             # itse siirrettävä lukittui
+
+
+async def test_siirron_tulos_ei_tiedossa(koti):
+    def muuttui():
+        koti.jono.insert(3, "x")                          # toinen lisäsi kappaleen samaan aikaan
+    koti.valissa = muuttui
+    assert await koti.aja("siirra", tunnus="f", jalkeen="c") == "ei_varmaa"
+    koti.jono = list("abcdef")
+
+    def katkeaa():
+        koti.katko = "player_queues/items"
+    koti.valissa = katkeaa
+    assert await koti.aja("siirra", tunnus="f", jalkeen="d") == "ei_varmaa"
+
+
+async def test_ryhman_jono_on_johtajalla(koti, hass):
+    """🔴 Jäsenen kautta muutetaan johtajan jonoa vain, kun johtajakin on jaettu."""
+    jasen = er.async_get(hass).async_get_or_create("media_player", "music_assistant", "olo", suggested_object_id="olo", config_entry=hass.config_entries.async_entries("music_assistant")[0]).entity_id
+    hass.states.async_set(jasen, "playing", {"group_members": [koti.kei, jasen]})
+    assert await koti.aja("siirra", eid=jasen, tunnus="f", jalkeen="d") == {"siirretty": True} and set(koti.haettu) == {koti.kei}
+    hass.states.async_set(jasen, "playing", {"group_members": [koti.piilo, jasen]})
+    n = len(koti.kutsut)
+    assert await koti.aja("siirra", eid=jasen, tunnus="f", jalkeen=None) == "johtaja_ei_jaettu"
+    assert await koti.aja("tallenna", eid=jasen, nimi="Uusi") == "johtaja_ei_jaettu" and len(koti.kutsut) == n and set(koti.haettu) == {koti.kei}
+
+
+async def test_soittimen_oma_music_assistant(koti, hass, monkeypatch):
+    from custom_components.klevra import musiikkihaku
+    monkeypatch.setattr(O, "_merkinta", lambda _h: N(runtime_data=N(mass=N(send_command=None))))
+    assert musiikkihaku._merkinta(hass) and await koti.aja("siirra", tunnus="f", jalkeen="d") == {"siirretty": True}
+
+
+async def test_aika_loppuu_listan_luomisen_jalkeen(koti, monkeypatch):
+    """🔴 Lista on jo olemassa: se kerrotaan, koska uusi yritys saisi syyn nimi_varattu."""
+    monkeypatch.setattr(O, "KATTO_S", .1)
+    koti.jumissa = "player_queues/add_to_playlist"
+    v = await koti.aja("tallenna", nimi="Uusi")
+    assert (v["tulos"], v["lista"]["nimi"], v["spotify"]) == ("kesken", "Uusi", "kunnossa")
+    koti.jumissa = "music/playlists/create_playlist"
+    assert await koti.aja("tallenna", nimi="Uusi 2") == "ei_varmaa"
 
 
 async def test_paikallaan_ei_siirry(koti):

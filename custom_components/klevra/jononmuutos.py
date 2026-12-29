@@ -7,7 +7,8 @@
   `maara` = montako kappaletta listalle tuli. Listalle ei tule kappaletta kahdesti, eikä Spotifyyn sellaista, jota siellä ei ole.
 
 🔴 Soiva ja seuraavaksi varattu kappale eivät siirry: soitin on jo ladannut ne. Music Assistant (2.11.2) ohittaa sellaisen siirron ääneti,
-   joten raja tarkistetaan täällä ja kerrotaan syynä `jo_varattu`.
+   joten raja tarkistetaan täällä ja kerrotaan syynä `jo_varattu`. Kappale voi vaihtua tarkistuksen ja siirron välissä, joten jono luetaan vielä siirron jälkeen.
+🔴 Ryhmän jono on johtajan. Jos johtajaa ei ole jaettu Klevralle, jonoa ei muuteta jäsenen kautta: `johtaja_ei_jaettu`.
 """
 from __future__ import annotations
 
@@ -17,6 +18,8 @@ from . import omatlistat as O
 from .musiikkihaku import HakuVirhe
 
 JONO_ENINTAAN = 500
+#: Music Assistantin InvalidCommand: kappale ehti lukittua juuri ennen siirtoa.
+_LUKITTU = 12
 TUNNUS = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
 
 
@@ -45,6 +48,12 @@ def siirto(rivit, alku, tunnus, jalkeen, raja):
     return mihin - mista
 
 
+def _ennen(rivit, tunnus):
+    """Kappaleen edellä oleva kappale, tai None."""
+    i = rivit.index(tunnus) if tunnus in rivit else 0
+    return rivit[i - 1] if i else None
+
+
 class Jono(O.Kirjasto):
     async def tunnus(self, eid, jaettu):
         """Kaiuttimen soittava jono. Ryhmän jono on johtajalla."""
@@ -55,7 +64,10 @@ class Jono(O.Kirjasto):
             raise HakuVirhe("soitin_ei_kelpaa")
         if self.mass is None:
             raise HakuVirhe("musiikki_ei_valmis")
-        eid = s.johtaja(eid, jaettu or (lambda _e: True))
+        johtaja = s.johtaja(eid, lambda _e: True)
+        if jaettu is not None and not jaettu(johtaja):
+            raise HakuVirhe("johtaja_ei_jaettu")
+        eid, self.mass = johtaja, s.mass(johtaja) or self.mass              # soittimen oma Music Assistant, jos liitoksia on monta
         v = await O.vastaus(self.hass.services.async_call("music_assistant", "get_queue", {"entity_id": eid}, blocking=True, return_response=True))
         q = ((v or {}).get(eid) or {}).get("queue_id")
         if not isinstance(q, str) or not q:
@@ -68,11 +80,29 @@ class Jono(O.Kirjasto):
             raise HakuVirhe("kappale_ei_jonossa")
         q = await self._ma("player_queues/get", queue_id=jono) or {}
         alku = q["current_index"] if isinstance(q.get("current_index"), int) else 0
-        rivit = await self._ma("player_queues/items", queue_id=jono, limit=JONO_ENINTAAN, offset=alku)
-        n = siirto([x.get("queue_item_id") for x in rivit or [] if isinstance(x, dict)], alku, tunnus, jalkeen, lukittu(q))
-        if n:                                    # 🔴 0 tarkoittaisi Music Assistantille «ensimmäiseksi»
-            await self._ma("player_queues/move_item", queue_id=jono, queue_item_id=tunnus, pos_shift=n)
-        return {"siirretty": n != 0}
+        rivit = await self._rivit(jono, alku)
+        n = siirto(rivit, alku, tunnus, jalkeen, lukittu(q))
+        if not n:
+            return {"siirretty": False}
+        try:
+            # 0 = Music Assistantin oma «ensimmäiseksi, johon voi siirtää»: se laskee rajan siirron hetkellä.
+            await self._ma("player_queues/move_item", queue_id=jono, queue_item_id=tunnus, pos_shift=0 if jalkeen is None else n)
+        except Exception as e:  # noqa: BLE001 — vain koodi luetaan
+            if getattr(e, "error_code", None) == _LUKITTU:
+                raise HakuVirhe("jo_varattu") from None
+            raise
+        if jalkeen is not None:
+            try:
+                nyt = _ennen(await self._rivit(jono, alku), tunnus)
+            except Exception:  # noqa: BLE001 — siirto lähti, mutta sen tulosta ei saatu
+                raise HakuVirhe("ei_varmaa") from None
+            if nyt != jalkeen:
+                raise HakuVirhe("jo_varattu" if nyt == _ennen(rivit, tunnus) else "ei_varmaa")
+        return {"siirretty": True}
+
+    async def _rivit(self, jono, alku):
+        v = await self._ma("player_queues/items", queue_id=jono, limit=JONO_ENINTAAN, offset=alku)
+        return [x.get("queue_item_id") for x in v or [] if isinstance(x, dict)]
 
     async def tallenna(self, jono, nimi):
         nimi = O.nimeksi(nimi)
@@ -98,4 +128,4 @@ async def tee(hass, tiedot, jaettu=None):
             raise HakuVirhe("kappale_ei_jonossa")
         q = await j.tunnus(str(t.get("entity_id") or ""), jaettu)
         return await (j.siirra(q, t) if t["teko"] == "siirra" else j.tallenna(q, t.get("nimi")))
-    return await O._aja(tyo(), True)
+    return await O._aja(tyo(), True, j)
