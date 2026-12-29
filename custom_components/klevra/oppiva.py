@@ -107,6 +107,7 @@ SUIHKU_POHJA_S = 15 * 60     # suihkun koko mitataan tämän ajan pohjasta
 HYPPAYS_S = 15 * 60          # harva anturi: kahden lukeman välinen muutos on tapahtunut enintään näin pitkässä ajassa ennen uutta lukemaa
 VIRHELUKEMA = 25.0           # %-yks. yhdessä lukemassa: odotetaan vahvistus
 VIRHELUKEMA_S = 120
+ANTURIKATKO_S = 15 * 60      # anturia ei ole luettu näin pitkään: vanhat lukemat eivät kerro, milloin kosteus muuttui
 LYHYT_VANHIN_S = 12 * 3600   # ikkunaa vanhempi viimeinen lukema on voimassa enintään näin kauan
 TAPAHTUMIA = 500             # 1.42.0: pitkän historian käynnit ja lajikorjaukset
 
@@ -278,6 +279,8 @@ class Oppiva:
         # 🚿 Jyrkkä nousu, joka ei käynnistänyt puhallinta: `_jyrkka` kesken, `ohitettu` valmis ohjauslokiin (puhallin.py ottaa sen). Ei talteen.
         self._jyrkka = None
         self.ohitettu = None
+        # Milloin anturi viimeksi antoi luvun (myös muuttumattoman). Talteen, jotta Home Assistantin seisokki on katko.
+        self.luettu = t.get("luettu")
 
     # ── Tila talteen ──────────────────────────────────────────────────────────
 
@@ -290,7 +293,7 @@ class Oppiva:
             "kayra": self.kayra, "lyhyt_l": self.lyhyt_l, "sauna_huippu_l": self.sauna_huippu_l, "este_taso": self.este_taso,
             "kasin_pois": self.kasin_pois, "kasin_yo_asti": self.kasin_yo_asti, "tauko_pohja": self.tauko_pohja, "tauko_alkoi": self.tauko_alkoi,
             "sauna_l": self.sauna_l, "kayra_s": self.kayra_s, "lyhyt_s": self.lyhyt_s, "sauna_huippu_s": self.sauna_huippu_s,
-            "sauna_ohi": self.sauna_ohi, "sauna_ohi_huippu": self.sauna_ohi_huippu,
+            "sauna_ohi": self.sauna_ohi, "sauna_ohi_huippu": self.sauna_ohi_huippu, "luettu": self.luettu,
         }
 
     # ── Oppiminen ─────────────────────────────────────────────────────────────
@@ -329,6 +332,12 @@ class Oppiva:
     def _nousu(self, nyt, kosteus, ikkuna_s):
         return kosteus - _ikkunan_pohja(self.lyhyt, nyt - ikkuna_s) if self.lyhyt else 0.0
 
+    def anturi_luettu(self, nyt):
+        """Anturilla on nyt luku. Katkon jälkeen nousu mitataan alusta: muuten poissa ollut anturi näyttäisi äkillistä nousua, kun se palaa."""
+        if self.luettu is not None and nyt - self.luettu > ANTURIKATKO_S:
+            self.lyhyt = []
+        self.luettu = nyt
+
     def _suihku(self, nyt, perus):
         """`suihkun_arvio` tämän puhaltimen lukemista."""
         loppu = (self.tapahtumat[-1].get("loppu") or 0) if self.tapahtumat else 0
@@ -350,8 +359,12 @@ class Oppiva:
             return
         if self.tila in ("sauna", "tauko"):
             syy = self.tila
-        elif self.syy in ("hiljainen_aika", "jaatymisraja", "kasin_pois"):
-            syy = self.syy
+        elif self.hiljaista(nyt):
+            syy = "hiljainen_aika"
+        elif self.aset.get("lampo_min") is not None and self.lampo is not None and self.lampo < self.aset["lampo_min"]:
+            syy = "jaatymisraja"
+        elif self.kasin_pois:
+            syy = "kasin_pois"
         else:
             syy = a["syy"] or "pieni"
         if self._jyrkka is None or a["nousu"] >= self._jyrkka["nousu"]:

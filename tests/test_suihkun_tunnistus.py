@@ -9,6 +9,12 @@ import test_puhallin_pysaytys as T
 
 O = sys.modules["klevra_pys.oppiva"]
 P = T.P
+
+
+def P_tila(s):
+    return T.types.SimpleNamespace(state=s, attributes={}, context=None)
+
+
 T0 = 1_767_000_000 // 300 * 300
 
 
@@ -118,6 +124,67 @@ def test_pitkaan_hiljaa_ollut_anturi():
     assert o.havainto(T0 + 3 * 3600, 55.0) is None
 
 
+def test_kosteusraja_nakee_harvan_anturin_nousun():
+    """8,5 %-yks. kahden tunnin hiljaisuuden jälkeen ei ole suihku, mutta tavallinen Kosteusraja +8 täyttyy."""
+    o = uusi(8)
+    o.havainto(T0, 47.0)
+    assert o.havainto(T0 + 2 * 3600, 55.5) == "paalle" and o.syy == "yli_perustason"
+
+
+def test_tasanne_ei_synny_yhdesta_vanhasta_lukemasta():
+    o = uusi()
+    o.lyhyt = [[T0 - 7200, 60.0], [T0 - 60, 60.0]]
+    assert o._vaihtelu(T0, O.TASANNE_S) is None
+    o.lyhyt = [[T0 - 3000, 60.0], [T0 - 60, 60.5]]
+    assert o._vaihtelu(T0, O.TASANNE_S) == 0.0
+
+
+@pytest.mark.parametrize("raja", [8, 16])
+def test_anturikatkon_jalkeen_ei_turhaa_kaynnistysta(raja):
+    """Anturi oli poissa kahdeksan tuntia tai Home Assistant sammuksissa. Muuttumattomana pysynyt anturi luetaan minuutin välein."""
+    o = uusi(raja)
+    o.anturi_luettu(T0)
+    o.havainto(T0, 47.0)
+    o = O.Oppiva({**o.aset}, o.talteen())
+    t = T0 + 8 * 3600
+    o.anturi_luettu(t)
+    assert o.havainto(t, 65.0) is None and o.havainto(t + 60) is None
+    for m in range(1, 9):                                               # oikea suihku katkon jälkeen
+        o.anturi_luettu(t + (20 + m) * 60)
+        r = o.havainto(t + (20 + m) * 60, 47.0 + m * 2.5)
+        if r:
+            break
+    assert r == "paalle"
+
+
+def test_lyhyt_katko_ja_muuttumaton_anturi_sailyttavat_lukeman():
+    o = uusi()
+    o.havainto(T0, 47.0)
+    for m in range(0, 180):
+        o.anturi_luettu(T0 + m * 60)
+    o.anturi_luettu(T0 + 190 * 60)                                      # 11 min poissa
+    assert o.havainto(T0 + 190 * 60, 62.0) == "paalle"
+
+
+def test_puhallin_huomaa_poissa_olleen_anturin(monkeypatch):
+    h, p = T._uusi("off")
+    p._paivita_anturit = lambda pid: None
+    o = p.oppivat["kylpy"] = uusi(8)
+    p.data["kylpy"]["kosteus"] = "sensor.k"
+    tila, kello = {"k": "47"}, [T0]
+    h.states.get = lambda eid: P_tila(tila["k"] if eid == "sensor.k" else "off")
+    monkeypatch.setattr(P.time, "time", lambda: kello[0])
+    p.tallenna = lambda *a, **k: None
+    p._arvioi("kylpy")
+    tila["k"] = "unavailable"
+    for _ in range(120):
+        kello[0] += 60
+        p._arvioi("kylpy", ajastettu=True)
+    tila["k"] = "60"
+    p._arvioi("kylpy")
+    assert h.kutsut == [] and h.tehtavat == [] and o.tila == "odottaa"
+
+
 # ── Ohjausloki ──────────────────────────────────────────────────────────────
 
 def test_ohitettu_nousu_kirjataan_kerran_ja_suihku_ei_lainkaan():
@@ -136,6 +203,21 @@ def test_tauon_ja_hiljaisen_ajan_syy_kirjataan():
     o = uusi()
     o.hiljaista = lambda nyt: True
     assert [r["syy"] for r in aja(o, nousu(65, 8))[1]] == ["hiljainen_aika"]
+
+
+def test_syy_on_nykyinen_eika_aiempi():
+    """Hiljainen aika, jäätymisraja ja käsin sammutus ovat jo ohi: oven avaus kirjautuu pieneksi nousuksi."""
+    for syy in ("hiljainen_aika", "jaatymisraja", "kasin_pois"):
+        o = uusi()
+        o.syy = syy
+        assert [r["syy"] for r in aja(o, heilahdus(7, 3, 6))[1]] == ["pieni"]
+    o = uusi(lampo_min=5)
+    o.lampo = 2.0
+    assert [r["syy"] for r in aja(o, heilahdus(7, 3, 6))[1]] == ["jaatymisraja"]
+    o = uusi()
+    aja(o, lambda m: 55.0, pituus=1)
+    o.kasin_pois = True
+    assert [r["syy"] for r in aja(o, lambda m: 55 + heilahdus(7, 3, 6)(m) - 47)[1]] == ["kasin_pois"]
 
 
 def test_puhallin_kirjaa_syyn_huomioihin():
