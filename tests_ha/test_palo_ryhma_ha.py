@@ -466,11 +466,13 @@ async def test_kaytossa_oleva_pysyva_ryhma_kuuluttaa_itse(koti, monkeypatch, til
     assert not [k for k in koti.ma.komennot if k[0] in ("unjoin", "join") or (k[0] == "volume_set" and k[1] == PYSYVA)]
 
 
-async def test_pysyvan_ryhman_virheessa_jasenet_kuuluttavat_itse(koti):
+async def test_pysyvan_ryhman_virheessa_jasenet_kuuluttavat_itse(koti, caplog):
     koti.ma.pysyva("playing")
     koti.ma.pysyva_rikki = True
     await koti.halyta()
     assert koti.ma.puhekutsut[0] == PYSYVA and sorted(koti.ma.puhekutsut[1:]) == sorted(KAIKKI)
+    assert "Klevra-paloturva: tts.speak epäonnistui" in caplog.text, "epäonnistunut kutsu jää lokiin"
+    assert koti.pt.viimeisin_virhe["palvelu"] == "tts.speak"
     await koti.hiljaa()
 
 

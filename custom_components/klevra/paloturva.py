@@ -599,8 +599,8 @@ class PaloturvaHallinta:
             await self.hass.services.async_call(domain, palvelu, data, blocking=True)
         except Exception as e:  # noqa: BLE001 — yksi rikkinäinen laite ei saa estää muita toimia
             self.viimeisin_virhe = {"aika": int(time.time()), "palvelu": f"{domain}.{palvelu}", "viesti": str(e)[:160]}
-            return False
             _LOGGER.warning("Klevra-paloturva: %s.%s epäonnistui: %s", domain, palvelu, e)
+            return False
 
     @callback
     def _toimi(self, toimet):
