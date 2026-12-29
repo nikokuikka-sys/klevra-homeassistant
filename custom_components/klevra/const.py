@@ -791,6 +791,8 @@ HALLINTA_TOIMINNOT = (
     "musiikki_haku",          # {haku, raja}: kappaleet, artistit, albumit, listat ja radiot (musiikkihaku.py)
     "musiikki_jono",          # {entity_id}: nyt soiva ja seuraavat 20
     "musiikki_lista",         # {uri, alku, raja}: soittolistan tai albumin kappaleet sivuittain
+    "musiikki_omat",          # {} → muokattavat soittolistat ja Spotifyn tila; {tehtava} → lisäyksen tulos. Vain luku (omatlistat.py)
+    "musiikki_omat_tee",      # {teko: suosikki|listalle|uusi, uri?, lista?, nimi?}: kappale suosikkeihin tai omalle listalle
     # ── ⏰ Ajastettu musiikki ja herätys (Niko 29.12.2026, musiikkiajastus.py, docs/MUSIIKKIAJASTUS.md) ──
     "musiikkiajastus_tila",   # {} → {musiikkiajastus: {ajastukset, soi, torkut, tulos, koe, tulo, lahto, tulo_tulos, tunnistimet}}; vain luku
     "musiikkiajastus_tee",    # {teko: tallenna|paalle|poista|kokeile|lopeta|torkku|tulo_tallenna|tulo_paalle|lahto_tallenna, ajastus?, tulo?, id?, paalla?, pysayta?} → sama vastaus

@@ -34,7 +34,7 @@ from collections import deque
 LUKUTOIMINNOT = frozenset({
     "puhallin_historia", "laite_historia", "liike_selvitys", "anturi_historia", "ha_historia", "vaihe_analyysi", "paikka_tila", "energia_tunnit", "energia_jakso",
     "energia_historia",
-    "musiikki_soittolistat", "musiikki_haku", "musiikki_jono", "musiikki_lista", "musiikkiajastus_tila", "musiikki_tila", "kauppa", "sovellus_tiedot", "sovellus_kuvake",
+    "musiikki_soittolistat", "musiikki_haku", "musiikki_jono", "musiikki_lista", "musiikki_omat", "musiikkiajastus_tila", "musiikki_tila", "kauppa", "sovellus_tiedot", "sovellus_kuvake",
     # 🔗 Enintään 5 Shellyä ja 8 s laitetta kohden: ei muiden eteen.
     "shelly_tulot",
     "tunnistin_tila",
@@ -83,7 +83,7 @@ class Tehtavajako:
         self._luo = luo
         self._raja = asyncio.Semaphore(max(1, int(raja)))
         self.kesken: set = set()
-        self._jonot = {"turva": deque(), "nopea": deque(), "yleinen": deque(), "kaiuttimet": deque(), "spotify": deque(), "heratys": deque()}
+        self._jonot = {"turva": deque(), "nopea": deque(), "yleinen": deque(), "kaiuttimet": deque(), "spotify": deque(), "heratys": deque(), "lista": deque()}
         self._tyontekijat: dict = {}
 
     @staticmethod
@@ -103,6 +103,8 @@ class Tehtavajako:
             return "kaiuttimet"
         if t.startswith("spotify_") or t in ("musiikki_kayttoonotto", "radio_aloita"):      # vahvistus vanhenee: ei hitaiden tehtävien perään
             return "spotify"
+        if t == "musiikki_omat_tee":        # 🎶 Spotify voi vastata hitaasti: ei muiden eteen
+            return "lista"
         if t == "musiikkiajastus_tee":      # ⏰ «Lopeta» ja «Torkku» heti: herätys soi
             return "heratys"
         return "nopea" if t in NOPEAT_TOIMINNOT else "yleinen"

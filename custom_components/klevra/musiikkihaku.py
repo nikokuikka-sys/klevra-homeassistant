@@ -1,7 +1,7 @@
 """🎵 KAPPALEIDEN HAKU JA SOITTOJONO (Niko 27.12.2026: «hakea kappaleita Klevrasta ja lisätä jonoon»).
 
 `musiikki_haku` {haku: 2–80 merkkiä, raja ≤ 25} → {ma, tulokset: [{uri, nimi, alarivi, laji, kuva|null}]}
-`musiikki_jono` {entity_id} → {nyt: {nimi, alarivi, tunnus, kuva|null}|null, seuraavat: [sama muoto] (≤ 20), yhteensa}
+`musiikki_jono` {entity_id} → {nyt: {nimi, alarivi, tunnus, kuva|null, uri|null}|null, seuraavat: [sama muoto] (≤ 20), yhteensa}
 `musiikki_lista` {uri: soittolista tai albumi, alku, raja ≤ 50} → {ma, kappaleet: [{uri, nimi, alarivi, kesto_s|null, kuva|null}], alku, lisaa, yhteensa|null}
   Soittolistan alku (`alku` 0) kertoo myös `haettu` (Unix-sekunnit|null) ja `haku` ("kaynnissa"|"valmis"|"virhe"|null), ks. `Tuoreus`. `tuore: true` pyytää uuden haun.
 
@@ -104,7 +104,8 @@ def jonorivi(x):
     r = rivi(media)
     r["nimi"] = r["nimi"] or str(x.get("name") or "")[:120]
     tunnus = x.get("queue_item_id")
-    return {**r, "tunnus": tunnus if isinstance(tunnus, str) and tunnus else None, "kuva": kansi(media)} if r["nimi"] else None
+    uri = osoite(media.get("uri")) if media.get("media_type", "track") == "track" else None      # kappaleen valikko; radio ja jakso eivät kelpaa listalle
+    return {**r, "tunnus": tunnus if isinstance(tunnus, str) and tunnus else None, "kuva": kansi(media), "uri": uri if uri and "track" in uri else None} if r["nimi"] else None
 
 
 def listarivi(x):

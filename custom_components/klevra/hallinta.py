@@ -6597,6 +6597,24 @@ class Hallinta:
         except musiikkihaku.HakuVirhe as e:
             raise Hylatty(str(e)) from None
 
+    # ── 🎶 Kappaleen toiminnot: suosikit ja omat soittolistat (omatlistat.py) ──
+
+    async def _musiikki_omat(self, tiedot):
+        from . import musiikkihaku, omatlistat
+
+        try:
+            return await omatlistat.tila(self.hass, tiedot)
+        except musiikkihaku.HakuVirhe as e:
+            raise Hylatty(str(e)) from None
+
+    async def _musiikki_omat_tee(self, tiedot):
+        from . import musiikkihaku, omatlistat
+
+        try:
+            return await omatlistat.tee(self.hass, tiedot)
+        except musiikkihaku.HakuVirhe as e:
+            raise Hylatty(str(e)) from None
+
     # ── ⏰ Ajastettu musiikki ja herätys (musiikkiajastus_ha.py) ──
 
     async def _musiikkiajastus_tila(self, _tiedot):

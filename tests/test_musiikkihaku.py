@@ -144,7 +144,8 @@ def jonovastaus(n=30, i=0, kohde=EID, uusi=True):
 def test_jono(monkeypatch):
     hass, kutsut = _jono(monkeypatch, jonovastaus(i=4))
     ok, r = suorita(hass, "musiikki_jono", {"entity_id": EID})
-    assert ok and r["nyt"] == {"nimi": "track 4", "alarivi": "Artisti · Levy", "tunnus": "4", "kuva": KUVA} and r["seuraavat"][0]["tunnus"] == "5" and r["yhteensa"] == 30
+    assert ok and r["nyt"] == {"nimi": "track 4", "alarivi": "Artisti · Levy", "tunnus": "4", "kuva": KUVA, "uri": r["nyt"]["uri"]} and r["seuraavat"][0]["tunnus"] == "5" and r["yhteensa"] == 30
+    assert r["nyt"]["uri"].startswith("spotify://track/")
     assert [x["nimi"] for x in r["seuraavat"]] == [f"track {k}" for k in range(5, 25)]
     assert [k[2] for k in kutsut] == [{"entity_id": EID}, {"entity_id": EID, "limit": 20, "offset": 5}] and all(k[1] == "get_queue" and k[4] for k in kutsut)
 
@@ -171,7 +172,7 @@ def test_jono_vain_jaetusta_music_assistantin_soittimesta(monkeypatch):
 
 
 def test_radion_nimi_ilman_kappaletta():
-    assert MH.jonorivi(jonoalkio(1, media=False)) == {"nimi": "Artisti - track 1", "alarivi": "", "tunnus": "1", "kuva": None} and MH.jonorivi(None) is None
+    assert MH.jonorivi(jonoalkio(1, media=False)) == {"nimi": "Artisti - track 1", "alarivi": "", "tunnus": "1", "kuva": None, "uri": None} and MH.jonorivi(None) is None
     assert MH.jonorivi({"name": "x", "queue_item_id": 5})["tunnus"] is None
 
 
