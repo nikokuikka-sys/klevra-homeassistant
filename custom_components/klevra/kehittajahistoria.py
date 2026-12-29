@@ -135,10 +135,14 @@ async def hae(hass, eidt: list, alku, loppu, logbook: bool = True) -> dict:
 
 async def _logbook(hass, rec, eidt, a, l) -> list:
     """Logbookin oma EventProcessor (sama kuin sen websocket-rajapinta). Ajetaan tallentimen executorissa."""
+    from homeassistant.components.logbook.helpers import async_determine_event_types
     from homeassistant.components.logbook.processor import EventProcessor
 
+    # 🔴 Tapahtumalajit ovat pakolliset: None kaatoi haun aina (TypeError) ja lokikirja jäi tyhjäksi. Haetaan silmukassa kuten HA:n oma websocket.
+    lajit = async_determine_event_types(hass, list(eidt), None)
+
     def _aja():
-        p = EventProcessor(hass, None, list(eidt), None, None, timestamp=True, include_entity_name=True)
+        p = EventProcessor(hass, lajit, list(eidt), None, None, timestamp=True, include_entity_name=True)
         return list(p.get_events(a, l))
 
     return await rec.async_add_executor_job(_aja)
