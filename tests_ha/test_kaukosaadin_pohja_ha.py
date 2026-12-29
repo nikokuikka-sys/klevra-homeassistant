@@ -205,6 +205,44 @@ async def test_huoneen_kokeilu_palauttaa_jokaisen_valon(hass, olohuone):
     assert [t.tila(e) for e in t.valot] == ["on", "off", "off"] and taso(t, t.valot[0]) == 90 and t.k.palautus == {}
 
 
+async def test_huoneen_kokeilu_loppuu_painike_pohjassa(hass, olohuone, nopea, monkeypatch):
+    """🔴 a1260 29.12.2026: liuku ei saa jatkua palautettujen valojen päälle."""
+    monkeypatch.setattr(K, "LIUKU", 3)
+    t = olohuone
+    for e in t.valot[:2]:
+        t.aseta(e, "on", brightness=26)
+    await t.tee("kytkinkohde_kokeile", _pyynto(t.huone, t.l("ylos", "kirkkaammaksi", "pitka"), t.l("alas", "himmeammaksi", "pitka")))
+    await paina(hass, "ylos")
+    await odota(lambda: taso(t, t.valot[0]) > 40)
+    await t.tee("kytkinkohde_kokeile_lopeta")
+    assert max(d.get("brightness_pct", 0) for _e, d in t.kutsut) < 80, "liuku loppuu heti eikä vasta täydessä kirkkaudessa"
+    n = len(t.kutsut)
+    await asyncio.sleep(0.15)
+    assert [taso(t, e) for e in t.valot[:2]] == [26, 26] and len(t.kutsut) == n and t.k.palautus == {}
+    await vapauta(hass)
+    await valmis(hass)
+
+
+async def test_huoneen_epaonnistunut_sammutus_sailyttaa_ajastuksen(hass, olohuone):
+    """🔴 a1260 29.12.2026: valo jäi päälle, joten myös sen ajastettu sammutus jää."""
+    t = olohuone
+    e = t.valot[0]
+    t.aseta(e, "on", brightness=90)
+    ajastus = {"asti": 4e9, "jatkaa": False, "saanto": "x", "kaynnistys": t.k._kaynnistys}
+    t.k.ajastukset[e] = dict(ajastus)
+
+    async def rikki(_call):
+        raise RuntimeError("ei vastaa")
+    aito = hass.services.async_services_internal()["light"]["turn_off"].job.target
+    hass.services.async_register("light", "turn_off", rikki)
+    await t.tee("kytkinkohde_kirjoita", _pyynto(t.huone, t.l("keski")))
+    await t.nappi("keski")
+    assert t.tila(e) == "on" and t.k.ajastukset[e]["asti"] == 4e9
+    hass.services.async_register("light", "turn_off", aito)
+    await t.nappi("keski")
+    assert t.tila(e) == "off" and e not in t.k.ajastukset
+
+
 # ── Toinen painallus palauttaa ──
 
 async def leffa(t, **x):
@@ -240,6 +278,21 @@ async def test_muutettu_tilanne_ajetaan_uudelleen_eika_palauteta(hass, olohuone,
     assert t.tila(LAMPPU) == "on" and taso(t) == 51, "vanhaa tilaa ei palauteta"
 
 
+@pytest.mark.parametrize("vaihto", ["tilanne", "sisalto"])
+async def test_vaihdettu_tilanne_ajetaan_eika_palauteta_vanhaa(hass, olohuone, vaihto):
+    """🔴 a1260 29.12.2026: painike vaihdettiin Leffasta Iltaan. Ensimmäinen painallus ajaa Illan."""
+    t = olohuone
+    v = (await leffa(t))["saanto"]["tunnus"]
+    t.aseta(LAMPPU, "on", brightness=200)
+    await t.nappi("vasen")
+    assert taso(t) == 51
+    await leffa(t, tilanne="8" if vaihto == "tilanne" else "7", tilanteen_sisalto={"nimi": "Ilta", "toiminnot": [{"entity_id": LAMPPU, "kyky": "kirkkaus", "arvo": 60}]}, korvaa=[v])
+    await t.nappi("vasen")
+    assert taso(t) == 153, "uusi tilanne ajettiin"
+    await t.nappi("vasen")
+    assert taso(t) == 51, "toinen painallus palauttaa Iltaa edeltäneen tilan"
+
+
 async def test_ilman_valintaa_tilanne_ajetaan_joka_painalluksella(hass, olohuone):
     t = olohuone
     await leffa(t, palauta=False)
@@ -258,7 +311,7 @@ async def test_palautus_ei_ohjaa_kiellettya_laitetta(hass, olohuone):
     n = len(t.kutsut)
     await t.nappi("vasen")      # tilanteen oma sisältö on nyt kielletty: mitään ei ajeta eikä palauteta
     assert t.kutsut[n:] == [] and t.tulos()["syy"] == "sisalto_kielletty"
-    assert await t.k._palauta_edellinen(next(iter(t.k.ennen))) is True      # palautus tarkistaa kiellon itsekin
+    assert await t.k._palauta_edellinen(*next((k, x["mika"]) for k, x in t.k.ennen.items())) is True      # palautus tarkistaa kiellon itsekin
     assert PUH not in [e for e, _x in t.kutsut[n:]] and t.tila(PUH) == "off"
 
 

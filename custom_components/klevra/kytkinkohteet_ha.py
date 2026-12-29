@@ -8,6 +8,7 @@
 from __future__ import annotations
 
 import asyncio
+import json
 import logging
 import time
 import uuid
@@ -302,12 +303,13 @@ class KytkinKohteet:
                 raise K.KohdeVirhe("kohdetta_ei_loydy")
             sis = self.tarkista(kohde, self.tilanteet[str(tilanne)] if tilanne is not None else None)
             laitteet = [(p, d["entity_id"]) for _x, p, d in sis] if tilanne is not None else sis
-            if palauta and await self._palauta_edellinen(tunnus):
+            mika = json.dumps([kohde, tilanne, sis], sort_keys=True, default=str)       # painikkeen tilanne voi vaihtua: vanhan tilanteen edellistä tilaa ei palauteta
+            if palauta and await self._palauta_edellinen(tunnus, mika):
                 return None
             if self._palohalytys() and any(p != "turn_off" and self._on_puhallin(e) for p, e in laitteet):
                 raise K.KohdeVirhe("palohalytys")          # 🔥 savu ei saa levitä
             if palauta:
-                await self._muista_edellinen(tunnus, laitteet)
+                await self._muista_edellinen(tunnus, laitteet, mika)
             if tilanne is None:
                 return await suojatut.kutsu(self.hass, kohde.split(".", 1)[0], "turn_on", {"entity_id": kohde}, blocking=True, context=ctx)
             virhe = 0
@@ -351,9 +353,13 @@ class KytkinKohteet:
         l = self._tavoitettavat(kohde, vain)
         paalle = not any(s.state == "on" for s in l) if teko == "vaihto" else teko == "paalle"
         idt = [s.entity_id for s in l]
-        for e in idt:
-            self.ajastukset.pop(e, None)
+        if paalle:
+            for e in idt:
+                self.ajastukset.pop(e, None)
         await suojatut.kutsu(self.hass, "light", "turn_on" if paalle else "turn_off", {"entity_id": idt}, blocking=True, context=ctx)
+        if not paalle:                          # vasta komennon jälkeen: jos valo ei sammunut, sen ajastettu sammutus jää voimaan
+            for e in idt:
+                self.ajastukset.pop(e, None)
         return idt, paalle
 
     @callback
@@ -415,7 +421,7 @@ class KytkinKohteet:
         return {"id": s.entity_id, "tila": s.state, "kirkkaus": a.get("brightness"), "teho": a.get("percentage"),
                 **({"vari": [vari, list(a[vari]) if isinstance(a[vari], (list, tuple)) else a[vari]]} if vari and a.get(vari) is not None else {})}
 
-    async def _muista_edellinen(self, tunnus, laitteet):
+    async def _muista_edellinen(self, tunnus, laitteet, mika):
         """Valojen, pistorasioiden ja puhaltimien tila ennen tilannetta. Musiikkia ei palauteta. 🔴 Levyllä ennen ensimmäistä komentoa."""
         kuvat, odotettu = [], {}
         for p, e in laitteet:
@@ -429,17 +435,17 @@ class KytkinKohteet:
                 odotettu[e] = "on" if p == "turn_on" else "off"
         self.ennen.pop(tunnus, None)
         if kuvat:
-            self.ennen[tunnus] = {"aika": time.time(), "laitteet": kuvat, "odotettu": odotettu}
+            self.ennen[tunnus] = {"aika": time.time(), "mika": mika, "laitteet": kuvat, "odotettu": odotettu}
             self.ennen = dict(list(self.ennen.items())[-TULOKSIA:])
         await self._tallenna()
 
-    async def _palauta_edellinen(self, tunnus):
+    async def _palauta_edellinen(self, tunnus, mika):
         """True, jos tilanne oli yhä voimassa ja edellinen tila palautettiin. Jos asukas on jo muuttanut valoja, tilanne ajetaan uudelleen."""
         e = self.ennen.get(tunnus)
         if e is None:
             return False
         ika = time.time() - e["aika"]
-        voimassa = 0 <= ika < K.PALAUTA_S and (ika < K.PALAUTA_HETI_S or (e["odotettu"] and all(
+        voimassa = e.get("mika") == mika and 0 <= ika < K.PALAUTA_S and (ika < K.PALAUTA_HETI_S or (e["odotettu"] and all(
             s is None or s.state in SULJETTU or s.state == t for s, t in ((self.hass.states.get(x), t) for x, t in e["odotettu"].items()))))
         self.ennen.pop(tunnus, None)
         if not voimassa:
@@ -653,9 +659,15 @@ class KytkinKohteet:
 
     async def kokeile_lopeta(self, tunnus=None):
         if self.koe is not None and (tunnus is None or tunnus == self.koe["id"]):
-            self.koe["kesken"] = False
+            k = self.koe
+            k["kesken"] = False
             self._koepurku_pois()
-            await self._palauta()
+            self._pohjassa.pop(k["saanto"]["tunnus"], None)         # painike voi olla yhä pohjassa: liuku loppuu ennen palautusta
+            if k["laite"] and k["laite"].startswith(K.ALUE + "."):
+                async with self._lukot.setdefault(k["laite"], asyncio.Lock()):      # `_palauta` lukitsee yksittäiset valot, ei huonetta
+                    await self._palauta()
+            else:
+                await self._palauta()
         return self.koe_ulos()
 
     async def _palauta(self):
