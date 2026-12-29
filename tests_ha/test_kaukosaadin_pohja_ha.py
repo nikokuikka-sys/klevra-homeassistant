@@ -145,6 +145,62 @@ async def test_valoa_ei_sytyteta_uudelleen_kesken_liu_un(hass, ikea, nopea, monk
     assert ikea.tila(LAMPPU) == "off"
 
 
+@pytest.mark.parametrize("vaihe", ["matkalla", "perilla", "vapautus"])
+async def test_sammutus_voittaa_matkalla_olevan_portaan(hass, ikea, nopea, monkeypatch, vaihe):  # noqa: F811
+    """🔴 Valo sammutetaan, kun porraskomento on jo lähtenyt: komento sytyttää valon, mutta liuku loppuu ja valo sammuu."""
+    await liuku(ikea)
+    ikea.aseta(LAMPPU, "on", brightness=26)
+    n = []
+
+    async def hidas(call):
+        n.append(1)
+        if len(n) == 3 and vaihe != "perilla":
+            ikea.aseta(LAMPPU, "off")
+            if vaihe == "vapautus":                            # painike nousee samalla hetkellä
+                await vapauta(hass)
+            await asyncio.sleep(0.01)
+        ikea.aseta(LAMPPU, "on", call.context, brightness=round(call.data["brightness_pct"] * 2.55))
+        if len(n) == 3 and vaihe == "perilla":                 # sammutuksen tieto ja portaan tulos tulevat vasta komennon jälkeen
+            hass.loop.call_later(0.005, lambda: (ikea.aseta(LAMPPU, "off"), ikea.aseta(LAMPPU, "on", brightness=60)))
+    hass.services.async_register("light", "turn_on", hidas)
+    await paina(hass, "ylos")
+    await odota(lambda: len(n) >= 3)
+    await asyncio.sleep(0.15)
+    await valmis(hass)
+    assert ikea.tila(LAMPPU) == "off" and len(n) == 3
+
+
+async def test_halytyksen_valoa_ei_sammuteta_liu_un_jalkeen(hass, ikea, nopea, monkeypatch):  # noqa: F811
+    """🚨 Palohälytys vilkuttaa valoja: liuku loppuu, mutta ei sammuta hälytyksen sytyttämää valoa."""
+    await liuku(ikea)
+    ikea.aseta(LAMPPU, "on", brightness=26)
+    await paina(hass, "ylos")
+    await odota(lambda: taso(ikea) > 60)
+    monkeypatch.setattr(ikea.k, "_halytys", lambda: True)
+    ikea.aseta(LAMPPU, "off")
+    ikea.aseta(LAMPPU, "on", brightness=255)
+    await asyncio.sleep(0.1)
+    await valmis(hass)
+    assert ikea.tila(LAMPPU) == "on"
+
+
+async def test_huoneen_muut_valot_liukuvat_kun_yksi_sammutetaan(hass, olohuone, nopea, monkeypatch):  # noqa: F811
+    monkeypatch.setattr(K, "LIUKU", 2)
+    t = olohuone
+    await liuku(t, t.huone)
+    for e in t.valot[:2]:
+        t.aseta(e, "on", brightness=26)
+    await paina(hass, "ylos")
+    await odota(lambda: taso(t, t.valot[0]) > 60)
+    t.aseta(t.valot[0], "off")
+    t.aseta(t.valot[0], "on", brightness=70)                   # matkalla ollut porras
+    await odota(lambda: t.tila(t.valot[0]) == "off")
+    assert taso(t, t.valot[1]) < 200, "sammutettu ei odota liu’un loppua"
+    await odota(lambda: taso(t, t.valot[1]) == 255)
+    await valmis(hass)
+    assert [t.tila(e) for e in t.valot[:2]] == ["off", "on"]
+
+
 async def test_klevran_pysaytys_lopettaa_liu_un(hass, ikea, nopea, monkeypatch):  # noqa: F811
     monkeypatch.setattr(K, "LIUKU", 1)
     await liuku(ikea)

@@ -17,8 +17,8 @@ import uuid
 from datetime import timedelta
 
 from homeassistant.const import EVENT_HOMEASSISTANT_STARTED, EVENT_STATE_CHANGED
-from homeassistant.core import callback
-from homeassistant.helpers.event import async_track_time_interval
+from homeassistant.core import Context, callback
+from homeassistant.helpers.event import async_track_state_change_event, async_track_time_interval
 from homeassistant.helpers.storage import Store
 
 from . import kytkinkohteet as K, kytkinkuuntelu as KK, kytkinoppi as O, poissalaitteet as P, suojatut, viisinappi as V
@@ -413,14 +413,52 @@ class KytkinKohteet:
     async def _himmennys(self, kohde, teko, tunnus, ctx=None, vain=None):
         """Lyhyt painallus = yksi porras. Pitkä painallus liukuu, kunnes painike vapautetaan. Palauttaa, onko valo päällä.
         Huoneessa säädetään palavia valoja. Jos kaikki ovat pois, kirkastus sytyttää ne himmeimpään portaaseen."""
-        pito, alku, ennen, paalla = self._pohjassa.get(tunnus), time.monotonic(), None, False
+        pito = self._pohjassa.get(tunnus)
+        if pito is None:
+            return await self._liuku(kohde, teko, tunnus, ctx, vain, None, {})
+        ctx, sammutetut, alku = ctx or Context(), {}, time.monotonic()         # sammutetut: valo → sammutuksen konteksti, None = hoidettu
+        palanut = {s.entity_id for s in self._tavoitettavat(kohde, vain) if s.state == "on"}
+
+        @callback
+        def muuttui(ev):
+            """🔴 Joku sammutti valon kesken liu’un. Matkalla ollut porraskomento voi vielä sytyttää sen, joten valo sammutetaan uudelleen (`_pida_sammuksissa`)."""
+            eid, uusi, vanha = ev.data["entity_id"], ev.data["new_state"], ev.data["old_state"]
+            if uusi is None or vanha is None or uusi.state == vanha.state:
+                return
+            if uusi.state == "off" and vanha.state == "on" and uusi.context.id != ctx.id and (eid in palanut or time.monotonic() - alku > K.LIUKU_SYTTYY_S):
+                sammutetut[eid] = uusi.context.id
+            elif uusi.state == "on" and eid in sammutetut and uusi.context.user_id and uusi.context.id not in (ctx.id, sammutetut[eid]):
+                sammutetut[eid] = None                              # asukas sytytti sen itse uudelleen: jää palamaan
+
+        lopeta = async_track_state_change_event(self.hass, self.kohteet(kohde), muuttui)
+        try:
+            return await self._liuku(kohde, teko, tunnus, ctx, vain, pito, sammutetut)
+        finally:
+            lopeta()
+            await self._pida_sammuksissa(sammutetut, ctx)
+
+    async def _pida_sammuksissa(self, sammutetut, ctx):
+        """Kesken liu’un sammutetut valot uudelleen pois. 🚨 Hälytyksen aikana valoihin ei kosketa."""
+        idt = [e for e, c in sammutetut.items() if c is not None]
+        for e in idt:
+            sammutetut[e] = None
+            self._portaat.pop(e, None)
+        if idt and not self._halytys():
+            await asyncio.gather(*(suojatut.kutsu(self.hass, "light", "turn_off", {"entity_id": e}, blocking=True, context=ctx) for e in idt), return_exceptions=True)
+
+    async def _liuku(self, kohde, teko, tunnus, ctx, vain, pito, sammutetut):
+        alku, ennen, paalla = time.monotonic(), None, False
         while True:
+            await self._pida_sammuksissa(sammutetut, ctx)           # huoneen muut valot liukuvat, sammutettu ei jää palamaan
             l = [s for s in self._tavoitettavat(kohde, vain) if self._himmenee(s)]
             if not l:
                 raise K.KohdeVirhe("ei_himmenny")
-            palavat = [s for s in l if s.state == "on"]
-            if ennen is not None and not palavat and time.monotonic() - alku > 1.5:
+            l = [s for s in l if s.entity_id not in sammutetut]
+            if not l:
                 return False                # joku sammutti valon kesken liu’un: ei sytytetä uudelleen
+            palavat = [s for s in l if s.state == "on"]
+            if ennen is not None and not palavat and time.monotonic() - alku > K.LIUKU_SYTTYY_S:
+                return False
             l = palavat or l
             vali = max(K.LIUKU_S, K.LIUKU_VALO_S * len(l))          # monta valoa: harvemmin ja isommin, jottei Zigbee-verkko tukkeudu
             liuku = (min(K.PORRAS + 5, round(K.LIUKU * vali / K.LIUKU_S)), vali) if pito is not None else None

@@ -41,6 +41,7 @@ TEOT = ("paalle", "pois", "vaihto", "aja", SAMMUTA, *HIMMENNYS)
 PARIT = ({"paalle", "pois"}, set(HIMMENNYS))
 #: Pitkä painallus liukuu: porras prosentteina, porrasten väli ja katto, jos vapautus ei kuulu.
 LIUKU, LIUKU_S, LIUKU_VALO_S, LIUKU_ENINTAAN_S = 8, 0.4, 0.15, 8.0
+LIUKU_SYTTYY_S = 1.5         # näin kauan sammuksissa ollut valo saa ilmoittaa vanhaa tilaansa, kun liuku sytytti sen
 PALAUTA_S, PALAUTA_HETI_S = 12 * 3600, 10      # tilanteen toinen painallus palauttaa edellisen tilan tämän ajan
 MONTA = 8                              # sääntöjä yhdessä pyynnössä (kaukosäätimen valmis pohja)
 PORRAS, HIMMEIN, PORRAS_MUISTI_S = 20, 5, 3.0      # prosenttia; valon oma tila voi tulla vasta seuraavan painalluksen jälkeen
