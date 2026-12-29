@@ -125,6 +125,23 @@ class PoissaLaitteet:
                 kay(o.talteen())
         return ulos
 
+    def _kopion_kytkimet(self, eid):
+        """Kytkin, jonka kopio (switch_as_x) tämä on. Kopion oma asetus kertoo sen; ellei, laitteen kaikki kytkimet paitsi asetuskytkimet."""
+        from homeassistant.helpers import entity_registry as er
+
+        rivi, r = self._rekisteri(eid), er.async_get(self.hass)
+        if rivi is None or rivi.platform != "switch_as_x":
+            return []
+        merkinta = self.hass.config_entries.async_get_entry(rivi.config_entry_id) if rivi.config_entry_id else None
+        kytkin = er.async_resolve_entity_id(r, str((merkinta.options if merkinta else {}).get("entity_id") or ""))
+        if kytkin:
+            return [kytkin]
+        return [x.entity_id for x in (er.async_entries_for_device(r, rivi.device_id) if rivi.device_id else ()) if x.domain == "switch" and x.entity_category is None]
+
+    def _nimi(self, eid):
+        s, rivi = self.hass.states.get(eid), self._rekisteri(eid)
+        return (s.attributes.get("friendly_name") if s is not None else None) or getattr(rivi, "name", None) or getattr(rivi, "original_name", None) or ""
+
     def kielletty(self, eid, releet=None, syvyys=0, valoksi=None):
         """Onko laite kielletty täällä? Tuntematon laite on. `valoksi` = käyttäjän valoiksi merkitsemät kytkimet (oletus: tallennetut)."""
         valoksi = self._k().asetukset["valoksi"] if valoksi is None else valoksi
@@ -134,12 +151,14 @@ class PoissaLaitteet:
         s, rivi = self.hass.states.get(eid), self._rekisteri(eid)
         if s is None and rivi is None:
             return True
-        nimi = (s.attributes.get("friendly_name") if s is not None else None) or getattr(rivi, "name", None) or getattr(rivi, "original_name", None) or ""
-        if eid in releet or P.nimen_kielto(eid, nimi, eid in valoksi) or (rivi is not None and rivi.entity_category is not None):
+        if eid in releet or P.nimen_kielto(eid, self._nimi(eid), eid in valoksi) or (rivi is not None and rivi.entity_category is not None):
             return True
         if any(suojatut.estaa(self.hass, eid, p) for p in ("turn_on", "turn_off")):
             return True
         if any(e in releet for e in self._samat([eid]) - {eid}):
+            return True
+        # 🔴 Sama rele toisella tunnuksella: kytkin «Kiuas» on kiuas, vaikka sen valokopion nimi olisi «Kiuas valo».
+        if any(e in releet or P.nimen_kielto(e, self._nimi(e)) == "a" for e in self._kopion_kytkimet(eid)):
             return True
         return syvyys < 4 and any(self.kielletty(j, releet, syvyys + 1, valoksi) for j in self._jasenet(eid))
 

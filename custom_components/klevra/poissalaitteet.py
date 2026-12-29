@@ -28,7 +28,7 @@ ID = re.compile(r"(light|switch)\.[a-z0-9_]{1,200}")
 # Sanat ovat tiedostossa poissalaitteet-sanat.json, joka on tavulleen sama palvelimella (src/data). Kummankin testi vaatii tiivisteen SANAT_SHA256.
 # a = aina kielletyt (kiuas, lukko, hälytin, vesi, laturi, liesi, lämmitys, kylmälaite, ovenavaaja), b = paikat (ovi, portti, autotalli, sauna), valo = valosanat.
 SANAT_TIEDOSTO = "poissalaitteet-sanat.json"
-SANAT_SHA256 = "85bb6e024159e7f4d028e9136a75413df13674aa2fd066b5fa623f4c624f975e"
+SANAT_SHA256 = "9b469ace023e9dc6d6ad73b64a4d486ddf9ebdd181b3bf4491be828357af87a2"
 
 
 def _lue_sanat():

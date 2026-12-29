@@ -151,8 +151,8 @@ ESIMERKIT = json.loads(TIEDOSTO.read_text(encoding="utf-8"))["esimerkit"]
 
 def test_sanalista_on_sama_kuin_palvelimella():
     """🔴 Jos tiedosto muuttuu, muuta se tavulleen samaksi palvelimelle ja vaihda tiiviste kummankin repon testiin."""
-    assert hashlib.sha256(TIEDOSTO.read_bytes()).hexdigest() == P.SANAT_SHA256 == "85bb6e024159e7f4d028e9136a75413df13674aa2fd066b5fa623f4c624f975e"
-    assert P.SANAT == json.loads(TIEDOSTO.read_text(encoding="utf-8")) and len(ESIMERKIT) == 151 and {x["kielto"] for x in ESIMERKIT} == {"a", "b", None}
+    assert hashlib.sha256(TIEDOSTO.read_bytes()).hexdigest() == P.SANAT_SHA256 == "9b469ace023e9dc6d6ad73b64a4d486ddf9ebdd181b3bf4491be828357af87a2"
+    assert P.SANAT == json.loads(TIEDOSTO.read_text(encoding="utf-8")) and len(ESIMERKIT) == 398 and {x["kielto"] for x in ESIMERKIT} == {"a", "b", None}
 
 
 @pytest.mark.parametrize("x", ESIMERKIT, ids=lambda x: f"{x['id']}-{x['nimi']}-{x['valoksi']}")

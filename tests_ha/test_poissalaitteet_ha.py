@@ -346,6 +346,56 @@ async def test_paikkakytkin_vain_valoksi_merkittyna(hass, talo):
     assert all(x[0] != "switch.rele" for x in talo.lamput.kutsut[n:]) and rivit(talo)["switch.rele"] == ("pois", "ei_sallittu", None)
 
 
+@pytest.mark.parametrize("nimi,sallittu", [("Kiuas", False), ("Etuoven lukko", False), ("Ulko-oven valo", True), ("Seinävalo", True)])
+async def test_valona_naytettavan_kytkimen_oma_nimi_ratkaisee(hass, talo, nimi, sallittu):
+    """🔴 Katselmus 29.12.2026: kytkin «Kiuas» oli kielletty, mutta sen valokopio «Kiuas valo» ohjasi samaa relettä. Kopio kelpaa valomerkinnäksi."""
+    from homeassistant.helpers import device_registry as dr
+
+    e = MockConfigEntry(domain="testi")
+    e.add_to_hass(hass)
+    laite = dr.async_get(hass).async_get_or_create(config_entry_id=e.entry_id, identifiers={("testi", "rele")})
+    r = er.async_get(hass)
+    kytkin = r.async_get_or_create("switch", "testi", "r", config_entry=e, device_id=laite.id, suggested_object_id="rele", original_name=nimi).entity_id
+    valo = r.async_get_or_create("light", "switch_as_x", "r", device_id=laite.id, suggested_object_id="rele").entity_id
+    talo.lamput.lisaa(valo, "on", friendly_name=nimi + " valo")
+    assert talo.laitteet.kielletty(valo) is not sallittu     # kytkimellä ei ole tilaa: nimi rekisteristä
+    talo.lamput.lisaa(kytkin, "on", friendly_name=nimi)
+    assert talo.laitteet.kielletty(valo) is not sallittu
+    talo.lamput.lisaa("light.ryhma", "on", entity_id=[A, valo])
+    assert talo.laitteet.kielletty("light.ryhma") is not sallittu
+    await talo.aseta({"sammutus": "kaikki"})
+    await lahto(hass, talo)
+    assert any(x[0] in (valo, "light.ryhma") for x in talo.lamput.kutsut) is sallittu
+
+
+async def test_kopion_kytkin_luetaan_kopion_asetuksista(hass, talo):
+    """Kaksikanavainen rele: valokanavan kopio on sallittu, vaikka toinen kanava on kiuas. Laitteeton kytkin löytyy myös."""
+    from homeassistant.helpers import device_registry as dr
+
+    r, laite = er.async_get(hass), None
+    e = MockConfigEntry(domain="testi")
+    e.add_to_hass(hass)
+    laite = dr.async_get(hass).async_get_or_create(config_entry_id=e.entry_id, identifiers={("testi", "kaksi")})
+
+    def kopio(tunnus, nimi, laitteessa, uuid):
+        k = r.async_get_or_create("switch", "testi", tunnus, config_entry=e, device_id=laite.id if laitteessa else None, suggested_object_id=tunnus, original_name=nimi)
+        m = MockConfigEntry(domain="switch_as_x", options={"entity_id": k.id if uuid else k.entity_id, "target_domain": "light"})
+        m.add_to_hass(hass)
+        v = r.async_get_or_create("light", "switch_as_x", tunnus, config_entry=m, device_id=k.device_id, suggested_object_id=tunnus).entity_id
+        talo.lamput.lisaa(v, "on", friendly_name="Seinävalo")
+        return k.entity_id, v
+
+    _, kiuas = kopio("kanava_1", "Kiuas", True, True)
+    kytkin, valo = kopio("kanava_2", "Kattovalo", True, False)
+    _, irrallinen = kopio("oma", "Kiuas", False, True)
+    assert [talo.laitteet.kielletty(x) for x in (kiuas, valo, irrallinen)] == [True, False, True]
+    hass.data["klevra_kuorma"] = types.SimpleNamespace(k=types.SimpleNamespace(talteen=lambda: {"kytkin": "switch.oma"}))
+    r.async_update_entity("switch.oma", name="Pistorasia")
+    assert talo.laitteet.kielletty(irrallinen)               # Klevran oma kuorma
+    hass.data.pop("klevra_kuorma")
+    assert not talo.laitteet.kielletty(irrallinen) and kytkin
+
+
 async def test_poissa_oleva_valittu_laite_ei_kaada_tallennusta(hass, talo):
     await talo.aseta({"paalla": [{"id": A, "kirkkaus": 30}]})
     hass.states.async_remove(A)
