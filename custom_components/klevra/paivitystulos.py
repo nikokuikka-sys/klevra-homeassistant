@@ -25,7 +25,7 @@ ERA_MAX = 30
 ENTITEETTEJA_MAX = 200
 
 SYYT = ("aikaraja", "laite_ei_vastaa", "laite_nukkuu", "tunnistautuminen", "asennus_epaonnistui", "versio_ei_vaihtunut",
-        "ei_asennettavissa", "peruttu", "varmuuskopio_kesken")
+        "ei_asennettavissa", "peruttu", "varmuuskopio_kesken", "versio_estetty")
 
 #: Klevran oma itsepäivitys tulosmuistissa: vain muistissa, ei levyllä eikä rivinä.
 ITSE = "klevra.itsepaivitys"

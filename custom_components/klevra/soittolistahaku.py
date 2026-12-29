@@ -4,7 +4,11 @@ Music Assistant hakee soittolistat Spotifysta itse 12 tunnin välein. `musiikki_
 ja vain soittolistoille. Komento vaatii hallinnoijan oikeudet (LIBRARY_MANAGE), joita Home Assistantin integraatiolla ei ole: siksi samat rajat kuin
 Spotifyn liitoksella (spotify.py): kytkin, omistajan juuri antama vahvistus ja yhteys kiinni heti, kun haku on valmis.
 
+Haku avattaessa (Niko 29.12.2026: listat eivät päivity): koti hakee listat itse taustalla, kun ne luetaan, enintään kerran ITSE_S:ssa. Oletus päällä (ITSE_OLETUS, Niko hyväksyi klo 12.46).
+Omistaja ottaa sen pois ja takaisin samalla vahvistetulla painalluksella (`itse`), ja valinta on kodissa. Vain kodissa, jossa Spotify-liitos on sallittu (kytkin).
+
 🔴 Enintään kerran VALI_S:ssa, myös uudelleenkäynnistyksen yli. Spotifyyn ei kirjoiteta mitään.
+🔴 Omistajan «ei» ei saa kadota: jos valintaa ei voi lukea, koti ei hae itse, ja jos sitä ei voi tallentaa, omistaja saa virheen.
 🔴 `viimeksi` on viimeisin tällä toiminnolla onnistunut haku. Music Assistantin omien hakujen aikaa integraation tunnus ei näe.
 """
 from __future__ import annotations
@@ -18,9 +22,13 @@ from . import kauppa, musiikki
 _LOGGER = logging.getLogger(__name__)
 
 VALI_S = 300                # hakujen väli: Spotify rajoittaa pyyntöjä
+ITSE_OLETUS = True          # haku avattaessa, kun omistaja ei ole valinnut (Niko 29.12.2026 klo 12.46)
+ITSE_S = 1800               # itsestään enintään puolen tunnin välein, myös epäonnistuneen yrityksen jälkeen
 KESTO_S = 180               # näin kauan tulosta seurataan. Haku jatkuu Music Assistantissa, vaikka seuranta loppuu.
 KYSELY_S = 2
 VARASTO = "klevra.soittolistahaku"
+#: Kodissa ei voi hakea lainkaan. Avaaja ei pyytänyt hakua, joten tämä ei ole hänelle vika. Omistajan painallus kertoo syyn.
+_EI_VIKA = ("ei_kaytossa", "spotify_puuttuu", "omistaja_puuttuu", "omistajalla_ei_tunnusta", "ma_versio_ei_tuettu")
 _KESKEN = ("pending", "running")
 _VALMIS = ("success", "partial_success")
 
@@ -36,7 +44,10 @@ class Soittolistahaku:
     def __init__(self, s):
         self._s = s
         self.tila, self.syy = "ei_tiedossa", None
-        self._muisti = self._varasto = self._tyo = self._yhteys = None
+        self._muisti = self._varasto = self._tyo = self._yhteys = self._itse_tyo = None
+        self._itse_yritys = None
+        self._ei_luettu = False
+        self._levylukko = asyncio.Lock()      # omistajan valinta ja haun kirjaus eivät kirjoita toistensa yli
 
     @property
     def kesken(self):
@@ -47,23 +58,50 @@ class Soittolistahaku:
             return
         from homeassistant.helpers.storage import Store
 
+        from .tallennus import lue
+
         varasto = Store(self._s.hass, 1, VARASTO)
         try:
-            luettu = await varasto.async_load()
+            luettu, self._ei_luettu = await lue(varasto)
         except Exception as e:  # noqa: BLE001 — rikkinäinen tiedosto ei estä hakua
             _LOGGER.warning("Klevra-soittolistat: edellistä hakua ei voitu lukea (%s)", type(e).__name__)
-            luettu = None
+            luettu, self._ei_luettu = None, True
         if self._muisti is None:           # toinen pyyntö ehti lukea sen odotuksen aikana
             self._varasto = varasto
             self._muisti = {k: v for k, v in (luettu if isinstance(luettu, dict) else {}).items()
-                            if k in ("alku", "viimeksi") and isinstance(v, (int, float)) and not isinstance(v, bool)}
+                            if k in ("alku", "viimeksi") and isinstance(v, (int, float)) and not isinstance(v, bool) or k == "itse" and isinstance(v, bool)}
+
+    @property
+    def itse(self) -> bool:
+        """Haetaanko avattaessa. Omistajan «ei» ottaa sen pois. Lukematta jäänyt valinta voi olla «ei»."""
+        return self._muisti.get("itse", ITSE_OLETUS and not self._ei_luettu)
+
+    @property
+    def _itse_alkamassa(self):
+        return self._itse_tyo is not None and not self._itse_tyo.done()
+
+    async def _valitse(self, itse):
+        """Omistajan valinta. Voimaan vasta, kun se on levyllä."""
+        from .spotify import SpotifyVirhe
+        from .tallennus import varma
+
+        async with self._levylukko:
+            try:
+                await varma(self._varasto, {**self._muisti, "itse": itse})
+            except Exception as e:  # noqa: BLE001
+                _LOGGER.warning("Klevra-soittolistat: valintaa ei voitu tallentaa (%s)", type(e).__name__)
+                raise SpotifyVirhe("tallennus_ei_onnistunut") from None
+            self._muisti["itse"], self._ei_luettu = itse, False
 
     async def _kirjaa(self, **arvot):
-        self._muisti.update(arvot)
-        try:
-            await self._varasto.async_save(dict(self._muisti))
-        except Exception as e:  # noqa: BLE001 — tieto pysyy muistissa
-            _LOGGER.warning("Klevra-soittolistat: hakua ei voitu kirjata (%s)", type(e).__name__)
+        async with self._levylukko:
+            self._muisti.update(arvot)
+            if self._ei_luettu:                # levyllä voi olla omistajan «ei»: sitä ei kirjoiteta yli
+                return
+            try:
+                await self._varasto.async_save(dict(self._muisti))
+            except Exception as e:  # noqa: BLE001 — tieto pysyy muistissa
+                _LOGGER.warning("Klevra-soittolistat: hakua ei voitu kirjata (%s)", type(e).__name__)
 
     def _odota(self) -> int:
         """Sekunteja seuraavaan hakuun. Tulevaisuudessa oleva alku (kello siirtyi) ei estä."""
@@ -73,16 +111,48 @@ class Soittolistahaku:
     async def kuvaus(self) -> dict:
         await self._lataa()
         viimeksi = self._muisti.get("viimeksi")
-        return {"tila": self.tila, "viimeksi": int(viimeksi) if viimeksi else None, "uudelleen_s": self._odota(), "syy": self.syy}
+        tila, syy = ("kaynnissa", None) if self._itse_alkamassa else (self.tila, self.syy)      # lukija jää seuraamaan ja saa uudet listat
+        return {"tila": tila, "viimeksi": int(viimeksi) if viimeksi else None, "uudelleen_s": self._odota(), "syy": syy,
+                "itse": self.itse}
 
     async def synkkaa(self, tiedot, c=None) -> dict:
         s = self._s
         lupa = s._lupa()
         await self._lataa()
         await s._vahvistus("musiikki_synkkaa", tiedot)
+        if isinstance(tiedot.get("itse"), bool):
+            await self._valitse(tiedot["itse"])
+            if not tiedot["itse"]:             # pois ottaminen ei hae mitään
+                return {"aloitettu": False, "haku": await self.kuvaus()}
+        return await self._hae(lupa, c)
+
+    async def avattu(self):
+        """Soittolistat luettiin. Haku alkaa taustalla, ja lukija saa nykyiset listat heti."""
+        await self._lataa()
+        nyt = time.time()
+        vanha = not 0 <= nyt - self._muisti.get("alku", 0) < ITSE_S and (self._itse_yritys is None or not 0 <= nyt - self._itse_yritys < ITSE_S)
+        if not self.itse or not vanha or self.kesken or self._itse_alkamassa or self._s.kesken:      # omistaja liittää Spotifya juuri nyt
+            return
+        self._itse_yritys = nyt
+        self._itse_tyo = self._s._taustalle(self._itsestaan(self._s._lupa()), "klevra_soittolistahaku_itse")
+
+    async def _itsestaan(self, lupa):
+        from .spotify import SpotifyVirhe
+
+        try:
+            await self._hae(lupa, itse=True)
+        except SpotifyVirhe as e:
+            if str(e) not in _EI_VIKA:
+                self.tila, self.syy = "virhe", str(e)
+        except Exception as e:  # noqa: BLE001 — viestissä voisi olla Music Assistantin arvoja: vain laji
+            _LOGGER.warning("Klevra-soittolistat: haku itsestään ei alkanut (%s)", type(e).__name__)
+            self.tila, self.syy = "virhe", "ma_virhe"
+
+    async def _hae(self, lupa, c=None, itse=False) -> dict:
+        s = self._s
         async with s._lukko:
             lupa()
-            if self.kesken or self._odota():
+            if self.kesken or self._odota() or itse and not self.itse:      # haku on voitu ottaa pois odotuksen aikana
                 return {"aloitettu": False, "haku": await self.kuvaus()}
             from .spotify import MaYhteys, SpotifyVirhe
 
@@ -140,18 +210,23 @@ class Soittolistahaku:
 
     async def pysayta(self):
         """Integraation purku: yhteys kiinni. Alkanut haku jatkuu Music Assistantissa."""
-        if self.kesken:
-            self._tyo.cancel()
-            await asyncio.wait([self._tyo])
+        tyot = [t for t in (self._itse_tyo, self._tyo) if t is not None and not t.done()]
+        for t in tyot:
+            t.cancel()
+        if tyot:
+            await asyncio.wait(tyot)
         y, self._yhteys = self._yhteys, None
         if y is not None:
             await y.sulje()
 
 
-async def kuvaus(hass) -> dict | None:
+async def kuvaus(hass, avattu=False) -> dict | None:
     """`musiikki_soittolistat.haku`: None = hakua ei voi käynnistää tässä kodissa (kytkin pois)."""
     from . import spotify
 
     if hass.data.get(spotify.KYTKIN) is not True:
         return None
-    return await spotify.hae(hass).haku.kuvaus()
+    haku = spotify.hae(hass).haku
+    if avattu:
+        await haku.avattu()
+    return await haku.kuvaus()

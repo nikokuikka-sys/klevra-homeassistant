@@ -6,7 +6,7 @@ ingress-istunto Home Assistantin omistajalle, kuten Home Assistantin oma valikko
 
 🔴 Rajat:
   · Kytkimen takana (palvelin: `spotify_liitos: true`), oletus pois.
-  · Istunto vain omistajan juuri vahvistamasta pyynnöstä, vain Music Assistantiin, ja yhteys suljetaan heti työn jälkeen.
+  · Istunto vain omistajan juuri vahvistamasta pyynnöstä (poikkeus: soittolistojen haku avattaessa, jonka omistaja voi ottaa pois: soittolistahaku.py), vain Music Assistantiin, ja yhteys suljetaan heti työn jälkeen.
   · Vain `_sallittu`-komennot. Olemassa olevia asetuksia ei poisteta. Muutoksia on kaksi: `spotify_uudelleen` (Music Assistant tallentaa vasta
     onnistuneen lopun ja palauttaa muuten vanhan) ja Klevran kaiuttimien lisäys Spotify Connectin soittimiin. Valitut soittimet säilyvät.
   · Istunnon tunnus, osoitteet ja Spotifyn avain eivät mene lokiin, virheisiin eivätkä levylle.
@@ -268,6 +268,7 @@ class Spotify:
         self._vuoro = 0                    # kasvaa, kun kytkin menee pois: sitä ennen alkanut työ ei jatku, vaikka kytkin palaisi
         self._purettu = False
         self._lukko = asyncio.Lock()
+        self._vahvistuslukko = asyncio.Lock()
         self._nollaa("ei_kaynnissa")
 
     # ── Tila ─────────────────────────────────────────────────────────────────
@@ -319,23 +320,26 @@ class Spotify:
         nyt = time.time()
         if not -KELLOERO_S <= nyt - aika <= VAHVISTUS_S:
             raise SpotifyVirhe("vahvistus_vanhentunut")
-        try:
-            if self._vahvistukset is None:
-                from homeassistant.helpers.storage import Store
+        async with self._vahvistuslukko:      # kaksi eri vahvistusta yhtä aikaa: kumpikin luetaan takaisin omasta kirjauksestaan
+            try:
+                from .tallennus import varma
 
-                varasto = Store(self.hass, 1, VARASTO)
-                luettu = await varasto.async_load() or {}
-                if self._vahvistukset is None:        # toinen pyyntö ehti lukea sen odotuksen aikana
-                    self._varasto, self._vahvistukset = varasto, {k: v for k, v in luettu.items() if isinstance(v, (int, float))}
-            if tunniste in self._vahvistukset:
-                raise SpotifyVirhe("vahvistus_vanhentunut")
-            self._vahvistukset = {k: v for k, v in self._vahvistukset.items() if abs(nyt - v) < MUISTI_S} | {tunniste: nyt}
-            await self._varasto.async_save(dict(self._vahvistukset))
-        except SpotifyVirhe:
-            raise
-        except Exception as e:  # noqa: BLE001 — jos käyttöä ei saada kirjattua, työtä ei aloiteta
-            _LOGGER.warning("Klevra-spotify: vahvistusta ei voitu kirjata (%s)", type(e).__name__)
-            raise SpotifyVirhe("vahvistus_tarvitaan") from None
+                if self._vahvistukset is None:
+                    from homeassistant.helpers.storage import Store
+
+                    varasto = Store(self.hass, 1, VARASTO)
+                    luettu = await varasto.async_load() or {}
+                    if self._vahvistukset is None:        # toinen pyyntö ehti lukea sen odotuksen aikana
+                        self._varasto, self._vahvistukset = varasto, {k: v for k, v in luettu.items() if isinstance(v, (int, float))}
+                if tunniste in self._vahvistukset:
+                    raise SpotifyVirhe("vahvistus_vanhentunut")
+                self._vahvistukset = {k: v for k, v in self._vahvistukset.items() if abs(nyt - v) < MUISTI_S} | {tunniste: nyt}
+                await varma(self._varasto, dict(self._vahvistukset))
+            except SpotifyVirhe:
+                raise
+            except Exception as e:  # noqa: BLE001 — jos käyttöä ei saada kirjattua, työtä ei aloiteta
+                _LOGGER.warning("Klevra-spotify: vahvistusta ei voitu kirjata (%s)", type(e).__name__)
+                raise SpotifyVirhe("vahvistus_tarvitaan") from None
 
     def _oma(self, tiedot, vaihe=None):
         if not self.kesken or tiedot.get("liitos") != self.liitos:

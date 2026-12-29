@@ -14,7 +14,7 @@ from . import viisinappi as V
 from .suojatut import _kohdelista, _malli
 
 AVAIN = "klevra_kytkinkohteet"         # hass.data: KytkinKohteet (kytkinkohteet_ha.py)
-KYKY = 2                               # vastauksen `tuki`: palvelin tunnistaa ominaisuuden tästä. 2 (1.176.0) = huone, liukuva himmennys, tilanteen palautus ja monta sääntöä kerralla
+KYKY = 2                               # vastauksen `tuki`: palvelin tunnistaa ominaisuuden tästä. 2 (1.175.0) = huone, liukuva himmennys, tilanteen palautus ja monta sääntöä kerralla
 TUNNUS_ALKU = "kohde_"
 RIVI_ALKU = "klevra_" + TUNNUS_ALKU
 PALVELU = "kytkinkohde"

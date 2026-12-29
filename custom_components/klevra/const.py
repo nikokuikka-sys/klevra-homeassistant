@@ -409,9 +409,12 @@ HUONEEN_VALOT_OHITA_MAX = 50   # huoneen_valot: Varttivahdin ohitettavien valoje
 # 1.174.0 (Niko 29.12.2026 klo 10.0x, HALLINTA 138 ennallaan; 1.173.0 on ohjauspaneelin ja soiton): kytkimen kohteet (kytkinkohteet.py): painike ohjaa valoa,
 #   pistorasiaa, puhallinta tai tilannetta kodin omalla automaatiolla, sammutus itsestään ja kokeilu. Palvelin tunnistaa kyvyn vastauksen kentästä `tuki`.
 #   IKEA TRÅDFRI E1524/E1810 (klo 10.44, viisinappi.py): viisi painiketta yhdestä kanavasta komennon ja argumenttien mukaan, himmennys portaittain.
-# 1.176.0 (Niko 29.12.2026 klo 11.27, HALLINTA 138 ennallaan; 1.175.0 on päivitys laitteen palatessa): kytkimen kohteena huoneen valot, kaukosäätimen pitkä painallus
+# 1.174.0 (Niko 29.12.2026): boksin sammutus kaukosäätimestä ei hiljennä muita kaiuttimia, ja soittolistat haetaan Spotifysta avattaessa (omistaja voi ottaa haun pois).
+# 1.174.0 (Niko 29.12.2026 klo 9.58): «Päivitä, kun laite palaa» (paivitapalatessa.py): omistajan kertatilaus Shellylle,
+# joka putoaa verkosta. paivita_palatessa, paivita_palatessa_peru ja paivita_palatessa_tila.
+# 1.175.0 (Niko 29.12.2026 klo 11.27, HALLINTA 138 ennallaan): kytkimen kohteena huoneen valot, kaukosäätimen pitkä painallus
 #   liu’uttaa kirkkautta vapautukseen asti, tilannepainikkeen toinen painallus palauttaa edellisen tilan (valinta) ja monta painiketta kerralla (kytkinkohde_kirjoita_monta). `tuki` 2.
-LISAOSA_VERSIO = "1.176.0"
+LISAOSA_VERSIO = "1.175.0"
 #    HALLINTA 82 (Home 7, Home 1 18.12.2026; versionumero annetaan julkaisussa): lataus_aikataulu – laturin älylataus kotona
 #    (Shelly EVE01 HA:n kautta): virtaraja (number.*, A) ja latauskytkin (switch.*, SAMA laite) jaksoittain, enintään 6 h, palautus ja käsin-ohitus 2 h.
 #    HALLINTA 83 (Home 9, Home 1 18.12.2026; versionumero annetaan julkaisussa): ilmanvaihto_profiili – Valloxin profiili ajastimella (vallox.set_profile).
@@ -514,6 +517,9 @@ HALLINTA_TOIMINNOT = (
     "paivita_era_tila",  # erän edistyminen ja kunkin laitteen lopputulos
     "autopaivitys",        # 1.71.0 (HALLINTA 49): automaattisten päivitysten asetukset, loki ja esteet
     "autopaivitys_aseta",  # 1.71.0 (HALLINTA 49): ryhmät, ajoikkuna ja odotus (päivää)
+    "paivita_palatessa",       # 1.174.0: {entiteetti, vahvistettu} → kertatilaus: Shelly päivitetään, kun se palaa verkkoon (paivitapalatessa.py)
+    "paivita_palatessa_peru",  # 1.174.0: {entiteetti}
+    "paivita_palatessa_tila",  # 1.174.0: {tilaukset}
     "sovellukset",     # luettelon sovellusten (entiset lisäosat) tila
     "asenna_sovellus", # asenna ja käynnistä luettelon sovellus
     "varmuuskopio",    # luo varmuuskopio nyt
@@ -803,7 +809,7 @@ HALLINTA_TOIMINNOT = (
     "spotify_aloita",         # {vahvistettu, vahvistettu_aika} → {spotify: tila}
     "spotify_uudelleen",      # {vahvistettu, vahvistettu_aika, vahvistus_id} → {spotify: tila}; olemassa oleva lähde uudelleen Soloistilla
     "spotify_connect",        # {vahvistettu, vahvistettu_aika, vahvistus_id} → {spotify: tila}; Klevran kaiuttimet Spotify-sovelluksen laitelistaan
-    "musiikki_synkkaa",       # {vahvistettu, vahvistettu_aika, vahvistus_id} → {soittolistahaku: {aloitettu, haku}}; Spotifyn soittolistat heti, enintään kerran 5 minuutissa
+    "musiikki_synkkaa",       # {vahvistettu, vahvistettu_aika, vahvistus_id, itse?} → {soittolistahaku: {aloitettu, haku}}; Spotifyn soittolistat heti, enintään kerran 5 minuutissa
     "spotify_tila",           # {} → {spotify: tila}; vain luku
     "spotify_jatka",          # {liitos, lupa: true} | {liitos, syote: {julkinen, sinetti}} → {spotify: tila}; avain vain salattuna
     "spotify_peru",           # {liitos} → {spotify: tila}
@@ -865,7 +871,7 @@ HALLINTA_TOIMINNOT = (
     "kytkinkohteet",          # {tilanteet?} → {kytkinkohteet: {tuki, kohteet, tilanteet, saannot}} (vain luku, 1.174.0)
     "kytkinkohde_saannot",    # {} → pelkät säännöt (vain luku)
     "kytkinkohde_kirjoita",   # {nimi, laukaisimet: [{laite_id, kanava, komento, teko}], kohde | tilanne + tilanteen_sisalto, sammuu_min?, kosteus_jatkaa?, korvaa?}
-    "kytkinkohde_kirjoita_monta",  # {saannot: [sama kuin kirjoita, 1–8], korvaa?}: kaikki tai ei mitään (1.176.0)
+    "kytkinkohde_kirjoita_monta",  # {saannot: [sama kuin kirjoita, 1–8], korvaa?}: kaikki tai ei mitään (1.175.0)
     "kytkinkohde_tilanne",    # {id, tilanne | null}: tilanteen uusi sisältö, jos jokin painike ajaa sitä
     "kytkinkohde_kokeile",    # sama kuin kirjoita: minuutin kokeilu, laite palaa entiseen tilaansa
     "kytkinkohde_kokeile_tila",

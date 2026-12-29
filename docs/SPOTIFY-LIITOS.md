@@ -244,9 +244,14 @@ olevat Spotify-lähteet ja vain soittolistat. Komento vaatii hallinnoijan oikeud
 omistajan vahvistus ja yhteyden rajat ovat samat kuin liitoksella. Spotifyyn ei kirjoiteta mitään.
 
 - **Enintään kerran 5 minuutissa**, myös uudelleenkäynnistyksen yli. Liian aikainen tai kesken oleva pyyntö palauttaa tilan ja `aloitettu: false`.
+- **Haku avattaessa** (Niko 29.12.2026): koti hakee listat itse taustalla, kun `musiikki_soittolistat` luetaan, enintään puolen tunnin välein. Oletus päällä, mutta vain
+  kodissa, jossa liitos on sallittu (palvelimen `KLEVRA_SPOTIFY_LIITOS_KODIT`). Lukija saa nykyiset listat heti, ja `tila` on `kaynnissa`, kunnes haku on ohi. Omistaja ottaa haun
+  pois kentällä `itse: false` samassa vahvistetussa pyynnössä ja takaisin kentällä `itse: true`. Valinta säilyy uudelleenkäynnistyksen yli. Jos valintaa ei voi lukea, koti ei hae itse, ja jos sitä ei voi
+  tallentaa, vastaus on `tallennus_ei_onnistunut` ja vanha valinta jää voimaan. Haku ei ala, kun Spotifyn liitos on kesken, eikä Klevran tuen tai vieraan luvusta (`ei_hakua: true`).
+  Koti, jossa ei voi hakea lainkaan (Spotify, omistaja tai hänen tunnuksensa puuttuu, tai Music Assistantin versiota ei tueta), ei näytä avaajalle virhettä.
 - Eteneminen luetaan `musiikki_soittolistat`-vastauksen kentästä `haku`. `null` = hakua ei voi käynnistää (kytkin on pois tai koti on rajattu).
 
-`haku`: `{"tila": "ei_tiedossa" | "kaynnissa" | "valmis" | "virhe", "viimeksi": 1798460000 | null, "uudelleen_s": 0, "syy": null}`.
+`haku`: `{"tila": "ei_tiedossa" | "kaynnissa" | "valmis" | "virhe", "viimeksi": 1798460000 | null, "uudelleen_s": 0, "syy": null, "itse": true}`.
 `viimeksi` on viimeisin tällä toiminnolla onnistunut haku (Unix-sekunnit). Music Assistantin omien hakujen aikaa integraation tunnus ei näe, joten sovellus
 ei saa väittää, että listoja ei ole haettu sen jälkeen. `uudelleen_s` kertoo, milloin uusi haku on sallittu.
 Syyt: luvun 5 hylkäykset sekä `soittolistahaku_pois` (soittolistojen haku on otettu pois Music Assistantissa). Kentässä `syy`: `aikaraja` (seuranta päättyi

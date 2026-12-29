@@ -1,4 +1,4 @@
-"""🎛️ Kaukosäädin tilanteille ja himmennykseen (Niko 29.12.2026 klo 11.27, lisäosa 1.176.0): huoneen valot, liukuva himmennys, tilanteen palautus ja valmis pohja. Keksityt laitteet."""
+"""🎛️ Kaukosäädin tilanteille ja himmennykseen (Niko 29.12.2026 klo 11.27, lisäosa 1.175.0): huoneen valot, liukuva himmennys, tilanteen palautus ja valmis pohja. Keksityt laitteet."""
 import asyncio
 
 import pytest

@@ -59,6 +59,11 @@ def _osuu(ryhma, idt):
     return any(yksi(x) for x in idt) or any(f" {l} " in teksti for l in ryhma["lauseet"])
 
 
+def valosana(nimi):
+    """Kertooko nimi, että laite on valo? Puhdas."""
+    return SANAT is not None and _osuu(SANAT["valo"], sanat("", nimi))
+
+
 def nimen_kielto(eid, nimi="", valoksi=False):
     """"a", "b" tai None. Kytkimellä a kieltää aina ja b, ellei käyttäjä ole merkinnyt kytkintä valoksi. 🔴 Kytkimen nimessä oleva valosana ei salli
     mitään: «Kiuas ja valot» sammuttaisi kiukaan. Valolla a kieltää, ellei nimessä ole valosanaa, eikä b kiellä. Puhdas."""
