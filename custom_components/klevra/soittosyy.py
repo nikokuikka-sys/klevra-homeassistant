@@ -23,6 +23,7 @@ from collections import deque
 from datetime import datetime
 
 from . import musiikki
+from .peruutus import vastaus
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -210,7 +211,7 @@ def moottorin_kuvaus(raportti) -> dict:
 async def _kysy(mass, komento, **tiedot):
     try:
         async with asyncio.timeout(HAKU_S):
-            return await mass.send_command(komento, **tiedot)
+            return await vastaus(mass.send_command(komento, **tiedot))
     except Exception as e:  # noqa: BLE001 — syy jää tuntemattomaksi
         _LOGGER.debug("Klevra-soitto: Music Assistantin tilaa ei saatu (%s)", type(e).__name__)
         return None

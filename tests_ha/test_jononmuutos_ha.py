@@ -19,11 +19,15 @@ def koti(hass, monkeypatch):
     e.add_to_hass(hass)
     reg = er.async_get(hass)
     kei, piilo = (reg.async_get_or_create("media_player", "music_assistant", x, suggested_object_id=x, config_entry=e).entity_id for x in ("keittio", "piilo"))
-    k = N(kei=kei, piilo=piilo, jono=list("abcdef"), q={"queue_id": "q1", "current_index": 1, "index_in_buffer": 2, "last_locked_index": 2, "items": 6}, kutsut=[],
+    k = N(kei=kei, piilo=piilo, jono=list("abcdef"), q={"queue_id": "q1", "current_index": 1, "index_in_buffer": 2, "last_locked_index": 2, "items": 6}, kutsut=[], katko=None,
           vienti=VIENTI, uusi=lambda t: {"item_id": "9", "name": t["name"]})
 
     async def komento(nimi, **t):
         k.kutsut.append((nimi, t))
+        if nimi == k.katko:                  # music_assistant_client peruu odottavat vastaukset, kun yhteys katkeaa
+            f = asyncio.get_running_loop().create_future()
+            asyncio.get_running_loop().call_soon(f.cancel)
+            await f
         if nimi == "player_queues/get":
             assert t == {"queue_id": "q1"}
             return k.q
@@ -139,6 +143,19 @@ async def test_jono_kertoo_varatut(koti):
     koti.q["queue_id"] = "q1"
     koti.q["last_locked_index"] = 1
     assert (await lue(raja=100))["varattu"] == 0
+
+
+async def test_yhteys_katkeaa(koti):
+    """🔴 Siirto tai uusi lista on voinut mennä perille. Jono näkyy silti."""
+    koti.katko = "player_queues/move_item"
+    assert await koti.aja("siirra", tunnus="f", jalkeen=None) == "ei_varmaa"
+    koti.katko = "music/playlists/create_playlist"
+    assert await koti.aja("tallenna", nimi="Uusi") == "ei_varmaa" and len(koti.nimet("create_playlist")) == 1
+    koti.katko = "player_queues/add_to_playlist"
+    assert (await koti.aja("tallenna", nimi="Toinen"))["tulos"] == "lista_tehty"
+    koti.katko = "player_queues/get"
+    v = await koti.aja("", toiminto="musiikki_jono", raja=5)
+    assert v["varattu"] is None and v["seuraavat"]
 
 
 async def test_oma_kaista():

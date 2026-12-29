@@ -23,6 +23,7 @@ from collections import deque
 
 from .const import MEDIA_URI
 from .hallinta import tarkista_kentat
+from .peruutus import vastaus
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -268,7 +269,7 @@ class Soittovuoro:
         """Soita jonossa oleva kappale. Jono on se, jonka Home Assistant näyttää soittimella (ryhmässä johtajan)."""
         eid = tiedot["entity_id"]
         q = (await self.hass.services.async_call(MA, "get_queue", {"entity_id": eid}, blocking=True, return_response=True) or {}).get(eid) or {}
-        await self.mass(eid).send_command("player_queues/play_index", queue_id=q["queue_id"], index=tiedot["tunnus"])
+        await vastaus(self.mass(eid).send_command("player_queues/play_index", queue_id=q["queue_id"], index=tiedot["tunnus"]))
 
     async def soita(self, eid, tiedot, laheta, jaettu, ika_s=None, tunnus=None, ilmoita=lambda: None, valittu=False, soitto=None):
         """Soita ja odota vastausta. `laheta(tiedot)` ajaa palvelun loppuun. Palauttaa tuloksen; soiton oma virhe heitetään.
@@ -355,7 +356,7 @@ class Soittovuoro:
             if eid is None:
                 return None
             async with asyncio.timeout(ODOTUS_S):
-                await mass.send_command("player_queues/stop", queue_id=jono)
+                await vastaus(mass.send_command("player_queues/stop", queue_id=jono))
             _LOGGER.info("Klevra: Spotify siirtyi toiseen soittimeen")
             return eid
         except Exception as e:  # noqa: BLE001 — alkuperäinen virhe kerrotaan

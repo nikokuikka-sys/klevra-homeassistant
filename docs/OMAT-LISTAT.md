@@ -14,7 +14,7 @@ Niko 29.12.2026 klo 10.45: «Rakenna Media mallikuvien mukaan», osa C. Koodi: `
 
 - 🔴 **Spotifyyn kirjoitetaan vain kodissa, jossa Spotify-liitos on sallittu.** Muualla näkyvät vain Music Assistantin omat listat. Suosikkia ei silloin voi lisätä, jos kodissa on Spotify-lähde, koska Music Assistant veisi sen tykättyihin.
 - **Oikeudet (Music Assistant 2.11.2):** `library.write`, joka integraation tunnuksella on. Spotifyn `playlist-modify-public`, `playlist-modify-private` ja `user-library-modify` kuuluvat Music Assistantin tavalliseen kirjautumiseen.
-- **Uusi lista** tehdään Spotifyyn. Jos Spotify kieltäytyy, lista tehdään Music Assistantiin, ja `spotify` kertoo syyn. 🔴 Jos yhteys katkesi, tulos on `ei_varmaa` eikä toista listaa tehdä: ensimmäinen on voinut syntyä.
+- **Uusi lista** tehdään Spotifyyn. Jos Spotify kieltäytyy, lista tehdään Music Assistantiin, ja `spotify` kertoo syyn. 🔴 Varalista tehdään vain, kun Spotify varmasti kieltäytyi. Muussa virheessä tulos on `ei_varmaa` eikä toista listaa tehdä: ensimmäinen on voinut syntyä. Jos Spotify-tilejä on monta, lista menee ensimmäiselle.
 - **Tykkäyksen vienti Spotifyyn** tapahtuu Music Assistantissa taustalla, eikä se kerro epäonnistumista. Vastaus kertoo siksi lähteen tilan.
 - **Kappaleiden määrää** Music Assistant ei kerro lukematta koko listaa, joten sitä ei ole vastauksessa.
 

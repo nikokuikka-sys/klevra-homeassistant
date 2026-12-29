@@ -18,6 +18,7 @@ import logging
 
 from . import kauppa, musiikki, spotify
 from .radiotauko import LAHDE, uri
+from .peruutus import vastaus
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -132,14 +133,14 @@ async def lue(hass):
         return _kuvaus(True, "ei_kaytossa")
     try:
         async with asyncio.timeout(LUETTELO_S):
-            suomi = await mass.send_command("music/browse", path=SUOMI)
+            suomi = await vastaus(mass.send_command("music/browse", path=SUOMI))
     except Exception as e:  # noqa: BLE001 — virheen tekstissä voi olla osoite
         _LOGGER.info("Klevra-radio: kanavaluettelo ei vastannut (%s)", type(e).__name__)
         return _kuvaus(True, "luettelo_ei_vastaa")
     try:
         async with asyncio.timeout(LUETTELO_S):
             # Suoraa lähetystä ei kuunnella «loppuun»: ilman fully_played_only-kenttää lista olisi aina tyhjä.
-            soitetut = await mass.send_command("music/recently_played_items", limit=30, media_types=["radio"], fully_played_only=False)
+            soitetut = await vastaus(mass.send_command("music/recently_played_items", limit=30, media_types=["radio"], fully_played_only=False))
     except Exception as e:  # noqa: BLE001 — lisätieto ei kaada luetteloa
         _LOGGER.info("Klevra-radio: viimeksi kuunnellut puuttuvat (%s)", type(e).__name__)
         soitetut = []

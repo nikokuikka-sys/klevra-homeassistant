@@ -56,7 +56,7 @@ class Jono(O.Kirjasto):
         if self.mass is None:
             raise HakuVirhe("musiikki_ei_valmis")
         eid = s.johtaja(eid, jaettu or (lambda _e: True))
-        v = await self.hass.services.async_call("music_assistant", "get_queue", {"entity_id": eid}, blocking=True, return_response=True)
+        v = await O.vastaus(self.hass.services.async_call("music_assistant", "get_queue", {"entity_id": eid}, blocking=True, return_response=True))
         q = ((v or {}).get(eid) or {}).get("queue_id")
         if not isinstance(q, str) or not q:
             raise HakuVirhe("jono_tyhja")
@@ -66,24 +66,24 @@ class Jono(O.Kirjasto):
         tunnus, jalkeen = tiedot.get("tunnus"), tiedot.get("jalkeen")
         if not all(isinstance(x, str) and TUNNUS.match(x) for x in (tunnus, *([] if jalkeen is None else [jalkeen]))):
             raise HakuVirhe("kappale_ei_jonossa")
-        q = await self.mass.send_command("player_queues/get", queue_id=jono) or {}
+        q = await self._ma("player_queues/get", queue_id=jono) or {}
         alku = q["current_index"] if isinstance(q.get("current_index"), int) else 0
-        rivit = await self.mass.send_command("player_queues/items", queue_id=jono, limit=JONO_ENINTAAN, offset=alku)
+        rivit = await self._ma("player_queues/items", queue_id=jono, limit=JONO_ENINTAAN, offset=alku)
         n = siirto([x.get("queue_item_id") for x in rivit or [] if isinstance(x, dict)], alku, tunnus, jalkeen, lukittu(q))
         if n:                                    # 🔴 0 tarkoittaisi Music Assistantille «ensimmäiseksi»
-            await self.mass.send_command("player_queues/move_item", queue_id=jono, queue_item_id=tunnus, pos_shift=n)
+            await self._ma("player_queues/move_item", queue_id=jono, queue_item_id=tunnus, pos_shift=n)
         return {"siirretty": n != 0}
 
     async def tallenna(self, jono, nimi):
         nimi = O.nimeksi(nimi)
-        if not (await self.mass.send_command("player_queues/get", queue_id=jono) or {}).get("items"):
+        if not (await self._ma("player_queues/get", queue_id=jono) or {}).get("items"):
             raise HakuVirhe("jono_tyhja")
         await self._avaa()
         await self.uusi_nimi(nimi)
         lista, tila = await self._luo(nimi)
         tulos = {"tulos": "lista_tehty"}
         try:
-            tulos = await self._seuraa(await self.mass.send_command("player_queues/add_to_playlist", queue_id=jono, db_playlist_id=O.LISTA.match(lista["uri"]).group(1)))
+            tulos = await self._seuraa(await self._ma("player_queues/add_to_playlist", queue_id=jono, db_playlist_id=O.LISTA.match(lista["uri"]).group(1)))
         except Exception:  # noqa: BLE001 — lista on jo olemassa, ja se kerrotaan
             pass
         return {"maara": None, **tulos, "lista": lista, "spotify": tila}

@@ -19,6 +19,7 @@ import time
 from urllib.parse import urlsplit
 
 from .const import MEDIA_URI
+from .peruutus import vastaus
 
 MA = "music_assistant"
 HAKU_MIN, HAKU_MAX, RAJA_MAX, SEURAAVIA, JONOA_ENINTAAN = 2, 80, 25, 20, 100
@@ -213,9 +214,9 @@ class Tuoreus:
         r_haku = "virhe"
         try:
             async with asyncio.timeout(TUORE_S):
-                uusi = await mass.send_command("music/playlists/playlist_tracks", **kysymys, force_refresh=True)
+                uusi = await vastaus(mass.send_command("music/playlists/playlist_tracks", **kysymys, force_refresh=True))
                 # Kesken jäänyttä hakua Music Assistant ei tallenna: silloin seuraava luku antaisi yhä vanhan.
-                luettu = await mass.send_command("music/playlists/playlist_tracks", **kysymys)
+                luettu = await vastaus(mass.send_command("music/playlists/playlist_tracks", **kysymys))
             if isinstance(uusi, list) and _osoitteet(uusi) == _osoitteet(luettu):
                 r["haettu"], r_haku = time.time(), "valmis"
         except Exception:  # noqa: BLE001 — virheessä voi olla listan nimi. Vanha sisältö jää näkyviin.
@@ -242,7 +243,7 @@ async def lista(hass, tiedot):
     lahde, laji, tunnus = osat.groups()
     try:
         async with asyncio.timeout(LISTA_S):
-            v = await m.runtime_data.mass.send_command(f"music/{laji}s/{laji}_tracks", item_id=tunnus, provider_instance_id_or_domain=lahde, limit=raja + 1, offset=alku)
+            v = await vastaus(m.runtime_data.mass.send_command(f"music/{laji}s/{laji}_tracks", item_id=tunnus, provider_instance_id_or_domain=lahde, limit=raja + 1, offset=alku))
     except Exception as e:  # noqa: BLE001 — virheessä voi olla listan nimi
         raise HakuVirhe("lista_ei_loydy" if getattr(e, "error_code", None) == 2 else "music_assistant_virhe") from None
     v = v if isinstance(v, list) else []
@@ -263,7 +264,7 @@ async def _varattu(hass, q, nyt):
     from .jononmuutos import lukittu
 
     try:
-        v = await _merkinta(hass).runtime_data.mass.send_command("player_queues/get", queue_id=q["queue_id"])
+        v = await vastaus(_merkinta(hass).runtime_data.mass.send_command("player_queues/get", queue_id=q["queue_id"]))
         return max(0, lukittu(v) - nyt) if isinstance(nyt, int) else 0
     except Exception:  # noqa: BLE001 — järjestys jää näkyviin, ja siirto kertoo itse esteen
         return None
