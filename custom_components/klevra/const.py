@@ -409,6 +409,9 @@ HUONEEN_VALOT_OHITA_MAX = 50   # huoneen_valot: Varttivahdin ohitettavien valoje
 # 1.174.0 (Niko 29.12.2026 klo 10.0x, HALLINTA 138 ennallaan; 1.173.0 on ohjauspaneelin ja soiton): kytkimen kohteet (kytkinkohteet.py): painike ohjaa valoa,
 #   pistorasiaa, puhallinta tai tilannetta kodin omalla automaatiolla, sammutus itsestään ja kokeilu. Palvelin tunnistaa kyvyn vastauksen kentästä `tuki`.
 #   IKEA TRÅDFRI E1524/E1810 (klo 10.44, viisinappi.py): viisi painiketta yhdestä kanavasta komennon ja argumenttien mukaan, himmennys portaittain.
+# 1.174.0 (Niko 29.12.2026): boksin sammutus kaukosäätimestä ei hiljennä muita kaiuttimia, ja soittolistat haetaan Spotifysta avattaessa (omistaja voi ottaa haun pois).
+# 1.174.0 (Niko 29.12.2026 klo 9.58): «Päivitä, kun laite palaa» (paivitapalatessa.py): omistajan kertatilaus Shellylle,
+# joka putoaa verkosta. paivita_palatessa, paivita_palatessa_peru ja paivita_palatessa_tila.
 LISAOSA_VERSIO = "1.174.0"
 #    HALLINTA 82 (Home 7, Home 1 18.12.2026; versionumero annetaan julkaisussa): lataus_aikataulu – laturin älylataus kotona
 #    (Shelly EVE01 HA:n kautta): virtaraja (number.*, A) ja latauskytkin (switch.*, SAMA laite) jaksoittain, enintään 6 h, palautus ja käsin-ohitus 2 h.
@@ -512,6 +515,9 @@ HALLINTA_TOIMINNOT = (
     "paivita_era_tila",  # erän edistyminen ja kunkin laitteen lopputulos
     "autopaivitys",        # 1.71.0 (HALLINTA 49): automaattisten päivitysten asetukset, loki ja esteet
     "autopaivitys_aseta",  # 1.71.0 (HALLINTA 49): ryhmät, ajoikkuna ja odotus (päivää)
+    "paivita_palatessa",       # 1.174.0: {entiteetti, vahvistettu} → kertatilaus: Shelly päivitetään, kun se palaa verkkoon (paivitapalatessa.py)
+    "paivita_palatessa_peru",  # 1.174.0: {entiteetti}
+    "paivita_palatessa_tila",  # 1.174.0: {tilaukset}
     "sovellukset",     # luettelon sovellusten (entiset lisäosat) tila
     "asenna_sovellus", # asenna ja käynnistä luettelon sovellus
     "varmuuskopio",    # luo varmuuskopio nyt

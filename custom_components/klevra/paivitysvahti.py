@@ -12,12 +12,15 @@ Kaksi osaa:
 """
 from __future__ import annotations
 
+import logging
 import itertools
 import json
 import re
 import time
 
 from .const import ETENEMINEN, LISAOSA_VERSIO, OMAT_REPOT
+
+_LOGGER = logging.getLogger(__name__)
 
 PAIVITYS_AVAIN = "klevra_paivitysvahti"
 TIIVISTELMA_MAX = 500
@@ -225,6 +228,8 @@ def oikaise_oma(r: dict, kaytossa: str = LISAOSA_VERSIO, levylla=None) -> dict:
 
 def lue_rivit(hass, tulokset=None, levylla=None) -> list:
     """Kodin kaikki update-entiteetit riveiksi (rekisterit: alusta, laite, huone, laitteen entiteetit)."""
+    from .paivitapalatessa import estetty_paivitys
+
     er = dr = ar = None
     try:
         from homeassistant.helpers import area_registry, device_registry, entity_registry
@@ -253,6 +258,12 @@ def lue_rivit(hass, tulokset=None, levylla=None) -> list:
         except Exception:  # noqa: BLE001 — rivi näytetään ilman laitetietoja
             pass
         r = oikaise_oma(rivi(eid, st.state, dict(st.attributes), alusta, laite, huone, entiteetit), levylla=levylla)
+        # 🔴 Shellyn 2.2.0 vaihtaisi laitteen tunnuksen: ei tarjota, ei ilmoiteta eikä asenneta yöllä (paivitapalatessa.estetty_paivitys).
+        try:
+            if er is not None and r["saatavilla"] and estetty_paivitys(hass, eid, r["uusin"]):
+                r.update(saatavilla=False, ohitettavissa=False, estetty="versio_estetty")
+        except Exception as e:  # noqa: BLE001 — muut rivit näytetään silti
+            _LOGGER.warning("Klevra: päivityksen estoa ei voitu tarkistaa (%s)", type(e).__name__)
         asennus = tulokset.hae(eid) if tulokset is not None else None
         # Ennen uudelleenkäynnistystä epäonnistunut koskee vain sitä versiota, jota yhä tarjotaan.
         if asennus is not None and not (asennus.get("palautettu") and asennus["tila"] == "epaonnistui"

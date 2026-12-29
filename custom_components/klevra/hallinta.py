@@ -6375,6 +6375,10 @@ class Hallinta:
                 return await self._paivita_hacs(repo)
         if st.state != "on" or oma_ajan_tasalla(*oma):
             raise Hylatty("ei_paivitettavaa")
+        from .paivitapalatessa import estetty_paivitys
+
+        if estetty_paivitys(self.hass, eid, st.attributes.get("latest_version")):
+            raise Hylatty("versio_estetty")
         data = {"entity_id": eid}
         # 🔴 Entiteetti, joka ei tue asennusta (INSTALL = 1), ei asennu: virhe heti, ei «aloitettu». Puuttuva tieto ei estä.
         sf = st.attributes.get("supported_features")
@@ -6408,16 +6412,17 @@ class Hallinta:
             return luo(coro, nimi)
         return asyncio.get_running_loop().create_task(coro)
 
-    async def _asenna(self, eid, data):
+    async def _asenna(self, eid, data, ennen=None):
         """Yksi asennus loppuun: palvelukutsu (blocking), sitten odotetaan, että asennettu versio on tavoite. Tallentaa tuloksen.
 
+        `ennen` = viimeinen tarkistus juuri ennen komentoa (vuoron odotuksen jälkeen): syykoodi estää asennuksen.
         🔴 ONNISTUI VASTA KUN VERSIO VAIHTUI. Palvelukutsun palaaminen ei vielä todista mitään: Shelly käynnistyy OTA:n jälkeen uudelleen
         ja ilmoittaa uuden version vasta kun se on taas verkossa. Aikaraja ja virheet kirjataan syykoodina (ei poikkeuksen tekstiä)."""
         from . import paivitystulos as PT
 
         tulokset = self._paivitystulokset()
         try:
-            await self._vuorollaan(eid, self._asenna_odota, data, tulokset, PT)
+            await self._vuorollaan(eid, self._asenna_odota, data, tulokset, PT, ennen)
         except asyncio.CancelledError:
             # 🔴 Taustatehtävä peruttiin (HA sammuu tai integraatio ladataan uudelleen): tila ei jää «käynnissä»-arvoon.
             tulokset.loppu(eid, False, "peruttu", time.time())
@@ -6449,11 +6454,17 @@ class Hallinta:
                 tulokset.odottaa(eid, True, time.time())
                 await asyncio.sleep(PT.KOPIO_VALI_S)
 
-    async def _asenna_odota(self, eid, data, tulokset, PT):
+    async def _asenna_odota(self, eid, data, tulokset, PT, ennen=None):
         tavoite = (tulokset.hae(eid) or {}).get("tavoite")
         st = self.hass.states.get(eid)
         if st is not None and tavoite is not None and str(st.attributes.get("installed_version")) == tavoite:
             tulokset.loppu(eid, True, None, time.time(), tavoite)           # päivittyi muualta, kun tämä odotti vuoroaan
+            return
+        from .paivitapalatessa import estetty_paivitys
+
+        este = "versio_estetty" if estetty_paivitys(self.hass, eid, tavoite) else ennen() if ennen is not None else None
+        if este:
+            tulokset.loppu(eid, False, este, time.time())
             return
         try:
             if data.get("backup"):
@@ -6647,6 +6658,29 @@ class Hallinta:
             return {"autopaivitys": await self._autopaivitys_olio().aseta(tiedot)}
         except AsetusVirhe as e:
             raise Hylatty(str(e)) from None
+
+    async def _paivita_palatessa_kutsu(self, nimi, *a):
+        from . import paivitapalatessa as PP
+
+        p = PP.hae(self.hass)
+        if p is None:
+            raise Hylatty("autopaivitys_ei_kaytossa")
+        if a and self.jaettu is not None and not self.jaettu(str(a[0].get("entiteetti") or "")):
+            raise Hylatty("laite_ei_jaettu")
+        try:
+            v = await getattr(p, nimi)(*a) if a else {"tilaukset": p.kuvaus()}
+            return {"tilaukset": [t for t in v["tilaukset"] if self.jaettu is None or self.jaettu(t["entiteetti"])]}
+        except PP.TilausVirhe as e:
+            raise Hylatty(str(e)) from None
+
+    async def _paivita_palatessa(self, tiedot):
+        return await self._paivita_palatessa_kutsu("tilaa", tiedot)
+
+    async def _paivita_palatessa_peru(self, tiedot):
+        return await self._paivita_palatessa_kutsu("peru", tiedot)
+
+    async def _paivita_palatessa_tila(self, _tiedot):
+        return await self._paivita_palatessa_kutsu("kuvaus")
 
     async def _paivita_ohita(self, tiedot):
         """⬆️ 1.71.0: «Ohita tämä versio» → update.skip. Vain update-entiteetti, jolla on päivitys saatavilla."""
