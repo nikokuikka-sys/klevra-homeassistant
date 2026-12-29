@@ -43,14 +43,15 @@ def tiivista(kooste, laite_id, laite_isannasta) -> dict:
         tapahtuma = str(t.get("tapahtuma") or "")
         if not (tapahtuma.startswith("input.") or tapahtuma.startswith(("btn", "shortpush", "longpush"))):
             continue   # vain painikkeen tai tulon toiminnot
-        for k in t.get("kohteet") or []:
+        for k in t.get("kohteet") or [{}]:   # osoitetta ei voi lukea: toiminto on silti olemassa
             kohde = laite_isannasta(k.get("isanta"))
             suorat.append({"tulo": t.get("cid") if isinstance(t.get("cid"), int) else None, "kohde": kohde or "muu",
                            "kanava": _kanava(k.get("parametrit"), k.get("metodi")) if kohde else None})
     return {
         "laite_id": laite_id,
         "gen": kooste.get("gen") if isinstance(kooste.get("gen"), int) else None,
-        "tulot": [{"id": i["id"], "tyyppi": i.get("tyyppi") if i.get("tyyppi") in ("button", "switch", "analog", "count") else None, "pois": i.get("kaytossa") is False}
+        "tulot": [{"id": i["id"], "tyyppi": i.get("tyyppi") if i.get("tyyppi") in ("button", "switch", "analog", "count") else None, "pois": i.get("kaytossa") is False,
+                   **({"kaanteinen": i["kaanteinen"]} if isinstance(i.get("kaanteinen"), bool) else {})}
                   for i in kooste.get("inputit") or []],
         "releet": [{"id": k["id"], "in_mode": k.get("in_mode") if isinstance(k.get("in_mode"), str) and k["in_mode"].isidentifier() and len(k["in_mode"]) <= 20 else None}
                    for k in kooste.get("kytkimet") or []],

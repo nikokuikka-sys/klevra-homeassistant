@@ -137,3 +137,22 @@ def test_toiminto_lukee_vain():
 def test_rekisteroity_ja_versio():
     assert "shelly_asetukset" in const.HALLINTA_TOIMINNOT and const.HALLINTA_VERSIO >= 68
     assert hasattr(hallinta.Hallinta, "_shelly_asetukset")
+
+
+def test_tulon_kaanteisyys_luetaan():
+    k = SA.rpc_kooste("x", "m", 2, None, None, {"input:0": {"type": "button", "invert": True}, "input:1": {"type": "button", "invert": False}, "input:2": {"type": "button"}}, None)
+    assert [i.get("kaanteinen", "puuttuu") for i in k["inputit"]] == [True, False, "puuttuu"]
+    t = _lataa("shellytulot").tiivista(k, "l", lambda x: None)
+    assert [i.get("kaanteinen", "puuttuu") for i in t["tulot"]] == [True, False, "puuttuu"]
+
+
+def test_toiminto_jonka_osoitetta_ei_voi_lukea_nakyy():
+    k = SA.rpc_kooste("x", "m", 2, None, None, {}, {"hooks": [{"id": 1, "cid": 0, "enable": True, "event": "input.button_push", "urls": ["${status}"]}]})
+    assert k["toiminnot"][0]["kohteet"] == [] and k["toiminnot"][0]["muita_parametreja"] is True
+    assert _lataa("shellytulot").tiivista(k, "l", lambda x: None)["suorat"] == [{"tulo": 0, "kohde": "muu", "kanava": None}]
+
+
+def test_poissa_oleva_laite_kertoo_tunnuksen_ja_osoitteen():
+    e = types.SimpleNamespace(title="Rele", unique_id="A8:03:2A:B1:23:45", data={"host": "192.168.7.41", "password": "salainen"})
+    assert SA.ohitettu(e, "ei_yhteytta") == {"nimi": "Rele", "syy": "ei_yhteytta", "mac": "a8032ab12345", "ip": "192.168.7.41"}
+    assert SA.ohitettu(types.SimpleNamespace(title="X"), "s") == {"nimi": "X", "syy": "s", "mac": None, "ip": None}

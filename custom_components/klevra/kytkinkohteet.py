@@ -10,7 +10,7 @@ import hashlib
 import re
 import time
 
-from . import viisinappi as V
+from . import kytkinoppi as O, viisinappi as V
 from .suojatut import _kohdelista, _malli
 
 AVAIN = "klevra_kytkinkohteet"         # hass.data: KytkinKohteet (kytkinkohteet_ha.py)
@@ -86,7 +86,7 @@ def tunnus(laukaisin):
     return TUNNUS_ALKU + hashlib.sha256(repr(x).encode()).hexdigest()[:16]
 
 
-def _laukaisin(x, ieee, tarjoaa):
+def _laukaisin(x, ieee, tarjoaa, oppi=lambda _l, _p, _t: None):
     if not isinstance(x, dict) or x.get("teko") not in TEOT:
         raise KohdeVirhe("laukaisin_ei_kelpaa")
     if x.get("entity_id") is not None:
@@ -98,6 +98,11 @@ def _laukaisin(x, ieee, tarjoaa):
     k, c = x.get("kanava"), x.get("komento")
     if not i or not IEEE.fullmatch(i):
         raise KohdeVirhe("kytkinta_ei_loydy")
+    if isinstance(x.get("painike"), str) and O.NAPPI.fullmatch(x["painike"]):        # omistajan opettama painike (kytkinoppi.py)
+        o = oppi(x["laite_id"], x["painike"], x.get("tapa"))
+        if o is None:
+            raise KohdeVirhe("laukaisin_ei_kelpaa")
+        return {"ieee": i, "painike": x["painike"], "tapa": x["tapa"], "laite": None, **o, "teko": x["teko"]}
     if x.get("painike") is not None:        # IKEAn viisipainikkeinen: painike komennosta ja argumenteista
         e = (x["painike"], x.get("tapa")) if isinstance(x["painike"], str) and isinstance(x.get("tapa"), str) else None
         if e is None or V.laukaisin(*e) is None:
@@ -113,13 +118,13 @@ def sama_painike(a, b):
         a.get("tyyppi") == b.get("tyyppi") or a.get("tyyppi") is None or b.get("tyyppi") is None)
 
 
-def tarkista(t, ieee=lambda _l: None, tarjoaa=lambda _l, _e: False):
+def tarkista(t, ieee=lambda _l: None, tarjoaa=lambda _l, _e: False, oppi=lambda _l, _p, _t: None):
     """Palvelimen pyyntö → sääntö tai KohdeVirhe. `ieee(laite_id)` = Zigbee-osoite laiterekisteristä, `tarjoaa(laite_id, (type, subtype))` = onko laitteella tämä laitelaukaisin. Puhdas."""
     t = t if isinstance(t, dict) else {}
     l = t.get("laukaisimet")
     if not isinstance(l, list) or not 1 <= len(l) <= 2:
         raise KohdeVirhe("laukaisin_ei_kelpaa")
-    l = [_laukaisin(x, ieee, tarjoaa) for x in l]
+    l = [_laukaisin(x, ieee, tarjoaa, oppi) for x in l]
     if len(l) == 2 and (sama_painike(*l) or {x["teko"] for x in l} not in PARIT):
         raise KohdeVirhe("laukaisin_ei_kelpaa")
     kohde, tilanne = t.get("kohde"), t.get("tilanne")
@@ -161,6 +166,9 @@ def rivi(s):
             laukaisimet.append({"trigger": "state", "entity_id": x["entity_id"], "not_from": ["unavailable", "unknown"], "not_to": ["unavailable", "unknown"], "id": x["teko"]})
             ehdot.append({"condition": "and", "conditions": [{"condition": "trigger", "id": x["teko"]}, *(
                 [{"condition": "state", "entity_id": x["entity_id"], "attribute": "event_type", "state": x["tyyppi"]}] if x["tyyppi"] else [])]})
+        elif x.get("painike") and O.NAPPI.fullmatch(x["painike"]):
+            laukaisimet.append({"trigger": "event", "event_type": "zha_event", "event_data": O.tapahtuma(x["ieee"], x), "variables": {"klevra_painike": x["painike"], "klevra_tapa": x["tapa"]}, "id": x["teko"]})
+            ehdot.append({"condition": "trigger", "id": x["teko"]})
         elif x.get("painike"):
             ty, su = V.laukaisin(x["painike"], x["tapa"])
             laukaisimet.append({"trigger": "device", "domain": "zha", "device_id": x["laite"], "type": ty, "subtype": su, "variables": {"klevra_ieee": x["ieee"]}, "id": x["teko"]} if x.get("laite")
@@ -197,6 +205,10 @@ def lue(r):
             if x.get("trigger") == "device":
                 p = V.laukaisimesta(x["type"], x["subtype"])
                 l.append({"ieee": x["variables"]["klevra_ieee"], "painike": p[0], "tapa": p[1], "laite": x["device_id"], "teko": x["id"]})
+            elif x.get("event_type") == "zha_event" and O.NAPPI.fullmatch(str((x.get("variables") or {}).get("klevra_painike"))):
+                d = x["event_data"]
+                l.append({"ieee": d["device_ieee"], "painike": x["variables"]["klevra_painike"], "tapa": x["variables"]["klevra_tapa"], "laite": None,
+                          **{k: d[n] for k, n in (("kanava", "endpoint_id"), ("klusteri", "cluster_id"), ("komento", "command"), ("params", "params"), ("args", "args")) if n in d}, "teko": x["id"]})
             elif x.get("event_type") == "zha_event" and "cluster_id" in x["event_data"]:
                 p = V.tunnista(x["event_data"])
                 l.append({"ieee": x["event_data"]["device_ieee"], "painike": p[0], "tapa": p[1], "laite": None, "teko": x["id"]})

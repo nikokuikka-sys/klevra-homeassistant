@@ -415,7 +415,19 @@ HUONEEN_VALOT_OHITA_MAX = 50   # huoneen_valot: Varttivahdin ohitettavien valoje
 # 1.175.0 (Niko 29.12.2026 klo 11.27, HALLINTA 138 ennallaan): kytkimen kohteena huoneen valot, kaukosäätimen pitkä painallus
 #   liu’uttaa kirkkautta vapautukseen asti, tilannepainikkeen toinen painallus palauttaa edellisen tilan (valinta) ja monta painiketta kerralla (kytkinkohde_kirjoita_monta). `tuki` 2.
 #   + ajastettu musiikki ja herätys (musiikkiajastus_ha.py, Niko 29.12.2026 klo 10.45)
-LISAOSA_VERSIO = "1.175.0"
+# 1.176.0 (Niko 29.12.2026 klo 16.11, HALLINTA 138 ennallaan): opetettu kytkinmalli (kytkinoppi.py): painike tunnistetaan omistajan opettamasta laukaisimesta,
+#   kytkin_kokeilu {opeta} kertoo valitun kytkimen raakalaukaisimen, kytkin_mallit tallentaa kartan kotiin, kytkin_yhteydet kertoo valmistajan.
+#   Uudelleenopetus siirtää painikkeen säännöt vain omistajan vahvistuksella (kytkin_mallit {esikatselu} → muuttuvat ja vahvistus).
+# 1.176.0 (Niko 29.12.2026 klo 16.40, HALLINTA 138 ennallaan): ajastusten seuranta (ajastusseuranta.py): syttyivätkö ja sammuivatko valot ajallaan. Uusi yritys vain palvelimen
+#    määräaikaisella luvalla, oletuksena pois. Shellyn omat ajastukset (shellyajastukset.py) vain luettavissa.
+# 1.176.0 (Niko 29.12.2026, HALLINTA 138 ennallaan): Shellyn tulon käänteisyys luetaan, ja se muutetaan vain omistajan luvalla (shelly_tulo_kaanteinen).
+# 1.176.0 (Niko 29.12.2026, HALLINTA 138 ennallaan): soittolistojen tiedot Media-sivulle (listatieto.py). Kaiuttimien tahdistus toimii myös, kun kaiuttimet soivat jo ryhmässä,
+#   ja mittauksen estävä kaiutin nimetään.
+# 1.176.0 (Niko 29.12.2026 klo 18.05, HALLINTA 138 ennallaan): oppivan puhaltimen oma komento odottaa laitteen vahvistusta (puhallin.py `_odottaa`), joten oma sammutus ei
+# kirjaudu käsin tehdyksi eikä käynnistä uutta käyntiä.
+# 1.176.0 (Niko 29.12.2026 klo 18.27, HALLINTA 138 ennallaan): äkillinen kosteuden nousu tunnistetaan jyrkkyydestä ja koosta (oppiva.py `suihku_alkoi`), ei Kosteusrajasta.
+# Harvoin ilmoittava anturi kelpaa. Uusi huomio `nousu_ohitettu` kertoo, miksi nousu ei käynnistänyt puhallinta.
+LISAOSA_VERSIO = "1.176.0"
 #    HALLINTA 82 (Home 7, Home 1 18.12.2026; versionumero annetaan julkaisussa): lataus_aikataulu – laturin älylataus kotona
 #    (Shelly EVE01 HA:n kautta): virtaraja (number.*, A) ja latauskytkin (switch.*, SAMA laite) jaksoittain, enintään 6 h, palautus ja käsin-ohitus 2 h.
 #    HALLINTA 83 (Home 9, Home 1 18.12.2026; versionumero annetaan julkaisussa): ilmanvaihto_profiili – Valloxin profiili ajastimella (vallox.set_profile).
@@ -805,6 +817,10 @@ HALLINTA_TOIMINNOT = (
     "musiikki_lista",         # {uri, alku, raja}: soittolistan tai albumin kappaleet sivuittain
     # ── ⏰ Ajastettu musiikki ja herätys (Niko 29.12.2026, musiikkiajastus.py, docs/MUSIIKKIAJASTUS.md) ──
     "musiikkiajastus_tila",   # {} → {musiikkiajastus: {ajastukset, soi, torkku, tulos, koe}}; vain luku
+    "ajastusseuranta_tila",   # {} → {ajastusseuranta: {tuki, alkaen, uusinta, rivit, kesken, ajastukset}}: syttyivätkö valot ajallaan (1.176.0, docs/AJASTUSSEURANTA.md)
+    "ajastusseuranta_aseta",  # {lupa_s, valot}: uuden yrityksen lupa vanhenee itsestään, 0 = pois
+    "ajastusseuranta_lopeta", # {id}: palaavaa valoa ei enää sytytetä
+    "shelly_ajastukset",      # {entity_id}: yhden Shellyn omat ajastukset (vain luku)
     "musiikkiajastus_tee",    # {teko: tallenna|paalle|poista|kokeile|lopeta|torkku, ajastus?, id?, paalla?} → sama vastaus
     # ── 🎵 HALLINTA 57: Music Assistant -liitos sovelluksesta (taustatyö + tila) ──
     "musiikki_liita",         # käynnistää liitoksen taustalle (varasto, asennus, käynnistys, integraatio) ja palaa heti
@@ -831,6 +847,7 @@ HALLINTA_TOIMINNOT = (
     "shelly_suora_muu_tila",    # {mac, tulo, toiminnot:[{id, tapahtuma}], paalle} → {tulos: paalla|pois}; VAIN käyttäjän oman toiminnon enable, käyttäjän luvalla
     "shelly_sammutusaika",      # {mac, kanava, sekunnit?: 0 = pois | 30..86400} → {tulos: luettu|asetettu, paalla, sekunnit, in_mode}; ilman sekunteja vain luku
     "shelly_suora_poista",      # {mac, toiminto_idt} → {tulos: poistettu}
+    "shelly_tulo_kaanteinen",   # {mac, tulo, kaanteinen, ennen} → {tulos: muutettu|jo_oikein, kaanteinen}; vain Input invert, omistajan luvalla, luetaan takaisin (lisäosa 1.176.0)
     # ── 🧹 Tyhjien laitteiden siivous (HALLINTA 121, siivous.py): vain Klevran merkintöjen laitteet ilman yhtään entiteettiä ──
     "tyhjat_laitteet_tila",     # → {tyhjat_laitteet: {maara, laitteet:[{id, nimi}]}}; vain luku
     "tyhjat_laitteet_siivoa",   # {laitteet:[id], vahvistettu:true} → {tyhjat_laitteet: {poistettu, ohitettu}}; ehdot tarkistetaan uudelleen
@@ -881,6 +898,7 @@ HALLINTA_TOIMINNOT = (
     "kytkinkohde_kokeile_tila",
     "kytkinkohde_kokeile_lopeta",
     "kytkin_kokeilu_tila",    # {id, versio?} → {kytkin_kokeilu}; sama versio odottaa uutta painallusta enintään 5 s
+    "kytkin_mallit",          # {tiiviste, mallit: [{avain, painikkeet: [{paikka, laukaisimet}]}], esikatselu?, vahvistus?} → {kytkin_mallit}: opetettujen kytkinten painikkeet kodin muistiin, ei ohjausta (1.176.0)
     "kytkin_seuranta",        # {kaytossa} → {kytkin_seuranta}; pois poistaa kertyneet painallukset
     # ── 🌐 Verkko-osoitteet (verkkoosoitteet.py). Vain luku ja vain omistajalle; ei MAC-osoitteita. ──
     "verkko_osoitteet",       # {} → {verkko_osoitteet: {alueet, haku, laitteet: [{laite_id, nimi, huone, ip, uusi_ip, kiintea, wifi, rssi, vastaa, ha_alue, ongelmat}]}}

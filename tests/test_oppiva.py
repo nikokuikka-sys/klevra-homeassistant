@@ -50,7 +50,7 @@ def test_suihku_akillinen_nousu_paalle_ja_pois_kun_tasaantuu_lahtotasolle():
         if m < 60: return max(51, 85 - (m - 15) * 1.2)
         return 51.0
     toimet = aja(o, nyt, 120, k)
-    assert toimet[0][1] == "paalle" and toimet[0][0] <= 3
+    assert toimet[0][1] == "paalle" and toimet[0][0] <= 4      # nousua 8 %-yks. (29.12.2026: koko ja jyrkkyys)
     assert [t for _, t in toimet] == ["paalle", "pois"]
     pois_min = toimet[1][0]
     # 1.49.0 (#197): pois heti, kun kosteus on perustason + marginaalin (50 + 3) alla — minuutilla 42 —, ei odoteta

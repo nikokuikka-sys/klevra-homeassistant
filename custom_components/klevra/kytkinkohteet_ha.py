@@ -19,7 +19,7 @@ from homeassistant.core import callback
 from homeassistant.helpers.event import async_track_time_interval
 from homeassistant.helpers.storage import Store
 
-from . import kytkinkohteet as K, kytkinkuuntelu as KK, poissalaitteet as P, suojatut, viisinappi as V
+from . import kytkinkohteet as K, kytkinkuuntelu as KK, kytkinoppi as O, poissalaitteet as P, suojatut, viisinappi as V
 
 _LOGGER = logging.getLogger(__name__)
 AVAIN, hae = K.AVAIN, K.hae
@@ -580,6 +580,12 @@ class KytkinKohteet:
         d = ev.data
         for i, x in enumerate(k["saanto"]["laukaisimet"]):
             if x.get("ieee") == str(d.get("device_ieee") or "").lower():
+                if x.get("painike") and O.NAPPI.fullmatch(x["painike"]):
+                    if O.osuu(x, d):
+                        return self._koe_kuultu(i)
+                    if p is not None and p["tapa"] != "vapautus" and not any(O.osuu(y, d) for y in k["saanto"]["laukaisimet"]):
+                        k["muu"] = {"kanava": p["kanava"], "tapa": p["tapa"], "komento": str(d.get("command"))[:40]}
+                    continue
                 if x.get("painike"):
                     v = V.tunnista(d)
                     if v == (x["painike"], x["tapa"]):

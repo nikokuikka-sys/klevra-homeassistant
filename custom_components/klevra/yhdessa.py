@@ -88,7 +88,12 @@ KESKEN_MAX = 5                 # tallennuksia, joiden vastaus katosi peräkkäin
 
 
 class YhdessaVirhe(Exception):
-    """Syykoodi hallinnalle. `tiedot`: valmis viesti ja ohje."""
+    """Syykoodi hallinnalle. `tiedot`: valmis viesti ja ohje.
+
+    `tekninen`: Music Assistantin hylkäys ilman nimiä {komento, tyyppi, error_code, tunnus}. 🔴 `ma_teksti` on sen oma virheteksti: siinä voi
+    olla soittimen nimi, joten sitä ei kirjata eikä lähetetä."""
+
+    tekninen, ma_teksti, ma_soitin = None, "", None
 
     def __init__(self, koodi, viesti=None, ohje=None):
         super().__init__(koodi)
@@ -97,6 +102,19 @@ class YhdessaVirhe(Exception):
 
 
 # ── Puhtaat funktiot ─────────────────────────────────────────────────────
+
+# Music Assistantin asiakaskirjasto ei tuo virheen translation_keytä perille, joten syy luetaan sen englanninkielisestä tekstistä (2.11.2:
+# helpers/shared_playback.py ja providers/sendspin/{calibration_session,provider}.py). Lokiin ja palvelimelle menee vain tunnus.
+MA_TUNNUKSET = (("can not listen in on this session", "ryhman_johtaja"), ("could not be silenced", "ei_vaimennu"), ("turned all the way down", "mykistetty"),
+                ("can not take part in a calibration", "ei_kelpaa"), ("does not accept a sendspin static delay", "ei_viivetta"),
+                ("did not reach the config", "viive_ei_tallennu"), ("being handed over", "yhteys_vaihtuu"), ("is not available", "ei_yhteytta"),
+                ("currently playing", "varattu"), ("session is running", "istunto"), ("session is already", "istunto"))
+
+
+def ma_tunnus(teksti):
+    pienet = str(teksti or "").lower()
+    return next((t for osa, t in MA_TUNNUKSET if osa in pienet), "muu" if pienet else None)
+
 
 def soi_yksin_sendspinilla(p):
     s = ulostulot(p)[1]
@@ -221,8 +239,11 @@ class Yhdessa:
                 return await vastaus(mass.send_command(komento, **tiedot))
         except Exception as e:  # noqa: BLE001 — yhteys, aikaraja tai MA:n oma virhe
             koodi = getattr(e, "error_code", None)
-            _LOGGER.info("Klevra: Music Assistant hylkäsi komennon %s (%s, %s)", komento, type(e).__name__, koodi)
-            raise YhdessaVirhe("ma_vanha" if type(e).__name__ == "InvalidCommand" and komento.startswith(("sendspin/", "config/players/dsp/")) else "ma_ei_vastaa" if koodi is None or koodi == 0 else "epaonnistui") from None
+            v = YhdessaVirhe("ma_vanha" if type(e).__name__ == "InvalidCommand" and komento.startswith(("sendspin/", "config/players/dsp/")) else "ma_ei_vastaa" if koodi is None or koodi == 0 else "epaonnistui")
+            v.ma_teksti, v.ma_soitin = str(e)[:500], tiedot.get("player_id")
+            v.tekninen = {"komento": komento, "tyyppi": type(e).__name__, "error_code": koodi if isinstance(koodi, int) else None, "tunnus": ma_tunnus(v.ma_teksti)}
+            _LOGGER.info("Klevra: Music Assistant hylkäsi komennon %s (%s, %s, %s)", komento, type(e).__name__, koodi, v.tekninen["tunnus"])
+            raise v from None
 
     async def _soittimet(self):
         return [p for p in await self._ma("players/all") or [] if isinstance(p, dict) and p.get("player_id")]
