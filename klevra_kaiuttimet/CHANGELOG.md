@@ -1,5 +1,10 @@
 # Muutokset
 
+## 0.5.1 (29.12.2026)
+
+- **Viiveen säätö kuuluu heti**, noin sekunnissa. Ennen muutos kuroutui hitaasti: 60 millisekunnin säätö vei yli puoli minuuttia, joten korvalla säätäminen ei onnistunut. Sama koskee tahdistuksen «Ota käyttöön» -nappia.
+  Muutoksen kohdalla musiikissa on lyhyt häivytetty siirtymä. Kellojen oma ero kurotaan yhä huomaamatta.
+
 ## 0.5.0 (28.12.2026)
 
 - **Pidä kaiuttimet päällä laturissa**: yksi valinta koskee kodin kaikkia kaiuttimia, myös myöhemmin lisättyjä. Kaiutin tulkitaan olevan laturissa, kun akku pysyy täynnä tai nousee.
