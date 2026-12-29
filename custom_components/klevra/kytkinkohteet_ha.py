@@ -323,12 +323,12 @@ class KytkinKohteet:
     @callback
     def _muuttui(self, ev):
         """Laite sammui muualta: ajastus loppuu, joten uusi käynnistys on asukkaan oma. Yhteyden katkeaminen ei ole sammutus,
-        mutta sen jälkeen ei tiedetä varmasti, onko joku ohjannut laitetta. Sama koskee asukkaan säätöä (esim. kirkkaus)."""
+        mutta sen jälkeen ei tiedetä varmasti, onko joku ohjannut laitetta. Sama koskee säätöä päällä ollessa (kirkkaus, puhaltimen teho), myös laitteen omasta napista."""
         v, u, eid = ev.data.get("old_state"), ev.data.get("new_state"), ev.data["entity_id"]
         if u is not None and u.state == "off" and v is not None and v.state == "on":
             self.ajastukset.pop(eid, None)
             self.hass.async_create_task(self._tallenna())
-        elif (u is None or u.state in SULJETTU or (v is not None and v.state == "on" and u.context.user_id)) and not self.ajastukset[eid].get("epavarma"):
+        elif (u is None or u.state in SULJETTU or (v is not None and v.state == "on" and (u.context.user_id or any(v.attributes.get(n) != u.attributes.get(n) for n in ("brightness", "percentage"))))) and not self.ajastukset[eid].get("epavarma"):
             self.ajastukset[eid]["epavarma"] = True
             self.hass.async_create_task(self._tallenna())
 
@@ -394,8 +394,8 @@ class KytkinKohteet:
         """Ajastettu sammutus jäi tekemättä: laite jää päälle, ja se näkyy säännön tuloksessa ja Home Assistantin lokikirjassa."""
         self.ajastukset.pop(eid, None)
         self.tulokset[a.get("saanto") or eid] = {"aika": int(time.time()), "teko": "sammutus", "ok": False, "syy": "sammutus_jai"}
-        self.hass.bus.async_fire("logbook_entry", {"name": self._nimi(eid), "message": "jäi päälle: ajastettua sammutusta ei tehty pitkän katkon jälkeen", "domain": "klevra", "entity_id": eid})
-        _LOGGER.warning("Klevra: painikkeen ajastettu sammutus jäi tekemättä pitkän katkon jälkeen (%s)", eid)
+        self.hass.bus.async_fire("logbook_entry", {"name": self._nimi(eid), "message": "jäi päälle: ajastettua sammutusta ei voitu tehdä ajoissa", "domain": "klevra", "entity_id": eid})
+        _LOGGER.warning("Klevra: painikkeen ajastettu sammutus jäi tekemättä, koska sitä ei voitu tehdä ajoissa (%s)", eid)
         return True
 
     # ── Kokeile ─────────────────────────────────────────────────────────

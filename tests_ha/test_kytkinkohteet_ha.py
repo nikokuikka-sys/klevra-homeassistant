@@ -482,7 +482,7 @@ async def test_hetkellinen_kielto_ei_havita_ajastusta(hass, talo, monkeypatch):
     assert talo.tila(RASIA) == "off"
 
 
-@pytest.mark.parametrize("valissa, tila", [("ei", "off"), ("uudelleen", "on"), ("poissa", "on"), ("asukas", "on")])
+@pytest.mark.parametrize("valissa, tila", [("ei", "off"), ("uudelleen", "on"), ("poissa", "on"), ("asukas", "on"), ("nappi", "on")])
 async def test_pitkan_katkon_jalkeen_sammutus_vain_varmasti(hass, talo, valissa, tila):
     """Päätös 29.12.2026: yli 6 tunnin jälkeen sammutetaan vain, jos laite on ollut päällä koko ajan eikä kukaan ole ohjannut sitä."""
     loki = []
@@ -494,7 +494,9 @@ async def test_pitkan_katkon_jalkeen_sammutus_vain_varmasti(hass, talo, valissa,
     if valissa == "poissa":
         talo.aseta(LAMPPU, "unavailable"), talo.aseta(LAMPPU, "on")
     if valissa == "asukas":
-        talo.aseta(LAMPPU, "on", Context(user_id="a" * 32), brightness=9)
+        talo.aseta(LAMPPU, "on", Context(user_id="a" * 32), color_temp=300)
+    if valissa == "nappi":
+        talo.aseta(LAMPPU, "on", brightness=9)
     await valmis(hass)
     await talo.aikaa(30 + 6 * 60 + 5)
     assert talo.tila(LAMPPU) == tila and talo.k.ajastukset == {}
