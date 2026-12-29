@@ -16,6 +16,7 @@ OVI, LIIKE = "binary_sensor.ulko_ovi", "binary_sensor.eteinen_liike"
 async def talo(koti, monkeypatch):  # noqa: F811
     k = koti
     monkeypatch.setattr(H, "KUULUTUS_S", .03)
+    monkeypatch.setattr(H, "HALYTIN_S", .02)
     k.nyt = datetime(2026, 12, 29, 17, 0, tzinfo=HKI)
     k.halytin = k.hass.data["klevra_halytin"] = N(h=N(vaihe=None))
     k.hass.states.async_set(OVI, "off", {"device_class": "door", "friendly_name": "Ulko-ovi"})
@@ -275,3 +276,131 @@ async def test_virhe_ei_esta_kotona_poissaa(talo):
     await talo.lahde()
     await talo.saavu()
     assert talo.kp.k.tila == "kotona"
+
+
+@pytest.mark.parametrize("teko", ["tulo_tallenna", "kokeile"])
+@pytest.mark.parametrize("ajastus", [{}, {"kohteet": []}])
+async def test_kaksi_kenttaa_ei_ohita_jakoa(talo, teko, ajastus):
+    talo.jaettu = lambda x: x not in (OVI, talo.kei)
+    assert await talo.tee(teko, ajastus=ajastus, tulo=talo.asetus()) == "laite_ei_jaettu"
+    talo.jaettu = lambda x: x != talo.kei                              # ovi on jaettu, kaiutin ei
+    assert await talo.tee(teko, ajastus=ajastus, tulo=talo.asetus()) == "laite_ei_jaettu"
+    assert talo.o.m.tulo is None and not talo.o._soitot
+
+
+async def test_jaon_poisto_piilottaa(talo):
+    await talo.ota()
+    talo.jaettu = lambda x: x not in (OVI, talo.kei)
+    t = (await talo.tee("lahto_tallenna", pysayta=True))["tulo"]
+    assert t["tunnistin"] is None and [x["id"] for x in t["kohteet"]] == [talo.olo] and talo.o.m.tulo["tunnistin"] == OVI
+
+
+async def test_ovi_heratyksen_tallennuksen_aikana(talo):
+    """🔴 Herätys on alkamassa samassa kaiuttimessa: kotiintulo ei korvaa sitä."""
+    await talo.ota()
+    await talo.tee("tallenna", ajastus={**AIKA, "kello": "18:00", "kohteet": [{"id": talo.olo, "taso": 40}]})
+    await talo.lahde()
+    await talo.saavu()
+    oikea, portti = talo.o._tallenna, asyncio.Event()
+
+    async def hidas():
+        await portti.wait()
+        await oikea()
+    talo.o._tallenna = hidas
+    talo.nyt = datetime(2026, 12, 29, 18, 0, 1, tzinfo=HKI)
+    kierros = asyncio.create_task(talo.o._kierros())
+    await asyncio.sleep(.01)
+    await talo.ovi()
+    await asyncio.sleep(.1)
+    portti.set()
+    await kierros
+    await talo.odota(talo.laji)
+    await asyncio.sleep(.1)
+    assert list(talo.o._soitot) == ["a1"] and talo.hass.states.get(talo.olo).attributes["volume_level"] <= .4 and talo.o.m.tulo_tulos["syy"] == "jo_soi"
+
+
+async def test_soiva_heratys_estaa(talo):
+    """Herätys on alkamassa, mutta mikään ei vielä soi."""
+    await talo.ota(aloitus="heti")
+    await talo.lahde()
+    talo.o._soitot["a1"] = {"a": T.ajastukseksi(talo.o.m.tulo), "avain": "a1", "tyo": asyncio.create_task(asyncio.sleep(0)), "koe": False}
+    await talo.saavu()
+    assert await talo.hiljaa() == "jo_soi"
+    talo.o._soitot.clear()
+
+
+async def test_halytin_kuulee_oven_vasta_musiikin_jalkeen(talo):
+    await talo.ota()
+    await talo.lahde()
+    await talo.saavu()
+    talo.hass.loop.call_later(.01, lambda: setattr(talo.halytin.h, "vaihe", "sisaantulo"))
+    await talo.ovi()
+    await talo.hiljaa(.1)
+    talo.halytin.h.vaihe = None
+    await talo.odota(lambda: talo.nimet("play"))
+
+
+async def test_lahto_saapumisen_aikana(talo, monkeypatch):
+    """Puhelin ilmoittaa lähdön, kun saapumisen toimet ovat vielä kesken."""
+    await talo.ota(aloitus="heti")
+    await talo.lahde()
+    oikea, portti = talo.kp._tee, asyncio.Event()
+
+    async def hidas(toimet):
+        await portti.wait()
+        await oikea(toimet)
+    monkeypatch.setattr(talo.kp, "_tee", hidas)
+    saapuu = asyncio.create_task(talo.saavu())
+    await asyncio.sleep(0)
+    monkeypatch.setattr(talo.kp, "_tee", oikea)
+    await talo.kp.lasnaolo("p1", "Puhelin", "poissa")
+    portti.set()
+    await saapuu
+    await talo.hiljaa()
+
+
+async def test_lahto_tallennuksen_aikana(talo):
+    """Peruttu soitto ei jää keskeneräiseksi."""
+    await talo.ota(aloitus="heti")
+    await talo.lahde()
+    portti, oikea = asyncio.Event(), talo.o._tallenna
+
+    async def hidas():
+        await portti.wait()
+    talo.o._tallenna = hidas
+    await talo.saavu()
+    await talo.odota(lambda: T.TULO in talo.o.m.kesken)
+    talo.o._tallenna = oikea
+    await talo.kp.lasnaolo("p1", "Puhelin", "poissa")
+    await asyncio.sleep(.02)
+    assert T.TULO not in talo.o.m.kesken
+    await talo.hiljaa(.05)
+
+
+async def test_lahto_ei_koske_jakamattomaan(talo):
+    await talo.tee("lahto_tallenna", pysayta=True)
+    for x in (talo.olo, talo.kei):
+        talo.tila(x, "playing")
+    talo.hass.data["klevra"] = {"x": N(hallinta=N(jaettu=lambda e: e != talo.kei))}
+    talo.o.lahdettiin()
+    await asyncio.sleep(.1)
+    assert [x[1] for x in talo.nimet("media_stop")] == [talo.olo]
+    talo.hass.data.pop("klevra")
+
+
+async def test_nousu_paattyy_tayteen_hitaalla_yhteydella(talo, monkeypatch):
+    """Voimakkuuskomento kestää pidempään kuin nousun viimeinen väli."""
+    monkeypatch.setattr(H.MusiikkiajastusHa, "_nousu", staticmethod(lambda a: .1 if a.get("tulo") else 300))
+    oikea = H.MusiikkiajastusHa._kutsu
+
+    async def hidas(self, s, nimi, tiedot, *a, **k):
+        if nimi == "volume_set" and s["laji"] == "musiikki":
+            await asyncio.sleep(.09)
+        return await oikea(self, s, nimi, tiedot, *a, **k)
+    monkeypatch.setattr(H.MusiikkiajastusHa, "_kutsu", hidas)
+    await talo.ota(aloitus="heti", nousu_s=10)
+    await talo.lahde()
+    await talo.saavu()
+    await talo.odota(talo.laji)
+    await talo.odota(talo.loppui)
+    assert talo.hass.states.get(talo.olo).attributes["volume_level"] == .25

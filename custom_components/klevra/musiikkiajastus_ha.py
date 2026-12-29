@@ -46,6 +46,7 @@ HALYTYS_VALI_S = 5
 ILMAN_VARAA_S = 60           # Klevran ääni on pois: musiikkia odotetaan pidempään
 PALAUTUS_RIVIT = 500
 VANHA_S = 30                 # korvattu soitto ehtii lopettaa
+HALYTIN_S = 1                # sama oven avaus ehtii käynnistää hälyttimen viiveen
 KUULUTUS_S = 8               # oven kuulutuksen kesto
 KOE = "*koe"                 # kokeilun avain: ei kelpaa ajastuksen tunnukseksi
 SOI = ("playing", "buffering")
@@ -747,6 +748,8 @@ class MusiikkiajastusHa:
                 pass
         else:
             if a["lopeta_min"] is None and s["laji"] == "musiikki" and not s["koe"]:
+                if a["voimistuu"] and not self._lopetettu(s):      # hidas viimeinen komento söi ajan: täysi taso ei saa jäädä asettamatta
+                    await self._saada(s, kohteet, self._nousu(a))
                 return                                              # ei lopeteta: musiikki jatkuu käyttäjän omana
         await self._pysayta(kohteet, s)
 
@@ -838,18 +841,29 @@ class MusiikkiajastusHa:
         self._tulo_odottaa = None                                  # yksi soitto saapumista kohti
         self._tulo_tyo = self._taustalle(self._tulo_soita(self.m.tulo, asti))
 
-    async def _tulo_soita(self, t, asti):
-        while self._vaihe() == "sisaantulo" and time.time() < asti:      # hälyttimen koodi ensin
+    async def _koodi(self, asti):
+        while self._vaihe() == "sisaantulo" and time.time() < asti:
             await self._nuku(VALI_S)
+
+    async def _tulo_soita(self, t, asti):
+        await self._nuku(HALYTIN_S)                                # sama ovi käynnistää hälyttimen viiveen vasta hetken päästä
+        await self._koodi(asti)
         if self._jokin_soi():
             await self._nuku(KUULUTUS_S)                           # oven kuulutus menee ohi, musiikki ja televisio eivät
-        if (syy := self._tulo_este(t)) is not None:
-            return await self._tulo_tulos(None, syy)
+            await self._koodi(asti)
         async with self._lukko:
-            a = T.ajastukseksi(t)
-            self.m.kesken[T.TULO] = {"aika": time.time(), "ajastus": a, "laji": None}
-            await self._tallenna()
-            self._aloita(a)
+            syy = self._tulo_este(t)                               # 🔴 vasta lukon sisällä: herätys on voinut alkaa odottaessa
+            if syy is None:
+                a = T.ajastukseksi(t)
+                self.m.kesken[T.TULO] = {"aika": time.time(), "ajastus": a, "laji": None}
+                try:
+                    await self._tallenna()
+                except asyncio.CancelledError:                     # viimeinen lähti juuri nyt
+                    self.m.kesken.pop(T.TULO, None)
+                    raise
+                self._aloita(a)
+        if syy is not None:
+            await self._tulo_tulos(None, syy)
 
     def _tulo_este(self, t):
         nyt, k = dt_util.now().strftime("%H:%M"), self.hass.data.get("klevra_kaiuttimet")
@@ -872,8 +886,8 @@ class MusiikkiajastusHa:
             self._taustalle(self._lahto_pysayta())
 
     async def _lahto_pysayta(self):
-        o = suojatut.olio(self.hass)
-        soivat = [s.entity_id for s in self.hass.states.async_all(MP) if s.state in SOI and (self._pid(s.entity_id) or s.attributes.get("device_class") == "speaker")
+        o, jaot = suojatut.olio(self.hass), [j for x in (self.hass.data.get("klevra") or {}).values() if (j := getattr(getattr(x, "hallinta", None), "jaettu", None)) is not None]
+        soivat = [s.entity_id for s in self.hass.states.async_all(MP) if s.state in SOI and (not jaot or any(j(s.entity_id) for j in jaot)) and (self._pid(s.entity_id) or s.attributes.get("device_class") == "speaker")
                   and not (o is not None and o.laitteet and o.estetty(s.entity_id, "media_stop"))]
         await self._pysayta(soivat)
 

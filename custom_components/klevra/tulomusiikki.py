@@ -62,5 +62,9 @@ def kellossa(nyt, alku, loppu):
 
 
 def kelpaa(t, s):
-    """Saako tämä saapuminen aloittaa musiikin? `s` = KotiPoissa.saapuminen."""
-    return bool(t and t["paalla"] and s["tyhja"] and s["poissa_s"] >= POISSA_S and (not t["kuka"] or s["id"] in t["kuka"]))
+    """Saako tämä saapuminen aloittaa musiikin? `s` = KotiPoissa.saapuminen.
+
+    Valittu asukas kelpaa myös, kun joku muu ehti ilmoittaa hetkeä ennen. 🔴 Toinen valittu ei aloita uudelleen."""
+    if not t or not t["paalla"] or s["poissa_s"] < POISSA_S or t["kuka"] and s["id"] not in t["kuka"]:
+        return False
+    return bool(s["tyhja"] or t["kuka"] and s["ennen"] and not set(s["ennen"]) & set(t["kuka"]))
