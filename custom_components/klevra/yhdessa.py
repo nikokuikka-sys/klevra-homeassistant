@@ -24,6 +24,7 @@ import math
 import re
 import time
 
+from . import soittimensointi as S
 from .kaiuttimet import teksti
 
 _LOGGER = logging.getLogger(__name__)
@@ -71,11 +72,15 @@ VIRHEET = {
     "ei_saadettavissa": ("Viivettä voi säätää vain, kun laite soi yhdessä muiden kanssa.", "Aloita yhteissoitto ja säädä sitten."),
     "ei_paalla": ("Klevran äänenvoimakkuus ei ole käytössä tässä laitteessa.", "Ota se käyttöön ja säädä sitten."),
     "epaonnistui": ("Kokeilu ei onnistunut.", "Yritä hetken päästä uudelleen."),
+    "ei_sointia": ("Tämän laitteen sointia ei voi säätää tästä.", None),
     "palautus_kesken": ("Entistä asetusta ei saatu vielä palautettua.", "Klevra yrittää itse uudelleen."),
     "tv_kiinni": ("Televisio on kiinni.", "Avaa se ensin tai soita muualla."),
     "ei_vastaa": ("Laite ei vastaa nyt.", "Avaa televisio ja yritä hetken päästä uudelleen."),
     "ma_versio": ("Klevra ei osaa yhdistää laitetta uudelleen tässä Music Assistantin versiossa.", "Mitään ei muutettu."),
 }
+
+
+SOINTI_HALYTYS = "Hälytys on käynnissä, joten sointi on tauolla."
 
 
 class YhdessaVirhe(Exception):
@@ -159,7 +164,8 @@ class Yhdessa:
     def __init__(self, hass, varasto=None, kello=time.monotonic):
         self.hass, self._kello, self._varasto = hass, kello, varasto
         self._muisti = None                # {"kesken": {soitin: avain, joka palautetaan pois}, "takaisin": {soitin: [avain, joka palautetaan päälle]},
-                                           #  "ei_tue": [soitin], "viive": {soitin: ms}, "aani": {soitin: {taso, db, alku, palo}}}
+                                           #  "ei_tue": [soitin], "viive": {soitin: ms}, "aani": {soitin: {taso, db, alku, palo}},
+                                           #  "sointi": {soitin: {basso, keski, diskantti, valinta, suotimet, alku, palo}}}
         self._aloitus = None
         self._lukko = asyncio.Lock()
         self._palauttaja, self._sendspin = None, False
@@ -179,7 +185,9 @@ class Yhdessa:
             self._muisti = {"kesken": {str(k): str(v) for k, v in (d.get("kesken") or {}).items()}, "ei_tue": [str(x) for x in d.get("ei_tue") or []],
                             "takaisin": {str(k): [str(x) for x in v] for k, v in (d.get("takaisin") or {}).items() if isinstance(v, list)},
                             "viive": {str(k): v for k, v in (d.get("viive") or {}).items() if isinstance(v, int) and not isinstance(v, bool)},
-                            "aani": {str(k): v for k, v in (d.get("aani") or {}).items() if isinstance(v, dict) and isinstance(v.get("alku"), dict)}}
+                            "aani": {str(k): v for k, v in (d.get("aani") or {}).items() if isinstance(v, dict) and isinstance(v.get("alku"), dict)},
+                            "sointi": {str(k): v for k, v in (d.get("sointi") or {}).items()
+                                       if isinstance(v, dict) and isinstance(v.get("alku"), dict) and isinstance(v.get("suotimet"), list)}}
         return self._muisti
 
     async def _kirjaa(self, **m):
@@ -349,11 +357,11 @@ class Yhdessa:
         self._sendspin = any(o.get("protocol_domain") == SENDSPIN for p in kaikki for o in p.get("output_protocols") or [] if isinstance(o, dict))
         cast = [(p, eid) for p in kaikki if cast_laite(p) and (eid := self._entiteetti(p["player_id"]))]
         a = await asyncio.gather(*(self._asetukset(p) for p, _ in cast))
-        d = await asyncio.gather(*(self._aanitila(p["player_id"]) for p, _ in cast))
+        d = await asyncio.gather(*(self._saatotila(p["player_id"]) for p, _ in cast))
         return {"soittimet": sorted((self._ulos(p, eid, x, y) for (p, eid), x, y in zip(cast, a, d)), key=lambda r: (r["nimi"].lower(), r["media_player"])),
                 "tyo": dict(self.tyo) if self.tyo else None}
 
-    def _ulos(self, p, eid, a, aani):
+    def _ulos(self, p, eid, a, saadot):
         from . import ryhmavahti
 
         if not on_cast(p):
@@ -366,7 +374,7 @@ class Yhdessa:
         muut = self.sama_laite(p)
         return {"media_player": eid, "nimi": teksti(p.get("name"), 60) or "Soitin", "tila": tila, "soi": p.get("playback_state") in ("playing", "paused"),
                 "ryhmassa": bool(p.get("synced_to") or p.get("group_members")), "viive_ms": a["viive_ms"] if a and a["paalla"] else None, "kaytossa": self._kaytossa(muut), "sama_laite": muut,
-                "aani": aani, "aani_lukittu": self._lukittu(muut), "tv_kiinni": self._tv_kiinni(muut),
+                "aani": saadot[0], **({"sointi": saadot[1]} if on_cast(p) else {}), "aani_lukittu": self._lukittu(muut), "tv_kiinni": self._tv_kiinni(muut),
                 "katkennut": a is None and tila == "pois",
                 "uudelleen": tila == "ei_tue" and self._versio_ok(), "pudonnut": eid in ryhmavahti.hae(self.hass).pudonneet}
 
@@ -394,6 +402,8 @@ class Yhdessa:
         p = await self._soitin(self._pid(tiedot))
         if p is None:
             raise YhdessaVirhe("ei_loydy")
+        if not cast_laite(p):
+            return await self._aseta_paneelin_viive(tiedot["media_player"], p["player_id"], ms)
         a = await self._asetukset(p)
         if a is None or not a["paalla"] or a["viive_ms"] is None:
             raise YhdessaVirhe("ei_saadettavissa")
@@ -402,6 +412,32 @@ class Yhdessa:
         await self._lue()
         await self._muista_viive(p["player_id"], uusi)
         return {"viive_ms": uusi}
+
+    # Ohjauspaneeli on Music Assistantin oma Sendspin-soitin, joten sen viive on samassa asetuksessa. Paneeli pitää viiveen itse, kaiutinkohtaisesti.
+    def _kaiuttimet(self):
+        return self.hass.data.get("klevra_kaiuttimet")
+
+    async def paneelin_viive(self, media_player):
+        from . import tahdistus
+
+        r = await tahdistus.hae(self.hass)._viive(self._pid({"media_player": media_player}))
+        return r[1] if r else None
+
+    async def _aseta_paneelin_viive(self, media_player, pid, ms):
+        from . import tahdistus
+
+        kl = self._kaiuttimet()
+        if kl is None or not kl.on_paneeli(media_player):
+            raise YhdessaVirhe("ei_loydy")          # Klevran kaiuttimen viive on kaiutinlisäosassa
+        t = tahdistus.hae(self.hass)
+        if t.kesken():
+            raise YhdessaVirhe("kaynnissa")
+        r = await t._viive(pid)
+        if r is None:
+            raise YhdessaVirhe("ei_saadettavissa", "Paneelin viivettä ei voi säätää nyt.", "Tarkista, että paneeli on päällä ja yhteydessä Music Assistantiin.")
+        await self._ma("config/players/save", player_id=pid, values={r[0]: ms})
+        r = await t._viive(pid)
+        return {"viive_ms": r[1] if r else ms}
 
     async def _muista_viive(self, pid, ms):
         """Music Assistant hävittää viiveen eston mukana, joten viimeksi todettu arvo pidetään tallessa."""
@@ -434,8 +470,8 @@ class Yhdessa:
             self._ei_kuulutusta()
         await self._ma("config/players/dsp/save", player_id=pid, config=asetus)
 
-    async def _aseta_db(self, pid, nyt, db, palossa=False):
-        await self._aseta_dsp(pid, {**nyt, "enabled": True, "output_gain": db}, palossa)
+    async def _aseta_db(self, pid, nyt, db):
+        await self._aseta_dsp(pid, {**nyt, "enabled": True, "output_gain": db})
 
     def _ei_kuulutusta(self):
         from . import soittovuoro
@@ -445,17 +481,28 @@ class Yhdessa:
         if soittovuoro.hae(self.hass).este():
             raise YhdessaVirhe("soi", "Kuulutus on kesken.", "Yritä minuutin päästä uudelleen.")
 
-    async def _aanitila(self, pid):
-        """{paalla, taso}. Music Assistantissa muutettu arvo on käyttäjän oma: silloin Klevran säätö ei ole päällä."""
-        r = self._muisti["aani"].get(pid)
-        if r is None:
-            return {"paalla": False, "taso": None}
-        try:
-            d = await self._dsp(pid)
-        except YhdessaVirhe:              # muu sivu näkyy silti
-            return {"paalla": True, "taso": r["taso"]}
-        paalla = r.get("palo") is True or bool(d.get("enabled")) and _sama_db(d.get("output_gain"), r["db"])
-        return {"paalla": paalla, "taso": r["taso"] if paalla else None}
+    @staticmethod
+    def _aani_on(r, d):
+        return r is not None and bool(d.get("enabled")) and _sama_db(d.get("output_gain"), r["db"])
+
+    @staticmethod
+    def _sointi_on(r, d):
+        return r is not None and bool(d.get("enabled")) and S.ilman(d.get("filters"), r["suotimet"])[1] == len(r["suotimet"])
+
+    async def _saatotila(self, pid):
+        """(aani, sointi). Music Assistantissa muutettu arvo on käyttäjän oma: silloin Klevran säätö ei ole päällä."""
+        a, s = self._muisti["aani"].get(pid), self._muisti["sointi"].get(pid)
+        d = None
+        if a is not None or s is not None:
+            try:
+                d = await self._dsp(pid)
+            except YhdessaVirhe:          # muu sivu näkyy silti
+                pass
+        aani = a is not None and (d is None or a.get("palo") is True or self._aani_on(a, d))
+        tila = "pois" if s is None else "halytys" if s.get("palo") is True else "paalla" if d is None or self._sointi_on(s, d) else "pois"
+        return ({"paalla": aani, "taso": a["taso"] if aani else None},
+                {**{n: 0 if tila == "pois" else s[n] for n in S.SOINTI}, "valinta": None if tila == "pois" else s.get("valinta"), "tila": tila,
+                 "selite": SOINTI_HALYTYS if tila == "halytys" else None, "raja": S.SOINTI_RAJA})
 
     async def aani(self, tiedot):
         """{media_player, paalla?, taso?} → {aani: {paalla, taso}}. Päälle tasolla 100, joten kuuluva ääni ei muutu ennen säätöä."""
@@ -471,18 +518,19 @@ class Yhdessa:
             p = await self._soitin(pid)
             if p is None or not on_cast(p):
                 raise YhdessaVirhe("ei_loydy")
-            r, nyt = self._muisti["aani"].get(pid), await self._dsp(pid)
-            oma = r is not None and bool(nyt.get("enabled")) and _sama_db(nyt.get("output_gain"), r["db"])
+            r, nyt, sointi = self._muisti["aani"].get(pid), await self._dsp(pid), self._muisti["sointi"].get(pid)
+            oma, sointi_on = self._aani_on(r, nyt), self._sointi_on(sointi, nyt)
             if paalla is False:
-                if oma:
-                    await self._aseta_dsp(pid, self._alkuun(nyt, r["alku"]))
+                if oma:                    # sointi jää voimaan: vain taso takaisin
+                    await self._aseta_dsp(pid, {**nyt, "output_gain": self._alku_db(r["alku"])} if sointi_on else self._alkuun(nyt, r["alku"]))
                 await self._kirjaa(aani={k: v for k, v in self._muisti["aani"].items() if k != pid})
             elif paalla and oma:
                 pass
             elif taso is not None and not oma:
                 raise YhdessaVirhe("ei_paalla")
             else:
-                alku, taso = r["alku"] if oma else nyt, 100 if taso is None else taso
+                alku = r["alku"] if oma else sointi["alku"] if (sointi_on or sointi is not None and sointi.get("palo") is True) and not sointi["alku"].get("enabled") else nyt
+                taso = 100 if taso is None else taso
                 db = vaimennus(taso, self._alku_db(alku))
                 # Käytöstä poistetun säädön suotimet eivät saa tulla päälle Klevran vaimennuksen mukana.
                 pohja = nyt if oma or nyt.get("enabled") else {**nyt, "filters": [], "input_gain": 0.0}
@@ -493,7 +541,49 @@ class Yhdessa:
                     if r is not None:      # vanha taso on yhä voimassa
                         await self._kirjaa(aani={**self._muisti["aani"], pid: r})
                     raise
-            return {"aani": await self._aanitila(pid)}
+            return {"aani": (await self._saatotila(pid))[0]}
+
+    # ── Sointi (soittimensointi.py) ──
+    # Samat säännöt kuin äänenvoimakkuudella: käyttäjän omat suotimet säilyvät, muutettu suodin on käyttäjän, ja «Tasainen» palauttaa entisen.
+
+    async def sointi(self, tiedot):
+        """{media_player, basso, keski, diskantti, valinta?} → {sointi}. Tasainen poistaa säädön."""
+        arvot, valinta = tuple(tiedot.get(n) for n in S.SOINTI), tiedot.get("valinta")
+        if not S.kelpaa(arvot) or tiedot.get("vertaa") is not None or valinta is not None and (not isinstance(valinta, str) or not S.VALINTA.match(valinta)):
+            raise YhdessaVirhe("vaara_pyynto")
+        pid = self._pid(tiedot)
+        async with self._lukko:
+            self._ei_kuulutusta()
+            await self._lue()
+            p = await self._soitin(pid)
+            if p is None:
+                raise YhdessaVirhe("ei_loydy")
+            if not cast_laite(p):
+                raise YhdessaVirhe("ei_sointia")      # Klevran kaiuttimella ja ohjauspaneelilla on oma sointinsa: kaksi säätöä laskettaisiin päällekkäin
+            if not on_cast(p):
+                raise YhdessaVirhe("ei_vastaa")
+            r, a, nyt = self._muisti["sointi"].get(pid), self._muisti["aani"].get(pid), await self._dsp(pid)
+            muut, omia = S.ilman(nyt.get("filters"), r["suotimet"] if r else [])
+            puhdas, taso_on = {**nyt, "filters": muut}, self._aani_on(a, nyt)
+            omia = omia or r is not None and r.get("palo") is True        # hälytys on ohi, mutta sointia ei ole vielä palautettu
+            alku = r["alku"] if omia else a["alku"] if taso_on and not a["alku"].get("enabled") else puhdas
+            if not any(arvot):
+                if omia:
+                    await self._aseta_dsp(pid, puhdas if taso_on or alku.get("enabled") else alku)
+                await self._kirjaa(sointi={k: v for k, v in self._muisti["sointi"].items() if k != pid})
+            else:
+                uusi = {**dict(zip(S.SOINTI, arvot)), "valinta": valinta, "suotimet": S.suotimet(arvot), "alku": alku}
+                samat = self._sointi_on(r, nyt) and all(r[n] == uusi[n] for n in S.SOINTI)
+                # Käytöstä poistetun säädön suotimet ja tasot eivät saa tulla päälle Klevran soinnin mukana.
+                pohja = puhdas if nyt.get("enabled") else {**nyt, "filters": [], "input_gain": 0.0, "output_gain": 0.0}
+                await self._kirjaa(sointi={**self._muisti["sointi"], pid: uusi})
+                try:
+                    if not samat:          # turha tallennus aloittaisi toiston uudelleen
+                        await self._aseta_dsp(pid, {**pohja, "enabled": True, "filters": [*uusi["suotimet"], *pohja["filters"]]})
+                except YhdessaVirhe:
+                    await self._kirjaa(sointi={**{k: v for k, v in self._muisti["sointi"].items() if k != pid}, **({pid: r} if r else {})})
+                    raise
+            return {"sointi": (await self._saatotila(pid))[1]}
 
     @staticmethod
     def _alku_db(alku):
@@ -506,33 +596,54 @@ class Yhdessa:
         return {**nyt, "output_gain": alku.get("output_gain", 0.0)} if alku.get("enabled") else alku
 
     async def palo(self, alkoi):
-        """Palohälytys alkoi: vaimennus pois. Ohi tai kuitattu ja kuulutukset loppu: takaisin, jos kukaan ei ole muuttanut sitä sillä välin.
+        """Palohälytys alkoi: vaimennus ja sointi pois. Ohi tai kuitattu ja kuulutukset loppu: takaisin, jos kukaan ei ole muuttanut sitä sillä välin.
 
         Kokeiltu MA 2.11.2:lla: vaimennus koskee kuulutusta vain, kun laite soi yksin Sendspinillä (kuulutus sekoitetaan musiikkiin). Silloin säätö pois heti,
         eikä musiikki ala kuulutuksen päälle. Muuten MA soittaa kuulutuksen Castilla ilman säätöä, eikä säätöön kosketa."""
         async with self._lukko:
             await self._lue()
-            muutettavat = [(pid, r) for pid, r in self._muisti["aani"].items() if (r.get("palo") is True) is not alkoi]
+            muutettavat = sorted({pid for laji in ("aani", "sointi") for pid, r in self._muisti[laji].items() if (r.get("palo") is True) is not alkoi})
             if not muutettavat:
                 return
             if alkoi:
                 try:
                     yksin = {p["player_id"] for p in await self._soittimet() if soi_yksin_sendspinilla(p)}
                 except YhdessaVirhe:
-                    yksin = {pid for pid, _ in muutettavat}       # ei tiedetä: hälytyksen on kuuluttava
-                muutettavat = [(pid, r) for pid, r in muutettavat if pid in yksin]
-            for pid, r in muutettavat:
+                    yksin = set(muutettavat)                      # ei tiedetä: hälytyksen on kuuluttava
+                muutettavat = [pid for pid in muutettavat if pid in yksin]
+            for pid in muutettavat:
                 try:
                     if not alkoi:
                         self._ei_kuulutusta()                     # «hälytys on ohi» soi vielä
-                    nyt, ilman = await self._dsp(pid), max(0.0, self._alku_db(r["alku"]))
-                    odotettu = r["db"] if alkoi else ilman
-                    if nyt.get("enabled") and _sama_db(nyt.get("output_gain"), odotettu):
-                        await self._aseta_db(pid, nyt, ilman if alkoi else r["db"], palossa=alkoi)
-                    await self._kirjaa(aani={**self._muisti["aani"], pid: {**r, "palo": alkoi}})
+                    nyt = await self._dsp(pid)
+                    uusi = self._palo_saadot(pid, nyt, alkoi)
+                    if uusi != nyt:                               # yksi tallennus: jokainen aloittaa toiston uudelleen
+                        await self._aseta_dsp(pid, uusi, palossa=alkoi)
+                    await self._kirjaa(**{laji: {**self._muisti[laji], pid: {**r, "palo": alkoi}} for laji in ("aani", "sointi") if (r := self._muisti[laji].get(pid))})
                 except YhdessaVirhe:
                     if not alkoi:
                         self._jatka_palautusta()
+
+    def _palo_saadot(self, pid, nyt, alkoi):
+        """Säätö ilman Klevran vaimennusta ja sointia, tai niiden kanssa. Käyttäjän muuttamaan osaan ei kosketa."""
+        a, s = self._muisti["aani"].get(pid), self._muisti["sointi"].get(pid)
+        if not nyt.get("enabled"):
+            return nyt
+        uusi = dict(nyt)
+        if a is not None and (a.get("palo") is True) is not alkoi:
+            ilman = max(0.0, self._alku_db(a["alku"]))
+            if _sama_db(nyt.get("output_gain"), a["db"] if alkoi else ilman):
+                uusi["output_gain"] = ilman if alkoi else a["db"]
+        if s is not None and (s.get("palo") is True) is not alkoi:
+            muut, omia = S.ilman(nyt.get("filters"), s["suotimet"])
+            if alkoi:
+                uusi["filters"] = muut
+            elif not omia:
+                uusi["filters"] = [*s["suotimet"], *muut]
+        return uusi
+
+    def _palossa(self):
+        return any(r.get("palo") for laji in ("aani", "sointi") for r in self._muisti[laji].values())
 
     def kuuntele(self):
         """Palohälytyksen tapahtumat (paloturva.py). Palauttaa lopetuksen."""
@@ -860,14 +971,14 @@ class Yhdessa:
             return False
 
     def _palautettavaa(self):
-        return bool(self._muisti["kesken"] or self._muisti["takaisin"]) or any(r.get("palo") for r in self._muisti["aani"].values())
+        return bool(self._muisti["kesken"] or self._muisti["takaisin"]) or self._palossa()
 
     async def kaynnistys(self):
         """Home Assistant käynnistyi: kesken jäänyt muutos palautetaan, vaikka kukaan ei avaisi sivua. Ilman keskeneräistä ei yhtään kutsua."""
         await self._lue()
         vali = KAYNNISTYS_VALI_S
         while self._palautettavaa():
-            if any(r.get("palo") for r in self._muisti["aani"].values()) and not self._palo():
+            if self._palossa() and not self._palo():
                 await self.palo(False)        # Home Assistant käynnistyi kesken palohälytyksen
             if not self._kesken() and (not self._palo() or self._muisti["takaisin"]):
                 await self._palauta_vanhat()

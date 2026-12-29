@@ -4,6 +4,7 @@ import asyncio
 import io
 import json
 import logging
+import time
 import types
 import uuid
 import wave
@@ -618,6 +619,78 @@ async def test_ohjauspaneelit(hass, talo, monkeypatch):
     assert (await paneelit())[0]["halytys"]["kuuluu"] is False
     pt.puhe = lambda: 1 / 0
     assert await paneelit() is None
+
+
+PANEELI_ID, PANEELI_TIIVISTE = "A" * 43, "08678901e2da5366a8b9080daaea7dd4"        # sama pari kuin test_soitin_tunnus.py
+
+
+async def test_uudelleen_nimetty_ohjauspaneeli_tunnistetaan_soittimen_tunnuksesta(hass, talo, monkeypatch):
+    """Niko 29.12.2026: paneelin nimi vaihdettiin, ja varoitus palohälytyksestä katosi."""
+    P = types.SimpleNamespace
+    m = MockConfigEntry(domain="music_assistant")
+    m.add_to_hass(hass)
+    dr_, er_ = dr.async_get(hass), er.async_get(hass)
+
+    def soitin(uid, nimi, **x):
+        d = dr_.async_get_or_create(config_entry_id=m.entry_id, identifiers={("music_assistant", uid)}, name=nimi, **x)
+        e = er_.async_get_or_create("media_player", "music_assistant", uid, suggested_object_id=uid, config_entry=m, device_id=d.id)
+        hass.states.async_set(e.entity_id, "idle")
+        return e.entity_id, d
+    eteinen, laite = soitin("up_a", "Eteinen")
+    soitin("up_b", "Keittiö")
+    m.runtime_data = P(mass=P(players={"up_a": P(protocols=[P(protocol_id=PANEELI_ID)]), "up_b": P(protocols=[P(protocol_id="B" * 43)])}))
+
+    async def tila(**x):
+        t = (await aja(talo, "kaiuttimet_tila", **x))[1]["kaiuttimet_tila"]
+        return [p["media_player"] for p in t["paneelit"]], [r["media_player"] for r in t["kuulutussoittimet"] if r["paneeli"]], t
+    assert (await tila())[0] == [], "nimestä ei arvata"
+    assert (await tila(paneelit=["f" * 32, "x", 5, None]))[0] == [] and (await tila(paneelit="roska"))[0] == []
+    ma, kuulutus, t = await tila(paneelit=[PANEELI_TIIVISTE])
+    assert ma == kuulutus == [eteinen] and t["paneelit"][0]["halytys"]["kuuluu"] is None and t["paneelit"][0]["nimi"] == "Eteinen"
+    assert (await tila())[0] == [eteinen], "opittu paneeli muistetaan"
+    # Home Assistant käynnistyi uudelleen, eikä Music Assistant ole vielä yhteydessä
+    m.runtime_data = None
+    uusi = K.Kaiuttimet(hass)
+    await uusi.lataa()
+    assert [p["media_player"] for p in uusi.paneelit()] == [eteinen] and uusi.on_paneeli(eteinen) and not uusi.on_paneeli("media_player.up_b")
+
+
+async def test_oletusniminen_paneeli_opitaan_ennen_nimen_vaihtoa(hass, talo):
+    P = types.SimpleNamespace
+    m = MockConfigEntry(domain="music_assistant")
+    m.add_to_hass(hass)
+    dr_ = dr.async_get(hass)
+
+    def soitin(uid, nimi, **x):
+        d = dr_.async_get_or_create(config_entry_id=m.entry_id, identifiers={("music_assistant", uid)}, name=nimi, **x)
+        return er.async_get(hass).async_get_or_create("media_player", "music_assistant", uid, suggested_object_id=uid, config_entry=m, device_id=d.id).entity_id
+    paneeli, muu = soitin("up_a", "Ohjauspaneeli"), soitin("up_c", "Ohjauspaneeli 2")
+    kaiutin = soitin("up_k", "Ohjauspaneeli kaiutin", manufacturer=K.VALMISTAJA)
+    m.runtime_data = P(mass=P(players={"up_a": P(protocols=[P(protocol_id=PANEELI_ID)]), "up_c": P(protocols=None), "up_k": P(protocols=[P(protocol_id="C" * 43)])}))
+    await talo.k._paivita_ajastettu()
+    assert {p["media_player"] for p in talo.k.paneelit()} == {paneeli, muu} and kaiutin in talo.k.omat(), "Klevran kaiutin ei ole paneeli, vaikka nimi täsmää"
+    for uid in ("up_a", "up_c"):
+        dr_.async_get_or_create(config_entry_id=m.entry_id, identifiers={("music_assistant", uid)}, name="Eteinen")
+    uusi = K.Kaiuttimet(hass)
+    await uusi.lataa()
+    assert [p["media_player"] for p in uusi.paneelit()] == [paneeli], "vain paneelisovelluksen soitin opitaan nimestä"
+
+
+async def test_paneelin_viive_tilassa(hass, talo, monkeypatch):
+    from custom_components.klevra import yhdessa
+    monkeypatch.setattr(K.Kaiuttimet, "paneelit", lambda self: [{"media_player": "media_player.a"}, {"media_player": "media_player.b"}, {"media_player": "media_player.c"}])
+    monkeypatch.setattr(K, "VIIVE_RAJA_S", 0.05)
+
+    async def viive(self, eid):
+        if eid.endswith("b"):
+            raise yhdessa.YhdessaVirhe("ma_ei_vastaa")
+        if eid.endswith("c"):
+            await asyncio.sleep(5)
+        return 80
+    monkeypatch.setattr(yhdessa.Yhdessa, "paneelin_viive", viive)
+    alku = time.monotonic()
+    assert [p["viive_ms"] for p in (await aja(talo, "kaiuttimet_tila"))[1]["kaiuttimet_tila"]["paneelit"]] == [80, None, None]
+    assert time.monotonic() - alku < 1, "hidas Music Assistant ei jumita sivua"
 
 
 # ── Kuulutus ─────────────────────────────────────────────────────────────

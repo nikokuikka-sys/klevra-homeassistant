@@ -13,6 +13,7 @@ from custom_components.klevra import hallinta, yhdessa as Y
 
 UUID, MAC = "3fa1c2d4-2222-4333-8444-5555aaaa0002", "02:00:00:00:00:02"
 KOE_RAJA_S = Y.KOE_RAJA_S
+TASAINEN = {"basso": 0, "keski": 0, "diskantti": 0, "valinta": None, "tila": "pois", "selite": None, "raja": 6}
 PID, SPB = "plkoe1", "spb_020000000002"
 CAST_KYTKIN, ESTO = f"{UUID}||protocol||enabled", f"{UUID}||protocol||sendspin_unsupported"
 KYTKIN, VIIVE = f"{SPB}||protocol||enabled", f"{SPB}||protocol||sendspin_static_delay"
@@ -168,7 +169,7 @@ async def test_vain_cast_soitin_nakyy_ja_luku_ei_muuta_mitaan(talo):
     ok, v = await aja(talo, "kaiutin_yhdessa_tila")
     assert ok and v["yhdessa"] == {"tyo": None, "soittimet": [{"media_player": "media_player.boksi", "nimi": "Boksi", "tila": "pois", "soi": False, "ryhmassa": False,
                                                               "viive_ms": None, "kaytossa": None, "sama_laite": ["media_player.tv"],
-                                                              "aani": {"paalla": False, "taso": None}, "aani_lukittu": None, "pudonnut": False,
+                                                              "aani": {"paalla": False, "taso": None}, "sointi": TASAINEN, "aani_lukittu": None, "pudonnut": False,
                                                               "tv_kiinni": False, "katkennut": False, "uudelleen": False}]}
     assert set(talo.m.nimet()) == {"players/all", "config/players/get"}
 
@@ -188,7 +189,7 @@ async def test_onnistunut_koe_jaa_paalle(talo):
     assert r["tila"] == "paalla" and tyo == {"media_player": "media_player.boksi", "paalla": True, "tila": "valmis", "virhe": None}
     assert talo.m.tallennukset() == [{KYTKIN: True}] and not talo.m.istunto and talo.m.nimet().count("sendspin/calibration/stop_session") == 1
     assert dict(talo.m.kutsut)["sendspin/calibration/start_session"] == {"player_ids": [PID]}, "ei force-kenttää: soiva laite jää rauhaan"
-    assert talo.y._muisti == {"kesken": {}, "takaisin": {}, "ei_tue": [], "viive": {}, "aani": {}}
+    assert talo.y._muisti == {"kesken": {}, "takaisin": {}, "ei_tue": [], "viive": {}, "aani": {}, "sointi": {}}
     # pois ilman vahvistusta ja koetta
     assert (await aja(talo, "kaiutin_yhdessa_aseta", media_player="media_player.boksi", paalla=False))[0]
     await talo.y._ajo
@@ -882,3 +883,166 @@ async def test_sendspin_tila(talo):
     assert await talo.y.sendspin_tila() == ({"media_player.boksi"}, {"media_player.boksi"})
     talo.m.tila["active_output_protocol"] = UUID
     assert (await talo.y.sendspin_tila())[0] == set()
+
+
+# ── Sointi Google Cast -laitteelle (Niko 29.12.2026) ──
+OMAT = [{"type": "tone_control", "enabled": True, "bass_level": 2.0}, {"type": "safety_limiter", "enabled": True, "ceiling": -3.0}]
+
+
+async def sointi(t, basso=0, keski=0, diskantti=0, **x):
+    return await aja(t, "kaiutin_yhdessa_sointi", **{**BOKSI, "basso": basso, "keski": keski, "diskantti": diskantti, **x})
+
+
+def lajit(t):
+    return [f["type"] for f in t.m.dsp["filters"]]
+
+
+async def test_sointi_paalle_ja_tasainen_palauttaa_entisen(talo):
+    ok, v = await sointi(talo, 4, 0, -1, valinta="bassoa")
+    assert ok and v == {"sointi": {**TASAINEN, "basso": 4, "diskantti": -1, "valinta": "bassoa", "tila": "paalla"}}
+    d = talo.m.dsp
+    assert d["enabled"] and lajit(talo) == ["parametric_eq", "safety_limiter"] and [b["gain"] for b in d["filters"][0]["bands"]] == [4.0, 0.0, -1.0]
+    assert d["input_gain"] == 0.0, "pois päältä ollut säätö ei ala vaikuttaa"
+    assert (await rivi(talo))[0]["sointi"] == v["sointi"]
+    n = dsp_tallennuksia(talo)
+    assert (await sointi(talo, 4, 0, -1))[1]["sointi"]["valinta"] is None and dsp_tallennuksia(talo) == n, "sama sointi ei aloita toistoa uudelleen"
+    assert (await sointi(talo, 0, 3, 0))[1]["sointi"]["keski"] == 3 and lajit(talo) == ["parametric_eq", "safety_limiter"], "vanha sointi ei jää alle"
+    assert await sointi(talo) == (True, {"sointi": TASAINEN}) and talo.m.dsp == DSP
+
+
+async def test_sointi_sailyttaa_kayttajan_suotimet(talo):
+    talo.m.dsp = {**DSP, "enabled": True, "filters": OMAT, "output_gain": -4.0}
+    await sointi(talo, 6)
+    assert talo.m.dsp["filters"][2:] == OMAT and talo.m.dsp["output_gain"] == -4.0 and talo.m.dsp["input_gain"] == 3.0
+    talo.m.dsp = {**talo.m.dsp, "filters": [*talo.m.dsp["filters"], {"type": "gain", "enabled": True, "gain": 1.0}]}
+    assert (await rivi(talo))[0]["sointi"]["tila"] == "paalla"
+    await sointi(talo)
+    assert talo.m.dsp["filters"] == [*OMAT, {"type": "gain", "enabled": True, "gain": 1.0}] and talo.m.dsp["enabled"]
+    # Music Assistantissa muutettu suodin on käyttäjän: se jää, eikä sointi väitä olevansa päällä
+    await sointi(talo, 6)
+    eq = {**talo.m.dsp["filters"][0], "preamp": -9.0}
+    talo.m.dsp = {**talo.m.dsp, "filters": [eq, *talo.m.dsp["filters"][1:]]}
+    assert (await rivi(talo))[0]["sointi"] == TASAINEN
+    await sointi(talo)
+    assert eq in talo.m.dsp["filters"]
+
+
+@pytest.mark.parametrize("ensin", ["aani", "sointi"])
+@pytest.mark.parametrize("pois", ["aani", "sointi"])
+@pytest.mark.parametrize("oma", [False, True])
+async def test_sointi_ja_aanenvoimakkuus_yhdessa(talo, ensin, pois, oma):
+    talo.m.dsp = alku = {**DSP, "enabled": True, "filters": OMAT, "output_gain": -4.0} if oma else dict(DSP)
+
+    async def taso():
+        await aani(talo, paalla=True)
+        await aani(talo, taso=50)
+    for f in (taso, lambda: sointi(talo, 6)) if ensin == "aani" else (lambda: sointi(talo, 6), taso):
+        await f()
+    r = (await rivi(talo))[0]
+    assert r["aani"] == {"paalla": True, "taso": 50} and r["sointi"]["basso"] == 6
+    assert talo.m.dsp["output_gain"] == (-16.0 if oma else -12.0) and lajit(talo) == ["parametric_eq", "safety_limiter"] + ([f["type"] for f in OMAT] if oma else [])
+    ne = [("aani", lambda: aani(talo, paalla=False)), ("sointi", lambda: sointi(talo))]
+    for nimi, f in sorted(ne, key=lambda x: x[0] != pois):
+        await f()
+        r = (await rivi(talo))[0]
+        if nimi == pois:
+            assert (r["aani"]["taso"], r["sointi"]["basso"]) == ((None, 6) if pois == "aani" else (50, 0)), "toinen säätö jää"
+    assert talo.m.dsp == alku
+
+
+async def test_sointi_hylatty_ja_vaara(talo):
+    await sointi(talo, 2)
+    talo.m.hylkaa = 1
+    assert (await sointi(talo, 5))[0] is False and (await rivi(talo))[0]["sointi"]["basso"] == 2
+    for x in ({"basso": 7}, {"basso": -7}, {"keski": 1.5}, {"keski": True}, {"diskantti": None}, {"vertaa": "ennen"}, {"valinta": "ISO"}, {"valinta": 5}):
+        assert (await sointi(talo, **x))[1]["syy"] == "vaara_pyynto", x
+    assert (await sointi(talo, 2, media_player="media_player.sauna"))[1]["syy"] == "ei_sointia", "Klevran kaiuttimella on oma sointinsa"
+    assert (await sointi(talo, 2, media_player="media_player.tv"))[1]["syy"] == "ei_loydy"
+    n = dsp_tallennuksia(talo)
+    await kuuluta(talo)
+    assert (await sointi(talo, 5))[1]["syy"] == "soi" and dsp_tallennuksia(talo) == n
+    halyta(talo)
+    assert (await sointi(talo, 5))[1]["syy"] == "palohalytys" and dsp_tallennuksia(talo) == n
+    halyta(talo, False)
+    talo.m.verkossa = False
+    assert "sointi" not in (await rivi(talo))[0], "poissa olevan laitteen sointia ei voi säätää"
+
+
+@pytest.mark.parametrize("oma", [False, True])
+@pytest.mark.parametrize("taso", [None, 10])
+async def test_palohalytys_ottaa_soinnin_pois_ja_palauttaa_sen(talo, oma, taso):
+    talo.m.dsp = {**DSP, "enabled": True, "filters": OMAT, "output_gain": 0.0} if oma else dict(DSP)
+    alku = dict(talo.m.dsp)
+    talo.m.paalla, talo.m.tila = True, {**talo.m.tila, "playback_state": "playing", "active_output_protocol": SPB}
+    await sointi(talo, -6, -6, 6)
+    if taso:
+        await aani(talo, paalla=True)
+        await aani(talo, taso=taso)
+    ennen, n = dict(talo.m.dsp), dsp_tallennuksia(talo)
+    halyta(talo)
+    await talo.y.palo(True)
+    assert talo.m.dsp["filters"] == (OMAT if oma else []) and talo.m.dsp["output_gain"] == 0.0 and dsp_tallennuksia(talo) == n + 1, "yksi tallennus"
+    v = (await rivi(talo))[0]["sointi"]
+    assert v["tila"] == "halytys" and v["basso"] == -6 and v["selite"]
+    halyta(talo, False)
+    await talo.y.palo(False)
+    assert talo.m.dsp == ennen and (await rivi(talo))[0]["sointi"]["tila"] == "paalla" and not talo.y._palautettavaa()
+    # Käyttäjä muuttaa sointia ennen kuin se on palautettu: alkuperäinen asetus ei katoa
+    halyta(talo)
+    await talo.y.palo(True)
+    halyta(talo, False)
+    await sointi(talo, 3)
+    await sointi(talo)
+    if taso:
+        await talo.y.palo(False)
+        await aani(talo, paalla=False)
+    assert talo.m.dsp == alku
+
+
+async def test_palohalytys_jattaa_soinnin_kun_kuulutus_ei_kulje_sen_kautta(talo):
+    await sointi(talo, 6)
+    ennen, n = dict(talo.m.dsp), dsp_tallennuksia(talo)
+    halyta(talo)
+    await talo.y.palo(True)
+    assert talo.m.dsp == ennen and dsp_tallennuksia(talo) == n
+
+
+async def test_soinnin_palautus_uudelleenkaynnistyksen_jalkeen(talo, monkeypatch):
+    talo.m.paalla, talo.m.tila["active_output_protocol"] = True, SPB
+    await sointi(talo, 6)
+    ennen = dict(talo.m.dsp)
+    await talo.y.palo(True)
+    assert talo.m.dsp["filters"] == [] and talo.y._palautettavaa()
+    monkeypatch.setattr(Y, "KAYNNISTYS_VALI_S", 0.01)
+    uusi = Y.Yhdessa(talo.hass, talo.y._varasto)
+    await uusi.kaynnistys()
+    assert talo.m.dsp == ennen and not uusi._palautettavaa()
+
+
+# ── Ohjauspaneelin viive ──
+
+async def test_paneelin_viive(talo, monkeypatch):
+    m, avain = talo.m, "klevra1||protocol||sendspin_static_delay"
+    arvo, alkup, on = {"value": None, "default_value": 0}, m.send_command, {"media_player.sauna"}
+
+    async def komento(k, **t):
+        if t.get("player_id") != "klevra1" or not k.startswith("config/players/"):
+            return await alkup(k, **t)
+        if k == "config/players/save":
+            arvo["value"] = t["values"][avain]
+            return {}
+        return {"values": {avain: arvo} if arvo else {}}
+    monkeypatch.setattr(m, "send_command", komento)
+    pyynto = {"media_player": "media_player.sauna", "viive_ms": 120}
+    assert (await aja(talo, "kaiutin_yhdessa_viive", **pyynto))[1]["syy"] == "ei_loydy" and arvo["value"] is None
+    talo.hass.data["klevra_kaiuttimet"] = types.SimpleNamespace(on_paneeli=lambda e: e in on)
+    try:
+        assert await talo.y.paneelin_viive("media_player.sauna") == 0
+        assert await aja(talo, "kaiutin_yhdessa_viive", **pyynto) == (True, {"viive_ms": 120}) and await talo.y.paneelin_viive("media_player.sauna") == 120
+        on.clear()
+        assert (await aja(talo, "kaiutin_yhdessa_viive", **pyynto))[1]["syy"] == "ei_loydy", "Klevran kaiuttimen viive on kaiutinlisäosassa"
+        on.add("media_player.sauna")
+        arvo.clear()
+        assert (await aja(talo, "kaiutin_yhdessa_viive", **pyynto))[1]["syy"] == "ei_saadettavissa" and await talo.y.paneelin_viive("media_player.sauna") is None
+    finally:
+        del talo.hass.data["klevra_kaiuttimet"]
