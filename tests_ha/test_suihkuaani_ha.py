@@ -939,7 +939,7 @@ async def test_harvoin_ilmoittava_mittari_ei_esta_ikuisesti(koti):
     await koti.tee("sauna", omistaja=True, sauna=m)
     koti.vanhenna(3 * 3600 + 60)
     assert koti.o.saunan_tila() is None
-    koti.hass.states.async_set(m, "22", LAMPO, timestamp=dt.utcnow().timestamp() - 4 * 3600)
+    koti.hass.states.async_set(m, "22", LAMPO, timestamp=dt.utcnow().timestamp() - 61 * 60)
     koti.vanhenna(60)
     await paalle(koti)
     assert koti.o.saunan_tila() == "sauna_mittari_harva" and koti.o.kuvaus()["sauna"]["laite"] == m
@@ -959,8 +959,8 @@ async def test_kiukaan_kytkin_vain_estaa(koti):
 
 @pytest.mark.parametrize("kiuas", [None, "off", "unavailable"])
 @pytest.mark.parametrize("ika,harva", [(50 * 60, False), (70 * 60, True)])
-async def test_mykistynyt_ainoa_mittari(koti, kiuas, ika, harva):
-    """🔴 Mittari jäi 21 asteeseen juuri ennen saunaa. Ilman kiukaan tietoa lukema kelpaa vain tunnin."""
+async def test_mykistynyt_mittari(koti, kiuas, ika, harva):
+    """🔴 Mittari jäi 21 asteeseen juuri ennen saunaa. Lukema kelpaa vain tunnin, myös kun kiuas on pois."""
     m = "sensor.sauna"
     koti.tila(m, "21", **LAMPO)
     if kiuas:
@@ -968,4 +968,4 @@ async def test_mykistynyt_ainoa_mittari(koti, kiuas, ika, harva):
     await koti.tee("sauna", omistaja=True, sauna=m)
     koti.kauan()
     koti.hass.states.async_set(m, "21.5", LAMPO, timestamp=dt.utcnow().timestamp() - ika)
-    assert koti.o.saunan_tila() == ("sauna_mittari_harva" if harva and kiuas != "off" else None)
+    assert koti.o.saunan_tila() == ("sauna_mittari_harva" if harva else None)

@@ -13,7 +13,7 @@ from datetime import timedelta
 
 from . import peruutus, suojatut, tallennus
 from .oppiva import suihku_alkoi
-from .suihkuaani import AINOA_S, HUONE_NOUSU, NAYTTEET_S, OLETUS, SAUNA_JAAHTYY_S, SAUNA_KUUMA, SAUNA_NOUSU, TUORE_S, Ohjain, Saunavahti, Suihku, SuihkuaaniVirhe, asetukset, nousi
+from .suihkuaani import HUONE_NOUSU, LUKEMA_S, NAYTTEET_S, OLETUS, SAUNA_JAAHTYY_S, SAUNA_KUUMA, SAUNA_NOUSU, TUORE_S, Ohjain, Saunavahti, Suihku, SuihkuaaniVirhe, asetukset, nousi
 
 _LOGGER = logging.getLogger(__name__)
 AVAIN = "klevra_suihkuaani"
@@ -223,8 +223,8 @@ class SuihkuaaniHa:
         alue = area_registry.async_get(self.hass).async_get_area(self._huone(eid)[0] or "")
         return alue.name if alue is not None else ""
 
-    def _lampolahde(self, eid, valittu, enintaan):
-        """paalla = kuuma, vielä lämmin tai lämpenee nopeasti. None = ei lukemaa. Valittu mittari, joka ei ole ilmoittanut `enintaan` sekuntiin, on jumissa."""
+    def _lampolahde(self, eid, valittu):
+        """paalla = kuuma, vielä lämmin tai lämpenee nopeasti. None = ei lukemaa. Valittu mittari, joka ei ole ilmoittanut tuntiin, voi olla jumissa."""
         from homeassistant.util import dt
 
         from .puhallin import _lampo
@@ -232,7 +232,7 @@ class SuihkuaaniHa:
         s = self.hass.states.get(eid)
         c = _lampo(s, SAUNA_KUUMA + 10)                                # jumiin jäänyt kuuma lukema = ei tietoa
         ika = (dt.utcnow() - s.last_reported).total_seconds() if s is not None else None
-        vanha = valittu and c is not None and ika > enintaan
+        vanha = valittu and c is not None and ika > LUKEMA_S
         if c is None or vanha:
             tila = None
         else:
@@ -288,9 +288,7 @@ class SuihkuaaniHa:
 
     def saunan_tila(self):
         """Miksi sauna estää äänen noston, tai None."""
-        nyt, kiukaat = self._kello(), self._kiukaat()
-        enintaan = SAUNA_JAAHTYY_S if any(x["laji"] == "kiuas" and x["tila"] is not None for x in kiukaat.values()) else AINOA_S
-        lahteet = {e: self._lampolahde(e, v, enintaan) for e, v in self._saunan_mittarit().items()} | kiukaat
+        nyt, lahteet = self._kello(), {e: self._lampolahde(e, v) for e, v in self._saunan_mittarit().items()} | self._kiukaat()
         oppi, puhaltimet = self.hass.data.get("klevra_saunaoppi"), self.hass.data.get("klevra_puhaltimet")
         if self._saunatila() or oppi is not None and oppi.asetukset.get("paalla") and oppi.sauna.tila != "lepo" \
                 or any(o.tila in ("sauna", "kuivaus") for o in getattr(puhaltimet, "oppivat", {}).values()):
