@@ -170,6 +170,23 @@ async def test_sammutus_voittaa_matkalla_olevan_portaan(hass, ikea, nopea, monke
     assert ikea.tila(LAMPPU) == "off" and len(n) == 3
 
 
+async def test_seinasta_uudelleen_sytytetty_jaa_palamaan(hass, ikea, nopea, monkeypatch):  # noqa: F811
+    """Seinäkytkin: valo pois ja heti takaisin portaiden välissä. Liuku loppuu, mutta valo jää palamaan."""
+    monkeypatch.setattr(K, "LIUKU_S", 0.4), monkeypatch.setattr(K, "LIUKU_KAIKU_S", 0.05)
+    await liuku(ikea)
+    ikea.aseta(LAMPPU, "on", brightness=26)
+    await paina(hass, "ylos")
+    await odota(lambda: ikea.kutsut)
+    await asyncio.sleep(0.02)
+    ikea.aseta(LAMPPU, "off")
+    await asyncio.sleep(0.1)
+    ikea.aseta(LAMPPU, "on", brightness=80)
+    n = len(ikea.kutsut)
+    await asyncio.sleep(0.5)
+    await valmis(hass)
+    assert ikea.tila(LAMPPU) == "on" and len(ikea.kutsut) == n
+
+
 async def test_halytyksen_valoa_ei_sammuteta_liu_un_jalkeen(hass, ikea, nopea, monkeypatch):  # noqa: F811
     """🚨 Palohälytys vilkuttaa valoja: liuku loppuu, mutta ei sammuta hälytyksen sytyttämää valoa."""
     await liuku(ikea)
