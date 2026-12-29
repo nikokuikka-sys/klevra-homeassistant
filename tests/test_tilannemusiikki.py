@@ -1,8 +1,21 @@
 """🎵 Musiikki tilanteessa: säännöt ilman Home Assistantia (tilannemusiikki.py)."""
+import sys
+
 import pytest
 
-from custom_components.klevra import kytkinkohteet as K, skeneajastus as S, tilannemusiikki as TM
-from custom_components.klevra.musiikkiajastus import AjastusVirhe, Musiikkiajastus
+from test_silta import _lataa
+
+_lataa("suojatut")
+MA = _lataa("musiikkiajastus")
+TM, K, S = _lataa("tilannemusiikki"), _lataa("kytkinkohteet"), _lataa("skeneajastus")
+AjastusVirhe, Musiikkiajastus = MA.AjastusVirhe, MA.Musiikkiajastus
+
+
+@pytest.fixture(autouse=True)
+def omat_moduulit(monkeypatch):
+    """Muut testitiedostot lataavat samat moduulit uudelleen, ja skeneajastus tuo nämä vasta käytössä."""
+    for m in (MA, TM):
+        monkeypatch.setitem(sys.modules, m.__name__, m)
 
 OLO, KEI, YLA = "media_player.olohuone", "media_player.keittio", "media_player.ylakerta"
 SOITA = {"teko": "soita", "lista": {"uri": "spotify://playlist/listaB0000000001", "nimi": "Ilta"}, "kohteet": [{"id": OLO, "taso": 25}]}

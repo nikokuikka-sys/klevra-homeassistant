@@ -5,6 +5,7 @@ from datetime import datetime
 from types import SimpleNamespace as N
 
 import pytest
+from homeassistant.core import callback
 
 from custom_components.klevra import kotipoissa as KP, musiikkiajastus_ha as H, tulomusiikki as T
 from test_musiikkiajastus_ha import AIKA, HKI, LISTA, koti  # noqa: F401 — sama koti ja samat soittimet
@@ -298,15 +299,18 @@ async def test_heti_odottaa_halyttimen_purkua(talo):
 
 async def test_murto_soiton_alkaessa(talo):
     """🔴 Murtohälytys laukeaa, kun musiikki on vasta alkamassa."""
-    talo.viive = .1
+    @callback
+    def murto(t):                                                       # komennon hetkellä eikä kellosta: kuormitettu kone ei muuta järjestystä
+        if t.data["service"] == "volume_set":
+            talo.halytin.h.vaihe = "halytys"
     await talo.ota(aloitus="heti")
     await talo.lahde()
+    talo.hass.bus.async_listen("call_service", murto)
     await talo.saavu()
-    await talo.odota(lambda: talo.o._soitot)
-    talo.halytin.h.vaihe = "halytys"
+    await talo.odota(lambda: talo.halytin.h.vaihe)
     await talo.odota(lambda: not talo.o._soitot)
     await asyncio.sleep(.2)
-    assert talo.hass.states.get(talo.olo).state != "playing" and talo.o.m.tulo_tulos["laji"] is None
+    assert not talo.nimet("play") and talo.hass.states.get(talo.olo).state != "playing" and talo.o.m.tulo_tulos["laji"] is None
 
 
 async def test_heratys_ei_laajene(talo):
