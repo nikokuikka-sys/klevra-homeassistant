@@ -493,4 +493,4 @@ class AjastusSeuranta:
         nyt, saa = self._nyt(), jaettu or (lambda _e: True)
         kesken = [{"id": x["id"], "tunnus": x["tunnus"], "laite": x["laite"], "suunta": x["suunta"], "aika": x["aika"], "hetki": x["saavutti"], "yrityksia": x["yrityksia"]} for x in self.avoimet.values() if saa(x["laite"])]
         return {"tuki": A.KYKY, "alkaen": self.alkaen, "nyt": nyt, "uusinta": nyt < self.lupa_asti, "rivit": [{**r, "odottaa": r["id"] in self.odottavat} for r in A.rajaa(self.rivit, nyt) if saa(r["laite"])],
-                "kesken": kesken, "ajastukset": [{"tunnus": a["tunnus"], "nimi": a["nimi"], "ehdollinen": a["ehdollinen"], "laitteet": sorted(e for e in a["kohteet"] if self.onko_valo(e) and saa(e))} for a in self.ajastukset.values()]}
+                "kesken": kesken, "ajastukset": [{"tunnus": a["tunnus"], "nimi": a["nimi"], "ehdollinen": a["ehdollinen"], "paalla": self._paalla(a["tunnus"])[0] is True, "alkaen": self.nahty.get(a["tunnus"], {}).get("alkaen"), "laitteet": sorted(e for e in a["kohteet"] if self.onko_valo(e) and saa(e))} for a in self.ajastukset.values()]}

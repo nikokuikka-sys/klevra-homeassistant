@@ -16,6 +16,8 @@ Kertoo, syttyivätkö ja sammuivatko valot Klevran ajastuksen mukaan. Säännöt
 | `ajastusseuranta_lopeta` | `{id}` | sama, tai `ei_odota` |
 | `shelly_ajastukset` | `{entity_id}` | `{shelly_ajastukset: [{id, paalla, aika, laji, kanava, suunta, entity_id}]}` tai `ei_yhteytta`, `ei_shelly`, `laitetta_ei_loydy` |
 
+Ajastus: `{tunnus, nimi, ehdollinen, paalla, alkaen, laitteet}`. `paalla` on tosi vain, kun automaatio on ladattu ja päällä. `alkaen` on hetki, josta ajastus on ollut nykyisessä muodossaan: muutettu ajastus saa uuden hetken.
+
 Rivi: `{id, tunnus, nimi, laite, laite_nimi, suunta: on|off, aika, tulos, syy, hetki, yrityksia, oma, jo, viimeksi, odottaa}`. Ajat ovat sekunteja (epoch).
 
 | `tulos` | Merkitys |
