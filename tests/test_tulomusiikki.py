@@ -3,7 +3,9 @@ import json
 
 import pytest
 
-from custom_components.klevra import kotipoissasaannot as K, musiikkiajastus as M, tulomusiikki as T
+from test_silta import _lataa
+
+M, T, K = _lataa("musiikkiajastus"), _lataa("tulomusiikki"), _lataa("kotipoissasaannot")
 
 NYT = 1_798_500_000.0
 
