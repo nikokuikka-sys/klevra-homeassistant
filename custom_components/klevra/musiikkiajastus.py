@@ -109,6 +109,10 @@ class Musiikkiajastus:
         self.torkut, self.kesken = self._soitot(d.get("torkut")), self._soitot(d.get("kesken"))
         self.ilmoitukset = [x for x in d.get("ilmoitukset") or [] if isinstance(x, dict) and self._luku(x.get("aika"))][-5:]
         self.tulos = d.get("tulos") if isinstance(d.get("tulos"), dict) else None
+        from .tulomusiikki import lue_tulo                   # tuo tästä tiedostosta tarkistukset
+
+        self.tulo, self.lahto_pysayta = lue_tulo(d.get("tulo")), d.get("lahto_pysayta") is True
+        self.tulo_tulos = d.get("tulo_tulos") if isinstance(d.get("tulo_tulos"), dict) else None
 
     @staticmethod
     def _luku(x):
@@ -138,7 +142,8 @@ class Musiikkiajastus:
     def talteen(self):
         """Levylle. Kopio: tallennus kestää hetken, ja tila voi muuttua sen aikana."""
         return copy.deepcopy({"ajastukset": list(self.ajastukset.values()), "ajetut": self.ajetut[-AJETUT_MAX:], "viimeksi": self.viimeksi, "torkut": self.torkut,
-                              "kesken": self.kesken, "ilmoitukset": self.ilmoitukset[-5:], "tulos": self.tulos})
+                              "kesken": self.kesken, "ilmoitukset": self.ilmoitukset[-5:], "tulos": self.tulos,
+                              "tulo": self.tulo, "lahto_pysayta": self.lahto_pysayta, "tulo_tulos": self.tulo_tulos})
 
     # ── Muutokset ──
 
