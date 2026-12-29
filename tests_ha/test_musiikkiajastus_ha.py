@@ -469,7 +469,7 @@ async def test_myohempi_jatkaa_edellisen_huoneissa(koti):
     assert [x["id"] for x in k] == ["a2"] and [x["id"] for x in koti.o._soitot["a2"]["a"]["kohteet"]] == [koti.olo, koti.kei] and list(koti.o.m.kesken) == ["a2"]
 
 
-@pytest.mark.parametrize("tapa", ["alue", "laite", "ma", "virta"])
+@pytest.mark.parametrize("tapa", ["alue", "laite", "label", "ma", "virta"])
 async def test_pysaytys_muualta(koti, tapa):
     """🔴 Klevran ääni ei ala, kun musiikin pysäytti ihminen: huoneelle annettu komento, Music Assistantin sovellus tai virta pois."""
     from homeassistant.helpers import area_registry as ar, device_registry as dr
@@ -477,13 +477,13 @@ async def test_pysaytys_muualta(koti, tapa):
     reg = er.async_get(koti.hass)
     await koti.soi(voimistuu=False)
     await koti.odota(koti.laji)
-    if tapa in ("alue", "laite"):
+    if tapa in ("alue", "laite", "label"):
         e = koti.hass.config_entries.async_entries("music_assistant")[0]
         d = dr.async_get(koti.hass).async_get_or_create(config_entry_id=e.entry_id, identifiers={("music_assistant", "olo")})
         alue = ar.async_get(koti.hass).async_create("Olohuone")
         dr.async_get(koti.hass).async_update_device(d.id, area_id=alue.id)
-        reg.async_update_entity(koti.olo, device_id=d.id)
-        koti.hass.bus.async_fire("call_service", {"domain": "media_player", "service": "media_stop", "service_data": {"area_id": [alue.id]} if tapa == "alue" else {"device_id": d.id}}, context=Context())
+        reg.async_update_entity(koti.olo, device_id=d.id, labels={"musiikki"})
+        koti.hass.bus.async_fire("call_service", {"domain": "media_player", "service": "media_stop", "service_data": {"alue": {"area_id": [alue.id]}, "laite": {"device_id": d.id}, "label": {"label_id": "musiikki"}}[tapa]}, context=Context())
     elif tapa == "ma":
         koti.jono_tila["olo"] = {"state": "idle", "resume_pos": 4}
     for x in (koti.olo, koti.kei):
@@ -635,3 +635,68 @@ async def test_kolme_perakkain_samaan_kaiuttimeen(koti):
         await asyncio.sleep(0)
     await koti.odota(koti.laji)
     assert list(koti.o._soitot) == ["a3"] and koti.nimet("play")
+
+
+@pytest.mark.parametrize("sama", [True, False])
+async def test_seuraava_soi_omalla_tasollaan(koti, sama):
+    """🔴 Käyttäjä hiljensi klo 7.00 herätyksen. Klo 7.05 herätys soi silti omalla tasollaan, ja edelliseltä peritty huone jää käyttäjän tasolle."""
+    await _kaksi(koti, [{"id": koti.olo, "taso": 50}, {"id": koti.kei, "taso": 40}], [{"id": koti.olo, "taso": 50 if sama else 60}], "07:05")
+    await koti.odota(koti.laji)
+    for x in (koti.olo, koti.kei):
+        await koti.hass.services.async_call("media_player", "volume_set", {"entity_id": x, "volume_level": .02}, blocking=True, context=Context())
+    koti.nyt = datetime(2026, 12, 29, 7, 5, 1, tzinfo=HKI)
+    await koti.o._kierros()
+    await koti.odota(lambda: list(koti.o._soitot) == ["a2"] and koti.laji())
+    await koti.odota(lambda: koti.hass.states.get(koti.olo).attributes["volume_level"] == (.5 if sama else .6))
+    assert koti.hass.states.get(koti.kei).attributes["volume_level"] == .02
+
+
+async def test_luku_onnistuu_myohemmin(koti, monkeypatch):
+    """🔴 Tiedosto aukeaa vasta seuraavalla kierroksella: keskeytynyt herätys jatkuu silloin."""
+    koti.o.m.kesken = {"a1": {"aika": time.time() - 5, "ajastus": M.puhdista({**AIKA, "kohteet": [{"id": koti.olo, "taso": 50}]}), "laji": None}}
+    await koti.o._tallenna()
+
+    async def ei_lue(_varasto):
+        raise OSError
+    with monkeypatch.context() as mp:
+        mp.setattr(H, "lue", ei_lue)
+        koti.o.lopeta()
+        await koti.uusi()
+    assert not koti.o._soitot
+    await koti.o._kierros()
+    await koti.odota(lambda: koti.laji() == "musiikki")
+
+
+@pytest.mark.parametrize("oma", [True, False])
+async def test_voimistuminen_jatkuu_uudelleenkaynnistyksen_yli(koti, oma, monkeypatch):
+    monkeypatch.setattr(H, "VOIMISTUU_S", 1.5)
+    await koti.soi(lopeta_min=None)
+    await koti.odota(koti.laji)
+    if oma:
+        await koti.hass.services.async_call("media_player", "volume_set", {"entity_id": koti.olo, "volume_level": .02}, blocking=True, context=Context())
+        await asyncio.sleep(.05)
+    await _uudelleen(koti)
+    await koti.odota(lambda: koti.hass.states.get(koti.kei).attributes["volume_level"] == .2)
+    assert koti.hass.states.get(koti.olo).attributes["volume_level"] == (.02 if oma else .5) and not koti.nimet("media_stop")
+
+
+async def test_palo_uudelleenkaynnistyksen_jalkeen(koti):
+    await koti.soi(lopeta_min=30)
+    await koti.odota(koti.laji)
+    await _uudelleen(koti)
+    koti.halytys = True
+    await koti.odota(koti.loppui)
+    assert any(k == "player_queues/clear" for k, _ in koti.ma) and not koti.nimet("media_stop")
+
+
+async def test_music_assistant_sammuu_itse(koti):
+    """Music Assistant pysäyttää jonot myös sammuessaan: katkos ei ole käyttäjän pysäytys."""
+    await koti.soi(voimistuu=False)
+    await koti.odota(koti.laji)
+    koti.jono_tila["olo"] = {"state": "idle", "resume_pos": 4}
+    for x in (koti.olo, koti.kei):
+        koti.tila(x, "unavailable")
+    await asyncio.sleep(.01)
+    for x in (koti.olo, koti.kei):
+        koti.tila(x, "idle")
+    await koti.odota(lambda: koti.laji() == "klevra")

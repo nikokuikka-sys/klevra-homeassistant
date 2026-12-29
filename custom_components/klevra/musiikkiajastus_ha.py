@@ -123,9 +123,12 @@ class MusiikkiajastusHa:
     async def _kaynnistyi(self, _hass=None):
         self._valmis = True
         async with self._lukko:
-            for avain, k in list(self.m.kesken.items()):
-                await self._jatka(avain, k)
+            await self._jatka_kaikki()
         await self._kierros()
+
+    async def _jatka_kaikki(self):
+        for avain, k in list(self.m.kesken.items()):
+            await self._jatka(avain, k)
 
     async def _jatka(self, avain, k):
         """Home Assistant käynnistyi uudelleen kesken herätyksen. Musiikki jatkuu Music Assistantissa: vain loppu on hoidettava."""
@@ -135,8 +138,9 @@ class MusiikkiajastusHa:
         elif k.get("laji") != "musiikki" and 0 <= kulunut <= MYOHASSA_S:
             self._aloita(a, odota=ODOTA_S)                       # ei ehtinyt alkaa, tai Klevran ääni katkesi
             return
-        elif k.get("laji") == "musiikki" and a["lopeta_min"]:
+        elif k.get("laji") == "musiikki" and (a["lopeta_min"] or a["voimistuu"] and kulunut < VOIMISTUU_S):
             s = self._soitot[avain] = self._uusi(a, avain, laji="musiikki", alku=k["aika"])
+            s["ohi"] = {e for e in k.get("ohi") or () if isinstance(e, str)}
             s["tyo"] = self._taustalle(self._loppu(s))
             return
         self.m.kesken.pop(avain, None)
@@ -146,19 +150,21 @@ class MusiikkiajastusHa:
         await self._tallenna()
 
     async def _loppu(self, s):
-        """Uudelleenkäynnistyksen yli jatkunut musiikki: loppuu ajallaan tai käyttäjän pyynnöstä. Käyttäjän sillä välin aloittamaan musiikkiin ei kosketa."""
-        irti = self._kuuntele(s)
+        """Uudelleenkäynnistyksen yli jatkunut musiikki: voimistuu ja loppuu ajallaan tai käyttäjän pyynnöstä. Käyttäjän sillä välin aloittamaan musiikkiin ei kosketa."""
+        a, irti = s["a"], self._kuuntele(s)
+        kesken = a["voimistuu"] and time.time() - s["alku"] < VOIMISTUU_S
         try:
-            async with asyncio.timeout(max(0, s["alku"] + s["a"]["lopeta_min"] * 60 - time.time())):
-                while not self._lopetettu(s):
-                    await self._nuku(VALI_S)
-        except TimeoutError:
-            pass
+            while (kulunut := time.time() - s["alku"]) < (a["lopeta_min"] * 60 if a["lopeta_min"] else VOIMISTUU_S + ODOTA_S) and not self._lopetettu(s) and not self._halytys():
+                if kesken:
+                    await self._saada(s, [x["id"] for x in a["kohteet"] if self._soi(x["id"])], kulunut)
+                await self._nuku(VALI_S)
         finally:
             irti()
             if s["korvattu"]:
                 self._pois(s)
-        if not s["kayttaja"]:
+        if self._halytys():
+            await self._vaisty(s)
+        elif not s["kayttaja"] and (a["lopeta_min"] or s["seis"].is_set()):
             await self._pysayta([x["id"] for x in s["a"]["kohteet"]], s)
         self._pois(s)
         await self._tallenna()
@@ -219,12 +225,16 @@ class MusiikkiajastusHa:
         async with self._lukko:
             if not self._luettu:
                 await self._lue()
-            ennen, uudet = self.m.ilmoitukset, {}
+                if self._luettu:
+                    await self._jatka_kaikki()
+            ennen, uudet, omat = self.m.ilmoitukset, {}, {}
             for a in map(puhdista, self.m.erat(dt_util.now())):
+                omat[a["id"]] = {x["id"] for x in a["kohteet"]} | omat.get(a["id"], set())
                 for avain, b in [*uudet.items(), *((k, s["a"]) for k, s in self._soitot.items() if not s["koe"])]:
                     if avain == a["id"] or yhteisia(a, b):
                         a = yhdista(a, b)
-                        uudet.pop(avain, None)
+                        if uudet.pop(avain, None) is not None:
+                            omat[a["id"]] |= omat[avain]
                         self.m.kesken.pop(avain, None)
                 uudet[a["id"]] = a
                 self.m.kesken[a["id"]] = {"aika": time.time(), "ajastus": a, "laji": None}
@@ -233,7 +243,7 @@ class MusiikkiajastusHa:
             if self.m.ilmoitukset is not ennen:
                 self._laheta()
             for a in uudet.values():
-                self._aloita(a)
+                self._aloita(a, omat=omat[a["id"]])
             self._ajasta()
 
     def _ajasta(self):
@@ -320,15 +330,16 @@ class MusiikkiajastusHa:
         return {"a": a, "avain": avain, "koe": koe, "laji": laji, "alku": alku or time.time(), "ei_vastaa": [], "seis": asyncio.Event(), "kayttaja": False, "tasot": {}, "omat": set(), "ctx": Context(), "ohi": set(),
                 "aani": None, "suorat": set(), "korvattu": False, "tyo": None, "palautus": None, "vanhat": []}
 
-    def _aloita(self, a, koe=False, odota=0):
-        """Uusi soitto korvaa samoissa kaiuttimissa soivan. Muissa kaiuttimissa soiva jatkuu."""
+    def _aloita(self, a, koe=False, odota=0, omat=()):
+        """Uusi soitto korvaa samoissa kaiuttimissa soivan. Muissa kaiuttimissa soiva jatkuu.
+        `omat` = uuden herätyksen omat kaiuttimet: ne saavat aina oman voimakkuutensa, vaikka käyttäjä olisi hiljentänyt edellisen herätyksen."""
         s = self._uusi(a, KOE if koe else a["id"], koe)
         vanhat = [v for k, v in self._soitot.items() if k == s["avain"] or yhteisia(a, v["a"])]
         for v in vanhat:
             v["korvattu"] = True
             v["tyo"].cancel()
             if not v["koe"]:
-                s["ohi"] |= v["ohi"] - {x["id"] for x in a["kohteet"] if x not in v["a"]["kohteet"]}
+                s["ohi"] |= v["ohi"] - set(omat)
         self._soitot[s["avain"]] = s
         s["vanhat"] = [x for v in vanhat for x in (*v["vanhat"], v)]
         s["tyo"] = self._taustalle(self._aja(s, odota))
@@ -412,7 +423,7 @@ class MusiikkiajastusHa:
     async def _alkoi(self, s):
         self.m.tulos = {"id": s["a"]["id"], "aika": int(time.time()), "laji": s["laji"], "syy": None if s["laji"] == "musiikki" else "musiikki_ei_alkanut"}
         if self._soitot.get(s["avain"]) is s:
-            self.m.kesken[s["avain"]] = {"aika": s["alku"], "ajastus": s["a"], "laji": s["laji"]}
+            self.m.kesken[s["avain"]] = {"aika": s["alku"], "ajastus": s["a"], "laji": s["laji"], "ohi": sorted(s["ohi"])}
         await self._tallenna()
 
     def _halytys(self):
@@ -433,6 +444,9 @@ class MusiikkiajastusHa:
             s["kayttaja"] = True
         elif osuu and d.get("service") in ("volume_set", "volume_up", "volume_down", "volume_mute"):
             s["ohi"] |= osuu
+            if (k := self.m.kesken.get(s["avain"])) is not None and self._soitot.get(s["avain"]) is s:
+                k["ohi"] = sorted(s["ohi"])                       # voimakkuus jää käyttäjälle myös uudelleenkäynnistyksen yli
+                self.hass.async_create_task(self._tallenna())
 
     def _osuvat(self, d, eidt):
         """Mitä kaiuttimia komento koskee: laite, huone, kerros ja tunniste (label) mukaan lukien."""
@@ -456,7 +470,8 @@ class MusiikkiajastusHa:
         return osuu
 
     async def _pysaytettiin(self, kohteet):
-        """Hiljeni komennosta (Music Assistantin sovellus, kaiuttimen nappi) eikä itsestään: Music Assistant jättää jonoon jatkokohdan vain komennosta."""
+        """Hiljeni ihmisen komennosta eikä itsestään. Music Assistant jättää jonoon jatkokohdan vain komennosta, ja laitteen oma sammutus näkyy tilana off.
+        Kaiuttimen oma pysäytysnappi ei aina näy Music Assistantille: silloin herätys jatkuu Klevran äänellä."""
         for e in kohteet:
             if (st := self._tila(e)) is not None and st.state == "off":
                 return True
@@ -656,7 +671,7 @@ class MusiikkiajastusHa:
     async def _seuraa(self, s, kohteet):
         a, alku = s["a"], time.monotonic()
         loppu = KOE_S if s["koe"] else (a["lopeta_min"] or 0) * 60 or (VARA_LOPPU_S if s["laji"] == "klevra" else VOIMISTUU_S if a["voimistuu"] else PYSYY_S)
-        hiljaa, toisto = 0, 0
+        hiljaa, toisto, katkos = 0, 0, False
         while (kulunut := time.monotonic() - alku) < loppu:
             if self._halytys():
                 return await self._vaisty(s)
@@ -672,10 +687,11 @@ class MusiikkiajastusHa:
             if any((st := self._tila(e)) is not None and st.state == "paused" for e in kohteet) and not soivat:
                 return                                              # tauko kaiuttimen omasta napista
             hiljaa = 0 if soivat or s["suorat"] else hiljaa + 1
+            katkos = hiljaa > 0 and (katkos or any(self._tila(e) is None for e in kohteet))
             if hiljaa >= SOI_LUKUA * 2:
                 if s["laji"] != "musiikki" or kulunut > PYSYY_S or not a["vara"] or s["koe"]:
                     return
-                if await self._pysaytettiin(kohteet):
+                if not katkos and await self._pysaytettiin(kohteet):         # katkos: Music Assistant pysäyttää jonot myös sammuessaan
                     return
                 if not await self._klevran_aani(s, kohteet):       # musiikki sammui itsestään heti alussa
                     if not self._lopetettu(s):
