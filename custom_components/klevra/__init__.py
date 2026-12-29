@@ -505,6 +505,18 @@ async def _kaynnista_merkinta(hass, entry):
     puhaltimet = OppivatPuhaltimet(hass)
     await puhaltimet.lataa()
     hass.data[PUHALLIN_AVAIN] = puhaltimet
+    # 🔘 Kytkimen kohteet (kytkinkohteet_ha.py). Kohteen ohjaus tarvitsee kiellot, joten tämä käynnistyy suojattujen luettelon, läsnäolon ja puhaltimien jälkeen.
+    try:
+        from . import kytkinkohteet_ha
+
+        if hass.data.get(kytkinkohteet_ha.AVAIN) is not None:
+            hass.data[kytkinkohteet_ha.AVAIN].lopeta()
+        kohteet = kytkinkohteet_ha.KytkinKohteet(hass)
+        hass.data[kytkinkohteet_ha.AVAIN] = kohteet
+        await kohteet.kaynnista()
+        entry.async_on_unload(kohteet.lopeta)
+    except Exception as e:  # noqa: BLE001
+        _LOGGER.warning("Klevra: kytkimen kohteet eivät käynnistyneet (%s)", type(e).__name__)
     # 🧖 HALLINTA 132: saunatilan keskeyttämät automaatiot (saunaohitukset.py). Kirjaus on lisä, virhe ei saa estää käynnistystä.
     try:
         from .saunaohitukset import AVAIN as OHITUS_AVAIN, SaunaOhitukset

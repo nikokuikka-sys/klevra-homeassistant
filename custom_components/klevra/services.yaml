@@ -32,3 +32,46 @@ aja_tilanne:
           options:
             - alku
             - loppu
+
+kytkinkohde:
+  name: Kytkimen painike
+  description: Klevra Home -sovelluksessa tehty painikkeen automaatio käyttää tätä. Muuta kohde ja aika sovelluksessa.
+  fields:
+    saanto:
+      name: Sääntö
+      description: Painikkeen säännön tunnus.
+      selector:
+        text:
+    teko:
+      name: Teko
+      description: Mitä painallus tekee.
+      selector:
+        select:
+          options:
+            - paalle
+            - pois
+            - vaihto
+            - aja
+    entity_id:
+      name: Kohde
+      description: Ohjattava laite, tilanne tai skripti.
+      selector:
+        entity:
+    tilanne:
+      name: Tilanne
+      description: Klevran tilanteen tunnus.
+      selector:
+        text:
+    sammuu_min:
+      name: Sammuta itsestään
+      description: Minuutteja käynnistyksestä. Tyhjä pitää laitteen päällä.
+      selector:
+        number:
+          min: 15
+          max: 120
+          unit_of_measurement: min
+    kosteus_jatkaa:
+      name: Kosteusautomaatio jatkaa
+      description: Puhallin jää päälle, jos ilma on yhä kostea.
+      selector:
+        boolean:

@@ -20,7 +20,7 @@ from homeassistant.helpers.event import async_call_later, async_track_state_chan
 from homeassistant.helpers.storage import Store
 
 from .oppiva import AsetusVirhe, Oppiva, asetukset, profiili_nimesta, profiilit_sovellukselle
-from . import komentokonteksti, puhallinhistoria, suojatut
+from . import komentokonteksti, kytkinkohteet, puhallinhistoria, suojatut
 
 PUHALLIN_AVAIN = "klevra_puhaltimet"
 PUHALLIN_DOMAINIT = ("switch", "fan", "light", "input_boolean")
@@ -305,6 +305,8 @@ class OppivatPuhaltimet:
         1.43.0: asukas (tai toinen ohjaus) käynnisti puhaltimen → Klevra ottaa käynnin hoitoon ja sammuttaa kuivana."""
         if vanha is None or uusi is None or vanha.state == uusi.state:
             return
+        if kytkinkohteet.kokeilussa(self.hass, self.data[pid]["puhallin"]):
+            return      # 🔘 painikkeen kokeilu palauttaa tilan itse: se ei ole asukkaan käynnistys eikä sammutus
         o = self.oppivat[pid]
         if uusi.state == "off" and vanha.state == "on" and not getattr(self, "_oma_ohjaus", False):
             self._huomio(pid, "kasin_pois", None, f"Puhallin sammutettiin: {alkupera(uusi, self.hass)}.")
@@ -320,6 +322,25 @@ class OppivatPuhaltimet:
             o.sammutettu_kasin(time.time())
             self.omat[pid] = False
             self._paivita_anturit(pid)
+
+    def ajastus_ohi(self, pid, jatkaa):
+        """🔘 Painikkeen sammutusaika täyttyi (kytkinkohteet_ha.py). True = kosteusohjaus tarvitsee puhallinta yhä: se jää päälle, ja Klevra sammuttaa sen kuivana.
+        Muuten käynti päättyy: kuivana tavalliseen odotukseen, kosteana kuten asukkaan sammutus, jottei puhallin käynnisty heti uudelleen."""
+        o, nyt = self.oppivat[pid], time.time()
+        perus, _ = o.perustaso(nyt)
+        kostea = perus is not None and o.viimeisin is not None and o.viimeisin > perus + o.aset["pois_marginaali"]
+        oma = o.tila in ("kay", "kuivaus", "sauna") and o.syy != "kasin_paalle"
+        if jatkaa and (oma or kostea):
+            if o.tila not in ("kay", "kuivaus", "sauna"):
+                o._aloita(nyt, "kay", "kasin_paalle", o.viimeisin)
+            self.omat[pid] = True
+            self._paivita_anturit(pid)
+            return True
+        if o.tila in ("kay", "kuivaus", "sauna"):
+            o.sammutettu_kasin(nyt) if kostea or oma else o._lopeta(nyt, "ajastin")
+        self.omat[pid] = False
+        self._paivita_anturit(pid)
+        return False
 
     async def aseta_palotauko(self, paalla):
         """🔥 1.57.0: palohälytys → kaikki oppivat puhaltimet pois ja ohjaus tauolle (savu ei saa levitä).
@@ -368,6 +389,8 @@ class OppivatPuhaltimet:
         if getattr(self, "palotauko", False):
             return      # 🔥 1.57.0: palohälytyksen aikana puhaltimia ei käynnistetä
         r = self.data[pid]
+        if kytkinkohteet.kokeilussa(self.hass, r["puhallin"]):
+            return
         o = self.oppivat[pid]
         kos = r.get("kosteus")
         kosteus = None if (ajastettu or not kos) else _luku(self.hass.states.get(kos))
@@ -391,7 +414,8 @@ class OppivatPuhaltimet:
                 self.omat[pid] = True
         elif toimi == "pois" and self.omat.get(pid):
             self.omat[pid] = False
-            self.hass.async_create_task(self._ohjaa(pid, False))
+            if not kytkinkohteet.ajastettu(self.hass, r["puhallin"]):      # 🔘 painikkeen «Sammuta itsestään» sammuttaa vasta ajallaan
+                self.hass.async_create_task(self._ohjaa(pid, False))
         elif toimi is None and o.tila == "odottaa" and not self.omat.get(pid):
             # 1.43.0: puhallin käy jo (esim. edellinen ohjaus jätti sen päälle) → hoitoon kuten käsin käynnistetty.
             p = self.hass.states.get(r["puhallin"])

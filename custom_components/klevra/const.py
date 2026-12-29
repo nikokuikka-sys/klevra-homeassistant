@@ -403,7 +403,9 @@ HUONEEN_VALOT_OHITA_MAX = 50   # huoneen_valot: Varttivahdin ohitettavien valoje
 # mitä sammuu, jää päälle ja syttyy, «Kokeile» ja palautus, kuvauksen laitteet_tuki, siirtyma ja kokeilu; läsnäolon tapahtuma-aika ja lasnaolo_poista;
 # kielletyt laitteet yhteisestä sanalistasta (poissalaitteet-sanat.json) ja käyttäjän valoiksi merkitsemät kytkimet (`valoksi`);
 # henkilön seuraajan tunnus (`source`) ei lähde, kun lähteen laji on mukana.
-LISAOSA_VERSIO = "1.172.0"
+# 1.174.0 (Niko 29.12.2026 klo 10.0x, HALLINTA 138 ennallaan; 1.173.0 on ohjauspaneelin ja soiton): kytkimen kohteet (kytkinkohteet.py): painike ohjaa valoa,
+#   pistorasiaa, puhallinta tai tilannetta kodin omalla automaatiolla, sammutus itsestään ja kokeilu. Palvelin tunnistaa kyvyn vastauksen kentästä `tuki`.
+LISAOSA_VERSIO = "1.174.0"
 #    HALLINTA 82 (Home 7, Home 1 18.12.2026; versionumero annetaan julkaisussa): lataus_aikataulu – laturin älylataus kotona
 #    (Shelly EVE01 HA:n kautta): virtaraja (number.*, A) ja latauskytkin (switch.*, SAMA laite) jaksoittain, enintään 6 h, palautus ja käsin-ohitus 2 h.
 #    HALLINTA 83 (Home 9, Home 1 18.12.2026; versionumero annetaan julkaisussa): ilmanvaihto_profiili – Valloxin profiili ajastimella (vallox.set_profile).
@@ -853,6 +855,13 @@ HALLINTA_TOIMINNOT = (
     "kytkin_yhteydet",        # {} → {kytkin_yhteydet: {kuuntelu, kytkimet, ryhmat, automaatiot, painallukset}}
     "kytkin_kokeilu",         # {laite_id?, lue_yhteydet?, jatka?: id, kuitattu?: versio} → {kytkin_kokeilu}: 60 s kuuntelu; lue_yhteydet lukee valitun kytkimen taulukon sen painalluksesta;
                               # jatka antaa samalle kokeilulle 60 s lisää (yhteensä enintään 16 min), kuitattu = versio, jonka palvelin on saanut
+    "kytkinkohteet",          # {tilanteet?} → {kytkinkohteet: {tuki, kohteet, tilanteet, saannot}} (vain luku, 1.174.0)
+    "kytkinkohde_saannot",    # {} → pelkät säännöt (vain luku)
+    "kytkinkohde_kirjoita",   # {nimi, laukaisimet: [{laite_id, kanava, komento, teko}], kohde | tilanne + tilanteen_sisalto, sammuu_min?, kosteus_jatkaa?, korvaa?}
+    "kytkinkohde_tilanne",    # {id, tilanne | null}: tilanteen uusi sisältö, jos jokin painike ajaa sitä
+    "kytkinkohde_kokeile",    # sama kuin kirjoita: minuutin kokeilu, laite palaa entiseen tilaansa
+    "kytkinkohde_kokeile_tila",
+    "kytkinkohde_kokeile_lopeta",
     "kytkin_kokeilu_tila",    # {id, versio?} → {kytkin_kokeilu}; sama versio odottaa uutta painallusta enintään 5 s
     "kytkin_seuranta",        # {kaytossa} → {kytkin_seuranta}; pois poistaa kertyneet painallukset
     # ── 🌐 Verkko-osoitteet (verkkoosoitteet.py). Vain luku ja vain omistajalle; ei MAC-osoitteita. ──

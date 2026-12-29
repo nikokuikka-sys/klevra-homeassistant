@@ -1249,6 +1249,133 @@ class Hallinta:
         except KytkinVirhe as e:
             raise Hylatty(str(e)) from None
 
+    # ── 🔘 Kytkimen kohteet (kytkinkohteet.py, kytkinkohteet_ha.py; 1.174.0) ──
+
+    def _kohteet_olio(self):
+        from .kytkinkohteet_ha import hae
+
+        k = hae(self.hass)
+        if k is None:
+            raise Hylatty("kytkinkohteet_ei_kaytossa")
+        return k
+
+    async def _kohdesaannot(self):
+        from . import kytkinkohteet as K
+
+        return [s for s in map(K.lue, await self.hass.async_add_executor_job(self._lue_automaatiot)) if s]
+
+    def _zha_osoitteet(self):
+        from homeassistant.helpers import device_registry as dr
+
+        return {str(i[1]).lower(): d.id for d in dr.async_get(self.hass).devices.values() for i in d.identifiers if len(i) == 2 and i[0] == "zha"}
+
+    def _kohdesaanto(self, tiedot):
+        from . import kytkinkohteet as K
+
+        osoitteet = {v: k for k, v in self._zha_osoitteet().items()}
+        s = K.tarkista(tiedot, lambda l: osoitteet.get(l) if isinstance(l, str) else None)
+        t = tiedot.get("tilanteen_sisalto")
+        if s["tilanne"] is not None and not isinstance(t, dict):
+            raise K.KohdeVirhe("sisalto_ei_luettavissa")
+        return s, t
+
+    async def _kohde_tee(self, teko):
+        from .kytkinkohteet import KohdeVirhe
+
+        try:
+            return {"kytkinkohteet": await teko(self._kohteet_olio())}
+        except KohdeVirhe as e:
+            raise Hylatty(str(e), e.tiedot or None) from None
+
+    async def _saannot_ulos(self, k):
+        osoitteet = self._zha_osoitteet()
+        return [k.saanto_ulos(s, osoitteet) for s in await self._kohdesaannot()]
+
+    async def _kytkinkohteet(self, tiedot):
+        """{tilanteet?: [{id, nimi, toiminnot}]} → valittavat laitteet ja tilanteet sekä voimassa olevat painikkeet."""
+        async def tee(k):
+            from .kytkinkohteet import KYKY
+
+            return {"tuki": KYKY, **k.luettelo(tiedot.get("tilanteet")), "saannot": await self._saannot_ulos(k)}
+
+        return await self._kohde_tee(tee)
+
+    async def _kytkinkohde_saannot(self, _tiedot):
+        return await self._kohde_tee(lambda k: self._kohde_lista(k))
+
+    async def _kohde_lista(self, k):
+        from .kytkinkohteet import KYKY
+
+        return {"tuki": KYKY, "saannot": await self._saannot_ulos(k)}
+
+    @_yksi_kerrallaan
+    async def _kytkinkohde_kirjoita(self, tiedot):
+        """Painikkeen sääntö kodin automaatioksi. Toinen sääntö samalla painikkeella → `painike_varattu`, ellei sen tunnus ole `korvaa`-listalla."""
+        from . import kytkinkohteet as K
+
+        async def tee(k):
+            s, sisalto = self._kohdesaanto(tiedot)
+            korvaa = [x for x in (tiedot.get("korvaa") or []) if isinstance(x, str)] if isinstance(tiedot.get("korvaa"), list) else []
+            muut = [x for x in await self._kohdesaannot() if any(K.sama_painike(a, b) for a in x.get("laukaisimet") or [] for b in s["laukaisimet"])]
+            muut += [x for x in await self._kohdesaannot() if x["tunnus"] == s["tunnus"] and x not in muut]
+            esto = [x["tunnus"] for x in muut if x["tunnus"] not in korvaa]
+            if esto:
+                raise K.KohdeVirhe("painike_varattu", tunnukset=esto)
+            await k.kokeile_lopeta()
+            if s["tilanne"] is not None:
+                await k.aseta_tilanne(s["tilanne"], sisalto)
+            else:
+                k.tarkista(s["kohde"])
+            await self._kirjoita_klevran(K.rivi(s), ["klevra_" + x["tunnus"] for x in muut])
+            saannot = await self._kohdesaannot()
+            await k.siivoa(saannot)
+            luettu = next((x for x in saannot if x["tunnus"] == s["tunnus"]), None)
+            if luettu is None or luettu["muokattu"]:
+                raise K.KohdeVirhe("takaisinluku_ei_tasmaa")
+            ulos = k.saanto_ulos(luettu, self._zha_osoitteet())
+            if ulos["entity_id"] is None:
+                raise K.KohdeVirhe("automaatio_ei_latautunut")
+            return {"saanto": ulos, "korvattu": [x["tunnus"] for x in muut]}
+
+        return await self._kohde_tee(tee)
+
+    async def _kytkinkohde_tilanne(self, tiedot):
+        """Asukas muutti tai poisti tilanteen, jota painike ajaa: {id, tilanne: {nimi, toiminnot} | null}. Kielletyn sisällön vanha versio poistuu, joten painike ei aja sitä."""
+        from .kytkinkohteet import KohdeVirhe
+
+        async def tee(k):
+            if str(tiedot.get("id")) not in k.tilanteet and not any(str(s.get("tilanne")) == str(tiedot.get("id")) for s in await self._kohdesaannot()):
+                return {"kaytossa": False}
+            if not isinstance(tiedot.get("tilanne"), dict):
+                await k.poista_tilanne(tiedot.get("id"))
+                return {"kaytossa": True, "poistettu": True}
+            try:
+                await k.aseta_tilanne(tiedot["id"], tiedot["tilanne"])
+            except KohdeVirhe:
+                await k.poista_tilanne(tiedot["id"])
+                raise
+            return {"kaytossa": True}
+
+        return await self._kohde_tee(tee)
+
+    async def _kytkinkohde_kokeile(self, tiedot):
+        async def tee(k):
+            return {"koe": await k.kokeile(*self._kohdesaanto(tiedot))}
+
+        return await self._kohde_tee(tee)
+
+    async def _kytkinkohde_kokeile_tila(self, _tiedot):
+        async def tee(k):
+            return {"koe": k.koe_ulos()}
+
+        return await self._kohde_tee(tee)
+
+    async def _kytkinkohde_kokeile_lopeta(self, tiedot):
+        async def tee(k):
+            return {"koe": await k.kokeile_lopeta(tiedot.get("id"))}
+
+        return await self._kohde_tee(tee)
+
     async def _kytkin_seuranta(self, tiedot):
         if tiedot.get("tyhjenna") is True:
             return {"kytkin_seuranta": await self._kytkinkuuntelu().tyhjenna()}
@@ -4035,13 +4162,17 @@ class Hallinta:
 
     @_yksi_kerrallaan
     async def _automaatio_kirjoita(self, tiedot):
-        uusi = self._automaatio_yaml(tiedot)
+        return await self._kirjoita_klevran(self._automaatio_yaml(tiedot))
+
+    async def _kirjoita_klevran(self, uusi, pois=()):
+        """Klevran oma automaatio tiedostoon ja lataus. `pois` = samalla poistuvat Klevran automaatiot (saman painikkeen vanhat säännöt)."""
         # 🧊 HALLINTA 127: automaatio ajetaan myöhemmin Home Assistantissa, jossa Klevra ei voi enää estää sitä. Siksi esto on kirjoituksessa.
         self._tarkista_suojatut(uusi)
         rivit = await self.hass.async_add_executor_job(self._lue_automaatiot)
         # 🔴 SIIVOUS ENNEN KATON TARKISTUSTA. Muuten sata kuollutta riviä
         # estäisi uuden kirjoittamisen, vaikka siivous teki juuri tilaa.
         rivit, siivotut = self._siivoa_vanhentuneet(rivit)
+        rivit = [r for r in rivit if not (isinstance(r, dict) and r.get("id") in pois and r.get("id") != uusi["id"])]
         omat = [r for r in rivit if isinstance(r, dict)
                 and str(r.get("id") or "").startswith(self.AUTOMAATIO_ETULIITE)]
         korvattu = False
