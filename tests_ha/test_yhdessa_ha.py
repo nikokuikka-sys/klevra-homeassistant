@@ -1152,7 +1152,8 @@ async def test_musiikin_oma_vahvistus_ei_mene_sekaisin(talo):
     assert (await rivi(talo))[0]["aani"]["paalla"] is False
 
 
-async def test_vesivuoto_ottaa_soinnin_ja_vaimennuksen_pois(talo, monkeypatch):
+@pytest.mark.parametrize("palo_kuitataan", [False, True])
+async def test_vesivuoto_ottaa_soinnin_ja_vaimennuksen_pois(talo, monkeypatch, palo_kuitataan):
     monkeypatch.setattr(Y, "KAYNNISTYS_VALI_S", 0.02)
     lopeta = talo.y.kuuntele()
     talo.m.paalla, talo.m.tila["active_output_protocol"] = True, SPB
@@ -1171,10 +1172,10 @@ async def test_vesivuoto_ottaa_soinnin_ja_vaimennuksen_pois(talo, monkeypatch):
     await tapahtuma("klevra_vuotokuulutus")
     assert dsp_tallennuksia(talo) == n, "toistuva kuulutus ei aloita toistoa uudelleen"
     assert (await sointi(talo, 2))[1]["syy"] == "palohalytys" and (await aani(talo, taso=5))[1]["syy"] == "palohalytys"
-    # Palohälytys kuitataan vuodon aikana: vuodon kuulutus jatkuu, joten säätö ei palaa
-    talo.hass.bus.async_fire("klevra_palohalytys_kuitattu", {})
-    await asyncio.sleep(0.05)
-    assert talo.m.db() == 0.0 and dsp_tallennuksia(talo) == n
+    if palo_kuitataan:         # vuodon kuulutus jatkuu, joten säätö ei palaa
+        talo.hass.bus.async_fire("klevra_palohalytys_kuitattu", {})
+        await asyncio.sleep(0.05)
+        assert talo.m.db() == 0.0 and dsp_tallennuksia(talo) == n
     halyta(talo, False)
     await tapahtuma("klevra_vuotokuulutus_ohi")
     assert talo.m.dsp == ennen and not talo.y._palautettavaa()
