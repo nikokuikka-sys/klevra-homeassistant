@@ -27,7 +27,7 @@ class Mass:
         self.avoin, self.yhdessa = {SAUNA, KEITTIO}, True      # `avoin`: Sendspin-yhteys on auki, viivettä voi säätää
         self.istunto = self.nollatut = None
         self.kutsut, self.hylkaa, self.poikki, self.aloitus, self.kesken, self.vaiti = [], None, False, None, asyncio.Event(), False
-        self.kasin = set()
+        self.kasin, self.nollattavat, self.tasot_ennen = set(), set(), {}      # `nollattavat`: ei omaa mykistystä, joten istunto hiljentää tason nollaan
         self.ryhma, self.soi, self.ryhmasoitin = {}, {}, None     # {johtaja: [jäsenet]}, {soitin: tila}
         self.server_info = types.SimpleNamespace(server_version="2.11.2")
 
@@ -40,6 +40,11 @@ class Mass:
         if self.yhdessa:
             u.append({"output_protocol_id": SPB, "protocol_domain": "sendspin", "derived_from": UUID, "available": True})
         return [p(TV, "Boksi", u), *(p(i, n, [{"output_protocol_id": i, "protocol_domain": "sendspin", "derived_from": None, "available": True}]) for i, n in ((SAUNA, "Sauna"), (KEITTIO, "Keittiö")))]
+
+    def hiljenna(self, pid, hiljaa):
+        if pid in self.nollattavat:
+            self.tasot_ennen.setdefault(pid, self.taso[pid])
+            self.taso[pid] = 0 if hiljaa else self.tasot_ennen[pid]
 
     def tila(self, pid):
         return self.soi.get(next((j for j, js in self.ryhma.items() if pid in js), pid), "idle")
@@ -56,8 +61,10 @@ class Mass:
         if self.istunto:
             self.ryhma = {j: list(js) for j, js in self.ennen.items()}
             for p in self.istunto:
+                self.hiljenna(p, False)
                 self.viive[p], self.mykka[p] = self.nollatut[p] or self.viive[p], False      # calibration_session.py: nollaa ei palauteta, koska sitä ei nollattu
         self.istunto = self.nollatut = None
+        self.tasot_ennen = {}
 
     async def send_command(self, komento, **t):
         self.kutsut.append((komento, t))
@@ -97,7 +104,8 @@ class Mass:
             self.istunto, self.nollatut = list(t["player_ids"]), dict(self.viive)
             self.kesken.set()
             for p in self.istunto:
-                self.mykka[p] = True
+                self.mykka[p] = p not in self.nollattavat
+                self.hiljenna(p, True)
                 if p not in self.kasin:
                     self.viive[p] = 0
             if self.aloitus:
@@ -110,7 +118,9 @@ class Mass:
         elif self.istunto is None:
             raise MaVirhe("ei istuntoa")
         elif komento == "sendspin/calibration/solo_player":
-            self.mykka.update({p: p != pid for p in self.istunto})
+            self.mykka.update({p: p != pid and p not in self.nollattavat for p in self.istunto})
+            for p in self.istunto:
+                self.hiljenna(p, p != pid)
         elif komento == "sendspin/calibration/keep_alive":
             return {"streaming": not self.vaiti}
         else:
@@ -1022,10 +1032,12 @@ class Palo:
 KIELLETYT = {"players/cmd/volume_set", "players/cmd/resume", "players/cmd/stop", "sendspin/calibration/start_session", "sendspin/calibration/solo_player"}
 
 
-@pytest.mark.parametrize("laji", ["aloita", "kuuntele", "ryhma", "vuoro"])
+@pytest.mark.parametrize("laji", ["aloita", "kuuntele", "ryhma", "vuoro", "vuoro_nolla", "kuuntele_nolla", "valmis_nolla", "tulos_nolla"])
 async def test_halytys_jokaisen_komennon_valissa(talo, monkeypatch, laji):
     """Hälytys alkaa komennon n kohdalla, ennen kuin se ehtii perille (`kesken`) tai heti sen jälkeen. Kumpikaan ei jätä ketään hiljaiseksi."""
     aito, valit = talo.m.send_command, 0
+    if laji.endswith("_nolla"):
+        talo.m.nollattavat, laji = {KEITTIO}, laji.split("_")[0]
     for n in range(80):
         for kesken in (True, False):
             talo.m.avoin, talo.m.ryhma, talo.m.soi = {SAUNA, KEITTIO}, {}, {}
@@ -1042,22 +1054,27 @@ async def test_halytys_jokaisen_komennon_valissa(talo, monkeypatch, laji):
                     jalkeen.append(komento)
                 if oma == n and kesken:
                     palo.alkaa()
-                    await asyncio.sleep(0)
                 v = await aito(komento, **t)
                 if oma == n and not kesken:
                     palo.alkaa()
                 return v
             monkeypatch.setattr(talo.m, "send_command", lahde)
             pidt = [TV, SAUNA] if laji == "ryhma" else list(EID)
-            ok, v = await aja(talo, "kuuntele" if laji == "kuuntele" else "aloita", media_playerit=[EID[p] for p in pidt], vahvistettu=True)
+            ok, v = await aja(talo, "kuuntele" if laji in ("kuuntele", "valmis") else "aloita", media_playerit=[EID[p] for p in pidt], vahvistettu=True)
             if ok:
                 await kunnes(lambda: talo.t.istunto is None or talo.t.istunto["tila"] == "valmis")
                 if laji == "vuoro" and talo.t.istunto and not palo.p.aktiivinen:
                     await aja(talo, "vuoro", istunto=v["istunto"], media_player=EID[KEITTIO])
                     await aja(talo, "taso", istunto=v["istunto"], media_player=EID[KEITTIO])
                     await aja(talo, "vuoro", istunto=v["istunto"], media_player=EID[KEITTIO])
+                if laji == "valmis" and talo.t.istunto and not palo.p.aktiivinen:
+                    await saada(talo, v["istunto"], SAUNA, "aikaisemmaksi")
+                    await saada(talo, v["istunto"], SAUNA, "myohemmaksi")
+                    await aja(talo, "valmis", istunto=v["istunto"])
+                if laji == "tulos" and talo.t.istunto and not palo.p.aktiivinen:
+                    await aja(talo, "tulos", istunto=v["istunto"], mittaukset=[{"media_player": e, "ero_ms": 0, "hajonta_ms": 1} for e in EID.values()])
             if talo.t.istunto:
-                if not palo.p.aktiivinen:
+                if not palo.p.aktiivinen and talo.t._pyynto is None:
                     talo.t._pyynto = "lopetettu"           # hälytys voi alkaa myös kesken lopetuksen ja palautuksen
                 await talo.t._ajo
             await asyncio.sleep(0.03)
@@ -1143,3 +1160,19 @@ async def test_valmis_on_levylla_ennen_vastausta_ja_viive_opitaan(talo):
     assert (await aja(talo, "valmis", istunto=i))[0] and talo.t._muisti["korjattava"][TV] == 20
     await talo.t._ajo
     assert talo.m.viive[TV] == 20 and Y.hae(talo.hass)._muisti["viive"][TV] == 20
+
+
+async def test_hiljainen_aika_ei_nosta_vuorottomia(talo, monkeypatch):
+    talo.m.nollattavat = {KEITTIO}
+    i = await aloita(talo)
+    for pid in (KEITTIO, SAUNA):
+        await aja(talo, "vuoro", istunto=i, media_player=EID[pid])
+        await aja(talo, "taso", istunto=i, media_player=EID[pid])
+        await aja(talo, "taso", istunto=i, media_player=EID[pid])
+    monkeypatch.setattr(T.Tahdistus, "_hiljaista", lambda _s: True)
+    await kunnes(lambda: talo.m.taso[SAUNA] == 40)
+    await asyncio.sleep(0.05)
+    assert talo.m.taso[KEITTIO] == 0
+    await aja(talo, "lopeta", istunto=i)
+    await talo.t._ajo
+    assert ennallaan(talo.m)

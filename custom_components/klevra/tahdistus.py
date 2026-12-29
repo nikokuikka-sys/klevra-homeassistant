@@ -439,7 +439,6 @@ class Tahdistus:
                 if syy == "valmis" and i["tallenna"]:
                     await self._muista_viiveet(i["viiveet_uudet"])
                 if koodi:
-                    await self._halytystaso(i)             # ilman omaa mykistystä istunnon sulkeminen palauttaa vielä tason
                     virhe = self._virhe_ulos(koodi, esto, soittimet, i["vaiti"])
                 elif i["tallenna"] and self._muisti["korjattava"]:
                     virhe = {"koodi": "tallennus_kesken", **TahdistusVirhe("tallennus_kesken").tiedot}
@@ -621,7 +620,8 @@ class Tahdistus:
         if not self._hiljaista() or all(x <= TASO_MAX for x in i["tasot"].values()):
             return
         async with self._lukko:
-            for pid, taso in list(i["tasot"].items()):
+            # Mittauksessa vain se, jonka vuoro on: muut ovat hiljaa, ja `vuoro` rajaa niiden tason
+            for pid, taso in [(pid, t) for pid, t in i["tasot"].items() if i["laji"] == "hienosaato" or pid == i["kuuluu"]]:
                 if taso > TASO_MAX:
                     if await self._aseta_oma(i, pid, TASO_MAX) is not None:
                         return
@@ -924,11 +924,14 @@ class Tahdistus:
             if self._aloitus is not None and self._aloitus.done() and not self._aloitus.cancelled():
                 self._aloitus.exception()                  # luettu: muuten Home Assistantin lokiin tulee turha virhe
             self._aloitus = None
+            eidt = [e for pid in self._muisti["istunto"] if (e := self._eid(pid))]
             try:
                 await self._y._ma("sendspin/calibration/stop_session", LOPETUS_RAJA_S)
                 await self._kirjaa(istunto=[])
             except YhdessaVirhe:
                 return False
+            finally:                                       # 🔴 laitteen, jolla ei ole omaa mykistystä, Music Assistant palauttaa tasolle ennen istuntoa
+                await self._halytystaso_eideille(eidt)
         return True
 
     async def _palauta_kerran(self):
