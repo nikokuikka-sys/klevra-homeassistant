@@ -1260,7 +1260,10 @@ class Hallinta:
             try:
                 ennen = await self.hass.async_add_executor_job(self._lue_automaatiot)
             except Hylatty:
-                ennen = []           # tiedosto ei ole lista: Klevra ei ole kirjoittanut siihen yhtään sääntöä
+                # 🔴 Tiedosto ei ole juuri nyt lista (omistaja muokkaa sitä). Jos kodissa on opetettu kartta, siinä voi olla myös sääntöjä, joita ei nyt nähdä.
+                if ku.opit:
+                    raise
+                ennen = []
             uudet, muuttuvat = [], []
             for r in ennen:
                 if isinstance(r, dict) and str(r.get("id") or "").startswith(K.RIVI_ALKU):
@@ -1280,19 +1283,33 @@ class Hallinta:
             k = hae(self.hass)
             if k is not None:
                 await k.kokeile_lopeta()
-            try:
-                await self.hass.async_add_executor_job(self._kirjoita_automaatiot, uudet)
-                await self._lataa_automaatiot()
-                tulos = await ku.aseta_mallit(tiedot.get("mallit"), tiedot.get("tiiviste"))
-            except Exception:
-                await self.hass.async_add_executor_job(self._kirjoita_automaatiot, ennen)
-                await self._lataa_automaatiot()
-                raise
+
+            async def vaihda():
+                try:
+                    await self.hass.async_add_executor_job(self._kirjoita_automaatiot, uudet)
+                    await self._lataa_automaatiot()
+                    return await ku.aseta_mallit(tiedot.get("mallit"), tiedot.get("tiiviste"))
+                except Exception:
+                    await self.hass.async_add_executor_job(self._kirjoita_automaatiot, ennen)
+                    await self._lataa_automaatiot()
+                    raise
+
+            tulos = await self._loppuun(vaihda())
             if k is not None:
                 await k.siivoa(await self._kohdesaannot())
             return {"kytkin_mallit": {**tulos, "siirretty": len({x["tunnus"] for x in muuttuvat})}}
         except KytkinVirhe as e:
             raise Hylatty(str(e)) from None
+
+    async def _loppuun(self, tyo):
+        """Usean kirjoituksen vaihto, jota pyynnön peruutus ei katkaise: se valmistuu tai palautuu ennen kuin peruutus jatkuu (ja automaatiolukko vapautuu)."""
+        t = self.hass.async_create_task(tyo)
+        try:
+            return await asyncio.shield(t)
+        except asyncio.CancelledError:
+            if not t.done():
+                await asyncio.wait({t})
+            raise
 
     async def _kytkin_kokeilu_tila(self, tiedot):
         from .kytkinyhteydet import KytkinVirhe
@@ -1404,7 +1421,7 @@ class Hallinta:
                 raise
             return {"saannot": [x["saanto"] for x in ulos], "korvattu": sorted({t for x in ulos for t in x["korvattu"]})}
 
-        return await self._kohde_tee(tee)
+        return await self._loppuun(self._kohde_tee(tee))
 
     async def _kohde_kirjoita(self, k, tiedot):
         from . import kytkinkohteet as K

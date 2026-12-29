@@ -1,4 +1,5 @@
 """🔘 Kytkimen opettaminen aidolla Home Assistantilla: raakalaukaisin vain opetettavalta, kartta kodin muistiin ja painike yhteyksiin. Keksityt laitteet."""
+import asyncio
 import json
 import types
 
@@ -221,3 +222,44 @@ async def test_laitteen_omat_laukaisimet(oppi):
     k = {x["laite_id"]: x for x in (await oppi.h2._kytkin_yhteydet({}))["kytkin_yhteydet"]["kytkimet"]}
     assert k[oppi.d[OMA].id]["laukaisimet"] == [["remote_button_short_press", "button_1", {"lahde": "zha", "komento": "on", "kanava": 1, "klusteri": 6}], ["remote_button_long_press", "button_2", {"lahde": "zha", "komento": "outo_2", "params": {"nappi": 2}}]]
     assert "laukaisimet" not in k[oppi.d[MUU].id]
+
+
+async def test_peruutus_ei_jata_vaihtoa_kesken(hass, oppi, monkeypatch):
+    """Pyyntö perutaan, kun säännöt on jo kirjoitettu: kartta tallentuu silti samalla kertaa."""
+    await oppi.h2._kytkin_mallit(malli(KARTTA))
+    await oppi.h2._kytkinkohde_kirjoita(saanto(oppi, "o3"))
+    e = (await oppi.h2._kytkin_mallit({**malli(UUSI, "cd"), "esikatselu": True}))["kytkin_mallit"]
+    ennen, kirjoitettu, jatka, aito = oppi.rivit(), asyncio.Event(), asyncio.Event(), oppi.k.aseta_mallit
+
+    async def hidas(*a):
+        kirjoitettu.set()
+        await jatka.wait()
+        return await aito(*a)
+
+    monkeypatch.setattr(oppi.k, "aseta_mallit", hidas)
+    t = asyncio.ensure_future(oppi.h2._kytkin_mallit({**malli(UUSI, "cd"), "vahvistus": e["vahvistus"]}))
+    await kirjoitettu.wait()
+    t.cancel()
+    for _ in range(5):
+        await asyncio.sleep(0)
+    kesken = not t.done()
+    jatka.set()
+    assert kesken   # peruutus odottaa: automaatiolukko ei vapaudu kesken vaihdon
+    with pytest.raises(asyncio.CancelledError):
+        await t
+    await valmis(hass)
+    assert oppi.rivit() != ennen and oppi.k.opit_tiiviste == "cd" * 8
+
+
+async def test_outo_automaatiotiedosto_ei_vaihda_karttaa(hass, oppi):
+    """Tiedosto ei ole hetken lista: sääntöjä ei nähdä, joten opetettu kartta ei vaihdu. Ensimmäinen kartta tallentuu."""
+    def outo():
+        raise Hylatty("automaatiotiedosto_ei_lista")
+
+    aito, oppi.h2._lue_automaatiot = oppi.h2._lue_automaatiot, outo
+    await oppi.h2._kytkin_mallit(malli(KARTTA))
+    kartta = oppi.k.opit
+    with pytest.raises(Hylatty) as v:
+        await oppi.h2._kytkin_mallit(malli(UUSI, "cd"))
+    assert str(v.value) == "automaatiotiedosto_ei_lista" and oppi.k.opit is kartta and oppi.k.opit_tiiviste == "ab" * 8
+    oppi.h2._lue_automaatiot = aito
