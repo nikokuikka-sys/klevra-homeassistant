@@ -74,7 +74,7 @@ class Palvelin:
 
 
 @pytest.fixture(autouse=True)
-async def _omat(hass, enable_custom_integrations):
+async def _omat(pysahdysvahti_loppuun, hass, enable_custom_integrations):
     yield
     # Testikehys purkaisi kaikki merkinnät samalla hetkellä; käyttäjä poistaa ne yksi kerrallaan.
     for e in hass.config_entries.async_entries("klevra"):

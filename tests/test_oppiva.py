@@ -283,6 +283,44 @@ def test_kaksi_anturia_huoneen_nousu_aloittaa_ja_kuuma_sauna_pitaa_odotuksessa()
     assert o.tila == "kuivaus"
 
 
+@pytest.mark.parametrize("anturi", ["loyly", "yksi"])
+def test_kuumana_kadonnut_anturi_ei_pida_saunatilaa(anturi):
+    """🔴 Anturi katosi, kun löylyhuone oli kuuma: viimeisin lukema piti saunatilan päällä loputtomiin."""
+    o, nyt = opetettu(50.0)
+    o.sauna_anturi = anturi == "loyly"
+
+    def lue(t, c):
+        return o.havainto(t, 50, 23 if o.sauna_anturi else c, c if o.sauna_anturi else None)
+    for m in range(10):
+        lue(nyt + m * 60, 80)
+    assert o.tila == "sauna"
+    nyt += 600
+    for m in range(29):                                      # lyhyt katko ei katkaise saunaa
+        lue(nyt + m * 60, None)
+    assert o.tila == "sauna"
+    lue(nyt + 29 * 60, 80)                                   # paluu aloittaa ajan alusta
+    nyt += 30 * 60
+    for m in range(30):
+        lue(nyt + m * 60, None)
+        assert o.tila == "sauna"
+    assert lue(nyt + 30 * 60, None) == "paalle" and o.tila == "kuivaus" and o.syy == "saunan_jalkeen"
+    for m in range(31, 400):
+        lue(nyt + m * 60, None)
+    assert o.tila != "sauna"                                 # vanha lukema ei aloita saunaa uudelleen
+    lue(nyt + 400 * 60, 80)
+    assert o.tila == "sauna"                                 # palannut anturi tunnistaa saunan heti
+
+
+def test_uudelleenkaynnistys_ei_kuluta_katkon_aikaa():
+    o, nyt = opetettu(50.0)
+    o.sauna_anturi = True
+    o.havainto(nyt, 50, 23, 80)
+    u = O.Oppiva(o.aset, o.talteen())
+    u.sauna_anturi = True
+    u.havainto(nyt + 3600, 50, 23, None)                     # koti oli tunnin pois, ja anturi palaa vasta hetken päästä
+    assert u.tila == "sauna"
+
+
 def test_ilman_loylyanturia_vanha_yhden_anturin_saanto():
     o, nyt = opetettu(50.0)
     assert o.sauna_anturi is False

@@ -174,11 +174,22 @@ async def async_setup_entry(hass, entry):
     from .const import LISAOSA_VERSIO as _VERSIO
 
     tyo = Path(hass.config.path(".klevra_paivitys"))
+
+    async def merkitse():
+        """Palautuksen aikaraja alkaa ensimmäisestä käynnistysyrityksestä. 🔴 Vasta yrityksen jälkeen: odotus ennen sitä vaihtaisi, kumpi
+        kahdesta merkinnästä ehtii hallintojen omistajaksi (yksimerkinta.py)."""
+        try:
+            await hass.async_add_executor_job(I.merkitse_kaynnistys, tyo, _VERSIO)
+        except Exception as e:  # noqa: BLE001 — esim. levy täynnä: palautuksen aika lasketaan vaihdosta
+            _LOGGER.warning("Klevra: päivityksen merkkiä ei voitu kirjoittaa (%s)", type(e).__name__)
+
     try:
         tulos = await _async_setup_entry_sisus(hass, entry)
     except (ConfigEntryNotReady, ConfigEntryAuthFailed):
+        await merkitse()
         raise
     except Exception:
+        await merkitse()
         if await hass.async_add_executor_job(I.tuore_paivitys, tyo, _VERSIO):
             try:
                 await hass.async_add_executor_job(I.palauta, Path(hass.config.path("custom_components")), tyo)
@@ -332,6 +343,10 @@ async def _kaynnista_merkinta(hass, entry):
         hass.async_create_task(_paivitykset_alussa())
     else:
         entry.async_on_unload(hass.bus.async_listen_once("homeassistant_started", _paivitykset_alussa))
+    # ⏳ Ennen uudelleenkäynnistystä kesken jääneet asennukset: valmistui, jatkuu tai keskeytyi (paivitysjono.py).
+    from . import paivitysjono
+
+    await paivitysjono.kaynnista(hass, Hallinta(hass).hacs_versio)
     # 🌙 1.71.0: automaattiset päivitykset yöllä (autopaivitys.py).
     from .autopaivitys import AUTO_AVAIN, AutoPaivitys
 
@@ -1070,6 +1085,11 @@ class Klevrasilta:
             a = attribuutit.arvo(arvo, ATTR_MERKKI_KATTO)
             if a is not attribuutit.PUUTTUU:
                 ulos[avain] = a
+        if tila.entity_id.startswith("person."):
+            laji = attribuutit.henkilon_lahde(tila.attributes.get("source"), self.hass.states.get)
+            if laji:
+                ulos["klevra_lahde"] = laji
+                ulos.pop("source", None)      # seuraajan tunnusta ei lueta missään
         if tila.entity_id.startswith("media_player."):
             # 🖼 HALLINTA 113: kesto/positio/sovellus/kuva-merkintä tarkistettuina; kuvaosoite ei lähde (mediakuva.kentat)
             from . import mediakuva
@@ -1209,6 +1229,10 @@ class Klevrasilta:
                     soittovuoro.hae(self.hass).hylkaa(entiteetti, komento.get("id"), "tv_kiinni")
                     self.hass.async_create_background_task(self.laheta_heti([entiteetti]), "klevra_soiton_tulos")
                     return
+                from . import ryhmavahti
+
+                entiteetti, puhdas["group_members"] = await ryhmavahti.hae(self.hass).johtajaksi(entiteetti, puhdas["group_members"])
+                puhdas["entity_id"] = entiteetti
             if domain == "media_player":
                 from . import soittosyy, soittovuoro
 

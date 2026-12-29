@@ -5,7 +5,9 @@ Home Assistantin silmukka ei odota sitä. Asetukset tulevat palvelimelta havaint
 poistuvat jonosta vasta, kun palvelin kuittaa ne.
 
 🔴 Mitään ei mitata, ennen kuin palvelin on antanut asetukset. `pois: true` lopettaa mittaukset.
-🔴 Yksi mittaus kerrallaan, aikaraja AIKARAJA_S, ei koskaan `heti_esteet`-tilanteessa (hälytin, palo, vuoto, sauna, päivitys, varmuuskopio …).
+🔴 Yksi mittaus kerrallaan, aikaraja AIKARAJA_S, ei koskaan `esteet_nyt`-tilanteessa (hälytys, palo, vuoto, päivitys, varmuuskopio …).
+🔴 Viritetty hälytin ja sauna eivät estä mittausta (Niko 28.12.2026: tyhjässä mökissä ei voinut mitata koskaan). Mittaus täyttää nettiyhteyden, ja hälytyksen
+   ilmoitus kulkee samaa yhteyttä, joten alkava hälytys lopettaa mittauksen heti (`_mittaa_vahdittuna`).
 🔴 Vain luvut: ei IP-osoitetta, operaattoria eikä mittauspalvelimen sijaintia. 🔴 Epäonnistunut mittaus ei ole nolla: tulosta ei synny, vain syy.
 """
 from __future__ import annotations
@@ -41,6 +43,16 @@ LISAAIKOJA = 4
 JONO = 60
 LAHTEE = 10
 ODOTA_TEHTAVAA_S = 5
+#: Asennusten tarkistus kysyy Supervisorilta. «Mittaa nyt» vastaa palvelimelle alle 8 sekunnissa, joten hidas vastaus ei saa viedä sitä aikaa.
+ASENNUKSET_RAJA_S = 2
+#: Hälytys huomataan tilan muutoksesta heti. Klevran oma palo- ja hälytintila luetaan lisäksi näin usein.
+HALYTYS_VALI_S = 0.5
+#: Päivityksen ja uudelleenkäynnistyksen esteet, jotka eivät koske mittausta (Niko 28.12.2026): mittaus ei vaikuta saunaan eikä viritykseen, ja
+#: nimeen perustuva saunaeste tai aina viritetty hälytin voi olla päällä pysyvästi.
+EI_ESTA = {"halytin_viritetty", "saunatila", "sauna"}
+#: Esteet tärkeysjärjestyksessä: vastauksen ensimmäinen on se, joka kerrotaan käyttäjälle.
+ESTEET = ("palohalytys", "vuoto_tai_palo", "halytys", "paivitys_kesken", "varmuuskopiointi", "spotify_liitos",
+          "hallintatehtava", "komento_aivan_aiemmin")
 LAJIT = ("yo", "lisa", "nyt")
 SYYT = ("aikaraja", "ei_yhteytta", "mittauspiste_hylkasi", "virhe")
 _KELLO = re.compile(r"^([01]\d|2[0-3]):[0-5]\d$")
@@ -48,7 +60,15 @@ _TUNNISTE = re.compile(r"^[0-9a-f]{8,64}$")
 
 
 class NettinopeusVirhe(ValueError):
-    """Syykoodi käyttäjälle."""
+    """Syykoodi käyttäjälle. `tiedot` kulkee vastaukseen (`este`: syykoodit, tärkein ensin)."""
+
+    def __init__(self, syy, tiedot=None):
+        super().__init__(syy)
+        self.tiedot = tiedot or {}
+
+
+class _Halytys(Exception):
+    """Hälytys alkoi kesken mittauksen."""
 
 
 def _luku(x, enintaan):
@@ -207,6 +227,62 @@ class Nettinopeus:
             await self.tallenna()
 
     # ── Mittaus ──
+    def _esteet(self, hiljaa_s=None) -> list:
+        """Päivityksen esteet ilman viritettyä hälytintä ja saunaa, käynnissä olevat hälytykset mukana."""
+        from .autopaivitys import HETI_HILJAA_S, halytykset, heti_esteet
+
+        # Palo ja vuoto vain `halytykset`-listasta: siellä kuitattu anturi ei enää estä.
+        syyt = set(heti_esteet(self.hass, hiljaa_s=HETI_HILJAA_S if hiljaa_s is None else hiljaa_s)) - EI_ESTA - {"vuoto_tai_palo"}
+        return sorted(syyt | set(halytykset(self.hass)), key=lambda x: (ESTEET.index(x) if x in ESTEET else len(ESTEET), x))
+
+    async def esteet_nyt(self, hiljaa_s=None) -> list:
+        """Esteet tärkein ensin. Vanhentunut `in_progress` ei estä (paivitysjono.kesken), eikä hidas Supervisor pidä vastausta."""
+        from .autopaivitys import esteet_ja_asennukset
+
+        syyt = self._esteet(hiljaa_s)
+        try:
+            syyt = await asyncio.wait_for(esteet_ja_asennukset(self.hass, syyt), ASENNUKSET_RAJA_S)
+        except asyncio.TimeoutError:
+            pass
+        return sorted(syyt, key=lambda x: (ESTEET.index(x) if x in ESTEET else len(ESTEET), x))
+
+    async def _mittaa_vahdittuna(self, kevyt):
+        """Mittaus, joka loppuu heti hälytykseen. 🔴 Mittaus täyttää nettiyhteyden, jota hälytyksen ilmoitus ja kuulutus tarvitsevat."""
+        from homeassistant.core import callback
+
+        from .autopaivitys import _halyttaa, halytykset
+
+        seis = asyncio.Event()
+
+        @callback
+        def muuttui(e):
+            st = e.data.get("new_state")
+            if st is not None and _halyttaa(self.hass, st):
+                seis.set()
+
+        async def vahti():
+            while not seis.is_set() and not halytykset(self.hass):
+                try:
+                    await asyncio.wait_for(seis.wait(), HALYTYS_VALI_S)
+                except asyncio.TimeoutError:
+                    pass
+
+        if halytykset(self.hass):
+            raise _Halytys
+        pura = self.hass.bus.async_listen("state_changed", muuttui)
+        tyot = [asyncio.ensure_future(vahti()), asyncio.ensure_future(self._mittaa(kevyt))]
+        try:
+            await asyncio.wait(tyot, return_when=asyncio.FIRST_COMPLETED)
+            if tyot[1].done():
+                return tyot[1].result()
+            tyot[0].result()                # vahdin oma virhe on epäonnistunut mittaus, ei hälytys
+            raise _Halytys
+        finally:
+            pura()
+            for t in tyot:
+                t.cancel()
+            await asyncio.gather(*tyot, return_exceptions=True)      # prosessi on lopetettu, ennen kuin tästä palataan
+
     async def kierros(self, _hetki=None):
         """Minuutin välein. Este ei peru mittausta: sitä yritetään ikkunan loppuun asti, ja sitten se jää väliin."""
         if self.kesken:
@@ -214,27 +290,26 @@ class Nettinopeus:
         nyt = eraantyneet(self.asetukset, self.yo_min, self.tehty, self._nyt())
         if not nyt:
             return
-        from .autopaivitys import heti_esteet
-
-        if heti_esteet(self.hass):
+        if await self.esteet_nyt() or self.kesken:
             return
         self.tehty = {**self.tehty, **nyt}
         self._aloita("yo" if "yo" in nyt else "lisa")
 
     async def pyyda(self) -> dict:
-        """«Mittaa nyt»: aloittaa taustalla ja palaa heti. Samat esteet kuin ajastetussa, mutta ilman jälkirauhaa: sivun avaaminen on itsekin
+        """«Mittaa nyt»: aloittaa taustalla ja palaa heti. Este on virhe `mittaus_ei_nyt`, jonka `este` kertoo tarkan syyn. Samat esteet kuin ajastetussa, mutta ilman jälkirauhaa: sivun avaaminen on itsekin
         juuri valmistunut tehtävä, ja kahden minuutin odotus estäisi napin aina."""
-        from .autopaivitys import heti_esteet
-
         for _ in range(ODOTA_TEHTAVAA_S * 2):
             if self.kesken:
                 raise NettinopeusVirhe("mittaus_kesken")
-            este = heti_esteet(self.hass, hiljaa_s=0)
+            este = self._esteet(0)
             if este != ["hallintatehtava"]:
                 break
             await asyncio.sleep(0.5)
+        este = await self.esteet_nyt(0)
+        if self.kesken:                     # toinen pyyntö ehti ensin tarkistuksen aikana
+            raise NettinopeusVirhe("mittaus_kesken")
         if este:
-            raise NettinopeusVirhe("mittaus_ei_nyt")
+            raise NettinopeusVirhe("mittaus_ei_nyt", {"este": este})
         self._aloita("nyt")
         return {"aloitettu": True}
 
@@ -252,7 +327,10 @@ class Nettinopeus:
     async def _aja(self, laji):
         kevyt, aika = bool(self.asetukset and self.asetukset["kevyt"]), int(self._kello())
         try:
-            t = await self._mittaa(kevyt)
+            t = await self._mittaa_vahdittuna(kevyt)
+        except _Halytys:
+            _LOGGER.info("Klevra: nopeusmittaus lopetettiin, koska hälytys alkoi")
+            t = {**puhdista(None), "syy": "halytys"}
         except Exception as e:  # noqa: BLE001 — odottamaton virhe on epäonnistunut mittaus, ei jumiin jäänyt vuoro
             _LOGGER.warning("Klevra: nopeusmittaus keskeytyi (%s)", type(e).__name__)
             t = puhdista(None)

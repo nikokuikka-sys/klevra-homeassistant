@@ -1,4 +1,5 @@
 """❄️ HALLINTA 126 oikealla HA-ytimellä ja OIKEALLA automaatiokomponentilla: vahti kirjoitetaan, luetaan takaisin ja se ohjaa laitteita ilman lisäosaa."""
+import copy
 from datetime import timedelta
 
 import pytest
@@ -61,7 +62,7 @@ async def koti(hass, tmp_path, freezer):
     (tmp_path / "configuration.yaml").write_text("automation: !include automations.yaml\n")
     o = Koti(hass, tmp_path, freezer)
     o.polku.write_text(yaml.safe_dump([OMA], allow_unicode=True))
-    assert await async_setup_component(hass, "automation", {"automation": [OMA]})
+    assert await async_setup_component(hass, "automation", {"automation": [copy.deepcopy(OMA)]})   # HA muuttaa annettua sanakirjaa
 
     def palvelu(p):
         def f(c):

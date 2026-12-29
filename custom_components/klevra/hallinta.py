@@ -44,6 +44,7 @@ from .const import (
     ENNUSTE_TUNNIT_MAX,
     HACS_KATALOGI,
     HACS_OMA,
+    ETENEMINEN,
     OMAT_REPOT,
     OMAT_REPOT_PIENET,
     HALLINTA_KATALOGI,
@@ -635,7 +636,8 @@ class Hallinta:
             f = getattr(self, "_" + toiminto)
             return True, _json_turvallinen(await f(tiedot))
         except Hylatty as e:
-            return False, {**_json_turvallinen(getattr(e, "tiedot", {}) or {}), "syy": str(e)}
+            # Ilman syykoodia: `viesti` näytetään sellaisenaan myös sovelluksen vanhassa versiossa (_kaynnista_uudelleen).
+            return False, {**_json_turvallinen(getattr(e, "tiedot", {}) or {}), **({"syy": str(e)} if str(e) else {})}
         except Exception as e:  # noqa: BLE001
             # 🔴 Syy palautetaan käyttäjälle, ei nielaista: «ei onnistunut» ilman
             # syytä jättäisi hänet arvaamaan, ja juuri siksi hän ei mene HA:han.
@@ -2031,7 +2033,7 @@ class Hallinta:
         try:
             return await o.pyyda()
         except NettinopeusVirhe as e:
-            raise Hylatty(str(e)) from None
+            raise Hylatty(str(e), e.tiedot) from None
 
     async def _saunaohitukset(self, tiedot):
         """🧖 HALLINTA 132: milloin saunatila piti yhden automaation pois (vain luku)."""
@@ -2656,12 +2658,23 @@ class Hallinta:
 
     async def _kotipoissa_tee(self, teko):
         from .kotipoissasaannot import KotiPoissaVirhe
+        from .poissalaitteet import LaiteVirhe
 
         k = self._kotipoissa_olio()
         try:
             return {"kotipoissa": await teko(k)}
         except KotiPoissaVirhe as e:
             raise Hylatty(str(e)) from None
+        except LaiteVirhe as e:
+            raise Hylatty(str(e), {"kohde": e.kohde} if e.kohde else None) from None
+
+    async def _kotipoissa_kokeile(self, tiedot):
+        if tiedot.get("vahvistettu") is not True:
+            raise Hylatty("vahvistus_puuttuu")
+        return await self._kotipoissa_tee(lambda k: k.kokeile(tiedot.get("suunta")))
+
+    async def _kotipoissa_kokeile_lopeta(self, _tiedot):
+        return await self._kotipoissa_tee(lambda k: k.kokeile_lopeta())
 
     async def _kotipoissa(self, _tiedot):
         return {"kotipoissa": self._kotipoissa_olio().kuvaus()}
@@ -2720,7 +2733,10 @@ class Hallinta:
         return {"asetettu": True, "palautettavissa": False}
 
     async def _lasnaolo(self, tiedot):
-        return await self._kotipoissa_tee(lambda k: k.lasnaolo(tiedot.get("laite_id"), tiedot.get("nimi"), tiedot.get("tila")))
+        return await self._kotipoissa_tee(lambda k: k.lasnaolo(tiedot.get("laite_id"), tiedot.get("nimi"), tiedot.get("tila"), tiedot.get("aika")))
+
+    async def _lasnaolo_poista(self, tiedot):
+        return await self._kotipoissa_tee(lambda k: k.poista(tiedot.get("laite_id")))
 
     # ── 🔥 Lämmityksen aikataulu kotona (1.55.0, Niko 16.12.2026, klevra-home LAMMITYS-OHJAUS.md erä B) ──
     #
@@ -5800,9 +5816,28 @@ class Hallinta:
 
         return Path(self.hass.config.path("custom_components")), Path(self.hass.config.path(".klevra_paivitys"))
 
-    async def _itsepaivita(self, tiedot, kaynnista=None):
-        """{versio, sha256} → lataa Klevran julkaisun liitteen, tarkistaa, vaihtaa ja käynnistää HA:n uudelleen (5 s)."""
+    async def _itsepaivita(self, tiedot, kaynnista=None, esteet=None):
+        """{versio, sha256} → lataa Klevran julkaisun liitteen, tarkistaa, vaihtaa ja käynnistää HA:n uudelleen (5 s).
+
+        🔴 Vuoroa odotetaan ENNEN tiedostojen vaihtoa. Vaihdetut tiedostot vanhan koodin alla ovat keskeneräinen tila, joten vaihdon jälkeen
+        käynnistetään heti. Odottava päivitys ei vastaa onnistuneena: mitään ei ole vielä vaihdettu
+        eikä käynnistetty. Hälytys, palo ja vuoto lykkäävät vaihtoa ilman ylärajaa."""
+        from . import paivitystulos as PT
+
+        tulokset = self._paivitystulokset()
+        if not tulokset.alku(PT.ITSE, None, tiedot.get("versio"), time.time()):
+            raise Hylatty("asennus_kaynnissa")
+        taustalla = []
+        try:
+            return await self._itsepaivita_nyt(tiedot, kaynnista, esteet, tulokset, taustalla)
+        finally:
+            if not taustalla:
+                tulokset.unohda(PT.ITSE)
+
+    async def _itsepaivita_nyt(self, tiedot, kaynnista, esteet, tulokset, taustalla):
         from . import itsepaivitys as I
+        from . import paivitysjono as J
+        from . import paivitystulos as PT
         from .const import LISAOSA_VERSIO
 
         try:
@@ -5851,24 +5886,83 @@ class Hallinta:
             uusi = I.pura(data, tyo / "uusi")
             I.tarkista_paketti(uusi, versio)
             I.tuontitesti(uusi.parent)
-            I.kirjoita_merkki(tyo, versio, LISAOSA_VERSIO)
-            I.vaihda(cc, uusi, tyo)
+            return uusi
 
         try:
-            await self.hass.async_add_executor_job(tee)
+            uusi = await self.hass.async_add_executor_job(tee)
         except I.EiKelpaa as e:
             # Lokiin vain syykoodi ja versio (ei tiedostosisältöä eikä tunnuksia), jotta HA:n loki ei ole hiljaa.
             _LOGGER.warning("Klevran itsepäivitys %s hylättiin: %s", versio, e)
             raise Hylatty(str(e)) from None
-        # 🌙 `kaynnista`: automaattipäivityksen oma käynnistys, joka tarkistaa esteet uudelleen ennen HA:n uudelleenkäynnistystä.
+        jono = J.jono(self.hass, self)
+
+        def vaihda():
+            I.kirjoita_merkki(tyo, versio, LISAOSA_VERSIO)
+            I.vaihda(cc, uusi, tyo)
+
+        async def vaihda_ja_kaynnista():
+            J.varaa_kaynnistys(self.hass)                 # uusi asennus ei ala vaihdon ja käynnistyksen välissä
+            try:
+                await self.hass.async_add_executor_job(vaihda)
+            except BaseException:
+                J.varaa_kaynnistys(self.hass, False)
+                raise
+            # 🌙 `kaynnista`: automaattipäivityksen oma käynnistys, joka tarkistaa esteet uudelleen ennen HA:n uudelleenkäynnistystä.
+            if kaynnista is not None:
+                kaynnista()
+                return {"kaynnistyy_s": 5}
+            return self._kaynnista_heti()
+
+        async def vuorollaan():
+            alku = time.monotonic()
+            try:
+                async with jono.lukko:
+                    while vuoro := await J.odota_vuoroa(self.hass, tulokset, PT.ITSE):
+                        if not J.halytykset(self.hass, alku):
+                            break
+                        await J.virkista(self.hass)                 # aiemman vaihdon merkki, jos sellainen on
+                        await asyncio.sleep(J.ODOTUS_VALI_S)         # varma hälytys lykkää ilman ylärajaa, ja vuoro tarkistetaan sen jälkeen uudelleen
+                    if vuoro:
+                        await vaihda_ja_kaynnista()
+                    else:
+                        _LOGGER.warning("Klevran itsepäivitystä %s ei tehty: toinen asennus on yhä kesken", versio)
+            except Exception as e:  # noqa: BLE001 — vaihto palauttaa itse vanhan version (I.vaihda)
+                _LOGGER.warning("Klevran itsepäivitys %s ei onnistunut (%s)", versio, type(e).__name__)
+            finally:
+                tulokset.unohda(PT.ITSE)
+
+        muut = (esteet() if esteet is not None else []) + await self._muut_asennukset(tulokset, PT.ITSE)
+        halyttaa = J.halytykset(self.hass)
+        if not muut and not halyttaa and not jono.lukko.locked() and not J.kaynnistyy(self.hass):
+            return {"paivitetty": versio, "edellinen": LISAOSA_VERSIO, **await vaihda_ja_kaynnista()}
+        # Automaattipäivitys ei jää odottamaan: se yrittää seuraavalla kierroksellaan uudelleen.
         if kaynnista is not None:
-            kaynnista()
-        else:
-            await self._kaynnista_uudelleen({})
-        return {"paivitetty": versio, "edellinen": LISAOSA_VERSIO, "kaynnistyy_s": 5}
+            raise Hylatty("asennus_kaynnissa", {"odottaa": halyttaa + muut})
+        taustalla.append(self._tausta(vuorollaan(), "klevra_itsepaivitys"))
+        # Ei syykoodia, jotta sovellus näyttää viestin (kuten _kaynnista_uudelleen).
+        raja, viesti = J.halytysviesti(self.hass, "Klevra päivittyy") if halyttaa else (
+            J.ODOTUS_MAX_S, "Toinen päivitys on kesken. Klevra päivittyy, kun se on valmis.")
+        raise Hylatty("", {"odottaa": halyttaa + muut, "odottaa_max_s": raja, "viesti": viesti})
+
+    async def _muut_asennukset(self, tulokset, oma=None):
+        from . import paivitysjono as J
+
+        try:
+            return await J.kesken(self.hass, tulokset, oma)
+        except Exception as e:  # noqa: BLE001 — tarkistus ei saa estää päivitystä eikä käynnistystä
+            _LOGGER.warning("Klevra: keskeneräisiä asennuksia ei voitu tarkistaa (%s)", type(e).__name__)
+            return []
+
+    def _kaynnista_heti(self):
+        """Uudelleenkäynnistys 5 s kuluttua ilman jonoa: tiedostot on jo vaihdettu, ja tulos ehtii lähteä Klevraan ensin."""
+        from . import paivitysjono as J
+
+        J.varaa_kaynnistys(self.hass)
+        self.hass.loop.call_later(5, lambda: self._tausta(J.kaynnista_heti(self.hass), "klevra_kaynnistys"))
+        return {"kaynnistyy_s": 5}
 
     async def _itsepaivita_palauta(self, _tiedot):
-        """Edellinen versio takaisin varakopiosta ja HA:n uudelleenkäynnistys (5 s)."""
+        """Edellinen versio takaisin varakopiosta ja HA:n uudelleenkäynnistys (5 s). 🔴 Ei odota muita asennuksia: palautus korjaa vikaa."""
         from . import itsepaivitys as I
 
         cc, tyo = self._itse_polut()
@@ -5877,32 +5971,47 @@ class Hallinta:
         except I.EiKelpaa as e:
             raise Hylatty(str(e)) from None
         await self.hass.async_add_executor_job(I.vahvista, tyo)
-        await self._kaynnista_uudelleen({})
-        return {"palautettu": versio, "kaynnistyy_s": 5}
+        return {"palautettu": versio, **self._kaynnista_heti()}
 
     async def _kaynnista_uudelleen(self, _tiedot):
         """🔴 VIIVEELLÄ. Tulos lähtee Klevraan ennen kuin Home Assistant sammuu;
         muuten sovellus odottaisi vastausta, jota ei koskaan tule."""
-        async def kaynnista():
-            await self.hass.services.async_call("homeassistant", "restart", {}, blocking=False)
+        # ⏳ Kesken oleva asennus ensin loppuun (Niko 28.12.2026): käynnistys odottaa vuoroaan ja tarkistaa tilanteen vielä juuri ennen käynnistystä.
+        from . import paivitysjono as J
 
-        self.hass.loop.call_later(5, lambda: self.hass.async_create_task(kaynnista()))
-        return {"kaynnistyy_s": 5}
+        tulokset = self._paivitystulokset()
+        muut, halyttaa = await self._muut_asennukset(tulokset), J.halytykset(self.hass)
+
+        def kaynnista():
+            self._tausta(J.kaynnista_vuorollaan(self.hass, tulokset), "klevra_kaynnistys")
+
+        self.hass.loop.call_later(5, kaynnista)
+        if not muut and not halyttaa:
+            return {"kaynnistyy_s": 5}
+        # 🔴 Sovelluksen vanha versio kertoo jokaisesta onnistuneesta vastauksesta, että Home Assistant käynnistyy. Odottava käynnistys ei siksi ole
+        # onnistunut vastaus. Syykoodia ei ole, jolloin sekä sovellus että selain näyttävät tämän viestin sellaisenaan.
+        raja, viesti = J.halytysviesti(self.hass, "Home Assistant käynnistyy uudelleen itse") if halyttaa else (
+            J.ODOTUS_MAX_S, "Toinen päivitys on kesken. Home Assistant käynnistyy uudelleen itse, kun se on valmis.")
+        raise Hylatty("", {"odottaa": halyttaa + muut, "odottaa_max_s": raja, "viesti": viesti})
 
     # ═══ VAIHE 3: PÄIVITYKSET, SOVELLUKSET, VARMUUSKOPIOT ═══════════════════
 
     async def _paivitykset(self, _tiedot):
         # ⬆️ 1.71.0 (HALLINTA 48): rivit `paivitysvahti.rivi()`stä: myös prosentti, tiivistelmä, ryhmä (ha/hacs/laite),
         # laite, huone ja laitteen entiteetit (sovelluksen laitesivun linkki).
-        from .paivitysvahti import lue_rivit
+        from .paivitysvahti import levyn_versio, lue_rivit
 
         await self._kauppa_tuoreeksi()
         varmuus = {}
         for st in self.hass.states.async_all():
             if st.entity_id.startswith("sensor.backup_"):
                 varmuus[st.entity_id[len("sensor.backup_"):]] = st.state
-        rivit = lue_rivit(self.hass, self._paivitystulokset())
-        rivit += self._hacs_paivitysrivit(rivit)
+        levylla = await levyn_versio(self.hass)
+        rivit = lue_rivit(self.hass, self._paivitystulokset(), levylla)
+        rivit += self._hacs_paivitysrivit(rivit, levylla)
+        from . import paivitysjono as J
+
+        rivit = await J.oikaise(self.hass, rivit, self._paivitystulokset())
         return {"paivitykset": rivit, "varmuuskopiot": varmuus}
 
     async def _kauppa_tuoreeksi(self):
@@ -5960,9 +6069,14 @@ class Hallinta:
                 pass
         return ulos
 
-    def _hacs_paivitysrivit(self, olemassa):
+    def hacs_versio(self, eid):
+        """Asennettu versio rivin tunnuksesta `hacs:owner/repo`, tai None, kun HACS ei ole vielä käynnistynyt."""
+        nimi = eid[len("hacs:"):].lower()
+        return next((getattr(d, "installed_version", None) for n, d in self._hacs_asennetut() if n.lower() == nimi), None)
+
+    def _hacs_paivitysrivit(self, olemassa, levylla=None):
         """HACS-/Marketplace-repot rivinä (`hacs:owner/repo`), vain kun update-entiteetti ei jo kata niitä. Päivitys saatavilla = versio ≠ uusin."""
-        from .paivitysvahti import hacs_rivi, karsi_kaksoiset
+        from .paivitysvahti import hacs_rivi, karsi_kaksoiset, oikaise_oma
 
         rivit = []
         try:
@@ -5970,10 +6084,12 @@ class Hallinta:
                 r = hacs_rivi(nimi, getattr(d, "installed_version", None), getattr(d, "last_version", None))
                 if r is None:
                     continue
+                r = oikaise_oma(r, levylla=levylla)
                 t = self._paivitystulokset().hae(r["entiteetti"])
-                if t is not None:
+                if t is not None and not (t.get("palautettu") and t["tila"] == "epaonnistui" and not r["saatavilla"]):
                     r["asennus"] = t
                     r["kaynnissa"] = t.get("tila") == "kaynnissa"
+                    r["eteneminen"] = ETENEMINEN if r["kaynnissa"] else None
                 rivit.append(r)
         except Exception:  # noqa: BLE001 — HACSin sisäinen rajapinta muuttui: update-entiteettirivit näkyvät silti
             return []
@@ -5992,7 +6108,10 @@ class Hallinta:
         d = getattr(r, "data", None)
         if r is None or not bool(getattr(d, "installed", False)):
             raise Hylatty("paivitysta_ei_loydy")
-        if str(getattr(d, "installed_version", "")) == str(getattr(d, "last_version", "")):
+        from .paivitysvahti import levyn_versio, oma_ajan_tasalla, oma_puuttuu
+
+        oma = ("hacs:" + repo, getattr(d, "installed_version", None), getattr(d, "last_version", None))
+        if (str(oma[1] or "") == str(oma[2] or "") and not oma_puuttuu(*oma, await levyn_versio(self.hass))) or oma_ajan_tasalla(*oma):
             raise Hylatty("ei_paivitettavaa")
         if laji == "marketplace":
             if getattr(getattr(hacs, "system", None), "disabled", False):
@@ -6007,6 +6126,33 @@ class Hallinta:
         return {"aloitettu": eid, "varmuuskopio": False, "hacs": True, "vaatii_uudelleenkaynnistyksen": True}
 
     async def _asenna_hacs(self, eid, laji, hacs, r):
+        try:
+            await self._vuorollaan(eid, self._asenna_hacs_nyt, laji, hacs, r)
+        except asyncio.CancelledError:                          # odotus peruttiin: tila ei jää «käynnissä»-arvoon
+            if self._paivitystulokset().kaynnissa(eid):
+                self._paivitystulokset().loppu(eid, False, "peruttu", time.time())
+            raise
+
+    async def _vuorollaan(self, eid, asenna, *a):
+        """⏳ Asennus omalla vuorollaan (paivitysjono.py). Uudelleenkäynnistyksen vaativat menevät yksi kerrallaan ja odottavat muita."""
+        from . import paivitysjono as J
+
+        jono = J.jono(self.hass, self)
+
+        async def aja():
+            if await J.odota_vuoroa(self.hass, jono.tulokset, eid):
+                await asenna(eid, *a)
+            else:
+                jono.tulokset.loppu(eid, False, "asennus_epaonnistui", time.time())      # sovelluksen teksti neuvoo odottamaan toista päivitystä
+
+        if not J.kaynnistava(self.hass, eid):
+            return await aja()
+        if jono.lukko.locked():
+            jono.tulokset.odottaa(eid, True, time.time())
+        async with jono.lukko:
+            await aja()
+
+    async def _asenna_hacs_nyt(self, eid, laji, hacs, r):
         from . import paivitystulos as PT
 
         tulokset = self._paivitystulokset()
@@ -6045,12 +6191,10 @@ class Hallinta:
             tulokset.loppu(eid, False, PT.syykoodi(e), time.time())
 
     def _paivitystulokset(self):
-        """Asennusten lopputulokset muistissa (Home 5: `update.install` ei ole enää «ammu ja unohda»)."""
-        from .paivitystulos import Tulokset
+        """Asennusten lopputulokset (Home 5: `update.install` ei ole enää «ammu ja unohda»). Yhteiset kaikille Klevra-merkinnöille."""
+        from . import paivitysjono as J
 
-        if getattr(self, "_pt", None) is None:
-            self._pt = Tulokset()
-        return self._pt
+        return J.jono(self.hass, self).tulokset
 
     def _hacsin_oma(self, eid):
         """Onko update-entiteetti HACSin luoma? True / False / None (ei tiedossa).
@@ -6078,7 +6222,16 @@ class Hallinta:
         st = self.hass.states.get(eid) if eid.startswith("update.") else None
         if st is None:
             raise Hylatty("paivitysta_ei_loydy")
-        if st.state != "on":
+        from .paivitysvahti import levyn_versio, oma_ajan_tasalla, oma_puuttuu
+
+        oma = (eid, st.attributes.get("installed_version"), st.attributes.get("latest_version"))
+        if st.state != "on" and oma_puuttuu(*oma, await levyn_versio(self.hass)):
+            # Palautettu edellinen versio: HACSin entiteetti hylkäisi asennuksen («ei päivitystä»), lataus repon kautta onnistuu.
+            _laji, hacs = self._hacs_lahde()
+            repo = next((r for r in OMAT_REPOT if hacs is not None and self._hacs_repo(hacs, r) is not None), None)
+            if repo:
+                return await self._paivita_hacs(repo)
+        if st.state != "on" or oma_ajan_tasalla(*oma):
             raise Hylatty("ei_paivitettavaa")
         data = {"entity_id": eid}
         # 🔴 Entiteetti, joka ei tue asennusta (INSTALL = 1), ei asennu: virhe heti, ei «aloitettu». Puuttuva tieto ei estä.
@@ -6122,7 +6275,7 @@ class Hallinta:
 
         tulokset = self._paivitystulokset()
         try:
-            await self._asenna_odota(eid, data, tulokset, PT)
+            await self._vuorollaan(eid, self._asenna_odota, data, tulokset, PT)
         except asyncio.CancelledError:
             # 🔴 Taustatehtävä peruttiin (HA sammuu tai integraatio ladataan uudelleen): tila ei jää «käynnissä»-arvoon.
             tulokset.loppu(eid, False, "peruttu", time.time())
@@ -6132,11 +6285,12 @@ class Hallinta:
         """🔴 YKSI VARMUUSKOPIO KERRALLAAN (Niko 28.12.2026: kolme sovellusta peräkkäin napista, kaksi «ei onnistunut»).
         Home Assistant ottaa kopion ennen sovelluksen päivitystä ja hylkää muut päivitykset, kunnes kopio on valmis. Klevran omat
         päivitykset kulkevat siksi jonossa, ja muualta aloitettua kopiota (yöllinen varmuuskopio) odotetaan."""
-        if getattr(self, "_kopiojono", None) is None:
-            self._kopiojono = asyncio.Lock()
-        if self._kopiojono.locked():
+        from . import paivitysjono as J
+
+        kopiojono = J.jono(self.hass, self).kopiojono
+        if kopiojono.locked():
             tulokset.odottaa(eid, True, time.time())
-        async with self._kopiojono:
+        async with kopiojono:
             raja = time.monotonic() + PT.KOPIO_ODOTUS_S
             while True:
                 tulokset.odottaa(eid, False, time.time())
@@ -6155,6 +6309,10 @@ class Hallinta:
 
     async def _asenna_odota(self, eid, data, tulokset, PT):
         tavoite = (tulokset.hae(eid) or {}).get("tavoite")
+        st = self.hass.states.get(eid)
+        if st is not None and tavoite is not None and str(st.attributes.get("installed_version")) == tavoite:
+            tulokset.loppu(eid, True, None, time.time(), tavoite)           # päivittyi muualta, kun tämä odotti vuoroaan
+            return
         try:
             if data.get("backup"):
                 await self._asenna_vuorollaan(eid, data, tulokset, PT)
@@ -6230,10 +6388,11 @@ class Hallinta:
 
     async def _kaikki_paivitysrivit(self):
         """update-entiteettirivit + HACS-/Marketplace-repot (sama lista kuin `paivitykset`)."""
-        from .paivitysvahti import lue_rivit
+        from .paivitysvahti import levyn_versio, lue_rivit
 
-        rivit = lue_rivit(self.hass, self._paivitystulokset())
-        return rivit + self._hacs_paivitysrivit(rivit)
+        levylla = await levyn_versio(self.hass)
+        rivit = lue_rivit(self.hass, self._paivitystulokset(), levylla)
+        return rivit + self._hacs_paivitysrivit(rivit, levylla)
 
     def _era_ohita(self, r):
         """Syykoodi, jos rivi ei kuulu erään; None = kelpaa."""
@@ -6704,6 +6863,9 @@ class Hallinta:
 
     async def _kaiutin_yhdessa_aani(self, tiedot):
         return await self._yhdessa("aani", tiedot)
+
+    async def _kaiutin_yhdessa_sointi(self, tiedot):
+        return await self._yhdessa("sointi", tiedot)
 
     async def _kaiutin_yhdista(self, tiedot):
         return await self._kaiutin("yhdista", tiedot)

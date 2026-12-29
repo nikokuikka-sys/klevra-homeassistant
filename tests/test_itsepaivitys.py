@@ -228,15 +228,15 @@ def _h(tmp_path, monkeypatch, data, status=200, content_length=None):
 
     async def executor(f, *a):
         return f(*a)
-    hass = types.SimpleNamespace(config=types.SimpleNamespace(components=set(), path=lambda *p: str(tmp_path.joinpath(*p))),
+    hass = types.SimpleNamespace(data={}, states=types.SimpleNamespace(async_all=lambda *_: []), config=types.SimpleNamespace(components=set(), path=lambda *p: str(tmp_path.joinpath(*p))),
                                  async_add_executor_job=executor)
     h = hallinta.Hallinta(hass)
     kaynnistykset = []
 
-    async def kaynnista(_t):
+    def kaynnista():
         kaynnistykset.append(1)
-        return {}
-    h._kaynnista_uudelleen = kaynnista
+        return {"kaynnistyy_s": 5}
+    h._kaynnista_heti = kaynnista
     monkeypatch.setattr(I, "tuontitesti", lambda juuri: None)
     return h, haetut, kaynnistykset
 
@@ -303,7 +303,7 @@ def test_init_vahvistaa_ja_palauttaa_vain_tuoreen_paivityksen_kaatuessa():
     s = (POLKU / "__init__.py").read_text()
     kaare = s[s.index("async def async_setup_entry(hass, entry):"):s.index("async def _async_setup_entry_sisus(hass, entry):")]
     assert "tulos = await _async_setup_entry_sisus(hass, entry)" in kaare
-    assert "except (ConfigEntryNotReady, ConfigEntryAuthFailed):\n        raise" in kaare           # verkko ei palauta mitään
+    assert "except (ConfigEntryNotReady, ConfigEntryAuthFailed):\n        await merkitse()\n        raise\n" in kaare           # verkko ei palauta mitään
     assert kaare.index("I.tuore_paivitys") < kaare.index("I.palauta") < kaare.index('"homeassistant", "restart"')
     assert kaare.rstrip().endswith("return tulos") and "await hass.async_add_executor_job(I.vahvista, tyo)\n    return tulos" in kaare
 
@@ -326,15 +326,15 @@ def _h_osoitteittain(tmp_path, monkeypatch, data, tilat):
 
     async def executor(f, *a):
         return f(*a)
-    hass = types.SimpleNamespace(config=types.SimpleNamespace(components=set(), path=lambda *p: str(tmp_path.joinpath(*p))),
+    hass = types.SimpleNamespace(data={}, states=types.SimpleNamespace(async_all=lambda *_: []), config=types.SimpleNamespace(components=set(), path=lambda *p: str(tmp_path.joinpath(*p))),
                                  async_add_executor_job=executor)
     h = hallinta.Hallinta(hass)
     kaynnistykset = []
 
-    async def kaynnista(_t):
+    def kaynnista():
         kaynnistykset.append(1)
-        return {}
-    h._kaynnista_uudelleen = kaynnista
+        return {"kaynnistyy_s": 5}
+    h._kaynnista_heti = kaynnista
     monkeypatch.setattr(I, "tuontitesti", lambda juuri: None)
     return h, haetut, kaynnistykset
 
@@ -365,3 +365,27 @@ def test_itsepaivita_kumpikaan_osoite_ei_vastaa_ei_muutoksia(tmp_path, monkeypat
     with pytest.raises(hallinta.Hylatty) as e:
         asyncio.run(h._itsepaivita({"versio": "9.0.0", "sha256": sha(d)}))
     assert str(e.value) == "paketti_ei_saatavilla" and e.value.tiedot == {"status": 404} and len(haetut) == 2 and k == []
+
+
+def test_palautuksen_aika_alkaa_uuden_version_ensimmaisesta_kaynnistyksesta(tmp_path):
+    """🔴 Home Assistant käynnistyi vasta tuntien päästä vaihdosta (este tai sähkökatko): automaattinen palautus on yhä päällä."""
+    I.kirjoita_merkki(tmp_path, "9.0.0", "8.0.0", 1000)
+    I.merkitse_kaynnistys(tmp_path, "8.0.0", 90000)                          # vanha koodi ladattiin uudelleen: ei vaikutusta
+    assert not I.tuore_paivitys(tmp_path, "9.0.0", 90000)
+    I.merkitse_kaynnistys(tmp_path, "9.0.0", 90000)
+    assert I.tuore_paivitys(tmp_path, "9.0.0", 90000) and I.lue_merkki(tmp_path)["edellinen"] == "8.0.0"
+    I.merkitse_kaynnistys(tmp_path, "9.0.0", 90000 + 3600)                   # vain ensimmäinen: aikaraja ei veny loputtomiin
+    assert not I.tuore_paivitys(tmp_path, "9.0.0", 90000 + 3600)
+    I.virkista_merkki(tmp_path, 90000 + 3600)
+    I.merkitse_kaynnistys(tmp_path, "9.0.0", 90000 + 7200)
+    assert not I.tuore_paivitys(tmp_path, "9.0.0", 90000 + 7200)
+
+
+def test_merkin_virkistys_siirtaa_vain_ajan(tmp_path):
+    """Uudelleenkäynnistys voi odottaa toista asennusta tunnin: palautuksen 30 min alkaa vasta käynnistyksestä."""
+    I.virkista_merkki(tmp_path, 9000)
+    assert I.lue_merkki(tmp_path) is None                                    # ei merkkiä → ei luoda sellaista
+    I.kirjoita_merkki(tmp_path, "9.0.0", "8.0.0", 1000)
+    assert not I.tuore_paivitys(tmp_path, "9.0.0", 1000 + 3600)
+    I.virkista_merkki(tmp_path, 1000 + 3500)
+    assert I.tuore_paivitys(tmp_path, "9.0.0", 1000 + 3600) and I.lue_merkki(tmp_path)["edellinen"] == "8.0.0"

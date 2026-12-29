@@ -259,7 +259,7 @@ RYHMA_MAX = 10
 # HALLINTA_VERSIO 138 (Home 9, Home 1 varasi 24.12.2026): sijainti_aseta {latitude, longitude} ja sijainti_palauta {} → {asetettu, palautettavissa}.
 #    Koordinaatteja ei palauteta eikä lokiteta; alkuperäinen sijainti jää kotiin talteen.
 # Nopeusmittaus (nettinopeus_mittaa ja lisäosan tietojen `nettinopeus`) ei nosta numeroa: palvelin tunnistaa sen lisäosan versiosta (1.160.3).
-#    🔴 Numerot 139 (kaynnistystila, laiteanturit), 140 (lasnaolo_poista) ja 141 (shelly_verkkokartta) ovat yhä julkaisematta. Suurempi numero
+#    🔴 Numerot 139 (kaynnistystila, laiteanturit) ja 141 (shelly_verkkokartta) ovat yhä julkaisematta. Suurempi numero
 #    avaisi ne palvelimella ja sovelluksessa, vaikka koti ei osaa niitä.
 HALLINTA_VERSIO = 138
 HUONEEN_VALOT_OHITA_MAX = 50   # huoneen_valot: Varttivahdin ohitettavien valojen enimmäismäärä
@@ -396,7 +396,17 @@ HUONEEN_VALOT_OHITA_MAX = 50   # huoneen_valot: Varttivahdin ohitettavien valoje
 # tunnistin, ja vanhojen läsnäolojen puuttuva kesto: lasnaolo_tarkista (vain luku), lasnaolo_korjaa ja lasnaolo_korjaus_peru (omistajan vahvistus).
 # 1.170.0 (Niko 28.12.2026 klo 16.41, HALLINTA 138 ennallaan): kaiuttimien tahdistus puhelimen mikrofonilla (tahdistus.py, kaiutin_tahdistus_*). Mittausääni ja
 # mykistys ovat Music Assistant 2.11:n omia, joten Klevra Kaiuttimet -lisäosa ei muutu.
-LISAOSA_VERSIO = "1.170.0"
+# 1.171.0 (Niko 28.12.2026, HALLINTA 138 ennallaan): päivitykset jonossa ja kesken jääneen asennuksen selvitys (paivitysjono.py), nopeusmittauksen tarkka
+# este (`este`), ja hälytys lopettaa mittauksen (viritetty hälytin ja sauna eivät estä sitä), kadonnut
+# saunan anturi ei pidä saunatilaa päällä, Kotona/Poissa kertoo edellisen vaihtonsa.
+# 1.172.0 (Niko 28.12.2026 klo 23.39, HALLINTA 138 ennallaan; 1.171.0 on päivitysjonon ja nopeusmittauksen): Kotona/Poissa-laitteet (poissalaitteet.py):
+# mitä sammuu, jää päälle ja syttyy, «Kokeile» ja palautus, kuvauksen laitteet_tuki, siirtyma ja kokeilu; läsnäolon tapahtuma-aika ja lasnaolo_poista;
+# kielletyt laitteet yhteisestä sanalistasta (poissalaitteet-sanat.json) ja käyttäjän valoiksi merkitsemät kytkimet (`valoksi`);
+# henkilön seuraajan tunnus (`source`) ei lähde, kun lähteen laji on mukana.
+# 1.173.0 (Niko 29.12.2026 klo 9.31, HALLINTA 138 ennallaan): ohjauspaneeli tunnistetaan soittimen pysyvästä tunnuksesta eikä nimestä (kaiuttimet_tila: paneelit),
+# paneelin viive (paneelit[].viive_ms, kaiutin_yhdessa_viive) ja sointi Google Cast -laitteille Music Assistantin suotimilla (kaiutin_yhdessa_sointi).
+# Boksin vaimennus siirtyy kerran lähtötasosta suotimeksi: Music Assistant 2.12 ei enää käytä lähtötasoa. Sointi ja vaimennus pois myös vesivuodon ajaksi.
+LISAOSA_VERSIO = "1.173.0"
 #    HALLINTA 82 (Home 7, Home 1 18.12.2026; versionumero annetaan julkaisussa): lataus_aikataulu – laturin älylataus kotona
 #    (Shelly EVE01 HA:n kautta): virtaraja (number.*, A) ja latauskytkin (switch.*, SAMA laite) jaksoittain, enintään 6 h, palautus ja käsin-ohitus 2 h.
 #    HALLINTA 83 (Home 9, Home 1 18.12.2026; versionumero annetaan julkaisussa): ilmanvaihto_profiili – Valloxin profiili ajastimella (vallox.set_profile).
@@ -598,8 +608,11 @@ HALLINTA_TOIMINNOT = (
     # ── 1.25.0 (HALLINTA_VERSIO 15): Kotona/Poissa ja läsnäolo [Niko 15.12.2026] ──
     "kotipoissa",              # paikan tila, jäsenet (puhelimet), asetukset, viimeisin toimenpide
     "kotipoissa_aseta",        # käsin Kotona/Poissa (+ paluuaika); väistyy jäsenen seuraavasta muutoksesta
-    "kotipoissa_asetukset",    # lähtöviive, valot, poissaololämpö, termostaatit, hälytin, esilämmitys
+    "kotipoissa_asetukset",    # lähtöviive, valot, poissaololämpö, termostaatit, hälytin, esilämmitys; 1.172.0: sammutus, paalla, ei_muutu, paalla_pimealla, tulo
+    "kotipoissa_kokeile",      # 1.172.0: {suunta: lahto|tulo, vahvistettu: true} → tallennetut asetukset minuutiksi, sitten entinen tila takaisin
+    "kotipoissa_kokeile_lopeta",  # 1.172.0: {} → palautus heti
     "lasnaolo",                # puhelimen ilmoitus kotona/poissa (laite_id, nimi; ei sijaintia)
+    "lasnaolo_poista",         # 1.172.0: {laite_id} → puhelin pois jäsenistä (ei toimia); palvelin tunnistaa kyvyn kuvauksesta (laitteet_tuki)
     "sijainti_aseta",          # HALLINTA 138: {latitude, longitude} → HA:n kodin sijainti (omistajan vahvistus sovelluksessa)
     "sijainti_palauta",        # HALLINTA 138: {} → alkuperäinen sijainti takaisin
     # ── 1.26.0 (HALLINTA_VERSIO 16): poistettujen automaatioiden roskakori [Niko 15.12.2026] ──
@@ -831,6 +844,7 @@ HALLINTA_TOIMINNOT = (
     "kaiutin_yhdessa_aseta",  # {media_player, paalla, vahvistettu} → {aloitettu}; koe taustalla, epäonnistunut palautetaan
     "kaiutin_yhdessa_viive",  # {media_player, viive_ms: 0–5000} → {viive_ms}
     "kaiutin_yhdessa_aani",   # {media_player, paalla: bool} tai {media_player, taso: 0–100} → {aani: {paalla, taso}}; Music Assistantin vaimennus
+    "kaiutin_yhdessa_sointi", # {media_player, basso, keski, diskantti: −6…6, valinta?} → {sointi: {basso, keski, diskantti, valinta, tila: pois|paalla|halytys, selite, raja}} (1.173.0)
     # ── 🎯 Tahdistus puhelimen mikrofonilla (1.170.0, tahdistus.py). Ääntä ei tule kotiin: vain laite, ero ja hajonta. ──
     "kaiutin_tahdistus_tila",    # {istunto?} → {tahdistus: {soittimet, istunto, loppu, muutos, tulos, entiset, vaihtelu}}; istunto kertoo, että puhelin on mukana
     "kaiutin_tahdistus_aloita",  # {media_playerit: 2–8, vahvistettu, hiljainen_ok?, uusi_vertailu?} → {istunto}
@@ -1003,3 +1017,6 @@ LAITE_KAYTTO_SUOJATUT = ("zha", "zwave_js", "otbr", "thread", "matter", "mqtt", 
 
 # Tuloksen katto. Yksi laiterekisteri voi olla satoja laitteita.
 HALLINTA_LAITE_KATTO = 500
+
+# Päivitysrivin teksti, kun asennuksen edistyminen ei ole tiedossa: laitteessa rakennettava sovellus ilmoittaa 0 % koko ajan (Niko 28.12.2026).
+ETENEMINEN = "Asennetaan, tämä voi kestää useita minuutteja"

@@ -28,6 +28,7 @@ import shutil
 import stat
 import subprocess
 import sys
+import threading
 import time
 import zipfile
 from pathlib import Path
@@ -143,9 +144,33 @@ def _merkki(tyo: Path) -> Path:
     return tyo / "tila.json"
 
 
-def kirjoita_merkki(tyo: Path, versio: str, edellinen: str, nyt: float | None = None) -> None:
-    tyo.mkdir(parents=True, exist_ok=True)
-    _merkki(tyo).write_text(json.dumps({"versio": versio, "edellinen": edellinen, "aika": nyt or time.time()}), encoding="utf-8")
+#: Merkin luku ja kirjoitus tehdään eri säikeistä: odotuksen virkistys ei saa kirjoittaa vanhaa merkkiä juuri vaihdetun version päälle.
+_LUKKO = threading.RLock()
+
+
+def kirjoita_merkki(tyo: Path, versio: str, edellinen: str, nyt: float | None = None, **lisa) -> None:
+    with _LUKKO:
+        tyo.mkdir(parents=True, exist_ok=True)
+        vali = tyo / "tila.uusi"                    # sähkökatko kesken kirjoituksen ei saa viedä merkkiä
+        vali.write_text(json.dumps({**lisa, "versio": versio, "edellinen": edellinen, "aika": nyt or time.time()}), encoding="utf-8")
+        os.replace(vali, _merkki(tyo))
+
+
+def virkista_merkki(tyo: Path, nyt: float | None = None) -> None:
+    """Uudelleenkäynnistys odotti toista asennusta: palautuksen aikaraja (TUORE_S) alkaa vasta käynnistyksestä. Ilman merkkiä ei tehdä mitään."""
+    with _LUKKO:
+        m = lue_merkki(tyo)
+        if m and m.get("versio"):
+            kirjoita_merkki(tyo, m["versio"], m.get("edellinen"), nyt, **{k: m[k] for k in ("kaynnistyi",) if k in m})
+
+
+def merkitse_kaynnistys(tyo: Path, nykyinen: str, nyt: float | None = None) -> None:
+    """Uuden version ensimmäinen käynnistys: palautuksen aikaraja alkaa tästä. Home Assistant saattoi käynnistyä vasta tuntien päästä vaihdosta
+    (este, sähkökatko, käynnistys muualta), eikä automaattinen palautus saa silloin olla pois päältä."""
+    with _LUKKO:
+        m = lue_merkki(tyo)
+        if m and m.get("versio") == nykyinen and not m.get("kaynnistyi"):
+            kirjoita_merkki(tyo, nykyinen, m.get("edellinen"), nyt, kaynnistyi=True)
 
 
 def lue_merkki(tyo: Path) -> dict | None:
@@ -157,11 +182,12 @@ def lue_merkki(tyo: Path) -> dict | None:
 
 def vahvista(tyo: Path) -> bool:
     """Uusi versio käynnistyi: merkki pois (varakopio jää palautusta varten)."""
-    try:
-        _merkki(tyo).unlink()
-        return True
-    except OSError:
-        return False
+    with _LUKKO:
+        try:
+            _merkki(tyo).unlink()
+            return True
+        except OSError:
+            return False
 
 
 def tuore_paivitys(tyo: Path, nykyinen: str, nyt: float | None = None) -> bool:

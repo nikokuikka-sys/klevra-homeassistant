@@ -13,7 +13,11 @@ Kaksi osaa:
 from __future__ import annotations
 
 import itertools
+import json
+import re
 import time
+
+from .const import ETENEMINEN, LISAOSA_VERSIO, OMAT_REPOT
 
 PAIVITYS_AVAIN = "klevra_paivitysvahti"
 TIIVISTELMA_MAX = 500
@@ -48,6 +52,8 @@ def rivi(eid: str, tila: str, a: dict, alusta=None, laite=None, huone=None, enti
     prosentti = _luku(a.get("update_percentage"))
     if prosentti is None and not isinstance(kaynnissa, bool):
         prosentti = _luku(kaynnissa)           # vanha HA: in_progress oli prosenttiluku
+    # 0 % ei kerro mitään: paikallisesti rakennettava sovellus ilmoittaa sen koko asennuksen ajan (Niko 28.12.2026: «Päivitetään 0 %»).
+    prosentti = prosentti or None
     tiivistelma = a.get("release_summary")
     return {
         "entiteetti": eid,
@@ -57,6 +63,7 @@ def rivi(eid: str, tila: str, a: dict, alusta=None, laite=None, huone=None, enti
         "uusin": a.get("latest_version"),
         "kaynnissa": bool(kaynnissa),
         "prosentti": prosentti,
+        "eteneminen": ETENEMINEN if kaynnissa and prosentti is None else None,
         "ohitettu": a.get("skipped_version"),
         "tiedotteet": a.get("release_url"),
         "tiivistelma": str(tiivistelma)[:TIIVISTELMA_MAX] if tiivistelma else None,
@@ -158,9 +165,65 @@ def karsi_kaksoiset(rivit: list, hacs_rivit: list) -> list:
     return ulos
 
 
+# ── 🏠 Klevran oma rivi ───────────────────────────────────────────────────────
+# Itsepäivitys vaihtaa lisäosan ohi HACSin, joten HACS muistaa vanhan version ja tarjoaa samaa päivitystä uudelleen (Niko 28.12.2026: käytössä
+# 1.169.1, rivillä «Asennettu v1.168.5, saatavilla v1.169.1»). HACS lukee asennetun version vain omasta tallennuksestaan, eikä sillä ole
+# julkista tapaa lukea sitä uudelleen; ainoa on ladata lisäosa toiseen kertaan. Totuus on siksi käynnissä oleva versio.
+_OMA_ENTITEETTI = re.compile(r"^update\.klevra_home(?:_update)?(?:_\d+)?$")
+_VERSIO = re.compile(r"^v?(\d+)\.(\d+)\.(\d+)$")
+
+
+def on_oma(eid) -> bool:
+    e = str(eid or "")
+    return bool(_OMA_ENTITEETTI.match(e)) or any(e.lower() == HACS_TUNNUS + r.lower() for r in OMAT_REPOT)
+
+
+def _osat(v):
+    m = _VERSIO.match(str(v or "").strip())
+    return tuple(int(x) for x in m.groups()) if m else None
+
+
+def oma_ajan_tasalla(eid, asennettu, uusin, kaytossa: str = LISAOSA_VERSIO) -> bool:
+    """HACS tarjoaa Klevralle versiota, joka on jo käytössä. Lukukelvoton versio → False (rivi näkyy)."""
+    k, u, a = _osat(kaytossa), _osat(uusin), _osat(asennettu)
+    return on_oma(eid) and None not in (k, u, a) and a < u <= k
+
+
+def oma_puuttuu(eid, asennettu, uusin, levylla, kaytossa: str = LISAOSA_VERSIO) -> bool:
+    """HACS luulee uusimman olevan asennettuna, mutta edellinen versio on palautettu: levyllä ja käytössä on vanhempi.
+    Levyllä uudempi = ladattu, odottaa uudelleenkäynnistystä. Levyn versio ei tiedossa → False."""
+    k, u, a, levy = _osat(kaytossa), _osat(uusin), _osat(asennettu), _osat(levylla)
+    return on_oma(eid) and None not in (k, u, a, levy) and levy == k < u <= a
+
+
+async def levyn_versio(hass):
+    """Klevran versio levyllä (voi olla uudempi kuin käytössä oleva) tai None."""
+    def lue():
+        with open(hass.config.path("custom_components", "klevra", "manifest.json"), encoding="utf-8") as t:
+            return str(json.load(t).get("version") or "") or None
+
+    try:
+        return await hass.async_add_executor_job(lue)
+    except Exception:  # noqa: BLE001 — ei tiedossa
+        return None
+
+
+def oikaise_oma(r: dict, kaytossa: str = LISAOSA_VERSIO, levylla=None) -> dict:
+    """Klevran oma rivi käytössä olevan version mukaan: jo asennettu versio ei ole päivitys, eikä palautettu versio piilota päivitystä."""
+    if not oma_ajan_tasalla(r["entiteetti"], r.get("versio"), r.get("uusin"), kaytossa):
+        k, u, a = _osat(kaytossa), _osat(r.get("uusin")), _osat(r.get("versio"))
+        puuttuu = oma_puuttuu(r["entiteetti"], r.get("versio"), r.get("uusin"), levylla, kaytossa)
+        if puuttuu or (on_oma(r["entiteetti"]) and None not in (k, u, a) and k < u and a < u and a != k):
+            etu = "v" if str(r["versio"]).startswith("v") else ""
+            return {**r, "versio": etu + kaytossa, **({"saatavilla": True} if puuttuu else {})}
+        return r
+    versio = r["uusin"] if _osat(r["uusin"]) == _osat(kaytossa) else kaytossa
+    return {**r, "saatavilla": False, "versio": versio, "uusin": versio, "ohitettu": None, "ohitettavissa": False}
+
+
 # ── Home Assistant -kerros ───────────────────────────────────────────────────
 
-def lue_rivit(hass, tulokset=None) -> list:
+def lue_rivit(hass, tulokset=None, levylla=None) -> list:
     """Kodin kaikki update-entiteetit riveiksi (rekisterit: alusta, laite, huone, laitteen entiteetit)."""
     er = dr = ar = None
     try:
@@ -189,9 +252,12 @@ def lue_rivit(hass, tulokset=None) -> list:
                     entiteetit = [x.entity_id for x in entity_registry.async_entries_for_device(er, d.id)]
         except Exception:  # noqa: BLE001 — rivi näytetään ilman laitetietoja
             pass
-        r = rivi(eid, st.state, dict(st.attributes), alusta, laite, huone, entiteetit)
-        if tulokset is not None and tulokset.hae(eid) is not None:
-            r["asennus"] = tulokset.hae(eid)       # ⬆️ Home 5: asennuksen lopputulos (kaynnissa / onnistui / epaonnistui + syykoodi)
+        r = oikaise_oma(rivi(eid, st.state, dict(st.attributes), alusta, laite, huone, entiteetit), levylla=levylla)
+        asennus = tulokset.hae(eid) if tulokset is not None else None
+        # Ennen uudelleenkäynnistystä epäonnistunut koskee vain sitä versiota, jota yhä tarjotaan.
+        if asennus is not None and not (asennus.get("palautettu") and asennus["tila"] == "epaonnistui"
+                                        and not (r["saatavilla"] and str(r["uusin"]) == asennus["tavoite"])):
+            r["asennus"] = asennus       # ⬆️ Home 5: asennuksen lopputulos (kaynnissa / onnistui / epaonnistui + syykoodi)
         rivit.append(r)
     rivit.sort(key=lambda x: (not x["saatavilla"], x["nimi"].lower()))
     return rivit
