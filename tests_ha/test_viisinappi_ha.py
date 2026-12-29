@@ -170,3 +170,33 @@ async def test_historia_ja_kartta(hass, ikea):
     a = next(x for x in y["automaatiot"] if x["kohteet"] == [RASIA])
     assert a["laukaisimet"] == [{"laite": ikea.ikea, "kanava": V.NUMERO["vasen"], "tapa": "lyhyt"}]
     assert json.dumps(y)
+
+
+#: Home Assistant 2026.12.3:n (zha 2.5.2, zha-quirks 2.5.1) tapahtumaentiteetit tälle laitteelle: unique_id-pääte ja tyypit paketista. Asennettu testiympäristö on vanhempi, joten ne luodaan tässä.
+UUDET = {"button_toggle": ["press_start", "long_press_start"], "button_dim_up": ["press_end", "long_press_start", "long_press_end"], "button_dim_down": ["press_end", "long_press_start", "long_press_end"],
+         "button_left": ["press_end", "long_press_start", "long_press_end"], "button_right": ["press_end", "long_press_start", "long_press_end"]}
+
+
+async def test_tapahtumaentiteetti_ei_ole_toinen_painallus(hass, ikea):
+    from homeassistant.helpers import entity_registry as er
+
+    k = ikea.h._kytkinkuuntelu()
+    k._kuuntele()
+    k.loki.tyhjenna()
+    e = er.async_get(hass).async_get_or_create("event", "zha", f"{IKEA}-1-button_left", device_id=ikea.ikea).entity_id
+    hass.states.async_set(e, "unknown", {"event_types": UUDET["button_left"]})
+    await ikea.nappi("vasen")
+    hass.states.async_set(e, time.strftime("%Y-%m-%dT%H:%M:%S+00:00", time.gmtime()), {"event_type": "press_end", "event_types": UUDET["button_left"]})
+    await valmis(hass)
+    assert [r[1:] for r in k.loki.painallukset] == [[ikea.ikea, V.NUMERO["vasen"], "lyhyt"]]
+
+
+async def test_vanha_kanavasaanto_korvautuu_keskipainikkeella(hass, ikea):
+    """Kartta oli luettu vanhalla lisäosalla: sääntö syntyi kanavalle 1. Siirrossa se poistuu, eikä sama painallus ohjaa kahta asiaa."""
+    vanha = (await ikea.tee("kytkinkohde_kirjoita", _pyynto(RASIA, {"laite_id": ikea.ikea, "kanava": 1, "komento": "toggle", "teko": "vaihto"})))["saanto"]["tunnus"]
+    assert await ikea.syy("kytkinkohde_kirjoita", _pyynto(PUH, ikea.l("keski"))) == "painike_varattu"
+    r = await ikea.tee("kytkinkohde_kirjoita", {**_pyynto(PUH, ikea.l("keski")), "korvaa": [vanha]})
+    assert r["korvattu"] == [vanha] and len(ikea.rivit()) == 1
+    ennen = [ikea.tila(e) for e in (PUH, RASIA)]
+    await ikea.nappi("keski")
+    assert ikea.tila(PUH) != ennen[0] and ikea.tila(RASIA) == ennen[1]

@@ -2,7 +2,7 @@
 
 · Palvelu `klevra.kytkinkohde` on automaation ainoa toiminto. Se tarkistaa kiellot joka painalluksella ja ohjaa kohdetta.
 · «Sammuta itsestään»: määräaika on levyllä ENNEN käynnistystä, joten sammutus tehdään myös Home Assistantin uudelleenkäynnistyksen jälkeen.
-· «Sammuta kaikki valot» (1.177.0): yksi painallus sammuttaa alueen palavat valot ja muistaa ne levylle ennen ensimmäistä komentoa. Seuraava painallus sytyttää
+· «Sammuta kaikki valot» (1.178.0): yksi painallus sammuttaa alueen palavat valot ja muistaa ne levylle ennen ensimmäistä komentoa. Seuraava painallus sytyttää
   vain ne, jotka tämä painike sammutti. 🔴 Se ei koskaan sytytä muuta.
 · Kokeile: minuutin kuuntelu omalla kuuntelijalla. Laite palaa entiseen tilaansa, ja palautus on levyllä ennen ensimmäistä komentoa. Tilannetta ei ajeta.
 🔴 Ei koskaan lukkoa, ovea, kiuasta, lämmitystä, venttiiliä, laturia, hälytintä, liettä eikä kylmälaitetta: sama sanalista kuin Kotona/Poissa-laitteilla.

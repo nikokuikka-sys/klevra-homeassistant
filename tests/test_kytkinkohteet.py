@@ -65,6 +65,31 @@ def test_viisinappisen_painikkeet_ovat_eri_painikkeita():
     hylkaa("kytkinta_ei_loydy", laukaisimet=[viisi("keski", laite_id="muu")])
 
 
+def test_vanha_kanavasaanto_on_keskipainike():
+    vanha, keski = tark(laukaisimet=[{"laite_id": "d", "kanava": 1, "komento": "toggle", "teko": "vaihto"}])["laukaisimet"][0], tark(laukaisimet=[viisi("keski")])["laukaisimet"][0]
+    assert K.sama_painike(vanha, keski) and K.sama_painike(keski, vanha) and K.sama_painike(vanha, vanha)
+    for p, t in (("keski", "pitka"), ("vasen", "lyhyt"), ("ylos", "lyhyt")):
+        assert not K.sama_painike(vanha, tark(laukaisimet=[viisi(p, tapa=t)])["laukaisimet"][0])
+    assert not K.sama_painike({**vanha, "ieee": "muu"}, keski) and not K.sama_painike({**vanha, "komento": "on"}, keski) and not K.sama_painike({**vanha, "kanava": 2}, keski)
+
+
+VALOT = {"huoneet": None, "pois": ["light.ulko"], "palautus_min": 60}
+
+
+def sammuta(**x):
+    return pyynto(**{"kohde": K.VALOT, "laukaisimet": [viisi("vasen", "sammuta", "pitka")], "sammuu_min": None, "kosteus_jatkaa": False, "valot": VALOT, **x})
+
+
+def test_sammuta_kaikki_valot_riville_ja_takaisin():
+    s = tark(**sammuta())
+    assert s["valot"] == VALOT and K.lue(K.rivi(s))["valot"] == VALOT and K.lue(K.rivi(s))["kohde"] == K.VALOT
+    assert tark(**sammuta(valot={"huoneet": ["b", "a", "a"], "pois": [], "palautus_min": None}))["valot"] == {"huoneet": ["a", "b"], "pois": [], "palautus_min": None}
+    hylkaa("keskipainike_ei_sovi", **sammuta(laukaisimet=[viisi("keski", "sammuta", "pitka")]))
+    for syy, x in (("teko_ei_kelpaa", {"laukaisimet": [viisi("vasen", "vaihto")]}), ("teko_ei_kelpaa", {"tilanne": "1"}), ("teko_ei_kelpaa", {"sammuu_min": 5}), ("teko_ei_kelpaa", {"palauta": True}), ("teko_ei_kelpaa", {"kohde": "light.a"}),
+                   ("aika_ei_kelpaa", {"valot": {**VALOT, "palautus_min": 61}}), ("aika_ei_kelpaa", {"valot": {**VALOT, "palautus_min": True}}), ("kohde_ei_kelpaa", {"valot": {**VALOT, "pois": ["lock.ovi"]}}), ("kohde_ei_kelpaa", {"valot": {**VALOT, "huoneet": []}})):
+        hylkaa(syy, **sammuta(**x))
+
+
 def test_himmennys_portaittain():
     pari = [viisi("ylos", "kirkkaammaksi"), viisi("alas", "himmeammaksi")]
     s = tark(kohde="light.a", laukaisimet=pari, sammuu_min=None)

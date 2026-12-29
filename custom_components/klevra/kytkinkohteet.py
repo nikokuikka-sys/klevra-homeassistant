@@ -14,7 +14,7 @@ from . import kytkinoppi as O, viisinappi as V
 from .suojatut import _kohdelista, _malli
 
 AVAIN = "klevra_kytkinkohteet"         # hass.data: KytkinKohteet (kytkinkohteet_ha.py)
-KYKY = 3                               # vastauksen `tuki`: palvelin tunnistaa ominaisuuden tästä. 2 (1.175.0) = huone, liukuva himmennys, tilanteen palautus ja monta sääntöä kerralla. 3 (1.177.0) = sammuta kaikki valot
+KYKY = 3                               # vastauksen `tuki`: palvelin tunnistaa ominaisuuden tästä. 2 (1.175.0) = huone, liukuva himmennys, tilanteen palautus ja monta sääntöä kerralla. 3 (1.178.0) = sammuta kaikki valot
 TUNNUS_ALKU = "kohde_"
 RIVI_ALKU = "klevra_" + TUNNUS_ALKU
 PALVELU = "kytkinkohde"
@@ -133,7 +133,15 @@ def tarkista_valot(v):
     return {"huoneet": sorted(set(h)) if h is not None else None, "pois": sorted(set(p or [])), "palautus_min": m}
 
 
+def _keskeksi(x):
+    """Kaukosäätimen (viisinappi.py) keskipainike ennen painikkeiden tunnistusta: kanavan 1 `toggle`."""
+    return {"ieee": x.get("ieee"), "painike": "keski", "tapa": "lyhyt"} if not x.get("painike") and x.get("kanava") == V.KANAVA and x.get("komento") == V.ELEET[("keski", "lyhyt")][2] else x
+
+
 def sama_painike(a, b):
+    """🔴 Vanha kanavasääntö ja saman laitteen keskipainike ovat sama painallus: muuten se ohjaisi kahta asiaa (Niko 29.12.2026 klo 19.36)."""
+    if a.get("ieee") is not None and "keski" in (a.get("painike"), b.get("painike")):
+        a, b = _keskeksi(a), _keskeksi(b)
     return all(a.get(k) == b.get(k) for k in ("ieee", "kanava", "komento", "entity_id", "painike", "tapa")) and (
         a.get("tyyppi") == b.get("tyyppi") or a.get("tyyppi") is None or b.get("tyyppi") is None)
 

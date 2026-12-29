@@ -363,7 +363,7 @@ class Kytkinkuuntelu:
         if t is None or p is None or time.time() - t > 60:
             return
         laite, alusta = self._laite(eid)
-        if laite and alusta not in ("ring", "unifiprotect"):
+        if laite and alusta not in KK.MUUTA_KAUTTA:
             self._painettu(t, laite, eid, p, uusi.context.id)
 
     def _keinu(self, eid, uusi):
@@ -455,7 +455,7 @@ class Kytkinkuuntelu:
 
             rek = er.async_get(self.hass)
             tapahtumat = {x.entity_id: x.device_id for x in rek.entities.values()
-                          if x.domain == "event" and x.device_id and (x.device_class or x.original_device_class) not in ("doorbell", "motion") and x.platform not in ("ring", "unifiprotect")}
+                          if x.domain == "event" and x.device_id and (x.device_class or x.original_device_class) not in ("doorbell", "motion") and x.platform not in KK.MUUTA_KAUTTA}
             valot = [s.entity_id for s in self.hass.states.async_all(VALOT)][:300]
             viidet = frozenset(x.id for x in self._rekisteri().devices.values() if V.onko(laitekentta(x, "model")))
             opit = self._opit_laitteille(self._rekisteri())

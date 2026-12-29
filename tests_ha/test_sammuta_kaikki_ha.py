@@ -275,3 +275,31 @@ async def test_saannon_poisto_vie_muistin(hass, koti4):
     assert s["tunnus"] in t.k.ennen
     await t.k.siivoa([])
     assert not t.k.ennen
+
+
+async def test_palautuksen_poisto_vie_muistin(hass, koti4):
+    t = koti4
+    s = await t.ota()
+    t.aseta(OLO, "on")
+    await t.pitka()
+    await t.k.siivoa([{**s, "valot": valot(minuutit=None)}])
+    assert not t.k.ennen
+
+
+async def test_muisti_kerran_vaikka_valo_ei_totellut(hass, koti4):
+    t = koti4
+    await t.ota()
+    t.aseta(OLO, "on")
+    await t.pitka()
+    t.rikki.add(OLO)                               # valo ei syty: seuraava painallus ei silti sytytä sitä yllättäen
+    assert await t.pitka() == [(OLO, "turn_on")] and t.palaa() == set()
+    assert await t.pitka() == []
+
+
+async def test_taaksepain_siirtynyt_kello_ei_palauta(hass, koti4):
+    t = koti4
+    await t.ota()
+    t.aseta(OLO, "on")
+    await t.pitka()
+    t.nyt[1] -= 7200
+    assert await t.pitka() == []
