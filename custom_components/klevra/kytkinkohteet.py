@@ -14,7 +14,7 @@ from . import viisinappi as V
 from .suojatut import _kohdelista, _malli
 
 AVAIN = "klevra_kytkinkohteet"         # hass.data: KytkinKohteet (kytkinkohteet_ha.py)
-KYKY = 1                               # vastauksen `tuki`: palvelin tunnistaa ominaisuuden tästä
+KYKY = 2                               # vastauksen `tuki`: palvelin tunnistaa ominaisuuden tästä. 2 (1.176.0) = huone, liukuva himmennys, tilanteen palautus ja monta sääntöä kerralla
 TUNNUS_ALKU = "kohde_"
 RIVI_ALKU = "klevra_" + TUNNUS_ALKU
 PALVELU = "kytkinkohde"
@@ -26,11 +26,16 @@ LUOVU_S = 6 * 3600
 
 LAITTEET = ("light", "switch", "fan")
 SISALTAVAT = ("scene", "script")
-KOHDE = re.compile(r"(light|switch|fan|scene|script)\.[a-z0-9_]{1,200}")
+ALUE = "area"                          # huoneen valot: area.<alueen tunnus>. Valot haetaan joka painalluksella, joten uusi valo tulee mukaan
+KOHDE = re.compile(r"(light|switch|fan|scene|script|area)\.[a-z0-9_]{1,200}")
 TILANNE = re.compile(r"[A-Za-z0-9_-]{1,40}")
 HIMMENNYS = ("kirkkaammaksi", "himmeammaksi")
 TEOT = ("paalle", "pois", "vaihto", "aja", *HIMMENNYS)
 PARIT = ({"paalle", "pois"}, set(HIMMENNYS))
+#: Pitkä painallus liukuu: porras prosentteina, porrasten väli ja katto, jos vapautus ei kuulu.
+LIUKU, LIUKU_S, LIUKU_VALO_S, LIUKU_ENINTAAN_S = 8, 0.4, 0.15, 8.0
+PALAUTA_S, PALAUTA_HETI_S = 12 * 3600, 10      # tilanteen toinen painallus palauttaa edellisen tilan tämän ajan
+MONTA = 8                              # sääntöjä yhdessä pyynnössä (kaukosäätimen valmis pohja)
 PORRAS, HIMMEIN, PORRAS_MUISTI_S = 20, 5, 3.0      # prosenttia; valon oma tila voi tulla vasta seuraavan painalluksen jälkeen
 IEEE = re.compile(r"([0-9a-f]{2}:){7}[0-9a-f]{2}")
 KOMENTO = re.compile(r"[a-z0-9_]{1,40}")
@@ -124,21 +129,25 @@ def tarkista(t, ieee=lambda _l: None, tarjoaa=lambda _l, _e: False):
             raise KohdeVirhe("kohde_ei_kelpaa")
     elif not isinstance(kohde, str) or not KOHDE.fullmatch(kohde):
         raise KohdeVirhe("kohde_ei_kelpaa")
-    laite = kohde is not None and kohde.split(".", 1)[0] in LAITTEET
+    alue = kohde is not None and kohde.startswith(ALUE + ".")
+    laite = alue or (kohde is not None and kohde.split(".", 1)[0] in LAITTEET)
     if any((x["teko"] == "aja") == laite for x in l) or (len(l) == 1 and laite and l[0]["teko"] not in ("vaihto", *HIMMENNYS)):
         raise KohdeVirhe("teko_ei_kelpaa")
     himmennys = l[0]["teko"] in HIMMENNYS
-    if himmennys and not kohde.startswith("light."):
+    if himmennys and not (alue or kohde.startswith("light.")):
         raise KohdeVirhe("teko_ei_kelpaa")
     aika, jatkaa = t.get("sammuu_min"), t.get("kosteus_jatkaa")
     if isinstance(aika, bool) or aika not in AJAT or (jatkaa is not None and not isinstance(jatkaa, bool)):
         raise KohdeVirhe("aika_ei_kelpaa")
-    if aika is not None and (not laite or himmennys):
+    if aika is not None and (not laite or himmennys or alue):
         raise KohdeVirhe("aika_ei_kelpaa")
+    palauta = t.get("palauta")
+    if palauta is not None and (not isinstance(palauta, bool) or (palauta and laite)):
+        raise KohdeVirhe("teko_ei_kelpaa")
     nimi = re.sub(r"[\x00-\x1f{}%]+", " ", str(t.get("nimi") or "")).strip()[:120]
     if not nimi:
         raise KohdeVirhe("nimi_puuttuu")
-    return {"tunnus": tunnus(l[0]), "nimi": nimi, "laukaisimet": l, "kohde": kohde, "tilanne": tilanne, "sammuu_min": aika, "kosteus_jatkaa": bool(jatkaa) and aika is not None}
+    return {"tunnus": tunnus(l[0]), "nimi": nimi, "laukaisimet": l, "kohde": kohde, "tilanne": tilanne, "sammuu_min": aika, "kosteus_jatkaa": bool(jatkaa) and aika is not None, **({"palauta": True} if palauta else {})}
 
 
 _TEKO_MALLI = "{{ trigger.id if trigger is defined and trigger.id is defined and trigger.id in ['paalle', 'pois', 'vaihto', 'aja', 'kirkkaammaksi', 'himmeammaksi'] else '%s' }}"
@@ -162,10 +171,14 @@ def rivi(s):
             ehdot.append({"condition": "trigger", "id": x["teko"]})
     tyypillinen = any(x.get("tyyppi") for x in s["laukaisimet"])
     data = {"saanto": s["tunnus"], "teko": _TEKO_MALLI % (s["laukaisimet"][0]["teko"] if s["laukaisimet"][0]["teko"] in ("aja", *HIMMENNYS) else "vaihto")}
-    if s["kohde"]:
+    if s["kohde"] and s["kohde"].startswith(ALUE + "."):
+        data["huone"] = s["kohde"].split(".", 1)[1]        # ei entity_id: Home Assistant etsisi olematonta laitetta
+    elif s["kohde"]:
         data["entity_id"] = s["kohde"]
     else:
         data["tilanne"] = s["tilanne"]
+    if s.get("palauta"):
+        data["palauta"] = True
     if s["sammuu_min"]:
         data |= {"sammuu_min": s["sammuu_min"], "kosteus_jatkaa": s["kosteus_jatkaa"]}
     return {"id": "klevra_" + s["tunnus"], "alias": s["nimi"], "description": "Klevra Home: kytkimen painike. Muuta tai poista Klevra Home -sovelluksessa.",
@@ -197,7 +210,7 @@ def lue(r):
                 if x.get("attribute") == "event_type":
                     next(y for y in l if y.get("entity_id") == x["entity_id"] and y["teko"] == e["conditions"][0]["id"])["tyyppi"] = x["state"]
         d = r["actions"][0]["data"]
-        s = {**pohja, "laukaisimet": l, "kohde": d.get("entity_id"), "tilanne": d.get("tilanne"), "sammuu_min": d.get("sammuu_min"), "kosteus_jatkaa": bool(d.get("kosteus_jatkaa"))}
+        s = {**pohja, "laukaisimet": l, "kohde": f"{ALUE}.{d['huone']}" if d.get("huone") else d.get("entity_id"), "tilanne": d.get("tilanne"), "sammuu_min": d.get("sammuu_min"), "kosteus_jatkaa": bool(d.get("kosteus_jatkaa")), **({"palauta": True} if d.get("palauta") is True else {})}
         odotettu = rivi(s)
         s["muokattu"] = any(r.get(k) != odotettu[k] for k in ("triggers", "conditions", "actions"))
         return s

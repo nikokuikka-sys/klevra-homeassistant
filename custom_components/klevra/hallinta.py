@@ -1318,33 +1318,65 @@ class Hallinta:
     @_yksi_kerrallaan
     async def _kytkinkohde_kirjoita(self, tiedot):
         """Painikkeen sääntö kodin automaatioksi. Toinen sääntö samalla painikkeella → `painike_varattu`, ellei sen tunnus ole `korvaa`-listalla."""
+        return await self._kohde_tee(lambda k: self._kohde_kirjoita(k, tiedot))
+
+    @_yksi_kerrallaan
+    async def _kytkinkohde_kirjoita_monta(self, tiedot):
+        """Kaukosäätimen valmis pohja: {saannot: [...], korvaa?}. Kaikki tai ei mitään: jos yksi ei onnistu, automaatiot palaavat ennalleen."""
         from . import kytkinkohteet as K
 
         async def tee(k):
-            s, sisalto = self._kohdesaanto(tiedot)
-            korvaa = [x for x in (tiedot.get("korvaa") or []) if isinstance(x, str)] if isinstance(tiedot.get("korvaa"), list) else []
-            muut = [x for x in await self._kohdesaannot() if any(K.sama_painike(a, b) for a in x.get("laukaisimet") or [] for b in s["laukaisimet"])]
-            muut += [x for x in await self._kohdesaannot() if x["tunnus"] == s["tunnus"] and x not in muut]
-            esto = [x["tunnus"] for x in muut if x["tunnus"] not in korvaa]
-            if esto:
-                raise K.KohdeVirhe("painike_varattu", tunnukset=esto)
-            await k.kokeile_lopeta()
-            if s["tilanne"] is not None:
-                await k.aseta_tilanne(s["tilanne"], sisalto)
-            else:
-                k.tarkista_saanto(s)
-            await self._kirjoita_klevran(K.rivi(s), ["klevra_" + x["tunnus"] for x in muut])
-            saannot = await self._kohdesaannot()
-            await k.siivoa(saannot)
-            luettu = next((x for x in saannot if x["tunnus"] == s["tunnus"]), None)
-            if luettu is None or luettu["muokattu"]:
-                raise K.KohdeVirhe("takaisinluku_ei_tasmaa")
-            ulos = k.saanto_ulos(luettu, self._zha_osoitteet())
-            if ulos["entity_id"] is None:
-                raise K.KohdeVirhe("automaatio_ei_latautunut")
-            return {"saanto": ulos, "korvattu": [x["tunnus"] for x in muut]}
+            l = tiedot.get("saannot")
+            if not isinstance(l, list) or not 1 <= len(l) <= K.MONTA or not all(isinstance(x, dict) for x in l):
+                raise K.KohdeVirhe("laukaisin_ei_kelpaa")
+            valmiit = [self._kohdesaanto(x) for x in l]
+            laukaisimet = [x for s, _t in valmiit for x in s["laukaisimet"]]
+            if any(K.sama_painike(a, b) for i, a in enumerate(laukaisimet) for b in laukaisimet[i + 1:]):
+                raise K.KohdeVirhe("laukaisin_ei_kelpaa")
+            for s, t in valmiit:
+                k.tarkista_saanto(s, t if s["tilanne"] is not None else None)
+            ennen = await self.hass.async_add_executor_job(self._lue_automaatiot)
+            muisti = {n: dict(getattr(k, n)) for n in ("ajastukset", "tilanteet", "tulokset", "ennen")}      # korvattujen sääntöjen tiedot palautusta varten
+            ulos = []
+            try:
+                for x in l:
+                    ulos.append(await self._kohde_kirjoita(k, {**x, "korvaa": tiedot.get("korvaa")}))
+            except Exception:
+                await self.hass.async_add_executor_job(self._kirjoita_automaatiot, ennen)
+                await self._lataa_automaatiot()
+                for n, x in muisti.items():
+                    setattr(k, n, x)
+                await k.siivoa(await self._kohdesaannot())
+                raise
+            return {"saannot": [x["saanto"] for x in ulos], "korvattu": sorted({t for x in ulos for t in x["korvattu"]})}
 
         return await self._kohde_tee(tee)
+
+    async def _kohde_kirjoita(self, k, tiedot):
+        from . import kytkinkohteet as K
+
+        s, sisalto = self._kohdesaanto(tiedot)
+        korvaa = [x for x in (tiedot.get("korvaa") or []) if isinstance(x, str)] if isinstance(tiedot.get("korvaa"), list) else []
+        muut = [x for x in await self._kohdesaannot() if any(K.sama_painike(a, b) for a in x.get("laukaisimet") or [] for b in s["laukaisimet"])]
+        muut += [x for x in await self._kohdesaannot() if x["tunnus"] == s["tunnus"] and x not in muut]
+        esto = [x["tunnus"] for x in muut if x["tunnus"] not in korvaa]
+        if esto:
+            raise K.KohdeVirhe("painike_varattu", tunnukset=esto)
+        await k.kokeile_lopeta()
+        if s["tilanne"] is not None:
+            await k.aseta_tilanne(s["tilanne"], sisalto)
+        else:
+            k.tarkista_saanto(s)
+        await self._kirjoita_klevran(K.rivi(s), ["klevra_" + x["tunnus"] for x in muut])
+        saannot = await self._kohdesaannot()
+        await k.siivoa(saannot)
+        luettu = next((x for x in saannot if x["tunnus"] == s["tunnus"]), None)
+        if luettu is None or luettu["muokattu"]:
+            raise K.KohdeVirhe("takaisinluku_ei_tasmaa")
+        ulos = k.saanto_ulos(luettu, self._zha_osoitteet())
+        if ulos["entity_id"] is None:
+            raise K.KohdeVirhe("automaatio_ei_latautunut")
+        return {"saanto": ulos, "korvattu": [x["tunnus"] for x in muut]}
 
     async def _kytkinkohde_tilanne(self, tiedot):
         """Asukas muutti tai poisti tilanteen, jota painike ajaa: {id, tilanne: {nimi, toiminnot} | null}. Kielletyn sisällön vanha versio poistuu, joten painike ei aja sitä."""

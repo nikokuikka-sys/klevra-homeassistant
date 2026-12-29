@@ -409,7 +409,9 @@ HUONEEN_VALOT_OHITA_MAX = 50   # huoneen_valot: Varttivahdin ohitettavien valoje
 # 1.174.0 (Niko 29.12.2026 klo 10.0x, HALLINTA 138 ennallaan; 1.173.0 on ohjauspaneelin ja soiton): kytkimen kohteet (kytkinkohteet.py): painike ohjaa valoa,
 #   pistorasiaa, puhallinta tai tilannetta kodin omalla automaatiolla, sammutus itsestään ja kokeilu. Palvelin tunnistaa kyvyn vastauksen kentästä `tuki`.
 #   IKEA TRÅDFRI E1524/E1810 (klo 10.44, viisinappi.py): viisi painiketta yhdestä kanavasta komennon ja argumenttien mukaan, himmennys portaittain.
-LISAOSA_VERSIO = "1.174.0"
+# 1.176.0 (Niko 29.12.2026 klo 11.27, HALLINTA 138 ennallaan; 1.175.0 on päivitys laitteen palatessa): kytkimen kohteena huoneen valot, kaukosäätimen pitkä painallus
+#   liu’uttaa kirkkautta vapautukseen asti, tilannepainikkeen toinen painallus palauttaa edellisen tilan (valinta) ja monta painiketta kerralla (kytkinkohde_kirjoita_monta). `tuki` 2.
+LISAOSA_VERSIO = "1.176.0"
 #    HALLINTA 82 (Home 7, Home 1 18.12.2026; versionumero annetaan julkaisussa): lataus_aikataulu – laturin älylataus kotona
 #    (Shelly EVE01 HA:n kautta): virtaraja (number.*, A) ja latauskytkin (switch.*, SAMA laite) jaksoittain, enintään 6 h, palautus ja käsin-ohitus 2 h.
 #    HALLINTA 83 (Home 9, Home 1 18.12.2026; versionumero annetaan julkaisussa): ilmanvaihto_profiili – Valloxin profiili ajastimella (vallox.set_profile).
@@ -863,6 +865,7 @@ HALLINTA_TOIMINNOT = (
     "kytkinkohteet",          # {tilanteet?} → {kytkinkohteet: {tuki, kohteet, tilanteet, saannot}} (vain luku, 1.174.0)
     "kytkinkohde_saannot",    # {} → pelkät säännöt (vain luku)
     "kytkinkohde_kirjoita",   # {nimi, laukaisimet: [{laite_id, kanava, komento, teko}], kohde | tilanne + tilanteen_sisalto, sammuu_min?, kosteus_jatkaa?, korvaa?}
+    "kytkinkohde_kirjoita_monta",  # {saannot: [sama kuin kirjoita, 1–8], korvaa?}: kaikki tai ei mitään (1.176.0)
     "kytkinkohde_tilanne",    # {id, tilanne | null}: tilanteen uusi sisältö, jos jokin painike ajaa sitä
     "kytkinkohde_kokeile",    # sama kuin kirjoita: minuutin kokeilu, laite palaa entiseen tilaansa
     "kytkinkohde_kokeile_tila",

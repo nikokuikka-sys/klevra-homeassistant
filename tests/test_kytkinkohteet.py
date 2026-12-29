@@ -128,3 +128,18 @@ def test_skripti_hylataan_myos_haaran_sisalla(askel, syy):
 
 def test_kuvaus():
     assert K.kuvaus([("turn_off", "light.a"), ("turn_off", "light.b"), ("media_stop", "media_player.x")]) == [{"laji": "light", "teko": "pois", "n": 2}, {"laji": "media_player", "teko": "pois", "n": 1}]
+
+
+def test_huone_ja_palautus_rivilla():
+    """Huone ei ole entity_id: Home Assistant etsisi olematonta laitetta. Vanhan säännön rivi ei muutu."""
+    s = tark(kohde="area.olohuone", sammuu_min=None, kosteus_jatkaa=False)
+    r = K.rivi(s)
+    assert r["actions"][0]["data"]["huone"] == "olohuone" and "entity_id" not in r["actions"][0]["data"] and K.lue(r) == {**s, "muokattu": False}
+    aja = [{**PARI[0], "teko": "aja"}]
+    s = tark(kohde=None, tilanne="7", laukaisimet=aja, sammuu_min=None, kosteus_jatkaa=False, palauta=True)
+    assert s["palauta"] is True and K.lue(K.rivi(s)) == {**s, "muokattu": False}
+    v = tark(kohde=None, tilanne="7", laukaisimet=aja, sammuu_min=None, kosteus_jatkaa=False)
+    assert "palauta" not in v and "palauta" not in K.rivi(v)["actions"][0]["data"]
+    hylkaa("aika_ei_kelpaa", kohde="area.olohuone")
+    hylkaa("teko_ei_kelpaa", palauta=True)
+    hylkaa("teko_ei_kelpaa", kohde=None, tilanne="7", laukaisimet=aja, sammuu_min=None, kosteus_jatkaa=False, palauta="kylla")
