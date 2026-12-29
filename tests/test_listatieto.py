@@ -28,19 +28,28 @@ def test_viimeksi_soitetut():
     assert v["viimeksi_soitetut"] == ["library://playlist/3", "library://playlist/1"] and v["soittolistat"] == LISTAT
 
 
-def aja(vastaa):
+def merkinta(vastaa, versio="2.11.2"):
     kutsut = []
 
     async def laheta(komento, **t):
         kutsut.append((komento, t))
         return vastaa(t)
 
-    m = types.SimpleNamespace(runtime_data=types.SimpleNamespace(mass=types.SimpleNamespace(send_command=laheta)))
-    return asyncio.run(L.lisaa(m, LISTAT)), kutsut
+    mass = types.SimpleNamespace(send_command=laheta, server_info=types.SimpleNamespace(server_version=versio))
+    return types.SimpleNamespace(entry_id="ma", state="loaded", runtime_data=types.SimpleNamespace(mass=mass)), kutsut
+
+
+def aja(vastaa, versio="2.11.2", **k):
+    m, kutsut = merkinta(vastaa, versio)
+    return asyncio.run(L.lisaa(m, LISTAT, **k)), kutsut
+
+
+def molemmat(t):
+    return [rivi(2)] if t.get("played_only") else [rivi(1)]
 
 
 def test_luku_ja_virhe():
-    v, kutsut = aja(lambda t: [rivi(2)] if t.get("played_only") else [rivi(1)])
+    v, kutsut = aja(molemmat)
     assert v["soittolistat"][0]["spotify"] is True and v["viimeksi_soitetut"] == ["library://playlist/2"]
     assert {k for k, _ in kutsut} == {"music/playlists/library_items"} and len(kutsut) == 2
 
@@ -48,3 +57,30 @@ def test_luku_ja_virhe():
         raise RuntimeError("tuntematon kenttä")
     assert aja(kaatuu)[0] == {"soittolistat": LISTAT}
     assert asyncio.run(L.lisaa(types.SimpleNamespace(), LISTAT)) == {"soittolistat": LISTAT}
+
+
+def test_vanha_music_assistant_ei_kerro_soittamattomia_soitettuina():
+    for versio in ("2.9.9", "2.6.0", None, "", "outo"):
+        v, kutsut = aja(molemmat, versio)
+        assert "viimeksi_soitetut" not in v and len(kutsut) == 1 and v["soittolistat"][0]["spotify"] is True
+    for versio in ("2.10.0", "2.10.0b3", "3.0.0"):
+        assert "viimeksi_soitetut" in aja(molemmat, versio)[0]
+
+
+def test_outo_rivi_ei_kaada_listoja():
+    assert aja(lambda t: [rivi(1, uri=["x"])])[0] == {"soittolistat": LISTAT}
+
+
+def test_hidas_vastaus_ei_viivyta_listoja(monkeypatch):
+    monkeypatch.setattr(L, "RAJA_S", 0.01)
+    m, _ = merkinta(molemmat)
+
+    async def hidas(komento, **t):
+        await asyncio.sleep(5)
+    m.runtime_data.mass.send_command = hidas
+    assert asyncio.run(asyncio.wait_for(L.lisaa(m, LISTAT), 1)) == {"soittolistat": LISTAT}
+
+
+def test_kuunteluhistoria_vain_kodin_omille():
+    v, kutsut = aja(molemmat, historia=False)
+    assert "viimeksi_soitetut" not in v and len(kutsut) == 1 and v["soittolistat"][0]["spotify"] is True

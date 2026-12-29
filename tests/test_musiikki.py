@@ -196,6 +196,17 @@ def test_kasittelija(monkeypatch):
     assert (d, p, blocking, resp) == ("music_assistant", "get_library", True, True)
     assert data["config_entry_id"] == "ma1" and data["media_type"] == "playlist"
 
+    # Kuunteluhistoria vain kodin omille: ei tuelle, vieraalle eikä rajatusta kodista.
+    async def laheta(komento, **t):
+        return [{"uri": "spotify://playlist/abc", "owner": "Spotify", "is_editable": False, "provider_mappings": [{"provider_domain": "spotify"}]}]
+    mass = types.SimpleNamespace(send_command=laheta, server_info=types.SimpleNamespace(server_version="2.11.2"))
+    m = types.SimpleNamespace(state="loaded", entry_id="ma1", runtime_data=types.SimpleNamespace(mass=mass))
+    for tiedot, rajattu, historia in (({}, False, True), ({"ei_hakua": True}, False, False), ({}, True, False)):
+        h = hallinta.Hallinta(_hass([m], ent, {"items": [{"name": "Aamu", "uri": "spotify://playlist/abc"}]})[0])
+        h.rajattu = lambda arvo=rajattu: arvo
+        r = asyncio.run(h._musiikki_soittolistat(tiedot))
+        assert ("viimeksi_soitetut" in r) is historia and r["soittolistat"][0]["spotify"] is True
+
 
 def test_vaarennetty_music_assistant_vaatii_vahvistuksen():
     """Sama slug väärästä varastosta (32-bittinen etuliite voi törmätä, paikallinen voi nimetä itsensä) → yhteisö."""

@@ -5,13 +5,26 @@ omalla yhteydellä, koska palvelu `get_library` ei kerro omistajaa eikä soittoa
 
 🔴 Spotifyn lista tunnistetaan omistajasta, ei nimestä: lähteenä on Spotify, omistaja on «Spotify», eikä listaa voi muokata.
 🔴 Omistajan nimeä ei lähetetä eikä kirjata lokiin: ulos lähtee vain totuusarvo.
-🔴 Vain lisätieto: jos Music Assistant ei vastaa tai ei tunne kenttää, listat tulevat kuten ennen.
+🔴 Vain lisätieto: jos Music Assistant ei vastaa tai vastaa oudosti, listat tulevat kuten ennen.
+🔴 Viimeksi soitetut kysytään vain versiosta 2.10 alkaen: vanhempi ohittaa `played_only`-rajauksen ja antaisi listoja, joita ei ole soitettu.
+🔴 Viimeksi soitetut ovat kodin kuunteluhistoriaa: ne eivät lähde tuelle, vieraalle eivätkä rajatusta kodista (`historia=False`).
 """
 from __future__ import annotations
 
 import asyncio
+import logging
+import re
 
+_LOGGER = logging.getLogger(__name__)
 VIIMEKSI, LISTOJA = 12, 500
+SOITETUT_VERSIO = (2, 10)
+RAJA_S = 2          # lisätieto ei saa viivyttää listoja
+
+
+def soitetut_tuettu(versio) -> bool:
+    """Tunteeko Music Assistant rajauksen soitettuihin? Tuntematon versio = ei."""
+    m = re.match(r"(\d+)\.(\d+)", str(versio or ""))
+    return bool(m) and (int(m[1]), int(m[2])) >= SOITETUT_VERSIO
 
 
 def spotifyn(x) -> bool:
@@ -29,13 +42,25 @@ def yhdista(listat, omistajat, soitetut) -> dict:
     return v
 
 
-async def lisaa(merkinta, listat) -> dict:
-    from .soittosyy import _kysy
+async def _kysy(mass, **tiedot):
+    try:
+        async with asyncio.timeout(RAJA_S):
+            return await mass.send_command("music/playlists/library_items", **tiedot)
+    except Exception as e:  # noqa: BLE001 — lisätieto puuttuu, virheen tekstissä voi olla osoite
+        _LOGGER.debug("Klevra-soittolistat: lisätietoa ei saatu (%s)", type(e).__name__)
+        return None
 
+
+async def lisaa(merkinta, listat, historia=True) -> dict:
     mass = getattr(getattr(merkinta, "runtime_data", None), "mass", None)
     if mass is None or not listat:
         return {"soittolistat": listat}
-    k = "music/playlists/library_items"
-    return yhdista(listat, *await asyncio.gather(
-        _kysy(mass, k, limit=LISTOJA, order_by="name"),
-        _kysy(mass, k, limit=VIIMEKSI, order_by="last_played_desc", played_only=True)))
+    kyselyt = [_kysy(mass, limit=LISTOJA, order_by="name")]
+    if historia and soitetut_tuettu(getattr(getattr(mass, "server_info", None), "server_version", None)):
+        kyselyt.append(_kysy(mass, limit=VIIMEKSI, order_by="last_played_desc", played_only=True))
+    omistajat, soitetut = (*await asyncio.gather(*kyselyt), None)[:2]
+    try:
+        return yhdista(listat, omistajat, soitetut)
+    except Exception as e:  # noqa: BLE001 — outo rivi ei kaada soittolistoja
+        _LOGGER.debug("Klevra-soittolistat: lisätieto ei kelvannut (%s)", type(e).__name__)
+        return {"soittolistat": listat}
