@@ -6886,7 +6886,12 @@ class Hallinta:
         return {"musiikkiajastus": self._jaetut_tunnistimet(o.kuvaus())}
 
     def _jaetut_tunnistimet(self, v):
-        return v if self.jaettu is None else {**v, "tunnistimet": [x for x in v["tunnistimet"] if self.jaettu(x["id"])]}
+        if self.jaettu is None:
+            return v
+        t = v["tulo"]
+        if t is not None:                                          # jako on voitu poistaa tallennuksen jälkeen
+            t = {**t, "tunnistin": t["tunnistin"] if t["tunnistin"] and self.jaettu(t["tunnistin"]) else None, "kohteet": [x for x in t["kohteet"] if self.jaettu(x["id"])]}
+        return {**v, "tulo": t, "tunnistimet": [x for x in v["tunnistimet"] if self.jaettu(x["id"])]}
 
     # ── 🕘 Ajastusten seuranta (ajastusseuranta_ha.py) ja Shellyn omat ajastukset (shellyajastukset.py) ──
 
@@ -6946,15 +6951,16 @@ class Hallinta:
     async def _musiikkiajastus_tee(self, tiedot):
         from .musiikkiajastus import AjastusVirhe
 
-        o, a = self.hass.data.get("klevra_musiikkiajastus"), tiedot.get("ajastus")
+        o = self.hass.data.get("klevra_musiikkiajastus")
         if o is None:
             raise Hylatty("ajastus_ei_kaytossa")
-        a = tiedot.get("tulo") if a is None else a
-        kohteet = a.get("kohteet") if isinstance(a, dict) else None
-        if self.jaettu is not None and isinstance(a, dict) and a.get("aloitus") in ("ovi", "liike") and not self.jaettu(str(a.get("tunnistin"))):
-            raise Hylatty("laite_ei_jaettu")
-        if self.jaettu is not None and not all(isinstance(k, dict) and self.jaettu(str(k.get("id"))) for k in (kohteet if isinstance(kohteet, list) else [])):
-            raise Hylatty("laite_ei_jaettu")
+        for a in (tiedot.get("ajastus"), tiedot.get("tulo")):      # 🔴 aina molemmat: teko valitsee kentän vasta myöhemmin
+            if self.jaettu is None or not isinstance(a, dict):
+                continue
+            kohteet = a.get("kohteet")
+            if a.get("aloitus") in ("ovi", "liike") and not self.jaettu(str(a.get("tunnistin"))) or not all(
+                    isinstance(k, dict) and self.jaettu(str(k.get("id"))) for k in (kohteet if isinstance(kohteet, list) else [])):
+                raise Hylatty("laite_ei_jaettu")
         try:
             return {"musiikkiajastus": self._jaetut_tunnistimet(await o.tee(tiedot))}
         except AjastusVirhe as e:

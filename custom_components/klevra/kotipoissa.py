@@ -101,7 +101,7 @@ class KotiPoissaHallinta:
         self._seuraaja(laite_id, uusi)
         saapuminen = self.k.saapuminen
         await self._tee(toimet)
-        self._musiikki(lambda m: m.saapui(saapuminen) if saapuminen else m.tulo_peru() if tila == "poissa" and self._tyhja() else None)
+        self._musiikki(lambda m: (m.saapui(saapuminen) if (self.k.jasenet.get(laite_id) or {}).get("tila") == "kotona" else None) if saapuminen else m.tulo_peru() if tila == "poissa" and self._tyhja() else None)
         return self.kuvaus()
 
     async def poista(self, laite_id):

@@ -62,7 +62,7 @@ def saapui(k, hetki, laite="p1", **x):
 
 def test_saapuminen():
     s = saapui(koti(), NYT + 3700)
-    assert s == {"aika": NYT + 3700, "id": "p1", "poissa_s": 3690.0, "tyhja": True} and T.kelpaa(tulo(), s) and not T.kelpaa(tulo(paalla=False), s) and not T.kelpaa(None, s)
+    assert s == {"aika": NYT + 3700, "id": "p1", "poissa_s": 3690.0, "tyhja": True, "ennen": []} and T.kelpaa(tulo(), s) and not T.kelpaa(tulo(paalla=False), s) and not T.kelpaa(None, s)
 
 
 def test_ei_saapuminen():
@@ -98,3 +98,20 @@ def test_heilahdus():
     k.jasen("p1", "P", "poissa", NYT + 10)
     s = saapui(k, NYT + 1200)
     assert T.kelpaa(tulo(), s) and T.kelpaa(tulo(kuka=["p1", "p2"]), s) and not T.kelpaa(tulo(kuka=["p2"]), s)
+
+
+def test_samassa_autossa():
+    """Valittu asukas ilmoittaa toisena: kelpaa hetken ajan ja vain kerran. Ilman rajausta toinen ei aloita uudelleen."""
+    k = koti(muut=("p2", "p3"))
+    p2, p1, p3 = (saapui(k, NYT + 3700 + 20 * i, p) for i, p in enumerate(("p2", "p1", "p3")))
+    assert (p2["ennen"], p1["ennen"], p3["ennen"]) == ([], ["p2"], ["p2", "p1"]) and not p1["tyhja"]
+    vain = tulo(kuka=["p1", "p3"])
+    assert [T.kelpaa(vain, s) for s in (p2, p1, p3)] == [False, True, False]
+    assert [T.kelpaa(tulo(), s) for s in (p2, p1, p3)] == [True, False, False]
+    k = koti(muut=("p2",))
+    saapui(k, NYT + 3700, "p2")
+    assert not T.kelpaa(vain, saapui(k, NYT + 3700 + K.SEURA_S + 1))
+    k = koti(muut=("p2",))
+    k.kasin("kotona", None, NYT + 3650)                                  # joku painoi Kotona ennen puhelimia
+    saapui(k, NYT + 3700, "p2")
+    assert not T.kelpaa(vain, saapui(k, NYT + 3710))

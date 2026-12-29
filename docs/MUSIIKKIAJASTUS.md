@@ -43,10 +43,10 @@ Niko 29.12.2026 noin klo 13.22. Säännöt: `tulomusiikki.py`. Saapuminen: `koti
 
 - **Tallennus:** sama tiedosto kuin herätyksillä. Kotona/Poissa-asetuksissa vanha Klevra tai sovellus kadottaisi kentät.
 - 🔴 **Oletuksena pois**, sekä tulo että lähtö.
-- 🔴 **Saapuminen** on puhelimen vaihto poissa → kotona, kuten valoissa. Kotona-nappi, uusi puhelin ja vanha tieto eivät kelpaa. Muita ei saa olla kotona, eikä kotia saa olla asetettu käsin Kotona-tilaan. Puhelimen pitää olla ollut poissa vähintään 10 minuuttia. Paluu ennen lähtöviivettä kelpaa.
+- 🔴 **Saapuminen** on puhelimen vaihto poissa → kotona, kuten valoissa. Kotona-nappi, uusi puhelin ja vanha tieto eivät kelpaa. Muita ei saa olla kotona, eikä kotia saa olla asetettu käsin Kotona-tilaan. Puhelimen pitää olla ollut poissa vähintään 10 minuuttia. Paluu ennen lähtöviivettä kelpaa. Kun «Kenen paluu» on rajattu, valittu kelpaa vielä 2 minuuttia sen jälkeen, kun joku muu tuli tyhjään kotiin: samassa autossa puhelimet ilmoittavat peräkkäin.
 - **Ovi tai liike** 10 minuutissa saapumisesta tai enintään 2 minuuttia ennen sitä, koska puhelin voi huomata saapumisen myöhässä. Vain vaihto suljettu → auki kelpaa, ei yhteyden paluu.
 - 🔴 **Yksi soitto saapumista kohti.** Odotus ei säily uudelleenkäynnistyksen yli, eikä alkamatta jäänyt musiikki ala sen jälkeen. Lähtö tai asetuksen muutos peruu odotuksen.
 - **Ei ala:** hälytys (palo, vesivuoto, murto), väärä kellonaika, kaiuttimien hiljainen aika, jokin soitin soi tai televisio on päällä. Hälyttimen koodia odotetaan 10 minuutin ikkunan sisällä. Jos jokin soi oven avautuessa, tilanne katsotaan uudelleen 8 sekunnin päästä, jotta oven kuulutus ei estä musiikkia.
-- **Lähtö:** kun koti siirtyy Poissa-tilaan eikä yhtään puhelinta ole kotona, soivat Music Assistantin soittimet ja kaiuttimet pysäytetään. Televisio jää. Kun lähtöviive on 10 minuuttia, musiikki pysähtyy sen jälkeen.
+- **Lähtö:** kun koti siirtyy Poissa-tilaan eikä yhtään puhelinta ole kotona, soivat Music Assistantin soittimet ja kaiuttimet pysäytetään. Televisio ja kaiutin, jota ei ole jaettu Klevralle, jäävät. Kun lähtöviive on 10 minuuttia, musiikki pysähtyy sen jälkeen.
 
 Testit: `tests/test_tulomusiikki.py` ja `tests_ha/test_tulomusiikki_ha.py`.
