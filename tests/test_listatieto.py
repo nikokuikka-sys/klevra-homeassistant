@@ -19,13 +19,13 @@ OMISTAJAT = [rivi(1), rivi(2, owner="Joku"), rivi(3, name="Daily Mix 1", owner="
 
 def test_vain_omistaja_ratkaisee():
     v = L.yhdista(LISTAT, OMISTAJAT, None)
-    assert [x["uri"][-1] for x in v["soittolistat"] if x.get("spotify")] == ["1", "7"] and "viimeksi" not in v
+    assert [x["uri"][-1] for x in v["soittolistat"] if x.get("spotify")] == ["1", "7"] and "viimeksi_soitetut" not in v
     assert "Joku" not in str(v) and [x["nimi"] for x in v["soittolistat"]] == [x["nimi"] for x in LISTAT]
 
 
 def test_viimeksi_soitetut():
     v = L.yhdista(LISTAT, None, [rivi(3), rivi(1), rivi(3), rivi(99), None])
-    assert v["viimeksi"] == ["library://playlist/3", "library://playlist/1"] and v["soittolistat"] == LISTAT
+    assert v["viimeksi_soitetut"] == ["library://playlist/3", "library://playlist/1"] and v["soittolistat"] == LISTAT
 
 
 def aja(vastaa):
@@ -41,7 +41,7 @@ def aja(vastaa):
 
 def test_luku_ja_virhe():
     v, kutsut = aja(lambda t: [rivi(2)] if t.get("played_only") else [rivi(1)])
-    assert v["soittolistat"][0]["spotify"] is True and v["viimeksi"] == ["library://playlist/2"]
+    assert v["soittolistat"][0]["spotify"] is True and v["viimeksi_soitetut"] == ["library://playlist/2"]
     assert {k for k, _ in kutsut} == {"music/playlists/library_items"} and len(kutsut) == 2
 
     def kaatuu(t):

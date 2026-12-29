@@ -1,6 +1,6 @@
 """🎼 Soittolistojen lisätiedot Media-sivun osioille (Niko 29.12.2026 klo 16.50): onko lista Spotifyn oma ja mitä on viimeksi soitettu.
 
-`musiikki_soittolistat` saa listoihin `spotify: true` ja vastaukseen `viimeksi: [uri]`, uusin ensin. Tieto luetaan Music Assistantista integraation
+`musiikki_soittolistat` saa listoihin `spotify: true` ja vastaukseen `viimeksi_soitetut: [uri]`, uusin ensin. Tieto luetaan Music Assistantista integraation
 omalla yhteydellä, koska palvelu `get_library` ei kerro omistajaa eikä soittoaikaa.
 
 🔴 Spotifyn lista tunnistetaan omistajasta, ei nimestä: lähteenä on Spotify, omistaja on «Spotify», eikä listaa voi muokata.
@@ -20,12 +20,12 @@ def spotifyn(x) -> bool:
 
 
 def yhdista(listat, omistajat, soitetut) -> dict:
-    """Listat ja lisätiedot → {soittolistat, viimeksi?}. Vain listat, jotka ovat jo vastauksessa. Puhdas."""
+    """Listat ja lisätiedot → {soittolistat, viimeksi_soitetut?}. Vain listat, jotka ovat jo vastauksessa. Puhdas."""
     omat = {x.get("uri") for x in omistajat if spotifyn(x)} if isinstance(omistajat, list) else set()
     v = {"soittolistat": [{**x, "spotify": True} if x["uri"] in omat else x for x in listat]}
     if isinstance(soitetut, list):
         on = {x["uri"] for x in listat}
-        v["viimeksi"] = list(dict.fromkeys(x["uri"] for x in soitetut if isinstance(x, dict) and x.get("uri") in on))[:VIIMEKSI]
+        v["viimeksi_soitetut"] = list(dict.fromkeys(x["uri"] for x in soitetut if isinstance(x, dict) and x.get("uri") in on))[:VIIMEKSI]
     return v
 
 
