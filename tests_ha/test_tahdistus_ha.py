@@ -56,7 +56,7 @@ class Mass:
         if self.istunto:
             self.ryhma = {j: list(js) for j, js in self.ennen.items()}
             for p in self.istunto:
-                self.viive[p], self.mykka[p] = self.nollatut[p], False
+                self.viive[p], self.mykka[p] = self.nollatut[p] or self.viive[p], False      # calibration_session.py: nollaa ei palauteta, koska sitä ei nollattu
         self.istunto = self.nollatut = None
 
     async def send_command(self, komento, **t):
@@ -209,7 +209,7 @@ async def test_vain_yksi_kuuluu_ja_mittausaani_on_hiljainen(talo):
         assert (await tila(talo, istunto=i))["istunto"]["kuuluu"] == EID[p]
     assert (await aja(talo, "lopeta", istunto=i))[0]
     await talo.t._ajo
-    assert ennallaan(talo.m) and (await tila(talo))["loppu"] == {"istunto": i, "syy": "lopetettu", "virhe": None}
+    assert ennallaan(talo.m) and (await tila(talo))["loppu"] == {"istunto": i, "syy": "lopetettu", "virhe": None, "laji": "mittaus", "pois": []}
 
 
 async def test_ehdotus_ei_muuta_viiveita_ennen_hyvaksyntaa_ja_entiset_palaavat(talo):
@@ -362,6 +362,23 @@ async def test_vastaamaton_boksi_perutaan_ennen_pysyvaa_estoa(talo, monkeypatch)
     await talo.t._ajo
     assert vahdittu == [True] and talo.t.loppu["syy"] == "ei_vastannut" and ennallaan(talo.m)
     assert next(t for k, t in talo.m.kutsut if k.endswith("start_session"))["player_ids"][-1] == TV
+
+
+async def test_vastaamaton_boksi_jaa_pois_ja_muut_mitataan(talo, monkeypatch):
+    monkeypatch.setattr(T, "KOE_RAJA_S", 0.05)
+
+    async def vahdi(_saa, _kesken):
+        talo.m.aloitus.set()
+        talo.m.aloitus = None
+        return [EID[TV]]
+    monkeypatch.setattr(Y.hae(talo.hass), "vahdi", vahdi)
+    talo.m.aloitus = asyncio.Event()
+    i = await aloita(talo, jatka_muilla=True)
+    t = (await tila(talo, istunto=i))["istunto"]
+    assert [(x["nimi"], x["syy"]) for x in t["pois"]] == [("Boksi", "ei_vastannut")] and set(t["soittimet"]) == {EID[SAUNA], EID[KEITTIO]}
+    await aja(talo, "lopeta", istunto=i)
+    await talo.t._ajo
+    assert ennallaan(talo.m)
 
 
 async def test_viiveet_kaikki_tai_ei_mitaan(talo):
@@ -730,3 +747,251 @@ def test_estajat_pisin_nimi_ensin():
         return T.estajat(v, s)
     assert e("Player Sauna 2 could not be silenced") == ["b2"] and e("Player Sauna could not be silenced") == ["a1"]
     assert sorted(e("Sauna, Kylpyhuone is muted or turned all the way down")) == ["a1", "c3"] and e("Saunatupa") == [] and e("") == []
+
+
+# ── Muut jatkavat, mittausääni kovemmaksi (Niko 29.12.2026 klo 19.16) ──
+
+async def test_poissa_oleva_kaiutin_jaa_pois_nimineen_ja_muut_jatkavat(talo):
+    talo.m.taso[SAUNA] = 0
+    ok, v = await aja(talo, "aloita", media_playerit=list(EID.values()), vahvistettu=True)
+    assert not ok and v["syy"] == "mykistetty" and "Sauna" in v["viesti"] and [(x["media_player"], x["nimi"], x["syy"]) for x in v["estaneet"]] == [(EID[SAUNA], "Sauna", "mykistetty")]
+    assert talo.t.istunto is None and talo.m.istunto is None
+    i = await aloita(talo, jatka_muilla=True)
+    t = (await tila(talo, istunto=i))["istunto"]
+    assert t["soittimet"] == [EID[TV], EID[KEITTIO]] and [(x["nimi"], x["syy"]) for x in t["pois"]] == [("Sauna", "mykistetty")] and t["pois"][0]["selite"]
+    assert (await aja(talo, "tulos", istunto=i, mittaukset=[{"media_player": EID[p], "ero_ms": 5.0, "hajonta_ms": 1} for p in (TV, KEITTIO)]))[0]
+    await talo.t._ajo
+    assert [(x["media_player"], x["syy"]) for x in (await tila(talo))["tulos"]["mittaamatta"]] == [(EID[SAUNA], "mykistetty")]
+
+
+async def test_kahta_ei_jaa_joten_mittaus_ei_ala(talo):
+    talo.m.taso[SAUNA] = 0
+    ok, v = await aja(talo, "aloita", media_playerit=[EID[SAUNA], EID[KEITTIO]], vahvistettu=True, jatka_muilla=True)
+    assert not ok and v["syy"] == "mykistetty" and "Sauna" in v["viesti"] and talo.t.istunto is None
+
+
+@pytest.mark.parametrize("jatka", [True, False])
+async def test_mittauksen_estanyt_kaiutin_jaa_pois_vain_luvalla(talo, jatka):
+    talo.m.hylkaa = lambda k, t: k == "sendspin/calibration/start_session" and SAUNA in t["player_ids"]
+    i = await aloita(talo, **({"jatka_muilla": True} if jatka else {}))
+    if jatka:
+        assert talo.t.istunto["tila"] == "valmis" and talo.m.istunto == [KEITTIO, TV]
+        assert [x["nimi"] for x in (await tila(talo, istunto=i))["istunto"]["pois"]] == ["Sauna"]
+        await aja(talo, "lopeta", istunto=i)
+        await talo.t._ajo
+        assert [x["nimi"] for x in talo.t.loppu["pois"]] == ["Sauna"]
+    else:
+        assert talo.t.loppu["virhe"]["koodi"] == "kaiutin_esti" and "Sauna" in talo.t.loppu["virhe"]["viesti"]
+    assert ennallaan(talo.m)
+
+
+async def test_epavarma_kaiutin_ei_heita_muiden_tuloksia_pois(talo):
+    i = await aloita(talo)
+    rivit = [{"media_player": EID[TV], "ero_ms": 200.0, "hajonta_ms": 2}, {"media_player": EID[SAUNA], "ero_ms": 170.0, "hajonta_ms": 2}]
+    ilman = [{"media_player": EID[KEITTIO], "syy": "muuttui", "muutos_ms": 21.4}]
+    for huono in ([], [{**ilman[0], "syy": "Keittiö"}], [{**ilman[0], "media_player": EID[TV]}], [{**ilman[0], "muutos_ms": "21"}], [ilman[0], ilman[0]]):
+        assert (await aja(talo, "tulos", istunto=i, mittaukset=rivit, mittaamatta=huono))[1]["syy"] == "vaara_pyynto"
+    assert (await aja(talo, "tulos", istunto=i, mittaukset=rivit[:1], mittaamatta=[*ilman, {"media_player": EID[SAUNA], "syy": "ei_kuulu"}]))[1]["syy"] == "vaara_pyynto"
+    assert (await aja(talo, "tulos", istunto=i, mittaukset=rivit, mittaamatta=ilman))[0]
+    await talo.t._ajo
+    t = (await tila(talo))["tulos"]
+    assert {r["media_player"]: r["uusi_ms"] for r in t["rivit"]} == {EID[TV]: 180, EID[SAUNA]: 150}
+    assert t["mittaamatta"] == [{"media_player": EID[KEITTIO], "syy": "muuttui", "muutos_ms": 21}]
+    talo.m.viive[KEITTIO] = 7
+    assert (await aja(talo, "kayta", istunto=i))[0]
+    await talo.t._muutosajo
+    assert talo.m.viive == {TV: 180, SAUNA: 150, KEITTIO: 7}          # epävarman viiveeseen ei kosketa
+
+
+async def test_mittausaani_nousee_portaittain_kattoon_ja_palaa(talo):
+    i = await aloita(talo)
+    assert (await aja(talo, "taso", istunto=i, media_player=EID[TV]))[1]["syy"] == "vaara_pyynto"          # vain se, jonka vuoro on
+    await aja(talo, "vuoro", istunto=i, media_player=EID[KEITTIO])
+    saadut = [(await aja(talo, "taso", istunto=i, media_player=EID[KEITTIO]))[1] for _ in range(4)]
+    assert [(x["taso"], x["katossa"]) for x in saadut] == [(40, False), (55, False), (70, True), (70, True)]
+    assert talo.m.taso == {TV: 30, SAUNA: 40, KEITTIO: 70} and (await tila(talo, istunto=i))["istunto"]["taso"] == 70
+    assert talo.t.taso_ennen(EID[KEITTIO], 0.70) == 0.25          # palohälytys muistaa oman tason, ei nostettua
+    assert talo.t._varasto is not None and talo.t._muisti["tasot"][KEITTIO] == 25
+    await aja(talo, "lopeta", istunto=i)
+    await talo.t._ajo
+    assert ennallaan(talo.m)
+
+
+async def test_hiljaisena_aikana_aani_ei_nouse_yli_neljankymmenen(talo, monkeypatch):
+    monkeypatch.setattr(T.Tahdistus, "_hiljaista", lambda _s: True)
+    i = await aloita(talo, hiljainen_ok=True)
+    await aja(talo, "vuoro", istunto=i, media_player=EID[SAUNA])
+    assert (await aja(talo, "taso", istunto=i, media_player=EID[SAUNA]))[1] == {"taso": 40, "katossa": True} and talo.m.taso[SAUNA] == 40
+
+
+async def test_nostettu_aani_palaa_halytyksessa_ja_kaynnistyksessa(talo):
+    i = await aloita(talo)
+    await aja(talo, "vuoro", istunto=i, media_player=EID[KEITTIO])
+    for _ in range(2):
+        await aja(talo, "taso", istunto=i, media_player=EID[KEITTIO])
+    muisti = json.loads(json.dumps(talo.t._muisti))
+    talo.hass.bus.async_fire("klevra_halytys", {})
+    await talo.t._ajo
+    assert ennallaan(talo.m)
+    talo.m.taso[KEITTIO] = 55                                  # Home Assistant sammui kesken: levyn merkintä palauttaa
+    uusi = T.Tahdistus(talo.hass)
+    uusi._varasto = types.SimpleNamespace(async_load=lambda: asyncio.sleep(0, muisti), async_save=lambda _m: asyncio.sleep(0))
+    await uusi.kaynnistys()
+    assert talo.m.taso == ALKU["taso"]
+
+
+# ── «Kuuntele ja hienosäädä» (Niko 29.12.2026 klo 19.20) ──
+
+async def kuuntele(t, *pidt, **lisa):
+    ok, v = await aja(t, "kuuntele", media_playerit=[EID[p] for p in pidt or EID], vahvistettu=True, **lisa)
+    assert ok, v
+    await kunnes(lambda: t.t.istunto is None or t.t.istunto["tila"] == "valmis")
+    return v["istunto"]
+
+
+async def saada(t, i, pid, suunta, askel=5):
+    return await aja(t, "saada", istunto=i, media_player=EID[pid], suunta=suunta, askel_ms=askel)
+
+
+def test_myohemmaksi_nollasta_aikaistaa_muita():
+    # Suurempi viive = ääni kuuluu aikaisemmin
+    assert T.siirra({"a": 0, "b": 0, "c": 30}, "a", -5) == ({"a": 0, "b": 5, "c": 35}, 5)
+    assert T.siirra({"a": 3, "b": 0}, "a", -5) == ({"a": 0, "b": 2}, 2)
+    assert T.siirra({"a": 0, "b": 0}, "a", 20) == ({"a": 20, "b": 0}, 0)
+    assert T.tasaa({"a": 5, "b": 5}, 5) == {"a": 0, "b": 0} and T.tasaa({"a": 0, "b": 5}, 5) == {"a": 0, "b": 5}
+    assert T.tasaa({"a": 5, "b": 10}, 0) == {"a": 5, "b": 10}          # vain oma nosto puretaan
+
+
+def test_viiveen_muutoksen_kesto():
+    assert T.viiveen_kesto("klevra", True, 20) == (1, False) and T.viiveen_kesto("klevra", False, 20) == (11, True)
+    assert T.viiveen_kesto("paneeli", True, 20) == (6, False) and T.viiveen_kesto("paneeli", True, 60) == (2, False) and T.viiveen_kesto("boksi", False, 20) == (1, False)
+
+
+async def test_kuuntelussa_kaikki_kuuluvat_omilla_viiveillaan(talo):
+    i = await kuuntele(talo)
+    assert talo.m.istunto and not any(talo.m.mykka.values()) and talo.m.viive == ALKU["viive"] and talo.m.taso[SAUNA] == 40
+    t = (await tila(talo, istunto=i))["istunto"]
+    assert t["laji"] == "hienosaato" and [(r["media_player"], r["viive_ms"], r["muutos_ms"], r["saadettava"]) for r in t["viiveet"]] == [
+        (EID[TV], 130, 0, True), (EID[SAUNA], 150, 0, True), (EID[KEITTIO], 0, 0, True)]
+    assert (await aja(talo, "vuoro", istunto=i, media_player=EID[TV]))[1]["syy"] == "vaara_pyynto"
+    await aja(talo, "lopeta", istunto=i)
+    await talo.t._ajo
+    assert ennallaan(talo.m)
+
+
+async def test_saato_kuuluu_heti_ja_valmis_tallentaa(talo):
+    i = await kuuntele(talo)
+    ok, v = await saada(talo, i, SAUNA, "aikaisemmaksi")
+    assert ok and talo.m.viive == {TV: 130, SAUNA: 155, KEITTIO: 0} and [r["muutos_ms"] for r in v["viiveet"]] == [0, 5, 0]
+    await saada(talo, i, KEITTIO, "myohemmaksi", 20)
+    assert talo.m.viive == {TV: 150, SAUNA: 175, KEITTIO: 0}
+    for huono in ({"suunta": "ylos"}, {"askel_ms": 7}, {"askel_ms": True}, {"media_player": "media_player.muu"}):
+        assert (await aja(talo, "saada", **{"istunto": i, "media_player": EID[SAUNA], "suunta": "aikaisemmaksi", "askel_ms": 5, **huono}))[1]["syy"] == "vaara_pyynto"
+    assert (await aja(talo, "valmis", istunto=i))[0]
+    await talo.t._ajo
+    v = await tila(talo)
+    assert talo.m.viive == {TV: 150, SAUNA: 175, KEITTIO: 0} and talo.m.taso == ALKU["taso"] and not any(talo.m.mykka.values()) and talo.m.istunto is None
+    assert v["loppu"]["syy"] == "valmis" and v["loppu"]["virhe"] is None and not talo.t._estaa()
+    assert {r["media_player"]: r["viive_ms"] for r in v["entiset"]["rivit"]} == {EID[TV]: 130, EID[SAUNA]: 150, EID[KEITTIO]: 0}
+    assert (await aja(talo, "palauta"))[0]
+    await talo.t._muutosajo
+    assert ennallaan(talo.m)
+
+
+async def test_edestakainen_saato_ei_jata_yhteista_siirtoa(talo):
+    i = await kuuntele(talo, SAUNA, KEITTIO)
+    await saada(talo, i, KEITTIO, "myohemmaksi")
+    await saada(talo, i, KEITTIO, "aikaisemmaksi")
+    assert talo.m.viive == {TV: 130, SAUNA: 155, KEITTIO: 5}          # kuuntelun aikana muut eivät liiku turhaan
+    await aja(talo, "valmis", istunto=i)
+    await talo.t._ajo
+    assert ennallaan(talo.m) and talo.t._muisti["entiset"] is None
+
+
+async def test_peru_palauttaa_kaikkien_viiveet_ja_kuuntelu_jatkuu(talo):
+    i = await kuuntele(talo)
+    await saada(talo, i, KEITTIO, "myohemmaksi", 20)
+    assert (await aja(talo, "saada", istunto=i, peru=True))[0] and talo.m.viive == ALKU["viive"] and talo.t.istunto["tila"] == "valmis"
+
+
+@pytest.mark.parametrize("miten", ["halytys", "kuulutus", "puhelin", "lopeta"])
+async def test_keskeytys_palauttaa_viiveet_myos_nollasta_saadetylle(talo, monkeypatch, miten):
+    i = await kuuntele(talo)
+    await saada(talo, i, KEITTIO, "aikaisemmaksi", 20)
+    assert talo.m.viive[KEITTIO] == 20 and talo.t._muisti["korjattava"] == ALKU["viive"]
+    if miten == "halytys":
+        talo.hass.bus.async_fire("klevra_halytys", {})
+    elif miten == "kuulutus":
+        talo.t.keskeyta("kuulutus")
+    elif miten == "puhelin":
+        monkeypatch.setattr(T, "PUHELIN_RAJA_S", 0.05)
+    else:
+        await aja(talo, "lopeta", istunto=i)
+    await talo.t._ajo
+    assert ennallaan(talo.m) and not talo.t._estaa() and talo.t._muisti["entiset"] is None
+    assert (await saada(talo, i, KEITTIO, "aikaisemmaksi"))[1]["syy"] == "ei_istuntoa"
+
+
+async def test_kaynnistys_palauttaa_kesken_jaaneen_hienosaadon(talo):
+    i = await kuuntele(talo)
+    await saada(talo, i, KEITTIO, "aikaisemmaksi", 20)
+    muisti = json.loads(json.dumps(talo.t._muisti))
+    talo.t._pyynto = "lopetettu"
+    await talo.t._ajo
+    talo.m.viive[KEITTIO] = 20
+    uusi = T.Tahdistus(talo.hass)
+    uusi._varasto = types.SimpleNamespace(async_load=lambda: asyncio.sleep(0, muisti), async_save=lambda _m: asyncio.sleep(0))
+    await uusi.kaynnistys()
+    assert ennallaan(talo.m) and not uusi._estaa()
+
+
+async def test_epaonnistunut_saato_palautuu_kokonaan(talo):
+    i = await kuuntele(talo)
+    laskuri = []
+
+    def hylkaa(k, t):
+        laskuri.append(k) if k == "config/players/save" else None
+        return k == "config/players/save" and len(laskuri) == 2
+    talo.m.hylkaa = hylkaa
+    assert (await saada(talo, i, KEITTIO, "myohemmaksi"))[1]["syy"] == "ei_muuttunut"          # toinen muista ei ottanut nostoa
+    assert talo.m.viive == ALKU["viive"] and talo.t.istunto["tila"] == "valmis"
+    talo.m.hylkaa = lambda k, t: k == "config/players/save" and t["player_id"] == SAUNA
+    assert (await saada(talo, i, SAUNA, "aikaisemmaksi"))[0] is False
+    talo.m.hylkaa = None
+    await aja(talo, "lopeta", istunto=i)
+    await talo.t._ajo
+    assert ennallaan(talo.m)
+
+
+async def test_suljetun_tv_boksin_viive_luetaan_ennen_nollausta(talo):
+    talo.m.avoin = {SAUNA, KEITTIO}
+    await kuuntele(talo, TV, KEITTIO)
+    alut = [t["player_ids"] for k, t in talo.m.kutsut if k == "sendspin/calibration/start_session"]
+    assert alut == [[TV], [KEITTIO, TV]] and talo.m.viive[TV] == 130 and talo.t.istunto["alku"][TV] == 130
+
+
+async def test_hidas_kaiutinlisaosa_kerrotaan(talo):
+    talo.hass.data[K.AVAIN] = types.SimpleNamespace(omat=lambda: {EID[KEITTIO]: "k", EID[SAUNA]: "s"}, paneelit=lambda: [{"media_player": EID[SAUNA]}], viive_heti=False, _hiljaista=lambda: False)
+    assert {r["media_player"]: r["laji"] for r in (await tila(talo))["soittimet"]} == {EID[TV]: "boksi", EID[SAUNA]: "paneeli", EID[KEITTIO]: "klevra"}
+    i = await kuuntele(talo)
+    assert not any(r["muuttuu_s"] or r["hidas"] for r in (await tila(talo, istunto=i))["istunto"]["viiveet"])
+    v = {r["media_player"]: r for r in (await saada(talo, i, KEITTIO, "aikaisemmaksi", 20))[1]["viiveet"]}
+    assert (v[EID[KEITTIO]]["muuttuu_s"], v[EID[KEITTIO]]["hidas"]) == (11, True) and v[EID[SAUNA]]["muuttuu_s"] == 0
+
+
+async def test_kuuntelun_aani_nousee_kaikissa_ja_palaa(talo):
+    i = await kuuntele(talo)
+    assert (await aja(talo, "taso", istunto=i))[1] == {"taso": 40, "katossa": False}
+    assert talo.m.taso == {TV: 40, SAUNA: 55, KEITTIO: 40}
+    await aja(talo, "valmis", istunto=i)
+    await talo.t._ajo
+    assert ennallaan(talo.m)
+
+
+async def test_kuuntelu_kysyy_samat_luvat_kuin_mittaus(talo, monkeypatch):
+    assert (await aja(talo, "kuuntele", media_playerit=list(EID.values())))[1]["syy"] == "vahvista"
+    monkeypatch.setattr(T.Tahdistus, "_hiljaista", lambda _s: True)
+    assert (await aja(talo, "kuuntele", media_playerit=list(EID.values()), vahvistettu=True))[1]["syy"] == "hiljaista"
+    talo.h.jaettu = "vieras"
+    talo.h.rajattu = {"x"}
+    assert (await aja(talo, "kuuntele", media_playerit=list(EID.values()), vahvistettu=True))[0] is False and talo.m.istunto is None

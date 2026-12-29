@@ -68,6 +68,7 @@ OLETUKSET = {"sauna_kaikkiin": True, "hiljaiset": {"alku": "23:00", "loppu": "07
 KUULUTUSKIELET = ("fi", "sv", "da", "nb", "en")
 TASO_PAIVA, TASO_YO = 70, {"sauna": 45, "muu": 40}        # samat kuin kaiutinlisäosan kuulutus.py; yö 22–07
 ERO_MAX = 20
+VIIVE_HETI_VAHINTAAN = (0, 5, 1)  # lisäosan versio, josta alkaen viiveen muutos kuuluu noin sekunnissa. Ennen: 2 ms sekunnissa
 LEIKKEET_VAHINTAAN = (0, 5, 0)    # lisäosan versio, josta alkaen monta kuulutusta peräkkäin, ääni muille soittimille ja yhteinen laturiasetus
 _KELLO = re.compile(r"^(?:[01]\d|2[0-3]):[0-5]\d$")
 
@@ -401,6 +402,7 @@ class Kaiuttimet:
         self._leikkeet = False        # osaako kaiutinlisäosa monta kuulutusta peräkkäin (0.5.0)
         self._aanettomat = set()      # (kuulutus, onko puhepalvelua): lokiin kerran
         self._kuulutetut = {}         # tunniste → aika: sama tapahtuma ei soi kahdesti
+        self.viive_heti = False       # kuuluuko viiveen muutos kaiutinlisäosassa heti (0.5.1)
         self._siirto = False          # osaako kaiutinlisäosa siirtää kaiuttimen toiselle sovittimelle
         self._tyo, self._vaihe, self._asennusvirhe = None, None, None
         self._kerattavat, self._saunat = {}, {}
@@ -725,6 +727,7 @@ class Kaiuttimet:
                              for k in data.get("kaiuttimet") or [] if isinstance(k, dict) and k.get("tunnus") and k.get("osoite")}
             self._siirto = osaa_siirtaa(data.get("versio"))
             self._leikkeet = osaa_siirtaa(data.get("versio"), LEIKKEET_VAHINTAAN)
+            self.viive_heti = osaa_siirtaa(data.get("versio"), VIIVE_HETI_VAHINTAAN)
         except Exception as e:  # noqa: BLE001 — paloturvan tila ja kokeilu eivät saa kaatua lisäosan vastaukseen
             _LOGGER.warning("Klevra-kaiuttimet: lisäosan vastausta ei voitu lukea (%s)", type(e).__name__)
             self._luettu = None

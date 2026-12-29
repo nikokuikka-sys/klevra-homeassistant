@@ -11,11 +11,16 @@ sekunnissa samaa reittiä kuin musiikin ja palauttaa lopuksi mykistykset, ryhmä
 🔴 Music Assistant ei ota mittaukseen ryhmän johtajaa, jolla on jäseniä ja musiikki soi tai on tauolla (models/player_state.py `_can_group_with`).
 Siksi johtaja otetaan viimeisenä, ja jos ryhmään jää joku mittauksen ulkopuolelta, johtajan musiikki pysäytetään mittauksen ajaksi.
 🔴 Ääntä ei tule tänne: puhelimesta tulevat vain laite, ero ja hajonta.
+
+«Kuuntele ja hienosäädä» (Niko 29.12.2026 klo 19.20) on sama istunto, mutta kaikki kaiuttimet kuuluvat yhtä aikaa ja viiveet ovat voimassa:
+🔴 Vaihetta edeltävät viiveet luetaan ja kirjataan levylle (`korjattava`) ennen istuntoa. Music Assistant palauttaa vain nollaamansa viiveet, joten
+säädetty nolla jäisi muuten voimaan. Vain «Valmis» vaihtaa palautettavaksi uudet arvot; jokainen muu loppu palauttaa vanhat.
 """
 from __future__ import annotations
 
 import asyncio
 import logging
+import math
 import re
 import secrets
 import time
@@ -38,7 +43,9 @@ LOPETUS_RAJA_S = 20
 LOPETUS_YRITYKSIA = 9              # × 20 s: sen jälkeen Music Assistant on lopettanut istunnon itse
 PALAUTUS_VALI_S = 20
 PALAUTUS_VALI_MAX_S = 300
-TASO_MAX = 40                      # mittausääni ei soi tätä kovempaa
+TASO_MAX = 40                      # mittausääni alkaa enintään tästä. Varovainen valinta, ei mittaustulos
+TASO_PORTAAT = (TASO_MAX, 55, 70)  # «Kovempi mittausääni» ja heikko kuuluvuus: porras kerrallaan. 🔴 Viimeinen on katto, hiljaisena aikana ensimmäinen
+ASKELEET = (5, 20)                 # hienosäädön askel millisekunteina
 MUSIIKKI_IKA_S = 1800              # näin vanha merkintä ei enää käynnistä musiikkia
 MUSIIKKI_LUKUJA = 3
 MUSIIKKI_YRITYKSIA = 5             # Music Assistantin hylkäyksiä, ennen kuin luovutaan
@@ -71,6 +78,10 @@ VIRHEET = {
     "ei_entisia": ("Entisiä viiveitä ei ole tallessa.", None),
     "ei_muuttunut": ("Viiveitä ei saatu muutettua.", "Entiset viiveet ovat voimassa. Yritä uudelleen."),
     "kaiutin_esti": ("Kaiutin ei päässyt mukaan mittaukseen.", "Poista se valinnasta ja mittaa muut kaiuttimet."),
+    "tallennus_kesken": ("Osa viiveistä on vielä tallentamatta.", "Klevra tallentaa ne itse, kun kaiutin vastaa."),
+    "ei_saadettavissa": ("Näiden kaiuttimien viivettä ei voi säätää.", "Tarkista, että kaiuttimissa on virta, ja yritä uudelleen."),
+    "raja": ("Viivettä ei voi muuttaa enempää.", "Säädä toista kaiutinta toiseen suuntaan."),
+    "ei_vastannut": ("Laite ei vastannut mittauksen aloitukseen.", "Mittaa muut kaiuttimet tai yritä uudelleen."),
     "palautus_kesken": ("Osa viiveistä jäi muuttamatta.", "Klevra palauttaa entiset viiveet itse."),
 }
 
@@ -87,6 +98,12 @@ ESTON_OHJE = {                      # Music Assistantin kieltäytymisen syy → 
     "mykistetty": "Nosta sen äänenvoimakkuutta ja yritä uudelleen, tai poista se valinnasta ja mittaa muut.",
     "ei_yhteytta": "Tarkista, että siinä on virta, tai poista se valinnasta ja mittaa muut.",
 }
+
+ESTON_SELITE = {                    # sama syy yhden kaiuttimen kohdalle, kun muut jatkavat
+    "ryhman_johtaja": "Kaiutin johtaa soivaa ryhmää.", "mykistetty": VIRHEET["mykistetty"][0], "ei_yhteytta": VIRHEET["ei_yhteytta"][0],
+    "ei_vaimennu": "Kaiutinta ei saatu hiljaiseksi muiden mittauksen ajaksi.", "ei_kelpaa": "Kaiutin ei tue mittausta.", "yhteys_vaihtuu": "Kaiuttimen yhteys oli juuri vaihtumassa.",
+}
+MITTAAMATTA = ("ei_kuulu", "vaihtelee", "muuttui")     # puhelimen syyt kaiuttimelle, jonka tulos ei kelpaa
 
 # ── Puhtaat funktiot ─────────────────────────────────────────────────────
 
@@ -136,6 +153,30 @@ def laske(erot, vanhat, saadettavat):
         alin = min(erot.values())                          # lähtöarvoa ei tiedetä tai toistuvat mittaukset nostivat kaikkia: alusta, aikaisin saa nollan
         uudet = {k: round(v - alin) for k, v in erot.items()}
     return uudet, jaljella
+
+
+def siirra(viiveet, pid, muutos_ms):
+    """(uudet, nosto): yhden kaiuttimen viivettä muutetaan. Suurempi viive = ääni kuuluu aikaisemmin.
+
+    Nollassa olevaa ei voi myöhästää enempää: silloin muita aikaistetaan puuttuva määrä (`nosto`), ja kaiuttimien ero muuttuu juuri pyydetyn verran."""
+    uusi = viiveet[pid] + muutos_ms
+    nosto = max(0, -uusi)
+    return {k: max(0, uusi) if k == pid else v + nosto for k, v in viiveet.items()}, nosto
+
+
+def tasaa(viiveet, nosto):
+    """Yhteinen nosto pois niin pitkälle kuin mahdollista: kaiuttimien keskinäinen ero ei muutu, mutta ne pysyvät tahdissa valitsemattomien kanssa."""
+    pois = min(nosto, *viiveet.values()) if viiveet else 0
+    return {k: v - pois for k, v in viiveet.items()}
+
+
+def viiveen_kesto(laji, heti, ero_ms):
+    """(sekuntia, hidas): milloin viiveen muutos kuuluu. Paneeli kuroo pienen muutoksen 4 ms sekunnissa ja hyppää yli 40 ms:n (SoitinYdin.java)."""
+    if laji == "paneeli":
+        return (1 + ero_ms / 4 if ero_ms <= 40 else 2), False
+    if laji == "klevra" and not heti:
+        return 1 + ero_ms / 2, True
+    return 1, False
 
 
 def vaihtelu(mittaukset, joukko):
@@ -208,10 +249,13 @@ class Tahdistus:
                 kaikki, valmiit = await self._soittimet()
         except TimeoutError:
             raise TahdistusVirhe("ma_ei_vastaa") from None
-        rivit = [r for p in kaikki if (r := self._rivi(p, valmiit)) is not None]
+        lajit = self._lajit()
+        rivit = [r for p in kaikki if (r := self._rivi(p, valmiit, lajit)) is not None]
         i, m = self.istunto, self._muisti
         return {"soittimet": sorted(rivit, key=lambda r: (r["nimi"].lower(), r["media_player"])),
-                "istunto": {"id": i["id"], "tila": i["tila"], "kuuluu": i["eidt"].get(i["kuuluu"]), "vuoro": i["vuoro"], "soittimet": [i["eidt"][x] for x in i["pidt"]]} if i else None,
+                "istunto": {"id": i["id"], "tila": i["tila"], "kuuluu": i["eidt"].get(i["kuuluu"]), "vuoro": i["vuoro"], "soittimet": [i["eidt"][x] for x in i["pidt"]],
+                            "laji": i["laji"], "pois": [_ilman_pid(x) for x in i["pois"]], "taso": i["tasot"].get(i["kuuluu"]),
+                            **({"viiveet": self._viiveet_ulos(i)} if i["laji"] == "hienosaato" and i["tila"] == "valmis" else {})} if i else None,
                 "loppu": dict(self.loppu) if self.loppu else None, "muutos": dict(self.muutos) if self.muutos else None,
                 "tulos": self._tulos_ulos(m["tulos"]), "entiset": self._entiset_ulos(m["entiset"]), "vaihtelu": self._vaihtelu_ulos()}
 
@@ -225,7 +269,18 @@ class Tahdistus:
         valmiit = {str(r.get("player_id")): r for r in await self._y._ma("sendspin/calibration/eligible_players") or [] if isinstance(r, dict)}
         return await self._y.soittimet(), valmiit
 
-    def _rivi(self, p, valmiit):
+    def _lajit(self):
+        """({media_player: laji}, kuuluuko viiveen muutos Klevran kaiuttimessa heti). Lisätieto: virhe ei estä mittausta."""
+        from .kaiuttimet import AVAIN as KAIUTTIMET
+
+        k = self.hass.data.get(KAIUTTIMET)
+        try:
+            return ({**dict.fromkeys(k.omat(), "klevra"), **{p["media_player"]: "paneeli" for p in k.paneelit() or []}}, k.viive_heti) if k is not None else ({}, False)
+        except Exception as e:  # noqa: BLE001
+            _LOGGER.debug("Klevra: kaiuttimien lajia ei luettu (%s)", type(e).__name__)
+            return {}, False
+
+    def _rivi(self, p, valmiit, lajit=({}, False)):
         pid = p["player_id"]
         eid, cast, r = self._y.entiteetti(pid), cast_laite(p), valmiit.get(pid)
         if eid is None or not cast and sendspin(p) is None or p.get("type") not in (None, "player", "stereo_pair"):
@@ -239,7 +294,8 @@ class Tahdistus:
         else:
             # Istunnon oma mykistys ei ole käyttäjän mykistys
             tila = "mykistetty" if r.get("silent") is True and not (self.istunto and self.istunto.get("oma") and pid in self.istunto["pidt"]) else "valmis"
-        return {"media_player": eid, "nimi": teksti(p.get("name"), 60) or "Kaiutin", "tila": tila, "cast": cast, "soi": p.get("playback_state") == "playing"}
+        return {"media_player": eid, "nimi": teksti(p.get("name"), 60) or "Kaiutin", "tila": tila, "cast": cast, "soi": p.get("playback_state") == "playing",
+                "laji": "boksi" if cast else lajit[0].get(eid, "muu")}
 
     def _eid(self, pid):
         return self._y.entiteetti(pid)
@@ -248,7 +304,8 @@ class Tahdistus:
         if not t or not 0 <= self._aika() - t["aika"] <= TULOS_IKA_S:
             return None
         rivit = [{**{k: v for k, v in r.items() if k != "pid"}, "media_player": eid} for r in t["rivit"] if (eid := self._eid(r["pid"]))]
-        return {"istunto": t["istunto"], "aika": int(t["aika"]), "tahdissa": t["tahdissa"], "kaytossa": t["kaytossa"], "rivit": rivit}
+        return {"istunto": t["istunto"], "aika": int(t["aika"]), "tahdissa": t["tahdissa"], "kaytossa": t["kaytossa"], "rivit": rivit,
+                "mittaamatta": [{**{k: v for k, v in r.items() if k != "pid"}, "media_player": eid} for r in t.get("mittaamatta") or [] if (eid := self._eid(r["pid"]))]}
 
     def _entiset_ulos(self, e):
         rivit = [{"media_player": eid, "viive_ms": ms} for pid, ms in (e or {"viiveet": {}})["viiveet"].items() if (eid := self._eid(pid))]
@@ -266,7 +323,16 @@ class Tahdistus:
     # ── Istunto ──
 
     async def aloita(self, tiedot):
-        """{media_playerit, vahvistettu, hiljainen_ok?, uusi_vertailu?} → {istunto}. Eteneminen: `tila().istunto`."""
+        """{media_playerit, vahvistettu, hiljainen_ok?, uusi_vertailu?, jatka_muilla?} → {istunto}. Eteneminen: `tila().istunto`.
+
+        `jatka_muilla`: kaiutin, joka ei pääse mukaan, jää pois nimineen ja syineen (`istunto.pois`), ja vähintään kaksi muuta jatkaa."""
+        return await self._varaa(tiedot, "mittaus")
+
+    async def kuuntele_kaikki(self, tiedot):
+        """Sama pyyntö kuin aloita → {istunto}: mittausääni kaikista valituista yhtä aikaa nykyisillä viiveillä, viiveet säädettävissä (saada, valmis)."""
+        return await self._varaa(tiedot, "hienosaato")
+
+    async def _varaa(self, tiedot, laji):
         eidt = tiedot.get("media_playerit")
         if not isinstance(eidt, list) or not 2 <= len(eidt) <= LAITTEITA_MAX or not all(isinstance(e, str) for e in eidt) or len(set(eidt)) != len(eidt):
             raise TahdistusVirhe("vaara_pyynto")
@@ -281,29 +347,41 @@ class Tahdistus:
         nyt = self._kello()
         # Varattu ennen ensimmäistä odotusta: kaksi puhelinta ei saa aloittaa yhtä aikaa
         i = self.istunto = {"id": secrets.token_hex(8), "pidt": list(pidt), "eidt": pidt, "tila": "aloittaa", "kuuluu": None, "vuoro": 0,
-                            "saadettavat": [], "alkoi": nyt, "puhelin": nyt, "ma": nyt}
+                            "saadettavat": [], "alkoi": nyt, "puhelin": nyt, "ma": nyt, **self._uusi(laji), "jatka": tiedot.get("jatka_muilla") is True}
         self._pyynto, self.loppu, self._ennen = None, None, {}
         try:
             await self._lue()
             if self._palautettavaa():
                 await self._palauta_kerran()
-                if self._estaa():
+                # Kesken jäänyt viive ei estä: tv-boksi ottaa sen vastaan vasta, kun istunto avaa sen, ja istunnon loppu kirjoittaa sen
+                if self._muisti["istunto"] or self._muisti["tasot"]:
                     raise TahdistusVirhe("kaynnissa")
             kaikki, valmiit = await self._soittimet()
             rivit = {p["player_id"]: (p, r) for p in kaikki if p["player_id"] in pidt and (r := self._rivi(p, valmiit))}
-            for pid in pidt:
-                if pid not in rivit:
-                    raise TahdistusVirhe("ei_loydy")
-                if rivit[pid][1]["tila"] != "valmis":
-                    # oma teksti tilalle; ei_yhteytta, ei_yhdessa, mykistetty, tv_kiinni
-                    raise TahdistusVirhe(rivit[pid][1]["tila"])
+            huonot = {pid: rivit[pid][1]["tila"] if pid in rivit else "ei_loydy" for pid in pidt if pid not in rivit or rivit[pid][1]["tila"] != "valmis"}
+            if huonot:
+                nimet = {p["player_id"]: p for p in kaikki}
+                self._jata_pois(i, huonot, nimet)
+                if not i["jatka"] or len(i["pidt"]) < 2:
+                    # oma teksti tilalle: ei_yhteytta, ei_yhdessa, mykistetty, tv_kiinni, ei_loydy
+                    raise estyi(i["pois"])
             if tiedot.get("uusi_vertailu") is True:
                 await self._kirjaa(mittaukset=[])
         except BaseException:
             self.istunto = None
             raise
-        self._ajo = self.hass.async_create_background_task(self._aja(i, {pid: p for pid, (p, _) in rivit.items()}), "klevra_tahdistus")
+        self._ajo = self.hass.async_create_background_task(self._aja(i, {pid: p for pid, (p, _) in rivit.items() if pid in i["pidt"]}), "klevra_tahdistus")
         return {"istunto": i["id"]}
+
+    @staticmethod
+    def _uusi(laji):
+        """Istunnon omat tiedot: pois jääneet, nostetut voimakkuudet ja hienosäädön viiveet."""
+        return {"laji": laji, "jatka": False, "pois": [], "vaiti": [], "tasot": {}, "alku": {}, "viiveet": {}, "nosto": 0, "muuttuu": {}, "tallenna": None}
+
+    def _jata_pois(self, i, syyt, soittimet):
+        for pid, syy in syyt.items():
+            i["pois"].append({"pid": pid, "media_player": i["eidt"][pid], "nimi": teksti((soittimet.get(pid) or {}).get("name"), 60) or "Kaiutin", "syy": syy, "selite": selite(syy)})
+        i["pidt"] = [pid for pid in i["pidt"] if pid not in syyt]
 
     def _esteet(self):
         from . import soittovuoro
@@ -323,12 +401,17 @@ class Tahdistus:
         """Istunto alusta loppuun. Kaikki palautukset kulkevat tätä kautta, myös virheen ja perutun työn jälkeen."""
         syy, virhe, i["oma"], esto = "epaonnistui", None, True, None
         try:
+            if i["laji"] == "hienosaato" and (syy := await self._viiveet_talteen(i, soittimet)):
+                return
             tasot = {pid: p["volume_level"] for pid, p in soittimet.items() if _luku(p.get("volume_level"), TASO_MAX + 1, 100)}
             self._ennen = {i["eidt"][pid]: p["volume_level"] for pid, p in soittimet.items() if _luku(p.get("volume_level"), 1, 100)}
             await self._kirjaa(istunto=i["pidt"], tasot={**tasot, **self._muisti["tasot"]})     # 🔴 levylle ennen muutosta
             for pid in tasot:
                 await self._y._ma("players/cmd/volume_set", player_id=pid, volume_level=TASO_MAX)
-            syy = await self._kaynnista(i, soittimet) or await self._valvo(i)
+            syy = await self._kaynnista_kaikki(i, soittimet) or i["laji"] == "hienosaato" and await self._kaikki_kuuluviin(i) or None
+            if syy is None:
+                i["tila"] = "valmis"
+                syy = await self._valvo(i)
         except YhdessaVirhe as e:
             syy, esto = str(e), e
             _LOGGER.warning("Klevra: kaiuttimien mittaus ei alkanut (%s, %s)", syy, e.tekninen)       # ilman nimiä: tekninen on vain tunnuksia
@@ -346,20 +429,27 @@ class Tahdistus:
                     await self._mykistykset_pois(i)
                     if self._aloitus is not None and not self._aloitus.done():
                         self.hass.async_create_background_task(self._aanet_takaisin(i), "klevra_tahdistus_keskeytys")
+                if syy == "valmis" and i["tallenna"]:
+                    await self._kirjaa(**i["tallenna"])    # 🔴 vasta nyt palautettavat viiveet vaihtuvat uusiin
                 await self._sulje()
                 if koodi:
-                    virhe = self._virhe_ulos(koodi, esto, soittimet)
+                    virhe = self._virhe_ulos(koodi, esto, soittimet, i["vaiti"])
+                elif i["tallenna"] and self._muisti["korjattava"]:
+                    virhe = {"koodi": "tallennus_kesken", **TahdistusVirhe("tallennus_kesken").tiedot}
                 if i.get("mittaus"):
                     await self._laske(i)
-            self.loppu = {"istunto": i["id"], "syy": syy, "virhe": virhe}
+            self.loppu = {"istunto": i["id"], "syy": syy, "virhe": virhe, "laji": i["laji"], "pois": [_ilman_pid(x) for x in i["pois"]]}
             self.istunto = None
 
-    def _virhe_ulos(self, koodi, esto, soittimet):
+    def _virhe_ulos(self, koodi, esto, soittimet, vaiti=()):
         """Sovellukselle: viesti nimineen, estäneet kaiuttimet ja Music Assistantin syy ilman nimiä."""
         t = VIRHEET.get(koodi) or yhdessa.VIRHEET.get(koodi)
         if not t:
             return None
         ulos = {"koodi": koodi, "viesti": t[0], "ohje": t[1]}
+        if koodi == "ei_vastannut" and vaiti:
+            nimet = ", ".join(teksti(soittimet[pid].get("name"), 60) or "Kaiutin" for pid in vaiti)
+            ulos = {**ulos, "viesti": f"{nimet} {'eivät vastanneet' if len(vaiti) > 1 else 'ei vastannut'} mittauksen aloitukseen.", "estaneet": [e for pid in vaiti if (e := self._eid(pid))]}
         if isinstance(esto, YhdessaVirhe):
             tekninen = esto.tekninen
             estaneet = estajat(esto, soittimet) if koodi == "epaonnistui" and tekninen else []
@@ -372,8 +462,43 @@ class Tahdistus:
             tekninen = {"komento": None, "tyyppi": type(esto).__name__, "error_code": None, "tunnus": None} if esto is not None else None
         return {**ulos, "tekninen": tekninen} if tekninen else ulos
 
+    async def _kaynnista_kaikki(self, i, soittimet):
+        """Istunto käyntiin. `jatka`: estävä kaiutin jää pois ja muut yrittävät uudelleen, kun jäljellä on vähintään kaksi."""
+        while True:
+            virhe, estaneet = None, {}
+            try:
+                if (syy := await self._kaynnista(i, soittimet)) is None:
+                    return None
+                estaneet = dict.fromkeys(i["vaiti"], syy)
+            except YhdessaVirhe as e:
+                virhe, syy = e, str(e)
+                if syy == "epaonnistui" and e.tekninen:
+                    estaneet = dict.fromkeys(estajat(e, soittimet), e.tekninen["tunnus"] or "muu")
+            if not (i["jatka"] and estaneet and len(set(i["pidt"]) - set(estaneet)) >= 2):
+                if virhe is not None:
+                    raise virhe
+                return syy
+            _LOGGER.info("Klevra: mittaus jatkuu ilman estänyttä kaiutinta (%s)", ", ".join(sorted(set(estaneet.values()))))
+            self._jata_pois(i, estaneet, soittimet)
+            i["vaiti"] = []
+            if not await self._ma_kiinni():
+                return "katkesi"
+            if (syy := self._keskeytys(i)) is not None:
+                return syy
+            await self._tuoreet(i, soittimet)
+            await self._kirjaa(istunto=i["pidt"])
+
+    async def _tuoreet(self, i, soittimet):
+        """Soittimien tila on voinut muuttua äskeisessä istunnossa: ryhmän johtaja luetaan uudelleen."""
+        nyt = {p["player_id"]: p for p in await self._y.soittimet() if p["player_id"] in i["pidt"]}
+        if set(nyt) != set(i["pidt"]):
+            raise TahdistusVirhe("ei_yhteytta")
+        soittimet.clear()
+        soittimet.update(nyt)
+
     async def _kaynnista(self, i, soittimet):
-        """None = mittausääni soi ja kaikki ovat hiljaa. Muuten syy."""
+        """None = mittausääni soi ja kaikki ovat hiljaa. Muuten syy. Mukana ovat `soittimet`: hienosäätö avaa tv-boksin ensin yksin."""
+        pidt = [pid for pid in i["pidt"] if pid in soittimet]
         johtaa = johtajat(soittimet)
         # Vain jos ryhmään jää joku mittauksen ulkopuolelta: muuten kaikki jäsenet lähtevät ennen johtajaa
         seis = [pid for pid, jasenet in johtaa.items() if not set(jasenet) <= set(soittimet)]
@@ -388,7 +513,7 @@ class Tahdistus:
         for pid in seis:
             await self._y._ma("players/cmd/stop", player_id=pid)
         # Johtaja jäsentensä jälkeen. Tv-boksi viimeisenä: sen kieltäytyminen ei ehdi pitää muita mykkinä
-        jarjestys = sorted(i["pidt"], key=lambda pid: (pid in johtaa, cast_laite(soittimet[pid])))
+        jarjestys = sorted(pidt, key=lambda pid: (pid in johtaa, cast_laite(soittimet[pid])))
         aloitus = self._aloitus = asyncio.ensure_future(self._y._ma("sendspin/calibration/start_session", ALOITUS_RAJA_S, player_ids=jarjestys, force=True))
         alku, cast = self._kello(), any(cast_laite(p) for p in soittimet.values())
         while not aloitus.done():
@@ -396,14 +521,14 @@ class Tahdistus:
                 return syy
             if cast and self._kello() - alku >= KOE_RAJA_S:
                 # 🔴 Vastaamaton boksi: Music Assistant estäisi sen pysyvästi 30 s:n kohdalla
-                omat = {self._eid(pid) for pid in i["pidt"]}
-                await self._y.vahdi(omat.__contains__, omat.__contains__)
+                omat = {self._eid(pid): pid for pid in pidt}
+                i["vaiti"] = [omat[e] for e in await self._y.vahdi(omat.__contains__, omat.__contains__) or [] if e in omat]
                 return "ei_vastannut"
             await asyncio.wait({aloitus}, timeout=VAHTI_VALI_S)
         aloitus.result()
         rivit = {str(r.get("player_id")): r for r in await self._y._ma("sendspin/calibration/eligible_players") or []}
-        i["saadettavat"] = [pid for pid in i["pidt"] if (rivit.get(pid) or {}).get("adjustable") is True]
-        i["ma"], i["tila"] = self._kello(), "valmis"
+        i["saadettavat"] = [pid for pid in pidt if (rivit.get(pid) or {}).get("adjustable") is True]
+        i["ma"] = self._kello()
         return None
 
     def _keskeytys(self, i):
@@ -467,41 +592,205 @@ class Tahdistus:
         i["puhelin"] = self._kello()
         return i
 
+    def _yha(self, i):
+        """Lukkoa odottaessa istunto on voinut loppua tai hälytys alkaa."""
+        if self.istunto is not i or self._pyynto or i["tila"] != "valmis":
+            raise TahdistusVirhe("ei_istuntoa")
+
     async def vuoro(self, tiedot):
         """{istunto, media_player} → {vuoro, kuuluu}: vain tämä kaiutin kuuluu, muiden musiikki on mykkänä."""
         i = self._oma(tiedot, "valmis")
+        if i["laji"] != "mittaus":
+            raise TahdistusVirhe("vaara_pyynto")           # hienosäädössä kaikki kuuluvat
         pid = next((p for p, e in i["eidt"].items() if e == tiedot.get("media_player")), None)
         if pid is None:
             raise TahdistusVirhe("vaara_pyynto")
         async with self._lukko:
+            self._yha(i)
             i["kuuluu"] = None
             await self._y._ma("sendspin/calibration/solo_player", VUORO_RAJA_S, player_id=pid)
             if self._pyynto or self.istunto is not i:      # hälytys alkoi vuoron vaihtuessa: vaihto mykisti muut uudelleen
                 if self.istunto is i:
                     await self._aanet_takaisin(i)
                 raise TahdistusVirhe("ei_istuntoa")
+            if pid in i["tasot"]:                          # ilman omaa mykistystä Music Assistant palauttaa tason, joka oli ennen nostoa
+                await self._y._ma("players/cmd/volume_set", player_id=pid, volume_level=i["tasot"][pid])
             i["kuuluu"], i["vuoro"], i["puhelin"] = pid, i["vuoro"] + 1, self._kello()
         return {"vuoro": i["vuoro"], "kuuluu": i["eidt"][pid]}
 
-    async def tulos(self, tiedot):
-        """{istunto, mittaukset: [{media_player, ero_ms, hajonta_ms}]} → {istunto}. Istunto päättyy, musiikki palaa, ja ehdotus näkyy tilassa `tulos`."""
-        i, rivit = self._oma(tiedot, "valmis"), tiedot.get("mittaukset")
-        if not isinstance(rivit, list) or not all(isinstance(r, dict) and _luku(r.get("ero_ms"), -ERO_MAX_MS, ERO_MAX_MS) and _luku(r.get("hajonta_ms"), 0, 1000) for r in rivit):
+    async def taso(self, tiedot):
+        """{istunto, media_player?} → {taso, katossa}: mittausääni yhtä porrasta kovemmaksi. Hienosäädössä ilman kaiutinta = kaikki."""
+        i = self._oma(tiedot, "valmis")
+        eid = tiedot.get("media_player")
+        pidt = [p for p in i["pidt"] if eid in (None, i["eidt"][p])] if i["laji"] == "hienosaato" else [p for p in (i["kuuluu"],) if p and i["eidt"][p] == eid]
+        if not pidt:
             raise TahdistusVirhe("vaara_pyynto")
-        saadut = {r.get("media_player"): r for r in rivit}
-        if len(saadut) != len(rivit) or set(saadut) != set(i["eidt"].values()):
-            raise TahdistusVirhe("vaara_pyynto")           # osajoukon korjaus siirtäisi loput väärään kohtaan
+        async with self._lukko:
+            self._yha(i)
+            katto, nyt = TASO_PORTAAT[0 if self._hiljaista() else -1], {}
+            for pid in pidt:
+                ennen = self._ennen.get(i["eidt"][pid])
+                if ennen is None:
+                    continue                               # nykyistä tasoa ei tiedetä: sitä ei voisi palauttaa
+                nyt[pid] = i["tasot"].get(pid) or min(ennen, TASO_MAX)
+                uusi = next((x for x in TASO_PORTAAT if nyt[pid] < x <= katto), None)
+                if uusi is None:
+                    continue
+                await self._kirjaa(tasot={pid: ennen, **self._muisti["tasot"]})     # 🔴 levylle ennen muutosta, myös hiljaisempi taso
+                self._yha(i)
+                await self._y._ma("players/cmd/volume_set", player_id=pid, volume_level=uusi)
+                nyt[pid] = i["tasot"][pid] = uusi
+        return {"taso": min(nyt.values(), default=None), "katossa": all(x >= katto for x in nyt.values())}
+
+    async def tulos(self, tiedot):
+        """{istunto, mittaukset: [{media_player, ero_ms, hajonta_ms}], mittaamatta?: [{media_player, syy, muutos_ms?}]} → {istunto}.
+
+        Istunto päättyy, musiikki palaa, ja ehdotus näkyy tilassa `tulos`. Jokainen kaiutin on jommassakummassa listassa: sen, jonka tulos ei
+        kelvannut, viive ei muutu, ja muut säädetään silti."""
+        i, rivit, ilman = self._oma(tiedot, "valmis"), tiedot.get("mittaukset"), tiedot.get("mittaamatta") or []
+        if i["laji"] != "mittaus" or not isinstance(rivit, list) or not all(isinstance(r, dict) and _luku(r.get("ero_ms"), -ERO_MAX_MS, ERO_MAX_MS) and _luku(r.get("hajonta_ms"), 0, 1000) for r in rivit):
+            raise TahdistusVirhe("vaara_pyynto")
+        if not isinstance(ilman, list) or not all(isinstance(r, dict) and r.get("syy") in MITTAAMATTA and (r.get("muutos_ms") is None or _luku(r["muutos_ms"], -1000, 1000)) for r in ilman):
+            raise TahdistusVirhe("vaara_pyynto")
+        saadut, muut = {r.get("media_player"): r for r in rivit}, {r.get("media_player"): r for r in ilman}
+        eidt = {i["eidt"][pid]: pid for pid in i["pidt"]}
+        if len(saadut) != len(rivit) or len(muut) != len(ilman) or set(saadut) & set(muut) or set(saadut) | set(muut) != set(eidt) or len(saadut) < 2:
+            raise TahdistusVirhe("vaara_pyynto")           # unohtunut kaiutin jäisi väärään kohtaan kenenkään huomaamatta
         if any(r["hajonta_ms"] > HAJONTA_MAX_MS for r in rivit):
             raise TahdistusVirhe("epavarma")
-        i["mittaus"] = {pid: (float(saadut[e]["ero_ms"]), round(saadut[e]["hajonta_ms"])) for pid, e in i["eidt"].items()}
+        i["mittaus"] = {pid: (float(saadut[e]["ero_ms"]), round(saadut[e]["hajonta_ms"])) for e, pid in eidt.items() if e in saadut}
+        i["mittaamatta"] = [*({"pid": x["pid"], "syy": x["syy"], "muutos_ms": None} for x in i["pois"]),
+                            *({"pid": eidt[e], "syy": r["syy"], "muutos_ms": None if r.get("muutos_ms") is None else round(r["muutos_ms"])} for e, r in muut.items())]
         self._pyynto = "valmis"
+        return {"istunto": i["id"]}
+
+    # ── Kuuntele ja hienosäädä ──
+
+    async def _viiveet_talteen(self, i, soittimet):
+        """Nykyiset viiveet muistiin ja levylle ennen istuntoa, joka nollaa ne. Syy, jos ei onnistu.
+
+        Tv-boksi kertoo viiveensä vain, kun sen Sendspin-sovellus on auki: lyhyt äänetön istunto avaa sen ensin."""
+        async def lue():
+            for pid in i["pidt"]:
+                if pid not in i["alku"]:
+                    kesken = self._muisti["korjattava"].get(pid)      # viime kerralta tallentamatta: tämä on oikea arvo
+                    v = (None, kesken) if kesken is not None else await self._viive(pid)
+                    if v is not None:
+                        i["alku"][pid] = v[1]
+        await lue()
+        kiinni = {pid: p for pid, p in soittimet.items() if pid not in i["alku"] and on_cast(p)}
+        if kiinni:
+            await self._kirjaa(istunto=list(kiinni))
+            try:
+                syy = await self._kaynnista(i, kiinni)
+            finally:
+                await self._sulje()
+            if syy or self._muisti["istunto"]:
+                return syy or "katkesi"
+            await lue()
+            await self._tuoreet(i, soittimet)
+        if not i["alku"]:
+            return "ei_saadettavissa"
+        await self._kirjaa(korjattava={**self._muisti["korjattava"], **i["alku"]})
+        return None
+
+    async def _kaikki_kuuluviin(self, i):
+        """Viiveet voimaan ja mykistys pois kaikilta. None = kaikki kuuluvat."""
+        for pid in i["saadettavat"]:
+            if pid in i["alku"]:
+                i["viiveet"][pid] = 0
+        if not i["viiveet"]:
+            return "ei_saadettavissa"
+        i["alku"] = {pid: ms for pid, ms in i["alku"].items() if pid in i["viiveet"]}
+        await self._viiveet_istuntoon(i, i["alku"])
+        await self._mykistykset_pois(i)
+        for p in await self._y.soittimet():
+            pid = p["player_id"]
+            if pid in i["pidt"] and p.get("volume_level") == 0 and (ennen := self._ennen.get(i["eidt"][pid])):
+                await self._y._ma("players/cmd/volume_set", player_id=pid, volume_level=min(ennen, TASO_MAX))     # laite, jolla ei ole omaa mykistystä
+        i["muuttuu"] = {}
+        return self._keskeytys(i)
+
+    async def _viiveet_istuntoon(self, i, uudet):
+        """Kaikki tai ei mitään. 🔴 Levyllä ovat koko ajan vaihetta edeltävät arvot."""
+        vanhat, lajit = dict(i["viiveet"]), self._lajit()
+        muuttuvat = [pid for pid, ms in uudet.items() if vanhat[pid] != ms]
+        try:
+            for pid in muuttuvat:
+                if self._pyynto:
+                    raise TahdistusVirhe("ei_istuntoa")
+                await self._viive_istuntoon(pid, uudet[pid])
+                i["viiveet"][pid] = uudet[pid]
+                s, hidas = viiveen_kesto(lajit[0].get(i["eidt"][pid]), lajit[1], abs(uudet[pid] - vanhat[pid]))
+                i["muuttuu"][pid] = (self._kello() + s, hidas)
+        except YhdessaVirhe as e:
+            if self._pyynto:
+                raise TahdistusVirhe("ei_istuntoa") from None      # istunnon loppu palauttaa kaikki
+            try:
+                for pid in muuttuvat:
+                    await self._viive_istuntoon(pid, vanhat[pid])
+                    i["viiveet"][pid] = vanhat[pid]
+            except YhdessaVirhe:
+                self._pyynto = "katkesi"                   # mitä kaiuttimissa on, ei tiedetä: istunto kiinni ja levyltä takaisin
+            raise TahdistusVirhe("ei_muuttunut") from e
+
+    async def _viive_istuntoon(self, pid, ms):
+        v = await self._viive(pid)
+        if v is None:
+            raise TahdistusVirhe("ei_yhteytta")
+        if v[1] != ms:
+            await self._tallenna_viive(pid, v[0], ms)
+
+    def _viiveet_ulos(self, i):
+        nyt = self._kello()
+        ulos = []
+        for pid in i["pidt"]:
+            saa = pid in i["viiveet"]
+            loppu, hidas = i["muuttuu"].get(pid, (nyt, False))
+            jaljella = max(0, math.ceil(loppu - nyt))
+            ulos.append({"media_player": i["eidt"][pid], "saadettava": saa, "viive_ms": i["viiveet"].get(pid), "muutos_ms": i["viiveet"][pid] - i["alku"][pid] if saa else None,
+                         "muuttuu_s": jaljella, "hidas": hidas and jaljella > 0})
+        return ulos
+
+    def _hienosaato(self, tiedot):
+        i = self._oma(tiedot, "valmis")
+        if i["laji"] != "hienosaato":
+            raise TahdistusVirhe("vaara_pyynto")
+        return i
+
+    async def saada(self, tiedot):
+        """{istunto, media_player, suunta: aikaisemmaksi|myohemmaksi, askel_ms: 5|20} tai {istunto, peru: true} → {viiveet}. Kuuluu heti, tallentuu vasta «Valmis»-napista."""
+        i = self._hienosaato(tiedot)
+        peru, suunta, askel = tiedot.get("peru") is True, tiedot.get("suunta"), tiedot.get("askel_ms")
+        pid = next((p for p in i["viiveet"] if i["eidt"][p] == tiedot.get("media_player")), None)
+        if not peru and (pid is None or suunta not in ("aikaisemmaksi", "myohemmaksi") or isinstance(askel, bool) or askel not in ASKELEET):
+            raise TahdistusVirhe("vaara_pyynto")
+        async with self._lukko:
+            self._yha(i)
+            uudet, nosto = (dict(i["alku"]), 0) if peru else siirra(i["viiveet"], pid, askel if suunta == "aikaisemmaksi" else -askel)
+            if max(uudet.values()) > VIIVE_MAX_MS:
+                raise TahdistusVirhe("raja")
+            await self._viiveet_istuntoon(i, uudet)
+            i["nosto"] = 0 if peru else i["nosto"] + nosto
+            i["puhelin"] = self._kello()
+        return {"viiveet": self._viiveet_ulos(i)}
+
+    async def valmis(self, tiedot):
+        """{istunto} → {istunto}: säädetyt viiveet jäävät voimaan, ja musiikki, ryhmät ja voimakkuudet palaavat."""
+        i = self._hienosaato(tiedot)
+        async with self._lukko:                            # kesken oleva säätö ensin loppuun
+            self._yha(i)
+            uudet = tasaa(i["viiveet"], i["nosto"])
+            if uudet != i["alku"]:
+                i["tallenna"] = {"korjattava": {**self._muisti["korjattava"], **uudet}, "entiset": {"aika": self._aika(), "viiveet": dict(i["alku"])}, "tulos": None}
+            self._pyynto = "valmis"
         return {"istunto": i["id"]}
 
     async def _laske(self, i):
         erot = {pid: e for pid, (e, _) in i["mittaus"].items()}
         nyt = self._aika()
         vanhat = {}
-        for pid in i["pidt"]:
+        for pid in erot:
             if self._muisti["istunto"]:
                 vanhat[pid] = None                         # istunto ei sulkeutunut: viive näkyy yhä nollana
                 continue
@@ -510,12 +799,13 @@ class Tahdistus:
                 vanhat[pid] = v[1] if v else self._y._muisti["viive"].get(pid) if self._y._muisti else None
             except YhdessaVirhe:
                 vanhat[pid] = None
-        saadettavat = set(i["saadettavat"])
+        saadettavat = set(i["saadettavat"]) & set(erot)
         uudet, jaljella = laske(erot, vanhat, saadettavat)
         rivit = [{"pid": pid, "vanha_ms": vanhat[pid] if pid in saadettavat else None, "uusi_ms": uudet[pid], "myohassa_ms": jaljella[pid],
-                  "hajonta_ms": i["mittaus"][pid][1], "tapa": "itse" if pid in saadettavat else "kasin"} for pid in i["pidt"]]
+                  "hajonta_ms": i["mittaus"][pid][1], "tapa": "itse" if pid in saadettavat else "kasin"} for pid in erot]
         tunnettu = all(vanhat[pid] is not None for pid in saadettavat)
-        await self._kirjaa(tulos={"istunto": i["id"], "aika": nyt, "kaytossa": False, "tahdissa": tunnettu and max(jaljella.values()) < EI_KORJATA_MS, "rivit": rivit},
+        await self._kirjaa(tulos={"istunto": i["id"], "aika": nyt, "kaytossa": False, "tahdissa": tunnettu and max(jaljella.values()) < EI_KORJATA_MS, "rivit": rivit,
+                                  "mittaamatta": i["mittaamatta"]},
                            mittaukset=[*(m for m in self._muisti["mittaukset"] if 0 <= nyt - m["aika"] < MITTAUS_IKA_S), {"aika": nyt, "erot": erot}][-MITTAUKSIA:])
 
     # ── Palautus ──
@@ -533,7 +823,8 @@ class Tahdistus:
         """Keskeneräinen palautus, jonka päälle ei saa aloittaa. Odottava musiikki ei estä: sen kaiutin voi olla poissa verkosta."""
         return bool(self._muisti["istunto"] or self._muisti["tasot"] or self._muisti["korjattava"])
 
-    async def _palauta_kerran(self):
+    async def _ma_kiinni(self):
+        """Music Assistantin istunto kiinni. False = se ei vastannut."""
         if self._muisti["istunto"]:
             if self._aloitus is not None and not self._aloitus.done():
                 await asyncio.wait({self._aloitus}, timeout=ALOITUS_RAJA_S)
@@ -544,7 +835,14 @@ class Tahdistus:
                 await self._y._ma("sendspin/calibration/stop_session", LOPETUS_RAJA_S)
                 await self._kirjaa(istunto=[])
             except YhdessaVirhe:
-                return
+                return False
+        return True
+
+    async def _palauta_kerran(self):
+        if not await self._ma_kiinni():
+            return
+        async with self._lukko:                            # kesken ollut säätö tai nosto ei ehdi palautuksen jälkeen
+            pass
         if self._y._palo() or self._vesivuoto():
             return                                         # 🔴 hälytys käyttää voimakkuutta: vasta sen jälkeen
         await self._tasot_takaisin()
@@ -560,8 +858,8 @@ class Tahdistus:
             return True
 
     def taso_ennen(self, eid, nyt):
-        """Soittimen oma voimakkuus (0–1), kun `nyt` on mittauksen asettama: 0 (mykistys ilman laitteen omaa mykistystä) tai TASO_MAX."""
-        if self._muisti is None or not (self.istunto or self._estaa()) or round(nyt * 100) not in (0, TASO_MAX):
+        """Soittimen oma voimakkuus (0–1), kun `nyt` on mittauksen asettama: 0 (mykistys ilman laitteen omaa mykistystä) tai jokin TASO_PORTAAT."""
+        if self._muisti is None or not (self.istunto or self._estaa()) or round(nyt * 100) not in (0, *TASO_PORTAAT):
             return nyt
         ennen = self._ennen.get(eid) or next((v for pid, v in self._muisti["tasot"].items() if self._eid(pid) == eid), None)
         return ennen / 100 if ennen else nyt
@@ -578,7 +876,7 @@ class Tahdistus:
             if p is None or p.get("available") is False:
                 continue                                   # palautetaan, kun kaiutin on taas yhteydessä
             try:
-                if p.get("volume_level") in (TASO_MAX, 0):   # joku muu on säätänyt → hänen arvonsa jää
+                if p.get("volume_level") in (0, *TASO_PORTAAT):   # joku muu on säätänyt → hänen arvonsa jää
                     await self._y._ma("players/cmd/volume_set", player_id=pid, volume_level=int(ennen))
                 await self._kirjaa(tasot={k: v for k, v in self._muisti["tasot"].items() if k != pid})
             except YhdessaVirhe:
@@ -727,11 +1025,14 @@ class Tahdistus:
         await self._kirjaa(korjattava={})
         return vanhat
 
-    async def _aseta_yksi(self, pid, avain, ms):
+    async def _tallenna_viive(self, pid, avain, ms):
         await self._y._ma("config/players/save", player_id=pid, values={avain: ms})
         v = await self._viive(pid)
         if v is None or v[1] != ms:
             raise TahdistusVirhe("ei_muuttunut")
+
+    async def _aseta_yksi(self, pid, avain, ms):
+        await self._tallenna_viive(pid, avain, ms)
         p = await self._y._soitin(pid)
         if p is not None and cast_laite(p):
             await self._y._lue()
@@ -761,7 +1062,7 @@ class Tahdistus:
         for p in soittimet.values():
             self._y._esteet(p)
         nyt = self._kello()
-        i = self.istunto = {"id": "", "pidt": list(pidt), "eidt": {}, "tila": "aloittaa", "kuuluu": None, "vuoro": 0, "saadettavat": [], "alkoi": nyt, "puhelin": nyt, "ma": nyt}
+        i = self.istunto = {"id": "", "pidt": list(pidt), "eidt": {}, "tila": "aloittaa", "kuuluu": None, "vuoro": 0, "saadettavat": [], "alkoi": nyt, "puhelin": nyt, "ma": nyt, **self._uusi("mittaus")}
         self._pyynto = None
         try:
             await self._kirjaa(istunto=i["pidt"])
@@ -796,6 +1097,22 @@ class Tahdistus:
             for f in pois:
                 f()
         return lopeta
+
+
+def selite(syy):
+    return ESTON_SELITE.get(syy) or (VIRHEET.get(syy) or yhdessa.VIRHEET.get(syy) or VIRHEET["kaiutin_esti"])[0]
+
+
+def _ilman_pid(x):
+    return {k: v for k, v in x.items() if k != "pid"}
+
+
+def estyi(pois):
+    """Yksikään mittaus ei alkanut: ensimmäisen syy, ja kaikkien estäneiden nimi ja syy."""
+    e = TahdistusVirhe(pois[0]["syy"])
+    e.tiedot["viesti"] = " ".join(f"{x['nimi']}: {x['selite']}" for x in pois)
+    e.tiedot["estaneet"] = [_ilman_pid(x) for x in pois]
+    return e
 
 
 def sendspin(p):
