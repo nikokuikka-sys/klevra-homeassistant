@@ -2502,6 +2502,15 @@ class Hallinta:
             raise Hylatty("vain_omistaja")
         return {"lampopumppu_tiedot": lampopumpputiedot_ha.hae(self.hass)}
 
+    async def _ilmanvaihto_tiedot(self, _tiedot):
+        """🌬 Ilmanvaihtokoneen asetukset, tila ja vikalista vallox-integraation muistissa olevasta vastauksesta (ilmanvaihtotiedot_ha.py).
+        Vain luku, ei kutsua koneelle, ei tunnisteita. 🔴 Vain omistajan koko kotiin, kuten lampopumppu_tiedot."""
+        from . import ilmanvaihtotiedot_ha
+
+        if self._koko_koti_estetty():
+            raise Hylatty("vain_omistaja")
+        return {"ilmanvaihto_tiedot": ilmanvaihtotiedot_ha.hae(self.hass)}
+
     async def _seuranta_tilasto(self, tiedot):
         """📊 Lämpöpumpun ja ilmanvaihdon seurannan tuntitilasto: monta anturia yhdellä haulla (seurantatilasto.py). Vain luku tallentimesta,
         ei komentoa laitteelle. 🔴 Jakamaton ja puuttuva laite näyttävät samalta (`puuttuu`). Virheestä vain syykoodi."""
