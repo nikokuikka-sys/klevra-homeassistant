@@ -34,7 +34,8 @@ Pito (30.12.2026): Poissa-tila laski lämmön, aikataulu tulkitsi sen käsin-muu
   · 🔴 JÄÄTYMISVAARA: pito ei saa jättää laitetta siihen tilaan, johon aikataulu sen viimeksi komensi. Jos aikataulun jakso «pois» sammutti
     lämmityksen (ja laite lämmitti ennen aikataulua), pidon alkaessa lämmitys käynnistetään uudelleen; jos jakso «valmius» asetti eco-esiasetuksen,
     se puretaan, jotta pidon tavoite tulee voimaan. Käyttäjän itse sammuttamaa laitetta ei käynnistetä. Korjaus (`korjaukset`) on levyllä, joten se
-    tehdään myös, jos Home Assistant käynnistyy kesken tai laite on hetken poissa. Komento yritetään uudelleen harvenevin välein, rajatusti.
+    tehdään myös, jos Home Assistant käynnistyy kesken tai laite on hetken poissa. Komento yritetään uudelleen harvenevin välein; lämmityksen
+    käynnistys 60 kerran jälkeen 6 tunnin välein niin kauan kuin pito kestää (`pito.virhe`), esiasetus ja tavoite enintään 5 kertaa.
 Säännöt palauttavat toimet; HA-kerros (lammitysaikataulu_ha.py) tekee ne:
   ("hvac", entity, mode) · ("lampo", entity, °C) · ("preset", entity, nimi) · ("wh_tila", entity, tila) · ("wh_lampo", entity, °C)
 """
@@ -52,7 +53,8 @@ LAMMIN_TILAT = ("heat", "auto", "heat_cool")
 PITO_ALARAJA_C = 5.0        # jäätymissuoja: pidon tavoite ei koskaan alle tämän
 KORJAUS_VALI_S = 30         # pidon korjauskomennon uusinta: 30 s, 60 s, 120 s … enintään KORJAUS_VALI_MAX_S välein
 KORJAUS_VALI_MAX_S = 1800
-KORJAUS_HVAC_MAX = 60       # lämmityksen käynnistystä yritetään näin monta kertaa (noin vuorokausi)
+KORJAUS_HVAC_MAX = 60       # lämmityksen käynnistystä yritetään näin monta kertaa tiheästi (noin vuorokausi); sen jälkeen vika näkyy tilassa
+KORJAUS_HARVA_S = 6 * 3600  # … ja yritys jatkuu tällä välillä niin kauan kuin pito kestää: lämmitys ei saa jäädä pois hiljaa
 KORJAUS_MUU_MAX = 5         # esiasetuksen purkua ja tavoitetta näin monta kertaa
 POISSA_LAMPO_VIIVE_S = 60   # Kotona/Poissa lähettää tavoitteen itse; täältä se lähtee vasta, jos laite ei ole tavoitteessa tämän jälkeen
 KH = re.compile(r"^[A-Za-z0-9_-]{1,80}$")
@@ -177,7 +179,7 @@ class LammitysAikataulut:
                     k["hvac"] = None                         # lämmitys on päällä: tämän jälkeen käyttäjän oma sammutus jää voimaan
                 else:
                     tilat = laite.get("hvac_modes") or []
-                    askel = ("hvac", eid, k["hvac"] if k["hvac"] in tilat or not tilat else "heat" if "heat" in tilat else "auto" if "auto" in tilat else k["hvac"])
+                    askel = ("hvac", eid, k["hvac"] if k["hvac"] in tilat or not tilat else next((x for x in LAMMIN_TILAT if x in tilat), k["hvac"]))
             if askel is None and k["preset"]:
                 esit, tilalle = laite.get("preset_modes") or [], k["preset"].get("tilalle")
                 uusi = tilalle if tilalle in esit and tilalle != k["preset"]["pois"] else "none" if "none" in esit else None
@@ -198,16 +200,17 @@ class LammitysAikataulut:
                 continue
             if k["askel"] != askel[0]:
                 k["askel"], k["n"], k["seuraava"] = askel[0], 0, nyt
-            if k["n"] >= (KORJAUS_HVAC_MAX if askel[0] == "hvac" else KORJAUS_MUU_MAX):
-                if askel[0] == "hvac":
-                    k["virhe"] = True                        # laite ei käynnisty: näkyy tilavastauksessa (`pito.virhe`)
-                else:
-                    k["preset" if askel[0] == "preset" else "tavoite"] = None
+            if askel[0] != "hvac" and k["n"] >= KORJAUS_MUU_MAX:
+                k["preset" if askel[0] == "preset" else "tavoite"] = None
                 continue
             if nyt < k["seuraava"]:
                 continue
             k["n"] += 1
-            k["seuraava"] = nyt + min(KORJAUS_VALI_S * 2 ** (k["n"] - 1), KORJAUS_VALI_MAX_S)
+            if askel[0] == "hvac" and k["n"] >= KORJAUS_HVAC_MAX:
+                # Laite ei käynnisty: vika näkyy tilavastauksessa (`pito.virhe`), ja yritys jatkuu harvakseltaan niin kauan kuin pito kestää.
+                k["virhe"], k["seuraava"] = True, nyt + KORJAUS_HARVA_S
+            else:
+                k["seuraava"] = nyt + min(KORJAUS_VALI_S * 2 ** min(k["n"] - 1, 10), KORJAUS_VALI_MAX_S)
             toimet.append(askel)
         return toimet
 

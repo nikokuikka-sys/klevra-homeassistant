@@ -516,7 +516,8 @@ async def test_laite_joka_on_poissa_pidon_alkaessa_korjataan_kun_se_palaa(koti, 
 
 
 async def test_vahti_yrittaa_lammityksen_kaynnistysta_uudelleen_rajatusti(koti):
-    """Laite ei käynnisty kahdella ensimmäisellä komennolla. Laite, joka ei käynnisty koskaan, saa enintään 60 komentoa, ja vika näkyy tilassa."""
+    """Laite ei käynnisty kahdella ensimmäisellä komennolla. Laite, joka ei käynnisty lainkaan, saa 60 komentoa noin vuorokaudessa; sen jälkeen
+    vika näkyy tilassa ja yritys jatkuu 6 tunnin välein niin kauan kuin pito kestää. Kun laite lopulta käynnistyy, vika poistuu."""
     await koti.aikataulu(jaksot=POIS)
     await koti.kulu(300)
     kerrat = []
@@ -534,12 +535,31 @@ async def test_vahti_yrittaa_lammityksen_kaynnistysta_uudelleen_rajatusti(koti):
     koti.tottelee = lambda p: p != "set_hvac_mode"
     koti.komennot.clear()
     await koti.tila("poissa")
-    await koti.aikataulu(versio=2, jaksot=POIS, kesto=6 * H)
-    await koti.kulu(5 * H)
-    await koti.aikataulu(versio=3, jaksot=POIS, kesto=6 * H)
-    await koti.kulu(40 * H, 600)
-    assert len([x for x in koti.komennot if x[0] == "set_hvac_mode"]) == LS.KORJAUS_HVAC_MAX == 60
-    await koti.aikataulu(versio=4, jaksot=POIS)
-    assert koti.rivi()["pito"]["virhe"] == "lammitys_ei_kaynnisty"
-    await koti.kulu(H)
-    assert len([x for x in koti.komennot if x[0] == "set_hvac_mode"]) == 60
+    versio = [10]
+
+    async def tunteja(n):
+        """Palvelin lähettää uuden aikataulun neljän tunnin välein, kuten oikeasti (aikataulu on voimassa enintään 6 h)."""
+        for _ in range(int(n / 4)):
+            versio[0] += 1
+            await koti.aikataulu(versio=versio[0], jaksot=POIS)
+            await koti.kulu(4 * H, 600)
+        return len([x for x in koti.komennot if x[0] == "set_hvac_mode"])
+
+    assert await tunteja(28) == LS.KORJAUS_HVAC_MAX == 60 and koti.rivi()["pito"]["virhe"] == "lammitys_ei_kaynnisty"
+    assert await tunteja(12) == 62 and koti.lam.a.korjaukset[T]["virhe"] is True      # kaksi harvaa yritystä 6 tunnin välein, vika yhä näkyvissä
+    koti.tottelee = lambda _p: True
+    await tunteja(8)                                                       # laite toimii taas: seuraava yritys käynnistää sen
+    assert koti.hass.states.get(T).state == "heat" and koti.lampo() == 17.0 and "virhe" not in koti.rivi()["pito"] and koti.lam.a.korjaukset == {}
+
+
+async def test_laite_jolla_on_vain_heat_cool_kaynnistyy_samaan_tilaan(koti):
+    """Lämpöpumppu, jolla ei ole tilaa «heat»: aikataulun sammuttama laite palaa tilaan, jossa se oli ennen aikataulua."""
+    koti.termostaatti(T, 21.0, "heat_cool", hvac_modes=["off", "heat_cool"])
+    await koti.aikataulu(jaksot=POIS)
+    await koti.kulu(300)
+    assert koti.hass.states.get(T).state == "off"
+    koti.komennot.clear()
+    await koti.tila("poissa")
+    assert koti.komennot == [("set_hvac_mode", T, "heat_cool"), ("set_temperature", T, 17.0)]
+    await koti.kulu(4 * H)
+    assert koti.hass.states.get(T).state == "heat_cool" and len(koti.komennot) == 2
