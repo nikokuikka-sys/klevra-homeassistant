@@ -786,7 +786,7 @@ HALLINTA_TOIMINNOT = (
     # ── 1.55.0 (HALLINTA_VERSIO 33): lämmityksen aikataulu kotona [Niko 16.12.2026, klevra-home docs/suunnitelmat/LAMMITYS-OHJAUS.md erä B] ──
     "lammitys_aikataulu",         # {entity_id, kh, versio, voimassa_asti, jaksot[≤24]}: tilat lammitys/valmius/pois (climate), kayttovesi/pois (water_heater); ajetaan voimassa_asti (≤ 6 h) asti, sitten palautus
     "lammitys_aikataulu_poista",  # {entity_id?}: aikataulu pois ja laite takaisin talteen otettuun tilaan
-    "lammitys_aikataulu_tila",    # {aikataulut: [{entity_id, kh, versio, voimassa_asti, nyt, viimeisin_virhe?}]}
+    "lammitys_aikataulu_tila",    # {aikataulut: [{entity_id, kh, versio, voimassa_asti, nyt, viimeisin_virhe?, tauko_asti?, tauko_syy?, pito?: {syy: poissa|suljettu, alkaen}}]}; pito = aikataulu odottaa (Poissa tai suljettu paikka), ei komentoja
     # ── 1.49.0 (HALLINTA_VERSIO 29): ei uusia toimintoja; puhaltimen perustaso 7 vrk:n mediaani ja sammutus heti perustason +
     #    marginaalin alla (Varttivahdin tapa, korjausehdotus #197 «yrittää liian kuivaksi»); tasanne 15 min ──
     # ── 1.48.0 (HALLINTA_VERSIO 29): laitteen historia, korjausehdotus #187 [Niko 16.12.2026 «milloin se on syttynyt ja
