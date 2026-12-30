@@ -44,6 +44,7 @@ P = _lataa()
 class Hass:
     def __init__(self, tila):
         self.tila = tila
+        self.data = {}
         self.kutsut = []
         self.tehtavat = []
         self.states = types.SimpleNamespace(get=lambda eid: types.SimpleNamespace(state=self.tila[0]))

@@ -59,7 +59,7 @@ from .kanavanimi import emon_tunniste, kanava_avain, kanava_numero, kanavan_nimi
 from .laitetunnus import emo_id, laitekentta, laitetunnus, laitteen_alue_id, ma_soittimen_tunnukset, nimi_oma, soitin_tunnus
 from .tunnuskierto import kierra as kierra_tunnus
 from .vainha import vain_ha
-from . import attribuutit, lahetys, laiterekisteri, tilatyonto, yksimerkinta
+from . import anturituoreus, attribuutit, lahetys, laiterekisteri, tilatyonto, yksimerkinta
 
 _LOGGER = logging.getLogger(__name__)
 # 🌙 1.71.0: lisäosan käynnistyshetki havaintoon. Palvelin tietää siitä, että koti palasi automaattisen päivityksen
@@ -534,6 +534,7 @@ async def _kaynnista_merkinta(hass, entry):
     # ⚡ 1.16.0: arvioitu teho ja energia laitteille ilman omaa mittausta (sensor.py, asetus «Laitteiden tehot»).
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
     # 🌀 1.23.0: oppiva kylpyhuoneen puhallin kotona (puhallin.py, oppiva.py).
+    anturituoreus.aloita(hass)
     from .puhallin import PUHALLIN_AVAIN, OppivatPuhaltimet
 
     puhaltimet = OppivatPuhaltimet(hass)
@@ -1223,6 +1224,8 @@ class Klevrasilta:
                     # iän kuvan saapumisesta, ja jäätynyt mittari näyttää tuoreelta. Ikä sekunteina, ei kellonaikana: kodin kello voi olla väärässä.
                     # Palvelin ohittaa vanhana.
                     **self._raportoitu(tila),
+                    # Bluetooth-anturin lämpö ja kosteus: milloin sen lähetys on viimeksi kuultu (palautettu arvo ei ole tuore, Niko 30.12.2026).
+                    **({"raportoitu_ika_s": ble["ika_s"], "kuultu": ble} if (ble := anturituoreus.kuultu(self.hass, eid)) is not None else {}),
                     # 📈 HALLINTA 72: piilotettu, laite_versio, laite_hw (palvelin ohittaa vanhana).
                     **self._lisatiedot(eid),
                 }

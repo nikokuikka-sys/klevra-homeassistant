@@ -741,6 +741,51 @@ async def test_virhe_nimeaa_kaiuttimen_naytolle_mutta_ei_lokiin(talo, caplog, te
     assert ennallaan(talo.m)
 
 
+@pytest.mark.parametrize("teksti,viesti,ohje", [
+    ("A calibration session is already running", "Music Assistantissa on jo toinen mittaus käynnissä.", "Lopeta se"),
+    ("Player Eri nimi can not listen in on this session", "Yksi kaiuttimista johtaa soivaa ryhmää.", "Pysäytä musiikki"),
+    ("Something about Salainen", "Music Assistant ei aloittanut mittausta.", "virhekoodi: MaVirhe 999."),
+])
+async def test_syy_nakyy_vaikka_estavaa_kaiutinta_ei_tunneta(talo, teksti, viesti, ohje):
+    """🔴 Niko 30.12.2026: «Kokeilu ei onnistunut» ei kertonut mitään. Virheen omaa tekstiä ei silti näytetä."""
+    def hylkaa(k, _t):
+        if k.endswith("start_session"):
+            raise MaVirhe(teksti)
+    talo.m.hylkaa = hylkaa
+    await aloita(talo)
+    await talo.t._ajo
+    v = (await tila(talo))["loppu"]["virhe"]
+    assert v["koodi"] == "epaonnistui" and v["viesti"] == viesti and ohje in v["ohje"] and "Salainen" not in str(v) and "Eri nimi" not in str(v)
+    assert ennallaan(talo.m)
+
+
+async def test_klevran_oma_virhe_erottuu(talo, monkeypatch):
+    async def rikki(*_a):
+        raise KeyError("Salainen")
+    monkeypatch.setattr(T.Tahdistus, "_kaynnista_kaikki", rikki)
+    await aloita(talo)
+    await talo.t._ajo
+    v = (await tila(talo))["loppu"]["virhe"]
+    assert v["viesti"] == "Mittaus pysähtyi Klevran omaan virheeseen." and v["ohje"].endswith("virhekoodi: KeyError.") and "Salainen" not in str(v)
+    assert ennallaan(talo.m)
+
+
+async def test_halytys_voittaa_klevran_oman_virheen(talo, monkeypatch):
+    async def rikki(self, *_a):
+        self.keskeyta("palohalytys")
+        raise KeyError("Salainen")
+    monkeypatch.setattr(T.Tahdistus, "_kaynnista_kaikki", rikki)
+    await aloita(talo)
+    await talo.t._ajo
+    v = (await tila(talo))["loppu"]
+    assert v["syy"] == v["virhe"]["koodi"] == "palohalytys" and ennallaan(talo.m)
+
+
+def test_jokaisella_tunnuksella_on_selko_syy():
+    omat = {"ei_viivetta", "viive_ei_tallennu"}                     # vain viiveen tallennus, ei mittauksen aloitus
+    assert {t for _, t in Y.MA_TUNNUKSET} - omat == set(T.YLEINEN_SYY)
+
+
 async def test_voimakkuuden_hylkays_nimeaa_kaiuttimen(talo):
     talo.m.hylkaa = lambda k, t: k == "players/cmd/volume_set" and t["volume_level"] == T.TASO_MAX
     await aloita(talo)

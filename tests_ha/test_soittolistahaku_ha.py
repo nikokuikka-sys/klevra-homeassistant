@@ -53,7 +53,7 @@ async def loppu(h):  # noqa: F811
 
 async def test_haku_heti_ja_viimeksi(hass, h, liitetty, hass_storage):  # noqa: F811
     ma = liitetty  # noqa: F811
-    assert await haku(h) == {"tila": "ei_tiedossa", "viimeksi": None, "uudelleen_s": 0, "syy": None, "itse": False} and ma.istunnot == []
+    assert await haku(h) == {"tila": "ei_tiedossa", "viimeksi": None, "uudelleen_s": 0, "syy": None, "itse": False, "itse_syy": None} and ma.istunnot == []
     t = await tee(h, **lupa(LUPA))
     assert t["aloitettu"] is True and t["haku"]["tila"] == "kaynnissa" and t["haku"]["viimeksi"] is None and 290 <= t["haku"]["uudelleen_s"] <= 300
     assert ma.lahetetyt("music/sync") == [{"media_types": ["playlist"], "providers": ["spotify--Ab1"]}]
@@ -150,7 +150,7 @@ async def test_kytkin_pois_tai_purku_sulkee_yhteyden(hass, h, liitetty, purku): 
 
 
 async def test_itsestaan_oletuksena_ja_omistaja_ottaa_pois(hass, h, liitetty):  # noqa: F811
-    """🔴 Oletus päällä: avaus hakee taustalla enintään puolen tunnin välein. Omistajan «ei» pysyy uudelleenkäynnistyksen yli."""
+    """🔴 Oletus päällä: avaus hakee taustalla enintään viiden minuutin välein. Omistajan «ei» pysyy uudelleenkäynnistyksen yli."""
     ma = liitetty  # noqa: F811
     ma.vastaus["tasks/get"] = {"status": "success"}
 
@@ -167,7 +167,7 @@ async def test_itsestaan_oletuksena_ja_omistaja_ottaa_pois(hass, h, liitetty):  
     hass.data[S.KYTKIN] = True
     assert (await avaa())["itse"] is True and len(ma.lahetetyt("music/sync")) == 1
     k = hass.data[S.AVAIN].haku
-    k._muisti["alku"] -= SH.ITSE_S - 5
+    k._muisti["alku"] -= SH.VALI_S - 5
     await avaa()
     assert len(ma.lahetetyt("music/sync")) == 1
     k._muisti["alku"] -= 10
@@ -176,7 +176,7 @@ async def test_itsestaan_oletuksena_ja_omistaja_ottaa_pois(hass, h, liitetty):  
     await asyncio.sleep(0.05)
     assert len(ma.lahetetyt("music/sync")) == 2 and ma.auki == 0
     # Omistaja ottaa pois, vain vahvistettuna: ei hakua nyt, avattaessa eikä uudelleenkäynnistyksen jälkeen.
-    k._muisti["alku"] -= 2 * SH.ITSE_S
+    k._muisti["alku"] -= 2 * SH.VALI_S
     k._itse_yritys = None
     assert await tee(h, itse=False) == "vahvistus_tarvitaan" and k.itse is True
     t = await tee(h, **lupa(LUPA, itse=False))
@@ -196,7 +196,7 @@ async def test_itsestaan_kytkin_pois_ja_virhe(hass, h, liitetty):  # noqa: F811
     await haku(h)
     await loppu(h)
     k = hass.data[S.AVAIN].haku
-    k._muisti["alku"] -= 2 * SH.ITSE_S
+    k._muisti["alku"] -= 2 * SH.VALI_S
     hass.data[S.KYTKIN] = False
     assert await haku(h) is None
     await asyncio.sleep(0.05)
@@ -212,12 +212,108 @@ async def test_itsestaan_kytkin_pois_ja_virhe(hass, h, liitetty):  # noqa: F811
     t = await haku(h)                                              # jokainen avaus ei yritä uudelleen, eikä liittämätön Spotify ole vika
     await asyncio.sleep(0.05)
     assert (t["tila"], t["syy"]) == ("valmis", None) and len(ma.istunnot) == n == n0 + 1
+    assert t["itse_syy"] == "spotify_puuttuu"                      # mutta omistaja näkee, miksi uudet listat eivät tule
+    k._itse_yritys, ma.lahteet = None, lahteet
+    k._muisti["alku"] -= 2 * SH.VALI_S
+    await haku(h)
+    assert (await loppu(h))["itse_syy"] is None                    # onnistunut haku poistaa syyn
+    k._muisti["alku"] -= 2 * SH.VALI_S
     k._itse_yritys = None
-    ma.vastaus["music/sync"], ma.lahteet = [], lahteet
+    ma.vastaus["music/sync"] = []
     await haku(h)
     await asyncio.sleep(0.05)
     t = await haku(h)                                              # oikea vika näkyy syynä
     assert (t["tila"], t["syy"]) == ("virhe", "soittolistahaku_pois")
+    # 🔴 a1260 30.12.2026: vanha «Spotify puuttuu» ei jää näkyviin, kun uusi yritys epäonnistuu muusta syystä.
+    k._itse_yritys, k._itse_syy = None, "spotify_puuttuu"
+    k._muisti["alku"] -= 2 * SH.VALI_S
+    await haku(h)
+    await asyncio.sleep(0.05)
+    t = await haku(h)
+    assert (t["syy"], t["itse_syy"]) == ("soittolistahaku_pois", None) and 110 <= t["uudelleen_s"] <= 120      # toinen virhe: väli kasvaa
+    k._muisti["virheita"] = 0
+    await k._kirjaa(**k._virhe())
+    k._muisti["alku"] = SH.time.time()
+    t = await haku(h)
+    assert 50 <= t["uudelleen_s"] <= 60                            # mitään ei haettu: omistaja korjaa asetuksen ja yrittää heti
+    k._itse_yritys = None
+    k._muisti["alku"] -= 2 * SH.VALI_S
+    ma.lahteet = []
+    await haku(h)
+    await asyncio.sleep(0.05)
+    assert (await haku(h))["itse_syy"] == "spotify_puuttuu"
+    t = await tee(h, **lupa(LUPA, itse=False))                     # haku avattaessa on pois: sen syy ei kiinnosta
+    assert t["haku"]["itse"] is False and t["haku"]["itse_syy"] is None
+
+
+async def test_itsestaan_uusi_haku_viiden_minuutin_paasta(hass, h, liitetty):  # noqa: F811
+    """🔴 Niko 30.12.2026: paneeli luki listat klo 8.16, ja sovellus avattiin klo 8.21. Uusi lista ei tullut, koska väli oli puoli tuntia."""
+    ma = liitetty  # noqa: F811
+    ma.vastaus["tasks/get"] = {"status": "success"}
+    await haku(h)
+    await loppu(h)
+    k = hass.data[S.AVAIN].haku
+    for siirto, hakuja in ((290, 1), (15, 2)):
+        k._muisti["alku"] -= siirto
+        k._itse_yritys -= siirto
+        await haku(h)
+        await loppu(h)
+        await asyncio.sleep(0.05)                                  # yhteys sulkeutuu tilan jälkeen
+        assert len(ma.lahetetyt("music/sync")) == hakuja and ma.auki == 0
+
+
+async def test_itsestaan_epaonnistunut_yritys_ei_vie_vuoroa(hass, h, liitetty):  # noqa: F811
+    ma = liitetty  # noqa: F811
+    ma.vastaus["tasks/get"] = {"status": "failed"}
+    await haku(h)
+    t = await loppu(h)
+    assert (t["tila"], t["syy"], t["viimeksi"]) == ("virhe", "ma_virhe", None) and 50 <= t["uudelleen_s"] <= 60
+    k = hass.data[S.AVAIN].haku
+    ma.vastaus["tasks/get"] = {"status": "success"}
+    k._muisti["alku"] -= 70
+    k._itse_yritys -= 70
+    await haku(h)
+    t = await loppu(h)
+    assert t["tila"] == "valmis" and len(ma.lahetetyt("music/sync")) == 2 and t["uudelleen_s"] > 280
+    # Yhteys ei auennut: yritys ei päässyt Spotifyhin asti.
+    k._muisti["alku"] -= 310
+    lahteet, ma.lahteet = ma.lahteet, []
+    k._itse_yritys -= 310
+    await haku(h)
+    await asyncio.sleep(0.05)
+    n, ma.lahteet = len(ma.istunnot), lahteet
+    await haku(h)
+    await asyncio.sleep(0.05)
+    assert len(ma.istunnot) == n
+    k._itse_yritys -= 70
+    await haku(h)
+    await asyncio.sleep(0.05)
+    assert len(ma.istunnot) == n                                   # Spotify puuttui: hallinnoijan yhteyttä ei avata minuutin välein
+    k._itse_yritys -= 240
+    await haku(h)
+    await loppu(h)
+    assert len(ma.lahetetyt("music/sync")) == 3
+
+
+async def test_itsestaan_perakkaiset_virheet_harventavat(hass, h, liitetty):  # noqa: F811
+    """🔴 a1260 30.12.2026: Spotifyn pyyntörajan jälkeen ei yritetä minuutin välein. Laskuri säilyy uudelleenkäynnistyksen yli, onnistuminen nollaa."""
+    ma = liitetty  # noqa: F811
+    ma.vastaus["tasks/get"] = {"status": "failed"}
+    for vali in (60, 120, 240, 300, 300):
+        await haku(h)
+        t = await loppu(h)
+        await asyncio.sleep(0.05)
+        assert vali - 10 <= t["uudelleen_s"] <= vali
+        if vali == 120:
+            await _alusta(hass)
+            assert vali - 10 <= (await haku(h))["uudelleen_s"] <= vali
+        k = hass.data[S.AVAIN].haku
+        k._muisti["alku"] -= vali + 5
+        k._itse_yritys = None
+    ma.vastaus["tasks/get"] = {"status": "success"}
+    await haku(h)
+    await loppu(h)
+    assert k._muisti["virheita"] == 0
 
 
 async def _alusta(hass):

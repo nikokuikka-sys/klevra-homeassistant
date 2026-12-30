@@ -438,7 +438,14 @@ HUONEEN_VALOT_OHITA_MAX = 50   # huoneen_valot: Varttivahdin ohitettavien valoje
 #   Liukuvasti himmenevä valo ei syty uudelleen, kun se sammutetaan kesken liukuman. Energia-apuria ei luoda, jos emolaite mittaa jo saman kanavan (energiaapuri.py).
 # 1.179.0 (Niko 29.12.2026 klo 19.33, HALLINTA 138 ennallaan): tilanne, kotiintulo ja lähtö voivat soittaa soittolistan tai pysäyttää musiikin. Toinen painallus pysäyttää
 #   vain tilanteen oman musiikin. «Pysäytä myös musiikki» on valintana «Sammuta kaikki valot» -painikkeessa, oletus pois. Hälytys menee aina musiikin edelle.
-LISAOSA_VERSIO = "1.179.0"
+# 1.180.0 (Niko 30.12.2026 klo 8.23, HALLINTA 138 ennallaan): uudet soittolistat tulevat Spotifysta, kun listat avataan, enintään 5 minuutin välein (ennen puolen tunnin:
+# ohjauspaneelin luku esti sovelluksen haun). Epäonnistunut haku saa alkaa uudelleen minuutin päästä, ja `haku.itse_syy` kertoo, miksi haku ei ala itsestään.
+#   Kaiuttimien mittaus kertoo syyn, vaikka estävää kaiutinta ei tunneta. Klevran oma virhe mittauksen aloituksessa jäi ennen kokonaan kertomatta.
+#   Bluetooth-anturi, jota kukaan ei kuule (Niko 30.12.2026, anturituoreus.py): oppiva puhallin ja suihkuääni eivät seuraa yli 15 minuuttia vanhaa eivätkä
+#   uudelleenkäynnistyksen palauttamaa lukemaa. `puhaltimet` → `anturi` {tila: kuuluu|odotetaan|ei_kuulu, viimeksi}, tilassa odottaa `syy` anturi_ei_kuulu ja `kosteus` null.
+#   Havainnossa `kuultu` {ika_s, palautettu} lämpö- ja kosteuslähettimen kaikille entiteeteille; ikä myös kentässä raportoitu_ika_s.
+# Klo 9.50: tilannepainike vaihtaa aina jotain näkyvää (tilannevaihto.py). Valot jo tilanteen mukaiset → ne sammuvat. Muisti säilyy, kunnes palautus onnistui. Säännön `tulos.vaikutus`: tilanne | palautus | sammutus | ei_vastannut | kokeilu.
+LISAOSA_VERSIO = "1.180.0"
 #    HALLINTA 82 (Home 7, Home 1 18.12.2026; versionumero annetaan julkaisussa): lataus_aikataulu – laturin älylataus kotona
 #    (Shelly EVE01 HA:n kautta): virtaraja (number.*, A) ja latauskytkin (switch.*, SAMA laite) jaksoittain, enintään 6 h, palautus ja käsin-ohitus 2 h.
 #    HALLINTA 83 (Home 9, Home 1 18.12.2026; versionumero annetaan julkaisussa): ilmanvaihto_profiili – Valloxin profiili ajastimella (vallox.set_profile).
