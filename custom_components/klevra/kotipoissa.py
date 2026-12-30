@@ -199,11 +199,16 @@ class KotiPoissaHallinta:
                 if s is None:
                     continue
                 self.k.muista(eid, s.attributes.get("temperature"))
-                await h.services.async_call("climate", "set_temperature", {"entity_id": eid, "temperature": arvo}, blocking=False, context=konteksti)
+                # 🔴 Pörssiaikataulu ei saa kumota laskua (lammitysaikataulu.py «Pito»): se tulkitsi laskun käsin-muutokseksi ja nosti lämmön 2 h:n päästä.
+                lampo = await self._lammitys(lambda lam: lam.pida(eid, "poissa", arvo)) or arvo
+                await h.services.async_call("climate", "set_temperature", {"entity_id": eid, "temperature": lampo}, blocking=False, context=konteksti)
             return f"lämpö {arvo:g} °C", True
         if laji == "lampo_palauta":
             muistetut = self.k.unohda()
             for eid, t in muistetut.items():
+                # Voimassa oleva aikataulu ajaa oman jaksonsa: tästä ei lähde toista komentoa, joka näyttäisi sille käsin-muutokselta.
+                if await self._lammitys(lambda lam: lam.vapauta(eid, t)):
+                    continue
                 if h.states.get(eid) is not None:
                     await h.services.async_call("climate", "set_temperature", {"entity_id": eid, "temperature": t}, blocking=False, context=konteksti)
             return f"lämpö palautettu ({len(muistetut)})", True
@@ -221,6 +226,15 @@ class KotiPoissaHallinta:
                 return f"hälytin: {e}", False
             return "hälytin Poissa", True
         return laji, True
+
+    async def _lammitys(self, teko):
+        """Lämmityksen aikataulun pito (lammitysaikataulu_ha.py). Sen virhe ei saa estää lämmön laskua eikä palautusta: None = kuten ilman aikataulua."""
+        lam = self.hass.data.get("klevra_lammitys")
+        try:
+            return await teko(lam) if lam is not None else None
+        except Exception as e:  # noqa: BLE001
+            _LOGGER.warning("Klevra: lämmityksen aikataulun pito ei onnistunut (%s)", type(e).__name__)
+            return None
 
     def _paikka_omistaa_lammon(self):
         """Suljettu paikka omistaa lämmön (paikkatila.py): Kotona/Poissa ei muuta eikä muista termostaatteja."""

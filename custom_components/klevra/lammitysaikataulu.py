@@ -21,6 +21,16 @@ Käsin-ohitus (1.80.0, HALLINTA_VERSIO 59, Niko 17.12.2026: «käsin tehty muuto
     (nykyisen jakson komento), ja alkuperäiseksi tilaksi otetaan silloinen tila.
   · Uusi aikataulu (versio) ei lopeta taukoa. Tauko näkyy `lammitys_aikataulu_tila`-vastauksessa (`tauko_asti`, `tauko_syy`).
   · Tuntematon tai poissa oleva tila (unavailable/unknown) ei ole käsin-muutos.
+Pito (30.12.2026): Poissa-tila laski lämmön, aikataulu tulkitsi sen käsin-muutokseksi ja nosti lämmön 2 h:n päästä tyhjässä kodissa.
+  · 🔴 Kotona/Poissa ottaa termostaatin PITOON (`pida`), kun se laskee lämmön. Pidon aikana aikataulu ei lähetä yhtään komentoa: jakson vaihto, uusi
+    versio, tauon päättyminen, vanheneminen ja poisto tallennetaan, mutta ei ajeta eikä palauteta (palautus nostaisi lämmön).
+  · Pito on entiteetillä, vaikka aikataulua ei vielä olisi, ja säilyy uudelleenkäynnistyksen yli samassa tallenteessa.
+  · 🔴 Käyttäjän oma muutos tunnistetaan yhä: vertailuarvo on pidon tavoite. Laite, joka on ensin noudattanut sitä ja poikkeaa siitä, on käsin
+    muutettu: pito päättyy ja aikataulu on tauolla 2 h kuten ennen. Käyttäjän arvoa ei ylikirjoiteta.
+  · Vapautus (`vapauta`, koti palasi tai esilämmitys): voimassa oleva aikataulu ajaa nykyisen jakson komennon kerran, ja Kotona/Poissa jättää oman
+    palautuksensa tekemättä. Ilman aikataulua palautetaan ennen aikataulua talteen otettu tila, tai Kotona/Poissa palauttaa muistamansa lämmön.
+  · 🔴 Vain `climate`: käyttövesi (`water_heater`) ei saa pitoa. Pidon tavoite on vähintään 5 °C ja laitteen omien rajojen sisällä.
+  · Suljettu paikka omistaa lämmön (paikkatila.py): `tick(..., suljettu=True)` pitää jokaisen aikataulun samalla tavalla.
 Säännöt palauttavat toimet; HA-kerros (lammitysaikataulu_ha.py) tekee ne:
   ("hvac", entity, mode) · ("lampo", entity, °C) · ("preset", entity, nimi) · ("wh_tila", entity, tila) · ("wh_lampo", entity, °C)
 """
@@ -35,6 +45,7 @@ TAUKO_S = 2 * 3600          # käsin-ohitus: ohjaus keskeytyy 2 h (Niko 17.12.20
 ARMAHDUS_S = 120            # komennon jälkeen laitteelle annetaan tämän verran aikaa päivittyä, ennen kuin poikkeama tulkitaan käsin-muutokseksi
 TOLERANSSI_C = 0.3          # tavoitteen poikkeama, jonka alle ei reagoida (laitteen pyöristys)
 LAMMIN_TILAT = ("heat", "auto", "heat_cool")
+PITO_ALARAJA_C = 5.0        # jäätymissuoja: pidon tavoite ei koskaan alle tämän
 KH = re.compile(r"^[A-Za-z0-9_-]{1,80}$")
 ENTITY = re.compile(r"^(climate|water_heater)\.[a-z0-9_]{1,80}$")
 
@@ -78,12 +89,81 @@ class LammitysAikataulut:
                     "jaksot": [{"alku": float(j["alku"]), "tila": j["tila"], "tavoite": j.get("tavoite")} for j in r["jaksot"]],
                     "talteen": r.get("talteen"), "ajettu": r.get("ajettu"), "virhe": r.get("virhe"),
                     "odotettu": r.get("odotettu"), "tauko_asti": r.get("tauko_asti"), "tauko_syy": r.get("tauko_syy"),
+                    **({"vapautettu": True} if r.get("vapautettu") is True else {}),
                 }
             except (KeyError, TypeError, ValueError):
                 continue   # korruptoitunutta riviä ei ajeta
+        # Pidot: entiteetti → {syy, tavoite, alkaen, aika, vahvistettu, talteen}. Rikkinäinen rivi jää pois (aikataulu jatkaa kuten ennen pitoa).
+        self.pidot = {}
+        pidot = (data or {}).get("pidot")
+        for eid, p in (pidot if isinstance(pidot, dict) else {}).items():
+            try:
+                if ENTITY.match(eid) and eid.startswith("climate."):
+                    self.pidot[eid] = {"syy": str(p["syy"]), "tavoite": _luku(p["tavoite"]), "alkaen": float(p["alkaen"]), "aika": float(p["aika"]),
+                                       "vahvistettu": p.get("vahvistettu") is True, "talteen": p["talteen"] if isinstance(p.get("talteen"), dict) else None}
+            except (KeyError, TypeError, ValueError, LammitysVirhe):
+                continue
 
     def talteen(self):
-        return {"aikataulut": self.a}
+        return {"aikataulut": self.a, "pidot": self.pidot}
+
+    # ── Pito (Kotona/Poissa) ───────────────────────────────────────────
+
+    def pida(self, entity_id, syy, tavoite, laite, nyt):
+        """Termostaatti pitoon: aikataulu ei ohjaa sitä, kunnes `vapauta`. → pidettävä lämpö (rajattu) tai None, jos laite ei saa pitoa."""
+        if not isinstance(entity_id, str) or not ENTITY.match(entity_id) or not entity_id.startswith("climate.") or laite is None:
+            return None
+        t = max(_luku(tavoite), PITO_ALARAJA_C)
+        ala, yla = laite.get("min_temp"), laite.get("max_temp")
+        if isinstance(yla, (int, float)) and not isinstance(yla, bool):
+            t = min(t, float(yla))
+        if isinstance(ala, (int, float)) and not isinstance(ala, bool):
+            t = max(t, float(ala))
+        vanha = self.pidot.get(entity_id) or {}
+        self.pidot[entity_id] = {"syy": syy, "tavoite": t, "alkaen": vanha.get("alkaen", nyt), "aika": nyt, "vahvistettu": False, "talteen": vanha.get("talteen")}
+        if entity_id in self.a:
+            self.a[entity_id]["odotettu"] = None     # poikkeama aikataulun komennosta ei ole enää käsin-muutos
+        return t
+
+    def vapauta(self, entity_id, muistettu, laite, nyt):
+        """Pito päättyy. → (toimet, hoidettu). `hoidettu` = aikataulu tai talteen otettu tila palauttaa lämmön: Kotona/Poissa ei lähetä omaa komentoaan.
+        `muistettu` = lämpö ennen Poissa-tilaa (tai None). Voimassa oleva aikataulu ajaa nykyisen jaksonsa seuraavalla kierroksella."""
+        p = self.pidot.pop(entity_id, None)
+        r = self.a.get(entity_id)
+        if r is not None and nyt < r["voimassa_asti"] and not (r.get("tauko_asti") and nyt < r["tauko_asti"]):
+            if p is not None:
+                r["ajettu"], r["odotettu"], r["vapautettu"] = None, None, True
+                # 🔴 Alkuperäinen tila ei saa olla Poissa-lämpö: muuten aikataulun vanheneminen laskisi lämmön kotona olevalta.
+                if r.get("talteen") is None:
+                    r["talteen"] = p.get("talteen") or ({"hvac_mode": (laite or {}).get("tila"), "temperature": muistettu, "preset_mode": (laite or {}).get("preset_mode")}
+                                                        if muistettu is not None else None)
+            return [], True
+        if r is None and p is not None and p.get("talteen"):      # aikataulu päättyi pidon aikana: tila ennen aikataulua takaisin
+            return [x for x in self._palauta(entity_id, p["talteen"]) if laite is None or self._tarpeen(x, laite)], True
+        return [], False
+
+    def vapauta_syy(self, syy, laite_fn, nyt):
+        """Kaikki tämän syyn pidot päättyvät (koti on Kotona, mutta pito jäi: termostaatilla ei ollut muistettavaa lämpöä). → toimet."""
+        toimet = []
+        for eid in [e for e, p in self.pidot.items() if p["syy"] == syy]:
+            toimet += self.vapauta(eid, None, laite_fn(eid), nyt)[0]
+        return toimet
+
+    def _pitojen_kasin_muutokset(self, nyt, laite_fn):
+        """Käyttäjän oma muutos pidon aikana: pito päättyy, aikataulu tauolle 2 h. Laite, joka ei koskaan noudattanut pitoa, ei laukaise tätä."""
+        for eid in list(self.pidot):
+            p, laite = self.pidot[eid], laite_fn(eid)
+            t = (laite or {}).get("temperature")
+            if laite is None or laite.get("tila") in (None, "unavailable", "unknown") or isinstance(t, bool) or not isinstance(t, (int, float)):
+                continue
+            if abs(float(t) - p["tavoite"]) <= TOLERANSSI_C:
+                p["vahvistettu"] = True
+            elif p["vahvistettu"] and nyt - p["aika"] >= ARMAHDUS_S:
+                del self.pidot[eid]
+                r = self.a.get(eid)
+                if r is not None:
+                    r["tauko_asti"], r["tauko_syy"] = nyt + TAUKO_S, "kasin_muutos"
+                    r["talteen"], r["odotettu"], r["ajettu"] = None, None, None
 
     # ── Pyynnöt ────────────────────────────────────────────────────────
 
@@ -136,8 +216,9 @@ class LammitysAikataulut:
         }
         return {"voimassa_asti": asti}
 
-    def poista(self, entity_id=None):
-        """Poista aikataulu (ilman entiteettiä kaikki). Palauttaa palautustoimet talteen otetuille laitteille."""
+    def poista(self, entity_id=None, suljettu=False):
+        """Poista aikataulu (ilman entiteettiä kaikki). Palauttaa palautustoimet talteen otetuille laitteille.
+        🔴 Pidossa olevaa laitetta ei palauteta (se nostaisi lämmön tyhjässä kodissa): talteen otettu tila siirtyy pidolle."""
         if entity_id is not None and (not isinstance(entity_id, str) or not ENTITY.match(entity_id)):
             raise LammitysVirhe("entiteetti_ei_kelpaa")
         kohteet = [entity_id] if entity_id else list(self.a)
@@ -145,8 +226,28 @@ class LammitysAikataulut:
         for eid in kohteet:
             r = self.a.pop(eid, None)
             if r is not None and r.get("talteen"):
-                toimet += self._palauta(eid, r["talteen"])
+                toimet += self._pois_pidossa(eid, r, suljettu)
         return toimet
+
+    def _pois_pidossa(self, eid, r, suljettu):
+        """Päättyvän aikataulun palautustoimet. Pidossa: ei toimia, ja alkuperäinen tila jää pidolle vapautusta varten."""
+        p = self.pidot.get(eid)
+        if p is not None and r.get("talteen") and not p.get("talteen"):
+            p["talteen"] = r["talteen"]
+        return [] if p is not None or suljettu or not r.get("talteen") else self._palauta(eid, r["talteen"])
+
+    @staticmethod
+    def _tarpeen(toimi, laite):
+        """Onko komento tarpeen, vai onko laite jo siinä tilassa? (Vapautuksen jälkeen: ei turhia komentoja.)"""
+        laji, _eid, arvo = toimi
+        if laji == "lampo":
+            t = laite.get("temperature")
+            return not (isinstance(t, (int, float)) and not isinstance(t, bool) and abs(float(t) - float(arvo)) <= TOLERANSSI_C)
+        if laji == "hvac":
+            return laite.get("tila") != arvo and not (arvo != "off" and laite.get("tila") in LAMMIN_TILAT)
+        if laji == "preset":
+            return laite.get("preset_mode") != arvo
+        return True
 
     # ── Ajo ────────────────────────────────────────────────────────────
 
@@ -236,14 +337,24 @@ class LammitysAikataulut:
                 o["preset"] = arvo
         return o if len(o) > 1 else None
 
-    def tick(self, nyt, laite_fn):
-        """Aja aikataulut. `laite_fn(entity_id)` → laitekuvaus tai None. Palauttaa toimet (ja päivittää talteen/ajettu/virhe/tauko)."""
+    def tick(self, nyt, laite_fn, suljettu=False):
+        """Aja aikataulut. `laite_fn(entity_id)` → laitekuvaus tai None. Palauttaa toimet (ja päivittää talteen/ajettu/virhe/tauko).
+        `suljettu` = suljettu paikka omistaa lämmön: jokainen aikataulu on pidossa."""
         toimet = []
+        self._pitojen_kasin_muutokset(nyt, laite_fn)
         for eid in list(self.a):
             r = self.a[eid]
+            pidossa = suljettu or eid in self.pidot
             if nyt >= r["voimassa_asti"]:        # 🔴 vanheni → palautus talteen otettuun tilaan, aikataulu pois (käsin-muutoksen jälkeen ei talteen otettua tilaa)
-                toimet += self._palauta(eid, r["talteen"]) if r.get("talteen") else []
+                toimet += self._pois_pidossa(eid, r, suljettu)
                 del self.a[eid]
+                continue
+            if pidossa:                          # 🔴 Poissa tai suljettu paikka: ei komentoja eikä käsin-muutoksen tulkintaa aikataulun arvosta
+                if r.get("tauko_asti") and nyt >= r["tauko_asti"]:
+                    r["tauko_asti"], r["tauko_syy"] = None, None
+                r["ajettu"], r["odotettu"] = None, None
+                if suljettu:
+                    r["vapautettu"] = True       # avattaessa: ei komentoa, jos laite on jo jakson tilassa
                 continue
             # 🔴 Käsin-ohitus: tauko jatkuu tai päättyy; muuten tarkista, onko käyttäjä muuttanut laitetta komennon jälkeen
             if r.get("tauko_asti"):
@@ -274,6 +385,8 @@ class LammitysAikataulut:
             r["ajettu"] = i
             r["virhe"] = syy
             r["odotettu"] = self._odotettu(eid, r["jaksot"][i], uudet, nyt)
+            if r.pop("vapautettu", False):       # pito päättyi juuri: vain ne komennot, jotka muuttavat jotain
+                uudet = [x for x in uudet if self._tarpeen(x, laite)]
             toimet += uudet
         return toimet
 
@@ -287,7 +400,7 @@ class LammitysAikataulut:
                 ulos[avain] = round(float(v), 1)
         return ulos
 
-    def kuvaus(self, nyt, laite_fn=None):
+    def kuvaus(self, nyt, laite_fn=None, suljettu=False):
         """`lammitys_aikataulu_tila`: aikataulut ja kullakin menossa oleva jakso. Ei tunnisteita.
         `laite_fn` annettuna mukaan tulevat laitteen mitattu lämpö (`laite_c`) ja laitteen tavoite (`laite_tavoite_c`): Klevra Home tallentaa ne tarkastukseen."""
         ulos = []
@@ -299,6 +412,8 @@ class LammitysAikataulut:
                 "nyt": None if j is None else {"alku": iso(j["alku"]), "tila": j["tila"], "tavoite": j["tavoite"]},
                 **({"viimeisin_virhe": r["virhe"]} if r.get("virhe") else {}),
                 **({"tauko_asti": iso(r["tauko_asti"]), "tauko_syy": r.get("tauko_syy") or "kasin_muutos"} if r.get("tauko_asti") and nyt < r["tauko_asti"] else {}),
+                # Pito: aikataulu odottaa, koska koti on Poissa tai paikka on suljettu. Ei ole käsin-ohitus.
+                **({"pito": {"syy": self.pidot[eid]["syy"], "alkaen": iso(self.pidot[eid]["alkaen"])}} if eid in self.pidot else {"pito": {"syy": "suljettu", "alkaen": None}} if suljettu else {}),
                 **(self._mitattu(laite_fn(eid)) if laite_fn is not None else {}),
             })
         return {"aikataulut": ulos}

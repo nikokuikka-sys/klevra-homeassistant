@@ -2,6 +2,8 @@
 
 Tila tallennetaan `.storage/klevra.lammitys`-varastoon, joten aikataulu ja talteen otettu alkuperäinen tila säilyvät HA:n
 uudelleenkäynnistyksen yli. Kierros 30 s välein: jakson vaihtuessa komento, vanhenemisessa palautus. Lokiin vain entiteetti, tila ja tavoite.
+Pito (30.12.2026): Kotona/Poissa (kotipoissa.py) kutsuu `pida`, kun se laskee lämmön, ja `vapauta`, kun koti palaa. Suljettu paikka (paikkatila.py)
+pitää jokaisen aikataulun. Pidon aikana täältä ei lähde yhtään komentoa.
 """
 from datetime import timedelta
 import logging
@@ -62,13 +64,36 @@ class LammitysHallinta:
         return {"voimassa_asti": tulos["voimassa_asti"], **self.kuvaus()}
 
     async def poista(self, entity_id=None):
-        toimet = self.a.poista(entity_id)
+        toimet = self.a.poista(entity_id, self._suljettu())
         await self._tee(toimet)
         await self.tallenna()
         return {"poistettu": True}
 
     def kuvaus(self):
-        return self.a.kuvaus(time.time(), self.laite)
+        return self.a.kuvaus(time.time(), self.laite, self._suljettu())
+
+    # ── Pito (kotipoissa.py) ───────────────────────────────────────────
+
+    def _suljettu(self):
+        """Suljettu paikka omistaa lämmön: aikataulu ei ohjaa, kunnes paikka avataan."""
+        p = self.hass.data.get("klevra_paikka_tila")
+        return p is not None and bool(p.lampo_varattu())
+
+    async def pida(self, entity_id, syy, tavoite):
+        """Termostaatti pitoon ennen kuin Kotona/Poissa laskee lämmön. → pidettävä lämpö (laitteen rajoissa, vähintään 5 °C) tai None (ei pitoa).
+        Levylle ENNEN komentoa: uudelleenkäynnistys heti laskun jälkeen ei saa jättää aikataulua nostamaan lämpöä."""
+        t = self.a.pida(entity_id, syy, tavoite, self.laite(entity_id), time.time())
+        if t is not None:
+            await self.tallenna()
+            _LOGGER.info("lämmitys %s pidossa (%s) %s", entity_id, syy, t)
+        return t
+
+    async def vapauta(self, entity_id, muistettu=None):
+        """Pito päättyy (koti palasi tai esilämmitys). True = aikataulu tai talteen otettu tila hoitaa lämmön: kutsuja ei lähetä omaa komentoaan."""
+        toimet, hoidettu = self.a.vapauta(entity_id, muistettu, self.laite(entity_id), time.time())
+        await self._tee(toimet)
+        await self._aja()
+        return hoidettu
 
     # ── Ajo ────────────────────────────────────────────────────────────
 
@@ -76,7 +101,12 @@ class LammitysHallinta:
         await self._aja()
 
     async def _aja(self):
-        toimet = self.a.tick(time.time(), self.laite)
+        nyt = time.time()
+        # Koti on Kotona, mutta Poissa-pito jäi: termostaatilla ei ollut muistettavaa lämpöä, jolloin Kotona/Poissa ei palauta mitään eikä vapauta pitoa.
+        kp = getattr(self.hass.data.get("klevra_kotipoissa"), "k", None)
+        if self.a.pidot and getattr(kp, "tila", None) == "kotona":
+            await self._tee(self.a.vapauta_syy("poissa", self.laite, nyt))
+        toimet = self.a.tick(nyt, self.laite, self._suljettu())
         await self._tee(toimet)
         await self.tallenna()
 
