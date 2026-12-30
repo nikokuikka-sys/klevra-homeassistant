@@ -2,7 +2,14 @@
 
 Tila `.storage/klevra.skene_ajastus`-varastoon: joukko, kuittaukset ja viimeksi tarkistettu hetki säilyvät uudelleenkäynnistyksen yli.
 Kierros 20 s välein. Lokiin vain tilanteen tunnus, hetki ja tulos (ei laitteita, ei sijaintia).
+
+🔴 Komento ei ole vielä tulos (Niko 30.12.2026: «valot eivät ole menneet tilanteen takia päälle»). Home Assistant kuittaa käskyn myös valolle, joka on
+   «unavailable», eikä mitään tapahdu. Siksi ajon jälkeen katsotaan, vaihtoiko laite tilaansa:
+   · vaiti jäänyt laite saa saman käskyn kerran uudelleen; jos se ei vieläkään vastaa, ajon syyksi tulee `laite_ei_vastaa`
+   · poissa ollut laite saa käskyn kerran, kun se palaa (enintään POISSA_S), ellei tilanteelle ole alkanut uutta ajoa
+   · laite, jonka tila vaihtui ajon alettua, on vastannut: asukkaan tai liikeohjauksen sammuttamaa valoa ei sytytetä uudelleen.
 """
+import asyncio
 from datetime import timedelta
 import logging
 import time
@@ -16,6 +23,23 @@ from .skeneajastus import SkeneAjastus, SkeneVirhe, sijainti_ok, suunnittele, tu
 
 _LOGGER = logging.getLogger(__name__)
 SKENE_AVAIN = "klevra_skene_ajastus"
+VASTAUS_S = 5.0                  # näin kauan laitteen odotetaan kertovan uuden tilansa
+POISSA_S, POISSA_VALI_S = 180.0, 2.0
+SULJETTU = ("unavailable", "unknown")
+TARKISTETTAVAT = ("light", "switch", "fan", "input_boolean")
+
+
+async def _nuku(s):
+    """Odotus (testit korvaavat tämän: pysäytetyllä kellolla uni ei pääty)."""
+    await asyncio.sleep(s)
+
+
+def tavoite(dom, palv, data):
+    """(entity_id, «on» | «off») käskylle, jonka tulos näkyy laitteen tilasta. Muille None: tulosta ei voi tarkistaa."""
+    eid = data.get("entity_id")
+    if dom not in TARKISTETTAVAT or palv not in ("turn_on", "turn_off") or not isinstance(eid, str):
+        return None
+    return eid, "on" if palv == "turn_on" else "off"
 
 
 class SkeneHa:
@@ -25,6 +49,8 @@ class SkeneHa:
         self.a = SkeneAjastus()
         self._purut = []
         self._ajossa = False
+        self._vuoro = {}             # tilanteen id → viimeisin ajo: vanhan ajon myöhästynyt käsky ei kumoa uutta
+        self._taustat = set()
         self.kuuntelijat = []        # sensor.py: joukko tai ajo muuttui
         from .tilanneautomaatio_ha import TilanneAutomaatiot
 
@@ -57,6 +83,9 @@ class SkeneHa:
         for p in self._purut:
             p()
         self._purut = []
+        for x in list(self._taustat):
+            x.cancel()
+        self._taustat.clear()
         self.automaatiot.lopeta()
 
     def sijainti(self):
@@ -137,18 +166,81 @@ class SkeneHa:
             _LOGGER.info("skene-ajastus: musiikki ei onnistunut (%s)", type(x).__name__)
             return False
 
+    def _poissa(self, eid):
+        s = self.hass.states.get(eid)
+        return s is not None and s.state in SULJETTU
+
+    async def _vaiti(self, tav, alku, idt):
+        """Laitteet, jotka eivät ole pyydetyssä tilassa eivätkä ole vaihtaneet tilaansa ajon alettua. Laite ilman tilaa jää pois: siitä ei tiedetä mitään."""
+        def vaiti(x):
+            s = self.hass.states.get(x)
+            return s is not None and s.state != tav[x][0] and (s.state in SULJETTU or s.last_changed < alku)
+
+        jaljella = {x for x in idt if vaiti(x)}
+        for _ in range(int(VASTAUS_S / 0.1)):
+            if not jaljella:
+                break
+            await _nuku(0.1)
+            jaljella = {x for x in jaljella if vaiti(x)}
+        return jaljella
+
+    async def _varmista(self, tav, alku):
+        """Vaiti jäänyt laite saa käskyn kerran uudelleen. Palauttaa ne, jotka eivät vastanneet sittenkään."""
+        vaiti = await self._vaiti(tav, alku, tav)
+        uudet = [x for x in vaiti if not self._poissa(x)]          # poissa olevalle käsky ei tee mitään: `_kun_palaa`
+        for x in uudet:
+            try:
+                await suojatut.kutsu(self.hass, *tav[x][1], blocking=True)
+            except Exception:  # noqa: BLE001
+                pass
+        if uudet:
+            _LOGGER.info("skene-ajastus: %d laitetta ei vastannut, käsky annettiin uudelleen", len(uudet))
+            vaiti = (vaiti - set(uudet)) | await self._vaiti(tav, alku, uudet)
+        return vaiti
+
+    async def _kun_palaa(self, tunnus, vuoro, poissa):
+        """Poissa ollut laite (esim. Home Assistant käynnistyi juuri) saa käskyn kerran, kun se palaa. 🔴 Ei, jos tilanteelle on alkanut uusi ajo."""
+        for _ in range(int(POISSA_S / POISSA_VALI_S)):
+            await _nuku(POISSA_VALI_S)
+            if self._vuoro.get(tunnus) is not vuoro or not poissa:
+                return
+            for x in [x for x in poissa if not self._poissa(x)]:
+                tila, kutsu = poissa.pop(x)
+                s = self.hass.states.get(x)
+                if s is None or s.state == tila:
+                    continue
+                try:
+                    await suojatut.kutsu(self.hass, *kutsu, blocking=True)
+                    _LOGGER.info("skene-ajastus %s: palannut laite sai käskyn", tunnus)
+                except Exception:  # noqa: BLE001
+                    pass
+
     async def _ajaa_era(self, e):
         kutsut, ohitetut = suunnittele(e["toiminnot"], set(e["ohita"]))
         ok = virhe = 0
         aani = self.hass.async_create_task(self._musiikki(e)) if e.get("musiikki") else None
+        vuoro = self._vuoro[str(e["id"])] = object()
+        alku, tav = dt_util.utcnow(), {}
         for dom, palv, data in kutsut:
+            t = tavoite(dom, palv, data)
+            if t is not None:
+                tav.pop(t[0], None)                  # viimeinen käsky ratkaisee
             try:
                 await suojatut.kutsu(self.hass, dom, palv, data, blocking=True)
                 ok += 1
+                if t is not None:
+                    tav[t[0]] = (t[1], (dom, palv, data))
             except suojatut.SuojattuVirhe as x:      # 🧊 HALLINTA 127: ohitus, ei vika
                 ohitetut += [(eid, suojatut.SYY) for eid in x.estetyt]
             except Exception:  # noqa: BLE001
                 virhe += 1
+        vaiti = await self._varmista(tav, alku)
+        ok, virhe = ok - len(vaiti), virhe + len(vaiti)
+        poissa = {x: tav[x] for x in vaiti if self._poissa(x)}
+        if poissa and self._purut:
+            tausta = self.hass.async_create_background_task(self._kun_palaa(str(e["id"]), vuoro, poissa), "klevra_tilanne_palaava")
+            self._taustat.add(tausta)
+            tausta.add_done_callback(self._taustat.discard)
         if aani is not None:
             soi = await aani
             ok, virhe = ok + soi, virhe + (not soi)
