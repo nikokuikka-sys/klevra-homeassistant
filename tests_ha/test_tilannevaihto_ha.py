@@ -460,3 +460,113 @@ async def test_muun_laitteen_painallus_ei_peru_varmistusta(hass, elokuva):
     assert len(t.k._varmistus) == 1
     await t.k._palvelu(N(data={"saanto": "kohde_y", "teko": "vaihto", "entity_id": t.b}, context=None))
     assert not t.k._varmistus
+
+
+# ── Sarjat: jokainen painallus näkyy (Niko 30.12.2026 klo 16.43: «ei se käännä sitä tilannetta») ──
+
+ILTA = [115, 255, 255, 153, 128, 128]            # kuusi valoa eri huoneissa, kirkkaudet 0–255
+
+
+@pytest.fixture
+async def ilta(hass, elokuva):
+    """Painikkeen tilanne sytyttää kuusi valoa, ja ajastus on jo sytyttänyt ne."""
+    from homeassistant.helpers import entity_registry as er
+
+    t = elokuva
+    t.v = [t.a, t.b]
+    for n in ("k", "l", "m", "n"):
+        e = er.async_get(hass).async_get_or_create("light", "testi", "muu_" + n, suggested_object_id="muu_" + n)
+        t.aseta(e.entity_id, "off", supported_color_modes=["brightness"])
+        t.v.append(e.entity_id)
+    t.k.tilanteet["7"]["toiminnot"] = [{"entity_id": e, "kyky": "kirkkaus", "arvo": round(k / 2.55)} for e, k in zip(t.v, ILTA)]
+    for e, k in zip(t.v, ILTA):
+        t.aseta(e, "on", brightness=k)
+    t.kuva = lambda: [(t.tila(e), taso(t, e) if t.tila(e) == "on" else 0) for e in t.v]
+    return t
+
+
+def nakyi(ennen, jalkeen):
+    """Asukas huomaa painalluksen: jokin valo syttyi tai sammui, tai yli puolet valoista vaihtoi kirkkautta."""
+    return any(a[0] != b[0] for a, b in zip(ennen, jalkeen)) or sum(abs(a[1] - b[1]) > K_VARA for a, b in zip(ennen, jalkeen)) * 2 > len(ennen)
+
+
+K_VARA = TV.KIRKKAUSVARA
+
+
+async def sarja(t, n=5, paina=None):
+    ulos, kuva = [], t.kuva()
+    for _ in range(n):
+        v = await (paina or t.paina)()
+        ulos.append((v, nakyi(kuva, t.kuva())))
+        kuva = t.kuva()
+    return ulos
+
+
+async def test_sarja_yksi_valo_himmennetty_muualla(ilta):
+    """🔴 Ennen: tilanne, palautus, tilanne, palautus, eikä yksikään valo syttynyt tai sammunut. Painallus vain korjasi yhden valon kirkkauden ja himmensi sen taas."""
+    t = ilta
+    t.aseta(t.v[5], "on", brightness=40)
+    s = await sarja(t)
+    assert [v for v, _n in s] == [TV.SAMMUTUS, TV.TILANNE, TV.PALAUTUS, TV.TILANNE, TV.PALAUTUS] and all(n for _v, n in s), s
+    assert all(x == "off" for x, _k in t.kuva())
+
+
+@pytest.mark.parametrize("poikkeavia", [1, 2, 3])
+async def test_sarja_pelkka_kirkkauden_palautus_ei_ole_painalluksen_tulos(ilta, poikkeavia):
+    """Kuudesta valosta 1–3 on eri kirkkaudessa. Kaksi peräkkäistä painallusta ei koskaan jää pelkäksi muutaman valon kirkkauden vaihdoksi."""
+    t = ilta
+    for e in t.v[:poikkeavia]:
+        t.aseta(e, "on", brightness=30)
+    s = await sarja(t, 6)
+    assert all(a[1] or b[1] for a, b in zip(s, s[1:])), s
+    assert TV.SAMMUTUS in [v for v, _n in s[:2]], s
+
+
+async def test_sarja_kaksi_valoa_toinen_eri_kirkkaudessa(elokuva):
+    """Kahdesta valosta toinen poikkeaa: tilanne ajetaan, ja seuraava painallus sammuttaa eikä palauta yhden valon kirkkautta."""
+    t = elokuva
+    t.k.tilanteet[next(iter(t.k.tilanteet))]["toiminnot"] = [{"entity_id": e, "kyky": "kirkkaus", "arvo": 60} for e in (t.a, t.b)]
+    t.aseta(t.a, "on", brightness=153), t.aseta(t.b, "on", brightness=40)
+    assert await t.paina() == TV.TILANNE and taso(t, t.b) == 153
+    assert await t.paina() == TV.SAMMUTUS and t.kaksi() == ("off", "off")
+    assert await t.paina() == TV.TILANNE and await t.paina() == TV.PALAUTUS and t.kaksi() == ("off", "off")
+
+
+async def test_sarja_liikevalo_sammutti_osan(ilta):
+    """Liikeohjaus sammutti kaksi valoa: painallus sytyttää ne, seuraava sammuttaa ne, eikä muihin kosketa."""
+    t = ilta
+    t.aseta(t.v[0], "off"), t.aseta(t.v[1], "off")
+    s = await sarja(t, 4)
+    assert s == [(TV.TILANNE, True), (TV.PALAUTUS, True), (TV.TILANNE, True), (TV.PALAUTUS, True)], s
+    assert [x for x, _k in t.kuva()] == ["off", "off", "on", "on", "on", "on"]
+
+
+async def test_sarja_leffa_himmentaa_taysilla_palavat(ilta):
+    """Valot palavat täysillä, tilanne on 20 %: ensimmäinen painallus himmentää, toinen palauttaa täydet."""
+    t = ilta
+    t.k.tilanteet[next(iter(t.k.tilanteet))]["toiminnot"] = [{"entity_id": e, "kyky": "kirkkaus", "arvo": 20} for e in t.v]
+    for e in t.v:
+        t.aseta(e, "on", brightness=255)
+    s = await sarja(t, 4)
+    assert s == [(TV.TILANNE, True), (TV.PALAUTUS, True), (TV.TILANNE, True), (TV.PALAUTUS, True)] and {k for _x, k in t.kuva()} == {255}, s
+
+
+async def test_sarja_kaksi_tilannetta_samoissa_valoissa(ilta):
+    """Ilta vasemmalla ja Leffa oikealla samoihin valoihin: kumpikin painike vaihtaa aina jotain näkyvää, eikä toisen muisti sotke toista."""
+    t = ilta
+    await leffa(t, nimi="Oikea → Leffa", laukaisimet=[t.l("oikea", "aja")], tilanne="8", tilanteen_sisalto={"nimi": "Leffa", "toiminnot": [{"entity_id": e, "kyky": "kirkkaus", "arvo": 20} for e in t.v]})
+
+    async def paina(nappi):
+        await t.nappi(nappi)
+        for x, _omat in list(t.k._varmistus.values()):
+            await asyncio.wait([x])
+        await valmis(t.hass)
+        return next(v for k, v in reversed(list(t.k.tulokset.items())))["vaikutus"]
+
+    ulos, kuva = [], t.kuva()
+    for nappi in ("oikea", "oikea", "oikea", "vasen", "oikea", "vasen", "vasen", "vasen"):
+        v = await paina(nappi)
+        ulos.append((nappi, v, nakyi(kuva, t.kuva())))
+        kuva = t.kuva()
+    assert all(n for _p, _v, n in ulos), ulos
+    assert [v for _p, v, _n in ulos[:5]] == [TV.TILANNE, TV.PALAUTUS, TV.TILANNE, TV.TILANNE, TV.TILANNE], ulos
