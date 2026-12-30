@@ -563,3 +563,43 @@ async def test_laite_jolla_on_vain_heat_cool_kaynnistyy_samaan_tilaan(koti):
     assert koti.komennot == [("set_hvac_mode", T, "heat_cool"), ("set_temperature", T, 17.0)]
     await koti.kulu(4 * H)
     assert koti.hass.states.get(T).state == "heat_cool" and len(koti.komennot) == 2
+
+
+# ── Yhdessä palvelimen komentojonon kanssa ───────────────────────────────────
+
+async def test_pito_ei_odota_palvelimen_komentojonoa_ja_sovelluksen_komento_on_kayttajan_muutos(koti):
+    """Palvelimen komento toiselle termostaatille on jumissa hitaassa laitteessa. Poissa-lasku ja lämmityksen käynnistys eivät odota sitä.
+    Sovelluksesta annettu lämpö pidossa olevalle termostaatille toteutuu, ja aikataulu kohtelee sitä käyttäjän omana muutoksena."""
+    import asyncio
+
+    from custom_components.klevra import Klevrasilta
+
+    silta = N(hass=koti.hass, suodatin=None)
+    vapauta, oikea = asyncio.Event(), koti.tottelee
+
+    await koti.aikataulu(jaksot=POIS)
+    await koti.kulu(300)
+    koti.hass.services.async_remove("climate", "set_preset_mode")
+
+    async def hidas(_c):
+        await vapauta.wait()
+
+    koti.hass.services.async_register("climate", "set_preset_mode", hidas)
+    koti.termostaatti(T2, 20.0, preset_modes=["none", "eco"], preset_mode="none")
+    await Klevrasilta._aja_komento(silta, {"palvelu": "climate.set_preset_mode", "entiteetti": T2, "tiedot": {"preset_mode": "eco"}})
+    await Klevrasilta._aja_komento(silta, {"palvelu": "climate.set_temperature", "entiteetti": T2, "tiedot": {"temperature": 19}})
+    koti.komennot.clear()
+    await asyncio.wait_for(koti.kp.kasin("poissa"), 2)                      # ei jää odottamaan jumissa olevaa komentoa
+    await asyncio.sleep(0.05)
+    assert koti.komennot[:2] == [("set_hvac_mode", T, "heat"), ("set_temperature", T, 17.0)] and koti.lampo(T2) == 20.0
+    assert (koti.hass.states.get(T).state, koti.lampo()) == ("heat", 17.0) and set(koti.hass.data["klevra_komentojono"]) == {T2}
+    vapauta.set()                                                           # (testin oma odotus async_block_till_done jäisi muuten jumiin)
+    await koti.hass.async_block_till_done()
+    assert koti.lampo(T2) == 19.0                                           # jonossa ollut toinen komento toteutui ensimmäisen jälkeen
+    await koti.kulu(600)
+    await Klevrasilta._aja_komento(silta, {"palvelu": "climate.set_temperature", "entiteetti": T, "tiedot": {"temperature": 20}})
+    await asyncio.sleep(0.05)
+    assert koti.lampo() == 20.0
+    await koti.kulu(300)
+    assert koti.rivi()["tauko_syy"] == "kasin_muutos" and "pito" not in koti.rivi() and koti.lampo() == 20.0
+    assert koti.hass.data["klevra_komentojono"] == {} and koti.tottelee is oikea
