@@ -385,13 +385,14 @@ async def valot(koti, monkeypatch):
     koti.kuuro, koti.jalkeen, koti.kaskyt = set(), {}, []
 
     def kasky(c, tila):
-        e = c.data["entity_id"]
-        koti.kaskyt.append((e, tila))
-        if e in koti.kuuro or koti.hass.states.get(e).state == "unavailable":
-            return
-        koti.hass.states.async_set(e, tila)
-        if e in koti.jalkeen:
-            koti.hass.states.async_set(e, koti.jalkeen[e])
+        idt = c.data["entity_id"]
+        for e in [idt] if isinstance(idt, str) else idt:
+            koti.kaskyt.append((e, tila))
+            if e in koti.kuuro or koti.hass.states.get(e).state == "unavailable":
+                continue
+            koti.hass.states.async_set(e, tila, context=c.context)
+            if e in koti.jalkeen:
+                koti.hass.states.async_set(e, koti.jalkeen[e])
 
     koti.hass.services.async_register("light", "turn_on", lambda c: kasky(c, "on"))
     koti.hass.services.async_register("light", "turn_off", lambda c: kasky(c, "off"))
@@ -492,3 +493,84 @@ async def test_lopeta_peruu_odottavan_kaskyn(valot):
         for _ in range(200):
             await asyncio.sleep(0)
     assert odottava.cancelled() and k_.tila(VALO) == "off" and len(k_.kaskyt) == n and not k_.skene._taustat
+
+
+# ── Mikä sammutti voimassa olevan tilanteen valon (Niko 30.12.2026: «valot sammui vaikka en painanut mitään») ──
+
+LIIKE = "binary_sensor.makuu_liike"
+SAMMUTUS = {"id": "klevra_pliikevalo1_pois", "alias": "Makuuhuone (sammutus)", "trigger": [{"platform": "state", "entity_id": LIIKE, "to": "off"}], "condition": [], "action": [{"service": "light.turn_off", "target": {"entity_id": VALO}}]}
+MUU = {"id": "oma_yo", "alias": "Yövalot pois", "trigger": [{"platform": "state", "entity_id": "input_boolean.yo", "to": "on"}], "condition": [], "action": [{"service": "light.turn_off", "target": {"entity_id": TOINEN}}]}
+
+
+@pytest.fixture
+async def ilta(valot):
+    """Tilanne on ajettu ja voimassa, ja kodissa on liikevalon sammutusautomaatio."""
+    k_ = valot
+    k_.hass.states.async_set(LIIKE, "on", {"device_class": "occupancy"})
+    k_.hass.states.async_set("input_boolean.yo", "off")
+    await k_.ha_muokkaa(lambda rivit: rivit.extend([SAMMUTUS, MUU]))
+    await aika(k_, 23, "06:45:00")
+    assert k_.tila(VALO) == "on" and (await k_.rivi())["poikkeamat"] == []
+    return k_
+
+
+async def test_liiketunnistimen_sammuttama_valo_kerrotaan_syineen(ilta):
+    k_ = ilta
+    k_.hass.states.async_set(LIIKE, "off", {"device_class": "occupancy"})        # huone tyhjeni: liikevalon sammutus laukeaa
+    await k_.hass.async_block_till_done()
+    p = (await k_.rivi())["poikkeamat"]
+    assert k_.tila(VALO) == "off" and len(p) == 1
+    assert p[0]["entity_id"] == VALO and p[0]["tila"] == "off" and p[0]["syy"] == "liike" and p[0]["automaatio"] == "Makuuhuone (sammutus)" and p[0]["aika"].startswith("2026-12-23T06:45")
+    k_.hass.states.async_set(LIIKE, "on", {"device_class": "occupancy"})
+    k_.hass.states.async_set(LIIKE, "off", {"device_class": "occupancy"})        # automaatio laukeaa uudelleen: syy säilyy
+    await k_.hass.async_block_till_done()
+    assert (await k_.rivi())["poikkeamat"][0]["syy"] == "liike"
+    k_.hass.states.async_set(VALO, "on")
+    await k_.hass.async_block_till_done()
+    assert (await k_.rivi())["poikkeamat"] == [], "valo on taas tilanteen tilassa"
+
+
+async def test_muu_automaatio_kayttaja_ja_tuntematon_eivat_ole_liiketta(ilta):
+    """🔴 Ei arvata: vain liiketunnistimeen viittaava automaatio on «liike»."""
+    from homeassistant.core import Context
+
+    k_ = ilta
+    k_.hass.states.async_set("input_boolean.yo", "on")
+    await k_.hass.async_block_till_done()
+    k_.hass.states.async_set(VALO, "off", context=Context(user_id="abc"))
+    await k_.hass.async_block_till_done()
+    p = {x["entity_id"]: x for x in (await k_.rivi())["poikkeamat"]}
+    assert p[TOINEN]["syy"] == "automaatio" and p[TOINEN]["automaatio"] == "Yövalot pois" and p[VALO]["syy"] == "kayttaja" and p[VALO]["automaatio"] is None
+    k_.hass.states.async_set(VALO, "on"), k_.hass.states.async_set(VALO, "off")   # seinäkytkin: ei käyttäjää eikä automaatiota
+    await k_.hass.async_block_till_done()
+    p = {x["entity_id"]: x for x in (await k_.rivi())["poikkeamat"]}
+    assert p[VALO]["syy"] is None and p[VALO]["aika"]
+
+
+async def test_poikkeamia_vain_voimassa_olevalle_tilanteelle(ilta):
+    k_ = ilta
+    k_.hass.states.async_set(VALO, "unavailable")
+    await k_.hass.async_block_till_done()
+    assert (await k_.rivi())["poikkeamat"] == [], "poissa oleva valo ei ole poikkeama"
+    k_.hass.states.async_set(VALO, "off")
+    await k_.hass.async_block_till_done()
+    assert len((await k_.rivi())["poikkeamat"]) == 1
+    await k_.hass.services.async_call("klevra", "aja_tilanne", {"tilanne": "41", "hetki": "loppu", "laukaisin": "kasin"}, blocking=True)      # tilanne päättyi
+    await k_.hass.async_block_till_done()
+    assert (await k_.rivi())["poikkeamat"] == [] and not k_.skene._seuratut and not k_.skene._syyt
+    k_.hass.states.async_set(LIIKE, "off", {"device_class": "occupancy"})
+    await k_.hass.async_block_till_done()
+    assert not k_.skene._syyt
+
+
+async def test_uudelleenkaynnistyksen_jalkeen_poikkeama_nakyy_ilman_syyta(ilta):
+    k_ = ilta
+    k_.hass.states.async_set(LIIKE, "off", {"device_class": "occupancy"})
+    await k_.hass.async_block_till_done()
+    k_.skene.lopeta()
+    uusi = k_.hass.data[SKENE_AVAIN] = SkeneHa(k_.hass)
+    await uusi.lataa()
+    await k_.hass.async_block_till_done()
+    k_.skene = uusi
+    p = (await k_.rivi())["poikkeamat"]
+    assert len(p) == 1 and p[0]["entity_id"] == VALO and p[0]["syy"] is None and VALO in uusi._seuratut
