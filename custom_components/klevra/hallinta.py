@@ -2499,6 +2499,21 @@ class Hallinta:
             raise Hylatty("vain_omistaja")
         return {"lampopumppu_tiedot": lampopumpputiedot_ha.hae(self.hass)}
 
+    async def _seuranta_tilasto(self, tiedot):
+        """📊 Lämpöpumpun ja ilmanvaihdon seurannan tuntitilasto: monta anturia yhdellä haulla (seurantatilasto.py). Vain luku tallentimesta,
+        ei komentoa laitteelle. 🔴 Jakamaton ja puuttuva laite näyttävät samalta (`puuttuu`). Virheestä vain syykoodi."""
+        from . import seurantatilasto as S, seurantatilasto_ha as SH
+
+        try:
+            return {"seuranta_tilasto": await SH.hae(self.hass, tiedot.get("alku"), tiedot.get("loppu"), tiedot.get("entiteetit"), time.time(),
+                                                     lambda eid: self.jaettu is None or self.jaettu(eid))}
+        except SH.Liikaa:
+            raise Hylatty("liikaa") from None
+        except (S.TilastoVirhe, SH.EiSaatavilla) as e:
+            raise Hylatty(str(e)) from None
+        except Exception:  # noqa: BLE001  tilastorajapinta vaihtelee Home Assistantin versioittain
+            raise Hylatty("virhe") from None
+
     async def _ha_historia(self, tiedot):
         """🪵 HALLINTA 103 (Kehittäjäloki, Niko 20.12.2026): HA:n historia ja logbook samoille entiteeteille ja aikavälille kuin palvelimen loki.
         Vain luku, ei tallenneta. 🔴 Vain jaetut entiteetit (jaettu koti); kelvoton tai jakamaton pudotetaan, ei yhtään kelvollista → virhe."""
