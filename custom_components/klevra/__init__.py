@@ -518,6 +518,15 @@ async def _kaynnista_merkinta(hass, entry):
         entry.async_on_unload(ryhmavahti.hae(hass).lopeta)
     except Exception as e:  # noqa: BLE001
         _LOGGER.warning("Klevra: yhteissoiton seuranta ei käynnistynyt (%s)", type(e).__name__)
+    # 🔗 Asukkaan kaiutinryhmä takaisin katkon ja uudelleenkäynnistyksen jälkeen (ryhmamuisti.py). Virhe ei saa estää käynnistystä.
+    try:
+        from . import ryhmamuisti
+
+        ryhmamuisti.hae(hass).lopeta()                  # merkinnän uudelleenlataus: vanhat kuuntelijat pois
+        await ryhmamuisti.hae(hass).kaynnista()
+        entry.async_on_unload(ryhmamuisti.hae(hass).lopeta)
+    except Exception as e:  # noqa: BLE001
+        _LOGGER.warning("Klevra: kaiutinryhmien muisti ei käynnistynyt (%s)", type(e).__name__)
     # 🧖 Milloin sauna on lämmin (saunaoppi_ha.py): vain lukee mittaria ja kuuluttaa. Ennen antureita. Virhe ei saa estää käynnistystä.
     try:
         from .saunaoppi_ha import AVAIN as SAUNA_AVAIN, SaunaOppi
