@@ -395,16 +395,29 @@ class KytkinKohteet:
                 return vaikutus
             if self._palohalytys() and any(p != "turn_off" and self._on_puhallin(e) for p, e in laitteet):
                 raise K.KohdeVirhe("palohalytys")          # 🔥 savu ei saa levitä
+            valokuvat = {s.entity_id: self._tilakuva(s) for s in map(self.hass.states.get, tav) if s is not None and s.state == "on" and self._himmea_haittaa(s.entity_id)}
+            if self._halytys() and any(self._himmenisi(tav[e], k) for e, k in valokuvat.items()):
+                raise K.KohdeVirhe("halytys_valot")        # 🚨 palo, vuoto tai murto: tilanne ei sammuta eikä himmennä valoja
             # Toinen tilanne samoihin valoihin: aiemman painikkeen tilanne ei ole enää voimassa, vaikka valot palavat yhä
             self.ennen = {k: m for k, m in self.ennen.items() if k == tunnus or m.get("sammutus") or not set(tav) & set(m.get("kohteet") or [x["id"] for x in m["laitteet"]])}
             if palauta:
                 await self._muista_edellinen(tunnus, laitteet, mika, tav)
             alku = dt_util.utcnow()
             try:
-                if tilanne is None:
-                    await suojatut.kutsu(self.hass, kohde.split(".", 1)[0], "turn_on", {"entity_id": kohde}, blocking=True, context=ctx)
-                else:
-                    await self._aja_tilanne(tilanne, sis, musiikki, ctx)
+                virhe = None
+                try:
+                    if tilanne is None:
+                        await suojatut.kutsu(self.hass, kohde.split(".", 1)[0], "turn_on", {"entity_id": kohde}, blocking=True, context=ctx)
+                    else:
+                        await self._aja_tilanne(tilanne, sis, musiikki, ctx)
+                except Exception as e:  # noqa: BLE001 – vastaamaton laite tai musiikki ei saa estää valojen palautusta hälytyksessä
+                    virhe = e
+                if self._halytys() and (muuttuneet := {e: k for e, k in valokuvat.items() if self._himmenisi(tav[e], k)}):
+                    # 🚨 Hälytys alkoi kesken tilanteen: sammutetut ja himmennetyt valot takaisin
+                    await asyncio.gather(*(self._halytysvalo(e, k, ctx) for e, k in muuttuneet.items()), return_exceptions=True)
+                    raise K.KohdeVirhe("halytys_valot") from virhe
+                if virhe is not None:
+                    raise virhe
             finally:
                 if tunnus in self.ennen:
                     self.ennen[tunnus]["aika"] = time.time()          # vasta nyt komennot on annettu: valojen tila voi tulla vielä myöhemmin
@@ -432,10 +445,21 @@ class KytkinKohteet:
         if not paalle:
             self.ajastukset.pop(kohde, None)
 
+    def _himmea_haittaa(self, e):
+        """Valo tai valoksi merkitty kytkin. Puhaltimen saa aina sammuttaa."""
+        return self._on_valo(e) and not self._on_puhallin(e)
+
+    @staticmethod
+    def _himmenisi(t, kuva):
+        """Sammuttaisiko tai himmentäisikö tilanne nyt palavan valon."""
+        return t["tila"] == "off" or t["kirkkaus"] is not None and (kuva.get("kirkkaus") or 255) - t["kirkkaus"] > TV.KIRKKAUSVARA
+
     async def _aja_tilanne(self, tilanne, sis, musiikki, ctx):
         aani = self.hass.async_create_task(self._musiikkiin(lambda o: o.tilanne_aja(tilanne, musiikki))) if musiikki else None
         virhe = 0
         for dom, palv, data in sis:
+            if palv == "turn_off" and self._himmea_haittaa(data["entity_id"]) and self._halytys():
+                continue                            # hälytys alkoi kesken: loput valot jäävät palamaan
             try:
                 await suojatut.kutsu(self.hass, dom, palv, data, blocking=True, context=ctx)
             except Exception:  # noqa: BLE001 – yksi vastaamaton laite ei jätä muita ohjaamatta

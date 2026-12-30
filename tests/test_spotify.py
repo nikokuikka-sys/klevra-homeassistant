@@ -35,6 +35,8 @@ F = LIITOS = "0123456789abcdef0123456789abcdef"
     *[("config/providers/save", {"provider_domain": d, "instance_id": i, "values": v}, saa) for d, i, v, saa in (
         ("spotify_connect", "spotify_connect", {"connected_players": ["a"]}, True), ("spotify_connect", "spotify_connect--Ab1", {"connected_players": ["a"]}, True),
         ("spotify", "spotify_connect", {"connected_players": ["a"]}, False), ("spotify_connect", "spotify--a", {"connected_players": ["a"]}, False),
+        ("spotify_connect", "spotify_connect", {"publish_name_template": "player"}, True), ("spotify_connect", "spotify_connect", {"connected_players": ["a"], "publish_name_template": "player"}, True),
+        ("spotify_connect", "spotify_connect", {"publish_name_template": "player_mass"}, False), ("spotify_connect", "spotify_connect", {}, False), ("spotify", "spotify--a", {"publish_name_template": "player"}, False),
         ("spotify_connect", "spotify_connect", {"connected_players": []}, False), ("spotify_connect", "spotify_connect", {"connected_players": [1]}, False),
         ("spotify_connect", "spotify_connect", {"connected_players": ["a"], "enabled": False}, False), ("spotify_connect", "spotify_connect", {"enabled": False}, False))],
     *[("config/flows/submit", {"flow_id": F, "values": v}, saa) for v, saa in (({"backend": "soloist"}, True), ({"backend": "go_librespot"}, False),

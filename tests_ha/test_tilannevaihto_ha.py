@@ -220,6 +220,97 @@ async def test_kesken_alkanut_halytys_palauttaa_valot(hass, elokuva):
     assert t.tulos()["syy"] == "halytys_valot" and t.kaksi() == ("on", "on") and t.muisti()["laitteet"]
 
 
+HALYTYKSET = {
+    "palo": ("klevra_paloturva", lambda: N(p=N(aktiivinen=True, asetukset={"valot": False}))),
+    "vuoto": ("klevra_paloturva", lambda: N(p=N(aktiivinen=False, vuodot={"binary_sensor.x": {}}, asetukset={}))),
+    "murto": ("klevra_halytin", lambda: N(h=N(vaihe="halytys")))}
+
+
+def pimea(t, **kirkas):
+    """Tilanne «Yö»: ensimmäinen valo pois, toinen `kirkas` mukaan."""
+    t.k.tilanteet[next(iter(t.k.tilanteet))]["toiminnot"] = [{"entity_id": t.a, "kyky": "onoff", "arvo": False}, {"entity_id": t.b, **(kirkas or {"kyky": "onoff", "arvo": True})}]
+
+
+@pytest.mark.parametrize("laji", HALYTYKSET)
+async def test_ensimmainen_ajo_ei_sammuta_halytyksessa(hass, elokuva, laji):
+    """🚨 Myös ensimmäinen painallus: palo, vuoto tai murto. Mitään ei muisteta, joten hälytyksen jälkeen painike toimii alusta."""
+    t = elokuva
+    pimea(t)
+    t.aseta(t.a, "on", brightness=200)
+    avain, h = HALYTYKSET[laji]
+    hass.data[avain] = h()
+    t.kutsut.clear()
+    await t.paina()
+    assert t.tulos()["syy"] == "halytys_valot" and t.kaksi() == ("on", "off") and not t.kutsut and not t.k.ennen
+    hass.data.pop(avain)
+    assert await t.paina() == TV.TILANNE and t.kaksi() == ("off", "on")
+
+
+async def test_halytyksessa_ei_himmenneta_mutta_saa_sytyttaa(hass, elokuva):
+    t = elokuva
+    pimea(t, kyky="kirkkaus", arvo=10)
+    t.k.tilanteet[next(iter(t.k.tilanteet))]["toiminnot"].pop(0)
+    t.aseta(t.b, "on", brightness=250)
+    avain, h = HALYTYKSET["vuoto"]
+    hass.data[avain] = h()
+    t.kutsut.clear()
+    await t.paina()
+    assert t.tulos()["syy"] == "halytys_valot" and not t.kutsut and taso(t, t.b) == 250
+    t.aseta(t.b, "off")
+    assert await t.paina() == TV.TILANNE and t.tila(t.b) == "on", "pimeään huoneeseen saa valon"
+
+
+async def test_halytys_alkaa_kesken_ensimmaisen_ajon(hass, elokuva):
+    t = elokuva
+    t.k.tilanteet[next(iter(t.k.tilanteet))]["toiminnot"] = [{"entity_id": e, "kyky": "onoff", "arvo": False} for e in (t.a, t.b)]
+    t.aseta(t.a, "on", brightness=200), t.aseta(t.b, "on", brightness=90)
+    aito = hass.services.async_services_internal()["light"]["turn_off"].job.target
+
+    async def syttyy(call):
+        await aito(call)
+        hass.data["klevra_paloturva"] = N(p=N(aktiivinen=True, asetukset={"valot": False}))
+    hass.services.async_register("light", "turn_off", syttyy)
+    t.kutsut.clear()
+    await t.paina()
+    assert t.tulos()["syy"] == "halytys_valot" and t.kaksi() == ("on", "on") and taso(t, t.a) == 200 and t.kutsut.count((t.b, "turn_off")) == 0
+
+
+@pytest.mark.parametrize("vika", ["valo", "musiikki"])
+async def test_halytys_kesken_ja_osa_epaonnistuu(hass, elokuva, monkeypatch, vika):
+    """🔴 a1260 30.12.2026: virhe ohitti palautuksen, ja sammutettu valo jäi pimeäksi hälytyksen ajaksi."""
+    t = elokuva
+    t.k.tilanteet[next(iter(t.k.tilanteet))]["toiminnot"] = [{"entity_id": e, "kyky": "onoff", "arvo": False} for e in (t.a, t.b)]
+    t.aseta(t.a, "on", brightness=200), t.aseta(t.b, "on", brightness=90)
+    aito, aja, halyttaa = hass.services.async_services_internal()["light"]["turn_off"].job.target, t.k._aja_tilanne, [True]
+
+    async def syttyy(call):
+        await aito(call)
+        if halyttaa[0]:
+            hass.data["klevra_paloturva"] = N(p=N(aktiivinen=True, asetukset={"valot": False}))
+
+    async def virheeseen(*x):
+        await aja(*x)
+        raise K.KohdeVirhe("osa_ei_vastannut" if vika == "valo" else "musiikki_ei_alkanut", vaikutus=TV.EI_VASTANNUT)
+    hass.services.async_register("light", "turn_off", syttyy)
+    monkeypatch.setattr(t.k, "_aja_tilanne", virheeseen)
+    await t.paina()
+    assert t.tulos()["syy"] == "halytys_valot" and t.kaksi() == ("on", "on") and taso(t, t.a) == 200
+    hass.data.pop("klevra_paloturva")
+    halyttaa[0] = False
+    t.k.ennen.clear()
+    await t.paina()
+    assert t.tulos()["syy"] == ("osa_ei_vastannut" if vika == "valo" else "musiikki_ei_alkanut"), "ilman hälytystä virhe kerrotaan"
+
+
+async def test_puhaltimen_saa_sammuttaa_palossa(hass, elokuva):
+    t = elokuva
+    t.k.tilanteet["7"] = {"nimi": "Yö", "toiminnot": [{"entity_id": PUH, "kyky": "onoff", "arvo": False}]}
+    hass.data["klevra_paloturva"] = N(p=N(aktiivinen=True, asetukset={"valot": True}))
+    t.aseta(PUH, "on")
+    await t.paina()
+    assert t.tila(PUH) == "off" and t.tulos()["ok"], t.tulos()
+
+
 async def test_toisen_painikkeen_tilanne_valissa(hass, elokuva):
     """Kaksi tilannepainiketta samoihin valoihin: valot palavat yhä, mutta ensimmäisen tilanne ei ole enää voimassa."""
     t = elokuva
