@@ -1852,7 +1852,17 @@ class Hallinta:
         from homeassistant.helpers import device_registry
 
         dr = device_registry.async_get(self.hass)
-        return [d.id for d in laiterekisteri.kaikki_laitteet(self.hass, dr) if d.area_id == alue_id]
+        idt = [d.id for d in laiterekisteri.kaikki_laitteet(self.hass, dr) if d.area_id == alue_id]
+        # 🔴 HA 2026.12: Shellyn kanava on alilaite, jota päälaitteiden haku ei palauta. Kanava on omassa huoneessaan tai perii emon huoneen
+        # (sama sääntö kuin havainnoissa, laitetunnus.laitteen_alue_id). Tästä luetaan vain, minkä laitteiden entiteetit lähetetään heti.
+        try:
+            for emo in list(idt):
+                idt += [x.id for x in laiterekisteri.osalaitteet(self.hass, dr, emo) if not x.area_id]
+            hae = getattr(device_registry, "async_entries_for_area", None)
+            idt += [d.id for d in hae(dr, alue_id)] if hae is not None else []
+        except Exception as e:  # noqa: BLE001 — kanavat näkyvät silloin seuraavalla havaintokierroksella kuten ennen
+            _LOGGER.warning("Klevra: huoneen kanavia ei saatu (%s)", type(e).__name__)
+        return list(dict.fromkeys(idt))
 
     # ── 🏠 Laitehallinta ja alueet (1.20.0, Niko 14.12.2026, HA-aukkojen kohta 2) ──────────
 

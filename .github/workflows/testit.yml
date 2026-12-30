@@ -37,3 +37,4 @@ jobs:
       - run: python -m pytest tests_ha/test_http_vahvistus_ha.py -p tests_ha.ha_uusi -c tests_ha/pytest.ini -q
       # Päivityksen varaus: Shellyn kanava on alilaite vasta uudessa Home Assistantissa, joten vanha versio ohittaa ne testit.
       - run: python -m pytest tests_ha/test_paivitysvaraus_ha.py -p tests_ha.ha_uusi -c tests_ha/pytest.ini -q
+      - run: python -m pytest tests_ha/test_alueen_laitteet_ha.py -p tests_ha.ha_uusi -c tests_ha/pytest.ini -q
