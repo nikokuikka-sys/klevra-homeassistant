@@ -12,6 +12,11 @@ Ajetaan KODISSA (toimii ilman sovellusta ja nettikatkossa), tarkistus 5 min väl
   · Yksi kerrallaan: seuraava vasta, kun edellinen on valmis ja laite/HA palannut. Järjestys: laitteet, sovellukset,
     Klevra, Home Assistant (uudelleenkäynnistys viimeisenä).
   · Varmuuskopio ennen HA:n ja sovellusten päivitystä, jos kohde tukee sitä.
+  · 🔒 Laiteohjelmisto ei päivity laitteeseen, jota Klevra Home tai Varttivahti ohjaa tai joka on käytössä (30.12.2026): sama tarkistus kuin
+    «Päivitä kaikki» -erässä (hallinta.Hallinta._varaus) ja lisäksi yön käyttösääntö, jossa epäselvä rele jää väliin. Kodin omat ohjaukset luetaan
+    kodin levyltä, joten tämä toimii ilman nettiä; palvelimen lista on se, jonka koti on saanut «Päivitä kaikki» -pyynnöissä (`varatut`, rivi säilyy 30 vrk).
+    Tarkistus tehdään uudelleen juuri ennen komentoa. Ohitettu laite ja syy näkyvät lokissa ja kuvauksen kentässä `ohitetut`; seuraava laite
+    saa vuoron samalla kierroksella. 🔴 Virhe tarkistuksessa = ei päivitetä.
   · Epäonnistunut versio ei yritä uudelleen automaattisesti (`epaonnistuneet`), ja siitä tulee ilmoitus heti.
   · Yön onnistuneet kootaan yhdeksi ilmoitukseksi ikkunan päätyttyä: «Päivitetty yöllä: Sauna lämpötila 1.8.99 → 2.0.3, …».
   · Ennen HA:n uudelleenkäynnistystä Klevraan lähtee `paivitys_kaynnistys`, jolloin palvelin ilmoittaa, jos koti ei palaa
@@ -31,10 +36,13 @@ Ajetaan KODISSA (toimii ilman sovellusta ja nettikatkossa), tarkistus 5 min väl
 from __future__ import annotations
 
 import itertools
+import logging
 import re
 import time
 
 from .paloturvasaannot import PALO_LUOKAT, VUOTO_LUOKAT
+
+_LOGGER = logging.getLogger(__name__)
 
 AUTO_AVAIN = "klevra_autopaivitys"
 KLEVRA_ENTITEETTI = "update.klevra_home"
@@ -57,6 +65,10 @@ AIKARAJA_S = 45 * 60
 #: Kun asennus ei enää ole käynnissä eikä versio vaihtunut, odotetaan vielä tämän verran (laite käynnistyy uudelleen).
 PALUU_S = 10 * 60
 LOKI_MAX = 50
+#: Yöllä ohitettuja laitteita näytetään enintään näin monta (uusimmat).
+OHITETTUJA_MAX = 50
+#: Palvelimen `varatut`-listan rivi pysyy voimassa näin kauan viimeisestä kerrasta, kun palvelin lähetti sen.
+VARATUT_SAILYTYS_S = 30 * 86400
 #: HACS-reitin uudelleenkäynnistys: viive asennuksesta, lykkäysväli esteen aikana ja enimmäislykkäys (sen jälkeen ei käynnistetä).
 #: ⚡ Heti-päivitys: näin kauan hallintatehtävän valmistumisesta tai käyttäjän komennosta pitää olla hiljaista.
 HETI_HILJAA_S = 120
@@ -339,7 +351,8 @@ class AutoPaivitys:
         self.hass = hass
         self._varasto = Store(hass, 1, "klevra.autopaivitys")
         self.asetukset = asetukset()
-        self.tila = {"nahty": {}, "epaonnistuneet": {}, "kesken": None, "yo": [], "loki": []}
+        # varatut: palvelimelta saatu lista {aika, lista, nahty} tai None (ei koskaan saatu). ohitetut: entiteetti → {nimi, versio, syy, aika}.
+        self.tila = {"nahty": {}, "epaonnistuneet": {}, "kesken": None, "yo": [], "loki": [], "varatut": None, "ohitetut": {}}
         self.ilmoitukset = []
         self.viimeisin_este = []
         self._purut = []
@@ -355,6 +368,8 @@ class AutoPaivitys:
         self.tila["kesken"] = d.get("kesken") if isinstance(d.get("kesken"), dict) else None
         for k in ("yo", "loki"):
             self.tila[k] = d.get(k) if isinstance(d.get(k), list) else []
+        self.tila["varatut"] = d.get("varatut")      # sellaisenaan: rikkinäinen lista ei ole «ei varattuja» (`_varaus`)
+        self.tila["ohitetut"] = d.get("ohitetut") if isinstance(d.get("ohitetut"), dict) else {}
 
     async def tallenna(self):
         await self._varasto.async_save({"asetukset": self.asetukset, **self.tila})
@@ -372,13 +387,66 @@ class AutoPaivitys:
         self._purut = []
 
     def kuvaus(self):
+        ohitetut = sorted(({"entiteetti": e, **x} for e, x in (self.tila.get("ohitetut") or {}).items() if isinstance(x, dict)),
+                          key=lambda x: -(x.get("aika") or 0))[:OHITETTUJA_MAX]
         return {"asetukset": self.asetukset, "kesken": self.tila["kesken"], "epaonnistuneet": self.tila["epaonnistuneet"],
-                "loki": list(reversed(self.tila["loki"][-20:])), "esteet": self.viimeisin_este}
+                "loki": list(reversed(self.tila["loki"][-20:])), "esteet": self.viimeisin_este, "ohitetut": ohitetut}
 
     async def aseta(self, d):
         self.asetukset = asetukset(d, self.asetukset)
         await self.tallenna()
         return self.kuvaus()
+
+    async def muista_varatut(self, varatut: dict):
+        """Palvelimen `varatut` talteen («Päivitä kaikki» -pyynnöstä, hallinta._paivita_kaikki): yö ajetaan myös ilman nettiä.
+        🔴 Lista on omistajakohtainen, ja samassa kodissa voi olla kaksi omistajaa: uusi lista ei siksi pyyhi vanhaa, vaan rivi poistuu vasta, kun
+        sitä ei ole nähty VARATUT_SAILYTYS_S:ään. Liika ohitus on turvallinen (laitteen oma Päivitä-nappi toimii), puuttuva ei."""
+        nyt, vanha = int(_nyt()), self.tila.get("varatut")
+        ok = isinstance(vanha, dict) and isinstance(vanha.get("lista"), dict) and isinstance(vanha.get("nahty"), dict)
+        nahty = {e: t for e, t in (vanha["nahty"].items() if ok else ()) if e in vanha["lista"] and isinstance(t, (int, float)) and 0 <= nyt - t < VARATUT_SAILYTYS_S}
+        nahty.update(dict.fromkeys(varatut, nyt))
+        self.tila["varatut"] = {"aika": nyt, "lista": {e: varatut.get(e) or vanha["lista"][e] for e in nahty}, "nahty": nahty}
+        await self.tallenna()
+
+    def _varaus(self, r) -> str | None:
+        """🔒 Miksi laitetta ei päivitetä yöllä; None = vapaa. Sama tarkistus kuin «Päivitä kaikki» + yön käyttösääntö (hallinta.Hallinta._varaus).
+        🔴 FAIL-CLOSED: tarkistuksen virhe tai lukukelvoton lista ohittaa laitteen."""
+        from . import paivitystulos as PT
+        from .hallinta import Hallinta
+
+        try:
+            v = self.tila.get("varatut")
+            if v is not None and not (isinstance(v, dict) and PT.varatut_kelpaa(v.get("lista"))):
+                return "varaus_ei_tiedossa"
+            return Hallinta(self.hass)._varaus(r, v["lista"] if v else {}, yo=True)
+        except Exception as e:  # noqa: BLE001
+            _LOGGER.warning("Klevra: yöpäivityksen varausta ei voitu tarkistaa (%s)", type(e).__name__)
+            return "varaus_ei_tiedossa"
+
+    def _ohita(self, r, syy):
+        """Ohitettu laite ja syy muistiin ja lokiin. Sama laite, versio ja syy kirjataan lokiin vain kerran."""
+        e, versio = r["entiteetti"], str(r.get("uusin"))
+        ohitetut = self.tila.setdefault("ohitetut", {})
+        vanha = ohitetut.get(e)
+        if not isinstance(vanha, dict) or (vanha.get("versio"), vanha.get("syy")) != (versio, syy):
+            _LOGGER.info("Klevra: yöpäivitys ohitti laitteen %s (%s): %s", r.get("laite") or r.get("nimi") or e, e, syy)
+            ohitetut[e] = {"nimi": str(r.get("laite") or r.get("nimi") or e)[:80], "versio": versio, "syy": syy, "aika": int(_nyt())}
+
+    def _vapaa(self, rivit, a, nyt, heti, sisalla):
+        """Seuraava päivitettävä rivi, jota mikään ei varaa. Varattu laiteohjelmisto ohitetaan syineen, ja vuoro siirtyy seuraavalle."""
+        # Muisti seuraa tilannetta: laite, jolle päivitystä ei enää tarjota (asennettu käsin tai uusi versio), ei jää listalle.
+        tarjolla = {r["entiteetti"]: str(r.get("uusin")) for r in rivit if r.get("saatavilla")}
+        self.tila["ohitetut"] = {e: x for e, x in (self.tila.get("ohitetut") or {}).items() if isinstance(x, dict) and tarjolla.get(e) == x.get("versio")}
+        while True:
+            valinta = seuraava(rivit, a, self.tila, nyt, heti=heti, sisalla=sisalla)
+            if valinta is None or valinta[1] != "laite":
+                return valinta
+            syy = self._varaus(valinta[0])
+            if syy is None:
+                self.tila["ohitetut"].pop(valinta[0]["entiteetti"], None)
+                return valinta
+            self._ohita(valinta[0], syy)
+            rivit = [r for r in rivit if r is not valinta[0]]
 
     def _kirjaa(self, x, tulos_):
         self.tila["loki"] = (self.tila["loki"] + [{**x, "tulos": tulos_, "valmis": int(_nyt())}])[-LOKI_MAX:]
@@ -452,7 +520,7 @@ class AutoPaivitys:
         if self.viimeisin_este or self.tila["kesken"] is not None:
             await self.tallenna()
             return
-        valinta = seuraava(rivit, a, self.tila, nyt, heti=heti, sisalla=sisalla)
+        valinta = self._vapaa(rivit, a, nyt, heti, sisalla)
         if valinta is None:
             await self.tallenna()
             return
@@ -475,6 +543,13 @@ class AutoPaivitys:
 
         st = getattr(getattr(self.hass, "states", None), "get", lambda e: None)(r["entiteetti"])
         if estetty_paivitys(self.hass, r["entiteetti"], st.attributes.get("latest_version") if st is not None else r["uusin"]):
+            self.tila["kesken"] = None
+            await self.tallenna()
+            return
+        # 🔒 Varaus UUDELLEEN juuri ennen komentoa: rele on voinut mennä päälle tai ohjaus alkaa tallennuksen aikana. Synkroninen, mitään ei ehdi väliin.
+        syy = self._varaus(r) if lk == "laite" else None
+        if syy is not None:
+            self._ohita(r, syy)
             self.tila["kesken"] = None
             await self.tallenna()
             return
