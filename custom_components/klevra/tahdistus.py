@@ -60,6 +60,7 @@ MITTAUKSIA = 20
 MITTAUS_IKA_S = 7 * 86400
 
 VIRHEET = {
+    "epaonnistui": ("Mittaus ei onnistunut.", "Yritä hetken päästä uudelleen."),
     "kuulutus": ("Kuulutus keskeytti mittauksen.", "Yritä hetken päästä uudelleen."),
     "halytys": ("Hälytys keskeytti mittauksen.", "Kaiuttimet ovat taas käytössä. Aloita alusta, kun hälytys on ohi."),
     "palohalytys": ("Palohälytys on käynnissä.", "Mittaus on lopetettu. Yritä uudelleen, kun hälytys on ohi."),
@@ -103,6 +104,17 @@ ESTON_SELITE = {                    # sama syy yhden kaiuttimen kohdalle, kun mu
     "ryhman_johtaja": "Kaiutin johtaa soivaa ryhmää.", "mykistetty": VIRHEET["mykistetty"][0], "ei_yhteytta": VIRHEET["ei_yhteytta"][0],
     "ei_vaimennu": "Kaiutinta ei saatu hiljaiseksi muiden mittauksen ajaksi.", "ei_kelpaa": "Kaiutin ei tue mittausta.", "yhteys_vaihtuu": "Kaiuttimen yhteys oli juuri vaihtumassa.",
 }
+# Music Assistantin kieltäytyminen, joka ei koske nimettyä kaiutinta: (viesti, ohje)
+YLEINEN_SYY = {
+    "ryhman_johtaja": ("Yksi kaiuttimista johtaa soivaa ryhmää.", "Pysäytä musiikki ja yritä uudelleen."),
+    "ei_vaimennu": ("Yhtä kaiuttimista ei saatu hiljaiseksi.", "Mittaa kaiuttimet kaksi kerrallaan. Näin näet, mikä niistä estää mittauksen."),
+    "mykistetty": ("Yksi kaiuttimista on mykistetty tai sen äänenvoimakkuus on 0.", "Nosta äänenvoimakkuutta ja yritä uudelleen."),
+    "ei_kelpaa": ("Yksi kaiuttimista ei tue mittausta.", "Mittaa kaiuttimet kaksi kerrallaan. Näin näet, mikä niistä estää mittauksen."),
+    "yhteys_vaihtuu": ("Yhden kaiuttimen yhteys oli juuri vaihtumassa.", "Odota minuutti ja yritä uudelleen."),
+    "ei_yhteytta": ("Yhteen kaiuttimista ei saatu yhteyttä.", "Tarkista, että kaikissa valituissa kaiuttimissa on virta."),
+    "varattu": ("Yksi kaiuttimista soittaa juuri nyt.", "Pysäytä musiikki ja yritä uudelleen."),
+    "istunto": ("Music Assistantissa on jo toinen mittaus käynnissä.", "Lopeta se tai odota muutama minuutti ja yritä uudelleen."),
+}
 MITTAAMATTA = ("ei_kuulu", "vaihtelee", "muuttui")     # puhelimen syyt kaiuttimelle, jonka tulos ei kelpaa
 
 # ── Puhtaat funktiot ─────────────────────────────────────────────────────
@@ -115,6 +127,20 @@ def johtajat(soittimet):
         if jasenet and p.get("playback_state") in ("playing", "paused"):
             ulos[pid] = jasenet
     return ulos
+
+
+def yleinen_syy(tekninen, klevran_oma):
+    """(viesti, ohje) virheelle, jonka estävää kaiutinta ei tunneta. Tuntemattomasta näkyy virhekoodi: tyyppi ja numero, ei virheen tekstiä (siinä voi olla nimi)."""
+    if tekninen["tunnus"] in YLEINEN_SYY:
+        return YLEINEN_SYY[tekninen["tunnus"]]
+    koodi = " ".join(str(x) for x in (tekninen["tyyppi"], tekninen["error_code"]) if x is not None)
+    if klevran_oma:
+        viesti = "Mittaus pysähtyi Klevran omaan virheeseen."
+    elif tekninen["komento"] == "sendspin/calibration/start_session":
+        viesti = "Music Assistant ei aloittanut mittausta."
+    else:
+        viesti = "Music Assistant hylkäsi mittauksen komennon."
+    return viesti, f"Yritä uudelleen. Jos sama toistuu, ilmoita virhekoodi: {koodi}."
 
 
 def estajat(virhe, soittimet):
@@ -434,7 +460,7 @@ class Tahdistus:
             syy = "sammui"
             raise
         except Exception as e:  # noqa: BLE001 — sovellus saa aina vastauksen; virheen tekstissä voi olla soittimen nimi
-            esto = e
+            syy, esto = self._pyynto or "epaonnistui", e   # `syy` on tässä jo None hälytystarkistuksen jäljiltä
             _LOGGER.warning("Klevra: kaiuttimien mittaus ei onnistunut (%s)", type(e).__name__)
         finally:
             i["tila"] = "lopettaa"
@@ -509,8 +535,12 @@ class Tahdistus:
                 paate = "eivät päässeet" if len(estaneet) > 1 else "ei päässyt"
                 ulos = {"koodi": "kaiutin_esti", "viesti": f"{nimet} {paate} mukaan mittaukseen.", "ohje": ESTON_OHJE.get(tekninen["tunnus"], VIRHEET["kaiutin_esti"][1]),
                         "estaneet": [e for pid in estaneet if (e := self._eid(pid))]}
+            elif koodi == "epaonnistui" and tekninen:
+                ulos["viesti"], ulos["ohje"] = yleinen_syy(tekninen, False)
         else:
             tekninen = {"komento": None, "tyyppi": type(esto).__name__, "error_code": None, "tunnus": None} if esto is not None else None
+            if koodi == "epaonnistui" and tekninen:
+                ulos["viesti"], ulos["ohje"] = yleinen_syy(tekninen, True)
         return {**ulos, "tekninen": tekninen} if tekninen else ulos
 
     async def _kaynnista_kaikki(self, i, soittimet):
