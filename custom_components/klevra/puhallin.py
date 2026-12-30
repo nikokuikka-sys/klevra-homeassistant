@@ -20,7 +20,7 @@ from homeassistant.helpers.event import async_call_later, async_track_state_chan
 from homeassistant.helpers.storage import Store
 
 from .oppiva import AsetusVirhe, Oppiva, asetukset, profiili_nimesta, profiilit_sovellukselle
-from . import komentokonteksti, kytkinkohteet, puhallinhistoria, suojatut
+from . import anturituoreus, komentokonteksti, kytkinkohteet, puhallinhistoria, suojatut
 
 PUHALLIN_AVAIN = "klevra_puhaltimet"
 PUHALLIN_DOMAINIT = ("switch", "fan", "light", "input_boolean")
@@ -116,6 +116,7 @@ class OppivatPuhaltimet:
         # Muu kuin ohjaus (odotus, käsin sammutus, jo päällä) omana listanaan: vanha sovellus näyttäisi ne ohjauslokissa virheinä.
         self.huomiot = {}         # id → [{aika, laji, syy, viesti}]
         self._odottaa = {}        # id → [[tavoite, asti]]: omat komennot, joiden tilailmoitus ei ole vielä tullut (vanhin ensin)
+        self._vaiti = {}          # id → hetki, jolloin kosteusanturi viimeksi kuului (sovelluksessa «Anturi ei kuulu»)
         self._odotti = {}         # id → mitä odotettiin viimeksi (kirjataan vain muutos)
 
     # ── Varasto ──────────────────────────────────────────────────────────────
@@ -135,6 +136,8 @@ class OppivatPuhaltimet:
             self.loki[pid] = [x for x in (r.get("loki") or []) if isinstance(x, dict)][-LOKI_MAX:]
             self.huomiot[pid] = [x for x in (r.get("huomiot") or []) if isinstance(x, dict)][-LOKI_MAX:]
             o = self.oppivat[pid]
+            if isinstance(r.get("vaiti"), (int, float)):      # uudelleenkäynnistys ei kirjaa samaa katkoa uudelleen
+                self._vaiti[pid] = r["vaiti"]
             self._odotti[pid] = o.tila if o.tila in ("sauna", "tauko") else None   # uudelleenkäynnistys ei kirjaa samaa uudelleen
             nyt = time.time()
             self._odottaa[pid] = [[x[0], nyt + VAHVISTUS_S] for x in (r.get("odottaa_vahvistusta") or [])
@@ -150,7 +153,8 @@ class OppivatPuhaltimet:
         self._tallennettu = nyt
         await self._varasto.async_save({"puhaltimet": {
             pid: {**r, "tila": self.oppivat[pid].talteen(), "oma": self.omat.get(pid, False), "loki": self.loki.get(pid, []),
-                  "huomiot": self.huomiot.get(pid, []), "odottaa_vahvistusta": self._odottaa.get(pid, [])}
+                  "huomiot": self.huomiot.get(pid, []), "odottaa_vahvistusta": self._odottaa.get(pid, []),
+                  "vaiti": self._vaiti.get(pid)}
             for pid, r in self.data.items()}})
 
     # ── Hallinta ─────────────────────────────────────────────────────────────
@@ -167,10 +171,34 @@ class OppivatPuhaltimet:
         return {"id": pid, "nimi": r["nimi"], "puhallin": r["puhallin"], "kosteus_anturi": r["kosteus"],
                 "lampo_anturi": r.get("lampo"), "sauna_anturi": r.get("sauna_lampo"), "puhallin_paalla": (t.state == "on") if t is not None else None,
                 "puhallin_tila": t.state if t is not None else "puuttuu", "ohjausvirhe": self.ohjausvirheet.get(pid),
-                "klevra_kaynnisti": bool(self.omat.get(pid)),
+                "klevra_kaynnisti": bool(self.omat.get(pid)), "anturi": self._anturi(pid),
                 "kaynnisti": (self._kaynnisti.get(pid) or {}).get("teksti") if k.get("syy") == "kasin_paalle" and k.get("tila") in ("kay", "kuivaus") else None, "loki": list(reversed(self.loki.get(pid, [])[-30:])),
                 "huomiot": list(reversed(self.huomiot.get(pid, [])[-30:])),
                 **k, "profiili_ehdotus": ehdotus if ehdotus != k.get("profiili") else None}
+
+    def _anturi(self, pid):
+        """Kosteusanturin kuuluvuus sovellukselle: {tila: kuuluu | odotetaan | ei_kuulu, viimeksi}. None = anturia ei ole valittu."""
+        if not self.data[pid].get("kosteus"):
+            return None
+        if pid in self._vaiti:
+            return {"tila": "ei_kuulu", "viimeksi": int(self._vaiti[pid])}
+        return {"tila": "odotetaan" if self.oppivat[pid].anturi_vanha else "kuuluu", "viimeksi": None}
+
+    def _tuoreus(self, pid, kos):
+        """Kirjaa, kuuluuko kosteusanturi, ja palauttaa, saako sen lukemalla ohjata."""
+        t = anturituoreus.lue(self.hass, kos)
+        kelpaa = t is not None and not t["vanha"] and _luku(self.hass.states.get(kos)) is not None
+        if kelpaa:
+            if self._vaiti.pop(pid, None) is not None:
+                self._huomio(pid, "anturi_palasi", None, "Kosteusanturi kuuluu taas. Puhallin seuraa kosteutta.")
+        elif pid not in self._vaiti and anturituoreus.ei_kuulu(t):
+            self._vaiti[pid] = time.time() - t["ika_s"]
+            self._huomio(pid, "anturi_ei_kuulu", None, "Kosteusanturi ei kuulu, joten puhallin ei käynnisty itsestään kosteudesta. "
+                         "Tarkista anturin paristo ja laite, joka välittää sen Bluetooth-viestit.")
+        return kelpaa
+
+    def _lampotila(self, eid, raja):
+        return _lampo(self.hass.states.get(eid), raja) if anturituoreus.tuore(self.hass, eid) else None
 
     async def _alusta_historiasta(self, pid, kos):
         """72 h lukemat recorderista. Ei recorderia tai virhe → opitaan kuten ennen (ei kaadeta tallennusta)."""
@@ -187,7 +215,7 @@ class OppivatPuhaltimet:
                 if k is not None:
                     naytteet.append((st.last_changed.timestamp(), k))
             o = self.oppivat.get(pid)
-            if o is None or o.lokerot:      # poistettu tai ehti jo oppia omista lukemista
+            if o is None or o.lokerot or o.anturi_vanha:      # poistettu, anturi ei kuulu tai ehti jo oppia omista lukemista
                 return
             if o.alusta_historiasta(naytteet, time.time()) is not None:
                 await self.tallenna()
@@ -253,7 +281,7 @@ class OppivatPuhaltimet:
         if self.omat.get(pid):
             await self._ohjaa(pid, False)
         self.data.pop(pid); self.oppivat.pop(pid, None); self.omat.pop(pid, None)
-        self.huomiot.pop(pid, None); self._odotti.pop(pid, None); self._odottaa.pop(pid, None)
+        self._vaiti.pop(pid, None); self.huomiot.pop(pid, None); self._odotti.pop(pid, None); self._odottaa.pop(pid, None)
         for loppu in ("perustaso", "tila"):
             self.hass.states.async_remove(f"sensor.klevra_puhallin_{pid}_{loppu}")
         self._kuuntele()
@@ -396,7 +424,7 @@ class OppivatPuhaltimet:
         Muuten käynti päättyy: kuivana tavalliseen odotukseen, kosteana kuten asukkaan sammutus, jottei puhallin käynnisty heti uudelleen."""
         o, nyt = self.oppivat[pid], time.time()
         perus, _ = o.perustaso(nyt)
-        kostea = perus is not None and o.viimeisin is not None and o.viimeisin > perus + o.aset["pois_marginaali"]
+        kostea = perus is not None and not o.anturi_vanha and o.viimeisin is not None and o.viimeisin > perus + o.aset["pois_marginaali"]
         oma = o.tila in ("kay", "kuivaus", "sauna") and o.syy != "kasin_paalle"
         if jatkaa and (oma or kostea):
             if o.tila not in ("kay", "kuivaus", "sauna"):
@@ -461,16 +489,15 @@ class OppivatPuhaltimet:
             return
         o = self.oppivat[pid]
         kos = r.get("kosteus")
-        kosteus = None if (ajastettu or not kos) else _luku(self.hass.states.get(kos))
-        lampo = _lampo(self.hass.states.get(r["lampo"]), o.aset["sauna_raja"]) if r.get("lampo") else None
-        if ajastettu and o.viimeisin is None and kos:
-            kosteus = _luku(self.hass.states.get(kos))
+        luku = _luku(self.hass.states.get(kos)) if kos and self._tuoreus(pid, kos) else None
+        kosteus = luku if not ajastettu or o.viimeisin is None else None
+        lampo = self._lampotila(r["lampo"], o.aset["sauna_raja"]) if r.get("lampo") else None
         o.vyohyke = _vyohyke()
         o.sauna_anturi = bool(r.get("sauna_lampo"))
-        sauna = _lampo(self.hass.states.get(r["sauna_lampo"]), o.aset["sauna_raja"]) if r.get("sauna_lampo") else None
-        luku = _luku(self.hass.states.get(kos)) if kos else None
+        sauna = self._lampotila(r["sauna_lampo"], o.aset["sauna_raja"]) if r.get("sauna_lampo") else None
         if luku is not None and o.anturi_luettu(time.time()):
             kosteus = luku      # myös minuuttiajossa: harvan anturin seuraava lukema tarvitsee vertailukohdan
+        o.anturi_vanha = bool(kos) and luku is None
         toimi = o.havainto(time.time(), kosteus, lampo, sauna)
         self._kirjaa_odotus(pid)
         if o.ohitettu:
@@ -551,7 +578,7 @@ class OppivatPuhaltimet:
         """Odotus kirjataan alkaessaan: sauna, tauko, sekä hiljainen aika ja jäätymisraja, kun kosteus muuten käynnistäisi."""
         o = self.oppivat[pid]
         mita = o.tila if o.tila in ("sauna", "tauko") else None
-        if o.tila == "odottaa" and o.syy in ("hiljainen_aika", "jaatymisraja") and o.viimeisin is not None:
+        if o.tila == "odottaa" and o.syy in ("hiljainen_aika", "jaatymisraja") and o.viimeisin is not None and not o.anturi_vanha:
             perus, _ = o.perustaso(time.time())
             if perus is not None and o.viimeisin >= perus + o.aset["nousu"]:
                 mita = o.syy
@@ -700,4 +727,5 @@ class OppivatPuhaltimet:
                                     "kaynnistysraja": k["kaynnistysraja"], "icon": "mdi:water-percent"})
         self.hass.states.async_set(f"sensor.klevra_puhallin_{pid}_tila", k["tila"],
                                    {"friendly_name": f"{nimi} oppiva tila", "syy": k["syy"], "kosteus": k["kosteus"],
+                                    "anturi": (self._anturi(pid) or {}).get("tila"),
                                     "icon": "mdi:fan-auto", "klevra_puhallin": True})

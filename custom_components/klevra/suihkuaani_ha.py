@@ -11,7 +11,7 @@ import re
 import time
 from datetime import timedelta
 
-from . import peruutus, suojatut, tallennus
+from . import anturituoreus, peruutus, suojatut, tallennus
 from .oppiva import suihku_alkoi
 from .suihkuaani import HUONE_NOUSU, LUKEMA_S, NAYTTEET_S, OLETUS, SAUNA_JAAHTYY_S, SAUNA_KUUMA, SAUNA_NOUSU, TUORE_S, Ohjain, Saunavahti, Suihku, SuihkuaaniVirhe, asetukset, nousi
 
@@ -140,7 +140,7 @@ class SuihkuaaniHa:
         self._lampokierros()
 
     def _kosteus(self, eid, tila):
-        c = _luku(tila)
+        c = _luku(tila) if anturituoreus.tuore(self.hass, eid) else None      # vanha tai palautettu lukema ei kerro suihkusta
         if c is None:
             return
         nyt = self._kello()
@@ -153,7 +153,7 @@ class SuihkuaaniHa:
         self._lampokierros()
         self._saunakierros()
         for (anturi, tunnistus), s in self.suihkut.items():
-            if (c := _luku(self.hass.states.get(anturi))) is not None:
+            if (c := _luku(self.hass.states.get(anturi))) is not None and anturituoreus.tuore(self.hass, anturi):
                 s.arvioi(self._kello(), self._liike(anturi) if tunnistus == "liike" else None, c)
         self._ajasta()
 
@@ -225,13 +225,14 @@ class SuihkuaaniHa:
 
     def _lampolahde(self, eid, valittu):
         """paalla = kuuma, vielä lämmin tai lämpenee nopeasti. None = ei lukemaa. Valittu mittari, joka ei ole ilmoittanut tuntiin, voi olla jumissa."""
-        from homeassistant.util import dt
-
         from .puhallin import _lampo
 
         s = self.hass.states.get(eid)
         c = _lampo(s, SAUNA_KUUMA + 10)                                # jumiin jäänyt kuuma lukema = ei tietoa
-        ika = (dt.utcnow() - s.last_reported).total_seconds() if s is not None else None
+        tieto = anturituoreus.lue(self.hass, eid)
+        ika = tieto["ika_s"] if tieto is not None else None
+        if tieto is not None and tieto["ble"] and (tieto["vahintaan"] or tieto["vanha"] and not valittu):
+            c = None                                                   # palautettu lukema tai anturi, jota kukaan ei kuule
         vanha = valittu and c is not None and ika > LUKEMA_S
         if c is None or vanha:
             tila = None
@@ -442,7 +443,7 @@ class SuihkuaaniHa:
         ulos = []
         for s in self.hass.states.async_all("sensor"):
             if s.attributes.get("device_class") == "humidity" and not self._apuanturi(s.entity_id) and (jaettu is None or jaettu(s.entity_id)):
-                c = _luku(s)
+                c = _luku(s) if anturituoreus.tuore(self.hass, s.entity_id) else None
                 ulos.append({"id": s.entity_id, "nimi": str(s.attributes.get("friendly_name") or s.entity_id)[:80], "huone": self._huoneen_nimi(s.entity_id) or None,
                              "kosteus": round(c) if c is not None else None, "liike": bool(self.liikeanturit(s.entity_id))})
         return sorted(ulos, key=lambda x: x["nimi"].lower())[:60]

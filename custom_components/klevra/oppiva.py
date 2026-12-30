@@ -281,6 +281,7 @@ class Oppiva:
         self.ohitettu = None
         # Milloin anturi viimeksi antoi luvun (myös muuttumattoman). Talteen, jotta Home Assistantin seisokki on katko.
         self.luettu = t.get("luettu")
+        self.anturi_vanha = False    # kosteusanturia ei ole kuultu: viimeisin lukema ei kerro tästä hetkestä (anturituoreus.py)
 
     # ── Tila talteen ──────────────────────────────────────────────────────────
 
@@ -335,7 +336,7 @@ class Oppiva:
     def anturi_luettu(self, nyt):
         """Anturilla on nyt luku. Katkon jälkeen nousu mitataan alusta: muuten poissa ollut anturi näyttäisi äkillistä nousua, kun se palaa.
         True = katko päättyi: anturin nykyinen luku on kirjattava uudeksi lähtötasoksi."""
-        katko = self.luettu is not None and nyt - self.luettu > ANTURIKATKO_S
+        katko = self.anturi_vanha or self.luettu is not None and nyt - self.luettu > ANTURIKATKO_S
         if katko:
             self.lyhyt = []
         self.luettu = nyt
@@ -518,7 +519,7 @@ class Oppiva:
         if self.viimeisin is None and self.lampo is None:
             return
         lokero = int(nyt // KAYRA_S) * KAYRA_S
-        piste = [lokero, self.viimeisin, self.lampo, 1 if self.tila in ("kay", "kuivaus") else 0]
+        piste = [lokero, None if self.anturi_vanha else self.viimeisin, self.lampo, 1 if self.tila in ("kay", "kuivaus") else 0]
         if self.kayra and self.kayra[-1][0] == lokero:
             piste[3] = max(piste[3], self.kayra[-1][3])
             self.kayra[-1] = piste
@@ -604,6 +605,9 @@ class Oppiva:
             return None
 
         if kosteus is None:
+            # 🔴 Käynti ilman yhtään lukemaa (anturi ei ole kuulunut kertaakaan) päättyy silti enimmäisaikaan.
+            if self.anturi_vanha and self.tila in ("kay", "kuivaus") and nyt - (self.alkoi or nyt) >= a["max_kaynti_min"] * 60:
+                return self._lopeta(nyt, "maksimiajan_tauko")
             return None
         perus, _ = self.perustaso(nyt)
 
@@ -695,11 +699,18 @@ class Oppiva:
 
         if self.tila == "tauko":
             if self.tauko_asti and nyt < self.tauko_asti:
-                if not self._suihku_tauolla(nyt, kosteus, perus):
+                if self.anturi_vanha or not self._suihku_tauolla(nyt, kosteus, perus):
                     return None
                 self.tauko_asti = None
                 return self._aloita(nyt, "kay", "akillinen_nousu", kosteus)
             self.tila, self.tauko_asti = "odottaa", None
+
+        # 🔴 Anturi ei kuulu (Niko 30.12.2026): vanhalla lukemalla ei käynnistetä eikä päätellä, että tila on kuiva tai ettei kosteus laske.
+        if self.anturi_vanha and self.tila == "odottaa":
+            self.syy = "anturi_ei_kuulu"
+            return None
+        if self.syy == "anturi_ei_kuulu":
+            self.syy = None
 
         if self.kasin_pois and perus is not None and kosteus <= perus + a["pois_marginaali"]:
             self.kasin_pois = False   # tila on taas tavallinen: seuraava kosteus on uusi tapahtuma
@@ -732,6 +743,8 @@ class Oppiva:
         # kay / kuivaus
         self.huippu = max(self.huippu or kosteus, kosteus)
         kesto_min = (nyt - (self.alkoi or nyt)) / 60
+        if self.anturi_vanha and kesto_min < a["max_kaynti_min"] and not (self.tila == "kuivaus" and self.kuivaus_asti and nyt >= self.kuivaus_asti):
+            return None      # käynti jatkuu enintään aikarajaansa
         if self.tila == "kuivaus" and self.kuivaus_asti and nyt >= self.kuivaus_asti:
             return self._lopeta(nyt, "kuivaus_valmis")
         if kesto_min >= a["max_kaynti_min"]:
@@ -770,7 +783,7 @@ class Oppiva:
         minimi = max(a["min_kaynti_min"], a.get("kasin_min_min") or 0) if self.syy == "kasin_paalle" else a["min_kaynti_min"]
         if kesto < minimi:
             return f"odottaa vähimmäiskäyntiaikaa {max(1, math.ceil(minimi - kesto))} min"
-        kosteus = self.viimeisin
+        kosteus = None if self.anturi_vanha else self.viimeisin
         perus, _ = self.perustaso(nyt)
         tavoitteet = [x for x in (perus, self.lahto) if x is not None]
         if kosteus is None or not tavoitteet:
@@ -787,11 +800,11 @@ class Oppiva:
         return {
             "sammuu": self.sammuu_selite(nyt),
             "kello": self._paikallinen(nyt).strftime("%H.%M"), "hiljaista": self.hiljaista(nyt),
-            "tila": self.tila, "syy": self.syy, "kosteus": self.viimeisin, "lampo": self.lampo,
+            "tila": self.tila, "syy": self.syy, "kosteus": None if self.anturi_vanha else self.viimeisin, "lampo": self.lampo,
             "sauna_lampo": self.sauna_l, "kayra_sauna": self.kayra_s[-KAYRA_PISTEITA:] if self.sauna_anturi else [],
             "perustaso": perus, "perustaso_alustava": alustava,
             "kaynnistysraja": round(perus + self.aset["nousu"], 1) if perus is not None else None,
-            "nousu_5min": round(self._nousu(nyt, self.viimeisin, 5 * 60), 1) if self.viimeisin is not None else None,
+            "nousu_5min": round(self._nousu(nyt, self.viimeisin, 5 * 60), 1) if self.viimeisin is not None and not self.anturi_vanha else None,
             "alkoi": self.alkoi, "lahto": self.lahto, "tauko_asti": self.tauko_asti, "kuivaus_asti": self.kuivaus_asti,
             "historia_h": round(len([x for x in self.lokerot if x[0] >= nyt - PERUSTASO_IKKUNA * LOKERO_S]) * LOKERO_S / 3600, 1),
             # 🔴 Asetuksissa vain luvut: vanha sovellus purkaa ne [String: Double?]-sanakirjaksi, ja teksti kaataisi koko
