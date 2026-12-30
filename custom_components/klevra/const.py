@@ -444,6 +444,7 @@ HUONEEN_VALOT_OHITA_MAX = 50   # huoneen_valot: Varttivahdin ohitettavien valoje
 #   Bluetooth-anturi, jota kukaan ei kuule (Niko 30.12.2026, anturituoreus.py): oppiva puhallin ja suihkuääni eivät seuraa yli 15 minuuttia vanhaa eivätkä
 #   uudelleenkäynnistyksen palauttamaa lukemaa. `puhaltimet` → `anturi` {tila: kuuluu|odotetaan|ei_kuulu, viimeksi}, tilassa odottaa `syy` anturi_ei_kuulu ja `kosteus` null.
 #   Havainnossa `kuultu` {ika_s, palautettu} lämpö- ja kosteuslähettimen kaikille entiteeteille; ikä myös kentässä raportoitu_ika_s.
+# Klo 9.50: tilannepainike vaihtaa aina jotain näkyvää (tilannevaihto.py). Valot jo tilanteen mukaiset → ne sammuvat. Muisti säilyy, kunnes palautus onnistui. Säännön `tulos.vaikutus`: tilanne | palautus | sammutus | ei_vastannut | kokeilu.
 LISAOSA_VERSIO = "1.180.0"
 #    HALLINTA 82 (Home 7, Home 1 18.12.2026; versionumero annetaan julkaisussa): lataus_aikataulu – laturin älylataus kotona
 #    (Shelly EVE01 HA:n kautta): virtaraja (number.*, A) ja latauskytkin (switch.*, SAMA laite) jaksoittain, enintään 6 h, palautus ja käsin-ohitus 2 h.

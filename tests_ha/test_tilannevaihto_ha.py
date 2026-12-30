@@ -1,0 +1,286 @@
+"""🔘 Tilannepainike vaihtaa aina jotain näkyvää (Niko 30.12.2026 klo 9.50: «kerran sammutti, sen jälkeen vain sytytti»). Kaukosäädin, kaksi valoa ja oikea automaatio. Keksityt laitteet."""
+import asyncio
+from types import SimpleNamespace as N
+
+import pytest
+from test_kaukosaadin_pohja_ha import leffa, odota, olohuone, taso  # noqa: F401
+from test_kytkinkohteet_ha import LAMPPU, PUH, talo, valmis  # noqa: F401
+from test_viisinappi_ha import ikea  # noqa: F401
+
+from custom_components.klevra import kytkinkohteet as K, kytkinkohteet_ha as KH, tilannevaihto as TV
+
+
+@pytest.fixture
+async def elokuva(hass, olohuone, monkeypatch):  # noqa: F811
+    t = olohuone
+    monkeypatch.setattr(K, "PALAUTA_HETI_S", 0)              # painallusten välissä on aikaa, ellei testi sano muuta
+    t.a, t.b = t.valot[:2]
+    await leffa(t, tilanteen_sisalto=sisalto(t.a, t.b))
+
+    async def paina():
+        await t.nappi("vasen")
+        for x in list(t.k._varmistus.values()):
+            await asyncio.wait([x])
+        await valmis(hass)
+        return t.tulos().get("vaikutus")
+    t.paina = paina
+    t.kaksi = lambda: (t.tila(t.a), t.tila(t.b))
+    t.muisti = lambda: next(iter(t.k.ennen.values()), None)
+    return t
+
+
+def sisalto(*valot, **x):
+    return {"nimi": "Elokuva", "toiminnot": [{"entity_id": e, "kyky": "onoff", "arvo": True} for e in valot], **x}
+
+
+async def test_kotona_nahty_sarja(elokuva):
+    """Valot palavat jo ensimmäisellä painalluksella: aiemmin tilanteen oma tila muistettiin, ja jokainen painallus sytytti."""
+    t = elokuva
+    t.aseta(t.a, "on", brightness=255), t.aseta(t.b, "on", brightness=255)
+    assert [(await t.paina(), t.kaksi()) for _ in range(4)] == [(TV.SAMMUTUS, ("off", "off")), (TV.TILANNE, ("on", "on")), (TV.PALAUTUS, ("off", "off")), (TV.TILANNE, ("on", "on"))]
+
+
+@pytest.mark.parametrize("saavutettu", [False, True])
+async def test_jumittunut_muisti_korjautuu_paivityksessa(elokuva, saavutettu):
+    t = elokuva
+    await t.paina()
+    m = t.muisti()
+    m["laitteet"] = [{"id": e, "tila": "on", "kirkkaus": 255} for e in (t.a, t.b)]
+    for k in ("saavutettu", "vaiti", "kohteet"):
+        m.pop(k)
+    m["odotettu"] = {t.a: "on", t.b: "on"}                 # vanhan version muoto
+    await t.k._tallenna()
+    await t.uudelleen()
+    assert await t.paina() == TV.SAMMUTUS and t.kaksi() == ("off", "off") and not t.k.ennen
+    assert await t.paina() == TV.TILANNE and t.kaksi() == ("on", "on")
+
+
+async def test_yksi_vastaamaton_palautuksessa(elokuva, monkeypatch):
+    """🔴 Muisti säilyy, valoa yritetään kahdesti, syy jää talteen, ja seuraavat painallukset vaihtavat yhä."""
+    t = elokuva
+    await t.paina()
+    t.rikki.add(t.b)
+    t.kutsut.clear()
+    assert await t.paina() == TV.EI_VASTANNUT and t.kaksi() == ("off", "on")
+    assert t.tulos()["syy"] == "osa_ei_vastannut" and t.tulos()["kohde"] and t.kutsut.count((t.b, "turn_off")) == 2 and t.kutsut.count((t.a, "turn_off")) == 1
+    assert {x["id"]: x["tila"] for x in t.muisti()["laitteet"]} == {t.a: "off", t.b: "off"} and list(t.muisti()["kesken"]) == [t.b]
+    await t.paina()
+    assert t.kaksi() == ("on", "on") and {x["id"]: x["tila"] for x in t.muisti()["laitteet"]} == {t.a: "off", t.b: "off"}, "jumiin jäänyt valo ei muuta edellistä tilaa"
+    t.rikki.clear()
+    assert await t.paina() == TV.PALAUTUS and t.kaksi() == ("off", "off") and not t.k.ennen
+
+
+async def test_kuollut_valo_ei_jumita(elokuva):
+    """Toinen valo ei tottele koskaan: toinen vaihtaa silti joka painalluksella."""
+    t = elokuva
+    t.rikki.add(t.b)
+    tilat = []
+    for _ in range(4):
+        await t.paina()
+        tilat.append(t.tila(t.a))
+    assert tilat == ["on", "off", "on", "off"]
+
+
+async def test_tilanteen_vaiti_jaanyt_valo_yritetaan_uudelleen(hass, elokuva):
+    t, n = elokuva, []
+    aito = hass.services.async_services_internal()["light"]["turn_on"].job.target
+
+    async def hidas(call):
+        if call.data["entity_id"] == t.b and not n:
+            n.append(1)                                      # ensimmäinen komento katosi matkalla
+            return
+        await aito(call)
+    hass.services.async_register("light", "turn_on", hidas)
+    assert await t.paina() == TV.TILANNE and t.kaksi() == ("on", "on") and t.tulos()["ok"] and t.muisti()["vaiti"] == []
+
+
+async def test_vastaamaton_tilanteessa_nakyy_tuloksessa(hass, elokuva):
+    t = elokuva
+
+    async def vaiti(call):
+        if call.data["entity_id"] == t.a:
+            t.aseta(t.a, "on", call.context)
+    hass.services.async_register("light", "turn_on", vaiti)
+    assert await t.paina() == TV.EI_VASTANNUT and t.tulos()["ok"] is False and t.tulos()["syy"] == "osa_ei_vastannut" and t.muisti()["vaiti"] == [t.b]
+
+
+@pytest.mark.parametrize("n", [2, 3, 4])
+async def test_nopeat_painallukset(hass, elokuva, monkeypatch, n):
+    """Valojen tila tulee vasta hetken päästä: jokainen painallus kääntää silti, eikä valo jää väärään tilaan."""
+    t = elokuva
+    monkeypatch.setattr(K, "PALAUTA_HETI_S", 10)
+
+    def laahaa(palvelu):
+        async def kutsu(call):
+            idt = call.data["entity_id"]
+            t.kutsut.append((idt, palvelu))
+            hass.loop.call_later(0.05, lambda: t.aseta(idt, "on" if palvelu == "turn_on" else "off", call.context))
+        return kutsu
+    for p in ("turn_on", "turn_off"):
+        hass.services.async_register("light", p, laahaa(p))
+    for _ in range(n):
+        await t.nappi("vasen")
+    await asyncio.sleep(0.15)
+    await valmis(hass)
+    assert t.kaksi() == (("off", "off") if n % 2 == 0 else ("on", "on"))
+    assert [p for e, p in t.kutsut if e == t.a] == ["turn_on", "turn_off", "turn_on", "turn_off"][:n]
+
+
+async def test_asukkaan_oma_muutos_valissa(elokuva, monkeypatch):
+    t = elokuva
+    monkeypatch.setattr(K, "PALAUTA_HETI_S", 10)
+    await t.paina()
+    t.aseta(t.a, "off"), t.aseta(t.b, "off")                 # seinästä heti perään: tilanne ei ole enää voimassa
+    assert await t.paina() == TV.TILANNE and t.kaksi() == ("on", "on")
+    t.aseta(t.a, "on", brightness=60)                        # himmennys ei päätä tilannetta
+    assert await t.paina() == TV.PALAUTUS and t.kaksi() == ("off", "off")
+
+
+async def test_osin_paalla_olevat_valot(elokuva):
+    t = elokuva
+    t.aseta(t.a, "on", brightness=200)
+    assert await t.paina() == TV.TILANNE and t.kaksi() == ("on", "on")
+    assert await t.paina() == TV.PALAUTUS and t.kaksi() == ("on", "off") and taso(t, t.a) == 200
+    assert await t.paina() == TV.TILANNE and t.kaksi() == ("on", "on")
+
+
+async def test_uudelleenkaynnistys_valissa(elokuva):
+    t = elokuva
+    await t.paina()
+    await t.uudelleen()
+    assert await t.paina() == TV.PALAUTUS and t.kaksi() == ("off", "off")
+    await t.uudelleen()
+    assert await t.paina() == TV.TILANNE and t.kaksi() == ("on", "on")
+
+
+async def test_himmennys_joka_tilanne_vaihtaa_kirkkautta(hass, elokuva):
+    """Kirkkaat valot, himmeä tilanne: ensimmäinen painallus himmentää eikä sammuta."""
+    t = elokuva
+    v = next(iter(t.k.tilanteet))
+    t.k.tilanteet[v]["toiminnot"] = [{"entity_id": e, "kyky": "kirkkaus", "arvo": 20} for e in (t.a, t.b)]
+    t.aseta(t.a, "on", brightness=255), t.aseta(t.b, "on", brightness=255)
+    assert await t.paina() == TV.TILANNE and taso(t, t.a) == 51
+    assert await t.paina() == TV.PALAUTUS and taso(t, t.a) == 255
+    t.k.ennen.clear()
+    t.aseta(t.a, "on", brightness=54), t.aseta(t.b, "on", brightness=50)       # valon oma pyöristys
+    assert await t.paina() == TV.SAMMUTUS and t.kaksi() == ("off", "off")
+
+
+async def test_kirkkautta_tukematon_valo_kaantyy_silti(hass, elokuva):
+    t = elokuva
+    t.k.tilanteet[next(iter(t.k.tilanteet))]["toiminnot"] = [{"entity_id": t.a, "kyky": "kirkkaus", "arvo": 20}]
+
+    async def aina_taysi(call):
+        t.aseta(t.a, "on", call.context, brightness=255)
+    hass.services.async_register("light", "turn_on", aina_taysi)
+    t.aseta(t.a, "on", brightness=255)
+    assert [await t.paina() for _ in range(3)] == [TV.TILANNE, TV.SAMMUTUS, TV.TILANNE] and t.tila(t.a) == "on"
+
+
+async def test_tilanne_joka_sammuttaa(elokuva):
+    t = elokuva
+    t.k.tilanteet[next(iter(t.k.tilanteet))]["toiminnot"] = [{"entity_id": t.a, "kyky": "onoff", "arvo": True}, {"entity_id": t.b, "kyky": "onoff", "arvo": False}, {"entity_id": PUH, "kyky": "onoff", "arvo": False}]
+    t.aseta(t.b, "on", brightness=120), t.aseta(PUH, "on")
+    assert await t.paina() == TV.TILANNE and t.kaksi() == ("on", "off") and t.tila(PUH) == "off"
+    assert await t.paina() == TV.PALAUTUS and t.kaksi() == ("off", "on") and taso(t, t.b) == 120 and t.tila(PUH) == "on"
+    t.aseta(t.a, "on"), t.aseta(t.b, "off"), t.aseta(PUH, "off")
+    assert await t.paina() == TV.SAMMUTUS and t.kaksi() == ("off", "off") and t.tila(PUH) == "off", "sammutus koskee vain valoja, jotka tilanne sytyttää"
+
+
+async def test_pelkka_sammutustilanne_ei_sytyta(elokuva):
+    t = elokuva
+    t.k.tilanteet[next(iter(t.k.tilanteet))]["toiminnot"] = [{"entity_id": e, "kyky": "onoff", "arvo": False} for e in (t.a, t.b)]
+    assert await t.paina() == TV.TILANNE and t.kaksi() == ("off", "off")
+    t.aseta(t.a, "on", brightness=90)
+    assert await t.paina() == TV.TILANNE and t.kaksi() == ("off", "off")
+    assert await t.paina() == TV.PALAUTUS and t.kaksi() == ("on", "off") and taso(t, t.a) == 90
+
+
+async def test_halytys_ei_sammuta_valoja(hass, elokuva):
+    t = elokuva
+    await t.paina()
+    hass.data["klevra_paloturva"] = N(p=N(aktiivinen=True, asetukset={"valot": True}))
+    t.kutsut.clear()
+    await t.paina()
+    assert t.tulos()["syy"] == "halytys_valot" and t.kaksi() == ("on", "on") and not t.kutsut and t.muisti()["laitteet"]
+    hass.data["klevra_paloturva"].p.aktiivinen = False
+    assert await t.paina() == TV.PALAUTUS and t.kaksi() == ("off", "off")
+
+
+async def test_kesken_alkanut_halytys_palauttaa_valot(hass, elokuva):
+    t = elokuva
+    await t.paina()
+    aito = hass.services.async_services_internal()["light"]["turn_off"].job.target
+
+    async def syttyy(call):
+        await aito(call)
+        hass.data["klevra_paloturva"] = N(p=N(aktiivinen=True, asetukset={"valot": False}))
+    hass.services.async_register("light", "turn_off", syttyy)
+    await t.paina()
+    assert t.tulos()["syy"] == "halytys_valot" and t.kaksi() == ("on", "on") and t.muisti()["laitteet"]
+
+
+async def test_toisen_painikkeen_tilanne_valissa(hass, elokuva):
+    """Kaksi tilannepainiketta samoihin valoihin: valot palavat yhä, mutta ensimmäisen tilanne ei ole enää voimassa."""
+    t = elokuva
+    t.k.tilanteet["7"]["toiminnot"] = [{"entity_id": e, "kyky": "kirkkaus", "arvo": 20} for e in (t.a, t.b)]
+    await leffa(t, nimi="Oikea → Siivous", laukaisimet=[t.l("oikea", "aja")], tilanne="8", tilanteen_sisalto={"nimi": "Siivous", "toiminnot": [{"entity_id": e, "kyky": "kirkkaus", "arvo": 100} for e in (t.a, t.b)]})
+    await t.paina()
+    await t.nappi("oikea")
+    assert taso(t, t.a) == 255 and len(t.k.ennen) == 1
+    await t.paina()
+    assert taso(t, t.a) == 51, "elokuva ajetaan uudelleen eikä palauteta aikaa ennen sitä"
+
+
+async def test_uusi_painallus_peruu_vanhan_uusintayrityksen(hass, elokuva, monkeypatch):
+    """🔴 Valo ei vastannut sytytykseen. Jos se sammutetaan toisella painalluksella, vanha uusinta ei sytytä sitä."""
+    t = elokuva
+    monkeypatch.setattr(K, "PALAUTA_HETI_S", 10)
+    aito = hass.services.async_services_internal()["light"]["turn_on"].job.target
+
+    async def hiljaa(call):
+        if call.data["entity_id"] == t.b:
+            t.kutsut.append((t.b, "turn_on"))
+            return
+        await aito(call)
+    hass.services.async_register("light", "turn_on", hiljaa)
+    await t.nappi("vasen")
+    assert t.k._varmistus
+    await t.nappi("vasen")
+    n = len(t.kutsut)
+    await asyncio.sleep(3 * KH.VASTAUS_S)
+    assert t.kutsut[n:] == [] and t.tila(t.a) == "off"
+
+
+async def test_kokeilun_aikana_tulos_kertoo_sen(elokuva):
+    t = elokuva
+    p = {"nimi": "Vasen → Elokuva", "kohde": None, "laukaisimet": [t.l("vasen", "aja")], "tilanne": "7", "tilanteen_sisalto": sisalto(t.a, t.b), "sammuu_min": None, "kosteus_jatkaa": False}
+    await t.tee("kytkinkohde_kokeile", p)
+    assert await t.paina() == TV.KOKEILU and t.kaksi() == ("off", "off")
+    await t.tee("kytkinkohde_kokeile_lopeta")
+    assert await t.paina() == TV.TILANNE and t.kaksi() == ("on", "on")
+
+
+@pytest.mark.parametrize("rikki", [False, True])
+async def test_skriptin_painallus_kaantyy(hass, elokuva, rikki):
+    """Skriptin kirkkautta ei tiedetä: ensimmäinen painallus ajaa sen, mutta seuraava kääntää aina. Yksi kuollut valo ei jumita."""
+    from homeassistant.setup import async_setup_component
+
+    t = elokuva
+    assert await async_setup_component(hass, "script", {"script": {"elokuva": {"sequence": [{"action": "light.turn_on", "target": {"entity_id": [t.a, t.b]}}]}}})
+    await valmis(hass)
+    r = await t.tee("kytkinkohde_saannot")
+    await leffa(t, kohde="script.elokuva", tilanne=None, tilanteen_sisalto=None, korvaa=[r["saannot"][0]["tunnus"]])
+    aito = hass.services.async_services_internal()["light"]["turn_on"].job.target
+
+    async def osa(call):
+        for e in call.data["entity_id"]:
+            if not (rikki and e == t.b):
+                await aito(N(data={"entity_id": e}, context=call.context, service="turn_on"))
+    hass.services.async_register("light", "turn_on", osa)
+    t.aseta(t.a, "on", brightness=255), t.aseta(t.b, "off" if rikki else "on")
+    tilat = []
+    for _ in range(4):
+        await t.paina()
+        tilat.append(t.tila(t.a))
+    assert tilat == ["on", "off", "on", "off"]

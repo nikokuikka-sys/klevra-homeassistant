@@ -348,7 +348,7 @@ async def test_muutettu_tilanne_ajetaan_uudelleen_eika_palauteta(hass, olohuone,
     assert t.tila(LAMPPU) == "on" and taso(t) == 51 and t.tila(PUH) == "off"
     next(iter(t.k.ennen.values()))["aika"] -= K.PALAUTA_S + 1
     await t.nappi("vasen")
-    assert t.tila(LAMPPU) == "on" and taso(t) == 51, "vanhaa tilaa ei palauteta"
+    assert t.tila(LAMPPU) == "off" and t.tila(PUH) == "off", "vanhaa tilaa ei palauteta: tilanteen valo sammuu"
 
 
 @pytest.mark.parametrize("vaihto", ["tilanne", "sisalto"])
@@ -384,7 +384,8 @@ async def test_palautus_ei_ohjaa_kiellettya_laitetta(hass, olohuone):
     n = len(t.kutsut)
     await t.nappi("vasen")      # tilanteen oma sisältö on nyt kielletty: mitään ei ajeta eikä palauteta
     assert t.kutsut[n:] == [] and t.tulos()["syy"] == "sisalto_kielletty"
-    assert await t.k._palauta_edellinen(*next((k, x["mika"]) for k, x in t.k.ennen.items())) is True      # palautus tarkistaa kiellon itsekin
+    m = next(iter(t.k.ennen.values()))
+    await t.k._peru_tilanne("x", m, {PUH: {"tila": "off", "kirkkaus": None, "vari": None, "varma": True}})      # palautus tarkistaa kiellon itsekin
     assert PUH not in [e for e, _x in t.kutsut[n:]] and t.tila(PUH) == "off"
 
 
