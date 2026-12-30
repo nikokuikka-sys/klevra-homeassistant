@@ -2377,6 +2377,9 @@ class Hallinta:
                 "alusta": str(e.platform or "")[:40],
                 "syy": str(syy),
                 "voi_ottaa_kayttoon": str(syy) == "integration",
+                # Integraation oma avain (translation_key): palvelin tunnistaa anturin siitä eikä nimestä, joka on käyttäjän kielellä tai käyttäjän antama.
+                # Käyttäjän nimeämänkin anturin avain säilyy; avaimeton anturi saa tyhjän, ei puuttuvaa kenttää (puuttuva = vanha lisäosa).
+                "avain": str(getattr(e, "translation_key", None) or "")[:80],
             })
             if len(rivit) >= 100:
                 break
