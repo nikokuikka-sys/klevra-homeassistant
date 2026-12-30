@@ -10,6 +10,9 @@ energiamittarina. Esimerkki: Amina S -laturi ennen quirkia (vain «Total power»
   · Sama lähde kahdesti → palautetaan olemassa oleva apuri (ei toista kWh-anturia, joka tekisi kulutuksesta epäselvän).
   · 🔴 Laitteella on jo energia-anturi (rekisterissä, myös tavoittamaton) → «on_jo_energia», apuria ei luoda. Klevra
     jonottaa tämän automaattisesti (Niko 18.12.2026 klo 8.5x), eikä palvelin näe kodin rekisteriä: tarkistus on täällä.
+  · 🔴 Monikanavainen laite (Shellyn kanava on alalaite): mittari voi olla myös EMOLLA. Sama kanava tai sen vaiheiden summa →
+    «on_jo_energia»; toinen kanava, toinen vaihe tai palautettu energia ei estä; jos mittarin kohde ei selviä →
+    «epaselva_emon_mittari», eikä apuria luoda (`emon_mittari`).
   · Apuri saa lähteen alueen (huone), jotta kulutus kohdistuu samaan huoneeseen.
   · Menetelmä «left» (askelfunktio): sopii tehoon, joka vaihtuu portaittain (laturi, lämmitin), eikä yliarvioi
     sammumisen hetkellä kuten puolisuunnikas. Tarkkuus 3 desimaalia, kWh, aikayksikkö tunti.
@@ -56,6 +59,57 @@ def olemassa(merkinnat: list, lahde: str):
     return None
 
 
+#: Shellyn unique_id: «<mac>-<osa>-<suure>», osa «switch:0» (Gen2+) tai «relay_0» (Gen1). Vaihe on suureen alussa («a_act_power»).
+_SHELLY = re.compile(r"(?P<mac>[^-]+)-(?P<laji>[a-z]+\d?[a-z]*)[:_](?P<nro>\d+)-(?P<suure>[A-Za-z0-9_]+)")
+_VAIHE = re.compile(r"([abc])_")
+_PALAUTUS = re.compile(r"(^|_)ret(_|$)|return", re.I)
+
+
+def kohde(rivi):
+    """Mitä Shellyn anturi mittaa: (mac, laji, numero, vaihe tai None). None, jos ei selviä. Puhdas."""
+    m = _SHELLY.fullmatch(str(getattr(rivi, "unique_id", None) or "")) if getattr(rivi, "platform", None) == "shelly" else None
+    if m is None:
+        return None
+    vaihe = _VAIHE.match(m["suure"])
+    # Shelly pitää tehon ja energian eri osissa («em:0» ja «emdata:0», «em1:0» ja «em1data:0»): sama mittaus.
+    return m["mac"].lower(), {"emdata": "em", "em1data": "em1"}.get(m["laji"], m["laji"]), int(m["nro"]), vaihe[1] if vaihe else None
+
+
+def on_palautus(rivi) -> bool:
+    """Palautettu (tuotettu) energia ei ole kulutusmittari."""
+    return bool(_PALAUTUS.search(str(getattr(rivi, "translation_key", None) or ""))
+                or (kohde(rivi) and _PALAUTUS.search(str(rivi.unique_id).rsplit("-", 1)[-1])))
+
+
+def emon_mittari(lahde, mittarit) -> str | None:
+    """Estääkö emolaitteen kWh-mittari kanavan apurin? Palauttaa syykoodin tai None. Puhdas."""
+    oma, epaselva = kohde(lahde), False
+    for m in mittarit:
+        if on_palautus(m):
+            continue
+        sen = kohde(m)
+        if oma is None or sen is None or oma[:2] != sen[:2]:
+            epaselva = True                      # toinen integraatio, toinen osa (esim. päämittari ja rele) tai tuntematon muoto
+        elif oma[2] != sen[2]:
+            continue                             # toinen kanava
+        elif sen[3] is None or sen[3] == oma[3]:
+            return "on_jo_energia"               # sama kanava, sama vaihe tai vaiheiden summa
+        elif oma[3] is None:
+            epaselva = True                      # lähde on kokonaisteho, mittari vain yksi vaihe
+    return "epaselva_emon_mittari" if epaselva else None
+
+
+def _alkuperainen(hass, entreg, rivi):
+    """Apurin (integraali, utility_meter…) rivi → sen lähdeanturin rivi. Muu rivi sellaisenaan."""
+    for _ in range(3):
+        merkinta = hass.config_entries.async_get_entry(rivi.config_entry_id) if rivi.config_entry_id else None
+        lahde = entreg.async_get(str((merkinta.options or {}).get("source") or "")) if merkinta else None
+        if lahde is None:
+            break
+        rivi = lahde
+    return rivi
+
+
 async def luo(hass, entity_id: str) -> dict:
     """Luo integraaliapuri tehoanturille. Palauttaa {entiteetti, uusi}."""
     if not re.fullmatch(r"sensor\.[a-z0-9_]{1,250}", entity_id or ""):
@@ -81,6 +135,16 @@ async def luo(hass, entity_id: str) -> dict:
     if lahde_rek and lahde_rek.device_id:
         if any(x.entity_id != entity_id and on_energia_merkinta(x) for x in er.async_entries_for_device(entreg, lahde_rek.device_id)):
             raise ValueError("on_jo_energia")
+        laite = dr.async_get(hass).async_get(lahde_rek.device_id)
+        if laite is not None:
+            from .laitetunnus import emo_id, laitekentta
+
+            # Kanava on emon alilaite. Laite, jolla on oma yhteys (esim. Bluetooth-termostaatti Shellyn takana), on erillinen laite.
+            emo = None if laitekentta(laite, "connections") else emo_id(laite)
+            mittarit = [x for x in er.async_entries_for_device(entreg, emo) if on_energia_merkinta(x)] if emo else []
+            syy = emon_mittari(lahde_rek, [_alkuperainen(hass, entreg, x) for x in mittarit])
+            if syy:
+                raise ValueError(syy)
 
     nimi = apurin_nimi(tila.attributes.get("friendly_name"), entity_id)
     flow = await hass.config_entries.flow.async_init("integration", context={"source": "user"})

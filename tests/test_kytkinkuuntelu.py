@@ -43,6 +43,14 @@ def test_z2m_zwave_ja_tapahtumat():
     assert KK.tapahtuma_painallus("initial_press", ["initial_press"]) == "lyhyt" and KK.tapahtuma_painallus("initial_press", ["initial_press", "multi_press_1"]) is None
 
 
+def test_ha_2026_12_painiketyypit():
+    """ButtonEventType (zha 2.5.2): lyhyt lasketaan kerran, irrotuksesta tai alusta."""
+    hue = ["press_start", "press_end", "long_press_start", "long_press_end"]
+    assert [KK.tapahtuma_painallus(x, hue) for x in hue] == [None, "lyhyt", "pitka", "vapautus"]
+    assert KK.tapahtuma_painallus("press_start", ["press_start", "long_press_start"]) == "lyhyt" and KK.tapahtuma_painallus("press_start", ["single_press", "press_start"]) is None
+    assert [KK.tapahtuma_painallus(x, ["single_press", "multi_press"]) for x in ("single_press", "multi_press")] == ["lyhyt", "tupla"]
+
+
 def test_sama_ele_kerran_ja_seitsemän_vuorokautta():
     x = loki()
     assert x.painallus(T0, "a", 1, "paalle") and not x.painallus(T0 + .1, "a", 1, "paalle") and x.painallus(T0 + 1, "a", 1, "paalle")
