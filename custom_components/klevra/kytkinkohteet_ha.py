@@ -20,6 +20,7 @@ from homeassistant.const import EVENT_HOMEASSISTANT_STARTED, EVENT_STATE_CHANGED
 from homeassistant.core import Context, callback
 from homeassistant.helpers.event import async_track_state_change_event, async_track_time_interval
 from homeassistant.helpers.storage import Store
+from homeassistant.util import dt as dt_util
 
 from . import kytkinkohteet as K, kytkinkuuntelu as KK, kytkinoppi as O, musiikkisoitin as MS, poissalaitteet as P, suojatut, tilannemusiikki as TM, tilannevaihto as TV, viisinappi as V
 from .musiikkiajastus import AjastusVirhe
@@ -31,7 +32,6 @@ VASTAUS_S = 5.0
 SULJETTU = ("unavailable", "unknown")
 TULOKSIA = 100
 PALAUTUVAT = ("light", "switch", "fan")
-VARIT = {"color_temp": "color_temp_kelvin", "hs": "hs_color", "xy": "xy_color", "rgb": "rgb_color", "rgbw": "rgbw_color", "rgbww": "rgbww_color"}
 
 
 class KytkinKohteet:
@@ -81,11 +81,16 @@ class KytkinKohteet:
         self._koepurku_pois()
         self._varmistus_pois()
 
-    def _varmistus_pois(self):
-        """Uusi painallus tai pysäytys: vaiti jäänyttä valoa ei enää sytytetä vanhan painalluksen vuoksi."""
-        for t in self._varmistus.values():
-            t.cancel()
-        self._varmistus = {}
+    def _varmistus_pois(self, idt=None, tunnus=None):
+        """Uusi painallus samoihin laitteisiin (None = kaikkiin): vaiti jäänyttä valoa ei enää sytytetä vanhan painalluksen vuoksi."""
+        idt = None if idt is None else self._jasenineen(idt)
+        for k, (tyo, omat) in list(self._varmistus.items()):
+            if idt is None or k == tunnus or idt & omat:
+                tyo.cancel()
+                self._varmistus.pop(k)
+
+    def _jasenineen(self, idt):
+        return set(idt) | set(self._laitteet().pura(list(idt)))
 
     async def _tallenna(self):
         await self._varasto.async_save({"ajastukset": self.ajastukset, "palautus": self.palautus, "tilanteet": self.tilanteet, "tulokset": self.tulokset, "ennen": self.ennen})
@@ -354,8 +359,8 @@ class KytkinKohteet:
                 if nyt - ennen < K.TUPLA_S:
                     return
             async with self._lukot.setdefault(kohde or tilanne, asyncio.Lock()):
-                self._varmistus_pois()
                 if valot is not None:
+                    self._varmistus_pois()
                     await self._sammuta_kaikki(valot, tunnus, kutsu.context)
                 else:
                     vaikutus = await self._aja(kohde, tilanne, teko, tunnus, aika if aika in K.AJAT and not isinstance(aika, bool) else None, d.get("kosteus_jatkaa") is True, kutsu.context, d.get("palauta") is True)
@@ -385,6 +390,7 @@ class KytkinKohteet:
             laitteet = [(p, d["entity_id"]) for _x, p, d in sis] if tilanne is not None else sis
             mika = json.dumps([kohde, tilanne, sis], sort_keys=True, default=str)       # painikkeen tilanne voi vaihtua: vanhan tilanteen edellistä tilaa ei palauteta
             tav = TV.tavoitteet(sis, PALAUTUVAT, self._tilanteen_tilat(kohde) if tilanne is None else None)
+            self._varmistus_pois(tav, tunnus)
             if (vaikutus := await self._toinen_painallus(tunnus, tilanne, mika, musiikki, palauta, tav, ctx)) is not None:
                 return vaikutus
             if self._palohalytys() and any(p != "turn_off" and self._on_puhallin(e) for p, e in laitteet):
@@ -393,6 +399,7 @@ class KytkinKohteet:
             self.ennen = {k: m for k, m in self.ennen.items() if k == tunnus or m.get("sammutus") or not set(tav) & set(m.get("kohteet") or [x["id"] for x in m["laitteet"]])}
             if palauta:
                 await self._muista_edellinen(tunnus, laitteet, mika, tav)
+            alku = dt_util.utcnow()
             try:
                 if tilanne is None:
                     await suojatut.kutsu(self.hass, kohde.split(".", 1)[0], "turn_on", {"entity_id": kohde}, blocking=True, context=ctx)
@@ -402,9 +409,10 @@ class KytkinKohteet:
                 if tunnus in self.ennen:
                     self.ennen[tunnus]["aika"] = time.time()          # vasta nyt komennot on annettu: valojen tila voi tulla vielä myöhemmin
                 if tav:
-                    self._varmistus[tunnus] = self.hass.async_create_background_task(self._varmista(tunnus, tav, self.tulokset.get(tunnus), str(kohde).startswith("script.")), "klevra_tilanteen_varmistus")
+                    self._varmistus[tunnus] = (self.hass.async_create_background_task(self._varmista(tunnus, tav, alku, self.tulokset.get(tunnus), str(kohde).startswith("script.")), "klevra_tilanteen_varmistus"), self._jasenineen(tav))
             return TV.TILANNE
         self.tarkista(kohde)
+        self._varmistus_pois(self.kohteet(kohde))
         if teko in K.HIMMENNYS:
             return await self._himmennys(kohde, teko, tunnus, ctx)
         if kohde.startswith(K.ALUE + "."):
@@ -560,7 +568,7 @@ class KytkinKohteet:
     @staticmethod
     def _tilakuva(s):
         a = s.attributes
-        vari = VARIT.get(str(getattr(a.get("color_mode"), "value", a.get("color_mode"))))
+        vari = TV.VARIT.get(TV.varitila(a))
         return {"id": s.entity_id, "tila": s.state, "kirkkaus": a.get("brightness"), "teho": a.get("percentage"),
                 **({"vari": [vari, list(a[vari]) if isinstance(a[vari], (list, tuple)) else a[vari]]} if vari and a.get(vari) is not None else {})}
 
@@ -725,22 +733,30 @@ class KytkinKohteet:
             self.ennen = dict(list(self.ennen.items())[-TULOKSIA:])
         await self._tallenna()
 
-    async def _varmista(self, tunnus, tav, edellinen, skripti=False):
-        """Tottelivatko valot tilannetta? Vaiti jäänyttä yritetään kerran uudelleen, ja se jää muistiin: seuraava painallus ei jää odottamaan sitä.
+    def _on_valo(self, e):
+        return e.startswith("light.") or e in self._valoksi()
+
+    async def _varmista(self, tunnus, tav, alku, edellinen, skripti=False):
+        """Tottelivatko laitteet tilannetta? Vaiti jäänyttä valoa yritetään kerran uudelleen, ja se jää muistiin: seuraava painallus ei jää odottamaan sitä.
+        🔴 Laite, jonka tila vaihtui ajon alettua, on vastannut: asukkaan sammuttamaa valoa ei sytytetä. Kytkimelle tai puhaltimelle ei koskaan toista komentoa: impulssi kumoaisi itsensä.
         Skripti voi ohjata laitteita omilla viiveillään, joten sen valoihin ei kosketa."""
+        def perilla(e):
+            return getattr(self.hass.states.get(e), "state", None) == tav[e]["tila"]
+
         async def saapui(idt):
-            loppu, puuttuu = time.monotonic() + VASTAUS_S, set(idt)
-            while puuttuu := {e for e in puuttuu if getattr(self.hass.states.get(e), "state", None) != tav[e]["tila"]}:
+            loppu, vaiti = time.monotonic() + VASTAUS_S, set(idt)
+            while vaiti := {e for e in vaiti if not perilla(e) and ((s := self.hass.states.get(e)) is None or s.state in SULJETTU or s.last_changed < alku)}:
                 if time.monotonic() > loppu:
                     break
                 await asyncio.sleep(0.05)
-            if (m := self.ennen.get(tunnus)) is not None:
-                m["saavutettu"], m["vaiti"] = True, sorted(puuttuu)
-            return puuttuu
+            if (m := self.ennen.get(tunnus)) is not None:       # itsestään sammuva kytkin ei kerro, onko tilanne voimassa
+                m["saavutettu"], m["vaiti"] = True, sorted(vaiti | {e for e in tav if not self._on_valo(e) and not perilla(e)})
+            return vaiti
 
         vaiti = await saapui(tav)
-        if vaiti and not skripti and not self._halytys():
-            await asyncio.gather(*(self._palauta_laite({"id": e, "tila": tav[e]["tila"], "kirkkaus": tav[e]["kirkkaus"], "vari": tav[e]["vari"]}, True) for e in vaiti))
+        valot = {e for e in vaiti if self._on_valo(e)}
+        if valot and not skripti and not self._halytys():
+            await asyncio.gather(*(self._palauta_laite({"id": e, "tila": tav[e]["tila"], "kirkkaus": tav[e]["kirkkaus"], "vari": tav[e]["vari"]}, True) for e in valot))
             vaiti = await saapui(vaiti)
         uusin = self.tulokset.get(tunnus)
         if vaiti and not skripti and uusin is not None and uusin is not edellinen and uusin.get("vaikutus") == TV.TILANNE:
@@ -788,15 +804,14 @@ class KytkinKohteet:
             vaikutus, tehtavat = TV.PALAUTUS, kuvat
         else:
             idt = [e for e, t in tav.items() if t["tila"] == "on" and e in nyt and (heti or nyt[e]["tila"] == "on")]
-            valoksi = self._valoksi()
-            idt = [e for e in idt if e.startswith("light.") or e in valoksi] or idt
+            idt = [e for e in idt if self._on_valo(e)] or idt
             vaikutus, tehtavat = TV.SAMMUTUS, {e: {"id": e, "tila": "off"} for e in idt}
         if not tehtavat:
             return None                             # tilanne vain sammuttaa eikä edellistä tilaa tunneta
 
         async def takaisin(e):
-            for _kerta in range(2):                 # vastaamatonta yritetään kerran uudelleen
-                if await self._palauta_laite(tehtavat[e], heti or _kerta > 0) and (self._ei_palauteta(tehtavat[e]) or await self._perilla(tehtavat[e])):
+            for kerta in range(2 if self._on_valo(e) else 1):       # vastaamatonta valoa yritetään kerran uudelleen
+                if await self._palauta_laite(tehtavat[e], heti or kerta > 0) and (self._ei_palauteta(tehtavat[e]) or await self._perilla(tehtavat[e])):
                     return True
             return False
 

@@ -10,7 +10,20 @@ from __future__ import annotations
 TILANNE, PALAUTUS, SAMMUTUS, EI_VASTANNUT, KOKEILU = "tilanne", "palautus", "sammutus", "ei_vastannut", "kokeilu"      # tuloksen `vaikutus`
 KIRKKAUSVARA = 13                      # 0–255: valo pyöristää pyydetyn kirkkauden omiin portaisiinsa
 VARIVARA = {"color_temp_kelvin": 150, "hs_color": 6, "xy_color": 0.03}
+VARIT = {"color_temp": "color_temp_kelvin", "hs": "hs_color", "xy": "xy_color", "rgb": "rgb_color", "rgbw": "rgbw_color", "rgbww": "rgbww_color"}
 SULJETTU = ("unavailable", "unknown")
+
+
+def varitila(a):
+    return str(getattr(a.get("color_mode"), "value", a.get("color_mode")))
+
+
+def tilanteen_vari(a):
+    """Home Assistantin tilanteen valon väri: ([nimi, arvo] tai None, tiedetäänkö se)."""
+    n = VARIT.get(varitila(a)) or next((x for x in VARIT.values() if a.get(x) is not None), None)
+    if n is None:
+        return None, not any(a.get(x) is not None for x in ("color_temp", "color_name", "effect"))
+    return ([n, a[n]], True) if a.get(n) is not None else (None, False)
 
 
 def tavoitteet(sisalto, lajit, tilat=None):
@@ -28,10 +41,11 @@ def tavoitteet(sisalto, lajit, tilat=None):
         if paalle:
             k = data.get("brightness", round(data["brightness_pct"] * 2.55) if data.get("brightness_pct") is not None else None)
             oma = (tilat or {}).get(e)
-            if oma is not None:
-                k, t["varma"] = getattr(oma, "attributes", {}).get("brightness"), True
             t["kirkkaus"] = k
             t["vari"] = next(([n, data[n]] for n in ("color_temp_kelvin", "hs_color", "xy_color", "rgb_color") if data.get(n) is not None), None)
+            if oma is not None:
+                a = getattr(oma, "attributes", {})
+                t["kirkkaus"], (t["vari"], t["varma"]) = a.get("brightness"), tilanteen_vari(a)
         ulos[e] = t
     return ulos
 

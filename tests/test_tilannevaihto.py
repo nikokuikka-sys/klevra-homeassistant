@@ -18,6 +18,11 @@ def test_tavoitteet():
     t = T.tavoitteet([("turn_on", A), ("toggle", B), ("turn_on", "switch.x")], LAJIT)
     assert list(t) == [A, "switch.x"] and not t[A]["varma"] and t["switch.x"]["varma"]
     assert T.tavoitteet([("turn_on", A)], LAJIT, {A: s("on", brightness=90)})[A] == {"tila": "on", "kirkkaus": 90, "vari": None, "varma": True}
+    def vari(**a):
+        t = T.tavoitteet([("turn_on", A)], LAJIT, {A: s("on", brightness=200, **a)})[A]
+        return t["vari"], t["varma"]
+    assert vari(color_mode="color_temp", color_temp_kelvin=2200, hs_color=[30, 60]) == (["color_temp_kelvin", 2200], True) and vari(rgb_color=[255, 0, 0]) == (["rgb_color", [255, 0, 0]], True)
+    assert vari(color_mode="hs") == (None, False) and vari(color_temp=400) == (None, False) and vari(color_mode="brightness") == (None, True)
     assert T.tavoitteet([("turn_on", A), ("turn_off", A)], LAJIT)[A]["tila"] == "off"
 
 

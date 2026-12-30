@@ -19,7 +19,7 @@ async def elokuva(hass, olohuone, monkeypatch):  # noqa: F811
 
     async def paina():
         await t.nappi("vasen")
-        for x in list(t.k._varmistus.values()):
+        for x, _omat in list(t.k._varmistus.values()):
             await asyncio.wait([x])
         await valmis(hass)
         return t.tulos().get("vaikutus")
@@ -284,3 +284,88 @@ async def test_skriptin_painallus_kaantyy(hass, elokuva, rikki):
         await t.paina()
         tilat.append(t.tila(t.a))
     assert tilat == ["on", "off", "on", "off"]
+
+
+RASIA = "switch.pistorasia"
+
+
+async def _hidas(hass, t, viiveet, muut=None):
+    """Valo vastaa vasta viiveen jälkeen, None = ei koskaan."""
+    aito = hass.services.async_services_internal()["light"]["turn_on"].job.target
+
+    async def valo(call):
+        e = call.data["entity_id"]
+        t.kutsut.append((e, "turn_on"))
+        if viiveet.get(e, 0) is None:
+            return
+        hass.loop.call_later(viiveet.get(e, 0), lambda: hass.async_create_task(aito(call)))
+    hass.services.async_register("light", "turn_on", valo)
+
+
+async def test_impulssikytkin_saa_yhden_komennon(hass, elokuva):
+    """🔴 a1260 30.12.2026: itsestään sammuva kytkin näytti vaiti jääneeltä, ja toinen komento olisi kumonnut impulssin. Se ei myöskään estä painallusta kääntymästä."""
+    t, n = elokuva, []
+    t.k.tilanteet["7"] = sisalto(RASIA, t.a)
+
+    async def impulssi(call):
+        n.append(1)
+        t.aseta(RASIA, "on", call.context)
+        hass.loop.call_later(0.03, lambda: t.aseta(RASIA, "off"))
+    hass.services.async_register("switch", "turn_on", impulssi)
+    await _hidas(hass, t, {t.a: 0.06})
+    assert await t.paina() == TV.TILANNE and len(n) == 1 and t.tila(t.a) == "on" and t.tila(RASIA) == "off" and t.tulos()["ok"]
+    assert await t.paina() == TV.PALAUTUS and t.tila(t.a) == "off" and len(n) == 1
+
+
+async def test_vaiti_jaanyt_kytkin_ei_saa_toista_komentoa(hass, elokuva):
+    t, n = elokuva, []
+    t.k.tilanteet["7"] = sisalto(RASIA, t.a)
+
+    async def vaiti(_call):
+        n.append(1)
+    hass.services.async_register("switch", "turn_on", vaiti)
+    assert await t.paina() == TV.EI_VASTANNUT and len(n) == 1 and t.muisti()["vaiti"] == [RASIA]
+
+
+async def test_asukkaan_sammuttamaa_valoa_ei_syteta_uusinnassa(hass, elokuva):
+    t = elokuva
+    await _hidas(hass, t, {t.b: None})
+    await t.nappi("vasen")
+    await asyncio.sleep(0.02)
+    assert t.kaksi() == ("on", "off")
+    t.aseta(t.a, "off")                                      # seinästä, kun toinen valo on vielä kesken
+    await asyncio.sleep(3 * KH.VASTAUS_S)
+    assert t.tila(t.a) == "off" and t.kutsut.count((t.a, "turn_on")) == 1 and t.kutsut.count((t.b, "turn_on")) == 2
+
+
+async def test_home_assistantin_tilanteen_vari(hass, elokuva):
+    """🔴 a1260 30.12.2026: sama kirkkaus, eri väri. Tilanne ei ole voimassa, ja edellinen väri palaa."""
+    from homeassistant.setup import async_setup_component
+
+    t = elokuva
+    t.aseta(t.a, "off", supported_color_modes=["color_temp"])
+    assert await async_setup_component(hass, "scene", {"scene": [{"name": "Ilta", "entities": {t.a: {"state": "on", "brightness": 200, "color_mode": "color_temp", "color_temp_kelvin": 2200}}}]})
+    await valmis(hass)
+    r = await t.tee("kytkinkohde_saannot")
+    await leffa(t, kohde="scene.ilta", tilanne=None, tilanteen_sisalto=None, korvaa=[r["saannot"][0]["tunnus"]])
+    aito = hass.services.async_services_internal()["light"]["turn_on"].job.target
+
+    async def tilanne(call):
+        await aito(N(data={"entity_id": t.a, "brightness": 200, "color_temp_kelvin": 2200}, context=call.context))
+    hass.services.async_register("scene", "turn_on", tilanne)
+    k = lambda: t.hass.states.get(t.a).attributes["color_temp_kelvin"]  # noqa: E731
+    t.aseta(t.a, "on", brightness=200, color_mode="color_temp", color_temp_kelvin=6000)
+    assert await t.paina() == TV.TILANNE and k() == 2200
+    assert await t.paina() == TV.PALAUTUS and k() == 6000
+    t.aseta(t.a, "on", color_temp_kelvin=2210)
+    assert await t.paina() == TV.SAMMUTUS and t.tila(t.a) == "off"
+
+
+async def test_muun_laitteen_painallus_ei_peru_varmistusta(hass, elokuva):
+    t = elokuva
+    await _hidas(hass, t, {t.b: None})
+    await t.nappi("vasen")
+    await t.k._palvelu(N(data={"saanto": "kohde_z", "teko": "vaihto", "entity_id": RASIA}, context=None))
+    assert len(t.k._varmistus) == 1
+    await t.k._palvelu(N(data={"saanto": "kohde_y", "teko": "vaihto", "entity_id": t.b}, context=None))
+    assert not t.k._varmistus
