@@ -21,20 +21,29 @@ async def koti(hass, monkeypatch):
     monkeypatch.setattr(KP, "time", kello)
     monkeypatch.setattr(LH, "time", kello)
 
-    def termostaatti(eid, lampo=21.0, tila="heat", min_temp=7, max_temp=30):
+    def termostaatti(eid, lampo=21.0, tila="heat", min_temp=7, max_temp=30, **lisa):
         hass.states.async_set(eid, tila, {"temperature": lampo, "min_temp": min_temp, "max_temp": max_temp, "hvac_modes": ["off", "heat"],
-                                          "operation_list": ["eco", "off"], "current_temperature": 20.5})
+                                          "operation_list": ["eco", "off"], "current_temperature": 20.5, **lisa})
+
+    k.tottelee = lambda _palvelu: True
 
     async def komento(c):
-        """Laite tottelee: tila muuttuu kuten oikealla termostaatilla."""
+        """Laite tottelee: tila muuttuu kuten oikealla termostaatilla. Sammutettu laite ottaa tavoitteen vastaan, mutta ei käynnisty siitä;
+        eco-esiasetuksessa oleva laite ei ota tavoitetta vastaan lainkaan."""
         eid = c.data["entity_id"]
         s = hass.states.get(eid)
-        k.komennot.append((c.service, eid, c.data.get("temperature", c.data.get("hvac_mode", c.data.get("operation_mode")))))
+        k.komennot.append((c.service, eid, c.data.get("temperature", c.data.get("hvac_mode", c.data.get("operation_mode", c.data.get("preset_mode"))))))
+        if s is None or s.state == "unavailable" or not k.tottelee(c.service):
+            return
         if c.service == "set_temperature":
-            hass.states.async_set(eid, s.state, {**s.attributes, "temperature": c.data["temperature"]})
+            if s.attributes.get("preset_mode") != "eco":
+                hass.states.async_set(eid, s.state, {**s.attributes, "temperature": c.data["temperature"]})
+        elif c.service == "set_preset_mode":
+            hass.states.async_set(eid, s.state, {**s.attributes, "preset_mode": c.data["preset_mode"]})
         else:
             hass.states.async_set(eid, c.data.get("hvac_mode") or c.data.get("operation_mode"), dict(s.attributes))
 
+    hass.services.async_register("climate", "set_preset_mode", komento)
     for alue, palvelu in (("climate", "set_temperature"), ("climate", "set_hvac_mode"), ("water_heater", "set_temperature"), ("water_heater", "set_operation_mode")):
         hass.services.async_register(alue, palvelu, komento)
     termostaatti(T)
@@ -211,20 +220,22 @@ async def test_pito_sailyy_home_assistantin_uudelleenkaynnistyksen_yli(koti):
 
 
 async def test_uudelleenkaynnistys_heti_laskun_jalkeen_ei_nosta_lampoa(koti, monkeypatch):
-    """Pito on levyllä ennen komentoa: Home Assistant sammuu, ennen kuin aikataulun seuraava kierros ehtii tallentaa mitään."""
-    await koti.aikataulu()
+    """Pito ja sen korjaus ovat levyllä ennen ensimmäistäkään komentoa: Home Assistant voi sammua minkä tahansa komennon kohdalla."""
+    await koti.aikataulu(jaksot=((-60, "pois", None),))
     await koti.kulu(300)
     levylla = []
     oikea = koti.hass.services.async_call
 
     async def kutsu(alue, palvelu, data=None, **kw):
-        if palvelu == "set_temperature" and data["temperature"] == 17:
-            levylla.append(dict((await koti.lam._varasto.async_load())["pidot"]))
+        if alue == "climate":
+            levylla.append((palvelu, await koti.lam._varasto.async_load()))
         return await oikea(alue, palvelu, data, **kw)
 
     monkeypatch.setattr(type(koti.hass.services), "async_call", lambda _s, *a, **kw: kutsu(*a, **kw))
     await koti.tila("poissa")
-    assert levylla and levylla[0][T]["syy"] == "poissa" and levylla[0][T]["tavoite"] == 17.0
+    palvelu, levy = levylla[0]
+    assert palvelu == "set_hvac_mode" and levy["pidot"][T]["syy"] == "poissa" and levy["pidot"][T]["tavoite"] == 17.0
+    assert levy["korjaukset"][T]["hvac"] == "heat" and levy["korjaukset"][T]["tavoite"] == 17.0
 
 
 # ── Käyttäjän oma muutos ─────────────────────────────────────────────────────
@@ -243,19 +254,18 @@ async def test_kayttajan_muutos_poissa_ollessa_tunnistetaan_eika_sita_ylikirjoit
 
 
 async def test_laite_joka_ei_totellut_laskua_ei_ole_kasin_muutos(koti):
-    """Termostaatti ei ota 17 astetta vastaan (jää 22:een). Pito pysyy, eikä aikataulu mene tauolle eikä komenna."""
+    """Termostaatti ei ota 17 astetta vastaan (jää 22:een). Pito pysyy, eikä aikataulu mene tauolle. Tavoitetta yritetään uudelleen rajatusti:
+    Kotona/Poissa kerran ja vahti enintään viisi kertaa harvenevin välein, sitten ei enää."""
     await koti.aikataulu()
     await koti.kulu(300)
-    koti.hass.services.async_remove("climate", "set_temperature")
-
-    async def ei_tottele(c):
-        koti.komennot.append(("ei_totellut", c.data["entity_id"], c.data["temperature"]))
-
-    koti.hass.services.async_register("climate", "set_temperature", ei_tottele)
+    koti.tottelee = lambda _p: False
+    koti.komennot.clear()
     await koti.tila("poissa")
-    await koti.kulu(3 * H)
-    assert koti.komennot[-1] == ("ei_totellut", T, 17) and len([x for x in koti.komennot if x[0] == "ei_totellut"]) == 1
-    assert "tauko_asti" not in koti.rivi() and koti.rivi()["pito"]["syy"] == "poissa"
+    await koti.kulu(H)
+    assert koti.komennot == [("set_temperature", T, 17.0)] * 6
+    await koti.kulu(4 * H)
+    assert len(koti.komennot) == 6 and koti.lampo() == 22.0
+    assert "tauko_asti" not in koti.rivi() and koti.rivi()["pito"] == {"syy": "poissa", "alkaen": koti.rivi()["pito"]["alkaen"]}
 
 
 async def test_tilaton_laite_ei_ole_kasin_muutos(koti):
@@ -291,6 +301,8 @@ async def test_lasku_pysyy_laitteen_rajoissa(koti):
     await koti.tila("poissa")
     await koti.kulu(3 * H)
     assert koti.lampo() == 7.0 and koti.lam.a.pidot[T]["tavoite"] == 7.0 and "tauko_asti" not in koti.rivi()
+    assert [x for x in koti.komennot if x[0] == "set_temperature"][-1:] == [("set_temperature", T, 7.0)]
+    assert ("set_temperature", T, 5) not in koti.komennot and ("set_temperature", T, 5.0) not in koti.komennot
 
 
 @pytest.mark.parametrize("vika", ["puuttuu", "kaatuu"])
@@ -341,3 +353,193 @@ async def test_suljettu_paikka_pitaa_aikataulun_ja_avaus_jatkaa(koti):
     await koti.paikka.aseta("kaytossa", None, 2)
     await koti.kulu(60)
     assert koti.lampo() == 22.0 and "pito" not in koti.rivi()
+
+
+# ── Jäätymisvaara: pito ei jätä voimaan sitä, mihin aikataulu laitteen komensi ──
+
+POIS = ((-60, "pois", None), (2 * H, "lammitys", 21.0))
+
+
+async def test_aikataulun_sammuttama_lammitys_kaynnistyy_kun_koti_tyhjenee(koti):
+    """Jakso «pois» on sammuttanut termostaatin. Poissa lähettää vain tavoitteen, joka ei käynnistä sammutettua laitetta, ja pito estää
+    aikataulun seuraavan lämmitysjakson. Ilman korjausta lämmitys olisi pois koko poissaolon."""
+    await koti.aikataulu(jaksot=POIS)
+    await koti.kulu(300)
+    assert koti.hass.states.get(T).state == "off"
+    koti.komennot.clear()
+    await koti.tila("poissa")
+    assert koti.komennot == [("set_hvac_mode", T, "heat"), ("set_temperature", T, 17.0)]     # lämmitys päälle heti, ei vasta seuraavalla kierroksella
+    await koti.kulu(5 * H)                                                  # aikataulun lämmitysjakso 2 h:n kohdalla ei aja komentoa
+    assert (koti.hass.states.get(T).state, koti.lampo()) == ("heat", 17.0) and len(koti.komennot) == 2
+    assert koti.lam.a.korjaukset == {} and koti.rivi()["pito"] == {"syy": "poissa", "alkaen": koti.rivi()["pito"]["alkaen"]}
+
+
+async def test_kayttajan_itse_sammuttamaa_laitetta_ei_kaynnisteta(koti):
+    """Kolme tapaa: laite oli pois jo ennen aikataulua; käyttäjä sammutti sen aikataulun aikana; aikataulua ei ole."""
+    koti.termostaatti(T, 21.0, "off")
+    await koti.aikataulu(jaksot=POIS)                                       # tila ennen aikataulua: pois
+    await koti.kulu(300)
+    await koti.tila("poissa")
+    await koti.kulu(H)
+    assert koti.hass.states.get(T).state == "off" and not [x for x in koti.komennot if x[0] == "set_hvac_mode" and x[2] != "off"]
+    await koti.tila("kotona")
+    await koti.lam.poista()
+    koti.termostaatti(T, 21.0, "heat")
+    await koti.aikataulu(versio=5)
+    await koti.kulu(300)
+    koti.termostaatti(T, 22.0, "off")                                       # käyttäjä sammuttaa: aikataulu menee tauolle
+    await koti.kulu(300)
+    koti.komennot.clear()
+    await koti.tila("poissa")
+    await koti.kulu(H)
+    assert koti.hass.states.get(T).state == "off" and [x[0] for x in koti.komennot] == ["set_temperature"]
+    await koti.tila("kotona")
+    await koti.lam.poista()
+    koti.termostaatti(T, 21.0, "off")
+    await koti.tila("poissa")
+    await koti.kulu(H)
+    assert koti.hass.states.get(T).state == "off"
+
+
+async def test_kayttaja_sammuttaa_laitteen_pidon_aikana_eika_sita_kaynnisteta_uudelleen(koti):
+    await koti.aikataulu(jaksot=POIS)
+    await koti.kulu(300)
+    await koti.tila("poissa")
+    await koti.kulu(600)
+    koti.termostaatti(T, 17.0, "off")
+    koti.komennot.clear()
+    await koti.kulu(3 * H)
+    assert koti.hass.states.get(T).state == "off" and koti.komennot == []
+
+
+async def test_kayttaja_sammuttaa_laitteen_kun_tavoite_on_viela_kesken(koti):
+    """Lämmitys käynnistyi, mutta laite ei ota Poissa-lämpöä vastaan, joten vahti on yhä työssä. Käyttäjän sammutus jää silti voimaan."""
+    await koti.aikataulu(jaksot=POIS)
+    await koti.kulu(300)
+    koti.tottelee = lambda p: p != "set_temperature"
+    await koti.tila("poissa")
+    await koti.kulu(60)
+    assert koti.hass.states.get(T).state == "heat" and T in koti.lam.a.korjaukset
+    koti.termostaatti(T, 21.0, "off")
+    koti.komennot.clear()
+    await koti.kulu(2 * H)
+    assert koti.hass.states.get(T).state == "off" and not [x for x in koti.komennot if x[0] == "set_hvac_mode"]
+
+
+async def test_eco_esiasetus_puretaan_jotta_poissa_lampo_tulee_voimaan(koti):
+    """Jakso «valmius» asetti eco-esiasetuksen. Sen aikana laite ei ota tavoitetta vastaan, joten Poissa-lämpö ei tulisi voimaan."""
+    koti.termostaatti(T, 21.0, preset_modes=["none", "eco"], preset_mode="none")
+    await koti.aikataulu(jaksot=((-60, "valmius", None),))
+    await koti.kulu(300)
+    assert koti.hass.states.get(T).attributes["preset_mode"] == "eco"
+    koti.komennot.clear()
+    await koti.tila("poissa")
+    await koti.kulu(300)
+    assert koti.komennot[0] == ("set_preset_mode", T, "none") and koti.hass.states.get(T).attributes["preset_mode"] == "none" and koti.lampo() == 17.0
+    await koti.kulu(5 * H)
+    assert len(koti.komennot) <= 3 and koti.lam.a.korjaukset == {} and "tauko_asti" not in koti.rivi()
+
+
+async def test_eco_jota_ei_voi_purkaa_jaa_voimaan_ilman_loputtomia_komentoja(koti):
+    """Laitteella ei ole esiasetusta «none». Eco on lämmittävä tila, joten se saa jäädä; tavoitetta yritetään rajatusti."""
+    koti.termostaatti(T, 21.0, preset_modes=["eco", "boost"], preset_mode=None)
+    await koti.aikataulu(jaksot=((-60, "valmius", None),))
+    await koti.kulu(300)
+    koti.komennot.clear()
+    await koti.tila("poissa")
+    await koti.kulu(6 * H)
+    assert koti.hass.states.get(T).state == "heat" and koti.hass.states.get(T).attributes["preset_mode"] == "eco"
+    assert koti.komennot == [("set_temperature", T, 17.0)] * 6 and koti.lam.a.korjaukset == {}
+
+
+@pytest.mark.parametrize("ylla", [8, None])
+async def test_suljettu_paikka_kaynnistaa_aikataulun_sammuttaman_lammityksen(koti, ylla):
+    """Paikan tila (paikkatila.py) ei itse ohjaa mitään, ja palvelin lähettää vain tavoitteen. Aikataulun sammuttama laite jäisi pois päältä."""
+    await koti.aikataulu(jaksot=POIS)
+    await koti.kulu(300)
+    await koti.paikka.aseta("suljettu", ylla, 1)
+    koti.komennot.clear()
+    await koti.kulu(60)
+    assert koti.komennot == [("set_hvac_mode", T, "heat")] + ([("set_temperature", T, 8.0)] if ylla else [])
+    await koti.kulu(6 * H)
+    assert koti.hass.states.get(T).state == "heat" and koti.lampo() == (8.0 if ylla else 21.0) and len(koti.komennot) == (2 if ylla else 1)
+    koti.termostaatti(T, 12.0)                                              # omistaja muuttaa lämpöä suljetussa paikassa: siihen ei kosketa
+    await koti.aikataulu(versio=2, jaksot=POIS)
+    await koti.kulu(H)
+    assert koti.lampo() == 12.0 and len(koti.komennot) == (2 if ylla else 1)
+
+
+async def test_suljettu_paikka_ei_kaynnista_kayttajan_sammuttamaa_laitetta(koti):
+    koti.termostaatti(T, 21.0, "off")
+    await koti.aikataulu(jaksot=POIS)
+    await koti.kulu(300)
+    await koti.paikka.aseta("suljettu", 8, 1)
+    koti.komennot.clear()
+    await koti.kulu(H)
+    assert koti.hass.states.get(T).state == "off" and koti.komennot == []
+
+
+async def test_uudelleenkaynnistys_kesken_pidon_alun_paatyy_samaan_tilaan(koti):
+    """Home Assistant sammuu heti, kun pito on levyllä: lämmityksen käynnistys ja Poissa-lämpö eivät ehtineet laitteelle."""
+    await koti.aikataulu(jaksot=POIS)
+    await koti.kulu(300)
+    koti.tottelee = lambda _p: False                                        # komennot hukkuvat sammuvaan Home Assistantiin
+    await koti.tila("poissa")
+    assert koti.hass.states.get(T).state == "off"
+    koti.sammuta()
+    koti.tottelee = lambda _p: True
+    koti.komennot.clear()
+    await koti.kaynnista()
+    await koti.kulu(300)
+    assert (koti.hass.states.get(T).state, koti.lampo()) == ("heat", 17.0)
+    await koti.kulu(6 * H)
+    assert koti.komennot == [("set_hvac_mode", T, "heat"), ("set_temperature", T, 17.0)]
+
+
+@pytest.mark.parametrize("poissa", ["unavailable", "ei_tilaa"])
+async def test_laite_joka_on_poissa_pidon_alkaessa_korjataan_kun_se_palaa(koti, poissa):
+    await koti.aikataulu(jaksot=POIS)
+    await koti.kulu(300)
+    if poissa == "unavailable":
+        koti.hass.states.async_set(T, "unavailable", dict(koti.hass.states.get(T).attributes))      # attribuutit jäävät, tila ei kerro mitään
+    else:
+        koti.hass.states.async_remove(T)
+    await koti.tila("poissa")
+    await koti.kulu(2.5 * H)                                                # aikataulun lämmitysjakso alkaisi: pito pitää
+    assert set(koti.lam.a.pidot) == {T}
+    koti.termostaatti(T, None, "off", min_temp=18)                          # laite palaa sammutettuna, ja sen alaraja on 18
+    koti.komennot.clear()
+    await koti.kulu(120)
+    assert koti.komennot == [("set_hvac_mode", T, "heat"), ("set_temperature", T, 18.0)]
+    await koti.kulu(4 * H)
+    assert (koti.hass.states.get(T).state, koti.lampo()) == ("heat", 18.0) and len(koti.komennot) == 2 and "tauko_asti" not in (koti.rivi() or {})
+
+
+async def test_vahti_yrittaa_lammityksen_kaynnistysta_uudelleen_rajatusti(koti):
+    """Laite ei käynnisty kahdella ensimmäisellä komennolla. Laite, joka ei käynnisty koskaan, saa enintään 60 komentoa, ja vika näkyy tilassa."""
+    await koti.aikataulu(jaksot=POIS)
+    await koti.kulu(300)
+    kerrat = []
+    koti.tottelee = lambda p: p != "set_hvac_mode" or kerrat.append(1) or len(kerrat) > 2
+    koti.komennot.clear()
+    await koti.tila("poissa")
+    assert koti.hass.states.get(T).state == "off"
+    await koti.kulu(30)                                                     # ei yhtä kierrosta pidempään ilman uutta yritystä
+    assert [x for x in koti.komennot if x[0] == "set_hvac_mode"] == [("set_hvac_mode", T, "heat")] * 2
+    await koti.kulu(90)
+    assert koti.hass.states.get(T).state == "heat" and len(kerrat) == 3
+    await koti.tila("kotona")
+    await koti.kulu(300)
+    assert koti.hass.states.get(T).state == "off"                          # aikataulun jakso «pois» on yhä menossa
+    koti.tottelee = lambda p: p != "set_hvac_mode"
+    koti.komennot.clear()
+    await koti.tila("poissa")
+    await koti.aikataulu(versio=2, jaksot=POIS, kesto=6 * H)
+    await koti.kulu(5 * H)
+    await koti.aikataulu(versio=3, jaksot=POIS, kesto=6 * H)
+    await koti.kulu(40 * H, 600)
+    assert len([x for x in koti.komennot if x[0] == "set_hvac_mode"]) == LS.KORJAUS_HVAC_MAX == 60
+    await koti.aikataulu(versio=4, jaksot=POIS)
+    assert koti.rivi()["pito"]["virhe"] == "lammitys_ei_kaynnisty"
+    await koti.kulu(H)
+    assert len([x for x in koti.komennot if x[0] == "set_hvac_mode"]) == 60

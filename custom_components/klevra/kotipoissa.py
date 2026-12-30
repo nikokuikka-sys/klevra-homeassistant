@@ -197,6 +197,8 @@ class KotiPoissaHallinta:
             for eid in a["termostaatit"]:
                 s = h.states.get(eid)
                 if s is None:
+                    # Laitetta ei ole juuri nyt (integraatio käynnistyy): pito alkaa silti, ja aikataulun vahti laskee lämmön, kun laite palaa.
+                    await self._lammitys(lambda lam: lam.pida(eid, "poissa", arvo))
                     continue
                 self.k.muista(eid, s.attributes.get("temperature"))
                 # 🔴 Pörssiaikataulu ei saa kumota laskua (lammitysaikataulu.py «Pito»): se tulkitsi laskun käsin-muutokseksi ja nosti lämmön 2 h:n päästä.

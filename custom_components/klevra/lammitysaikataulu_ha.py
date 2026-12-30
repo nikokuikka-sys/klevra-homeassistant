@@ -86,6 +86,7 @@ class LammitysHallinta:
         if t is not None:
             await self.tallenna()
             _LOGGER.info("lämmitys %s pidossa (%s) %s", entity_id, syy, t)
+            await self._aja()        # 🔴 aikataulun sammuttama lämmitys päälle heti, ennen kuin kutsuja lähettää tavoitteen
         return t
 
     async def vapauta(self, entity_id, muistettu=None):
@@ -106,7 +107,8 @@ class LammitysHallinta:
         kp = getattr(self.hass.data.get("klevra_kotipoissa"), "k", None)
         if self.a.pidot and getattr(kp, "tila", None) == "kotona":
             await self._tee(self.a.vapauta_syy("poissa", self.laite, nyt))
-        toimet = self.a.tick(nyt, self.laite, self._suljettu())
+        paikka = getattr(self.hass.data.get("klevra_paikka_tila"), "p", None)
+        toimet = self.a.tick(nyt, self.laite, self._suljettu(), getattr(paikka, "ylla_c", None))
         await self._tee(toimet)
         await self.tallenna()
 

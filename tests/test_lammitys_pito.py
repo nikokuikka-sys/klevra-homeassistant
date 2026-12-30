@@ -27,8 +27,10 @@ def test_pidon_tavoite_on_vahintaan_5_astetta_ja_laitteen_rajoissa():
     assert a.pida(EID, "poissa", 5.0, laite(), T) == 16.0                                            # laitteen alaraja 16
     assert a.pida(EID, "poissa", 40.0, laite(), T) == 28.0
     assert a.pida("water_heater.varaaja", "poissa", 17.0, laite(), T) is None                       # käyttövesi ei saa pitoa
-    assert a.pida(EID, "poissa", 17.0, None, T) is None and a.pida("switch.x", "poissa", 17.0, laite(), T) is None
-    assert set(a.pidot) == {EID}
+    assert a.pida("switch.x", "poissa", 17.0, laite(), T) is None and set(a.pidot) == {EID}
+    # Laite on juuri nyt poissa: pito alkaa silti, ja tavoite rajataan laitteen rajoihin, kun laite palaa.
+    assert a.pida(EID, "poissa", 5.0, None, T) == 5.0 and a.korjaukset[EID]["rajattu"] is False
+    assert a.tick(T + 30, lambda _e: None) == [] and a.tick(T + 90, Tila(laite())) == [("lampo", EID, 16.0)] and a.pidot[EID]["tavoite"] == 16.0
 
 
 def test_pito_ilman_aikataulua_sailyy_levylla_ja_rikkinainen_rivi_jaa_pois():
@@ -64,3 +66,24 @@ def test_vapautus_ilman_pitoa_ei_ota_laitetta_kotona_poissa_saannolta():
     d.l["temperature"] = 25.0
     kierros(a, d, T + 200)
     assert a.a[EID]["tauko_asti"] and a.vapauta(EID, 21.0, d(EID), T + 300) == ([], False)
+
+
+def test_vapautus_ennen_yhtakaan_pidon_kierrosta_ajaa_jakson_uudelleen():
+    a, d = alku(), Tila()
+    kierros(a, d, T + 1)
+    kierros(a, d, T + 31)
+    a.pida(EID, "poissa", 17.0, d(EID), T + 40)
+    d.l["temperature"] = 17.0
+    assert a.vapauta(EID, 22.0, d(EID), T + 45) == ([], True)
+    assert kierros(a, d, T + 46) == [("lampo", EID, 22.0)]
+
+
+def test_paattyneen_pidon_korjaus_ei_jaa_ajoon_suljetussa_paikassa():
+    """Poissa-pito päättyy, kun paikka on suljettu: Poissa-lämpöä ei enää lähetetä suljetun paikan ylläpitolämmön päälle."""
+    a, d = alku(), Tila()
+    kierros(a, d, T + 1)
+    a.pida(EID, "poissa", 17.0, d(EID), T + 40)
+    assert EID in a.korjaukset
+    a.vapauta(EID, None, d(EID), T + 50)
+    d.l["temperature"] = 8.0
+    assert a.korjaukset == {} and a.tick(T + 200, d, suljettu=True, ylla=8.0) == []
