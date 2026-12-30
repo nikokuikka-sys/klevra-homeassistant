@@ -31,6 +31,10 @@ TUKIASEMA_VAIHTUI = "tukiasema_vaihtui"
 EI_TUETTU = "ei_tuettu"
 EI_VASTAA = "ei_vastaa"
 SYY_EI_SELVINNYT = "syy_ei_selvinnyt"
+# Miksi laite ei vastannut: eri syy vaatii eri korjauksen (koti B, 25.12.2026).
+SYY_YHTEYS_POIKKI = "yhteys_poikki"          # Home Assistantilla ei ole yhteyttä laitteeseen
+SYY_VASTAUS_HIDAS = "vastaus_hidas"          # yhteys on auki, mutta tila ei tullut 10 sekunnissa
+SYY_ASETUKSET_HIDAS = "asetukset_hidas"      # tila ja signaali saatiin, asetuksia ei
 
 
 def bssid_tiiviste(bssid) -> str | None:

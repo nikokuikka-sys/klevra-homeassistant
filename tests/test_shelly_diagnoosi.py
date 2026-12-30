@@ -185,3 +185,23 @@ def test_ylikuumeneminen_vain_kun_laite_kertoo():
     assert SD.luokittele(tila, {}, None)[1]["ylikuuma"] is True
     tila["switch:0"] = {"errors": ["overpower"]}
     assert "ylikuuma" not in SD.luokittele(tila, {}, None)[1]
+
+
+def test_ei_vastaa_kertoo_syyn():
+    r = Rpc()
+    r.initialized = False
+    assert _aja(_h(r)) == {"id": "abc", "tulos": SD.EI_VASTAA, "syy": "yhteys_poikki"}
+    assert _aja(_h(Rpc(virhe=asyncio.TimeoutError()))) == {"id": "abc", "tulos": SD.EI_VASTAA, "syy": "vastaus_hidas"}
+    assert "syy" not in _aja(_h(Rpc()))
+
+
+def test_hidas_asetusten_luku_ei_hukkaa_signaalia():
+    class Hidas(Rpc):
+        async def call_rpc(self, m, p=None):
+            if m == "Shelly.GetConfig":
+                raise asyncio.TimeoutError
+            return await super().call_rpc(m) if p is None else await super().call_rpc(m, p)
+
+    ehja, t = _aja(_h(Rpc())), _aja(_h(Hidas()))
+    assert t["tulos"] == "valmis" and t["syy"] == "asetukset_hidas" and t["mitattu"]["rssi"] == ehja["mitattu"]["rssi"]
+    assert "eco" not in t["mitattu"] and not any(x["koodi"].startswith("pilvi_") for x in t["loydokset"])
