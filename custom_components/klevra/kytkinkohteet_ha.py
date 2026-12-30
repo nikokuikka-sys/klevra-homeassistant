@@ -404,14 +404,20 @@ class KytkinKohteet:
                 await self._muista_edellinen(tunnus, laitteet, mika, tav)
             alku = dt_util.utcnow()
             try:
-                if tilanne is None:
-                    await suojatut.kutsu(self.hass, kohde.split(".", 1)[0], "turn_on", {"entity_id": kohde}, blocking=True, context=ctx)
-                else:
-                    await self._aja_tilanne(tilanne, sis, musiikki, ctx)
+                virhe = None
+                try:
+                    if tilanne is None:
+                        await suojatut.kutsu(self.hass, kohde.split(".", 1)[0], "turn_on", {"entity_id": kohde}, blocking=True, context=ctx)
+                    else:
+                        await self._aja_tilanne(tilanne, sis, musiikki, ctx)
+                except Exception as e:  # noqa: BLE001 – vastaamaton laite tai musiikki ei saa estää valojen palautusta hälytyksessä
+                    virhe = e
                 if self._halytys() and (muuttuneet := {e: k for e, k in valokuvat.items() if self._himmenisi(tav[e], k)}):
                     # 🚨 Hälytys alkoi kesken tilanteen: sammutetut ja himmennetyt valot takaisin
                     await asyncio.gather(*(self._halytysvalo(e, k, ctx) for e, k in muuttuneet.items()), return_exceptions=True)
-                    raise K.KohdeVirhe("halytys_valot")
+                    raise K.KohdeVirhe("halytys_valot") from virhe
+                if virhe is not None:
+                    raise virhe
             finally:
                 if tunnus in self.ennen:
                     self.ennen[tunnus]["aika"] = time.time()          # vasta nyt komennot on annettu: valojen tila voi tulla vielä myöhemmin
