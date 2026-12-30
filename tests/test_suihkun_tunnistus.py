@@ -185,6 +185,30 @@ def test_puhallin_huomaa_poissa_olleen_anturin(monkeypatch):
     assert h.kutsut == [] and h.tehtavat == [] and o.tila == "odottaa"
 
 
+def test_harvan_anturin_suihku_tunnistuu_seisokin_jalkeen(monkeypatch):
+    """Home Assistant oli tunnin sammuksissa. Ensimmäinen luku tehdään minuuttiajossa, ja anturi ilmoittaa seuraavan kerran vasta suihkussa."""
+    h, p = T._uusi("off")
+    p._paivita_anturit = lambda pid: None
+
+    async def tallenna(*a, **k):
+        return None
+    p.tallenna = tallenna
+    o = p.oppivat["kylpy"] = uusi()
+    o.lyhyt, o.viimeisin, o.luettu = [[T0 - 3600, 47.0]], 47.0, T0 - 3600
+    p.data["kylpy"]["kosteus"] = "sensor.k"
+    tila, kello = {"k": "47"}, [T0]
+    h.states.get = lambda eid: P_tila(tila["k"] if eid == "sensor.k" else "off")
+    monkeypatch.setattr(P.time, "time", lambda: kello[0])
+    for _ in range(10):
+        p._arvioi("kylpy", ajastettu=True)
+        kello[0] += 60
+    assert o.tila == "odottaa"
+    tila["k"] = "60"
+    p._arvioi("kylpy")
+    T._aja(h)
+    assert o.tila == "kay" and h.kutsut == [("switch", "turn_on", "switch.puhallin")]
+
+
 # ── Ohjausloki ──────────────────────────────────────────────────────────────
 
 def test_ohitettu_nousu_kirjataan_kerran_ja_suihku_ei_lainkaan():

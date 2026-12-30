@@ -22,6 +22,7 @@ from homeassistant.util import dt as dt_util
 
 from . import peruutus, suojatut
 from .musiikkiajastus import MYOHASSA_S, TORKKU_S, VOIMISTUU_S, AjastusVirhe, Musiikkiajastus, puhdista, taso_nyt, yhdista, yhteisia
+from .palotelevisio import oma_taso
 from .tallennus import lue, varma
 
 _LOGGER = logging.getLogger(__name__)
@@ -448,6 +449,10 @@ class MusiikkiajastusHa:
                 k["ohi"] = sorted(s["ohi"])                       # voimakkuus jää käyttäjälle myös uudelleenkäynnistyksen yli
                 self.hass.async_create_task(self._tallenna())
 
+    def saataa(self, eid):
+        """Asettaako herätys juuri nyt tämän kaiuttimen voimakkuutta (voimistuu tai kokeilu)? Suihkuääni odottaa (suihkuaani_ha.py)."""
+        return any(eid in {x["id"] for x in s["a"]["kohteet"]} and (s["koe"] or time.time() - s["alku"] < (VOIMISTUU_S if s["a"]["voimistuu"] else SOITTO_S)) for s in self._soitot.values())
+
     def _osuvat(self, d, eidt):
         """Mitä kaiuttimia komento koskee: laite, huone, kerros ja tunniste (label) mukaan lukien."""
         from homeassistant.helpers import area_registry, device_registry, entity_registry
@@ -749,7 +754,7 @@ class MusiikkiajastusHa:
             if st is None:
                 continue
             if isinstance(st.attributes.get("volume_level"), (int, float)):
-                tasot[e] = st.attributes["volume_level"]
+                tasot[e] = oma_taso(self.hass, e, st.attributes["volume_level"])
             r = self._ryhma(e)
             ryhmat[r[0]] = r
         for e in {*ryhmat, *(e for e in eidt if self._tila(e))}:

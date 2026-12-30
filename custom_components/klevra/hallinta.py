@@ -6954,6 +6954,27 @@ class Hallinta:
         except AjastusVirhe as e:
             raise Hylatty(str(e)) from None
 
+    # ── 🚿 Kovemmalle suihkun ajaksi (suihkuaani_ha.py) ──
+
+    def _suihkuaani(self):
+        o = self.hass.data.get("klevra_suihkuaani")
+        if o is None:
+            raise Hylatty("suihkuaani_ei_kaytossa")
+        return o
+
+    async def _suihkuaani_tila(self, _tiedot):
+        return {"suihkuaani": self._suihkuaani().kuvaus(self.jaettu)}
+
+    async def _suihkuaani_tee(self, tiedot):
+        from .suihkuaani import SuihkuaaniVirhe
+
+        o = self._suihkuaani()
+        try:
+            await o.tee(tiedot, self.jaettu)
+        except SuihkuaaniVirhe as e:
+            raise Hylatty(str(e)) from None
+        return {"suihkuaani": o.kuvaus(self.jaettu)}
+
     async def _sovellukset(self, _tiedot):
         if "hassio" not in set(getattr(self.hass.config, "components", set()) or set()):
             return {"supervisor": False, "sovellukset": []}
@@ -7209,6 +7230,18 @@ class Hallinta:
 
     async def _kaiutin_tahdistus_palauta(self, tiedot):
         return await self._tahdistus("palauta", tiedot)
+
+    async def _kaiutin_tahdistus_taso(self, tiedot):
+        return await self._tahdistus("taso", tiedot)
+
+    async def _kaiutin_tahdistus_kuuntele(self, tiedot):
+        return await self._tahdistus("kuuntele_kaikki", tiedot)
+
+    async def _kaiutin_tahdistus_saada(self, tiedot):
+        return await self._tahdistus("saada", tiedot)
+
+    async def _kaiutin_tahdistus_valmis(self, tiedot):
+        return await self._tahdistus("valmis", tiedot)
 
     async def _kaiutin_yhdessa_tila(self, tiedot):
         return {"yhdessa": await self._yhdessa("tila", tiedot)}
