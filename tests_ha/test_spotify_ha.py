@@ -144,6 +144,7 @@ async def ma(hass, aiohttp_server, socket_enabled, monkeypatch):
     from homeassistant.helpers.aiohttp_client import async_get_clientsession
 
     monkeypatch.setenv("SUPERVISOR_TOKEN", "supertunnus")
+    monkeypatch.setenv("SUPERVISOR", f"{palvelin.host}:{palvelin.port}")      # uusi Home Assistant (2026.12) lukee osoitteen tästä
     hass.data["hassio"] = types.SimpleNamespace(websession=async_get_clientsession(hass), base_url=str(palvelin.make_url("")))
     m.kayttaja = MockUser(id="omistaja", is_owner=True).add_to_hass(hass)
     m.kayttaja.credentials.append(Credentials(auth_provider_type="homeassistant", auth_provider_id=None, data={"username": "koe"}))
@@ -657,6 +658,7 @@ async def test_vanha_ja_vastaamaton(hass, h, ma, monkeypatch, caplog):
     await asyncio.sleep(0.05)
     assert ma.auki == 0
     hass.data["hassio"].base_url = "http://127.0.0.1:1"
+    monkeypatch.setenv("SUPERVISOR", "127.0.0.1:1")
     assert await tee(h, "spotify_aloita", **lupa()) == "ma_ei_vastaa"
     assert INGRESS not in " ".join(r.getMessage() for r in caplog.records if "klevra" in r.name)
 
