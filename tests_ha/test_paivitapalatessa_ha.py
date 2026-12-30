@@ -560,6 +560,7 @@ async def test_yopaivitys_tarkistaa_version_viela_ennen_komentoa(koti, monkeypat
 
     koti.laite()
     koti.tila()
+    koti.hass.states.async_set(KYTKIN, "off")                   # yöpäivitys lukee releen tilan: tilaton rele on «tila ei tiedossa» (paivitysvaraus)
     a = A.AutoPaivitys(koti.hass)
     a._varasto = Varasto()
     a.tila["nahty"] = {UP: {"versio": UUSI, "aika": 0}}

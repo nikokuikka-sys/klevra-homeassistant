@@ -176,17 +176,18 @@ class PaivitaPalatessa:
 
         return er.async_get(self.hass), dr.async_get(self.hass)
 
-    def _laite(self, eid):
-        """(laite, laitteen ja sen osien entiteettirivit). Shellyn kanavat ovat omia laitteitaan päälaitteen alla."""
+    def _laite(self, eid, vain_shelly=True):
+        """(laite, laitteen ja sen osien entiteettirivit). Shellyn kanavat ovat omia laitteitaan päälaitteen alla.
+        🔴 HA 2026.12: kanava on alilaite, eikä se ole laiterekisterin päälaitteiden joukossa (laiterekisteri.osalaitteet)."""
         from homeassistant.helpers import entity_registry as er
 
-        from .laitetunnus import emo_id
+        from .laiterekisteri import osalaitteet
 
         r, d = self._rekisterit()
         rivi = r.async_get(eid)
-        if rivi is None or rivi.platform != "shelly" or rivi.domain != "update" or not rivi.device_id or "beta" in str(rivi.unique_id).lower():
+        if rivi is None or rivi.domain != "update" or not rivi.device_id or (vain_shelly and (rivi.platform != "shelly" or "beta" in str(rivi.unique_id).lower())):
             return None, []
-        idt = {rivi.device_id, *(x.id for x in d.devices.values() if emo_id(x) == rivi.device_id and rivi.config_entry_id in x.config_entries)}
+        idt = dict.fromkeys([rivi.device_id, *(x.id for x in osalaitteet(self.hass, d, rivi.device_id, rivi.config_entry_id))])
         # Pois käytöstä otettukin rele on kiinni laitteessa.
         return d.async_get(rivi.device_id), [x for i in idt for x in er.async_entries_for_device(r, i, include_disabled_entities=True)]
 
@@ -229,24 +230,53 @@ class PaivitaPalatessa:
 
     def kielto(self, eid) -> str | None:
         """Miksi laitetta ei saa päivittää itsestään. None = saa. 🔴 Epäselvä = kielletty («kaytto_epaselva»)."""
-        from homeassistant.helpers import area_registry as ar
-
-        from . import poissalaitteet as P
-
         laite, rivit = self._laite(eid)
         if laite is None:
             return "ei_shelly"
         saannot = getattr(self.hass.data.get("klevra_kotipoissa"), "laitteet", None)
         if saannot is None:
             return "ei_tiedossa"
-        r, d = self._rekisterit()
+        r = self._rekisterit()[0]
         merkinta = self.hass.config_entries.async_get_entry(r.async_get(eid).config_entry_id)
         if merkinta is None or merkinta.data.get("sleep_period"):
             return "paristolaite"                             # herää vain hetkeksi: vakaata yhteyttä ei tule
-        from . import suojatut
+        return self._kayton_kielto(laite, rivit, saannot)
+
+    def yokielto(self, eid) -> str | None:
+        """🌙 Yöpäivitys: sama käyttösääntö mille tahansa laitteelle, ei vain Shellylle. Yöllä kukaan ei paina nappia, joten epäselvä rele jää väliin.
+        Laite, jolla ei ole yhtään ohjaavaa entiteettiä (anturi), saa päivittyä, ellei malli tai tehdasnimi kerro laturista, venttiilistä tai lämmittimestä."""
+        from .paivitysvaraus import ohjaava
+
+        laite, rivit = self._laite(eid, vain_shelly=False)
+        if laite is None:
+            return "ei_tiedossa"
+        if not any(ohjaava(e) for e in rivit):
+            return "suojattu" if self._malli_kieltaa(laite, rivit) else None
+        saannot = getattr(self.hass.data.get("klevra_kotipoissa"), "laitteet", None)
+        return "ei_tiedossa" if saannot is None else self._kayton_kielto(laite, rivit, saannot)
+
+    def _nimet(self, laite, rivit) -> dict:
+        d = self._rekisterit()[1]
+        return {i: x.name_by_user or x.name or "" for i in {laite.id, *(e.device_id for e in rivit)} if (x := d.async_get(i)) is not None}
+
+    def _malli_kieltaa(self, laite, rivit) -> bool:
+        """Käyttö ei näy nimestä vaan mallista tai tehdasnimestä (laturi, venttiili, termostaatti, lämmitin)."""
+        from . import poissalaitteet as P
         from .laitetunnus import laitekentta
 
-        nimet = {i: x.name_by_user or x.name or "" for i in {laite.id, *(e.device_id for e in rivit)} if (x := d.async_get(i)) is not None}
+        d, nimet = self._rekisterit()[1], self._nimet(laite, rivit)
+        mallit = [laitekentta(x, k) for i in nimet if (x := d.async_get(i)) is not None for k in ("model", "model_id")]
+        return any(_MALLIKIELTO.search(str(x or "")) for x in (*mallit, *nimet.values())) or any(P.nimen_kielto("switch.x", str(x or "")) for x in mallit)
+
+    def _kayton_kielto(self, laite, rivit, saannot) -> str | None:
+        """Mitä laite ohjaa: nimet, huone, malli, termostaattien kohteet ja Klevran omat ohjaukset. None = selvästi valo tai ei relettä."""
+        from homeassistant.helpers import area_registry as ar
+
+        from . import poissalaitteet as P
+        from . import suojatut
+
+        d = self._rekisterit()[1]
+        nimet = self._nimet(laite, rivit)
         releet = [e for e in rivit if e.domain in P.DOMAINIT and e.entity_category is None]
         valoksi = saannot._k().asetukset["valoksi"]
         # Laitteen oma nimi kertoo, mitä se ohjaa, vaikka releen nimi olisi vain «Rele 0».
@@ -257,8 +287,7 @@ class PaivitaPalatessa:
                  and (a := alueet.async_get_area(e.area_id or d_.area_id or laite.area_id or "")) is not None}
         if any(P.nimen_kielto(e.entity_id if e.domain == "light" else "switch.x", f"{saannot._nimi(e.entity_id)} {huone.get(e.entity_id, '')}", e.entity_id in valoksi) for e in releet):
             return "suojattu"
-        mallit = [laitekentta(x, k) for i in nimet if (x := d.async_get(i)) is not None for k in ("model", "model_id")]
-        if any(_MALLIKIELTO.search(str(x or "")) for x in (*mallit, *nimet.values())) or any(P.nimen_kielto("switch.x", str(x or "")) for x in mallit):
+        if self._malli_kieltaa(laite, rivit):
             return "suojattu"
         if self._termostaatin_kohteet(saannot) & {e.entity_id for e in rivit}:
             return "suojattu"

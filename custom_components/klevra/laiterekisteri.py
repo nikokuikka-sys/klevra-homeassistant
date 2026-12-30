@@ -62,6 +62,24 @@ def kaikki_laitteet(hass, dr):
         return list(_vanha(dr))
 
 
+def osalaitteet(hass, dr, laite_id, entry_id=None):
+    """Laitteen osat: alilaitteet (HA 2026.9+, `parent_device_id`) ja vanhan mallin laitteet, joiden emo (`via_device_id`) se on.
+
+    🔴 `kaikki_laitteet` ja `laitteet_entrylle` palauttavat HA 2026.12:ssa vain päälaitteet: monikanavaisen Shellyn kanavat puuttuvat niistä. Kysymys
+    «mitä tämä laite ohjaa» on siksi kysyttävä tästä. `entry_id` rajaa osat samaan config entryyn. Virhe nousee kutsujalle (fail-closed)."""
+    from .laitetunnus import emo_id
+
+    try:
+        from homeassistant.helpers.device_registry import async_entries_for_parent_device as lapset
+    except ImportError:                    # vanha HA: alilaitteita ei ole
+        lapset = None
+    osat = {d.id: d for d in (lapset(dr, laite_id) if lapset is not None else ())}
+    for d in kaikki_laitteet(hass, dr):
+        if emo_id(d) == laite_id:
+            osat.setdefault(d.id, d)
+    return [d for d in osat.values() if entry_id is None or entry_id in laitteen_entryt(d)]
+
+
 def _vanha(dr):
     laitteet = getattr(dr, "devices", None)
     return list(laitteet.values()) if laitteet is not None else []

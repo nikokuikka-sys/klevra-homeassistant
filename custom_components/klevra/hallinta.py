@@ -6603,13 +6603,15 @@ class Hallinta:
             odotettu = 0 if kesken else odotettu + PT.VARMISTUS_VALI_S
 
     def _laitteen_tilat(self, rivi):
-        """Rivin laitteen muut entiteetit → [(id, tila, attribuutit)] «varattu»-sääntöä varten."""
-        tilat = []
-        for e in rivi.get("laitteen_entiteetit") or []:
-            st = self.hass.states.get(e)
-            if st is not None:
-                tilat.append((e, st.state, dict(st.attributes)))
-        return tilat
+        """Rivin laitteen muut entiteetit → [(id, tila, attribuutit)] «varattu»-sääntöä varten. Koko laite kanavineen (paivitysvaraus.laitteen_tilat):
+        rivin oma lista on katkaistu 20:een eikä sisällä alalaitteita. 🔴 Virhe → tyhjä lista, jonka sääntö lukee «tila ei tiedossa» (fail-closed)."""
+        from . import paivitysvaraus as V
+
+        try:
+            return V.laitteen_tilat(self.hass, rivi["entiteetti"])
+        except Exception as e:  # noqa: BLE001
+            _LOGGER.warning("Klevra: laitteen tiloja ei saatu (%s)", type(e).__name__)
+            return []
 
     async def _paivita_kaikki(self, tiedot):
         """⬆️ «Päivitä kaikki» (Home 1 20.12.2026): vain laiteohjelmistot, peräkkäin, yksi kerrallaan. Varatut, ohitetut ja
@@ -6631,6 +6633,13 @@ class Hallinta:
         if not PT.varatut_kelpaa(varatut):
             raise Hylatty("varatut_ei_kelpaa")          # fail-closed: lukukelvoton lista ei ole «ei varattuja»
         self._era_varatut = dict(varatut)
+        # 🌙 Yöpäivitys ajetaan myös ilman nettiä: se käyttää palvelimelta viimeksi saatua listaa (autopaivitys.muista_varatut).
+        try:
+            auto = (getattr(self.hass, "data", None) or {}).get("klevra_autopaivitys")
+            if auto is not None:
+                await auto.muista_varatut(varatut)
+        except Exception as e:  # noqa: BLE001 — erä käyttää listaa silti
+            _LOGGER.warning("Klevra: varattujen listaa ei voitu tallentaa yöpäivitykselle (%s)", type(e).__name__)
         rivit = {r["entiteetti"]: r for r in await self._kaikki_paivitysrivit()}
         kohteet, ohitetut = [], []
         for eid, r in rivit.items():
@@ -6661,8 +6670,6 @@ class Hallinta:
 
     def _era_ohita(self, r):
         """Syykoodi, jos rivi ei kuulu erään; None = kelpaa."""
-        from . import paivitystulos as PT
-
         if r["entiteetti"].startswith("hacs:"):     # ei laitetta: ei «varattu»-tarkistusta; ohi vain jos jo käynnissä
             return "kaynnissa" if self._paivitystulokset().kaynnissa(r["entiteetti"]) else None
 
@@ -6672,11 +6679,25 @@ class Hallinta:
             return "ei_asennettavissa"
         if r.get("ohitettu") and str(r.get("ohitettu")) == str(r.get("uusin")):
             return "versio_ohitettu"
-        return self._palvelimen_varaus(r) or PT.varattu(self._laitteen_tilat(r))
+        return self._varaus(r)
 
-    def _palvelimen_varaus(self, r):
+    def _varaus(self, r, varatut=None, yo=False):
+        """🔒 YKSI TARKISTUS «Päivitä kaikki» -erälle ja yöpäivitykselle (autopaivitys.py): ohjaako Home tai Varttivahti laitetta, tai onko se käytössä?
+        Syykoodi = ei päivitetä; None = vapaa. Järjestys: palvelimen lista, kodin omat ohjaukset (toimii ilman nettiä), laitteen tila kanavineen ja
+        yöllä lisäksi käyttösääntö: epäselvä rele jää väliin, koska kukaan ei paina nappia (paivitysvaraus.yokielto)."""
+        from . import paivitystulos as PT, paivitysvaraus as V
+
+        try:
+            syy = (self._palvelimen_varaus(r, varatut) or V.kodin_ohjaus(self.hass, lambda: self._laitteen_kaikki_entiteetit(r))
+                   or PT.varattu(self._laitteen_tilat(r)))
+            return syy or (V.yokielto(self.hass, r["entiteetti"]) if yo else None)
+        except Exception as e:  # noqa: BLE001 — 🔴 fail-closed: tarkistus, joka ei onnistu, ei ole «vapaa»
+            _LOGGER.warning("Klevra: päivityksen varausta ei voitu tarkistaa (%s)", type(e).__name__)
+            return "varaus_ei_tiedossa"
+
+    def _palvelimen_varaus(self, r, varatut=None):
         """Palvelimen `varatut` {entiteetti: syy}: Home tai Varttivahti ohjaa jotain laitteen entiteettiä → ohi, vaikka se olisi pois päältä."""
-        varatut = getattr(self, "_era_varatut", None)
+        varatut = getattr(self, "_era_varatut", None) if varatut is None else varatut
         if not varatut:
             return None
         if r["entiteetti"] in varatut:
@@ -6691,24 +6712,15 @@ class Hallinta:
 
     def _laitteen_kaikki_entiteetit(self, r):
         """Laitteen ja sen alalaitteiden (Shellyn kanavat) kaikki entiteetit, tai None kun rekisteriä ei saada luettua.
-        Rivin oma lista on katkaistu eikä sisällä alalaitteita, joten siihen ei voi pudota."""
+        Rivin oma lista on katkaistu eikä sisällä alalaitteita, joten siihen ei voi pudota.
+        🔴 HA 2026.12: kanava on alilaite, jota laiterekisterin päälaitteiden haku ei palauta (paivitysvaraus.laitteen_rivit, laiterekisteri.osalaitteet)."""
+        from . import paivitysvaraus as V
+
         try:
-            from homeassistant.helpers import device_registry, entity_registry
-
-            er, dr = entity_registry.async_get(self.hass), device_registry.async_get(self.hass)
-            rek = er.async_get(r["entiteetti"])
-            if rek is None or not rek.device_id:
-                return list(r.get("laitteen_entiteetit") or [])     # ei laitetta rekisterissä: ei alalaitteitakaan
-            omat = []
-            from .laiterekisteri import kaikki_laitteet
-
-            laitteet = [rek.device_id] + [d.id for d in kaikki_laitteet(self.hass, dr) if emo_id(d) == rek.device_id]
-            for d in laitteet:
-                omat.extend(x.entity_id for x in entity_registry.async_entries_for_device(er, d))
+            return [x.entity_id for x in V.laitteen_rivit(self.hass, r["entiteetti"])]
         except Exception as e:  # noqa: BLE001
             _LOGGER.warning("Klevra: laitteen entiteettejä ei saatu (%s)", type(e).__name__)
             return None
-        return omat
 
     async def _aja_era(self, era):
         from . import paivitystulos as PT
