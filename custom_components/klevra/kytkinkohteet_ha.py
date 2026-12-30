@@ -816,15 +816,17 @@ class KytkinKohteet:
         nyt = {s.entity_id: self._tilakuva(s) for s in map(self.hass.states.get, {*kuvat, *tav}) if s is not None and s.state not in SULJETTU}
         jumissa = (m or {}).get("kesken") or {}
 
-        def muuttuu(e):
+        def nykyinen(e):
+            """Laitteen tila nyt palautuksen vertailuun, tai None, jos palautus ei koske siihen."""
             n = nyt.get(e)
             if n is None or e in jumissa or self._ei_palauteta(kuvat[e]):
-                return False
+                return None
             if heti and (t := tav.get(e)) is not None:          # valo ei ole ehkä vielä kertonut uutta tilaansa
                 n = {**n, "tila": t["tila"], **({"kirkkaus": t["kirkkaus"]} if t["kirkkaus"] is not None else {})}
-            return TV.eroaa(kuvat[e], n)
+            return n
 
-        if any(map(muuttuu, kuvat)):
+        verrattavat = [(kuvat[e], n) for e in kuvat if (n := nykyinen(e)) is not None]
+        if TV.palautus_nakyy([k for k, _n in verrattavat], [n for _k, n in verrattavat], sum(t["tila"] == "on" and e in nyt for e, t in tav.items())):
             vaikutus, tehtavat = TV.PALAUTUS, kuvat
         else:
             idt = [e for e, t in tav.items() if t["tila"] == "on" and e in nyt and (heti or nyt[e]["tila"] == "on")]

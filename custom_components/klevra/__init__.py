@@ -812,6 +812,9 @@ def _laitekentta(laite, nimi, raja):
     return str(arvo)[:raja] if arvo else None
 
 
+KOMENTOJONO_S = 10      # saman laitteen seuraava komento odottaa edellistä enintään näin kauan
+
+
 class Klevrasilta:
     """Lähettää tilat attribuutteineen ja suorittaa komennot."""
 
@@ -1280,6 +1283,13 @@ class Klevrasilta:
                 )
                 return
             domain, nimi = pari
+            # 🔐 Avaava komento ei toteudu jälkikäteen (komentoika.py): lukon avaus, venttiilin avaus, hälyttimen purku ja oven avaus vain tuoreena.
+            from . import komentoika
+
+            tila_nyt = self.hass.states.get(entiteetti)
+            if komentoika.vanhentunut(palvelu, komento.get("ika_s"), tila_nyt.attributes.get("device_class") if tila_nyt is not None else None):
+                _LOGGER.warning("Klevra: %s hylattiin (komento_vanhentunut), ohitetaan", palvelu)
+                return
             puhdas = puhdista_tiedot(tiedot, entiteetti)
             from . import komentokonteksti
             from .suojatut import VIRTA_KENTTA, SuojattuVirhe, kutsu
@@ -1317,10 +1327,29 @@ class Klevrasilta:
                         return
 
                 soittosyy.muu_komento(self.hass, entiteetti, nimi)
-            try:
-                await kutsu(self.hass, domain, nimi, puhdas, virta_asetuksista=virta, blocking=False, context=komentokonteksti.uusi(self.hass))
-            except SuojattuVirhe:
-                _LOGGER.warning("Klevra: %s / %s hylattiin (laite_suojattu), ohitetaan", palvelu, entiteetti)
+            # 🔁 Saman laitteen komennot peräkkäin (simulaatio 30.12.2026): kaksi yhtä aikaa lähtenyttä kutsua voi toteutua kummassa tahansa järjestyksessä,
+            # ja katkon jälkeen laite jäi väärään tilaan. Ensimmäinen lähtee heti kuten ennen; seuraava odottaa edellistä enintään JONO_S sekuntia.
+            # Muiden laitteiden komennot ja silta eivät odota.
+            jono = self.hass.data.setdefault("klevra_komentojono", {})
+            edellinen = jono.get(entiteetti)
+            konteksti = komentokonteksti.uusi(self.hass)
+
+            async def aja():
+                if edellinen is not None and not edellinen.done():
+                    await asyncio.wait([edellinen], timeout=KOMENTOJONO_S)      # jumissa oleva laite ei pidätä seuraavaa loputtomiin
+                try:
+                    await kutsu(self.hass, domain, nimi, puhdas, virta_asetuksista=virta, blocking=True, context=konteksti)
+                except SuojattuVirhe:
+                    _LOGGER.warning("Klevra: %s / %s hylattiin (laite_suojattu), ohitetaan", palvelu, entiteetti)
+                except Exception as e:  # noqa: BLE001 – laitteen virhe ei saa pysäyttää siltaa
+                    _LOGGER.error("Klevra: komennon suoritus epaonnistui: %s", e)
+                finally:
+                    if jono.get(entiteetti) is tyo:
+                        jono.pop(entiteetti, None)
+
+            tyo = self.hass.async_create_task(aja(), "klevra_komento", eager_start=False)      # ei heti: `tyo` on oltava olemassa, kun työ päättyy
+            jono[entiteetti] = tyo
+            await asyncio.sleep(0)          # komento lähtee liikkeelle ennen seuraavaa, kuten ennen
         except Exception as e:  # noqa: BLE001
             # Sivuvaikutus: yhden komennon kaatuminen ei saa pysäyttää siltaa.
             _LOGGER.error("Klevra: komennon suoritus epaonnistui: %s", e)

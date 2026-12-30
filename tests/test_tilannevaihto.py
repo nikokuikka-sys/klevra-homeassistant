@@ -43,3 +43,24 @@ def test_eroaa_ja_oma_tila():
     t = T.tavoitteet([("light", "turn_on", {"entity_id": A})], LAJIT)
     assert T.oma_tila(t, [{"id": A, "tila": "on", "kirkkaus": 9}]) and not T.oma_tila(t, [{"id": A, "tila": "off"}]) and not T.oma_tila(t, [])
     assert not T.oma_tila(T.tavoitteet([("turn_on", A)], LAJIT), [{"id": A, "tila": "on"}])
+
+
+def test_voimassa_ilman_muistia_sietaa_vahemmiston_kirkkauseron():
+    """Niko 30.12.2026: yksi muualla himmennetty valo ei tee tilanteesta «ei voimassa». Enemmistön pitää silti olla tilanteen kirkkaudessa."""
+    idt = [f"light.v{i}" for i in range(6)]
+    t = T.tavoitteet([("light", "turn_on", {"entity_id": e, "brightness_pct": 50}) for e in idt], LAJIT)
+    def v(*kirkkaudet):
+        return T.voimassa(t, dict(zip(idt, (s("on", brightness=k) if k else s("off") for k in kirkkaudet))).get, None, False)
+    assert v(128, 128, 128, 128, 128, 128) and v(128, 128, 128, 128, 128, 40) and v(128, 128, 128, 128, 30, 40)
+    assert not v(128, 128, 128, 20, 30, 40), "puolet ei riitä"
+    assert not v(255, 255, 255, 255, 255, 255), "täysillä palavat: himmeä tilanne ajetaan"
+    assert not v(128, 128, 128, 128, 128, 0), "sammunut valo: tilanne ei ole voimassa"
+
+
+def test_palautus_nakyy():
+    on, pois = (lambda k: {"tila": "on", "kirkkaus": k}), {"tila": "off", "kirkkaus": None}
+    assert T.palautus_nakyy([pois, on(128)], [on(128), on(128)], 2), "valo sammuu"
+    assert not T.palautus_nakyy([on(40), on(128), on(128)], [on(128), on(128), on(128)], 3), "yhden valon kirkkaus kolmesta"
+    assert not T.palautus_nakyy([on(40), on(128)], [on(128), on(128)], 2), "puolet ei riitä"
+    assert T.palautus_nakyy([on(255), on(255), on(128)], [on(51), on(51), on(128)], 3), "enemmistö kirkastuu"
+    assert not T.palautus_nakyy([], [], 3) and not T.palautus_nakyy([on(128)], [on(130)], 1)

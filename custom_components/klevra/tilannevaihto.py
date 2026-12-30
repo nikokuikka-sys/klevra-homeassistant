@@ -3,7 +3,7 @@
 Kun «Toinen painallus palauttaa» on valittu, painallus vaihtaa aina jotain näkyvää:
 · tilanne ei ole voimassa → aja tilanne
 · tilanne on voimassa → takaisin edelliseen tilaan
-· tilanne on voimassa, mutta edellinen tila on sama kuin nykyinen tai sitä ei tunneta → sammuta tilanteen sytyttämät valot
+· tilanne on voimassa, mutta edellinen tila on sama kuin nykyinen, sitä ei tunneta tai se eroaa vain muutaman valon kirkkaudessa → sammuta tilanteen sytyttämät valot
 🔴 Muisti poistuu vasta, kun palautus onnistui. Tilanteen omaa tilaa ei muisteta edelliseksi, ja vanha sellainen muisti ei palauta mitään."""
 from __future__ import annotations
 
@@ -79,14 +79,19 @@ def toteutuu(t, s, tarkasti):
 
 def voimassa(tav, tila, muisti, heti):
     """Onko tilanne voimassa. `tila(laite)` = State tai None. `muisti` = tämän painikkeen oma ajo tai None, `heti` = se ajettiin juuri eikä valojen tila ole vielä varma.
-    Omassa ajossa riittää päällä tai pois: asukas on voinut himmentää, tai valo ei tue pyydettyä kirkkautta. Ilman muistia myös kirkkauden pitää täsmätä."""
+    Omassa ajossa riittää päällä tai pois: asukas on voinut himmentää, tai valo ei tue pyydettyä kirkkautta. Ilman muistia jokaisen pitää olla oikein päällä tai pois ja yli puolen palavista tilanteen kirkkaudessa ja värissä."""
     if muisti is not None and heti:
         return True
     nahdyt = [(e, t, s) for e, t in tav.items() if (s := tila(e)) is not None and s.state not in SULJETTU]
     if muisti is not None:
         nahdyt = [(e, t, s) for e, t, s in nahdyt if e not in (muisti.get("vaiti") or ()) or s.state == t["tila"]]       # valo ei totellut jo ajossa: muut ratkaisevat
         return bool(nahdyt) and all(toteutuu(t, s, False) for _e, t, s in nahdyt)
-    return any(t["tila"] == "on" for _e, t, _s in nahdyt) and all(toteutuu(t, s, True) for _e, t, s in nahdyt)
+    if not any(t["tila"] == "on" for _e, t, _s in nahdyt) or not all(toteutuu(t, s, False) for _e, t, s in nahdyt):
+        return False
+    # 🔴 Yksi muualla himmennetty valo ei saa tehdä tilanteesta «ei voimassa» (Niko 30.12.2026): muuten painallus vain korjaa sen kirkkauden,
+    # seuraava palauttaa sen, eikä mikään valo syty tai sammu. Valtaosan palavista pitää silti olla tilanteen kirkkaudessa: «Leffa 20 %» ajetaan, kun valot palavat täysillä.
+    palavat = [(t, s) for _e, t, s in nahdyt if t["tila"] == "on"]
+    return sum(toteutuu(t, s, True) for t, s in palavat) * 2 > len(palavat)
 
 
 def eroaa(kuva, nyt):
@@ -97,6 +102,13 @@ def eroaa(kuva, nyt):
         return False
     v, w = kuva.get("vari"), nyt.get("vari")
     return kirkkaus_eri(kuva.get("kirkkaus"), nyt.get("kirkkaus")) or (kuva.get("teho") or 0) != (nyt.get("teho") or 0) or bool(v and w and (v[0] != w[0] or vari_eri(v[0], v[1], w[1])))
+
+
+def palautus_nakyy(kuvat, nyt, palavia):
+    """Vaihtaisiko palautus jotain, minkä asukas huomaa: jokin laite syttyy tai sammuu, tai yli puolet tilanteen palavista valoista vaihtaa kirkkautta tai väriä.
+    🔴 Muuten painallus sammuttaa tilanteen valot (Niko 30.12.2026): yhden valon kirkkauden palautus ei saa olla painalluksen ainoa tulos. `kuvat` ja `nyt` = [tilakuva] samassa järjestyksessä."""
+    eri = [(k, n) for k, n in zip(kuvat, nyt) if eroaa(k, n)]
+    return any(k["tila"] != n["tila"] for k, n in eri) or len(eri) * 2 > max(1, palavia)
 
 
 def oma_tila(tav, kuvat):

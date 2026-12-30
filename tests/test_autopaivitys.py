@@ -72,6 +72,8 @@ class Koti:
         self.rivit = {r["entiteetti"]: dict(r) for r in rivit}
         self.kaatuvat, self.asennukset, self.tilat, self.data = set(kaatuvat), [], [], {}
         self.kutsut = []
+        self.varatut = {}          # entiteetti → syykoodi tai kutsuttava: mitä varaustarkistus vastaa (oikeat rekisterit: tests_ha/test_paivitysvaraus_ha.py)
+        self.kysytyt = []
 
     def asenna(self, eid, nyt):
         r = self.rivit[eid]
@@ -111,6 +113,13 @@ def _auto(koti, asetukset=None, nahty_ennen=8 * D):
         pass
     a.tallenna = tallenna
     a._kaynnistyy = lambda k: a.ilmoitukset.append({"laji": "paivitys_kaynnistys", "nimi": k["nimi"]})
+
+    def varaus(r):
+        """Tässä mallissa ei ole laiterekisteriä, joten oikea tarkistus ohittaisi jokaisen laitteen (fail-closed). Vastaus tulee kodin mallista."""
+        koti.kysytyt.append(r["entiteetti"])
+        v = koti.varatut.get(r["entiteetti"])
+        return v() if callable(v) else v
+    a._varaus = varaus
 
     async def call(d, p, data, blocking=False):
         koti.kutsut.append((d, p, data))
@@ -468,3 +477,47 @@ def test_paluuaika_alkaa_vasta_kun_asennus_lakkasi(monkeypatch):
     A._nyt = lambda: 1000 + 31 * 60
     asyncio.run(auto.kierros())
     assert auto.tila["kesken"] is None and auto.tila["epaonnistuneet"] == {SAUNA: "2"}
+
+
+# ── 🔒 Varaus (30.12.2026): laite, jota Home tai Varttivahti ohjaa, ei päivity yöllä. Oikeat rekisterit: tests_ha/test_paivitysvaraus_ha.py ──
+
+def test_yo_varattu_laite_ohitetaan_syineen_ja_seuraava_saa_vuoron(monkeypatch):
+    valo = "update.eteinen_valo_firmware"
+    koti = Koti([rivi(SAUNA, "laite", "1.8.99", "2.0.3", nimi="Sauna lämpötila"), rivi(valo, "laite", "1.0", "1.1", nimi="Eteisen valo"),
+                 rivi(CORE, "ha", "2026.12.1", "2026.12.2")])
+    koti.varatut = {valo: "varttivahti"}                       # aakkosissa ensimmäinen: ei saa jäädä jonon tulpaksi
+    _kytke(monkeypatch, koti)
+    auto = _auto(koti, {"ryhmat": {"ha": True}})
+    auto.tila["nahty"] = {SAUNA: {"versio": "2.0.3", "aika": 0}, valo: {"versio": "1.1", "aika": 0}, CORE: {"versio": "2026.12.2", "aika": 0}}
+    aja_yo(auto, koti, "02:50", "03:25")
+    assert [e for e, _ in koti.asennukset] == [SAUNA, CORE]    # varattu ohi, muut ryhmät ennallaan
+    assert CORE not in koti.kysytyt and valo in koti.kysytyt   # varaus koskee vain laiteohjelmistoja
+    assert auto.kuvaus()["ohitetut"] == [{"entiteetti": valo, "nimi": "Eteisen valo", "versio": "1.1", "syy": "varttivahti", "aika": auto.kuvaus()["ohitetut"][0]["aika"]}]
+    assert auto.tila["epaonnistuneet"] == {} and not [i for i in auto.ilmoitukset if i.get("aihe") == "paivitys_virhe"]
+    koti.varatut = {}                                          # varaus päättyy: seuraava yö päivittää laitteen ja lista tyhjenee
+    aja_yo(auto, koti, "03:00", "03:10", paiva=101)
+    assert [e for e, _ in koti.asennukset] == [SAUNA, CORE, valo] and auto.kuvaus()["ohitetut"] == []
+
+
+def test_yo_varaus_kysytaan_uudelleen_juuri_ennen_komentoa(monkeypatch):
+    koti = Koti([rivi(SAUNA, "laite", "1", "2", nimi="Sauna lämpötila")])
+    vastaukset = iter([None, "kaytossa", None, None])          # valinta: vapaa; juuri ennen komentoa: käytössä; seuraava kierros: vapaa
+    koti.varatut = {SAUNA: lambda: next(vastaukset)}
+    _kytke(monkeypatch, koti)
+    auto = _auto(koti)
+    auto.tila["nahty"] = {SAUNA: {"versio": "2", "aika": 0}}
+    aja_yo(auto, koti, "03:00", "03:00")
+    assert koti.asennukset == [] and koti.kysytyt == [SAUNA, SAUNA] and auto.tila["kesken"] is None
+    assert [x["syy"] for x in auto.kuvaus()["ohitetut"]] == ["kaytossa"] and auto.tila["epaonnistuneet"] == {}
+    aja_yo(auto, koti, "03:05", "03:05")
+    assert [e for e, _ in koti.asennukset] == [SAUNA] and koti.kysytyt == [SAUNA] * 4 and auto.kuvaus()["ohitetut"] == []
+
+
+def test_varauksen_alilaitetestit_ajetaan_uudella_home_assistantilla():
+    """Vanha HA ohittaa alilaitetestit (kanava on alilaite vasta HA 2026.9+): CI:ssä on oltava ajo uudella versiolla, jossa ne eivät voi ohittua."""
+    import pathlib
+
+    juuri = pathlib.Path(__file__).resolve().parents[1]
+    ci = (juuri / ".github/workflows/testit.yml").read_text(encoding="utf-8")
+    assert "homeassistant==2026.12." in ci and "pytest tests_ha/test_paivitysvaraus_ha.py -p tests_ha.ha_uusi" in ci
+    assert "def test_uusi_home_assistant_ajaa_alilaitetestit" in (juuri / "tests_ha/test_paivitysvaraus_ha.py").read_text(encoding="utf-8")

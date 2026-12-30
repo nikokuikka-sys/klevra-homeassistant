@@ -449,7 +449,15 @@ HUONEEN_VALOT_OHITA_MAX = 50   # huoneen_valot: Varttivahdin ohitettavien valoje
 #          on käynnistynyt uudelleen (ryhmamuisti.py). Soitto ei ala, eikä erilleen jätettyihin kaiuttimiin tai tv-bokseihin kosketa.
 #   Tilanteen ensimmäinenkään ajo painikkeesta ei sammuta eikä himmennä palavia valoja, kun palo-, vuoto- tai murtohälytys on päällä (syy halytys_valot).
 #   Spotifyn laitelistassa näkyy pelkkä kaiuttimen nimi. Vaihtuu, kun kaiuttimet lisätään: tallennus katkaisisi Spotify-soiton, joten sitä ei tehdä itsestään.
-LISAOSA_VERSIO = "1.181.0"
+# 1.182.0 (30.12.2026, HALLINTA 138 ennallaan): laiteohjelmiston päivitys («Päivitä kaikki» ja yöpäivitys) jättää väliin laitteet, joita lämmitys, lataus,
+#          kuormanhallinta tai puhallin ohjaa tai jotka ovat käytössä, myös monikanavaisen laitteen kanavan perusteella ja ilman nettiä (paivitysvaraus.py).
+#          Yöllä päivittyvät anturit ja valot; rele, jonka käyttöä ei tiedetä, odottaa omistajan omaa päivitystä. `autopaivitys` → `ohitetut` [{entiteetti, nimi, versio, syy, aika}].
+#   Poissa-tilan lämmönpudotus pysyy, kunnes koti palaa: pörssiohjauksen aikataulu odottaa (lammitysaikataulu.py «Pito»), ja paluu jatkaa sitä yhdellä komennolla.
+#   Suljettu paikka samoin. Lämmitys pysyy päällä, ja Poissa-lämpö tulee voimaan. `lammitys_aikataulu_tila` → `pito` {syy: poissa|suljettu, alkaen, virhe?}.
+#   Saman laitteen komennot toteutuvat antojärjestyksessä; lukon, venttiilin, hälyttimen ja ovien avaaminen vain tuoreena (komentoika.py).
+#   Huoneen nimen vaihto näkyy heti myös monikanavaisen laitteen kanavilla.
+#   Tilannepainikkeen toinen painallus sammuttaa tai palauttaa valot aina näkyvästi, myös kun yksi valo on himmennetty (tilannevaihto.py).
+LISAOSA_VERSIO = "1.182.0"
 #    HALLINTA 82 (Home 7, Home 1 18.12.2026; versionumero annetaan julkaisussa): lataus_aikataulu – laturin älylataus kotona
 #    (Shelly EVE01 HA:n kautta): virtaraja (number.*, A) ja latauskytkin (switch.*, SAMA laite) jaksoittain, enintään 6 h, palautus ja käsin-ohitus 2 h.
 #    HALLINTA 83 (Home 9, Home 1 18.12.2026; versionumero annetaan julkaisussa): ilmanvaihto_profiili – Valloxin profiili ajastimella (vallox.set_profile).
@@ -786,7 +794,7 @@ HALLINTA_TOIMINNOT = (
     # ── 1.55.0 (HALLINTA_VERSIO 33): lämmityksen aikataulu kotona [Niko 16.12.2026, klevra-home docs/suunnitelmat/LAMMITYS-OHJAUS.md erä B] ──
     "lammitys_aikataulu",         # {entity_id, kh, versio, voimassa_asti, jaksot[≤24]}: tilat lammitys/valmius/pois (climate), kayttovesi/pois (water_heater); ajetaan voimassa_asti (≤ 6 h) asti, sitten palautus
     "lammitys_aikataulu_poista",  # {entity_id?}: aikataulu pois ja laite takaisin talteen otettuun tilaan
-    "lammitys_aikataulu_tila",    # {aikataulut: [{entity_id, kh, versio, voimassa_asti, nyt, viimeisin_virhe?}]}
+    "lammitys_aikataulu_tila",    # {aikataulut: [{entity_id, kh, versio, voimassa_asti, nyt, viimeisin_virhe?, tauko_asti?, tauko_syy?, pito?: {syy: poissa|suljettu, alkaen}}]}; pito = aikataulu odottaa (Poissa tai suljettu paikka), ei komentoja
     # ── 1.49.0 (HALLINTA_VERSIO 29): ei uusia toimintoja; puhaltimen perustaso 7 vrk:n mediaani ja sammutus heti perustason +
     #    marginaalin alla (Varttivahdin tapa, korjausehdotus #197 «yrittää liian kuivaksi»); tasanne 15 min ──
     # ── 1.48.0 (HALLINTA_VERSIO 29): laitteen historia, korjausehdotus #187 [Niko 16.12.2026 «milloin se on syttynyt ja
