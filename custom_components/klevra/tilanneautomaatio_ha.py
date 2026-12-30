@@ -205,7 +205,7 @@ class TilanneAutomaatiot:
     async def kirjoita(self, h, tiedot):
         """`h` = Hallinta (automaatiotiedoston luku, varmuuskopio ja kirjoitus). Palauttaa takaisin luetun rivin tai SkeneVirhe."""
         d = tiedot if isinstance(tiedot, dict) else {}
-        t = puhdista([{k: d.get(k) for k in ("id", "nimi", "paivat", "alku", "loppu", "toiminnot", "lopeta_toiminnot", "ohita")}])[0]
+        t = puhdista([{k: d.get(k) for k in ("id", "nimi", "paivat", "alku", "loppu", "toiminnot", "lopeta_toiminnot", "ohita", "musiikki")}])[0]
         i, a = str(t["id"]), self.skene.a
         if not i.isalnum() or len(i) > 20:
             raise SkeneVirhe("tilanteet_ei_kelpaa")

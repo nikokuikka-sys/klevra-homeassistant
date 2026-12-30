@@ -18,6 +18,8 @@ import re
 
 from . import poissalaitteet
 
+SEURA_S = 120                         # 🎵 samassa autossa tulevien puhelimet ilmoittavat peräkkäin (tulomusiikki.kelpaa)
+
 TILAT = ("kotona", "poissa")
 LAHTEET = ("kasin", "lasnaolo", "oletus")
 LAITE_ID = re.compile(r"^[A-Za-z0-9-]{1,64}$")
@@ -154,6 +156,8 @@ class KotiPoissa:
         # Vanha tallenne: käsin valinnan aika on tilan muutosaika.
         self.kasin_aika = d.get("kasin_aika") or (self.muutettu if self.lahde == "kasin" else None)
         self.odota_ilmoitusta = bool(d.get("odota_ilmoitusta"))
+        self.saapuminen = None       # 🎵 viimeisin ilmoitus oli saapuminen: {aika, id, tyhja, poissa_s, ennen} (tulomusiikki.py). Vain muistissa.
+        self._tulijat = (0, [])      # tyhjä koti täyttyi: Unix-aika ja sen jälkeen saapuneet puhelimet
 
     def talteen(self):
         return {"tila": self.tila, "lahde": self.lahde, "muutettu": self.muutettu, "paluu_aika": self.paluu_aika,
@@ -228,7 +232,7 @@ class KotiPoissa:
         uusi = laite_id not in self.jasenet
         if uusi and len(self.jasenet) >= MAX_JASENIA:
             raise KotiPoissaVirhe("liikaa_jasenia")
-        vanha = self.jasenet.get(laite_id) or {}
+        vanha, lahde_ennen, self.saapuminen = self.jasenet.get(laite_id) or {}, self.lahde, None
         t = tapahtuman_aika(aika, nyt)
         if t is not None and vanha.get("tapahtui") is not None and t < vanha["tapahtui"] and (
                 tila == "poissa" or vanha["tapahtui"] - t < KELLOERO_S):
@@ -247,6 +251,15 @@ class KotiPoissa:
         tulo = self.asetukset["tulo"]
         tuore = aika is None or (t is not None and nyt - t <= poissalaitteet.TUORE_S)
         saapui = muuttui and not uusi and tila == "kotona" and tuore and not ennen_kasin_valintaa
+        if saapui:
+            muita = any(j.get("tila") == "kotona" for k, j in self.jasenet.items() if k != laite_id)
+            tyhja = not muita and not (ennen == "kotona" and lahde_ennen == "kasin")
+            if tyhja or not muita:
+                self._tulijat = (nyt if tyhja else 0, [])
+            alku, ennen_minua = self._tulijat
+            self.saapuminen = {"aika": nyt if t is None else t, "id": laite_id, "poissa_s": nyt - float(vanha.get("muutettu") or nyt), "tyhja": tyhja,
+                               "ennen": list(ennen_minua) if 0 <= nyt - alku <= SEURA_S else []}
+            ennen_minua.append(laite_id)
         if tulo["paalla"] and tulo["valot"] and saapui and (tulo["kuka"] == "jokainen" or (ennen, self.tila) == ("poissa", "kotona")):
             toimet = [*toimet, ("laitteet_tulo", None)]
         return toimet, uusi

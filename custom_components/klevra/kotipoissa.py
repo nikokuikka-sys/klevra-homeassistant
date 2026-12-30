@@ -13,6 +13,7 @@ lokikirja ja Klevran laitehistoria näyttävät valon sammuttajaksi «Kotona/Poi
 «Klevra tai integraatio».
 """
 from datetime import timedelta
+import logging
 import re
 import time
 
@@ -25,6 +26,7 @@ from .poissalaitteet_ha import PoissaLaitteet
 from . import poissalaitteet
 from .kotipoissasaannot import KotiPoissa, KotiPoissaVirhe, iso, tarkista_asetukset
 
+_LOGGER = logging.getLogger(__name__)
 KOTIPOISSA_AVAIN = "klevra_kotipoissa"
 TILA_SANA = {"kotona": "Kotona", "poissa": "Poissa"}
 TOIMI_TAPAHTUMA = "klevra_kotipoissa_toimi"
@@ -95,9 +97,14 @@ class KotiPoissaHallinta:
         return self.kuvaus()
 
     async def lasnaolo(self, laite_id, nimi, tila, aika=None):
+        oli_joku, oli_poissa = not self._tyhja(), self.k.tila == "poissa"
         toimet, uusi = self.k.jasen(laite_id, nimi, tila, time.time(), aika)
         self._seuraaja(laite_id, uusi)
+        saapuminen = self.k.saapuminen
         await self._tee(toimet)
+        if oli_poissa and oli_joku and self._tyhja() and self.k.tila == "poissa":      # Poissa valittiin ovella, ja viimeinen puhelin lähti vasta nyt
+            self._musiikki(lambda m: m.lahdettiin())
+        self._musiikki(lambda m: (m.saapui(saapuminen) if (self.k.jasenet.get(laite_id) or {}).get("tila") == "kotona" else None) if saapuminen else m.tulo_peru() if tila == "poissa" and self._tyhja() else None)
         return self.kuvaus()
 
     async def poista(self, laite_id):
@@ -135,6 +142,8 @@ class KotiPoissaHallinta:
         oli = self.k.tila
         if self.k.tila != self._tila_ennen:
             self._tila_ennen = self.k.tila
+            if self.k.tila == "poissa" and self._tyhja():
+                self._musiikki(lambda m: m.lahdettiin())
             await self.laitteet.vaihtui(self.k.tila, any(laji.startswith("laitteet_") for laji, _ in toimet or []))
         tekstit, ok = [], True
         konteksti = Context()
@@ -154,6 +163,18 @@ class KotiPoissaHallinta:
         if self.k.tila != oli:
             self.hass.bus.async_fire(KOTIPOISSA_AVAIN, {"tila": self.k.tila, "lahde": self.k.lahde})
         self._paivita()
+
+    def _tyhja(self):
+        return not any(j.get("tila") == "kotona" for j in self.k.jasenet.values())
+
+    def _musiikki(self, teko):
+        """🎵 Musiikki kotiin tullessa ja lähtiessä (musiikkiajastus_ha.py). Sen virhe ei saa estää Kotona/Poissa-toimia."""
+        m = self.hass.data.get("klevra_musiikkiajastus")
+        try:
+            if m is not None:
+                teko(m)
+        except Exception as e:  # noqa: BLE001
+            _LOGGER.warning("Klevra: musiikki kotiin tullessa ei onnistunut (%s)", type(e).__name__)
 
     async def _toimi(self, laji, arvo, konteksti=None):
         h = self.hass

@@ -39,7 +39,27 @@ async def koti(hass, hass_client_no_auth, monkeypatch, tmp_path):
         hass.states.async_set(eid, st or vanha.state, {**(vanha.attributes if vanha else {}), **a})
     k.tila = tila
     for x in (olo, kei):
-        tila(x, "idle", volume_level=.5, group_members=[x])
+        # Kuten Music Assistant -integraatio: device_class on aina «speaker», ja oman jonon app_id «music_assistant» (music_assistant/media_player.py)
+        tila(x, "idle", volume_level=.5, group_members=[x], device_class="speaker", mass_player_type="player", active_queue=reg.async_get(x).unique_id, app_id="music_assistant")
+    k.soittimet = [{"player_id": t, "type": "player", "available": True, "name": t, "device_info": {"manufacturer": "Klevra", "model": "Kaiutin", "identifiers": {"mac_address": f"02:00:00:00:00:0{i}"}}} for i, t in enumerate(("olo", "kei"), 1)]
+    k.ma_vika = False
+
+    def boksi(ma_id="tv", mac="aa:bb:cc:dd:ee:ff", rivi=True, malli="Streamer", cast=None):
+        """Tv-boksi kuten oikeassa kodissa: Music Assistantin rivi on kaiutin omalla laitteellaan, ja Android TV -rivi toisella laitteella."""
+        from homeassistant.helpers import device_registry as dr
+        eid = reg.async_get_or_create("media_player", "music_assistant", ma_id, suggested_object_id="boksi", config_entry=e, original_device_class="speaker",
+                                      device_id=dr.async_get(hass).async_get_or_create(config_entry_id=e.entry_id, identifiers={("music_assistant", ma_id)}).id).entity_id
+        tila(eid, "idle", volume_level=.5, group_members=[eid], device_class="speaker", mass_player_type="player", active_queue=ma_id, app_id="music_assistant")
+        k.soittimet.append({"player_id": ma_id, "type": "player", "available": True, "name": "Boksi", "device_info": {"manufacturer": "Valmistaja", "model": malli, "identifiers": {"mac_address": mac, **({"cast_uuid": cast} if cast else {})}}})
+        k.jonot[ma_id], k.jono_tila[ma_id] = [], {}
+        if rivi:
+            a = MockConfigEntry(domain="androidtv_remote", unique_id=mac)
+            a.add_to_hass(hass)
+            d = dr.async_get(hass).async_get_or_create(config_entry_id=a.entry_id, identifiers={("androidtv_remote", mac)}, connections={(dr.CONNECTION_NETWORK_MAC, mac)})
+            r = reg.async_get_or_create("media_player", "androidtv_remote", mac, suggested_object_id="boksin_tv", config_entry=a, device_id=d.id, original_device_class="tv")
+            tila(r.entity_id, "off", device_class="tv")
+        return eid
+    k.boksi = boksi
 
     def ryhma(x):
         return hass.states.get(x).attributes["group_members"]
@@ -79,6 +99,10 @@ async def koti(hass, hass_client_no_auth, monkeypatch, tmp_path):
 
     async def ma(komento, raja=None, **t):
         k.ma.append((komento, t))
+        if komento == "players/all":
+            if k.ma_vika:
+                raise OSError
+            return k.soittimet
         p = t["queue_id"]
         if komento.endswith("/get"):
             return {"items": len(k.jonot[p]), **k.jono_tila[p]}
@@ -90,7 +114,8 @@ async def koti(hass, hass_client_no_auth, monkeypatch, tmp_path):
             k.jonot[p] = list(t["media"])
         elif komento.endswith("/play_index"):
             tila(olo if p == "olo" else kei, "playing")
-    y = N(halytys=lambda: k.halytys, _ma=ma)
+    y = yhdessa.Yhdessa(hass)
+    y.halytys, y._ma = lambda: k.halytys, ma
     monkeypatch.setattr(yhdessa, "hae", lambda _h: y)
     monkeypatch.setattr(H, "dt_util", N(now=lambda: k.nyt, utc_from_timestamp=H.dt_util.utc_from_timestamp))
 
@@ -764,3 +789,23 @@ async def test_kokeilu_ei_muista_suihkun_nostamaa_aanta(koti):
     await koti.tee("kokeile", ajastus={**AIKA, "kohteet": [{"id": koti.olo, "taso": 20}]})
     await koti.odota(koti.loppui)
     assert koti.hass.states.get(koti.olo).attributes["volume_level"] == .3
+
+
+async def test_heratys_soi_valitussa_boksissa(koti):
+    """Asukas on valinnut boksin herätykseen itse: sitä ei jätetä pois. Sovellus saa tiedon huomautusta varten."""
+    b = koti.boksi()
+    ok, v = await hallinta.Hallinta(koti.hass, None).suorita("musiikkiajastus_tila", {})
+    assert ok and v["musiikkiajastus"]["televisiot"] == [b]
+    ok, v = await hallinta.Hallinta(koti.hass, lambda e: e != b).suorita("musiikkiajastus_tila", {})
+    assert v["musiikkiajastus"]["televisiot"] == []
+    await koti.soi(kohteet=[{"id": b, "taso": 20}])
+    await koti.odota(lambda: koti.hass.states.get(b).state == "playing")
+
+
+async def test_heratyksen_loppu_ei_pysayta_muuta_sovellusta(koti):
+    b = koti.boksi()
+    await koti.soi(kohteet=[{"id": b, "taso": 20}])
+    await koti.odota(lambda: koti.laji() == "musiikki")
+    koti.tila(b, "playing", app_id="com.elokuvat")
+    await koti.o._pysayta([b])
+    assert not koti.nimet("media_stop")

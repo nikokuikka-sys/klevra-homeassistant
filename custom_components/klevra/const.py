@@ -436,7 +436,9 @@ HUONEEN_VALOT_OHITA_MAX = 50   # huoneen_valot: Varttivahdin ohitettavien valoje
 #   Music Assistantin tallennettu ryhmä, joka soi, kuuluttaa itse kaikissa jäsenissään. Palo ohittaa vesivuodon tekstin.
 # 1.178.0 (Niko 29.12.2026, HALLINTA 138 ennallaan): «Sammuta kaikki valot»: huone, huoneet tai koko koti. Sama painallus palauttaa vain ne valot, jotka paloivat.
 #   Liukuvasti himmenevä valo ei syty uudelleen, kun se sammutetaan kesken liukuman. Energia-apuria ei luoda, jos emolaite mittaa jo saman kanavan (energiaapuri.py).
-LISAOSA_VERSIO = "1.178.0"
+# 1.179.0 (Niko 29.12.2026 klo 19.33, HALLINTA 138 ennallaan): tilanne, kotiintulo ja lähtö voivat soittaa soittolistan tai pysäyttää musiikin. Toinen painallus pysäyttää
+#   vain tilanteen oman musiikin. «Pysäytä myös musiikki» on valintana «Sammuta kaikki valot» -painikkeessa, oletus pois. Hälytys menee aina musiikin edelle.
+LISAOSA_VERSIO = "1.179.0"
 #    HALLINTA 82 (Home 7, Home 1 18.12.2026; versionumero annetaan julkaisussa): lataus_aikataulu – laturin älylataus kotona
 #    (Shelly EVE01 HA:n kautta): virtaraja (number.*, A) ja latauskytkin (switch.*, SAMA laite) jaksoittain, enintään 6 h, palautus ja käsin-ohitus 2 h.
 #    HALLINTA 83 (Home 9, Home 1 18.12.2026; versionumero annetaan julkaisussa): ilmanvaihto_profiili – Valloxin profiili ajastimella (vallox.set_profile).
@@ -825,12 +827,13 @@ HALLINTA_TOIMINNOT = (
     "musiikki_jono",          # {entity_id}: nyt soiva ja seuraavat 20
     "musiikki_lista",         # {uri, alku, raja}: soittolistan tai albumin kappaleet sivuittain
     # ── ⏰ Ajastettu musiikki ja herätys (Niko 29.12.2026, musiikkiajastus.py, docs/MUSIIKKIAJASTUS.md) ──
-    "musiikkiajastus_tila",   # {} → {musiikkiajastus: {ajastukset, soi, torkku, tulos, koe}}; vain luku
+    "musiikkiajastus_tila",   # {} → {musiikkiajastus: {ajastukset, soi, torkut, tulos, koe, tulo, lahto, tulo_tulos, tunnistimet}}; vain luku
     "ajastusseuranta_tila",   # {} → {ajastusseuranta: {tuki, alkaen, uusinta, rivit, kesken, ajastukset}}: syttyivätkö valot ajallaan (1.176.0, docs/AJASTUSSEURANTA.md)
     "ajastusseuranta_aseta",  # {lupa_s, valot}: uuden yrityksen lupa vanhenee itsestään, 0 = pois
     "ajastusseuranta_lopeta", # {id}: palaavaa valoa ei enää sytytetä
     "shelly_ajastukset",      # {entity_id}: yhden Shellyn omat ajastukset (vain luku)
-    "musiikkiajastus_tee",    # {teko: tallenna|paalle|poista|kokeile|lopeta|torkku, ajastus?, id?, paalla?} → sama vastaus
+    "tilannemusiikki",        # {teko: vaihda|soita|pysayta, id, musiikki} → {tulos: soi|pysaytetty|ei_soinut}; tilanteen musiikki sovelluksen napista (1.179.0)
+    "musiikkiajastus_tee",    # {teko: tallenna|paalle|poista|kokeile|lopeta|torkku|tulo_tallenna|tulo_paalle|lahto_tallenna, ajastus?, tulo?, id?, paalla?, pysayta?} → sama vastaus
     # ── 🚿 Kovemmalle suihkun ajaksi (Niko 29.12.2026 klo 18.29, suihkuaani.py, docs/SUIHKUAANI.md) ──
     "suihkuaani_tila",        # {} → {suihkuaani: {kaiuttimet, anturit}}; vain luku
     "suihkuaani_tee",         # {teko: aseta|kokeile|palauta, id, asetukset?} tai {teko: sauna, sauna, omistaja} → sama vastaus

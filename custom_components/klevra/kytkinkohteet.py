@@ -14,7 +14,7 @@ from . import kytkinoppi as O, viisinappi as V
 from .suojatut import _kohdelista, _malli
 
 AVAIN = "klevra_kytkinkohteet"         # hass.data: KytkinKohteet (kytkinkohteet_ha.py)
-KYKY = 3                               # vastauksen `tuki`: palvelin tunnistaa ominaisuuden tästä. 2 (1.175.0) = huone, liukuva himmennys, tilanteen palautus ja monta sääntöä kerralla. 3 (1.178.0) = sammuta kaikki valot
+KYKY = 4                               # vastauksen `tuki`: palvelin tunnistaa ominaisuuden tästä. 2 (1.175.0) = huone, liukuva himmennys, tilanteen palautus ja monta sääntöä kerralla. 3 (1.178.0) = sammuta kaikki valot. 4 (1.179.0) = musiikki tilanteessa ja «Pysäytä myös musiikki»
 TUNNUS_ALKU = "kohde_"
 RIVI_ALKU = "klevra_" + TUNNUS_ALKU
 PALVELU = "kytkinkohde"
@@ -123,7 +123,7 @@ def _laukaisin(x, ieee, tarjoaa, oppi=lambda _l, _p, _t: None):
 
 
 def tarkista_valot(v):
-    """«Sammuta kaikki valot» → {huoneet: [alue] | None (koko koti), pois: [valo], palautus_min} tai KohdeVirhe. Vakiojärjestys: sama valinta on aina sama teksti. Puhdas."""
+    """«Sammuta kaikki valot» → {huoneet: [alue] | None (koko koti), pois: [valo], palautus_min, musiikki?: True (pysäytä samoista huoneista)} tai KohdeVirhe. Vakiojärjestys: sama valinta on aina sama teksti. Puhdas."""
     v = v if isinstance(v, dict) else {}
     h, p, m = v.get("huoneet"), v.get("pois"), v.get("palautus_min")
     if h is not None and (not isinstance(h, list) or not 1 <= len(h) <= 50 or not all(isinstance(x, str) and HUONE.fullmatch(x) for x in h)):
@@ -132,7 +132,9 @@ def tarkista_valot(v):
         raise KohdeVirhe("kohde_ei_kelpaa")
     if isinstance(m, bool) or m not in PALAUTUSAJAT:
         raise KohdeVirhe("aika_ei_kelpaa")
-    return {"huoneet": sorted(set(h)) if h is not None else None, "pois": sorted(set(p or [])), "palautus_min": m}
+    if v.get("musiikki") is not None and not isinstance(v["musiikki"], bool):
+        raise KohdeVirhe("kohde_ei_kelpaa")
+    return {"huoneet": sorted(set(h)) if h is not None else None, "pois": sorted(set(p or [])), "palautus_min": m, **({"musiikki": True} if v.get("musiikki") else {})}
 
 
 def _keskeksi(x):

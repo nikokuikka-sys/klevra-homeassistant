@@ -61,6 +61,18 @@ def _toiminnot(lista, nimi):
     return ulos
 
 
+def _musiikki(m):
+    if m is None:
+        return None
+    from .musiikkiajastus import AjastusVirhe
+    from .tilannemusiikki import puhdista as musiikiksi
+
+    try:
+        return musiikiksi(m)
+    except AjastusVirhe as e:
+        raise SkeneVirhe(str(e)) from None
+
+
 def _hetki(h, pakollinen):
     if h is None and not pakollinen:
         return None
@@ -99,8 +111,9 @@ def puhdista(tilanteet):
         ohita = t.get("ohita") or []
         if not isinstance(ohita, list) or len(ohita) > OHITA_MAX or any(not isinstance(e, str) or not ENTITEETTI.fullmatch(e) for e in ohita):
             raise SkeneVirhe("ohita_ei_kelpaa")
+        m = _musiikki(t.get("musiikki"))
         ulos.append({"id": i, "nimi": str(t.get("nimi") or "")[:60], "paivat": sorted(set(p)), "alku": _hetki(t.get("alku"), True),
-                     "loppu": _hetki(t.get("loppu"), False), "toiminnot": toim, "lopeta_toiminnot": loppu_t, "ohita": sorted(set(ohita))})
+                     "loppu": _hetki(t.get("loppu"), False), "toiminnot": toim, "lopeta_toiminnot": loppu_t, "ohita": sorted(set(ohita)), **({"musiikki": m} if m else {})})
     return ulos
 
 
@@ -190,7 +203,7 @@ class SkeneAjastus:
     def aseta_sisalto(self, x):
         """Automaatioon siirretyn tilanteen laitteet. Sama tarkistus kuin joukolla; aika ei kuulu tähän."""
         t = puhdista([{**(x if isinstance(x, dict) else {}), "paivat": [0], "alku": {"laji": "kello", "kello": "00:00"}, "loppu": None}])[0]
-        s = {k: t[k] for k in ("id", "nimi", "toiminnot", "lopeta_toiminnot", "ohita")}
+        s = {k: t[k] for k in ("id", "nimi", "toiminnot", "lopeta_toiminnot", "ohita", "musiikki") if k in t}
         self.sisallot[str(s["id"])] = s
         return s
 
@@ -285,7 +298,7 @@ class SkeneAjastus:
                     if myohassa > MYOHASSA_AJETAAN_S:
                         self.kirjaa(ev, "myohassa", "myohassa")
                         continue
-                    ajettavat.append({**ev, "toiminnot": t["toiminnot"] if hetki == "alku" else t["lopeta_toiminnot"], "ohita": t["ohita"], "_aika": aika})
+                    ajettavat.append({**ev, "toiminnot": t["toiminnot"] if hetki == "alku" else t["lopeta_toiminnot"], "ohita": t["ohita"], "_aika": aika, **({"musiikki": t["musiikki"]} if t.get("musiikki") else {})})
         ajettavat.sort(key=lambda x: x["_aika"])
         for x in ajettavat:
             del x["_aika"]
@@ -339,7 +352,7 @@ class SkeneAjastus:
     @staticmethod
     def _era(s, hetki, paiva, nyt):
         return {"id": s["id"], "hetki": hetki, "paiva": paiva.isoformat(), "aika": nyt.isoformat(timespec="seconds"), "myohassa_s": 0,
-                "toiminnot": s["toiminnot"] if hetki == "alku" else s["lopeta_toiminnot"], "ohita": s["ohita"]}
+                "toiminnot": s["toiminnot"] if hetki == "alku" else s["lopeta_toiminnot"], "ohita": s["ohita"], **({"musiikki": s["musiikki"]} if s.get("musiikki") else {})}
 
     def kasin(self, tunnus, hetki, nyt):
         """Käyttäjä painoi automaation «Suorita»: ajetaan aina, eikä se kuluta päivän ajoa."""
