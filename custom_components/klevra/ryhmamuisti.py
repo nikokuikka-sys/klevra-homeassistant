@@ -140,6 +140,8 @@ class Ryhmamuisti:
             ennen, nyt = [list(r) for r in self.ryhmat], self._kello()
             tilat = self._tilat()
             yhdessa = [r for e, s in tilat.items() if len(r := [x for x in _ryhma(s) if self._soitin(x)]) > 1 and r[0] == e]
+            # Home Assistantin käynnistyessä jäsenen oma luettelo voi olla vajaa (mitattu): osajoukko ei ole toinen ryhmä
+            yhdessa = [r for r in yhdessa if not any(set(r) < set(m) for m in yhdessa)]
             for e, alkoi in list(self._katkolla.items()):
                 if e in tilat and any(e in r for r in yhdessa) or e not in tilat and nyt - alkoi > KATKO_ENINTAAN_S:
                     self._katkolla.pop(e)

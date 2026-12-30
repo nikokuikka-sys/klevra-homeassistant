@@ -224,3 +224,17 @@ async def test_kauan_poissa_ollut_ei_palaa(koti):
     yksin(koti, C)
     await valmis(koti)
     assert koti.liitokset == [] and koti.m.ryhmat == [[A, B]]
+
+
+async def test_jasenen_vajaa_luettelo_ei_ole_toinen_ryhma(koti):
+    """Mitattu: Home Assistantin käynnistyessä jäsen voi näyttää vain osan ryhmästä, itsensä ensimmäisenä. Paluu liitetään oikealle johtajalle."""
+    ryhma(koti, [B, A, C, YKSIN])
+    await valmis(koti)
+    poissa(koti, YKSIN)
+    koti.hass.states.async_set(A, "idle", {"group_members": [A, C]})
+    koti.hass.states.async_set(C, "idle", {"group_members": [C]})
+    koti.hass.states.async_set(B, "idle", {"group_members": [B, A, C]})
+    await valmis(koti)
+    yksin(koti, YKSIN)
+    await valmis(koti)
+    assert koti.liitokset == [(B, [YKSIN])]

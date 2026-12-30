@@ -445,7 +445,9 @@ HUONEEN_VALOT_OHITA_MAX = 50   # huoneen_valot: Varttivahdin ohitettavien valoje
 #   uudelleenkäynnistyksen palauttamaa lukemaa. `puhaltimet` → `anturi` {tila: kuuluu|odotetaan|ei_kuulu, viimeksi}, tilassa odottaa `syy` anturi_ei_kuulu ja `kosteus` null.
 #   Havainnossa `kuultu` {ika_s, palautettu} lämpö- ja kosteuslähettimen kaikille entiteeteille; ikä myös kentässä raportoitu_ika_s.
 # Klo 9.50: tilannepainike vaihtaa aina jotain näkyvää (tilannevaihto.py). Valot jo tilanteen mukaiset → ne sammuvat. Muisti säilyy, kunnes palautus onnistui. Säännön `tulos.vaikutus`: tilanne | palautus | sammutus | ei_vastannut | kokeilu.
-LISAOSA_VERSIO = "1.180.0"
+# 1.181.0 (30.12.2026, HALLINTA 138 ennallaan): asukkaan kaiutinryhmä muodostuu itsestään uudelleen, kun kaiutin, Music Assistant tai koko laite
+#          on käynnistynyt uudelleen (ryhmamuisti.py). Soitto ei ala, eikä erilleen jätettyihin kaiuttimiin tai tv-bokseihin kosketa.
+LISAOSA_VERSIO = "1.181.0"
 #    HALLINTA 82 (Home 7, Home 1 18.12.2026; versionumero annetaan julkaisussa): lataus_aikataulu – laturin älylataus kotona
 #    (Shelly EVE01 HA:n kautta): virtaraja (number.*, A) ja latauskytkin (switch.*, SAMA laite) jaksoittain, enintään 6 h, palautus ja käsin-ohitus 2 h.
 #    HALLINTA 83 (Home 9, Home 1 18.12.2026; versionumero annetaan julkaisussa): ilmanvaihto_profiili – Valloxin profiili ajastimella (vallox.set_profile).
