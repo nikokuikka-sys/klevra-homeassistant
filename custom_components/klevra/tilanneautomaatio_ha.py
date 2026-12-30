@@ -93,8 +93,14 @@ class TilanneAutomaatiot:
             if hasattr(silta, "laheta_heti"):
                 self.hass.async_create_background_task(silta.laheta_heti([eid]), name="klevra-tilanteet")
 
+    def kerro_heti(self):
+        """Tilanteen laite poikkesi tilanteesta tai palasi siihen: lista palvelimelle seuraavassa havainnossa."""
+        self._muuttui = time.time()
+        self.skene._kerro()
+        self._heti()
+
     def rivi(self, t):
-        """Yksi tilanne palvelimelle: vain se, mitä Home Assistantissa on. Ei laitteita eikä sijaintia."""
+        """Yksi tilanne palvelimelle: vain se, mitä Home Assistantissa on. Ei sijaintia. Laitteista vain voimassa olevan tilanteen poikkeamat (`poikkeamat`): palvelin tuntee tilanteen laitteet jo."""
         a = self.skene.a
         nyt = dt_util.now()
         alku = loppu = None
@@ -105,7 +111,7 @@ class TilanneAutomaatiot:
                 "ohjaa": t["ohjaa"], "laitteet": str(t["id"]) in a.sisallot, "tunniste": tunniste(t), "teksti": hetki_teksti(t["alku"]),
                 "seuraava": alku.isoformat(timespec="minutes") if alku else None, "seuraava_loppu": loppu.isoformat(timespec="minutes") if loppu else None,
                 "viimeksi": v.get("aika") or v.get("paiva"), "viimeksi_hetki": v.get("hetki"), "viimeksi_tulos": v.get("tulos"), "viimeksi_syy": v.get("syy"),
-                "ajot": a.ajot(t["id"])}
+                "ajot": a.ajot(t["id"]), "poikkeamat": self.skene.poikkeamat(t["id"]) if hasattr(self.skene, "poikkeamat") else []}
 
     def lista(self):
         return {"tilanteet": [self.rivi(t) for t in self.aikataulut.values()], "sijainti_asetettu": self.skene.sijainti(),

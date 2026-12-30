@@ -2377,6 +2377,9 @@ class Hallinta:
                 "alusta": str(e.platform or "")[:40],
                 "syy": str(syy),
                 "voi_ottaa_kayttoon": str(syy) == "integration",
+                # Integraation oma avain (translation_key): palvelin tunnistaa anturin siitä eikä nimestä, joka on käyttäjän kielellä tai käyttäjän antama.
+                # Käyttäjän nimeämänkin anturin avain säilyy; avaimeton anturi saa tyhjän, ei puuttuvaa kenttää (puuttuva = vanha lisäosa).
+                "avain": str(getattr(e, "translation_key", None) or "")[:80],
             })
             if len(rivit) >= 100:
                 break
@@ -2489,6 +2492,39 @@ class Hallinta:
         if self.jaettu is not None and not self.jaettu(eid):
             raise Hylatty("laite_ei_jaettu")
         return {"anturi_historia": await anturihistoria.hae(self.hass, eid, str(tiedot.get("jakso") or "24h"))}
+
+    async def _lampopumppu_tiedot(self, _tiedot):
+        """♨️ Lämpöpumpun viat, kulutus, hyötysuhteet ja asetukset ViCare-integraation muistissa olevasta vastauksesta (lampopumpputiedot_ha.py).
+        Vain luku, ei pilvikutsua, ei tunnisteita. 🔴 Vain omistajan koko kotiin: jaetussa kodissa pumpun asetukset eivät kuulu jäsenelle."""
+        from . import lampopumpputiedot_ha
+
+        if self._koko_koti_estetty():
+            raise Hylatty("vain_omistaja")
+        return {"lampopumppu_tiedot": lampopumpputiedot_ha.hae(self.hass)}
+
+    async def _ilmanvaihto_tiedot(self, _tiedot):
+        """🌬 Ilmanvaihtokoneen asetukset, tila ja vikalista vallox-integraation muistissa olevasta vastauksesta (ilmanvaihtotiedot_ha.py).
+        Vain luku, ei kutsua koneelle, ei tunnisteita. 🔴 Vain omistajan koko kotiin, kuten lampopumppu_tiedot."""
+        from . import ilmanvaihtotiedot_ha
+
+        if self._koko_koti_estetty():
+            raise Hylatty("vain_omistaja")
+        return {"ilmanvaihto_tiedot": ilmanvaihtotiedot_ha.hae(self.hass)}
+
+    async def _seuranta_tilasto(self, tiedot):
+        """📊 Lämpöpumpun ja ilmanvaihdon seurannan tuntitilasto: monta anturia yhdellä haulla (seurantatilasto.py). Vain luku tallentimesta,
+        ei komentoa laitteelle. 🔴 Jakamaton ja puuttuva laite näyttävät samalta (`puuttuu`). Virheestä vain syykoodi."""
+        from . import seurantatilasto as S, seurantatilasto_ha as SH
+
+        try:
+            return {"seuranta_tilasto": await SH.hae(self.hass, tiedot.get("alku"), tiedot.get("loppu"), tiedot.get("entiteetit"), time.time(),
+                                                     lambda eid: self.jaettu is None or self.jaettu(eid))}
+        except SH.Liikaa:
+            raise Hylatty("liikaa") from None
+        except (S.TilastoVirhe, SH.EiSaatavilla) as e:
+            raise Hylatty(str(e)) from None
+        except Exception:  # noqa: BLE001  tilastorajapinta vaihtelee Home Assistantin versioittain
+            raise Hylatty("virhe") from None
 
     async def _ha_historia(self, tiedot):
         """🪵 HALLINTA 103 (Kehittäjäloki, Niko 20.12.2026): HA:n historia ja logbook samoille entiteeteille ja aikavälille kuin palvelimen loki.

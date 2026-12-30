@@ -13,3 +13,6 @@ zha==0.0.90
 # Puheen teko HA:n omalla tts-komponentilla (kaiuttimet.py): samat versiot kuin HA 2026.2.3:n manifesteissa
 ha-ffmpeg==3.2.2
 mutagen==1.47.0
+
+# ilmanvaihto_tiedot aidolla vallox-integraatiolla: sama versio kuin HA:n manifestissa
+vallox-websocket-api==6.1.0

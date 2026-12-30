@@ -457,7 +457,13 @@ HUONEEN_VALOT_OHITA_MAX = 50   # huoneen_valot: Varttivahdin ohitettavien valoje
 #   Saman laitteen komennot toteutuvat antojärjestyksessä; lukon, venttiilin, hälyttimen ja ovien avaaminen vain tuoreena (komentoika.py).
 #   Huoneen nimen vaihto näkyy heti myös monikanavaisen laitteen kanavilla.
 #   Tilannepainikkeen toinen painallus sammuttaa tai palauttaa valot aina näkyvästi, myös kun yksi valo on himmennetty (tilannevaihto.py).
-LISAOSA_VERSIO = "1.182.0"
+# 1.183.0 (31.12.2026, HALLINTA 138 ennallaan, palvelin tunnistaa uudet toiminnot lisäosan versiosta). Kolme uutta lukutehtävää, vain omistajalle, ei komentoja laitteisiin:
+#          `lampopumppu_tiedot` (ViCaren muistissa oleva vastaus: kulutus, vastus, häiriölukko, asetukset), `ilmanvaihto_tiedot` (Valloxin asetukset, suodatin ja viat)
+#          ja `seuranta_tilasto` (tuntitilasto usealle anturille yhdellä haulla).
+#   Ajastettu tilanne tarkistaa tuloksen laitteesta: vaiti jäänyt valo saa käskyn kerran uudelleen, ja yhteydettömänä ollut, kun se palaa (enintään 3 min).
+#   Voimassa olevan tilanteen poikkeamat ja niiden syy (`poikkeamat`): liiketunnistin, muu automaatio tai käyttäjä.
+#   `entiteetit_poissa` → `avain` (integraation translation_key).
+LISAOSA_VERSIO = "1.183.0"
 #    HALLINTA 82 (Home 7, Home 1 18.12.2026; versionumero annetaan julkaisussa): lataus_aikataulu – laturin älylataus kotona
 #    (Shelly EVE01 HA:n kautta): virtaraja (number.*, A) ja latauskytkin (switch.*, SAMA laite) jaksoittain, enintään 6 h, palautus ja käsin-ohitus 2 h.
 #    HALLINTA 83 (Home 9, Home 1 18.12.2026; versionumero annetaan julkaisussa): ilmanvaihto_profiili – Valloxin profiili ajastimella (vallox.set_profile).
@@ -802,6 +808,9 @@ HALLINTA_TOIMINNOT = (
     "laite_historia",      # {entiteetti, tunnit ≤ 744, jalkeen?} → tapahtumat uusin ensin: aika, tila, syy, selite (lokikirjasta)
     # ── HALLINTA 72 (Home 6, klevra-home docs/suunnitelmat/tekniset-tiedot.md erä 2; numero Home 1:ltä 18.12.2026) ──
     "anturi_historia",     # {entiteetti, jakso 24h|7pv|30pv|30pvt|365pv} → {laji kertyva|mittaus|tila, yksikko, pisteet ≤ 500 (30pvt: tunnit, ≤ 750)} HA:n tilastoista
+    "lampopumppu_tiedot",  # {} → {pumput: [{viestit, summat_kwh, sarjat_kwh, mittarit, tilat, asetukset, piirit, kasikaytto, ika_s}]} ViCare-integraation muistista; vain luku, ei pilvikutsua, vain omistaja. Ei nosta HALLINTA-numeroa (139 ja 141 julkaisematta): palvelin tunnistaa lisäosan versiosta
+    "seuranta_tilasto",    # {alku, loppu: epoch s (≤ 8 vrk), entiteetit: [sensor.*|binary_sensor.*] ≤ 30} → {alku, loppu, askel_s, valmis_asti, sarjat: {eid: {laji mittaus, ka} | {laji kertyva, muutos, tila} | {laji tila, tilat, tunnettu}}, puuttuu}; valmiit tunnit HA:n tilastoista ja tilahistoriasta, vain luku (seurantatilasto.py). Ei nosta HALLINTA-numeroa: palvelin tunnistaa lisäosan versiosta
+    "ilmanvaihto_tiedot",  # {} → {muoto: 1, koneet: [{laite, vastaa, tavoite_koti_c, tavoite_poissa_c, tavoite_tehostus_c, nopeus_koti, nopeus_poissa, nopeus_tehostus, suodatin_vaihdettu, suodatin_vaihto, ohitus_lukittu, profiili, kennon_tila, viat, puhaltimet_rpm, co2, hyotysuhde}]} vallox-integraation muistista (ilmanvaihtotiedot.py); vain luku, ei kutsua koneelle, vain omistaja. Ei nosta HALLINTA-numeroa: palvelin tunnistaa lisäosan versiosta
     # ── 🪵 HALLINTA 103 (Home 9, Kehittäjäloki, Niko 20.12.2026; numero Home 1:ltä) ──
     "ha_historia",         # {entiteetit[≤50], alku, loppu (ISO tai epoch; ≤14 vrk ja tallentimen säilytyksen sisällä), logbook?: false} → {historia [{e,t,tila}], logbook [{e,t,viesti,nimi,kuka}] | null, sailytys_pv, rajattu}; vain luku, ei tallenneta (kehittajahistoria.py)
     "paikka_tila_aseta",   # {tila: suljettu|kaytossa, ylla_c: °C|null (rajataan ≥ 5), versio ≥ 1} → {hyvaksytty, tila, ylla_c, versio, alustettu}; HALLINTA 104; suljettu paikka omistaa lämmön

@@ -28,8 +28,8 @@ def _ymparisto(monkeypatch, rivit):
     return paivitetty
 
 
-def _rivi(eid, syy, nimi=None):
-    return N(entity_id=eid, device_id="d1", disabled_by=syy, name=None, original_name=nimi, platform="vallox")
+def _rivi(eid, syy, nimi=None, avain=None):
+    return N(entity_id=eid, device_id="d1", disabled_by=syy, name=None, original_name=nimi, platform="vallox", translation_key=avain)
 
 
 def _h(jaettu=None):
@@ -43,6 +43,19 @@ def test_listaa_vain_poissa_olevat_ja_merkitsee_ottokelpoiset(monkeypatch):
     r = asyncio.run(_h()._entiteetit_poissa({"laite_id": "d1"}))["entiteetit_poissa"]
     assert [x["entiteetti"] for x in r] == ["sensor.a", "sensor.b"]
     assert r[0]["voi_ottaa_kayttoon"] is True and r[1]["voi_ottaa_kayttoon"] is False
+
+
+def test_rivilla_on_integraation_avain_eika_nimea_tarvita_tunnistukseen(monkeypatch):
+    """Lämpöpumpun pois olevat mittaukset (30.12.2026): palvelin sallii käyttöönoton vain integraation avaimen perusteella."""
+    kayttajan = _rivi("sensor.oma", "integration", "Heating electricity consumption this month")
+    kayttajan.name = "Oma nimi"
+    vanha = N(entity_id="sensor.vanha", device_id="d1", disabled_by="integration", name=None, original_name="Ilman kenttää", platform="vicare")
+    _ymparisto(monkeypatch, [_rivi("sensor.a", "integration", "Lämmityksen sähkö tässä kuussa", "energy_summary_consumption_heating_currentmonth"), kayttajan, vanha])
+    r = {x["entiteetti"]: x for x in asyncio.run(_h()._entiteetit_poissa({"laite_id": "d1"}))["entiteetit_poissa"]}
+    assert r["sensor.a"]["avain"] == "energy_summary_consumption_heating_currentmonth"
+    assert r["sensor.oma"]["avain"] == "" and r["sensor.oma"]["nimi"] == "Oma nimi"       # avaimeton: tyhjä, ei arvattu nimestä
+    assert r["sensor.vanha"]["avain"] == ""                                              # rekisteririvi ilman kenttää ei kaada listaa
+    assert all(set(x) == {"entiteetti", "nimi", "alusta", "syy", "voi_ottaa_kayttoon", "avain"} for x in r.values())   # ei tunnisteita (unique_id, sarjanumero)
 
 
 def test_ota_kayttoon_vaatii_vahvistuksen_ja_omistajan(monkeypatch):
