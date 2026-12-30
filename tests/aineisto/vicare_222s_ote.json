@@ -1,0 +1,1452 @@
+{
+"lahde": "PyViCare tests/response/Vitocal222S.json (Apache-2.0), ote: vain lampopumpputiedot.py:n lukemat ominaisuudet ja sarjanumerokentät",
+"data": [
+{
+"apiVersion": 1,
+"commands": {},
+"deviceId": "0",
+"feature": "device.lock.external",
+"gatewayId": "################",
+"isEnabled": false,
+"isReady": true,
+"properties": {},
+"timestamp": "2025-10-02T17:17:32.391Z",
+"uri": "https://api.viessmann-climatesolutions.com/iot/v2/features/installations/#######/gateways/################/devices/0/features/device.lock.external"
+},
+{
+"apiVersion": 1,
+"commands": {},
+"deviceId": "0",
+"feature": "device.lock.malfunction",
+"gatewayId": "################",
+"isEnabled": true,
+"isReady": true,
+"properties": {
+"active": {
+"type": "boolean",
+"value": false
+}
+},
+"timestamp": "2025-10-02T17:17:32.391Z",
+"uri": "https://api.viessmann-climatesolutions.com/iot/v2/features/installations/#######/gateways/################/devices/0/features/device.lock.malfunction"
+},
+{
+"apiVersion": 1,
+"commands": {},
+"deviceId": "0",
+"feature": "device.messages.info.raw",
+"gatewayId": "################",
+"isEnabled": true,
+"isReady": true,
+"properties": {
+"entries": {
+"type": "array",
+"value": [
+{
+"accessLevel": "customer",
+"errorCode": "I.114",
+"priority": "info",
+"timestamp": "2025-10-03T12:45:26.000Z"
+}
+]
+}
+},
+"timestamp": "2025-10-03T10:45:08.557Z",
+"uri": "https://api.viessmann-climatesolutions.com/iot/v2/features/installations/#######/gateways/################/devices/0/features/device.messages.info.raw"
+},
+{
+"apiVersion": 1,
+"commands": {},
+"deviceId": "0",
+"feature": "device.messages.service.raw",
+"gatewayId": "################",
+"isEnabled": true,
+"isReady": true,
+"properties": {
+"entries": {
+"type": "array",
+"value": []
+}
+},
+"timestamp": "2025-10-02T17:17:32.391Z",
+"uri": "https://api.viessmann-climatesolutions.com/iot/v2/features/installations/#######/gateways/################/devices/0/features/device.messages.service.raw"
+},
+{
+"apiVersion": 1,
+"commands": {},
+"deviceId": "0",
+"feature": "device.messages.status.raw",
+"gatewayId": "################",
+"isEnabled": true,
+"isReady": true,
+"properties": {
+"entries": {
+"type": "array",
+"value": [
+{
+"accessLevel": "customer",
+"errorCode": "S.125",
+"priority": "status",
+"timestamp": "2025-10-05T17:40:17.000Z"
+},
+{
+"accessLevel": "customer",
+"errorCode": "S.116",
+"priority": "status",
+"timestamp": "2025-10-05T11:39:56.000Z"
+},
+{
+"accessLevel": "customer",
+"errorCode": "S.120",
+"priority": "status",
+"timestamp": "2025-10-03T12:45:26.000Z"
+},
+{
+"accessLevel": "customer",
+"errorCode": "S.219",
+"priority": "status",
+"timestamp": "2025-10-02T13:36:59.000Z"
+},
+{
+"accessLevel": "customer",
+"errorCode": "S.218",
+"priority": "status",
+"timestamp": "2025-10-02T13:36:59.000Z"
+},
+{
+"accessLevel": "customer",
+"errorCode": "S.217",
+"priority": "status",
+"timestamp": "2025-10-02T13:36:46.000Z"
+},
+{
+"accessLevel": "customer",
+"errorCode": "S.165",
+"priority": "status",
+"timestamp": "2025-08-31T11:45:14.000Z"
+},
+{
+"accessLevel": "customer",
+"errorCode": "S.1",
+"priority": "status",
+"timestamp": "2025-08-31T11:45:14.000Z"
+}
+]
+}
+},
+"timestamp": "2025-10-05T15:39:55.033Z",
+"uri": "https://api.viessmann-climatesolutions.com/iot/v2/features/installations/#######/gateways/################/devices/0/features/device.messages.status.raw"
+},
+{
+"apiVersion": 1,
+"commands": {},
+"deviceId": "0",
+"feature": "device.serial",
+"gatewayId": "################",
+"isEnabled": true,
+"isReady": true,
+"properties": {
+"value": {
+"type": "string",
+"value": "################"
+}
+},
+"timestamp": "2025-10-02T17:17:32.391Z",
+"uri": "https://api.viessmann-climatesolutions.com/iot/v2/features/installations/#######/gateways/################/devices/0/features/device.serial"
+},
+{
+"apiVersion": 1,
+"commands": {},
+"deviceId": "0",
+"feature": "heating.boiler.serial",
+"gatewayId": "################",
+"isEnabled": true,
+"isReady": true,
+"properties": {
+"value": {
+"type": "string",
+"value": "################"
+}
+},
+"timestamp": "2025-10-02T17:17:32.391Z",
+"uri": "https://api.viessmann-climatesolutions.com/iot/v2/features/installations/#######/gateways/################/devices/0/features/heating.boiler.serial"
+},
+{
+"apiVersion": 1,
+"commands": {},
+"deviceId": "0",
+"feature": "heating.circuits.0.configuration.summerEco.absolute",
+"gatewayId": "################",
+"isEnabled": true,
+"isReady": true,
+"properties": {
+"active": {
+"type": "boolean",
+"value": true
+},
+"threshold": {
+"type": "number",
+"unit": "celsius",
+"value": 23
+}
+},
+"timestamp": "2025-10-02T17:17:32.391Z",
+"uri": "https://api.viessmann-climatesolutions.com/iot/v2/features/installations/#######/gateways/################/devices/0/features/heating.circuits.0.configuration.summerEco.absolute"
+},
+{
+"apiVersion": 1,
+"commands": {},
+"deviceId": "0",
+"feature": "heating.circuits.0.heating.curve",
+"gatewayId": "################",
+"isEnabled": true,
+"isReady": true,
+"properties": {
+"shift": {
+"type": "number",
+"unit": "",
+"value": -1
+},
+"slope": {
+"type": "number",
+"unit": "",
+"value": 0.3
+}
+},
+"timestamp": "2025-10-02T17:17:32.391Z",
+"uri": "https://api.viessmann-climatesolutions.com/iot/v2/features/installations/#######/gateways/################/devices/0/features/heating.circuits.0.heating.curve"
+},
+{
+"apiVersion": 1,
+"commands": {},
+"deviceId": "0",
+"feature": "heating.circuits.0.operating.modes.active",
+"gatewayId": "################",
+"isEnabled": true,
+"isReady": true,
+"properties": {
+"value": {
+"type": "string",
+"value": "heating"
+}
+},
+"timestamp": "2025-10-02T17:17:32.391Z",
+"uri": "https://api.viessmann-climatesolutions.com/iot/v2/features/installations/#######/gateways/################/devices/0/features/heating.circuits.0.operating.modes.active"
+},
+{
+"apiVersion": 1,
+"commands": {},
+"deviceId": "0",
+"feature": "heating.circuits.0.operating.programs.active",
+"gatewayId": "################",
+"isEnabled": true,
+"isReady": true,
+"properties": {
+"value": {
+"type": "string",
+"value": "normalHeating"
+}
+},
+"timestamp": "2025-10-05T09:37:19.936Z",
+"uri": "https://api.viessmann-climatesolutions.com/iot/v2/features/installations/#######/gateways/################/devices/0/features/heating.circuits.0.operating.programs.active"
+},
+{
+"apiVersion": 1,
+"commands": {},
+"deviceId": "0",
+"feature": "heating.circuits.0.operating.programs.comfortHeating",
+"gatewayId": "################",
+"isEnabled": true,
+"isReady": true,
+"properties": {
+"active": {
+"type": "boolean",
+"value": false
+},
+"demand": {
+"type": "string",
+"value": "heating"
+},
+"temperature": {
+"type": "number",
+"unit": "celsius",
+"value": 23
+}
+},
+"timestamp": "2025-10-02T17:17:32.391Z",
+"uri": "https://api.viessmann-climatesolutions.com/iot/v2/features/installations/#######/gateways/################/devices/0/features/heating.circuits.0.operating.programs.comfortHeating"
+},
+{
+"apiVersion": 1,
+"commands": {},
+"deviceId": "0",
+"feature": "heating.circuits.0.operating.programs.normalHeating",
+"gatewayId": "################",
+"isEnabled": true,
+"isReady": true,
+"properties": {
+"active": {
+"type": "boolean",
+"value": true
+},
+"demand": {
+"type": "string",
+"value": "heating"
+},
+"temperature": {
+"type": "number",
+"unit": "celsius",
+"value": 22
+}
+},
+"timestamp": "2025-10-05T09:37:19.936Z",
+"uri": "https://api.viessmann-climatesolutions.com/iot/v2/features/installations/#######/gateways/################/devices/0/features/heating.circuits.0.operating.programs.normalHeating"
+},
+{
+"apiVersion": 1,
+"commands": {},
+"deviceId": "0",
+"feature": "heating.circuits.0.operating.programs.reducedHeating",
+"gatewayId": "################",
+"isEnabled": true,
+"isReady": true,
+"properties": {
+"active": {
+"type": "boolean",
+"value": false
+},
+"demand": {
+"type": "string",
+"value": "heating"
+},
+"temperature": {
+"type": "number",
+"unit": "celsius",
+"value": 15
+}
+},
+"timestamp": "2025-10-02T17:17:32.391Z",
+"uri": "https://api.viessmann-climatesolutions.com/iot/v2/features/installations/#######/gateways/################/devices/0/features/heating.circuits.0.operating.programs.reducedHeating"
+},
+{
+"apiVersion": 1,
+"commands": {},
+"deviceId": "0",
+"feature": "heating.circuits.0.temperature.levels",
+"gatewayId": "################",
+"isEnabled": true,
+"isReady": true,
+"properties": {
+"max": {
+"type": "number",
+"unit": "celsius",
+"value": 55
+},
+"min": {
+"type": "number",
+"unit": "celsius",
+"value": 20
+}
+},
+"timestamp": "2025-10-02T17:17:32.391Z",
+"uri": "https://api.viessmann-climatesolutions.com/iot/v2/features/installations/#######/gateways/################/devices/0/features/heating.circuits.0.temperature.levels"
+},
+{
+"apiVersion": 1,
+"commands": {},
+"deviceId": "0",
+"feature": "heating.compressors.0",
+"gatewayId": "################",
+"isEnabled": true,
+"isReady": true,
+"properties": {
+"active": {
+"type": "boolean",
+"value": true
+},
+"phase": {
+"type": "string",
+"value": "ready"
+}
+},
+"timestamp": "2025-10-05T15:40:18.057Z",
+"uri": "https://api.viessmann-climatesolutions.com/iot/v2/features/installations/#######/gateways/################/devices/0/features/heating.compressors.0"
+},
+{
+"apiVersion": 1,
+"commands": {},
+"deviceId": "0",
+"feature": "heating.compressors.0.statistics",
+"gatewayId": "################",
+"isEnabled": true,
+"isReady": true,
+"properties": {
+"hours": {
+"type": "number",
+"unit": "hour",
+"value": 96
+},
+"starts": {
+"type": "number",
+"unit": "",
+"value": 2651
+}
+},
+"timestamp": "2025-10-05T16:23:00.063Z",
+"uri": "https://api.viessmann-climatesolutions.com/iot/v2/features/installations/#######/gateways/################/devices/0/features/heating.compressors.0.statistics"
+},
+{
+"apiVersion": 1,
+"commands": {},
+"deviceId": "0",
+"feature": "heating.configuration.heatingRod.dhw",
+"gatewayId": "################",
+"isEnabled": true,
+"isReady": true,
+"properties": {
+"useApproved": {
+"type": "boolean",
+"value": true
+}
+},
+"timestamp": "2025-10-02T17:17:32.391Z",
+"uri": "https://api.viessmann-climatesolutions.com/iot/v2/features/installations/#######/gateways/################/devices/0/features/heating.configuration.heatingRod.dhw"
+},
+{
+"apiVersion": 1,
+"commands": {},
+"deviceId": "0",
+"feature": "heating.configuration.heatingRod.heating",
+"gatewayId": "################",
+"isEnabled": true,
+"isReady": true,
+"properties": {
+"useApproved": {
+"type": "boolean",
+"value": true
+}
+},
+"timestamp": "2025-10-02T17:17:32.391Z",
+"uri": "https://api.viessmann-climatesolutions.com/iot/v2/features/installations/#######/gateways/################/devices/0/features/heating.configuration.heatingRod.heating"
+},
+{
+"apiVersion": 1,
+"commands": {},
+"deviceId": "0",
+"feature": "heating.dhw.hygiene",
+"gatewayId": "################",
+"isEnabled": true,
+"isReady": true,
+"properties": {
+"enabled": {
+"type": "boolean",
+"value": false
+}
+},
+"timestamp": "2025-10-02T17:17:32.391Z",
+"uri": "https://api.viessmann-climatesolutions.com/iot/v2/features/installations/#######/gateways/################/devices/0/features/heating.dhw.hygiene"
+},
+{
+"apiVersion": 1,
+"commands": {},
+"deviceId": "0",
+"feature": "heating.dhw.operating.modes.active",
+"gatewayId": "################",
+"isEnabled": true,
+"isReady": true,
+"properties": {
+"value": {
+"type": "string",
+"value": "efficient"
+}
+},
+"timestamp": "2025-10-02T17:17:32.391Z",
+"uri": "https://api.viessmann-climatesolutions.com/iot/v2/features/installations/#######/gateways/################/devices/0/features/heating.dhw.operating.modes.active"
+},
+{
+"apiVersion": 1,
+"commands": {},
+"deviceId": "0",
+"feature": "heating.dhw.pumps.circulation.schedule",
+"gatewayId": "################",
+"isEnabled": false,
+"isReady": true,
+"properties": {},
+"timestamp": "2025-10-02T17:17:32.391Z",
+"uri": "https://api.viessmann-climatesolutions.com/iot/v2/features/installations/#######/gateways/################/devices/0/features/heating.dhw.pumps.circulation.schedule"
+},
+{
+"apiVersion": 1,
+"commands": {},
+"deviceId": "0",
+"feature": "heating.dhw.sensors.temperature.dhwCylinder",
+"gatewayId": "################",
+"isEnabled": true,
+"isReady": true,
+"properties": {
+"status": {
+"type": "string",
+"value": "connected"
+},
+"value": {
+"type": "number",
+"unit": "celsius",
+"value": 50.9
+}
+},
+"timestamp": "2025-10-05T15:46:42.560Z",
+"uri": "https://api.viessmann-climatesolutions.com/iot/v2/features/installations/#######/gateways/################/devices/0/features/heating.dhw.sensors.temperature.dhwCylinder"
+},
+{
+"apiVersion": 1,
+"commands": {},
+"deviceId": "0",
+"feature": "heating.dhw.temperature.hysteresis",
+"gatewayId": "################",
+"isEnabled": true,
+"isReady": true,
+"properties": {
+"switchOffValue": {
+"type": "number",
+"unit": "kelvin",
+"value": 0
+},
+"switchOnValue": {
+"type": "number",
+"unit": "kelvin",
+"value": 10
+},
+"value": {
+"type": "number",
+"unit": "kelvin",
+"value": 10
+}
+},
+"timestamp": "2025-10-02T17:17:32.391Z",
+"uri": "https://api.viessmann-climatesolutions.com/iot/v2/features/installations/#######/gateways/################/devices/0/features/heating.dhw.temperature.hysteresis"
+},
+{
+"apiVersion": 1,
+"commands": {},
+"deviceId": "0",
+"feature": "heating.dhw.temperature.main",
+"gatewayId": "################",
+"isEnabled": true,
+"isReady": true,
+"properties": {
+"value": {
+"type": "number",
+"unit": "celsius",
+"value": 52
+}
+},
+"timestamp": "2025-10-02T17:17:32.391Z",
+"uri": "https://api.viessmann-climatesolutions.com/iot/v2/features/installations/#######/gateways/################/devices/0/features/heating.dhw.temperature.main"
+},
+{
+"apiVersion": 1,
+"commands": {},
+"deprecated": {
+"info": "replaced by device.lock.external",
+"removalDate": "2024-09-15"
+},
+"deviceId": "0",
+"feature": "heating.external.lock",
+"gatewayId": "################",
+"isEnabled": true,
+"isReady": true,
+"properties": {
+"active": {
+"type": "boolean",
+"value": false
+}
+},
+"timestamp": "2025-10-02T17:17:32.391Z",
+"uri": "https://api.viessmann-climatesolutions.com/iot/v2/features/installations/#######/gateways/################/devices/0/features/heating.external.lock"
+},
+{
+"apiVersion": 1,
+"commands": {},
+"deviceId": "0",
+"feature": "heating.heat.production.summary.dhw",
+"gatewayId": "################",
+"isEnabled": true,
+"isReady": true,
+"properties": {
+"currentDay": {
+"type": "number",
+"unit": "kilowattHour",
+"value": 6.8
+},
+"currentMonth": {
+"type": "number",
+"unit": "kilowattHour",
+"value": 25.7
+},
+"currentYear": {
+"type": "number",
+"unit": "kilowattHour",
+"value": 1612.9
+},
+"lastMonth": {
+"type": "number",
+"unit": "kilowattHour",
+"value": 160.9
+},
+"lastSevenDays": {
+"type": "number",
+"unit": "kilowattHour",
+"value": 37.9
+},
+"lastYear": {
+"type": "number",
+"unit": "kilowattHour",
+"value": 1886.6
+}
+},
+"timestamp": "2025-10-05T09:40:10.011Z",
+"uri": "https://api.viessmann-climatesolutions.com/iot/v2/features/installations/#######/gateways/################/devices/0/features/heating.heat.production.summary.dhw"
+},
+{
+"apiVersion": 1,
+"commands": {},
+"deviceId": "0",
+"feature": "heating.heat.production.summary.heating",
+"gatewayId": "################",
+"isEnabled": true,
+"isReady": true,
+"properties": {
+"currentDay": {
+"type": "number",
+"unit": "kilowattHour",
+"value": 13.1
+},
+"currentMonth": {
+"type": "number",
+"unit": "kilowattHour",
+"value": 109.1
+},
+"currentYear": {
+"type": "number",
+"unit": "kilowattHour",
+"value": 5603.1
+},
+"lastMonth": {
+"type": "number",
+"unit": "kilowattHour",
+"value": 124.9
+},
+"lastSevenDays": {
+"type": "number",
+"unit": "kilowattHour",
+"value": 141.1
+},
+"lastYear": {
+"type": "number",
+"unit": "kilowattHour",
+"value": 7938.8
+}
+},
+"timestamp": "2025-10-05T16:25:22.816Z",
+"uri": "https://api.viessmann-climatesolutions.com/iot/v2/features/installations/#######/gateways/################/devices/0/features/heating.heat.production.summary.heating"
+},
+{
+"apiVersion": 1,
+"commands": {},
+"deviceId": "0",
+"feature": "heating.heatingRod",
+"gatewayId": "################",
+"isEnabled": true,
+"isReady": true,
+"properties": {
+"active": {
+"type": "boolean",
+"value": true
+}
+},
+"timestamp": "2025-10-02T17:17:32.391Z",
+"uri": "https://api.viessmann-climatesolutions.com/iot/v2/features/installations/#######/gateways/################/devices/0/features/heating.heatingRod"
+},
+{
+"apiVersion": 1,
+"commands": {},
+"deviceId": "0",
+"feature": "heating.heatingRod.power.consumption.summary.dhw",
+"gatewayId": "################",
+"isEnabled": true,
+"isReady": true,
+"properties": {
+"currentDay": {
+"type": "number",
+"unit": "kilowattHour",
+"value": 0
+},
+"currentMonth": {
+"type": "number",
+"unit": "kilowattHour",
+"value": 1.8
+},
+"currentYear": {
+"type": "number",
+"unit": "kilowattHour",
+"value": 91.3
+},
+"lastMonth": {
+"type": "number",
+"unit": "kilowattHour",
+"value": 13.4
+},
+"lastSevenDays": {
+"type": "number",
+"unit": "kilowattHour",
+"value": 2.9
+},
+"lastYear": {
+"type": "number",
+"unit": "kilowattHour",
+"value": 291.7
+}
+},
+"timestamp": "2025-10-04T21:59:47.878Z",
+"uri": "https://api.viessmann-climatesolutions.com/iot/v2/features/installations/#######/gateways/################/devices/0/features/heating.heatingRod.power.consumption.summary.dhw"
+},
+{
+"apiVersion": 1,
+"commands": {},
+"deviceId": "0",
+"feature": "heating.heatingRod.power.consumption.summary.heating",
+"gatewayId": "################",
+"isEnabled": true,
+"isReady": true,
+"properties": {
+"currentDay": {
+"type": "number",
+"unit": "kilowattHour",
+"value": 0
+},
+"currentMonth": {
+"type": "number",
+"unit": "kilowattHour",
+"value": 0
+},
+"currentYear": {
+"type": "number",
+"unit": "kilowattHour",
+"value": 1.1
+},
+"lastMonth": {
+"type": "number",
+"unit": "kilowattHour",
+"value": 0
+},
+"lastSevenDays": {
+"type": "number",
+"unit": "kilowattHour",
+"value": 0
+},
+"lastYear": {
+"type": "number",
+"unit": "kilowattHour",
+"value": 23.6
+}
+},
+"timestamp": "2025-10-02T17:17:32.391Z",
+"uri": "https://api.viessmann-climatesolutions.com/iot/v2/features/installations/#######/gateways/################/devices/0/features/heating.heatingRod.power.consumption.summary.heating"
+},
+{
+"apiVersion": 1,
+"commands": {},
+"deviceId": "0",
+"feature": "heating.heatingRod.statistics",
+"gatewayId": "################",
+"isEnabled": true,
+"isReady": true,
+"properties": {
+"hours": {
+"type": "number",
+"unit": "hour",
+"value": 154
+},
+"starts": {
+"type": "number",
+"unit": "",
+"value": 4112
+}
+},
+"timestamp": "2025-10-02T17:17:32.391Z",
+"uri": "https://api.viessmann-climatesolutions.com/iot/v2/features/installations/#######/gateways/################/devices/0/features/heating.heatingRod.statistics"
+},
+{
+"apiVersion": 1,
+"commands": {},
+"deviceId": "0",
+"feature": "heating.outdoor.defrosting",
+"gatewayId": "################",
+"isEnabled": true,
+"isReady": true,
+"properties": {
+"active": {
+"type": "boolean",
+"value": false
+}
+},
+"timestamp": "2025-10-02T17:17:32.391Z",
+"uri": "https://api.viessmann-climatesolutions.com/iot/v2/features/installations/#######/gateways/################/devices/0/features/heating.outdoor.defrosting"
+},
+{
+"apiVersion": 1,
+"commands": {},
+"deviceId": "0",
+"feature": "heating.power.consumption.dhw",
+"gatewayId": "################",
+"isEnabled": true,
+"isReady": true,
+"properties": {
+"day": {
+"type": "array",
+"unit": "kilowattHour",
+"value": [
+0,
+0,
+2.6,
+2.9000000000000004,
+2.7,
+1.6,
+2.6,
+1.5
+]
+},
+"dayValueReadAt": {
+"type": "string",
+"value": "2025-10-02T11:38:11.273Z"
+},
+"month": {
+"type": "array",
+"unit": "kilowattHour",
+"value": [
+5.5,
+52.9,
+45.7,
+39.5,
+52.900000000000006,
+59.5,
+57.8,
+76.2,
+74.10000000000001,
+74.6,
+70.5,
+114.4,
+64.3
+]
+},
+"monthValueReadAt": {
+"type": "string",
+"value": "2025-10-02T11:38:11.273Z"
+},
+"week": {
+"type": "array",
+"unit": "kilowattHour",
+"value": [
+9.8,
+11.4,
+13.200000000000001,
+13.4,
+10.600000000000001
+]
+},
+"weekValueReadAt": {
+"type": "string",
+"value": "2025-10-02T11:38:11.273Z"
+},
+"year": {
+"type": "array",
+"unit": "kilowattHour",
+"value": [
+542,
+746.5999999999999
+]
+},
+"yearValueReadAt": {
+"type": "string",
+"value": "2025-10-04T21:59:35.561Z"
+}
+},
+"timestamp": "2025-10-05T10:10:30.886Z",
+"uri": "https://api.viessmann-climatesolutions.com/iot/v2/features/installations/#######/gateways/################/devices/0/features/heating.power.consumption.dhw"
+},
+{
+"apiVersion": 1,
+"commands": {},
+"deviceId": "0",
+"feature": "heating.power.consumption.heating",
+"gatewayId": "################",
+"isEnabled": true,
+"isReady": true,
+"properties": {
+"day": {
+"type": "array",
+"unit": "kilowattHour",
+"value": [
+0,
+2.1,
+0.8,
+1.5,
+1.9,
+2.4,
+1.6,
+1.4
+]
+},
+"dayValueReadAt": {
+"type": "string",
+"value": "2025-09-28T17:45:39.588Z"
+},
+"month": {
+"type": "array",
+"unit": "kilowattHour",
+"value": [
+12.6,
+4.4,
+0,
+3.9,
+48.1,
+88.8,
+197.6,
+316.29999999999995,
+343.8,
+266.9,
+206.4,
+72.4,
+17.1
+]
+},
+"monthValueReadAt": {
+"type": "string",
+"value": "2025-09-28T17:45:39.588Z"
+},
+"week": {
+"type": "array",
+"unit": "kilowattHour",
+"value": [
+0,
+11.700000000000001,
+0.3,
+0.6,
+0,
+0.8,
+3.5999999999999996,
+0,
+0
+]
+},
+"weekValueReadAt": {
+"type": "string",
+"value": "2025-09-28T17:45:39.588Z"
+},
+"year": {
+"type": "array",
+"unit": "kilowattHour",
+"value": [
+1037.6,
+1405.3999999999999
+]
+},
+"yearValueReadAt": {
+"type": "string",
+"value": "2025-09-28T17:45:39.588Z"
+}
+},
+"timestamp": "2025-10-05T16:25:22.816Z",
+"uri": "https://api.viessmann-climatesolutions.com/iot/v2/features/installations/#######/gateways/################/devices/0/features/heating.power.consumption.heating"
+},
+{
+"apiVersion": 1,
+"commands": {},
+"deviceId": "0",
+"feature": "heating.power.consumption.summary.cooling",
+"gatewayId": "################",
+"isEnabled": true,
+"isReady": true,
+"properties": {
+"currentDay": {
+"type": "number",
+"unit": "kilowattHour",
+"value": 0
+},
+"currentMonth": {
+"type": "number",
+"unit": "kilowattHour",
+"value": 0
+},
+"currentYear": {
+"type": "number",
+"unit": "kilowattHour",
+"value": 0
+},
+"lastMonth": {
+"type": "number",
+"unit": "kilowattHour",
+"value": 0
+},
+"lastSevenDays": {
+"type": "number",
+"unit": "kilowattHour",
+"value": 0
+},
+"lastYear": {
+"type": "number",
+"unit": "kilowattHour",
+"value": 0
+}
+},
+"timestamp": "2025-10-02T17:17:32.391Z",
+"uri": "https://api.viessmann-climatesolutions.com/iot/v2/features/installations/#######/gateways/################/devices/0/features/heating.power.consumption.summary.cooling"
+},
+{
+"apiVersion": 1,
+"commands": {},
+"deviceId": "0",
+"feature": "heating.power.consumption.summary.dhw",
+"gatewayId": "################",
+"isEnabled": true,
+"isReady": true,
+"properties": {
+"currentDay": {
+"type": "number",
+"unit": "kilowattHour",
+"value": 0
+},
+"currentMonth": {
+"type": "number",
+"unit": "kilowattHour",
+"value": 7
+},
+"currentYear": {
+"type": "number",
+"unit": "kilowattHour",
+"value": 540.1999999999999
+},
+"lastMonth": {
+"type": "number",
+"unit": "kilowattHour",
+"value": 52.9
+},
+"lastSevenDays": {
+"type": "number",
+"unit": "kilowattHour",
+"value": 11.3
+},
+"lastYear": {
+"type": "number",
+"unit": "kilowattHour",
+"value": 746.5999999999999
+}
+},
+"timestamp": "2025-10-05T09:40:10.011Z",
+"uri": "https://api.viessmann-climatesolutions.com/iot/v2/features/installations/#######/gateways/################/devices/0/features/heating.power.consumption.summary.dhw"
+},
+{
+"apiVersion": 1,
+"commands": {},
+"deviceId": "0",
+"feature": "heating.power.consumption.summary.heating",
+"gatewayId": "################",
+"isEnabled": true,
+"isReady": true,
+"properties": {
+"currentDay": {
+"type": "number",
+"unit": "kilowattHour",
+"value": 0
+},
+"currentMonth": {
+"type": "number",
+"unit": "kilowattHour",
+"value": 12.6
+},
+"currentYear": {
+"type": "number",
+"unit": "kilowattHour",
+"value": 1015.5
+},
+"lastMonth": {
+"type": "number",
+"unit": "kilowattHour",
+"value": 4.4
+},
+"lastSevenDays": {
+"type": "number",
+"unit": "kilowattHour",
+"value": 10.3
+},
+"lastYear": {
+"type": "number",
+"unit": "kilowattHour",
+"value": 1405.3999999999999
+}
+},
+"timestamp": "2025-10-05T16:25:22.816Z",
+"uri": "https://api.viessmann-climatesolutions.com/iot/v2/features/installations/#######/gateways/################/devices/0/features/heating.power.consumption.summary.heating"
+},
+{
+"apiVersion": 1,
+"commands": {},
+"deviceId": "0",
+"feature": "heating.power.consumption.total",
+"gatewayId": "################",
+"isEnabled": true,
+"isReady": true,
+"properties": {
+"day": {
+"type": "array",
+"unit": "kilowattHour",
+"value": [
+0,
+4.7,
+2.3,
+3,
+3.4,
+4.4,
+3.9,
+1.4
+]
+},
+"dayValueReadAt": {
+"type": "string",
+"value": "2025-09-28T17:45:39.574Z"
+},
+"month": {
+"type": "array",
+"unit": "kilowattHour",
+"value": [
+61.199999999999996,
+50.1,
+39.5,
+56.8,
+107.6,
+146.6,
+273.79999999999995,
+390.4,
+418.4,
+337.4,
+320.8,
+136.7,
+80.8
+]
+},
+"monthValueReadAt": {
+"type": "string",
+"value": "2025-09-28T17:45:39.574Z"
+},
+"week": {
+"type": "array",
+"unit": "kilowattHour",
+"value": [
+0,
+23.1,
+13.5,
+14,
+10.600000000000001,
+11.5,
+16.299999999999997,
+10.899999999999999,
+10.799999999999999
+]
+},
+"weekValueReadAt": {
+"type": "string",
+"value": "2025-09-28T17:45:39.574Z"
+},
+"year": {
+"type": "array",
+"unit": "kilowattHour",
+"value": [
+1579.6,
+2151.9999999999995
+]
+},
+"yearValueReadAt": {
+"type": "string",
+"value": "2025-09-28T17:45:39.574Z"
+}
+},
+"timestamp": "2025-10-05T16:25:22.816Z",
+"uri": "https://api.viessmann-climatesolutions.com/iot/v2/features/installations/#######/gateways/################/devices/0/features/heating.power.consumption.total"
+},
+{
+"apiVersion": 1,
+"commands": {},
+"deprecated": {
+"info": "replaced by heating.spf.dhw",
+"removalDate": "2024-09-15"
+},
+"deviceId": "0",
+"feature": "heating.scop.dhw",
+"gatewayId": "################",
+"isEnabled": true,
+"isReady": true,
+"properties": {
+"value": {
+"type": "number",
+"unit": "",
+"value": 2.6
+}
+},
+"timestamp": "2025-10-02T17:17:32.391Z",
+"uri": "https://api.viessmann-climatesolutions.com/iot/v2/features/installations/#######/gateways/################/devices/0/features/heating.scop.dhw"
+},
+{
+"apiVersion": 1,
+"commands": {},
+"deprecated": {
+"info": "replaced by heating.spf.heating",
+"removalDate": "2024-09-15"
+},
+"deviceId": "0",
+"feature": "heating.scop.heating",
+"gatewayId": "################",
+"isEnabled": true,
+"isReady": true,
+"properties": {
+"value": {
+"type": "number",
+"unit": "",
+"value": 5.5
+}
+},
+"timestamp": "2025-10-02T17:17:32.391Z",
+"uri": "https://api.viessmann-climatesolutions.com/iot/v2/features/installations/#######/gateways/################/devices/0/features/heating.scop.heating"
+},
+{
+"apiVersion": 1,
+"commands": {},
+"deprecated": {
+"info": "replaced by heating.spf.total",
+"removalDate": "2024-09-15"
+},
+"deviceId": "0",
+"feature": "heating.scop.total",
+"gatewayId": "################",
+"isEnabled": true,
+"isReady": true,
+"properties": {
+"value": {
+"type": "number",
+"unit": "",
+"value": 4.5
+}
+},
+"timestamp": "2025-10-02T17:17:32.391Z",
+"uri": "https://api.viessmann-climatesolutions.com/iot/v2/features/installations/#######/gateways/################/devices/0/features/heating.scop.total"
+},
+{
+"apiVersion": 1,
+"commands": {},
+"deviceId": "0",
+"feature": "heating.secondaryCircuit.operation.state",
+"gatewayId": "################",
+"isEnabled": true,
+"isReady": true,
+"properties": {
+"currentValue": {
+"type": "string",
+"value": "heating"
+},
+"targetValue": {
+"type": "string",
+"value": "heating"
+}
+},
+"timestamp": "2025-10-05T15:38:02.995Z",
+"uri": "https://api.viessmann-climatesolutions.com/iot/v2/features/installations/#######/gateways/################/devices/0/features/heating.secondaryCircuit.operation.state"
+},
+{
+"apiVersion": 1,
+"commands": {},
+"deviceId": "0",
+"feature": "heating.secondaryCircuit.sensors.temperature.supply",
+"gatewayId": "################",
+"isEnabled": true,
+"isReady": true,
+"properties": {
+"status": {
+"type": "string",
+"value": "connected"
+},
+"value": {
+"type": "number",
+"unit": "celsius",
+"value": 26.6
+}
+},
+"timestamp": "2025-10-05T16:08:53.879Z",
+"uri": "https://api.viessmann-climatesolutions.com/iot/v2/features/installations/#######/gateways/################/devices/0/features/heating.secondaryCircuit.sensors.temperature.supply"
+},
+{
+"apiVersion": 1,
+"commands": {},
+"deviceId": "0",
+"feature": "heating.secondaryHeatGenerator.state",
+"gatewayId": "################",
+"isEnabled": false,
+"isReady": true,
+"properties": {},
+"timestamp": "2025-10-02T17:17:32.391Z",
+"uri": "https://api.viessmann-climatesolutions.com/iot/v2/features/installations/#######/gateways/################/devices/0/features/heating.secondaryHeatGenerator.state"
+},
+{
+"apiVersion": 1,
+"commands": {},
+"deviceId": "0",
+"feature": "heating.secondaryHeatGenerator.status",
+"gatewayId": "################",
+"isEnabled": false,
+"isReady": true,
+"properties": {},
+"timestamp": "2025-10-02T17:17:32.391Z",
+"uri": "https://api.viessmann-climatesolutions.com/iot/v2/features/installations/#######/gateways/################/devices/0/features/heating.secondaryHeatGenerator.status"
+},
+{
+"apiVersion": 1,
+"commands": {},
+"deviceId": "0",
+"feature": "heating.sensors.pressure.supply",
+"gatewayId": "################",
+"isEnabled": true,
+"isReady": true,
+"properties": {
+"status": {
+"type": "string",
+"value": "connected"
+},
+"value": {
+"type": "number",
+"unit": "bar",
+"value": 1.7
+}
+},
+"timestamp": "2025-10-02T17:17:32.391Z",
+"uri": "https://api.viessmann-climatesolutions.com/iot/v2/features/installations/#######/gateways/################/devices/0/features/heating.sensors.pressure.supply"
+},
+{
+"apiVersion": 1,
+"commands": {},
+"deviceId": "0",
+"feature": "heating.sensors.temperature.outside",
+"gatewayId": "################",
+"isEnabled": true,
+"isReady": true,
+"properties": {
+"status": {
+"type": "string",
+"value": "connected"
+},
+"value": {
+"type": "number",
+"unit": "celsius",
+"value": 12.1
+}
+},
+"timestamp": "2025-10-05T16:08:49.975Z",
+"uri": "https://api.viessmann-climatesolutions.com/iot/v2/features/installations/#######/gateways/################/devices/0/features/heating.sensors.temperature.outside"
+},
+{
+"apiVersion": 1,
+"commands": {},
+"deviceId": "0",
+"feature": "heating.sensors.temperature.return",
+"gatewayId": "################",
+"isEnabled": true,
+"isReady": true,
+"properties": {
+"status": {
+"type": "string",
+"value": "connected"
+},
+"value": {
+"type": "number",
+"unit": "celsius",
+"value": 25.1
+}
+},
+"timestamp": "2025-10-05T16:21:12.149Z",
+"uri": "https://api.viessmann-climatesolutions.com/iot/v2/features/installations/#######/gateways/################/devices/0/features/heating.sensors.temperature.return"
+},
+{
+"apiVersion": 1,
+"commands": {},
+"deviceId": "0",
+"feature": "heating.sensors.volumetricFlow.allengra",
+"gatewayId": "################",
+"isEnabled": true,
+"isReady": true,
+"properties": {
+"status": {
+"type": "string",
+"value": "connected"
+},
+"value": {
+"type": "number",
+"unit": "liter/hour",
+"value": 1820
+}
+},
+"timestamp": "2025-10-05T16:26:52.718Z",
+"uri": "https://api.viessmann-climatesolutions.com/iot/v2/features/installations/#######/gateways/################/devices/0/features/heating.sensors.volumetricFlow.allengra"
+},
+{
+"apiVersion": 1,
+"commands": {},
+"deviceId": "0",
+"feature": "heating.spf.dhw",
+"gatewayId": "################",
+"isEnabled": true,
+"isReady": true,
+"properties": {
+"value": {
+"type": "number",
+"unit": "",
+"value": 2.6
+}
+},
+"timestamp": "2025-10-02T17:17:32.391Z",
+"uri": "https://api.viessmann-climatesolutions.com/iot/v2/features/installations/#######/gateways/################/devices/0/features/heating.spf.dhw"
+},
+{
+"apiVersion": 1,
+"commands": {},
+"deviceId": "0",
+"feature": "heating.spf.heating",
+"gatewayId": "################",
+"isEnabled": true,
+"isReady": true,
+"properties": {
+"value": {
+"type": "number",
+"unit": "",
+"value": 5.5
+}
+},
+"timestamp": "2025-10-02T17:17:32.391Z",
+"uri": "https://api.viessmann-climatesolutions.com/iot/v2/features/installations/#######/gateways/################/devices/0/features/heating.spf.heating"
+},
+{
+"apiVersion": 1,
+"commands": {},
+"deviceId": "0",
+"feature": "heating.spf.total",
+"gatewayId": "################",
+"isEnabled": true,
+"isReady": true,
+"properties": {
+"value": {
+"type": "number",
+"unit": "",
+"value": 4.5
+}
+},
+"timestamp": "2025-10-02T17:17:32.391Z",
+"uri": "https://api.viessmann-climatesolutions.com/iot/v2/features/installations/#######/gateways/################/devices/0/features/heating.spf.total"
+}
+]
+}

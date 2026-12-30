@@ -2490,6 +2490,15 @@ class Hallinta:
             raise Hylatty("laite_ei_jaettu")
         return {"anturi_historia": await anturihistoria.hae(self.hass, eid, str(tiedot.get("jakso") or "24h"))}
 
+    async def _lampopumppu_tiedot(self, _tiedot):
+        """♨️ Lämpöpumpun viat, kulutus, hyötysuhteet ja asetukset ViCare-integraation muistissa olevasta vastauksesta (lampopumpputiedot_ha.py).
+        Vain luku, ei pilvikutsua, ei tunnisteita. 🔴 Vain omistajan koko kotiin: jaetussa kodissa pumpun asetukset eivät kuulu jäsenelle."""
+        from . import lampopumpputiedot_ha
+
+        if self._koko_koti_estetty():
+            raise Hylatty("vain_omistaja")
+        return {"lampopumppu_tiedot": lampopumpputiedot_ha.hae(self.hass)}
+
     async def _ha_historia(self, tiedot):
         """🪵 HALLINTA 103 (Kehittäjäloki, Niko 20.12.2026): HA:n historia ja logbook samoille entiteeteille ja aikavälille kuin palvelimen loki.
         Vain luku, ei tallenneta. 🔴 Vain jaetut entiteetit (jaettu koti); kelvoton tai jakamaton pudotetaan, ei yhtään kelvollista → virhe."""
