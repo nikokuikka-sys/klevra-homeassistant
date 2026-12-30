@@ -457,7 +457,13 @@ HUONEEN_VALOT_OHITA_MAX = 50   # huoneen_valot: Varttivahdin ohitettavien valoje
 #   Saman laitteen komennot toteutuvat antojärjestyksessä; lukon, venttiilin, hälyttimen ja ovien avaaminen vain tuoreena (komentoika.py).
 #   Huoneen nimen vaihto näkyy heti myös monikanavaisen laitteen kanavilla.
 #   Tilannepainikkeen toinen painallus sammuttaa tai palauttaa valot aina näkyvästi, myös kun yksi valo on himmennetty (tilannevaihto.py).
-LISAOSA_VERSIO = "1.182.0"
+# 1.183.0 (31.12.2026, HALLINTA 138 ennallaan, palvelin tunnistaa uudet toiminnot lisäosan versiosta). Kolme uutta lukutehtävää, vain omistajalle, ei komentoja laitteisiin:
+#          `lampopumppu_tiedot` (ViCaren muistissa oleva vastaus: kulutus, vastus, häiriölukko, asetukset), `ilmanvaihto_tiedot` (Valloxin asetukset, suodatin ja viat)
+#          ja `seuranta_tilasto` (tuntitilasto usealle anturille yhdellä haulla).
+#   Ajastettu tilanne tarkistaa tuloksen laitteesta: vaiti jäänyt valo saa käskyn kerran uudelleen, ja yhteydettömänä ollut, kun se palaa (enintään 3 min).
+#   Voimassa olevan tilanteen poikkeamat ja niiden syy (`poikkeamat`): liiketunnistin, muu automaatio tai käyttäjä.
+#   `entiteetit_poissa` → `avain` (integraation translation_key).
+LISAOSA_VERSIO = "1.183.0"
 #    HALLINTA 82 (Home 7, Home 1 18.12.2026; versionumero annetaan julkaisussa): lataus_aikataulu – laturin älylataus kotona
 #    (Shelly EVE01 HA:n kautta): virtaraja (number.*, A) ja latauskytkin (switch.*, SAMA laite) jaksoittain, enintään 6 h, palautus ja käsin-ohitus 2 h.
 #    HALLINTA 83 (Home 9, Home 1 18.12.2026; versionumero annetaan julkaisussa): ilmanvaihto_profiili – Valloxin profiili ajastimella (vallox.set_profile).
