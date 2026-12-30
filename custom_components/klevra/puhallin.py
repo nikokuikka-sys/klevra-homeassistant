@@ -19,7 +19,7 @@ from homeassistant.core import callback
 from homeassistant.helpers.event import async_call_later, async_track_state_change_event, async_track_time_interval
 from homeassistant.helpers.storage import Store
 
-from .oppiva import AsetusVirhe, Oppiva, asetukset, profiili_nimesta, profiilit_sovellukselle
+from .oppiva import ANTURIKATKO_S, AsetusVirhe, Oppiva, asetukset, profiili_nimesta, profiilit_sovellukselle
 from . import anturituoreus, komentokonteksti, kytkinkohteet, puhallinhistoria, suojatut
 
 PUHALLIN_AVAIN = "klevra_puhaltimet"
@@ -184,18 +184,24 @@ class OppivatPuhaltimet:
             return {"tila": "ei_kuulu", "viimeksi": int(self._vaiti[pid])}
         return {"tila": "odotetaan" if self.oppivat[pid].anturi_vanha else "kuuluu", "viimeksi": None}
 
-    def _tuoreus(self, pid, kos):
-        """Kirjaa, kuuluuko kosteusanturi, ja palauttaa, saako sen lukemalla ohjata."""
-        t = anturituoreus.lue(self.hass, kos)
-        kelpaa = t is not None and not t["vanha"] and _luku(self.hass.states.get(kos)) is not None
-        if kelpaa:
+    def _lue_kosteus(self, pid, kos):
+        """Kosteus, jolla saa ohjata, tai None. Kirjaa samalla, kuuluuko anturi (`o.anturi_vanha`, huomiot).
+        🔴 Hetken poissa ollut anturi (`unavailable`) ei ole vanha: suihkun alku tunnistetaan silloinkin (a1260:n koe 30.12.2026)."""
+        o, nyt, t = self.oppivat[pid], time.time(), anturituoreus.lue(self.hass, kos)
+        luku = _luku(self.hass.states.get(kos)) if t is not None and not t["vanha"] else None
+        if luku is not None:
+            o.anturi_vanha = False
             if self._vaiti.pop(pid, None) is not None:
                 self._huomio(pid, "anturi_palasi", None, "Kosteusanturi kuuluu taas. Puhallin seuraa kosteutta.")
-        elif pid not in self._vaiti and anturituoreus.ei_kuulu(t):
-            self._vaiti[pid] = time.time() - t["ika_s"]
-            self._huomio(pid, "anturi_ei_kuulu", None, "Kosteusanturi ei kuulu, joten puhallin ei käynnisty itsestään kosteudesta. "
-                         "Tarkista anturin paristo ja laite, joka välittää sen Bluetooth-viestit.")
-        return kelpaa
+            return luku, nyt - t["ika_s"] if t["ble"] else nyt
+        o.anturi_vanha = bool(t and t["vanha"]) or o.luettu is not None and nyt - o.luettu > ANTURIKATKO_S
+        # Käynnistyksen jälkeen anturille annetaan aika ilmoittautua, ennen kuin asukkaalle kerrotaan.
+        if o.anturi_vanha and pid not in self._vaiti and (anturituoreus.ei_kuulu(t) or anturituoreus.seurattu(self.hass) > ANTURIKATKO_S):
+            self._vaiti[pid] = o.luettu or nyt - (t["ika_s"] if t is not None else 0)
+            syy = ("Tarkista anturin paristo ja laite, joka välittää sen Bluetooth-viestit." if t is not None and t["ble"]
+                   else "Tarkista anturin paristo ja yhteys.")
+            self._huomio(pid, "anturi_ei_kuulu", None, f"Kosteusanturi ei kuulu, joten puhallin ei käynnisty itsestään kosteudesta. {syy}")
+        return None, None
 
     def _lampotila(self, eid, raja):
         return _lampo(self.hass.states.get(eid), raja) if anturituoreus.tuore(self.hass, eid) else None
@@ -489,15 +495,14 @@ class OppivatPuhaltimet:
             return
         o = self.oppivat[pid]
         kos = r.get("kosteus")
-        luku = _luku(self.hass.states.get(kos)) if kos and self._tuoreus(pid, kos) else None
+        luku, kuultu = self._lue_kosteus(pid, kos) if kos else (None, None)
         kosteus = luku if not ajastettu or o.viimeisin is None else None
         lampo = self._lampotila(r["lampo"], o.aset["sauna_raja"]) if r.get("lampo") else None
         o.vyohyke = _vyohyke()
         o.sauna_anturi = bool(r.get("sauna_lampo"))
         sauna = self._lampotila(r["sauna_lampo"], o.aset["sauna_raja"]) if r.get("sauna_lampo") else None
-        if luku is not None and o.anturi_luettu(time.time()):
+        if luku is not None and o.anturi_luettu(time.time(), kuultu):
             kosteus = luku      # myös minuuttiajossa: harvan anturin seuraava lukema tarvitsee vertailukohdan
-        o.anturi_vanha = bool(kos) and luku is None
         toimi = o.havainto(time.time(), kosteus, lampo, sauna)
         self._kirjaa_odotus(pid)
         if o.ohitettu:

@@ -338,7 +338,7 @@ class SuihkuaaniHa:
         nyt, uudet = self._kello(), {}
         for s in self.hass.states.async_all("sensor") if self.lupa else ():
             if s.attributes.get("device_class") == "temperature":
-                vanhat, c = [x for x in self._lammot.get(s.entity_id, []) if x[0] > nyt - NAYTTEET_S], _luku(s)
+                vanhat, c = [x for x in self._lammot.get(s.entity_id, []) if x[0] > nyt - NAYTTEET_S], _luku(s) if anturituoreus.tuore(self.hass, s.entity_id) else None
                 uudet[s.entity_id] = vanhat if c is None else [*vanhat, [nyt, c]]
         self._lammot = uudet
 

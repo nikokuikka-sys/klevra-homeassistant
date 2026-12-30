@@ -50,10 +50,10 @@ async def anturi(hass, koti, hass_storage, freezer, monkeypatch):
                 async_fire_time_changed(hass)
                 await hass.async_block_till_done()
 
-        async def puhaltimet(self, **tila):
+        async def puhaltimet(self, kosteus=KOS, **tila):
             nyt = time.time()
             hass_storage["klevra.puhaltimet"]["data"]["puhaltimet"] = {"kylpy": {
-                "nimi": "Kylpy", "puhallin": PUH, "kosteus": KOS, "oma": bool(tila), "asetukset": {"nousu": 16, "min_kaynti_min": 5, "max_kaynti_min": 30, "yla": 70},
+                "nimi": "Kylpy", "puhallin": PUH, "kosteus": kosteus, "oma": bool(tila), "asetukset": {"nousu": 16, "min_kaynti_min": 5, "max_kaynti_min": 30, "yla": 70},
                 "tila": {"lokerot": [[nyt - i * 300, 42.0] for i in range(500, 0, -1)], "lyhyt": [[nyt - 60, 42.0]], "viimeisin": 42.0, **tila}}}
             self.p = OppivatPuhaltimet(hass)
             await self.p.lataa()
@@ -93,11 +93,11 @@ async def test_palautettu_lukema_ei_ole_tuore(hass, anturi):
     assert anturituoreus.lue(hass, KOS)["ika_s"] == 16 * 60
 
 
-async def test_muu_anturi_saa_olla_hiljaa_puoli_vuorokautta(hass, anturi, freezer):
+async def test_muuttumaton_mqtt_anturi_ei_ole_vanha(hass, anturi, freezer):
     hass.states.async_set("sensor.wifi", "50", KOSTEUS)
-    freezer.tick(12 * 3600 + 60)
+    freezer.tick(2 * 24 * 3600)                          # MQTT ei päivitä aikaa, kun arvo on sama
     assert anturituoreus.tuore(hass, "sensor.wifi")
-    freezer.tick(3600)
+    freezer.tick(24 * 3600 + 60)
     assert not anturituoreus.tuore(hass, "sensor.wifi")
     assert anturituoreus.lue(hass, "sensor.puuttuu") is None and not anturituoreus.tuore(hass, "sensor.puuttuu")
 
@@ -181,7 +181,86 @@ async def test_suihkuaani_ei_seuraa_vanhaa_lukemaa(hass, anturi):
     o._kosteus(KOS, hass.states.get(KOS))
     o._minuutti()
     assert luettu == []
+    await anturi.kulu(1)
     await anturi.laheta(60)
     o._kosteus(KOS, hass.states.get(KOS))
     o._minuutti()
     assert luettu == [60.0, 60.0]
+
+
+async def _suihku(hass, anturi, eid, laheta):
+    for x in (58, 59, 60, 60, 60):
+        await laheta(x)
+        await anturi.kulu(1)
+
+
+@pytest.mark.parametrize("poissa", ["unavailable", "unknown"])
+async def test_minuutin_poissaolo_ei_peita_suihkua(hass, anturi, poissa):
+    """a1260 30.12.2026: katko suihkun alussa nollasi vertailukohdan, ja puhallin jäi odottamaan."""
+    eid = "sensor.wifi"
+
+    async def laheta(x):
+        hass.states.async_set(eid, str(x), KOSTEUS)
+        await hass.async_block_till_done()
+
+    await laheta(42)
+    p = await anturi.puhaltimet(kosteus=eid)
+    await anturi.kulu(30)
+    await laheta(poissa)
+    await anturi.kulu(1)
+    assert p.kuvaus("kylpy")["anturi"]["tila"] == "kuuluu" and anturi.lajit() == []
+    await _suihku(hass, anturi, eid, laheta)
+    assert p.oppivat["kylpy"].tila == "kay" and p.oppivat["kylpy"].syy == "akillinen_nousu"
+
+
+@pytest.mark.parametrize(("hiljaa", "tila"), [(10, "kay"), (20, "odottaa")])
+async def test_bluetooth_katkon_jalkeen_nousu_mitataan_alusta(hass, anturi, hiljaa, tila):
+    """Alle 15 minuutin katko ei haittaa. Pidemmän jälkeen ei tiedetä, milloin kosteus nousi."""
+    p = await anturi.puhaltimet()
+    await anturi.kulu(1)
+    await anturi.laheta(42)
+    await anturi.kulu(30, arvo=42)
+    await anturi.kulu(hiljaa)
+    await _suihku(hass, anturi, KOS, anturi.laheta)
+    assert p.oppivat["kylpy"].tila == tila
+
+
+async def test_pitkaan_poissa_ollut_muu_anturi_ei_kuulu_eika_puhu_bluetoothista(hass, anturi):
+    hass.states.async_set("sensor.wifi", "42", KOSTEUS)
+    p = await anturi.puhaltimet(kosteus="sensor.wifi")
+    await anturi.kulu(20)
+    hass.states.async_set("sensor.wifi", "unavailable")
+    await anturi.kulu(17)
+    k = p.kuvaus("kylpy")
+    assert k["anturi"]["tila"] == "ei_kuulu" and anturi.lajit() == ["anturi_ei_kuulu"]
+    assert "Bluetooth" not in p.huomiot["kylpy"][0]["viesti"]
+    assert 15 * 60 < time.time() - k["anturi"]["viimeksi"] <= 18 * 60
+
+
+async def test_kaynnistyksessa_muistista_ladattu_lahetys_ei_ole_kuultu(hass, anturi):
+    anturi.kuultu = anturi.kello()                       # HA antaa sille käynnistyshetken
+    await anturi.kulu(1)
+    assert anturituoreus.lue(hass, KOS)["vahintaan"] and not anturituoreus.tuore(hass, KOS)
+
+
+async def test_suihkuaani_ei_kirjaa_vanhaa_huoneen_lampoa(hass, anturi):
+    from custom_components.klevra.suihkuaani_ha import SuihkuaaniHa
+
+    o = SuihkuaaniHa.__new__(SuihkuaaniHa)
+    o.hass, o._kello, o._lammot, o.lupa = hass, anturi.kello, {}, True
+    hass.states.async_set(KOS, "21", {"device_class": "temperature"})
+    o._lampokierros()
+    assert o._lammot[KOS] == []
+    await anturi.kulu(1, arvo=21)
+    o._lampokierros()
+    assert [c for _t, c in o._lammot[KOS]] == [21.0]
+
+
+async def test_lyhyt_uudelleenkaynnistys_ei_peita_suihkua(hass, anturi):
+    """Käynnistyksen jälkeen odotetaan ensimmäistä lähetystä. Ennen käynnistystä mitattu lähtötaso on yhä voimassa."""
+    p = await anturi.puhaltimet()
+    p.oppivat["kylpy"].luettu = time.time() - 120
+    await anturi.kulu(1)
+    assert p.oppivat["kylpy"].anturi_vanha
+    await _suihku(hass, anturi, KOS, anturi.laheta)
+    assert p.oppivat["kylpy"].tila == "kay" and p.oppivat["kylpy"].syy == "akillinen_nousu"

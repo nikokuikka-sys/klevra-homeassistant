@@ -333,13 +333,14 @@ class Oppiva:
     def _nousu(self, nyt, kosteus, ikkuna_s):
         return kosteus - _ikkunan_pohja(self.lyhyt, nyt - ikkuna_s) if self.lyhyt else 0.0
 
-    def anturi_luettu(self, nyt):
-        """Anturilla on nyt luku. Katkon jälkeen nousu mitataan alusta: muuten poissa ollut anturi näyttäisi äkillistä nousua, kun se palaa.
+    def anturi_luettu(self, nyt, kuultu=None):
+        """Anturilla on nyt luku. `kuultu` = milloin lukema on kuultu, jos se tiedetään (Bluetooth): katko alkaa siitä. Katkon jälkeen nousu mitataan alusta: muuten poissa ollut anturi näyttäisi äkillistä nousua, kun se palaa.
         True = katko päättyi: anturin nykyinen luku on kirjattava uudeksi lähtötasoksi."""
-        katko = self.anturi_vanha or self.luettu is not None and nyt - self.luettu > ANTURIKATKO_S
+        kuultu = nyt if kuultu is None else kuultu
+        katko = self.luettu is not None and kuultu - self.luettu > ANTURIKATKO_S
         if katko:
             self.lyhyt = []
-        self.luettu = nyt
+        self.luettu = max(self.luettu or 0, kuultu)
         return katko
 
     def _suihku(self, nyt, perus):

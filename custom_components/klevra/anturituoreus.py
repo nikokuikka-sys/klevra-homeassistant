@@ -12,8 +12,9 @@ from .laitetunnus import laitekentta
 BLE = frozenset({"bthome", "govee_ble", "inkbird", "qingping", "ruuvitag_ble", "sensorpro", "sensorpush", "switchbot", "thermobeacon", "thermopro", "xiaomi_ble"})
 #: BLU H&T lähettää minuutin välein (Shellyn ohje), joten 15 peräkkäistä puuttuu. Sama raja kuin oppiva.ANTURIKATKO_S.
 BLE_VANHA_S = 15 * 60
-#: Paristoinen WiFi- tai Zigbee-anturi voi nukkua: Shelly H&T raportoi harvimmillaan 12 tunnin välein.
-MUU_VANHA_S = 13 * 3600
+#: Muun anturin aika kertoo vain muutoksesta: MQTT ei päivitä sitä, kun arvo on sama, ja paristoinen WiFi-anturi voi nukkua 12 tuntia. Kolme
+#: vuorokautta täysin samaa lukemaa on jo jumissa.
+MUU_VANHA_S = 3 * 24 * 3600
 AVAIN = "klevra_anturituoreus"
 _kello = time.monotonic      # Bluetoothin aikaleimat ovat tätä kelloa
 
@@ -21,6 +22,11 @@ _kello = time.monotonic      # Bluetoothin aikaleimat ovat tätä kelloa
 def aloita(hass):
     """Muisti ja seurannan alku. Integraation uudelleenlataus ei aloita alusta."""
     return hass.data.setdefault(AVAIN, {"alku": _kello(), "kuultu": {}})
+
+
+def seurattu(hass):
+    """Sekunteja seurannan alusta."""
+    return _kello() - aloita(hass)["alku"]
 
 
 def _osoite(hass, eid):
@@ -61,7 +67,8 @@ def lue(hass, eid):
     except Exception:  # noqa: BLE001 — Bluetooth ei ole käytössä: kukaan ei kuule anturia
         ika = None
     nyt = _kello()
-    if ika is not None:
+    # 🔴 Oman sovittimen muistista ladattu lähetys saa ajakseen Home Assistantin käynnistyksen: vain seurannan aikana kuultu lasketaan.
+    if ika is not None and nyt - ika > muisti["alku"]:
         muisti["kuultu"][osoite] = max(muisti["kuultu"].get(osoite, 0.0), nyt - ika)
     kuultu = muisti["kuultu"].get(osoite)
     ika = nyt - (muisti["alku"] if kuultu is None else kuultu)
