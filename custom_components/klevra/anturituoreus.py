@@ -6,6 +6,8 @@ myöskään päivity, kun arvo ei muutu. Siksi aika luetaan Bluetoothin omasta k
 """
 import time
 
+from .laitetunnus import laitekentta
+
 #: Integraatiot, joiden laite vain lähettää ilmaan. Shelly-releelläkin on Bluetooth-osoite, joten osoite yksin ei riitä.
 BLE = frozenset({"bthome", "govee_ble", "inkbird", "qingping", "ruuvitag_ble", "sensorpro", "sensorpush", "switchbot", "thermobeacon", "thermopro", "xiaomi_ble"})
 #: BLU H&T lähettää minuutin välein (Shellyn ohje), joten 15 peräkkäistä puuttuu. Sama raja kuin oppiva.ANTURIKATKO_S.
@@ -23,13 +25,16 @@ def aloita(hass):
 
 def _osoite(hass, eid):
     """Lähettävän anturin Bluetooth-osoite tai None (muu anturi)."""
-    from homeassistant.helpers import device_registry, entity_registry
+    try:
+        from homeassistant.helpers import device_registry, entity_registry
+    except ImportError:      # testin tynkä
+        return None
 
     r = entity_registry.async_get(hass).async_get(eid)
     if r is None or r.platform not in BLE or not r.device_id:
         return None
     laite = device_registry.async_get(hass).async_get(r.device_id)
-    return next((c[1].upper() for c in getattr(laite, "connections", None) or () if c[0] == "bluetooth"), None)
+    return next((c[1].upper() for c in laitekentta(laite, "connections") or () if c[0] == "bluetooth"), None)
 
 
 def _ble_ika(hass, osoite):
@@ -47,8 +52,8 @@ def lue(hass, eid):
         return None
     osoite = _osoite(hass, eid)
     if osoite is None:
-        aika = getattr(tila, "last_reported", None) or tila.last_updated
-        ika = max(0.0, time.time() - aika.timestamp())
+        aika = getattr(tila, "last_reported", None) or getattr(tila, "last_updated", None)
+        ika = max(0.0, time.time() - aika.timestamp()) if aika is not None else 0.0
         return {"ika_s": ika, "vahintaan": False, "ble": False, "vanha": ika > MUU_VANHA_S}
     muisti = aloita(hass)
     try:
