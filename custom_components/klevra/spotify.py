@@ -54,6 +54,7 @@ _HAKU = re.compile(r"music_sync_spotify(--[A-Za-z0-9]{1,40})?_playlist")     # s
 # Kaiuttimet Spotify-sovelluksen laitelistaan: Music Assistantin lisäosa, yksi asennusta kohden.
 CONNECT = "spotify_connect"
 SOITTIMET = "connected_players"
+NIMIMALLI, PITKA_NIMI, LYHYT_NIMI = "publish_name_template", "player_mass", "player"      # «Sauna | Music Assistant» → «Sauna»
 CONNECT_S = 180             # lisäys kokonaan: Music Assistant tarkistaa Spotifyn moottorin tallennuksessa
 _CONNECT = re.compile(r"spotify_connect(--[A-Za-z0-9]{1,40})?")
 _VAHVISTUS = re.compile(r"(\w{1,40}):[0-9a-f]{32}", re.ASCII)
@@ -92,10 +93,10 @@ def _sallittu(komento, tiedot) -> bool:
     if komento in ("config/providers/setup", "config/providers"):
         return tiedot in ({"provider_domain": "spotify"}, {"provider_domain": CONNECT}, {"provider_domain": "radiobrowser"})     # radio.py
     if komento == "config/providers/get_value":
-        return set(tiedot) == {"instance_id", "key"} and tiedot["key"] == SOITTIMET and _connectin(tiedot["instance_id"])
+        return set(tiedot) == {"instance_id", "key"} and tiedot["key"] in (SOITTIMET, NIMIMALLI) and _connectin(tiedot["instance_id"])
     if komento == "config/providers/save":
         return set(tiedot) == {"provider_domain", "instance_id", "values"} and tiedot["provider_domain"] == CONNECT and _connectin(tiedot["instance_id"]) \
-            and isinstance(tiedot["values"], dict) and set(tiedot["values"]) == {SOITTIMET} and _soittimet_kelpaa(tiedot["values"][SOITTIMET])
+            and isinstance(tiedot["values"], dict) and bool(tiedot["values"]) and all(_soittimet_kelpaa(a) if k == SOITTIMET else k == NIMIMALLI and a == LYHYT_NIMI for k, a in tiedot["values"].items())
     if komento == "config/providers/reconfigure":
         return set(tiedot) == {"instance_id"} and isinstance(tiedot["instance_id"], str) and _LAHDE.fullmatch(tiedot["instance_id"]) is not None
     if not isinstance(tiedot.get("flow_id"), str) or not _LIITOS.fullmatch(tiedot["flow_id"]):
@@ -659,15 +660,33 @@ class Spotify:
         rivit = await y.komento("config/providers", {"provider_domain": CONNECT})
         rivi = next((r for r in rivit if isinstance(r, dict) and _connectin(r.get("instance_id"))), None) if isinstance(rivit, list) else None
         if rivi is None:
-            return await self._uusi_connect(y, omat)
+            n = await self._uusi_connect(y, omat)
+            try:                                               # kaiuttimet ovat jo listassa: pitkä nimi ei ole virhe
+                rivit = await y.komento("config/providers", {"provider_domain": CONNECT})
+                rivi = next(r for r in rivit if isinstance(r, dict) and _connectin(r.get("instance_id")))
+                if arvot := await self._lyhyt_nimi(y, rivi["instance_id"]):
+                    await y.komento("config/providers/save", {"provider_domain": CONNECT, "instance_id": rivi["instance_id"], "values": arvot})
+            except Exception as e:  # noqa: BLE001 — viestissä voisi olla Music Assistantin arvoja: vain laji
+                _LOGGER.info("Klevra-spotify: kaiuttimien nimiä ei lyhennetty (%s)", type(e).__name__)
+            return n
         if rivi.get("enabled") is False:                       # omistaja on poistanut sen käytöstä: ei kytketä takaisin
             raise SpotifyVirhe("connect_pois")
         nyt = await y.komento("config/providers/get_value", {"instance_id": rivi["instance_id"], "key": SOITTIMET})
         nyt = [x for x in nyt if isinstance(x, str)] if isinstance(nyt, list) else []
         uudet = [x for x in omat if x not in nyt]
-        if uudet:                                              # tallennus katkaisee Connect-soiton, joten vain tarpeeseen
-            await y.komento("config/providers/save", {"provider_domain": CONNECT, "instance_id": rivi["instance_id"], "values": {SOITTIMET: nyt + uudet}})
+        arvot = {**({SOITTIMET: nyt + uudet} if uudet else {}), **await self._lyhyt_nimi(y, rivi["instance_id"])}
+        if arvot:                                              # tallennus katkaisee Connect-soiton, joten vain tarpeeseen
+            await y.komento("config/providers/save", {"provider_domain": CONNECT, "instance_id": rivi["instance_id"], "values": arvot})
         return len(omat)
+
+    @staticmethod
+    async def _lyhyt_nimi(y, tunnus):
+        """Spotifyn laitelistassa näkyy pelkkä kaiuttimen nimi. Vain oletusmalli vaihdetaan: omistajan muu valinta jää."""
+        try:
+            nyt = await y.komento("config/providers/get_value", {"instance_id": tunnus, "key": NIMIMALLI})
+        except SpotifyVirhe:                                   # vanhempi Music Assistant ei tunne asetusta
+            return {}
+        return {NIMIMALLI: LYHYT_NIMI} if nyt == PITKA_NIMI else {}
 
     async def _uusi_connect(self, y, omat):
         askel = await y.komento("config/providers/setup", {"provider_domain": CONNECT})

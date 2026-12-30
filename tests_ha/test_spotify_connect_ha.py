@@ -55,15 +55,26 @@ async def test_lisays_napista(hass, h, liitetty):  # noqa: F811
     assert not ma.lahetetyt("config/flows/abort") and await tila(h) == ({"tila": "kunnossa", "kaiuttimia": 1, "puuttuu": 0}, None)
     await asyncio.sleep(0.05)
     assert ma.auki == 0
+    lyhyt = {"provider_domain": "spotify_connect", "instance_id": "spotify_connect", "values": {"publish_name_template": "player"}}
+    assert ma.lahetetyt("config/providers/save") == [lyhyt], "laitelistassa «Sauna», ei «Sauna | Music Assistant»"
     # Uusi painallus: valitut säilyvät, ja ilman puuttuvia mitään ei tallenneta (tallennus katkaisisi soiton).
     await tee(h, "spotify_connect", **lupa("spotify_connect"))
     await loppu(h)
-    assert not ma.lahetetyt("config/providers/save") and len(ma.lahetetyt("config/providers/setup")) == 1
+    assert ma.lahetetyt("config/providers/save") == [lyhyt] and len(ma.lahetetyt("config/providers/setup")) == 1
     ma.valitut, ma.omat = ["oma_televisio", "p1"], ["p1", "p2"]
     assert await tila(h) == ({"tila": "kunnossa", "kaiuttimia": 1, "puuttuu": 1}, "spotify_connect")
     await tee(h, "spotify_connect", **lupa("spotify_connect"))
     await loppu(h)
-    assert ma.lahetetyt("config/providers/save") == [{"provider_domain": "spotify_connect", "instance_id": "spotify_connect", "values": {"connected_players": ["oma_televisio", "p1", "p2"]}}]
+    assert ma.lahetetyt("config/providers/save")[1:] == [{"provider_domain": "spotify_connect", "instance_id": "spotify_connect", "values": {"connected_players": ["oma_televisio", "p1", "p2"]}}]
+
+
+@pytest.mark.parametrize("malli,arvot", [("player_mass", {"connected_players": ["p1", "p2"], "publish_name_template": "player"}), ("mass_player", {"connected_players": ["p1", "p2"]}), (None, {"connected_players": ["p1", "p2"]})])
+async def test_nimimalli_vanhassa_kodissa(hass, h, liitetty, malli, arvot):  # noqa: F811
+    """Yksi tallennus, koska jokainen katkaisee soiton. Omistajan oma valinta säilyy, ja asetusta tuntematon Music Assistant kelpaa."""
+    ma = liitetty  # noqa: F811
+    ma.connect, ma.valitut, ma.omat, ma.nimimalli = [RIVI], ["p1"], ["p1", "p2"], malli
+    await tee(h, "spotify_connect", **lupa("spotify_connect"))
+    assert (await loppu(h))["tila"] == "valmis" and [x["values"] for x in ma.lahetetyt("config/providers/save")] == [arvot]
 
 
 async def test_kytkin_pois_ei_mitaan(hass, h, liitetty):  # noqa: F811

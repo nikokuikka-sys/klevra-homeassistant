@@ -18,12 +18,14 @@ async def koti(hass, monkeypatch):
     monkeypatch.setattr(M, "YRITYKSET_S", (0.02, 0.02, 0.02))
     ma = MockConfigEntry(domain="music_assistant")
     ma.add_to_hass(hass)
-    k = types.SimpleNamespace(hass=hass, liitokset=[], ma=True, hylkaa=0, aika=1e9)
+    k = types.SimpleNamespace(hass=hass, liitokset=[], ma=True, hylkaa=0, aika=1e9, haussa=None)
 
     async def send_command(komento, **t):
         if not k.ma:
             raise ConnectionError
         assert komento == "players/all", komento
+        if k.haussa:
+            await k.haussa()
         return [{"player_id": e, "type": "player", "output_protocols": [{"output_protocol_id": e + "x", "protocol_domain": "chromecast" if e == TV else "sendspin", "derived_from": None}]} for e in (A, B, C, TV, YKSIN)]
     ma.runtime_data = types.SimpleNamespace(mass=types.SimpleNamespace(send_command=send_command))
     for e in (A, B, C, TV, YKSIN):
@@ -238,3 +240,158 @@ async def test_jasenen_vajaa_luettelo_ei_ole_toinen_ryhma(koti):
     yksin(koti, YKSIN)
     await valmis(koti)
     assert koti.liitokset == [(B, [YKSIN])]
+
+
+async def _katko(koti, *l):
+    poissa(koti, *l)
+    await valmis(koti)
+    yksin(koti, *l)
+    await valmis(koti)
+
+
+@pytest.mark.parametrize("tila", ["playing", "paused"])
+async def test_soitto_alkoi_haun_aikana(koti, tila):
+    """🔴 a1260 30.12.2026: liitos vanhentuneesta tilasta olisi levittänyt soiton toiseen huoneeseen."""
+    ryhma(koti, [A, B])
+    await valmis(koti)
+
+    async def alkaa():
+        yksin(koti, A, tila=tila)
+    koti.haussa = alkaa
+    await _katko(koti, A, B)
+    assert koti.liitokset == []
+
+
+async def test_irrotus_haun_aikana(koti):
+    ryhma(koti, [A, B, C])
+    await valmis(koti)
+
+    async def irti():
+        koti.haussa = None
+        await koti.hass.services.async_call("media_player", "unjoin", {"entity_id": C}, blocking=True)
+    koti.haussa = irti
+    await _katko(koti, A, B, C)
+    assert koti.liitokset == [(A, [B])] and koti.m.ryhmat == [[A, B]]
+
+
+async def test_toinen_ryhma_alkoi_soida_ensimmaisen_liitoksen_aikana(koti):
+    ryhma(koti, [A, B]), ryhma(koti, [C, YKSIN])
+    await valmis(koti)
+
+    async def toisella():
+        if koti.liitokset:
+            yksin(koti, C, tila="playing")
+    koti.haussa = toisella
+    await _katko(koti, A, B, C, YKSIN)
+    assert koti.liitokset == [(A, [B])]
+
+
+async def test_palannut_mutta_kauan_erillaan(koti):
+    ryhma(koti, [A, B, C])
+    await valmis(koti)
+    ryhma(koti, [A, B], "paused")
+    await _katko(koti, C)
+    koti.aika += M.KATKO_ENINTAAN_S + 1
+    ryhma(koti, [A, B])
+    await valmis(koti)
+    assert koti.liitokset == [] and koti.m.ryhmat == [[A, B]]
+
+
+async def test_tv_boksin_johtamaan_ryhmaan_ei_liiteta(koti):
+    ryhma(koti, [TV, A, B])
+    await valmis(koti)
+    poissa(koti, B)
+    ryhma(koti, [TV, A])
+    await valmis(koti)
+    yksin(koti, B)
+    await valmis(koti)
+    assert koti.liitokset == []
+
+
+@pytest.mark.parametrize("palvelu", [False, True])
+async def test_purku_kun_yksi_on_poissa(koti, palvelu):
+    ryhma(koti, [A, B, C])
+    await valmis(koti)
+    poissa(koti, A)
+    ryhma(koti, [B, C])
+    await valmis(koti)
+    if palvelu:                                              # alueelle annettu irrotus ei kerro kaiutinta
+        koti.hass.bus.async_fire("call_service", {"domain": "media_player", "service": "unjoin", "service_data": {"area_id": "x"}})
+    yksin(koti, B, C)
+    await valmis(koti)
+    yksin(koti, A)
+    await valmis(koti)
+    assert koti.liitokset == [] and koti.m.ryhmat == []
+
+
+async def test_alueen_irrotus_kesken_katkon(koti):
+    ryhma(koti, [A, B])
+    await valmis(koti)
+    poissa(koti, A, B)
+    await valmis(koti)
+    koti.hass.bus.async_fire("call_service", {"domain": "media_player", "service": "unjoin", "service_data": {"area_id": "x"}})
+    yksin(koti, A, B)
+    await valmis(koti)
+    assert koti.liitokset == []
+
+
+async def test_yhdistyneet_ryhmat_vain_kerran(koti):
+    ryhma(koti, [A, B]), ryhma(koti, [C, YKSIN])
+    await valmis(koti)
+    ryhma(koti, [A, B, C, YKSIN])
+    await valmis(koti)
+    assert koti.m.ryhmat == [[A, B, C, YKSIN]]
+
+
+async def test_katkon_alku_sailyy_kaynnistyksessa(koti):
+    ryhma(koti, [A, B, C])
+    await valmis(koti)
+    poissa(koti, C)
+    ryhma(koti, [A, B])
+    await valmis(koti)
+    koti.aika += M.KATKO_ENINTAAN_S - 60
+    koti.m.lopeta()
+    koti.m = koti.hass.data[M.AVAIN] = M.Ryhmamuisti(koti.hass, kello=lambda: koti.aika)
+    await koti.m.kaynnista()
+    await valmis(koti)
+    koti.aika += 120
+    yksin(koti, C)
+    await valmis(koti)
+    assert koti.liitokset == [] and koti.m.ryhmat == [[A, B]]
+
+
+async def test_heratys_valitsee_huoneensa_itse(koti):
+    ryhma(koti, [A, B])
+    await valmis(koti)
+    o = koti.hass.data["klevra_musiikkiajastus"] = types.SimpleNamespace(_soitot={"1": {"a": {"kohteet": [{"id": A}]}}})
+    await _katko(koti, A, B)
+    assert koti.liitokset == []
+    o._soitot.clear()
+    import asyncio
+
+    await asyncio.sleep(0.08)
+    await valmis(koti)
+    assert koti.liitokset == [(A, [B])]
+
+
+async def test_oma_liitos_ei_ole_kayttajan_komento(koti):
+    """Muuten ryhmävahti luulisi liitosta 8 sekunnin ajan asukkaan teoksi eikä jatkaisi soittoa katkossa."""
+    from custom_components.klevra import ryhmavahti
+
+    omat = []
+    koti.hass.data[ryhmavahti.AVAIN] = types.SimpleNamespace(_oma=omat.append)
+    ryhma(koti, [A, B])
+    await valmis(koti)
+    await _katko(koti, A, B)
+    assert koti.liitokset == [(A, [B])] and omat == [[A, B]]
+
+
+async def test_halytys_alkoi_haun_aikana(koti):
+    ryhma(koti, [A, B])
+    await valmis(koti)
+
+    async def alkaa():
+        koti.hass.data["klevra_halytin"] = types.SimpleNamespace(h=types.SimpleNamespace(vaihe="halytys"))
+    koti.haussa = alkaa
+    await _katko(koti, A, B)
+    assert koti.liitokset == []

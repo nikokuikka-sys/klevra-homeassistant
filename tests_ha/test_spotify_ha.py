@@ -31,6 +31,7 @@ class Ma:
         self.lahteet, self.loki, self.lokiluvut = [], "", 0
         # Spotify Connect: rivi, valitut soittimet ja Music Assistantin tarjoamat soittimet
         self.connect, self.valitut, self.tarjolla, self.cvaihe, self.avain_loytyy = [], [], ["p1", "p2"], None, True
+        self.nimimalli = "player_mass"
         self.jatko = {"playback_backend": lambda a: self.lomake("soloist_terms") if a == {"playback_backend": "soloist"} else self.loppu("abort", reason="librespot"),
                       "soloist_terms": lambda a: self.lomake("soloist_api_key") if a == {"soloist_download_consent": True} else self.lomake("playback_backend"),
                       "soloist_repair": lambda a: self.lomake("soloist_api_key") if a == {"soloist_repair": True} else None,
@@ -94,9 +95,10 @@ class Ma:
         if k == "config/providers":
             return self.connect
         if k == "config/providers/get_value":
-            return self.valitut
+            return self.nimimalli if a["key"] == "publish_name_template" else self.valitut
         if k == "config/providers/save":
-            self.valitut = a["values"]["connected_players"]
+            self.valitut = a["values"].get("connected_players", self.valitut)
+            self.nimimalli = a["values"].get("publish_name_template", self.nimimalli)
             return {}
         if k == "config/providers/setup":
             return await self.cvaiheeseen("form", "backend")
