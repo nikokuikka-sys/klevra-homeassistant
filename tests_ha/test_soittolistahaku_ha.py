@@ -224,6 +224,17 @@ async def test_itsestaan_kytkin_pois_ja_virhe(hass, h, liitetty):  # noqa: F811
     await asyncio.sleep(0.05)
     t = await haku(h)                                              # oikea vika näkyy syynä
     assert (t["tila"], t["syy"]) == ("virhe", "soittolistahaku_pois")
+    # 🔴 a1260 30.12.2026: vanha «Spotify puuttuu» ei jää näkyviin, kun uusi yritys epäonnistuu muusta syystä.
+    k._itse_yritys, k._itse_syy = None, "spotify_puuttuu"
+    k._muisti["alku"] -= 2 * SH.VALI_S
+    await haku(h)
+    await asyncio.sleep(0.05)
+    t = await haku(h)
+    assert (t["syy"], t["itse_syy"]) == ("soittolistahaku_pois", None) and 110 <= t["uudelleen_s"] <= 120      # toinen virhe: väli kasvaa
+    k._muisti["virheita"] = 0
+    await k._kirjaa(**k._virhe())
+    k._muisti["alku"] = SH.time.time()
+    t = await haku(h)
     assert 50 <= t["uudelleen_s"] <= 60                            # mitään ei haettu: omistaja korjaa asetuksen ja yrittää heti
     k._itse_yritys = None
     k._muisti["alku"] -= 2 * SH.VALI_S
@@ -276,8 +287,33 @@ async def test_itsestaan_epaonnistunut_yritys_ei_vie_vuoroa(hass, h, liitetty): 
     assert len(ma.istunnot) == n
     k._itse_yritys -= 70
     await haku(h)
+    await asyncio.sleep(0.05)
+    assert len(ma.istunnot) == n                                   # Spotify puuttui: hallinnoijan yhteyttä ei avata minuutin välein
+    k._itse_yritys -= 240
+    await haku(h)
     await loppu(h)
     assert len(ma.lahetetyt("music/sync")) == 3
+
+
+async def test_itsestaan_perakkaiset_virheet_harventavat(hass, h, liitetty):  # noqa: F811
+    """🔴 a1260 30.12.2026: Spotifyn pyyntörajan jälkeen ei yritetä minuutin välein. Laskuri säilyy uudelleenkäynnistyksen yli, onnistuminen nollaa."""
+    ma = liitetty  # noqa: F811
+    ma.vastaus["tasks/get"] = {"status": "failed"}
+    for vali in (60, 120, 240, 300, 300):
+        await haku(h)
+        t = await loppu(h)
+        await asyncio.sleep(0.05)
+        assert vali - 10 <= t["uudelleen_s"] <= vali
+        if vali == 120:
+            await _alusta(hass)
+            assert vali - 10 <= (await haku(h))["uudelleen_s"] <= vali
+        k = hass.data[S.AVAIN].haku
+        k._muisti["alku"] -= vali + 5
+        k._itse_yritys = None
+    ma.vastaus["tasks/get"] = {"status": "success"}
+    await haku(h)
+    await loppu(h)
+    assert k._muisti["virheita"] == 0
 
 
 async def _alusta(hass):

@@ -770,6 +770,17 @@ async def test_klevran_oma_virhe_erottuu(talo, monkeypatch):
     assert ennallaan(talo.m)
 
 
+async def test_halytys_voittaa_klevran_oman_virheen(talo, monkeypatch):
+    async def rikki(self, *_a):
+        self.keskeyta("palohalytys")
+        raise KeyError("Salainen")
+    monkeypatch.setattr(T.Tahdistus, "_kaynnista_kaikki", rikki)
+    await aloita(talo)
+    await talo.t._ajo
+    v = (await tila(talo))["loppu"]
+    assert v["syy"] == v["virhe"]["koodi"] == "palohalytys" and ennallaan(talo.m)
+
+
 def test_jokaisella_tunnuksella_on_selko_syy():
     omat = {"ei_viivetta", "viive_ei_tallennu"}                     # vain viiveen tallennus, ei mittauksen aloitus
     assert {t for _, t in Y.MA_TUNNUKSET} - omat == set(T.YLEINEN_SYY)

@@ -23,7 +23,8 @@ _LOGGER = logging.getLogger(__name__)
 
 VALI_S = 300                # hakujen väli: Spotify rajoittaa pyyntöjä
 ITSE_OLETUS = True          # haku avattaessa, kun omistaja ei ole valinnut (Niko 29.12.2026 klo 12.46)
-#: Lyhyt väli, kun edellinen haku epäonnistui: se ei vie seuraavan avauksen vuoroa (Niko 30.12.2026).
+#: Lyhyt väli, kun edellinen haku epäonnistui: se ei vie seuraavan avauksen vuoroa (Niko 30.12.2026). Peräkkäisten virheiden jälkeen väli
+#: kaksinkertaistuu VALI_S:ään asti: syynä voi olla Spotifyn pyyntöraja.
 LYHYT_S = 60
 KESTO_S = 180               # näin kauan tulosta seurataan. Haku jatkuu Music Assistantissa, vaikka seuranta loppuu.
 KYSELY_S = 2
@@ -70,7 +71,7 @@ class Soittolistahaku:
         if self._muisti is None:           # toinen pyyntö ehti lukea sen odotuksen aikana
             self._varasto = varasto
             self._muisti = {k: v for k, v in (luettu if isinstance(luettu, dict) else {}).items()
-                            if k in ("alku", "viimeksi") and isinstance(v, (int, float)) and not isinstance(v, bool) or k in ("itse", "lyhyt") and isinstance(v, bool)}
+                            if k in ("alku", "viimeksi", "vali", "virheita") and isinstance(v, (int, float)) and not isinstance(v, bool) or k == "itse" and isinstance(v, bool)}
 
     @property
     def itse(self) -> bool:
@@ -104,9 +105,13 @@ class Soittolistahaku:
             except Exception as e:  # noqa: BLE001 — tieto pysyy muistissa
                 _LOGGER.warning("Klevra-soittolistat: hakua ei voitu kirjata (%s)", type(e).__name__)
 
+    def _virhe(self) -> dict:
+        n = int(self._muisti.get("virheita", 0)) + 1
+        return {"virheita": n, "vali": min(LYHYT_S * 2 ** min(n - 1, 9), VALI_S)}
+
     def _odota(self) -> int:
         """Sekunteja seuraavaan hakuun. Tulevaisuudessa oleva alku (kello siirtyi) ei estä."""
-        kulunut, vali = time.time() - self._muisti.get("alku", 0), LYHYT_S if self._muisti.get("lyhyt") else VALI_S
+        kulunut, vali = time.time() - self._muisti.get("alku", 0), min(self._muisti.get("vali", VALI_S), VALI_S)
         return max(1, int(vali - kulunut)) if 0 <= kulunut < vali else 0
 
     async def kuvaus(self) -> dict:
@@ -131,7 +136,7 @@ class Soittolistahaku:
         """Soittolistat luettiin. Haku alkaa taustalla, ja lukija saa nykyiset listat heti."""
         await self._lataa()
         nyt = time.time()
-        yritetty = self._itse_yritys is not None and 0 <= nyt - self._itse_yritys < LYHYT_S
+        yritetty = self._itse_yritys is not None and 0 <= nyt - self._itse_yritys < (VALI_S if self._itse_syy else LYHYT_S)      # Spotify puuttuu: harvemmin
         if not self.itse or yritetty or self._odota() or self.kesken or self._itse_alkamassa or self._s.kesken:      # omistaja liittää Spotifya juuri nyt
             return
         self._itse_yritys = nyt
@@ -140,6 +145,7 @@ class Soittolistahaku:
     async def _itsestaan(self, lupa):
         from .spotify import SpotifyVirhe
 
+        self._itse_syy = None
         try:
             await self._hae(lupa, itse=True)
         except SpotifyVirhe as e:
@@ -167,12 +173,12 @@ class Soittolistahaku:
                 lahteet = [tunnus for tunnus, tila in await s._lahteet(y) if tila == "kunnossa"]
                 if not lahteet:
                     raise SpotifyVirhe("spotify_puuttuu")
-                await self._kirjaa(alku=time.time(), lyhyt=False)      # ennen komentoa: epäselvä vastaus ei anna lupaa uuteen heti
+                await self._kirjaa(alku=time.time(), vali=VALI_S)      # ennen komentoa: epäselvä vastaus ei anna lupaa uuteen heti
                 rivit = await y.komento("music/sync", {"media_types": ["playlist"], "providers": lahteet})
                 alkoi = {r.get("id") for r in rivit if isinstance(r, dict)} if isinstance(rivit, list) else set()
                 seurattavat = [tehtava(x) for x in lahteet if tehtava(x) in alkoi]
                 if not seurattavat:                       # omistaja on ottanut soittolistojen haun pois Music Assistantissa
-                    await self._kirjaa(lyhyt=True)
+                    await self._kirjaa(**self._virhe())
                     raise SpotifyVirhe("soittolistahaku_pois")
             except BaseException:
                 self._yhteys = None
@@ -195,7 +201,7 @@ class Soittolistahaku:
                         break
                     await asyncio.sleep(KYSELY_S)
             syy = None if all(t in _VALMIS for t in tilat) else "ma_virhe"
-            await self._kirjaa(**({"viimeksi": time.time()} if syy is None else {"lyhyt": True}))
+            await self._kirjaa(**({"viimeksi": time.time(), "virheita": 0} if syy is None else self._virhe()))
         except TimeoutError:
             syy = "aikaraja"
         except asyncio.CancelledError:
