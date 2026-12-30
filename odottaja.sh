@@ -6,7 +6,7 @@ JUURI=/Users/nikokuikka/klevra-home-julkaisu
 U=https://github.com/nikokuikka-sys/klevra-homeassistant.git
 REPO=nikokuikka-sys/klevra-homeassistant
 N=1800; V=1.180.0
-H=556056fa415cea56a4949c7d7f9ef024a6290add08c070ac1f73bf36c85cab79
+H=b85b75760e197f1530f67cb764992cc1bf05b9a58b0d1b8f5cd68c01a7765564
 LOPPU=$(( $(date +%s) + 172800 ))
 while [ "$(date +%s)" -lt "$LOPPU" ]; do
   sleep 45
