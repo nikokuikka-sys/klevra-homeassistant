@@ -3,10 +3,11 @@ automaattisesti ja IP-osoitetta ei tarvitse syöttää»; Home 1].
 
 Tausta (HA core, luettu lähteestä): Valloxin `manifest.json` ei sisällä zeroconf-, dhcp- eikä ssdp-kohtaa, joten Home Assistant
 ei löydä Valloxia itse; config flow vaatii `host`-kentän IP-osoitteena ja validoi sen WebSocket-kutsulla ws://<ip>/ (portti 80).
-Siksi haku tehdään tässä: käyttäjän painaessa «Etsi lähiverkosta» kokeillaan VAIN kodin oman /24-aliverkon osoitteet.
+Siksi haku tehdään tässä: käyttäjän painaessa «Etsi lähiverkosta» kokeillaan VAIN kodin oman aliverkon osoitteet.
+Valloxilla aliverkko on enintään /22 (Niko 31.12.2026: reititin antoi koneelle osoitteen kodin /22-verkon toisesta /24-osasta).
 
 🔴 RAJAT (verkon skannaus on käyttäjän pyytämä, kapea ja kertaluonteinen):
-  · vain RFC1918-aliverkko, jossa HA itse on (HA:n oma verkkoadapteri), enintään 254 osoitetta, ei Supervisorin/Dockerin sisäverkkoa
+  · vain RFC1918-aliverkko, jossa HA itse on (HA:n oma verkkoadapteri), enintään 254 osoitetta (Vallox 1022), ei Supervisorin/Dockerin sisäverkkoa
   · vain yksi portti kohdetta kohti (Vallox: 80), lyhyt aikaraja ja rajattu rinnakkaisuus; koko haulle yläraja
   · ei tallenna mitään, ei taustaskannausta, ei muita portteja eikä muita pyyntöjä kuin WebSocket-kättely polkuun `/`
   · kohde tunnistetaan WebSocket-kättelyllä (HTTP 101) ja, jos integraation kirjasto on asennettu, kirjaston omalla lukukutsulla.
@@ -23,24 +24,25 @@ import os
 
 # domain → { portti, polku, kirjasto: (moduuli, luokka, lukukutsu) | None }
 KOHTEET = {
-    "vallox": {"portti": 80, "polku": "/", "kirjasto": ("vallox_websocket_api", "Vallox", "fetch_metric_data")},
+    "vallox": {"portti": 80, "polku": "/", "min_prefix": 22, "kirjasto": ("vallox_websocket_api", "Vallox", "fetch_metric_data")},
 }
 
 ALIVERKKO_MAX = 254
+MIN_PREFIX = 24             # KOHTEET-rivin `min_prefix` voi laajentaa kodin oman verkon kokoon
 YHTEYS_AIKARAJA = 0.8      # s / osoite (paikallinen verkko vastaa millisekunneissa)
 RINNAKKAIN = 48
 HAKU_AIKARAJA = 25.0       # s koko haulle
-VARMISTUS_AIKARAJA = 5.0   # s kirjaston lukukutsulle
+VARMISTUS_AIKARAJA = 8.0   # s kirjaston lukukutsulle
 
 # Supervisorin ja Dockerin sisäverkot eivät ole kodin lähiverkko.
 SISAISET = (ipaddress.ip_network("172.30.32.0/23"), ipaddress.ip_network("172.17.0.0/16"), ipaddress.ip_network("172.18.0.0/16"))
 
 
-def aliverkon_osoitteet(osoite, prefix=24):
+def aliverkon_osoitteet(osoite, prefix=24, min_prefix=MIN_PREFIX):
     """HA:n oma IPv4-osoite → saman /24-aliverkon muut osoitteet (ei verkko-, yleislähetys- eikä omaa osoitetta).
 
     Palauttaa [] (ei skannata), jos osoite ei ole yksityinen RFC1918-osoite, on loopback/link-local, kuuluu Dockerin/Supervisorin
-    sisäverkkoon tai osoite on virheellinen. Aliverkko on aina /24 (pienempi prefix ei laajenna hakua)."""
+    sisäverkkoon tai osoite on virheellinen. Aliverkko on enintään /`min_prefix` (pienempi prefix ei laajenna hakua). HA:n oma /24 ensin."""
     try:
         ip = ipaddress.ip_address(str(osoite))
     except ValueError:
@@ -53,11 +55,12 @@ def aliverkon_osoitteet(osoite, prefix=24):
         p = int(prefix)
     except (TypeError, ValueError):
         p = 24
-    # prefix pienempi kuin 24 (esim. /16) ei laajenna hakua; suurempi (esim. /28) kutistaa sen.
-    p = max(24, min(p, 30))
+    # prefix pienempi kuin min_prefix (esim. /16) ei laajenna hakua; suurempi (esim. /28) kutistaa sen.
+    p = max(min_prefix, min(p, 30))
     verkko = ipaddress.ip_network(f"{ip}/{p}", strict=False)
-    ulos = [str(h) for h in verkko.hosts() if h != ip]
-    return ulos[:ALIVERKKO_MAX]
+    oma = ipaddress.ip_network(f"{ip}/24", strict=False)
+    ulos = [str(h) for h in sorted(verkko.hosts(), key=lambda h: h not in oma) if h != ip]
+    return ulos[:max(ALIVERKKO_MAX, 2 ** (32 - p) - 2)]
 
 
 def kattelypyynto(host, polku="/", avain=None):
@@ -134,6 +137,17 @@ async def varmista(domain, host, tuonti=None, aikaraja=VARMISTUS_AIKARAJA):
         return False
 
 
+async def vallox_uuid(host, tuonti=None, aikaraja=VARMISTUS_AIKARAJA):
+    """Koneen oma pysyvä tunniste (uuid), jolla HA:n Vallox-integraatio tunnistaa laitteen. None, jos kone ei vastaa tai kirjastoa ei ole."""
+    moduuli, luokka, kutsu = KOHTEET["vallox"]["kirjasto"]
+    try:
+        asiakas = getattr((tuonti or __import__)(moduuli), luokka)(host)
+        u = getattr(await asyncio.wait_for(getattr(asiakas, kutsu)(), aikaraja), "uuid", None)
+        return str(u).lower() if u else None
+    except Exception:  # noqa: BLE001  ei vastaa = ei tunnistetta
+        return None
+
+
 async def hae(domain, osoitteet_ja_prefixit, skanneri=None, varmistaja=None):
     """Koko haku: alivertkon osoitteet → kättely → varmistus. Palauttaa {osoitteet, skannattu, aliverkot}; osoitteet = [{host, varmistettu}] (ei avainta `laitteet`: sovelluksen tuloksessa se on laiterekisteri).
 
@@ -143,17 +157,17 @@ async def hae(domain, osoitteet_ja_prefixit, skanneri=None, varmistaja=None):
         raise ValueError("laitehaku_ei_tuettu")
     skanneri = skanneri or skannaa
     varmistaja = varmistaja or varmista
-    osoitteet, aliverkot, omat = [], [], set()
+    osoitteet, aliverkot, omat, pienin = [], [], set(), kohde.get("min_prefix", MIN_PREFIX)
     for ip, prefix in osoitteet_ja_prefixit:
-        os_ = aliverkon_osoitteet(ip, prefix)
+        os_ = aliverkon_osoitteet(ip, prefix, pienin)
         if not os_:
             continue
         omat.add(str(ip))
-        verkko = str(ipaddress.ip_network(f"{ip}/{max(24, min(int(prefix or 24), 30))}", strict=False))
+        verkko = str(ipaddress.ip_network(f"{ip}/{max(pienin, min(int(prefix or 24), 30))}", strict=False))
         if verkko not in aliverkot:
             aliverkot.append(verkko)
             osoitteet.extend(h for h in os_ if h not in omat and h not in osoitteet)
-    osoitteet = osoitteet[:ALIVERKKO_MAX * 2]
+    osoitteet = osoitteet[:max(ALIVERKKO_MAX * 2, 2 ** (32 - pienin) - 2 + ALIVERKKO_MAX)]   # toinenkin adapteri mahtuu mukaan
     loydetyt = await skanneri(osoitteet, kohde["portti"], kohde["polku"]) if osoitteet else []
     osoitteet_ulos = []
     for host in loydetyt:

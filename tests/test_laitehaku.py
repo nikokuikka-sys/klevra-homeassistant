@@ -2,6 +2,7 @@
 
 Puhtaat säännöt (aliverkon rajaus, WebSocket-kättely) ja koko haku tynkäskannerilla ja oikealla paikallisella WebSocket-kättelypalvelimella (127.0.0.1).
 Oikeaa Valloxia ei pilvessä ole: kättelyn tunnistus testataan tynkäpalvelimella, ensimmäinen oikea käyttö on kotona."""
+import types
 import asyncio
 import sys
 
@@ -180,3 +181,24 @@ def test_hallinta_laitehaku_kayttaa_oletusadapteria_ja_hylkaa_tuntemattoman():
         assert not ok and t["syy"] == "verkkoa_ei_loytynyt"
     finally:
         sys.modules["klevra.laitehaku"].hae = alkup_hae
+
+
+def test_vallox_haku_kattaa_kodin_22_verkon_muttei_laajempaa():
+    o = L.aliverkon_osoitteet("192.168.1.10", 22, 22)
+    assert len(o) == 1021 and "192.168.0.62" in o and "192.168.3.254" in o and all(a.startswith("192.168.1.") for a in o[:253])
+    assert len(L.aliverkon_osoitteet("10.4.7.9", 8, 22)) == 1021 and len(L.aliverkon_osoitteet("192.168.1.10", 24, 22)) == 253
+    assert L.KOHTEET["vallox"]["min_prefix"] == 22
+
+
+def test_vallox_uuid_kirjastosta():
+    class Vallox:
+        def __init__(self, host):
+            self.host = host
+
+        async def fetch_metric_data(self):
+            if self.host == "x":
+                raise OSError
+            return types.SimpleNamespace(uuid="ABC-1")
+
+    tuonti = lambda _m: types.SimpleNamespace(Vallox=Vallox)  # noqa: E731
+    assert aja(L.vallox_uuid("192.168.0.62", tuonti)) == "abc-1" and aja(L.vallox_uuid("x", tuonti)) is None
