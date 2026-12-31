@@ -2632,6 +2632,19 @@ class Hallinta:
         return {"ilmanvaihto_profiili": {"entiteetti": eid, "profiili": profiili,
                                          "minuutit": None if ei_rajaa else data.get("duration"), "ei_rajaa": bool(ei_rajaa)}}
 
+    async def _talo_asetus(self, tiedot):
+        """🌡 1.186.0 (Niko 31.12.2026): tuloilman tavoite, suodattimen vaihtopäivä tai käyttöveden tavoite, takaisinluku laitteelta.
+        Säännöt ja rajat taloasetus.py, laitteet taloasetus_ha.py. 🔴 Vain omistajan koko kotiin, kuten ilmanvaihto_tiedot."""
+        from . import taloasetus_ha
+        from .taloasetus import TaloAsetusVirhe
+
+        if self._koko_koti_estetty():
+            raise Hylatty("vain_omistaja")
+        try:
+            return {"talo_asetus": await taloasetus_ha.hae(self.hass).aseta(tiedot)}
+        except TaloAsetusVirhe as e:
+            raise Hylatty(str(e), e.tiedot) from None
+
     async def _kamera_kuva(self, tiedot):
         """📷 kamerat-1220 vaihe 1 (HALLINTA-numero annetaan julkaisussa): kameran tuoreimman still-kuvan pienennetty versio base64:nä. Vain luku; kuvaa ei
         tallenneta eikä lokiteta (kamerakuva.py). 🔴 Vain `camera.*`, olemassa oleva ja jaettu entiteetti."""

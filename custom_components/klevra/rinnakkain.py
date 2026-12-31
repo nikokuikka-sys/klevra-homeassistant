@@ -21,6 +21,7 @@ joissa kummassakin yksi kerrallaan ja järjestys säilyy:
   · NOPEA (⚡ Home 1 20.12.2026: laitteen nimeäminen ja huoneen vaihto kestivät ~minuutin, koska ne jonottivat YLEISEN kaistan
     hitaiden tehtävien perässä: hacs_tila 29 s, etayhteys 58 s): rekisterimuutokset nimeäminen ja alueet. Vain millisekunnin
     rekisterikirjoituksia, joten oma kaista (järjestys säilyy) ja mikään hidas tehtävä ei ole niiden edessä.
+  · TALO (1.186.0): talo_asetus. Laitteen takaisinluku kestää enintään 25 s (suodattimen päivä 2 × 25 s), joten oma kaista.
   · YLEINEN: kaikki muut muuttavat (päivitykset, asennukset, etäyhteys, uudelleenkäynnistys …).
 Jokaisen tulos lähtee heti (`laheta`), ja pääsilmukka palaa saman tien pitkään kyselyyn.
 """
@@ -83,7 +84,7 @@ class Tehtavajako:
         self._luo = luo
         self._raja = asyncio.Semaphore(max(1, int(raja)))
         self.kesken: set = set()
-        self._jonot = {"turva": deque(), "nopea": deque(), "yleinen": deque(), "kaiuttimet": deque(), "spotify": deque(), "heratys": deque()}
+        self._jonot = {"turva": deque(), "nopea": deque(), "yleinen": deque(), "kaiuttimet": deque(), "spotify": deque(), "heratys": deque(), "talo": deque()}
         self._tyontekijat: dict = {}
 
     @staticmethod
@@ -105,6 +106,8 @@ class Tehtavajako:
             return "spotify"
         if t in ("musiikkiajastus_tee", "suihkuaani_tee", "tilannemusiikki"):      # ⏰ «Lopeta» ja «Torkku» heti: herätys soi; 🚿 «Palauta tavallinen ääni»
             return "heratys"
+        if t == "talo_asetus":      # 🌡 takaisinluku kestää enintään 25 s: ei pidätä muita eikä jonota asennuksia
+            return "talo"
         return "nopea" if t in NOPEAT_TOIMINNOT else "yleinen"
 
     async def jaa(self, tehtavat) -> None:
