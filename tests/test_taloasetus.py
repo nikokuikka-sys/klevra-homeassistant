@@ -206,6 +206,15 @@ def test_nyt_vertailu_ja_sama_arvo(koti):
     assert koti.kirjoitukset == [] and koti.levy[0] is None and koti.ajastimet == []
 
 
+def test_fahrenheit_koti_hylataan_koska_55_f_olisi_alle_13_astetta(koti):
+    koti.hass.config = N(units=N(temperature_unit="°F"))
+    for t in ({"kohde": "lp_kayttovesi", "arvo": 55, "nyt": 60}, {"kohde": "iv_tuloilma_koti", "arvo": 18, "nyt": 23}):
+        assert koti.aja(**t) == (False, {"syy": "yksikko_ei_tuettu"})
+    koti.hass.config = N(units=N(temperature_unit="°C"))
+    koti.tilat[KOTI].attributes["unit_of_measurement"] = "°F"               # vain tämän anturin yksikkö vaihdettu
+    assert koti.aja(kohde="iv_tuloilma_koti", arvo=18, nyt=23) == (False, {"syy": "yksikko_ei_tuettu"}) and koti.kirjoitukset == []
+
+
 def test_palohalytys_estaa(koti):
     for d in ({"klevra_paloturva": N(p=N(aktiivinen=True))}, {"klevra_puhaltimet": N(palotauko=True)}):
         koti.data.update(d)

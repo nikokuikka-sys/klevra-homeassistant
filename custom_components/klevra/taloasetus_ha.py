@@ -141,6 +141,10 @@ class TaloAsetukset:
             raise T.TaloAsetusVirhe("laite_ei_vastaa")
         if kohde == T.SUODATIN:
             return T.paiva(s.state)
+        # 🔴 Rajat (55 °C ja 15–20 °C) ovat celsiusasteita. HA muuntaa komennon omaan yksikköönsä: 55 °F olisi 12,8 °C.
+        yksikko = s.attributes.get("unit_of_measurement") or getattr(getattr(getattr(self.hass, "config", None), "units", None), "temperature_unit", "°C")
+        if yksikko != "°C":
+            raise T.TaloAsetusVirhe("yksikko_ei_tuettu")
         arvo = T.luku(s.attributes.get("temperature") if T.KOHTEET[kohde].domain == "water_heater" else s.state)
         if arvo is None:
             raise T.TaloAsetusVirhe("laite_ei_vastaa")
