@@ -48,8 +48,12 @@ AUTO_AVAIN = "klevra_autopaivitys"
 KLEVRA_ENTITEETTI = "update.klevra_home"
 #: 🌙 Näennäisrivi omalle itsepäivitykselle, kun KLEVRA_ENTITEETTIÄ ei ole. Ei HA:n entiteetti.
 ITSE_ENTITEETTI = "klevra.itsepaivitys"
+#: `epaonnistuneet`-avain versiolle, joka asennettiin itse mutta ei jäänyt käyttöön (esim. yhteysvahti palautti edellisen).
+PALAUTETTU = "klevra.palautettu"
 #: hass.data-avain: palvelimen viimeisin itsepäivitystieto (silta asettaa jokaisella pääkierroksella, None = ei tarjolla).
 ITSE_AVAIN = "klevra_itsepaivitys"
+#: Näin kauan HACSille annetaan aikaa huomata uusi versio pyynnön jälkeen. Sen jälkeen Klevra päivittyy itse.
+HACS_ODOTUS_S = 600
 _VERSIO = re.compile(r"^\d{1,3}\.\d{1,3}\.\d{1,3}$")
 _SHA = re.compile(r"^[0-9a-f]{64}$")
 HA_ENTITEETIT = ("update.home_assistant_core_update", "update.home_assistant_operating_system_update",
@@ -111,6 +115,41 @@ def asetukset(d=None, vanha=None) -> dict:
     return {"ryhmat": ryhmat, "alku": alku, "loppu": loppu, "odota_paivaa": int(odota)}
 
 
+def uudempi(v, nykyinen) -> bool:
+    """Onko versio `v` uudempi kuin `nykyinen`. Tuntematon nykyinen ei estä päivitystä, tuntematon `v` ei ole uudempi."""
+    v, n = str(v or "").removeprefix("v"), str(nykyinen or "").removeprefix("v")
+    if not _VERSIO.match(v):
+        return False
+    return not _VERSIO.match(n) or tuple(map(int, v.split("."))) > tuple(map(int, n.split(".")))
+
+
+def klevra_reitti(rivit: list, tieto, nykyinen: str, epaonnistuneet: dict, odotettu_s) -> list:
+    """Rivit ilman HACSin Klevra-riviä silloin, kun se ei vie uusimpaan versioon (Niko 31.12.2026: koti jäi versioon 1.181.0, koska HACS tarjosi
+    yhä sitä, vaikka 1.183.0 oli julkaistu). HACS tarkistaa versiot harvoin eikä tiedä Klevran omasta itsepäivityksestä.
+    · 🔴 Rivi, jonka versio on jo käytössä tai vanhempi, ei koskaan asennu: se käynnistäisi kodin turhaan tai palauttaisi vanhan version.
+    · HACSin versio on palvelimen kertoma → HACS-reitti kuten ennen, ellei se ole jo epäonnistunut.
+    · Muuten HACSille annetaan HACS_ODOTUS_S, ja sitten Klevra päivittyy itse (`itse_rivi`). `odotettu_s` None = pyyntöä ei ole vielä tehty.
+    Odotuksen ajaksi rivi jää listalle ei-saatavana, jotta `itse_rivi` ei vielä synny."""
+    ulos = []
+    for r in rivit:
+        if r.get("entiteetti") != KLEVRA_ENTITEETTI:
+            ulos.append(r)
+            continue
+        v = str(r.get("uusin") or "").removeprefix("v")
+        if (epaonnistuneet or {}).get(PALAUTETTU) == v and v and not r.get("kaynnissa"):
+            ulos.append({**r, "saatavilla": False})      # 🔴 palautettua versiota ei asenneta HACSin kautta: siltä reitiltä paluu ei toimi
+        elif tieto is None:
+            ulos.append(r if uudempi(v, nykyinen) or not _VERSIO.match(v) else {**r, "saatavilla": False})
+        elif r.get("kaynnissa"):
+            ulos.append(r)
+        elif v == tieto["versio"] and r.get("saatavilla"):
+            if (epaonnistuneet or {}).get(KLEVRA_ENTITEETTI) != str(r.get("uusin")):
+                ulos.append(r)
+        elif odotettu_s is None or odotettu_s < HACS_ODOTUS_S:
+            ulos.append({**r, "saatavilla": False})
+    return ulos
+
+
 def itse_tieto(d, nykyinen: str):
     """Palvelimen `itsepaivitys`-kenttä tarkistettuna: {versio, sha256} vain, jos versio on muotoa X.Y.Z ja uudempi kuin
     nykyinen ja tiiviste 64 heksaa. Muuten None (ei koskaan muita kenttiä)."""
@@ -119,8 +158,7 @@ def itse_tieto(d, nykyinen: str):
     v, s = str(d.get("versio") or ""), str(d.get("sha256") or "").lower()
     if not _VERSIO.match(v) or not _SHA.match(s):
         return None
-    osat = lambda x: tuple(int(o) for o in x.split("."))  # noqa: E731
-    if _VERSIO.match(str(nykyinen or "")) and osat(v) <= osat(nykyinen):
+    if not uudempi(v, nykyinen):
         return None
     return {"versio": v, "sha256": s, "heti": d.get("heti") is True}
 
@@ -389,7 +427,7 @@ class AutoPaivitys:
     def kuvaus(self):
         ohitetut = sorted(({"entiteetti": e, **x} for e, x in (self.tila.get("ohitetut") or {}).items() if isinstance(x, dict)),
                           key=lambda x: -(x.get("aika") or 0))[:OHITETTUJA_MAX]
-        return {"asetukset": self.asetukset, "kesken": self.tila["kesken"], "epaonnistuneet": self.tila["epaonnistuneet"],
+        return {"asetukset": self.asetukset, "kesken": self.tila["kesken"], "epaonnistuneet": {e: v for e, v in self.tila["epaonnistuneet"].items() if e != PALAUTETTU},
                 "loki": list(reversed(self.tila["loki"][-20:])), "esteet": self.viimeisin_este, "ohitetut": ohitetut}
 
     async def aseta(self, d):
@@ -469,6 +507,9 @@ class AutoPaivitys:
         nyt = _nyt()
         rivit = lue_rivit(self.hass)
         tieto = itse_tieto(self.hass.data.get(ITSE_AVAIN), LISAOSA_VERSIO)
+        # HACSin rivi pois, kun se ei vie palvelimen kertomaan versioon. Kesken oleva HACS-asennus luetaan alkuperäisestä rivistä.
+        kaikki = rivit
+        rivit = klevra_reitti(rivit, tieto, LISAOSA_VERSIO, self.tila["epaonnistuneet"], self._hacs_odotettu(tieto, nyt))
         itse = itse_rivi(rivit, tieto, LISAOSA_VERSIO)
         if itse is not None:
             rivit = rivit + [itse]
@@ -486,7 +527,7 @@ class AutoPaivitys:
                 rivi = {"entiteetti": ITSE_ENTITEETTI, "versio": LISAOSA_VERSIO, "uusin": k["uusi"],
                         "saatavilla": LISAOSA_VERSIO != k["uusi"], "kaynnissa": LISAOSA_VERSIO != k["uusi"]}
             else:
-                rivi = next((r for r in rivit if r["entiteetti"] == k["entiteetti"]), None)
+                rivi = next((r for r in kaikki if r["entiteetti"] == k["entiteetti"]), None)
                 if rivi is not None:
                     from . import paivitysjono as J
 
@@ -505,6 +546,8 @@ class AutoPaivitys:
                 self.tila["yo"].append(k)
             else:
                 self.tila["epaonnistuneet"][k["entiteetti"]] = k["uusi"]
+                if k["entiteetti"] == ITSE_ENTITEETTI:
+                    self.tila["epaonnistuneet"][PALAUTETTU] = k["uusi"]
                 self.ilmoitukset = (self.ilmoitukset + [virheilmoitus(k, nyt)])[-10:]
         if not sisalla:
             if self.tila["yo"]:
@@ -515,7 +558,7 @@ class AutoPaivitys:
                 await self.tallenna()
                 return
         if heti:
-            await self._hacs_tarkistus(rivit, tieto)
+            await self._hacs_tarkistus(kaikki, tieto, nyt)
         self.viimeisin_este = await esteet_ja_asennukset(self.hass, heti_esteet(self.hass, nyt) if (heti and not sisalla) else esteet(self.hass))
         if self.viimeisin_este or self.tila["kesken"] is not None:
             await self.tallenna()
@@ -569,17 +612,24 @@ class AutoPaivitys:
     def _restart_myohemmin(self, alku: float, viive: float = RESTART_VIIVE_S, heti: bool = False, palautus: bool = False):
         self.hass.loop.call_later(viive, lambda: self.hass.async_create_task(self._restart_jos_saa(alku, heti, palautus)))
 
-    async def _hacs_tarkistus(self, rivit, tieto):
-        """⚡ HACS-koti: HACS tarkistaa uudet versiot harvoin, joten heti-päivitys pyytää sen kerran per versio (homeassistant.update_entity)."""
+    def _hacs_odotettu(self, tieto, nyt):
+        """Sekunnit siitä, kun HACSia pyydettiin tarkistamaan tämä versio. None = ei pyydetty."""
+        p = getattr(self, "_pyydetty", None)
+        return nyt - p[1] if tieto is not None and p is not None and p[0] == tieto["versio"] else None
+
+    async def _hacs_tarkistus(self, rivit, tieto, nyt):
+        """⚡ HACS-koti: HACS tarkistaa uudet versiot harvoin, joten heti-päivitys pyytää sen kerran per versio (homeassistant.update_entity).
+        Myös silloin, kun HACS tarjoaa vanhempaa versiota: ennen se esti pyynnön ja koti jäi vanhaan versioon (31.12.2026)."""
         tila = getattr(getattr(self.hass, "states", None), "get", lambda e: None)(KLEVRA_ENTITEETTI)
-        if tila is None or any(r.get("entiteetti") == KLEVRA_ENTITEETTI and r.get("saatavilla") for r in rivit):
+        if tila is None or any(r.get("entiteetti") == KLEVRA_ENTITEETTI and r.get("saatavilla")
+                               and str(r.get("uusin") or "").removeprefix("v") == tieto["versio"] for r in rivit):
             return
-        if getattr(self, "_pyydetty", None) == tieto["versio"]:
+        if self._hacs_odotettu(tieto, nyt) is not None:
             return
-        self._pyydetty = tieto["versio"]
+        self._pyydetty = (tieto["versio"], nyt)
         try:
             await self.hass.services.async_call("homeassistant", "update_entity", {"entity_id": KLEVRA_ENTITEETTI}, blocking=False)
-        except Exception:  # noqa: BLE001 — HACS ei vastaa: seuraava versio yrittää uudelleen
+        except Exception:  # noqa: BLE001 — HACS ei vastaa: Klevra päivittyy itse odotuksen jälkeen
             pass
 
     async def _restart_jos_saa(self, alku: float, heti: bool = False, palautus: bool = False):

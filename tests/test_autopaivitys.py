@@ -303,7 +303,8 @@ def test_yo_itsepaivitys_ei_palannut_uudella_versiolla_on_virhe_45_min_jalkeen(m
     aja_yo(auto, koti, "03:00", "03:40", paiva=7)                         # käynnistys kesken: ei vielä virhettä
     assert len(kutsut) == 1 and auto.tila["kesken"] is not None
     aja_yo(auto, koti, "03:45", "04:00", paiva=7)                         # palautus tai ei uutta versiota 45 min jälkeen
-    assert auto.tila["kesken"] is None and auto.tila["epaonnistuneet"] == {A.ITSE_ENTITEETTI: "9.0.0"} and len(kutsut) == 1
+    assert auto.tila["kesken"] is None and auto.tila["epaonnistuneet"] == {A.ITSE_ENTITEETTI: "9.0.0", A.PALAUTETTU: "9.0.0"} and len(kutsut) == 1
+    assert auto.kuvaus()["epaonnistuneet"] == {A.ITSE_ENTITEETTI: "9.0.0"}
 
 
 def test_yo_itsepaivitys_noudattaa_kayttajan_asetusta(monkeypatch):
@@ -521,3 +522,41 @@ def test_varauksen_alilaitetestit_ajetaan_uudella_home_assistantilla():
     ci = (juuri / ".github/workflows/testit.yml").read_text(encoding="utf-8")
     assert "homeassistant==2026.12." in ci and "pytest tests_ha/test_paivitysvaraus_ha.py -p tests_ha.ha_uusi" in ci
     assert "def test_uusi_home_assistant_ajaa_alilaitetestit" in (juuri / "tests_ha/test_paivitysvaraus_ha.py").read_text(encoding="utf-8")
+
+
+def test_hacs_tarjoaa_vanhaa_versiota_klevra_paivittyy_itse(monkeypatch):
+    """Niko 31.12.2026: HACS tarjosi yhä versiota 1.181.0, vaikka se oli jo käytössä ja 1.183.0 julkaistu. Koti ei päivittynyt lainkaan."""
+    monkeypatch.setitem(sys.modules["klevra.hallinta"].KESKEN, "valmis", 0)          # aiempi testi jätti oikean kellonajan
+    koti = Koti([rivi(A.KLEVRA_ENTITEETTI, "hacs", "1.0.0", "1.1.0")])
+    _kytke(monkeypatch, koti)
+    auto, kutsut = _heti(monkeypatch, koti)
+    auto.hass.states = types.SimpleNamespace(async_all=lambda d=None: [], get=lambda e: object() if e == A.KLEVRA_ENTITEETTI else None)
+    _kierros_klo(auto, koti, "12:00")
+    _kierros_klo(auto, koti, "12:05")
+    assert kutsut == []                                                      # HACSille annetaan ensin aikaa
+    assert [c for c in koti.kutsut if c[:2] == ("homeassistant", "update_entity")] == [("homeassistant", "update_entity", {"entity_id": A.KLEVRA_ENTITEETTI})]
+    _kierros_klo(auto, koti, "12:11")
+    assert [k["versio"] for k in kutsut] == ["9.0.0"]
+    assert not [c for c in koti.kutsut if c[:2] == ("update", "install")]    # 🔴 vanhaa versiota ei asenneta
+
+
+def test_klevra_reitti():
+    t, k = {"versio": "9.0.0", "sha256": SHA}, A.KLEVRA_ENTITEETTI
+    uusi, vanha, muu = rivi(k, "hacs", "8.0.0", "9.0.0"), rivi(k, "hacs", "7.0.0", "8.0.0"), rivi(SAUNA, "laite")
+    nimet = lambda rivit: [(r["entiteetti"], r["saatavilla"]) for r in rivit]  # noqa: E731
+    assert A.klevra_reitti([uusi, muu], t, "8.0.0", {}, None) == [uusi, muu]                                    # HACS-reitti ennallaan
+    assert A.klevra_reitti([{**uusi, "uusin": "v9.0.0"}], t, "8.0.0", {}, None)[0]["saatavilla"] is True
+    assert A.klevra_reitti([uusi, muu], t, "8.0.0", {k: "9.0.0"}, None) == [muu]                                # HACS epäonnistui → oma reitti
+    assert nimet(A.klevra_reitti([vanha], t, "8.0.0", {}, None)) == [(k, False)]
+    assert nimet(A.klevra_reitti([vanha], t, "8.0.0", {}, A.HACS_ODOTUS_S - 1)) == [(k, False)]
+    assert A.klevra_reitti([vanha], t, "8.0.0", {}, A.HACS_ODOTUS_S) == []
+    # 🔴 oma asennus palautettiin: sama versio ei tule HACSin kautta, uudempi tulee
+    for x in (t, None):
+        assert nimet(A.klevra_reitti([uusi], x, "8.0.0", {A.ITSE_ENTITEETTI: "9.0.0", A.PALAUTETTU: "9.0.0"}, 9999)) == [(k, False)]
+    assert A.klevra_reitti([uusi], t, "8.0.0", {A.ITSE_ENTITEETTI: "9.0.0"}, None) == [uusi]                    # latausvirhe: HACS on varareitti
+    assert A.klevra_reitti([uusi], t, "8.0.0", {A.PALAUTETTU: "8.5.0"}, None) == [uusi]
+    kaynnissa = {**vanha, "kaynnissa": True}
+    assert A.klevra_reitti([kaynnissa], t, "8.0.0", {}, 9999) == [kaynnissa]                                     # HACS-asennus kesken: ei toista rinnalle
+    assert nimet(A.klevra_reitti([vanha], None, "8.0.0", {}, None)) == [(k, False)]                             # 🔴 jo käytössä oleva versio ei asennu
+    assert nimet(A.klevra_reitti([vanha], None, "7.0.0", {}, None)) == [(k, True)]
+    assert A.uudempi("1.183.0", "1.99.0") and not A.uudempi("1.9.0", "1.10.0") and not A.uudempi("x", "1.0.0") and A.uudempi("1.0.0", "")
