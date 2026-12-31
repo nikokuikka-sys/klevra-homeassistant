@@ -785,6 +785,9 @@ class Hallinta:
             tulos["syy"] = syy.strip()[:200]
         if uusi != "loaded":
             tulos["iot_class"] = self._iot_luokka_tilaan(e.domain)
+            vahti = self.hass.data.get("klevra_ipvahti")
+            if e.domain == "vallox" and vahti is not None:
+                self.hass.async_create_task(vahti.hae_heti(e))   # osoite on voinut vaihtua: haku taustalla, vastaus ei odota
         return tulos
 
     async def _tila(self, _tiedot):

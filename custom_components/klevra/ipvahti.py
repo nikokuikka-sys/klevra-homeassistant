@@ -3,17 +3,20 @@
 Kun laite (`SEURATTAVAT`: Vallox ja Shelly) saa reitittimeltä uuden IP-osoitteen, integraation entry jää tilaan setup_retry tai
 cannot_connect. Vahti toimii näin:
   1. Kun entry on ladattuna ja laite vastaa, vahti kirjaa laitteen tunnisteen (MAC /proc/net/arp:sta) ja osoitteen muistiin.
-  2. Jos entry on ollut kauemmin kuin `EI_KAYNNISSA_MIN` minuuttia ei-ladattuna, tehdään YKSI haku kodin /24-aliverkkoon (laitehaku.hae).
+  2. Jos entry on ollut kauemmin kuin `EI_KAYNNISSA_MIN` minuuttia ei-ladattuna, tehdään YKSI haku kodin aliverkkoon (laitehaku.hae; Vallox enintään /22).
      Shelly haetaan myös niistä /24-alueista, joilla kodin muut Shellyt ovat käynnissä.
-  3. Vain löytö, jonka MAC on SAMA kuin kirjattu, kelpaa: silloin entryn `host` vaihdetaan, entry ladataan uudelleen ja muutos kirjataan lokiin.
+  3. Vain löytö, jonka tunniste on SAMA kuin kirjattu, kelpaa (Valloxilla ensin koneen oma uuid laiterekisteristä, sitten MAC): silloin entryn `host` vaihdetaan, entry ladataan uudelleen ja muutos kirjataan lokiin.
      Ei tunnistetta tai ei täsmäävää löytöä → ei tehdä mitään (ei arvata laitetta).
 🔴 Haku enintään kerran per entry `HAUN_VALI_MIN` minuutissa; ei taustaskannausta muuten. MAC ei lähde kodista (ei lokiin, ei sillan vastaukseen).
 Puhtaat funktiot (`lue_arp`, `tunniste_osoitteesta`, `valitse_uusi_osoite`, `tarvitaanko_haku`) ovat testattavissa ilman Home Assistantia.
 """
 from __future__ import annotations
 
+import logging
 import re
 import time
+
+_LOGGER = logging.getLogger(__name__)
 
 # Seurattavat integraatiot: Vallox (WebSocket-kättely + ARP-MAC) ja Shelly (`GET /shelly` kertoo MAC:n; entryn unique_id on sama MAC).
 SEURATTAVAT = ("vallox", "shelly")
@@ -46,7 +49,7 @@ def tunniste_osoitteesta(arp, host):
 
 def tarvitaanko_haku(kirjaus, tila, ei_kaynnissa_s, viime_haku_s, nyt_s):
     """Haetaanko uutta osoitetta nyt? Vain kun tunniste on kirjattu, entry ei ole käynnissä riittävän pitkään ja viime haku on vanha."""
-    if not kirjaus or not kirjaus.get("mac"):
+    if not kirjaus or not (kirjaus.get("mac") or kirjaus.get("uuid")):
         return False
     if tila == "loaded" or ei_kaynnissa_s is None or ei_kaynnissa_s < EI_KAYNNISSA_MIN * 60:
         return False
@@ -60,6 +63,24 @@ def valitse_uusi_osoite(kirjaus, loydetyt, arp):
         return None
     osumat = [h for h in loydetyt if (arp or {}).get(h) == mac and h != kirjaus.get("host")]
     return osumat[0] if len(osumat) == 1 else None
+
+
+def valitse_vallox_osoite(uuid, loydetyt, vanha):
+    """`loydetyt` = {osoite: uuid}. Se osoite, jossa on sama kone ja joka eroaa vanhasta; täsmälleen yksi, muuten None (ei arvata)."""
+    osumat = [h for h, u in (loydetyt or {}).items() if uuid and u == uuid and h != vanha]
+    return osumat[0] if len(osumat) == 1 else None
+
+
+def vallox_uuid_rekisterista(hass, entry_id):
+    """Entryn Vallox-laitteen uuid laiterekisteristä tai None (ei laitetta tai useampi). Ei koskaan heitä."""
+    try:
+        from homeassistant.helpers import device_registry
+
+        u = {str(i[1]).lower() for d in device_registry.async_entries_for_config_entry(device_registry.async_get(hass), entry_id)
+             for i in d.identifiers if i[0] == "vallox"}
+        return u.pop() if len(u) == 1 else None
+    except Exception:  # noqa: BLE001
+        return None
 
 
 def shelly_mac_entrysta(unique_id):
@@ -194,6 +215,12 @@ class IpVahti:
                 continue
             tila = str(getattr(e.state, "value", e.state))
             host = (e.data or {}).get("host")
+            if e.domain == "vallox" and getattr(e, "disabled_by", None):
+                continue
+            if e.domain == "vallox" and tila == "loaded":
+                n, saatavilla = entry_mykka(self.hass, e.entry_id)
+                if n and not saatavilla:
+                    tila = "ei_vastaa"   # integraatio jää ladatuksi, vaikka kone vaihtoi osoitetta: haetaan kuten käynnistymätöntä
             if tila == "loaded":
                 if e.domain == "shelly" and await self._mykka_kasittely(e, nyt):
                     muuttui = True
@@ -214,15 +241,35 @@ class IpVahti:
                 if mac and host:
                     kirjaus = self.kirjaukset[e.entry_id] = {"host": host, "mac": mac}
                     muuttui = True
+            if e.domain == "vallox" and (u := vallox_uuid_rekisterista(self.hass, e.entry_id)):
+                kirjaus = {**(kirjaus or {"host": host}), "uuid": u}   # ei talteen: laiterekisteri on aina ajan tasalla
             if not tarvitaanko_haku(kirjaus, tila, nyt - alkoi, self._haku.get(e.entry_id), nyt):
                 continue
             self._haku[e.entry_id] = nyt
-            if await self._vaihda(e, kirjaus):
-                muuttui = True
+            try:
+                if await self._vaihda(e, kirjaus):
+                    muuttui = True
+            except Exception as virhe:  # noqa: BLE001  esim. entry poistettiin haun aikana: muut entryt ja tallennus jatkuvat
+                _LOGGER.debug("osoitteen haku epäonnistui (%s)", type(virhe).__name__)
         if getattr(self, "odottaa", None) and await self._paivita_suorat(nyt):
             muuttui = True
         if muuttui:
             await self.tallenna()
+
+    async def hae_heti(self, entry):
+        """Käyttäjä painoi «Käynnistä uudelleen», eikä kone vastannut: haku heti, ei 10 minuutin odotusta. Vain Vallox. Ei koskaan heitä."""
+        try:
+            nyt = time.time()
+            u = vallox_uuid_rekisterista(self.hass, entry.entry_id) if entry.domain == "vallox" else None
+            if not u or nyt - self._haku.get(entry.entry_id, 0) < 60:
+                return False
+            self._haku[entry.entry_id] = nyt
+            if await self._vaihda(entry, {**(self.kirjaukset.get(entry.entry_id) or {}), "uuid": u}):
+                await self.tallenna()
+                return True
+        except Exception as virhe:  # noqa: BLE001  vahti ei kaada HA:ta
+            _LOGGER.debug("Valloxin haku epäonnistui (%s)", type(virhe).__name__)
+        return False
 
     async def _paivita_suorat(self, nyt):
         """Kytkimissä olevien Klevran toimintojen URL:t kohteen uuteen osoitteeseen. Jää odottamaan, kunnes jokainen Gen2+ Shelly on
@@ -317,13 +364,18 @@ class IpVahti:
             uusi = valitse_shelly_osoite(kirjaus, await laitehaku.hae_shelly_macit(osoitteet))
         else:
             tulos = await laitehaku.hae(entry.domain, osoitteet)
-            arp = await self.hass.async_add_executor_job(_arp_nyt)
-            uusi = valitse_uusi_osoite(kirjaus, [o["host"] for o in tulos["osoitteet"]], arp)
+            hostit = [o["host"] for o in tulos["osoitteet"]]
+            if kirjaus.get("uuid"):
+                uusi = valitse_vallox_osoite(kirjaus["uuid"], {h: await laitehaku.vallox_uuid(h) for h in hostit}, (entry.data or {}).get("host"))
+            else:
+                uusi = valitse_uusi_osoite(kirjaus, hostit, await self.hass.async_add_executor_job(_arp_nyt))
+            if uusi and any((x.data or {}).get("host") == uusi for x in self.hass.config_entries.async_entries(entry.domain) if x.entry_id != entry.entry_id):
+                uusi = None   # käyttäjä lisäsi koneen jo uudella osoitteella: kahta liitosta ei ohjata samaan koneeseen
         if not uusi:
             return False
         vanha_host = (entry.data or {}).get("host")
         self.hass.config_entries.async_update_entry(entry, data={**entry.data, "host": uusi})
-        self.kirjaukset[entry.entry_id] = {"host": uusi, "mac": kirjaus["mac"]}
+        self.kirjaukset[entry.entry_id] = {"host": uusi, "mac": kirjaus.get("mac")}
         if entry.domain == "shelly":
             self.__dict__.setdefault("odottaa", {})[kirjaus["mac"]] = time.time()
         self.loki = (self.loki + [{"aika": int(time.time()), "domain": entry.domain, "otsikko": str(entry.title)[:60],
