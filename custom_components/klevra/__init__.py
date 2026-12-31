@@ -459,6 +459,15 @@ async def _kaynnista_merkinta(hass, entry):
         hass.data[LATURI_AVAIN] = laturivahti
     except Exception:  # noqa: BLE001
         _LOGGER.exception("laturin katkosuoja ei käynnistynyt")
+    # 🌡 Talon laitteiden asetus (taloasetus_ha.py): kesken jäänyt suodattimen päivän tarkistus jatkuu. Virhe ei saa estää käynnistystä.
+    try:
+        from . import taloasetus_ha
+
+        if hass.data.get(taloasetus_ha.AVAIN) is not None:
+            hass.data.pop(taloasetus_ha.AVAIN).lopeta()          # merkinnän uudelleenlataus: vanha ajastin pois
+        await taloasetus_ha.hae(hass).kaynnista()
+    except Exception as e:  # noqa: BLE001
+        _LOGGER.warning("Klevra: talon asetusten tarkistus ei käynnistynyt (%s)", type(e).__name__)
     # 🌡 Laitteen kunto: aina päällä, käyttäjä ei tee mitään. Virhe ei saa estää käynnistystä.
     try:
         from . import laitemittari

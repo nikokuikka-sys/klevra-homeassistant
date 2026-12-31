@@ -467,7 +467,10 @@ HUONEEN_VALOT_OHITA_MAX = 50   # huoneen_valot: Varttivahdin ohitettavien valoje
 # Käytössä olevaa versiota ei asenneta uudelleen, eikä palautettua versiota asenneta HACSin kautta.
 # 1.185.0 (31.12.2026, HALLINTA 138 ennallaan). Vallox löytyy itsestään, kun sen IP-osoite vaihtuu: kone tunnistetaan omasta
 # tunnisteestaan, haku kattaa kodin /22-verkon ja toimii myös, kun integraatio jäi ladatuksi. «Käynnistä uudelleen» hakee heti, kun integraatio ei ole käynnissä.
-LISAOSA_VERSIO = "1.185.0"
+# 1.186.0 (31.12.2026, HALLINTA 138 ennallaan, palvelin tunnistaa toiminnon lisäosan versiosta). `talo_asetus` (vain omistaja): Valloxin tuloilman tavoite
+# (Kotona, Poissa, Tehostus), suodattimen vaihtopäivä ja ViCaren käyttöveden tavoite (55–60 °C). Kirjoitus luetaan takaisin laitteelta, enintään
+# 4 muutosta vuorokaudessa kohdetta kohden. Jos kone palauttaa vanhan suodatinpäivän (sähkö katkesi heti kuittauksen jälkeen), se kirjoitetaan uudelleen 10 min kuluttua.
+LISAOSA_VERSIO = "1.186.0"
 #    HALLINTA 82 (Home 7, Home 1 18.12.2026; versionumero annetaan julkaisussa): lataus_aikataulu – laturin älylataus kotona
 #    (Shelly EVE01 HA:n kautta): virtaraja (number.*, A) ja latauskytkin (switch.*, SAMA laite) jaksoittain, enintään 6 h, palautus ja käsin-ohitus 2 h.
 #    HALLINTA 83 (Home 9, Home 1 18.12.2026; versionumero annetaan julkaisussa): ilmanvaihto_profiili – Valloxin profiili ajastimella (vallox.set_profile).
@@ -518,6 +521,8 @@ HALLINTA_TOIMINNOT = (
     "varaaja_aseta",            # {laite: water_heater.*, nimi?, teho_w? 500–3000 (oletus 1430), h_c? 1–15 (oletus 5), poista?}
     # ── 🌬 HALLINTA 83 (Home 9, Home 1 18.12.2026 ilmanvaihtonäkymä) ──
     "ilmanvaihto_profiili",     # {entiteetti: fan.* (vallox), profiili: home|away|boost|fireplace|extra|auto, minuutit 1–65534 TAI ei_rajaa: true (vain boost/fireplace/extra)} → vallox.set_profile
+    # ── 🌡 1.186.0 (Niko 31.12.2026): talon laitteiden asetus napista tai ehdotuksesta (taloasetus.py). Ei nosta HALLINTA-numeroa ──
+    "talo_asetus",              # {kohde: iv_tuloilma_koti|iv_tuloilma_poissa|iv_tuloilma_tehostus|iv_suodatin_vaihdettu|lp_kayttovesi, arvo: °C (tuloilma 15–20, palautus 10–25; käyttövesi 55–60) | VVVV-KK-PP (≤ 30 vrk taakse), nyt: arvo jonka käyttäjä näki (suodattimelle ei pakollinen), palautus?} → {kohde, ennen, nyt (null = laite ei vastannut takaisinlukuun), vahvistettu, muuttui}; Hylatty(kohde_ei_kelpaa, arvo_ei_kelpaa, arvo_muuttunut {nyt}, laitetta_ei_loydy, useita_laitteita, laite_ei_vastaa, palohalytys, raja_taynna, vain_omistaja)
     # ── 🔌 HALLINTA 82 (Home 7, Niko 18.12.2026 Shelly EVE01) ──
     "lataus_aikataulu",         # 🔌 kytkinlaturi (Home 1 20.12.2026, versio annetaan julkaisussa: 1.140.0 / HALLINTA 107): {tyyppi: "kytkin", kytkin_entity, kh, versio, voimassa_asti, jaksot[]: {alku, loppu}, min_vaihto_s? (≥ 900)} ilman virta_entity:ä – vain on/off, jakso ja tauko ≥ 15 min, tuntematon tila → ei komentoja. Muuten: {virta_entity: number.*, kytkin_entity: switch.* (sama laite), kh, versio, voimassa_asti, jaksot[≤24]: {alku, loppu, ampeerit}}: ajetaan voimassa_asti (≤ 6 h) asti, sitten palautus
     "lataus_aikataulu_poista",  # {virta_entity? | kytkin_entity?}: aikataulu pois ja laturi takaisin talteen otettuun tilaan (kytkinlaturi: kytkimen tunnuksella)
