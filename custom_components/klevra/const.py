@@ -463,7 +463,9 @@ HUONEEN_VALOT_OHITA_MAX = 50   # huoneen_valot: Varttivahdin ohitettavien valoje
 #   Ajastettu tilanne tarkistaa tuloksen laitteesta: vaiti jäänyt valo saa käskyn kerran uudelleen, ja yhteydettömänä ollut, kun se palaa (enintään 3 min).
 #   Voimassa olevan tilanteen poikkeamat ja niiden syy (`poikkeamat`): liiketunnistin, muu automaatio tai käyttäjä.
 #   `entiteetit_poissa` → `avain` (integraation translation_key).
-LISAOSA_VERSIO = "1.183.0"
+# 1.184.0 (31.12.2026, HALLINTA 138 ennallaan). Klevra päivittyy itse 10 min odotuksen jälkeen, kun HACS tarjoaa vanhaa versiota.
+# Käytössä olevaa versiota ei asenneta uudelleen, eikä palautettua versiota asenneta HACSin kautta.
+LISAOSA_VERSIO = "1.184.0"
 #    HALLINTA 82 (Home 7, Home 1 18.12.2026; versionumero annetaan julkaisussa): lataus_aikataulu – laturin älylataus kotona
 #    (Shelly EVE01 HA:n kautta): virtaraja (number.*, A) ja latauskytkin (switch.*, SAMA laite) jaksoittain, enintään 6 h, palautus ja käsin-ohitus 2 h.
 #    HALLINTA 83 (Home 9, Home 1 18.12.2026; versionumero annetaan julkaisussa): ilmanvaihto_profiili – Valloxin profiili ajastimella (vallox.set_profile).

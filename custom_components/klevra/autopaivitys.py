@@ -48,6 +48,8 @@ AUTO_AVAIN = "klevra_autopaivitys"
 KLEVRA_ENTITEETTI = "update.klevra_home"
 #: 🌙 Näennäisrivi omalle itsepäivitykselle, kun KLEVRA_ENTITEETTIÄ ei ole. Ei HA:n entiteetti.
 ITSE_ENTITEETTI = "klevra.itsepaivitys"
+#: `epaonnistuneet`-avain versiolle, joka asennettiin itse mutta ei jäänyt käyttöön (esim. yhteysvahti palautti edellisen).
+PALAUTETTU = "klevra.palautettu"
 #: hass.data-avain: palvelimen viimeisin itsepäivitystieto (silta asettaa jokaisella pääkierroksella, None = ei tarjolla).
 ITSE_AVAIN = "klevra_itsepaivitys"
 #: Näin kauan HACSille annetaan aikaa huomata uusi versio pyynnön jälkeen. Sen jälkeen Klevra päivittyy itse.
@@ -134,7 +136,9 @@ def klevra_reitti(rivit: list, tieto, nykyinen: str, epaonnistuneet: dict, odote
             ulos.append(r)
             continue
         v = str(r.get("uusin") or "").removeprefix("v")
-        if tieto is None:
+        if (epaonnistuneet or {}).get(PALAUTETTU) == v and v and not r.get("kaynnissa"):
+            ulos.append({**r, "saatavilla": False})      # 🔴 palautettua versiota ei asenneta HACSin kautta: siltä reitiltä paluu ei toimi
+        elif tieto is None:
             ulos.append(r if uudempi(v, nykyinen) or not _VERSIO.match(v) else {**r, "saatavilla": False})
         elif r.get("kaynnissa"):
             ulos.append(r)
@@ -423,7 +427,7 @@ class AutoPaivitys:
     def kuvaus(self):
         ohitetut = sorted(({"entiteetti": e, **x} for e, x in (self.tila.get("ohitetut") or {}).items() if isinstance(x, dict)),
                           key=lambda x: -(x.get("aika") or 0))[:OHITETTUJA_MAX]
-        return {"asetukset": self.asetukset, "kesken": self.tila["kesken"], "epaonnistuneet": self.tila["epaonnistuneet"],
+        return {"asetukset": self.asetukset, "kesken": self.tila["kesken"], "epaonnistuneet": {e: v for e, v in self.tila["epaonnistuneet"].items() if e != PALAUTETTU},
                 "loki": list(reversed(self.tila["loki"][-20:])), "esteet": self.viimeisin_este, "ohitetut": ohitetut}
 
     async def aseta(self, d):
@@ -542,6 +546,8 @@ class AutoPaivitys:
                 self.tila["yo"].append(k)
             else:
                 self.tila["epaonnistuneet"][k["entiteetti"]] = k["uusi"]
+                if k["entiteetti"] == ITSE_ENTITEETTI:
+                    self.tila["epaonnistuneet"][PALAUTETTU] = k["uusi"]
                 self.ilmoitukset = (self.ilmoitukset + [virheilmoitus(k, nyt)])[-10:]
         if not sisalla:
             if self.tila["yo"]:

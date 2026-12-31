@@ -303,7 +303,8 @@ def test_yo_itsepaivitys_ei_palannut_uudella_versiolla_on_virhe_45_min_jalkeen(m
     aja_yo(auto, koti, "03:00", "03:40", paiva=7)                         # käynnistys kesken: ei vielä virhettä
     assert len(kutsut) == 1 and auto.tila["kesken"] is not None
     aja_yo(auto, koti, "03:45", "04:00", paiva=7)                         # palautus tai ei uutta versiota 45 min jälkeen
-    assert auto.tila["kesken"] is None and auto.tila["epaonnistuneet"] == {A.ITSE_ENTITEETTI: "9.0.0"} and len(kutsut) == 1
+    assert auto.tila["kesken"] is None and auto.tila["epaonnistuneet"] == {A.ITSE_ENTITEETTI: "9.0.0", A.PALAUTETTU: "9.0.0"} and len(kutsut) == 1
+    assert auto.kuvaus()["epaonnistuneet"] == {A.ITSE_ENTITEETTI: "9.0.0"}
 
 
 def test_yo_itsepaivitys_noudattaa_kayttajan_asetusta(monkeypatch):
@@ -549,6 +550,11 @@ def test_klevra_reitti():
     assert nimet(A.klevra_reitti([vanha], t, "8.0.0", {}, None)) == [(k, False)]
     assert nimet(A.klevra_reitti([vanha], t, "8.0.0", {}, A.HACS_ODOTUS_S - 1)) == [(k, False)]
     assert A.klevra_reitti([vanha], t, "8.0.0", {}, A.HACS_ODOTUS_S) == []
+    # 🔴 oma asennus palautettiin: sama versio ei tule HACSin kautta, uudempi tulee
+    for x in (t, None):
+        assert nimet(A.klevra_reitti([uusi], x, "8.0.0", {A.ITSE_ENTITEETTI: "9.0.0", A.PALAUTETTU: "9.0.0"}, 9999)) == [(k, False)]
+    assert A.klevra_reitti([uusi], t, "8.0.0", {A.ITSE_ENTITEETTI: "9.0.0"}, None) == [uusi]                    # latausvirhe: HACS on varareitti
+    assert A.klevra_reitti([uusi], t, "8.0.0", {A.PALAUTETTU: "8.5.0"}, None) == [uusi]
     kaynnissa = {**vanha, "kaynnissa": True}
     assert A.klevra_reitti([kaynnissa], t, "8.0.0", {}, 9999) == [kaynnissa]                                     # HACS-asennus kesken: ei toista rinnalle
     assert nimet(A.klevra_reitti([vanha], None, "8.0.0", {}, None)) == [(k, False)]                             # 🔴 jo käytössä oleva versio ei asennu
