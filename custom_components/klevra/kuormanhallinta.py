@@ -391,7 +391,7 @@ class KuormaHallinta:
 
     @staticmethod
     def _lukemat(r, lukema_fn):
-        return {"mittari": [lukema_fn(e) for e in r["mittari"]], "laturi": [lukema_fn(e) for e in r["laturi"]], "laturi_laji": r["laturi_laji"]}
+        return {"mittari": [lukema_fn(e, r["mittari_laji"]) for e in r["mittari"]], "laturi": [lukema_fn(e, r["laturi_laji"]) for e in r["laturi"]], "laturi_laji": r["laturi_laji"]}
 
     def _mitattu_tila(self, r, virta, kytkin, lukema_fn, nyt):
         """Virta (A), jonka tuore mittaus sallii laturille nyt; None = ei tuoretta mittausta tai ei mahdu edes minimi."""
@@ -432,7 +432,7 @@ class KuormaHallinta:
         return max(a, r["min_a"])
 
     def tick(self, nyt, laite_fn, lukema_fn, katto_fn):
-        """`laite_fn(eid)` → laitekuvaus|None, `lukema_fn(eid)` → (arvo|None, ika_s|None), `katto_fn(virta_eid)` → {"ohita": bool,
+        """`laite_fn(eid)` → laitekuvaus|None, `lukema_fn(eid, laji)` → (arvo|None, ika_s|None), laji "teho" (W) tai "vaiheet" (A), `katto_fn(virta_eid)` → {"ohita": bool,
         "ampeerit": float|None} (aikataulun virta nyt; ohita = aikataulu hoitaa, ei kuormanhallintaa). Palauttaa toimet."""
         toimet = []
         for eid in list(self.a):

@@ -12,6 +12,7 @@ import time
 from datetime import timedelta
 
 from . import anturituoreus, peruutus, suojatut, tallennus
+from .mittayksikko import teho_kerroin
 from .oppiva import suihku_alkoi
 from .suihkuaani import HUONE_NOUSU, LUKEMA_S, NAYTTEET_S, OLETUS, SAUNA_JAAHTYY_S, SAUNA_KUUMA, SAUNA_NOUSU, TUORE_S, Ohjain, Saunavahti, Suihku, SuihkuaaniVirhe, asetukset, nousi
 
@@ -278,7 +279,7 @@ class SuihkuaaniHa:
                 if s.attributes.get("device_class") != "power":
                     continue
                 w = _luku(s)
-                tila = None if w is None else "paalla" if w * (1000 if s.attributes.get("unit_of_measurement") == "kW" else 1) > 500 else "pois"
+                tila = None if w is None else "paalla" if w * (teho_kerroin(s.attributes.get("unit_of_measurement")) or 1) > 500 else "pois"
             else:
                 tila = None if s.state in ("unavailable", "unknown") else "pois" if s.state == "off" else "paalla"
                 c = s.attributes.get("current_temperature")

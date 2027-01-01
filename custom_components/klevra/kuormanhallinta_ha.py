@@ -18,6 +18,7 @@ from homeassistant.helpers.storage import Store
 from . import suojatut
 from .kuormanhallinta import KuormaHallinta, KuormaVirhe
 from .lataus_aikataulu_ha import LATAUS_AVAIN
+from .mittayksikko import teho_kerroin, virta_kerroin
 
 _LOGGER = logging.getLogger(__name__)
 KUORMA_AVAIN = "klevra_kuorma"
@@ -71,9 +72,10 @@ class KuormaHa:
         o = self._lataus()
         return o.laite(entity_id) if o is not None else None
 
-    def lukema(self, entity_id):
+    def lukema(self, entity_id, laji=None):
         """(arvo, ika_s). 🔴 Ikä on `last_reported` (HA päivittää sen joka raportilla, myös kun arvo ei muutu); arvo None, kun
-        entiteettiä ei ole, se on unavailable/unknown tai ei ole luku."""
+        entiteettiä ei ole, se on unavailable/unknown, ei ole luku tai sen yksikköä ei tunneta. Teho watteina, virta ampeereina.
+        `laji` = mitä kuormanhallinta tältä anturilta lukee: "teho" tai "vaiheet" (vaihevirta)."""
         s = self.hass.states.get(entity_id)
         if s is None:
             return (None, None)
@@ -85,12 +87,13 @@ class KuormaHa:
             return (None, ika)
         if arvo != arvo:
             return (None, ika)
+        if not entity_id.startswith("sensor."):
+            return (arvo, ika)                       # laturin virran säätö (number): oma asteikko, ei mittaus
+        # 🔴 Mittaus ilman tunnettua yksikköä ei ole lukema: 6,9 voi olla kilowatteja, ja silloin laturi saisi täyden virran. None → pienin virta.
         yks = (s.attributes or {}).get("unit_of_measurement")
-        if yks == "kW":
-            arvo *= 1000.0
-        elif yks == "mA":
-            arvo /= 1000.0
-        return (arvo, ika)
+        # Suureen on oltava se, jota kysytään: 30 A ei ole 30 W eikä 230 W ole 230 A.
+        k = {"teho": teho_kerroin, "vaiheet": virta_kerroin}[laji](yks) if laji else teho_kerroin(yks) or virta_kerroin(yks)
+        return (arvo * k if k else None, ika)
 
     def katto(self, virta_eid):
         """Aikataulun virta nyt (lataus_aikataulu) tai {} = ei aikataulua (katto = max_a)."""

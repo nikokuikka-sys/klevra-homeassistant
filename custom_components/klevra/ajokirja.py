@@ -90,13 +90,23 @@ def kk_siirto(kk: str, n: int) -> str:
 
 # ── kerrytys ──
 
-def havainnosta(ennen, t, km, paikka, paikat=True):
+TAUKO_SYY = "keruu_pois"
+
+
+def havainnosta(ennen, t, km, paikka, paikat=True, tauko=None):
     """Yksi havainto (matkamittarin lukema ja paikka hetkellä t) → (muisti, rivit).
 
     `ennen` = {"t": viimeisen rivin hetki, "km", "p", "n": viimeisen havainnon hetki} tai None. Muuttumaton havainto ei tee riviä, mutta
     siirtää `n`:ää: siitä tiedetään, että auto seisoi ja lukema oli voimassa siihen asti. Rivin `e` on edellisen havainnon hetki."""
     p = paikka if paikat else None
     if ennen is None:
+        # 🔴 Keruu oli pois päältä ja mittari on liikkunut: tauon kilometrit kirjataan yhtenä rivinä (`tauko`), jotta ne näkyvät aukkona eivätkä katoa.
+        #    Tauolta ei kerätä mitään muuta kuin lukemien ero: ei paikkoja, ei aikoja. `ennen` on lukema ennen taukoa ja `e` sen hetki (kerätty ennen taukoa).
+        d = round(km - tauko["km"], 1) if tauko else 0
+        if tauko and (d < 0 or d > HYPPY_KM):
+            return {"t": t, "km": km, "p": p, "n": t}, [{"laji": "hyppy", "t": int(t), "km": km, "ennen": tauko["km"], "p": p, "e": int(tauko["t"])}]
+        if tauko and d >= KYNNYS_KM:
+            return {"t": t, "km": km, "p": p, "n": t}, [{"laji": "lukema", "t": int(t), "km": km, "p": p, "e": int(tauko["t"]), "tauko": True, "ennen": tauko["km"]}]
         return {"t": t, "km": km, "p": p, "n": t}, [{"laji": "lukema", "t": int(t), "km": km, "p": p, "e": None}]
     if t < ennen["n"]:
         return ennen, []   # myöhässä saapunut vanha tila ei siirrä kelloa taaksepäin
@@ -170,9 +180,24 @@ def ajot(rivit):
     lukemat = sorted((r for r in rivit if r.get("laji") in ("lukema", "hyppy")), key=lambda r: r["t"])
     ulos, aukot, hypyt = [], [], []
     ed, nyk = None, None
+    tauot = set()
     for r in lukemat:
         if r["laji"] == "hyppy":
             hypyt.append({"t": r["t"], "ennen": r.get("ennen"), "km": r["km"]})
+            ed, nyk = r, None
+            continue
+        if r.get("tauko") and (r.get("e"), r.get("ennen")) in tauot:
+            # 🔴 Sama tauko toiseen kertaan: sähkökatko rivin kirjoituksen ja muistin tallennuksen välissä kirjasi tauon uudelleen käynnistyksen
+            #    jälkeen. Taukoa ei lasketa kahdesti; vain se, mitä mittari on liikkunut edellisen rivin jälkeen, näkyy tavallisena aukkona.
+            d = round(r["km"] - ed["km"], 1) if ed is not None else 0
+            if d >= KYNNYS_KM:
+                aukot.append({"t0": ed["t"], "t1": r["t"], "km": d, "la": ed["km"], "ll": r["km"]})
+            ed, nyk = r, None
+            continue
+        if r.get("tauko"):
+            tauot.add((r.get("e"), r.get("ennen")))
+            # Keruu oli pois päältä: rivi kantaa itse lukeman ennen taukoa, joten aukko syntyy, vaikka edellinen lukema olisi kuukausien takana.
+            aukot.append({"t0": r["e"], "t1": r["t"], "km": round(r["km"] - r["ennen"], 1), "la": r["ennen"], "ll": r["km"], "syy": TAUKO_SYY})
             ed, nyk = r, None
             continue
         if ed is None or r.get("e") is None:
@@ -264,7 +289,9 @@ def kuun_vastaus(rivit, kirja, kk, nyt):
         return {"kaytossa": False, "kuukausi": kk}
     kaikki = ajot(rivit)
     omat = [a for a in kaikki["ajot"] if alku <= a["t0"] < loppu]
-    aukot = [u for u in kaikki["aukot"] if alku <= u["t0"] < loppu]
+    # 🔴 Tauon aukko kuuluu kuukaudelle, jona keruu kytkettiin takaisin (t1): milloin kilometrit ajettiin, ei tiedetä, eikä jo lukitun kuukauden
+    #    summa saa muuttua jälkikäteen. Muu aukko kuuluu alkamiskuulleen kuten ajo.
+    aukot = [u for u in kaikki["aukot"] if alku <= (u["t1"] if u.get("syy") == TAUKO_SYY else u["t0"]) < loppu]
     summa = {"tyo": 0.0, "oma": 0.0, "merkitsematta": 0.0}
     maara = {"tyo": 0, "oma": 0, "merkitsematta": 0}
     ulos = []

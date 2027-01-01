@@ -652,3 +652,142 @@ def test_lopetetun_kirjan_lukitsematon_kuukausi_vanhenee_24_kk(tmp_path, monkeyp
     aja(kulku())
     assert not (tmp_path / "klevra_ajokirja" / "auto1" / "2026-12.jsonl").exists()
     assert "Lukitsematon tarkoitus" not in (tmp_path / "klevra_ajokirja" / "auto1" / "kirja.jsonl").read_text()
+
+
+# ── keruu pois ja takaisin: tauon kilometrit näkyvät aukkona, eikä tauolta kerätä muuta kuin lukemien ero ──
+
+POIS = {**AUTO, "keruu": False}
+
+
+def test_keruun_tauon_kilometrit_nakyvat_aukkona_ilman_paikkoja_ja_aikoja(tmp_path, monkeypatch):
+    VARASTOT.clear()
+    hass, kello = Hass(tmp_path), [T]
+
+    async def kulku():
+        k = await _kirja(hass, kello, monkeypatch)
+        await k.aseta({"autot": [AUTO]})
+        await _paiva(k, kello)                                                           # 48 210 → 48 258
+        kello[0] = T + 700 * MIN
+        await k.aseta({"autot": [POIS]})                                                 # käyttäjä kytkee keruun pois
+        await _hav(k, kello, 800, 48270.0, "Salapaikka"); await _hav(k, kello, 900, 48288.0, "home")   # tauolla ajettu 30 km
+        kello[0] = T + 2000 * MIN
+        await k.aseta({"autot": [AUTO]})                                                 # keruu takaisin
+        k2 = await _kirja(hass, kello, monkeypatch)                                      # uudelleenkäynnistys ei hukkaa mitään
+        await k2.kayttoon({"auto": "auto1", "alkaen": "2026-12"})
+        return await k2.kuu({"auto": "auto1", "kuukausi": "2026-12"})
+
+    kuu = aja(kulku())
+    rivit = _rivit(tmp_path)
+    assert "Salapaikka" not in json.dumps(rivit) and not [r for r in rivit if T + 700 * MIN < r["t"] < T + 2000 * MIN]   # tauolta ei paikkoja eikä hetkiä
+    assert [(a["km"], a["syy"], a["la"], a["ll"]) for a in kuu["aukot"]] == [(30.0, "keruu_pois", 48258.0, 48288.0)]
+    assert len(kuu["ajot"]) == 2 and kuu["km"]["aukko"] == 30.0 and kuu["km"]["yhteensa"] == 78.0
+    assert kuu["lukema_alku"] == 48210.0 and kuu["lukema_loppu"] == 48288.0               # summa = ajot + aukot = lukemien ero
+    assert round(kuu["lukema_loppu"] - kuu["lukema_alku"], 1) == kuu["km"]["yhteensa"]
+
+
+def test_tauko_kuun_vaihteen_yli_ei_muuta_lukittua_kuuta(tmp_path, monkeypatch):
+    VARASTOT.clear()
+    hass, kello = Hass(tmp_path), [T]
+
+    async def kulku():
+        k = await _kirja(hass, kello, monkeypatch)
+        await k.aseta({"autot": [AUTO]})
+        await _paiva(k, kello)
+        await k.kayttoon({"auto": "auto1", "alkaen": "2026-12"})
+        for a in (await k.kuu({"auto": "auto1", "kuukausi": "2026-12"}))["ajot"]:
+            await k.merkitse({"auto": "auto1", "kuukausi": "2026-12", "ajo": a["id"], "tyyppi": "oma"})
+        kello[0] = T + 700 * MIN
+        await k.aseta({"autot": [POIS]})
+        await _hav(k, kello, 20 * 1440, 48288.0)                                         # tauolla ajettu 30 km
+        kello[0] = T + 33 * 86400
+        lukittu = await k.lukitse({"auto": "auto1", "kuukausi": "2026-12"})              # joulukuu lukitaan tammikuussa, keruu yhä pois
+        kello[0] = T + 35 * 86400
+        k = await _kirja(hass, kello, monkeypatch)                                       # uudelleenkäynnistys tauon aikana: pohjalukema säilyy
+        await k.aseta({"autot": [AUTO]})                                                 # keruu takaisin tammikuussa
+        return lukittu, await k.kuu({"auto": "auto1", "kuukausi": "2026-12"}), await k.kuu({"auto": "auto1", "kuukausi": "2027-01"})
+
+    lukittu, joulu, tammi = aja(kulku())
+    assert joulu["lukittu"] and not joulu["lukko_vanhentunut"] and joulu["tarkiste"] == lukittu["tarkiste"] and joulu["aukot"] == []
+    assert joulu["lukema_loppu"] == 48258.0 and joulu["km"]["yhteensa"] == 48.0           # lukittu kuu ei muutu jälkikäteen
+    assert [(a["km"], a["syy"]) for a in tammi["aukot"]] == [(30.0, "keruu_pois")] and tammi["km"]["yhteensa"] == 30.0
+    assert tammi["lukema_alku"] == 48258.0 and tammi["lukema_loppu"] == 48288.0           # ketju jatkuu: joulukuun loppu = tammikuun alku
+    assert round(joulu["km"]["yhteensa"] + tammi["km"]["yhteensa"], 1) == round(48288.0 - 48210.0, 1)
+
+
+def test_tauon_pohjalukema_ei_kelpaa_vaihtuneelle_mittarille_eika_poiston_jalkeen(tmp_path, monkeypatch):
+    VARASTOT.clear()
+    hass, kello = Hass(tmp_path), [T]
+    M2 = "sensor.toinen_odometer"
+
+    async def kulku():
+        k = await _kirja(hass, kello, monkeypatch)
+        await k.aseta({"autot": [AUTO]})
+        await _paiva(k, kello)
+        kello[0] = T + 700 * MIN
+        await k.aseta({"autot": [POIS]})
+        hass.tilat[M2] = Tila(M2, 90000.0, "km")
+        kello[0] = T + 800 * MIN
+        await k.aseta({"autot": [{**AUTO, "mittari": M2}]})                              # toinen mittari: ero ei ole ajettuja kilometrejä
+        eka = (await k.tila({}))["autot"][0]["lukema_km"]
+        rivit = _rivit(tmp_path)
+        kello[0] = T + 900 * MIN
+        await k.aseta({"autot": [{**AUTO, "mittari": M2, "keruu": False}]})               # tauko uudella mittarilla: pohjalukema talteen
+        talteen = dict(k.tauolla)
+        await k.poista({"auto": "auto1"})                                                # «Poista kertyneet» poistaa myös pohjalukeman
+        return eka, rivit, talteen, dict(k.tauolla)
+
+    eka, rivit, talteen, lopuksi = aja(kulku())
+    assert eka == 90000.0 and not [r for r in rivit if r.get("tauko") or r.get("laji") == "hyppy"]   # mittarin vaihto ei tee aukkoa eikä hyppyä
+    assert talteen == {"auto1": {"km": 90000.0, "t": T + 800 * MIN, "mittari": M2}} and lopuksi == {}
+
+
+def test_sahkokatko_tauon_kirjauksen_jalkeen_ei_kirjaa_aukkoa_kahdesti(tmp_path, monkeypatch):
+    import copy
+
+    VARASTOT.clear()
+    hass, kello = Hass(tmp_path), [T]
+
+    async def kulku():
+        k = await _kirja(hass, kello, monkeypatch)
+        await k.aseta({"autot": [AUTO]})
+        await _paiva(k, kello)
+        kello[0] = T + 700 * MIN
+        await k.aseta({"autot": [POIS]})
+        await _hav(k, kello, 900, 48288.0)
+        ennen_paluuta = copy.deepcopy(VARASTOT)
+        kello[0] = T + 2000 * MIN
+        await k.aseta({"autot": [AUTO]})                                                 # tauon rivi levylle …
+        VARASTOT.clear(); VARASTOT.update(ennen_paluuta)                                 # … ja sähkökatko ennen kuin muisti ehti tallentua
+        k2 = await _kirja(hass, kello, monkeypatch)
+        kello[0] = T + 2010 * MIN
+        await k2.aseta({"autot": [AUTO]})                                                # käynnistyksen jälkeen sama tauko kirjautuu uudelleen
+        await k2.kayttoon({"auto": "auto1", "alkaen": "2026-12"})
+        return await k2.kuu({"auto": "auto1", "kuukausi": "2026-12"})
+
+    kuu = aja(kulku())
+    assert len([r for r in _rivit(tmp_path) if r.get("tauko")]) == 2                     # levyllä rivi on kahdesti
+    assert [(a["km"], a.get("syy")) for a in kuu["aukot"]] == [(30.0, "keruu_pois")]     # mutta aukko lasketaan kerran
+    assert kuu["km"]["yhteensa"] == 78.0 and kuu["lukema_loppu"] == 48288.0
+
+
+def test_poistetun_auton_pohjalukema_vanhenee_kuten_muu_historia(tmp_path, monkeypatch):
+    VARASTOT.clear()
+    hass, kello = Hass(tmp_path), [T]
+
+    async def kulku():
+        k = await _kirja(hass, kello, monkeypatch)
+        await k.aseta({"autot": [AUTO, {"tunnus": "auto2", "mittari": M, "nimi": "Toinen"}]})
+        await _paiva(k, kello)
+        kello[0] = T + 700 * MIN
+        await k.aseta({"autot": [{"tunnus": "auto2", "mittari": M, "nimi": "Toinen", "keruu": False}]})   # auto1 pois luettelosta, auto2 tauolle
+        alussa = sorted(k.tauolla)
+        kello[0] = T + 23 * 31 * 86400
+        await k._siivoa(kello[0])
+        keski = sorted(k.tauolla)
+        kello[0] = T + 26 * 31 * 86400
+        await k._siivoa(kello[0])
+        return alussa, keski, sorted(k.tauolla)
+
+    alussa, keski, lopussa = aja(kulku())
+    assert alussa == ["auto1", "auto2"] and keski == ["auto1", "auto2"]                  # säilytysajan sisällä pohjalukema säilyy
+    assert lopussa == ["auto2"] and sorted(VARASTOT["klevra.ajokirja"]["tauolla"]) == ["auto2"]   # poistetun auton pohja pois, luettelossa olevan jää

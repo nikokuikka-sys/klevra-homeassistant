@@ -54,6 +54,7 @@ class AjoKirja:
         self._varasto = Store(hass, 1, "klevra.ajokirja")
         self.autot = {}     # tunnus → {mittari, sijainti, nimi, keruu, paikat}
         self.viime = {}     # tunnus → {t, km, p, n}
+        self.tauolla = {}   # tunnus → {km, t, mittari}: viimeinen lukema ennen kuin keruu kytkettiin pois; vain lukemien ero kirjataan, kun keruu palaa
         self._purut = []
         self._kuuntelu = None
         self._siivottu = 0
@@ -65,6 +66,7 @@ class AjoKirja:
         d = await self._varasto.async_load() or {}
         self.autot = d.get("autot") or {}
         self.viime = d.get("viime") or {}
+        self.tauolla = d.get("tauolla") or {}
         self.kiellot = {k: list(v) for k, v in (d.get("kiellot") or {}).items() if v}
         for tunnus, a in self.autot.items():   # vanha muoto: kielto auton tiedoissa
             vanha = a.pop("kielto", None)
@@ -82,7 +84,7 @@ class AjoKirja:
             self._kuuntelu = None
 
     async def _tallenna(self):
-        await self._varasto.async_save({"autot": self.autot, "viime": self.viime, "kiellot": self.kiellot})
+        await self._varasto.async_save({"autot": self.autot, "viime": self.viime, "kiellot": self.kiellot, "tauolla": self.tauolla})
 
     def _lukko(self, auto):
         return self._lukot.setdefault(str(auto), asyncio.Lock())
@@ -218,7 +220,10 @@ class AjoKirja:
         if km is None:   # unavailable, unknown tai outo yksikkö: ei havaintoa, muisti ennallaan (puuttuva ei ole nolla)
             return False
         ennen = self.viime.get(auto)
-        self.viime[auto], rivit = K.havainnosta(ennen, t, km, paikka, self._paikat(auto))
+        tauko = self.tauolla.pop(auto, None) if ennen is None else None
+        if tauko and tauko.get("mittari") != self.autot[auto].get("mittari"):
+            tauko = None   # eri mittari: lukemien ero ei tarkoita ajettuja kilometrejä
+        self.viime[auto], rivit = K.havainnosta(ennen, t, km, paikka, self._paikat(auto), tauko)
         if rivit:
             for kk in sorted({K.kuukausi(r["t"]) for r in rivit}):
                 await self._ajo(self._lisaa_sync, auto, kk, [r for r in rivit if K.kuukausi(r["t"]) == kk])
@@ -240,8 +245,17 @@ class AjoKirja:
         except Exception:  # noqa: BLE001 — kirjan ylläpito ei saa kaataa integraatiota; seuraava kierros yrittää uudelleen
             _LOGGER.exception("ajokirjan kierros kaatui")
 
+    async def _siivoa_tauot(self, nyt):
+        """Luettelosta poistetun auton pohjalukema vanhenee samalla säännöllä kuin sen muu historia (24 kk): se ei jää asetuksiin pysyvästi."""
+        vanhat = [t for t, m in self.tauolla.items() if t not in self.autot and K.vanhentuneet([K.kuukausi(m.get("t") or 0)], nyt)]
+        for t in vanhat:
+            self.tauolla.pop(t, None)
+        if vanhat:
+            await self._tallenna()
+
     async def _siivoa(self, nyt):
         """Säilytyksen katto: ilman kirjaa 24 kk, kirjan kuukaudet 6 vuotta ja kuluva vuosi (ajokirja.vanhentuneet)."""
+        await self._siivoa_tauot(nyt)
         # 🔴 Myös luettelosta poistettujen autojen kansiot: niiden historia vanhenee samalla säännöllä eikä jää levylle pysyvästi.
         for auto in sorted(set(self.autot) | set(await self._ajo(self._kansiot_sync))):
             # 🔴 Käyttöönotto luetaan lukon sisällä: samaan aikaan tehty käyttöönotto tai lopetus ei saa johtaa väärään säilytysaikaan.
@@ -300,8 +314,14 @@ class AjoKirja:
                              "keruu": x.get("keruu") is not False, "paikat": x.get("paikat") is not False}   # jäsenten kiellot ovat erillään (self.kiellot): asetus ei koske niihin
         for tunnus in list(self.viime):   # vaihtunut mittari tai keruu pois: vanha lukema ei kelpaa uuden pohjaksi
             u = uudet.get(tunnus)
-            if u is None or not u["keruu"] or u["mittari"] != (self.autot.get(tunnus) or {}).get("mittari"):
-                self.viime.pop(tunnus, None)
+            vanha = self.autot.get(tunnus) or {}
+            if u is None or not u["keruu"] or u["mittari"] != vanha.get("mittari"):
+                v = self.viime.pop(tunnus, None)
+                if v and (u is None or u["mittari"] == vanha.get("mittari")):
+                    # Keruu pois (tai auto pois luettelosta) samalla mittarilla: viimeinen lukema talteen. Kun keruu palaa, vain lukemien ero näkyy aukkona.
+                    self.tauolla[tunnus] = {"km": v["km"], "t": int(v["n"]), "mittari": vanha.get("mittari")}
+                else:
+                    self.tauolla.pop(tunnus, None)
         self.autot = uudet
         self._kuuntele()
         await self._tallenna()
@@ -486,6 +506,7 @@ class AjoKirja:
             raise KirjaVirhe("kirja_kaytossa")
         await self._ajo(self._poista_sync, auto, None)
         self.viime.pop(auto, None)
+        self.tauolla.pop(auto, None)   # «Poista kertyneet» poistaa myös tauon pohjalukeman: mitään ei yhdistetä poistettuun historiaan
         await self._tallenna()
         _LOGGER.info("ajokirja: auton %s kertyneet tiedot poistettu", auto)
         return {"auto": auto, "poistettu": True}
