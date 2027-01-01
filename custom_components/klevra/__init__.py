@@ -397,6 +397,13 @@ async def _kaynnista_merkinta(hass, entry):
     lammitys = LammitysHallinta(hass)
     await lammitys.lataa()
     hass.data[LAMMITYS_AVAIN] = lammitys
+    # ⚡ Pörssiohjaus kotona (porssiohjaus_ha.py, HALLINTA 145 varattu): säännöt levyltä, suunnitelma kodin hintavarastosta. Ilman sääntöjä ei tee mitään.
+    #    Hintavarasto (klevra_hinnat) ladataan myöhemmin; ensimmäinen kierros ilman sitä ei suunnittele, ja seuraava kierros 5 min päästä lukee sen.
+    from .porssiohjaus_ha import PORSSI_AVAIN, PorssiHallinta
+
+    porssi = PorssiHallinta(hass)
+    await porssi.lataa()
+    hass.data[PORSSI_AVAIN] = porssi
     # 🔌 HALLINTA 82: laturin älylataus kotona (lataus_aikataulu_ha.py): vanhentuneet palautetaan heti käynnistyksessä.
     from .lataus_aikataulu_ha import LATAUS_AVAIN, LatausHallinta
 

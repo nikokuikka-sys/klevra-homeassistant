@@ -1,0 +1,86 @@
+"""Pörssiohjaus kotona, Home Assistant -kerros (säännöt: porssiohjaus.py). HALLINTA 145 varattu.
+
+Säännöt tulevat palvelimelta hallinnan toiminnolla `porssi_saannot` ja säilyvät levyllä (Store «klevra.porssiohjaus»), joten ohjaus jatkuu
+Home Assistantin uudelleenkäynnistyksen ja palvelimen katkon yli. Hinnat luetaan kodin hintavarastosta (`hass.data["klevra_hinnat"]`);
+ilman varastoa tai hintoja mitään ei suunnitella. Komennot tekee lämmitysaikataulun moottori (lammitysaikataulu_ha.py), ei tämä tiedosto.
+"""
+from datetime import timedelta
+import logging
+import time
+
+from homeassistant.helpers.event import async_track_time_interval
+from homeassistant.helpers.storage import Store
+
+from . import porssiohjaus as P
+from .lammitysaikataulu_ha import LAMMITYS_AVAIN
+
+_LOGGER = logging.getLogger(__name__)
+PORSSI_AVAIN = "klevra_porssi"
+HINNAT_AVAIN = "klevra_hinnat"
+KIERROS_S = 300
+
+
+class PorssiHallinta:
+    def __init__(self, hass):
+        self.hass = hass
+        self._varasto = Store(hass, 1, "klevra.porssiohjaus")
+        self.p = P.Porssiohjaus()
+        self._purut = []
+
+    async def lataa(self):
+        self.p = P.Porssiohjaus(await self._varasto.async_load())
+        self._purut.append(async_track_time_interval(self.hass, self._tick, timedelta(seconds=KIERROS_S)))
+        h = self.hass.data.get(HINNAT_AVAIN)
+        if h is not None and hasattr(h, "lisaa_kuuntelija"):
+            self._purut.append(h.lisaa_kuuntelija(self.aja))   # uusi hinta → suunnitelma heti uudelleen
+        await self.aja()
+
+    def lopeta(self):
+        for p in self._purut:
+            p()
+        self._purut = []
+
+    async def _tick(self, _nyt):
+        await self.aja()
+
+    def _hinnat(self, nyt):
+        """→ (tuntihinnat, haettu). Ilman varastoa ({}, None): ei suunnitella."""
+        h = self.hass.data.get(HINNAT_AVAIN)
+        if h is None:
+            return {}, None
+        alku = P.paivan_alku(P.paiva(nyt) - timedelta(days=1))
+        return P.tuntihinnat(h.vali(alku, nyt + P.KATTO_S + P.TUNTI)), (h.tila(nyt) or {}).get("haettu")
+
+    async def aja(self):
+        lam = self.hass.data.get(LAMMITYS_AVAIN)
+        if lam is None or not self.p.saannot:
+            return
+        nyt = time.time()
+        th, haettu = self._hinnat(nyt)
+        toimet = P.aja(self.p, lam.a, th, nyt, lam.laite, haettu)
+        await lam._tee(toimet)
+        await lam._aja()
+        await self._varasto.async_save(self.p.talteen())
+
+    async def aseta(self, tiedot):
+        t = tiedot or {}
+        lam = self.hass.data.get(LAMMITYS_AVAIN)
+        if lam is None:
+            raise P.PorssiVirhe("lammitys_ei_kaytossa")
+        pois = self.p.aseta(t.get("versio"), t.get("saannot"))
+        P.luovuta(self.p, lam.a, pois, time.time())
+        await self._varasto.async_save(self.p.talteen())
+        await lam.tallenna()
+        await self.aja()
+        _LOGGER.info("pörssiohjauksen säännöt: %s kpl, versio %s", len(self.p.saannot), self.p.versio)
+        return self.kuvaus()
+
+    def kuvaus(self):
+        nyt = time.time()
+        h = self.hass.data.get(HINNAT_AVAIN)
+        k = self.p.kuvaus(nyt)
+        k["hinnat_asti"] = h.asti(nyt) if h is not None else None
+        return k
+
+
+__all__ = ["PORSSI_AVAIN", "PorssiHallinta"]

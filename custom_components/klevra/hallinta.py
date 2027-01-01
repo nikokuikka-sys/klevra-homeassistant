@@ -3071,6 +3071,27 @@ class Hallinta:
     async def _lammitys_aikataulu_tila(self, _tiedot):
         return self._lammitys_olio().kuvaus()
 
+    # ── ⚡ Pörssiohjaus kotona (HALLINTA 145 varattu, Niko 1.1.2027): palvelin antaa säännöt, koti laskee ja ajaa suunnitelman julkaistuista hinnoista ──
+    def _porssi_olio(self):
+        o = self.hass.data.get("klevra_porssi")
+        if o is None:
+            raise Hylatty("porssi_ei_kaytossa")
+        if self.jaettu is not None:
+            raise Hylatty("vain_omistaja")
+        return o
+
+    async def _porssi_saannot(self, tiedot):
+        """Koko kodin sääntölista kerralla. Vastaus on kuittaus: palvelin lopettaa oman ohjauksensa vain laitteelle, jonka tiiviste täsmää ja tila on ajossa."""
+        from .porssiohjaus import PorssiVirhe
+
+        try:
+            return {"porssi": await self._porssi_olio().aseta(tiedot)}
+        except PorssiVirhe as e:
+            raise Hylatty(str(e)) from None
+
+    async def _porssi_tila(self, _tiedot):
+        return {"porssi": self._porssi_olio().kuvaus()}
+
     # ── 🔌 Laturin älylataus kotona (HALLINTA 82, Niko 18.12.2026, klevra-home lataus-home-1217.md §12 erä E4c) ──
     #
     # 🔴 Palvelin lähettää jaksot vain, kun Home ohjaa (ei Varttivahtia samalle laitteelle). Lisäosa ajaa niitä enintään 6 h
