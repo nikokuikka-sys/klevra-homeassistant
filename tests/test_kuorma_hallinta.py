@@ -54,7 +54,7 @@ class Maailma:
     def kp(self):
         return self.d[S]["tila"] == "on"
 
-    def lukema(self, e):
+    def lukema(self, e, laji=None):
         if e in self.lukemat_pois:
             return (None, None)
         a = self.virta() if self.kp() else 0.0
@@ -103,7 +103,7 @@ def test_h2_laturin_mitattu_vaihevirta_oma_osuus():
             {"mittari_vaiheet": M3, "laturi_vaiheet_a": ["sensor.eve_l1"], "laturin_vaiheet": [1], "paasulake_a": 25, "marginaali_a": 2}, d[V], d[S], T)
     w = Maailma(k, d, vaiheet=(0,))
     w.lukema_alku = w.lukema
-    w.lukema = lambda e: (w.virta() if w.kp() else 0.0, w.ika) if e == "sensor.eve_l1" else w.lukema_alku(e)
+    w.lukema = lambda e, laji=None: (w.virta() if w.kp() else 0.0, w.ika) if e == "sensor.eve_l1" else w.lukema_alku(e)
     assert w.aja() == 16
 
 
@@ -460,7 +460,7 @@ def _aja_teho(k, d, tila, kierroksia=40):
     for _ in range(kierroksia):
         tila["t"] += 5
 
-        def lukema(e):
+        def lukema(e, _laji):
             a = d[V]["arvo"] if d[S]["tila"] == "on" else 0.0
             return (230.0 * (a if e == "sensor.eve_power" else sum(tila["muu"]) + a), 1.0)
         for laji, _e, arvo in k.tick(tila["t"], d.get, lukema, lambda e: {}):
@@ -527,7 +527,7 @@ def test_harva_miinus_ei_ylita_sulaketta(vali):
         s = 5 * i
         miinus = s == 0 if vali is None else s % vali == 0
 
-        def lukema(e, miinus=miinus):
+        def lukema(e, _laji, miinus=miinus):
             a = d[V]["arvo"] if d[S]["tila"] == "on" else 0.0
             return ((230.0 * a) if e == "sensor.eve_power" else -300.0 if miinus else 230.0 * (-6 + a), 0.0)
         for laji, _e, arvo in k.tick(T + s, d.get, lukema, lambda e: {}):
@@ -553,7 +553,7 @@ def test_miinuslukema(lukemat, nahty):
 def test_vanha_miinuslukema_ei_todista():
     k, d, tila = _teho_koti(False, (1, -12, -12))
     for i in range(3):
-        k.tick(T + 5 * i, d.get, lambda e: (-500.0 if e == TEHO else 0.0, 61.0), lambda e: {})
+        k.tick(T + 5 * i, d.get, lambda e, _laji=None: (-500.0 if e == TEHO else 0.0, 61.0), lambda e: {})
     assert not {"vienti_nahty", "miinus"} & set(k.a[V]["muisti"])
 
 

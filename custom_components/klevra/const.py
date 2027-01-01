@@ -495,8 +495,8 @@ HUONEEN_VALOT_OHITA_MAX = 50   # huoneen_valot: Varttivahdin ohitettavien valoje
 # (Kotona, Poissa, Tehostus), suodattimen vaihtopäivä ja ViCaren käyttöveden tavoite (55–60 °C). Kirjoitus luetaan takaisin laitteelta, enintään
 # 4 muutosta vuorokaudessa kohdetta kohden. Jos kone palauttaa vanhan suodatinpäivän (sähkö katkesi heti kuittauksen jälkeen), se kirjoitetaan uudelleen 10 min kuluttua.
 # 1.191.0 (1.1.2027, HALLINTA 138 ja ominaisuudet ennallaan).
-#   · Kuormanhallinta ja kiuas: tehon yksikkö luetaan kirjoitustavasta riippumatta, ja tuntematon yksikkö pitää laturin pienimmässä virrassa.
-#   · Kodinkoneen ajastus: syksyn kellonsiirtoyönä käynnistys laukeaa kerran, ei kahdesti.
+#   · Kuormanhallinta ja kiuas: tehon yksikkö luetaan kirjoitustavasta riippumatta, ja tuntematon yksikkö pitää laturin pienimmässä virrassa. Tehoksi kelpaa vain teho ja vaihevirraksi vain virta.
+#   · Kerta-ajastukset kellonsiirtopäivänä: syksyllä klo 3–4 ajastettu laukeaa kerran, ei kahdesti. Keväällä klo 3.00–3.59 ajastettu siirtyy klo 4.00:aan, ei jää laukeamatta.
 # 1.190.0 (1.1.2027, HALLINTA 138 ja ominaisuudet ennallaan).
 #   · Ohjattu koe: palohälytyksen jälkeen kytketään päälle vain valo; muusta laitteesta kerrotaan käyttäjälle. Home Assistantin katko kuluttaa merkinnän ikää.
 #   · Kodinkoneen ajastus: käyttäjän poistama tai muuttama ajastus ei palaa, vaikka automaatioiden lataus jumittaisi, ja käynnistymättä jääneestä koneesta kerrotaan.

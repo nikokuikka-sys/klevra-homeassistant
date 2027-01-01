@@ -4590,26 +4590,52 @@ class Hallinta:
             yaml.safe_dump(rivit, f, allow_unicode=True, sort_keys=False, default_flow_style=False)
         os.replace(tmp, polku)
 
-    def _kahdesti(self, paiva, tiedot):
-        """Jos jokin paketin kellonaika tulee sinä päivänä kahdesti (kellot siirtyvät taaksepäin): sen ensimmäinen hetki (epoch s), muuten None.
-        Lukematon tai kelvoton kello → None: muu tarkistus hylkää sen."""
-        from datetime import datetime, timezone
+    def _kellonsiirto(self, paiva, kello):
+        """Kellonaika ("TT:MM") päivänä, jona kellot siirtyvät. → None = tavallinen hetki (kerran), {"eka": epoch s} = tulee kahdesti (syksy),
+        {"tilalle": "TT:MM"} = ei ole olemassa (kevät), ja tilalla on ensimmäinen olemassa oleva minuutti."""
+        from datetime import datetime, timedelta, timezone
         from zoneinfo import ZoneInfo
 
         try:
             vyohyke = ZoneInfo(str(getattr(getattr(self.hass, "config", None), "time_zone", None) or "Europe/Helsinki"))
-        except Exception:  # noqa: BLE001
+            d = datetime.strptime(f"{paiva} {kello}", "%Y-%m-%d %H:%M")
+        except Exception:  # noqa: BLE001 — tuntematon vyöhyke tai olematon päivä (30.2.): ei arvata, rivi kuten ennen
             return None
-        kellot = [tiedot.get("kello")] + [x.get("kello") for x in tiedot.get("laukaisimet") or [] if isinstance(x, dict)] if isinstance(tiedot.get("laukaisimet") or [], list) else [tiedot.get("kello")]
-        for k in kellot:
-            try:
-                d = datetime.strptime(f"{paiva} {str(k)[:5]}", "%Y-%m-%d %H:%M").replace(tzinfo=vyohyke)
-            except ValueError:
+        olemassa = lambda x: x.replace(tzinfo=vyohyke).astimezone(timezone.utc).astimezone(vyohyke).replace(tzinfo=None) == x  # noqa: E731
+        if not olemassa(d):
+            while not olemassa(d):
+                d += timedelta(minutes=1)
+            return {"tilalle": d.strftime("%H:%M")}
+        eka, toka = d.replace(tzinfo=vyohyke), d.replace(tzinfo=vyohyke, fold=1)
+        return {"eka": eka.timestamp()} if eka.utcoffset() != toka.utcoffset() else None
+
+    def _kerta_kellonsiirrossa(self, kertaehto, paiva, laukaisut, tiedot):
+        """🕒 KERTA-AJASTUS KELLONSIIRTOPÄIVÄNÄ. Muina päivinä ja muilla kellonajoilla rivi pysyy täsmälleen ennallaan: kodin siirto vertaa sitä tiedostoon (`_kone_ennallaan`).
+        · Syksy: klo 3–4 tulee kahdesti, ja Home Assistantin kellolaukaisin laukeaa molemmilla (mitattu oikealla ytimellä). Kerta on ensimmäinen kierros, ellei paketti sano
+          `kierros: 1` tai ensimmäinen ole jo ohi (`nyt`). Jos laukaisimia on muitakin, ehto estää vain väärän kierroksen minuutin eikä koske niitä.
+        · Kevät: klo 3–4 ei ole olemassa, eikä automaatio laukeaisi lainkaan. Tilalle tulee ensimmäinen olemassa oleva hetki (4.00)."""
+        estetyt, valittu, siirtyi = [], 0, False
+        for l in laukaisut:
+            if l.get("platform") != "time":
                 continue
-            eka, toka = d.utcoffset(), d.replace(fold=1).utcoffset()
-            if eka > toka and d.astimezone(timezone.utc).astimezone(vyohyke).replace(tzinfo=None) == d.replace(tzinfo=None):
-                return d.timestamp()
-        return None
+            kello = str(l["at"])[:5]
+            x = self._kellonsiirto(paiva, kello)
+            if x is None:
+                continue
+            if "tilalle" in x:
+                l["at"], siirtyi = self._kello(x["tilalle"]), True
+                continue
+            valittu = 1 if tiedot.get("kierros") == 1 or (tiedot.get("nyt") is not None and tiedot["nyt"] >= x["eka"]) else 0
+            estetyt.append("%s/%d" % (kello, 1 - valittu))
+        if siirtyi:   # 4.00 ja siirtynyt 3.30 samalle minuutille laukeaisivat molemmat
+            laukaisut[:] = [l for i, l in enumerate(laukaisut) if l not in laukaisut[:i]]
+        if not estetyt:
+            return
+        alku = "{{ now().strftime('%%Y-%%m-%%d') == '%s' and " % paiva
+        if len(laukaisut) == 1:
+            kertaehto["value_template"] = alku + "now().fold == %d }}" % valittu
+        else:
+            kertaehto["value_template"] = alku + "(now().strftime('%%H:%%M/') ~ now().fold) not in [%s] }}" % ", ".join("'%s'" % x for x in estetyt)
 
     def _automaatio_yaml(self, tiedot):
         """Klevran ajastus → Home Assistantin automaatio. Tarkistettu, ei arvattu."""
@@ -4634,12 +4660,6 @@ class Hallinta:
                 "condition": "template",
                 "value_template": "{{ now().strftime('%%Y-%%m-%%d') == '%s' }}" % paiva,
             }
-
-            # 🕒 TALVIAIKAAN SIIRRYTTÄESSÄ KLO 3–4 TULEE KAHDESTI, ja Home Assistantin kellolaukaisin laukeaa molemmilla (mitattu oikealla ytimellä):
-            # kodinkoneen käynnistystä painettaisiin kaksi kertaa. Kerta on ensimmäinen, ellei paketti sano `kierros: 1`. Ehto lisätään vain silloin: muiden rivien on pysyttävä täsmälleen ennallaan,
-            # koska kodin siirto vertaa riviä tiedostoon (`_kone_ennallaan`).
-            if self._kahdesti(paiva, tiedot) is not None:
-                kertaehto["value_template"] = "{{ now().strftime('%%Y-%%m-%%d') == '%s' and now().fold == %d }}" % (paiva, 1 if tiedot.get("kierros") == 1 else 0)
 
         paivat = tiedot.get("paivat")
         # 🔴 KERTA JA TOISTO OVAT ERI ASIOITA, EIKÄ NIITÄ YHDISTETÄ. Jos sama
@@ -4700,6 +4720,9 @@ class Hallinta:
             else:
                 laukaisut = [self._laukaisin_yksi(
                     {"laji": "kello", "kello": tiedot.get("kello")})]
+
+        if kertaehto is not None:
+            self._kerta_kellonsiirrossa(kertaehto, paiva, laukaisut, tiedot)
 
         # ══ EHDOT ══════════════════════════════════════════════════════════
         # 🔴 ENNUSTE EI MAHDU `condition:`-LOHKOON, koska se vaatii
@@ -4849,11 +4872,8 @@ class Hallinta:
 
     @_yksi_kerrallaan
     async def _automaatio_kirjoita(self, tiedot):
-        # 🕒 Palvelin lähettää pelkän kellonajan. Jos se tulee tänään kahdesti ja ensimmäinen on jo ohi, pyyntö tarkoittaa jälkimmäistä.
-        eka = self._kahdesti(tiedot.get("paiva"), tiedot) if tiedot.get("paiva") is not None else None
-        if eka is not None and "kierros" not in tiedot and time.time() >= eka:
-            tiedot = {**tiedot, "kierros": 1}
-        r = await self._kirjoita_klevran(self._automaatio_yaml(tiedot))
+        # 🕒 Palvelin lähettää pelkän kellonajan. Jos se tulee tänään kahdesti ja ensimmäinen on jo ohi, pyyntö tarkoittaa jälkimmäistä (`_kerta_kellonsiirrossa`).
+        r = await self._kirjoita_klevran(self._automaatio_yaml({**tiedot, "nyt": time.time()}))
         await self._kone_unohda(tiedot.get("tunnus"))   # 🧺 yksi ohjaaja: palvelimen tai käyttäjän kirjoittama hetki voittaa kodin laskeman
         return r
 

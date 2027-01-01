@@ -54,3 +54,24 @@ async def test_jokainen_tunti_kaynnistaa_kerran_ja_oikealla_hetkella(hass, freez
         async_fire_time_changed(hass, dt_util.utcnow())
         await hass.async_block_till_done()
     assert painallukset == {e: [a] for e, a in hetket.items()}
+
+
+@pytest.mark.parametrize("paiva, kellot, alusta_h, odotus", [
+    ("2027-10-31", ["03:20", "18:00"], 0, ["03:20+0300", "18:00+0200"]), ("2027-10-31", ["03:20", "18:00"], 3.5, ["03:20+0200", "18:00+0200"]), ("2027-10-31", ["03:10", "03:50"], 3.5, ["03:50+0300", "03:10+0200"]),
+    ("2027-10-31", ["03:20"], 3.5, ["03:20+0200"]), ("2027-03-28", ["03:30"], 0, ["04:00+0300"]), ("2027-03-28", ["03:30", "04:00", "18:00"], 0, ["04:00+0300", "18:00+0300"])])
+async def test_kerta_ajastus_kellonsiirtopaivana(hass, freezer, paiva, kellot, alusta_h, odotus):
+    """🔴 Käyttäjän kerta-ajastus: jokainen kellonaika laukeaa täsmälleen kerran, myös kun samassa ajastuksessa on muita aikoja. `alusta_h` = tallennushetki tunteina keskiyöstä."""
+    await hass.config.async_set_time_zone("Europe/Helsinki")
+    nyt = int(datetime.fromisoformat(paiva).replace(tzinfo=K.HKI).timestamp() + alusta_h * 3600)
+    freezer.move_to(dt_util.utc_from_timestamp(nyt))
+    ajot = []
+    hass.services.async_register("button", "press", lambda c: ajot.append(dt_util.now().strftime("%H:%M%z")))
+    rivi = Hallinta(hass)._automaatio_yaml({"tunnus": "kx", "nimi": "Kerta", "paiva": paiva, "laukaisimet": [{"laji": "kello", "kello": k} for k in kellot], "nyt": nyt,
+                                            "toiminnot": [{"entity_id": "button.x", "palvelu": "button.press", "data": {}}]})
+    assert await async_setup_component(hass, "automation", {"automation": [rivi]})
+    await hass.async_block_till_done()
+    for _ in range(40 * 6):
+        freezer.tick(timedelta(minutes=10))
+        async_fire_time_changed(hass, dt_util.utcnow())
+        await hass.async_block_till_done()
+    assert ajot == odotus

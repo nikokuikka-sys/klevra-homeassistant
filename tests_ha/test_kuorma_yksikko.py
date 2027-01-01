@@ -27,6 +27,13 @@ async def test_lukema(koti, arvo, yks, tulos):
     assert (v is None if tulos is None else v == pytest.approx(tulos)) and ika is not None
 
 
+@pytest.mark.parametrize("laji,arvo,yks,tulos", [("teho", "30", "A", None), ("teho", "5000", "mA", None), ("teho", "30", "W", 30), ("teho", "0.03", "MW", 30000), ("vaiheet", "230", "W", None), ("vaiheet", "2", "kW", None),
+                                                 ("vaiheet", "5000", "mA", 5), ("vaiheet", "5", "A", 5), ("teho", "30", "kWh", None)])
+async def test_suureen_on_oltava_kysytty(koti, laji, arvo, yks, tulos):
+    koti.hass.states.async_set("sensor.x", arvo, {"unit_of_measurement": yks})
+    assert koti.k.lukema("sensor.x", laji)[0] == (None if tulos is None else pytest.approx(tulos))
+
+
 async def test_laturin_virran_saato_ilman_yksikkoa_luetaan(koti):
     koti.hass.states.async_set(V, "13", {"min": 6, "max": 16})
     assert koti.k.lukema(V)[0] == 13
@@ -54,21 +61,22 @@ async def test_kirjoitusasu_ei_muuta_saatoa(koti, m, lat):
     assert koti.a == 7 and koti.a + koti.muu <= 25
 
 
-@pytest.mark.parametrize("m,lat,syy", [(None, "kW", "mittari_ei_vastaa"), ("hv", "kW", "mittari_ei_vastaa"), ("kW", None, "ei_laturin_tehoa"), ("kW", "mw", "ei_laturin_tehoa")])
+@pytest.mark.parametrize("m,lat,syy", [(None, "kW", "mittari_ei_vastaa"), ("hv", "kW", "mittari_ei_vastaa"), ("kW", None, "ei_laturin_tehoa"), ("kW", "mw", "ei_laturin_tehoa"), ("A", "kW", "mittari_ei_vastaa"), ("kW", "A", "ei_laturin_tehoa")])
 async def test_tuntematon_yksikko_pitaa_pienimman_virran(koti, m, lat, syy):
     _yksivaiheinen(koti, m, lat)
     await _aseta(koti)
     assert koti.a == 6 and koti.k.sydan()["tilat"][0]["tila"] == syy
 
 
-async def test_vaihevirta_ilman_yksikkoa_pitaa_pienimman_virran(koti):
+@pytest.mark.parametrize("attr", [{}, {"unit_of_measurement": "W"}])
+async def test_vaihevirta_ilman_yksikkoa_pitaa_pienimman_virran(koti, attr):
     await koti.aseta()
     assert koti.a == 7
     alku = koti.mittaa
 
     def mittaa():
         alku()
-        koti.hass.states.async_set(M[1], "2", {"device_class": "current"})
+        koti.hass.states.async_set(M[1], "2", {"device_class": "current", **attr})
     koti.mittaa = mittaa
     await koti.kulje(3)
     assert koti.a == 6 and koti.k.sydan()["tilat"][0]["tila"] == "mittari_ei_vastaa"

@@ -835,3 +835,32 @@ def test_palvelimen_kellonaika_kahdesti_tulevalla_tunnilla(monkeypatch, tmp_path
     p = {k: v for k, v in K.paketti({"tunnus": "kpesukone", "nimi": "Pesu", "entiteetti": "button.pesukone_start", "alku": eka}).items() if k != "kierros"}
     aja(t.h._automaatio_kirjoita(p))
     assert K.rivista("kpesukone", t.rivit()[0])["alku"] == eka + kierros * H and t.tila()["kello"] == "03:00"
+
+
+def _kerta(paiva, *kellot, muut=(), **x):
+    h = hallinta.Hallinta(types.SimpleNamespace(config=types.SimpleNamespace(time_zone="Europe/Helsinki")))
+    return h._automaatio_yaml({"tunnus": "kx", "nimi": "Pesu", "paiva": paiva, "laukaisimet": [{"laji": "kello", "kello": k} for k in kellot] + list(muut),
+                               "toiminnot": [{"entity_id": "button.x", "palvelu": "button.press", "data": {}}], **x})
+
+
+@pytest.mark.parametrize("kellot, nyt, estetyt", [
+    (("03:20", "18:00"), None, ["03:20/1"]), (("18:00", "03:20"), 0.5, ["03:20/0"]), (("03:10", "03:50"), 0.5, ["03:10/0", "03:50/1"]), (("03:10", "03:50"), 1, ["03:10/0", "03:50/0"]), (("08:00", "18:00"), None, None)])
+def test_ehto_koskee_vain_kahdesti_tulevaa_kellonaikaa(kellot, nyt, estetyt):
+    """🔴 03.20 ja 18.00 samassa kerta-ajastuksessa: ehto `fold == 1` olisi estänyt illan laukaisun (katselmus 1.1.2027)."""
+    r = _kerta("2027-10-31", *kellot, **({} if nyt is None else {"nyt": _hki("2027-10-31T03:00") + nyt * H}))
+    loppu = "" if estetyt is None else " and (now().strftime('%H:%M/') ~ now().fold) not in [" + ", ".join(f"'{x}'" for x in estetyt) + "]"
+    assert r["condition"][0]["value_template"] == "{{ now().strftime('%Y-%m-%d') == '2027-10-31'" + loppu + " }}" and [x["at"][:5] for x in r["trigger"]] == list(kellot)
+
+
+@pytest.mark.parametrize("paiva, kellot, tulos", [("2027-03-28", ["03:00"], ["04:00:00"]), ("2027-03-28", ["03:59"], ["04:00:00"]), ("2027-03-28", ["02:59"], ["02:59:00"]), ("2027-03-28", ["04:00"], ["04:00:00"]),
+                                                  ("2027-03-28", ["03:30", "04:00", "18:00"], ["04:00:00", "18:00:00"]), ("2027-03-28", ["18:00", "18:00"], ["18:00:00"] * 2), ("2027-03-29", ["03:30"], ["03:30:00"])])
+def test_kevaalla_olematon_tunti_siirtyy_neljaan(paiva, kellot, tulos):
+    """🔴 Klo 3.00–3.59 ei ole olemassa 28.3.: ajastus ei laukeaisi lainkaan. Ehto pysyy tavallisena."""
+    r = _kerta(paiva, *kellot)
+    assert [x["at"] for x in r["trigger"]] == tulos and r["condition"] == [{"condition": "template", "value_template": "{{ now().strftime('%Y-%m-%d') == '" + paiva + "' }}"}]
+
+
+def test_toistuva_ajastus_ei_muutu():
+    for paivat in (None, [0]):
+        r = _kerta(None, "03:30", **({} if paivat is None else {"paivat": paivat}))
+        assert r["trigger"] == [{"platform": "time", "at": "03:30:00"}] and "fold" not in json.dumps(r)
