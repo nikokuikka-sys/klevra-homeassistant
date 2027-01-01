@@ -3264,19 +3264,52 @@ class Hallinta:
     async def _kone_siirra(self, vanha, uusi):
         """Kodin laskeman käynnistyksen siirto. → "siirretty" | "muuttunut" | "ei_tiedossa". Tarkistus ja kirjoitus saman lukon sisällä.
         🔴 Käyttäjän teko Home Assistantissa voittaa: poistettua, sammutettua tai muokattua automaatiota ei kirjoiteta takaisin."""
+        tila = await self._kone_ennallaan(vanha)
+        if tila != "ennallaan":
+            return tila
+        await self._kirjoita_klevran(self._automaatio_yaml(uusi))
+        return "siirretty"
+
+    async def _kone_rivi(self, tunnus):
+        """Ajastuksen automaatio tiedostosta tai None."""
+        id_ = self.AUTOMAATIO_ETULIITE + str(tunnus)
+        return next((r for r in await self.hass.async_add_executor_job(self._lue_automaatiot) if isinstance(r, dict) and r.get("id") == id_), None)
+
+    async def _kone_ennallaan(self, paketti):
+        """Onko automaatio täsmälleen Klevran kirjoittama ja päällä? → "ennallaan" | "muuttunut" (poistettu, muokattu, sammutettu) | "ei_tiedossa". Vain luku."""
         import yaml
 
-        odotettu = yaml.safe_load(yaml.safe_dump(self._automaatio_yaml(vanha), allow_unicode=True))
-        rivi = next((r for r in await self.hass.async_add_executor_job(self._lue_automaatiot) if isinstance(r, dict) and r.get("id") == odotettu["id"]), None)
-        if rivi != odotettu:
+        odotettu = yaml.safe_load(yaml.safe_dump(self._automaatio_yaml(paketti), allow_unicode=True))
+        if await self._kone_rivi(paketti["tunnus"]) != odotettu:
             return "muuttunut"
         st = self._automaatio_entiteetti(odotettu["id"])
         if st is None or st.state not in ("on", "off"):
             return "ei_tiedossa"   # Home Assistant käynnistyy tai lataa automaatioita: ei arvata, seuraava hintapäivitys yrittää uudelleen
-        if st.state == "off":
-            return "muuttunut"
-        await self._kirjoita_klevran(self._automaatio_yaml(uusi))
-        return "siirretty"
+        return "ennallaan" if st.state == "on" else "muuttunut"
+
+    @_yksi_kerrallaan
+    async def _kone_ajastus_tila(self, tiedot):
+        """Kodinkoneen voimassa oleva kertakäynnistys. Vain luku: sääntö ei raukea eikä mitään kirjoiteta. → {"kone_ajastus": {…} | None}.
+        None = ajastusta ei ole: ei tehty, jo käynnistynyt, poistettu, sammutettu tai muokattu. Tuntematon tila on virhe, ei None."""
+        from . import koneajastus as K
+
+        o = self.hass.data.get("klevra_koneajastus")
+        if o is None:
+            raise Hylatty("kone_ei_kaytossa")
+        tunnus = str((tiedot or {}).get("tunnus") or "")
+        if not K.TUNNUS.match(tunnus):
+            raise Hylatty("tunnus_ei_kelpaa")
+        nyt, s = time.time(), o.k.a.get(tunnus)
+        if s is None:   # palvelimen kirjoittama kiinteä hetki (koti ei voinut laskea): se on yhtä lailla voimassa, mutta koti ei siirrä sitä
+            s = K.rivista(tunnus, await self._kone_rivi(tunnus))
+        if s is None or s["alku"] <= nyt:
+            return {"kone_ajastus": None}
+        if self.jaettu is not None and not self.jaettu(s["entiteetti"]):
+            raise Hylatty("laite_ei_jaettu")
+        tila = await self._kone_ennallaan(K.paketti(s))
+        if tila == "ei_tiedossa":
+            raise Hylatty("ajastuksen_tila_ei_tiedossa")
+        return {"kone_ajastus": K.tila(s) if tila == "ennallaan" else None}
 
     @_yksi_kerrallaan
     async def _kone_kirjoita(self, paketti):

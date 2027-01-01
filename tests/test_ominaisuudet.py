@@ -48,7 +48,7 @@ TODISTEET = {
     "porssi_kotona": lambda: _toiminnot("porssi_saannot", "porssi_tila") and (POLKU / "porssiohjaus.py").exists() and (POLKU / "porssiohjaus_ha.py").exists(),
     "alylataus_kotona": lambda: (_toiminnot("alylataus_aseta", "porssi_tila") and '"lataus": self._alylataus_kuvaus()' in HALLINTA
                                  and (POLKU / "alylataus_asetus.py").exists()),
-    "kone_kotona": lambda: _toiminnot("kone_ajastus") and (POLKU / "koneajastus.py").exists(),
+    "kone_kotona": lambda: _toiminnot("kone_ajastus", "kone_ajastus_tila") and (POLKU / "koneajastus.py").exists(),
     "polestar": _polestar,
     "ehdotus_vahti": lambda: (_toiminnot("ehdotus_vahti", "talo_asetus") and "def vahtitila" in _lahde("taloasetus_ha.py")
                               and (POLKU.parents[1] / "tests" / "aineisto" / "ehdotus_vahti.json").exists()),
