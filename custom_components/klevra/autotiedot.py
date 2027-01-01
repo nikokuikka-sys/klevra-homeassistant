@@ -98,6 +98,26 @@ def _slug(s):
     return re.sub(r"[^a-z0-9]+", "_", s.lower()).strip("_")
 
 
+def _muut_tunnukset(hass, laitteet) -> set:
+    """{(valmistenumeron loppu tai rekisterinumero, laitteen tunniste)} entiteettirekisteristä ja auton omasta rekisterinumerotiedosta."""
+    from homeassistant.helpers import entity_registry
+
+    ulos = set()
+    for e in list(entity_registry.async_get(hass).entities.values()):
+        if e.platform != ALUSTA:
+            continue
+        vin, _, avain = str(e.unique_id).partition("_")
+        laite = laitteet.get(e.device_id) if e.device_id else None
+        korvike = str(laite.id if laite is not None else e.id)[:8]
+        if VIN.fullmatch(vin):
+            ulos.add((vin[-6:], korvike))
+        if avain == "registration_number":
+            tila = getattr(hass.states.get(e.entity_id), "state", None)
+            if tila not in (None, "", "unknown", "unavailable") and len(str(tila)) >= 3:
+                ulos.add((str(tila).strip(), korvike))
+    return ulos
+
+
 def peitto(hass) -> list:
     """Korvaukset [(lauseke, teksti)] kaikille kodin Polestareille. Tyhjä, kun niitä ei ole."""
     merkinnat = _merkinnat(hass)
@@ -118,10 +138,15 @@ def peitto(hass) -> list:
             ulos.append((re.compile(r"\s*\(%s\)" % re.escape(tunnus), re.I), ""))
             ulos.append((re.compile(r"(?<![a-z0-9])%s(?![a-z0-9])" % re.escape(_slug(tunnus))), str(d.id)[:8]))
             ulos.append((re.compile(r"(?<![A-Za-z0-9])%s(?![A-Za-z0-9])" % re.escape(tunnus), re.I), PEITE))
+    # Tunnuksen alku voi olla eri kuin laitteen nimi: integraatio vaihtaa nimeen rekisterinumeron, mutta vanhat tunnukset säilyvät.
+    for tunnus, korvike in sorted(_muut_tunnukset(hass, laitteet)):
+        ulos.append((re.compile(r"(?<![a-z0-9])%s(?![a-z0-9])" % re.escape(_slug(tunnus))), korvike))
+        ulos.append((re.compile(r"(?<![A-Za-z0-9])%s(?![A-Za-z0-9])" % re.escape(tunnus), re.I), PEITE))
+    koko = []
     for v in vinit:
-        ulos.append((re.compile(r"\s*\(%s\)" % re.escape(v), re.I), ""))
-        ulos.append((re.compile(re.escape(v), re.I), PEITE))
-    return ulos
+        koko.append((re.compile(r"\s*\(%s\)" % re.escape(v), re.I), ""))
+        koko.append((re.compile(re.escape(v), re.I), PEITE))
+    return koko + ulos      # koko valmistenumero ennen sen loppua
 
 
 def peita(korvaukset, arvo):

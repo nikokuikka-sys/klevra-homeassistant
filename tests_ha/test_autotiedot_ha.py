@@ -63,6 +63,19 @@ async def test_kuusi_tietoa_autosta_ilman_numeroita(hass, auto):
     assert next(r for r in rivit if r["entiteetti"] == "sensor.shelly_t")["laite_nimi"] == "Shelly (X)"
 
 
+async def test_tunnuksen_alku_eroaa_laitteen_nimesta(hass, auto):
+    """Integraatio vaihtoi nimeen rekisterinumeron, mutta tunnuksessa on yhä valmistenumeron loppu; toisessa nimi on käyttäjän ja tunnuksessa rekisterinumero."""
+    d, r = dr.async_get(hass), er.async_get(hass)
+    d.async_update_device(d.async_get_device(identifiers={("polestar", VIN2)}).id, name="Polestar 4 (XYZ-987)")
+    d.async_update_device(d.async_get_device(identifiers={("polestar", VIN)}).id, name="Polestar 2")
+    hass.states.async_set(auto[VIN, "sensor", "registration_number"], "ÄBC-123")
+    r.async_update_entity(auto[VIN2, "sensor", "range"], new_entity_id="sensor.oma_xyz_987_range")
+    hass.states.async_set("sensor.oma_xyz_987_range", "55", {"friendly_name": "Oma XYZ-987 range"})
+    oma = [x for x in _silta(hass)._kerää() if x["integraatio"] == "polestar"]
+    assert len({x["entiteetti"] for x in oma}) == 12
+    assert "xyz" not in _puhdas(oma).lower()
+
+
 async def test_heti_paivitys_noudattaa_samaa_rajausta(hass, auto):
     rivit = _silta(hass)._kerää(vain=[auto[VIN, "lock", "central_lock"], auto[VIN, "sensor", "charging_status"], auto[VIN, "device_tracker", "location"]])
     assert len(rivit) == 1 and rivit[0]["entiteetti"].endswith("_charging_status")
