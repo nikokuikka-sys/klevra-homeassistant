@@ -15,7 +15,7 @@ Periaatteet:
     kumpaankin suuntaan, joten kuorma on itseisarvo. Negatiivinen KOKONAISTEHO on yhä «ei vastaa»: siitä ei näe yhden vaiheen kuormaa.
   · ☀️ PELKKÄ KOKONAISTEHO (1.1.2027): vienti muilla vaiheilla kumoaa laturin vaiheen kuorman (L1 +20, L2 −12, L3 −12 A → summa lähes nolla, ja laturi olisi
     noussut 16 A:iin, L1 36 A). Siksi laturi saa enemmän kuin pienimmän virran vain, kun palvelin kertoo, ettei koti voi syöttää verkkoon (`vienti: false`),
-    eikä kokonaisteho ole koskaan ollut negatiivinen. Puuttuva tieto = voi syöttää. Vaiheittaiseen mittaukseen tämä ei koske.
+    eikä kokonaisteho ole ollut negatiivinen kahdessa peräkkäisessä lukemassa palvelimen viimeisimmän `vienti: false` -tiedon jälkeen. Puuttuva tieto = voi syöttää. Vaiheittaiseen mittaukseen tämä ei koske.
   · 🔴 Vain number.* (A) ja SAMAN laitteen switch.*; mittarit sensor.*.
   · 🔴 Alas heti, ylös askelittain (NOSTO_VIIVE_S, nosto_askel_a). Oma tauko jatkuu vasta kun tilaa on ollut PALUU_VIIVE_S.
   · 🔴 Palautus talteen otettuun tilaan vanhenemisessa ja poistossa, mutta EI ylöspäin ilman tuoretta mittausta (Home 1 24.12.2026: poisto nosti
@@ -39,6 +39,24 @@ TOLERANSSI_A = 0.5
 VIENTI_W = 20                # tätä pienempi syöttö on mittarin kohinaa (sama raja kuin palvelimella)
 VIENTI_MUISTI_S = 400 * 86400   # nähty syöttö muistetaan yli talven, mutta ei ikuisesti
 ANTURI = re.compile(r"^sensor\.[a-z0-9_]{1,80}$")
+
+
+MIINUS_ERI_S = 2             # sama lukema kahdesti luettuna on yksi lukema
+MIINUS_VALI_S = 300          # peräkkäisten lukemien suurin väli
+
+
+def miinuslukema(m, arvo, aika):
+    """Muistaa syötön (`vienti_nahty`) vasta kahdesta peräkkäisestä negatiivisesta lukemasta, kuten palvelimen syotto.js: yksi virhelukema ei rajaa latausta.
+    `arvo` = tuore kokonaisteho (W), `aika` = lukeman oma hetki. Muistia muutetaan paikallaan."""
+    ed = m.get("miinus")
+    if ed is not None and aika < ed:
+        return
+    if arvo > -VIENTI_W:
+        m.pop("miinus", None)
+    elif ed is None or aika - ed >= MIINUS_ERI_S:
+        if ed is not None and aika - ed <= MIINUS_VALI_S:
+            m["vienti_nahty"] = aika
+        m["miinus"] = aika
 
 
 class KuormaVirhe(Exception):
@@ -87,8 +105,8 @@ def laske(r, lk, laturi_kytkin_paalla, virta_nyt, katto_a, nyt):
         return x is not None and x[0] is not None and x[1] is not None and x[1] <= KUORMA_VANHA_S
 
     mitt = lk.get("mittari") or []
-    if len(mitt) == 1 and tuore(mitt[0]) and mitt[0][0] <= -VIENTI_W:
-        m["vienti_nahty"] = nyt
+    if len(mitt) == 1 and tuore(mitt[0]):
+        miinuslukema(m, mitt[0][0], nyt - mitt[0][1])
     if not mitt or not all(tuore(x) for x in mitt) or (len(mitt) != 3 and any(x[0] < 0 for x in mitt)):
         m["ylos_alkaen"] = None
         return alas("mittari_ei_vastaa")   # 🔴 vikasuoja: vanha/puuttuva mittari → minimiin
@@ -240,6 +258,9 @@ class KuormaHallinta:
             raise KuormaVirhe("ampeerit_rajan_ulkopuolella")   # 🔴 ei yli laitteen rajan
         muisti = dict(vanha["muisti"]) if vanha else {}
         muisti["vienti"] = a.get("vienti") is not False    # ☀️ vain nimenomainen false tarkoittaa, ettei koti syötä verkkoon
+        if not muisti["vienti"]:    # 🧹 palvelin muistaa syötön itse ja tietää käyttäjän nollauksen: sen `vienti: false` tyhjentää oman muistin
+            muisti.pop("vienti_nahty", None)
+            muisti.pop("miinus", None)
         self.a[virta_eid] = {
             "kh": kh, "versio": versio, "voimassa_asti": asti, "kytkin": kytkin_eid, "mittari": mittari, "mittari_laji": laji,
             "laturi": laturi, "laturi_laji": llaji, "laturin_vaiheet": vaiheet, "paasulake_a": sulake,

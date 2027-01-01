@@ -489,18 +489,56 @@ def test_koti_ilman_syottoa_ennallaan():
     assert laturi == 16 and l1 == 19 and k.a[V]["tila"] == "tasapaino"
 
 
-def test_kerran_negatiivinen_kokonaisteho_muistetaan():
-    """🔴 Palvelin ei tiennyt syötöstä, mutta kokonaisteho kävi miinuksella: pienin virta siitä eteenpäin, myös uusien asetusten ja käynnistyksen yli, ei ikuisesti."""
+def test_kaksi_negatiivista_lukemaa_muistetaan():
+    """🔴 Palvelin ei tiennyt syötöstä, mutta kokonaisteho kävi miinuksella: pienin virta siitä eteenpäin, myös käynnistyksen yli, ei ikuisesti."""
     k, d, tila = _teho_koti(False, (1, -12, -12))
-    _aja_teho(k, d, tila, 3)
+    _aja_teho(k, d, tila, 2)
     tila["muu"] = [18, -12, -12 + 0.5]
     k2 = K.KuormaHallinta(k.talteen())
-    a = {"mittari_teho": TEHO, "laturi_teho": "sensor.eve_power", "laturin_vaiheet": [1], "paasulake_a": 25, "min_a": 6, "max_a": 16, "vienti": False}
-    k2.aseta(V, S, "kh-1", 2, "2099-01-01T00:00:00Z", a, d[V], d[S], tila["t"])
     l1, laturi = _aja_teho(k2, d, tila)
     assert laturi == 6 and l1 == 24
     k3, d3, t3 = _teho_koti(False, (3, 1, 1), muisti={"vienti_nahty": T - 500 * 86400})
     assert _aja_teho(k3, d3, t3)[1] == 16
+
+
+def test_yksi_virhelukema_rajaa_vain_hetken():
+    """🔴 Yksi miinuslukema: pienin virta heti, mutta ei muistoa."""
+    k, d, tila = _teho_koti(False, (3, -12, -12), virta=16.0)
+    _aja_teho(k, d, tila, 1)
+    assert d[V]["arvo"] == 6 and "vienti_nahty" not in k.a[V]["muisti"]
+    tila["muu"] = [3, 1, 1]
+    assert _aja_teho(k, d, tila)[1] == 16
+
+
+@pytest.mark.parametrize("lukemat, nahty", [
+    ([(-500, 0), (-500, 5)], True), ([(-500, 0), (300, 5), (-500, 10)], False), ([(-500, 0), (-500, 1)], False), ([(-500, 0), (-500, 1), (-500, 2)], True),
+    ([(-500, 0), (-500, 400)], False), ([(-5, 0), (-5, 5)], False), ([(-500, 10), (300, 5), (-500, 15)], True)],
+    ids=["kaksi", "valissa_plus", "sama_lukema", "kolmas_eri", "liian_pitka_vali", "kohina", "vanhempi_ei_nollaa"])
+def test_miinuslukema(lukemat, nahty):
+    m = {}
+    for w, t in lukemat:
+        K.miinuslukema(m, w, T + t)
+    assert ("vienti_nahty" in m) is nahty
+
+
+def test_vanha_miinuslukema_ei_todista():
+    k, d, tila = _teho_koti(False, (1, -12, -12))
+    for i in range(3):
+        k.tick(T + 5 * i, d.get, lambda e: (-500.0 if e == TEHO else 0.0, 61.0), lambda e: {})
+    assert not {"vienti_nahty", "miinus"} & set(k.a[V]["muisti"])
+
+
+@pytest.mark.parametrize("vienti, laturi", [(False, 16), (True, 6), (None, 6)])
+def test_palvelimen_tieto_nollaa_muistin(vienti, laturi):
+    """🧹 Vain palvelimen `vienti: false` tyhjentää oman muistin (käyttäjän nollaus). Muu arvo pitää pienimmän virran ja muistin."""
+    k, d, tila = _teho_koti(False, (1, -12, -12))
+    _aja_teho(k, d, tila, 2)
+    assert k.a[V]["muisti"]["vienti_nahty"] and k.a[V]["muisti"]["miinus"]
+    a = {"mittari_teho": TEHO, "laturi_teho": "sensor.eve_power", "laturin_vaiheet": [1], "paasulake_a": 25, "min_a": 6, "max_a": 16, "vienti": vienti}
+    k.aseta(V, S, "kh-1", 2, "2099-01-01T00:00:00Z", a, d[V], d[S], tila["t"])
+    assert ("vienti_nahty" in k.a[V]["muisti"]) is (vienti is not False) and ("miinus" in k.a[V]["muisti"]) is (vienti is not False)
+    tila["muu"] = [3, 1, 1]
+    assert _aja_teho(k, d, tila)[1] == laturi
 
 
 def test_oma_tauko_paattyy_pienimpaan_virtaan():
