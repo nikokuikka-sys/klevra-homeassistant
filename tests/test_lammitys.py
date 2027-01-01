@@ -148,8 +148,8 @@ def test_varaaja_water_heater():
     a, _ = uusi()
     a.aseta("water_heater.vv", "kh-2", 1, aika(2 * H), jaksot((0, "lammitys", 60), (H, "pois", None)), wh, T)
     assert a.tick(T + 1, lambda e: wh) == [("wh_lampo", "water_heater.vv", 60.0)]
-    assert a.tick(T + H, lambda e: wh) == [("wh_tila", "water_heater.vv", "off")]
-    assert a.tick(T + 2 * H, lambda e: wh) == [("wh_tila", "water_heater.vv", "eco"), ("wh_lampo", "water_heater.vv", 50.0)]
+    assert a.tick(T + H, lambda e: wh) == [("wh_lampo", "water_heater.vv", 55.0)]      # 🔴 ei sammutusta, vaikka laite tukee sitä
+    assert a.tick(T + 2 * H, lambda e: wh) == [("wh_lampo", "water_heater.vv", 50.0)]  # toimintatilaan ei koskettu, joten sitä ei palauteta
 
 
 def test_kayttovesi_water_heaterille_asettaa_kayttoveden_lampotilan_ja_climatelle_ohitetaan():
@@ -168,9 +168,10 @@ def test_kayttovesi_water_heaterille_asettaa_kayttoveden_lampotilan_ja_climatell
 
 
 @pytest.mark.parametrize("tila", ["pois", "valmius"])
+@pytest.mark.parametrize("tilat", [[], ["eco", "off"]])
 @pytest.mark.parametrize("min_t,max_t,odotus", [(10, 60, 55.0), (None, None, 55.0), (35, 55, 55.0), (58, 65, 58.0), (10, 54, None)])
-def test_kayttovesi_pois_ja_valmius_pitavat_55_kun_sammutusta_ei_ole(tila, min_t, max_t, odotus):
-    wh = {"domain": "water_heater", "tila": "x", "temperature": 57.0, "min_temp": min_t, "max_temp": max_t, "hvac_modes": [], "preset_modes": []}
+def test_kayttovesi_pois_ja_valmius_pitavat_55_eika_sammuta(tila, tilat, min_t, max_t, odotus):
+    wh = {"domain": "water_heater", "tila": "x", "temperature": 57.0, "min_temp": min_t, "max_temp": max_t, "hvac_modes": tilat, "preset_modes": []}
     a, _ = uusi()
     a.aseta("water_heater.vv", "kh-kv", 1, aika(H), jaksot((0, tila, None)), wh, T)
     toimet = a.tick(T + 1, lambda e: wh)
@@ -180,11 +181,89 @@ def test_kayttovesi_pois_ja_valmius_pitavat_55_kun_sammutusta_ei_ole(tila, min_t
         assert toimet == [("wh_lampo", "water_heater.vv", odotus)]
 
 
-def test_kayttovesi_valmius_ei_sammuta_vaikka_laite_tukisi_sita():
-    wh = {"domain": "water_heater", "tila": "eco", "temperature": 57.0, "min_temp": 35, "max_temp": 65, "hvac_modes": ["eco", "off"], "preset_modes": []}
+VESI = "water_heater.vv"
+
+
+def vesi(tila="eco", t=57.0):
+    return {"domain": "water_heater", "tila": tila, "temperature": t, "min_temp": 35, "max_temp": 65, "hvac_modes": ["eco", "off"], "preset_modes": []}
+
+
+def test_kayttajan_sammuttamaan_kayttoveteen_ei_kosketa_koko_aikataulun_aikana():
     a, _ = uusi()
-    a.aseta("water_heater.vv", "kh-kv", 1, aika(H), jaksot((0, "valmius", None)), wh, T)
-    assert a.tick(T + 1, lambda e: wh) == [("wh_lampo", "water_heater.vv", 55.0)]
+    a.aseta(VESI, "kh-kv", 1, aika(3 * H), jaksot((0, "kayttovesi", 58), (H, "pois", None)), vesi("off"), T)
+    for s in range(1, 3 * H + 120, 30):
+        assert a.tick(T + s, lambda e: vesi("off")) == []
+    assert a.a == {}
+
+
+def test_kesken_aikataulun_sammutettu_pysyy_pois_ja_jatkuu_kun_kayttaja_kytkee_paalle():
+    a, _ = uusi()
+    a.aseta(VESI, "kh-kv", 1, aika(3 * H), jaksot((0, "kayttovesi", 58), (H, "pois", None)), vesi(t=50.0), T)
+    assert a.tick(T + 1, lambda e: vesi(t=50.0)) == [("wh_lampo", VESI, 58.0)]
+    assert a.tick(T + 600, lambda e: vesi("off", 58.0)) == [] and a.tick(T + H + 1, lambda e: vesi("off", 58.0)) == []
+    a = L.LammitysAikataulut(__import__("json").loads(__import__("json").dumps(a.talteen())))   # käynnistys ei muuta käyttäjän sammutusta
+    a.aseta(VESI, "kh-kv", 2, aika(3 * H), jaksot((0, "pois", None)), vesi("off", 58.0), T + H + 60)
+    assert a.tick(T + H + 90, lambda e: vesi("off", 58.0)) == []
+    assert a.tick(T + H + 120, lambda e: vesi(t=58.0)) == [("wh_lampo", VESI, 55.0)]   # käyttäjä kytki päälle
+    assert a.tick(T + 3 * H, lambda e: vesi(t=55.0)) == [("wh_lampo", VESI, 58.0)]
+
+
+def test_sammutettua_kayttovetta_ei_palauteta_poistossa_eika_vanhenemisessa():
+    for vanhenee in (True, False):
+        a, _ = uusi()
+        a.aseta(VESI, "kh-kv", 1, aika(H), jaksot((0, "kayttovesi", 58)), vesi(t=50.0), T)
+        a.tick(T + 1, lambda e: vesi(t=50.0))
+        pois = lambda e: vesi("off", 58.0)   # sammutettu edellisen kierroksen jälkeen
+        assert (a.tick(T + H, pois) if vanhenee else a.poista(VESI, laite_fn=pois)) == []
+    b, _ = uusi()
+    b.aseta(VESI, "kh-kv", 1, aika(H), jaksot((0, "kayttovesi", 58)), vesi(t=50.0), T)
+    b.tick(T + 1, lambda e: vesi(t=50.0))
+    assert b.poista(VESI, laite_fn=lambda e: vesi(t=58.0)) == [("wh_lampo", VESI, 50.0)]
+
+
+def vanha_tallenne(tila="eco", ajettu=0, jakso="pois"):
+    """1.187.0:n tallenne: jakso pois on ajettu, eikä rivillä ole tämän version merkkiä."""
+    return {"aikataulut": {VESI: {"kh": "kh-kv", "versio": 1, "voimassa_asti": T + 2 * H, "jaksot": [{"alku": T, "tila": jakso, "tavoite": None}, {"alku": T + H, "tila": "kayttovesi", "tavoite": 58.0}],
+                                  "talteen": {"hvac_mode": tila, "temperature": 50.0, "preset_mode": None}, "ajettu": ajettu, "virhe": None, "odotettu": None}}}
+
+
+def test_vanhan_version_sammuttama_kayttovesi_kaynnistetaan_kerran():
+    a = L.LammitysAikataulut(vanha_tallenne(ajettu=1))   # myös, kun pois-jakson jälkeen on jo menossa seuraava jakso
+    assert a.tick(T + 10, lambda e: vesi("off")) == [("wh_tila", VESI, "eco")]
+    assert a.tick(T + 40, lambda e: vesi("off")) == []
+    a = L.LammitysAikataulut(__import__("json").loads(__import__("json").dumps(a.talteen())))
+    a.aseta(VESI, "kh-kv", 2, aika(2 * H), jaksot((0, "pois", None)), vesi("off"), T + 60)   # yritys säilyy käynnistyksen ja uuden version yli
+    assert a.tick(T + 70, lambda e: vesi("off")) == []
+    assert a.tick(T + 10 + L.OMA_OFF_VALI_S, lambda e: vesi("off")) == [("wh_tila", VESI, "eco")]
+    assert a.tick(T + 1900, lambda e: vesi("eco")) == [("wh_lampo", VESI, 55.0)]
+    assert a.tick(T + 2400, lambda e: vesi("off")) == [] and a.tick(T + 2 * H - 1, lambda e: vesi("off")) == []   # nyt sammuttaja on käyttäjä
+
+
+def test_vanhan_version_sammutus_puretaan_myos_poistossa_ja_vanhenemisessa():
+    for toimi in (lambda a: a.poista(VESI, laite_fn=lambda e: vesi("off")), lambda a: a.tick(T + 2 * H, lambda e: vesi("off"))):
+        assert toimi(L.LammitysAikataulut(vanha_tallenne())) == [("wh_tila", VESI, "eco"), ("wh_lampo", VESI, 50.0)]
+
+
+@pytest.mark.parametrize("kw", [{"tila": "off"}, {"ajettu": None}, {"jakso": "kayttovesi"}])
+def test_vanha_tallenne_ilman_omaa_sammutusta_jattaa_off_tilan_rauhaan(kw):
+    a = L.LammitysAikataulut(vanha_tallenne(**kw))
+    assert a.tick(T + 10, lambda e: vesi("off")) == []
+
+
+def test_vanhassa_tallenteessa_vasta_tuleva_pois_jakso_ei_ole_oma_sammutus():
+    v = vanha_tallenne(jakso="kayttovesi")
+    v["aikataulut"][VESI]["jaksot"][1]["tila"] = "pois"
+    assert L.LammitysAikataulut(v).tick(T + 10, lambda e: vesi("off")) == []
+
+
+def test_sammutus_ja_kaynnistys_samassa_jaksossa_ajaa_komennon_uudelleen_ja_kaynnistyksen_aikainen_sammutus_on_kayttajan():
+    a, _ = uusi()
+    a.aseta(VESI, "kh-kv", 1, aika(3 * H), jaksot((0, "pois", None)), vesi(), T)
+    assert a.tick(T + 1, lambda e: vesi()) == [("wh_lampo", VESI, 55.0)]
+    tallenne = __import__("json").loads(__import__("json").dumps(a.talteen()))
+    assert L.LammitysAikataulut(tallenne).tick(T + 60, lambda e: vesi("off", 55.0)) == []   # tämä versio ei sammuta: sammuttaja on käyttäjä
+    assert a.tick(T + 31, lambda e: vesi("off", 55.0)) == []
+    assert a.tick(T + 61, lambda e: vesi(t=45.0)) == [("wh_lampo", VESI, 55.0)]
 
 
 def test_uudelleenkaynnistys_aikataulu_ja_talteen_sailyvat_ja_vanhentunut_palautetaan():

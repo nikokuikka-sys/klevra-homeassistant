@@ -64,7 +64,7 @@ class LammitysHallinta:
         return {"voimassa_asti": tulos["voimassa_asti"], **self.kuvaus()}
 
     async def poista(self, entity_id=None):
-        toimet = self.a.poista(entity_id, self._suljettu())
+        toimet = self.a.poista(entity_id, self._suljettu(), self.laite)
         await self._tee(toimet)
         await self.tallenna()
         return {"poistettu": True}
