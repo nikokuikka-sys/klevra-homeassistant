@@ -2585,6 +2585,37 @@ class Hallinta:
             raise Hylatty("laite_ei_jaettu")
         return {"vaihe_analyysi": await vaiheanalyysi_ha.hae(self.hass, tiedot)}
 
+    async def _vaihe_koe(self, tiedot):
+        """🔌 Ohjattu koe «Tunnista vaihe» (vaihekoe.py): käyttäjän valitsema laite kytketään neljä kertaa hetkeksi päälle ja pois.
+        Vain omistajan koko kotiin, vain valolle tai käyttäjän merkitsemälle kytkimelle (ei ryhmälle, kieltolista päällä), yksi koe kerrallaan. Palaa heti; koe ajetaan taustalla
+        ja laite palautetaan alkutilaansa aina."""
+        from . import vaihekoe_ha
+
+        if self._koko_koti_estetty():
+            raise Hylatty("vain_omistaja")
+        virhe, lisa = vaihekoe_ha.tarkista(self.hass, tiedot)
+        if virhe:
+            raise Hylatty(virhe, lisa)
+        return {"vaihe_koe": await vaihekoe_ha.aloita(self.hass, tiedot, lisa)}
+
+    async def _vaihe_koe_tila(self, tiedot):
+        """Kokeen eteneminen ja tulos (vain luku)."""
+        from . import vaihekoe_ha
+
+        t = vaihekoe_ha.tila(self.hass, tiedot.get("koe_id"))
+        if t is None:
+            raise Hylatty("koetta_ei_loydy")
+        return {"vaihe_koe": t}
+
+    async def _vaihe_koe_keskeyta(self, tiedot):
+        """Keskeyttää kokeen heti; laite palautetaan alkutilaansa."""
+        from . import vaihekoe_ha
+
+        t = vaihekoe_ha.keskeyta(self.hass, tiedot.get("koe_id"))
+        if t is None:
+            raise Hylatty("koetta_ei_loydy")
+        return {"vaihe_koe": t}
+
     async def _paikka_tila_aseta(self, tiedot):
         """📍 HALLINTA 103 (Home 11 + Home 8, Niko 20.12.2026): paikan Suljettu/Käytössä-tila palvelimelta. Tallennetaan levylle ja
         noudatetaan ilman palvelinta; pienempi versio hylätään; ylläpitolämpö rajataan vähintään 5 °C:een (jäätymissuoja)."""

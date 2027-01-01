@@ -50,6 +50,8 @@ TODISTEET = {
                                  and (POLKU / "alylataus_asetus.py").exists()),
     "kone_kotona": lambda: _toiminnot("kone_ajastus") and (POLKU / "koneajastus.py").exists(),
     "polestar": _polestar,
+    "vaihekoe": lambda: (_toiminnot("vaihe_koe", "vaihe_koe_tila", "vaihe_koe_keskeyta") and (POLKU / "vaihekoe.py").exists() and (POLKU / "vaihekoe_ha.py").exists()
+                         and "vaihekoe_ha.palauta_kesken(hass)" in _lahde("__init__.py")),
 }
 
 

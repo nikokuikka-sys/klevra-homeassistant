@@ -281,6 +281,7 @@ OMINAISUUDET = (
     "alylataus_kotona", # alylataus_aseta ja porssi_tilan `lataus`: auton latauksen asetus ja laskenta. 🔴 EI ohjaa laturia
     # ── 1.189.0 ──
     "kone_kotona",      # kone_ajastus: kodinkoneen kertakäynnistyksen hetki lasketaan kotona; siirto vain ennallaan olevaan automaatioon ja käyttäjän luvalla
+    "vaihekoe",         # vaihe_koe, _tila, _keskeyta: ohjattu koe «Tunnista vaihe» (vaihekoe.py); palvelimella lisäksi oma lippunsa
 )
 HUONEEN_VALOT_OHITA_MAX = 50   # huoneen_valot: Varttivahdin ohitettavien valojen enimmäismäärä
 # 1.125.0 (Home 4 #200): LK-diagnoosi vaihe D, rakenteen muoto ja nova-alustan kokeet (vain HTTP-koodit ja muoto).
@@ -490,9 +491,10 @@ HUONEEN_VALOT_OHITA_MAX = 50   # huoneen_valot: Varttivahdin ohitettavien valoje
 # 1.186.0 (31.12.2026, HALLINTA 138 ennallaan, palvelin tunnistaa toiminnon lisäosan versiosta). `talo_asetus` (vain omistaja): Valloxin tuloilman tavoite
 # (Kotona, Poissa, Tehostus), suodattimen vaihtopäivä ja ViCaren käyttöveden tavoite (55–60 °C). Kirjoitus luetaan takaisin laitteelta, enintään
 # 4 muutosta vuorokaudessa kohdetta kohden. Jos kone palauttaa vanhan suodatinpäivän (sähkö katkesi heti kuittauksen jälkeen), se kirjoitetaan uudelleen 10 min kuluttua.
-# 1.189.0 (1.1.2027, HALLINTA 138 ennallaan, uudet nimet `ominaisuudet`-luettelossa: kone_kotona).
+# 1.189.0 (1.1.2027, HALLINTA 138 ennallaan, uudet nimet `ominaisuudet`-luettelossa: kone_kotona, vaihekoe).
 #   · Kodinkoneen ajastus kotona: käynnistyshetki siirtyy halvempaan vain käyttäjän luvalla ja vain automaatioon, jota ei ole muutettu.
 #   · Käyttövesi: tavoite laitteen omaan maksimiin, alle 55 °C:n varaajaa ei ohjata, ja syy kerrotaan.
+#   · Ohjattu koe «Tunnista vaihe» (vaihekoe): vain käyttäjän painalluksesta, vain valolle tai itse merkitylle pistorasialle. Kieltolistalla myös hautomakone, verkkolevy ja puhelin.
 # 1.188.0 (1.1.2027, HALLINTA 138 ennallaan, uudet nimet `ominaisuudet`-luettelossa: latauskirja, hintavarasto, polestar, porssi_kotona, alylataus_kotona).
 #   · Latauskirja: laturin mittarin varttikirja kotona, myös takautuvasti Home Assistantin tuntitilastoista ja releen omista tunneista.
 #   · Hintavarasto: pörssin varttihinnat kotona latauskirjalle, pörssiohjaukselle ja älylataukselle.
@@ -879,7 +881,12 @@ HALLINTA_TOIMINNOT = (
     "paikka_tila_aseta",   # {tila: suljettu|kaytossa, ylla_c: °C|null (rajataan ≥ 5), versio ≥ 1} → {hyvaksytty, tila, ylla_c, versio, alustettu}; HALLINTA 104; suljettu paikka omistaa lämmön
     "paikka_tila",         # {} → {tila, ylla_c, versio, alustettu} (vain luku; palvelin lukee ja lähettää uudelleen, jos ei alustettu)
     "lampopiiri_aseta",    # {id, rele (switch.*), anturi (sensor.*), toimilaji nc|no, kaytossa, tila, tavoite_c (5–35), hystereesi_c, min_paalla_s, min_pois_s, vika {anturi_vanhenee_s, tila pois|sykli, sykli_paalla_s, sykli_pois_s}} tai {id, poista: true}; lisäksi lopetukset? [{rele, vapaa true|false|null}]: vapautuvan releen lämmitys pois vain luvalla true, vastaus `lopetukset` {rele: valmis|kesken|odottaa_lupaa}; HALLINTA 117
-    "vaihe_analyysi",      # {vaiheet: [L1, L2, L3 (sensor.*, A)], paivia ≤ 10, poissulje?} → {laitteet, kuormitus, ehdotukset} (vain luku; HALLINTA 99)
+    "vaihe_analyysi",      # {vaiheet: [L1, L2, L3 (sensor.*, A tai W)], paivia ≤ 10, poissulje?, akku?, tuotanto?} → {versio: 2, laitteet, kuormitus, paivat, ehdotukset} (vain luku; HALLINTA 99, tulos versio 2)
+    # ── Ohjattu koe «Tunnista vaihe» (vaihekoe.py). 🔴 EI nosta HALLINTA_VERSIOta: palvelin tunnistaa kokeen nimestä «vaihekoe» (OMINAISUUDET).
+    #    Koe ajetaan kotona: laite palautetaan ilman palvelintakin ──
+    "vaihe_koe",           # {entiteetti (switch.*|light.*|input_boolean.*), vaiheet, koe_id, paalla_vahvistettu?, akku?, tuotanto?} → {koe_id, tila: kaynnissa, kesto_s}; palaa heti, laite palautetaan aina
+    "vaihe_koe_tila",      # {koe_id} → {tila, kerta, portaat, tulos, palautettu, syy} (vain luku)
+    "vaihe_koe_keskeyta",  # {koe_id} → sama; koe loppuu seuraavalla sekunnilla ja laite palautetaan
     # ── 1.47.0 (HALLINTA_VERSIO 28): puhaltimen hiljainen aika (hiljainen_alku/_loppu minuutteina), korjausehdotus #179 ──
     # ── 1.46.1 (HALLINTA_VERSIO 28): kaikki_valot_pois kohdistuu vain oikeisiin valoihin (ei entity_categorya, ei
     #    piilotettuja, ei valoryhmiä) — ei HA:n «all» (sammuttaisi laitteiden merkkivalot) [Niko «erottele tekniikan valoista»] ──
