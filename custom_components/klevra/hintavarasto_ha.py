@@ -26,6 +26,7 @@ class HintaHallinta:
         self._varasto = Store(hass, 1, "klevra.hinnat")
         self.v = Hintavarasto()
         self._kuuntelijat = []
+        self._toimitus = []
 
     async def lataa(self):
         self.v = Hintavarasto(await self._varasto.async_load())
@@ -75,6 +76,16 @@ class HintaHallinta:
                 _LOGGER.exception("hintavaraston kuuntelija kaatui")
         return {**r, **self.ennuste_tila()}
 
+    def lisaa_toimituskuuntelija(self, fn):
+        """async fn({vartin alku: snt}) jokaisesta toimituksesta: myös hinnat, jotka ovat liian vanhoja varastoon tai eroavat tallessa olevasta
+        (latauskirja: vanhat kuukaudet ja hintalähteen korjaukset)."""
+        self._toimitus.append(fn)
+
+        def peru():
+            if fn in self._toimitus:
+                self._toimitus.remove(fn)
+        return peru
+
     # ── kirjoitus (vain hallinnan `hinnat_aseta`) ──
     async def aseta(self, tiedot):
         tiedot = tiedot or {}
@@ -86,4 +97,10 @@ class HintaHallinta:
                     await k()
                 except Exception:  # noqa: BLE001 — yhden lukijan virhe ei saa estää muita eikä hintojen tallennusta
                     _LOGGER.exception("hintavaraston kuuntelija kaatui")
+        toimitus = {t: float(h) for t, h in tiedot.get("hinnat") or []}
+        for k in list(self._toimitus) if toimitus else ():
+            try:
+                await k(toimitus)
+            except Exception:  # noqa: BLE001
+                _LOGGER.exception("hintatoimituksen kuuntelija kaatui")
         return {**r, **self.tila()}

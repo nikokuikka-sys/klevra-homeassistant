@@ -231,3 +231,24 @@ def test_vaarennetty_music_assistant_vaatii_vahvistuksen():
         assert ("asenna", "d5369777_music_assistant") not in c.kutsut
     finally:
         KAUPPA[:] = [x for x in KAUPPA if x["slug"] != "d5369777_music_assistant"]
+
+
+def test_huonelammityksen_tiedot_koko_kodista_vain_omistaja():
+    """🔴 `jaettu` on aina asetettu suodin, myös kodissa, jossa kaikki on jaettu (1.1.2027): koko kodin esto päätetään `rajattu`-tiedosta."""
+    from pathlib import Path
+
+    import pytest
+    for rajattu in (False, True):
+        h = hallinta.Hallinta(_hass([], [], {})[0])
+        h.jaettu, h.rajattu = (lambda eid: True), (lambda arvo=rajattu: arvo)
+
+        async def huone(tiedot):
+            return {"ok": True, "huone": {"huone": tiedot["huone"]}}
+        h._huonelammitys = lambda: types.SimpleNamespace(huone=huone)
+        if rajattu:
+            with pytest.raises(hallinta.Hylatty, match="vain_omistaja"):
+                asyncio.run(h._huonelammitys_huone({"huone": "MH"}))
+        else:
+            assert asyncio.run(h._huonelammitys_huone({"huone": "MH"})) == {"huonelammitys_huone": {"huone": "MH"}}
+    lahde = (Path(hallinta.__file__)).read_text(encoding="utf-8")
+    assert "if self.jaettu is not None:" not in lahde          # pelkkä olemassaolo ei kerro rajauksesta

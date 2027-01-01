@@ -205,7 +205,7 @@ def test_palautus_tuntitilastoista_kerran(tmp_path, monkeypatch):
         return ilman, eka, toka
 
     ilman, eka, toka = aja(kulku())
-    assert ilman["vartit"] == [] and len(haut) == 1 and haut[0][1] == a
+    assert ilman["vartit"] == [] and len(haut) == 1 and haut[0][1] == a - 2 * 86400   # katko kuun vaihteen yli näkyy katkona
     assert eka["lahde"] == "palautettu" and eka["kwh"] == 9.5 and [v["tark"] for v in eka["vartit"]] == ["tunti"] * 3
     assert toka["kwh"] == 9.5 and toka["lahde"] == "palautettu" and eka["tarkiste"] == toka["tarkiste"]
     assert eka["tila"] == "alustava" and all(v["h"] is None for v in eka["vartit"])   # hinnat eivät ole vielä kodissa
@@ -220,7 +220,7 @@ def test_kerros_ei_kutsu_palveluja_eika_kirjoita_tiedostoa_uudelleen():
 
 def test_rekisteroity_hallintaan_ja_luku_on_lukutoiminto():
     const, rinn, hall = (JUURI / "const.py").read_text(), (JUURI / "rinnakkain.py").read_text(), (JUURI / "hallinta.py").read_text()
-    for op in ("latauskirja_aseta", "latauskirja_kuu", "latauskirja_korjaus", "hinnat_aseta"):
+    for op in ("latauskirja_aseta", "latauskirja_kuu", "latauskirja_korjaus", "latauskirja_tuonti", "hinnat_aseta"):
         assert f'"{op}",' in const and f"async def _{op}(self, tiedot)" in hall
     assert '"hinnat_tila",' in const and '"hinnat_tila"' in rinn and '"hinnat_aseta"' not in rinn and "latauskirja_hinnat" not in const + hall
     assert '"latauskirja_kuu"' in rinn and '"latauskirja_aseta"' not in rinn and '"latauskirja_korjaus"' not in rinn

@@ -33,7 +33,7 @@ import logging
 import re
 import time
 
-from . import laiterekisteri
+from . import autotiedot, laiterekisteri, lomakesalaus
 from .laitetunnus import emo_id, laitekentta
 from .const import (
     VARMUUS_VIIMEISIN,
@@ -523,6 +523,14 @@ def tarkista_kentat(domain, nimi, tiedot):
     return "kentat_ei_kelpaa" if t else None
 
 
+_ENTITEETTI = re.compile(r"[a-z_]+\.[a-z0-9_]+")
+
+
+def kelpaa_tunnus(entiteetti) -> bool:
+    """Täsmälleen yksi entiteetti. Home Assistant hyväksyisi myös isot kirjaimet ja pilkulla erotellut tunnukset, joita tarkistukset eivät tunne."""
+    return isinstance(entiteetti, str) and _ENTITEETTI.fullmatch(entiteetti) is not None
+
+
 def tarkista_palvelu(entiteetti, palvelu, tiedot=None):
     """Kaksi porttia jokaiselle palvelukutsulle. (domain, nimi) tai (None, syy).
 
@@ -540,6 +548,8 @@ def tarkista_palvelu(entiteetti, palvelu, tiedot=None):
     palvelu = str(palvelu or "")
     if not entiteetti or "." not in palvelu or "." not in entiteetti:
         return None, "vaillinainen_komento"
+    if not kelpaa_tunnus(entiteetti):
+        return None, "entiteetti_ei_kelpaa"
     domain, nimi = palvelu.split(".", 1)
     if nimi not in SALLITUT.get(domain, set()):
         return None, "palvelu_ei_sallittu"
@@ -622,17 +632,32 @@ class Hallinta:
         if laske:
             KESKEN["n"] += 1
         try:
-            return await self._suorita(toiminto, tiedot)
+            return self._ilman_autoa(*await self._suorita(toiminto, tiedot))
         finally:
             if laske:
                 KESKEN["n"] -= 1
                 KESKEN["valmis"] = time.time()
+
+    def _ilman_autoa(self, ok, tulos):
+        """🚗 Auton rekisteri- ja valmistenumero eivät lähde kodista minkään toiminnon tuloksessa."""
+        try:
+            return ok, autotiedot.peita(autotiedot.peitto(self.hass), tulos)
+        except Exception as e:  # noqa: BLE001
+            _LOGGER.warning("Klevra: tulosta ei voitu lähettää (%s)", type(e).__name__)
+            return False, {"syy": "virhe"}
 
     async def _suorita(self, toiminto, tiedot):
         try:
             if toiminto not in HALLINTA_TOIMINNOT:
                 raise Hylatty("toiminto_ei_sallittu")
             tiedot = tiedot if isinstance(tiedot, dict) else {}
+            try:
+                tiedot = lomakesalaus.avaa(self.hass, toiminto, tiedot)
+            except lomakesalaus.EiAvaudu:
+                raise Hylatty("lomake_ei_avautunut") from None
+            tiedot = autotiedot.oikeat(self.hass, toiminto, tiedot)
+            if autotiedot.koskee(self.hass, toiminto, tiedot):
+                raise Hylatty(autotiedot.SYY)
             f = getattr(self, "_" + toiminto)
             return True, _json_turvallinen(await f(tiedot))
         except Hylatty as e:
@@ -641,8 +666,10 @@ class Hallinta:
         except Exception as e:  # noqa: BLE001
             # 🔴 Syy palautetaan käyttäjälle, ei nielaista: «ei onnistunut» ilman
             # syytä jättäisi hänet arvaamaan, ja juuri siksi hän ei mene HA:han.
-            _LOGGER.warning("Klevra-hallinta: %s epäonnistui: %s", toiminto, e)
-            return False, {"syy": "virhe", "viesti": str(e)[:300]}
+            # 🚗 Virheen tekstissä voi olla auton entiteetin tunnus tai nimi: sama peitto kuin tuloksissa, myös lokiin.
+            viesti = autotiedot.teksti(self.hass, e)
+            _LOGGER.warning("Klevra-hallinta: %s epäonnistui: %s", toiminto, viesti)
+            return False, {"syy": "virhe", "viesti": viesti[:300]}
 
     # ── 🔎 Laitteen haku lähiverkosta (HALLINTA 70, laitehaku.py) ────────────────────────────────────────
 
@@ -996,6 +1023,8 @@ class Hallinta:
             raise Hylatty("syote_ei_kelpaa")
         if isinstance(syote, dict):
             syote = {str(k)[:60]: v for k, v in list(syote.items())[:40]}
+            if kesken.get("handler") == autotiedot.ALUSTA:
+                syote = autotiedot.lomakkeen_syote(self.hass, flow_id, syote)
         # ⏱ AIKARAJA (koti 10, 19.12.2026: LK:n myLK-kirjautuminen lomakkeen lähetyksessä roikkui, ja sovellus jäi odottamaan).
         # Integraation oma verkkokutsu voi jäädä ilman aikarajaa; flow perutaan, ettei se jää auki (single_config_entry estäisi uuden).
         import asyncio
@@ -1101,6 +1130,8 @@ class Hallinta:
         skeema = tulos.get("data_schema")
         if skeema is not None:
             ulos["kentat"] = self._kentat(skeema, k, f"{etu}.step.{vaihe}")
+        if domain == autotiedot.ALUSTA:
+            ulos = autotiedot.lomake(self.hass, tulos.get("flow_id"), ulos)
         return ulos
 
     def _kentat(self, skeema, k, polku):
@@ -2581,7 +2612,7 @@ class Hallinta:
 
     async def _huonelammitys_huone(self, tiedot):
         """Huoneen lattiapinta, lämmitystapa ja tavoite kodin omaan talteen. Vain omistaja. Ei kirjoita laitteelle."""
-        if self.jaettu is not None:
+        if self._koko_koti_estetty():
             raise Hylatty("vain_omistaja")
         r = await self._huonelammitys().huone(tiedot)
         if not r.get("ok"):
@@ -2603,7 +2634,7 @@ class Hallinta:
         from . import huonelammitys as HL
         from . import shellyajastukset as SA
 
-        if self.jaettu is not None:
+        if self._koko_koti_estetty():
             raise Hylatty("vain_omistaja")
         er = entity_registry.async_get(self.hass)
         r = er.async_get(str(tiedot.get("entity_id") or ""))
@@ -3305,6 +3336,10 @@ class Hallinta:
     async def _latauskirja_kuu(self, tiedot):
         """Kuukauden vartit, aukot ja tila. `mittarit` rajaa vastauksen; `palauta` rakentaa puuttuvan kuukauden HA:n tuntitilastoista."""
         return {"latauskirja_kuu": await self._latauskirja_tee(lambda o: o.kuu(tiedot))}
+
+    async def _latauskirja_tuonti(self, tiedot):
+        """Releen omat tunnit ajalta ennen Home Assistantia (Shelly). Vain tunnit, joilta kirjassa ei ole mitään. Ei komentoja laitteille."""
+        return {"latauskirja_tuonti": await self._latauskirja_tee(lambda o: o.tuonti(tiedot))}
 
     async def _latauskirja_korjaus(self, tiedot):
         """Ajoneuvo tai maksaja vartille. Lisätään korjauksena; alkuperäinen rivi säilyy."""

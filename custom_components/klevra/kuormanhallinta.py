@@ -41,6 +41,14 @@ from .lataus_aikataulu import KH, KYTKIN, NUMERO, _luku, _numero, lue_aika
 KUORMA_VANHA_S = 60          # 🔴 lukema vanhenee (suunnitelma §3)
 NOSTO_VIIVE_S = 10
 PALUU_VIIVE_S = 30
+# 🪚 Kasvava paluuviive (1.188.0, sama sääntö kuin palvelimen kotiKuorma.js:ssä): jos lataus joudutaan pysäyttämään heti oman paluun jälkeen ja talon muu
+# kuorma on kasvanut enintään paluuvirran verran, paluu itse täytti sulakkeen (laturin oma lukema tuli myöhässä, tai auto lataa yhdellä vaiheella).
+# Seuraava paluu vasta 5, 10, 20 ja enintään 30 minuutin päästä. Lykkäys purkautuu heti, kun talon muu kuorma on laskenut selvästi paluuhetkestä.
+PALUU_SYY_S = 60             # tauko tämän ajan sisällä omasta paluusta = paluu aiheutti sen
+PALUUKIELTO_S = 300          # ensimmäinen lykkäys; kaksinkertaistuu
+PALUUKIELTO_MAX_S = 1800
+PURKU_A = 6.0                # lykkäys purkautuu, kun muu kuorma on laskenut näin paljon paluuhetkestä
+OMA_VARA_A = 0.5             # mittauksen kohina, kun verrataan muun kuorman muutosta omaan paluuvirtaan
 MAX_KESTO_S = 24 * 3600      # palvelin uusii; vanhetessa palautus, PAITSI kun palvelimesta ei kuulu (ks. yllä)
 KUULTU_TUORE_S = 180         # palvelimen vastaus tätä tuoreempi = yhteys on (silta kysyy vähintään minuutin välein)
 PALUU_ODOTUS_S = 300         # palvelin palasi: näin kauan odotetaan uusia asetuksia tai poistoa, ennen kuin vanhat vanhenevat
@@ -49,6 +57,7 @@ HYLKAYS_TUORE_S = 900        # hylkäys tätä tuoreempi = palvelin vastaa yhä 
 TAUKO_S = 2 * 3600
 ARMAHDUS_S = 120
 TOLERANSSI_A = 0.5
+LEPO_W, LEPO_A = 50, 0.3     # laturi ei lataa: sen oma lukema on enintään valmiustilan kulutus
 VIENTI_W = 20                # tätä pienempi syöttö on mittarin kohinaa (sama raja kuin palvelimella)
 VIENTI_MUISTI_S = 400 * 86400   # nähty syöttö muistetaan yli talven, mutta ei ikuisesti
 ANTURI = re.compile(r"^sensor\.[a-z0-9_]{1,80}$")
@@ -106,6 +115,7 @@ def laske(r, lk, laturi_kytkin_paalla, virta_nyt, katto_a, nyt):
     "laturi": [(arvo, ika_s)…] tai None}. Palauttaa {virta, kytke, syy, muu_a, vapaa_a, tavoite_a, rajaava_vaihe, muu_vaihe_a}.
     Muistia muutetaan paikallaan (r["muisti"])."""
     m = r["muisti"]
+    lepaa = False
     V, mn, mx = r["jannite_v"], r["min_a"], r["max_a"]
     omat = [p - 1 for p in r["laturin_vaiheet"]]
     n = len(omat)
@@ -126,6 +136,15 @@ def laske(r, lk, laturi_kytkin_paalla, virta_nyt, katto_a, nyt):
     # Laturin oma virta vaiheittain (H2). Kytkin pois → 0.
     if laturi_kytkin_paalla:
         lat = lk.get("laturi")
+        # 😴 Zigbee-laturi raportoi vain muutoksista: kun auto ei lataa, viimeinen lukema (0) vanhenee, vaikka mikään ei ole rikki (Niko 1.1.2027). Lepäävän
+        # laturin osuus on 0, jolloin koko talon kuorma on muuta kuormaa. Se ei voi yliarvioida vapaata tilaa, vaikka laturi olisi juuri alkanut ladata.
+        # Virta pysyy pienimpänä, kunnes laturi raportoi itse: lasku ja tauko toimivat, nosto ei. Puuttuva lukema (unavailable) tai virta päällä on yhä vika.
+        lepo = LEPO_A if lk.get("laturi_laji") == "vaiheet" else LEPO_W
+        lepaa = (bool(lat) and all(x is not None and x[0] is not None and x[1] is not None and 0 <= x[0] <= lepo for x in lat)
+                 and (not all(tuore(x) for x in lat) or m.get("lepo") is True))   # sama 0 uudestaan ei nosta virtaa minuutiksi
+        m["lepo"] = lepaa or None
+        if lepaa:
+            lat = [(0.0, 0.0) for _ in lat]
         if not lat or not all(tuore(x) for x in lat) or any(x[0] < 0 for x in lat):
             m["ylos_alkaen"] = None
             return alas("ei_laturin_tehoa")
@@ -151,13 +170,23 @@ def laske(r, lk, laturi_kytkin_paalla, virta_nyt, katto_a, nyt):
     tavoite = max(0, min(raja, math.floor(katto_a) if katto_a is not None else raja))
     if vain_minimi:
         tavoite = min(tavoite, mn)
+    if lepaa:
+        tavoite = min(tavoite, mn)                  # myös aikataulun katto (`rajoite`) pysyy pienimmässä
     perus = {"muu_a": round(muu_a, 1), "vapaa_a": round(vapaa, 1), "tavoite_a": tavoite, "rajaava_vaihe": rv + 1,
              "muu_vaihe_a": round(muu_a, 1)}
 
-    if raja < mn:                                   # ei mahdu edes minimi → tauko
+    # Lepäävän laturin oma alkava virta näkyy jo päämittarissa mutta ei laturin lukemassa: minimiä ei vähennetä kahdesti, muuten laturi alkaisi katkoa (katselmus 1.1.2027).
+    if (vapaa < 0) if lepaa else (raja < mn):       # ei mahdu edes minimi → tauko
         m["ylos_alkaen"] = m["paluu_alkaen"] = None
         if laturi_kytkin_paalla:
             m["pysaytti"] = "kuorma"
+            # Paluu selittää tauon vain, jos muun kuorman arvio kasvoi enintään paluuvirran verran; suurempi hyppy on talon oma kuorma.
+            palattu, ennen = m.get("palattu"), m.get("paluu_muu")
+            if palattu is not None and 0 <= nyt - palattu <= PALUU_SYY_S and isinstance(ennen, (int, float)) and muu_a - ennen <= mn + OMA_VARA_A:
+                m["paluu_n"] = min((m.get("paluu_n") or 0) + 1, 4)
+                m["paluukielto_asti"] = nyt + min(PALUUKIELTO_S * 2 ** (m["paluu_n"] - 1), PALUUKIELTO_MAX_S)
+                m["paluukielto_muu"] = ennen
+            m["palattu"] = None
             return ulos(**perus, kytke=False, syy="tauko_kuorma")
         return ulos(**perus, syy="tauko_kuorma" if m.get("pysaytti") else "pois_paalta")
     if not laturi_kytkin_paalla:
@@ -166,17 +195,30 @@ def laske(r, lk, laturi_kytkin_paalla, virta_nyt, katto_a, nyt):
         if raja < mn + 1:
             m["paluu_alkaen"] = None
             return ulos(**perus, syy="tauko_kuorma")
+        kielto, kmuu = m.get("paluukielto_asti"), m.get("paluukielto_muu")
+        # Lykkäys purkautuu, kun tilaa on oikeasti vapautunut. 🕰 Loppu kauempana kuin pisin lykkäys = kello oli väärässä: lykkäys päättyy.
+        if kielto and ((isinstance(kmuu, (int, float)) and muu_a <= kmuu - PURKU_A) or kielto - nyt > PALUUKIELTO_MAX_S):
+            m["paluukielto_asti"], m["paluu_n"], kielto = None, 0, None
+        if kielto and nyt < kielto:
+            m["paluu_alkaen"] = None
+            return ulos(**perus, syy="paluu_tauolla")
         if not m.get("paluu_alkaen"):
             m["paluu_alkaen"] = nyt
         if nyt - m["paluu_alkaen"] < PALUU_VIIVE_S:
             return ulos(**perus, syy="palaamassa")
         m["pysaytti"] = m["paluu_alkaen"] = m["ylos_alkaen"] = None
-        m["nostettu"] = nyt
+        m["nostettu"] = m["palattu"] = nyt
+        m["paluu_muu"] = muu_a
         return ulos(**perus, kytke=True, virta=mn, syy="jatkuu")
     m["pysaytti"] = m["paluu_alkaen"] = None
+    if m.get("paluu_n") and m.get("palattu") is not None and nyt - m["palattu"] > PALUUKIELTO_MAX_S:
+        m["paluu_n"], m["paluukielto_asti"] = 0, None      # paluu on pitänyt pitkään → laskuri nollaan
     if virta_nyt is None:
         return ulos(**perus, virta=mn, syy="virta_tuntematon")
     tavoite = max(mn, tavoite)
+    if lepaa:
+        m["ylos_alkaen"] = None
+        return ulos(**perus, virta=mn if abs(virta_nyt - mn) > 1e-6 else None, syy="tasapaino")
     if vain_minimi:
         m["ylos_alkaen"] = None
         return ulos(**perus, virta=mn if abs(virta_nyt - mn) > 1e-6 else None, syy="ei_vaihevirtoja_vienti")

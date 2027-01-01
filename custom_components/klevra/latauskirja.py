@@ -16,7 +16,10 @@ Tietueet (JSON-rivi, `laji`):
   vartti  {t, m, kwh, la, ll, tark: mitattu|jaettu|tunti, h: hinta|None}      t = vartin alku (epoch s), m = mittarin tunnus
   aukko   {t, t2, m, kwh, la, ll}                                             energia välillä t..t2 ilman varttijakoa
   nollaus {t, m, la, ll}                                                      mittari pieneni tai hyppäsi
-  hinta   {t, m, h}                                                           hinta vartille, jolla sitä ei vielä ollut
+  hinta   {t, m, h, korvaa?, syy?, aika?}                                     hinta vartille, jolla sitä ei vielä ollut; `korvaa` = sopimuksen osat korjattu, pörssi ennallaan
+  hintaero {t, m, kirjattu, korjattu, aika}                                   hintalähde korjasi pörssihintaa kirjauksen jälkeen: näkyy raportissa, ei muuta hintaa
+  palautus {t, m, a, b, asti, aika}                                           HA:n tuntitilastot luettu: mittaus kattaa välin a..b
+  tuonti  {t, m, valit: [[alku, tunteja]], lahde, aika}                       tunnit Shellyn omasta tilastosta (myös nollatunnit ovat mitattuja)
   korjaus {t, m, kentta, ennen, jalkeen, syy, aika}                           esim. ajoneuvo vartille tai lataukselle
   lukko   {kuukausi, versio, tarkiste, aika, puuttuu_tunteja}
 hinta = {porssi, marg, siirto, vero, alv, vyohyke: paiva|yo|yleis, lahde, kirjattu}   snt/kWh sis. alv
@@ -39,6 +42,8 @@ TEHO_MAX_KW = 50.0
 #: Mittarin pieni lasku (pyöristys, uudelleenlähetys) on heilahdus, ei nollaus: ei energiaa, ja muistiin jää suurempi lukema.
 HEILAHDUS_KWH = 0.05
 DESIMAALIT = 4
+#: Näin pieni ero kirjatun ja hintalähteen nykyisen hinnan välillä on pyöristystä (snt/kWh).
+HINTAERO_SNT = 0.005
 
 
 def _p(x, d=DESIMAALIT):
@@ -89,11 +94,19 @@ def siirto_vyohyke(t: float, sopimus: dict) -> str:
     return "yo" if yo else "paiva"
 
 
+def voimassa(t: float, sopimus: dict):
+    """Hetkellä t voimassa ollut sopimus tai None. `alkaen` = nykyisen sopimuksen alku: sitä vanhempi aika tarvitsee käyttäjän vahvistaman jakson
+    (`jaksot`: [{alku, loppu, …}]). Nykyistä marginaalia, siirtoa tai veroa ei käytetä vanhaan kuuhun."""
+    if not sopimus or sopimus.get("alkaen") is None or t >= sopimus["alkaen"]:
+        return sopimus
+    return next((j for j in sopimus.get("jaksot") or [] if j["alku"] <= t < j["loppu"]), None)
+
+
 def hinta_vartille(t: float, hinnat: dict, sopimus: dict, kirjattu: float, tunti: bool = False):
     """Vartin hinnan osat tai None. `hinnat` = {vartin alku (epoch s): pörssi snt/kWh sis. alv}. `tunti` = rivi on tunnin tarkkuudella
     (tilastoista palautettu) tai sopimus laskutetaan tunneittain: silloin hinta on tunnin varttien keskiarvo.
     Kiinteä sopimus ei tarvitse pörssihintaa. Jos marginaali, siirto tai vero puuttuu sopimuksesta, hintaa ei kirjata: puuttuva ei ole nolla."""
-    s = sopimus or {}
+    s = voimassa(t, sopimus) or {}
     tarpeen = ("marg", "siirto", "vero")
     if any(s.get(k) is None for k in tarpeen):
         return None
@@ -195,6 +208,7 @@ def kokoa(tietueet):
     kirjaus ei tuota samaa varttia kahdesti, koska vartti suljetaan vasta, kun mittari on luettu sen loppuun asti (Kertyma.valmiit).
     Korjaus lisää vartille kentän (esim. ajoneuvo) ja jää näkyviin listaan; alkuperäistä tietuetta ei muuteta."""
     vartit, aukot, nollaukset, korjaukset, lukot = {}, [], [], [], []
+    erot, luettu, hintakorjaukset = {}, [], {}
     for r in tietueet or []:
         laji = r.get("laji")
         if laji == "vartti":
@@ -203,8 +217,14 @@ def kokoa(tietueet):
                 vartit[avain] = dict(r)
         elif laji == "hinta":
             v = vartit.get((r["m"], r["t"]))
-            if v is not None and v.get("h") is None and r.get("h"):
+            if v is not None and r.get("h") and (v.get("h") is None or r.get("korvaa")):
                 v["h"] = r["h"]
+                if r.get("korvaa"):
+                    hintakorjaukset[(r["m"], r.get("aika"))] = {"laji": "korjaus", "t": r["t"], "m": r["m"], "kentta": "hinta", "syy": r.get("syy"), "aika": r.get("aika")}
+        elif laji == "hintaero":
+            erot[(r["m"], r["t"])] = dict(r)
+        elif laji in ("palautus", "tuonti"):
+            luettu.append(dict(r))
         elif laji == "aukko":
             if not any(a["m"] == r["m"] and a["t"] == r["t"] for a in aukot):
                 aukot.append(dict(r))
@@ -218,7 +238,9 @@ def kokoa(tietueet):
         elif laji == "lukko":
             lukot.append(dict(r))
     return {"vartit": sorted(vartit.values(), key=lambda v: (v["t"], v["m"])), "aukot": sorted(aukot, key=lambda a: a["t"]),
-            "nollaukset": nollaukset, "korjaukset": korjaukset, "lukot": lukot}
+            "nollaukset": nollaukset, "korjaukset": korjaukset + list(hintakorjaukset.values()), "lukot": lukot, "luettu": luettu,
+            "hintaerot": [e for (m, t), e in sorted(erot.items(), key=lambda x: (x[0][1], x[0][0]))
+                          if (m, t) in vartit and vartit[(m, t)].get("h") and abs(e["korjattu"] - vartit[(m, t)]["h"]["porssi"]) > HINTAERO_SNT]}
 
 
 def eurot(v):
@@ -236,6 +258,7 @@ def tarkiste(koottu, mittarit=None) -> str:
     ok = (lambda m: mittarit is None or m in mittarit)
     runko = [[v["m"], v["t"], v["kwh"], v.get("h") and [v["h"][k] for k in ("porssi", "marg", "siirto", "vero")], v.get("ajoneuvo"), v.get("tark")]
              for v in koottu["vartit"] if ok(v["m"])]
+    runko += [["ero", e["m"], e["t"], e["korjattu"]] for e in koottu.get("hintaerot") or [] if ok(e["m"])]
     runko += [["aukko", a["m"], a["t"], a["t2"], a["kwh"]] for a in koottu["aukot"] if ok(a["m"])]
     return hashlib.sha256(json.dumps(runko, sort_keys=True, separators=(",", ":")).encode()).hexdigest()[:16]
 
@@ -268,7 +291,117 @@ def lukitse(koottu, kk: str, nyt: float, kuu_paattynyt: bool):
     return {"laji": "lukko", "kuukausi": kk, "versio": (viime["versio"] + 1) if viime else 1, "tarkiste": t, "aika": int(nyt), "puuttuu_tunteja": 0}
 
 
-def kuun_vastaus(tietueet, kk: str, nyt: float, mittarit=None, nimet=None):
+def kattavuus(koottu, kk: str, nyt: float, tunnukset, liitetty=None, historia=()):
+    """Montako kuukauden tuntia laturin mittari on ollut luettavissa. `liitetty` = {mittari: hetki, josta kirja on seurannut sitä}.
+    Mittarin lukema kertyy, joten katko kahden lukeman välissä ei hävitä energiaa: se näkyy aukkona, jos mittari on edennyt. Siksi mitattu on
+    yhtenäinen väli ensimmäisestä lukemasta eteenpäin. Ennen sitä ei tiedetä mitään, eikä sitä arvioida.
+    Usean mittarin kodissa ratkaisee huonoin. `historia` = saman laturin aiempi mittari, jota ei ole Home Assistantissa (Shellyn pilvi): sen tunnit
+    täydentävät nykyistä mittaria. → {tila: mitattu|osittain|ei_mittausta, tunteja, mitattu_tunteja, alkaa} tai None, jos mittareita ei ole."""
+    alku, loppu = kuun_rajat(kk)
+    asti = min(loppu, int(nyt) - int(nyt) % 3600)
+    tunnit = range(alku, asti, 3600)
+    if not tunnukset or not len(tunnit):
+        return None
+    def katettu(m):
+        ok = set()
+        if (liitetty or {}).get(m) is not None:
+            a = int(liitetty[m]) - int(liitetty[m]) % 3600
+            ok |= {t for t in tunnit if t >= a}
+        for r in koottu.get("luettu") or []:
+            if r["m"] != m:
+                continue
+            if r["laji"] == "palautus" and r.get("a") is not None:
+                ok |= {t for t in tunnit if r["a"] <= t < r["b"]}
+            for a, n in r.get("valit") or []:
+                ok |= {t for t in range(a, a + n * 3600, 3600) if alku <= t < asti}
+        return ok | {v["t"] - v["t"] % 3600 for v in koottu["vartit"] if v["m"] == m and alku <= v["t"] < asti}
+
+    aiemmat = set().union(*(katettu(m) for m in tunnukset if m in historia))
+    joukot = [katettu(m) | aiemmat for m in tunnukset if m not in historia] or [aiemmat]
+    huonoin = None
+    for ok in joukot:
+        k = {"tila": "ei_mittausta" if not ok else "mitattu" if len(ok) >= len(tunnit) else "osittain", "tunteja": len(tunnit), "mitattu_tunteja": len(ok),
+             "alkaa": min(ok) if ok else None}
+        if huonoin is None or k["mitattu_tunteja"] < huonoin["mitattu_tunteja"]:
+            huonoin = k
+    return huonoin
+
+
+def valeiksi(tunnit):
+    """[tunnin alku, …] → [[alku, lukumäärä], …]."""
+    ulos = []
+    for t in sorted(set(tunnit)):
+        if ulos and t == ulos[-1][0] + ulos[-1][1] * 3600:
+            ulos[-1][1] += 1
+        else:
+            ulos.append([t, 1])
+    return ulos
+
+
+def tuontitietueet(koottu, kk: str, nyt: float, tunnus: str, tunnit, lahde: str, liitetty=None, muut=()):
+    """Shellyn omat tunnit [[tunnin alku, kWh]] → (tietueet, {tuotu, ohitettu}). Vain tunnit, joilta ei ole mitään: ei riviä, ei aukkoa eikä kirjan
+    tai HA:n tilaston kattamaa aikaa. Samaa energiaa ei voi tulla kahdesti. Nollatunti on mitattu tunti ilman riviä.
+    `muut` = saman paikan muut mittarit: niiden jo mittaamaa tuntia ei tuoda toisesta mittarista."""
+    omat = {tunnus, *muut}
+    alku, loppu = kuun_rajat(kk)
+    varattu = {v["t"] - v["t"] % 3600 for v in koottu["vartit"] if v["m"] in omat}
+    for a in koottu["aukot"]:
+        if a["m"] in omat:
+            varattu |= set(range(a["t"] - a["t"] % 3600, int(a["t2"]), 3600))
+    for r in koottu.get("luettu") or []:
+        if r["m"] in omat:
+            if r["laji"] == "palautus" and r.get("a") is not None:
+                varattu |= set(range(r["a"], r["b"], 3600))
+            for a, n in r.get("valit") or []:
+                varattu |= set(range(a, a + n * 3600, 3600))
+    raja = min((liitetty[m] for m in omat if (liitetty or {}).get(m) is not None), default=None)
+    uudet = {t: kwh for t, kwh in tunnit if alku <= t < loppu and t + 3600 <= nyt and t not in varattu and (raja is None or t + 3600 <= raja)}
+    if not uudet:
+        return [], {"tuotu": 0, "ohitettu": len(tunnit), "kwh": 0}
+    ulos = [{"laji": "vartti", "t": t, "m": tunnus, "kwh": _p(k), "la": None, "ll": None, "tark": "tunti", "h": None, "lahde": "tuotu", "tuonti": lahde}
+            for t, k in sorted(uudet.items()) if k >= KWH_MIN]
+    ulos.append({"laji": "tuonti", "t": alku, "m": tunnus, "kuukausi": kk, "valit": valeiksi(uudet), "lahde": lahde, "aika": int(nyt)})
+    return ulos, {"tuotu": len(uudet), "ohitettu": len(tunnit) - len(uudet), "kwh": _p(sum(uudet.values()))}
+
+
+def hintaerot(koottu, toimitus: dict, nyt: float):
+    """Hintalähteen korjaukset: kirjattu pörssihinta eroaa nyt toimitetusta. `toimitus` = {vartin alku: snt}. Kirjattu hinta ei muutu; uusi ero on tietue."""
+    ennen = {(e["m"], e["t"]): e["korjattu"] for e in koottu.get("hintaerot") or []}
+    ulos = []
+    for v in koottu["vartit"]:
+        h = v.get("h")
+        if not h or h.get("lahde") != "aula":
+            continue
+        osat = [toimitus.get(v["t"] + i * VARTTI_S) for i in range(4 if v.get("tark") == "tunti" else 1)]
+        if any(x is None for x in osat):
+            continue
+        uusi = _p(sum(osat) / len(osat))
+        if abs(uusi - ennen.get((v["m"], v["t"]), h["porssi"])) > HINTAERO_SNT:
+            ulos.append({"laji": "hintaero", "t": v["t"], "m": v["m"], "kirjattu": h["porssi"], "korjattu": uusi, "aika": int(nyt)})
+    return ulos
+
+
+def hinnoittele_uudelleen(koottu, sopimus, nyt: float, syy: str):
+    """Käyttäjä korjasi sopimuksen: marginaali, siirto ja vero uudelleen, pörssihinta ennallaan (jäädytetty). Vain muuttuneet rivit; korjaus jää näkyviin.
+    `sopimus` = funktio mittarin tunnuksesta sopimukseen."""
+    ulos = []
+    for v in koottu["vartit"]:
+        h = v.get("h")
+        if not h:
+            continue
+        oma = sopimus(v["m"])
+        s = voimassa(v["t"], oma)
+        if s is None or (s.get("moodi") == "kiintea") != (h.get("lahde") == "kiintea"):
+            continue
+        # kirjattu pörssihinta on jo vartin tai tunnin hinta: annetaan se jokaiselle tunnin vartille, jotta laskentatapa ei muuta sitä
+        t0 = v["t"] - v["t"] % 3600
+        uusi = hinta_vartille(v["t"], {t0 + i * VARTTI_S: h["porssi"] for i in range(4)}, oma, nyt, tunti=v.get("tark") == "tunti")
+        if uusi and any(uusi[k] != h[k] for k in ("porssi", "marg", "siirto", "vero", "alv")):
+            ulos.append({"laji": "hinta", "t": v["t"], "m": v["m"], "h": uusi, "korvaa": True, "syy": syy, "aika": int(nyt)})
+    return ulos
+
+
+def kuun_vastaus(tietueet, kk: str, nyt: float, mittarit=None, nimet=None, liitetty=None, historia=()):
     """Hallinnan vastaus `latauskirja_kuu`: kuukauden vartit, aukot ja tila. `mittarit` (lista tunnuksia) rajaa: pois jätetystä mittarista
     ei palauteta mitään (ei vartteja, aukkoja, korjauksia eikä nimeä). None = kaikki."""
     alku, loppu = kuun_rajat(kk)
@@ -285,7 +418,8 @@ def kuun_vastaus(tietueet, kk: str, nyt: float, mittarit=None, nimet=None):
         "kuukausi": kk, "alku": alku, "loppu": loppu, "lahde": "kirja",
         "mittarit": sorted({v["m"] for v in vartit} | {a["m"] for a in aukot}),
         "nimet": {m: n for m, n in (nimet or {}).items() if ok(m)},
-        "vartit": vartit, "aukot": aukot,
+        "vartit": vartit, "aukot": aukot, "hintaerot": [{"t": e["t"], "m": e["m"], "kirjattu": e["kirjattu"], "korjattu": e["korjattu"]} for e in k["hintaerot"] if ok(e["m"])],
+        "kattavuus": kattavuus(k, kk, nyt, [m for m in (nimet or {}) if ok(m)], liitetty, historia),
         "nollaukset": [n for n in k["nollaukset"] if ok(n["m"])],
         "korjaukset": [c for c in k["korjaukset"] if ok(c.get("m"))],
         "kwh": _p(sum(v["kwh"] for v in vartit)), "puuttuu_kwh": _p(sum(a["kwh"] for a in aukot)), "puuttuu_tunteja": puuttuu,
@@ -296,21 +430,36 @@ def kuun_vastaus(tietueet, kk: str, nyt: float, mittarit=None, nimet=None):
     }
 
 
+def tilaston_vali(pisteet, kk: str, ennen=None):
+    """Tuntitilaston kattama väli kuukaudesta (a, b) tai (None, None): ensimmäisestä luetusta tunnista viimeisen loppuun."""
+    alku, loppu = kuun_rajat(kk)
+    ajat = [int(p["t"]) - int(p["t"]) % 3600 for p in pisteet or [] if p.get("t") is not None and p.get("muutos") is not None]
+    ajat = [t for t in ajat if alku <= t < (loppu if ennen is None else min(loppu, int(ennen)))]
+    return (min(ajat), max(ajat) + 3600) if ajat else (None, None)
+
+
 def tunneista(pisteet, tunnus: str, kk: str, ennen=None):
-    """Palautus HA:n tuntitilastoista (joulukuu 2026, Nikon lupa 1.1.2027): [{t (epoch s, tunnin alku), muutos (kWh) | None}] → vartti-tietueet
-    tunnin tarkkuudella (`tark: 'tunti'`, t = tunnin alku) ja aukot tunneille, joilta tilasto puuttuu keskeltä. Nolla-tunnit jäävät pois.
+    """Palautus HA:n tuntitilastoista (mikä tahansa kuukausi siitä alkaen, kun mittari liitettiin): [{t (epoch s, tunnin alku), muutos (kWh) | None}]
+    → vartti-tietueet tunnin tarkkuudella (`tark: 'tunti'`, t = tunnin alku). Nolla-tunnit jäävät pois.
+    🔴 Jos tunteja puuttuu välistä ja mittari on edennyt, seuraavan tunnin muutos sisältää koko katkon energian: se on aukko, ei yhden tunnin lataus.
     Negatiivinen tai mahdoton muutos on nollaus, ei energiaa. Tunti kuuluu kuulle Suomen ajan mukaan."""
     alku, loppu = kuun_rajat(kk)
     if ennen is not None:   # kirjassa on jo rivejä: palautetaan vain tunnit, jotka päättyvät ennen kirjan ensimmäistä riviä (ei päällekkäin, ei tuplia)
         loppu = min(loppu, int(ennen) - int(ennen) % 3600)
-    ulos = []
-    for p in sorted(pisteet or [], key=lambda x: x.get("t", 0)):
+    ulos, edellinen = [], None
+    for p in sorted(pisteet or [], key=lambda x: x.get("t") or 0):
         t, d = p.get("t"), p.get("muutos")
-        if t is None or not (alku <= t < loppu):
+        if t is None or t >= loppu:
             continue
         t = int(t) - int(t) % 3600
-        if d is None or d < -KWH_MIN or d > TEHO_MAX_KW + 0.5:
+        katko, vanha = edellinen is not None and t > edellinen + 3600, edellinen
+        edellinen = t
+        if t < alku:
+            continue
+        if d is None or d < -KWH_MIN or d > (TEHO_MAX_KW + 0.5) * (1 if not katko else (t - vanha) / 3600):
             ulos.append({"laji": "nollaus", "t": t, "m": tunnus, "la": None, "ll": None, "tilasto": True})
+        elif d >= KWH_MIN and katko:
+            ulos.append({"laji": "aukko", "t": max(alku, vanha + 3600), "t2": t + 3600, "m": tunnus, "kwh": _p(d), "la": None, "ll": None, "tilasto": True})
         elif d >= KWH_MIN:
             ulos.append({"laji": "vartti", "t": t, "m": tunnus, "kwh": _p(d), "la": None, "ll": None, "tark": "tunti", "h": None})
     return ulos

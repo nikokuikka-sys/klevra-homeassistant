@@ -9,6 +9,7 @@ Lokiin vain mittarin tunnus ja rivimäärä. Ei nimiä, ei lukemia.
 """
 from __future__ import annotations
 
+import asyncio
 import json
 import logging
 import os
@@ -27,6 +28,9 @@ KANSIO = "klevra_latauskirja"
 TUNNUS_RE = re.compile(r"^[a-z0-9_]{1,40}$")
 ENTITEETTI_RE = re.compile(r"^sensor\.[a-z0-9_]{1,200}$")
 MITTAREITA_MAX = 8
+JAKSOJA_MAX = 24
+KOHTEITA_MAX = 100
+TUNTEJA_MAX = 745
 SOPIMUS_LUVUT = ("marg", "siirto", "siirto_yo", "vero", "kiintea", "alv")
 
 
@@ -34,9 +38,7 @@ class KirjaVirhe(Exception):
     """Pyyntö ei kelpaa; viesti = syykoodi."""
 
 
-def kelpo_sopimus(s):
-    """Sopimuksen osat snt/kWh sis. alv. Puuttuva osa jää None:ksi (silloin hintaa ei kirjata); kelvoton luku hylätään."""
-    s = s or {}
+def _sopimuksen_osat(s):
     ulos = {"moodi": "kiintea" if s.get("moodi") == "kiintea" else "spot", "laskutus": "tunti" if s.get("laskutus") == "tunti" else "vartti"}
     for k in SOPIMUS_LUVUT:
         v = s.get(k)
@@ -60,14 +62,41 @@ def kelpo_sopimus(s):
     return ulos
 
 
+def kelpo_sopimus(s):
+    """Sopimuksen osat snt/kWh sis. alv. Puuttuva osa jää None:ksi (silloin hintaa ei kirjata); kelvoton luku hylätään.
+    `alkaen` (epoch s) = nykyisen sopimuksen alku; `jaksot` = [{alku, loppu, …samat osat}] vanhemmille kuukausille, käyttäjän vahvistamat."""
+    s = s or {}
+    ulos = _sopimuksen_osat(s)
+    alkaen, jaksot = s.get("alkaen"), s.get("jaksot") or []
+    if alkaen is not None and (isinstance(alkaen, bool) or not isinstance(alkaen, int)):
+        raise KirjaVirhe("sopimus_ei_kelpaa")
+    if not isinstance(jaksot, list) or len(jaksot) > JAKSOJA_MAX:
+        raise KirjaVirhe("sopimus_ei_kelpaa")
+    valmiit = []
+    for j in jaksot:
+        a, b = (j or {}).get("alku"), (j or {}).get("loppu")
+        if any(isinstance(x, bool) or not isinstance(x, int) for x in (a, b)) or b <= a:
+            raise KirjaVirhe("sopimus_ei_kelpaa")
+        valmiit.append({**_sopimuksen_osat(j), "alku": a, "loppu": b})
+    valmiit.sort(key=lambda j: j["alku"])
+    if any(y["alku"] < x["loppu"] for x, y in zip(valmiit, valmiit[1:])):
+        raise KirjaVirhe("sopimus_ei_kelpaa")
+    if alkaen is not None:
+        ulos["alkaen"], ulos["jaksot"] = alkaen, valmiit
+    return ulos
+
+
 class LatausKirja:
     def __init__(self, hass):
         self.hass = hass
         self._varasto = Store(hass, 1, "klevra.latauskirja")
         self.mittarit = {}     # tunnus → {entiteetti, nimi}
         self.sopimus = {}
+        self.historia = {}     # tunnus → {nimi, sopimus}: Shellyn pilven mittari, jota ei ole Home Assistantissa; vain tuodut tunnit
         self.viime = {}        # tunnus → {t, lukema}
         self.kertyma = K.Kertyma()
+        self.liitetty = {}     # tunnus → hetki, josta kirja on seurannut mittaria (kattavuus)
+        self._lukko = asyncio.Lock()   # kuun haku palauttaa ja täydentää: kaksi samanaikaista hakua ei saa kirjata samoja tunteja kahdesti
         self._purut = []
         self._kuuntelu = None
 
@@ -76,11 +105,13 @@ class LatausKirja:
         d = await self._varasto.async_load() or {}
         self.mittarit = d.get("mittarit") or {}
         self.sopimus = d.get("sopimus") or {}
+        self.historia = d.get("historia") or {}
         # 💶 Hinnat yhteisestä hintavarastosta (hintavarasto_ha.py): uusi toimitus täydentää hinnattomat vartit.
         hv = self.hass.data.get("klevra_hinnat")
         if hv is not None:
-            self._purut.append(hv.lisaa_kuuntelija(self.hintoja_tuli))
+            self._purut.append(hv.lisaa_toimituskuuntelija(self.hintoja_tuli))
         self.viime = d.get("viime") or {}
+        self.liitetty = d.get("liitetty") or {}
         self.kertyma = K.Kertyma(d.get("kertyma"))
         self._kuuntele()
         self._purut.append(async_track_time_interval(self.hass, self._tick, timedelta(minutes=5)))
@@ -95,7 +126,7 @@ class LatausKirja:
 
     async def _tallenna(self):
         await self._varasto.async_save({"mittarit": self.mittarit, "sopimus": self.sopimus,
-                                        "viime": self.viime, "kertyma": self.kertyma.tila})
+                                        "viime": self.viime, "kertyma": self.kertyma.tila, "liitetty": self.liitetty, "historia": self.historia})
 
     def _kuuntele(self):
         if self._kuuntelu:
@@ -142,9 +173,13 @@ class LatausKirja:
         return await self.hass.async_add_executor_job(self._lue_sync, kk)
 
     # ── kirjaus ──
+    def _sopimus(self, tunnus):
+        """Mittarin sopimus: historiamittarilla oma (se voi olla toisesta paikasta), muilla kodin."""
+        return (self.historia.get(tunnus) or {}).get("sopimus") or self.sopimus
+
     def _hinnoittele(self, r, nyt):
         if r.get("laji") == "vartti" and r.get("h") is None:
-            r["h"] = K.hinta_vartille(r["t"], self.hinnat, self.sopimus, nyt, tunti=r.get("tark") == "tunti")
+            r["h"] = K.hinta_vartille(r["t"], self.hinnat, self._sopimus(r["m"]), nyt, tunti=r.get("tark") == "tunti")
         return r
 
     async def _tila(self, tapahtuma):
@@ -185,15 +220,19 @@ class LatausKirja:
         nyt = time.time()
         try:
             await self._lue_mittarit(nyt)
-            await self._taydenna(nyt)
+            async with self._lukko:
+                await self._taydenna(nyt)
         except Exception:  # noqa: BLE001 — kirjan ylläpito ei saa kaataa integraatiota; seuraava kierros yrittää uudelleen
             _LOGGER.exception("latauskirjan kierros kaatui")
 
-    async def _taydenna(self, nyt):
-        """Kuluva ja edellinen kuukausi: hinta varteille, joilta se puuttuu, ja lukko päättyneelle kuukaudelle, kun mitään ei puutu."""
+    async def _taydenna(self, nyt, kuukaudet=(), toimitus=None):
+        """Kuluva ja edellinen kuukausi: hinta varteille, joilta se puuttuu, ja lukko päättyneelle kuukaudelle, kun mitään ei puutu.
+        `kuukaudet` = lisäksi nämä (vanhan kuukauden haku tai hinnat). `toimitus` = juuri toimitetut hinnat: vanhat hinnat eivät jää varastoon, ja
+        kirjatusta hinnasta eroava hinta merkitään eroksi."""
         tama = K.kuukausi(nyt)
         edellinen = K.kuukausi(K.kuun_rajat(tama)[0] - 1)
-        for kk in (edellinen, tama):
+        hinnat = {**self.hinnat, **{t: h for t, h in (toimitus or {}).items() if t not in self.hinnat}}
+        for kk in sorted({edellinen, tama, *kuukaudet}):
             tietueet = await self._lue(kk)
             if not tietueet:
                 continue
@@ -201,9 +240,10 @@ class LatausKirja:
             uudet = []
             for v in k["vartit"]:
                 if v.get("h") is None:
-                    h = K.hinta_vartille(v["t"], self.hinnat, self.sopimus, nyt, tunti=v.get("tark") == "tunti")
+                    h = K.hinta_vartille(v["t"], hinnat, self._sopimus(v["m"]), nyt, tunti=v.get("tark") == "tunti")
                     if h:
                         uudet.append({"laji": "hinta", "t": v["t"], "m": v["m"], "h": h})
+            uudet += K.hintaerot(k, toimitus or {}, nyt)
             await self._lisaa(uudet)
             if uudet:
                 k = K.kokoa(tietueet + uudet)
@@ -234,8 +274,23 @@ class LatausKirja:
             for tunnus in list(self.viime):   # vaihtunut entiteetti: vanha lukema ei kelpaa uuden mittarin pohjaksi
                 if tunnus not in uudet or uudet[tunnus]["entiteetti"] != (self.mittarit.get(tunnus) or {}).get("entiteetti"):
                     self.viime.pop(tunnus, None)
+            for tunnus in uudet:
+                if tunnus not in self.mittarit or uudet[tunnus]["entiteetti"] != self.mittarit[tunnus]["entiteetti"]:
+                    self.liitetty[tunnus] = int(time.time())
+            self.liitetty = {t: x for t, x in self.liitetty.items() if t in uudet}
             self.mittarit = uudet
             self._kuuntele()
+        if "historia" in tiedot:   # koko luettelo kerralla; poistettu mittari ei poista sen rivejä
+            lista = tiedot.get("historia")
+            if not isinstance(lista, list) or len(lista) > MITTAREITA_MAX:
+                raise KirjaVirhe("mittarit_ei_kelpaa")
+            uudet = {}
+            for m in lista:
+                tunnus = str((m or {}).get("tunnus") or "")
+                if not TUNNUS_RE.match(tunnus) or tunnus in uudet or tunnus in self.mittarit:
+                    raise KirjaVirhe("mittari_ei_kelpaa")
+                uudet[tunnus] = {"nimi": str(m.get("nimi") or "")[:60], "sopimus": kelpo_sopimus(m["sopimus"]) if m.get("sopimus") else None}
+            self.historia = uudet
         if "sopimus" in tiedot:
             self.sopimus = kelpo_sopimus(tiedot.get("sopimus"))
         await self._tallenna()
@@ -247,49 +302,93 @@ class LatausKirja:
         hv = self.hass.data.get("klevra_hinnat")
         return hv.v.hinnat if hv is not None else {}
 
-    async def hintoja_tuli(self):
-        await self._taydenna(time.time())
+    async def hintoja_tuli(self, toimitus):
+        """Hintavaraston toimitus {vartin alku: snt}, myös vanhat ja jo tallessa olleet."""
+        async with self._lukko:
+            await self._taydenna(time.time(), {K.kuukausi(t) for t in toimitus}, toimitus)
 
-    async def kuu(self, tiedot):
-        """{kuukausi: 'YYYY-MM', mittarit?: [tunnus], palauta?: true} → kuun_vastaus. `mittarit` rajaa vastauksen: pois jätetystä ei palauteta mitään.
-        `palauta`: mittarille, jolla ei ole kuukaudelta yhtään riviä, rivit rakennetaan HA:n tuntitilastoista (vain luku) ja lisätään kirjaan
-        tunnin tarkkuudella. Kerran: seuraava haku lukee ne kirjasta."""
-        tiedot = tiedot or {}
+    @staticmethod
+    def _kuukausi(tiedot):
         kk = str(tiedot.get("kuukausi") or "")
         if not re.match(r"^\d{4}-\d{2}$", kk):
             raise KirjaVirhe("kuukausi_ei_kelpaa")
         try:
-            alku, loppu = K.kuun_rajat(kk)
+            return kk, *K.kuun_rajat(kk)
         except ValueError:
             raise KirjaVirhe("kuukausi_ei_kelpaa") from None
+
+    async def kuu(self, tiedot):
+        """{kuukausi: 'YYYY-MM', mittarit?: [tunnus], palauta?: true, uudelleen?: true} → kuun_vastaus. `mittarit` rajaa vastauksen: pois jätetystä ei palauteta mitään.
+        `palauta`: rivit ennen kirjan alkua rakennetaan HA:n tuntitilastoista (vain luku) ja lisätään kirjaan tunnin tarkkuudella. Kerran: seuraava haku
+        lukee ne kirjasta. `uudelleen`: marginaali, siirto ja vero korjatusta sopimuksesta; pörssihinta ei muutu, ja korjaus jää näkyviin."""
+        tiedot = tiedot or {}
+        kk, alku, loppu = self._kuukausi(tiedot)
         rajaus = tiedot.get("mittarit")
         if rajaus is not None and (not isinstance(rajaus, list) or any(not TUNNUS_RE.match(str(m)) for m in rajaus)):
             raise KirjaVirhe("mittarit_ei_kelpaa")
         nyt = time.time()
-        tietueet = await self._lue(kk)
-        palautettu = []
-        if tiedot.get("palauta") is True and alku < nyt:
-            # Palautus kerran mittaria kohden: kuukaudelle, jolta kirja puuttuu kokonaan, tai kuun alulle ennen kirjan ensimmäistä riviä
-            # (tammikuun alku ennen lisäosan päivitystä). Jo palautettu mittari ohitetaan: ei tuplia.
-            palautetut = {r.get("m") for r in tietueet if r.get("lahde") == "palautettu" or r.get("laji") == "palautus"}
-            for tunnus, m in self.mittarit.items():
-                if tunnus in palautetut or (rajaus is not None and tunnus not in rajaus):
-                    continue
-                omat = [r["t"] for r in tietueet if r.get("m") == tunnus and r.get("laji") in ("vartti", "aukko")]
-                ennen = min(omat) if omat else None
-                uudet = K.tunneista(await self._tuntitilasto(m["entiteetti"], alku, min(loppu, nyt, ennen or loppu)), tunnus, kk, ennen=ennen)
-                uudet.append({"laji": "palautus", "t": alku, "m": tunnus, "kuukausi": kk, "asti": ennen, "aika": int(nyt)})   # merkintä: tämä mittari on käsitelty
-                for r in uudet:
-                    r["lahde"] = "palautettu"
-                    self._hinnoittele(r, nyt)
+        async with self._lukko:
+            if tiedot.get("palauta") is True and alku < nyt:
+                await self._palauta(kk, alku, loppu, nyt, rajaus)
+            await self._taydenna(nyt, {kk})
+            tietueet = await self._lue(kk)
+            if tiedot.get("uudelleen") is True:
+                uudet = K.hinnoittele_uudelleen(K.kokoa(tietueet), self._sopimus, nyt, "käyttäjä korjasi sopimuksen")
                 await self._lisaa(uudet)
                 tietueet += uudet
-                if len(uudet) > 1:
-                    palautettu.append(tunnus)
-        v = K.kuun_vastaus(tietueet, kk, nyt, mittarit=rajaus, nimet={t: m.get("nimi") or "" for t, m in self.mittarit.items()})
-        if palautettu or any(x.get("lahde") == "palautettu" for x in v["vartit"]):
-            v["lahde"] = "palautettu"
+        v = K.kuun_vastaus(tietueet, kk, nyt, mittarit=rajaus, nimet={t: m.get("nimi") or "" for t, m in {**self.mittarit, **self.historia}.items()},
+                           liitetty=self.liitetty, historia=set(self.historia))
+        lahteet = {x.get("lahde") for x in v["vartit"]}
+        if lahteet & {"tuotu", "palautettu"}:
+            v["lahde"] = "tuotu" if "tuotu" in lahteet else "palautettu"
         return v
+
+    async def _palauta(self, kk, alku, loppu, nyt, rajaus):
+        """Palautus kerran mittaria kohden: kuukaudelle, jolta kirja puuttuu kokonaan, tai kuun alulle ennen kirjan ensimmäistä riviä
+        (tammikuun alku ennen lisäosan päivitystä). Jo palautettu mittari ohitetaan: ei tuplia."""
+        tietueet = await self._lue(kk)
+        palautetut = {r.get("m") for r in tietueet if r.get("laji") == "palautus"}
+        for tunnus, m in self.mittarit.items():
+            if tunnus in palautetut or (rajaus is not None and tunnus not in rajaus):
+                continue
+            omat = [r["t"] for r in tietueet if r.get("m") == tunnus and r.get("laji") in ("vartti", "aukko")]
+            ennen = min(omat) if omat else None
+            # kaksi vuorokautta ennen kuun alkua: kuun vaihteen yli ulottuva katko näkyy katkona eikä yhden tunnin latauksena
+            pisteet = await self._tuntitilasto(m["entiteetti"], alku - 2 * 86400, min(loppu, nyt, ennen or loppu))
+            uudet = K.tunneista(pisteet, tunnus, kk, ennen=ennen)
+            a, b = K.tilaston_vali(pisteet, kk, ennen)
+            uudet.append({"laji": "palautus", "t": alku, "m": tunnus, "kuukausi": kk, "a": a, "b": b, "asti": ennen, "aika": int(nyt)})
+            for r in uudet:
+                r["lahde"] = "palautettu"
+                self._hinnoittele(r, nyt)
+            await self._lisaa(uudet)
+
+    async def tuonti(self, tiedot):
+        """{kuukausi, mittari, lahde: shelly_pilvi|shelly_csv, tunnit: [[tunnin alku epoch s, kWh]]} → {tuotu, ohitettu, kwh}. Releen omat tunnit ajalta, jolta
+        kotona ei ole mittausta. Vain tunnit, joilta kirjassa ei ole mitään; rivi kertoo lähteensä."""
+        tiedot = tiedot or {}
+        kk, _, _ = self._kuukausi(tiedot)
+        tunnus, lahde, tunnit = str(tiedot.get("mittari") or ""), tiedot.get("lahde"), tiedot.get("tunnit")
+        muut = tiedot.get("muut") or []
+        if tunnus not in self.mittarit and tunnus not in self.historia:
+            raise KirjaVirhe("mittaria_ei_loydy")
+        if not isinstance(muut, list) or len(muut) > 2 * MITTAREITA_MAX or any(not TUNNUS_RE.match(str(m)) for m in muut):
+            raise KirjaVirhe("mittarit_ei_kelpaa")
+        if lahde not in ("shelly_pilvi", "shelly_csv") or not isinstance(tunnit, list) or not 0 < len(tunnit) <= TUNTEJA_MAX:
+            raise KirjaVirhe("tunnit_ei_kelpaa")
+        for x in tunnit:
+            if (not isinstance(x, list) or len(x) != 2 or isinstance(x[0], bool) or not isinstance(x[0], int) or x[0] % 3600 or isinstance(x[1], bool)
+                    or not isinstance(x[1], (int, float)) or not 0 <= x[1] <= K.TEHO_MAX_KW):
+                raise KirjaVirhe("tunnit_ei_kelpaa")
+        if len({x[0] for x in tunnit}) != len(tunnit):
+            raise KirjaVirhe("tunnit_ei_kelpaa")
+        nyt = time.time()
+        async with self._lukko:
+            # HA:n tilasto ensin: se on sama mittari kotona luettuna, ja tuonti täyttää vain sitä vanhemmat tunnit
+            await self._palauta(kk, *K.kuun_rajat(kk), nyt, [tunnus, *muut])
+            uudet, tulos = K.tuontitietueet(K.kokoa(await self._lue(kk)), kk, nyt, tunnus, tunnit, lahde, self.liitetty, muut)
+            await self._lisaa([self._hinnoittele(r, nyt) for r in uudet])
+        return tulos
 
     async def _tuntitilasto(self, eid, alku, loppu):
         """HA:n pitkät tuntitilastot (eivät vanhene): [{t, muutos kWh | None}]. Vain luku."""
@@ -310,24 +409,36 @@ class LatausKirja:
         return ulos
 
     async def korjaus(self, tiedot):
-        """{t, mittari, kentta: ajoneuvo|maksaja, arvo, syy?} → korjaus-tietue. Alkuperäinen vartti säilyy; korjaus jää näkyviin."""
+        """{t, mittari, kentta: ajoneuvo|maksaja, arvo, syy?, kohteet?: [{t, mittari}]} → korjaus-tietue jokaiselle. Alkuperäinen vartti säilyy; korjaus jää näkyviin.
+        Kaikki tai ei mitään: jos yksikin kohde puuttuu, mitään ei kirjata."""
         tiedot = tiedot or {}
-        tunnus, kentta = str(tiedot.get("mittari") or ""), tiedot.get("kentta")
-        try:
-            t = int(tiedot.get("t"))
-        except (TypeError, ValueError):
-            raise KirjaVirhe("korjaus_ei_kelpaa") from None
-        arvo = tiedot.get("arvo")
-        if not TUNNUS_RE.match(tunnus) or kentta not in ("ajoneuvo", "maksaja") or (arvo is not None and not re.match(r"^[A-Za-z0-9_:-]{1,40}$", str(arvo))):
+        kentta, arvo = tiedot.get("kentta"), tiedot.get("arvo")
+        kohteet = tiedot.get("kohteet") or [{"t": tiedot.get("t"), "mittari": tiedot.get("mittari")}]
+        if (not isinstance(kohteet, list) or len(kohteet) > KOHTEITA_MAX or kentta not in ("ajoneuvo", "maksaja")
+                or (arvo is not None and not re.match(r"^[A-Za-z0-9_:-]{1,40}$", str(arvo)))):
             raise KirjaVirhe("korjaus_ei_kelpaa")
-        k = K.kokoa(await self._lue(K.kuukausi(t)))
-        vanha = next((v for v in k["vartit"] if v["m"] == tunnus and v["t"] == t), None)
-        if vanha is None:
-            raise KirjaVirhe("varttia_ei_loydy")
-        r = {"laji": "korjaus", "t": t, "m": tunnus, "kentta": kentta, "ennen": vanha.get(kentta), "jalkeen": arvo, "syy": str(tiedot.get("syy") or "")[:120], "aika": int(time.time())}
-        await self._lisaa([r])
-        return {"korjaus": r}
+        uudet, kuut = [], {}
+        async with self._lukko:
+            for x in kohteet:
+                tunnus = str((x or {}).get("mittari") or "")
+                try:
+                    t = int((x or {}).get("t"))
+                except (TypeError, ValueError):
+                    raise KirjaVirhe("korjaus_ei_kelpaa") from None
+                if not TUNNUS_RE.match(tunnus):
+                    raise KirjaVirhe("korjaus_ei_kelpaa")
+                kk = K.kuukausi(t)
+                if kk not in kuut:
+                    kuut[kk] = {(v["m"], v["t"]): v for v in K.kokoa(await self._lue(kk))["vartit"]}
+                vanha = kuut[kk].get((tunnus, t))
+                if vanha is None:
+                    raise KirjaVirhe("varttia_ei_loydy")
+                uudet.append({"laji": "korjaus", "t": t, "m": tunnus, "kentta": kentta, "ennen": vanha.get(kentta), "jalkeen": arvo,
+                              "syy": str(tiedot.get("syy") or "")[:120], "aika": int(time.time())})
+            await self._lisaa(uudet)
+        return {"korjaus": uudet[0], "korjauksia": len(uudet)}
 
     def kuvaus(self):
         return {"mittarit": [{"tunnus": t, **m} for t, m in self.mittarit.items()], "sopimus": self.sopimus,
+                "historia": [{"tunnus": t, "nimi": m["nimi"]} for t, m in self.historia.items()],
                 "hintoja": len(self.hinnat), "hinnat_asti": max(self.hinnat) if self.hinnat else None}
