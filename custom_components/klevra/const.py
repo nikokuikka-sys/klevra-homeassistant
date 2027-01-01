@@ -499,6 +499,7 @@ HUONEEN_VALOT_OHITA_MAX = 50   # huoneen_valot: Varttivahdin ohitettavien valoje
 #   · Pörssiohjaus kotona: lämmityksen ja käyttöveden jaksot lasketaan ja ajetaan kodin hintavarastosta; hintaennuste vain alustavaan suunnitelmaan.
 #     Auton latauksen suunnitelma lasketaan kotona, eikä se ohjaa laturia. Kodinkoneen ajastus kotona ei ole vielä käytössä (nimeä `kone_kotona` ei ilmoiteta).
 #   · Kuormanhallinta: kasvava paluuviive. Jos lataus pysähtyy heti oman paluun jälkeen, seuraava paluu on 5, 10, 20 ja enintään 30 minuutin päästä.
+#   · Käyttövesi: aikataulu ei sammuta varaajaa. Pois-tunneilla ja valmiudessa pidetään 55 °C. Käyttäjän itse sammuttamaan varaajaan ei kosketa.
 # 1.187.0 (1.1.2027, HALLINTA 138 ennallaan, palvelin tunnistaa uudet toiminnot nimistä `ominaisuudet`).
 #   · Kuormanhallinta: asetukset eivät vanhene, kun palvelimesta ei kuulu (Niko 1.1.2027: ohjaus kotona). Palvelimen palattua ne vanhenevat kuten ennen,
 #     ellei se uusi niitä viidessä minuutissa. Kotona asetukset saa pois palvelulla `klevra.kuorma_pois`. Laitteen edellä oleva kello ei enää hylkää asetuksia.
