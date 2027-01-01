@@ -101,7 +101,7 @@ class PorssiHallinta:
             [{"alku": t, "snt": round(x, 3), "ennuste": True} for t, x in sorted(viikko.items()) if t not in th]
         if ennuste:
             for r in k["saannot"]:
-                r["alustava"] = P.alustava(self.p.saannot[r["entity_id"]], th, ennuste, nyt)
+                r["alustava"] = P.alustava(self.p.saannot[r["entity_id"]], th, ennuste, nyt, laite_max=self.p.laite_max.get(r["entity_id"]))
         return k
 
 
