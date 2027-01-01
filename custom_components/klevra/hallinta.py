@@ -3189,6 +3189,60 @@ class Hallinta:
     async def _lataus_aikataulu_tila(self, _tiedot):
         return self._lataus_olio().kuvaus()
 
+    # ── 📒 Latauskirja (HALLINTA 142, latauskirja.py ja latauskirja_ha.py): laturin mittarin varttikirja kotona ──
+
+    def _latauskirja_olio(self):
+        o = self.hass.data.get("klevra_latauskirja")
+        if o is None:
+            raise Hylatty("latauskirja_ei_kaytossa")
+        return o
+
+    async def _latauskirja_tee(self, teko):
+        from .latauskirja_ha import KirjaVirhe
+
+        try:
+            return await teko(self._latauskirja_olio())
+        except KirjaVirhe as e:
+            raise Hylatty(str(e)) from None
+
+    async def _latauskirja_aseta(self, tiedot):
+        """Kirjan mittarit ja sopimuksen hinnan osat. Ei komentoja laitteille. Mittarin pitää olla jaettu Klevraan."""
+        for m in (tiedot or {}).get("mittarit") or []:
+            eid = str((m or {}).get("entiteetti") or "")
+            if self.jaettu is not None and eid and not self.jaettu(eid):
+                raise Hylatty("laite_ei_jaettu")
+        return {"latauskirja": await self._latauskirja_tee(lambda o: o.aseta(tiedot))}
+
+    async def _hinnat_aseta(self, tiedot):
+        """💶 Pörssihinnat kodin yhteiseen hintavarastoon (hintavarasto.py): varttihinnat snt/kWh sis. alv. Koti ei hae hintoja itse."""
+        from .hintavarasto import HintaVirhe
+
+        o = self.hass.data.get("klevra_hinnat")
+        if o is None:
+            raise Hylatty("hinnat_ei_kaytossa")
+        try:
+            return {"hinnat": await o.aseta(tiedot)}
+        except HintaVirhe as e:
+            raise Hylatty(str(e)) from None
+
+    async def _hinnat_tila(self, _tiedot):
+        o = self.hass.data.get("klevra_hinnat")
+        if o is None:
+            raise Hylatty("hinnat_ei_kaytossa")
+        return {"hinnat": o.tila()}
+
+    async def _latauskirja_kuu(self, tiedot):
+        """Kuukauden vartit, aukot ja tila. `mittarit` rajaa vastauksen; `palauta` rakentaa puuttuvan kuukauden HA:n tuntitilastoista."""
+        return {"latauskirja_kuu": await self._latauskirja_tee(lambda o: o.kuu(tiedot))}
+
+    async def _latauskirja_tuonti(self, tiedot):
+        """Releen omat tunnit ajalta ennen Home Assistantia (Shelly). Vain tunnit, joilta kirjassa ei ole mitään. Ei komentoja laitteille."""
+        return {"latauskirja_tuonti": await self._latauskirja_tee(lambda o: o.tuonti(tiedot))}
+
+    async def _latauskirja_korjaus(self, tiedot):
+        """Ajoneuvo tai maksaja vartille. Lisätään korjauksena; alkuperäinen rivi säilyy."""
+        return {"latauskirja_korjaus": await self._latauskirja_tee(lambda o: o.korjaus(tiedot))}
+
     # ── 🧊 Suojatut laitteet (HALLINTA 127, suojatut.py) ──
 
     def _suojatut_olio(self):
