@@ -76,7 +76,7 @@ def test_avain_lahtee_palvelimelle():
 
     koodi = (Path(__file__).resolve().parent.parent / "custom_components" / "klevra" / "__init__.py").read_text()
     runko = koodi.split("def _lisaosa_tiedot")[1].split("\n\n\n")[0]
-    ns = {"LISAOSA_VERSIO": "1", "HALLINTA_VERSIO": 1, "_KAYNNISTETTY": 0}
+    ns = {"LISAOSA_VERSIO": "1", "HALLINTA_VERSIO": 1, "_KAYNNISTETTY": 0, "OMINAISUUDET": ()}
     exec("def _lisaosa_tiedot" + runko, ns)
     hass, _ = _hass()
     assert "lomakeavain" not in ns["_lisaosa_tiedot"](hass)
