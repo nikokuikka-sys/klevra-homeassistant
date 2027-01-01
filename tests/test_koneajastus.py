@@ -604,6 +604,90 @@ def test_lataus_kaatuu(monkeypatch, tmp_path):
     assert t.kellot() == [_kello(t.a + H)] and t.tila()["kello"] == _kello(t.a + H) and t.o.ilmoitukset == [] and not t.o.k.aikeet
 
 
+def _talo_jumissa(monkeypatch, tmp_path):
+    """Hetket vähintään 2 h päässä, hinnat siirtävät käynnistyksen 1 → 5 tunnista, ja lataus odottaa `avaa`-merkkiä."""
+    t = Talo(monkeypatch, tmp_path)
+    t.a += 2 * H
+    t.ker.h.clear()
+    t.ker.h.update(th(t.a, [20, 5, 5, 20, 20]))
+    t.aseta()
+    _jumi(t, monkeypatch)
+    t.ker.h.update(th(t.a + 5 * H, [1] * 3))
+    return t
+
+
+@pytest.mark.parametrize("teko", ["poista", "muokkaa"])
+def test_kayttaja_poistaa_latauksen_jumittaessa(monkeypatch, tmp_path, teko):
+    """🔴 K2-B: Home Assistantin oma näkymä kirjoittaa tiedostoa ilman Klevran lukkoa. Poistettu tai muutettu ajastus ei palaa, eikä siitä ilmoiteta."""
+    t = _talo_jumissa(monkeypatch, tmp_path)
+    muutettu = []
+
+    async def kulku():
+        t.avaa = asyncio.Event()
+        kello = t.h._lataa_automaatiot
+
+        async def lataa():
+            if not muutettu:                                             # käyttäjä ehtii väliin, kun Klevra odottaa latausta
+                muutettu.append([] if teko == "poista" else [{**r, "alias": "Oma"} for r in t.rivit()])
+                t.tiedosto.write_text(t.yaml.safe_dump(muutettu[0]))
+            await kello()
+        t.h._lataa_automaatiot = lataa
+        await asyncio.wait_for(t.o.hinnat_muuttui(), 2)
+        assert t.rivit() == muutettu[0] and not t.o.k.a and not t.o.k.aikeet
+        t.ker.nyt = t.a + 9 * H
+        t.avaa.set()
+        await t.h.hass.data["klevra_kone_lataus"]
+    aja(kulku())
+    assert t.rivit() == muutettu[0] and t.ladattu == t.kellot() and t.o.ilmoitukset == [] and t.tila() is None
+
+
+@pytest.mark.parametrize("nimi, tunti, laukesi, tila, ilmoitus", [
+    ("ei käynnistynyt", 2, None, "on", True), ("vanha ajo viikolta", 2, -7 * 24, "on", True), ("käynnistyi", 2, 1, "on", False), ("hetki vielä edessä", 0, None, "on", False),
+    ("käyttäjä sammutti", 2, None, "off", False), ("tila tuntematon", 2, None, "unavailable", False), ("automaatio puuttuu", 2, None, None, False)])
+def test_myohainen_lataus_kertoo_jos_kone_ei_kaynnistynyt(monkeypatch, tmp_path, nimi, tunti, laukesi, tila, ilmoitus):
+    """🔴 Ilmoitus vain, kun varmasti tiedetään: hetki on ohi, automaatio on ennallaan ja päällä eikä se ole lauennut."""
+    from datetime import datetime, timezone
+    t = _talo_jumissa(monkeypatch, tmp_path)
+
+    async def kulku():
+        t.avaa = asyncio.Event()
+        await asyncio.wait_for(t.o.hinnat_muuttui(), 2)
+        assert t.kellot() == [_kello(t.a + H)]
+        a = {"id": "klevra_kpesukone", "last_triggered": None if laukesi is None else datetime.fromtimestamp(t.a + laukesi * H, timezone.utc)}
+        if laukesi == 1:
+            a["last_triggered"] = a["last_triggered"].isoformat()          # molemmat muodot kelpaavat
+        t.h.hass.states.async_all = lambda d=None: [] if tila is None else [types.SimpleNamespace(entity_id="automation.x", state=tila, attributes=a)]
+        t.ker.nyt = t.a + tunti * H
+        t.avaa.set()
+        await t.h.hass.data["klevra_kone_lataus"]
+    aja(kulku())
+    i = [x for x in t.o.ilmoitukset if x["laji"] == "kone_ei_kaynnistynyt"]
+    assert len(i) == (1 if ilmoitus else 0), nimi
+    if ilmoitus:
+        k = _kello(t.a + H)
+        assert i[0]["kello"] == k and i[0]["tunnus"] == "kpesukone" and i[0]["teksti"] == f"Kone ei käynnistynyt klo {int(k[:2])}.{k[3:]}. Käynnistä se itse tai ajasta uudelleen."
+        aja(t.o.hinnat_muuttui())
+        assert len(t.o.ilmoitukset) == 1                                  # kerran
+
+
+@pytest.mark.parametrize("nakyy", [lambda n: n < 2, lambda n: n >= 2])
+def test_laukesi_viimeisen_latauksen_tienoilla(monkeypatch, tmp_path, nakyy):
+    """Kone käynnistyi, mutta viimeinen lataus hukkasi laukaisun ajan, tai kone käynnistyi vasta sen aikana: ei väärää ilmoitusta."""
+    t = _talo_jumissa(monkeypatch, tmp_path)
+
+    async def kulku():
+        t.avaa = asyncio.Event()
+        await asyncio.wait_for(t.o.hinnat_muuttui(), 2)
+        from datetime import datetime, timezone
+        t.h.hass.states.async_all = lambda d=None: [types.SimpleNamespace(entity_id="automation.x", state="on", attributes={"id": "klevra_kpesukone", "last_triggered": datetime.fromtimestamp(t.a + H, timezone.utc) if nakyy(t.latauksia) else None})]
+        t.ker.nyt = t.a + 2 * H
+        t.avaa.set()
+        await t.h.hass.data["klevra_kone_lataus"]
+        assert t.latauksia == 2
+    aja(kulku())
+    assert t.o.ilmoitukset == []
+
+
 @pytest.mark.parametrize("myohassa", [False, True])
 def test_kirjoitus_ei_palaa(monkeypatch, tmp_path, myohassa):
     """Levy jumissa: odotus päättyy, aie jää, ja tiedosto ratkaisee, kun kirjoitus päättyy. 🔴 Jos vanha hetki ehti mennä, uusi ei jää tiedostoon."""
