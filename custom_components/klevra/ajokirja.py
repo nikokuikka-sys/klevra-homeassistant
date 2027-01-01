@@ -121,6 +121,23 @@ def riisu_paikat(rivit, t0, t1):
     return ulos, n
 
 
+def riisu_merkinnat(tietueet, ajo_id, matkat=()):
+    """Kun työajo vaihdetaan omaksi: ajon aiemmista merkinnöistä poistetaan tarkoitus, paikat ja reitti, ja ajoa koskevien päivärahavastausten kohde.
+    Riville jää vain se, että merkintä on ollut (ajo, kuukausi, aika, `riisuttu`): korjausten määrä ja lukkojen versiot pysyvät oikeina.
+    🔴 Lukko ei säilytä sisältöä, vain version ja tarkisteen. Lukitun version sisältö on käyttäjän silloin tekemässä tiedostossa, ei kotona.
+    Palauttaa (uudet tietueet, montako muuttui)."""
+    ulos, n = [], 0
+    for r in tietueet:
+        if r.get("laji") == "merkinta" and r.get("ajo") == ajo_id and r.get("tyyppi") == "tyo" and not r.get("riisuttu"):
+            r = {"laji": "merkinta", "ajo": r["ajo"], "kk": r.get("kk"), "tyyppi": "tyo", "aika": r.get("aika"), "riisuttu": True}
+            n += 1
+        elif r.get("laji") == "paivaraha" and r.get("matka") in matkat and r.get("kohde") is not None:
+            r = {**r, "kohde": None}
+            n += 1
+        ulos.append(r)
+    return ulos, n
+
+
 # ── ajot lukemista ──
 
 def _tunnus(la):

@@ -337,6 +337,10 @@ def test_jasenen_kielto_paikoille_vaikuttaa_heti_eika_omistaja_kumoa(tmp_path, m
         await _hav(k, kello, 20, 48230.0, "home")
         toisen = await k.paikat_kielto({"auto": "auto1", "antaja": B, "kielto": False})  # toinen jäsen ei voi purkaa A:n kieltoa
         tila = await k.tila({})
+        ennen = json.dumps(VARASTOT, sort_keys=True)
+        kysy_a = await k.paikat_kielto({"auto": "auto1", "antaja": A, "kysy": True})        # kysely ei muuta mitään ja kertoo vain oman kiellon
+        kysy_b = await k.paikat_kielto({"auto": "auto1", "antaja": B, "kysy": True})
+        assert kysy_a["oma_kielto"] is True and kysy_b["oma_kielto"] is False and json.dumps(VARASTOT, sort_keys=True) == ennen
         oma = await k.paikat_kielto({"auto": "auto1", "antaja": A, "kielto": False})     # A purkaa omansa
         await _hav(k, kello, 30, 48240.0, "Honkala")
         return eka, toisen, tila, oma
@@ -382,3 +386,30 @@ def test_paivarahat_vain_kaytossa_olevasta_kirjasta_ja_vastaus_tallentuu_kirjaan
     assert kolmas["tyopaikka"] == "Honkala" and kolmas["matkat"] == []                   # kodin ja varsinaisen työpaikan väliset ajot eivät ole työmatka
     kirja = [json.loads(r) for r in (tmp_path / "klevra_ajokirja" / "auto1" / "kirja.jsonl").read_text().splitlines()]
     assert [r["laji"] for r in kirja] == ["kaytto", "paivaraha", "paivaraha", "tyopaikka"] and "Ei tallennu" not in json.dumps(kirja)
+
+
+def test_tyoajo_omaksi_poistaa_vanhan_merkinnan_sisallon_kodin_tiedostosta(tmp_path, monkeypatch):
+    VARASTOT.clear()
+    hass, kello = Hass(tmp_path), [T]
+
+    async def kulku():
+        k = await _kirja(hass, kello, monkeypatch)
+        await k.aseta({"autot": [AUTO]})
+        await _paiva(k, kello)
+        await k.kayttoon({"auto": "auto1", "alkaen": "2026-12"})
+        kuu = await k.kuu({"auto": "auto1", "kuukausi": "2026-12"})
+        a, b = kuu["ajot"][0]["id"], kuu["ajot"][1]["id"]
+        await k.merkitse({"auto": "auto1", "kuukausi": "2026-12", "ajo": a, "tyyppi": "tyo", "tarkoitus": "Salainen asiakas", "maaranpaa": "Salapaja", "reitti": "Salatie"})
+        await k.merkitse({"auto": "auto1", "kuukausi": "2026-12", "ajo": b, "tyyppi": "tyo", "tarkoitus": "Paluu toimistolta"})
+        await k.paivaraha_vastaa({"auto": "auto1", "kuukausi": "2026-12", "matka": a, "tyomatka": True, "kohde": "Salakohde"})
+        return a, await k.merkitse({"auto": "auto1", "kuukausi": "2026-12", "ajo": a, "tyyppi": "oma"})
+
+    a, kuu = aja(kulku())
+    teksti = (tmp_path / "klevra_ajokirja" / "auto1" / "kirja.jsonl").read_text()
+    assert "Salainen" not in teksti and "Salapaja" not in teksti and "Salatie" not in teksti and "Salakohde" not in teksti
+    assert "Paluu toimistolta" in teksti                                                 # toisen ajon merkintään ei kosketa
+    kirja = [json.loads(r) for r in teksti.splitlines()]
+    vanha = [r for r in kirja if r["laji"] == "merkinta" and r["ajo"] == a]
+    assert [(r["tyyppi"], r.get("riisuttu")) for r in vanha] == [("tyo", True), ("oma", None)] and set(vanha[0]) == {"laji", "ajo", "kk", "tyyppi", "aika", "riisuttu"}
+    oma = next(x for x in kuu["ajot"] if x["id"] == a)
+    assert oma["tyyppi"] == "oma" and oma["korjauksia"] == 1 and "maaranpaa" not in oma  # korjaus näkyy korjauksena, sisältö ei

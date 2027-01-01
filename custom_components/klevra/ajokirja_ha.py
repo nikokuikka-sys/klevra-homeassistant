@@ -320,6 +320,12 @@ class AjoKirja:
             raise KirjaVirhe(str(e)) from None
         await self._ajo(self._lisaa_sync, auto, "kirja", [r])
         if r["tyyppi"] == "oma":
+            # 🔴 Omasta ajosta ei jää kotiin paikkoja eikä tarkoitusta: myös aiempi työajon merkintä ja matkan päivärahavastauksen kohde riisutaan tiedostosta.
+            from . import paivaraha as P
+            matkat = {m["ajot"][0] for m in P.matkat(v["ajot"], KOTI_PAIKKA, kirja["tyopaikka"]) if ajo_id in m["ajot"]}
+            uudet, n = K.riisu_merkinnat(await self._ajo(self._lue_sync, auto, "kirja"), ajo_id, matkat)
+            if n:
+                await self._ajo(self._korvaa_sync, auto, "kirja", uudet)
             for k in sorted({K.kuukausi(ajo["t0"]), K.kuukausi(ajo["t1"])}):
                 uudet, n = K.riisu_paikat(await self._ajo(self._lue_sync, auto, k), ajo["t0"], ajo["t1"])
                 if n:
@@ -382,6 +388,8 @@ class AjoKirja:
         laskema tiiviste (ei nimeä eikä sähköpostia). Kielto vaikuttaa heti ja tästä eteenpäin; omistajan asetus ei kumoa sitä."""
         auto = self._auto(tiedot)
         antaja = str((tiedot or {}).get("antaja") or "")
+        if ANTAJA_RE.match(antaja) and (tiedot or {}).get("kysy") is True:   # vain kysely: jäsenen sivu kertoo, onko hänen kieltonsa voimassa; mitään ei muuteta
+            return {"auto": auto, "paikat": self._paikat(auto), "oma_kielto": antaja in (self.autot[auto].get("kielto") or [])}
         if not ANTAJA_RE.match(antaja) or not isinstance((tiedot or {}).get("kielto"), bool):
             raise KirjaVirhe("kielto_ei_kelpaa")
         lista = [x for x in (self.autot[auto].get("kielto") or []) if x != antaja]
