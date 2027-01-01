@@ -192,10 +192,10 @@ async def test_sillan_hylatty_tunnus_kirjataan_ja_tunnin_jalkeen_asetukset_vanhe
 async def test_lisaosa_kertoo_ominaisuudet_nimilla_eika_nosta_numeroa(hass):
     """1.187.0: HALLINTA pysyy 138:ssa, koska 139:n toimintoja ei ole julkaistu. Palvelin tunnistaa uudet toiminnot nimistä."""
     from custom_components.klevra import _lisaosa_tiedot
-    from custom_components.klevra.const import HALLINTA_TOIMINNOT as TOIMINNOT, HALLINTA_VERSIO, OMINAISUUDET
+    from custom_components.klevra.const import HALLINTA_TOIMINNOT as TOIMINNOT, HALLINTA_VERSIO, LISAOSA_VERSIO, OMINAISUUDET
 
     t = _lisaosa_tiedot(hass)
-    assert t["hallinta"] == HALLINTA_VERSIO == 138 and t["versio"] == "1.187.0"
+    assert t["hallinta"] == HALLINTA_VERSIO == 138 and t["versio"] == LISAOSA_VERSIO
     assert t["ominaisuudet"] == list(OMINAISUUDET) and {"huonelammitys", "kuorma_katko", "kuorma_kello", "vahti_viat"} <= set(OMINAISUUDET)
     assert {"huonelammitys_tila", "huonelammitys_rele", "huonelammitys_huone", "huonelammitys_palaute"} <= set(TOIMINNOT)   # nimi ei valehtele
     assert "kaynnistystila" not in TOIMINNOT and "shelly_verkkokartta" not in TOIMINNOT                                      # 139 ja 141: ei tässä julkaisussa

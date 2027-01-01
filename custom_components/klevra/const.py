@@ -273,6 +273,10 @@ OMINAISUUDET = (
     "kuorma_katko",     # kuormanhallinnan asetukset eivät vanhene, kun palvelimesta ei kuulu; palvelun klevra.kuorma_pois (varattu numero 141)
     "kuorma_kello",     # kuorma_hallinta hyväksytään, vaikka laitteen kello on edellä (`kello_epaselva`)
     "vahti_viat",       # vahtilistan `viat`: laite, joka ei ole säännön mukaisessa tilassa tai ei vastaa
+    # ── 1.188.0 ──
+    "latauskirja",      # latauskirja_kuu, _aseta, _korjaus, _tuonti: laturin mittarin varttikirja kotona (varattu numero 142)
+    "hintavarasto",     # hinnat_aseta, hinnat_tila: pörssin varttihinnat kodin omassa varastossa
+    "polestar",         # auton kuusi tietoa peitettyinä, ei ohjausta; integraatio HACS_KATALOGIssa (autotiedot.py)
 )
 HUONEEN_VALOT_OHITA_MAX = 50   # huoneen_valot: Varttivahdin ohitettavien valojen enimmäismäärä
 # 1.125.0 (Home 4 #200): LK-diagnoosi vaihe D, rakenteen muoto ja nova-alustan kokeet (vain HTTP-koodit ja muoto).
@@ -482,6 +486,11 @@ HUONEEN_VALOT_OHITA_MAX = 50   # huoneen_valot: Varttivahdin ohitettavien valoje
 # 1.186.0 (31.12.2026, HALLINTA 138 ennallaan, palvelin tunnistaa toiminnon lisäosan versiosta). `talo_asetus` (vain omistaja): Valloxin tuloilman tavoite
 # (Kotona, Poissa, Tehostus), suodattimen vaihtopäivä ja ViCaren käyttöveden tavoite (55–60 °C). Kirjoitus luetaan takaisin laitteelta, enintään
 # 4 muutosta vuorokaudessa kohdetta kohden. Jos kone palauttaa vanhan suodatinpäivän (sähkö katkesi heti kuittauksen jälkeen), se kirjoitetaan uudelleen 10 min kuluttua.
+# 1.188.0 (1.1.2027, HALLINTA 138 ennallaan, uudet nimet `ominaisuudet`-luettelossa: latauskirja, hintavarasto, polestar).
+#   · Latauskirja: laturin mittarin varttikirja kotona, myös takautuvasti Home Assistantin tuntitilastoista ja releen omista tunneista.
+#   · Hintavarasto: pörssin varttihinnat kotona latauskirjalle, pörssiohjaukselle ja älylataukselle.
+#   · Polestar Home Assistantin kautta: kuusi lataustietoa vain nähtäväksi. Rekisteri- ja valmistenumero jäävät kotiin, eikä autoa ohjata Klevrasta.
+#   · Lisäyslomakkeiden kentät kulkevat kotiin lomakeavaimella.
 # 1.187.0 (1.1.2027, HALLINTA 138 ennallaan, palvelin tunnistaa uudet toiminnot nimistä `ominaisuudet`).
 #   · Kuormanhallinta: asetukset eivät vanhene, kun palvelimesta ei kuulu (Niko 1.1.2027: ohjaus kotona). Palvelimen palattua ne vanhenevat kuten ennen,
 #     ellei se uusi niitä viidessä minuutissa. Kotona asetukset saa pois palvelulla `klevra.kuorma_pois`. Laitteen edellä oleva kello ei enää hylkää asetuksia.
@@ -490,7 +499,7 @@ HUONEEN_VALOT_OHITA_MAX = 50   # huoneen_valot: Varttivahdin ohitettavien valoje
 #   · Kuormanhallinta: vienti verkkoon ei ole mittarivika. Pelkällä kokonaisteholla laturi pysyy pienimmällä virralla, jos koti voi syöttää verkkoon.
 #   · Vahdit: lista kertoo laitteen, joka ei totellut automaatiota tai ei vastaa (`viat`).
 #   · Huonelämmitys, vaihe 1: huoneiden lämmöt ja palaute «Miltä tuntuu?». Näyttää ja ehdottaa, ei ohjaa yhtään laitetta.
-LISAOSA_VERSIO = "1.187.0"
+LISAOSA_VERSIO = "1.188.0"
 #    HALLINTA 82 (Home 7, Home 1 18.12.2026; versionumero annetaan julkaisussa): lataus_aikataulu – laturin älylataus kotona
 #    (Shelly EVE01 HA:n kautta): virtaraja (number.*, A) ja latauskytkin (switch.*, SAMA laite) jaksoittain, enintään 6 h, palautus ja käsin-ohitus 2 h.
 #    HALLINTA 83 (Home 9, Home 1 18.12.2026; versionumero annetaan julkaisussa): ilmanvaihto_profiili – Valloxin profiili ajastimella (vallox.set_profile).
