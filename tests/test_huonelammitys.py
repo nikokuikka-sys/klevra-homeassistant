@@ -319,7 +319,7 @@ class _Hass:
         self.states = types.SimpleNamespace(get=lambda eid: tilat.get(eid))
 
 
-def _kaare(monkeypatch, tilat, pisteet=None, rikki=None):
+def _kaare(monkeypatch, tilat, pisteet=None, rikki=None, alustat=None):
     import asyncio
 
     tallessa = {}
@@ -341,6 +341,10 @@ def _kaare(monkeypatch, tilat, pisteet=None, rikki=None):
     for n in ("homeassistant", "homeassistant.helpers"):
         monkeypatch.setitem(sys.modules, n, types.ModuleType(n))
     monkeypatch.setitem(sys.modules, "homeassistant.helpers.storage", types.SimpleNamespace(Store=Store))
+    rekisteri = types.SimpleNamespace(async_get=lambda eid: types.SimpleNamespace(platform=(alustat or {}).get(eid)) if eid in (alustat or {}) else None)
+    er = types.SimpleNamespace(async_get=lambda hass: rekisteri)
+    monkeypatch.setitem(sys.modules, "homeassistant.helpers.entity_registry", er)
+    sys.modules["homeassistant.helpers"].entity_registry = er
 
     async def hae(hass, eid, jakso):
         assert jakso == "7pv"
@@ -391,20 +395,32 @@ PYYNTO = {"huoneet": [{"huone": "MH 2", "anturi": "sensor.mh2"}]}
 
 
 def test_vanha_lukema_ei_ole_nykyinen_lampo(monkeypatch):
-    """Anturi, joka ei ole raportoinut yli 3 tuntiin: ei yhteyttä, lämpö None, eikä palaute tallennu vanhalla lämmöllä. Muuttumaton mutta raportoiva anturi on tuore."""
-    for tila, odotus in ((_Tila("22.9", ika_s=60), ("mitattu", 22.9)), (_Tila("22.9", ika_s=4 * 3600), ("ei_yhteytta", None)), (_Tila("22.9", raportoitu=False), ("ei_yhteytta", None))):
-        o, tallessa, aja, _ = _kaare(monkeypatch, {"sensor.mh2": tila})
+    """Näytön raja kuten palvelimella: paikallinen radio 12 h, muu 3 h. Palautteen lämpö vain enintään 3 h vanhasta lukemasta, muuten palaute ilman lämpöä.
+    Muuttumaton mutta raportoiva anturi on tuore (last_reported). Ikä tuntematon → ei esitetä tuoreena."""
+    H3, H13 = 3 * 3600, 13 * 3600
+    tapaukset = (   # (integraatio, ikä s, raportoitu, näytön odotus, palautteen lämpö)
+        ("bthome", 60, True, ("mitattu", 22.9), 22.9), ("bthome", H3 + 600, True, ("ei_yhteytta", None), None), ("zha", H3 + 600, True, ("mitattu", 22.9), None),
+        ("zha", H13, True, ("ei_yhteytta", None), None), (None, H3 + 600, True, ("ei_yhteytta", None), None), ("zwave_js", 60, False, ("ei_yhteytta", None), None))
+    for alusta, ika, raportoitu, odotus, palautteen in tapaukset:
+        o, tallessa, aja, _ = _kaare(monkeypatch, {"sensor.mh2": _Tila("22.9", ika_s=ika, raportoitu=raportoitu)}, alustat={"sensor.mh2": alusta} if alusta else None)
         h = aja(o.tila(PYYNTO))["huoneet"][0]
-        assert (h["tila"], h["lampo_c"]) == odotus
-        assert aja(o.palaute({"huone": "MH 2", "laji": "kuuma"}))["ok"] is True
-        assert tallessa["klevra.huonelammitys"]["palautteet"][0]["lampo_c"] == odotus[1]
+        assert (h["tila"], h["lampo_c"]) == odotus, (alusta, ika)
+        assert (h["lampo_aikaleima"] is not None) == (odotus[1] is not None)                       # aikaleima mukana aina, kun lämpö näytetään
+        assert aja(o.palaute({"huone": "MH 2", "laji": "kuuma"}))["ok"] is True                      # palaute tallentuu aina
+        assert tallessa["klevra.huonelammitys"]["palautteet"][0]["lampo_c"] == palautteen, (alusta, ika)
 
 
-def test_vanha_lukema_sabotaasi(monkeypatch):
-    o, _, aja, _ = _kaare(monkeypatch, {"sensor.mh2": _Tila("22.9", ika_s=4 * 3600)}, rikki=("if ika > LUKEMA_VANHENEE_S:", "if False:"))
+def test_vanha_lukema_sabotaasit(monkeypatch):
+    H3 = 3 * 3600 + 600
+    o, _, aja, _ = _kaare(monkeypatch, {"sensor.mh2": _Tila("22.9", ika_s=H3)}, rikki=("if ika > raja_s:", "if False:"))
     assert aja(o.tila(PYYNTO))["huoneet"][0]["lampo_c"] == 22.9
     o, _, aja, _ = _kaare(monkeypatch, {"sensor.mh2": _Tila("22.9", ika_s=60)}, rikki=('getattr(s, "last_reported", None) or getattr(s, "last_updated", None)', 'getattr(s, "last_updated", None)'))
     assert aja(o.tila(PYYNTO))["huoneet"][0]["lampo_c"] is None          # pelkkä muutosaika hylkäisi tasaisen huoneen tuoreen anturin
+    o, tallessa, aja, _ = _kaare(monkeypatch, {"sensor.mh2": _Tila("22.9", ika_s=H3)}, alustat={"sensor.mh2": "zha"}, rikki=('self._lukema(self.d["anturit"].get(huone), PALAUTTEEN_LAMPO_S)', 'self._lukema(self.d["anturit"].get(huone))'))
+    aja(o.tila(PYYNTO)); aja(o.palaute({"huone": "MH 2", "laji": "kuuma"}))
+    assert tallessa["klevra.huonelammitys"]["palautteet"][0]["lampo_c"] == 22.9     # sabotaasi: yli 3 h vanha lämpö kirjautuisi palautteeseen
+    o, _, aja, _ = _kaare(monkeypatch, {"sensor.mh2": _Tila("22.9", ika_s=H3)}, alustat={"sensor.mh2": "bthome"}, rikki=('if self._alusta(eid) in PAIKALLISET else "muu"', 'if True else "muu"'))
+    assert aja(o.tila(PYYNTO))["huoneet"][0]["lampo_c"] == 22.9                     # sabotaasi: kaikki saisivat 12 h
 
 
 def test_myohassa_tullut_palaute_hylataan(monkeypatch):

@@ -19,8 +19,12 @@ from . import huonelammitys as H
 
 HUONELAMMITYS_AVAIN = "klevra_huonelammitys"
 HUONEITA_ENINTAAN = 60
-#: Lukema on vanha, kun anturi ei ole raportoinut näin pitkään aikaan. `last_reported` päivittyy myös silloin, kun arvo ei muutu.
-LUKEMA_VANHENEE_S = 3 * 3600
+#: Näytön tuoreusraja on sama kuin palvelimen huonelämmössä (lampotilat.js VANHENEMIS_MIN): paikalliset radiot raportoivat harvoin (paristoanturi voi olla
+#: hiljaa tunteja) → 12 h, muut → 3 h. `last_reported` päivittyy myös silloin, kun arvo ei muutu.
+PAIKALLISET = ("zha", "zwave_js", "matter", "zigbee2mqtt", "mqtt", "homey", "deconz", "hue", "thread")
+LUKEMA_VANHENEE_S = {"paikallinen": 12 * 3600, "muu": 3 * 3600}
+#: Palautteen lämmöksi kelpaa vain näin tuore lukema, integraatiosta riippumatta. Vanhemmalla lukemalla palaute tallentuu ilman lämpöä.
+PALAUTTEEN_LAMPO_S = 3 * 3600
 #: Palaute hylätään, jos painallushetki on tätä vanhempi (tehtävä ehti kotiin myöhässä) tai selvästi tulevaisuudessa.
 PALAUTE_MYOHASSA_S = 120
 AVAUTUMA_ATTR = ("pi_heating_demand", "valve_position", "valve_opening_degree")
@@ -44,8 +48,19 @@ class HuonelammitysHallinta:
         await self._varasto.async_save(self.d)
 
     # ── luku ──
-    def _lukema(self, eid):
-        """Anturin lämpö nyt: (tila, lämpö, aikaleima). Ei yhteyttä tai ei lukua → lämpö None (vanha lukema ei ole nykyinen)."""
+    def _alusta(self, eid):
+        """Entiteetin integraatio rekisteristä tai None. Tuntematon kohdellaan kuten «muu» (tiukempi raja)."""
+        try:
+            from homeassistant.helpers import entity_registry
+
+            r = entity_registry.async_get(self.hass).async_get(eid)
+            return str(r.platform).lower() if r is not None and r.platform else None
+        except Exception:  # noqa: BLE001 — rekisteri ei käytettävissä
+            return None
+
+    def _lukema(self, eid, raja_s=None):
+        """Anturin lämpö nyt: (tila, lämpö, aikaleima). Ei yhteyttä, ei lukua tai liian vanha → lämpö None (vanha lukema ei ole nykyinen).
+        `raja_s`: kiinteä ikäraja (palaute); ilman sitä näytön raja integraation mukaan: paikallinen radio 12 h, muu 3 h."""
         s = self.hass.states.get(eid) if isinstance(eid, str) and eid else None
         if s is None:
             return "ei_mittausta", None, None
@@ -55,13 +70,15 @@ class HuonelammitysHallinta:
             return "ei_yhteytta", None, None
         if c != c or c < -40 or c > 60:
             return "ei_yhteytta", None, None
+        if raja_s is None:
+            raja_s = LUKEMA_VANHENEE_S["paikallinen" if self._alusta(eid) in PAIKALLISET else "muu"]
         aika = getattr(s, "last_reported", None) or getattr(s, "last_updated", None)
         try:
             ika = time.time() - aika.timestamp()
         except (AttributeError, TypeError, ValueError):
             return "ei_yhteytta", None, None          # ikää ei tiedetä: ei esitetä tuoreena
-        if ika > LUKEMA_VANHENEE_S:
-            return "ei_yhteytta", None, None          # vanha lukema ei ole nykyinen lämpö, eikä palautetta kirjata sillä
+        if ika > raja_s:
+            return "ei_yhteytta", None, None          # vanha lukema ei ole nykyinen lämpö
         return "mitattu", round(c, 1), aika.isoformat()
 
     def _laitteet(self, lista):
@@ -166,7 +183,7 @@ class HuonelammitysHallinta:
             # Painallushetki palvelimelta: myöhässä perille tullut palaute hylätään, ettei se kirjaudu väärään aikaan ja lämpöön.
             if isinstance(aika, bool) or not isinstance(aika, (int, float)) or nyt - aika > PALAUTE_MYOHASSA_S or aika - nyt > PALAUTE_MYOHASSA_S:
                 return {"ok": False, "syy": "palaute_vanhentunut"}
-        _, lampo, _ = self._lukema(self.d["anturit"].get(huone))
+        _, lampo, _ = self._lukema(self.d["anturit"].get(huone), PALAUTTEEN_LAMPO_S)      # yli 3 h vanha lukema: palaute tallentuu ilman lämpöä
         r = H.lisaa_palaute(self.d["palautteet"], tiedot, lampo, nyt, self._antaja(tiedot.get("antaja")))
         if not r["ok"]:
             return r
