@@ -272,16 +272,14 @@ OMINAISUUDET = (
     "huonelammitys",    # huonelammitys_tila, _rele, _huone, _palaute: näyttö ja palaute, ei ohjausta (varattu numero 140)
     "kuorma_katko",     # kuormanhallinnan asetukset eivät vanhene, kun palvelimesta ei kuulu; palvelun klevra.kuorma_pois (varattu numero 141)
     "kuorma_kello",     # kuorma_hallinta hyväksytään, vaikka laitteen kello on edellä (`kello_epaselva`)
-    "hintavarasto",     # hinnat_aseta, hinnat_tila, ennuste_aseta: pörssihinnat ja ennuste kotona (ennuste erillään julkaistuista)
-    "latauskirja",      # latauskirja_kuu, _aseta, _korjaus: laturin mittarin varttikirja, ei ohjausta
+    "vahti_viat",       # vahtilistan `viat`: laite, joka ei ole säännön mukaisessa tilassa tai ei vastaa
+    # ── 1.188.0 ──
+    "latauskirja",      # latauskirja_kuu, _aseta, _korjaus, _tuonti: laturin mittarin varttikirja kotona, ei ohjausta (varattu numero 142)
+    "hintavarasto",     # hinnat_aseta, hinnat_tila, ennuste_aseta: pörssin varttihinnat ja ennuste kodin omassa varastossa (ennuste erillään julkaistuista)
+    "polestar",         # auton kuusi tietoa peitettyinä, ei ohjausta; integraatio HACS_KATALOGIssa (autotiedot.py)
     "porssi_kotona",    # porssi_saannot, porssi_tila: lämmityksen ja käyttöveden pörssiohjaus lasketaan ja ajetaan kotona
     "alylataus_kotona", # alylataus_aseta ja porssi_tilan `lataus`: auton latauksen asetus ja laskenta. 🔴 EI ohjaa laturia
     "kone_kotona",      # kone_ajastus: kodinkoneen kertakäynnistyksen hetki lasketaan kotona
-    "vahti_viat",       # vahtilistan `viat`: laite, joka ei ole säännön mukaisessa tilassa tai ei vastaa
-    # ── 1.188.0 ──
-    "latauskirja",      # latauskirja_kuu, _aseta, _korjaus, _tuonti: laturin mittarin varttikirja kotona (varattu numero 142)
-    "hintavarasto",     # hinnat_aseta, hinnat_tila: pörssin varttihinnat kodin omassa varastossa
-    "polestar",         # auton kuusi tietoa peitettyinä, ei ohjausta; integraatio HACS_KATALOGIssa (autotiedot.py)
 )
 HUONEEN_VALOT_OHITA_MAX = 50   # huoneen_valot: Varttivahdin ohitettavien valojen enimmäismäärä
 # 1.125.0 (Home 4 #200): LK-diagnoosi vaihe D, rakenteen muoto ja nova-alustan kokeet (vain HTTP-koodit ja muoto).
@@ -491,12 +489,14 @@ HUONEEN_VALOT_OHITA_MAX = 50   # huoneen_valot: Varttivahdin ohitettavien valoje
 # 1.186.0 (31.12.2026, HALLINTA 138 ennallaan, palvelin tunnistaa toiminnon lisäosan versiosta). `talo_asetus` (vain omistaja): Valloxin tuloilman tavoite
 # (Kotona, Poissa, Tehostus), suodattimen vaihtopäivä ja ViCaren käyttöveden tavoite (55–60 °C). Kirjoitus luetaan takaisin laitteelta, enintään
 # 4 muutosta vuorokaudessa kohdetta kohden. Jos kone palauttaa vanhan suodatinpäivän (sähkö katkesi heti kuittauksen jälkeen), se kirjoitetaan uudelleen 10 min kuluttua.
-# 1.188.0 (1.1.2027, HALLINTA 138 ennallaan, uudet nimet `ominaisuudet`-luettelossa: latauskirja, hintavarasto, polestar).
+# 1.188.0 (1.1.2027, HALLINTA 138 ennallaan, uudet nimet `ominaisuudet`-luettelossa: latauskirja, hintavarasto, polestar, porssi_kotona, alylataus_kotona, kone_kotona).
 #   · Latauskirja: laturin mittarin varttikirja kotona, myös takautuvasti Home Assistantin tuntitilastoista ja releen omista tunneista.
 #   · Hintavarasto: pörssin varttihinnat kotona latauskirjalle, pörssiohjaukselle ja älylataukselle.
 #   · Polestar Home Assistantin kautta: kuusi lataustietoa vain nähtäväksi. Rekisteri- ja valmistenumero jäävät kotiin, eikä autoa ohjata Klevrasta.
 #     Lähtevä tunnus ja nimi muodostetaan kotona itse, joten rekisterinumero ei lähde, vaikka sitä ei tiedettäisi. Virheilmoitukset kulkevat saman peiton läpi.
 #   · Lisäyslomakkeiden kentät kulkevat kotiin lomakeavaimella.
+#   · Pörssiohjaus kotona: lämmityksen ja käyttöveden jaksot lasketaan ja ajetaan kodin hintavarastosta; hintaennuste vain alustavaan suunnitelmaan.
+#     Auton latauksen suunnitelma ja kodinkoneen käynnistyshetki lasketaan kotona. Auton latauksen suunnitelma ei ohjaa laturia.
 #   · Kuormanhallinta: kasvava paluuviive. Jos lataus pysähtyy heti oman paluun jälkeen, seuraava paluu on 5, 10, 20 ja enintään 30 minuutin päästä.
 # 1.187.0 (1.1.2027, HALLINTA 138 ennallaan, palvelin tunnistaa uudet toiminnot nimistä `ominaisuudet`).
 #   · Kuormanhallinta: asetukset eivät vanhene, kun palvelimesta ei kuulu (Niko 1.1.2027: ohjaus kotona). Palvelimen palattua ne vanhenevat kuten ennen,

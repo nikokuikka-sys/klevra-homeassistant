@@ -58,6 +58,16 @@ class HintaHallinta:
                 self._kuuntelijat.remove(fn)
         return peru
 
+    def lisaa_toimituskuuntelija(self, fn):
+        """async fn({vartin alku: snt}) jokaisesta toimituksesta: myös hinnat, jotka ovat liian vanhoja varastoon tai eroavat tallessa olevasta
+        (latauskirja: vanhat kuukaudet ja hintalähteen korjaukset)."""
+        self._toimitus.append(fn)
+
+        def peru():
+            if fn in self._toimitus:
+                self._toimitus.remove(fn)
+        return peru
+
     # ── 🔮 ennuste: erillään julkaistuista hinnoista, vain pörssiohjauksen ja älylatauksen alustavaan suunnitelmaan ──
     def ennuste(self, alku, loppu):
         return self.v.ennuste(alku, loppu, time.time())
@@ -75,16 +85,6 @@ class HintaHallinta:
             except Exception:  # noqa: BLE001
                 _LOGGER.exception("hintavaraston kuuntelija kaatui")
         return {**r, **self.ennuste_tila()}
-
-    def lisaa_toimituskuuntelija(self, fn):
-        """async fn({vartin alku: snt}) jokaisesta toimituksesta: myös hinnat, jotka ovat liian vanhoja varastoon tai eroavat tallessa olevasta
-        (latauskirja: vanhat kuukaudet ja hintalähteen korjaukset)."""
-        self._toimitus.append(fn)
-
-        def peru():
-            if fn in self._toimitus:
-                self._toimitus.remove(fn)
-        return peru
 
     # ── kirjoitus (vain hallinnan `hinnat_aseta`) ──
     async def aseta(self, tiedot):
