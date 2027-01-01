@@ -403,6 +403,15 @@ async def _kaynnista_merkinta(hass, entry):
     lataus = LatausHallinta(hass)
     await lataus.lataa()
     hass.data[LATAUS_AVAIN] = lataus
+    # 📒 HALLINTA 142: latauskirja (latauskirja_ha.py): laturin mittarin varttikirja kotona. Virhe ei saa estää käynnistystä.
+    try:
+        from .latauskirja_ha import KIRJA_AVAIN, LatausKirja
+
+        kirja = LatausKirja(hass)
+        await kirja.lataa()
+        hass.data[KIRJA_AVAIN] = kirja
+    except Exception:  # noqa: BLE001
+        _LOGGER.exception("latauskirja ei käynnistynyt")
     # 🎬 HALLINTA 118: skenejen ajastus paikallisesti (skeneajastus_ha.py).
     from .skeneajastus_ha import SKENE_AVAIN, SkeneHa
 

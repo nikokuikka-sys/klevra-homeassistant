@@ -527,6 +527,11 @@ HALLINTA_TOIMINNOT = (
     "lataus_aikataulu",         # 🔌 kytkinlaturi (Home 1 20.12.2026, versio annetaan julkaisussa: 1.140.0 / HALLINTA 107): {tyyppi: "kytkin", kytkin_entity, kh, versio, voimassa_asti, jaksot[]: {alku, loppu}, min_vaihto_s? (≥ 900)} ilman virta_entity:ä – vain on/off, jakso ja tauko ≥ 15 min, tuntematon tila → ei komentoja. Muuten: {virta_entity: number.*, kytkin_entity: switch.* (sama laite), kh, versio, voimassa_asti, jaksot[≤24]: {alku, loppu, ampeerit}}: ajetaan voimassa_asti (≤ 6 h) asti, sitten palautus
     "lataus_aikataulu_poista",  # {virta_entity? | kytkin_entity?}: aikataulu pois ja laturi takaisin talteen otettuun tilaan (kytkinlaturi: kytkimen tunnuksella)
     "lataus_aikataulu_tila",    # {aikataulut: [{virta_entity, kytkin_entity, kh, versio, voimassa_asti, nyt, viimeisin_virhe?, tauko_asti?}]}
+    # ── 📒 HALLINTA 142 (varattu, Niko 1.1.2027): latauskirja – laturin mittarin varttikirja kotona (latauskirja.py). Numero nostetaan julkaisussa ──
+    "latauskirja_aseta",        # {mittarit: [{tunnus, entiteetti: sensor.* (kWh|Wh), nimi?}], sopimus?: {moodi spot|kiintea, laskutus vartti|tunti, marg, siirto, siirto_yo?, yo_alku?, yo_loppu?, vero, kiintea?, alv?}} snt/kWh sis. alv
+    "latauskirja_hinnat",       # {hinnat: [[vartin alku epoch s, snt/kWh sis. alv], …]} → {uusia, tallessa, uusin}; jo tallessa olevaa hintaa ei muuteta
+    "latauskirja_kuu",          # {kuukausi: YYYY-MM, mittarit?: [tunnus], palauta?: true} → {vartit [{t, m, kwh, la, ll, tark, h, eur}], aukot, tila kesken|alustava|valmis, puuttuu_tunteja, lukittu, versio, tarkiste}
+    "latauskirja_korjaus",      # {t, mittari, kentta: ajoneuvo|maksaja, arvo, syy?} → korjaus-tietue; alkuperäinen vartti säilyy
     # ── 📷 HALLINTA 81 (Home 9, Niko 18.12.2026 Ring; 1.105.0) ──
     "kamera_kuva",  # {entiteetti: camera.*, leveys 160–1280 (oletus 640)} → {kamera_kuva: {tyyppi, kuva_base64 ≤ 400 kt, ...}}; vain luku, kuvaa ei tallenneta (kamerakuva.py; HALLINTA 98)
     "media_kuva",  # HALLINTA 113: {entiteetti: media_player.*} → {media_kuva: {tyyppi, kuva_base64 ≤ 150 kt, leveys ≤ 400}}; vain luku, kuvaa ei tallenneta (mediakuva.py)

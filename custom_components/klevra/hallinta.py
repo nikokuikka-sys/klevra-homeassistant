@@ -3099,6 +3099,42 @@ class Hallinta:
     async def _lataus_aikataulu_tila(self, _tiedot):
         return self._lataus_olio().kuvaus()
 
+    # ── 📒 Latauskirja (HALLINTA 142, latauskirja.py ja latauskirja_ha.py): laturin mittarin varttikirja kotona ──
+
+    def _latauskirja_olio(self):
+        o = self.hass.data.get("klevra_latauskirja")
+        if o is None:
+            raise Hylatty("latauskirja_ei_kaytossa")
+        return o
+
+    async def _latauskirja_tee(self, teko):
+        from .latauskirja_ha import KirjaVirhe
+
+        try:
+            return await teko(self._latauskirja_olio())
+        except KirjaVirhe as e:
+            raise Hylatty(str(e)) from None
+
+    async def _latauskirja_aseta(self, tiedot):
+        """Kirjan mittarit ja sopimuksen hinnan osat. Ei komentoja laitteille. Mittarin pitää olla jaettu Klevraan."""
+        for m in (tiedot or {}).get("mittarit") or []:
+            eid = str((m or {}).get("entiteetti") or "")
+            if self.jaettu is not None and eid and not self.jaettu(eid):
+                raise Hylatty("laite_ei_jaettu")
+        return {"latauskirja": await self._latauskirja_tee(lambda o: o.aseta(tiedot))}
+
+    async def _latauskirja_hinnat(self, tiedot):
+        """Pörssihinnat kotiin talteen (vartit). Koti ei hae hintoja itse."""
+        return {"latauskirja_hinnat": await self._latauskirja_tee(lambda o: o.aseta_hinnat(tiedot))}
+
+    async def _latauskirja_kuu(self, tiedot):
+        """Kuukauden vartit, aukot ja tila. `mittarit` rajaa vastauksen; `palauta` rakentaa puuttuvan kuukauden HA:n tuntitilastoista."""
+        return {"latauskirja_kuu": await self._latauskirja_tee(lambda o: o.kuu(tiedot))}
+
+    async def _latauskirja_korjaus(self, tiedot):
+        """Ajoneuvo tai maksaja vartille. Lisätään korjauksena; alkuperäinen rivi säilyy."""
+        return {"latauskirja_korjaus": await self._latauskirja_tee(lambda o: o.korjaus(tiedot))}
+
     # ── 🧊 Suojatut laitteet (HALLINTA 127, suojatut.py) ──
 
     def _suojatut_olio(self):
