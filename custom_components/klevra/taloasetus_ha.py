@@ -7,6 +7,8 @@ rekisteristä (integraatio + translation_key), ei nimestä. Jokainen kirjoitus l
     kirjoituksen jälkeen haetusta vastauksesta (lampopumpputiedot_ha, ei omaa pilvikutsua). Muuten `vahvistettu: false`.
 Suodattimen päivä: kone voi unohtaa päivän, jos siitä katkeaa sähkö heti kuittauksen jälkeen. 10 min kuluttua tarkistetaan, palasiko VANHA päivä,
 ja se kirjoitetaan kerran uudelleen. Tarkistus on levyllä, joten se säilyy Home Assistantin uudelleenkäynnistyksen yli.
+🛟 Vuorokauden vahti (`ehdotus_vahti`): kerran tunnissa Home Assistantin omista tuntitilastoista, joten se toimii myös, kun palvelimeen ei ole yhteyttä,
+ja jatkuu uudelleenkäynnistyksen yli. Palauttaa vain arvon, joka koneessa oli ennen muutosta. Omistajan oma muutos päättää vahdin.
 🔴 Lokiin ja vastaukseen ei mene laitetunnuksia.
 """
 import asyncio
@@ -21,6 +23,7 @@ ODOTUS_S = 25                # takaisinluku enintään
 VALI_S = 1
 PAIVITYSVALI_S = 5           # Valloxin päivityspyyntö odotuksen aikana (integraatio yhdistää liian tiheät pyynnöt)
 KIRJOITUS_S = 40             # palvelukutsun yläraja: Viessmannin pilven oma aikaraja on 31 s
+VAHTI_MINUUTTI = 10          # Home Assistant kirjoittaa tunnin tilaston muutaman minuutin päästä tasatunnista
 ALUSSA_S = 120               # käynnistyksen jälkeen integraatiot ehtivät latautua
 
 
@@ -33,7 +36,7 @@ def hae(hass):
 
 
 class TaloAsetukset:
-    """Tallessa `.storage/klevra.taloasetus`: {ajat: {kohde: [epoch s]}, suodatin: {arvo, vanha, klo, yritys} | null}."""
+    """Tallessa `.storage/klevra.taloasetus`: {ajat: {kohde: [epoch s]}, suodatin: {arvo, vanha, klo, yritys} | null, vahdit: {kohde: {…}}}."""
 
     def __init__(self, hass):
         self.hass = hass
@@ -41,6 +44,8 @@ class TaloAsetukset:
         self.kiintio = T.Kiintio()
         self.odottaa = None
         self._ajastin = None
+        self.vahdit = {}
+        self._vahtiajastin = None
         self._lukko = asyncio.Lock()
         self._lopetettu = False
 
@@ -51,6 +56,7 @@ class TaloAsetukset:
         async with self._lukko:
             await self._lataa()
             self._ajasta(ALUSSA_S)
+            self._ajasta_vahti()
 
     async def _lataa(self):
         if self._varasto is not None:
@@ -61,20 +67,22 @@ class TaloAsetukset:
         data = await varasto.async_load()
         data = data if isinstance(data, dict) else {}
         self.kiintio, self.odottaa = T.Kiintio(data.get("ajat")), T.odottava(data.get("suodatin"))
+        self.vahdit = T.vahdit_levylta(data.get("vahdit"))
         self._varasto = varasto
 
     async def tallenna(self):
         if self._varasto is not None:
-            await self._varasto.async_save({"ajat": self.kiintio.ajat, "suodatin": self.odottaa})
+            await self._varasto.async_save({"ajat": self.kiintio.ajat, "suodatin": self.odottaa, "vahdit": self.vahdit})
 
     def lopeta(self):
         self._lopetettu = True
         self._ajastin_pois()
+        self._vahtiajastin_pois()
 
     # ── Pyyntö (hallinta.py) ───────────────────────────────────────────
 
     async def aseta(self, tiedot):
-        """→ {kohde, ennen, nyt, vahvistettu, muuttui}. Hylkäys: TaloAsetusVirhe."""
+        """→ {kohde, ennen, nyt, vahvistettu, muuttui, vahti?}. `vahti: true` = koti seuraa muutosta ja palauttaa sen itse. Hylkäys: TaloAsetusVirhe."""
         from homeassistant.util import dt as dt_util
 
         p = T.tarkista(tiedot, dt_util.now().date())
@@ -86,6 +94,13 @@ class TaloAsetukset:
             if not T.muutetaanko(p, ennen):
                 return {"kohde": p.kohde, "ennen": ennen, "nyt": ennen, "vahvistettu": True, "muuttui": False}
             self.kiintio.varaa(p, time.time())
+            vanha = self.vahdit.get(p.kohde)
+            if vanha and vanha["tila"] == "kaynnissa":                    # uusi muutos tai omistajan palautus: edellinen vahti ei enää saa koskea asetukseen
+                vanha["tila"] = "oma_muutos"
+            numero = T.vahdittava(tiedot)
+            if numero is not None:                                        # 🔴 talteen ennen kirjoitusta: jos Home Assistant kaatuu kesken, vahti jatkaa
+                self.vahdit[p.kohde] = {"id": numero, "arvo": p.arvo, "ennen": ennen, "aika": int(time.time()), "tila": "kaynnissa", "syy": None, "ennen_c": None, "nyt_c": None,
+                                        "yrityksia": 0, "pumppu_vialla": self._pumppu_vialla() is True}
             suodatin = p.kohde == T.SUODATIN
             if suodatin:
                 self.odottaa = {"arvo": p.arvo, "vanha": ennen, "klo": int(time.time()) + T.SUODATIN_TARKISTUS_S, "yritys": 0}
@@ -97,6 +112,9 @@ class TaloAsetukset:
                     self.odottaa = None
                     await self.tallenna()
                     self._ajasta()
+                if numero is not None:             # virhe kerrotaan palvelimelle: muutosta ei ole, joten ei vahdita
+                    self.vahdit.pop(p.kohde, None)
+                    await self.tallenna()
                 raise
             if suodatin and not vahvistettu and luettu == ennen:
                 try:
@@ -106,8 +124,9 @@ class TaloAsetukset:
                     pass
             if suodatin:
                 self._ajasta()
+            self._ajasta_vahti()
             _LOGGER.info("talon asetus %s: %s", p.kohde, "vahvistettu" if vahvistettu else "ei vahvistettu")
-            return {"kohde": p.kohde, "ennen": ennen, "nyt": luettu, "vahvistettu": vahvistettu, "muuttui": True}
+            return {"kohde": p.kohde, "ennen": ennen, "nyt": luettu, "vahvistettu": vahvistettu, "muuttui": True, **({"vahti": True} if numero is not None else {})}
 
     # ── Laite ──────────────────────────────────────────────────────────
 
@@ -238,3 +257,133 @@ class TaloAsetukset:
                 self.odottaa = T.siirra(o, time.time())
             await self.tallenna()
             self._ajasta()
+
+    # ── 🛟 Vuorokauden vahti ────────────────────────────────────────────
+
+    def _vahtiajastin_pois(self):
+        if self._vahtiajastin is not None:
+            self._vahtiajastin()
+            self._vahtiajastin = None
+
+    def _ajasta_vahti(self):
+        """Seuraava kierros kymmenen minuuttia yli tasatunnin, kun jokin vahti on kesken."""
+        self._vahtiajastin_pois()
+        if self._lopetettu or not any(v["tila"] == "kaynnissa" for v in self.vahdit.values()):
+            return
+        from homeassistant.helpers.event import async_call_later
+
+        self._vahtiajastin = async_call_later(self.hass, max(ALUSSA_S, T.TUNTI - (time.time() - VAHTI_MINUUTTI * 60) % T.TUNTI), self._vahtikierros)
+
+    def _pumppu_vialla(self):
+        """Onko lämpöpumpun häiriölukko päällä? None = ei pumppua tai ei tuoretta tietoa. Luetaan integraation muistista."""
+        from . import lampopumpputiedot_ha
+
+        try:
+            tilat = [p.get("tilat", {}).get("lukko_hairio") for p in lampopumpputiedot_ha.hae(self.hass).get("pumput") or [] if not p.get("vanha")]
+        except Exception:  # noqa: BLE001  toisen integraation rakenne
+            return None
+        tilat = [x for x in tilat if isinstance(x, bool)]
+        return any(tilat) if tilat else None
+
+    def _anturit(self, kohde):
+        """Saman koneen anturit {huone, tulo, kosteus: entity_id}. Puuttuva jää pois."""
+        from homeassistant.helpers import entity_registry
+
+        rivit = list(entity_registry.async_get(self.hass).entities.values())
+        oma = self._entiteetti(kohde)
+        laite = next((getattr(e, "device_id", None) for e in rivit if e.entity_id == oma), None)
+        ulos = {}
+        for e in rivit:
+            if laite is None or str(e.platform or "") != T.VALLOX or getattr(e, "device_id", None) != laite or not e.entity_id.startswith("sensor.") or getattr(e, "disabled_by", None):
+                continue
+            s = self.hass.states.get(e.entity_id)
+            nimi = {"extract_air": "huone", "supply_air": "tulo"}.get(getattr(e, "translation_key", None))
+            if nimi is None and s is not None and s.attributes.get("device_class") == "humidity":
+                nimi = "kosteus"
+            if nimi and nimi not in ulos:
+                ulos[nimi] = e.entity_id
+        return ulos
+
+    async def _tunnit(self, kohde, alku):
+        """Tuntikeskiarvot Home Assistantin tilastosta: [{t, huone, tulo, kosteus}]. Virhe → tyhjä (ei tietoa, ei palautusta)."""
+        try:
+            from datetime import datetime, timezone
+
+            from homeassistant.components.recorder import get_instance
+            from homeassistant.components.recorder.statistics import statistics_during_period
+
+            anturit = self._anturit(kohde)
+            d = await get_instance(self.hass).async_add_executor_job(statistics_during_period, self.hass, datetime.fromtimestamp(alku, timezone.utc), None, set(anturit.values()), "hour",
+                                                                     {"temperature": "°C"}, {"mean"})
+        except T.TaloAsetusVirhe:
+            raise
+        except Exception as e:  # noqa: BLE001  tilasto ei ole käytettävissä
+            _LOGGER.debug("vahdin tilastoa ei saatu: %s", type(e).__name__)
+            return []
+        rivit = {}
+        for nimi, eid in anturit.items():
+            for r in (d or {}).get(eid) or []:
+                t = r.get("start")
+                t = t.timestamp() if hasattr(t, "timestamp") else t
+                if isinstance(t, (int, float)) and isinstance(r.get("mean"), (int, float)):
+                    rivit.setdefault(int(t), {"t": int(t), "huone": None, "tulo": None, "kosteus": None})[nimi] = float(r["mean"])
+        return [rivit[t] for t in sorted(rivit)]
+
+    async def _vahtikierros(self, _nyt=None):
+        async with self._lukko:
+            if self._lopetettu:
+                return
+            self._vahtiajastin_pois()
+            for kohde, v in self.vahdit.items():
+                if v["tila"] == "kaynnissa":
+                    await self._vahdi(kohde, v)
+            await self.tallenna()
+            self._ajasta_vahti()
+
+    async def _vahdi(self, kohde, v):
+        nyt = time.time()
+        try:
+            self._ei_paloa()
+            eid = self._entiteetti(kohde)
+            kodin = self._arvo(kohde, eid)
+            tunnit = await self._tunnit(kohde, v["aika"] - 24 * T.TUNTI)
+        except T.TaloAsetusVirhe:                                  # kone irti tai hälytys kesken: uusi yritys tunnin päästä
+            if nyt > v["aika"] + T.VAHTI_LUOVUTA_H * T.TUNTI:
+                v["tila"] = "ei_tietoa"
+            return
+        if kodin != v["arvo"]:
+            v["tila"] = "oma_muutos"
+            return
+        tila, syy, v["ennen_c"], v["nyt_c"] = T.vahti(v["aika"], nyt, v["arvo"], tunnit, self._pumppu_vialla() is True and not v["pumppu_vialla"])
+        if tila == "kesken":
+            return
+        v["syy"] = syy
+        if tila != "palauta":
+            v["tila"] = tila
+            return
+        v["yrityksia"] += 1
+        await self.tallenna()                                      # 🔴 levylle ennen kirjoitusta
+        try:
+            _luettu, vahvistettu = await self._kirjoita_ja_lue(kohde, eid, v["ennen"])
+        except T.TaloAsetusVirhe:
+            vahvistettu = False
+        if vahvistettu:
+            v["tila"] = "palautettu"
+        elif v["yrityksia"] >= T.VAHTI_YRITYKSIA:
+            v["tila"] = "ei_palautunut"
+        _LOGGER.info("tuloilman vahti %s: %s", kohde, v["tila"])
+
+    async def vahtitila(self):
+        """Palvelimelle: [{id, kohde, tila, syy, ennen_c, nyt_c, tunteja, huone_c}]. Vain luku, ei laitetunnuksia."""
+        async with self._lukko:
+            await self._lataa()
+        ulos = []
+        for kohde, v in self.vahdit.items():
+            try:
+                s = self.hass.states.get(self._anturit(kohde).get("huone") or "")
+                huone = T.luku(s.state) if s is not None else None
+            except T.TaloAsetusVirhe:
+                huone = None
+            ulos.append({"id": v["id"], "kohde": kohde, "tila": v["tila"], "syy": v["syy"], "ennen_c": v["ennen_c"], "nyt_c": v["nyt_c"],
+                         "tunteja": max(0, min(T.VAHTI_H, int((time.time() - v["aika"]) // T.TUNTI))), "huone_c": huone})
+        return ulos

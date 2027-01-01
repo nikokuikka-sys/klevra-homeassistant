@@ -5,6 +5,7 @@ import json
 import sys
 import types
 from datetime import date
+from pathlib import Path
 from types import SimpleNamespace as N
 
 import pytest
@@ -349,3 +350,203 @@ def test_tarkistus_jatkuu_uudelleenkaynnistyksen_jalkeen(koti):
     koti.kello += 3600
     asyncio.run(H.hae(koti.hass).kaynnista())
     assert _tarkistus(koti) == H.ALUSSA_S and koti.kone[SUOD] == "2026-12-31"
+
+
+# ── 🛟 Vuorokauden vahti (ehdotus_vahti) ──
+
+HUONE, TULO, KOSTEUS = "sensor.iv_poisto", "sensor.iv_tulo", "sensor.iv_kosteus"
+VAHTI = {"kohde": "iv_tuloilma_koti", "arvo": 18, "nyt": 23, "vahti": 41}
+
+
+@pytest.mark.parametrize("c", json.loads((Path(__file__).parent / "aineisto" / "ehdotus_vahti.json").read_text()), ids=lambda c: c["nimi"])
+def test_vahdin_saannot_samat_kuin_palvelimella(c):
+    tila, syy, _ennen, _nyt = T.vahti(c["aika"], c["nyt"], c["arvo"], c["tunnit"], c["pumppu_vika"])
+    assert (tila, syy) == (c["tila"], c["syy"])
+
+
+def test_vain_tuloilman_muutosta_vahditaan():
+    assert T.vahdittava(VAHTI) == 41
+    for muu in ({"palautus": True}, {"kohde": "lp_kayttovesi"}, {"kohde": T.SUODATIN}, {"vahti": True}, {"vahti": 0}, {"vahti": "41"}, {"vahti": None}):
+        assert T.vahdittava({**VAHTI, **muu}) is None
+    assert T.vahdit_levylta({"iv_tuloilma_koti": {"id": 1}, "x": {}, "iv_tuloilma_poissa": 5}) == {} == T.vahdit_levylta("rikki")
+
+
+@pytest.fixture
+def vahtikoti(koti, monkeypatch):
+    """Muutos on tehty tunnin viidennellä minuutilla. `mittaa(h, **arvot)` = tilaston tunnit muutoksen jälkeen."""
+    koti.kello = 1_800_000_300.0
+    koti.rivit = [*RIVIT, _r("sensor.muu", avain="extract_air", laite="l9"), _r(HUONE, avain="extract_air"), _r(TULO, avain="supply_air"), _r(KOSTEUS)]
+    koti.tilat.update({HUONE: N(state="21.8", attributes={}), TULO: N(state="18.1", attributes={}), KOSTEUS: N(state="32", attributes={"device_class": "humidity"})})
+    koti.tunnit, koti.tilastovirhe = {}, False
+
+    def mittaa(alku, loppu, huone=21.8, tulo=18.1, kosteus=32):
+        for h in range(alku, loppu):
+            koti.tunnit[1_800_000_000 + h * 3600] = {HUONE: huone, TULO: tulo, KOSTEUS: kosteus}
+
+    async def tyo(funktio, *a):
+        return funktio(*a)
+
+    def tilasto(_h, alku, _loppu, tunnukset, jakso, _yks, tyypit):
+        assert jakso == "hour" and tyypit == {"mean"} and tunnukset == {HUONE, TULO, KOSTEUS}
+        if koti.tilastovirhe:
+            raise RuntimeError("tietokanta 192.0.2.7")
+        return {e: [{"start": float(t), "mean": r[e]} for t, r in sorted(koti.tunnit.items()) if alku.timestamp() <= t < koti.kello - 3600 and r[e] is not None] for e in tunnukset}
+
+    for nimi, kw in (("homeassistant.components", {}), ("homeassistant.components.recorder", {"get_instance": lambda _h: N(async_add_executor_job=tyo)}),
+                     ("homeassistant.components.recorder.statistics", {"statistics_during_period": tilasto})):
+        m = types.ModuleType(nimi)
+        m.__dict__.update(kw)
+        monkeypatch.setitem(sys.modules, nimi, m)
+    mittaa(-24, 1, tulo=22.9)
+    koti.mittaa = mittaa
+
+    def eteenpain(h):
+        """Aja ajastimet, kunnes `h` tuntia on kulunut muutoksesta."""
+        loppu = 1_800_000_300 + h * 3600
+        while koti.ajastimet and koti.kello + koti.ajastimet[0][0] <= loppu:
+            viive, kutsu = koti.ajastimet.pop(0)
+            koti.kello += viive
+            asyncio.run(kutsu(None))
+        koti.kello = float(max(loppu, koti.kello))
+
+    koti.eteenpain = eteenpain
+    koti.vahti = lambda: asyncio.run(koti.h.suorita("ehdotus_vahti", {}))[1]["ehdotus_vahti"]["vahdit"]
+    return koti
+
+
+def test_vahti_palauttaa_kun_huone_viilenee_ja_jatkuu_kaynnistyksen_yli(vahtikoti):
+    k = vahtikoti
+    assert _ok(k.aja(**VAHTI))["vahti"] is True and [v["tila"] for v in k.vahti()] == ["kaynnissa"]
+    k.mittaa(1, 30, huone=19.6)
+    k.eteenpain(2)
+    assert k.kone[KOTI] == 18
+    k.data.clear()                                            # Home Assistant käynnistyi uudelleen
+    k.ajastimet.clear()
+    asyncio.run(H.hae(k.hass).kaynnista())
+    k.eteenpain(6)
+    assert k.kirjoitukset == [("number.set_value", KOTI, 18), ("number.set_value", KOTI, 23)] and k.ajastimet == []
+    (v,) = k.vahti()
+    assert (v["id"], v["tila"], v["syy"], v["ennen_c"], v["nyt_c"], v["huone_c"]) == (41, "palautettu", "viileni", 21.8, 19.6, 21.8)
+    assert KOTI not in json.dumps(v) and HUONE not in json.dumps(v)
+
+
+def test_vahti_paattyy_kunnossa_eika_koske_enaa(vahtikoti):
+    k = vahtikoti
+    _ok(k.aja(**VAHTI))
+    k.mittaa(1, 25)
+    k.mittaa(25, 60, huone=18)
+    k.eteenpain(50)
+    assert k.vahti()[0]["tila"] == "kunnossa" and k.vahti()[0]["tunteja"] == 24 and k.kone[KOTI] == 18 and len(k.kirjoitukset) == 1
+
+
+def test_omistajan_oma_muutos_voittaa(vahtikoti):
+    k = vahtikoti
+    _ok(k.aja(**VAHTI))
+    k.mittaa(1, 30, huone=19)
+    k.kone[KOTI] = 20
+    k.tilat[KOTI].state = "20"
+    k.eteenpain(10)
+    assert k.vahti()[0]["tila"] == "oma_muutos" and len(k.kirjoitukset) == 1
+
+
+def test_omistajan_palautus_paattaa_vahdin(vahtikoti):
+    k = vahtikoti
+    _ok(k.aja(**VAHTI))
+    _ok(k.aja(kohde="iv_tuloilma_koti", arvo=23, nyt=18, palautus=True))
+    _ok(k.aja(kohde="iv_tuloilma_koti", arvo=18, nyt=23))             # omistaja vaihtoi takaisin itse, ei uutta vahtia
+    k.mittaa(1, 30, huone=19)
+    k.eteenpain(10)
+    assert k.vahti()[0]["tila"] == "oma_muutos" and len(k.kirjoitukset) == 3
+
+
+def test_palo_ja_yhteyskatko_odotetaan_mutta_ei_loputtomiin(vahtikoti):
+    k = vahtikoti
+    _ok(k.aja(**VAHTI))
+    k.mittaa(1, 100, huone=19)
+    k.data["klevra_paloturva"] = N(p=N(aktiivinen=True))
+    k.eteenpain(8)
+    assert k.kone[KOTI] == 18 and k.vahti()[0]["tila"] == "kaynnissa"
+    k.data.pop("klevra_paloturva")
+    k.tilat[KOTI].state = "unavailable"
+    k.eteenpain(10)
+    assert len(k.kirjoitukset) == 1
+    k.tilat[KOTI].state = "18"
+    k.eteenpain(12)
+    assert k.kone[KOTI] == 23 and k.vahti()[0]["tila"] == "palautettu"
+
+
+def test_kone_poissa_kolme_vuorokautta(vahtikoti):
+    k = vahtikoti
+    _ok(k.aja(**VAHTI))
+    k.tilat[KOTI].state = "unavailable"
+    k.eteenpain(80)
+    assert k.vahti()[0]["tila"] == "ei_tietoa" and k.ajastimet == [] and len(k.kirjoitukset) == 1
+
+
+def test_myohassa_palaava_koti_ei_palauta(vahtikoti):
+    k = vahtikoti
+    _ok(k.aja(**VAHTI))
+    k.mittaa(1, 40, huone=19)
+    k.tilat[KOTI].state = "unavailable"
+    k.eteenpain(30)
+    k.tilat[KOTI].state = "18"
+    k.eteenpain(33)
+    assert k.vahti()[0]["tila"] == "ei_tietoa" and k.kone[KOTI] == 18
+
+
+def test_palautus_ei_onnistu_kolme_yritysta(vahtikoti):
+    k = vahtikoti
+    _ok(k.aja(**VAHTI))
+    k.mittaa(1, 30, huone=19)
+    k.hylkaa = 99
+    k.eteenpain(20)
+    assert k.vahti()[0]["tila"] == "ei_palautunut" and len(k.kirjoitukset) == 4 and k.ajastimet == []
+
+
+def test_tilaston_virhe_ei_palauta_eika_vuoda(vahtikoti, caplog):
+    k = vahtikoti
+    _ok(k.aja(**VAHTI))
+    k.tilastovirhe = True
+    k.eteenpain(26)
+    assert k.vahti()[0]["tila"] == "ei_tietoa" and len(k.kirjoitukset) == 1 and "192.0.2.7" not in caplog.text
+
+
+def test_pumppuvika_vain_jos_se_tuli_muutoksen_jalkeen(vahtikoti, monkeypatch):
+    k = vahtikoti
+    vika = [True]
+    monkeypatch.setattr(H.TaloAsetukset, "_pumppu_vialla", lambda _s: vika[0])
+    _ok(k.aja(**VAHTI))
+    k.mittaa(1, 30)
+    k.eteenpain(3)
+    assert k.kone[KOTI] == 18                                  # vika oli jo ennen muutosta
+    k.data.clear()
+    k.levy[0], k.kone[KOTI], k.tilat[KOTI].state, vika[0] = None, 23, "23", False
+    k.ajastimet.clear()
+    k.kello = 1_800_000_300.0
+    _ok(k.aja(**VAHTI))
+    vika[0] = True
+    k.eteenpain(3)
+    assert k.kone[KOTI] == 23 and k.vahti()[0]["syy"] == "pumppu_vika"
+
+
+def test_pumpun_hairiolukko_luetaan_tuoreesta_tiedosta(koti, monkeypatch):
+    lp = sys.modules["klevra"].lampopumpputiedot_ha
+    o = H.hae(koti.hass)
+    for pumput, odotus in (([], None), ([{"tilat": {"lukko_hairio": True}}], True), ([{"tilat": {"lukko_hairio": False}}], False), ([{"tilat": {"lukko_hairio": True}, "vanha": True}], None), ([{"tilat": {}}], None)):
+        monkeypatch.setattr(lp, "hae", lambda _h, p=pumput: {"pumput": p})
+        assert o._pumppu_vialla() is odotus
+
+
+def test_ilman_vahtia_ja_virheessa_ei_vahdita(vahtikoti):
+    k = vahtikoti
+    r = _ok(k.aja(kohde="iv_tuloilma_koti", arvo=18, nyt=23))
+    assert "vahti" not in r and k.vahti() == [] and k.ajastimet == []
+    k.virhe = RuntimeError("x")
+    assert k.aja(**{**VAHTI, "arvo": 17, "nyt": 18})[0] is False and k.vahti() == [] and json.loads(k.levy[0])["vahdit"] == {}
+
+
+def test_ehdotus_vahti_luettelot_ja_vain_omistaja(koti):
+    assert "ehdotus_vahti" in const.OMINAISUUDET and "ehdotus_vahti" in const.HALLINTA_TOIMINNOT and const.HALLINTA_VERSIO == 138
+    assert "ehdotus_vahti" in _lataa("rinnakkain").LUKUTOIMINNOT
+    koti.h.jaettu = lambda _e: True
+    assert asyncio.run(koti.h.suorita("ehdotus_vahti", {})) == (False, {"syy": "vain_omistaja"})

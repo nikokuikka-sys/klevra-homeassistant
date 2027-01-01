@@ -272,6 +272,7 @@ OMINAISUUDET = (
     "huonelammitys",    # huonelammitys_tila, _rele, _huone, _palaute: näyttö ja palaute, ei ohjausta (varattu numero 140)
     "kuorma_katko",     # kuormanhallinnan asetukset eivät vanhene, kun palvelimesta ei kuulu; palvelun klevra.kuorma_pois (varattu numero 141)
     "kuorma_kello",     # kuorma_hallinta hyväksytään, vaikka laitteen kello on edellä (`kello_epaselva`)
+    "ehdotus_vahti",    # talo_asetus `vahti`: koti seuraa tuloilman muutosta vuorokauden ja palauttaa entisen asetuksen itse; toiminto ehdotus_vahti kertoo tilan
     "vahti_viat",       # vahtilistan `viat`: laite, joka ei ole säännön mukaisessa tilassa tai ei vastaa
 )
 HUONEEN_VALOT_OHITA_MAX = 50   # huoneen_valot: Varttivahdin ohitettavien valojen enimmäismäärä
@@ -541,6 +542,7 @@ HALLINTA_TOIMINNOT = (
     "ilmanvaihto_profiili",     # {entiteetti: fan.* (vallox), profiili: home|away|boost|fireplace|extra|auto, minuutit 1–65534 TAI ei_rajaa: true (vain boost/fireplace/extra)} → vallox.set_profile
     # ── 🌡 1.186.0 (Niko 31.12.2026): talon laitteiden asetus napista tai ehdotuksesta (taloasetus.py). Ei nosta HALLINTA-numeroa ──
     "talo_asetus",              # {kohde: iv_tuloilma_koti|iv_tuloilma_poissa|iv_tuloilma_tehostus|iv_suodatin_vaihdettu|lp_kayttovesi, arvo: °C (tuloilma 15–20, palautus 10–25; käyttövesi 55–60) | VVVV-KK-PP (≤ 30 vrk taakse), nyt: arvo jonka käyttäjä näki (suodattimelle ei pakollinen), palautus?} → {kohde, ennen, nyt (null = laite ei vastannut takaisinlukuun), vahvistettu, muuttui}; Hylatty(kohde_ei_kelpaa, arvo_ei_kelpaa, arvo_muuttunut {nyt}, laitetta_ei_loydy, useita_laitteita, laite_ei_vastaa, palohalytys, raja_taynna, vain_omistaja)
+    "ehdotus_vahti",            # {} → {ehdotus_vahti: {vahdit: [{id, kohde, tila: kaynnissa|kunnossa|palautettu|oma_muutos|ei_tietoa|ei_palautunut, syy, ennen_c, nyt_c, tunteja, huone_c}]}}; vain luku
     # ── 🔌 HALLINTA 82 (Home 7, Niko 18.12.2026 Shelly EVE01) ──
     "lataus_aikataulu",         # 🔌 kytkinlaturi (Home 1 20.12.2026, versio annetaan julkaisussa: 1.140.0 / HALLINTA 107): {tyyppi: "kytkin", kytkin_entity, kh, versio, voimassa_asti, jaksot[]: {alku, loppu}, min_vaihto_s? (≥ 900)} ilman virta_entity:ä – vain on/off, jakso ja tauko ≥ 15 min, tuntematon tila → ei komentoja. Muuten: {virta_entity: number.*, kytkin_entity: switch.* (sama laite), kh, versio, voimassa_asti, jaksot[≤24]: {alku, loppu, ampeerit}}: ajetaan voimassa_asti (≤ 6 h) asti, sitten palautus
     "lataus_aikataulu_poista",  # {virta_entity? | kytkin_entity?}: aikataulu pois ja laturi takaisin talteen otettuun tilaan (kytkinlaturi: kytkimen tunnuksella)

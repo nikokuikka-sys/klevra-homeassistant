@@ -2706,6 +2706,14 @@ class Hallinta:
         except TaloAsetusVirhe as e:
             raise Hylatty(str(e), e.tiedot) from None
 
+    async def _ehdotus_vahti(self, _tiedot):
+        """🛟 Tuloilman muutoksen vuorokauden vahdin tila (taloasetus_ha.py). Vain luku. 🔴 Vain omistajan koko kotiin."""
+        from . import taloasetus_ha
+
+        if self._koko_koti_estetty():
+            raise Hylatty("vain_omistaja")
+        return {"ehdotus_vahti": {"vahdit": await taloasetus_ha.hae(self.hass).vahtitila()}}
+
     async def _kamera_kuva(self, tiedot):
         """📷 kamerat-1220 vaihe 1 (HALLINTA-numero annetaan julkaisussa): kameran tuoreimman still-kuvan pienennetty versio base64:nä. Vain luku; kuvaa ei
         tallenneta eikä lokiteta (kamerakuva.py). 🔴 Vain `camera.*`, olemassa oleva ja jaettu entiteetti."""
