@@ -53,7 +53,7 @@ from .const import (
     POLKU_TILA,
     VIRHE_KATTO_S,
 )
-from .hallinta import Hallinta, puhdista_tiedot, tarkista_palvelu
+from .hallinta import Hallinta, kelpaa_tunnus, puhdista_tiedot, tarkista_palvelu
 from .liitos import vahdi
 from .kanavanimi import emon_tunniste, kanava_avain, kanava_numero, kanavan_nimi
 from .laitetunnus import emo_id, laitekentta, laitetunnus, laitteen_alue_id, ma_soittimen_tunnukset, nimi_oma, soitin_tunnus
@@ -1285,6 +1285,9 @@ class Klevrasilta:
                 _LOGGER.warning("Klevra: vaillinainen komento, ohitetaan")
                 return
 
+            if not kelpaa_tunnus(entiteetti):
+                _LOGGER.warning("Klevra: komennon kohde ei kelpaa, ohitetaan")
+                return
             if autotiedot.on_auton(self.hass, entiteetti):      # 🚗 auto on vain nähtävillä
                 _LOGGER.warning("Klevra: auton entiteettiä ei ohjata, komento ohitetaan")
                 return

@@ -133,7 +133,7 @@ class LahiVirhe(Exception):
 def palvelu(entity_id: str, kyky: str, arvo):
     """(domain, palvelu, data) tai LahiVirhe. Puhdas: testattavissa ilman Home Assistantia."""
     eid = str(entity_id or "")
-    if "." not in eid or len(eid) > 255:
+    if len(eid) > 255 or re.fullmatch(r"[a-z_]+\.[a-z0-9_]+", eid) is None:
         raise LahiVirhe("laite_ei_kelpaa")
     dom = eid.split(".", 1)[0]
     if kyky not in SALLITUT or dom not in SALLITUT[kyky]:

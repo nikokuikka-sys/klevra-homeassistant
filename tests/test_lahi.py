@@ -300,3 +300,12 @@ def test_auton_kytkin_ei_nay_eika_ohjaudu_kotiverkossa(monkeypatch):
     p.json = runko
     sys.modules["klevrafake"].komentokonteksti = sys.modules["klevrafake"].suojatut = types.SimpleNamespace()
     assert asyncio.run(n[lahi.POLKU].post(p)) == ({"ok": False, "syy": "auto_vain_nahtavilla"}, 409) and kutsut == []
+
+
+def test_kotiverkon_kohde_on_yksi_tunnus():
+    import pytest
+
+    for huono in ("switch.a,switch.b", "Switch.a", "switch.A", "switch.a b"):
+        with pytest.raises(lahi.LahiVirhe):
+            lahi.palvelu(huono, "onoff", True)
+    assert lahi.palvelu("switch.a", "onoff", True)[2] == {"entity_id": "switch.a"}

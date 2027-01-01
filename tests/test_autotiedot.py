@@ -67,3 +67,11 @@ def test_havainto_ilman_laitetunnusta():
     import re
 
     assert A.havainto([(re.compile("X1"), "•••")], {"laite_tunnus": "abc", "nimi": "a X1"}) == {"laite_tunnus": None, "nimi": "a •••"}
+
+
+def test_yksi_kohde_kerrallaan():
+    for huono in ("Lock.ovi", "lock.OVI", "lock.a,lock.b", "lock.a, lock.b", " lock.a", "lock.a\n", "lock.", ["lock.a"], "a" * 32, "lock.a.b"):
+        assert not hallinta.kelpaa_tunnus(huono)
+        assert hallinta.tarkista_palvelu(huono, "lock.unlock")[0] is None
+    assert hallinta.tarkista_palvelu("lock.ovi_1", "lock.unlock") == (("lock", "unlock"), None)
+    assert hallinta.tarkista_palvelu("light.klevra_ryhma_1", "light.turn_on", {"brightness_pct": 5}) == (("light", "turn_on"), None)

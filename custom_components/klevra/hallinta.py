@@ -523,6 +523,14 @@ def tarkista_kentat(domain, nimi, tiedot):
     return "kentat_ei_kelpaa" if t else None
 
 
+_ENTITEETTI = re.compile(r"[a-z_]+\.[a-z0-9_]+")
+
+
+def kelpaa_tunnus(entiteetti) -> bool:
+    """Täsmälleen yksi entiteetti. Home Assistant hyväksyisi myös isot kirjaimet ja pilkulla erotellut tunnukset, joita tarkistukset eivät tunne."""
+    return isinstance(entiteetti, str) and _ENTITEETTI.fullmatch(entiteetti) is not None
+
+
 def tarkista_palvelu(entiteetti, palvelu, tiedot=None):
     """Kaksi porttia jokaiselle palvelukutsulle. (domain, nimi) tai (None, syy).
 
@@ -540,6 +548,8 @@ def tarkista_palvelu(entiteetti, palvelu, tiedot=None):
     palvelu = str(palvelu or "")
     if not entiteetti or "." not in palvelu or "." not in entiteetti:
         return None, "vaillinainen_komento"
+    if not kelpaa_tunnus(entiteetti):
+        return None, "entiteetti_ei_kelpaa"
     domain, nimi = palvelu.split(".", 1)
     if nimi not in SALLITUT.get(domain, set()):
         return None, "palvelu_ei_sallittu"
@@ -645,6 +655,7 @@ class Hallinta:
                 tiedot = lomakesalaus.avaa(self.hass, toiminto, tiedot)
             except lomakesalaus.EiAvaudu:
                 raise Hylatty("lomake_ei_avautunut") from None
+            tiedot = autotiedot.oikeat(self.hass, toiminto, tiedot)
             if autotiedot.koskee(self.hass, toiminto, tiedot):
                 raise Hylatty(autotiedot.SYY)
             f = getattr(self, "_" + toiminto)

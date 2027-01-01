@@ -88,10 +88,19 @@ async def test_komento_autoon_ei_mene(hass, auto):
     s = _silta(hass)
     await s._aja_komento({"id": 1, "entiteetti": auto[VIN, "lock", "central_lock"], "palvelu": "lock.unlock", "tiedot": {}})
     await hass.async_block_till_done()
+    lukko = auto[VIN, "lock", "central_lock"]
+    for kiertava in (lukko.upper(), "Lock." + lukko.split(".")[1], f"lock.ulko_ovi,{lukko}", f"lock.ulko_ovi, {lukko}", f" {lukko}", er.async_get(hass).async_get(lukko).id, [lukko], "lock.ulko_ovi,lock.ulko_ovi"):
+        await s._aja_komento({"id": 3, "entiteetti": kiertava, "palvelu": "lock.unlock", "tiedot": {}})
+    await hass.async_block_till_done()
     assert kutsut == []
     await s._aja_komento({"id": 2, "entiteetti": "lock.ulko_ovi", "palvelu": "lock.lock", "tiedot": {}})
     await hass.async_block_till_done()
     assert len(kutsut) == 1
+    soitot = []
+    s._soitto = lambda *a, **_k: soitot.append(a[0]) or True
+    for kohde in ("media_player.a,lock.ulko_ovi", "media_player.A", "media_player.a"):
+        await s._aja_komento({"id": 4, "entiteetti": kohde, "palvelu": "music_assistant.play_media", "tiedot": {}})
+    assert soitot == ["media_player.a"]
 
 
 async def test_hallinta_hylkaa_auton_entiteetin(hass, auto):
@@ -101,6 +110,9 @@ async def test_hallinta_hylkaa_auton_entiteetin(hass, auto):
                         ("paivita", {"entiteetti": auto[VIN, "update", "software"]}), ("ha_historia", {"entiteetit": [varaus, lukko]}), ("automaatio_kirjoita", {"avain": {lukko: 1}})):
         ok, v = await h.suorita(toiminto, t)
         assert not ok and v["syy"] == autotiedot.SYY, (toiminto, v)
+    for kiertava in (lukko.upper(), f"lock.ulko_ovi,{lukko}", er.async_get(hass).async_get(lukko).id, {"target": {"entity_id": [er.async_get(hass).async_get(lukko).id]}}):
+        ok, v = await h.suorita("automaatio_kirjoita", {"automaatio": {"toiminnot": [{"entity_id": kiertava}]}})
+        assert not ok and v["syy"] == autotiedot.SYY, (kiertava, v)
     assert not autotiedot.koskee(hass, "ha_historia", {"entiteetit": [varaus]}) and autotiedot.koskee(hass, "automaatio_kirjoita", {"e": varaus})
     assert not autotiedot.koskee(hass, "automaatio_kirjoita", {"e": ["lock.ulko_ovi", "sensor.shelly_t"]})
 
@@ -131,3 +143,24 @@ async def test_palosivu_ei_listaa_auton_lukkoa(hass, auto):
 async def test_merkinnan_otsikko_ja_sarjanumero(hass, auto):
     k = autotiedot.peitto(hass)
     assert autotiedot.peita(k, {"otsikko": f"Polestar ({VIN})", VIN2.lower(): [f"x {VIN}"]}) == {"otsikko": "Polestar", "•••": ["x •••"]}
+
+
+async def test_historia_peitetylla_tunnuksella(hass, auto):
+    """Palvelin tuntee vain peitetyn tunnuksen: koti lukee oikean entiteetin, ja vastaus on taas peitetty."""
+    h, varaus = _hallinta(hass), auto[VIN, "sensor", "battery_level"]
+    peitetty = autotiedot.peita(autotiedot.peitto(hass), varaus)
+    assert peitetty != varaus and peitetty.endswith("_battery_level")
+    nahty = []
+
+    async def historia(t):
+        nahty.append(t)
+        return {"pisteet": {varaus: [1]}}
+    h._ha_historia = h._anturi_historia = historia
+    ok, v = await h.suorita("ha_historia", {"entiteetit": [peitetty, "sensor.shelly_t"]})
+    assert ok and nahty[-1] == {"entiteetit": [varaus, "sensor.shelly_t"]} and v == {"pisteet": {peitetty: [1]}}
+    ok, _ = await h.suorita("anturi_historia", {"entiteetti": peitetty, "jakso": "24h"})
+    assert ok and nahty[-1]["entiteetti"] == varaus
+    vin = autotiedot.peita(autotiedot.peitto(hass), auto[VIN, "sensor", "vin"])
+    await h.suorita("ha_historia", {"entiteetit": [vin]})
+    assert nahty[-1]["entiteetit"] == [vin]                      # piilotetun tiedon tunnusta ei palauteta kotona
+    assert autotiedot.oikeat(hass, "automaatio_kirjoita", {"e": peitetty}) == {"e": peitetty}

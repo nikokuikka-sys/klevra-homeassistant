@@ -15,9 +15,10 @@ LOMAKE = "klevra_autolomake"
 VIN = re.compile(r"(?<![A-Za-z0-9])[A-HJ-NPR-Z0-9]{17}(?![A-Za-z0-9])")
 #: Lomakkeen kentät, joita ei kysytä: esittelytila ja hakuväli (integraation oletus 10 min säästää auton 12 voltin akkua).
 EI_KYSYTA = frozenset({"demo", "update_interval"})
+_REKISTERITUNNUS = re.compile(r"[0-9a-f]{32}")
 #: Toiminnot, joissa auton kuusi tietoa saavat olla mukana: historian luku ja jaettavien laitteiden valinta.
 LUKU = frozenset({"ha_historia", "anturi_historia", "jaa", "jaetut"})
-_TUNNUS = re.compile(r"\b[a-z_]+\.[a-z0-9_]+\b")
+_TUNNUS = re.compile(r"\b[a-z_]+\.[a-z0-9_]+\b|\b[0-9a-f]{32}\b")      # entiteetin tunnus tai sen rekisteritunnus
 
 
 def _merkinnat(hass):
@@ -31,7 +32,8 @@ def _rivi(hass, eid):
     try:
         from homeassistant.helpers import entity_registry
 
-        r = entity_registry.async_get(hass).async_get(str(eid))
+        rek, eid = entity_registry.async_get(hass), str(eid).strip().lower()
+        r = rek.entities.get_entry(eid) if _REKISTERITUNNUS.fullmatch(eid) else rek.async_get(eid)
     except Exception:  # noqa: BLE001 — rekisteri puuttuu (testi)
         return None
     return r if r is not None and getattr(r, "platform", None) == ALUSTA else None
@@ -59,12 +61,31 @@ def koskee(hass, toiminto, arvo) -> bool:
 
 def _koskee(hass, arvo, ehto):
     if isinstance(arvo, str):
-        return any(ehto(hass, t) for t in _TUNNUS.findall(arvo))
+        return any(ehto(hass, t) for t in _TUNNUS.findall(arvo.lower()))
     if isinstance(arvo, dict):
         return any(_koskee(hass, x, ehto) for kv in arvo.items() for x in kv)
     if isinstance(arvo, (list, tuple, set)):
         return any(_koskee(hass, x, ehto) for x in arvo)
     return False
+
+
+def oikeat(hass, toiminto, tiedot):
+    """Historian luku peitetyllä tunnuksella (sama, joka lähti Klevraan) → kodin oma tunnus. Muut toiminnot ennallaan."""
+    if toiminto not in LUKU or not _merkinnat(hass):
+        return tiedot
+    from homeassistant.helpers import entity_registry
+
+    korvaukset = peitto(hass)
+    kartta = {peita(korvaukset, e.entity_id): e.entity_id for e in list(entity_registry.async_get(hass).entities.values())
+              if e.platform == ALUSTA and not piilossa(hass, e.entity_id)}
+
+    def vaihda(x):
+        if isinstance(x, str):
+            return kartta.get(x, x)
+        if isinstance(x, dict):
+            return {k: vaihda(v) for k, v in x.items()}
+        return [vaihda(y) for y in x] if isinstance(x, (list, tuple)) else x
+    return vaihda(tiedot)
 
 
 def _slug(s):
