@@ -529,7 +529,8 @@ HALLINTA_TOIMINNOT = (
     "lataus_aikataulu_tila",    # {aikataulut: [{virta_entity, kytkin_entity, kh, versio, voimassa_asti, nyt, viimeisin_virhe?, tauko_asti?}]}
     # ── 📒 HALLINTA 142 (varattu, Niko 1.1.2027): latauskirja – laturin mittarin varttikirja kotona (latauskirja.py). Numero nostetaan julkaisussa ──
     "latauskirja_aseta",        # {mittarit: [{tunnus, entiteetti: sensor.* (kWh|Wh), nimi?}], sopimus?: {moodi spot|kiintea, laskutus vartti|tunti, marg, siirto, siirto_yo?, yo_alku?, yo_loppu?, vero, kiintea?, alv?}} snt/kWh sis. alv
-    "latauskirja_hinnat",       # {hinnat: [[vartin alku epoch s, snt/kWh sis. alv], …]} → {uusia, tallessa, uusin}; jo tallessa olevaa hintaa ei muuteta
+    "hinnat_aseta",             # 💶 kodin yhteinen hintavarasto: {hinnat: [[vartin alku epoch s, snt/kWh sis. alv], …], haettu?, lahde?} → {uusia, ristiriitoja, hintoja, asti, …}; jo tallessa oleva hinta ei muutu
+    "hinnat_tila",              # vain luku: {hintoja, ensimmainen, viimeinen, asti, haettu, lahde, ristiriitoja}
     "latauskirja_kuu",          # {kuukausi: YYYY-MM, mittarit?: [tunnus], palauta?: true} → {vartit [{t, m, kwh, la, ll, tark, h, eur}], aukot, tila kesken|alustava|valmis, puuttuu_tunteja, lukittu, versio, tarkiste}
     "latauskirja_korjaus",      # {t, mittari, kentta: ajoneuvo|maksaja, arvo, syy?} → korjaus-tietue; alkuperäinen vartti säilyy
     # ── 📷 HALLINTA 81 (Home 9, Niko 18.12.2026 Ring; 1.105.0) ──

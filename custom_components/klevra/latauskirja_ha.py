@@ -3,7 +3,7 @@
 🔴 KIRJA ON KOTONA. Tietueet lisätään rivi kerrallaan tiedostoon `<config>/klevra_latauskirja/<vuosi>-<kk>.jsonl` (mukana HA:n varmuuskopiossa).
    Tiedostoa ei koskaan kirjoiteta uudelleen eikä rivejä poisteta. Kirjaus toimii ilman palvelinta ja ilman nettiä.
 🔴 VAIN LUKU LAITTEISTA: kuunnellaan laturin energiamittarin tilaa. Ei yhtään palvelukutsua, ei komentoa laturille eikä autolle.
-🔴 HINNAT TOIMITETAAN KOTIIN (`latauskirja_hinnat`), koti ei hae niitä itse. Vartti ilman hintaa jää hinnattomaksi ja täydentyy, kun hinta tulee;
+🔴 HINNAT TULEVAT KODIN YHTEISESTÄ HINTAVARASTOSTA (hintavarasto_ha.py, `hinnat_aseta`), koti ei hae niitä itse. Vartti ilman hintaa jää hinnattomaksi ja täydentyy, kun hinta tulee;
    kerran kirjattu hinta ei muutu. Sopimuksen osat (marginaali, siirto, vero) jäädytetään vartille kirjaushetkellä.
 Lokiin vain mittarin tunnus ja rivimäärä. Ei nimiä, ei lukemia.
 """
@@ -27,8 +27,6 @@ KANSIO = "klevra_latauskirja"
 TUNNUS_RE = re.compile(r"^[a-z0-9_]{1,40}$")
 ENTITEETTI_RE = re.compile(r"^sensor\.[a-z0-9_]{1,200}$")
 MITTAREITA_MAX = 8
-HINTOJA_MAX = 4 * 24 * 100        # sata vuorokautta vartteja
-HINTA_SAILYY_S = 100 * 86400
 SOPIMUS_LUVUT = ("marg", "siirto", "siirto_yo", "vero", "kiintea", "alv")
 
 
@@ -68,7 +66,6 @@ class LatausKirja:
         self._varasto = Store(hass, 1, "klevra.latauskirja")
         self.mittarit = {}     # tunnus → {entiteetti, nimi}
         self.sopimus = {}
-        self.hinnat = {}       # vartin alku (int) → snt/kWh
         self.viime = {}        # tunnus → {t, lukema}
         self.kertyma = K.Kertyma()
         self._purut = []
@@ -79,7 +76,10 @@ class LatausKirja:
         d = await self._varasto.async_load() or {}
         self.mittarit = d.get("mittarit") or {}
         self.sopimus = d.get("sopimus") or {}
-        self.hinnat = {int(k): v for k, v in (d.get("hinnat") or {}).items()}
+        # 💶 Hinnat yhteisestä hintavarastosta (hintavarasto_ha.py): uusi toimitus täydentää hinnattomat vartit.
+        hv = self.hass.data.get("klevra_hinnat")
+        if hv is not None:
+            self._purut.append(hv.lisaa_kuuntelija(self.hintoja_tuli))
         self.viime = d.get("viime") or {}
         self.kertyma = K.Kertyma(d.get("kertyma"))
         self._kuuntele()
@@ -94,7 +94,7 @@ class LatausKirja:
             self._kuuntelu = None
 
     async def _tallenna(self):
-        await self._varasto.async_save({"mittarit": self.mittarit, "sopimus": self.sopimus, "hinnat": {str(k): v for k, v in self.hinnat.items()},
+        await self._varasto.async_save({"mittarit": self.mittarit, "sopimus": self.sopimus,
                                         "viime": self.viime, "kertyma": self.kertyma.tila})
 
     def _kuuntele(self):
@@ -228,28 +228,14 @@ class LatausKirja:
         await self._tallenna()
         return self.kuvaus()
 
-    async def aseta_hinnat(self, tiedot):
-        """{hinnat: [[vartin alku (epoch s), snt/kWh sis. alv], …]} → talteen. Jo tallessa olevaa hintaa ei muuteta (jäädytys). Vanhat siivotaan muistista;
-        kirjan riveille jo kirjatut hinnat säilyvät tiedostossa."""
-        lista = (tiedot or {}).get("hinnat")
-        if not isinstance(lista, list) or len(lista) > HINTOJA_MAX:
-            raise KirjaVirhe("hinnat_ei_kelpaa")
-        uusia = 0
-        for pari in lista:
-            try:
-                t, h = int(pari[0]), float(pari[1])
-            except (TypeError, ValueError, IndexError):
-                raise KirjaVirhe("hinnat_ei_kelpaa") from None
-            if t % K.VARTTI_S or not (-500 <= h <= 5000):
-                raise KirjaVirhe("hinnat_ei_kelpaa")
-            if t not in self.hinnat:
-                self.hinnat[t] = h
-                uusia += 1
-        raja = time.time() - HINTA_SAILYY_S
-        self.hinnat = {t: h for t, h in self.hinnat.items() if t >= raja}
-        await self._tallenna()
+    @property
+    def hinnat(self):
+        """Yhteisen hintavaraston varttihinnat ({vartin alku: snt/kWh}). Ilman varastoa tyhjä: silloin vartit jäävät hinnattomiksi."""
+        hv = self.hass.data.get("klevra_hinnat")
+        return hv.v.hinnat if hv is not None else {}
+
+    async def hintoja_tuli(self):
         await self._taydenna(time.time())
-        return {"uusia": uusia, "tallessa": len(self.hinnat), "uusin": max(self.hinnat) if self.hinnat else None}
 
     async def kuu(self, tiedot):
         """{kuukausi: 'YYYY-MM', mittarit?: [tunnus], palauta?: true} → kuun_vastaus. `mittarit` rajaa vastauksen: pois jätetystä ei palauteta mitään.

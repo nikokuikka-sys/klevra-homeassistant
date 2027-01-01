@@ -405,7 +405,12 @@ async def _kaynnista_merkinta(hass, entry):
     hass.data[LATAUS_AVAIN] = lataus
     # 📒 HALLINTA 142: latauskirja (latauskirja_ha.py): laturin mittarin varttikirja kotona. Virhe ei saa estää käynnistystä.
     try:
+        from .hintavarasto_ha import HINTA_AVAIN, HintaHallinta
         from .latauskirja_ha import KIRJA_AVAIN, LatausKirja
+
+        hinnat = HintaHallinta(hass)   # 💶 yhteinen hintavarasto ennen lukijoita (latauskirja, pörssiohjaus, älylataus)
+        await hinnat.lataa()
+        hass.data[HINTA_AVAIN] = hinnat
 
         kirja = LatausKirja(hass)
         await kirja.lataa()

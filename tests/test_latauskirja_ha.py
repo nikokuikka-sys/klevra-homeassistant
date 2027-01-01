@@ -35,16 +35,16 @@ def _lataa():
     paketti = sys.modules.setdefault("klevra_lk", types.ModuleType("klevra_lk"))
     paketti.__path__ = [str(JUURI)]
     ulos = {}
-    for nimi in ("latauskirja", "latauskirja_ha"):
+    for nimi in ("latauskirja", "hintavarasto", "hintavarasto_ha", "latauskirja_ha"):
         spec = importlib.util.spec_from_file_location(f"klevra_lk.{nimi}", JUURI / f"{nimi}.py")
         m = importlib.util.module_from_spec(spec)
         sys.modules[f"klevra_lk.{nimi}"] = m
         spec.loader.exec_module(m)
         ulos[nimi] = m
-    return ulos["latauskirja"], ulos["latauskirja_ha"]
+    return ulos["latauskirja"], ulos["latauskirja_ha"], ulos["hintavarasto_ha"]
 
 
-K, H = _lataa()
+K, H, HV = _lataa()
 
 
 class Tila:
@@ -55,7 +55,7 @@ class Tila:
 
 class Hass:
     def __init__(self, kansio):
-        self.kansio, self.kuuntelut, self.kutsut = kansio, [], []
+        self.kansio, self.kuuntelut, self.kutsut, self.data = kansio, [], [], {}
         self.config = types.SimpleNamespace(path=lambda *osat: str(pathlib.Path(kansio, *osat)))
         self.states = types.SimpleNamespace(get=lambda eid: self.tilat.get(eid))
         self.tilat = {"sensor.laturi_energia": Tila("sensor.laturi_energia", 100), "sensor.mokki_energia": Tila("sensor.mokki_energia", 500), "sensor.teho": Tila("sensor.teho", 5, yksikko="W")}
@@ -71,6 +71,11 @@ def aja(coro):
 
 async def _kirja(hass, kello, monkeypatch):
     monkeypatch.setattr(H.time, "time", lambda: kello[0])
+    monkeypatch.setattr(HV.time, "time", lambda: kello[0])
+    if "klevra_hinnat" not in hass.data:   # yhteinen hintavarasto ennen kirjaa, kuten __init__.py:ssä
+        hv = HV.HintaHallinta(hass)
+        await hv.lataa()
+        hass.data["klevra_hinnat"] = hv
     k = H.LatausKirja(hass)
     await k.lataa()
     return k
@@ -90,7 +95,7 @@ def test_kirjaus_tiedostoon_hinta_jaadytetaan_ja_uudelleenkaynnistys(tmp_path, m
         k = await _kirja(hass, kello, monkeypatch)
         await k.aseta({"mittarit": [{"tunnus": "koti", "entiteetti": "sensor.laturi_energia", "nimi": "Sähköauton energia"}], "sopimus": SOPIMUS})
         assert hass.kuuntelut[-1][0] == ["sensor.laturi_energia"]
-        await k.aseta_hinnat({"hinnat": [[t0 + i * 900, 5.0 + i] for i in range(4)]})
+        await hass.data["klevra_hinnat"].aseta({"hinnat": [[t0 + i * 900, 5.0 + i] for i in range(4)]})
         await _syota(k, "sensor.laturi_energia", [(t0 + i * 300, 100 + i * 0.3) for i in range(5)])   # 20 min: ensimmäinen vartti valmistuu
         # 🔄 uudelleenkäynnistys kesken vartin: uusi olio lukee tilan varastosta
         k.pura()
@@ -99,7 +104,7 @@ def test_kirjaus_tiedostoon_hinta_jaadytetaan_ja_uudelleenkaynnistys(tmp_path, m
         kello[0] = t0 + 3700
         await k2._tick()
         # hinnat ja sopimus muuttuvat jälkikäteen: jo kirjattu vartti ei muutu
-        await k2.aseta_hinnat({"hinnat": [[t0, 99.0]]})
+        await hass.data["klevra_hinnat"].aseta({"hinnat": [[t0, 99.0]]})
         await k2.aseta({"sopimus": {**SOPIMUS, "marg": 9.0}})
         return await k2.kuu({"kuukausi": "2026-12"})
 
@@ -124,7 +129,7 @@ def test_hinta_taydentyy_myohemmin_ja_kuukausi_lukittuu_itsestaan(tmp_path, monk
         kello[0] = VAIHDE + 6 * 3600                                                                    # 1.1. klo 6
         await k._tick()
         alustava = await k.kuu({"kuukausi": "2026-12"})
-        await k.aseta_hinnat({"hinnat": [[t0 + i * 900, 4.0] for i in range(4)]})                      # hinnat tulevat: täydennys ja lukitus
+        await hass.data["klevra_hinnat"].aseta({"hinnat": [[t0 + i * 900, 4.0] for i in range(4)]})                      # hinnat tulevat: täydennys ja lukitus
         valmis = await k.kuu({"kuukausi": "2026-12"})
         ennen = (tmp_path / "klevra_latauskirja" / "2026-12.jsonl").read_text()
         await k._tick()                                                                                 # toinen kierros ei tee uutta versiota
@@ -158,11 +163,15 @@ def test_kaksi_mittaria_rajaus_ja_kelvoton_pyynto(tmp_path, monkeypatch):
                 await k.aseta(pyynto)
             except H.KirjaVirhe as e:
                 virheet.append(str(e))
-        for kutsu in (k.kuu({"kuukausi": "2027-13"}), k.kuu({"kuukausi": "../x"}), k.aseta_hinnat({"hinnat": [[t0 + 7, 5]]}), k.korjaus({"t": t0, "mittari": "koti", "kentta": "kwh", "arvo": "5"})):
+        for kutsu in (k.kuu({"kuukausi": "2027-13"}), k.kuu({"kuukausi": "../x"}), k.korjaus({"t": t0, "mittari": "koti", "kentta": "kwh", "arvo": "5"})):
             try:
                 await kutsu
             except H.KirjaVirhe as e:
                 virheet.append(str(e))
+        try:
+            await hass.data["klevra_hinnat"].aseta({"hinnat": [[t0 + 7, 5]]})
+        except HV.HintaVirhe as e:
+            virheet.append(str(e))
         await k.korjaus({"t": t0, "mittari": "koti", "kentta": "ajoneuvo", "arvo": "auto:12", "syy": "käyttäjä valitsi auton"})
         return await k.kuu({"kuukausi": "2027-01"}), await k.kuu({"kuukausi": "2027-01", "mittarit": ["koti"]}), virheet
 
@@ -171,7 +180,7 @@ def test_kaksi_mittaria_rajaus_ja_kelvoton_pyynto(tmp_path, monkeypatch):
     assert koti["mittarit"] == ["koti"] and koti["kwh"] == 0.9 and "mokki" not in repr(koti) and "Mökin" not in repr(koti)
     assert koti["vartit"][0]["ajoneuvo"] == "auto:12" and len(koti["korjaukset"]) == 1
     assert virheet == ["mittari_ei_energiaa", "mittari_ei_kelpaa", "mittaria_ei_loydy", "mittari_ei_kelpaa", "sopimus_ei_kelpaa",
-                       "kuukausi_ei_kelpaa", "kuukausi_ei_kelpaa", "hinnat_ei_kelpaa", "korjaus_ei_kelpaa"]
+                       "kuukausi_ei_kelpaa", "kuukausi_ei_kelpaa", "korjaus_ei_kelpaa", "hinnat_ei_kelpaa"]
 
 
 def test_palautus_tuntitilastoista_kerran(tmp_path, monkeypatch):
@@ -210,20 +219,7 @@ def test_kerros_ei_kutsu_palveluja_eika_kirjoita_tiedostoa_uudelleen():
 
 def test_rekisteroity_hallintaan_ja_luku_on_lukutoiminto():
     const, rinn, hall = (JUURI / "const.py").read_text(), (JUURI / "rinnakkain.py").read_text(), (JUURI / "hallinta.py").read_text()
-    for op in ("latauskirja_aseta", "latauskirja_hinnat", "latauskirja_kuu", "latauskirja_korjaus"):
+    for op in ("latauskirja_aseta", "latauskirja_kuu", "latauskirja_korjaus", "hinnat_aseta"):
         assert f'"{op}",' in const and f"async def _{op}(self, tiedot)" in hall
+    assert '"hinnat_tila",' in const and '"hinnat_tila"' in rinn and '"hinnat_aseta"' not in rinn and "latauskirja_hinnat" not in const + hall
     assert '"latauskirja_kuu"' in rinn and '"latauskirja_aseta"' not in rinn and '"latauskirja_korjaus"' not in rinn
-
-
-def test_kotiin_toimitettu_hinta_ei_muutu_toisella_toimituksella(tmp_path, monkeypatch):
-    VARASTOT.clear()
-    hass, kello = Hass(tmp_path), [VAIHDE]
-
-    async def kulku():
-        k = await _kirja(hass, kello, monkeypatch)
-        eka = await k.aseta_hinnat({"hinnat": [[VAIHDE, 7.0], [VAIHDE + 900, 8.0]]})
-        toka = await k.aseta_hinnat({"hinnat": [[VAIHDE, 50.0], [VAIHDE + 1800, 9.0]]})
-        return eka, toka, dict(k.hinnat)
-
-    eka, toka, hinnat = aja(kulku())
-    assert eka["uusia"] == 2 and toka["uusia"] == 1 and hinnat == {VAIHDE: 7.0, VAIHDE + 900: 8.0, VAIHDE + 1800: 9.0}

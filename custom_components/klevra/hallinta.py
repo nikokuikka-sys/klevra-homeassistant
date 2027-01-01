@@ -3123,9 +3123,23 @@ class Hallinta:
                 raise Hylatty("laite_ei_jaettu")
         return {"latauskirja": await self._latauskirja_tee(lambda o: o.aseta(tiedot))}
 
-    async def _latauskirja_hinnat(self, tiedot):
-        """Pörssihinnat kotiin talteen (vartit). Koti ei hae hintoja itse."""
-        return {"latauskirja_hinnat": await self._latauskirja_tee(lambda o: o.aseta_hinnat(tiedot))}
+    async def _hinnat_aseta(self, tiedot):
+        """💶 Pörssihinnat kodin yhteiseen hintavarastoon (hintavarasto.py): varttihinnat snt/kWh sis. alv. Koti ei hae hintoja itse."""
+        from .hintavarasto import HintaVirhe
+
+        o = self.hass.data.get("klevra_hinnat")
+        if o is None:
+            raise Hylatty("hinnat_ei_kaytossa")
+        try:
+            return {"hinnat": await o.aseta(tiedot)}
+        except HintaVirhe as e:
+            raise Hylatty(str(e)) from None
+
+    async def _hinnat_tila(self, _tiedot):
+        o = self.hass.data.get("klevra_hinnat")
+        if o is None:
+            raise Hylatty("hinnat_ei_kaytossa")
+        return {"hinnat": o.tila()}
 
     async def _latauskirja_kuu(self, tiedot):
         """Kuukauden vartit, aukot ja tila. `mittarit` rajaa vastauksen; `palauta` rakentaa puuttuvan kuukauden HA:n tuntitilastoista."""
