@@ -648,7 +648,8 @@ def test_lepaava_laturi_menee_pienimpaan_eika_nouse():
 
 def test_lepaavan_laturin_kanssa_ylikuorma_pysayttaa():
     k, _ = uusi()
-    p = _lepo(k, [20, 1, 1], [(0.0, 900.0)])
+    assert _lepo(k, [20, 1, 1], [(0.0, 900.0)])["kytke"] is None
+    p = _lepo(k, [23.5, 1, 1], [(0.0, 900.0)])
     assert p["kytke"] is False and p["syy"] == "tauko_kuorma"
 
 
@@ -670,3 +671,38 @@ def test_lepaava_laturi_ei_peita_mittarin_vikaa():
     k, _ = uusi()
     r = K.laske(k.a[V], {"mittari": [(1.0, 900.0)] * 3, "laturi": [(0.0, 900.0)], "laturi_laji": "teho"}, True, 16.0, None, T)
     assert r["syy"] == "mittari_ei_vastaa" and r["virta"] == 6
+
+
+def _aloitus(muu, viive, kesto=900, nolla=900.0):
+    """Auto alkaa ladata, kun laturin nolla on vanha. Laturi raportoi vasta `viive` s jälkeen (None = ei koskaan). Palauttaa (kytkennät, latausaika s, suurin vaihevirta)."""
+    k, _ = uusi()
+    r, kp, virta, kytk, lataa, huippu, alku = k.a[V], True, 6.0, 0, 0, 0.0, 0
+    for t in range(0, kesto, 5):
+        oma = virta if kp else 0.0
+        tuore = viive is not None and t - alku >= viive
+        lat = [(oma * 230 * 3, 1.0)] if tuore else [(0.0, nolla + t)]
+        p = K.laske(r, {"mittari": [(muu + oma, 1.0)] * 3, "laturi": lat, "laturi_laji": "teho"}, kp, virta, None, T + t)
+        huippu, lataa = max(huippu, muu + oma), lataa + (5 if kp else 0)
+        virta = p["virta"] if p["virta"] is not None else virta
+        if p["kytke"] is not None and p["kytke"] != kp:
+            kp, kytk = p["kytke"], kytk + 1
+            alku = t if kp else alku
+    return kytk, lataa, huippu
+
+
+def test_talvikuorma_ei_katko_latausta_vanhan_nollan_aikana():
+    for muu in (8, 12, 14, 16):
+        for viive in (2, 8, 30, None):
+            kytk, lataa, huippu = _aloitus(muu, viive)
+            assert kytk == 0 and lataa == 900 and huippu <= 23, (muu, viive, kytk, lataa, huippu)
+
+
+def test_ylikuorma_vanhan_nollan_aikana_menee_tauolle_kerran():
+    for muu in (18, 21):
+        for viive in (8, None):
+            kytk, lataa, _ = _aloitus(muu, viive)
+            assert kytk == 1 and lataa <= 10, (muu, viive, kytk, lataa)
+
+
+def test_aikataulu_ei_nosta_lepaavaa_laturia():
+    assert _lepo(uusi()[0], [1, 1, 1], [(0.0, 900.0)])["tavoite_a"] == 6

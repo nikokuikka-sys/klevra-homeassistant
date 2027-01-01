@@ -162,10 +162,13 @@ def laske(r, lk, laturi_kytkin_paalla, virta_nyt, katto_a, nyt):
     tavoite = max(0, min(raja, math.floor(katto_a) if katto_a is not None else raja))
     if vain_minimi:
         tavoite = min(tavoite, mn)
+    if lepaa:
+        tavoite = min(tavoite, mn)                  # myös aikataulun katto (`rajoite`) pysyy pienimmässä
     perus = {"muu_a": round(muu_a, 1), "vapaa_a": round(vapaa, 1), "tavoite_a": tavoite, "rajaava_vaihe": rv + 1,
              "muu_vaihe_a": round(muu_a, 1)}
 
-    if raja < mn:                                   # ei mahdu edes minimi → tauko
+    # Lepäävän laturin oma alkava virta näkyy jo päämittarissa mutta ei laturin lukemassa: minimiä ei vähennetä kahdesti, muuten laturi alkaisi katkoa (katselmus 1.1.2027).
+    if (vapaa < 0) if lepaa else (raja < mn):       # ei mahdu edes minimi → tauko
         m["ylos_alkaen"] = m["paluu_alkaen"] = None
         if laturi_kytkin_paalla:
             m["pysaytti"] = "kuorma"
