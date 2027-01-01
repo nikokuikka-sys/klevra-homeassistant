@@ -36,7 +36,7 @@ def test_kielletyt(eid, kyky, arvo):
 
 def _avain(a="oikea"):
     o = lahi.LahiAvain.__new__(lahi.LahiAvain)
-    o.avain, o._virheita, o._lukossa_asti = a, 0, 0.0
+    o.avain, o._lahteet = a, {}
     return o
 
 
@@ -49,6 +49,52 @@ def test_avain_ja_lukko():
     assert o.tarkista("oikea", 201.0) is False        # lukossa minuutin
     assert o.tarkista("oikea", 200.0 + lahi.LUKKO_S + 1) is True
     assert _avain(None).tarkista("", 1.0) is False
+
+
+def test_lukko_on_lahettajakohtainen():
+    o = _avain()
+    for _ in range(lahi.VIRHEITA_KATTO):
+        assert o.tarkista("vaara", 10.0, lahde="192.168.1.50") is False
+    assert o.tarkista("oikea", 11.0, lahde="192.168.1.50") is False     # virheiden lähettäjä on lukossa
+    assert o.tarkista("oikea", 11.0, lahde="192.168.1.20") is True      # muut ohjaavat kuten ennen
+    assert o.tarkista("oikea", 11.0) is True                            # myös lähettäjä ilman osoitetta
+    assert o.tarkista("oikea", 10.0 + lahi.LUKKO_S + 1, lahde="192.168.1.50") is True
+    # Onnistunut tarkistus nollaa vain oman laskurinsa.
+    for _ in range(lahi.VIRHEITA_KATTO - 1):
+        o.tarkista("vaara", 100.0, lahde="a")
+        o.tarkista("vaara", 100.0, lahde="b")
+    assert o.tarkista("oikea", 100.0, lahde="a") is True
+    assert o.tarkista("vaara", 100.0, lahde="a") is False and o.tarkista("oikea", 100.0, lahde="a") is True   # a alkoi alusta
+    assert o.tarkista("vaara", 100.0, lahde="b") is False and o.tarkista("oikea", 100.0, lahde="b") is False  # b:n kymmenes virhe lukitsi
+
+
+def test_lahettajien_muisti_on_rajattu():
+    o = _avain()
+    for _ in range(lahi.VIRHEITA_KATTO):
+        o.tarkista("vaara", 1.0, lahde="lukittu")
+    for i in range(lahi.LAHTEITA_MAX * 3):
+        o.tarkista("vaara", 2.0 + i / 1000, lahde=f"l{i}")
+    assert len(o._lahteet) <= lahi.LAHTEITA_MAX
+    assert o.tarkista("oikea", 5.0, lahde="lukittu") is False           # lukko ei purkaudu siitä, että muisti täyttyy
+    assert o.tarkista("oikea", 5.0, lahde="uusi") is True
+    assert len("x" * 500) > 64 and o.tarkista("vaara", 6.0, lahde="x" * 500) is False and max(len(k) for k in o._lahteet) <= 64
+
+
+@pytest.mark.parametrize("vertainen,otsakkeet,odotus", [
+    ("172.30.33.4", {"CF-Ray": "x"}, True),
+    ("172.30.33.4", {"cf-connecting-ip": "203.0.113.9"}, True),
+    ("172.30.32.1", {"Cf-Ray": "x"}, True),
+    ("172.30.33.4", {}, False),                                  # muu lisäosa (esim. oma välityspalvelin kotiverkolle)
+    ("172.30.33.4", {"X-Forwarded-For": "203.0.113.9"}, False),
+    ("192.168.1.20", {"CF-Ray": "x"}, False),                    # kotiverkon laite ei voi esiintyä etäpyyntönä
+    ("127.0.0.1", {"CF-Ray": "x"}, False),
+    ("172.30.34.4", {"CF-Ray": "x"}, False),
+    (None, {"CF-Ray": "x"}, False),
+    ("ei-osoite", {"CF-Ray": "x"}, False),
+    ("172.30.33.4", None, False),
+])
+def test_etapyynto(vertainen, otsakkeet, odotus):
+    assert lahi.etapyynto(vertainen, otsakkeet) is odotus
 
 
 # ── 🎵 HALLINTA 115: median toisto ja ääni kotiverkossa (Home 3, Niko 20.12.2026) ─────────────────────────────────────────────

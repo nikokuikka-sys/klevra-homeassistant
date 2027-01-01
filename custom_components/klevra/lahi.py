@@ -9,7 +9,10 @@ tähän näkymään: Home Assistant → palvelukutsu, ~0,1 s. Pilven kautta sama
     hallintakanavan kautta (`lahi_yhteys`), eli sille, joka saa jo ohjata kotia Klevrasta.
   · Vain sallitut lajit ja domainit. Lukot, hälyttimet, ovet ja lämmitys EIVÄT kulje tästä: niiden vahvistukset ja
     turvarajat ovat palvelimella, ja ne kulkevat aina pilven kautta.
-  · Liian monta väärää avainta → näkymä lukitaan minuutiksi.
+  · Liian monta väärää avainta → lähettäjä lukitaan minuutiksi. Laskenta on lähettäjäkohtainen: toisen laitteen virheet eivät
+    lukitse muiden ohjausta.
+  · Näkymä on kotiverkkoa varten. Etäyhteyden lisäosan kautta tuleva pyyntö saa aina 404 (`etapyynto`): sovellus käyttää
+    näkymää vain kotiverkon osoitteilla.
 Tila ja lokit kulkevat edelleen Klevran kautta (silta lähettää havainnot kuten ennen), joten mikään ei sekoitu.
 """
 from __future__ import annotations
@@ -41,6 +44,40 @@ LISALAJIT = ("palo_kuittaa", "vuoto_kuittaa")   # 1.57.0 ja HALLINTA 131: ei ent
 KAUKO_KOMENTO = set("ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_")
 VIRHEITA_KATTO = 10
 LUKKO_S = 60
+#: Montako lähettäjää muistetaan kerrallaan. Täyttyessä vanhin, joka ei ole lukossa, poistuu.
+LAHTEITA_MAX = 256
+#: Home Assistant OS:n lisäosaverkko (Supervisor). Etäyhteyden lisäosa soittaa Coreen tästä verkosta.
+LISAOSAVERKKO = "172.30.32.0/23"
+ETAOTSAKKEET = ("cf-ray", "cf-connecting-ip")
+
+
+def etapyynto(vertainen, otsakkeet) -> bool:
+    """Tuliko pyyntö etäyhteyden lisäosan kautta? `vertainen` = yhteyden toisen pään osoite (ei otsakkeesta luettu).
+    Etäotsakkeisiin luotetaan vain, kun yhteys tulee lisäosaverkosta: kotiverkon laite ei voi esiintyä etäpyyntönä eikä
+    etäpyyntö kotiverkon laitteena. Puhdas."""
+    from ipaddress import ip_address, ip_network
+
+    try:
+        if ip_address(str(vertainen or "").split("%")[0]) not in ip_network(LISAOSAVERKKO):
+            return False
+    except ValueError:
+        return False
+    nimet = {str(k).lower() for k in (otsakkeet or {})}
+    return any(o in nimet for o in ETAOTSAKKEET)
+
+
+def _vertainen(request):
+    """Yhteyden toisen pään osoite suoraan yhteydestä. None = ei tiedossa (testit)."""
+    try:
+        p = request.transport.get_extra_info("peername") if request.transport else None
+    except Exception:  # noqa: BLE001
+        p = None
+    return p[0] if p else None
+
+
+def _lahde(request):
+    """Virhelaskennan avain: lähettäjän osoite (Home Assistantin tarkistama `remote`, varalla yhteyden osoite)."""
+    return str(getattr(request, "remote", None) or _vertainen(request) or "")
 
 # 📡 HALLINTA 116 (Home 2, Niko 20.12.2026: «kotiverkossa Klevra Home ottaa AINA yhteyden suoraan Home Assistantiin»): tilojen luku.
 # Vain luku. Vain nämä domainit; lukot, hälyttimet, ovet, kansi ja lämmitys pysyvät palvelimen kautta (Nikon sääntö).
@@ -186,8 +223,7 @@ class LahiAvain:
         self.hass = hass
         self._store = Store(hass, 1, "klevra.lahi")
         self.avain = None
-        self._virheita = 0
-        self._lukossa_asti = 0.0
+        self._lahteet = {}
         self._tahti = []
 
     async def lataa(self):
@@ -201,19 +237,33 @@ class LahiAvain:
         await self._store.async_save({"avain": self.avain})
         return self.avain
 
-    def tarkista(self, annettu: str, nyt: float | None = None) -> bool:
+    def tarkista(self, annettu: str, nyt: float | None = None, lahde: str = "") -> bool:
+        """Avaimen tarkistus. Virheet ja lukko lasketaan lähettäjää (`lahde`) kohden."""
         nyt = nyt or time.monotonic()
-        if nyt < self._lukossa_asti or not self.avain:
+        lahteet = self.__dict__.setdefault("_lahteet", {})
+        lahde = str(lahde or "")[:64]
+        tila = lahteet.get(lahde)
+        if not self.avain or (tila and nyt < tila[1]):
             return False
         ok = hmac.compare_digest(str(annettu or "").encode(), self.avain.encode())
         if ok:
-            self._virheita = 0
+            lahteet.pop(lahde, None)
             return True
-        self._virheita += 1
-        if self._virheita >= VIRHEITA_KATTO:
-            self._lukossa_asti = nyt + LUKKO_S
-            self._virheita = 0
+        virheita = (tila[0] if tila else 0) + 1
+        if tila is None and len(lahteet) >= LAHTEITA_MAX:
+            _karsi(lahteet, nyt)
+        lahteet[lahde] = [0, nyt + LUKKO_S, nyt] if virheita >= VIRHEITA_KATTO else [virheita, 0.0, nyt]
         return False
+
+
+def _karsi(lahteet: dict, nyt: float) -> None:
+    """Tilaa uudelle lähettäjälle: ensin vanhentuneet lukot ja vanhin lukitsematon, ja vasta jos kaikki ovat lukossa, vanhin niistä."""
+    for k in [k for k, v in lahteet.items() if v[1] and nyt >= v[1]]:
+        del lahteet[k]
+    if len(lahteet) < LAHTEITA_MAX:
+        return
+    auki = [k for k, v in lahteet.items() if not v[1]]
+    del lahteet[min(auki or lahteet, key=lambda k: lahteet[k][2])]
 
 
 def _tahti_ok(avain, nyt=None) -> bool:
@@ -312,17 +362,21 @@ def rekisteroi(hass, avain: LahiAvain):
         requires_auth = False  # oma avain otsakkeessa; HA:n tunnusta ei anneta puhelimelle
 
         async def get(self, request):
+            if etapyynto(_vertainen(request), request.headers):
+                return self.json({"ok": False}, status_code=404)
             a = request.app["hass"].data.get(LAHI_AVAIN)
-            if a is None or not a.tarkista(request.headers.get(OTSAKE)):
+            if a is None or not a.tarkista(request.headers.get(OTSAKE), lahde=_lahde(request)):
                 return self.json({"ok": False, "syy": "avain"}, status_code=401)
             from .const import LISAOSA_VERSIO
 
             return self.json({"ok": True, "versio": LISAOSA_VERSIO, "tilat": TILAT_TUKI, "historia": HISTORIA_TUKI})
 
         async def post(self, request):
+            if etapyynto(_vertainen(request), request.headers):
+                return self.json({"ok": False}, status_code=404)
             h = request.app["hass"]
             a = h.data.get(LAHI_AVAIN)
-            if a is None or not a.tarkista(request.headers.get(OTSAKE)):
+            if a is None or not a.tarkista(request.headers.get(OTSAKE), lahde=_lahde(request)):
                 return self.json({"ok": False, "syy": "avain"}, status_code=401)
             try:
                 d = await request.json()
@@ -382,9 +436,11 @@ def rekisteroi(hass, avain: LahiAvain):
         requires_auth = False
 
         async def get(self, request):
+            if etapyynto(_vertainen(request), request.headers):
+                return self.json({"ok": False}, status_code=404)
             h = request.app["hass"]
             a = h.data.get(LAHI_AVAIN)
-            if a is None or not a.tarkista(request.headers.get(OTSAKE)):
+            if a is None or not a.tarkista(request.headers.get(OTSAKE), lahde=_lahde(request)):
                 return self.json({"ok": False, "syy": "avain"}, status_code=401)
             if not _tahti_ok(a):
                 return self.json({"ok": False, "syy": "liikaa"}, status_code=429)
@@ -409,9 +465,11 @@ def rekisteroi(hass, avain: LahiAvain):
         requires_auth = False
 
         async def get(self, request):
+            if etapyynto(_vertainen(request), request.headers):
+                return self.json({"ok": False}, status_code=404)
             h = request.app["hass"]
             a = h.data.get(LAHI_AVAIN)
-            if a is None or not a.tarkista(request.headers.get(OTSAKE)):
+            if a is None or not a.tarkista(request.headers.get(OTSAKE), lahde=_lahde(request)):
                 return self.json({"ok": False, "syy": "avain"}, status_code=401)
             if not _tahti_ok(a):
                 return self.json({"ok": False, "syy": "liikaa"}, status_code=429)
