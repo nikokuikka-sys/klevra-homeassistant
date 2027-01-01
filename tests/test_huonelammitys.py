@@ -234,3 +234,142 @@ def test_koosta_huone():
 def test_koosta_sabotaasi():
     huoneet = [{"huone": "OH", "tila": "ei_yhteytta", "lampo_c": 21.0, "anturi": "sensor.oh"}]
     assert rikottu('if h.get("tila") == "mitattu" else None', "").koosta(huoneet, nyt=T0)["huoneet"][0]["lampo_c"] == 21.0
+
+
+# ── releen asetukset, vain luku ──
+HYVA_RELE = {"initial_state": "on", "auto_on": True, "auto_on_delay": 2400, "auto_off": False, "auto_off_delay": 60, "in_mode": "detached"}
+
+
+def test_releen_vikaturva():
+    r = H.releen_vikaturva(HYVA_RELE, 0)
+    assert r["luettu"] and r["vikaturva_nc"] is True and r["toinen_ohjaaja"] is False and r["auto_on_delay_s"] == 2400 and r["initial_state"] == "on"
+    assert H.releen_vikaturva({**HYVA_RELE, "initial_state": "restore_last"}, 0)["vikaturva_nc"] is False
+    assert H.releen_vikaturva({**HYVA_RELE, "auto_on": False}, 0)["vikaturva_nc"] is False
+    assert H.releen_vikaturva({**HYVA_RELE, "auto_on_delay": 60}, 0)["vikaturva_nc"] is False and H.releen_vikaturva({**HYVA_RELE, "auto_on_delay": 86400}, 0)["vikaturva_nc"] is False
+    assert H.releen_vikaturva(HYVA_RELE, 2)["toinen_ohjaaja"] is True and H.releen_vikaturva({**HYVA_RELE, "auto_off": True}, 0)["toinen_ohjaaja"] is True
+    assert H.releen_vikaturva(HYVA_RELE, None)["toinen_ohjaaja"] is None                      # ajastuksia ei saatu luettua: tuntematon, ei «ei ole»
+    assert H.releen_vikaturva(None) == {"luettu": False, "vikaturva_nc": None, "toinen_ohjaaja": None}
+    assert H.releen_vikaturva({}, 0)["vikaturva_nc"] is None
+
+
+def test_releen_vikaturva_sabotaasit():
+    assert rikottu('(alku == "on" and auto_on is True', '(auto_on is True').releen_vikaturva({**HYVA_RELE, "initial_state": "off"}, 0)["vikaturva_nc"] is True
+    assert rikottu("toinen = None if n is None or auto_off is None else", "toinen = False if n is None or auto_off is None else").releen_vikaturva(HYVA_RELE, None)["toinen_ohjaaja"] is False
+    assert rikottu("(n > 0 or auto_off is True)", "(n > 0)").releen_vikaturva({**HYVA_RELE, "auto_off": True}, 0)["toinen_ohjaaja"] is False
+
+
+# ── rekisteröinnit ja «ei ohjausta» koko ketjussa ──
+KOTI = POLKU.parent
+TOIMINNOT = ("huonelammitys_tila", "huonelammitys_rele", "huonelammitys_huone", "huonelammitys_palaute")
+
+
+def _koodi(tiedosto):
+    s = re.sub(r'""".*?"""', "", (KOTI / tiedosto).read_text(encoding="utf-8"), flags=re.S)
+    return "\n".join(r.split("#")[0] for r in s.splitlines())
+
+
+def test_rekisteroinnit():
+    const, hallinta = (KOTI / "const.py").read_text(), (KOTI / "hallinta.py").read_text()
+    for t in TOIMINNOT:
+        assert f'    "{t}",' in const and f"async def _{t}(self, tiedot)" in hallinta, t
+    rinnakkain = (KOTI / "rinnakkain.py").read_text()
+    assert '"huonelammitys_tila"' in rinnakkain and '"huonelammitys_rele"' in rinnakkain                  # vain lukevat
+    assert '"huonelammitys_huone"' not in rinnakkain and '"huonelammitys_palaute"' not in rinnakkain      # kirjoittavat eivät kuulu lukujonoon
+    assert "HALLINTA_VERSIO 140" in const and '"klevra_huonelammitys"' in (KOTI / "yksimerkinta.py").read_text() and "HUONELAMMITYS_AVAIN" in (KOTI / "__init__.py").read_text()
+
+
+def test_kaare_ja_kasittelijat_eivat_ohjaa():
+    """HA-kääreessä ja neljässä käsittelijässä ei ole palvelukutsua, tilan asetusta eikä RPC-kirjoitusta. Ainoa RPC on ajastusten luku."""
+    kaare = _koodi("huonelammitys_ha.py")
+    h = (KOTI / "hallinta.py").read_text()
+    lohko = h[h.index("    def _huonelammitys(self):"):h.index("    async def _lampopiiri_aseta(self, tiedot):")]
+    lohko = "\n".join(r.split("#")[0] for r in re.sub(r'""".*?"""', "", lohko, flags=re.S).splitlines())
+    for kielletty in ("async_call", "services.", "turn_on", "turn_off", "set_temperature", "async_set(", "SetConfig", "Switch.Set", "call_rpc", "aiohttp", "requests"):
+        assert kielletty not in kaare, kielletty
+        assert kielletty not in lohko, kielletty
+    assert 'raise Hylatty("vain_omistaja")' in lohko and lohko.count("self.jaettu is not None") == 2    # huone ja rele vain omistajalle; palaute myös asukkaalle
+    assert "SA.lue(rpc=rpc)" in lohko and 'await self._huonelammitys().tila(tiedot, self.jaettu)' in lohko
+    assert "ajastuksia = None" in lohko                                                                  # lukuvirhe on tuntematon, ei nolla
+
+
+# ── HA-kääre valekodilla ──
+class _Tila:
+    def __init__(self, state, attributes=None):
+        self.state, self.attributes, self.last_updated = state, attributes or {}, None
+
+
+class _Hass:
+    def __init__(self, tilat):
+        self.data = {}
+        self.states = types.SimpleNamespace(get=lambda eid: tilat.get(eid))
+
+
+def _kaare(monkeypatch, tilat, pisteet=None):
+    import asyncio
+    import importlib
+
+    tallessa = {}
+
+    class Store:
+        def __init__(self, hass, versio, avain):
+            self.avain = avain
+
+        async def async_load(self):
+            return tallessa.get(self.avain)
+
+        async def async_save(self, d):
+            tallessa[self.avain] = __import__("copy").deepcopy(d)
+
+    for nimi in [n for n in sys.modules if n == "klt" or n.startswith("klt.")]:
+        monkeypatch.delitem(sys.modules, nimi)
+    pkg = types.ModuleType("klt"); pkg.__path__ = [str(KOTI)]
+    monkeypatch.setitem(sys.modules, "klt", pkg)
+    for n in ("homeassistant", "homeassistant.helpers"):
+        monkeypatch.setitem(sys.modules, n, types.ModuleType(n))
+    monkeypatch.setitem(sys.modules, "homeassistant.helpers.storage", types.SimpleNamespace(Store=Store))
+
+    async def hae(hass, eid, jakso):
+        assert jakso == "7pv"
+        return {"laji": "mittaus", "pisteet": (pisteet or {}).get(eid, [])}
+
+    monkeypatch.setitem(sys.modules, "klt.anturihistoria", types.SimpleNamespace(hae=hae))
+    M = importlib.import_module("klt.huonelammitys_ha")
+    o = M.HuonelammitysHallinta(_Hass(tilat))
+    return o, tallessa, lambda k: asyncio.run(k), M
+
+
+def test_kaare_nakyma_palaute_ja_antaja(monkeypatch):
+    tilat = {"sensor.mh2": _Tila("22.9"), "sensor.oh": _Tila("unavailable"), "climate.trv": _Tila("heat", {"pi_heating_demand": 40})}
+    o, tallessa, aja, M = _kaare(monkeypatch, tilat, {"sensor.mh2": PISTEET})
+    aja(o.lataa())
+    pyynto = {"huoneet": [{"huone": "MH 2", "anturi": "sensor.mh2"}, {"huone": "OH", "anturi": "sensor.oh", "laitteet": ["climate.trv"]}, {"huone": "ET", "anturi": "switch.x"}]}
+    n = aja(o.tila(pyynto))
+    mh, oh, et = n["huoneet"]
+    assert n["ohjaus_kaytossa"] is False and mh["lampo_c"] == 22.9 and (mh["mitattu_h"], mh["kuuma_h"]) == (4, 1)
+    assert oh["tila"] == "ei_yhteytta" and oh["lampo_c"] is None and oh["lammitystapa"] == "vesipatteri"      # tunnistus attribuutista, ei nimestä
+    assert et["anturi"] is None and et["tila"] == "ei_mittausta"                                                # muu kuin sensor.* ei kelpaa anturiksi
+    assert aja(o.huone({"huone": "MH 2", "lattia": "vinyylikorkki"}))["huone"]["lattia"] == "vinyylikorkki"
+    assert aja(o.huone({"huone": "MH 2", "tavoite_c": 30}))["syy"] == "tavoite_rajan_ulkopuolella"
+    r = aja(o.palaute({"huone": "MH 2", "laji": "kuuma", "antaja": "tili-123@example.invalid"}))
+    assert r == {"ok": True, "kuittaus": {"koodi": "tallennettu", "ohjaa": False}}
+    assert aja(o.palaute({"huone": "MH 2", "laji": "kuuma", "antaja": "tili-123@example.invalid"})).get("jo") is True
+    assert aja(o.palaute({"huone": "OH", "laji": "kuuma", "antaja": "toinen"}))["kuittaus"]["koodi"] == "tallennettu_ei_rajoiteta"
+    talle = tallessa["klevra.huonelammitys"]
+    assert talle["palautteet"][0]["lampo_c"] == 22.9 and talle["palautteet"][1]["lampo_c"] is None                  # ei yhteyttä → lämpö None
+    assert "tili-123" not in str(talle) and "example.invalid" not in str(talle) and "toinen" not in str(talle["palautteet"])   # tunniste ei tallennu
+    assert len({p["antaja"] for p in talle["palautteet"]}) == 2 and all(re.fullmatch(r"[0-9a-f]{8}", p["antaja"]) for p in talle["palautteet"])
+    assert aja(o.tila(pyynto))["huoneet"][0]["ehdotettu_tavoite_c"] == 20.5
+    # jaetun kodin rajaus: kielletty anturi ei näy eikä muuta muistettua anturia
+    rajattu = aja(o.tila(pyynto, lambda eid: eid != "sensor.mh2"))
+    assert rajattu["huoneet"][0]["anturi"] is None and rajattu["huoneet"][0]["lampo_c"] is None and tallessa["klevra.huonelammitys"]["anturit"]["MH 2"] == "sensor.mh2"
+    # uudelleenkäynnistys: asetukset ja palaute säilyvät
+    o2 = M.HuonelammitysHallinta(_Hass(tilat))
+    aja(o2.lataa())
+    assert o2.d["asetukset"]["MH 2"]["lattia"] == "vinyylikorkki" and len(o2.d["palautteet"]) == 2 and o2.d["suola"] == o.d["suola"]
+
+
+def test_kaare_sabotaasit():
+    k = (KOTI / "huonelammitys_ha.py").read_text()
+    for kohta in ('hashlib.sha256((self.d["suola"] + raaka).encode())', 'self.d["antajat"][avain] = secrets.token_hex(4)', 'if eid and sallittu is not None and not sallittu(eid):', 'return "ei_yhteytta", None, None'):
+        assert kohta in k, kohta
+    assert "self.d[\"palautteet\"] = r[\"lista\"]" in k and '"antaja": raaka' not in k

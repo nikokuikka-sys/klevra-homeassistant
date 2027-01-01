@@ -268,3 +268,25 @@ def koosta(huoneet, asetukset=None, historiat=None, palautteet=None, piirit=None
             "rajat": {"tavoite_min_c": TAVOITE_MIN_C, "tavoite_max_c": TAVOITE_MAX_C, "tavoite_oletus_c": TAVOITE_OLETUS_C, "kuuma_c": KUUMA_C, "kylma_c": KYLMA_C},
             "lattiat": list(LATTIAT), "lammitystavat": list(LAMMITYSTAVAT), "palautteet": list(PALAUTTEET),
             "huoneet": rivit, "ilmanvaihto": ilma if isinstance(ilma, dict) else None, "ehdotukset": ehdotukset(rivit, ilma)}
+
+
+# ── releen asetukset (vain luku) ──
+VIKATURVA_VIIVE_S = (600, 3600)   # auto_on-viive, jolla rele avaa NC-piirin itse: 10–60 min
+
+
+def releen_vikaturva(asetus, ajastuksia=None) -> dict:
+    """Releen omat asetukset (Switch.GetConfig) → mitä rele tekee sähkökatkon ja ohjauksen vian jälkeen. Vain luku: mitään ei kirjoiteta.
+    `vikaturva_nc`: kunnossa = `initial_state` on ja `auto_on` 10–60 min viiveellä, eli NC-piiri aukeaa itse ilman Home Assistantia.
+    `toinen_ohjaaja`: releessä on oma ajastus päällä, tai `auto_off` sammuttaa releen itse (sulkisi NC-piirin). Tuntematon on None, ei False."""
+    a = asetus if isinstance(asetus, dict) else None
+    if a is None:
+        return {"luettu": False, "vikaturva_nc": None, "toinen_ohjaaja": None}
+    alku = a.get("initial_state") if a.get("initial_state") in ("on", "off", "restore_last", "match_input") else None
+    auto_on = a.get("auto_on") if isinstance(a.get("auto_on"), bool) else None
+    auto_off = a.get("auto_off") if isinstance(a.get("auto_off"), bool) else None
+    on_viive, off_viive = _luku(a.get("auto_on_delay")), _luku(a.get("auto_off_delay"))
+    kunnossa = None if alku is None or auto_on is None else (alku == "on" and auto_on is True and on_viive is not None and VIKATURVA_VIIVE_S[0] <= on_viive <= VIKATURVA_VIIVE_S[1])
+    n = ajastuksia if isinstance(ajastuksia, int) and not isinstance(ajastuksia, bool) and ajastuksia >= 0 else None
+    toinen = None if n is None or auto_off is None else (n > 0 or auto_off is True)
+    return {"luettu": True, "initial_state": alku, "auto_on": auto_on, "auto_on_delay_s": on_viive, "auto_off": auto_off, "auto_off_delay_s": off_viive,
+            "in_mode": a.get("in_mode") if isinstance(a.get("in_mode"), str) else None, "ajastuksia": n, "vikaturva_nc": kunnossa, "toinen_ohjaaja": toinen}

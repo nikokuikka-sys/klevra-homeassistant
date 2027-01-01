@@ -391,6 +391,12 @@ async def _kaynnista_merkinta(hass, entry):
     lampopiirit = LampopiiriHallinta(hass)
     await lampopiirit.lataa()
     hass.data[LAMPOPIIRI_AVAIN] = lampopiirit
+    # 🌡️ Huonelämmitys, vaihe 1 (huonelammitys_ha.py): huoneen asetukset ja palaute kodin omassa tallessa. Ei ohjaa mitään.
+    from .huonelammitys_ha import HUONELAMMITYS_AVAIN, HuonelammitysHallinta
+
+    huonelammitys = HuonelammitysHallinta(hass)
+    await huonelammitys.lataa()
+    hass.data[HUONELAMMITYS_AVAIN] = huonelammitys
     # 🔥 1.55.0: lämmityksen aikataulu kotona (lammitysaikataulu_ha.py): vanhentuneet palautetaan heti käynnistyksessä.
     from .lammitysaikataulu_ha import LAMMITYS_AVAIN, LammitysHallinta
 
