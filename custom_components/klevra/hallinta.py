@@ -3277,14 +3277,18 @@ class Hallinta:
         id_ = self.AUTOMAATIO_ETULIITE + str(tunnus)
         return next((r for r in await self.hass.async_add_executor_job(self._lue_automaatiot) if isinstance(r, dict) and r.get("id") == id_), None)
 
-    async def _kone_ennallaan(self, paketti):
-        """Onko automaatio täsmälleen Klevran kirjoittama ja päällä? → "ennallaan" | "muuttunut" (poistettu, muokattu, sammutettu) | "ei_tiedossa". Vain luku."""
+    async def _kone_kumpi(self, paketit):
+        """Mikä saman tunnuksen paketeista on automaatiotiedostossa täsmälleen? → järjestysnumero tai None (poistettu, muokattu). Vain luku."""
         import yaml
 
-        odotettu = yaml.safe_load(yaml.safe_dump(self._automaatio_yaml(paketti), allow_unicode=True))
-        if await self._kone_rivi(paketti["tunnus"]) != odotettu:
+        rivi = await self._kone_rivi(paketit[0]["tunnus"])
+        return next((i for i, p in enumerate(paketit) if rivi == yaml.safe_load(yaml.safe_dump(self._automaatio_yaml(p), allow_unicode=True))), None)
+
+    async def _kone_ennallaan(self, paketti):
+        """Onko automaatio täsmälleen Klevran kirjoittama ja päällä? → "ennallaan" | "muuttunut" (poistettu, muokattu, sammutettu) | "ei_tiedossa". Vain luku."""
+        if await self._kone_kumpi([paketti]) is None:
             return "muuttunut"
-        st = self._automaatio_entiteetti(odotettu["id"])
+        st = self._automaatio_entiteetti(self.AUTOMAATIO_ETULIITE + paketti["tunnus"])
         if st is None or st.state not in ("on", "off"):
             return "ei_tiedossa"   # Home Assistant käynnistyy tai lataa automaatioita: ei arvata, seuraava hintapäivitys yrittää uudelleen
         return "ennallaan" if st.state == "on" else "muuttunut"
@@ -3304,6 +3308,9 @@ class Hallinta:
         nyt, s = time.time(), o.k.a.get(tunnus)
         if s is None:   # palvelimen kirjoittama kiinteä hetki (koti ei voinut laskea): se on yhtä lailla voimassa, mutta koti ei siirrä sitä
             s = K.rivista(tunnus, await self._kone_rivi(tunnus))
+        aie = o.k.aikeet.get(tunnus)
+        if aie is not None and await self._kone_kumpi([K.paketti(aie)]) == 0:
+            s = aie   # kirjoitus ehti tiedostoon, mutta säännön tallennus on kesken: tiedosto kertoo, milloin kone käynnistyy
         if s is None or s["alku"] <= nyt:
             return {"kone_ajastus": None}
         if self.jaettu is not None and not self.jaettu(s["entiteetti"]):

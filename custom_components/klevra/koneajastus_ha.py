@@ -4,7 +4,10 @@ Kirjoittaa saman kerta-automaation kuin palvelin (`automaatio_kirjoita`), samoil
 Ilman käyttäjän pyyntöä (`kone_ajastus`) ei ole sääntöjä, eikä tämä tee mitään.
 🔴 Siirto (uudet hinnat) tehdään vain, jos automaatio on Home Assistantissa yhä olemassa, päällä ja täsmälleen sellainen kuin Klevra sen kirjoitti.
    Käyttäjä poisti, sammutti tai muokkasi sitä → sääntö raukeaa, eikä mitään kirjoiteta. Siirrosta kerrotaan puhelimeen.
+🔴 Sähkökatko kesken kirjoituksen (katselmus K3): aie tallennetaan ennen automaation kirjoitusta, ja käynnistyksessä automaatiotiedosto ratkaisee, kumpi
+   hetki on voimassa. Täsmäytys vain lukee tiedostoa: se ei kirjoita automaatiota, joten se ei voi käynnistää konetta toista kertaa eikä palauttaa poistettua.
 """
+import asyncio
 import logging
 import time
 
@@ -20,18 +23,22 @@ ILMOITUS_S = 3600
 
 
 class KoneajastusKoti:
-    def __init__(self, hass, kirjoita=None, siirra=None):
-        """`kirjoita(paketti)` = Hallinta._kone_kirjoita, `siirra(vanha, uusi)` = Hallinta._kone_siirra (testit antavat omat)."""
+    def __init__(self, hass, kirjoita=None, siirra=None, kumpi=None):
+        """`kirjoita(paketti)` = Hallinta._kone_kirjoita, `siirra(vanha, uusi)` = Hallinta._kone_siirra, `kumpi(paketit)` = Hallinta._kone_kumpi (testit antavat omat)."""
         self.hass = hass
         self._varasto = Store(hass, 1, "klevra.koneajastus")
         self.k = K.Koneajastukset()
         self._kirjoita = kirjoita
         self._siirra = siirra
+        self._kumpi = kumpi
+        self._lukko = asyncio.Lock()   # yksi muutos kerrallaan: kaksi hintatoimitusta peräkkäin ei saa nähdä toistensa keskeneräistä siirtoa
         self._ilmoitukset = []
         self._purut = []
 
     async def lataa(self):
         self.k = K.Koneajastukset(await self._varasto.async_load())
+        await self.tasmaa()
+        await self._tarkista_saannot()
         h = self.hass.data.get(HINNAT_AVAIN)
         if h is not None and hasattr(h, "lisaa_kuuntelija"):
             self._purut.append(h.lisaa_kuuntelija(self.hinnat_muuttui))
@@ -48,15 +55,58 @@ class KoneajastusKoti:
         h = self.hass.data.get(HINNAT_AVAIN)
         return tuntihinnat(h.vali(nyt - 3600, nyt + 8 * 86400)) if h is not None else {}
 
+    async def tasmaa(self):
+        """Keskeytyneet kirjoitukset automaatiotiedoston mukaan. Ei kirjoita automaatioita. Tiedostoa ei voi lukea → aie jää, ja yritetään uudelleen myöhemmin."""
+        if not self.k.aikeet or self._kumpi is None:
+            return
+        for t, aie in list(self.k.aikeet.items()):
+            vanha = self.k.a.get(t)
+            try:
+                n = await self._kumpi([K.paketti(x) for x in (aie, vanha) if x is not None])
+            except Exception:  # noqa: BLE001
+                _LOGGER.exception("kodinkoneen keskeytynyttä ajastusta ei voitu tarkistaa")
+                continue
+            if self.k.aikeet.get(t) is not aie:
+                continue   # käyttäjä ehti muuttaa tai poistaa ajastuksen
+            del self.k.aikeet[t]
+            if n == 0:
+                self.k.a[t] = aie      # kirjoitus ehti tiedostoon: uusi hetki on voimassa
+                if vanha is not None and aie.get("siirto") and aie["alku"] > time.time():
+                    self._kerro(vanha, aie)
+            elif n is None:
+                self.k.a.pop(t, None)  # tiedostossa on jotain muuta tai ei mitään: käyttäjän teko voittaa
+            await self.tallenna()
+
+    async def _tarkista_saannot(self):
+        """Käynnistyksessä: sääntö, jonka automaatio ei ole tiedostossa sellaisenaan, raukeaa. Levyt eivät välttämättä tallentuneet kirjoitusjärjestyksessä, kun virta katkesi.
+        Tiedostossa oleva Klevran kirjoittama hetki näkyy sen jälkeen kiinteänä ajastuksena (koneajastus.rivista), eikä koti siirrä sitä."""
+        for t, s in list(self.k.a.items()) if self._kumpi is not None else []:
+            try:
+                if t in self.k.aikeet or await self._kumpi([K.paketti(s)]) is not None or self.k.a.get(t) is not s:
+                    continue
+            except Exception:  # noqa: BLE001 — tiedostoa ei voi lukea: ei päätellä mitään
+                _LOGGER.exception("kodinkoneen ajastusta ei voitu tarkistaa käynnistyksessä")
+                continue
+            await self.unohda(t)
+
     async def _vie(self, s):
-        await self._kirjoita(K.paketti(s))
-        self.k.a[s["tunnus"]] = s
-        await self._varasto.async_save(self.k.talteen())
+        self.k.aikeet[s["tunnus"]] = s
+        await self.tallenna()
+        try:
+            await self._kirjoita(K.paketti(s))
+        except BaseException:
+            await self.tasmaa()
+            raise
+        if self.k.aikeet.pop(s["tunnus"], None) is s:
+            self.k.a[s["tunnus"]] = s
+        await self.tallenna()
 
     async def aseta(self, tiedot):
-        nyt = time.time()
-        s = self.k.uusi(tiedot, self._hinnat(nyt), nyt)
-        await self._vie(s)
+        async with self._lukko:
+            await self.tasmaa()
+            nyt = time.time()
+            s = self.k.uusi(tiedot, self._hinnat(nyt), nyt)
+            await self._vie(s)
         p = K.paketti(s)
         return {"tunnus": s["tunnus"], "alku": int(s["alku"]), "loppu": int(s["alku"] + s["kesto_min"] * 60), "kello": p["kello"], "paiva": p["paiva"], "keskihinta_snt": s["snt"],
                 "takaraja": int(s["takaraja"]), "voi_siirtya": s["siirto_max_min"] != 0, "siirto_max_min": s["siirto_max_min"]}
@@ -85,21 +135,34 @@ class KoneajastusKoti:
             await self._varasto.async_save(self.k.talteen())
 
     async def hinnat_muuttui(self):
-        nyt = time.time()
-        for s in self.k.siirrot(self._hinnat(nyt), nyt):
-            try:
-                vanha = self.k.a[s["tunnus"]]
-                tulos = await self._siirra(K.paketti(vanha), K.paketti(s))
-                if tulos == "muuttunut":
-                    _LOGGER.info("kodinkoneen ajastus on poistettu tai muutettu Home Assistantissa, sitä ei enää siirretä: %s", s["tunnus"])
-                    await self.unohda(s["tunnus"])
-                elif tulos == "siirretty" and self.k.a.get(s["tunnus"]) is vanha:
-                    s["siirto"] = K.siirtotieto(vanha, s)   # levylle: näkymä kertoo viimeisimmän siirron myös uudelleenkäynnistyksen jälkeen
-                    self.k.a[s["tunnus"]] = s
-                    await self.tallenna()
-                    self._kerro(vanha, s)
-            except Exception:  # noqa: BLE001 — vanha automaatio jää voimaan
-                _LOGGER.exception("kodinkoneen ajastuksen siirto ei onnistunut")
+        async with self._lukko:
+            await self.tasmaa()
+            nyt = time.time()
+            for s in self.k.siirrot(self._hinnat(nyt), nyt):
+                if s["tunnus"] in self.k.aikeet:
+                    continue   # edellinen kirjoitus on yhä tarkistamatta
+                try:
+                    await self._siirto(s)
+                except Exception:  # noqa: BLE001 — tiedosto ratkaisee, kumpi hetki jäi voimaan
+                    _LOGGER.exception("kodinkoneen ajastuksen siirto ei onnistunut")
+                    await self.tasmaa()
+
+    async def _siirto(self, s):
+        t, vanha = s["tunnus"], self.k.a[s["tunnus"]]
+        s["siirto"] = K.siirtotieto(vanha, s)   # levylle: näkymä kertoo viimeisimmän siirron myös uudelleenkäynnistyksen jälkeen
+        self.k.aikeet[t] = s
+        await self.tallenna()
+        tulos = await self._siirra(K.paketti(vanha), K.paketti(s))
+        if self.k.aikeet.pop(t, None) is not s:
+            return   # palvelin tai käyttäjä kirjoitti tai poisti ajastuksen samaan aikaan
+        if tulos == "muuttunut":
+            _LOGGER.info("kodinkoneen ajastus on poistettu tai muutettu Home Assistantissa, sitä ei enää siirretä: %s", t)
+            self.k.unohda(t)
+        elif tulos == "siirretty":
+            self.k.a[t] = s
+        await self.tallenna()
+        if tulos == "siirretty":
+            self._kerro(vanha, s)
 
 
 __all__ = ["KONE_AVAIN", "KoneajastusKoti"]
