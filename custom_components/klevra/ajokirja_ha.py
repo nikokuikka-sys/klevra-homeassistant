@@ -32,6 +32,8 @@ SEURAIN_RE = re.compile(r"^device_tracker\.[a-z0-9_]{1,200}$")
 KK_RE = re.compile(r"^\d{4}-\d{2}$")
 AJO_RE = re.compile(r"^a\d{1,9}$")
 AUTOJA_MAX = 6
+ANTAJA_RE = re.compile(r"^[0-9a-f]{16,64}$")
+KIELTOJA_MAX = 20
 SIIVOUS_S = 86400
 
 
@@ -146,13 +148,18 @@ class AjoKirja:
         return ulos
 
     # ── kerrytys ──
+    def _paikat(self, auto):
+        """Tallennetaanko paikan tunnus: omistajan asetus on päällä EIKÄ yksikään kodin jäsen ole kieltänyt sitä."""
+        a = self.autot[auto]
+        return bool(a.get("paikat", True)) and not a.get("kielto")
+
     def _havainto(self, auto):
         """Auton nykyinen lukema ja paikka tiloista. (km | None, paikka | None). Seuraimesta vain tila, ei attribuutteja."""
         a = self.autot[auto]
         tila = self.hass.states.get(a["mittari"])
         km = K.km_yksikosta(tila.state, tila.attributes.get("unit_of_measurement")) if tila is not None else None
         paikka = None
-        if a.get("sijainti") and a.get("paikat", True):
+        if a.get("sijainti") and self._paikat(auto):
             s = self.hass.states.get(a["sijainti"])
             paikka = K.paikka_tilasta(s.state) if s is not None else None
         return km, paikka
@@ -170,7 +177,7 @@ class AjoKirja:
         if km is None:   # unavailable, unknown tai outo yksikkö: ei havaintoa, muisti ennallaan (puuttuva ei ole nolla)
             return False
         ennen = self.viime.get(auto)
-        self.viime[auto], rivit = K.havainnosta(ennen, t, km, paikka, self.autot[auto].get("paikat", True))
+        self.viime[auto], rivit = K.havainnosta(ennen, t, km, paikka, self._paikat(auto))
         if rivit:
             for kk in sorted({K.kuukausi(r["t"]) for r in rivit}):
                 await self._ajo(self._lisaa_sync, auto, kk, [r for r in rivit if K.kuukausi(r["t"]) == kk])
@@ -239,7 +246,8 @@ class AjoKirja:
             if sijainti is not None and self.hass.states.get(str(sijainti)) is None:
                 raise KirjaVirhe("sijaintia_ei_loydy")
             uudet[tunnus] = {"mittari": mittari, "sijainti": str(sijainti) if sijainti is not None else None, "nimi": str(x.get("nimi") or "")[:60],
-                             "keruu": x.get("keruu") is not False, "paikat": x.get("paikat") is not False}
+                             "keruu": x.get("keruu") is not False, "paikat": x.get("paikat") is not False,
+                             "kielto": list((self.autot.get(tunnus) or {}).get("kielto") or [])}   # jäsenen kielto säilyy: omistajan asetus ei kumoa sitä
         for tunnus in list(self.viime):   # vaihtunut mittari tai keruu pois: vanha lukema ei kelpaa uuden pohjaksi
             u = uudet.get(tunnus)
             if u is None or not u["keruu"] or u["mittari"] != (self.autot.get(tunnus) or {}).get("mittari"):
@@ -260,7 +268,7 @@ class AjoKirja:
             kirja = await self._kirja(auto)
             v = self.viime.get(auto)
             ulos.append({"tunnus": auto, "nimi": a.get("nimi") or "", "mittari": a["mittari"], "sijainti": a.get("sijainti"), "keruu": bool(a.get("keruu")),
-                         "paikat": bool(a.get("paikat", True)), "kertynyt_alkaen": kuukaudet[0] if kuukaudet else None, "kuukausia": len(kuukaudet),
+                         "paikat": self._paikat(auto), "paikat_kielletty": bool(a.get("kielto")), "kertynyt_alkaen": kuukaudet[0] if kuukaudet else None, "kuukausia": len(kuukaudet),
                          "lukema_km": v["km"] if v else None, "lukema_aika": int(v["n"]) if v else None, "kirja_alkaen": kirja.get("alkaen"),
                          "sailytys_kk": K.KERUU_KK})
         return {"autot": ulos}
@@ -334,6 +342,24 @@ class AjoKirja:
                 raise KirjaVirhe(str(e)) from None
         await self._ajo(self._lisaa_sync, auto, "kirja", [r])
         return await self.kuu({"auto": auto, "kuukausi": kk})
+
+    async def paikat_kielto(self, tiedot):
+        """{auto, antaja, kielto: true|false}: kodin jäsen kieltää paikkojen tallennuksen tälle autolle tai purkaa OMAN kieltonsa. `antaja` on palvelimen
+        laskema tiiviste (ei nimeä eikä sähköpostia). Kielto vaikuttaa heti ja tästä eteenpäin; omistajan asetus ei kumoa sitä."""
+        auto = self._auto(tiedot)
+        antaja = str((tiedot or {}).get("antaja") or "")
+        if not ANTAJA_RE.match(antaja) or not isinstance((tiedot or {}).get("kielto"), bool):
+            raise KirjaVirhe("kielto_ei_kelpaa")
+        lista = [x for x in (self.autot[auto].get("kielto") or []) if x != antaja]
+        if tiedot["kielto"]:
+            if len(lista) >= KIELTOJA_MAX:
+                raise KirjaVirhe("kielto_ei_kelpaa")
+            lista.append(antaja)
+        self.autot[auto]["kielto"] = lista
+        await self._tallenna()
+        if self.autot[auto].get("keruu"):
+            await self._kirjaa(auto, time.time())   # paikka pois muistista heti: seuraava rivi ei kanna vanhaa paikkaa
+        return {"auto": auto, "paikat": self._paikat(auto), "oma_kielto": antaja in lista}
 
     async def poista(self, tiedot):
         """«Poista kertyneet»: {auto} poistaa auton lukemat. Jos ajopäiväkirja on käytössä, vaaditaan {kirja: true}, ja silloin myös kirja poistuu.

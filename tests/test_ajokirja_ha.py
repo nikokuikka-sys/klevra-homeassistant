@@ -296,7 +296,7 @@ def test_hallinnan_toiminnot_omistajan_rajaus_ja_vain_lukevat_rinnakkain():
     const = (JUURI / "const.py").read_text()
     hallinta = (JUURI / "hallinta.py").read_text()
     rinnakkain = (JUURI / "rinnakkain.py").read_text()
-    toiminnot = ("ajokirja_aseta", "ajokirja_tila", "ajokirja_kayttoon", "ajokirja_kuu", "ajokirja_merkitse", "ajokirja_lukitse", "ajokirja_poista")
+    toiminnot = ("ajokirja_aseta", "ajokirja_tila", "ajokirja_kayttoon", "ajokirja_kuu", "ajokirja_merkitse", "ajokirja_lukitse", "ajokirja_poista", "ajokirja_paikat_kielto")
     for t in toiminnot:
         assert f'    "{t}",' in const and f"    async def _{t}(self, " in hallinta
 
@@ -306,11 +306,45 @@ def test_hallinnan_toiminnot_omistajan_rajaus_ja_vain_lukevat_rinnakkain():
 
     for t in ("ajokirja_aseta", "ajokirja_kayttoon", "ajokirja_poista"):                 # ajohistorian asetus, käyttöönotto ja poisto: vain omistaja
         assert 'if self._koko_koti_estetty():\n            raise Hylatty("vain_omistaja")' in runko(t), t
+    assert "_koko_koti_estetty" not in runko("ajokirja_paikat_kielto")                   # jäsenen oma oikeus: ei omistajan rajausta
+    assert '"ajokirja",' in const[const.index("OMINAISUUDET = ("):const.index("\n)\n", const.index("OMINAISUUDET = ("))]   # palvelimen portti on nimetty ominaisuus, ei numero
     assert "self.jaettu(eid)" in runko("ajokirja_aseta")                                 # anturien pitää olla jaettu Klevraan
     luku = rinnakkain[rinnakkain.index("LUKUTOIMINNOT = frozenset({"):rinnakkain.index("})", rinnakkain.index("LUKUTOIMINNOT = frozenset({"))]
     assert '"ajokirja_kuu"' in luku and '"ajokirja_tila"' in luku
-    for t in ("ajokirja_aseta", "ajokirja_kayttoon", "ajokirja_merkitse", "ajokirja_lukitse", "ajokirja_poista"):
+    for t in ("ajokirja_aseta", "ajokirja_kayttoon", "ajokirja_merkitse", "ajokirja_lukitse", "ajokirja_poista", "ajokirja_paikat_kielto"):
         assert f'"{t}"' not in luku                                                      # muuttavat eivät kuulu rinnakkain ajettaviin
     kerros = (JUURI / "ajokirja_ha.py").read_text()
     assert "async_call" not in kerros and "services" not in kerros                       # kerros ei voi kutsua yhtään palvelua
     assert ".attributes.get(" in kerros and kerros.count(".attributes") == 2 and kerros.count('attributes.get("unit_of_measurement")') == 2   # vain yksikkö luetaan attribuuteista
+
+
+def test_jasenen_kielto_paikoille_vaikuttaa_heti_eika_omistaja_kumoa(tmp_path, monkeypatch):
+    VARASTOT.clear()
+    hass, kello = Hass(tmp_path), [T]
+    A, B = "a" * 32, "b" * 32
+
+    async def kulku():
+        k = await _kirja(hass, kello, monkeypatch)
+        await k.aseta({"autot": [AUTO]})
+        await _hav(k, kello, 5)
+        for huono in ({"auto": "auto1", "antaja": "Matti", "kielto": True}, {"auto": "auto1", "antaja": A, "kielto": "kylla"}, {"auto": "auto1", "kielto": True}):
+            with pytest.raises(H.KirjaVirhe, match="kielto_ei_kelpaa"):
+                await k.paikat_kielto(huono)
+        eka = await k.paikat_kielto({"auto": "auto1", "antaja": A, "kielto": True})
+        await _hav(k, kello, 10, 48220.0, "Honkala")
+        await k.aseta({"autot": [{**AUTO, "paikat": True}]})                             # omistaja tallentaa asetukset uudelleen: kielto pysyy
+        await _hav(k, kello, 20, 48230.0, "home")
+        toisen = await k.paikat_kielto({"auto": "auto1", "antaja": B, "kielto": False})  # toinen jäsen ei voi purkaa A:n kieltoa
+        tila = await k.tila({})
+        oma = await k.paikat_kielto({"auto": "auto1", "antaja": A, "kielto": False})     # A purkaa omansa
+        await _hav(k, kello, 30, 48240.0, "Honkala")
+        return eka, toisen, tila, oma
+
+    eka, toisen, tila, oma = aja(kulku())
+    assert eka == {"auto": "auto1", "paikat": False, "oma_kielto": True}
+    assert toisen == {"auto": "auto1", "paikat": False, "oma_kielto": False}
+    assert tila["autot"][0]["paikat"] is False and tila["autot"][0]["paikat_kielletty"] is True
+    assert oma == {"auto": "auto1", "paikat": True, "oma_kielto": False}
+    rivit = _rivit(tmp_path)
+    assert [r["p"] for r in rivit] == ["home", None, None, None, "home", "Honkala"]      # kiellon aikana ei yhtään paikkaa levylle
+    assert A not in json.dumps(rivit) and "kielto" in json.dumps(VARASTOT)               # tiiviste vain asetuksissa, ei kirjan riveillä
