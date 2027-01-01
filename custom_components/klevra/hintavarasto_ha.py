@@ -57,6 +57,24 @@ class HintaHallinta:
                 self._kuuntelijat.remove(fn)
         return peru
 
+    # ── 🔮 ennuste: erillään julkaistuista hinnoista, vain pörssiohjauksen ja älylatauksen alustavaan suunnitelmaan ──
+    def ennuste(self, alku, loppu):
+        return self.v.ennuste(alku, loppu, time.time())
+
+    def ennuste_tila(self, nyt=None):
+        return self.v.ennuste_tila(time.time() if nyt is None else nyt)
+
+    async def aseta_ennuste(self, tiedot):
+        tiedot = tiedot or {}
+        r = self.v.aseta_ennuste(tiedot.get("tunnit"), time.time(), haettu=tiedot.get("haettu"), versio=tiedot.get("versio"))
+        await self._varasto.async_save(self.v.tallennettava())
+        for k in list(self._kuuntelijat):
+            try:
+                await k()
+            except Exception:  # noqa: BLE001
+                _LOGGER.exception("hintavaraston kuuntelija kaatui")
+        return {**r, **self.ennuste_tila()}
+
     # ── kirjoitus (vain hallinnan `hinnat_aseta`) ──
     async def aseta(self, tiedot):
         tiedot = tiedot or {}

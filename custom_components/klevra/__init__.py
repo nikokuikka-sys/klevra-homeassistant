@@ -397,8 +397,16 @@ async def _kaynnista_merkinta(hass, entry):
     lammitys = LammitysHallinta(hass)
     await lammitys.lataa()
     hass.data[LAMMITYS_AVAIN] = lammitys
+    # 💶 Kodin yhteinen hintavarasto ENNEN lukijoita (pörssiohjaus, latauskirja, älylataus). Virhe ei saa estää käynnistystä: ilman varastoa ei suunnitella.
+    try:
+        from .hintavarasto_ha import HINTA_AVAIN, HintaHallinta
+
+        hinnat = HintaHallinta(hass)
+        await hinnat.lataa()
+        hass.data[HINTA_AVAIN] = hinnat
+    except Exception:  # noqa: BLE001
+        _LOGGER.exception("hintavarasto ei käynnistynyt")
     # ⚡ Pörssiohjaus kotona (porssiohjaus_ha.py, HALLINTA 145 varattu): säännöt levyltä, suunnitelma kodin hintavarastosta. Ilman sääntöjä ei tee mitään.
-    #    Hintavarasto (klevra_hinnat) ladataan myöhemmin; ensimmäinen kierros ilman sitä ei suunnittele, ja seuraava kierros 5 min päästä lukee sen.
     from .porssiohjaus_ha import PORSSI_AVAIN, PorssiHallinta
 
     porssi = PorssiHallinta(hass)
@@ -412,12 +420,7 @@ async def _kaynnista_merkinta(hass, entry):
     hass.data[LATAUS_AVAIN] = lataus
     # 📒 HALLINTA 142: latauskirja (latauskirja_ha.py): laturin mittarin varttikirja kotona. Virhe ei saa estää käynnistystä.
     try:
-        from .hintavarasto_ha import HINTA_AVAIN, HintaHallinta
         from .latauskirja_ha import KIRJA_AVAIN, LatausKirja
-
-        hinnat = HintaHallinta(hass)   # 💶 yhteinen hintavarasto ennen lukijoita (latauskirja, pörssiohjaus, älylataus)
-        await hinnat.lataa()
-        hass.data[HINTA_AVAIN] = hinnat
 
         kirja = LatausKirja(hass)
         await kirja.lataa()

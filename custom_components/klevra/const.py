@@ -818,6 +818,7 @@ HALLINTA_TOIMINNOT = (
     "lammitys_aikataulu_tila",    # {aikataulut: [{entity_id, kh, versio, voimassa_asti, nyt, viimeisin_virhe?, tauko_asti?, tauko_syy?, pito?: {syy: poissa|suljettu, alkaen}}]}; pito = aikataulu odottaa (Poissa tai suljettu paikka), ei komentoja
     # ── ⚡ Pörssiohjaus kotona (porssiohjaus.py, HALLINTA 145 varattu, numeroa ei nosteta tässä haarassa) ──
     "porssi_saannot",             # {versio, saannot[≤40]: {entity_id, kh, tiiviste, perus_c, min_c?, max_c?, nosto_c?, lasku_c?, lasku_max_h?, halpa_raja_snt?, kallis_raja_snt?, ohita_asti?}} → {porssi: kuittaus}; tyhjä lista palauttaa ohjauksen palvelimelle
+    "ennuste_aseta",              # 🔮 {tunnit: [[tunnin alku epoch s, snt sis. alv], …≤194], haettu, versio} → {ennuste: {tunteja, asti, haettu, ika_s, versio, vanhentunut}}; korvaa koko ennusteen, ei koskaan hinta()/vali()-vastauksiin
     "porssi_tila",                # → {porssi: {versio, nyt, hinnat_asti, saannot: [{entity_id, tiiviste, tila ajossa|odottaa|virhe, syy?, asti?, aika}]}}
     # ── 1.49.0 (HALLINTA_VERSIO 29): ei uusia toimintoja; puhaltimen perustaso 7 vrk:n mediaani ja sammutus heti perustason +
     #    marginaalin alla (Varttivahdin tapa, korjausehdotus #197 «yrittää liian kuivaksi»); tasanne 15 min ──

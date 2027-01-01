@@ -82,6 +82,32 @@ async def test_saannot_kotiin_suunnitelma_koko_jaksolle_ja_kuittaus(hass, freeze
     p2.lopeta(), lam2.lopeta()
 
 
+async def test_oikea_hintavarasto_ja_ennuste_nakyy_vain_alustavana(hass, freezer):
+    """Oikea HintaHallinta: julkaistut hinnat ohjaavat, ennuste näkyy kuittauksessa arviona eikä pidennä sitovaa aikataulua."""
+    from custom_components.klevra.hintavarasto_ha import HintaHallinta
+
+    freezer.move_to("2026-12-15T12:02:00+00:00")
+    lam, p, komennot = await _koti(hass, tunteja=24)
+    vale = hass.data[HINNAT_AVAIN]
+    h = HintaHallinta(hass)
+    await h.lataa()
+    hass.data[HINNAT_AVAIN] = h
+    p.lopeta()
+    p = PorssiHallinta(hass)
+    await p.lataa()                                                        # rekisteröi kuuntelijan oikeaan varastoon
+    await p.aseta({"versio": 1, "saannot": [SAANTO]})
+    assert komennot == [] and p.kuvaus()["saannot"][0]["syy"] == "ei_hintoja"
+    await h.aseta({"hinnat": [[t, x] for t, x in sorted(vale.h.items())], "haettu": int(time.time())})
+    assert komennot == [21.0] and lam.a.a[EID]["voimassa_asti"] == T0 + 24 * H      # uusi hinta käynnisti laskennan heti, ilman palvelinta
+    r = await h.aseta_ennuste({"tunnit": [[T0 + i * H, float((i * 5) % 17)] for i in range(20, 24 * 7)], "haettu": int(time.time()), "versio": 1})
+    assert r["tunteja"] == 24 * 6 and r["vanhentunut"] is False
+    k = p.kuvaus()
+    assert lam.a.a[EID]["voimassa_asti"] == T0 + 24 * H and komennot == [21.0]       # 🔴 ennuste ei pidennä sitovaa aikataulua eikä lähetä komentoja
+    assert k["ennuste"]["tunteja"] == 24 * 6 and k["saannot"][0]["alustava"][0]["alku"] == T0 + 24 * H and all(x["ennuste"] for x in k["saannot"][0]["alustava"])
+    assert len(k["saannot"][0]["alustava"]) <= 24 and h.hinta(T0 + 30 * H) is None
+    p.lopeta(), lam.lopeta()
+
+
 async def test_palautus_palvelimelle_ja_ilman_hintavarastoa_ei_ohjata(hass, freezer):
     freezer.move_to("2026-12-15T12:02:00+00:00")
     lam, p, komennot = await _koti(hass)

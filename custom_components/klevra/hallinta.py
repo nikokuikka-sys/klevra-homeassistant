@@ -3156,6 +3156,20 @@ class Hallinta:
         except HintaVirhe as e:
             raise Hylatty(str(e)) from None
 
+    async def _ennuste_aseta(self, tiedot):
+        """🔮 HALLINTA 145 (varattu): hintaennuste enintään 7 vrk kodin hintavarastoon, erillään julkaistuista hinnoista. Vain alustavaan suunnitelmaan."""
+        from .hintavarasto import HintaVirhe
+
+        o = self.hass.data.get("klevra_hinnat")
+        if o is None:
+            raise Hylatty("hinnat_ei_kaytossa")
+        if self.jaettu is not None:
+            raise Hylatty("vain_omistaja")
+        try:
+            return {"ennuste": await o.aseta_ennuste(tiedot)}
+        except HintaVirhe as e:
+            raise Hylatty(str(e)) from None
+
     async def _hinnat_tila(self, _tiedot):
         o = self.hass.data.get("klevra_hinnat")
         if o is None:

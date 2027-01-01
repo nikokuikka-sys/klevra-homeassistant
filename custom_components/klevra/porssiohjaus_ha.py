@@ -80,6 +80,13 @@ class PorssiHallinta:
         h = self.hass.data.get(HINNAT_AVAIN)
         k = self.p.kuvaus(nyt)
         k["hinnat_asti"] = h.asti(nyt) if h is not None else None
+        # 🔮 Alustava näkymä ennusteesta (enintään vuorokausi julkaistun yli): vain sovelluksen näytettäväksi, merkitty arvioksi. Ei ohjaa mitään.
+        ennuste = h.ennuste(nyt, nyt + P.ALUSTAVA_S) if h is not None and hasattr(h, "ennuste") else {}
+        k["ennuste"] = h.ennuste_tila(nyt) if h is not None and hasattr(h, "ennuste_tila") else None
+        if ennuste:
+            th, _ = self._hinnat(nyt)
+            for r in k["saannot"]:
+                r["alustava"] = P.alustava(self.p.saannot[r["entity_id"]], th, ennuste, nyt)
         return k
 
 
