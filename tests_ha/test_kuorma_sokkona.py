@@ -172,3 +172,18 @@ async def test_havainto_kertoo_mittarin_todellisen_ian(koti):
     assert Klevrasilta._raportoitu(koti.hass.states.get(V)) == {}                       # vain teho ja virta
     vanha = SimpleNamespace(attributes={"device_class": "power"}, last_updated=dt_util.utcnow() - timedelta(seconds=30))   # HA ilman last_reported-kenttää
     assert Klevrasilta._raportoitu(vanha) == {"raportoitu_ika_s": 30.0}
+
+
+async def test_sillan_hylatty_tunnus_kirjataan_ja_tunnin_jalkeen_asetukset_vanhenevat(koti):
+    """Paikka poistettu: palvelin vastaa 401. Se ei ole katko, joten säätö ei jatku ikuisesti."""
+    from custom_components.klevra.kuormanhallinta_ha import KUORMA_AVAIN
+
+    koti.hass.data[KUORMA_AVAIN] = koti.k
+    silta = Klevrasilta(koti.hass, "a" * 64, "https://x.invalid", [])
+    await koti.aseta(tunteja=1)
+    await koti.kulje(2, s=1900)                       # voimassaolo ohi, palvelimesta ei kuulu: säätö jatkuu
+    assert len(koti.k.kuvaus()["hallinnat"]) == 1
+    for _ in range(14):                               # 70 min hylkäyksiä viiden minuutin välein
+        silta._kuorma_hylatty()
+        await koti.kulje(1, s=300)
+    assert koti.k.kuvaus()["hallinnat"] == [] and koti.a <= 7

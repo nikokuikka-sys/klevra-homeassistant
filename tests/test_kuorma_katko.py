@@ -217,3 +217,67 @@ def test_laitteen_kello_edella_asetukset_otetaan_silti_kayttoon():
     k.aseta(V, S, "kh-1", 2, iso(nyt + 24 * H), P.asetus(), d[V], d[S], nyt)                   # kello kunnossa: merkintä pois
     assert "kello_epaselva" not in k.a[V]
     assert K.KuormaHallinta(json.loads(json.dumps(k.talteen()))).a[V]["paasulake_a"] == 25
+
+
+def _hylkaa(w, k, sekuntia, vali=300):
+    for _ in range(int(sekuntia / vali)):
+        for _ in range(int(vali / 11)):
+            w.kierros()
+        k.palvelin_hylkasi(w.t)
+
+
+def test_palvelin_hylkaa_tunnuksen_tunnin_asetukset_vanhenevat():
+    """Paikka on poistettu: palvelin vastaa 401. Se ei ole katko, eikä säätö saa jatkua ikuisesti ilman omistajaa."""
+    k, d, w = koti(muu=(16, 16, 16))
+    aja_h(w, 25)
+    assert V in k.a and w.virta() == 7
+    w.muu = [0, 0, 0]
+    _hylkaa(w, k, K.HYLATTY_S - 600)
+    assert V in k.a                                 # alle tunnin: tunnus voi vielä vaihtua
+    _hylkaa(w, k, 1200)
+    w.kierros()
+    assert V not in k.a and w.virta() <= 16         # vanheni kuten ennen: palautus enintään talteen otettuun, ei sokkona
+
+
+def test_hylkays_ennen_voimassaolon_loppua_ei_pudota_asetuksia():
+    k, d, w = koti()
+    _hylkaa(w, k, 2 * H)
+    assert V in k.a and "katko" not in k.a[V]
+
+
+def test_hylkays_katkeaa_yhteysvirheeseen_on_taas_katko():
+    k, d, w = koti()
+    aja_h(w, 25)
+    _hylkaa(w, k, K.HYLATTY_S - 600)
+    aja_h(w, 1)                                     # ei vastauksia lainkaan: hylkäys ei ole enää tuore
+    _hylkaa(w, k, 1200)
+    assert V in k.a                                 # laskenta alkoi alusta
+    k.palvelin_kuultu(w.t)                          # uusi tunnus kelpasi
+    assert k.hylatty is None
+    k2 = K.KuormaHallinta(json.loads(json.dumps(k.talteen())))
+    assert k2.hylatty is None and V in k2.a
+
+
+def test_hylkays_sailyy_uudelleenkaynnistyksen_yli():
+    k, d, w = koti()
+    aja_h(w, 25)
+    _hylkaa(w, k, 1800)
+    k2 = K.KuormaHallinta(json.loads(json.dumps(k.talteen())))
+    w2 = Maailma(k2, d)
+    w2.t = w.t
+    _hylkaa(w2, k2, 2400)
+    w2.kierros()
+    assert V not in k2.a
+
+
+def test_kasin_tauko_vaaralla_kellolla_paattyy():
+    """Tauko alkoi, kun kello oli vuosia edellä: loppu on kauempana kuin tauon pituus, joten tauko päättyy eikä laturi jää ilman säätöä."""
+    k, d, w = koti(muu=(16, 16, 16))
+    w.aja(3)
+    k.a[V]["tauko_asti"] = w.t + 3 * 365 * 86400
+    w.kierros()
+    assert not k.a[V].get("tauko_asti") and k.a[V]["tila"] != "kasin_tauko" and w.virta() == 7
+    k.a[V]["tauko_asti"] = w.t + K.TAUKO_S - 60     # oikea tauko pysyy
+    w.muu = [3, 3, 3]
+    w.aja(3)
+    assert k.a[V]["tila"] == "kasin_tauko" and w.virta() == 7
