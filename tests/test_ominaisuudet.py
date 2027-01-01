@@ -50,6 +50,9 @@ TODISTEET = {
                                  and (POLKU / "alylataus_asetus.py").exists()),
     "kone_kotona": lambda: _toiminnot("kone_ajastus") and (POLKU / "koneajastus.py").exists(),
     "polestar": _polestar,
+    "ajokirja": lambda: (_toiminnot("ajokirja_aseta", "ajokirja_tila", "ajokirja_kayttoon", "ajokirja_kuu", "ajokirja_merkitse", "ajokirja_lukitse", "ajokirja_poista",
+                                    "ajokirja_paikat_kielto") and (POLKU / "ajokirja.py").exists() and (POLKU / "ajokirja_ha.py").exists()),
+    "ajokirja_paivaraha": lambda: _toiminnot("ajokirja_paivarahat", "ajokirja_paivaraha_vastaa") and (POLKU / "paivaraha.py").exists() and "ajokirja" in const.OMINAISUUDET,
     "vaihekoe": lambda: (_toiminnot("vaihe_koe", "vaihe_koe_tila", "vaihe_koe_keskeyta") and (POLKU / "vaihekoe.py").exists() and (POLKU / "vaihekoe_ha.py").exists()
                          and "vaihekoe_ha.palauta_kesken(hass)" in _lahde("__init__.py")),
 }
@@ -66,7 +69,7 @@ def test_jokaisella_nimella_on_todiste_ja_se_pitaa():
 
 def test_julkaistut_nimet_eivat_katoa():
     """Nimeä ei poisteta: palvelin pitäisi kotia vanhana ja sulkisi toiminnon."""
-    assert {"huonelammitys", "kuorma_katko", "kuorma_kello", "vahti_viat", "latauskirja", "hintavarasto", "polestar", "porssi_kotona", "alylataus_kotona", "kone_kotona"} <= set(const.OMINAISUUDET)
+    assert {"huonelammitys", "kuorma_katko", "kuorma_kello", "vahti_viat", "latauskirja", "hintavarasto", "polestar", "porssi_kotona", "alylataus_kotona", "kone_kotona", "vaihekoe", "ajokirja", "ajokirja_paivaraha"} <= set(const.OMINAISUUDET)
 
 
 def test_hallinta_numero_ei_nouse_ennen_kuin_139_on_julkaistu():
