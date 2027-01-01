@@ -351,6 +351,9 @@ class TaloAsetukset:
             if nyt > v["aika"] + T.VAHTI_LUOVUTA_H * T.TUNTI:
                 v["tila"] = "ei_tietoa"
             return
+        if v["yrityksia"] > 0 and kodin == v["ennen"]:             # oma palautus meni perille, mutta kone vahvisti sen vasta odotuksen jälkeen: omistaja saa siitä tiedon
+            v["tila"] = "palautettu"
+            return
         if kodin != v["arvo"]:
             v["tila"] = "oma_muutos"
             return
@@ -361,6 +364,9 @@ class TaloAsetukset:
         if tila != "palauta":
             v["tila"] = tila
             return
+        if v["yrityksia"] >= T.VAHTI_YRITYKSIA:                    # vasta nyt: kolmannenkin palautuksen vahvistus voi tulla myöhässä
+            v["tila"] = "ei_palautunut"
+            return
         v["yrityksia"] += 1
         await self.tallenna()                                      # 🔴 levylle ennen kirjoitusta
         try:
@@ -369,8 +375,6 @@ class TaloAsetukset:
             vahvistettu = False
         if vahvistettu:
             v["tila"] = "palautettu"
-        elif v["yrityksia"] >= T.VAHTI_YRITYKSIA:
-            v["tila"] = "ei_palautunut"
         _LOGGER.info("tuloilman vahti %s: %s", kohde, v["tila"])
 
     async def vahtitila(self):

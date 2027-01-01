@@ -550,3 +550,41 @@ def test_ehdotus_vahti_luettelot_ja_vain_omistaja(koti):
     assert "ehdotus_vahti" in _lataa("rinnakkain").LUKUTOIMINNOT
     koti.h.jaettu = lambda _e: True
     assert asyncio.run(koti.h.suorita("ehdotus_vahti", {})) == (False, {"syy": "vain_omistaja"})
+
+
+@pytest.mark.parametrize("monesko", [1, 3])
+def test_palautus_vahvistuu_myohassa(vahtikoti, monesko):
+    """Kone ottaa palautuksen, mutta vahvistus tulee vasta odotuksen (25 s) jälkeen: tila on palautettu eikä oma_muutos."""
+    k = vahtikoti
+    _ok(k.aja(**VAHTI))
+    k.mittaa(1, 30, huone=19)
+    k.hylkaa = 99
+    h = 3
+    while len(k.kirjoitukset) < 1 + monesko and h < 12:
+        h += 1
+        k.eteenpain(h)
+    assert k.vahti()[0]["tila"] == "kaynnissa" and k.kone[KOTI] == 18
+    k.kone[KOTI], k.tilat[KOTI].state = 23, "23"             # kone otti arvon juuri odotuksen jälkeen
+    k.eteenpain(h + 2)
+    (v,) = k.vahti()
+    assert (v["tila"], v["syy"]) == ("palautettu", "viileni") and len(k.kirjoitukset) == 1 + monesko and k.ajastimet == []
+
+
+def test_omistajan_arvo_ei_ole_palautus(vahtikoti):
+    """Ilman omaa palautusyritystä sama arvo kuin ennen on omistajan valinta; yrityksen jälkeen muu arvo on omistajan valinta."""
+    k = vahtikoti
+    _ok(k.aja(**VAHTI))
+    k.mittaa(1, 30)
+    k.kone[KOTI], k.tilat[KOTI].state = 23, "23"
+    k.eteenpain(2)
+    assert k.vahti()[0]["tila"] == "oma_muutos"
+    k.data.clear()
+    k.levy[0], k.kone[KOTI], k.tilat[KOTI].state, k.kello = None, 23, "23", 1_800_000_300.0
+    k.ajastimet.clear()
+    _ok(k.aja(**VAHTI))
+    k.mittaa(1, 30, huone=19)
+    k.hylkaa = 99
+    k.eteenpain(5)
+    k.kone[KOTI], k.tilat[KOTI].state = 20, "20"
+    k.eteenpain(7)
+    assert k.vahti()[0]["tila"] == "oma_muutos"
