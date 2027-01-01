@@ -38,6 +38,7 @@ from homeassistant.const import EVENT_HOMEASSISTANT_STARTED
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 
 from .const import (
+    OMINAISUUDET,
     SIJAINTI_ATTR,
     ATTR_MAARA_KATTO,
     ATTR_MERKKI_KATTO,
@@ -96,7 +97,7 @@ def _lisaosa_tiedot(hass, hallinta=None):
     kuormasilmukkaa ajeta tälle kodille (yksi ohjaaja).
     🩺 `ei_kaynnissa` (Home 1 / Niko 19.12.2026): käynnistymättömät integraatiot (domain, tila, alkaen, iot_class), jotta palvelin voi
     ajaa diagnoosin itse. Vain kun niitä on; ks. Hallinta.ei_kaynnissa_koonti."""
-    t = {"versio": LISAOSA_VERSIO, "hallinta": HALLINTA_VERSIO, "kaynnistetty": _KAYNNISTETTY}
+    t = {"versio": LISAOSA_VERSIO, "hallinta": HALLINTA_VERSIO, "kaynnistetty": _KAYNNISTETTY, "ominaisuudet": list(OMINAISUUDET)}   # 🧩 1.187.0: nimet, ks. const.py
     # 🕚 1.153.5: kodin vyöhyke, jotta palvelimen yöraja (ilmoitukset 22–8) lasketaan kodin ajassa (klevra-home #1724).
     vyohyke = getattr(getattr(hass, "config", None), "time_zone", None)
     if vyohyke:
@@ -391,6 +392,12 @@ async def _kaynnista_merkinta(hass, entry):
     lampopiirit = LampopiiriHallinta(hass)
     await lampopiirit.lataa()
     hass.data[LAMPOPIIRI_AVAIN] = lampopiirit
+    # 🌡️ Huonelämmitys, vaihe 1 (huonelammitys_ha.py): huoneen asetukset ja palaute kodin omassa tallessa. Ei ohjaa mitään.
+    from .huonelammitys_ha import HUONELAMMITYS_AVAIN, HuonelammitysHallinta
+
+    huonelammitys = HuonelammitysHallinta(hass)
+    await huonelammitys.lataa()
+    hass.data[HUONELAMMITYS_AVAIN] = huonelammitys
     # 🔥 1.55.0: lämmityksen aikataulu kotona (lammitysaikataulu_ha.py): vanhentuneet palautetaan heti käynnistyksessä.
     from .lammitysaikataulu_ha import LAMMITYS_AVAIN, LammitysHallinta
 
@@ -1545,6 +1552,15 @@ class Klevrasilta:
                 continue
             return vastaus
 
+    def _kuorma_hylatty(self):
+        """🏠 Palvelin hylkäsi tunnuksen: se vastaa, mutta ei enää hallitse tätä kotia. Kuormanhallinta ei pidä sitä katkona loputtomiin."""
+        try:
+            kuorma = self.hass.data.get("klevra_kuorma")
+            if kuorma is not None and not yksimerkinta.lepaa(self.hass, self):
+                kuorma.palvelin_hylkasi()
+        except Exception:  # noqa: BLE001
+            _LOGGER.exception("kuormanhallinnan hylkäystieto ei päivittynyt")
+
     async def _laturivahti(self, data):
         """🛟 Katkosuojan lupa jokaisesta vastauksesta; virhe ei saa pysäyttää siltaa."""
         vahti = self.hass.data.get("klevra_laturivahti")
@@ -1802,6 +1818,7 @@ class Klevrasilta:
                     continue
                 if vastaus.status == 401:
                     self.merkitse_tunnus(False)
+                    self._kuorma_hylatty()
                     self._ilmoitukset_valmis(ilmoitukset, False)
                     await asyncio.sleep(VIRHE_KATTO_S)
                     continue

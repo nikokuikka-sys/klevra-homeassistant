@@ -2567,6 +2567,67 @@ class Hallinta:
         except PaikkaTilaVirhe as e:
             raise Hylatty(str(e)) from None
 
+    def _huonelammitys(self):
+        from .huonelammitys_ha import HUONELAMMITYS_AVAIN
+
+        o = self.hass.data.get(HUONELAMMITYS_AVAIN)
+        if o is None:
+            raise Hylatty("huonelammitys_ei_kaytossa")
+        return o
+
+    async def _huonelammitys_tila(self, tiedot):
+        """🌡️ HALLINTA 140: huonelämmityksen näkymä. Vain luku: lämmöt HA:n tilastosta, laskenta kotona. Jaetun kodin asukas näkee vain sallitut anturit."""
+        return {"huonelammitys": await self._huonelammitys().tila(tiedot, self.jaettu)}
+
+    async def _huonelammitys_huone(self, tiedot):
+        """Huoneen lattiapinta, lämmitystapa ja tavoite kodin omaan talteen. Vain omistaja. Ei kirjoita laitteelle."""
+        if self.jaettu is not None:
+            raise Hylatty("vain_omistaja")
+        r = await self._huonelammitys().huone(tiedot)
+        if not r.get("ok"):
+            raise Hylatty(r.get("syy") or "huone_virheellinen")
+        return {"huonelammitys_huone": r["huone"]}
+
+    async def _huonelammitys_palaute(self, tiedot):
+        """«Miltä tuntuu?»: palaute kodin omaan talteen. Myös jaetun kodin asukas. Ei ohjaa mitään."""
+        r = await self._huonelammitys().palaute(tiedot)
+        if not r.get("ok"):
+            raise Hylatty(r.get("syy") or "palaute_virheellinen")
+        return {"huonelammitys_palaute": {k: v for k, v in r.items() if k != "ok"}}
+
+    async def _huonelammitys_rele(self, tiedot):
+        """Shelly-releen omat asetukset, vain luku (Niko 1.1.2027: lupa lukea): mitä rele tekee sähkökatkon jälkeen ja avaako se piirin itse.
+        Luetaan integraation muistissa olevasta asetuksesta; ajastukset samalla luvulla kuin `shelly_ajastukset`. Mitään ei kirjoiteta."""
+        from homeassistant.helpers import entity_registry
+
+        from . import huonelammitys as HL
+        from . import shellyajastukset as SA
+
+        if self.jaettu is not None:
+            raise Hylatty("vain_omistaja")
+        er = entity_registry.async_get(self.hass)
+        r = er.async_get(str(tiedot.get("entity_id") or ""))
+        if r is None or r.domain != "switch":
+            raise Hylatty("laitetta_ei_loydy")
+        e = self.hass.config_entries.async_get_entry(r.config_entry_id) if r.config_entry_id else None
+        if e is None or e.domain != "shelly":
+            raise Hylatty("ei_shelly")
+        rpc = getattr(getattr(getattr(e, "runtime_data", None), "rpc", None), "device", None)
+        if rpc is None:
+            raise Hylatty("ei_tuettu")          # Gen1: ei samoja asetuksia
+        if not getattr(rpc, "initialized", False):
+            raise Hylatty("ei_yhteytta")
+        m = re.search(r"-switch:(\d+)$", str(r.unique_id))
+        if not m:
+            raise Hylatty("ei_tuettu")
+        asetus = (getattr(rpc, "config", None) or {}).get("switch:" + m[1])
+        try:
+            rivit = await SA.lue(rpc=rpc)
+            ajastuksia = sum(1 for x in rivit if x.get("paalla") is True and x.get("kanava") in (None, int(m[1])))
+        except SA.Virhe:
+            ajastuksia = None               # tuntematon, ei nolla
+        return {"rele": HL.releen_vikaturva(asetus if isinstance(asetus, dict) else None, ajastuksia)}
+
     async def _lampopiiri_aseta(self, tiedot):
         """🔥 HALLINTA 117 (Home 8, Niko 20.12.2026): paikallinen lämpöpiiri. Asetukset levylle; säätö pyörii ilman palvelinta ja nettiä.
         Toimilajia ei arvata (ilman sitä piiri ei ohjaa), sama rele vain yhdellä piirillä, jäätymissuoja 5 °C."""

@@ -172,3 +172,30 @@ async def test_havainto_kertoo_mittarin_todellisen_ian(koti):
     assert Klevrasilta._raportoitu(koti.hass.states.get(V)) == {}                       # vain teho ja virta
     vanha = SimpleNamespace(attributes={"device_class": "power"}, last_updated=dt_util.utcnow() - timedelta(seconds=30))   # HA ilman last_reported-kenttää
     assert Klevrasilta._raportoitu(vanha) == {"raportoitu_ika_s": 30.0}
+
+
+async def test_sillan_hylatty_tunnus_kirjataan_ja_tunnin_jalkeen_asetukset_vanhenevat(koti):
+    """Paikka poistettu: palvelin vastaa 401. Se ei ole katko, joten säätö ei jatku ikuisesti."""
+    from custom_components.klevra.kuormanhallinta_ha import KUORMA_AVAIN
+
+    koti.hass.data[KUORMA_AVAIN] = koti.k
+    silta = Klevrasilta(koti.hass, "a" * 64, "https://x.invalid", [])
+    await koti.aseta(tunteja=1)
+    await koti.kulje(2, s=1900)                       # voimassaolo ohi, palvelimesta ei kuulu: säätö jatkuu
+    assert len(koti.k.kuvaus()["hallinnat"]) == 1
+    for _ in range(14):                               # 70 min hylkäyksiä viiden minuutin välein
+        silta._kuorma_hylatty()
+        await koti.kulje(1, s=300)
+    assert koti.k.kuvaus()["hallinnat"] == [] and koti.a <= 7
+
+
+async def test_lisaosa_kertoo_ominaisuudet_nimilla_eika_nosta_numeroa(hass):
+    """1.187.0: HALLINTA pysyy 138:ssa, koska 139:n toimintoja ei ole julkaistu. Palvelin tunnistaa uudet toiminnot nimistä."""
+    from custom_components.klevra import _lisaosa_tiedot
+    from custom_components.klevra.const import HALLINTA_TOIMINNOT as TOIMINNOT, HALLINTA_VERSIO, OMINAISUUDET
+
+    t = _lisaosa_tiedot(hass)
+    assert t["hallinta"] == HALLINTA_VERSIO == 138 and t["versio"] == "1.187.0"
+    assert t["ominaisuudet"] == list(OMINAISUUDET) and {"huonelammitys", "kuorma_katko", "kuorma_kello", "vahti_viat"} <= set(OMINAISUUDET)
+    assert {"huonelammitys_tila", "huonelammitys_rele", "huonelammitys_huone", "huonelammitys_palaute"} <= set(TOIMINNOT)   # nimi ei valehtele
+    assert "kaynnistystila" not in TOIMINNOT and "shelly_verkkokartta" not in TOIMINNOT                                      # 139 ja 141: ei tässä julkaisussa

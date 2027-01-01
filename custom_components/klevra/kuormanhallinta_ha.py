@@ -162,6 +162,10 @@ class KuormaHa:
         """Sillan jokaisesta hyväksytystä vastauksesta (__init__.py `_kasittele`). Levylle seuraavan tallennuksen mukana."""
         self.k.palvelin_kuultu(time.time())
 
+    def palvelin_hylkasi(self):
+        """Palvelin vastasi 401: tunnus ei kelpaa. Jos tämä jatkuu tunnin, asetukset vanhenevat (paikka on poistettu)."""
+        self.k.palvelin_hylkasi(time.time())
+
     async def _palvelu_pois(self, kutsu):
         """`klevra.kuorma_pois`: asetukset pois kotona, kun palvelimeen ei saada yhteyttä. Sama palautus kuin palvelimen poistossa: virta nousee
         enintään siihen, minkä tuore mittaus sallii. Jos palvelin on yhteydessä ja kuormanhallinta on sovelluksessa päällä, se lähettää asetukset uudelleen."""

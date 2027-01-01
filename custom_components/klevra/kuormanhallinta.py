@@ -15,7 +15,7 @@ Periaatteet:
     kumpaankin suuntaan, joten kuorma on itseisarvo. Negatiivinen KOKONAISTEHO on yhä «ei vastaa»: siitä ei näe yhden vaiheen kuormaa.
   · ☀️ PELKKÄ KOKONAISTEHO (1.1.2027): vienti muilla vaiheilla kumoaa laturin vaiheen kuorman (L1 +20, L2 −12, L3 −12 A → summa lähes nolla, ja laturi olisi
     noussut 16 A:iin, L1 36 A). Siksi laturi saa enemmän kuin pienimmän virran vain, kun palvelin kertoo, ettei koti voi syöttää verkkoon (`vienti: false`),
-    eikä kokonaisteho ole koskaan ollut negatiivinen. Puuttuva tieto = voi syöttää. Vaiheittaiseen mittaukseen tämä ei koske.
+    eikä kokonaisteho ole käynyt miinuksella (yksi lukema: vuorokausi, kaksi: 400 päivää). Puuttuva tieto = voi syöttää. Vaiheittaiseen mittaukseen tämä ei koske.
   · 🔴 Vain number.* (A) ja SAMAN laitteen switch.*; mittarit sensor.*.
   · 🔴 Alas heti, ylös askelittain (NOSTO_VIIVE_S, nosto_askel_a). Oma tauko jatkuu vasta kun tilaa on ollut PALUU_VIIVE_S.
   · 🔴 Palautus talteen otettuun tilaan vanhenemisessa ja poistossa, mutta EI ylöspäin ilman tuoretta mittausta (Home 1 24.12.2026: poisto nosti
@@ -27,6 +27,9 @@ Periaatteet:
     (poisto ei mennyt perille, toinen ohjaaja sai laturin, kuormanhallinta kytkettiin pois). Se suoja säilyy: kun palvelin on taas kuulunut
     PALUU_ODOTUS_S eikä ole uusinut asetuksia, ne vanhenevat kuten ennen. Sinä aikana virta ei nouse eikä laturi käynnisty, eikä toisen ohjaajan
     komentoa pidetä käsin tehtynä muutoksena. Kotona asetukset saa pois Home Assistantin palvelulla `klevra.kuorma_pois`.
+    🔴 Palvelin, joka vastaa mutta HYLKÄÄ tunnuksen (paikka on poistettu tai liitos katkaistu), ei ole katko: kun hylkäys on jatkunut HYLATTY_S
+    eikä uutta tunnusta ole tullut, asetukset vanhenevat kuten ennen. Pelkkä yhteysvirhe on yhä katko.
+  · 🕰 Käsin-tauko on enintään TAUKO_S. Jos sen loppu on kauempana (kello oli väärässä, kun tauko alkoi), tauko päättyy heti.
   · Lokiin vain entiteetti, tila ja ampeerit.
 Toimet: ("virta", number_entity, ampeerit) · ("kytkin", switch_entity, "on" | "off")
 """
@@ -41,12 +44,30 @@ PALUU_VIIVE_S = 30
 MAX_KESTO_S = 24 * 3600      # palvelin uusii; vanhetessa palautus, PAITSI kun palvelimesta ei kuulu (ks. yllä)
 KUULTU_TUORE_S = 180         # palvelimen vastaus tätä tuoreempi = yhteys on (silta kysyy vähintään minuutin välein)
 PALUU_ODOTUS_S = 300         # palvelin palasi: näin kauan odotetaan uusia asetuksia tai poistoa, ennen kuin vanhat vanhenevat
+HYLATTY_S = 3600             # palvelin on hylännyt tunnuksen näin kauan yhtäjaksoisesti: kotia ei enää hallita sieltä, asetukset vanhenevat
+HYLKAYS_TUORE_S = 900        # hylkäys tätä tuoreempi = palvelin vastaa yhä (silta yrittää uudelleen muutaman minuutin välein)
 TAUKO_S = 2 * 3600
 ARMAHDUS_S = 120
 TOLERANSSI_A = 0.5
 VIENTI_W = 20                # tätä pienempi syöttö on mittarin kohinaa (sama raja kuin palvelimella)
 VIENTI_MUISTI_S = 400 * 86400   # nähty syöttö muistetaan yli talven, mutta ei ikuisesti
 ANTURI = re.compile(r"^sensor\.[a-z0-9_]{1,80}$")
+
+
+MIINUS_ERI_S = 2             # sama lukema kahdesti luettuna on yksi lukema
+PITO_S = 24 * 3600           # yksi miinuslukema pitää pienimmän virran tämän ajan
+MIINUS_VALI_S = 7 * 24 * 3600   # toinen miinus tämän sisällä → syöttö muistetaan (aurinko voi käydä miinuksella vain joinakin päivinä)
+
+
+def miinuslukema(m, arvo, aika):
+    """Syötön muisti, sama sääntö kuin palvelimen syotto.js:ssä. Kun vienti ja laturi ovat lähes tasan, kokonaisteho käy miinuksella vain silloin tällöin: siksi
+    positiivinen lukema ei nollaa mitään. `arvo` = tuore kokonaisteho (W), `aika` = lukeman oma hetki. Muistia muutetaan paikallaan."""
+    ed = m.get("miinus")
+    if arvo > -VIENTI_W or (ed is not None and aika - ed < MIINUS_ERI_S):
+        return
+    if ed is not None and aika - ed <= MIINUS_VALI_S:
+        m["vienti_nahty"] = aika
+    m["miinus"] = aika
 
 
 class KuormaVirhe(Exception):
@@ -95,8 +116,8 @@ def laske(r, lk, laturi_kytkin_paalla, virta_nyt, katto_a, nyt):
         return x is not None and x[0] is not None and x[1] is not None and x[1] <= KUORMA_VANHA_S
 
     mitt = lk.get("mittari") or []
-    if len(mitt) == 1 and tuore(mitt[0]) and mitt[0][0] <= -VIENTI_W:
-        m["vienti_nahty"] = nyt
+    if len(mitt) == 1 and tuore(mitt[0]):
+        miinuslukema(m, mitt[0][0], nyt - mitt[0][1])
     if not mitt or not all(tuore(x) for x in mitt) or (len(mitt) != 3 and any(x[0] < 0 for x in mitt)):
         m["ylos_alkaen"] = None
         return alas("mittari_ei_vastaa")   # 🔴 vikasuoja: vanha/puuttuva mittari → minimiin
@@ -122,8 +143,9 @@ def laske(r, lk, laturi_kytkin_paalla, virta_nyt, katto_a, nyt):
         muu_a = max(0.0, mitt[0][0] - sum(oma.values()) * V) / (V * n)
         muu_v, rv = None, omat[0]
     # Tauko ja paluu lasketaan rajaamattomasta arvosta (`raja`), jotta oma tauko voi päättyä; vain tavoite rajataan.
-    nahty = m.get("vienti_nahty")
-    vain_minimi = len(mitt) == 1 and (m.get("vienti") is not False or (nahty is not None and nyt - nahty < VIENTI_MUISTI_S))
+    nahty, miinus = m.get("vienti_nahty"), m.get("miinus")
+    vain_minimi = len(mitt) == 1 and (m.get("vienti") is not False or (nahty is not None and nyt - nahty < VIENTI_MUISTI_S)
+                                      or (miinus is not None and nyt - miinus < PITO_S))
     vapaa = r["paasulake_a"] - r["marginaali_a"] - muu_a
     raja = math.floor(min(mx, vapaa))              # kuorman salliman virran yläraja (ennen aikataulun kattoa)
     tavoite = max(0, min(raja, math.floor(katto_a) if katto_a is not None else raja))
@@ -180,8 +202,10 @@ class KuormaHallinta:
 
     def __init__(self, data=None):
         self.a = {}
-        k = (data or {}).get("kuultu")
-        self.kuultu = float(k) if isinstance(k, (int, float)) and not isinstance(k, bool) and k == k else None
+        luku = lambda k: float(k) if isinstance(k, (int, float)) and not isinstance(k, bool) and k == k else None  # noqa: E731
+        self.kuultu = luku((data or {}).get("kuultu"))
+        self.hylatty = luku((data or {}).get("hylatty"))              # yhtäjaksoisen hylkäyksen alku
+        self.hylatty_viimeksi = luku((data or {}).get("hylatty_viimeksi"))
         for eid, r in ((data or {}).get("hallinnat") or {}).items():
             try:
                 o = {k: r[k] for k in self.KENTAT}
@@ -196,11 +220,23 @@ class KuormaHallinta:
                 continue
 
     def talteen(self):
-        return {"hallinnat": self.a, "kuultu": self.kuultu}
+        return {"hallinnat": self.a, "kuultu": self.kuultu, "hylatty": self.hylatty, "hylatty_viimeksi": self.hylatty_viimeksi}
 
     def palvelin_kuultu(self, nyt):
         """Palvelin vastasi hyväksytysti juuri nyt. Vain tämä kertoo, että palvelin voisi uusia tai poistaa asetukset."""
         self.kuultu = nyt
+        self.hylatty = self.hylatty_viimeksi = None
+
+    def palvelin_hylkasi(self, nyt):
+        """Palvelin vastasi, mutta ei hyväksynyt tunnusta (401). Yhtäjaksoisuus katkeaa, jos hylkäyksiä ei ole tullut HYLKAYS_TUORE_S:ään
+        (välissä oli yhteysvirhe) tai kello siirtyi taaksepäin."""
+        if self.hylatty is None or self.hylatty_viimeksi is None or not 0 <= nyt - self.hylatty_viimeksi <= HYLKAYS_TUORE_S or nyt < self.hylatty:
+            self.hylatty = nyt
+        self.hylatty_viimeksi = nyt
+
+    def _hylatty_pitkaan(self, nyt):
+        return (self.hylatty is not None and self.hylatty_viimeksi is not None and 0 <= nyt - self.hylatty_viimeksi <= HYLKAYS_TUORE_S
+                and nyt - self.hylatty >= HYLATTY_S)
 
     def _katko(self, r, nyt):
         """Asetusten voimassaolo on ohi. True = vanhenee nyt (palvelin on kuulunut PALUU_ODOTUS_S eikä uusinut). False = säätö jatkuu:
@@ -212,6 +248,8 @@ class KuormaHallinta:
         elif k["paluu"] is None or k["paluu"] > nyt:
             k["paluu"] = nyt
         r["katko"] = k
+        if self._hylatty_pitkaan(nyt):          # 🔴 paikka on poistettu tai liitos katkaistu: kukaan ei enää hallitse näitä asetuksia
+            return True
         return yhteys and nyt - k["paluu"] >= PALUU_ODOTUS_S
 
     # ── Pyynnöt ────────────────────────────────────────────────────────
@@ -274,6 +312,15 @@ class KuormaHallinta:
             raise KuormaVirhe("ampeerit_rajan_ulkopuolella")   # 🔴 ei yli laitteen rajan
         muisti = dict(vanha["muisti"]) if vanha else {}
         muisti["vienti"] = a.get("vienti") is not False    # ☀️ vain nimenomainen false tarkoittaa, ettei koti syötä verkkoon
+        # 🧹 Oma muisti tyhjenee, kun palvelin vaihtaa tiedon arvoon false (myös poiston jälkeen) tai välittää käyttäjän uuden nollauksen. Samojen asetusten
+        # uusinta vuorokausittain ei ole nollaus: muuten lisäosan yksin näkemä syöttö unohtuisi joka yö.
+        nollattu = a.get("vienti_nollattu")
+        uusi_nollaus = isinstance(nollattu, int) and not isinstance(nollattu, bool) and nollattu > 0 and nollattu != muisti.get("nollattu")
+        if uusi_nollaus or not vanha or vanha["muisti"].get("vienti") is not False:
+            muisti.pop("vienti_nahty", None)
+            muisti.pop("miinus", None)
+        if uusi_nollaus:
+            muisti["nollattu"] = nollattu
         self.a[virta_eid] = {
             "kh": kh, "versio": versio, "voimassa_asti": asti, "kytkin": kytkin_eid, "mittari": mittari, "mittari_laji": laji,
             "laturi": laturi, "laturi_laji": llaji, "laturin_vaiheet": vaiheet, "paasulake_a": sulake,
@@ -357,7 +404,7 @@ class KuormaHallinta:
             paluussa = bool(r.get("katko")) and r["katko"]["paluu"] is not None   # palvelin palasi: se voi jo ohjata itse → vain alaspäin
             virta, kytkin = laite_fn(eid), laite_fn(r["kytkin"])
             if r.get("tauko_asti"):
-                if nyt < r["tauko_asti"]:
+                if nyt < r["tauko_asti"] <= nyt + TAUKO_S:      # 🕰 loppu kauempana kuin tauon pituus = kello oli väärässä: tauko päättyy
                     r["tila"] = "kasin_tauko"
                     continue
                 r["tauko_asti"] = r["odotettu"] = None
