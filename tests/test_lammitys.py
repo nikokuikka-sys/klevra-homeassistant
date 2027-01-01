@@ -157,14 +157,34 @@ def test_kayttovesi_water_heaterille_asettaa_kayttoveden_lampotilan_ja_climatell
     a, _ = uusi()
     a.aseta("water_heater.vv", "kh-kv", 1, aika(2 * H), jaksot((0, "kayttovesi", 58), (H, "pois", None)), wh, T)
     assert a.tick(T + 1, lambda e: wh) == [("wh_lampo", "water_heater.vv", 58.0)]
-    # pois ilman off-tilaa → pienin sallittu tavoite
-    assert a.tick(T + H, lambda e: wh) == [("wh_lampo", "water_heater.vv", 35)]
+    # pois ilman off-tilaa → 55 °C, ei laitteen pienin tavoite (35)
+    assert a.tick(T + H, lambda e: wh) == [("wh_lampo", "water_heater.vv", 55.0)]
     b, laite = uusi()
     aseta(b, jakso=jaksot((0, "kayttovesi", 22)))
     assert b.tick(T + 1, laite) == [] and b.a[EID]["virhe"] == "kayttovesi_ei_climatelle"
     c, _ = uusi()
     c.aseta("water_heater.vv", "kh-kv", 1, aika(H), jaksot((0, "kayttovesi", None)), wh, T)
     assert c.tick(T + 1, lambda e: wh) == [] and c.a["water_heater.vv"]["virhe"] == "tavoite_puuttuu"
+
+
+@pytest.mark.parametrize("tila", ["pois", "valmius"])
+@pytest.mark.parametrize("min_t,max_t,odotus", [(10, 60, 55.0), (None, None, 55.0), (35, 55, 55.0), (58, 65, 58.0), (10, 54, None)])
+def test_kayttovesi_pois_ja_valmius_pitavat_55_kun_sammutusta_ei_ole(tila, min_t, max_t, odotus):
+    wh = {"domain": "water_heater", "tila": "x", "temperature": 57.0, "min_temp": min_t, "max_temp": max_t, "hvac_modes": [], "preset_modes": []}
+    a, _ = uusi()
+    a.aseta("water_heater.vv", "kh-kv", 1, aika(H), jaksot((0, tila, None)), wh, T)
+    toimet = a.tick(T + 1, lambda e: wh)
+    if odotus is None:   # laite ei yllä 55 asteeseen → ei komentoa
+        assert toimet == [] and a.a["water_heater.vv"]["virhe"] == "laitteen_max_alle_55"
+    else:
+        assert toimet == [("wh_lampo", "water_heater.vv", odotus)]
+
+
+def test_kayttovesi_valmius_ei_sammuta_vaikka_laite_tukisi_sita():
+    wh = {"domain": "water_heater", "tila": "eco", "temperature": 57.0, "min_temp": 35, "max_temp": 65, "hvac_modes": ["eco", "off"], "preset_modes": []}
+    a, _ = uusi()
+    a.aseta("water_heater.vv", "kh-kv", 1, aika(H), jaksot((0, "valmius", None)), wh, T)
+    assert a.tick(T + 1, lambda e: wh) == [("wh_lampo", "water_heater.vv", 55.0)]
 
 
 def test_uudelleenkaynnistys_aikataulu_ja_talteen_sailyvat_ja_vanhentunut_palautetaan():
