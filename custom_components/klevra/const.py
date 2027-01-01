@@ -272,7 +272,6 @@ OMINAISUUDET = (
     "huonelammitys",    # huonelammitys_tila, _rele, _huone, _palaute: näyttö ja palaute, ei ohjausta (varattu numero 140)
     "kuorma_katko",     # kuormanhallinnan asetukset eivät vanhene, kun palvelimesta ei kuulu; palvelun klevra.kuorma_pois (varattu numero 141)
     "kuorma_kello",     # kuorma_hallinta hyväksytään, vaikka laitteen kello on edellä (`kello_epaselva`)
-    "ehdotus_vahti",    # talo_asetus `vahti`: koti seuraa tuloilman muutosta vuorokauden ja palauttaa entisen asetuksen itse; toiminto ehdotus_vahti kertoo tilan
     "vahti_viat",       # vahtilistan `viat`: laite, joka ei ole säännön mukaisessa tilassa tai ei vastaa
     # ── 1.188.0 ──
     "latauskirja",      # latauskirja_kuu, _aseta, _korjaus, _tuonti: laturin mittarin varttikirja kotona, ei ohjausta (varattu numero 142)
@@ -282,6 +281,7 @@ OMINAISUUDET = (
     "alylataus_kotona", # alylataus_aseta ja porssi_tilan `lataus`: auton latauksen asetus ja laskenta. 🔴 EI ohjaa laturia
     # ── 1.189.0 ──
     "kone_kotona",      # kone_ajastus: kodinkoneen kertakäynnistyksen hetki lasketaan kotona; siirto vain ennallaan olevaan automaatioon ja käyttäjän luvalla
+    "ehdotus_vahti",    # talo_asetus `vahti`: koti seuraa tuloilman muutosta vuorokauden ja palauttaa entisen asetuksen itse; toiminto ehdotus_vahti kertoo tilan
     "vaihekoe",         # vaihe_koe, _tila, _keskeyta: ohjattu koe «Tunnista vaihe» (vaihekoe.py); palvelimella lisäksi oma lippunsa
     "ajokirja_paivaraha",   # ajokirja_paivarahat, ajokirja_paivaraha_vastaa: päivärahaehdotus ajokirjan ajoista (paivaraha.py)
     "ajokirja",         # ajokirja_aseta, _tila, _kayttoon, _kuu, _merkitse, _lukitse, _poista, _paikat_kielto: matkamittarin lukemat kotona (varattu numero 144)
@@ -494,10 +494,11 @@ HUONEEN_VALOT_OHITA_MAX = 50   # huoneen_valot: Varttivahdin ohitettavien valoje
 # 1.186.0 (31.12.2026, HALLINTA 138 ennallaan, palvelin tunnistaa toiminnon lisäosan versiosta). `talo_asetus` (vain omistaja): Valloxin tuloilman tavoite
 # (Kotona, Poissa, Tehostus), suodattimen vaihtopäivä ja ViCaren käyttöveden tavoite (55–60 °C). Kirjoitus luetaan takaisin laitteelta, enintään
 # 4 muutosta vuorokaudessa kohdetta kohden. Jos kone palauttaa vanhan suodatinpäivän (sähkö katkesi heti kuittauksen jälkeen), se kirjoitetaan uudelleen 10 min kuluttua.
-# 1.189.0 (1.1.2027, HALLINTA 138 ennallaan, uudet nimet `ominaisuudet`-luettelossa: kone_kotona, vaihekoe, ajokirja, ajokirja_paivaraha).
+# 1.189.0 (1.1.2027, HALLINTA 138 ennallaan, uudet nimet `ominaisuudet`-luettelossa: kone_kotona, ehdotus_vahti, vaihekoe, ajokirja, ajokirja_paivaraha).
 #   · Kodinkoneen ajastus kotona: käynnistyshetki siirtyy halvempaan vain käyttäjän luvalla ja vain automaatioon, jota ei ole muutettu.
 #   · Käyttövesi: tavoite laitteen omaan maksimiin, alle 55 °C:n varaajaa ei ohjata, ja syy kerrotaan.
 #   · Ajokirja kotona: matkamittarin lukemista ajot, työajojen merkintä ja päivärahaehdotus. Oletuksena pois, auton omistaja ottaa käyttöön.
+#   · Ehdotuksen vahti: kun tuloilman tavoitetta muutetaan ehdotuksesta, koti seuraa vuorokauden ja palauttaa entisen asetuksen itse, jos huoneet viilenevät.
 #   · Ohjattu koe «Tunnista vaihe» (vaihekoe): vain käyttäjän painalluksesta, vain valolle tai itse merkitylle pistorasialle. Kieltolistalla myös hautomakone, verkkolevy ja puhelin.
 # 1.188.0 (1.1.2027, HALLINTA 138 ennallaan, uudet nimet `ominaisuudet`-luettelossa: latauskirja, hintavarasto, polestar, porssi_kotona, alylataus_kotona).
 #   · Latauskirja: laturin mittarin varttikirja kotona, myös takautuvasti Home Assistantin tuntitilastoista ja releen omista tunneista.
