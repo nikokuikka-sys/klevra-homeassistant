@@ -245,8 +245,17 @@ class AjoKirja:
         except Exception:  # noqa: BLE001 — kirjan ylläpito ei saa kaataa integraatiota; seuraava kierros yrittää uudelleen
             _LOGGER.exception("ajokirjan kierros kaatui")
 
+    async def _siivoa_tauot(self, nyt):
+        """Luettelosta poistetun auton pohjalukema vanhenee samalla säännöllä kuin sen muu historia (24 kk): se ei jää asetuksiin pysyvästi."""
+        vanhat = [t for t, m in self.tauolla.items() if t not in self.autot and K.vanhentuneet([K.kuukausi(m.get("t") or 0)], nyt)]
+        for t in vanhat:
+            self.tauolla.pop(t, None)
+        if vanhat:
+            await self._tallenna()
+
     async def _siivoa(self, nyt):
         """Säilytyksen katto: ilman kirjaa 24 kk, kirjan kuukaudet 6 vuotta ja kuluva vuosi (ajokirja.vanhentuneet)."""
+        await self._siivoa_tauot(nyt)
         # 🔴 Myös luettelosta poistettujen autojen kansiot: niiden historia vanhenee samalla säännöllä eikä jää levylle pysyvästi.
         for auto in sorted(set(self.autot) | set(await self._ajo(self._kansiot_sync))):
             # 🔴 Käyttöönotto luetaan lukon sisällä: samaan aikaan tehty käyttöönotto tai lopetus ei saa johtaa väärään säilytysaikaan.

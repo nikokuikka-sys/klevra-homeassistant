@@ -180,12 +180,22 @@ def ajot(rivit):
     lukemat = sorted((r for r in rivit if r.get("laji") in ("lukema", "hyppy")), key=lambda r: r["t"])
     ulos, aukot, hypyt = [], [], []
     ed, nyk = None, None
+    tauot = set()
     for r in lukemat:
         if r["laji"] == "hyppy":
             hypyt.append({"t": r["t"], "ennen": r.get("ennen"), "km": r["km"]})
             ed, nyk = r, None
             continue
+        if r.get("tauko") and (r.get("e"), r.get("ennen")) in tauot:
+            # 🔴 Sama tauko toiseen kertaan: sähkökatko rivin kirjoituksen ja muistin tallennuksen välissä kirjasi tauon uudelleen käynnistyksen
+            #    jälkeen. Taukoa ei lasketa kahdesti; vain se, mitä mittari on liikkunut edellisen rivin jälkeen, näkyy tavallisena aukkona.
+            d = round(r["km"] - ed["km"], 1) if ed is not None else 0
+            if d >= KYNNYS_KM:
+                aukot.append({"t0": ed["t"], "t1": r["t"], "km": d, "la": ed["km"], "ll": r["km"]})
+            ed, nyk = r, None
+            continue
         if r.get("tauko"):
+            tauot.add((r.get("e"), r.get("ennen")))
             # Keruu oli pois päältä: rivi kantaa itse lukeman ennen taukoa, joten aukko syntyy, vaikka edellinen lukema olisi kuukausien takana.
             aukot.append({"t0": r["e"], "t1": r["t"], "km": round(r["km"] - r["ennen"], 1), "la": r["ennen"], "ll": r["km"], "syy": TAUKO_SYY})
             ed, nyk = r, None
