@@ -2612,7 +2612,7 @@ class Hallinta:
 
     async def _huonelammitys_huone(self, tiedot):
         """Huoneen lattiapinta, lämmitystapa ja tavoite kodin omaan talteen. Vain omistaja. Ei kirjoita laitteelle."""
-        if self.jaettu is not None:
+        if self._koko_koti_estetty():
             raise Hylatty("vain_omistaja")
         r = await self._huonelammitys().huone(tiedot)
         if not r.get("ok"):
@@ -2634,7 +2634,7 @@ class Hallinta:
         from . import huonelammitys as HL
         from . import shellyajastukset as SA
 
-        if self.jaettu is not None:
+        if self._koko_koti_estetty():
             raise Hylatty("vain_omistaja")
         er = entity_registry.async_get(self.hass)
         r = er.async_get(str(tiedot.get("entity_id") or ""))

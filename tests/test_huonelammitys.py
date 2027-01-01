@@ -287,7 +287,7 @@ def test_kaare_ja_kasittelijat_eivat_ohjaa():
     for kielletty in ("async_call", "services.", "turn_on", "turn_off", "set_temperature", "async_set(", "SetConfig", "Switch.Set", "call_rpc", "aiohttp", "requests"):
         assert kielletty not in kaare, kielletty
         assert kielletty not in lohko, kielletty
-    assert 'raise Hylatty("vain_omistaja")' in lohko and lohko.count("self.jaettu is not None") == 2    # huone ja rele vain omistajalle; palaute myös asukkaalle
+    assert 'raise Hylatty("vain_omistaja")' in lohko and lohko.count("self._koko_koti_estetty()") == 2    # huone ja rele vain omistajalle; palaute myös asukkaalle
     assert "SA.lue(rpc=rpc)" in lohko and 'await self._huonelammitys().tila(tiedot, self.jaettu)' in lohko
     assert "ajastuksia = None" in lohko                                                                  # lukuvirhe on tuntematon, ei nolla
 
