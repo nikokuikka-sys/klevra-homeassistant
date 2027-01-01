@@ -161,8 +161,16 @@ class KoneajastusKoti:
 
     def _kerro(self, vanha, uusi):
         """Käyttäjälle luvattu kellonaika muuttui."""
-        self._ilmoitukset = [x for x in self._ilmoitukset if x["tunnus"] != uusi["tunnus"]] + [
-            {"laji": "kone_siirto", "tunnus": uusi["tunnus"], "nimi": uusi["nimi"], "luotu": int(time.time()), **uusi["siirto"]}]
+        self._laheta({"laji": "kone_siirto", "tunnus": uusi["tunnus"], "nimi": uusi["nimi"], **uusi["siirto"]})
+
+    def ei_kaynnistynyt(self, paketti):
+        """Luvattu hetki meni ohi, eikä automaatio lauennut (hallinta._kone_tarkista_kaynnistys). Yörauhan päättää palvelin lajin mukaan."""
+        self._laheta({"laji": "kone_ei_kaynnistynyt", "tunnus": paketti["tunnus"], "nimi": paketti["nimi"], "kello": paketti["kello"], "paiva": paketti["paiva"],
+                      "teksti": f"Kone ei käynnistynyt klo {int(paketti['kello'][:2])}.{paketti['kello'][3:]}. Käynnistä se itse tai ajasta uudelleen."})
+
+    def _laheta(self, rivi):
+        """Yksi rivi konetta kohden: uusin korvaa edellisen."""
+        self._ilmoitukset = [x for x in self._ilmoitukset if x["tunnus"] != rivi["tunnus"]] + [{**rivi, "luotu": int(time.time())}]
         for silta in list((self.hass.data.get("klevra") or {}).values()):
             if hasattr(silta, "laheta_ilmoitukset_heti"):
                 self.hass.async_create_task(silta.laheta_ilmoitukset_heti())

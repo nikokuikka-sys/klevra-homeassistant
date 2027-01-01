@@ -3295,22 +3295,59 @@ class Hallinta:
             if valmiit and lataus.exception() is None:
                 return "siirretty"
             _LOGGER.warning("automaatioiden lataus ei vahvistunut kodinkoneen siirrossa")
-        if paketin_alku(uusi) > vanha_alku:
+        # 🔴 Latausta odotettiin jopa 45 s. Home Assistantin oma näkymä kirjoittaa tiedostoa ilman Klevran lukkoa: jos käyttäjä poisti tai muutti ajastuksen sillä välin,
+        # vanhaa ei kirjoiteta takaisin (katselmus K2-B).
+        tallella = await self._kone_kumpi([uusi]) == 0
+        jaa = uusi
+        if tallella and paketin_alku(uusi) > vanha_alku:
             await self._kirjoita_klevran(self._automaatio_yaml(vanha), lataa=False)
-        self.hass.data[KONE_LATAUS_AVAIN] = asyncio.ensure_future(self._kone_lataa_uudelleen(lataus))
-        return "lataus_kesken"
+            jaa = vanha
+        self.hass.data[KONE_LATAUS_AVAIN] = asyncio.ensure_future(self._kone_lataa_uudelleen(lataus, jaa if tallella else None))
+        return "lataus_kesken" if tallella else "muuttunut"
 
-    async def _kone_lataa_uudelleen(self, edellinen):
+    def _kone_ajettu(self, paketti):
+        """Onko automaatio lauennut paketin hetkellä tai sen jälkeen? None = ei tiedetä (automaatio ei ole ladattuna)."""
+        from datetime import datetime
+
+        from .koneajastus import paketin_alku
+
+        st = self._automaatio_entiteetti(self.AUTOMAATIO_ETULIITE + paketti["tunnus"])
+        if st is None or st.state not in ("on", "off"):
+            return None
+        v = st.attributes.get("last_triggered")
+        try:
+            v = datetime.fromisoformat(str(v).replace("Z", "+00:00")) if v is not None and not isinstance(v, datetime) else v
+            return v is not None and v.timestamp() >= paketin_alku(paketti) - 60
+        except ValueError:
+            return None
+
+    async def _kone_tarkista_kaynnistys(self, paketti, ajettu):
+        """Lataus päättyi vasta, kun tiedoston hetki oli ohi: käynnistyikö kone? Jos varmasti ei, käyttäjälle kerrotaan kerran. Epävarmasta ei väitetä mitään."""
+        from .koneajastus import paketin_alku
+
+        o = self.hass.data.get("klevra_koneajastus")
+        if o is None or time.time() < paketin_alku(paketti) or ajettu or self._kone_ajettu(paketti) is not False:
+            return
+        if await self._kone_ennallaan(paketti) == "ennallaan":   # käyttäjän poistamasta, muuttamasta tai sammuttamasta ei ilmoiteta
+            o.ei_kaynnistynyt(paketti)
+
+    async def _kone_lataa_uudelleen(self, edellinen, paketti=None):
         """Vahvistamattoman latauksen jälkeen: kun se päättyy, tiedoston nykyinen sisältö ladataan vielä kerran. 🔴 Latausta ei peruta kesken: se jättäisi
         kodin automaatioita lataamatta."""
         if edellinen is not None:
             await asyncio.wait({edellinen})
             if edellinen.exception() is not None:
                 _LOGGER.debug("edellinen automaatioiden lataus päättyi virheeseen")
+        ajettu = self._kone_ajettu(paketti) is True if paketti is not None else False   # ennen viimeistä latausta
         try:
             await self._lataa_automaatiot()
         except Exception:  # noqa: BLE001
             _LOGGER.exception("automaatioiden uudelleenlataus ei onnistunut")
+        if paketti is not None:
+            try:
+                await self._kone_tarkista_kaynnistys(paketti, ajettu)
+            except Exception:  # noqa: BLE001
+                _LOGGER.exception("kodinkoneen käynnistymistä ei voitu tarkistaa")
 
     async def _kone_rivi(self, tunnus):
         """Ajastuksen automaatio tiedostosta tai None."""

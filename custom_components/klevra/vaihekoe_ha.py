@@ -61,11 +61,12 @@ def on_ryhma(s) -> bool:
 
 
 async def _ilmoita(hass, eid: str, haluttu: str) -> None:
-    """Palautus ei onnistunut ajoissa: kerrotaan käyttäjälle Home Assistantin ilmoituksella. Toimii ilman palvelinta."""
+    """Laitetta ei palautettu (se ei vastannut ajoissa, tai kodissa oli palohälytys eikä muuta kuin valoa kytketä sen jälkeen): kerrotaan käyttäjälle
+    Home Assistantin ilmoituksella. Toimii ilman palvelinta."""
     s = hass.states.get(eid)
     nimi = str((s.attributes.get("friendly_name") if s is not None else None) or eid)
-    teksti = (f"Vaiheen tunnistuksen koe ei saanut laitetta «{nimi}» takaisin alkutilaansa ({'päällä' if haluttu == 'on' else 'pois päältä'}), "
-              "koska laite ei vastannut. Klevra ei enää kytke sitä itse. Tarkista laitteen tila.")
+    teksti = (f"Vaiheen tunnistuksen koe ei palauttanut laitetta «{nimi}» alkutilaansa ({'päällä' if haluttu == 'on' else 'pois päältä'}). "
+              "Klevra ei enää kytke sitä itse. Tarkista laitteen tila.")
     try:
         await hass.services.async_call("persistent_notification", "create", {"title": "Klevra Home", "message": teksti, "notification_id": "klevra_vaihekoe_palautus"})
     except Exception:  # noqa: BLE001
@@ -254,7 +255,7 @@ async def aloita(hass, tiedot: dict, lisa: dict) -> dict:
         # 🔥 Koe loppui palohälytykseen: merkintä levylle, ettei laitetta sammuteta hälytyksen jälkeenkään (myös uudelleenkäynnistyksen yli).
         if merkinta:
             merkinta["palo"] = True
-            merkinta.setdefault("palo_alkoi", time.time())     # hälytyksen aika ei kuluta merkinnän ikää
+            merkinta["palo_nahty"] = time.time()               # hälytyksen aika ei kuluta merkinnän ikää (vain nähty aika, ei katkoa)
             await varasto.async_save(dict(merkinta))
 
     async def kirjaa_jatetty(tilat):
