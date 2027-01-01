@@ -60,10 +60,15 @@ def puhdista(x, nyt):
     m = x.get("maaraaika")
     if m is not None and (isinstance(m, bool) or not isinstance(m, (int, float)) or not nyt < m <= nyt + 7 * 24 * TUNTI):
         raise KoneVirhe("maaraaika_ei_kelpaa")
+    # 🔴 Siirto vain käyttäjän luvalla (katselmus 1.1.2027): määräaika, tai enimmäissiirto ensimmäisestä hetkestä. Ilman kumpaakaan hetki ei siirry.
+    sm = x.get("siirto_max_min")
+    if sm is not None and (isinstance(sm, bool) or not isinstance(sm, (int, float)) or not 0 <= sm <= 24 * 60):
+        raise KoneVirhe("siirto_ei_kelpaa")
+    siirto = float(sm) if sm is not None else None if m is not None else 0.0
     takaraja = float(m) if m is not None else nyt + OLETUS_IKKUNA_S + k * 60
     if takaraja - nyt < k * 60:
         raise KoneVirhe("maaraaika_liian_lahella")
-    return {"tunnus": x["tunnus"], "entiteetti": x["entiteetti"], "nimi": str(x.get("nimi") or "Kodinkone, ajastettu käynnistys")[:80], "kesto_min": float(k), "takaraja": takaraja}
+    return {"tunnus": x["tunnus"], "entiteetti": x["entiteetti"], "nimi": str(x.get("nimi") or "Kodinkone, ajastettu käynnistys")[:80], "kesto_min": float(k), "takaraja": takaraja, "siirto_max_min": siirto}
 
 
 def paketti(s):
@@ -79,7 +84,7 @@ class Koneajastukset:
         for x in (data or {}).get("saannot") or [] if isinstance(data, dict) else []:
             if isinstance(x, dict) and TUNNUS.match(str(x.get("tunnus") or "")) and NAPPI.match(str(x.get("entiteetti") or "")) \
                     and all(isinstance(x.get(k), (int, float)) and not isinstance(x.get(k), bool) for k in ("alku", "takaraja", "kesto_min", "snt")):
-                self.a[x["tunnus"]] = {**x, "nimi": str(x.get("nimi") or "Kodinkone")[:80]}
+                self.a[x["tunnus"]] = {"alku0": x["alku"], "siirto_max_min": 0.0, **x, "nimi": str(x.get("nimi") or "Kodinkone")[:80]}
 
     def talteen(self):
         return {"saannot": list(self.a.values())}
@@ -92,7 +97,7 @@ class Koneajastukset:
         i = ikkuna(th, s["kesto_min"], nyt + 60, s["takaraja"])
         if i is None:
             raise KoneVirhe("ei_hintoja")   # palvelin tekee ajastuksen kuten ennen
-        return {**s, "alku": i["alku"], "snt": i["snt"]}
+        return {**s, "alku": i["alku"], "alku0": i["alku"], "snt": i["snt"]}
 
     def unohda(self, tunnus):
         return self.a.pop(tunnus, None) is not None
@@ -105,7 +110,13 @@ class Koneajastukset:
                 if s["alku"] <= nyt:
                     del self.a[t]
                 continue
-            i = ikkuna(th, s["kesto_min"], nyt + LUKITUS_S, s["takaraja"])
+            m = s["siirto_max_min"]
+            if m == 0:
+                continue   # käyttäjä ei ole antanut lupaa siirtoon: luvattu kellonaika pitää
+            alkaa, takaraja = nyt + LUKITUS_S, s["takaraja"]
+            if m is not None:
+                alkaa, takaraja = max(alkaa, s["alku0"] - m * 60), min(takaraja, s["alku0"] + (m + s["kesto_min"]) * 60)
+            i = ikkuna(th, s["kesto_min"], alkaa, takaraja)
             if i is not None and i["alku"] != s["alku"] and i["snt"] < s["snt"] - PARANNUS_SNT:
                 ulos.append({**s, "alku": i["alku"], "snt": i["snt"]})
         return ulos

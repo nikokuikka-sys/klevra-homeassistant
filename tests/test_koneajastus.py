@@ -46,10 +46,10 @@ def test_ilman_hintoja_palvelin_ajastaa():
 
 
 def test_siirto_vain_maaraajan_sisalla_eika_loputtomiin():
-    """🔴 Joka päivä halvempi huominen: käynnistys ei lykkäänny yli luontihetken vuorokauden."""
+    """🔴 Joka päivä halvempi huominen: käynnistys ei lykkäänny yli määräajan."""
     k, a = K.Koneajastukset(), T // H * H
     hinnat = th(a, [20] * 10)
-    s = k.uusi(PYYNTO, hinnat, T)
+    s = k.uusi({**PYYNTO, "maaraaika": T + 26 * H}, hinnat, T)
     k.a[s["tunnus"]] = s
     nyt, siirtoja = T, 0
     for pv in range(5):
@@ -68,6 +68,29 @@ def test_halvempi_hetki_maaraajan_jalkeen_ei_kelpaa():
     k, a = K.Koneajastukset(), T // H * H
     k.a["kpesukone"] = k.uusi({**PYYNTO, "maaraaika": T + 5 * H}, th(a, [20] * 6), T)
     assert k.siirrot(th(a, [20] * 6 + [1] * 6), T) == []
+
+
+def test_ilman_lupaa_hetki_ei_siirry_ja_enimmaissiirto_rajaa():
+    """Katselmus 1.1.2027 (K2): ilman määräaikaa käynnistys siirtyi tunnista 17 tuntiin."""
+    a = T // H * H
+    alku, uudet = th(a, [20, 5, 5, 20, 20]), {**th(a, [20, 5, 5, 20, 20]), **th(a + 5 * H, [3] * 3), **th(a + 17 * H, [0] * 4)}
+    def siirto(**x):
+        k = K.Koneajastukset()
+        k.a["kpesukone"] = k.uusi({**PYYNTO, **x}, alku, T)
+        k = K.Koneajastukset(json.loads(json.dumps(k.talteen())))      # säilyy uudelleenkäynnistyksen yli
+        return [(u["alku"] - a) // H for u in k.siirrot(uudet, T)]
+    assert siirto() == [] and siirto(siirto_max_min=0) == []            # luvattu kellonaika pitää
+    assert siirto(siirto_max_min=300) == [5] and siirto(siirto_max_min=300, maaraaika=T + 5 * H) == []
+    assert siirto(maaraaika=T + 20 * H) == [17] and siirto(maaraaika=T + 20 * H, siirto_max_min=300) == [5]
+    k = K.Koneajastukset()                                              # raja on ensimmäisestä hetkestä, ei edellisestä siirrosta
+    k.a["kpesukone"] = k.uusi({**PYYNTO, "siirto_max_min": 300}, alku, T)
+    k.a["kpesukone"] = k.siirrot(uudet, T)[0]
+    assert k.siirrot({**uudet, **th(a + 8 * H, [-5] * 4)}, T) == []
+    vanha = {"saannot": [{"tunnus": "kx", "entiteetti": "button.x", "alku": a + H, "takaraja": a + 30 * H, "kesto_min": 60, "snt": 9}]}
+    assert K.Koneajastukset(vanha).siirrot(uudet, T) == []               # tallenne ilman lupaa: ei siirretä
+    for huono in (-1, 1441, True, "60"):
+        with pytest.raises(K.KoneVirhe, match="siirto_ei_kelpaa"):
+            K.Koneajastukset().uusi({**PYYNTO, "siirto_max_min": huono}, alku, T)
 
 
 def test_kymmenen_minuuttia_ennen_ei_enaa_siirreta():
@@ -125,7 +148,20 @@ class Kerros:
             if self.kaatuu:
                 raise RuntimeError("liikaa_automaatioita")
             self.kirjoitetut.append(p)
-        self.o = self.M.KoneajastusKoti(self.hass, kirjoita)
+
+        async def siirra(vanha, uusi):
+            if self.kaatuu:
+                raise RuntimeError("liikaa_automaatioita")
+            if self.tulos == "siirretty":
+                self.kirjoitetut.append(uusi)
+            return self.tulos
+        self.tulos, self.siirra, self.lahetykset = "siirretty", siirra, 0
+
+        async def heti():
+            self.lahetykset += 1
+        self.hass.async_create_task = lambda c: asyncio.ensure_future(c)
+        self.hass.data["klevra"] = {"m": types.SimpleNamespace(laheta_ilmoitukset_heti=heti)}
+        self.o = self.M.KoneajastusKoti(self.hass, kirjoita, siirra)
 
 
 def aja(x):
@@ -141,8 +177,14 @@ def test_kerros_kirjoittaa_siirtaa_ja_raukeaa(monkeypatch):
     k.h.update(th(a + 5 * H, [1] * 4))
     aja(k.kuuntelijat[0]())
     assert len(k.kirjoitetut) == 2 and k.kirjoitetut[1]["tunnus"] == "kpesukone" and k.kirjoitetut[1]["kello"] != k.kirjoitetut[0]["kello"]
+    # Siirrosta kerrotaan: vanha ja uusi kellonaika, yksi rivi konetta kohden, rivi poistuu vasta lähetyksen jälkeen
+    i = k.o.ilmoitukset
+    assert len(i) == 1 and i[0]["laji"] == "kone_siirto" and i[0]["vanha"]["kello"] == k.kirjoitetut[0]["kello"] and i[0]["uusi"]["kello"] == k.kirjoitetut[1]["kello"] and k.o.ilmoitukset[0] is i[0]
+    k.nyt += 3601
+    assert k.o.ilmoitukset == []
+    k.nyt -= 3601
     # Uudelleenkäynnistys: sääntö levyltä
-    o2 = k.M.KoneajastusKoti(k.hass, k.o._kirjoita)
+    o2 = k.M.KoneajastusKoti(k.hass, k.o._kirjoita, k.siirra)
     aja(o2.lataa())
     assert o2.k.a == k.o.k.a
     # 🔴 Palvelin tai käyttäjä kirjoitti saman tunnuksen: koti ei enää siirrä
@@ -151,6 +193,59 @@ def test_kerros_kirjoittaa_siirtaa_ja_raukeaa(monkeypatch):
     aja(k.kuuntelijat[0]())
     assert len(k.kirjoitetut) == 2
     k.o.lopeta()
+
+
+@pytest.mark.parametrize("tulos, jaa", [("muuttunut", False), ("ei_tiedossa", True)])
+def test_kerros_kayttajan_muutos_raukaisee_saannon(monkeypatch, tulos, jaa):
+    a = T // H * H
+    k = Kerros(monkeypatch, th(a, [20, 5, 5, 20, 20]))
+    aja(k.o.lataa())
+    aja(k.o.aseta({**PYYNTO, "maaraaika": T + 20 * H}))
+    k.tulos = tulos
+    k.h.update(th(a + 5 * H, [1] * 4))
+    aja(k.kuuntelijat[0]())
+    assert len(k.kirjoitetut) == 1 and ("kpesukone" in k.o.k.a) is jaa and k.o.ilmoitukset == []
+    assert not jaa or k.o.k.a["kpesukone"]["alku"] == a + H
+
+
+def test_hallinta_siirto_vain_ennallaan_olevaan_automaatioon(tmp_path):
+    """🔴 K1: käyttäjä poisti, sammutti tai muokkasi automaation Home Assistantissa → sitä ei kirjoiteta takaisin. Oikea hallinta ja oikea tiedosto."""
+    import yaml
+    tila = {"s": "on"}
+    st = lambda: [] if tila["s"] is None else [types.SimpleNamespace(entity_id="automation.pesu", state=tila["s"], attributes={"id": "klevra_kx"})]
+    hass = types.SimpleNamespace(data={}, states=types.SimpleNamespace(async_all=lambda d=None: st(), get=lambda e: None), async_add_executor_job=lambda f, *a: _heti(f(*a)))
+    h = hallinta.Hallinta(hass)
+    tiedosto = tmp_path / "automations.yaml"
+    h._automaatiotiedosto = lambda: str(tiedosto)
+    h._tarkista_suojatut = lambda u: None
+    h._siivoa_vanhentuneet = lambda r: (r, [])
+
+    async def lataa():
+        pass
+    h._lataa_automaatiot = lataa
+    p = lambda alku: K.paketti({"tunnus": "kx", "nimi": "Pesu", "entiteetti": "button.x", "alku": alku})
+    v, u = p(T + H), p(T + 9 * H)
+    lue = lambda: yaml.safe_load(tiedosto.read_text()) or []
+    oma = {"id": "oma", "alias": "Käyttäjän oma"}
+
+    def alkuun():
+        tiedosto.write_text(yaml.safe_dump([oma]))
+        tila["s"] = "on"
+        aja(h._kone_kirjoita(v))
+        return lue()
+    alku = alkuun()
+    assert len(alku) == 2 and aja(h._kone_siirra(v, u)) == "siirretty" and lue() != alku and lue()[0] == oma
+    alkuun()
+    tiedosto.write_text(yaml.safe_dump([oma]))                          # poistettu
+    assert aja(h._kone_siirra(v, u)) == "muuttunut" and lue() == [oma]
+    muokattu = alkuun()
+    muokattu[1]["alias"] = "Pesu, oma nimi"
+    tiedosto.write_text(yaml.safe_dump(muokattu))                       # muokattu
+    assert aja(h._kone_siirra(v, u)) == "muuttunut" and lue() == muokattu
+    alku = alkuun()
+    for s, odotus in (("off", "muuttunut"), ("unavailable", "ei_tiedossa"), (None, "ei_tiedossa")):   # sammutettu; käynnistyy
+        tila["s"] = s
+        assert aja(h._kone_siirra(v, u)) == odotus and lue() == alku
 
 
 def test_kerros_epaonnistunut_siirto_jattaa_vanhan(monkeypatch):
