@@ -15,7 +15,7 @@ Periaatteet:
     kumpaankin suuntaan, joten kuorma on itseisarvo. Negatiivinen KOKONAISTEHO on yhä «ei vastaa»: siitä ei näe yhden vaiheen kuormaa.
   · ☀️ PELKKÄ KOKONAISTEHO (1.1.2027): vienti muilla vaiheilla kumoaa laturin vaiheen kuorman (L1 +20, L2 −12, L3 −12 A → summa lähes nolla, ja laturi olisi
     noussut 16 A:iin, L1 36 A). Siksi laturi saa enemmän kuin pienimmän virran vain, kun palvelin kertoo, ettei koti voi syöttää verkkoon (`vienti: false`),
-    eikä kokonaisteho ole ollut negatiivinen kahdessa peräkkäisessä lukemassa palvelimen viimeisimmän `vienti: false` -tiedon jälkeen. Puuttuva tieto = voi syöttää. Vaiheittaiseen mittaukseen tämä ei koske.
+    eikä kokonaisteho ole käynyt miinuksella (yksi lukema: vuorokausi, kaksi: 400 päivää). Puuttuva tieto = voi syöttää. Vaiheittaiseen mittaukseen tämä ei koske.
   · 🔴 Vain number.* (A) ja SAMAN laitteen switch.*; mittarit sensor.*.
   · 🔴 Alas heti, ylös askelittain (NOSTO_VIIVE_S, nosto_askel_a). Oma tauko jatkuu vasta kun tilaa on ollut PALUU_VIIVE_S.
   · 🔴 Palautus talteen otettuun tilaan vanhenemisessa ja poistossa, mutta EI ylöspäin ilman tuoretta mittausta (Home 1 24.12.2026: poisto nosti
@@ -42,21 +42,18 @@ ANTURI = re.compile(r"^sensor\.[a-z0-9_]{1,80}$")
 
 
 MIINUS_ERI_S = 2             # sama lukema kahdesti luettuna on yksi lukema
-MIINUS_VALI_S = 300          # peräkkäisten lukemien suurin väli
+PITO_S = 24 * 3600           # yksi miinuslukema pitää pienimmän virran tämän ajan; toinen sen sisällä → syöttö muistetaan
 
 
 def miinuslukema(m, arvo, aika):
-    """Muistaa syötön (`vienti_nahty`) vasta kahdesta peräkkäisestä negatiivisesta lukemasta, kuten palvelimen syotto.js: yksi virhelukema ei rajaa latausta.
-    `arvo` = tuore kokonaisteho (W), `aika` = lukeman oma hetki. Muistia muutetaan paikallaan."""
+    """Syötön muisti, sama sääntö kuin palvelimen syotto.js:ssä. Kun vienti ja laturi ovat lähes tasan, kokonaisteho käy miinuksella vain silloin tällöin: siksi
+    positiivinen lukema ei nollaa mitään. `arvo` = tuore kokonaisteho (W), `aika` = lukeman oma hetki. Muistia muutetaan paikallaan."""
     ed = m.get("miinus")
-    if ed is not None and aika < ed:
+    if arvo > -VIENTI_W or (ed is not None and aika - ed < MIINUS_ERI_S):
         return
-    if arvo > -VIENTI_W:
-        m.pop("miinus", None)
-    elif ed is None or aika - ed >= MIINUS_ERI_S:
-        if ed is not None and aika - ed <= MIINUS_VALI_S:
-            m["vienti_nahty"] = aika
-        m["miinus"] = aika
+    if ed is not None and aika - ed <= PITO_S:
+        m["vienti_nahty"] = aika
+    m["miinus"] = aika
 
 
 class KuormaVirhe(Exception):
@@ -132,8 +129,9 @@ def laske(r, lk, laturi_kytkin_paalla, virta_nyt, katto_a, nyt):
         muu_a = max(0.0, mitt[0][0] - sum(oma.values()) * V) / (V * n)
         muu_v, rv = None, omat[0]
     # Tauko ja paluu lasketaan rajaamattomasta arvosta (`raja`), jotta oma tauko voi päättyä; vain tavoite rajataan.
-    nahty = m.get("vienti_nahty")
-    vain_minimi = len(mitt) == 1 and (m.get("vienti") is not False or (nahty is not None and nyt - nahty < VIENTI_MUISTI_S))
+    nahty, miinus = m.get("vienti_nahty"), m.get("miinus")
+    vain_minimi = len(mitt) == 1 and (m.get("vienti") is not False or (nahty is not None and nyt - nahty < VIENTI_MUISTI_S)
+                                      or (miinus is not None and nyt - miinus < PITO_S))
     vapaa = r["paasulake_a"] - r["marginaali_a"] - muu_a
     raja = math.floor(min(mx, vapaa))              # kuorman salliman virran yläraja (ennen aikataulun kattoa)
     tavoite = max(0, min(raja, math.floor(katto_a) if katto_a is not None else raja))
@@ -258,9 +256,15 @@ class KuormaHallinta:
             raise KuormaVirhe("ampeerit_rajan_ulkopuolella")   # 🔴 ei yli laitteen rajan
         muisti = dict(vanha["muisti"]) if vanha else {}
         muisti["vienti"] = a.get("vienti") is not False    # ☀️ vain nimenomainen false tarkoittaa, ettei koti syötä verkkoon
-        if not muisti["vienti"]:    # 🧹 palvelin muistaa syötön itse ja tietää käyttäjän nollauksen: sen `vienti: false` tyhjentää oman muistin
+        # 🧹 Oma muisti tyhjenee, kun palvelin vaihtaa tiedon arvoon false (myös poiston jälkeen) tai välittää käyttäjän uuden nollauksen. Samojen asetusten
+        # uusinta vuorokausittain ei ole nollaus: muuten lisäosan yksin näkemä syöttö unohtuisi joka yö.
+        nollattu = a.get("vienti_nollattu")
+        uusi_nollaus = isinstance(nollattu, int) and not isinstance(nollattu, bool) and nollattu > 0 and nollattu != muisti.get("nollattu")
+        if uusi_nollaus or not vanha or vanha["muisti"].get("vienti") is not False:
             muisti.pop("vienti_nahty", None)
             muisti.pop("miinus", None)
+        if uusi_nollaus:
+            muisti["nollattu"] = nollattu
         self.a[virta_eid] = {
             "kh": kh, "versio": versio, "voimassa_asti": asti, "kytkin": kytkin_eid, "mittari": mittari, "mittari_laji": laji,
             "laturi": laturi, "laturi_laji": llaji, "laturin_vaiheet": vaiheet, "paasulake_a": sulake,
