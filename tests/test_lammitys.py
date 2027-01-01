@@ -295,16 +295,76 @@ def test_rikkinainen_kaynnistysrivi_ei_kaada():
     assert a.kaynnistykset == {} and L.LammitysAikataulut({"kaynnistykset": []}).kaynnistykset == {}
 
 
-@pytest.mark.parametrize("kw", [{"tila": "off"}, {"ajettu": None}, {"jakso": "kayttovesi"}])
-def test_vanha_tallenne_ilman_omaa_sammutusta_jattaa_off_tilan_rauhaan(kw):
-    a = L.LammitysAikataulut(vanha_tallenne(**kw))
+@pytest.mark.parametrize("tila", ["off", "unknown", "unavailable", None])
+def test_vanha_tallenne_jossa_laite_oli_jo_pois_jattaa_off_tilan_rauhaan(tila):
+    a = L.LammitysAikataulut(vanha_tallenne(tila=tila))
     assert a.tick(T + 10, lambda e: vesi("off")) == []
 
 
-def test_vanhassa_tallenteessa_vasta_tuleva_pois_jakso_ei_ole_oma_sammutus():
-    v = vanha_tallenne(jakso="kayttovesi")
-    v["aikataulut"][VESI]["jaksot"][1]["tila"] = "pois"
-    assert L.LammitysAikataulut(v).tick(T + 10, lambda e: vesi("off")) == []
+@pytest.mark.parametrize("kw", [{"ajettu": None}, {"jakso": "kayttovesi"}])
+def test_vanha_tallenne_ilman_naytettya_pois_jaksoa_kaynnistaa_kerran(kw):
+    a = L.LammitysAikataulut(vanha_tallenne(**kw))   # hyväksytty haitta: käsin sammutettukin käynnistyy kerran
+    assert a.tick(T + 10, lambda e: vesi("off")) == [("wh_tila", VESI, "eco")]
+    a.tick(T + 40, lambda e: vesi("eco"))
+    assert a.tick(T + 70, lambda e: vesi("off")) == []
+
+
+def tallenne_187(tilanne):
+    """Lisäosan 1.187.0 (ba958e9) oikeasti tallentama tila, kun jakso pois on sammuttanut varaajan (aika siirretty testin T-hetkeen).
+    «pois»: heti sammutuksen jälkeen. «uusi»: uusi suunnitelma korvasi jaksot. «uusi_ajettu»: myös sen jakso on ajettu. «suljettu»: paikka suljettiin."""
+    vanhat = [{"alku": T + 0.0, "tila": "pois", "tavoite": None}, {"alku": T + 3600.0, "tila": "kayttovesi", "tavoite": 58.0}]
+    uudet = [{"alku": T + 1800.0, "tila": "kayttovesi", "tavoite": 58.0}]
+    yhteiset = {"kh": "kh-kv", "talteen": {"hvac_mode": "eco", "temperature": 50.0, "preset_mode": None}, "virhe": None}
+    rivi = {"pois": {"versio": 1, "voimassa_asti": T + 14400.0, "jaksot": vanhat, "ajettu": 0, "odotettu": None},
+            "uusi": {"versio": 2, "voimassa_asti": T + 18000.0, "jaksot": uudet, "ajettu": None, "odotettu": None},
+            "uusi_ajettu": {"versio": 2, "voimassa_asti": T + 18000.0, "jaksot": uudet, "ajettu": 0, "odotettu": {"aika": T + 1810.0, "temperature": 58.0}},
+            "suljettu": {"versio": 1, "voimassa_asti": T + 14400.0, "jaksot": vanhat, "ajettu": None, "odotettu": None, "vapautettu": True}}[tilanne]
+    return {"aikataulut": {VESI: {**yhteiset, **rivi}}, "pidot": {}, "korjaukset": {}}
+
+
+@pytest.mark.parametrize("tilanne,tavoite", [("pois", 55.0), ("uusi", 58.0), ("uusi_ajettu", 58.0), ("suljettu", 55.0)])
+@pytest.mark.parametrize("paattyy", [False, True])
+def test_187n_sammuttama_varaaja_kaynnistyy_paivityksen_jalkeen(tilanne, tavoite, paattyy):
+    a = L.LammitysAikataulut(tallenne_187(tilanne))
+    nyt = T + (5 * H if paattyy else 1900)
+    assert a.tick(nyt, lambda e: vesi("off", 50.0)) == [("wh_tila", VESI, "eco")]
+    a = levylta(a)
+    assert a.tick(nyt + 30, lambda e: vesi("eco", 58.0)) == [("wh_lampo", VESI, 50.0 if paattyy else tavoite)]
+    assert a.tick(nyt + 90, lambda e: vesi("off")) == []                                     # sen jälkeen sammuttaja on käyttäjä
+
+
+@pytest.mark.parametrize("auki", [2 * H, 100 * 24 * H])
+def test_187n_sammuttama_varaaja_kaynnistyy_kun_suljettu_paikka_avataan(auki):
+    a = L.LammitysAikataulut(tallenne_187("suljettu"))
+    for s in (1900, 2 * H - 30, 5 * H, 40 * 24 * H, 99 * 24 * H):
+        if s < auki:
+            assert a.tick(T + s, lambda e: vesi("off"), suljettu=True) == []
+            a = levylta(a)
+    assert a.tick(T + auki, lambda e: vesi("off")) == [("wh_tila", VESI, "eco")]
+    assert a.tick(T + auki + 30, lambda e: vesi("eco", 50.0)) == ([("wh_lampo", VESI, 58.0)] if auki == 2 * H else [])
+
+
+def test_suljettu_aika_ei_kuluta_kaynnistyksen_ikarajaa():
+    a = L.LammitysAikataulut(tallenne_187("pois"))
+    assert a.tick(T + 5 * H, lambda e: None) == []                                              # auki, laite poissa: aika alkaa
+    assert a.tick(T + 6 * H, lambda e: None, suljettu=True) == []                               # suljetaan talveksi
+    assert levylta(a).tick(T + 120 * 24 * H, lambda e: vesi("off")) == [("wh_tila", VESI, "eco")]
+
+
+def test_uusi_suunnitelma_paivityksen_jalkeen_ei_unohda_187n_sammutusta():
+    a = L.LammitysAikataulut(tallenne_187("suljettu"))
+    a.aseta(VESI, "kh-kv", 3, aika(5 * H), jaksot((0, "kayttovesi", 58)), vesi("off"), T + 1900)
+    assert a.tick(T + 1910, lambda e: vesi("off")) == [("wh_tila", VESI, "eco")]
+
+
+def test_kesken_jaanyt_kaynnistys_vanhenee_30_vuorokaudessa():
+    PV = 24 * H
+    a = L.LammitysAikataulut(tallenne_187("pois"))
+    assert a.tick(T + 5 * H, lambda e: None) == [] and VESI in a.kaynnistykset
+    a = levylta(a)
+    b = levylta(a)
+    assert a.tick(T + 5 * H + 30 * PV - 1, lambda e: vesi("off")) == [("wh_tila", VESI, "eco")]   # vielä voimassa
+    assert b.tick(T + 5 * H + 30 * PV, lambda e: vesi("off")) == [] and b.kaynnistykset == {}
 
 
 def test_sammutus_ja_kaynnistys_samassa_jaksossa_ajaa_komennon_uudelleen_ja_kaynnistyksen_aikainen_sammutus_on_kayttajan():
