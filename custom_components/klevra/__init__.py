@@ -593,6 +593,17 @@ async def _kaynnista_merkinta(hass, entry):
         hass.data[OHITUS_AVAIN] = ohitukset
     except Exception:  # noqa: BLE001
         _LOGGER.exception("saunatilan ohitusten kirjaus ei käynnistynyt")
+    # 🚗📒 HALLINTA 144: ajokirja (ajokirja_ha.py): auton matkamittarin lukemat kotona. Vain luku antureista. Virhe ei saa estää käynnistystä.
+    try:
+        from .ajokirja_ha import KIRJA_AVAIN as AJOKIRJA_AVAIN, AjoKirja
+
+        if hass.data.get(AJOKIRJA_AVAIN) is not None:
+            hass.data[AJOKIRJA_AVAIN].pura()          # merkinnän uudelleenlataus: vanhat kuuntelijat pois
+        ajokirja = AjoKirja(hass)
+        await ajokirja.lataa()
+        hass.data[AJOKIRJA_AVAIN] = ajokirja
+    except Exception:  # noqa: BLE001
+        _LOGGER.exception("ajokirja ei käynnistynyt")
     # 🏠 1.50.0: lähiverkko-ohjaus (lahi.py) — kotiverkossa sovellus ohjaa suoraan, muuten pilven kautta.
     try:
         from .lahi import LahiAvain, rekisteroi

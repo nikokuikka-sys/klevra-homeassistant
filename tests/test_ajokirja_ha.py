@@ -1,0 +1,316 @@
+"""🚗📒 Ajokirjan Home Assistant -kerros (HALLINTA 144): kerrytys tiedostoon, vain tila seuraimesta, käyttöönotto, merkintä, lukitus ja poisto.
+Home Assistant korvataan pienellä tyngällä: testi ajaa oikean kerroksen oikeaa tiedostoa vasten."""
+import asyncio
+import importlib.util
+import json
+import pathlib
+import sys
+import types
+
+import pytest
+
+JUURI = pathlib.Path(__file__).resolve().parents[1] / "custom_components" / "klevra"
+T = 1_796_076_000   # 1.12.2026 klo 00.00 Suomen aikaa
+MIN = 60
+VARASTOT = {}
+M, S = "sensor.auto_odometer", "device_tracker.auto_parked_location"
+
+
+def _lataa():
+    for nimi in ("homeassistant", "homeassistant.helpers", "homeassistant.helpers.event", "homeassistant.helpers.storage"):
+        sys.modules.setdefault(nimi, types.ModuleType(nimi))
+    ev, st = sys.modules["homeassistant.helpers.event"], sys.modules["homeassistant.helpers.storage"]
+    ev.async_track_state_change_event = lambda hass, idt, fn: (hass.kuuntelut.append((list(idt), fn)) or (lambda: None))
+    ev.async_track_time_interval = lambda hass, fn, vali: (lambda: None)
+
+    class Store:
+        def __init__(self, hass, versio, avain):
+            self.avain = avain
+
+        async def async_load(self):
+            return json.loads(json.dumps(VARASTOT.get(self.avain))) if self.avain in VARASTOT else None
+
+        async def async_save(self, d):
+            VARASTOT[self.avain] = json.loads(json.dumps(d))
+
+    st.Store = Store
+    paketti = sys.modules.setdefault("klevra_ak", types.ModuleType("klevra_ak"))
+    paketti.__path__ = [str(JUURI)]
+    ulos = {}
+    for nimi in ("ajokirja", "ajokirja_ha"):
+        spec = importlib.util.spec_from_file_location(f"klevra_ak.{nimi}", JUURI / f"{nimi}.py")
+        m = importlib.util.module_from_spec(spec)
+        sys.modules[f"klevra_ak.{nimi}"] = m
+        spec.loader.exec_module(m)
+        ulos[nimi] = m
+    return ulos["ajokirja"], ulos["ajokirja_ha"]
+
+
+K, H = _lataa()
+
+
+class Attribuutit(dict):
+    """Seuraimen attribuutit: jokainen luku kirjataan, jotta testi näkee, ettei koordinaatteja lueta."""
+    luetut = []
+
+    def get(self, avain, oletus=None):
+        Attribuutit.luetut.append(avain)
+        return super().get(avain, oletus)
+
+    def __getitem__(self, avain):
+        Attribuutit.luetut.append(avain)
+        return super().__getitem__(avain)
+
+
+class Tila:
+    def __init__(self, eid, arvo, yksikko=None):
+        self.entity_id, self.state = eid, str(arvo)
+        self.attributes = Attribuutit({"unit_of_measurement": yksikko, "latitude": 60.1, "longitude": 24.9, "speed": 80, "heading": 10})
+
+
+class Hass:
+    def __init__(self, kansio):
+        self.kansio, self.kuuntelut, self.kutsut, self.data = kansio, [], [], {}
+        self.config = types.SimpleNamespace(path=lambda *osat: str(pathlib.Path(kansio, *osat)))
+        self.states = types.SimpleNamespace(get=lambda eid: self.tilat.get(eid))
+        self.tilat = {M: Tila(M, 48210.0, "km"), S: Tila(S, "home"), "sensor.teho": Tila("sensor.teho", 5, "W")}
+        self.services = types.SimpleNamespace(async_call=lambda *a, **k: self.kutsut.append(a))
+
+    async def async_add_executor_job(self, fn, *a):
+        return fn(*a)
+
+
+def aja(coro):
+    return asyncio.run(coro)
+
+
+AUTO = {"tunnus": "auto1", "mittari": M, "sijainti": S, "nimi": "Pikkuauto"}
+
+
+async def _kirja(hass, kello, monkeypatch):
+    monkeypatch.setattr(H.time, "time", lambda: kello[0])
+    k = H.AjoKirja(hass)
+    await k.lataa()
+    return k
+
+
+async def _hav(k, kello, min_, km=None, paikka="__ennallaan__"):
+    """Yksi havainto: tila muuttuu ja Home Assistant lähettää tapahtuman; ilman muutosta ajetaan viiden minuutin kierros."""
+    kello[0] = T + min_ * MIN
+    muuttui = None
+    if km is not None and str(km) != k.hass.tilat[M].state:
+        k.hass.tilat[M] = muuttui = Tila(M, km, "km")
+    if paikka != "__ennallaan__" and str(paikka) != k.hass.tilat[S].state:
+        k.hass.tilat[S] = muuttui = Tila(S, paikka)
+    if muuttui is not None:
+        await k._tila(types.SimpleNamespace(data={"new_state": muuttui}))
+    else:
+        await k._tick()
+
+
+async def _paiva(k, kello):
+    """Koti → Honkala 24,0 km, tunnin seisonta, Honkala → koti 24,0 km."""
+    for m in range(0, 500, 5):
+        await _hav(k, kello, m)
+    await _hav(k, kello, 500, paikka="not_home")
+    await _hav(k, kello, 505, 48215.2); await _hav(k, kello, 515, 48228.0); await _hav(k, kello, 525, 48234.0)
+    await _hav(k, kello, 530, paikka="Honkala")
+    for m in range(535, 600, 5):
+        await _hav(k, kello, m)
+    await _hav(k, kello, 600, 48240.0, "not_home"); await _hav(k, kello, 610, 48258.0, "home")
+    for m in range(615, 660, 5):
+        await _hav(k, kello, m)
+
+
+def _rivit(tmp_path, nimi="2026-12"):
+    return [json.loads(r) for r in (tmp_path / "klevra_ajokirja" / "auto1" / f"{nimi}.jsonl").read_text().splitlines()]
+
+
+def test_kerrytys_vain_valttamaton_ei_attribuutteja_ei_palvelukutsuja(tmp_path, monkeypatch):
+    VARASTOT.clear()
+    Attribuutit.luetut = []
+    hass, kello = Hass(tmp_path), [T]
+
+    async def kulku():
+        k = await _kirja(hass, kello, monkeypatch)
+        await k.aseta({"autot": [AUTO]})
+        assert hass.kuuntelut[-1][0] == sorted([M, S])
+        await _paiva(k, kello)
+        return await k.tila({})
+
+    tila = aja(kulku())
+    rivit = _rivit(tmp_path)
+    assert all(set(r) == {"laji", "t", "km", "p", "e"} for r in rivit)                   # lukema, aika ja paikan tunnus: ei muuta
+    assert [r["km"] for r in rivit if r["km"] != 48210.0][-1] == 48258.0 and len(rivit) < 12   # seisonta ei tee rivejä
+    assert set(Attribuutit.luetut) == {"unit_of_measurement"}                            # koordinaatteja, nopeutta tai suuntaa ei lueta
+    assert "60.1" not in json.dumps(rivit) and "24.9" not in json.dumps(rivit) and "60.1" not in json.dumps(VARASTOT)
+    assert hass.kutsut == []                                                             # ei yhtään palvelukutsua, ei komentoa autolle
+    a = tila["autot"][0]
+    assert a["keruu"] is True and a["kertynyt_alkaen"] == "2026-12" and a["kirja_alkaen"] is None and a["lukema_km"] == 48258.0 and a["sailytys_kk"] == 24
+    assert "ajot" not in json.dumps(tila)                                                # tila ei kerro ajoja
+
+
+def test_ilman_kirjaa_ei_ajoja_ja_takautuva_kayttoonotto_tuo_ne_merkitsemattomina(tmp_path, monkeypatch):
+    VARASTOT.clear()
+    hass, kello = Hass(tmp_path), [T]
+
+    async def kulku():
+        k = await _kirja(hass, kello, monkeypatch)
+        await k.aseta({"autot": [AUTO]})
+        await _paiva(k, kello)
+        ennen = await k.kuu({"auto": "auto1", "kuukausi": "2026-12"})
+        with pytest.raises(H.KirjaVirhe, match="kirja_ei_kaytossa"):
+            await k.merkitse({"auto": "auto1", "kuukausi": "2026-12", "ajo": "a482100", "tyyppi": "oma"})
+        kello[0] = T + 40 * 86400                                                        # tammikuussa: kirja otetaan käyttöön joulukuusta alkaen
+        with pytest.raises(H.KirjaVirhe, match="kuukausi_ei_kelpaa"):
+            await k.kayttoon({"auto": "auto1", "alkaen": "2027-03"})                     # tulevaa kuukautta ei voi valita
+        await k.kayttoon({"auto": "auto1", "alkaen": "2026-12"})
+        return ennen, await k.kuu({"auto": "auto1", "kuukausi": "2026-12"}), await k.tila({})
+
+    ennen, jalkeen, tila = aja(kulku())
+    assert ennen == {"kaytossa": False, "kuukausi": "2026-12", "auto": "auto1"}
+    assert jalkeen["km"] == {"tyo": 0.0, "oma": 0.0, "merkitsematta": 48.0, "aukko": 0.0, "yhteensa": 48.0}
+    assert [(a["lahto"], a["maaranpaa"], a["tyyppi"]) for a in jalkeen["ajot"]] == [("home", "Honkala", None), ("Honkala", "home", None)]
+    assert tila["autot"][0]["kirja_alkaen"] == "2026-12"
+
+
+def test_merkinta_oma_ajo_riisuu_paikat_levylta_ja_lukitus(tmp_path, monkeypatch):
+    VARASTOT.clear()
+    hass, kello = Hass(tmp_path), [T]
+
+    async def kulku():
+        k = await _kirja(hass, kello, monkeypatch)
+        await k.aseta({"autot": [AUTO]})
+        await _paiva(k, kello)
+        kello[0] = T + 40 * 86400
+        await k.kayttoon({"auto": "auto1", "alkaen": "2026-12"})
+        with pytest.raises(H.KirjaVirhe, match="tarkoitus_puuttuu"):
+            await k.merkitse({"auto": "auto1", "kuukausi": "2026-12", "ajo": "a482100", "tyyppi": "tyo"})
+        with pytest.raises(H.KirjaVirhe, match="ajoa_ei_loydy"):
+            await k.merkitse({"auto": "auto1", "kuukausi": "2026-12", "ajo": "a1", "tyyppi": "oma"})
+        with pytest.raises(H.KirjaVirhe, match="merkitsematta"):
+            await k.lukitse({"auto": "auto1", "kuukausi": "2026-12"})
+        await k.merkitse({"auto": "auto1", "kuukausi": "2026-12", "ajo": "a482100", "tyyppi": "tyo", "tarkoitus": "Toimitus asiakkaalle", "maaranpaa": "Honkalan paja"})
+        v = await k.merkitse({"auto": "auto1", "kuukausi": "2026-12", "ajo": "a482340", "tyyppi": "oma"})
+        lukittu = await k.lukitse({"auto": "auto1", "kuukausi": "2026-12"})
+        with pytest.raises(H.KirjaVirhe, match="kuukausi_lukittu"):
+            await k.merkitse({"auto": "auto1", "kuukausi": "2026-12", "ajo": "a482340", "tyyppi": "tyo", "tarkoitus": "x"})
+        auki = await k.lukitse({"auto": "auto1", "kuukausi": "2026-12", "avaa": True})
+        await k.merkitse({"auto": "auto1", "kuukausi": "2026-12", "ajo": "a482340", "tyyppi": "tyo", "tarkoitus": "Paluu asiakkaalta"})
+        return v, lukittu, auki, await k.lukitse({"auto": "auto1", "kuukausi": "2026-12"})
+
+    v, lukittu, auki, uusi = aja(kulku())
+    assert v["km"] == {"tyo": 24.0, "oma": 24.0, "merkitsematta": 0.0, "aukko": 0.0, "yhteensa": 48.0}
+    assert "maaranpaa" not in v["ajot"][1] and v["ajot"][0]["maaranpaa"] == "Honkalan paja"
+    assert lukittu["lukittu"] and lukittu["versio"] == 1 and not auki["lukittu"] and uusi["lukittu"] and uusi["versio"] == 2 and uusi["tarkiste"] != lukittu["tarkiste"]
+    rivit = _rivit(tmp_path)
+    paluu = [r for r in rivit if r["km"] in (48240.0, 48258.0)]
+    assert paluu and all(r["p"] is None for r in paluu)                                  # oman ajon määränpää ei ole enää levyllä
+    assert any(r["p"] == "Honkala" for r in rivit)                                       # työajon määränpää säilyy
+    kirja = _rivit(tmp_path, "kirja")
+    assert [r["laji"] for r in kirja] == ["kaytto", "merkinta", "merkinta", "lukko", "avaus", "merkinta", "lukko"]   # mitään ei ylikirjoiteta
+    assert "kuljettaja" not in json.dumps(kirja).replace("muu_kuljettaja", "")           # nimeä ei tallenneta kotiin
+
+
+def test_uudelleenkaynnistys_ei_tee_seisonnasta_aukkoa_ja_katko_on_aukko(tmp_path, monkeypatch):
+    VARASTOT.clear()
+    hass, kello = Hass(tmp_path), [T]
+
+    async def kulku():
+        k = await _kirja(hass, kello, monkeypatch)
+        await k.aseta({"autot": [AUTO]})
+        for m in range(0, 300, 5):
+            await _hav(k, kello, m)
+        k.pura()
+        k2 = await _kirja(hass, kello, monkeypatch)                                      # 🔄 uusi olio lukee muistin varastosta
+        await _hav(k2, kello, 300)
+        await _hav(k2, kello, 305, 48220.0, "not_home")                                  # 10 km heti käynnistyksen jälkeen: ajo, ei aukko
+        hass.tilat[M] = Tila(M, "unavailable", "km")                                     # anturi poissa kolme tuntia
+        await k2._tila(types.SimpleNamespace(data={"new_state": hass.tilat[M]}))          # tapahtuma ilman lukemaa: ei riviä, ei virhettä
+        for m in range(310, 490, 5):
+            await _hav(k2, kello, m)
+        await _hav(k2, kello, 490, 48260.0)                                              # palaa: mittari kasvoi 40 km katkon aikana
+        await k2.kayttoon({"auto": "auto1", "alkaen": "2026-12"})
+        return await k2.kuu({"auto": "auto1", "kuukausi": "2026-12"})
+
+    v = aja(kulku())
+    assert [a["km"] for a in v["ajot"]] == [10.0] and [u["km"] for u in v["aukot"]] == [40.0]
+    assert v["km"]["yhteensa"] == 50.0 == round(v["lukema_loppu"] - v["lukema_alku"], 1)
+    assert len([r for r in _rivit(tmp_path) if r["e"] is None]) == 1                     # yksi pohjalukema: käynnistys ei aloita alusta
+
+
+def test_keruu_pois_paikat_pois_ja_poista_kertyneet(tmp_path, monkeypatch):
+    VARASTOT.clear()
+    hass, kello = Hass(tmp_path), [T]
+
+    async def kulku():
+        k = await _kirja(hass, kello, monkeypatch)
+        await k.aseta({"autot": [{**AUTO, "paikat": False}]})
+        await _hav(k, kello, 5); await _hav(k, kello, 10, 48220.0, "Honkala")
+        ilman_paikkoja = _rivit(tmp_path)
+        await k.aseta({"autot": [{**AUTO, "keruu": False}]})                             # kytkin pois: mitään ei enää kirjata
+        assert hass.kuuntelut[-1][0] == sorted([M, S]) and k._kuuntelu is None
+        await _hav(k, kello, 20, 48300.0)
+        await _hav(k, kello, 25)                                                         # myöskään viiden minuutin kierros ei kirjaa
+        pois = _rivit(tmp_path)
+        await k.kayttoon({"auto": "auto1", "alkaen": "2026-12"})
+        with pytest.raises(H.KirjaVirhe, match="kirja_kaytossa"):
+            await k.poista({"auto": "auto1"})                                            # käytössä oleva kirja ei katoa vahingossa
+        await k.kayttoon({"auto": "auto1", "pois": True})
+        tulos = await k.poista({"auto": "auto1"})
+        return ilman_paikkoja, pois, tulos, await k.tila({})
+
+    ilman_paikkoja, pois, tulos, tila = aja(kulku())
+    assert all(r["p"] is None for r in ilman_paikkoja) and len(ilman_paikkoja) == 2
+    assert pois == ilman_paikkoja                                                        # keruu pois: ei uusia rivejä
+    assert tulos == {"auto": "auto1", "poistettu": True} and not (tmp_path / "klevra_ajokirja" / "auto1").exists()
+    assert tila["autot"][0]["kertynyt_alkaen"] is None and tila["autot"][0]["lukema_km"] is None and tila["autot"][0]["keruu"] is False
+
+
+def test_asetuksen_tarkistus_ja_sailytyksen_katto(tmp_path, monkeypatch):
+    VARASTOT.clear()
+    hass, kello = Hass(tmp_path), [T]
+
+    async def kulku():
+        k = await _kirja(hass, kello, monkeypatch)
+        for huono, syy in (({"tunnus": "Auto 1", "mittari": M}, "auto_ei_kelpaa"), ({"tunnus": "a", "mittari": "switch.x"}, "auto_ei_kelpaa"),
+                           ({"tunnus": "a", "mittari": "sensor.puuttuu"}, "mittaria_ei_loydy"), ({"tunnus": "a", "mittari": "sensor.teho"}, "mittari_ei_matkaa"),
+                           ({"tunnus": "a", "mittari": M, "sijainti": "sensor.teho"}, "auto_ei_kelpaa"), ({"tunnus": "a", "mittari": M, "sijainti": "device_tracker.puuttuu"}, "sijaintia_ei_loydy")):
+            with pytest.raises(H.KirjaVirhe, match=syy):
+                await k.aseta({"autot": [huono]})
+        with pytest.raises(H.KirjaVirhe, match="autoa_ei_loydy"):
+            await k.kuu({"auto": "../x", "kuukausi": "2026-12"})
+        with pytest.raises(H.KirjaVirhe, match="autoa_ei_loydy"):
+            await k.poista({"auto": "../../etc"})
+        await k.aseta({"autot": [AUTO]})
+        kansio = tmp_path / "klevra_ajokirja" / "auto1"
+        for kk in ("2024-10", "2024-11", "2024-12"):
+            (kansio / f"{kk}.jsonl").write_text('{"laji":"lukema","t":1,"km":1.0,"p":null,"e":null}\n')
+        await k._siivoa(T)                                                               # joulukuu 2026: raja on joulukuu 2024
+        return sorted(p.name for p in kansio.iterdir())
+
+    assert aja(kulku()) == ["2024-12.jsonl", "2026-12.jsonl"]
+
+
+def test_hallinnan_toiminnot_omistajan_rajaus_ja_vain_lukevat_rinnakkain():
+    const = (JUURI / "const.py").read_text()
+    hallinta = (JUURI / "hallinta.py").read_text()
+    rinnakkain = (JUURI / "rinnakkain.py").read_text()
+    toiminnot = ("ajokirja_aseta", "ajokirja_tila", "ajokirja_kayttoon", "ajokirja_kuu", "ajokirja_merkitse", "ajokirja_lukitse", "ajokirja_poista")
+    for t in toiminnot:
+        assert f'    "{t}",' in const and f"    async def _{t}(self, " in hallinta
+
+    def runko(t):
+        alku = hallinta.index(f"    async def _{t}(self, ")
+        return hallinta[alku:hallinta.index("\n    async def ", alku + 10)] if "\n    async def " in hallinta[alku + 10:alku + 3000] else hallinta[alku:alku + 1500]
+
+    for t in ("ajokirja_aseta", "ajokirja_kayttoon", "ajokirja_poista"):                 # ajohistorian asetus, käyttöönotto ja poisto: vain omistaja
+        assert 'if self._koko_koti_estetty():\n            raise Hylatty("vain_omistaja")' in runko(t), t
+    assert "self.jaettu(eid)" in runko("ajokirja_aseta")                                 # anturien pitää olla jaettu Klevraan
+    luku = rinnakkain[rinnakkain.index("LUKUTOIMINNOT = frozenset({"):rinnakkain.index("})", rinnakkain.index("LUKUTOIMINNOT = frozenset({"))]
+    assert '"ajokirja_kuu"' in luku and '"ajokirja_tila"' in luku
+    for t in ("ajokirja_aseta", "ajokirja_kayttoon", "ajokirja_merkitse", "ajokirja_lukitse", "ajokirja_poista"):
+        assert f'"{t}"' not in luku                                                      # muuttavat eivät kuulu rinnakkain ajettaviin
+    kerros = (JUURI / "ajokirja_ha.py").read_text()
+    assert "async_call" not in kerros and "services" not in kerros                       # kerros ei voi kutsua yhtään palvelua
+    assert ".attributes.get(" in kerros and kerros.count(".attributes") == 2 and kerros.count('attributes.get("unit_of_measurement")') == 2   # vain yksikkö luetaan attribuuteista

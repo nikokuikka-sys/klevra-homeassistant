@@ -912,6 +912,14 @@ HALLINTA_TOIMINNOT = (
     "kaiuttimet_asetukset",  # {sauna_kaikkiin?, hiljaiset?: {alku, loppu}|null, tapahtumat?: [avain], 1.170.0: kuulutuskieli?: fi|sv|da|nb|en, kuulutustaso?: 10–100|null, soittimet?: {tunnus|media_player: {kuulutukset?, ero?: −20…20}}, katselun_aikana?, hereilla_laturissa?} → {asetukset}
     # ── 🧖 Milloin sauna on lämmin (Niko 28.12.2026, saunaoppi_ha.py; HALLINTA 138 ennallaan, palvelin tunnistaa versiosta 1.171.0). Ei ohjaa kiuasta. ──
     "sauna_tila",          # {} → {sauna: {asetukset, nyt, mittarit, automaatiot, kerrat, vuorot, ehdotus}}; vain luku
+    # ── 🚗📒 HALLINTA 144 (varattu, Niko 1.1.2027): ajokirja – auton matkamittarin lukemat kotona ja niistä tehty ajopäiväkirja (ajokirja.py). Numero nostetaan julkaisussa ──
+    "ajokirja_aseta",           # {autot: [{tunnus, mittari: sensor.* (km|mi|m), sijainti?: device_tracker.*, nimi?, keruu?: true, paikat?: true}]} → {autot}; vain omistaja; ei komentoja autolle
+    "ajokirja_tila",            # {} → {autot: [{tunnus, nimi, keruu, paikat, kertynyt_alkaen, kuukausia, lukema_km, lukema_aika, kirja_alkaen, sailytys_kk}]}; ei ajoja eikä paikkoja
+    "ajokirja_kayttoon",        # {auto, alkaen: YYYY-MM} | {auto, pois: true} → {auto, kirja_alkaen}; vain omistaja; kirja on vapaaehtoinen, takautuva alku sallittu
+    "ajokirja_kuu",             # {auto, kuukausi: YYYY-MM} → {kaytossa, ajot [{id, t0, t1, km, la, ll, tyyppi, lahto?, maaranpaa?, tarkoitus?, taydennetty?}], aukot, km {tyo, oma, merkitsematta, aukko, yhteensa}, lukittu, versio, tarkiste}; ilman kirjaa vain {kaytossa: false}
+    "ajokirja_merkitse",        # {auto, kuukausi, ajo, tyyppi: tyo|oma, tarkoitus?, lahto?, maaranpaa?, reitti?, muu_kuljettaja?} → kuun vastaus; aiempi merkintä säilyy; oman ajon paikat poistetaan
+    "ajokirja_lukitse",         # {auto, kuukausi} | {auto, kuukausi, avaa: true} → kuun vastaus; lukko vaatii päättyneen kuukauden ja jokaisen ajon merkittynä
+    "ajokirja_poista",          # {auto, kirja?: true} → {poistettu}; «Poista kertyneet»; vain omistaja; käytössä oleva kirja poistuu vain, kun kirja: true
     "sauna_aseta",         # {paalla?, anturi?, tavoite?: 50–90, kuulutukset?: {alku?, yleensa?, viisi?, yksi?, lammin?}} → {sauna}
     "sauna_puhuja",        # {puhuja: klevra|koti, vahvistettu?} → {sauna}; klevra kytkee kodin oman puhuvan automaation pois, koti palauttaa sen
     "sauna_unohda",        # {vahvistettu: true} → {sauna}; opitut kerrat pois

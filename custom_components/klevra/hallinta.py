@@ -3243,6 +3243,63 @@ class Hallinta:
     async def _kuorma_hallinta_tila(self, _tiedot):
         return self._kuorma_olio().kuvaus()
 
+    # ── 🚗📒 Ajokirja (HALLINTA 144, ajokirja.py ja ajokirja_ha.py): matkamittarin lukemat kotona ja niistä tehty ajopäiväkirja ──
+    # 🔴 Ajohistoria on arkaluonteista. Asetus, käyttöönotto ja poisto vain, kun koko koti on Klevran hallinnassa (omistajan toiminnot palvelimella).
+    # Mitään ei lähetetä itse: sovellus kysyy. Ei komentoja autolle.
+
+    def _ajokirja_olio(self):
+        o = self.hass.data.get("klevra_ajokirja")
+        if o is None:
+            raise Hylatty("ajokirja_ei_kaytossa")
+        return o
+
+    async def _ajokirja_tee(self, teko):
+        from .ajokirja_ha import KirjaVirhe
+
+        try:
+            return await teko(self._ajokirja_olio())
+        except KirjaVirhe as e:
+            raise Hylatty(str(e)) from None
+
+    async def _ajokirja_aseta(self, tiedot):
+        """Autot, joiden matkamittari kirjataan. Anturien pitää olla jaettu Klevraan. Ei komentoja autolle."""
+        if self._koko_koti_estetty():
+            raise Hylatty("vain_omistaja")
+        for a in (tiedot or {}).get("autot") or []:
+            for kentta in ("mittari", "sijainti"):
+                eid = str((a or {}).get(kentta) or "")
+                if self.jaettu is not None and eid and not self.jaettu(eid):
+                    raise Hylatty("laite_ei_jaettu")
+        return {"ajokirja": await self._ajokirja_tee(lambda o: o.aseta(tiedot))}
+
+    async def _ajokirja_tila(self, tiedot):
+        """Keruun tila autoittain. Ei ajoja eikä paikkoja."""
+        return {"ajokirja": await self._ajokirja_tee(lambda o: o.tila(tiedot))}
+
+    async def _ajokirja_kayttoon(self, tiedot):
+        """Ajopäiväkirjan käyttöönotto (myös takautuvasti) tai lopetus. Kirja on vapaaehtoinen."""
+        if self._koko_koti_estetty():
+            raise Hylatty("vain_omistaja")
+        return {"ajokirja_kayttoon": await self._ajokirja_tee(lambda o: o.kayttoon(tiedot))}
+
+    async def _ajokirja_kuu(self, tiedot):
+        """Kuukauden ajot, aukot ja summat. Ilman käyttöönottoa vain {kaytossa: false}."""
+        return {"ajokirja_kuu": await self._ajokirja_tee(lambda o: o.kuu(tiedot))}
+
+    async def _ajokirja_merkitse(self, tiedot):
+        """Käyttäjän merkintä ajolle: työajo tai oma ajo. Lisätään kirjaan; aiempi merkintä säilyy."""
+        return {"ajokirja_kuu": await self._ajokirja_tee(lambda o: o.merkitse(tiedot))}
+
+    async def _ajokirja_lukitse(self, tiedot):
+        """Kuukauden lukitus tai avaus korjattavaksi."""
+        return {"ajokirja_kuu": await self._ajokirja_tee(lambda o: o.lukitse(tiedot))}
+
+    async def _ajokirja_poista(self, tiedot):
+        """«Poista kertyneet»: auton lukemat pois kotoa. Käytössä oleva kirja vain erikseen vahvistettuna."""
+        if self._koko_koti_estetty():
+            raise Hylatty("vain_omistaja")
+        return {"ajokirja_poista": await self._ajokirja_tee(lambda o: o.poista(tiedot))}
+
     # ── Radiot ja signaali ───────────────────────────────────────────────────
     #
     # 📡 [Niko 19.11.2026 klo 06.06: «Mistä tiedän että tuo radio antenni toimii
