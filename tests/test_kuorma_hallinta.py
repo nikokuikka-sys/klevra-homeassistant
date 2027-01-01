@@ -46,6 +46,7 @@ class Maailma:
         self.k, self.d, self.muu, self.vaiheet, self.ika, self.katto, self.t = k, d, list(muu), vaiheet, ika, katto or {}, T
         self.lukemat_pois = set()
         self.oma_vaiheittain = oma_vaiheittain
+        self.palvelin = False                 # True = silta saa palvelimelta vastauksen joka kierroksella (HALLINTA 141)
 
     def virta(self):
         return self.d[V]["arvo"]
@@ -67,6 +68,8 @@ class Maailma:
 
     def kierros(self, dt=11):
         self.t += dt
+        if self.palvelin:
+            self.k.palvelin_kuultu(self.t)
         toimet = self.k.tick(self.t, lambda e: self.d.get(e), self.lukema, lambda e: self.katto)
         for laji, e, x in toimet:
             if laji == "virta":
@@ -288,7 +291,8 @@ def test_vanheneminen_ei_nosta_virtaa():
     w.aja(3)
     w.muu = [0, 0, 0]                         # tilaa olisi, mutta kukaan ei enää valvo
     k.a[V]["voimassa_asti"] = w.t + 1
-    w.kierros()
+    w.palvelin = True                         # palvelin kuuluu eikä uusi: vanhenee kuten ennen (HALLINTA 141: PALUU_ODOTUS_S jälkeen)
+    w.aja(29)
     assert V not in k.a and w.virta() == 7
 
 
@@ -299,8 +303,9 @@ def test_palautus_laskee_aina():
     w.aja(8)
     assert w.virta() == 16
     k.a[V]["voimassa_asti"] = w.t + 1
-    w.kierros()
-    assert w.virta() == 8
+    w.palvelin = True
+    w.aja(29)
+    assert V not in k.a and w.virta() == 8
 
 
 @pytest.mark.parametrize("muu,ika,raja", [(22, 1, None), (3, 61, None), (3, 1, 16), (14, 1, 9)])

@@ -220,3 +220,20 @@ async def test_lista_ei_kulje_jokaisessa_havainnossa(koti):
     assert koti.vahdit.havaintoon()
     koti.vahdit._muuttui -= 3600
     assert koti.vahdit.havaintoon() is None
+
+
+async def test_lista_kertoo_laitteen_joka_ei_totellut(koti):
+    """1.1.2027: epäonnistunut laitekutsu (esim. valmistajan pilvi alhaalla) näkyy kodin listassa, josta palvelin kertoo omistajalle."""
+    await koti.lukema(-3)
+    await koti.tee("vahti_kirjoita", v(aja_heti=True))
+    assert koti.ajot == [ON]                                                 # automaatio kutsui laitetta, mutta tynkä ei vaihda tilaa
+    koti.hass.states.async_set("switch.kaapeli", "off")
+    assert (await koti.rivi())["viat"] == [{"laite": "switch.kaapeli", "syy": "vaara_tila"}]
+    assert koti.vahdit.havaintoon()["vahdit"][0]["viat"] == [{"laite": "switch.kaapeli", "syy": "vaara_tila"}]
+    koti.hass.states.async_set("switch.kaapeli", "unavailable")
+    assert (await koti.rivi())["viat"] == [{"laite": "switch.kaapeli", "syy": "ei_vastaa"}]
+    koti.hass.states.async_set("switch.kaapeli", "on")
+    assert (await koti.rivi())["viat"] == []
+    await koti.lukema(3)                                                     # rajojen välissä: ei odotusta
+    koti.hass.states.async_set("switch.kaapeli", "off")
+    assert (await koti.rivi())["viat"] == []

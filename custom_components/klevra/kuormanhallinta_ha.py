@@ -3,6 +3,9 @@
 Tila `.storage/klevra.kuorma`-varastoon (säilyy HA:n uudelleenkäynnistyksen yli). Laskenta ajetaan MITTARIN TILATAPAHTUMISTA
 (ei pollausta; vähintään 2 s välein) sekä varmistuksena 15 s välein, jotta vanhentunut lukema huomataan. Lokiin vain entiteetti,
 tila ja ampeerit.
+
+🏠 HALLINTA 141: palvelimen jokainen hyväksytty vastaus kirjataan (`palvelin_kuultu`). Kun palvelimesta ei kuulu, asetukset eivät vanhene
+(kuormanhallinta.py). Asetukset saa pois myös kotona: Home Assistantin palvelu `klevra.kuorma_pois`.
 """
 from datetime import timedelta
 import logging
@@ -18,6 +21,7 @@ from .lataus_aikataulu_ha import LATAUS_AVAIN
 
 _LOGGER = logging.getLogger(__name__)
 KUORMA_AVAIN = "klevra_kuorma"
+PALVELU_POIS = "kuorma_pois"
 MIN_VALI_S = 2.0
 
 
@@ -39,6 +43,9 @@ class KuormaHa:
         o = self._lataus()
         if o is not None:
             o.suodata = self.suodata_aikataulu
+        from .const import DOMAIN
+        if not self.hass.services.has_service(DOMAIN, PALVELU_POIS):
+            self.hass.services.async_register(DOMAIN, PALVELU_POIS, self._palvelu_pois)
         await self._aja()
 
     async def tallenna(self):
@@ -150,6 +157,19 @@ class KuormaHa:
         self._seuraa()
         await self.tallenna()
         return {"poistettu": True}
+
+    def palvelin_kuultu(self):
+        """Sillan jokaisesta hyväksytystä vastauksesta (__init__.py `_kasittele`). Levylle seuraavan tallennuksen mukana."""
+        self.k.palvelin_kuultu(time.time())
+
+    async def _palvelu_pois(self, kutsu):
+        """`klevra.kuorma_pois`: asetukset pois kotona, kun palvelimeen ei saada yhteyttä. Sama palautus kuin palvelimen poistossa: virta nousee
+        enintään siihen, minkä tuore mittaus sallii. Jos palvelin on yhteydessä ja kuormanhallinta on sovelluksessa päällä, se lähettää asetukset uudelleen."""
+        eid = (kutsu.data or {}).get("entity_id")
+        try:
+            await self.poista(eid if isinstance(eid, str) else None)
+        except KuormaVirhe as e:
+            _LOGGER.warning("kuorma_pois hylättiin: %s", e)
 
     def kuvaus(self):
         return self.k.kuvaus(time.time())

@@ -21,6 +21,12 @@ Periaatteet:
   · 🔴 Palautus talteen otettuun tilaan vanhenemisessa ja poistossa, mutta EI ylöspäin ilman tuoretta mittausta (Home 1 24.12.2026: poisto nosti
     laturin 7 → 16 A, kun muu kuorma oli 16 A ja pääsulake 25 A). Poistossa virta nousee enintään mitattuun tilaan, vanhenemisessa ei lainkaan,
     eikä kuorman takia tauolla oleva laturi käynnisty. Käsin-ohitus 2 h kuten lataus_aikataulu.
+  · 🏠 PALVELIN POISSA (HALLINTA 141, Niko 1.1.2027: «Jos palvelin on alhaalla, käyttäjän laitteet ei toimi» ei saa päteä): asetukset EIVÄT vanhene,
+    kun palvelimesta ei ole kuulunut. Säätö jatkuu viimeisillä kuitatuilla asetuksilla levyltä, myös Home Assistantin uudelleenkäynnistyksen yli.
+    24 tunnin raja on olemassa siksi, että palvelin ottaa laturin itselleen ilman kuittausta, kun asetukset ovat «varmasti vanhentuneet kodissa»
+    (poisto ei mennyt perille, toinen ohjaaja sai laturin, kuormanhallinta kytkettiin pois). Se suoja säilyy: kun palvelin on taas kuulunut
+    PALUU_ODOTUS_S eikä ole uusinut asetuksia, ne vanhenevat kuten ennen. Sinä aikana virta ei nouse eikä laturi käynnisty, eikä toisen ohjaajan
+    komentoa pidetä käsin tehtynä muutoksena. Kotona asetukset saa pois Home Assistantin palvelulla `klevra.kuorma_pois`.
   · Lokiin vain entiteetti, tila ja ampeerit.
 Toimet: ("virta", number_entity, ampeerit) · ("kytkin", switch_entity, "on" | "off")
 """
@@ -32,7 +38,9 @@ from .lataus_aikataulu import KH, KYTKIN, NUMERO, _luku, _numero, lue_aika
 KUORMA_VANHA_S = 60          # 🔴 lukema vanhenee (suunnitelma §3)
 NOSTO_VIIVE_S = 10
 PALUU_VIIVE_S = 30
-MAX_KESTO_S = 24 * 3600      # palvelin uusii; vanhetessa palautus
+MAX_KESTO_S = 24 * 3600      # palvelin uusii; vanhetessa palautus, PAITSI kun palvelimesta ei kuulu (ks. yllä)
+KUULTU_TUORE_S = 180         # palvelimen vastaus tätä tuoreempi = yhteys on (silta kysyy vähintään minuutin välein)
+PALUU_ODOTUS_S = 300         # palvelin palasi: näin kauan odotetaan uusia asetuksia tai poistoa, ennen kuin vanhat vanhenevat
 TAUKO_S = 2 * 3600
 ARMAHDUS_S = 120
 TOLERANSSI_A = 0.5
@@ -188,17 +196,39 @@ class KuormaHallinta:
 
     def __init__(self, data=None):
         self.a = {}
+        k = (data or {}).get("kuultu")
+        self.kuultu = float(k) if isinstance(k, (int, float)) and not isinstance(k, bool) and k == k else None
         for eid, r in ((data or {}).get("hallinnat") or {}).items():
             try:
                 o = {k: r[k] for k in self.KENTAT}
                 o.update({"muisti": dict(r.get("muisti") or {}), "talteen": r.get("talteen"), "odotettu": r.get("odotettu"),
                           "tauko_asti": r.get("tauko_asti"), "virhe": r.get("virhe"), "tila": r.get("tila")})
+                if r.get("kello_epaselva") is True:
+                    o["kello_epaselva"] = True
+                if isinstance(r.get("katko"), dict):
+                    o["katko"] = {"alkaen": r["katko"].get("alkaen"), "paluu": r["katko"].get("paluu")}
                 self.a[eid] = o
             except (KeyError, TypeError, ValueError):
                 continue
 
     def talteen(self):
-        return {"hallinnat": self.a}
+        return {"hallinnat": self.a, "kuultu": self.kuultu}
+
+    def palvelin_kuultu(self, nyt):
+        """Palvelin vastasi hyväksytysti juuri nyt. Vain tämä kertoo, että palvelin voisi uusia tai poistaa asetukset."""
+        self.kuultu = nyt
+
+    def _katko(self, r, nyt):
+        """Asetusten voimassaolo on ohi. True = vanhenee nyt (palvelin on kuulunut PALUU_ODOTUS_S eikä uusinut). False = säätö jatkuu:
+        `katko.paluu` None = palvelimesta ei kuulu, muuten hetki, jolloin se palasi. 🔴 Kellon siirto taaksepäin ei lyhennä odotusta."""
+        k = r.get("katko") or {"alkaen": r["voimassa_asti"], "paluu": None}
+        yhteys = self.kuultu is not None and 0 <= nyt - self.kuultu <= KUULTU_TUORE_S
+        if not yhteys:
+            k["paluu"] = None
+        elif k["paluu"] is None or k["paluu"] > nyt:
+            k["paluu"] = nyt
+        r["katko"] = k
+        return yhteys and nyt - k["paluu"] >= PALUU_ODOTUS_S
 
     # ── Pyynnöt ────────────────────────────────────────────────────────
 
@@ -228,8 +258,12 @@ class KuormaHallinta:
             asti = min(lue_aika(voimassa_asti), nyt + MAX_KESTO_S)
         except Exception:
             raise KuormaVirhe("aika_ei_kelpaa") from None
-        if asti <= nyt:
-            raise KuormaVirhe("voimassa_asti_mennyt")
+        kello = asti <= nyt
+        if kello:
+            # 🕰 Palvelin lähettää aina tulevan hetken, ja jono pudottaa yli 5 min vanhat tehtävät. Jo mennyt hetki tarkoittaa siis, että TÄMÄN laitteen kello
+            # on edellä (1.1.2027). Hylkäys jättäisi laturin kokonaan ilman kuormanhallintaa, joten asetukset otetaan käyttöön oman kellon mukaan ja
+            # asia kerrotaan (`kello_epaselva`). Vanha versio hylätään yhä yllä.
+            asti = nyt + MAX_KESTO_S
         if not isinstance(a, dict):
             raise KuormaVirhe("asetukset_puuttuvat")
         if "mittari_vaiheet" in a:
@@ -275,6 +309,8 @@ class KuormaHallinta:
             "odotettu": None, "virhe": None, "tila": None,
             "tauko_asti": vanha.get("tauko_asti") if vanha and vanha.get("tauko_asti") else None,
         }
+        if kello:
+            self.a[virta_eid]["kello_epaselva"] = True
         return {"voimassa_asti": asti}
 
     def poista(self, virta_eid=None, laite_fn=None, lukema_fn=None, nyt=0.0):
@@ -337,17 +373,20 @@ class KuormaHallinta:
         toimet = []
         for eid in list(self.a):
             r = self.a[eid]
-            if nyt >= r["voimassa_asti"]:        # 🔴 vanheni → palautus
+            if nyt < r["voimassa_asti"]:
+                r.pop("katko", None)
+            elif self._katko(r, nyt):            # 🔴 vanheni ja palvelin on kuulunut uusimatta → palautus kuten ennen
                 toimet += self._palauta(eid, r, laite_fn(eid), laite_fn(r["kytkin"]), None) if r.get("talteen") else []
                 del self.a[eid]
                 continue
+            paluussa = bool(r.get("katko")) and r["katko"]["paluu"] is not None   # palvelin palasi: se voi jo ohjata itse → vain alaspäin
             virta, kytkin = laite_fn(eid), laite_fn(r["kytkin"])
             if r.get("tauko_asti"):
                 if nyt < r["tauko_asti"]:
                     r["tila"] = "kasin_tauko"
                     continue
                 r["tauko_asti"] = r["odotettu"] = None
-            elif r.get("odotettu") and virta is not None and kytkin is not None:
+            elif r.get("odotettu") and virta is not None and kytkin is not None and not paluussa:
                 o, kt, v = r["odotettu"], kytkin.get("tila"), _numero(virta)
                 if kt in ("on", "off"):
                     poikkeaa = bool((o.get("kytkin") and kt != o["kytkin"])
@@ -371,6 +410,12 @@ class KuormaHallinta:
                 r["talteen"] = {"virta": v0, "kytkin": kytkin.get("tila") if kytkin.get("tila") in ("on", "off") else None}
             lk = self._lukemat(r, lukema_fn)
             p = laske(r, lk, kp, _numero(virta), katto.get("ampeerit"), nyt)
+            if paluussa:                         # ei nostoa eikä käynnistystä ennen uusia asetuksia; lasku ja tauko toimivat
+                if p["virta"] is not None and (_numero(virta) is None or p["virta"] > _numero(virta)):
+                    p["virta"] = None if _numero(virta) is not None else r["min_a"]
+                if p["kytke"] is True:
+                    p["kytke"] = None
+                r["odotettu"] = None
             r["virhe"], r["tila"] = None, p["syy"]
             r["viimeisin"] = {k: p[k] for k in ("muu_a", "vapaa_a", "tavoite_a", "rajaava_vaihe", "muu_vaihe_a")}
             r["viimeisin"]["mittari_ika_s"] = max((x[1] for x in lk["mittari"] if x and x[1] is not None), default=None)
@@ -426,6 +471,8 @@ class KuormaHallinta:
             ulos.append({"virta_entity": eid, "kytkin_entity": r["kytkin"], "kh": r["kh"], "versio": r["versio"], "voimassa_asti": r["voimassa_asti"],
                          "tila": r.get("tila"), "paasulake_a": r["paasulake_a"], "marginaali_a": r["marginaali_a"], **(r.get("viimeisin") or {}),
                          **({"viimeisin_virhe": r["virhe"]} if r.get("virhe") else {}),
+                         **({"kello_epaselva": True} if r.get("kello_epaselva") else {}),
+                         **({"palvelin_poissa": r["katko"]["paluu"] is None, "katko_alkaen": r["katko"]["alkaen"]} if r.get("katko") else {}),
                          **({"tauko_asti": r["tauko_asti"]} if r.get("tauko_asti") and nyt < r["tauko_asti"] else {})})
         return {"hallinnat": ulos}
 
@@ -438,5 +485,6 @@ class KuormaHallinta:
             v = r.get("viimeisin") or {}
             tilat.append({"virta_entity": e, "tila": r.get("tila"), "paasulake_a": r["paasulake_a"], "marginaali_a": r["marginaali_a"],
                           **{k: v.get(k) for k in ("muu_a", "vapaa_a", "tavoite_a", "rajaava_vaihe", "mittari_ika_s")},
+                          **({"katko": True} if r.get("katko") else {}),
                           **({"tauko_asti": r["tauko_asti"]} if r.get("tauko_asti") and nyt < r["tauko_asti"] else {})})
         return {"versio": 1, "aktiivinen": bool(akt), "laturit": len(self.a), "aika": nyt, "tilat": tilat}
