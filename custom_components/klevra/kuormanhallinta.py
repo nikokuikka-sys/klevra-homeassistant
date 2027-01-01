@@ -11,6 +11,8 @@ Periaatteet:
   · 🔴 Virta ei koskaan yli [min_a, max_a] eikä yli laitteen oman rajan (tarkistetaan pyynnössä ja ajettaessa).
   · 🔴 VIKASUOJA: mittarin lukema yli KUORMA_VANHA_S sekuntia vanha, puuttuu tai on unavailable → laturi minimivirtaan.
     Jos laturin omaa mittausta ei ole (laturi päällä) → sama. Ei koskaan nostoa sokkona.
+  · ± Negatiivinen VAIHEVIRTA on vientiä verkkoon, ei vikaa (1.1.2027, sama sääntö kuin palvelimen `saada()`): sulakkeen läpi kulkee sama virta
+    kumpaankin suuntaan, joten kuorma on itseisarvo. Negatiivinen KOKONAISTEHO on yhä «ei vastaa»: siitä ei näe yhden vaiheen kuormaa.
   · 🔴 Vain number.* (A) ja SAMAN laitteen switch.*; mittarit sensor.*.
   · 🔴 Alas heti, ylös askelittain (NOSTO_VIIVE_S, nosto_askel_a). Oma tauko jatkuu vasta kun tilaa on ollut PALUU_VIIVE_S.
   · 🔴 Palautus talteen otettuun tilaan vanhenemisessa ja poistossa, mutta EI ylöspäin ilman tuoretta mittausta (Home 1 24.12.2026: poisto nosti
@@ -80,9 +82,11 @@ def laske(r, lk, laturi_kytkin_paalla, virta_nyt, katto_a, nyt):
         return x is not None and x[0] is not None and x[1] is not None and x[1] <= KUORMA_VANHA_S
 
     mitt = lk.get("mittari") or []
-    if not mitt or not all(tuore(x) for x in mitt) or any(x[0] < 0 for x in mitt):
+    if not mitt or not all(tuore(x) for x in mitt) or (len(mitt) != 3 and any(x[0] < 0 for x in mitt)):
         m["ylos_alkaen"] = None
         return alas("mittari_ei_vastaa")   # 🔴 vikasuoja: vanha/puuttuva mittari → minimiin
+    # Itseisarvo ei yliarvioi vapaata tilaa: jos muu kuorma on o ja laturi l, niin |o + l| − l ≥ o aina. Viennin aikana arvio on varovainen.
+    mitt = [(abs(x[0]), x[1]) for x in mitt]
     # Laturin oma virta vaiheittain (H2). Kytkin pois → 0.
     if laturi_kytkin_paalla:
         lat = lk.get("laturi")

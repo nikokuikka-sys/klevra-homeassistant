@@ -363,3 +363,70 @@ def test_talteen_ja_lataus_sailyttaa():
     Maailma(k, d, muu=(3, 3, 12)).aja(3)
     k2 = K.KuormaHallinta(k.talteen())
     assert k2.a[V]["talteen"] == k.a[V]["talteen"] and k2.a[V]["paasulake_a"] == 25
+
+
+# ── ± Vienti verkkoon: negatiivinen vaihevirta (1.1.2027) ─────────────
+
+def _laske(mittari, oma_a, virta=16.0, vaiheet=(1, 2, 3)):
+    """`mittari` = [L1, L2, L3] tai [W]; `oma_a` = laturin virta vaihetta kohden."""
+    r = {"muisti": {}, "jannite_v": 230.0, "min_a": 6.0, "max_a": 16.0, "laturin_vaiheet": list(vaiheet), "paasulake_a": 25.0, "marginaali_a": 2.0,
+         "nosto_askel_a": 2.0}
+    return K.laske(r, {"mittari": [(a, 1.0) for a in mittari], "laturi": [(230.0 * oma_a * len(vaiheet), 1.0)]}, True, virta, None, T)
+
+
+@pytest.mark.parametrize("itseisarvo", [False, True], ids=["etumerkillinen", "itseisarvo"])
+def test_vienti_ei_koskaan_yliarvioi_vapaata_tilaa(itseisarvo):
+    """Samat tapaukset kuin palvelimella (kuormatila-kortti): muu kuorma −30…24 A × laturi 0, 6, 10 ja 16 A. Mittari näyttää summan etumerkillisenä tai itseisarvona."""
+    n = 0
+    for puolikas in range(-60, 49):
+        muu = puolikas / 2
+        for laturi in (0, 6, 10, 16):
+            summa = muu + laturi
+            p = _laske([abs(summa) if itseisarvo else summa, 0, 0], laturi)
+            assert p["syy"] != "mittari_ei_vastaa"
+            assert p["muu_a"] >= muu - 0.06, (muu, laturi, p)
+            if p["tavoite_a"] >= 6:
+                assert muu + p["tavoite_a"] <= 23.001, (muu, laturi, p)   # 25 − 2
+            n += 1
+    assert n == 109 * 4
+
+
+def test_vienti_ei_pudota_laturia_eika_sahaa():
+    """Aurinkokodin vaihe vaihtaa suuntaa: ennen laturi pomppi 6 A:n ja täyden virran väliä."""
+    k, d = uusi()
+    w = Maailma(k, d, muu=(-16.4, 1, 1))
+    w.aja(5)
+    komennot = 0
+    for i in range(60):
+        w.muu = [-16.4 if i % 2 else -15.6, 1, 1]      # laturin 16 A:n kanssa verkosta −0,4 tai 0,4 A
+        komennot += len(w.kierros())
+    assert w.virta() == 16 and komennot == 0
+
+
+def test_suuri_vienti_kuormittaa_sulaketta():
+    """🔴 Itseisarvo, ei nolla: 20 A vientiä on sulakkeelle 20 A, vaikka laturi on pois päältä."""
+    assert _laske([-20, 0, 0], 0)["muu_a"] == 20
+    assert _laske([-20, 0, 0], 0)["tavoite_a"] == 3
+
+
+def test_raskain_vaihe_ratkaisee_viennin_aikana():
+    p = _laske([-4, -4, 14.15 + 6], 6, virta=6.0)
+    assert p["tavoite_a"] == 8 and p["rajaava_vaihe"] == 3      # 25 − 2 − 14,15
+
+
+def test_negatiivinen_kokonaisteho_on_yha_minimi():
+    """🔴 Kokonaistehon vienti voi peittää yhden vaiheen ylikuorman: ei nostoa."""
+    p = _laske([-500.0], 16, vaiheet=(1,))
+    assert p["syy"] == "mittari_ei_vastaa" and p["virta"] == 6
+
+
+def test_negatiivinen_laturin_teho_ei_kelpaa():
+    r = _laske([10, 10, 10], -1)
+    assert r["syy"] == "ei_laturin_tehoa" and r["virta"] == 6
+
+
+def test_vanha_vientilukema_on_yha_minimi():
+    k, d = uusi()
+    w = Maailma(k, d, muu=(-20, 1, 1), ika=61)
+    w.kierros()
+    assert w.virta() == 6 and k.a[V]["tila"] == "mittari_ei_vastaa"
