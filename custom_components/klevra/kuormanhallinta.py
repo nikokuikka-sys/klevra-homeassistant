@@ -13,6 +13,9 @@ Periaatteet:
     Jos laturin omaa mittausta ei ole (laturi päällä) → sama. Ei koskaan nostoa sokkona.
   · ± Negatiivinen VAIHEVIRTA on vientiä verkkoon, ei vikaa (1.1.2027, sama sääntö kuin palvelimen `saada()`): sulakkeen läpi kulkee sama virta
     kumpaankin suuntaan, joten kuorma on itseisarvo. Negatiivinen KOKONAISTEHO on yhä «ei vastaa»: siitä ei näe yhden vaiheen kuormaa.
+  · ☀️ PELKKÄ KOKONAISTEHO (1.1.2027): vienti muilla vaiheilla kumoaa laturin vaiheen kuorman (L1 +20, L2 −12, L3 −12 A → summa lähes nolla, ja laturi olisi
+    noussut 16 A:iin, L1 36 A). Siksi laturi saa enemmän kuin pienimmän virran vain, kun palvelin kertoo, ettei koti voi syöttää verkkoon (`vienti: false`),
+    eikä kokonaisteho ole koskaan ollut negatiivinen. Puuttuva tieto = voi syöttää. Vaiheittaiseen mittaukseen tämä ei koske.
   · 🔴 Vain number.* (A) ja SAMAN laitteen switch.*; mittarit sensor.*.
   · 🔴 Alas heti, ylös askelittain (NOSTO_VIIVE_S, nosto_askel_a). Oma tauko jatkuu vasta kun tilaa on ollut PALUU_VIIVE_S.
   · 🔴 Palautus talteen otettuun tilaan vanhenemisessa ja poistossa, mutta EI ylöspäin ilman tuoretta mittausta (Home 1 24.12.2026: poisto nosti
@@ -33,6 +36,8 @@ MAX_KESTO_S = 24 * 3600      # palvelin uusii; vanhetessa palautus
 TAUKO_S = 2 * 3600
 ARMAHDUS_S = 120
 TOLERANSSI_A = 0.5
+VIENTI_W = 20                # tätä pienempi syöttö on mittarin kohinaa (sama raja kuin palvelimella)
+VIENTI_MUISTI_S = 400 * 86400   # nähty syöttö muistetaan yli talven, mutta ei ikuisesti
 ANTURI = re.compile(r"^sensor\.[a-z0-9_]{1,80}$")
 
 
@@ -82,6 +87,8 @@ def laske(r, lk, laturi_kytkin_paalla, virta_nyt, katto_a, nyt):
         return x is not None and x[0] is not None and x[1] is not None and x[1] <= KUORMA_VANHA_S
 
     mitt = lk.get("mittari") or []
+    if len(mitt) == 1 and tuore(mitt[0]) and mitt[0][0] <= -VIENTI_W:
+        m["vienti_nahty"] = nyt
     if not mitt or not all(tuore(x) for x in mitt) or (len(mitt) != 3 and any(x[0] < 0 for x in mitt)):
         m["ylos_alkaen"] = None
         return alas("mittari_ei_vastaa")   # 🔴 vikasuoja: vanha/puuttuva mittari → minimiin
@@ -106,9 +113,14 @@ def laske(r, lk, laturi_kytkin_paalla, virta_nyt, katto_a, nyt):
     else:
         muu_a = max(0.0, mitt[0][0] - sum(oma.values()) * V) / (V * n)
         muu_v, rv = None, omat[0]
+    # Tauko ja paluu lasketaan rajaamattomasta arvosta (`raja`), jotta oma tauko voi päättyä; vain tavoite rajataan.
+    nahty = m.get("vienti_nahty")
+    vain_minimi = len(mitt) == 1 and (m.get("vienti") is not False or (nahty is not None and nyt - nahty < VIENTI_MUISTI_S))
     vapaa = r["paasulake_a"] - r["marginaali_a"] - muu_a
     raja = math.floor(min(mx, vapaa))              # kuorman salliman virran yläraja (ennen aikataulun kattoa)
     tavoite = max(0, min(raja, math.floor(katto_a) if katto_a is not None else raja))
+    if vain_minimi:
+        tavoite = min(tavoite, mn)
     perus = {"muu_a": round(muu_a, 1), "vapaa_a": round(vapaa, 1), "tavoite_a": tavoite, "rajaava_vaihe": rv + 1,
              "muu_vaihe_a": round(muu_a, 1)}
 
@@ -135,6 +147,9 @@ def laske(r, lk, laturi_kytkin_paalla, virta_nyt, katto_a, nyt):
     if virta_nyt is None:
         return ulos(**perus, virta=mn, syy="virta_tuntematon")
     tavoite = max(mn, tavoite)
+    if vain_minimi:
+        m["ylos_alkaen"] = None
+        return ulos(**perus, virta=mn if abs(virta_nyt - mn) > 1e-6 else None, syy="ei_vaihevirtoja_vienti")
     if tavoite < virta_nyt:
         m["ylos_alkaen"] = None
         return ulos(**perus, virta=tavoite, syy="lasku")
@@ -223,13 +238,15 @@ class KuormaHallinta:
         mx = _l(a.get("max_a"), 0, 1000, dx, "max_ei_kelpaa")
         if mn < dn or mx > dx or mx < mn:
             raise KuormaVirhe("ampeerit_rajan_ulkopuolella")   # 🔴 ei yli laitteen rajan
+        muisti = dict(vanha["muisti"]) if vanha else {}
+        muisti["vienti"] = a.get("vienti") is not False    # ☀️ vain nimenomainen false tarkoittaa, ettei koti syötä verkkoon
         self.a[virta_eid] = {
             "kh": kh, "versio": versio, "voimassa_asti": asti, "kytkin": kytkin_eid, "mittari": mittari, "mittari_laji": laji,
             "laturi": laturi, "laturi_laji": llaji, "laturin_vaiheet": vaiheet, "paasulake_a": sulake,
             "marginaali_a": _l(a.get("marginaali_a"), 0, 20, 2.0, "marginaali_ei_kelpaa"),
             "jannite_v": _l(a.get("jannite_v"), 100, 260, 230.0, "jannite_ei_kelpaa"),
             "min_a": mn, "max_a": mx, "nosto_askel_a": _l(a.get("nosto_askel_a"), 1, 8, 2.0, "askel_ei_kelpaa"),
-            "muisti": dict(vanha["muisti"]) if vanha else {}, "talteen": vanha["talteen"] if vanha else None,
+            "muisti": muisti, "talteen": vanha["talteen"] if vanha else None,
             "odotettu": None, "virhe": None, "tila": None,
             "tauko_asti": vanha.get("tauko_asti") if vanha and vanha.get("tauko_asti") else None,
         }
