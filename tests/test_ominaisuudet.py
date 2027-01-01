@@ -46,6 +46,8 @@ TODISTEET = {
     "latauskirja": lambda: _toiminnot("latauskirja_kuu", "latauskirja_aseta", "latauskirja_korjaus", "latauskirja_tuonti") and (POLKU / "latauskirja.py").exists(),
     "hintavarasto": lambda: _toiminnot("hinnat_aseta", "hinnat_tila") and (POLKU / "hintavarasto.py").exists(),
     "polestar": _polestar,
+    "vaihekoe": lambda: (_toiminnot("vaihe_koe", "vaihe_koe_tila", "vaihe_koe_keskeyta") and (POLKU / "vaihekoe.py").exists() and (POLKU / "vaihekoe_ha.py").exists()
+                         and "vaihekoe_ha.palauta_kesken(hass)" in _lahde("__init__.py")),
 }
 
 

@@ -277,6 +277,7 @@ OMINAISUUDET = (
     "latauskirja",      # latauskirja_kuu, _aseta, _korjaus, _tuonti: laturin mittarin varttikirja kotona (varattu numero 142)
     "hintavarasto",     # hinnat_aseta, hinnat_tila: pörssin varttihinnat kodin omassa varastossa
     "polestar",         # auton kuusi tietoa peitettyinä, ei ohjausta; integraatio HACS_KATALOGIssa (autotiedot.py)
+    "vaihekoe",         # vaihe_koe, _tila, _keskeyta: ohjattu koe «Tunnista vaihe» (vaihekoe.py); palvelimella lisäksi oma lippunsa
 )
 HUONEEN_VALOT_OHITA_MAX = 50   # huoneen_valot: Varttivahdin ohitettavien valojen enimmäismäärä
 # 1.125.0 (Home 4 #200): LK-diagnoosi vaihe D, rakenteen muoto ja nova-alustan kokeet (vain HTTP-koodit ja muoto).
@@ -862,8 +863,8 @@ HALLINTA_TOIMINNOT = (
     "paikka_tila",         # {} → {tila, ylla_c, versio, alustettu} (vain luku; palvelin lukee ja lähettää uudelleen, jos ei alustettu)
     "lampopiiri_aseta",    # {id, rele (switch.*), anturi (sensor.*), toimilaji nc|no, kaytossa, tila, tavoite_c (5–35), hystereesi_c, min_paalla_s, min_pois_s, vika {anturi_vanhenee_s, tila pois|sykli, sykli_paalla_s, sykli_pois_s}} tai {id, poista: true}; lisäksi lopetukset? [{rele, vapaa true|false|null}]: vapautuvan releen lämmitys pois vain luvalla true, vastaus `lopetukset` {rele: valmis|kesken|odottaa_lupaa}; HALLINTA 117
     "vaihe_analyysi",      # {vaiheet: [L1, L2, L3 (sensor.*, A tai W)], paivia ≤ 10, poissulje?, akku?, tuotanto?} → {versio: 2, laitteet, kuormitus, paivat, ehdotukset} (vain luku; HALLINTA 99, tulos versio 2)
-    # ── Ohjattu koe «Tunnista vaihe» (vaihekoe.py). 🔴 EI nosta HALLINTA_VERSIOta: 139 avaisi palvelimella julkaisemattomat kaynnistystilan ja laiteanturit.
-    #    Palvelin tunnistaa kokeen lisäosan versiosta (VAIHEKOE_LISAOSA, annetaan julkaisussa). Koe ajetaan kotona: laite palautetaan ilman palvelintakin ──
+    # ── Ohjattu koe «Tunnista vaihe» (vaihekoe.py). 🔴 EI nosta HALLINTA_VERSIOta: palvelin tunnistaa kokeen nimestä «vaihekoe» (OMINAISUUDET).
+    #    Koe ajetaan kotona: laite palautetaan ilman palvelintakin ──
     "vaihe_koe",           # {entiteetti (switch.*|light.*|input_boolean.*), vaiheet, koe_id, paalla_vahvistettu?, akku?, tuotanto?} → {koe_id, tila: kaynnissa, kesto_s}; palaa heti, laite palautetaan aina
     "vaihe_koe_tila",      # {koe_id} → {tila, kerta, portaat, tulos, palautettu, syy} (vain luku)
     "vaihe_koe_keskeyta",  # {koe_id} → sama; koe loppuu seuraavalla sekunnilla ja laite palautetaan

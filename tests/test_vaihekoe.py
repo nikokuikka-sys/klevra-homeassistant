@@ -1,6 +1,8 @@
 """🔌 Ohjattu koe «Tunnista vaihe»: rajat, palautus alkutilaan ja tulos. Puhdas: laite ja mittari ovat tässä tiedostossa keksittyjä."""
 import asyncio
+import time as _time
 import importlib.util
+import re as re_
 import pathlib
 import sys
 import types
@@ -198,6 +200,37 @@ def test_vanha_tila_ei_kelpaa_palautuksen_vahvistukseksi():
     assert m.paalla is True and (r["palautettu"], r["palautus"]) == (False, "yritetaan") and m.levy is False
 
 
+def test_jos_joku_muu_on_kytkenyt_laitteen_kokeen_jalkeen_ei_palauteta():
+    """V1 (katselmus 1.1.2027): koe jätti laitteen pois, Home Assistant sammui, käyttäjä sytytti laitteen, Home Assistant nousi → ennen Klevra sammutti sen."""
+    m = Maailma(paalla=True)                                   # alkutila pois, koe jätti pois (vahvistettu), nyt laite on päällä: käyttäjän teko
+    p = Palautus(m); p.merkinta["jatetty"] = ["off"]
+    assert p.aja() == "kayttaja" and m.kutsut == [] and m.paalla is True and m.levy is None and p.ilmoitettu == []
+    m = Maailma(paalla=True)                                   # koe jätti PÄÄLLE (alkutila pois): palautetaan
+    p = Palautus(m); p.merkinta["jatetty"] = ["on"]
+    assert p.aja() == "palautettu" and m.paalla is False
+    m = Maailma(paalla=True)                                   # komento oli matkalla, kun Home Assistant sammui: kumpikin tila voi olla kokeen tekemä → palautetaan
+    p = Palautus(m); p.merkinta["jatetty"] = ["off", "on"]
+    assert p.aja() == "palautettu" and m.paalla is False
+    m = Maailma(paalla=False)                                  # koe jätti päälle, joku sammutti: ei kosketa (ja tila on jo alkutila)
+    p = Palautus(m); p.merkinta["jatetty"] = ["on"]
+    assert p.aja() == "kayttaja" and m.kutsut == []
+
+
+def test_koe_kirjaa_levylle_mihin_tilaan_laite_on_voitu_jattaa():
+    kirjaukset, m = [], Maailma()
+
+    async def kirjaa(tilat):
+        kirjaukset.append((round(m.t), tuple(tilat), m.paalla))
+    m.aja(kirjaa_jatetty=kirjaa)
+    assert kirjaukset[0] == (30, ("off", "on"), False)          # ENNEN ensimmäistä komentoa: kumpikin tila mahdollinen, laite vielä pois
+    assert kirjaukset[1][1] == ("on",) and kirjaukset[1][2] is True and kirjaukset[1][0] <= 32   # vahvistuksen jälkeen vain se tila
+    assert kirjaukset[2][1] == ("off", "on") and kirjaukset[3][1] == ("off",)
+    assert kirjaukset[-1][1] == ("off",) or kirjaukset[-1][1] == ("off", "on")
+    # viiveellinen laite: vahvistus tulee myöhemmin, ja siihen asti kumpikin tila on kirjattu
+    kirjaukset.clear(); m = Maailma(viive=6); m.aja(kirjaa_jatetty=kirjaa)
+    assert kirjaukset[0][1] == ("off", "on") and kirjaukset[1][0] >= 36 and kirjaukset[1][1] == ("on",)
+
+
 class Palautus:
     """Palautusyritysten maailma: laite `m`, seinäkello etenee unen mukana."""
 
@@ -285,40 +318,61 @@ def test_alkutila_kirjataan_ennen_ensimmaista_kytkentaa():
 
 def test_salliva_lista_vain_valo_ja_kayttajan_merkitsema_kytkin():
     assert K.esto("light.olohuone", "Olohuoneen valot") is None
-    assert K.esto("switch.kahvinkeitin", "Kahvinkeitin") == "ei_merkitty" and K.esto("switch.kahvinkeitin", "Kahvinkeitin", merkitty=True) is None
-    assert K.esto("input_boolean.testi") == "ei_merkitty" and K.esto("input_boolean.testi", merkitty=True) is None
+    assert K.esto("switch.kahvinkeitin", "Kahvinkeitin") == "ei_merkitty" and K.esto("switch.kahvinkeitin", "Kahvinkeitin", merkitty=True, kuorma="valaisin") is None
+    assert K.esto("input_boolean.testi") == "ei_merkitty" and K.esto("input_boolean.testi", merkitty=True, kuorma="valaisin") is None
     # ryhmä ei koskaan, ei valona eikä merkittynä
-    assert K.esto("light.alakerta", "Alakerta", ryhma=True) == "ryhma" and K.esto("switch.kaikki", merkitty=True, ryhma=True) == "ryhma" and K.esto("group.valot") == "ryhma"
+    assert K.esto("light.alakerta", "Alakerta", ryhma=True) == "ryhma" and K.esto("switch.kaikki", merkitty=True, kuorma="valaisin", ryhma=True) == "ryhma" and K.esto("group.valot") == "ryhma"
     # muu alue ei koskaan, vaikka se olisi merkitty
     muut = {"climate.olohuone": "lammitys", "water_heater.varaaja": "varaaja", "lock.ovi": "turva", "cover.autotalli": "turva", "valve.vesi": "vesi", "fan.iv": "ilmanvaihto",
             "sensor.teho": "ei_ohjattava", "button.x": "ei_ohjattava", "script.x": "ei_ohjattava", "automation.x": "ei_ohjattava", "scene.x": "ei_ohjattava"}
-    assert {e: K.esto(e, merkitty=True) for e in muut} == muut
+    assert {e: K.esto(e, merkitty=True, kuorma="valaisin") for e in muut} == muut
 
 
 def test_kieltolista_on_paalla_myos_merkitylle_ja_valolle():
     odotus = {"switch.pakastin": "kylmalaite", "switch.jaakaappi_keittio": "kylmalaite", "switch.kaivopumppu": "pumppu", "switch.ilmalampopumppu": "lampopumppu",
               "switch.lamminvesivaraaja": "varaaja", "switch.reititin": "verkko", "switch.auton_laturi": "laturi", "switch.lattialammitys_kph": "lammitys",
               "switch.cpap": "laakinta", "switch.halytin_sireeni": "turva", "switch.kiuas": "lammitys"}
-    assert {e: K.esto(e, merkitty=True) for e in odotus} == odotus
-    assert K.esto("switch.pistorasia_3", "Pakastin kellarissa", merkitty=True) == "kylmalaite" and K.esto("switch.x", "", "heater", merkitty=True) == "lammitys"
+    assert {e: K.esto(e, merkitty=True, kuorma="valaisin") for e in odotus} == odotus
+    assert K.esto("switch.pistorasia_3", "Pakastin kellarissa", merkitty=True, kuorma="valaisin") == "kylmalaite" and K.esto("switch.x", "", "heater", merkitty=True, kuorma="valaisin") == "lammitys"
     # katselmuksen 1.1.2027 vuodot: jokainen näistä pääsi aiemmin läpi
     vuodot = ["Kiertovesipumpun rele", "Pumpun rele", "Lämpökaapeli räystäs", "Toimilaite olohuone", "Amina S", "Tesla", "Netti", "Tukiasema yläkerta", "Autotallin ovi",
               "Vesiventtiili", "Uniapnealaite", "Viinikaappi", "Pääkytkin", "Jakotukki 2", "Zaptec Go", "Easee Home", "Invertteri", "IV-kone", "Akvaario", "UPS", "Kuitumuunnin",
               "Sulanapito", "Kattila", "Portti", "Kastelu", "Liesi", "Silitysrauta", "Uuni"]
     for nimi in vuodot:
-        assert K.esto("switch.rele_4", nimi, merkitty=True) is not None, nimi
+        assert K.esto("switch.rele_4", nimi, merkitty=True, kuorma="valaisin") is not None, nimi
         assert K.esto("light.rele_4", nimi) is not None, nimi
     # tavalliset valot ja merkityt pistorasiat kelpaavat yhä
-    for nimi in ("Olohuoneen kattovalo", "Keittiön työtaso", "Makuuhuone", "Jalkalamppu", "Eteinen", "Kahvinkeitin", "Televisio", "Pesukone"):
-        assert K.esto("light.x1", nimi) is None and K.esto("switch.x1", nimi, merkitty=True) is None, nimi
+    for nimi in ("Olohuoneen kattovalo", "Keittiön työtaso", "Makuuhuone", "Jalkalamppu", "Eteinen", "Kahvinkeitin", "Televisio", "Tuuletin"):
+        assert K.esto("light.x1", nimi) is None and K.esto("switch.x1", nimi, merkitty=True, kuorma="valaisin") is None, nimi
 
 
 def test_yhteinen_aineisto_sama_tulos_kuin_palvelimella():
     """Sama tiedosto ajetaan palvelimen testissä (laskuhelposti test/vaiheet-sivu.mjs, test/simu2/vaihe/koe-esto.json): lisäosan ja palvelimen listat eivät voi erota huomaamatta."""
     import json
     d = json.loads((pathlib.Path(__file__).parent / "aineisto" / "koe-esto.json").read_text(encoding="utf-8"))
-    erot = [x for x in d["tapaukset"] if K.esto(x["id"], x["nimi"], x["luokka"], merkitty=x["merkitty"], ryhma=x["ryhma"]) != x["esto"]]
-    assert len(d["tapaukset"]) >= 150 and erot == []
+    erot = [x for x in d["tapaukset"] if K.esto(x["id"], x["nimi"], x["luokka"], merkitty=x["merkitty"], ryhma=x["ryhma"], valmistaja=x["valmistaja"], malli=x["malli"], kuorma=x["kuorma"]) != x["esto"]]
+    assert len(d["tapaukset"]) >= 400 and erot == [] and d["kuormat"] == list(K.KUORMAT)
+    # katselmuksen 1.1.2027 toinen kierros: nämä pääsivät läpi itse merkittyinä; aineistossa jokainen on nyt kielletty kytkimenä ja valona
+    lapi = [x["nimi"] for x in d["tapaukset"] if x["nimi"] in d["vuodot_2"] and x["esto"] is None]
+    assert lapi == [] and len(d["vuodot_2"]) >= 40 and all(any(x["nimi"] == n for x in d["tapaukset"]) for n in d["vuodot_2"])
+
+
+def test_kytkin_vaatii_merkinnan_ja_nimetyn_kuorman():
+    assert K.esto("switch.x1", "Pistorasia", merkitty=True) == "ei_merkitty"                       # merkitty, mutta ei kerrottu, mitä pistokkeessa on
+    assert K.esto("switch.x1", "Pistorasia", merkitty=True, kuorma="lammitin") == "ei_merkitty"    # vastaus, joka ei ole listalla
+    assert K.esto("switch.x1", "Pistorasia", merkitty=True, kuorma="kahvinkeitin") is None
+    assert K.esto("switch.x1", "Pistorasia", merkitty=False, kuorma="kahvinkeitin") == "ei_merkitty"
+    assert K.esto("switch.x1", "Pakastin", merkitty=True, kuorma="valaisin") == "kylmalaite"      # vastaus ei ohita kieltolistaa
+    assert "valaisin" in K.KUORMAT and not any(re_.search(k, " ".join(K.KUORMAT)) for _, k in K._ESTOT)
+
+
+def test_valmistaja_ja_malli_tutkitaan_ja_nfd_kirjoitus_tunnistetaan():
+    assert K.esto("switch.rele_2", "Rele 2", merkitty=True, kuorma="valaisin") is None
+    assert K.esto("switch.rele_2", "Rele 2", merkitty=True, kuorma="valaisin", valmistaja="NIBE") == "lampopumppu"
+    assert K.esto("switch.rele_2", "Rele 2", merkitty=True, kuorma="valaisin", malli="Wall Connector", valmistaja="Tesla") == "laturi"
+    assert K.esto("light.x", "Valo", valmistaja="Signify", malli="Hue white lamp") is None
+    nfd = "La\u0308mmitin"       # ä kahtena merkkinä (a + yhdistyvä treema), kuten macOS ja iOS voivat kirjoittaa
+    assert nfd != "Lämmitin" and K.esto("light.x", nfd) == "lammitys" and K.esto("light.x", "Pa\u0308a\u0308kytkin") == "sahko" and K.esto("light.x", "Ja\u0308a\u0308kaappi") == "kylmalaite"
 
 
 def test_pelkat_virrat_ja_tuotanto_tai_tuntematon_akku_ei_tulosta():
@@ -373,7 +427,7 @@ class Hass:
 
 
 VAIHEET = {"sensor.l1": Tila("2.0", unit_of_measurement="A"), "sensor.l2": Tila("3.0", unit_of_measurement="A"), "sensor.l3": Tila("4.0", unit_of_measurement="A")}
-PYYNTO = {"entiteetti": "switch.kahvi", "vaiheet": ["sensor.l1", "sensor.l2", "sensor.l3"], "koe_id": 7, "merkitty_turvalliseksi": True}
+PYYNTO = {"entiteetti": "switch.kahvi", "vaiheet": ["sensor.l1", "sensor.l2", "sensor.l3"], "koe_id": 7, "merkitty_turvalliseksi": True, "kuorma": "kahvinkeitin", "aika": _time.time()}
 
 
 def test_pyynnon_tarkistus():
@@ -401,15 +455,54 @@ def test_pyynnon_tarkistus():
     assert H.tarkista(h, PYYNTO)[0] is None
 
 
+def test_vanha_tai_peruttu_pyynto_ei_kaynnista_koetta():
+    h = Hass({**VAIHEET, "switch.kahvi": Tila("off", friendly_name="Kahvinkeitin")})
+    assert H.tarkista(h, {**PYYNTO, "aika": _time.time()})[0] is None
+    assert H.tarkista(h, {**PYYNTO, "aika": _time.time() - H.PYYNTO_MAX_S - 5})[0] == "pyynto_vanhentunut"     # jäi jonoon yhteyskatkon ajaksi
+    assert H.tarkista(h, {**PYYNTO, "aika": _time.time() + 3600})[0] == "pyynto_vanhentunut"                   # kello pielessä
+    assert H.tarkista(h, {k: v for k, v in PYYNTO.items() if k != "aika"})[0] == "pyynto_vanhentunut" and H.tarkista(h, {**PYYNTO, "aika": "x"})[0] == "pyynto_vanhentunut"
+    # keskeytys ehti kotiin ennen aloitusta: sama koe ei enää käynnisty, muut käynnistyvät
+    assert H.keskeyta(h, 7) is None and H.tarkista(h, {**PYYNTO, "aika": _time.time()})[0] == "koe_peruttu"
+    assert H.tarkista(h, {**PYYNTO, "koe_id": 8, "aika": _time.time()})[0] is None
+
+
+def test_kuorma_laitetiedot_ja_muu_ohjaaja():
+    h = Hass({**VAIHEET, "switch.kahvi": Tila("off", friendly_name="Kahvinkeitin"), "switch.rele": Tila("off", friendly_name="Rele 2")})
+    p = {**PYYNTO, "aika": _time.time()}
+    assert H.tarkista(h, {**p, "kuorma": "lammitin"}) == ("laite_kielletty", {"esto": "ei_merkitty"})
+    assert H.tarkista(h, {k: v for k, v in p.items() if k != "kuorma"}) == ("laite_kielletty", {"esto": "ei_merkitty"})
+    assert H.tarkista(h, {**p, "kuorma": ["valaisin"]})[0] == "laite_kielletty"
+    # valmistaja ja malli laiterekisteristä
+    vanha = H.laitetiedot
+    try:
+        H.laitetiedot = lambda _h, e: ("NIBE", "F1255") if e == "switch.rele" else ("Shelly", "Plus Plug S")
+        assert H.tarkista(h, {**p, "entiteetti": "switch.rele"}) == ("laite_kielletty", {"esto": "lampopumppu"}) and H.tarkista(h, p)[0] is None
+    finally:
+        H.laitetiedot = vanha
+    assert H.laitetiedot(h, "switch.kahvi") == ("", "")          # rekisteriä ei ole: ei kaadu
+    # muu ohjaaja kotona: lämpöpiiri, pakkas- tai kosteusvahti, Home Assistantin termostaatti
+    assert H.muu_ohjaaja(h, "switch.kahvi") is None
+    h.data["klevra_lampopiiri"] = types.SimpleNamespace(j=types.SimpleNamespace(piirit={"1": {"rele": "switch.kahvi"}}))
+    assert H.muu_ohjaaja(h, "switch.kahvi") == "lampopiiri" and H.tarkista(h, p) == ("laite_kielletty", {"esto": "ohjauksessa", "ohjaaja": "lampopiiri"}) and H.muu_ohjaaja(h, "switch.rele") is None
+    h.data.pop("klevra_lampopiiri")
+    h.data["klevra_vahdit"] = types.SimpleNamespace(aikataulut={"a": {"saannot": {0: {"laitteet": ["switch.kahvi"]}}}})
+    assert H.muu_ohjaaja(h, "switch.kahvi") == "vahti" and H.tarkista(h, p)[1]["ohjaaja"] == "vahti"
+    h.data.pop("klevra_vahdit")
+    h.config_entries = types.SimpleNamespace(async_entries=lambda alue: [types.SimpleNamespace(data={}, options={"heater": "switch.kahvi"})] if alue == "generic_thermostat" else [])
+    assert H.muu_ohjaaja(h, "switch.kahvi") == "termostaatti" and H.muu_ohjaaja(h, "switch.rele") is None
+    h.config_entries = types.SimpleNamespace(async_entries=lambda alue: [types.SimpleNamespace(data={"humidifier": "switch.kahvi"}, options=None)] if alue == "generic_hygrostat" else [])
+    assert H.muu_ohjaaja(h, "switch.kahvi") == "termostaatti"
+    # 🔴 tarkistus kaatuu → koetta ei tehdä
+    h.config_entries = types.SimpleNamespace(async_entries=lambda alue: (_ for _ in ()).throw(RuntimeError("x")))
+    assert H.muu_ohjaaja(h, "switch.kahvi") == "tarkistus_epaonnistui" and H.tarkista(h, p)[0] == "laite_kielletty"
+
+
 def test_tila_ja_keskeytys():
     h = Hass({})
     assert H.tila(h, 7) is None and H.keskeyta(h, 7) is None
     h.data[H.AVAIN] = {"nykyinen": {"koe_id": 7, "tila": "kaynnissa", "kerta": 2, "salainen": "x"}}
     assert H.tila(h, 7)["kerta"] == 2 and "salainen" not in H.tila(h, 7) and H.tila(h, 8) is None
     assert H.keskeyta(h, 8) is None and H.keskeyta(h, 7)["tila"] == "kaynnissa" and h.data[H.AVAIN]["nykyinen"]["keskeyta"] is True
-
-
-import time as _time
 
 
 def _palauta(tilat, levy, hairio=None):
@@ -438,6 +531,13 @@ def test_kesken_jaanyt_koe_palautetaan_kaynnistyksessa():
     ok, h, l = _palauta({"switch.kahvi": Tila("off")}, _m("switch.kahvi", False))
     assert ok is True and h.kutsut == [] and l.poistettu   # laite on jo alkutilassaan: ei kytkentää, merkintä pois
     assert h.data[H.AVAIN]["palautus"] is False
+
+
+def test_kaynnistyksessa_ei_palauteta_jos_kayttaja_on_kytkenyt_laitteen():
+    ok, h, l = _palauta({"switch.kahvi": Tila("on")}, {**_m("switch.kahvi", False), "jatetty": ["off"]})
+    assert ok is True and h.kutsut == [] and h.tilat["switch.kahvi"].state == "on" and l.poistettu and h.ilmoitukset == []
+    ok, h, l = _palauta({"switch.kahvi": Tila("on")}, {**_m("switch.kahvi", False), "jatetty": ["on"]})
+    assert h.kutsut == [("homeassistant", "turn_off", "switch.kahvi", True)]
 
 
 def test_palautus_odottaa_laitetta_kaynnistyksen_jalkeen():

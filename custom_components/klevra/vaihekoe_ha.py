@@ -19,6 +19,7 @@ from .vaiheanalyysi_ha import vaihesuure
 _LOGGER = logging.getLogger(__name__)
 AVAIN = "klevra_vaihekoe"
 VARASTO = "klevra.vaihekoe"
+PYYNTO_MAX_S = 90      # aloituspyyntö, joka on tätä vanhempi (tai jonka kello on pielessä), hylätään
 JULKISET = ("koe_id", "entiteetti", "tila", "kerta", "kertoja", "kesto_s", "portaat", "tulos", "palautettu", "palautus", "syy", "alkoi")
 
 
@@ -75,10 +76,50 @@ async def palauta(hass, merkinta: dict, tila: dict | None = None, nuku=asyncio.s
     finally:
         hass.data[AVAIN]["palautus"] = False
     if tila is not None:
-        tila.update({"palautettu": tulos == "palautettu", "palautus": "tehty" if tulos == "palautettu" else "ei_onnistunut"})
+        # «kayttaja»: joku muu kytki laitteen kokeen jälkeen, joten siihen ei koskettu. `palautettu` kertoo silloin vain, onko tila sama kuin alussa.
+        sama = lue_tila() == ("on" if merkinta.get("paalla") is True else "off")
+        tila.update({"palautettu": tulos == "palautettu" or (tulos == "kayttaja" and sama), "palautus": {"palautettu": "tehty", "kayttaja": "kayttaja"}.get(tulos, "ei_onnistunut")})
     if tulos == "palautettu":
         _LOGGER.info("Klevra: kesken jäänyt vaiheen tunnistuksen koe palautettiin alkutilaan")
+    elif tulos == "kayttaja":
+        _LOGGER.info("Klevra: laitetta on käytetty kokeen jälkeen, alkutilaa ei palautettu")
     return tulos
+
+
+def laitetiedot(hass, eid: str) -> tuple:
+    """Laitteen valmistaja ja malli Home Assistantin laiterekisteristä: kieltolista tutkii nekin (lämpöpumpun tai laturin oma kytkin, jonka nimi ei kerro mitään)."""
+    try:
+        from homeassistant.helpers import device_registry as dr, entity_registry as er
+
+        e = er.async_get(hass).async_get(eid)
+        d = dr.async_get(hass).async_get(e.device_id) if e is not None and e.device_id else None
+        return (str(getattr(d, "manufacturer", "") or ""), str(getattr(d, "model", "") or "")) if d is not None else ("", "")
+    except Exception:  # noqa: BLE001 – rekisteriä ei saatu: nimi ja tunniste tutkitaan silti
+        return "", ""
+
+
+def muu_ohjaaja(hass, eid: str) -> str | None:
+    """Ohjaako kotona jokin muu tätä laitetta? Klevran paikallinen lämpöpiiri, pakkas- tai kosteusvahti (Klevran vahtiautomaatio) tai Home Assistantin
+    oma termostaatti tai kosteudensäädin (generic_thermostat, generic_hygrostat). 🔴 Jos tarkistus kaatuu, vastaus on «tarkistus_epaonnistui»: koetta ei tehdä.
+    YAML-tiedostossa määriteltyä termostaattia ei nähdä täältä; sen varalta kieltolista tutkii nimen."""
+    try:
+        piirit = getattr(getattr(hass.data.get("klevra_lampopiiri"), "j", None), "piirit", None) or {}
+        if any(isinstance(p, dict) and p.get("rele") == eid for p in piirit.values()):
+            return "lampopiiri"
+        vahdit = getattr(hass.data.get("klevra_vahdit"), "aikataulut", None) or {}
+        for v in vahdit.values():
+            for s in (v.get("saannot") or {}).values():
+                if eid in (s.get("laitteet") or []):
+                    return "vahti"
+        kirjaukset = getattr(hass, "config_entries", None)
+        for alue, avaimet in (("generic_thermostat", ("heater",)), ("generic_hygrostat", ("humidifier",))):
+            for k in (kirjaukset.async_entries(alue) if kirjaukset is not None else []):
+                asetukset = {**(getattr(k, "data", None) or {}), **(getattr(k, "options", None) or {})}
+                if any(asetukset.get(a) == eid for a in avaimet):
+                    return "termostaatti"
+    except Exception:  # noqa: BLE001
+        return "tarkistus_epaonnistui"
+    return None
 
 
 def tarkista(hass, tiedot: dict) -> tuple:
@@ -88,10 +129,25 @@ def tarkista(hass, tiedot: dict) -> tuple:
     s = hass.states.get(eid) if eid and len(eid) <= 255 else None
     if s is None:
         return "laitetta_ei_loydy", {}
+    # Vanha tai peruttu pyyntö ei käynnistä koetta: käyttäjä ei enää odota sitä (tehtävä on voinut jäädä jonoon yhteyskatkon ajaksi).
+    if tiedot.get("koe_id") is not None and tiedot.get("koe_id") in (hass.data.get(AVAIN) or {}).get("perutut", ()):
+        return "koe_peruttu", {}
+    try:
+        ika = time.time() - float(tiedot.get("aika"))
+    except (TypeError, ValueError):
+        return "pyynto_vanhentunut", {}
+    if not -PYYNTO_MAX_S <= ika <= PYYNTO_MAX_S:
+        return "pyynto_vanhentunut", {}
+    valmistaja, malli = laitetiedot(hass, eid)
+    kuorma = tiedot.get("kuorma")
     syy = vaihekoe.esto(eid, str(s.attributes.get("friendly_name") or ""), str(s.attributes.get("device_class") or ""),
-                        merkitty=tiedot.get("merkitty_turvalliseksi") is True, ryhma=on_ryhma(s))
+                        merkitty=tiedot.get("merkitty_turvalliseksi") is True, ryhma=on_ryhma(s), valmistaja=valmistaja, malli=malli,
+                        kuorma=kuorma if isinstance(kuorma, str) else None)
     if syy:
         return "laite_kielletty", {"esto": syy}
+    ohjaaja = muu_ohjaaja(hass, eid)
+    if ohjaaja:
+        return "laite_kielletty", {"esto": "ohjauksessa", "ohjaaja": ohjaaja}
     if s.state not in ("on", "off"):
         return "laite_ei_vastannut", {}
     if s.state == "on" and tiedot.get("paalla_vahvistettu") is not True:
@@ -131,8 +187,17 @@ async def aloita(hass, tiedot: dict, lisa: dict) -> dict:
                 return None
         return ulos
 
+    merkinta = {}
+
     async def kirjaa(paalla):
-        await varasto.async_save({"entiteetti": eid, "paalla": bool(paalla), "aika": time.time()})
+        merkinta.update({"entiteetti": eid, "paalla": bool(paalla), "aika": time.time(), "jatetty": ["on" if paalla else "off"]})
+        await varasto.async_save(dict(merkinta))
+
+    async def kirjaa_jatetty(tilat):
+        # Mihin tiloihin koe on voinut laitteen jättää: jos laite on myöhemmin muussa tilassa, joku muu on kytkenyt sen, eikä sitä palauteta.
+        if merkinta:
+            merkinta["jatetty"] = list(tilat)
+            await varasto.async_save(dict(merkinta))
 
     async def poista():
         await varasto.async_remove()
@@ -140,7 +205,7 @@ async def aloita(hass, tiedot: dict, lisa: dict) -> dict:
     async def aja():
         try:
             await vaihekoe.aja(tila, lue_tila=lue_tila, aseta=lambda p: _aseta(hass, eid, p), lue_vaiheet=lue_vaiheet, nuku=asyncio.sleep, kello=time.monotonic,
-                               kirjaa_alkutila=kirjaa, poista_alkutila=poista, suure=lisa["suure"],
+                               kirjaa_alkutila=kirjaa, poista_alkutila=poista, kirjaa_jatetty=kirjaa_jatetty, suure=lisa["suure"],
                                akku=tiedot.get("akku") if tiedot.get("akku") in ("sym", "L1", "L2", "L3", "tuntematon") else None, tuotanto=tiedot.get("tuotanto") is True)
         except Exception as e:  # noqa: BLE001
             _LOGGER.warning("Klevra: vaiheen tunnistuksen koe keskeytyi (%s)", type(e).__name__)
@@ -166,6 +231,11 @@ def tila(hass, koe_id) -> dict | None:
 def keskeyta(hass, koe_id) -> dict | None:
     t = (hass.data.get(AVAIN) or {}).get("nykyinen")
     if not t or (koe_id is not None and t.get("koe_id") != koe_id):
+        # Keskeytys ehti kotiin ennen aloitusta (tai aloitus on vielä matkalla): muistetaan, ettei tätä koetta enää käynnistetä.
+        if koe_id is not None:
+            perutut = hass.data.setdefault(AVAIN, {}).setdefault("perutut", [])
+            perutut.append(koe_id)
+            del perutut[:-50]
         return None
     if t.get("tila") not in vaihekoe.LOPULLISET:
         t["keskeyta"] = True
@@ -180,10 +250,10 @@ async def palauta_kesken(hass, odota: bool = False) -> bool:
     if not isinstance(d, dict) or not d.get("entiteetti"):
         return False
     eid = str(d["entiteetti"])
-    if vaihekoe.esto(eid, merkitty=True) is not None:   # levyn sisältöön ei luoteta sokeasti: vain koekelpoinen laite
+    if vaihekoe.esto(eid, merkitty=True, kuorma=vaihekoe.KUORMAT[0]) is not None:   # levyn sisältöön ei luoteta sokeasti: vain koekelpoinen laite
         await varasto.async_remove()
         return False
     if odota:
-        return await palauta(hass, d, nuku=odota if callable(odota) else asyncio.sleep) == "palautettu"
+        return await palauta(hass, d, nuku=odota if callable(odota) else asyncio.sleep) in ("palautettu", "kayttaja")
     hass.async_create_task(palauta(hass, d))
     return True

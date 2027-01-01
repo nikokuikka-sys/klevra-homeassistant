@@ -18,6 +18,7 @@ Tämä tiedosto on puhdas: kello, uni, laitteen ohjaus ja mittarin luku annetaan
 from __future__ import annotations
 
 import re
+import unicodedata
 
 from . import vaihetunnistus as V
 
@@ -37,28 +38,37 @@ LOPULLISET = ("valmis", "keskeytetty", "epaonnistui")
 
 # 🔴 Kieltolista on päällä AINA, myös valolle ja käyttäjän merkitsemälle laitteelle. Se on toinen varmistus, ei ainoa: ensimmäinen on sallittujen
 # lista yllä. Sama lista on palvelimella (src/services/vaiheet.js ESTOT); test/vaiheet-sivu.mjs vertaa ne.
+# 🔴 Mitä pistokkeessa saa olla, kun käyttäjä merkitsee kytkimen kokeeseen sopivaksi. Vain nämä vastaukset kelpaavat; palvelin tarkistaa saman listan.
+KUORMAT = ("valaisin", "jouluvalot", "kahvinkeitin", "vedenkeitin", "televisio", "kaiutin", "tuuletin")
+
 _ESTOT = (
-    ("lampopumppu", r"l[aä]mp[oö]pump|ilmal[aä]mp|maal[aä]mp|heat.?pump|\bilp\b|\bvilp\b|\bmlp\b|kompressor|compressor"),
-    ("varaaja", r"varaaja|l[aä]mminvesi|k[aä]ytt[oö]ve|boiler|water.?heater|puskuri"),
-    ("kylmalaite", r"pakast|j[aä][aä]kaap|kylm[aä]|kylmi[oö]|viinikaap|j[aä][aä]hdy|freezer|fridge|refriger|cooler|wine|\bac\b|air.?con"),
+    ("lampopumppu", r"lamp[oö]pump|ilmalamp|maalamp|heat.?pump|\bilp\b|\bvilp\b|\bmlp\b|kompressor|compressor|ilmastoin|\bnibe|\bivt\b|thermia|daikin|mitsubishi|panasonic|toshiba|fujitsu"
+                    r"|\bbosch\b|oilon|gebwell|lampoassa|viessmann|vaillant|stiebel|\bctc\b"),
+    ("varaaja", r"varaaja|lamminvesi|kayttove|boiler|water.?heater|puskuri|\blvv\b|jaspi|haato|akvaterm"),
+    ("kylmalaite", r"pakast|jaakaap|kylma|kylmio|kaappi\b|kaapin\b|juomakaap|viinikaap|arkku|jaahdy|freezer|fridge|refriger|cooler|wine|\bac\b|air.?con"),
     ("pumppu", r"pump|kaivo|sump|kierto|circulat|uppo"),
-    ("vesi", r"venttiil|valve|toimilait|actuator|jakotuk|manifold|vesi|water|kastelu|irrigat|sprinkler|hana\b|sulku"),
-    ("laakinta", r"l[aä][aä]k|cpap|apnea|happi|hengity|dialyy|medic|oxygen|hoito|sairaala|nebul|insuliin"),
-    ("turva", r"h[aä]lyt|palo|sireeni|lukko|lukitus|kamera|turva|valvon|alarm|siren|lock|camera|smoke|security|ovi\b|oven\b|ovet|door|portti|gate|garage|autotalli|nosto.?ov"),
+    ("vesi", r"venttiil|valve|toimilait|actuator|jakotuk|manifold|vesi|veden\b|water|kastelu|irrigat|sprinkler|hana\b|sulku|palju|poreal|allas|altaan|uima|\bspa\b|jacuzzi|kylpytynnyr"),
+    ("laakinta", r"laak|cpap|apnea|happi|hengity|dialyy|medic|oxygen|hoito|sairaala|nebul|insuliin|patja|sanky|sangyn|nostin|nosturi|hissi|pyoratuol|monitori|itkuhalyt|imulait|apuvaline"),
+    ("turva", r"halyt|palo|sireeni|lukko|lukitus|kamera|turva|valvon|alarm|siren|lock|camera|smoke|security|ovi\b|oven\b|ovet|door|portti|gate|garage|autotalli|nosto.?ov"
+              r"|ilmoitin|varoitin|kaasu|\bgas\b|haka\b|hakavar|\bco\b|rikos|murto"),
     ("verkko", r"reitit|router|modeem|modem|verkko|netti|internet|wifi|wi.fi|wlan|tukiasema|access.?point|\bap\b|mesh|kuitu|fiber|kytkin.?verkko|\bpoe\b|\bnas\b|palvelin|server"
-               r"|home.?assistant|\bha\b|hub\b|silta|bridge|gateway|yhdysk|tietokone|\bpc\b|computer|\bups\b|zigbee|z.?wave|koordinaat"),
-    ("laturi", r"latur|lataus|lataaja|charger|charging|wallbox|\bev\b|\bevse\b|amina|tesla|zaptec|easee|go.?e\b|garo|charge.?amps|ocpp|polestar|s[aä]hk[oö]auto|\bauto\b"),
-    ("lammitys", r"l[aä]mmit|l[aä]mp[oö]kaapel|l[aä]mp[oö]\b|patteri|lattial|kiuas|sauna|termostaat|sulanapito|saattol|heater|heating|heat\b|radiator|thermostat|kattila|poltin|burner"),
-    ("sahko", r"p[aä][aä]kytk|p[aä][aä]virta|p[aä][aä]sulak|keskus|main.?switch|mains|kontaktor|contactor|invertter|inverter|akku|battery|aurinko|solar|generaattor|varavoima"),
+               r"|home.?assistant|\bha\b|hub\b|silta|bridge|gateway|yhdysk|tietokone|\bpc\b|computer|\bups\b|zigbee|z.?wave|koordinaat"
+               r"|telia|elisa|\bdna\b|\bdeco\b|\beero\b|unifi|ubiquiti|\basus\b|netgear|zyxel|huawei|\b[345]g\b|\blte\b|mobiili|yhteys|laajakaist|broadband|starlink"),
+    ("laturi", r"latur|lataus|lataaja|charger|charging|wallbox|\bev\b|\bevse\b|amina|tesla|zaptec|easee|go.?e\b|garo|charge.?amps|ocpp|polestar|sahkoauto|\bauto|tolppa|lohko|\bdefa\b"
+               r"|volvo|\bbmw\b|\baudi\b|\bkia\b|hyundai|skoda|toyota|nissan|\bford\b|mercedes|volkswagen|\bvw\b|renault|peugeot|\bmg\b|\bbyd\b|cupra|\bseat\b|parkki|pysakoin"),
+    ("lammitys", r"lammit|lampokaapel|lampo\b|lamppar|patteri|lattia\b|lattian\b|lattial|mukavuuslat|kiuas|sauna|termostaat|sulanapito|sulatus|saattol|kaapeli|raystas|rannik"
+                 r"|kuivain|kuivaus|kuivaaja|heater|heating|heat\b|radiator|thermostat|kattila|poltin|burner|dryer"),
+    ("sahko", r"paakytk|paavirta|paasulak|keskus|main.?switch|mains|kontaktor|contactor|invertter|inverter|akku|battery|aurinko|solar|generaattor|varavoima"),
     ("ilmanvaihto", r"ilmanvaih|iv.?kone|ventilat|huippuimur|radon"),
     ("elava", r"akvaario|terraario|aquarium|terrarium|hautomo|kasvihuone|greenhouse"),
-    ("palovaara", r"liesi|hella|uuni|stove|cooktop|grill|friteer|fryer|silitys|\biron\b|juotin|kolvi|kynttil|takka"),
+    ("palovaara", r"liesi|hella|uuni|stove|cooktop|grill|friteer|fryer|silitys|\biron\b|juotin|kolvi|kynttil|takka|paahdin|toaster|lampolamp|infrapun"),
+    ("kodinkone", r"pesukone|astianpes|tiskikone|washer|dishwash|imuri|vacuum|robotti"),
 )
 _ALUE_ESTO = {"climate": "lammitys", "water_heater": "varaaja", "lock": "turva", "alarm_control_panel": "turva", "camera": "turva", "cover": "turva", "valve": "vesi",
               "fan": "ilmanvaihto", "group": "ryhma"}
 
 
-def esto(entity_id: str, nimi: str = "", laiteluokka: str = "", *, merkitty: bool = False, ryhma: bool = False) -> str | None:
+def esto(entity_id: str, nimi: str = "", laiteluokka: str = "", *, merkitty: bool = False, ryhma: bool = False, valmistaja: str = "", malli: str = "", kuorma: str | None = None) -> str | None:
     """Miksi laitteelle ei tehdä koetta, tai None. 🔴 Salliva lista: valo kelpaa, kytkin ja apukytkin vain käyttäjän merkitsemänä (`merkitty`),
     kaikki muu hylätään. Ryhmä (monta laitetta yhden tunnisteen takana) hylätään aina. Kieltolista tutkii tunnisteen, nimen ja laiteluokan."""
     alue = str(entity_id or "").split(".")[0]
@@ -66,12 +76,13 @@ def esto(entity_id: str, nimi: str = "", laiteluokka: str = "", *, merkitty: boo
         return _ALUE_ESTO.get(alue, "ei_ohjattava")
     if ryhma:
         return "ryhma"
-    # 🔴 ä, ö ja å → a ja o, ja sanaraja ASCII-säännöillä: sama tulos kuin palvelimen JavaScriptissä (yhteinen aineisto tests/aineisto/koe-esto.json).
-    teksti = f"{entity_id} {nimi} {laiteluokka}".lower().replace("ä", "a").replace("å", "a").replace("ö", "o").replace("_", " ")
+    # 🔴 Ensin NFC (macOS ja iOS voivat kirjoittaa ä:n kahtena merkkinä), sitten ä, ö ja å → a ja o, ja sanaraja ASCII-säännöillä: sama tulos kuin palvelimen JavaScriptissä (yhteinen aineisto tests/aineisto/koe-esto.json).
+    teksti = unicodedata.normalize("NFC", f"{entity_id} {nimi} {laiteluokka} {valmistaja} {malli}").lower().replace("ä", "a").replace("å", "a").replace("ö", "o").replace("_", " ")
     for syy, kuvio in _ESTOT:
         if re.search(kuvio, teksti, re.ASCII):
             return syy
-    if alue in MERKITTAVAT_ALUEET and merkitty is not True:
+    # Kytkin: käyttäjän merkintä JA nimetty vastaus siihen, mitä pistokkeessa on. Muu vastaus ei kelpaa.
+    if alue in MERKITTAVAT_ALUEET and (merkitty is not True or kuorma not in KUORMAT):
         return "ei_merkitty"
     return None
 
@@ -138,8 +149,10 @@ async def vahvista(lue_tila, nuku, kello, haluttu: str, odota_s: float = VAHVIST
 
 async def yrita_palautusta(merkinta: dict, *, lue_tila, aseta, nuku, kello, seinakello, poista, ilmoita, max_s: float = MERKINTA_MAX_S) -> str:
     """Palauttaa laitteen levylle kirjattuun alkutilaan, kun koe ei itse ehtinyt (laite tai Home Assistant oli poissa). Yrittää uudelleen
-    `PALAUTUS_VALI_S` välein. → 'palautettu' | 'vanhentunut'.
-    🔴 Merkinnällä on enimmäisikä: vanha merkintä ei enää kytke laitetta (käyttäjä on voinut valita toisin), vaan hänelle kerrotaan (`ilmoita`)."""
+    `PALAUTUS_VALI_S` välein. → 'palautettu' | 'vanhentunut' | 'kayttaja'.
+    🔴 Merkinnällä on enimmäisikä: vanha merkintä ei enää kytke laitetta (käyttäjä on voinut valita toisin), vaan hänelle kerrotaan (`ilmoita`).
+    🔴 `jatetty` = tilat, joihin koe on voinut laitteen jättää (viimeisin vahvistettu tila ja vahvistamaton komento). Jos laite on nyt muussa tilassa,
+       joku muu on kytkenyt sen kokeen jälkeen (esimerkiksi Home Assistantin ollessa alhaalla): silloin EI palauteta, käyttäjän valinta voittaa."""
     haluttu = "on" if merkinta.get("paalla") is True else "off"
     while True:
         ika = seinakello() - float(merkinta.get("aika") or 0)
@@ -149,6 +162,10 @@ async def yrita_palautusta(merkinta: dict, *, lue_tila, aseta, nuku, kello, sein
             return "vanhentunut"
         try:
             nyt = lue_tila()
+            jatetty = merkinta.get("jatetty")
+            if nyt in ("on", "off") and isinstance(jatetty, list) and jatetty and nyt not in jatetty:
+                await poista()
+                return "kayttaja"
             if nyt in ("on", "off"):
                 if nyt != haluttu:
                     await aseta(haluttu == "on")
@@ -160,10 +177,15 @@ async def yrita_palautusta(merkinta: dict, *, lue_tila, aseta, nuku, kello, sein
         await nuku(PALAUTUS_VALI_S)
 
 
-async def aja(tila: dict, *, lue_tila, aseta, lue_vaiheet, nuku, kello, kirjaa_alkutila, poista_alkutila, suure="virta", akku=None, tuotanto=False) -> dict:
+async def aja(tila: dict, *, lue_tila, aseta, lue_vaiheet, nuku, kello, kirjaa_alkutila, poista_alkutila, kirjaa_jatetty=None, suure="virta", akku=None, tuotanto=False) -> dict:
     """Koko koe. `tila` on jaettu sanakirja, jota tilakysely lukee ja keskeytys muuttaa (`tila["keskeyta"] = True`).
     `lue_tila()` → 'on' | 'off' | muu, `aseta(paalla: bool)` kytkee laitteen, `lue_vaiheet()` → [L1, L2, L3] watteina tai None, `nuku(s)`, `kello()` sekunteina.
-    `kirjaa_alkutila(paalla)` tallentaa alkutilan ennen ensimmäistä kytkentää ja `poista_alkutila()` poistaa sen, kun laite on palautettu."""
+    `kirjaa_alkutila(paalla)` tallentaa alkutilan ennen ensimmäistä kytkentää ja `poista_alkutila()` poistaa sen, kun laite on palautettu.
+    `kirjaa_jatetty([tilat])` tallentaa levylle, mihin tiloihin koe on voinut laitteen jättää (ks. `yrita_palautusta`)."""
+    async def jatetty(*tilat):
+        if kirjaa_jatetty is not None:
+            await kirjaa_jatetty(sorted(set(tilat)))
+
     alku = kello()
     tila.update({"tila": "kaynnissa", "kerta": 0, "kertoja": KERTOJA, "portaat": [], "tulos": None, "palautettu": None, "palautus": None, "syy": None, "kesto_s": KESTO_S})
     alkutila = lue_tila()
@@ -188,6 +210,7 @@ async def aja(tila: dict, *, lue_tila, aseta, lue_vaiheet, nuku, kello, kirjaa_a
                 # 🔴 Tila tulee perässä (1–10 s): vanha tila EI ole käyttäjän teko. Jos tila ei seuraa `VAHVISTUS_S` kuluessa, koe loppuu ja laite palautetaan.
                 if nyt == odotettu:
                     kytketty = None
+                    await jatetty(odotettu)
                 elif t - kytketty > VAHVISTUS_S:
                     syy = "laite_ei_totellut" if nyt in ("on", "off") else "laite_ei_vastannut"
                     break
@@ -203,6 +226,7 @@ async def aja(tila: dict, *, lue_tila, aseta, lue_vaiheet, nuku, kello, kirjaa_a
                     await kirjaa_alkutila(alussa_paalla)   # ennen ensimmäistä kytkentää: uudelleenkäynnistys palauttaa tämän
                     koskettu = True
                 paalle = alussa_paalla != (vaihto == 1)
+                await jatetty(odotettu, "on" if paalle else "off")   # ennen komentoa: komento voi olla matkalla, kun Home Assistant sammuu
                 odotettu, kytketty = ("on" if paalle else "off"), t
                 await aseta(paalle)
                 tila["kerta"] = min(KERTOJA, (2 * KERTOJA - len(jono) + 1) // 2)
@@ -219,6 +243,7 @@ async def aja(tila: dict, *, lue_tila, aseta, lue_vaiheet, nuku, kello, kirjaa_a
         await poista_alkutila()
     elif koskettu:
         try:
+            await jatetty(odotettu, alkutila)
             await aseta(alussa_paalla)     # aina, vaikka tila näyttäisi jo oikealta: edellinen kytkentä voi olla vielä matkalla
             # Jos edellinen kytkentä on vielä vahvistamatta, näkyvä tila voi olla vanha koko jäljellä olevan viiveen ajan: luetaan vasta sen jälkeen.
             matkalla = max(0.0, VAHVISTUS_S - (kello() - alku - kytketty)) if kytketty is not None else 0.0
