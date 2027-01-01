@@ -10,6 +10,7 @@ Lokiin vain auton tunnus ja rivimäärä. Ei lukemia, ei paikkoja, ei tarkoituks
 """
 from __future__ import annotations
 
+import asyncio
 import json
 import logging
 import os
@@ -42,6 +43,11 @@ class KirjaVirhe(Exception):
     """Pyyntö ei kelpaa; viesti = syykoodi."""
 
 
+def havaitut(ajot):
+    """Kuun vastauksen ajot päivärahan laskentaan: lähtö ja määränpää ovat auton havaitsemat paikat (hl, hm), eivät käyttäjän merkinnän tekstit."""
+    return [{**a, "lahto": a.get("hl"), "maaranpaa": a.get("hm")} for a in ajot]
+
+
 class AjoKirja:
     def __init__(self, hass):
         self.hass = hass
@@ -51,12 +57,19 @@ class AjoKirja:
         self._purut = []
         self._kuuntelu = None
         self._siivottu = 0
+        self.kiellot = {}   # tunnus → [jäsenen tiiviste]; erillään autoista, jotta omistajan asetus tai auton poisto luettelosta ei kumoa jäsenen kieltoa
+        self._lukot = {}    # tunnus → asyncio.Lock: auton tiedostoja lukee ja kirjoittaa yksi toiminto kerrallaan
 
     # ── käynnistys ja tila ──
     async def lataa(self):
         d = await self._varasto.async_load() or {}
         self.autot = d.get("autot") or {}
         self.viime = d.get("viime") or {}
+        self.kiellot = {k: list(v) for k, v in (d.get("kiellot") or {}).items() if v}
+        for tunnus, a in self.autot.items():   # vanha muoto: kielto auton tiedoissa
+            vanha = a.pop("kielto", None)
+            if vanha and tunnus not in self.kiellot:
+                self.kiellot[tunnus] = list(vanha)
         self._kuuntele()
         self._purut.append(async_track_time_interval(self.hass, self._tick, timedelta(minutes=5)))
 
@@ -69,7 +82,10 @@ class AjoKirja:
             self._kuuntelu = None
 
     async def _tallenna(self):
-        await self._varasto.async_save({"autot": self.autot, "viime": self.viime})
+        await self._varasto.async_save({"autot": self.autot, "viime": self.viime, "kiellot": self.kiellot})
+
+    def _lukko(self, auto):
+        return self._lukot.setdefault(str(auto), asyncio.Lock())
 
     def _kuuntele(self):
         if self._kuuntelu:
@@ -118,6 +134,13 @@ class AjoKirja:
             os.fsync(f.fileno())
         os.replace(vali, polku)
 
+    def _kansiot_sync(self):
+        juuri = os.path.dirname(self._kansio("x"))
+        try:
+            return [n for n in os.listdir(juuri) if TUNNUS_RE.match(n) and os.path.isdir(os.path.join(juuri, n))]
+        except FileNotFoundError:
+            return []
+
     def _kuukaudet_sync(self, auto):
         try:
             return sorted(n[:-6] for n in os.listdir(self._kansio(auto)) if KK_RE.match(n[:-6]) and n.endswith(".jsonl"))
@@ -152,7 +175,7 @@ class AjoKirja:
     def _paikat(self, auto):
         """Tallennetaanko paikan tunnus: omistajan asetus on päällä EIKÄ yksikään kodin jäsen ole kieltänyt sitä."""
         a = self.autot[auto]
-        return bool(a.get("paikat", True)) and not a.get("kielto")
+        return bool(a.get("paikat", True)) and not self.kiellot.get(auto)
 
     def _havainto(self, auto):
         """Auton nykyinen lukema ja paikka tiloista. (km | None, paikka | None). Seuraimesta vain tila, ei attribuutteja."""
@@ -174,6 +197,10 @@ class AjoKirja:
                 await self._kirjaa(auto, time.time())
 
     async def _kirjaa(self, auto, t):
+        async with self._lukko(auto):   # lukemarivin lisäys ei osu samaan hetkeen kuin paikkojen riisunta (koko tiedoston kirjoitus)
+            return await self._kirjaa_lukossa(auto, t)
+
+    async def _kirjaa_lukossa(self, auto, t):
         km, paikka = self._havainto(auto)
         if km is None:   # unavailable, unknown tai outo yksikkö: ei havaintoa, muisti ennallaan (puuttuva ei ole nolla)
             return False
@@ -202,7 +229,8 @@ class AjoKirja:
 
     async def _siivoa(self, nyt):
         """Säilytyksen katto: ilman kirjaa 24 kk, kirjan kuukaudet 6 vuotta ja kuluva vuosi (ajokirja.vanhentuneet)."""
-        for auto in list(self.autot):
+        # 🔴 Myös luettelosta poistettujen autojen kansiot: niiden historia vanhenee samalla säännöllä eikä jää levylle pysyvästi.
+        for auto in sorted(set(self.autot) | set(await self._ajo(self._kansiot_sync))):
             kirja = await self._kirja(auto)
             vanhat = K.vanhentuneet(await self._ajo(self._kuukaudet_sync, auto), nyt, kirja.get("alkaen"))
             if vanhat:
@@ -247,8 +275,7 @@ class AjoKirja:
             if sijainti is not None and self.hass.states.get(str(sijainti)) is None:
                 raise KirjaVirhe("sijaintia_ei_loydy")
             uudet[tunnus] = {"mittari": mittari, "sijainti": str(sijainti) if sijainti is not None else None, "nimi": str(x.get("nimi") or "")[:60],
-                             "keruu": x.get("keruu") is not False, "paikat": x.get("paikat") is not False,
-                             "kielto": list((self.autot.get(tunnus) or {}).get("kielto") or [])}   # jäsenen kielto säilyy: omistajan asetus ei kumoa sitä
+                             "keruu": x.get("keruu") is not False, "paikat": x.get("paikat") is not False}   # jäsenten kiellot ovat erillään (self.kiellot): asetus ei koske niihin
         for tunnus in list(self.viime):   # vaihtunut mittari tai keruu pois: vanha lukema ei kelpaa uuden pohjaksi
             u = uudet.get(tunnus)
             if u is None or not u["keruu"] or u["mittari"] != (self.autot.get(tunnus) or {}).get("mittari"):
@@ -269,12 +296,16 @@ class AjoKirja:
             kirja = await self._kirja(auto)
             v = self.viime.get(auto)
             ulos.append({"tunnus": auto, "nimi": a.get("nimi") or "", "mittari": a["mittari"], "sijainti": a.get("sijainti"), "keruu": bool(a.get("keruu")),
-                         "paikat": self._paikat(auto), "paikat_kielletty": bool(a.get("kielto")), "kertynyt_alkaen": kuukaudet[0] if kuukaudet else None, "kuukausia": len(kuukaudet),
+                         "paikat": self._paikat(auto), "paikat_kielletty": bool(self.kiellot.get(auto)), "kertynyt_alkaen": kuukaudet[0] if kuukaudet else None, "kuukausia": len(kuukaudet),
                          "lukema_km": v["km"] if v else None, "lukema_aika": int(v["n"]) if v else None, "kirja_alkaen": kirja.get("alkaen"),
                          "sailytys_kk": K.KERUU_KK})
         return {"autot": ulos}
 
     async def kayttoon(self, tiedot):
+        async with self._lukko((tiedot or {}).get("auto")):   # yksi kirjoittava toiminto autoa kohti kerrallaan
+            return await self._kayttoon(tiedot)
+
+    async def _kayttoon(self, tiedot):
         """{auto, alkaen: 'YYYY-MM'} ottaa ajopäiväkirjan käyttöön (myös menneestä kuukaudesta: kertyneet lukemat muuttuvat merkitsemättömiksi ajoiksi).
         {auto, pois: true} lopettaa kirjan: merkinnät jäävät tiedostoon, mutta ajoja ei enää näytetä."""
         auto = self._auto(tiedot)
@@ -297,6 +328,10 @@ class AjoKirja:
         return v
 
     async def merkitse(self, tiedot):
+        async with self._lukko((tiedot or {}).get("auto")):   # yksi kirjoittava toiminto autoa kohti kerrallaan
+            return await self._merkitse(tiedot)
+
+    async def _merkitse(self, tiedot):
         """{auto, kuukausi, ajo, tyyppi: tyo|oma, tarkoitus?, lahto?, maaranpaa?, reitti?, muu_kuljettaja?} → merkintä lisätään kirjaan; aiempi jää näkyviin.
         Oma ajo: ajon paikat riisutaan lukemariveiltä. Lukittua kuukautta ei voi merkitä ennen avausta."""
         auto, kk = self._auto(tiedot), self._kk(tiedot)
@@ -322,7 +357,7 @@ class AjoKirja:
         if r["tyyppi"] == "oma":
             # 🔴 Omasta ajosta ei jää kotiin paikkoja eikä tarkoitusta: myös aiempi työajon merkintä ja matkan päivärahavastauksen kohde riisutaan tiedostosta.
             from . import paivaraha as P
-            matkat = {m["ajot"][0] for m in P.matkat(v["ajot"], KOTI_PAIKKA, kirja["tyopaikka"]) if ajo_id in m["ajot"]}
+            matkat = {m["ajot"][0] for m in P.matkat(havaitut(v["ajot"]), KOTI_PAIKKA, kirja["tyopaikka"]) if ajo_id in m["ajot"]}
             uudet, n = K.riisu_merkinnat(await self._ajo(self._lue_sync, auto, "kirja"), ajo_id, matkat)
             if n:
                 await self._ajo(self._korvaa_sync, auto, "kirja", uudet)
@@ -333,6 +368,10 @@ class AjoKirja:
         return await self.kuu({"auto": auto, "kuukausi": kk})
 
     async def lukitse(self, tiedot):
+        async with self._lukko((tiedot or {}).get("auto")):   # yksi kirjoittava toiminto autoa kohti kerrallaan
+            return await self._lukitse(tiedot)
+
+    async def _lukitse(self, tiedot):
         """{auto, kuukausi} lukitsee päättyneen kuukauden, kun jokainen ajo on merkitty. {auto, kuukausi, avaa: true} avaa korjattavaksi (uusi lukitus = uusi versio)."""
         auto, kk = self._auto(tiedot), self._kk(tiedot)
         kirja = await self._kirja(auto)
@@ -359,9 +398,13 @@ class AjoKirja:
         v = K.kuun_vastaus(await self._rivit(auto, kk), kirja, kk, time.time())
         if not v.get("kaytossa"):
             raise KirjaVirhe("kirja_ei_kaytossa")
-        return {"auto": auto, "kuukausi": kk, **P.kuun_paivarahat(v["ajot"], kirja["paivarahat"], KOTI_PAIKKA, kirja["tyopaikka"])}
+        return {"auto": auto, "kuukausi": kk, **P.kuun_paivarahat(havaitut(v["ajot"]), kirja["paivarahat"], KOTI_PAIKKA, kirja["tyopaikka"])}
 
     async def paivaraha_vastaa(self, tiedot):
+        async with self._lukko((tiedot or {}).get("auto")):   # yksi kirjoittava toiminto autoa kohti kerrallaan
+            return await self._paivaraha_vastaa(tiedot)
+
+    async def _paivaraha_vastaa(self, tiedot):
         """💶 {auto, kuukausi, matka, tyomatka: bool, kohde?, ateriat?: [0–2 matkavuorokausittain], etaisyys?: bool} tallentaa käyttäjän vastauksen.
         {auto, kuukausi, tyopaikka: "paikan nimi" | null} merkitsee tai poistaa varsinaisen työpaikan. Palauttaa kuukauden päivärahat."""
         from . import paivaraha as P
@@ -389,21 +432,28 @@ class AjoKirja:
         auto = self._auto(tiedot)
         antaja = str((tiedot or {}).get("antaja") or "")
         if ANTAJA_RE.match(antaja) and (tiedot or {}).get("kysy") is True:   # vain kysely: jäsenen sivu kertoo, onko hänen kieltonsa voimassa; mitään ei muuteta
-            return {"auto": auto, "paikat": self._paikat(auto), "oma_kielto": antaja in (self.autot[auto].get("kielto") or [])}
+            return {"auto": auto, "paikat": self._paikat(auto), "oma_kielto": antaja in (self.kiellot.get(auto) or [])}
         if not ANTAJA_RE.match(antaja) or not isinstance((tiedot or {}).get("kielto"), bool):
             raise KirjaVirhe("kielto_ei_kelpaa")
-        lista = [x for x in (self.autot[auto].get("kielto") or []) if x != antaja]
+        lista = [x for x in (self.kiellot.get(auto) or []) if x != antaja]
         if tiedot["kielto"]:
             if len(lista) >= KIELTOJA_MAX:
                 raise KirjaVirhe("kielto_ei_kelpaa")
             lista.append(antaja)
-        self.autot[auto]["kielto"] = lista
+        if lista:
+            self.kiellot[auto] = lista
+        else:
+            self.kiellot.pop(auto, None)
         await self._tallenna()
         if self.autot[auto].get("keruu"):
             await self._kirjaa(auto, time.time())   # paikka pois muistista heti: seuraava rivi ei kanna vanhaa paikkaa
         return {"auto": auto, "paikat": self._paikat(auto), "oma_kielto": antaja in lista}
 
     async def poista(self, tiedot):
+        async with self._lukko((tiedot or {}).get("auto")):   # yksi kirjoittava toiminto autoa kohti kerrallaan
+            return await self._poista(tiedot)
+
+    async def _poista(self, tiedot):
         """«Poista kertyneet»: {auto} poistaa auton lukemat. Jos ajopäiväkirja on käytössä, vaaditaan {kirja: true}, ja silloin myös kirja poistuu.
         Auton tunnuksen ei tarvitse olla enää asetuksissa: poistetun auton tiedot saa pois."""
         auto = str((tiedot or {}).get("auto") or "")

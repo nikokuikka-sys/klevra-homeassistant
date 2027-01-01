@@ -352,7 +352,7 @@ def test_jasenen_kielto_paikoille_vaikuttaa_heti_eika_omistaja_kumoa(tmp_path, m
     assert oma == {"auto": "auto1", "paikat": True, "oma_kielto": False}
     rivit = _rivit(tmp_path)
     assert [r["p"] for r in rivit] == ["home", None, None, None, "home", "Honkala"]      # kiellon aikana ei yhtään paikkaa levylle
-    assert A not in json.dumps(rivit) and "kielto" in json.dumps(VARASTOT)               # tiiviste vain asetuksissa, ei kirjan riveillä
+    assert A not in json.dumps(rivit) and "kiellot" in json.dumps(VARASTOT)               # tiiviste vain asetuksissa, ei kirjan riveillä
 
 
 def test_paivarahat_vain_kaytossa_olevasta_kirjasta_ja_vastaus_tallentuu_kirjaan(tmp_path, monkeypatch):
@@ -448,3 +448,121 @@ def test_tyoajo_omaksi_ei_koske_toisen_matkan_paivarahavastaukseen(tmp_path, mon
     assert "Ensimmainen kohde" not in teksti and "Toinen kohde" in teksti               # vain omaksi merkityn ajon matkan kohde poistuu
     jaljella = next(m for m in pv["matkat"] if m["id"] == toka)
     assert jaljella["vastaus"]["kohde"] == "Toinen kohde"
+
+
+def test_tyoajoksi_merkitty_matka_sailyy_paivarahaehdotuksena_vaikka_paikan_teksti_vaihtuu(tmp_path, monkeypatch):
+    """Koko ketju: sovellus lähettää näyttönimen «Koti», mutta matka lasketaan auton havaitsemista paikoista."""
+    VARASTOT.clear()
+    hass, kello = Hass(tmp_path), [T]
+
+    async def kulku():
+        k = await _kirja(hass, kello, monkeypatch)
+        await k.aseta({"autot": [AUTO]})
+        await _paiva(k, kello)
+        await k.kayttoon({"auto": "auto1", "alkaen": "2026-12"})
+        ennen = await k.paivarahat({"auto": "auto1", "kuukausi": "2026-12"})
+        kuu = await k.kuu({"auto": "auto1", "kuukausi": "2026-12"})
+        a, b = kuu["ajot"][0]["id"], kuu["ajot"][1]["id"]
+        await k.merkitse({"auto": "auto1", "kuukausi": "2026-12", "ajo": a, "tyyppi": "tyo", "tarkoitus": "Asennus", "lahto": "Koti", "maaranpaa": "Asiakkaan halli"})
+        kuu2 = await k.merkitse({"auto": "auto1", "kuukausi": "2026-12", "ajo": b, "tyyppi": "tyo", "tarkoitus": "Paluu", "lahto": "Asiakkaan halli", "maaranpaa": "Koti"})
+        return a, ennen, kuu2, await k.paivarahat({"auto": "auto1", "kuukausi": "2026-12"})
+
+    a, ennen, kuu, jalkeen = aja(kulku())
+    assert [m["id"] for m in ennen["matkat"]] == [a] == [m["id"] for m in jalkeen["matkat"]]     # merkintä ei hävitä matkaa
+    eka = kuu["ajot"][0]
+    assert (eka["lahto"], eka["maaranpaa"], eka["hl"], eka["hm"]) == ("Koti", "Asiakkaan halli", "home", "Honkala")   # teksti näytölle, havainto laskentaan
+    assert jalkeen["matkat"][0]["lahto"] == "home" and jalkeen["matkat"][0]["paluu"] == "home" and jalkeen["matkat"][0]["km"] == 48.0
+
+
+def test_oman_ajon_matkan_paivarahavastaus_poistuu_kokonaan(tmp_path, monkeypatch):
+    VARASTOT.clear()
+    hass, kello = Hass(tmp_path), [T]
+
+    async def kulku():
+        k = await _kirja(hass, kello, monkeypatch)
+        await k.aseta({"autot": [AUTO]})
+        await _paiva(k, kello)
+        await k.kayttoon({"auto": "auto1", "alkaen": "2026-12"})
+        kuu = await k.kuu({"auto": "auto1", "kuukausi": "2026-12"})
+        a, b = kuu["ajot"][0]["id"], kuu["ajot"][1]["id"]
+        await k.merkitse({"auto": "auto1", "kuukausi": "2026-12", "ajo": a, "tyyppi": "tyo", "tarkoitus": "Asennus", "lahto": "Koti"})
+        await k.paivaraha_vastaa({"auto": "auto1", "kuukausi": "2026-12", "matka": a, "tyomatka": True, "kohde": "Salakohde", "ateriat": [1]})
+        await k.merkitse({"auto": "auto1", "kuukausi": "2026-12", "ajo": b, "tyyppi": "oma"})     # matkan toinen ajo omaksi: kohde pois
+        keski = (tmp_path / "klevra_ajokirja" / "auto1" / "kirja.jsonl").read_text()
+        await k.merkitse({"auto": "auto1", "kuukausi": "2026-12", "ajo": a, "tyyppi": "oma"})     # matkan ensimmäinen ajo omaksi: vastaus pois kokonaan
+        return keski
+
+    keski = aja(kulku())
+    loppu = [json.loads(r) for r in (tmp_path / "klevra_ajokirja" / "auto1" / "kirja.jsonl").read_text().splitlines()]
+    assert "Salakohde" not in keski and '"laji":"paivaraha"' in keski
+    assert not [r for r in loppu if r["laji"] == "paivaraha"] and "Salakohde" not in json.dumps(loppu)
+
+
+def test_jasenen_kielto_sailyy_kun_auto_poistuu_luettelosta_ja_palaa(tmp_path, monkeypatch):
+    VARASTOT.clear()
+    hass, kello = Hass(tmp_path), [T]
+    A = "a" * 32
+
+    async def kulku():
+        k = await _kirja(hass, kello, monkeypatch)
+        await k.aseta({"autot": [AUTO]})
+        await k.paikat_kielto({"auto": "auto1", "antaja": A, "kielto": True})
+        await k.aseta({"autot": []})                                                     # omistaja poistaa auton luettelosta
+        takaisin = await k.aseta({"autot": [AUTO]})                                      # ja lisää sen uudelleen
+        k2 = await _kirja(hass, kello, monkeypatch)                                      # uudelleenkäynnistys
+        return takaisin, await k2.paikat_kielto({"auto": "auto1", "antaja": A, "kysy": True})
+
+    takaisin, kysy = aja(kulku())
+    assert takaisin["autot"][0]["paikat"] is False and takaisin["autot"][0]["paikat_kielletty"] is True
+    assert kysy["oma_kielto"] is True and "kielto" not in VARASTOT["klevra.ajokirja"]["autot"]["auto1"]
+
+
+def test_kirjoittavat_toiminnot_pitavat_auton_lukkoa(tmp_path, monkeypatch):
+    VARASTOT.clear()
+    hass, kello = Hass(tmp_path), [T]
+    ilman = []
+
+    async def kulku():
+        k = await _kirja(hass, kello, monkeypatch)
+        await k.aseta({"autot": [AUTO]})
+        aito = k._ajo
+
+        async def vahti(fn, *a):
+            if fn in (k._lisaa_sync, k._korvaa_sync, k._poista_sync) and a and a[0] == "auto1" and not k._lukko("auto1").locked():
+                ilman.append(fn.__name__)
+            return await aito(fn, *a)
+
+        k._ajo = vahti
+        await _paiva(k, kello)
+        await k.kayttoon({"auto": "auto1", "alkaen": "2026-12"})
+        kuu = await k.kuu({"auto": "auto1", "kuukausi": "2026-12"})
+        a, b = kuu["ajot"][0]["id"], kuu["ajot"][1]["id"]
+        await k.merkitse({"auto": "auto1", "kuukausi": "2026-12", "ajo": a, "tyyppi": "tyo", "tarkoitus": "Asennus"})
+        await k.paivaraha_vastaa({"auto": "auto1", "kuukausi": "2026-12", "matka": a, "tyomatka": True})
+        await asyncio.gather(k.merkitse({"auto": "auto1", "kuukausi": "2026-12", "ajo": a, "tyyppi": "oma"}), k.merkitse({"auto": "auto1", "kuukausi": "2026-12", "ajo": b, "tyyppi": "oma"}))
+        kello[0] = T + 40 * 86400
+        await k.lukitse({"auto": "auto1", "kuukausi": "2026-12"})
+        await k.poista({"auto": "auto1", "kirja": True})
+
+    aja(kulku())
+    assert ilman == []
+
+
+def test_poistetun_auton_historia_vanhenee(tmp_path, monkeypatch):
+    VARASTOT.clear()
+    hass, kello = Hass(tmp_path), [T]
+
+    async def kulku():
+        k = await _kirja(hass, kello, monkeypatch)
+        await k.aseta({"autot": [AUTO]})
+        await _paiva(k, kello)
+        await k.aseta({"autot": []})                                                     # auto pois luettelosta: tiedostot jäävät levylle
+        kello[0] = T + 23 * 31 * 86400
+        await k._siivoa(kello[0])
+        viela = (tmp_path / "klevra_ajokirja" / "auto1" / "2026-12.jsonl").exists()
+        kello[0] = T + 26 * 31 * 86400
+        await k._siivoa(kello[0])
+        return viela
+
+    assert aja(kulku()) is True
+    assert not (tmp_path / "klevra_ajokirja" / "auto1" / "2026-12.jsonl").exists()

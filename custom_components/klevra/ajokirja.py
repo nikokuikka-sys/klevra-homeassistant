@@ -131,6 +131,9 @@ def riisu_merkinnat(tietueet, ajo_id, matkat=()):
         if r.get("laji") == "merkinta" and r.get("ajo") == ajo_id and r.get("tyyppi") == "tyo" and not r.get("riisuttu"):
             r = {"laji": "merkinta", "ajo": r["ajo"], "kk": r.get("kk"), "tyyppi": "tyo", "aika": r.get("aika"), "riisuttu": True}
             n += 1
+        elif r.get("laji") == "paivaraha" and r.get("matka") == ajo_id:
+            n += 1          # vastaus matkaan, joka alkaa tästä ajosta: pois kokonaan, koska omalla ajolla ei ole matkaa
+            continue
         elif r.get("laji") == "paivaraha" and r.get("matka") in matkat and r.get("kohde") is not None:
             r = {**r, "kohde": None}
             n += 1
@@ -259,6 +262,8 @@ def kuun_vastaus(rivit, kirja, kk, nyt):
         maara[avain] += 1
         rivi = {"id": a["id"], "t0": a["t0"], "t1": a["t1"], "km": a["km"], "la": a["la"], "ll": a["ll"], "tyyppi": tyyppi}
         if tyyppi != "oma":
+            # 🔴 hl ja hm = auton HAVAITSEMAT paikat. Päivärahan matkat lasketaan näistä, ei käyttäjän kirjoittamista teksteistä («Koti» ei ole «home»).
+            rivi.update(hl=a.get("lahto"), hm=a.get("maaranpaa"))
             rivi.update(lahto=(m or {}).get("lahto") or a.get("lahto"), maaranpaa=(m or {}).get("maaranpaa") or a.get("maaranpaa"))
         if tyyppi == "tyo":
             rivi.update(tarkoitus=m.get("tarkoitus"), reitti=m.get("reitti"), muu_kuljettaja=bool(m.get("muu_kuljettaja")))
