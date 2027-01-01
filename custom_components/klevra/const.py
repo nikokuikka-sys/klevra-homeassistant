@@ -975,8 +975,8 @@ HALLINTA_TOIMINNOT = (
     # ── 🌡️ Huonelämmitys, vaihe 1 (huonelammitys.py, HALLINTA 140 varattu). EI OHJAA: kaksi lukua ja kaksi kirjoitusta vain lisäosan omaan talteen ──
     "huonelammitys_tila",     # {huoneet [{huone, anturi, laitteet}], ilmanvaihto?} → näkymä: huoneet, kuumat/kylmät tunnit 7 vrk, ehdotettu tavoite, ehdotukset; ohjaus_kaytossa aina false
     "huonelammitys_rele",     # {entity_id: switch.*} → {rele: {initial_state, auto_on, auto_on_delay_s, auto_off, ajastuksia, vikaturva_nc, toinen_ohjaaja}}; vain luku Shellyn omista asetuksista
-    "huonelammitys_huone",    # {huone, lattia?, lammitystapa?, tavoite_c?} → {ok, huone}; vain omistaja; tallentuu kotiin, ei laitteelle
-    "huonelammitys_palaute",  # {huone, laji kylma|sopiva|kuuma|lattia_kylma, antaja} → {ok, jo?, kuittaus {koodi, ohjaa: false}}; myös jaetun kodin asukas
+    "huonelammitys_huone",    # {huone, lattia?, lammitystapa?, tavoite_c?, vanha_nimi?} → {ok, huone}; vain omistaja; tallentuu kotiin, ei laitteelle
+    "huonelammitys_palaute",  # {huone, laji kylma|sopiva|kuuma|lattia_kylma, antaja, aika?} → {ok, jo?, kuittaus {koodi, ohjaa: false}}; yli 2 min vanha aika → palaute_vanhentunut; myös jaetun kodin asukas
 )
 
 # ══ 1.11.0 (HALLINTA_VERSIO 7): LAUKAISIMET, EHDOT JA SÄÄENNUSTE ══════════

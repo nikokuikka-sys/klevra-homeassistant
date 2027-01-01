@@ -19,6 +19,10 @@ from . import huonelammitys as H
 
 HUONELAMMITYS_AVAIN = "klevra_huonelammitys"
 HUONEITA_ENINTAAN = 60
+#: Lukema on vanha, kun anturi ei ole raportoinut näin pitkään aikaan. `last_reported` päivittyy myös silloin, kun arvo ei muutu.
+LUKEMA_VANHENEE_S = 3 * 3600
+#: Palaute hylätään, jos painallushetki on tätä vanhempi (tehtävä ehti kotiin myöhässä) tai selvästi tulevaisuudessa.
+PALAUTE_MYOHASSA_S = 120
 AVAUTUMA_ATTR = ("pi_heating_demand", "valve_position", "valve_opening_degree")
 LATTIA_ATTR = ("floor_temperature", "external_temperature_floor")
 
@@ -27,12 +31,12 @@ class HuonelammitysHallinta:
     def __init__(self, hass):
         self.hass = hass
         self._varasto = Store(hass, 1, "klevra.huonelammitys")
-        self.d = {"asetukset": {}, "palautteet": [], "anturit": {}, "suola": "", "antajat": {}}
+        self.d = {"asetukset": {}, "palautteet": [], "anturit": {}, "huoneet": [], "suola": "", "antajat": {}}
 
     async def lataa(self):
         d = await self._varasto.async_load()
         if isinstance(d, dict):
-            for k, oletus in (("asetukset", {}), ("palautteet", []), ("anturit", {}), ("antajat", {})):
+            for k, oletus in (("asetukset", {}), ("palautteet", []), ("anturit", {}), ("huoneet", []), ("antajat", {})):
                 self.d[k] = d.get(k) if isinstance(d.get(k), type(oletus)) else oletus
             self.d["suola"] = d.get("suola") if isinstance(d.get("suola"), str) else ""
 
@@ -51,7 +55,14 @@ class HuonelammitysHallinta:
             return "ei_yhteytta", None, None
         if c != c or c < -40 or c > 60:
             return "ei_yhteytta", None, None
-        return "mitattu", round(c, 1), s.last_updated.isoformat() if getattr(s, "last_updated", None) else None
+        aika = getattr(s, "last_reported", None) or getattr(s, "last_updated", None)
+        try:
+            ika = time.time() - aika.timestamp()
+        except (AttributeError, TypeError, ValueError):
+            return "ei_yhteytta", None, None          # ikää ei tiedetä: ei esitetä tuoreena
+        if ika > LUKEMA_VANHENEE_S:
+            return "ei_yhteytta", None, None          # vanha lukema ei ole nykyinen lämpö, eikä palautetta kirjata sillä
+        return "mitattu", round(c, 1), aika.isoformat()
 
     def _laitteet(self, lista):
         """Kutsujan antamat huoneen lämmityslaitteet (entity_id) → tosiasiat tilan attribuuteista. Nimeä ei lueta."""
@@ -96,8 +107,9 @@ class HuonelammitysHallinta:
                     historiat[nimi] = r.get("pisteet") if r.get("laji") == "mittaus" else []
                 except Exception:  # noqa: BLE001 — tilasto puuttuu: huone näkyy ilman tunteja, ei kaadu
                     historiat[nimi] = []
-        if sallittu is None and anturit != self.d["anturit"]:
-            self.d["anturit"] = anturit
+        nimet = [h["huone"] for h in huoneet]
+        if sallittu is None and (anturit != self.d["anturit"] or nimet != self.d["huoneet"]):
+            self.d["anturit"], self.d["huoneet"] = anturit, nimet      # omistajan viimeisin huonejako: sen ulkopuoliset asetukset saa siivota
             await self._talleta()
         ilma = tiedot.get("ilmanvaihto") if isinstance(tiedot.get("ilmanvaihto"), dict) else None
         return H.koosta(huoneet, asetukset=self.d["asetukset"], historiat=historiat, palautteet=self.d["palautteet"], piirit=self._piirit(), ilma=ilma, nyt=time.time())
@@ -108,8 +120,23 @@ class HuonelammitysHallinta:
         if not p["ok"]:
             return p
         a = p["arvot"]
+        # Huone nimettiin uudelleen: asetukset, palaute ja anturi siirtyvät uudelle nimelle, vanha nimi poistuu.
+        ed = tiedot.get("vanha_nimi").strip()[:80] if isinstance(tiedot.get("vanha_nimi"), str) else ""
+        if ed and ed != a["huone"] and ed in self.d["asetukset"] and a["huone"] not in self.d["asetukset"]:
+            self.d["asetukset"][a["huone"]] = self.d["asetukset"].pop(ed)
+            for x in self.d["palautteet"]:
+                if x.get("huone") == ed:
+                    x["huone"] = a["huone"]
+            if ed in self.d["anturit"]:
+                self.d["anturit"][a["huone"]] = self.d["anturit"].pop(ed)
+            self.d["huoneet"] = [a["huone"] if x == ed else x for x in self.d["huoneet"]]      # muuten siivous poistaisi juuri nimetyn huoneen
         if a["huone"] not in self.d["asetukset"] and len(self.d["asetukset"]) >= HUONEITA_ENINTAAN:
-            return {"ok": False, "syy": "huoneita_liikaa"}
+            # Täynnä: siivotaan huoneet, joita omistajan viimeisimmässä huonejaossa ei enää ole (poistettu tai nimetty uudelleen muualla).
+            nyky = set(self.d["huoneet"])
+            if nyky:
+                self.d["asetukset"] = {k: v for k, v in self.d["asetukset"].items() if k in nyky}
+            if len(self.d["asetukset"]) >= HUONEITA_ENINTAAN:
+                return {"ok": False, "syy": "huoneita_liikaa"}
         vanha = dict(self.d["asetukset"].get(a["huone"]) or {})
         for k in ("lattia", "lammitystapa", "tavoite_c"):
             if k in a:
@@ -133,8 +160,14 @@ class HuonelammitysHallinta:
 
     async def palaute(self, tiedot):
         huone = tiedot.get("huone").strip()[:80] if isinstance(tiedot.get("huone"), str) else ""
+        nyt = time.time()
+        aika = tiedot.get("aika")
+        if aika is not None:
+            # Painallushetki palvelimelta: myöhässä perille tullut palaute hylätään, ettei se kirjaudu väärään aikaan ja lämpöön.
+            if isinstance(aika, bool) or not isinstance(aika, (int, float)) or nyt - aika > PALAUTE_MYOHASSA_S or aika - nyt > PALAUTE_MYOHASSA_S:
+                return {"ok": False, "syy": "palaute_vanhentunut"}
         _, lampo, _ = self._lukema(self.d["anturit"].get(huone))
-        r = H.lisaa_palaute(self.d["palautteet"], tiedot, lampo, time.time(), self._antaja(tiedot.get("antaja")))
+        r = H.lisaa_palaute(self.d["palautteet"], tiedot, lampo, nyt, self._antaja(tiedot.get("antaja")))
         if not r["ok"]:
             return r
         self.d["palautteet"] = r["lista"]

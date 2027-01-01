@@ -293,9 +293,24 @@ def test_kaare_ja_kasittelijat_eivat_ohjaa():
 
 
 # ── HA-kääre valekodilla ──
+class _Aika:
+    def __init__(self, t):
+        self.t = t
+
+    def timestamp(self):
+        return self.t
+
+    def isoformat(self):
+        return "aika-%d" % self.t
+
+
 class _Tila:
-    def __init__(self, state, attributes=None):
-        self.state, self.attributes, self.last_updated = state, attributes or {}, None
+    def __init__(self, state, attributes=None, ika_s=60, raportoitu=True):
+        import time as _t
+
+        self.state, self.attributes = state, attributes or {}
+        self.last_updated = _Aika(_t.time() - 86400)                       # arvo muuttui eilen
+        self.last_reported = _Aika(_t.time() - ika_s) if raportoitu else None   # mutta anturi raportoi äsken
 
 
 class _Hass:
@@ -304,9 +319,8 @@ class _Hass:
         self.states = types.SimpleNamespace(get=lambda eid: tilat.get(eid))
 
 
-def _kaare(monkeypatch, tilat, pisteet=None):
+def _kaare(monkeypatch, tilat, pisteet=None, rikki=None):
     import asyncio
-    import importlib
 
     tallessa = {}
 
@@ -315,7 +329,7 @@ def _kaare(monkeypatch, tilat, pisteet=None):
             self.avain = avain
 
         async def async_load(self):
-            return tallessa.get(self.avain)
+            return __import__("copy").deepcopy(tallessa.get(self.avain))
 
         async def async_save(self, d):
             tallessa[self.avain] = __import__("copy").deepcopy(d)
@@ -333,7 +347,12 @@ def _kaare(monkeypatch, tilat, pisteet=None):
         return {"laji": "mittaus", "pisteet": (pisteet or {}).get(eid, [])}
 
     monkeypatch.setitem(sys.modules, "klt.anturihistoria", types.SimpleNamespace(hae=hae))
-    M = importlib.import_module("klt.huonelammitys_ha")
+    lahde = (KOTI / "huonelammitys_ha.py").read_text(encoding="utf-8")
+    if rikki:
+        assert rikki[0] in lahde, "sabotaasin kohta puuttuu: " + rikki[0]
+        lahde = lahde.replace(rikki[0], rikki[1])
+    M = types.ModuleType("klt.huonelammitys_ha"); M.__package__ = "klt"
+    exec(compile(lahde, str(KOTI / "huonelammitys_ha.py"), "exec"), M.__dict__)
     o = M.HuonelammitysHallinta(_Hass(tilat))
     return o, tallessa, lambda k: asyncio.run(k), M
 
@@ -366,6 +385,61 @@ def test_kaare_nakyma_palaute_ja_antaja(monkeypatch):
     o2 = M.HuonelammitysHallinta(_Hass(tilat))
     aja(o2.lataa())
     assert o2.d["asetukset"]["MH 2"]["lattia"] == "vinyylikorkki" and len(o2.d["palautteet"]) == 2 and o2.d["suola"] == o.d["suola"]
+
+
+PYYNTO = {"huoneet": [{"huone": "MH 2", "anturi": "sensor.mh2"}]}
+
+
+def test_vanha_lukema_ei_ole_nykyinen_lampo(monkeypatch):
+    """Anturi, joka ei ole raportoinut yli 3 tuntiin: ei yhteyttä, lämpö None, eikä palaute tallennu vanhalla lämmöllä. Muuttumaton mutta raportoiva anturi on tuore."""
+    for tila, odotus in ((_Tila("22.9", ika_s=60), ("mitattu", 22.9)), (_Tila("22.9", ika_s=4 * 3600), ("ei_yhteytta", None)), (_Tila("22.9", raportoitu=False), ("ei_yhteytta", None))):
+        o, tallessa, aja, _ = _kaare(monkeypatch, {"sensor.mh2": tila})
+        h = aja(o.tila(PYYNTO))["huoneet"][0]
+        assert (h["tila"], h["lampo_c"]) == odotus
+        assert aja(o.palaute({"huone": "MH 2", "laji": "kuuma"}))["ok"] is True
+        assert tallessa["klevra.huonelammitys"]["palautteet"][0]["lampo_c"] == odotus[1]
+
+
+def test_vanha_lukema_sabotaasi(monkeypatch):
+    o, _, aja, _ = _kaare(monkeypatch, {"sensor.mh2": _Tila("22.9", ika_s=4 * 3600)}, rikki=("if ika > LUKEMA_VANHENEE_S:", "if False:"))
+    assert aja(o.tila(PYYNTO))["huoneet"][0]["lampo_c"] == 22.9
+    o, _, aja, _ = _kaare(monkeypatch, {"sensor.mh2": _Tila("22.9", ika_s=60)}, rikki=('getattr(s, "last_reported", None) or getattr(s, "last_updated", None)', 'getattr(s, "last_updated", None)'))
+    assert aja(o.tila(PYYNTO))["huoneet"][0]["lampo_c"] is None          # pelkkä muutosaika hylkäisi tasaisen huoneen tuoreen anturin
+
+
+def test_myohassa_tullut_palaute_hylataan(monkeypatch):
+    import time as _t
+
+    o, tallessa, aja, _ = _kaare(monkeypatch, {"sensor.mh2": _Tila("22.9")})
+    aja(o.tila(PYYNTO))
+    assert aja(o.palaute({"huone": "MH 2", "laji": "kuuma", "aika": _t.time() - 30}))["ok"] is True
+    for huono in (_t.time() - 600, _t.time() + 600, "eilen", True):
+        assert aja(o.palaute({"huone": "MH 2", "laji": "kylma", "aika": huono})) == {"ok": False, "syy": "palaute_vanhentunut"}
+    assert len(tallessa["klevra.huonelammitys"]["palautteet"]) == 1
+    o, tallessa, aja, _ = _kaare(monkeypatch, {"sensor.mh2": _Tila("22.9")}, rikki=("nyt - aika > PALAUTE_MYOHASSA_S or ", ""))
+    assert aja(o.palaute({"huone": "MH 2", "laji": "kylma", "aika": _t.time() - 600}))["ok"] is True      # sabotaasi: vanha palaute kirjautuisi
+
+
+def test_huoneiden_raja_ja_uudelleennimeaminen(monkeypatch):
+    o, tallessa, aja, M = _kaare(monkeypatch, {"sensor.mh2": _Tila("22.9")})
+    for i in range(M.HUONEITA_ENINTAAN):
+        assert aja(o.huone({"huone": f"Vanha {i}", "lattia": "laatta"}))["ok"] is True
+    assert aja(o.huone({"huone": "MH 2", "lattia": "puu"})) == {"ok": False, "syy": "huoneita_liikaa"}     # huonejakoa ei vielä tunneta: mitään ei siivota arvaamalla
+    aja(o.tila({"huoneet": [{"huone": "MH 2", "anturi": "sensor.mh2"}, {"huone": "Vanha 0"}]}))
+    assert aja(o.huone({"huone": "MH 2", "lattia": "puu"}))["ok"] is True                                    # poistuneet huoneet siivotaan, kun tila on täynnä
+    assert sorted(tallessa["klevra.huonelammitys"]["asetukset"]) == ["MH 2", "Vanha 0"]
+    aja(o.palaute({"huone": "MH 2", "laji": "kuuma"}))
+    r = aja(o.huone({"huone": "Makuuhuone 2", "vanha_nimi": "MH 2"}))
+    talle = tallessa["klevra.huonelammitys"]
+    assert r["huone"]["lattia"] == "puu" and "MH 2" not in talle["asetukset"] and talle["palautteet"][0]["huone"] == "Makuuhuone 2" and talle["anturit"] == {"Makuuhuone 2": "sensor.mh2"}
+    # jaetun kodin näkymä ei muuta omistajan huonejakoa (ei siivousta toisen näkymän perusteella)
+    aja(o.tila({"huoneet": [{"huone": "Muu"}]}, lambda eid: True))
+    assert tallessa["klevra.huonelammitys"]["huoneet"] == ["Makuuhuone 2", "Vanha 0"]
+    o, _, aja, M = _kaare(monkeypatch, {}, rikki=("            if nyky:\n                self.d[\"asetukset\"] = {k: v for k, v in self.d[\"asetukset\"].items() if k in nyky}\n", ""))
+    for i in range(M.HUONEITA_ENINTAAN):
+        aja(o.huone({"huone": f"Vanha {i}", "lattia": "laatta"}))
+    aja(o.tila({"huoneet": [{"huone": "MH 2"}]}))
+    assert aja(o.huone({"huone": "MH 2", "lattia": "puu"}))["syy"] == "huoneita_liikaa"                      # sabotaasi: ilman siivousta 60 täyttyy pysyvästi
 
 
 def test_kaare_sabotaasit():
