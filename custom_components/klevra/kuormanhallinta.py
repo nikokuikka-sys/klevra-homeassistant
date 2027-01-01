@@ -49,6 +49,7 @@ HYLKAYS_TUORE_S = 900        # hylkäys tätä tuoreempi = palvelin vastaa yhä 
 TAUKO_S = 2 * 3600
 ARMAHDUS_S = 120
 TOLERANSSI_A = 0.5
+LEPO_W, LEPO_A = 50, 0.3     # laturi ei lataa: sen oma lukema on enintään valmiustilan kulutus
 VIENTI_W = 20                # tätä pienempi syöttö on mittarin kohinaa (sama raja kuin palvelimella)
 VIENTI_MUISTI_S = 400 * 86400   # nähty syöttö muistetaan yli talven, mutta ei ikuisesti
 ANTURI = re.compile(r"^sensor\.[a-z0-9_]{1,80}$")
@@ -106,6 +107,7 @@ def laske(r, lk, laturi_kytkin_paalla, virta_nyt, katto_a, nyt):
     "laturi": [(arvo, ika_s)…] tai None}. Palauttaa {virta, kytke, syy, muu_a, vapaa_a, tavoite_a, rajaava_vaihe, muu_vaihe_a}.
     Muistia muutetaan paikallaan (r["muisti"])."""
     m = r["muisti"]
+    lepaa = False
     V, mn, mx = r["jannite_v"], r["min_a"], r["max_a"]
     omat = [p - 1 for p in r["laturin_vaiheet"]]
     n = len(omat)
@@ -126,6 +128,15 @@ def laske(r, lk, laturi_kytkin_paalla, virta_nyt, katto_a, nyt):
     # Laturin oma virta vaiheittain (H2). Kytkin pois → 0.
     if laturi_kytkin_paalla:
         lat = lk.get("laturi")
+        # 😴 Zigbee-laturi raportoi vain muutoksista: kun auto ei lataa, viimeinen lukema (0) vanhenee, vaikka mikään ei ole rikki (Niko 1.1.2027). Lepäävän
+        # laturin osuus on 0, jolloin koko talon kuorma on muuta kuormaa. Se ei voi yliarvioida vapaata tilaa, vaikka laturi olisi juuri alkanut ladata.
+        # Virta pysyy pienimpänä, kunnes laturi raportoi itse: lasku ja tauko toimivat, nosto ei. Puuttuva lukema (unavailable) tai virta päällä on yhä vika.
+        lepo = LEPO_A if lk.get("laturi_laji") == "vaiheet" else LEPO_W
+        lepaa = (bool(lat) and all(x is not None and x[0] is not None and x[1] is not None and 0 <= x[0] <= lepo for x in lat)
+                 and (not all(tuore(x) for x in lat) or m.get("lepo") is True))   # sama 0 uudestaan ei nosta virtaa minuutiksi
+        m["lepo"] = lepaa or None
+        if lepaa:
+            lat = [(0.0, 0.0) for _ in lat]
         if not lat or not all(tuore(x) for x in lat) or any(x[0] < 0 for x in lat):
             m["ylos_alkaen"] = None
             return alas("ei_laturin_tehoa")
@@ -151,10 +162,13 @@ def laske(r, lk, laturi_kytkin_paalla, virta_nyt, katto_a, nyt):
     tavoite = max(0, min(raja, math.floor(katto_a) if katto_a is not None else raja))
     if vain_minimi:
         tavoite = min(tavoite, mn)
+    if lepaa:
+        tavoite = min(tavoite, mn)                  # myös aikataulun katto (`rajoite`) pysyy pienimmässä
     perus = {"muu_a": round(muu_a, 1), "vapaa_a": round(vapaa, 1), "tavoite_a": tavoite, "rajaava_vaihe": rv + 1,
              "muu_vaihe_a": round(muu_a, 1)}
 
-    if raja < mn:                                   # ei mahdu edes minimi → tauko
+    # Lepäävän laturin oma alkava virta näkyy jo päämittarissa mutta ei laturin lukemassa: minimiä ei vähennetä kahdesti, muuten laturi alkaisi katkoa (katselmus 1.1.2027).
+    if (vapaa < 0) if lepaa else (raja < mn):       # ei mahdu edes minimi → tauko
         m["ylos_alkaen"] = m["paluu_alkaen"] = None
         if laturi_kytkin_paalla:
             m["pysaytti"] = "kuorma"
@@ -177,6 +191,9 @@ def laske(r, lk, laturi_kytkin_paalla, virta_nyt, katto_a, nyt):
     if virta_nyt is None:
         return ulos(**perus, virta=mn, syy="virta_tuntematon")
     tavoite = max(mn, tavoite)
+    if lepaa:
+        m["ylos_alkaen"] = None
+        return ulos(**perus, virta=mn if abs(virta_nyt - mn) > 1e-6 else None, syy="tasapaino")
     if vain_minimi:
         m["ylos_alkaen"] = None
         return ulos(**perus, virta=mn if abs(virta_nyt - mn) > 1e-6 else None, syy="ei_vaihevirtoja_vienti")

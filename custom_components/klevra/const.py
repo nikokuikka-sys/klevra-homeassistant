@@ -498,6 +498,7 @@ HUONEEN_VALOT_OHITA_MAX = 50   # huoneen_valot: Varttivahdin ohitettavien valoje
 #     Hylätty tunnus (paikka poistettu) ei ole katko: asetukset vanhenevat tunnissa. Väärällä kellolla alkanut käsin-tauko päättyy.
 #   · Lähirajapinta: väärien avainten laskenta on lähettäjäkohtainen, ja näkymä vastaa vain kotiverkon pyyntöihin (myös ::ffff:-muotoinen osoite).
 #   · Kuormanhallinta: vienti verkkoon ei ole mittarivika. Pelkällä kokonaisteholla laturi pysyy pienimmällä virralla, jos koti voi syöttää verkkoon.
+#   · Kuormanhallinta: laturi, joka ei lataa, ei ole mittausvika, vaikka sen viimeinen nolla on vanha. Virta pysyy pienimpänä, kunnes laturi raportoi.
 #   · Vahdit: lista kertoo laitteen, joka ei totellut automaatiota tai ei vastaa (`viat`).
 #   · Huonelämmitys, vaihe 1: huoneiden lämmöt ja palaute «Miltä tuntuu?». Näyttää ja ehdottaa, ei ohjaa yhtään laitetta.
 LISAOSA_VERSIO = "1.188.0"
