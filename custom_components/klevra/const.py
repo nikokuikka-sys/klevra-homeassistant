@@ -494,6 +494,9 @@ HUONEEN_VALOT_OHITA_MAX = 50   # huoneen_valot: Varttivahdin ohitettavien valoje
 # 1.186.0 (31.12.2026, HALLINTA 138 ennallaan, palvelin tunnistaa toiminnon lisäosan versiosta). `talo_asetus` (vain omistaja): Valloxin tuloilman tavoite
 # (Kotona, Poissa, Tehostus), suodattimen vaihtopäivä ja ViCaren käyttöveden tavoite (55–60 °C). Kirjoitus luetaan takaisin laitteelta, enintään
 # 4 muutosta vuorokaudessa kohdetta kohden. Jos kone palauttaa vanhan suodatinpäivän (sähkö katkesi heti kuittauksen jälkeen), se kirjoitetaan uudelleen 10 min kuluttua.
+# 1.191.0 (1.1.2027, HALLINTA 138 ja ominaisuudet ennallaan).
+#   · Kuormanhallinta ja kiuas: tehon yksikkö luetaan kirjoitustavasta riippumatta, ja tuntematon yksikkö pitää laturin pienimmässä virrassa.
+#   · Kodinkoneen ajastus: syksyn kellonsiirtoyönä käynnistys laukeaa kerran, ei kahdesti.
 # 1.190.0 (1.1.2027, HALLINTA 138 ja ominaisuudet ennallaan).
 #   · Ohjattu koe: palohälytyksen jälkeen kytketään päälle vain valo; muusta laitteesta kerrotaan käyttäjälle. Home Assistantin katko kuluttaa merkinnän ikää.
 #   · Kodinkoneen ajastus: käyttäjän poistama tai muuttama ajastus ei palaa, vaikka automaatioiden lataus jumittaisi, ja käynnistymättä jääneestä koneesta kerrotaan.
@@ -522,7 +525,7 @@ HUONEEN_VALOT_OHITA_MAX = 50   # huoneen_valot: Varttivahdin ohitettavien valoje
 #   · Kuormanhallinta: laturi, joka ei lataa, ei ole mittausvika, vaikka sen viimeinen nolla on vanha. Virta pysyy pienimpänä, kunnes laturi raportoi.
 #   · Vahdit: lista kertoo laitteen, joka ei totellut automaatiota tai ei vastaa (`viat`).
 #   · Huonelämmitys, vaihe 1: huoneiden lämmöt ja palaute «Miltä tuntuu?». Näyttää ja ehdottaa, ei ohjaa yhtään laitetta.
-LISAOSA_VERSIO = "1.190.0"
+LISAOSA_VERSIO = "1.191.0"
 #    HALLINTA 82 (Home 7, Home 1 18.12.2026; versionumero annetaan julkaisussa): lataus_aikataulu – laturin älylataus kotona
 #    (Shelly EVE01 HA:n kautta): virtaraja (number.*, A) ja latauskytkin (switch.*, SAMA laite) jaksoittain, enintään 6 h, palautus ja käsin-ohitus 2 h.
 #    HALLINTA 83 (Home 9, Home 1 18.12.2026; versionumero annetaan julkaisussa): ilmanvaihto_profiili – Valloxin profiili ajastimella (vallox.set_profile).
