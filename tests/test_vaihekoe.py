@@ -291,12 +291,12 @@ def test_palautus_odottaa_halytyksen_loppua_eika_sammuta_sen_jalkeen():
     m = Maailma(paalla=True, hairio=loppuu)          # alkutila pois, laite päällä (paloturva tai koe), hälytys päällä 5 min
     m.palo = True
     p = Palautus(m); p.merkinta["jatetty"] = ["on"]
-    assert p.aja(palo=lambda: m.palo, tallenna=tallenna) == "palo"
+    assert p.aja(palo=lambda: m.palo, tallenna=tallenna, valo=True) == "palo"
     assert m.kutsut == [] and m.paalla is True and m.levy is None and m.t >= 300 and tallennettu and tallennettu[0]["palo"] is True and p.ilmoitettu == []
-    # alkutila PÄÄLLÄ ja laite jäi pois: hälytyksen jälkeen sen saa sytyttää takaisin, mutta ei hälytyksen aikana
+    # alkutila PÄÄLLÄ ja laite (ei valo) jäi pois: ei kytketä hälytyksen aikana EIKÄ sen jälkeen (K2-A), käyttäjälle kerrotaan kerran
     m = Maailma(paalla=False, hairio=loppuu); m.palo = True
     p = Palautus(m); p.merkinta.update(paalla=True, jatetty=["off"])
-    assert p.aja(palo=lambda: m.palo, tallenna=tallenna) == "palautettu" and m.kutsut and m.kutsut[0][0] >= 300 and m.paalla is True
+    assert p.aja(palo=lambda: m.palo, tallenna=tallenna) == "palo" and m.kutsut == [] and m.paalla is False and p.ilmoitettu == ["on"] and m.levy is None and m.t >= 300
     # merkintä, jossa hälytys on jo kirjattu (uudelleenkäynnistyksen jälkeen): ei sammuteta, vaikka hälytys on ohi
     m = Maailma(paalla=True)
     p = Palautus(m); p.merkinta.update(palo=True, jatetty=["on"])
@@ -345,45 +345,80 @@ def test_k2_1_halytys_alkaa_levyn_kirjoituksen_aikana_ennen_palautusta():
 
 
 def test_k2_2_halytys_ei_kuluta_merkinnan_ikaa():
-    """Ennen: 50 minuutin hälytyksessä 30 minuutin merkintä vanheni, ja alun perin päällä ollut laite jäi pois päältä."""
+    """Ennen: 50 minuutin hälytyksessä 30 minuutin merkintä vanheni, ja alun perin päällä ollut valo jäi pois päältä."""
     tallennettu = []
 
     async def tallenna(d):
         tallennettu.append(dict(d))
 
-    def loppuu(m):
+    def tilanne(m):
         m.palo = m.t < 3000
-    m = Maailma(paalla=False, hairio=loppuu); m.palo = True          # kytkin (ei valo), alkutila PÄÄLLÄ, jäi pois; hälytys 50 min
+        m.saatavilla = m.t >= 3100                                     # valo ei vastaa hälytyksen aikana, palaa vasta sen jälkeen
+    m = Maailma(paalla=False, hairio=tilanne); m.palo, m.saatavilla = True, False
     p = Palautus(m); p.merkinta.update(paalla=True, jatetty=["off"])
-    assert p.aja(palo=lambda: m.palo, tallenna=tallenna) == "palautettu"
-    assert m.paalla is True and len(m.kutsut) == 1 and m.kutsut[0][0] >= 3000 and p.ilmoitettu == []      # ei kosketa hälytyksen aikana, palautetaan sen jälkeen
-    assert tallennettu[0]["palo"] is True and tallennettu[0]["palo_alkoi"] == 1_000_000.0 and "palo_alkoi" not in tallennettu[-1] and tallennettu[-1]["aika"] >= 1_000_000.0 + 3000
-    # uudelleenkäynnistyksen yli: hälytys alkoi 40 min sitten (kirjattu levylle), merkintä on 45 min vanha → ikä on 5 min, ei 45
-    m = Maailma(paalla=False)
-    p = Palautus(m, ika=2700); p.merkinta.update(paalla=True, jatetty=["off"], palo=True, palo_alkoi=1_000_000.0 - 2400)
-    assert p.aja(palo=lambda: False) == "palautettu" and m.paalla is True and p.ilmoitettu == []
-    # ilman hälytystä sama 45 minuutin merkintä on vanhentunut
-    m = Maailma(paalla=False)
-    p = Palautus(m, ika=2700); p.merkinta.update(paalla=True, jatetty=["off"])
-    assert p.aja(palo=lambda: False) == "vanhentunut" and m.kutsut == [] and p.ilmoitettu == ["on"]
+    assert p.aja(palo=lambda: m.palo, tallenna=tallenna, valo=True) == "palautettu"      # 50 min hälytys ei vanhentanut merkintää: valo sytytetään, kun se palaa
+    assert m.paalla is True and m.kutsut[0][0] >= 3100 and p.ilmoitettu == []
+    assert tallennettu[0]["palo"] is True and tallennettu[0]["palo_nahty"] == 1_000_000.0 and "palo_nahty" not in tallennettu[-1] and tallennettu[-1]["aika"] >= 1_000_000.0 + 2900
     # hälytys, joka alkaa vasta kun merkintä on jo vanhentunut, ei herätä sitä henkiin
     m = Maailma(paalla=False); p = Palautus(m, ika=K.MERKINTA_MAX_S + 10); p.merkinta.update(paalla=True)
-    assert p.aja(palo=lambda: True) == "vanhentunut" and m.kutsut == []
+    assert p.aja(palo=lambda: True, valo=True) == "vanhentunut" and m.kutsut == []
+
+
+def test_k2a_home_assistantin_katko_kuluttaa_ikaa_vaikka_halytys_oli_paalla():
+    """Ennen: hälytys + 10 tunnin katko → ikä oli pysähdyksissä koko ajan, ja laite kytkettiin päälle 10 tunnin päästä."""
+    # merkintä 5 min vanha, viimeisin hälytyshavainto 10 h sitten (Home Assistant sammui hälytyksen aikana), hälytys on nyt ohi
+    m = Maailma(paalla=False)
+    p = Palautus(m, ika=36300); p.merkinta.update(paalla=True, jatetty=["off"], palo=True, palo_nahty=1_000_000.0 - 36000)
+    assert p.aja(palo=lambda: False, valo=True) == "vanhentunut" and m.kutsut == [] and m.paalla is False and p.ilmoitettu == ["on"]
+    # sama, mutta hälytys on yhä päällä käynnistyksen jälkeen: katkoa ei hyvitetä silloinkaan
+    m = Maailma(paalla=False)
+    p = Palautus(m, ika=36300); p.merkinta.update(paalla=True, jatetty=["off"], palo=True, palo_nahty=1_000_000.0 - 36000)
+    assert p.aja(palo=lambda: True, valo=True) == "vanhentunut" and m.kutsut == []
+    # lyhyt uudelleenkäynnistys (alle 90 s havaintojen välissä) hälytyksen aikana lasketaan hälytykseksi: merkintä ei vanhene siitä
+    m = Maailma(paalla=False)
+    p = Palautus(m, ika=K.MERKINTA_MAX_S + 50); p.merkinta.update(paalla=True, jatetty=["off"], palo=True, palo_nahty=1_000_000.0 - 60)
+    assert p.aja(palo=lambda: True, valo=True) == "palautettu" and m.paalla is True
+    # 1.189.0:n merkintä (palo_alkoi): hälytys muistetaan, mutta vanhaa alkuhetkeä ei hyvitetä
+    m = Maailma(paalla=True)
+    p = Palautus(m, ika=36300); p.merkinta.update(jatetty=["on"], palo=True, palo_alkoi=1_000_000.0 - 36000)
+    assert p.aja(palo=lambda: False) == "vanhentunut" and m.kutsut == [] and "palo_alkoi" not in p.merkinta
+    assert K.HAVAINTOVALI_MAX_S <= 120
+
+
+def test_k2a_halytyksen_jalkeen_paalle_kytketaan_vain_valo():
+    """Ennen: kahvin- tai vedenkeitin (alkutila päällä, koe jätti pois) kytkettiin päälle heti hälytyksen loputtua."""
+    def loppuu(m):
+        m.palo = m.t < 100
+    m = Maailma(paalla=False, hairio=loppuu); m.palo = True           # kytkin, alkutila päällä, jäi pois
+    p = Palautus(m); p.merkinta.update(paalla=True, jatetty=["off"])
+    assert p.aja(palo=lambda: m.palo, valo=False) == "palo" and m.kutsut == [] and m.paalla is False and m.levy is None
+    assert p.ilmoitettu == ["on"]                                      # tila poikkeaa alkutilasta: kerrotaan kerran
+    m = Maailma(paalla=True)                                           # kytkin, hälytys kirjattu, laite on jo alkutilassaan (päällä): ei ilmoitusta
+    p = Palautus(m); p.merkinta.update(paalla=True, jatetty=["on"], palo=True)
+    assert p.aja(palo=lambda: False, valo=False) == "palo" and m.kutsut == [] and p.ilmoitettu == []
+    m = Maailma(paalla=True)                                           # kytkin, alkutila pois, jäi PÄÄLLE: ei sammuteta, mutta kerrotaan
+    p = Palautus(m); p.merkinta.update(jatetty=["on"], palo=True)
+    assert p.aja(palo=lambda: False, valo=False) == "palo" and m.kutsut == [] and m.paalla is True and p.ilmoitettu == ["off"]
+    m = Maailma(paalla=True)                                           # valo, alkutila pois, jäi päälle: ei sammuteta EIKÄ ilmoiteta (paloturva on voinut sytyttää sen)
+    p = Palautus(m); p.merkinta.update(jatetty=["on"], palo=True)
+    assert p.aja(palo=lambda: False, valo=True) == "palo" and m.kutsut == [] and p.ilmoitettu == []
+    m = Maailma(paalla=False)                                          # valo, alkutila päällä: hälytyksen jälkeenkin sytytetään
+    p = Palautus(m); p.merkinta.update(paalla=True, jatetty=["off"], palo=True)
+    assert p.aja(palo=lambda: False, valo=True) == "palautettu" and m.paalla is True and p.ilmoitettu == []
+    m = Maailma(paalla=False)                                          # ilman hälytystä kytkin palautetaan päälle kuten ennenkin
+    p = Palautus(m); p.merkinta.update(paalla=True, jatetty=["off"])
+    assert p.aja(palo=lambda: False, valo=False) == "palautettu" and m.paalla is True
 
 
 def test_k2_2_valon_saa_sytyttaa_takaisin_halytyksen_aikana_muuta_ei():
     m = Maailma(paalla=False); m.palo = True                          # valo, alkutila päällä, koe jätti pois: sytytetään HETI, vaikka hälytys on päällä
     p = Palautus(m); p.merkinta.update(paalla=True, jatetty=["off"])
     assert p.aja(palo=lambda: m.t < 5000, valo=True) == "palautettu" and m.paalla is True and m.kutsut == [(0, True)] and m.levy is None
-    m = Maailma(paalla=True); m.palo = True                           # valo, alkutila POIS, nyt päällä: ei sammuteta hälytyksessä eikä sen jälkeen
     def loppuu(m):
         m.palo = m.t < 100
-    m.hairio = loppuu
+    m = Maailma(paalla=True, hairio=loppuu); m.palo = True            # valo, alkutila POIS, nyt päällä: ei sammuteta hälytyksessä eikä sen jälkeen
     p = Palautus(m); p.merkinta.update(jatetty=["on"])
     assert p.aja(palo=lambda: m.palo, valo=True) == "palo" and m.kutsut == [] and m.paalla is True
-    m = Maailma(paalla=False, hairio=loppuu); m.palo = True           # kytkin (ei valo): ei sytytetä hälytyksen aikana
-    p = Palautus(m); p.merkinta.update(paalla=True, jatetty=["off"])
-    assert p.aja(palo=lambda: m.palo, valo=False) == "palautettu" and m.kutsut[0][0] >= 100
     m = Maailma(paalla=False)                                         # palon tilaa ei tiedetä: valoonkaan ei kosketa
     p = Palautus(m); p.merkinta.update(paalla=True, jatetty=["off"])
     assert p.aja(palo=lambda: None, valo=True) == "vanhentunut" and m.kutsut == []
@@ -773,8 +808,8 @@ def test_k2_2_kaynnistyksessa_valo_sytytetaan_halytyksessa_mutta_kytkinta_ei():
     h, l, n = aja("light.olo")
     assert h.kutsut == [("homeassistant", "turn_on", "light.olo", True)] and n["kutsuja_halytyksessa"] is None and l.poistettu     # valo syttyi heti, hälytyksen aikana
     h, l, n = aja("switch.kahvi")
-    assert n["kutsuja_halytyksessa"] == 0 and h.kutsut == [("homeassistant", "turn_on", "switch.kahvi", True)] and l.poistettu    # kytkin vasta hälytyksen jälkeen
-    assert "palo_alkoi" not in (l.data or {})
+    assert n["kutsuja_halytyksessa"] == 0 and h.kutsut == [] and l.poistettu           # kytkintä ei kytketä hälytyksen aikana eikä sen jälkeen (K2-A)
+    assert len(h.ilmoitukset) == 1 and "ei palauttanut" in h.ilmoitukset[0]["message"] and h.tilat["switch.kahvi"].state == "off"
 
 
 def test_k2a_koti_tarkistaa_itse_suojatut_ja_ohjatut():

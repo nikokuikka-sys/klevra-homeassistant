@@ -33,6 +33,7 @@ VAHVISTUS_S = 10            # näin kauan odotetaan, että laitteen tila seuraa 
 ASETTUMINEN_S = 2           # palautuksen jälkeen tila luetaan vasta tämän jälkeen, ettei vanha lukema kelpaa vahvistukseksi
 MERKINTA_MAX_S = 30 * 60    # levyn alkutilamerkinnän enimmäisikä: vanhempi ei enää kytke laitetta, vaan käyttäjälle kerrotaan
 PALAUTUS_VALI_S = 15        # uuden palautusyrityksen väli, kun laite ei vastaa
+HAVAINTOVALI_MAX_S = 90     # hälytyksen kaksi havaintoa enintään näin kaukana toisistaan, jotta väli lasketaan hälytykseksi eikä katkoksi
 SALLITUT_ALUEET = ("light",)                    # 🔴 sallittu ilman merkintää: vain valo
 MERKITTAVAT_ALUEET = ("switch", "input_boolean")  # vain, kun käyttäjä on itse merkinnyt laitteen kokeeseen sopivaksi
 LOPULLISET = ("valmis", "keskeytetty", "epaonnistui")
@@ -154,8 +155,9 @@ async def yrita_palautusta(merkinta: dict, *, lue_tila, aseta, nuku, kello, sein
     `PALAUTUS_VALI_S` välein. → 'palautettu' | 'vanhentunut' | 'kayttaja' | 'palo'.
     🔥 `palo()` → True (palohälytys päällä), False tai None (ei tiedetä). Hälytyksen aikana ja niin kauan kuin tilaa ei tiedetä laitteeseen EI kosketa.
        Hälytys kirjataan merkintään (`tallenna`), ja sen jälkeen laitetta ei enää koskaan SAMMUTETA tämän merkinnän perusteella: paloturva on voinut
-       sytyttää valon poistumista varten. Päälle palauttaminen (alkutila päällä) on sallittu hälytyksen jälkeen, ja valolle (`valo`) jo hälytyksen aikana.
-       Hälytyksen aika ei kuluta merkinnän ikää. Ennen ilmoitusta tarkistetaan tila: jos laite on jo alkutilassaan, ei ilmoiteta.
+       sytyttää valon poistumista varten. Valon (`valo`) saa sytyttää takaisin (alkutila päällä) jo hälytyksen aikana.
+       Hälytyksen jälkeen päälle kytketään VAIN valo; muusta laitteesta kerrotaan käyttäjälle kerran, jos sen tila poikkeaa alkutilasta.
+       Hälytyksen aika ei kuluta merkinnän ikää, mutta Home Assistantin alhaallaoloaika kuluttaa. Ennen ilmoitusta tarkistetaan tila: jos laite on jo alkutilassaan, ei ilmoiteta.
     🔴 Merkinnällä on enimmäisikä: vanha merkintä ei enää kytke laitetta (käyttäjä on voinut valita toisin), vaan hänelle kerrotaan (`ilmoita`).
     🔴 `jatetty` = tilat, joihin koe on voinut laitteen jättää (viimeisin vahvistettu tila ja vahvistamaton komento). Jos laite on nyt muussa tilassa,
        joku muu on kytkenyt sen kokeen jälkeen (esimerkiksi Home Assistantin ollessa alhaalla): silloin EI palauteta, käyttäjän valinta voittaa."""
@@ -170,15 +172,22 @@ async def yrita_palautusta(merkinta: dict, *, lue_tila, aseta, nuku, kello, sein
 
     while True:
         tuli = palo() if palo is not None else False
-        # 🔥 Hälytyksen aika ei kuluta merkinnän ikää (katselmus K2-2: 50 minuutin hälytyksessä merkintä vanheni ja alun perin päällä ollut valo jäi pois).
-        # Hälytyksen alku kirjataan levylle (`palo_alkoi`), joten ikä pysähtyy myös uudelleenkäynnistyksen yli; hälytyksen loputtua `aika` siirtyy saman verran.
-        if tuli is True and merkinta.get("palo_alkoi") is None:
-            merkinta.update(palo=True, palo_alkoi=seinakello())
+        # 🔥 Hälytyksen aika ei kuluta merkinnän ikää (katselmus K2-2), mutta VAIN se aika, jonka Home Assistant on itse nähnyt hälytyksen olevan päällä.
+        # Joka kierroksella `aika` siirtyy eteenpäin edellisestä havainnosta (`palo_nahty`) kuluneen ajan verran, ja havainto kirjataan levylle.
+        # 🔴 K2-A: jos havaintojen väli on pitkä (Home Assistant oli alhaalla), sitä EI hyvitetä: alhaallaoloaika kuluttaa ikää, eikä laitetta kytketä tuntien päästä.
+        nyt_s = seinakello()
+        if merkinta.pop("palo_alkoi", None) is not None:      # 1.189.0:n merkintä: hälytys muistetaan, vanhaa alkuhetkeä ei hyvitetä
+            merkinta["palo"] = True
+        nahty = merkinta.get("palo_nahty")
+        if nahty is not None and 0 <= nyt_s - float(nahty) <= HAVAINTOVALI_MAX_S and tuli is not None:
+            merkinta["aika"] = float(merkinta.get("aika") or 0) + (nyt_s - float(nahty))
+        if tuli is True:
+            merkinta.update(palo=True, palo_nahty=nyt_s)
             await talteen()
-        elif tuli is False and merkinta.get("palo_alkoi") is not None:
-            merkinta["aika"] = float(merkinta.get("aika") or 0) + max(0.0, seinakello() - float(merkinta.pop("palo_alkoi")))
+        elif tuli is False and nahty is not None:
+            merkinta.pop("palo_nahty", None)
             await talteen()
-        ika = (float(merkinta["palo_alkoi"]) if merkinta.get("palo_alkoi") is not None else seinakello()) - float(merkinta.get("aika") or 0)
+        ika = nyt_s - float(merkinta.get("aika") or 0)
         if ika > max_s or ika < -60:      # myös tulevaisuuden leima (kello siirtynyt) on kelvoton
             await poista()
             try:
@@ -204,8 +213,17 @@ async def yrita_palautusta(merkinta: dict, *, lue_tila, aseta, nuku, kello, sein
                     pass
             await nuku(PALAUTUS_VALI_S)
             continue
-        if merkinta.get("palo") is True and haluttu == "off":
+        if merkinta.get("palo") is True and (haluttu == "off" or not valo):
+            # 🔥 Hälytyksen jälkeen mitään ei sammuteta, ja päälle kytketään vain valo (K2-A: kahvin- tai vedenkeitintä ei käynnistetä, kun talossa on juuri
+            # ollut palohälytys). Muusta laitteesta, jonka tila poikkeaa alkutilasta, kerrotaan käyttäjälle kerran; valosta ei (paloturva on voinut sytyttää sen).
             await poista()
+            if not valo:
+                try:
+                    poikkeaa = lue_tila() != haluttu
+                except Exception:  # noqa: BLE001
+                    poikkeaa = True
+                if poikkeaa:
+                    await ilmoita(haluttu)
             return "palo"
         try:
             nyt = lue_tila()
