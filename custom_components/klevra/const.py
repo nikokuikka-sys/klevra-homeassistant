@@ -825,7 +825,11 @@ HALLINTA_TOIMINNOT = (
     "paikka_tila_aseta",   # {tila: suljettu|kaytossa, ylla_c: °C|null (rajataan ≥ 5), versio ≥ 1} → {hyvaksytty, tila, ylla_c, versio, alustettu}; HALLINTA 104; suljettu paikka omistaa lämmön
     "paikka_tila",         # {} → {tila, ylla_c, versio, alustettu} (vain luku; palvelin lukee ja lähettää uudelleen, jos ei alustettu)
     "lampopiiri_aseta",    # {id, rele (switch.*), anturi (sensor.*), toimilaji nc|no, kaytossa, tila, tavoite_c (5–35), hystereesi_c, min_paalla_s, min_pois_s, vika {anturi_vanhenee_s, tila pois|sykli, sykli_paalla_s, sykli_pois_s}} tai {id, poista: true}; lisäksi lopetukset? [{rele, vapaa true|false|null}]: vapautuvan releen lämmitys pois vain luvalla true, vastaus `lopetukset` {rele: valmis|kesken|odottaa_lupaa}; HALLINTA 117
-    "vaihe_analyysi",      # {vaiheet: [L1, L2, L3 (sensor.*, A)], paivia ≤ 10, poissulje?} → {laitteet, kuormitus, ehdotukset} (vain luku; HALLINTA 99)
+    "vaihe_analyysi",      # {vaiheet: [L1, L2, L3 (sensor.*, A tai W)], paivia ≤ 10, poissulje?, akku?, tuotanto?} → {versio: 2, laitteet, kuormitus, paivat, ehdotukset} (vain luku; HALLINTA 99, tulos versio 2)
+    # ── Ohjattu koe «Tunnista vaihe» (vaihekoe.py; HALLINTA-numero annetaan julkaisussa) ──
+    "vaihe_koe",           # {entiteetti (switch.*|light.*|input_boolean.*), vaiheet, koe_id, paalla_vahvistettu?, akku?, tuotanto?} → {koe_id, tila: kaynnissa, kesto_s}; palaa heti, laite palautetaan aina
+    "vaihe_koe_tila",      # {koe_id} → {tila, kerta, portaat, tulos, palautettu, syy} (vain luku)
+    "vaihe_koe_keskeyta",  # {koe_id} → sama; koe loppuu seuraavalla sekunnilla ja laite palautetaan
     # ── 1.47.0 (HALLINTA_VERSIO 28): puhaltimen hiljainen aika (hiljainen_alku/_loppu minuutteina), korjausehdotus #179 ──
     # ── 1.46.1 (HALLINTA_VERSIO 28): kaikki_valot_pois kohdistuu vain oikeisiin valoihin (ei entity_categorya, ei
     #    piilotettuja, ei valoryhmiä) — ei HA:n «all» (sammuttaisi laitteiden merkkivalot) [Niko «erottele tekniikan valoista»] ──

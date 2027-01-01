@@ -570,6 +570,13 @@ async def _kaynnista_merkinta(hass, entry):
         entry.async_on_unload(kohteet.lopeta)
     except Exception as e:  # noqa: BLE001
         _LOGGER.warning("Klevra: kytkimen kohteet eivät käynnistyneet (%s)", type(e).__name__)
+    # 🔌 Kesken jäänyt vaiheen tunnistuksen koe (vaihekoe_ha.py): laite palautetaan kirjattuun alkutilaan. Virhe ei saa estää käynnistystä.
+    try:
+        from . import vaihekoe_ha
+
+        await vaihekoe_ha.palauta_kesken(hass)
+    except Exception as e:  # noqa: BLE001
+        _LOGGER.warning("Klevra: kesken jääneen kokeen palautus ei onnistunut (%s)", type(e).__name__)
     # 🕘 Ajastusten seuranta (ajastusseuranta_ha.py): vain kuuntelee, uusi yritys tarvitsee palvelimen luvan. Virhe ei saa estää käynnistystä.
     try:
         from . import ajastusseuranta_ha

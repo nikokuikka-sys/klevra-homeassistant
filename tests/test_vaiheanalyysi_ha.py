@@ -57,3 +57,22 @@ def test_kw_muunnetaan_watteiksi():
     s = ha.tehosarja([{"t": 1, "arvo": 1.5}], "kW")
     assert s == [{"t": 1, "arvo": 1500.0}]
     assert ha.tehosarja([{"t": 1, "arvo": 7}], "W")[0]["arvo"] == 7
+
+
+def test_kytkimet_ja_valot_ilman_mittausta():
+    tilat = [{"entity_id": "switch.kahvi", "state": "off", "attributes": {"friendly_name": "Kahvinkeitin"}}, {"entity_id": "light.olohuone", "state": "on", "attributes": {}},
+             {"entity_id": "switch.led_asetus", "state": "on", "attributes": {"entity_category": "config"}}, {"entity_id": "switch.rikki", "state": "unavailable", "attributes": {}},
+             {"entity_id": "sensor.teho", "state": "5", "attributes": {}}, None]
+    assert ha.valitse_kytkimet(tilat) == [{"id": "light.olohuone", "nimi": "light.olohuone"}, {"id": "switch.kahvi", "nimi": "Kahvinkeitin"}]
+    assert ha.valitse_kytkimet(tilat, ["switch.kahvi"], enintaan=5) == [{"id": "light.olohuone", "nimi": "light.olohuone"}] and ha.valitse_kytkimet(None) == []
+
+
+def test_vaiheiden_suure_yksikosta():
+    assert ha.vaihesuure(["A", "A", "A"]) == ("virta", 1.0) and ha.vaihesuure(["W", "W", "W"]) == ("teho", 1.0) and ha.vaihesuure(["kW"] * 3) == ("teho", 1000.0)
+    assert ha.vaihesuure(["A", "W", "A"]) == (None, None) and ha.vaihesuure([None, "A", "A"]) == (None, None) and ha.vaihesuure(None) == (None, None)
+
+
+def test_paalla_hetkella_suurin_ensin():
+    tehot = [{"nimi": "Kuivausrumpu", "sarja": [{"t": 0, "arvo": 0}, {"t": 10, "arvo": 2400}, {"t": 90, "arvo": 0}]}, {"nimi": "Valo", "sarja": [{"t": 0, "arvo": 12}]},
+             {"nimi": "Laturi", "sarja": [{"t": 5, "arvo": 11000}]}, {"nimi": "Myöhemmin", "sarja": [{"t": 60, "arvo": 900}]}]
+    assert ha.paalla_hetkella(tehot, 50) == ["Laturi", "Kuivausrumpu"] and ha.paalla_hetkella(tehot, 100) == ["Laturi", "Myöhemmin"] and ha.paalla_hetkella(None, 1) == []
