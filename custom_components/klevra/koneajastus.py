@@ -60,15 +60,17 @@ def puhdista(x, nyt):
     m = x.get("maaraaika")
     if m is not None and (isinstance(m, bool) or not isinstance(m, (int, float)) or not nyt < m <= nyt + 7 * 24 * TUNTI):
         raise KoneVirhe("maaraaika_ei_kelpaa")
-    # 🔴 Siirto vain käyttäjän luvalla (katselmus 1.1.2027): määräaika, tai enimmäissiirto ensimmäisestä hetkestä. Ilman kumpaakaan hetki ei siirry.
+    # 🔴 Siirto vain käyttäjän nimenomaisella luvalla (katselmus 1.1.2027): enimmäissiirto ensimmäisestä hetkestä (`siirto_max_min`), tai
+    # «Saa, kunhan kone on valmis klo X» (`siirto_maaraaikaan: true` ja määräaika). Pelkkä määräaika ei ole lupa: se rajaa vain ensimmäisen hetken.
     sm = x.get("siirto_max_min")
     if sm is not None and (isinstance(sm, bool) or not isinstance(sm, (int, float)) or not 0 <= sm <= 24 * 60):
         raise KoneVirhe("siirto_ei_kelpaa")
-    siirto = float(sm) if sm is not None else None if m is not None else 0.0
+    siirto = float(sm) if sm is not None else None if m is not None and x.get("siirto_maaraaikaan") is True else 0.0
     takaraja = float(m) if m is not None else nyt + OLETUS_IKKUNA_S + k * 60
     if takaraja - nyt < k * 60:
         raise KoneVirhe("maaraaika_liian_lahella")
-    return {"tunnus": x["tunnus"], "entiteetti": x["entiteetti"], "nimi": str(x.get("nimi") or "Kodinkone, ajastettu käynnistys")[:80], "kesto_min": float(k), "takaraja": takaraja, "siirto_max_min": siirto}
+    return {"tunnus": x["tunnus"], "entiteetti": x["entiteetti"], "nimi": str(x.get("nimi") or "Kodinkone, ajastettu käynnistys")[:80], "kesto_min": float(k), "takaraja": takaraja, "siirto_max_min": siirto,
+            "maaraaika": float(m) if m is not None else None}
 
 
 def paketti(s):
@@ -78,13 +80,45 @@ def paketti(s):
             "toiminnot": [{"entity_id": s["entiteetti"], "palvelu": "button.press", "data": {}}]}
 
 
+def _hetki(alku):
+    d = datetime.fromtimestamp(alku, HKI)
+    return {"kello": d.strftime("%H:%M"), "paiva": d.strftime("%Y-%m-%d")}
+
+
+def siirtotieto(vanha, uusi):
+    """Viimeisin siirto sovellukselle ja puhelimeen: luvattu ja uusi kellonaika sekä keskihinnat."""
+    return {"vanha": _hetki(vanha["alku"]), "uusi": _hetki(uusi["alku"]), "snt": [vanha["snt"], uusi["snt"]]}
+
+
+def tila(s):
+    """Voimassa oleva ajastus sovellukselle. `maaraaika` on käyttäjän antama (epoch s) tai None, `siirto` viimeisin siirto tai None."""
+    return {"tunnus": s["tunnus"], **_hetki(s["alku"]), "voi_siirtya": s["siirto_max_min"] != 0, "siirto_max_min": s["siirto_max_min"],
+            "maaraaika": s.get("maaraaika"), "siirto": s.get("siirto")}
+
+
+def rivista(tunnus, rivi):
+    """Automaation rivi → kiinteä ajastus tai None. Vain Klevran kirjoittama muoto: yksi kellonaika, päivä ja painike. Hallinta vertaa tuloksen vielä riviin."""
+    try:
+        laukaisin, toimi = rivi["trigger"], rivi["action"]
+        paiva = re.search(r"== '(20\d{2}-\d{2}-\d{2})'", rivi["condition"][0]["value_template"]).group(1)
+        eid = toimi[0]["target"]["entity_id"] if "target" in toimi[0] else toimi[0]["entity_id"]
+        eid = eid[0] if isinstance(eid, list) else eid
+        kello = re.match(r"([01]\d|2[0-3]):([0-5]\d)", str(laukaisin[0]["at"])).group(0)
+        if len(laukaisin) != 1 or len(toimi) != 1 or not NAPPI.match(eid):
+            return None
+        alku = datetime.strptime(f"{paiva} {kello}", "%Y-%m-%d %H:%M").replace(tzinfo=HKI).timestamp()
+        return {"tunnus": tunnus, "nimi": str(rivi["alias"]), "entiteetti": eid, "alku": alku, "siirto_max_min": 0.0, "maaraaika": None, "siirto": None}
+    except (AttributeError, IndexError, KeyError, TypeError, ValueError):
+        return None
+
+
 class Koneajastukset:
     def __init__(self, data=None):
         self.a = {}
         for x in (data or {}).get("saannot") or [] if isinstance(data, dict) else []:
             if isinstance(x, dict) and TUNNUS.match(str(x.get("tunnus") or "")) and NAPPI.match(str(x.get("entiteetti") or "")) \
                     and all(isinstance(x.get(k), (int, float)) and not isinstance(x.get(k), bool) for k in ("alku", "takaraja", "kesto_min", "snt")):
-                self.a[x["tunnus"]] = {"alku0": x["alku"], "siirto_max_min": 0.0, **x, "nimi": str(x.get("nimi") or "Kodinkone")[:80]}
+                self.a[x["tunnus"]] = {"alku0": x["alku"], "siirto_max_min": 0.0, "maaraaika": None, **x, "nimi": str(x.get("nimi") or "Kodinkone")[:80]}
 
     def talteen(self):
         return {"saannot": list(self.a.values())}

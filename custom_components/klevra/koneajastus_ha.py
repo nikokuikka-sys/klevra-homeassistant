@@ -73,10 +73,8 @@ class KoneajastusKoti:
 
     def _kerro(self, vanha, uusi):
         """Käyttäjälle luvattu kellonaika muuttui."""
-        v, u = K.paketti(vanha), K.paketti(uusi)
         self._ilmoitukset = [x for x in self._ilmoitukset if x["tunnus"] != uusi["tunnus"]] + [
-            {"laji": "kone_siirto", "tunnus": uusi["tunnus"], "nimi": uusi["nimi"], "luotu": int(time.time()), "vanha": {"kello": v["kello"], "paiva": v["paiva"]},
-             "uusi": {"kello": u["kello"], "paiva": u["paiva"]}, "snt": [vanha["snt"], uusi["snt"]]}]
+            {"laji": "kone_siirto", "tunnus": uusi["tunnus"], "nimi": uusi["nimi"], "luotu": int(time.time()), **uusi["siirto"]}]
         for silta in list((self.hass.data.get("klevra") or {}).values()):
             if hasattr(silta, "laheta_ilmoitukset_heti"):
                 self.hass.async_create_task(silta.laheta_ilmoitukset_heti())
@@ -96,6 +94,7 @@ class KoneajastusKoti:
                     _LOGGER.info("kodinkoneen ajastus on poistettu tai muutettu Home Assistantissa, sitä ei enää siirretä: %s", s["tunnus"])
                     await self.unohda(s["tunnus"])
                 elif tulos == "siirretty" and self.k.a.get(s["tunnus"]) is vanha:
+                    s["siirto"] = K.siirtotieto(vanha, s)   # levylle: näkymä kertoo viimeisimmän siirron myös uudelleenkäynnistyksen jälkeen
                     self.k.a[s["tunnus"]] = s
                     await self.tallenna()
                     self._kerro(vanha, s)

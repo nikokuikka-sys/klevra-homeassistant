@@ -870,7 +870,8 @@ HALLINTA_TOIMINNOT = (
     "porssi_saannot",             # {versio, saannot[≤40]: {entity_id, kh, tiiviste, perus_c, min_c?, max_c?, nosto_c?, lasku_c?, lasku_max_h?, halpa_raja_snt?, kallis_raja_snt?, ohita_asti?}} → {porssi: kuittaus}; tyhjä lista palauttaa ohjauksen palvelimelle
     "ennuste_aseta",              # 🔮 {tunnit: [[tunnin alku epoch s, snt sis. alv], …≤194], haettu, versio} → {ennuste: {tunteja, asti, haettu, ika_s, versio, vanhentunut}}; korvaa koko ennusteen, ei koskaan hinta()/vali()-vastauksiin
     "alylataus_aseta",            # 🚗 {tunnus, akku_kwh, nakyma? yo|viikko, tavoite_pros?, pienin_aamu_pros?, ajo_kwh_pv?, valmis_klo?, teho_kw?, katto_kw?, soc_anturi?, varaus_pros?+varaus_aika?} | {tunnus, poista: true} → {lataus: [suunnitelma]}; ei ohjaa laturia
-    "kone_ajastus",               # 🧺 {tunnus k…, entiteetti button.*, kesto_min, maaraaika? epoch s, nimi?} → {kone_ajastus: {alku, loppu, kello, paiva, keskihinta_snt, takaraja}}; virhe ei_hintoja → palvelin ajastaa kuten ennen
+    "kone_ajastus",               # 🧺 {tunnus k…, entiteetti button.*, kesto_min, maaraaika? epoch s, siirto_max_min? (puuttuu = 0 = ei siirretä), siirto_maaraaikaan? true, nimi?} → {kone_ajastus: {alku, loppu, kello, paiva, keskihinta_snt, takaraja}}; virhe ei_hintoja → palvelin ajastaa kuten ennen
+    "kone_ajastus_tila",          # 🧺 {tunnus} → {kone_ajastus: null | {tunnus, kello, paiva, voi_siirtya, siirto_max_min, maaraaika epoch s|null, siirto: null | {vanha, uusi, snt}}}; vain luku
     "porssi_tila",                # → {porssi: {versio, nyt, hinnat_asti, saannot: [{entity_id, tiiviste, tila ajossa|odottaa|virhe, syy?, asti?, aika}]}}
     # ── 1.49.0 (HALLINTA_VERSIO 29): ei uusia toimintoja; puhaltimen perustaso 7 vrk:n mediaani ja sammutus heti perustason +
     #    marginaalin alla (Varttivahdin tapa, korjausehdotus #197 «yrittää liian kuivaksi»); tasanne 15 min ──
