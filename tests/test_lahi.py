@@ -330,3 +330,27 @@ def test_versio_116_ja_lukutoiminto_ei_kutsu_palveluita(monkeypatch):
     hass.services = types.SimpleNamespace(async_call=lambda *a, **k: kutsut.append(a))
     _get(n[lahi.POLKU + "/tilat"], hass)
     assert kutsut == []
+
+
+@pytest.mark.parametrize("vertainen,odotus", [
+    ("::ffff:172.30.32.5", True),       # kaksoispino: lisäosaverkon IPv4 IPv6-muodossa
+    ("::ffff:172.30.33.250", True),
+    ("::ffff:192.168.1.20", False),     # kotiverkon laite ei ole etäpyyntö, vaikka otsake olisi
+    ("::ffff:172.31.0.1", False),
+    ("fd00::1", False),
+    ("::1", False),
+])
+def test_etapyynto_ipv4_mapped(vertainen, odotus):
+    assert lahi.etapyynto(vertainen, {"CF-Ray": "x"}) is odotus
+    assert lahi.etapyynto(vertainen, {}) is False
+
+
+def test_lahde_sama_laite_kahdella_kirjoitusasulla():
+    class P:
+        transport = None
+
+        def __init__(self, remote):
+            self.remote = remote
+
+    assert lahi._lahde(P("::ffff:192.168.1.5")) == lahi._lahde(P("192.168.1.5")) == "192.168.1.5"
+    assert lahi._lahde(P("fd00::1")) == "fd00::1" and lahi._lahde(P("outo")) == "outo" and lahi._lahde(P(None)) == ""

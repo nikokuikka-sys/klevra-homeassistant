@@ -58,9 +58,12 @@ def etapyynto(vertainen, otsakkeet) -> bool:
     from ipaddress import ip_address, ip_network
 
     try:
-        if ip_address(str(vertainen or "").split("%")[0]) not in ip_network(LISAOSAVERKKO):
-            return False
+        osoite = ip_address(str(vertainen or "").split("%")[0])
     except ValueError:
+        return False
+    # Kaksoispinossa IPv4-yhteys näkyy muodossa ::ffff:172.30.x.x: sama lisäosaverkko, eri kirjoitusasu.
+    osoite = getattr(osoite, "ipv4_mapped", None) or osoite
+    if osoite.version != 4 or osoite not in ip_network(LISAOSAVERKKO):
         return False
     nimet = {str(k).lower() for k in (otsakkeet or {})}
     return any(o in nimet for o in ETAOTSAKKEET)
@@ -77,7 +80,14 @@ def _vertainen(request):
 
 def _lahde(request):
     """Virhelaskennan avain: lähettäjän osoite (Home Assistantin tarkistama `remote`, varalla yhteyden osoite)."""
-    return str(getattr(request, "remote", None) or _vertainen(request) or "")
+    raaka = str(getattr(request, "remote", None) or _vertainen(request) or "")
+    try:
+        from ipaddress import ip_address
+
+        o = ip_address(raaka.split("%")[0])
+        return str(getattr(o, "ipv4_mapped", None) or o)      # ::ffff:192.168.1.5 ja 192.168.1.5 ovat sama lähettäjä
+    except ValueError:
+        return raaka
 
 # 📡 HALLINTA 116 (Home 2, Niko 20.12.2026: «kotiverkossa Klevra Home ottaa AINA yhteyden suoraan Home Assistantiin»): tilojen luku.
 # Vain luku. Vain nämä domainit; lukot, hälyttimet, ovet, kansi ja lämmitys pysyvät palvelimen kautta (Nikon sääntö).
