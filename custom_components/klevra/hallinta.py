@@ -3145,6 +3145,10 @@ class Hallinta:
         """Kuukauden vartit, aukot ja tila. `mittarit` rajaa vastauksen; `palauta` rakentaa puuttuvan kuukauden HA:n tuntitilastoista."""
         return {"latauskirja_kuu": await self._latauskirja_tee(lambda o: o.kuu(tiedot))}
 
+    async def _latauskirja_tuonti(self, tiedot):
+        """Releen omat tunnit ajalta ennen Home Assistantia (Shelly). Vain tunnit, joilta kirjassa ei ole mitään. Ei komentoja laitteille."""
+        return {"latauskirja_tuonti": await self._latauskirja_tee(lambda o: o.tuonti(tiedot))}
+
     async def _latauskirja_korjaus(self, tiedot):
         """Ajoneuvo tai maksaja vartille. Lisätään korjauksena; alkuperäinen rivi säilyy."""
         return {"latauskirja_korjaus": await self._latauskirja_tee(lambda o: o.korjaus(tiedot))}

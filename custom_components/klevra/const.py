@@ -532,6 +532,7 @@ HALLINTA_TOIMINNOT = (
     "hinnat_aseta",             # 💶 kodin yhteinen hintavarasto: {hinnat: [[vartin alku epoch s, snt/kWh sis. alv], …], haettu?, lahde?} → {uusia, ristiriitoja, hintoja, asti, …}; jo tallessa oleva hinta ei muutu
     "hinnat_tila",              # vain luku: {hintoja, ensimmainen, viimeinen, asti, haettu, lahde, ristiriitoja}
     "latauskirja_kuu",          # {kuukausi: YYYY-MM, mittarit?: [tunnus], palauta?: true} → {vartit [{t, m, kwh, la, ll, tark, h, eur}], aukot, tila kesken|alustava|valmis, puuttuu_tunteja, lukittu, versio, tarkiste}
+    "latauskirja_tuonti",       # {kuukausi, mittari, lahde: shelly_pilvi|shelly_csv, tunnit: [[tunnin alku epoch s, kWh]]} → {tuotu, ohitettu, kwh}; vain tunnit, joilta kirjassa ei ole mitään
     "latauskirja_korjaus",      # {t, mittari, kentta: ajoneuvo|maksaja, arvo, syy?} → korjaus-tietue; alkuperäinen vartti säilyy
     # ── 📷 HALLINTA 81 (Home 9, Niko 18.12.2026 Ring; 1.105.0) ──
     "kamera_kuva",  # {entiteetti: camera.*, leveys 160–1280 (oletus 640)} → {kamera_kuva: {tyyppi, kuva_base64 ≤ 400 kt, ...}}; vain luku, kuvaa ei tallenneta (kamerakuva.py; HALLINTA 98)
