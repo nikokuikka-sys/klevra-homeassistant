@@ -14,6 +14,7 @@ Periaatteet:
   · Lokiin vain entiteetti, tila ja tavoite. Tunnisteita ei koskaan.
   · Tilat: lammitys | valmius | pois (piiri, `climate`) ja kayttovesi | pois (käyttövesi, `water_heater`; Aulan `vicare_kv`).
     `kayttovesi` water_heaterille = aseta käyttöveden tavoite; `climate`-entiteetille se ohitetaan (virhe kayttovesi_ei_climatelle).
+    🔴 `water_heater` tilassa pois: off, jos laite tukee sitä; muuten (ja tilassa valmius) tavoite 55 °C, ei laitteen minimi (Niko 1.1.2027).
 Käsin-ohitus (1.80.0, HALLINTA_VERSIO 59, Niko 17.12.2026: «käsin tehty muutos keskeyttää pörssiohjauksen 2 tunniksi, minkä jälkeen ohjaus jatkuu»):
   · 🔴 Jos laite on ensin noudattanut komentoa ja sen jälkeen poikkeaa siitä (tavoite yli ±0,3 °C tai lämmitystila pois/muu), kun komennosta on
     kulunut `ARMAHDUS_S` sekuntia, muutos tulkitaan käsin tehdyksi (laite, joka ei noudata komentoa lainkaan, ei laukaise taukoa). Aikataulu TAUOLLE `TAUKO_S` (2 h): ei komentoja, ja käsin asetettu tila jää voimaan.
@@ -413,12 +414,14 @@ class LammitysAikataulut:
         ops = laite.get("hvac_modes") or []   # water_heater: operation_list
         if tila in ("lammitys", "kayttovesi"):   # kayttovesi: tavoite = käyttöveden lämpö (Aulan vicare_kv-rivi)
             return ([("wh_lampo", eid, tavoite)], None) if tavoite is not None else ([], "tavoite_puuttuu")
-        if tila == "valmius":
-            return ([("wh_lampo", eid, min_t)], None) if min_t is not None else ([], "valmiutta_ei_tueta")
-        # pois: off, jos varaaja tukee sitä; muuten pienin sallittu tavoite
-        if "off" in ops:
+        # pois: off, jos varaaja tukee sitä
+        if tila == "pois" and "off" in ops:
             return [("wh_tila", eid, "off")], None
-        return ([("wh_lampo", eid, min_t)], None) if min_t is not None else ([], "pois_ei_tueta")
+        # 🔴 valmius, ja pois ilman off-tilaa: 55 °C eikä laitteen pienin tavoite (Viessmannilla 10 °C)
+        max_t = laite.get("max_temp")
+        if max_t is not None and float(max_t) < KAYTTOVESI_MIN_C:
+            return [], "laitteen_max_alle_55"
+        return [("wh_lampo", eid, max(KAYTTOVESI_MIN_C, float(min_t)) if min_t is not None else KAYTTOVESI_MIN_C)], None
 
     @staticmethod
     def _poikkeaa(eid, odotettu, laite):
