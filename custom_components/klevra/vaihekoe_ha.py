@@ -85,7 +85,7 @@ async def palauta(hass, merkinta: dict, tila: dict | None = None, nuku=asyncio.s
     try:
         tulos = await vaihekoe.yrita_palautusta(merkinta, lue_tila=lue_tila, aseta=lambda p: _aseta(hass, eid, p), nuku=nuku, kello=time.monotonic, seinakello=time.time,
                                                 poista=varasto.async_remove, ilmoita=lambda haluttu: _ilmoita(hass, eid, haluttu),
-                                                palo=lambda: palo(hass), tallenna=varasto.async_save)
+                                                palo=lambda: palo(hass), tallenna=varasto.async_save, valo=eid.startswith("light."))
     finally:
         hass.data[AVAIN]["palautus"] = False
     if tila is not None:
@@ -254,6 +254,7 @@ async def aloita(hass, tiedot: dict, lisa: dict) -> dict:
         # 🔥 Koe loppui palohälytykseen: merkintä levylle, ettei laitetta sammuteta hälytyksen jälkeenkään (myös uudelleenkäynnistyksen yli).
         if merkinta:
             merkinta["palo"] = True
+            merkinta.setdefault("palo_alkoi", time.time())     # hälytyksen aika ei kuluta merkinnän ikää
             await varasto.async_save(dict(merkinta))
 
     async def kirjaa_jatetty(tilat):

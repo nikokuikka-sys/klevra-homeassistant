@@ -149,31 +149,59 @@ async def vahvista(lue_tila, nuku, kello, haluttu: str, odota_s: float = VAHVIST
         await nuku(1)
 
 
-async def yrita_palautusta(merkinta: dict, *, lue_tila, aseta, nuku, kello, seinakello, poista, ilmoita, palo=None, tallenna=None, max_s: float = MERKINTA_MAX_S) -> str:
+async def yrita_palautusta(merkinta: dict, *, lue_tila, aseta, nuku, kello, seinakello, poista, ilmoita, palo=None, tallenna=None, valo: bool = False, max_s: float = MERKINTA_MAX_S) -> str:
     """Palauttaa laitteen levylle kirjattuun alkutilaan, kun koe ei itse ehtinyt (laite tai Home Assistant oli poissa). Yrittää uudelleen
     `PALAUTUS_VALI_S` välein. → 'palautettu' | 'vanhentunut' | 'kayttaja' | 'palo'.
     🔥 `palo()` → True (palohälytys päällä), False tai None (ei tiedetä). Hälytyksen aikana ja niin kauan kuin tilaa ei tiedetä laitteeseen EI kosketa.
        Hälytys kirjataan merkintään (`tallenna`), ja sen jälkeen laitetta ei enää koskaan SAMMUTETA tämän merkinnän perusteella: paloturva on voinut
-       sytyttää valon poistumista varten. Päälle palauttaminen (alkutila päällä) on sallittu hälytyksen jälkeen.
+       sytyttää valon poistumista varten. Päälle palauttaminen (alkutila päällä) on sallittu hälytyksen jälkeen, ja valolle (`valo`) jo hälytyksen aikana.
+       Hälytyksen aika ei kuluta merkinnän ikää. Ennen ilmoitusta tarkistetaan tila: jos laite on jo alkutilassaan, ei ilmoiteta.
     🔴 Merkinnällä on enimmäisikä: vanha merkintä ei enää kytke laitetta (käyttäjä on voinut valita toisin), vaan hänelle kerrotaan (`ilmoita`).
     🔴 `jatetty` = tilat, joihin koe on voinut laitteen jättää (viimeisin vahvistettu tila ja vahvistamaton komento). Jos laite on nyt muussa tilassa,
        joku muu on kytkenyt sen kokeen jälkeen (esimerkiksi Home Assistantin ollessa alhaalla): silloin EI palauteta, käyttäjän valinta voittaa."""
     haluttu = "on" if merkinta.get("paalla") is True else "off"
+
+    async def talteen():
+        if tallenna is not None:
+            try:
+                await tallenna(dict(merkinta))
+            except Exception:  # noqa: BLE001 – muistissa tieto säilyy tämän ajon ajan
+                pass
+
     while True:
-        ika = seinakello() - float(merkinta.get("aika") or 0)
+        tuli = palo() if palo is not None else False
+        # 🔥 Hälytyksen aika ei kuluta merkinnän ikää (katselmus K2-2: 50 minuutin hälytyksessä merkintä vanheni ja alun perin päällä ollut valo jäi pois).
+        # Hälytyksen alku kirjataan levylle (`palo_alkoi`), joten ikä pysähtyy myös uudelleenkäynnistyksen yli; hälytyksen loputtua `aika` siirtyy saman verran.
+        if tuli is True and merkinta.get("palo_alkoi") is None:
+            merkinta.update(palo=True, palo_alkoi=seinakello())
+            await talteen()
+        elif tuli is False and merkinta.get("palo_alkoi") is not None:
+            merkinta["aika"] = float(merkinta.get("aika") or 0) + max(0.0, seinakello() - float(merkinta.pop("palo_alkoi")))
+            await talteen()
+        ika = (float(merkinta["palo_alkoi"]) if merkinta.get("palo_alkoi") is not None else seinakello()) - float(merkinta.get("aika") or 0)
         if ika > max_s or ika < -60:      # myös tulevaisuuden leima (kello siirtynyt) on kelvoton
             await poista()
+            try:
+                kunnossa = lue_tila() == haluttu
+            except Exception:  # noqa: BLE001
+                kunnossa = False
+            if kunnossa:                  # laite on jo alkutilassaan: ei aiheetonta ilmoitusta
+                return "palautettu"
             await ilmoita(haluttu)
             return "vanhentunut"
-        tuli = palo() if palo is not None else False
         if tuli is not False:
-            if tuli is True and merkinta.get("palo") is not True:
-                merkinta["palo"] = True
-                if tallenna is not None:
-                    try:
-                        await tallenna(dict(merkinta))
-                    except Exception:  # noqa: BLE001 – muistissa tieto säilyy tämän ajon ajan
-                        pass
+            # 🔥 Hälytyksen aikana mitään ei sammuteta eikä muuta laitetta kytketä. Poikkeus: alun perin PÄÄLLÄ ollut valo sytytetään takaisin heti,
+            # koska valo auttaa poistumisessa. Jos palon tilaa ei tiedetä (None), ei kosketa.
+            if tuli is True and valo and haluttu == "on":
+                try:
+                    if lue_tila() == "off":
+                        if palo() is True:
+                            await aseta(True)
+                    if await vahvista(lue_tila, nuku, kello, "on"):
+                        await poista()
+                        return "palautettu"
+                except Exception:  # noqa: BLE001
+                    pass
             await nuku(PALAUTUS_VALI_S)
             continue
         if merkinta.get("palo") is True and haluttu == "off":
@@ -187,6 +215,8 @@ async def yrita_palautusta(merkinta: dict, *, lue_tila, aseta, nuku, kello, sein
                 return "kayttaja"
             if nyt in ("on", "off"):
                 if nyt != haluttu:
+                    if palo is not None and palo() is not False:      # 🔥 heti ennen komentoa, ilman odotusta välissä: hälytys on voinut alkaa juuri nyt
+                        continue
                     await aseta(haluttu == "on")
                 if await vahvista(lue_tila, nuku, kello, haluttu):
                     await poista()
@@ -254,6 +284,10 @@ async def aja(tila: dict, *, lue_tila, aseta, lue_vaiheet, nuku, kello, kirjaa_a
                     koskettu = True
                 paalle = alussa_paalla != (vaihto == 1)
                 await jatetty(odotettu, "on" if paalle else "off")   # ennen komentoa: komento voi olla matkalla, kun Home Assistant sammuu
+                # 🔥 K2-1: levyn kirjoitus yllä kestää (mitattu 0,3 s), ja hälytys voi alkaa sen aikana. Tarkistus HETI ennen komentoa, ilman odotusta välissä.
+                if tuli():
+                    syy = "palohalytys"
+                    break
                 odotettu, kytketty = ("on" if paalle else "off"), t
                 await aseta(paalle)
                 tila["kerta"] = min(KERTOJA, (2 * KERTOJA - len(jono) + 1) // 2)
@@ -278,15 +312,28 @@ async def aja(tila: dict, *, lue_tila, aseta, lue_vaiheet, nuku, kello, kirjaa_a
         palautettu = lue_tila() == alkutila
         await poista_alkutila()
     elif koskettu:
+        palon_takia = False
         try:
             await jatetty(odotettu, alkutila)
-            await aseta(alussa_paalla)     # aina, vaikka tila näyttäisi jo oikealta: edellinen kytkentä voi olla vielä matkalla
-            # Jos edellinen kytkentä on vielä vahvistamatta, näkyvä tila voi olla vanha koko jäljellä olevan viiveen ajan: luetaan vasta sen jälkeen.
-            matkalla = max(0.0, VAHVISTUS_S - (kello() - alku - kytketty)) if kytketty is not None else 0.0
-            palautettu = await vahvista(lue_tila, nuku, kello, alkutila, odota_s=matkalla + VAHVISTUS_S, vahintaan_s=matkalla)
+            # 🔥 K2-1: levyn kirjoitus yllä kestää, ja hälytys voi alkaa sen aikana. Tarkistus HETI ennen komentoa, ilman odotusta välissä.
+            if tuli():
+                palon_takia = True
+            else:
+                await aseta(alussa_paalla)     # aina, vaikka tila näyttäisi jo oikealta: edellinen kytkentä voi olla vielä matkalla
+                # Jos edellinen kytkentä on vielä vahvistamatta, näkyvä tila voi olla vanha koko jäljellä olevan viiveen ajan: luetaan vasta sen jälkeen.
+                matkalla = max(0.0, VAHVISTUS_S - (kello() - alku - kytketty)) if kytketty is not None else 0.0
+                palautettu = await vahvista(lue_tila, nuku, kello, alkutila, odota_s=matkalla + VAHVISTUS_S, vahintaan_s=matkalla)
         except Exception:  # noqa: BLE001
             palautettu = False
-        if palautettu:
+        if palon_takia:
+            try:
+                if kirjaa_palo is not None:
+                    await kirjaa_palo()
+            except Exception:  # noqa: BLE001
+                pass
+            palautettu = lue_tila() == alkutila
+            tila["palautus"] = "palo"      # merkintä jää levylle: palautuksen hoitaa `yrita_palautusta`
+        elif palautettu:
             await poista_alkutila()
         else:
             tila["palautus"] = "yritetaan"   # merkintä jää levylle: vaihekoe_ha yrittää uudelleen, kun laite palaa
