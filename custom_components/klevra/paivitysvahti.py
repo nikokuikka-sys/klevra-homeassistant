@@ -228,6 +228,7 @@ def oikaise_oma(r: dict, kaytossa: str = LISAOSA_VERSIO, levylla=None) -> dict:
 
 def lue_rivit(hass, tulokset=None, levylla=None) -> list:
     """Kodin kaikki update-entiteetit riveiksi (rekisterit: alusta, laite, huone, laitteen entiteetit)."""
+    from . import autotiedot
     from .paivitapalatessa import estetty_paivitys
 
     er = dr = ar = None
@@ -240,7 +241,7 @@ def lue_rivit(hass, tulokset=None, levylla=None) -> list:
     rivit = []
     for st in hass.states.async_all():
         eid = st.entity_id
-        if not eid.startswith("update."):
+        if not eid.startswith("update.") or autotiedot.on_auton(hass, eid):      # 🚗 auton ohjelmistoa ei päivitetä Klevrasta
             continue
         alusta = laite = huone = None
         entiteetit = ()

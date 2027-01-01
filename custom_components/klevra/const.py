@@ -1089,6 +1089,8 @@ HALLINTA_KATALOGI = (
     "connectlife", "hisense_ac_plugin", "huawei_solar", "ocpp",
     # 💧 HALLINTA 62: LK / Quandify CubicSecure myLK-pilven kautta (HACS angoyd/ha-lksystems) [Niko 17.12.2026].
     "lksystems",
+    # 🚗 Polestar 2, 3 ja 4 (HACS kildahldev/unofficial-polestar-api): Klevraan vain lataustiedot, ei ohjausta (autotiedot.py).
+    "polestar",
 )
 
 # 🔴 HACS: VAIN NÄMÄ REPOT. HACS-integraatiot ovat yhteisön koodia, jota Home
@@ -1121,6 +1123,8 @@ HACS_KATALOGI = {
     # domain lksystems kuin angoyd: palvelin tarjoaa HALLINTA 87:stä alkaen haaraa ja vanhemmille angoydia. Angoyd jää, jotta
     # jo asennetut päivittyvät ja vanhan palvelimen pyynnöt toimivat.
     "R7media/klevra-lksystems": "lksystems",
+    # 🚗 Polestar (MIT, epävirallinen yhteisöintegraatio): manifestin domain ja config_flow tarkistettu reposta 1.1.2027.
+    "kildahldev/unofficial-polestar-api": "polestar",
 }
 
 # 🔴 SOVELLUKSET (Supervisor-lisäosat): vain Home Assistantin omat (core_*).

@@ -180,7 +180,7 @@ class LahiVirhe(Exception):
 def palvelu(entity_id: str, kyky: str, arvo):
     """(domain, palvelu, data) tai LahiVirhe. Puhdas: testattavissa ilman Home Assistantia."""
     eid = str(entity_id or "")
-    if "." not in eid or len(eid) > 255:
+    if len(eid) > 255 or re.fullmatch(r"[a-z_]+\.[a-z0-9_]+", eid) is None:
         raise LahiVirhe("laite_ei_kelpaa")
     dom = eid.split(".", 1)[0]
     if kyky not in SALLITUT or dom not in SALLITUT[kyky]:
@@ -412,8 +412,10 @@ def rekisteroi(hass, avain: LahiAvain):
                 return self.json({"ok": False, "syy": str(e)}, status_code=400)
             if h.states.get(eid) is None:
                 return self.json({"ok": False, "syy": "laitetta_ei_loydy"}, status_code=404)
-            from . import komentokonteksti, suojatut
+            from . import autotiedot, komentokonteksti, suojatut
 
+            if autotiedot.on_auton(h, eid):      # 🚗 auto on vain nähtävillä
+                return self.json({"ok": False, "syy": autotiedot.SYY}, status_code=409)
             if suojatut.estaa(h, eid, pal):      # 🧊 HALLINTA 127: kodinkoneen virtaa ei katkaista myöskään kotiverkossa
                 return self.json({"ok": False, "syy": suojatut.SYY}, status_code=409)
             if dom == "media_player":
@@ -462,7 +464,9 @@ def rekisteroi(hass, avain: LahiAvain):
                 lista = h.states.async_all(list(TILA_DOMAINIT))
             else:
                 lista = [t for t in (h.states.get(e) for e in idt) if t is not None]
-            sanakirja, katkaistu = tilat(lista)
+            from . import autotiedot
+
+            sanakirja, katkaistu = tilat([t for t in lista if not autotiedot.on_auton(h, t.entity_id)])
             from .const import LISAOSA_VERSIO
 
             return self.json({"ok": True, "versio": LISAOSA_VERSIO, "aika": datetime.now(timezone.utc).isoformat(timespec="seconds"),

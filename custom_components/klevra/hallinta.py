@@ -33,7 +33,7 @@ import logging
 import re
 import time
 
-from . import laiterekisteri
+from . import autotiedot, laiterekisteri, lomakesalaus
 from .laitetunnus import emo_id, laitekentta
 from .const import (
     VARMUUS_VIIMEISIN,
@@ -523,6 +523,14 @@ def tarkista_kentat(domain, nimi, tiedot):
     return "kentat_ei_kelpaa" if t else None
 
 
+_ENTITEETTI = re.compile(r"[a-z_]+\.[a-z0-9_]+")
+
+
+def kelpaa_tunnus(entiteetti) -> bool:
+    """Täsmälleen yksi entiteetti. Home Assistant hyväksyisi myös isot kirjaimet ja pilkulla erotellut tunnukset, joita tarkistukset eivät tunne."""
+    return isinstance(entiteetti, str) and _ENTITEETTI.fullmatch(entiteetti) is not None
+
+
 def tarkista_palvelu(entiteetti, palvelu, tiedot=None):
     """Kaksi porttia jokaiselle palvelukutsulle. (domain, nimi) tai (None, syy).
 
@@ -540,6 +548,8 @@ def tarkista_palvelu(entiteetti, palvelu, tiedot=None):
     palvelu = str(palvelu or "")
     if not entiteetti or "." not in palvelu or "." not in entiteetti:
         return None, "vaillinainen_komento"
+    if not kelpaa_tunnus(entiteetti):
+        return None, "entiteetti_ei_kelpaa"
     domain, nimi = palvelu.split(".", 1)
     if nimi not in SALLITUT.get(domain, set()):
         return None, "palvelu_ei_sallittu"
@@ -622,17 +632,32 @@ class Hallinta:
         if laske:
             KESKEN["n"] += 1
         try:
-            return await self._suorita(toiminto, tiedot)
+            return self._ilman_autoa(*await self._suorita(toiminto, tiedot))
         finally:
             if laske:
                 KESKEN["n"] -= 1
                 KESKEN["valmis"] = time.time()
+
+    def _ilman_autoa(self, ok, tulos):
+        """🚗 Auton rekisteri- ja valmistenumero eivät lähde kodista minkään toiminnon tuloksessa."""
+        try:
+            return ok, autotiedot.peita(autotiedot.peitto(self.hass), tulos)
+        except Exception as e:  # noqa: BLE001
+            _LOGGER.warning("Klevra: tulosta ei voitu lähettää (%s)", type(e).__name__)
+            return False, {"syy": "virhe"}
 
     async def _suorita(self, toiminto, tiedot):
         try:
             if toiminto not in HALLINTA_TOIMINNOT:
                 raise Hylatty("toiminto_ei_sallittu")
             tiedot = tiedot if isinstance(tiedot, dict) else {}
+            try:
+                tiedot = lomakesalaus.avaa(self.hass, toiminto, tiedot)
+            except lomakesalaus.EiAvaudu:
+                raise Hylatty("lomake_ei_avautunut") from None
+            tiedot = autotiedot.oikeat(self.hass, toiminto, tiedot)
+            if autotiedot.koskee(self.hass, toiminto, tiedot):
+                raise Hylatty(autotiedot.SYY)
             f = getattr(self, "_" + toiminto)
             return True, _json_turvallinen(await f(tiedot))
         except Hylatty as e:
@@ -996,6 +1021,8 @@ class Hallinta:
             raise Hylatty("syote_ei_kelpaa")
         if isinstance(syote, dict):
             syote = {str(k)[:60]: v for k, v in list(syote.items())[:40]}
+            if kesken.get("handler") == autotiedot.ALUSTA:
+                syote = autotiedot.lomakkeen_syote(self.hass, flow_id, syote)
         # ⏱ AIKARAJA (koti 10, 19.12.2026: LK:n myLK-kirjautuminen lomakkeen lähetyksessä roikkui, ja sovellus jäi odottamaan).
         # Integraation oma verkkokutsu voi jäädä ilman aikarajaa; flow perutaan, ettei se jää auki (single_config_entry estäisi uuden).
         import asyncio
@@ -1101,6 +1128,8 @@ class Hallinta:
         skeema = tulos.get("data_schema")
         if skeema is not None:
             ulos["kentat"] = self._kentat(skeema, k, f"{etu}.step.{vaihe}")
+        if domain == autotiedot.ALUSTA:
+            ulos = autotiedot.lomake(self.hass, tulos.get("flow_id"), ulos)
         return ulos
 
     def _kentat(self, skeema, k, polku):
