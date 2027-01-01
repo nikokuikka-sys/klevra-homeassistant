@@ -123,3 +123,44 @@ def matkat(ajot, koti, tyopaikka=None):
                 ulos.append({**nyk, "t1": a["t1"], "paluu": a["maaranpaa"], "ylaraja_km": round(nyk["km"] / 2, 1) if lenkki else nyk["km"]})
             nyk = None
     return ulos
+
+
+KOHDE_MAX = 80
+PAIVIA_MAX = 31
+
+
+def vastaus_tietue(matka, nyt, tyomatka, kohde=None, ateriat=0, etaisyys=None):
+    """Käyttäjän vastaus yhteen matkaan. ValueError, jos muoto ei kelpaa.
+    🔴 «Ei ollut työmatka» -vastaukseen ei tallenneta kohdetta, aterioita eikä etäisyyttä."""
+    if not isinstance(tyomatka, bool):
+        raise ValueError("vastaus_ei_kelpaa")
+    r = {"laji": "paivaraha", "matka": str(matka), "tyomatka": tyomatka, "aika": int(nyt)}
+    if not tyomatka:
+        return r
+    lista = ateriat if isinstance(ateriat, (list, tuple)) else [ateriat]
+    if len(lista) > PAIVIA_MAX or any(isinstance(x, bool) or not isinstance(x, int) or not 0 <= x <= 2 for x in lista):
+        raise ValueError("vastaus_ei_kelpaa")
+    if etaisyys is not None and not isinstance(etaisyys, bool):
+        raise ValueError("vastaus_ei_kelpaa")
+    r.update(kohde=" ".join(str(kohde or "").split())[:KOHDE_MAX] or None, ateriat=list(lista), etaisyys=etaisyys)
+    return r
+
+
+def kuun_paivarahat(ajot, vastaukset, koti, tyopaikka=None):
+    """Kuukauden ajot (ajokirja.kuun_vastaus → "ajot") ja käyttäjän vastaukset {matkan tunnus: vastaus_tietue} → työmatkaehdokkaat ehdotuksineen.
+    Matkan tunnus on sen ensimmäisen ajon tunnus. `yhteensa_eur` laskee vain matkat, jotka käyttäjä on itse vahvistanut työmatkoiksi ja joilla on euromäärä.
+    `paikat`: kuukauden ajojen tallennetut paikat, joista käyttäjä voi valita varsinaisen työpaikan (ei omien ajojen paikkoja: niitä ei ole)."""
+    ulos, summa = [], 0.0
+    for m in matkat(ajot, koti, tyopaikka):
+        tunnus = m["ajot"][0]
+        v = vastaukset.get(tunnus)
+        if v and v["tyomatka"] is False:
+            e = {"tila": "ei", "syy": "ei_tyomatka", "paivat": [], "eur": 0.0, "kesto_s": int(m["t1"] - m["t0"])}
+        else:
+            e = ehdotus(m["t0"], m["t1"], m["ylaraja_km"], ateriat=(v or {}).get("ateriat") or 0, etaisyys_vahvistettu=(v or {}).get("etaisyys"))
+        if v and v["tyomatka"] and e["tila"] == "ehdotus" and e["eur"] is not None:
+            summa += e["eur"]
+        ulos.append({"id": tunnus, "t0": m["t0"], "t1": m["t1"], "km": m["km"], "ylaraja_km": m["ylaraja_km"], "lahto": m["lahto"], "paluu": m["paluu"], "ajoja": len(m["ajot"]),
+                     "ehdotus": e, "vastaus": {k: v.get(k) for k in ("tyomatka", "kohde", "ateriat", "etaisyys", "aika")} if v else None})
+    paikat = sorted({p for a in ajot for p in (a.get("lahto"), a.get("maaranpaa")) if p and p != koti})
+    return {"matkat": ulos, "yhteensa_eur": round(summa, 2), "koti": koti, "tyopaikka": tyopaikka, "paikat": paikat}

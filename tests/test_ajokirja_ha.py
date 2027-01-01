@@ -296,7 +296,7 @@ def test_hallinnan_toiminnot_omistajan_rajaus_ja_vain_lukevat_rinnakkain():
     const = (JUURI / "const.py").read_text()
     hallinta = (JUURI / "hallinta.py").read_text()
     rinnakkain = (JUURI / "rinnakkain.py").read_text()
-    toiminnot = ("ajokirja_aseta", "ajokirja_tila", "ajokirja_kayttoon", "ajokirja_kuu", "ajokirja_merkitse", "ajokirja_lukitse", "ajokirja_poista", "ajokirja_paikat_kielto")
+    toiminnot = ("ajokirja_aseta", "ajokirja_tila", "ajokirja_kayttoon", "ajokirja_kuu", "ajokirja_merkitse", "ajokirja_lukitse", "ajokirja_poista", "ajokirja_paikat_kielto", "ajokirja_paivarahat", "ajokirja_paivaraha_vastaa")
     for t in toiminnot:
         assert f'    "{t}",' in const and f"    async def _{t}(self, " in hallinta
 
@@ -304,13 +304,14 @@ def test_hallinnan_toiminnot_omistajan_rajaus_ja_vain_lukevat_rinnakkain():
         alku = hallinta.index(f"    async def _{t}(self, ")
         return hallinta[alku:hallinta.index("\n    async def ", alku + 10)] if "\n    async def " in hallinta[alku + 10:alku + 3000] else hallinta[alku:alku + 1500]
 
-    for t in ("ajokirja_aseta", "ajokirja_kayttoon", "ajokirja_poista"):                 # ajohistorian asetus, käyttöönotto ja poisto: vain omistaja
+    for t in ("ajokirja_aseta", "ajokirja_kayttoon", "ajokirja_poista", "ajokirja_paivaraha_vastaa"):                 # ajohistorian asetus, käyttöönotto ja poisto: vain omistaja
         assert 'if self._koko_koti_estetty():\n            raise Hylatty("vain_omistaja")' in runko(t), t
     assert "_koko_koti_estetty" not in runko("ajokirja_paikat_kielto")                   # jäsenen oma oikeus: ei omistajan rajausta
     assert '"ajokirja",' in const[const.index("OMINAISUUDET = ("):const.index("\n)\n", const.index("OMINAISUUDET = ("))]   # palvelimen portti on nimetty ominaisuus, ei numero
     assert "self.jaettu(eid)" in runko("ajokirja_aseta")                                 # anturien pitää olla jaettu Klevraan
     luku = rinnakkain[rinnakkain.index("LUKUTOIMINNOT = frozenset({"):rinnakkain.index("})", rinnakkain.index("LUKUTOIMINNOT = frozenset({"))]
-    assert '"ajokirja_kuu"' in luku and '"ajokirja_tila"' in luku
+    assert '"ajokirja_kuu"' in luku and '"ajokirja_tila"' in luku and '"ajokirja_paivarahat"' in luku and '"ajokirja_paivaraha_vastaa"' not in luku
+    assert '"ajokirja_paivaraha",' in const[const.index("OMINAISUUDET = ("):const.index("\n)\n", const.index("OMINAISUUDET = ("))]
     for t in ("ajokirja_aseta", "ajokirja_kayttoon", "ajokirja_merkitse", "ajokirja_lukitse", "ajokirja_poista", "ajokirja_paikat_kielto"):
         assert f'"{t}"' not in luku                                                      # muuttavat eivät kuulu rinnakkain ajettaviin
     kerros = (JUURI / "ajokirja_ha.py").read_text()
@@ -348,3 +349,36 @@ def test_jasenen_kielto_paikoille_vaikuttaa_heti_eika_omistaja_kumoa(tmp_path, m
     rivit = _rivit(tmp_path)
     assert [r["p"] for r in rivit] == ["home", None, None, None, "home", "Honkala"]      # kiellon aikana ei yhtään paikkaa levylle
     assert A not in json.dumps(rivit) and "kielto" in json.dumps(VARASTOT)               # tiiviste vain asetuksissa, ei kirjan riveillä
+
+
+def test_paivarahat_vain_kaytossa_olevasta_kirjasta_ja_vastaus_tallentuu_kirjaan(tmp_path, monkeypatch):
+    VARASTOT.clear()
+    hass, kello = Hass(tmp_path), [T]
+
+    async def kulku():
+        k = await _kirja(hass, kello, monkeypatch)
+        await k.aseta({"autot": [AUTO]})
+        await _paiva(k, kello)
+        with pytest.raises(H.KirjaVirhe, match="kirja_ei_kaytossa"):
+            await k.paivarahat({"auto": "auto1", "kuukausi": "2026-12"})                 # ilman käyttöönottoa ei matkoja kenellekään
+        await k.kayttoon({"auto": "auto1", "alkaen": "2026-12"})
+        eka = await k.paivarahat({"auto": "auto1", "kuukausi": "2026-12"})
+        with pytest.raises(H.KirjaVirhe, match="matkaa_ei_loydy"):
+            await k.paivaraha_vastaa({"auto": "auto1", "kuukausi": "2026-12", "matka": "eiole", "tyomatka": True})
+        with pytest.raises(H.KirjaVirhe, match="vastaus_ei_kelpaa"):
+            await k.paivaraha_vastaa({"auto": "auto1", "kuukausi": "2026-12", "matka": eka["matkat"][0]["id"], "tyomatka": True, "ateriat": [5]})
+        with pytest.raises(H.KirjaVirhe, match="tyopaikka_ei_kelpaa"):
+            await k.paivaraha_vastaa({"auto": "auto1", "kuukausi": "2026-12", "tyopaikka": "home"})
+        ensin = await k.paivaraha_vastaa({"auto": "auto1", "kuukausi": "2026-12", "matka": eka["matkat"][0]["id"], "tyomatka": True, "kohde": "Asiakas"})
+        assert ensin["matkat"][0]["vastaus"]["kohde"] == "Asiakas"
+        toka = await k.paivaraha_vastaa({"auto": "auto1", "kuukausi": "2026-12", "matka": eka["matkat"][0]["id"], "tyomatka": False, "kohde": "Ei tallennu"})
+        kolmas = await k.paivaraha_vastaa({"auto": "auto1", "kuukausi": "2026-12", "tyopaikka": "Honkala"})
+        return eka, toka, kolmas
+
+    eka, toka, kolmas = aja(kulku())
+    assert len(eka["matkat"]) == 1 and eka["matkat"][0]["ajoja"] == 2 and eka["matkat"][0]["km"] == 48.0 and eka["matkat"][0]["ylaraja_km"] == 24.0
+    assert eka["matkat"][0]["ehdotus"]["syy"] == "alle_6_h" and eka["matkat"][0]["vastaus"] is None and eka["paikat"] == ["Honkala"] and eka["tyopaikka"] is None
+    assert toka["matkat"][0]["vastaus"]["tyomatka"] is False and toka["matkat"][0]["vastaus"]["kohde"] is None and toka["matkat"][0]["ehdotus"]["syy"] == "ei_tyomatka"
+    assert kolmas["tyopaikka"] == "Honkala" and kolmas["matkat"] == []                   # kodin ja varsinaisen työpaikan väliset ajot eivät ole työmatka
+    kirja = [json.loads(r) for r in (tmp_path / "klevra_ajokirja" / "auto1" / "kirja.jsonl").read_text().splitlines()]
+    assert [r["laji"] for r in kirja] == ["kaytto", "paivaraha", "paivaraha", "tyopaikka"] and "Ei tallennu" not in json.dumps(kirja)

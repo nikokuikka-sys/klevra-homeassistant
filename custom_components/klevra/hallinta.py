@@ -3355,6 +3355,16 @@ class Hallinta:
         """Kuukauden lukitus tai avaus korjattavaksi."""
         return {"ajokirja_kuu": await self._ajokirja_tee(lambda o: o.lukitse(tiedot))}
 
+    async def _ajokirja_paivarahat(self, tiedot):
+        """💶 Päivärahaehdotukset kuukauden ajoista. Vain luku."""
+        return {"ajokirja_paivarahat": await self._ajokirja_tee(lambda o: o.paivarahat(tiedot))}
+
+    async def _ajokirja_paivaraha_vastaa(self, tiedot):
+        """💶 Käyttäjän vastaus päivärahaehdotukseen tai varsinaisen työpaikan merkintä. Vain omistaja."""
+        if self._koko_koti_estetty():
+            raise Hylatty("vain_omistaja")
+        return {"ajokirja_paivarahat": await self._ajokirja_tee(lambda o: o.paivaraha_vastaa(tiedot))}
+
     async def _ajokirja_paikat_kielto(self, tiedot):
         """Kodin jäsen kieltää paikkojen tallennuksen autolle tai purkaa oman kieltonsa. Ei omistajan rajausta: tämä on jäsenen oma oikeus."""
         return {"ajokirja_paikat_kielto": await self._ajokirja_tee(lambda o: o.paikat_kielto(tiedot))}

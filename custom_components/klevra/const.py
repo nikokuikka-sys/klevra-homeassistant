@@ -273,6 +273,7 @@ OMINAISUUDET = (
     "kuorma_katko",     # kuormanhallinnan asetukset eivät vanhene, kun palvelimesta ei kuulu; palvelun klevra.kuorma_pois (varattu numero 141)
     "kuorma_kello",     # kuorma_hallinta hyväksytään, vaikka laitteen kello on edellä (`kello_epaselva`)
     "vahti_viat",       # vahtilistan `viat`: laite, joka ei ole säännön mukaisessa tilassa tai ei vastaa
+    "ajokirja_paivaraha",   # ajokirja_paivarahat, ajokirja_paivaraha_vastaa: päivärahaehdotus ajokirjan ajoista (paivaraha.py)
     "ajokirja",         # ajokirja_aseta, _tila, _kayttoon, _kuu, _merkitse, _lukitse, _poista, _paikat_kielto: matkamittarin lukemat kotona (varattu numero 144)
 )
 HUONEEN_VALOT_OHITA_MAX = 50   # huoneen_valot: Varttivahdin ohitettavien valojen enimmäismäärä
@@ -939,6 +940,8 @@ HALLINTA_TOIMINNOT = (
     "ajokirja_merkitse",        # {auto, kuukausi, ajo, tyyppi: tyo|oma, tarkoitus?, lahto?, maaranpaa?, reitti?, muu_kuljettaja?} → kuun vastaus; aiempi merkintä säilyy; oman ajon paikat poistetaan
     "ajokirja_lukitse",         # {auto, kuukausi} | {auto, kuukausi, avaa: true} → kuun vastaus; lukko vaatii päättyneen kuukauden ja jokaisen ajon merkittynä
     "ajokirja_paikat_kielto",   # {auto, antaja: hex 16–64, kielto: bool} → {auto, paikat}; kodin jäsen kieltää paikkojen tallennuksen; vain sama antaja voi purkaa oman kieltonsa
+    "ajokirja_paivarahat",      # 💶 {auto, kuukausi} → {matkat [{id, t0, t1, km, ylaraja_km, lahto, paluu, ehdotus, vastaus}], yhteensa_eur, tyopaikka, paikat}; ominaisuus ajokirja_paivaraha; ehdotus, ei päätös
+    "ajokirja_paivaraha_vastaa",  # 💶 {auto, kuukausi, matka, tyomatka, kohde?, ateriat?, etaisyys?} | {auto, kuukausi, tyopaikka: nimi|null} → kuukauden päivärahat; vain omistaja
     "ajokirja_poista",          # {auto, kirja?: true} → {poistettu}; «Poista kertyneet»; vain omistaja; käytössä oleva kirja poistuu vain, kun kirja: true
     "sauna_aseta",         # {paalla?, anturi?, tavoite?: 50–90, kuulutukset?: {alku?, yleensa?, viisi?, yksi?, lammin?}} → {sauna}
     "sauna_puhuja",        # {puhuja: klevra|koti, vahvistettu?} → {sauna}; klevra kytkee kodin oman puhuvan automaation pois, koti palauttaa sen

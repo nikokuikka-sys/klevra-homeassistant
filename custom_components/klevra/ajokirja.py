@@ -190,7 +190,7 @@ def merkinta_tietue(ajo_id, kk, tyyppi, nyt, tarkoitus=None, lahto=None, maaranp
 
 def kokoa_kirja(tietueet):
     """Kirjan tietueet (aikajärjestys = tiedoston järjestys) → {"alkaen", "merkinnat": {ajo: {…uusin, "aiemmat": n}}, "lukot": {kk: {...}}, "paikat_kielto"}."""
-    k = {"alkaen": None, "merkinnat": {}, "lukot": {}}
+    k = {"alkaen": None, "merkinnat": {}, "lukot": {}, "paivarahat": {}, "tyopaikka": None}
     for r in tietueet:
         laji = r.get("laji")
         if laji == "kaytto":
@@ -202,6 +202,10 @@ def kokoa_kirja(tietueet):
             k["lukot"][r["kk"]] = {"versio": r["versio"], "tarkiste": r["tarkiste"], "aika": r["aika"], "auki": False}
         elif laji == "avaus" and r.get("kk") in k["lukot"]:
             k["lukot"][r["kk"]]["auki"] = True
+        elif laji == "paivaraha":       # 💶 käyttäjän vastaus päivärahaehdotukseen (paivaraha.py): uusin voittaa
+            k["paivarahat"][r["matka"]] = r
+        elif laji == "tyopaikka":       # käyttäjän itse merkitsemä varsinainen työpaikka (tallennettu paikka) tai None
+            k["tyopaikka"] = r.get("paikka")
     return k
 
 
@@ -263,6 +267,7 @@ def kuun_vastaus(rivit, kirja, kk, nyt):
         "ajoja": maara, "paattynyt": nyt >= loppu,
         "lukittu": bool(lukko) and not lukko["auki"] and lukko["tarkiste"] == nykyinen,
         "versio": lukko["versio"] if lukko else 0, "tarkiste": lukko["tarkiste"] if lukko else None,
+        "lukittu_aika": lukko["aika"] if lukko else None,
         "lukko_vanhentunut": bool(lukko) and not lukko["auki"] and lukko["tarkiste"] != nykyinen,
     }
 

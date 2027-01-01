@@ -168,7 +168,7 @@ def test_lukitus_vaatii_paattyneen_kuun_ja_merkinnat_ja_tarkiste_seuraa_muutoksi
     assert lukko["versio"] == 1 and len(lukko["tarkiste"]) == 12                          # aukko saa jäädä: se näkyy raportissa
     k2 = kirja("2026-12", *m, lukko)
     v2 = K.kuun_vastaus(rivit, k2, "2026-12", T + 41 * 86400)
-    assert v2["lukittu"] and v2["versio"] == 1 and v2["tarkiste"] == lukko["tarkiste"] and not v2["lukko_vanhentunut"]
+    assert v2["lukittu"] and v2["versio"] == 1 and v2["tarkiste"] == lukko["tarkiste"] and not v2["lukko_vanhentunut"] and v2["lukittu_aika"] == lukko["aika"]
     with pytest.raises(ValueError, match="jo_lukittu"):
         K.lukitse(v2, k2, "2026-12", T + 41 * 86400)
     # avaus ja uusi merkintä: uusi lukitus on versio 2 ja eri tarkiste

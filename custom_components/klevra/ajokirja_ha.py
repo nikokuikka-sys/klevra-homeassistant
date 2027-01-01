@@ -25,6 +25,7 @@ from . import ajokirja as K
 
 _LOGGER = logging.getLogger(__name__)
 KIRJA_AVAIN = "klevra_ajokirja"
+KOTI_PAIKKA = "home"   # Home Assistantin kotialueen tila sijaintiseuraimessa
 KANSIO = "klevra_ajokirja"
 TUNNUS_RE = re.compile(r"^[a-z0-9_]{1,40}$")
 MITTARI_RE = re.compile(r"^sensor\.[a-z0-9_]{1,200}$")
@@ -342,6 +343,39 @@ class AjoKirja:
                 raise KirjaVirhe(str(e)) from None
         await self._ajo(self._lisaa_sync, auto, "kirja", [r])
         return await self.kuu({"auto": auto, "kuukausi": kk})
+
+    async def paivarahat(self, tiedot):
+        """💶 {auto, kuukausi} → paivaraha.kuun_paivarahat: työmatkaehdokkaat, ehdotus ja käyttäjän vastaukset. Vain käytössä olevasta kirjasta.
+        Ehdotus lasketaan joka kerta ajoista: kotiin tallentuu vain käyttäjän vastaus."""
+        from . import paivaraha as P
+        auto, kk = self._auto(tiedot), self._kk(tiedot)
+        kirja = await self._kirja(auto)
+        v = K.kuun_vastaus(await self._rivit(auto, kk), kirja, kk, time.time())
+        if not v.get("kaytossa"):
+            raise KirjaVirhe("kirja_ei_kaytossa")
+        return {"auto": auto, "kuukausi": kk, **P.kuun_paivarahat(v["ajot"], kirja["paivarahat"], KOTI_PAIKKA, kirja["tyopaikka"])}
+
+    async def paivaraha_vastaa(self, tiedot):
+        """💶 {auto, kuukausi, matka, tyomatka: bool, kohde?, ateriat?: [0–2 matkavuorokausittain], etaisyys?: bool} tallentaa käyttäjän vastauksen.
+        {auto, kuukausi, tyopaikka: "paikan nimi" | null} merkitsee tai poistaa varsinaisen työpaikan. Palauttaa kuukauden päivärahat."""
+        from . import paivaraha as P
+        nykyinen = await self.paivarahat(tiedot)
+        auto, nyt = nykyinen["auto"], time.time()
+        if "tyopaikka" in (tiedot or {}):
+            paikka = K.paikka_tilasta(tiedot["tyopaikka"]) if tiedot["tyopaikka"] is not None else None
+            if tiedot["tyopaikka"] is not None and (paikka is None or paikka == KOTI_PAIKKA):
+                raise KirjaVirhe("tyopaikka_ei_kelpaa")
+            r = {"laji": "tyopaikka", "paikka": paikka, "aika": int(nyt)}
+        else:
+            matka = str(tiedot.get("matka") or "")
+            if matka not in {m["id"] for m in nykyinen["matkat"]}:
+                raise KirjaVirhe("matkaa_ei_loydy")
+            try:
+                r = P.vastaus_tietue(matka, nyt, tiedot.get("tyomatka"), kohde=tiedot.get("kohde"), ateriat=tiedot.get("ateriat", 0), etaisyys=tiedot.get("etaisyys"))
+            except ValueError as e:
+                raise KirjaVirhe(str(e)) from None
+        await self._ajo(self._lisaa_sync, auto, "kirja", [r])
+        return await self.paivarahat(tiedot)
 
     async def paikat_kielto(self, tiedot):
         """{auto, antaja, kielto: true|false}: kodin jäsen kieltää paikkojen tallennuksen tälle autolle tai purkaa OMAN kieltonsa. `antaja` on palvelimen

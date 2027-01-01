@@ -95,3 +95,37 @@ def test_matkat_oma_ajo_katkaisee_ja_palaamaton_ei_ole_ehdokas():
             _ajo(5, 3000, 3060, 40.0, "home", None)]                                                  # ei vielä palannut
     assert [x["ajot"] for x in P.matkat(ajot, "home")] == [["a3", "a4"]]
     assert P.matkat(ajot, None) == []                                            # ilman tallennettua kotia ei ehdokkaita
+
+
+def _lenkki(t0, h, km=120.0, koti="home", kohde="Honkala", tunnus="a1"):
+    return [{"id": tunnus, "t0": t0, "t1": t0 + H, "km": km / 2, "lahto": koti, "maaranpaa": kohde, "tyyppi": None},
+            {"id": tunnus + "b", "t0": t0 + h * H - H, "t1": t0 + h * H, "km": km / 2, "lahto": kohde, "maaranpaa": koti, "tyyppi": None}]
+
+
+def test_vastaus_tietue_ei_tyomatkaan_ei_tallenna_kohdetta():
+    ei = P.vastaus_tietue("a1", T26, False, kohde="Asiakas", ateriat=[2], etaisyys=True)
+    assert ei == {"laji": "paivaraha", "matka": "a1", "tyomatka": False, "aika": T26}
+    on = P.vastaus_tietue("a1", T26, True, kohde="  Asiakas \n Oy ", ateriat=2)
+    assert on["kohde"] == "Asiakas Oy" and on["ateriat"] == [2] and on["etaisyys"] is None
+    for huono in (dict(tyomatka="kyllä"), dict(tyomatka=True, ateriat=[3]), dict(tyomatka=True, ateriat=[True]), dict(tyomatka=True, ateriat=[0] * 32), dict(tyomatka=True, etaisyys="ok")):
+        try:
+            P.vastaus_tietue("a1", T26, **huono)
+        except ValueError:
+            continue
+        raise AssertionError(huono)
+
+
+def test_kuun_paivarahat_summa_vain_vahvistetuista_ja_vastaus_muuttaa_ehdotusta():
+    ajot = _lenkki(T26, 11) + _lenkki(T26 + 48 * H, 11, tunnus="b1") + _lenkki(T26 + 96 * H, 11, km=50.0, tunnus="c1")
+    ilman = P.kuun_paivarahat(ajot, {}, "home")
+    assert [m["id"] for m in ilman["matkat"]] == ["a1", "b1", "c1"] and ilman["yhteensa_eur"] == 0.0           # ehdotus ei ole vielä summa: käyttäjä ei ole vahvistanut
+    assert ilman["matkat"][0]["ehdotus"]["eur"] == 54.0 and ilman["matkat"][0]["vastaus"] is None
+    assert ilman["matkat"][2]["ehdotus"]["tila"] == "tarkista_etaisyys" and ilman["paikat"] == ["Honkala"]     # koti ei ole työpaikkaehdokas
+    v = {"a1": P.vastaus_tietue("a1", T26, True, kohde="Asiakas", ateriat=[2]), "b1": P.vastaus_tietue("b1", T26, False),
+         "c1": P.vastaus_tietue("c1", T26, True, etaisyys=True)}
+    kanssa = P.kuun_paivarahat(ajot, v, "home")
+    assert kanssa["matkat"][0]["ehdotus"]["eur"] == 27.0 and kanssa["matkat"][0]["vastaus"]["kohde"] == "Asiakas"   # kaksi ilmaista ateriaa puolittaa
+    assert kanssa["matkat"][1]["ehdotus"] == {"tila": "ei", "syy": "ei_tyomatka", "paivat": [], "eur": 0.0, "kesto_s": 11 * H}
+    assert kanssa["matkat"][2]["ehdotus"]["tila"] == "ehdotus" and kanssa["yhteensa_eur"] == 27.0 + 54.0
+    assert P.kuun_paivarahat(ajot, {"c1": P.vastaus_tietue("c1", T26, True, etaisyys=False)}, "home")["matkat"][2]["ehdotus"]["syy"] == "alle_15_km"
+    assert [m["id"] for m in P.kuun_paivarahat(ajot, {}, "home", "Honkala")["matkat"]] == []                   # kodin ja varsinaisen työpaikan väli ei ole työmatka
