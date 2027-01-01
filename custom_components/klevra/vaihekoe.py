@@ -52,6 +52,7 @@ _ESTOT = (
     ("sahko", r"p[aä][aä]kytk|p[aä][aä]virta|p[aä][aä]sulak|keskus|main.?switch|mains|kontaktor|contactor|invertter|inverter|akku|battery|aurinko|solar|generaattor|varavoima"),
     ("ilmanvaihto", r"ilmanvaih|iv.?kone|ventilat|huippuimur|radon"),
     ("elava", r"akvaario|terraario|aquarium|terrarium|hautomo|kasvihuone|greenhouse"),
+    ("palovaara", r"liesi|hella|uuni|stove|cooktop|grill|friteer|fryer|silitys|\biron\b|juotin|kolvi|kynttil|takka"),
 )
 _ALUE_ESTO = {"climate": "lammitys", "water_heater": "varaaja", "lock": "turva", "alarm_control_panel": "turva", "camera": "turva", "cover": "turva", "valve": "vesi",
               "fan": "ilmanvaihto", "group": "ryhma"}
@@ -65,9 +66,10 @@ def esto(entity_id: str, nimi: str = "", laiteluokka: str = "", *, merkitty: boo
         return _ALUE_ESTO.get(alue, "ei_ohjattava")
     if ryhma:
         return "ryhma"
-    teksti = f"{entity_id} {nimi} {laiteluokka}".lower().replace("_", " ")
+    # 🔴 ä, ö ja å → a ja o, ja sanaraja ASCII-säännöillä: sama tulos kuin palvelimen JavaScriptissä (yhteinen aineisto tests/aineisto/koe-esto.json).
+    teksti = f"{entity_id} {nimi} {laiteluokka}".lower().replace("ä", "a").replace("å", "a").replace("ö", "o").replace("_", " ")
     for syy, kuvio in _ESTOT:
-        if re.search(kuvio, teksti):
+        if re.search(kuvio, teksti, re.ASCII):
             return syy
     if alue in MERKITTAVAT_ALUEET and merkitty is not True:
         return "ei_merkitty"

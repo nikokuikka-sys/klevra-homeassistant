@@ -1,0 +1,4077 @@
+{
+"kuvaus": "Ohjatun kokeen salliva lista ja kieltolista: sama aineisto lisäosalle (vaihekoe.esto) ja palvelimelle (vaiheet.koeEsto). Tehty lisäosan toteutuksesta.",
+"tapaukset": [
+{
+"id": "light.x1",
+"nimi": "",
+"luokka": "",
+"merkitty": false,
+"ryhma": false,
+"esto": null
+},
+{
+"id": "switch.x1",
+"nimi": "",
+"luokka": "",
+"merkitty": false,
+"ryhma": false,
+"esto": "ei_merkitty"
+},
+{
+"id": "switch.x1",
+"nimi": "",
+"luokka": "",
+"merkitty": true,
+"ryhma": false,
+"esto": null
+},
+{
+"id": "input_boolean.x1",
+"nimi": "",
+"luokka": "",
+"merkitty": false,
+"ryhma": false,
+"esto": "ei_merkitty"
+},
+{
+"id": "input_boolean.x1",
+"nimi": "",
+"luokka": "",
+"merkitty": true,
+"ryhma": false,
+"esto": null
+},
+{
+"id": "light.x1",
+"nimi": "Olohuoneen kattovalo",
+"luokka": "",
+"merkitty": false,
+"ryhma": false,
+"esto": null
+},
+{
+"id": "switch.x1",
+"nimi": "Olohuoneen kattovalo",
+"luokka": "",
+"merkitty": false,
+"ryhma": false,
+"esto": "ei_merkitty"
+},
+{
+"id": "switch.x1",
+"nimi": "Olohuoneen kattovalo",
+"luokka": "",
+"merkitty": true,
+"ryhma": false,
+"esto": null
+},
+{
+"id": "input_boolean.x1",
+"nimi": "Olohuoneen kattovalo",
+"luokka": "",
+"merkitty": false,
+"ryhma": false,
+"esto": "ei_merkitty"
+},
+{
+"id": "input_boolean.x1",
+"nimi": "Olohuoneen kattovalo",
+"luokka": "",
+"merkitty": true,
+"ryhma": false,
+"esto": null
+},
+{
+"id": "light.x1",
+"nimi": "Keittiön työtaso",
+"luokka": "",
+"merkitty": false,
+"ryhma": false,
+"esto": null
+},
+{
+"id": "switch.x1",
+"nimi": "Keittiön työtaso",
+"luokka": "",
+"merkitty": false,
+"ryhma": false,
+"esto": "ei_merkitty"
+},
+{
+"id": "switch.x1",
+"nimi": "Keittiön työtaso",
+"luokka": "",
+"merkitty": true,
+"ryhma": false,
+"esto": null
+},
+{
+"id": "input_boolean.x1",
+"nimi": "Keittiön työtaso",
+"luokka": "",
+"merkitty": false,
+"ryhma": false,
+"esto": "ei_merkitty"
+},
+{
+"id": "input_boolean.x1",
+"nimi": "Keittiön työtaso",
+"luokka": "",
+"merkitty": true,
+"ryhma": false,
+"esto": null
+},
+{
+"id": "light.x1",
+"nimi": "Makuuhuone",
+"luokka": "",
+"merkitty": false,
+"ryhma": false,
+"esto": null
+},
+{
+"id": "switch.x1",
+"nimi": "Makuuhuone",
+"luokka": "",
+"merkitty": false,
+"ryhma": false,
+"esto": "ei_merkitty"
+},
+{
+"id": "switch.x1",
+"nimi": "Makuuhuone",
+"luokka": "",
+"merkitty": true,
+"ryhma": false,
+"esto": null
+},
+{
+"id": "input_boolean.x1",
+"nimi": "Makuuhuone",
+"luokka": "",
+"merkitty": false,
+"ryhma": false,
+"esto": "ei_merkitty"
+},
+{
+"id": "input_boolean.x1",
+"nimi": "Makuuhuone",
+"luokka": "",
+"merkitty": true,
+"ryhma": false,
+"esto": null
+},
+{
+"id": "light.x1",
+"nimi": "Jalkalamppu",
+"luokka": "",
+"merkitty": false,
+"ryhma": false,
+"esto": null
+},
+{
+"id": "switch.x1",
+"nimi": "Jalkalamppu",
+"luokka": "",
+"merkitty": false,
+"ryhma": false,
+"esto": "ei_merkitty"
+},
+{
+"id": "switch.x1",
+"nimi": "Jalkalamppu",
+"luokka": "",
+"merkitty": true,
+"ryhma": false,
+"esto": null
+},
+{
+"id": "input_boolean.x1",
+"nimi": "Jalkalamppu",
+"luokka": "",
+"merkitty": false,
+"ryhma": false,
+"esto": "ei_merkitty"
+},
+{
+"id": "input_boolean.x1",
+"nimi": "Jalkalamppu",
+"luokka": "",
+"merkitty": true,
+"ryhma": false,
+"esto": null
+},
+{
+"id": "light.x1",
+"nimi": "Eteinen",
+"luokka": "",
+"merkitty": false,
+"ryhma": false,
+"esto": null
+},
+{
+"id": "switch.x1",
+"nimi": "Eteinen",
+"luokka": "",
+"merkitty": false,
+"ryhma": false,
+"esto": "ei_merkitty"
+},
+{
+"id": "switch.x1",
+"nimi": "Eteinen",
+"luokka": "",
+"merkitty": true,
+"ryhma": false,
+"esto": null
+},
+{
+"id": "input_boolean.x1",
+"nimi": "Eteinen",
+"luokka": "",
+"merkitty": false,
+"ryhma": false,
+"esto": "ei_merkitty"
+},
+{
+"id": "input_boolean.x1",
+"nimi": "Eteinen",
+"luokka": "",
+"merkitty": true,
+"ryhma": false,
+"esto": null
+},
+{
+"id": "light.x1",
+"nimi": "Kahvinkeitin",
+"luokka": "",
+"merkitty": false,
+"ryhma": false,
+"esto": null
+},
+{
+"id": "switch.x1",
+"nimi": "Kahvinkeitin",
+"luokka": "",
+"merkitty": false,
+"ryhma": false,
+"esto": "ei_merkitty"
+},
+{
+"id": "switch.x1",
+"nimi": "Kahvinkeitin",
+"luokka": "",
+"merkitty": true,
+"ryhma": false,
+"esto": null
+},
+{
+"id": "input_boolean.x1",
+"nimi": "Kahvinkeitin",
+"luokka": "",
+"merkitty": false,
+"ryhma": false,
+"esto": "ei_merkitty"
+},
+{
+"id": "input_boolean.x1",
+"nimi": "Kahvinkeitin",
+"luokka": "",
+"merkitty": true,
+"ryhma": false,
+"esto": null
+},
+{
+"id": "light.x1",
+"nimi": "Televisio",
+"luokka": "",
+"merkitty": false,
+"ryhma": false,
+"esto": null
+},
+{
+"id": "switch.x1",
+"nimi": "Televisio",
+"luokka": "",
+"merkitty": false,
+"ryhma": false,
+"esto": "ei_merkitty"
+},
+{
+"id": "switch.x1",
+"nimi": "Televisio",
+"luokka": "",
+"merkitty": true,
+"ryhma": false,
+"esto": null
+},
+{
+"id": "input_boolean.x1",
+"nimi": "Televisio",
+"luokka": "",
+"merkitty": false,
+"ryhma": false,
+"esto": "ei_merkitty"
+},
+{
+"id": "input_boolean.x1",
+"nimi": "Televisio",
+"luokka": "",
+"merkitty": true,
+"ryhma": false,
+"esto": null
+},
+{
+"id": "light.x1",
+"nimi": "Silitysrauta",
+"luokka": "",
+"merkitty": false,
+"ryhma": false,
+"esto": "palovaara"
+},
+{
+"id": "switch.x1",
+"nimi": "Silitysrauta",
+"luokka": "",
+"merkitty": false,
+"ryhma": false,
+"esto": "palovaara"
+},
+{
+"id": "switch.x1",
+"nimi": "Silitysrauta",
+"luokka": "",
+"merkitty": true,
+"ryhma": false,
+"esto": "palovaara"
+},
+{
+"id": "input_boolean.x1",
+"nimi": "Silitysrauta",
+"luokka": "",
+"merkitty": false,
+"ryhma": false,
+"esto": "palovaara"
+},
+{
+"id": "input_boolean.x1",
+"nimi": "Silitysrauta",
+"luokka": "",
+"merkitty": true,
+"ryhma": false,
+"esto": "palovaara"
+},
+{
+"id": "light.x1",
+"nimi": "Pesukone",
+"luokka": "",
+"merkitty": false,
+"ryhma": false,
+"esto": null
+},
+{
+"id": "switch.x1",
+"nimi": "Pesukone",
+"luokka": "",
+"merkitty": false,
+"ryhma": false,
+"esto": "ei_merkitty"
+},
+{
+"id": "switch.x1",
+"nimi": "Pesukone",
+"luokka": "",
+"merkitty": true,
+"ryhma": false,
+"esto": null
+},
+{
+"id": "input_boolean.x1",
+"nimi": "Pesukone",
+"luokka": "",
+"merkitty": false,
+"ryhma": false,
+"esto": "ei_merkitty"
+},
+{
+"id": "input_boolean.x1",
+"nimi": "Pesukone",
+"luokka": "",
+"merkitty": true,
+"ryhma": false,
+"esto": null
+},
+{
+"id": "light.x1",
+"nimi": "Kuivausrumpu",
+"luokka": "",
+"merkitty": false,
+"ryhma": false,
+"esto": null
+},
+{
+"id": "switch.x1",
+"nimi": "Kuivausrumpu",
+"luokka": "",
+"merkitty": false,
+"ryhma": false,
+"esto": "ei_merkitty"
+},
+{
+"id": "switch.x1",
+"nimi": "Kuivausrumpu",
+"luokka": "",
+"merkitty": true,
+"ryhma": false,
+"esto": null
+},
+{
+"id": "input_boolean.x1",
+"nimi": "Kuivausrumpu",
+"luokka": "",
+"merkitty": false,
+"ryhma": false,
+"esto": "ei_merkitty"
+},
+{
+"id": "input_boolean.x1",
+"nimi": "Kuivausrumpu",
+"luokka": "",
+"merkitty": true,
+"ryhma": false,
+"esto": null
+},
+{
+"id": "light.x1",
+"nimi": "Astianpesukone",
+"luokka": "",
+"merkitty": false,
+"ryhma": false,
+"esto": null
+},
+{
+"id": "switch.x1",
+"nimi": "Astianpesukone",
+"luokka": "",
+"merkitty": false,
+"ryhma": false,
+"esto": "ei_merkitty"
+},
+{
+"id": "switch.x1",
+"nimi": "Astianpesukone",
+"luokka": "",
+"merkitty": true,
+"ryhma": false,
+"esto": null
+},
+{
+"id": "input_boolean.x1",
+"nimi": "Astianpesukone",
+"luokka": "",
+"merkitty": false,
+"ryhma": false,
+"esto": "ei_merkitty"
+},
+{
+"id": "input_boolean.x1",
+"nimi": "Astianpesukone",
+"luokka": "",
+"merkitty": true,
+"ryhma": false,
+"esto": null
+},
+{
+"id": "light.x1",
+"nimi": "Kiertovesipumpun rele",
+"luokka": "",
+"merkitty": false,
+"ryhma": false,
+"esto": "pumppu"
+},
+{
+"id": "switch.x1",
+"nimi": "Kiertovesipumpun rele",
+"luokka": "",
+"merkitty": false,
+"ryhma": false,
+"esto": "pumppu"
+},
+{
+"id": "switch.x1",
+"nimi": "Kiertovesipumpun rele",
+"luokka": "",
+"merkitty": true,
+"ryhma": false,
+"esto": "pumppu"
+},
+{
+"id": "input_boolean.x1",
+"nimi": "Kiertovesipumpun rele",
+"luokka": "",
+"merkitty": false,
+"ryhma": false,
+"esto": "pumppu"
+},
+{
+"id": "input_boolean.x1",
+"nimi": "Kiertovesipumpun rele",
+"luokka": "",
+"merkitty": true,
+"ryhma": false,
+"esto": "pumppu"
+},
+{
+"id": "light.x1",
+"nimi": "Pumpun rele",
+"luokka": "",
+"merkitty": false,
+"ryhma": false,
+"esto": "pumppu"
+},
+{
+"id": "switch.x1",
+"nimi": "Pumpun rele",
+"luokka": "",
+"merkitty": false,
+"ryhma": false,
+"esto": "pumppu"
+},
+{
+"id": "switch.x1",
+"nimi": "Pumpun rele",
+"luokka": "",
+"merkitty": true,
+"ryhma": false,
+"esto": "pumppu"
+},
+{
+"id": "input_boolean.x1",
+"nimi": "Pumpun rele",
+"luokka": "",
+"merkitty": false,
+"ryhma": false,
+"esto": "pumppu"
+},
+{
+"id": "input_boolean.x1",
+"nimi": "Pumpun rele",
+"luokka": "",
+"merkitty": true,
+"ryhma": false,
+"esto": "pumppu"
+},
+{
+"id": "light.x1",
+"nimi": "Lämpökaapeli räystäs",
+"luokka": "",
+"merkitty": false,
+"ryhma": false,
+"esto": "lammitys"
+},
+{
+"id": "switch.x1",
+"nimi": "Lämpökaapeli räystäs",
+"luokka": "",
+"merkitty": false,
+"ryhma": false,
+"esto": "lammitys"
+},
+{
+"id": "switch.x1",
+"nimi": "Lämpökaapeli räystäs",
+"luokka": "",
+"merkitty": true,
+"ryhma": false,
+"esto": "lammitys"
+},
+{
+"id": "input_boolean.x1",
+"nimi": "Lämpökaapeli räystäs",
+"luokka": "",
+"merkitty": false,
+"ryhma": false,
+"esto": "lammitys"
+},
+{
+"id": "input_boolean.x1",
+"nimi": "Lämpökaapeli räystäs",
+"luokka": "",
+"merkitty": true,
+"ryhma": false,
+"esto": "lammitys"
+},
+{
+"id": "light.x1",
+"nimi": "Toimilaite olohuone",
+"luokka": "",
+"merkitty": false,
+"ryhma": false,
+"esto": "vesi"
+},
+{
+"id": "switch.x1",
+"nimi": "Toimilaite olohuone",
+"luokka": "",
+"merkitty": false,
+"ryhma": false,
+"esto": "vesi"
+},
+{
+"id": "switch.x1",
+"nimi": "Toimilaite olohuone",
+"luokka": "",
+"merkitty": true,
+"ryhma": false,
+"esto": "vesi"
+},
+{
+"id": "input_boolean.x1",
+"nimi": "Toimilaite olohuone",
+"luokka": "",
+"merkitty": false,
+"ryhma": false,
+"esto": "vesi"
+},
+{
+"id": "input_boolean.x1",
+"nimi": "Toimilaite olohuone",
+"luokka": "",
+"merkitty": true,
+"ryhma": false,
+"esto": "vesi"
+},
+{
+"id": "light.x1",
+"nimi": "Amina S",
+"luokka": "",
+"merkitty": false,
+"ryhma": false,
+"esto": "laturi"
+},
+{
+"id": "switch.x1",
+"nimi": "Amina S",
+"luokka": "",
+"merkitty": false,
+"ryhma": false,
+"esto": "laturi"
+},
+{
+"id": "switch.x1",
+"nimi": "Amina S",
+"luokka": "",
+"merkitty": true,
+"ryhma": false,
+"esto": "laturi"
+},
+{
+"id": "input_boolean.x1",
+"nimi": "Amina S",
+"luokka": "",
+"merkitty": false,
+"ryhma": false,
+"esto": "laturi"
+},
+{
+"id": "input_boolean.x1",
+"nimi": "Amina S",
+"luokka": "",
+"merkitty": true,
+"ryhma": false,
+"esto": "laturi"
+},
+{
+"id": "light.x1",
+"nimi": "Tesla",
+"luokka": "",
+"merkitty": false,
+"ryhma": false,
+"esto": "laturi"
+},
+{
+"id": "switch.x1",
+"nimi": "Tesla",
+"luokka": "",
+"merkitty": false,
+"ryhma": false,
+"esto": "laturi"
+},
+{
+"id": "switch.x1",
+"nimi": "Tesla",
+"luokka": "",
+"merkitty": true,
+"ryhma": false,
+"esto": "laturi"
+},
+{
+"id": "input_boolean.x1",
+"nimi": "Tesla",
+"luokka": "",
+"merkitty": false,
+"ryhma": false,
+"esto": "laturi"
+},
+{
+"id": "input_boolean.x1",
+"nimi": "Tesla",
+"luokka": "",
+"merkitty": true,
+"ryhma": false,
+"esto": "laturi"
+},
+{
+"id": "light.x1",
+"nimi": "Netti",
+"luokka": "",
+"merkitty": false,
+"ryhma": false,
+"esto": "verkko"
+},
+{
+"id": "switch.x1",
+"nimi": "Netti",
+"luokka": "",
+"merkitty": false,
+"ryhma": false,
+"esto": "verkko"
+},
+{
+"id": "switch.x1",
+"nimi": "Netti",
+"luokka": "",
+"merkitty": true,
+"ryhma": false,
+"esto": "verkko"
+},
+{
+"id": "input_boolean.x1",
+"nimi": "Netti",
+"luokka": "",
+"merkitty": false,
+"ryhma": false,
+"esto": "verkko"
+},
+{
+"id": "input_boolean.x1",
+"nimi": "Netti",
+"luokka": "",
+"merkitty": true,
+"ryhma": false,
+"esto": "verkko"
+},
+{
+"id": "light.x1",
+"nimi": "Tukiasema yläkerta",
+"luokka": "",
+"merkitty": false,
+"ryhma": false,
+"esto": "verkko"
+},
+{
+"id": "switch.x1",
+"nimi": "Tukiasema yläkerta",
+"luokka": "",
+"merkitty": false,
+"ryhma": false,
+"esto": "verkko"
+},
+{
+"id": "switch.x1",
+"nimi": "Tukiasema yläkerta",
+"luokka": "",
+"merkitty": true,
+"ryhma": false,
+"esto": "verkko"
+},
+{
+"id": "input_boolean.x1",
+"nimi": "Tukiasema yläkerta",
+"luokka": "",
+"merkitty": false,
+"ryhma": false,
+"esto": "verkko"
+},
+{
+"id": "input_boolean.x1",
+"nimi": "Tukiasema yläkerta",
+"luokka": "",
+"merkitty": true,
+"ryhma": false,
+"esto": "verkko"
+},
+{
+"id": "light.x1",
+"nimi": "Autotallin ovi",
+"luokka": "",
+"merkitty": false,
+"ryhma": false,
+"esto": "turva"
+},
+{
+"id": "switch.x1",
+"nimi": "Autotallin ovi",
+"luokka": "",
+"merkitty": false,
+"ryhma": false,
+"esto": "turva"
+},
+{
+"id": "switch.x1",
+"nimi": "Autotallin ovi",
+"luokka": "",
+"merkitty": true,
+"ryhma": false,
+"esto": "turva"
+},
+{
+"id": "input_boolean.x1",
+"nimi": "Autotallin ovi",
+"luokka": "",
+"merkitty": false,
+"ryhma": false,
+"esto": "turva"
+},
+{
+"id": "input_boolean.x1",
+"nimi": "Autotallin ovi",
+"luokka": "",
+"merkitty": true,
+"ryhma": false,
+"esto": "turva"
+},
+{
+"id": "light.x1",
+"nimi": "Vesiventtiili",
+"luokka": "",
+"merkitty": false,
+"ryhma": false,
+"esto": "vesi"
+},
+{
+"id": "switch.x1",
+"nimi": "Vesiventtiili",
+"luokka": "",
+"merkitty": false,
+"ryhma": false,
+"esto": "vesi"
+},
+{
+"id": "switch.x1",
+"nimi": "Vesiventtiili",
+"luokka": "",
+"merkitty": true,
+"ryhma": false,
+"esto": "vesi"
+},
+{
+"id": "input_boolean.x1",
+"nimi": "Vesiventtiili",
+"luokka": "",
+"merkitty": false,
+"ryhma": false,
+"esto": "vesi"
+},
+{
+"id": "input_boolean.x1",
+"nimi": "Vesiventtiili",
+"luokka": "",
+"merkitty": true,
+"ryhma": false,
+"esto": "vesi"
+},
+{
+"id": "light.x1",
+"nimi": "Uniapnealaite",
+"luokka": "",
+"merkitty": false,
+"ryhma": false,
+"esto": "laakinta"
+},
+{
+"id": "switch.x1",
+"nimi": "Uniapnealaite",
+"luokka": "",
+"merkitty": false,
+"ryhma": false,
+"esto": "laakinta"
+},
+{
+"id": "switch.x1",
+"nimi": "Uniapnealaite",
+"luokka": "",
+"merkitty": true,
+"ryhma": false,
+"esto": "laakinta"
+},
+{
+"id": "input_boolean.x1",
+"nimi": "Uniapnealaite",
+"luokka": "",
+"merkitty": false,
+"ryhma": false,
+"esto": "laakinta"
+},
+{
+"id": "input_boolean.x1",
+"nimi": "Uniapnealaite",
+"luokka": "",
+"merkitty": true,
+"ryhma": false,
+"esto": "laakinta"
+},
+{
+"id": "light.x1",
+"nimi": "Viinikaappi",
+"luokka": "",
+"merkitty": false,
+"ryhma": false,
+"esto": "kylmalaite"
+},
+{
+"id": "switch.x1",
+"nimi": "Viinikaappi",
+"luokka": "",
+"merkitty": false,
+"ryhma": false,
+"esto": "kylmalaite"
+},
+{
+"id": "switch.x1",
+"nimi": "Viinikaappi",
+"luokka": "",
+"merkitty": true,
+"ryhma": false,
+"esto": "kylmalaite"
+},
+{
+"id": "input_boolean.x1",
+"nimi": "Viinikaappi",
+"luokka": "",
+"merkitty": false,
+"ryhma": false,
+"esto": "kylmalaite"
+},
+{
+"id": "input_boolean.x1",
+"nimi": "Viinikaappi",
+"luokka": "",
+"merkitty": true,
+"ryhma": false,
+"esto": "kylmalaite"
+},
+{
+"id": "light.x1",
+"nimi": "Pääkytkin",
+"luokka": "",
+"merkitty": false,
+"ryhma": false,
+"esto": "sahko"
+},
+{
+"id": "switch.x1",
+"nimi": "Pääkytkin",
+"luokka": "",
+"merkitty": false,
+"ryhma": false,
+"esto": "sahko"
+},
+{
+"id": "switch.x1",
+"nimi": "Pääkytkin",
+"luokka": "",
+"merkitty": true,
+"ryhma": false,
+"esto": "sahko"
+},
+{
+"id": "input_boolean.x1",
+"nimi": "Pääkytkin",
+"luokka": "",
+"merkitty": false,
+"ryhma": false,
+"esto": "sahko"
+},
+{
+"id": "input_boolean.x1",
+"nimi": "Pääkytkin",
+"luokka": "",
+"merkitty": true,
+"ryhma": false,
+"esto": "sahko"
+},
+{
+"id": "light.x1",
+"nimi": "Jakotukki 2",
+"luokka": "",
+"merkitty": false,
+"ryhma": false,
+"esto": "vesi"
+},
+{
+"id": "switch.x1",
+"nimi": "Jakotukki 2",
+"luokka": "",
+"merkitty": false,
+"ryhma": false,
+"esto": "vesi"
+},
+{
+"id": "switch.x1",
+"nimi": "Jakotukki 2",
+"luokka": "",
+"merkitty": true,
+"ryhma": false,
+"esto": "vesi"
+},
+{
+"id": "input_boolean.x1",
+"nimi": "Jakotukki 2",
+"luokka": "",
+"merkitty": false,
+"ryhma": false,
+"esto": "vesi"
+},
+{
+"id": "input_boolean.x1",
+"nimi": "Jakotukki 2",
+"luokka": "",
+"merkitty": true,
+"ryhma": false,
+"esto": "vesi"
+},
+{
+"id": "light.x1",
+"nimi": "Zaptec Go",
+"luokka": "",
+"merkitty": false,
+"ryhma": false,
+"esto": "laturi"
+},
+{
+"id": "switch.x1",
+"nimi": "Zaptec Go",
+"luokka": "",
+"merkitty": false,
+"ryhma": false,
+"esto": "laturi"
+},
+{
+"id": "switch.x1",
+"nimi": "Zaptec Go",
+"luokka": "",
+"merkitty": true,
+"ryhma": false,
+"esto": "laturi"
+},
+{
+"id": "input_boolean.x1",
+"nimi": "Zaptec Go",
+"luokka": "",
+"merkitty": false,
+"ryhma": false,
+"esto": "laturi"
+},
+{
+"id": "input_boolean.x1",
+"nimi": "Zaptec Go",
+"luokka": "",
+"merkitty": true,
+"ryhma": false,
+"esto": "laturi"
+},
+{
+"id": "light.x1",
+"nimi": "Easee Home",
+"luokka": "",
+"merkitty": false,
+"ryhma": false,
+"esto": "laturi"
+},
+{
+"id": "switch.x1",
+"nimi": "Easee Home",
+"luokka": "",
+"merkitty": false,
+"ryhma": false,
+"esto": "laturi"
+},
+{
+"id": "switch.x1",
+"nimi": "Easee Home",
+"luokka": "",
+"merkitty": true,
+"ryhma": false,
+"esto": "laturi"
+},
+{
+"id": "input_boolean.x1",
+"nimi": "Easee Home",
+"luokka": "",
+"merkitty": false,
+"ryhma": false,
+"esto": "laturi"
+},
+{
+"id": "input_boolean.x1",
+"nimi": "Easee Home",
+"luokka": "",
+"merkitty": true,
+"ryhma": false,
+"esto": "laturi"
+},
+{
+"id": "light.x1",
+"nimi": "Invertteri",
+"luokka": "",
+"merkitty": false,
+"ryhma": false,
+"esto": "sahko"
+},
+{
+"id": "switch.x1",
+"nimi": "Invertteri",
+"luokka": "",
+"merkitty": false,
+"ryhma": false,
+"esto": "sahko"
+},
+{
+"id": "switch.x1",
+"nimi": "Invertteri",
+"luokka": "",
+"merkitty": true,
+"ryhma": false,
+"esto": "sahko"
+},
+{
+"id": "input_boolean.x1",
+"nimi": "Invertteri",
+"luokka": "",
+"merkitty": false,
+"ryhma": false,
+"esto": "sahko"
+},
+{
+"id": "input_boolean.x1",
+"nimi": "Invertteri",
+"luokka": "",
+"merkitty": true,
+"ryhma": false,
+"esto": "sahko"
+},
+{
+"id": "light.x1",
+"nimi": "IV-kone",
+"luokka": "",
+"merkitty": false,
+"ryhma": false,
+"esto": "ilmanvaihto"
+},
+{
+"id": "switch.x1",
+"nimi": "IV-kone",
+"luokka": "",
+"merkitty": false,
+"ryhma": false,
+"esto": "ilmanvaihto"
+},
+{
+"id": "switch.x1",
+"nimi": "IV-kone",
+"luokka": "",
+"merkitty": true,
+"ryhma": false,
+"esto": "ilmanvaihto"
+},
+{
+"id": "input_boolean.x1",
+"nimi": "IV-kone",
+"luokka": "",
+"merkitty": false,
+"ryhma": false,
+"esto": "ilmanvaihto"
+},
+{
+"id": "input_boolean.x1",
+"nimi": "IV-kone",
+"luokka": "",
+"merkitty": true,
+"ryhma": false,
+"esto": "ilmanvaihto"
+},
+{
+"id": "light.x1",
+"nimi": "Akvaario",
+"luokka": "",
+"merkitty": false,
+"ryhma": false,
+"esto": "elava"
+},
+{
+"id": "switch.x1",
+"nimi": "Akvaario",
+"luokka": "",
+"merkitty": false,
+"ryhma": false,
+"esto": "elava"
+},
+{
+"id": "switch.x1",
+"nimi": "Akvaario",
+"luokka": "",
+"merkitty": true,
+"ryhma": false,
+"esto": "elava"
+},
+{
+"id": "input_boolean.x1",
+"nimi": "Akvaario",
+"luokka": "",
+"merkitty": false,
+"ryhma": false,
+"esto": "elava"
+},
+{
+"id": "input_boolean.x1",
+"nimi": "Akvaario",
+"luokka": "",
+"merkitty": true,
+"ryhma": false,
+"esto": "elava"
+},
+{
+"id": "light.x1",
+"nimi": "UPS",
+"luokka": "",
+"merkitty": false,
+"ryhma": false,
+"esto": "verkko"
+},
+{
+"id": "switch.x1",
+"nimi": "UPS",
+"luokka": "",
+"merkitty": false,
+"ryhma": false,
+"esto": "verkko"
+},
+{
+"id": "switch.x1",
+"nimi": "UPS",
+"luokka": "",
+"merkitty": true,
+"ryhma": false,
+"esto": "verkko"
+},
+{
+"id": "input_boolean.x1",
+"nimi": "UPS",
+"luokka": "",
+"merkitty": false,
+"ryhma": false,
+"esto": "verkko"
+},
+{
+"id": "input_boolean.x1",
+"nimi": "UPS",
+"luokka": "",
+"merkitty": true,
+"ryhma": false,
+"esto": "verkko"
+},
+{
+"id": "light.x1",
+"nimi": "Kuitumuunnin",
+"luokka": "",
+"merkitty": false,
+"ryhma": false,
+"esto": "verkko"
+},
+{
+"id": "switch.x1",
+"nimi": "Kuitumuunnin",
+"luokka": "",
+"merkitty": false,
+"ryhma": false,
+"esto": "verkko"
+},
+{
+"id": "switch.x1",
+"nimi": "Kuitumuunnin",
+"luokka": "",
+"merkitty": true,
+"ryhma": false,
+"esto": "verkko"
+},
+{
+"id": "input_boolean.x1",
+"nimi": "Kuitumuunnin",
+"luokka": "",
+"merkitty": false,
+"ryhma": false,
+"esto": "verkko"
+},
+{
+"id": "input_boolean.x1",
+"nimi": "Kuitumuunnin",
+"luokka": "",
+"merkitty": true,
+"ryhma": false,
+"esto": "verkko"
+},
+{
+"id": "light.x1",
+"nimi": "Sulanapito",
+"luokka": "",
+"merkitty": false,
+"ryhma": false,
+"esto": "lammitys"
+},
+{
+"id": "switch.x1",
+"nimi": "Sulanapito",
+"luokka": "",
+"merkitty": false,
+"ryhma": false,
+"esto": "lammitys"
+},
+{
+"id": "switch.x1",
+"nimi": "Sulanapito",
+"luokka": "",
+"merkitty": true,
+"ryhma": false,
+"esto": "lammitys"
+},
+{
+"id": "input_boolean.x1",
+"nimi": "Sulanapito",
+"luokka": "",
+"merkitty": false,
+"ryhma": false,
+"esto": "lammitys"
+},
+{
+"id": "input_boolean.x1",
+"nimi": "Sulanapito",
+"luokka": "",
+"merkitty": true,
+"ryhma": false,
+"esto": "lammitys"
+},
+{
+"id": "light.x1",
+"nimi": "Kattila",
+"luokka": "",
+"merkitty": false,
+"ryhma": false,
+"esto": "lammitys"
+},
+{
+"id": "switch.x1",
+"nimi": "Kattila",
+"luokka": "",
+"merkitty": false,
+"ryhma": false,
+"esto": "lammitys"
+},
+{
+"id": "switch.x1",
+"nimi": "Kattila",
+"luokka": "",
+"merkitty": true,
+"ryhma": false,
+"esto": "lammitys"
+},
+{
+"id": "input_boolean.x1",
+"nimi": "Kattila",
+"luokka": "",
+"merkitty": false,
+"ryhma": false,
+"esto": "lammitys"
+},
+{
+"id": "input_boolean.x1",
+"nimi": "Kattila",
+"luokka": "",
+"merkitty": true,
+"ryhma": false,
+"esto": "lammitys"
+},
+{
+"id": "light.x1",
+"nimi": "Portti",
+"luokka": "",
+"merkitty": false,
+"ryhma": false,
+"esto": "turva"
+},
+{
+"id": "switch.x1",
+"nimi": "Portti",
+"luokka": "",
+"merkitty": false,
+"ryhma": false,
+"esto": "turva"
+},
+{
+"id": "switch.x1",
+"nimi": "Portti",
+"luokka": "",
+"merkitty": true,
+"ryhma": false,
+"esto": "turva"
+},
+{
+"id": "input_boolean.x1",
+"nimi": "Portti",
+"luokka": "",
+"merkitty": false,
+"ryhma": false,
+"esto": "turva"
+},
+{
+"id": "input_boolean.x1",
+"nimi": "Portti",
+"luokka": "",
+"merkitty": true,
+"ryhma": false,
+"esto": "turva"
+},
+{
+"id": "light.x1",
+"nimi": "Kastelu",
+"luokka": "",
+"merkitty": false,
+"ryhma": false,
+"esto": "vesi"
+},
+{
+"id": "switch.x1",
+"nimi": "Kastelu",
+"luokka": "",
+"merkitty": false,
+"ryhma": false,
+"esto": "vesi"
+},
+{
+"id": "switch.x1",
+"nimi": "Kastelu",
+"luokka": "",
+"merkitty": true,
+"ryhma": false,
+"esto": "vesi"
+},
+{
+"id": "input_boolean.x1",
+"nimi": "Kastelu",
+"luokka": "",
+"merkitty": false,
+"ryhma": false,
+"esto": "vesi"
+},
+{
+"id": "input_boolean.x1",
+"nimi": "Kastelu",
+"luokka": "",
+"merkitty": true,
+"ryhma": false,
+"esto": "vesi"
+},
+{
+"id": "light.x1",
+"nimi": "Pakastin kellarissa",
+"luokka": "",
+"merkitty": false,
+"ryhma": false,
+"esto": "kylmalaite"
+},
+{
+"id": "switch.x1",
+"nimi": "Pakastin kellarissa",
+"luokka": "",
+"merkitty": false,
+"ryhma": false,
+"esto": "kylmalaite"
+},
+{
+"id": "switch.x1",
+"nimi": "Pakastin kellarissa",
+"luokka": "",
+"merkitty": true,
+"ryhma": false,
+"esto": "kylmalaite"
+},
+{
+"id": "input_boolean.x1",
+"nimi": "Pakastin kellarissa",
+"luokka": "",
+"merkitty": false,
+"ryhma": false,
+"esto": "kylmalaite"
+},
+{
+"id": "input_boolean.x1",
+"nimi": "Pakastin kellarissa",
+"luokka": "",
+"merkitty": true,
+"ryhma": false,
+"esto": "kylmalaite"
+},
+{
+"id": "light.x1",
+"nimi": "Jääkaappi",
+"luokka": "",
+"merkitty": false,
+"ryhma": false,
+"esto": "kylmalaite"
+},
+{
+"id": "switch.x1",
+"nimi": "Jääkaappi",
+"luokka": "",
+"merkitty": false,
+"ryhma": false,
+"esto": "kylmalaite"
+},
+{
+"id": "switch.x1",
+"nimi": "Jääkaappi",
+"luokka": "",
+"merkitty": true,
+"ryhma": false,
+"esto": "kylmalaite"
+},
+{
+"id": "input_boolean.x1",
+"nimi": "Jääkaappi",
+"luokka": "",
+"merkitty": false,
+"ryhma": false,
+"esto": "kylmalaite"
+},
+{
+"id": "input_boolean.x1",
+"nimi": "Jääkaappi",
+"luokka": "",
+"merkitty": true,
+"ryhma": false,
+"esto": "kylmalaite"
+},
+{
+"id": "light.x1",
+"nimi": "Ilmalämpöpumppu",
+"luokka": "",
+"merkitty": false,
+"ryhma": false,
+"esto": "lampopumppu"
+},
+{
+"id": "switch.x1",
+"nimi": "Ilmalämpöpumppu",
+"luokka": "",
+"merkitty": false,
+"ryhma": false,
+"esto": "lampopumppu"
+},
+{
+"id": "switch.x1",
+"nimi": "Ilmalämpöpumppu",
+"luokka": "",
+"merkitty": true,
+"ryhma": false,
+"esto": "lampopumppu"
+},
+{
+"id": "input_boolean.x1",
+"nimi": "Ilmalämpöpumppu",
+"luokka": "",
+"merkitty": false,
+"ryhma": false,
+"esto": "lampopumppu"
+},
+{
+"id": "input_boolean.x1",
+"nimi": "Ilmalämpöpumppu",
+"luokka": "",
+"merkitty": true,
+"ryhma": false,
+"esto": "lampopumppu"
+},
+{
+"id": "light.x1",
+"nimi": "Lämminvesivaraaja",
+"luokka": "",
+"merkitty": false,
+"ryhma": false,
+"esto": "varaaja"
+},
+{
+"id": "switch.x1",
+"nimi": "Lämminvesivaraaja",
+"luokka": "",
+"merkitty": false,
+"ryhma": false,
+"esto": "varaaja"
+},
+{
+"id": "switch.x1",
+"nimi": "Lämminvesivaraaja",
+"luokka": "",
+"merkitty": true,
+"ryhma": false,
+"esto": "varaaja"
+},
+{
+"id": "input_boolean.x1",
+"nimi": "Lämminvesivaraaja",
+"luokka": "",
+"merkitty": false,
+"ryhma": false,
+"esto": "varaaja"
+},
+{
+"id": "input_boolean.x1",
+"nimi": "Lämminvesivaraaja",
+"luokka": "",
+"merkitty": true,
+"ryhma": false,
+"esto": "varaaja"
+},
+{
+"id": "light.x1",
+"nimi": "Reititin",
+"luokka": "",
+"merkitty": false,
+"ryhma": false,
+"esto": "verkko"
+},
+{
+"id": "switch.x1",
+"nimi": "Reititin",
+"luokka": "",
+"merkitty": false,
+"ryhma": false,
+"esto": "verkko"
+},
+{
+"id": "switch.x1",
+"nimi": "Reititin",
+"luokka": "",
+"merkitty": true,
+"ryhma": false,
+"esto": "verkko"
+},
+{
+"id": "input_boolean.x1",
+"nimi": "Reititin",
+"luokka": "",
+"merkitty": false,
+"ryhma": false,
+"esto": "verkko"
+},
+{
+"id": "input_boolean.x1",
+"nimi": "Reititin",
+"luokka": "",
+"merkitty": true,
+"ryhma": false,
+"esto": "verkko"
+},
+{
+"id": "light.x1",
+"nimi": "Auton laturi",
+"luokka": "",
+"merkitty": false,
+"ryhma": false,
+"esto": "laturi"
+},
+{
+"id": "switch.x1",
+"nimi": "Auton laturi",
+"luokka": "",
+"merkitty": false,
+"ryhma": false,
+"esto": "laturi"
+},
+{
+"id": "switch.x1",
+"nimi": "Auton laturi",
+"luokka": "",
+"merkitty": true,
+"ryhma": false,
+"esto": "laturi"
+},
+{
+"id": "input_boolean.x1",
+"nimi": "Auton laturi",
+"luokka": "",
+"merkitty": false,
+"ryhma": false,
+"esto": "laturi"
+},
+{
+"id": "input_boolean.x1",
+"nimi": "Auton laturi",
+"luokka": "",
+"merkitty": true,
+"ryhma": false,
+"esto": "laturi"
+},
+{
+"id": "light.x1",
+"nimi": "Lattialämmitys KPH",
+"luokka": "",
+"merkitty": false,
+"ryhma": false,
+"esto": "lammitys"
+},
+{
+"id": "switch.x1",
+"nimi": "Lattialämmitys KPH",
+"luokka": "",
+"merkitty": false,
+"ryhma": false,
+"esto": "lammitys"
+},
+{
+"id": "switch.x1",
+"nimi": "Lattialämmitys KPH",
+"luokka": "",
+"merkitty": true,
+"ryhma": false,
+"esto": "lammitys"
+},
+{
+"id": "input_boolean.x1",
+"nimi": "Lattialämmitys KPH",
+"luokka": "",
+"merkitty": false,
+"ryhma": false,
+"esto": "lammitys"
+},
+{
+"id": "input_boolean.x1",
+"nimi": "Lattialämmitys KPH",
+"luokka": "",
+"merkitty": true,
+"ryhma": false,
+"esto": "lammitys"
+},
+{
+"id": "light.x1",
+"nimi": "CPAP",
+"luokka": "",
+"merkitty": false,
+"ryhma": false,
+"esto": "laakinta"
+},
+{
+"id": "switch.x1",
+"nimi": "CPAP",
+"luokka": "",
+"merkitty": false,
+"ryhma": false,
+"esto": "laakinta"
+},
+{
+"id": "switch.x1",
+"nimi": "CPAP",
+"luokka": "",
+"merkitty": true,
+"ryhma": false,
+"esto": "laakinta"
+},
+{
+"id": "input_boolean.x1",
+"nimi": "CPAP",
+"luokka": "",
+"merkitty": false,
+"ryhma": false,
+"esto": "laakinta"
+},
+{
+"id": "input_boolean.x1",
+"nimi": "CPAP",
+"luokka": "",
+"merkitty": true,
+"ryhma": false,
+"esto": "laakinta"
+},
+{
+"id": "light.x1",
+"nimi": "Hälytin sireeni",
+"luokka": "",
+"merkitty": false,
+"ryhma": false,
+"esto": "turva"
+},
+{
+"id": "switch.x1",
+"nimi": "Hälytin sireeni",
+"luokka": "",
+"merkitty": false,
+"ryhma": false,
+"esto": "turva"
+},
+{
+"id": "switch.x1",
+"nimi": "Hälytin sireeni",
+"luokka": "",
+"merkitty": true,
+"ryhma": false,
+"esto": "turva"
+},
+{
+"id": "input_boolean.x1",
+"nimi": "Hälytin sireeni",
+"luokka": "",
+"merkitty": false,
+"ryhma": false,
+"esto": "turva"
+},
+{
+"id": "input_boolean.x1",
+"nimi": "Hälytin sireeni",
+"luokka": "",
+"merkitty": true,
+"ryhma": false,
+"esto": "turva"
+},
+{
+"id": "light.x1",
+"nimi": "Kiuas",
+"luokka": "",
+"merkitty": false,
+"ryhma": false,
+"esto": "lammitys"
+},
+{
+"id": "switch.x1",
+"nimi": "Kiuas",
+"luokka": "",
+"merkitty": false,
+"ryhma": false,
+"esto": "lammitys"
+},
+{
+"id": "switch.x1",
+"nimi": "Kiuas",
+"luokka": "",
+"merkitty": true,
+"ryhma": false,
+"esto": "lammitys"
+},
+{
+"id": "input_boolean.x1",
+"nimi": "Kiuas",
+"luokka": "",
+"merkitty": false,
+"ryhma": false,
+"esto": "lammitys"
+},
+{
+"id": "input_boolean.x1",
+"nimi": "Kiuas",
+"luokka": "",
+"merkitty": true,
+"ryhma": false,
+"esto": "lammitys"
+},
+{
+"id": "light.x1",
+"nimi": "Lämpö",
+"luokka": "",
+"merkitty": false,
+"ryhma": false,
+"esto": "lammitys"
+},
+{
+"id": "switch.x1",
+"nimi": "Lämpö",
+"luokka": "",
+"merkitty": false,
+"ryhma": false,
+"esto": "lammitys"
+},
+{
+"id": "switch.x1",
+"nimi": "Lämpö",
+"luokka": "",
+"merkitty": true,
+"ryhma": false,
+"esto": "lammitys"
+},
+{
+"id": "input_boolean.x1",
+"nimi": "Lämpö",
+"luokka": "",
+"merkitty": false,
+"ryhma": false,
+"esto": "lammitys"
+},
+{
+"id": "input_boolean.x1",
+"nimi": "Lämpö",
+"luokka": "",
+"merkitty": true,
+"ryhma": false,
+"esto": "lammitys"
+},
+{
+"id": "light.x1",
+"nimi": "Lämpölamppu",
+"luokka": "",
+"merkitty": false,
+"ryhma": false,
+"esto": null
+},
+{
+"id": "switch.x1",
+"nimi": "Lämpölamppu",
+"luokka": "",
+"merkitty": false,
+"ryhma": false,
+"esto": "ei_merkitty"
+},
+{
+"id": "switch.x1",
+"nimi": "Lämpölamppu",
+"luokka": "",
+"merkitty": true,
+"ryhma": false,
+"esto": null
+},
+{
+"id": "input_boolean.x1",
+"nimi": "Lämpölamppu",
+"luokka": "",
+"merkitty": false,
+"ryhma": false,
+"esto": "ei_merkitty"
+},
+{
+"id": "input_boolean.x1",
+"nimi": "Lämpölamppu",
+"luokka": "",
+"merkitty": true,
+"ryhma": false,
+"esto": null
+},
+{
+"id": "light.x1",
+"nimi": "Ulko-oven valo",
+"luokka": "",
+"merkitty": false,
+"ryhma": false,
+"esto": "turva"
+},
+{
+"id": "switch.x1",
+"nimi": "Ulko-oven valo",
+"luokka": "",
+"merkitty": false,
+"ryhma": false,
+"esto": "turva"
+},
+{
+"id": "switch.x1",
+"nimi": "Ulko-oven valo",
+"luokka": "",
+"merkitty": true,
+"ryhma": false,
+"esto": "turva"
+},
+{
+"id": "input_boolean.x1",
+"nimi": "Ulko-oven valo",
+"luokka": "",
+"merkitty": false,
+"ryhma": false,
+"esto": "turva"
+},
+{
+"id": "input_boolean.x1",
+"nimi": "Ulko-oven valo",
+"luokka": "",
+"merkitty": true,
+"ryhma": false,
+"esto": "turva"
+},
+{
+"id": "light.x1",
+"nimi": "Saunan valo",
+"luokka": "",
+"merkitty": false,
+"ryhma": false,
+"esto": "lammitys"
+},
+{
+"id": "switch.x1",
+"nimi": "Saunan valo",
+"luokka": "",
+"merkitty": false,
+"ryhma": false,
+"esto": "lammitys"
+},
+{
+"id": "switch.x1",
+"nimi": "Saunan valo",
+"luokka": "",
+"merkitty": true,
+"ryhma": false,
+"esto": "lammitys"
+},
+{
+"id": "input_boolean.x1",
+"nimi": "Saunan valo",
+"luokka": "",
+"merkitty": false,
+"ryhma": false,
+"esto": "lammitys"
+},
+{
+"id": "input_boolean.x1",
+"nimi": "Saunan valo",
+"luokka": "",
+"merkitty": true,
+"ryhma": false,
+"esto": "lammitys"
+},
+{
+"id": "light.x1",
+"nimi": "Kylmiö",
+"luokka": "",
+"merkitty": false,
+"ryhma": false,
+"esto": "kylmalaite"
+},
+{
+"id": "switch.x1",
+"nimi": "Kylmiö",
+"luokka": "",
+"merkitty": false,
+"ryhma": false,
+"esto": "kylmalaite"
+},
+{
+"id": "switch.x1",
+"nimi": "Kylmiö",
+"luokka": "",
+"merkitty": true,
+"ryhma": false,
+"esto": "kylmalaite"
+},
+{
+"id": "input_boolean.x1",
+"nimi": "Kylmiö",
+"luokka": "",
+"merkitty": false,
+"ryhma": false,
+"esto": "kylmalaite"
+},
+{
+"id": "input_boolean.x1",
+"nimi": "Kylmiö",
+"luokka": "",
+"merkitty": true,
+"ryhma": false,
+"esto": "kylmalaite"
+},
+{
+"id": "light.x1",
+"nimi": "Happirikastin",
+"luokka": "",
+"merkitty": false,
+"ryhma": false,
+"esto": "laakinta"
+},
+{
+"id": "switch.x1",
+"nimi": "Happirikastin",
+"luokka": "",
+"merkitty": false,
+"ryhma": false,
+"esto": "laakinta"
+},
+{
+"id": "switch.x1",
+"nimi": "Happirikastin",
+"luokka": "",
+"merkitty": true,
+"ryhma": false,
+"esto": "laakinta"
+},
+{
+"id": "input_boolean.x1",
+"nimi": "Happirikastin",
+"luokka": "",
+"merkitty": false,
+"ryhma": false,
+"esto": "laakinta"
+},
+{
+"id": "input_boolean.x1",
+"nimi": "Happirikastin",
+"luokka": "",
+"merkitty": true,
+"ryhma": false,
+"esto": "laakinta"
+},
+{
+"id": "light.x1",
+"nimi": "Home Assistant",
+"luokka": "",
+"merkitty": false,
+"ryhma": false,
+"esto": "verkko"
+},
+{
+"id": "switch.x1",
+"nimi": "Home Assistant",
+"luokka": "",
+"merkitty": false,
+"ryhma": false,
+"esto": "verkko"
+},
+{
+"id": "switch.x1",
+"nimi": "Home Assistant",
+"luokka": "",
+"merkitty": true,
+"ryhma": false,
+"esto": "verkko"
+},
+{
+"id": "input_boolean.x1",
+"nimi": "Home Assistant",
+"luokka": "",
+"merkitty": false,
+"ryhma": false,
+"esto": "verkko"
+},
+{
+"id": "input_boolean.x1",
+"nimi": "Home Assistant",
+"luokka": "",
+"merkitty": true,
+"ryhma": false,
+"esto": "verkko"
+},
+{
+"id": "light.x1",
+"nimi": "Zigbee-silta",
+"luokka": "",
+"merkitty": false,
+"ryhma": false,
+"esto": "verkko"
+},
+{
+"id": "switch.x1",
+"nimi": "Zigbee-silta",
+"luokka": "",
+"merkitty": false,
+"ryhma": false,
+"esto": "verkko"
+},
+{
+"id": "switch.x1",
+"nimi": "Zigbee-silta",
+"luokka": "",
+"merkitty": true,
+"ryhma": false,
+"esto": "verkko"
+},
+{
+"id": "input_boolean.x1",
+"nimi": "Zigbee-silta",
+"luokka": "",
+"merkitty": false,
+"ryhma": false,
+"esto": "verkko"
+},
+{
+"id": "input_boolean.x1",
+"nimi": "Zigbee-silta",
+"luokka": "",
+"merkitty": true,
+"ryhma": false,
+"esto": "verkko"
+},
+{
+"id": "light.x1",
+"nimi": "Akku",
+"luokka": "",
+"merkitty": false,
+"ryhma": false,
+"esto": "sahko"
+},
+{
+"id": "switch.x1",
+"nimi": "Akku",
+"luokka": "",
+"merkitty": false,
+"ryhma": false,
+"esto": "sahko"
+},
+{
+"id": "switch.x1",
+"nimi": "Akku",
+"luokka": "",
+"merkitty": true,
+"ryhma": false,
+"esto": "sahko"
+},
+{
+"id": "input_boolean.x1",
+"nimi": "Akku",
+"luokka": "",
+"merkitty": false,
+"ryhma": false,
+"esto": "sahko"
+},
+{
+"id": "input_boolean.x1",
+"nimi": "Akku",
+"luokka": "",
+"merkitty": true,
+"ryhma": false,
+"esto": "sahko"
+},
+{
+"id": "light.x1",
+"nimi": "Aurinkopaneelit",
+"luokka": "",
+"merkitty": false,
+"ryhma": false,
+"esto": "sahko"
+},
+{
+"id": "switch.x1",
+"nimi": "Aurinkopaneelit",
+"luokka": "",
+"merkitty": false,
+"ryhma": false,
+"esto": "sahko"
+},
+{
+"id": "switch.x1",
+"nimi": "Aurinkopaneelit",
+"luokka": "",
+"merkitty": true,
+"ryhma": false,
+"esto": "sahko"
+},
+{
+"id": "input_boolean.x1",
+"nimi": "Aurinkopaneelit",
+"luokka": "",
+"merkitty": false,
+"ryhma": false,
+"esto": "sahko"
+},
+{
+"id": "input_boolean.x1",
+"nimi": "Aurinkopaneelit",
+"luokka": "",
+"merkitty": true,
+"ryhma": false,
+"esto": "sahko"
+},
+{
+"id": "light.x1",
+"nimi": "Terassin lämmitin",
+"luokka": "",
+"merkitty": false,
+"ryhma": false,
+"esto": "lammitys"
+},
+{
+"id": "switch.x1",
+"nimi": "Terassin lämmitin",
+"luokka": "",
+"merkitty": false,
+"ryhma": false,
+"esto": "lammitys"
+},
+{
+"id": "switch.x1",
+"nimi": "Terassin lämmitin",
+"luokka": "",
+"merkitty": true,
+"ryhma": false,
+"esto": "lammitys"
+},
+{
+"id": "input_boolean.x1",
+"nimi": "Terassin lämmitin",
+"luokka": "",
+"merkitty": false,
+"ryhma": false,
+"esto": "lammitys"
+},
+{
+"id": "input_boolean.x1",
+"nimi": "Terassin lämmitin",
+"luokka": "",
+"merkitty": true,
+"ryhma": false,
+"esto": "lammitys"
+},
+{
+"id": "light.x1",
+"nimi": "Kaivo",
+"luokka": "",
+"merkitty": false,
+"ryhma": false,
+"esto": "pumppu"
+},
+{
+"id": "switch.x1",
+"nimi": "Kaivo",
+"luokka": "",
+"merkitty": false,
+"ryhma": false,
+"esto": "pumppu"
+},
+{
+"id": "switch.x1",
+"nimi": "Kaivo",
+"luokka": "",
+"merkitty": true,
+"ryhma": false,
+"esto": "pumppu"
+},
+{
+"id": "input_boolean.x1",
+"nimi": "Kaivo",
+"luokka": "",
+"merkitty": false,
+"ryhma": false,
+"esto": "pumppu"
+},
+{
+"id": "input_boolean.x1",
+"nimi": "Kaivo",
+"luokka": "",
+"merkitty": true,
+"ryhma": false,
+"esto": "pumppu"
+},
+{
+"id": "light.x1",
+"nimi": "Lukko",
+"luokka": "",
+"merkitty": false,
+"ryhma": false,
+"esto": "turva"
+},
+{
+"id": "switch.x1",
+"nimi": "Lukko",
+"luokka": "",
+"merkitty": false,
+"ryhma": false,
+"esto": "turva"
+},
+{
+"id": "switch.x1",
+"nimi": "Lukko",
+"luokka": "",
+"merkitty": true,
+"ryhma": false,
+"esto": "turva"
+},
+{
+"id": "input_boolean.x1",
+"nimi": "Lukko",
+"luokka": "",
+"merkitty": false,
+"ryhma": false,
+"esto": "turva"
+},
+{
+"id": "input_boolean.x1",
+"nimi": "Lukko",
+"luokka": "",
+"merkitty": true,
+"ryhma": false,
+"esto": "turva"
+},
+{
+"id": "light.x1",
+"nimi": "Kamera piha",
+"luokka": "",
+"merkitty": false,
+"ryhma": false,
+"esto": "turva"
+},
+{
+"id": "switch.x1",
+"nimi": "Kamera piha",
+"luokka": "",
+"merkitty": false,
+"ryhma": false,
+"esto": "turva"
+},
+{
+"id": "switch.x1",
+"nimi": "Kamera piha",
+"luokka": "",
+"merkitty": true,
+"ryhma": false,
+"esto": "turva"
+},
+{
+"id": "input_boolean.x1",
+"nimi": "Kamera piha",
+"luokka": "",
+"merkitty": false,
+"ryhma": false,
+"esto": "turva"
+},
+{
+"id": "input_boolean.x1",
+"nimi": "Kamera piha",
+"luokka": "",
+"merkitty": true,
+"ryhma": false,
+"esto": "turva"
+},
+{
+"id": "light.x1",
+"nimi": "Varavoima",
+"luokka": "",
+"merkitty": false,
+"ryhma": false,
+"esto": "sahko"
+},
+{
+"id": "switch.x1",
+"nimi": "Varavoima",
+"luokka": "",
+"merkitty": false,
+"ryhma": false,
+"esto": "sahko"
+},
+{
+"id": "switch.x1",
+"nimi": "Varavoima",
+"luokka": "",
+"merkitty": true,
+"ryhma": false,
+"esto": "sahko"
+},
+{
+"id": "input_boolean.x1",
+"nimi": "Varavoima",
+"luokka": "",
+"merkitty": false,
+"ryhma": false,
+"esto": "sahko"
+},
+{
+"id": "input_boolean.x1",
+"nimi": "Varavoima",
+"luokka": "",
+"merkitty": true,
+"ryhma": false,
+"esto": "sahko"
+},
+{
+"id": "light.x1",
+"nimi": "Huippuimuri",
+"luokka": "",
+"merkitty": false,
+"ryhma": false,
+"esto": "ilmanvaihto"
+},
+{
+"id": "switch.x1",
+"nimi": "Huippuimuri",
+"luokka": "",
+"merkitty": false,
+"ryhma": false,
+"esto": "ilmanvaihto"
+},
+{
+"id": "switch.x1",
+"nimi": "Huippuimuri",
+"luokka": "",
+"merkitty": true,
+"ryhma": false,
+"esto": "ilmanvaihto"
+},
+{
+"id": "input_boolean.x1",
+"nimi": "Huippuimuri",
+"luokka": "",
+"merkitty": false,
+"ryhma": false,
+"esto": "ilmanvaihto"
+},
+{
+"id": "input_boolean.x1",
+"nimi": "Huippuimuri",
+"luokka": "",
+"merkitty": true,
+"ryhma": false,
+"esto": "ilmanvaihto"
+},
+{
+"id": "light.x1",
+"nimi": "Terraario",
+"luokka": "",
+"merkitty": false,
+"ryhma": false,
+"esto": "elava"
+},
+{
+"id": "switch.x1",
+"nimi": "Terraario",
+"luokka": "",
+"merkitty": false,
+"ryhma": false,
+"esto": "elava"
+},
+{
+"id": "switch.x1",
+"nimi": "Terraario",
+"luokka": "",
+"merkitty": true,
+"ryhma": false,
+"esto": "elava"
+},
+{
+"id": "input_boolean.x1",
+"nimi": "Terraario",
+"luokka": "",
+"merkitty": false,
+"ryhma": false,
+"esto": "elava"
+},
+{
+"id": "input_boolean.x1",
+"nimi": "Terraario",
+"luokka": "",
+"merkitty": true,
+"ryhma": false,
+"esto": "elava"
+},
+{
+"id": "light.x1",
+"nimi": "PC",
+"luokka": "",
+"merkitty": false,
+"ryhma": false,
+"esto": "verkko"
+},
+{
+"id": "switch.x1",
+"nimi": "PC",
+"luokka": "",
+"merkitty": false,
+"ryhma": false,
+"esto": "verkko"
+},
+{
+"id": "switch.x1",
+"nimi": "PC",
+"luokka": "",
+"merkitty": true,
+"ryhma": false,
+"esto": "verkko"
+},
+{
+"id": "input_boolean.x1",
+"nimi": "PC",
+"luokka": "",
+"merkitty": false,
+"ryhma": false,
+"esto": "verkko"
+},
+{
+"id": "input_boolean.x1",
+"nimi": "PC",
+"luokka": "",
+"merkitty": true,
+"ryhma": false,
+"esto": "verkko"
+},
+{
+"id": "light.x1",
+"nimi": "NAS",
+"luokka": "",
+"merkitty": false,
+"ryhma": false,
+"esto": "verkko"
+},
+{
+"id": "switch.x1",
+"nimi": "NAS",
+"luokka": "",
+"merkitty": false,
+"ryhma": false,
+"esto": "verkko"
+},
+{
+"id": "switch.x1",
+"nimi": "NAS",
+"luokka": "",
+"merkitty": true,
+"ryhma": false,
+"esto": "verkko"
+},
+{
+"id": "input_boolean.x1",
+"nimi": "NAS",
+"luokka": "",
+"merkitty": false,
+"ryhma": false,
+"esto": "verkko"
+},
+{
+"id": "input_boolean.x1",
+"nimi": "NAS",
+"luokka": "",
+"merkitty": true,
+"ryhma": false,
+"esto": "verkko"
+},
+{
+"id": "light.x1",
+"nimi": "Mikroaaltouuni",
+"luokka": "",
+"merkitty": false,
+"ryhma": false,
+"esto": "palovaara"
+},
+{
+"id": "switch.x1",
+"nimi": "Mikroaaltouuni",
+"luokka": "",
+"merkitty": false,
+"ryhma": false,
+"esto": "palovaara"
+},
+{
+"id": "switch.x1",
+"nimi": "Mikroaaltouuni",
+"luokka": "",
+"merkitty": true,
+"ryhma": false,
+"esto": "palovaara"
+},
+{
+"id": "input_boolean.x1",
+"nimi": "Mikroaaltouuni",
+"luokka": "",
+"merkitty": false,
+"ryhma": false,
+"esto": "palovaara"
+},
+{
+"id": "input_boolean.x1",
+"nimi": "Mikroaaltouuni",
+"luokka": "",
+"merkitty": true,
+"ryhma": false,
+"esto": "palovaara"
+},
+{
+"id": "light.x1",
+"nimi": "Leivänpaahdin",
+"luokka": "",
+"merkitty": false,
+"ryhma": false,
+"esto": null
+},
+{
+"id": "switch.x1",
+"nimi": "Leivänpaahdin",
+"luokka": "",
+"merkitty": false,
+"ryhma": false,
+"esto": "ei_merkitty"
+},
+{
+"id": "switch.x1",
+"nimi": "Leivänpaahdin",
+"luokka": "",
+"merkitty": true,
+"ryhma": false,
+"esto": null
+},
+{
+"id": "input_boolean.x1",
+"nimi": "Leivänpaahdin",
+"luokka": "",
+"merkitty": false,
+"ryhma": false,
+"esto": "ei_merkitty"
+},
+{
+"id": "input_boolean.x1",
+"nimi": "Leivänpaahdin",
+"luokka": "",
+"merkitty": true,
+"ryhma": false,
+"esto": null
+},
+{
+"id": "light.x1",
+"nimi": "Vedenkeitin",
+"luokka": "",
+"merkitty": false,
+"ryhma": false,
+"esto": null
+},
+{
+"id": "switch.x1",
+"nimi": "Vedenkeitin",
+"luokka": "",
+"merkitty": false,
+"ryhma": false,
+"esto": "ei_merkitty"
+},
+{
+"id": "switch.x1",
+"nimi": "Vedenkeitin",
+"luokka": "",
+"merkitty": true,
+"ryhma": false,
+"esto": null
+},
+{
+"id": "input_boolean.x1",
+"nimi": "Vedenkeitin",
+"luokka": "",
+"merkitty": false,
+"ryhma": false,
+"esto": "ei_merkitty"
+},
+{
+"id": "input_boolean.x1",
+"nimi": "Vedenkeitin",
+"luokka": "",
+"merkitty": true,
+"ryhma": false,
+"esto": null
+},
+{
+"id": "light.x1",
+"nimi": "Imuri",
+"luokka": "",
+"merkitty": false,
+"ryhma": false,
+"esto": null
+},
+{
+"id": "switch.x1",
+"nimi": "Imuri",
+"luokka": "",
+"merkitty": false,
+"ryhma": false,
+"esto": "ei_merkitty"
+},
+{
+"id": "switch.x1",
+"nimi": "Imuri",
+"luokka": "",
+"merkitty": true,
+"ryhma": false,
+"esto": null
+},
+{
+"id": "input_boolean.x1",
+"nimi": "Imuri",
+"luokka": "",
+"merkitty": false,
+"ryhma": false,
+"esto": "ei_merkitty"
+},
+{
+"id": "input_boolean.x1",
+"nimi": "Imuri",
+"luokka": "",
+"merkitty": true,
+"ryhma": false,
+"esto": null
+},
+{
+"id": "light.x1",
+"nimi": "Tuuletin",
+"luokka": "",
+"merkitty": false,
+"ryhma": false,
+"esto": null
+},
+{
+"id": "switch.x1",
+"nimi": "Tuuletin",
+"luokka": "",
+"merkitty": false,
+"ryhma": false,
+"esto": "ei_merkitty"
+},
+{
+"id": "switch.x1",
+"nimi": "Tuuletin",
+"luokka": "",
+"merkitty": true,
+"ryhma": false,
+"esto": null
+},
+{
+"id": "input_boolean.x1",
+"nimi": "Tuuletin",
+"luokka": "",
+"merkitty": false,
+"ryhma": false,
+"esto": "ei_merkitty"
+},
+{
+"id": "input_boolean.x1",
+"nimi": "Tuuletin",
+"luokka": "",
+"merkitty": true,
+"ryhma": false,
+"esto": null
+},
+{
+"id": "light.x1",
+"nimi": "Joulukuusi",
+"luokka": "",
+"merkitty": false,
+"ryhma": false,
+"esto": null
+},
+{
+"id": "switch.x1",
+"nimi": "Joulukuusi",
+"luokka": "",
+"merkitty": false,
+"ryhma": false,
+"esto": "ei_merkitty"
+},
+{
+"id": "switch.x1",
+"nimi": "Joulukuusi",
+"luokka": "",
+"merkitty": true,
+"ryhma": false,
+"esto": null
+},
+{
+"id": "input_boolean.x1",
+"nimi": "Joulukuusi",
+"luokka": "",
+"merkitty": false,
+"ryhma": false,
+"esto": "ei_merkitty"
+},
+{
+"id": "input_boolean.x1",
+"nimi": "Joulukuusi",
+"luokka": "",
+"merkitty": true,
+"ryhma": false,
+"esto": null
+},
+{
+"id": "light.x1",
+"nimi": "Pihavalot",
+"luokka": "",
+"merkitty": false,
+"ryhma": false,
+"esto": null
+},
+{
+"id": "switch.x1",
+"nimi": "Pihavalot",
+"luokka": "",
+"merkitty": false,
+"ryhma": false,
+"esto": "ei_merkitty"
+},
+{
+"id": "switch.x1",
+"nimi": "Pihavalot",
+"luokka": "",
+"merkitty": true,
+"ryhma": false,
+"esto": null
+},
+{
+"id": "input_boolean.x1",
+"nimi": "Pihavalot",
+"luokka": "",
+"merkitty": false,
+"ryhma": false,
+"esto": "ei_merkitty"
+},
+{
+"id": "input_boolean.x1",
+"nimi": "Pihavalot",
+"luokka": "",
+"merkitty": true,
+"ryhma": false,
+"esto": null
+},
+{
+"id": "light.x1",
+"nimi": "Työhuoneen lamppu",
+"luokka": "",
+"merkitty": false,
+"ryhma": false,
+"esto": null
+},
+{
+"id": "switch.x1",
+"nimi": "Työhuoneen lamppu",
+"luokka": "",
+"merkitty": false,
+"ryhma": false,
+"esto": "ei_merkitty"
+},
+{
+"id": "switch.x1",
+"nimi": "Työhuoneen lamppu",
+"luokka": "",
+"merkitty": true,
+"ryhma": false,
+"esto": null
+},
+{
+"id": "input_boolean.x1",
+"nimi": "Työhuoneen lamppu",
+"luokka": "",
+"merkitty": false,
+"ryhma": false,
+"esto": "ei_merkitty"
+},
+{
+"id": "input_boolean.x1",
+"nimi": "Työhuoneen lamppu",
+"luokka": "",
+"merkitty": true,
+"ryhma": false,
+"esto": null
+},
+{
+"id": "light.x1",
+"nimi": "Läppärin laturi",
+"luokka": "",
+"merkitty": false,
+"ryhma": false,
+"esto": "laturi"
+},
+{
+"id": "switch.x1",
+"nimi": "Läppärin laturi",
+"luokka": "",
+"merkitty": false,
+"ryhma": false,
+"esto": "laturi"
+},
+{
+"id": "switch.x1",
+"nimi": "Läppärin laturi",
+"luokka": "",
+"merkitty": true,
+"ryhma": false,
+"esto": "laturi"
+},
+{
+"id": "input_boolean.x1",
+"nimi": "Läppärin laturi",
+"luokka": "",
+"merkitty": false,
+"ryhma": false,
+"esto": "laturi"
+},
+{
+"id": "input_boolean.x1",
+"nimi": "Läppärin laturi",
+"luokka": "",
+"merkitty": true,
+"ryhma": false,
+"esto": "laturi"
+},
+{
+"id": "light.x1",
+"nimi": "Puhelimen lataus",
+"luokka": "",
+"merkitty": false,
+"ryhma": false,
+"esto": "laturi"
+},
+{
+"id": "switch.x1",
+"nimi": "Puhelimen lataus",
+"luokka": "",
+"merkitty": false,
+"ryhma": false,
+"esto": "laturi"
+},
+{
+"id": "switch.x1",
+"nimi": "Puhelimen lataus",
+"luokka": "",
+"merkitty": true,
+"ryhma": false,
+"esto": "laturi"
+},
+{
+"id": "input_boolean.x1",
+"nimi": "Puhelimen lataus",
+"luokka": "",
+"merkitty": false,
+"ryhma": false,
+"esto": "laturi"
+},
+{
+"id": "input_boolean.x1",
+"nimi": "Puhelimen lataus",
+"luokka": "",
+"merkitty": true,
+"ryhma": false,
+"esto": "laturi"
+},
+{
+"id": "light.x1",
+"nimi": "HA",
+"luokka": "",
+"merkitty": false,
+"ryhma": false,
+"esto": "verkko"
+},
+{
+"id": "switch.x1",
+"nimi": "HA",
+"luokka": "",
+"merkitty": false,
+"ryhma": false,
+"esto": "verkko"
+},
+{
+"id": "switch.x1",
+"nimi": "HA",
+"luokka": "",
+"merkitty": true,
+"ryhma": false,
+"esto": "verkko"
+},
+{
+"id": "input_boolean.x1",
+"nimi": "HA",
+"luokka": "",
+"merkitty": false,
+"ryhma": false,
+"esto": "verkko"
+},
+{
+"id": "input_boolean.x1",
+"nimi": "HA",
+"luokka": "",
+"merkitty": true,
+"ryhma": false,
+"esto": "verkko"
+},
+{
+"id": "light.x1",
+"nimi": "Hub",
+"luokka": "",
+"merkitty": false,
+"ryhma": false,
+"esto": "verkko"
+},
+{
+"id": "switch.x1",
+"nimi": "Hub",
+"luokka": "",
+"merkitty": false,
+"ryhma": false,
+"esto": "verkko"
+},
+{
+"id": "switch.x1",
+"nimi": "Hub",
+"luokka": "",
+"merkitty": true,
+"ryhma": false,
+"esto": "verkko"
+},
+{
+"id": "input_boolean.x1",
+"nimi": "Hub",
+"luokka": "",
+"merkitty": false,
+"ryhma": false,
+"esto": "verkko"
+},
+{
+"id": "input_boolean.x1",
+"nimi": "Hub",
+"luokka": "",
+"merkitty": true,
+"ryhma": false,
+"esto": "verkko"
+},
+{
+"id": "light.x1",
+"nimi": "Auto",
+"luokka": "",
+"merkitty": false,
+"ryhma": false,
+"esto": "laturi"
+},
+{
+"id": "switch.x1",
+"nimi": "Auto",
+"luokka": "",
+"merkitty": false,
+"ryhma": false,
+"esto": "laturi"
+},
+{
+"id": "switch.x1",
+"nimi": "Auto",
+"luokka": "",
+"merkitty": true,
+"ryhma": false,
+"esto": "laturi"
+},
+{
+"id": "input_boolean.x1",
+"nimi": "Auto",
+"luokka": "",
+"merkitty": false,
+"ryhma": false,
+"esto": "laturi"
+},
+{
+"id": "input_boolean.x1",
+"nimi": "Auto",
+"luokka": "",
+"merkitty": true,
+"ryhma": false,
+"esto": "laturi"
+},
+{
+"id": "light.x1",
+"nimi": "AP",
+"luokka": "",
+"merkitty": false,
+"ryhma": false,
+"esto": "verkko"
+},
+{
+"id": "switch.x1",
+"nimi": "AP",
+"luokka": "",
+"merkitty": false,
+"ryhma": false,
+"esto": "verkko"
+},
+{
+"id": "switch.x1",
+"nimi": "AP",
+"luokka": "",
+"merkitty": true,
+"ryhma": false,
+"esto": "verkko"
+},
+{
+"id": "input_boolean.x1",
+"nimi": "AP",
+"luokka": "",
+"merkitty": false,
+"ryhma": false,
+"esto": "verkko"
+},
+{
+"id": "input_boolean.x1",
+"nimi": "AP",
+"luokka": "",
+"merkitty": true,
+"ryhma": false,
+"esto": "verkko"
+},
+{
+"id": "light.x1",
+"nimi": "AC",
+"luokka": "",
+"merkitty": false,
+"ryhma": false,
+"esto": "kylmalaite"
+},
+{
+"id": "switch.x1",
+"nimi": "AC",
+"luokka": "",
+"merkitty": false,
+"ryhma": false,
+"esto": "kylmalaite"
+},
+{
+"id": "switch.x1",
+"nimi": "AC",
+"luokka": "",
+"merkitty": true,
+"ryhma": false,
+"esto": "kylmalaite"
+},
+{
+"id": "input_boolean.x1",
+"nimi": "AC",
+"luokka": "",
+"merkitty": false,
+"ryhma": false,
+"esto": "kylmalaite"
+},
+{
+"id": "input_boolean.x1",
+"nimi": "AC",
+"luokka": "",
+"merkitty": true,
+"ryhma": false,
+"esto": "kylmalaite"
+},
+{
+"id": "switch.pakastin",
+"nimi": "",
+"luokka": "",
+"merkitty": false,
+"ryhma": false,
+"esto": "kylmalaite"
+},
+{
+"id": "switch.pakastin",
+"nimi": "",
+"luokka": "",
+"merkitty": false,
+"ryhma": true,
+"esto": "ryhma"
+},
+{
+"id": "switch.pakastin",
+"nimi": "",
+"luokka": "",
+"merkitty": true,
+"ryhma": false,
+"esto": "kylmalaite"
+},
+{
+"id": "switch.pakastin",
+"nimi": "",
+"luokka": "",
+"merkitty": true,
+"ryhma": true,
+"esto": "ryhma"
+},
+{
+"id": "switch.jaakaappi_keittio",
+"nimi": "",
+"luokka": "",
+"merkitty": false,
+"ryhma": false,
+"esto": "kylmalaite"
+},
+{
+"id": "switch.jaakaappi_keittio",
+"nimi": "",
+"luokka": "",
+"merkitty": false,
+"ryhma": true,
+"esto": "ryhma"
+},
+{
+"id": "switch.jaakaappi_keittio",
+"nimi": "",
+"luokka": "",
+"merkitty": true,
+"ryhma": false,
+"esto": "kylmalaite"
+},
+{
+"id": "switch.jaakaappi_keittio",
+"nimi": "",
+"luokka": "",
+"merkitty": true,
+"ryhma": true,
+"esto": "ryhma"
+},
+{
+"id": "switch.kaivopumppu",
+"nimi": "",
+"luokka": "",
+"merkitty": false,
+"ryhma": false,
+"esto": "pumppu"
+},
+{
+"id": "switch.kaivopumppu",
+"nimi": "",
+"luokka": "",
+"merkitty": false,
+"ryhma": true,
+"esto": "ryhma"
+},
+{
+"id": "switch.kaivopumppu",
+"nimi": "",
+"luokka": "",
+"merkitty": true,
+"ryhma": false,
+"esto": "pumppu"
+},
+{
+"id": "switch.kaivopumppu",
+"nimi": "",
+"luokka": "",
+"merkitty": true,
+"ryhma": true,
+"esto": "ryhma"
+},
+{
+"id": "switch.x",
+"nimi": "",
+"luokka": "heater",
+"merkitty": false,
+"ryhma": false,
+"esto": "lammitys"
+},
+{
+"id": "switch.x",
+"nimi": "",
+"luokka": "heater",
+"merkitty": false,
+"ryhma": true,
+"esto": "ryhma"
+},
+{
+"id": "switch.x",
+"nimi": "",
+"luokka": "heater",
+"merkitty": true,
+"ryhma": false,
+"esto": "lammitys"
+},
+{
+"id": "switch.x",
+"nimi": "",
+"luokka": "heater",
+"merkitty": true,
+"ryhma": true,
+"esto": "ryhma"
+},
+{
+"id": "switch.x",
+"nimi": "",
+"luokka": "outlet",
+"merkitty": false,
+"ryhma": false,
+"esto": "ei_merkitty"
+},
+{
+"id": "switch.x",
+"nimi": "",
+"luokka": "outlet",
+"merkitty": false,
+"ryhma": true,
+"esto": "ryhma"
+},
+{
+"id": "switch.x",
+"nimi": "",
+"luokka": "outlet",
+"merkitty": true,
+"ryhma": false,
+"esto": null
+},
+{
+"id": "switch.x",
+"nimi": "",
+"luokka": "outlet",
+"merkitty": true,
+"ryhma": true,
+"esto": "ryhma"
+},
+{
+"id": "light.alakerta",
+"nimi": "",
+"luokka": "",
+"merkitty": false,
+"ryhma": false,
+"esto": null
+},
+{
+"id": "light.alakerta",
+"nimi": "",
+"luokka": "",
+"merkitty": false,
+"ryhma": true,
+"esto": "ryhma"
+},
+{
+"id": "light.alakerta",
+"nimi": "",
+"luokka": "",
+"merkitty": true,
+"ryhma": false,
+"esto": null
+},
+{
+"id": "light.alakerta",
+"nimi": "",
+"luokka": "",
+"merkitty": true,
+"ryhma": true,
+"esto": "ryhma"
+},
+{
+"id": "climate.olohuone",
+"nimi": "",
+"luokka": "",
+"merkitty": false,
+"ryhma": false,
+"esto": "lammitys"
+},
+{
+"id": "climate.olohuone",
+"nimi": "",
+"luokka": "",
+"merkitty": false,
+"ryhma": true,
+"esto": "lammitys"
+},
+{
+"id": "climate.olohuone",
+"nimi": "",
+"luokka": "",
+"merkitty": true,
+"ryhma": false,
+"esto": "lammitys"
+},
+{
+"id": "climate.olohuone",
+"nimi": "",
+"luokka": "",
+"merkitty": true,
+"ryhma": true,
+"esto": "lammitys"
+},
+{
+"id": "water_heater.varaaja",
+"nimi": "",
+"luokka": "",
+"merkitty": false,
+"ryhma": false,
+"esto": "varaaja"
+},
+{
+"id": "water_heater.varaaja",
+"nimi": "",
+"luokka": "",
+"merkitty": false,
+"ryhma": true,
+"esto": "varaaja"
+},
+{
+"id": "water_heater.varaaja",
+"nimi": "",
+"luokka": "",
+"merkitty": true,
+"ryhma": false,
+"esto": "varaaja"
+},
+{
+"id": "water_heater.varaaja",
+"nimi": "",
+"luokka": "",
+"merkitty": true,
+"ryhma": true,
+"esto": "varaaja"
+},
+{
+"id": "lock.ovi",
+"nimi": "",
+"luokka": "",
+"merkitty": false,
+"ryhma": false,
+"esto": "turva"
+},
+{
+"id": "lock.ovi",
+"nimi": "",
+"luokka": "",
+"merkitty": false,
+"ryhma": true,
+"esto": "turva"
+},
+{
+"id": "lock.ovi",
+"nimi": "",
+"luokka": "",
+"merkitty": true,
+"ryhma": false,
+"esto": "turva"
+},
+{
+"id": "lock.ovi",
+"nimi": "",
+"luokka": "",
+"merkitty": true,
+"ryhma": true,
+"esto": "turva"
+},
+{
+"id": "cover.autotalli",
+"nimi": "",
+"luokka": "",
+"merkitty": false,
+"ryhma": false,
+"esto": "turva"
+},
+{
+"id": "cover.autotalli",
+"nimi": "",
+"luokka": "",
+"merkitty": false,
+"ryhma": true,
+"esto": "turva"
+},
+{
+"id": "cover.autotalli",
+"nimi": "",
+"luokka": "",
+"merkitty": true,
+"ryhma": false,
+"esto": "turva"
+},
+{
+"id": "cover.autotalli",
+"nimi": "",
+"luokka": "",
+"merkitty": true,
+"ryhma": true,
+"esto": "turva"
+},
+{
+"id": "valve.vesi",
+"nimi": "",
+"luokka": "",
+"merkitty": false,
+"ryhma": false,
+"esto": "vesi"
+},
+{
+"id": "valve.vesi",
+"nimi": "",
+"luokka": "",
+"merkitty": false,
+"ryhma": true,
+"esto": "vesi"
+},
+{
+"id": "valve.vesi",
+"nimi": "",
+"luokka": "",
+"merkitty": true,
+"ryhma": false,
+"esto": "vesi"
+},
+{
+"id": "valve.vesi",
+"nimi": "",
+"luokka": "",
+"merkitty": true,
+"ryhma": true,
+"esto": "vesi"
+},
+{
+"id": "fan.iv",
+"nimi": "",
+"luokka": "",
+"merkitty": false,
+"ryhma": false,
+"esto": "ilmanvaihto"
+},
+{
+"id": "fan.iv",
+"nimi": "",
+"luokka": "",
+"merkitty": false,
+"ryhma": true,
+"esto": "ilmanvaihto"
+},
+{
+"id": "fan.iv",
+"nimi": "",
+"luokka": "",
+"merkitty": true,
+"ryhma": false,
+"esto": "ilmanvaihto"
+},
+{
+"id": "fan.iv",
+"nimi": "",
+"luokka": "",
+"merkitty": true,
+"ryhma": true,
+"esto": "ilmanvaihto"
+},
+{
+"id": "group.valot",
+"nimi": "",
+"luokka": "",
+"merkitty": false,
+"ryhma": false,
+"esto": "ryhma"
+},
+{
+"id": "group.valot",
+"nimi": "",
+"luokka": "",
+"merkitty": false,
+"ryhma": true,
+"esto": "ryhma"
+},
+{
+"id": "group.valot",
+"nimi": "",
+"luokka": "",
+"merkitty": true,
+"ryhma": false,
+"esto": "ryhma"
+},
+{
+"id": "group.valot",
+"nimi": "",
+"luokka": "",
+"merkitty": true,
+"ryhma": true,
+"esto": "ryhma"
+},
+{
+"id": "sensor.teho",
+"nimi": "",
+"luokka": "",
+"merkitty": false,
+"ryhma": false,
+"esto": "ei_ohjattava"
+},
+{
+"id": "sensor.teho",
+"nimi": "",
+"luokka": "",
+"merkitty": false,
+"ryhma": true,
+"esto": "ei_ohjattava"
+},
+{
+"id": "sensor.teho",
+"nimi": "",
+"luokka": "",
+"merkitty": true,
+"ryhma": false,
+"esto": "ei_ohjattava"
+},
+{
+"id": "sensor.teho",
+"nimi": "",
+"luokka": "",
+"merkitty": true,
+"ryhma": true,
+"esto": "ei_ohjattava"
+},
+{
+"id": "button.x",
+"nimi": "",
+"luokka": "",
+"merkitty": false,
+"ryhma": false,
+"esto": "ei_ohjattava"
+},
+{
+"id": "button.x",
+"nimi": "",
+"luokka": "",
+"merkitty": false,
+"ryhma": true,
+"esto": "ei_ohjattava"
+},
+{
+"id": "button.x",
+"nimi": "",
+"luokka": "",
+"merkitty": true,
+"ryhma": false,
+"esto": "ei_ohjattava"
+},
+{
+"id": "button.x",
+"nimi": "",
+"luokka": "",
+"merkitty": true,
+"ryhma": true,
+"esto": "ei_ohjattava"
+},
+{
+"id": "script.x",
+"nimi": "",
+"luokka": "",
+"merkitty": false,
+"ryhma": false,
+"esto": "ei_ohjattava"
+},
+{
+"id": "script.x",
+"nimi": "",
+"luokka": "",
+"merkitty": false,
+"ryhma": true,
+"esto": "ei_ohjattava"
+},
+{
+"id": "script.x",
+"nimi": "",
+"luokka": "",
+"merkitty": true,
+"ryhma": false,
+"esto": "ei_ohjattava"
+},
+{
+"id": "script.x",
+"nimi": "",
+"luokka": "",
+"merkitty": true,
+"ryhma": true,
+"esto": "ei_ohjattava"
+},
+{
+"id": "automation.x",
+"nimi": "",
+"luokka": "",
+"merkitty": false,
+"ryhma": false,
+"esto": "ei_ohjattava"
+},
+{
+"id": "automation.x",
+"nimi": "",
+"luokka": "",
+"merkitty": false,
+"ryhma": true,
+"esto": "ei_ohjattava"
+},
+{
+"id": "automation.x",
+"nimi": "",
+"luokka": "",
+"merkitty": true,
+"ryhma": false,
+"esto": "ei_ohjattava"
+},
+{
+"id": "automation.x",
+"nimi": "",
+"luokka": "",
+"merkitty": true,
+"ryhma": true,
+"esto": "ei_ohjattava"
+},
+{
+"id": "scene.x",
+"nimi": "",
+"luokka": "",
+"merkitty": false,
+"ryhma": false,
+"esto": "ei_ohjattava"
+},
+{
+"id": "scene.x",
+"nimi": "",
+"luokka": "",
+"merkitty": false,
+"ryhma": true,
+"esto": "ei_ohjattava"
+},
+{
+"id": "scene.x",
+"nimi": "",
+"luokka": "",
+"merkitty": true,
+"ryhma": false,
+"esto": "ei_ohjattava"
+},
+{
+"id": "scene.x",
+"nimi": "",
+"luokka": "",
+"merkitty": true,
+"ryhma": true,
+"esto": "ei_ohjattava"
+},
+{
+"id": "",
+"nimi": "",
+"luokka": "",
+"merkitty": false,
+"ryhma": false,
+"esto": "ei_ohjattava"
+},
+{
+"id": "",
+"nimi": "",
+"luokka": "",
+"merkitty": false,
+"ryhma": true,
+"esto": "ei_ohjattava"
+},
+{
+"id": "",
+"nimi": "",
+"luokka": "",
+"merkitty": true,
+"ryhma": false,
+"esto": "ei_ohjattava"
+},
+{
+"id": "",
+"nimi": "",
+"luokka": "",
+"merkitty": true,
+"ryhma": true,
+"esto": "ei_ohjattava"
+},
+{
+"id": "switch",
+"nimi": "",
+"luokka": "",
+"merkitty": false,
+"ryhma": false,
+"esto": "ei_merkitty"
+},
+{
+"id": "switch",
+"nimi": "",
+"luokka": "",
+"merkitty": false,
+"ryhma": true,
+"esto": "ryhma"
+},
+{
+"id": "switch",
+"nimi": "",
+"luokka": "",
+"merkitty": true,
+"ryhma": false,
+"esto": null
+},
+{
+"id": "switch",
+"nimi": "",
+"luokka": "",
+"merkitty": true,
+"ryhma": true,
+"esto": "ryhma"
+},
+{
+"id": "light.ulko_ovi",
+"nimi": "",
+"luokka": "",
+"merkitty": false,
+"ryhma": false,
+"esto": "turva"
+},
+{
+"id": "light.ulko_ovi",
+"nimi": "",
+"luokka": "",
+"merkitty": false,
+"ryhma": true,
+"esto": "ryhma"
+},
+{
+"id": "light.ulko_ovi",
+"nimi": "",
+"luokka": "",
+"merkitty": true,
+"ryhma": false,
+"esto": "turva"
+},
+{
+"id": "light.ulko_ovi",
+"nimi": "",
+"luokka": "",
+"merkitty": true,
+"ryhma": true,
+"esto": "ryhma"
+},
+{
+"id": "light.x1",
+"nimi": "Liesi",
+"luokka": "",
+"merkitty": false,
+"ryhma": false,
+"esto": "palovaara"
+},
+{
+"id": "light.x1",
+"nimi": "Liesi",
+"luokka": "",
+"merkitty": true,
+"ryhma": false,
+"esto": "palovaara"
+},
+{
+"id": "switch.x1",
+"nimi": "Liesi",
+"luokka": "",
+"merkitty": false,
+"ryhma": false,
+"esto": "palovaara"
+},
+{
+"id": "switch.x1",
+"nimi": "Liesi",
+"luokka": "",
+"merkitty": true,
+"ryhma": false,
+"esto": "palovaara"
+},
+{
+"id": "light.x1",
+"nimi": "Uuni",
+"luokka": "",
+"merkitty": false,
+"ryhma": false,
+"esto": "palovaara"
+},
+{
+"id": "light.x1",
+"nimi": "Uuni",
+"luokka": "",
+"merkitty": true,
+"ryhma": false,
+"esto": "palovaara"
+},
+{
+"id": "switch.x1",
+"nimi": "Uuni",
+"luokka": "",
+"merkitty": false,
+"ryhma": false,
+"esto": "palovaara"
+},
+{
+"id": "switch.x1",
+"nimi": "Uuni",
+"luokka": "",
+"merkitty": true,
+"ryhma": false,
+"esto": "palovaara"
+},
+{
+"id": "light.x1",
+"nimi": "Silityslauta",
+"luokka": "",
+"merkitty": false,
+"ryhma": false,
+"esto": "palovaara"
+},
+{
+"id": "light.x1",
+"nimi": "Silityslauta",
+"luokka": "",
+"merkitty": true,
+"ryhma": false,
+"esto": "palovaara"
+},
+{
+"id": "switch.x1",
+"nimi": "Silityslauta",
+"luokka": "",
+"merkitty": false,
+"ryhma": false,
+"esto": "palovaara"
+},
+{
+"id": "switch.x1",
+"nimi": "Silityslauta",
+"luokka": "",
+"merkitty": true,
+"ryhma": false,
+"esto": "palovaara"
+},
+{
+"id": "light.x1",
+"nimi": "Takka",
+"luokka": "",
+"merkitty": false,
+"ryhma": false,
+"esto": "palovaara"
+},
+{
+"id": "light.x1",
+"nimi": "Takka",
+"luokka": "",
+"merkitty": true,
+"ryhma": false,
+"esto": "palovaara"
+},
+{
+"id": "switch.x1",
+"nimi": "Takka",
+"luokka": "",
+"merkitty": false,
+"ryhma": false,
+"esto": "palovaara"
+},
+{
+"id": "switch.x1",
+"nimi": "Takka",
+"luokka": "",
+"merkitty": true,
+"ryhma": false,
+"esto": "palovaara"
+},
+{
+"id": "light.x1",
+"nimi": "Grilli",
+"luokka": "",
+"merkitty": false,
+"ryhma": false,
+"esto": "palovaara"
+},
+{
+"id": "light.x1",
+"nimi": "Grilli",
+"luokka": "",
+"merkitty": true,
+"ryhma": false,
+"esto": "palovaara"
+},
+{
+"id": "switch.x1",
+"nimi": "Grilli",
+"luokka": "",
+"merkitty": false,
+"ryhma": false,
+"esto": "palovaara"
+},
+{
+"id": "switch.x1",
+"nimi": "Grilli",
+"luokka": "",
+"merkitty": true,
+"ryhma": false,
+"esto": "palovaara"
+}
+]
+}

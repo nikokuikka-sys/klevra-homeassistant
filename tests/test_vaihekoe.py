@@ -304,13 +304,21 @@ def test_kieltolista_on_paalla_myos_merkitylle_ja_valolle():
     # katselmuksen 1.1.2027 vuodot: jokainen näistä pääsi aiemmin läpi
     vuodot = ["Kiertovesipumpun rele", "Pumpun rele", "Lämpökaapeli räystäs", "Toimilaite olohuone", "Amina S", "Tesla", "Netti", "Tukiasema yläkerta", "Autotallin ovi",
               "Vesiventtiili", "Uniapnealaite", "Viinikaappi", "Pääkytkin", "Jakotukki 2", "Zaptec Go", "Easee Home", "Invertteri", "IV-kone", "Akvaario", "UPS", "Kuitumuunnin",
-              "Sulanapito", "Kattila", "Portti", "Kastelu"]
+              "Sulanapito", "Kattila", "Portti", "Kastelu", "Liesi", "Silitysrauta", "Uuni"]
     for nimi in vuodot:
         assert K.esto("switch.rele_4", nimi, merkitty=True) is not None, nimi
         assert K.esto("light.rele_4", nimi) is not None, nimi
     # tavalliset valot ja merkityt pistorasiat kelpaavat yhä
-    for nimi in ("Olohuoneen kattovalo", "Keittiön työtaso", "Makuuhuone", "Jalkalamppu", "Eteinen", "Kahvinkeitin", "Televisio", "Silitysrauta"):
+    for nimi in ("Olohuoneen kattovalo", "Keittiön työtaso", "Makuuhuone", "Jalkalamppu", "Eteinen", "Kahvinkeitin", "Televisio", "Pesukone"):
         assert K.esto("light.x1", nimi) is None and K.esto("switch.x1", nimi, merkitty=True) is None, nimi
+
+
+def test_yhteinen_aineisto_sama_tulos_kuin_palvelimella():
+    """Sama tiedosto ajetaan palvelimen testissä (laskuhelposti test/vaiheet-sivu.mjs, test/simu2/vaihe/koe-esto.json): lisäosan ja palvelimen listat eivät voi erota huomaamatta."""
+    import json
+    d = json.loads((pathlib.Path(__file__).parent / "aineisto" / "koe-esto.json").read_text(encoding="utf-8"))
+    erot = [x for x in d["tapaukset"] if K.esto(x["id"], x["nimi"], x["luokka"], merkitty=x["merkitty"], ryhma=x["ryhma"]) != x["esto"]]
+    assert len(d["tapaukset"]) >= 150 and erot == []
 
 
 def test_pelkat_virrat_ja_tuotanto_tai_tuntematon_akku_ei_tulosta():

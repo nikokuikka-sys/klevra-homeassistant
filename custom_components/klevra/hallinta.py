@@ -2556,7 +2556,7 @@ class Hallinta:
 
     async def _vaihe_koe(self, tiedot):
         """🔌 Ohjattu koe «Tunnista vaihe» (vaihekoe.py): käyttäjän valitsema laite kytketään neljä kertaa hetkeksi päälle ja pois.
-        Vain omistajan koko kotiin, vain kieltolistan ulkopuoliselle kytkimelle tai valolle, yksi koe kerrallaan. Palaa heti; koe ajetaan taustalla
+        Vain omistajan koko kotiin, vain valolle tai käyttäjän merkitsemälle kytkimelle (ei ryhmälle, kieltolista päällä), yksi koe kerrallaan. Palaa heti; koe ajetaan taustalla
         ja laite palautetaan alkutilaansa aina."""
         from . import vaihekoe_ha
 
