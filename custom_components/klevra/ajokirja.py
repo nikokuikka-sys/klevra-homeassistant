@@ -121,6 +121,20 @@ def riisu_paikat(rivit, t0, t1):
     return ulos, n
 
 
+def vanhenna_kirja(tietueet, nyt, alkaen):
+    """Kirjan merkinnät (tarkoitukset, paikat), lukot, avaukset ja päivärahavastaukset vanhenevat samalla säännöllä kuin lukemat (`vanhentuneet`).
+    Kuukausi on tietueen `kk`, tai sen puuttuessa tietueen ajan kuukausi. Käyttöönotto ja varsinainen työpaikka eivät ole kuukauden tietoa: ne jäävät.
+    Palauttaa (uudet tietueet, montako poistui)."""
+    def kk(r):
+        return r.get("kk") or (kuukausi(r["aika"]) if r.get("aika") else None)
+    kuulliset = [r for r in tietueet if r.get("laji") in ("merkinta", "lukko", "avaus", "paivaraha") and kk(r)]
+    vanhat = set(vanhentuneet(sorted({kk(r) for r in kuulliset}), nyt, alkaen))
+    if not vanhat:
+        return list(tietueet), 0
+    ulos = [r for r in tietueet if not (r.get("laji") in ("merkinta", "lukko", "avaus", "paivaraha") and kk(r) in vanhat)]
+    return ulos, len(tietueet) - len(ulos)
+
+
 def riisu_merkinnat(tietueet, ajo_id, matkat=()):
     """Kun työajo vaihdetaan omaksi: ajon aiemmista merkinnöistä poistetaan tarkoitus, paikat ja reitti, ja ajoa koskevien päivärahavastausten kohde.
     Riville jää vain se, että merkintä on ollut (ajo, kuukausi, aika, `riisuttu`): korjausten määrä ja lukkojen versiot pysyvät oikeina.

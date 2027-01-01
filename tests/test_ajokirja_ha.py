@@ -566,3 +566,30 @@ def test_poistetun_auton_historia_vanhenee(tmp_path, monkeypatch):
 
     assert aja(kulku()) is True
     assert not (tmp_path / "klevra_ajokirja" / "auto1" / "2026-12.jsonl").exists()
+
+
+def test_siivous_vanhentaa_myos_kirjan_merkinnat(tmp_path, monkeypatch):
+    VARASTOT.clear()
+    hass, kello = Hass(tmp_path), [T]
+
+    async def kulku():
+        k = await _kirja(hass, kello, monkeypatch)
+        await k.aseta({"autot": [AUTO]})
+        await _paiva(k, kello)
+        await k.kayttoon({"auto": "auto1", "alkaen": "2026-12"})
+        kuu = await k.kuu({"auto": "auto1", "kuukausi": "2026-12"})
+        a = kuu["ajot"][0]["id"]
+        await k.merkitse({"auto": "auto1", "kuukausi": "2026-12", "ajo": a, "tyyppi": "tyo", "tarkoitus": "Vanha salaisuus"})
+        await k.paivaraha_vastaa({"auto": "auto1", "kuukausi": "2026-12", "matka": a, "tyomatka": True, "kohde": "Vanha kohde"})
+        kello[0] = T + 365 * 86400
+        await k._siivoa(kello[0])
+        keski = (tmp_path / "klevra_ajokirja" / "auto1" / "kirja.jsonl").read_text()
+        kello[0] = T + 9 * 366 * 86400
+        await k._siivoa(kello[0])
+        return keski
+
+    keski = aja(kulku())
+    loppu = (tmp_path / "klevra_ajokirja" / "auto1" / "kirja.jsonl").read_text()
+    assert "Vanha salaisuus" in keski and "Vanha kohde" in keski
+    assert [json.loads(r)["kk"] for r in keski.splitlines() if '"laji":"paivaraha"' in r] == ["2026-12"]   # vastaus kantaa matkan kuukauden, ei vastaushetken
+    assert "Vanha salaisuus" not in loppu and "Vanha kohde" not in loppu and '"laji":"kaytto"' in loppu
