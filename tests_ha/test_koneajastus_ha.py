@@ -1,8 +1,9 @@
 """🧺 Kodinkoneen kertakäynnistys oikealla HA-ytimellä: laukaisun aika säilyy automaatioiden uudelleenlatauksen yli, vaikka automaation hetki vaihtuu.
 Siihen nojaa ilmoitus «Kone ei käynnistynyt»: ilman tätä käynnistynyt kone näyttäisi käynnistymättömältä."""
-from datetime import timedelta
+from datetime import datetime, timedelta
 from unittest.mock import patch
 
+import pytest
 from homeassistant.setup import async_setup_component
 from homeassistant.util import dt as dt_util
 from pytest_homeassistant_custom_component.common import async_fire_time_changed, async_mock_service
@@ -33,3 +34,23 @@ async def test_laukaisun_aika_sailyy_latauksen_yli(hass, freezer):
     async_fire_time_changed(hass, dt_util.utcnow() + timedelta(minutes=5))
     await hass.async_block_till_done()
     assert len(painallukset) == 1                                         # menneen hetken lataus ei käynnistä uudelleen
+
+
+@pytest.mark.parametrize("paiva", ["2027-01-01", "2027-07-01", "2027-03-28", "2027-10-31"])
+async def test_jokainen_tunti_kaynnistaa_kerran_ja_oikealla_hetkella(hass, freezer, paiva):
+    """🔴 Vuorokauden jokainen tunti, myös keskiyö ja kellonsiirto: painallus tulee kerran ja täsmälleen laskettuna hetkenä. Ilman ehtoa klo 3 laukesi 31.10. kahdesti."""
+    await hass.config.async_set_time_zone("Europe/Helsinki")
+    alku = int(datetime.fromisoformat(paiva).replace(tzinfo=K.HKI).timestamp())
+    freezer.move_to(dt_util.utc_from_timestamp(alku - 1800))
+    painallukset, h, hetket = {}, Hallinta(hass), {}
+    hass.services.async_register("button", "press", lambda c: painallukset.setdefault(c.data["entity_id"][0], []).append(int(dt_util.utcnow().timestamp())))
+    for n in range(26):
+        hetket[f"button.b{n}"] = K.ikkuna({alku + n * 3600: 1.0}, 60, alku - 1800, alku + 40 * 3600)["alku"]
+    rivit = [h._automaatio_yaml(K.paketti({"tunnus": f"k{e[8:]}", "nimi": e, "entiteetti": e, "alku": a})) for e, a in hetket.items()]
+    assert await async_setup_component(hass, "automation", {"automation": rivit})
+    await hass.async_block_till_done()
+    for _ in range(52 * 6):                                                # kaksi vuorokautta 10 min välein: kerta ei toistu seuraavana päivänä
+        freezer.tick(timedelta(minutes=10))
+        async_fire_time_changed(hass, dt_util.utcnow())
+        await hass.async_block_till_done()
+    assert painallukset == {e: [a] for e, a in hetket.items()}

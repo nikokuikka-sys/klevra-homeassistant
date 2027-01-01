@@ -74,10 +74,11 @@ def puhdista(x, nyt):
 
 
 def paketti(s):
-    """Sääntö → `automaatio_kirjoita`-paketti (sama muoto kuin palvelimen konesajastus.paketti())."""
+    """Sääntö → `automaatio_kirjoita`-paketti (sama muoto kuin palvelimen konesajastus.paketti()).
+    🕒 Talviaikaan siirryttäessä klo 3 tulee kahdesti: `kierros: 1` = jälkimmäinen. Muulloin kenttää ei ole."""
     d = datetime.fromtimestamp(s["alku"], HKI)
     return {"tunnus": s["tunnus"], "nimi": s["nimi"], "kello": d.strftime("%H:%M"), "paiva": d.strftime("%Y-%m-%d"),
-            "toiminnot": [{"entity_id": s["entiteetti"], "palvelu": "button.press", "data": {}}]}
+            "toiminnot": [{"entity_id": s["entiteetti"], "palvelu": "button.press", "data": {}}], **({"kierros": 1} if d.fold else {})}
 
 
 def _hetki(alku):
@@ -87,7 +88,7 @@ def _hetki(alku):
 
 def paketin_alku(p):
     """Paketin hetki epoch-sekunteina."""
-    return datetime.strptime(f"{p['paiva']} {p['kello']}", "%Y-%m-%d %H:%M").replace(tzinfo=HKI).timestamp()
+    return datetime.strptime(f"{p['paiva']} {p['kello']}", "%Y-%m-%d %H:%M").replace(tzinfo=HKI, fold=p.get("kierros") or 0).timestamp()
 
 
 def siirtotieto(vanha, uusi):
@@ -111,7 +112,8 @@ def rivista(tunnus, rivi):
         kello = re.match(r"([01]\d|2[0-3]):([0-5]\d)", str(laukaisin[0]["at"])).group(0)
         if len(laukaisin) != 1 or len(toimi) != 1 or not NAPPI.match(eid):
             return None
-        alku = datetime.strptime(f"{paiva} {kello}", "%Y-%m-%d %H:%M").replace(tzinfo=HKI).timestamp()
+        kierros = 1 if "now().fold == 1" in rivi["condition"][0]["value_template"] else 0
+        alku = datetime.strptime(f"{paiva} {kello}", "%Y-%m-%d %H:%M").replace(tzinfo=HKI, fold=kierros).timestamp()
         return {"tunnus": tunnus, "nimi": str(rivi["alias"]), "entiteetti": eid, "alku": alku, "siirto_max_min": 0.0, "maaraaika": None, "siirto": None}
     except (AttributeError, IndexError, KeyError, TypeError, ValueError):
         return None

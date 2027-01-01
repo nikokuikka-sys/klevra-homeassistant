@@ -4590,6 +4590,27 @@ class Hallinta:
             yaml.safe_dump(rivit, f, allow_unicode=True, sort_keys=False, default_flow_style=False)
         os.replace(tmp, polku)
 
+    def _kahdesti(self, paiva, tiedot):
+        """Jos jokin paketin kellonaika tulee sinä päivänä kahdesti (kellot siirtyvät taaksepäin): sen ensimmäinen hetki (epoch s), muuten None.
+        Lukematon tai kelvoton kello → None: muu tarkistus hylkää sen."""
+        from datetime import datetime, timezone
+        from zoneinfo import ZoneInfo
+
+        try:
+            vyohyke = ZoneInfo(str(getattr(getattr(self.hass, "config", None), "time_zone", None) or "Europe/Helsinki"))
+        except Exception:  # noqa: BLE001
+            return None
+        kellot = [tiedot.get("kello")] + [x.get("kello") for x in tiedot.get("laukaisimet") or [] if isinstance(x, dict)] if isinstance(tiedot.get("laukaisimet") or [], list) else [tiedot.get("kello")]
+        for k in kellot:
+            try:
+                d = datetime.strptime(f"{paiva} {str(k)[:5]}", "%Y-%m-%d %H:%M").replace(tzinfo=vyohyke)
+            except ValueError:
+                continue
+            eka, toka = d.utcoffset(), d.replace(fold=1).utcoffset()
+            if eka > toka and d.astimezone(timezone.utc).astimezone(vyohyke).replace(tzinfo=None) == d.replace(tzinfo=None):
+                return d.timestamp()
+        return None
+
     def _automaatio_yaml(self, tiedot):
         """Klevran ajastus → Home Assistantin automaatio. Tarkistettu, ei arvattu."""
         tunnus = str(tiedot.get("tunnus") or "").strip()
@@ -4613,6 +4634,12 @@ class Hallinta:
                 "condition": "template",
                 "value_template": "{{ now().strftime('%%Y-%%m-%%d') == '%s' }}" % paiva,
             }
+
+            # 🕒 TALVIAIKAAN SIIRRYTTÄESSÄ KLO 3–4 TULEE KAHDESTI, ja Home Assistantin kellolaukaisin laukeaa molemmilla (mitattu oikealla ytimellä):
+            # kodinkoneen käynnistystä painettaisiin kaksi kertaa. Kerta on ensimmäinen, ellei paketti sano `kierros: 1`. Ehto lisätään vain silloin: muiden rivien on pysyttävä täsmälleen ennallaan,
+            # koska kodin siirto vertaa riviä tiedostoon (`_kone_ennallaan`).
+            if self._kahdesti(paiva, tiedot) is not None:
+                kertaehto["value_template"] = "{{ now().strftime('%%Y-%%m-%%d') == '%s' and now().fold == %d }}" % (paiva, 1 if tiedot.get("kierros") == 1 else 0)
 
         paivat = tiedot.get("paivat")
         # 🔴 KERTA JA TOISTO OVAT ERI ASIOITA, EIKÄ NIITÄ YHDISTETÄ. Jos sama
@@ -4822,6 +4849,10 @@ class Hallinta:
 
     @_yksi_kerrallaan
     async def _automaatio_kirjoita(self, tiedot):
+        # 🕒 Palvelin lähettää pelkän kellonajan. Jos se tulee tänään kahdesti ja ensimmäinen on jo ohi, pyyntö tarkoittaa jälkimmäistä.
+        eka = self._kahdesti(tiedot.get("paiva"), tiedot) if tiedot.get("paiva") is not None else None
+        if eka is not None and "kierros" not in tiedot and time.time() >= eka:
+            tiedot = {**tiedot, "kierros": 1}
         r = await self._kirjoita_klevran(self._automaatio_yaml(tiedot))
         await self._kone_unohda(tiedot.get("tunnus"))   # 🧺 yksi ohjaaja: palvelimen tai käyttäjän kirjoittama hetki voittaa kodin laskeman
         return r
