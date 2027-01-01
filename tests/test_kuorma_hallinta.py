@@ -622,3 +622,51 @@ def test_vanhan_version_tallenne_on_epaselva():
     k, d, tila = _teho_koti(False, (3, 1, 1))
     del k.a[V]["muisti"]["vienti"]
     assert _aja_teho(K.KuormaHallinta(k.talteen()), d, tila)[1] == 6
+
+
+# ── Lepäävä laturi (Niko 1.1.2027): Zigbee raportoi vain muutoksista, joten 0 vanhenee ilman vikaa ──
+def _lepo(k, mittari, laturi, virta=6.0, laji="teho", nyt=T, vaiheet=(1, 2, 3)):
+    r = {**k.a[V], "laturin_vaiheet": list(vaiheet)}
+    return K.laske(r, {"mittari": [(x, 1.0) for x in mittari], "laturi": laturi, "laturi_laji": laji}, True, virta, None, nyt)
+
+
+def test_lepaava_laturi_ei_ole_vika():
+    k, _ = uusi()
+    p = _lepo(k, [1.6, 0.8, 0.7], [(0.0, 7200.0)])
+    assert p["syy"] == "tasapaino" and p["virta"] is None and p["kytke"] is None and p["muu_a"] == 1.6
+    assert _lepo(uusi()[0], [1, 1, 1], [(0.0, 900.0)] * 3, laji="vaiheet")["syy"] == "tasapaino"
+
+
+def test_lepaava_laturi_menee_pienimpaan_eika_nouse():
+    k, _ = uusi()
+    assert _lepo(k, [1, 1, 1], [(0.0, 900.0)], virta=16.0)["virta"] == 6
+    for i in range(60):
+        assert _lepo(k, [1, 1, 1], [(0.0, 1.0 if i % 9 == 0 else 900.0)], nyt=T + i * 5)["virta"] is None
+    for i in range(12):                                   # laturi raportoi saman nollan: virta ei käy ylhäällä
+        assert _lepo(k, [1, 1, 1], [(0.0, 1.0)], nyt=T + 400 + i * 5)["virta"] is None
+
+
+def test_lepaavan_laturin_kanssa_ylikuorma_pysayttaa():
+    k, _ = uusi()
+    p = _lepo(k, [20, 1, 1], [(0.0, 900.0)])
+    assert p["kytke"] is False and p["syy"] == "tauko_kuorma"
+
+
+def test_lataus_alkaa_ja_virta_nousee_kun_laturi_raportoi():
+    k, _ = uusi()
+    _lepo(k, [1, 1, 1], [(0.0, 900.0)])
+    W6 = 6 * 230 * 3
+    assert _lepo(k, [7, 7, 7], [(W6, 1.0)], nyt=T + 1)["syy"] == "nousu_odottaa"
+    assert _lepo(k, [7, 7, 7], [(W6, 1.0)], nyt=T + 20)["virta"] > 6
+
+
+def test_vanha_lukema_latauksen_aikana_tai_puuttuva_on_yha_vika():
+    for lat in ([(4000.0, 900.0)], [(60.0, 900.0)], [(None, 900.0)], [(None, None)], [(-1.0, 900.0)], None, []):
+        p = _lepo(uusi()[0], [7, 7, 7], lat, virta=16.0)
+        assert p["syy"] == "ei_laturin_tehoa" and p["virta"] == 6, lat
+
+
+def test_lepaava_laturi_ei_peita_mittarin_vikaa():
+    k, _ = uusi()
+    r = K.laske(k.a[V], {"mittari": [(1.0, 900.0)] * 3, "laturi": [(0.0, 900.0)], "laturi_laji": "teho"}, True, 16.0, None, T)
+    assert r["syy"] == "mittari_ei_vastaa" and r["virta"] == 6
