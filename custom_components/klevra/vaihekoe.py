@@ -3,11 +3,14 @@ ja päämittarin vaiheista nähdään, minkä vaiheen lukema muuttuu joka kerta.
 
 🔴 Rajat:
   · vain käyttäjän painalluksesta (palvelin jonottaa tehtävän vain omistajan pyynnöstä), yksi koe kerrallaan;
-  · vain kytkin, valo tai apukytkin (`SALLITUT_ALUEET`), ei koskaan lämmitys, lämpöpumppu, lämminvesivaraaja, kylmälaite, pumppu, lääkintälaite,
-    turvalaite, verkkolaite eikä auton laturi (`esto`); palvelin tarkistaa saman ja tietää lisäksi käyttäjän omat merkinnät;
+  · SALLIVA LISTA: vain valo, sekä kytkin tai apukytkin, jonka käyttäjä on itse merkinnyt kokeeseen sopivaksi. Ryhmää ei koskaan.
+    Kieltolista on silti päällä jokaiselle: ei lämmitys, lämpöpumppu, lämminvesivaraaja, kylmälaite, pumppu, venttiili, lääkintälaite,
+    turvalaite, ovi, verkkolaite, auton laturi eikä pääkytkin (`esto`); palvelin tarkistaa saman ja tietää lisäksi, mitä muu ohjaus käyttää;
+  · laitteen tila tulee perässä: kytkennän vahvistusta odotetaan `VAHVISTUS_S`, eikä vanhaa tilaa tulkita käyttäjän teoksi;
   · kesto- ja kertaraja (`KERTOJA`, `KESTO_MAX_S`); keskeytys heti;
   · laite palautetaan alkutilaansa aina: lopussa, keskeytyksessä, virheessä ja aikarajalla. Alkutila kirjataan levylle ennen ensimmäistä kytkentää,
-    joten laite palautetaan myös, jos Home Assistant tai lisäosa käynnistyy uudelleen kesken kokeen (`vaihekoe_ha.palauta_kesken`);
+    joten laite palautetaan myös, jos Home Assistant tai lisäosa käynnistyy uudelleen kesken kokeen (`vaihekoe_ha.palauta_kesken`).
+    Jos laite ei vastaa, palautusta yritetään uudelleen, kunnes merkintä vanhenee (`MERKINTA_MAX_S`); sen jälkeen käyttäjälle kerrotaan;
   · jos joku muu käyttää laitetta kesken kokeen, koe loppuu heti eikä laitteeseen kosketa enää: käyttäjän valinta voittaa;
   · kokeen tulos on enintään «todennakoinen». «Varma» vaatii, että laite kytkeytyy itse toisena päivänä ja tulos pysyy samana.
 
@@ -24,31 +27,50 @@ POHJA_S = 30                # rauhallinen jakso ennen ensimmäistä kytkentää 
 LOPPU_S = 20                # viimeisen kytkennän jälkeen
 KESTO_S = POHJA_S + 2 * KERTOJA * JAKSO_S + LOPPU_S
 KESTO_MAX_S = KESTO_S + 60  # ehdoton yläraja: tämän jälkeen laite palautetaan joka tapauksessa
-SALLITUT_ALUEET = ("switch", "light", "input_boolean")
+VAHVISTUS_S = 10            # näin kauan odotetaan, että laitteen tila seuraa kytkentää (Zigbee- ja pilvilaitteen tila tulee 1–10 s myöhässä)
+ASETTUMINEN_S = 2           # palautuksen jälkeen tila luetaan vasta tämän jälkeen, ettei vanha lukema kelpaa vahvistukseksi
+MERKINTA_MAX_S = 30 * 60    # levyn alkutilamerkinnän enimmäisikä: vanhempi ei enää kytke laitetta, vaan käyttäjälle kerrotaan
+PALAUTUS_VALI_S = 15        # uuden palautusyrityksen väli, kun laite ei vastaa
+SALLITUT_ALUEET = ("light",)                    # 🔴 sallittu ilman merkintää: vain valo
+MERKITTAVAT_ALUEET = ("switch", "input_boolean")  # vain, kun käyttäjä on itse merkinnyt laitteen kokeeseen sopivaksi
 LOPULLISET = ("valmis", "keskeytetty", "epaonnistui")
 
+# 🔴 Kieltolista on päällä AINA, myös valolle ja käyttäjän merkitsemälle laitteelle. Se on toinen varmistus, ei ainoa: ensimmäinen on sallittujen
+# lista yllä. Sama lista on palvelimella (src/services/vaiheet.js ESTOT); test/vaiheet-sivu.mjs vertaa ne.
 _ESTOT = (
-    ("lampopumppu", r"l[aä]mp[oö]pump|ilmal[aä]mp|maal[aä]mp|heat.?pump|\bilp\b|\bvilp\b|\bmlp\b"),
-    ("varaaja", r"varaaja|l[aä]mminvesi|k[aä]ytt[oö]vesi|boiler|water.?heater"),
-    ("kylmalaite", r"pakast|j[aä][aä]kaap|kylm[aä]|freezer|fridge|refriger"),
-    ("pumppu", r"pumppu|kaivo|pump\b|sump"),
-    ("laakinta", r"l[aä][aä]k|cpap|happi|hengity|dialyy|medic|oxygen"),
-    ("turva", r"h[aä]lyt|palo|sireeni|lukko|kamera|turva|alarm|siren|lock|camera|smoke"),
-    ("verkko", r"reitit|router|modeem|modem|verkko|wifi|wlan|kytkin.?verkko|nas\b|palvelin|server|home.?assistant"),
-    ("laturi", r"laturi|lataus|charger|wallbox|\bev\b"),
-    ("lammitys", r"l[aä]mmit|patteri|lattial|kiuas|sauna|termostaat|heater|heating|radiator"),
+    ("lampopumppu", r"l[aä]mp[oö]pump|ilmal[aä]mp|maal[aä]mp|heat.?pump|\bilp\b|\bvilp\b|\bmlp\b|kompressor|compressor"),
+    ("varaaja", r"varaaja|l[aä]mminvesi|k[aä]ytt[oö]ve|boiler|water.?heater|puskuri"),
+    ("kylmalaite", r"pakast|j[aä][aä]kaap|kylm[aä]|kylmi[oö]|viinikaap|j[aä][aä]hdy|freezer|fridge|refriger|cooler|wine|\bac\b|air.?con"),
+    ("pumppu", r"pump|kaivo|sump|kierto|circulat|uppo"),
+    ("vesi", r"venttiil|valve|toimilait|actuator|jakotuk|manifold|vesi|water|kastelu|irrigat|sprinkler|hana\b|sulku"),
+    ("laakinta", r"l[aä][aä]k|cpap|apnea|happi|hengity|dialyy|medic|oxygen|hoito|sairaala|nebul|insuliin"),
+    ("turva", r"h[aä]lyt|palo|sireeni|lukko|lukitus|kamera|turva|valvon|alarm|siren|lock|camera|smoke|security|ovi\b|oven\b|ovet|door|portti|gate|garage|autotalli|nosto.?ov"),
+    ("verkko", r"reitit|router|modeem|modem|verkko|netti|internet|wifi|wi.fi|wlan|tukiasema|access.?point|\bap\b|mesh|kuitu|fiber|kytkin.?verkko|\bpoe\b|\bnas\b|palvelin|server"
+               r"|home.?assistant|\bha\b|hub\b|silta|bridge|gateway|yhdysk|tietokone|\bpc\b|computer|\bups\b|zigbee|z.?wave|koordinaat"),
+    ("laturi", r"latur|lataus|lataaja|charger|charging|wallbox|\bev\b|\bevse\b|amina|tesla|zaptec|easee|go.?e\b|garo|charge.?amps|ocpp|polestar|s[aä]hk[oö]auto|\bauto\b"),
+    ("lammitys", r"l[aä]mmit|l[aä]mp[oö]kaapel|l[aä]mp[oö]\b|patteri|lattial|kiuas|sauna|termostaat|sulanapito|saattol|heater|heating|heat\b|radiator|thermostat|kattila|poltin|burner"),
+    ("sahko", r"p[aä][aä]kytk|p[aä][aä]virta|p[aä][aä]sulak|keskus|main.?switch|mains|kontaktor|contactor|invertter|inverter|akku|battery|aurinko|solar|generaattor|varavoima"),
+    ("ilmanvaihto", r"ilmanvaih|iv.?kone|ventilat|huippuimur|radon"),
+    ("elava", r"akvaario|terraario|aquarium|terrarium|hautomo|kasvihuone|greenhouse"),
 )
+_ALUE_ESTO = {"climate": "lammitys", "water_heater": "varaaja", "lock": "turva", "alarm_control_panel": "turva", "camera": "turva", "cover": "turva", "valve": "vesi",
+              "fan": "ilmanvaihto", "group": "ryhma"}
 
 
-def esto(entity_id: str, nimi: str = "", laiteluokka: str = "") -> str | None:
-    """Miksi laitteelle ei tehdä koetta, tai None. Tunniste, nimi ja laiteluokka tutkitaan; epäselvä alue → 'ei_ohjattava'."""
+def esto(entity_id: str, nimi: str = "", laiteluokka: str = "", *, merkitty: bool = False, ryhma: bool = False) -> str | None:
+    """Miksi laitteelle ei tehdä koetta, tai None. 🔴 Salliva lista: valo kelpaa, kytkin ja apukytkin vain käyttäjän merkitsemänä (`merkitty`),
+    kaikki muu hylätään. Ryhmä (monta laitetta yhden tunnisteen takana) hylätään aina. Kieltolista tutkii tunnisteen, nimen ja laiteluokan."""
     alue = str(entity_id or "").split(".")[0]
-    if alue not in SALLITUT_ALUEET:
-        return {"climate": "lammitys", "water_heater": "varaaja", "lock": "turva", "alarm_control_panel": "turva", "camera": "turva"}.get(alue, "ei_ohjattava")
+    if alue not in SALLITUT_ALUEET + MERKITTAVAT_ALUEET:
+        return _ALUE_ESTO.get(alue, "ei_ohjattava")
+    if ryhma:
+        return "ryhma"
     teksti = f"{entity_id} {nimi} {laiteluokka}".lower().replace("_", " ")
     for syy, kuvio in _ESTOT:
         if re.search(kuvio, teksti):
             return syy
+    if alue in MERKITTAVAT_ALUEET and merkitty is not True:
+        return "ei_merkitty"
     return None
 
 
@@ -96,18 +118,59 @@ def analysoi(naytteet, alussa_paalla: bool, suure: str = "virta", akku=None, tuo
             "osumia": len(osumat.get(sel, ())), "kertoja": KERTOJA, "portaat": portaat}
 
 
+async def vahvista(lue_tila, nuku, kello, haluttu: str, odota_s: float = VAHVISTUS_S, vahintaan_s: float = ASETTUMINEN_S) -> bool:
+    """Odottaa, että laite on halutussa tilassa kahdella peräkkäisellä lukukerralla. 🔴 Ensimmäinen luku vasta `vahintaan_s` jälkeen:
+    heti luettu tila voi olla vanha (edellinen kytkentä vielä matkalla), eikä se kelpaa vahvistukseksi."""
+    alku, perakkain = kello(), 0
+    vahintaan_s = max(ASETTUMINEN_S, vahintaan_s)
+    odota_s = max(odota_s, vahintaan_s + 2)
+    await nuku(vahintaan_s)
+    while True:
+        perakkain = perakkain + 1 if lue_tila() == haluttu else 0
+        if perakkain >= 2:
+            return True
+        if kello() - alku >= odota_s:
+            return False
+        await nuku(1)
+
+
+async def yrita_palautusta(merkinta: dict, *, lue_tila, aseta, nuku, kello, seinakello, poista, ilmoita, max_s: float = MERKINTA_MAX_S) -> str:
+    """Palauttaa laitteen levylle kirjattuun alkutilaan, kun koe ei itse ehtinyt (laite tai Home Assistant oli poissa). Yrittää uudelleen
+    `PALAUTUS_VALI_S` välein. → 'palautettu' | 'vanhentunut'.
+    🔴 Merkinnällä on enimmäisikä: vanha merkintä ei enää kytke laitetta (käyttäjä on voinut valita toisin), vaan hänelle kerrotaan (`ilmoita`)."""
+    haluttu = "on" if merkinta.get("paalla") is True else "off"
+    while True:
+        ika = seinakello() - float(merkinta.get("aika") or 0)
+        if ika > max_s or ika < -60:      # myös tulevaisuuden leima (kello siirtynyt) on kelvoton
+            await poista()
+            await ilmoita(haluttu)
+            return "vanhentunut"
+        try:
+            nyt = lue_tila()
+            if nyt in ("on", "off"):
+                if nyt != haluttu:
+                    await aseta(haluttu == "on")
+                if await vahvista(lue_tila, nuku, kello, haluttu):
+                    await poista()
+                    return "palautettu"
+        except Exception:  # noqa: BLE001 – yritetään uudelleen, kunnes merkintä vanhenee
+            pass
+        await nuku(PALAUTUS_VALI_S)
+
+
 async def aja(tila: dict, *, lue_tila, aseta, lue_vaiheet, nuku, kello, kirjaa_alkutila, poista_alkutila, suure="virta", akku=None, tuotanto=False) -> dict:
     """Koko koe. `tila` on jaettu sanakirja, jota tilakysely lukee ja keskeytys muuttaa (`tila["keskeyta"] = True`).
     `lue_tila()` → 'on' | 'off' | muu, `aseta(paalla: bool)` kytkee laitteen, `lue_vaiheet()` → [L1, L2, L3] watteina tai None, `nuku(s)`, `kello()` sekunteina.
     `kirjaa_alkutila(paalla)` tallentaa alkutilan ennen ensimmäistä kytkentää ja `poista_alkutila()` poistaa sen, kun laite on palautettu."""
     alku = kello()
-    tila.update({"tila": "kaynnissa", "kerta": 0, "kertoja": KERTOJA, "portaat": [], "tulos": None, "palautettu": None, "syy": None, "kesto_s": KESTO_S})
+    tila.update({"tila": "kaynnissa", "kerta": 0, "kertoja": KERTOJA, "portaat": [], "tulos": None, "palautettu": None, "palautus": None, "syy": None, "kesto_s": KESTO_S})
     alkutila = lue_tila()
     if alkutila not in ("on", "off"):
-        tila.update({"tila": "epaonnistui", "syy": "laite_ei_vastannut", "palautettu": True})
+        tila.update({"tila": "epaonnistui", "syy": "laite_ei_vastannut", "palautettu": True})   # laitteeseen ei koskettu
         return tila
     alussa_paalla = alkutila == "on"
     odotettu, koskettu, naytteet, syy = alkutila, False, [], None
+    kytketty = None      # kytkennän hetki, kun laitteen tila ei ole vielä seurannut sitä
     jono = hetket()
     try:
         while True:
@@ -119,39 +182,51 @@ async def aja(tila: dict, *, lue_tila, aseta, lue_vaiheet, nuku, kello, kirjaa_a
                 syy = "aikaraja"
                 break
             nyt = lue_tila()
-            if nyt != odotettu:
+            if kytketty is not None:
+                # 🔴 Tila tulee perässä (1–10 s): vanha tila EI ole käyttäjän teko. Jos tila ei seuraa `VAHVISTUS_S` kuluessa, koe loppuu ja laite palautetaan.
+                if nyt == odotettu:
+                    kytketty = None
+                elif t - kytketty > VAHVISTUS_S:
+                    syy = "laite_ei_totellut" if nyt in ("on", "off") else "laite_ei_vastannut"
+                    break
+            elif nyt != odotettu:
                 syy = "laitetta_kaytettiin" if nyt in ("on", "off") else "laite_ei_vastannut"
                 break
             p = lue_vaiheet()
             if p is not None:
                 naytteet.append({"t": t, "p": list(p)})
-            if jono and t >= jono[0][0]:
+            if jono and t >= jono[0][0] and kytketty is None:
                 _, vaihto = jono.pop(0)
                 if not koskettu:
                     await kirjaa_alkutila(alussa_paalla)   # ennen ensimmäistä kytkentää: uudelleenkäynnistys palauttaa tämän
                     koskettu = True
                 paalle = alussa_paalla != (vaihto == 1)
+                odotettu, kytketty = ("on" if paalle else "off"), t
                 await aseta(paalle)
-                odotettu = "on" if paalle else "off"
                 tila["kerta"] = min(KERTOJA, (2 * KERTOJA - len(jono) + 1) // 2)
             elif not jono and t >= KESTO_S:
                 break
             await nuku(1)
     except Exception:  # noqa: BLE001 – laite palautetaan alla, syy kerrotaan
         syy = syy or "virhe"
-    # Palautus alkutilaan. Jos joku muu käytti laitetta, siihen ei kosketa: käyttäjän valinta voittaa.
+    # Palautus alkutilaan. 🔴 `palautettu` on tosi vain, kun laitteen tila on LUETTU alkutilaksi komennon jälkeen (kahdesti peräkkäin).
+    # Jos joku muu käytti laitetta, siihen ei kosketa: käyttäjän valinta voittaa.
     palautettu = True
-    if koskettu and syy != "laitetta_kaytettiin":
+    if koskettu and syy == "laitetta_kaytettiin":
+        palautettu = lue_tila() == alkutila
+        await poista_alkutila()
+    elif koskettu:
         try:
-            if lue_tila() != alkutila:
-                await aseta(alussa_paalla)
-            palautettu = lue_tila() == alkutila
+            await aseta(alussa_paalla)     # aina, vaikka tila näyttäisi jo oikealta: edellinen kytkentä voi olla vielä matkalla
+            # Jos edellinen kytkentä on vielä vahvistamatta, näkyvä tila voi olla vanha koko jäljellä olevan viiveen ajan: luetaan vasta sen jälkeen.
+            matkalla = max(0.0, VAHVISTUS_S - (kello() - alku - kytketty)) if kytketty is not None else 0.0
+            palautettu = await vahvista(lue_tila, nuku, kello, alkutila, odota_s=matkalla + VAHVISTUS_S, vahintaan_s=matkalla)
         except Exception:  # noqa: BLE001
             palautettu = False
-    elif syy == "laitetta_kaytettiin":
-        palautettu = lue_tila() == alkutila
-    if koskettu and (palautettu or syy == "laitetta_kaytettiin"):
-        await poista_alkutila()
+        if palautettu:
+            await poista_alkutila()
+        else:
+            tila["palautus"] = "yritetaan"   # merkintä jää levylle: vaihekoe_ha yrittää uudelleen, kun laite palaa
     tila["palautettu"] = palautettu
     if syy:
         tila.update({"tila": "keskeytetty" if syy == "kayttaja" else "epaonnistui", "syy": syy})
