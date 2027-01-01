@@ -231,14 +231,17 @@ class AjoKirja:
         """Säilytyksen katto: ilman kirjaa 24 kk, kirjan kuukaudet 6 vuotta ja kuluva vuosi (ajokirja.vanhentuneet)."""
         # 🔴 Myös luettelosta poistettujen autojen kansiot: niiden historia vanhenee samalla säännöllä eikä jää levylle pysyvästi.
         for auto in sorted(set(self.autot) | set(await self._ajo(self._kansiot_sync))):
-            kirja = await self._kirja(auto)
-            vanhat = K.vanhentuneet(await self._ajo(self._kuukaudet_sync, auto), nyt, kirja.get("alkaen"))
-            if vanhat:
-                await self._ajo(self._poista_sync, auto, vanhat)
-                _LOGGER.info("ajokirja: auto %s, %s vanhaa kuukautta poistettu", auto, len(vanhat))
-            # 🔴 Myös kirjan merkinnät (tarkoitukset, paikat) ja päivärahavastaukset vanhenevat samalla säännöllä: ne eivät jää levylle lukemien jälkeen.
+            # 🔴 Käyttöönotto luetaan lukon sisällä: samaan aikaan tehty käyttöönotto tai lopetus ei saa johtaa väärään säilytysaikaan.
             async with self._lukko(auto):
-                uudet, n = K.vanhenna_kirja(await self._ajo(self._lue_sync, auto, "kirja"), nyt, kirja.get("alkaen"))
+                kirja = await self._kirja(auto)
+                # 🔴 Lukitut kuukaudet säilyvät 84 kk, vaikka kirja olisi lopetettu (sivu lupaa niin): lukko ratkaisee, ei se, onko kirja nyt käytössä.
+                lukitut = {kk for kk, l in kirja["lukot"].items() if not l["auki"]}
+                vanhat = K.vanhentuneet(await self._ajo(self._kuukaudet_sync, auto), nyt, kirja.get("alkaen"), lukitut)
+                if vanhat:
+                    await self._ajo(self._poista_sync, auto, vanhat)
+                    _LOGGER.info("ajokirja: auto %s, %s vanhaa kuukautta poistettu", auto, len(vanhat))
+                # 🔴 Myös kirjan merkinnät (tarkoitukset, paikat) ja päivärahavastaukset vanhenevat samalla säännöllä: ne eivät jää levylle lukemien jälkeen.
+                uudet, n = K.vanhenna_kirja(await self._ajo(self._lue_sync, auto, "kirja"), nyt, kirja.get("alkaen"), lukitut)
                 if n:
                     await self._ajo(self._korvaa_sync, auto, "kirja", uudet)
                     _LOGGER.info("ajokirja: auto %s, %s vanhaa kirjan tietuetta poistettu", auto, n)

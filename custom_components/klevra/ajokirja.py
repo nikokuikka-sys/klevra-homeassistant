@@ -121,14 +121,14 @@ def riisu_paikat(rivit, t0, t1):
     return ulos, n
 
 
-def vanhenna_kirja(tietueet, nyt, alkaen):
+def vanhenna_kirja(tietueet, nyt, alkaen, lukitut=()):
     """Kirjan merkinnät (tarkoitukset, paikat), lukot, avaukset ja päivärahavastaukset vanhenevat samalla säännöllä kuin lukemat (`vanhentuneet`).
     Kuukausi on tietueen `kk`, tai sen puuttuessa tietueen ajan kuukausi. Käyttöönotto ja varsinainen työpaikka eivät ole kuukauden tietoa: ne jäävät.
     Palauttaa (uudet tietueet, montako poistui)."""
     def kk(r):
         return r.get("kk") or (kuukausi(r["aika"]) if r.get("aika") else None)
     kuulliset = [r for r in tietueet if r.get("laji") in ("merkinta", "lukko", "avaus", "paivaraha") and kk(r)]
-    vanhat = set(vanhentuneet(sorted({kk(r) for r in kuulliset}), nyt, alkaen))
+    vanhat = set(vanhentuneet(sorted({kk(r) for r in kuulliset}), nyt, alkaen, lukitut))
     if not vanhat:
         return list(tietueet), 0
     ulos = [r for r in tietueet if not (r.get("laji") in ("merkinta", "lukko", "avaus", "paivaraha") and kk(r) in vanhat)]
@@ -325,13 +325,13 @@ def lukitse(vastaus, kirja, kk, nyt):
 
 # ── säilytys ──
 
-def vanhentuneet(kuukaudet, nyt, alkaen=None):
+def vanhentuneet(kuukaudet, nyt, alkaen=None, lukitut=()):
     """Levyllä olevista lukemakuukausista ne, jotka poistetaan: ilman kirjaa yli KERUU_KK vanhat; kirjan kuukaudet (alkaen →) vasta yli KIRJA_KK vanhat."""
     tama = kuukausi(nyt)
     raja_keruu, raja_kirja = kk_siirto(tama, -KERUU_KK), kk_siirto(tama, -KIRJA_KK)
     ulos = []
     for kk in kuukaudet:
-        kirjassa = alkaen is not None and kk >= alkaen
+        kirjassa = (alkaen is not None and kk >= alkaen) or kk in lukitut   # lukittu kuukausi on kirjan kuukausi myös lopetetussa kirjassa
         if kk < (raja_kirja if kirjassa else raja_keruu):
             ulos.append(kk)
     return sorted(ulos)
