@@ -89,7 +89,13 @@ def _laite(hass, rivi):
 
 def _malli(laite) -> str:
     """«Polestar 2» laitteen mallista tai nimen alusta. Muu teksti ei kelpaa: siinä voi olla rekisterinumero."""
-    for x in (getattr(laite, "model", None), getattr(laite, "name", None)):
+    from .laitetunnus import laitekentta      # alilaitteella ei ole mallikenttää: luku vain turvallista reittiä
+
+    try:
+        malli = laitekentta(laite, "model") if laite is not None else None
+    except Exception:  # noqa: BLE001
+        malli = None
+    for x in (malli, getattr(laite, "name", None)):
         m = _MALLI.search(str(x or ""))
         if m:
             return "Polestar " + re.sub(r"\D", "", m.group(0))
