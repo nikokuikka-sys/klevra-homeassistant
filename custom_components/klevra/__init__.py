@@ -432,7 +432,7 @@ async def _kaynnista_merkinta(hass, entry):
         await alylataus.lataa()
         hass.data[ALYLATAUS_AVAIN] = alylataus
         kh = Hallinta(hass)
-        kone = KoneajastusKoti(hass, kh._kone_kirjoita, kh._kone_siirra)
+        kone = KoneajastusKoti(hass, kh._kone_kirjoita, kh._kone_siirra, kh._kone_kumpi)
         await kone.lataa()
         hass.data[KONE_AVAIN] = kone
     except Exception:  # noqa: BLE001

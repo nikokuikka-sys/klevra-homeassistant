@@ -346,3 +346,216 @@ def test_ajastuksen_tila_on_vain_lukua(tmp_path, monkeypatch):
         kysy()
     with pytest.raises(hallinta.Hylatty, match="tunnus_ei_kelpaa"):
         aja(h._kone_ajastus_tila({"tunnus": "../x"}))
+
+
+# ── Sähkökatko kesken kirjoituksen (katselmuksen K3) ──────────────────────
+
+class Katko(BaseException):
+    """Sähkö katkeaa: mikään Klevran `except Exception` ei ehdi tehdä mitään."""
+
+
+class Talo:
+    """Oikea hallinta.py, koneajastus_ha.py ja automations.yaml. Levy (Store) ja tiedosto säilyvät katkon yli, muisti ei. `kirjoitukset` = tiedoston kirjoitukset."""
+
+    def __init__(self, monkeypatch, tmp_path):
+        self.ker = Kerros(monkeypatch, {})                      # tynkä-Store ja testin kello
+        self.M, self.tiedosto, self.kirjoitukset, self.katko, self.lue_kaatuu = self.ker.M, tmp_path / "automations.yaml", 0, None, False
+        monkeypatch.setattr(hallinta, "time", types.SimpleNamespace(time=lambda: self.ker.nyt))
+        self.a = T // H * H
+        self.ker.h.update(th(self.a, [20, 5, 5, 20, 20]))
+        self.kaynnista()
+
+    def kaynnista(self):
+        import yaml
+        self.katko = None
+        tilat = lambda d=None: [types.SimpleNamespace(entity_id="automation.x", state="on", attributes={"id": r["id"]}) for r in self.rivit()]
+        hass = types.SimpleNamespace(data={"klevra_hinnat": self.ker.hass.data["klevra_hinnat"]}, async_add_executor_job=lambda f, *x: _heti(f(*x)), states=types.SimpleNamespace(async_all=tilat, get=lambda e: None),
+                                     async_create_task=lambda c: asyncio.ensure_future(c), services=types.SimpleNamespace(async_call=lambda *x, **y: _heti(None)))
+        self.h = hallinta.Hallinta(hass)
+        self.h._automaatiotiedosto = lambda: str(self.tiedosto)
+        self.h._siivoa_vanhentuneet = lambda r: (r, [])
+        self.h._lataa_automaatiot = lambda: _heti(None)
+        lue, kirjoita = self.h._lue_automaatiot, self.h._kirjoita_automaatiot
+
+        def lukeminen():
+            if self.lue_kaatuu:
+                raise OSError("levy")
+            return lue()
+
+        def kirjoitus(rivit):
+            if self.katko == "ennen_kirjoitusta":
+                raise Katko
+            kirjoita(rivit)
+            self.kirjoitukset += 1
+            if self.katko == "kirjoituksen_jalkeen":
+                raise Katko
+        self.h._lue_automaatiot, self.h._kirjoita_automaatiot = lukeminen, kirjoitus
+        self.o = self.M.KoneajastusKoti(hass, self.h._kone_kirjoita, self.h._kone_siirra, self.h._kone_kumpi)
+        aja(self.o.lataa())
+        hass.data["klevra_koneajastus"] = self.o
+        self.yaml = yaml
+
+    def rivit(self):
+        import yaml
+        return (yaml.safe_load(self.tiedosto.read_text()) or []) if self.tiedosto.exists() else []
+
+    def tila(self):
+        return aja(self.h._kone_ajastus_tila({"tunnus": "kpesukone"}))["kone_ajastus"]
+
+    def aseta(self, **x):
+        return aja(self.o.aseta({**PYYNTO, "maaraaika": T + 20 * H, "siirto_maaraaikaan": True, **x}))
+
+    def kellot(self):
+        return [r["trigger"][0]["at"][:5] for r in self.rivit()]
+
+    def hinnat(self, alku_h, hinta):
+        self.ker.h.update(th(self.a + alku_h * H, [hinta] * 3))
+        aja(self.o.hinnat_muuttui())
+
+    def sahkokatko(self, kohta, teko):
+        self.katko = kohta
+        levy = json.dumps(self.levy())
+        with pytest.raises(Katko):
+            teko()
+        return levy
+
+    def levy(self):
+        return self.M.Store.levy
+
+
+def _kello(alku):
+    return K.paketti({"tunnus": "kx", "nimi": "x", "entiteetti": "button.x", "alku": alku})["kello"]
+
+
+@pytest.mark.parametrize("kohta, uusi", [("kirjoituksen_jalkeen", True), ("ennen_kirjoitusta", False)])
+def test_sahkokatko_kesken_siirron(monkeypatch, tmp_path, kohta, uusi):
+    """🔴 K3: käynnistyksen jälkeen sovellus näyttää sen ajan, jona kone oikeasti käynnistyy, ja käynnistyksiä on yksi."""
+    t = Talo(monkeypatch, tmp_path)
+    t.aseta()
+    monkeypatch.setattr(t.o, "tasmaa", lambda: _heti(None))               # virta on poissa: mitään ei enää siivota ennen käynnistystä
+    t.sahkokatko(kohta, lambda: t.hinnat(5, 1))
+    n = t.kirjoitukset
+    t.kaynnista()
+    alku = t.a + (5 if uusi else 1) * H
+    tila = t.tila()
+    assert t.kellot() == [_kello(alku)] and tila["kello"] == _kello(alku) and tila["voi_siirtya"] is True
+    assert (tila["siirto"] is not None) is uusi and len(t.o.ilmoitukset) == (1 if uusi else 0)   # käyttäjä saa tiedon siirrosta, jonka katko vei
+    assert t.kirjoitukset == n and not t.o.k.aikeet                       # täsmäytys ei kirjoita automaatiota
+    t.hinnat(9, -5)
+    assert t.kellot() == [_kello(t.a + 9 * H)] and t.tila()["kello"] == _kello(t.a + 9 * H)      # sääntö elää: seuraava siirto toimii
+
+
+@pytest.mark.parametrize("kohta", ["kirjoituksen_jalkeen", "ennen_kirjoitusta"])
+@pytest.mark.parametrize("teko", ["poista", "muokkaa"])
+def test_sahkokatkon_jalkeen_poistettu_ei_palaa(monkeypatch, tmp_path, kohta, teko):
+    """🔴 Automaatio poistetaan tai muokataan ennen kuin Klevra käynnistyy: se ei palaa, eikä uusi hinta kirjoita sitä takaisin."""
+    t = Talo(monkeypatch, tmp_path)
+    t.aseta()
+    monkeypatch.setattr(t.o, "tasmaa", lambda: _heti(None))
+    t.sahkokatko(kohta, lambda: t.hinnat(5, 1))
+    rivit = [] if teko == "poista" else [{**r, "triggers": r["trigger"], "trigger": None} for r in t.rivit()]
+    t.tiedosto.write_text(t.yaml.safe_dump(rivit))
+    t.kaynnista()
+    assert t.tila() is None and t.o.ilmoitukset == [] and not t.o.k.a and not t.o.k.aikeet
+    t.hinnat(9, -5)
+    assert t.rivit() == rivit
+
+
+@pytest.mark.parametrize("kohta, alku_h", [("kirjoituksen_jalkeen", 5), ("ennen_kirjoitusta", 1)])
+def test_sahkokatko_kesken_uuden_asetuksen(monkeypatch, tmp_path, kohta, alku_h):
+    t = Talo(monkeypatch, tmp_path)
+    t.aseta()
+    t.ker.h.update(th(t.a + 5 * H, [1] * 3))
+    monkeypatch.setattr(t.o, "tasmaa", lambda: _heti(None))
+    t.sahkokatko(kohta, t.aseta)
+    t.kaynnista()
+    assert t.kellot() == [_kello(t.a + alku_h * H)] and t.tila()["kello"] == _kello(t.a + alku_h * H) and t.tila()["voi_siirtya"] is True and t.o.ilmoitukset == []
+
+
+def test_kaynnistynyt_kone_ei_kaynnisty_uudelleen(monkeypatch, tmp_path):
+    """🔴 Katko kirjoituksen jälkeen, ja Home Assistant ajoi uuden hetken ennen kuin Klevra latautui: vanha hetki ei palaa voimaan."""
+    t = Talo(monkeypatch, tmp_path)
+    t.aseta()
+    monkeypatch.setattr(t.o, "tasmaa", lambda: _heti(None))
+    t.sahkokatko("kirjoituksen_jalkeen", lambda: t.hinnat(5, 1))
+    t.ker.nyt, n = t.a + 5 * H + 60, t.kirjoitukset
+    t.kaynnista()
+    assert t.tila() is None and t.o.ilmoitukset == []
+    t.hinnat(9, -5)
+    assert t.kirjoitukset == n and not t.o.k.a
+
+
+def test_lukematon_tiedosto_ei_paata_mitaan(monkeypatch, tmp_path):
+    t = Talo(monkeypatch, tmp_path)
+    t.aseta()
+    monkeypatch.setattr(t.o, "tasmaa", lambda: _heti(None))
+    t.sahkokatko("kirjoituksen_jalkeen", lambda: t.hinnat(5, 1))
+    t.lue_kaatuu = True
+    t.kaynnista()
+    assert t.o.k.aikeet and t.o.k.a                                      # odottaa, ei arvaa
+    n = t.kirjoitukset
+    t.lue_kaatuu = False
+    assert t.tila()["kello"] == _kello(t.a + 5 * H)                       # luku kertoo jo oikean hetken
+    aja(t.o.hinnat_muuttui())
+    assert not t.o.k.aikeet and t.tila()["kello"] == _kello(t.a + 5 * H) and t.kirjoitukset == n
+
+
+@pytest.mark.parametrize("poistettu", [False, True])
+def test_lukematon_tiedosto_ja_kirjoitus_joka_ei_ehtinyt(monkeypatch, tmp_path, poistettu):
+    """Aie on kesken, mutta tiedostossa on yhä vanha hetki (tai ei mitään): aie ei peitä sitä, ja seuraava kierros siivoaa."""
+    t = Talo(monkeypatch, tmp_path)
+    t.aseta()
+    monkeypatch.setattr(t.o, "tasmaa", lambda: _heti(None))
+    t.sahkokatko("ennen_kirjoitusta", lambda: t.hinnat(5, 1))
+    t.lue_kaatuu = True
+    t.kaynnista()
+    t.lue_kaatuu = False
+    if poistettu:
+        t.tiedosto.write_text("[]")
+    assert (t.tila() or {}).get("kello") == (None if poistettu else _kello(t.a + H))
+    t.ker.h.clear()                                                      # ei uutta siirtoa: pelkkä täsmäytys
+    aja(t.o.hinnat_muuttui())
+    assert not t.o.k.aikeet and bool(t.o.k.a) is not poistettu and len(t.rivit()) == (0 if poistettu else 1)
+
+
+def test_levyjen_jarjestys_ei_ratkaise(monkeypatch, tmp_path):
+    """Automaatio ehti levylle, mutta Klevran oma tallennus (aie mukaan lukien) ei: hetki näkyy silti oikein, kiinteänä."""
+    t = Talo(monkeypatch, tmp_path)
+    t.aseta()
+    monkeypatch.setattr(t.o, "tasmaa", lambda: _heti(None))
+    t.M.Store.levy = json.loads(t.sahkokatko("kirjoituksen_jalkeen", lambda: t.hinnat(5, 1)))
+    t.kaynnista()
+    assert t.tila()["kello"] == _kello(t.a + 5 * H) and t.tila()["voi_siirtya"] is False
+    t.hinnat(9, -5)
+    assert t.kellot() == [_kello(t.a + 5 * H)]
+
+
+def test_sahkokatko_palvelimen_kirjoituksessa(monkeypatch, tmp_path):
+    """Palvelin tai käyttäjä kirjoitti kiinteän hetken kodin säännön päälle, ja virta katkesi heti: kodin vanha sääntö ei peitä sitä."""
+    t = Talo(monkeypatch, tmp_path)
+    t.aseta()
+    p = K.paketti({"tunnus": "kpesukone", "nimi": "Pesu", "entiteetti": "button.pesukone_start", "alku": t.a + 7 * H})
+    t.sahkokatko("kirjoituksen_jalkeen", lambda: aja(t.h._automaatio_kirjoita(p)))
+    t.kaynnista()
+    assert t.tila()["kello"] == _kello(t.a + 7 * H) and t.tila()["voi_siirtya"] is False
+    with pytest.raises(hallinta.Hylatty):
+        aja(t.h._automaatio_kirjoita({**p, "kello": "99:99"}))             # kelvoton pyyntö ei muuta mitään
+    assert t.kellot() == [_kello(t.a + 7 * H)]
+
+
+def test_kaksi_hintatoimitusta_yhta_aikaa(monkeypatch, tmp_path):
+    """Kaksi toimitusta päällekkäin: toinen ei tulkitse ensimmäisen siirtoa käyttäjän muutokseksi."""
+    t = Talo(monkeypatch, tmp_path)
+    t.aseta()
+    t.ker.h.update(th(t.a + 5 * H, [1] * 3))
+
+    async def molemmat():
+        alku = t.h._kone_siirra
+
+        async def hidas(v, u):
+            await asyncio.sleep(0)
+            return await alku(v, u)
+        t.o._siirra = hidas
+        await asyncio.gather(t.o.hinnat_muuttui(), t.o.hinnat_muuttui())
+    aja(molemmat())
+    assert t.tila()["kello"] == _kello(t.a + 5 * H) and t.tila()["voi_siirtya"] is True and t.kirjoitukset == 2

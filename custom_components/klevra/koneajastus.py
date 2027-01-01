@@ -114,14 +114,23 @@ def rivista(tunnus, rivi):
 
 class Koneajastukset:
     def __init__(self, data=None):
-        self.a = {}
-        for x in (data or {}).get("saannot") or [] if isinstance(data, dict) else []:
+        self.a = self._lue(data, "saannot")
+        # 📝 Aikeet: sääntö, jonka automaatiota ollaan juuri kirjoittamassa. Tallessa ennen kirjoitusta, poissa sen jälkeen.
+        # Jos jokin jäi (sähkö katkesi välissä), automaatiotiedosto ratkaisee, kumpi on voimassa (koneajastus_ha.KoneajastusKoti.tasmaa).
+        self.aikeet = self._lue(data, "aikeet")
+
+    @staticmethod
+    def _lue(data, avain):
+        ulos = {}
+        rivit = data.get(avain) if isinstance(data, dict) else None
+        for x in rivit if isinstance(rivit, list) else []:
             if isinstance(x, dict) and TUNNUS.match(str(x.get("tunnus") or "")) and NAPPI.match(str(x.get("entiteetti") or "")) \
                     and all(isinstance(x.get(k), (int, float)) and not isinstance(x.get(k), bool) for k in ("alku", "takaraja", "kesto_min", "snt")):
-                self.a[x["tunnus"]] = {"alku0": x["alku"], "siirto_max_min": 0.0, "maaraaika": None, **x, "nimi": str(x.get("nimi") or "Kodinkone")[:80]}
+                ulos[x["tunnus"]] = {"alku0": x["alku"], "siirto_max_min": 0.0, "maaraaika": None, **x, "nimi": str(x.get("nimi") or "Kodinkone")[:80]}
+        return ulos
 
     def talteen(self):
-        return {"saannot": list(self.a.values())}
+        return {"saannot": list(self.a.values()), "aikeet": list(self.aikeet.values())}
 
     def uusi(self, x, th, nyt):
         """Uuden pyynnön sääntö hetkineen. Ei tallenna: HA-kerros tallentaa vasta, kun automaatio on kirjoitettu."""
@@ -134,7 +143,8 @@ class Koneajastukset:
         return {**s, "alku": i["alku"], "alku0": i["alku"], "snt": i["snt"]}
 
     def unohda(self, tunnus):
-        return self.a.pop(tunnus, None) is not None
+        aie = self.aikeet.pop(tunnus, None)
+        return self.a.pop(tunnus, None) is not None or aie is not None
 
     def siirrot(self, th, nyt):
         """Uudet hinnat: säännöt, joiden hetki siirtyy halvempaan. Ohi menneet poistuvat. → [uusi sääntö]"""
