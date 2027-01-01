@@ -59,7 +59,7 @@ from .kanavanimi import emon_tunniste, kanava_avain, kanava_numero, kanavan_nimi
 from .laitetunnus import emo_id, laitekentta, laitetunnus, laitteen_alue_id, ma_soittimen_tunnukset, nimi_oma, soitin_tunnus
 from .tunnuskierto import kierra as kierra_tunnus
 from .vainha import vain_ha
-from . import anturituoreus, attribuutit, lahetys, laiterekisteri, tilatyonto, yksimerkinta
+from . import anturituoreus, attribuutit, lahetys, laiterekisteri, lomakesalaus, tilatyonto, yksimerkinta
 
 _LOGGER = logging.getLogger(__name__)
 # 🌙 1.71.0: lisäosan käynnistyshetki havaintoon. Palvelin tietää siitä, että koti palasi automaattisen päivityksen
@@ -98,6 +98,10 @@ def _lisaosa_tiedot(hass, hallinta=None):
     ajaa diagnoosin itse. Vain kun niitä on; ks. Hallinta.ei_kaynnissa_koonti."""
     t = {"versio": LISAOSA_VERSIO, "hallinta": HALLINTA_VERSIO, "kaynnistetty": _KAYNNISTETTY}
     # 🕚 1.153.5: kodin vyöhyke, jotta palvelimen yöraja (ilmoitukset 22–8) lasketaan kodin ajassa (klevra-home #1724).
+    # 🔐 Lisäyslomakkeiden kentät salataan tällä avaimella (lomakesalaus.py). Palvelin ohittaa vanhana.
+    pari = (getattr(hass, "data", None) or {}).get("klevra_lomakeavain")
+    if pari:
+        t["lomakeavain"] = pari[1]
     vyohyke = getattr(getattr(hass, "config", None), "time_zone", None)
     if vyohyke:
         t["aikavyohyke"] = str(vyohyke)
@@ -398,6 +402,7 @@ async def _kaynnista_merkinta(hass, entry):
     await lammitys.lataa()
     hass.data[LAMMITYS_AVAIN] = lammitys
     # 🔌 HALLINTA 82: laturin älylataus kotona (lataus_aikataulu_ha.py): vanhentuneet palautetaan heti käynnistyksessä.
+    lomakesalaus.julkinen(hass)          # 🔐 avain syntyy ennen ensimmäistä havaintoa
     from .lataus_aikataulu_ha import LATAUS_AVAIN, LatausHallinta
 
     lataus = LatausHallinta(hass)

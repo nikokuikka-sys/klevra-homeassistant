@@ -33,7 +33,7 @@ import logging
 import re
 import time
 
-from . import laiterekisteri
+from . import laiterekisteri, lomakesalaus
 from .laitetunnus import emo_id, laitekentta
 from .const import (
     VARMUUS_VIIMEISIN,
@@ -633,6 +633,10 @@ class Hallinta:
             if toiminto not in HALLINTA_TOIMINNOT:
                 raise Hylatty("toiminto_ei_sallittu")
             tiedot = tiedot if isinstance(tiedot, dict) else {}
+            try:
+                tiedot = lomakesalaus.avaa(self.hass, toiminto, tiedot)
+            except lomakesalaus.EiAvaudu:
+                raise Hylatty("lomake_ei_avautunut") from None
             f = getattr(self, "_" + toiminto)
             return True, _json_turvallinen(await f(tiedot))
         except Hylatty as e:
