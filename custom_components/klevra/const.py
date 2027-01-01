@@ -279,8 +279,8 @@ OMINAISUUDET = (
     "polestar",         # auton kuusi tietoa peitettyinä, ei ohjausta; integraatio HACS_KATALOGIssa (autotiedot.py)
     "porssi_kotona",    # porssi_saannot, porssi_tila: lämmityksen ja käyttöveden pörssiohjaus lasketaan ja ajetaan kotona
     "alylataus_kotona", # alylataus_aseta ja porssi_tilan `lataus`: auton latauksen asetus ja laskenta. 🔴 EI ohjaa laturia
-    # 🔴 `kone_kotona` (kone_ajastus) EI ole tässä julkaisussa nimenä: katselmuksen K1 (kodinkone voi käynnistyä poistetun ajastuksen jälkeen) on korjaamatta.
-    #    Palvelin ei siis avaa toimintoa tälle versiolle. Nimi lisätään vasta korjatun version mukana.
+    # ── 1.189.0 ──
+    "kone_kotona",      # kone_ajastus: kodinkoneen kertakäynnistyksen hetki lasketaan kotona; siirto vain ennallaan olevaan automaatioon ja käyttäjän luvalla
 )
 HUONEEN_VALOT_OHITA_MAX = 50   # huoneen_valot: Varttivahdin ohitettavien valojen enimmäismäärä
 # 1.125.0 (Home 4 #200): LK-diagnoosi vaihe D, rakenteen muoto ja nova-alustan kokeet (vain HTTP-koodit ja muoto).
@@ -490,6 +490,9 @@ HUONEEN_VALOT_OHITA_MAX = 50   # huoneen_valot: Varttivahdin ohitettavien valoje
 # 1.186.0 (31.12.2026, HALLINTA 138 ennallaan, palvelin tunnistaa toiminnon lisäosan versiosta). `talo_asetus` (vain omistaja): Valloxin tuloilman tavoite
 # (Kotona, Poissa, Tehostus), suodattimen vaihtopäivä ja ViCaren käyttöveden tavoite (55–60 °C). Kirjoitus luetaan takaisin laitteelta, enintään
 # 4 muutosta vuorokaudessa kohdetta kohden. Jos kone palauttaa vanhan suodatinpäivän (sähkö katkesi heti kuittauksen jälkeen), se kirjoitetaan uudelleen 10 min kuluttua.
+# 1.189.0 (1.1.2027, HALLINTA 138 ennallaan, uudet nimet `ominaisuudet`-luettelossa: kone_kotona).
+#   · Kodinkoneen ajastus kotona: käynnistyshetki siirtyy halvempaan vain käyttäjän luvalla ja vain automaatioon, jota ei ole muutettu.
+#   · Käyttövesi: tavoite laitteen omaan maksimiin, alle 55 °C:n varaajaa ei ohjata, ja syy kerrotaan.
 # 1.188.0 (1.1.2027, HALLINTA 138 ennallaan, uudet nimet `ominaisuudet`-luettelossa: latauskirja, hintavarasto, polestar, porssi_kotona, alylataus_kotona).
 #   · Latauskirja: laturin mittarin varttikirja kotona, myös takautuvasti Home Assistantin tuntitilastoista ja releen omista tunneista.
 #   · Hintavarasto: pörssin varttihinnat kotona latauskirjalle, pörssiohjaukselle ja älylataukselle.
@@ -508,7 +511,7 @@ HUONEEN_VALOT_OHITA_MAX = 50   # huoneen_valot: Varttivahdin ohitettavien valoje
 #   · Kuormanhallinta: laturi, joka ei lataa, ei ole mittausvika, vaikka sen viimeinen nolla on vanha. Virta pysyy pienimpänä, kunnes laturi raportoi.
 #   · Vahdit: lista kertoo laitteen, joka ei totellut automaatiota tai ei vastaa (`viat`).
 #   · Huonelämmitys, vaihe 1: huoneiden lämmöt ja palaute «Miltä tuntuu?». Näyttää ja ehdottaa, ei ohjaa yhtään laitetta.
-LISAOSA_VERSIO = "1.188.0"
+LISAOSA_VERSIO = "1.189.0"
 #    HALLINTA 82 (Home 7, Home 1 18.12.2026; versionumero annetaan julkaisussa): lataus_aikataulu – laturin älylataus kotona
 #    (Shelly EVE01 HA:n kautta): virtaraja (number.*, A) ja latauskytkin (switch.*, SAMA laite) jaksoittain, enintään 6 h, palautus ja käsin-ohitus 2 h.
 #    HALLINTA 83 (Home 9, Home 1 18.12.2026; versionumero annetaan julkaisussa): ilmanvaihto_profiili – Valloxin profiili ajastimella (vallox.set_profile).
