@@ -413,3 +413,38 @@ def test_tyoajo_omaksi_poistaa_vanhan_merkinnan_sisallon_kodin_tiedostosta(tmp_p
     assert [(r["tyyppi"], r.get("riisuttu")) for r in vanha] == [("tyo", True), ("oma", None)] and set(vanha[0]) == {"laji", "ajo", "kk", "tyyppi", "aika", "riisuttu"}
     oma = next(x for x in kuu["ajot"] if x["id"] == a)
     assert oma["tyyppi"] == "oma" and oma["korjauksia"] == 1 and "maaranpaa" not in oma  # korjaus näkyy korjauksena, sisältö ei
+
+
+def test_tyoajo_omaksi_ei_koske_toisen_matkan_paivarahavastaukseen(tmp_path, monkeypatch):
+    VARASTOT.clear()
+    hass, kello = Hass(tmp_path), [T]
+
+    async def kulku():
+        k = await _kirja(hass, kello, monkeypatch)
+        await k.aseta({"autot": [AUTO]})
+        await _paiva(k, kello)
+        # Toinen matka seuraavana päivänä: koti → Paja 32,0 km, tunnin seisonta, Paja → koti 32,0 km.
+        P = 1440
+        for m in range(660, P + 500, 5):
+            await _hav(k, kello, m)
+        await _hav(k, kello, P + 500, paikka="not_home")
+        await _hav(k, kello, P + 505, 48270.0); await _hav(k, kello, P + 525, 48290.0)
+        await _hav(k, kello, P + 530, paikka="Paja")
+        for m in range(P + 535, P + 600, 5):
+            await _hav(k, kello, m)
+        await _hav(k, kello, P + 600, 48300.0, "not_home"); await _hav(k, kello, P + 620, 48322.0, "home")
+        for m in range(P + 625, P + 660, 5):
+            await _hav(k, kello, m)
+        await k.kayttoon({"auto": "auto1", "alkaen": "2026-12"})
+        pv = await k.paivarahat({"auto": "auto1", "kuukausi": "2026-12"})
+        eka, toka = [m["id"] for m in pv["matkat"]]
+        await k.paivaraha_vastaa({"auto": "auto1", "kuukausi": "2026-12", "matka": eka, "tyomatka": True, "kohde": "Ensimmainen kohde"})
+        await k.paivaraha_vastaa({"auto": "auto1", "kuukausi": "2026-12", "matka": toka, "tyomatka": True, "kohde": "Toinen kohde"})
+        await k.merkitse({"auto": "auto1", "kuukausi": "2026-12", "ajo": eka, "tyyppi": "oma"})
+        return toka, await k.paivarahat({"auto": "auto1", "kuukausi": "2026-12"})
+
+    toka, pv = aja(kulku())
+    teksti = (tmp_path / "klevra_ajokirja" / "auto1" / "kirja.jsonl").read_text()
+    assert "Ensimmainen kohde" not in teksti and "Toinen kohde" in teksti               # vain omaksi merkityn ajon matkan kohde poistuu
+    jaljella = next(m for m in pv["matkat"] if m["id"] == toka)
+    assert jaljella["vastaus"]["kohde"] == "Toinen kohde"
