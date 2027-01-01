@@ -14,6 +14,13 @@ Periaatteet:
   · Lokiin vain entiteetti, tila ja tavoite. Tunnisteita ei koskaan.
   · Tilat: lammitys | valmius | pois (piiri, `climate`) ja kayttovesi | pois (käyttövesi, `water_heater`; Aulan `vicare_kv`).
     `kayttovesi` water_heaterille = aseta käyttöveden tavoite; `climate`-entiteetille se ohitetaan (virhe kayttovesi_ei_climatelle).
+Käyttövesi (`water_heater`, Niko 1.1.2027: «käyttövesi ei alle 55 °C»):
+  · 🔴 Aikataulu ei koskaan sammuta käyttövettä eikä muuta sen toimintatilaa. Tilat pois ja valmius = tavoite 55 °C (tai laitteen minimi, jos se on
+    korkeampi), myös laitteella, joka tukee sammutusta.
+  · 🔴 Sammutettu (off) käyttövesi on käyttäjän valinta: ei komentoja eikä palautusta. Kun käyttäjä kytkee sen päälle, aikataulu jatkaa.
+  · Siirtymä: 1.187.0 ja vanhemmat sammuttivat laitteen jaksolla pois. Sellainen sammutus puretaan kerran (`oma_off`), ettei vesi jää kylmäksi.
+    Jos aikataulu päättyy ennen kuin laite on nähty päällä (laite poissa, Home Assistant käynnistyy), käynnistys jää muistiin (`kaynnistykset`)
+    ja sitä yritetään, kunnes laite on päällä.
 Käsin-ohitus (1.80.0, HALLINTA_VERSIO 59, Niko 17.12.2026: «käsin tehty muutos keskeyttää pörssiohjauksen 2 tunniksi, minkä jälkeen ohjaus jatkuu»):
   · 🔴 Jos laite on ensin noudattanut komentoa ja sen jälkeen poikkeaa siitä (tavoite yli ±0,3 °C tai lämmitystila pois/muu), kun komennosta on
     kulunut `ARMAHDUS_S` sekuntia, muutos tulkitaan käsin tehdyksi (laite, joka ei noudata komentoa lainkaan, ei laukaise taukoa). Aikataulu TAUOLLE `TAUKO_S` (2 h): ei komentoja, ja käsin asetettu tila jää voimaan.
@@ -46,6 +53,11 @@ DOMAINIT = ("climate", "water_heater")
 TILAT = ("lammitys", "valmius", "pois", "kayttovesi")
 MAX_JAKSOJA = 24
 MAX_KESTO_S = 6 * 3600
+MAX_KESTO_KOTI_S = 36 * 3600   # kotona julkaistuista hinnoista laskettu aikataulu (Niko 22.12.2026 ja 1.1.2027: koko tiedossa oleva jakso)
+MAX_JAKSOJA_KOTI = 40
+KAYNNISTYS_MAX_S = 30 * 24 * 3600   # kesken jäänyt käynnistys vanhenee; aika kuluu vain, kun paikka ei ole suljettu
+OMA_OFF_VALI_S = 1800        # vanhan version sammuttaman käyttöveden käynnistystä yritetään tällä välillä, kunnes laite on päällä
+KAYTTOVESI_MIN_C = 55.0      # 🔴 käyttövesi ei koskaan alle 55 °C aikataulusta (Niko 1.1.2027), ellei laite itse pääse siihen
 TAUKO_S = 2 * 3600          # käsin-ohitus: ohjaus keskeytyy 2 h (Niko 17.12.2026)
 ARMAHDUS_S = 120            # komennon jälkeen laitteelle annetaan tämän verran aikaa päivittyä, ennen kuin poikkeama tulkitaan käsin-muutokseksi
 TOLERANSSI_C = 0.3          # tavoitteen poikkeama, jonka alle ei reagoida (laitteen pyöristys)
@@ -102,6 +114,13 @@ class LammitysAikataulut:
                     "odotettu": r.get("odotettu"), "tauko_asti": r.get("tauko_asti"), "tauko_syy": r.get("tauko_syy"),
                     **({"vapautettu": True} if r.get("vapautettu") is True else {}),
                 }
+                if eid.startswith("water_heater."):
+                    self.a[eid]["ei_sammuta"] = True      # tallenteen merkki: tämä versio ei ole sammuttanut laitetta
+                    oma = r.get("oma_off")
+                    if oma is None and r.get("ei_sammuta") is not True:
+                        oma = self._vanha_sammutus(self.a[eid])
+                    if isinstance(oma, str):
+                        self.a[eid]["oma_off"], self.a[eid]["oma_off_yritys"] = oma, r.get("oma_off_yritys")
             except (KeyError, TypeError, ValueError):
                 continue   # korruptoitunutta riviä ei ajeta
         # Pidot: entiteetti → {syy, tavoite, alkaen, aika, vahvistettu, talteen}. Rikkinäinen rivi jää pois (aikataulu jatkaa kuten ennen pitoa).
@@ -132,8 +151,50 @@ class LammitysAikataulut:
             except (KeyError, TypeError, ValueError, AttributeError, LammitysVirhe):
                 continue
 
+        # Kesken jääneet käynnistykset: vanhan version sammuttama käyttövesi, jonka aikataulu on jo päättynyt → {tila, temperature, yritys, alkaen}.
+        self.kaynnistykset = {}
+        kesken = (data or {}).get("kaynnistykset")
+        for eid, k in (kesken if isinstance(kesken, dict) else {}).items():
+            try:
+                if ENTITY.match(eid) and eid.startswith("water_heater.") and isinstance(k["tila"], str):
+                    self.kaynnistykset[eid] = {"tila": k["tila"], "temperature": None if k.get("temperature") is None else _luku(k["temperature"]),
+                                               "yritys": None if k.get("yritys") is None else float(k["yritys"]),
+                                               "alkaen": None if k.get("alkaen") is None else float(k["alkaen"])}
+            except (KeyError, TypeError, ValueError, LammitysVirhe):
+                continue
+
+    def _kaynnista(self, nyt, laite_fn):
+        """Käynnistä vanhan version sammuttama käyttövesi, jolla ei ole enää aikataulua. Poissa oleva laite odottaa; päällä nähty laite on valmis."""
+        toimet = []
+        for eid in list(self.kaynnistykset):
+            k, laite = self.kaynnistykset[eid], laite_fn(eid) or {}
+            if k["alkaen"] is None:
+                k["alkaen"] = nyt
+            elif nyt - k["alkaen"] >= KAYNNISTYS_MAX_S:
+                del self.kaynnistykset[eid]
+                continue
+            if laite.get("tila") in (None, "unavailable", "unknown"):
+                continue
+            if laite["tila"] != "off":
+                if k["temperature"] is not None and self._tarpeen(("lampo", eid, k["temperature"]), laite):
+                    toimet.append(("wh_lampo", eid, k["temperature"]))
+                del self.kaynnistykset[eid]
+            elif k["yritys"] is None or nyt - k["yritys"] >= OMA_OFF_VALI_S:
+                k["yritys"] = nyt
+                toimet.append(("wh_tila", eid, k["tila"]))
+        return toimet
+
+    @staticmethod
+    def _vanha_sammutus(r):
+        """Vanhan version tallenne: aikataulu on voinut sammuttaa käyttöveden. → alkuperäinen toimintatila tai None.
+        🔴 Ei katsota ajettua jaksoa: uusi suunnitelma korvaa jaksot ja suljettu paikka nollaa `ajettu`-tiedon, vaikka laite jäi pois päältä.
+        Hyväksytty haitta: vanhan aikataulun aikana käsin sammutettu laite käynnistyy kerran (1.187.0 teki samoin aikataulun päättyessä)."""
+        t = r.get("talteen")
+        m = t.get("hvac_mode") if isinstance(t, dict) else None
+        return m if isinstance(m, str) and m not in ("off", "unknown", "unavailable") else None
+
     def talteen(self):
-        return {"aikataulut": self.a, "pidot": self.pidot, "korjaukset": self.korjaukset}
+        return {"aikataulut": self.a, "pidot": self.pidot, "korjaukset": self.korjaukset, "kaynnistykset": self.kaynnistykset}
 
     @staticmethod
     def _rajaa(t, laite):
@@ -273,7 +334,7 @@ class LammitysAikataulut:
 
     # ── Pyynnöt ────────────────────────────────────────────────────────
 
-    def aseta(self, entity_id, kh, versio, voimassa_asti, jaksot, laite, nyt):
+    def aseta(self, entity_id, kh, versio, voimassa_asti, jaksot, laite, nyt, katto_s=MAX_KESTO_S, max_jaksoja=MAX_JAKSOJA):
         """Tallenna aikataulu. `laite` = {domain, tila, temperature, min_temp, max_temp, hvac_modes, preset_modes} tai None (ei löydy).
         Palauttaa {"voimassa_asti": epoch (leikattu)}."""
         if not isinstance(entity_id, str) or not ENTITY.match(entity_id):
@@ -285,12 +346,14 @@ class LammitysAikataulut:
         if isinstance(versio, bool) or not isinstance(versio, int) or versio < 0:
             raise LammitysVirhe("versio_ei_kelpaa")
         vanha = self.a.get(entity_id)
+        kesken = self.kaynnistykset.get(entity_id) if vanha is None else None
         if vanha is not None and versio < vanha["versio"]:
             raise LammitysVirhe("vanhentunut_versio")
-        asti = min(lue_aika(voimassa_asti), nyt + MAX_KESTO_S)   # 🔴 6 h katto
+        # 🔴 6 h katto palvelimen lähettämälle aikataululle. Kotona laskettu (porssiohjaus.py) saa kattaa julkaistut hinnat, enintään MAX_KESTO_KOTI_S.
+        asti = min(lue_aika(voimassa_asti), nyt + min(float(katto_s), MAX_KESTO_KOTI_S))
         if asti <= nyt:
             raise LammitysVirhe("voimassa_asti_mennyt")
-        if not isinstance(jaksot, list) or not jaksot or len(jaksot) > MAX_JAKSOJA:
+        if not isinstance(jaksot, list) or not jaksot or len(jaksot) > min(int(max_jaksoja), MAX_JAKSOJA_KOTI):
             raise LammitysVirhe("jaksot_ei_kelpaa")
         rajat = (laite.get("min_temp"), laite.get("max_temp"))
         puhdas, edellinen = [], None
@@ -304,6 +367,8 @@ class LammitysAikataulut:
             tavoite = None
             if j.get("tavoite") is not None:
                 tavoite = _luku(j["tavoite"])
+                if j["tila"] == "kayttovesi" and entity_id.startswith("water_heater.") and tavoite < KAYTTOVESI_MIN_C:
+                    tavoite = KAYTTOVESI_MIN_C if rajat[1] is None else max(tavoite, min(KAYTTOVESI_MIN_C, float(rajat[1])))   # 🔴 legionella: kuka tahansa aikataulun lähettikin
                 if (rajat[0] is not None and tavoite < rajat[0]) or (rajat[1] is not None and tavoite > rajat[1]):
                     raise LammitysVirhe("tavoite_rajan_ulkopuolella")
             puhdas.append({"alku": alku, "tila": j["tila"], "tavoite": tavoite})
@@ -314,15 +379,21 @@ class LammitysAikataulut:
         o = vanha.get("odotettu") if vanha else None
         if not tauko and o and o.get("vahvistettu") and nyt - o["aika"] >= ARMAHDUS_S and self._poikkeaa(entity_id, o, laite) is True:
             tauko, talteen = {"tauko_asti": nyt + TAUKO_S, "tauko_syy": "kasin_muutos"}, None
+        if kesken is not None:      # vanhan version sammutus on vielä purkamatta: uusi aikataulu jatkaa käynnistystä
+            del self.kaynnistykset[entity_id]
+            talteen = {"hvac_mode": kesken["tila"], "temperature": kesken["temperature"], "preset_mode": None}
         self.a[entity_id] = {
             "kh": kh, "versio": versio, "voimassa_asti": asti, "jaksot": puhdas,
             "talteen": talteen,
             "ajettu": None, "virhe": None, "odotettu": None,
             **tauko,
+            **({"ei_sammuta": True} if entity_id.startswith("water_heater.") else {}),
+            **({"oma_off": vanha["oma_off"], "oma_off_yritys": vanha.get("oma_off_yritys")} if vanha and vanha.get("oma_off") else {}),
+            **({"oma_off": kesken["tila"], "oma_off_yritys": kesken["yritys"]} if kesken is not None else {}),
         }
         return {"voimassa_asti": asti}
 
-    def poista(self, entity_id=None, suljettu=False):
+    def poista(self, entity_id=None, suljettu=False, laite_fn=None):
         """Poista aikataulu (ilman entiteettiä kaikki). Palauttaa palautustoimet talteen otetuille laitteille.
         🔴 Pidossa olevaa laitetta ei palauteta (se nostaisi lämmön tyhjässä kodissa): talteen otettu tila siirtyy pidolle."""
         if entity_id is not None and (not isinstance(entity_id, str) or not ENTITY.match(entity_id)):
@@ -331,16 +402,25 @@ class LammitysAikataulut:
         toimet = []
         for eid in kohteet:
             r = self.a.pop(eid, None)
-            if r is not None and r.get("talteen"):
-                toimet += self._pois_pidossa(eid, r, suljettu)
+            if r is not None and (r.get("talteen") or r.get("oma_off")):
+                toimet += self._pois_pidossa(eid, r, suljettu, laite_fn(eid) if laite_fn is not None else None)
         return toimet
 
-    def _pois_pidossa(self, eid, r, suljettu):
+    def _pois_pidossa(self, eid, r, suljettu, laite=None):
         """Päättyvän aikataulun palautustoimet. Pidossa: ei toimia, ja alkuperäinen tila jää pidolle vapautusta varten."""
         p = self.pidot.get(eid)
         if p is not None and r.get("talteen") and not p.get("talteen"):
             p["talteen"] = r["talteen"]
-        return [] if p is not None or suljettu or not r.get("talteen") else self._palauta(eid, r["talteen"])
+        tila = (laite or {}).get("tila")
+        if r.get("oma_off") and tila in (None, "unavailable", "unknown", "off"):
+            # 🔴 Vanha versio sammutti laitteen, eikä sitä ole nähty päällä: käynnistys jää muistiin ja `_kaynnista` tekee sen, kun laite on tavoitettavissa.
+            self.kaynnistykset[eid] = {"tila": r["oma_off"], "temperature": (r.get("talteen") or {}).get("temperature"), "yritys": r.get("oma_off_yritys"), "alkaen": None}
+            return []
+        if p is not None or suljettu or not r.get("talteen"):
+            return []
+        if eid.startswith("water_heater.") and tila == "off":
+            return []                            # 🔴 käyttäjän sammuttamaan ei kosketa
+        return self._palauta(eid, r["talteen"])
 
     @staticmethod
     def _tarpeen(toimi, laite):
@@ -367,6 +447,7 @@ class LammitysAikataulut:
 
     @staticmethod
     def _palauta(eid, t):
+        """Palautustoimet. Käyttöveden toimintatilaa ei palauteta: aikataulu ei muuta sitä (vanhan version sammutus: `_kaynnista`)."""
         toimet = []
         dom = eid.split(".")[0]
         if dom == "climate":
@@ -377,8 +458,6 @@ class LammitysAikataulut:
             if t.get("preset_mode") not in (None, "none"):
                 toimet.append(("preset", eid, t["preset_mode"]))
         else:
-            if t.get("hvac_mode") not in (None, "unknown", "unavailable"):
-                toimet.append(("wh_tila", eid, t["hvac_mode"]))
             if t.get("temperature") is not None:
                 toimet.append(("wh_lampo", eid, t["temperature"]))
         return toimet
@@ -404,15 +483,13 @@ class LammitysAikataulut:
                 return ([("lampo", eid, tavoite if tavoite is not None else min_t)], None) if (tavoite is not None or min_t is not None) \
                     else ([], "valmiutta_ei_tueta")
             return ([("hvac", eid, "off")], None) if "off" in modes else ([], "pois_ei_tueta")
-        ops = laite.get("hvac_modes") or []   # water_heater: operation_list
         if tila in ("lammitys", "kayttovesi"):   # kayttovesi: tavoite = käyttöveden lämpö (Aulan vicare_kv-rivi)
             return ([("wh_lampo", eid, tavoite)], None) if tavoite is not None else ([], "tavoite_puuttuu")
-        if tila == "valmius":
-            return ([("wh_lampo", eid, min_t)], None) if min_t is not None else ([], "valmiutta_ei_tueta")
-        # pois: off, jos varaaja tukee sitä; muuten pienin sallittu tavoite
-        if "off" in ops:
-            return [("wh_tila", eid, "off")], None
-        return ([("wh_lampo", eid, min_t)], None) if min_t is not None else ([], "pois_ei_tueta")
+        # 🔴 pois ja valmius: 55 °C. Ei sammutusta eikä laitteen pienintä tavoitetta (Viessmannilla 10 °C).
+        max_t = laite.get("max_temp")
+        if max_t is not None and float(max_t) < KAYTTOVESI_MIN_C:
+            return [], "laitteen_max_alle_55"
+        return [("wh_lampo", eid, max(KAYTTOVESI_MIN_C, float(min_t)) if min_t is not None else KAYTTOVESI_MIN_C)], None
 
     @staticmethod
     def _poikkeaa(eid, odotettu, laite):
@@ -460,8 +537,22 @@ class LammitysAikataulut:
         for eid in list(self.a):
             r = self.a[eid]
             pidossa = suljettu or eid in self.pidot
+            if eid.startswith("water_heater.") and nyt < r["voimassa_asti"] and not pidossa:
+                laite0 = laite_fn(eid) or {}
+                if laite0.get("tila") == "off":
+                    if r.get("oma_off"):         # vanha versio sammutti: käynnistys takaisin
+                        if r.get("oma_off_yritys") is None or nyt - r["oma_off_yritys"] >= OMA_OFF_VALI_S:
+                            r["oma_off_yritys"] = nyt
+                            toimet.append(("wh_tila", eid, r["oma_off"]))
+                    else:                        # 🔴 käyttäjän sammutus: ei komentoja, eikä alkuperäistä tilaa palauteta
+                        r["talteen"] = None
+                    r["ajettu"], r["odotettu"] = None, None
+                    continue
+                if laite0.get("tila") not in (None, "unavailable", "unknown"):
+                    r.pop("oma_off", None)
+                    r.pop("oma_off_yritys", None)
             if nyt >= r["voimassa_asti"]:        # 🔴 vanheni → palautus talteen otettuun tilaan, aikataulu pois (käsin-muutoksen jälkeen ei talteen otettua tilaa)
-                toimet += self._pois_pidossa(eid, r, suljettu)
+                toimet += self._pois_pidossa(eid, r, suljettu, laite_fn(eid))
                 del self.a[eid]
                 continue
             if pidossa:                          # 🔴 Poissa tai suljettu paikka: ei komentoja eikä käsin-muutoksen tulkintaa aikataulun arvosta
@@ -503,6 +594,11 @@ class LammitysAikataulut:
             if r.pop("vapautettu", False):       # pito päättyi juuri: vain ne komennot, jotka muuttavat jotain
                 uudet = [x for x in uudet if self._tarpeen(x, laite)]
             toimet += uudet
+        if not suljettu:
+            toimet += self._kaynnista(nyt, laite_fn)
+        else:                                    # suljettu paikka omistaa lämmön: käynnistys odottaa avaamista, eikä se vanhene talven yli
+            for k in self.kaynnistykset.values():
+                k["alkaen"] = None
         return toimet
 
     @staticmethod

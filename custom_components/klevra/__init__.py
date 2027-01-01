@@ -54,13 +54,13 @@ from .const import (
     POLKU_TILA,
     VIRHE_KATTO_S,
 )
-from .hallinta import Hallinta, puhdista_tiedot, tarkista_palvelu
+from .hallinta import Hallinta, kelpaa_tunnus, puhdista_tiedot, tarkista_palvelu
 from .liitos import vahdi
 from .kanavanimi import emon_tunniste, kanava_avain, kanava_numero, kanavan_nimi
 from .laitetunnus import emo_id, laitekentta, laitetunnus, laitteen_alue_id, ma_soittimen_tunnukset, nimi_oma, soitin_tunnus
 from .tunnuskierto import kierra as kierra_tunnus
 from .vainha import vain_ha
-from . import anturituoreus, attribuutit, lahetys, laiterekisteri, tilatyonto, yksimerkinta
+from . import anturituoreus, attribuutit, autotiedot, lahetys, laiterekisteri, lomakesalaus, tilatyonto, yksimerkinta
 
 _LOGGER = logging.getLogger(__name__)
 # 🌙 1.71.0: lisäosan käynnistyshetki havaintoon. Palvelin tietää siitä, että koti palasi automaattisen päivityksen
@@ -99,6 +99,10 @@ def _lisaosa_tiedot(hass, hallinta=None):
     ajaa diagnoosin itse. Vain kun niitä on; ks. Hallinta.ei_kaynnissa_koonti."""
     t = {"versio": LISAOSA_VERSIO, "hallinta": HALLINTA_VERSIO, "kaynnistetty": _KAYNNISTETTY, "ominaisuudet": list(OMINAISUUDET)}   # 🧩 1.187.0: nimet, ks. const.py
     # 🕚 1.153.5: kodin vyöhyke, jotta palvelimen yöraja (ilmoitukset 22–8) lasketaan kodin ajassa (klevra-home #1724).
+    # 🔐 Lisäyslomakkeiden kentät salataan tällä avaimella (lomakesalaus.py). Palvelin ohittaa vanhana.
+    pari = (getattr(hass, "data", None) or {}).get("klevra_lomakeavain")
+    if pari:
+        t["lomakeavain"] = pari[1]
     vyohyke = getattr(getattr(hass, "config", None), "time_zone", None)
     if vyohyke:
         t["aikavyohyke"] = str(vyohyke)
@@ -404,12 +408,50 @@ async def _kaynnista_merkinta(hass, entry):
     lammitys = LammitysHallinta(hass)
     await lammitys.lataa()
     hass.data[LAMMITYS_AVAIN] = lammitys
+    # 💶 Kodin yhteinen hintavarasto ENNEN lukijoita (pörssiohjaus, latauskirja, älylataus). Virhe ei saa estää käynnistystä: ilman varastoa ei suunnitella.
+    try:
+        from .hintavarasto_ha import HINTA_AVAIN, HintaHallinta
+
+        hinnat = HintaHallinta(hass)
+        await hinnat.lataa()
+        hass.data[HINTA_AVAIN] = hinnat
+    except Exception:  # noqa: BLE001
+        _LOGGER.exception("hintavarasto ei käynnistynyt")
+    # ⚡ Pörssiohjaus kotona (porssiohjaus_ha.py, ominaisuus `porssi_kotona`): säännöt levyltä, suunnitelma kodin hintavarastosta. Ilman sääntöjä ei tee mitään.
+    from .porssiohjaus_ha import PORSSI_AVAIN, PorssiHallinta
+
+    porssi = PorssiHallinta(hass)
+    await porssi.lataa()
+    hass.data[PORSSI_AVAIN] = porssi
+    # 🚗 Auton latauksen suunnitelma ja 🧺 kodinkoneen kertakäynnistys: laskenta kotona. Ilman asetuksia eivät tee mitään. Virhe ei saa estää käynnistystä.
+    try:
+        from .alylataus_koti_ha import ALYLATAUS_AVAIN, AlylatausKoti
+        from .koneajastus_ha import KONE_AVAIN, KoneajastusKoti
+
+        alylataus = AlylatausKoti(hass)
+        await alylataus.lataa()
+        hass.data[ALYLATAUS_AVAIN] = alylataus
+        kone = KoneajastusKoti(hass, Hallinta(hass)._kone_kirjoita)
+        await kone.lataa()
+        hass.data[KONE_AVAIN] = kone
+    except Exception:  # noqa: BLE001
+        _LOGGER.exception("latauksen suunnitelma tai koneen ajastus ei käynnistynyt")
     # 🔌 HALLINTA 82: laturin älylataus kotona (lataus_aikataulu_ha.py): vanhentuneet palautetaan heti käynnistyksessä.
+    lomakesalaus.julkinen(hass)          # 🔐 avain syntyy ennen ensimmäistä havaintoa
     from .lataus_aikataulu_ha import LATAUS_AVAIN, LatausHallinta
 
     lataus = LatausHallinta(hass)
     await lataus.lataa()
     hass.data[LATAUS_AVAIN] = lataus
+    # 📒 HALLINTA 142: latauskirja (latauskirja_ha.py): laturin mittarin varttikirja kotona. Virhe ei saa estää käynnistystä.
+    try:
+        from .latauskirja_ha import KIRJA_AVAIN, LatausKirja
+
+        kirja = LatausKirja(hass)
+        await kirja.lataa()
+        hass.data[KIRJA_AVAIN] = kirja
+    except Exception:  # noqa: BLE001
+        _LOGGER.exception("latauskirja ei käynnistynyt")
     # 🎬 HALLINTA 118: skenejen ajastus paikallisesti (skeneajastus_ha.py).
     from .skeneajastus_ha import SKENE_AVAIN, SkeneHa
 
@@ -1187,8 +1229,8 @@ class Klevrasilta:
         return ulos
 
     @staticmethod
-    def _raportoitu(tila):
-        if tila.attributes.get("device_class") not in ("power", "current"):
+    def _raportoitu(tila, aina=False):
+        if not aina and tila.attributes.get("device_class") not in ("power", "current"):
             return {}
         aika = getattr(tila, "last_reported", None) or getattr(tila, "last_updated", None)
         return {"raportoitu_ika_s": round(max(0.0, time.time() - aika.timestamp()), 1)} if aika is not None else {}
@@ -1196,6 +1238,7 @@ class Klevrasilta:
     def _kerää(self, vain=None):
         """Kerää lähetettävät entiteettitilat attribuutteineen. `vain` = vain nämä entiteetit (1.50.0 heti-päivitys)."""
         ulos = []
+        auton = None       # 🚗 korvaukset, kun kodissa on auton entiteettejä (autotiedot.py)
         tilat = [t for t in (self.hass.states.get(e) for e in vain) if t is not None] if vain is not None else self.hass.states.async_all()
         for tila in tilat:
             eid = tila.entity_id
@@ -1208,7 +1251,7 @@ class Klevrasilta:
                 continue
             huone, luokka, laite_id, laite_nimi, valmistaja, malli, kerros, tunnisteet = self._rekisteri(eid)
             laite_tunnus, integraatio, laite_nimi_oma = self._laitetunnus(eid)
-            ulos.append(
+            rivi = (
                 {
                     "entiteetti": eid,
                     "tila": tila.state,
@@ -1258,6 +1301,15 @@ class Klevrasilta:
                     **self._lisatiedot(eid),
                 }
             )
+            if autotiedot.on_auton(self.hass, eid):
+                try:
+                    auton = autotiedot.peitto(self.hass) if auton is None else auton
+                    rivi = autotiedot.havainto(self.hass, auton, eid, {**rivi, **self._raportoitu(tila, True)})
+                except Exception as e:  # noqa: BLE001 — muut laitteet lähtevät silti
+                    _LOGGER.warning("Klevra: auton tietoja ei lähetetty (%s)", type(e).__name__)
+                    rivi = None
+            if rivi is not None:
+                ulos.append(rivi)
         return ulos
 
     # ── Komennot ─────────────────────────────────────────────────────────────
@@ -1277,6 +1329,12 @@ class Klevrasilta:
                 _LOGGER.warning("Klevra: vaillinainen komento, ohitetaan")
                 return
 
+            if not kelpaa_tunnus(entiteetti):
+                _LOGGER.warning("Klevra: komennon kohde ei kelpaa, ohitetaan")
+                return
+            if autotiedot.on_auton(self.hass, entiteetti):      # 🚗 auto on vain nähtävillä
+                _LOGGER.warning("Klevra: auton entiteettiä ei ohjata, komento ohitetaan")
+                return
             # 🔴 KAKSI PORTTIA, JA KUMPIKIN TARVITAAN — mutta ne EIVÄT OLE
             # TÄÄLLÄ. Sääntö on `hallinta.tarkista_palvelu`:ssa, koska sillä on
             # kolme kutsujaa: suora komento (tämä), automaation kirjoitus ja

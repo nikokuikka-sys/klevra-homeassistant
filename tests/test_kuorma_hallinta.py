@@ -706,3 +706,61 @@ def test_ylikuorma_vanhan_nollan_aikana_menee_tauolle_kerran():
 
 def test_aikataulu_ei_nosta_lepaavaa_laturia():
     assert _lepo(uusi()[0], [1, 1, 1], [(0.0, 900.0)])["tavoite_a"] == 6
+
+
+def _paluu(muu, viive, kesto=900, muutos=None):
+    """Aikasarja 5 s askelin: talossa `muu` A vaihetta kohden, ja laturin oma tehoraportti tulee `viive` s kytkennän jälkeen (siihen asti se näyttää nollaa).
+    Ensin lyhyt ylikuorma vie latauksen tauolle. Palauttaa (kytkennät ensimmäisen tauon jälkeen, latausaika s, syyt, muisti)."""
+    k, _ = uusi()
+    r, kp, virta, kytk, lataa, syyt, alku = k.a[V], True, 6.0, 0, 0, [], -999
+    for t in range(0, kesto + 30, 5):
+        talo = muu + 8 if t < 20 else (muutos(t) if muutos else muu)
+        oma = virta if kp else 0.0
+        teho = oma * 230 * 3 if t - alku >= viive else 0.0
+        p = K.laske(r, {"mittari": [(talo + oma, 1.0)] * 3, "laturi": [(teho, 1.0)], "laturi_laji": "teho"}, kp, virta, None, T + t)
+        syyt.append(p["syy"])
+        lataa += 5 if kp and t >= 30 else 0
+        virta = p["virta"] if p["virta"] is not None else virta
+        if p["kytke"] is not None and p["kytke"] != kp:
+            kp = p["kytke"]
+            kytk += 1 if t >= 30 else 0
+            alku = t if kp else alku
+    return kytk, lataa, syyt, r["muisti"]
+
+
+def test_kasvava_paluuviive_laturin_raportti_myohassa():
+    """Talon kuorma 16 A ja laturin raportti 15–30 s myöhässä: ilman lykkäystä 23–37 kytkentää 15 minuutissa. Paluu itse täyttää sulakkeen."""
+    for viive in (15, 20, 30):
+        kytk, _, syyt, m = _paluu(16, viive)
+        assert kytk <= 6, (viive, kytk)                       # paluu heti, sitten 5 ja 10 minuutin päästä: kolme paria
+        assert "paluu_tauolla" in syyt and m["paluu_n"] >= 2
+    kytk, _, syyt, m = _paluu(16, 20, kesto=3 * 3600)
+    assert kytk <= 2 * (3 + 3 * 3600 // K.PALUUKIELTO_MAX_S) and m["paluu_n"] == 4    # lykkäys kasvaa 5, 10, 20, 30 min eikä siitä yli
+
+
+def test_nopea_raportti_ei_lykkaa_paluuta():
+    kytk, lataa, syyt, m = _paluu(12, 0)
+    assert kytk == 1 and lataa >= 800 and "paluu_tauolla" not in syyt and not m.get("paluu_n")
+
+
+def test_talon_oma_kuorma_ei_ole_paluun_syy():
+    """Heti paluun jälkeen kiuas päälle (+10 A): tauko on talon kuormaa, ei paluun aiheuttama. Kun kiuas sammuu, lataus jatkuu tavallisella viiveellä."""
+    kytk, _, syyt, m = _paluu(12, 0, kesto=600, muutos=lambda t: 22 if 70 <= t < 200 else 12)
+    assert "paluu_tauolla" not in syyt and not m.get("paluukielto_asti") and kytk == 3 and syyt[-1] in ("tasapaino", "nosto", "nousu_odottaa")
+
+
+def test_lykkays_purkautuu_kun_talon_kuorma_laskee():
+    kytk, lataa, syyt, m = _paluu(16, 20, kesto=900, muutos=lambda t: 16 if t < 200 else 8)
+    assert syyt.count("paluu_tauolla") < 40 and not m.get("paluukielto_asti") and lataa >= 600, (kytk, lataa, syyt.count("paluu_tauolla"))
+
+
+def test_lykkays_vaaralla_kellolla_paattyy_ja_laskuri_nollautuu_pitkan_latauksen_jalkeen():
+    k, _ = uusi()
+    r = k.a[V]
+    r["muisti"].update({"pysaytti": "kuorma", "paluukielto_asti": T + 3 * 365 * 86400, "paluukielto_muu": 3.0, "paluu_n": 3})
+    lk = {"mittari": [(3.0, 1.0)] * 3, "laturi": [(0.0, 1.0)], "laturi_laji": "teho"}
+    assert K.laske(r, lk, False, 6.0, None, T)["syy"] == "palaamassa" and not r["muisti"]["paluukielto_asti"]
+    r["muisti"].update({"pysaytti": None, "palattu": T, "paluu_n": 2})
+    lk = {"mittari": [(9.0, 1.0)] * 3, "laturi": [(6 * 690.0, 1.0)], "laturi_laji": "teho"}
+    K.laske(r, lk, True, 6.0, None, T + K.PALUUKIELTO_MAX_S + 1)
+    assert r["muisti"]["paluu_n"] == 0

@@ -273,6 +273,14 @@ OMINAISUUDET = (
     "kuorma_katko",     # kuormanhallinnan asetukset eivät vanhene, kun palvelimesta ei kuulu; palvelun klevra.kuorma_pois (varattu numero 141)
     "kuorma_kello",     # kuorma_hallinta hyväksytään, vaikka laitteen kello on edellä (`kello_epaselva`)
     "vahti_viat",       # vahtilistan `viat`: laite, joka ei ole säännön mukaisessa tilassa tai ei vastaa
+    # ── 1.188.0 ──
+    "latauskirja",      # latauskirja_kuu, _aseta, _korjaus, _tuonti: laturin mittarin varttikirja kotona, ei ohjausta (varattu numero 142)
+    "hintavarasto",     # hinnat_aseta, hinnat_tila, ennuste_aseta: pörssin varttihinnat ja ennuste kodin omassa varastossa (ennuste erillään julkaistuista)
+    "polestar",         # auton kuusi tietoa peitettyinä, ei ohjausta; integraatio HACS_KATALOGIssa (autotiedot.py)
+    "porssi_kotona",    # porssi_saannot, porssi_tila: lämmityksen ja käyttöveden pörssiohjaus lasketaan ja ajetaan kotona
+    "alylataus_kotona", # alylataus_aseta ja porssi_tilan `lataus`: auton latauksen asetus ja laskenta. 🔴 EI ohjaa laturia
+    # 🔴 `kone_kotona` (kone_ajastus) EI ole tässä julkaisussa nimenä: katselmuksen K1 (kodinkone voi käynnistyä poistetun ajastuksen jälkeen) on korjaamatta.
+    #    Palvelin ei siis avaa toimintoa tälle versiolle. Nimi lisätään vasta korjatun version mukana.
 )
 HUONEEN_VALOT_OHITA_MAX = 50   # huoneen_valot: Varttivahdin ohitettavien valojen enimmäismäärä
 # 1.125.0 (Home 4 #200): LK-diagnoosi vaihe D, rakenteen muoto ja nova-alustan kokeet (vain HTTP-koodit ja muoto).
@@ -482,6 +490,16 @@ HUONEEN_VALOT_OHITA_MAX = 50   # huoneen_valot: Varttivahdin ohitettavien valoje
 # 1.186.0 (31.12.2026, HALLINTA 138 ennallaan, palvelin tunnistaa toiminnon lisäosan versiosta). `talo_asetus` (vain omistaja): Valloxin tuloilman tavoite
 # (Kotona, Poissa, Tehostus), suodattimen vaihtopäivä ja ViCaren käyttöveden tavoite (55–60 °C). Kirjoitus luetaan takaisin laitteelta, enintään
 # 4 muutosta vuorokaudessa kohdetta kohden. Jos kone palauttaa vanhan suodatinpäivän (sähkö katkesi heti kuittauksen jälkeen), se kirjoitetaan uudelleen 10 min kuluttua.
+# 1.188.0 (1.1.2027, HALLINTA 138 ennallaan, uudet nimet `ominaisuudet`-luettelossa: latauskirja, hintavarasto, polestar, porssi_kotona, alylataus_kotona).
+#   · Latauskirja: laturin mittarin varttikirja kotona, myös takautuvasti Home Assistantin tuntitilastoista ja releen omista tunneista.
+#   · Hintavarasto: pörssin varttihinnat kotona latauskirjalle, pörssiohjaukselle ja älylataukselle.
+#   · Polestar Home Assistantin kautta: kuusi lataustietoa vain nähtäväksi. Rekisteri- ja valmistenumero jäävät kotiin, eikä autoa ohjata Klevrasta.
+#     Lähtevä tunnus ja nimi muodostetaan kotona itse, joten rekisterinumero ei lähde, vaikka sitä ei tiedettäisi. Virheilmoitukset kulkevat saman peiton läpi.
+#   · Lisäyslomakkeiden kentät kulkevat kotiin lomakeavaimella.
+#   · Pörssiohjaus kotona: lämmityksen ja käyttöveden jaksot lasketaan ja ajetaan kodin hintavarastosta; hintaennuste vain alustavaan suunnitelmaan.
+#     Auton latauksen suunnitelma lasketaan kotona, eikä se ohjaa laturia. Kodinkoneen ajastus kotona ei ole vielä käytössä (nimeä `kone_kotona` ei ilmoiteta).
+#   · Kuormanhallinta: kasvava paluuviive. Jos lataus pysähtyy heti oman paluun jälkeen, seuraava paluu on 5, 10, 20 ja enintään 30 minuutin päästä.
+#   · Käyttövesi: aikataulu ei sammuta varaajaa. Pois-tunneilla ja valmiudessa pidetään 55 °C. Käyttäjän itse sammuttamaan varaajaan ei kosketa.
 # 1.187.0 (1.1.2027, HALLINTA 138 ennallaan, palvelin tunnistaa uudet toiminnot nimistä `ominaisuudet`).
 #   · Kuormanhallinta: asetukset eivät vanhene, kun palvelimesta ei kuulu (Niko 1.1.2027: ohjaus kotona). Palvelimen palattua ne vanhenevat kuten ennen,
 #     ellei se uusi niitä viidessä minuutissa. Kotona asetukset saa pois palvelulla `klevra.kuorma_pois`. Laitteen edellä oleva kello ei enää hylkää asetuksia.
@@ -491,7 +509,7 @@ HUONEEN_VALOT_OHITA_MAX = 50   # huoneen_valot: Varttivahdin ohitettavien valoje
 #   · Kuormanhallinta: laturi, joka ei lataa, ei ole mittausvika, vaikka sen viimeinen nolla on vanha. Virta pysyy pienimpänä, kunnes laturi raportoi.
 #   · Vahdit: lista kertoo laitteen, joka ei totellut automaatiota tai ei vastaa (`viat`).
 #   · Huonelämmitys, vaihe 1: huoneiden lämmöt ja palaute «Miltä tuntuu?». Näyttää ja ehdottaa, ei ohjaa yhtään laitetta.
-LISAOSA_VERSIO = "1.187.0"
+LISAOSA_VERSIO = "1.188.0"
 #    HALLINTA 82 (Home 7, Home 1 18.12.2026; versionumero annetaan julkaisussa): lataus_aikataulu – laturin älylataus kotona
 #    (Shelly EVE01 HA:n kautta): virtaraja (number.*, A) ja latauskytkin (switch.*, SAMA laite) jaksoittain, enintään 6 h, palautus ja käsin-ohitus 2 h.
 #    HALLINTA 83 (Home 9, Home 1 18.12.2026; versionumero annetaan julkaisussa): ilmanvaihto_profiili – Valloxin profiili ajastimella (vallox.set_profile).
@@ -548,6 +566,13 @@ HALLINTA_TOIMINNOT = (
     "lataus_aikataulu",         # 🔌 kytkinlaturi (Home 1 20.12.2026, versio annetaan julkaisussa: 1.140.0 / HALLINTA 107): {tyyppi: "kytkin", kytkin_entity, kh, versio, voimassa_asti, jaksot[]: {alku, loppu}, min_vaihto_s? (≥ 900)} ilman virta_entity:ä – vain on/off, jakso ja tauko ≥ 15 min, tuntematon tila → ei komentoja. Muuten: {virta_entity: number.*, kytkin_entity: switch.* (sama laite), kh, versio, voimassa_asti, jaksot[≤24]: {alku, loppu, ampeerit}}: ajetaan voimassa_asti (≤ 6 h) asti, sitten palautus
     "lataus_aikataulu_poista",  # {virta_entity? | kytkin_entity?}: aikataulu pois ja laturi takaisin talteen otettuun tilaan (kytkinlaturi: kytkimen tunnuksella)
     "lataus_aikataulu_tila",    # {aikataulut: [{virta_entity, kytkin_entity, kh, versio, voimassa_asti, nyt, viimeisin_virhe?, tauko_asti?}]}
+    # ── 📒 HALLINTA 142 (varattu, Niko 1.1.2027): latauskirja – laturin mittarin varttikirja kotona (latauskirja.py). Numero nostetaan julkaisussa ──
+    "latauskirja_aseta",        # {mittarit: [{tunnus, entiteetti: sensor.* (kWh|Wh), nimi?}], sopimus?: {moodi spot|kiintea, laskutus vartti|tunti, marg, siirto, siirto_yo?, yo_alku?, yo_loppu?, vero, kiintea?, alv?}, historia?: [{tunnus, nimi, sopimus?}] (Shellyn pilven mittari, jota ei ole HA:ssa)} snt/kWh sis. alv
+    "hinnat_aseta",             # 💶 kodin yhteinen hintavarasto: {hinnat: [[vartin alku epoch s, snt/kWh sis. alv], …], haettu?, lahde?} → {uusia, ristiriitoja, hintoja, asti, …}; jo tallessa oleva hinta ei muutu
+    "hinnat_tila",              # vain luku: {hintoja, ensimmainen, viimeinen, asti, haettu, lahde, ristiriitoja}
+    "latauskirja_kuu",          # {kuukausi: YYYY-MM, mittarit?: [tunnus], palauta?: true} → {vartit [{t, m, kwh, la, ll, tark, h, eur}], aukot, tila kesken|alustava|valmis, puuttuu_tunteja, lukittu, versio, tarkiste}
+    "latauskirja_tuonti",       # {kuukausi, mittari, lahde: shelly_pilvi|shelly_csv, tunnit: [[tunnin alku epoch s, kWh]], muut?: [saman paikan muut mittarit]} → {tuotu, ohitettu, kwh}; vain tunnit, joilta kirjassa ei ole mitään
+    "latauskirja_korjaus",      # {t, mittari, kentta: ajoneuvo|maksaja, arvo, syy?} → korjaus-tietue; alkuperäinen vartti säilyy
     # ── 📷 HALLINTA 81 (Home 9, Niko 18.12.2026 Ring; 1.105.0) ──
     "kamera_kuva",  # {entiteetti: camera.*, leveys 160–1280 (oletus 640)} → {kamera_kuva: {tyyppi, kuva_base64 ≤ 400 kt, ...}}; vain luku, kuvaa ei tallenneta (kamerakuva.py; HALLINTA 98)
     "media_kuva",  # HALLINTA 113: {entiteetti: media_player.*} → {media_kuva: {tyyppi, kuva_base64 ≤ 150 kt, leveys ≤ 400}}; vain luku, kuvaa ei tallenneta (mediakuva.py)
@@ -831,6 +856,12 @@ HALLINTA_TOIMINNOT = (
     "lammitys_aikataulu",         # {entity_id, kh, versio, voimassa_asti, jaksot[≤24]}: tilat lammitys/valmius/pois (climate), kayttovesi/pois (water_heater); ajetaan voimassa_asti (≤ 6 h) asti, sitten palautus
     "lammitys_aikataulu_poista",  # {entity_id?}: aikataulu pois ja laite takaisin talteen otettuun tilaan
     "lammitys_aikataulu_tila",    # {aikataulut: [{entity_id, kh, versio, voimassa_asti, nyt, viimeisin_virhe?, tauko_asti?, tauko_syy?, pito?: {syy: poissa|suljettu, alkaen}}]}; pito = aikataulu odottaa (Poissa tai suljettu paikka), ei komentoja
+    # ── ⚡ Pörssiohjaus kotona (porssiohjaus.py; portti nimestä `porssi_kotona`, ei HALLINTA-numerosta) ──
+    "porssi_saannot",             # {versio, saannot[≤40]: {entity_id, kh, tiiviste, perus_c, min_c?, max_c?, nosto_c?, lasku_c?, lasku_max_h?, halpa_raja_snt?, kallis_raja_snt?, ohita_asti?}} → {porssi: kuittaus}; tyhjä lista palauttaa ohjauksen palvelimelle
+    "ennuste_aseta",              # 🔮 {tunnit: [[tunnin alku epoch s, snt sis. alv], …≤194], haettu, versio} → {ennuste: {tunteja, asti, haettu, ika_s, versio, vanhentunut}}; korvaa koko ennusteen, ei koskaan hinta()/vali()-vastauksiin
+    "alylataus_aseta",            # 🚗 {tunnus, akku_kwh, nakyma? yo|viikko, tavoite_pros?, pienin_aamu_pros?, ajo_kwh_pv?, valmis_klo?, teho_kw?, katto_kw?, soc_anturi?, varaus_pros?+varaus_aika?} | {tunnus, poista: true} → {lataus: [suunnitelma]}; ei ohjaa laturia
+    "kone_ajastus",               # 🧺 {tunnus k…, entiteetti button.*, kesto_min, maaraaika? epoch s, nimi?} → {kone_ajastus: {alku, loppu, kello, paiva, keskihinta_snt, takaraja}}; virhe ei_hintoja → palvelin ajastaa kuten ennen
+    "porssi_tila",                # → {porssi: {versio, nyt, hinnat_asti, saannot: [{entity_id, tiiviste, tila ajossa|odottaa|virhe, syy?, asti?, aika}]}}
     # ── 1.49.0 (HALLINTA_VERSIO 29): ei uusia toimintoja; puhaltimen perustaso 7 vrk:n mediaani ja sammutus heti perustason +
     #    marginaalin alla (Varttivahdin tapa, korjausehdotus #197 «yrittää liian kuivaksi»); tasanne 15 min ──
     # ── 1.48.0 (HALLINTA_VERSIO 29): laitteen historia, korjausehdotus #187 [Niko 16.12.2026 «milloin se on syttynyt ja
@@ -1090,6 +1121,8 @@ HALLINTA_KATALOGI = (
     "connectlife", "hisense_ac_plugin", "huawei_solar", "ocpp",
     # 💧 HALLINTA 62: LK / Quandify CubicSecure myLK-pilven kautta (HACS angoyd/ha-lksystems) [Niko 17.12.2026].
     "lksystems",
+    # 🚗 Polestar 2, 3 ja 4 (HACS kildahldev/unofficial-polestar-api): Klevraan vain lataustiedot, ei ohjausta (autotiedot.py).
+    "polestar",
 )
 
 # 🔴 HACS: VAIN NÄMÄ REPOT. HACS-integraatiot ovat yhteisön koodia, jota Home
@@ -1122,6 +1155,8 @@ HACS_KATALOGI = {
     # domain lksystems kuin angoyd: palvelin tarjoaa HALLINTA 87:stä alkaen haaraa ja vanhemmille angoydia. Angoyd jää, jotta
     # jo asennetut päivittyvät ja vanhan palvelimen pyynnöt toimivat.
     "R7media/klevra-lksystems": "lksystems",
+    # 🚗 Polestar (MIT, epävirallinen yhteisöintegraatio): manifestin domain ja config_flow tarkistettu reposta 1.1.2027.
+    "kildahldev/unofficial-polestar-api": "polestar",
 }
 
 # 🔴 SOVELLUKSET (Supervisor-lisäosat): vain Home Assistantin omat (core_*).

@@ -64,8 +64,10 @@ class LammitysHallinta:
         return {"voimassa_asti": tulos["voimassa_asti"], **self.kuvaus()}
 
     async def poista(self, entity_id=None):
-        toimet = self.a.poista(entity_id, self._suljettu())
+        toimet = self.a.poista(entity_id, self._suljettu(), self.laite)
         await self._tee(toimet)
+        if self.a.kaynnistykset:
+            await self._aja()        # vanhan version sammuttama käyttövesi käyntiin heti, jos laite on tavoitettavissa
         await self.tallenna()
         return {"poistettu": True}
 
