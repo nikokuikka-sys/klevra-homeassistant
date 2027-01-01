@@ -212,8 +212,9 @@ def test_kerros_kayttajan_muutos_raukaisee_saannon(monkeypatch, tulos, jaa):
     assert not jaa or k.o.k.a["kpesukone"]["alku"] == a + H
 
 
-def test_hallinta_siirto_vain_ennallaan_olevaan_automaatioon(tmp_path):
+def test_hallinta_siirto_vain_ennallaan_olevaan_automaatioon(tmp_path, monkeypatch):
     """🔴 K1: käyttäjä poisti, sammutti tai muokkasi automaation Home Assistantissa → sitä ei kirjoiteta takaisin. Oikea hallinta ja oikea tiedosto."""
+    monkeypatch.setattr(hallinta, "time", types.SimpleNamespace(time=lambda: T))
     import yaml
     tila = {"s": "on"}
     st = lambda: [] if tila["s"] is None else [types.SimpleNamespace(entity_id="automation.pesu", state=tila["s"], attributes={"id": "klevra_kx"})]
@@ -541,6 +542,122 @@ def test_sahkokatko_palvelimen_kirjoituksessa(monkeypatch, tmp_path):
     with pytest.raises(hallinta.Hylatty):
         aja(t.h._automaatio_kirjoita({**p, "kello": "99:99"}))             # kelvoton pyyntö ei muuta mitään
     assert t.kellot() == [_kello(t.a + 7 * H)]
+
+
+# ── Kirjoitus tai lataus, joka ei palaa ───────────────────────────────────
+
+def _jumi(t, monkeypatch, raja=0.02, lataus=0.01):
+    """Lyhyet aikarajat ja uudelleenlataus, joka odottaa `avaa`-merkkiä. `ladattu` = mitä Home Assistantin muistissa on (tiedosto latauksen päättyessä)."""
+    monkeypatch.setattr(t.M, "RAJA_S", raja)
+    monkeypatch.setattr(hallinta, "KONE_LATAUS_S", lataus)
+    t.ladattu, t.latauksia = t.kellot(), 0
+
+    async def lataa():
+        t.latauksia += 1
+        await t.avaa.wait()
+        t.ladattu = t.kellot()
+    t.h._lataa_automaatiot = lataa
+
+
+@pytest.mark.parametrize("uusi_h, tiedostoon_h", [(5, 1), (0, 0)])
+def test_lataus_ei_palaa(monkeypatch, tmp_path, uusi_h, tiedostoon_h):
+    """🔴 Lukko vapautuu, ja tiedostoon jää AIKAISEMPI hetki: myöhästynyt lataus ei voi käynnistää konetta toista kertaa."""
+    t = Talo(monkeypatch, tmp_path)
+    t.a += 2 * H                                                         # molemmat hetket yli 10 min päässä
+    t.ker.h.clear()
+    t.ker.h.update(th(t.a, [20, 5, 5, 20, 20]))
+    t.aseta()
+    _jumi(t, monkeypatch)
+
+    async def kulku():
+        t.avaa = asyncio.Event()
+        t.ker.h.update(th(t.a + uusi_h * H, [1] * 3) if uusi_h else {t.a: 1.0, t.a + H: 1.0})
+        await asyncio.wait_for(t.o.hinnat_muuttui(), 2)                   # ei odota loputtomiin
+        odotettu = _kello(t.a + tiedostoon_h * H)
+        assert t.kellot() == [odotettu] and not t.o.k.aikeet and not t.o._lukko.locked() and not t.h.hass.data["klevra_automaatiolukko"].locked()
+        assert (await t.h._kone_ajastus_tila({"tunnus": "kpesukone"}))["kone_ajastus"]["kello"] == odotettu
+        n = t.kirjoitukset
+        t.ker.h.update(th(t.a + 9 * H, [-5] * 3))
+        await asyncio.wait_for(t.o.hinnat_muuttui(), 2)
+        assert t.kirjoitukset == n and t.kellot() == [odotettu]           # lataus on yhä auki: uutta siirtoa ei aloiteta
+        t.avaa.set()
+        await t.h.hass.data["klevra_kone_lataus"]
+        assert t.ladattu == [odotettu] and t.latauksia == 2               # myöhästynyt lataus sai ehkä vanhan sisällön: ladattiin vielä kerran
+        await t.o.hinnat_muuttui()
+        assert t.kellot() == t.ladattu == [_kello(t.a + 9 * H)]
+    aja(kulku())
+
+
+def test_lataus_kaatuu(monkeypatch, tmp_path):
+    t = Talo(monkeypatch, tmp_path)
+    t.aseta()
+
+    async def kaatuu():
+        raise RuntimeError("reload")
+    t.h._lataa_automaatiot = kaatuu
+    t.ker.h.update(th(t.a + 5 * H, [1] * 3))
+
+    async def kulku():
+        await t.o.hinnat_muuttui()
+        await t.h.hass.data["klevra_kone_lataus"]
+    aja(kulku())
+    assert t.kellot() == [_kello(t.a + H)] and t.tila()["kello"] == _kello(t.a + H) and t.o.ilmoitukset == [] and not t.o.k.aikeet
+
+
+@pytest.mark.parametrize("myohassa", [False, True])
+def test_kirjoitus_ei_palaa(monkeypatch, tmp_path, myohassa):
+    """Levy jumissa: odotus päättyy, aie jää, ja tiedosto ratkaisee, kun kirjoitus päättyy. 🔴 Jos vanha hetki ehti mennä, uusi ei jää tiedostoon."""
+    t = Talo(monkeypatch, tmp_path)
+    t.aseta()
+    _jumi(t, monkeypatch, lataus=1)
+    aito = t.h.hass.async_add_executor_job
+    t.ker.h.update(th(t.a + 5 * H, [1] * 3))
+
+    async def kulku():
+        levy, t.avaa = asyncio.Event(), asyncio.Event()
+        t.avaa.set()
+
+        async def saie(f, *a):
+            if f is t.h._kirjoita_automaatiot:
+                await levy.wait()
+            return await aito(f, *a)
+        t.h.hass.async_add_executor_job = saie
+        await asyncio.wait_for(t.o.hinnat_muuttui(), 2)
+        assert list(t.o.k.aikeet) == ["kpesukone"] and t.M.Store.levy["aikeet"] and not t.o._lukko.locked() and t.kellot() == [_kello(t.a + H)]
+        await asyncio.wait_for(t.o.hinnat_muuttui(), 2)                   # seuraava toimitus ei jää jonoon eikä päätä aikeesta
+        assert t.o.k.aikeet
+        with pytest.raises(K.KoneVirhe, match="kirjoitus_kesken"):
+            await asyncio.wait_for(t.o.aseta(PYYNTO), 2)                  # palvelin ajastaa kuten ennen
+        if myohassa:
+            t.ker.nyt = t.a + H + 5                                       # vanha hetki on jo ajettu
+        levy.set()
+        for _ in range(50):
+            await asyncio.sleep(0)
+        await t.o._jalki
+    aja(kulku())
+    assert not t.o.k.aikeet and not t.o._kesken and t.kellot() == [_kello(t.a + (1 if myohassa else 5) * H)]
+    assert (t.tila() or {}).get("kello") == (None if myohassa else _kello(t.a + 5 * H))
+
+
+def test_vanhentunut_odottaja_ei_kirjoita(monkeypatch, tmp_path):
+    """Joku muu piti automaatiolukkoa yli aikarajan: siirto ei enää kirjoita, kun lukko vapautuu."""
+    t = Talo(monkeypatch, tmp_path)
+    t.aseta()
+    _jumi(t, monkeypatch)
+    n = t.kirjoitukset
+    t.ker.h.update(th(t.a + 5 * H, [1] * 3))
+
+    async def kulku():
+        t.avaa = asyncio.Event()
+        lukko = hallinta._automaatiolukko(t.h)
+        async with lukko:
+            await asyncio.wait_for(t.o.hinnat_muuttui(), 2)
+            assert t.o.k.aikeet
+        for _ in range(50):
+            await asyncio.sleep(0)
+        await t.o._jalki
+    aja(kulku())
+    assert t.kirjoitukset == n and not t.o.k.aikeet and t.tila()["kello"] == _kello(t.a + H)
 
 
 def test_kaksi_hintatoimitusta_yhta_aikaa(monkeypatch, tmp_path):

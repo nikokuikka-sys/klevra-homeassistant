@@ -112,6 +112,11 @@ def asetukset_kuvauksesta(kuvaus):
 _ENTITEETTI = re.compile(r"^[a-z_]+\.[a-z0-9_]+$")
 
 
+#: 🧺 Kodinkoneen siirto odottaa automaatioiden uudelleenlatausta näin kauan (koneajastus_ha odottaa koko siirtoa 60 s).
+KONE_LATAUS_S = 45
+KONE_LATAUS_AVAIN = "klevra_kone_lataus"
+
+
 def _automaatiolukko(h):
     """🔴 automations.yaml luetaan, muutetaan ja kirjoitetaan: kaksi yhtäaikaista tehtävää hävittäisi toisen muutoksen. Yksi lukko kodille."""
     import asyncio
@@ -3262,15 +3267,50 @@ class Hallinta:
         except KoneVirhe as e:
             raise Hylatty(str(e)) from None
 
-    @_yksi_kerrallaan
     async def _kone_siirra(self, vanha, uusi):
-        """Kodin laskeman käynnistyksen siirto. → "siirretty" | "muuttunut" | "ei_tiedossa". Tarkistus ja kirjoitus saman lukon sisällä.
-        🔴 Käyttäjän teko Home Assistantissa voittaa: poistettua, sammutettua tai muokattua automaatiota ei kirjoiteta takaisin."""
+        """Kodin laskeman käynnistyksen siirto. → "siirretty" | "muuttunut" | "ei_tiedossa" | "lataus_kesken". Tarkistus ja kirjoitus saman lukon sisällä.
+        🔴 Käyttäjän teko Home Assistantissa voittaa: poistettua, sammutettua tai muokattua automaatiota ei kirjoiteta takaisin.
+        🔴 `lataus_kesken` (Home Assistant ei vahvistanut uudelleenlatausta): ei tiedetä, kumpi hetki on ladattuna. Tiedostoon jää silloin AIKAISEMPI hetki.
+        Jos kone ehtii käynnistyä, myöhempi lataus tuo enää menneen hetken, joten kone ei käynnisty toista kertaa."""
+        alku = asyncio.get_running_loop().time()
+        async with _automaatiolukko(self):
+            return await self._kone_siirra_lukossa(vanha, uusi, alku)
+
+    async def _kone_siirra_lukossa(self, vanha, uusi, alku):
+        from .koneajastus import paketin_alku
+
+        kesken = self.hass.data.get(KONE_LATAUS_AVAIN)
+        if (kesken is not None and not kesken.done()) or asyncio.get_running_loop().time() - alku > KONE_LATAUS_S:
+            return "ei_tiedossa"   # edellinen lataus on yhä auki, tai lukkoa odotettiin niin kauan, ettei kukaan enää odota siirtoa: mitään ei kirjoiteta
         tila = await self._kone_ennallaan(vanha)
         if tila != "ennallaan":
             return tila
-        await self._kirjoita_klevran(self._automaatio_yaml(uusi))
-        return "siirretty"
+        vanha_alku = paketin_alku(vanha)
+        await self._kirjoita_klevran(self._automaatio_yaml(uusi), lataa=False)
+        lataus = None
+        ehti = time.time() < vanha_alku - 60   # levy saattoi odottaa: vanha hetki on ehkä jo ajettu
+        if ehti:
+            lataus = asyncio.ensure_future(self._lataa_automaatiot())
+            valmiit, _ = await asyncio.wait({lataus}, timeout=KONE_LATAUS_S)
+            if valmiit and lataus.exception() is None:
+                return "siirretty"
+            _LOGGER.warning("automaatioiden lataus ei vahvistunut kodinkoneen siirrossa")
+        if paketin_alku(uusi) > vanha_alku:
+            await self._kirjoita_klevran(self._automaatio_yaml(vanha), lataa=False)
+        self.hass.data[KONE_LATAUS_AVAIN] = asyncio.ensure_future(self._kone_lataa_uudelleen(lataus))
+        return "lataus_kesken"
+
+    async def _kone_lataa_uudelleen(self, edellinen):
+        """Vahvistamattoman latauksen jälkeen: kun se päättyy, tiedoston nykyinen sisältö ladataan vielä kerran. 🔴 Latausta ei peruta kesken: se jättäisi
+        kodin automaatioita lataamatta."""
+        if edellinen is not None:
+            await asyncio.wait({edellinen})
+            if edellinen.exception() is not None:
+                _LOGGER.debug("edellinen automaatioiden lataus päättyi virheeseen")
+        try:
+            await self._lataa_automaatiot()
+        except Exception:  # noqa: BLE001
+            _LOGGER.exception("automaatioiden uudelleenlataus ei onnistunut")
 
     async def _kone_rivi(self, tunnus):
         """Ajastuksen automaatio tiedostosta tai None."""
@@ -4749,7 +4789,7 @@ class Hallinta:
         await self._kone_unohda(tiedot.get("tunnus"))   # 🧺 yksi ohjaaja: palvelimen tai käyttäjän kirjoittama hetki voittaa kodin laskeman
         return r
 
-    async def _kirjoita_klevran(self, uusi, pois=()):
+    async def _kirjoita_klevran(self, uusi, pois=(), lataa=True):
         """Klevran oma automaatio tiedostoon ja lataus. `pois` = samalla poistuvat Klevran automaatiot (saman painikkeen vanhat säännöt)."""
         # 🧊 HALLINTA 127: automaatio ajetaan myöhemmin Home Assistantissa, jossa Klevra ei voi enää estää sitä. Siksi esto on kirjoituksessa.
         self._tarkista_suojatut(uusi)
@@ -4779,7 +4819,8 @@ class Hallinta:
                 raise Hylatty("liikaa_automaatioita")
             ulos.append(uusi)
         await self.hass.async_add_executor_job(self._kirjoita_automaatiot, ulos)
-        await self._lataa_automaatiot()
+        if lataa:
+            await self._lataa_automaatiot()
         # 🔴 SIIVOTUT KERROTAAN. Hiljainen poisto on sama vika kuin hiljainen
         # ylikirjoitus: se ei näy mistään ennen kuin jotain puuttuu.
         return {"id": uusi["id"], "korvattu": korvattu, "yhteensa": len(ulos),

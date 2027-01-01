@@ -85,6 +85,11 @@ def _hetki(alku):
     return {"kello": d.strftime("%H:%M"), "paiva": d.strftime("%Y-%m-%d")}
 
 
+def paketin_alku(p):
+    """Paketin hetki epoch-sekunteina."""
+    return datetime.strptime(f"{p['paiva']} {p['kello']}", "%Y-%m-%d %H:%M").replace(tzinfo=HKI).timestamp()
+
+
 def siirtotieto(vanha, uusi):
     """Viimeisin siirto sovellukselle ja puhelimeen: luvattu ja uusi kellonaika sekä keskihinnat."""
     return {"vanha": _hetki(vanha["alku"]), "uusi": _hetki(uusi["alku"]), "snt": [vanha["snt"], uusi["snt"]]}

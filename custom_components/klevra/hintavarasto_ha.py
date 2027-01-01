@@ -9,6 +9,7 @@ Lukijat (pörssiohjaus, älylataus, latauskirja): `h = hass.data["klevra_hinnat"
 """
 from __future__ import annotations
 
+import asyncio
 import logging
 import time
 
@@ -18,6 +19,7 @@ from .hintavarasto import Hintavarasto, HintaVirhe  # noqa: F401
 
 _LOGGER = logging.getLogger(__name__)
 HINTA_AVAIN = "klevra_hinnat"
+KUUNTELIJA_S = 10
 
 
 class HintaHallinta:
@@ -27,6 +29,7 @@ class HintaHallinta:
         self.v = Hintavarasto()
         self._kuuntelijat = []
         self._toimitus = []
+        self._tyot = set()
 
     async def lataa(self):
         self.v = Hintavarasto(await self._varasto.async_load())
@@ -79,28 +82,31 @@ class HintaHallinta:
         tiedot = tiedot or {}
         r = self.v.aseta_ennuste(tiedot.get("tunnit"), time.time(), haettu=tiedot.get("haettu"), versio=tiedot.get("versio"))
         await self._varasto.async_save(self.v.tallennettava())
-        for k in list(self._kuuntelijat):
-            try:
-                await k()
-            except Exception:  # noqa: BLE001
-                _LOGGER.exception("hintavaraston kuuntelija kaatui")
+        await self._kerro([(k, ()) for k in list(self._kuuntelijat)])
         return {**r, **self.ennuste_tila()}
+
+    async def _kerro(self, kutsut):
+        """Kaikki kuuntelijat samaan aikaan. 🔴 Yhden virhe tai jumi ei estä muita: odotetaan enintään KUUNTELIJA_S, ja hidas jatkaa taustalla."""
+        async def yksi(k, arvot):
+            try:
+                await k(*arvot)
+            except Exception:  # noqa: BLE001 — yhden lukijan virhe ei saa estää muita eikä hintojen tallennusta
+                _LOGGER.exception("hintavaraston kuuntelija kaatui")
+        tyot = {asyncio.ensure_future(yksi(k, a)) for k, a in kutsut}
+        if not tyot:
+            return
+        self._tyot |= tyot   # viite säilyy, kunnes työ on valmis
+        for t in tyot:
+            t.add_done_callback(self._tyot.discard)
+        _valmiit, hitaat = await asyncio.wait(tyot, timeout=KUUNTELIJA_S)
+        if hitaat:
+            _LOGGER.warning("hintavaraston kuuntelija on hidas, jatkuu taustalla: %s kpl", len(hitaat))
 
     # ── kirjoitus (vain hallinnan `hinnat_aseta`) ──
     async def aseta(self, tiedot):
         tiedot = tiedot or {}
         r = self.v.aseta(tiedot.get("hinnat"), time.time(), haettu=tiedot.get("haettu"), lahde=tiedot.get("lahde"))
         await self._varasto.async_save(self.v.tallennettava())
-        if r["uusia"]:
-            for k in list(self._kuuntelijat):
-                try:
-                    await k()
-                except Exception:  # noqa: BLE001 — yhden lukijan virhe ei saa estää muita eikä hintojen tallennusta
-                    _LOGGER.exception("hintavaraston kuuntelija kaatui")
         toimitus = {t: float(h) for t, h in tiedot.get("hinnat") or []}
-        for k in list(self._toimitus) if toimitus else ():
-            try:
-                await k(toimitus)
-            except Exception:  # noqa: BLE001
-                _LOGGER.exception("hintatoimituksen kuuntelija kaatui")
+        await self._kerro([(k, ()) for k in list(self._kuuntelijat) if r["uusia"]] + [(k, (toimitus,)) for k in list(self._toimitus) if toimitus])
         return {**r, **self.tila()}

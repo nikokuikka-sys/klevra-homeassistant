@@ -4,6 +4,7 @@ Kirjoittaa saman kerta-automaation kuin palvelin (`automaatio_kirjoita`), samoil
 Ilman käyttäjän pyyntöä (`kone_ajastus`) ei ole sääntöjä, eikä tämä tee mitään.
 🔴 Siirto (uudet hinnat) tehdään vain, jos automaatio on Home Assistantissa yhä olemassa, päällä ja täsmälleen sellainen kuin Klevra sen kirjoitti.
    Käyttäjä poisti, sammutti tai muokkasi sitä → sääntö raukeaa, eikä mitään kirjoiteta. Siirrosta kerrotaan puhelimeen.
+🔴 Kirjoitus tai lataus, joka ei palaa: odotus päättyy 60 s:ssa. Työ jatkuu taustalla, aie jää, ja tiedosto ratkaisee, kun työ päättyy.
 🔴 Sähkökatko kesken kirjoituksen (katselmus K3): aie tallennetaan ennen automaation kirjoitusta, ja käynnistyksessä automaatiotiedosto ratkaisee, kumpi
    hetki on voimassa. Täsmäytys vain lukee tiedostoa: se ei kirjoita automaatiota, joten se ei voi käynnistää konetta toista kertaa eikä palauttaa poistettua.
 """
@@ -20,6 +21,11 @@ _LOGGER = logging.getLogger(__name__)
 KONE_AVAIN = "klevra_koneajastus"
 HINNAT_AVAIN = "klevra_hinnat"
 ILMOITUS_S = 3600
+RAJA_S = 60
+
+
+class _Kesken(Exception):
+    """Kirjoitus ei päättynyt ajassa. Se jatkuu taustalla, eikä sen tulosta vielä tiedetä."""
 
 
 class KoneajastusKoti:
@@ -31,6 +37,7 @@ class KoneajastusKoti:
         self._kirjoita = kirjoita
         self._siirra = siirra
         self._kumpi = kumpi
+        self._kesken = {}   # tunnus → taustalla jatkuva kirjoitus: aietta ei täsmäytetä ennen kuin se on päättynyt
         self._lukko = asyncio.Lock()   # yksi muutos kerrallaan: kaksi hintatoimitusta peräkkäin ei saa nähdä toistensa keskeneräistä siirtoa
         self._ilmoitukset = []
         self._purut = []
@@ -60,6 +67,8 @@ class KoneajastusKoti:
         if not self.k.aikeet or self._kumpi is None:
             return
         for t, aie in list(self.k.aikeet.items()):
+            if t in self._kesken:
+                continue
             vanha = self.k.a.get(t)
             try:
                 n = await self._kumpi([K.paketti(x) for x in (aie, vanha) if x is not None])
@@ -89,11 +98,38 @@ class KoneajastusKoti:
                 continue
             await self.unohda(t)
 
+    async def _odota(self, t, tyo):
+        """Odottaa kirjoitusta enintään RAJA_S. Työtä ei peruta: levyn kirjoitusta ei voi pysäyttää, ja keskeytetty lataus jättäisi automaatioita lataamatta."""
+        tehtava = asyncio.ensure_future(tyo)
+        self._kesken[t] = tehtava
+        try:
+            await asyncio.wait({tehtava}, timeout=RAJA_S)
+        finally:
+            if tehtava.done():
+                self._kesken.pop(t, None)
+            else:
+                tehtava.add_done_callback(lambda x: self._paattyi(t, x))
+        if tehtava.done():
+            return tehtava.result()
+        raise _Kesken
+
+    def _paattyi(self, t, tehtava):
+        self._kesken.pop(t, None)
+        if not tehtava.cancelled() and tehtava.exception() is not None:
+            _LOGGER.warning("kodinkoneen ajastuksen myöhästynyt kirjoitus päättyi virheeseen: %s", type(tehtava.exception()).__name__)
+        self._jalki = asyncio.ensure_future(self._jalkeen())
+
+    async def _jalkeen(self):
+        async with self._lukko:
+            await self.tasmaa()
+
     async def _vie(self, s):
         self.k.aikeet[s["tunnus"]] = s
         await self.tallenna()
         try:
-            await self._kirjoita(K.paketti(s))
+            await self._odota(s["tunnus"], self._kirjoita(K.paketti(s)))
+        except _Kesken:
+            raise K.KoneVirhe("kirjoitus_kesken") from None   # palvelin ajastaa kuten ennen: sama tunnus, joten ajastuksia on yksi
         except BaseException:
             await self.tasmaa()
             raise
@@ -106,6 +142,8 @@ class KoneajastusKoti:
             await self.tasmaa()
             nyt = time.time()
             s = self.k.uusi(tiedot, self._hinnat(nyt), nyt)
+            if s["tunnus"] in self._kesken:
+                raise K.KoneVirhe("kirjoitus_kesken")
             await self._vie(s)
         p = K.paketti(s)
         return {"tunnus": s["tunnus"], "alku": int(s["alku"]), "loppu": int(s["alku"] + s["kesto_min"] * 60), "kello": p["kello"], "paiva": p["paiva"], "keskihinta_snt": s["snt"],
@@ -143,6 +181,8 @@ class KoneajastusKoti:
                     continue   # edellinen kirjoitus on yhä tarkistamatta
                 try:
                     await self._siirto(s)
+                except _Kesken:
+                    _LOGGER.warning("kodinkoneen ajastuksen siirto ei valmistunut ajassa: %s", s["tunnus"])
                 except Exception:  # noqa: BLE001 — tiedosto ratkaisee, kumpi hetki jäi voimaan
                     _LOGGER.exception("kodinkoneen ajastuksen siirto ei onnistunut")
                     await self.tasmaa()
@@ -152,7 +192,9 @@ class KoneajastusKoti:
         s["siirto"] = K.siirtotieto(vanha, s)   # levylle: näkymä kertoo viimeisimmän siirron myös uudelleenkäynnistyksen jälkeen
         self.k.aikeet[t] = s
         await self.tallenna()
-        tulos = await self._siirra(K.paketti(vanha), K.paketti(s))
+        tulos = await self._odota(t, self._siirra(K.paketti(vanha), K.paketti(s)))
+        if tulos == "lataus_kesken":
+            return await self.tasmaa()   # tiedostossa on nyt aikaisempi hetki
         if self.k.aikeet.pop(t, None) is not s:
             return   # palvelin tai käyttäjä kirjoitti tai poisti ajastuksen samaan aikaan
         if tulos == "muuttunut":
