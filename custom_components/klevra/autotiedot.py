@@ -145,6 +145,37 @@ def oikeat(hass, toiminto, tiedot):
     return vaihda(tiedot)
 
 
+AJOKIRJA_ASETA = "ajokirja_aseta"
+
+
+def ajokirjan_mittari(hass, toiminto, tiedot):
+    """🚗📒 Ajokirjan asetus Polestarille: palvelin tuntee auton matkamittarin vain lähtevällä (peitetyllä) tunnuksella, joten se muunnetaan tässä
+    kodin omaksi tunnukseksi. Palauttaa (tiedot, rajaukseen tarkistettava).
+
+    🔴 Vain toiminto `ajokirja_aseta`, vain kenttä `autot[].mittari` ja vain auton matkamittari (`odometer`): muu auton tieto ei kelpaa ajokirjaan.
+    🔴 Muu rajaus säilyy: «tarkistettava» on sama pyyntö ilman MUUNNETTUJA mittarikenttiä, joten kodin oma tunnus suoraan pyynnössä, auton muu
+       entiteetti mittarina tai auton entiteetti sijaintina hylätään edelleen (`koskee`).
+    🔴 Kodin omaa tunnusta ei palauteta palvelimelle: tulos kulkee saman peiton läpi kuin kaikki muutkin (`peita`)."""
+    autot = tiedot.get("autot") if isinstance(tiedot, dict) else None
+    if toiminto != AJOKIRJA_ASETA or not isinstance(autot, list) or not _merkinnat(hass):
+        return tiedot, tiedot
+    kartta = {}
+    for e in _auton_rivit(hass):
+        if str(e.unique_id).partition("_")[2] == "odometer":
+            t = lahteva(hass, e.entity_id)
+            if t is not None:
+                kartta[t[0]] = e.entity_id
+    uudet, tarkistettavat = [], []
+    for a in autot:
+        if isinstance(a, dict) and isinstance(a.get("mittari"), str) and a["mittari"] in kartta:
+            uudet.append({**a, "mittari": kartta[a["mittari"]]})
+            tarkistettavat.append({k: v for k, v in a.items() if k != "mittari"})
+        else:
+            uudet.append(a)
+            tarkistettavat.append(a)
+    return {**tiedot, "autot": uudet}, {**tiedot, "autot": tarkistettavat}
+
+
 def _rekisterinumerot(hass, laitteet) -> set:
     """Tiedossa olevat rekisterinumerot vapaata tekstiä varten: laitteen nimen sulkeista ja auton omasta tiedosta. Voi olla tyhjä: tunnukset ja nimet
     eivät nojaa tähän."""

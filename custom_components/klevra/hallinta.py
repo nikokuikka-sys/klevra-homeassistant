@@ -656,7 +656,9 @@ class Hallinta:
             except lomakesalaus.EiAvaudu:
                 raise Hylatty("lomake_ei_avautunut") from None
             tiedot = autotiedot.oikeat(self.hass, toiminto, tiedot)
-            if autotiedot.koskee(self.hass, toiminto, tiedot):
+            # 🚗📒 Ajokirjan asetus: Polestarin matkamittarin lähtevä tunnus → kodin oma. Rajaus tarkistetaan ilman muunnettua kenttää.
+            tiedot, tarkistettava = autotiedot.ajokirjan_mittari(self.hass, toiminto, tiedot)
+            if autotiedot.koskee(self.hass, toiminto, tarkistettava):
                 raise Hylatty(autotiedot.SYY)
             f = getattr(self, "_" + toiminto)
             return True, _json_turvallinen(await f(tiedot))

@@ -104,7 +104,20 @@ class AjoKirja:
 
     def _lisaa_sync(self, auto, nimi, tietueet):
         os.makedirs(self._kansio(auto), exist_ok=True)
-        with open(self._polku(auto, nimi), "a", encoding="utf-8") as f:   # vain lisäys
+        polku = self._polku(auto, nimi)
+        # 🔴 Sähkökatkossa katkennut viimeinen rivi on ilman rivinvaihtoa: ilman tätä seuraava tietue liimautuisi sen perään ja katoaisi sen mukana.
+        katkennut = False
+        try:
+            with open(polku, "rb") as vanha:
+                vanha.seek(0, os.SEEK_END)
+                if vanha.tell() > 0:
+                    vanha.seek(-1, os.SEEK_END)
+                    katkennut = vanha.read(1) != b"\n"
+        except FileNotFoundError:
+            pass
+        with open(polku, "a", encoding="utf-8") as f:   # vain lisäys
+            if katkennut:
+                f.write("\n")
             for r in tietueet:
                 f.write(json.dumps(r, ensure_ascii=False, separators=(",", ":")) + "\n")
             f.flush()
