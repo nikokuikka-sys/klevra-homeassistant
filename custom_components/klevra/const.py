@@ -490,6 +490,8 @@ HUONEEN_VALOT_OHITA_MAX = 50   # huoneen_valot: Varttivahdin ohitettavien valoje
 # 1.187.0 (1.1.2027, HALLINTA 138 ennallaan, palvelin tunnistaa uudet toiminnot nimistä `ominaisuudet`).
 #   · Kuormanhallinta: asetukset eivät vanhene, kun palvelimesta ei kuulu (Niko 1.1.2027: ohjaus kotona). Palvelimen palattua ne vanhenevat kuten ennen,
 #     ellei se uusi niitä viidessä minuutissa. Kotona asetukset saa pois palvelulla `klevra.kuorma_pois`. Laitteen edellä oleva kello ei enää hylkää asetuksia.
+#     Hylätty tunnus (paikka poistettu) ei ole katko: asetukset vanhenevat tunnissa. Väärällä kellolla alkanut käsin-tauko päättyy.
+#   · Lähirajapinta: väärien avainten laskenta on lähettäjäkohtainen, ja näkymä vastaa vain kotiverkon pyyntöihin (myös ::ffff:-muotoinen osoite).
 #   · Kuormanhallinta: vienti verkkoon ei ole mittarivika. Pelkällä kokonaisteholla laturi pysyy pienimmällä virralla, jos koti voi syöttää verkkoon.
 #   · Vahdit: lista kertoo laitteen, joka ei totellut automaatiota tai ei vastaa (`viat`).
 #   · Huonelämmitys, vaihe 1: huoneiden lämmöt ja palaute «Miltä tuntuu?». Näyttää ja ehdottaa, ei ohjaa yhtään laitetta.
