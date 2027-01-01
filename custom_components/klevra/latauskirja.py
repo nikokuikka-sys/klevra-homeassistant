@@ -36,6 +36,8 @@ VALI_MAX_S = 2 * VARTTI_S
 KWH_MIN = 0.001
 #: Suurin teho, jonka laturi voi antaa (kW). Sen ylittävä lukeman muutos on mittarin hyppy, ei latausta.
 TEHO_MAX_KW = 50.0
+#: Mittarin pieni lasku (pyöristys, uudelleenlähetys) on heilahdus, ei nollaus: ei energiaa, ja muistiin jää suurempi lukema.
+HEILAHDUS_KWH = 0.05
 DESIMAALIT = 4
 
 
@@ -120,15 +122,20 @@ def hinta_vartille(t: float, hinnat: dict, sopimus: dict, kirjattu: float, tunti
 def lukemasta(viime, t: float, lukema: float, tunnus: str):
     """Yksi mittarin lukema → (uusi muisti, tietueet). `viime` = {"t", "lukema"} tai None (ensimmäinen lukema: vain muistiin).
     Tietueet ovat varttiosia {laji: 'osa', t, m, kwh, la, ll} tai aukko/nollaus. Osat summataan vartiksi `Kertyma`ssa."""
-    uusi = {"t": float(t), "lukema": float(lukema)}
+    # `t` = hetki, johon asti mittari on luettu (myös lepolukema); `tm` = hetki, jona lukema viimeksi muuttui.
+    uusi = {"t": float(t), "tm": float(t), "lukema": float(lukema)}
     if not viime or viime.get("lukema") is None or t <= viime["t"]:
         return (uusi if not viime or t > viime.get("t", 0) else viime), []
     d, a, b = lukema - viime["lukema"], viime["t"], float(t)
+    tm = viime.get("tm", viime["t"])
+    if -HEILAHDUS_KWH <= d < -KWH_MIN:
+        return {"t": float(t), "tm": tm, "lukema": viime["lukema"]}, []
     if d < -KWH_MIN:
         return uusi, [{"laji": "nollaus", "t": int(a), "m": tunnus, "la": _p(viime["lukema"]), "ll": _p(lukema)}]
     if d < KWH_MIN:
-        return uusi, []
-    if d > TEHO_MAX_KW * (b - a) / 3600 + 0.5:
+        return {**uusi, "tm": tm}, []
+    # Hyppy verrataan aikaan, jona lukema viimeksi muuttui: mittari raportoi portaittain, ja lepolukema on voinut siirtää `t`:n juuri ennen porrasta.
+    if d > TEHO_MAX_KW * (b - tm) / 3600 + 0.5:
         return uusi, [{"laji": "nollaus", "t": int(a), "m": tunnus, "la": _p(viime["lukema"]), "ll": _p(lukema), "hyppy": True}]
     if b - a > VALI_MAX_S:
         return uusi, [{"laji": "aukko", "t": int(a), "t2": int(b), "m": tunnus, "kwh": _p(d), "la": _p(viime["lukema"]), "ll": _p(lukema)}]
@@ -164,10 +171,13 @@ class Kertyma:
         self.tila[m] = k
         return ulos
 
-    def valmiit(self, nyt: float):
+    def valmiit(self, luettu):
+        """Sulje vartit, joiden loppuun asti mittari on jo luettu. `luettu` = {mittari: viimeisen lukeman aika}.
+        🔴 Ei kellon mukaan: vartin rajan ylittävän lukemavälin energia jaetaan vasta, kun seuraava lukema tulee. Jos vartti suljettaisiin
+        kellosta, sen loppuosa kirjautuisi toiseksi tietueeksi samalle vartille ja putoaisi pois (katselmus 1.1.2027: 3,5–27 % energiasta)."""
         ulos = []
         for m in list(self.tila):
-            if self.tila[m]["t"] + VARTTI_S <= nyt:
+            if self.tila[m]["t"] + VARTTI_S <= (luettu or {}).get(m, 0):
                 ulos.append(self._vartti(m, self.tila.pop(m)))
         return ulos
 
@@ -181,7 +191,8 @@ class Kertyma:
 
 def kokoa(tietueet):
     """Kuukauden tietueet (kirjausjärjestyksessä) → {vartit: [...], aukot: [...], nollaukset: [...], korjaukset: [...], lukot: [...]}.
-    Hinta: vartin oma tai ensimmäinen hinta-tietue (jäädytetty; myöhemmät eivät muuta). Sama vartti kahdesti: ensimmäinen jää (ei kaksoislaskentaa).
+    Hinta: vartin oma tai ensimmäinen hinta-tietue (jäädytetty; myöhemmät eivät muuta). Sama vartti kahdesti: ensimmäinen jää (ei kaksoislaskentaa);
+    kirjaus ei tuota samaa varttia kahdesti, koska vartti suljetaan vasta, kun mittari on luettu sen loppuun asti (Kertyma.valmiit).
     Korjaus lisää vartille kentän (esim. ajoneuvo) ja jää näkyviin listaan; alkuperäistä tietuetta ei muuteta."""
     vartit, aukot, nollaukset, korjaukset, lukot = {}, [], [], [], []
     for r in tietueet or []:
@@ -285,11 +296,13 @@ def kuun_vastaus(tietueet, kk: str, nyt: float, mittarit=None, nimet=None):
     }
 
 
-def tunneista(pisteet, tunnus: str, kk: str):
+def tunneista(pisteet, tunnus: str, kk: str, ennen=None):
     """Palautus HA:n tuntitilastoista (joulukuu 2026, Nikon lupa 1.1.2027): [{t (epoch s, tunnin alku), muutos (kWh) | None}] → vartti-tietueet
     tunnin tarkkuudella (`tark: 'tunti'`, t = tunnin alku) ja aukot tunneille, joilta tilasto puuttuu keskeltä. Nolla-tunnit jäävät pois.
     Negatiivinen tai mahdoton muutos on nollaus, ei energiaa. Tunti kuuluu kuulle Suomen ajan mukaan."""
     alku, loppu = kuun_rajat(kk)
+    if ennen is not None:   # kirjassa on jo rivejä: palautetaan vain tunnit, jotka päättyvät ennen kirjan ensimmäistä riviä (ei päällekkäin, ei tuplia)
+        loppu = min(loppu, int(ennen) - int(ennen) % 3600)
     ulos = []
     for p in sorted(pisteet or [], key=lambda x: x.get("t", 0)):
         t, d = p.get("t"), p.get("muutos")

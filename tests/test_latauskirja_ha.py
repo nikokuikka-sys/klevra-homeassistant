@@ -83,7 +83,8 @@ async def _kirja(hass, kello, monkeypatch):
 
 async def _syota(k, eid, lukemat):
     for t, arvo in lukemat:
-        await k._tila(types.SimpleNamespace(data={"new_state": Tila(eid, arvo, t)}))
+        k.hass.tilat[eid] = Tila(eid, arvo, t)   # kuten Home Assistantissa: tila on voimassa seuraavaan muutokseen asti
+        await k._tila(types.SimpleNamespace(data={"new_state": k.hass.tilat[eid]}))
 
 
 def test_kirjaus_tiedostoon_hinta_jaadytetaan_ja_uudelleenkaynnistys(tmp_path, monkeypatch):
@@ -223,3 +224,130 @@ def test_rekisteroity_hallintaan_ja_luku_on_lukutoiminto():
         assert f'"{op}",' in const and f"async def _{op}(self, tiedot)" in hall
     assert '"hinnat_tila",' in const and '"hinnat_tila"' in rinn and '"hinnat_aseta"' not in rinn and "latauskirja_hinnat" not in const + hall
     assert '"latauskirja_kuu"' in rinn and '"latauskirja_aseta"' not in rinn and '"latauskirja_korjaus"' not in rinn
+
+
+# ── Syöte niin kuin Home Assistant sen lähettää: vain muutokset, ja viiden minuutin kierros niiden välissä ─────────────────────────────
+
+async def _ha_ajo(k, kello, eid, muutokset, loppu, poissa=()):
+    """Muutokset [(t, lukema)] ja 5 min kierrokset aikajärjestyksessä hetkeen `loppu`. `poissa` = [(a, b)]: mittari unavailable sillä välillä."""
+    tapahtumat = [(t, "m", arvo) for t, arvo in muutokset]
+    x = (muutokset[0][0] // 300 + 1) * 300 + 17   # kierros ei osu tasavarttiin
+    while x <= loppu:
+        tapahtumat.append((x, "k", None))
+        x += 300
+    for a, b in poissa:
+        tapahtumat += [(a, "p", "unavailable"), (b, "p", None)]
+    viime_arvo = None
+    for t, laji, arvo in sorted(tapahtumat, key=lambda e: (e[0], e[1] != "p")):
+        kello[0] = t
+        if laji == "k":
+            await k._tick()
+        elif laji == "p":
+            k.hass.tilat[eid] = Tila(eid, arvo if arvo else viime_arvo, t)
+        else:
+            viime_arvo = arvo
+            if k.hass.tilat[eid].state != "unavailable":
+                await _syota(k, eid, [(t, arvo)])
+
+
+def _lataus(t0, alku_lukema, kw, kesto_s, askeleet=(37, 61, 113, 240, 19, 421, 88)):
+    """Mittarin muutokset latauksen ajalta epätasaisin välein (mittari raportoi, kun lukema muuttuu)."""
+    ulos, t, i = [], t0, 0
+    while t < t0 + kesto_s:
+        t = min(t + askeleet[i % len(askeleet)], t0 + kesto_s)
+        ulos.append((t, round(alku_lukema + kw * (t - t0) / 3600, 4)))
+        i += 1
+    return ulos
+
+
+def test_seisova_mittari_ei_tee_aukkoa_ja_kuukausi_lukittuu(tmp_path, monkeypatch):
+    VARASTOT.clear()
+    hass, kello = Hass(tmp_path), [VAIHDE - 30 * 3600]
+    t0 = VAIHDE - 30 * 3600
+    ilta, aamu = _lataus(t0 + 600, 100.0, 3.6, 3600), _lataus(t0 + 11 * 3600, 103.6, 3.6, 5400)   # 10 h lepo välissä: HA ei lähetä mitään
+
+    async def kulku():
+        k = await _kirja(hass, kello, monkeypatch)
+        await k.aseta({"mittarit": [{"tunnus": "koti", "entiteetti": "sensor.laturi_energia"}], "sopimus": SOPIMUS})
+        await hass.data["klevra_hinnat"].aseta({"hinnat": [[t0 - t0 % 900 + i * 900, 5.0] for i in range(140)]})
+        await _syota(k, "sensor.laturi_energia", [(t0, 100.0)])
+        await _ha_ajo(k, kello, "sensor.laturi_energia", ilta + aamu, VAIHDE + 7200)
+        return await k.kuu({"kuukausi": "2026-12"})
+
+    v = aja(kulku())
+    assert v["aukot"] == [] and v["puuttuu_tunteja"] == 0 and v["nollaukset"] == []
+    assert abs(v["kwh"] - 9.0) < 1e-3                                   # 3,6 + 5,4 kWh = mittarin erotus
+    assert v["tila"] == "valmis" and v["lukittu"] is True and v["versio"] == 1
+    ajat = sorted(x["t"] for x in v["vartit"])
+    assert max(b - a for a, b in zip(ajat, ajat[1:])) > 8 * 3600         # lepo näkyy taukona varttien välissä, ei aukkona
+
+
+def test_kuukauden_summa_on_mittarin_erotus_vartin_vaihteissa(tmp_path, monkeypatch):
+    VARASTOT.clear()
+    hass, kello = Hass(tmp_path), [VAIHDE + 3600]
+    t0 = VAIHDE + 3600
+    muutokset = _lataus(t0 + 311, 500.0, 11.0, 6 * 3600) + _lataus(t0 + 9 * 3600 + 777, 566.0, 3.7, 2 * 3600, askeleet=(240, 299, 301, 598, 61))
+
+    async def kulku():
+        k = await _kirja(hass, kello, monkeypatch)
+        await k.aseta({"mittarit": [{"tunnus": "koti", "entiteetti": "sensor.laturi_energia"}], "sopimus": SOPIMUS})
+        await _syota(k, "sensor.laturi_energia", [(t0, 500.0)])
+        await _ha_ajo(k, kello, "sensor.laturi_energia", muutokset, t0 + 14 * 3600)
+        return await k.kuu({"kuukausi": "2027-01"})
+
+    v = aja(kulku())
+    assert abs(v["kwh"] - (66.0 + 7.4)) < 2e-3 and v["aukot"] == []      # 🔴 ei hävikkiä vartin vaihteessa (ennen 3,5–27 %)
+    rivit = [json.loads(r) for r in (tmp_path / "klevra_latauskirja" / "2027-01.jsonl").read_text().splitlines()]
+    avaimet = [(r["m"], r["t"]) for r in rivit if r["laji"] == "vartti"]
+    assert len(avaimet) == len(set(avaimet))                             # sama vartti ei kirjaudu kahdesti
+    assert abs(sum(r["kwh"] for r in rivit if r["laji"] == "vartti") - 73.4) < 2e-3
+
+
+def test_mittari_poissa_on_aukko_ja_pieni_heilahdus_ei_ole_nollaus(tmp_path, monkeypatch):
+    VARASTOT.clear()
+    hass, kello = Hass(tmp_path), [VAIHDE + 3600]
+    t0 = VAIHDE + 3600
+    muutokset = _lataus(t0 + 60, 10.0, 7.2, 3 * 3600)                    # mittari poissa tunnin keskeltä: lukemat eivät tule perille
+
+    async def kulku():
+        k = await _kirja(hass, kello, monkeypatch)
+        await k.aseta({"mittarit": [{"tunnus": "koti", "entiteetti": "sensor.laturi_energia"}], "sopimus": SOPIMUS})
+        await _syota(k, "sensor.laturi_energia", [(t0, 10.0)])
+        await _ha_ajo(k, kello, "sensor.laturi_energia", muutokset, t0 + 4 * 3600, poissa=[(t0 + 3700, t0 + 7300)])
+        hass.tilat["sensor.laturi_energia"] = Tila("sensor.laturi_energia", 31.6, t0 + 4 * 3600)
+        await _syota(k, "sensor.laturi_energia", [(t0 + 4 * 3600 + 30, 31.58), (t0 + 4 * 3600 + 60, 31.6)])   # pyöristys alas ja takaisin
+        kello[0] = t0 + 5 * 3600
+        await k._tick()
+        return await k.kuu({"kuukausi": "2027-01"})
+
+    v = aja(kulku())
+    assert len(v["aukot"]) == 1 and 6.5 < v["aukot"][0]["kwh"] < 7.9 and v["puuttuu_tunteja"] >= 1     # poissaolon energia on mitattu, mutta ei jaettu
+    assert abs(v["kwh"] + v["puuttuu_kwh"] - 21.6) < 2e-3                                               # yhteensä silti mittarin erotus
+    assert v["nollaukset"] == []                                                                        # 0,02 kWh:n lasku ei ole nollaus eikä tuo energiaa
+
+
+def test_palautus_taydentaa_kuun_alun_ennen_kirjan_ensimmaista_rivia(tmp_path, monkeypatch):
+    VARASTOT.clear()
+    hass, kello = Hass(tmp_path), [VAIHDE + 50 * 3600]
+    eka = VAIHDE + 50 * 3600                                             # lisäosa päivittyi 3.1. klo 02: kirja alkaa siitä
+    haut = []
+
+    async def kulku():
+        k = await _kirja(hass, kello, monkeypatch)
+        await k.aseta({"mittarit": [{"tunnus": "koti", "entiteetti": "sensor.laturi_energia"}], "sopimus": SOPIMUS})
+        await _syota(k, "sensor.laturi_energia", [(eka, 200.0)])
+        await _ha_ajo(k, kello, "sensor.laturi_energia", _lataus(eka + 120, 200.0, 3.6, 3600), eka + 2 * 3600)
+
+        async def tilasto(eid, alku, loppu):
+            haut.append((alku, loppu))
+            return [{"t": VAIHDE + 3600 * i, "muutos": m} for i, m in ((4, 25.6 / 4), (5, 25.6 / 4), (6, 25.6 / 4), (7, 25.6 / 4), (50, 3.0), (51, 0.6))]
+
+        k._tuntitilasto = tilasto
+        a = await k.kuu({"kuukausi": "2027-01", "palauta": True})
+        b = await k.kuu({"kuukausi": "2027-01", "palauta": True})
+        return a, b
+
+    a, b = aja(kulku())
+    assert abs(a["kwh"] - (25.6 + 3.6)) < 2e-3 and a["lahde"] == "palautettu"      # 1.1. aamun 25,6 kWh tilastoista + kirjan 3,6 kWh
+    assert [v["tark"] for v in a["vartit"]].count("tunti") == 4                     # kirjan kattamia tunteja (50, 51) ei palauteta: ei tuplia
+    assert len(haut) == 1 and haut[0][1] <= eka and b["kwh"] == a["kwh"] and b["tarkiste"] == a["tarkiste"]

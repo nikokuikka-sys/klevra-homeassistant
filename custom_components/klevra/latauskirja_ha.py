@@ -156,22 +156,35 @@ class LatausKirja:
         if tunnus is None or kwh is None:   # unavailable, unknown tai outo yksikkö: ei lukemaa, muisti ennallaan (puuttuva ei ole nolla)
             return
         t = uusi.last_updated.timestamp() if getattr(uusi, "last_updated", None) else time.time()
-        self.viime[tunnus], tiet = K.lukemasta(self.viime.get(tunnus), t, kwh, tunnus)
+        await self._lukema(tunnus, t, kwh)
+
+    async def _lukema(self, tunnus, t, kwh):
+        """Yksi mittarin lukema kirjaan. Palauttaa True, jos jotain kirjattiin tai muisti muuttui."""
+        ennen = self.viime.get(tunnus)
+        self.viime[tunnus], tiet = K.lukemasta(ennen, t, kwh, tunnus)
         valmiit = []
         for r in tiet:
             valmiit += self.kertyma.lisaa(r) if r["laji"] == "osa" else [r]
+        valmiit += self.kertyma.valmiit({m: v["t"] for m, v in self.viime.items() if v})
         if valmiit:
             await self._lisaa([self._hinnoittele(r, time.time()) for r in valmiit])
-        if tiet:
+        if tiet or valmiit or ennen is None:
             await self._tallenna()
+
+    async def _lue_mittarit(self, nyt):
+        """🔴 Home Assistant lähettää vain muutokset: seisova mittari ei lähetä mitään. Ilman tätä jokainen lepojakso näkyisi aukkona, kun lataus
+        taas alkaa (katselmus 1.1.2027), eikä kuukausi lukittuisi koskaan. Kierros lukee mittarin nykyisen tilan: jos mittari on paikalla,
+        lukema on voimassa tähän hetkeen asti. Poissa oleva mittari (unavailable, unknown) ei päivitä mitään, ja silloin väli on oikeasti aukko."""
+        for tunnus, m in self.mittarit.items():
+            tila = self.hass.states.get(m["entiteetti"])
+            kwh = K.kwh_yksikosta(tila.state, tila.attributes.get("unit_of_measurement")) if tila is not None else None
+            if kwh is not None:
+                await self._lukema(tunnus, nyt, kwh)
 
     async def _tick(self, _nyt=None):
         nyt = time.time()
         try:
-            valmiit = [self._hinnoittele(r, nyt) for r in self.kertyma.valmiit(nyt)]
-            await self._lisaa(valmiit)
-            if valmiit:
-                await self._tallenna()
+            await self._lue_mittarit(nyt)
             await self._taydenna(nyt)
         except Exception:  # noqa: BLE001 — kirjan ylläpito ei saa kaataa integraatiota; seuraava kierros yrittää uudelleen
             _LOGGER.exception("latauskirjan kierros kaatui")
@@ -256,17 +269,22 @@ class LatausKirja:
         tietueet = await self._lue(kk)
         palautettu = []
         if tiedot.get("palauta") is True and alku < nyt:
-            on = {r.get("m") for r in tietueet if r.get("laji") in ("vartti", "aukko")}
+            # Palautus kerran mittaria kohden: kuukaudelle, jolta kirja puuttuu kokonaan, tai kuun alulle ennen kirjan ensimmäistä riviä
+            # (tammikuun alku ennen lisäosan päivitystä). Jo palautettu mittari ohitetaan: ei tuplia.
+            palautetut = {r.get("m") for r in tietueet if r.get("lahde") == "palautettu" or r.get("laji") == "palautus"}
             for tunnus, m in self.mittarit.items():
-                if tunnus in on or (rajaus is not None and tunnus not in rajaus):
+                if tunnus in palautetut or (rajaus is not None and tunnus not in rajaus):
                     continue
-                uudet = K.tunneista(await self._tuntitilasto(m["entiteetti"], alku, min(loppu, nyt)), tunnus, kk)
+                omat = [r["t"] for r in tietueet if r.get("m") == tunnus and r.get("laji") in ("vartti", "aukko")]
+                ennen = min(omat) if omat else None
+                uudet = K.tunneista(await self._tuntitilasto(m["entiteetti"], alku, min(loppu, nyt, ennen or loppu)), tunnus, kk, ennen=ennen)
+                uudet.append({"laji": "palautus", "t": alku, "m": tunnus, "kuukausi": kk, "asti": ennen, "aika": int(nyt)})   # merkintä: tämä mittari on käsitelty
                 for r in uudet:
                     r["lahde"] = "palautettu"
                     self._hinnoittele(r, nyt)
                 await self._lisaa(uudet)
                 tietueet += uudet
-                if uudet:
+                if len(uudet) > 1:
                     palautettu.append(tunnus)
         v = K.kuun_vastaus(tietueet, kk, nyt, mittarit=rajaus, nimet={t: m.get("nimi") or "" for t, m in self.mittarit.items()})
         if palautettu or any(x.get("lahde") == "palautettu" for x in v["vartit"]):

@@ -18,7 +18,10 @@ def aja(lukemat, tunnus="laturi", nyt=None):
         viime, tiet = K.lukemasta(viime, t, l, tunnus)
         for r in tiet:
             ulos += ker.lisaa(r) if r["laji"] == "osa" else [r]
-    return ulos + ker.valmiit(nyt if nyt is not None else lukemat[-1][0] + 2 * K.VARTTI_S)
+    # loppuun lepolukema (kuten HA-kerroksen 5 min kierros): mittari on luettu viimeisen vartin loppuun asti
+    loppu = nyt if nyt is not None else lukemat[-1][0] + 2 * K.VARTTI_S
+    viime, tiet = K.lukemasta(viime, loppu, viime["lukema"], tunnus) if viime else (viime, [])
+    return ulos + ker.valmiit({tunnus: loppu})
 
 
 def test_kuukausi_suomen_ajassa_ja_kesaaika():
@@ -181,7 +184,7 @@ def test_sama_vartti_kahdesti_ei_tuplaa_ja_uudelleenkaynnistys():
         viime, tiet = K.lukemasta(viime, t, l, "laturi")
         for r in tiet:
             ulos += ker.lisaa(r)
-    ulos += ker.valmiit(t0 + 3600)
+    ulos += ker.valmiit({"laturi": t0 + 3600})
     assert abs(sum(v["kwh"] for v in ulos) - 1.8) < 1e-9 and len(ulos) == 2
 
 
