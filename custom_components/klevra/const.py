@@ -492,6 +492,7 @@ HUONEEN_VALOT_OHITA_MAX = 50   # huoneen_valot: Varttivahdin ohitettavien valoje
 #   · Polestar Home Assistantin kautta: kuusi lataustietoa vain nähtäväksi. Rekisteri- ja valmistenumero jäävät kotiin, eikä autoa ohjata Klevrasta.
 #     Lähtevä tunnus ja nimi muodostetaan kotona itse, joten rekisterinumero ei lähde, vaikka sitä ei tiedettäisi. Virheilmoitukset kulkevat saman peiton läpi.
 #   · Lisäyslomakkeiden kentät kulkevat kotiin lomakeavaimella.
+#   · Kuormanhallinta: kasvava paluuviive. Jos lataus pysähtyy heti oman paluun jälkeen, seuraava paluu on 5, 10, 20 ja enintään 30 minuutin päästä.
 # 1.187.0 (1.1.2027, HALLINTA 138 ennallaan, palvelin tunnistaa uudet toiminnot nimistä `ominaisuudet`).
 #   · Kuormanhallinta: asetukset eivät vanhene, kun palvelimesta ei kuulu (Niko 1.1.2027: ohjaus kotona). Palvelimen palattua ne vanhenevat kuten ennen,
 #     ellei se uusi niitä viidessä minuutissa. Kotona asetukset saa pois palvelulla `klevra.kuorma_pois`. Laitteen edellä oleva kello ei enää hylkää asetuksia.
