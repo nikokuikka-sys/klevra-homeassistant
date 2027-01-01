@@ -27,6 +27,9 @@ Periaatteet:
     (poisto ei mennyt perille, toinen ohjaaja sai laturin, kuormanhallinta kytkettiin pois). Se suoja säilyy: kun palvelin on taas kuulunut
     PALUU_ODOTUS_S eikä ole uusinut asetuksia, ne vanhenevat kuten ennen. Sinä aikana virta ei nouse eikä laturi käynnisty, eikä toisen ohjaajan
     komentoa pidetä käsin tehtynä muutoksena. Kotona asetukset saa pois Home Assistantin palvelulla `klevra.kuorma_pois`.
+    🔴 Palvelin, joka vastaa mutta HYLKÄÄ tunnuksen (paikka on poistettu tai liitos katkaistu), ei ole katko: kun hylkäys on jatkunut HYLATTY_S
+    eikä uutta tunnusta ole tullut, asetukset vanhenevat kuten ennen. Pelkkä yhteysvirhe on yhä katko.
+  · 🕰 Käsin-tauko on enintään TAUKO_S. Jos sen loppu on kauempana (kello oli väärässä, kun tauko alkoi), tauko päättyy heti.
   · Lokiin vain entiteetti, tila ja ampeerit.
 Toimet: ("virta", number_entity, ampeerit) · ("kytkin", switch_entity, "on" | "off")
 """
@@ -41,6 +44,8 @@ PALUU_VIIVE_S = 30
 MAX_KESTO_S = 24 * 3600      # palvelin uusii; vanhetessa palautus, PAITSI kun palvelimesta ei kuulu (ks. yllä)
 KUULTU_TUORE_S = 180         # palvelimen vastaus tätä tuoreempi = yhteys on (silta kysyy vähintään minuutin välein)
 PALUU_ODOTUS_S = 300         # palvelin palasi: näin kauan odotetaan uusia asetuksia tai poistoa, ennen kuin vanhat vanhenevat
+HYLATTY_S = 3600             # palvelin on hylännyt tunnuksen näin kauan yhtäjaksoisesti: kotia ei enää hallita sieltä, asetukset vanhenevat
+HYLKAYS_TUORE_S = 900        # hylkäys tätä tuoreempi = palvelin vastaa yhä (silta yrittää uudelleen muutaman minuutin välein)
 TAUKO_S = 2 * 3600
 ARMAHDUS_S = 120
 TOLERANSSI_A = 0.5
@@ -196,8 +201,10 @@ class KuormaHallinta:
 
     def __init__(self, data=None):
         self.a = {}
-        k = (data or {}).get("kuultu")
-        self.kuultu = float(k) if isinstance(k, (int, float)) and not isinstance(k, bool) and k == k else None
+        luku = lambda k: float(k) if isinstance(k, (int, float)) and not isinstance(k, bool) and k == k else None  # noqa: E731
+        self.kuultu = luku((data or {}).get("kuultu"))
+        self.hylatty = luku((data or {}).get("hylatty"))              # yhtäjaksoisen hylkäyksen alku
+        self.hylatty_viimeksi = luku((data or {}).get("hylatty_viimeksi"))
         for eid, r in ((data or {}).get("hallinnat") or {}).items():
             try:
                 o = {k: r[k] for k in self.KENTAT}
@@ -212,11 +219,23 @@ class KuormaHallinta:
                 continue
 
     def talteen(self):
-        return {"hallinnat": self.a, "kuultu": self.kuultu}
+        return {"hallinnat": self.a, "kuultu": self.kuultu, "hylatty": self.hylatty, "hylatty_viimeksi": self.hylatty_viimeksi}
 
     def palvelin_kuultu(self, nyt):
         """Palvelin vastasi hyväksytysti juuri nyt. Vain tämä kertoo, että palvelin voisi uusia tai poistaa asetukset."""
         self.kuultu = nyt
+        self.hylatty = self.hylatty_viimeksi = None
+
+    def palvelin_hylkasi(self, nyt):
+        """Palvelin vastasi, mutta ei hyväksynyt tunnusta (401). Yhtäjaksoisuus katkeaa, jos hylkäyksiä ei ole tullut HYLKAYS_TUORE_S:ään
+        (välissä oli yhteysvirhe) tai kello siirtyi taaksepäin."""
+        if self.hylatty is None or self.hylatty_viimeksi is None or not 0 <= nyt - self.hylatty_viimeksi <= HYLKAYS_TUORE_S or nyt < self.hylatty:
+            self.hylatty = nyt
+        self.hylatty_viimeksi = nyt
+
+    def _hylatty_pitkaan(self, nyt):
+        return (self.hylatty is not None and self.hylatty_viimeksi is not None and 0 <= nyt - self.hylatty_viimeksi <= HYLKAYS_TUORE_S
+                and nyt - self.hylatty >= HYLATTY_S)
 
     def _katko(self, r, nyt):
         """Asetusten voimassaolo on ohi. True = vanhenee nyt (palvelin on kuulunut PALUU_ODOTUS_S eikä uusinut). False = säätö jatkuu:
@@ -228,6 +247,8 @@ class KuormaHallinta:
         elif k["paluu"] is None or k["paluu"] > nyt:
             k["paluu"] = nyt
         r["katko"] = k
+        if self._hylatty_pitkaan(nyt):          # 🔴 paikka on poistettu tai liitos katkaistu: kukaan ei enää hallitse näitä asetuksia
+            return True
         return yhteys and nyt - k["paluu"] >= PALUU_ODOTUS_S
 
     # ── Pyynnöt ────────────────────────────────────────────────────────
@@ -382,7 +403,7 @@ class KuormaHallinta:
             paluussa = bool(r.get("katko")) and r["katko"]["paluu"] is not None   # palvelin palasi: se voi jo ohjata itse → vain alaspäin
             virta, kytkin = laite_fn(eid), laite_fn(r["kytkin"])
             if r.get("tauko_asti"):
-                if nyt < r["tauko_asti"]:
+                if nyt < r["tauko_asti"] <= nyt + TAUKO_S:      # 🕰 loppu kauempana kuin tauon pituus = kello oli väärässä: tauko päättyy
                     r["tila"] = "kasin_tauko"
                     continue
                 r["tauko_asti"] = r["odotettu"] = None

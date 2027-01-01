@@ -1527,6 +1527,15 @@ class Klevrasilta:
                 continue
             return vastaus
 
+    def _kuorma_hylatty(self):
+        """🏠 Palvelin hylkäsi tunnuksen: se vastaa, mutta ei enää hallitse tätä kotia. Kuormanhallinta ei pidä sitä katkona loputtomiin."""
+        try:
+            kuorma = self.hass.data.get("klevra_kuorma")
+            if kuorma is not None and not yksimerkinta.lepaa(self.hass, self):
+                kuorma.palvelin_hylkasi()
+        except Exception:  # noqa: BLE001
+            _LOGGER.exception("kuormanhallinnan hylkäystieto ei päivittynyt")
+
     async def _laturivahti(self, data):
         """🛟 Katkosuojan lupa jokaisesta vastauksesta; virhe ei saa pysäyttää siltaa."""
         vahti = self.hass.data.get("klevra_laturivahti")
@@ -1784,6 +1793,7 @@ class Klevrasilta:
                     continue
                 if vastaus.status == 401:
                     self.merkitse_tunnus(False)
+                    self._kuorma_hylatty()
                     self._ilmoitukset_valmis(ilmoitukset, False)
                     await asyncio.sleep(VIRHE_KATTO_S)
                     continue
