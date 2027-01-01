@@ -77,7 +77,7 @@ def odotettu(tunti, perus=21):
 def _vertaa(mod=P):
     erot = 0
     for m in MALLIT:
-        p = mod.suunnitelma(m["saanto"], mod.tuntihinnat(m["vartit"]), m["nyt"], kv_min=50.0)
+        p = mod.suunnitelma(m["saanto"], mod.tuntihinnat(m["vartit"]), m["nyt"])
         if m["tulos"] is None:
             erot += p is not None
             continue
