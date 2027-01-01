@@ -42,7 +42,8 @@ ANTURI = re.compile(r"^sensor\.[a-z0-9_]{1,80}$")
 
 
 MIINUS_ERI_S = 2             # sama lukema kahdesti luettuna on yksi lukema
-PITO_S = 24 * 3600           # yksi miinuslukema pitää pienimmän virran tämän ajan; toinen sen sisällä → syöttö muistetaan
+PITO_S = 24 * 3600           # yksi miinuslukema pitää pienimmän virran tämän ajan
+MIINUS_VALI_S = 7 * 24 * 3600   # toinen miinus tämän sisällä → syöttö muistetaan (aurinko voi käydä miinuksella vain joinakin päivinä)
 
 
 def miinuslukema(m, arvo, aika):
@@ -51,7 +52,7 @@ def miinuslukema(m, arvo, aika):
     ed = m.get("miinus")
     if arvo > -VIENTI_W or (ed is not None and aika - ed < MIINUS_ERI_S):
         return
-    if ed is not None and aika - ed <= PITO_S:
+    if ed is not None and aika - ed <= MIINUS_VALI_S:
         m["vienti_nahty"] = aika
     m["miinus"] = aika
 
