@@ -261,6 +261,8 @@ RYHMA_MAX = 10
 # Nopeusmittaus (nettinopeus_mittaa ja lisäosan tietojen `nettinopeus`) ei nosta numeroa: palvelin tunnistaa sen lisäosan versiosta (1.160.3).
 #    🔴 Numerot 139 (kaynnistystila, laiteanturit) ja 141 (shelly_verkkokartta) ovat yhä julkaisematta. Suurempi numero
 #    avaisi ne palvelimella ja sovelluksessa, vaikka koti ei osaa niitä.
+#    HALLINTA_VERSIO 140 (Niko 1.1.2027, varattu): huonelammitys_tila, _rele, _huone ja _palaute – huonelämmityksen vaihe 1, näyttö ja palaute, ei ohjausta.
+#    🔴 Numeroa EI nosteta tässä haarassa: 139 on vielä julkaisematta, ja suurempi numero avaisi sen. Numero nousee 140:een yhdistämisjärjestyksessä 139:n jälkeen.
 HALLINTA_VERSIO = 138
 HUONEEN_VALOT_OHITA_MAX = 50   # huoneen_valot: Varttivahdin ohitettavien valojen enimmäismäärä
 # 1.125.0 (Home 4 #200): LK-diagnoosi vaihe D, rakenteen muoto ja nova-alustan kokeet (vain HTTP-koodit ja muoto).
@@ -970,6 +972,11 @@ HALLINTA_TOIMINNOT = (
     "tunnistin_kysy",         # pyytää tilan taustalla; vastaus on tila ennen kyselyä
     "tunnistin_kaynnista",    # {vahvistus: true}; vain Shelly, ei suojattua laitetta; vastaus on tila ennen käynnistystä
     "saunaohitukset",      # {entiteetti: automation.*} → {saunaohitukset [{alku, loppu|null}]} uusin ensin, ≤20; vain luku
+    # ── 🌡️ Huonelämmitys, vaihe 1 (huonelammitys.py, HALLINTA 140 varattu). EI OHJAA: kaksi lukua ja kaksi kirjoitusta vain lisäosan omaan talteen ──
+    "huonelammitys_tila",     # {huoneet [{huone, anturi, laitteet}], ilmanvaihto?} → näkymä: huoneet, kuumat/kylmät tunnit 7 vrk, ehdotettu tavoite, ehdotukset; ohjaus_kaytossa aina false
+    "huonelammitys_rele",     # {entity_id: switch.*} → {rele: {initial_state, auto_on, auto_on_delay_s, auto_off, ajastuksia, vikaturva_nc, toinen_ohjaaja}}; vain luku Shellyn omista asetuksista
+    "huonelammitys_huone",    # {huone, lattia?, lammitystapa?, tavoite_c?, vanha_nimi?} → {ok, huone}; vain omistaja; tallentuu kotiin, ei laitteelle
+    "huonelammitys_palaute",  # {huone, laji kylma|sopiva|kuuma|lattia_kylma, antaja, aika?} → {ok, jo?, kuittaus {koodi, ohjaa: false}}; yli 2 min vanha aika → palaute_vanhentunut; myös jaetun kodin asukas
 )
 
 # ══ 1.11.0 (HALLINTA_VERSIO 7): LAUKAISIMET, EHDOT JA SÄÄENNUSTE ══════════
