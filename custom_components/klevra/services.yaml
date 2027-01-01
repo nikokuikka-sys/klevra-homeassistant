@@ -87,3 +87,14 @@ kytkinkohde:
       description: Puhallin jää päälle, jos ilma on yhä kostea.
       selector:
         boolean:
+
+kuorma_pois:
+  name: Kuormanhallinta pois
+  description: Poistaa Klevran kuormanhallinnan asetukset tästä Home Assistantista, kun Klevra Home -sovellukseen ei saada yhteyttä. Laturin virta nousee enintään siihen, minkä mittaus sallii. Jos kuormanhallinta on sovelluksessa päällä, se palaa, kun yhteys toimii.
+  fields:
+    entity_id:
+      name: Laturin virtaraja
+      description: Laturin virtarajan entiteetti. Tyhjä poistaa kaikki.
+      example: number.laturi_virtaraja
+      selector:
+        text:

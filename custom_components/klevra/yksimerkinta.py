@@ -23,7 +23,7 @@ ILMOITUS = "kaksoismerkinta"
 
 # Purkujärjestys: kuormanhallinta ennen latausta (se irrottaa rajauksensa latauksen aikataulusta).
 HALLINNAT = ("klevra_yhteysvahti", "klevra_halytin", "klevra_radioosoite", "klevra_paivitysvahti", "klevra_ipvahti", "klevra_autopaivitys", "klevra_paivita_palatessa", "klevra_paloturva",
-             "klevra_kotipoissa", "klevra_paikka_tila", "klevra_lampopiiri", "klevra_lammitys", "klevra_laturivahti", "klevra_laitemittari", "klevra_kuorma", "klevra_lataus",
+             "klevra_kotipoissa", "klevra_paikka_tila", "klevra_lampopiiri", "klevra_huonelammitys", "klevra_lammitys", "klevra_laturivahti", "klevra_laitemittari", "klevra_kuorma", "klevra_lataus",
              "klevra_nettinopeus", "klevra_skene_ajastus", "klevra_puhaltimet", "klevra_kaiuttimet", "klevra_musiikkiajastus", "klevra_suihkuaani", "klevra_taloasetus")
 EI_TALLENNETA = ("klevra_radioosoite", "klevra_paivita_palatessa", "klevra_paivitysvahti", "klevra_ipvahti", "klevra_laturivahti", "klevra_laitemittari", "klevra_yhteysvahti", "klevra_nettinopeus", "klevra_kaiuttimet", "klevra_musiikkiajastus", "klevra_suihkuaani", "klevra_taloasetus")     # kuten ennenkin: tallentavat itse muutoksen yhteydessä
 

@@ -10,7 +10,7 @@ import time
 from homeassistant.core import callback
 
 from .tilanneautomaatio_ha import TilanneAutomaatiot
-from .vahtiautomaatio import ETULIITE, VahtiVirhe, lue, puhdista, pura_tunnus, rakenna, tunniste, tunnus
+from .vahtiautomaatio import ETULIITE, VahtiVirhe, lue, puhdista, pura_tunnus, rakenna, tunniste, tunnus, viat
 
 _LOGGER = logging.getLogger(__name__)
 VAHTI_AVAIN = "klevra_vahdit"
@@ -50,8 +50,14 @@ class VahtiAutomaatiot(TilanneAutomaatiot):
                 self._heti()
         return uudet
 
+    def _tila(self, entity_id):
+        s = self.hass.states.get(entity_id)
+        return s.state if s is not None else None
+
     def rivi(self, v):
+        """`viat` lasketaan lähetyshetken tiloista: laite, joka ei totellut automaatiota tai ei vastaa (esim. valmistajan pilvi alhaalla)."""
         return {**{k: v[k] for k in ("id", "nimi", "entity_id", "paalla", "muokattu", "tunniste", "viimeksi")},
+                "viat": viat(v["saannot"].values(), self._tila),
                 "saannot": [{"i": n, **s} for n, s in sorted(v["saannot"].items())]}
 
     def lista(self):

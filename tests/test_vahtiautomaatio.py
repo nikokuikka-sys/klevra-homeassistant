@@ -92,3 +92,18 @@ def test_muu_muutos_on_muokattu(muuta):
 
 def test_muut_automaatiot_eivat_kuulu_vahteihin():
     assert va.lue([{"id": "klevra_vahtix"}, {"id": "klevra_tilanne_7"}, {"id": 5}, "x", None, {"id": "klevra_vahti_7_6"}]) == {} and va.lue(None) == {}
+
+
+def test_viat_laite_ei_totellut_tai_ei_vastaa():
+    """1.1.2027: epäonnistunut laitekutsu näkyviin. Vain kun raja on ylitetty ja sääntö on päällä; rajojen välissä ei odotusta."""
+    saanto = {**s(laitteet=["switch.kaapeli", "switch.pilvi", "switch.ok"]), "paalla": True, "muokattu": False}
+    tilat = {"sensor.ulko": "1.5", "switch.kaapeli": "off", "switch.pilvi": "unavailable", "switch.ok": "on"}
+    assert va.viat([saanto], tilat.get) == [{"laite": "switch.kaapeli", "syy": "vaara_tila"}, {"laite": "switch.pilvi", "syy": "ei_vastaa"}]
+    assert va.viat([saanto], {**tilat, "sensor.ulko": "3"}.get) == []                       # rajojen välissä
+    assert va.viat([saanto], {**tilat, "sensor.ulko": "unavailable"}.get) == []             # ei lukemaa: ei väitetä mitään
+    assert va.viat([saanto], {**tilat, "sensor.ulko": "9"}.get) == [{"laite": "switch.pilvi", "syy": "ei_vastaa"}, {"laite": "switch.ok", "syy": "vaara_tila"}]
+    assert va.viat([{**saanto, "paalla": False}], tilat.get) == [] and va.viat([{**saanto, "muokattu": True}], tilat.get) == []
+    yla = {**s(anturi="sensor.kosteus", alle=50, yli=65, suunta="yla", laitteet=["fan.kph"]), "paalla": True, "muokattu": False}
+    assert va.viat([yla], {"sensor.kosteus": "80", "fan.kph": "off"}.get) == [{"laite": "fan.kph", "syy": "vaara_tila"}]
+    assert va.viat([yla], {"sensor.kosteus": "80", "fan.kph": "on"}.get) == []
+    assert va.viat([yla], {"sensor.kosteus": "80"}.get) == [{"laite": "fan.kph", "syy": "ei_vastaa"}]
