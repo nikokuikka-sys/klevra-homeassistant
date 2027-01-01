@@ -38,6 +38,7 @@ from homeassistant.const import EVENT_HOMEASSISTANT_STARTED
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 
 from .const import (
+    OMINAISUUDET,
     SIJAINTI_ATTR,
     ATTR_MAARA_KATTO,
     ATTR_MERKKI_KATTO,
@@ -96,7 +97,7 @@ def _lisaosa_tiedot(hass, hallinta=None):
     kuormasilmukkaa ajeta tälle kodille (yksi ohjaaja).
     🩺 `ei_kaynnissa` (Home 1 / Niko 19.12.2026): käynnistymättömät integraatiot (domain, tila, alkaen, iot_class), jotta palvelin voi
     ajaa diagnoosin itse. Vain kun niitä on; ks. Hallinta.ei_kaynnissa_koonti."""
-    t = {"versio": LISAOSA_VERSIO, "hallinta": HALLINTA_VERSIO, "kaynnistetty": _KAYNNISTETTY}
+    t = {"versio": LISAOSA_VERSIO, "hallinta": HALLINTA_VERSIO, "kaynnistetty": _KAYNNISTETTY, "ominaisuudet": list(OMINAISUUDET)}   # 🧩 1.187.0: nimet, ks. const.py
     # 🕚 1.153.5: kodin vyöhyke, jotta palvelimen yöraja (ilmoitukset 22–8) lasketaan kodin ajassa (klevra-home #1724).
     vyohyke = getattr(getattr(hass, "config", None), "time_zone", None)
     if vyohyke:

@@ -262,8 +262,18 @@ RYHMA_MAX = 10
 #    🔴 Numerot 139 (kaynnistystila, laiteanturit) ja 141 (shelly_verkkokartta) ovat yhä julkaisematta. Suurempi numero
 #    avaisi ne palvelimella ja sovelluksessa, vaikka koti ei osaa niitä.
 #    HALLINTA_VERSIO 140 (Niko 1.1.2027, varattu): huonelammitys_tila, _rele, _huone ja _palaute – huonelämmityksen vaihe 1, näyttö ja palaute, ei ohjausta.
-#    🔴 Numeroa EI nosteta tässä haarassa: 139 on vielä julkaisematta, ja suurempi numero avaisi sen. Numero nousee 140:een yhdistämisjärjestyksessä 139:n jälkeen.
+#    🔴 Numeroa EI nosteta: 139 on vielä julkaisematta, ja suurempi numero avaisi sen.
+#    HALLINTA 141 on varattu kahdesti (shelly_verkkokartta ja kuormanhallinnan katko, 1.1.2027). Numero ei siksi kerro, kumpi on mukana.
+# 🧩 OMINAISUUDET (1.187.0): lisäosa kertoo NIMILLÄ, mitä se osaa (`lisaosa.ominaisuudet` jokaisessa sillan kutsussa). Numero on kumulatiivinen: 141 väittäisi
+#    myös, että 139 ja 140 ovat mukana. Nimi väittää vain itsensä. Uusi palvelimen portti tehdään nimestä; numero 138 pysyy, kunnes 139:n toiminnot on julkaistu.
+#    Nimi lisätään tähän vasta, kun toiminto on tässä julkaisussa ja testattu. Nimeä ei poisteta eikä sen merkitystä muuteta.
 HALLINTA_VERSIO = 138
+OMINAISUUDET = (
+    "huonelammitys",    # huonelammitys_tila, _rele, _huone, _palaute: näyttö ja palaute, ei ohjausta (varattu numero 140)
+    "kuorma_katko",     # kuormanhallinnan asetukset eivät vanhene, kun palvelimesta ei kuulu; palvelun klevra.kuorma_pois (varattu numero 141)
+    "kuorma_kello",     # kuorma_hallinta hyväksytään, vaikka laitteen kello on edellä (`kello_epaselva`)
+    "vahti_viat",       # vahtilistan `viat`: laite, joka ei ole säännön mukaisessa tilassa tai ei vastaa
+)
 HUONEEN_VALOT_OHITA_MAX = 50   # huoneen_valot: Varttivahdin ohitettavien valojen enimmäismäärä
 # 1.125.0 (Home 4 #200): LK-diagnoosi vaihe D, rakenteen muoto ja nova-alustan kokeet (vain HTTP-koodit ja muoto).
 # 1.126.0 (Home 4 #202): LK-diagnoosi, nova-kohdelista ja ketju kohteeseen (vain HTTP-koodit ja muoto).
@@ -472,7 +482,13 @@ HUONEEN_VALOT_OHITA_MAX = 50   # huoneen_valot: Varttivahdin ohitettavien valoje
 # 1.186.0 (31.12.2026, HALLINTA 138 ennallaan, palvelin tunnistaa toiminnon lisäosan versiosta). `talo_asetus` (vain omistaja): Valloxin tuloilman tavoite
 # (Kotona, Poissa, Tehostus), suodattimen vaihtopäivä ja ViCaren käyttöveden tavoite (55–60 °C). Kirjoitus luetaan takaisin laitteelta, enintään
 # 4 muutosta vuorokaudessa kohdetta kohden. Jos kone palauttaa vanhan suodatinpäivän (sähkö katkesi heti kuittauksen jälkeen), se kirjoitetaan uudelleen 10 min kuluttua.
-LISAOSA_VERSIO = "1.186.0"
+# 1.187.0 (1.1.2027, HALLINTA 138 ennallaan, palvelin tunnistaa uudet toiminnot nimistä `ominaisuudet`).
+#   · Kuormanhallinta: asetukset eivät vanhene, kun palvelimesta ei kuulu (Niko 1.1.2027: ohjaus kotona). Palvelimen palattua ne vanhenevat kuten ennen,
+#     ellei se uusi niitä viidessä minuutissa. Kotona asetukset saa pois palvelulla `klevra.kuorma_pois`. Laitteen edellä oleva kello ei enää hylkää asetuksia.
+#   · Kuormanhallinta: vienti verkkoon ei ole mittarivika. Pelkällä kokonaisteholla laturi pysyy pienimmällä virralla, jos koti voi syöttää verkkoon.
+#   · Vahdit: lista kertoo laitteen, joka ei totellut automaatiota tai ei vastaa (`viat`).
+#   · Huonelämmitys, vaihe 1: huoneiden lämmöt ja palaute «Miltä tuntuu?». Näyttää ja ehdottaa, ei ohjaa yhtään laitetta.
+LISAOSA_VERSIO = "1.187.0"
 #    HALLINTA 82 (Home 7, Home 1 18.12.2026; versionumero annetaan julkaisussa): lataus_aikataulu – laturin älylataus kotona
 #    (Shelly EVE01 HA:n kautta): virtaraja (number.*, A) ja latauskytkin (switch.*, SAMA laite) jaksoittain, enintään 6 h, palautus ja käsin-ohitus 2 h.
 #    HALLINTA 83 (Home 9, Home 1 18.12.2026; versionumero annetaan julkaisussa): ilmanvaihto_profiili – Valloxin profiili ajastimella (vallox.set_profile).
