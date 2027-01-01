@@ -1561,6 +1561,12 @@ class Klevrasilta:
     async def _kasittele(self, data):
         """Vastauksen uusi tunnus, komennot ja tehtävät. Palvelin antaa kunkin vain kerran, joten jokainen vastaus käsitellään."""
         await kierra_tunnus(self, data)
+        try:
+            kuorma = self.hass.data.get("klevra_kuorma")
+            if kuorma is not None:
+                kuorma.palvelin_kuultu()   # 🏠 HALLINTA 141: vain hyväksytty vastaus kertoo, että palvelin voi uusia kuormanhallinnan asetukset
+        except Exception:  # noqa: BLE001
+            _LOGGER.exception("kuormanhallinnan yhteystieto ei päivittynyt")
         await self._laturivahti(data)
         await self._nettinopeus(data)
         self._mittarit_pois(data)
