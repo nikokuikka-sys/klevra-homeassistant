@@ -2,6 +2,8 @@
 
 Kirjoittaa saman kerta-automaation kuin palvelin (`automaatio_kirjoita`), samoilla tarkistuksilla (suojatut laitteet, automaatioiden katto).
 Ilman käyttäjän pyyntöä (`kone_ajastus`) ei ole sääntöjä, eikä tämä tee mitään.
+🔴 Siirto (uudet hinnat) tehdään vain, jos automaatio on Home Assistantissa yhä olemassa, päällä ja täsmälleen sellainen kuin Klevra sen kirjoitti.
+   Käyttäjä poisti, sammutti tai muokkasi sitä → sääntö raukeaa, eikä mitään kirjoiteta. Siirrosta kerrotaan puhelimeen.
 """
 import logging
 import time
@@ -14,15 +16,18 @@ from .porssiohjaus import tuntihinnat
 _LOGGER = logging.getLogger(__name__)
 KONE_AVAIN = "klevra_koneajastus"
 HINNAT_AVAIN = "klevra_hinnat"
+ILMOITUS_S = 3600
 
 
 class KoneajastusKoti:
-    def __init__(self, hass, kirjoita=None):
-        """`kirjoita(paketti)` = Hallinta._kone_kirjoita (testit antavat oman)."""
+    def __init__(self, hass, kirjoita=None, siirra=None):
+        """`kirjoita(paketti)` = Hallinta._kone_kirjoita, `siirra(vanha, uusi)` = Hallinta._kone_siirra (testit antavat omat)."""
         self.hass = hass
         self._varasto = Store(hass, 1, "klevra.koneajastus")
         self.k = K.Koneajastukset()
         self._kirjoita = kirjoita
+        self._siirra = siirra
+        self._ilmoitukset = []
         self._purut = []
 
     async def lataa(self):
@@ -54,7 +59,27 @@ class KoneajastusKoti:
         await self._vie(s)
         p = K.paketti(s)
         return {"tunnus": s["tunnus"], "alku": int(s["alku"]), "loppu": int(s["alku"] + s["kesto_min"] * 60), "kello": p["kello"], "paiva": p["paiva"], "keskihinta_snt": s["snt"],
-                "takaraja": int(s["takaraja"])}
+                "takaraja": int(s["takaraja"]), "voi_siirtya": s["siirto_max_min"] != 0, "siirto_max_min": s["siirto_max_min"]}
+
+    @property
+    def ilmoitukset(self):
+        """Puhelimeen lähtevät (__init__._ilmoitukset_ulos)."""
+        nyt = time.time()
+        return [x for x in self._ilmoitukset if 0 <= nyt - x["luotu"] < ILMOITUS_S]
+
+    @ilmoitukset.setter
+    def ilmoitukset(self, x):
+        self._ilmoitukset = list(x)
+
+    def _kerro(self, vanha, uusi):
+        """Käyttäjälle luvattu kellonaika muuttui."""
+        v, u = K.paketti(vanha), K.paketti(uusi)
+        self._ilmoitukset = [x for x in self._ilmoitukset if x["tunnus"] != uusi["tunnus"]] + [
+            {"laji": "kone_siirto", "tunnus": uusi["tunnus"], "nimi": uusi["nimi"], "luotu": int(time.time()), "vanha": {"kello": v["kello"], "paiva": v["paiva"]},
+             "uusi": {"kello": u["kello"], "paiva": u["paiva"]}, "snt": [vanha["snt"], uusi["snt"]]}]
+        for silta in list((self.hass.data.get("klevra") or {}).values()):
+            if hasattr(silta, "laheta_ilmoitukset_heti"):
+                self.hass.async_create_task(silta.laheta_ilmoitukset_heti())
 
     async def unohda(self, tunnus):
         """Palvelin tai käyttäjä kirjoitti tai poisti saman tunnuksen ajastuksen: koti ei enää siirrä sitä."""
@@ -65,8 +90,15 @@ class KoneajastusKoti:
         nyt = time.time()
         for s in self.k.siirrot(self._hinnat(nyt), nyt):
             try:
-                await self._vie(s)
-                _LOGGER.info("kodinkoneen ajastus siirtyi halvempaan hetkeen: %s", s["tunnus"])
+                vanha = self.k.a[s["tunnus"]]
+                tulos = await self._siirra(K.paketti(vanha), K.paketti(s))
+                if tulos == "muuttunut":
+                    _LOGGER.info("kodinkoneen ajastus on poistettu tai muutettu Home Assistantissa, sitä ei enää siirretä: %s", s["tunnus"])
+                    await self.unohda(s["tunnus"])
+                elif tulos == "siirretty" and self.k.a.get(s["tunnus"]) is vanha:
+                    self.k.a[s["tunnus"]] = s
+                    await self.tallenna()
+                    self._kerro(vanha, s)
             except Exception:  # noqa: BLE001 — vanha automaatio jää voimaan
                 _LOGGER.exception("kodinkoneen ajastuksen siirto ei onnistunut")
 

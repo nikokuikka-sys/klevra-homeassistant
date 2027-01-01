@@ -427,7 +427,8 @@ async def _kaynnista_merkinta(hass, entry):
         alylataus = AlylatausKoti(hass)
         await alylataus.lataa()
         hass.data[ALYLATAUS_AVAIN] = alylataus
-        kone = KoneajastusKoti(hass, Hallinta(hass)._kone_kirjoita)
+        kh = Hallinta(hass)
+        kone = KoneajastusKoti(hass, kh._kone_kirjoita, kh._kone_siirra)
         await kone.lataa()
         hass.data[KONE_AVAIN] = kone
     except Exception:  # noqa: BLE001
@@ -1712,7 +1713,7 @@ class Klevrasilta:
         if not hasattr(self, "_matkalla"):
             self._matkalla = set()
         ulos = []
-        for avain in ("klevra_paloturva", "klevra_halytin", "klevra_paivitysvahti", "klevra_autopaivitys", "klevra_paivita_palatessa", "klevra_musiikkiajastus"):
+        for avain in ("klevra_paloturva", "klevra_halytin", "klevra_paivitysvahti", "klevra_autopaivitys", "klevra_paivita_palatessa", "klevra_musiikkiajastus", "klevra_koneajastus"):
             lahde = self.hass.data.get(avain)
             for i in list(getattr(lahde, "ilmoitukset", None) or []):
                 if id(i) not in self._matkalla and len(ulos) < 5:
@@ -1724,7 +1725,7 @@ class Klevrasilta:
         self._matkalla = getattr(self, "_matkalla", set()) - {id(i) for i in lahteneet}
         if not ok or not lahteneet:
             return
-        for avain in ("klevra_paloturva", "klevra_halytin", "klevra_paivitysvahti", "klevra_autopaivitys", "klevra_paivita_palatessa", "klevra_musiikkiajastus"):
+        for avain in ("klevra_paloturva", "klevra_halytin", "klevra_paivitysvahti", "klevra_autopaivitys", "klevra_paivita_palatessa", "klevra_musiikkiajastus", "klevra_koneajastus"):
             lahde = self.hass.data.get(avain)
             if lahde is not None:
                 lahde.ilmoitukset = [i for i in lahde.ilmoitukset if not any(i is l for l in lahteneet)]

@@ -3190,6 +3190,25 @@ class Hallinta:
         except KoneVirhe as e:
             raise Hylatty(str(e)) from None
 
+    @_yksi_kerrallaan
+    async def _kone_siirra(self, vanha, uusi):
+        """Kodin laskeman käynnistyksen siirto. → "siirretty" | "muuttunut" | "ei_tiedossa". Tarkistus ja kirjoitus saman lukon sisällä.
+        🔴 Käyttäjän teko Home Assistantissa voittaa: poistettua, sammutettua tai muokattua automaatiota ei kirjoiteta takaisin."""
+        import yaml
+
+        odotettu = yaml.safe_load(yaml.safe_dump(self._automaatio_yaml(vanha), allow_unicode=True))
+        rivi = next((r for r in await self.hass.async_add_executor_job(self._lue_automaatiot) if isinstance(r, dict) and r.get("id") == odotettu["id"]), None)
+        if rivi != odotettu:
+            return "muuttunut"
+        st = self._automaatio_entiteetti(odotettu["id"])
+        if st is None or st.state not in ("on", "off"):
+            return "ei_tiedossa"   # Home Assistant käynnistyy tai lataa automaatioita: ei arvata, seuraava hintapäivitys yrittää uudelleen
+        if st.state == "off":
+            return "muuttunut"
+        await self._kirjoita_klevran(self._automaatio_yaml(uusi))
+        return "siirretty"
+
+    @_yksi_kerrallaan
     async def _kone_kirjoita(self, paketti):
         """Kodin oma kerta-automaatio: samat tarkistukset kuin palvelimen kirjoittamalla, mutta kodin sääntö ei raukea."""
         return await self._kirjoita_klevran(self._automaatio_yaml(paketti))
