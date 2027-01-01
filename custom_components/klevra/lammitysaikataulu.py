@@ -46,6 +46,9 @@ DOMAINIT = ("climate", "water_heater")
 TILAT = ("lammitys", "valmius", "pois", "kayttovesi")
 MAX_JAKSOJA = 24
 MAX_KESTO_S = 6 * 3600
+MAX_KESTO_KOTI_S = 36 * 3600   # kotona julkaistuista hinnoista laskettu aikataulu (Niko 22.12.2026 ja 1.1.2027: koko tiedossa oleva jakso)
+MAX_JAKSOJA_KOTI = 40
+KAYTTOVESI_MIN_C = 55.0      # 🔴 käyttövesi ei koskaan alle 55 °C aikataulusta (Niko 1.1.2027), ellei laite itse pääse siihen
 TAUKO_S = 2 * 3600          # käsin-ohitus: ohjaus keskeytyy 2 h (Niko 17.12.2026)
 ARMAHDUS_S = 120            # komennon jälkeen laitteelle annetaan tämän verran aikaa päivittyä, ennen kuin poikkeama tulkitaan käsin-muutokseksi
 TOLERANSSI_C = 0.3          # tavoitteen poikkeama, jonka alle ei reagoida (laitteen pyöristys)
@@ -273,7 +276,7 @@ class LammitysAikataulut:
 
     # ── Pyynnöt ────────────────────────────────────────────────────────
 
-    def aseta(self, entity_id, kh, versio, voimassa_asti, jaksot, laite, nyt):
+    def aseta(self, entity_id, kh, versio, voimassa_asti, jaksot, laite, nyt, katto_s=MAX_KESTO_S, max_jaksoja=MAX_JAKSOJA):
         """Tallenna aikataulu. `laite` = {domain, tila, temperature, min_temp, max_temp, hvac_modes, preset_modes} tai None (ei löydy).
         Palauttaa {"voimassa_asti": epoch (leikattu)}."""
         if not isinstance(entity_id, str) or not ENTITY.match(entity_id):
@@ -287,10 +290,11 @@ class LammitysAikataulut:
         vanha = self.a.get(entity_id)
         if vanha is not None and versio < vanha["versio"]:
             raise LammitysVirhe("vanhentunut_versio")
-        asti = min(lue_aika(voimassa_asti), nyt + MAX_KESTO_S)   # 🔴 6 h katto
+        # 🔴 6 h katto palvelimen lähettämälle aikataululle. Kotona laskettu (porssiohjaus.py) saa kattaa julkaistut hinnat, enintään MAX_KESTO_KOTI_S.
+        asti = min(lue_aika(voimassa_asti), nyt + min(float(katto_s), MAX_KESTO_KOTI_S))
         if asti <= nyt:
             raise LammitysVirhe("voimassa_asti_mennyt")
-        if not isinstance(jaksot, list) or not jaksot or len(jaksot) > MAX_JAKSOJA:
+        if not isinstance(jaksot, list) or not jaksot or len(jaksot) > min(int(max_jaksoja), MAX_JAKSOJA_KOTI):
             raise LammitysVirhe("jaksot_ei_kelpaa")
         rajat = (laite.get("min_temp"), laite.get("max_temp"))
         puhdas, edellinen = [], None
@@ -304,6 +308,8 @@ class LammitysAikataulut:
             tavoite = None
             if j.get("tavoite") is not None:
                 tavoite = _luku(j["tavoite"])
+                if j["tila"] == "kayttovesi" and entity_id.startswith("water_heater.") and tavoite < KAYTTOVESI_MIN_C:
+                    tavoite = KAYTTOVESI_MIN_C if rajat[1] is None else max(tavoite, min(KAYTTOVESI_MIN_C, float(rajat[1])))   # 🔴 legionella: kuka tahansa aikataulun lähettikin
                 if (rajat[0] is not None and tavoite < rajat[0]) or (rajat[1] is not None and tavoite > rajat[1]):
                     raise LammitysVirhe("tavoite_rajan_ulkopuolella")
             puhdas.append({"alku": alku, "tila": j["tila"], "tavoite": tavoite})

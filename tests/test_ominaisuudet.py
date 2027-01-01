@@ -44,7 +44,11 @@ TODISTEET = {
     "kuorma_kello": lambda: 'self.a[virta_eid]["kello_epaselva"] = True' in _lahde("kuormanhallinta.py"),
     "vahti_viat": lambda: "def viat(" in _lahde("vahtiautomaatio.py") and '"viat": viat(' in _lahde("vahtiautomaatio_ha.py"),
     "latauskirja": lambda: _toiminnot("latauskirja_kuu", "latauskirja_aseta", "latauskirja_korjaus", "latauskirja_tuonti") and (POLKU / "latauskirja.py").exists(),
-    "hintavarasto": lambda: _toiminnot("hinnat_aseta", "hinnat_tila") and (POLKU / "hintavarasto.py").exists(),
+    "hintavarasto": lambda: _toiminnot("hinnat_aseta", "hinnat_tila", "ennuste_aseta") and (POLKU / "hintavarasto.py").exists(),
+    "porssi_kotona": lambda: _toiminnot("porssi_saannot", "porssi_tila") and (POLKU / "porssiohjaus.py").exists() and (POLKU / "porssiohjaus_ha.py").exists(),
+    "alylataus_kotona": lambda: (_toiminnot("alylataus_aseta", "porssi_tila") and '"lataus": self._alylataus_kuvaus()' in HALLINTA
+                                 and (POLKU / "alylataus_asetus.py").exists()),
+    "kone_kotona": lambda: _toiminnot("kone_ajastus") and (POLKU / "koneajastus.py").exists(),
     "polestar": _polestar,
 }
 
@@ -60,7 +64,7 @@ def test_jokaisella_nimella_on_todiste_ja_se_pitaa():
 
 def test_julkaistut_nimet_eivat_katoa():
     """Nimeä ei poisteta: palvelin pitäisi kotia vanhana ja sulkisi toiminnon."""
-    assert {"huonelammitys", "kuorma_katko", "kuorma_kello", "vahti_viat", "latauskirja", "hintavarasto", "polestar"} <= set(const.OMINAISUUDET)
+    assert {"huonelammitys", "kuorma_katko", "kuorma_kello", "vahti_viat", "latauskirja", "hintavarasto", "polestar", "porssi_kotona", "alylataus_kotona", "kone_kotona"} <= set(const.OMINAISUUDET)
 
 
 def test_hallinta_numero_ei_nouse_ennen_kuin_139_on_julkaistu():

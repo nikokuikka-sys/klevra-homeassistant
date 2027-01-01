@@ -408,6 +408,34 @@ async def _kaynnista_merkinta(hass, entry):
     lammitys = LammitysHallinta(hass)
     await lammitys.lataa()
     hass.data[LAMMITYS_AVAIN] = lammitys
+    # 💶 Kodin yhteinen hintavarasto ENNEN lukijoita (pörssiohjaus, latauskirja, älylataus). Virhe ei saa estää käynnistystä: ilman varastoa ei suunnitella.
+    try:
+        from .hintavarasto_ha import HINTA_AVAIN, HintaHallinta
+
+        hinnat = HintaHallinta(hass)
+        await hinnat.lataa()
+        hass.data[HINTA_AVAIN] = hinnat
+    except Exception:  # noqa: BLE001
+        _LOGGER.exception("hintavarasto ei käynnistynyt")
+    # ⚡ Pörssiohjaus kotona (porssiohjaus_ha.py, ominaisuus `porssi_kotona`): säännöt levyltä, suunnitelma kodin hintavarastosta. Ilman sääntöjä ei tee mitään.
+    from .porssiohjaus_ha import PORSSI_AVAIN, PorssiHallinta
+
+    porssi = PorssiHallinta(hass)
+    await porssi.lataa()
+    hass.data[PORSSI_AVAIN] = porssi
+    # 🚗 Auton latauksen suunnitelma ja 🧺 kodinkoneen kertakäynnistys: laskenta kotona. Ilman asetuksia eivät tee mitään. Virhe ei saa estää käynnistystä.
+    try:
+        from .alylataus_koti_ha import ALYLATAUS_AVAIN, AlylatausKoti
+        from .koneajastus_ha import KONE_AVAIN, KoneajastusKoti
+
+        alylataus = AlylatausKoti(hass)
+        await alylataus.lataa()
+        hass.data[ALYLATAUS_AVAIN] = alylataus
+        kone = KoneajastusKoti(hass, Hallinta(hass)._kone_kirjoita)
+        await kone.lataa()
+        hass.data[KONE_AVAIN] = kone
+    except Exception:  # noqa: BLE001
+        _LOGGER.exception("latauksen suunnitelma tai koneen ajastus ei käynnistynyt")
     # 🔌 HALLINTA 82: laturin älylataus kotona (lataus_aikataulu_ha.py): vanhentuneet palautetaan heti käynnistyksessä.
     lomakesalaus.julkinen(hass)          # 🔐 avain syntyy ennen ensimmäistä havaintoa
     from .lataus_aikataulu_ha import LATAUS_AVAIN, LatausHallinta
@@ -417,12 +445,7 @@ async def _kaynnista_merkinta(hass, entry):
     hass.data[LATAUS_AVAIN] = lataus
     # 📒 HALLINTA 142: latauskirja (latauskirja_ha.py): laturin mittarin varttikirja kotona. Virhe ei saa estää käynnistystä.
     try:
-        from .hintavarasto_ha import HINTA_AVAIN, HintaHallinta
         from .latauskirja_ha import KIRJA_AVAIN, LatausKirja
-
-        hinnat = HintaHallinta(hass)   # 💶 yhteinen hintavarasto ennen lukijoita (latauskirja, pörssiohjaus, älylataus)
-        await hinnat.lataa()
-        hass.data[HINTA_AVAIN] = hinnat
 
         kirja = LatausKirja(hass)
         await kirja.lataa()

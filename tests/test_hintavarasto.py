@@ -80,3 +80,53 @@ def test_kerros_ei_hae_hintoja_itse_eika_kutsu_palveluja():
     src = (pathlib.Path(HV.__file__).parent / "hintavarasto_ha.py").read_text() + (pathlib.Path(HV.__file__).parent / "hintavarasto.py").read_text()
     for kielletty in ("aiohttp", "requests", "async_call", "urlopen", "async_get_clientsession"):
         assert kielletty not in src
+
+
+# ── 🔮 Ennuste: erillään julkaistuista hinnoista (Niko 1.1.2027 klo 12.14) ──
+import pytest  # noqa: E402
+
+TT = 1_797_285_600   # tasatunti
+ENN = lambda n, alku=TT: [[alku + i * 3600, float(i % 9)] for i in range(n)]  # noqa: E731
+
+
+def test_ennuste_ei_koskaan_nay_julkaistuna_hintana():
+    v = V()
+    v.aseta_ennuste(ENN(150), TT, haettu=TT, versio=5)
+    assert v.hinta(TT + 7200) is None and v.tunti(TT + 7200) is None and not v.kattaa(TT, TT + 3600) and v.asti(TT) is None
+    assert all(h is None for _t, h in v.vali(TT, TT + 86400)) and v.tila(TT)["hintoja"] == 0     # latauskirja ja raportit eivät näe arviota
+    assert len(v.ennuste(TT, TT + 150 * 3600, TT)) == 150 and v.ennuste_tila(TT) == {"tunteja": 150, "asti": TT + 150 * 3600, "haettu": TT, "ika_s": 0, "versio": 5, "vanhentunut": False}
+
+
+def test_julkaistu_hinta_voittaa_ennusteen_ja_vajaa_tunti_jaa_arvioksi():
+    v = V()
+    v.aseta_ennuste(ENN(48), TT, haettu=TT, versio=1)
+    v.aseta([[TT + 3600 + k * 900, 50.0] for k in range(4)] + [[TT + 7200, 50.0]], TT)            # tunti 1 kokonaan, tunnista 2 yksi vartti
+    e = v.ennuste(TT, TT + 4 * 3600, TT)
+    assert sorted(e) == [TT, TT + 7200, TT + 3 * 3600] and v.tunti(TT + 3600) == 50.0             # julkaistu tunti ei ole ennusteessa
+
+
+def test_ennuste_korvautuu_kokonaan_vanhenee_ja_vanha_versio_hylataan():
+    v = V()
+    v.aseta_ennuste(ENN(100), TT, haettu=TT, versio=3)
+    v.aseta_ennuste(ENN(10, TT + 3600), TT + 60, haettu=TT + 60, versio=4)
+    assert len(v.ennusteet) == 10                                                                 # ei jäädy: uusi arvio korvaa koko vanhan
+    with pytest.raises(HV.HintaVirhe, match="ennuste_vanhentunut"):
+        v.aseta_ennuste(ENN(5), TT + 120, versio=3)
+    for huono in ([[TT + 900, 1.0]], [[TT, float("nan")]], [[TT, 99999.0]], "x", [[TT]], ENN(200)):
+        with pytest.raises(HV.HintaVirhe, match="ennuste_ei_kelpaa"):
+            v.aseta_ennuste(huono, TT + 120, versio=9)
+    assert len(v.ennusteet) == 10 and v.ennuste_versio == 4                                       # kelvoton toimitus ei muuttanut mitään
+    assert v.ennuste(TT, TT + 86400, TT + 37 * 3600) == {} and v.ennuste_tila(TT + 37 * 3600)["vanhentunut"] is True   # yli 36 h vanha: ei käytetä
+    v2 = V(v.tallennettava())
+    assert v2.ennusteet == v.ennusteet and v2.ennuste_versio == 4 and V({"ennuste": "rikki"}).ennusteet == {}
+    v3 = V()
+    v3.aseta_ennuste([[TT - 7200, 1.0], [TT + 9 * 86400, 1.0], [TT + 3600, 2.0]], TT, versio=1)
+    assert list(v3.ennusteet) == [TT + 3600]                                                       # mennyt ja liian kaukainen tunti pois
+
+
+def test_sabotaasi_ennuste_sekoitettuna_hintoihin_huomataan(monkeypatch):
+    oikea = V.hinta
+    monkeypatch.setattr(V, "hinta", lambda self, t: oikea(self, t) if oikea(self, t) is not None else self.ennusteet.get(int(t) // 3600 * 3600))
+    v = V()
+    v.aseta_ennuste(ENN(10), TT, haettu=TT, versio=1)
+    assert v.hinta(TT + 3600) is not None      # rikottuna arvio vuotaa hinnaksi: oikea koodi palauttaa None (testi yllä)
