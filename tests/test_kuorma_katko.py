@@ -196,3 +196,24 @@ def test_levymuoto_vanha_tiedosto_kelpaa():
     vanha.pop("kuultu")
     k2 = K.KuormaHallinta(vanha)
     assert V in k2.a and k2.kuultu is None
+
+
+def test_laitteen_kello_edella_asetukset_otetaan_silti_kayttoon():
+    """Home Assistantin kello on päiviä edellä: palvelimen «voimassa huomiseen» on jo mennyt. Ennen asetus hylättiin ja laturi jäi ilman kuormanhallintaa."""
+    k = K.KuormaHallinta()
+    d = {V: dict(P.VIRTA), S: dict(P.KYTK)}
+    nyt = T + 5 * 86400
+    r = k.aseta(V, S, "kh-1", 1, iso(T + 24 * H), P.asetus(), d[V], d[S], nyt)
+    assert r["voimassa_asti"] == nyt + 24 * H and k.a[V]["kello_epaselva"] is True and k.kuvaus(nyt)["hallinnat"][0]["kello_epaselva"] is True
+    w = Maailma(k, d, muu=(15, 3, 3))
+    w.t = nyt
+    w.aja(3)
+    assert w.virta() == 8
+    try:
+        k.aseta(V, S, "kh-1", 0, iso(T + 24 * H), P.asetus(paasulake_a=63), d[V], d[S], nyt)      # vanha versio hylätään yhä
+        assert False
+    except K.KuormaVirhe as e:
+        assert str(e) == "vanhentunut_versio"
+    k.aseta(V, S, "kh-1", 2, iso(nyt + 24 * H), P.asetus(), d[V], d[S], nyt)                   # kello kunnossa: merkintä pois
+    assert "kello_epaselva" not in k.a[V]
+    assert K.KuormaHallinta(json.loads(json.dumps(k.talteen()))).a[V]["paasulake_a"] == 25

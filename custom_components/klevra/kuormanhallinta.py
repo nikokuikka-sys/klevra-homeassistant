@@ -187,6 +187,8 @@ class KuormaHallinta:
                 o = {k: r[k] for k in self.KENTAT}
                 o.update({"muisti": dict(r.get("muisti") or {}), "talteen": r.get("talteen"), "odotettu": r.get("odotettu"),
                           "tauko_asti": r.get("tauko_asti"), "virhe": r.get("virhe"), "tila": r.get("tila")})
+                if r.get("kello_epaselva") is True:
+                    o["kello_epaselva"] = True
                 if isinstance(r.get("katko"), dict):
                     o["katko"] = {"alkaen": r["katko"].get("alkaen"), "paluu": r["katko"].get("paluu")}
                 self.a[eid] = o
@@ -240,8 +242,12 @@ class KuormaHallinta:
             asti = min(lue_aika(voimassa_asti), nyt + MAX_KESTO_S)
         except Exception:
             raise KuormaVirhe("aika_ei_kelpaa") from None
-        if asti <= nyt:
-            raise KuormaVirhe("voimassa_asti_mennyt")
+        kello = asti <= nyt
+        if kello:
+            # 🕰 Palvelin lähettää aina tulevan hetken, ja jono pudottaa yli 5 min vanhat tehtävät. Jo mennyt hetki tarkoittaa siis, että TÄMÄN laitteen kello
+            # on edellä (1.1.2027). Hylkäys jättäisi laturin kokonaan ilman kuormanhallintaa, joten asetukset otetaan käyttöön oman kellon mukaan ja
+            # asia kerrotaan (`kello_epaselva`). Vanha versio hylätään yhä yllä.
+            asti = nyt + MAX_KESTO_S
         if not isinstance(a, dict):
             raise KuormaVirhe("asetukset_puuttuvat")
         if "mittari_vaiheet" in a:
@@ -278,6 +284,8 @@ class KuormaHallinta:
             "odotettu": None, "virhe": None, "tila": None,
             "tauko_asti": vanha.get("tauko_asti") if vanha and vanha.get("tauko_asti") else None,
         }
+        if kello:
+            self.a[virta_eid]["kello_epaselva"] = True
         return {"voimassa_asti": asti}
 
     def poista(self, virta_eid=None, laite_fn=None, lukema_fn=None, nyt=0.0):
@@ -438,6 +446,7 @@ class KuormaHallinta:
             ulos.append({"virta_entity": eid, "kytkin_entity": r["kytkin"], "kh": r["kh"], "versio": r["versio"], "voimassa_asti": r["voimassa_asti"],
                          "tila": r.get("tila"), "paasulake_a": r["paasulake_a"], "marginaali_a": r["marginaali_a"], **(r.get("viimeisin") or {}),
                          **({"viimeisin_virhe": r["virhe"]} if r.get("virhe") else {}),
+                         **({"kello_epaselva": True} if r.get("kello_epaselva") else {}),
                          **({"palvelin_poissa": r["katko"]["paluu"] is None, "katko_alkaen": r["katko"]["alkaen"]} if r.get("katko") else {}),
                          **({"tauko_asti": r["tauko_asti"]} if r.get("tauko_asti") and nyt < r["tauko_asti"] else {})})
         return {"hallinnat": ulos}

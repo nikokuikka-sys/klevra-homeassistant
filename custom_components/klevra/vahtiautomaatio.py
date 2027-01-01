@@ -170,9 +170,35 @@ def lue(rivit):
     return ulos
 
 
+_KYTKETTAVAT = ("switch", "light", "fan", "input_boolean", "humidifier")
+
+
+def viat(saannot, tila_fn):
+    """Laitteet, jotka eivät juuri nyt ole säännön mukaisessa tilassa tai eivät vastaa (1.1.2027: epäonnistunut laitekutsu näkyviin, myös kun
+    laite toimii valmistajan pilven kautta). `tila_fn(entiteetti)` → tilan teksti tai None. Rajojen välissä sääntö ei odota mitään, eikä pois
+    päältä olevaa tai muokattua sääntöä arvioida. Hetkellinen ero heti rajan ylityksen jälkeen on tavallista: palvelin kertoo vasta pysyvästä."""
+    ulos = []
+    for s in saannot:
+        if s.get("paalla") is not True or s.get("muokattu") or s.get("anturi") is None:
+            continue
+        x = _luku(tila_fn(s["anturi"]))
+        if x is None:
+            continue
+        paalle = (s["suunta"] == "ala") if x < s["alle"] else (s["suunta"] == "yla") if x > s["yli"] else None
+        if paalle is None:
+            continue
+        for e in s["laitteet"]:
+            t = tila_fn(e)
+            if t in (None, "unavailable", "unknown"):
+                ulos.append({"laite": e, "syy": "ei_vastaa"})
+            elif e.split(".")[0] in _KYTKETTAVAT and t != ("on" if paalle else "off"):
+                ulos.append({"laite": e, "syy": "vaara_tila"})
+    return ulos[:10]
+
+
 def tunniste(v):
     """Lyhyt sormenjälki siitä, mitä koti ajaa: muokkaus Klevrassa tehdään tähän versioon."""
     return hashlib.sha256(json.dumps([sorted(v["saannot"].items()), v.get("paalla")], sort_keys=True).encode()).hexdigest()[:12]
 
 
-__all__ = ["ETULIITE", "VahtiVirhe", "lue", "lue_saanto", "puhdista", "pura_tunnus", "rakenna", "tunniste", "tunnus"]
+__all__ = ["ETULIITE", "VahtiVirhe", "lue", "lue_saanto", "puhdista", "pura_tunnus", "rakenna", "tunniste", "tunnus", "viat"]
