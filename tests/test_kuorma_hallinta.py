@@ -541,8 +541,8 @@ def test_harva_miinus_ei_ylita_sulaketta(vali):
 
 @pytest.mark.parametrize("lukemat, nahty", [
     ([(-500, 0), (-500, 5)], True), ([(-500, 0), (300, 5), (-500, 10)], True), ([(-500, 0), (-500, 1)], False), ([(-500, 0), (-500, 1), (-500, 2)], True),
-    ([(-500, 0), (-500, 23 * H)], True), ([(-500, 0), (-500, 25 * H)], False), ([(-5, 0), (-5, 5)], False), ([(-500, 10), (-500, 5)], False)],
-    ids=["kaksi", "plussa_ei_nollaa", "sama_lukema", "kolmas_eri", "vuorokauden_sisalla", "liian_pitka_vali", "kohina", "vanhempi_kuva"])
+    ([(-500, 0), (-500, 6 * 24 * H)], True), ([(-500, 0), (-500, 8 * 24 * H)], False), ([(-5, 0), (-5, 5)], False), ([(-500, 10), (-500, 5)], False)],
+    ids=["kaksi", "plussa_ei_nollaa", "sama_lukema", "kolmas_eri", "viikon_sisalla", "liian_pitka_vali", "kohina", "vanhempi_kuva"])
 def test_miinuslukema(lukemat, nahty):
     m = {}
     for w, t in lukemat:
