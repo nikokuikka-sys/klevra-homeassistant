@@ -666,8 +666,10 @@ class Hallinta:
         except Exception as e:  # noqa: BLE001
             # 🔴 Syy palautetaan käyttäjälle, ei nielaista: «ei onnistunut» ilman
             # syytä jättäisi hänet arvaamaan, ja juuri siksi hän ei mene HA:han.
-            _LOGGER.warning("Klevra-hallinta: %s epäonnistui: %s", toiminto, e)
-            return False, {"syy": "virhe", "viesti": str(e)[:300]}
+            # 🚗 Virheen tekstissä voi olla auton entiteetin tunnus tai nimi: sama peitto kuin tuloksissa, myös lokiin.
+            viesti = autotiedot.teksti(self.hass, e)
+            _LOGGER.warning("Klevra-hallinta: %s epäonnistui: %s", toiminto, viesti)
+            return False, {"syy": "virhe", "viesti": viesti[:300]}
 
     # ── 🔎 Laitteen haku lähiverkosta (HALLINTA 70, laitehaku.py) ────────────────────────────────────────
 

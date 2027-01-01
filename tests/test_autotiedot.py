@@ -55,7 +55,7 @@ def test_lisays_sovelluksesta_alusta_loppuun():
 def test_koti_ilman_autoa_ennallaan():
     h, _ = _hass(None)
     arvo = {"a": f"Laite ({V1})", "b": ("x",)}
-    assert A.peitto(h) == [] and A.peita([], arvo) is arvo and not A.koskee(h, "automaatio_kirjoita", "lock.ovi") and A.havainto([], {"a": 1}) is None
+    assert A.peitto(h) == [] and A.peita([], arvo) is arvo and not A.koskee(h, "automaatio_kirjoita", "lock.ovi") and A.havainto(h, [], "sensor.x", {"a": 1}) is None
 
 
 def test_luettelot():
@@ -63,10 +63,18 @@ def test_luettelot():
     assert A.AVAIMET == {"battery_level", "range", "charging_status", "charger_connection", "target_soc", "odometer"}
 
 
-def test_havainto_ilman_laitetunnusta():
+def test_havainto_ei_lahde_muusta_kuin_auton_kuudesta_tiedosta():
     import re
 
-    assert A.havainto([(re.compile("X1"), "•••")], {"laite_tunnus": "abc", "nimi": "a X1"}) == {"laite_tunnus": None, "nimi": "a •••"}
+    h, _ = _hass(None)
+    assert A.havainto(h, [(re.compile("X1"), "•••")], "sensor.muu", {"laite_tunnus": "abc", "nimi": "a X1"}) is None   # ei auton entiteetti: ei riviä
+
+
+def test_lukuja_ei_muuteta_eika_saannoissa_ole_pelkkaa_numerosarjaa():
+    import re
+
+    assert A.peita([(re.compile("abc"), "x")], {"tila": 123456, "b": True, "c": None, "d": 1.5}) == {"tila": 123456, "b": True, "c": None, "d": 1.5}
+    assert set(A.NIMET) == set(A.AVAIMET)
 
 
 def test_yksi_kohde_kerrallaan():

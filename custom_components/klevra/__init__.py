@@ -1281,7 +1281,7 @@ class Klevrasilta:
             if autotiedot.on_auton(self.hass, eid):
                 try:
                     auton = autotiedot.peitto(self.hass) if auton is None else auton
-                    rivi = autotiedot.havainto(auton, {**rivi, **self._raportoitu(tila, True)})
+                    rivi = autotiedot.havainto(self.hass, auton, eid, {**rivi, **self._raportoitu(tila, True)})
                 except Exception as e:  # noqa: BLE001 — muut laitteet lähtevät silti
                     _LOGGER.warning("Klevra: auton tietoja ei lähetetty (%s)", type(e).__name__)
                     rivi = None
