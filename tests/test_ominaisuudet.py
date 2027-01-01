@@ -64,7 +64,7 @@ def test_jokaisella_nimella_on_todiste_ja_se_pitaa():
 
 def test_julkaistut_nimet_eivat_katoa():
     """Nimeä ei poisteta: palvelin pitäisi kotia vanhana ja sulkisi toiminnon."""
-    assert {"huonelammitys", "kuorma_katko", "kuorma_kello", "vahti_viat", "latauskirja", "hintavarasto", "polestar", "porssi_kotona", "alylataus_kotona", "kone_kotona"} <= set(const.OMINAISUUDET)
+    assert {"huonelammitys", "kuorma_katko", "kuorma_kello", "vahti_viat", "latauskirja", "hintavarasto", "polestar", "porssi_kotona", "alylataus_kotona"} <= set(const.OMINAISUUDET)
 
 
 def test_hallinta_numero_ei_nouse_ennen_kuin_139_on_julkaistu():
@@ -74,3 +74,8 @@ def test_hallinta_numero_ei_nouse_ennen_kuin_139_on_julkaistu():
 
 def test_todiste_punertaa_kun_toiminto_puuttuu():
     assert _toiminnot("latauskirja_kuu") and not _toiminnot("latauskirja_kuu", "ei_ole_olemassa")
+
+
+def test_kone_kotona_ei_ole_nimena_ennen_korjausta():
+    """1.188.0: kodinkoneen ajastus kotona on koodissa, mutta katselmuksen K1 on korjaamatta, joten palvelin ei saa avata sitä. Nimi palaa korjatussa versiossa."""
+    assert "kone_kotona" not in const.OMINAISUUDET
