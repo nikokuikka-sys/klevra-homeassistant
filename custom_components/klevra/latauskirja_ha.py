@@ -92,6 +92,7 @@ class LatausKirja:
         self._varasto = Store(hass, 1, "klevra.latauskirja")
         self.mittarit = {}     # tunnus → {entiteetti, nimi}
         self.sopimus = {}
+        self.historia = {}     # tunnus → {nimi, sopimus}: Shellyn pilven mittari, jota ei ole Home Assistantissa; vain tuodut tunnit
         self.viime = {}        # tunnus → {t, lukema}
         self.kertyma = K.Kertyma()
         self.liitetty = {}     # tunnus → hetki, josta kirja on seurannut mittaria (kattavuus)
@@ -104,6 +105,7 @@ class LatausKirja:
         d = await self._varasto.async_load() or {}
         self.mittarit = d.get("mittarit") or {}
         self.sopimus = d.get("sopimus") or {}
+        self.historia = d.get("historia") or {}
         # 💶 Hinnat yhteisestä hintavarastosta (hintavarasto_ha.py): uusi toimitus täydentää hinnattomat vartit.
         hv = self.hass.data.get("klevra_hinnat")
         if hv is not None:
@@ -124,7 +126,7 @@ class LatausKirja:
 
     async def _tallenna(self):
         await self._varasto.async_save({"mittarit": self.mittarit, "sopimus": self.sopimus,
-                                        "viime": self.viime, "kertyma": self.kertyma.tila, "liitetty": self.liitetty})
+                                        "viime": self.viime, "kertyma": self.kertyma.tila, "liitetty": self.liitetty, "historia": self.historia})
 
     def _kuuntele(self):
         if self._kuuntelu:
@@ -171,9 +173,13 @@ class LatausKirja:
         return await self.hass.async_add_executor_job(self._lue_sync, kk)
 
     # ── kirjaus ──
+    def _sopimus(self, tunnus):
+        """Mittarin sopimus: historiamittarilla oma (se voi olla toisesta paikasta), muilla kodin."""
+        return (self.historia.get(tunnus) or {}).get("sopimus") or self.sopimus
+
     def _hinnoittele(self, r, nyt):
         if r.get("laji") == "vartti" and r.get("h") is None:
-            r["h"] = K.hinta_vartille(r["t"], self.hinnat, self.sopimus, nyt, tunti=r.get("tark") == "tunti")
+            r["h"] = K.hinta_vartille(r["t"], self.hinnat, self._sopimus(r["m"]), nyt, tunti=r.get("tark") == "tunti")
         return r
 
     async def _tila(self, tapahtuma):
@@ -234,7 +240,7 @@ class LatausKirja:
             uudet = []
             for v in k["vartit"]:
                 if v.get("h") is None:
-                    h = K.hinta_vartille(v["t"], hinnat, self.sopimus, nyt, tunti=v.get("tark") == "tunti")
+                    h = K.hinta_vartille(v["t"], hinnat, self._sopimus(v["m"]), nyt, tunti=v.get("tark") == "tunti")
                     if h:
                         uudet.append({"laji": "hinta", "t": v["t"], "m": v["m"], "h": h})
             uudet += K.hintaerot(k, toimitus or {}, nyt)
@@ -274,6 +280,17 @@ class LatausKirja:
             self.liitetty = {t: x for t, x in self.liitetty.items() if t in uudet}
             self.mittarit = uudet
             self._kuuntele()
+        if "historia" in tiedot:   # koko luettelo kerralla; poistettu mittari ei poista sen rivejä
+            lista = tiedot.get("historia")
+            if not isinstance(lista, list) or len(lista) > MITTAREITA_MAX:
+                raise KirjaVirhe("mittarit_ei_kelpaa")
+            uudet = {}
+            for m in lista:
+                tunnus = str((m or {}).get("tunnus") or "")
+                if not TUNNUS_RE.match(tunnus) or tunnus in uudet or tunnus in self.mittarit:
+                    raise KirjaVirhe("mittari_ei_kelpaa")
+                uudet[tunnus] = {"nimi": str(m.get("nimi") or "")[:60], "sopimus": kelpo_sopimus(m["sopimus"]) if m.get("sopimus") else None}
+            self.historia = uudet
         if "sopimus" in tiedot:
             self.sopimus = kelpo_sopimus(tiedot.get("sopimus"))
         await self._tallenna()
@@ -316,10 +333,11 @@ class LatausKirja:
             await self._taydenna(nyt, {kk})
             tietueet = await self._lue(kk)
             if tiedot.get("uudelleen") is True:
-                uudet = K.hinnoittele_uudelleen(K.kokoa(tietueet), self.sopimus, nyt, "käyttäjä korjasi sopimuksen")
+                uudet = K.hinnoittele_uudelleen(K.kokoa(tietueet), self._sopimus, nyt, "käyttäjä korjasi sopimuksen")
                 await self._lisaa(uudet)
                 tietueet += uudet
-        v = K.kuun_vastaus(tietueet, kk, nyt, mittarit=rajaus, nimet={t: m.get("nimi") or "" for t, m in self.mittarit.items()}, liitetty=self.liitetty)
+        v = K.kuun_vastaus(tietueet, kk, nyt, mittarit=rajaus, nimet={t: m.get("nimi") or "" for t, m in {**self.mittarit, **self.historia}.items()},
+                           liitetty=self.liitetty, historia=set(self.historia))
         lahteet = {x.get("lahde") for x in v["vartit"]}
         if lahteet & {"tuotu", "palautettu"}:
             v["lahde"] = "tuotu" if "tuotu" in lahteet else "palautettu"
@@ -351,8 +369,11 @@ class LatausKirja:
         tiedot = tiedot or {}
         kk, _, _ = self._kuukausi(tiedot)
         tunnus, lahde, tunnit = str(tiedot.get("mittari") or ""), tiedot.get("lahde"), tiedot.get("tunnit")
-        if tunnus not in self.mittarit:
+        muut = tiedot.get("muut") or []
+        if tunnus not in self.mittarit and tunnus not in self.historia:
             raise KirjaVirhe("mittaria_ei_loydy")
+        if not isinstance(muut, list) or len(muut) > 2 * MITTAREITA_MAX or any(not TUNNUS_RE.match(str(m)) for m in muut):
+            raise KirjaVirhe("mittarit_ei_kelpaa")
         if lahde not in ("shelly_pilvi", "shelly_csv") or not isinstance(tunnit, list) or not 0 < len(tunnit) <= TUNTEJA_MAX:
             raise KirjaVirhe("tunnit_ei_kelpaa")
         for x in tunnit:
@@ -364,8 +385,8 @@ class LatausKirja:
         nyt = time.time()
         async with self._lukko:
             # HA:n tilasto ensin: se on sama mittari kotona luettuna, ja tuonti täyttää vain sitä vanhemmat tunnit
-            await self._palauta(kk, *K.kuun_rajat(kk), nyt, [tunnus])
-            uudet, tulos = K.tuontitietueet(K.kokoa(await self._lue(kk)), kk, nyt, tunnus, tunnit, lahde, self.liitetty)
+            await self._palauta(kk, *K.kuun_rajat(kk), nyt, [tunnus, *muut])
+            uudet, tulos = K.tuontitietueet(K.kokoa(await self._lue(kk)), kk, nyt, tunnus, tunnit, lahde, self.liitetty, muut)
             await self._lisaa([self._hinnoittele(r, nyt) for r in uudet])
         return tulos
 
@@ -419,4 +440,5 @@ class LatausKirja:
 
     def kuvaus(self):
         return {"mittarit": [{"tunnus": t, **m} for t, m in self.mittarit.items()], "sopimus": self.sopimus,
+                "historia": [{"tunnus": t, "nimi": m["nimi"]} for t, m in self.historia.items()],
                 "hintoja": len(self.hinnat), "hinnat_asti": max(self.hinnat) if self.hinnat else None}

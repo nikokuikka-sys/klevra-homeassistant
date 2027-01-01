@@ -134,3 +134,34 @@ def test_korjaus_monelle_lataukselle_kaikki_tai_ei_mitaan(tmp_path, monkeypatch)
 
     ennen, r, v = aja(kulku())
     assert not any("ajoneuvo" in x for x in ennen["vartit"]) and r["korjauksia"] == 2 and [x["ajoneuvo"] for x in v["vartit"]] == ["12", "12"]
+
+
+def test_pilvimittari_ilman_home_assistantia(tmp_path, monkeypatch):
+    """Mökin mittari on poissa verkosta eikä ole Home Assistantissa: sen tunnit ja oma sopimus kirjaan, ei saman paikan jo mitatun päälle."""
+    hass, kello = Hass(tmp_path), [VAIHDE + 5 * 3600]
+    alkoi = KESA + 20 * 86400
+    tilasto = [{"t": t, "muutos": 4.0 if t == alkoi + 3600 else 0.0} for t in range(alkoi, HEINA, 3600)]
+    tunnit = [[t, 6.0 if t in (KESA, alkoi + 3600) else 0.0] for t in range(KESA, HEINA, 3600)]
+    oma = {**SOPIMUS, "siirto": 9.0, "siirto_yo": None, "alkaen": VAIHDE, "jaksot": [{**JAKSO, "siirto": 8.0}]}
+
+    async def kulku():
+        k, _ = await _vanha(hass, kello, monkeypatch, tilasto)
+        pyynto = {"kuukausi": "2026-06", "mittari": "p_mokki", "lahde": "shelly_pilvi", "tunnit": tunnit, "muut": ["koti"]}
+        try:
+            await k.tuonti(pyynto)
+            raise AssertionError("tuntematon mittari kelpasi")
+        except H.KirjaVirhe as e:
+            assert str(e) == "mittaria_ei_loydy"
+        await hass.data["klevra_hinnat"].aseta({"hinnat": [[t + i * 900, 5.0] for t in (KESA, alkoi + 3600) for i in range(4)]})
+        await k.aseta({"historia": [{"tunnus": "p_mokki", "nimi": "Mökin mittari", "sopimus": oma}]})
+        r = await k.tuonti(pyynto)
+        await hass.data["klevra_hinnat"].aseta({"hinnat": [[t + i * 900, 5.0] for t in (KESA, alkoi + 3600) for i in range(4)]})
+        k2 = await _kirja(hass, kello, monkeypatch)                                   # uudelleenkäynnistys säilyttää mittarin
+        return r, await k2.kuu({"kuukausi": "2026-06"}), await k2.kuu({"kuukausi": "2026-06", "mittarit": ["koti"]}), await k2.kuu({"kuukausi": "2026-06", "mittarit": ["p_mokki"]})
+
+    r, v, koti, mokki = aja(kulku())
+    assert r == {"tuotu": 480, "ohitettu": 240, "kwh": 6.0}
+    assert [(x["m"], x["t"], x["kwh"]) for x in v["vartit"]] == [("p_mokki", KESA, 6.0), ("koti", alkoi + 3600, 4.0)]
+    assert [x["h"]["siirto"] for x in v["vartit"]] == [8.0, 3.0]                        # kummallakin oma sopimus
+    assert v["kattavuus"]["tila"] == "mitattu" and koti["kattavuus"]["tila"] == "osittain" and mokki["kattavuus"]["mitattu_tunteja"] == 480
+    assert "p_mokki" not in str(koti) and "Mökin" not in str(koti)
