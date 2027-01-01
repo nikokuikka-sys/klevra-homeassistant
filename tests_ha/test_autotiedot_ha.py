@@ -1,0 +1,133 @@
+"""🚗 Auton (Polestar) tiedot Klevraan aidoilla HA-rekistereillä: kuusi tietoa, ei ohjausta, ei rekisteri- eikä valmistenumeroa.
+
+Valmistenumerot ja rekisterinumero ovat keksittyjä. Nimet ja tunnisteet ovat samassa muodossa kuin integraatiossa 0.4.0."""
+import json
+
+import pytest
+from homeassistant.helpers import device_registry as dr, entity_registry as er
+from pytest_homeassistant_custom_component.common import MockConfigEntry
+
+from custom_components.klevra import Klevrasilta, autotiedot, paivitysvahti
+from custom_components.klevra.hallinta import Hallinta
+
+VIN, VIN2 = "LPSVSEDEEML000001", "LPSVSEDEEML000002"
+SALAISET = (VIN, VIN2, "ÄBC-123", "äbc", "abc_123", "ABC-123", "000002")
+MUUT = [("lock", "central_lock"), ("lock", "charge_port"), ("button", "honk"), ("switch", "climate"), ("climate", "climatisation"), ("sensor", "vin"), ("sensor", "registration_number"),
+        ("sensor", "window_front_left"), ("binary_sensor", "door_front_left"), ("device_tracker", "location"), ("update", "software"), ("number", "target_soc"),
+        ("sensor", "battery_level_extra")]
+
+
+@pytest.fixture
+def auto(hass):
+    """Kaksi autoa (rekisterinumerolla ja ilman) ja tavallinen anturi."""
+    d, r, idt = dr.async_get(hass), er.async_get(hass), {}
+    for vin, nimi in ((VIN, "Polestar 2 (ÄBC-123)"), (VIN2, "Polestar 4 (000002)")):
+        e = MockConfigEntry(domain="polestar", title=f"Polestar ({vin})", unique_id=vin, data={"vin": vin, "email": "a@example.com"})
+        e.add_to_hass(hass)
+        laite = d.async_get_or_create(config_entry_id=e.entry_id, identifiers={("polestar", vin)}, name=nimi, manufacturer="Polestar", serial_number=vin)
+        for dom, avain in [*(("sensor", a) for a in sorted(autotiedot.AVAIMET)), *MUUT]:
+            x = r.async_get_or_create(dom, "polestar", f"{vin}_{avain}", config_entry=e, device_id=laite.id, suggested_object_id=f"{nimi} {avain}", original_name=avain)
+            idt[vin, dom, avain] = x.entity_id
+            hass.states.async_set(x.entity_id, "55", {"friendly_name": f"{nimi} {avain}", "device_class": "battery" if avain == "battery_level" else None})
+    m = MockConfigEntry(domain="shelly", title="Shelly")
+    m.add_to_hass(hass)
+    laite = d.async_get_or_create(config_entry_id=m.entry_id, identifiers={("shelly", "x1")}, name="Shelly (X)")
+    hass.states.async_set(r.async_get_or_create("sensor", "shelly", "x1_t", config_entry=m, device_id=laite.id, suggested_object_id="shelly_t").entity_id, "1", {"friendly_name": "Shelly (X) t"})
+    hass.states.async_set(r.async_get_or_create("lock", "shelly", "x1_l", config_entry=m, device_id=laite.id, suggested_object_id="ulko_ovi").entity_id, "locked", {})
+    return idt
+
+
+def _puhdas(x):
+    t = json.dumps(x, ensure_ascii=False, default=str)
+    assert not [s for s in SALAISET if s in t], t
+    return t
+
+
+def _silta(hass):
+    return Klevrasilta(hass, "a" * 64, "https://x.invalid", [])
+
+
+def _hallinta(hass):
+    return Hallinta(hass)
+
+
+async def test_kuusi_tietoa_autosta_ilman_numeroita(hass, auto):
+    assert any("abc_123" in e for e in auto.values())          # HA laittaa rekisterinumeron tunnukseen: testi kattaa oikean muodon
+    rivit = _silta(hass)._kerää()
+    oma = [r for r in rivit if r["integraatio"] == "polestar"]
+    assert len(oma) == 12 and len({r["entiteetti"] for r in oma}) == 12
+    _puhdas(oma)
+    assert {r["entiteetti"].split("_", 3)[-1] for r in oma} == set(autotiedot.AVAIMET)
+    assert all(r["laite_nimi"] in ("Polestar 2", "Polestar 4") and r["laite_tunnus"] is None and r["raportoitu_ika_s"] >= 0 and r["tila"] == "55" for r in oma)
+    assert {r["entiteetti"] for r in _silta(hass)._kerää() if r["integraatio"] == "polestar"} == {r["entiteetti"] for r in oma}        # tunnus pysyy
+    assert next(r for r in rivit if r["entiteetti"] == "sensor.shelly_t")["laite_nimi"] == "Shelly (X)"
+
+
+async def test_heti_paivitys_noudattaa_samaa_rajausta(hass, auto):
+    rivit = _silta(hass)._kerää(vain=[auto[VIN, "lock", "central_lock"], auto[VIN, "sensor", "charging_status"], auto[VIN, "device_tracker", "location"]])
+    assert len(rivit) == 1 and rivit[0]["entiteetti"].endswith("_charging_status")
+    _puhdas(rivit)
+
+
+async def test_numeroita_ei_voitu_peittaa_niin_autoa_ei_laheteta(hass, auto, monkeypatch):
+    def virhe(_h):
+        raise RuntimeError("x")
+    for korvike in (virhe, lambda _h: []):
+        monkeypatch.setattr(autotiedot, "peitto", korvike)
+        rivit = _silta(hass)._kerää()
+        assert not [r for r in rivit if r["integraatio"] == "polestar"] and [r for r in rivit if r["entiteetti"] == "sensor.shelly_t"]
+
+
+async def test_komento_autoon_ei_mene(hass, auto):
+    kutsut = []
+
+    async def ota(k):
+        kutsut.append(k.data["entity_id"])
+    for pal in ("lock", "unlock"):
+        hass.services.async_register("lock", pal, ota)
+    s = _silta(hass)
+    await s._aja_komento({"id": 1, "entiteetti": auto[VIN, "lock", "central_lock"], "palvelu": "lock.unlock", "tiedot": {}})
+    await hass.async_block_till_done()
+    assert kutsut == []
+    await s._aja_komento({"id": 2, "entiteetti": "lock.ulko_ovi", "palvelu": "lock.lock", "tiedot": {}})
+    await hass.async_block_till_done()
+    assert len(kutsut) == 1
+
+
+async def test_hallinta_hylkaa_auton_entiteetin(hass, auto):
+    lukko, varaus = auto[VIN, "lock", "central_lock"], auto[VIN, "sensor", "battery_level"]
+    h = _hallinta(hass)
+    for toiminto, t in (("automaatio_kirjoita", {"automaatio": {"toiminnot": [{"a": {"entiteetti": lukko}}]}}), ("automaatio_kirjoita", {"malli": "{{ states('%s') }}" % varaus}),
+                        ("paivita", {"entiteetti": auto[VIN, "update", "software"]}), ("ha_historia", {"entiteetit": [varaus, lukko]}), ("automaatio_kirjoita", {"avain": {lukko: 1}})):
+        ok, v = await h.suorita(toiminto, t)
+        assert not ok and v["syy"] == autotiedot.SYY, (toiminto, v)
+    assert not autotiedot.koskee(hass, "ha_historia", {"entiteetit": [varaus]}) and autotiedot.koskee(hass, "automaatio_kirjoita", {"e": varaus})
+    assert not autotiedot.koskee(hass, "automaatio_kirjoita", {"e": ["lock.ulko_ovi", "sensor.shelly_t"]})
+
+
+async def test_hallinnan_tulokset_ilman_numeroita(hass, auto):
+    h = _hallinta(hass)
+    for toiminto in ("tila", "laitteet"):
+        ok, v = await h.suorita(toiminto, {})
+        assert ok, v
+        t = _puhdas(v)
+        assert "Polestar" in t, t                            # auto näkyy, numero ei
+    assert "Shelly (X)" in t
+
+
+async def test_paivitykset_ilman_autoa(hass, auto):
+    hass.states.async_set("update.muu", "on", {"installed_version": "1", "latest_version": "2"})
+    t = json.dumps(paivitysvahti.lue_rivit(hass), default=str)
+    assert "update.muu" in t and "polestar" not in t
+
+
+async def test_palosivu_ei_listaa_auton_lukkoa(hass, auto):
+    from custom_components.klevra import paloturva
+
+    p = paloturva.PaloturvaHallinta(hass)
+    assert [x["entity"] for x in p.kuvaus()["lukot"]] == ["lock.ulko_ovi"]
+
+
+async def test_merkinnan_otsikko_ja_sarjanumero(hass, auto):
+    k = autotiedot.peitto(hass)
+    assert autotiedot.peita(k, {"otsikko": f"Polestar ({VIN})", VIN2.lower(): [f"x {VIN}"]}) == {"otsikko": "Polestar", "•••": ["x •••"]}

@@ -211,6 +211,7 @@ def _nakymat(monkeypatch, tilat_lista):
     c.LISAOSA_VERSIO, c.DOMAIN = "9.9.9", "klevra"
     monkeypatch.setitem(sys.modules, "klevrafake", paketti)
     monkeypatch.setitem(sys.modules, "klevrafake.const", c)
+    paketti.autotiedot = types.SimpleNamespace(on_auton=lambda _h, e: "_auto_" in e, SYY="auto_vain_nahtavilla")
     monkeypatch.setattr(lahi, "__package__", "klevrafake", raising=False)
     monkeypatch.setitem(lahi.__dict__, "__package__", "klevrafake")
     nakymat = []
@@ -284,3 +285,18 @@ def test_versio_116_ja_lukutoiminto_ei_kutsu_palveluita(monkeypatch):
     hass.services = types.SimpleNamespace(async_call=lambda *a, **k: kutsut.append(a))
     _get(n[lahi.POLKU + "/tilat"], hass)
     assert kutsut == []
+
+
+def test_auton_kytkin_ei_nay_eika_ohjaudu_kotiverkossa(monkeypatch):
+    kutsut = []
+    hass, n = _nakymat(monkeypatch, [_t("light.a"), _t("switch.x_auto_ilmastointi")])
+    hass.services = types.SimpleNamespace(async_call=lambda *a, **k: kutsut.append(a))
+    for q in ({}, {"id": "switch.x_auto_ilmastointi,light.a"}):
+        assert list(_get(n[lahi.POLKU + "/tilat"], hass, query=q)[0]["tilat"]) == ["light.a"]
+    p = _Pyynto(hass)
+
+    async def runko():
+        return {"entity_id": "switch.x_auto_ilmastointi", "kyky": "onoff", "arvo": True}
+    p.json = runko
+    sys.modules["klevrafake"].komentokonteksti = sys.modules["klevrafake"].suojatut = types.SimpleNamespace()
+    assert asyncio.run(n[lahi.POLKU].post(p)) == ({"ok": False, "syy": "auto_vain_nahtavilla"}, 409) and kutsut == []
