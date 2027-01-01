@@ -198,3 +198,21 @@ def test_sailytys_24_kk_ilman_kirjaa_ja_kirjan_kuukaudet_pidempaan():
     assert K.vanhentuneet(kk, nyt, alkaen="2024-12") == ["2019-06"]                       # kirjan kuukaudet eivät vanhene 24 kk:ssa
     assert K.vanhentuneet(["2019-12", "2020-01"], nyt, alkaen="2019-01") == ["2019-12"]   # kirjan kuukausi vanhenee 84 kk:ssa
     assert K.kk_siirto("2027-01", -1) == "2026-12" and K.kk_siirto("2026-12", 1) == "2027-01"
+
+
+def test_kirjan_merkinnat_vanhenevat_samalla_saannolla_kuin_lukemat():
+    nyt = K.kuun_rajat("2035-03")[0] + 86400
+    tietueet = [{"laji": "kaytto", "alkaen": "2026-12", "aika": 1}, {"laji": "tyopaikka", "paikka": "Paja", "aika": 2},
+                {"laji": "merkinta", "ajo": "a1", "kk": "2026-12", "tyyppi": "tyo", "tarkoitus": "Vanha salaisuus", "aika": 3},
+                {"laji": "lukko", "kk": "2026-12", "versio": 1, "tarkiste": "x", "aika": 4},
+                {"laji": "paivaraha", "matka": "a1", "tyomatka": True, "kohde": "Vanha kohde", "aika": K.kuun_rajat("2026-12")[0] + 5},
+                {"laji": "merkinta", "ajo": "a9", "kk": "2035-02", "tyyppi": "tyo", "tarkoitus": "Tuore", "aika": 6},
+                {"laji": "paivaraha", "matka": "a9", "tyomatka": True, "kohde": "Tuore kohde", "kk": "2035-02", "aika": 7}]
+    assert K.vanhentuneet(["2026-12", "2035-02"], nyt, "2026-12") == ["2026-12"]         # sama sääntö kuin lukemilla
+    uudet, n = K.vanhenna_kirja(tietueet, nyt, "2026-12")
+    assert n == 3 and [r["laji"] for r in uudet] == ["kaytto", "tyopaikka", "merkinta", "paivaraha"]
+    assert "Vanha" not in str(uudet) and "Tuore" in str(uudet)
+    assert K.vanhenna_kirja(tietueet, K.kuun_rajat("2027-03")[0], "2026-12") == (tietueet, 0)   # säilytysajan sisällä mitään ei poistu
+    kolme_v = K.kuun_rajat("2030-01")[0]
+    assert K.vanhenna_kirja(tietueet, kolme_v, "2026-12")[1] == 0                        # kirjan kuukausi säilyy yli 24 kk: kirjan pitkä sääntö
+    assert K.vanhenna_kirja(tietueet, kolme_v, None)[1] == 3                             # ilman kirjaa sama 24 kk kuin lukemilla

@@ -236,6 +236,12 @@ class AjoKirja:
             if vanhat:
                 await self._ajo(self._poista_sync, auto, vanhat)
                 _LOGGER.info("ajokirja: auto %s, %s vanhaa kuukautta poistettu", auto, len(vanhat))
+            # 🔴 Myös kirjan merkinnät (tarkoitukset, paikat) ja päivärahavastaukset vanhenevat samalla säännöllä: ne eivät jää levylle lukemien jälkeen.
+            async with self._lukko(auto):
+                uudet, n = K.vanhenna_kirja(await self._ajo(self._lue_sync, auto, "kirja"), nyt, kirja.get("alkaen"))
+                if n:
+                    await self._ajo(self._korvaa_sync, auto, "kirja", uudet)
+                    _LOGGER.info("ajokirja: auto %s, %s vanhaa kirjan tietuetta poistettu", auto, n)
 
     # ── hallinnan toiminnot ──
     def _auto(self, tiedot):
@@ -420,7 +426,7 @@ class AjoKirja:
             if matka not in {m["id"] for m in nykyinen["matkat"]}:
                 raise KirjaVirhe("matkaa_ei_loydy")
             try:
-                r = P.vastaus_tietue(matka, nyt, tiedot.get("tyomatka"), kohde=tiedot.get("kohde"), ateriat=tiedot.get("ateriat", 0), etaisyys=tiedot.get("etaisyys"))
+                r = {**P.vastaus_tietue(matka, nyt, tiedot.get("tyomatka"), kohde=tiedot.get("kohde"), ateriat=tiedot.get("ateriat", 0), etaisyys=tiedot.get("etaisyys")), "kk": nykyinen["kuukausi"]}
             except ValueError as e:
                 raise KirjaVirhe(str(e)) from None
         await self._ajo(self._lisaa_sync, auto, "kirja", [r])
