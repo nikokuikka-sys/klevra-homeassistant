@@ -272,6 +272,11 @@ OMINAISUUDET = (
     "huonelammitys",    # huonelammitys_tila, _rele, _huone, _palaute: näyttö ja palaute, ei ohjausta (varattu numero 140)
     "kuorma_katko",     # kuormanhallinnan asetukset eivät vanhene, kun palvelimesta ei kuulu; palvelun klevra.kuorma_pois (varattu numero 141)
     "kuorma_kello",     # kuorma_hallinta hyväksytään, vaikka laitteen kello on edellä (`kello_epaselva`)
+    "hintavarasto",     # hinnat_aseta, hinnat_tila, ennuste_aseta: pörssihinnat ja ennuste kotona (ennuste erillään julkaistuista)
+    "latauskirja",      # latauskirja_kuu, _aseta, _korjaus: laturin mittarin varttikirja, ei ohjausta
+    "porssi_kotona",    # porssi_saannot, porssi_tila: lämmityksen ja käyttöveden pörssiohjaus lasketaan ja ajetaan kotona
+    "alylataus_kotona", # alylataus_aseta ja porssi_tilan `lataus`: auton latauksen asetus ja laskenta. 🔴 EI ohjaa laturia
+    "kone_kotona",      # kone_ajastus: kodinkoneen kertakäynnistyksen hetki lasketaan kotona
     "vahti_viat",       # vahtilistan `viat`: laite, joka ei ole säännön mukaisessa tilassa tai ei vastaa
 )
 HUONEEN_VALOT_OHITA_MAX = 50   # huoneen_valot: Varttivahdin ohitettavien valojen enimmäismäärä
@@ -834,9 +839,11 @@ HALLINTA_TOIMINNOT = (
     "lammitys_aikataulu",         # {entity_id, kh, versio, voimassa_asti, jaksot[≤24]}: tilat lammitys/valmius/pois (climate), kayttovesi/pois (water_heater); ajetaan voimassa_asti (≤ 6 h) asti, sitten palautus
     "lammitys_aikataulu_poista",  # {entity_id?}: aikataulu pois ja laite takaisin talteen otettuun tilaan
     "lammitys_aikataulu_tila",    # {aikataulut: [{entity_id, kh, versio, voimassa_asti, nyt, viimeisin_virhe?, tauko_asti?, tauko_syy?, pito?: {syy: poissa|suljettu, alkaen}}]}; pito = aikataulu odottaa (Poissa tai suljettu paikka), ei komentoja
-    # ── ⚡ Pörssiohjaus kotona (porssiohjaus.py, HALLINTA 145 varattu, numeroa ei nosteta tässä haarassa) ──
+    # ── ⚡ Pörssiohjaus kotona (porssiohjaus.py; portti nimestä `porssi_kotona`, ei HALLINTA-numerosta) ──
     "porssi_saannot",             # {versio, saannot[≤40]: {entity_id, kh, tiiviste, perus_c, min_c?, max_c?, nosto_c?, lasku_c?, lasku_max_h?, halpa_raja_snt?, kallis_raja_snt?, ohita_asti?}} → {porssi: kuittaus}; tyhjä lista palauttaa ohjauksen palvelimelle
     "ennuste_aseta",              # 🔮 {tunnit: [[tunnin alku epoch s, snt sis. alv], …≤194], haettu, versio} → {ennuste: {tunteja, asti, haettu, ika_s, versio, vanhentunut}}; korvaa koko ennusteen, ei koskaan hinta()/vali()-vastauksiin
+    "alylataus_aseta",            # 🚗 {tunnus, akku_kwh, nakyma? yo|viikko, tavoite_pros?, pienin_aamu_pros?, ajo_kwh_pv?, valmis_klo?, teho_kw?, katto_kw?, soc_anturi?, varaus_pros?+varaus_aika?} | {tunnus, poista: true} → {lataus: [suunnitelma]}; ei ohjaa laturia
+    "kone_ajastus",               # 🧺 {tunnus k…, entiteetti button.*, kesto_min, maaraaika? epoch s, nimi?} → {kone_ajastus: {alku, loppu, kello, paiva, keskihinta_snt, takaraja}}; virhe ei_hintoja → palvelin ajastaa kuten ennen
     "porssi_tila",                # → {porssi: {versio, nyt, hinnat_asti, saannot: [{entity_id, tiiviste, tila ajossa|odottaa|virhe, syy?, asti?, aika}]}}
     # ── 1.49.0 (HALLINTA_VERSIO 29): ei uusia toimintoja; puhaltimen perustaso 7 vrk:n mediaani ja sammutus heti perustason +
     #    marginaalin alla (Varttivahdin tapa, korjausehdotus #197 «yrittää liian kuivaksi»); tasanne 15 min ──

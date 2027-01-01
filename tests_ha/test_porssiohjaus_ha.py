@@ -1,4 +1,4 @@
-"""⚡ Pörssiohjaus kotona oikealla HA-ytimellä (HALLINTA 145 varattu): säännöt levyltä, suunnitelma kodin hinnoista, komennot HA:n omilla palveluilla.
+"""⚡ Pörssiohjaus kotona oikealla HA-ytimellä (ominaisuus `porssi_kotona`): säännöt levyltä, suunnitelma kodin hinnoista, komennot HA:n omilla palveluilla.
 Palvelin ei ole mukana: testissä ei ole yhtään verkkokutsua."""
 import time
 from datetime import date
@@ -60,7 +60,11 @@ async def test_saannot_kotiin_suunnitelma_koko_jaksolle_ja_kuittaus(hass, freeze
     lam, p, komennot = await _koti(hass)
     assert komennot == [] and p.kuvaus()["saannot"] == []                  # ilman sääntöjä ei tehdä mitään
     k = await p.aseta({"versio": 1, "saannot": [SAANTO]})
-    assert komennot == [21.0]
+    assert komennot == [21.0] and "sitova" not in k["saannot"][0] and "hinnat" not in k   # kuittaus on kevyt, näkymä pyydetään erikseen
+    k = p.kuvaus()
+    sitova = k["saannot"][0].pop("sitova")
+    assert len(sitova) == 34 and sitova[0]["alku"] == T0 + 14 * H and sitova[0]["tavoite"] == 21.0      # kuluva tunti ja kaikki julkaistut
+    assert [h["ennuste"] for h in k["hinnat"]] == [False] * 34 and k["hinnat"][0] == {"alku": T0 + 14 * H, "snt": 6.0, "ennuste": False}
     assert k["saannot"] == [{"entity_id": EID, "tiiviste": "t1234567", "tila": "ajossa", "syy": None, "asti": T0 + 48 * H, "aika": k["saannot"][0]["aika"]}]
     assert k["hinnat_asti"] == T0 + 48 * H and lam.a.a[EID]["voimassa_asti"] == T0 + 48 * H and len(lam.a.a[EID]["jaksot"]) == 34
     assert len(hass.data[HINNAT_AVAIN].kuuntelijat) == 1                   # uusi hinta käynnistää laskennan heti
@@ -112,10 +116,25 @@ async def test_palautus_palvelimelle_ja_ilman_hintavarastoa_ei_ohjata(hass, free
     freezer.move_to("2026-12-15T12:02:00+00:00")
     lam, p, komennot = await _koti(hass)
     await p.aseta({"versio": 1, "saannot": [SAANTO]})
-    k = await p.aseta({"versio": 2, "saannot": []})                        # palvelin ottaa ohjauksen takaisin
+    k = await p.aseta({"versio": 2, "saannot": [], "palvelin_jatkaa": [EID]})   # palvelin ottaa ohjauksen takaisin
     assert k["saannot"] == [] and lam.a.a[EID]["voimassa_asti"] <= time.time() + 6 * H and komennot == [21.0]   # ei palautusta väliin
     del hass.data[HINNAT_AVAIN]
     await lam.poista(EID)
     await p.aseta({"versio": 3, "saannot": [SAANTO]})
     assert EID not in lam.a.a and p.kuvaus()["saannot"][0]["syy"] == "ei_hintoja" and p.kuvaus()["hinnat_asti"] is None
+    p.lopeta(), lam.lopeta()
+
+
+async def test_kayttajan_sammutus_poistaa_aikataulun_ja_palauttaa_laitteen_heti(hass, freezer):
+    """Katselmus 1.1.2027 (Ö2): ilman `palvelin_jatkaa`-merkintää mitään ei jää 6 tunniksi, eikä 5 min kierros tee aikataulua uudestaan."""
+    freezer.move_to("2026-12-15T12:02:00+00:00")
+    lam, p, komennot = await _koti(hass)
+    await p.aseta({"versio": 1, "saannot": [SAANTO]})
+    assert komennot == [21.0]
+    k = await p.aseta({"versio": 2, "saannot": [], "palvelin_jatkaa": []})
+    assert k["saannot"] == [] and EID not in lam.a.a and komennot == [21.0, 20.5]
+    freezer.move_to("2026-12-15T12:08:00+00:00")
+    await p.aja()
+    await lam._aja()
+    assert EID not in lam.a.a and komennot == [21.0, 20.5]
     p.lopeta(), lam.lopeta()

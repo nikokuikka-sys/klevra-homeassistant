@@ -413,12 +413,25 @@ async def _kaynnista_merkinta(hass, entry):
         hass.data[HINTA_AVAIN] = hinnat
     except Exception:  # noqa: BLE001
         _LOGGER.exception("hintavarasto ei käynnistynyt")
-    # ⚡ Pörssiohjaus kotona (porssiohjaus_ha.py, HALLINTA 145 varattu): säännöt levyltä, suunnitelma kodin hintavarastosta. Ilman sääntöjä ei tee mitään.
+    # ⚡ Pörssiohjaus kotona (porssiohjaus_ha.py, ominaisuus `porssi_kotona`): säännöt levyltä, suunnitelma kodin hintavarastosta. Ilman sääntöjä ei tee mitään.
     from .porssiohjaus_ha import PORSSI_AVAIN, PorssiHallinta
 
     porssi = PorssiHallinta(hass)
     await porssi.lataa()
     hass.data[PORSSI_AVAIN] = porssi
+    # 🚗 Auton latauksen suunnitelma ja 🧺 kodinkoneen kertakäynnistys: laskenta kotona. Ilman asetuksia eivät tee mitään. Virhe ei saa estää käynnistystä.
+    try:
+        from .alylataus_koti_ha import ALYLATAUS_AVAIN, AlylatausKoti
+        from .koneajastus_ha import KONE_AVAIN, KoneajastusKoti
+
+        alylataus = AlylatausKoti(hass)
+        await alylataus.lataa()
+        hass.data[ALYLATAUS_AVAIN] = alylataus
+        kone = KoneajastusKoti(hass, Hallinta(hass)._kone_kirjoita)
+        await kone.lataa()
+        hass.data[KONE_AVAIN] = kone
+    except Exception:  # noqa: BLE001
+        _LOGGER.exception("latauksen suunnitelma tai koneen ajastus ei käynnistynyt")
     # 🔌 HALLINTA 82: laturin älylataus kotona (lataus_aikataulu_ha.py): vanhentuneet palautetaan heti käynnistyksessä.
     from .lataus_aikataulu_ha import LATAUS_AVAIN, LatausHallinta
 

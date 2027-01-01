@@ -1,4 +1,4 @@
-"""Pörssiohjaus kotona, säännöt ilman Home Assistantia (vaihe 2, Niko 1.1.2027 klo 11.20 ja 12.14; HALLINTA 145 varattu).
+"""Pörssiohjaus kotona, säännöt ilman Home Assistantia (vaihe 2, Niko 1.1.2027 klo 11.20 ja 12.14; ominaisuus `porssi_kotona`).
 
 Tähän asti palvelin laski lämmityksen ja käyttöveden pörssisuunnitelman ja lähetti sen kotiin enintään 6 tunniksi (`lammitys_aikataulu`).
 Nyt palvelin antaa kotiin vain SÄÄNNÖN (käyttäjän asetukset) ja hinnat (hintavarasto.py); koti laskee suunnitelman itse koko julkaistulle
@@ -321,6 +321,13 @@ class Porssiohjaus:
     def asetettu(self, eid, p, nyt, virhe=None):
         self.tilat[eid] = {"tila": "virhe" if virhe else "ajossa", "syy": virhe, "asti": None if virhe else p["voimassa_asti"], "aika": nyt}
 
+    def sitova(self, eid, th, nyt):
+        """Sitova tavoite tunneittain sovelluksen näkymälle: sama suunnitelma, jota moottori ajaa. Tyhjä, kun koti ei ohjaa laitetta nyt."""
+        if (self.tilat.get(eid) or {}).get("tila") != "ajossa":
+            return []
+        p = suunnitelma(self.saannot[eid], th, nyt)
+        return [{"alku": x["alku"], "tavoite": x["tavoite"], "syy": x["syy"], "hinta_snt": None if x["hinta_snt"] is None else round(x["hinta_snt"], 3)} for x in p["tunnit"]] if p else []
+
     def kuvaus(self, nyt):
         """Kuittaus palvelimelle: palvelin lopettaa oman ohjauksensa vain laitteelle, jonka `tiiviste` on sama ja `tila` on ajossa."""
         return {"versio": self.versio, "nyt": nyt, "saannot": [
@@ -353,10 +360,19 @@ def aja(p, moottori, th, nyt, laite_fn, haettu=None):
     return toimet
 
 
-def luovuta(p, moottori, pois, nyt, katto_s=6 * TUNTI):
-    """Sääntö poistui kotoa (palvelin ottaa ohjauksen takaisin tai käyttäjä sammutti): kodin oma aikataulu lyhennetään palvelimen 6 h kattoon.
-    Palvelimen seuraava aikataulu (sama `kh`, uudempi versio) korvaa sen ilman katkoa; jos sitä ei tule, aikataulu vanhenee ja laite palaa omaan asetukseensa."""
+def luovuta(p, moottori, pois, nyt, jatkaa=(), katto_s=6 * TUNTI):
+    """Sääntö poistui kotoa. Syy ratkaisee (katselmus 1.1.2027):
+    · Palvelin ottaa ohjauksen takaisin (`jatkaa`): kodin oma aikataulu lyhennetään palvelimen 6 h kattoon, ja palvelimen seuraava aikataulu korvaa sen ilman katkoa.
+      Versio lasketaan enintään listan versioon (palvelimen kello), jotta edellä oleva kodin kello ei saa moottoria hylkäämään palvelimen aikataulua.
+    · Kaikki muu (käyttäjä sammutti, laite poistettiin tai vaihtoi kotia): aikataulu poistetaan heti ja laite palaa omaan asetukseensa. → palautustoimet."""
+    toimet = []
     for eid, kh in pois:
         r = moottori.a.get(eid)
-        if r is not None and r.get("kh") == kh:
+        if r is None or r.get("kh") != kh:
+            continue   # toisen ohjaajan aikatauluun ei kosketa
+        if eid in jatkaa:
             r["voimassa_asti"] = min(r["voimassa_asti"], nyt + katto_s)
+            r["versio"] = min(r["versio"], p.versio)
+        else:
+            toimet += moottori.poista(eid)
+    return toimet

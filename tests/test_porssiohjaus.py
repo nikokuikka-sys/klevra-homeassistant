@@ -1,4 +1,4 @@
-"""Pörssiohjaus kotona (porssiohjaus.py, HALLINTA 145 varattu). Ilman Home Assistantia: säännöt, moottori (lammitysaikataulu.py) ja valelaite.
+"""Pörssiohjaus kotona (porssiohjaus.py, ominaisuus `porssi_kotona`). Ilman Home Assistantia: säännöt, moottori (lammitysaikataulu.py) ja valelaite.
 
 Katetut tilanteet (Niko 1.1.2027): palvelin poissa 30 h, Home Assistantin uudelleenkäynnistys, kesä- ja talviaika, väärä kello, negatiiviset hinnat,
 hinnat tulevat myöhässä, Varttivahti ottaa laitteen. Jokaisella vartijalla on sabotaasi: sääntö rikotaan ja testin pitää huomata se."""
@@ -268,13 +268,13 @@ def test_palautus_palvelimelle_lyhentaa_kuuteen_tuntiin_ilman_katkoa():
     k = Koti(vartit(T0, 48), [saanto()], alku_lampo=20.5)
     k.kierros(T0 + 14 * H)
     pois = k.p.aseta(2, [])
-    P.luovuta(k.p, k.m, pois, T0 + 14 * H + 60)
+    assert P.luovuta(k.p, k.m, pois, T0 + 14 * H + 60, {EID}) == []
     k.kierros(T0 + 14 * H + 60)
     assert k.m.a[EID]["voimassa_asti"] == T0 + 20 * H + 60 and k.laitteet[EID]["temperature"] == 21.0   # ei palautusta väliin
     k.m.aseta(EID, "home_abc", int(T0 + 14 * H + 90), L.iso(T0 + 20 * H), [{"alku": L.iso(T0 + 14 * H), "tila": "lammitys", "tavoite": 21.0}], k.laitteet[EID], T0 + 14 * H + 90)
     assert k.m.a[EID]["voimassa_asti"] == T0 + 20 * H                   # palvelimen oma aikataulu korvaa kodin aikataulun
     _varttivahti(k, T0 + 15 * H)
-    P.luovuta(k.p, k.m, [(EID, "home_abc")], T0 + 15 * H)               # toisen ohjaajan aikatauluun ei kosketa
+    assert P.luovuta(k.p, k.m, [(EID, "home_abc")], T0 + 15 * H) == []               # toisen ohjaajan aikatauluun ei kosketa
     assert k.m.a[EID]["voimassa_asti"] == T0 + 18 * H
 
 
@@ -330,3 +330,39 @@ def test_alustava_nakyma_ennusteesta_ei_ohjaa_ja_julkaistu_voittaa():
     assert a and a[0]["alku"] == T0 + 24 * H and all(x["ennuste"] for x in a) and a[-1]["alku"] < T0 + 48 * H   # enintään vuorokausi julkaistun yli
     assert P.suunnitelma(saanto(), th, T0 + 14 * H)["voimassa_asti"] == T0 + 24 * H                            # sitova suunnitelma ei pitene ennusteella
     assert P.alustava(saanto(VESI), th, {t: -3.0 for t in ennuste}, T0 + 14 * H) == [] or all(x["tavoite"] >= 55 for x in P.alustava(saanto(VESI), th, ennuste, T0 + 14 * H))
+
+
+def test_kayttajan_sammutus_poistaa_aikataulun_heti_eika_koti_tee_sita_uudestaan():
+    """Katselmus 1.1.2027 (Ö1, Ö2): ilman `palvelin_jatkaa`-merkintää aikataulu ei jää 6 tunniksi."""
+    k = Koti(vartit(T0, 48), [saanto()], alku_lampo=20.5)
+    k.kierros(T0 + 14 * H)
+    assert k.laitteet[EID]["temperature"] == 21.0
+    k.m.poista(EID)
+    k.kierros(T0 + 14 * H + 300)
+    assert EID in k.m.a                                                 # pelkkä aikataulun poisto ei riitä, kun sääntö on yhä kodissa
+    toimet = P.luovuta(k.p, k.m, k.p.aseta(2, []), T0 + 14 * H + 360)
+    assert EID not in k.m.a and any(x[0] == "lampo" and x[1] == EID for x in toimet)
+    k.kierros(T0 + 14 * H + 660)
+    assert EID not in k.m.a
+
+
+def test_edella_oleva_kello_ei_esta_palvelimen_aikataulua():
+    """Kodin kello on 3 h edellä: kodin aikataulun versio on palvelimen versiota suurempi. Palautuksen jälkeen palvelimen aikataulu kelpaa."""
+    k = Koti(vartit(T0, 48), [saanto()], alku_lampo=20.5)
+    edella = T0 + 17 * H
+    k.kierros(edella)
+    palvelin = int(T0 + 14 * H)
+    P.luovuta(k.p, k.m, k.p.aseta(palvelin, []), edella, {EID})
+    k.m.aseta(EID, "home_abc", palvelin + 60, L.iso(edella + 2 * H), [{"alku": L.iso(edella - H), "tila": "lammitys", "tavoite": 21.0}], k.laitteet[EID], edella)
+    assert k.m.a[EID]["versio"] == palvelin + 60
+
+
+def test_kayttovesi_ei_alle_55_kenenkaan_aikataulusta():
+    def ajo(eid, tila, tavoite, max_t, min_t=5):
+        m = L.LammitysAikataulut()
+        m.aseta(eid, "vv_1", 1, L.iso(T0 + H), [{"alku": L.iso(T0), "tila": tila, "tavoite": tavoite}], {"min_temp": min_t, "max_temp": max_t, "hvac_modes": ["heat"]}, T0)
+        return m.a[eid]["jaksot"][0]["tavoite"]
+
+    assert ajo("water_heater.varaaja", "kayttovesi", 45, 65) == 55.0 and ajo("water_heater.varaaja", "kayttovesi", 58, 65) == 58
+    assert ajo("water_heater.varaaja", "kayttovesi", 45, 53) == 53.0     # laite ei pääse 55 °C:seen: sen oma enimmäislämpö
+    assert ajo("climate.olohuone", "lammitys", 21, 30) == 21             # huonelämpöön ei kosketa
