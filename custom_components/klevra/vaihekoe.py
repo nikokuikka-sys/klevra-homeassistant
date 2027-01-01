@@ -8,6 +8,7 @@ ja päämittarin vaiheista nähdään, minkä vaiheen lukema muuttuu joka kerta.
     turvalaite, ovi, verkkolaite, auton laturi eikä pääkytkin (`esto`); palvelin tarkistaa saman ja tietää lisäksi, mitä muu ohjaus käyttää;
   · laitteen tila tulee perässä: kytkennän vahvistusta odotetaan `VAHVISTUS_S`, eikä vanhaa tilaa tulkita käyttäjän teoksi;
   · kesto- ja kertaraja (`KERTOJA`, `KESTO_MAX_S`); keskeytys heti;
+  · 🔥 palohälytyksen aikana koe ei ala, käynnissä oleva koe loppuu heti, eikä laitteeseen kosketa; hälytyksen jälkeen laitetta ei sammuteta;
   · laite palautetaan alkutilaansa aina: lopussa, keskeytyksessä, virheessä ja aikarajalla. Alkutila kirjataan levylle ennen ensimmäistä kytkentää,
     joten laite palautetaan myös, jos Home Assistant tai lisäosa käynnistyy uudelleen kesken kokeen (`vaihekoe_ha.palauta_kesken`).
     Jos laite ei vastaa, palautusta yritetään uudelleen, kunnes merkintä vanhenee (`MERKINTA_MAX_S`); sen jälkeen käyttäjälle kerrotaan;
@@ -148,9 +149,12 @@ async def vahvista(lue_tila, nuku, kello, haluttu: str, odota_s: float = VAHVIST
         await nuku(1)
 
 
-async def yrita_palautusta(merkinta: dict, *, lue_tila, aseta, nuku, kello, seinakello, poista, ilmoita, max_s: float = MERKINTA_MAX_S) -> str:
+async def yrita_palautusta(merkinta: dict, *, lue_tila, aseta, nuku, kello, seinakello, poista, ilmoita, palo=None, tallenna=None, max_s: float = MERKINTA_MAX_S) -> str:
     """Palauttaa laitteen levylle kirjattuun alkutilaan, kun koe ei itse ehtinyt (laite tai Home Assistant oli poissa). Yrittää uudelleen
-    `PALAUTUS_VALI_S` välein. → 'palautettu' | 'vanhentunut' | 'kayttaja'.
+    `PALAUTUS_VALI_S` välein. → 'palautettu' | 'vanhentunut' | 'kayttaja' | 'palo'.
+    🔥 `palo()` → True (palohälytys päällä), False tai None (ei tiedetä). Hälytyksen aikana ja niin kauan kuin tilaa ei tiedetä laitteeseen EI kosketa.
+       Hälytys kirjataan merkintään (`tallenna`), ja sen jälkeen laitetta ei enää koskaan SAMMUTETA tämän merkinnän perusteella: paloturva on voinut
+       sytyttää valon poistumista varten. Päälle palauttaminen (alkutila päällä) on sallittu hälytyksen jälkeen.
     🔴 Merkinnällä on enimmäisikä: vanha merkintä ei enää kytke laitetta (käyttäjä on voinut valita toisin), vaan hänelle kerrotaan (`ilmoita`).
     🔴 `jatetty` = tilat, joihin koe on voinut laitteen jättää (viimeisin vahvistettu tila ja vahvistamaton komento). Jos laite on nyt muussa tilassa,
        joku muu on kytkenyt sen kokeen jälkeen (esimerkiksi Home Assistantin ollessa alhaalla): silloin EI palauteta, käyttäjän valinta voittaa."""
@@ -161,6 +165,20 @@ async def yrita_palautusta(merkinta: dict, *, lue_tila, aseta, nuku, kello, sein
             await poista()
             await ilmoita(haluttu)
             return "vanhentunut"
+        tuli = palo() if palo is not None else False
+        if tuli is not False:
+            if tuli is True and merkinta.get("palo") is not True:
+                merkinta["palo"] = True
+                if tallenna is not None:
+                    try:
+                        await tallenna(dict(merkinta))
+                    except Exception:  # noqa: BLE001 – muistissa tieto säilyy tämän ajon ajan
+                        pass
+            await nuku(PALAUTUS_VALI_S)
+            continue
+        if merkinta.get("palo") is True and haluttu == "off":
+            await poista()
+            return "palo"
         try:
             nyt = lue_tila()
             jatetty = merkinta.get("jatetty")
@@ -178,11 +196,16 @@ async def yrita_palautusta(merkinta: dict, *, lue_tila, aseta, nuku, kello, sein
         await nuku(PALAUTUS_VALI_S)
 
 
-async def aja(tila: dict, *, lue_tila, aseta, lue_vaiheet, nuku, kello, kirjaa_alkutila, poista_alkutila, kirjaa_jatetty=None, suure="virta", akku=None, tuotanto=False) -> dict:
+async def aja(tila: dict, *, lue_tila, aseta, lue_vaiheet, nuku, kello, kirjaa_alkutila, poista_alkutila, kirjaa_jatetty=None, palo=None, kirjaa_palo=None, suure="virta", akku=None, tuotanto=False) -> dict:
     """Koko koe. `tila` on jaettu sanakirja, jota tilakysely lukee ja keskeytys muuttaa (`tila["keskeyta"] = True`).
     `lue_tila()` → 'on' | 'off' | muu, `aseta(paalla: bool)` kytkee laitteen, `lue_vaiheet()` → [L1, L2, L3] watteina tai None, `nuku(s)`, `kello()` sekunteina.
     `kirjaa_alkutila(paalla)` tallentaa alkutilan ennen ensimmäistä kytkentää ja `poista_alkutila()` poistaa sen, kun laite on palautettu.
-    `kirjaa_jatetty([tilat])` tallentaa levylle, mihin tiloihin koe on voinut laitteen jättää (ks. `yrita_palautusta`)."""
+    `kirjaa_jatetty([tilat])` tallentaa levylle, mihin tiloihin koe on voinut laitteen jättää (ks. `yrita_palautusta`).
+    🔥 `palo()` → True, kun kodissa on palohälytys (None = ei tiedetä, käsitellään hälytyksenä). Koe loppuu heti eikä laitteeseen kosketa: ei kytkentää
+       eikä palautusta. Alkutila jää levylle merkinnällä `palo` (`kirjaa_palo()`), ja palautuksen hoitaa `yrita_palautusta` hälytyksen jälkeen."""
+    def tuli():
+        return palo is not None and palo() is not False
+
     async def jatetty(*tilat):
         if kirjaa_jatetty is not None:
             await kirjaa_jatetty(sorted(set(tilat)))
@@ -200,6 +223,9 @@ async def aja(tila: dict, *, lue_tila, aseta, lue_vaiheet, nuku, kello, kirjaa_a
     try:
         while True:
             t = kello() - alku
+            if tuli():
+                syy = "palohalytys"
+                break
             if tila.get("keskeyta"):
                 syy = "kayttaja"
                 break
@@ -239,7 +265,16 @@ async def aja(tila: dict, *, lue_tila, aseta, lue_vaiheet, nuku, kello, kirjaa_a
     # Palautus alkutilaan. 🔴 `palautettu` on tosi vain, kun laitteen tila on LUETTU alkutilaksi komennon jälkeen (kahdesti peräkkäin).
     # Jos joku muu käytti laitetta, siihen ei kosketa: käyttäjän valinta voittaa.
     palautettu = True
-    if koskettu and syy == "laitetta_kaytettiin":
+    if koskettu and (syy == "palohalytys" or tuli()):
+        # 🔥 Hälytyksen aikana laitteeseen ei kosketa: paloturva on voinut sytyttää valon, eikä koe saa sammuttaa sitä. Merkintä jää levylle.
+        try:
+            if kirjaa_palo is not None:
+                await kirjaa_palo()
+        except Exception:  # noqa: BLE001
+            pass
+        palautettu = lue_tila() == alkutila
+        tila["palautus"] = "palo"
+    elif koskettu and syy == "laitetta_kaytettiin":
         palautettu = lue_tila() == alkutila
         await poista_alkutila()
     elif koskettu:

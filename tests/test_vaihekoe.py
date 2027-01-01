@@ -33,6 +33,7 @@ class Maailma:
         self.t, self.paalla, self.osuudet, self.teho, self.hairio, self.kaatuu = 0.0, paalla, osuudet, teho, hairio, kaatuu
         self.tila, self.kutsut, self.levy, self.saatavilla = {}, [], None, True
         self.viive, self.tottelee, self.nakyva, self.tulossa = viive, tottelee, paalla, []
+        self.palo, self.palomerkinta = False, 0
 
     def lue_tila(self):
         return ("on" if self.nakyva else "off") if self.saatavilla else "unavailable"
@@ -72,7 +73,10 @@ class Maailma:
 
     def aja(self, **lisa):
         return asyncio.run(K.aja(self.tila, lue_tila=self.lue_tila, aseta=self.aseta, lue_vaiheet=self.lue_vaiheet, nuku=self.nuku, kello=lambda: self.t,
-                                 kirjaa_alkutila=self.kirjaa, poista_alkutila=self.poista, **{"suure": "teho", **lisa}))
+                                 kirjaa_alkutila=self.kirjaa, poista_alkutila=self.poista, **{"suure": "teho", "palo": lambda: self.palo, "kirjaa_palo": self.kirjaa_palo, **lisa}))
+
+    async def kirjaa_palo(self):
+        self.palomerkinta += 1
 
 
 def test_koe_tunnistaa_vaiheen_ja_palauttaa_laitteen():
@@ -229,6 +233,84 @@ def test_koe_kirjaa_levylle_mihin_tilaan_laite_on_voitu_jattaa():
     # viiveellinen laite: vahvistus tulee myöhemmin, ja siihen asti kumpikin tila on kirjattu
     kirjaukset.clear(); m = Maailma(viive=6); m.aja(kirjaa_jatetty=kirjaa)
     assert kirjaukset[0][1] == ("off", "on") and kirjaukset[1][0] >= 36 and kirjaukset[1][1] == ("on",)
+
+
+# ── K1 (lisäosan 1.189.0 katselmus): palohälytys ──
+
+def test_palohalytys_kesken_kokeen_lopettaa_heti_eika_laitteeseen_kosketa():
+    """Ennen: paloturva sytytti valon, koe sammutti sen seuraavalla kytkennällä ja jätti sammuksiin."""
+    def syttyy(m):
+        if m.t >= 40:
+            m.palo = True
+    m = Maailma(hairio=syttyy)                       # t = 40: koe on kytkenyt laitteen päälle (alkutila pois)
+    r = m.aja()
+    assert (r["tila"], r["syy"], r["palautus"]) == ("epaonnistui", "palohalytys", "palo") and m.t <= 42
+    assert m.kutsut == [(30, True)] and m.paalla is True and m.levy is False and m.palomerkinta == 1 and r["palautettu"] is False   # ei sammutusta, merkintä jää levylle
+
+    def paloturva_sytyttaa(m):
+        if m.t >= 60 and not m.palo:                 # koe on sammuttanut laitteen (pois-vaihe); hälytys alkaa ja paloturva sytyttää valon
+            m.palo = True
+            m.kayttaja(True)
+    m = Maailma(hairio=paloturva_sytyttaa)
+    r = m.aja()
+    assert r["syy"] == "palohalytys" and [k[1] for k in m.kutsut] == [True, False] and m.paalla is True and m.levy is False
+
+
+def test_palohalytys_kokeen_lopussa_ei_palauteta_alkutilaa():
+    def syttyy(m):
+        if m.t >= 209:                               # kaikki kytkennät tehty, hälytys alkaa juuri ennen palautusta
+            m.palo = True
+            m.kayttaja(True)
+    m = Maailma(hairio=syttyy)
+    r = m.aja()
+    assert m.paalla is True and [k[1] for k in m.kutsut] == [True, False] * 4 and r["palautus"] == "palo" and m.levy is False
+    m = Maailma()                                    # tilaa ei tiedetä (paloturva lataamatta): sama kuin hälytys
+    r = m.aja(palo=lambda: None)
+    assert r["syy"] == "palohalytys" and m.kutsut == []
+
+
+def test_halytys_joka_alkaa_juuri_kun_koe_kaatuu_ei_palauteta():
+    def kaatuu(m):
+        if m.t >= 50:                                # toinen kytkentä kaatuu, ja samalla hetkellä alkaa hälytys
+            m.palo = True
+            return True
+        return False
+    m = Maailma(kaatuu=kaatuu)
+    r = m.aja()
+    assert r["tila"] == "epaonnistui" and r["palautus"] == "palo" and len(m.kutsut) == 2 and m.paalla is True and m.levy is False and m.palomerkinta == 1
+
+
+def test_palautus_odottaa_halytyksen_loppua_eika_sammuta_sen_jalkeen():
+    tallennettu = []
+
+    async def tallenna(d):
+        tallennettu.append(dict(d))
+
+    def loppuu(m):
+        m.palo = m.t < 300
+    m = Maailma(paalla=True, hairio=loppuu)          # alkutila pois, laite päällä (paloturva tai koe), hälytys päällä 5 min
+    m.palo = True
+    p = Palautus(m); p.merkinta["jatetty"] = ["on"]
+    assert p.aja(palo=lambda: m.palo, tallenna=tallenna) == "palo"
+    assert m.kutsut == [] and m.paalla is True and m.levy is None and m.t >= 300 and tallennettu and tallennettu[0]["palo"] is True and p.ilmoitettu == []
+    # alkutila PÄÄLLÄ ja laite jäi pois: hälytyksen jälkeen sen saa sytyttää takaisin, mutta ei hälytyksen aikana
+    m = Maailma(paalla=False, hairio=loppuu); m.palo = True
+    p = Palautus(m); p.merkinta.update(paalla=True, jatetty=["off"])
+    assert p.aja(palo=lambda: m.palo, tallenna=tallenna) == "palautettu" and m.kutsut and m.kutsut[0][0] >= 300 and m.paalla is True
+    # merkintä, jossa hälytys on jo kirjattu (uudelleenkäynnistyksen jälkeen): ei sammuteta, vaikka hälytys on ohi
+    m = Maailma(paalla=True)
+    p = Palautus(m); p.merkinta.update(palo=True, jatetty=["on"])
+    assert p.aja(palo=lambda: False) == "palo" and m.kutsut == [] and m.paalla is True
+    # ilman hälytystä sama merkintä palautetaan kuten ennenkin
+    m = Maailma(paalla=True)
+    p = Palautus(m); p.merkinta["jatetty"] = ["on"]
+    assert p.aja(palo=lambda: False) == "palautettu" and m.paalla is False
+
+
+def test_palautus_ei_koske_laitteeseen_kun_palon_tilaa_ei_tiedeta():
+    m = Maailma(paalla=True)
+    p = Palautus(m); p.merkinta["jatetty"] = ["on"]
+    assert p.aja(palo=lambda: None) == "vanhentunut" and m.kutsut == [] and m.paalla is True and p.ilmoitettu == ["off"]   # odottaa, kunnes merkintä vanhenee; sitten kerrotaan
 
 
 class Palautus:
@@ -419,9 +501,27 @@ class Levy:
         self.data, self.poistettu = None, True
 
 
+class Suoja:
+    """Keksitty suojattujen luettelo: `kielletyt` ovat käyttäjän suojaamia."""
+
+    def __init__(self):
+        self.laitteet, self.kielletyt = {}, set()
+
+    def estetty(self, eid, palvelu, _nahty=()):
+        return eid in self.kielletyt
+
+
+def oletusdata(hass):
+    """Mitä lisäosan käynnistys lataa aina: suojatut, kuormanhallinta, laturin älylataus, huonelämmitys ja paloturva."""
+    ns = types.SimpleNamespace
+    return {"klevra_suojatut": Suoja(), "klevra_kuorma": ns(k=ns(talteen=lambda: {})), "klevra_lataus": ns(a=ns(talteen=lambda: {})),
+            "klevra_huonelammitys": ns(d={"asetukset": {}, "anturit": {}, "huoneet": []}), "klevra_paloturva": ns(p=ns(aktiivinen=False))}
+
+
 class Hass:
     def __init__(self, tilat):
-        self.tilat, self.data, self.kutsut, self.ilmoitukset = tilat, {}, [], []
+        self.tilat, self.kutsut, self.ilmoitukset = tilat, [], []
+        self.data = oletusdata(self)
         self.states = types.SimpleNamespace(get=lambda e: self.tilat.get(e))
         self.services = types.SimpleNamespace(async_call=self._kutsu)
 
@@ -502,6 +602,117 @@ def test_kuorma_laitetiedot_ja_muu_ohjaaja():
     # 🔴 tarkistus kaatuu → koetta ei tehdä
     h.config_entries = types.SimpleNamespace(async_entries=lambda alue: (_ for _ in ()).throw(RuntimeError("x")))
     assert H.muu_ohjaaja(h, "switch.kahvi") == "tarkistus_epaonnistui" and H.tarkista(h, p)[0] == "laite_kielletty"
+
+
+def test_k1_koe_ei_ala_palohalytyksen_aikana():
+    h = Hass({**VAIHEET, "switch.kahvi": Tila("off", friendly_name="Kahvinkeitin")})
+    p = {**PYYNTO, "aika": _time.time()}
+    assert H.tarkista(h, p)[0] is None and H.palo(h) is False
+    h.data["klevra_paloturva"].p.aktiivinen = True
+    assert H.palo(h) is True and H.tarkista(h, p) == ("palohalytys", {})
+    h.data["klevra_paloturva"].p.aktiivinen = False
+    h.data["klevra_puhaltimet"] = types.SimpleNamespace(palotauko=True)          # sama ehto kuin taloasetus_ha._ei_paloa
+    assert H.palo(h) is True and H.tarkista(h, p)[0] == "palohalytys"
+    h.data["klevra_puhaltimet"].palotauko = False
+    assert H.tarkista(h, p)[0] is None
+    h.data.pop("klevra_paloturva")                                               # paloturvaa ei ole ladattu: ei tiedetä → ei aloiteta
+    assert H.palo(h) is None and H.tarkista(h, p)[0] == "palohalytys"
+    lahde = (JUURI / "taloasetus_ha.py").read_text(encoding="utf-8")
+    assert 'getattr(getattr(d.get("klevra_paloturva"), "p", None), "aktiivinen", False) or getattr(d.get("klevra_puhaltimet"), "palotauko", False)' in lahde   # ehto on yhä sama siellä
+
+
+def test_k1_uudelleenkaynnistyksen_jalkeen_ei_sammuteta_palon_aikana_eika_sen_jalkeen():
+    # hälytys on päällä käynnistyessä: laitteeseen ei kosketa ennen kuin se loppuu, eikä sen jälkeenkään sammuteta
+    def loppuu(h, n):
+        if n == 6:
+            h.data["klevra_paloturva"].p.aktiivinen = False
+    h, l = Hass({"light.olo": Tila("on")}), Levy({**_m("light.olo", False), "jatetty": ["on"]})
+    h.data["klevra_paloturva"].p.aktiivinen = True
+    H._varasto = lambda _h: l
+    n = {"unia": 0}
+
+    async def nuku(s):
+        n["unia"] += 1
+        loppuu(h, n["unia"])
+        assert n["unia"] < 500
+    assert asyncio.run(H.palauta_kesken(h, odota=nuku)) is True
+    assert h.kutsut == [] and h.tilat["light.olo"].state == "on" and l.poistettu and n["unia"] >= 6
+    # merkintä, johon hälytys kirjattiin ennen uudelleenkäynnistystä: hälytys on jo ohi, silti ei sammuteta
+    ok, h, l = _palauta({"light.olo": Tila("on")}, {**_m("light.olo", False), "jatetty": ["on"], "palo": True})
+    assert ok is True and h.kutsut == [] and l.poistettu
+    # ilman hälytystä sama merkintä sammuttaa laitteen kuten ennenkin
+    ok, h, l = _palauta({"light.olo": Tila("on")}, {**_m("light.olo", False), "jatetty": ["on"]})
+    assert h.kutsut == [("homeassistant", "turn_off", "light.olo", True)]
+    # paloturvaa ei ole ladattu: ei kosketa (merkintä vanhenee aikanaan)
+    h, l = Hass({"light.olo": Tila("on")}), Levy({**_m("light.olo", False, ika=K.MERKINTA_MAX_S - 1), "jatetty": ["on"]})
+    h.data.pop("klevra_paloturva")
+    H._varasto = lambda _h: l
+    k = {"n": 0}
+
+    async def nuku2(s):
+        k["n"] += 1
+        if k["n"] == 3:
+            l.data = None                     # testi ei odota puolta tuntia: merkintä vanhenee seuraavalla kierroksella
+            raise asyncio.CancelledError()
+    try:
+        asyncio.run(H.palauta_kesken(h, odota=nuku2))
+    except BaseException:  # noqa: BLE001
+        pass
+    assert h.kutsut == []
+
+
+def test_k2a_koti_tarkistaa_itse_suojatut_ja_ohjatut():
+    h = Hass({**VAIHEET, "switch.kahvi": Tila("off", friendly_name="Kahvinkeitin"), "light.olo": Tila("off", friendly_name="Olohuone")})
+    p = {**PYYNTO, "aika": _time.time()}
+    assert H.muu_ohjaaja(h, "switch.kahvi") is None and H.tarkista(h, p)[0] is None
+    # käyttäjän suojaama laite
+    h.data["klevra_suojatut"].kielletyt.add("switch.kahvi")
+    assert H.muu_ohjaaja(h, "switch.kahvi") == "suojattu" and H.tarkista(h, p) == ("laite_kielletty", {"esto": "ohjauksessa", "ohjaaja": "suojattu"}) and H.muu_ohjaaja(h, "light.olo") is None
+    h.data["klevra_suojatut"].kielletyt.clear()
+    # kuormanhallinta, laturin älylataus ja huonelämmitys
+    ns = types.SimpleNamespace
+    h.data["klevra_kuorma"] = ns(k=ns(talteen=lambda: {"sensor.virta": {"kytkin": "switch.kahvi"}}))
+    assert H.muu_ohjaaja(h, "switch.kahvi") == "kuormanhallinta" and H.tarkista(h, p)[1] == {"esto": "ohjauksessa", "ohjaaja": "kuormanhallinta"}
+    h.data["klevra_kuorma"] = ns(k=ns(talteen=lambda: {}))
+    h.data["klevra_lataus"] = ns(a=ns(talteen=lambda: {"x": {"releet": ["switch.kahvi"]}}))
+    assert H.muu_ohjaaja(h, "switch.kahvi") == "alylataus"
+    h.data["klevra_lataus"] = ns(a=ns(talteen=lambda: {}))
+    h.data["klevra_huonelammitys"] = ns(d={"asetukset": {"Olohuone": {"rele": "switch.kahvi"}}, "anturit": {}, "huoneet": ["Olohuone"]})
+    assert H.muu_ohjaaja(h, "switch.kahvi") == "huonelammitys" and H.muu_ohjaaja(h, "light.olo") is None
+    h.data["klevra_huonelammitys"] = ns(d={"asetukset": {}, "anturit": {}, "huoneet": []})
+    assert H.muu_ohjaaja(h, "switch.kahvi") is None
+    # 🔴 jos jotakin ei voi lukea, koetta ei tehdä
+    for avain, _kentta in H.PAKOLLISET:
+        talteen = h.data.pop(avain)
+        assert H.muu_ohjaaja(h, "switch.kahvi") == "tarkistus_epaonnistui" and H.tarkista(h, p) == ("laite_kielletty", {"esto": "ohjauksessa", "ohjaaja": "tarkistus_epaonnistui"}), avain
+        h.data[avain] = talteen
+    assert [a for a, _ in H.PAKOLLISET] == ["klevra_suojatut", "klevra_kuorma", "klevra_lataus", "klevra_huonelammitys"]
+    h.data["klevra_kuorma"] = ns(k=None)
+    assert H.muu_ohjaaja(h, "switch.kahvi") == "tarkistus_epaonnistui"
+    h.data["klevra_kuorma"] = ns(k=ns(talteen=lambda: (_ for _ in ()).throw(RuntimeError("x"))))
+    assert H.muu_ohjaaja(h, "switch.kahvi") == "tarkistus_epaonnistui"
+    h.data["klevra_kuorma"] = ns(k=ns(talteen=lambda: {}))
+    h.data["klevra_suojatut"].estetty = lambda *a: (_ for _ in ()).throw(RuntimeError("x"))
+    assert H.muu_ohjaaja(h, "switch.kahvi") == "tarkistus_epaonnistui"
+
+
+def test_k2a_kytkenta_kulkee_suojattujen_kautta():
+    S = sys.modules["klevra_vk.suojatut"]
+    h = Hass({"switch.kahvi": Tila("off"), "light.olo": Tila("off")})
+    asyncio.run(H._aseta(h, "light.olo", True))
+    assert h.kutsut == [("homeassistant", "turn_on", "light.olo", True)]
+    su = h.data["klevra_suojatut"]                       # käyttäjä on suojannut laitteen: oikea suojatut.kutsu ei päästä kytkentää läpi
+    su.laitteet, su.kielletyt = {"switch.kahvi": S.KODINKONE}, {"switch.kahvi"}
+    for paalle in (False, True):
+        try:
+            asyncio.run(H._aseta(h, "switch.kahvi", paalle))
+            raise AssertionError("suojattu laite kytkettiin")
+        except S.SuojattuVirhe:
+            pass
+    asyncio.run(H._aseta(h, "light.olo", False))         # muu laite kytkeytyy yhä
+    assert h.kutsut == [("homeassistant", "turn_on", "light.olo", True), ("homeassistant", "turn_off", "light.olo", True)]
+    lahde = (JUURI / "vaihekoe_ha.py").read_text(encoding="utf-8")
+    assert 'async_call("homeassistant"' not in lahde and "suojattu_kutsu(hass, \"homeassistant\"" in lahde      # ei suoraa palvelukutsua laitteelle
 
 
 def test_tila_ja_keskeytys():
