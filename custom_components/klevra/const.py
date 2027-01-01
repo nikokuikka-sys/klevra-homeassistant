@@ -279,8 +279,12 @@ OMINAISUUDET = (
     "polestar",         # auton kuusi tietoa peitettyinä, ei ohjausta; integraatio HACS_KATALOGIssa (autotiedot.py)
     "porssi_kotona",    # porssi_saannot, porssi_tila: lämmityksen ja käyttöveden pörssiohjaus lasketaan ja ajetaan kotona
     "alylataus_kotona", # alylataus_aseta ja porssi_tilan `lataus`: auton latauksen asetus ja laskenta. 🔴 EI ohjaa laturia
-    # 🔴 `kone_kotona` (kone_ajastus) EI ole tässä julkaisussa nimenä: katselmuksen K1 (kodinkone voi käynnistyä poistetun ajastuksen jälkeen) on korjaamatta.
-    #    Palvelin ei siis avaa toimintoa tälle versiolle. Nimi lisätään vasta korjatun version mukana.
+    # ── 1.189.0 ──
+    "kone_kotona",      # kone_ajastus: kodinkoneen kertakäynnistyksen hetki lasketaan kotona; siirto vain ennallaan olevaan automaatioon ja käyttäjän luvalla
+    "ehdotus_vahti",    # talo_asetus `vahti`: koti seuraa tuloilman muutosta vuorokauden ja palauttaa entisen asetuksen itse; toiminto ehdotus_vahti kertoo tilan
+    "vaihekoe",         # vaihe_koe, _tila, _keskeyta: ohjattu koe «Tunnista vaihe» (vaihekoe.py); palvelimella lisäksi oma lippunsa
+    "ajokirja_paivaraha",   # ajokirja_paivarahat, ajokirja_paivaraha_vastaa: päivärahaehdotus ajokirjan ajoista (paivaraha.py)
+    "ajokirja",         # ajokirja_aseta, _tila, _kayttoon, _kuu, _merkitse, _lukitse, _poista, _paikat_kielto: matkamittarin lukemat kotona (varattu numero 144)
 )
 HUONEEN_VALOT_OHITA_MAX = 50   # huoneen_valot: Varttivahdin ohitettavien valojen enimmäismäärä
 # 1.125.0 (Home 4 #200): LK-diagnoosi vaihe D, rakenteen muoto ja nova-alustan kokeet (vain HTTP-koodit ja muoto).
@@ -490,6 +494,12 @@ HUONEEN_VALOT_OHITA_MAX = 50   # huoneen_valot: Varttivahdin ohitettavien valoje
 # 1.186.0 (31.12.2026, HALLINTA 138 ennallaan, palvelin tunnistaa toiminnon lisäosan versiosta). `talo_asetus` (vain omistaja): Valloxin tuloilman tavoite
 # (Kotona, Poissa, Tehostus), suodattimen vaihtopäivä ja ViCaren käyttöveden tavoite (55–60 °C). Kirjoitus luetaan takaisin laitteelta, enintään
 # 4 muutosta vuorokaudessa kohdetta kohden. Jos kone palauttaa vanhan suodatinpäivän (sähkö katkesi heti kuittauksen jälkeen), se kirjoitetaan uudelleen 10 min kuluttua.
+# 1.189.0 (1.1.2027, HALLINTA 138 ennallaan, uudet nimet `ominaisuudet`-luettelossa: kone_kotona, ehdotus_vahti, vaihekoe, ajokirja, ajokirja_paivaraha).
+#   · Kodinkoneen ajastus kotona: käynnistyshetki siirtyy halvempaan vain käyttäjän luvalla ja vain automaatioon, jota ei ole muutettu.
+#   · Käyttövesi: tavoite laitteen omaan maksimiin, alle 55 °C:n varaajaa ei ohjata, ja syy kerrotaan.
+#   · Ajokirja kotona: matkamittarin lukemista ajot, työajojen merkintä ja päivärahaehdotus. Oletuksena pois, auton omistaja ottaa käyttöön.
+#   · Ehdotuksen vahti: kun tuloilman tavoitetta muutetaan ehdotuksesta, koti seuraa vuorokauden ja palauttaa entisen asetuksen itse, jos huoneet viilenevät.
+#   · Ohjattu koe «Tunnista vaihe» (vaihekoe): vain käyttäjän painalluksesta, vain valolle tai itse merkitylle pistorasialle. Kieltolistalla myös hautomakone, verkkolevy ja puhelin.
 # 1.188.0 (1.1.2027, HALLINTA 138 ennallaan, uudet nimet `ominaisuudet`-luettelossa: latauskirja, hintavarasto, polestar, porssi_kotona, alylataus_kotona).
 #   · Latauskirja: laturin mittarin varttikirja kotona, myös takautuvasti Home Assistantin tuntitilastoista ja releen omista tunneista.
 #   · Hintavarasto: pörssin varttihinnat kotona latauskirjalle, pörssiohjaukselle ja älylataukselle.
@@ -509,7 +519,7 @@ HUONEEN_VALOT_OHITA_MAX = 50   # huoneen_valot: Varttivahdin ohitettavien valoje
 #   · Kuormanhallinta: laturi, joka ei lataa, ei ole mittausvika, vaikka sen viimeinen nolla on vanha. Virta pysyy pienimpänä, kunnes laturi raportoi.
 #   · Vahdit: lista kertoo laitteen, joka ei totellut automaatiota tai ei vastaa (`viat`).
 #   · Huonelämmitys, vaihe 1: huoneiden lämmöt ja palaute «Miltä tuntuu?». Näyttää ja ehdottaa, ei ohjaa yhtään laitetta.
-LISAOSA_VERSIO = "1.188.0"
+LISAOSA_VERSIO = "1.189.0"
 #    HALLINTA 82 (Home 7, Home 1 18.12.2026; versionumero annetaan julkaisussa): lataus_aikataulu – laturin älylataus kotona
 #    (Shelly EVE01 HA:n kautta): virtaraja (number.*, A) ja latauskytkin (switch.*, SAMA laite) jaksoittain, enintään 6 h, palautus ja käsin-ohitus 2 h.
 #    HALLINTA 83 (Home 9, Home 1 18.12.2026; versionumero annetaan julkaisussa): ilmanvaihto_profiili – Valloxin profiili ajastimella (vallox.set_profile).
@@ -562,6 +572,7 @@ HALLINTA_TOIMINNOT = (
     "ilmanvaihto_profiili",     # {entiteetti: fan.* (vallox), profiili: home|away|boost|fireplace|extra|auto, minuutit 1–65534 TAI ei_rajaa: true (vain boost/fireplace/extra)} → vallox.set_profile
     # ── 🌡 1.186.0 (Niko 31.12.2026): talon laitteiden asetus napista tai ehdotuksesta (taloasetus.py). Ei nosta HALLINTA-numeroa ──
     "talo_asetus",              # {kohde: iv_tuloilma_koti|iv_tuloilma_poissa|iv_tuloilma_tehostus|iv_suodatin_vaihdettu|lp_kayttovesi, arvo: °C (tuloilma 15–20, palautus 10–25; käyttövesi 55–60) | VVVV-KK-PP (≤ 30 vrk taakse), nyt: arvo jonka käyttäjä näki (suodattimelle ei pakollinen), palautus?} → {kohde, ennen, nyt (null = laite ei vastannut takaisinlukuun), vahvistettu, muuttui}; Hylatty(kohde_ei_kelpaa, arvo_ei_kelpaa, arvo_muuttunut {nyt}, laitetta_ei_loydy, useita_laitteita, laite_ei_vastaa, palohalytys, raja_taynna, vain_omistaja)
+    "ehdotus_vahti",            # {} → {ehdotus_vahti: {vahdit: [{id, kohde, tila: kaynnissa|kunnossa|palautettu|oma_muutos|ei_tietoa|ei_palautunut, syy, ennen_c, nyt_c, tunteja, huone_c}]}}; vain luku
     # ── 🔌 HALLINTA 82 (Home 7, Niko 18.12.2026 Shelly EVE01) ──
     "lataus_aikataulu",         # 🔌 kytkinlaturi (Home 1 20.12.2026, versio annetaan julkaisussa: 1.140.0 / HALLINTA 107): {tyyppi: "kytkin", kytkin_entity, kh, versio, voimassa_asti, jaksot[]: {alku, loppu}, min_vaihto_s? (≥ 900)} ilman virta_entity:ä – vain on/off, jakso ja tauko ≥ 15 min, tuntematon tila → ei komentoja. Muuten: {virta_entity: number.*, kytkin_entity: switch.* (sama laite), kh, versio, voimassa_asti, jaksot[≤24]: {alku, loppu, ampeerit}}: ajetaan voimassa_asti (≤ 6 h) asti, sitten palautus
     "lataus_aikataulu_poista",  # {virta_entity? | kytkin_entity?}: aikataulu pois ja laturi takaisin talteen otettuun tilaan (kytkinlaturi: kytkimen tunnuksella)
@@ -860,7 +871,8 @@ HALLINTA_TOIMINNOT = (
     "porssi_saannot",             # {versio, saannot[≤40]: {entity_id, kh, tiiviste, perus_c, min_c?, max_c?, nosto_c?, lasku_c?, lasku_max_h?, halpa_raja_snt?, kallis_raja_snt?, ohita_asti?}} → {porssi: kuittaus}; tyhjä lista palauttaa ohjauksen palvelimelle
     "ennuste_aseta",              # 🔮 {tunnit: [[tunnin alku epoch s, snt sis. alv], …≤194], haettu, versio} → {ennuste: {tunteja, asti, haettu, ika_s, versio, vanhentunut}}; korvaa koko ennusteen, ei koskaan hinta()/vali()-vastauksiin
     "alylataus_aseta",            # 🚗 {tunnus, akku_kwh, nakyma? yo|viikko, tavoite_pros?, pienin_aamu_pros?, ajo_kwh_pv?, valmis_klo?, teho_kw?, katto_kw?, soc_anturi?, varaus_pros?+varaus_aika?} | {tunnus, poista: true} → {lataus: [suunnitelma]}; ei ohjaa laturia
-    "kone_ajastus",               # 🧺 {tunnus k…, entiteetti button.*, kesto_min, maaraaika? epoch s, nimi?} → {kone_ajastus: {alku, loppu, kello, paiva, keskihinta_snt, takaraja}}; virhe ei_hintoja → palvelin ajastaa kuten ennen
+    "kone_ajastus",               # 🧺 {tunnus k…, entiteetti button.*, kesto_min, maaraaika? epoch s, siirto_max_min? (puuttuu = 0 = ei siirretä), siirto_maaraaikaan? true, nimi?} → {kone_ajastus: {alku, loppu, kello, paiva, keskihinta_snt, takaraja}}; virhe ei_hintoja → palvelin ajastaa kuten ennen
+    "kone_ajastus_tila",          # 🧺 {tunnus} → {kone_ajastus: null | {tunnus, kello, paiva, voi_siirtya, siirto_max_min, maaraaika epoch s|null, siirto: null | {vanha, uusi, snt}}}; vain luku
     "porssi_tila",                # → {porssi: {versio, nyt, hinnat_asti, saannot: [{entity_id, tiiviste, tila ajossa|odottaa|virhe, syy?, asti?, aika}]}}
     # ── 1.49.0 (HALLINTA_VERSIO 29): ei uusia toimintoja; puhaltimen perustaso 7 vrk:n mediaani ja sammutus heti perustason +
     #    marginaalin alla (Varttivahdin tapa, korjausehdotus #197 «yrittää liian kuivaksi»); tasanne 15 min ──
@@ -877,7 +889,12 @@ HALLINTA_TOIMINNOT = (
     "paikka_tila_aseta",   # {tila: suljettu|kaytossa, ylla_c: °C|null (rajataan ≥ 5), versio ≥ 1} → {hyvaksytty, tila, ylla_c, versio, alustettu}; HALLINTA 104; suljettu paikka omistaa lämmön
     "paikka_tila",         # {} → {tila, ylla_c, versio, alustettu} (vain luku; palvelin lukee ja lähettää uudelleen, jos ei alustettu)
     "lampopiiri_aseta",    # {id, rele (switch.*), anturi (sensor.*), toimilaji nc|no, kaytossa, tila, tavoite_c (5–35), hystereesi_c, min_paalla_s, min_pois_s, vika {anturi_vanhenee_s, tila pois|sykli, sykli_paalla_s, sykli_pois_s}} tai {id, poista: true}; lisäksi lopetukset? [{rele, vapaa true|false|null}]: vapautuvan releen lämmitys pois vain luvalla true, vastaus `lopetukset` {rele: valmis|kesken|odottaa_lupaa}; HALLINTA 117
-    "vaihe_analyysi",      # {vaiheet: [L1, L2, L3 (sensor.*, A)], paivia ≤ 10, poissulje?} → {laitteet, kuormitus, ehdotukset} (vain luku; HALLINTA 99)
+    "vaihe_analyysi",      # {vaiheet: [L1, L2, L3 (sensor.*, A tai W)], paivia ≤ 10, poissulje?, akku?, tuotanto?} → {versio: 2, laitteet, kuormitus, paivat, ehdotukset} (vain luku; HALLINTA 99, tulos versio 2)
+    # ── Ohjattu koe «Tunnista vaihe» (vaihekoe.py). 🔴 EI nosta HALLINTA_VERSIOta: palvelin tunnistaa kokeen nimestä «vaihekoe» (OMINAISUUDET).
+    #    Koe ajetaan kotona: laite palautetaan ilman palvelintakin ──
+    "vaihe_koe",           # {entiteetti (switch.*|light.*|input_boolean.*), vaiheet, koe_id, paalla_vahvistettu?, akku?, tuotanto?} → {koe_id, tila: kaynnissa, kesto_s}; palaa heti, laite palautetaan aina
+    "vaihe_koe_tila",      # {koe_id} → {tila, kerta, portaat, tulos, palautettu, syy} (vain luku)
+    "vaihe_koe_keskeyta",  # {koe_id} → sama; koe loppuu seuraavalla sekunnilla ja laite palautetaan
     # ── 1.47.0 (HALLINTA_VERSIO 28): puhaltimen hiljainen aika (hiljainen_alku/_loppu minuutteina), korjausehdotus #179 ──
     # ── 1.46.1 (HALLINTA_VERSIO 28): kaikki_valot_pois kohdistuu vain oikeisiin valoihin (ei entity_categorya, ei
     #    piilotettuja, ei valoryhmiä) — ei HA:n «all» (sammuttaisi laitteiden merkkivalot) [Niko «erottele tekniikan valoista»] ──
@@ -964,6 +981,17 @@ HALLINTA_TOIMINNOT = (
     "kaiuttimet_asetukset",  # {sauna_kaikkiin?, hiljaiset?: {alku, loppu}|null, tapahtumat?: [avain], 1.170.0: kuulutuskieli?: fi|sv|da|nb|en, kuulutustaso?: 10–100|null, soittimet?: {tunnus|media_player: {kuulutukset?, ero?: −20…20}}, katselun_aikana?, hereilla_laturissa?} → {asetukset}
     # ── 🧖 Milloin sauna on lämmin (Niko 28.12.2026, saunaoppi_ha.py; HALLINTA 138 ennallaan, palvelin tunnistaa versiosta 1.171.0). Ei ohjaa kiuasta. ──
     "sauna_tila",          # {} → {sauna: {asetukset, nyt, mittarit, automaatiot, kerrat, vuorot, ehdotus}}; vain luku
+    # ── 🚗📒 HALLINTA 144 (varattu, Niko 1.1.2027): ajokirja – auton matkamittarin lukemat kotona ja niistä tehty ajopäiväkirja (ajokirja.py). Numero nostetaan julkaisussa ──
+    "ajokirja_aseta",           # {autot: [{tunnus, mittari: sensor.* (km|mi|m), sijainti?: device_tracker.*, nimi?, keruu?: true, paikat?: true}]} → {autot}; vain omistaja; ei komentoja autolle
+    "ajokirja_tila",            # {} → {autot: [{tunnus, nimi, keruu, paikat, kertynyt_alkaen, kuukausia, lukema_km, lukema_aika, kirja_alkaen, sailytys_kk}]}; ei ajoja eikä paikkoja
+    "ajokirja_kayttoon",        # {auto, alkaen: YYYY-MM} | {auto, pois: true} → {auto, kirja_alkaen}; vain omistaja; kirja on vapaaehtoinen, takautuva alku sallittu
+    "ajokirja_kuu",             # {auto, kuukausi: YYYY-MM} → {kaytossa, ajot [{id, t0, t1, km, la, ll, tyyppi, lahto?, maaranpaa?, tarkoitus?, taydennetty?}], aukot, km {tyo, oma, merkitsematta, aukko, yhteensa}, lukittu, versio, tarkiste}; ilman kirjaa vain {kaytossa: false}
+    "ajokirja_merkitse",        # {auto, kuukausi, ajo, tyyppi: tyo|oma, tarkoitus?, lahto?, maaranpaa?, reitti?, muu_kuljettaja?} → kuun vastaus; aiempi merkintä säilyy; oman ajon paikat poistetaan
+    "ajokirja_lukitse",         # {auto, kuukausi} | {auto, kuukausi, avaa: true} → kuun vastaus; lukko vaatii päättyneen kuukauden ja jokaisen ajon merkittynä
+    "ajokirja_paikat_kielto",   # {auto, antaja: hex 16–64, kielto: bool} | {auto, antaja, kysy: true} (vain kysely) → {auto, paikat, oma_kielto}; kodin jäsen kieltää paikkojen tallennuksen; vain sama antaja voi purkaa oman kieltonsa
+    "ajokirja_paivarahat",      # 💶 {auto, kuukausi} → {matkat [{id, t0, t1, km, ylaraja_km, lahto, paluu, ehdotus, vastaus}], yhteensa_eur, tyopaikka, paikat}; ominaisuus ajokirja_paivaraha; ehdotus, ei päätös
+    "ajokirja_paivaraha_vastaa",  # 💶 {auto, kuukausi, matka, tyomatka, kohde?, ateriat?, etaisyys?} | {auto, kuukausi, tyopaikka: nimi|null} → kuukauden päivärahat; vain omistaja
+    "ajokirja_poista",          # {auto, kirja?: true} → {poistettu}; «Poista kertyneet»; vain omistaja; käytössä oleva kirja poistuu vain, kun kirja: true
     "sauna_aseta",         # {paalla?, anturi?, tavoite?: 50–90, kuulutukset?: {alku?, yleensa?, viisi?, yksi?, lammin?}} → {sauna}
     "sauna_puhuja",        # {puhuja: klevra|koti, vahvistettu?} → {sauna}; klevra kytkee kodin oman puhuvan automaation pois, koti palauttaa sen
     "sauna_unohda",        # {vahvistettu: true} → {sauna}; opitut kerrat pois

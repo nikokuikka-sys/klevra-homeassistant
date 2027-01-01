@@ -130,3 +130,34 @@ def test_sabotaasi_ennuste_sekoitettuna_hintoihin_huomataan(monkeypatch):
     v = V()
     v.aseta_ennuste(ENN(10), TT, haettu=TT, versio=1)
     assert v.hinta(TT + 3600) is not None      # rikottuna arvio vuotaa hinnaksi: oikea koodi palauttaa None (testi yllä)
+
+
+def test_jumissa_oleva_kuuntelija_ei_esta_muita(monkeypatch, tmp_path):
+    """🔴 Katselmus 1.1.2027: kodinkoneen siirto, joka ei palaa, ei saa viedä hintoja latauskirjalta eikä pörssiohjaukselta."""
+    monkeypatch.setattr(HV, "KUUNTELIJA_S", 0.02)
+
+    async def kulku():
+        h, saadut, portti = HV.HintaHallinta(Hass(tmp_path)), [], asyncio.Event()
+
+        async def jumi():
+            await portti.wait()
+            saadut.append("jumi")
+
+        async def porssi():
+            saadut.append("porssi")
+
+        async def kirja(x):
+            saadut.append(("kirja", len(x)))
+
+        async def kaatuu(_x):
+            raise RuntimeError("x")
+        h.lisaa_kuuntelija(jumi), h.lisaa_kuuntelija(porssi), h.lisaa_toimituskuuntelija(kaatuu), h.lisaa_toimituskuuntelija(kirja)
+        import time
+        t = int(time.time()) // 900 * 900
+        r = await asyncio.wait_for(h.aseta({"hinnat": [[t, 5.0]], "haettu": t}), 2)
+        assert r["uusia"] == 1 and sorted(map(str, saadut)) == ["('kirja', 1)", "porssi"] and len(h._tyot) == 1
+        portti.set()
+        for _ in range(5):
+            await asyncio.sleep(0)
+        assert "jumi" in saadut and not h._tyot                           # hidas tehtiin loppuun, ei peruttu
+    asyncio.new_event_loop().run_until_complete(kulku())

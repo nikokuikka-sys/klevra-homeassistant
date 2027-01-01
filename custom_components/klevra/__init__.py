@@ -431,7 +431,8 @@ async def _kaynnista_merkinta(hass, entry):
         alylataus = AlylatausKoti(hass)
         await alylataus.lataa()
         hass.data[ALYLATAUS_AVAIN] = alylataus
-        kone = KoneajastusKoti(hass, Hallinta(hass)._kone_kirjoita)
+        kh = Hallinta(hass)
+        kone = KoneajastusKoti(hass, kh._kone_kirjoita, kh._kone_siirra, kh._kone_kumpi)
         await kone.lataa()
         hass.data[KONE_AVAIN] = kone
     except Exception:  # noqa: BLE001
@@ -619,6 +620,13 @@ async def _kaynnista_merkinta(hass, entry):
         entry.async_on_unload(kohteet.lopeta)
     except Exception as e:  # noqa: BLE001
         _LOGGER.warning("Klevra: kytkimen kohteet eivät käynnistyneet (%s)", type(e).__name__)
+    # 🔌 Kesken jäänyt vaiheen tunnistuksen koe (vaihekoe_ha.py): laite palautetaan kirjattuun alkutilaan. Virhe ei saa estää käynnistystä.
+    try:
+        from . import vaihekoe_ha
+
+        await vaihekoe_ha.palauta_kesken(hass)
+    except Exception as e:  # noqa: BLE001
+        _LOGGER.warning("Klevra: kesken jääneen kokeen palautus ei onnistunut (%s)", type(e).__name__)
     # 🕘 Ajastusten seuranta (ajastusseuranta_ha.py): vain kuuntelee, uusi yritys tarvitsee palvelimen luvan. Virhe ei saa estää käynnistystä.
     try:
         from . import ajastusseuranta_ha
@@ -642,6 +650,17 @@ async def _kaynnista_merkinta(hass, entry):
         hass.data[OHITUS_AVAIN] = ohitukset
     except Exception:  # noqa: BLE001
         _LOGGER.exception("saunatilan ohitusten kirjaus ei käynnistynyt")
+    # 🚗📒 HALLINTA 144: ajokirja (ajokirja_ha.py): auton matkamittarin lukemat kotona. Vain luku antureista. Virhe ei saa estää käynnistystä.
+    try:
+        from .ajokirja_ha import KIRJA_AVAIN as AJOKIRJA_AVAIN, AjoKirja
+
+        if hass.data.get(AJOKIRJA_AVAIN) is not None:
+            hass.data[AJOKIRJA_AVAIN].pura()          # merkinnän uudelleenlataus: vanhat kuuntelijat pois
+        ajokirja = AjoKirja(hass)
+        await ajokirja.lataa()
+        hass.data[AJOKIRJA_AVAIN] = ajokirja
+    except Exception:  # noqa: BLE001
+        _LOGGER.exception("ajokirja ei käynnistynyt")
     # 🏠 1.50.0: lähiverkko-ohjaus (lahi.py) — kotiverkossa sovellus ohjaa suoraan, muuten pilven kautta.
     try:
         from .lahi import LahiAvain, rekisteroi
@@ -1733,7 +1752,7 @@ class Klevrasilta:
         if not hasattr(self, "_matkalla"):
             self._matkalla = set()
         ulos = []
-        for avain in ("klevra_paloturva", "klevra_halytin", "klevra_paivitysvahti", "klevra_autopaivitys", "klevra_paivita_palatessa", "klevra_musiikkiajastus"):
+        for avain in ("klevra_paloturva", "klevra_halytin", "klevra_paivitysvahti", "klevra_autopaivitys", "klevra_paivita_palatessa", "klevra_musiikkiajastus", "klevra_koneajastus"):
             lahde = self.hass.data.get(avain)
             for i in list(getattr(lahde, "ilmoitukset", None) or []):
                 if id(i) not in self._matkalla and len(ulos) < 5:
@@ -1745,7 +1764,7 @@ class Klevrasilta:
         self._matkalla = getattr(self, "_matkalla", set()) - {id(i) for i in lahteneet}
         if not ok or not lahteneet:
             return
-        for avain in ("klevra_paloturva", "klevra_halytin", "klevra_paivitysvahti", "klevra_autopaivitys", "klevra_paivita_palatessa", "klevra_musiikkiajastus"):
+        for avain in ("klevra_paloturva", "klevra_halytin", "klevra_paivitysvahti", "klevra_autopaivitys", "klevra_paivita_palatessa", "klevra_musiikkiajastus", "klevra_koneajastus"):
             lahde = self.hass.data.get(avain)
             if lahde is not None:
                 lahde.ilmoitukset = [i for i in lahde.ilmoitukset if not any(i is l for l in lahteneet)]

@@ -112,6 +112,11 @@ def asetukset_kuvauksesta(kuvaus):
 _ENTITEETTI = re.compile(r"^[a-z_]+\.[a-z0-9_]+$")
 
 
+#: 🧺 Kodinkoneen siirto odottaa automaatioiden uudelleenlatausta näin kauan (koneajastus_ha odottaa koko siirtoa 60 s).
+KONE_LATAUS_S = 45
+KONE_LATAUS_AVAIN = "klevra_kone_lataus"
+
+
 def _automaatiolukko(h):
     """🔴 automations.yaml luetaan, muutetaan ja kirjoitetaan: kaksi yhtäaikaista tehtävää hävittäisi toisen muutoksen. Yksi lukko kodille."""
     import asyncio
@@ -656,7 +661,9 @@ class Hallinta:
             except lomakesalaus.EiAvaudu:
                 raise Hylatty("lomake_ei_avautunut") from None
             tiedot = autotiedot.oikeat(self.hass, toiminto, tiedot)
-            if autotiedot.koskee(self.hass, toiminto, tiedot):
+            # 🚗📒 Ajokirjan asetus: Polestarin matkamittarin lähtevä tunnus → kodin oma. Rajaus tarkistetaan ilman muunnettua kenttää.
+            tiedot, tarkistettava = autotiedot.ajokirjan_mittari(self.hass, toiminto, tiedot)
+            if autotiedot.koskee(self.hass, toiminto, tarkistettava):
                 raise Hylatty(autotiedot.SYY)
             f = getattr(self, "_" + toiminto)
             return True, _json_turvallinen(await f(tiedot))
@@ -2585,6 +2592,37 @@ class Hallinta:
             raise Hylatty("laite_ei_jaettu")
         return {"vaihe_analyysi": await vaiheanalyysi_ha.hae(self.hass, tiedot)}
 
+    async def _vaihe_koe(self, tiedot):
+        """🔌 Ohjattu koe «Tunnista vaihe» (vaihekoe.py): käyttäjän valitsema laite kytketään neljä kertaa hetkeksi päälle ja pois.
+        Vain omistajan koko kotiin, vain valolle tai käyttäjän merkitsemälle kytkimelle (ei ryhmälle, kieltolista päällä), yksi koe kerrallaan. Palaa heti; koe ajetaan taustalla
+        ja laite palautetaan alkutilaansa aina."""
+        from . import vaihekoe_ha
+
+        if self._koko_koti_estetty():
+            raise Hylatty("vain_omistaja")
+        virhe, lisa = vaihekoe_ha.tarkista(self.hass, tiedot)
+        if virhe:
+            raise Hylatty(virhe, lisa)
+        return {"vaihe_koe": await vaihekoe_ha.aloita(self.hass, tiedot, lisa)}
+
+    async def _vaihe_koe_tila(self, tiedot):
+        """Kokeen eteneminen ja tulos (vain luku)."""
+        from . import vaihekoe_ha
+
+        t = vaihekoe_ha.tila(self.hass, tiedot.get("koe_id"))
+        if t is None:
+            raise Hylatty("koetta_ei_loydy")
+        return {"vaihe_koe": t}
+
+    async def _vaihe_koe_keskeyta(self, tiedot):
+        """Keskeyttää kokeen heti; laite palautetaan alkutilaansa."""
+        from . import vaihekoe_ha
+
+        t = vaihekoe_ha.keskeyta(self.hass, tiedot.get("koe_id"))
+        if t is None:
+            raise Hylatty("koetta_ei_loydy")
+        return {"vaihe_koe": t}
+
     async def _paikka_tila_aseta(self, tiedot):
         """📍 HALLINTA 103 (Home 11 + Home 8, Niko 20.12.2026): paikan Suljettu/Käytössä-tila palvelimelta. Tallennetaan levylle ja
         noudatetaan ilman palvelinta; pienempi versio hylätään; ylläpitolämpö rajataan vähintään 5 °C:een (jäätymissuoja)."""
@@ -2736,6 +2774,14 @@ class Hallinta:
             return {"talo_asetus": await taloasetus_ha.hae(self.hass).aseta(tiedot)}
         except TaloAsetusVirhe as e:
             raise Hylatty(str(e), e.tiedot) from None
+
+    async def _ehdotus_vahti(self, _tiedot):
+        """🛟 Tuloilman muutoksen vuorokauden vahdin tila (taloasetus_ha.py). Vain luku. 🔴 Vain omistajan koko kotiin."""
+        from . import taloasetus_ha
+
+        if self._koko_koti_estetty():
+            raise Hylatty("vain_omistaja")
+        return {"ehdotus_vahti": {"vahdit": await taloasetus_ha.hae(self.hass).vahtitila()}}
 
     async def _kamera_kuva(self, tiedot):
         """📷 kamerat-1220 vaihe 1 (HALLINTA-numero annetaan julkaisussa): kameran tuoreimman still-kuvan pienennetty versio base64:nä. Vain luku; kuvaa ei
@@ -3221,6 +3267,100 @@ class Hallinta:
         except KoneVirhe as e:
             raise Hylatty(str(e)) from None
 
+    async def _kone_siirra(self, vanha, uusi):
+        """Kodin laskeman käynnistyksen siirto. → "siirretty" | "muuttunut" | "ei_tiedossa" | "lataus_kesken". Tarkistus ja kirjoitus saman lukon sisällä.
+        🔴 Käyttäjän teko Home Assistantissa voittaa: poistettua, sammutettua tai muokattua automaatiota ei kirjoiteta takaisin.
+        🔴 `lataus_kesken` (Home Assistant ei vahvistanut uudelleenlatausta): ei tiedetä, kumpi hetki on ladattuna. Tiedostoon jää silloin AIKAISEMPI hetki.
+        Jos kone ehtii käynnistyä, myöhempi lataus tuo enää menneen hetken, joten kone ei käynnisty toista kertaa."""
+        alku = asyncio.get_running_loop().time()
+        async with _automaatiolukko(self):
+            return await self._kone_siirra_lukossa(vanha, uusi, alku)
+
+    async def _kone_siirra_lukossa(self, vanha, uusi, alku):
+        from .koneajastus import paketin_alku
+
+        kesken = self.hass.data.get(KONE_LATAUS_AVAIN)
+        if (kesken is not None and not kesken.done()) or asyncio.get_running_loop().time() - alku > KONE_LATAUS_S:
+            return "ei_tiedossa"   # edellinen lataus on yhä auki, tai lukkoa odotettiin niin kauan, ettei kukaan enää odota siirtoa: mitään ei kirjoiteta
+        tila = await self._kone_ennallaan(vanha)
+        if tila != "ennallaan":
+            return tila
+        vanha_alku = paketin_alku(vanha)
+        await self._kirjoita_klevran(self._automaatio_yaml(uusi), lataa=False)
+        lataus = None
+        ehti = time.time() < vanha_alku - 60   # levy saattoi odottaa: vanha hetki on ehkä jo ajettu
+        if ehti:
+            lataus = asyncio.ensure_future(self._lataa_automaatiot())
+            valmiit, _ = await asyncio.wait({lataus}, timeout=KONE_LATAUS_S)
+            if valmiit and lataus.exception() is None:
+                return "siirretty"
+            _LOGGER.warning("automaatioiden lataus ei vahvistunut kodinkoneen siirrossa")
+        if paketin_alku(uusi) > vanha_alku:
+            await self._kirjoita_klevran(self._automaatio_yaml(vanha), lataa=False)
+        self.hass.data[KONE_LATAUS_AVAIN] = asyncio.ensure_future(self._kone_lataa_uudelleen(lataus))
+        return "lataus_kesken"
+
+    async def _kone_lataa_uudelleen(self, edellinen):
+        """Vahvistamattoman latauksen jälkeen: kun se päättyy, tiedoston nykyinen sisältö ladataan vielä kerran. 🔴 Latausta ei peruta kesken: se jättäisi
+        kodin automaatioita lataamatta."""
+        if edellinen is not None:
+            await asyncio.wait({edellinen})
+            if edellinen.exception() is not None:
+                _LOGGER.debug("edellinen automaatioiden lataus päättyi virheeseen")
+        try:
+            await self._lataa_automaatiot()
+        except Exception:  # noqa: BLE001
+            _LOGGER.exception("automaatioiden uudelleenlataus ei onnistunut")
+
+    async def _kone_rivi(self, tunnus):
+        """Ajastuksen automaatio tiedostosta tai None."""
+        id_ = self.AUTOMAATIO_ETULIITE + str(tunnus)
+        return next((r for r in await self.hass.async_add_executor_job(self._lue_automaatiot) if isinstance(r, dict) and r.get("id") == id_), None)
+
+    async def _kone_kumpi(self, paketit):
+        """Mikä saman tunnuksen paketeista on automaatiotiedostossa täsmälleen? → järjestysnumero tai None (poistettu, muokattu). Vain luku."""
+        import yaml
+
+        rivi = await self._kone_rivi(paketit[0]["tunnus"])
+        return next((i for i, p in enumerate(paketit) if rivi == yaml.safe_load(yaml.safe_dump(self._automaatio_yaml(p), allow_unicode=True))), None)
+
+    async def _kone_ennallaan(self, paketti):
+        """Onko automaatio täsmälleen Klevran kirjoittama ja päällä? → "ennallaan" | "muuttunut" (poistettu, muokattu, sammutettu) | "ei_tiedossa". Vain luku."""
+        if await self._kone_kumpi([paketti]) is None:
+            return "muuttunut"
+        st = self._automaatio_entiteetti(self.AUTOMAATIO_ETULIITE + paketti["tunnus"])
+        if st is None or st.state not in ("on", "off"):
+            return "ei_tiedossa"   # Home Assistant käynnistyy tai lataa automaatioita: ei arvata, seuraava hintapäivitys yrittää uudelleen
+        return "ennallaan" if st.state == "on" else "muuttunut"
+
+    @_yksi_kerrallaan
+    async def _kone_ajastus_tila(self, tiedot):
+        """Kodinkoneen voimassa oleva kertakäynnistys. Vain luku: sääntö ei raukea eikä mitään kirjoiteta. → {"kone_ajastus": {…} | None}.
+        None = ajastusta ei ole: ei tehty, jo käynnistynyt, poistettu, sammutettu tai muokattu. Tuntematon tila on virhe, ei None."""
+        from . import koneajastus as K
+
+        o = self.hass.data.get("klevra_koneajastus")
+        if o is None:
+            raise Hylatty("kone_ei_kaytossa")
+        tunnus = str((tiedot or {}).get("tunnus") or "")
+        if not K.TUNNUS.match(tunnus):
+            raise Hylatty("tunnus_ei_kelpaa")
+        nyt, s = time.time(), o.k.a.get(tunnus)
+        if s is None:   # palvelimen kirjoittama kiinteä hetki (koti ei voinut laskea): se on yhtä lailla voimassa, mutta koti ei siirrä sitä
+            s = K.rivista(tunnus, await self._kone_rivi(tunnus))
+        aie = o.k.aikeet.get(tunnus)
+        if aie is not None and await self._kone_kumpi([K.paketti(aie)]) == 0:
+            s = aie   # kirjoitus ehti tiedostoon, mutta säännön tallennus on kesken: tiedosto kertoo, milloin kone käynnistyy
+        if s is None or s["alku"] <= nyt:
+            return {"kone_ajastus": None}
+        if self.jaettu is not None and not self.jaettu(s["entiteetti"]):
+            raise Hylatty("laite_ei_jaettu")
+        tila = await self._kone_ennallaan(K.paketti(s))
+        if tila == "ei_tiedossa":
+            raise Hylatty("ajastuksen_tila_ei_tiedossa")
+        return {"kone_ajastus": K.tila(s) if tila == "ennallaan" else None}
+
+    @_yksi_kerrallaan
     async def _kone_kirjoita(self, paketti):
         """Kodin oma kerta-automaatio: samat tarkistukset kuin palvelimen kirjoittamalla, mutta kodin sääntö ei raukea."""
         return await self._kirjoita_klevran(self._automaatio_yaml(paketti))
@@ -3469,6 +3609,77 @@ class Hallinta:
 
     async def _kuorma_hallinta_tila(self, _tiedot):
         return self._kuorma_olio().kuvaus()
+
+    # ── 🚗📒 Ajokirja (HALLINTA 144, ajokirja.py ja ajokirja_ha.py): matkamittarin lukemat kotona ja niistä tehty ajopäiväkirja ──
+    # 🔴 Ajohistoria on arkaluonteista. Asetus, käyttöönotto ja poisto vain, kun koko koti on Klevran hallinnassa (omistajan toiminnot palvelimella).
+    # Mitään ei lähetetä itse: sovellus kysyy. Ei komentoja autolle.
+
+    def _ajokirja_olio(self):
+        o = self.hass.data.get("klevra_ajokirja")
+        if o is None:
+            raise Hylatty("ajokirja_ei_kaytossa")
+        return o
+
+    async def _ajokirja_tee(self, teko):
+        from .ajokirja_ha import KirjaVirhe
+
+        try:
+            return await teko(self._ajokirja_olio())
+        except KirjaVirhe as e:
+            raise Hylatty(str(e)) from None
+
+    async def _ajokirja_aseta(self, tiedot):
+        """Autot, joiden matkamittari kirjataan. Anturien pitää olla jaettu Klevraan. Ei komentoja autolle."""
+        if self._koko_koti_estetty():
+            raise Hylatty("vain_omistaja")
+        for a in (tiedot or {}).get("autot") or []:
+            for kentta in ("mittari", "sijainti"):
+                eid = str((a or {}).get(kentta) or "")
+                if self.jaettu is not None and eid and not self.jaettu(eid):
+                    raise Hylatty("laite_ei_jaettu")
+        return {"ajokirja": await self._ajokirja_tee(lambda o: o.aseta(tiedot))}
+
+    async def _ajokirja_tila(self, tiedot):
+        """Keruun tila autoittain. Ei ajoja eikä paikkoja."""
+        return {"ajokirja": await self._ajokirja_tee(lambda o: o.tila(tiedot))}
+
+    async def _ajokirja_kayttoon(self, tiedot):
+        """Ajopäiväkirjan käyttöönotto (myös takautuvasti) tai lopetus. Kirja on vapaaehtoinen."""
+        if self._koko_koti_estetty():
+            raise Hylatty("vain_omistaja")
+        return {"ajokirja_kayttoon": await self._ajokirja_tee(lambda o: o.kayttoon(tiedot))}
+
+    async def _ajokirja_kuu(self, tiedot):
+        """Kuukauden ajot, aukot ja summat. Ilman käyttöönottoa vain {kaytossa: false}."""
+        return {"ajokirja_kuu": await self._ajokirja_tee(lambda o: o.kuu(tiedot))}
+
+    async def _ajokirja_merkitse(self, tiedot):
+        """Käyttäjän merkintä ajolle: työajo tai oma ajo. Lisätään kirjaan; aiempi merkintä säilyy."""
+        return {"ajokirja_kuu": await self._ajokirja_tee(lambda o: o.merkitse(tiedot))}
+
+    async def _ajokirja_lukitse(self, tiedot):
+        """Kuukauden lukitus tai avaus korjattavaksi."""
+        return {"ajokirja_kuu": await self._ajokirja_tee(lambda o: o.lukitse(tiedot))}
+
+    async def _ajokirja_paivarahat(self, tiedot):
+        """💶 Päivärahaehdotukset kuukauden ajoista. Vain luku."""
+        return {"ajokirja_paivarahat": await self._ajokirja_tee(lambda o: o.paivarahat(tiedot))}
+
+    async def _ajokirja_paivaraha_vastaa(self, tiedot):
+        """💶 Käyttäjän vastaus päivärahaehdotukseen tai varsinaisen työpaikan merkintä. Vain omistaja."""
+        if self._koko_koti_estetty():
+            raise Hylatty("vain_omistaja")
+        return {"ajokirja_paivarahat": await self._ajokirja_tee(lambda o: o.paivaraha_vastaa(tiedot))}
+
+    async def _ajokirja_paikat_kielto(self, tiedot):
+        """Kodin jäsen kieltää paikkojen tallennuksen autolle tai purkaa oman kieltonsa. Ei omistajan rajausta: tämä on jäsenen oma oikeus."""
+        return {"ajokirja_paikat_kielto": await self._ajokirja_tee(lambda o: o.paikat_kielto(tiedot))}
+
+    async def _ajokirja_poista(self, tiedot):
+        """«Poista kertyneet»: auton lukemat pois kotoa. Käytössä oleva kirja vain erikseen vahvistettuna."""
+        if self._koko_koti_estetty():
+            raise Hylatty("vain_omistaja")
+        return {"ajokirja_poista": await self._ajokirja_tee(lambda o: o.poista(tiedot))}
 
     # ── Radiot ja signaali ───────────────────────────────────────────────────
     #
@@ -4578,7 +4789,7 @@ class Hallinta:
         await self._kone_unohda(tiedot.get("tunnus"))   # 🧺 yksi ohjaaja: palvelimen tai käyttäjän kirjoittama hetki voittaa kodin laskeman
         return r
 
-    async def _kirjoita_klevran(self, uusi, pois=()):
+    async def _kirjoita_klevran(self, uusi, pois=(), lataa=True):
         """Klevran oma automaatio tiedostoon ja lataus. `pois` = samalla poistuvat Klevran automaatiot (saman painikkeen vanhat säännöt)."""
         # 🧊 HALLINTA 127: automaatio ajetaan myöhemmin Home Assistantissa, jossa Klevra ei voi enää estää sitä. Siksi esto on kirjoituksessa.
         self._tarkista_suojatut(uusi)
@@ -4608,7 +4819,8 @@ class Hallinta:
                 raise Hylatty("liikaa_automaatioita")
             ulos.append(uusi)
         await self.hass.async_add_executor_job(self._kirjoita_automaatiot, ulos)
-        await self._lataa_automaatiot()
+        if lataa:
+            await self._lataa_automaatiot()
         # 🔴 SIIVOTUT KERROTAAN. Hiljainen poisto on sama vika kuin hiljainen
         # ylikirjoitus: se ei näy mistään ennen kuin jotain puuttuu.
         return {"id": uusi["id"], "korvattu": korvattu, "yhteensa": len(ulos),

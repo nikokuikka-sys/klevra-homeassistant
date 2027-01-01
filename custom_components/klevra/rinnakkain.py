@@ -34,8 +34,9 @@ from collections import deque
 #: Vain lukevat ja mahdollisesti hitaat (HA:n recorder, tilastot, Supervisorin kauppa). Muuttavat EIVÄT kuulu tänne.
 LUKUTOIMINNOT = frozenset({
     "puhallin_historia", "laite_historia", "liike_selvitys", "anturi_historia", "ha_historia", "vaihe_analyysi", "paikka_tila", "energia_tunnit", "energia_jakso", "latauskirja_kuu", "hinnat_tila",
+    "kone_ajastus_tila", "ajokirja_kuu", "ajokirja_tila", "ajokirja_paivarahat",
     "energia_historia", "lampopumppu_tiedot", "seuranta_tilasto", "ilmanvaihto_tiedot", "huonelammitys_tila", "huonelammitys_rele",
-    "musiikki_soittolistat", "musiikki_haku", "musiikki_jono", "musiikki_lista", "musiikkiajastus_tila", "suihkuaani_tila", "ajastusseuranta_tila", "shelly_ajastukset", "musiikki_tila", "kauppa", "sovellus_tiedot", "sovellus_kuvake",
+    "musiikki_soittolistat", "musiikki_haku", "musiikki_jono", "musiikki_lista", "musiikkiajastus_tila", "suihkuaani_tila", "ajastusseuranta_tila", "ehdotus_vahti", "shelly_ajastukset", "musiikki_tila", "kauppa", "sovellus_tiedot", "sovellus_kuvake",
     # 🔗 Enintään 5 Shellyä ja 8 s laitetta kohden: ei muiden eteen.
     "shelly_tulot",
     "tunnistin_tila",

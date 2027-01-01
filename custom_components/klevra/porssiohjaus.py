@@ -144,8 +144,9 @@ def tunnin_tavoite(a, luokka, laskuja):
     return tulos(a["perus_c"], "perus", "perustaso")
 
 
-def suunnitelma(s, th, nyt, katto_s=KATTO_S, kv_min=KAYTTOVESI[0]):
+def suunnitelma(s, th, nyt, katto_s=KATTO_S, kv_min=KAYTTOVESI[0], laite_max=None):
     """Kopio: lammitysOhjaus.js suunnitelma(). `s` = sääntö, `th` = tuntihinnat(). → {jaksot, tunnit, voimassa_asti} (ajat epoch-sekunteina) tai None.
+    `laite_max` = varaajan oma enimmäislämpö: tavoite ei ylitä sitä.
     Laskun enimmäiskesto pätee keskiyön yli, kun eilisen hinnat ovat mukana (kodin varastossa ne ovat aina)."""
     kv = on_kayttovesi(s["entity_id"])
     ol = OLETUS_KV if kv else OLETUS
@@ -172,7 +173,7 @@ def suunnitelma(s, th, nyt, katto_s=KATTO_S, kv_min=KAYTTOVESI[0]):
             toimenpide, tavoite, syy = tunnin_tavoite(a, luokat.get(t), n)
             n = n + 1 if toimenpide == "laske" else 0
             if kv and tavoite is not None:
-                tavoite = min(KAYTTOVESI[1], max(kv_min, _pyorista((tavoite + siirto) * 100) / 100))
+                tavoite = min(KAYTTOVESI[1], KAYTTOVESI[1] if laite_max is None else laite_max, max(kv_min, _pyorista((tavoite + siirto) * 100) / 100))
             kaikki.append({"alku": t, "hintaluokka": luokat.get(t), "hinta_snt": th.get(t), "tavoite": tavoite, "syy": syy})
         t += TUNTI
     jaksot, tunnit = [], []
@@ -190,7 +191,7 @@ def suunnitelma(s, th, nyt, katto_s=KATTO_S, kv_min=KAYTTOVESI[0]):
             "vuorokaudet": [x for x in kaikki if x["tavoite"] is not None and x["alku"] >= alku_pv]}
 
 
-def alustava(s, th, ennuste, nyt, varasto_h=24):
+def alustava(s, th, ennuste, nyt, varasto_h=24, laite_max=None):
     """ALUSTAVA näkymä ennusteesta (Niko 1.1.2027 klo 12.14): sama sääntö tunneille, joilta on vain ennuste. Ei koskaan ohjaa mitään.
     `ennuste` = {tunnin alku: snt}. Julkaistu hinta voittaa aina ennusteen. Lämmitys ja käyttövesi varastoivat enintään noin vuorokauden,
     joten näkymä lasketaan vain `varasto_h` tuntia julkaistun jakson yli: pidemmällä arviolla ei ole niille käyttöä. → [{alku, tavoite, syy, ennuste: True}]."""
@@ -215,7 +216,7 @@ def alustava(s, th, ennuste, nyt, varasto_h=24):
         if tavoite is None:
             break
         if kv:
-            tavoite = min(KAYTTOVESI[1], max(KAYTTOVESI[0], tavoite + siirto))
+            tavoite = min(KAYTTOVESI[1], KAYTTOVESI[1] if laite_max is None else laite_max, max(KAYTTOVESI[0], tavoite + siirto))
         ulos.append({"alku": t, "tavoite": tavoite, "syy": syy, "ennuste": t not in th})
         t += TUNTI
     return ulos
@@ -260,6 +261,7 @@ class Porssiohjaus:
         d = data if isinstance(data, dict) else {}
         self.versio = d.get("versio") if isinstance(d.get("versio"), int) and not isinstance(d.get("versio"), bool) else 0
         self.saannot, self.tilat = {}, {}
+        self.laite_max = {}   # varaajan oma enimmäislämpö viime kierrokselta (ei levylle)
         for x in d.get("saannot") if isinstance(d.get("saannot"), list) else []:
             try:
                 s = puhdista_saanto(x)
@@ -303,7 +305,10 @@ class Porssiohjaus:
             return self._kirjaa(eid, ("ei", "kello_vaarassa"), nyt)
         if s.get("ohita_asti") and s["ohita_asti"] > nyt:
             return self._kirjaa(eid, ("poista", "ohitettu") if oma else ("ei", "ohitettu"), nyt)
-        p = suunnitelma(s, th, nyt)
+        m = self.laite_max.get(eid)
+        if m is not None and m < KAYTTOVESI[0]:
+            return self._kirjaa(eid, ("poista", "laitteen_max_alle_55") if oma else ("ei", "laitteen_max_alle_55"), nyt)   # 🔴 alle 55 °C:seen ei ohjata
+        p = suunnitelma(s, th, nyt, laite_max=m)
         if p is None:
             return self._kirjaa(eid, ("ei", "ei_hintoja"), nyt)   # oma aikataulu vanhenee itse, ja moottori palauttaa laitteen
         # Sama suunnitelma on jo moottorilla (tulevat tunnit ja loppu täsmäävät): ei uutta lähetystä. Vain muuttuneet hinnat muuttavat aikataulua.
@@ -325,7 +330,7 @@ class Porssiohjaus:
         """Sitova tavoite tunneittain sovelluksen näkymälle: sama suunnitelma, jota moottori ajaa. Tyhjä, kun koti ei ohjaa laitetta nyt."""
         if (self.tilat.get(eid) or {}).get("tila") != "ajossa":
             return []
-        p = suunnitelma(self.saannot[eid], th, nyt)
+        p = suunnitelma(self.saannot[eid], th, nyt, laite_max=self.laite_max.get(eid))
         return [{"alku": x["alku"], "tavoite": x["tavoite"], "syy": x["syy"], "hinta_snt": None if x["hinta_snt"] is None else round(x["hinta_snt"], 3)} for x in p["tunnit"]] if p else []
 
     def kuvaus(self, nyt):
@@ -345,6 +350,9 @@ def aja(p, moottori, th, nyt, laite_fn, haettu=None):
 
     toimet = []
     for eid in list(p.saannot):
+        if on_kayttovesi(eid):
+            m = (laite_fn(eid) or {}).get("max_temp")
+            p.laite_max[eid] = float(m) if isinstance(m, (int, float)) and not isinstance(m, bool) else None
         tulos = p.paata(eid, th, nyt, moottori.a.get(eid), haettu)
         if tulos[0] == "poista":
             toimet += moottori.poista(eid)

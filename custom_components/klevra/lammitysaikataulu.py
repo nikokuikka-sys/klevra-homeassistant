@@ -57,7 +57,7 @@ MAX_KESTO_KOTI_S = 36 * 3600   # kotona julkaistuista hinnoista laskettu aikatau
 MAX_JAKSOJA_KOTI = 40
 KAYNNISTYS_MAX_S = 30 * 24 * 3600   # kesken jäänyt käynnistys vanhenee; aika kuluu vain, kun paikka ei ole suljettu
 OMA_OFF_VALI_S = 1800        # vanhan version sammuttaman käyttöveden käynnistystä yritetään tällä välillä, kunnes laite on päällä
-KAYTTOVESI_MIN_C = 55.0      # 🔴 käyttövesi ei koskaan alle 55 °C aikataulusta (Niko 1.1.2027), ellei laite itse pääse siihen
+KAYTTOVESI_MIN_C = 55.0      # 🔴 käyttövesi ei koskaan alle 55 °C aikataulusta (Niko 1.1.2027); laitetta, jonka oma maksimi on alle tämän, ei ohjata
 TAUKO_S = 2 * 3600          # käsin-ohitus: ohjaus keskeytyy 2 h (Niko 17.12.2026)
 ARMAHDUS_S = 120            # komennon jälkeen laitteelle annetaan tämän verran aikaa päivittyä, ennen kuin poikkeama tulkitaan käsin-muutokseksi
 TOLERANSSI_C = 0.3          # tavoitteen poikkeama, jonka alle ei reagoida (laitteen pyöristys)
@@ -367,8 +367,12 @@ class LammitysAikataulut:
             tavoite = None
             if j.get("tavoite") is not None:
                 tavoite = _luku(j["tavoite"])
-                if j["tila"] == "kayttovesi" and entity_id.startswith("water_heater.") and tavoite < KAYTTOVESI_MIN_C:
-                    tavoite = KAYTTOVESI_MIN_C if rajat[1] is None else max(tavoite, min(KAYTTOVESI_MIN_C, float(rajat[1])))   # 🔴 legionella: kuka tahansa aikataulun lähettikin
+                if j["tila"] == "kayttovesi" and entity_id.startswith("water_heater."):
+                    # 🔴 Vähintään 55 °C (legionella) ja enintään laitteen oma maksimi, kuka tahansa aikataulun lähettikin. Ennen yksi liian korkea tavoite hylkäsi koko aikataulun.
+                    if rajat[1] is not None and float(rajat[1]) < KAYTTOVESI_MIN_C:
+                        raise LammitysVirhe("laitteen_max_alle_55")
+                    tavoite = max(tavoite, KAYTTOVESI_MIN_C)
+                    tavoite = tavoite if rajat[1] is None else min(tavoite, float(rajat[1]))
                 if (rajat[0] is not None and tavoite < rajat[0]) or (rajat[1] is not None and tavoite > rajat[1]):
                     raise LammitysVirhe("tavoite_rajan_ulkopuolella")
             puhdas.append({"alku": alku, "tila": j["tila"], "tavoite": tavoite})

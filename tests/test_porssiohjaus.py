@@ -364,5 +364,27 @@ def test_kayttovesi_ei_alle_55_kenenkaan_aikataulusta():
         return m.a[eid]["jaksot"][0]["tavoite"]
 
     assert ajo("water_heater.varaaja", "kayttovesi", 45, 65) == 55.0 and ajo("water_heater.varaaja", "kayttovesi", 58, 65) == 58
-    assert ajo("water_heater.varaaja", "kayttovesi", 45, 53) == 53.0     # laite ei pääse 55 °C:seen: sen oma enimmäislämpö
+    assert ajo("water_heater.varaaja", "kayttovesi", 60, 55) == 55.0     # halvan tunnin nosto rajataan laitteen maksimiin, ennen koko aikataulu hylättiin
+    with pytest.raises(L.LammitysVirhe, match="laitteen_max_alle_55"):
+        ajo("water_heater.varaaja", "kayttovesi", 55, 53)                # alle 55 °C:seen ei ohjata
     assert ajo("climate.olohuone", "lammitys", 21, 30) == 21             # huonelämpöön ei kosketa
+
+
+def test_varaajan_oma_maksimi_rajaa_suunnitelman_ja_alle_55_ei_ohjata():
+    """Katselmus 1.1.2027 (V1). Suunnitelma ja moottori ovat samaa mieltä, joten aikataulua ei kirjoiteta uudelleen joka kierroksella."""
+    def koti(m):
+        k = Koti(vartit(T0, 48), [saanto(VESI, nosto_c=5)])
+        k.laitteet[VESI]["max_temp"] = m
+        return k
+    k = koti(55)
+    k.kierros(T0 + 60)
+    assert k.p.tilat[VESI]["tila"] == "ajossa" and {j["tavoite"] for j in k.m.a[VESI]["jaksot"]} == {55.0}
+    versio = k.m.a[VESI]["versio"]
+    k.kierros(T0 + 360)
+    assert k.m.a[VESI]["versio"] == versio and {x["tavoite"] for x in k.p.sitova(VESI, k.th(T0 + 360), T0 + 360)} == {55.0}
+    k = koti(58)
+    k.kierros(T0 + 60)
+    assert max(j["tavoite"] for j in k.m.a[VESI]["jaksot"]) == 58.0
+    k.laitteet[VESI]["max_temp"] = 50                                    # maksimi laski: aikataulu pois, syy palvelimelle
+    k.kierros(T0 + 360)
+    assert VESI not in k.m.a and k.p.tilat[VESI]["syy"] == "laitteen_max_alle_55" and k.p.sitova(VESI, k.th(T0 + 360), T0 + 360) == []
