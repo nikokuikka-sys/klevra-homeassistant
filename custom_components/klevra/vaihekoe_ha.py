@@ -93,7 +93,15 @@ def laitetiedot(hass, eid: str) -> tuple:
 
         e = er.async_get(hass).async_get(eid)
         d = dr.async_get(hass).async_get(e.device_id) if e is not None and e.device_id else None
-        return (str(getattr(d, "manufacturer", "") or ""), str(getattr(d, "model", "") or "")) if d is not None else ("", "")
+        if d is None:
+            return "", ""
+        from .laitetunnus import emo_id, laitekentta      # alilaitteella ei ole näitä kenttiä: luetaan emolaitteelta, ettei kieltolista jää sokeaksi
+
+        valmistaja, malli = laitekentta(d, "manufacturer"), laitekentta(d, "model")
+        emo = dr.async_get(hass).async_get(emo_id(d)) if (not valmistaja or not malli) and emo_id(d) else None
+        if emo is not None:
+            valmistaja, malli = valmistaja or laitekentta(emo, "manufacturer"), malli or laitekentta(emo, "model")
+        return str(valmistaja or ""), str(malli or "")
     except Exception:  # noqa: BLE001 – rekisteriä ei saatu: nimi ja tunniste tutkitaan silti
         return "", ""
 
