@@ -216,3 +216,15 @@ def test_kirjan_merkinnat_vanhenevat_samalla_saannolla_kuin_lukemat():
     kolme_v = K.kuun_rajat("2030-01")[0]
     assert K.vanhenna_kirja(tietueet, kolme_v, "2026-12")[1] == 0                        # kirjan kuukausi säilyy yli 24 kk: kirjan pitkä sääntö
     assert K.vanhenna_kirja(tietueet, kolme_v, None)[1] == 3                             # ilman kirjaa sama 24 kk kuin lukemilla
+
+
+def test_tauon_jalkeinen_havainto_kirjaa_vain_lukemien_eron():
+    tauko = {"km": 12110.0, "t": 1000, "mittari": "sensor.x"}
+    muisti, rivit = K.havainnosta(None, 5000, 12140.0, "home", True, tauko)
+    assert rivit == [{"laji": "lukema", "t": 5000, "km": 12140.0, "p": "home", "e": 1000, "tauko": True, "ennen": 12110.0}] and muisti["km"] == 12140.0
+    assert K.ajot(rivit)["aukot"] == [{"t0": 1000, "t1": 5000, "km": 30.0, "la": 12110.0, "ll": 12140.0, "syy": "keruu_pois"}]   # rivi riittää yksin: edellistä lukemaa ei tarvita
+    assert K.havainnosta(None, 5000, 12110.0, None, True, tauko)[1] == [{"laji": "lukema", "t": 5000, "km": 12110.0, "p": None, "e": None}]   # ei liikettä: ei aukkoa
+    assert K.havainnosta(None, 5000, 12000.0, None, True, tauko)[1][0]["laji"] == "hyppy"                  # pienentynyt lukema ei ole ajoa
+    assert K.havainnosta(None, 5000, 12140.0, None, True, None)[1][0].get("tauko") is None                 # ilman taukoa ensimmäinen havainto ennallaan
+    ajo = K.ajot(rivit + [{"laji": "lukema", "t": 5600, "km": 12150.0, "p": "Paja", "e": 5300}])
+    assert [(a["la"], a["ll"], a["lahto"]) for a in ajo["ajot"]] == [(12140.0, 12150.0, "home")] and len(ajo["aukot"]) == 1   # tauon jälkeinen ajo alkaa paluuhetken lukemasta
