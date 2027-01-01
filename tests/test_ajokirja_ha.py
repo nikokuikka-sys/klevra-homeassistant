@@ -593,3 +593,62 @@ def test_siivous_vanhentaa_myos_kirjan_merkinnat(tmp_path, monkeypatch):
     assert "Vanha salaisuus" in keski and "Vanha kohde" in keski
     assert [json.loads(r)["kk"] for r in keski.splitlines() if '"laji":"paivaraha"' in r] == ["2026-12"]   # vastaus kantaa matkan kuukauden, ei vastaushetken
     assert "Vanha salaisuus" not in loppu and "Vanha kohde" not in loppu and '"laji":"kaytto"' in loppu
+
+
+def test_lopetetun_kirjan_lukittu_kuukausi_sailyy_84_kk_ja_lukitsematon_24_kk(tmp_path, monkeypatch):
+    VARASTOT.clear()
+    hass, kello = Hass(tmp_path), [T]
+    luettu = []
+
+    async def kulku():
+        k = await _kirja(hass, kello, monkeypatch)
+        await k.aseta({"autot": [AUTO]})
+        await _paiva(k, kello)
+        await k.kayttoon({"auto": "auto1", "alkaen": "2026-12"})
+        kuu = await k.kuu({"auto": "auto1", "kuukausi": "2026-12"})
+        for a in kuu["ajot"]:
+            await k.merkitse({"auto": "auto1", "kuukausi": "2026-12", "ajo": a["id"], "tyyppi": "tyo", "tarkoitus": "Lukittu tarkoitus"})
+        kello[0] = T + 40 * 86400
+        await k.lukitse({"auto": "auto1", "kuukausi": "2026-12"})
+        await k.kayttoon({"auto": "auto1", "pois": True})                                 # kirja lopetetaan
+        aito = k._ajo
+
+        async def vahti(fn, *a):                                                           # käyttöönotto (kirja.jsonl) luetaan siivouksessa vain lukon sisällä
+            if fn == k._lue_sync and a[:2] == ("auto1", "kirja"):
+                luettu.append(k._lukko("auto1").locked())
+            return await aito(fn, *a)
+
+        k._ajo = vahti
+        kello[0] = T + 3 * 366 * 86400                                                     # kolme vuotta: yli 24 kk, alle 84 kk
+        await k._siivoa(kello[0])
+        k._ajo = aito
+        keski = ((tmp_path / "klevra_ajokirja" / "auto1" / "2026-12.jsonl").exists(), (tmp_path / "klevra_ajokirja" / "auto1" / "kirja.jsonl").read_text())
+        kello[0] = T + 8 * 366 * 86400
+        await k._siivoa(kello[0])
+        return keski
+
+    (lukemat, kirja) = aja(kulku())
+    assert lukemat is True and "Lukittu tarkoitus" in kirja and '"laji":"lukko"' in kirja     # lopetus ei lyhennä lukitun kuun säilytystä
+    assert luettu and all(luettu)
+    assert not (tmp_path / "klevra_ajokirja" / "auto1" / "2026-12.jsonl").exists()
+    assert "Lukittu tarkoitus" not in (tmp_path / "klevra_ajokirja" / "auto1" / "kirja.jsonl").read_text()
+
+
+def test_lopetetun_kirjan_lukitsematon_kuukausi_vanhenee_24_kk(tmp_path, monkeypatch):
+    VARASTOT.clear()
+    hass, kello = Hass(tmp_path), [T]
+
+    async def kulku():
+        k = await _kirja(hass, kello, monkeypatch)
+        await k.aseta({"autot": [AUTO]})
+        await _paiva(k, kello)
+        await k.kayttoon({"auto": "auto1", "alkaen": "2026-12"})
+        kuu = await k.kuu({"auto": "auto1", "kuukausi": "2026-12"})
+        await k.merkitse({"auto": "auto1", "kuukausi": "2026-12", "ajo": kuu["ajot"][0]["id"], "tyyppi": "tyo", "tarkoitus": "Lukitsematon tarkoitus"})
+        await k.kayttoon({"auto": "auto1", "pois": True})
+        kello[0] = T + 3 * 366 * 86400
+        await k._siivoa(kello[0])
+
+    aja(kulku())
+    assert not (tmp_path / "klevra_ajokirja" / "auto1" / "2026-12.jsonl").exists()
+    assert "Lukitsematon tarkoitus" not in (tmp_path / "klevra_ajokirja" / "auto1" / "kirja.jsonl").read_text()
