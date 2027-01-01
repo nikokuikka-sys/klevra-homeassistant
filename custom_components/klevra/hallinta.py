@@ -33,7 +33,7 @@ import logging
 import re
 import time
 
-from . import laiterekisteri
+from . import autotiedot, laiterekisteri, lomakesalaus
 from .laitetunnus import emo_id, laitekentta
 from .const import (
     VARMUUS_VIIMEISIN,
@@ -523,6 +523,14 @@ def tarkista_kentat(domain, nimi, tiedot):
     return "kentat_ei_kelpaa" if t else None
 
 
+_ENTITEETTI = re.compile(r"[a-z_]+\.[a-z0-9_]+")
+
+
+def kelpaa_tunnus(entiteetti) -> bool:
+    """Täsmälleen yksi entiteetti. Home Assistant hyväksyisi myös isot kirjaimet ja pilkulla erotellut tunnukset, joita tarkistukset eivät tunne."""
+    return isinstance(entiteetti, str) and _ENTITEETTI.fullmatch(entiteetti) is not None
+
+
 def tarkista_palvelu(entiteetti, palvelu, tiedot=None):
     """Kaksi porttia jokaiselle palvelukutsulle. (domain, nimi) tai (None, syy).
 
@@ -540,6 +548,8 @@ def tarkista_palvelu(entiteetti, palvelu, tiedot=None):
     palvelu = str(palvelu or "")
     if not entiteetti or "." not in palvelu or "." not in entiteetti:
         return None, "vaillinainen_komento"
+    if not kelpaa_tunnus(entiteetti):
+        return None, "entiteetti_ei_kelpaa"
     domain, nimi = palvelu.split(".", 1)
     if nimi not in SALLITUT.get(domain, set()):
         return None, "palvelu_ei_sallittu"
@@ -622,17 +632,32 @@ class Hallinta:
         if laske:
             KESKEN["n"] += 1
         try:
-            return await self._suorita(toiminto, tiedot)
+            return self._ilman_autoa(*await self._suorita(toiminto, tiedot))
         finally:
             if laske:
                 KESKEN["n"] -= 1
                 KESKEN["valmis"] = time.time()
+
+    def _ilman_autoa(self, ok, tulos):
+        """🚗 Auton rekisteri- ja valmistenumero eivät lähde kodista minkään toiminnon tuloksessa."""
+        try:
+            return ok, autotiedot.peita(autotiedot.peitto(self.hass), tulos)
+        except Exception as e:  # noqa: BLE001
+            _LOGGER.warning("Klevra: tulosta ei voitu lähettää (%s)", type(e).__name__)
+            return False, {"syy": "virhe"}
 
     async def _suorita(self, toiminto, tiedot):
         try:
             if toiminto not in HALLINTA_TOIMINNOT:
                 raise Hylatty("toiminto_ei_sallittu")
             tiedot = tiedot if isinstance(tiedot, dict) else {}
+            try:
+                tiedot = lomakesalaus.avaa(self.hass, toiminto, tiedot)
+            except lomakesalaus.EiAvaudu:
+                raise Hylatty("lomake_ei_avautunut") from None
+            tiedot = autotiedot.oikeat(self.hass, toiminto, tiedot)
+            if autotiedot.koskee(self.hass, toiminto, tiedot):
+                raise Hylatty(autotiedot.SYY)
             f = getattr(self, "_" + toiminto)
             return True, _json_turvallinen(await f(tiedot))
         except Hylatty as e:
@@ -996,6 +1021,8 @@ class Hallinta:
             raise Hylatty("syote_ei_kelpaa")
         if isinstance(syote, dict):
             syote = {str(k)[:60]: v for k, v in list(syote.items())[:40]}
+            if kesken.get("handler") == autotiedot.ALUSTA:
+                syote = autotiedot.lomakkeen_syote(self.hass, flow_id, syote)
         # ⏱ AIKARAJA (koti 10, 19.12.2026: LK:n myLK-kirjautuminen lomakkeen lähetyksessä roikkui, ja sovellus jäi odottamaan).
         # Integraation oma verkkokutsu voi jäädä ilman aikarajaa; flow perutaan, ettei se jää auki (single_config_entry estäisi uuden).
         import asyncio
@@ -1101,6 +1128,8 @@ class Hallinta:
         skeema = tulos.get("data_schema")
         if skeema is not None:
             ulos["kentat"] = self._kentat(skeema, k, f"{etu}.step.{vaihe}")
+        if domain == autotiedot.ALUSTA:
+            ulos = autotiedot.lomake(self.hass, tulos.get("flow_id"), ulos)
         return ulos
 
     def _kentat(self, skeema, k, polku):
@@ -2598,6 +2627,67 @@ class Hallinta:
         except PaikkaTilaVirhe as e:
             raise Hylatty(str(e)) from None
 
+    def _huonelammitys(self):
+        from .huonelammitys_ha import HUONELAMMITYS_AVAIN
+
+        o = self.hass.data.get(HUONELAMMITYS_AVAIN)
+        if o is None:
+            raise Hylatty("huonelammitys_ei_kaytossa")
+        return o
+
+    async def _huonelammitys_tila(self, tiedot):
+        """🌡️ HALLINTA 140: huonelämmityksen näkymä. Vain luku: lämmöt HA:n tilastosta, laskenta kotona. Jaetun kodin asukas näkee vain sallitut anturit."""
+        return {"huonelammitys": await self._huonelammitys().tila(tiedot, self.jaettu)}
+
+    async def _huonelammitys_huone(self, tiedot):
+        """Huoneen lattiapinta, lämmitystapa ja tavoite kodin omaan talteen. Vain omistaja. Ei kirjoita laitteelle."""
+        if self.jaettu is not None:
+            raise Hylatty("vain_omistaja")
+        r = await self._huonelammitys().huone(tiedot)
+        if not r.get("ok"):
+            raise Hylatty(r.get("syy") or "huone_virheellinen")
+        return {"huonelammitys_huone": r["huone"]}
+
+    async def _huonelammitys_palaute(self, tiedot):
+        """«Miltä tuntuu?»: palaute kodin omaan talteen. Myös jaetun kodin asukas. Ei ohjaa mitään."""
+        r = await self._huonelammitys().palaute(tiedot)
+        if not r.get("ok"):
+            raise Hylatty(r.get("syy") or "palaute_virheellinen")
+        return {"huonelammitys_palaute": {k: v for k, v in r.items() if k != "ok"}}
+
+    async def _huonelammitys_rele(self, tiedot):
+        """Shelly-releen omat asetukset, vain luku (Niko 1.1.2027: lupa lukea): mitä rele tekee sähkökatkon jälkeen ja avaako se piirin itse.
+        Luetaan integraation muistissa olevasta asetuksesta; ajastukset samalla luvulla kuin `shelly_ajastukset`. Mitään ei kirjoiteta."""
+        from homeassistant.helpers import entity_registry
+
+        from . import huonelammitys as HL
+        from . import shellyajastukset as SA
+
+        if self.jaettu is not None:
+            raise Hylatty("vain_omistaja")
+        er = entity_registry.async_get(self.hass)
+        r = er.async_get(str(tiedot.get("entity_id") or ""))
+        if r is None or r.domain != "switch":
+            raise Hylatty("laitetta_ei_loydy")
+        e = self.hass.config_entries.async_get_entry(r.config_entry_id) if r.config_entry_id else None
+        if e is None or e.domain != "shelly":
+            raise Hylatty("ei_shelly")
+        rpc = getattr(getattr(getattr(e, "runtime_data", None), "rpc", None), "device", None)
+        if rpc is None:
+            raise Hylatty("ei_tuettu")          # Gen1: ei samoja asetuksia
+        if not getattr(rpc, "initialized", False):
+            raise Hylatty("ei_yhteytta")
+        m = re.search(r"-switch:(\d+)$", str(r.unique_id))
+        if not m:
+            raise Hylatty("ei_tuettu")
+        asetus = (getattr(rpc, "config", None) or {}).get("switch:" + m[1])
+        try:
+            rivit = await SA.lue(rpc=rpc)
+            ajastuksia = sum(1 for x in rivit if x.get("paalla") is True and x.get("kanava") in (None, int(m[1])))
+        except SA.Virhe:
+            ajastuksia = None               # tuntematon, ei nolla
+        return {"rele": HL.releen_vikaturva(asetus if isinstance(asetus, dict) else None, ajastuksia)}
+
     async def _lampopiiri_aseta(self, tiedot):
         """🔥 HALLINTA 117 (Home 8, Niko 20.12.2026): paikallinen lämpöpiiri. Asetukset levylle; säätö pyörii ilman palvelinta ja nettiä.
         Toimilajia ei arvata (ilman sitä piiri ei ohjaa), sama rele vain yhdellä piirillä, jäätymissuoja 5 °C."""
@@ -3129,6 +3219,60 @@ class Hallinta:
 
     async def _lataus_aikataulu_tila(self, _tiedot):
         return self._lataus_olio().kuvaus()
+
+    # ── 📒 Latauskirja (HALLINTA 142, latauskirja.py ja latauskirja_ha.py): laturin mittarin varttikirja kotona ──
+
+    def _latauskirja_olio(self):
+        o = self.hass.data.get("klevra_latauskirja")
+        if o is None:
+            raise Hylatty("latauskirja_ei_kaytossa")
+        return o
+
+    async def _latauskirja_tee(self, teko):
+        from .latauskirja_ha import KirjaVirhe
+
+        try:
+            return await teko(self._latauskirja_olio())
+        except KirjaVirhe as e:
+            raise Hylatty(str(e)) from None
+
+    async def _latauskirja_aseta(self, tiedot):
+        """Kirjan mittarit ja sopimuksen hinnan osat. Ei komentoja laitteille. Mittarin pitää olla jaettu Klevraan."""
+        for m in (tiedot or {}).get("mittarit") or []:
+            eid = str((m or {}).get("entiteetti") or "")
+            if self.jaettu is not None and eid and not self.jaettu(eid):
+                raise Hylatty("laite_ei_jaettu")
+        return {"latauskirja": await self._latauskirja_tee(lambda o: o.aseta(tiedot))}
+
+    async def _hinnat_aseta(self, tiedot):
+        """💶 Pörssihinnat kodin yhteiseen hintavarastoon (hintavarasto.py): varttihinnat snt/kWh sis. alv. Koti ei hae hintoja itse."""
+        from .hintavarasto import HintaVirhe
+
+        o = self.hass.data.get("klevra_hinnat")
+        if o is None:
+            raise Hylatty("hinnat_ei_kaytossa")
+        try:
+            return {"hinnat": await o.aseta(tiedot)}
+        except HintaVirhe as e:
+            raise Hylatty(str(e)) from None
+
+    async def _hinnat_tila(self, _tiedot):
+        o = self.hass.data.get("klevra_hinnat")
+        if o is None:
+            raise Hylatty("hinnat_ei_kaytossa")
+        return {"hinnat": o.tila()}
+
+    async def _latauskirja_kuu(self, tiedot):
+        """Kuukauden vartit, aukot ja tila. `mittarit` rajaa vastauksen; `palauta` rakentaa puuttuvan kuukauden HA:n tuntitilastoista."""
+        return {"latauskirja_kuu": await self._latauskirja_tee(lambda o: o.kuu(tiedot))}
+
+    async def _latauskirja_tuonti(self, tiedot):
+        """Releen omat tunnit ajalta ennen Home Assistantia (Shelly). Vain tunnit, joilta kirjassa ei ole mitään. Ei komentoja laitteille."""
+        return {"latauskirja_tuonti": await self._latauskirja_tee(lambda o: o.tuonti(tiedot))}
+
+    async def _latauskirja_korjaus(self, tiedot):
+        """Ajoneuvo tai maksaja vartille. Lisätään korjauksena; alkuperäinen rivi säilyy."""
+        return {"latauskirja_korjaus": await self._latauskirja_tee(lambda o: o.korjaus(tiedot))}
 
     # ── 🧊 Suojatut laitteet (HALLINTA 127, suojatut.py) ──
 

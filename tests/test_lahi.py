@@ -36,7 +36,7 @@ def test_kielletyt(eid, kyky, arvo):
 
 def _avain(a="oikea"):
     o = lahi.LahiAvain.__new__(lahi.LahiAvain)
-    o.avain, o._virheita, o._lukossa_asti = a, 0, 0.0
+    o.avain, o._lahteet = a, {}
     return o
 
 
@@ -49,6 +49,52 @@ def test_avain_ja_lukko():
     assert o.tarkista("oikea", 201.0) is False        # lukossa minuutin
     assert o.tarkista("oikea", 200.0 + lahi.LUKKO_S + 1) is True
     assert _avain(None).tarkista("", 1.0) is False
+
+
+def test_lukko_on_lahettajakohtainen():
+    o = _avain()
+    for _ in range(lahi.VIRHEITA_KATTO):
+        assert o.tarkista("vaara", 10.0, lahde="192.168.1.50") is False
+    assert o.tarkista("oikea", 11.0, lahde="192.168.1.50") is False     # virheiden lähettäjä on lukossa
+    assert o.tarkista("oikea", 11.0, lahde="192.168.1.20") is True      # muut ohjaavat kuten ennen
+    assert o.tarkista("oikea", 11.0) is True                            # myös lähettäjä ilman osoitetta
+    assert o.tarkista("oikea", 10.0 + lahi.LUKKO_S + 1, lahde="192.168.1.50") is True
+    # Onnistunut tarkistus nollaa vain oman laskurinsa.
+    for _ in range(lahi.VIRHEITA_KATTO - 1):
+        o.tarkista("vaara", 100.0, lahde="a")
+        o.tarkista("vaara", 100.0, lahde="b")
+    assert o.tarkista("oikea", 100.0, lahde="a") is True
+    assert o.tarkista("vaara", 100.0, lahde="a") is False and o.tarkista("oikea", 100.0, lahde="a") is True   # a alkoi alusta
+    assert o.tarkista("vaara", 100.0, lahde="b") is False and o.tarkista("oikea", 100.0, lahde="b") is False  # b:n kymmenes virhe lukitsi
+
+
+def test_lahettajien_muisti_on_rajattu():
+    o = _avain()
+    for _ in range(lahi.VIRHEITA_KATTO):
+        o.tarkista("vaara", 1.0, lahde="lukittu")
+    for i in range(lahi.LAHTEITA_MAX * 3):
+        o.tarkista("vaara", 2.0 + i / 1000, lahde=f"l{i}")
+    assert len(o._lahteet) <= lahi.LAHTEITA_MAX
+    assert o.tarkista("oikea", 5.0, lahde="lukittu") is False           # lukko ei purkaudu siitä, että muisti täyttyy
+    assert o.tarkista("oikea", 5.0, lahde="uusi") is True
+    assert len("x" * 500) > 64 and o.tarkista("vaara", 6.0, lahde="x" * 500) is False and max(len(k) for k in o._lahteet) <= 64
+
+
+@pytest.mark.parametrize("vertainen,otsakkeet,odotus", [
+    ("172.30.33.4", {"CF-Ray": "x"}, True),
+    ("172.30.33.4", {"cf-connecting-ip": "203.0.113.9"}, True),
+    ("172.30.32.1", {"Cf-Ray": "x"}, True),
+    ("172.30.33.4", {}, False),                                  # muu lisäosa (esim. oma välityspalvelin kotiverkolle)
+    ("172.30.33.4", {"X-Forwarded-For": "203.0.113.9"}, False),
+    ("192.168.1.20", {"CF-Ray": "x"}, False),                    # kotiverkon laite ei voi esiintyä etäpyyntönä
+    ("127.0.0.1", {"CF-Ray": "x"}, False),
+    ("172.30.34.4", {"CF-Ray": "x"}, False),
+    (None, {"CF-Ray": "x"}, False),
+    ("ei-osoite", {"CF-Ray": "x"}, False),
+    ("172.30.33.4", None, False),
+])
+def test_etapyynto(vertainen, otsakkeet, odotus):
+    assert lahi.etapyynto(vertainen, otsakkeet) is odotus
 
 
 # ── 🎵 HALLINTA 115: median toisto ja ääni kotiverkossa (Home 3, Niko 20.12.2026) ─────────────────────────────────────────────
@@ -211,6 +257,7 @@ def _nakymat(monkeypatch, tilat_lista):
     c.LISAOSA_VERSIO, c.DOMAIN = "9.9.9", "klevra"
     monkeypatch.setitem(sys.modules, "klevrafake", paketti)
     monkeypatch.setitem(sys.modules, "klevrafake.const", c)
+    paketti.autotiedot = types.SimpleNamespace(on_auton=lambda _h, e: "_auto_" in e, SYY="auto_vain_nahtavilla")
     monkeypatch.setattr(lahi, "__package__", "klevrafake", raising=False)
     monkeypatch.setitem(lahi.__dict__, "__package__", "klevrafake")
     nakymat = []
@@ -284,3 +331,51 @@ def test_versio_116_ja_lukutoiminto_ei_kutsu_palveluita(monkeypatch):
     hass.services = types.SimpleNamespace(async_call=lambda *a, **k: kutsut.append(a))
     _get(n[lahi.POLKU + "/tilat"], hass)
     assert kutsut == []
+
+
+@pytest.mark.parametrize("vertainen,odotus", [
+    ("::ffff:172.30.32.5", True),       # kaksoispino: lisäosaverkon IPv4 IPv6-muodossa
+    ("::ffff:172.30.33.250", True),
+    ("::ffff:192.168.1.20", False),     # kotiverkon laite ei ole etäpyyntö, vaikka otsake olisi
+    ("::ffff:172.31.0.1", False),
+    ("fd00::1", False),
+    ("::1", False),
+])
+def test_etapyynto_ipv4_mapped(vertainen, odotus):
+    assert lahi.etapyynto(vertainen, {"CF-Ray": "x"}) is odotus
+    assert lahi.etapyynto(vertainen, {}) is False
+
+
+def test_lahde_sama_laite_kahdella_kirjoitusasulla():
+    class P:
+        transport = None
+
+        def __init__(self, remote):
+            self.remote = remote
+
+    assert lahi._lahde(P("::ffff:192.168.1.5")) == lahi._lahde(P("192.168.1.5")) == "192.168.1.5"
+    assert lahi._lahde(P("fd00::1")) == "fd00::1" and lahi._lahde(P("outo")) == "outo" and lahi._lahde(P(None)) == ""
+
+
+def test_auton_kytkin_ei_nay_eika_ohjaudu_kotiverkossa(monkeypatch):
+    kutsut = []
+    hass, n = _nakymat(monkeypatch, [_t("light.a"), _t("switch.x_auto_ilmastointi")])
+    hass.services = types.SimpleNamespace(async_call=lambda *a, **k: kutsut.append(a))
+    for q in ({}, {"id": "switch.x_auto_ilmastointi,light.a"}):
+        assert list(_get(n[lahi.POLKU + "/tilat"], hass, query=q)[0]["tilat"]) == ["light.a"]
+    p = _Pyynto(hass)
+
+    async def runko():
+        return {"entity_id": "switch.x_auto_ilmastointi", "kyky": "onoff", "arvo": True}
+    p.json = runko
+    sys.modules["klevrafake"].komentokonteksti = sys.modules["klevrafake"].suojatut = types.SimpleNamespace()
+    assert asyncio.run(n[lahi.POLKU].post(p)) == ({"ok": False, "syy": "auto_vain_nahtavilla"}, 409) and kutsut == []
+
+
+def test_kotiverkon_kohde_on_yksi_tunnus():
+    import pytest
+
+    for huono in ("switch.a,switch.b", "Switch.a", "switch.A", "switch.a b"):
+        with pytest.raises(lahi.LahiVirhe):
+            lahi.palvelu(huono, "onoff", True)
+    assert lahi.palvelu("switch.a", "onoff", True)[2] == {"entity_id": "switch.a"}

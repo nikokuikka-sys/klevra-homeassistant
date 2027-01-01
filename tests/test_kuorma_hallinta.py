@@ -46,6 +46,7 @@ class Maailma:
         self.k, self.d, self.muu, self.vaiheet, self.ika, self.katto, self.t = k, d, list(muu), vaiheet, ika, katto or {}, T
         self.lukemat_pois = set()
         self.oma_vaiheittain = oma_vaiheittain
+        self.palvelin = False                 # True = silta saa palvelimelta vastauksen joka kierroksella (HALLINTA 141)
 
     def virta(self):
         return self.d[V]["arvo"]
@@ -67,6 +68,8 @@ class Maailma:
 
     def kierros(self, dt=11):
         self.t += dt
+        if self.palvelin:
+            self.k.palvelin_kuultu(self.t)
         toimet = self.k.tick(self.t, lambda e: self.d.get(e), self.lukema, lambda e: self.katto)
         for laji, e, x in toimet:
             if laji == "virta":
@@ -288,7 +291,8 @@ def test_vanheneminen_ei_nosta_virtaa():
     w.aja(3)
     w.muu = [0, 0, 0]                         # tilaa olisi, mutta kukaan ei enää valvo
     k.a[V]["voimassa_asti"] = w.t + 1
-    w.kierros()
+    w.palvelin = True                         # palvelin kuuluu eikä uusi: vanhenee kuten ennen (HALLINTA 141: PALUU_ODOTUS_S jälkeen)
+    w.aja(29)
     assert V not in k.a and w.virta() == 7
 
 
@@ -299,8 +303,9 @@ def test_palautus_laskee_aina():
     w.aja(8)
     assert w.virta() == 16
     k.a[V]["voimassa_asti"] = w.t + 1
-    w.kierros()
-    assert w.virta() == 8
+    w.palvelin = True
+    w.aja(29)
+    assert V not in k.a and w.virta() == 8
 
 
 @pytest.mark.parametrize("muu,ika,raja", [(22, 1, None), (3, 61, None), (3, 1, 16), (14, 1, 9)])
@@ -363,3 +368,257 @@ def test_talteen_ja_lataus_sailyttaa():
     Maailma(k, d, muu=(3, 3, 12)).aja(3)
     k2 = K.KuormaHallinta(k.talteen())
     assert k2.a[V]["talteen"] == k.a[V]["talteen"] and k2.a[V]["paasulake_a"] == 25
+
+
+# ── ± Vienti verkkoon: negatiivinen vaihevirta (1.1.2027) ─────────────
+
+def _laske(mittari, oma_a, virta=16.0, vaiheet=(1, 2, 3)):
+    """`mittari` = [L1, L2, L3] tai [W]; `oma_a` = laturin virta vaihetta kohden."""
+    r = {"muisti": {}, "jannite_v": 230.0, "min_a": 6.0, "max_a": 16.0, "laturin_vaiheet": list(vaiheet), "paasulake_a": 25.0, "marginaali_a": 2.0,
+         "nosto_askel_a": 2.0}
+    return K.laske(r, {"mittari": [(a, 1.0) for a in mittari], "laturi": [(230.0 * oma_a * len(vaiheet), 1.0)]}, True, virta, None, T)
+
+
+@pytest.mark.parametrize("itseisarvo", [False, True], ids=["etumerkillinen", "itseisarvo"])
+def test_vienti_ei_koskaan_yliarvioi_vapaata_tilaa(itseisarvo):
+    """Samat tapaukset kuin palvelimella (kuormatila-kortti): muu kuorma −30…24 A × laturi 0, 6, 10 ja 16 A. Mittari näyttää summan etumerkillisenä tai itseisarvona."""
+    n = 0
+    for puolikas in range(-60, 49):
+        muu = puolikas / 2
+        for laturi in (0, 6, 10, 16):
+            summa = muu + laturi
+            p = _laske([abs(summa) if itseisarvo else summa, 0, 0], laturi)
+            assert p["syy"] != "mittari_ei_vastaa"
+            assert p["muu_a"] >= muu - 0.06, (muu, laturi, p)
+            if p["tavoite_a"] >= 6:
+                assert muu + p["tavoite_a"] <= 23.001, (muu, laturi, p)   # 25 − 2
+            n += 1
+    assert n == 109 * 4
+
+
+def test_vienti_ei_pudota_laturia_eika_sahaa():
+    """Aurinkokodin vaihe vaihtaa suuntaa: ennen laturi pomppi 6 A:n ja täyden virran väliä."""
+    k, d = uusi()
+    w = Maailma(k, d, muu=(-16.4, 1, 1))
+    w.aja(5)
+    komennot = 0
+    for i in range(60):
+        w.muu = [-16.4 if i % 2 else -15.6, 1, 1]      # laturin 16 A:n kanssa verkosta −0,4 tai 0,4 A
+        komennot += len(w.kierros())
+    assert w.virta() == 16 and komennot == 0
+
+
+def test_suuri_vienti_kuormittaa_sulaketta():
+    """🔴 Itseisarvo, ei nolla: 20 A vientiä on sulakkeelle 20 A, vaikka laturi on pois päältä."""
+    assert _laske([-20, 0, 0], 0)["muu_a"] == 20
+    assert _laske([-20, 0, 0], 0)["tavoite_a"] == 3
+
+
+def test_raskain_vaihe_ratkaisee_viennin_aikana():
+    p = _laske([-4, -4, 14.15 + 6], 6, virta=6.0)
+    assert p["tavoite_a"] == 8 and p["rajaava_vaihe"] == 3      # 25 − 2 − 14,15
+
+
+def test_negatiivinen_kokonaisteho_on_yha_minimi():
+    """🔴 Kokonaistehon vienti voi peittää yhden vaiheen ylikuorman: ei nostoa."""
+    p = _laske([-500.0], 16, vaiheet=(1,))
+    assert p["syy"] == "mittari_ei_vastaa" and p["virta"] == 6
+
+
+def test_negatiivinen_laturin_teho_ei_kelpaa():
+    r = _laske([10, 10, 10], -1)
+    assert r["syy"] == "ei_laturin_tehoa" and r["virta"] == 6
+
+
+def test_vanha_vientilukema_on_yha_minimi():
+    k, d = uusi()
+    w = Maailma(k, d, muu=(-20, 1, 1), ika=61)
+    w.kierros()
+    assert w.virta() == 6 and k.a[V]["tila"] == "mittari_ei_vastaa"
+
+
+# ── ☀️ Pelkkä kokonaisteho: yksivaiheinen laturi kodissa, joka voi syöttää verkkoon (1.1.2027) ──
+
+TEHO = "sensor.talo_power"
+
+
+def _teho_koti(vienti, muu, virta=6.0, muisti=None):
+    """Laturi L1:ssä, mittarina vain kokonaisteho (vaiheiden summa). `vienti` = palvelimen tieto, "puuttuu" = vanha palvelin."""
+    a = {"mittari_teho": TEHO, "laturi_teho": "sensor.eve_power", "laturin_vaiheet": [1], "paasulake_a": 25, "marginaali_a": 2, "min_a": 6, "max_a": 16}
+    if vienti != "puuttuu":
+        a["vienti"] = vienti
+    k, d = K.KuormaHallinta(), {V: {**VIRTA, "arvo": virta, "tila": str(virta)}, S: dict(KYTK)}
+    k.aseta(V, S, "kh-1", 1, "2099-01-01T00:00:00Z", a, d[V], d[S], T)
+    if muisti:
+        k.a[V]["muisti"].update(muisti)
+    return k, d, {"muu": list(muu), "t": T}
+
+
+def _aja_teho(k, d, tila, kierroksia=40):
+    """Palauttaa suurimman L1:n virran ja laturin suurimman virran."""
+    l1 = laturi = 0.0
+    for _ in range(kierroksia):
+        tila["t"] += 5
+
+        def lukema(e):
+            a = d[V]["arvo"] if d[S]["tila"] == "on" else 0.0
+            return (230.0 * (a if e == "sensor.eve_power" else sum(tila["muu"]) + a), 1.0)
+        for laji, _e, arvo in k.tick(tila["t"], d.get, lukema, lambda e: {}):
+            if laji == "virta":
+                d[V] = {**d[V], "arvo": arvo, "tila": str(arvo)}
+            else:
+                d[S] = {**d[S], "tila": arvo}
+        a = d[V]["arvo"] if d[S]["tila"] == "on" else 0.0
+        l1, laturi = max(l1, abs(tila["muu"][0] + a)), max(laturi, a)
+    return l1, laturi
+
+
+@pytest.mark.parametrize("vienti", [True, None, "false", 0, "puuttuu"])
+def test_kokonaisteho_ei_nosta_kun_koti_voi_syottaa(vienti):
+    """🔴 L1 +20, L2 −12, L3 −12 A, laturi L1:ssä 6 A: summa 2 A, ennen laturi nousi 16 A:iin ja L1 36 A:iin. Vain `vienti: false` sallii noston."""
+    k, d, tila = _teho_koti(vienti, (20, -12, -12))
+    l1, laturi = _aja_teho(k, d, tila)
+    assert laturi == 6 and l1 == 26
+    assert k.a[V]["tila"] == "ei_vaihevirtoja_vienti" and k.rajoite(V) == {"pysaytetty": False, "ampeerit": 6.0}
+
+
+def test_kokonaisteho_laskee_heti_taydesta_virrasta():
+    k, d, tila = _teho_koti(True, (5, -2, -1), virta=16.0)
+    _aja_teho(k, d, tila, 1)
+    assert d[V]["arvo"] == 6
+
+
+def test_koti_ilman_syottoa_ennallaan():
+    k, d, tila = _teho_koti(False, (3, 1, 1))
+    l1, laturi = _aja_teho(k, d, tila)
+    assert laturi == 16 and l1 == 19 and k.a[V]["tila"] == "tasapaino"
+
+
+def test_kaksi_negatiivista_lukemaa_muistetaan():
+    """🔴 Palvelin ei tiennyt syötöstä, mutta kokonaisteho kävi miinuksella: pienin virta siitä eteenpäin, myös käynnistyksen yli, ei ikuisesti."""
+    k, d, tila = _teho_koti(False, (1, -12, -12))
+    _aja_teho(k, d, tila, 2)
+    tila["muu"] = [18, -12, -12 + 0.5]
+    k2 = K.KuormaHallinta(k.talteen())
+    l1, laturi = _aja_teho(k2, d, tila)
+    assert laturi == 6 and l1 == 24
+    k3, d3, t3 = _teho_koti(False, (3, 1, 1), muisti={"vienti_nahty": T - 500 * 86400})
+    assert _aja_teho(k3, d3, t3)[1] == 16
+
+
+def test_yksi_miinuslukema_pitaa_vuorokauden():
+    """🔴 Yksi miinus: pienin virta vuorokauden ajan, sitten taas täysi virta. Ei 400 päivän muistoa."""
+    k, d, tila = _teho_koti(False, (3, -12, -12), virta=16.0)
+    _aja_teho(k, d, tila, 1)
+    assert d[V]["arvo"] == 6 and "vienti_nahty" not in k.a[V]["muisti"]
+    tila["muu"] = [3, 1, 1]
+    assert _aja_teho(k, d, tila)[1] == 6
+    tila["t"] += K.PITO_S
+    k.a[V]["voimassa_asti"] = tila["t"] + H
+    assert _aja_teho(k, d, tila)[1] == 16
+
+
+@pytest.mark.parametrize("vali", [None, 30, 120], ids=["yksi_alussa", "30_s_valein", "2_min_valein"])
+def test_harva_miinus_ei_ylita_sulaketta(vali):
+    """🔴 Katselmus: L1:llä 18 A, L2 ja L3 syöttävät, kokonaisteho käy miinuksella harvoin. Ennen miinus ei koskaan kirjautunut ja L1 oli 34 A. 60 min, 0 s yli 25 A."""
+    k, d, tila = _teho_koti(False, (18, -12, -12), virta=16.0)
+    yli = 0
+    for i in range(720):
+        s = 5 * i
+        miinus = s == 0 if vali is None else s % vali == 0
+
+        def lukema(e, miinus=miinus):
+            a = d[V]["arvo"] if d[S]["tila"] == "on" else 0.0
+            return ((230.0 * a) if e == "sensor.eve_power" else -300.0 if miinus else 230.0 * (-6 + a), 0.0)
+        for laji, _e, arvo in k.tick(T + s, d.get, lukema, lambda e: {}):
+            if laji == "virta":
+                d[V] = {**d[V], "arvo": arvo, "tila": str(arvo)}
+            else:
+                d[S] = {**d[S], "tila": arvo}
+        yli += 5 * (18 + (d[V]["arvo"] if d[S]["tila"] == "on" else 0) > 25)
+    assert yli == 0 and ("vienti_nahty" in k.a[V]["muisti"]) is (vali is not None)
+
+
+@pytest.mark.parametrize("lukemat, nahty", [
+    ([(-500, 0), (-500, 5)], True), ([(-500, 0), (300, 5), (-500, 10)], True), ([(-500, 0), (-500, 1)], False), ([(-500, 0), (-500, 1), (-500, 2)], True),
+    ([(-500, 0), (-500, 6 * 24 * H)], True), ([(-500, 0), (-500, 8 * 24 * H)], False), ([(-5, 0), (-5, 5)], False), ([(-500, 10), (-500, 5)], False)],
+    ids=["kaksi", "plussa_ei_nollaa", "sama_lukema", "kolmas_eri", "viikon_sisalla", "liian_pitka_vali", "kohina", "vanhempi_kuva"])
+def test_miinuslukema(lukemat, nahty):
+    m = {}
+    for w, t in lukemat:
+        K.miinuslukema(m, w, T + t)
+    assert ("vienti_nahty" in m) is nahty
+
+
+def test_vanha_miinuslukema_ei_todista():
+    k, d, tila = _teho_koti(False, (1, -12, -12))
+    for i in range(3):
+        k.tick(T + 5 * i, d.get, lambda e: (-500.0 if e == TEHO else 0.0, 61.0), lambda e: {})
+    assert not {"vienti_nahty", "miinus"} & set(k.a[V]["muisti"])
+
+
+@pytest.mark.parametrize("ennen, lisa, laturi", [
+    (False, {"vienti": False}, 6), (False, {"vienti": False, "vienti_nollattu": T}, 16), (True, {"vienti": False}, 16), (False, {"vienti": True, "vienti_nollattu": T}, 6),
+    (False, {"vienti": False, "vienti_nollattu": True}, 6), (False, {"vienti": False, "vienti_nollattu": "1"}, 6)],
+    ids=["uusinta_ei_nollaa", "kayttajan_nollaus", "palvelimen_tieto_vaihtui", "ei_ilman_falsea", "ei_totuusarvo", "ei_merkkijono"])
+def test_muistin_nollaus(ennen, lisa, laturi):
+    """🧹 Nollaus vain palvelimen uudesta tiedosta tai käyttäjän nollauksesta, ja sama nollaus vain kerran."""
+    k, d, tila = _teho_koti(ennen, (1, -12, -12))
+    _aja_teho(k, d, tila, 2)
+    assert k.a[V]["muisti"]["vienti_nahty"] and k.a[V]["muisti"]["miinus"]
+    a = {"mittari_teho": TEHO, "laturi_teho": "sensor.eve_power", "laturin_vaiheet": [1], "paasulake_a": 25, "min_a": 6, "max_a": 16, **lisa}
+    k.aseta(V, S, "kh-1", 2, "2099-01-01T00:00:00Z", a, d[V], d[S], tila["t"])
+    tila["muu"] = [3, 1, 1]
+    assert _aja_teho(k, d, tila)[1] == laturi
+    if laturi == 16:
+        tila["muu"] = [1, -12, -12]
+        _aja_teho(k, d, tila, 2)
+        k.aseta(V, S, "kh-1", 3, "2099-01-01T00:00:00Z", a, d[V], d[S], tila["t"])
+        assert k.a[V]["muisti"]["vienti_nahty"]
+
+
+def test_oma_tauko_paattyy_pienimpaan_virtaan():
+    """Raja ei saa jättää omaa taukoa pysyväksi."""
+    k, d, tila = _teho_koti(True, (24, 0, 0))
+    _aja_teho(k, d, tila, 3)
+    assert d[S]["tila"] == "off"
+    tila["muu"] = [2, 0, 0]
+    assert _aja_teho(k, d, tila, 20)[1] == 6 and d[S]["tila"] == "on"
+
+
+def test_vaihemittaus_ei_valita_viennista():
+    """Kolme vaihevirtaa kertoo laturin vaiheen kuorman: sääntö ei rajaa."""
+    k, d = uusi(vienti=True, laturin_vaiheet=[1])
+    d[V] = {**d[V], "arvo": 6.0, "tila": "6"}
+    Maailma(k, d, muu=(3, -12, -12), vaiheet=(0,)).aja(30)
+    assert d[V]["arvo"] == 16
+
+
+def test_satunnaiset_kodit():
+    """🔴 20 000 kotia: syöttö mahdollinen → ei koskaan yli pienimmän virran; ei syöttöä → laturin vaihe ei ylitä sulaketta."""
+    import random
+    s = random.Random(20270101)
+    for _ in range(20000):
+        muu = [s.uniform(-24, 24) for _ in range(3)]
+        virta, paalla = s.randint(6, 16), s.random() > 0.15
+        oma = virta if paalla else 0
+        vienti = s.random() > 0.5
+        if not vienti:
+            muu = [abs(x) for x in muu]
+        m = {"vienti": vienti, **({"ylos_alkaen": T - 60} if s.random() > 0.5 else {}), **({} if paalla else {"pysaytti": "kuorma", "paluu_alkaen": T - 60})}
+        r = {"muisti": m, "jannite_v": 230.0, "min_a": 6.0, "max_a": 16.0, "laturin_vaiheet": [1], "paasulake_a": 25.0, "marginaali_a": 2.0, "nosto_askel_a": 2.0}
+        p = K.laske(r, {"mittari": [((sum(muu) + oma) * 230, 1.0)], "laturi": [(oma * 230.0, 1.0)]}, paalla, float(virta), None, T)
+        uusi_a = p["virta"] if p["virta"] is not None else virta
+        if vienti:
+            assert p["tavoite_a"] is None or p["tavoite_a"] <= 6
+            assert not paalla or p["kytke"] is False or uusi_a == 6
+            assert p["kytke"] is not True or p["virta"] == 6
+        elif p["tavoite_a"] is not None and p["tavoite_a"] >= 6:
+            assert muu[0] + p["tavoite_a"] <= 23.001
+
+
+def test_vanhan_version_tallenne_on_epaselva():
+    """🔴 Päivitys: tallennetuista asetuksista puuttuu tieto syötöstä → pienin virta, kunnes palvelin lähettää uudet."""
+    k, d, tila = _teho_koti(False, (3, 1, 1))
+    del k.a[V]["muisti"]["vienti"]
+    assert _aja_teho(K.KuormaHallinta(k.talteen()), d, tila)[1] == 6

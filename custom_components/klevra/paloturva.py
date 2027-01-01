@@ -19,6 +19,7 @@ from homeassistant.core import callback
 from homeassistant.helpers.event import async_track_time_interval
 from homeassistant.helpers.storage import Store
 
+from . import autotiedot
 from .halytystasot import Halytystasot
 from .palotelevisio import Palotelevisio
 from .paloturvasaannot import (
@@ -376,7 +377,7 @@ class PaloturvaHallinta:
         k["kuulutus_mahdollinen"] = bool(valitut and puhe) or suora
         k["kuulutus_syy"] = None if k["kuulutus_mahdollinen"] else ("ei_kaiuttimia" if not valitut else "ei_puhetta")
         k["lukot"] = [{"entity": t.entity_id, "nimi": t.attributes.get("friendly_name") or t.entity_id, "tila": t.state}
-                      for t in self.hass.states.async_all("lock")]
+                      for t in self.hass.states.async_all("lock") if not autotiedot.on_auton(self.hass, t.entity_id)]
         k["hiljennys_kaikki"] = bool(k["varoittimet"]) and all(x["hiljennys"] for x in k["varoittimet"])
         k["viimeisin_virhe"] = self.viimeisin_virhe
         return k
