@@ -61,6 +61,7 @@ from .laitetunnus import emo_id, laitekentta, laitetunnus, laitteen_alue_id, ma_
 from .tunnuskierto import kierra as kierra_tunnus
 from .vainha import vain_ha
 from . import anturituoreus, attribuutit, autotiedot, lahetys, laiterekisteri, lomakesalaus, tilatyonto, yksimerkinta
+from . import yhteysketju
 
 _LOGGER = logging.getLogger(__name__)
 # 🌙 1.71.0: lisäosan käynnistyshetki havaintoon. Palvelin tietää siitä, että koti palasi automaattisen päivityksen
@@ -106,6 +107,10 @@ def _lisaosa_tiedot(hass, hallinta=None):
     vyohyke = getattr(getattr(hass, "config", None), "time_zone", None)
     if vyohyke:
         t["aikavyohyke"] = str(vyohyke)
+    # 🔗 Antennin ja reitittimen katkot kirjataan kotona ja kerrotaan, kun yhteys palaa (yhteysketju.py). Vain kodissa, jossa on Starlink tai reititin liitettynä.
+    ketju = yhteysketju.raportti(hass)
+    if ketju:
+        t["yhteysketju"] = ketju
     ei = hallinta.ei_kaynnissa_koonti() if hallinta is not None else []
     if ei:
         t["ei_kaynnissa"] = ei
@@ -387,6 +392,7 @@ async def _kaynnista_merkinta(hass, entry):
     # 🧊 HALLINTA 127: suojatut laitteet ENNEN ohjaavia hallintoja, joista osa ajaa heti latautuessaan (suojatut.py).
     from .suojatut import SUOJATUT_AVAIN, Suojatut
 
+    await yhteysketju.kaynnista(hass, entry)      # 🔗 katkojen kirja levyltä ennen sillan ensimmäistä pyyntöä
     suojatut = Suojatut(hass)
     await suojatut.lataa()
     hass.data[SUOJATUT_AVAIN] = suojatut
@@ -1354,6 +1360,11 @@ class Klevrasilta:
             if autotiedot.on_auton(self.hass, entiteetti):      # 🚗 auto on vain nähtävillä
                 _LOGGER.warning("Klevra: auton entiteettiä ei ohjata, komento ohitetaan")
                 return
+            from . import starlink
+
+            if starlink.on_ohjaus(self.hass, entiteetti) or starlink.piilossa(self.hass, entiteetti):      # 🛰 pysäköinti ja uudelleenkäynnistys katkaisevat netin
+                _LOGGER.warning("Klevra: Starlink-antennia ei ohjata Klevrasta, komento ohitetaan")
+                return
             # 🔴 KAKSI PORTTIA, JA KUMPIKIN TARVITAAN — mutta ne EIVÄT OLE
             # TÄÄLLÄ. Sääntö on `hallinta.tarkista_palvelu`:ssa, koska sillä on
             # kolme kutsujaa: suora komento (tämä), automaation kirjoitus ja
@@ -1598,6 +1609,7 @@ class Klevrasilta:
             except BaseException:
                 self._mittarit_unohda()
                 raise
+            yhteysketju.kello(self.hass, (getattr(vastaus, "headers", None) or {}).get("Date"))      # 🔗 oikea aika katkojen kirjaan
             if vastaus.status != 200:
                 self._mittarit_unohda()
             if "Content-Encoding" in otsakkeet and vastaus.status in (400, 415):

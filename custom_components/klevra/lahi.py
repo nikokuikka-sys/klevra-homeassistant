@@ -416,6 +416,10 @@ def rekisteroi(hass, avain: LahiAvain):
 
             if autotiedot.on_auton(h, eid):      # 🚗 auto on vain nähtävillä
                 return self.json({"ok": False, "syy": autotiedot.SYY}, status_code=409)
+            from . import starlink
+
+            if starlink.on_ohjaus(h, eid) or starlink.piilossa(h, eid):      # 🛰 antennia ei ohjata Klevrasta
+                return self.json({"ok": False, "syy": starlink.SYY}, status_code=409)
             if suojatut.estaa(h, eid, pal):      # 🧊 HALLINTA 127: kodinkoneen virtaa ei katkaista myöskään kotiverkossa
                 return self.json({"ok": False, "syy": suojatut.SYY}, status_code=409)
             if dom == "media_player":

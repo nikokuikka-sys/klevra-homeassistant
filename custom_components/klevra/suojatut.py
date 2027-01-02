@@ -180,7 +180,20 @@ class Suojatut:
 
             varasto = Store(hass, 1, "klevra.suojatut")
         self._varasto = varasto
-        self.laitteet = {}
+        self._palvelimen = {}
+
+    @property
+    def laitteet(self):
+        """Palvelimen luettelo ja antennin ohjaukset. 🛰 Starlink-antennin kytkimet ja nappi ovat suojattuja aina, myös ennen kuin palvelin on lähettänyt
+        luettelonsa ja silloinkin, kun se on tyhjä (starlink.py): muuten ryhmän sammutus tai automaatio pysäköisi antennin ja katkaisisi kodin netin."""
+        from . import starlink
+
+        antennin = starlink.ohjaukset(self.hass)
+        return {**self._palvelimen, **{e: MITTARI for e in antennin}} if antennin else self._palvelimen
+
+    @laitteet.setter
+    def laitteet(self, arvo):
+        self._palvelimen = arvo
 
     async def lataa(self):
         d = await self._varasto.async_load()
@@ -196,7 +209,7 @@ class Suojatut:
         return {"suojattuja": len(uusi), "tunniste": self.tunniste(), "viittaukset": self.viittaukset()}
 
     def tunniste(self):
-        return tunniste(self.laitteet)
+        return tunniste(self._palvelimen)      # vain palvelimen luettelo: antennin oma suojaus ei saa muuttaa tiivistettä
 
     def jasenet(self, eid):
         s = self.hass.states.get(eid)
@@ -392,6 +405,11 @@ def virta_luvattu(laitteet, palvelu, data, luvattu):
 
 async def kutsu(hass, domain, palvelu, data, virta_asetuksista=False, **kw):
     """`hass.services.async_call` suojattujen ohi: ryhmästä jää suojattu pois, yksittäinen suojattu → SuojattuVirhe."""
+    from . import starlink
+
+    data, antennin = starlink.ilman_ohjausta(hass, data, domain)      # 🛰 antennin pysäköintiä ja uudelleenkäynnistystä Klevra ei tee (starlink.py)
+    if data is None:
+        raise SuojattuVirhe(antennin)
     o = olio(hass)
     if o is not None and o.laitteet and not virta_luvattu(o.laitteet, palvelu, data, virta_asetuksista):
         uusi, pois = suodata(lambda e: any(o.estetty(f"{domain}.{KAIKKI}" if x == KAIKKI else x, palvelu) for x in _kohdelista(e)), data)
@@ -402,7 +420,12 @@ async def kutsu(hass, domain, palvelu, data, virta_asetuksista=False, **kw):
 
 
 async def katkaise(hass, domain, palvelu, data, **kw):
-    """Lämmitys tai lataus POIS: menee aina läpi. `palvelu` on releen komento, joten NO-toimilajilla se on `turn_on`. Suojatusta releestä varoitus lokiin kerran."""
+    """Lämmitys tai lataus POIS: menee aina läpi. `palvelu` on releen komento, joten NO-toimilajilla se on `turn_on`. Suojatusta releestä varoitus lokiin kerran.
+    🛰 Antennin kytkin ei ole lämmityksen eikä latauksen rele, joten sitä ei ohjata tätäkään kautta."""
+    from . import starlink
+
+    if starlink.on_ohjaus(hass, (data or {}).get("entity_id")):
+        raise SuojattuVirhe([str((data or {}).get("entity_id"))])
     try:
         o, eid = olio(hass), str((data or {}).get("entity_id"))
         if o is not None and o.laitteet and any(o.estetty(eid, p) for p in ("turn_on", "turn_off")):
