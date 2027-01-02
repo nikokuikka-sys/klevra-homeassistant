@@ -498,6 +498,10 @@ HUONEEN_VALOT_OHITA_MAX = 50   # huoneen_valot: Varttivahdin ohitettavien valoje
 # 1.186.0 (31.12.2026, HALLINTA 138 ennallaan, palvelin tunnistaa toiminnon lisäosan versiosta). `talo_asetus` (vain omistaja): Valloxin tuloilman tavoite
 # (Kotona, Poissa, Tehostus), suodattimen vaihtopäivä ja ViCaren käyttöveden tavoite (55–60 °C). Kirjoitus luetaan takaisin laitteelta, enintään
 # 4 muutosta vuorokaudessa kohdetta kohden. Jos kone palauttaa vanhan suodatinpäivän (sähkö katkesi heti kuittauksen jälkeen), se kirjoitetaan uudelleen 10 min kuluttua.
+# 1.193.0 (2.1.2027, HALLINTA 138 ennallaan, uusi nimi `ominaisuudet`-luettelossa: kotiloki).
+#   · Kotiloki (kotiloki.py): kodin vianhakutieto suljetussa muodossa. Oletus pois; keruu alkaa vain omistajan valinnalla ja loppuu, kun valinta poistuu.
+#     Lokista vain integraatio, luokka ja määrä; latauksen ohjaus, katkot ja käynnistykset kellonaikoineen. Ei nimiä, osoitteita eikä läsnäolosta kertovaa.
+#   · Puskuri enintään 7 vrk ja 450 kt levyllä, haku sivuittain. Uusi käynnistyskerta kirjoitetaan levylle ennen kuin mitään lähetetään (sähkökatko).
 # 1.192.0 (2.1.2027, HALLINTA 138 ennallaan, uudet nimet `ominaisuudet`-luettelossa: starlink, nettiyhteys).
 #   · Starlink ja reitittimen nettiyhteys (Home Assistantin omat integraatiot starlink ja upnp) lisättävien luettelossa.
 #     Antennin sijainti ja kodin julkinen IP-osoite eivät lähde kodista. Antennin pysäköintiä ja uudelleenkäynnistystä Klevra ei ohjaa mitään kautta.
@@ -533,7 +537,7 @@ HUONEEN_VALOT_OHITA_MAX = 50   # huoneen_valot: Varttivahdin ohitettavien valoje
 #   · Kuormanhallinta: laturi, joka ei lataa, ei ole mittausvika, vaikka sen viimeinen nolla on vanha. Virta pysyy pienimpänä, kunnes laturi raportoi.
 #   · Vahdit: lista kertoo laitteen, joka ei totellut automaatiota tai ei vastaa (`viat`).
 #   · Huonelämmitys, vaihe 1: huoneiden lämmöt ja palaute «Miltä tuntuu?». Näyttää ja ehdottaa, ei ohjaa yhtään laitetta.
-LISAOSA_VERSIO = "1.192.0"
+LISAOSA_VERSIO = "1.193.0"
 #    HALLINTA 82 (Home 7, Home 1 18.12.2026; versionumero annetaan julkaisussa): lataus_aikataulu – laturin älylataus kotona
 #    (Shelly EVE01 HA:n kautta): virtaraja (number.*, A) ja latauskytkin (switch.*, SAMA laite) jaksoittain, enintään 6 h, palautus ja käsin-ohitus 2 h.
 #    HALLINTA 83 (Home 9, Home 1 18.12.2026; versionumero annetaan julkaisussa): ilmanvaihto_profiili – Valloxin profiili ajastimella (vallox.set_profile).
@@ -899,7 +903,7 @@ HALLINTA_TOIMINNOT = (
     "seuranta_tilasto",    # {alku, loppu: epoch s (≤ 8 vrk), entiteetit: [sensor.*|binary_sensor.*] ≤ 30} → {alku, loppu, askel_s, valmis_asti, sarjat: {eid: {laji mittaus, ka} | {laji kertyva, muutos, tila} | {laji tila, tilat, tunnettu}}, puuttuu}; valmiit tunnit HA:n tilastoista ja tilahistoriasta, vain luku (seurantatilasto.py). Ei nosta HALLINTA-numeroa: palvelin tunnistaa lisäosan versiosta
     "ilmanvaihto_tiedot",  # {} → {muoto: 1, koneet: [{laite, vastaa, tavoite_koti_c, tavoite_poissa_c, tavoite_tehostus_c, nopeus_koti, nopeus_poissa, nopeus_tehostus, suodatin_vaihdettu, suodatin_vaihto, ohitus_lukittu, profiili, kennon_tila, viat, puhaltimet_rpm, co2, hyotysuhde}]} vallox-integraation muistista (ilmanvaihtotiedot.py); vain luku, ei kutsua koneelle, vain omistaja. Ei nosta HALLINTA-numeroa: palvelin tunnistaa lisäosan versiosta
     # ── 🪵 HALLINTA 103 (Home 9, Kehittäjäloki, Niko 20.12.2026; numero Home 1:ltä) ──
-    "kotiloki",            # {alku?, loppu? (epoch s)} → {paalla, tapahtumat [{l, t, id, …}], katkaistu, riveja, tavua, vanhin, kello_varmistettu}; vain luku; keruu pois → {paalla: false}. Suljettu muoto: kotiloki.py KENTAT
+    "kotiloki",            # {sarja?, kohta?, kerta?, tavua?} → {paalla, sarja, kerta, kohta, jatkuu, tapahtumat [{l, t, id, …}], riveja, tavua, vanhin, kello_varmistettu}; vain luku; keruu pois → {paalla: false}. Suljettu muoto: kotiloki.py KENTAT
     "ha_historia",         # {entiteetit[≤50], alku, loppu (ISO tai epoch; ≤14 vrk ja tallentimen säilytyksen sisällä), logbook?: false} → {historia [{e,t,tila}], logbook [{e,t,viesti,nimi,kuka}] | null, sailytys_pv, rajattu}; vain luku, ei tallenneta (kehittajahistoria.py)
     "paikka_tila_aseta",   # {tila: suljettu|kaytossa, ylla_c: °C|null (rajataan ≥ 5), versio ≥ 1} → {hyvaksytty, tila, ylla_c, versio, alustettu}; HALLINTA 104; suljettu paikka omistaa lämmön
     "paikka_tila",         # {} → {tila, ylla_c, versio, alustettu} (vain luku; palvelin lukee ja lähettää uudelleen, jos ei alustettu)
