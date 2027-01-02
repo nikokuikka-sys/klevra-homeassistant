@@ -68,33 +68,120 @@ async def test_koti_ilman_reititinta_ja_antennia_ei_laheta_ketjua(hass):
     assert "yhteysketju" not in _lisaosa_tiedot(hass)
 
 
-async def test_kirja_levylla_ja_hallittu_sammutus(hass, reititin, hass_storage, monkeypatch):
-    """Oikea Store: käynnissä-merkki syntyy heti, sähkökatko näkyy seuraavassa käynnistyksessä ja hallittu sammutus ei."""
+def _otsake(sekunnit):
+    from email.utils import formatdate
+
+    return formatdate(sekunnit, usegmt=True)
+
+
+@pytest.fixture
+def aika(hass, monkeypatch):
+    """Laitteen kello ja käynnissäoloaika. Laitteen kello on 20 minuuttia jäljessä, kuten sähkökatkon jälkeen."""
+    a = {"m": 30.0, "oikea": 5_000_000.0, "ero": 1200.0}
+    monkeypatch.setattr(yhteysketju.time, "monotonic", lambda: a["m"])
+    monkeypatch.setattr(yhteysketju.time, "time", lambda: a["oikea"] - a["ero"])
+    a["kulje"] = lambda s: a.update(m=a["m"] + s, oikea=a["oikea"] + s)
+    return a
+
+
+async def _minuutti(hass, n):
     from datetime import timedelta
 
-    from homeassistant.const import EVENT_HOMEASSISTANT_STOP
     from homeassistant.util import dt as dt_util
     from pytest_homeassistant_custom_component.common import async_fire_time_changed
 
-    aika = {"m": 30.0, "s": 5_000_000.0}
-    monkeypatch.setattr(yhteysketju.time, "monotonic", lambda: aika["m"])
-    monkeypatch.setattr(yhteysketju.time, "time", lambda: aika["s"])
-    hass_storage["klevra.yhteysketju"] = {"version": 1, "key": "klevra.yhteysketju", "data": {"elossa": 4_990_000, "hallittu": False, "rivit": []}}
+    async_fire_time_changed(hass, dt_util.utcnow() + timedelta(seconds=61 * n))
+    await hass.async_block_till_done()
+
+
+def _levylla(hass_storage, **d):
+    hass_storage["klevra.yhteysketju"] = {"version": 1, "key": "klevra.yhteysketju", "data": {"elossa": 4_990_000, "hallittu": False, "rivit": [], **d}}
+
+
+def _virta(hass):
+    return [(x["alkoi_s"], x["kesti_s"]) for x in (_lisaosa_tiedot(hass).get("yhteysketju") or {}).get("katkot", []) if x["lahde"] == "koti"]
+
+
+async def _kaynnista(hass):
     e = MockConfigEntry(domain="klevra", data={})
     e.add_to_hass(hass)
     await yhteysketju.kaynnista(hass, e)
-    levy = lambda: hass_storage["klevra.yhteysketju"]["data"]      # noqa: E731
-    assert levy()["elossa"] == 5_000_000 and levy()["hallittu"] is False and [r["lahde"] for r in levy()["rivit"]] == ["koti"]
-    aika.update(m=90.0, s=5_000_060.0)
-    async_fire_time_changed(hass, dt_util.utcnow() + timedelta(seconds=61))
-    await hass.async_block_till_done()
-    assert levy()["elossa"] == 5_000_000      # mikään ei muuttunut: levylle ei kirjoiteta joka minuutti
-    aika.update(m=700.0, s=5_000_670.0)
-    async_fire_time_changed(hass, dt_util.utcnow() + timedelta(seconds=122))
-    await hass.async_block_till_done()
-    assert levy()["elossa"] == 5_000_670
+    return e
+
+
+async def test_sahkokatko_kerrotaan_oikealla_ajalla_kun_palvelin_vastaa(hass, reititin, hass_storage, aika):
+    _levylla(hass_storage)
+    await _kaynnista(hass)
+    def levy():
+        return hass_storage["klevra.yhteysketju"]["data"]
+    assert levy()["elossa"] is None and [r["lahde"] for r in levy()["rivit"]] == ["koti"]      # kelloon ei vielä luoteta
+    aika["kulje"](3000)      # netti on yhä poikki
+    await _minuutti(hass, 1)
+    assert _virta(hass) == [] and [r["lahde"] for r in levy()["rivit"]] == ["koti"]
+    yhteysketju.kello(hass, "ei aika")
+    yhteysketju.kello(hass, None)
+    assert _virta(hass) == []
+    yhteysketju.kello(hass, _otsake(aika["oikea"]))
+    assert _virta(hass) == [(13_000, 9_970)]
+    aika["ero"] = 0.0      # kello korjautuu netistä, ja seuraava vastaus päivittää eron
+    yhteysketju.kello(hass, _otsake(aika["oikea"]))
+    await _minuutti(hass, 2)
+    assert levy()["elossa"] == 5_003_000 and _virta(hass) == [(13_000, 9_970)]
+    aika["kulje"](60)
+    await _minuutti(hass, 3)
+    assert levy()["elossa"] == 5_003_000      # mikään ei muuttunut: levylle ei kirjoiteta joka minuutti
+    aika["kulje"](300)
+    await _minuutti(hass, 4)
+    assert levy()["elossa"] == 5_003_360
+
+
+async def test_uudelleenlataus_ei_ole_sahkokatko(hass, reititin, hass_storage, aika):
+    """Katselmus 2.1.2027: asetuksen muutos alle 15 minuuttia laitteen käynnistyksestä."""
+    _levylla(hass_storage, hallittu=True)
+    e = await _kaynnista(hass)
+    yhteysketju.kello(hass, _otsake(aika["oikea"]))
+    hass.states.async_set(reititin["wan_status"], "off", {})
+    _lisaosa_tiedot(hass)
+    await _minuutti(hass, 1)
+    assert hass_storage["klevra.yhteysketju"]["data"]["elossa"] == 5_000_000
+    await e._async_process_on_unload(hass)
+    aika["kulje"](270)
+    await _kaynnista(hass)
     k = _lisaosa_tiedot(hass)["yhteysketju"]["katkot"]
-    assert [(x["lahde"], x["kesti_s"]) for x in k] == [("koti", 9_970)]
+    assert [(x["lahde"], x["alkoi_s"], x["kesti_s"]) for x in k] == [("reititin", 270, None)]      # kesken oleva katko jatkuu samana
+
+
+async def test_hallittu_sammutus_jaa_viimeiseksi_merkiksi(hass, reititin, hass_storage, aika):
+    from homeassistant.const import EVENT_HOMEASSISTANT_STOP
+
+    _levylla(hass_storage)
+    await _kaynnista(hass)
+    yhteysketju.kello(hass, _otsake(aika["oikea"]))
     hass.bus.async_fire(EVENT_HOMEASSISTANT_STOP)
     await hass.async_block_till_done()
-    assert levy()["hallittu"] is True
+    hass.states.async_set(reititin["wan_status"], "off", {})
+    aika["kulje"](400)
+    await _minuutti(hass, 1)
+    assert hass_storage["klevra.yhteysketju"]["data"]["hallittu"] is True
+
+
+async def test_kirjan_virhe_ei_esta_kaynnistysta(hass, monkeypatch):
+    monkeypatch.setattr("homeassistant.helpers.storage.Store.__init__", lambda *a, **k: (_ for _ in ()).throw(OSError("levy")))
+    await _kaynnista(hass)
+
+
+async def test_palvelimen_vastaus_antaa_ajan(hass, aika):
+    """Oikea `_posti`: Date-otsake luetaan vastauksesta, ja vastaus ilman otsakkeita kelpaa."""
+    from types import SimpleNamespace as ns
+
+    hass.data[yhteysketju.AVAIN] = k = yhteysketju.Ketju()
+    silta = Klevrasilta(hass, "a" * 64, "https://x.invalid", [])
+    vastaukset = [ns(status=200), ns(status=200, headers={"Date": _otsake(aika["oikea"])})]
+
+    async def post(*a, **kw):
+        return vastaukset.pop(0)
+    silta._pikaistunto = lambda: ns(post=post)
+    await silta._posti({}, 5)
+    assert k.ero is None
+    await silta._posti({}, 5)
+    assert k.ero == 1200.0

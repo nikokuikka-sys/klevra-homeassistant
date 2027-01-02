@@ -98,7 +98,8 @@ def test_sahkokatko_kirjataan_kun_laite_kaynnistyy():
     d = _sammui(K.Ketju(), 50_000, 1_000_000)
     k = K.Ketju()
     k.palauta(d, 40)                                       # laite käynnistyi 40 s sitten
-    assert k.raportti(60, 1_000_100) is None               # kello voi olla väärässä: ei kerrota vielä
+    assert k.raportti(700, None) is None                   # oikeaa aikaa ei tiedetä ennen palvelimen vastausta: ei kerrota vielä
+    assert k.raportti(700, 999_000) is None                # aika ennen katkon alkua: ei kerrota, mutta rivi ei katoa
     r = k.raportti(700, 1_004_300)["katkot"]               # käynnistys 1 003 600
     assert [(x["lahde"], x["alkoi_s"], x["kesti_s"], x["syyt"]) for x in r] == [("koti", 4300, 3600, [])]
     assert "loppu_tuntematon" not in r[0]
@@ -129,7 +130,10 @@ def test_katkot_sailyvat_uudelleenkaynnistyksen_yli():
     b = K.Ketju()
     b.palauta(_sammui(a, 300, 3_001_000), 30)
     virta = [x for x in b.raportti(600, 3_003_000)["katkot"] if x["lahde"] == "koti"]
-    assert len(virta) == 2 and virta[1]["kesti_s"] == 1400
+    assert [x["kesti_s"] for x in virta] == [None, 1400] and virta[0]["loppu_tuntematon"] is True      # ensimmäisen loppua ei lasketa toisesta käynnistyksestä
+    # oikeaa aikaa ei tiedetä: vanhat rivit säilyvät, uusia aikoja ei kirjoiteta
+    c = a.talteen(400, None)
+    assert c["elossa"] is None and [x["lahde"] for x in c["rivit"]] == ["koti"]
 
 
 def test_levyn_kelvottomat_ja_vanhat_rivit_jaavat_pois():

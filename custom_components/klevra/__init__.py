@@ -1609,6 +1609,7 @@ class Klevrasilta:
             except BaseException:
                 self._mittarit_unohda()
                 raise
+            yhteysketju.kello(self.hass, (getattr(vastaus, "headers", None) or {}).get("Date"))      # 🔗 oikea aika katkojen kirjaan
             if vastaus.status != 200:
                 self._mittarit_unohda()
             if "Content-Encoding" in otsakkeet and vastaus.status in (400, 415):

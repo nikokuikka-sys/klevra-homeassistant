@@ -8,8 +8,10 @@ sammutuksen erikseen. Jos merkki puuttuu ja laite itse on juuri käynnistynyt, s
 Pelkkä Home Assistantin kaatuminen ei ole virtakatko: silloin laite on ollut käynnissä koko ajan.
 🔴 Puuttuva tieto ei ole katko: tuntematon tila (unavailable) ei aloita eikä päätä katkoa.
 🔴 Vain lajeja ja kestoja: ei osoitteita, ei sijaintia. Ajat ovat ikiä sekunteina, koska kodin kello voi olla väärässä.
-Kirja on levyllä (Store `klevra.yhteysketju`), joten se kestää sähkökatkon. Levyllä ajat ovat seinäkellon aikaa, ja edellisen käynnistyksen rivit kerrotaan
-vasta, kun laite on ollut käynnissä 10 minuuttia: sähkökatkon jälkeen kello on väärässä, kunnes se on haettu netistä.
+Kirja on levyllä (Store `klevra.yhteysketju`), joten se kestää sähkökatkon. Levyllä ajat ovat oikeaa aikaa: laitteen kello ja sen ero palvelimen kelloon
+(vastauksen Date-otsake). Sähkökatkon jälkeen laitteen kello on väärässä, kunnes se on haettu netistä. Siksi edellisen käynnistyksen rivit kerrotaan vasta,
+kun palvelin on vastannut, ja ilman oikeaa aikaa levylle ei kirjoiteta uusia aikoja.
+🔴 Kirja luetaan levyltä kerran Home Assistantin käynnistyksessä: integraation uudelleenlataus (asetuksen muutos) ei ole virtakatko.
 Katko, joka oli kesken laitteen sammuessa, merkitään `loppu_tuntematon`: sen loppua ei arvata.
 """
 from __future__ import annotations
@@ -30,8 +32,7 @@ SAILYY_S = 24 * 3600
 VANHAT_SAILYY_S = 7 * 24 * 3600
 NAYTE_S = 60
 ELOSSA_S = 300
-#: Laitteen käynnistyksestä: kello on oikeassa, ja käynnistys on tuore (virtakatko eikä pelkän Home Assistantin kaatuminen).
-KELLO_VALMIS_S = 600
+#: Laitteen käynnistys on tuore: virtakatko eikä pelkän Home Assistantin kaatuminen.
 TUORE_KAYNNISTYS_S = 900
 #: Antennin hälytykset, jotka voivat selittää katkon: integraation avain (unique_id:n loppu).
 SYYT = ("currently_obstructed", "motors_stuck", "mast_near_vertical", "slow_ethernet", "thermal_throttle", "unexpected_location", "stowed")
@@ -46,10 +47,15 @@ class Ketju:
         self.valmiit = deque(maxlen=ENINTAAN)
         self.nyt = {}
         self.vanhat = []        # edellisten käynnistysten rivit, ajat seinäkellon sekunteina
+        self.ladattu = False
+        self.ero = None         # palvelimen kello - laitteen kello; None = palvelin ei ole vielä vastannut tässä käynnistyksessä
         self.versio = 0         # kasvaa, kun levylle menevä sisältö muuttuu
 
     def talteen(self, hetki, seina, hallittu=False):
-        """Levylle: kaikki rivit seinäkellon ajalla ja merkki siitä, että laite on käynnissä nyt."""
+        """Levylle: kaikki rivit oikealla ajalla ja merkki siitä, että laite on käynnissä nyt. `seina` None = oikeaa aikaa ei tiedetä: vain vanhat rivit."""
+        if seina is None:
+            return {"elossa": None, "hallittu": bool(hallittu), "rivit": [dict(r) for r in self.vanhat][-ENINTAAN:]}
+
         def e(t):
             return round(seina - (hetki - t))
 
@@ -62,26 +68,29 @@ class Ketju:
         """Levyltä käynnistyksessä. `hetki` on sekunteja laitteen käynnistyksestä. Kelvoton rivi jää pois."""
         d = d if isinstance(d, dict) else {}
         rivit = d.get("rivit") if isinstance(d.get("rivit"), list) else []
-        self.vanhat = [{**r, "syyt": [s for s in r.get("syyt") or () if s in SYYT]} for r in rivit if _kelpaa(r)][-ENINTAAN:]
+        # «virta» on vain tämän käynnistyksen merkintä: edellisen katkon loppua ei lasketa uudesta käynnistyksestä.
+        self.vanhat = [{**{a: r[a] for a in ("tunnus", "lahde", "alku")}, "loppu": r.get("loppu"), "syyt": [s for s in r.get("syyt") or () if s in SYYT]} for r in rivit if _kelpaa(r)][-ENINTAAN:]
         elossa = d.get("elossa")
         if _luku(elossa) and d.get("hallittu") is not True and hetki < TUORE_KAYNNISTYS_S:
             self.vanhat.append({"tunnus": uuid.uuid4().hex[:16], "lahde": KOTI, "alku": elossa, "loppu": None, "syyt": [], "virta": True})
+        self.ladattu = True
         self.versio += 1
 
     def _vanhat_rivit(self, hetki, seina):
-        if seina is None or hetki < KELLO_VALMIS_S:
+        if seina is None:
             return []
         for r in self.vanhat:
-            # Virta palasi, kun laite käynnistyi. Lasketaan vasta nyt, kun kello on oikeassa.
-            if r.pop("virta", None):
-                kaynnistys = round(seina - hetki)
-                r["loppu"] = kaynnistys if kaynnistys >= r["alku"] else None
+            # Virta palasi, kun laite käynnistyi. Lasketaan vasta nyt, kun oikea aika tiedetään.
+            kaynnistys = round(seina - hetki)
+            if r.get("virta") and kaynnistys >= r["alku"]:
+                del r["virta"]
+                r["loppu"] = kaynnistys
                 self.versio += 1
         ennen = len(self.vanhat)
-        self.vanhat = [r for r in self.vanhat if 0 <= seina - r["alku"] and seina - (r["loppu"] or r["alku"]) <= VANHAT_SAILYY_S]
+        self.vanhat = [r for r in self.vanhat if seina - (r["loppu"] or r["alku"]) <= VANHAT_SAILYY_S]
         self.versio += ennen != len(self.vanhat)
         return [{"tunnus": r["tunnus"], "lahde": r["lahde"], "alkoi_s": int(seina - r["alku"]), "kesti_s": None if r["loppu"] is None else int(r["loppu"] - r["alku"]), "syyt": list(r["syyt"]),
-                 **({"loppu_tuntematon": True} if r["loppu"] is None else {})} for r in self.vanhat]
+                 **({"loppu_tuntematon": True} if r["loppu"] is None else {})} for r in self.vanhat if r["alku"] <= seina]
 
     def nayte(self, hetki, lahteet):
         """`lahteet` = {lahde: {"yhteys": True | False | None, "syyt": [avain]}}. Lähde, jota ei ole, jää pois."""
@@ -158,41 +167,69 @@ def raportti(hass):
         k = hass.data.setdefault(AVAIN, Ketju())
         hetki = time.monotonic()
         k.nayte(hetki, lahteet(hass))
-        return k.raportti(hetki, time.time())
+        return k.raportti(hetki, _seina(k))
     except Exception:  # noqa: BLE001
         return None
 
 
+def _seina(k):
+    """Oikea aika tai None, kunnes palvelin on vastannut."""
+    return None if k.ero is None else time.time() + k.ero
+
+
+def kello(hass, otsake):
+    """Palvelimen vastauksen Date-otsake: paljonko laitteen kello on väärässä."""
+    try:
+        from email.utils import parsedate_to_datetime
+
+        k = hass.data.get(AVAIN)
+        if k is not None and otsake:
+            k.ero = parsedate_to_datetime(otsake).timestamp() - time.time()
+    except Exception:  # noqa: BLE001 — kelvoton otsake: edellinen ero jää voimaan
+        return
+
+
 async def kaynnista(hass, entry):
+    """Virhe ei estä sillan käynnistystä."""
+    try:
+        await _kaynnista(hass, entry)
+    except Exception as e:  # noqa: BLE001 — kirja on lisätieto
+        _LOGGER.warning("Klevra-yhteysketju: katkojen kirja ei käynnistynyt (%s)", type(e).__name__)
+
+
+async def _kaynnista(hass, entry):
     """Kirja levyltä ja näyte minuutin välein. Levylle kirjoitetaan, kun kirja muuttuu, muuten 5 minuutin välein. Virhe ei estä sillan käynnistystä."""
     from homeassistant.const import EVENT_HOMEASSISTANT_STOP
     from homeassistant.helpers.event import async_track_time_interval
     from homeassistant.helpers.storage import Store
 
-    varasto, k = Store(hass, 1, "klevra.yhteysketju"), Ketju()
-    talletettu = {"versio": -1, "hetki": 0.0}
+    varasto, k = Store(hass, 1, "klevra.yhteysketju"), hass.data.setdefault(AVAIN, Ketju())
+    talletettu = {"versio": -1, "hetki": 0.0, "kello": None, "sammui": False}
 
     async def talleta(hallittu=False):
         try:
             hetki = time.monotonic()
-            talletettu.update(versio=k.versio, hetki=hetki)
-            await varasto.async_save(k.talteen(hetki, time.time(), hallittu))
+            talletettu.update(versio=k.versio, hetki=hetki, kello=k.ero is None, sammui=hallittu)
+            await varasto.async_save(k.talteen(hetki, _seina(k), hallittu))
         except Exception as e:  # noqa: BLE001 — kirja on lisätieto
             _LOGGER.debug("Klevra-yhteysketju: talletus ei onnistunut (%s)", type(e).__name__)
 
     async def kierros(_aika=None):
+        if talletettu["sammui"]:
+            return      # hallitun sammutuksen merkki jää viimeiseksi
         raportti(hass)
-        if k.versio != talletettu["versio"] or time.monotonic() - talletettu["hetki"] >= ELOSSA_S:
+        if talletettu["kello"] is not (k.ero is None) or k.versio != talletettu["versio"] or time.monotonic() - talletettu["hetki"] >= ELOSSA_S:
             await talleta()
 
     async def sammuu(_tapahtuma=None):
         await talleta(hallittu=True)
 
-    try:
-        k.palauta(await varasto.async_load(), time.monotonic())
-    except Exception as e:  # noqa: BLE001 — vioittunut tiedosto: aloitetaan tyhjästä
-        _LOGGER.debug("Klevra-yhteysketju: kirjaa ei voitu lukea (%s)", type(e).__name__)
-    hass.data[AVAIN] = k
+    if not k.ladattu:
+        try:
+            k.palauta(await varasto.async_load(), time.monotonic())
+        except Exception as e:  # noqa: BLE001 — vioittunut tiedosto: aloitetaan tyhjästä
+            _LOGGER.debug("Klevra-yhteysketju: kirjaa ei voitu lukea (%s)", type(e).__name__)
+        k.ladattu = True
     await talleta()
     entry.async_on_unload(async_track_time_interval(hass, kierros, timedelta(seconds=NAYTE_S)))
     entry.async_on_unload(hass.bus.async_listen(EVENT_HOMEASSISTANT_STOP, sammuu))
