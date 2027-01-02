@@ -203,8 +203,7 @@ def test_uudelleenkaynnistys_puskuri_sailyy_ja_tunnisteet_pysyvat(tmp_path):
     r.lisaa({"l": "yhteys", "mika": "poikki"}, T0 + 10, 110.0)
     idt = [e["id"] for e in r.raportti(T0 + 20)["tapahtumat"]]
     assert K.kirjoita(polku, r)
-    r2 = K.Rengas()
-    r2.palauta(K.lue(polku), T0 + 500)
+    r2 = K.avaa(polku, T0 + 500)
     r2.lisaa({"l": "yhteys", "mika": "palasi", "kesto_s": 400}, T0 + 500, 3.0)          # uusi käynnistyskerta: laskuri alkoi alusta
     t = r2.raportti(T0 + 600)["tapahtumat"]
     assert [e["id"] for e in t][:len(idt)] == idt and len({e["id"] for e in t}) == len(t)
@@ -275,7 +274,7 @@ def kaikki_sivut(r, nyt, tiedot=None):
     """Kuten palvelin: sivu kerrallaan, kunnes `jatkuu` on epätosi. → (tapahtumat, sivujen koot, viimeinen vastaus)"""
     t, koot, v = [], [], {"sarja": None, "kohta": 0, **(tiedot or {})}
     for _ in range(50):
-        v = r.raportti(nyt, {"sarja": v["sarja"], "kohta": v["kohta"]})
+        v = r.raportti(nyt, {"sarja": v["sarja"], "kohta": v["kohta"], "kerta": v.get("kerta")})
         t += v["tapahtumat"]
         koot.append(len(json.dumps({"kotiloki": {"paalla": True, "loki": "loki_tiedostosta", "levy": True, **v}}, ensure_ascii=False)))
         if not v["jatkuu"]:
@@ -300,18 +299,109 @@ def test_vastaus_sivuina_vain_uudet_ja_jokainen_sivu_alle_palvelimen_katon():
     # Seuraava haku: vain sen jälkeen muuttuneet.
     r.lisaa({"l": "yhteys", "mika": "poikki"}, T0 + 5000, 5000.0)
     r.loki([(T0 + 5000, "shelly", "aikakatkaisu", "error")], T0 + 5000, 5000.0)
-    uudet = r.raportti(T0 + 5001, {"sarja": v["sarja"], "kohta": v["kohta"]})
+    uudet = r.raportti(T0 + 5001, {"sarja": v["sarja"], "kohta": v["kohta"], "kerta": v["kerta"]})
     assert [e["l"] for e in uudet["tapahtumat"]] == ["yhteys", "loki"] and uudet["jatkuu"] is False
     r.loki([(T0 + 5001, "shelly", "aikakatkaisu", "error")], T0 + 5001, 5001.0)      # tuntisumma kasvoi: sama rivi lähtee uudestaan
-    taas = r.raportti(T0 + 5002, {"sarja": uudet["sarja"], "kohta": uudet["kohta"]})
+    taas = r.raportti(T0 + 5002, {"sarja": uudet["sarja"], "kohta": uudet["kohta"], "kerta": uudet["kerta"]})
     assert [(e["l"], e["n"], e["id"]) for e in taas["tapahtumat"]] == [("loki", 2, uudet["tapahtumat"][1]["id"])]
-    assert r.raportti(T0 + 5003, {"sarja": taas["sarja"], "kohta": taas["kohta"]})["tapahtumat"] == []
+    assert r.raportti(T0 + 5003, {"sarja": taas["sarja"], "kohta": taas["kohta"], "kerta": taas["kerta"]})["tapahtumat"] == []
     # Palvelin pyytää pienempää sivua (edellinen oli liian suuri): sivu pienenee, mutta ei tyhjäksi.
     pieni = r.raportti(T0 + 5003, {"tavua": 30_000})
     assert 0 < len(json.dumps(pieni)) < 40_000 and pieni["jatkuu"] is True
     # Väärä sarja tai kelvoton kohta → alusta, ei tyhjää.
     assert len(r.raportti(T0 + 5003, {"sarja": "ffffffff", "kohta": 10**9})["tapahtumat"]) > 0
     assert len(r.raportti(T0 + 5003, {"sarja": r.sarja, "kohta": 10**9})["tapahtumat"]) > 0
+
+
+class _Palvelin:
+    """Kuten palvelimen haku: muistaa sarjan, käynnistyskerran ja kohdan, ja päivittää rivin tunnisteella."""
+
+    def __init__(self):
+        self.rivit, self.tila = {}, {}
+
+    def hae(self, r, nyt):
+        for _ in range(50):
+            v = r.raportti(nyt, dict(self.tila))
+            for e in v["tapahtumat"]:
+                self.rivit[e["id"]] = e
+            if v["sarja"]:
+                self.tila = {"sarja": v["sarja"], "kohta": v["kohta"], "kerta": v["kerta"]}
+            if not v["jatkuu"]:
+                return v
+        raise AssertionError("sivut eivät lopu")
+
+
+def _katkokoe(tmp_path, vaihe):
+    """⚡ Sähkökatko kirjoituksen eri vaiheissa. → (palvelin, ennen katkoa haetut {id: laji}, katkon jälkeen kodissa syntyneet rivit, uusi rengas)"""
+    polku, pal = str(tmp_path / f"k-{vaihe}.json"), _Palvelin()
+    r = rengas()
+    r.palvelimen_aika(T0, 0.0)
+    for i in range(5):
+        r.lisaa({"l": "yhteys", "mika": "poikki", "syy": "aikakatkaisu"}, T0 + i, 1.0 + i)
+    assert K.kirjoita(polku, r)
+    pal.hae(r, T0 + 10)
+    for i in range(20):                                               # ennen katkoa: palvelin ehtii hakea nämä
+        r.lisaa({"l": "netti", "lahde": "reititin", "mika": "poikki"}, T0 + 100 + i, 100.0 + i)
+    if vaihe == "jalkeen":                                            # kirjoitus ehti valmiiksi ennen katkoa
+        assert K.kirjoita(polku, r)
+    pal.hae(r, T0 + 200)
+    ennen = {k: e["l"] for k, e in pal.rivit.items()}
+    if vaihe == "kesken":                                             # katko kesken kirjoituksen: väliaikainen tiedosto jäi puolitiehen, varsinainen on vanha
+        open(polku + ".tmp", "w").write(json.dumps(r.talteen())[:300])
+    r2 = K.avaa(polku, T0 + 4000)                                     # vaihe «ennen»: viimeisintä ei ehditty kirjoittaa lainkaan
+    r2.palvelimen_aika(T0 + 4000, 0.0)
+    uudet = [r2.lisaa({"l": "ha", "mika": "kaynnistys", "t": T0 + 4000 + i}, T0 + 4000 + i, 1.0 + i) for i in range(12)]
+    uudet += [r2.lisaa({"l": "laite", "laite": LAITE, "mika": "palasi", "lk": "paikallinen"}, T0 + 4100 + i, 100.0 + i) for i in range(30)]
+    pal.hae(r2, T0 + 5000)
+    return pal, ennen, uudet, r2
+
+
+@pytest.mark.parametrize("vaihe", ["ennen", "kesken", "jalkeen"])
+def test_sahkokatko_ei_havita_eika_ylikirjoita_riveja(tmp_path, vaihe):
+    """🔴 Uusintakatselmus 2.1.2027 (koe5): katkon ympäristö on juuri se tieto, jota tarvitaan. Muutosnumerot, joita ei ehditty kirjoittaa levylle, annetaan
+    katkon jälkeen uusille riveille; palvelimen vanha kohta ei saa jättää niitä väliin, eikä uusi rivi saa osua palvelimella olevan rivin tunnisteeseen."""
+    pal, ennen, uudet, r2 = _katkokoe(tmp_path, vaihe)
+    idt = {f"{r2.sarja}-{p['i']}-{p['n_']}": p["l"] for p in uudet}
+    assert len(idt) == 42 and not [k for k, l in idt.items() if pal.rivit.get(k, {}).get("l") != l]      # jokainen katkon jälkeinen rivi on palvelimella
+    assert not [k for k, l in ennen.items() if pal.rivit[k]["l"] != l] and len(ennen) == 25              # ennen katkoa haettu ei ylikirjoittunut
+    assert not (set(idt) & set(ennen)) and len(pal.rivit) >= 25 + 42
+    assert pal.tila["kerta"] == r2.istunto == 2 and pal.tila["kohta"] == r2.muutos
+    # Sama käynnistyskerta: seuraava haku tuo vain uudet.
+    r2.lisaa({"l": "yhteys", "mika": "palasi", "kesto_s": 5}, T0 + 5100, 1100.0)
+    assert [e["l"] for e in pal.hae(r2, T0 + 5200)["tapahtumat"]] == ["yhteys"]
+
+
+def test_kaynnistyskerta_on_levylla_ennen_kuin_mitaan_lahetetaan(tmp_path, monkeypatch):
+    """🔴 koe5b: jos käynnistys ei kirjoita tiedostoa, katko ennen ensimmäistä kirjoitusta antaa seuraavalle käynnistykselle SAMAN käynnistyskerran numeron,
+    ja sen rivit ylikirjoittavat palvelimella edellisen kerran rivit."""
+    polku, pal = str(tmp_path / "k.json"), _Palvelin()
+    r = rengas()
+    r.lisaa({"l": "keruu", "mika": "alkoi"}, T0, 1.0)
+    assert K.kirjoita(polku, r)
+    a = K.avaa(polku, T0 + 1000)                                      # käynnistys A
+    assert a.levylla is True and K.lue(polku)["istunto"] == a.istunto == 2
+    for i in range(10):
+        a.lisaa({"l": "netti", "lahde": "antenni", "mika": "poikki"}, T0 + 1000 + i, 1.0 + i)
+    pal.hae(a, T0 + 1100)
+    ennen = {k: e["l"] for k, e in pal.rivit.items()}
+    b = K.avaa(polku, T0 + 5000)                                      # sähkökatko ennen A:n ensimmäistä kirjoitusta → käynnistys B
+    for i in range(4):
+        b.lisaa({"l": "ha", "mika": "kaynnistys", "t": T0 + 5000 + i}, T0 + 5000 + i, 1.0 + i)
+    pal.hae(b, T0 + 5100)
+    assert b.istunto == 3 and not [k for k, l in ennen.items() if pal.rivit[k]["l"] != l] and len(pal.rivit) == len(ennen) + 4
+    # Levy ei ota kirjoitusta vastaan käynnistyksessä: mitään ei lähetetä ennen kuin kirjoitus onnistuu.
+    oikea = K.kirjoita
+    monkeypatch.setattr(K, "kirjoita", lambda polku, r: 0)
+    c = K.avaa(polku, T0 + 9000)
+    c.lisaa({"l": "ha", "mika": "kaynnistys", "t": T0 + 9000}, T0 + 9000, 1.0)
+    v = c.raportti(T0 + 9100, dict(pal.tila))
+    assert c.levylla is False and v["tapahtumat"] == [] and v["sarja"] is None and v["jatkuu"] is False and v["odottaa_levya"] is True
+    monkeypatch.setattr(K, "kirjoita", oikea)
+    assert K.kirjoita(polku, c) and c.levylla is True and [e["l"] for e in c.raportti(T0 + 9200, dict(pal.tila))["tapahtumat"]] == ["ha"]
+    # Pyyntö ilman käynnistyskertaa (tai väärällä) rajataan levyltä ladattuun kohtaan: mieluummin uudestaan kuin väliin jäänyt rivi.
+    assert len(c.raportti(T0 + 9200, {"sarja": c.sarja, "kohta": c.muutos})["tapahtumat"]) == 1
+    assert len(c.raportti(T0 + 9200, {"sarja": c.sarja, "kohta": c.muutos, "kerta": True})["tapahtumat"]) == 1
+    assert c.raportti(T0 + 9200, {"sarja": c.sarja, "kohta": c.muutos, "kerta": c.istunto})["tapahtumat"] == []
 
 
 def test_vioittunut_puskuri_ei_kayta_vanhoja_tunnisteita_uudestaan(tmp_path):
@@ -376,10 +466,14 @@ def test_hallintatehtavista_kirjataan_vain_suljettu_tekninen_luettelo():
     nimet = set(re.findall(r'"([a-z0-9_]+)"', re.search(r"HALLINTA_TOIMINNOT = \((.*?)\n\)", const, re.S).group(1)))
     assert len(nimet) > 300 and SALLITUT <= nimet and set(K.HALLINTA_KIRJATAAN) == SALLITUT
     r = rengas()
+    LUKU = {"kuorma_hallinta_tila", "lataus_aikataulu_tila", "porssi_tila"}
+    assert set(K.HALLINTA_VAIN_VIRHE) == LUKU == {n for n in SALLITUT if n.endswith("_tila")}
     for n in sorted(nimet):
         p = r.lisaa({"l": "hallinta", "toiminto": n, "ok": True, "ms": 40}, T0, 1.0)
+        assert (p is not None) == (n in SALLITUT - LUKU), n            # 🔴 onnistunut lukutehtävä kertoisi, milloin sovellus avattiin
+        p = r.lisaa({"l": "hallinta", "toiminto": n, "ok": False, "ms": 40}, T0, 2.0)
         assert (p is not None) == (n in SALLITUT), n
-    assert {x["toiminto"] for x in r.rivit} == SALLITUT
+    assert {x["toiminto"] for x in r.rivit} == SALLITUT and not [x for x in r.rivit if x["ok"] and x["toiminto"] in LUKU]
     for n in ("halytin_pura_faceid", "kotipoissa_aseta", "lasnaolo_tarkista", "kamera_kuva", "suihkuaani_tee", "kaiutin_ohjaa", "musiikki_haku", "kayttaja_luo", "kotiloki"):
         assert n in nimet and n not in SALLITUT
     # Yksikään sallittu nimi ei kerro läsnäolosta, hälyttimestä, kamerasta, mediasta tai käyttäjistä.
@@ -821,8 +915,8 @@ def test_rekisterointi_ja_oletus():
     assert '"kotiloki"' in (KANSIO / "rinnakkain.py").read_text(encoding="utf-8")
     assert "async def _kotiloki" in (KANSIO / "hallinta.py").read_text(encoding="utf-8")
     alku = (KANSIO / "__init__.py").read_text(encoding="utf-8")
-    assert 'await kotiloki_ha.vastaus(self.hass, data, getattr(self.entry, "entry_id", None))' in alku and "await kotiloki_ha.kaynnista(hass)" in alku
-    assert 'await kotiloki_ha.hylatty(self.hass, getattr(self.entry, "entry_id", None))' in alku and "await kotiloki_ha.merkinta_poistettu(hass, entry.entry_id, not muita)" in alku
+    assert 'await kotiloki_ha.vastaus(self.hass, data, getattr(getattr(self, "entry", None), "entry_id", None))' in alku and "await kotiloki_ha.kaynnista(hass)" in alku
+    assert 'await kotiloki_ha.hylatty(self.hass, getattr(getattr(self, "entry", None), "entry_id", None))' in alku and "await kotiloki_ha.merkinta_poistettu(hass, entry.entry_id, not muita)" in alku
     assert 'kotiloki_ha.komento(self.hass, "palvelin"' not in alku and alku.count("kotiloki_ha.siltakomento(self.hass, entiteetti, arvo,") == 3
     # 🔴 Kutsujien funktiot eivät tee mitään ilman käynnistettyä keruuta: yksikään niistä ei luo puskuria.
     ha = (KANSIO / "kotiloki_ha.py").read_text(encoding="utf-8")
@@ -859,7 +953,41 @@ def test_ha_tunnus_hylatty_tai_merkinta_poistettu_keruu_loppuu_ja_puskuri_poistu
     assert not os.path.exists(polku) and not os.path.exists(polku + ".tmp") and H.hae(hass) is None
 
 
-def test_ha_levylle_vain_budjetin_mukaan_ja_kaynnistys_ei_kirjoita(ha, monkeypatch):
+def test_ha_poistetun_merkinnan_tunnus_ei_esta_sammutusta(ha):
+    """🔴 Kaksi Klevra-merkintää samassa Home Assistantissa: keruun kytkenyt merkintä A poistetaan, kun keruu ei ole muistissa (merkintä purettu ensin).
+    Puskuriin jäänyt A:n tunnus ei saa estää B:n kieltoa: muuten keruu ei sammuisi koskaan."""
+    H, hass = ha
+    elossa = {"merkinta_a", "merkinta_b"}
+    hass.config_entries = types.SimpleNamespace(async_get_entry=lambda tunnus: object() if tunnus in elossa else None)
+    polku = hass.config.path(".storage/klevra_kotiloki.json")
+    _aja(H.kaynnista(hass))
+    _aja(H.vastaus(hass, {"kotiloki": True}, "merkinta_a"))
+    _aja(H.vastaus(hass, {"kotiloki": False}, "merkinta_b"))            # A on elossa: B:n kielto ei koske A:n keruuta
+    assert H.hae(hass).r is not None and H.hae(hass).r.merkinta == "merkinta_a"
+    # A poistetaan niin, ettei poisto tavoita keruuta (tunnus jää puskuriin): B:n kielto sammuttaa silti.
+    elossa.discard("merkinta_a")
+    _aja(H.vastaus(hass, {"ok": True}, "merkinta_b"))                   # puuttuva kenttä ei ole kielto
+    assert H.hae(hass).r is not None
+    _aja(H.vastaus(hass, {"kotiloki": False}, "merkinta_b"))
+    assert H.hae(hass).r is None and not os.path.exists(polku)
+    # Sama 401:llä: poistetun merkinnän tunnus ei suojaa puskuria toisen merkinnän hylkäykseltä.
+    elossa.add("merkinta_a")
+    _aja(H.vastaus(hass, {"kotiloki": True}, "merkinta_a"))
+    elossa.discard("merkinta_a")
+    _aja(H.hylatty(hass, "merkinta_b"))
+    assert H.hae(hass).r is None and not os.path.exists(polku)
+    # Keruu ei ole käynnissä (merkintä purettu), puskuri levyllä A:n nimissä: A:n poisto vie tiedoston, B:n poisto ei.
+    elossa.add("merkinta_a")
+    _aja(H.vastaus(hass, {"kotiloki": True}, "merkinta_a"))
+    _aja(H.pura(hass))
+    assert H.hae(hass) is None and H.K.tiedoston_merkinta(polku) == "merkinta_a"
+    _aja(H.merkinta_poistettu(hass, "merkinta_b", False))
+    assert os.path.exists(polku)
+    _aja(H.merkinta_poistettu(hass, "merkinta_a", False))
+    assert not os.path.exists(polku)
+
+
+def test_ha_levylle_vain_budjetin_mukaan_ja_kaynnistys_kirjoittaa_kerran(ha, monkeypatch):
     H, hass = ha
     _aja(H.kaynnista(hass))
     _aja(H.vastaus(hass, {"kotiloki": True}))
@@ -879,7 +1007,18 @@ def test_ha_levylle_vain_budjetin_mukaan_ja_kaynnistys_ei_kirjoita(ha, monkeypat
     o._levy.viime -= H.K.KIRJOITUS_S
     _aja(o._kirjoita())
     assert kerrat == [1, 1]
-    # Uudelleenkäynnistys: tiedosto on jo levyllä → käynnistys ei kirjoita.
+    # ⚡ Uudelleenkäynnistys: uusi käynnistyskerta kirjoitetaan levylle täsmälleen kerran, ennen kuin mitään lähetetään.
     hass2 = _Hass(hass.juuri)
     _aja(H.kaynnista(hass2))
-    assert H.hae(hass2).r is not None and kerrat == [1, 1]
+    o2 = H.hae(hass2)
+    assert o2.r is not None and kerrat == [1, 1, 1] and o2.r.levylla is True and H.K.lue(o2.polku)["istunto"] == o2.r.istunto == o.r.istunto + 1
+    # Kirjoitus ei onnistu käynnistyksessä (levy täynnä): mitään ei lähetetä, ja kirjoitusta yritetään joka kierroksella.
+    monkeypatch.setattr(H.K, "kirjoita", lambda polku, r: 0)
+    hass3 = _Hass(hass.juuri)
+    _aja(H.kaynnista(hass3))
+    o3 = H.hae(hass3)
+    v = o3.raportti({})
+    assert o3.r.levylla is False and v["paalla"] is True and v["tapahtumat"] == [] and v["sarja"] is None and v["odottaa_levya"] is True and len(o3.r.rivit) > 0
+    monkeypatch.setattr(H.K, "kirjoita", oikea)
+    _aja(o3._minuutti())
+    assert o3.r.levylla is True and len(o3.raportti({})["tapahtumat"]) > 0

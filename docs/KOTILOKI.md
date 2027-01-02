@@ -14,7 +14,7 @@ Koodi: `custom_components/klevra/kotiloki.py` (säännöt ja suljettu muoto) ja 
 | `kuorma` | kuormanhallinnan päätös muutoskohdissa tiiviinä: syy, raja, laturin oma lukema, päämittari, muu koti, rajaava vaihe; asetettu virta vain kun se eroaa rajasta, kytkin vain kun se on pois, palvelimen tila vain kun palvelin ei kuulu, lukeman ikä vain kun se on vähintään 30 s. Vilkas säätö yhdistyy samaan riviin (`n`, `ala_a`–`yla_a`): laturi tekee viikossa enintään 708 riviä |
 | `ohjaaja` | kuormanhallinnan asetusten tulo kotiin ja lähtö syineen; tulorivillä pääsulake, vara ja katto |
 | `komento` | **vain laturin virta ja laturin kytkin** ajalla (kuormanhallinta, latausaikataulu ja palvelimen ohjaus): arvo, tulos, laturin rekisteritunniste. Kaikista muista sillan kautta tulleista komennoista (valo, kytkin, lämpö, media, lukko, kamera) jää vain **epäonnistuneiden tuntisumma** ilman laitetta, lajia ja tarkkaa aikaa; onnistunutta ei kirjata lainkaan |
-| `hallinta` | **vain suljetun luettelon tekniset tehtävät** (`HALLINTA_KIRJATAAN`: kuormanhallinta, latausaikataulu, älylataus, pörssisäännöt, lisäosan itsepäivitys): nimi, tulos, kesto. Mistään muusta tehtävästä ei kirjata mitään. Uusi hallintatoiminto on oletuksena pois |
+| `hallinta` | **vain suljetun luettelon tekniset tehtävät** (`HALLINTA_KIRJATAAN`: kuormanhallinta, latausaikataulu, älylataus, pörssisäännöt, lisäosan itsepäivitys): nimi, tulos, kesto. Lukutehtävistä (`kuorma_hallinta_tila`, `lataus_aikataulu_tila`, `porssi_tila`) vain epäonnistuneet, koska onnistunut kertoisi, milloin sovellus avattiin. Mistään muusta tehtävästä ei kirjata mitään. Uusi hallintatoiminto on oletuksena pois |
 | `lataus`, `porssi` | latausaikataulun ja pörssiohjauksen muutos: jaksojen, sääntöjen ja toimien määrä |
 | `yhteys`, `netti` | yhteys Klevran palvelimeen sekä antennin ja reitittimen yhteys: katkon alku, loppu ja kesto |
 | `antenni` | Starlinkin viive ja pakettihävikki luokkina, tilaliput (este, kuumuus, päivitys ja muut) ja uudelleenkäynnistys |
@@ -30,9 +30,11 @@ Kaksi lukkoa: tapahtuma tehdään suljetuista arvoista, ja `puhdas()` päästä�
 
 Rengaspuskuri `.storage/klevra_kotiloki.json`: enintään 7 vuorokautta ja 450 kt, vanhin pois. Jokaisella lajilla on oma kiintiö (`KIINTIOT`: kuorma 180 kt, loki 70 kt, laite 45 kt, …), joten vilkas kuormanhallinta pudottaa vain omia vanhimpia rivejään eikä katkoja. Levylle kirjoitetaan kolmen tunnin välein, katkon tai käynnistyksen jälkeen jo puolen tunnin päästä, vain muuttuneena ja yhteensä enintään 5 Mt vuorokaudessa; pysäytys ja sammutus kirjoittavat aina. Lokitiedostosta luetaan kerralla enintään 2 Mt jatkokohdasta. Levyn täyttyminen ei pysäytä keruuta.
 
-Keruu kuuluu sille Home Assistantin merkinnälle, jonka vastaus sen kytki. Jos palvelin hylkää sen tunnuksen (401: paikka poistettu tai tunnus vaihdettu) tai merkintä poistetaan Home Assistantista, keruu loppuu ja tiedosto poistetaan. Toisen Klevra-merkinnän vastaus samassa Home Assistantissa ei pysäytä eikä poista.
+Keruu kuuluu sille Home Assistantin merkinnälle, jonka vastaus sen kytki. Jos palvelin hylkää sen tunnuksen (401: paikka poistettu tai tunnus vaihdettu) tai merkintä poistetaan Home Assistantista, keruu loppuu ja tiedosto poistetaan. Toisen Klevra-merkinnän vastaus samassa Home Assistantissa ei pysäytä eikä poista, paitsi jos keruun kytkenyttä merkintää ei enää ole Home Assistantissa: poistetun merkinnän tunnus ei estä sammutusta.
 
 Tapahtuman tunniste on `<sarja>-<käynnistyskerta>-<numero>`. Sarja on satunnainen ja vaihtuu aina, kun puskuri alkaa tyhjästä (uusi valinta, vioittunut tiedosto): palvelimen vanhat rivit eivät ylikirjoitu.
+
+**Sähkökatko.** Uusi käynnistyskerta kirjoitetaan levylle joka käynnistyksessä heti, kun puskuri avataan, ja ennen sitä mitään ei lähetetä (`levylla`; jos levy ei ota kirjoitusta vastaan, sitä yritetään joka minuutti ja vastaus on tyhjä `odottaa_levya: true`). Näin sama käynnistyskerran numero ei toistu, eivätkä katkon jälkeiset rivit osu palvelimella oleviin tunnisteisiin. Vastauksessa on käynnistyskerta (`kerta`), ja palvelin lähettää sen takaisin `kohta`n kanssa. Jos pyynnön `kerta` on toinen tai puuttuu, `kohta` rajataan levyltä ladattuun muutosnumeroon: muutosnumerot, joita ei ehditty kirjoittaa ennen katkoa, annetaan katkon jälkeen uusille riveille, joten tämän käynnistyskerran jokainen rivi lähtee. Rivit, jotka syntyivät ennen katkoa eikä niitä ehditty kirjoittaa eikä hakea, menetetään; katko ja käynnistys kirjoitetaan siksi jo puolen tunnin päästä.
 
 Tapahtumasilmukassa ei tehdä raskasta työtä: lokin luku, luokittelu ja tuntisummaus sekä puskurin luku ja kirjoitus ajetaan säikeessä, ja summarivi löytyy hakemistosta avaimella (15 000 lokiosumaa: silmukassa alle 50 ms, testattu).
 
@@ -40,7 +42,7 @@ Kodin kello voi olla väärässä sähkökatkon jälkeen. Tapahtumassa on seinä
 
 ## Luku
 
-Hallintatoiminto `kotiloki {sarja?, kohta?, tavua?}` palauttaa yhden sivun (vain luku): rivit, jotka ovat muuttuneet palvelimen viimeksi näkemän kohdan jälkeen, enintään 200 kt tapahtumia (koko vastaus alle 250 kt; palvelimen tuloskatto on 300 kt). `jatkuu: true` = pyydä seuraava sivu palautetusta `kohta`sta. Eri `sarja` = puskuri on alkanut alusta, ja rivit tulevat alusta. Mitään ei lähetetä palvelimelle itsestään.
+Hallintatoiminto `kotiloki {sarja?, kohta?, kerta?, tavua?}` palauttaa yhden sivun (vain luku): rivit, jotka ovat muuttuneet palvelimen viimeksi näkemän kohdan jälkeen, enintään 200 kt tapahtumia (koko vastaus alle 250 kt; palvelimen tuloskatto on 300 kt). `jatkuu: true` = pyydä seuraava sivu palautetusta `kohta`sta. Eri `sarja` = puskuri on alkanut alusta, ja rivit tulevat alusta. Mitään ei lähetetä palvelimelle itsestään.
 
 ## Varmistettu oikealla Home Assistant -ytimellä (tests_ha/test_kotiloki_ha.py, Home Assistant 2026.2.3)
 

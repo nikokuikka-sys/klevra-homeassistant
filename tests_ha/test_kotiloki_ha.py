@@ -135,7 +135,7 @@ async def test_paalla_recorder_runs_system_log_ilman_lokitiedostoa_ja_hallintate
     silta = hass.data["klevra"][e.entry_id]
     t = (await silta.hallinta._kotiloki({}))["kotiloki"]
     assert t["paalla"] is True and len(t["tapahtumat"]) == len(v["tapahtumat"]) and t["jatkuu"] is False and o.r.merkinta == e.entry_id
-    uudet = (await silta.hallinta._kotiloki({"sarja": t["sarja"], "kohta": t["kohta"]}))["kotiloki"]
+    uudet = (await silta.hallinta._kotiloki({"sarja": t["sarja"], "kohta": t["kohta"], "kerta": t["kerta"]}))["kotiloki"]
     assert uudet["tapahtumat"] == [] and uudet["kohta"] == t["kohta"]                # palvelin saa vain muuttuneet
 
 
@@ -228,6 +228,8 @@ async def test_uudelleenkaynnistys_purku_uudelleenlataus_ja_poisto(hass, palveli
     await tausta(hass)
     o2 = KH.hae(hass)
     assert o2 is not o and o2.r is not None and o2.r.istunto == 2 and o2.r.sarja == sarja
+    # ⚡ Uusi käynnistyskerta on levyllä jo ennen ensimmäistä vastausta: sähkökatko nyt ei antaisi samaa numeroa uudestaan.
+    assert json.loads(pathlib.Path(puskuri).read_text())["istunto"] == 2 and o2.r.levylla is True and o2.raportti({})["kerta"] == 2
     jalkeen = o2.raportti({})["tapahtumat"]
     assert [x["id"] for x in jalkeen][:len(ennen)] == ennen and jalkeen[-1]["id"].startswith(f"{sarja}-2-") and jalkeen[-1]["kello"] == "laite"
     # Omistaja kytkee pois: puskuri poistetaan levyltä ja muistista.

@@ -351,6 +351,8 @@ TULOKSET = ("ok", "virhe", "suojattu")
 #: palvelimen kotiloki.js:ään erikseen (tests/test_kotiloki.py käy koko HALLINTA_TOIMINNOT-luettelon läpi).
 HALLINTA_KIRJATAAN = ("kuorma_hallinta", "kuorma_hallinta_poista", "kuorma_hallinta_tila", "lataus_aikataulu", "lataus_aikataulu_poista", "lataus_aikataulu_tila",
                       "alylataus_aseta", "porssi_saannot", "porssi_tila", "itsepaivita", "itsepaivita_palauta")
+#: Lukutehtävät: sovellus pyytää ne, kun näkymä avataan, joten onnistunut kertoisi sovelluksen käyttöhetken. Vain epäonnistunut kirjataan.
+HALLINTA_VAIN_VIRHE = ("kuorma_hallinta_tila", "lataus_aikataulu_tila", "porssi_tila")
 VIIVELUOKAT = ("alle_50", "50_100", "100_200", "yli_200")
 HAVIKKILUOKAT = ("0", "alle_1", "1_5", "5_20", "yli_20")
 ANTENNILIPUT = ("este", "kuumuus", "paivitys", "moottori", "masto", "hidas_kaapeli", "pysakoity", "lammitys", "verkkovierailu", "lepotila")
@@ -419,6 +421,8 @@ def puhdas(e):
         ulos["laji"] = "muu"
         ulos.pop("laite", None)
         ulos.pop("arvo", None)
+    if ulos["l"] == "hallinta" and ulos["ok"] and ulos["toiminto"] in HALLINTA_VAIN_VIRHE:
+        return None      # 🔴 onnistunut lukutehtävä kertoisi, milloin sovellus avattiin
     return ulos
 
 
@@ -464,6 +468,8 @@ class Rengas:
         self.tarkea = False          # viime kirjoituksen jälkeen on tullut katko tai käynnistys
         self.pudotettu = 0
         self.merkinta = None         # Home Assistantin merkintä, jonka vastaus kytki keruun (kotiloki_ha.py)
+        self.ladattu = 0             # muutosnumero, joka oli levyllä tämän käynnistyskerran alkaessa: sitä suuremmat ovat tämän kerran rivejä
+        self.levylla = True          # onko tämä käynnistyskerta levyllä. Levyltä ladattu puskuri ei lähetä mitään ennen ensimmäistä kirjoitusta (raportti)
         self._summat = {}            # avain → summarivi (lokin tuntisumma, käyttäjän epäonnistuneet komennot)
         self._viime = {}             # yhdistettävien tapahtumien viimeisin (komento, hallinta)
         self._elossa = set()         # puskurissa olevien rivien n_
@@ -495,6 +501,8 @@ class Rengas:
                 self._sisaan(p)
             self.nro = max([self.nro] + [r["n_"] for r in self.rivit])
             self.muutos = max([self.muutos] + [r["m_"] for r in self.rivit])
+            self.ladattu = self.muutos
+            self.levylla = False     # käynnistyskerran numero on vasta muistissa: sähkökatko nyt antaisi saman numeron uudestaan
         self.istunto += 1
         self.istunnot[self.istunto] = {"E": None, "W": None}
         if d is not None and not ehja:
@@ -658,10 +666,21 @@ class Rengas:
     # ── tulos ──
     def raportti(self, nyt, tiedot=None):
         """Palvelimelle yksi sivu: rivit, jotka ovat muuttuneet palvelimen viimeksi näkemän kohdan jälkeen, vanhin muutos ensin, enintään VASTAUS_TAVUA.
-        `tiedot` = {sarja, kohta, tavua?}. Eri sarja (puskuri on alkanut alusta) tai puuttuva kohta → alusta. `jatkuu` = lisää on, pyydä uudestaan `kohta`sta."""
+        `tiedot` = {sarja, kohta, kerta?, tavua?}. Eri sarja (puskuri on alkanut alusta) tai puuttuva kohta → alusta. `jatkuu` = lisää on, pyydä uudestaan `kohta`sta.
+        ⚡ SÄHKÖKATKO: muutosnumerot, joita ei ehditty kirjoittaa levylle, annetaan seuraavalla käynnistyskerralla uusille riveille. Palvelimen `kohta` toiselta
+        käynnistyskerralta (`kerta` ≠ tämä, tai puuttuu) rajataan siksi levyltä ladattuun arvoon: tämän kerran jokainen rivi lähtee, eikä katkon jälkeistä jää väliin.
+        🔴 Mitään ei lähetetä ennen kuin tämä käynnistyskerta on levyllä (`levylla`): muuten katko antaisi saman käynnistyskerran numeron uusille riveille ja
+        palvelimen vanhat rivit ylikirjoittuisivat."""
+        if not self.levylla:
+            return {"versio": VERSIO, "sarja": None, "kerta": None, "kohta": 0, "jatkuu": False, "tapahtumat": [], "riveja": len(self.rivit), "tavua": self.tavua,
+                    "pudotettu": self.pudotettu, "vanhin": None, "kello_varmistettu": False, "sailyy_s": SAILYY_S, "odottaa_levya": True}
         self._karsi(nyt)
         t = tiedot if isinstance(tiedot, dict) else {}
-        kohta = t["kohta"] if t.get("sarja") == self.sarja and isinstance(t.get("kohta"), int) and not isinstance(t.get("kohta"), bool) and 0 <= t["kohta"] <= self.muutos else 0
+        kohta = t["kohta"] if t.get("sarja") == self.sarja and isinstance(t.get("kohta"), int) and not isinstance(t.get("kohta"), bool) and t["kohta"] >= 0 else 0
+        if t.get("kerta") != self.istunto or isinstance(t.get("kerta"), bool):
+            kohta = min(kohta, self.ladattu)
+        if kohta > self.muutos:
+            kohta = 0
         katto = t.get("tavua")
         katto = max(VASTAUS_VAHINTAAN, min(VASTAUS_TAVUA, int(katto))) if isinstance(katto, (int, float)) and not isinstance(katto, bool) and katto == katto else VASTAUS_TAVUA
         uudet = sorted((r for r in self.rivit if r["m_"] > kohta), key=lambda r: r["m_"])
@@ -682,7 +701,7 @@ class Rengas:
             tavua += koko
             kohta = r["m_"]
         s = self.istunnot.get(self.istunto) or {}
-        return {"versio": VERSIO, "sarja": self.sarja, "kohta": kohta if jatkuu or ulos else self.muutos, "jatkuu": jatkuu, "tapahtumat": ulos, "riveja": len(self.rivit),
+        return {"versio": VERSIO, "sarja": self.sarja, "kerta": self.istunto, "kohta": kohta if jatkuu or ulos else self.muutos, "jatkuu": jatkuu, "tapahtumat": ulos, "riveja": len(self.rivit),
                 "tavua": self.tavua, "pudotettu": self.pudotettu, "vanhin": int(self.oikea_aika(self.rivit[0])[0]) if self.rivit else None,
                 "kello_varmistettu": s.get("E") is not None, "sailyy_s": SAILYY_S}
 
@@ -701,6 +720,7 @@ def kirjoita(polku, rengas):
             os.fsync(f.fileno())
             koko = f.tell()
         os.replace(tmp, polku)
+        rengas.levylla = True
         return max(koko, 1)
     except (OSError, ValueError, TypeError, RuntimeError):
         try:
@@ -728,7 +748,14 @@ def avaa(polku, nyt):
         return None
     r = Rengas()
     r.palauta(d if isinstance(d, dict) else {}, nyt)
+    kirjoita(polku, r)      # ⚡ uusi käynnistyskerta levylle HETI, ennen kuin mitään lähetetään. Epäonnistui → `levylla` jää epätodeksi, eikä raportti lähetä mitään.
     return r
+
+
+def tiedoston_merkinta(polku):
+    """Levyllä olevan puskurin kytkenyt Home Assistantin merkintä tai None. Ei heitä."""
+    d = lue(polku)
+    return d.get("merkinta") if isinstance(d, dict) and isinstance(d.get("merkinta"), str) else None
 
 
 def poista(polku):

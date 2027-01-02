@@ -1684,7 +1684,7 @@ class Klevrasilta:
             _LOGGER.exception("kuormanhallinnan yhteystieto ei päivittynyt")
         await self._laturivahti(data)
         await self._nettinopeus(data)
-        await kotiloki_ha.vastaus(self.hass, data, getattr(self.entry, "entry_id", None))   # 🧾 omistajan valinta: true = kerää, false = pois ja puskuri pois, puuttuva = ei tiedetä
+        await kotiloki_ha.vastaus(self.hass, data, getattr(getattr(self, "entry", None), "entry_id", None))   # 🧾 omistajan valinta: true = kerää, false = pois ja puskuri pois, puuttuva = ei tiedetä
         self._mittarit_pois(data)
         try:
             from .spotify import aseta_kytkin
@@ -1895,7 +1895,7 @@ class Klevrasilta:
                 if vastaus.status == 401:
                     self.merkitse_tunnus(False)
                     self._kuorma_hylatty()
-                    await kotiloki_ha.hylatty(self.hass, getattr(self.entry, "entry_id", None))      # 🧾 tunnus hylätty: keruu loppuu ja puskuri poistetaan
+                    await kotiloki_ha.hylatty(self.hass, getattr(getattr(self, "entry", None), "entry_id", None))      # 🧾 tunnus hylätty: keruu loppuu ja puskuri poistetaan
                     self._ilmoitukset_valmis(ilmoitukset, False)
                     await asyncio.sleep(VIRHE_KATTO_S)
                     continue

@@ -49,7 +49,7 @@ class KotilokiHa:
         🔴 Kun keruu on jonkin merkinnän kytkemä, vain SEN vastaus voi pysäyttää tai poistaa: toisen kodin merkintä samassa Home Assistantissa ei."""
         arvo = data.get("kotiloki") if isinstance(data, dict) else None
         arvo = arvo if isinstance(arvo, bool) else None
-        oma = self.r.merkinta if self.r is not None else None
+        oma = self._oma()
         if arvo is not True and merkinta and oma and merkinta != oma:
             return
         teko = self.lupa.vastaus(arvo, time.monotonic())
@@ -62,6 +62,20 @@ class KotilokiHa:
         elif teko == "poista":
             await self._poista()
 
+    def _oma(self):
+        """Merkintä, joka kytki keruun, tai None. 🔴 Home Assistantista jo poistettu merkintä ei omista mitään: muuten sen tunnus estäisi toisen merkinnän
+        kiellon, eikä keruu sammuisi koskaan."""
+        oma = self.r.merkinta if self.r is not None else None
+        if not oma:
+            return None
+        try:
+            if self.hass.config_entries.async_get_entry(oma) is None:
+                self.r.merkinta, self.r.muuttunut = None, True
+                return None
+        except Exception:  # noqa: BLE001 — testitynkä ilman merkintärekisteriä
+            return oma
+        return oma
+
     async def _poista(self):
         """Keruu seis ja puskuri pois levyltä ja muistista."""
         await self._pysayta(kirjoita=False)
@@ -70,7 +84,7 @@ class KotilokiHa:
 
     async def hylatty(self, merkinta=None):
         """Palvelin hylkäsi tunnuksen (401): paikka on poistettu tai tunnus vaihdettu. Omistajan valinta ei ole enää voimassa tälle kodille."""
-        oma = self.r.merkinta if self.r is not None else None
+        oma = self._oma()
         if self.r is not None and (not oma or not merkinta or oma == merkinta):
             await self._poista()
 
@@ -95,10 +109,13 @@ class KotilokiHa:
         self._lisaa({"l": "keruu", "mika": "alkoi"})
         self._purut.append(async_track_time_interval(self.hass, self._minuutti, timedelta(seconds=60)))
         self._purut.append(self.hass.bus.async_listen_once(EVENT_HOMEASSISTANT_STOP, self._sammuu))
-        if uusi:
-            await self._kirjoita(pakko=True)           # tiedosto on merkki siitä, että valinta on päällä
+        # ⚡ Levylle joka käynnistyksessä ennen kuin mitään lähetetään: tiedosto on valinnan merkki, ja käynnistyskerran numero on oltava levyllä,
+        # jottei sähkökatkon jälkeinen käynnistys saa samaa numeroa (palvelimen vanhat rivit ylikirjoittuisivat). Rengas ei lähetä mitään ennen tätä.
+        # Levyltä avattu puskuri kirjoitettiin jo avattaessa (kotiloki.avaa); jos se ei onnistunut, yritetään tässä ja joka kierroksella.
+        if uusi or not r.levylla:
+            await self._kirjoita(pakko=True)
         else:
-            self._levy.viime = time.monotonic()        # käynnistys ei ole syy kirjoittaa: tiedosto on jo levyllä
+            self._levy.viime = time.monotonic()
         self.hass.async_create_background_task(self._minuutti(), "klevra-kotiloki")
 
     async def _pysayta(self, kirjoita):
@@ -160,8 +177,8 @@ class KotilokiHa:
             if nyt - self._ajot_viime >= AJOT_S:
                 self._ajot_viime = nyt
                 await self._ajot()
-            if self.r is not None and self.r.muuttunut:
-                await self._kirjoita()
+            if self.r is not None and (self.r.muuttunut or not self.r.levylla):
+                await self._kirjoita()      # käynnistyksen kirjoitus epäonnistui → yritetään joka kierroksella, siihen asti ei lähetetä mitään
         except Exception as x:  # noqa: BLE001
             _LOGGER.debug("Klevra-kotiloki: kierros jäi kesken (%s)", type(x).__name__)
         finally:
@@ -173,7 +190,7 @@ class KotilokiHa:
         if r is None:
             return
         nyt = time.monotonic()
-        if not pakko and not self._levy.saako(nyt, r.tavua + 2000, r.tarkea):
+        if not pakko and r.levylla and not self._levy.saako(nyt, r.tavua + 2000, r.tarkea):
             return
         r.muuttunut, r.tarkea = False, False
         tavua = await self.hass.async_add_executor_job(K.kirjoita, self.polku, r)
@@ -389,7 +406,7 @@ class KotilokiHa:
 
     def hallinta(self, toiminto, ok, ms=None):
         """🔴 Vain suljetun luettelon tekniset tehtävät (kotiloki.HALLINTA_KIRJATAAN). Muun tehtävän nimeä, aikaa tai tulosta ei kirjata."""
-        if self.r is None or toiminto not in K.HALLINTA_KIRJATAAN:
+        if self.r is None or toiminto not in K.HALLINTA_KIRJATAAN or (ok and toiminto in K.HALLINTA_VAIN_VIRHE):
             return
         self._lisaa({"l": "hallinta", "toiminto": toiminto, "ok": bool(ok), "ms": ms}, toista=("hallinta", toiminto, bool(ok)))
 
@@ -515,9 +532,12 @@ async def merkinta_poistettu(hass, merkinta, viimeinen):
         o = hass.data.get(AVAIN)
         if o is not None:
             await o.merkinta_poistettu(merkinta, viimeinen)
+        polku = hass.config.path(TIEDOSTO)
         if viimeinen:
             hass.data.pop(AVAIN, None)
-            await hass.async_add_executor_job(K.poista, hass.config.path(TIEDOSTO))
+            await hass.async_add_executor_job(K.poista, polku)
+        elif o is None and merkinta and await hass.async_add_executor_job(K.tiedoston_merkinta, polku) == merkinta:
+            await hass.async_add_executor_job(K.poista, polku)      # keruu ei ollut käynnissä, mutta levyn puskurin kytki juuri poistettu merkintä
     except Exception as x:  # noqa: BLE001
         _LOGGER.warning("Klevra-kotiloki: puskurin poisto ei onnistunut (%s)", type(x).__name__)
 
