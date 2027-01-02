@@ -180,7 +180,20 @@ class Suojatut:
 
             varasto = Store(hass, 1, "klevra.suojatut")
         self._varasto = varasto
-        self.laitteet = {}
+        self._palvelimen = {}
+
+    @property
+    def laitteet(self):
+        """Palvelimen luettelo ja antennin ohjaukset. 🛰 Starlink-antennin kytkimet ja nappi ovat suojattuja aina, myös ennen kuin palvelin on lähettänyt
+        luettelonsa ja silloinkin, kun se on tyhjä (starlink.py): muuten ryhmän sammutus tai automaatio pysäköisi antennin ja katkaisisi kodin netin."""
+        from . import starlink
+
+        antennin = starlink.ohjaukset(self.hass)
+        return {**{e: MITTARI for e in antennin}, **self._palvelimen} if antennin else self._palvelimen
+
+    @laitteet.setter
+    def laitteet(self, arvo):
+        self._palvelimen = arvo
 
     async def lataa(self):
         d = await self._varasto.async_load()
@@ -196,7 +209,7 @@ class Suojatut:
         return {"suojattuja": len(uusi), "tunniste": self.tunniste(), "viittaukset": self.viittaukset()}
 
     def tunniste(self):
-        return tunniste(self.laitteet)
+        return tunniste(self._palvelimen)      # vain palvelimen luettelo: antennin oma suojaus ei saa muuttaa tiivistettä
 
     def jasenet(self, eid):
         s = self.hass.states.get(eid)

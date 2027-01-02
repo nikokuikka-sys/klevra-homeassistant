@@ -11,10 +11,12 @@ Klevra lisää tähän vain kolme asiaa:
 from __future__ import annotations
 
 import re
+import time
 
 ALUSTA = "starlink"
 OLETUSOSOITE = "192.168.100.1:9200"
 SYY = "starlink_suojattu"
+SIJAINTI_SYY = "starlink_sijainti_piilossa"
 SIJAINTILAJIT = frozenset({"device_tracker"})
 OHJAUSLAJIT = frozenset({"switch", "button", "time"})
 
@@ -97,6 +99,43 @@ def piilossa(hass, eid) -> bool:
 def on_ohjaus(hass, eid) -> bool:
     """Antennin kytkin, nappi tai aika-asetus: näkyy, mutta Klevra ei ohjaa."""
     return _laji(hass, eid, OHJAUSLAJIT)
+
+
+_MUISTI_S = 15.0
+
+
+def ohjaukset(hass):
+    """Kodin antennin ohjausentiteetit. Kysytään jokaisessa Klevran kutsussa, joten tulos muistetaan hetken. Ilman antennia tyhjä, rekisteriä lukematta."""
+    if not _merkinnat(hass):
+        return ()
+    try:
+        m = hass.data.get("klevra_starlink_ohjaukset")
+        if m and time.monotonic() - m[0] < _MUISTI_S:
+            return m[1]
+        from homeassistant.helpers import entity_registry
+
+        idt = tuple(r.entity_id for r in entity_registry.async_get(hass).entities.values()
+                    if getattr(r, "platform", None) == ALUSTA and r.entity_id.partition(".")[0] in OHJAUSLAJIT)
+        hass.data["klevra_starlink_ohjaukset"] = (time.monotonic(), idt)
+        return idt
+    except Exception:  # noqa: BLE001 — rekisteri puuttuu (testi, käynnistys)
+        return ()
+
+
+_TUNNUS = re.compile(r"[a-z_]+\.[a-z0-9_]+|\b[0-9a-f]{32}\b")
+
+
+def koskee(hass, arvo, _syvyys=0) -> bool:
+    """Viittaako pyyntö (sisäkkäinen rakenne tai mallipohjan teksti) antennin sijaintiin? Sijaintia ei lueta minkään hallintatoiminnon kautta."""
+    if _syvyys == 0 and not _merkinnat(hass):
+        return False
+    if isinstance(arvo, str):
+        return any(piilossa(hass, t) for t in _TUNNUS.findall(arvo.lower()))
+    if isinstance(arvo, dict):
+        return _syvyys < 12 and any(koskee(hass, x, _syvyys + 1) for kv in arvo.items() for x in kv)
+    if isinstance(arvo, (list, tuple, set)):
+        return _syvyys < 12 and any(koskee(hass, x, _syvyys + 1) for x in arvo)
+    return False
 
 
 def _kaikki_osuu(hass, domain):

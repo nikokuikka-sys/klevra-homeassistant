@@ -665,6 +665,8 @@ class Hallinta:
             tiedot, tarkistettava = autotiedot.ajokirjan_mittari(self.hass, toiminto, tiedot)
             if autotiedot.koskee(self.hass, toiminto, tarkistettava):
                 raise Hylatty(autotiedot.SYY)
+            if starlink.koskee(self.hass, tiedot):      # 🛰 antennin sijainti ei lähde minkään toiminnon tuloksessa
+                raise Hylatty(starlink.SIJAINTI_SYY)
             if nettiyhteys.koskee(self.hass, tiedot):      # 🌐 kodin julkinen IP-osoite ei lähde minkään toiminnon tuloksessa
                 raise Hylatty(nettiyhteys.SYY)
             f = getattr(self, "_" + toiminto)

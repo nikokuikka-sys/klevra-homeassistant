@@ -6,6 +6,7 @@ from homeassistant.helpers import device_registry as dr, entity_registry as er
 from pytest_homeassistant_custom_component.common import MockConfigEntry
 
 from custom_components.klevra import Klevrasilta, starlink, suojatut, vainha
+from custom_components.klevra.hallinta import Hallinta, Hylatty
 
 TUNNISTE = "ut01000000-00000000-00aabbcc"
 # Sama joukko kuin Home Assistantin integraatiossa 2026.12: avain → (laji, tila)
@@ -91,3 +92,54 @@ async def test_koti_ilman_starlinkia_toimii_kuten_ennen(hass):
     hass.services.async_register("switch", "turn_off", ota)
     await suojatut.kutsu(hass, "switch", "turn_off", {"entity_id": "all"}, blocking=True)
     assert kutsut == ["all"] and not starlink.on_ohjaus(hass, "switch.starlink_stowed")
+
+
+@pytest.fixture
+def suoja(hass):
+    """Suojattujen luettelo on tyhjä: palvelin ei ole lähettänyt mitään."""
+    o = hass.data[suojatut.SUOJATUT_AVAIN] = suojatut.Suojatut(hass, varasto=False)
+    assert o._palvelimen == {}
+    return o
+
+
+async def test_antenni_on_suojattu_vaikka_palvelimen_luettelo_on_tyhja(hass, antenni, suoja):
+    kutsut = []
+
+    async def ota(k):
+        kutsut.append(k.data.get("entity_id"))
+    for dom, pal in (("switch", "turn_off"), ("switch", "turn_on"), ("button", "press"), ("homeassistant", "turn_off")):
+        hass.services.async_register(dom, pal, ota)
+    kytkin, nappi = antenni["stowed"], antenni["reboot"]
+    assert suoja.laitteet == {e: suojatut.MITTARI for e in (kytkin, antenni["sleep_schedule"], nappi, antenni["sleep_start"])} and suoja.tunniste() == suojatut.tunniste({})
+    for pal in ("turn_on", "turn_off", "toggle"):
+        assert suoja.estetty(kytkin, pal)
+    assert suoja.estetty(nappi, "press") and suoja.estetty("switch.*", "turn_off") and suoja.estetty("homeassistant.*", "turn_off") and not suoja.estetty("switch.keittio", "turn_off")
+    # Kytkinryhmä, jossa antenni on jäsenenä
+    hass.states.async_set("switch.kaikki", "on", {"entity_id": ["switch.keittio", kytkin]})
+    assert suoja.estetty("switch.kaikki", "turn_off")
+    with pytest.raises(suojatut.SuojattuVirhe):
+        await suojatut.kutsu(hass, "switch", "turn_off", {"entity_id": "switch.kaikki"}, blocking=True)
+    assert kutsut == []
+    # Automaatio: nappi, pysäköintikytkin, laitetunnus ja all
+    h, laite = Hallinta(hass), er.async_get(hass).async_get(kytkin).device_id
+    for askel in ({"action": "button.press", "target": {"entity_id": nappi}}, {"action": "switch.turn_on", "target": {"entity_id": kytkin}},
+                  {"action": "switch.turn_off", "target": {"device_id": laite}}, {"action": "switch.turn_off", "target": {"entity_id": "all"}},
+                  {"action": "homeassistant.turn_off", "data": {"entity_id": er.async_get(hass).async_get(kytkin).id}}):
+        with pytest.raises(Hylatty, match=suojatut.SYY):
+            h._tarkista_suojatut({"actions": [askel]})
+    h._tarkista_suojatut({"actions": [{"action": "switch.turn_off", "target": {"entity_id": "switch.keittio"}}, {"action": "light.turn_off", "target": {"entity_id": "all"}}]})
+
+
+async def test_koti_ilman_antennia_luettelo_on_palvelimen(hass, suoja):
+    assert suoja.laitteet == {} and not suoja.estetty("switch.keittio", "turn_off")
+    suoja.laitteet = {"switch.jk": suojatut.KODINKONE}
+    assert suoja.laitteet == {"switch.jk": suojatut.KODINKONE} and suoja.tunniste() == suojatut.tunniste({"switch.jk": suojatut.KODINKONE})
+
+
+async def test_hallinta_ei_lue_antennin_sijaintia(hass, antenni):
+    h, sijainti = Hallinta(hass), antenni["device_location"]
+    for toiminto, t in (("ha_historia", {"entiteetit": [antenni["ping"], sijainti]}), ("automaatio_kirjoita", {"malli": "{{ state_attr('%s', 'latitude') }}" % sijainti}),
+                        ("ha_historia", {"entiteetit": [sijainti.upper()]}), ("ha_historia", {"entiteetit": [er.async_get(hass).async_get(sijainti).id]})):
+        ok, v = await h.suorita(toiminto, t)
+        assert not ok and v["syy"] == starlink.SIJAINTI_SYY, (toiminto, v)
+    assert not starlink.koskee(hass, {"entiteetit": [antenni["ping"], antenni["stowed"]]})

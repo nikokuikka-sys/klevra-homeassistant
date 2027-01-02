@@ -42,6 +42,7 @@ def _starlink():
     return ("starlink" in const.HALLINTA_KATALOGI and s.SIJAINTILAJIT == {"device_tracker"} and {"switch", "button"} <= s.OHJAUSLAJIT
             and "starlink.piilossa(hass, eid)" in _lahde("vainha.py") and "starlink.on_ohjaus(self.hass, entiteetti)" in _lahde("__init__.py")
             and "starlink.ilman_ohjausta(hass, data, domain)" in _lahde("suojatut.py") and "starlink.lomake(ulos" in HALLINTA
+            and "starlink.ohjaukset(self.hass)" in _lahde("suojatut.py") and "starlink.koskee(self.hass, tiedot)" in HALLINTA
             and "starlink.on_ohjaus(h, eid)" in _lahde("lahi.py"))
 
 
