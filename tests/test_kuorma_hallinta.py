@@ -17,6 +17,17 @@ for nimi in ("lataus_aikataulu", "kuormanhallinta"):
     spec.loader.exec_module(mod)
 K = sys.modules["klevra_t.kuormanhallinta"]
 
+NH = sys.modules["klevra_t.nostohuippu"]
+
+
+@pytest.fixture
+def hetken_lukema(monkeypatch):
+    """Nämä testit koskevat muita sääntöjä (askel, viiveet, paluun lykkäys), ja niiden aikajana on kirjoitettu ennen noston huippusääntöä. Ikkuna nollaan:
+    huippu on silloin kuluvan 10 s lohkon arvo. Huippusäännön omat testit: test_kuorma_huippu.py."""
+    monkeypatch.setattr(NH, "IKKUNA_S", 0)
+    monkeypatch.setattr(NH, "KATTAVUUS_S", 0)
+
+
 T = 1_765_000_000
 H = 3600
 V, S = "number.eve_current_limit", "switch.eve_charging"
@@ -116,6 +127,7 @@ def test_raskas_kuorma_rajoittaa_ja_laskee_heti():
     assert w.virta() == 11            # 25 − 2 − 12; heti, ei viivettä
 
 
+@pytest.mark.usefixtures("hetken_lukema")
 def test_nousu_askelittain_10s():
     k, d = uusi()
     w = Maailma(k, d, muu=(3, 3, 12))
@@ -128,7 +140,7 @@ def test_nousu_askelittain_10s():
     for _ in range(6):
         w.kierros(11)
         arvot.append(w.virta())
-    assert arvot[0] == 13 and arvot[-1] == 16 and arvot == sorted(arvot)
+    assert arvot[0] == 11 and arvot[1] == 13 and arvot[-1] == 16 and arvot == sorted(arvot)   # kuorman lasku ja ensimmäinen nosto eivät osu samaan 10 s lohkoon
 
 
 def test_vikasuoja_vanha_lukema_minimiin_60s_raja():
@@ -172,6 +184,7 @@ def test_ei_nosta_vanhalla_lukemalla_minimista():
     assert w.virta() == 6
 
 
+@pytest.mark.usefixtures("hetken_lukema")
 def test_ei_mahdu_minimiakaan_tauko_ja_paluu_30s():
     k, d = uusi()
     w = Maailma(k, d, muu=(3, 3, 20))
@@ -296,6 +309,7 @@ def test_vanheneminen_ei_nosta_virtaa():
     assert V not in k.a and w.virta() == 7
 
 
+@pytest.mark.usefixtures("hetken_lukema")
 def test_palautus_laskee_aina():
     k, d = uusi()
     d[V]["arvo"] = 8.0
@@ -577,6 +591,7 @@ def test_muistin_nollaus(ennen, lisa, laturi):
         assert k.a[V]["muisti"]["vienti_nahty"]
 
 
+@pytest.mark.usefixtures("hetken_lukema")
 def test_oma_tauko_paattyy_pienimpaan_virtaan():
     """Raja ei saa jättää omaa taukoa pysyväksi."""
     k, d, tila = _teho_koti(True, (24, 0, 0))
@@ -653,6 +668,7 @@ def test_lepaavan_laturin_kanssa_ylikuorma_pysayttaa():
     assert p["kytke"] is False and p["syy"] == "tauko_kuorma"
 
 
+@pytest.mark.usefixtures("hetken_lukema")
 def test_lataus_alkaa_ja_virta_nousee_kun_laturi_raportoi():
     k, _ = uusi()
     _lepo(k, [1, 1, 1], [(0.0, 900.0)])
@@ -708,7 +724,7 @@ def test_aikataulu_ei_nosta_lepaavaa_laturia():
     assert _lepo(uusi()[0], [1, 1, 1], [(0.0, 900.0)])["tavoite_a"] == 6
 
 
-def _paluu(muu, viive, kesto=900, muutos=None):
+def _paluu(muu, viive, kesto=900, muutos=None, auton_vaiheet=3):
     """Aikasarja 5 s askelin: talossa `muu` A vaihetta kohden, ja laturin oma tehoraportti tulee `viive` s kytkennän jälkeen (siihen asti se näyttää nollaa).
     Ensin lyhyt ylikuorma vie latauksen tauolle. Palauttaa (kytkennät ensimmäisen tauon jälkeen, latausaika s, syyt, muisti)."""
     k, _ = uusi()
@@ -716,8 +732,8 @@ def _paluu(muu, viive, kesto=900, muutos=None):
     for t in range(0, kesto + 30, 5):
         talo = muu + 8 if t < 20 else (muutos(t) if muutos else muu)
         oma = virta if kp else 0.0
-        teho = oma * 230 * 3 if t - alku >= viive else 0.0
-        p = K.laske(r, {"mittari": [(talo + oma, 1.0)] * 3, "laturi": [(teho, 1.0)], "laturi_laji": "teho"}, kp, virta, None, T + t)
+        teho = oma * 230 * auton_vaiheet if t - alku >= viive else 0.0
+        p = K.laske(r, {"mittari": [(talo + (oma if i < auton_vaiheet else 0.0), 1.0) for i in range(3)], "laturi": [(teho, 1.0)], "laturi_laji": "teho"}, kp, virta, None, T + t)
         syyt.append(p["syy"])
         lataa += 5 if kp and t >= 30 else 0
         virta = p["virta"] if p["virta"] is not None else virta
@@ -728,21 +744,32 @@ def _paluu(muu, viive, kesto=900, muutos=None):
     return kytk, lataa, syyt, r["muisti"]
 
 
-def test_kasvava_paluuviive_laturin_raportti_myohassa():
-    """Talon kuorma 16 A ja laturin raportti 15–30 s myöhässä: ilman lykkäystä 23–37 kytkentää 15 minuutissa. Paluu itse täyttää sulakkeen."""
+@pytest.mark.usefixtures("hetken_lukema")
+def test_myohainen_raportti_ei_pysayta_paluuta():
+    """Talon kuorma 16 A ja laturin raportti 15–30 s myöhässä. 16 + 6 A mahtuu 23 A:n rajaan, mutta ennen 2.1.2027 auton alkava virta näytti talon kuormalta ja
+    lataus pysähtyi heti uudelleen (23–37 kytkentää 15 minuutissa, lykkäyksen kanssa kuusi). Paluun jälkeen laturi on levossa, kunnes se raportoi itse."""
     for viive in (15, 20, 30):
-        kytk, _, syyt, m = _paluu(16, viive)
-        assert kytk <= 6, (viive, kytk)                       # paluu heti, sitten 5 ja 10 minuutin päästä: kolme paria
-        assert "paluu_tauolla" in syyt and m["paluu_n"] >= 2
-    kytk, _, syyt, m = _paluu(16, 20, kesto=3 * 3600)
+        kytk, lataa, syyt, m = _paluu(16, viive)
+        assert kytk == 1 and lataa >= 800 and "paluu_tauolla" not in syyt and not m.get("paluu_n"), (viive, kytk, lataa)
+
+
+@pytest.mark.usefixtures("hetken_lukema")
+def test_kasvava_paluuviive_yksivaiheinen_auto():
+    """Yksivaiheinen auto kolmivaiheiseksi asetetussa laturissa, talossa 14 A: laturin teho jaetaan kolmelle vaiheelle, joten L1:n muu kuorma näyttää 18 A:lta heti,
+    kun laturi raportoi, ja lataus pysähtyy. Paluu itse täytti sulakkeen: seuraava paluu 5, 10, 20 ja enintään 30 minuutin päästä."""
+    kytk, _, syyt, m = _paluu(14, 5, auton_vaiheet=1)
+    assert kytk <= 6 and "paluu_tauolla" in syyt and m["paluu_n"] >= 2, (kytk, m.get("paluu_n"))
+    kytk, _, syyt, m = _paluu(14, 5, kesto=3 * 3600, auton_vaiheet=1)
     assert kytk <= 2 * (3 + 3 * 3600 // K.PALUUKIELTO_MAX_S) and m["paluu_n"] == 4    # lykkäys kasvaa 5, 10, 20, 30 min eikä siitä yli
 
 
+@pytest.mark.usefixtures("hetken_lukema")
 def test_nopea_raportti_ei_lykkaa_paluuta():
     kytk, lataa, syyt, m = _paluu(12, 0)
     assert kytk == 1 and lataa >= 800 and "paluu_tauolla" not in syyt and not m.get("paluu_n")
 
 
+@pytest.mark.usefixtures("hetken_lukema")
 def test_talon_oma_kuorma_ei_ole_paluun_syy():
     """Heti paluun jälkeen kiuas päälle (+10 A): tauko on talon kuormaa, ei paluun aiheuttama. Kun kiuas sammuu, lataus jatkuu tavallisella viiveellä."""
     kytk, _, syyt, m = _paluu(12, 0, kesto=600, muutos=lambda t: 22 if 70 <= t < 200 else 12)
@@ -754,6 +781,7 @@ def test_lykkays_purkautuu_kun_talon_kuorma_laskee():
     assert syyt.count("paluu_tauolla") < 40 and not m.get("paluukielto_asti") and lataa >= 600, (kytk, lataa, syyt.count("paluu_tauolla"))
 
 
+@pytest.mark.usefixtures("hetken_lukema")
 def test_lykkays_vaaralla_kellolla_paattyy_ja_laskuri_nollautuu_pitkan_latauksen_jalkeen():
     k, _ = uusi()
     r = k.a[V]

@@ -4,6 +4,9 @@ Tila `.storage/klevra.kuorma`-varastoon (säilyy HA:n uudelleenkäynnistyksen yl
 (ei pollausta; vähintään 2 s välein) sekä varmistuksena 15 s välein, jotta vanhentunut lukema huomataan. Lokiin vain entiteetti,
 tila ja ampeerit.
 
+⏱ JÄLKIAJO (2.1.2027): tapahtuma, joka tulee alle 2 s edellisestä ajosta tai kesken ajon, ei enää putoa pois. Sen tilalle ajetaan yksi
+laskenta heti, kun väli täyttyy. Ennen kuorman nousu heti laskennan jälkeen huomattiin vasta seuraavasta tapahtumasta tai 15 s varmistuksesta.
+
 🏠 HALLINTA 141: palvelimen jokainen hyväksytty vastaus kirjataan (`palvelin_kuultu`). Kun palvelimesta ei kuulu, asetukset eivät vanhene
 (kuormanhallinta.py). Asetukset saa pois myös kotona: Home Assistantin palvelu `klevra.kuorma_pois`.
 """
@@ -12,7 +15,7 @@ import logging
 import time
 
 from homeassistant.core import callback
-from homeassistant.helpers.event import async_track_state_change_event, async_track_time_interval
+from homeassistant.helpers.event import async_call_later, async_track_state_change_event, async_track_time_interval
 from homeassistant.helpers.storage import Store
 
 from . import kotiloki_ha, suojatut
@@ -36,6 +39,7 @@ class KuormaHa:
         self._seurattavat = ()
         self._viimeksi = 0.0
         self._lukossa = False
+        self._jalkiajo = None
 
     async def lataa(self):
         self.k = KuormaHallinta(await self._varasto.async_load())
@@ -62,6 +66,9 @@ class KuormaHa:
         if self._seuranta:
             self._seuranta()
             self._seuranta = None
+        if self._jalkiajo:
+            self._jalkiajo()
+            self._jalkiajo = None
 
     # ── Lukemat ────────────────────────────────────────────────────────
 
@@ -201,8 +208,18 @@ class KuormaHa:
 
     @callback
     def _tapahtuma(self, _event):
-        if time.time() - self._viimeksi >= MIN_VALI_S and not self._lukossa:
+        odotus = MIN_VALI_S - (time.time() - self._viimeksi)
+        if odotus <= 0 and not self._lukossa:
             self.hass.async_create_task(self._aja())
+        elif self._jalkiajo is None:             # liian pian tai ajo kesken: yksi jälkiajo, ei jonoa
+            self._jalkiajo = async_call_later(self.hass, min(MIN_VALI_S, max(odotus, 0.1)), self._jalki)
+
+    async def _jalki(self, _nyt):
+        self._jalkiajo = None
+        if self._lukossa:                        # edellinen ajo on yhä kesken (hidas komento): se luki arvot ennen tätä tapahtumaa
+            self._jalkiajo = async_call_later(self.hass, MIN_VALI_S, self._jalki)
+            return
+        await self._aja()
 
     async def _tick(self, _nyt):
         await self._aja()

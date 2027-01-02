@@ -18,6 +18,15 @@ Periaatteet:
     eikä kokonaisteho ole käynyt miinuksella (yksi lukema: vuorokausi, kaksi: 400 päivää). Puuttuva tieto = voi syöttää. Vaiheittaiseen mittaukseen tämä ei koske.
   · 🔴 Vain number.* (A) ja SAMAN laitteen switch.*; mittarit sensor.*.
   · 🔴 Alas heti, ylös askelittain (NOSTO_VIIVE_S, nosto_askel_a). Oma tauko jatkuu vasta kun tilaa on ollut PALUU_VIIVE_S.
+  · ⛰ NOSTO JA PALUU VIIME MINUUTTIEN HUIPUSTA (2.1.2027, nostohuippu.py): 10 s hiljaisuus ei riitä, koska lieden tai kiukaan seuraava jakso ylittäisi
+    sulakkeen joka kerta. Virta nousee ja oma tauko päättyy vain sen verran, kuin muun kuorman suurin arvo ikkunan ajalta sallii, ja vasta kun historiaa
+    on minuutilta. Lasku ja tauko lasketaan hetken lukemasta kuten ennen. Kun laturin oma lukema nousee, tuoreimmat näytteet unohdetaan: laturin virta
+    näkyi niissä hetken talon kuormana, ja muuten jokainen oma nosto jättäisi virran askelen verran vajaaksi koko ikkunan ajaksi.
+  · 🧾 OMA NOSTO EI OLE TALON KUORMAA (2.1.2027): noston jälkeen auto ottaa uuden virran parissa sekunnissa, mutta laturin oma tehoraportti tulee myöhemmin.
+    Sen ajan nosto näytti talon kuorman kasvulta, ja rajan tuntumassa virta laskettiin heti takaisin: 11 ↔ 13 A kymmenen sekunnin välein, eikä 13 A:a saavutettu
+    koskaan (havainto 2.1.2027: kuormanhallinta ei hyödynnä koko kapasiteettia). Siksi ASETTUU_S ajan omasta nostosta, kunnes laturin lukema nousee, muun kuorman
+    kasvusta luetaan omaksi enintään noston verran ja enintään varmuusvaran verran. Pahimmillaan talon todellinen, samalla hetkellä tullut kasvu jää
+    sen ajan näkemättä varmuusvaran sisällä, eli pääsulake ei ylity.
   · 🔴 Palautus talteen otettuun tilaan vanhenemisessa ja poistossa, mutta EI ylöspäin ilman tuoretta mittausta (Home 1 24.12.2026: poisto nosti
     laturin 7 → 16 A, kun muu kuorma oli 16 A ja pääsulake 25 A). Poistossa virta nousee enintään mitattuun tilaan, vanhenemisessa ei lainkaan,
     eikä kuorman takia tauolla oleva laturi käynnisty. Käsin-ohitus 2 h kuten lataus_aikataulu.
@@ -37,6 +46,7 @@ import math
 import re
 
 from .lataus_aikataulu import KH, KYTKIN, NUMERO, _luku, _numero, lue_aika
+from .nostohuippu import ASETTUU_S, huippu, kattaa, kirjaa, unohda
 
 KUORMA_VANHA_S = 60          # 🔴 lukema vanhenee (suunnitelma §3)
 NOSTO_VIIVE_S = 10
@@ -154,19 +164,39 @@ def laske(r, lk, laturi_kytkin_paalla, virta_nyt, katto_a, nyt):
             oma = {i: lat[0][0] / (V * n) for i in omat}
     else:
         oma = {i: 0.0 for i in omat}
+    # 🧾 Oma nosto, jota laturin lukema ei vielä näytä: muun kuorman kasvu nostohetkestä on omaa, enintään noston ja varmuusvaran verran.
+    oma_nyt = max(oma.values()) if oma else 0.0
+    nm = m.get("nosto")
+    nm = nm if laturi_kytkin_paalla and isinstance(nm, dict) and 0 <= nyt - nm["aika"] <= ASETTUU_S else None
+    hyvita = nm is not None and oma_nyt <= nm["oma"] + OMA_VARA_A
+    oma_osa = lambda i, x: min(nm["askel"], r["marginaali_a"], max(0.0, x - nm["muu"][i])) if hyvita and len(nm["muu"]) > i else 0.0  # noqa: E731
     if len(mitt) == 3:
         muu_v = [max(0.0, mitt[i][0] - oma.get(i, 0.0)) for i in range(3)]
+        muu_v = [muu_v[i] - (oma_osa(i, muu_v[i]) if i in oma else 0.0) for i in range(3)]
         rv = max(omat, key=lambda i: muu_v[i])
         muu_a = muu_v[rv]
     else:
         muu_a = max(0.0, mitt[0][0] - sum(oma.values()) * V) / (V * n)
+        muu_a -= oma_osa(0, muu_a)
         muu_v, rv = None, omat[0]
+    # ⛰ Muun kuorman huippu ikkunan ajalta. Laturin osuuden nousu = laturin virta ehti päämittariin ennen laturin omaa lukemaa: ne näytteet pois.
+    h = m.get("huiput")
+    if nm is None and isinstance(m.get("oma_ed"), (int, float)) and oma_nyt - m["oma_ed"] > OMA_VARA_A:
+        h = unohda(h, nyt)                          # auto nosti virtaansa itse (lataus alkoi): oman noston näytteet on jo hyvitetty yllä
+    if not hyvita:
+        m.pop("nosto", None)
+    m["oma_ed"] = oma_nyt
+    m["huiput"] = h = kirjaa(h, nyt, muu_v if muu_v is not None else [muu_a])
+    hp = huippu(h, nyt)
+    huippu_a = max(muu_a, max(hp[i] for i in omat) if muu_v is not None else hp[0])
+    valmis = kattaa(h, nyt)
     # Tauko ja paluu lasketaan rajaamattomasta arvosta (`raja`), jotta oma tauko voi päättyä; vain tavoite rajataan.
     nahty, miinus = m.get("vienti_nahty"), m.get("miinus")
     vain_minimi = len(mitt) == 1 and (m.get("vienti") is not False or (nahty is not None and nyt - nahty < VIENTI_MUISTI_S)
                                       or (miinus is not None and nyt - miinus < PITO_S))
     vapaa = r["paasulake_a"] - r["marginaali_a"] - muu_a
     raja = math.floor(min(mx, vapaa))              # kuorman salliman virran yläraja (ennen aikataulun kattoa)
+    raja_nosto = math.floor(min(mx, r["paasulake_a"] - r["marginaali_a"] - huippu_a)) if valmis else -1   # sama huipusta: nostoon ja paluuseen
     tavoite = max(0, min(raja, math.floor(katto_a) if katto_a is not None else raja))
     if vain_minimi:
         tavoite = min(tavoite, mn)
@@ -187,12 +217,13 @@ def laske(r, lk, laturi_kytkin_paalla, virta_nyt, katto_a, nyt):
                 m["paluukielto_asti"] = nyt + min(PALUUKIELTO_S * 2 ** (m["paluu_n"] - 1), PALUUKIELTO_MAX_S)
                 m["paluukielto_muu"] = ennen
             m["palattu"] = None
+            m["huiput"] = unohda(h, nyt)            # tauon laukaisseissa näytteissä voi olla laturin omaa virtaa; tauolla mittaus on puhdas
             return ulos(**perus, kytke=False, syy="tauko_kuorma")
         return ulos(**perus, syy="tauko_kuorma" if m.get("pysaytti") else "pois_paalta")
     if not laturi_kytkin_paalla:
         if not m.get("pysaytti"):
             return ulos(**perus, syy="pois_paalta")     # asukkaan sammuttamaa ei käynnistetä
-        if raja < mn + 1:
+        if min(raja, raja_nosto) < mn + 1:
             m["paluu_alkaen"] = None
             return ulos(**perus, syy="tauko_kuorma")
         kielto, kmuu = m.get("paluukielto_asti"), m.get("paluukielto_muu")
@@ -209,6 +240,9 @@ def laske(r, lk, laturi_kytkin_paalla, virta_nyt, katto_a, nyt):
         m["pysaytti"] = m["paluu_alkaen"] = m["ylos_alkaen"] = None
         m["nostettu"] = m["palattu"] = nyt
         m["paluu_muu"] = muu_a
+        # 😴 Paluun jälkeen laturin lukema on nolla, kunnes auto alkaa ladata: sen alkava virta näkyy ensin vain päämittarissa. Sama sääntö kuin lepäävällä
+        # laturilla, ettei oma paluu näytä talon kuormalta ja pysäytä latausta heti uudelleen.
+        m["lepo"] = True
         return ulos(**perus, kytke=True, virta=mn, syy="jatkuu")
     m["pysaytti"] = m["paluu_alkaen"] = None
     if m.get("paluu_n") and m.get("palattu") is not None and nyt - m["palattu"] > PALUUKIELTO_MAX_S:
@@ -226,12 +260,18 @@ def laske(r, lk, laturi_kytkin_paalla, virta_nyt, katto_a, nyt):
         m["ylos_alkaen"] = None
         return ulos(**perus, virta=tavoite, syy="lasku")
     if tavoite > virta_nyt:
+        tavoite = min(tavoite, max(mn, raja_nosto))
+        if tavoite <= virta_nyt:                    # hetken lukema sallisi, viime minuuttien huippu ei vielä
+            m["ylos_alkaen"] = None
+            return ulos(**perus, syy="nousu_odottaa")
         if not m.get("ylos_alkaen"):
             m["ylos_alkaen"] = nyt
         if nyt - m["ylos_alkaen"] < NOSTO_VIIVE_S or (m.get("nostettu") and nyt - m["nostettu"] < NOSTO_VIIVE_S):
             return ulos(**perus, syy="nousu_odottaa")
         m["nostettu"] = nyt
-        return ulos(**perus, virta=min(tavoite, virta_nyt + r["nosto_askel_a"]), syy="nosto")
+        uusi = min(tavoite, virta_nyt + r["nosto_askel_a"])
+        m["nosto"] = {"aika": nyt, "askel": uusi - virta_nyt, "oma": oma_nyt, "muu": muu_v if muu_v is not None else [muu_a]}
+        return ulos(**perus, virta=uusi, syy="nosto")
     m["ylos_alkaen"] = None
     return ulos(**perus, syy="tasapaino")
 

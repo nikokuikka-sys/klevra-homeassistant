@@ -667,6 +667,7 @@ PYYNTO = {"entiteetti": "switch.kahvi", "vaiheet": ["sensor.l1", "sensor.l2", "s
 
 
 def test_pyynnon_tarkistus():
+    PYYNTO["aika"] = _time.time()   # tuore leima: moduulin PYYNTO on leimattu testien keräyshetkellä, ja koko ajo kestää yli PYYNTO_MAX_S (90 s)
     h = Hass({**VAIHEET, "switch.kahvi": Tila("off", friendly_name="Kahvinkeitin"), "switch.p": Tila("off", friendly_name="Pakastin"), "switch.on": Tila("on"),
               "switch.rikki": Tila("unavailable"), "climate.x": Tila("heat")})
     assert H.tarkista(h, PYYNTO) == (None, {"suure": "virta", "kerroin": 1.0, "vaiheet": PYYNTO["vaiheet"]})
