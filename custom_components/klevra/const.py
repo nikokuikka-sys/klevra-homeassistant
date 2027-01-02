@@ -287,6 +287,7 @@ OMINAISUUDET = (
     "ajokirja",         # ajokirja_aseta, _tila, _kayttoon, _kuu, _merkitse, _lukitse, _poista, _paikat_kielto: matkamittarin lukemat kotona (varattu numero 144)
     # ── seuraava julkaisu ──
     "starlink",         # Starlink HALLINTA_KATALOGIssa: lomakkeen ohje, sijainti jää kotiin, antennin kytkimiä ja nappia ei ohjata (starlink.py)
+    "nettiyhteys",      # upnp HALLINTA_KATALOGIssa: julkinen IP-osoite jää kotiin (nettiyhteys.py); katkot kirjataan kotona ja kerrotaan kentässä `yhteysketju` (yhteysketju.py)
 )
 HUONEEN_VALOT_OHITA_MAX = 50   # huoneen_valot: Varttivahdin ohitettavien valojen enimmäismäärä
 # 1.125.0 (Home 4 #200): LK-diagnoosi vaihe D, rakenteen muoto ja nova-alustan kokeet (vain HTTP-koodit ja muoto).
@@ -1161,6 +1162,8 @@ HALLINTA_KATALOGI = (
     "polestar",
     # 🛰 Starlink (Home Assistantin oma, paikallinen): vain luku. Sijainti ei lähde kodista eikä antennia ohjata Klevrasta (starlink.py).
     "starlink",
+    # 🌐 Nettiyhteys reitittimestä (Home Assistantin oma UPnP/IGD, esim. TP-Link Deco): ulkoyhteyden tila ja nopeus. Julkinen IP-osoite ei lähde kodista (nettiyhteys.py).
+    "upnp",
 )
 
 # 🔴 HACS: VAIN NÄMÄ REPOT. HACS-integraatiot ovat yhteisön koodia, jota Home

@@ -33,7 +33,7 @@ import logging
 import re
 import time
 
-from . import autotiedot, laiterekisteri, lomakesalaus, starlink
+from . import autotiedot, laiterekisteri, lomakesalaus, nettiyhteys, starlink
 from .laitetunnus import emo_id, laitekentta
 from .const import (
     VARMUUS_VIIMEISIN,
@@ -665,6 +665,8 @@ class Hallinta:
             tiedot, tarkistettava = autotiedot.ajokirjan_mittari(self.hass, toiminto, tiedot)
             if autotiedot.koskee(self.hass, toiminto, tarkistettava):
                 raise Hylatty(autotiedot.SYY)
+            if nettiyhteys.koskee(self.hass, tiedot):      # 🌐 kodin julkinen IP-osoite ei lähde minkään toiminnon tuloksessa
+                raise Hylatty(nettiyhteys.SYY)
             f = getattr(self, "_" + toiminto)
             return True, _json_turvallinen(await f(tiedot))
         except Hylatty as e:
@@ -1141,6 +1143,8 @@ class Hallinta:
             ulos = autotiedot.lomake(self.hass, tulos.get("flow_id"), ulos)
         if domain == starlink.ALUSTA:      # 🛰 ohje ja virheteksti selkokielellä
             ulos = starlink.lomake(ulos, tulos.get("errors"), tulos.get("reason"))
+        if domain == nettiyhteys.ALUSTA:   # 🌐 reitittimen valinta ja «ei löytynyt» selkokielellä
+            ulos = nettiyhteys.lomake(ulos, tulos.get("reason"))
         return ulos
 
     def _kentat(self, skeema, k, polku):

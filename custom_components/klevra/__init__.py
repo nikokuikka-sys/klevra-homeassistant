@@ -61,6 +61,7 @@ from .laitetunnus import emo_id, laitekentta, laitetunnus, laitteen_alue_id, ma_
 from .tunnuskierto import kierra as kierra_tunnus
 from .vainha import vain_ha
 from . import anturituoreus, attribuutit, autotiedot, lahetys, laiterekisteri, lomakesalaus, tilatyonto, yksimerkinta
+from . import yhteysketju
 
 _LOGGER = logging.getLogger(__name__)
 # 🌙 1.71.0: lisäosan käynnistyshetki havaintoon. Palvelin tietää siitä, että koti palasi automaattisen päivityksen
@@ -106,6 +107,10 @@ def _lisaosa_tiedot(hass, hallinta=None):
     vyohyke = getattr(getattr(hass, "config", None), "time_zone", None)
     if vyohyke:
         t["aikavyohyke"] = str(vyohyke)
+    # 🔗 Antennin ja reitittimen katkot kirjataan kotona ja kerrotaan, kun yhteys palaa (yhteysketju.py). Vain kodissa, jossa on Starlink tai reititin liitettynä.
+    ketju = yhteysketju.raportti(hass)
+    if ketju:
+        t["yhteysketju"] = ketju
     ei = hallinta.ei_kaynnissa_koonti() if hallinta is not None else []
     if ei:
         t["ei_kaynnissa"] = ei
