@@ -392,6 +392,7 @@ async def _kaynnista_merkinta(hass, entry):
     # 🧊 HALLINTA 127: suojatut laitteet ENNEN ohjaavia hallintoja, joista osa ajaa heti latautuessaan (suojatut.py).
     from .suojatut import SUOJATUT_AVAIN, Suojatut
 
+    await yhteysketju.kaynnista(hass, entry)      # 🔗 katkojen kirja levyltä ennen sillan ensimmäistä pyyntöä
     suojatut = Suojatut(hass)
     await suojatut.lataa()
     hass.data[SUOJATUT_AVAIN] = suojatut

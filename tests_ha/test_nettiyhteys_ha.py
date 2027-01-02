@@ -66,3 +66,35 @@ async def test_katko_kirjataan_kotona(hass, reititin, monkeypatch):
 
 async def test_koti_ilman_reititinta_ja_antennia_ei_laheta_ketjua(hass):
     assert "yhteysketju" not in _lisaosa_tiedot(hass)
+
+
+async def test_kirja_levylla_ja_hallittu_sammutus(hass, reititin, hass_storage, monkeypatch):
+    """Oikea Store: käynnissä-merkki syntyy heti, sähkökatko näkyy seuraavassa käynnistyksessä ja hallittu sammutus ei."""
+    from datetime import timedelta
+
+    from homeassistant.const import EVENT_HOMEASSISTANT_STOP
+    from homeassistant.util import dt as dt_util
+    from pytest_homeassistant_custom_component.common import async_fire_time_changed
+
+    aika = {"m": 30.0, "s": 5_000_000.0}
+    monkeypatch.setattr(yhteysketju.time, "monotonic", lambda: aika["m"])
+    monkeypatch.setattr(yhteysketju.time, "time", lambda: aika["s"])
+    hass_storage["klevra.yhteysketju"] = {"version": 1, "key": "klevra.yhteysketju", "data": {"elossa": 4_990_000, "hallittu": False, "rivit": []}}
+    e = MockConfigEntry(domain="klevra", data={})
+    e.add_to_hass(hass)
+    await yhteysketju.kaynnista(hass, e)
+    levy = lambda: hass_storage["klevra.yhteysketju"]["data"]      # noqa: E731
+    assert levy()["elossa"] == 5_000_000 and levy()["hallittu"] is False and [r["lahde"] for r in levy()["rivit"]] == ["koti"]
+    aika.update(m=90.0, s=5_000_060.0)
+    async_fire_time_changed(hass, dt_util.utcnow() + timedelta(seconds=61))
+    await hass.async_block_till_done()
+    assert levy()["elossa"] == 5_000_000      # mikään ei muuttunut: levylle ei kirjoiteta joka minuutti
+    aika.update(m=700.0, s=5_000_670.0)
+    async_fire_time_changed(hass, dt_util.utcnow() + timedelta(seconds=122))
+    await hass.async_block_till_done()
+    assert levy()["elossa"] == 5_000_670
+    k = _lisaosa_tiedot(hass)["yhteysketju"]["katkot"]
+    assert [(x["lahde"], x["kesti_s"]) for x in k] == [("koti", 9_970)]
+    hass.bus.async_fire(EVENT_HOMEASSISTANT_STOP)
+    await hass.async_block_till_done()
+    assert levy()["hallittu"] is True

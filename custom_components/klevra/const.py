@@ -497,6 +497,10 @@ HUONEEN_VALOT_OHITA_MAX = 50   # huoneen_valot: Varttivahdin ohitettavien valoje
 # 1.186.0 (31.12.2026, HALLINTA 138 ennallaan, palvelin tunnistaa toiminnon lisäosan versiosta). `talo_asetus` (vain omistaja): Valloxin tuloilman tavoite
 # (Kotona, Poissa, Tehostus), suodattimen vaihtopäivä ja ViCaren käyttöveden tavoite (55–60 °C). Kirjoitus luetaan takaisin laitteelta, enintään
 # 4 muutosta vuorokaudessa kohdetta kohden. Jos kone palauttaa vanhan suodatinpäivän (sähkö katkesi heti kuittauksen jälkeen), se kirjoitetaan uudelleen 10 min kuluttua.
+# 1.192.0 (2.1.2027, HALLINTA 138 ennallaan, uudet nimet `ominaisuudet`-luettelossa: starlink, nettiyhteys).
+#   · Starlink ja reitittimen nettiyhteys (Home Assistantin omat integraatiot starlink ja upnp) lisättävien luettelossa.
+#     Antennin sijainti ja kodin julkinen IP-osoite eivät lähde kodista. Antennin pysäköintiä ja uudelleenkäynnistystä Klevra ei ohjaa mitään kautta.
+#   · Katkojen kirja: antennin ja reitittimen katkot sekä kodin laitteen virran katkeaminen kirjataan kotona ja kerrotaan, kun yhteys palaa.
 # 1.191.0 (1.1.2027, HALLINTA 138 ja ominaisuudet ennallaan).
 #   · Kuormanhallinta ja kiuas: tehon yksikkö luetaan kirjoitustavasta riippumatta, ja tuntematon yksikkö pitää laturin pienimmässä virrassa. Tehoksi kelpaa vain teho ja vaihevirraksi vain virta.
 #   · Kerta-ajastukset kellonsiirtopäivänä: syksyllä klo 3–4 ajastettu laukeaa kerran, ei kahdesti. Keväällä klo 3.00–3.59 ajastettu siirtyy klo 4.00:aan, ei jää laukeamatta.
@@ -528,7 +532,7 @@ HUONEEN_VALOT_OHITA_MAX = 50   # huoneen_valot: Varttivahdin ohitettavien valoje
 #   · Kuormanhallinta: laturi, joka ei lataa, ei ole mittausvika, vaikka sen viimeinen nolla on vanha. Virta pysyy pienimpänä, kunnes laturi raportoi.
 #   · Vahdit: lista kertoo laitteen, joka ei totellut automaatiota tai ei vastaa (`viat`).
 #   · Huonelämmitys, vaihe 1: huoneiden lämmöt ja palaute «Miltä tuntuu?». Näyttää ja ehdottaa, ei ohjaa yhtään laitetta.
-LISAOSA_VERSIO = "1.191.0"
+LISAOSA_VERSIO = "1.192.0"
 #    HALLINTA 82 (Home 7, Home 1 18.12.2026; versionumero annetaan julkaisussa): lataus_aikataulu – laturin älylataus kotona
 #    (Shelly EVE01 HA:n kautta): virtaraja (number.*, A) ja latauskytkin (switch.*, SAMA laite) jaksoittain, enintään 6 h, palautus ja käsin-ohitus 2 h.
 #    HALLINTA 83 (Home 9, Home 1 18.12.2026; versionumero annetaan julkaisussa): ilmanvaihto_profiili – Valloxin profiili ajastimella (vallox.set_profile).

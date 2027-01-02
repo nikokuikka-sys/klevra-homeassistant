@@ -143,3 +143,21 @@ async def test_hallinta_ei_lue_antennin_sijaintia(hass, antenni):
         ok, v = await h.suorita(toiminto, t)
         assert not ok and v["syy"] == starlink.SIJAINTI_SYY, (toiminto, v)
     assert not starlink.koskee(hass, {"entiteetit": [antenni["ping"], antenni["stowed"]]})
+
+
+async def test_antennin_suojaa_ei_voi_heikentaa_eika_kiertaa(hass, antenni, suoja):
+    """Palvelimen väärä laji ei avaa antennia, releen katkaisu ei koske siihen, eikä juuri lisätyn antennin tyhjä luettelo jää muistiin."""
+    from custom_components.klevra import starlink, suojatut as sj
+
+    kytkin = next(e for e in antenni.values() if e.startswith("switch."))
+    sj.olio(hass).laitteet = {kytkin: "kodinkone"}
+    assert sj.olio(hass).laitteet[kytkin] == sj.MITTARI
+    with pytest.raises(sj.SuojattuVirhe):
+        await sj.katkaise(hass, "switch", "turn_off", {"entity_id": kytkin})
+    hass.data.pop("klevra_starlink_ohjaukset", None)
+    aito, starlink.OHJAUSLAJIT = starlink.OHJAUSLAJIT, ()
+    try:
+        assert starlink.ohjaukset(hass) == ()
+    finally:
+        starlink.OHJAUSLAJIT = aito
+    assert kytkin in starlink.ohjaukset(hass)

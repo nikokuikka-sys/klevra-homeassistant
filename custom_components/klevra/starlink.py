@@ -116,7 +116,8 @@ def ohjaukset(hass):
 
         idt = tuple(r.entity_id for r in entity_registry.async_get(hass).entities.values()
                     if getattr(r, "platform", None) == ALUSTA and r.entity_id.partition(".")[0] in OHJAUSLAJIT)
-        hass.data["klevra_starlink_ohjaukset"] = (time.monotonic(), idt)
+        if idt:      # juuri lisätyn antennin laitteet eivät ole vielä rekisterissä: tyhjää ei muisteta
+            hass.data["klevra_starlink_ohjaukset"] = (time.monotonic(), idt)
         return idt
     except Exception:  # noqa: BLE001 — rekisteri puuttuu (testi, käynnistys)
         return ()

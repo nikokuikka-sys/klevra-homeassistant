@@ -1,4 +1,5 @@
 """🌐 Nettiyhteys reitittimestä (nettiyhteys.py) ja katkojen kirja (yhteysketju.py). Aidoilla rekistereillä: tests_ha/test_nettiyhteys_ha.py."""
+import json
 from types import SimpleNamespace as N
 
 import pytest
@@ -86,3 +87,60 @@ def test_vanha_katko_poistuu_ja_kirja_on_rajattu():
 
 def test_luettelossa_ja_nimena():
     assert "upnp" in const.HALLINTA_KATALOGI and "nettiyhteys" in const.OMINAISUUDET
+
+
+# ── Kirja levyllä: sähkökatko ──
+def _sammui(k, hetki, seina, hallittu=False):
+    return json.loads(json.dumps(k.talteen(hetki, seina, hallittu)))      # levyn kautta
+
+
+def test_sahkokatko_kirjataan_kun_laite_kaynnistyy():
+    d = _sammui(K.Ketju(), 50_000, 1_000_000)
+    k = K.Ketju()
+    k.palauta(d, 40)                                       # laite käynnistyi 40 s sitten
+    assert k.raportti(60, 1_000_100) is None               # kello voi olla väärässä: ei kerrota vielä
+    r = k.raportti(700, 1_004_300)["katkot"]               # käynnistys 1 003 600
+    assert [(x["lahde"], x["alkoi_s"], x["kesti_s"], x["syyt"]) for x in r] == [("koti", 4300, 3600, [])]
+    assert "loppu_tuntematon" not in r[0]
+    assert k.raportti(1000, 1_004_600)["katkot"][0] == {**r[0], "alkoi_s": 4600}      # kesto ei elä, tunnus pysyy
+
+
+def test_hallittu_sammutus_ja_pelkka_ohjelman_kaatuminen_eivat_ole_sahkokatko():
+    for d, hetki in ((_sammui(K.Ketju(), 50_000, 1_000_000, True), 40), (_sammui(K.Ketju(), 50_000, 1_000_000), 50_100), ({}, 40), (None, 40), ({"elossa": "x", "rivit": 5}, 40), ([], 40)):
+        k = K.Ketju()
+        k.palauta(d, hetki)
+        assert k.raportti(60_000, 1_010_000) is None, d
+
+
+def test_katkot_sailyvat_uudelleenkaynnistyksen_yli():
+    k = K.Ketju()
+    k.nayte(1000, {"reititin": {"yhteys": False, "syyt": []}, "antenni": {"yhteys": False, "syyt": ["stowed"]}})
+    k.nayte(1300, {"reititin": {"yhteys": True, "syyt": []}, "antenni": {"yhteys": False, "syyt": []}})
+    tunnukset = {x["lahde"]: x["tunnus"] for x in k.raportti(1300)["katkot"]}
+    u = K.Ketju()
+    u.palauta(_sammui(k, 1400, 2_000_000), 30)
+    r = {x["lahde"]: x for x in u.raportti(600, 2_005_000)["katkot"]}
+    assert {x: r[x]["tunnus"] for x in tunnukset} == tunnukset and set(r) == {"antenni", "reititin", "koti"}
+    assert (r["reititin"]["alkoi_s"], r["reititin"]["kesti_s"]) == (5400, 300)
+    assert r["antenni"]["kesti_s"] is None and r["antenni"]["loppu_tuntematon"] is True and r["antenni"]["syyt"] == ["stowed"]
+    # toinen katko ennen kuin ensimmäinen ehdittiin laskea: molemmat säilyvät, ensimmäisen loppua ei arvata
+    a = K.Ketju()
+    a.palauta(_sammui(K.Ketju(), 9000, 3_000_000), 30)
+    b = K.Ketju()
+    b.palauta(_sammui(a, 300, 3_001_000), 30)
+    virta = [x for x in b.raportti(600, 3_003_000)["katkot"] if x["lahde"] == "koti"]
+    assert len(virta) == 2 and virta[1]["kesti_s"] == 1400
+
+
+def test_levyn_kelvottomat_ja_vanhat_rivit_jaavat_pois():
+    hyva = {"tunnus": "a" * 16, "lahde": "reititin", "alku": 100, "loppu": 200, "syyt": ["outo"]}
+    k = K.Ketju()
+    k.palauta({"elossa": 1, "hallittu": True, "rivit": [hyva, {**hyva, "tunnus": "x"}, {**hyva, "lahde": "muu"}, {**hyva, "loppu": 50}, {**hyva, "alku": True}, None, 5]}, 5000)
+    assert [(x["tunnus"], x["syyt"]) for x in k.raportti(6000, 1000)["katkot"]] == [("a" * 16, [])]
+    assert k.raportti(6000, 200 + K.VANHAT_SAILYY_S) is not None and k.raportti(6000, 201 + K.VANHAT_SAILYY_S) is None
+
+
+def test_levylle_ei_mene_osoitteita():
+    k = K.Ketju()
+    k.nayte(0, {"reititin": {"yhteys": False, "syyt": ["203.0.113.77"]}})
+    assert "203.0.113" not in json.dumps(k.talteen(1, 2)) and set(k.talteen(1, 2)["rivit"][0]) == {"tunnus", "lahde", "alku", "loppu", "syyt"}
