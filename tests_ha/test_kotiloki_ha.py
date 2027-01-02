@@ -18,7 +18,7 @@ from pytest_homeassistant_custom_component.common import MockConfigEntry
 
 from custom_components.klevra import kotiloki as KP, kotiloki_ha as KH
 
-SALAT = ["maija.esimerkki@example.com", "AA:BB:CC:DD:EE:01", "192.168.68.117", "MokkiVerkko_5G", "sk_live_Salainen123", "Esimerkkitie 12 B", "Maijan puhelin", "Mökin rele",
+SALAT = ["maija.esimerkki@example.com", "AA:BB:CC:DD:EE:01", "10.0.0.117", "MokkiVerkko_5G", "sk_live_Salainen123", "Esimerkkitie 12 B", "Maijan puhelin", "Mökin rele",
          "switch.mokin_rele", "ut01000000-00000000-00aabbcc"]
 
 
@@ -97,7 +97,7 @@ async def test_paalla_recorder_runs_system_log_ilman_lokitiedostoa_ja_hallintate
     assert o.r is not None and os.path.exists(puskuri)
     assert not os.path.exists(hass.config.path("home-assistant.log"))          # uusi Home Assistant OS: lokitiedostoa ei ole
     for _ in range(2):
-        logging.getLogger("homeassistant.components.shelly").error("Error fetching Mökin rele data: Timeout at 192.168.68.117 (AA:BB:CC:DD:EE:01)")
+        logging.getLogger("homeassistant.components.shelly").error("Error fetching Mökin rele data: Timeout at 10.0.0.117 (AA:BB:CC:DD:EE:01)")
     logging.getLogger("maija.esimerkki@example.com").warning("Login attempt failed: sk_live_Salainen123 on MokkiVerkko_5G, Esimerkkitie 12 B")
     caplog.clear()
     await hass.async_block_till_done()
@@ -212,7 +212,7 @@ async def test_uudelleenkaynnistys_purku_uudelleenlataus_ja_poisto(hass, palveli
     lupa["kotiloki"] = True
     e = await kaynnista(hass)
     o = KH.hae(hass)
-    KH.yhteys(hass, OSError("192.168.68.117"))
+    KH.yhteys(hass, OSError("10.0.0.117"))
     KH.yhteys(hass)
     ennen, sarja = [x["id"] for x in o.raportti({})["tapahtumat"]], o.r.sarja
     assert ("yhteys", "poikki") in lajit(o) and len(o._purut) == 2

@@ -1,4 +1,4 @@
-"""🧾 KOTILOKI: kodin vianhakutieto talteen kotona (Niko 2.1.2027: «haluaisin että saat Home Assistant lokeista ja aktiviteeteista mahdollisimman
+"""🧾 KOTILOKI: kodin vianhakutieto talteen kotona (omistajan lupa 2.1.2027: «haluaisin että saat Home Assistant lokeista ja aktiviteeteista mahdollisimman
 paljon tietoa että voit analysoida ja korjata näiden toimivuutta»). Suunnitelma: laskuhelposti docs/suunnitelmat/kotiloki-0201.md.
 
 Puhdas moduuli (ei Home Assistant -tuontia). Home Assistant -kerros on kotiloki_ha.py.
@@ -205,7 +205,7 @@ class LokiLukija:
         return rivit
 
 
-# ── Sallittu laiteluettelo: sama sääntö kuin palvelimen katkoSelvitys.js `valitse` (Niko 2.1.2027). Epäselvä jää pois. ──
+# ── Sallittu laiteluettelo: sama sääntö kuin palvelimen katkoSelvitys.js `valitse` (2.1.2027). Epäselvä jää pois. ──
 OHJATTAVAT = ("switch", "light", "climate", "water_heater", "fan", "valve", "humidifier")
 SALLITUT_BINAARIT = frozenset({"plug", "power", "running", "problem", "connectivity"})
 HITAAT_ANTURIT = ("temperature", "humidity", "pressure", "carbon_dioxide")

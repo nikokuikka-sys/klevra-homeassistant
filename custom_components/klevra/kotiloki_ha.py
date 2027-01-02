@@ -11,6 +11,7 @@ Kutsujat (kuormanhallinta, silta, aikataulu) käyttävät moduulin funktioita, j
 """
 from __future__ import annotations
 
+import asyncio
 import logging
 import time
 from datetime import timedelta
@@ -21,6 +22,7 @@ _LOGGER = logging.getLogger(__name__)
 AVAIN = "klevra_kotiloki"
 TIEDOSTO = ".storage/klevra_kotiloki.json"
 LOKI_S, AJOT_S, LAITTEET_S, ALKU_S = 600, 1800, 3600, 300
+KAYNNISTYS_S = 10          # kauanko sillan käynnistys odottaa puskurin avausta ja käynnistyskirjoitusta; sen jälkeen työ jatkuu taustalla
 
 
 class KotilokiHa:
@@ -35,6 +37,7 @@ class KotilokiHa:
         self._levy, self._levy_ok, self._loki_tila = K.Levy(), True, None
         self._loki_viime = self._ajot_viime = self._laitteet_viime = -1e9
         self._muisti, self._tyossa, self._alku = {}, False, time.monotonic()
+        self._lataus = None              # käynnistyksen levytyö taustatehtävänä (kaynnista)
 
     # ── käynnistys ja lupa ──
     async def lataa(self):
@@ -47,6 +50,10 @@ class KotilokiHa:
     async def vastaus(self, data, merkinta=None):
         """Sillan jokaisesta hyväksytystä vastauksesta. Puuttuva kenttä ei ole kielto (kotiloki.Lupa).
         🔴 Kun keruu on jonkin merkinnän kytkemä, vain SEN vastaus voi pysäyttää tai poistaa: toisen kodin merkintä samassa Home Assistantissa ei."""
+        if self._lataus is not None and not self._lataus.done():
+            await asyncio.wait({self._lataus}, timeout=KAYNNISTYS_S)      # puskurin avaus on kesken: odotetaan hetki, mutta toista avausta ei aloiteta
+            if not self._lataus.done():
+                return                   # hidas levy: valinta luetaan seuraavasta vastauksesta
         arvo = data.get("kotiloki") if isinstance(data, dict) else None
         arvo = arvo if isinstance(arvo, bool) else None
         oma = self._oma()
@@ -546,6 +553,8 @@ async def pura(hass):
     """Merkintä puretaan (poisto tai uudelleenlataus): kuuntelijat ja ajastin pois, puskuri levylle. Puskuria ei poisteta: se on omistajan valinnan merkki."""
     o = hass.data.pop(AVAIN, None)
     if o is not None:
+        if o._lataus is not None and not o._lataus.done():
+            o._lataus.cancel()           # avaus jäi kesken: ei kuuntelijoita puretulle merkinnälle
         await o.lopeta()
 
 
@@ -554,6 +563,11 @@ async def kaynnista(hass):
     try:
         if hass.data.get(AVAIN) is None:
             o = hass.data[AVAIN] = KotilokiHa(hass)
-            await o.lataa()
+            # 🐢 Puskurin luku ja käynnistyskirjoitus ovat levytyötä. Jumiin jäävä levy ei saa viivästyttää suojattuja laitteita, lämpöpiirejä,
+            # kuormanhallintaa eikä siltaa: odotetaan enintään KAYNNISTYS_S, ja työ jatkuu taustalla. Siihen asti mitään ei kerätä eikä lähetetä.
+            o._lataus = hass.async_create_background_task(o.lataa(), "klevra-kotiloki-lataus")
+            await asyncio.wait_for(asyncio.shield(o._lataus), KAYNNISTYS_S)
+    except asyncio.TimeoutError:
+        _LOGGER.warning("Klevra-kotiloki: puskurin avaus kestää, jatkuu taustalla")
     except Exception as x:  # noqa: BLE001
         _LOGGER.warning("Klevra-kotiloki: ei käynnistynyt (%s)", type(x).__name__)

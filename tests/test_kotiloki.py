@@ -1,4 +1,4 @@
-"""🧾 Kotiloki (kotiloki.py, kotiloki_ha.py; Niko 2.1.2027). Ilman Home Assistantia: puhtaat osat ja HA-kerros keksityllä hassilla.
+"""🧾 Kotiloki (kotiloki.py, kotiloki_ha.py; 2.1.2027). Ilman Home Assistantia: puhtaat osat ja HA-kerros keksityllä hassilla.
 
 Kaikki nimet, osoitteet ja tunnukset ovat keksittyjä. 🔴 Yksikään niistä ei saa näkyä tuloksessa eikä levyn puskurissa."""
 import asyncio
@@ -25,7 +25,7 @@ K = sys.modules["klevra_t.kotiloki"]
 T0 = 1_798_000_000          # tammikuu 2027
 TUNNETUT = frozenset({"shelly", "starlink", "recorder", "zha", "klevra"})
 # Keksityt yksityistiedot: sähköposti, MAC (kolme muotoa), IPv4, IPv6, Wi-Fi-verkon nimi, tunnus ja katuosoite.
-SALAT = ["maija.esimerkki@example.com", "AA:BB:CC:DD:EE:01", "aabbccddee02", "aa-bb-cc-dd-ee-03", "192.168.68.117", "fe80::1ff:fe23:4567:890a",
+SALAT = ["maija.esimerkki@example.com", "AA:BB:CC:DD:EE:01", "aabbccddee02", "aa-bb-cc-dd-ee-03", "10.0.0.117", "fe80::1ff:fe23:4567:890a",
          "MokkiVerkko_5G", "eyJhbGciOiJIUzI1NiJ9.salainen", "sk_live_Salainen123", "Esimerkkitie 12 B", "Maijan puhelin", "Esimerkki"]
 LAITE = "0123456789abcdef0123456789abcdef"
 LAITE2 = "fedcba9876543210fedcba9876543210"
@@ -36,7 +36,7 @@ def rivi(aika, taso, nimi, viesti):
 
 
 LOKI = [
-    rivi("2027-01-02 13:00:01.123", "ERROR", "homeassistant.components.shelly", "Error fetching shellyplus1pm-aabbccddee02 data: Timeout at 192.168.68.117"),
+    rivi("2027-01-02 13:00:01.123", "ERROR", "homeassistant.components.shelly", "Error fetching shellyplus1pm-aabbccddee02 data: Timeout at 10.0.0.117"),
     rivi("2027-01-02 13:00:05.000", "ERROR", "homeassistant.components.shelly", "Timeout connecting to AA:BB:CC:DD:EE:01"),
     rivi("2027-01-02 13:10:00.000", "WARNING", "maija.esimerkki@example.com", "Login attempt failed for maija.esimerkki@example.com password sk_live_Salainen123"),
     rivi("2027-01-02 13:20:00.000", "ERROR", "custom_components.maijan_oma", "Cannot connect to SSID MokkiVerkko_5G (aa-bb-cc-dd-ee-03), token eyJhbGciOiJIUzI1NiJ9.salainen"),
@@ -44,7 +44,7 @@ LOKI = [
     "Traceback (most recent call last):",
     '  File "/config/custom_components/maijan_oma/__init__.py", line 3, in <module> maija.esimerkki@example.com',
     rivi("2027-01-02 13:30:00.000", "ERROR", "homeassistant.core", "Jotain aivan muuta: Maijan puhelin"),
-    rivi("2027-01-02 14:02:00.000", "INFO", "homeassistant.components.shelly", "ei kuulu mukaan 192.168.68.117"),
+    rivi("2027-01-02 14:02:00.000", "INFO", "homeassistant.components.shelly", "ei kuulu mukaan 10.0.0.117"),
     rivi("2027-01-02 14:03:00.000", "CRITICAL", "homeassistant.components.recorder", "database disk image is malformed"),
 ]
 
@@ -93,11 +93,11 @@ def test_yksityistiedot_eivat_ole_tuloksessa_eivatka_levylla(tmp_path):
     r = rengas()
     r.loki(K.luokittele_rivit(LOKI, TUNNETUT, timezone.utc), T0, 1.0)
     nahdyt = {}
-    muisti = [{"name": "maija.esimerkki@example.com", "message": ["Maijan puhelin 192.168.68.117 timed out"], "level": "ERROR", "timestamp": T0 - 50, "count": 4,
+    muisti = [{"name": "maija.esimerkki@example.com", "message": ["Maijan puhelin 10.0.0.117 timed out"], "level": "ERROR", "timestamp": T0 - 50, "count": 4,
                "exception": "OSError: AA:BB:CC:DD:EE:01", "source": ["/config/Esimerkkitie 12 B.py", 1]}]
     r.loki(K.luokittele_muisti(muisti, TUNNETUT, nahdyt), T0, 2.0)
     # Laitteen nimi ja malli vain valinnassa, eivät tuloksessa. Kutsuja yrittää myös tuoda vapaata tekstiä kenttiin.
-    r.lisaa({"l": "laite", "laite": LAITE, "mika": "katosi", "lk": "paikallinen", "nimi": "Maijan puhelin", "ip": "192.168.68.117"}, T0, 3.0)
+    r.lisaa({"l": "laite", "laite": LAITE, "mika": "katosi", "lk": "paikallinen", "nimi": "Maijan puhelin", "ip": "10.0.0.117"}, T0, 3.0)
     assert r.lisaa({"l": "laite", "laite": "aabbccddee02", "mika": "katosi", "lk": "paikallinen"}, T0, 3.0) is None
     assert r.lisaa({"l": "kuorma", "syy": "Esimerkkitie 12 B"}, T0, 3.0) is None
     assert r.lisaa({"l": "hallinta", "toiminto": "maija.esimerkki@example.com", "ok": True}, T0, 3.0) is None
@@ -643,7 +643,7 @@ def test_palvelinyhteys_vain_muutoskohdat_ja_syy_luokasta():
     assert p.virhe(10, K.yhteyssyy(asyncio.TimeoutError())) == {"l": "yhteys", "mika": "poikki", "syy": "aikakatkaisu"}
     assert p.virhe(20, "yhteysvirhe") is None
     assert p.onnistui(130) == {"l": "yhteys", "mika": "palasi", "kesto_s": 120}
-    assert K.yhteyssyy(RuntimeError("HTTP 503")) == "palvelinvirhe" and K.yhteyssyy(ConnectionResetError("192.168.68.117")) == "yhteysvirhe"
+    assert K.yhteyssyy(RuntimeError("HTTP 503")) == "palvelinvirhe" and K.yhteyssyy(ConnectionResetError("10.0.0.117")) == "yhteysvirhe"
     assert K.yhteyssyy(ValueError("maija.esimerkki@example.com")) == "muu"
 
 
@@ -985,6 +985,52 @@ def test_ha_poistetun_merkinnan_tunnus_ei_esta_sammutusta(ha):
     assert os.path.exists(polku)
     _aja(H.merkinta_poistettu(hass, "merkinta_a", False))
     assert not os.path.exists(polku)
+
+
+def test_ha_jumiin_jaava_levy_ei_viivasta_kaynnistysta(ha, monkeypatch):
+    """🔴 Puskurin avaus ja käynnistyskirjoitus ovat levytyötä ennen suojattuja laitteita, lämpöpiirejä, kuormanhallintaa ja siltaa. Jumiin jäävä levy
+    saa viivästyttää niitä enintään KAYNNISTYS_S; työ jatkuu taustalla, ja siihen asti mitään ei kerätä eikä lähetetä."""
+    H, hass = ha
+    _aja(H.kaynnista(hass))
+    _aja(H.vastaus(hass, {"kotiloki": True}))
+    polku = H.hae(hass).polku
+    _aja(H.pura(hass))
+    assert H.K.lue(polku)["istunto"] == 1
+    hass2, avauksia = _Hass(hass.juuri), []
+
+    async def _silmukka():
+        jumi, oikea = asyncio.Event(), hass2.async_add_executor_job
+
+        async def hidas(f, *a):
+            if f is H.K.avaa:
+                avauksia.append(1)
+                await jumi.wait()                                  # levy ei vastaa
+            return await oikea(f, *a)
+
+        hass2.async_add_executor_job = hidas
+        monkeypatch.setattr(H, "KAYNNISTYS_S", 0.05)
+        alku = asyncio.get_event_loop().time()
+        await asyncio.wait_for(H.kaynnista(hass2), 2)              # ilman aikarajaa käynnistys jäisi tähän
+        kesti, o = asyncio.get_event_loop().time() - alku, H.hae(hass2)
+        assert kesti < 1.0 and o is not None and o.r is None and not o._lataus.done()
+        assert o.raportti({}) == {"versio": H.K.VERSIO, "paalla": False, "tapahtumat": []}      # mitään ei lähetetä
+        await asyncio.wait_for(H.vastaus(hass2, {"kotiloki": True}), 2)      # sillan vastaus avauksen aikana ei aloita toista avausta
+        await H.vastaus(hass2, {"kotiloki": False})                # eikä kesken oleva avaus hävitä valintaa
+        assert avauksia == [1] and o.r is None and os.path.exists(polku) and H.K.lue(polku)["istunto"] == 1
+        jumi.set()                                                 # levy vastaa: keruu jatkuu, käynnistyskerta on levyllä ennen ensimmäistä lähetystä
+        await o._lataus
+        assert o.r is not None and o.r.levylla is True and o.r.istunto == 2 and H.K.lue(polku)["istunto"] == 2 and o.raportti({})["kerta"] == 2
+        # Merkintä puretaan avauksen aikana: kesken jäänyt avaus perutaan eikä jätä kuuntelijoita.
+        await H.pura(hass2)
+        jumi.clear()
+        await H.kaynnista(hass2)
+        o3 = H.hae(hass2)
+        await H.pura(hass2)
+        jumi.set()
+        await asyncio.sleep(0.05)
+        assert o3._lataus.cancelled() and o3.r is None and o3._purut == []
+
+    _aja(_silmukka())
 
 
 def test_ha_levylle_vain_budjetin_mukaan_ja_kaynnistys_kirjoittaa_kerran(ha, monkeypatch):

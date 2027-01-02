@@ -1,4 +1,4 @@
-# Kotiloki: kodin vianhakutieto (Niko 2.1.2027)
+# Kotiloki: kodin vianhakutieto (2.1.2027)
 
 Koodi: `custom_components/klevra/kotiloki.py` (säännöt ja suljettu muoto) ja `kotiloki_ha.py` (Home Assistant -kerros). Testit: `tests/test_kotiloki.py`.
 
@@ -33,6 +33,8 @@ Rengaspuskuri `.storage/klevra_kotiloki.json`: enintään 7 vuorokautta ja 450 k
 Keruu kuuluu sille Home Assistantin merkinnälle, jonka vastaus sen kytki. Jos palvelin hylkää sen tunnuksen (401: paikka poistettu tai tunnus vaihdettu) tai merkintä poistetaan Home Assistantista, keruu loppuu ja tiedosto poistetaan. Toisen Klevra-merkinnän vastaus samassa Home Assistantissa ei pysäytä eikä poista, paitsi jos keruun kytkenyttä merkintää ei enää ole Home Assistantissa: poistetun merkinnän tunnus ei estä sammutusta.
 
 Tapahtuman tunniste on `<sarja>-<käynnistyskerta>-<numero>`. Sarja on satunnainen ja vaihtuu aina, kun puskuri alkaa tyhjästä (uusi valinta, vioittunut tiedosto): palvelimen vanhat rivit eivät ylikirjoitu.
+
+Sillan käynnistys odottaa puskurin avausta ja käynnistyskirjoitusta enintään 10 sekuntia (`KAYNNISTYS_S`); jumiin jäävällä levyllä työ jatkuu taustalla, eikä siihen asti kerätä eikä lähetetä mitään.
 
 **Sähkökatko.** Uusi käynnistyskerta kirjoitetaan levylle joka käynnistyksessä heti, kun puskuri avataan, ja ennen sitä mitään ei lähetetä (`levylla`; jos levy ei ota kirjoitusta vastaan, sitä yritetään joka minuutti ja vastaus on tyhjä `odottaa_levya: true`). Näin sama käynnistyskerran numero ei toistu, eivätkä katkon jälkeiset rivit osu palvelimella oleviin tunnisteisiin. Vastauksessa on käynnistyskerta (`kerta`), ja palvelin lähettää sen takaisin `kohta`n kanssa. Jos pyynnön `kerta` on toinen tai puuttuu, `kohta` rajataan levyltä ladattuun muutosnumeroon: muutosnumerot, joita ei ehditty kirjoittaa ennen katkoa, annetaan katkon jälkeen uusille riveille, joten tämän käynnistyskerran jokainen rivi lähtee. Rivit, jotka syntyivät ennen katkoa eikä niitä ehditty kirjoittaa eikä hakea, menetetään; katko ja käynnistys kirjoitetaan siksi jo puolen tunnin päästä.
 
