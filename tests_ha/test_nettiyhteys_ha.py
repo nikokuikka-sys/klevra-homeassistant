@@ -77,7 +77,7 @@ def _otsake(sekunnit):
 @pytest.fixture
 def aika(hass, monkeypatch):
     """Laitteen kello ja käynnissäoloaika. Laitteen kello on 20 minuuttia jäljessä, kuten sähkökatkon jälkeen."""
-    a = {"m": 30.0, "oikea": 5_000_000.0, "ero": 1200.0}
+    a = {"m": 30.0, "oikea": 1_800_000_000.0, "ero": 1200.0}
     monkeypatch.setattr(yhteysketju.time, "monotonic", lambda: a["m"])
     monkeypatch.setattr(yhteysketju.time, "time", lambda: a["oikea"] - a["ero"])
     a["kulje"] = lambda s: a.update(m=a["m"] + s, oikea=a["oikea"] + s)
@@ -85,17 +85,15 @@ def aika(hass, monkeypatch):
 
 
 async def _minuutti(hass, n):
-    from datetime import timedelta
-
     from homeassistant.util import dt as dt_util
     from pytest_homeassistant_custom_component.common import async_fire_time_changed
 
-    async_fire_time_changed(hass, dt_util.utcnow() + timedelta(seconds=61 * n))
+    async_fire_time_changed(hass, dt_util.utc_from_timestamp(yhteysketju.time.time() + 61 * n))
     await hass.async_block_till_done()
 
 
 def _levylla(hass_storage, **d):
-    hass_storage["klevra.yhteysketju"] = {"version": 1, "key": "klevra.yhteysketju", "data": {"elossa": 4_990_000, "hallittu": False, "rivit": [], **d}}
+    hass_storage["klevra.yhteysketju"] = {"version": 1, "key": "klevra.yhteysketju", "data": {"elossa": 1_799_990_000, "hallittu": False, "rivit": [], **d}}
 
 
 def _virta(hass):
@@ -123,16 +121,16 @@ async def test_sahkokatko_kerrotaan_oikealla_ajalla_kun_palvelin_vastaa(hass, re
     assert _virta(hass) == []
     yhteysketju.kello(hass, _otsake(aika["oikea"]))
     assert _virta(hass) == [(13_000, 9_970)]
-    aika["ero"] = 0.0      # kello korjautuu netistä, ja seuraava vastaus päivittää eron
-    yhteysketju.kello(hass, _otsake(aika["oikea"]))
+    aika["ero"] = 0.0      # laitteen kello korjautuu netistä: ajat eivät siirry
+    yhteysketju.kello(hass, "Thu, 01 Jan 1970 00:00:00 GMT")
     await _minuutti(hass, 2)
-    assert levy()["elossa"] == 5_003_000 and _virta(hass) == [(13_000, 9_970)]
+    assert levy()["elossa"] == 1_800_003_000 and _virta(hass) == [(13_000, 9_970)]
     aika["kulje"](60)
     await _minuutti(hass, 3)
-    assert levy()["elossa"] == 5_003_000      # mikään ei muuttunut: levylle ei kirjoiteta joka minuutti
+    assert levy()["elossa"] == 1_800_003_000      # mikään ei muuttunut: levylle ei kirjoiteta joka minuutti
     aika["kulje"](300)
     await _minuutti(hass, 4)
-    assert levy()["elossa"] == 5_003_360
+    assert levy()["elossa"] == 1_800_003_360
 
 
 async def test_uudelleenlataus_ei_ole_sahkokatko(hass, reititin, hass_storage, aika):
@@ -143,7 +141,7 @@ async def test_uudelleenlataus_ei_ole_sahkokatko(hass, reititin, hass_storage, a
     hass.states.async_set(reititin["wan_status"], "off", {})
     _lisaosa_tiedot(hass)
     await _minuutti(hass, 1)
-    assert hass_storage["klevra.yhteysketju"]["data"]["elossa"] == 5_000_000
+    assert hass_storage["klevra.yhteysketju"]["data"]["elossa"] == 1_800_000_000
     await e._async_process_on_unload(hass)
     aika["kulje"](270)
     await _kaynnista(hass)
@@ -184,4 +182,25 @@ async def test_palvelimen_vastaus_antaa_ajan(hass, aika):
     await silta._posti({}, 5)
     assert k.ero is None
     await silta._posti({}, 5)
-    assert k.ero == 1200.0
+    assert k.ero == aika["oikea"] - aika["m"]
+
+
+async def test_laitteen_kello_korjautuu_ennen_raporttia(hass, reititin, hass_storage, aika):
+    """Katselmus 2.1.2027: netti ja laitteen kello palaavat samaan aikaan."""
+    _levylla(hass_storage)
+    await _kaynnista(hass)
+    aika["kulje"](3000)
+    yhteysketju.kello(hass, _otsake(aika["oikea"]))
+    aika["ero"] = 0.0
+    assert _virta(hass) == [(13_000, 9_970)]
+
+
+async def test_home_assistantin_kaatuminen_ei_ole_sahkokatko(hass, reititin, hass_storage, aika):
+    """Laite käynnistyi 300 s sitten ja oli elossa vielä 100 s sitten: virta ei katkennut."""
+    aika["m"] = 300.0
+    _levylla(hass_storage, elossa=1_799_999_900)
+    await _kaynnista(hass)
+    yhteysketju.kello(hass, _otsake(aika["oikea"]))
+    assert _virta(hass) == []
+    await _minuutti(hass, 1)
+    assert hass_storage["klevra.yhteysketju"]["data"]["rivit"] == []

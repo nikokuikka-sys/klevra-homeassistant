@@ -8,8 +8,8 @@ sammutuksen erikseen. Jos merkki puuttuu ja laite itse on juuri käynnistynyt, s
 Pelkkä Home Assistantin kaatuminen ei ole virtakatko: silloin laite on ollut käynnissä koko ajan.
 🔴 Puuttuva tieto ei ole katko: tuntematon tila (unavailable) ei aloita eikä päätä katkoa.
 🔴 Vain lajeja ja kestoja: ei osoitteita, ei sijaintia. Ajat ovat ikiä sekunteina, koska kodin kello voi olla väärässä.
-Kirja on levyllä (Store `klevra.yhteysketju`), joten se kestää sähkökatkon. Levyllä ajat ovat oikeaa aikaa: laitteen kello ja sen ero palvelimen kelloon
-(vastauksen Date-otsake). Sähkökatkon jälkeen laitteen kello on väärässä, kunnes se on haettu netistä. Siksi edellisen käynnistyksen rivit kerrotaan vasta,
+Kirja on levyllä (Store `klevra.yhteysketju`), joten se kestää sähkökatkon. Levyllä ajat ovat oikeaa aikaa: palvelimen kello (vastauksen Date-otsake) ja laitteen
+tasainen laskuri, joten laitteen kellon siirtyminen ei muuta aikoja. Sähkökatkon jälkeen laitteen kello on väärässä, kunnes se on haettu netistä. Siksi edellisen käynnistyksen rivit kerrotaan vasta,
 kun palvelin on vastannut, ja ilman oikeaa aikaa levylle ei kirjoiteta uusia aikoja.
 🔴 Kirja luetaan levyltä kerran Home Assistantin käynnistyksessä: integraation uudelleenlataus (asetuksen muutos) ei ole virtakatko.
 Katko, joka oli kesken laitteen sammuessa, merkitään `loppu_tuntematon`: sen loppua ei arvata.
@@ -32,6 +32,9 @@ SAILYY_S = 24 * 3600
 VANHAT_SAILYY_S = 7 * 24 * 3600
 NAYTE_S = 60
 ELOSSA_S = 300
+#: Palvelimen päiväys ennen vuotta 2026 ei kelpaa, ja päiväyksen sekunnit voivat heittää verkon viiveen verran.
+AIKA_VAHINTAAN = 1_767_225_600
+KELLON_VARA_S = 30
 #: Laitteen käynnistys on tuore: virtakatko eikä pelkän Home Assistantin kaatuminen.
 TUORE_KAYNNISTYS_S = 900
 #: Antennin hälytykset, jotka voivat selittää katkon: integraation avain (unique_id:n loppu).
@@ -48,7 +51,7 @@ class Ketju:
         self.nyt = {}
         self.vanhat = []        # edellisten käynnistysten rivit, ajat seinäkellon sekunteina
         self.ladattu = False
-        self.ero = None         # palvelimen kello - laitteen kello; None = palvelin ei ole vielä vastannut tässä käynnistyksessä
+        self.ero = None         # palvelimen kello - laitteen tasainen laskuri (time.monotonic); None = palvelin ei ole vielä vastannut tässä käynnistyksessä
         self.versio = 0         # kasvaa, kun levylle menevä sisältö muuttuu
 
     def talteen(self, hetki, seina, hallittu=False):
@@ -79,9 +82,13 @@ class Ketju:
     def _vanhat_rivit(self, hetki, seina):
         if seina is None:
             return []
-        for r in self.vanhat:
+        for r in list(self.vanhat):
             # Virta palasi, kun laite käynnistyi. Lasketaan vasta nyt, kun oikea aika tiedetään.
             kaynnistys = round(seina - hetki)
+            if r.get("virta") and seina >= r["alku"] and kaynnistys < r["alku"] - KELLON_VARA_S:
+                self.versio += 1
+                self.vanhat.remove(r)      # laite oli jo käynnissä elossa-merkin aikaan: Home Assistant kaatui, virta ei katkennut
+                continue
             if r.get("virta") and kaynnistys >= r["alku"]:
                 del r["virta"]
                 r["loppu"] = kaynnistys
@@ -174,17 +181,19 @@ def raportti(hass):
 
 def _seina(k):
     """Oikea aika tai None, kunnes palvelin on vastannut."""
-    return None if k.ero is None else time.time() + k.ero
+    return None if k.ero is None else time.monotonic() + k.ero
 
 
 def kello(hass, otsake):
-    """Palvelimen vastauksen Date-otsake: paljonko laitteen kello on väärässä."""
+    """Palvelimen vastauksen Date-otsake: oikea aika."""
     try:
         from email.utils import parsedate_to_datetime
 
         k = hass.data.get(AVAIN)
         if k is not None and otsake:
-            k.ero = parsedate_to_datetime(otsake).timestamp() - time.time()
+            aika = parsedate_to_datetime(otsake).timestamp()
+            if aika > AIKA_VAHINTAAN:
+                k.ero = aika - time.monotonic()
     except Exception:  # noqa: BLE001 — kelvoton otsake: edellinen ero jää voimaan
         return
 
