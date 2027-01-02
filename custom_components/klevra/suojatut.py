@@ -392,6 +392,11 @@ def virta_luvattu(laitteet, palvelu, data, luvattu):
 
 async def kutsu(hass, domain, palvelu, data, virta_asetuksista=False, **kw):
     """`hass.services.async_call` suojattujen ohi: ryhmästä jää suojattu pois, yksittäinen suojattu → SuojattuVirhe."""
+    from . import starlink
+
+    data, antennin = starlink.ilman_ohjausta(hass, data, domain)      # 🛰 antennin pysäköintiä ja uudelleenkäynnistystä Klevra ei tee (starlink.py)
+    if data is None:
+        raise SuojattuVirhe(antennin)
     o = olio(hass)
     if o is not None and o.laitteet and not virta_luvattu(o.laitteet, palvelu, data, virta_asetuksista):
         uusi, pois = suodata(lambda e: any(o.estetty(f"{domain}.{KAIKKI}" if x == KAIKKI else x, palvelu) for x in _kohdelista(e)), data)

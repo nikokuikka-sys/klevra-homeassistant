@@ -285,6 +285,8 @@ OMINAISUUDET = (
     "vaihekoe",         # vaihe_koe, _tila, _keskeyta: ohjattu koe «Tunnista vaihe» (vaihekoe.py); palvelimella lisäksi oma lippunsa
     "ajokirja_paivaraha",   # ajokirja_paivarahat, ajokirja_paivaraha_vastaa: päivärahaehdotus ajokirjan ajoista (paivaraha.py)
     "ajokirja",         # ajokirja_aseta, _tila, _kayttoon, _kuu, _merkitse, _lukitse, _poista, _paikat_kielto: matkamittarin lukemat kotona (varattu numero 144)
+    # ── seuraava julkaisu ──
+    "starlink",         # Starlink HALLINTA_KATALOGIssa: lomakkeen ohje, sijainti jää kotiin, antennin kytkimiä ja nappia ei ohjata (starlink.py)
 )
 HUONEEN_VALOT_OHITA_MAX = 50   # huoneen_valot: Varttivahdin ohitettavien valojen enimmäismäärä
 # 1.125.0 (Home 4 #200): LK-diagnoosi vaihe D, rakenteen muoto ja nova-alustan kokeet (vain HTTP-koodit ja muoto).
@@ -1157,6 +1159,8 @@ HALLINTA_KATALOGI = (
     "lksystems",
     # 🚗 Polestar 2, 3 ja 4 (HACS kildahldev/unofficial-polestar-api): Klevraan vain lataustiedot, ei ohjausta (autotiedot.py).
     "polestar",
+    # 🛰 Starlink (Home Assistantin oma, paikallinen): vain luku. Sijainti ei lähde kodista eikä antennia ohjata Klevrasta (starlink.py).
+    "starlink",
 )
 
 # 🔴 HACS: VAIN NÄMÄ REPOT. HACS-integraatiot ovat yhteisön koodia, jota Home

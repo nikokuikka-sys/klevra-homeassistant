@@ -258,6 +258,7 @@ def _nakymat(monkeypatch, tilat_lista):
     monkeypatch.setitem(sys.modules, "klevrafake", paketti)
     monkeypatch.setitem(sys.modules, "klevrafake.const", c)
     paketti.autotiedot = types.SimpleNamespace(on_auton=lambda _h, e: "_auto_" in e, SYY="auto_vain_nahtavilla")
+    paketti.starlink = types.SimpleNamespace(on_ohjaus=lambda _h, e: "starlink_stowed" in e, piilossa=lambda _h, e: "starlink_device_location" in e, SYY="starlink_suojattu")
     monkeypatch.setattr(lahi, "__package__", "klevrafake", raising=False)
     monkeypatch.setitem(lahi.__dict__, "__package__", "klevrafake")
     nakymat = []
@@ -370,6 +371,21 @@ def test_auton_kytkin_ei_nay_eika_ohjaudu_kotiverkossa(monkeypatch):
     p.json = runko
     sys.modules["klevrafake"].komentokonteksti = sys.modules["klevrafake"].suojatut = types.SimpleNamespace()
     assert asyncio.run(n[lahi.POLKU].post(p)) == ({"ok": False, "syy": "auto_vain_nahtavilla"}, 409) and kutsut == []
+
+
+def test_antennin_sijainti_ei_nay_eika_kytkin_ohjaudu_kotiverkossa(monkeypatch):
+    """🛰 Starlink: pysäköinnin kytkin näkyy mutta ei ohjaudu. Sijainti ei näy, koska device_tracker ei ole kotiverkon näkymän laji (TILA_DOMAINIT)."""
+    kutsut = []
+    hass, n = _nakymat(monkeypatch, [_t("light.a"), _t("switch.starlink_stowed"), _t("device_tracker.starlink_device_location")])
+    hass.services = types.SimpleNamespace(async_call=lambda *a, **k: kutsut.append(a))
+    assert list(_get(n[lahi.POLKU + "/tilat"], hass, query={"id": "light.a,switch.starlink_stowed,device_tracker.starlink_device_location"})[0]["tilat"]) == ["light.a", "switch.starlink_stowed"]
+    p = _Pyynto(hass)
+
+    async def runko():
+        return {"entity_id": "switch.starlink_stowed", "kyky": "onoff", "arvo": True}
+    p.json = runko
+    sys.modules["klevrafake"].komentokonteksti = sys.modules["klevrafake"].suojatut = types.SimpleNamespace()
+    assert asyncio.run(n[lahi.POLKU].post(p)) == ({"ok": False, "syy": "starlink_suojattu"}, 409) and kutsut == []
 
 
 def test_kotiverkon_kohde_on_yksi_tunnus():

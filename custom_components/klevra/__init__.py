@@ -1354,6 +1354,11 @@ class Klevrasilta:
             if autotiedot.on_auton(self.hass, entiteetti):      # 🚗 auto on vain nähtävillä
                 _LOGGER.warning("Klevra: auton entiteettiä ei ohjata, komento ohitetaan")
                 return
+            from . import starlink
+
+            if starlink.on_ohjaus(self.hass, entiteetti) or starlink.piilossa(self.hass, entiteetti):      # 🛰 pysäköinti ja uudelleenkäynnistys katkaisevat netin
+                _LOGGER.warning("Klevra: Starlink-antennia ei ohjata Klevrasta, komento ohitetaan")
+                return
             # 🔴 KAKSI PORTTIA, JA KUMPIKIN TARVITAAN — mutta ne EIVÄT OLE
             # TÄÄLLÄ. Sääntö on `hallinta.tarkista_palvelu`:ssa, koska sillä on
             # kolme kutsujaa: suora komento (tämä), automaation kirjoitus ja

@@ -33,7 +33,7 @@ import logging
 import re
 import time
 
-from . import autotiedot, laiterekisteri, lomakesalaus
+from . import autotiedot, laiterekisteri, lomakesalaus, starlink
 from .laitetunnus import emo_id, laitekentta
 from .const import (
     VARMUUS_VIIMEISIN,
@@ -1139,6 +1139,8 @@ class Hallinta:
             ulos["kentat"] = self._kentat(skeema, k, f"{etu}.step.{vaihe}")
         if domain == autotiedot.ALUSTA:
             ulos = autotiedot.lomake(self.hass, tulos.get("flow_id"), ulos)
+        if domain == starlink.ALUSTA:      # 🛰 ohje ja virheteksti selkokielellä
+            ulos = starlink.lomake(ulos, tulos.get("errors"), tulos.get("reason"))
         return ulos
 
     def _kentat(self, skeema, k, polku):

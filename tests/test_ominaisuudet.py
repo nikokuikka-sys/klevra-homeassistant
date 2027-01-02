@@ -37,6 +37,14 @@ def _polestar():
             and "polestar" in const.HALLINTA_KATALOGI)
 
 
+def _starlink():
+    s = _moduuli("starlink")
+    return ("starlink" in const.HALLINTA_KATALOGI and s.SIJAINTILAJIT == {"device_tracker"} and {"switch", "button"} <= s.OHJAUSLAJIT
+            and "starlink.piilossa(hass, eid)" in _lahde("vainha.py") and "starlink.on_ohjaus(self.hass, entiteetti)" in _lahde("__init__.py")
+            and "starlink.ilman_ohjausta(hass, data, domain)" in _lahde("suojatut.py") and "starlink.lomake(ulos" in HALLINTA
+            and "starlink.on_ohjaus(h, eid)" in _lahde("lahi.py"))
+
+
 TODISTEET = {
     "huonelammitys": lambda: _toiminnot("huonelammitys_tila", "huonelammitys_rele", "huonelammitys_huone", "huonelammitys_palaute"),
     "kuorma_katko": lambda: ("def palvelin_kuultu" in _lahde("kuormanhallinta.py") and "def _katko" in _lahde("kuormanhallinta.py")
@@ -50,6 +58,7 @@ TODISTEET = {
                                  and (POLKU / "alylataus_asetus.py").exists()),
     "kone_kotona": lambda: _toiminnot("kone_ajastus", "kone_ajastus_tila") and (POLKU / "koneajastus.py").exists(),
     "polestar": _polestar,
+    "starlink": _starlink,
     "ehdotus_vahti": lambda: (_toiminnot("ehdotus_vahti", "talo_asetus") and "def vahtitila" in _lahde("taloasetus_ha.py")
                               and (POLKU.parents[1] / "tests" / "aineisto" / "ehdotus_vahti.json").exists()),
     "ajokirja": lambda: (_toiminnot("ajokirja_aseta", "ajokirja_tila", "ajokirja_kayttoon", "ajokirja_kuu", "ajokirja_merkitse", "ajokirja_lukitse", "ajokirja_poista",
