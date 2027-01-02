@@ -3,7 +3,10 @@
 🔴 OLETUS POIS: mitään ei kerätä, kuunnella eikä kirjoiteta ennen kuin palvelin välittää omistajan valinnan (`kotiloki: true` sillan vastauksessa).
    Jos puskuri on levyllä (valinta oli päällä ennen käynnistystä), keruu jatkuu heti: sähkö- tai nettikatkon jälkeinen aika on juuri se, mitä halutaan nähdä.
 🐢 Ei kuormita tapahtumasilmukkaa: kuuntelija tekee vain sanakirjan lisäyksen, ja lokin luku, tallentimen kysely ja levylle kirjoitus ajetaan säikeessä.
-   Näyte minuutin välein, loki 10 minuutin ja käynnistykset 30 minuutin välein, levylle enintään puolen tunnin välein ja vain muuttuneena.
+   Näyte minuutin välein, loki 10 minuutin ja käynnistykset 30 minuutin välein. Levylle kolmen tunnin välein (katkon jälkeen puolen tunnin päästä),
+   vain muuttuneena ja enintään noin 5 Mt vuorokaudessa.
+🔴 Keruu kuuluu sille Home Assistantin merkinnälle, jonka vastaus sen kytki. Jos palvelin hylkää sen tunnuksen (401: paikka poistettu tai tunnus vaihdettu)
+   tai merkintä poistetaan, keruu loppuu ja puskuri poistetaan levyltä. Toisen merkinnän vastaus ei pysäytä eikä poista.
 Kutsujat (kuormanhallinta, silta, aikataulu) käyttävät moduulin funktioita, jotka eivät koskaan heitä ja ovat tyhjiä, kun keruu on pois.
 """
 from __future__ import annotations
@@ -28,42 +31,74 @@ class KotilokiHa:
         self.r = None                    # Rengas, kun keruu on päällä
         self.netti, self.palvelin = K.Netti(), K.Palvelinyhteys()
         self._purut, self._kuuntelu, self._edustajat = [], None, {}
-        self._kuorma, self._ohjatut = {}, None
-        self._kirjoitettu, self._levy_ok, self._loki_tila = 0.0, True, None
+        self._kuorma, self._ohjatut = K.Kuormatiivis(), None
+        self._levy, self._levy_ok, self._loki_tila = K.Levy(), True, None
         self._loki_viime = self._ajot_viime = self._laitteet_viime = -1e9
         self._muisti, self._tyossa, self._alku = {}, False, time.monotonic()
 
     # ── käynnistys ja lupa ──
     async def lataa(self):
         """Käynnistyksessä: jos puskuri on levyllä, valinta oli päällä → keruu jatkuu."""
-        d = await self.hass.async_add_executor_job(K.lue, self.polku)
-        if d is not None:
+        r = await self.hass.async_add_executor_job(K.avaa, self.polku, time.time())
+        if r is not None:
             self.lupa.paalla = True
-            await self._kaynnista(d)
+            await self._kaynnista(r)
 
-    async def vastaus(self, data):
-        """Sillan jokaisesta hyväksytystä vastauksesta. Puuttuva kenttä ei ole kielto (kotiloki.Lupa)."""
+    async def vastaus(self, data, merkinta=None):
+        """Sillan jokaisesta hyväksytystä vastauksesta. Puuttuva kenttä ei ole kielto (kotiloki.Lupa).
+        🔴 Kun keruu on jonkin merkinnän kytkemä, vain SEN vastaus voi pysäyttää tai poistaa: toisen kodin merkintä samassa Home Assistantissa ei."""
         arvo = data.get("kotiloki") if isinstance(data, dict) else None
-        teko = self.lupa.vastaus(arvo if isinstance(arvo, bool) else None, time.monotonic())
+        arvo = arvo if isinstance(arvo, bool) else None
+        oma = self.r.merkinta if self.r is not None else None
+        if arvo is not True and merkinta and oma and merkinta != oma:
+            return
+        teko = self.lupa.vastaus(arvo, time.monotonic())
+        if arvo is True and self.r is not None and merkinta and self.r.merkinta != merkinta:
+            self.r.merkinta, self.r.muuttunut = merkinta, True
         if teko == "kaynnista" and self.r is None:
-            await self._kaynnista(await self.hass.async_add_executor_job(K.lue, self.polku))
+            await self._kaynnista(await self.hass.async_add_executor_job(K.avaa, self.polku, time.time()), merkinta)
         elif teko == "pysayta":
             await self._pysayta(kirjoita=True)
         elif teko == "poista":
-            await self._pysayta(kirjoita=False)
-            await self.hass.async_add_executor_job(K.poista, self.polku)
+            await self._poista()
 
-    async def _kaynnista(self, levylta):
+    async def _poista(self):
+        """Keruu seis ja puskuri pois levyltä ja muistista."""
+        await self._pysayta(kirjoita=False)
+        self.lupa = K.Lupa()
+        await self.hass.async_add_executor_job(K.poista, self.polku)
+
+    async def hylatty(self, merkinta=None):
+        """Palvelin hylkäsi tunnuksen (401): paikka on poistettu tai tunnus vaihdettu. Omistajan valinta ei ole enää voimassa tälle kodille."""
+        oma = self.r.merkinta if self.r is not None else None
+        if self.r is not None and (not oma or not merkinta or oma == merkinta):
+            await self._poista()
+
+    async def merkinta_poistettu(self, merkinta, viimeinen):
+        """Klevra-merkintä poistettiin Home Assistantista: sen kytkemä keruu loppuu ja puskuri poistetaan. Viimeisen merkinnän poisto poistaa tiedoston aina."""
+        oma = self.r.merkinta if self.r is not None else None
+        if viimeinen or (self.r is not None and (not oma or oma == merkinta)):
+            await self._poista()
+
+    async def _kaynnista(self, r, merkinta=None):
         from homeassistant.const import EVENT_HOMEASSISTANT_STOP
         from homeassistant.helpers.event import async_track_time_interval
 
-        r = K.Rengas()
-        r.palauta(levylta if levylta is not None else None, time.time())
+        uusi = r is None
+        if uusi:
+            r = K.Rengas()
+            r.palauta(None, time.time())
+        if merkinta:
+            r.merkinta = merkinta
         self.r, self._alku = r, time.monotonic()
+        self._kuorma, self._ohjatut, self._levy = K.Kuormatiivis(), None, K.Levy()
         self._lisaa({"l": "keruu", "mika": "alkoi"})
         self._purut.append(async_track_time_interval(self.hass, self._minuutti, timedelta(seconds=60)))
         self._purut.append(self.hass.bus.async_listen_once(EVENT_HOMEASSISTANT_STOP, self._sammuu))
-        await self._kirjoita()           # tiedosto on merkki siitä, että valinta on päällä
+        if uusi:
+            await self._kirjoita(pakko=True)           # tiedosto on merkki siitä, että valinta on päällä
+        else:
+            self._levy.viime = time.monotonic()        # käynnistys ei ole syy kirjoittaa: tiedosto on jo levyllä
         self.hass.async_create_background_task(self._minuutti(), "klevra-kotiloki")
 
     async def _pysayta(self, kirjoita):
@@ -77,14 +112,14 @@ class KotilokiHa:
             self._kuuntelu()
             self._kuuntelu = None
         if kirjoita and self.r is not None:
-            await self._kirjoita()
-        self.r, self._edustajat, self._kuorma, self._ohjatut = None, {}, {}, None
+            await self._kirjoita(pakko=True)
+        self.r, self._edustajat, self._kuorma, self._ohjatut = None, {}, K.Kuormatiivis(), None
 
     async def lopeta(self):
         await self._pysayta(kirjoita=True)
 
     async def _sammuu(self, _tapahtuma=None):
-        await self._kirjoita()
+        await self._kirjoita(pakko=True)
 
     # ── lisäys (ei koskaan heitä) ──
     def _lisaa(self, e, toista=None):
@@ -125,20 +160,25 @@ class KotilokiHa:
             if nyt - self._ajot_viime >= AJOT_S:
                 self._ajot_viime = nyt
                 await self._ajot()
-            if self.r is not None and self.r.muuttunut and nyt - self._kirjoitettu >= K.KIRJOITUS_S:
+            if self.r is not None and self.r.muuttunut:
                 await self._kirjoita()
         except Exception as x:  # noqa: BLE001
             _LOGGER.debug("Klevra-kotiloki: kierros jäi kesken (%s)", type(x).__name__)
         finally:
             self._tyossa = False
 
-    async def _kirjoita(self):
+    async def _kirjoita(self, pakko=False):
+        """Levylle. Ilman `pakko`a vain, kun vuorokausibudjetti ja väli sallivat (kotiloki.Levy). Pysäytys ja sammutus kirjoittavat aina."""
         r = self.r
         if r is None:
             return
-        self._kirjoitettu = time.monotonic()
-        r.muuttunut = False
-        ok = await self.hass.async_add_executor_job(K.kirjoita, self.polku, r)
+        nyt = time.monotonic()
+        if not pakko and not self._levy.saako(nyt, r.tavua + 2000, r.tarkea):
+            return
+        r.muuttunut, r.tarkea = False, False
+        tavua = await self.hass.async_add_executor_job(K.kirjoita, self.polku, r)
+        ok = tavua > 0
+        self._levy.kirjattu(nyt, tavua)
         if not ok:
             r.muuttunut = True
         if ok != self._levy_ok:
@@ -161,14 +201,14 @@ class KotilokiHa:
                 if s is None or s.state in ("unavailable", "unknown"):
                     continue
                 antenni = antenni or {"liput": []}
-                if dom == "sensor" and loppu.endswith("_ping_drop_rate"):
-                    antenni["havikki_pros"] = _luku(s.state)
-                elif dom == "sensor" and loppu.endswith("_ping"):
-                    antenni["viive_ms"] = _luku(s.state)
-                elif dom == "sensor" and loppu.endswith("_last_boot_time"):
-                    antenni["kaynnistetty"] = _aika(s.state)
-                elif dom == "binary_sensor" and s.state == "on":
-                    for avain, lippu in K.ANTENNI_BINAARIT.items():
+                if dom == "sensor":
+                    # Pisin avain ensin: «…_ping_drop_rate» ei ole «…_ping».
+                    for avain in sorted(K.ANTENNI_MITTARIT, key=len, reverse=True):
+                        if loppu.endswith("_" + avain):
+                            antenni[K.ANTENNI_MITTARIT[avain]] = _aika(s.state) if avain == "last_boot_time" else _luku(s.state)
+                            break
+                elif dom in ("binary_sensor", "switch") and s.state == "on":
+                    for avain, lippu in (K.ANTENNI_BINAARIT if dom == "binary_sensor" else K.ANTENNI_KYTKIMET).items():
                         if loppu.endswith("_" + avain):
                             antenni["liput"].append(lippu)
             for e in self.netti.nayte(nyt, lahteet, antenni):
@@ -239,7 +279,7 @@ class KotilokiHa:
 
         def _lue():
             rivit = lukija.lue(self.hass.config.path("home-assistant.log"))
-            return None if rivit is None else K.luokittele_rivit(rivit, tunnetut, tz)
+            return None if rivit is None else K.summaa(K.luokittele_rivit(rivit, tunnetut, tz))      # summaus säikeessä: silmukkaan jää yksi päivitys avainta kohti
 
         osumat = await self.hass.async_add_executor_job(_lue)
         tila = "loki_tiedostosta"
@@ -247,7 +287,7 @@ class KotilokiHa:
             tila = "loki_muistista"
             try:
                 kasittelija = self.hass.data.get("system_log")
-                osumat = K.luokittele_muisti(kasittelija.records.to_list(), tunnetut, self._muisti)
+                osumat = K.summaa(K.luokittele_muisti(kasittelija.records.to_list(), tunnetut, self._muisti))
             except Exception:  # noqa: BLE001 — ei lokia kummastakaan: sanotaan se, ei väitetä «ei virheitä»
                 osumat, tila = [], "loki_ei_luettavissa"
         if self.r is not r:
@@ -271,7 +311,7 @@ class KotilokiHa:
 
             def _lue():
                 with session_scope(session=rec.get_session(), read_only=True) as s:
-                    return [(x.start, x.end, x.closed_incorrectly) for x in s.query(RecorderRuns).order_by(RecorderRuns.start.desc()).limit(40)]
+                    return [(x.start, x.end, x.closed_incorrect) for x in s.query(RecorderRuns).order_by(RecorderRuns.start.desc()).limit(40)]
 
             rivit = await rec.async_add_executor_job(_lue)
         except Exception as x:  # noqa: BLE001 — tallennin puuttuu tai sen rajapinta on muuttunut
@@ -297,38 +337,61 @@ class KotilokiHa:
                 self._ohjatut = set()
                 syy = syy or "kaynnistys"
             for eid in nyt - self._ohjatut:
-                self._lisaa({"l": "ohjaaja", "laturi": self.laite_id(eid), "kuka": "koti", "mika": "alkoi", "syy": syy or "asetukset", "versio": k.a[eid].get("versio")})
+                # Asetukset kerran ohjaajan rivillä (sulake, vara, katto), ei jokaisella päätösrivillä.
+                self._lisaa({"l": "ohjaaja", "laturi": self.laite_id(eid), "kuka": "koti", "mika": "alkoi", "syy": syy or "asetukset", "versio": k.a[eid].get("versio"),
+                             "sulake_a": k.a[eid].get("paasulake_a"), "vara_a": k.a[eid].get("marginaali_a"), "katto_a": (kuorma_ha.katto(eid) or {}).get("ampeerit")})
             for eid in self._ohjatut - nyt:
                 self._lisaa({"l": "ohjaaja", "laturi": self.laite_id(eid), "kuka": "koti", "mika": "loppui", "syy": syy or "vanheni"})
-                self._kuorma.pop(eid, None)
+                self._kuorma.unohda(eid)
             self._ohjatut = nyt
             for eid, r in k.a.items():
                 virta, kytkin = kuorma_ha.laite(eid), kuorma_ha.laite(r["kytkin"])
-                katto = (kuorma_ha.katto(eid) or {}).get("ampeerit")
-                e = K.kuormajalki(r, k._lukemat(r, kuorma_ha.lukema), (virta or {}).get("arvo"), (kytkin or {}).get("tila") == "on" if kytkin else None, katto)
-                avain = K.kuorma_avain(e)
-                if self._kuorma.get(eid) != avain:
-                    self._kuorma[eid] = avain
-                    self._lisaa({"l": "kuorma", "laturi": self.laite_id(eid), **e})
+                e = K.kuormajalki(r, k._lukemat(r, kuorma_ha.lukema), (virta or {}).get("arvo"), (kytkin or {}).get("tila") == "on" if kytkin else None)
+                self._kuorma.kirjaa(self.r, eid, self.laite_id(eid), e, time.time(), time.monotonic())      # vain muutoskohdat, vilkas säätö yhdistyy (Kuormatiivis)
         except Exception as x:  # noqa: BLE001 — jälki ei saa koskaan häiritä säätöä
             _LOGGER.debug("Klevra-kotiloki: kuorman jälki jäi pois (%s)", type(x).__name__)
 
     def komento(self, lahde, laji, arvo, tulos, entity_id=None):
-        if self.r is None:
+        """Latauksen tekninen komento ajalla: kuormanhallinnan ja latausaikataulun laturille antama virta tai kytkin."""
+        if self.r is None or lahde not in ("kuorma", "aikataulu", "palvelin"):
             return
         laji = laji if laji in K.KOMENTOLAJIT else "muu"
         lid = self.laite_id(entity_id) if entity_id else None
         arvo = arvo if arvo in ("on", "off") or (isinstance(arvo, (int, float)) and not isinstance(arvo, bool)) else None
         self._lisaa({"l": "komento", "lahde": lahde, "laji": laji, "arvo": arvo, "tulos": tulos, "laite": lid}, toista=("komento", lahde, laji, arvo, tulos, lid))
 
-    def hallinta(self, toiminto, ok, ms=None):
+    def laturin_entiteetit(self):
+        """{entiteetti: "virta" | "kytkin"} laitteille, jotka omistaja on antanut kuormanhallinnan tai latausaikataulun ohjattavaksi. Vain näiden komennot ovat «teknisiä»."""
+        ulos = {}
+        for avain, kentta in (("klevra_kuorma", "k"), ("klevra_lataus", "a")):
+            try:
+                for eid, r in getattr(self.hass.data.get(avain), kentta).a.items():
+                    ulos[eid] = "virta"
+                    if isinstance(r.get("kytkin"), str):
+                        ulos[r["kytkin"]] = "kytkin"
+            except Exception:  # noqa: BLE001 — hallintaa ei ole tai sillä ei ole latureita
+                continue
+        return ulos
+
+    def siltakomento(self, entity_id, arvo, tulos):
+        """Sillan kautta tullut komento. 🔴 Vain laturin virta ja laturin kytkin kirjataan ajalla (palvelimen kuormanhallinta ohjaa niitä). Kaikki muu (valo, kytkin,
+        lämpö, media, lukko, kamera) kertoisi läsnäolosta: onnistunutta ei kirjata lainkaan, epäonnistuneista vain tuntisumma ilman laitetta."""
         if self.r is None:
             return
-        from .const import HALLINTA_TOIMINNOT
+        laji = self.laturin_entiteetit().get(entity_id)
+        if laji is not None:
+            self.komento("palvelin", laji, arvo, tulos, entity_id)
+        elif tulos != "ok":
+            try:
+                self.r.kayttajakomento(tulos, time.time(), time.monotonic())
+            except Exception:  # noqa: BLE001
+                return
 
-        nimi = toiminto if toiminto in HALLINTA_TOIMINNOT and toiminto != "kotiloki" else None
-        if nimi is not None:
-            self._lisaa({"l": "hallinta", "toiminto": nimi, "ok": bool(ok), "ms": ms}, toista=("hallinta", nimi, bool(ok)))
+    def hallinta(self, toiminto, ok, ms=None):
+        """🔴 Vain suljetun luettelon tekniset tehtävät (kotiloki.HALLINTA_KIRJATAAN). Muun tehtävän nimeä, aikaa tai tulosta ei kirjata."""
+        if self.r is None or toiminto not in K.HALLINTA_KIRJATAAN:
+            return
+        self._lisaa({"l": "hallinta", "toiminto": toiminto, "ok": bool(ok), "ms": ms}, toista=("hallinta", toiminto, bool(ok)))
 
     def yhteys(self, virhe=None, syy=None):
         """Sillan kierros: `virhe` = poikkeus tai None (onnistui)."""
@@ -353,11 +416,10 @@ class KotilokiHa:
             return
 
     def raportti(self, tiedot):
-        """Hallintatoiminto `kotiloki` {alku?, loppu?} (epoch-sekunteja). Keruu pois → {paalla: false} ilman tapahtumia."""
+        """Hallintatoiminto `kotiloki` {sarja?, kohta?, tavua?}: yksi sivu muuttuneita rivejä (kotiloki.Rengas.raportti). Keruu pois → {paalla: false} ilman tapahtumia."""
         if self.r is None:
             return {"versio": K.VERSIO, "paalla": False, "tapahtumat": []}
-        t = tiedot if isinstance(tiedot, dict) else {}
-        return {"paalla": True, "loki": self._loki_tila, "levy": self._levy_ok, **self.r.raportti(time.time(), t.get("alku"), t.get("loppu"))}
+        return {"paalla": True, "loki": self._loki_tila, "levy": self._levy_ok, **self.r.raportti(time.time(), tiedot)}
 
 
 def _luku(x):
@@ -408,6 +470,10 @@ def komento(hass, lahde, laji, arvo, tulos, entity_id=None):
     _kutsu(hass, "komento", lahde, laji, arvo, tulos, entity_id)
 
 
+def siltakomento(hass, entity_id, arvo, tulos):
+    _kutsu(hass, "siltakomento", entity_id, arvo, tulos)
+
+
 def hallinta(hass, toiminto, ok, ms=None):
     _kutsu(hass, "hallinta", toiminto, ok, ms)
 
@@ -424,13 +490,43 @@ def merkitse(hass, e):
     _kutsu(hass, "_lisaa", e)
 
 
-async def vastaus(hass, data):
+async def vastaus(hass, data, merkinta=None):
     try:
         o = hass.data.get(AVAIN)
         if o is not None:
-            await o.vastaus(data)
+            await o.vastaus(data, merkinta)
     except Exception as x:  # noqa: BLE001
         _LOGGER.warning("Klevra-kotiloki: valinta ei päivittynyt (%s)", type(x).__name__)
+
+
+async def hylatty(hass, merkinta=None):
+    """Palvelin hylkäsi merkinnän tunnuksen (401). Ei heitä."""
+    try:
+        o = hass.data.get(AVAIN)
+        if o is not None:
+            await o.hylatty(merkinta)
+    except Exception as x:  # noqa: BLE001
+        _LOGGER.warning("Klevra-kotiloki: puskurin poisto ei onnistunut (%s)", type(x).__name__)
+
+
+async def merkinta_poistettu(hass, merkinta, viimeinen):
+    """Klevra-merkintä poistettiin Home Assistantista. Viimeisen poisto vie .storage-tiedoston aina, vaikka keruu ei olisi käynnissä. Ei heitä."""
+    try:
+        o = hass.data.get(AVAIN)
+        if o is not None:
+            await o.merkinta_poistettu(merkinta, viimeinen)
+        if viimeinen:
+            hass.data.pop(AVAIN, None)
+            await hass.async_add_executor_job(K.poista, hass.config.path(TIEDOSTO))
+    except Exception as x:  # noqa: BLE001
+        _LOGGER.warning("Klevra-kotiloki: puskurin poisto ei onnistunut (%s)", type(x).__name__)
+
+
+async def pura(hass):
+    """Merkintä puretaan (poisto tai uudelleenlataus): kuuntelijat ja ajastin pois, puskuri levylle. Puskuria ei poisteta: se on omistajan valinnan merkki."""
+    o = hass.data.pop(AVAIN, None)
+    if o is not None:
+        await o.lopeta()
 
 
 async def kaynnista(hass):

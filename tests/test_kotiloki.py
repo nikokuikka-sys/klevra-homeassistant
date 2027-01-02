@@ -4,6 +4,7 @@ Kaikki nimet, osoitteet ja tunnukset ovat keksittyjä. 🔴 Yksikään niistä e
 import asyncio
 import builtins
 import json
+import re
 import os
 import sys
 import types
@@ -101,7 +102,7 @@ def test_yksityistiedot_eivat_ole_tuloksessa_eivatka_levylla(tmp_path):
     assert r.lisaa({"l": "kuorma", "syy": "Esimerkkitie 12 B"}, T0, 3.0) is None
     assert r.lisaa({"l": "hallinta", "toiminto": "maija.esimerkki@example.com", "ok": True}, T0, 3.0) is None
     assert r.lisaa({"l": "vapaa", "teksti": "MokkiVerkko_5G"}, T0, 3.0) is None
-    r.lisaa({"l": "komento", "lahde": "palvelin", "laji": "switch", "tulos": "ok", "arvo": "MokkiVerkko_5G", "viesti": "sk_live_Salainen123"}, T0, 4.0)
+    r.lisaa({"l": "komento", "lahde": "palvelin", "laji": "kytkin", "tulos": "ok", "arvo": "MokkiVerkko_5G", "viesti": "sk_live_Salainen123"}, T0, 4.0)
     tulos = json.dumps(r.raportti(T0), ensure_ascii=False)
     ei_salaisuuksia(tulos)
     polku = str(tmp_path / "kotiloki.json")
@@ -213,14 +214,14 @@ def test_uudelleenkaynnistys_puskuri_sailyy_ja_tunnisteet_pysyvat(tmp_path):
 
 def test_vioittunut_tiedosto_ei_kaada_vaan_alkaa_tyhjasta(tmp_path):
     polku = str(tmp_path / "k.json")
-    open(polku, "w").write('{"versio": 1, "rivit": [{"l": "yhteys"')
+    open(polku, "w").write('{"versio": 2, "rivit": [{"l": "yhteys"')
     assert K.lue(polku) is False and K.lue(str(tmp_path / "ei.json")) is None
     r = K.Rengas()
     r.palauta(K.lue(polku), T0)
     assert [x["mika"] for x in r.rivit] == ["puskuri_vioittunut"]
     r3 = K.Rengas()
-    r3.palauta({"versio": 1, "rivit": [{"l": "yhteys", "t": T0, "mika": "poikki", "salainen": "Maijan puhelin"}, {"l": "x"}, "roskaa"]}, T0)
-    assert r3.rivit == [{"l": "yhteys", "t": T0, "mika": "poikki"}]                    # levyltäkin vain suljettu muoto
+    r3.palauta({"versio": 2, "sarja": "0a1b2c3d", "rivit": [{"l": "yhteys", "t": T0, "n_": 4, "mika": "poikki", "salainen": "Maijan puhelin"}, {"l": "x"}, "roskaa"]}, T0)
+    assert r3.rivit == [{"l": "yhteys", "t": T0, "n_": 4, "m_": 0, "mika": "poikki"}] and r3.sarja == "0a1b2c3d"      # levyltäkin vain suljettu muoto
 
 
 def test_kello_vaarassa_aika_korjataan_palvelimen_kellosta():
@@ -262,7 +263,7 @@ def test_levy_taynna_puskuri_jaa_muistiin_ja_vanha_tiedosto_ehjaksi(tmp_path, mo
         return oikea(p, *a, **kw)
 
     monkeypatch.setattr(builtins, "open", taynna)
-    assert K.kirjoita(polku, r) is False
+    assert K.kirjoita(polku, r) == 0
     monkeypatch.setattr(builtins, "open", oikea)
     assert open(polku).read() == ennen and len(r.rivit) == 2 and not os.path.exists(polku + ".tmp")
     assert K.kirjoita(polku, r) and len(K.lue(polku)["rivit"]) == 2
@@ -270,14 +271,193 @@ def test_levy_taynna_puskuri_jaa_muistiin_ja_vanha_tiedosto_ehjaksi(tmp_path, mo
     assert not os.path.exists(polku)
 
 
-def test_vastaus_katkaistaan_uusimpiin():
+def kaikki_sivut(r, nyt, tiedot=None):
+    """Kuten palvelin: sivu kerrallaan, kunnes `jatkuu` on epätosi. → (tapahtumat, sivujen koot, viimeinen vastaus)"""
+    t, koot, v = [], [], {"sarja": None, "kohta": 0, **(tiedot or {})}
+    for _ in range(50):
+        v = r.raportti(nyt, {"sarja": v["sarja"], "kohta": v["kohta"]})
+        t += v["tapahtumat"]
+        koot.append(len(json.dumps({"kotiloki": {"paalla": True, "loki": "loki_tiedostosta", "levy": True, **v}}, ensure_ascii=False)))
+        if not v["jatkuu"]:
+            return t, koot, v
+    raise AssertionError("sivut eivät lopu")
+
+
+def test_vastaus_sivuina_vain_uudet_ja_jokainen_sivu_alle_palvelimen_katon():
+    """🔴 Palvelimen tuloskatto on 300 kt (haHallinta TULOS_KATTO): yksikin suurempi vastaus hylättäisiin, ja haku lakkaisi pysyvästi."""
     r = rengas()
-    for i in range(K.VASTAUS_RIVEJA + 50):
+    r.palvelimen_aika(T0, 0.0)
+    kt = K.Kuormatiivis()
+    for i in range(3000):
+        r.lisaa({"l": "laite", "laite": LAITE, "mika": "katosi" if i % 2 else "palasi", "lk": "paikallinen"}, T0 + i, float(i))
+        r.lisaa({"l": "kuorma", "laturi": LAITE, "syy": "lasku", "raja_a": 6 + i % 10, "laturi_a": [9.8, 9.9, 10.1], "mittari_a": [12.1, 8.2, -3.3], "muu_a": 3.3}, T0 + i, float(i))
+        r.lisaa({"l": "netti", "lahde": "antenni", "mika": "poikki"}, T0 + i, float(i))
+        r.lisaa({"l": "antenni", "mika": "tila", "viive": "alle_50", "havikki": "0", "liput": ["este"]}, T0 + i, float(i))
+    assert r.tavua > K.VASTAUS_TAVUA                                            # koko puskuri ei mahdu yhteen vastaukseen
+    t, koot, v = kaikki_sivut(r, T0 + 4000)
+    assert len(koot) >= 2 and max(koot) <= 250_000 and len(t) == len(r.rivit) and len({e["id"] for e in t}) == len(t)
+    assert v["jatkuu"] is False and v["kohta"] == r.muutos and v["sarja"] == r.sarja
+    # Seuraava haku: vain sen jälkeen muuttuneet.
+    r.lisaa({"l": "yhteys", "mika": "poikki"}, T0 + 5000, 5000.0)
+    r.loki([(T0 + 5000, "shelly", "aikakatkaisu", "error")], T0 + 5000, 5000.0)
+    uudet = r.raportti(T0 + 5001, {"sarja": v["sarja"], "kohta": v["kohta"]})
+    assert [e["l"] for e in uudet["tapahtumat"]] == ["yhteys", "loki"] and uudet["jatkuu"] is False
+    r.loki([(T0 + 5001, "shelly", "aikakatkaisu", "error")], T0 + 5001, 5001.0)      # tuntisumma kasvoi: sama rivi lähtee uudestaan
+    taas = r.raportti(T0 + 5002, {"sarja": uudet["sarja"], "kohta": uudet["kohta"]})
+    assert [(e["l"], e["n"], e["id"]) for e in taas["tapahtumat"]] == [("loki", 2, uudet["tapahtumat"][1]["id"])]
+    assert r.raportti(T0 + 5003, {"sarja": taas["sarja"], "kohta": taas["kohta"]})["tapahtumat"] == []
+    # Palvelin pyytää pienempää sivua (edellinen oli liian suuri): sivu pienenee, mutta ei tyhjäksi.
+    pieni = r.raportti(T0 + 5003, {"tavua": 30_000})
+    assert 0 < len(json.dumps(pieni)) < 40_000 and pieni["jatkuu"] is True
+    # Väärä sarja tai kelvoton kohta → alusta, ei tyhjää.
+    assert len(r.raportti(T0 + 5003, {"sarja": "ffffffff", "kohta": 10**9})["tapahtumat"]) > 0
+    assert len(r.raportti(T0 + 5003, {"sarja": r.sarja, "kohta": 10**9})["tapahtumat"]) > 0
+
+
+def test_vioittunut_puskuri_ei_kayta_vanhoja_tunnisteita_uudestaan(tmp_path):
+    """🔴 Palvelin päivittää rivin tunnisteella: jos tyhjästä alkanut puskuri aloittaisi numeroinnin alusta, palvelimen vanhat rivit ylikirjoittuisivat."""
+    polku = str(tmp_path / "k.json")
+    r = rengas()
+    for i in range(5):
         r.lisaa({"l": "yhteys", "mika": "poikki"}, T0 + i, float(i))
-    v = r.raportti(T0 + 10_000)
-    assert v["katkaistu"] is True and len(v["tapahtumat"]) <= K.VASTAUS_RIVEJA and v["tapahtumat"][-1]["t"] == T0 + K.VASTAUS_RIVEJA + 49
-    assert len(json.dumps(v)) < 2 * K.VASTAUS_TAVUA
-    assert len(r.raportti(T0 + 10_000, alku=T0 + 100, loppu=T0 + 109)["tapahtumat"]) == 10
+    vanhat = {e["id"] for e in r.raportti(T0 + 10)["tapahtumat"]}
+    assert K.kirjoita(polku, r)
+    open(polku, "w").write(open(polku).read()[:40])                            # sähkökatko kesken kirjoituksen
+    r2 = K.avaa(polku, T0 + 100)
+    for i in range(5):
+        r2.lisaa({"l": "yhteys", "mika": "palasi"}, T0 + 100 + i, float(i))
+    uudet = {e["id"] for e in r2.raportti(T0 + 200)["tapahtumat"]}
+    assert r2.sarja != r.sarja and not (vanhat & uudet) and [x["mika"] for x in r2.rivit][0] == "puskuri_vioittunut"
+    assert all(re.match(r"^[0-9a-f]{8}-\d+-\d+$", x) for x in vanhat | uudet)
+    # Palvelimen vanha kohta ei päde uuteen sarjaan: kaikki uudet rivit tulevat.
+    assert len(r2.raportti(T0 + 200, {"sarja": r.sarja, "kohta": 5})["tapahtumat"]) == len(r2.rivit)
+    assert K.avaa(str(tmp_path / "ei.json"), T0) is None
+
+
+def test_lokin_summaus_ei_kuormita_silmukkaa():
+    """🔴 Katselmus 2.1.2027: 15 000 osumaa vei 5,0 s tapahtumasilmukassa. Summaus tehdään säikeessä (`summaa`), ja silmukassa on yksi hakemistohaku avainta kohti."""
+    import random
+    import time
+
+    random.seed(1)
+    r = rengas()
+    doms = [f"dom{i}" for i in range(18)]
+    t = T0 - 6 * 86400
+    while t < T0:                                                              # viikon tuntisummat valmiina
+        r.loki([(t, d, lu, "warning") for d in doms[:6] for lu in K.LUOKKANIMET[:3]], T0, 1.0)
+        t += 3600
+    osumat = [(T0 - random.random() * 600, random.choice(doms), random.choice(K.LUOKKANIMET), random.choice(K.TASOT)) for _ in range(15_000)]
+    summat = K.summaa(osumat)                                                   # säikeessä
+    assert sum(x[4] for x in summat) == 15_000 and len(summat) <= 18 * len(K.LUOKKANIMET) * 3 * 2
+    a = time.perf_counter()
+    r.loki(summat, T0, 2.0)
+    kesto = time.perf_counter() - a
+    assert kesto < 0.05, kesto                                                   # oli 5,0 s
+    assert sum(x["n"] for x in r.rivit if x["l"] == "loki" and x["t"] >= T0 - 3600) >= 8_000      # lokin kiintiö pudottaa osan lähes tuhannesta eri avaimesta
+    assert r.lajit["loki"] <= K.KIINTIOT["loki"] and r.tavua == sum(K._koko(x) for x in r.rivit) and sum(r.lajit.values()) == r.tavua
+    # Yksittäinen lisäys ja sivu täydestä puskurista pysyvät millisekunneissa.
+    for i in range(4000):
+        r.lisaa({"l": "laite", "laite": LAITE, "mika": "katosi", "lk": "radio"}, T0 + i, float(i))
+    a = time.perf_counter()
+    for i in range(200):
+        r.lisaa({"l": "laite", "laite": LAITE, "mika": "palasi", "lk": "radio"}, T0 + 4000 + i, 4000.0 + i)
+    assert (time.perf_counter() - a) / 200 < 0.005
+    a = time.perf_counter()
+    r.raportti(T0 + 5000)
+    assert time.perf_counter() - a < 0.25
+
+
+def test_hallintatehtavista_kirjataan_vain_suljettu_tekninen_luettelo():
+    """🔴 Katselmus 2.1.2027: tehtävän nimi (halytin_pura_faceid, kotipoissa_aseta, lasnaolo_tarkista, kamera_kuva, musiikki_haku) sekunnin tarkkuudella kertoo,
+    mitä kotona tehdään ja milloin. Käydään läpi KOKO HALLINTA_TOIMINNOT: jokainen nimi, jota ei ole alla olevassa luettelossa, on oletuksena pois."""
+    SALLITUT = {"kuorma_hallinta", "kuorma_hallinta_poista", "kuorma_hallinta_tila", "lataus_aikataulu", "lataus_aikataulu_poista", "lataus_aikataulu_tila",
+                "alylataus_aseta", "porssi_saannot", "porssi_tila", "itsepaivita", "itsepaivita_palauta"}
+    const = (KANSIO / "const.py").read_text(encoding="utf-8")
+    nimet = set(re.findall(r'"([a-z0-9_]+)"', re.search(r"HALLINTA_TOIMINNOT = \((.*?)\n\)", const, re.S).group(1)))
+    assert len(nimet) > 300 and SALLITUT <= nimet and set(K.HALLINTA_KIRJATAAN) == SALLITUT
+    r = rengas()
+    for n in sorted(nimet):
+        p = r.lisaa({"l": "hallinta", "toiminto": n, "ok": True, "ms": 40}, T0, 1.0)
+        assert (p is not None) == (n in SALLITUT), n
+    assert {x["toiminto"] for x in r.rivit} == SALLITUT
+    for n in ("halytin_pura_faceid", "kotipoissa_aseta", "lasnaolo_tarkista", "kamera_kuva", "suihkuaani_tee", "kaiutin_ohjaa", "musiikki_haku", "kayttaja_luo", "kotiloki"):
+        assert n in nimet and n not in SALLITUT
+    # Yksikään sallittu nimi ei kerro läsnäolosta, hälyttimestä, kamerasta, mediasta tai käyttäjistä.
+    assert not [n for n in SALLITUT if re.search(r"halytin|lasna|kotipoissa|kamera|media|musiikki|kaiutin|kayttaja|sijainti|lukko|ajokirja|sauna|suihku|avain", n)]
+
+
+def test_kayttajan_komennoista_vain_epaonnistuneiden_tuntisumma_ilman_laitetta():
+    """🔴 Valon, kytkimen, lämmön, median, lukon tai kameran komento kertoo, että joku on kotona. Ajalla kirjataan vain laturin virta ja kytkin."""
+    r = rengas()
+    assert r.kayttajakomento("ok", T0 + 100, 1.0) is None                       # onnistunutta ei kirjata lainkaan
+    for i in range(3):
+        r.kayttajakomento("virhe", T0 + 100 + i * 600, 2.0 + i)
+    r.kayttajakomento("suojattu", T0 + 200, 5.0)
+    r.kayttajakomento("virhe", T0 + 4000, 6.0)
+    tunti = T0 // 3600 * 3600
+    assert [(x["t"], x["tulos"], x["n"]) for x in r.rivit] == [(tunti, "virhe", 3), (tunti, "suojattu", 1), (tunti + 3600, "virhe", 1)]
+    assert all(set(x) <= {"l", "t", "i", "n_", "m_", "lahde", "laji", "tulos", "n"} and x["laji"] == "muu" for x in r.rivit)
+    ulos = r.raportti(T0 + 5000)["tapahtumat"]
+    assert all(e["t"] % 3600 == 0 and "laite" not in e and "arvo" not in e for e in ulos)
+    # Suljettu muoto ei päästä käyttäjän komentoa läpi muussa muodossa, vaikka kutsuja yrittäisi.
+    assert r.lisaa({"l": "komento", "lahde": "kayttaja", "laji": "muu", "tulos": "ok", "t": tunti + 7200}, T0, 7.0) is None      # onnistunut, vaikka tasatunnille
+    p = r.lisaa({"l": "komento", "lahde": "kayttaja", "laji": "kytkin", "tulos": "virhe", "t": tunti + 7200, "laite": LAITE, "arvo": "on"}, T0, 7.0)
+    assert p["laji"] == "muu" and "laite" not in p and "arvo" not in p                                                    # laite, laji ja arvo putoavat aina
+    assert r.lisaa({"l": "komento", "lahde": "kayttaja", "laji": "muu", "tulos": "virhe"}, T0 + 1, 7.0) is None               # tarkka aika
+    assert r.lisaa({"l": "komento", "lahde": "palvelin", "laji": "light", "tulos": "ok", "laite": LAITE}, T0, 7.0) is None     # laji ei ole luettelossa
+    assert r.lisaa({"l": "komento", "lahde": "porssi", "laji": "kytkin", "tulos": "ok"}, T0, 7.0) is None
+    p = r.lisaa({"l": "komento", "lahde": "kuorma", "laji": "virta", "arvo": 10, "tulos": "ok", "laite": LAITE}, T0 + 7, 8.0)
+    assert p["arvo"] == 10 and p["laite"] == LAITE and p["t"] == T0 + 7
+
+
+def test_lajin_kiintio_vilkas_kuorma_ei_syrjayta_katkoja_ja_viikko_mahtuu():
+    """🔴 Viikko vilkasta kuormanhallintaa: raja heiluu joka kierroksella (40 s). Katkot säilyvät koko viikolta, kuormarivejä on harvassa ja puskuri pysyy katossa."""
+    r = rengas(T0 - 7 * 86400 + 600)
+    r.palvelimen_aika(T0 - 7 * 86400 + 600, 0.0)
+    kt, t, k, i, katkoja = K.Kuormatiivis(), T0 - 7 * 86400 + 600, 0.0, 0, 0
+    while t < T0:
+        t, k, i = t + 40, k + 40, i + 1
+        e = {"syy": "lasku" if i % 2 else "nosto", "raja_a": 16 if i % 2 == 0 else 8 + i % 3, "laturi_a": [9.8, 9.9, 10.1], "mittari_a": [12.1, 8.2, -3.3], "muu_a": 3.3, "vaihe": 1}
+        kt.kirjaa(r, "number.laturi", LAITE, e, t, k)
+        if i % 540 == 0:                                                        # katko kuuden tunnin välein
+            katkoja += 1
+            r.lisaa({"l": "netti", "lahde": "antenni", "mika": "poikki"}, t, k)
+            r.lisaa({"l": "netti", "lahde": "antenni", "mika": "palasi", "kesto_s": 60}, t + 1, k + 1)
+            kt.kirjaa(r, "number.laturi", LAITE, {**e, "syy": "mittari_ei_vastaa", "raja_a": 6, "ika_s": 400}, t, k)
+    ku = [x for x in r.rivit if x["l"] == "kuorma"]
+    assert len([x for x in r.rivit if x["l"] == "netti"]) == 2 * katkoja == 54      # jokainen katko koko viikolta
+    assert len([x for x in ku if x["syy"] == "mittari_ei_vastaa"]) >= katkoja - 1   # ja jokainen katkon aiheuttama lasku omana rivinään
+    assert len(ku) <= 3 * (K.KUORMA_PURSKE + 7 * 86400 // K.KUORMA_TAYTTO_S) and (T0 - r.oikea_aika(ku[0])[0]) > 6.9 * 86400      # kuormarivit harvassa ja koko viikolta
+    assert sum(x.get("n", 1) for x in ku) >= 15_000 and any(x.get("ala_a") == 8 and x.get("yla_a") == 16 for x in ku)      # yhdistetyt näkyvät määränä ja vaihteluvälinä
+    assert r.tavua <= K.MAX_TAVUA and r.lajit["kuorma"] <= K.KIINTIOT["kuorma"] and r.pudotettu == 0
+    t_, koot, _v = kaikki_sivut(r, T0)
+    assert max(koot) <= 250_000 and len(t_) == len(r.rivit)
+    # Kaksi yhtä vilkasta laturia ja tiheät laitekatkot: laji pudottaa vain omiaan.
+    for j in range(3000):
+        r.lisaa({"l": "laite", "laite": LAITE2, "mika": "katosi", "lk": "radio"}, T0, k + j)
+    assert r.lajit["laite"] <= K.KIINTIOT["laite"] and len([x for x in r.rivit if x["l"] == "netti"]) == 54 and len([x for x in r.rivit if x["l"] == "kuorma"]) == len(ku)
+    assert sum(K.KIINTIOT.values()) <= K.MAX_TAVUA and set(K.KIINTIOT) == set(K.KENTAT)
+
+
+def test_levykirjoitukset_enintaan_viisi_megatavua_vuorokaudessa():
+    """💾 SD-kortti: täysi puskuri (MAX_TAVUA) ja jatkuvasti uusia tärkeitä tapahtumia → silti enintään LEVY_VRK_TAVUA vuorokaudessa."""
+    levy, kirjoitettu, ajat = K.Levy(), 0, []
+    for minuutti in range(3 * 1440):
+        nyt = minuutti * 60.0
+        if levy.saako(nyt, K.MAX_TAVUA + 2000, tarkea=True):
+            levy.kirjattu(nyt, K.MAX_TAVUA + 2000)
+            ajat.append(nyt)
+    assert K.LEVY_VRK_TAVUA == 5_000_000 and K.MAX_TAVUA <= 450_000
+    for alku in range(0, 2 * 86400, 3600):
+        assert sum(K.MAX_TAVUA + 2000 for a in ajat if alku <= a < alku + 86400) <= K.LEVY_VRK_TAVUA
+    assert min(b - a for a, b in zip(ajat, ajat[1:])) >= K.TARKEA_S
+    # Ilman tärkeää tapahtumaa kolmen tunnin välein.
+    levy2, ajat2 = K.Levy(), []
+    for minuutti in range(1440):
+        if levy2.saako(minuutti * 60.0, 100_000, tarkea=False):
+            levy2.kirjattu(minuutti * 60.0, 100_000)
+            ajat2.append(minuutti)
+    assert len(ajat2) == 8
 
 
 # ── 4. Lupa: oletus pois ───────────────────────────────────────────────────────────────────────
@@ -387,15 +567,13 @@ class Keraaja:
     """Sama kuin kotiloki_ha.KotilokiHa.kuorma, ilman Home Assistantia: jälki Maailman kierroksista."""
 
     def __init__(self, w):
-        self.w, self.r, self.viime = w, rengas(), {}
+        self.w, self.r, self.kt = w, rengas(), K.Kuormatiivis()
 
     def kierros(self, dt=11):
         toimet = self.w.kierros(dt)
         for eid, r in self.w.k.a.items():
-            e = K.kuormajalki(r, self.w.k._lukemat(r, self.w.lukema), self.w.virta(), self.w.kp(), None)
-            if self.viime.get(eid) != K.kuorma_avain(e):
-                self.viime[eid] = K.kuorma_avain(e)
-                assert self.r.lisaa({"l": "kuorma", "laturi": LAITE, **e}, self.w.t, float(self.w.t - P.T)) is not None
+            e = K.kuormajalki(r, self.w.k._lukemat(r, self.w.lukema), self.w.virta(), self.w.kp())
+            self.kt.kirjaa(self.r, eid, LAITE, e, self.w.t, float(self.w.t - P.T))
         return toimet
 
     def jalki(self):
@@ -417,11 +595,12 @@ def test_latausvika_0201_vaara_tehoanturi_nakyy_jaljesta_suoraan():
     vika = j[-1]
     assert w.virta() < 16 and vika["raja_a"] < 16                                   # lataus jäi rajoitetuksi, kuten mökillä
     # Laturin oma lukema vastaa vain kolmasosaa asetetusta virrasta: 230 V × 3 vaihetta × asetus olisi oikea.
-    oikea_w = 230 * 3 * vika["asetus_a"]
+    asetus = vika.get("asetus_a", vika["raja_a"])                                   # tiivis rivi: asetus on mukana vain, kun se eroaa rajasta
+    oikea_w = 230 * 3 * asetus
     assert abs(vika["laturi_w"] - oikea_w / 3) < 50
     # Päämittari näyttää laturin koko virran, joten «muu koti» on suuri, vaikka talossa on 1 A.
-    assert vika["muu_a"] > 5 * 1 and max(vika["mittari_a"]) - vika["asetus_a"] < 1.5
-    assert vika["sulake_a"] == 25 and vika["vara_a"] == 2 and vika["laturi"] == LAITE and vika["syy"] in K.KUORMASYYT
+    assert vika["muu_a"] > 5 * 1 and max(vika["mittari_a"]) - asetus < 1.5
+    assert vika["laturi"] == LAITE and vika["syy"] in K.KUORMASYYT and not {"sulake_a", "vara_a", "vapaa_a", "katto_a"} & set(vika)
     # Sama ajo oikealla anturilla nousee 16 A:iin, ja jäljessä laturin lukema vastaa asetusta.
     k2, d2 = P.uusi()
     w2 = P.Maailma(k2, d2, muu=(1, 1, 1))
@@ -431,7 +610,7 @@ def test_latausvika_0201_vaara_tehoanturi_nakyy_jaljesta_suoraan():
         ke2.kierros()
     hyva = ke2.jalki()[-1]
     assert w2.virta() == 16 and abs(hyva["laturi_w"] - 230 * 3 * 16) < 50 and hyva["muu_a"] <= 1.5
-    assert [e["syy"] for e in ke2.jalki()].count("nosto") >= 3                       # nostot näkyvät askelina
+    assert "nosto" in [e["syy"] for e in ke2.jalki()] and len(ke2.jalki()) <= 6       # vain muutoskohdat: nousun askeleet eivät tee omia rivejään
 
 
 def test_lataus_0201_nousi_16_netti_katkesi_raja_putosi_syy_nakyy():
@@ -477,7 +656,7 @@ def test_kuorma_palvelin_poissa_nakyy():
     ke = Keraaja(w)
     for _ in range(30):
         ke.kierros()
-    assert ke.jalki()[-1]["palvelin"] == "poissa" and ke.jalki()[0]["palvelin"] == "kuuluu"
+    assert ke.jalki()[-1]["palvelin"] == "poissa" and "palvelin" not in ke.jalki()[0]
 
 
 # ── 8. HA-kerros keksityllä hassilla: oletus pois, päälle, pois → puskuri poistetaan ────────────
@@ -519,7 +698,6 @@ def ha(tmp_path, monkeypatch):
     for n, m in mallit.items():
         monkeypatch.setitem(sys.modules, n, m)
     monkeypatch.setitem(sys.modules, "klevra_t.yhteysketju", types.SimpleNamespace(lahteet=lambda hass: {}))
-    monkeypatch.setitem(sys.modules, "klevra_t.const", types.SimpleNamespace(HALLINTA_TOIMINNOT={"kotiloki", "kuorma_hallinta", "ha_historia"}))
     spec = P.importlib.util.spec_from_file_location("klevra_t.kotiloki_ha", KANSIO / "kotiloki_ha.py")
     mod = P.importlib.util.module_from_spec(spec)
     monkeypatch.setitem(sys.modules, "klevra_t.kotiloki_ha", mod)
@@ -545,7 +723,7 @@ def test_ha_oletus_pois_ei_tiedostoa_ei_kuuntelijoita_ei_tapahtumia(ha):
     H.yhteys(hass, RuntimeError("HTTP 500"))
     H.hallinta(hass, "kuorma_hallinta", True, 12)
     assert o.r is None and not os.path.exists(polku) and hass.ajastimet == [] and hass.kuuntelijat == []
-    assert o.raportti({}) == {"versio": 1, "paalla": False, "tapahtumat": []}
+    assert o.raportti({}) == {"versio": 2, "paalla": False, "tapahtumat": []}
 
 
 def test_ha_paalle_kerataan_pois_puskuri_poistetaan(ha):
@@ -563,18 +741,32 @@ def test_ha_paalle_kerataan_pois_puskuri_poistetaan(ha):
     H.hallinta(hass, "kuorma_hallinta", True, 15)
     H.hallinta(hass, "maija.esimerkki@example.com", False)      # tuntematon toiminnon nimi ei mene lokiin
     H.hallinta(hass, "kotiloki", True)                          # oma luku ei täytä lokia
-    H.komento(hass, "palvelin", "lock", None, "ok", "lock.ovi")
+    H.hallinta(hass, "halytin_pura_faceid", True, 40)           # 🔴 muu kuin tekninen tehtävä ei jätä mitään
+    H.hallinta(hass, "lasnaolo_tarkista", True, 40)
+    # 🔴 Sillan komennot: lukko, valo ja media eivät jätä riviä onnistuessaan; epäonnistuneesta jää vain tuntisumma. Laturin virta kirjataan ajalla.
+    hass.data["klevra_kuorma"] = types.SimpleNamespace(k=types.SimpleNamespace(a={"number.laturin_virta": {"kytkin": "switch.laturi"}}))
+    H.siltakomento(hass, "lock.ovi", None, "ok")
+    H.siltakomento(hass, "light.olohuone", "on", "ok")
+    H.siltakomento(hass, "media_player.keittio", None, "virhe")
+    H.siltakomento(hass, "light.olohuone", "off", "virhe")
+    H.siltakomento(hass, "number.laturin_virta", 10, "ok")
+    H.siltakomento(hass, "switch.laturi", "off", "virhe")
+    H.komento(hass, "porssi", "kytkin", "on", "ok", "switch.varaaja")      # muu lähde kuin lataus ei kirjaudu
     H.merkitse(hass, {"l": "lataus", "mika": "asetettu", "jaksoja": 3, "versio": 7, "kh": "Maijan puhelin"})
     v = o.raportti({})
     lajit = [(e["l"], e.get("mika") or e.get("toiminto") or e.get("luokka")) for e in v["tapahtumat"]]
     assert v["paalla"] is True and v["loki"] == "loki_tiedostosta" and v["kello_varmistettu"] is True
     assert ("yhteys", "poikki") in lajit and ("yhteys", "palasi") in lajit and lajit.count(("yhteys", "poikki")) == 1
-    assert [e["n"] for e in v["tapahtumat"] if e["l"] == "hallinta"] == [2] and ("komento", None) in lajit
-    assert [e["laji"] for e in v["tapahtumat"] if e["l"] == "komento"] == ["muu"]
+    assert [(e["toiminto"], e["n"]) for e in v["tapahtumat"] if e["l"] == "hallinta"] == [("kuorma_hallinta", 2)]
+    ko = sorted(((e["lahde"], e["laji"], e.get("arvo"), e["tulos"], e.get("n"), "laite" in e) for e in v["tapahtumat"] if e["l"] == "komento"), key=str)
+    assert ko == [("kayttaja", "muu", None, "virhe", 2, False), ("palvelin", "kytkin", "off", "virhe", None, False), ("palvelin", "virta", 10, "ok", None, False)]
+    assert all(e["t"] % 3600 == 0 and "kello" not in e for e in v["tapahtumat"] if e["l"] == "komento" and e["lahde"] == "kayttaja")
+    assert not re.search(r"lock|light|media|halytin|lasna|olohuone|keittio", json.dumps(v))
     assert ("loki", "tallennin") in lajit and ("keruu", "alkoi") in lajit
     ei_salaisuuksia(json.dumps(v, ensure_ascii=False))
-    _aja(o._kirjoita())
+    _aja(o._kirjoita(pakko=True))
     ei_salaisuuksia(open(polku, encoding="utf-8").read())
+    assert not re.search(r"lock|light|media|halytin|lasna|olohuone|keittio", open(polku, encoding="utf-8").read())
     # Uudelleenkäynnistys: puskuri on levyllä → keruu jatkuu ilman palvelinta (nettikatkon aika talteen).
     hass2 = _Hass(hass.juuri)
     _aja(H.kaynnista(hass2))
@@ -591,10 +783,10 @@ def test_ha_levy_taynna_merkitaan_ja_keruu_jatkuu(ha, monkeypatch):
     _aja(H.kaynnista(hass))
     _aja(H.vastaus(hass, {"kotiloki": True}))
     o = H.hae(hass)
-    monkeypatch.setattr(H.K, "kirjoita", lambda polku, r: False)
+    monkeypatch.setattr(H.K, "kirjoita", lambda polku, r: 0)
     H.yhteys(hass, RuntimeError("HTTP 500"))
-    _aja(o._kirjoita())
-    _aja(o._kirjoita())
+    _aja(o._kirjoita(pakko=True))
+    _aja(o._kirjoita(pakko=True))
     monkeypatch.undo()
     mitka = [e["mika"] for e in o.raportti({})["tapahtumat"] if e["l"] == "keruu"]
     assert mitka.count("levy_taynna") == 1 and o.r.muuttunut is True and o.raportti({})["levy"] is False
@@ -618,6 +810,7 @@ def test_ha_kuorman_jalki_ja_ohjaajan_vaihto(ha):
     oh = [(e["mika"], e["syy"]) for e in t if e["l"] == "ohjaaja"]
     assert oh == [("alkoi", "asetukset"), ("loppui", "poistettu")]
     ku = [e for e in t if e["l"] == "kuorma"]
+    assert [e for e in t if e["l"] == "ohjaaja"][0]["sulake_a"] == 25 and [e for e in t if e["l"] == "ohjaaja"][0]["vara_a"] == 2      # asetukset kerran ohjaajan rivillä
     assert 2 <= len(ku) < 20 and ku[-1]["raja_a"] == 16 and ku[-1]["syy"] == "tasapaino" and "laturi" not in ku[-1]      # rekisteriä ei ole: tunnusta ei keksitä
     assert "number.eve_current_limit" not in json.dumps(t)                                                            # entiteetin tunnus ei ole tuloksessa
 
@@ -628,7 +821,65 @@ def test_rekisterointi_ja_oletus():
     assert '"kotiloki"' in (KANSIO / "rinnakkain.py").read_text(encoding="utf-8")
     assert "async def _kotiloki" in (KANSIO / "hallinta.py").read_text(encoding="utf-8")
     alku = (KANSIO / "__init__.py").read_text(encoding="utf-8")
-    assert "await kotiloki_ha.vastaus(self.hass, data)" in alku and "await kotiloki_ha.kaynnista(hass)" in alku
+    assert 'await kotiloki_ha.vastaus(self.hass, data, getattr(self.entry, "entry_id", None))' in alku and "await kotiloki_ha.kaynnista(hass)" in alku
+    assert 'await kotiloki_ha.hylatty(self.hass, getattr(self.entry, "entry_id", None))' in alku and "await kotiloki_ha.merkinta_poistettu(hass, entry.entry_id, not muita)" in alku
+    assert 'kotiloki_ha.komento(self.hass, "palvelin"' not in alku and alku.count("kotiloki_ha.siltakomento(self.hass, entiteetti, arvo,") == 3
     # 🔴 Kutsujien funktiot eivät tee mitään ilman käynnistettyä keruuta: yksikään niistä ei luo puskuria.
     ha = (KANSIO / "kotiloki_ha.py").read_text(encoding="utf-8")
     assert "if o is not None and o.r is not None:" in ha
+
+
+def test_ha_tunnus_hylatty_tai_merkinta_poistettu_keruu_loppuu_ja_puskuri_poistuu(ha):
+    """🔴 401 (paikka poistettu, tunnus hylätty): omistajan valinta ei ole enää voimassa. Toisen kodin merkintä samassa Home Assistantissa ei pysäytä eikä poista."""
+    H, hass = ha
+    _aja(H.kaynnista(hass))
+    o, polku = H.hae(hass), hass.config.path(H.TIEDOSTO)
+    _aja(H.vastaus(hass, {"kotiloki": True}, "merkinta_a"))
+    assert o.r is not None and o.r.merkinta == "merkinta_a" and K.lue(polku)["merkinta"] == "merkinta_a"
+    _aja(H.vastaus(hass, {"kotiloki": False}, "merkinta_b"))     # toinen koti ei ole kytkenyt: ei vaikuta
+    _aja(H.vastaus(hass, {"ok": True}, "merkinta_b"))
+    _aja(H.hylatty(hass, "merkinta_b"))
+    assert o.r is not None and os.path.exists(polku) and o.lupa.puuttunut is None
+    _aja(H.hylatty(hass, "merkinta_a"))
+    assert o.r is None and not os.path.exists(polku) and hass.data[H.AVAIN].lupa.paalla is False
+    H.yhteys(hass, RuntimeError("HTTP 500"))
+    assert not os.path.exists(polku)
+    # Uudelleen päälle; merkintä poistetaan Home Assistantista, toinen jää → keruu loppuu ja tiedosto poistuu.
+    _aja(H.vastaus(hass, {"kotiloki": True}, "merkinta_a"))
+    assert os.path.exists(polku)
+    _aja(H.merkinta_poistettu(hass, "merkinta_b", False))
+    assert H.hae(hass).r is not None and os.path.exists(polku)
+    _aja(H.merkinta_poistettu(hass, "merkinta_a", False))
+    assert H.hae(hass).r is None and not os.path.exists(polku)
+    # Viimeisen merkinnän poisto vie tiedoston, vaikka keruu ei olisi käynnissä (pysäytetty, puskuri levyllä).
+    _aja(H.vastaus(hass, {"kotiloki": True}, "merkinta_b"))
+    _aja(H.hae(hass)._pysayta(kirjoita=True))
+    assert os.path.exists(polku)
+    _aja(H.merkinta_poistettu(hass, "merkinta_c", True))
+    assert not os.path.exists(polku) and not os.path.exists(polku + ".tmp") and H.hae(hass) is None
+
+
+def test_ha_levylle_vain_budjetin_mukaan_ja_kaynnistys_ei_kirjoita(ha, monkeypatch):
+    H, hass = ha
+    _aja(H.kaynnista(hass))
+    _aja(H.vastaus(hass, {"kotiloki": True}))
+    o, kerrat = H.hae(hass), []
+    oikea = H.K.kirjoita
+    monkeypatch.setattr(H.K, "kirjoita", lambda polku, r: (kerrat.append(1), oikea(polku, r))[1])
+    H.yhteys(hass, RuntimeError("HTTP 500"))                     # tärkeä tapahtuma, mutta edellisestä kirjoituksesta on alle puoli tuntia
+    _aja(o._kirjoita())
+    assert kerrat == [] and o.r.muuttunut is True
+    o._levy.viime -= H.K.TARKEA_S + 1
+    _aja(o._kirjoita())
+    assert kerrat == [1] and o.r.muuttunut is False and o.r.tarkea is False
+    H.merkitse(hass, {"l": "lataus", "mika": "asetettu", "jaksoja": 1})      # ei tärkeä: kolmen tunnin väli
+    o._levy.viime -= H.K.TARKEA_S + 1
+    _aja(o._kirjoita())
+    assert kerrat == [1]
+    o._levy.viime -= H.K.KIRJOITUS_S
+    _aja(o._kirjoita())
+    assert kerrat == [1, 1]
+    # Uudelleenkäynnistys: tiedosto on jo levyllä → käynnistys ei kirjoita.
+    hass2 = _Hass(hass.juuri)
+    _aja(H.kaynnista(hass2))
+    assert H.hae(hass2).r is not None and kerrat == [1, 1]

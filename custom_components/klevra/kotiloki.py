@@ -22,7 +22,9 @@ Mitä kerätään (jokainen laji on suljettu luettelo kenttiä, ks. KENTAT):
    luettelo ei tunne, putoaa pois; kelvoton pakollinen kenttä pudottaa koko tapahtuman.
 🔴 OLETUS POIS. Keruu käynnistyy vain, kun palvelin välittää omistajan valinnan (`kotiloki: true` sillan vastauksessa). Nimenomainen `false` poistaa
    puskurin heti. Puuttuva kenttä (vanha palvelin, häiriö) pysäyttää keruun ja poistaa puskurin, kun se on puuttunut POISTO_S.
-💾 Rengaspuskuri levyllä: enintään SAILYY_S ja MAX_TAVUA, vanhin pois. Levylle enintään KIRJOITUS_S välein ja vain muuttuneena (SD-kortti).
+💾 Rengaspuskuri levyllä: enintään SAILYY_S ja MAX_TAVUA, vanhin pois, ja jokaisella lajilla oma kiintiö (KIINTIOT), jottei vilkas kuormanhallinta syrjäytä katkoja.
+   Levylle KIRJOITUS_S välein (katkon jälkeen TARKEA_S), vain muuttuneena ja enintään LEVY_VRK_TAVUA vuorokaudessa (SD-kortti).
+📄 Palvelin hakee sivuittain vain muuttuneet rivit (`raportti`: sarja, kohta, jatkuu). Yksi vastaus on aina alle palvelimen tuloskaton.
 🕰 Kodin kello voi olla väärässä (sähkökatkon jälkeen, ennen kuin aika on haettu netistä). Tapahtumassa on seinäkello, laitteen tasainen laskuri ja
    käynnistyskerran numero. Oikea aika lasketaan palvelimen kellosta, kun se on kuultu saman käynnistyskerran aikana; muuten aika on merkitty
    varmistamattomaksi (`kello: "laite"`).
@@ -34,16 +36,20 @@ import os
 import re
 from datetime import datetime, timezone
 
-VERSIO = 1
+VERSIO = 2
 SAILYY_S = 7 * 86400
-MAX_TAVUA = 1_000_000
-MAX_RIVEJA = 20_000
-KIRJOITUS_S = 1800          # levylle enintään puolen tunnin välein
+MAX_TAVUA = 450_000
+MAX_RIVEJA = 6000
+KIRJOITUS_S = 3 * 3600      # levylle tavallisesti enintään kolmen tunnin välein
+TARKEA_S = 1800             # katkon tai käynnistyksen jälkeen jo puolen tunnin päästä
+LEVY_VRK_TAVUA = 5_000_000  # levylle yhteensä enintään näin paljon vuorokaudessa (SD-kortti)
+SUMMIA_KERRALLA = 2000      # lokin tuntisummia yhdellä kierroksella tapahtumasilmukassa
 POISTO_S = 24 * 3600        # lupa puuttunut näin kauan (vanha palvelin) → puskuri pois
 PUUTTUU_PYSAYTYS_S = 600    # lupa puuttunut näin kauan → keruu seis, puskuri säilyy vielä
 LOKI_LUKU_TAVUA = 2_000_000  # yhdellä kerralla luettava enimmäismäärä lokia
-VASTAUS_RIVEJA = 4000
-VASTAUS_TAVUA = 400_000
+VASTAUS_RIVEJA = 2500
+VASTAUS_TAVUA = 200_000     # yhden sivun tapahtumat; koko vastaus jää alle 250 kt (palvelimen tuloskatto on 300 kt)
+VASTAUS_VAHINTAAN = 20_000
 AIKA_VAHINTAAN = 1_767_225_600   # 1.1.2026: tätä vanhempi seinäkello on varmasti väärä
 ISTUNTOJA = 60
 TUNTI = 3600
@@ -335,12 +341,19 @@ KUORMASYYT = ("mittari_ei_vastaa", "ei_laturin_tehoa", "tauko_kuorma", "pois_paa
               "ei_vaihevirtoja_vienti", "lasku", "nousu_odottaa", "nosto", "kasin_tauko", "aikataulu_hoitaa", "ei_laturia", "muu")
 OHJAAJASYYT = ("asetukset", "uusittu", "poistettu", "vanheni", "kaynnistys", "muu")
 YHTEYSSYYT = ("aikakatkaisu", "yhteysvirhe", "palvelinvirhe", "hylatty", "muu")
-KOMENTOLAJIT = ("virta", "kytkin", "switch", "light", "climate", "water_heater", "fan", "valve", "humidifier", "number", "select", "button", "muu")
-KOMENTOLAHTEET = ("kuorma", "aikataulu", "palvelin", "porssi")
+#: 🔴 Komennoista kirjataan ajalla vain latauksen ja kuormanhallinnan tekniset: laturin virta ja laturin kytkin. «kayttaja» = kaikki muu sillan kautta tullut
+#: (valo, kytkin, lämpö, media, lukko, kamera): niistä vain epäonnistuneiden tuntisumma ilman laitetta ja lajia, koska onnistunut komento kertoo, milloin kotona ollaan.
+KOMENTOLAJIT = ("virta", "kytkin", "muu")
+KOMENTOLAHTEET = ("kuorma", "aikataulu", "palvelin", "kayttaja")
 TULOKSET = ("ok", "virhe", "suojattu")
+#: 🔴 Hallintatehtävistä kirjataan VAIN nämä tekniset (kuorma, lataus, pörssi, lisäosan päivitys). Jokainen muu nimi (hälytin, läsnäolo, kamera, musiikki, kaiutin,
+#: käyttäjät, …) kertoisi, mitä kotona tehdään ja milloin, joten sitä ei kirjata lainkaan. Uusi hallintatoiminto on oletuksena pois: se pitää lisätä tähän ja
+#: palvelimen kotiloki.js:ään erikseen (tests/test_kotiloki.py käy koko HALLINTA_TOIMINNOT-luettelon läpi).
+HALLINTA_KIRJATAAN = ("kuorma_hallinta", "kuorma_hallinta_poista", "kuorma_hallinta_tila", "lataus_aikataulu", "lataus_aikataulu_poista", "lataus_aikataulu_tila",
+                      "alylataus_aseta", "porssi_saannot", "porssi_tila", "itsepaivita", "itsepaivita_palauta")
 VIIVELUOKAT = ("alle_50", "50_100", "100_200", "yli_200")
 HAVIKKILUOKAT = ("0", "alle_1", "1_5", "5_20", "yli_20")
-ANTENNILIPUT = ("este", "kuumuus", "paivitys", "moottori", "masto", "hidas_kaapeli", "sijainti", "pysakoity", "lammitys", "verkkovierailu")
+ANTENNILIPUT = ("este", "kuumuus", "paivitys", "moottori", "masto", "hidas_kaapeli", "pysakoity", "lammitys", "verkkovierailu", "lepotila")
 KERUUT = ("alkoi", "loki_ei_luettavissa", "loki_tiedostosta", "loki_muistista", "levy_taynna", "levy_toimii", "puskuri_vioittunut", "rajattu")
 A, W = _luku(0, 1000), _luku(-200_000, 200_000, 0)
 AIKA = _luku(0, 4_102_444_800, 0)
@@ -350,16 +363,16 @@ KENTAT = {
              "taso": (_joukosta(*TASOT), True), "n": (_luku(1, 10_000_000, 0), True), "eka": (AIKA, True), "vika": (AIKA, True)},
     "ha": {"mika": (_joukosta("kaynnistys", "pysahdys"), True), "siisti": (_tosi, False)},
     "laite": {"laite": (_laite, True), "mika": (_joukosta("katosi", "palasi"), True), "lk": (_joukosta(*LAITELUOKAT), True), "verkko": (_tosi, False), "alussa": (_tosi, False)},
+    # Tiivis: asetus vain kun se eroaa rajasta, kytkin vain kun se on pois, palvelin vain kun se ei kuulu. n, ala_a ja yla_a = samaan riviin yhdistetyt muutokset.
     "kuorma": {"laturi": (_laite, False), "syy": (_joukosta(*KUORMASYYT), True), "raja_a": (A, False), "asetus_a": (A, False), "kytkin": (_tosi, False),
                "laturi_a": (_lista(A, 3), False), "laturi_w": (W, False), "mittari_a": (_lista(_luku(-1000, 1000), 3), False), "mittari_w": (W, False),
-               "muu_a": (A, False), "vapaa_a": (_luku(-1000, 1000), False), "vaihe": (_luku(1, 3, 0), False), "ika_s": (_luku(0, 10_000_000, 0), False),
-               "sulake_a": (A, False), "vara_a": (A, False), "palvelin": (_joukosta("kuuluu", "poissa", "palasi"), False), "katto_a": (A, False)},
+               "muu_a": (A, False), "vaihe": (_luku(1, 3, 0), False), "ika_s": (_luku(0, 10_000_000, 0), False), "palvelin": (_joukosta("kuuluu", "poissa", "palasi"), False),
+               "n": (_luku(1, 100_000, 0), False), "ala_a": (A, False), "yla_a": (A, False)},
     "ohjaaja": {"laturi": (_laite, False), "kuka": (_joukosta("koti"), True), "mika": (_joukosta("alkoi", "loppui"), True), "syy": (_joukosta(*OHJAAJASYYT), True),
-                "versio": (_luku(0, 10**12, 0), False)},
+                "versio": (_luku(0, 10**12, 0), False), "sulake_a": (A, False), "vara_a": (A, False), "katto_a": (A, False)},
     "komento": {"lahde": (_joukosta(*KOMENTOLAHTEET), True), "laji": (_joukosta(*KOMENTOLAJIT), True), "arvo": (lambda x: x if x in ("on", "off") else A(x), False),
                 "tulos": (_joukosta(*TULOKSET), True), "laite": (_laite, False), "n": (_luku(1, 100_000, 0), False)},
-    "hallinta": {"toiminto": (lambda x: x if isinstance(x, str) and DOMAIN.match(x) else _joukosta()(x), True), "ok": (_tosi, True), "ms": (_luku(0, 3_600_000, 0), False),
-                 "n": (_luku(1, 100_000, 0), False)},
+    "hallinta": {"toiminto": (_joukosta(*HALLINTA_KIRJATAAN), True), "ok": (_tosi, True), "ms": (_luku(0, 3_600_000, 0), False), "n": (_luku(1, 100_000, 0), False)},
     "lataus": {"mika": (_joukosta("asetettu", "poistettu"), True), "jaksoja": (_luku(0, 500, 0), False), "versio": (_luku(0, 10**12, 0), False)},
     "porssi": {"mika": (_joukosta("saannot", "ohjaus"), True), "saantoja": (_luku(0, 500, 0), False), "toimia": (_luku(0, 500, 0), False), "versio": (_luku(0, 10**12, 0), False)},
     "yhteys": {"mika": (_joukosta("poikki", "palasi"), True), "syy": (_joukosta(*YHTEYSSYYT), False), "kesto_s": (_luku(0, 10**8, 0), False)},
@@ -368,7 +381,13 @@ KENTAT = {
                 "liput": (lambda x: sorted({_joukosta(*ANTENNILIPUT)(y) for y in (x if isinstance(x, (list, tuple)) else [None])}), False)},
     "keruu": {"mika": (_joukosta(*KERUUT), True), "tavua": (_luku(0, 10**12, 0), False)},
 }
-YHTEISET = ("l", "t", "k", "i", "n_")
+YHTEISET = ("l", "t", "k", "i", "n_", "m_")
+#: Lajikohtainen kiintiö tavuina: vilkas laji (kuorma, loki) pudottaa vain OMIA vanhimpia rivejään, ei katkoja. Summa on alle MAX_TAVUA.
+KIINTIOT = {"kuorma": 180_000, "loki": 70_000, "laite": 45_000, "komento": 30_000, "netti": 25_000, "antenni": 25_000, "yhteys": 20_000, "ha": 10_000, "ohjaaja": 10_000,
+            "hallinta": 10_000, "porssi": 10_000, "lataus": 5_000, "keruu": 5_000}
+#: Nämä lajit ovat syy kirjoittaa levylle aiemmin (TARKEA_S): katkot ja käynnistykset ovat juuri se, mitä sähkökatkon jälkeen halutaan nähdä.
+TARKEAT = frozenset({"netti", "yhteys", "ha", "laite", "ohjaaja"})
+SARJA = re.compile(r"^[0-9a-f]{8}$")
 
 
 def puhdas(e):
@@ -378,7 +397,7 @@ def puhdas(e):
     ulos = {"l": e["l"]}
     try:
         ulos["t"] = AIKA(e.get("t"))
-        for a in ("k", "i", "n_"):
+        for a in ("k", "i", "n_", "m_"):
             if e.get(a) is not None:
                 ulos[a] = _luku(0, 10**12, 1 if a == "k" else 0)(e[a])
     except (ValueError, TypeError):
@@ -393,59 +412,140 @@ def puhdas(e):
         except (ValueError, TypeError):
             if pakko:
                 return None
+    if ulos["l"] == "komento" and ulos["lahde"] == "kayttaja":
+        # 🔴 Käyttäjän komennosta ei jää laitetta, lajia, arvoa, onnistumista eikä tarkkaa aikaa: vain epäonnistuneiden määrä tasatunnille.
+        if ulos["tulos"] == "ok" or ulos["t"] % TUNTI or ulos.get("k") is not None:
+            return None
+        ulos["laji"] = "muu"
+        ulos.pop("laite", None)
+        ulos.pop("arvo", None)
     return ulos
 
 
+def uusi_sarja():
+    """Puskurin satunnainen sarjatunnus. Tapahtuman tunniste alkaa sillä: tyhjästä alkava puskuri (vioittunut tiedosto, uusi valinta) ei koskaan käytä
+    uudelleen tunnisteita, joilla palvelimella on jo rivejä."""
+    return os.urandom(4).hex()
+
+
+def summaa(osumat):
+    """Luokitellut lokirivit [(aika, lahde, luokka, taso[, maara])] → tuntisummat [(tunti, lahde, luokka, taso, maara, eka, vika)]. Puhdas ja ajetaan säikeessä:
+    tapahtumasilmukkaan jää vain yksi päivitys avainta kohti."""
+    s = {}
+    for o in osumat or ():
+        t, la, lu, ta = o[:4]
+        maara = o[4] if len(o) > 4 else 1
+        if not isinstance(t, (int, float)) or isinstance(t, bool) or t != t:
+            continue
+        avain = (int(t // TUNTI) * TUNTI, la, lu, ta)
+        v = s.get(avain)
+        if v is None:
+            s[avain] = [maara, int(t), int(t)]
+        else:
+            v[0] += maara
+            v[1], v[2] = min(v[1], int(t)), max(v[2], int(t))
+    return [(*a, *v) for a, v in sorted(s.items(), key=lambda x: x[0][0])]
+
+
 class Rengas:
-    """Rengaspuskuri: tapahtumat aikajärjestyksessä, kova katto (ikä, tavut, rivit). Puhdas: kello annetaan. Levy on `tiedosto`-funktioissa."""
+    """Rengaspuskuri: tapahtumat lisäysjärjestyksessä, kova katto (ikä, tavut, rivit, lajin kiintiö). Puhdas: kello annetaan. Levy on `tiedosto`-funktioissa.
+    🐢 Jokainen lisäys ja päivitys on vakioaikainen: summarivit löytyvät hakemistosta avaimella, eikä yhtään riviä etsitä käymällä puskuria läpi."""
 
     def __init__(self):
         self.rivit = []
         self.tavua = 0
-        self.nro = 0                 # kasvava järjestysnumero: tapahtuman pysyvä tunniste yhdessä istunnon kanssa
+        self.lajit = {}              # laji → tavua
+        self.sarja = uusi_sarja()
+        self.nro = 0                 # kasvava järjestysnumero: tapahtuman pysyvä tunniste yhdessä sarjan ja istunnon kanssa
+        self.muutos = 0              # kasvava muutosnumero: palvelin pyytää vain rivit, joiden `m_` on sen viimeksi näkemää suurempi
         self.istunto = 0             # käynnistyskerta
         self.istunnot = {}           # istunto → {"E": oikea aika − laskuri | None, "W": seinäkello − laskuri viimeksi}
         self.muuttunut = False
+        self.tarkea = False          # viime kirjoituksen jälkeen on tullut katko tai käynnistys
         self.pudotettu = 0
-        self._tunnit = {}            # (tunti, lahde, luokka, taso) → tapahtuma (päivitetään paikallaan)
+        self.merkinta = None         # Home Assistantin merkintä, jonka vastaus kytki keruun (kotiloki_ha.py)
+        self._summat = {}            # avain → summarivi (lokin tuntisumma, käyttäjän epäonnistuneet komennot)
         self._viime = {}             # yhdistettävien tapahtumien viimeisin (komento, hallinta)
+        self._elossa = set()         # puskurissa olevien rivien n_
         self.lukija = {}
 
     # ── levy ──
     def talteen(self):
-        return {"versio": VERSIO, "nro": self.nro, "istunto": self.istunto, "istunnot": {str(k): v for k, v in self.istunnot.items()}, "lukija": self.lukija,
-                "rivit": self.rivit}
+        return {"versio": VERSIO, "sarja": self.sarja, "nro": self.nro, "muutos": self.muutos, "istunto": self.istunto,
+                "istunnot": {str(k): v for k, v in self.istunnot.items()}, "lukija": self.lukija, "merkinta": self.merkinta, "rivit": self.rivit}
 
     def palauta(self, d, nyt):
-        """Levyltä. Kelvoton sisältö → tyhjä puskuri ja merkintä. Uusi käynnistyskerta alkaa aina."""
-        ehja = isinstance(d, dict) and d.get("versio") == VERSIO and isinstance(d.get("rivit"), list)
+        """Levyltä. Kelvoton sisältö → tyhjä puskuri UUDELLA sarjalla ja merkintä. Uusi käynnistyskerta alkaa aina."""
+        ehja = isinstance(d, dict) and d.get("versio") == VERSIO and isinstance(d.get("rivit"), list) and isinstance(d.get("sarja"), str) and bool(SARJA.match(d["sarja"]))
         if ehja:
+            self.sarja = d["sarja"]
             self.nro = d["nro"] if isinstance(d.get("nro"), int) else 0
+            self.muutos = d["muutos"] if isinstance(d.get("muutos"), int) else 0
             self.istunto = d["istunto"] if isinstance(d.get("istunto"), int) else 0
+            self.merkinta = d["merkinta"] if isinstance(d.get("merkinta"), str) and len(d["merkinta"]) <= 64 else None
             for k, v in (d.get("istunnot") or {}).items() if isinstance(d.get("istunnot"), dict) else ():
                 if str(k).isdigit() and isinstance(v, dict):
                     self.istunnot[int(k)] = {"E": v.get("E") if isinstance(v.get("E"), (int, float)) else None, "W": v.get("W") if isinstance(v.get("W"), (int, float)) else None}
             self.lukija = d.get("lukija") if isinstance(d.get("lukija"), dict) else {}
             for r in d["rivit"]:
                 p = puhdas(r)
-                if p is not None:
-                    self.rivit.append(p)
-                    self.tavua += _koko(p)
-            self.nro = max([self.nro] + [int(r.get("n_", 0)) for r in self.rivit])
+                if p is None or "n_" not in p or p["n_"] in self._elossa:
+                    continue
+                p.setdefault("m_", 0)
+                self._sisaan(p)
+            self.nro = max([self.nro] + [r["n_"] for r in self.rivit])
+            self.muutos = max([self.muutos] + [r["m_"] for r in self.rivit])
         self.istunto += 1
         self.istunnot[self.istunto] = {"E": None, "W": None}
         if d is not None and not ehja:
             self.lisaa({"l": "keruu", "mika": "puskuri_vioittunut"}, nyt, 0.0)
         self._karsi(nyt)
 
+    @staticmethod
+    def _summa_avain(p):
+        if p["l"] == "loki":
+            return ("loki", p["t"], p["lahde"], p["luokka"], p["taso"])
+        if p["l"] == "komento" and p["lahde"] == "kayttaja":
+            return ("kayttaja", p["t"], p["tulos"])
+        return None
+
+    def _sisaan(self, p):
+        koko = _koko(p)
+        self.rivit.append(p)
+        self.tavua += koko
+        self.lajit[p["l"]] = self.lajit.get(p["l"], 0) + koko
+        self._elossa.add(p["n_"])
+        a = self._summa_avain(p)
+        if a is not None:
+            self._summat[a] = p
+
+    def _ulos(self, p):
+        """Kirjanpito riville, joka on juuri poistettu listasta."""
+        koko = _koko(p)
+        self.tavua -= koko
+        self.lajit[p["l"]] = self.lajit.get(p["l"], 0) - koko
+        self._elossa.discard(p["n_"])
+        a = self._summa_avain(p)
+        if a is not None and self._summat.get(a) is p:
+            del self._summat[a]
+        self.pudotettu += 1
+        self.muuttunut = True
+
     # ── kello ──
     def palvelimen_aika(self, oikea, laskuri):
         """Palvelimen kello kuultiin: tämän käynnistyskerran oikea aika = laskuri + E."""
         if isinstance(oikea, (int, float)) and oikea > AIKA_VAHINTAAN:
             s = self.istunnot.setdefault(self.istunto, {"E": None, "W": None})
-            if s["E"] is None or abs(s["E"] - (oikea - laskuri)) > 2:
+            eka = s["E"] is None
+            if eka or abs(s["E"] - (oikea - laskuri)) > 2:
                 s["E"] = oikea - laskuri
                 self.muuttunut = True
+            if eka:
+                # Tämän käynnistyskerran jo lähetetyt rivit olivat varmistamattomalla ajalla: ne lähtevät uudestaan oikealla.
+                for r in self.rivit:
+                    if r.get("i") == self.istunto and r.get("k") is not None:
+                        self.muutos += 1
+                        r["m_"] = self.muutos
 
     def oikea_aika(self, e):
         """→ (aika, lähde): «palvelin» = laskettu palvelimen kellosta, «laite» = kodin oma kello (varmistamaton)."""
@@ -460,27 +560,49 @@ class Rengas:
     # ── lisäys ──
     def lisaa(self, e, nyt, laskuri):
         """Uusi tapahtuma (aika `nyt`, ellei `t` ole annettu). Palauttaa tallennetun tapahtuman tai None (hylätty)."""
-        p = puhdas({**e, "t": e.get("t", nyt), "k": laskuri if "t" not in e else None, "i": self.istunto, "n_": self.nro + 1})
+        p = puhdas({**e, "t": e.get("t", nyt), "k": laskuri if "t" not in e else None, "i": self.istunto, "n_": self.nro + 1, "m_": self.muutos + 1})
         if p is None:
             return None
         self.nro += 1
+        self.muutos += 1
         s = self.istunnot.setdefault(self.istunto, {"E": None, "W": None})
         if "t" not in e:
             s["W"] = nyt - laskuri
-        self.rivit.append(p)
-        self.tavua += _koko(p)
+        self._sisaan(p)
         self.muuttunut = True
+        if p["l"] in TARKEAT:
+            self.tarkea = True
+        # Lajin kiintiö: laji pudottaa omia vanhimpiaan. Vanhin on lähellä alkua, joten haku on lyhyt.
+        katto = KIINTIOT.get(p["l"], 5_000)
+        while self.lajit.get(p["l"], 0) > katto:
+            i = next((j for j, r in enumerate(self.rivit) if r["l"] == p["l"]), None)
+            if i is None or self.rivit[i] is p:
+                break
+            self._ulos(self.rivit.pop(i))
         self._karsi(nyt)
         return p
+
+    def paivita(self, r, muutokset):
+        """Puskurissa olevan rivin kentät paikallaan (määrä kasvaa, vaihteluväli levenee). Rivi lähtee palvelimelle uudestaan. False = rivi on jo pudonnut."""
+        if r is None or r.get("n_") not in self._elossa:
+            return False
+        uusi = puhdas({**r, **muutokset})
+        if uusi is None:
+            return False
+        vanha = _koko(r)
+        self.muutos += 1
+        r.update(uusi)
+        r["m_"] = self.muutos
+        ero = _koko(r) - vanha
+        self.tavua += ero
+        self.lajit[r["l"]] = self.lajit.get(r["l"], 0) + ero
+        self.muuttunut = True
+        return True
 
     def toista(self, avain, e, nyt, laskuri, vali_s=300):
         """Sama tapahtuma uudestaan `vali_s` sisällä kasvattaa määrää `n` eikä tee uutta riviä (komennot, hallintatehtävät)."""
         v = self._viime.get(avain)
-        if v is not None and any(x is v[0] for x in self.rivit[-200:]) and nyt - v[1] <= vali_s and 0 <= nyt - v[1]:
-            vanha = _koko(v[0])
-            v[0]["n"] = int(v[0].get("n", 1)) + 1
-            self.tavua += _koko(v[0]) - vanha
-            self.muuttunut = True
+        if v is not None and 0 <= nyt - v[1] <= vali_s and self.paivita(v[0], {"n": int(v[0].get("n", 1)) + 1}):
             return v[0]
         p = self.lisaa(e, nyt, laskuri)
         if p is not None:
@@ -489,74 +611,80 @@ class Rengas:
                 self._viime.pop(next(iter(self._viime)))
         return p
 
-    def loki(self, osumat, nyt, laskuri):
-        """Luokitellut lokirivit [(aika, lahde, luokka, taso[, maara])] tuntisummiksi. Sama tunti ja luokka päivittyy samalle riville."""
-        for o in osumat or ():
-            t, la, lu, ta = o[:4]
-            maara = o[4] if len(o) > 4 else 1
-            if not isinstance(t, (int, float)) or t != t:
-                continue
-            tunti = int(t // TUNTI) * TUNTI
-            avain = (tunti, la, lu, ta)
-            r = self._tunnit.get(avain)
-            if r is None or r not in self.rivit:
-                r = next((x for x in self.rivit if x["l"] == "loki" and x["t"] == tunti and (x["lahde"], x["luokka"], x["taso"]) == (la, lu, ta)), None)
-            if r is None:
-                r = self.lisaa({"l": "loki", "t": tunti, "lahde": la, "luokka": lu, "taso": ta, "n": maara, "eka": int(t), "vika": int(t)}, nyt, laskuri)
-                if r is None:
-                    continue
-            else:
-                vanha = _koko(r)
-                r["n"] = min(int(r["n"]) + maara, 10_000_000)
-                r["eka"], r["vika"] = min(r["eka"], int(t)), max(r["vika"], int(t))
-                self.tavua += _koko(r) - vanha
-                self.muuttunut = True
-            self._tunnit[avain] = r
-        if len(self._tunnit) > 2000:
-            self._tunnit.clear()
+    def _summaan(self, avain, pohja, maara, eka, vika, nyt, laskuri):
+        r = self._summat.get(avain)
+        if r is None:
+            return self.lisaa({**pohja, "n": maara, **({"eka": eka, "vika": vika} if eka is not None else {})}, nyt, laskuri)
+        m = {"n": min(int(r.get("n", 1)) + maara, 10_000_000 if r["l"] == "loki" else 100_000)}
+        if eka is not None:
+            m["eka"], m["vika"] = min(r["eka"], eka), max(r["vika"], vika)
+        self.paivita(r, m)
+        return r
+
+    def loki(self, summat, nyt, laskuri):
+        """Tuntisummat (`summaa`) puskuriin: sama tunti, lähde, luokka ja taso päivittyy samalle riville. Yksi hakemistohaku summaa kohti."""
+        if summat and len(summat[0]) < 7:
+            summat = summaa(summat)
+        for tunti, la, lu, ta, maara, eka, vika in (summat or ())[-SUMMIA_KERRALLA:]:
+            self._summaan(("loki", tunti, la, lu, ta), {"l": "loki", "t": tunti, "lahde": la, "luokka": lu, "taso": ta}, maara, eka, vika, nyt, laskuri)
+
+    def kayttajakomento(self, tulos, nyt, laskuri):
+        """Sillan kautta tullut muu kuin latauksen komento epäonnistui: tuntisumma ilman laitetta, lajia ja tarkkaa aikaa. Onnistunutta ei kirjata."""
+        if tulos not in ("virhe", "suojattu") or not isinstance(nyt, (int, float)):
+            return None
+        tunti = int(nyt // TUNTI) * TUNTI
+        return self._summaan(("kayttaja", tunti, tulos), {"l": "komento", "t": tunti, "lahde": "kayttaja", "laji": "muu", "tulos": tulos}, 1, None, None, nyt, laskuri)
 
     def _karsi(self, nyt):
-        ennen = len(self.rivit)
+        k = 0
         if isinstance(nyt, (int, float)) and nyt > AIKA_VAHINTAAN:
-            # Ikä lasketaan vain, kun oma kello on uskottava: väärä kello ei saa tyhjentää puskuria.
+            # Ikä lasketaan vain, kun oma kello on uskottava: väärä kello ei saa tyhjentää puskuria. Rivit ovat lisäysjärjestyksessä, joten vanhat ovat alussa.
             raja = nyt - SAILYY_S
-            if self.rivit and self.oikea_aika(self.rivit[0])[0] < raja:
-                self.rivit = [r for r in self.rivit if self.oikea_aika(r)[0] >= raja]
-                self.tavua = sum(_koko(r) for r in self.rivit)
-        while self.rivit and (self.tavua > MAX_TAVUA or len(self.rivit) > MAX_RIVEJA):
-            self.tavua -= _koko(self.rivit.pop(0))
-        if len(self.rivit) != ennen:
-            self.pudotettu += ennen - len(self.rivit)
-            self.muuttunut = True
+            while k < len(self.rivit) and self.oikea_aika(self.rivit[k])[0] < raja:
+                k += 1
+        tavua = self.tavua - sum(_koko(r) for r in self.rivit[:k])
+        while k < len(self.rivit) and (tavua > MAX_TAVUA or len(self.rivit) - k > MAX_RIVEJA):
+            tavua -= _koko(self.rivit[k])
+            k += 1
+        if k:
+            pois = self.rivit[:k]
+            del self.rivit[:k]
+            for r in pois:
+                self._ulos(r)
             elossa = {r.get("i") for r in self.rivit} | {self.istunto}
             for i in [i for i in self.istunnot if i not in elossa]:
                 del self.istunnot[i]
 
     # ── tulos ──
-    def raportti(self, nyt, alku=None, loppu=None):
-        """Palvelimelle: tapahtumat oikealla ajalla aikajärjestyksessä. Liian suuri tulos → uusimmat, `katkaistu`."""
+    def raportti(self, nyt, tiedot=None):
+        """Palvelimelle yksi sivu: rivit, jotka ovat muuttuneet palvelimen viimeksi näkemän kohdan jälkeen, vanhin muutos ensin, enintään VASTAUS_TAVUA.
+        `tiedot` = {sarja, kohta, tavua?}. Eri sarja (puskuri on alkanut alusta) tai puuttuva kohta → alusta. `jatkuu` = lisää on, pyydä uudestaan `kohta`sta."""
         self._karsi(nyt)
-        ulos = []
-        for r in self.rivit:
-            t, kello = self.oikea_aika(r)
-            if (isinstance(alku, (int, float)) and t < alku) or (isinstance(loppu, (int, float)) and t > loppu):
-                continue
-            e = {a: v for a, v in r.items() if a not in ("k", "i", "n_")}
-            if r["l"] != "loki":
-                e["t"] = int(round(t))
-            e["id"] = f"{r.get('i', 0)}-{r.get('n_', 0)}"
-            if kello != "palvelin" and r["l"] != "loki":
-                e["kello"] = "laite"
+        t = tiedot if isinstance(tiedot, dict) else {}
+        kohta = t["kohta"] if t.get("sarja") == self.sarja and isinstance(t.get("kohta"), int) and not isinstance(t.get("kohta"), bool) and 0 <= t["kohta"] <= self.muutos else 0
+        katto = t.get("tavua")
+        katto = max(VASTAUS_VAHINTAAN, min(VASTAUS_TAVUA, int(katto))) if isinstance(katto, (int, float)) and not isinstance(katto, bool) and katto == katto else VASTAUS_TAVUA
+        uudet = sorted((r for r in self.rivit if r["m_"] > kohta), key=lambda r: r["m_"])
+        ulos, tavua, jatkuu = [], 0, False
+        for r in uudet:
+            aika, kello = self.oikea_aika(r)
+            e = {a: v for a, v in r.items() if a not in ("k", "i", "n_", "m_")}
+            if r["l"] != "loki" and r.get("lahde") != "kayttaja":       # summarivin aika on tasatunti
+                e["t"] = int(round(aika))
+                if kello != "palvelin":
+                    e["kello"] = "laite"
+            e["id"] = f"{self.sarja}-{r.get('i', 0)}-{r['n_']}"
+            koko = _koko(e) + 1
+            if ulos and (tavua + koko > katto or len(ulos) >= VASTAUS_RIVEJA):
+                jatkuu = True
+                break
             ulos.append(e)
-        ulos.sort(key=lambda x: (x["t"], x["id"]))
-        katkaistu = False
-        if len(ulos) > VASTAUS_RIVEJA:
-            ulos, katkaistu = ulos[-VASTAUS_RIVEJA:], True
-        while ulos and sum(_koko(x) for x in ulos) > VASTAUS_TAVUA:
-            ulos, katkaistu = ulos[max(1, len(ulos) // 10):], True
+            tavua += koko
+            kohta = r["m_"]
         s = self.istunnot.get(self.istunto) or {}
-        return {"versio": VERSIO, "tapahtumat": ulos, "katkaistu": katkaistu, "riveja": len(self.rivit), "tavua": self.tavua, "pudotettu": self.pudotettu,
-                "vanhin": int(self.oikea_aika(self.rivit[0])[0]) if self.rivit else None, "kello_varmistettu": s.get("E") is not None, "sailyy_s": SAILYY_S}
+        return {"versio": VERSIO, "sarja": self.sarja, "kohta": kohta if jatkuu or ulos else self.muutos, "jatkuu": jatkuu, "tapahtumat": ulos, "riveja": len(self.rivit),
+                "tavua": self.tavua, "pudotettu": self.pudotettu, "vanhin": int(self.oikea_aika(self.rivit[0])[0]) if self.rivit else None,
+                "kello_varmistettu": s.get("E") is not None, "sailyy_s": SAILYY_S}
 
 
 def _koko(e):
@@ -564,21 +692,22 @@ def _koko(e):
 
 
 def kirjoita(polku, rengas):
-    """Puskuri levylle kerralla (väliaikainen tiedosto ja vaihto). Levy täynnä tai muu virhe → False, puskuri jää muistiin. Ei heitä."""
+    """Puskuri levylle kerralla (väliaikainen tiedosto ja vaihto). Levy täynnä tai muu virhe → 0, puskuri jää muistiin. Ei heitä. → kirjoitetut tavut."""
     tmp = polku + ".tmp"
     try:
         with open(tmp, "w", encoding="utf-8") as f:
             json.dump(rengas.talteen(), f, separators=(",", ":"), ensure_ascii=False)
             f.flush()
             os.fsync(f.fileno())
+            koko = f.tell()
         os.replace(tmp, polku)
-        return True
-    except (OSError, ValueError, TypeError):
+        return max(koko, 1)
+    except (OSError, ValueError, TypeError, RuntimeError):
         try:
             os.remove(tmp)
         except OSError:
             pass
-        return False
+        return 0
 
 
 def lue(polku):
@@ -592,12 +721,44 @@ def lue(polku):
         return False
 
 
+def avaa(polku, nyt):
+    """Levyn puskuri valmiiksi Renkaaksi (ajetaan säikeessä: megatavun jäsennys ei kuulu tapahtumasilmukkaan). None = tiedostoa ei ole = valintaa ei ole tehty."""
+    d = lue(polku)
+    if d is None:
+        return None
+    r = Rengas()
+    r.palauta(d if isinstance(d, dict) else {}, nyt)
+    return r
+
+
 def poista(polku):
     for p in (polku, polku + ".tmp"):
         try:
             os.remove(p)
         except OSError:
             pass
+
+
+class Levy:
+    """💾 Levykirjoitusten vuorokausibudjetti (SD-kortti). Tavallisesti KIRJOITUS_S välein, katkon tai käynnistyksen jälkeen jo TARKEA_S päästä,
+    mutta yhteensä enintään LEVY_VRK_TAVUA vuorokaudessa. Puhdas: laskuri annetaan."""
+
+    def __init__(self):
+        self.kirjoitukset = []       # [(laskuri, tavua)]
+        self.viime = -1e12
+
+    def vrk(self, laskuri):
+        self.kirjoitukset = [x for x in self.kirjoitukset if laskuri - x[0] < 86400]
+        return sum(x[1] for x in self.kirjoitukset)
+
+    def saako(self, laskuri, arvio, tarkea):
+        if self.vrk(laskuri) + arvio > LEVY_VRK_TAVUA:
+            return False
+        return laskuri - self.viime >= (TARKEA_S if tarkea else KIRJOITUS_S)
+
+    def kirjattu(self, laskuri, tavua):
+        self.viime = laskuri
+        self.kirjoitukset.append((laskuri, tavua))
 
 
 # ── Lupa (sillan vastauksen `kotiloki`) ──
@@ -635,14 +796,27 @@ class Lupa:
 
 
 # ── Kuormanhallinnan jälki ──
-def kuormajalki(r, lukemat, asetus_a, kytkin_paalla, katto_a=None):
-    """Kuormanhallinnan yhden laturin tila → tapahtuman kentät. `r` = KuormaHallinta.a[eid], `lukemat` = {"mittari": [(arvo, ika)], "laturi": [(arvo, ika)]}.
-    Laturin OMA lukema on mukana sellaisenaan: jos se on selvästi pienempi kuin asetettu virta, laturin mittaukseksi on valittu väärä anturi (2.1.2027)."""
+KATKOLUOKKA = frozenset({"mittari_ei_vastaa", "virta_tuntematon", "ei_laturin_tehoa"})
+TAUKOLUOKKA = frozenset({"tauko_kuorma", "pois_paalta", "paluu_tauolla", "kasin_tauko", "aikataulu_hoitaa", "ei_laturia"})
+KUORMA_PURSKE, KUORMA_TAYTTO_S, LASKU_A = 12, 2700, 3
+
+
+def kuormajalki(r, lukemat, asetus_a, kytkin_paalla):
+    """Kuormanhallinnan yhden laturin tila → tapahtuman kentät TIIVIINÄ. `r` = KuormaHallinta.a[eid], `lukemat` = {"mittari": [(arvo, ika)], "laturi": [(arvo, ika)]}.
+    Laturin OMA lukema on mukana sellaisenaan: jos se on selvästi pienempi kuin asetettu virta, laturin mittaukseksi on valittu väärä anturi (2.1.2027).
+    Pois jätetään se, minkä voi päätellä: asetus, joka on sama kuin raja; kytkin, joka on päällä; palvelin, joka kuuluu; tuore mittarin ikä. Sulake ja vara ovat ohjaajan rivillä."""
     v = r.get("viimeisin") or {}
     syy = r.get("tila")
-    e = {"syy": syy if syy in KUORMASYYT else "muu", "raja_a": v.get("tavoite_a"), "asetus_a": asetus_a, "kytkin": kytkin_paalla if isinstance(kytkin_paalla, bool) else None,
-         "muu_a": v.get("muu_a"), "vapaa_a": v.get("vapaa_a"), "vaihe": v.get("rajaava_vaihe"), "ika_s": v.get("mittari_ika_s"),
-         "sulake_a": r.get("paasulake_a"), "vara_a": r.get("marginaali_a"), "katto_a": katto_a}
+    raja = v.get("tavoite_a")
+    e = {"syy": syy if syy in KUORMASYYT else "muu", "raja_a": raja, "muu_a": v.get("muu_a"), "vaihe": v.get("rajaava_vaihe")}
+    luku = lambda x: isinstance(x, (int, float)) and not isinstance(x, bool)  # noqa: E731
+    if luku(asetus_a) and not (luku(raja) and abs(asetus_a - raja) < 0.5):
+        e["asetus_a"] = asetus_a
+    if kytkin_paalla is False:
+        e["kytkin"] = False
+    ika = v.get("mittari_ika_s")
+    if luku(ika) and ika >= 30:
+        e["ika_s"] = ika
     arvot = lambda l: [x[0] if isinstance(x, (list, tuple)) and x else None for x in (l or [])]  # noqa: E731
     m, la = arvot(lukemat.get("mittari")), arvot(lukemat.get("laturi"))
     if r.get("mittari_laji") == "vaiheet":
@@ -654,14 +828,64 @@ def kuormajalki(r, lukemat, asetus_a, kytkin_paalla, katto_a=None):
     elif la:
         e["laturi_w"] = la[0]
     k = r.get("katko")
-    e["palvelin"] = "kuuluu" if not k else "poissa" if k.get("paluu") is None else "palasi"
+    if k:
+        e["palvelin"] = "poissa" if k.get("paluu") is None else "palasi"
     return e
 
 
 def kuorma_avain(e):
-    """Muutoskohta: syy, raja, asetus, kytkin, rajaava vaihe tai palvelimen tila vaihtui. Pelkkä muun kuorman heilunta ei ole muutos."""
+    """Muutoskohta: syy, raja, kytkin tai palvelimen tila vaihtui. Muun kuorman heilunta ja rajaavan vaiheen vaihtuminen eivät ole muutoksia."""
     f = lambda x: None if x is None else int(round(x))  # noqa: E731
-    return (e.get("syy"), f(e.get("raja_a")), f(e.get("asetus_a")), e.get("kytkin"), e.get("vaihe"), e.get("palvelin"))
+    return (e.get("syy"), f(e.get("raja_a")), e.get("kytkin", True), e.get("palvelin", "kuuluu"))
+
+
+def _syyluokka(syy):
+    return "katko" if syy in KATKOLUOKKA else "tauko" if syy in TAUKOLUOKKA else "saato"
+
+
+class Kuormatiivis:
+    """Kuormarivit harvaksi: rivi syntyy vain muutoskohdassa, ja rivejä saa syntyä laturia kohti KUORMA_PURSKE peräkkäin ja sen jälkeen yksi KUORMA_TAYTTO_S välein.
+    Kun vara on käytetty, muutos yhdistetään edelliseen riviin (`n` kasvaa, `ala_a`–`yla_a` kertoo rajan vaihteluvälin). Varoja on kolme, jottei yksi vie toisen tilaa:
+    «tila» (katko alkaa tai loppuu, tauko, palvelin katoaa tai palaa, kytkin), «lasku» (raja laskee vähintään LASKU_A) ja «saato» (kaikki muu).
+    Näin vilkkainkin laturi tekee viikossa enintään 3 × (KUORMA_PURSKE + 7 vrk / KUORMA_TAYTTO_S) = 708 riviä. Puhdas: laskuri annetaan."""
+
+    def __init__(self):
+        self.tila = {}
+
+    def unohda(self, avain):
+        self.tila.pop(avain, None)
+
+    def kirjaa(self, rengas, avain, laturi, e, nyt, laskuri):
+        """→ uusi rivi, yhdistetty rivi tai None (ei muutosta)."""
+        s = self.tila.get(avain)
+        k = kuorma_avain(e)
+        if s is not None and s["k"] == k:
+            return None
+        raja = k[1]
+        if s is None:
+            s = self.tila[avain] = {"k": None, "rivi": None, "vara": {x: [float(KUORMA_PURSKE), laskuri] for x in ("tila", "lasku", "saato")}, "odottaa": 0}
+            laji = "tila"
+        else:
+            ek = s["k"]
+            laji = ("tila" if _syyluokka(k[0]) != _syyluokka(ek[0]) or k[2] != ek[2] or k[3] != ek[3]
+                    else "lasku" if raja is not None and ek[1] is not None and raja <= ek[1] - LASKU_A else "saato")
+        s["k"] = k
+        vara = s["vara"][laji]
+        vara[0], vara[1] = min(float(KUORMA_PURSKE), vara[0] + max(0.0, laskuri - vara[1]) / KUORMA_TAYTTO_S), laskuri
+        if vara[0] >= 1:
+            vara[0] -= 1
+            lisa = {"n": s["odottaa"] + 1} if s["odottaa"] else {}
+            p = rengas.lisaa({"l": "kuorma", "laturi": laturi, **e, **lisa}, nyt, laskuri)
+            if p is not None:
+                s["rivi"], s["odottaa"] = p, 0
+            return p
+        r = s["rivi"]
+        rajat = [x for x in (r.get("ala_a"), r.get("yla_a"), r.get("raja_a"), raja) if isinstance(x, (int, float))] if r else []
+        m = {"n": int(r.get("n", 1)) + 1, **({"ala_a": min(rajat), "yla_a": max(rajat)} if rajat else {})} if r else {}
+        if r is not None and rengas.paivita(r, m):
+            return r
+        s["odottaa"] += 1           # rivi on jo pudonnut puskurista: muutos lasketaan seuraavaan
+        return None
 
 
 # ── Antenni (Starlink) ──
@@ -677,10 +901,14 @@ def havikkiluokka(pros):
     return "0" if pros < 0.05 else "alle_1" if pros < 1 else "1_5" if pros < 5 else "5_20" if pros < 20 else "yli_20"
 
 
-#: Starlink-integraation tunnisteen loppu → lippu. Sijaintia kertovia arvoja (suunta, korkeuskulma, koordinaatit) ei lueta.
-ANTENNI_BINAARIT = {"currently_obstructed": "este", "thermal_throttle": "kuumuus", "update": "paivitys", "update_pending": "paivitys", "motors_stuck": "moottori",
-                    "mast_near_vertical": "masto", "slow_ethernet": "hidas_kaapeli", "unexpected_location": "sijainti", "stowed": "pysakoity", "heating": "lammitys",
-                    "roaming": "verkkovierailu"}
+#: Starlink-integraation tunnisteen loppu → lippu. Tunniste on «<antennin id>_<key>» (homeassistant/components/starlink/entity.py); avaimet on tarkistettu
+#: Home Assistant 2026.2.3:n lähteestä (binary_sensor.py, switch.py). Sijaintia kertovia arvoja (azimuth, elevation, device_location, unexpected_location) ei lueta.
+ANTENNI_BINAARIT = {"currently_obstructed": "este", "thermal_throttle": "kuumuus", "update": "paivitys", "motors_stuck": "moottori", "mast_near_vertical": "masto",
+                    "slow_ethernet": "hidas_kaapeli", "heating": "lammitys", "roaming": "verkkovierailu", "power_save_idle": "lepotila"}
+#: Sama kytkimille (switch.py): antenni on pysäköity.
+ANTENNI_KYTKIMET = {"stowed": "pysakoity"}
+#: Mittarit (sensor.py): viive ms, hävikki prosentteina, viimeisin käynnistys aikaleimana.
+ANTENNI_MITTARIT = {"ping": "viive_ms", "ping_drop_rate": "havikki_pros", "last_boot_time": "kaynnistetty"}
 KAYNNISTYS_HYPPY_S = 120
 
 
@@ -753,7 +981,7 @@ def yhteyssyy(poikkeus) -> str:
 
 
 def ajot(rivit) -> list:
-    """Tallentimen recorder_runs [(alku, loppu, suljettu_vaarin)] → käynnistykset ja pysähdykset. Ajat ovat UTC:tä (aikavyöhykkeetön = UTC).
+    """Tallentimen recorder_runs [(alku, loppu, suljettu_vaarin)] → käynnistykset ja pysähdykset. Ajat ovat UTC:tä (aikavyöhykkeetön = UTC). Sarake on `closed_incorrect` (tarkistettu Home Assistant 2026.2.3:a vasten, tests_ha/test_kotiloki_ha.py).
     Väärin suljetun ajon loppu on hetki, jolloin Home Assistant seuraavan kerran käynnistyi ja huomasi asian: oikea pysähdys oli sitä ennen (`siisti: false`)."""
     def aika(x):
         if isinstance(x, datetime):

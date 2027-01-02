@@ -801,7 +801,9 @@ async def async_unload_entry(hass, entry):
 
 async def async_remove_entry(hass, entry):
     """Klevra poistettiin: kytkinten painallukset pois levyltä (ne kertovat, milloin kotona on oltu). Toinen Klevra-merkintä pitää ne."""
-    if [e for e in hass.config_entries.async_entries(DOMAIN) if e.entry_id != entry.entry_id]:
+    muita = bool([e for e in hass.config_entries.async_entries(DOMAIN) if e.entry_id != entry.entry_id])
+    await kotiloki_ha.merkinta_poistettu(hass, entry.entry_id, not muita)      # 🧾 tämän merkinnän kytkemä kotiloki loppuu ja puskuri poistetaan levyltä
+    if muita:
         return
     from . import kytkinyhteydet
 
@@ -1442,20 +1444,17 @@ class Klevrasilta:
             async def aja():
                 if edellinen is not None and not edellinen.done():
                     await asyncio.wait([edellinen], timeout=KOMENTOJONO_S)      # jumissa oleva laite ei pidätä seuraavaa loputtomiin
-                # 🧾 Kotilokiin vain sallittujen laitelajien komennot (ei mediaa, lukkoja, hälytintä): laji ja tulos, ei kenttiä.
-                loki = domain in kotiloki_ha.K.OHJATTAVAT or domain in ("number", "select", "button")
+                # 🧾 Kotilokiin ajalla vain laturin virta ja kytkin. Muusta komennosta ei jää mitään, paitsi epäonnistuneiden tuntisumma ilman laitetta.
+                arvo = puhdas.get("value") if nimi == "set_value" else "on" if nimi == "turn_on" else "off" if nimi == "turn_off" else None
                 try:
                     await kutsu(self.hass, domain, nimi, puhdas, virta_asetuksista=virta, blocking=True, context=konteksti)
-                    if loki:
-                        kotiloki_ha.komento(self.hass, "palvelin", domain, None, "ok", entiteetti)
+                    kotiloki_ha.siltakomento(self.hass, entiteetti, arvo, "ok")
                 except SuojattuVirhe:
                     _LOGGER.warning("Klevra: %s / %s hylattiin (laite_suojattu), ohitetaan", palvelu, entiteetti)
-                    if loki:
-                        kotiloki_ha.komento(self.hass, "palvelin", domain, None, "suojattu", entiteetti)
+                    kotiloki_ha.siltakomento(self.hass, entiteetti, arvo, "suojattu")
                 except Exception as e:  # noqa: BLE001 – laitteen virhe ei saa pysäyttää siltaa
                     _LOGGER.error("Klevra: komennon suoritus epaonnistui: %s", e)
-                    if loki:
-                        kotiloki_ha.komento(self.hass, "palvelin", domain, None, "virhe", entiteetti)
+                    kotiloki_ha.siltakomento(self.hass, entiteetti, arvo, "virhe")
                 finally:
                     if jono.get(entiteetti) is tyo:
                         jono.pop(entiteetti, None)
@@ -1685,7 +1684,7 @@ class Klevrasilta:
             _LOGGER.exception("kuormanhallinnan yhteystieto ei päivittynyt")
         await self._laturivahti(data)
         await self._nettinopeus(data)
-        await kotiloki_ha.vastaus(self.hass, data)   # 🧾 omistajan valinta: true = kerää, false = pois ja puskuri pois, puuttuva = ei tiedetä
+        await kotiloki_ha.vastaus(self.hass, data, getattr(self.entry, "entry_id", None))   # 🧾 omistajan valinta: true = kerää, false = pois ja puskuri pois, puuttuva = ei tiedetä
         self._mittarit_pois(data)
         try:
             from .spotify import aseta_kytkin
@@ -1896,7 +1895,7 @@ class Klevrasilta:
                 if vastaus.status == 401:
                     self.merkitse_tunnus(False)
                     self._kuorma_hylatty()
-                    kotiloki_ha.yhteys(self.hass, syy="hylatty")
+                    await kotiloki_ha.hylatty(self.hass, getattr(self.entry, "entry_id", None))      # 🧾 tunnus hylätty: keruu loppuu ja puskuri poistetaan
                     self._ilmoitukset_valmis(ilmoitukset, False)
                     await asyncio.sleep(VIRHE_KATTO_S)
                     continue
