@@ -402,6 +402,14 @@ async def _kaynnista_merkinta(hass, entry):
     huonelammitys = HuonelammitysHallinta(hass)
     await huonelammitys.lataa()
     hass.data[HUONELAMMITYS_AVAIN] = huonelammitys
+    # 🌡️ Huonetermostaatti, vaihe 2 (huonetermostaatti_ha.py): huoneen rajoitus releellä. Tyhjä, kunnes käyttäjä kytkee huoneen ja hyväksyy.
+    #    Lämpöpiirien ja vaiheen 1 jälkeen: se lukee kummankin tallen (sama rele ei kelpaa kahdelle, huoneen tavoite on yksi).
+    from .huonetermostaatti import AVAIN as HUONETERMOSTAATTI_AVAIN
+    from .huonetermostaatti_ha import HuonetermostaattiHallinta
+
+    huonetermostaatti = HuonetermostaattiHallinta(hass)
+    hass.data[HUONETERMOSTAATTI_AVAIN] = huonetermostaatti
+    await huonetermostaatti.lataa()
     # 🔥 1.55.0: lämmityksen aikataulu kotona (lammitysaikataulu_ha.py): vanhentuneet palautetaan heti käynnistyksessä.
     from .lammitysaikataulu_ha import LAMMITYS_AVAIN, LammitysHallinta
 

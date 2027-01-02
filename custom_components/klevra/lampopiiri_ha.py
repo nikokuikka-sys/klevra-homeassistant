@@ -153,8 +153,19 @@ class LampopiiriHallinta:
         except Exception as x:  # noqa: BLE001
             _LOGGER.warning("lämpöpiirin ilmoitus epäonnistui: %s", type(x).__name__)
 
+    def _huonetermostaatin(self, rele):
+        """Onko rele käytössä olevan huonetermostaatin (huonetermostaatti_ha.py)? Kaksi ohjausta ei koskaan aja samaa relettä."""
+        o = self.hass.data.get("klevra_huonetermostaatti")
+        try:
+            return bool(o is not None and o.varaa(rele))
+        except Exception:  # noqa: BLE001
+            return False
+
     async def _yksi(self, pid, p):
         ajo = self._ajo.setdefault(pid, {"vaihto": None, "vika_alku": None, "viimeisin": None})
+        if p.get("kaytossa") and self._huonetermostaatin(p["rele"]):
+            ajo["viimeisin"] = {"lampo_paalla": None, "syy": "huonetermostaatti_ohjaa", "vika": False}
+            return
         nyt = time.monotonic()
         rs = self.hass.states.get(p["rele"])
         rele_paalla = None if rs is None or rs.state not in ("on", "off") else rs.state == "on"

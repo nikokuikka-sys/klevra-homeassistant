@@ -155,12 +155,12 @@ class HuonelammitysHallinta:
             if len(self.d["asetukset"]) >= HUONEITA_ENINTAAN:
                 return {"ok": False, "syy": "huoneita_liikaa"}
         vanha = dict(self.d["asetukset"].get(a["huone"]) or {})
-        for k in ("lattia", "lammitystapa", "tavoite_c"):
+        for k in ("lattia", "lammitystapa", "tavoite_c", "kaytto"):
             if k in a:
                 vanha[k] = a[k]
         self.d["asetukset"][a["huone"]] = vanha
         await self._talleta()
-        return {"ok": True, "huone": {"huone": a["huone"], "lattia": vanha.get("lattia"), "lammitystapa": vanha.get("lammitystapa"), "tavoite_c": vanha.get("tavoite_c")}}
+        return {"ok": True, "huone": {"huone": a["huone"], "lattia": vanha.get("lattia"), "lammitystapa": vanha.get("lammitystapa"), "tavoite_c": vanha.get("tavoite_c"), "kaytto": vanha.get("kaytto")}}
 
     def _antaja(self, raaka):
         """Kutsujan tunniste → kodin sisäinen satunnainen merkki. Talteen ei jää nimeä, tiliä eikä itse tunnistetta."""

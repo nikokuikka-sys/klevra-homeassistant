@@ -2705,10 +2705,54 @@ class Hallinta:
         o = self.hass.data.get(LAMPOPIIRI_AVAIN)
         if o is None:
             raise Hylatty("lampopiiri_ei_kaytossa")
+        # 🔴 Huonetermostaatti ja lämpöpiiri eivät koskaan aja samaa relettä: käytössä olevan huonetermostaatin rele ei kelpaa lämpöpiirille.
+        from .huonetermostaatti import AVAIN as HT_AVAIN
+
+        ht = self.hass.data.get(HT_AVAIN)
+        if ht is not None and isinstance(tiedot, dict) and tiedot.get("kaytossa") is True and ht.varaa(tiedot.get("rele")):
+            raise Hylatty("rele_varattu")
         try:
             return {"lampopiiri": await o.aseta(tiedot)}
         except LampopiiriVirhe as e:
             raise Hylatty(str(e)) from None
+
+    # ── 🌡️ Huonetermostaatti (vaihe 2, huonetermostaatti_ha.py). Erillään vaiheen 1 käsittelijöistä, jotka eivät ohjaa mitään ──
+    def _huonetermostaatti(self):
+        from .huonetermostaatti import AVAIN
+
+        o = self.hass.data.get(AVAIN)
+        if o is None:
+            raise Hylatty("huonetermostaatti_ei_kaytossa")
+        if self._koko_koti_estetty():
+            raise Hylatty("vain_omistaja")
+        return o
+
+    async def _huonelammitys_termostaatti_tila(self, tiedot):
+        """🌡️ Huonetermostaatti (vaihe 2): näkymä. Vain luku: huoneet, esteet, releen vikaturva luettuna, talon pumpun suoja. Vain omistaja."""
+        return {"huonetermostaatti": await self._huonetermostaatti().tila(tiedot)}
+
+    async def _huonelammitys_termostaatti_aseta(self, tiedot):
+        """Huoneen kytkentä (rele, anturi, NC/NO, käyttöön vain hyväksynnällä ja ilman esteitä) tai talon asetus. Tallentuu kotiin. Releen omia asetuksia ei kirjoiteta.
+        Käytöstä poisto avaa Klevran sulkeman piirin."""
+        r = await self._huonetermostaatti().aseta(tiedot)
+        if not r.get("ok"):
+            raise Hylatty(r.get("syy") or "asetus_virheellinen", {"esteet": r["esteet"]} if r.get("esteet") else None)
+        return {"huonetermostaatti_aseta": {k: v for k, v in r.items() if k != "ok"}}
+
+    async def _huonelammitys_termostaatti_turva(self, tiedot):
+        """Releen turva-asetus (Niko 2.1.2027: lupa kirjoittaa). 🔴 Vain tästä pyynnöstä (käyttäjän painallus) ja vain huoneeseen yhdistettyyn releeseen:
+        `initial_state` ja oma ajastin (`auto_on` tai `auto_off`, 40 min). Entiset arvot talteen, takaisinluku, palautus kun yhdistäminen puretaan."""
+        r = await self._huonetermostaatti().turva(tiedot)
+        if not r.get("ok"):
+            raise Hylatty(r.get("syy") or "turva_virheellinen")
+        return {"huonetermostaatti_turva": r.get("huone")}
+
+    async def _huonelammitys_termostaatti_koe(self, tiedot):
+        """«Kokeile suunta»: kääntää releen 10 minuutiksi ja palauttaa sen. 🔴 Vain tästä pyynnöstä (käyttäjän painallus); mikään kierros ei käynnistä koetta."""
+        r = await self._huonetermostaatti().koe(tiedot)
+        if not r.get("ok"):
+            raise Hylatty(r.get("syy") or "koe_virheellinen")
+        return {"huonetermostaatti_koe": r.get("koe")}
 
     async def _paikka_tila(self, _tiedot):
         from .paikkatila import PAIKKA_AVAIN

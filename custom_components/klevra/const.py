@@ -284,6 +284,7 @@ OMINAISUUDET = (
     "ehdotus_vahti",    # talo_asetus `vahti`: koti seuraa tuloilman muutosta vuorokauden ja palauttaa entisen asetuksen itse; toiminto ehdotus_vahti kertoo tilan
     "vaihekoe",         # vaihe_koe, _tila, _keskeyta: ohjattu koe «Tunnista vaihe» (vaihekoe.py); palvelimella lisäksi oma lippunsa
     "ajokirja_paivaraha",   # ajokirja_paivarahat, ajokirja_paivaraha_vastaa: päivärahaehdotus ajokirjan ajoista (paivaraha.py)
+    "huonetermostaatti",    # huonelammitys_termostaatti_tila, _aseta, _koe: huoneen rajoitus releellä kotona (huonetermostaatti.py); kaikki pois, kunnes käyttäjä kytkee ja hyväksyy
     "ajokirja",         # ajokirja_aseta, _tila, _kayttoon, _kuu, _merkitse, _lukitse, _poista, _paikat_kielto: matkamittarin lukemat kotona (varattu numero 144)
 )
 HUONEEN_VALOT_OHITA_MAX = 50   # huoneen_valot: Varttivahdin ohitettavien valojen enimmäismäärä
@@ -1060,6 +1061,11 @@ HALLINTA_TOIMINNOT = (
     "huonelammitys_tila",     # {huoneet [{huone, anturi, laitteet}], ilmanvaihto?} → näkymä: huoneet, kuumat/kylmät tunnit 7 vrk, ehdotettu tavoite, ehdotukset; ohjaus_kaytossa aina false
     "huonelammitys_rele",     # {entity_id: switch.*} → {rele: {initial_state, auto_on, auto_on_delay_s, auto_off, ajastuksia, vikaturva_nc, toinen_ohjaaja}}; vain luku Shellyn omista asetuksista
     "huonelammitys_huone",    # {huone, lattia?, lammitystapa?, tavoite_c?, vanha_nimi?} → {ok, huone}; vain omistaja; tallentuu kotiin, ei laitteelle
+    # ── 🌡️ Huonetermostaatti (huonetermostaatti.py, vaihe 2): «vain rajoitus» huoneelle, jossa on rele ja huoneen lämpöanturi. Ainoat laitekomennot: releen päälle/pois ──
+    "huonelammitys_termostaatti_tila",    # {huoneet [{huone, anturi}], varatut [switch.*]} → näkymä: talo (pumpun suoja), huoneet (tila, esteet, vikaturva luettuna), koe, loki
+    "huonelammitys_termostaatti_aseta",   # {huone, rele?, anturi?, lattia_anturi?, toimilaji?, pilvitermostaatti_poistettu?, kaytossa?, hyvaksyn?, poista?} tai {talo: {piireja?, kaytossa?}}; käyttöön vain hyväksynnällä ja ilman esteitä
+    "huonelammitys_termostaatti_turva",   # {huone, toiminto: aseta|palauta}: releen oma turva-asetus (initial_state + auto_on/auto_off 40 min), vain käyttäjän painalluksesta; entiset talteen, takaisinluku
+    "huonelammitys_termostaatti_koe",     # {huone, toiminto: aloita|keskeyta|tila}: «Kokeile suunta», releen käännös 10 min ja palautus; vain pyynnöstä, vaatii lattia-anturin
     "huonelammitys_palaute",  # {huone, laji kylma|sopiva|kuuma|lattia_kylma, antaja, aika?} → {ok, jo?, kuittaus {koodi, ohjaa: false}}; yli 2 min vanha aika → palaute_vanhentunut; myös jaetun kodin asukas
 )
 

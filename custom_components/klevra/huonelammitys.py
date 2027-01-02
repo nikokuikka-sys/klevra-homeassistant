@@ -22,6 +22,8 @@ LATTIAT = ("laatta", "vinyylikorkki", "puu", "muu")
 EI_RAJOITUSTA = ("laatta", None)          # laatta ja tuntematon pinta: piiri aina auki
 LAMMITYSTAVAT = ("vesikierto", "vesipatteri", "sahkolattia", "sahkopatteri")
 PALAUTTEET = ("kylma", "sopiva", "kuuma", "lattia_kylma")
+#: Huoneen käyttö (vaihe 2, huonetermostaatti.py): käyttäjän valinta. Rajoitus on mahdollinen vain kolmella ensimmäisellä; valitsematon = ei koskaan.
+KAYTOT = ("makuuhuone", "tyohuone", "muu", "olohuone", "keittio", "kaytava", "eteinen", "markatila")
 TAVOITE_MIN_C, TAVOITE_MAX_C, TAVOITE_OLETUS_C = 16.0, 26.0, 21.0
 OPPIVA_MIN_C, OPPIVA_MAX_C = 18.0, 25.0
 KUUMA_C, KYLMA_C = 1.5, 1.0               # tunti on kuuma, kun keskiarvo > tavoite + 1,5; kylmä, kun < tavoite − 1,0
@@ -68,6 +70,13 @@ def puhdista_huone(raaka) -> dict:
             a["lammitystapa"] = r["lammitystapa"]
         else:
             return {"ok": False, "syy": "lammitystapa_virheellinen"}
+    if "kaytto" in r:
+        if r["kaytto"] in (None, ""):
+            a["kaytto"] = None
+        elif r["kaytto"] in KAYTOT:
+            a["kaytto"] = r["kaytto"]
+        else:
+            return {"ok": False, "syy": "kaytto_virheellinen"}
     if "tavoite_c" in r:
         if r["tavoite_c"] in (None, ""):
             a["tavoite_c"] = None
@@ -256,7 +265,7 @@ def koosta(huoneet, asetukset=None, historiat=None, palautteet=None, piirit=None
             "tavoite_c": tavoite, "tavoite_oletus": oma is None,
             "ehdotettu_tavoite_c": opittu["ehdotettu_c"] if opittu["palautteita"] else None, "ristiriita_c": opittu["ristiriita_c"],
             "lammitystapa": tapa, "lammitystapa_tunnistettu": tapa is not None and a.get("lammitystapa") not in LAMMITYSTAVAT, "lammitystapa_ehdokkaat": tunnistus["ehdokkaat"],
-            "lattia": lattia, "saa_rajoittaa": saa_rajoittaa(lattia),
+            "lattia": lattia, "saa_rajoittaa": saa_rajoittaa(lattia), "kaytto": a.get("kaytto") if a.get("kaytto") in KAYTOT else None,
             "kysy": [k for k, puuttuu in (("lammitystapa", tapa is None), ("lattia", lattia is None and tapa in ("vesikierto", "sahkolattia", None))) if puuttuu],
             "anturi": {"id": h["anturi"]} if h.get("anturi") else None,
             "toimilaite": {"piiri_id": piiri.get("id"), "nimi": piiri.get("nimi"), "toimilaji": piiri.get("toimilaji") or None, "kaytossa": piiri.get("kaytossa") is True} if piiri else None,
@@ -266,7 +275,7 @@ def koosta(huoneet, asetukset=None, historiat=None, palautteet=None, piirit=None
         rivit.append(rivi)
     return {"ok": True, "ohjaus_kaytossa": OHJAUS_KAYTOSSA, "jakso_vrk": JAKSO_VRK,
             "rajat": {"tavoite_min_c": TAVOITE_MIN_C, "tavoite_max_c": TAVOITE_MAX_C, "tavoite_oletus_c": TAVOITE_OLETUS_C, "kuuma_c": KUUMA_C, "kylma_c": KYLMA_C},
-            "lattiat": list(LATTIAT), "lammitystavat": list(LAMMITYSTAVAT), "palautteet": list(PALAUTTEET),
+            "lattiat": list(LATTIAT), "kaytot": list(KAYTOT), "lammitystavat": list(LAMMITYSTAVAT), "palautteet": list(PALAUTTEET),
             "huoneet": rivit, "ilmanvaihto": ilma if isinstance(ilma, dict) else None, "ehdotukset": ehdotukset(rivit, ilma)}
 
 

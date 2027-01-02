@@ -38,6 +38,8 @@ def _polestar():
 
 
 TODISTEET = {
+    "huonetermostaatti": lambda: (_toiminnot("huonelammitys_termostaatti_tila", "huonelammitys_termostaatti_aseta", "huonelammitys_termostaatti_turva", "huonelammitys_termostaatti_koe")
+                                  and (POLKU / "huonetermostaatti.py").exists() and "await huonetermostaatti.lataa()" in _lahde("__init__.py")),
     "huonelammitys": lambda: _toiminnot("huonelammitys_tila", "huonelammitys_rele", "huonelammitys_huone", "huonelammitys_palaute"),
     "kuorma_katko": lambda: ("def palvelin_kuultu" in _lahde("kuormanhallinta.py") and "def _katko" in _lahde("kuormanhallinta.py")
                              and "kuorma_pois" in yaml.safe_load(_lahde("services.yaml")) and "kuorma.palvelin_kuultu()" in _lahde("__init__.py")),
