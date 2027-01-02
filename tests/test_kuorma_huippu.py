@@ -7,6 +7,7 @@ Sabotaasit (kumpikin suunta kokeiltu 2.1.2027):
   · `m["lepo"] = True` pois paluusta → test_kuorma_hallinta.py test_myohainen_raportti_ei_pysayta_paluuta punaiseksi
   · negatiivinen vaihevirta takaisin viaksi (`any(x[0] < 0 for x in mitt)` ilman ehtoa `len(mitt) != 3`) → test_itseisarvo_* punaisiksi;
     `abs` pois mittarin lukemasta → test_kuorma_hallinta.py test_suuri_vienti_kuormittaa_sulaketta punaiseksi
+  · oman noston hyvitys pois → myös test_tasainen_kuorma_ei_sahaa_hitaillakaan_lukemilla punaiseksi (rajalla, laturi 30 s)
   · IKKUNA_S 180 → 170 → test_yhteinen_aineisto punaiseksi (aineisto on laskettu 180 s:lla)
 """
 import functools
@@ -219,3 +220,27 @@ def test_simulaatio_lataus_ei_jaa_hitaaksi():
     for nimi, raja in rajat.items():
         x = kuorma_simu.aja(K, nimi)
         assert x["energia_pros"] >= raja, (nimi, x)
+
+
+@pytest.mark.parametrize("mittari", [1, 5, 10])
+@pytest.mark.parametrize("laturi", [5, 15, 30])
+def test_tasainen_kuorma_ei_sahaa_hitaillakaan_lukemilla(mittari, laturi):
+    """Perustapaukset: päämittari raportoi 1, 5 tai 10 s välein (Home Assistantin homewizard-integraatio: 5 s) ja laturi 5, 15 tai 30 s välein.
+    Tasaisella kuormalla tunnissa on vain alun nostot, sulake ei ylity ja lataus on lähes täysi. Ennen 2.1.2027 rajan tuntumassa 30 s välein
+    raportoiva laturi sai 397 komentoa tunnissa (86,6 % energiasta)."""
+    for nimi in ("tasainen", "rajalla"):
+        x = kuorma_simu.aja(K, nimi, laturin_viive=laturi, mittari=mittari)
+        assert x["komentoja"] <= 8 and x["yli_s"] == 0 and x["energia_pros"] >= 96.5, (nimi, mittari, laturi, x)
+
+
+def test_jaksottainen_kuorma_lahella_fysikaalista_ylarajaa():
+    """Liesi ja kiuas: ohjaaja, joka ei tiedä kytkeytymishetkeä eikä ylitä rajaa, saa enintään 66,7 % ja 67,5 % ennakoivan ohjaajan energiasta
+    (virta on pidettävä tulevan huipun mukaisena). Sääntö saa siitä vähintään 97 %: enempää ei ole saatavissa ylittämättä rajaa joka jaksolla."""
+    for nimi, raja in (("liesi_30s", 66.7), ("kiuas", 67.5)):
+        y = kuorma_simu.ylarajat(nimi)
+        assert y["kausaalinen"] == raja, (nimi, y)
+        for mittari, laturi in ((1, 5), (5, 15), (10, 30)):
+            x = kuorma_simu.aja(K, nimi, laturin_viive=laturi, mittari=mittari)
+            assert x["yli_s"] == 0 and x["energia_pros"] >= 0.93 * y["kausaalinen"], (nimi, mittari, laturi, x, y)
+        assert kuorma_simu.aja(K, nimi)["energia_pros"] >= 0.97 * y["kausaalinen"]
+

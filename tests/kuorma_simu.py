@@ -62,7 +62,28 @@ def paras(talo, akku):
     return 0.0
 
 
-def aja(K, nimi, kesto=KESTO, laturin_viive=None, vali=2):
+def ylarajat(nimi, kesto=KESTO, eteen=240):
+    """Fysikaaliset ylärajat prosentteina vertailuluvusta (ennakoiva ohjaaja rajalla sulake − vara = 100 %):
+      · `kausaalinen`: ohjaaja, joka näkee kuorman heti mutta ei tiedä, milloin se kytkeytyy seuraavan `eteen` sekunnin aikana, eikä ylitä rajaa koskaan.
+        Sen on pidettävä virta koko ajan tulevan huipun mukaisena (liesi: 23 − 15 = 8 A).
+      · `koko_sulake`: sama ennakoiva ohjaaja ilman varmuusvaraa (raja = pääsulake)."""
+    sk, akku = SKENAARIOT[nimi], SKENAARIOT[nimi].get("akku", 0.0)
+    talot = [sk["talo"](t) for t in range(kesto + eteen)]
+    enn = sum(paras(talot[t], akku) for t in range(kesto))
+    kaus = sum(paras([max(talot[u][i] for u in range(t, t + eteen)) for i in range(3)], akku) for t in range(0, kesto, 10)) * 10
+    global VARA
+    vara, VARA = VARA, 0.0
+    try:
+        koko = sum(paras(talot[t], akku) for t in range(0, kesto, 10)) * 10
+    finally:
+        VARA = vara
+    return {"kausaalinen": round(100 * kaus / enn, 1), "koko_sulake": round(100 * koko / enn, 1)}
+
+
+def aja(K, nimi, kesto=KESTO, laturin_viive=None, vali=2, mittari=1):
+    """`mittari` = päämittarin raportointiväli s (Home Assistantin homewizard-integraatio kysyy 5 s välein; 1 = jatkuva, 10 = hidas P1-mittari),
+    `laturin_viive` = laturin tehoraportin väli s (5, 15 tai 30). Laskenta ajetaan kuten lisäosassa: jokaisesta mittarin tai laturin raportista,
+    vähintään `vali` s välein (liian pian tullut saa jälkiajon), ja varmistuksena 15 s välein."""
     sk = SKENAARIOT[nimi]
     laturin_viive = laturin_viive or sk.get("laturin_viive", 5)
     akku = sk.get("akku", 0.0)
@@ -71,7 +92,7 @@ def aja(K, nimi, kesto=KESTO, laturin_viive=None, vali=2):
     sp, on, c = MIN, True, 0.0                    # virtaraja, kytkin, auton todellinen virta
     muutos = -100                                 # viimeisin komento
     verkko_h, c_h = [], []                        # historia lukemien viiveitä varten
-    laturi_lukema = 0.0
+    laturi_lukema, laturi_aika, mitt, mitt_aika, ajettu, odottaa = 0.0, 0, None, 0, -100, False
     yli_s = yli_raja_s = 0
     huippu = ladattu = parasta = 0.0
     komentoja = 0
@@ -87,7 +108,9 @@ def aja(K, nimi, kesto=KESTO, laturin_viive=None, vali=2):
         verkko_h.append(verkko)
         c_h.append(c)
         if t % laturin_viive == 0:
-            laturi_lukema = 3 * V * (c_h[-2] if len(c_h) >= 2 else 0.0)
+            laturi_lukema, laturi_aika, odottaa = 3 * V * (c_h[-2] if len(c_h) >= 2 else 0.0), t, True
+        if t % mittari == 0:
+            mitt, mitt_aika, odottaa = (verkko_h[-2] if len(verkko_h) >= 2 else verkko), t, True
         suurin = max(abs(x) for x in verkko)
         if c > 0:
             huippu = max(huippu, suurin)
@@ -95,10 +118,10 @@ def aja(K, nimi, kesto=KESTO, laturin_viive=None, vali=2):
             yli_raja_s += suurin > SULAKE - VARA + 1e-9
         ladattu += c
         parasta += paras(talo, akku)
-        if t % vali:
+        if not ((odottaa or t % 15 == 0) and t - ajettu >= vali):
             continue
-        mitt = verkko_h[-2] if len(verkko_h) >= 2 else verkko
-        lk = {"mittari": [(x, 1.0) for x in mitt], "laturi": [(laturi_lukema, float(t % laturin_viive))], "laturi_laji": "teho"}
+        ajettu, odottaa = t, False
+        lk = {"mittari": [(x, float(t - mitt_aika)) for x in mitt], "laturi": [(laturi_lukema, float(t - laturi_aika))], "laturi_laji": "teho"}
         p = K.laske(r, lk, on, sp, None, 1_765_000_000 + t)
         if p["virta"] is not None and abs(p["virta"] - sp) > 1e-6:
             sp, muutos = max(MIN, min(MAX, p["virta"])), t
@@ -119,6 +142,21 @@ def taulukko(K, ikkunat=(None,)):
             rivit[(nimi, ik)] = aja(K, nimi)
     return rivit
 
+
+if __name__ == "__main__" and "--ruudukko" in sys.argv:
+    # Perustapaukset: mittari 1, 5 ja 10 s × laturin raportti 5, 15 ja 30 s. Rivi: sekunnit yli 25 A / huippu A / energia % / komentoja.
+    polut = [x for x in sys.argv[1:] if not x.startswith("--")]
+    Kx = lataa(polut[0], "klevra_simu_vanha") if polut else lataa()
+    for nimi in SKENAARIOT:
+        if "laturin_viive" in SKENAARIOT[nimi]:
+            continue
+        for mi in (1, 5, 10):
+            osat = []
+            for lv in (5, 15, 30):
+                x = aja(Kx, nimi, laturin_viive=lv, mittari=mi)
+                osat.append(f"laturi {lv:>2} s: {x['yli_s']:>4} s {x['huippu_a']:>5} A {x['energia_pros']:>5} % {x['komentoja']:>3} kom")
+            print(f"{nimi:<13}mittari {mi:>2} s  " + "  |  ".join(osat))
+    sys.exit(0)
 
 if __name__ == "__main__":
     uusi = lataa()
