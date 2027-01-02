@@ -54,6 +54,13 @@ async def pura_hallinnat(hass):
         await portti8123.pysayta(hass)
     except Exception as e:  # noqa: BLE001
         _LOGGER.warning("Klevra: portin 8123 välityksen pysäytys ei onnistunut (%s)", type(e).__name__)
+    # 🧾 Kotiloki: kuuntelijat ja ajastin pois ja puskuri levylle. Valinta ja puskuri säilyvät: uudelleenlataus jatkaa keruuta.
+    try:
+        from . import kotiloki_ha
+
+        await kotiloki_ha.pura(hass)
+    except Exception as e:  # noqa: BLE001
+        _LOGGER.warning("Klevra: kotilokin pysäytys ei onnistunut (%s)", type(e).__name__)
     for avain in HALLINNAT:
         o = hass.data.get(avain)
         if o is None:

@@ -2588,6 +2588,13 @@ class Hallinta:
             raise Hylatty("laitetta_ei_loydy")
         return {"ha_historia": await kehittajahistoria.hae(self.hass, sallitut, tiedot.get("alku"), tiedot.get("loppu"), tiedot.get("logbook") is not False, self.jaettu)}
 
+    async def _kotiloki(self, tiedot):
+        """🧾 Kodin vianhakutieto (kotiloki.py): vain luku. Keruu on päällä vain omistajan valinnalla; muuten {paalla: false}."""
+        from . import kotiloki_ha
+
+        o = kotiloki_ha.hae(self.hass)
+        return {"kotiloki": o.raportti(tiedot) if o is not None else {"versio": 1, "paalla": False, "tapahtumat": []}}
+
     async def _vaihe_analyysi(self, tiedot):
         """🔌 Vaiheen tunnistus kytkentähypyistä (Home 1 20.12.2026): päämittarin vaihevirrat ja kodin tehoanturit HA:n tallentimesta.
         Vain lukee; ei ohjaa eikä kirjoita mitään. Vaiheanturien täytyy olla jaettuja laitteita (jaettu koti)."""
