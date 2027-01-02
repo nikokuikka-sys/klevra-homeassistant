@@ -259,6 +259,10 @@ def _nakymat(monkeypatch, tilat_lista):
     monkeypatch.setitem(sys.modules, "klevrafake.const", c)
     paketti.autotiedot = types.SimpleNamespace(on_auton=lambda _h, e: "_auto_" in e, SYY="auto_vain_nahtavilla")
     paketti.starlink = types.SimpleNamespace(on_ohjaus=lambda _h, e: "starlink_stowed" in e, piilossa=lambda _h, e: "starlink_device_location" in e, SYY="starlink_suojattu")
+    ls = importlib.util.spec_from_file_location("klevrafake.laiteavain", _p.with_name("laiteavain.py"))
+    la = importlib.util.module_from_spec(ls)
+    ls.loader.exec_module(la)
+    monkeypatch.setitem(sys.modules, "klevrafake.laiteavain", la)
     monkeypatch.setattr(lahi, "__package__", "klevrafake", raising=False)
     monkeypatch.setitem(lahi.__dict__, "__package__", "klevrafake")
     nakymat = []
@@ -395,3 +399,93 @@ def test_kotiverkon_kohde_on_yksi_tunnus():
         with pytest.raises(lahi.LahiVirhe):
             lahi.palvelu(huono, "onoff", True)
     assert lahi.palvelu("switch.a", "onoff", True)[2] == {"entity_id": "switch.a"}
+
+
+# ── 📟 Seinänäytön lukemat: /tilat?luvut=1 (2.1.2027) ──
+
+def test_luku_rivi_vain_nelja_suuretta_ja_yksikot():
+    assert lahi.luku_rivi(_t("sensor.olohuone", "21.4", device_class="temperature", unit_of_measurement="°C", friendly_name="Salainen")) == {"laji": "lampotila", "arvo": 21.4, "muutettu": "2026-12-20T18:04:50+00:00"}
+    assert lahi.luku_rivi(_t("sensor.k", "44", device_class="humidity"))["laji"] == "kosteus"
+    assert lahi.luku_rivi(_t("sensor.p", "6.9", device_class="power", unit_of_measurement="kW"))["arvo"] == 6900
+    assert lahi.luku_rivi(_t("sensor.p", "150", unit_of_measurement="W")) == {"laji": "teho_w", "arvo": 150, "muutettu": "2026-12-20T18:04:50+00:00"}     # luokka puuttuu: yksikkö ratkaisee
+    assert lahi.luku_rivi(_t("sensor.e", "1500", device_class="energy", unit_of_measurement="Wh"))["arvo"] == 1.5
+    # 🔴 tuntematon yksikkö, ei-luku, muu suure ja muu domain → ei riviä
+    for t in (_t("sensor.p", "5", device_class="power", unit_of_measurement="hv"), _t("sensor.p", "unavailable", device_class="power", unit_of_measurement="W"),
+              _t("sensor.p", "nan", device_class="temperature"), _t("sensor.p", "inf", device_class="temperature"), _t("sensor.akku", "80", device_class="battery"),
+              _t("sensor.osoite", "Kotikatu 1"), _t("sensor.p", "5", unit_of_measurement="mW"), _t("climate.x", "21", device_class="temperature"), _t("lock.x", "1", device_class="temperature")):
+        assert lahi.luku_rivi(t) is None, t
+    assert "Salainen" not in str(lahi.luku_rivi(_t("sensor.olohuone", "21.4", device_class="temperature", friendly_name="Salainen")))
+
+
+def test_tilat_luvut_vain_pyydettaessa_ja_vain_jaetut(monkeypatch):
+    kaikki = [_t("light.a"), _t("sensor.lampo", "21.5", device_class="temperature"), _t("sensor.salainen", "19", device_class="temperature"),
+              _t("sensor.polestar_auto_teho", "11000", device_class="power", unit_of_measurement="W"), _t("sensor.akku", "80", device_class="battery"),
+              _t("lock.c", "locked"), _t("alarm_control_panel.h", "armed_away"), _t("climate.d", "heat"), _t("binary_sensor.ovi", "on", device_class="door")]
+    hass, n = _nakymat(monkeypatch, kaikki)
+    v = n[lahi.POLKU + "/tilat"]
+    hass.data["klevra"] = {"x": types.SimpleNamespace(_jaettu=lambda e: e != "sensor.salainen")}
+    assert sorted(_get(v, hass)[0]["tilat"]) == ["light.a"]                                        # 🔴 puhelimen vastaus ennallaan: ei lukemia ilman pyyntöä
+    assert sorted(_get(v, hass, query={"luvut": "true"})[0]["tilat"]) == ["light.a"]
+    d = _get(v, hass, query={"luvut": "1"})[0]["tilat"]
+    assert sorted(d) == ["light.a", "sensor.lampo"] and d["sensor.lampo"]["arvo"] == 21.5           # ei jakamatonta, ei autoa, ei lukkoa, hälytintä, lämmitystä eikä ovea
+    d = _get(v, hass, query={"luvut": "1", "id": "sensor.lampo,sensor.salainen,lock.c,climate.d,binary_sensor.ovi,alarm_control_panel.h"})[0]["tilat"]
+    assert sorted(d) == ["sensor.lampo"]
+    hass.data["klevra"] = {}
+    assert sorted(_get(v, hass, query={"luvut": "1"})[0]["tilat"]) == ["light.a"]                   # ei siltaa → ei lukemia
+    assert _get(n[lahi.POLKU], hass)[0]["luvut"] == 1
+
+
+# ── 🔐 Seinänäytön oma avain näkymissä (laiteavain.py): luku käy, ohjaus ei, etäyhteys ei ──
+
+def _laitepyynto(hass, la, r, polku, metodi="GET", query=None, etana=False, kerta=None, allekirjoitus=None):
+    import base64, secrets, time as _time
+    aika, kerta = str(int(_time.time())), kerta or secrets.token_hex(16)
+    p = _Pyynto(hass, avain=None, query=query)
+    p.method, p.raw_path, p.remote = metodi, polku, "192.168.1.50"
+    p.headers = {la.O_LAITE: r["avain_id"], la.O_AIKA: aika, la.O_KERTA: kerta,
+                 la.O_ALLEKIRJOITUS: allekirjoitus or la.allekirjoita(base64.b64decode(r["avain"]), metodi, polku, aika, kerta)}
+    if etana:
+        p.headers["cf-ray"] = "x"
+        p.transport = types.SimpleNamespace(get_extra_info=lambda _n: ("172.30.32.5", 1))
+    else:
+        p.transport = None
+    return p
+
+
+def test_laiteavain_lukee_muttei_ohjaa_eika_toimi_etana(monkeypatch):
+    import base64
+    hass, n = _nakymat(monkeypatch, [_t("light.a", brightness=128), _t("sensor.lampo", "21.5", device_class="temperature"), _t("lock.c", "locked")])
+    la = sys.modules["klevrafake.laiteavain"]
+
+    class V:
+        def __init__(self, data, status):
+            self.data, self.status, self.headers, self.body = data, status, {}, json.dumps(data).encode()
+    monkeypatch.setattr(type(n[lahi.POLKU]).__mro__[1], "json", lambda self, data, status_code=200: V(data, status_code))
+    avaimet = la.Laiteavaimet()
+    r = asyncio.run(avaimet.luo("taulu-1"))
+    hass.data[la.LAITEAVAIMET] = avaimet
+    hass.data["klevra"] = {"x": types.SimpleNamespace(_jaettu=lambda e: True)}
+    tilat_n, polku = n[lahi.POLKU + "/tilat"], lahi.POLKU + "/tilat?luvut=1"
+    p = _laitepyynto(hass, la, r, polku, query={"luvut": "1"})
+    v = asyncio.run(tilat_n.get(p))
+    assert v.status == 200 and sorted(v.data["tilat"]) == ["light.a", "sensor.lampo"]                    # ei lukkoa
+    assert v.headers[la.O_VASTAUS] == la.allekirjoita(base64.b64decode(r["avain"]), p.headers[la.O_KERTA], v.body)   # vastaus on allekirjoitettu
+    assert r["avain"] not in json.dumps(v.data) and r["avain"] not in str(v.headers)
+    assert asyncio.run(tilat_n.get(p)).status == 401                                                     # 🔴 sama pyyntö ei kelpaa toista kertaa
+    assert asyncio.run(tilat_n.get(_laitepyynto(hass, la, r, polku, allekirjoitus="0" * 64))).status == 401
+    assert asyncio.run(tilat_n.get(_laitepyynto(hass, la, r, lahi.POLKU + "/tilat", query={"luvut": "1"}))).data["tilat"].keys() >= {"light.a"}
+    # 🔴 ohjaus: laitteen otsake → 403 ennen mitään muuta, myös oikealla allekirjoituksella
+    kutsut = []
+    hass.services = types.SimpleNamespace(async_call=lambda *a, **k: kutsut.append(a))
+    pp = _laitepyynto(hass, la, r, lahi.POLKU, metodi="POST")
+
+    async def runko():
+        return {"entity_id": "light.a", "kyky": "onoff", "arvo": True}
+    pp.json = runko
+    v = asyncio.run(n[lahi.POLKU].post(pp))
+    assert v.status == 403 and v.data["syy"] == "vain_luku" and kutsut == []
+    # 🔴 etäyhteyden lisäosan kautta ei vastata laiteavaimellakaan
+    assert asyncio.run(tilat_n.get(_laitepyynto(hass, la, r, polku, query={"luvut": "1"}, etana=True))).status == 404
+    # poisto: avain lakkaa heti
+    assert asyncio.run(avaimet.poista("taulu-1")) is True
+    assert asyncio.run(tilat_n.get(_laitepyynto(hass, la, r, polku, query={"luvut": "1"}))).status == 401

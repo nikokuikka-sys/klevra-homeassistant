@@ -25,6 +25,17 @@ import secrets
 import time
 from datetime import datetime, timezone
 
+try:
+    from .mittayksikko import energia_kerroin, teho_kerroin
+except ImportError:   # testit tuovat moduulin ilman pakettia: sama tiedosto polusta
+    import importlib.util as _iu
+    import pathlib as _pl
+
+    _ms = _iu.spec_from_file_location("klevra_mittayksikko", _pl.Path(__file__).with_name("mittayksikko.py"))
+    _mm = _iu.module_from_spec(_ms)
+    _ms.loader.exec_module(_mm)
+    energia_kerroin, teho_kerroin = _mm.energia_kerroin, _mm.teho_kerroin
+
 LAHI_AVAIN = "klevra_lahi"
 POLKU = "/api/klevra/lahi"
 OTSAKE = "X-Klevra-Lahi"
@@ -94,6 +105,7 @@ def _lahde(request):
 TILA_DOMAINIT = ("light", "switch", "fan", "input_boolean", "remote", "media_player")
 TILAT_TUKI = 1                      # `tilat: 1` versiovastauksessa (sovellus kutsuu /tilat vain, kun se on)
 HISTORIA_TUKI = 1                   # `historia: 1` versiovastauksessa (sovellus kutsuu /historia vain, kun se on; lahihistoria.py)
+LUVUT_TUKI = 1                      # `luvut: 1` versiovastauksessa: /tilat?luvut=1 antaa myös anturien lukemat (seinänäyttö 2.1.2027)
 TILAT_KOKO_MAX = 256 * 1024         # vastauksen koko; ylitys → katkaistu
 TILAT_MAARA_MAX = 1500
 TILAT_ID_MAX = 100
@@ -147,6 +159,42 @@ def tila_rivi(t):
     return r
 
 
+#: 📟 Seinänäytön koti- ja energianäkymän lukemat (Niko 2.1.2027: «sen pitäisi hakea ne kodin Home Assistant»). Vain ne neljä suuretta, jotka näyttö
+#: saa jo palvelimelta samalla nimellä (alykoti.js `mittaukset`), ja vain pyynnöllä `?luvut=1`: puhelimen vastaus ei muutu eikä kasva.
+LUKU_LAJIT = {"temperature": "lampotila", "humidity": "kosteus", "power": "teho_w", "energy": "energia_kwh"}
+
+
+def luku_rivi(t):
+    """Anturin lukema (puhdas): {laji, arvo, muutettu}. None, jos entiteetti ei ole anturi, suure ei ole listalla tai tila ei ole äärellinen luku
+    (unavailable ja unknown eivät ole lukemia). Teho watteina ja energia kilowattitunteina samalla säännöllä kuin palvelimella; tuntematon yksikkö → ei riviä.
+    Ei nimiä, yksiköitä eikä muita attribuutteja."""
+    eid = str(getattr(t, "entity_id", "") or "")
+    if eid.split(".", 1)[0] != "sensor":
+        return None
+    a = getattr(t, "attributes", None) or {}
+    yks = a.get("unit_of_measurement")
+    dc = str(a.get("device_class") or "")
+    if not dc:      # tuodulta anturilta luokka usein puuttuu: yksikkö ratkaisee, kuten palvelimella (mW ja mWh eivät ole kodin kulutusta)
+        dc = "energy" if (energia_kerroin(yks) or 0) >= 0.001 else "power" if (teho_kerroin(yks) or 0) >= 1 else ""
+    laji = LUKU_LAJIT.get(dc)
+    if laji is None:
+        return None
+    try:
+        x = float(str(getattr(t, "state", "")))
+    except ValueError:
+        return None
+    if x != x or x in (float("inf"), float("-inf")):
+        return None
+    kerroin = teho_kerroin(yks) if dc == "power" else energia_kerroin(yks) if dc == "energy" else 1.0
+    if kerroin is None:
+        return None
+    r = {"laji": laji, "arvo": round(x * kerroin, 6)}
+    m = _aika(getattr(t, "last_changed", None))
+    if m:
+        r["muutettu"] = m
+    return r
+
+
 def tilat_id(raaka):
     """`?id=a,b,c` → lista tai LahiVirhe('id'). None = ei rajausta. Sallimattomat domainit eivät kaada pyyntöä, mutta eivät tule vastaukseen."""
     if raaka is None:
@@ -157,11 +205,13 @@ def tilat_id(raaka):
     return osat
 
 
-def tilat(tilat_lista, koko_max=TILAT_KOKO_MAX, maara_max=TILAT_MAARA_MAX):
-    """(sanakirja, katkaistu). Lisäys loppuu, kun koko tai määrä ylittyisi."""
+def tilat(tilat_lista, koko_max=TILAT_KOKO_MAX, maara_max=TILAT_MAARA_MAX, luku=None):
+    """(sanakirja, katkaistu). Lisäys loppuu, kun koko tai määrä ylittyisi. `luku(t)` → saako anturin lukeman antaa (None = ei lukemia lainkaan)."""
     ulos, koko, katkaistu = {}, 512, False
     for t in tilat_lista:
         r = tila_rivi(t)
+        if r is None and luku is not None and luku(t):
+            r = luku_rivi(t)
         if r is None:
             continue
         osa = len(json.dumps({t.entity_id: r}, ensure_ascii=False)) + 2
@@ -277,14 +327,15 @@ def _karsi(lahteet: dict, nyt: float) -> None:
 
 
 def _tahti_ok(avain, nyt=None) -> bool:
-    """Enintään TILAT_TAHTI pyyntöä sekunnissa per avain (liukuva ikkuna)."""
+    """Enintään TILAT_TAHTI pyyntöä sekunnissa per avain (liukuva ikkuna). Lista muutetaan paikallaan: laiteavaimen lista on sen oma."""
     nyt = time.monotonic() if nyt is None else nyt
-    lista = [x for x in getattr(avain, "_tahti", []) if nyt - x < 1.0]
+    if not hasattr(avain, "_tahti"):
+        avain._tahti = []
+    lista = avain._tahti
+    lista[:] = [x for x in lista if nyt - x < 1.0]
     if len(lista) >= TILAT_TAHTI:
-        avain._tahti = lista
         return False
     lista.append(nyt)
-    avain._tahti = lista
     return True
 
 
@@ -363,28 +414,52 @@ def rekisteroi(hass, avain: LahiAvain):
         hass.data[LAHI_AVAIN] = avain
         return
     from homeassistant.components.http import HomeAssistantView
-    
+    from functools import wraps
+
+    from . import laiteavain as LA
+
     hass.data[LAHI_AVAIN] = avain
+
+    def vain_luku(kasittele):
+        """GET kodin yhteisellä avaimella (puhelin) tai laitteen allekirjoituksella (seinätaulu, laiteavain.py). Laitteen vastaus allekirjoitetaan."""
+        @wraps(kasittele)
+        async def get(self, request):
+            if etapyynto(_vertainen(request), request.headers):     # etäyhteyden kautta ei vastata kummallakaan avaimella
+                return self.json({"ok": False}, status_code=404)
+            h = request.app["hass"]
+            if LA.O_LAITE in request.headers:
+                laitteet = h.data.get(LA.LAITEAVAIMET)
+                t, syy = laitteet.tarkista(request.headers, request.method, request.raw_path) if laitteet else (None, "avain")
+                if t is None:
+                    return self.json({"ok": False, "syy": syy, **({"nyt": int(time.time())} if syy == "aika" else {})}, status_code=429 if syy == "liikaa" else 401)
+                vastaus = await kasittele(self, request, h, t)
+                vastaus.headers[LA.O_VASTAUS] = t.vastaus(vastaus.body)
+                return vastaus
+            a = h.data.get(LAHI_AVAIN)
+            if a is None or not a.tarkista(request.headers.get(OTSAKE), lahde=_lahde(request)):
+                return self.json({"ok": False, "syy": "avain"}, status_code=401)
+            return await kasittele(self, request, h, a)
+        return get
 
     class LahiNakyma(HomeAssistantView):
         url = POLKU
         name = "api:klevra:lahi"
         requires_auth = False  # oma avain otsakkeessa; HA:n tunnusta ei anneta puhelimelle
 
-        async def get(self, request):
-            if etapyynto(_vertainen(request), request.headers):
-                return self.json({"ok": False}, status_code=404)
-            a = request.app["hass"].data.get(LAHI_AVAIN)
-            if a is None or not a.tarkista(request.headers.get(OTSAKE), lahde=_lahde(request)):
-                return self.json({"ok": False, "syy": "avain"}, status_code=401)
+        @vain_luku
+        async def get(self, request, h, a):
+            if isinstance(a, LA.Tunnistettu) and not _tahti_ok(a):
+                return self.json({"ok": False, "syy": "liikaa"}, status_code=429)
             from .const import LISAOSA_VERSIO
 
-            return self.json({"ok": True, "versio": LISAOSA_VERSIO, "tilat": TILAT_TUKI, "historia": HISTORIA_TUKI})
+            return self.json({"ok": True, "versio": LISAOSA_VERSIO, "tilat": TILAT_TUKI, "historia": HISTORIA_TUKI, "laiteavain": LA.LAITEAVAIN_TUKI, "luvut": LUVUT_TUKI})
 
         async def post(self, request):
             if etapyynto(_vertainen(request), request.headers):
                 return self.json({"ok": False}, status_code=404)
             h = request.app["hass"]
+            if LA.O_LAITE in request.headers:   # 🔴 laitekohtainen avain on vain lukua varten
+                return self.json({"ok": False, "syy": "vain_luku"}, status_code=403)
             a = h.data.get(LAHI_AVAIN)
             if a is None or not a.tarkista(request.headers.get(OTSAKE), lahde=_lahde(request)):
                 return self.json({"ok": False, "syy": "avain"}, status_code=401)
@@ -451,26 +526,29 @@ def rekisteroi(hass, avain: LahiAvain):
         name = "api:klevra:lahi:tilat"
         requires_auth = False
 
-        async def get(self, request):
-            if etapyynto(_vertainen(request), request.headers):
-                return self.json({"ok": False}, status_code=404)
-            h = request.app["hass"]
-            a = h.data.get(LAHI_AVAIN)
-            if a is None or not a.tarkista(request.headers.get(OTSAKE), lahde=_lahde(request)):
-                return self.json({"ok": False, "syy": "avain"}, status_code=401)
+        @vain_luku
+        async def get(self, request, h, a):
             if not _tahti_ok(a):
                 return self.json({"ok": False, "syy": "liikaa"}, status_code=429)
             try:
                 idt = tilat_id(request.query.get("id"))
             except LahiVirhe:
                 return self.json({"ok": False, "syy": "id"}, status_code=400)
+            luvut = request.query.get("luvut") == "1"
             if idt is None:
-                lista = h.states.async_all(list(TILA_DOMAINIT))
+                lista = h.states.async_all(list(TILA_DOMAINIT) + (["sensor"] if luvut else []))
             else:
                 lista = [t for t in (h.states.get(e) for e in idt) if t is not None]
-            from . import autotiedot
+            from . import autotiedot, starlink
+            from .const import DOMAIN
 
-            sanakirja, katkaistu = tilat([t for t in lista if not autotiedot.on_auton(h, t.entity_id)])
+            # 📟 Lukema vain anturista, joka on jaettu Klevraan: näyttö ei saa kotiverkosta mitään, mitä se ei saa palvelimelta. Ei siltaa → ei lukemia.
+            sillat = [s for s in (h.data.get(DOMAIN) or {}).values() if hasattr(s, "_jaettu")]
+
+            def saa_luvun(t):
+                return bool(sillat) and all(s._jaettu(t.entity_id) for s in sillat) and not starlink.piilossa(h, t.entity_id)
+
+            sanakirja, katkaistu = tilat([t for t in lista if not autotiedot.on_auton(h, t.entity_id)], luku=saa_luvun if luvut else None)
             from .const import LISAOSA_VERSIO
 
             return self.json({"ok": True, "versio": LISAOSA_VERSIO, "aika": datetime.now(timezone.utc).isoformat(timespec="seconds"),
@@ -482,13 +560,8 @@ def rekisteroi(hass, avain: LahiAvain):
         name = "api:klevra:lahi:historia"
         requires_auth = False
 
-        async def get(self, request):
-            if etapyynto(_vertainen(request), request.headers):
-                return self.json({"ok": False}, status_code=404)
-            h = request.app["hass"]
-            a = h.data.get(LAHI_AVAIN)
-            if a is None or not a.tarkista(request.headers.get(OTSAKE), lahde=_lahde(request)):
-                return self.json({"ok": False, "syy": "avain"}, status_code=401)
+        @vain_luku
+        async def get(self, request, h, a):
             if not _tahti_ok(a):
                 return self.json({"ok": False, "syy": "liikaa"}, status_code=429)
             from . import lahihistoria as H

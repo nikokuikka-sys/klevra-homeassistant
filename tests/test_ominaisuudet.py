@@ -68,6 +68,8 @@ TODISTEET = {
     "polestar": _polestar,
     "starlink": _starlink,
     "nettiyhteys": _nettiyhteys,
+    "laiteavain": lambda: (_toiminnot("lahi_laiteavain", "lahi_laiteavain_poista") and "LA.O_LAITE in request.headers" in _lahde("lahi.py")
+                           and "hass.data[LAITEAVAIMET] = laiteavaimet" in _lahde("__init__.py") and 'request.query.get("luvut") == "1"' in _lahde("lahi.py")),
     "kotiloki": lambda: (_toiminnot("kotiloki") and "async def _kotiloki" in HALLINTA and "await kotiloki_ha.vastaus(self.hass, data, getattr(getattr(self, \"entry\", None), \"entry_id\", None))" in _lahde("__init__.py")
                          and (POLKU / "kotiloki.py").exists() and (POLKU / "kotiloki_ha.py").exists()),
     "ehdotus_vahti": lambda: (_toiminnot("ehdotus_vahti", "talo_asetus") and "def vahtitila" in _lahde("taloasetus_ha.py")

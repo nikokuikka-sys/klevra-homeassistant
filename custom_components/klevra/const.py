@@ -288,6 +288,7 @@ OMINAISUUDET = (
     # ── seuraava julkaisu ──
     "starlink",         # Starlink HALLINTA_KATALOGIssa: lomakkeen ohje, sijainti jää kotiin, antennin kytkimiä ja nappia ei ohjata (starlink.py)
     "kotiloki",         # toiminto kotiloki ja sillan vastauksen `kotiloki`: kodin vianhakutieto suljetussa muodossa, oletus pois (kotiloki.py).
+    "laiteavain",       # lahi_laiteavain, lahi_laiteavain_poista: seinänäytön oma vain luku -avain kotiverkkoon; /lahi/tilat?luvut=1 (laiteavain.py, lahi.py)
     "nettiyhteys",      # upnp HALLINTA_KATALOGIssa: julkinen IP-osoite jää kotiin (nettiyhteys.py); katkot kirjataan kotona ja kerrotaan kentässä `yhteysketju` (yhteysketju.py)
 )
 HUONEEN_VALOT_OHITA_MAX = 50   # huoneen_valot: Varttivahdin ohitettavien valojen enimmäismäärä
@@ -833,6 +834,8 @@ HALLINTA_TOIMINNOT = (
     # ── 1.50.0 (HALLINTA_VERSIO 30): lähiverkko-ohjaus [Niko 16.12.2026, hyväksytty] — kotiverkossa sovellus ohjaa
     #    suoraan /api/klevra/lahi (oma avain); pilvi jää varalle ja kaikelle muulle ──
     "lahi_yhteys",         # {uusi?: bool} → {avain, osoitteet, polku, otsake, lajit}
+    "lahi_laiteavain",         # {laite} → {avain_id, avain, osoitteet, polku, vain_luku}: seinätaulun oma vain luku -avain (palvelimen portti: ominaisuus `laiteavain`)
+    "lahi_laiteavain_poista",  # {laite} → {poistettu}
     # ── 1.53.0 (HALLINTA_VERSIO 31): Zigbee-radion vaihto [Niko 16.12.2026: SLZB-MR2 → SLZB-MRW10U] (radiovaihto.py) ──
     #    `radio_kartoita` palauttaa myös `vaihto` (toisen laitteen vapaa Zigbee-radio, kun ZHA käyttää vanhaa) ──
     "zha_vaihda_radio",    # {host, portti, radiotyyppi, nopeus} → HA:n oma siirto taustalla (varmuuskopio → uusi, vanha nollataan)
