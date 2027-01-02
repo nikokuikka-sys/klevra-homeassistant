@@ -287,6 +287,7 @@ OMINAISUUDET = (
     "ajokirja",         # ajokirja_aseta, _tila, _kayttoon, _kuu, _merkitse, _lukitse, _poista, _paikat_kielto: matkamittarin lukemat kotona (varattu numero 144)
     # ── seuraava julkaisu ──
     "starlink",         # Starlink HALLINTA_KATALOGIssa: lomakkeen ohje, sijainti jää kotiin, antennin kytkimiä ja nappia ei ohjata (starlink.py)
+    "kotiloki",         # toiminto kotiloki ja sillan vastauksen `kotiloki`: kodin vianhakutieto suljetussa muodossa, oletus pois (kotiloki.py).
     "nettiyhteys",      # upnp HALLINTA_KATALOGIssa: julkinen IP-osoite jää kotiin (nettiyhteys.py); katkot kirjataan kotona ja kerrotaan kentässä `yhteysketju` (yhteysketju.py)
 )
 HUONEEN_VALOT_OHITA_MAX = 50   # huoneen_valot: Varttivahdin ohitettavien valojen enimmäismäärä
@@ -898,6 +899,7 @@ HALLINTA_TOIMINNOT = (
     "seuranta_tilasto",    # {alku, loppu: epoch s (≤ 8 vrk), entiteetit: [sensor.*|binary_sensor.*] ≤ 30} → {alku, loppu, askel_s, valmis_asti, sarjat: {eid: {laji mittaus, ka} | {laji kertyva, muutos, tila} | {laji tila, tilat, tunnettu}}, puuttuu}; valmiit tunnit HA:n tilastoista ja tilahistoriasta, vain luku (seurantatilasto.py). Ei nosta HALLINTA-numeroa: palvelin tunnistaa lisäosan versiosta
     "ilmanvaihto_tiedot",  # {} → {muoto: 1, koneet: [{laite, vastaa, tavoite_koti_c, tavoite_poissa_c, tavoite_tehostus_c, nopeus_koti, nopeus_poissa, nopeus_tehostus, suodatin_vaihdettu, suodatin_vaihto, ohitus_lukittu, profiili, kennon_tila, viat, puhaltimet_rpm, co2, hyotysuhde}]} vallox-integraation muistista (ilmanvaihtotiedot.py); vain luku, ei kutsua koneelle, vain omistaja. Ei nosta HALLINTA-numeroa: palvelin tunnistaa lisäosan versiosta
     # ── 🪵 HALLINTA 103 (Home 9, Kehittäjäloki, Niko 20.12.2026; numero Home 1:ltä) ──
+    "kotiloki",            # {alku?, loppu? (epoch s)} → {paalla, tapahtumat [{l, t, id, …}], katkaistu, riveja, tavua, vanhin, kello_varmistettu}; vain luku; keruu pois → {paalla: false}. Suljettu muoto: kotiloki.py KENTAT
     "ha_historia",         # {entiteetit[≤50], alku, loppu (ISO tai epoch; ≤14 vrk ja tallentimen säilytyksen sisällä), logbook?: false} → {historia [{e,t,tila}], logbook [{e,t,viesti,nimi,kuka}] | null, sailytys_pv, rajattu}; vain luku, ei tallenneta (kehittajahistoria.py)
     "paikka_tila_aseta",   # {tila: suljettu|kaytossa, ylla_c: °C|null (rajataan ≥ 5), versio ≥ 1} → {hyvaksytty, tila, ylla_c, versio, alustettu}; HALLINTA 104; suljettu paikka omistaa lämmön
     "paikka_tila",         # {} → {tila, ylla_c, versio, alustettu} (vain luku; palvelin lukee ja lähettää uudelleen, jos ei alustettu)

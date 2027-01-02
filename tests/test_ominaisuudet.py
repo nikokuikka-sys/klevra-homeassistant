@@ -68,6 +68,8 @@ TODISTEET = {
     "polestar": _polestar,
     "starlink": _starlink,
     "nettiyhteys": _nettiyhteys,
+    "kotiloki": lambda: (_toiminnot("kotiloki") and "async def _kotiloki" in HALLINTA and "await kotiloki_ha.vastaus(self.hass, data)" in _lahde("__init__.py")
+                         and (POLKU / "kotiloki.py").exists() and (POLKU / "kotiloki_ha.py").exists()),
     "ehdotus_vahti": lambda: (_toiminnot("ehdotus_vahti", "talo_asetus") and "def vahtitila" in _lahde("taloasetus_ha.py")
                               and (POLKU.parents[1] / "tests" / "aineisto" / "ehdotus_vahti.json").exists()),
     "ajokirja": lambda: (_toiminnot("ajokirja_aseta", "ajokirja_tila", "ajokirja_kayttoon", "ajokirja_kuu", "ajokirja_merkitse", "ajokirja_lukitse", "ajokirja_poista",

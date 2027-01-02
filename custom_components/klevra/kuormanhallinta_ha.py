@@ -15,7 +15,7 @@ from homeassistant.core import callback
 from homeassistant.helpers.event import async_track_state_change_event, async_track_time_interval
 from homeassistant.helpers.storage import Store
 
-from . import suojatut
+from . import kotiloki_ha, suojatut
 from .kuormanhallinta import KuormaHallinta, KuormaVirhe
 from .lataus_aikataulu_ha import LATAUS_AVAIN
 from .mittayksikko import teho_kerroin, virta_kerroin
@@ -150,6 +150,7 @@ class KuormaHa:
         tulos = self.k.aseta(v, k, t.get("kh"), t.get("versio"), t.get("voimassa_asti"), t.get("asetukset"),
                              self.laite(v) if isinstance(v, str) else None, self.laite(k) if isinstance(k, str) else None, time.time())
         self._seuraa()
+        kotiloki_ha.kuorma(self.hass, self, "asetukset")
         await self._aja()
         _LOGGER.info("kuormanhallinta %s versio %s", v, t.get("versio"))
         return {"voimassa_asti": tulos["voimassa_asti"], **self.kuvaus()}
@@ -158,6 +159,7 @@ class KuormaHa:
         toimet = self.k.poista(virta_entity, self.laite, self.lukema, time.time())
         await self._tee(toimet)
         self._seuraa()
+        kotiloki_ha.kuorma(self.hass, self, "poistettu")
         await self.tallenna()
         return {"poistettu": True}
 
@@ -213,6 +215,7 @@ class KuormaHa:
             self._viimeksi = time.time()
             toimet = self.k.tick(time.time(), self.laite, self.lukema, self.katto)
             await self._tee(toimet)
+            kotiloki_ha.kuorma(self.hass, self)      # 🧾 päätöksen jälki muutoskohdissa (ei mitään, kun omistaja ei ole kytkenyt kotilokia)
             if toimet or self._viimeksi - getattr(self, "_tallennettu", 0) > 60:
                 self._tallennettu = self._viimeksi
                 await self.tallenna()
@@ -243,9 +246,11 @@ class KuormaHa:
                 elif laji == "kytkin":
                     await (suojatut.kutsu if arvo == "on" else suojatut.katkaise)(h, "switch", "turn_on" if arvo == "on" else "turn_off", {"entity_id": eid}, blocking=True)
                 _LOGGER.info("kuorma %s %s %s", eid, laji, arvo)
+                kotiloki_ha.komento(self.hass, "kuorma", laji, arvo, "ok", eid)
                 self._sovita_aikatauluun([(laji, eid, arvo)])
             except Exception as e:  # noqa: BLE001
                 _LOGGER.warning("kuorma %s %s epäonnistui: %s", eid, laji, type(e).__name__)
+                kotiloki_ha.komento(self.hass, "kuorma", laji, arvo, "suojattu" if type(e).__name__ == "SuojattuVirhe" else "virhe", eid)
                 for ve, r in self.k.a.items():
                     if eid == ve or eid == r["kytkin"]:
                         r["virhe"], r["odotettu"] = "komento_epaonnistui", None

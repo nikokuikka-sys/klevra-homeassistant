@@ -11,7 +11,7 @@ import time
 from homeassistant.helpers.event import async_track_time_interval
 from homeassistant.helpers.storage import Store
 
-from . import porssiohjaus as P
+from . import kotiloki_ha, porssiohjaus as P
 from .lammitysaikataulu_ha import LAMMITYS_AVAIN
 
 _LOGGER = logging.getLogger(__name__)
@@ -61,6 +61,8 @@ class PorssiHallinta:
         nyt = time.time()
         th, haettu = self._hinnat(nyt)
         toimet = P.aja(self.p, lam.a, th, nyt, lam.laite, haettu)
+        if toimet:
+            kotiloki_ha.merkitse(self.hass, {"l": "porssi", "mika": "ohjaus", "toimia": len(toimet), "saantoja": len(self.p.saannot), "versio": self.p.versio})
         await lam._tee(toimet)
         await lam._aja()
         await self._varasto.async_save(self.p.talteen())
@@ -78,6 +80,7 @@ class PorssiHallinta:
         await lam.tallenna()
         await self.aja()
         _LOGGER.info("pörssiohjauksen säännöt: %s kpl, versio %s", len(self.p.saannot), self.p.versio)
+        kotiloki_ha.merkitse(self.hass, {"l": "porssi", "mika": "saannot", "saantoja": len(self.p.saannot), "versio": self.p.versio})
         return self.kuvaus(nakyma=False)
 
     def kuvaus(self, nakyma=True):

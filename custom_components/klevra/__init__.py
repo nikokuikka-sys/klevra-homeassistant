@@ -61,7 +61,7 @@ from .laitetunnus import emo_id, laitekentta, laitetunnus, laitteen_alue_id, ma_
 from .tunnuskierto import kierra as kierra_tunnus
 from .vainha import vain_ha
 from . import anturituoreus, attribuutit, autotiedot, lahetys, laiterekisteri, lomakesalaus, tilatyonto, yksimerkinta
-from . import yhteysketju
+from . import kotiloki_ha, yhteysketju
 
 _LOGGER = logging.getLogger(__name__)
 # 🌙 1.71.0: lisäosan käynnistyshetki havaintoon. Palvelin tietää siitä, että koti palasi automaattisen päivityksen
@@ -393,6 +393,7 @@ async def _kaynnista_merkinta(hass, entry):
     from .suojatut import SUOJATUT_AVAIN, Suojatut
 
     await yhteysketju.kaynnista(hass, entry)      # 🔗 katkojen kirja levyltä ennen sillan ensimmäistä pyyntöä
+    await kotiloki_ha.kaynnista(hass)             # 🧾 kotiloki: tyhjä, kunnes palvelin välittää omistajan valinnan (tai puskuri on jo levyllä)
     suojatut = Suojatut(hass)
     await suojatut.lataa()
     hass.data[SUOJATUT_AVAIN] = suojatut
@@ -1441,12 +1442,20 @@ class Klevrasilta:
             async def aja():
                 if edellinen is not None and not edellinen.done():
                     await asyncio.wait([edellinen], timeout=KOMENTOJONO_S)      # jumissa oleva laite ei pidätä seuraavaa loputtomiin
+                # 🧾 Kotilokiin vain sallittujen laitelajien komennot (ei mediaa, lukkoja, hälytintä): laji ja tulos, ei kenttiä.
+                loki = domain in kotiloki_ha.K.OHJATTAVAT or domain in ("number", "select", "button")
                 try:
                     await kutsu(self.hass, domain, nimi, puhdas, virta_asetuksista=virta, blocking=True, context=konteksti)
+                    if loki:
+                        kotiloki_ha.komento(self.hass, "palvelin", domain, None, "ok", entiteetti)
                 except SuojattuVirhe:
                     _LOGGER.warning("Klevra: %s / %s hylattiin (laite_suojattu), ohitetaan", palvelu, entiteetti)
+                    if loki:
+                        kotiloki_ha.komento(self.hass, "palvelin", domain, None, "suojattu", entiteetti)
                 except Exception as e:  # noqa: BLE001 – laitteen virhe ei saa pysäyttää siltaa
                     _LOGGER.error("Klevra: komennon suoritus epaonnistui: %s", e)
+                    if loki:
+                        kotiloki_ha.komento(self.hass, "palvelin", domain, None, "virhe", entiteetti)
                 finally:
                     if jono.get(entiteetti) is tyo:
                         jono.pop(entiteetti, None)
@@ -1545,6 +1554,7 @@ class Klevrasilta:
         if isinstance(jaettu, (int, float)):
             mitat["jonotus_ms"] = max(0, int((alku - jaettu) * 1000))
         self._tulokset.lisaa({"id": tid, "ok": ok, "tulos": tulos, **mitat})
+        kotiloki_ha.hallinta(self.hass, str(tehtava.get("toiminto") or ""), ok, mitat["kesto_ms"])      # 🧾 vain toiminnon nimi ja tulos
         if toistuva:
             self._kuittaukset[tid] = (alku, ok, tulos)
         if not self._jako.onluku(tehtava):
@@ -1610,6 +1620,7 @@ class Klevrasilta:
                 self._mittarit_unohda()
                 raise
             yhteysketju.kello(self.hass, (getattr(vastaus, "headers", None) or {}).get("Date"))      # 🔗 oikea aika katkojen kirjaan
+            kotiloki_ha.kello(self.hass, (getattr(vastaus, "headers", None) or {}).get("Date"))      # 🧾 ja kotilokiin
             if vastaus.status != 200:
                 self._mittarit_unohda()
             if "Content-Encoding" in otsakkeet and vastaus.status in (400, 415):
@@ -1674,6 +1685,7 @@ class Klevrasilta:
             _LOGGER.exception("kuormanhallinnan yhteystieto ei päivittynyt")
         await self._laturivahti(data)
         await self._nettinopeus(data)
+        await kotiloki_ha.vastaus(self.hass, data)   # 🧾 omistajan valinta: true = kerää, false = pois ja puskuri pois, puuttuva = ei tiedetä
         self._mittarit_pois(data)
         try:
             from .spotify import aseta_kytkin
@@ -1884,6 +1896,7 @@ class Klevrasilta:
                 if vastaus.status == 401:
                     self.merkitse_tunnus(False)
                     self._kuorma_hylatty()
+                    kotiloki_ha.yhteys(self.hass, syy="hylatty")
                     self._ilmoitukset_valmis(ilmoitukset, False)
                     await asyncio.sleep(VIRHE_KATTO_S)
                     continue
@@ -1910,6 +1923,7 @@ class Klevrasilta:
                     raise RuntimeError(f"HTTP {vastaus.status}")
                 # 🔁 1.81.0: uusi sillan tunnus (kodin luovutus) ennen komentoja; seuraava kutsu käyttää sitä.
                 await self._kasittele(data)
+                kotiloki_ha.yhteys(self.hass)      # 🧾 yhteys palvelimeen toimii (katkon loppu)
                 vahti = self.hass.data.get("klevra_yhteysvahti")
                 if vahti is not None:
                     vahti.onnistui()
@@ -1921,6 +1935,7 @@ class Klevrasilta:
             except Exception as e:  # noqa: BLE001
                 self._ilmoitukset_valmis(ilmoitukset, False)
                 self._virheita += 1
+                kotiloki_ha.yhteys(self.hass, e)      # 🧾 katkon alku: vain poikkeuksen luokka, ei tekstiä
                 self.vali = virhe_vali(self._virheita)
                 if self._virheita in (1, 5, 20):
                     # 🔴 TYHJÄ POIKKEUS ON TYHJÄ SULKEIDEN VÄLI. [SALMI 21.11.2026]

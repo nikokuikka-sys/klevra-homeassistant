@@ -10,7 +10,7 @@ import time
 from homeassistant.helpers.event import async_track_time_interval
 from homeassistant.helpers.storage import Store
 
-from . import suojatut
+from . import kotiloki_ha, suojatut
 from .lataus_aikataulu import LatausAikataulut, LatausVirhe
 
 _LOGGER = logging.getLogger(__name__)
@@ -71,12 +71,14 @@ class LatausHallinta:
                              t.get("min_vaihto_s"), t.get("tyyppi") == "kytkin")
         await self._aja()
         _LOGGER.info("lataus-aikataulu %s versio %s", v, t.get("versio"))
+        kotiloki_ha.merkitse(self.hass, {"l": "lataus", "mika": "asetettu", "jaksoja": len(t.get("jaksot") or []) if isinstance(t.get("jaksot"), list) else None, "versio": t.get("versio")})
         return {"voimassa_asti": tulos["voimassa_asti"], **self.kuvaus()}
 
     async def poista(self, virta_entity=None):
         toimet = self.a.poista(virta_entity)
         await self._tee(toimet)
         await self.tallenna()
+        kotiloki_ha.merkitse(self.hass, {"l": "lataus", "mika": "poistettu"})
         return {"poistettu": True}
 
     def kuvaus(self):
@@ -124,8 +126,10 @@ class LatausHallinta:
                 elif laji == "kytkin":
                     await (suojatut.kutsu if arvo == "on" else suojatut.katkaise)(h, "switch", "turn_on" if arvo == "on" else "turn_off", {"entity_id": eid}, blocking=True)
                 _LOGGER.info("lataus %s %s %s", eid, laji, arvo)
+                kotiloki_ha.komento(self.hass, "aikataulu", laji, arvo, "ok", eid)
             except Exception as e:  # noqa: BLE001  yksi epäonnistunut komento ei estä muita
                 _LOGGER.warning("lataus %s %s epäonnistui: %s", eid, laji, type(e).__name__)
+                kotiloki_ha.komento(self.hass, "aikataulu", laji, arvo, "suojattu" if type(e).__name__ == "SuojattuVirhe" else "virhe", eid)
                 for ve, r in self.a.a.items():
                     if eid == ve or eid == r["kytkin"]:
                         r["virhe"], r["ajettu"] = "komento_epaonnistui", None   # yritetään uudelleen seuraavalla kierroksella
